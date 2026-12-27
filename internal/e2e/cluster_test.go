@@ -1685,7 +1685,7 @@ func claimTheFleetSaysWhyANodesEngineCannotRun(t *testing.T, c *cluster) {
 	at := time.Now().UTC()
 	failed := engine.NewFailedNode(&c.boots[down], c.nodes[down].id, "", coord.NodeFailure{
 		Error: "stream.store_dir: no such directory", Tries: 2, Since: at, NextTry: at.Add(5 * time.Minute)},
-		&engine.SettingsFile{File: file, Over: func(*config.Bootstrap) error { return nil }})
+		engine.DownNodeFiles{Settings: &engine.SettingsFile{File: file, Over: func(*config.Bootstrap) error { return nil }}})
 	failed.Start(t.Context())
 	defer failed.Leave(t.Context(), false)
 	said := func(state coord.AwayState, right func(engine.AwayNode) bool) {

@@ -243,6 +243,33 @@ func TestASilenceGoesOnThoughTheStoresClockWasSetBack(t *testing.T) {
 	}
 }
 
+// A ROW THAT A RESTORE PUT BACK IS NO SIGN OF LIFE. The store takes it then, and what it says of the last engine is from
+// before: a node that never comes back is silent for as long after the restore as one whose row nobody touched.
+//
+// Mutation: take the instant that the store took the row for its node's last engine.
+func TestARowThatARestorePutBackIsNoSignOfLife(t *testing.T) {
+	t.Parallel()
+	stored := coord.StoredOn[coord.InPositions]
+	backup := time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)
+	restore := backup.Add(26 * time.Hour)
+	putBack := coord.NodePositions{NodeID: "put-back", StoredAt: stored(restore), LastRan: stored(backup),
+		KeptSince: stored(backup.Add(-time.Hour)), KeptTo: stored(backup.Add(-statelog.PositionHeartbeat))}
+	untouched := coord.NodePositions{NodeID: "untouched", StoredAt: stored(backup)}
+	for _, since := range []time.Duration{0, 5 * time.Minute, 3 * time.Hour} {
+		here := coord.NodePositions{NodeID: "here", StoredAt: stored(restore.Add(since)), KeptSince: stored(restore),
+			KeptTo: stored(restore.Add(max(since-statelog.PositionHeartbeat, 0)))}
+		rows := []coord.NodePositions{here, putBack, untouched}
+		for _, node := range []string{"put-back", "untouched"} {
+			if silent := ranBefore(rows, nil, node); silent != since {
+				t.Errorf("%v after the restore %s has been silent for %v, want as long", since, node, silent)
+			}
+		}
+		if ran := putBack.Ran(); ran != stored(backup) {
+			t.Errorf("an engine last ran on it at %v, want when the backup read it", ran)
+		}
+	}
+}
+
 // A START IS OVER ON THE NODE'S ROW AT ONCE, with `data` and without, and not a heartbeat later: one that
 // is killed right after ran all the same.
 //

@@ -26,8 +26,14 @@ type PeerStanding struct {
 	Live bool
 
 	// Serves is whether it follows the log, so that it has a snapshot to give, and Evicts whether an
-	// eviction from its rows counts there.
-	Serves, Evicts bool
+	// eviction from its rows counts there. Reads is whether that log holds the next record they would read.
+	Serves, Evicts, Reads bool
+}
+
+// waits is whether its rows are stopped below generation opened with nothing to re-anchor: the log holds all that they
+// lack, and they can't write the eviction that would let them past.
+func (p PeerStanding) waits(opened uint32) bool {
+	return p.Live && p.Reads && !p.Evicts && p.Generation < opened
 }
 
 // Weigh fills in peers' standing on log, where openers opened its generations past these rows and evicted of
@@ -69,7 +75,7 @@ func (in *ReanchorInputs) Weigh(ctx context.Context, log LogReader, peers []Peer
 			}
 			reads = held
 		}
-		peer.Evicts = reads && in.Trim.evicts(peer.Generation, peer.Seq, in.FirstSeq)
+		peer.Reads, peer.Evicts = reads, reads && in.Trim.Evicts(peer.Generation, peer.Seq, in.FirstSeq)
 		peer.Serves = reads && peer.Generation >= newest
 	}
 	in.Peers = peers
@@ -107,6 +113,9 @@ func (in ReanchorInputs) apart() error {
 		"to give, and no flag goes past a node that runs", words.And(others), in.Stream)
 	const stale = "That's by the positions they last published: where one of them re-anchored only now, wait a minute " +
 		"and ask again first"
+	if refusal := in.apartFrom(others, themselves, none, stale); refusal != nil {
+		return refusal
+	}
 	if keep := in.furthest(others); keep != "" {
 		return refuseReanchor("%s. %s holds more than this node, so go on with those rows: run the verb on %s. Its answer "+
 			"says whether this node is evicted first and readmitted afterwards. This node then takes its snapshot. %s", none,
@@ -124,11 +133,11 @@ func (in ReanchorInputs) apart() error {
 		named, each, it = "<node>", " for each", "They then take"
 	}
 	where := "on this node"
-	switch cannot := in.evictsNobody(); {
-	case in.FloorUnread && (!cannot || themselves):
+	switch cannot := slices.ContainsFunc(others, func(node string) bool { return !in.evicts(node) }); {
+	case in.FloorUnread != nil && (!cannot || themselves):
 		return refuseReanchor("%s. %s. One of them has to be evicted for that, and the floor that the trim published "+
-			"couldn't be read, so nothing says which node can still write an eviction there. Ask again in a minute.%s %s",
-			none, keeps, instead, stale)
+			"couldn't be read, so nothing says which node can still write an eviction there. %s.%s %s",
+			none, keeps, askAgain(damagedFloor(in.Stream, in.FloorUnread)), instead, stale)
 	case cannot && themselves:
 		where = "on " + words.And(others) + " itself"
 		if len(others) > 1 {
@@ -144,6 +153,27 @@ func (in ReanchorInputs) apart() error {
 		"retention evict %s -confirm %s -force`%s), re-run here, and readmit %s here (`crewlet retention readmit %s "+
 		"-confirm %s`%s). %s this node's snapshot, which gives up what only the replaced rows hold.%s %s", none, keeps,
 		words.And(others), where, named, named, each, words.And(others), named, named, each, it, instead, stale)
+}
+
+// apartFrom is [ReanchorInputs.apart] where one of the two opened the generation the other is stopped at, and no eviction
+// counts from either: only the one that opened it goes on, HOWEVER MUCH THE OTHER HOLDS. Nil elsewhere.
+func (in ReanchorInputs) apartFrom(others []string, themselves bool, none, stale string) error {
+	if len(others) != 1 || themselves || in.evicts(others[0]) {
+		return nil
+	}
+	if _, _, err := in.Case(); err != nil && slices.Contains(in.ReanchoredPeers, others[0]) {
+		return refuseReanchor("%s. This node is stopped at the generation that %s opened, and no flag takes its rows past "+
+			"it. So go on with the other's: run the verb on %s. Its answer says when to stop this node, which then takes its "+
+			"snapshot. That gives up what only this node's rows hold, so keep a copy of its database. %s", none,
+			words.And(others), words.And(others), stale)
+	}
+	if in.OwnOpened > in.Generation && in.standing(others[0]).waits(in.OwnOpened) {
+		return refuseReanchor("%s. %s is stopped at generation %d, which this node opened, and no flag takes its rows past "+
+			"it. Go on with this node's, so stop %s, re-run here with the force flag, and start %s again. It then takes this "+
+			"node's snapshot. That gives up what only its rows hold, so keep a copy of its database. %s", none,
+			words.And(others), in.OwnOpened, words.And(others), words.And(others), stale)
+	}
+	return nil
 }
 
 // furthest is which of nodes holds the most that these rows lack, "" where none does.

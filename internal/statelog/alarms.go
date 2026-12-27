@@ -783,6 +783,10 @@ type Reading struct {
 	IssuerRefusal    string
 	IssuerOffline    bool
 
+	// IssuerWaiting is how many sign-ins the issuer hasn't confirmed for over an hour,
+	// while no node has got through them for as long, on every node that serves the API.
+	IssuerWaiting int
+
 	// SpendUnread is how many launch records this node's event log keeps from
 	// the last [SpendUnreadWindow] whose spend Crewlet could not read whole
 	// (`spend_gap` of either kind), SpendUnreadUnknown how many of them read
@@ -989,9 +993,9 @@ type ModelCondition struct {
 	RefusedAt              time.Time
 	RefusedOn, RefusedSaid string
 
-	// NoSignInOn is each live node nothing signs the entry in on where an agent,
-	// Ask Crewlet or the Advisor would run it there, sorted. A node nobody runs
-	// it on is no alarm.
+	// NoSignInOn is each live node nothing signs the entry in on where an agent
+	// or a helper (Ask Crewlet, the Advisor, a check of email) would run it there,
+	// sorted. A node nobody runs it on is no alarm.
 	NoSignInOn []string
 
 	// SittingOut is the window with the most left across live nodes, nil if
@@ -2194,7 +2198,8 @@ var table = []rule{
 			"Leave alone above all one that holds the stream whole, which the alarm names: a " +
 			"whole copy that was away, however briefly, can come back as short as this node's, and nothing is left " +
 			"to refill it from. Where such a one has to be restarted, or is stopped, and no other holds the stream " +
-			"whole, copy its stream.store_dir before it starts. " +
+			"whole, what only it holds can be lost as soon as it starts. To be able to read it afterwards, " +
+			"copy its stream.store_dir before it starts; the copy can't be put back. " +
 			"A file of this node's stream store went missing or could not be read, so " +
 			"look at the volume under stream.store_dir and at the node's log around its last start. The node " +
 			"refills the copy from the stream's leader by itself (stream_copy_set_aside, then " +
@@ -2353,21 +2358,27 @@ var table = []rule{
 		// later one is the same.
 		kind:  KindIssuerUnconfirmed,
 		title: "Single sign-on isn't confirming who is signed in",
-		person: "People signed in through single sign-on will be signed out, because the sign-in service doesn't " +
+		person: "People signed in through single sign-on will lose access, because the sign-in service doesn't " +
 			"confirm them. Check that it runs and still knows Crewlet.",
 		fires: func(r Reading) (string, bool) {
 			var said []string
+			unkept := ""
+			if r.IssuerUnkept > 0 {
+				unkept = fmt.Sprintf("; the coordination store takes no write of %d answer(s) of the issuer's, "+
+					"and nobody else is asked about until it does", r.IssuerUnkept)
+			}
+			if r.IssuerWaiting > 0 {
+				said = append(said, fmt.Sprintf("no node has got through the sign-ins for over an hour, and %d "+
+					"went unconfirmed as long, so their sessions will be answered 503%s", r.IssuerWaiting, unkept))
+				unkept = ""
+			}
 			if r.IssuerUnanswered > 0 {
 				one := fmt.Sprintf("the issuer hasn't confirmed %d of %d sign-in(s) for over an hour",
 					r.IssuerUnanswered, r.IssuerSignIns)
 				if r.IssuerRefusal != "" {
 					one += "; it last refused with " + r.IssuerRefusal
 				}
-				if r.IssuerUnkept > 0 {
-					one += fmt.Sprintf("; the coordination store takes no write of %d answer(s) of the issuer's, "+
-						"and nobody else is asked about until it does", r.IssuerUnkept)
-				}
-				said = append(said, one)
+				said = append(said, one+unkept)
 			}
 			if r.IssuerUnasked > 0 {
 				way := "set `api.auth.oidc.offline_access: true` if the issuer gives one only then"
@@ -2385,7 +2396,10 @@ var table = []rule{
 			"there (`api.auth.oidc.client_id`, the refresh token grant, no client secret). Answers the store " +
 			"doesn't take end nobody's session for about a day, then everybody signs in again: read the " +
 			"issuer_check_answers_unkept lines. Where no refresh token " +
-			"comes, look for api_issuer_check_not_filed lines. See docs/concepts/identity-and-access.md, The " +
+			"comes, look for api_issuer_check_not_filed lines. Where no node asks, one that writes, serves the " +
+			"API with `api.auth.oidc` set and holds sound identity data has to run, and the coordination store has " +
+			"to take its writes: look for issuer_check_step_failed and issuer_pass_unread lines. Until then an " +
+			"administrator signs in with a password. See docs/concepts/identity-and-access.md, The " +
 			"issuer is asked again every hour.",
 	},
 	{
@@ -2755,7 +2769,7 @@ var table = []rule{
 					m.ExpiresAt.UTC().Format("2 Jan 2006")), Since: m.ExpiresAt}, true
 			case len(m.NoSignInOn) > 0:
 				return AlarmEntry{Detail: fmt.Sprintf("nothing signs %s in on %s, where an agent, "+
-					"Ask Crewlet or the Advisor runs on it", m.Key,
+					"Ask Crewlet, the Advisor or a check of email runs on it", m.Key,
 					words.AndMore(m.NoSignInOn, signInNodesNamed))}, true
 			}
 			return AlarmEntry{}, false

@@ -231,6 +231,19 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.Reading{IssuerSignIns: 5, IssuerUnanswered: 2, IssuerRefusal: "invalid_client"},
 			"the issuer hasn't confirmed 2 of 5 sign-in(s) for over an hour; it last refused with invalid_client",
 		},
+		"sign-ins no node asks the issuer about": {
+			statelog.KindIssuerUnconfirmed,
+			statelog.Reading{IssuerWaiting: 2},
+			"no node has got through the sign-ins for over an hour, and 2 went unconfirmed as long, so their " +
+				"sessions will be answered 503",
+		},
+		"sign-ins no node asks about while the store takes no write": {
+			statelog.KindIssuerUnconfirmed,
+			statelog.Reading{IssuerSignIns: 5, IssuerUnanswered: 4, IssuerWaiting: 5, IssuerUnkept: 1},
+			"no node has got through the sign-ins for over an hour, and 5 went unconfirmed as long, so their " +
+				"sessions will be answered 503; the coordination store takes no write of 1 answer(s) of the issuer's, and nobody else " +
+				"is asked about until it does; the issuer hasn't confirmed 4 of 5 sign-in(s) for over an hour",
+		},
 		"answers of the issuer's that the store doesn't take": {
 			statelog.KindIssuerUnconfirmed,
 			statelog.Reading{IssuerSignIns: 5, IssuerUnanswered: 4, IssuerUnkept: 1},

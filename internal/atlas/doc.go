@@ -28,7 +28,7 @@
 // ([ErrCredential]), never masked and kept: a masked value is a value nobody
 // meant to record. An address on a network the public internet does not route
 // is kept, and marked Private by the engine's one reading of a private host
-// ([config.MCPPrivateHost], which also decides whether plain http may reach a
+// ([httpx.PrivateHost], which also decides whether plain http may reach a
 // tool server).
 //
 // # Identity

@@ -61,16 +61,56 @@ type reader struct {
 	outgoing []outgoing
 	fills    []fill
 	answers  []answered
+	probes   []probing
+	pages    []paging
 
-	// hosts and auths stand beside the definition's own, in its order.
+	// root is the whole file, and account the atlas's name for the connection's.
+	root    at
+	account at
+
+	// levelPlaces are what an agent's words may name of its level.
+	levelPlaces []string
+
+	// accountKeys is what the file says of an agent's account, by key, and the whole of it.
+	accountKeys map[string]at
+
+	// hosts, auths and tools stand beside the definition's own, in its order.
 	hosts []at
 	auths []at
+	tools []at
 
 	// accounts are the places that name an account, addressed those that
 	// name the agent a delivery's address is of, and proof the webhook's.
 	accounts  []at
 	addressed []at
 	proof     at
+
+	// people is where the file says how the vendor knows a person.
+	people at
+
+	// jobs are the engine's that the app does, told the events that say something to one,
+	// and timeless those of them that don't say when.
+	jobs     []at
+	told     []at
+	timeless []at
+
+	// access and level are the agent's levels, and where its check reads one.
+	access, level at
+
+	// levelWords are where the levels say what the vendor calls them, leaves what an
+	// agent turned off leaves behind, and revoke how what it signs in with is ended.
+	levelWords []at
+	leaves     at
+	revoke     at
+
+	// password is what an agent's git signs in with.
+	password at
+
+	// program is where the file has one, looksAs where it says whose accounts that sees
+	// with, asked each place that asks it something, and brought each value it brings.
+	program, looksAs at
+	asked            []asked
+	brought          []brought
 }
 
 // at is one value of the file: its node, and the path a problem names it by.
@@ -127,9 +167,9 @@ type keys map[string]func(at)
 
 // object reads a mapping whose keys are the format's. An unknown key is
 // refused, never passed over: a misspelt `tell_author` that did nothing would
-// be found by an agent that never woke.
-func (a at) object(known keys, required ...string) {
-	seen := map[string]bool{}
+// be found by an agent that never woke. It answers the keys that are there.
+func (a at) object(known keys, required ...string) (seen map[string]bool) {
+	seen = map[string]bool{}
 	for _, p := range a.pairs() {
 		read, ok := known[p.key]
 		if !ok {
@@ -144,11 +184,16 @@ func (a at) object(known keys, required ...string) {
 		seen[p.key] = true
 		read(p.value)
 	}
-	if a.node.Kind != yaml.MappingNode {
-		return
+	if a.node.Kind == yaml.MappingNode {
+		a.needs(seen, required...)
 	}
-	for _, key := range required {
-		if !seen[key] {
+	return seen
+}
+
+// needs holds a mapping with the keys has to having each of these.
+func (a at) needs(has map[string]bool, each ...string) {
+	for _, key := range each {
+		if !has[key] {
 			a.fail("needs %q", key)
 		}
 	}
@@ -162,8 +207,8 @@ func (a at) named(limit int, each func(name string, v at)) {
 		return
 	}
 	for _, p := range pairs {
-		if !isName(p.key) {
-			p.name.fail("must be named in small letters, digits and single underscores, at most %d characters", maxName)
+		if !IsName(p.key) {
+			p.name.fail("must be named in small letters, digits and single underscores, at most %d characters", MaxName)
 			continue
 		}
 		each(p.key, p.value)
@@ -231,7 +276,7 @@ func (a at) paragraph(limit int) string {
 		return ""
 	}
 	s = strings.TrimSuffix(s, "\n")
-	hidden := func(r rune) bool { return r != '\n' && (unicode.IsControl(r) || unicode.Is(unicode.Cf, r)) }
+	hidden := func(r rune) bool { return r != '\n' && Unseen(r) }
 	switch n := utf8.RuneCountInString(s); {
 	case s == "" || strings.TrimSpace(s) != s:
 		a.fail("must not be empty, or begin or end with a space")
@@ -244,6 +289,10 @@ func (a at) paragraph(limit int) string {
 	}
 	return ""
 }
+
+// Unseen reports a character that ends a line, moves what is beside it, or takes no
+// room: words that hold one do not read as they are.
+func Unseen(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }
 
 // template reads text whose places s allows. Which of them exist is held once
 // the whole file is read ([reader.settle]).
@@ -318,16 +367,17 @@ func oneOf[E ~string](a at, set []E) E {
 	return E(s)
 }
 
-// maxName bounds a name an author chooses. A module's own is a key of the
+// MaxName bounds a name an author chooses. A module's own is a key of the
 // company document, a part of an address and of each of its tools' names,
-// and the vendors hold a tool's name to 64.
-const maxName = 40
+// and the vendors hold a tool's name to 64. A connection's is too.
+const MaxName = 40
 
-// isName reports a name an author may choose: small letters, digits and
-// single underscores, beginning with a letter. One spelling, so a key of the
-// company document, an address and a tool's name never differ by a dash.
-func isName(s string) bool {
-	if s == "" || len(s) > maxName || s[0] < 'a' || s[0] > 'z' || strings.HasSuffix(s, "_") || strings.Contains(s, "__") {
+// IsName reports a name an author may choose, or a company for a connection:
+// small letters, digits and single underscores, beginning with a letter. One
+// spelling, so a key of the company document, an address and a tool's name
+// never differ by a dash.
+func IsName(s string) bool {
+	if s == "" || len(s) > MaxName || s[0] < 'a' || s[0] > 'z' || strings.HasSuffix(s, "_") || strings.Contains(s, "__") {
 		return false
 	}
 	return !strings.ContainsFunc(s, func(r rune) bool {

@@ -15,17 +15,17 @@ var token = "ghp_" + strings.Repeat("b", 36)
 // EVERY LOG LINE IS REDACTED, the promise the log file's mode is chosen
 // beside (file.go, [FileMode]): a credential in the message, a string
 // attribute, an error, a bound attribute or a group nested inside a group
-// reaches neither the console nor the file, and no record is dropped for
-// carrying one.
+// reaches neither the console, the file nor the node's own copy, and no record is
+// dropped for carrying one.
 //
 // Mutation: install the destination handler unwrapped (drop redacting in
 // install), or stop recursing into groups in redactAttr, and the token is
 // written.
 func TestEveryLogLineIsRedacted(t *testing.T) {
 	t.Cleanup(func() { Configure(slog.LevelInfo, FormatConsole, io.Discard) })
-	var console, file bytes.Buffer
+	var console, file, kept bytes.Buffer
 	install(settings{level: slog.LevelInfo, format: FormatJSON, console: &console,
-		file: FileSink{Writer: &file, Format: FormatText}})
+		file: FileSink{Writer: &file, Format: FormatText}, kept: &kept})
 
 	log := Get("redaction").With("bound", "cloned "+token)
 	log.Info("clone_failed "+token,
@@ -34,7 +34,7 @@ func TestEveryLogLineIsRedacted(t *testing.T) {
 		slog.Group("outer", slog.Group("inner", slog.String("header", "Authorization: "+token))))
 	log.Info("clean_line", "seat", "eng.alice")
 
-	for name, out := range map[string]string{"console": console.String(), "file": file.String()} {
+	for name, out := range map[string]string{"console": console.String(), "file": file.String(), "copy": kept.String()} {
 		if strings.Contains(out, token) || strings.Contains(out, strings.Repeat("b", 36)) {
 			t.Errorf("the %s carries the token:\n%s", name, out)
 		}

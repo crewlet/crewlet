@@ -9,25 +9,30 @@ import (
 	"github.com/crewlet/crewlet/internal/clientsource"
 )
 
-// THE DASHBOARD HOLDS A NOTE AT THE ENGINE'S CAP, read out of its own source.
+// THE DASHBOARD HOLDS WHAT A PERSON SENDS AN AGENT AT THE ENGINE'S CAP, read out of its
+// own source: a note to a turn, and a message to everyone in a meet.
 //
-// The Steer dialog stops a note at `STEER_NOTE_MAX_RUNES` before it is sent,
-// so a person is told the bound while typing. A figure there below this one
-// holds back a note the turn would take; one above it sends a note the tool
-// refuses, one press too late.
-func TestTheDashboardBoundsANoteAtTheEnginesCap(t *testing.T) {
+// Each box stops its words at its bound before they are sent, so a person is told while
+// typing. A figure there below the engine's holds back what the engine would take; one
+// above it sends what the tool refuses, one press too late.
+func TestTheDashboardBoundsWhatAPersonSendsAtTheEnginesCap(t *testing.T) {
 	t.Parallel()
-	raw, err := clientsource.Scalar(clientsource.Tree(t), "STEER_NOTE_MAX_RUNES")
-	if err != nil {
-		t.Fatal(err)
-	}
-	client, err := strconv.Atoi(raw)
-	if err != nil {
-		t.Fatalf("STEER_NOTE_MAX_RUNES is %q, which is not an integer: %v", raw, err)
-	}
-	if client != steer.MaxNoteRunes {
-		t.Errorf("the dashboard bounds a note at %d characters and the engine at %d — "+
-			"change it in contract/steer.ts to the engine's figure", client, steer.MaxNoteRunes)
+	for name, most := range map[string]int{
+		"STEER_NOTE_MAX_RUNES":   steer.MaxNoteRunes,
+		"MEET_MESSAGE_MAX_RUNES": steer.MaxWakeRunes,
+	} {
+		raw, err := clientsource.Scalar(clientsource.Tree(t), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		client, err := strconv.Atoi(raw)
+		if err != nil {
+			t.Fatalf("%s is %q, which is not an integer: %v", name, raw, err)
+		}
+		if client != most {
+			t.Errorf("%s bounds what a person sends at %d characters and the engine at %d: "+
+				"change it to the engine's figure", name, client, most)
+		}
 	}
 }
 

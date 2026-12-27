@@ -64,6 +64,12 @@ func TestASessionHeldByNameLandsOnTheRowACookieWould(t *testing.T) {
 		{"a copy out of service holds both", func(i *session.Identity, _ *error) {
 			i.Unproven = true
 		}, session.RowValid},
+		{"nobody asks the issuer about the sign-in", func(i *session.Identity, _ *error) {
+			i.Unasked = true
+		}, session.RowStalled},
+		{"nobody asks the issuer about a sign-in that ended", func(i *session.Identity, _ *error) {
+			i.Unasked, i.Session.Ended = true, true
+		}, session.RowEnded},
 		{"the copy is past the stall grace", func(i *session.Identity, _ *error) {
 			i.Lag = 2 * statelog.StallGrace
 		}, session.RowStalled},

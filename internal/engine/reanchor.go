@@ -284,6 +284,10 @@ func (e *Engine) reanchorInputs(ctx context.Context, running *runningLog) (state
 // ([Engine.ReanchorStatusWithin]).
 var errTimeUp = errors.New("engine: the time was up before the log was read")
 
+// errRemovedUnstated is a trim's row that can be read and doesn't say what the trim removed of the live log
+// ([statelog.Removed.Unstated]). The next trim writes one that does.
+var errRemovedUnstated = errors.New("engine: the trim's row doesn't say what it removed of this log")
+
 // walkUntil runs walk, whose time goes with a log's length, until by, zero for as long as it
 // takes: [errTimeUp] where that was too short.
 func walkUntil(ctx context.Context, by time.Time, walk func(context.Context) error) error {
@@ -330,7 +334,8 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	// stream differs at every sequence too, but [statelog.ReanchorInputs.Case]
 	// decides that case by the instant first.
 	s := e.core.Load().log
-	_, in.Diverged, err = statelog.CheckpointDiverged(ctx, running.log, checkpoint, s.removedOf(running.domain))
+	trim := s.trimWord(running.domain)
+	_, in.Diverged, err = statelog.CheckpointDiverged(ctx, running.log, checkpoint, trim)
 	if err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "whether %s still "+
 			"holds the record at this node's checkpoint couldn't be read, and it "+
@@ -347,7 +352,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		// above it: whether they can go on from there ([statelog.RepeatOf]).
 		stands := checkpoint
 		stands.Opener = statelog.Opener{}
-		_, another, standsErr := statelog.CheckpointDiverged(ctx, running.log, stands, s.removedOf(running.domain))
+		_, another, standsErr := statelog.CheckpointDiverged(ctx, running.log, stands, trim)
 		if standsErr != nil {
 			return statelog.ReanchorInputs{}, reanchorUnread(standsErr, "whether %s still holds the record "+
 				"this node's rows stand on couldn't be read, and it decides whether they can go on from "+
@@ -357,8 +362,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		var with []statelog.Opener
 		earlier, lostErr := statelog.EarlierOpeners(ctx, s.estate().Reader(), checkpoint)
 		if lostErr == nil {
-			with, lostErr = statelog.LostWith(ctx, running.log, checkpoint, earlier, stats.LastSeq,
-				s.removedOf(running.domain))
+			with, lostErr = statelog.LostWith(ctx, running.log, checkpoint, earlier, stats.LastSeq, trim)
 		}
 		if lostErr != nil {
 			return statelog.ReanchorInputs{}, reanchorUnread(lostErr, "which of this node's earlier "+
@@ -375,8 +379,13 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		case which == statelog.ReanchorRecreated && !in.KeyedTo.IsZero():
 			name := running.domain.Name()
 			gone, floorErr := readFloorsOf(ctx, s.fleet, []string{name}).removed(name, stats.CreatedAt, stats.LastSeq)
-			in.LacksUnread = stats.FirstSeq > 1 && (floorErr != nil || gone.Unstated)
-			in.Lacks = !in.LacksUnread && lacksRemoved(running.domain, rowsOn(checkpoint, stats),
+			if floorErr == nil && gone.Unstated {
+				floorErr = errRemovedUnstated
+			}
+			if stats.FirstSeq > 1 {
+				in.LacksUnread = floorErr
+			}
+			in.Lacks = in.LacksUnread == nil && lacksRemoved(running.domain, rowsOn(checkpoint, stats),
 				stats.FirstSeq, gone, time.Now())
 			in.RemovedAt = gone.NewestAt
 			in.LacksSince = stats.CreatedAt
@@ -388,7 +397,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 					"from there", stream)
 			}
 			in.Start, in.LacksSince = from.start, checkpoint.NewestAt
-			in.Lacks, in.LacksUnread, in.RemovedAt = from.lacks, fromErr != nil, from.removedAt
+			in.Lacks, in.LacksUnread, in.RemovedAt = from.lacks, fromErr, from.removedAt
 		}
 		return in, nil
 	}
@@ -404,13 +413,21 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	// A FLOOR SHOWS A GENERATION WHOSE RECORD THE TRIM REMOVED, so one that can't be read
 	// leaves open whether the next number is free.
 	floor, published, floorErr := readFloorsOf(ctx, c.log.fleet, []string{domain}).row(domain)
-	in.FloorUnread = floorErr != nil
-	if floorErr == nil && published && sameStream(floor.RemovedFrom, in.StreamCreatedAt) &&
-		max(floor.Floor, floor.Removed) >= in.FirstSeq {
-		in.Trim = statelog.TrimmedAt{Known: true, Generation: floor.Generation, Own: floor.By == self,
-			Floor: floor.Floor,
-			// AS [nextRemoved] TELLS IT.
-			Before: max(floor.Floor, floor.Removed) > in.LastSeq+1}
+	in.FloorUnread = floorErr
+	if floorErr == nil && published {
+		in.Trim = trimOf(floor, stats, self)
+	}
+	err = walkUntil(ctx, by, func(ctx context.Context) (walkErr error) {
+		in.Reanchors, walkErr = statelog.JudgeReanchors(ctx, running.domain, running.spec, c.log.estate().Reader(),
+			running.standing(), in)
+		return walkErr
+	})
+	if errors.Is(err, errTimeUp) {
+		return in, err
+	}
+	if err != nil {
+		return statelog.ReanchorInputs{}, reanchorUnread(err, "whether %s still is the log that the reanchors of this node's "+
+			"rows were written on couldn't be read. %s", stream, statelog.WalkRemedy(err))
 	}
 	past := pastOf(in.Generation, in.KeyedTo, in.StreamCreatedAt)
 	var candidates []string
@@ -498,6 +515,8 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	gone := func(ctx context.Context, nodes ...string) (map[string]bool, error) {
 		return c.log.goneOn(ctx, running.domain, running.spec, running.standing(), nodes, false)
 	}
+	own, ownErr := ownRow(ctx, c.log.fleet, rows, readErr, self)
+	stood := own.Domains[domain].Stood
 	in.Followed, err = statelog.FollowOf(ctx, running.domain, running.spec, enc, running.standing(),
 		c.log.estate().Reader(), in, statelog.FollowFacts{OnLog: onLog,
 			Wrote:   func(gen uint32) bool { return stamps.Of(gen, self) },
@@ -512,11 +531,15 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 				}
 				return seen
 			},
+			Stood: stood, Unread: ownErr != nil,
 			Evictions: running.evictionsOf(c.log),
 			Gone: func(ctx context.Context, node string) (bool, error) {
 				out, goneErr := gone(ctx, node)
 				return out[node], goneErr
 			}})
+	if err == nil {
+		in.ReadBefore, err = statelog.ReadBefore(ctx, c.log.estate().Reader(), running.log, in, stood)
+	}
 	if err == nil && in.Followed != nil {
 		// NOTHING UP TO THERE BECOMES VOID, so an eviction this node wrote once that generation
 		// had readmitted it counts as it does for everybody. What is past it does where these
@@ -604,6 +627,10 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		// record says so and no row of a peer's does. One of a deleted log numbers nothing here.
 		in.PassedAt = max(in.PassedAt, floor.Generation)
 	}
+	for _, row := range append(slices.Clip(rows), own) {
+		at := row.Domains[domain]
+		in.PassedAt = max(in.PassedAt, statelog.NumberUsed(at.StreamCreatedAt, at.Generation, at.Stood, in.StreamCreatedAt))
+	}
 	for gen, writer := range openers {
 		if evicted[writer] {
 			in.Abandon(gen)
@@ -620,6 +647,21 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 			"through couldn't be read, and a node of one it leaves out would wait for a decision made here", stream)
 	}
 	return in, nil
+}
+
+// ownRow is node's last row in the register, of rows where those could be read: one of another node's that this
+// build can't decode doesn't hide what node's own says.
+func ownRow(ctx context.Context, fleet coord.PositionRegister, rows []coord.NodePositions, unread error,
+	node string) (coord.NodePositions, error) {
+
+	if unread != nil {
+		row, _, err := fleet.PositionsOf(ctx, node)
+		return row, err
+	}
+	if i := slices.IndexFunc(rows, func(row coord.NodePositions) bool { return row.NodeID == node }); i >= 0 {
+		return rows[i], nil
+	}
+	return coord.NodePositions{}, nil
 }
 
 // standingPeers is where the register has every peer of self's in domain that counts.
@@ -666,6 +708,9 @@ func (s *stateLog) weighEvictions(ctx context.Context, running *runningLog, in *
 		if evicted[node] {
 			in.CameBack = append(in.CameBack, node)
 		}
+	}
+	if err == nil && len(in.ReanchoredPeers) > 0 {
+		in.Gated, err = s.gatedOn(ctx, running)
 	}
 	return err
 }
@@ -790,6 +835,14 @@ func (e *Engine) restoredTail(ctx context.Context, running *runningLog, in *stat
 	// decided names none, since the transition refuses it in its own words.
 	which, _, _ := in.Case()
 	stream := running.spec.Name
+	if in.Regained, in.Relost, err = statelog.Regained(ctx, running.domain, running.spec, enc, running.standing(), *in); err != nil {
+		return reanchorUnread(err, "what %s holds again that this node's rows went on without couldn't be read, "+
+			"so what a reanchor would lose is unknown", stream)
+	}
+	if in.Behind, err = statelog.Behind(ctx, running.domain, running.spec, enc, running.standing(), *in); err != nil {
+		return reanchorUnread(err, "what %s holds behind an earlier reanchor's record that a trim took couldn't be read, "+
+			"so what a reanchor would lose is unknown", stream)
+	}
 	if which != statelog.ReanchorRestored && which != statelog.ReanchorRepeated {
 		if in.Skipped, err = statelog.SkippedBy(ctx, running.domain, running.spec, enc, running.standing(), *in,
 			running.gonePeer(c.log)); err != nil {
@@ -829,8 +882,8 @@ func (e *Engine) restoredTail(ctx context.Context, running *runningLog, in *stat
 	if in.Unheld == nil || in.FirstSeq <= 1 {
 		return nil
 	}
-	if in.HoldsNone, err = statelog.HoldsNone(ctx, running.domain, running.spec, c.log.estate().Reader(),
-		running.standing(), in.Generation, in.FirstSeq, bound); err != nil {
+	if in.LackedBelow, err = statelog.LackedBelow(ctx, running.domain, running.spec, enc, c.log.estate().Reader(),
+		running.standing(), *in, bound); err != nil {
 		return reanchorUnread(err, "how much of what %s holds this node's rows lack couldn't be read, and what a trim "+
 			"took of that is lost too", stream)
 	}
@@ -992,13 +1045,24 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 			"`crewlet retention reanchor -stream %s` reads all of it before it asks for a confirmation", stream, stream)
 		return view, nil
 	}
+	if in.ClaimsIdentity { // BEFORE ANY REFUSAL IS WORDED, as for the verb: one says what isn't known of the other logs
+		if in.Elsewhere, err = e.reanchoredElsewhere(ctx, running); err != nil {
+			return ReanchorView{}, fmt.Errorf("engine: read who re-anchored the other logs: %w", err)
+		}
+	}
 	if view.Case, view.Cursor, err = in.Case(); err != nil {
-		view.Refusal = toldOrError(err)
+		view.Refusal = toldOrError(in.Refused(err))
 	}
 	if discarding := in.Discarding(); discarding != nil {
 		view.Discards, view.Gone, view.Discarding = in.Unheld, in.Gone(), toldOrError(discarding)
 		if in.Skipped.Newest != nil {
 			view.Discards = in.Skipped.Newest
+		}
+		if view.Discards == nil {
+			view.Discards = in.BroughtBack().Newest
+		}
+		if view.Discards == nil {
+			view.Discards = in.Behind.Newest()
 		}
 	}
 	if left == countedPart {
@@ -1009,15 +1073,22 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 	if lacking := in.Lacking(); lacking != nil {
 		view.Lacking = toldOrError(lacking)
 	}
-	if in.ClaimsIdentity {
-		if in.Elsewhere, err = e.reanchoredElsewhere(ctx, running); err != nil {
-			return ReanchorView{}, fmt.Errorf("engine: read who re-anchored the other logs: %w", err)
-		}
-	}
 	if splitting := in.Splitting(); splitting != nil {
 		view.Splitting = toldOrError(splitting)
 	}
 	return view, nil
+}
+
+// trimOf is what floor says of the log that is as log, read on node self: nothing where it is of an earlier one, or
+// says nothing of its first record.
+func trimOf(floor coord.TrimFloor, log jetstream.LogStats, self string) statelog.TrimmedAt {
+	if !sameStream(floor.RemovedFrom, log.CreatedAt) || max(floor.Floor, floor.Removed) < log.FirstSeq {
+		return statelog.TrimmedAt{}
+	}
+	return statelog.TrimmedAt{Known: true, Generation: floor.Generation, Own: floor.By == self, Floor: floor.Floor,
+		// AS [nextRemoved] TELLS IT.
+		Before: max(floor.Floor, floor.Removed) > log.LastSeq+1, Left: floor.Removed, LeftAt: floor.LeftAt,
+		Opened: statelog.Opener{Seq: floor.OpenedSeq, StoredAt: floor.OpenedAt}}
 }
 
 // pastRows is what of a log's generations is past one node's rows of it: the numbers above

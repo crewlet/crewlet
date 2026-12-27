@@ -52,7 +52,7 @@ func (a *Approver) execute(ctx context.Context, d decider, p assistantdomain.Pro
 		resp, sendErr := a.d.Dispatcher.Do(sendCtx, grant, request)
 		cancel()
 		a.d.Grants.Revoke(grant.ID())
-		out = outcomeOf(p.Tool, request, resp, sendErr)
+		out = outcomeOf(p, request, resp, sendErr)
 		out.invalidate = a.invalidation(out)
 	}
 	settleCtx, cancel := context.WithTimeout(ctx, SettleTimeout)
@@ -132,15 +132,11 @@ func refused(r wire.Refusal) outcome {
 }
 
 // actAnswer is the slice of the act route's answer a settlement reads: the
-// three-valued outcome and where the write landed.
+// three-valued outcome, where the write landed and the act tool's own receipt.
 type actAnswer struct {
-	Outcome  string  `json:"outcome"`
-	Position *string `json:"position"`
-	Receipt  struct {
-		// Key is the task a write is about, as every task receipt names it
-		// (internal/agent/builtin's receiptItem).
-		Key string `json:"key"`
-	} `json:"receipt"`
+	Outcome  string         `json:"outcome"`
+	Position *string        `json:"position"`
+	Receipt  map[string]any `json:"receipt"`
 }
 
 // outcomeOf reads a sent write's answer.
@@ -151,7 +147,7 @@ type actAnswer struct {
 // be sent, a 5xx, or an answer cut short is UNKNOWN, offered a Retry under the
 // same operation key, because whether the write landed is exactly what nobody
 // can say.
-func outcomeOf(tool string, request exec.Request, resp exec.Response, err error) outcome {
+func outcomeOf(p assistantdomain.Proposal, request exec.Request, resp exec.Response, err error) outcome {
 	switch {
 	case err != nil, resp.Truncated, resp.Status >= 500, resp.Status == 0:
 		return outcome{state: wire.ProposalUnknown}
@@ -167,7 +163,7 @@ func outcomeOf(tool string, request exec.Request, resp exec.Response, err error)
 		return out
 	}
 	out := outcome{state: wire.ProposalApplied, outcome: "applied"}
-	summary := wire.Plain("Applied")
+	receipt := wire.Receipt{Summary: wire.Plain("Applied")}
 	if json.Valid(resp.Body) && len(bytes.TrimSpace(resp.Body)) > 0 {
 		out.answer = json.RawMessage(resp.Body)
 		var stated actAnswer
@@ -182,10 +178,11 @@ func outcomeOf(tool string, request exec.Request, resp exec.Response, err error)
 			if stated.Position != nil && *stated.Position != "" {
 				out.position = *stated.Position
 			}
-			summary = receiptSummary(tool, stated.Receipt.Key)
+			receipt = receiptOf(p, stated.Receipt)
 		}
 	}
-	out.receipt = &wire.Receipt{Summary: summary, Position: out.position}
+	receipt.Position = out.position
+	out.receipt = &receipt
 	return out
 }
 
@@ -243,19 +240,24 @@ func refusalOf(request exec.Request, resp exec.Response) wire.Refusal {
 	return shown
 }
 
-// receiptSummary is an applied write's receipt in a line, naming the task it
-// is about where the act tool's own receipt names one: "Created ENG-156" for
-// a create, "Applied to ENG-156" for any other write to a task, and "Applied"
-// for a write that names none. The task is a ref, so the card links it.
-func receiptSummary(tool, key string) wire.Phrase {
+// receiptOf is an applied write's receipt from did, the act tool's own: as the
+// write's tool says it ([catalog.Tool.Receipt]), else naming the task did names
+// (internal/agent/builtin's receiptItem), a ref, so the card links it: "Created
+// ENG-156" for a create, "Applied to ENG-156" for any other write to a task, and
+// "Applied" for a write that names none.
+func receiptOf(p assistantdomain.Proposal, did map[string]any) wire.Receipt {
+	if tool, ok := catalog.Lookup(p.Tool); ok && tool.Receipt != nil && p.Card.Proposal != nil {
+		return tool.Receipt(p.Card.Proposal.Target, did)
+	}
+	key, _ := did["key"].(string)
 	task := catalog.Named(wire.ResourceTask, key, key)
 	switch {
 	case key == "":
-		return wire.Plain("Applied")
-	case strings.HasPrefix(tool, "create_"):
-		return wire.Plain("Created ").Then(task)
+		return wire.Receipt{Summary: wire.Plain("Applied")}
+	case strings.HasPrefix(p.Tool, "create_"):
+		return wire.Receipt{Summary: wire.Plain("Created ").Then(task)}
 	}
-	return wire.Plain("Applied to ").Then(task)
+	return wire.Receipt{Summary: wire.Plain("Applied to ").Then(task)}
 }
 
 // ToolDetailKey is the key the tool's own sentence about a refusal is handed to

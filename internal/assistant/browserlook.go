@@ -11,11 +11,11 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/proposal/approval"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/redact"
-	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
 // LOOK AGAIN BEFORE ACTING AGAIN (ADR-0186). An act the browser never
@@ -177,11 +177,11 @@ func (s *Service) rowFacts(ctx context.Context, read exec.Grant, st wire.PlanSte
 		return ""
 	}
 	row, onRow := rowOf(spec)
-	lane := seataccess.Lane(row["lane"])
-	if !onRow || !lane.Valid() || !keyLike(row["kind"]) || !keyLike(row["handle"]) {
+	if !onRow || !keyLike(row["kind"]) || !keyLike(row["handle"]) {
 		return ""
 	}
-	got := s.readSeat(ctx, read, row["kind"], wire.PlanSeat{Handle: row["handle"], Lane: string(lane)})
+	// A row stands on the Agents tab, so the integration is connected.
+	got := s.readSeat(ctx, read, plan.Setup{Kind: row["kind"]}, wire.PlanSeat{Handle: row["handle"], Lane: row["lane"]})
 	if got.StatusLabel == "" {
 		return ""
 	}

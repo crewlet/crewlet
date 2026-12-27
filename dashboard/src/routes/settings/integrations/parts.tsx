@@ -21,7 +21,6 @@ import {
   Text,
   type CatalogTileStatus,
 } from "@crewlethq/ui";
-import { VendorMark } from "@crewlethq/icons";
 import { ProductMark } from "@crewlethq/icons/product-mark";
 import { CheckGlyph, InfoGlyph } from "@crewlethq/icons/glyphs";
 import type { ReconcileFinding } from "~/contract/integrations.ts";
@@ -35,7 +34,10 @@ import { atVendor } from "../SetupForm.tsx";
 // THE SCREEN'S OWN SHEET, with every module of the integrations screen (its
 // directory, panes, setup form and disconnect dialog), which all reach it here.
 import "~/styles/integrations.css";
-import { FindingSubjects, docHref } from "./catalogue.tsx";
+import { FindingSubjects } from "./catalogue.tsx";
+import { integrationDocHref } from "./docs.ts";
+import { EntryMark } from "./EntryMark.tsx";
+import { storeHref } from "./store/modules.ts";
 import {
   BUCKET_WORDS,
   OWNER_WORDS,
@@ -250,7 +252,7 @@ export function IssueRow({
     <div className="int-issue" data-tone={issue.tone}>
       {showTool && (
         <IconTile size="md" tone="neutral" className="int-issue-mark">
-          <VendorMark vendor={tool.entry.vendor} size="md" />
+          <EntryMark entry={tool.entry} size="md" />
         </IconTile>
       )}
       <div className="int-issue-text">
@@ -346,20 +348,25 @@ function SettingValue({ r, value }: { r: SetupRequirement; value: string }) {
 export function BeforeYouStart({ tool }: { tool: Tool }) {
   return (
     <div className="int-before">
-      <section aria-label="What your agents can do">
-        <h3 className="t-label">Your agents can</h3>
-        <List variant="plain" className="int-checks">
-          {tool.story.does.map((line) => (
-            <List.Item key={line} leading={<CheckGlyph size="sm" aria-hidden />}>
-              {line}
-            </List.Item>
-          ))}
-        </List>
-      </section>
-      <section aria-label="How each agent gets in">
-        <h3 className="t-label">Each agent</h3>
-        <p className="t-body">{tool.story.identity}</p>
-      </section>
+      {/* A MODULE HAS NO STORY HERE: what it says of itself is on its own page. */}
+      {tool.story.does.length > 0 && (
+        <section aria-label="What your agents can do">
+          <h3 className="t-label">Your agents can</h3>
+          <List variant="plain" className="int-checks">
+            {tool.story.does.map((line) => (
+              <List.Item key={line} leading={<CheckGlyph size="sm" aria-hidden />}>
+                {line}
+              </List.Item>
+            ))}
+          </List>
+        </section>
+      )}
+      {tool.story.identity && (
+        <section aria-label="How each agent gets in">
+          <h3 className="t-label">Each agent</h3>
+          <p className="t-body">{tool.story.identity}</p>
+        </section>
+      )}
       <section aria-label="What you need">
         <h3 className="t-label">Have ready</h3>
         <List variant="numbered">
@@ -385,13 +392,21 @@ export function BeforeYouStart({ tool }: { tool: Tool }) {
   );
 }
 
-/** Docs for a tool, as a quiet link. */
+/** What an app says of itself, as a quiet link: its docs page, or a module's own page. */
 export function DocsLink({ tool }: { tool: Tool }) {
-  return (
-    <ButtonLink size="small" variant="ghost" external href={docHref(tool.entry)}>
-      How {tool.entry.name} works
+  const { doc, module, name } = tool.entry;
+  if (module) {
+    return (
+      <ButtonLink size="small" variant="ghost" href={storeHref(module.name)}>
+        About {name}
+      </ButtonLink>
+    );
+  }
+  return doc ? (
+    <ButtonLink size="small" variant="ghost" external href={integrationDocHref(doc)}>
+      How {name} works
     </ButtonLink>
-  );
+  ) : null;
 }
 
 /**
@@ -441,6 +456,7 @@ export function useDisconnect(model: Model | null) {
       stuckOn={dropping.stuckOn || undefined}
       apps={dropping.apps}
       appPath={dropping.appPath}
+      module={dropping.module}
       avatarOf={model.avatarOf}
       onClose={() => setDropping(null)}
       onDone={() => model.watch()}

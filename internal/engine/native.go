@@ -252,9 +252,9 @@ var errNoCore = errors.New("engine: Worklet, Doclet and Chatlet run over the " +
 // A NODE WITHOUT `data` builds none of it ([Engine.startRemote]). The store and
 // the fleet are not nil-checked: [New] refuses a Backends without either.
 func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Company) error {
-	// THE HARNESSES ITS BOXES RUN ON THIS HOST, before any line is sized from
-	// them: Gitlet's reserve and the runtime's limit read them.
-	e.holdHostRuns(c.Config)
+	// WHAT IT HAS THIS NODE RUN BESIDE THE ENGINE, before any line is sized from
+	// that: Gitlet's reserve and the runtime's limit read them.
+	e.holdCompanyWork(boot, c.Config)
 	// A NODE WITHOUT `data` answers its seats' tools through a node that does.
 	if !HoldsEstate(boot) {
 		if err := e.limitMemory(boot, nil); err != nil {
@@ -1367,10 +1367,7 @@ func projectLeads(o *org.Organization) map[string]string {
 	if o == nil {
 		return nil
 	}
-	leads, report := o.LeadsBy(org.Scope{
-		OfUnit: func(u *org.Unit) string { return u.Project },
-		OfRole: func(r *org.Role) string { return r.Project },
-	})
+	leads, report := o.LeadsBy(org.ProjectScope)
 	for _, unled := range report.Unled {
 		// LOUD: an item naming nobody there routes to nobody, which looks like an
 		// item nobody filed.
@@ -1389,10 +1386,7 @@ func containerLeads(o *org.Organization) doclet.Leads {
 	if o == nil {
 		return nil
 	}
-	leads, report := o.LeadsBy(org.Scope{
-		OfUnit: func(u *org.Unit) string { return u.Space },
-		OfRole: func(r *org.Role) string { return r.Space },
-	})
+	leads, report := o.LeadsBy(org.SpaceScope)
 	for _, unled := range report.Unled {
 		log.Warn("pages_container_has_no_lead", "unit", unled.Unit, "container", unled.Scope)
 	}
@@ -1550,13 +1544,14 @@ func (e *Engine) workDeps(c *Company) builtin.WorkDeps {
 		// captured chart would refuse a colleague who joined and admit one who left.
 		FleetSeat: e.FleetSeat,
 		Grants:    e.GrantDesk(),
-		ChangeRef: e.ChangeRef,
+		ChangeRef: e.codeHosts.ChangeRef,
 		Seats:     e.seatCorpus,
 		Units:     liveUnits{engine: e},
 		DefaultProject: func(handle string) string {
 			return ProjectOfSeat(e.Company().Org, handle)
 		},
-		Leads: liveLeads{engine: e},
+		Leads:      liveLeads{engine: e},
+		AskCrewlet: e.RunsAskCrewlet,
 		// Where an asker may promise to report a decision: a captured chart would
 		// admit a channel the company has since dropped.
 		Channels: liveChannels{engine: e},

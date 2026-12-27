@@ -2,13 +2,18 @@ package configapi_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/module"
 )
 
@@ -19,7 +24,11 @@ type packages struct {
 }
 
 func (p *packages) Definition(_ context.Context, _ string, m config.Module) (*module.Definition, error) {
-	return &module.Definition{Version: m.Version}, p.unread
+	return &module.Definition{Name: "tracker", Title: "Tracker", Version: m.Version, Tools: []module.Tool{{Name: "find"}},
+		People: &module.People{Label: "Tracker ID",
+			Shape: &module.Shape{Pattern: regexp.MustCompile(`\A(?:u-.+)\z`), Says: "begins with u-"}},
+		Company: module.Party{Settings: []module.Setting{
+			{Name: "triage", Kind: module.SettingAgent, Label: "Who triages", Optional: true}}}}, p.unread
 }
 
 func (p *packages) Keep(_ context.Context, modules map[string]config.Module) error {
@@ -70,5 +79,92 @@ func TestAModuleIsReadAndKeptBeforeAChangeTakesEffect(t *testing.T) {
 	}
 	if p.kept != 1 {
 		t.Errorf("kept %d packages, want the one named", p.kept)
+	}
+}
+
+// AN ANSWER SAYS WHICH SETTINGS NAME A SEAT, a module's too, which only its
+// definition knows, and so does the refusal of a change that takes the seat one
+// names: that is when a client needs it.
+func TestAnAnswerSaysWhichSettingsNameASeat(t *testing.T) {
+	t.Parallel()
+	s := newSurfaceWith(t, func(o *configapi.Options) { o.Modules = &packages{} })
+	doc := func(triage string) string {
+		return strings.TrimSuffix(trackerDoc, "}") +
+			`,"integrations":{"tracker":{"settings":{"triage":"` + triage + `"}}},"roles":[{"name":"Ada"}]}`
+	}
+	for triage, code := range map[string]int{"ada": http.StatusOK, "bob": http.StatusBadRequest} {
+		res := s.do(t, http.MethodPut, "/config?dry_run=true", doc(triage), nil)
+		var answer struct {
+			Derived config.Derived `json:"derived"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &answer); err != nil || res.Code != code {
+			t.Fatalf("%s: %d %s (%v)", triage, res.Code, res.Body, err)
+		}
+		want := []config.SeatSetting{{Path: []string{"integrations", "tracker", "settings", "triage"},
+			Integration: "Tracker", Label: "Who triages", Optional: true}}
+		if got := answer.Derived.SeatSettings; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %+v, want %+v", triage, got, want)
+		}
+	}
+}
+
+// A DISCONNECT TAKES THE LIMITS ON THE CONNECTION'S TOOLS WITH IT, from every
+// seat and unit in the same revision: one left would refuse the disconnect.
+func TestADisconnectTakesItsLimitsWithIt(t *testing.T) {
+	t.Parallel()
+	s := newSurfaceWith(t, func(o *configapi.Options) { o.Modules = &packages{} })
+	const limits = `"mcp_limits":{"tracker":{"enabled":false}}`
+	doc := strings.TrimSuffix(trackerDoc, "}") + `,"integrations":{"tracker":{}},"units":[{"name":"Money","id":"money",` + limits +
+		`,"roles":[{"name":"Ada","handle":"ada",` + limits + `,"integrations":{"tracker":{"enabled":true}}}]},` +
+		`{"name":"Support","id":"support","roles":[{"name":"Bob","handle":"bob",` + limits + `}]}]}`
+	if res := s.do(t, http.MethodPut, "/config", doc, map[string]string{"X-Summary": "connect the tracker"}); res.Code >= 300 {
+		t.Fatalf("connecting answers %d %s", res.Code, res.Body)
+	}
+	out, err := s.service().Disconnect(t.Context(), configapi.DisconnectRequest{
+		Kind: "tracker", Summary: "disconnect the tracker", By: iam.Actor{Name: "jane", Kind: iam.ActorHuman}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left := s.activeDocument(t); strings.Contains(left, "mcp_limits") || !slices.Equal(out.SeatsOff, []string{"ada"}) {
+		t.Errorf("%q were turned off and this is left:\n%s", out.SeatsOff, left)
+	}
+}
+
+// A PERSON'S ACCOUNT IS JUDGED WHERE SOMEBODY WRITES IT and refused there; one that
+// stands at fault is a warning on every other change, a disconnect of its app too, and
+// stays in the document.
+func TestAPersonsAccountIsJudgedWhereItIsWritten(t *testing.T) {
+	t.Parallel()
+	const at = "roles[0].contact.accounts.tracker"
+	doc := func(account string) string {
+		return strings.TrimSuffix(trackerDoc, "}") + `,"integrations":{"tracker":{}},"roles":[` +
+			`{"name":"Jane","kind":"human","contact":{"accounts":{"tracker":"` + account + `"}}}]}`
+	}
+	s := newSurfaceWith(t, func(o *configapi.Options) { o.Modules = &packages{} })
+	taken := func(why string, warned bool, method, body string) {
+		t.Helper()
+		res := s.do(t, method, "/config", body, summaryHeader)
+		if res.Code >= 300 {
+			t.Fatalf("%s answers %d %s", why, res.Code, res.Body)
+		}
+		if got := warnedAt(decode(t, res), at); got != warned {
+			t.Errorf("%s warns of the account: %v, want %v", why, got, warned)
+		}
+	}
+
+	taken("the first document, whose account is wrong", true, http.MethodPut, doc("jane"))
+	taken("a change of something else", true, http.MethodPatch, `{"timezone":"Europe/Berlin"}`)
+	refused := refusalOf(t, s.do(t, http.MethodPut, "/config", doc("kim"), summaryHeader), http.StatusBadRequest, "validation_error")
+	if p := problemAt(t, refused, at); !strings.Contains(p.Message, "begins with u-") {
+		t.Errorf("another wrong one is refused with %q", p.Message)
+	}
+	taken("a right one", false, http.MethodPut, doc("u-1"))
+
+	if _, err := s.service().Disconnect(t.Context(), configapi.DisconnectRequest{
+		Kind: "tracker", Summary: "disconnect the tracker", By: iam.Actor{Name: "jane", Kind: iam.ActorHuman}}); err != nil {
+		t.Fatalf("its app's disconnect is refused: %v", err)
+	}
+	if left := s.activeDocument(t); !strings.Contains(left, "u-1") {
+		t.Errorf("the account went with its app:\n%s", left)
 	}
 }

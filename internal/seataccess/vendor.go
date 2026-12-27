@@ -13,7 +13,6 @@ import (
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provision"
-	"github.com/crewlet/crewlet/internal/setup"
 )
 
 // Vendor is one integration's half of per-seat access: what it offers, the
@@ -89,9 +88,9 @@ type OpenInput struct {
 	Tokens IssuedTokens
 
 	// Reads is what the company half of the same pass already read at the
-	// vendor, handed on so the session reads it no second time: Cloudflare's
-	// inspection of the token and the account (its permission groups and
-	// zones) is one read a pass, not two. Nil where the session opens on its
+	// vendor, handed on so the session reads it no second time: Google
+	// Cloud's inspection of its projects and roles is one read a pass, not
+	// two. Nil where the session opens on its
 	// own (a preview, a migration), or the pass read nothing it can use. A
 	// session takes only its own vendor's reads and never another's.
 	Reads PassReads
@@ -107,7 +106,7 @@ type PassReads interface {
 // Session is one pass's connection to the vendor.
 type Session interface {
 	// Options is what the vendor offers on lane now: its levels in its own
-	// order, read live where the vendor lists them (Datadog roles, Jira
+	// order, read live where the vendor lists them (Jira
 	// project roles, Confluence space roles, GitLab custom roles) and from
 	// its fixed set otherwise, and the scope it lists now. A [DocumentReach]
 	// vendor's reach is the document's, which [ReadOptions] applies over
@@ -217,67 +216,35 @@ type ApplyInput struct {
 	// retire after it ([Minted.CredentialID]). Empty for an op's first step.
 	Prior []StepResult
 
-	// HandIn is the credential a person pasted for this seat ([Ask.HandIn]),
-	// empty where none was. Never logged.
-	HandIn string `json:"-"`
+	// Credential is the seat's as this op began, nil for none. Record has the new
+	// one from the step that made it, and only this still says which one it replaces.
+	Credential *Credential
 
 	// Disconnect is a step of the integration's disconnect, after which no
 	// pass reads this seat again ([SyncInput.Disconnect]).
 	Disconnect bool
-
-	// Release is a person keeping the account at the vendor ([Ask.Release]).
-	Release bool
-}
-
-// HandsIn is a session whose seat credential a person creates at the vendor
-// and pastes, because the vendor lets no credential create one: the paste
-// route checks the value with it, and the seat's sync then seals it.
-type HandsIn interface {
-	// CheckHandIn proves value fit for the seat's lane, with reads only. A
-	// [*Refusal] is the person's to fix; any other error is a fault.
-	CheckHandIn(ctx context.Context, in HandInInput) (HandedIn, error)
-}
-
-// HandInInput is one pasted credential and the seat it is for.
-type HandInInput struct {
-	Seat SeatRef
-	Lane Lane
-	Want Desired
-
-	// Record is the seat's ledger record, and Records every seat's of the
-	// kind, so a credential another seat holds is refused.
-	Record  *Record
-	Records map[string]Record
-
-	// Value is the pasted credential. Never logged or echoed.
-	Value string
-}
-
-// HandedIn is a pasted credential that passed its check.
-type HandedIn struct {
-	// Verdict is what the check found, as a person reads it.
-	Verdict setup.Verdict
-
-	// Rotate reports a replacement for a credential the seat already holds.
-	Rotate bool
-
-	// Account and AccountID are the vendor account the credential proved,
-	// and Label what the vendor shows of the credential (a token's prefix):
-	// what an audit line records in place of the value.
-	Account, AccountID, Label string
 }
 
 // StepResult is what one step did.
 type StepResult struct {
 	// AccountID and Account are set by a step that created the account: the
-	// vendor's identifier, which the ledger records, and its own name for it.
+	// vendor's identifier, which the ledger records, its own name for it, and the
+	// other ids its events name it by.
 	AccountID string
 	Account   string
+	Also      []string
 
 	// Minted are credentials the step created, which the sync seals under
 	// the seat's engine-owned names. A value that cannot be sealed is revoked
 	// through its Revoke, for every vendor.
 	Minted []Minted
+
+	// Kept are the credential fields the step sealed itself under the seat's
+	// engine-owned names, as its [Session] does whose vendor's answer is read by
+	// somebody no credential may reach. The sync records them and seals nothing.
+	// CredentialID is the vendor's for what was made ([Credential.ID]).
+	Kept         []string
+	CredentialID string
 
 	// Revoked are the fields whose sealed values this step made dead (an off
 	// that revoked the token, a rotate's old key), which the sync clears from
@@ -390,7 +357,7 @@ type Catalog struct {
 	Kind integration.Kind
 
 	// Credentials are the fields the engine seals per seat for this kind, the
-	// credential itself first: `APP_KEY` for Datadog; `TOKEN` and `EMAIL`
+	// credential itself first: `TOKEN` for GitLab; `TOKEN` and `EMAIL`
 	// for Atlassian; `BOT_TOKEN` and `SIGNING_SECRET` for Slack; `APP_KEY`
 	// and `APP_WEBHOOK_SECRET` for GitHub. Each is sealed under
 	// [Catalog.SinkName]. Empty only where every lane's credential is issued
@@ -404,6 +371,11 @@ type Catalog struct {
 
 	// Lanes are the lanes this kind grants, each with what it offers.
 	Lanes []LaneSpec
+
+	// Looks is a kind whose create may go out and never be answered, and whose
+	// session finds what became of it by a mark on the account and not by its
+	// name. The ledger then says that one was tried ([Record.Tried]).
+	Looks bool
 
 	// SignedIn is a kind whose account for a seat is whoever its credential
 	// signs in as. A person may paste another account's at any time, so the
@@ -426,6 +398,23 @@ func (c Catalog) Lane(lane Lane) (LaneSpec, bool) {
 		}
 	}
 	return LaneSpec{}, false
+}
+
+// fixed is o with what the catalog says of its lane whatever the vendor answers.
+func (c Catalog) fixed(o Options) Options {
+	if spec, ok := c.Lane(o.Lane); ok {
+		o.Scoped, o.ScopeRequired, o.ScopeWords = spec.Scoped, spec.ScopeRequired, spec.ScopeWords
+		o.Levelled, o.SignedIn = spec.Levels, c.SignedIn
+	}
+	return o
+}
+
+// ScopeWords are a scope's own words: what its entries are, a single one of them, and
+// what an agent that names none reaches.
+type ScopeWords struct {
+	Label string `json:"label"`
+	One   string `json:"one"`
+	Empty string `json:"empty,omitempty"`
 }
 
 // LaneSpec is what one lane offers, statically.
@@ -453,6 +442,10 @@ type LaneSpec struct {
 	// (config.SeatScopeRequired restates it, held equal by a test).
 	ScopeRequired bool
 
+	// ScopeWords is what a connected module calls its scope; nil for the engine's own
+	// lanes, whose words a surface has.
+	ScopeWords *ScopeWords
+
 	// CreatedBy and EnabledBy are who makes the account and who turns it
 	// back on: [ByYou] for a GitHub App's creation and a Slack install.
 	CreatedBy StepActor
@@ -463,18 +456,6 @@ type LaneSpec struct {
 	// rotate revokes the bot token and waits for a person to approve the
 	// reinstall.
 	Rotatable bool
-
-	// Releasable is whether a person may keep at the vendor an account a
-	// step waits for them to delete ([ActionRelease]): an Expo robot keeps
-	// its builds' author. False where what is kept is only a credential,
-	// which would stay live and unwatched.
-	Releasable bool
-
-	// BoxEnv is each variable the lane's tool, a CLI in the seat's executor
-	// box, reads one of the lane's credentials from, by its sealed field
-	// (Expo's EXPO_TOKEN from TOKEN); empty where its tool is a server. The
-	// engine sets each in the box of a seat on at the lane ([BoxDefaults]).
-	BoxEnv []BoxVar
 
 	// Issued is the field of a lane whose credential the engine issues at use
 	// and never seals, its variable [SinkName] of it; empty where the
@@ -525,9 +506,7 @@ func ReadOptions(ctx context.Context, v Vendor, sess Session, in OpenInput, lane
 		return Options{}, err
 	}
 	opts.Lane = lane
-	if spec, ok := v.Catalog().Lane(lane); ok {
-		opts.Scoped, opts.ScopeRequired = spec.Scoped, spec.ScopeRequired
-	}
+	opts = v.Catalog().fixed(opts)
 	opts = WithReach(opts, v, in.Config, in.Org)
 	opts.ReadAt = time.Now().UTC()
 	if g, ok := sess.(Granter); ok {
@@ -539,23 +518,15 @@ func ReadOptions(ctx context.Context, v Vendor, sess Session, in OpenInput, lane
 		if opts.Grants == nil {
 			opts.Grants = []GrantEntry{}
 		}
-		terms := GrantTermsOf(lane)
+		terms := GrantTermsOf(in.Config, lane)
 		opts.GrantWhole, opts.GrantAccount = terms.Whole, terms.Account
 	}
 	return opts, nil
 }
 
-// BoxVar is one variable a box CLI reads a seat credential from: Env, set to
-// the seat's sealed Field, one of [Catalog.Credentials].
-type BoxVar struct {
-	Field string
-	Env   string
-}
-
-// BoxDefaulter is a [Vendor] whose box needs more than its lanes' [BoxVar]s:
-// settings a CLI reads beside the seat's credentials (an organization, a
-// default project), a file holding a token issued at use, or a credential a
-// CLI beside the lane's tool reads (a code host's token for git). The engine
+// BoxDefaulter is a [Vendor] whose tool is, or comes with, a CLI in the seat's
+// box: a setting it reads (a default project), a credential it reads (a code
+// host's token for git), or a file holding a token issued at use. The engine
 // puts them in the box of every seat with one of the vendor's lanes on
 // ([BoxDefaults]).
 type BoxDefaulter interface {
@@ -626,13 +597,13 @@ type BoxSet struct {
 	// Env is each setting and its value: a literal, or a `${VAR}` reference
 	// the launch resolves. Never a secret, since a setting is not scrubbed
 	// from the run's output.
-	Env map[string]string
+	Env map[string]BoxValue
 
-	// Credentials is each variable set to one of the seat's own credentials,
-	// as the whole `${VAR}` reference of its sealed or issued name, resolved
-	// through the seat's own resolution, scrubbed from the run's output and
-	// never the harness's sign-in.
-	Credentials map[string]string
+	// Credentials is each variable that holds one of the seat's own
+	// credentials, by the `${VAR}` reference of its sealed or issued name,
+	// resolved through the seat's own resolution, scrubbed from the run's
+	// output and never the harness's sign-in.
+	Credentials map[string]BoxValue
 
 	// Files are written into the box at launch, beside the files a person's
 	// setup steps write and never into its environment, which holds at most a
@@ -641,14 +612,14 @@ type BoxSet struct {
 }
 
 // BoxFile is one file a vendor puts in a seat's box: at Path, relative to the
-// box's home, holding the whole `${VAR}` reference Ref, resolved at launch
-// through the seat's own resolution, so a credential issued at use is issued
-// there, or Ref itself where it is literal text and no reference. Its value
-// is scrubbed from the run's output as a credential's is. A reference is a
-// credential file and literal text a setting ([BoxSet]).
+// box's home, holding Content, filled at launch through the seat's own
+// resolution, so a credential issued at use is issued there. What it is filled
+// with is scrubbed from the run's output as a credential's is. One that carries
+// a secret is a credential file and any other a setting ([BoxSet]). It names no
+// home: a file is written, renewed and compared as it is.
 type BoxFile struct {
-	Path string
-	Ref  string
+	Path    string
+	Content BoxValue
 
 	// PathEnv is the variable the launch sets to this file's absolute path in
 	// the box, joined onto that box's own home, for a CLI pointed at the file
@@ -656,9 +627,13 @@ type BoxFile struct {
 	PathEnv string
 
 	// Rewritten is a file the completion poll keeps current for as long as
-	// the run lasts, where Ref names a credential issued at use, which
+	// the run lasts, where Content holds a credential issued at use, which
 	// renews under a running box; a launch alone writes the rest.
 	Rewritten bool
+
+	// Git is the host that git signs in to with this file ([GitSignIn]), nil for a
+	// file of any other use. The launch points git at it, for that host alone.
+	Git *GitHost
 }
 
 // PermissionSpec is one permission a GitHub App can hold.
@@ -741,6 +716,12 @@ type Options struct {
 	// ScopeRequired is [LaneSpec.ScopeRequired].
 	ScopeRequired bool `json:"scope_required,omitempty"`
 
+	// ScopeWords is [LaneSpec.ScopeWords], Levelled [LaneSpec.Levels] whatever Levels
+	// holds, and SignedIn [Catalog.SignedIn].
+	ScopeWords *ScopeWords `json:"scope_words,omitempty"`
+	Levelled   bool        `json:"levelled,omitempty"`
+	SignedIn   bool        `json:"signed_in,omitempty"`
+
 	// ToolServer is the mcp_servers entry a per-seat tool server for the lane
 	// is started from ([ToolServerOf]), so a remedy can name it; empty where
 	// no server reads the lane's credential.
@@ -750,19 +731,9 @@ type Options struct {
 	// lane to be rotated ([LaneSpec.Rotatable]).
 	Rotatable bool `json:"rotatable,omitempty"`
 
-	// Releasable is whether a person may keep the account at the vendor
-	// rather than delete it ([LaneSpec.Releasable]).
-	Releasable bool `json:"releasable,omitempty"`
-
 	// ActionURL is where a person takes the lane's [ByYou] steps at the
 	// vendor, which each such step drawn without one of its own carries.
 	ActionURL string `json:"action_url,omitempty"`
-	// Refused is every vendor permission no level grants that a pasted
-	// credential must not hold, and Unneeded every other one no level grants:
-	// with the levels' [Level.Grants], each permission the vendor offers is
-	// in exactly one. Nil where Crewlet grants permissions itself.
-	Refused  []string `json:"refused,omitempty"`
-	Unneeded []string `json:"unneeded,omitempty"`
 	// VendorAccount is the account, organization or team the company
 	// connected, as the vendor shows it, for a step that says where to act.
 	VendorAccount string `json:"vendor_account,omitempty"`
@@ -858,11 +829,6 @@ type StepsInput struct {
 	// vendor's own name rather than by its id. Zero where the caller read
 	// none, and a vendor then names what it can without it.
 	Options Options
-
-	// HandIn is the name a person gives what they make at the vendor for the
-	// seat ([HandInNamer]), "" where the vendor names none or the caller
-	// handed no document.
-	HandIn string
 }
 
 // NamedSteps is a vendor whose steps name its levels by the vendor's own
@@ -902,7 +868,7 @@ type Level struct {
 	// vendor ships.
 	Custom bool `json:"custom,omitempty"`
 
-	// Administers marks an administration role (D10): Datadog Admin Role,
+	// Administers marks an administration role (D10):
 	// GitLab Maintainer and Owner, Jira Administrators, Confluence Admin.
 	// DERIVED by the vendor from its own facts, never stored in the
 	// document.
@@ -917,11 +883,6 @@ type Level struct {
 	// empty where one can. A picker offers it disabled with this reason,
 	// rather than as a choice a save would only fail at.
 	Unavailable string `json:"unavailable,omitempty"`
-
-	// Grants is every vendor permission the level holds, in the vendor's own
-	// names, where a person grants them by hand at the vendor (DigitalOcean's
-	// token scopes); nil where Crewlet grants them itself.
-	Grants []string `json:"grants,omitempty"`
 }
 
 // ToolState is whether a seat can use its credential through a tool right now.

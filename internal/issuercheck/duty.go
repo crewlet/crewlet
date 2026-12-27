@@ -80,6 +80,10 @@ const (
 	// so its answer isn't lost.
 	stopsWithin = 3 * time.Second
 
+	// passEvery is how often a finished pass is written down: a twelfth of the hour
+	// it is judged against, for a write in five minutes at most.
+	passEvery = 5 * Tick
+
 	// orphanAfter is how long a record goes unnamed by any live session before it is
 	// removed: past the longest sign-in under way, whose session comes last.
 	orphanAfter = coord.SignInUnderWay
@@ -182,6 +186,9 @@ type Duty struct {
 	// told is whether the log has said that the issuer's tokens live too short.
 	told bool
 
+	// written is when a finished pass was last written down, zero for never.
+	written time.Time
+
 	// orphans is when each record no live session names was first seen so.
 	orphans map[uuid.UUID]time.Time
 
@@ -253,8 +260,13 @@ func (d *Duty) Serve(ctx context.Context) {
 	}
 }
 
-// errLost is a claim that is somebody else's now, or may be.
-var errLost = errors.New("the lease on asking the issuer again is no longer this node's")
+var (
+	// errLost is a claim that is somebody else's now, or may be.
+	errLost = errors.New("the lease on asking the issuer again is no longer this node's")
+
+	// errUnheard is a claim the store didn't answer, so who holds the lease isn't known.
+	errUnheard = errors.New("claim the lease on asking the issuer again")
+)
 
 // Step is one tick: claim the lease and, while it is held, one pass.
 func (d *Duty) Step(ctx context.Context) error {
@@ -270,7 +282,7 @@ func (d *Duty) Step(ctx context.Context) error {
 		if err == nil {
 			d.left()
 		}
-		d.forget()
+		d.lost(err)
 		return err
 	}
 	if taken && (d.long(d.since) || d.long(d.shut)) {
@@ -281,7 +293,7 @@ func (d *Duty) Step(ctx context.Context) error {
 	}
 	if passed := d.pass(ctx, taken); passed != nil {
 		if errors.Is(passed, errLost) {
-			d.forget()
+			d.lost(passed)
 		}
 		err = errors.Join(err, passed)
 	}
@@ -298,6 +310,19 @@ func (d *Duty) left() {
 	}
 }
 
+// lost gives up this holding, by what became of the claim. WHERE NOBODY ANSWERED IT WHAT
+// WAS FOUND STANDS, or a store that takes no write would clear the alarm that says so. An
+// answer not kept yet is said whoever holds the lease, since its token is only here.
+func (d *Duty) lost(why error) {
+	found := Standing{}
+	if errors.Is(why, errUnheard) {
+		found = d.Standing()
+	}
+	d.forget()
+	found.Unkept = len(d.unkept)
+	d.publish(found)
+}
+
 // forget drops what holds for one holding of the lease. What was refused stays known, and
 // is asked about again at once. THE NEXT HOLDING BEGINS WITH SOMEBODY ELSE THAN THE PROBE,
 // which may be the only one the issuer is silent about.
@@ -311,7 +336,7 @@ func (d *Duty) forget() {
 	}
 	d.orphans = map[uuid.UUID]time.Time{}
 	d.alone, d.told, d.probe, d.probed, d.doubt = true, false, uuid.Nil, 0, uuid.Nil
-	d.since, d.shut = time.Time{}, time.Time{}
+	d.since, d.shut, d.written = time.Time{}, time.Time{}, time.Time{}
 	d.publish(Standing{})
 }
 
@@ -338,6 +363,7 @@ func (d *Duty) handOn(ctx context.Context) error {
 	// without an answer has one ([Duty.ask]).
 	log.DebugContext(ctx, "issuer_check_handed_on", "unanswered", d.long(d.since), "unopened", d.long(d.shut))
 	found := d.Standing()
+	found.Unkept = len(d.unkept)
 	d.left()
 	d.forget()
 	d.publish(found)
@@ -354,7 +380,7 @@ func (d *Duty) renew(ctx context.Context, wanted bool) (bool, error) {
 	held, err := d.o.Claim(ctx, wanted)
 	if err != nil {
 		return wanted && at.Sub(d.claimed) < LeaseTTL-askFor-writeFor-endFor,
-			fmt.Errorf("claim the lease on asking the issuer again: %w", err)
+			fmt.Errorf("%w: %w", errUnheard, err)
 	}
 	d.claimed = time.Time{}
 	if held {
@@ -391,7 +417,8 @@ func (s *signIn) answered() fleettime.Proved {
 // pass asks about every sign-in that is due, then ends those whose time is over. Where
 // the store hasn't taken every answer at hand, nobody is asked.
 func (d *Duty) pass(ctx context.Context, taken bool) error {
-	all, err := d.load(ctx)
+	began := d.o.Fleet.Proved()
+	all, whole, err := d.load(ctx)
 	if err != nil {
 		return err
 	}
@@ -412,13 +439,21 @@ func (d *Duty) pass(ctx context.Context, taken bool) error {
 	var failed error
 	left := d.o.Grace() + coord.IssuerCheckEvery
 	standing, shut := Standing{Held: true, Refusal: refusal}, false
+	undecided, answers := !whole, latest(all).Fresh(d.o.Fleet, coord.IssuerCheckEvery)
 	for _, s := range all {
 		if s.sessions == nil {
 			continue
 		}
 		standing.count(s, d)
-		shut = shut || d.tried[s.id].bad == wordSealed
-		if s.answered().Fresh(d.o.Fleet, left) || !d.given(s) {
+		bad := d.tried[s.id].bad
+		shut = shut || bad == wordSealed
+		if s.answered().Fresh(d.o.Fleet, left) {
+			continue
+		}
+		if !d.given(s) {
+			// NOT FOR A TROUBLE OF ITS OWN, or one person's would raise the alarm, and
+			// cost each other sign-in the issuer hasn't confirmed a `503` ([Watch]).
+			undecided = undecided || bad == wordNone || !answers
 			continue
 		}
 		// ASKED OF THE LEADER, since a list may come from a replica that has not heard of
@@ -428,6 +463,7 @@ func (d *Duty) pass(ctx context.Context, taken bool) error {
 			failed = errors.Join(failed, fmt.Errorf("read what sign-in %s is asked with: %w", s.id, err))
 			continue
 		case found != s.filed || now.Version != s.record.Version:
+			undecided = true
 			continue
 		}
 		why := WhySilent
@@ -443,7 +479,24 @@ func (d *Duty) pass(ctx context.Context, taken bool) error {
 	}
 	standing.Unkept = len(d.unkept)
 	d.publish(standing)
-	return failed
+	if failed != nil || undecided || standing.SignIns == 0 {
+		return failed
+	}
+	return d.finished(ctx, began)
+}
+
+// finished writes down that a pass begun at began went through every sign-in: what every
+// node goes by ([Watch]).
+func (d *Duty) finished(ctx context.Context, began fleettime.Proved) error {
+	now := d.o.Now()
+	if !d.written.IsZero() && now.Sub(d.written) < passEvery {
+		return nil
+	}
+	if err := d.o.Records.PutIssuerPass(ctx, coord.IssuerPass{Finished: began}); err != nil {
+		return fmt.Errorf("write down that the sign-ins were gone through: %w", err)
+	}
+	d.written = now
+	return nil
 }
 
 // latest is the last good answer any node had to an ask, about anybody. A RECORD AS THE
@@ -556,25 +609,29 @@ func (d *Duty) settle(heard map[word]bool) {
 
 // load reads the live sessions and the records, by sign-in, and removes the records
 // nothing names. ONE SESSION THIS BUILD CAN'T READ is left out, the others gone on
-// with, and no record is removed by a list that lacks it.
-func (d *Duty) load(ctx context.Context) ([]*signIn, error) {
+// with, and no record is removed by a list that lacks it. It reports whether the rows
+// it read hold every session there was.
+func (d *Duty) load(ctx context.Context) ([]*signIn, bool, error) {
 	// THE RECORDS FIRST: a sign-in writes its record before its session, so one read
 	// second would show a session whose record was not there yet.
 	records, err := d.o.Records.ListIssuerChecks(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read what the issuer is asked with: %w", err)
+		return nil, false, fmt.Errorf("read what the issuer is asked with: %w", err)
 	}
 	sessions, whole, err := d.o.Sessions(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read the sessions the issuer is asked about: %w", err)
+		return nil, false, fmt.Errorf("read the sessions the issuer is asked about: %w", err)
 	}
 	var all []*signIn
+	read := true
 	by := map[uuid.UUID]*signIn{}
 	for _, s := range sessions {
 		id, err := uuid.Parse(s.Check.ID)
 		if err != nil {
-			log.WarnContext(ctx, "issuer_check_session_unread", "session", s.Lineage, "error", err.Error())
-			whole = false
+			if s.Check.ID != "" { // else the rows' reader has said so
+				log.WarnContext(ctx, "issuer_check_session_unread", "session", s.Lineage, "error", err.Error())
+			}
+			read = false
 			continue
 		}
 		if by[id] == nil {
@@ -607,7 +664,7 @@ func (d *Duty) load(ctx context.Context) ([]*signIn, error) {
 			delete(d.tried, id)
 		}
 	}
-	return all, d.sweep(ctx, orphans, whole)
+	return all, whole, d.sweep(ctx, orphans, whole && read)
 }
 
 // sweep removes each record no live session has named for [orphanAfter], which only a
@@ -981,9 +1038,10 @@ func (d *Duty) end(ctx context.Context, s *signIn, why Why) error {
 }
 
 // Standing is what the holder knows of the issuer, for `/health` and its alarm; the
-// zero value is a node that doesn't hold the duty.
+// zero value is a node that doesn't hold the duty. One that lost it keeps Unkept, and the
+// rest too while nobody can say who has it.
 type Standing struct {
-	// Held is whether this node holds the duty.
+	// Held is whether this node holds the duty, or did when it last heard.
 	Held bool
 	// SignIns is how many sign-ins have a live session, Unanswered how many of them
 	// have had no good answer for [coord.IssuerCheckEvery], and Unasked how many have

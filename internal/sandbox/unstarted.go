@@ -13,7 +13,9 @@ import (
 // resume in words this build does not know. Two questions, each its own answer.
 // DOES A RUN COUNT AGAINST ITS SESSION? Only one that never began its turn
 // ([Result.NotStarted]), on the turn's end ([executorkeep.Ending.Unstarted]): the
-// second in a row sets the session ASIDE and relaunches the round in a fresh one.
+// second in a row sets the session ASIDE and relaunches the round in a fresh one,
+// and so does one alone whose harness refused for what a person can undo
+// ([Result.ResumeWithheld]), which the next run would only meet again.
 // IS THE SESSION SET ASIDE RETIRED, and the fresh one kept in its place? Only if
 // the fresh run's model ANSWERED ([Result.reached]); one that ends as the two did
 // clears the session. A run between the two, its turn begun and no answer, does
@@ -134,6 +136,9 @@ func startMark(run PendingRun, result Result, known bool) (mark *UnstartedMark, 
 	switch {
 	case failed:
 		next.Times = min(before+1, executorkeep.UnstartedLimit)
+		if result.ResumeWithheld {
+			next.Times = executorkeep.UnstartedLimit
+		}
 		next.Aside, next.Entry = next.Times == executorkeep.UnstartedLimit, run.Launch.ProviderKey
 	case result.reached() && before > 0:
 		next.Times = 0

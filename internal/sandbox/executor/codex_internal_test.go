@@ -263,9 +263,9 @@ func TestACodexRunReadsAsCappedOnlyOnTheHelpersMarkAndAnInterrupt(t *testing.T) 
 func TestAHeldCodexRunsLostServerIsWhatItFailedOf(t *testing.T) {
 	t.Parallel()
 	started := `{"type":"thread.started","thread_id":"x"}` + "\n"
-	note := `{"type":"` + codexNoteEvent + `"}` + "\n"
+	note := `{"type":"` + noteTurnEvent + `"}` + "\n"
 	failed := `{"type":"turn.failed","error":{"message":"stream disconnected"}}` + "\n"
-	lost := `{"type":"` + codexHoldLostEvent + `"}` + "\n"
+	lost := `{"type":"` + holdLostEvent + `"}` + "\n"
 	helper := `{"type":"` + codexHelperLostEvent + `"}` + "\n"
 	for name, stream := range map[string]string{
 		"the turn's failure, then the loss": started + note + failed + lost,
@@ -291,9 +291,9 @@ func TestAHeldCodexRunsLostServerIsWhatItFailedOf(t *testing.T) {
 func TestACodexNoteIsGivenOnceItsTurnStarts(t *testing.T) {
 	t.Parallel()
 	started := `{"type":"thread.started","thread_id":"x"}` + "\n"
-	note := func(n int) string { return fmt.Sprintf(`{"type":"%s","said":%d}`, codexNoteEvent, n) + "\n" }
+	note := func(n int) string { return fmt.Sprintf(`{"type":"%s","said":%d}`, noteTurnEvent, n) + "\n" }
 	further := `{"type":"` + codexFurtherEvent + `"}` + "\n"
-	failed := `{"type":"` + codexNoteFailedEvent + `"}` + "\n"
+	failed := `{"type":"` + noteTurnFailedEvent + `"}` + "\n"
 	turn := `{"type":"turn.started"}` + "\n"
 	done := `{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}` + "\n"
 	for name, c := range map[string]struct {
@@ -352,10 +352,10 @@ func testFailedTurnUnder(t *testing.T, argv []string, errText string) {
 		said         string
 	}{
 		"a dial taken":        {2, 0, false, ""},
-		"a dial refused":      {2, codexHoldLost, true, ""},
+		"a dial refused":      {2, holdLostStatus, true, ""},
 		"no telling":          {2, 1, false, errText},
 		"a refused flag line": {2, 2, false, errText},
-		"a turn over no work": {0, codexHoldLost, false, ""},
+		"a turn over no work": {0, holdLostStatus, false, ""},
 	} {
 		paths := Paths{Home: t.TempDir()}
 		if err := os.MkdirAll(paths.WorkDir(), 0o750); err != nil {
@@ -365,7 +365,7 @@ func testFailedTurnUnder(t *testing.T, argv []string, errText string) {
 		helper := fmt.Sprintf("#!/bin/sh\n: > %s\nprintf '%%s' %s >&2\nexit %d\n", shellword.Quote(asked),
 			shellword.Quote(errText), c.status)
 		writeHostProgram(t, paths.CodexNoteHelper(), []byte(helper), 0o700)
-		script := fmt.Sprintf(`tf=%s; tk=%d; `, codexNoteFailedEvent, c.held) + codexTurnLost(paths) +
+		script := fmt.Sprintf(`tf=%s; tk=%d; `, noteTurnFailedEvent, c.held) + codexTurnLost(paths) +
 			`printf '{"type":"%s"}\n' "$tf"`
 		out, err := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", script)...).Output() //nolint:gosec // the case's own script
 		if err != nil {
@@ -377,7 +377,7 @@ func testFailedTurnUnder(t *testing.T, argv []string, errText string) {
 		stream := `{"type":"thread.started","thread_id":"x"}` + "\n" +
 			`{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"done"}}` + "\n" +
 			`{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}` + "\n" +
-			`{"type":"` + codexNoteEvent + `"}` + "\n" +
+			`{"type":"` + noteTurnEvent + `"}` + "\n" +
 			`{"type":"turn.failed","error":{"message":"stream disconnected"}}` + "\n" + string(out)
 		res := Codex{}.Parse([]byte(stream))
 		if c.lost != (res.Error == codexHoldLostWords) || c.lost == res.Success {

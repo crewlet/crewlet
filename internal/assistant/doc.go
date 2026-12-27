@@ -108,15 +108,48 @@
 // error, never an interrupted the record does not say. Everything a resume can
 // fail on is read before its resume record lands.
 //
-// # One model, the API as its read surface, no deep work (ADR-0163)
+// # One model, and the API as its read surface (ADR-0163)
 //
 // Ask Crewlet runs on the one entry `assistant.model` names, under bounds that
-// are constants, with the harness's own web and local tools turned off when
-// the engine builds the run, whatever the entry says. It reads through the
-// generic read of the API's own routes, hands a task too large for a turn to
-// an agent as a work item, and reads the web only through the engine, at
-// addresses the conversation was given. ADR-0163 supersedes the deep work and
-// listed hosts described below (ADR-0054, ADR-0151).
+// are constants, as a helper's run: the harness's own web and local tools are
+// turned off when the engine builds it, whatever the entry says. It reads
+// through the generic read of the API's own routes, and the web only through
+// the engine, at addresses the conversation was given, never from a list of hosts
+// (ADR-0151). The images a question carries are handed to the model beside its
+// prompt, where its harness takes them.
+//
+// # The turn's box (ADR-3944)
+//
+// Where the node makes one, each run of the turn's model goes into a container of
+// its own with the harness's shell and files, closed to everything but that model
+// and the turn's tools. The engine makes it, or runs the harness on the host as
+// ever, and tells the model which through [Box]. A box is only a place to work:
+// the grant, the fence, the taint and the approval are what they are without one,
+// since nothing in it reaches Crewlet but the same tools. It is the turn's own run,
+// where the deep work of ADR-0054 was a second one beside it.
+//
+// box.go is what goes in and out: an answer too long for the model, as a file it can
+// search, and the harness's own calls, as steps (own_box). boxfiles.go is what
+// waits from one answer to the next, in this process's memory for an hour. It
+// taints the turn that begins with it as it tainted the one that left it, is not
+// given back once an app it was read through is lost, and is not kept at all from
+// a turn that read a web page, whose rule ([turn.onSubject]) would else hold the
+// next question for a file its model may never open.
+//
+// # Whose work a request is (ADR-3868)
+//
+// One question decides, and stands in every prompt but a plan step's run
+// ([scopeBlock]): who knows enough to do it well. Crewlet itself, what the
+// records say and a change the person described in full are the turn's own; the
+// rest is the agent's or the colleague's whose work it is. No list of cases
+// stands beside the question, which would be wrong about the first request
+// nobody thought of.
+//
+// The chat goes on with them: a direct message from the person
+// (`hand_over_chat`), whose receipt opens that conversation in the tab it was
+// approved in ([wire.Receipt.Open]). A turn not offered that proposes a task
+// that is theirs to answer ([handOverTool]), the order the dashboard's own
+// Message on a seat takes.
 //
 // # A write is a proposal
 //
@@ -133,15 +166,6 @@
 // and for a setup page "connect") and names the place the link opens; the
 // page context, a read's answer and the model's call never count. One card
 // per answer at most, and the drawer opens it only in the tab that asked.
-//
-// # One model, and no tool of its own
-//
-// A turn runs on the one model the company assigns (`assistant.model`), as a
-// helper's run whose harness keeps no tool of its own, and hands no task to a
-// harness running tools of its own (ADR-0054's deep work is gone): a task that
-// needs a shell, files or many hours becomes a task proposed for one of the
-// company's agent seats. The images a question carries are handed to the model beside
-// its prompt, where its harness takes them.
 //
 // # A plan step in the person's desktop browser (ADR-0186)
 //

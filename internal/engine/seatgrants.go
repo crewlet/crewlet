@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -162,7 +163,7 @@ func (d grantDesk) Offer(ctx context.Context, handle string, lane seataccess.Lan
 	var want seataccess.Desired
 	for _, seat := range seataccess.SeatsOf(company.Config) {
 		if seat.Handle == handle {
-			want, _ = seataccess.DesiredOf(seat.Role, lane)
+			want, _ = seataccess.DesiredOf(company.Config, seat.Role, lane)
 		}
 	}
 	for _, o := range d.e.seatOffers(ctx, lane.Kind(), company.Config, company.Org, "", d.e.companyManaged) {
@@ -184,6 +185,14 @@ func (d grantDesk) File(ctx context.Context, req seataccess.GrantRequest) error 
 	}
 	d.e.publishGrantChanged(ctx, grantEvent{kind: req.Kind, lane: req.Lane, handle: req.Handle,
 		change: types.GrantRequested, grant: req.Grant(false, d.e.FleetTime()), request: req.ID, at: req.AskedAt})
+	return nil
+}
+
+// Company implements builtin.GrantDesk.
+func (d grantDesk) Company() *config.Company {
+	if company := d.e.Company(); company != nil {
+		return company.Config
+	}
 	return nil
 }
 
@@ -214,8 +223,8 @@ func (d grantDesk) Granted(ctx context.Context, handle, id string, permanent boo
 		if seat.Handle != handle {
 			continue
 		}
-		for _, lane := range seataccess.GrantLanes() {
-			want, _ := seataccess.DesiredOf(seat.Role, lane)
+		for _, lane := range seataccess.GrantLanes(company.Config) {
+			want, _ := seataccess.DesiredOf(company.Config, seat.Role, lane)
 			for _, g := range want.Grants {
 				if g.Request == id && g.Live(fleet) && (g.ExpiresAt == nil) == permanent {
 					return true, nil
@@ -285,13 +294,13 @@ func (e *Engine) LapsedGrants(ctx context.Context) ([]seataccess.GrantChange, er
 	}
 	fleet := e.FleetTime()
 	var out []seataccess.GrantChange
-	for _, lane := range seataccess.GrantLanes() {
+	for _, lane := range seataccess.GrantLanes(company.Config) {
 		records, err := ledger.Records(ctx, lane.Kind())
 		if err != nil {
 			return nil, err
 		}
 		for _, seat := range seataccess.SeatsOf(company.Config) {
-			want, _ := seataccess.DesiredOf(seat.Role, lane)
+			want, _ := seataccess.DesiredOf(company.Config, seat.Role, lane)
 			held := records[seat.Handle].Lanes[lane].Observed
 			var lapsed []seataccess.Grant
 			for _, g := range want.Grants {

@@ -2,6 +2,7 @@ package org
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -378,13 +379,13 @@ func TestContactNormalization(t *testing.T) {
 			t.Parallel()
 			got := tc.in
 			got.Normalize()
-			if got != tc.want {
+			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("Normalize() = %+v, want %+v", got, tc.want)
 			}
 			// Idempotent: normalisation runs on every config apply.
 			again := got
 			again.Normalize()
-			if again != got {
+			if !reflect.DeepEqual(again, got) {
 				t.Errorf("second Normalize() changed %+v to %+v", got, again)
 			}
 		})
@@ -418,19 +419,23 @@ func TestContactRejectsEmbeddedEnvRefs(t *testing.T) {
 	}
 }
 
+// reached is ids as the pairs these tests compare: the transport, and the id there.
+func reached(ids []Identity) []string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = string(id.Transport) + " " + id.ExternalID
+	}
+	return out
+}
+
 // TestResolvedIdentitiesEnumeration pins the transport table: one Atlassian
 // account id answers for both Jira and Confluence, and the order is the one
 // registration and rendering walk.
 func TestResolvedIdentitiesEnumeration(t *testing.T) {
 	t.Parallel()
 	c := HumanContact{SlackUserID: "U1", AtlassianAccountID: "abc", GitHubLogin: "jane"}
-	got := c.ResolvedIdentities(lookupFrom(nil))
-	want := []Identity{
-		{TransportSlack, "U1"},
-		{TransportJira, "abc"},
-		{TransportConfluence, "abc"},
-		{TransportGitHub, "jane"},
-	}
+	got := reached(c.ResolvedIdentities(lookupFrom(nil)))
+	want := []string{"slack U1", "jira abc", "confluence abc", "github jane"}
 	if !slices.Equal(got, want) {
 		t.Errorf("ResolvedIdentities() = %v, want %v", got, want)
 	}
@@ -442,8 +447,8 @@ func TestResolvedIdentitiesEnumeration(t *testing.T) {
 func TestIdentitiesAreConfigVerbatim(t *testing.T) {
 	t.Parallel()
 	c := HumanContact{SlackUserID: "U1", GitLabUsername: "${GL_FOUNDER_USERNAME}"}
-	want := []Identity{{TransportSlack, "U1"}, {TransportGitLab, "${GL_FOUNDER_USERNAME}"}}
-	if got := c.Identities(); !slices.Equal(got, want) {
+	want := []string{"slack U1", "gitlab ${GL_FOUNDER_USERNAME}"}
+	if got := reached(c.Identities()); !slices.Equal(got, want) {
 		t.Errorf("Identities() = %v, want %v", got, want)
 	}
 	if got := (*HumanContact)(nil).Identities(); got != nil {
@@ -455,8 +460,8 @@ func TestResolvedIdentitiesResolveThenNormalize(t *testing.T) {
 	t.Parallel()
 	c := HumanContact{SlackUserID: "U1", GitLabUsername: "${GL_FOUNDER_USERNAME}"}
 	env := lookupFrom(map[string]string{"GL_FOUNDER_USERNAME": " Jane.Doe-0000 "})
-	got := c.ResolvedIdentities(env)
-	want := []Identity{{TransportSlack, "U1"}, {TransportGitLab, "jane.doe-0000"}}
+	got := reached(c.ResolvedIdentities(env))
+	want := []string{"slack U1", "gitlab jane.doe-0000"}
 	if !slices.Equal(got, want) {
 		t.Errorf("ResolvedIdentities() = %v, want %v", got, want)
 	}
@@ -478,8 +483,8 @@ func TestResolvedIdentitiesOmitUnresolved(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := c.ResolvedIdentities(tc.env)
-			if !slices.Equal(got, []Identity{{TransportSlack, "U1"}}) {
+			got := reached(c.ResolvedIdentities(tc.env))
+			if !slices.Equal(got, []string{"slack U1"}) {
 				t.Errorf("ResolvedIdentities() = %v, want only the slack identity", got)
 			}
 		})
@@ -540,9 +545,9 @@ func TestASeatsCeilingIsOneTokenOrMoreUnderAWindow(t *testing.T) {
 		says     string
 	}{
 		"a day of 0": {TokenCeilings{period.Day: 0}, []any{"token_budget", "day"},
-			ErrTokenCeiling, "remove `token_budget.day` for no daily ceiling"},
+			ErrCeiling, "remove `token_budget.day` for no daily ceiling"},
 		"a negative week": {TokenCeilings{period.Week: -5, period.Month: 10},
-			[]any{"token_budget", "week"}, ErrTokenCeiling,
+			[]any{"token_budget", "week"}, ErrCeiling,
 			"remove `token_budget.week` for no weekly ceiling"},
 		"a year": {TokenCeilings{period.Period("year"): 5},
 			[]any{"token_budget", "year"}, ErrUnknownWindow,
@@ -577,7 +582,7 @@ func TestASeatsCeilingIsOneTokenOrMoreUnderAWindow(t *testing.T) {
 	}
 	// A HUMAN SEAT'S BUDGET IS REFUSED WHOLE, once.
 	err := human(func(r *Role) { r.TokenBudget = TokenCeilings{period.Day: 0} }).Validate()
-	if !errors.Is(err, ErrHumanSeatField) || errors.Is(err, ErrTokenCeiling) {
+	if !errors.Is(err, ErrHumanSeatField) || errors.Is(err, ErrCeiling) {
 		t.Errorf("a human seat's 0 ceiling = %v, want the human-seat conflict alone", err)
 	}
 }

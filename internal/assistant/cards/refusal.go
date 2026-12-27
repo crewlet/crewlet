@@ -119,7 +119,7 @@ var codeSentences = map[string]string{
 	"reassignment_budget": "It has been handed between seats as often as it may be. A person has to pick it up now.",
 	"inbox_full":          "The inbox holds as many marks as it may. Mark everything up to here read first.",
 	"notes_full":          "The turn already holds as many notes as it can before it reads them. Send it again once it has read them, at its next step.",
-	"notes_spent":         "The turn has taken as many notes as a turn takes. Put the rest on its work item.",
+	"notes_spent":         "The turn or meet has taken as many messages from people as one takes. Put the rest on the work item.",
 	"not_running":         "It is not running any more, or not waiting for this.",
 	"quota_exceeded":      "The company has used all the storage its quota allows.",
 	"artifact_trashed":    "It is in the trash. Restore it first.",
@@ -180,6 +180,8 @@ func askedMissing(r wire.Refusal) string {
 		if r.Integration != "" {
 			return "Ask Crewlet asked for access that is not set up " + on + "."
 		}
+		return "Ask Crewlet asked for an integration that is not set up here."
+	case string(httpjson.CodeUnknownKind):
 		return "Ask Crewlet asked for an integration that is not set up here."
 	}
 	return "Ask Crewlet asked for something that is not here."

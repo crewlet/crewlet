@@ -51,6 +51,14 @@ func AssistantInstructions(e *Engine) assistant.Instructions {
 	}
 }
 
+// RunsAskCrewlet reports whether the company this node runs now assigns Ask
+// Crewlet a model, so a tool may send a person to it
+// ([builtin.WorkDeps.AskCrewlet]).
+func (e *Engine) RunsAskCrewlet() bool {
+	c := e.Company()
+	return c != nil && c.Config.Assistant.On()
+}
+
 // AssistantModels is the assistant's model off the company this node runs
 // NOW, per turn.
 func AssistantModels(e *Engine) assistant.Models { return assistantModels{e: e} }
@@ -64,8 +72,11 @@ type assistantModels struct{ e *Engine }
 // use, as the person's spend on the operator stage. A round is charged by the
 // turn's own meter ([AssistantBudget]), so it is counted once; a call beside
 // the rounds carries that meter on use, charged here.
-func (m assistantModels) Model(_ context.Context, person iam.Principal,
-	use auxspend.Use) (llm.Provider, string, error) {
+//
+// box is what the turn brings to the box that its runs go into, nil for a call that needs
+// none: each member of the model has its own, or answers without (assistantbox.go).
+func (m assistantModels) Model(_ context.Context, person iam.Principal, use auxspend.Use,
+	box *assistant.Box) (llm.Provider, string, error) {
 
 	if err := use.Validate(); err != nil {
 		return nil, "", err
@@ -88,6 +99,9 @@ func (m assistantModels) Model(_ context.Context, person iam.Principal,
 		meter = use.Budget
 	}
 	provider, err := picked.called(func(key string, inner llm.Provider) llm.Provider {
+		if box != nil {
+			inner = questionRun{e: m.e, c: c, key: key, plain: inner, box: box, boxed: entryInBox}
+		}
 		return recordedProvider{inner: inner, key: key, use: use, seat: seat, meter: meter,
 			ledger: m.e.auxSpend, zone: basisOf(c, nil).zone, now: m.e.now, clock: m.e.budgetClock,
 			fleet: picked.fleet, begin: picked.inFlight(m.e.ledger, key)}

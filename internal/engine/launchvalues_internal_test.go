@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -192,11 +193,28 @@ func TestALaunchsReadOutlastsEveryIssuersRequest(t *testing.T) {
 	t.Parallel()
 	for vendor, bound := range map[string]time.Duration{
 		"AWS": awsint.ClientTimeout, "Google": googleauth.ClientTimeout, "GitHub": github.ClientTimeout,
+		"a module's vendor": call.Timeout,
 	} {
 		if launchReadBound < bound {
 			t.Errorf("a launch's read is cut after %v, before %s's client gives up on one request (%v)",
 				launchReadBound, vendor, bound)
 		}
+	}
+}
+
+// A FILE THAT LOST ONE OF ITS CREDENTIALS IS KEPT NO LONGER, though the other is good: the
+// box empties it, or the job would read what its vendor took away.
+//
+// Mutation: go by the first of them.
+func TestAFileOfTwoCredentialsIsKeptForBoth(t *testing.T) {
+	t.Parallel()
+	files := []issuedFile{
+		{names: []string{"GOOD", "GONE"}, paths: []string{"both"}},
+		{names: []string{"GOOD"}, paths: []string{"one", "another"}},
+	}
+	want := map[string]bool{"both": false, "one": true, "another": true}
+	if got := issuedFilesNow(files, map[string]bool{"GONE": true, "GOOD": false}); !maps.Equal(got, want) {
+		t.Errorf("the box keeps %v, want %v", got, want)
 	}
 }
 
@@ -376,9 +394,9 @@ func TestEveryNameALaunchReadsIsJudgedFirst(t *testing.T) {
 	source := &readNames{names: map[string]bool{}}
 	e := &Engine{environ: source, issuers: []seatIssuer{}, boxSupply: func(*config.Company, string) []seataccess.BoxDefault {
 		return []seataccess.BoxDefault{
-			{Kind: fakeCloud, Env: "CLOUD_TOKEN", Value: "${CLOUD_CREDENTIAL}", Credential: true},
-			{Kind: fakeCloud, Env: "CLOUD_REGION", Value: "${CLOUD_SETTING}"},
-			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: ".cloud/token", Ref: "${CLOUD_FILE}"}},
+			{Kind: fakeCloud, Env: "CLOUD_TOKEN", Value: seataccess.BoxRef("${CLOUD_CREDENTIAL}"), Credential: true},
+			{Kind: fakeCloud, Env: "CLOUD_REGION", Value: seataccess.BoxRef("${CLOUD_SETTING}")},
+			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: ".cloud/token", Content: seataccess.BoxContent("${CLOUD_FILE}")}},
 		}
 	}}
 	e.epoch.current.Store(c)

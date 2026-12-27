@@ -3,11 +3,13 @@ package engine
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/setup"
 )
 
 // syncingNow is what an access answer reads for kind's Syncing.
@@ -15,6 +17,29 @@ func syncingNow(a *SeatAccessAPI, kind integration.Kind) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.running[kind].n > 0
+}
+
+// awsCompany connects AWS, with one agent on it.
+func awsCompany(t *testing.T) *Company {
+	t.Helper()
+	return specCompany(t, `
+name: Acme
+providers:
+  sandbox: {fake: true}
+  llm:
+    zulu:
+      model: claude-sonnet-5
+integrations:
+  aws:
+    enabled: true
+    provisioning: {slug: acme, home_region: us-east-2, certificate_authority: "${AWS_CERTIFICATE_AUTHORITY}"}
+roles:
+  - name: SRE
+    handle: sre
+    llm: zulu
+    integrations:
+      aws: {enabled: true, level: operate}
+`)
 }
 
 // EVERY ACCESS SYNC ENDS IN ITS FOLLOW-UP, AND READS AS SYNCING UNTIL IT DOES.
@@ -29,27 +54,7 @@ func syncingNow(a *SeatAccessAPI, kind integration.Kind) bool {
 // runs, and a case here fails.
 func TestAnAccessSyncEndsInItsFollowUpWhileItStillReadsAsSyncing(t *testing.T) {
 	t.Parallel()
-	company := specCompany(t, `
-name: Acme
-seat_access_migrated: [datadog]
-providers:
-  sandbox: {fake: true}
-  llm:
-    zulu:
-      model: claude-sonnet-5
-integrations:
-  datadog:
-    enabled: true
-    route_to: sre
-    webhook_token: "${DATADOG_WEBHOOK_TOKEN}"
-    provisioning: {site: datadoghq.com, api_key: "${DATADOG_API_KEY}", app_key: "${DATADOG_APP_KEY}"}
-roles:
-  - name: SRE
-    handle: sre
-    llm: zulu
-    integrations:
-      datadog: {enabled: true, role: role-std}
-`)
+	company := awsCompany(t)
 	for name, afterSave := range map[string]bool{"an action": false, "a save": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -58,8 +63,8 @@ roles:
 			fleet := func(context.Context) (*config.Company, string, error) {
 				return company.Config, "rev-1", nil
 			}
-			api := e.SeatAccessAPI(fleet, nil, func() bool { return false })
-			kind := integration.KindDatadog
+			api := e.SeatAccessAPI(fleet, func() bool { return false })
+			kind := integration.KindAWS
 			started := make(chan bool, 1)
 			release, done := make(chan struct{}), make(chan struct{})
 			err := api.Sync(t.Context(), setupapi.AccessSync{
@@ -95,4 +100,53 @@ roles:
 			}
 		})
 	}
+}
+
+// A SAVE'S SYNC TAKES ITS TURN AS SOON AS THE ONE BEFORE IT ENDS.
+//
+// The reconcile loop takes the integration as the save's revision applies, and
+// until the save's own sync has run the tab reads as syncing: every switch is
+// locked and an agent the loop found refused still says Syncing.
+//
+// Mutation: wait [setup.RecordDeadline] between attempts, or give up at the
+// second one.
+func TestASavesSyncRunsAsSoonAsTheIntegrationIsFree(t *testing.T) {
+	t.Parallel()
+	company := awsCompany(t)
+	synctest.Test(t, func(t *testing.T) {
+		runner := setup.NewRunner(nil, nil, nil)
+		e := &Engine{setupRunner: func() *setup.Runner { return runner }}
+		e.epoch.current.Store(company)
+		kind := integration.KindAWS
+		_, release, held, err := runner.Hold(t.Context(), kind)
+		if err != nil || !held {
+			t.Fatalf("the loop's hold = %v, %v", held, err)
+		}
+		api := e.SeatAccessAPI(func(context.Context) (*config.Company, string, error) {
+			return company.Config, "rev-1", nil
+		}, func() bool { return false })
+		ran := make(chan time.Time, 1)
+		if err := api.Sync(t.Context(), setupapi.AccessSync{
+			Kind: kind, Revision: "rev-1", Handles: []string{"sre"}, AfterSave: true,
+			Then: func(context.Context) { ran <- time.Now() },
+		}); err != nil {
+			t.Fatalf("Sync = %v", err)
+		}
+		time.Sleep(5*time.Second + heldRetry/2)
+		select {
+		case <-ran:
+			t.Fatal("the save's sync ran beside the one that held the integration")
+		default:
+		}
+		freed := time.Now()
+		release()
+		if waited := (<-ran).Sub(freed); waited > heldRetry {
+			t.Errorf("the save's sync ran %s after the integration was free, want within %s",
+				waited, heldRetry)
+		}
+		synctest.Wait()
+		if syncingNow(api, kind) {
+			t.Error("the integration still reads as syncing after the save's sync")
+		}
+	})
 }

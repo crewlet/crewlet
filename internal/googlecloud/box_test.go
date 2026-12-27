@@ -17,7 +17,7 @@ import (
 func TestAnOnSeatsBoxHoldsItsGcloudTokenFile(t *testing.T) {
 	t.Parallel()
 	w := newSyncWorld(t, "", projectWeb, projectData)
-	box := seataccess.BoxOf(w.company, integration.KindGoogleCloud, lane, "sre")
+	box := seataccess.BoxOf(w.company, integration.KindGoogleCloud, "sre")
 	if box == nil {
 		t.Fatal("an on seat's box holds nothing of Google Cloud's")
 	}
@@ -43,20 +43,20 @@ func TestAnOnSeatsBoxHoldsItsGcloudTokenFile(t *testing.T) {
 			defaults, googlecloud.TokenFileEnv)
 	}
 
-	want, _ := seataccess.DesiredOf(&w.company.Roles[0], lane)
+	want, _ := seataccess.DesiredOf(w.company, &w.company.Roles[0], lane)
 	have := seataccess.Observed{Exists: true, Enabled: true}
 	have.Credential = seataccess.IssuedCredential(integration.KindGoogleCloud, lane, "sre", want, have)
-	if got := seataccess.ToolStateOf(w.company, "sre", lane, want, have); got != seataccess.ToolNoServer {
+	if got := seataccess.ToolStateOf(w.company, lane, want, have); got != seataccess.ToolNoServer {
 		t.Errorf("with the file and no server the tool reads %s, want no_server", got)
 	}
 	w.withMonitoring()
-	if got := seataccess.ToolStateOf(w.company, "sre", lane, want, have); got != seataccess.ToolLive {
+	if got := seataccess.ToolStateOf(w.company, lane, want, have); got != seataccess.ToolLive {
 		t.Errorf("with Monitoring bound the tool reads %s, want live", got)
 	}
 
 	off := false
 	w.seat().Enabled = &off
-	if box := seataccess.BoxOf(w.company, integration.KindGoogleCloud, lane, "sre"); box != nil {
+	if box := seataccess.BoxOf(w.company, integration.KindGoogleCloud, "sre"); box != nil {
 		t.Errorf("an off seat's box holds %+v", box)
 	}
 	if defaults := seataccess.BoxDefaults(w.company, "sre"); len(defaults) != 0 {

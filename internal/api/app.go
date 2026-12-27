@@ -96,6 +96,9 @@ type App struct {
 	// issuerChecks is [Options.IssuerChecks].
 	issuerChecks *issuercheck.Duty
 
+	// issuerWatch is [Options.IssuerWatch].
+	issuerWatch *issuercheck.Watch
+
 	// stopDuties ends the loop of each duty this node serves ([App.serve]).
 	stopDuties []func()
 
@@ -602,6 +605,9 @@ type Options struct {
 	// sign-in through it stands. Nil runs none.
 	IssuerChecks *issuercheck.Duty
 
+	// IssuerWatch is this node's view of whether any node still asks. Nil runs none.
+	IssuerWatch *issuercheck.Watch
+
 	// Objectives is the node's service objective meter, which every
 	// committed change the socket pushes is timed into (change visibility,
 	// [stream.Objectives]). Nil records nothing; `crewlet run` always wires
@@ -917,9 +923,12 @@ func New(opts Options) (*App, error) {
 	if sources.FleetBroker == nil {
 		sources.FleetBroker = opts.FleetBroker
 	}
-	// WHO IS AWAY, likewise, through the seam a node is told to go through.
+	// WHO IS AWAY, likewise, through the seam a node is told to go through, and what goes on inside each.
 	if sources.FleetNodes == nil {
 		sources.FleetNodes = opts.FleetNodes
+	}
+	if sources.NodeLooks == nil && opts.FleetNodes != nil {
+		sources.NodeLooks = nodeLooks{opts.FleetNodes}
 	}
 	// ONE CLOCK PER APP. The questions read [queries.Sources.Now] while the
 	// stream service and the webhook edge read [Options.Now], so a caller
@@ -962,7 +971,11 @@ func New(opts Options) (*App, error) {
 	// (ADR-0125).
 	if d, ok := opts.Runtime.(delegatedRuntime); ok {
 		sources.Delegated = d.DelegatedReads()
-		sources.DelegatedGitHub = d.DelegatedGitHub()
+		sources.DelegatedCode = d.DelegatedCode()
+	}
+	// And how links to its modules' apps are drawn.
+	if l, ok := opts.Runtime.(linkRuntime); ok {
+		sources.ModuleLinks = l.ModuleLinks
 	}
 	// And what agents changed on the growth accounts (ADR-0171).
 	if g, ok := opts.Runtime.(growthRuntime); ok {
@@ -1169,7 +1182,7 @@ func New(opts Options) (*App, error) {
 	if a.push, err = a.pushDuty(opts.Push, sources); err != nil {
 		return nil, err
 	}
-	a.issuerChecks = opts.IssuerChecks
+	a.issuerChecks, a.issuerWatch = opts.IssuerChecks, opts.IssuerWatch
 	a.queries = queries.NewRegistry()
 	queries.Register(a.queries, sources)
 	a.sources = sources
@@ -1870,6 +1883,9 @@ func (a *App) Start(ctx context.Context) {
 	}
 	if a.issuerChecks != nil {
 		a.serve(ctx, a.issuerChecks.Serve)
+	}
+	if a.issuerWatch != nil {
+		a.serve(ctx, a.issuerWatch.Serve)
 	}
 }
 

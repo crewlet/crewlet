@@ -16,15 +16,15 @@ import (
 // fleetSeeds are the histories every run lives: ones that failed once, each for what is said
 // beside it, and some that are here for what they reach.
 //
-// MORE BY THE VARIABLE, CREWLET_FLEET_SEEDS=0-500, for a change to these rules. From 1000000 up,
-// a node with an empty database joins, from 2000000 up a node's database is replaced, and from
-// 3000000 up, where it is too, the broker stops answering while a node re-anchors, a heartbeat
-// stays away and a trim publishes its floor. From 5000000 up a node writes on that the one which
-// re-anchored has evicted, and the third goes on. From 6000000 up a re-anchor is stopped after its
-// record, over a room that landed below it, or a node is given a copy of a deleted log's rows,
-// or one is left alone that an evicted peer evicted. From
-// 7000000 up one node's copies are put back at will, and from 8000000 up two nodes' ([fleetCopies]). From
-// 10000000 up a node of either loses its database once a trim took the record that opened its generation.
+// MORE BY THE VARIABLE, CREWLET_FLEET_SEEDS=0-500, for a change to these rules. From 1000000 up, a node with an empty
+// database joins, from 2000000 up a node's database is replaced, and from 3000000 up, where it is too, the broker
+// stops answering while a node re-anchors, a heartbeat stays away and a trim publishes its floor. From 5000000 up a
+// node writes on that was evicted by the one that re-anchored, and from 6000000 up a re-anchor is stopped after its
+// record, a node gets a copy of a deleted log's rows, or one is left alone. From 7000000 up one node's copies are put
+// back at will, from 8000000 up two nodes' ([fleetCopies]), who from 9000000 up part over a generation. From 10000000
+// up a node loses its database once a trim took the record that opened its generation. From 11000000 up the log comes
+// back from a longer copy too, from 12000000 up a trim then took the record of the reanchor in between, and from
+// 13000000 up a second restore had cut off the first one's reanchor. From 14000000 up two logs of one stream take turns.
 func fleetSeeds(t *testing.T) (seeds []int) {
 	more := os.Getenv("CREWLET_FLEET_SEEDS")
 	if more == "" {
@@ -148,8 +148,11 @@ func (n *fleetNode) stuck() bool { return n.stands().stopped || n.pastEnd() }
 // fleetLives is one history.
 func fleetLives(t *testing.T, seed int64) *fleetWorld {
 	if seed >= 7_000_000 {
-		alone := seed >= 10_000_000
-		fleetCopiesLive(t, seed, seed >= 8_000_000 && (!alone || seed%2 == 0), alone)
+		alone, parts := seed >= 10_000_000, seed >= 9_000_000 && seed < 10_000_000
+		if seed >= 11_000_000 {
+			alone, parts = seed%3 == 0 && seed < 12_000_000, seed%3 == 1 && seed < 12_000_000
+		}
+		fleetCopiesLive(t, seed, seed >= 8_000_000 && (!alone || seed%2 == 0), alone, parts)
 		return nil
 	}
 	r := rand.New(rand.NewSource(seed))

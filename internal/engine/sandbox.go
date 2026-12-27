@@ -36,6 +36,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/panics"
@@ -418,16 +419,27 @@ type runEnv struct {
 	// the harness signs in by ([newExecutorEnv]).
 	credentials map[string]string
 
-	// homePaths is each variable naming one of the integrations' box files
-	// ([seataccess.BoxFile.PathEnv]) no layer above sets, to the file's path
-	// under the box's home, which the launch joins on lowest of all.
-	homePaths map[string]string
+	// homePaths is each of the integrations' variables that names the box's own
+	// home, such as one pointing at a file of theirs
+	// ([seataccess.BoxFile.PathEnv]), and that no layer above sets: its value
+	// cut where the home stands, which the launch joins on lowest of all.
+	// homeCredentials is those of them that carry a credential, which no layer
+	// sets instead.
+	homePaths       map[string][]string
+	homeCredentials []string
+
+	// gitHosts are the hosts that the box's git signs in to with one of the
+	// integrations' files ([seataccess.BoxFile.Git]).
+	gitHosts []sandbox.GitHost
+
+	// left is why an integration put nothing in the box, by its kind: what an
+	// agent still has to be given there ([seataccess.BoxFill.Left]).
+	left map[integration.Kind]string
 
 	// tools is the names of env that hand a tool in the box one of the
 	// seat's own vendor credentials ([config.Company.SeatCredentialVariables]),
-	// doctl's DIGITALOCEAN_ACCESS_TOKEN set to the seat's sealed token: in the
-	// box like the rest of env, and never judged as a sign-in
-	// ([newExecutorEnv]).
+	// glab's GITLAB_TOKEN set to the seat's sealed token: in the box like the
+	// rest of env, and never judged as a sign-in ([newExecutorEnv]).
 	tools []string
 
 	// absent is the names the seat's own layers set that resolved to nothing,
@@ -637,17 +649,26 @@ func (e *Engine) runEnvironment(ctx context.Context, c *Company, seat *org.Role,
 		if !d.Credential {
 			continue
 		}
-		if missing := resolver.Missing(d.Value); len(missing) > 0 {
-			if gap.hold(d.Env, missing, false, "", false) {
+		fill := d.Value.Fill(resolver.LookupOK)
+		if out.leaves(d.Kind, fill) {
+			continue
+		}
+		if len(fill.Missing) > 0 {
+			if gap.hold(d.Env, fill.Missing, false, "", false) {
 				out.keys = append(out.keys, "integrations."+string(d.Kind)+"."+d.Env)
 			}
+			continue
+		}
+		out.secrets = append(out.secrets, fill.Secrets...)
+		if len(fill.Text) > 1 {
+			out.homeCredentials = append(out.homeCredentials, d.Env)
+			out.atHome(d.Env, fill.Text)
 			continue
 		}
 		if out.credentials == nil {
 			out.credentials = map[string]string{}
 		}
-		out.credentials[d.Env] = resolver.Value(d.Value)
-		out.secrets = append(out.secrets, referencedValues(resolver, d.Value)...)
+		out.credentials[d.Env] = fill.Whole()
 	}
 
 	// THE INTEGRATIONS' BOX DEFAULTS, kept apart from the run's own: a name any
@@ -657,15 +678,23 @@ func (e *Engine) runEnvironment(ctx context.Context, c *Company, seat *org.Role,
 		if _, set := merged[d.Env]; set || d.File != nil || d.Credential {
 			continue
 		}
-		if missing := resolver.Missing(d.Value); len(missing) > 0 {
-			facts.hold(d.Env, missing, false, "", false)
+		fill := d.Value.Fill(resolver.LookupOK)
+		if out.leaves(d.Kind, fill) {
+			continue
+		}
+		if len(fill.Missing) > 0 {
+			facts.hold(d.Env, fill.Missing, false, "", false)
 			out.facted = append(out.facted, "integrations."+string(d.Kind))
+			continue
+		}
+		if len(fill.Text) > 1 {
+			out.atHome(d.Env, fill.Text)
 			continue
 		}
 		if out.defaults == nil {
 			out.defaults = map[string]string{}
 		}
-		out.defaults[d.Env] = resolver.Value(d.Value)
+		out.defaults[d.Env] = fill.Whole()
 	}
 
 	// AND THEIR FILES, written ahead of every step as one of their own, never
@@ -676,32 +705,40 @@ func (e *Engine) runEnvironment(ctx context.Context, c *Company, seat *org.Role,
 	// once its credential is issued ([Engine.refreshTokenFiles]).
 	var supplied map[string]string
 	for _, d := range suppliedFiles(setup, boxDefaults) {
-		content, unresolved := secrets.ReadContent(d.File.Ref, resolver.LookupOK)
-		if name, whole := envref.Whole(d.File.Ref); whole && content == "" {
-			unresolved = name
+		fill := d.File.Content.Fill(resolver.LookupOK)
+		if out.leaves(d.Kind, fill) {
+			continue
 		}
-		// ITS VARIABLE NAMES A FILE THE BOX HOLDS: one written here, or a
+		// ITS VARIABLE, OR GIT, NAMES A FILE THE BOX HOLDS: one written here, or a
 		// rewritten one the poll writes once issued. A name a layer sets is its.
-		if _, set := merged[d.File.PathEnv]; d.File.PathEnv != "" && !set && (unresolved == "" || d.File.Rewritten) {
-			if out.homePaths == nil {
-				out.homePaths = map[string]string{}
-			}
-			out.homePaths[d.File.PathEnv] = d.File.Path
+		held := len(fill.Missing) == 0 || d.File.Rewritten
+		if _, set := merged[d.File.PathEnv]; d.File.PathEnv != "" && !set && held {
+			out.atHome(d.File.PathEnv, []string{"", "/" + d.File.Path})
 		}
-		if unresolved != "" {
-			facts.hold(d.File.Path, []string{unresolved}, false, "", false)
+		if d.File.Git != nil && held {
+			out.signsGitIn(c, seat, d.Kind, d.File.Path, d.File.Git, resolver.LookupOK)
+		}
+		if len(fill.Missing) > 0 {
+			facts.hold(d.File.Path, fill.Missing, false, "", false)
 			out.facted = append(out.facted, "integrations."+string(d.Kind))
 			continue
 		}
 		if supplied == nil {
 			supplied = map[string]string{}
 		}
-		supplied[d.File.Path] = content
-		out.secrets = append(out.secrets, content)
+		supplied[d.File.Path] = fill.Whole()
+		out.secrets = append(out.secrets, fill.Secrets...)
+	}
+	for _, host := range out.gitHosts {
+		if supplied == nil {
+			supplied = map[string]string{}
+		}
+		path, identity := host.Identity()
+		supplied[path] = identity
 	}
 	if supplied != nil {
-		out.setup = append([]sandbox.SetupStep{{Name: integrationFilesStep, Files: supplied, Credentials: true}},
-			out.setup...)
+		out.setup = append([]sandbox.SetupStep{{Name: integrationFilesStep, Files: supplied, Credentials: true,
+			Brief: sandbox.GitHostsBrief(out.gitHosts)}}, out.setup...)
 	}
 
 	out.gap = gap.missing(seat.Handle(), "the run")
@@ -715,6 +752,36 @@ func (e *Engine) runEnvironment(ctx context.Context, c *Company, seat *org.Role,
 	states := e.mintingStates(ctx, held)
 	out.gap, out.facts = out.gap.judged(states), out.facts.judged(states)
 	return out
+}
+
+// atHome sets one of the integrations' variables that names the box's home.
+func (r *runEnv) atHome(name string, text []string) {
+	if r.homePaths == nil {
+		r.homePaths = map[string][]string{}
+	}
+	r.homePaths[name] = text
+}
+
+// leaves reports a value its integration leaves out, and keeps why where there
+// is a reason to say.
+func (r *runEnv) leaves(kind integration.Kind, fill seataccess.BoxFill) bool {
+	if fill.Left == "" {
+		return len(fill.Text) == 0 && len(fill.Missing) == 0
+	}
+	if r.left == nil {
+		r.left = map[integration.Kind]string{}
+	}
+	r.left[kind] = fill.Left
+	return true
+}
+
+// logLeft says which integrations put nothing in the box, and what each waits
+// for. NEVER A GAP: the agent's row there asks for it, and its other work goes on.
+func (r runEnv) logLeft(ctx context.Context, seat string) {
+	for _, kind := range slices.Sorted(maps.Keys(r.left)) {
+		log.InfoContext(ctx, "sandbox_integration_left_out", "seat", seat, "integration", string(kind),
+			"detail", "the run starts without what "+string(kind)+" puts in the box: "+r.left[kind])
+	}
 }
 
 // integrationFilesStep names the setup step a launch writes the integrations'
@@ -4530,10 +4597,10 @@ func newExecutorRun(agent *harness.Provider) executorRun {
 type executorEnv struct {
 	env map[string]string
 
-	// homePaths is the variables naming the integrations' box files, each to
-	// its path under the box's home, which the launch joins onto the box's
-	// own beneath env ([sandbox.Given.HomePaths]). Never a sign-in.
-	homePaths map[string]string
+	// homePaths is the integrations' variables that name the box's home, each
+	// cut where it stands, which the launch joins onto the box's own beneath
+	// env ([sandbox.Given.HomePaths]). Never a sign-in.
+	homePaths map[string][]string
 
 	// withheld is the seat's integration credentials kept out of env because
 	// the harness signs in by their names, which the launch says.
@@ -4577,6 +4644,13 @@ func newExecutorEnv(agent *harness.Provider, seat runEnv) executorEnv {
 		signIn:    signIn,
 	}
 	maps.Copy(out.env, credentials)
+	for _, name := range seat.homeCredentials {
+		if _, kept := out.homePaths[name]; kept {
+			delete(out.env, name) // which would be laid over it
+		} else {
+			out.withheld = append(out.withheld, name)
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(entry)) {
 		_, agents := seat.env[name]
 		if _, tools := credentials[name]; !agents && !tools {
@@ -4641,8 +4715,8 @@ func (r executorRun) fileRules() map[string]harnessprofile.FileRule {
 // integrationsOwn is what of vars, variables an integration puts in a box, the
 // box is handed: every one but a name agent's harness signs in by, since a
 // cloud toggle or a token under it would switch or replace the sign-in.
-func integrationsOwn(agent *harness.Provider, vars map[string]string) map[string]string {
-	out := make(map[string]string, len(vars))
+func integrationsOwn[V any](agent *harness.Provider, vars map[string]V) map[string]V {
+	out := make(map[string]V, len(vars))
 	for name, value := range vars {
 		if !slices.Contains(agent.CredentialEnvNames(), name) {
 			out[name] = value
@@ -4735,7 +4809,7 @@ func underlay(env, defaults map[string]string) map[string]string {
 // sessionRefused decides whether a collected run is carried on because the
 // session it CONTINUED was refused before the model did any work: its provider
 // refused the request it made (sandbox.RunEnding.Refused), its harness refused
-// to resume it (sandbox.RunEnding.ResumeRefused), two runs in a row could not
+// to resume it (sandbox.RunEnding.ResumeRefused), no run could
 // start in it (sandbox.RunEnding.Unstarted), or it no longer fits its model's
 // context (sandbox.RunEnding.ContextExhausted). The collection retired it or set
 // it aside, so the round is relaunched once in a session of its own.

@@ -258,6 +258,21 @@ a.int-feed-what:hover {
   min-width: 0;
 }
 
+/* What is left at a module's app: its steps over the values to copy there. */
+.int-at-app {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  min-width: 0;
+}
+.int-secret {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+
 /* The settings form in the pane: header and fields in a 44rem column, the
    Setup steps beside it where there is room, the actions under both. */
 .int-setup {
@@ -992,4 +1007,97 @@ a.int-google-name:hover {
   .int-google-main > .int-google-name {
     padding-inline-end: 7rem;
   }
+}
+
+/* ---- The store and a module's page ---------------------------------------- */
+
+.int-add {
+  margin-bottom: var(--spacing-3);
+}
+.int-store-title,
+.int-store-foot {
+  margin: 0;
+}
+.int-store-foot {
+  color: var(--color-text-secondary);
+}
+.int-tile-by {
+  color: var(--color-text-secondary);
+  font-weight: var(--font-weight-regular);
+}
+
+/* What a module says about itself, beside the facts of its version: the facts
+   lead where the two are one column. */
+.int-module {
+  display: flex;
+  flex-wrap: wrap-reverse;
+  gap: var(--spacing-5) var(--spacing-7);
+}
+.int-module > .prose {
+  flex: 999 1 24rem;
+  min-width: 0;
+}
+.int-module-facts {
+  flex: 1 1 14rem;
+  overflow-wrap: anywhere;
+}
+
+.int-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+}
+.int-dialog > button {
+  align-self: flex-start;
+}
+:where(.int-dialog, .int-asks, .int-found, .int-reworded, .int-nodes) :where(p, h3) {
+  margin: 0;
+}
+.int-asks,
+.int-reworded,
+.int-nodes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.int-asks-row {
+  display: flex;
+  gap: var(--spacing-3);
+}
+.int-asks-row > svg {
+  flex: none;
+  margin-top: var(--spacing-1);
+  color: var(--color-text-secondary);
+}
+.int-asks-row > div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.int-asks-title,
+.int-found-name {
+  font-size: inherit;
+  font-weight: var(--font-weight-semibold);
+}
+.int-found {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+}
+.int-nodes {
+  gap: var(--spacing-2);
+}
+.int-nodes > li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--spacing-1) var(--spacing-3);
+}
+.int-nodes > li > p {
+  flex-basis: 100%;
 }

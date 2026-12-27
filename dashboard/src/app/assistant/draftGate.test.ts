@@ -281,6 +281,8 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
     "one message: a comment on a whole version, posted and cleared; an open artifact declares no draft",
   "routes/artifacts/comments/DraftComposer.tsx":
     "one message: a comment on a pinned part, posted and cleared; an open artifact declares no draft",
+  "routes/live/SayInMeet.tsx":
+    "one message: what a person says in a meet between agents, sent and cleared; a meet's page declares no draft",
   "routes/live/browser/control/Copying.tsx":
     "not an editor: a copy's words the clipboard refused, read only, to copy by hand, gone with the hold, in a panel Ask Crewlet is sent no part of",
   "routes/live/browser/control/HandBackForm.tsx":
@@ -293,8 +295,6 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
     "modal: the fields of the builder's side sheet and dialogs, the sheet's or the dialog's own until its Apply, Add, Move or Delete records them",
   "routes/settings/AccessDialogs.tsx":
     "modal: a service account, or a person's login, seat and access, saved by its dialog's own write",
-  "routes/settings/integrations/access/HandoffSheet.tsx":
-    "modal: an agent's robot token pasted in its sheet, a credential and never a draft",
   "routes/worklet/NewProject.tsx": "modal: a new project's owner and key",
   "routes/worklet/NewTask.tsx": "modal: the one sheet every New task opens",
   "routes/worklet/ProjectSettings.tsx":
@@ -335,6 +335,10 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
   "routes/gitlet/repo/TagWrites.tsx": "modal: a new tag's name, target and message, in its dialog",
   "routes/gitlet/repo/RepoWrites.tsx":
     "modal: a repository's details, its new name and its mirrors, in their dialogs",
+  "routes/settings/integrations/store/dialogs.tsx":
+    "modal: the address of a module to look up, in its dialog",
+  "routes/settings/integrations/Another.tsx":
+    "modal: the name of a second connection to a module's app, in its dialog",
   "routes/settings/integrations/SshServers.tsx":
     "modal: an SSH server's fields and host keys, in its Add a server and Edit dialog",
   "components/SettingEditor.tsx":

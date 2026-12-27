@@ -34,7 +34,7 @@ func TestAModulesTestIsHeldToWhatEveryTestIs(t *testing.T) {
 			c := connected(t, definition, "")
 			setuptest.Run(t, setuptest.Vendor{
 				App: "Acme Desk", Requirements: c.Requirements("", nil),
-				Probe: func(*httptest.Server) setup.Probe { return c.Probe("", variables{}.read) },
+				Probe: func(*httptest.Server) setup.Probe { return c.Probe("", variables{}.read, nil) },
 				Values: func(srv *httptest.Server) map[string]string {
 					return map[string]string{"url": srv.URL, "plan": "team", "key": "another"}
 				},
@@ -58,7 +58,7 @@ func try(t *testing.T, h http.HandlerFunc, typed map[string]string) (setup.Verdi
 	c := connected(t, moduletest.Desk, `integrations:
   desk: {settings: {url: "https://stored.example.com", plan: pro, key: "${STORED}", audit_key: "${STORED}"}}
 `)
-	verdict, err := c.Probe("", variables{"STORED": "sk-stored"}.read)(t.Context(), setup.Check{
+	verdict, err := c.Probe("", variables{"STORED": "sk-stored"}.read, nil)(t.Context(), setup.Check{
 		Field: "key", Value: func(field string) string { return values[field] },
 	})
 	if err == nil {
@@ -107,7 +107,7 @@ func TestATestWaitsForWhatTheEngineMakes(t *testing.T) {
 	t.Parallel()
 	c := connected(t, desk(t, `X-Api-Key: "{company.key}"`, `X-Api-Key: "{company.key}", X-Signer: "{company.signing_secret}"`), "")
 	typed := map[string]string{"url": "https://desk.example.com", "plan": "team", "key": "sk-typed"}
-	verdict, err := c.Probe("", variables{}.read)(t.Context(), setup.Check{
+	verdict, err := c.Probe("", variables{}.read, nil)(t.Context(), setup.Check{
 		Field: "key", Value: func(field string) string { return typed[field] },
 	})
 	if err != nil || verdict.Outcome != setup.VerifyUnchecked {
@@ -172,5 +172,27 @@ func TestATestSaysWhatTheVendorDid(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A FORM THAT STILL LACKS A PART IS NOT ASKED ABOUT: nothing of it signs in yet, and a vendor
+// would refuse what is right so far.
+func TestAFormThatLacksAPartIsNotAskedAbout(t *testing.T) {
+	t.Parallel()
+	asked := 0
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked++
+		fmt.Fprint(w, `{"id": "U1"}`)
+	}))
+	defer vendor.Close()
+	of := connected(t, desk(t, "label: Backup token, optional: true}", "label: Backup token}"),
+		"integrations: {desk: {settings: {url: \""+vendor.URL+"\", key: k}}}\nroles: [{name: Ada}]\n")
+	typed := map[string]string{"token": "pat-1"}
+	for _, want := range []string{"", "token"} {
+		field, verdict, err := of.Vet(t.Context(), "ada", typed, func(name string) string { return typed[name] }, variables{}.read, nil)
+		if err != nil || field != want || (asked == 1) != (want != "") || (verdict.Outcome == setup.VerifyWorks) != (want != "") {
+			t.Errorf("with %d of its 2 parts it is about %q after %d requests: %s, %v", len(typed), field, asked, shown(verdict), err)
+		}
+		typed["backup"] = "pat-2"
 	}
 }

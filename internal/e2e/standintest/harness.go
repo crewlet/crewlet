@@ -226,10 +226,12 @@ type codingArgs struct {
 }
 
 // Invocation is what a run records of how it was started
-// ([ArgvEnv]): its argv, and the brief it read on stdin.
+// ([ArgvEnv]): its argv, the brief it read on stdin, and its environment as
+// [os.Environ] has it.
 type Invocation struct {
 	Argv  []string `json:"argv"`
 	Stdin string   `json:"stdin"`
+	Env   []string `json:"env"`
 }
 
 // RecordWhole writes raw to path so that the path names no file or the whole
@@ -407,7 +409,7 @@ func Run(endpoint string) int {
 		return fail("reading the brief on stdin: %v", err)
 	}
 	if path := os.Getenv(ArgvEnv); path != "" {
-		raw, _ := json.Marshal(Invocation{Argv: args, Stdin: string(brief)})
+		raw, _ := json.Marshal(Invocation{Argv: args, Stdin: string(brief), Env: os.Environ()})
 		if err = RecordWhole(path, raw); err != nil {
 			return fail("recording the invocation: %v", err)
 		}

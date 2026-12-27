@@ -68,6 +68,9 @@ var genericReadQuery = map[string]url.Values{
 	// A ROOM ANSWERS WHOLE, so fifteen of the largest fit one step where
 	// [GenericPage] of them do not.
 	"GET /chatlet/channels": {"limit": {"15"}},
+	// THE CHART IS WHO IS WHO: whole, it is about four kilobytes a seat, so a
+	// step read half of a company of eight and none of one of sixteen.
+	chartRoute: whoIsWho,
 }
 
 // harnessPartsModelReadsWhole is the most of a harness file's parts the
@@ -623,7 +626,8 @@ func (g generic) request(args Args, reading bool) (exec.Request, Route, error) {
 	if _, given := args[SelectArgument]; given && !reading {
 		return exec.Request{}, Route{}, errors.New("a change selects no fields")
 	}
-	if _, selectErr := Selection(args); selectErr != nil {
+	selected, selectErr := Selection(args)
+	if selectErr != nil {
 		return exec.Request{}, Route{}, selectErr
 	}
 	if reading {
@@ -653,6 +657,11 @@ func (g generic) request(args Args, reading bool) (exec.Request, Route, error) {
 	req, err := fill(pattern, path, query)
 	if err != nil {
 		return exec.Request{}, Route{}, err
+	}
+	if len(selected) > 0 {
+		// THE SELECTION IS WHAT THE STEP READS: the engine decodes the whole
+		// answer to take it, and holds it to a step's bound ([shapeAnswer]).
+		req.ReadLimit = exec.PreviewMaxResponseBytes
 	}
 	if route.Action == "" && route.Pattern == ActRoute {
 		// THE ACT ROUTE CARRIES A TOOL OF THE PERSON'S OWN: the viewer's
@@ -898,22 +907,22 @@ func queryValues(v any) (url.Values, error) {
 	return out, nil
 }
 
-// outsideRoutes are the read routes whose answers carry text from outside the
-// company, by path prefix: the events, turns and executors that quote what was
-// said on chat surfaces this engine does not own; a seat's executor sessions
-// (a harness's whole record of a run, every file it read and every command's
-// output, and the listing beside it, whose asks and endings quote them); the
-// steps an Advisor finding rests on, which hold what a run's tools printed; the
-// integrations and their agents' access, which carry a vendor's refusals and its
-// names for levels, accounts and scope entries; and the atlas, whose rows an
-// integration's users and anybody with a push name, one entry read as its sources
-// say ([atlasEntryTrust]). An answer of one is fenced as external; every other
-// route's as a colleague's, unless it carries an executor's question (waiting on a
-// person or answered: [decisionRows]) or names a connected knowledge base.
+// outsideRoutes are the read routes whose answers carry text from outside the company, by path
+// prefix: the events, turns and executors that quote what was said on chat surfaces this engine
+// does not own; a seat's executor sessions (a harness's whole record of a run, every file it read
+// and every command's output, and the listing beside it, whose asks and endings quote them); the
+// steps an Advisor finding rests on, which hold what a run's tools printed; the integrations and
+// their agents' access, which carry a vendor's refusals and its names for levels, accounts and
+// scope entries; what a node logged, and what a model or a tool server last failed with, which
+// quote whoever answered; and the atlas, whose rows an integration's users and anybody with a push
+// name, one entry read as its sources say ([atlasEntryTrust]). An answer of one is fenced as
+// external; every other route's as a colleague's, unless it carries an executor's question
+// ([decisionRows]) or names a connected knowledge base.
 var outsideRoutes = []string{
 	"/agents/{id}/sessions", "/agents/{id}/sessions/{turn_id}",
 	"/events", "/turns", "/executors", "/query/{what}", "/advisor/findings/{id}/steps",
 	"/integrations", "/setup/integrations/{kind}/access", "/atlas",
+	"/fleet/log/{node}", "/diagnostics/errors", "/llm/entries", "/mcp-servers",
 }
 
 // decisionRows is where a decisions answer keeps an executor's question: on

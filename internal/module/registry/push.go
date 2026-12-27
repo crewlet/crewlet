@@ -4,14 +4,12 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"strings"
 
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/module/pack"
@@ -19,6 +17,9 @@ import (
 
 // Login is who publishes: a registry's user and the token it gave them.
 type Login struct{ User, Token string }
+
+// as is the client for what login may see and do.
+func (c *Client) as(login Login) *Client { return &Client{http: c.http, login: login} }
 
 // The image a module travels as: one layer, and the empty configuration the
 // protocol names for an artifact that has none.
@@ -50,6 +51,17 @@ func (c *Client) Push(ctx context.Context, r Reference, archive []byte, login Lo
 	return nil
 }
 
+// Published is the digest of the version r names, as login sees it. It is ""
+// where the registry has no such version or keeps it from them, which
+// registries answer alike. The empty login is anybody, as a node asks.
+func (c *Client) Published(ctx context.Context, r Reference, login Login) (string, error) {
+	digest, err := c.as(login).Resolve(ctx, r)
+	if errors.Is(err, ErrNotFound) {
+		return "", nil
+	}
+	return digest, err
+}
+
 // Replace publishes a store's list at r in place of the one there: nobody
 // names a list by its digest, and everybody wants the newest.
 func (c *Client) Replace(ctx context.Context, r Reference, list []byte, login Login) error {
@@ -65,7 +77,7 @@ func (c *Client) push(ctx context.Context, r Reference, archive []byte, kind str
 	if r.Version == "" {
 		return errors.New("the address names no version; end it with one, such as :2.1.0")
 	}
-	p := &publisher{c: c, r: r, login: login}
+	p := &publisher{c: c.as(login), r: r}
 	switch there, err := p.layer(ctx); {
 	case err != nil:
 		return err
@@ -97,10 +109,9 @@ func (c *Client) push(ctx context.Context, r Reference, archive []byte, kind str
 
 // publisher is one publish: signed in once, for all its requests.
 type publisher struct {
-	c     *Client
-	r     Reference
-	login Login
-	auth  string
+	c    *Client
+	r    Reference
+	auth string
 }
 
 // layer is the digest of the version as the registry has it, and "" for one it
@@ -162,7 +173,7 @@ func (p *publisher) do(ctx context.Context, method, address, kind string, body [
 	if p.auth != "" {
 		return answer{}, errRefused
 	}
-	if p.login.Token == "" {
+	if p.c.login.Token == "" {
 		return answer{}, errors.New("the registry wants a sign-in to publish")
 	}
 	if p.auth, err = p.signIn(ctx, challenge); err != nil {
@@ -214,18 +225,11 @@ func (p *publisher) once(ctx context.Context, method, address, kind string, body
 
 // signIn trades the login for what the registry's challenge asks for.
 func (p *publisher) signIn(ctx context.Context, challenge string) (string, error) {
-	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte(p.login.User+":"+p.login.Token))
-	if scheme, _, _ := strings.Cut(challenge, " "); strings.EqualFold(scheme, "Basic") {
-		return basic, nil
-	}
-	token, err := p.c.token(ctx, challenge, p.r, "pull,push", basic)
+	auth, err := p.c.authorize(ctx, challenge, p.r, "pull,push")
 	if errors.Is(err, ErrNotFound) {
 		// WHAT THE SIGN-IN ANSWERS a user it doesn't know, in the words of
 		// a read by anybody.
 		return "", errRefused
 	}
-	if err != nil {
-		return "", err
-	}
-	return "Bearer " + token, nil
+	return auth, err
 }

@@ -35,10 +35,12 @@ import { PropertiesRail, type Property } from "~/app/frame/PropertiesRail.tsx";
 import { WindowMeters } from "~/components/budget.tsx";
 import { BUDGET_WINDOWS } from "~/contract/config.ts";
 import { PERIOD_ADJECTIVE } from "~/lib/budget.ts";
+import { heldAccounts } from "~/lib/connectedApps.ts";
 import { configValueKind, fmtCount } from "~/lib/format.ts";
 import { handleLabel, llmChain, mcpEnvOf, type Seat, type SeatSetup } from "~/lib/seats.ts";
 import { useOrg } from "~/lib/store-hooks.ts";
 import type { AgentRow } from "~/protocol/index.ts";
+import { useConnectedModules } from "~/routes/settings/integrations/store/modules.ts";
 import { ConfigValue, ModelChain, SettingsState } from "./shared.tsx";
 
 /**
@@ -104,6 +106,7 @@ export function Settings({
   // THE COMPANY'S CEILINGS, as written on the public chart: a seat with none
   // of its own in a window is still bound by the company's there.
   const company = useOrg()?.token_budget;
+  const installed = useConnectedModules(config.doc);
   const state = (children: ReactNode) => (
     <SettingsState
       reading={reading}
@@ -117,6 +120,17 @@ export function Settings({
       {children}
     </SettingsState>
   );
+  // NOT CREDENTIALS: a person's account elsewhere is a public handle there, so the
+  // literal is the value.
+  const contacts: Property[] = [
+    ...Object.entries(role?.contact ?? {}).flatMap(([k, v]) =>
+      typeof v === "string" ? [{ label: contactLabel(k), value: <ConfigValue value={v} /> }] : [],
+    ),
+    ...heldAccounts(config.doc, installed, role?.contact).map((a) => ({
+      label: a.label,
+      value: <ConfigValue value={a.value} />,
+    })),
+  ];
   const identity: Property[] = [
     {
       label: "Handle",
@@ -124,12 +138,7 @@ export function Settings({
     },
     { label: "Kind", value: human ? "person" : "agent" },
     { label: "Email", value: <ConfigValue value={role?.email} /> },
-    ...Object.entries(role?.contact ?? {}).map(([k, v]) => ({
-      label: contactLabel(k),
-      // NOT A CREDENTIAL: a contact identity is a public handle at a vendor
-      // — a Slack member id, a GitHub login — so the literal is the value.
-      value: <ConfigValue value={v} />,
-    })),
+    ...contacts,
   ];
   return (
     <div className="col gap-4">
@@ -156,7 +165,7 @@ export function Settings({
             {/* A CONTACT IS OPTIONAL — the engine admits a human seat with
                 none and warns at its `contact` — so this says what follows
                 rather than that one is required. */}
-            {human && Object.keys(role?.contact ?? {}).length === 0 && (
+            {human && contacts.length === 0 && (
               <Callout variant="warning">
                 Reached only through the dashboard: their Slack, GitHub or tracker activity is not
                 attributed to them. Add a contact identity in {placeName(STRUCTURE_PATH)}.

@@ -438,19 +438,21 @@ everybody did:
   in the company;
 - **the deployment**: backups, retention, the fleet's controls and the
   broker's membership;
-- **the company-wide trail**: every event, turn and phase, the `event` push
-  and `/iam/audit`;
+- **the company-wide trail**: every event, turn, phase and meet, the `event`
+  push and `/iam/audit`;
 - **the purges** and **chat's destructions** (erasing messages, pruning a
   room, setting its horizon), and the **admin path** of every relation rule:
   an administrator reaches a departed person's inbox, any project's policy and
   anybody's saved view.
 
 **A lead reads their own agents' trail.** One seat's threads, turns, phases,
-live bodies and executor sessions (the session each turn's harness kept, the whole record of what the run read, called and
+[meets](meets.md), live bodies and executor sessions (the session each turn's harness kept, the whole record of what the run read, called and
 wrote) are its **lead's** to read as well as an administrator's, since a lead
 steers, pauses and answers for their agents. It is `audit.seat.read`, decided
-per seat and limited to questions about **one seat** (its turns and phases,
-the executor it launched, and that executor's sessions). An
+per seat and limited to questions about **one seat** (its turns, phases and
+meets, the executor it launched, and that executor's sessions). One meet is the
+trail of every seat that called it or was called, each of which reads all of it,
+so the lead of any of them does too. An
 executor session holds **more** than the live output showed (a tool call's
 subject, whole only within 8 KiB, and a failed result's first line): its
 transcript holds every call's whole input, each result's text to an entry's
@@ -628,7 +630,7 @@ A suspension is ONE record on the identity log (`crewlet iam suspend`, or a `PAT
 | Signing in | refused from the apply on | the stage is read from the row, and only `active` may act |
 | Every session and machine token they hold | ended, and refused at the next request, `401 session_revoked` | the record moves their revocation epoch as a `crewlet iam revoke` does, so reactivating them revives none: they sign in again and mint new tokens; a browser told `401` has dropped its cookie |
 | An open dashboard tab | closed `4401` as the record applies, or `1013` on a node that cannot read the record yet, whose reconnect answers that person `503` until it can | each node's identity applier says whose credentials a committed batch moved (the person, their login, the session it ended) and the node decides again exactly the sockets opened with one; a node whose identity copy is [out of service](#a-node-whose-identity-copy-is-out-of-service-asks-another) checks every open tab again on a clock; a move that can name nobody (the company's session generation, a record the node retains instead of applying, its identity log passing the stall grace) closes every open tab `1013` without reading anything, and each reconnect's handshake decides |
-| Their seat's contact identities — the Slack member, the Jira account, the GitHub login | withdrawn within one apply on a data node, with a 30-second re-read behind it; within that 30-second re-read on a node holding no data | a data node's identity applier signals after the commit and the node rebuilds its party registry for the same company from a fresh directory read; a node without `data` has no applier, so it re-reads the directory through a data node every thirty seconds and rebuilds from that |
+| Their seat's contact identities — the Slack member, the Jira account, the GitHub login | withdrawn within one apply on a data node, with a 30-second re-read behind it; within that 30-second re-read on a node holding no data, or whose identity copy is [out of service](#a-node-whose-identity-copy-is-out-of-service-asks-another) | a data node's identity applier signals after the commit and the node rebuilds its party registry for the same company from a fresh directory read; a node without `data` has no applier, so it re-reads the directory through a data node every thirty seconds and rebuilds from that |
 | What agents are shown of them — a lead's roster, `lookup_colleague` | their accounts left out from the next turn once the node's registry has moved | every turn pins the registry's reading beside its org, so the prompt and the tools leave out the same people |
 | Their `inbox_changed` watch | gone with the socket | a watch needs a resolved caller |
 
@@ -1515,13 +1517,15 @@ A notice can be lost, and some issuers send none, so the engine also asks. An is
 | refuses for another reason (`invalid_client`, `consent_required`) | Go on through the grace, asked again every ten minutes, with an alarm: it may be the client's registration, which says nothing about the person |
 | doesn't answer, or answers what can't be read or verified | Go on through the grace, asked again every minute |
 
-**The grace** is the company's `sign_in.issuer_grace_seconds`, 4 hours by default and at most the node's `api.auth.limits.max_issuer_grace`. A session ends an hour and the grace after the issuer last confirmed its sign-in, and the person signs in again. A node that has had no good answer for ten minutes hands the asking to another, and so does one that can't open a token. It ends the sessions past that time only when its turn comes again, it still gets no answer, and no other node had one meanwhile. That matters only where the time is over before anybody could ask, as after a long stop of the whole company: a lone node then ends them a quarter of an hour after its first unanswered ask, and several, none of which reaches the issuer, later.
+**The grace** is the company's `sign_in.issuer_grace_seconds`, 4 hours by default and at most the node's `api.auth.limits.max_issuer_grace`. A session ends an hour and the grace after the issuer last confirmed its sign-in, and the person signs in again. At 0 everybody has to be confirmed within the hour, so a company whose issuer is often silent wants a grace. A node that has had no good answer for ten minutes hands the asking to another, and so does one that can't open a token. It ends the sessions past that time only when its turn comes again, it still gets no answer, and no other node had one meanwhile. That matters only where the time is over before anybody could ask, as after a long stop of the whole company: a lone node then ends them a quarter of an hour after its first unanswered ask, and several, none of which reaches the issuer, later.
 
 **Trouble about one person is told from the issuer's.** After two silences about somebody the node asks about somebody else, and about one more if that brings no answer. If either is answered, the first is asked about after everybody else, four such people a minute at most, and holds up nobody. One person's sessions past the time end while the others go on: once the issuer refuses them for ten minutes after a good answer about somebody else, and has given another since, or after ten silences about them alone, or where their token opens on no node.
 
-**An answer has to be kept.** One that the coordination store doesn't take is no silence of the issuer's: nobody's session ends for that, and nobody else is asked about until it is kept (`unkept` on `/health`, and the alarm). After about a day of it the records lapse, and everybody signs in again. Some issuers don't say that an account is closed; its session then ends after the grace. Password sessions and machine tokens are never asked about, so a pipeline survives an issuer's outage.
+**An answer has to be kept.** One that the coordination store doesn't take is no silence of the issuer's: nobody's session ends for that, and nobody else is asked about until it is kept (`unkept` on `/health`, and the alarm). Past an hour and the grace those sessions are answered `503`, as below, and after about a day of it the records lapse, and everybody signs in again. Some issuers don't say that an account is closed; its session then ends after the grace. Password sessions and machine tokens are never asked about, so a pipeline survives an issuer's outage.
 
 **A sign-in with no refresh token can't be asked about**, so its sessions end an hour and the grace after it. `/health` (`issuer_checks`) and the `issuer_sign_ins_unconfirmed` alarm say so at once. If your issuer gives a refresh token only for the `offline_access` scope, set `api.auth.oidc.offline_access: true`. It has a price: an issuer normally keeps such a token when the person signs out there. A closed account still ends the session within the hour; a sign-out whose notice was lost doesn't. After a change of issuer or client, the sign-ins before it are such ones too: a token is sent only to the issuer and client that gave it.
+
+**If no node asks any more, these sessions are held back.** The node that asks writes down when it last went through every sign-in, and each node serving the API reads that once a minute. When it is more than an hour old, `/health` (`issuer_checks.waiting`) and the `issuer_sign_ins_unconfirmed` alarm say so on every such node. Once the grace is over too, a session whose sign-in the issuer hasn't confirmed for as long is answered `503`, and what it holds open (the dashboard's live connection, say) is closed: nobody is signed out, and it is served again after the issuer's next yes. Meanwhile a person can sign out and sign in again, through the issuer where it answers or with a password; password sessions and machine tokens are not affected. One person's own trouble with the issuer holds nobody else's sessions up. A node that can't read that record, or the issuer's answers since, goes on from what it last read, and one that has just started, or woken from sleep, waits 15 minutes for the fleet's first pass before it judges.
 
 Asking may count as use at the issuer, so a person's session there may not reach its idle limit while one is open here.
 
@@ -1712,7 +1716,7 @@ within seconds of the activation pointer moving.
 | Row ended, the person's epoch ahead of the bearer's, the person suspended, or the generation moved | 401 `session_revoked` | 401 | 401 |
 | Row absent, and this node's iam position covers the bearer's start position | 401 `session_revoked` | 401 | 401 |
 | Row absent, this node below the bearer's start position, applier lag under 60 s | serve: the signature and the epoch are the proof, and the cookie's own scope what it may reach | wait up to 5 s for this node to apply the bearer's start position, then decide on the rows; 503 `identity_unavailable` if it has not | the same wait, then the same answer |
-| The iam applier stalled past 60 s, the person's bucket deferred, the replicated store answers `ErrNoEstate`, or a row is absent from a copy [out of service](#a-node-whose-identity-copy-is-out-of-service-asks-another) that no other node could answer for | 503 | 503 | 503 |
+| The iam applier stalled past 60 s, the person's bucket deferred, the replicated store answers `ErrNoEstate`, or a row is absent from a copy [out of service](#a-node-whose-identity-copy-is-out-of-service-asks-another) that no other node could answer for, or the session is an issuer's and [no node asks about it any more](#the-issuer-is-asked-again-every-hour) | 503 | 503 | 503 |
 | Not a bearer of this format at all | 401 | 401 | 401 |
 
 | What the company this node runs says about the seat | Answer |
@@ -1887,6 +1891,17 @@ to. The first verdict that finds the copy sound again ends it.
   and the log says so: who may answer is decided again on the answer. A node
   without `data` holds no copy and reads them from a data node, also from one
   whose rows are older when no other answers.
+- **Who a chat message comes from is read from a healthy node too** while this
+  node's copy is out: as it goes out, every thirty seconds, and as it comes back.
+  A copy that holds a record its version can't read counts as out here from the
+  start, this node's and any other's. With no node answering, the last reading
+  stands, and a node started meanwhile matches no message to a person until one
+  answers; one whose copy has stopped moving goes by its own rows for the minute
+  and a half it may take to find that out. This node's own rows are read again
+  once they stand as far as that reading. Where the company has no other data
+  node, not even one that is down, the copy is read all along, and the log says
+  so once as that begins (`party_directory_own_rows`) and once as it ends
+  (`party_directory_own_rows_ended`).
 
 - **Taking somebody's access away is written by another data node too**: signing
   out one person or everybody, suspending or removing a person, revoking a
@@ -1912,6 +1927,17 @@ to. The first verdict that finds the copy sound again ends it.
   signed in with before stays ended.
 - **A permission taken away through another node holds on this server's own rows
   too**, for sessions, tokens and what agents do for that person.
+- **A name, a login and a seat are changed the same way.** This node seals the name
+  and checks the seat against the org chart it runs; the other decides whether the
+  login or the seat is free. Once this node has confirmed a changed login or seat,
+  its own rows answer nothing about that person until they hold the change: with no
+  other node to ask, their requests are `503`.
+- **A password link for somebody is issued the same way.** This node makes the link
+  and shows it; the other gets only a hash of its secret, and decides on its own
+  rows whether you hold everything the person does.
+- **A service account and its tokens are made the same way.** This node makes the
+  token and shows it; the other gets a hash of its secret, and gives it no more than
+  the account holds there.
 - **You change your own account the same way**: your password, your authenticator
   app, your recovery codes, your own access tokens, and the link to your single
   sign-on account. This node checks what you typed and makes the codes and the
@@ -1923,13 +1949,14 @@ to. The first verdict that finds the copy sound again ends it.
   answer says the password was changed and to sign in with it.
 - **This node never makes such a change on its own copy.** With no other node to
   make it, it is `503` and nothing is changed; one whose answer was lost is
-  `503` with `outcome: unknown`, and is sent again under its operation's id.
-- **What still needs this node's own copy** is a person's name, login and seat, a
-  stage other than suspended and active, a password link for somebody, a service
-  account and its tokens, revoking an authenticator app or recovery codes, and any
-  change the Dashboard Assistant makes to people. An edit with one of them in it is
-  refused whole, before its first record. The answer says to sign in to another
-  server or to try again later.
+  `503` with `outcome: unknown`, and is sent again under its operation's id. A
+  password link or a token is made anew instead: the next link ends the first, and
+  the answer names the `credential` to revoke should the token be listed.
+- **What still needs this node's own copy** is a stage other than suspended and
+  active, revoking an authenticator app or recovery codes, and any change the
+  Dashboard Assistant makes to people. An edit with one of them in it is refused
+  whole, before its first record. The answer says to sign in to another server or
+  to try again later.
 
 Redeeming invitations and password links still needs this node's own copy.
 
@@ -2113,7 +2140,7 @@ the same answer from every surface.
 | **App or asked** | Reading one work item, and commenting on it (`get_work_item`, `comment_on_work_item`) | `worklet`, or the person an open ask on the item names, and on the comment only their answer ([You may answer what you were asked](#what-each-app-opens)) |
 | **Self** | The caller's own tool skills (`load_tool_skill`), and an agent seat's own executor sessions (`list_sessions`, `read_session`) and follow-ups (`schedule_followup`, `list_followups`); and a person's own follow-ups, those agent seats keep working for them (`followups.for_me.read`, a person's alone) | The caller, **nobody else**, not even admin |
 | **Own record** | Marking an inbox, pinned views; `mark_chat_read`, marks over one's own code notices (`code_mark_inbox`) and comment notices (`artifact_mark_inbox`, no app), files of a change marked viewed (`code_mark_viewed`), one's own Home board (`save_home_board`, no app, a seated person's) | The owner, or admin, with the row's app |
-| **Own or lead** | Priorities, a person's day and queue (`set_priorities`, `my_work`, `work_inbox`, `get_person`); whether a seat works (`pause_seat`, `resume_seat`, `steer_turn`); what its conversation carries into its next launch (`reset_session_plans`); what its harness remembers (`delete_seat_memory`); `run_schedule` (decided on every seat the schedule wakes); a follow-up a seat scheduled for itself (`cancel_followup`, which the seat itself takes on its own alone); `answer_executor`; one seat's own trail (`audit.seat.read`: turns, executor's live output, executor sessions with transcripts, pending follow-ups); watching one seat's browser, its state and its screen (`executors.browser.watch`, a person's alone); and taking that browser from its agent and acting in it while holding it (`executors.browser.control`, a person's alone, in their own dashboard session; [Code Sandbox](code-sandbox.md#taking-control-of-a-seats-browser)) | The owner, whoever leads them, or admin, with `worklet` on the four Worklet verbs and no app on the rest (a lead who uses no app still runs their team). A seat's owner is the person bound to it; for a note to a turn whose executor is in its box, or a take of its browser, the seat the executor's record names under its sealed anchor, which the asking node reads itself ([ADR-0067](https://github.com/crewlet/crewlet/blob/main/adr/0067-a-note-to-an-executor-waits-sealed-on-its-record.md)). An executor's question: its **requester** (the person whose message woke the turn that launched it), otherwise whoever leads the executor's seat, so nobody who merely leads the requester answers it |
+| **Own or lead** | Priorities, a person's day and queue (`set_priorities`, `my_work`, `work_inbox`, `get_person`); whether a seat works (`pause_seat`, `resume_seat`, `steer_turn`); what a [meet](meets.md#steering-a-meet) is told (`steer_meet`, decided on each seat in it, one that admits being enough); what its conversation carries into its next launch (`reset_session_plans`); what its harness remembers (`delete_seat_memory`); `run_schedule` (decided on every seat the schedule wakes); a follow-up a seat scheduled for itself (`cancel_followup`, which the seat itself takes on its own alone); `answer_executor`; one seat's own trail (`audit.seat.read`: turns, executor's live output, executor sessions with transcripts, pending follow-ups); watching one seat's browser, its state and its screen (`executors.browser.watch`, a person's alone); and taking that browser from its agent and acting in it while holding it (`executors.browser.control`, a person's alone, in their own dashboard session; [Code Sandbox](code-sandbox.md#taking-control-of-a-seats-browser)) | The owner, whoever leads them, or admin, with `worklet` on the four Worklet verbs and no app on the rest (a lead who uses no app still runs their team). A seat's owner is the person bound to it; for a note to a turn whose executor is in its box, or a take of its browser, the seat the executor's record names under its sealed anchor, which the asking node reads itself ([ADR-0067](https://github.com/crewlet/crewlet/blob/main/adr/0067-a-note-to-an-executor-waits-sealed-on-its-record.md)). An executor's question: its **requester** (the person whose message woke the turn that launched it), otherwise whoever leads the executor's seat, so nobody who merely leads the requester answers it |
 | **Saved view** | Saving a view | With `worklet`: a **personal** view (naming an owner) is its owner's, or admin's; a **shared** one is its container's lead's (a project's, a unit's, or the page owner and whoever leads them) or admin's, the only way to a workspace-wide tab. Replacing a stored view asks twice: for the view written and for the one it overwrites as it stands |
 | **Container** | A project's policy (fields, default assignee, tag renames and archives, archiving it) and re-routing a task to another team | The project's lead, or admin, with `worklet` |
 | **Tidy** | Removing and restoring a work item; renaming, trashing and restoring a page; archiving a chat room and opening it again (`chat.channel.archive`, asked inside `update_channel` once the room is read) | The container's lead, the item's **reporter**, the page's or room's **creator**, or admin, with the app. A unit's room has its unit as container (that unit's lead, or a lead above, archives it); a named room has none, so only its creator and admin do. An author tidies their own item, never a subtree beneath it |
@@ -2287,8 +2314,9 @@ subtree:
 | A **project**, **space** or **channel**, or a seat's **email** or **contact identity**, set, cleared or changed | never: it takes `admin`. Each is how something outside the document finds the seat or unit: whoever leads the unit declaring a project or space leads it, a channel's messages are routed to its unit, a vendor's actions are attributed by an address or account id. A project outlives its declaring unit, and an account exists at its vendor whether or not a seat names it; a lead declaring an orphaned project as their team's would become its lead |
 | A **credential** set, cleared or changed (a credential field such as `mcp_env`, a sandbox's `env`, a setup file, a seat's own app tokens, compared whole, keys as well as values), and a `${VAR}` set, cleared or changed in **any** field | never: it takes `admin`, because a reference names any variable the engine can resolve, the company's secrets and the node's keyring and tokens alike. Pointing a seat's tools at one hands it to a process the lead configures, and a seat's `email` and contact ids resolve one too and are recited to anybody who looks the seat up. A key also decides something: an `mcp_env` block naming a per-seat tool server starts that server for the seat, whatever the block holds (`github: {}` included) |
 | A **grant** a seat's role carries (`health_tools`) set or cleared, on a seat edited or added | never: it takes `admin`. The grant hands a seat the administrator's view of the deployment ([The health tools](../guides/fleet.md#the-health-tools)); a lead who could give one to a seat in their team would read that view through the seat's trail |
+| A seat's **`email_budget`** set, cleared or changed, on a seat edited or added | never: it takes `admin`, as every setting of [agents' email](email.md) does. A seat the lead removes takes it along, so one added again under its handle is held to `email.seat_budget`, as every new agent is |
 | An **MCP limit** (`mcp_limits`) lifted or loosened for any agent seat, as the seat is held to its own block and every enclosing unit's | never: it takes `admin`. A lead only narrows servers an administrator granted their teams ([Narrowing a server for a team](../guides/tools-and-mcp.md#narrowing-a-server-for-a-team)): turning a server off for a team or holding a tool at `approve` or `blocked` is an ordinary field, while lifting an `enabled: false`, loosening a tool, or moving a seat out from under a unit's limits hands back what a limit held, which is a grant. Each such seat is named in the refusal (`why: widens`) |
-| An agent's **access at an integration** (`integrations.<name>`) turned on or raised | never: it takes `admin`, as on the integration's Agents tab. Raised is a higher level, a wider scope (another project, or the list emptied where an empty one means every project), another permission or grant, and any change that can't be shown to be lower, such as another Datadog or Jira role; a block raised while it is off counts too. Turning an integration off, removing its block and lowering it are the lead's. An agent added with an integration on is a raise, and so is one put under another handle, which is a new agent. Each is named in the refusal (`why: raises`) |
+| An agent's **access at an integration** (`integrations.<name>`) turned on or raised | never: it takes `admin`, as on the integration's Agents tab. Raised is a higher level, a wider scope (another project, or the list emptied where an empty one means every project), another permission or grant, and any change that can't be shown to be lower, such as another Jira role; a block raised while it is off counts too. Turning an integration off, removing its block and lowering it are the lead's. An agent added with an integration on is a raise, and so is one put under another handle, which is a new agent. Each is named in the refusal (`why: raises`) |
 | A **setting**, anything outside `roles:` and `units:` | never: it takes `admin` |
 | **Nothing**, a write whose document is the one it replaces | never: storing it still makes a new revision and re-activates it on every node, rebuilding every seat's tools, providers and MCP children, which is `POST /config/reload`'s gesture and takes `admin`. Its dry run is answered for one seat or unit of theirs sent back to its own address, since a check stores nothing |
 

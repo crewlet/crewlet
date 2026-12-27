@@ -9,7 +9,7 @@ import "testing"
 func TestTheReferenceSaysWhichRoutesPageByLimit(t *testing.T) {
 	t.Parallel()
 	for pattern, want := range map[string]bool{
-		"GET /events": true, "GET /turns": true, "GET /worklet/inbox": true,
+		"GET /events": true, "GET /turns": true, "GET /worklet/inbox": true, "GET /fleet/log/{node}": true,
 		"GET /config": false, "GET /agents/{id}": false,
 	} {
 		if got := pagedByLimit(pattern); got != want {

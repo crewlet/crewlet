@@ -145,14 +145,10 @@ import (
 	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/authz"
 	awsint "github.com/crewlet/crewlet/internal/aws"
-	"github.com/crewlet/crewlet/internal/cloudflare"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/costlimit"
-	"github.com/crewlet/crewlet/internal/datadog"
-	"github.com/crewlet/crewlet/internal/digitalocean"
-	"github.com/crewlet/crewlet/internal/expo"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlab"
@@ -168,7 +164,6 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/plainjson"
 	"github.com/crewlet/crewlet/internal/provision"
-	"github.com/crewlet/crewlet/internal/scaleway"
 	"github.com/crewlet/crewlet/internal/searchconsole"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -250,6 +245,14 @@ type Options struct {
 	// fails on that form.
 	Probes map[integration.Kind]setup.Probe
 
+	// Asks makes what asks the program of a module, for the form of one whose check
+	// its program makes.
+	Asks connection.Asks
+
+	// OnAtlas is what a connection to a module has on the atlas, for the pages its
+	// module names one of for each. Nil where the atlas is not there to read.
+	OnAtlas func(ctx context.Context, c *connection.Connection) (connection.OnAtlas, error)
+
 	// Drawers redraw a live view from what a form holds, for the kinds whose
 	// requirements carry one: what answers POST
 	// /setup/integrations/{kind}/draw. Nil draws none.
@@ -330,6 +333,8 @@ type Service struct {
 	// access is the engine's per-seat access. See [Options.Access].
 	access  Access
 	probes  map[integration.Kind]setup.Probe
+	asks    connection.Asks
+	onAtlas func(context.Context, *connection.Connection) (connection.OnAtlas, error)
 	drawers map[integration.Kind]setup.Drawer
 	sink    sinkFactory
 	status  Status
@@ -362,6 +367,7 @@ func New(opts Options) (*Service, error) {
 		{"CloudIDs", opts.CloudIDs == nil},
 		{"Passes", opts.Passes == nil},
 		{"Probes", opts.Probes == nil},
+		{"Asks", opts.Asks == nil},
 		{"Sink", opts.Sink == nil},
 		{"Status", opts.Status == nil},
 		{"SlackApps", opts.SlackApps == nil},
@@ -406,6 +412,8 @@ func New(opts Options) (*Service, error) {
 		sshTests:       opts.SSHTests,
 		ssh:            opts.SSH,
 		probes:         maps.Clone(opts.Probes),
+		asks:           opts.Asks,
+		onAtlas:        opts.OnAtlas,
 		drawers:        maps.Clone(opts.Drawers),
 		sink:           opts.Sink,
 		status:         opts.Status,
@@ -520,8 +528,6 @@ func (s *Service) Routes(mux authz.Mux) error {
 		authz.EffectCreates, s.accessInstall)
 	// A credential a person created at the vendor, checked and sealed for one
 	// agent.
-	post("POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/credential",
-		authz.EffectRewrites, s.accessCredential)
 	// An agent's own identity at the vendor (accessidentity.go): kept, or given
 	// up for the company's. Each may seal or clear a credential.
 	post("POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/identity",
@@ -590,9 +596,9 @@ func (c configWriter) Authorize(by iam.Actor) error {
 	return c.svc.Authorize(by)
 }
 
-// Current is the fleet's revision ([configapi.Service.ActiveRevision]).
-func (c configWriter) Current(ctx context.Context) (string, error) {
-	return c.svc.ActiveRevision(ctx)
+// StillStands is [configapi.Service.StillStands].
+func (c configWriter) StillStands(ctx context.Context, expect string) (string, bool, error) {
+	return c.svc.StillStands(ctx, expect)
 }
 
 // Reload is [configapi.Service.Reload], held to the revision the submission was
@@ -675,8 +681,7 @@ type ToolState struct {
 
 	// SeatsRequired is whether an agent acts here only through its own app,
 	// so one turned on without it is waiting (Slack, GitHub).
-	// Elsewhere a seat credential upgrades a working app (Datadog routes alerts
-	// with no agent accounts), so an empty roster is a choice.
+	// Elsewhere a seat credential upgrades a working app, so an empty roster is a choice.
 	SeatsRequired bool `json:"seats_required,omitempty"`
 
 	// ManagePath is what a person clicks at the app to delete one agent's app,
@@ -940,35 +945,6 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 	var of *ModuleState
 	inbound := inboundPath(kind)
 	switch kind {
-	case integration.KindDatadog:
-		block := company.Integrations.Datadog
-		guide = datadog.Guide()
-		reqs = datadog.Requirements(block, s.resolve)
-		at := mcpEnvAt([]string{datadog.SeatEnv}, datadog.CredentialKeys)
-		at.Identity = derivedIdentity(func(handle string) string {
-			if block == nil {
-				return ""
-			}
-			return datadog.AccountEmail(block.Provisioning, handle)
-		})
-		at.Configured = block != nil
-		// No role on the row: each seat names its own Datadog role by id,
-		// shown on the Agents tab from the organization's live list.
-		seats = credentialSeats(roster, s.resolve, at, "Datadog", s.passes.Serves(kind))
-		configured = block != nil
-		enabled = block != nil && block.Enabled
-	case integration.KindCloudflare:
-		block := company.Integrations.Cloudflare
-		guide = cloudflare.Guide()
-		reqs = cloudflare.Requirements(block, s.resolve)
-		at := cloudflareAt()
-		at.Identity = derivedIdentity(func(handle string) string {
-			return cloudflare.TokenName(company.Name, handle)
-		})
-		at.Configured = block != nil
-		seats = credentialSeats(roster, s.resolve, at, "Cloudflare", s.passes.Serves(kind))
-		configured = block != nil
-		enabled = block != nil && block.Enabled
 	case integration.KindGitHub:
 		block := company.Integrations.GitHub
 		guide = github.Guide()
@@ -1031,14 +1007,6 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 			s.passes.Serves(kind))
 		configured = block != nil
 		enabled = block != nil && block.Enabled
-	case integration.KindExpo:
-		// No roster: no seat names an Expo credential in its document; each
-		// robot is on the Agents tab from the access ledger.
-		block := company.Integrations.Expo
-		guide = expo.Guide()
-		reqs = expo.Requirements(block, s.resolve)
-		configured = block != nil
-		enabled = block != nil && block.Enabled
 	case integration.KindMetaAds:
 		// No roster: no seat holds a token (ADR-0170).
 		block := company.Integrations.MetaAds
@@ -1060,30 +1028,16 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		reqs = appleads.Requirements(block, s.resolve)
 		configured = block != nil
 		enabled = block.GrowthEnabled()
-	case integration.KindDigitalOcean:
-		// No roster, as for Expo.
-		block := company.Integrations.DigitalOcean
-		guide = digitalocean.Guide()
-		reqs = digitalocean.Requirements(block, s.resolve)
-		configured = block != nil
-		enabled = block != nil && block.Enabled
-	case integration.KindScaleway:
-		// No roster, as for Expo; the key reaches the agent through the
-		// engine's own sealed names.
-		block := company.Integrations.Scaleway
-		guide = scaleway.Guide()
-		reqs = scaleway.Requirements(block, s.resolve)
-		configured = block != nil
-		enabled = block != nil && block.Enabled
 	case integration.KindAWS:
-		// No roster, as for Expo.
+		// No roster: no seat names its session in the document, which is issued
+		// at use.
 		block := company.Integrations.AWS
 		guide = awsint.Guide()
 		reqs = awsint.Requirements(block, company.Name, s.resolve)
 		configured = block != nil
 		enabled = block != nil && block.Enabled
 	case integration.KindGoogleCloud:
-		// No roster, as for Expo; the token is issued at use, never named
+		// No roster, as for AWS; the token is issued at use, never named
 		// in the document.
 		block := company.Integrations.GoogleCloud
 		guide = googlecloud.Guide()
@@ -1172,7 +1126,7 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		guide, reqs = c.Guide(), c.Requirements("", s.resolve)
 		seats = s.moduleSeats(roster, c)
 		configured, enabled = c.Made, c.Made
-		inbound = c.Inbound("")
+		inbound = c.Pasted()
 		of = &ModuleState{
 			Name: c.Installed, Version: c.Module.Version, Title: c.Module.Title, Category: c.Module.Category,
 			Announce: c.Announce("", s.resolve), Kept: c.Kept("", s.resolve), of: c,
@@ -1450,7 +1404,7 @@ type seatCredentialAt struct {
 
 	// Configured reports whether the company declares this app at all. Without
 	// it a seat whose `${VAR}` resolved was satisfied on a surface the company
-	// does not have (every agent ready on a disconnected Datadog). Per call
+	// does not have (every agent ready on a disconnected app). Per call
 	// site: the Atlassian blocks have no `enabled` field, so presence is the
 	// switch.
 	Configured bool
@@ -1676,23 +1630,6 @@ func derivedIdentity(name func(handle string) string) func(*org.Role) string {
 	}
 }
 
-// cloudflareAt is a seat's Cloudflare token where the engine binds it, the
-// header Cloudflare's server reads, with the binding's prefix taken off so the
-// sealed reference resolves as the reference it is.
-func cloudflareAt() seatCredentialAt {
-	at := mcpEnvAt([]string{cloudflare.SeatEnv}, cloudflare.CredentialKeys)
-	prefix := ""
-	if b, ok := config.SeatToolBindingFor(cloudflare.Backend); ok && len(b.Keys) > 0 {
-		prefix = b.Keys[0].Prefix
-	}
-	find := at.Find
-	at.Find = func(role *org.Role) (string, string) {
-		stored, where := find(role)
-		return strings.TrimSpace(strings.TrimPrefix(stored, prefix)), where
-	}
-	return at
-}
-
 // seatCredential finds a seat's credential for one app and says where it is.
 // The roster shows the mcp_env address, never the value, which has no business
 // on this wire.
@@ -1794,7 +1731,7 @@ func seatChoices(roster *org.Organization, reqs []setup.Requirement) {
 		return
 	}
 	// Appended: a handle field may declare a non-seat choice of its own
-	// (Datadog's fallback offers "None"), which the roster follows.
+	// ("None" for a module's setting), which the roster follows.
 	for i := range reqs {
 		if reqs[i].Kind == setup.KindHandle {
 			reqs[i].Choices = append(slices.Clone(reqs[i].Choices), choices...)
@@ -1925,8 +1862,8 @@ func githubSeats(company *config.Company, roster *org.Organization,
 		app := role.GitHub
 		state := SeatState{
 			Handle: seat.Handle(), Name: role.Name,
-			// Turned on is the opt-in, as the access sync reads it: the seat
-			// access migration writes an off block on every seat.
+			// Turned on is the opt-in, as the access sync reads it: a
+			// block may say off.
 			Enrolled: app != nil && app.Enabled,
 			// No requirements, deliberately: the engine writes the app id, slug
 			// and key from GitHub's answer, so a field would be a box nobody
@@ -2004,8 +1941,6 @@ func githubSeats(company *config.Company, roster *org.Organization,
 // this build serves setup for; a test holds it to the integrations answer's.
 func inboundPath(kind integration.Kind) string {
 	switch kind {
-	case integration.KindDatadog:
-		return "/webhooks/datadog"
 	case integration.KindGitHub:
 		return "/webhooks/github"
 	case integration.KindJira:
@@ -2125,6 +2060,14 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 	// A credential in the submission is `secrets.write` on top of the route's
 	// `setup.connect`, decided before anything is sealed.
 	if carriesCredential(values, against) && !s.mayWriteCredentials(w, r) {
+		return
+	}
+
+	if !s.vetted(w, r, state, req.Seat, values, against) {
+		return
+	}
+	if err := s.setAside(r, state, req.Seat, values); err != nil {
+		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalidInput, map[string]string{"detail": err.Error()})
 		return
 	}
 

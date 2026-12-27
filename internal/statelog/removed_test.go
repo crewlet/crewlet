@@ -59,7 +59,7 @@ func TestRowsAreHeldToTheNewestRecordTheTrimRemoved(t *testing.T) {
 			if _, held := c.log.stored[9]; held {
 				cp.StoredAt = at(9)
 			}
-			held, another, err := statelog.CheckpointDiverged(t.Context(), c.log, cp, removed)
+			held, another, err := statelog.CheckpointDiverged(t.Context(), c.log, cp, statelog.TrimWord{Of: removed})
 			if another != c.another || !errors.Is(err, c.err) || another && !held.Equal(c.gone.NewestAt) {
 				t.Errorf("the rows are another history's: %v by a record of %s (%v), want %v by one of %s",
 					another, held, err, c.another, c.gone.NewestAt)
@@ -75,9 +75,8 @@ func TestRowsAreHeldToTheNewestRecordTheTrimRemoved(t *testing.T) {
 			}
 		})
 	}
-	// A LOG THAT CLAIMS AN IDENTITY has none to ask.
 	if _, another, err := statelog.CheckpointDiverged(t.Context(), from(10), statelog.Checkpoint{
-		At: statelog.Position{Stream: "S", Seq: 9}, StoredAt: at(9), NewestAt: at(9)}, nil); err != nil || another {
+		At: statelog.Position{Stream: "S", Seq: 9}, StoredAt: at(9), NewestAt: at(9)}, statelog.TrimWord{}); err != nil || another {
 		t.Errorf("with nobody to ask, the rows are another history's: %v (%v)", another, err)
 	}
 }
@@ -116,8 +115,100 @@ func TestAPurgeBetweenTwoReadsHidesNoRestore(t *testing.T) {
 	}
 	held, another, err := statelog.CheckpointDiverged(t.Context(), log, statelog.Checkpoint{
 		At: statelog.Position{Stream: "S", Seq: 9}, KeyedTo: base, StoredAt: at(9), NewestAt: at(9)},
-		func(context.Context, time.Time, uint64) (statelog.Removed, error) { return gone, nil })
+		statelog.TrimWord{Of: func(context.Context, time.Time, uint64) (statelog.Removed, error) { return gone, nil }})
 	if err != nil || !another || !held.Equal(at(25)) {
 		t.Errorf("the rows are another history's: %v by a record of %s (%v), want true by the one of %s", another, held, err, at(25))
+	}
+}
+
+// ROWS THAT END RIGHT BELOW WHERE A TRIM LEFT THE LOG are held to the one record it removed
+// there, for equality: another history's stops them, and their own never does, however the
+// broker's clock went between the two. A LOG THAT BEGINS WITH ANOTHER RECORD than that trim
+// left was restored since, and the row says nothing of it. Rows that end anywhere else ask
+// nobody, so a store that is down keeps none of them from starting.
+//
+// Mutations: compare by the newest instant; take a silent row, or one about another sequence,
+// for another record; go by a row that names another first record; ask where the log holds the
+// record, or begins further on.
+func TestRowsRightBelowTheTrimAreHeldToTheRecordItRemoved(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	at := func(n int) time.Time { return base.Add(time.Duration(n) * time.Minute) }
+	unread := errors.New("the store could not be reached")
+	from := func(first uint64) *timedLog {
+		return &timedLog{first: first, last: 14, stored: map[uint64]time.Time{first: at(30), 14: at(40)}}
+	}
+	for name, c := range map[string]struct {
+		log     *timedLog
+		gone    statelog.Removed
+		err     error
+		another bool
+		asked   int
+	}{
+		"another record stood there":           {log: from(10), gone: statelog.Removed{Below: 10, LastAt: at(25), LeftAt: at(30)}, another: true, asked: 1},
+		"another, by a clock that went back":   {log: from(10), gone: statelog.Removed{Below: 10, LastAt: at(5), LeftAt: at(30)}, another: true, asked: 1},
+		"their own did, to the microsecond":    {log: from(10), gone: statelog.Removed{Below: 10, LastAt: at(8).Add(700), LeftAt: at(30)}, asked: 1},
+		"the row says nothing of it":           {log: from(10), gone: statelog.Removed{Below: 10}, asked: 1},
+		"the row is about another sequence":    {log: from(10), gone: statelog.Removed{Below: 12, LastAt: at(25), LeftAt: at(30)}, asked: 1},
+		"the log begins with another record":   {log: from(10), gone: statelog.Removed{Below: 10, LastAt: at(25), LeftAt: at(29)}, asked: 1},
+		"nobody says which it began with":      {log: from(10), gone: statelog.Removed{Below: 10, LastAt: at(25)}, asked: 1},
+		"the store could not be reached":       {log: from(10), err: unread, asked: 1},
+		"the log begins further on, unreached": {log: from(12), err: unread},
+		"the log holds their record, unreached": {
+			log: &timedLog{first: 9, last: 14, stored: map[uint64]time.Time{9: at(8), 14: at(40)}}, err: unread},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			asked := 0
+			removed := func(_ context.Context, created time.Time, last uint64) (statelog.Removed, error) {
+				if asked++; !created.Equal(base) || last != 14 {
+					t.Errorf("asked of the stream created at %s that ends at %d, want %s and 14", created, last, base)
+				}
+				return c.gone, c.err
+			}
+			wants := c.err
+			if c.asked == 0 {
+				wants = nil
+			}
+			// THE NEWEST THEY CONSUMED IS NOT THE LAST: a leader's clock had been ahead.
+			cp := statelog.Checkpoint{At: statelog.Position{Stream: "S", Seq: 9}, KeyedTo: base, StoredAt: at(8), NewestAt: at(28)}
+			held, another, err := statelog.CheckpointDiverged(t.Context(), c.log, cp, statelog.TrimWord{Of: removed, Exact: true})
+			if another != c.another || !errors.Is(err, wants) || another && !held.Equal(c.gone.LastAt) {
+				t.Errorf("the rows are another history's: %v by a record of %s (%v), want %v by one of %s (%v)",
+					another, held, err, c.another, c.gone.LastAt, wants)
+			}
+			if asked != c.asked {
+				t.Errorf("what the trim removed was read %d times, want %d", asked, c.asked)
+			}
+			copied, err := statelog.CopyDiverged(t.Context(), c.log, statelog.DomainPosition{Stream: "S", Seq: 9,
+				StreamCreatedAt: base, CheckpointStoredAt: at(8), NewestStoredAt: at(28)},
+				statelog.LogEnds{First: c.log.first, Last: 14}, removed)
+			if copied != c.another || !errors.Is(err, wants) {
+				t.Errorf("a copy of these rows is another history's: %v (%v), want %v (%v)", copied, err, c.another, wants)
+			}
+		})
+	}
+}
+
+// A PURGE BETWEEN THE TWO READS hides none there either: the ends still reach down to the
+// rows, and their record is then gone.
+//
+// Mutation: hold them to the first record as it was read before.
+func TestAPurgeBetweenTwoReadsHidesNoOtherRecord(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	at := func(n int) time.Time { return base.Add(time.Duration(n) * time.Minute) }
+	log := &purgedMidRead{timedLog: &timedLog{first: 1, last: 14, stored: map[uint64]time.Time{
+		9: at(5), 10: at(6), 14: at(8)}}}
+	var gone statelog.Removed
+	log.purge = func() {
+		gone, log.first = statelog.Removed{Below: 10, LastAt: at(5), LeftAt: at(6)}, 10
+		delete(log.stored, 9)
+	}
+	held, another, err := statelog.CheckpointDiverged(t.Context(), log, statelog.Checkpoint{
+		At: statelog.Position{Stream: "S", Seq: 9}, KeyedTo: base, StoredAt: at(9), NewestAt: at(9)},
+		statelog.TrimWord{Exact: true, Of: func(context.Context, time.Time, uint64) (statelog.Removed, error) { return gone, nil }})
+	if err != nil || !another || !held.Equal(at(5)) {
+		t.Errorf("the rows are another history's: %v by a record of %s (%v), want true by the one of %s", another, held, err, at(5))
 	}
 }

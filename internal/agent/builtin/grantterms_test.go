@@ -1,49 +1,43 @@
 package builtin_test
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/agent/builtin"
 	_ "github.com/crewlet/crewlet/internal/aws"         // registers a lane that takes grants
 	_ "github.com/crewlet/crewlet/internal/googlecloud" // registers a lane that takes grants
-	_ "github.com/crewlet/crewlet/internal/scaleway"    // registers a lane that takes grants
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
-// EVERY LANE THAT TAKES GRANTS CAN BE ASKED FOR: a seat refused at one the
-// schema leaves out has no way to name it. Mutation: offer the first lane
-// alone and the other three go missing.
-func TestRequestAccessOffersEveryGrantLane(t *testing.T) {
+// EVERY LANE THAT TAKES GRANTS CAN BE ASKED FOR: a seat that names none of them is
+// told each. Mutation: list the first lane alone and the other goes missing.
+func TestRequestAccessNamesEveryGrantLane(t *testing.T) {
 	t.Parallel()
-	entry, ok := workRegistry(t, grantDeps(newFakeTracker(), newGrantDesk())).Lookup(builtin.RequestAccessTool)
-	if !ok {
-		t.Fatal("request_access is not registered")
+	got := requestOf(t, newFakeTracker(), newGrantDesk(), map[string]any{"integration": "no-such-app", "permission": "any"})
+	if !got.Failed {
+		t.Fatal("a grant was asked on an integration that is none")
 	}
-	offered, _ := entry.Tool.Parameters()["properties"].(map[string]any)["integration"].(map[string]any)["enum"].([]string)
-	for _, lane := range []seataccess.Lane{seataccess.LaneCloudflare, seataccess.LaneScaleway,
-		seataccess.LaneAWS, seataccess.LaneGoogleCloud} {
-		if !slices.Contains(offered, string(lane)) {
-			t.Errorf("`integration` offers %v, not %s", offered, lane)
+	for _, lane := range []seataccess.Lane{seataccess.LaneAWS, seataccess.LaneGoogleCloud} {
+		if !strings.Contains(got.Output, "`"+string(lane)+"`") {
+			t.Errorf("it is told %q, which leaves out %s", got.Output, lane)
 		}
 	}
 }
 
-// A GRANT NAMING NO ENTRY IS ASKED WHERE ITS LANE APPLIES IT: a Scaleway set
-// with no projects is the agent's own projects, never every project the
+// A GRANT NAMING NO ENTRY IS ASKED WHERE ITS LANE APPLIES IT: a role on Google
+// Cloud with no projects is the agent's own projects, never every project the
 // company's agents reach.
 func TestAnUnscopedRequestIsAskedInItsLanesReach(t *testing.T) {
 	t.Parallel()
 	desk := newGrantDesk()
-	desk.want = seataccess.Desired{Enabled: true, Level: "read", Scope: []string{"web"}}
-	desk.opts = seataccess.Options{Lane: seataccess.LaneScaleway,
-		Levels: []seataccess.Level{{ID: "read"}, {ID: "operate"}, {ID: "administer"}},
-		Grants: []seataccess.GrantEntry{{ID: "KubernetesFullAccess", Name: "KubernetesFullAccess",
+	desk.want = seataccess.Desired{Enabled: true, Level: "viewer", Scope: []string{"web"}}
+	desk.opts = seataccess.Options{Lane: seataccess.LaneGoogleCloud,
+		Levels: []seataccess.Level{{ID: "viewer"}, {ID: "operator"}, {ID: "administer"}},
+		Grants: []seataccess.GrantEntry{{ID: "roles/container.admin", Name: "Kubernetes Engine Admin",
 			ScopeKind: "project", Write: true}},
 		GrantScope: []string{"web", "data"}}
 	trk := newFakeTracker()
-	got := requestOf(t, trk, desk, map[string]any{"integration": "scaleway", "permission": "KubernetesFullAccess"})
+	got := requestOf(t, trk, desk, map[string]any{"integration": "google_cloud", "permission": "roles/container.admin"})
 	if got.Failed {
 		t.Fatalf("the request failed: %s", got.Output)
 	}

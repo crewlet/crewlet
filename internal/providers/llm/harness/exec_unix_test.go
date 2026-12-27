@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/chain"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
 )
 
 // fakeStubborn is the fake harness's SIGTERM-survivor mode.
@@ -186,11 +187,11 @@ const witnessGrace = 100 * time.Millisecond
 func gracesGiven(p *Provider) func() []time.Duration {
 	var mu sync.Mutex
 	var given []time.Duration
-	p.hooks = &captureHooks{starting: func(cmd *exec.Cmd) {
+	p.hooks = &runHooks{Hooks: childrun.Hooks{Starting: func(cmd *exec.Cmd) {
 		mu.Lock()
 		defer mu.Unlock()
 		given = append(given, cmd.WaitDelay)
-	}}
+	}}}
 	return func() []time.Duration {
 		mu.Lock()
 		defer mu.Unlock()
@@ -243,38 +244,6 @@ func reapTree(grandchild int) {
 		_ = procgroup.Kill(pgid)
 	}
 	_ = syscall.Kill(grandchild, syscall.SIGKILL)
-}
-
-// A CALL WITH NO ENVIRONMENT IS NOT STARTED.
-//
-// os/exec reads a nil Cmd.Env as "inherit the parent's", so a caller that
-// forgot to build one would not run a harness with nothing — it would run it with
-// the engine's keyring, its Tier A tokens and every provider key, which is
-// what the version probe once did. The refusal has to come before the fork,
-// so the proof is that the child never ran at all.
-//
-// WITH A GRACE AND AN OUTPUT DIRECTORY, so the environment is the one thing
-// missing: [run] refuses a call with neither of those too, and a case missing
-// them would pass on that refusal with the environment check deleted.
-func TestACallWithNoEnvironmentIsNotStarted(t *testing.T) {
-	t.Parallel()
-	marker := filepath.Join(t.TempDir(), "ran")
-	_, err := run(t.Context(), invocation{
-		binary:  "/bin/sh",
-		args:    []string{"-c", `: > "$0"`, marker},
-		timeout: 10 * time.Second,
-		grace:   witnessGrace,
-		outDir:  t.TempDir(),
-	})
-	if err == nil {
-		t.Fatal("a call with no environment of its own was run")
-	}
-	if !strings.Contains(err.Error(), "no environment") {
-		t.Errorf("the refusal does not name what is missing: %v", err)
-	}
-	if _, statErr := os.Stat(marker); statErr == nil {
-		t.Fatal("the child ran before the refusal, holding the engine's environment")
-	}
 }
 
 // fakeLeaveHolder is the fake harness's leave-a-helper mode: it starts a

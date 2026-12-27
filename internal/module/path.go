@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -18,6 +20,21 @@ type Doc struct {
 	// not there. Nil where the message has none.
 	Header func(name string) (string, bool)
 	Query  func(name string) (string, bool)
+}
+
+// Decode is text as a message's JSON, and nil where it is none. A number keeps its
+// digits.
+func Decode(text string) any {
+	dec := json.NewDecoder(strings.NewReader(text))
+	dec.UseNumber()
+	var v any
+	if dec.Decode(&v) != nil {
+		return nil
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil // more than one document
+	}
+	return v
 }
 
 // Path is where a value stands in a message: `issue.assignees[].login`.
@@ -72,7 +89,37 @@ func (p Path) Values(d Doc) []string {
 	case inQuery:
 		return lookUp(d.Query, p.steps[0].key)
 	}
-	at := []any{d.Body}
+	var out []string
+	for _, v := range p.in(d.Body) {
+		if s, ok := scalarText(v); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// There reports whether anything stands at the path. An object or a list with something
+// in it does, though it has no text: a vendor that lists what went wrong lists objects.
+func (p Path) There(d Doc) bool {
+	if p.root != inBody {
+		return len(p.Values(d)) > 0
+	}
+	return slices.ContainsFunc(p.in(d.Body), func(v any) bool {
+		switch v := v.(type) {
+		case nil:
+			return false
+		case map[string]any:
+			return len(v) > 0
+		case []any:
+			return len(v) > 0
+		}
+		return true
+	})
+}
+
+// in is all that stands at the path in a message's body, in order.
+func (p Path) in(body any) []any {
+	at := []any{body}
 	for _, s := range p.steps {
 		var next []any
 		for _, v := range at {
@@ -80,13 +127,7 @@ func (p Path) Values(d Doc) []string {
 		}
 		at = next
 	}
-	var out []string
-	for _, v := range at {
-		if s, ok := scalarText(v); ok {
-			out = append(out, s)
-		}
-	}
-	return out
+	return at
 }
 
 // First is the first value at the path, and false for none.
@@ -144,8 +185,9 @@ func scalarText(v any) (string, bool) {
 // maxSteps bounds a path. The deepest one today's integrations read is seven.
 const maxSteps = 16
 
-// parsePath takes a path apart.
-func parsePath(s string) (Path, error) {
+// ParsePath takes a path apart. Its error says what is wrong with s after the words
+// "it is no path: it".
+func ParsePath(s string) (Path, error) {
 	p := Path{text: s}
 	rest := s
 	for _, r := range []root{inHeader, inQuery} {

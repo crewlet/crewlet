@@ -63,7 +63,8 @@ func (t *requestAccess) Parameters() map[string]any {
 			"access": map[string]any{"type": "string", "enum": keys,
 				"description": "`" + string(advisor.AccessHealth) + "` is to watch the engine's health and wake on its alarms; the " +
 					"rest are GitHub permissions."},
-			"integration": map[string]any{"type": "string", "enum": spelled(seataccess.GrantLanes())},
+			"integration": map[string]any{"type": "string",
+				"description": "The integration that refused you, named as Your access says."},
 			"permission": map[string]any{"type": "string",
 				"description": "The one permission it refused you, named as Your access says."},
 			"scope": map[string]any{"type": "array", "items": map[string]any{"type": "string"},

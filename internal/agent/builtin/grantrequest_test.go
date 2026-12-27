@@ -14,7 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz"
-	_ "github.com/crewlet/crewlet/internal/cloudflare" // registers the vendor whose lane takes grants
+	_ "github.com/crewlet/crewlet/internal/aws" // registers the vendor whose lane takes grants
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -23,7 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
-// fakeGrantDesk is the engine's half of a grant request: one seat's Cloudflare
+// fakeGrantDesk is the engine's half of a grant request: one seat's AWS
 // setting and offer, and what was filed, withdrawn and declined.
 type fakeGrantDesk struct {
 	mu        sync.Mutex
@@ -84,6 +84,8 @@ func (d *fakeGrantDesk) Granted(context.Context, string, string, bool) (bool, er
 }
 
 // Fleet is the node's own clock, unmeasured.
+func (d *fakeGrantDesk) Company() *config.Company { return nil }
+
 func (d *fakeGrantDesk) Fleet() fleettime.Clock { return fleettime.New(nil, nil) }
 
 func (d *fakeGrantDesk) Declined(_ context.Context, id, _ string) error {
@@ -98,7 +100,7 @@ func (d *fakeGrantDesk) Declined(_ context.Context, id, _ string) error {
 func newGrantDesk() *fakeGrantDesk {
 	return &fakeGrantDesk{
 		want: seataccess.Desired{Enabled: true, Level: "secure"},
-		opts: seataccess.Options{Lane: seataccess.LaneCloudflare,
+		opts: seataccess.Options{Lane: seataccess.LaneAWS,
 			Levels: []seataccess.Level{{ID: "read"}, {ID: "operate"}, {ID: "configure"}, {ID: "secure"}},
 			Grants: []seataccess.GrantEntry{
 				{ID: "Origin Read", Name: "Origin Rules: Read", ScopeKind: "zone"},
@@ -119,8 +121,8 @@ func grantDeps(trk *fakeTracker, desk *fakeGrantDesk) builtin.WorkDeps {
 // requestOf calls request_access's integration form as the CTO agent.
 func requestOf(t *testing.T, trk *fakeTracker, desk *fakeGrantDesk, args map[string]any) tools.Result {
 	t.Helper()
-	base := map[string]any{"item": "ENG-1", "ask": "founder", "integration": "cloudflare",
-		"why": "Cloudflare refused creating the origin rule with 403."}
+	base := map[string]any{"item": "ENG-1", "ask": "founder", "integration": "aws",
+		"why": "AWS refused creating the origin rule with 403."}
 	for k, v := range args {
 		base[k] = v
 	}
@@ -188,7 +190,7 @@ func TestAPermissionTheProvisionerLacksIsAskedNamingWhatToAdd(t *testing.T) {
 
 // A REQUEST NOBODY COULD GRANT IS REFUSED BEFORE ANYTHING IS STORED: a
 // permission the catalogue does not list (naming the near ones), a seat with
-// no Cloudflare access, one it holds already, an hour count out of bounds, a
+// no AWS access, one it holds already, an hour count out of bounds, a
 // zone outside the company's, and both forms at once.
 func TestAPermissionRequestNobodyCouldGrantIsRefused(t *testing.T) {
 	t.Parallel()
@@ -203,7 +205,7 @@ func TestAPermissionRequestNobodyCouldGrantIsRefused(t *testing.T) {
 		says string
 	}{
 		"unlisted":   {newGrantDesk(), map[string]any{"permission": "Origin Rules Write"}, "`Origin Write`"},
-		"off":        {off, map[string]any{"permission": "Origin Write"}, "Settings, Integrations, Cloudflare, Agents"},
+		"off":        {off, map[string]any{"permission": "Origin Write"}, "Settings, Integrations, AWS, Agents"},
 		"held":       {held, map[string]any{"permission": "Origin Read"}, "already hold"},
 		"too long":   {newGrantDesk(), map[string]any{"permission": "Origin Write", "hours": 500}, "`hours`"},
 		"outside":    {newGrantDesk(), map[string]any{"permission": "Origin Write", "scope": []any{"example.org"}}, "example.org"},

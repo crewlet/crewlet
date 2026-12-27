@@ -3,6 +3,7 @@ package engine
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -51,7 +53,7 @@ type Company struct {
 	// rather than crashed.
 	Models *phase.Registry
 
-	// Helpers are the entries a helper (Ask Crewlet, the Advisor) runs on,
+	// Helpers are the entries a helper ([config.Company.HelperModels]) runs on,
 	// each built again as a helper's run ([buildHelpers]), by key. Nil where
 	// no helper runs on any.
 	Helpers map[string]llm.Provider
@@ -76,6 +78,10 @@ type Company struct {
 	// [Engine] because it belongs to the seat's lease and an epoch is
 	// replaced by every apply (the seatTools field in run.go).
 	Tools *tools.Registry
+
+	// connections are the company's connections to its modules, by name, as
+	// their tools were filed on Tools ([Engine.fileModuleTools]).
+	connections map[string]*connection.Connection
 
 	// AskTool is `ask_and_wait`, the tool an executor's run asks a person
 	// through and parks on (ADR-0068): offered on that run's surface alone
@@ -174,16 +180,27 @@ type Company struct {
 	// coordinator keeps the live manager, whose newest catalogue carries every
 	// cell a run already out may be in ([sandbox.Coordinator.SetManager]).
 	catalogue *sandbox.Manager
+	// questionBoxes is what this node knows of the boxes this epoch has made for Ask
+	// Crewlet's questions (assistantbox.go). A pointer, so an epoch copied whole copies
+	// no lock.
+	questionBoxes *questionBoxes
 }
 
-// NewCompany builds an epoch from a validated config.
+// NewCompany builds an epoch from a validated config, for a caller that judges
+// a company and runs none.
 //
 // It does NOT reach the network, so `crewlet validate` does not depend on a
-// vendor being up.
+// vendor being up. A module nobody read is let through for the same reason: the
+// caller says which it did without, and a node refuses it ([newCompany]).
 func NewCompany(c *config.Company) (*Company, error) {
+	if c == nil {
+		return nil, errNoCompany
+	}
 	// Env-only: the secret store lives in a database `validate` must not need.
-	return NewCompanyWith(c, config.EnvOnly())
+	return buildCompany(c, c.WithoutUnread(c.ValidateRunnable()), config.EnvOnly(), nil, nil)
 }
+
+var errNoCompany = errors.New("engine: no company config")
 
 // NewCompanyWith is [NewCompany] over a caller-supplied ${VAR} resolver.
 //
@@ -209,16 +226,22 @@ var processEUID = os.Geteuid
 func newCompany(c *config.Company, env *config.Resolver, plans *harness.Plans,
 	ledger *fleet.Ledger) (*Company, error) {
 	if c == nil {
-		return nil, fmt.Errorf("engine: no company config")
+		return nil, errNoCompany
 	}
+	return buildCompany(c, c.ValidateRunnable(), env, plans, ledger)
+}
+
+// buildCompany is the epoch of a company the runnable rules said invalid of.
+func buildCompany(c *config.Company, invalid error, env *config.Resolver, plans *harness.Plans,
+	ledger *fleet.Ledger) (*Company, error) {
 	// VALIDATED HERE: a Company can be built directly, bypassing
 	// ParseCompany, and an invalid epoch boots then fails at its first turn.
 	// Everything below relies on it (a validated role always yields a
 	// handle). The RUNNABLE rules only: a stored revision a newer peer
 	// admitted under rules this build lacks still runs, or the fleet's epoch
 	// splits; admission rules ran at the door ([config.Company.ValidateRunnable]).
-	if err := c.ValidateRunnable(); err != nil {
-		return nil, fmt.Errorf("engine: invalid company config: %w", err)
+	if invalid != nil {
+		return nil, fmt.Errorf("engine: invalid company config: %w", invalid)
 	}
 	if err := c.ValidateHost(processEUID()); err != nil {
 		return nil, fmt.Errorf("engine: this node cannot launch the company config: %w", err)
@@ -251,6 +274,8 @@ func newCompany(c *config.Company, env *config.Resolver, plans *harness.Plans,
 		Searchers: searchers,
 		Tools:     registry,
 		contacts:  env.LookupOK,
+
+		questionBoxes: &questionBoxes{},
 	}, nil
 }
 

@@ -41,7 +41,7 @@ function seat(over: Partial<SeatView> = {}): SeatView {
     placedByRef: false,
     danglingUnitRef: null,
     danglingNote: undefined,
-    datadogFallback: false,
+    namedBy: [],
     manager: null,
     managerHandle: null,
     parent: COMPANY_KEY,

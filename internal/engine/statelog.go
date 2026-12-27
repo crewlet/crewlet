@@ -245,6 +245,11 @@ type stateLog struct {
 	// the runners and write of the row must not interleave with another's.
 	publishing sync.Mutex
 
+	// stood is what this node's row says of each log it ever stood in ([statelog.StoodSince]), under
+	// publishing. NIL UNTIL ITS LAST ROW WAS READ, and no row is written before that: the row is all
+	// that says so once the database under it was replaced.
+	stood map[string]coord.StoodIn
+
 	// goneWalks is how far each log was read for an evicted peer's records.
 	goneWalks statelog.GoneWalks
 
@@ -1123,6 +1128,11 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 	if err != nil {
 		return nil, fmt.Errorf("engine: build %s's applier: %w", domain.Name(), err)
 	}
+	// And the record these rows lack, which the first verdict may ask for before
+	// the loop has loaded it.
+	if err = runner.RefreshDeferred(ctx); err != nil {
+		return nil, fmt.Errorf("engine: read what %s's rows lack: %w", domain.Name(), err)
+	}
 	// Where the log ends, against the checkpoint the loop will load, at boot
 	// before any write reaches the publisher: a broker restored from an older
 	// copy is met at boot and keeps its stream's creation instant, so the
@@ -1507,21 +1517,26 @@ func (p publishedFloors) removed(domain string, created time.Time, last uint64) 
 	case row.RemovedFrom.IsZero(), row.Removed > last+1:
 		return statelog.Removed{Unstated: true}, nil
 	}
-	return statelog.Removed{Below: row.Removed, NewestAt: row.RemovedAt}, nil
+	return statelog.Removed{Below: row.Removed, NewestAt: row.RemovedAt, LeftAt: row.LeftAt}, nil
 }
 
-// removedOf reads it for whoever compares rows with domain's log, nil where the domain
-// claims an identity.
+// trimWord is what the trim says of domain's log, for whoever compares rows with it.
+func (s *stateLog) trimWord(domain statelog.Domain) statelog.TrimWord {
+	return statelog.TrimWord{Of: s.removedOf(domain), Exact: domain.ClaimsIdentity()}
+}
+
+// removedOf reads it. On a log that claims an identity the row's instant is the last removed
+// record's, not the newest one's ([edgeAt]).
 //
 // A ROW THAT DOES NOT DECODE IS ONE THAT HAS NOT SAID, and no error: its remedy is
 // somebody's ([coord.ErrFloorUnreadable]), and until then an applier would apply nothing.
 func (s *stateLog) removedOf(domain statelog.Domain) statelog.RemovedOf {
-	if domain.ClaimsIdentity() {
-		return nil
-	}
 	name := domain.Name()
 	return func(ctx context.Context, created time.Time, last uint64) (statelog.Removed, error) {
 		gone, err := readFloorsOf(ctx, s.fleet, []string{name}).removed(name, created, last)
+		if domain.ClaimsIdentity() {
+			gone.LastAt, gone.NewestAt = gone.NewestAt, time.Time{}
+		}
 		if errors.Is(err, coord.ErrFloorUnreadable) {
 			return statelog.Removed{Unstated: true}, nil
 		}
@@ -1824,6 +1839,7 @@ func (s *stateLog) verifyCheckpoint(ctx context.Context, domain string, v checkp
 		log.WarnContext(ctx, "statelog_checkpoint_unverified",
 			"node", s.nodeID, "domain", domain, "error", err.Error(),
 			"detail", "the record at this node's checkpoint could not be read, "+
+				"or, where a trim removed it, what the trim's row says of it, "+
 				"or a divergence found there could not be recorded in this "+
 				"node's database; the applier asks again before it applies "+
 				"past the checkpoint, and so does every heartbeat")
@@ -1963,7 +1979,9 @@ func judgeReads(now time.Time, reads []healthRead) copyVerdict {
 	out := copyVerdict{domains: make(map[string]domainVerdict, len(reads))}
 	for _, read := range reads {
 		running := read.running
-		d := domainVerdict{gates: running.domain.GatesSeatAdmission()}
+		// A record these rows lack is this node's own finding, so a log whose
+		// ends couldn't be read says it too.
+		d := domainVerdict{gates: running.domain.GatesSeatAdmission(), deferred: read.health.Deferred > 0}
 		if read.err != nil {
 			d.unread = true
 		} else {
@@ -3243,13 +3261,13 @@ func weighOnLog(ctx context.Context, domain statelog.Domain, l *jetstream.Domain
 	from, consumed := at.Seq, at.CheckpointStoredAt
 	if domain.ClaimsIdentity() {
 		diverged, readErr := statelog.CopyDiverged(ctx, l, at,
-			statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq})
+			statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, removed)
 		switch {
 		case readErr != nil:
 			return logWeighed{unread: readErr}
 		case diverged:
 			return logWeighed{refused: fmt.Errorf("%s's log holds another record at %d than the "+
-				"artefact's rows applied there, so it was restored from an older copy since "+
+				"artefact's rows applied there, or held one until it was trimmed, so it was restored from an older copy since "+
 				"and adopting them would install a history it does not have", name, at.Seq)}
 		}
 	} else {
@@ -4121,6 +4139,50 @@ func (s *stateLog) beat(ctx context.Context, interval time.Duration,
 	}
 }
 
+// readStood takes over what this node's last row says it stood in, once, before its first write. ITS OWN ROW
+// ALONE: another's that this build can't read keeps no node from writing its own. NOR DOES ITS OWN, which it
+// writes over: until then no node can list the register, and what that row said is lost either way.
+func (s *stateLog) readStood(ctx context.Context) error {
+	if s.stood != nil {
+		return nil
+	}
+	row, _, err := s.fleet.PositionsOf(ctx, s.nodeID)
+	switch {
+	case errors.Is(err, coord.ErrPositionsUnreadable):
+		row = coord.NodePositions{}
+		log.WarnContext(ctx, "statelog_own_row_unreadable", "node", s.nodeID, "error", err.Error(),
+			"detail", "this node's last row in the positions register doesn't decode, so what it had read before its "+
+				"database is what its rows say now; it writes the row again. If its database was replaced since, a "+
+				"reanchor can't ask about what the replaced one had read")
+	case err != nil:
+		return err
+	}
+	s.stood = make(map[string]coord.StoodIn, len(row.Domains))
+	for name, at := range row.Domains {
+		s.stood[name] = at.Stood
+	}
+	return nil
+}
+
+// standsIn is what this node's next row says of running's log, created at live. What can't be read this
+// beat leaves it as it was: the next reads it again.
+func (s *stateLog) standsIn(ctx context.Context, running *runningLog, live time.Time, unread error) coord.StoodIn {
+	name := running.domain.Name()
+	if s.stood == nil || unread != nil {
+		return s.stood[name]
+	}
+	now, err := statelog.StoodIn(ctx, s.estate().Reader(), running.spec.Name)
+	switch {
+	case err == nil:
+		s.stood[name] = statelog.StoodSince(s.stood[name], now, live)
+	case ctx.Err() == nil && !errors.Is(err, store.ErrNoEstate):
+		log.WarnContext(ctx, "statelog_stood_in_unread", "node", s.nodeID, "domain", name, "error", err.Error(),
+			"detail", "which generation this node's rows stand in couldn't be read, so its row in the positions "+
+				"register says what it said before; the next beat reads it again")
+	}
+	return s.stood[name]
+}
+
 // publishPositions writes one row describing every domain this node runs (the
 // trim asks about all of them at once), with the snapshot this node holds as
 // its snapshot loop last concluded, not re-read from disk every ten seconds
@@ -4169,6 +4231,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	// peers could not be read waits while the others are judged
 	// ([stateLog.fleetGenerations]). These floors also build the gauges below.
 	rows, rowsErr := s.fleet.Positions(ctx)
+	unpublished := s.readStood(ctx)
 	floors := s.readFloors(ctx)
 	generations, given, unreadGen := map[string]uint32(nil), map[string]uint32(nil), map[string]error{}
 	var own *clockRow
@@ -4362,6 +4425,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 		// by any other node would contradict this node's history
 		// ([coord.DomainPosition.LogDiverged]).
 		pos.LogDiverged = running.runner.Diverged()
+		pos.Stood = s.standsIn(ctx, running, stats.CreatedAt, statsErr)
 		row.Domains[name] = pos
 	}
 	// AND WHILE NO DATABASE IS OPEN, whatever the logs say: a join that lost it may have
@@ -4385,7 +4449,9 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	if s.starting != nil && s.starting() {
 		row.LastRan = before.Ran()
 	}
-	unpublished := s.fleet.PutPositions(ctx, row)
+	if unpublished == nil {
+		unpublished = s.fleet.PutPositions(ctx, row)
+	}
 	switch {
 	case unpublished == nil:
 		s.clock.wrote(at)

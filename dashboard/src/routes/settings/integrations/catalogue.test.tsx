@@ -18,11 +18,11 @@ import {
   FindingSubjects,
   SetupPasses,
   disconnectOrder,
-  docHref,
   findingsNotShown,
   findingsSilence,
   phaseTone,
 } from "./catalogue.tsx";
+import { integrationDocHref } from "./docs.ts";
 import { CATALOG, entryState } from "./entries.ts";
 import {
   INTEGRATION_TOOLS,
@@ -175,8 +175,8 @@ test("every card is one engine tool with its surfaces", () => {
 });
 
 // EVERY SURFACE IS NAMED FOR THIS SCREEN. A surface this screen has no word
-// for falls back to its key, so a sentence would read "cloudflare" where it
-// means Cloudflare. Mutation: drop a SURFACE_NAMES entry and its card goes red.
+// for falls back to its key, so a sentence would read "google_cloud" where
+// it means Google Cloud. Mutation: drop a SURFACE_NAMES entry and its card goes red.
 test("every surface a card is made of has a name of its own", () => {
   for (const entry of CATALOG) {
     for (const surface of entry.surfaces) {
@@ -203,7 +203,7 @@ test("every Learn more names an engine page, spelled as the site serves it", () 
   for (const entry of CATALOG) {
     const page = join(repoRoot(), "docs", "integrations", `${entry.doc}.md`);
     expect(existsSync(page), `${entry.key}: ${page}`).toBe(true);
-    expect(docHref(entry)).toBe(
+    expect(integrationDocHref(entry.doc!)).toBe(
       `https://docs.crewlet.com/engine/latest/integrations/${entry.doc}/`,
     );
   }
@@ -230,13 +230,13 @@ test("every docs section a lane links to is a heading on that page", () => {
 // the card while its own surface drew amber below it.
 test("a disconnect in progress offers nothing", () => {
   const going = entryState(
-    CATALOG.find((e) => e.key === "datadog")!,
+    CATALOG.find((e) => e.key === "gitlab")!,
     rowsOf({
-      key: "datadog",
+      key: "gitlab",
       configured: true,
       reconcile: { phase: "ready", disconnecting: true },
     }),
-    rolled("datadog", "not_connected", "Disconnecting"),
+    rolled("gitlab", "not_connected", "Disconnecting"),
   );
   expect([going.tag, going.tone, going.busy]).toEqual(["Disconnecting", "warning", true]);
 });
@@ -501,22 +501,22 @@ test("a per-seat vendor becomes one section per agent", () => {
   expect(sections.map((s) => s.name)).toEqual(["SRE Lead", "CTO"]);
 });
 
-// AND AN INFORMATIONAL ROSTER DOES NOT. A Datadog seat holds a credential
-// written in its mcp_env, which this dialog does not edit: splitting the form
+// AND AN INFORMATIONAL ROSTER DOES NOT. A GitLab seat holds a credential
+// the engine sealed for it, which this dialog does not edit: splitting the form
 // into one section per agent gave every one of them a copy of the company's
 // own fields to fill in.
 test("an informational roster stays one section", () => {
-  const datadog = CATALOG.find((e) => e.key === "datadog")!;
+  const gitlab = CATALOG.find((e) => e.key === "gitlab")!;
   const tool = toolState({
-    key: "datadog",
+    key: "gitlab",
     configured: true,
     seats: [
       { handle: "sre-lead", name: "SRE Lead", requirements: [], satisfied: true },
       { handle: "cto", name: "CTO", requirements: [], satisfied: false },
     ],
   });
-  const sections = sectionsFor(datadog, new Map([["datadog", tool]]));
-  expect(sections.map((s) => s.name)).toEqual(["Datadog"]);
+  const sections = sectionsFor(gitlab, new Map([["gitlab", tool]]));
+  expect(sections.map((s) => s.name)).toEqual(["GitLab"]);
   expect(sections.map((s) => s.seat)).toEqual([undefined]);
 });
 
@@ -592,7 +592,7 @@ test("a per-seat app leaves the work to the agent's own row", () => {
     state,
     [
       toolState({
-        key: "datadog",
+        key: "gitlab",
         configured: true,
         satisfied: true,
         seats: [{ handle: "cto", requirements: [], satisfied: false }],

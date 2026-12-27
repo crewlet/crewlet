@@ -42,10 +42,10 @@ func managedSetup(t *testing.T) *surface {
 	return s
 }
 
-// connectDatadog is the submission that writes Datadog's pointers.
-const connectDatadog = `{
-	"values": {"route_to": "sre-lead", "enabled": "true", "site": "datadoghq.com", "api_key": "dd-api", "app_key": "dd-app"},
-	"generate": ["webhook_token"]
+// connectGitLab is the submission that writes GitLab's pointers.
+const connectGitLab = `{
+	"values": {"enabled": "true", "url": "https://gitlab.com", "provisioning.group": "acme", "admin_token": "glpat-admin"},
+	"generate": ["signing_secret"]
 }`
 
 // refusedAsManaged asserts the shared refusal: 403, the code, the writer.
@@ -67,13 +67,13 @@ func TestAManagedDocumentRefusesAConnectBeforeSealing(t *testing.T) {
 	t.Parallel()
 	s := managedSetup(t)
 
-	res := s.doAs(t, tierA("alice"), http.MethodPost, "/setup/integrations/datadog/inputs", connectDatadog, nil)
+	res := s.doAs(t, tierA("alice"), http.MethodPost, "/setup/integrations/gitlab/inputs", connectGitLab, nil)
 	refusedAsManaged(t, res, res.Body.String())
-	if _, sealed := s.vault.get("DATADOG_WEBHOOK_TOKEN"); sealed {
+	if _, sealed := s.vault.get("GITLAB_SIGNING_SECRET"); sealed {
 		t.Error("a refused connect sealed a credential nothing points at")
 	}
 
-	res = s.doAs(t, tierA("operator"), http.MethodPost, "/setup/integrations/datadog/inputs", connectDatadog, nil)
+	res = s.doAs(t, tierA("operator"), http.MethodPost, "/setup/integrations/gitlab/inputs", connectGitLab, nil)
 	if res.Code != http.StatusCreated {
 		t.Fatalf("the writer's connect = %d: %s", res.Code, res.Body)
 	}
@@ -86,19 +86,19 @@ func TestAManagedDocumentRefusesAConnectBeforeSealing(t *testing.T) {
 func TestARotationOnAManagedDocumentIsOpen(t *testing.T) {
 	t.Parallel()
 	s := managedSetup(t)
-	if res := s.doAs(t, tierA("operator"), http.MethodPost, "/setup/integrations/datadog/inputs",
-		connectDatadog, nil); res.Code != http.StatusCreated {
+	if res := s.doAs(t, tierA("operator"), http.MethodPost, "/setup/integrations/gitlab/inputs",
+		connectGitLab, nil); res.Code != http.StatusCreated {
 		t.Fatalf("the writer's connect = %d: %s", res.Code, res.Body)
 	}
-	res := s.doAs(t, tierA("alice"), http.MethodPost, "/setup/integrations/datadog/inputs",
-		`{"values": {"api_key": "dd-api-rotated"}}`, nil)
+	res := s.doAs(t, tierA("alice"), http.MethodPost, "/setup/integrations/gitlab/inputs",
+		`{"values": {"admin_token": "glpat-rotated"}}`, nil)
 	if res.Code/100 != 2 {
 		t.Fatalf("alice's rotation = %d: %s", res.Code, res.Body)
 	}
 	if !strings.Contains(res.Body.String(), `"reloaded":true`) {
 		t.Errorf("the rotation did not reload the unchanged document: %s", res.Body)
 	}
-	if got, _ := s.vault.get("DATADOG_API_KEY"); got != "dd-api-rotated" {
+	if got, _ := s.vault.get("GITLAB_ADMIN_TOKEN"); got != "glpat-rotated" {
 		t.Errorf("the rotated value was not sealed: %q", got)
 	}
 }
@@ -108,18 +108,18 @@ func TestARotationOnAManagedDocumentIsOpen(t *testing.T) {
 func TestAManagedDocumentRefusesADisconnect(t *testing.T) {
 	t.Parallel()
 	s := managedSetup(t)
-	if res := s.doAs(t, tierA("operator"), http.MethodPost, "/setup/integrations/datadog/inputs",
-		connectDatadog, nil); res.Code != http.StatusCreated {
+	if res := s.doAs(t, tierA("operator"), http.MethodPost, "/setup/integrations/gitlab/inputs",
+		connectGitLab, nil); res.Code != http.StatusCreated {
 		t.Fatalf("the writer's connect = %d: %s", res.Code, res.Body)
 	}
 	for _, body := range []string{``, `{"force": true}`} {
-		res := s.doAs(t, tierA("alice"), http.MethodDelete, "/setup/integrations/datadog", body, nil)
+		res := s.doAs(t, tierA("alice"), http.MethodDelete, "/setup/integrations/gitlab", body, nil)
 		refusedAsManaged(t, res, res.Body.String())
 	}
-	if row, found, err := s.status.LoadIntegration(t.Context(), "datadog"); err != nil || found {
+	if row, found, err := s.status.LoadIntegration(t.Context(), "gitlab"); err != nil || found {
 		t.Errorf("a refused disconnect recorded a status row: %+v, %v", row, err)
 	}
-	res := s.doAs(t, tierA("operator"), http.MethodDelete, "/setup/integrations/datadog", `{"force": true}`, nil)
+	res := s.doAs(t, tierA("operator"), http.MethodDelete, "/setup/integrations/gitlab", `{"force": true}`, nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("the writer's forced disconnect = %d: %s", res.Code, res.Body)
 	}

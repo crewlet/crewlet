@@ -81,6 +81,7 @@ import stat
 import sys
 import tarfile
 import traceback
+import types
 from pathlib import Path
 
 # The store's own bookkeeping, whole but for state_meta's keys of one session or one admission, carried
@@ -1213,7 +1214,23 @@ def configured_model(model):
     return (model.get("default") if isinstance(model, dict) else model) or ""
 
 
-def route(db_path, title, model):
+def same_provider(kept, now, box):
+    """Whether kept, the provider of the route a session froze, is the one now is on, a launch's route as Hermes resolves
+    it for box. AN ENDPOINT OF BOX'S OWN resolves to `custom` whatever it is called and is frozen by its name, with
+    `custom:` before it or without by the release, so it is the same where Hermes finds one entry by both names. A name
+    Hermes has a provider of its own for is compared as it stands."""
+    if now.get("provider") == kept:
+        return True
+    from hermes_cli.auth import is_runtime_provider_routable
+    from hermes_cli.runtime_provider import _get_named_custom_provider
+    if now.get("provider") != "custom" or is_runtime_provider_routable(str(kept).strip().lower().removeprefix("custom:")):
+        return False
+    entry, asked = (_get_named_custom_provider(str(name), config=box, resolve_credentials=False)
+                    for name in (kept, now.get("requested_provider") or ""))
+    return entry is not None and entry == asked
+
+
+def route(db_path, title, model, staged_path):
     """Hermes keeps a session on the route it froze as it created it (its gateway_runtime's provider and base
     URL, written before the first request answers), whatever the box's configuration says at a resume
     (measured on 0.23.3: a resume under another provider and base URL still calls the frozen one), so a
@@ -1221,11 +1238,13 @@ def route(db_path, title, model):
     resolves for this launch now, as session.create resolved the frozen one: -m's words through
     resolve_launch_route (anthropic:m names anthropic whatever the box configures), then
     hermes_cli.runtime_provider (measured equal to the frozen route for -m anthropic:m on a box configured for
-    openrouter, for a named provider and for one found from a key). The model: a run naming one has it
-    compared with its kept launch, since -m's words are not the frozen form (openrouter:m freezes m); a run
-    naming none, the configured default against the frozen configuration's, each over DEFAULT_CONFIG as
-    Hermes's loader reads them (a gateway worker reads its frozen configuration so). moved where any differs,
-    none where no route was frozen. The box's own managed scope is read; the run's overlay sets no model key."""
+    openrouter, for a named provider and for one found from a key), an endpoint of the box's own by its name
+    ([same_provider]). The model: a run naming one has it compared with its kept launch, since -m's words are not the
+    frozen form (openrouter:m freezes m); a run naming none, the configured default against the frozen
+    configuration's, each over DEFAULT_CONFIG as Hermes's loader reads them (a gateway worker reads its frozen
+    configuration so). moved where any differs, none where no route was frozen. The box's own managed scope is read;
+    the run's overlay sets no model key. `ok` is followed by what `--provider` says for this run under the overlay at
+    STAGED ([Calls]), if anything: Hermes refuses a resume that says another one than the launch before it did."""
     os.environ.pop("HERMES_MANAGED_DIR", None)
     db = sqlite3.connect("file:%s?mode=ro" % db_path, uri=True)
     ids = lineage(db, title)
@@ -1236,18 +1255,23 @@ def route(db_path, title, model):
     from gateway.session_local_route import resolve_launch_route
     from hermes_cli.config import DEFAULT_CONFIG, _deep_merge, load_config
     from hermes_cli.runtime_provider import resolve_runtime_provider
-    box = load_config()
-    launch = resolve_launch_route({"model": model}, box) if model else {}
-    now = resolve_runtime_provider(requested=launch.get("provider") or None, explicit_api_key=launch.get("api_key"),
-                                   explicit_base_url=launch.get("base_url"), target_model=launch.get("model"))
-    same = (now.get("provider") == frozen.get("provider") and
+    with as_the_run_reads():
+        box = load_config()
+        launch = resolve_launch_route({"model": model}, box) if model else {}
+        now = resolve_runtime_provider(requested=launch.get("provider") or None, explicit_api_key=launch.get("api_key"),
+                                       explicit_base_url=launch.get("base_url"), target_model=launch.get("model"))
+    with open(staged_path, encoding="utf-8") as f:
+        own = json.load(f).get(SIGN_INS) or {}
+    calls = Calls(own, box, model)
+    policy = db.execute("select value from state_meta where key = ?", (POLICY_KEY % ids[0],)).fetchone()
+    config = json.loads(json.loads(policy[0]).get("policy", {}).get("config_json") or "{}") if policy else {}
+    same = ((stands_for(frozen["provider"], now, calls, own, box, config)
+             if calls.id(now.get("provider") or "") in calls.models else same_provider(frozen["provider"], now, box)) and
             (now.get("base_url") or "").rstrip("/") == (frozen.get("base_url") or "").rstrip("/"))
     if same and not model:
-        policy = db.execute("select value from state_meta where key = ?", (POLICY_KEY % ids[0],)).fetchone()
-        config = json.loads(json.loads(policy[0]).get("policy", {}).get("config_json") or "{}") if policy else {}
         config = _deep_merge(copy.deepcopy(DEFAULT_CONFIG), config)
         same = configured_model(box.get("model")) == configured_model(config.get("model"))
-    return "ok" if same else "moved"
+    return ("ok " + calls.say).strip() if same else "moved"
 
 
 # 0.23.3's gateway answers `hermes chat -c` with gateway/session_local_recovery.local_history, sent whole in one
@@ -1587,6 +1611,286 @@ def connects():
 # The staged overlay's key for the leaves of Crewlet's own servers (hermesconfig.go's hermesOwnLeavesKey).
 OWN_LEAVES = "crewlet_own_leaves"
 
+# The staged overlay's key for the providers the run's entry signs in to (hermesconfig.go's hermesSignInsKey), and how
+# Hermes spells an endpoint's address, its key, its key's variable and the command that prints one.
+SIGN_INS = "crewlet_sign_ins"
+ADDRESSES, KEYS, KEY_NAMES = ("base_url", "baseUrl", "url", "api"), ("api_key", "apiKey"), ("api_key_env", "keyEnv", "apiKeyEnv")
+KEY_COMMANDS = ("key_cmd",)  # a command that prints a key
+# What says how an address is called and is no setting of the run's own there (the profile's `with_address`). Nor is
+# apiMode here: Hermes reads it only where an entry has no api_mode, and the run's has one.
+WITH_ADDRESS = ("extra_headers", "extra_body", "session_affinity_header", "sessionAffinityHeader", "ssl_ca_cert", "ssl_verify")
+
+
+class Untaken(Exception):
+    """What of the box's configuration the run can't be given as it stands: the run ends, saying this."""
+
+
+def own_named(provider, listed):
+    """The endpoint a person's `custom_providers`, listed, names after a provider Hermes knows, None without one: whole,
+    no reference in it resolved, and over that what Hermes itself makes of it for `providers`, whose entries it reads in
+    fewer spellings and, of two addresses, by another order. A command that prints a key has no effect in
+    `custom_providers`, and gets none here."""
+    for entry in listed if isinstance(listed, list) else ():
+        if isinstance(entry, dict) and str(entry.get("name")).strip().lower() == provider:
+            try:
+                from hermes_cli.config_providers import _custom_provider_entry_to_provider_config
+            except ImportError as gone:
+                raise Untaken("the endpoint config.yaml calls %s under custom_providers can't be kept as it is beside the "
+                              "run's own provider of that name on this Hermes Agent; give it another name" % provider) from gone
+            read = _custom_provider_entry_to_provider_config(dict(entry))
+            if read:
+                return {**entry, **read, **{k: "" for k in KEY_COMMANDS if k in entry}}
+    return None
+
+
+def provider_ids():
+    """Every other name Hermes knows a provider by, from its own table and its plugins', to that provider's id."""
+    from hermes_cli.auth import _plugin_aliases
+    return {str(name).strip().lower(): str(of).strip().lower() for name, of in _plugin_aliases().items()}
+
+
+@contextlib.contextmanager
+def as_the_run_reads():
+    """The environment as the run's own Hermes has it: over this process's the home's .env, and under both its .op.env, by
+    Hermes's own loader. ONLY FOR WHAT IS ASKED WITHIN IT: a variable the home's files set is a person's, so nothing else
+    of a launch may find it in the environment, where it would pass for the launch's."""
+    from hermes_cli.env_loader import load_hermes_dotenv
+    before = dict(os.environ)
+    try:
+        load_hermes_dotenv(hermes_home=os.environ["HERMES_HOME"], load_external_secrets=False)
+        yield
+    finally:
+        os.environ.clear()
+        os.environ.update(before)
+
+
+def called(box, model):
+    """Whom a run of model calls in box, AS HERMES DECIDES IT WITHOUT A SETTING OF THE RUN'S: its provider by the name it
+    goes by, what `--provider` says of it, and the model as that one is asked for it. A model written with a provider, or
+    an alias of box's, chooses it, and nothing is said beside that. Else it is the one config.yaml names, or the
+    environment, the home's .env in it ([as_the_run_reads]), or, `auto` or none, the one Hermes finds from the keys and
+    addresses it has: only then is it asked, and its answer said by name, since from 1.0 on it takes `--provider auto`
+    for none said."""
+    from hermes_cli.model_switch import resolve_startup_model_route
+    section = box.get("model")
+    named = str((section.get("provider") if isinstance(section, dict) else None) or box.get("provider")
+                or os.environ.get("HERMES_INFERENCE_PROVIDER") or "").strip()
+    named = "" if named.lower() == "auto" else named
+    if model:
+        chosen = resolve_startup_model_route(model, current_provider=named.lower(), user_providers=box.get("providers"),
+                                             custom_providers=box.get("custom_providers"), alias_config=box)
+        if chosen is not None and chosen.provider:
+            return chosen.provider, "", chosen.model
+    if not named:
+        from hermes_cli.runtime_provider import resolve_runtime_provider
+        named = resolve_runtime_provider(target_model=model or None)["provider"]
+    default = configured_model(section)
+    return named, named, model or (default if isinstance(default, str) else "")
+
+
+def named_beside(box):
+    """Every provider box's configuration names for something beside the run's own model, a helper, a fallback, a
+    subagent or whatever else calls one, by the names they go by."""
+    out = set()
+
+    def walk(value):
+        for k, v in value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ():
+            if k == "provider" and isinstance(v, str):
+                out.add(v.strip().lower())
+            walk(v)
+    walk([v for k, v in box.items() if k not in ("model", "provider", "providers", "custom_providers")])
+    return out
+
+
+def own_ones(box):
+    """Whether box's configuration gives something beside the run's own model an address or a key of its own."""
+    def walk(value):
+        rows = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
+        return any(k in ADDRESSES + KEYS + KEY_NAMES + KEY_COMMANDS + ("key_env",) and isinstance(v, str) and v.strip()
+                   or walk(v) for k, v in rows)
+    return walk([box.get(part) for part in CALLS_A_MODEL if part != "model"] + [box.get("providers"), box.get("custom_providers")])
+
+
+def other_names(provider, ids, box):
+    """Each other name of provider's by ids ([provider_ids]), but one an endpoint of box's own goes by, by its key or by
+    what it is shown as: that stays the person's."""
+    from hermes_cli.runtime_provider import _get_named_custom_provider
+    names = {name for name, of in ids.items() if of == provider}
+    return sorted(n for n in names - {provider} if _get_named_custom_provider(n, config=box, resolve_credentials=False) is None)
+
+
+def spelled(name, held):
+    """The entries of held, a box's `providers`, whose key is name in any case."""
+    return {str(n): e for n, e in held.items() if str(n).strip().lower() == name and isinstance(e, dict)}
+
+
+# The parts of Hermes's settings whose models a run's own requests go to: its own, its fallbacks', its helpers' and its
+# subagents'. A speech or picture model is asked for no cache.
+CALLS_A_MODEL = ("model", "fallback_model", "fallback_providers", "auxiliary", "delegation")
+
+
+class Calls:
+    """What of own, the providers the run's entry signs in to, a run of model calls in box: `models`, each provider that
+    the run or a part beside it calls, to the models the run states of it, the run's own and a subagent's; `say`, what
+    `--provider` says; and `why`, what this Hermes Agent didn't say, if anything.
+    THE RUN'S OWN PROVIDER IS SAID WHERE THE ENTRY IS THERE FOR ANOTHER PART ALONE: an entry by a provider's name is one a
+    model written with that name goes to. Where it isn't known whom the run calls, nothing is stated, and the run ends
+    if something in box has an address or a key of its own ([own_ones]).
+    A NAME OF THE PROVIDER'S WRITTEN `custom:` IS AN ENDPOINT OF A PERSON'S, and where none of that name has an address,
+    a run so named ends here, and a helper or a fallback so named counts as one at the provider."""
+
+    def __init__(self, own, box, model):
+        self.models, self.say, self.why, self.ids = {}, "", "", {}
+        if not own:
+            return
+        try:
+            from hermes_cli.config import load_config
+            self.ids = provider_ids()
+            with as_the_run_reads():
+                box = load_config()  # A reference in it to a variable of the home's .env too.
+                to, say, asked = called(box, model)
+        except Exception as failure:
+            traceback.print_exc()
+            if own_ones(box):
+                raise Untaken("this Hermes Agent doesn't say which provider the run calls (%s); set model.provider in its "
+                              "config.yaml" % because(failure)) from failure
+            self.why = "this Hermes Agent doesn't say which provider the run calls (%s), so the run states no address of " \
+                       "its own there" % because(failure)
+            return
+        if self.gone(to, own, box):
+            raise Untaken("the run is to call %s, by model.provider in config.yaml or HERMES_INFERENCE_PROVIDER, and no "
+                          "endpoint of that name has an address there; write one with a key of its own under "
+                          "custom_providers, or name another provider" % str(to).strip().lower())
+        beside, sub = {self.id(name) for name in named_beside(box)}, box.get("delegation")
+        beside |= {self.gone(name, own, box) for name in named_beside({k: v for k, v in box.items() if k != "delegation"})}
+        sub = sub if isinstance(sub, dict) else {}
+        for provider in own:
+            here = self.id(to) == provider
+            if not here and provider not in beside:
+                continue
+            head, _, rest = asked.partition("/")
+            names = [model, asked, rest if self.id(head) == provider else ""] if here else []
+            if self.id(sub.get("provider") or to) == provider:
+                names.append(sub.get("model"))
+            self.models[provider] = list(dict.fromkeys(n for n in names if isinstance(n, str) and n))
+            self.say = self.say if here else say
+
+    def id(self, name):
+        name = str(name).strip().lower()
+        return self.ids.get(name, name)
+
+    def gone(self, name, own, box):
+        """The provider of own that name, written `custom:`, is one of the names of, where Hermes finds no endpoint of
+        box's by it; empty for any other."""
+        head, _, rest = str(name).strip().lower().partition(":")
+        if head != "custom" or self.id(rest) not in own:
+            return ""
+        from hermes_cli.runtime_provider import _get_named_custom_provider
+        found = _get_named_custom_provider("custom:" + rest, config=box, resolve_credentials=False)
+        return self.id(rest) if found is None else ""
+
+
+def keeps_cache(provider, entry, model):
+    """Whether this Hermes keeps a prompt's cache for model where it calls provider itself at entry's address: by its own
+    decision, for a run without the entry. One that can't be asked keeps it, as it does there for all but one model
+    whose vendor keeps its own (read in 0.23.6 and 1.1.0)."""
+    try:
+        from agent.agent_runtime_helpers import anthropic_prompt_cache_policy
+        blank = types.SimpleNamespace(provider="", base_url="", api_mode="", model="", _cache_disabled=False)
+        return bool(anthropic_prompt_cache_policy(blank, provider=provider, base_url=os.path.expandvars(entry["base_url"]),
+                                                  api_mode=entry["api_mode"], model=model)[0])
+    except Exception:
+        return True
+
+
+def says_cache(models, name):
+    """Whether models, what an entry of the box's says of its models, a mapping or a list, says it of the cache of name."""
+    rows = models.items() if isinstance(models, dict) else [(r.get("id") or r.get("name"), r) for r in models or ()
+                                                            if isinstance(r, dict)] if isinstance(models, list) else ()
+    return any(n == name and isinstance(r, dict) and isinstance(r.get("prompt_caching"), bool) for n, r in rows)
+
+
+def say_caches(out, at, held, provider, entry, names):
+    """Has out, the run's `providers`, say of each of names, the models, whether its prompt's cache is kept at entry's
+    address ([keeps_cache]), but where the box says it at one of at, the entries that have that address. Hermes takes it
+    from whichever entry has the address, so it is said where the box says nothing of its models: AS A LIST, WHICH A
+    SAVE OF HERMES'S LEAVES OUT WHOLE, where it finds no key with a dot in it, as a model's name may have."""
+    if entry.get("api_mode") != "anthropic_messages":  # the one API whose cache a request asks for
+        return
+    theirs = {n: (held.get(n) or {}).get("models") for n in at}
+    rows = [{"id": m, "prompt_caching": keeps_cache(provider, entry, m)} for m in names
+            if not any(says_cache(models, m) for models in theirs.values())]
+    free = [n for n in at if not theirs[n]]
+    if rows and not free:  # an entry of its own then
+        free = [provider + "-models"]
+        out[free[0]] = dict(entry)
+    for n in free if rows else ():
+        out[n]["models"] = rows
+
+
+def beside(entry, here):
+    """What entry, the run's, puts over here, the box's settings of that provider, beside itself: its key in the place of
+    each one held there, and nothing in the place of what goes with another address."""
+    return {**{k: "${%s}" % entry["key_env"] for k in KEYS if k in here},
+            **{k: entry["key_env"] for k in KEY_NAMES if k in here},
+            **{k: "" for k in KEY_COMMANDS + WITH_ADDRESS if k in here}, **({"enabled": True} if "enabled" in here else {})}
+
+
+def stands_for(kept, now, calls, own, box, config):
+    """Whether kept, the provider of a frozen route, is the run's own entry, one of own, where the launch's route, now, is
+    on that: Hermes freezes a call by an entry as `custom:` and the name it is under, or as the provider, by its release.
+    ONLY WHERE HERMES FINDS NOTHING OF THE BOX'S BY ANY NAME OF THE PROVIDER'S, which would be frozen alike: neither in
+    box nor in config, what the session was created with and keeps, where the entry is told by its key's variable."""
+    provider = calls.id(now["provider"])
+    if calls.id(str(kept).strip().lower().removeprefix("custom:")) != provider:
+        return False
+    from hermes_cli.runtime_provider import _get_named_custom_provider
+    was = config.get("providers")
+    was = {n: e for n, e in was.items() if isinstance(e, dict) and e.get("key_env") != own[provider]["key_env"]} \
+        if isinstance(was, dict) else {}
+    return not any(_get_named_custom_provider("custom:" + name, config=held, resolve_credentials=False)
+                   for name in {provider, *(n for n, of in calls.ids.items() if of == provider)}
+                   for held in (box, {**config, "providers": was}))
+
+
+def sign_ins(own, calls, box, listed):
+    """`providers` as the run states it: each of own, the providers its entry signs in to, that calls has, [Calls], but for
+    one that box gives an address there, which is the box's, key and address. A key box holds there with none is the machine's, a person's file
+    having had its own commented out: for the run its own stands in that one's place, EACH KEY BESIDE ITS OWN ADDRESS.
+    AN ENDPOINT OF THE PERSON'S OF THE SAME NAME ([own_named]) STAYS THEIRS: Hermes looks under `providers` first and
+    takes the first with an address, so theirs is stated there too, ahead of the run's, and what they set for the
+    provider itself keeps its spelling, the run's going under another. UNDER EACH OTHER NAME OF THE PROVIDER'S the entry
+    is stated as well ([other_names]): Hermes looks for the very name a run asks for."""
+    held, out, at = box.get("providers"), {}, {}
+    held = held if isinstance(held, dict) else {}
+    own = {provider: entry for provider, entry in own.items() if provider in calls.models}
+    for provider, entry in own.items():
+        theirs = spelled(provider, held)
+        if any(e.get(k) for e in theirs.values() for k in ADDRESSES):
+            continue
+        named = own_named(provider, listed)
+        if named:
+            out["custom:" + provider] = named
+        for name in theirs or [provider]:
+            keys = beside(entry, theirs.get(name) or {})
+            if not (named and theirs):
+                out[name] = {**entry, **keys}
+                at.setdefault(provider, []).append(name)
+            elif keys:
+                out[name] = keys
+        if named and theirs:
+            name = next(n for n in (provider.title(), provider.upper(), provider) if n not in theirs)
+            out[name] = dict(entry)
+            at.setdefault(provider, []).append(name)
+    for provider, entry in own.items():
+        for name in other_names(provider, calls.ids, box):
+            for n, here in (spelled(name, held) or {name: {}}).items():
+                out[n] = {**entry, **beside(entry, here)}
+                at.setdefault(provider, []).append(n)
+        if provider in at:
+            say_caches(out, at[provider], held, provider, entry, calls.models[provider])
+    return out
+
 
 def stated(run, box):
     """The staged overlay run as this box's Hermes is given it: a leaf under OWN_LEAVES is stated on its server only
@@ -1603,10 +1907,92 @@ def stated(run, box):
     return run
 
 
-def overlay(staged_path, managed_dir, hosts, kept_path):
+# The settings of the run's own a save of Hermes's leaves emptied in a person's config.yaml, by their section.
+SAVED = ("mcp_servers", "providers")
+
+
+def hollow(value):
+    """Whether value is a mapping that says nothing: an entry a save took every key out of."""
+    return isinstance(value, dict) and all(hollow(v) for v in value.values())
+
+
+def owed(run, stated_path):
+    """Takes out of the home's config.yaml each entry of SAVED that run, the overlay's keys, states and the file holds
+    empty, what a run before this one or beside it left there, and keeps at stated_path which of them it holds none of
+    now: what [tidy] may take out again. So whichever run on one file ends last leaves it clean. Answers why one stays,
+    or nothing."""
+    named = {section: list(run.get(section) or {}) for section in SAVED}
+    why = untold(named)
+    home = config_as_written(os.path.join(os.environ["HERMES_HOME"], "config.yaml"))
+    put(stated_path, json.dumps({section: [name for name in names if held_at(home, section, name) is MISSING]
+                                 for section, names in named.items()}).encode())
+    return why
+
+
+def without(text, gone):
+    """text, a config.yaml, without the lines of each entry gone names by section, and of the section where that leaves
+    nothing in it, as Hermes's own YAML editor places them."""
+    from hermes_yaml import roundtrip_yaml
+    doc, lines, out = roundtrip_yaml().load(text), text.split("\n"), set()
+    for section, names in gone.items():
+        for name in names:
+            row, col = doc[section].lc.key(name)
+            out.add(row)
+            for row in range(row + 1, len(lines)):
+                held = lines[row].lstrip()
+                if not held or held.startswith("#") or len(lines[row]) - len(held) <= col:
+                    break
+                out.add(row)
+        if len(names) == len(doc[section]):
+            out.add(doc.lc.key(section)[0])
+    return "\n".join(line for row, line in enumerate(lines) if row not in out)
+
+
+def untold(named):
+    """Takes the entries named, by section, that say nothing out of the home's config.yaml, and a section with nothing
+    else in it; answers why one stays, or nothing. THE FILE BEFORE AND AFTER, READ BY HERMES'S OWN YAML READER, DIFFER
+    BY THOSE ENTRIES ALONE, or nothing is written ([plugon])."""
+    path = os.path.join(os.environ["HERMES_HOME"], "config.yaml")
+    try:
+        with open(path, encoding="utf-8", newline="") as f:  # its line ends as they are
+            text = f.read()
+    except FileNotFoundError:
+        return ""
+    from hermes_yaml import safe_load
+    from utils import atomic_write_text
+    config = safe_load(text)
+    gone = {section: [n for n in names if hollow(held_at(config, section, n))] for section, names in named.items()}
+    gone = {section: names for section, names in gone.items() if names}
+    if not gone:
+        return ""
+    left = {}
+    for key, value in config.items():
+        rest = {k: v for k, v in value.items() if k not in gone[key]} if key in gone else value
+        if key not in gone or rest:
+            left[key] = rest
+    edited = without(text, gone)
+    if repr(safe_load(edited) or {}) != repr(left):
+        return "%s keeps what a save of Hermes Agent's left empty there (remove %s)" % (
+            home_file(path), ", ".join("%s.%s" % (section, name) for section in gone for name in gone[section]))
+    atomic_write_text(Path(path), edited, preserve_mode=True, create_mode=0o600)
+    return ""
+
+
+def tidy(stated_path):
+    """Takes out of the home's config.yaml what a save of Hermes's left of the run's own settings, once it has ended: A
+    SAVE WRITES THE WHOLE CONFIGURATION LESS EACH KEY THE OVERLAY PINS (_strip_managed_keys_for_save; read in 0.23.3 to
+    1.1.1), so an entry the overlay alone states stays there emptied. One that said something at the launch stays
+    ([owed]), and so does one that does now."""
+    with open(stated_path, encoding="utf-8") as f:
+        why = untold(json.load(f))
+    return "short " + why if why else "ok"
+
+
+def overlay(staged_path, managed_dir, hosts, kept_path, stated_path, model, said_path):
     """The run's HERMES_MANAGED_DIR hides the box's own managed scope (Hermes's default, /etc/hermes: an
     administrator's config.yaml and .env), so MANAGED holds that scope, read through Hermes's loader as
-    Hermes reads it, with STAGED's keys ([stated]) over its config.yaml. A list is one leaf, so a run that disables
+    Hermes reads it, with STAGED's keys ([stated], and [sign_ins] for a run of MODEL) over its config.yaml; SAID holds
+    what `--provider` is to say ([Calls]), empty for nothing. A list is one leaf, so a run that disables
     toolsets disables the box's effective list (its config.yaml under that scope), the linked home's
     ([linked_toolsets]), what a save dropped of the home's ([last_word], said as `short`) and its own. Hermes loads
     the managed .env last, over the home's .env and the process's environment (0.23.3's load_hermes_dotenv,
@@ -1616,10 +2002,20 @@ def overlay(staged_path, managed_dir, hosts, kept_path):
     os.environ.pop("CREWLET_HERMES_PLUGIN", None)  # a plugin Hermes loads while answering registers nothing
     from hermes_cli import managed_scope
     from hermes_cli.config import load_config
-    effective = load_config()
+    effective, managed = load_config(), managed_scope.load_managed_config()
+    listed = managed  # as written, where the box lists any: Hermes's effective view has resolved their references
+    if "custom_providers" not in managed and effective.get("custom_providers"):
+        listed = config_as_written(os.path.join(os.environ["HERMES_HOME"], "config.yaml"))
     with open(staged_path, encoding="utf-8") as f:
         run = stated(json.load(f), effective)
-    managed = managed_scope.load_managed_config()
+    own = run.pop(SIGN_INS, None) or {}
+    try:
+        calls = Calls(own, effective, model)
+        providers = sign_ins(own, calls, effective, listed.get("custom_providers"))
+    except Untaken as why:
+        return "refused %s" % why
+    if providers:
+        run["providers"] = providers
     config = merged(managed, run)
     deny = (run.get("agent") or {}).get("disabled_toolsets")
     linked = linked_toolsets(managed)
@@ -1649,6 +2045,13 @@ def overlay(staged_path, managed_dir, hosts, kept_path):
     os.makedirs(managed_dir, exist_ok=True)
     put(os.path.join(managed_dir, ".env"), data)
     put(os.path.join(managed_dir, "config.yaml"), json.dumps(config).encode())
+    put(said_path, calls.say.encode())
+    try:
+        stays = owed(run, stated_path)
+    except Exception as failure:  # the run needs none of it
+        traceback.print_exc()
+        stays = "%s (%s)" % (CHECKS["tidy"], because(failure))
+    said = "; ".join(filter(None, (said, calls.why, stays)))
     return "short " + said.replace("\n", " ") if said else "ok"
 
 
@@ -1662,6 +2065,8 @@ GUARDED_LEAVES = ("enabled", "disabled", "tools", "headers")
 MCP_PLACES = ("tools.mcp.transport", "tools.mcp.config", "tools.mcp_tool_config")
 MCP_NAMES = ("_load_mcp_config", "_suspicious_mcp_issues", "_malformed_cost_table")
 BUDGET_PLACES = ("tools.results", "tools.budget_config")
+# Where the registry of background commands is, by release: 1.1's place, then 0.23's.
+REGISTRY_PLACES = ("terminal_backends.process_registry", "tools.process_registry")
 
 
 def mcp_config():
@@ -2008,7 +2413,11 @@ CONTRACT_INTERNALS = (
     ("hermes_cli.config", "load_config"), ("hermes_cli.config", "read_raw_config"),
     ("hermes_cli.config", "read_user_config_raw"), ("hermes_cli.config", "get_config_path"),
     ("hermes_cli.config", "DEFAULT_CONFIG"), ("hermes_cli.config", "_deep_merge"),
+    ("hermes_cli.config_providers", "_custom_provider_entry_to_provider_config"),
     ("hermes_yaml", "roundtrip_yaml"), ("utils", "atomic_write_text"),
+    ("hermes_cli.auth", "_plugin_aliases"), ("hermes_cli.auth", "is_runtime_provider_routable"),
+    ("hermes_cli.model_switch", "resolve_startup_model_route"),
+    ("hermes_cli.runtime_provider", "_get_named_custom_provider"), ("agent.agent_runtime_helpers", "anthropic_prompt_cache_policy"),
     ("hermes_cli.runtime_provider", "resolve_runtime_provider"), ("gateway.session_local_route", "resolve_launch_route"),
     ("hermes_cli.env_loader", "load_hermes_dotenv"), ("hermes_cli.gateway_chat", "env_launch_flags"),
     ("hermes_cli.gateway_chat", "_ENV_LAUNCH_FLAGS"), ("hermes_constants", "get_default_hermes_root"),
@@ -2040,11 +2449,14 @@ PLUGIN_INTERNALS = (
           ("hermes_cli.plugins", "'post_llm_call'"))),
     ("the run's plugin records nothing and hands nothing over",
      (("hermes_cli.plugins_context", "PluginContext.register_hook"),)),
-    ("a message sent during the run waits for its review",
+    ("a message sent during the run waits for its review, and a turn Hermes opens itself and never says is over holds "
+     "the run open",
      (("hermes_constants", "get_hermes_home"), ("hermes_cli.gateway_client", "connect_gateway"),
       ("hermes_cli.gateway_client", "GatewayClient.rpc"), ("hermes_cli.gateway_runtime", "attachable"),
       ("hermes_cli.gateway_runtime", "discover_gateway_endpoint"), ("hermes_cli.gateway_runtime", "gateway_profile_home"),
-      ("gateway", "'session.resume'"), ("gateway", "'session.steer'"), ("hermes_cli.plugins", "'pre_llm_call'"))),
+      ("gateway", "'session.resume'"))),
+    ("a message sent during the run waits for its review",
+     (("gateway", "'session.steer'"), ("hermes_cli.plugins", "'pre_llm_call'"))),
     ("a model request Hermes loses and sends again is not counted",
      (("agent.stream_diag", None), ("agent.conversation_loop", None), ("agent.stream_diag", "log_stream_retry"),
       ("agent.turn_recovery", "log_api_error_attempt"))),
@@ -2056,6 +2468,12 @@ PLUGIN_INTERNALS = (
      (("hermes_cli.plugins", "'post_tool_call'"),)),
     ("a repository cloned during the run is not handed its instructions and skills",
      (("hermes_cli.plugins", "'transform_tool_result'"),)),
+    ("a command the run leaves running ends with it",
+     ((REGISTRY_PLACES, "process_registry"), (REGISTRY_PLACES, "ProcessRegistry.list_sessions"))),
+    ("a turn Hermes opens itself and that ends with no answer is known to be over only once the gateway is asked",
+     (("hermes_cli.plugins", "'on_session_end'"),)),
+    ("the agent may be told twice of a command's end",
+     ((REGISTRY_PLACES, "ProcessRegistry.is_completion_consumed"),)),
 )
 
 
@@ -2111,10 +2529,13 @@ def lost_to_plugin():
     for loses, entries in PLUGIN_INTERNALS:
         gone = []
         for module, name in entries if loses else ():
-            try:
-                spec = importlib.util.find_spec(module)
-            except ModuleNotFoundError:  # its package is gone
-                spec = None
+            spec = None
+            for place in (module,) if isinstance(module, str) else module:
+                try:
+                    spec = spec or importlib.util.find_spec(place)
+                except ModuleNotFoundError:  # its package is gone
+                    continue
+            module = module if isinstance(module, str) else spec.name if spec else module[0]
             if spec is None:
                 gone.append(module)
             elif name is not None and not has(spec, name):
@@ -2724,11 +3145,12 @@ def guard(plugin, servers, skills):
 # THE CHECKS A RUN GOES ON WITHOUT, each with what is said where it fails whole: the answer is then `short` and that
 # sentence, its reason beside it, and the script says it (hermescarry.go's hermesUnchecked).
 CHECKS = {"servers": "whether Hermes Agent runs the run's MCP servers as the run wrote them was not checked",
+          "tidy": "what a save of Hermes Agent's left empty of the run's own settings may stay in its config.yaml",
           "guard": "whether the box's own configuration switches off the run's plugin, tools or skills was not checked"}
 
 COMMANDS = {"dump": (dump, 4), "trim": (trim, 2), "renew": (renew, 3), "restore": (restore, 4), "reseat": (reseat, 5),
-            "search": (search, 5), "overlay": (overlay, 4),
-            "top": (top, 1), "requests": (requests, 3), "spent": (spent, 2), "route": (route, 3), "live": (live, 3), "servers": (servers, 2),
+            "search": (search, 5), "overlay": (overlay, 7), "tidy": (tidy, 1),
+            "top": (top, 1), "requests": (requests, 3), "spent": (spent, 2), "route": (route, 4), "live": (live, 3), "servers": (servers, 2),
             "guard": (guard, 3), "plugon": (plugon, 2),
             "connects": (connects, 0), "gate": (gate, 5)}
 
@@ -2736,8 +3158,8 @@ if __name__ == "__main__":
     command = COMMANDS.get(sys.argv[1] if len(sys.argv) > 1 else "")
     if command is None or len(sys.argv) != command[1] + 2:
         sys.stderr.write("usage: hermes_carry.py dump DB TITLE POLICY OUT | trim SRC DST | renew DB TITLE SYSTEM | "
-                         "restore MEMBER DB POLICY TITLE | reseat MEMBER DB POLICY TITLE HELD | search DB TITLE ARCHIVES HELD OUT | overlay STAGED MANAGED HOSTS KEPT | top DB | requests DB TITLE AFTER | spent DB TITLE | "
-                         "route DB TITLE MODEL | live DB TITLE LIMIT | "
+                         "restore MEMBER DB POLICY TITLE | reseat MEMBER DB POLICY TITLE HELD | search DB TITLE ARCHIVES HELD OUT | overlay STAGED MANAGED HOSTS KEPT STATED MODEL SAID | tidy STATED | top DB | requests DB TITLE AFTER | spent DB TITLE | "
+                         "route DB TITLE MODEL STAGED | live DB TITLE LIMIT | "
                          "servers STAGED GUARDED | guard PLUGIN SERVERS SKILLS | plugon PLUGIN KEPT | "
                          "connects | gate PEEK OUT MODEL BOUND ERRORS\n")
         sys.exit(2)

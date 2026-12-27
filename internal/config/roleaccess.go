@@ -29,7 +29,7 @@ func SeatAccessOn(enabled *bool) bool { return enabled != nil && *enabled }
 // SeatAccessLanes is every per-seat block, by its key under
 // `roles[].integrations`.
 func SeatAccessLanes() []string {
-	return append([]string{"slack", "jira", "confluence", "github", "gitlab", "datadog", "cloudflare", "expo", "digitalocean", "scaleway", "aws", "google_cloud", "ssh"}, growthSeatKeys()...)
+	return append([]string{"slack", "jira", "confluence", "github", "gitlab", "aws", "google_cloud", "ssh"}, growthSeatKeys()...)
 }
 
 // SeatScope is the key and the entries of r's scope at lane: the containers
@@ -54,10 +54,6 @@ func (r *Role) SeatScope(lane string) (string, []string) {
 		if in.GitHub != nil {
 			return "repos", in.GitHub.Repos
 		}
-	case "scaleway":
-		if in.Scaleway != nil {
-			return "projects", in.Scaleway.Projects
-		}
 	case "google_cloud":
 		if in.GoogleCloud != nil {
 			return "projects", in.GoogleCloud.Projects
@@ -69,6 +65,9 @@ func (r *Role) SeatScope(lane string) (string, []string) {
 	}
 	if s := r.growthSeatOf(lane); s != nil {
 		return s.seatScopeKey(), s.SeatAccess().Scope
+	}
+	if part, ok := in.Connections[lane]; ok {
+		return "scope", part.Scope
 	}
 	return "", nil
 }
@@ -82,11 +81,10 @@ func SeatScopeRequired(lane string) bool {
 }
 
 // scopeRequiredLanes is every lane whose agents must name a scope entry:
-// Scaleway's, whose policy names its projects and grants nothing without one,
 // Google Cloud's, whose roles are granted per project and so on none without
 // one, and SSH's, whose certificates name one principal per host. Every growth
 // product's is required too: its engine refuses a call outside the seat's scope.
-var scopeRequiredLanes = []string{"scaleway", "google_cloud", "ssh"}
+var scopeRequiredLanes = []string{"google_cloud", "ssh"}
 
 // checkScopeChosen refuses an agent turned on at lane with no scope entry
 // where required says the lane needs one.
@@ -141,10 +139,6 @@ func (r *Role) turnOff(lane string) bool {
 func (r *Role) seatEnabledField(lane string) **bool {
 	in := &r.Integrations
 	switch lane {
-	case "datadog":
-		if in.Datadog != nil {
-			return &in.Datadog.Enabled
-		}
 	case "gitlab":
 		if in.GitLab != nil {
 			return &in.GitLab.Enabled
@@ -164,22 +158,6 @@ func (r *Role) seatEnabledField(lane string) **bool {
 	case "slack":
 		if in.Slack != nil {
 			return &in.Slack.Enabled
-		}
-	case "cloudflare":
-		if in.Cloudflare != nil {
-			return &in.Cloudflare.Enabled
-		}
-	case "expo":
-		if in.Expo != nil {
-			return &in.Expo.Enabled
-		}
-	case "digitalocean":
-		if in.DigitalOcean != nil {
-			return &in.DigitalOcean.Enabled
-		}
-	case "scaleway":
-		if in.Scaleway != nil {
-			return &in.Scaleway.Enabled
 		}
 	case "aws":
 		if in.AWS != nil {
@@ -302,16 +280,6 @@ func GitLabRoles() []int {
 		GitLabRoleGuest, GitLabRolePlanner, GitLabRoleReporter,
 		GitLabRoleDeveloper, GitLabRoleMaintainer, GitLabRoleOwner,
 	}
-}
-
-// RoleDatadog is a seat's Datadog service account.
-type RoleDatadog struct {
-	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"Whether this agent has a Datadog service account. Off disables the account and keeps it."`
-
-	// Role is a role id as Datadog's `GET /api/v2/roles` returns it, managed
-	// or custom (D7). Checked against the organization by the Datadog pass:
-	// an id Datadog no longer has is a finding, never a silent fallback.
-	Role string `yaml:"role,omitempty" json:"role,omitempty" desc:"Datadog role id (GET /api/v2/roles), managed or custom."`
 }
 
 // RoleGitLab is a seat's GitLab service account.

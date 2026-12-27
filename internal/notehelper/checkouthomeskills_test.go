@@ -177,7 +177,7 @@ func TestACopyThatNeverLandsIsTakenOffTheList(t *testing.T) {
 }
 
 // A COPY NEVER REPLACES WHAT CAME TO ITS PLACE AFTER THE CHECK: the copy is
-// moved by renameat2 with RENAME_NOREPLACE, so even an empty directory made
+// moved by a rename that replaces nothing ([renameNoReplace]), so even an empty directory made
 // at its place after the check of it (which a plain rename would replace) is
 // left as it was, the copy refused as the home's skills holding its name, and
 // its name off the list.

@@ -24,8 +24,6 @@ func company() *config.Company {
 			GitHub: &config.GitHub{Provisioning: &config.GitHubProvisioning{Org: "acme",
 				Repos: []string{"acme/web", "${EXTRA_REPO}", "acme/${UNSET_NAME}"}}},
 			GooglePlay: &config.GooglePlay{Apps: []string{"com.acme.mobile"}},
-			Cloudflare: &config.Cloudflare{Provisioning: &config.CloudflareProvisioning{
-				Zones: []string{"acme.example"}}},
 			GoogleCloud: &config.GoogleCloud{Provisioning: &config.GoogleCloudProvisioning{
 				IdentityProject: "acme-identity"}},
 		},
@@ -41,8 +39,8 @@ func company() *config.Company {
 
 // atlas is what the engine's atlas read of the company's targets.
 func atlas(context.Context) (reads.AtlasValues, error) {
-	return reads.AtlasValues{Repos: []string{"acme/docs"}, ExpoProjects: []string{"mobile"},
-		Zones: []string{"acme-cdn.example"}, Monitors: []string{"4242"},
+	return reads.AtlasValues{Repos: []string{"acme/docs"},
+		Domains:   []string{"acme.example", "acme-cdn.example"},
 		Addresses: []string{"status.acme-hosted.example"}}, nil
 }
 
@@ -60,9 +58,6 @@ func TestEveryBoundValueIsTheCompanys(t *testing.T) {
 		"github":       {"repo": {"acme/api", "acme/docs", "acme/web"}},
 		"google_play":  {"app": {"com.acme.mobile", "com.acme.wear"}},
 		"google_cloud": {"project": {"acme-identity", "acme-web"}},
-		"expo":         {"project": {"mobile"}},
-		"cloudflare":   {"zone": {"acme-cdn.example", "acme.example"}},
-		"datadog":      {"monitor": {"4242"}},
 	}
 	if !reflect.DeepEqual(r.Bounds.Values, want) {
 		t.Errorf("the bound values are %v, want %v", r.Bounds.Values, want)

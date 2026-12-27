@@ -73,6 +73,9 @@ type rig struct {
 	// says nothing of a request a sub-agent lost: what does is read in the box, and is
 	// held to one a sub-agent loses.
 	delegates string
+	// waitsForShells is a harness that keeps a turn open for a shell it is to tell its
+	// agent of, which a run held by the engine has it not do ([fact.asksAtOnce]).
+	waitsForShells bool
 	// outsideImports is the state, by path below the home, in which a harness keeps that a
 	// person approved imports from outside {WORK}, the run's directory: what a run reads to
 	// know whether one loads. None for a harness whose run reads no such thing.
@@ -87,6 +90,9 @@ type rig struct {
 	// installsItself is a harness that fetches parts of itself as it first runs
 	// in a home, so it is never given a stand-in for the internet.
 	installsItself bool
+	// ownKeyIn is the file of the home a person writes an endpoint of their own and its key
+	// in, for a harness that refuses to go on in a session begun with another key.
+	ownKeyIn string
 	// edge is how the point its box states is held to what it does, nil for a
 	// harness whose box states none this build reads of its newest release. One
 	// that has it declines neither its count nor its point: gone, each is broken.
@@ -225,6 +231,8 @@ var rigs = map[string]rig{
 			"skills:\n  trusted_project_dirs: [\"{HOME}/" + sandbox.WorkspaceSubdir + "/" + checkedName + "\", \"{HOME}/" +
 			sandbox.WorkspaceSubdir + "/" + cloneName + "\"]\n"},
 		hostSeeds:      map[string]string{".hermes/config.yaml": hermesProvider},
+		ownKeyIn:       ".hermes/config.yaml",
+		waitsForShells: true,
 		handsUnseen:    true,
 		installsItself: true,
 	},

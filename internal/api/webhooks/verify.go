@@ -175,9 +175,8 @@ func equalHex(presented string, want []byte) bool {
 
 // verifyToken compares a shared token constant-time.
 //
-// The check for the two providers that CANNOT sign a body: Datadog attaches
-// fixed-value headers only, and Confluence Cloud delivers only what was written
-// into its URL. The token IS the authentication, hence constant-time.
+// The check for a provider that CANNOT sign a body: Confluence Cloud delivers
+// only what was written into its URL. The token IS the authentication, hence constant-time.
 //
 // ONE FUNCTION, because a constant-time compare written twice is how one copy
 // stops being constant-time.

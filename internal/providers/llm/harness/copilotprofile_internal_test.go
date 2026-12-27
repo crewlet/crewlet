@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
@@ -252,7 +253,7 @@ func TestCopilotChargesItsUsageReportOnce(t *testing.T) {
 		t.Fatal("the copilot profile reads no usage report, so every call is charged an estimate")
 	}
 	prov := &Provider{profile: p, model: "stub-1", now: time.Now}
-	comp, err := prov.completion(t.Context(), "prompt", &rawResult{stdout: "ok\n"}, report)
+	comp, err := prov.completion(t.Context(), "prompt", &rawResult{Result: childrun.Result{Stdout: "ok\n"}}, report)
 	if err != nil {
 		t.Fatalf("completion: %v", err)
 	}

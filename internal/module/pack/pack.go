@@ -9,8 +9,8 @@
 // a module agrees to what the page shows of it.
 //
 // It carries bytes and gives them no meaning beyond that: what `module.yaml`
-// says is internal/module's to read, and what a logo may do in a page belongs
-// to whoever serves it.
+// says is internal/module's to read, which [Open] has it do, and what a logo may do
+// in a page belongs to whoever serves it.
 //
 // # The digest is the archive's
 //
@@ -41,6 +41,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -69,6 +70,12 @@ type Files struct {
 	Logo       []byte
 	Readme     []byte
 	Licence    []byte
+}
+
+// LicenceName is the first line of the licence, which names it.
+func (f Files) LicenceName() string {
+	named, _, _ := strings.Cut(strings.TrimSpace(string(f.Licence)), "\n")
+	return strings.TrimSpace(named)
 }
 
 // part is one file a package may hold.
@@ -169,6 +176,33 @@ func Read(archive []byte) (Files, error) {
 		return Files{}, err
 	}
 	return f, nil
+}
+
+// Open reads a package whole: its files, and the definition in them, which names its
+// program's file from here on.
+//
+// THE TWO AGREE ON WHETHER THERE IS A PROGRAM. One the definition is silent about
+// would be installed without a word to whoever agrees to the module.
+func Open(archive []byte) (*module.Definition, Files, error) {
+	files, err := Read(archive)
+	if err != nil {
+		return nil, Files{}, err
+	}
+	d, err := module.Parse(files.Definition)
+	switch {
+	case err != nil:
+		return nil, Files{}, fmt.Errorf("its %s:\n%w", Definition, err)
+	case d.Program != nil && files.Program == nil:
+		return nil, Files{}, fmt.Errorf("its %s has a program, and the package holds no %s", Definition, Program)
+	case d.Program == nil && files.Program != nil:
+		return nil, Files{}, fmt.Errorf("the package holds %s, and its %s says nothing of a program: add program, with its protocol",
+			Program, Definition)
+	}
+	if d.Program != nil {
+		sum := sha256.Sum256(files.Program)
+		d.Program.SHA256 = hex.EncodeToString(sum[:])
+	}
+	return d, files, nil
 }
 
 // take reads one file of the archive into f, once its header is one a

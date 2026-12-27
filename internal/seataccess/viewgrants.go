@@ -48,7 +48,7 @@ func wordGrants(out *LaneView, offer Options, la LaneAnswer, q ViewQuery) {
 	if offer.Grants == nil {
 		if lookup != "" {
 			out.LookupNote = out.Integration + "'s catalogue of single permissions could not be read just now"
-			if GrantTermsOf(out.Lane) == (GrantTerms{}) {
+			if GrantTermsOf(q.Company, out.Lane) == (GrantTerms{}) {
 				out.LookupNote = out.Integration + " grants no single permissions beside a level"
 			}
 		}
@@ -100,7 +100,7 @@ func wordGrants(out *LaneView, offer Options, la LaneAnswer, q ViewQuery) {
 }
 
 // VendorStep is what a person adds to the company's own connection at a vendor
-// (Cloudflare's provisioner token, say): Crewlet grants only what it holds.
+// (Google Cloud's provisioner, say): Crewlet grants only what it holds.
 type VendorStep struct {
 	// Label says the step, naming the vendor.
 	Label string `json:"label"`

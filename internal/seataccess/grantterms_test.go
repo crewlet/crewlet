@@ -6,11 +6,7 @@ import (
 	"github.com/crewlet/crewlet/internal/seataccess"
 
 	_ "github.com/crewlet/crewlet/internal/aws"
-	_ "github.com/crewlet/crewlet/internal/cloudflare"
-	_ "github.com/crewlet/crewlet/internal/digitalocean"
-	_ "github.com/crewlet/crewlet/internal/expo"
 	_ "github.com/crewlet/crewlet/internal/googlecloud"
-	_ "github.com/crewlet/crewlet/internal/scaleway"
 )
 
 // EVERY LANE THAT TAKES GRANTS SAYS HOW AN AGENT READS THEM: what the vendor
@@ -37,12 +33,12 @@ func TestEveryGrantLaneSaysHowAnAgentReadsItsGrants(t *testing.T) {
 			if terms.Whole == "" && terms.Account == "" {
 				t.Errorf("%s takes grants but says nowhere a grant naming no entry applies", spec.Lane)
 			}
-			if got := seataccess.GrantTermsOf(spec.Lane); got != terms {
+			if got := seataccess.GrantTermsOf(nil, spec.Lane); got != terms {
 				t.Errorf("%s reads %+v, its catalogue says %+v", spec.Lane, got, terms)
 			}
 		}
 	}
-	if grantLanes < 4 {
-		t.Fatalf("%d lanes take grants, want Cloudflare, Scaleway, AWS and Google Cloud at least", grantLanes)
+	if grantLanes < 2 {
+		t.Fatalf("%d lanes take grants, want AWS and Google Cloud", grantLanes)
 	}
 }

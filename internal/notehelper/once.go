@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/httpx"
+	"github.com/crewlet/crewlet/internal/mcprelay"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/boxrun"
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
@@ -64,6 +66,7 @@ var oneShots = map[string]oneShot{
 	"codex-sign-in":     {run: runCodexSignIn, config: true},
 	"codex-hold":        {run: runCodexHold},
 	"codex-alive":       {run: runCodexAlive},
+	"hermes-hold":       {run: runHermesHold},
 	"hold-stdio":        {run: runHoldStdio},
 	"hook-beat":         {run: runHookBeat},
 	"agy-save":          {run: runAgySave},
@@ -73,6 +76,8 @@ var oneShots = map[string]oneShot{
 	"copilot-nested":    {run: runCopilotNested, config: true},
 	"copilot-untrust":   {run: runCopilotUntrust, config: true},
 	"copilot-held":      {run: runCopilotHeld, config: true},
+	boxrun.Adapter:      {run: runBoxRun},
+	mcprelay.Command:    {run: runMCPRelay},
 }
 
 // oneShot is one adapter run once: its run, and whether it reads -config,
@@ -112,6 +117,7 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 	set.IntVar(&f.said, "said", 0, "")
 	set.IntVar(&f.limit, "limit", 0, "")
 	set.IntVar(&f.turns, "turns", 0, "")
+	set.StringVar(&f.state, "state", "", "")
 	set.BoolVar(&f.working, "working", false, "")
 	set.BoolVar(&f.tells, "tells", false, "")
 	set.BoolVar(&f.deaf, "deaf", false, "")

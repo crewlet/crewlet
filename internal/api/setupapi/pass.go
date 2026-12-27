@@ -513,7 +513,7 @@ func (s *Service) record(ctx context.Context, kind integration.Kind, run *setup.
 	// keeps that address current — the same three-way rule the loop applies,
 	// through the same helper, so a row cannot mean one thing when a tick
 	// wrote it and another when a button did.
-	integration.StampEndpoint(&next, kind, s.webhookBase)
+	integration.StampEndpoint(&next, s.passes.Ingress(kind), s.webhookBase)
 	if forget {
 		if err := s.status.ForgetIntegration(ctx, kind); err != nil {
 			log.WarnContext(ctx, "setup_status_not_forgotten",

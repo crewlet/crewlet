@@ -1,19 +1,55 @@
 package module
 
-import "slices"
+import (
+	"slices"
+	"strings"
 
-// Tool is one request an agent can make itself. The engine sends it as the
-// agent, holds it to the agent's rights and records it, as it does for every
-// tool.
+	"github.com/crewlet/crewlet/internal/growth"
+)
+
+// Tool is one thing an agent can do at the app itself: a request the engine sends
+// as the agent, or what the module's program makes of several. The engine holds it
+// to the agent's rights and records it, as it does for every tool.
 type Tool struct {
-	Name    string
-	About   string
-	Args    []Arg
+	Name  string
+	About string
+	Args  []Arg
+
+	// By is [ByProgram] where the program answers a call. Request then says no
+	// more than whether that may change something.
+	By      By
 	Request Request
 
 	// Answer is what the agent reads of the answer. Empty is all of it.
 	Answer []Kept
+
+	// From is the least level that has it, and empty where every agent does.
+	From string
+
+	// Asks is there where an administrator allows a call before it is made: each one,
+	// or with [ByProgram] each that the program says is more than ordinary work.
+	Asks *Asking
 }
+
+// Asking is what an administrator is asked before a call of a tool is made.
+type Asking struct {
+	// For is why somebody has to be asked: what the tool does is public, costs money,
+	// or changes who may do what. With [ByProgram] it is the most a call may come to.
+	For growth.Class
+
+	// To is what a call does, as the question has it after "May ops": "refund charge
+	// ch_12". Final is that nobody can undo it. With [ByProgram] neither is here: the
+	// program says both of each call.
+	To    Template
+	Final bool
+}
+
+// Asks is every reason a tool may ask for.
+var Asks = []growth.Class{growth.ClassPublic, growth.ClassSpend, growth.ClassAdmin}
+
+// AskReason is the argument that the engine adds to a tool which asks: why, in the
+// agent's words, for the administrator.
+const AskReason = "reason"
 
 // Arg is one thing the agent says.
 type Arg struct {
@@ -41,10 +77,39 @@ var ArgKinds = []ArgKind{ArgText, ArgNumber, ArgToggle, ArgList}
 // Valid reports whether k is a kind this build knows.
 func (k ArgKind) Valid() bool { return slices.Contains(ArgKinds, k) }
 
+// The most characters a tool may have as an agent calls it ([ToolName]), and
+// that name and its connection's together: a harness lists the tool as
+// `mcp__<connection>__<connection>_<tool>`, or as the engine's own beside
+// `mcp__crewlet__`, and no model takes 64. The bounds are the harnesses' own
+// (package harnessprofile), and a test in internal/config holds them to those.
+const (
+	maxToolCalled = 49
+	maxToolListed = 56
+)
+
+// MaxConnectionName is the most characters the name of a connection may have
+// whose module has a tool of that name.
+func MaxConnectionName(tool string) int {
+	return min(maxToolCalled-len(ToolName("", tool)), (maxToolListed-len(ToolName("", tool)))/2)
+}
+
+// ToolName is what an agent calls a connection's tool.
+func ToolName(connection, tool string) string { return connection + "_" + tool }
+
+// Tool is the definition's tool of that name.
+func (d *Definition) Tool(name string) (*Tool, bool) {
+	i := slices.IndexFunc(d.Tools, func(t Tool) bool { return t.Name == name })
+	if i < 0 {
+		return nil, false
+	}
+	return &d.Tools[i], true
+}
+
 const (
 	maxTools     = 64
 	maxToolAbout = 800
 	maxArgAbout  = 300
+	maxAsked     = 200
 )
 
 func (a at) tool(name string) Tool {
@@ -63,9 +128,72 @@ func (a at) tool(name string) Tool {
 	known["answer"] = func(v at) {
 		v.named(maxFields, func(name string, v at) { t.Answer = append(t.Answer, Kept{Name: name, From: v.pathInto()}) })
 	}
+	known["by"] = func(v at) { t.By = oneOf(v, Bys) }
+	known["from"] = func(v at) { t.From = v.phrase(MaxName) }
+	known["asks"] = func(v at) { t.Asks = v.asking(spot{args: s.args}) }
 	a.object(known, "about")
-	a.request(&t.Request, agentHalf)
+	if t.Asks != nil {
+		a.askingTool(t)
+	}
+	if t.By == ByProgram {
+		a.programTool(t)
+	} else {
+		a.request(&t.Request, agentHalf)
+	}
 	return *t
+}
+
+// programTool holds a tool the program answers to what the engine still has to
+// know of it.
+func (a at) programTool(t *Tool) {
+	r := t.Request
+	switch {
+	case r.written():
+		a.fail("has a request of its own, and the program that does it makes its own")
+	case t.Answer != nil:
+		a.fail("picks parts of an answer, and what the agent reads is the program's to say")
+	case t.Asks != nil:
+		t.Request.Writes = true
+	case r.writes == nil:
+		a.fail("needs writes: true or false. The engine can't read off a program whether it changes something")
+	default:
+		t.Request.Writes = *r.writes
+	}
+	a.asks()
+}
+
+// asking reads what an administrator is asked.
+func (a at) asking(s spot) *Asking {
+	q := &Asking{}
+	a.object(keys{
+		"for": func(v at) { q.For = oneOf(v, Asks) },
+		"to": func(v at) {
+			q.To = v.template(maxAsked, s)
+			if text := v.node.Value; strings.HasSuffix(text, ".") || strings.HasSuffix(text, "?") {
+				v.fail("ends in %q, and it is the middle of a question", text[len(text)-1:])
+			}
+		},
+		"final": func(v at) { q.Final = v.flag() },
+	}, "for")
+	return q
+}
+
+// askingTool holds a tool that asks to what the engine does with it.
+func (a at) askingTool(t *Tool) {
+	r, said := t.Request, !t.Asks.To.IsZero()
+	switch {
+	case r.writes != nil:
+		a.fail("says writes beside asks, and what asks changes something")
+	case t.By == ByProgram && (said || t.Asks.Final):
+		a.fail("says to or final in asks, and its program says both of each call")
+	case t.By != ByProgram && !said:
+		a.fail("needs \"to\" in asks: what a call does, as an administrator is asked about it")
+	case r.Method == "GET" || r.Method == "HEAD":
+		a.fail("asks before a %s, which changes nothing", r.Method)
+	}
+	if slices.ContainsFunc(t.Args, func(g Arg) bool { return g.Name == AskReason }) {
+		a.fail("has an argument called %s, which the engine adds to a tool that asks: the administrator reads it", AskReason)
+	}
 }
 
 func (a at) arg(name string) Arg {

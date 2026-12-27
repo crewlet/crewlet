@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -86,7 +87,9 @@ func TestTheFormAsksWhatTheModuleDoes(t *testing.T) {
 	if r := form["plan"]; r.Default != "team" || !reflect.DeepEqual(r.Choices, want) {
 		t.Errorf("the plan offers %+v, %q unless one is chosen", r.Choices, r.Default)
 	}
-	if r := form[connection.ModuleField]; !r.Hidden || r.Default != "desk" || r.Present || r.ConfigPath != "integrations.desk.module" {
+	// IT MAKES THE CONNECTION: a module that asks nothing has no other box to do it.
+	if r := form[connection.ModuleField]; !r.Hidden || !r.Connect || r.Default != "desk" || r.Present ||
+		r.ConfigPath != "integrations.desk.module" {
 		t.Errorf("which module it is, is asked as %+v", r)
 	}
 }
@@ -161,6 +164,24 @@ func TestTheFormShowsWhatIsAnswered(t *testing.T) {
 	}
 	if strings.Contains(string(said), "sk-very-secret") {
 		t.Errorf("the form says the key:\n%s", said)
+	}
+}
+
+// NOBODY IS AN ANSWER where the module has a word for it: the form asks with the other
+// connect fields, offers it above the agents, and has it chosen at first.
+func TestTheFormOffersNobody(t *testing.T) {
+	t.Parallel()
+	const triage = "triage: {kind: agent, label: Who gets a ticket nobody owns, "
+	definition := strings.Replace(moduletest.Desk, triage+"optional: true}", triage+`none: "None: leave it"}`, 1)
+	r := asked(t, connected(t, definition, "roles:\n  - {name: Ada}\n"), nil)["triage"]
+	if want := []setup.Choice{{Value: module.NoAgent, Label: "None: leave it"}}; !reflect.DeepEqual(r.Choices, want) ||
+		r.Default != module.NoAgent || !r.Connect || r.Required {
+		t.Errorf("it is asked as %+v, want the choices %+v", r, want)
+	}
+	for value, right := range map[string]bool{module.NoAgent: true, "ada": true, "bea": false} {
+		if says := r.ValueProblem(value); (says == "") != right {
+			t.Errorf("%q says %q", value, says)
+		}
 	}
 }
 
@@ -266,7 +287,7 @@ func TestTheFormHasOneTest(t *testing.T) {
 				got[field] = r.CheckWith
 			}
 			// A field with no Test on the form is refused one.
-			_, err := c.Probe("", variables{}.read)(t.Context(), setup.Check{Field: field, Value: func(string) string { return "" }})
+			_, err := c.Probe("", variables{}.read, nil)(t.Context(), setup.Check{Field: field, Value: func(string) string { return "" }})
 			if errors.Is(err, setup.ErrNotCheckable) == r.Checkable {
 				t.Errorf("%s: asked to test %s (%v on the form), it answers %v", name, field, r.Checkable, err)
 			}

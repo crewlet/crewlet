@@ -19,7 +19,10 @@
 // count, an id); the words go to debug, if anywhere. A request's lines name its
 // client as [RemoteKey] (written by [Remote]) and its id as [RequestIDKey]
 // (bound by [WithRequestID] on every listener), the same on every surface.
-// internal/loggate holds the tree to all three.
+//
+// At any level, no attribute is named as what the record writes itself (time,
+// level, msg): a reader of the JSON takes the second one for the line's.
+// internal/loggate holds the tree to all of it.
 //
 // It imports nothing of the engine but internal/redact, which every record
 // passes on its way to any destination ([redacting]), so a credential a call
@@ -140,11 +143,13 @@ type settings struct {
 	// struct mean the safe thing.
 	consoleOff bool
 	file       FileSink
+	// kept is the node's own copy ([SetKept]).
+	kept io.Writer
 }
 
 // current holds them, behind a mutex rather than an atomic pointer.
 //
-// Each of [Configure], [SetVerbosity], [SetFile] and [SetConsole] is a
+// Each of [Configure], [SetVerbosity], [SetFile], [SetKept] and [SetConsole] is a
 // READ-MODIFY-WRITE of this value — SetFile keeps the level the flags chose,
 // SetVerbosity keeps the file the config named — and two of them racing on an
 // atomic pointer would silently drop whichever landed first. Nothing on the
@@ -167,9 +172,9 @@ func init() {
 // writer it was handed makes the global depend on its caller, and parallel
 // tests then race on whichever buffer was installed last.
 //
-// IT ALSO CLEARS ANY LOG FILE: it states what the destinations ARE. A caller
-// adding a file wants [SetFile]. Called once from the CLI entry point and
-// from a TestMain.
+// IT ALSO CLEARS ANY LOG FILE AND THE NODE'S OWN COPY: it states what the
+// destinations ARE. A caller adding one wants [SetFile] or [SetKept]. Called once
+// from the CLI entry point and from a TestMain.
 func Configure(level slog.Level, format Format, w io.Writer) {
 	mu.Lock()
 	defer mu.Unlock()
@@ -217,6 +222,26 @@ func SetFile(s FileSink) {
 		return
 	}
 	current.file = s
+	install(current)
+}
+
+// KeptLevel is the least level of the node's own copy ([SetKept]).
+const KeptLevel = slog.LevelInfo
+
+// SetKept installs w as the copy a node keeps of its own log (internal/nodelog), or
+// removes it when w is nil: every line at info and above, one JSON object each
+// ([ParseLine]), whatever the level and format of the others are.
+//
+// NOT WHAT THE OPERATOR ASKED FOR AND NOT IN ITS PLACE: a process with no other
+// destination still keeps its console ([install]). NEVER A LINE AT DEBUG: one may
+// carry the company's words, and the copy is read by who may not read those.
+func SetKept(w io.Writer) {
+	mu.Lock()
+	defer mu.Unlock()
+	if current.console == nil {
+		return
+	}
+	current.kept = w
 	install(current)
 }
 
@@ -296,6 +321,9 @@ func install(s settings) {
 	if silent {
 		add(handlerFor(s.format, s.console, s.level, colorFromEnv()), s.level)
 	}
+	if s.kept != nil {
+		add(slog.NewJSONHandler(s.kept, &slog.HandlerOptions{Level: KeptLevel, ReplaceAttr: durationInWords}), KeptLevel)
+	}
 
 	h := handlers[0]
 	if len(handlers) > 1 {
@@ -319,6 +347,15 @@ func install(s settings) {
 			"switched off with no log file installed, which would leave this "+
 			"process logging nowhere; keeping stderr\n")
 	}
+}
+
+// durationInWords has a duration in the node's own copy read as `1.5s`: that one is
+// read by people and models, and JSON's whole nanoseconds don't say what they are.
+func durationInWords(_ []string, a slog.Attr) slog.Attr {
+	if a.Value.Kind() == slog.KindDuration {
+		a.Value = slog.StringValue(a.Value.Duration().String())
+	}
+	return a
 }
 
 // handlerFor builds the handler one format writes one destination through.

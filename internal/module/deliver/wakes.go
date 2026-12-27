@@ -30,6 +30,14 @@ type Follower struct {
 type Company struct {
 	Agents []Agent
 
+	// Account is an account as Agents have it, for a vendor to whom two that differ
+	// in case alone are one. Nil where case tells them apart.
+	Account func(id string) string
+
+	// ProjectLead and SpaceLead are the handle of whoever has this project, or this
+	// page space, in the company, and empty where nobody does or two could be meant.
+	ProjectLead, SpaceLead func(key string) string
+
 	// Addressee is the agent whose own address the delivery came to, empty
 	// for the company's.
 	Addressee string
@@ -67,12 +75,29 @@ func (r Reading) AsksFollowers() bool {
 // Actor is the agent that acted, and false where it was nobody of the
 // company's or the vendor does not say.
 func (r Reading) Actor(c Company) (string, bool) {
+	by := c.account(r.By)
 	for _, a := range c.Agents {
-		if r.By != "" && slices.Contains(a.IDs, r.By) {
+		if by != "" && slices.Contains(a.IDs, by) {
 			return a.Handle, true
 		}
 	}
 	return "", false
+}
+
+// account is id as the company's agents have theirs.
+func (c Company) account(id string) string {
+	if c.Account == nil {
+		return id
+	}
+	return c.Account(id)
+}
+
+func (c Company) accounts(ids []string) []string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = c.account(id)
+	}
+	return out
 }
 
 // Wakes is whom the event names, in the order of its entries, each agent once
@@ -104,12 +129,22 @@ func (r Reading) named(a module.Audience, c Company) []Wake {
 	known := func(handle string) bool {
 		return handle != "" && slices.ContainsFunc(c.Agents, func(g Agent) bool { return g.Handle == handle })
 	}
+	leads := func(what module.Value, lead func(string) string) {
+		if lead == nil {
+			return
+		}
+		for _, key := range what.All(r.doc) {
+			if handle := lead(key); known(handle) {
+				add(handle, a.Waits, true)
+			}
+		}
+	}
 	switch {
 	case !a.Account.IsZero():
-		before := a.Except.Values(r.doc)
+		before := c.accounts(a.Except.Values(r.doc))
 		// In the order the message names them, so the same delivery wakes in
 		// the same order on every node.
-		for _, id := range a.Account.All(r.doc) {
+		for _, id := range c.accounts(a.Account.All(r.doc)) {
 			if id == "" || slices.Contains(before, id) {
 				continue
 			}
@@ -128,6 +163,10 @@ func (r Reading) named(a module.Audience, c Company) []Wake {
 				add(g.Handle, a.Waits, true)
 			}
 		}
+	case !a.Project.IsZero():
+		leads(a.Project, c.ProjectLead)
+	case !a.Space.IsZero():
+		leads(a.Space, c.SpaceLead)
 	case a.Followers:
 		for _, f := range c.Followers {
 			if known(f.Handle) {

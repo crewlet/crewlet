@@ -62,6 +62,27 @@ func (f *FleetStore) Positions(ctx context.Context) ([]coord.NodePositions, erro
 	return out, err
 }
 
+// ReadablePositions reads every node's row that decodes, and names the nodes of the others.
+func (f *FleetStore) ReadablePositions(ctx context.Context) (rows []coord.NodePositions, unread []string, err error) {
+	err = f.eachPositionKey(ctx, coord.PositionClass, "the log positions",
+		func(key string, value []byte, stored coord.Stored[coord.InPositions]) error {
+			if row, rowErr := positionRow(key, value, stored); rowErr != nil {
+				unread = append(unread, nodeOf(key))
+			} else {
+				rows = append(rows, row)
+			}
+			return nil
+		})
+	slices.Sort(unread)
+	return rows, unread, err
+}
+
+// nodeOf is the node whose row is under key, which the walk of the class has matched.
+func nodeOf(key string) string {
+	segments, _ := coord.DocumentSegments(key)
+	return segments[1]
+}
+
 // PositionsOf reads one node's row at its own key: one request, to the bucket's leader.
 func (f *FleetStore) PositionsOf(ctx context.Context, nodeID string) (coord.NodePositions, bool, error) {
 	key := coord.PositionKey(nodeID)
@@ -76,14 +97,74 @@ func (f *FleetStore) PositionsOf(ctx context.Context, nodeID string) (coord.Node
 	return row, err == nil, err
 }
 
+// RestorePositions makes the nodes' rows of a restored register say what rows, by key, says: what a backup read
+// before it copied any log. The bucket's own copy is from after the logs', so a row there names records that no
+// restored log holds. It answers how many it changed. NOT IN [coord.PositionRegister]: no node writes another's row.
+//
+// A ROW NOBODY WROTE SINCE STAYS AS IT IS, with the instant the store took it, which a retirement is judged by. The
+// others keep their writer's stamp, since that is when the node said so, without its acknowledgement: beside the new
+// instant the stamp measures no clock. A node with no row in rows wrote its first while the backup ran: it has none
+// again until it starts. So has a node of unread, whose row the backup couldn't read, if the row can be read now: it
+// was written since. One that still can't stays, for its node to write again.
+func (f *FleetStore) RestorePositions(ctx context.Context, rows map[string]coord.NodePositions, unread []string) (
+	int, error) {
+
+	held := map[string]time.Time{} // by node
+	err := f.eachPositionKey(ctx, coord.PositionClass, "the restored log positions",
+		func(key string, value []byte, stored coord.Stored[coord.InPositions]) error {
+			row, err := positionRow(key, value, stored)
+			node := nodeOf(key)
+			switch {
+			case err == nil:
+				held[node] = row.At
+			case !slices.Contains(unread, node):
+				held[node] = time.Time{} // no write that rows holds
+			}
+			return nil
+		})
+	if err != nil {
+		return 0, err
+	}
+	changed := 0
+	for key, row := range rows {
+		if key != coord.PositionKey(row.NodeID) {
+			return changed, fmt.Errorf("coord: the positions row under %s names the node %s", key, row.NodeID)
+		}
+		if err := row.Validate(); err != nil {
+			return changed, err
+		}
+		if at, found := held[row.NodeID]; found && !at.IsZero() && at.Equal(row.At) {
+			continue
+		}
+		row.AckWithin = 0
+		body, err := json.Marshal(row)
+		if err != nil {
+			return changed, fmt.Errorf("coord: encode the positions of node %s: %w", row.NodeID, err)
+		}
+		if _, err := f.positions.Put(ctx, coord.PositionKey(row.NodeID), body); err != nil {
+			return changed, unavailable("write a node's restored log positions", err)
+		}
+		changed++
+	}
+	for node := range held {
+		if _, had := rows[coord.PositionKey(node)]; had {
+			continue
+		}
+		if err := f.positions.Purge(ctx, coord.PositionKey(node)); err != nil {
+			return changed, unavailable("remove the row of a node that the backup found none of", err)
+		}
+		changed++
+	}
+	return changed, nil
+}
+
 // positionRow decodes a node's row, stored at stored.
 func positionRow(key string, value []byte, stored coord.Stored[coord.InPositions]) (coord.NodePositions, error) {
 	var row coord.NodePositions
 	if err := json.Unmarshal(value, &row); err != nil {
-		return row, fmt.Errorf("coord: the positions row at %s does not "+
-			"decode: the trim takes a minimum across these rows, so a row "+
+		return row, fmt.Errorf("%w: %s: the trim takes a minimum across these rows, so a row "+
 			"skipped here raises that minimum and deletes records a node "+
-			"still needs: %w", key, err)
+			"still needs: %w", coord.ErrPositionsUnreadable, key, err)
 	}
 	row.StoredAt = stored
 	return row, nil

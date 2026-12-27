@@ -144,16 +144,19 @@ func TestWhatAContainerUsesIsWhatItsGroupCounts(t *testing.T) {
 		inside string
 		first  []string
 		then   []string
+		group  string
 	}{
 		"systemd's name for it": {files: v2("/system.slice/docker-" + containerID + ".scope"),
-			first: []string{"container"}},
-		"the runtime's own":       {files: v2("/docker/" + containerID), first: []string{"container"}},
-		"with a group beneath it": {files: nested, first: []string{"container"}},
+			first: []string{"container"}, group: "/system.slice/docker-" + containerID + ".scope"},
+		"the runtime's own": {files: v2("/docker/" + containerID), first: []string{"container"}, group: "/docker/" + containerID},
+		"with a group beneath it": {files: nested, first: []string{"container"},
+			group: "/user.slice/libpod-" + containerID + ".scope"},
 		"on v1": {files: map[string]string{"proc/self/mountinfo": v1Mounts,
 			"proc/4242/cgroup": "4:memory:/docker/" + containerID + "\n2:cpu,cpuacct:/docker/" + containerID + "\n",
 			"sys/fs/cgroup/cpu,cpuacct/docker/" + containerID + "/cpuacct.usage":    "7000000000\n",
 			"sys/fs/cgroup/memory/docker/" + containerID + "/memory.usage_in_bytes": "100\n",
-			"sys/fs/cgroup/memory/docker/" + containerID + "/memory.stat":           v1Memory}, first: []string{"container"}},
+			"sys/fs/cgroup/memory/docker/" + containerID + "/memory.stat":           v1Memory}, first: []string{"container"},
+			group: "/docker/" + containerID},
 		"on another machine, a stranger's pid here": {files: v2("/system.slice/postgres.service"), inside: inBoxV2,
 			first: []string{"container", "exec"}, then: []string{"container", "exec"}},
 		"on another machine, on v1": {inside: "=cpuacct/cpuacct.usage\n7000000000\n=memory/memory.usage_in_bytes\n100\n" +
@@ -175,6 +178,10 @@ func TestWhatAContainerUsesIsWhatItsGroupCounts(t *testing.T) {
 				if calls := r.calls(t); !slices.Equal(calls, asked) {
 					t.Errorf("reading %d asked the runtime %v, want %v", i, calls, asked)
 				}
+			}
+			// The group by which its processes are told, and none where that is another machine's.
+			if _, boxes, err := MachineUse(t.Context(), m); err != nil || len(boxes) != 1 || boxes[0].Group != tc.group {
+				t.Errorf("the box is said to be %+v (%v), want its group %q", boxes, err, tc.group)
 			}
 		})
 	}

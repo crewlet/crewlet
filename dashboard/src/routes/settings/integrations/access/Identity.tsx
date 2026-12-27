@@ -133,8 +133,6 @@ export interface IdentitySheetProps {
   seat: AccessSeat;
   identity: AccessIdentity;
   guide: AccessIdentityGuide;
-  /** Open at the hand-in: a person replacing a working identity holds the new one already. */
-  startAtBack?: boolean;
   /** A file handed in from outside the sheet (a plan step's download), taken as if chosen. */
   handed?: { file: File; from: string } | undefined;
   onClose: () => void;
@@ -174,7 +172,6 @@ export function IdentitySheet({
   seat,
   identity,
   guide,
-  startAtBack,
   handed,
   onClose,
   onCheck,
@@ -227,7 +224,6 @@ export function IdentitySheet({
       ))}
       reads={guide.checks}
       onCheck={onCheck}
-      startAt={startAtBack ? "back" : undefined}
       handed={handed}
       modal={Modal}
     />

@@ -349,59 +349,6 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 				"cloud_path": "/webhooks/confluence/{event}",
 			})
 	}
-	if in.Datadog != nil {
-		// The one row whose secret is not a signing key, and the detail
-		// says so rather than leaving a reader to assume the header is
-		// verified like every other surface's. route_to is reported
-		// because it is where an alert naming no owner goes, which is
-		// the single most consequential thing about this integration
-		// that is invisible from the traffic counts beside it.
-		add("datadog", in.Datadog.Enabled, boolPtr(in.Datadog.WebhookToken != ""),
-			map[string]any{
-				"handle_tag": in.Datadog.HandleTagOrDefault(),
-				"route_to":   in.Datadog.RouteTo,
-			})
-	}
-	if in.Cloudflare != nil {
-		// PROVISIONING ALONE, like the organization below: nothing arrives
-		// from Cloudflare in this build, so there is no delivery secret.
-		detail := map[string]any{}
-		if p := in.Cloudflare.Provisioning; p != nil {
-			detail["account_id"], detail["zones"] = p.AccountID, p.Zones
-		}
-		add("cloudflare", in.Cloudflare.Enabled, nil, detail)
-	}
-	if in.Scaleway != nil {
-		// PROVISIONING ALONE, like Cloudflare's: nothing arrives from
-		// Scaleway, so there is no delivery secret. The organization is
-		// what the row names.
-		var org string
-		if in.Scaleway.Provisioning != nil {
-			org = in.Scaleway.Provisioning.OrganizationID
-		}
-		add("scaleway", in.Scaleway.Enabled, nil, map[string]any{"organization_id": org})
-	}
-	if in.Expo != nil {
-		// PROVISIONING ONLY, like atlassian below: the provisioner token
-		// creates agents' robots and no delivery arrives, so there is no
-		// delivery secret to report. The account is what the row names.
-		var account string
-		if in.Expo.Provisioning != nil {
-			account = in.Expo.Provisioning.AccountName
-		}
-		add("expo", in.Expo.Enabled, nil, map[string]any{"account_name": account})
-	}
-	if in.DigitalOcean != nil {
-		// PROVISIONING ONLY, like expo above: a person pastes each agent's
-		// token, which the engine checks and seals, and no delivery arrives,
-		// so there is no delivery secret to report. The team is what the row
-		// names, as written in the document.
-		var team string
-		if in.DigitalOcean.Provisioning != nil {
-			team = in.DigitalOcean.Provisioning.Team
-		}
-		add("digitalocean", in.DigitalOcean.Enabled, nil, map[string]any{"team": team})
-	}
 	if in.AWS != nil {
 		// NOTHING INBOUND: the row names the stack, by its short name and
 		// home Region, which every name in the account carries.
@@ -412,7 +359,7 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		add("aws", in.AWS.Enabled, nil, map[string]any{"slug": slug, "home_region": region})
 	}
 	if in.GoogleCloud.Started() {
-		// PROVISIONING ALONE, like Expo's: nothing arrives from Google, so
+		// PROVISIONING ALONE, like AWS's: nothing arrives from Google, so
 		// there is no delivery secret. The identity project, which holds
 		// every agent's account, is what the row names.
 		var project string
@@ -980,7 +927,8 @@ func agentSeat(organization *org.Organization, handle string) (trailedSeat, bool
 // read as a handle. The authority is [authz.ActionSeatTrailRead], the one verb
 // every trail question asks (the seat, its lead or an admin, ADR-0033),
 // registered as [DecidedBy]: this is the ONLY place the decision is made on
-// the whole trail ([Sources.followUpsFor] decides it per follow-up).
+// what its sessions hold ([Sources.followUpsFor] decides it per follow-up, and
+// [Sources.listedSeat] on a listing of its turns, phases or meets).
 func (s Sources) trailSeat(ctx context.Context, asked string) (trailedSeat, error) {
 
 	principal, how := iam.From(ctx)

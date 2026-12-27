@@ -180,6 +180,26 @@ func TestAKnownValueTakesNothingElse(t *testing.T) {
 	}
 }
 
+// THE END OF A TEXT THAT MAY BEGIN A VALUE IS SAID, the longest there is, so that a reader
+// of a text still being written waits with that and with no more; a value that is whole
+// begins none.
+//
+// Mutation: answer with the shortest, or for a value that has ended.
+func TestTheBeginningOfAValueIsKnown(t *testing.T) {
+	t.Parallel()
+	known := redact.NewKnown([]string{"abcabd", "bcx"}, 1<<10)
+	for text, want := range map[string]int{
+		"": 0, "z": 0, "a": 1, "zab": 2, "abc": 3, "abcab": 5, "abcabd": 0, "zbc": 2, "abcabda": 1, "bcx": 0, "abcabcab": 5,
+	} {
+		if got := known.Begun(text); got != want {
+			t.Errorf("%q begins %d bytes of one, want %d", text, got, want)
+		}
+	}
+	if got := redact.NewKnown(nil, 0).Begun("abc"); got != 0 {
+		t.Errorf("nothing known begins %d bytes", got)
+	}
+}
+
 // A TEXT'S OPENING HOLDS NO PART OF A VALUE THE CUT RUNS THROUGH, and nothing from
 // past the cut.
 //

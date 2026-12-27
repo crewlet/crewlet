@@ -253,11 +253,11 @@ func TestATrimPastTheReanchorsRecordIsNoDivergence(t *testing.T) {
 		Opener: statelog.Opener{Seq: 5, StoredAt: probeStoredAt(5), From: 1}}
 	for removed, want := range map[uint64]bool{5: false, 6: true} {
 		_, another, err := statelog.CheckpointDiverged(t.Context(), log, cp,
-			func(context.Context, time.Time, uint64) (statelog.Removed, error) {
+			statelog.TrimWord{Of: func(context.Context, time.Time, uint64) (statelog.Removed, error) {
 				// WHAT THE TRIM REMOVED AT 5 OR BELOW, by the newest instant: the record's own,
 				// or a later one in its place.
 				return statelog.Removed{Below: 6, NewestAt: probeStoredAt(removed)}, nil
-			})
+			}})
 		if err != nil || another != want {
 			t.Errorf("a trim that removed one stored at %s up to the record at 5 is another history: %v (%v), want %v",
 				probeStoredAt(removed), another, err, want)
@@ -694,6 +694,14 @@ func TestARepeatedReanchorsTransitionKeepsTheCheckpoint(t *testing.T) {
 		f, in := stage(t)
 		in.LastSeq = 4
 		in.Unheld = &statelog.TailRecord{Seq: 3, Kind: "edit", Subject: "object.c", Writer: "node-c", OpID: "op-lost"}
+		const readmit = "node-c, which wrote that record, is evicted"
+		if err := in.Discarding(); err == nil || strings.Contains(err.Error(), readmit) {
+			t.Errorf("Discarding = %v, want it asked, and no word of an eviction", err)
+		}
+		in.GonePeers = []string{"node-c"}
+		if err := in.Discarding(); err == nil || !strings.Contains(err.Error(), readmit) {
+			t.Errorf("Discarding = %v, want its evicted writer readmitted first", err)
+		}
 		guard := confirmed()
 		guard.Discard = true
 		plan, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, guard)
@@ -880,9 +888,19 @@ func TestARestoreThatTookSeveralReanchorsIsSeenWhole(t *testing.T) {
 		"others stand in both places":         {10, map[uint64]time.Time{5: other, 8: other}, []uint32{7, 5}},
 	} {
 		got, err := statelog.LostWith(t.Context(), &timedLog{first: 1, last: tc.last, stored: tc.stored}, cp, earlier, tc.last,
-			func(context.Context, time.Time, uint64) (statelog.Removed, error) { return statelog.Removed{}, nil })
+			statelog.TrimWord{})
 		if err != nil || !slices.Equal(generations(got), tc.want) {
 			t.Errorf("%s: lost with it are %v (%v), want %v", name, generations(got), err, tc.want)
+		}
+	}
+	// AND WHERE A TRIM TOOK ONE, by what it says stood there. Mutation: ask it nothing.
+	for stood, want := range map[time.Time][]uint32{probeStoredAt(5): {7}, other: {7, 5}} {
+		got, err := statelog.LostWith(t.Context(), &timedLog{first: 6, last: 10, stored: map[uint64]time.Time{6: other, 8: other}}, cp, earlier, 10,
+			statelog.TrimWord{Exact: true, Of: func(context.Context, time.Time, uint64) (statelog.Removed, error) {
+				return statelog.Removed{Below: 6, LastAt: stood, LeftAt: other}, nil
+			}})
+		if err != nil || !slices.Equal(generations(got), want) {
+			t.Errorf("a trim took the record at 5, stored at %s: lost with it are %v (%v), want %v", stood, generations(got), err, want)
 		}
 	}
 }

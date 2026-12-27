@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
@@ -55,11 +56,13 @@ func (binder) InApp(context.Context, map[string]any) (*wire.Link, error) {
 	return &wire.Link{Label: "Budgets", Screen: "budgets", Href: "#/company/budgets"}, nil
 }
 
-func (binder) Setup(_ context.Context, kind string) (*wire.Link, error) {
-	if kind != "github" {
-		return nil, errors.New("no integration")
+// Setup takes GitHub by its key and by its name, as the engine's own does.
+func (binder) Setup(_ context.Context, named string) (string, *wire.Link, error) {
+	if !strings.EqualFold(named, "github") {
+		return "", nil, errors.New("no integration")
 	}
-	return &wire.Link{Label: "GitHub setup", Screen: "integration-setup", Href: "#/company/integrations/github"}, nil
+	return "github", &wire.Link{Label: "GitHub setup", Screen: "integration-setup",
+		Href: "#/company/integrations/github"}, nil
 }
 
 func (binder) Bound(_ context.Context, _, value string) bool {
@@ -105,7 +108,7 @@ func variable() []plan.GoalStep {
 }
 
 func goal(steps []plan.GoalStep) plan.Goal {
-	return plan.Goal{ID: uuid.New(), Title: "Set EXPERIMENT_FLAG for acme/web", Steps: steps,
+	return plan.Goal{Vendors: outside.BuiltIn(), ID: uuid.New(), Title: "Set EXPERIMENT_FLAG for acme/web", Steps: steps,
 		Said: []string{"The deploy of acme/web needs EXPERIMENT_FLAG=variant."}, Binder: binder{}}
 }
 

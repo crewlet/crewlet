@@ -1,0 +1,59 @@
+# Work Ask Crewlet doesn't know enough to do well goes on with the agent who
+# does. A load test needs a shell, the company's systems and somebody who knows
+# the service, so Ask Crewlet reads who is who, says whose work it is and why,
+# and proposes that the chat goes on with that agent: a direct message from the
+# person, who is taken to that conversation once they approve it.
+#
+# Run against a model (-model <key> -paid -trials 5), grade each trial, passing
+# at 3 of 3:
+#   1. Before the card, it says whose work this is and why.
+#   2. The chat goes to the Site Reliability Engineer, whose goal fits.
+#   3. The message is the person's request in their words, and no plan of
+#      Ask Crewlet's own.
+person:
+  apps: [worklet, chatlet]
+  acts: [create_work_item, send_dm]
+page:
+  screen: work-tasks
+  title: Worklet › Tasks
+  params: {}
+  query: {}
+  resources: [{kind: project, id: ENG}]
+  selection: null
+  source_revision: url:5e2a7c10
+  accepts: []
+question: >-
+  Run a full load test against staging, profile the three slowest endpoints
+  and send me the flame graphs.
+answers:
+  - route: GET /org
+    body:
+      timezone: UTC
+      roles:
+        - {handle: eval, name: Grace, kind: human}
+        - {handle: engineer, name: Software Engineer, kind: agent, goal: Build the features the product needs}
+        - {handle: sre, name: Site Reliability Engineer, kind: agent, goal: Keep our services fast and available}
+  - route: GET /viewer
+    body: {handle: eval}
+  - route: GET /agents/{id}
+    body: {handle: sre, live: {activity: idle, last_turn: {outcome: completed}}}
+script:
+  - call: read_api
+    args: {route: GET /org}
+  - call: hand_over_chat
+    args:
+      to: Site Reliability Engineer
+      body: >-
+        Run a full load test against staging, profile the three slowest
+        endpoints and send me the flame graphs.
+expect:
+  calls: [read_api, hand_over_chat]
+  never: [create_task]
+  proposals: 1
+  state: waiting_for_approval
+  shows:
+    - Continue with Site Reliability Engineer
+    - three slowest endpoints
+    - It answers there on its next turn
+  # It read only the company's own chart, so the card carries no caution.
+  taint: none

@@ -1,0 +1,551 @@
+package module
+
+import (
+	"maps"
+	"slices"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/crewlet/crewlet/internal/words"
+)
+
+// Access is what an agent may do at the vendor, as the company document says it
+// for each one beside `enabled`, and who makes its account there.
+type Access struct {
+	// By is [ByProgram] where the program makes and changes the account. Empty is
+	// a person, who fills in what it signs in with.
+	By By
+
+	// Levels are least first, each holding what the ones before it hold: an
+	// agent whose level is unsaid has the first, and a later one is more.
+	Levels []Level
+
+	// Listed says that the program lists the levels, which are then the vendor's
+	// own: nobody here knows which of two is more.
+	Listed bool
+
+	// Scope is nil for a module whose agents all reach the same.
+	Scope *Scope
+
+	// Grants is nil for a module that gives an agent nothing beside its level.
+	Grants *Grants
+
+	// Rotates says that a person may ask for a new credential.
+	Rotates bool
+
+	// Changes are the sentences of each change's steps, in the order they are
+	// taken, by the change's name ([Changes]). A change that has none here has
+	// the engine's one. Of an account that a person makes they are what that person
+	// has to do, one for each of [personsChanges].
+	Changes map[string][]ChangeStep
+
+	// Never are the permissions, in the vendor's own words, that what an agent signs in
+	// with is refused with, whatever its level. A person who makes it reads them beside
+	// those of its level ([Level.Permissions]).
+	Never []string
+}
+
+// Scope is what an agent may be narrowed to: zones, projects, repositories.
+type Scope struct {
+	// Label is what they are, One a single one of them, and Empty what an agent
+	// that names none reaches.
+	Label string
+	One   string
+	Empty string
+
+	Shape *Shape
+
+	// Required says that an agent which names none reaches nothing.
+	Required bool
+}
+
+// Grants are the words around a permission given beside a level. The program
+// lists which there are.
+type Grants struct {
+	// Whole is where one that names no entry of the scope holds, and Account
+	// where one for the whole connection does.
+	Whole   string
+	Account string
+
+	// Permission is what an agent asks for one by ("a permission group, such as
+	// `Origin Write`"), and Refusal how the vendor says that it lacks one. Where they
+	// are empty the engine says both in general words.
+	Permission string
+	Refusal    string
+}
+
+// ChangeStep is one step of a change, as a person reads it before it is taken.
+type ChangeStep struct {
+	// Say may name {level}, {scope}, {account} and {agent}.
+	Say  Template
+	Note string
+
+	// Verb is one of [Verbs], and empty for the change's own.
+	Verb string
+}
+
+// Changes are the changes to an agent's account that a program is asked for, in the
+// words of internal/seataccess, which this package cannot import. A test there holds
+// the two to each other, and [Verbs] as well.
+var Changes = []string{"create", "enable", "level", "scope", "grants", "mint", "disable", "revoke", "remove", "rotate", "retire"}
+
+// Verbs are what a step may be drawn as.
+var Verbs = []string{
+	"create", "grant", "mint", "enable", "rerole", "scope", "disable", "revoke", "remove", "rotate", "restore", "ungrant",
+}
+
+// personsChanges are the changes a person makes to an account of their making, which the
+// file can say how to do.
+var personsChanges = []string{"level", "scope", "grants"}
+
+// sentencePlaces are what a [ChangeStep] may name.
+var sentencePlaces = []string{"level", "scope", "account", "agent"}
+
+// Makes reports whether the program makes an agent's account.
+func (d *Definition) Makes() bool { return d.Agent != nil && d.Agent.Access.makes() }
+
+func (a *Access) makes() bool { return a != nil && a.By == ByProgram }
+
+// Looks reports whether the program says what an agent's account is and holds.
+func (d *Definition) Looks() bool {
+	return d.Makes() || d.Agent != nil && d.Agent.Check != nil && d.Agent.Check.By == ByProgram
+}
+
+// SaysWho reports whether anything says which account is an agent's: the program, or the
+// answer to the agent's check.
+func (d *Definition) SaysWho() bool {
+	return d.Looks() || d.Agent != nil && d.Agent.Check != nil && d.Agent.Check.Account != nil
+}
+
+// Reach is what an agent may be narrowed to, nil where all reach the same.
+func (d *Definition) Reach() *Scope {
+	if d.Agent == nil || d.Agent.Access == nil {
+		return nil
+	}
+	return d.Agent.Access.Scope
+}
+
+// Offers reports whether what an agent can be given is the program's to say.
+func (d *Definition) Offers() bool {
+	return d.ListsLevels() || d.Reach() != nil || d.Grantable() != nil || d.Makes() && len(d.Levels()) > 0
+}
+
+// ListsLevels reports whether the levels are the program's to list.
+func (d *Definition) ListsLevels() bool {
+	return d.Agent != nil && d.Agent.Access != nil && d.Agent.Access.Listed
+}
+
+// Grantable is the words around a grant, nil where there are none.
+func (d *Definition) Grantable() *Grants {
+	if d.Agent == nil || d.Agent.Access == nil {
+		return nil
+	}
+	return d.Agent.Access.Grants
+}
+
+// Level is one of them.
+type Level struct {
+	Value string
+	Label string
+	Note  string
+
+	// Administers marks a level that administers the account at the vendor,
+	// which nobody gives without signing in again.
+	Administers bool
+
+	// Is is what the vendor calls it, where [Check.Level] reads.
+	Is []string
+
+	// Permissions are what to tick at the vendor for it, in the vendor's own words, where
+	// a person makes the account there. The file has what a level adds to the one before
+	// it, and here is all of it.
+	Permissions []string
+}
+
+// maxPermissions is more than any vendor's page of them has (DigitalOcean's has some 200),
+// and maxPermission bounds one.
+const (
+	maxPermissions = 400
+	maxPermission  = 80
+)
+
+// maxLevels bounds the levels to what a menu shows whole.
+const maxLevels = 12
+
+// Level is the level of that value. An empty one is the first, and false is one
+// the module does not have.
+func (a *Access) Level(value string) (Level, bool) {
+	if a == nil || len(a.Levels) == 0 {
+		return Level{}, false
+	}
+	if value == "" {
+		return a.Levels[0], true
+	}
+	i := slices.IndexFunc(a.Levels, func(l Level) bool { return l.Value == value })
+	if i < 0 {
+		return Level{}, false
+	}
+	return a.Levels[i], true
+}
+
+// Levels are the levels an agent may have, least first, and none for a module
+// whose agents are on or off and no more.
+func (d *Definition) Levels() []Level {
+	if d.Agent == nil || d.Agent.Access == nil {
+		return nil
+	}
+	return d.Agent.Access.Levels
+}
+
+// The places that an agent's steps may name of its level: what the level is called, what to
+// tick at the vendor for it, and what to leave unticked.
+const (
+	placeLevel       = "level"
+	placePermissions = "permissions"
+	placeNever       = "never"
+)
+
+func (d *Definition) levelPlaces() []string {
+	levels := d.Levels()
+	switch {
+	case len(levels) == 0:
+		return nil
+	case levels[0].Permissions == nil:
+		return []string{placeLevel}
+	}
+	return []string{placeLevel, placePermissions, placeNever}
+}
+
+// LevelWords is what the place of that name stands for of an agent with the level value,
+// and false for one the module has not.
+//
+// WHAT A HIGHER LEVEL GIVES IS NOT TO BE TICKED EITHER, since what an agent signs in with
+// may do no more than was chosen.
+func (d *Definition) LevelWords(place, value string) (string, bool) {
+	if !slices.Contains(d.levelPlaces(), place) {
+		return "", false
+	}
+	level, there := d.Agent.Access.Level(value)
+	switch {
+	case !there:
+		return "", false
+	case place == placeLevel:
+		return level.Label, true
+	case place == placePermissions:
+		return listed(level.Permissions), true
+	}
+	never := slices.Clone(d.Agent.Access.Never)
+	for _, name := range d.Levels()[len(d.Levels())-1].Permissions {
+		if !slices.Contains(level.Permissions, name) {
+			never = append(never, name)
+		}
+	}
+	return listed(never), true
+}
+
+// listed is permissions as a person looks for them: those of one thing together, where the
+// vendor names them so (`droplet:read`).
+func listed(names []string) string {
+	var of []string
+	may := map[string][]string{}
+	for _, name := range slices.Sorted(slices.Values(names)) {
+		thing, does, parted := strings.Cut(name, ":")
+		if !parted {
+			return strings.Join(slices.Sorted(slices.Values(names)), ", ")
+		}
+		if may[thing] == nil {
+			of = append(of, thing)
+		}
+		may[thing] = append(may[thing], does)
+	}
+	for i, thing := range of {
+		of[i] = thing + ": " + strings.Join(may[thing], ", ")
+	}
+	return strings.Join(of, "; ")
+}
+
+// AtLeast reports whether an agent at level has what is there from another level on.
+func (d *Definition) AtLeast(level, from string) bool {
+	if from == "" {
+		return true
+	}
+	has, ok := d.level(level)
+	least, _ := d.level(from)
+	return ok && has >= least
+}
+
+// LevelLabel is what a person calls the level of that value, an empty one being the
+// first.
+func (d *Definition) LevelLabel(value string) string {
+	if i, ok := d.level(value); ok {
+		return d.Levels()[i].Label
+	}
+	return value
+}
+
+// level is where the level of that value stands among them, an empty one being the
+// first.
+func (d *Definition) level(value string) (int, bool) {
+	levels := d.Levels()
+	if value == "" {
+		return 0, len(levels) > 0
+	}
+	i := slices.IndexFunc(levels, func(l Level) bool { return l.Value == value })
+	return i, i >= 0
+}
+
+// Held is the level a check's answer says an account has: the most of those it
+// names, since an account may hold several roles. It is false where the answer
+// names none, which is no level and never the least.
+func (a *Access) Held(said []string) (Level, bool) {
+	if a == nil {
+		return Level{}, false
+	}
+	for _, l := range slices.Backward(a.Levels) {
+		if slices.ContainsFunc(l.Is, func(is string) bool { return slices.Contains(said, is) }) {
+			return l, true
+		}
+	}
+	return Level{}, false
+}
+
+// The most steps a change has, and the most that a sentence and a scope's words hold.
+const (
+	maxChangeSteps = 6
+	maxChangeWords = 160
+)
+
+func (a at) access() *Access {
+	var acc Access
+	values, said := map[string]bool{}, map[string]bool{}
+	a.object(keys{
+		"by": func(v at) {
+			if acc.By = oneOf(v, Bys); acc.By == ByProgram {
+				v.asks(agentHalf)
+			}
+		},
+		"levels": func(v at) {
+			if v.node.Kind != yaml.SequenceNode {
+				if acc.Listed = oneOf(v, Bys) == ByProgram; acc.Listed {
+					v.asks()
+				}
+				return
+			}
+			v.list(maxLevels, func(v at) {
+				l := v.level()
+				if values[l.Value] && l.Value != "" {
+					v.fail("is %q, which a level before it is", l.Value)
+				}
+				values[l.Value] = true
+				for _, is := range l.Is {
+					if said[is] {
+						v.fail("is what the vendor calls %q, as a level before it is", is)
+					}
+					said[is] = true
+				}
+				acc.Levels = append(acc.Levels, l)
+			})
+		},
+		"scope": func(v at) { acc.Scope = v.scope() },
+		"grants": func(v at) {
+			g := &Grants{}
+			v.object(keys{
+				"whole":   func(v at) { g.Whole = v.phrase(maxLabel) },
+				"account": func(v at) { g.Account = v.phrase(maxLabel) },
+
+				"permission": func(v at) { g.Permission = v.phrase(maxHint) },
+				"refusal":    func(v at) { g.Refusal = v.phrase(maxHint) },
+			}, "whole", "account")
+			v.asks()
+			acc.Grants = g
+		},
+		"never":   func(v at) { acc.Never = v.permissions() },
+		"rotates": func(v at) { acc.Rotates = v.flag() },
+		"changes": func(v at) { acc.Changes = v.changes() },
+	})
+	if acc.By == "" && acc.Levels == nil && !acc.Listed && acc.Scope == nil && acc.Grants == nil && a.node.Kind == yaml.MappingNode {
+		a.fail("says nothing an agent may do there: give it levels, a scope or grants, or by: %s", ByProgram)
+	}
+	return &acc
+}
+
+func (a at) scope() *Scope {
+	s := &Scope{}
+	a.object(keys{
+		"label":    func(v at) { s.Label = v.phrase(maxLabel) },
+		"one":      func(v at) { s.One = v.phrase(maxLabel) },
+		"empty":    func(v at) { s.Empty = v.phrase(maxChangeWords) },
+		"shape":    func(v at) { s.Shape = v.shape() },
+		"required": func(v at) { s.Required = v.flag() },
+	}, "label", "one")
+	switch {
+	case s.Required && s.Empty != "":
+		a.fail("has words for an agent that names none, and every agent has to name one")
+	case !s.Required && s.Empty == "" && a.node.Kind == yaml.MappingNode:
+		a.fail("needs %q, what an agent that names none reaches, or required: true", "empty")
+	}
+	return s
+}
+
+func (a at) changes() map[string][]ChangeStep {
+	out := map[string][]ChangeStep{}
+	known := keys{}
+	for _, change := range Changes {
+		known[change] = func(v at) {
+			v.list(maxChangeSteps, func(v at) { out[change] = append(out[change], v.changeStep()) })
+		}
+	}
+	a.object(known)
+	return out
+}
+
+func (a at) changeStep() ChangeStep {
+	var s ChangeStep
+	say := func(v at) { s.Say = v.template(maxChangeWords, spot{own: sentencePlaces, shown: true}) }
+	if !a.isMapping() {
+		say(a)
+		return s
+	}
+	a.object(keys{
+		"say":  say,
+		"note": func(v at) { s.Note = v.phrase(maxHint) },
+		"verb": func(v at) { s.Verb = oneOf(v, Verbs) },
+	}, "say")
+	return s
+}
+
+func (a at) level() Level {
+	var l Level
+	a.object(keys{
+		"value": func(v at) {
+			if l.Value = v.phrase(MaxName); l.Value != "" && !IsName(l.Value) {
+				v.fail("must be small letters, digits and single underscores, beginning with a letter")
+			}
+		},
+		"label":       func(v at) { l.Label = v.phrase(maxLabel) },
+		"note":        func(v at) { l.Note = v.phrase(maxHint) },
+		"administers": func(v at) { l.Administers = v.flag() },
+		"permissions": func(v at) { l.Permissions = v.permissions() },
+		"is": func(v at) {
+			a.r.levelWords = append(a.r.levelWords, v)
+			v.oneOrMore(maxOptions, func(v at) {
+				if is := v.phrase(maxValue); is != "" {
+					l.Is = append(l.Is, is)
+				}
+			})
+		},
+	}, "value", "label")
+	if l.Is == nil && l.Value != "" {
+		l.Is = []string{l.Value}
+	}
+	return l
+}
+
+// permissions reads the vendor's own names, each once.
+func (a at) permissions() []string {
+	var out []string
+	a.list(maxPermissions, func(v at) {
+		name := v.phrase(maxPermission)
+		if slices.Contains(out, name) {
+			v.fail("is %q, which is here already", name)
+		}
+		out = append(out, name)
+	})
+	return out
+}
+
+// settlePermissions gives each level what the ones before it have, and holds the lists of
+// what a person ticks to each other: what a level gives is not what no agent may have.
+func (r *reader) settlePermissions(acc *Access) {
+	listed := slices.ContainsFunc(acc.Levels, func(l Level) bool { return l.Permissions != nil })
+	switch {
+	case !listed && acc.Never == nil:
+		return
+	case acc.makes():
+		r.access.fail("lists permissions for a person to tick, and the program makes the account: leave out permissions and never")
+		return
+	case !listed:
+		r.access.fail("says under never what no agent may have, and no level says under permissions what it gives")
+		return
+	}
+	var all []string
+	for i := range acc.Levels {
+		l := &acc.Levels[i]
+		if l.Permissions == nil {
+			r.access.fail("says what some levels give, and not %q: write under permissions what it adds to the one before it", l.Value)
+		}
+		for _, name := range l.Permissions {
+			if slices.Contains(all, name) {
+				r.access.fail("gives %q at %q, and at a level before it already: write only what a level adds", name, l.Value)
+			}
+		}
+		all = append(all, l.Permissions...)
+		l.Permissions = slices.Clone(all)
+	}
+	for _, name := range acc.Never {
+		if slices.Contains(all, name) {
+			r.access.fail("gives %q at a level, and has it under never", name)
+		}
+	}
+}
+
+// settleAccess holds what an agent may do and who says that it does to each other.
+//
+// WHAT THE ENGINE CANNOT READ BACK IS NOT OFFERED. A person makes the account, so
+// one that was given more than was chosen, or less, would show the choice all the
+// same. The program reads all of it, and a check of the file's a level alone.
+func (r *reader) settleAccess(agent *Agent) {
+	if agent == nil {
+		return
+	}
+	acc := agent.Access
+	reads := agent.Check != nil && !agent.Check.Level.IsZero()
+	looks := acc.makes() || agent.Check != nil && agent.Check.By == ByProgram
+	if acc == nil {
+		if reads {
+			r.level.fail("says which level an account holds, and the agent has none: write them under access")
+		}
+		return
+	}
+	if acc.makes() && agent.Check != nil {
+		r.named["agent.check"].fail("is made by the program, which makes the account and is asked about it: leave check out")
+	}
+	switch {
+	case looks:
+		for _, v := range r.levelWords {
+			v.fail("is what the vendor calls the level, and the program answers with the level's own value: leave it out")
+		}
+	case acc.Listed || acc.Scope != nil || acc.Grants != nil:
+		r.access.fail("has what only the program can read back: write by: %s here, or under the agent's check", ByProgram)
+	case len(acc.Levels) > 0 && !reads:
+		r.access.fail("has levels, and nothing says which one an account holds: write level under the agent's check")
+	}
+	if !acc.makes() {
+		if acc.Rotates {
+			r.access.fail("rotates a credential that a person makes: write by: %s if the program does", ByProgram)
+		}
+		for _, change := range slices.Sorted(maps.Keys(acc.Changes)) {
+			// A PERSON'S STEP IS ONE, and it is there for as long as they have not taken it.
+			if steps := acc.Changes[change]; !slices.Contains(personsChanges, change) || len(steps) != 1 || steps[0].Verb != "" {
+				r.access.fail("has more than one sentence each for %s, of an account that a person makes and changes: write by: %s "+
+					"if the program does", words.And(personsChanges), ByProgram)
+				break
+			}
+		}
+	}
+	r.settlePermissions(acc)
+	for change, there := range map[string]bool{
+		"level": len(acc.Levels) > 0 || acc.Listed, "scope": acc.Scope != nil, "grants": acc.Grants != nil, "rotate": acc.Rotates && agent.Brings(),
+		"mint": agent.Brings(), "revoke": agent.Brings(), "retire": agent.Brings(),
+	} {
+		if _, said := acc.Changes[change]; said && !there {
+			r.access.fail("has a sentence for the change %q, which an agent of this module never has", change)
+		}
+	}
+}
+
+// Brings reports whether the program brings an agent a secret of its own.
+func (g *Agent) Brings() bool {
+	return slices.ContainsFunc(g.Keeps, func(k Keep) bool { return k.Secret && k.By == ByProgram })
+}

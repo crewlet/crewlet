@@ -15,6 +15,7 @@ var exampleValues = map[string]any{
 	"id":           RecordID,
 	"entry":        RecordID,
 	"handle":       "pm",
+	"integration":  "github",
 	"key":          "ENG",
 	"q":            "deploy runbook",
 	"to":           "pm",

@@ -11,11 +11,11 @@ import (
 
 // Auxiliary spend: what a model call cost for work that is not a phase of a
 // turn: a busy seat's intake (`llm_intake`), the provider park's probe, the
-// Advisor's model pass (`advisor.model`) and a person's Dashboard Assistant
-// (`assistant.model`). Those calls reached no event, so spend figures
-// understated them. Not an `agent_phase_completed` with `phase: auxiliary`:
-// that type DRIVES the live seat state, so a late call would reopen an ended
-// turn and clear a held provider stop; this type is read by no state machine.
+// Advisor's model pass (`advisor.model`), the two checks of an email
+// (`email.checks`) and a person's Dashboard Assistant (`assistant.model`). Not an
+// `agent_phase_completed` with `phase: auxiliary`: that type DRIVES the live seat
+// state, so a late call would reopen an ended turn and clear a held provider
+// stop; this type is read by no state machine.
 //
 // COALESCED: one record per key (stage, seat or person, turn, purpose, model,
 // provider entry, company day) per ledger flush (internal/auxspend). ACCOUNTING,
@@ -35,7 +35,7 @@ type AuxStage string
 
 const (
 	// AuxStageBackground is spent on no turn: the provider park's probe, a
-	// seat's intake and the Advisor's model pass.
+	// seat's intake, the Advisor's model pass and the checks of an email.
 	AuxStageBackground AuxStage = "background"
 
 	// AuxStageOperator is spent for a PERSON: every round of their Dashboard
@@ -89,12 +89,20 @@ const (
 	// finishes first or gives it to a run of its (ADR-0169): spent before that work
 	// has a turn, and charged to the seat's and the company's windows as it returns.
 	AuxIntake AuxPurpose = "intake"
+	// AuxEmailCheck reads one email, in or out, and says whether it may go on
+	// (`email.checks.model`): on no seat, charged to the company's windows and to
+	// the checks' own (`email.checks.token_budget`).
+	AuxEmailCheck AuxPurpose = "email_check"
+	// AuxEmailSecondCheck reads one that the first would refuse, and has to agree
+	// (`email.checks.second_model`); charged as the first is.
+	AuxEmailSecondCheck AuxPurpose = "email_second_check"
 )
 
 // auxPurposes is every purpose this build publishes.
 var auxPurposes = []AuxPurpose{
 	AuxProviderProbe, AuxAssistantTurn, AuxAssistantTitle, AuxAssistantBrief,
 	AuxAssistantSummary, AuxAssistantSearch, AuxAdvisorModel, AuxIntake,
+	AuxEmailCheck, AuxEmailSecondCheck,
 }
 
 // AuxPurposes is every purpose this build publishes.

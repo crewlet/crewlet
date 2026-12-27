@@ -290,7 +290,7 @@ func TestACloseThatComesAsAWaitReadsItOffTheRecordIsHeardOnce(t *testing.T) {
 	run := mustRow(t, r.store, "run-1")
 	r.runs.store = leavingRuns{PendingStore: r.store, leaving: sync.OnceFunc(func() { r.decide(t, word) })}
 	got, err := r.e.holdMeetWait(t.Context(), run, m.ID, "swe", time.Minute)
-	if err != nil || got.Ended != meetHeard || len(got.Heard) != 1 || got.Heard[0].Kind != types.MeetKindClosing {
+	if err != nil || got.Ended != meetHeard || len(got.Heard) != 1 || got.Heard[0].msg.Kind != types.MeetKindClosing {
 		t.Fatalf("the wait answered %+v, %v; want it to hear the close once", got, err)
 	}
 	if !r.e.meetSettled(t.Context(), "swe", word) || slices.Contains(r.idsOn(t, "run-1"), word.ID.String()) {

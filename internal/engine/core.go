@@ -219,9 +219,9 @@ func (e *Engine) startCore(ctx context.Context, boot *config.Bootstrap) error {
 
 	// THE DIRECTORY TRIGGER, started after the publish since it reads through
 	// it, and handed the directory before its loop and the boot publish, so
-	// the first registry already reads it. Not a duty: the registry derives
-	// from this node's own rows, and a lease flap must not stop that.
-	e.useDirectory(iamDirectory{reader: c.iamReader}, c.iamReader.At)
+	// the first registry already reads it. Not a duty: each node's registry is
+	// its own, and a lease flap must not stop its rebuilds.
+	e.useDirectory(e.seatDirectory())
 	c.done.Add(1)
 	go func() {
 		defer c.done.Done()
@@ -424,7 +424,7 @@ func (e *Engine) IAM() *iamdomain.Reader {
 // for the node: it holds the company's push key and the tokens signed under it.
 func (c *core) openDevices(e *Engine) error {
 	opts := pushdevice.Options{
-		Records: e.backends.Fleet, Identity: c.iamReader, Cipher: e.cipher, External: e.externalBase,
+		Records: e.backends.Fleet, Identity: judgedDirectory{c.iamReader, e}, Cipher: e.cipher, External: e.externalBase,
 		Secret: func(ctx context.Context) (string, error) {
 			// MINTED WHEREVER IT IS MISSING: no row is derived under it that a
 			// new one would orphan, and the devices made for a lost one come
@@ -757,13 +757,15 @@ func (e *Engine) stateLogOf() (*stateLog, error) {
 // the identity log (internal/estate). FACTS, never verdicts, cross: the verdict
 // is formed here, by the function a data node uses on its own rows
 // ([notify.Standing]). What one login names is [callerRows]'s.
-type routedIdentity struct{ identity estate.Identity }
+type routedIdentity struct{ router *estate.Router }
 
 // SeatHolders is every seat binding the directory holds, in notify's
 // vocabulary, read in one snapshot on the data node that answered. An error is
 // UNKNOWN, never an empty directory — see [Engine.readStandingLocked].
 func (r routedIdentity) SeatHolders(ctx context.Context) ([]notify.Holder, error) {
-	holders, err := r.identity.SeatHolders(ctx)
+	// OF WHICHEVER NODE: this one holds no rows an answer could be older than, and
+	// the router lets no answer go back behind the last about who may act.
+	holders, err := r.router.AnyPeople(nil).SeatHolders(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -799,7 +801,7 @@ func (e *Engine) startRoutedDirectory(ctx context.Context) {
 	if e.router == nil || e.local != nil || e.routedDirectory != nil {
 		return
 	}
-	e.useDirectory(routedIdentity{identity: e.router.Identity()}, nil)
+	e.useDirectory(routedIdentity{router: e.router}, nil)
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	w := &directoryWatch{stop: cancel}
 	w.done.Add(1)

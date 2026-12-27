@@ -78,7 +78,7 @@ func TestAModuleThatWasNotReadRefusesTheCompany(t *testing.T) {
 
 func TestEveryFaultOfAModuleIsNamedAtOnce(t *testing.T) {
 	t.Parallel()
-	c := withModules(t, stripe+`  datadog: {version: 1.0.0, digest: `+otherDigest+`}
+	c := withModules(t, stripe+`  gitlab: {version: 1.0.0, digest: `+otherDigest+`}
   Bad-Name: {version: one, digest: `+otherDigest+`}
   empty: {}
   tagged: {source: "ghcr.io/acme/tagged:1.0.0", version: 1.0.0, digest: `+otherDigest+`}
@@ -92,8 +92,8 @@ func TestEveryFaultOfAModuleIsNamedAtOnce(t *testing.T) {
 		"modules.Bad-Name", "modules.Bad-Name.version", // the name, the version's shape
 		"modules.Bad-Name.version", // and the version the package itself says
 		"modules.addressed.digest", "modules.addressed.source",
-		"modules.datadog",
 		"modules.empty.digest", "modules.empty.version",
+		"modules.gitlab",
 		"modules.stripe.version",
 		"modules.tagged.source",
 	}
@@ -104,14 +104,17 @@ func TestEveryFaultOfAModuleIsNamedAtOnce(t *testing.T) {
 
 // A LATER BUILD'S OWN INTEGRATION never stops a company that connected a module
 // under its name first: the name is judged when it is written, not when it runs.
+// A page of the dashboard's own takes its name too.
 func TestAModulesNameIsJudgedOnlyWhenItIsWritten(t *testing.T) {
 	t.Parallel()
-	c := withModules(t, `  datadog: {version: 1.0.0, digest: `+otherDigest+"}\n")
+	c := withModules(t, `  gitlab: {version: 1.0.0, digest: `+otherDigest+`}
+  google: {version: 1.0.0, digest: `+otherDigest+`}
+  store: {version: 1.0.0, digest: `+otherDigest+"}\n")
 	if err := c.JudgeModules(t.Context(), packages{otherDigest: {Version: "1.0.0"}},
 		(*config.Company).ValidateRunnable); err != nil {
 		t.Errorf("a stored company does not run: %v", err)
 	}
-	if err := c.Validate(); !slices.Equal(moduleFaults(err), []string{"modules.datadog"}) {
+	if err := c.Validate(); !slices.Equal(moduleFaults(err), []string{"modules.gitlab", "modules.google", "modules.store"}) {
 		t.Errorf("a written one says %v", err)
 	}
 }

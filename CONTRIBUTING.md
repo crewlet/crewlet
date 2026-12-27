@@ -87,8 +87,10 @@ on the three pins) on macOS for every pull request, so the recipe's macOS branch
 is built where a Mac contributor builds it; on Linux `make test` runs the same
 packages. It then runs `make test-capture`: internal/flock's pin cases, a
 harness's output capture cases, internal/sockcount's and internal/machine's
-suites and a session store's rebuild held to its limits, which rest on darwin
-calls no Linux job makes.
+suites, a direct job's supervisor, a session store's rebuild held to its limits
+and the note helper's renames, which rest on darwin calls no Linux job makes,
+and the suites of internal/module/host, whose worker has none of its Linux walls
+there, and of internal/walled, which holds those walls.
 
 **What fetching Chromium takes**: `curl`, `unzip` and the same SHA-256 tool;
 `zip` for `make chromium-test` (the recipe's own suite, in `make check`); and on
@@ -1239,6 +1241,10 @@ run to a hundred thousand objects and it deletes nothing itself.
   written once, in the package doc (within 20 KB; an ADR when it binds more than
   one package), and the comment points there. `internal/commentgate` holds both
   bounds, with an inventory of older code that only shrinks.
+- **The engine names no third-party app**: what one app's integration needs alone
+  stands in its module, or in its own package while it is still built in.
+  `internal/appgate` refuses a new name anywhere else, in the engine and in the
+  dashboard's source, against an inventory of today's that only shrinks.
 - **A flag or number a client receives is sent at zero too**: `omitempty` or
   `omitzero` drops a false or a 0, and the dashboard cannot tell it from a key
   nobody sent. Drop the option and declare the dashboard's member required, or,

@@ -30,6 +30,8 @@
   - `internal/notehelper.TestANoteSentWhileTheHookHoldsReachesTheAgentAtOnce`
   - `internal/sandbox/executor.TestAClaudeRunThatAsksIsGivenAStopHookThatOutlastsItsHold`
   - `internal/sandbox/executor.TestAClaudeRunEndedWithASubAgentAtWorkEndedWellOnlyByItsMark`
+  - `internal/sandbox/executor.TestAHeldHermesRunAsksTheEngineAndEndsOnItsWord`
+  - `internal/sandbox/executor.TestATurnOfHermessOwnIsOnTheRunsRecord`
   - `internal/notehelper.TestANoteThatCrossesTheRunsEndIsReadBeforeIt`
 - **Tag-status:** unreleased
 

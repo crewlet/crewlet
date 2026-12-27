@@ -37,7 +37,7 @@ func adaAtDesk(t *testing.T, e *Engine) seataccess.LaneAnswer {
 	company := e.Company()
 	api := e.SeatAccessAPI(func(context.Context) (*config.Company, string, error) {
 		return company.Config, "rev-1", nil
-	}, nil, func() bool { return false })
+	}, func() bool { return false })
 	synced := make(chan struct{})
 	if err := api.Sync(t.Context(), setupapi.AccessSync{
 		Kind: "desk", Handles: []string{"ada"}, AfterSave: true, By: testParty, Then: func(context.Context) { close(synced) },
@@ -49,6 +49,8 @@ func adaAtDesk(t *testing.T, e *Engine) seataccess.LaneAnswer {
 	case <-time.After(30 * time.Second): //fixedwait:liveness
 		t.Fatal("the sync of a save never ran")
 	}
+	// THE FOLLOW-UP'S END IS NOT THE SYNC'S: the desk reads as syncing until it has returned.
+	eventually(t, "the desk stops reading as syncing", func() bool { return !syncingNow(api, "desk") })
 	answer, err := api.Answer(t.Context(), setupapi.AccessQuery{Kind: "desk", Company: company.Config, Roster: company.Org})
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +63,8 @@ func adaAtDesk(t *testing.T, e *Engine) seataccess.LaneAnswer {
 
 // AN AGENT HAS ITS OWN ACCOUNT AT AN INSTALLED MODULE from the moment its form is
 // saved: this node reads at once what the form sealed, signs in with it and says
-// who that is. Turned off, nothing of it is left here.
+// who that is, in what the agent's turns are told as well. Turned off, nothing of
+// it is left here.
 func TestAnAgentSignsInAtAModuleOnceItsFormIsSaved(t *testing.T) {
 	t.Parallel()
 	url := deskServer(t)
@@ -79,6 +82,9 @@ func TestAnAgentSignsInAtAModuleOnceItsFormIsSaved(t *testing.T) {
 	}
 	if got := adaAtDesk(t, e); got.Status != seataccess.StatusInSync || got.Observed.AccountID != "U-ada" {
 		t.Errorf("signed in it is %s: %+v", got.Status, got.Observed)
+	}
+	if told, err := e.capabilityInput(t.Context(), e.Company(), "ada"); err != nil || told.Observed[desk].AccountID != "U-ada" {
+		t.Errorf("signed in, its turns are told of %+v there, %v", told.Observed, err)
 	}
 
 	runs(t, e, atDesk(url, "false"), moduletest.Desk)
@@ -128,11 +134,11 @@ func TestAConnectionsPassLooksAfterItsAgents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sender, err := e.moduleCaller(c)
+	by, err := e.moduleSender(c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reads, _ := e.seatReads(t.Context(), "desk").(connection.Reads); reads.Sender != sender {
+	if reads, _ := e.seatReads(t.Context(), "desk", e.Company().Config).(connection.Reads); reads.Sender != by.caller {
 		t.Error("a sync a person starts has a sender of its own, which knows of no wait the vendor asked for")
 	}
 

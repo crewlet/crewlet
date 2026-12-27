@@ -589,7 +589,7 @@ const InboxItem = memo(function InboxItem({
       href={href(inboxItemPath(row.key))}
       onClick={peekClickHandler(() => onOpen(row.key))}
       aside={
-        item ? (
+        item || rowKey(row) ? (
           <TaskLink
             item={item}
             label={rowKey(row)}

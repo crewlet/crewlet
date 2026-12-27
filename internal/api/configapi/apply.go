@@ -436,12 +436,18 @@ func (s *Service) prepare(ctx context.Context, d draft) (*prepared, error) {
 		return nil, err
 	}
 	active := cur.revision
+	stands := true
+	if d.expect != "" && found {
+		if stands, err = s.stillStands(ctx, d.expect, cur); err != nil {
+			return nil, err
+		}
+	}
 	switch {
 	case d.requireActive && !found:
 		return nil, ErrNoActiveRevision
 	case d.expectAbsent && found:
 		return nil, &RacedError{Current: active.ID}
-	case d.expect != "" && (!found || !matchesTag(d.expect, etagOf(active))):
+	case d.expect != "" && (!found || !stands):
 		// THE SAME RULE THE HTTP GUARD USES, because callers hand this the
 		// same strings. `/setup`'s force-disconnect passes the raw
 		// `If-Match` header straight through, and a correctly-formed
@@ -513,12 +519,13 @@ func (s *Service) prepare(ctx context.Context, d draft) (*prepared, error) {
 	if err := s.admitWithheld(company, b.prior); err != nil {
 		return nil, err
 	}
-	derived := config.Derive(company)
 	// ITS MODULES ARE READ HERE, by a dry run too, once the caller may make
 	// the change: a package that can't be had is one of the document's faults.
 	invalid := company.JudgeModules(ctx, s.modules, func(next *config.Company) error {
 		return d.rules(next, b.prior)
 	})
+	// ONCE ITS MODULES ARE READ, which say which of their settings name an agent.
+	derived := config.Derive(company)
 	// A SIGN-IN VALUE PAST THIS NODE'S LIMITS is refused where it is written;
 	// a reload or an import is held to the limits by every node's sign-ins.
 	if d.authored {
@@ -911,12 +918,12 @@ func (s *Service) commit(ctx context.Context, p *prepared, summary string) (Appl
 }
 
 // authoredRules is what a document a caller WROTE is held to: every rule
-// [config.Company.Validate] holds, and the charter's on what the write
-// changes, judged against the revision it replaces
-// ([config.Company.ValidateCharterChange]), so a charter fault the write did
-// not touch is a warning on the answer rather than a refusal of the write.
+// [config.Company.Validate] holds, and those on what the write changes, judged
+// against the revision it replaces ([config.Company.ValidateChange]), so a
+// charter or a person's account that was at fault before is a warning on the
+// answer rather than a refusal of the write.
 func authoredRules(next, prior *config.Company) error {
-	return errors.Join(next.Validate(), next.ValidateHost(processEUID()), next.ValidateCharterChange(prior))
+	return errors.Join(next.Validate(), next.ValidateHost(processEUID()), next.ValidateChange(prior))
 }
 
 // processEUID is the user this node runs as, which a launch's rules depend
@@ -933,9 +940,9 @@ func runnableRules(next, _ *config.Company) error {
 }
 
 // importRules is what an import is held to ([Service.mayImport]): every rule
-// [config.Company.Validate] holds, and the charter's as warnings only, which
-// the answer carries, because a restored file must import whatever its charter
-// says.
+// [config.Company.Validate] holds, and those of [config.Company.ValidateChange]
+// as warnings only, which the answer carries, because a restored file must
+// import whatever its charter or its people's accounts say.
 func importRules(next, _ *config.Company) error {
 	return errors.Join(next.Validate(), next.ValidateHost(processEUID()))
 }

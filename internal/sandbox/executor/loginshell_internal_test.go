@@ -163,7 +163,7 @@ func TestAGuardNamesTheLoginProfileThatEndsTheShell(t *testing.T) {
 			"exits 3": "exit 3\n"} {
 			_, box, _ := memoryBox(t)
 			put(t, box.Home(), ".profile", profile)
-			if err := ask(t.Context(), box); err == nil || !strings.Contains(err.Error(), "ended in "+box.Home()+"/.profile ") {
+			if err := ask(t.Context(), box); err == nil || !strings.Contains(err.Error(), " in "+box.Home()+"/.profile (exit ") {
 				t.Errorf("%s, a profile that %s: %v, want an error naming it", name, ends, err)
 			}
 		}

@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -123,8 +124,8 @@ type issuerRig struct {
 
 // issuerCases is every issuer the shared paths serve, each built fresh by its
 // rig: refused builds it with the vendor refusing every issue. GitHub's and
-// Google Cloud's run through their own fakes; the fake cloud's proves no path
-// keys on a kind.
+// Google Cloud's run through their own fakes, a module's through a made-up desk's
+// file; the fake cloud's proves no path keys on a kind.
 var issuerCases = []struct {
 	name string
 	rig  func(t *testing.T, refused bool) issuerRig
@@ -140,6 +141,7 @@ var issuerCases = []struct {
 	}},
 	{"aws", awsRig},
 	{"google cloud", googleCloudRig},
+	{"a module", deskRig},
 	{"a second issuer", func(t *testing.T, refused bool) issuerRig {
 		// GITHUB OFF, so the fake is the only issuer that issues anything.
 		c := appCompany(t, "https://github.example.com", false)
@@ -148,19 +150,23 @@ var issuerCases = []struct {
 		if refused {
 			fake.refuse = errors.New("fakecloud: POST /token: 403: the grant is not applied")
 		}
-		e.issuers = append(e.seatIssuers(), fake)
+		e.issuers = append(e.seatIssuers(nil), fake)
 		return issuerRig{e: e, c: c, kind: fakeCloud, ready: "builder", waiting: "planner",
 			says: "the grant is not applied"}
 	}},
 }
 
-// issuerOf is r's issuer as its engine lists it.
+// issuerOf is r's issuer as its engine lists it, the last where a kind has several.
 func (r issuerRig) issuerOf(t *testing.T) seatIssuer {
 	t.Helper()
-	for _, issuer := range r.e.seatIssuers() {
+	var last seatIssuer
+	for _, issuer := range r.e.seatIssuers(r.c) {
 		if issuer.kind() == r.kind {
-			return issuer
+			last = issuer
 		}
+	}
+	if last != nil {
+		return last
 	}
 	t.Fatalf("the engine lists no %s issuer", r.kind)
 	return nil
@@ -235,7 +241,7 @@ func TestEveryIssuerMeetsTheContract(t *testing.T) {
 				box.Put(path, "expired")
 				r.e.refreshTokenFiles(t.Context(), defaults, sandbox.PendingRun{TurnID: "t", AgentHandle: r.ready}, box, takesEveryToken)
 				_, tokens := r.e.seatResolver(t.Context(), r.c, r.c.Org.AgentSeatByHandle(r.ready), refreshTokenLife)
-				want, _ := tokens.Lookup(name)
+				want, _ := tokens.link(name).Lookup(name)
 				if held, _ := box.ReadFile(t.Context(), path); want == "" || string(held) != want {
 					t.Errorf("the token file holds %q, want the issued token", held)
 				}
@@ -299,7 +305,7 @@ func twoIssuers(t *testing.T) (*Engine, *Company, *fakeIssuer) {
 	c := appCompany(t, gh.url, true)
 	e := appEngine(t, c)
 	fake := newFakeIssuer("builder", "planner")
-	e.issuers = append(e.seatIssuers(), fake)
+	e.issuers = append(e.seatIssuers(nil), fake)
 	return e, c, fake
 }
 
@@ -403,6 +409,46 @@ func TestTokenFilesAreRefreshedPerVariable(t *testing.T) {
 	}
 }
 
+// A VENDOR THAT DOES NOT ANSWER HOLDS UP NO REFRESH: what a box is given is issued side by
+// side, so each file whose vendor answers in time is written, and within a launch's bound,
+// since the poll asks only after this whether the job has ended. The one that got no
+// answer keeps what it holds, and is asked again.
+//
+// Not parallel: it reads the process-wide logger. Mutations, each red: issue them one
+// after another; no bound.
+func TestAVendorThatHangsHoldsUpNoRefresh(t *testing.T) {
+	logs := captureEngineLogs(t)
+	synctest.Test(t, func(t *testing.T) {
+		c, _, _ := valuesCompany(t, launchedSandbox)
+		e := &Engine{environ: config.MapSource{}, issuers: []seatIssuer{
+			&vendorIssuer{name: "HANGS", takes: 10 * launchReadBound},
+			&vendorIssuer{name: "SLOW", token: "token-slow", takes: launchReadBound - time.Second},
+			&vendorIssuer{name: "SLOWER", token: "token-slower", takes: launchReadBound - time.Millisecond},
+		}}
+		e.epoch.current.Store(c)
+		box := sandbox.NewFakeSandbox("box-1")
+		files := map[string]string{".tool/hangs": "${HANGS}", ".tool/slow": "${SLOW}", ".tool/slower": "${SLOWER}"}
+		for path := range files {
+			box.Put(path, "held")
+		}
+		began := time.Now()
+		e.refreshTokenFiles(t.Context(), []sandbox.SetupStep{{Name: "auth", Files: files}},
+			sandbox.PendingRun{TurnID: "t", LaunchID: "l", AgentHandle: "builder"}, box, takesEveryToken)
+		if took := time.Since(began); took != launchReadBound {
+			t.Errorf("the refresh took %v, want its bound, %v", took, launchReadBound)
+		}
+		for path, want := range map[string]string{".tool/hangs": "held", ".tool/slow": "token-slow", ".tool/slower": "token-slower"} {
+			if got, _ := box.ReadFile(t.Context(), path); string(got) != want {
+				t.Errorf("%s holds %q, want %q", path, got, want)
+			}
+		}
+	})
+	told := logs.records("sandbox_token_refresh_failed", "builder")
+	if len(told) != 1 || !strings.Contains(fmt.Sprint(told[0]), "no answer came in time") {
+		t.Errorf("the vendor that hangs is told as %v, want one line that no answer came in time", told)
+	}
+}
+
 // EACH VARIABLE'S STORY IS ITS OWN ISSUER'S: one waiting on GitHub's app and
 // one its vendor refused are told in one sentence, each in its issuer's words,
 // and two waits arrive with both issuers' steps.
@@ -456,7 +502,7 @@ func TestAVendorsBoxFileIsWrittenAtLaunchAndKeptByThePoll(t *testing.T) {
 	t.Parallel()
 	e, c, fake := twoIssuers(t)
 	const path, setting = ".config/crewlet/fake-token", "FAKE_CLI_TOKEN_FILE"
-	file := &seataccess.BoxFile{Path: path, Ref: "${" + builderFake + "}", PathEnv: setting, Rewritten: true}
+	file := &seataccess.BoxFile{Path: path, Content: seataccess.BoxContent("${" + builderFake + "}"), PathEnv: setting, Rewritten: true}
 	e.boxSupply = func(_ *config.Company, handle string) []seataccess.BoxDefault {
 		if handle != "builder" {
 			return nil
@@ -479,7 +525,7 @@ func TestAVendorsBoxFileIsWrittenAtLaunchAndKeptByThePoll(t *testing.T) {
 			}
 		}
 	}
-	if run.homePaths[setting] != path || run.env[setting] != "" || run.defaults[setting] != "" {
+	if strings.Join(run.homePaths[setting], "~") != "~/"+path || run.env[setting] != "" || run.defaults[setting] != "" {
 		t.Errorf("the file's variable is %q kept, %q in the env, %q in the defaults: want only its "+
 			"path under the home, kept for the launch", run.homePaths[setting], run.env[setting], run.defaults[setting])
 	}
@@ -493,12 +539,12 @@ func TestAVendorsBoxFileIsWrittenAtLaunchAndKeptByThePoll(t *testing.T) {
 	if own.setup[0].Name != integrationFilesStep || !strings.HasPrefix(own.setup[0].Files[path], "fake_issued_") {
 		t.Errorf("setup = %+v, want the vendor's credential file over a person's at its path", own.setup)
 	}
-	if _, kept := own.setup[1].Files["~/"+path]; kept || own.homePaths[setting] != path {
+	if _, kept := own.setup[1].Files["~/"+path]; kept || strings.Join(own.homePaths[setting], "~") != "~/"+path {
 		t.Errorf("a person's file at a credential file's path was kept (%v), or its variable lost (%v)",
 			own.setup[1].Files, own.homePaths)
 	}
 	literal := *file
-	literal.Ref, literal.Rewritten = "[default]\nregion = fr-par\n", false
+	literal.Content, literal.Rewritten = seataccess.BoxContent("[default]\nregion = fr-par\n"), false
 	settingSupply := []seataccess.BoxDefault{{Kind: fakeCloud, File: &literal}}
 	setting2 := launchEnvironment(t.Context(), e, c, builder, nil, mine, settingSupply)
 	if setting2.setup[0].Name == integrationFilesStep || setting2.homePaths != nil {
@@ -542,11 +588,11 @@ func TestABoxFilesVariableNamesAFileTheBoxHolds(t *testing.T) {
 	const text = "[default]\nregion = fr-par\n"
 	e.boxSupply = func(*config.Company, string) []seataccess.BoxDefault {
 		return []seataccess.BoxDefault{
-			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: issued, Ref: "${" + builderFake + "}",
+			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: issued, Content: seataccess.BoxContent("${" + builderFake + "}"),
 				PathEnv: "CLI_TOKEN_FILE", Rewritten: true}},
-			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: unset, Ref: "${FAKECLOUD_NEVER_SET}",
+			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: unset, Content: seataccess.BoxContent("${FAKECLOUD_NEVER_SET}"),
 				PathEnv: "CLI_OTHER_FILE"}},
-			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: literal, Ref: text}},
+			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: literal, Content: seataccess.BoxContent(text)}},
 		}
 	}
 	builder := c.Org.AgentSeatByHandle("builder")
@@ -555,7 +601,7 @@ func TestABoxFilesVariableNamesAFileTheBoxHolds(t *testing.T) {
 	}
 
 	run := launch(nil)
-	if want := map[string]string{"CLI_TOKEN_FILE": issued}; !maps.Equal(run.homePaths, want) {
+	if want := map[string][]string{"CLI_TOKEN_FILE": {"", "/" + issued}}; !reflect.DeepEqual(run.homePaths, want) {
 		t.Errorf("the kept variables are %v, want %v: the written file's alone", run.homePaths, want)
 	}
 	if got := run.setup[0].Files[literal]; got != text {
@@ -582,7 +628,7 @@ func TestABoxFilesVariableNamesAFileTheBoxHolds(t *testing.T) {
 	delete(fake.ready, "builder")
 	fake.mu.Unlock()
 	waiting := launch(nil)
-	if waiting.homePaths["CLI_TOKEN_FILE"] != issued {
+	if strings.Join(waiting.homePaths["CLI_TOKEN_FILE"], "~") != "~/"+issued {
 		t.Errorf("a rewritten file waiting on its token kept %v, want its variable for the poll's write",
 			waiting.homePaths)
 	}

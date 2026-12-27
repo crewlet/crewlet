@@ -701,3 +701,98 @@ func TestACopilotRunStartsOverSettingsClosedToWrites(t *testing.T) {
 		})
 	}
 }
+
+// A COPILOT RUN THAT COULD SAVE OVER THE HOME'S SETTINGS IN PLACE IS REFUSED: their directory,
+// the home's own or a link's, takes no new file and an earlier run's lock stands there. So is one
+// over a file the run needs emptied there. Either names that directory and what to do, holds
+// nothing and leaves the file as it was. Without the lock, over a file closed to writes, or where
+// the directory takes new files, the run starts as ever.
+//
+// Mutations, each red: never look for the lock; pass a file already saying `experimental`;
+// refuse without the lock; refuse a file closed to writes; name `.copilot` for a link's
+// directory; empty the file without asking.
+func TestACopilotRunIsRefusedWhereItWouldSaveInPlace(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Fatal("run the suite as a user of its own: nothing is closed to root")
+	}
+	const own = "{\"theme\":\"dark\"}\n"
+	for name, c := range map[string]struct {
+		own                    string
+		open, locked, readOnly bool
+		starts                 bool
+	}{
+		"locked":                                {own: own, locked: true},
+		"locked, experimental already":          {own: "{\"experimental\":true}\n", locked: true},
+		"no lock":                               {own: own, starts: true},
+		"locked, the file read-only":            {own: own, locked: true, readOnly: true, starts: true},
+		"locked, the directory open":            {own: own, open: true, locked: true, starts: true},
+		"no lock, none of the file applied":     {own: "{\"model\":5}\n"},
+		"none of it applied, in an open folder": {own: "{\"model\":5}\n", open: true, starts: true},
+	} {
+		for _, linked := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, linked %v", name, linked), func(t *testing.T) {
+				t.Parallel()
+				answers, _, _ := strings.Cut(copilotLoadsStandIn, `s="$HOME/seen"`)
+				if strings.Contains(c.own, "model") {
+					answers = strings.Replace(answers, `[ -z "$4" ]`, "false", 1)
+				}
+				runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": answers + ": > \"$HOME/.up\"\n"})
+				p := executor.PathsFor(box)
+				start := func() (sandbox.RunHandle, error) {
+					return runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "work", MCPServers: loadsBridge})
+				}
+				// ONE RUN BEFORE, which makes what a run needs in a home that is closed after it.
+				handle, err := start()
+				if err != nil {
+					t.Fatalf("the run before: %v", err)
+				}
+				awaitOver(t, runner, box, handle, time.Minute, "the stand-in exits at once, so the run is stuck")
+				target := p.CopilotSettings()
+				if linked {
+					dir, err := filepath.EvalSymlinks(t.TempDir())
+					if err != nil {
+						t.Fatal(err)
+					}
+					target = filepath.Join(dir, "copilot.json")
+					if err = os.Symlink(target, p.CopilotSettings()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				plantFile(t, target, c.own)
+				if c.locked {
+					plantFile(t, target+".lock", "")
+				}
+				if c.readOnly {
+					readOnly(t, target)
+				}
+				dir := filepath.Dir(target)
+				if !c.open {
+					readOnly(t, dir)
+				}
+				if err := os.Remove(filepath.Join(box.Home(), ".up")); err != nil {
+					t.Fatalf("the run before never started the harness: %v", err)
+				}
+				handle, err = start()
+				if c.starts {
+					if err != nil {
+						t.Fatalf("the run: %v", err)
+					}
+					awaitOver(t, runner, box, handle, time.Minute, "the stand-in exits at once, so the run is stuck")
+				} else if want := "its directory " + dir + " takes no new file. Let that directory take new files"; err == nil ||
+					!strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), p.CopilotSettings()) {
+					t.Errorf("the launch answered %v, want it refused saying %q", err, want)
+				}
+				if _, err := os.Stat(filepath.Join(box.Home(), ".up")); (err == nil) != c.starts {
+					t.Errorf("the harness had started: %v, want %v", err == nil, c.starts)
+				}
+				if got := hostFile(t, target); got != c.own {
+					t.Errorf("the file reads %q, want it as it was, %q", got, c.own)
+				}
+				if left, _ := filepath.Glob(p.CopilotHeldSettings() + "*"); len(left) != 0 {
+					t.Errorf("%v is left held", left)
+				}
+			})
+		}
+	}
+}

@@ -78,7 +78,7 @@ func UnreadSaid(streams []string) string {
 // the node tells it from one that did.
 // The ends are the caller's reading: a boot waits for this on every log.
 func RowsTheLogLost(ctx context.Context, log CheckpointLog, node NodeEstate, created time.Time,
-	ends LogEnds, cp Checkpoint) (*LostRows, error) {
+	ends LogEnds, cp Checkpoint, trim TrimWord) (*LostRows, error) {
 
 	// ONE HELD, THE OTHER GONE: rows below the record that opened their generation keep
 	// what its reanchor kept, though the log holds the one at their checkpoint.
@@ -104,7 +104,7 @@ func RowsTheLogLost(ctx context.Context, log CheckpointLog, node NodeEstate, cre
 		}
 		return lost, nil
 	}
-	check, _, err := compareRecord(ctx, log, cp, ends, nil)
+	check, _, err := compareRecord(ctx, log, cp, ends, trim)
 	if err != nil || check != checkpointDiverged {
 		return nil, err
 	}

@@ -218,12 +218,19 @@ func workItemAsked(args map[string]any) bool { return args["work_item"] != nil }
 // exist names nothing it implements. code_list_changes names `work` the same
 // way but resolves less ([CodeDeps.listedWorkItem]).
 func (d CodeDeps) workItemOf(ctx context.Context, tool, arg, named string) (*types.WorkItem, *tools.Result) {
-	item, local, refusal := namedWorkItem(tool, arg, named)
+	item, local, refusal := namedWorkItem(tool, arg, named, d.tracks)
 	if item != nil || refusal != nil {
 		return item, refusal
 	}
 	return d.workletItem(ctx, tool, arg, local,
 		"a change carrying an item that does not exist names nothing it implements")
+}
+
+// tracks reports a tracker the company's items can be of: a built-in one or a
+// connected app. Another word before a colon names none, and a change filed under it
+// would be found by nobody.
+func (d CodeDeps) tracks(b types.WorkBackend) bool {
+	return b.BuiltIn() || d.Connected != nil && d.Connected(string(b))
 }
 
 // listedWorkItem is the work item code_list_changes' `work` names, spelled as
@@ -234,9 +241,9 @@ func (d CodeDeps) workItemOf(ctx context.Context, tool, arg, named string) (*typ
 // exists would cost every listing a second linearizable barrier (and an
 // estate-router hop off a data node) for nothing it uses, and would refuse a
 // true answer: Gitlet does not follow a tracker purge, so a change still
-// carries an item whose task is gone.
+// carries an item whose task is gone, or whose app the company disconnected.
 func (d CodeDeps) listedWorkItem(ctx context.Context, tool, arg, named string) (*types.WorkItem, *tools.Result) {
-	item, local, refusal := namedWorkItem(tool, arg, named)
+	item, local, refusal := namedWorkItem(tool, arg, named, types.WorkBackend.Valid)
 	switch {
 	case item != nil || refusal != nil:
 		return item, refusal
@@ -249,14 +256,16 @@ func (d CodeDeps) listedWorkItem(ctx context.Context, tool, arg, named string) (
 }
 
 // namedWorkItem parses a work item's name, reading nothing: another tracker's
-// `<backend>:<id>`, fitted; a Worklet key or id, bare or under `native:`, left
-// as local for the caller to resolve; or the refusal, naming arg, of a tracker
-// named with no item. Every field is FITTED (gitlet.FitProvenance): an item
-// is another system's label, never a reason to refuse a write, and a listing
-// asks for it as rows hold it.
-func namedWorkItem(tool, arg, named string) (item *types.WorkItem, local string, refusal *tools.Result) {
+// `<backend>:<id>`, fitted, where tracks takes the backend; a Worklet key or id,
+// bare or under `native:`, left as local for the caller to resolve; or the
+// refusal, naming arg, of a tracker named with no item. Every field is FITTED
+// (gitlet.FitProvenance): an item is another system's label, never a reason to
+// refuse a write, and a listing asks for it as rows hold it.
+func namedWorkItem(tool, arg, named string, tracks func(types.WorkBackend) bool) (
+	item *types.WorkItem, local string, refusal *tools.Result) {
+
 	backend, id, ok := strings.Cut(named, ":")
-	if !ok || !types.WorkBackend(backend).Valid() {
+	if !ok || !tracks(types.WorkBackend(backend)) {
 		return nil, named, nil
 	}
 	if id = strings.TrimSpace(id); id == "" {

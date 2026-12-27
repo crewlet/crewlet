@@ -96,6 +96,9 @@ type HumanSurfaces struct {
 	// IssuerChecks is the duty that asks the OpenID Connect issuer again whether each
 	// sign-in through it stands, nil on a node with no issuer.
 	IssuerChecks *issuercheck.Duty
+
+	// IssuerWatch is this node's view of whether any node still asks.
+	IssuerWatch *issuercheck.Watch
 }
 
 // NewHumanSurfaces builds a node's human surfaces over its engine and the Tier
@@ -123,6 +126,13 @@ func NewHumanSurfaces(boot *config.Bootstrap, e *engine.Engine) (HumanSurfaces, 
 	checks, err := issuerChecksOf(boot, e, issuer)
 	if err != nil {
 		return HumanSurfaces{}, err
+	}
+	// EVERY NODE WATCHES IT, one with no issuer of its own too: it reads the sessions
+	// another node opened.
+	policy := signInPolicyOf(boot, engineCompany(e))
+	watch, err := e.IssuerWatch(func() time.Duration { return policy().IssuerGrace })
+	if err != nil {
+		return HumanSurfaces{}, fmt.Errorf("api: watching that the issuer is asked again: %w", err)
 	}
 	// AND THE THIRD CREDENTIAL, a machine token the directory minted.
 	tokens, err := auth.NewTokens(auth.TokensDeps{
@@ -158,6 +168,7 @@ func NewHumanSurfaces(boot *config.Bootstrap, e *engine.Engine) (HumanSurfaces, 
 		SignIn: signIn, Sessions: sessions, Tokens: tokens,
 		Directory: directory, Work: work, Operator: operators,
 		Listens: listens, Push: pushOf(boot, e), IssuerChecks: checks,
+		IssuerWatch: watch,
 	}, nil
 }
 
@@ -175,7 +186,7 @@ func (h HumanSurfaces) Mount(o *Options) {
 	o.Sessions, o.Tokens = h.Sessions, h.Tokens
 	o.IAM, o.Work = h.Directory, h.Work
 	o.Operator, o.OperatorListens = h.Operator, h.Listens
-	o.Push, o.IssuerChecks = h.Push, h.IssuerChecks
+	o.Push, o.IssuerChecks, o.IssuerWatch = h.Push, h.IssuerChecks, h.IssuerWatch
 }
 
 // signInSurface builds /auth and the session arm beside it.
@@ -572,6 +583,7 @@ func operatorSurface(e *engine.Engine, authority authz.Chart,
 		// answers with: the running node offers a note as the person it
 		// names on this node's decision, so neither half may be unsigned.
 		Steer: builtin.SteerDeps{Asker: e.Backends().Queue, Wire: e.SteerWire(), Runs: e.RunSteers()},
+		Meets: e.MeetSteers(),
 		// EVERY CALL THAT MAY WRITE is audited onto this node's own queue,
 		// so the event store here holds who did what through any of the
 		// three transports.
@@ -701,10 +713,11 @@ func NativeToolDeps(e *engine.Engine) (builtin.WorkDeps, builtin.PageDeps) {
 		work = builtin.WorkDeps{
 			Reader:       reader,
 			ArtifactLink: e.ArtifactLink,
-			ChangeRef:    e.ChangeRef,
+			ChangeRef:    e.CodeHosts().ChangeRef,
 			// A PERSON'S ANSWER THAT APPROVES AN ACT is decided as that
 			// act's approval, at its proof (ADR-0125).
 			ApprovesAct: e.ApprovesAct,
+			AskCrewlet:  e.RunsAskCrewlet,
 			// THE OPERATOR'S OWN CREDENTIAL IS THE PARTY, and it comes
 			// from the request's context rather than from the call: a
 			// tracker whose author field is chosen by the writer is not

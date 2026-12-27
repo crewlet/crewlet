@@ -32,6 +32,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/redact"
@@ -162,8 +163,10 @@ type Service struct {
 	// streaming counts each person's open streams ([StreamsPerPerson]).
 	streaming map[uuid.UUID]int
 	closed    bool
-	titlesWG  sync.WaitGroup
-	reaperWG  sync.WaitGroup
+	// boxFiles is what the boxes of the conversations here left (box.go).
+	boxFiles boxFiles
+	titlesWG sync.WaitGroup
+	reaperWG sync.WaitGroup
 	// admissions counts the starts and resumes admitted and not yet either
 	// running or given up: what Close waits for before it gathers the
 	// runners, so a start that passed its admission just before Close is
@@ -327,6 +330,12 @@ func (s *Service) Eligible(p iam.Principal) (bool, wire.ViewerReason) {
 		return false, wire.ViewerNotAPerson
 	}
 	return true, ""
+}
+
+// vendors are the vendors whose pages the company's people may be shown.
+func (s *Service) vendors() outside.Set {
+	c, _ := s.company()
+	return outside.Of(c)
 }
 
 // AssignedModel is the model the company assigns Ask Crewlet, as anybody is
@@ -624,7 +633,12 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		purpose = types.AuxAssistantBrief
 	}
 	use := auxspend.Use{Stage: types.AuxStageOperator, Purpose: purpose, TurnID: id.String()}
-	provider, key, err := s.models.Model(ctx, ts.Person, use)
+	// A BRIEF NEEDS NO BOX: a few reads and one card.
+	var box *turnBox
+	if !briefing {
+		box = newTurnBox(&s.boxFiles)
+	}
+	provider, key, err := s.models.Model(ctx, ts.Person, use, box.offered())
 	if err != nil {
 		return wire.TurnAccepted{}, &Unavailable{Cause: err}
 	}
@@ -635,6 +649,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		}
 	}
 	t := s.newTurn(ts.Person, ts.Conversation, id, ts.Key, ts.Read, ts.Page, acts)
+	t.in(box)
 	t.decidedBy(provider)
 	t.subjects = subjectsOf(ts.Input, ts.Page)
 	if browser != nil {
@@ -765,7 +780,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	}
 	in := promptInput{Person: ts.Person, Apps: iam.Expand(ts.Person.Grants), Now: s.now(),
 		History: earlier, Summary: summary, Page: ts.Page, Boundary: t.boundary, Question: input,
-		Proposes: proposes(tools), Delegates: offers(tools, catalog.CreateTaskTool),
+		Proposes: proposes(tools), HandsOver: handOverTool(tools),
 		Attachments: refsOf(attached), ReadsImages: len(images) > 0,
 		Desktop: browserNowBlock(desktop, t.desktopUseTab, t.boundary)}
 	if browser != nil {

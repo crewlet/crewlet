@@ -59,12 +59,13 @@ type Config interface {
 	// sealed and answer that the rotation reached the seats.
 	Reload(ctx context.Context, summary string, by iam.Actor, expect string) (
 		revisionID string, epoch int64, err error)
-	// Current is the revision a conditional submission is checked against
+	// StillStands reports whether the revision a conditional submission was
+	// read at still says what the company is, and names the fleet's. Asked
 	// BEFORE anything is sealed. Apply performs the same check, and has
 	// to, because the document can move between here and there. But by
 	// the time Apply refuses, the credential is already in the store
 	// under a name nothing points at.
-	Current(ctx context.Context) (string, error)
+	StillStands(ctx context.Context, expect string) (active string, stands bool, err error)
 
 	// Seat reads one seat's whole entity, as JSON, and SetSeat writes it
 	// back under the same handle.
@@ -83,7 +84,7 @@ type Config interface {
 	// ([iam.Actor.OperatorID]), because the managed document names the Tier A
 	// tokens that may write it rather than any person.
 	//
-	// Asked BEFORE anything is sealed, for the reason [Config.Current] is:
+	// Asked BEFORE anything is sealed, for the reason [Config.StillStands] is:
 	// Apply and SetSeat refuse the same writer, but by then the credential
 	// is in the store under a name nothing points at. A submission that
 	// changes no pointer — a rotation — does not ask, because it changes
@@ -186,11 +187,11 @@ func (w Writer) Write(ctx context.Context, reqs []Requirement, in Submission) (R
 	// end the request refused AND with a credential in the store that
 	// nothing points at, which somebody then has to find and remove.
 	if in.Expect != "" {
-		active, err := w.Config.Current(ctx)
+		active, stands, err := w.Config.StillStands(ctx, in.Expect)
 		if err != nil {
 			return Result{}, err
 		}
-		if active != in.Expect {
+		if !stands {
 			return Result{}, &ErrStaleBase{Base: in.Expect, Current: active}
 		}
 	}
@@ -608,8 +609,8 @@ func typed(r Requirement, value string) any {
 
 // setPath writes a value into a nested map from a dotted config path.
 //
-// Merge-patch shaped: `integrations.datadog.route_to` becomes
-// {"integrations":{"datadog":{"route_to":"..."}}}, so two fields of one
+// Merge-patch shaped: `integrations.gitlab.url` becomes
+// {"integrations":{"gitlab":{"url":"..."}}}, so two fields of one
 // third-party app merge into one object rather than the second replacing the
 // first.
 //

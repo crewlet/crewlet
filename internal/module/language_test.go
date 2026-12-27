@@ -66,7 +66,7 @@ func TestAPathReadsWhatStandsThere(t *testing.T) {
 		"issue.key.deeper":      nil,
 		"missing":               nil,
 	} {
-		p, err := parsePath(path)
+		p, err := ParsePath(path)
 		if err != nil {
 			t.Errorf("%s: %v", path, err)
 			continue
@@ -82,7 +82,7 @@ func TestAPathThatIsNoneIsRefused(t *testing.T) {
 		"", ".", "a.", ".a", "a..b", "a b", "a[", "a[x]", "a[-1]", `a["b`, `a[""]`, "a[0]b", "body", "header.", "header.a b", "query.", "a[99999999]",
 		strings.Repeat("a.", maxSteps) + "a",
 	} {
-		if p, err := parsePath(path); err == nil {
+		if p, err := ParsePath(path); err == nil {
 			t.Errorf("%q was read as %+v", path, p)
 		}
 	}
@@ -151,7 +151,8 @@ func TestAConditionHoldsWhenEveryTestDoes(t *testing.T) {
 		}
 		return c
 	}
-	d := message(t, `{"type": "issue", "draft": false, "n": 3, "labels": [{"name": "bug"}, {"name": "ui"}]}`, map[string]string{"X-Event": "issues"})
+	d := message(t, `{"type": "issue", "draft": false, "n": 3, "labels": [{"name": "bug"}, {"name": "ui"}],
+		"errors": [], "error": {}, "parent": null, "body": ""}`, map[string]string{"X-Event": "issues"})
 	for file, want := range map[string]bool{
 		"{type: issue}":                             true,
 		"{type: [comment, issue]}":                  true,
@@ -166,6 +167,15 @@ func TestAConditionHoldsWhenEveryTestDoes(t *testing.T) {
 		"{closed_at: {present: false}}":             true,
 		"{closed_at: {present: true}}":              false,
 		"{draft: {present: true}}":                  true,
+		"{labels: {present: false}}":                false, // a list of objects has no text, and is there
+		`{"labels[0]": {present: true}}`:            true,
+		`{"labels[2]": {present: true}}`:            false,
+		"{errors: {present: false}}":                true,
+		"{error: {present: false}}":                 true,
+		"{parent: {present: false}}":                true,
+		"{body.body: {present: true}}":              true,
+		"{header.X-Event: {present: true}}":         true,
+		"{header.X-Other: {present: true}}":         false,
 		"{closed_at: {not: x}}":                     true,
 		"{closed_at: x}":                            false,
 		`{"labels[].name": {has: UG}}`:              true,
@@ -206,6 +216,44 @@ func TestAnAnswerMeansWhatTheVendorSays(t *testing.T) {
 	}
 	if got := (Answers{}).Read(200, Doc{}); got != Yes {
 		t.Errorf("with no rules a 200 means %s", got)
+	}
+}
+
+// TestNobodyIsNoValue holds that an agent chosen as nobody reads as none, so that what
+// would wake it wakes nobody, and as an answer all the same: nothing is left to choose.
+func TestNobodyIsNoValue(t *testing.T) {
+	const triage = "triage: {kind: agent, label: Who gets an issue nobody owns, "
+	d := mustParse(t, tracker(t, triage+"optional: true}", triage+`none: "None: leave it"}`))
+	for answer, want := range map[string]any{"ada": "ada", NoAgent: nil, "": nil} {
+		got, ok, err := d.Value("company.triage", func(string) (any, bool, error) { return answer, answer != "", nil })
+		if got != want || ok != (want != nil) || err != nil {
+			t.Errorf("answered with %q it is %v, %t, %v; want %v", answer, got, ok, err, want)
+		}
+	}
+	plain := mustParse(t, tracker(t))
+	if got, ok, _ := plain.Value("company.triage", func(string) (any, bool, error) { return NoAgent, true, nil }); got != NoAgent || !ok {
+		t.Errorf("without a word for nobody it is %v, %t", got, ok)
+	}
+	if left := d.Company.Unanswered(map[string]any{}); slices.ContainsFunc(left, func(s *Setting) bool { return s.Name == "triage" }) {
+		t.Error("who gets an issue is still to be answered")
+	}
+}
+
+// TestAVendorsSentenceIsReadWhereverItWroteIt holds a vendor whose API has two
+// generations, each with a place of its own for the sentence, and one that leaves a
+// place there and empty.
+func TestAVendorsSentenceIsReadWhereverItWroteIt(t *testing.T) {
+	says := mustParse(t, tracker(t, "  says: error.message\n", "  says: [\"errors[0].detail\", \"errors[0].title\", \"errors[0]\"]\n")).Answers.Says
+	for body, want := range map[string]string{
+		`{"errors": ["The key is unknown."]}`:                                   "The key is unknown.",
+		`{"errors": [{"title": "Forbidden", "detail": "It may not do that."}]}`: "It may not do that.",
+		`{"errors": [{"title": "Forbidden", "detail": ""}]}`:                    "Forbidden",
+		`{"errors": []}`: "",
+		`{}`:             "",
+	} {
+		if got, ok := says.Read(message(t, body, nil)); got != want || ok != (want != "") {
+			t.Errorf("%s says %q, %t, want %q", body, got, ok, want)
+		}
 	}
 }
 
@@ -318,6 +366,8 @@ func TestTheClosedSetsKnowTheirOwn(t *testing.T) {
 	check("Hash", SHA512.Valid(), Hash("md5").Valid())
 	check("ArgKind", ArgList.Valid(), ArgKind("x").Valid())
 	check("Category", CategoryOther.Valid(), Category("x").Valid())
+	check("By", ByProgram.Valid(), By("engine").Valid())
+	check("SettledState", SettledClosed.Valid(), SettledState("open").Valid())
 }
 
 // TestWhatFillsAnAddressStaysInItsPlace holds that a value chosen outside the
@@ -325,7 +375,8 @@ func TestTheClosedSetsKnowTheirOwn(t *testing.T) {
 func TestWhatFillsAnAddressStaysInItsPlace(t *testing.T) {
 	for _, c := range []struct{ address, value, want string }{
 		{"https://api.example.com/issues/{x}/comments", "42", "https://api.example.com/issues/42/comments"},
-		{"https://api.example.com/issues/{x}/comments", "42/../../admin?x=1#y", "https://api.example.com/issues/42%2F..%2F..%2Fadmin%3Fx=1%23y/comments"},
+		{"https://api.example.com/issues/{x}/comments", "42/admin?x=1#y", "https://api.example.com/issues/42%2Fadmin%3Fx=1%23y/comments"},
+		{"https://api.example.com/issues/{x}/comments", ".../.a/b..", "https://api.example.com/issues/...%2F.a%2Fb../comments"},
 		{"https://api.example.com/issues/{x}", "%2e%2e", "https://api.example.com/issues/%252e%252e"},
 		{"https://api.example.com/search?q={x}&n=5", "a b&n=9", "https://api.example.com/search?q=a+b%26n%3D9&n=5"},
 		{"https://{x}.example.com/api", "Acme-2", "https://acme-2.example.com/api"},
@@ -336,6 +387,10 @@ func TestWhatFillsAnAddressStaysInItsPlace(t *testing.T) {
 		{"{x}?all=1", "https://git.example.com", "https://git.example.com?all=1"},
 
 		{"https://api.example.com/issues/{x}", "..", ""},
+		{"https://api.example.com/issues/{x}/comments", "42/../../admin", ""},
+		{"https://api.example.com/issues/{x}", "./42", ""},
+		{"https://api.example.com/issues/%2E%2e/{x}", "42", ""},
+		{"https://api.example.com/issues/%zz/{x}", "42", ""},
 		{"https://api.example.com/issues/.{x}", ".", ""},
 		{"https://api.example.com/issues/{x}", "", ""},
 		{"https://{x}.example.com/api", "evil.example/x#", ""},
@@ -517,11 +572,95 @@ func TestAMomentIsReadByItsForm(t *testing.T) {
 	}
 }
 
+// TestACredentialIsReadWhole holds that every value of a credential comes from
+// one answer: one that lacks any brings none, and a part is read out of the text
+// all of them are held as.
+func TestACredentialIsReadWhole(t *testing.T) {
+	at := func(path string) Path {
+		p, err := ParsePath(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	session := &Issued{Parts: []Kept{{Name: "key", From: at("out.id")}, {Name: "secret", From: at("out.secret")}, {Name: "token", From: at("header.X-Token")}}}
+	answer := func(body, token string) Doc {
+		return Doc{Body: Decode(body), Header: func(string) (string, bool) { return token, token != "" }}
+	}
+	text, lacks := session.Read(answer(`{"out": {"id": 12345678901234567890, "secret": "a\"b<c>&"}}`, "t"))
+	if !lacks.IsZero() {
+		t.Fatalf("a whole answer lacks %s", lacks)
+	}
+	for part, want := range map[string]string{"key": "12345678901234567890", "secret": `a"b<c>&`, "token": "t"} {
+		if got, ok := session.Part(text, part); !ok || got != want {
+			t.Errorf("the part %s is %q, %t: the answer had %q", part, got, ok, want)
+		}
+	}
+	for _, none := range []string{"", "id", "Key"} {
+		if got, ok := session.Part(text, none); ok {
+			t.Errorf("a credential without the part %q gave %q for it", none, got)
+		}
+	}
+	if got, ok := session.Part("no such text", "key"); ok {
+		t.Errorf("a text that holds no parts gave %q", got)
+	}
+	for body, want := range map[string]string{`{"out": {"id": "a"}}`: "out.secret", `{"out": {"id": "a", "secret": ""}}`: "out.secret", `{}`: "out.id"} {
+		if text, lacks := session.Read(answer(body, "t")); text != "" || lacks.String() != want {
+			t.Errorf("%s brought %q and lacks %q: it has nothing at %s", body, text, lacks, want)
+		}
+	}
+	one := &Issued{Value: at("out.token")}
+	if text, lacks := one.Read(answer(`{"out": {"token": "abc"}}`, "")); text != "abc" || !lacks.IsZero() {
+		t.Errorf("one value was read as %q, and lacks %q", text, lacks)
+	}
+	if text, lacks := one.Read(answer(`{"out": {}}`, "")); text != "" || lacks.String() != "out.token" {
+		t.Errorf("an answer without it brought %q and lacks %q", text, lacks)
+	}
+	if got, ok := one.Part("abc", ""); !ok || got != "abc" {
+		t.Errorf("one value is its own text, and was read as %q, %t", got, ok)
+	}
+	if _, ok := one.Part("abc", "key"); ok {
+		t.Error("one value has no parts, and one of them was read")
+	}
+}
+
+// TestABodyIsReadForWhatStandsInIt holds that what an answer comes to waits for its body
+// where the file looks at something in there, the wait of a busy one included.
+func TestABodyIsReadForWhatStandsInIt(t *testing.T) {
+	on := func(path string) Condition {
+		p, err := ParsePath(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Condition{{Path: p, Is: []string{"0"}}}
+	}
+	left := on("header.X-Left")
+	for name, c := range map[string]struct {
+		answers Answers
+		want    bool
+	}{
+		"nothing": {Answers{}, false},
+		"headers": {Answers{OK: left, Rules: []Rule{{Means: Busy, When: left}}, Waits: []WaitIn{{Header: "X-Reset", When: left}}}, false},
+		"a yes":   {Answers{OK: on("error.code")}, true},
+		"a rule":  {Answers{Rules: []Rule{{Means: Busy, When: left}, {Means: Gone, When: on("error.code")}}}, true},
+		"a wait":  {Answers{Waits: []WaitIn{{Header: "X-Reset"}, {Header: "X-Month", When: on("error.code")}}}, true},
+	} {
+		if got := c.answers.ReadsBody(); got != c.want {
+			t.Errorf("%s: the body is read: %v", name, got)
+		}
+	}
+}
+
 // TestABusyAnswerSaysHowLong holds which header counts: the standard one, then
 // the vendor's own in the definition's order.
 func TestABusyAnswerSaysHowLong(t *testing.T) {
 	now := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
-	a := Answers{Waits: []string{"X-Reset", "X-After"}}
+	left, err := ParsePath("header.X-Left")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spent := Condition{{Path: left, Is: []string{"0"}}}
+	a := Answers{Waits: []WaitIn{{Header: "X-Month", When: spent}, {Header: "X-Reset"}, {Header: "X-After"}}}
 	for name, c := range map[string]struct {
 		header map[string]string
 		want   time.Duration
@@ -531,6 +670,8 @@ func TestABusyAnswerSaysHowLong(t *testing.T) {
 		"the vendor's next":       {map[string]string{"X-After": "3"}, 3 * time.Second},
 		"a moment already past":   {map[string]string{"X-Reset": "1798279100"}, 0},
 		"a header that says none": {map[string]string{"Retry-After": "soon", "X-After": "3"}, 3 * time.Second},
+		"one meant for this no":   {map[string]string{"X-Month": "7", "X-Left": "0", "X-After": "3"}, 7 * time.Second},
+		"one meant for another":   {map[string]string{"X-Month": "7", "X-Left": "12", "X-After": "3"}, 3 * time.Second},
 		"nothing":                 {nil, -1},
 	} {
 		got, ok := a.Wait(message(t, `{}`, c.header), now)

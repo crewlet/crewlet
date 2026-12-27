@@ -2,7 +2,6 @@ package engine
 
 import (
 	"errors"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
@@ -29,7 +28,7 @@ func TestATurnsPromptNamesTheAtlasOnlyWhereWhoeverWokeItMayReadIt(t *testing.T) 
 		}}
 		o.Normalize()
 		served := &directoryCopy{}
-		served.set(oneSeatDirectory{whole: &atomic.Int64{}, holders: map[string]iamdomain.Requester{
+		served.set(oneSeatDirectory{holders: map[string]iamdomain.Requester{
 			"jane": {SeatHolder: iamdomain.SeatHolder{Seat: "jane", Person: uuid.NewString(), Stage: iam.StageActive},
 				Grants: []iam.Grant{iam.GrantWorklet}},
 			"priya": {SeatHolder: iamdomain.SeatHolder{Seat: "priya", Person: uuid.NewString(), Stage: iam.StageActive},
@@ -58,7 +57,7 @@ func TestATurnsPromptNamesTheAtlasOnlyWhereWhoeverWokeItMayReadIt(t *testing.T) 
 			t.Error("a person's seat was read as an agent's turn")
 		}
 
-		served.set(oneSeatDirectory{whole: &atomic.Int64{}, err: errors.New("the directory is unreachable")})
+		served.set(oneSeatDirectory{err: errors.New("the directory is unreachable")})
 		if e.turnReadsAtlas(t.Context(), c, "sre", turnTelemetry{requester: "priya"}) {
 			t.Error("a turn whose requester could not be read was shown the atlas")
 		}

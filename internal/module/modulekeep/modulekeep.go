@@ -103,40 +103,71 @@ type Packages struct {
 	Registry Registry
 	Log      *slog.Logger
 
-	// read is every definition read so far, by digest. One digest is one
-	// definition for ever, and every settings change asks for them all.
+	// read is every package read so far, by digest ([known]). One digest is
+	// one definition for ever, and every settings change asks for them all.
 	read sync.Map
+}
+
+// known is what is kept in memory of a package: all but its program.
+type known struct {
+	definition *module.Definition
+	page       Page
+}
+
+// Page is what a person is shown of a module beside its definition.
+type Page struct {
+	// Logo is an SVG file and Readme Markdown, both somebody else's.
+	Logo, Readme string
+
+	// Licence is its licence's name.
+	Licence string
 }
 
 // Definition is the definition of one module the settings name, read from the
 // nearest place that has its package ([config.ModuleReader]).
 func (p *Packages) Definition(ctx context.Context, _ string, m config.Module) (*module.Definition, error) {
-	if d, ok := p.read.Load(m.Digest); ok {
-		return d.(*module.Definition), nil //nolint:forcetypeassert,errcheck // Only this method stores one.
-	}
+	k, err := p.known(ctx, m)
+	return k.definition, err
+}
+
+// Page is what a person is shown of one module the settings name.
+func (p *Packages) Page(ctx context.Context, m config.Module) (Page, error) {
+	k, err := p.known(ctx, m)
+	return k.page, err
+}
+
+// Program opens the file of the program one module the settings name brings
+// ([module.Program.SHA256]).
+func (p *Packages) Program(ctx context.Context, m config.Module) (io.ReadCloser, error) {
 	archive, err := p.archive(ctx, m)
 	if err != nil {
 		return nil, err
 	}
-	d, _, err := open(archive)
+	files, err := pack.Read(archive)
 	if err != nil {
 		return nil, err
 	}
-	p.read.Store(m.Digest, d)
-	return d, nil
+	if files.Program == nil {
+		return nil, errors.New("its package holds no program")
+	}
+	return io.NopCloser(bytes.NewReader(files.Program)), nil
 }
 
-// open reads a package and the definition in it.
-func open(archive []byte) (*module.Definition, pack.Files, error) {
-	files, err := pack.Read(archive)
-	if err != nil {
-		return nil, pack.Files{}, err
+func (p *Packages) known(ctx context.Context, m config.Module) (known, error) {
+	if k, ok := p.read.Load(m.Digest); ok {
+		return k.(known), nil //nolint:forcetypeassert,errcheck // Only this method stores one.
 	}
-	d, err := module.Parse(files.Definition)
+	archive, err := p.archive(ctx, m)
 	if err != nil {
-		return nil, pack.Files{}, fmt.Errorf("its module.yaml: %w", err)
+		return known{}, err
 	}
-	return d, files, nil
+	d, files, err := pack.Open(archive)
+	if err != nil {
+		return known{}, err
+	}
+	k := known{definition: d, page: Page{Logo: string(files.Logo), Readme: string(files.Readme), Licence: files.LicenceName()}}
+	p.read.Store(m.Digest, k)
+	return k, nil
 }
 
 func (p *Packages) archive(ctx context.Context, m config.Module) ([]byte, error) {
@@ -205,7 +236,7 @@ var ErrNotKept = errors.New("the company's object store did not take the package
 // Add takes a package handed to this node as a file, and answers its digest and
 // what it holds. It is the node's own until a change names it.
 func (p *Packages) Add(archive []byte) (string, *module.Definition, pack.Files, error) {
-	d, files, err := open(archive)
+	d, files, err := pack.Open(archive)
 	if err != nil {
 		return "", nil, pack.Files{}, err
 	}

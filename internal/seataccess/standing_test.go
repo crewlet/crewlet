@@ -157,9 +157,9 @@ func TestAStandingIdentityIsKeptExactlyWhileItPasses(t *testing.T) {
 	if got.Kept() || got.Status() != seataccess.IdentityNone || got.Attempt == nil {
 		t.Fatalf("not added: %+v", got)
 	}
-	want, _ := seataccess.DesiredOf(&c.Roles[0], standingLane)
+	want, _ := seataccess.DesiredOf(c, &c.Roles[0], standingLane)
 	answer := seataccess.IdentityOf(v, c, seataccess.SeatRef{Handle: "growth", Name: "Growth"}, standingLane, want,
-		seataccess.Observed{}, got, time.Now())
+		got, time.Now())
 	if answer.Holds != seataccess.HoldsOwn || !strings.Contains(answer.Said, "Google Play refuses its calls") ||
 		answer.Problem == nil || !strings.Contains(answer.Problem.Body, "not added") || answer.Name != standingEmail {
 		t.Fatalf("the box before it is added: %+v", answer)
@@ -210,9 +210,9 @@ func TestAStandingIdentityIsReadAlikeNamedAsItIsAndDroppedWhereItReached(t *test
 	if !got.Kept() || got.Status() != seataccess.IdentityReady {
 		t.Fatalf("a dry run did not read the added identity: %+v", got)
 	}
-	want, _ := seataccess.DesiredOf(&c.Roles[0], standingLane)
+	want, _ := seataccess.DesiredOf(c, &c.Roles[0], standingLane)
 	answer := seataccess.IdentityOf(v, c, seataccess.SeatRef{Handle: "growth"}, standingLane, want,
-		seataccess.Observed{}, got, time.Now())
+		got, time.Now())
 	if answer.Guide == nil || answer.Guide.Name != standingEmail || answer.Guide.Steps[0].Copy.Value != standingEmail {
 		t.Errorf("the guide names %+v, want the identity that exists", answer.Guide)
 	}
@@ -235,14 +235,14 @@ func TestAGettingReadyIdentityIsThePersonsOnceGoogleCanFindIt(t *testing.T) {
 	t.Parallel()
 	v := &standingVendor{}
 	c := playCompany(true)
-	want, _ := seataccess.DesiredOf(&c.Roles[0], standingLane)
+	want, _ := seataccess.DesiredOf(c, &c.Roles[0], standingLane)
 	made := time.Date(2026, 11, 25, 6, 0, 0, 0, time.UTC)
 	rec := &seataccess.IdentityRecord{Attempt: &seataccess.IdentityCheck{Status: seataccess.IdentityPreparing,
 		ReadyAt: made.Add(2 * time.Minute), Said: "Google Play can find it in about a minute.",
 		Entries: []seataccess.IdentityEntry{{ID: "com.acme.app", Name: "Acme", Group: "Acme Studio",
 			State: seataccess.EntryMissing, GroupURL: "https://play.example/acme"}}}}
 	seat := seataccess.SeatRef{Handle: "growth", Name: "Growth"}
-	early := seataccess.IdentityOf(v, c, seat, standingLane, want, seataccess.Observed{}, rec, made.Add(time.Minute))
+	early := seataccess.IdentityOf(v, c, seat, standingLane, want, rec, made.Add(time.Minute))
 	if early.Status != seataccess.IdentityPreparing || early.Problem != nil ||
 		!strings.HasPrefix(early.Said, "Getting ready: ") || !early.Guide.ReadyAt.Equal(made.Add(2*time.Minute)) {
 		t.Fatalf("a minute after it was made: %+v", early)
@@ -251,7 +251,7 @@ func TestAGettingReadyIdentityIsThePersonsOnceGoogleCanFindIt(t *testing.T) {
 		len(g.Wider.Links) != 1 || g.Wider.Links[0].Label != "Acme Studio" {
 		t.Errorf("the guide's entries %+v, wider %+v", g.Entries, g.Wider)
 	}
-	later := seataccess.IdentityOf(v, c, seat, standingLane, want, seataccess.Observed{}, rec, made.Add(3*time.Minute))
+	later := seataccess.IdentityOf(v, c, seat, standingLane, want, rec, made.Add(3*time.Minute))
 	if later.Status != seataccess.IdentityNone || !later.Guide.ReadyAt.IsZero() {
 		t.Errorf("three minutes after it was made: %+v", later)
 	}

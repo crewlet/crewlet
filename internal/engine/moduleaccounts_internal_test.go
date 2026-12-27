@@ -25,7 +25,8 @@ func whoIs(e *Engine, id string) string {
 
 // WHO AN AGENT IS AT AN APP REACHES THE NODES THAT TAKE ITS EVENTS: from the
 // token pasted for it, signed in with on one node, to the registry of every
-// node, with no revision of the company, and into each later registry of it.
+// node, with no revision of the company, and into each later registry of it. A
+// node that starts later has nothing but the first answer of its watch to go by.
 func TestWhoAnAgentSignsInAsIsKnownWhereItsEventsArrive(t *testing.T) {
 	t.Parallel()
 	url := deskServer(t)
@@ -48,6 +49,12 @@ func TestWhoAnAgentSignsInAsIsKnownWhereItsEventsArrive(t *testing.T) {
 	if got := whoIs(e, "U-ada"); got != "ada" {
 		t.Errorf("once the company was applied again, her account is %q's", got)
 	}
+
+	e.stopModuleAccounts()
+	e.notify.accounts = nil
+	e.refreshParties(t.Context(), e.Company())
+	e.startModuleAccounts(t.Context())
+	waitFor(t, "a node that starts later to know her", func() bool { return whoIs(e, "U-ada") == "ada" })
 
 	runs(t, e, atDesk(url, "false"), moduletest.Desk)
 	adaAtDesk(t, e)

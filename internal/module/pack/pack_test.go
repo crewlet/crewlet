@@ -6,10 +6,12 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/module/pack"
 )
 
@@ -211,6 +213,56 @@ func TestAnArchiveThatIsNoPackageIsRefused(t *testing.T) {
 				t.Error("a refused package still handed out files")
 			}
 		})
+	}
+}
+
+// TestADefinitionAndItsPackageAgreeOnAProgram holds that nobody installs a program
+// the page of its module says nothing about, nor a module whose tools ask a program
+// that is not there.
+func TestADefinitionAndItsPackageAgreeOnAProgram(t *testing.T) {
+	with, err := os.ReadFile("../testdata/meter.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	without := []byte(moduletest.Desk)
+	program := whole().Program
+	for name, c := range map[string]struct {
+		definition, program []byte
+		says                string
+	}{
+		"both":                        {with, program, ""},
+		"neither":                     {without, nil, ""},
+		"a program nobody speaks of":  {without, program, "the package holds module.wasm, and its module.yaml says nothing of a program"},
+		"a program that is not there": {with, nil, "its module.yaml has a program, and the package holds no module.wasm"},
+		"a definition that is none":   {[]byte("format: 1\nname: tracker\n"), nil, "its module.yaml:\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := whole()
+			f.Definition, f.Program = c.definition, c.program
+			archive, err := pack.Write(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, files, err := pack.Open(archive)
+			if c.says == "" {
+				if err != nil || d == nil || !reflect.DeepEqual(files, f) || (d.Program != nil) != (c.program != nil) {
+					t.Fatalf("opened as %+v, %v", d, err)
+				}
+				if sum := sha256.Sum256(program); d.Program != nil && d.Program.SHA256 != hex.EncodeToString(sum[:]) {
+					t.Errorf("the definition names its program's file %q", d.Program.SHA256)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), c.says) {
+				t.Errorf("says %v, want %q in it", err, c.says)
+			}
+			if d != nil || !reflect.DeepEqual(files, pack.Files{}) {
+				t.Error("a refused package still handed something out")
+			}
+		})
+	}
+	if _, _, err := pack.Open([]byte("hello")); err == nil || !strings.Contains(err.Error(), "not a gzipped tar") {
+		t.Errorf("what is no archive says %v", err)
 	}
 }
 

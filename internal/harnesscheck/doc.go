@@ -23,7 +23,8 @@
 // another box, remembered there, sent whole just short of the point its box says
 // it compacts at and compacted first at that point; where its session is what shows a
 // note was read, one it compacts right after the note came is read by what the next
-// request held; an account its provider says
+// request held; where its harness waits itself for a shell it left running, a held one
+// asks of it at once; an account its provider says
 // is spent, read as one; and, on the engine's host, the doctor's own probes
 // and every kind of call a phase makes, offered only the tools of its harness's
 // own that its profile states (harnessprofile.HostTools), whose web fetch reaches
@@ -32,13 +33,18 @@
 // session, under every set of its flags, and its first request is held to what the
 // model answers and to what each older release sent (internal/harnesscheck/resumes);
 // a session of its own holds no name the model does not know.
-// What one harness alone does is its runner's suite's, but for three things: what a run
+// What one harness alone does is its runner's suite's, but for eight things: what a run
 // goes by of its harness's own state, Claude Code's approval of imports from outside the
 // run's directory; what Claude Code loads of a checkout it starts in, a plugin of the
-// checkout's own among it, before and after that changed; and which values Hermes takes for a key, of which this build has a list of its
-// own. What a runner reads of its harness's own code is held by a run that says it
-// went without nothing: each says what it did without on its error stream, a name gone
-// from that code among it.
+// checkout's own among it, before and after that changed; and, of Hermes, which values it
+// takes for a key, of which this build has a list of its own, that it calls a provider at the
+// address beside its key, for a model by the name a person wrote, which provider it picks
+// by itself, that a session on an endpoint of a person's own goes on there, that a
+// settings file it saves beside a run's own settings stays one it reads, and how it refuses
+// a session begun with a key since replaced, told from a provider that refuses the request.
+// What a runner reads of its harness's own code is held by a run that says it went without
+// nothing: each says what it did without on its error stream, a name gone from that code
+// among it.
 //
 // A HARNESS IS SET UP AS ITS VENDOR'S OWN SERVICE HAS IT where a stand-in would
 // have it do less: its tool search on, a model of its own list named. What keeps

@@ -167,7 +167,7 @@ func (w *Workspace) Root() string { return w.root }
 // the version probe, the login status, the device sign-in, the token-minting
 // command, and on darwin the credential store's commands — made 0700 on first
 // use: <root>/captures. Each file is unlinked before its child starts
-// ([startChild]), so the directory holds nothing between them, and nothing a
+// ([childrun.Start]), so the directory holds nothing between them, and nothing a
 // crash could leave.
 func (w *Workspace) capturesDir() (string, error) {
 	dir := filepath.Join(w.root, "captures")
@@ -195,6 +195,18 @@ func (w *Workspace) SeatDir(seat string) string {
 func (w *Workspace) KeySeatDir(seat, entry string) string {
 	return filepath.Join(w.root, "key-seats", seatSlug(seat), seatSlug(entry))
 }
+
+// boxHomes and keyBoxHomes are the directories, under the workspace's root, of the homes
+// for boxes ([Workspace.AcquireForBox]): those a login is kept in, which a sweep looks
+// through as it does through the seats', and those of the entries that sign in with a key.
+const (
+	boxHomes    = "boxes"
+	keyBoxHomes = "key-boxes"
+)
+
+// mostBoxHomes is how many of either a workspace makes. No machine has room for as many
+// boxes at once, so what ends there is a search past homes whose login cannot be carried out.
+const mostBoxHomes = 64
 
 // loginHome is the home every `crewlet llm` auth command runs the harness in,
 // rebuilt from the shared login for each one — see
@@ -324,9 +336,19 @@ type Checkout struct {
 
 	ws   *Workspace
 	seat *seatState
+	// names is what the call's environment names beside its entry's ([Provider.stateSignIn]).
+	names map[string]string
+
+	// says is what the call's command names of its provider ([Provider.stateSignIn]).
+	says []string
 	// keyed is a key home's checkout ([Workspace.AcquireForKey]), which
 	// carries nothing out.
 	keyed bool
+	// boxed is a checkout whose run is made in a box ([Workspace.AcquireForBox]): the
+	// home and the directory are what the box is given, at the same paths there.
+	boxed bool
+	// turn says that the checkout holds its home's one turn ([seatState.turn]).
+	turn bool
 	// record is where the seat's open generation is kept on disk.
 	record string
 	// store is the generation's way back out for a login held in the harness's
@@ -354,7 +376,7 @@ func (w *Workspace) Acquire(ctx context.Context, seat, callID string, store logi
 	dir := w.SeatDir(seat)
 	stopper, _ := store.(daemonStopper)
 	checkout, err := w.checkOut(ctx, dir, callID, func(state *seatState) error {
-		return w.openGeneration(ctx, seatSlug(seat), dir, state, store, stopper)
+		return w.openGeneration(ctx, seatSlug(seat), dir, seatLockWait, state, store, stopper)
 	})
 	if err != nil {
 		return nil, err
@@ -380,7 +402,7 @@ func (w *Workspace) AcquireForKey(
 ) (*Checkout, error) {
 	dir := w.KeySeatDir(seat, entry)
 	checkout, err := w.checkOut(ctx, dir, callID, func(state *seatState) error {
-		return w.openKeyGeneration(ctx, dir, state, stopper)
+		return w.openKeyGeneration(ctx, dir, seatLockWait, state, stopper)
 	})
 	if err != nil {
 		return nil, err
@@ -389,6 +411,67 @@ func (w *Workspace) AcquireForKey(
 	checkout.stopper = stopper
 	return checkout, nil
 }
+
+// AcquireForBox prepares what one run in a box is given ([Provider.Boxed]): a home that
+// no other run has, with the shared login in it, or for an entry that signs in with a key
+// (entry, "" for one that does not) with none, and the call's own directory.
+//
+// NO SEAT'S HOME: a call on this machine may be running in that one, and what comes back
+// of a box's login would land under it.
+//
+// NUMBERED, AND USED AGAIN: a home for each run would leave its lock behind for ever,
+// since a file that is locked is never unlinked (package flock). The first that is free
+// is taken, nobody waited for, so there are as many as ever ran at once. One whose last
+// login could not be carried out is PASSED OVER, kept for a sweep to try again: another
+// home is as good, where a seat has one alone.
+func (w *Workspace) AcquireForBox(ctx context.Context, entry, callID string, store loginStore) (*Checkout, error) {
+	root := filepath.Join(w.root, boxHomes)
+	if entry != "" {
+		root = filepath.Join(w.root, keyBoxHomes, seatSlug(entry))
+	}
+	var kept error
+	for n := range mostBoxHomes {
+		name := strconv.Itoa(n)
+		dir, slug := filepath.Join(root, name), boxHomes+"/"+name
+		state := w.seatState(dir)
+		if entry == "" && !w.sweepDue(slug) {
+			continue
+		}
+		select {
+		case state.turn <- struct{}{}:
+		default:
+			continue
+		}
+		checkout, err := w.checkOut(ctx, dir, callID, func(share *seatState) error {
+			if entry != "" {
+				return w.openKeyGeneration(ctx, dir, 0, share, nil)
+			}
+			return w.openGeneration(ctx, slug, dir, 0, share, store, nil)
+		})
+		if err == nil {
+			checkout.boxed, checkout.turn, checkout.keyed = true, true, entry != ""
+			checkout.record, checkout.store = filepath.Join(dir, generationFile), store
+			return checkout, nil
+		}
+		<-state.turn
+		var busy *hostbox.LockWaitError
+		var stuck *carryOutError
+		switch {
+		case errors.As(err, &busy):
+		case errors.As(err, &stuck) && ctx.Err() == nil:
+			kept = err
+			log.WarnContext(ctx, "harness_carry_out_failed", "provider", store.providerKey(), "agent", w.harness,
+				"seat", slug, "error", err)
+		default:
+			return nil, err
+		}
+	}
+	return nil, errors.Join(fmt.Errorf("harness: none of the %d homes for boxes in %q is free", mostBoxHomes, root), kept)
+}
+
+// dir is the checkout's share of the workspace: its home, its cache and its call's
+// directory, and nothing of another's.
+func (c *Checkout) dir() string { return filepath.Dir(c.Home) }
 
 // checkOut is the part of a checkout the two kinds of home share: the call's
 // own working directory, prepared, and the seat's generation opened by open
@@ -470,7 +553,8 @@ func (w *Workspace) checkOut(
 		}
 	}
 	state.inflight++
-	return &Checkout{Home: home, Cache: cache, Work: work, ws: w, seat: state}, nil
+	return &Checkout{Home: home, Cache: cache, Work: work, ws: w, seat: state,
+		turn: w.profile.HomeDaemon != nil}, nil
 }
 
 // openKeyGeneration is the first call into a key home taking its generation
@@ -480,8 +564,10 @@ func (w *Workspace) checkOut(
 // profile's, then a key home's own over them
 // ([harnessprofile.Profile.KeySeedFiles]). On success the lock is the seat's to
 // hold until its last call is out.
-func (w *Workspace) openKeyGeneration(ctx context.Context, dir string, state *seatState, stopper daemonStopper) error {
-	release, err := w.lockSeat(ctx, dir)
+func (w *Workspace) openKeyGeneration(
+	ctx context.Context, dir string, wait time.Duration, state *seatState, stopper daemonStopper,
+) error {
+	release, err := w.lockSeat(ctx, dir, wait)
 	if err != nil {
 		return err
 	}
@@ -504,12 +590,12 @@ func (w *Workspace) openKeyGeneration(ctx context.Context, dir string, state *se
 // home — see [Workspace.Acquire]. On success the lock is the seat's to hold
 // until its last call is out; on failure it is let go.
 func (w *Workspace) openGeneration(
-	ctx context.Context, slug, dir string, state *seatState, store loginStore, stopper daemonStopper,
+	ctx context.Context, slug, dir string, wait time.Duration, state *seatState, store loginStore, stopper daemonStopper,
 ) (err error) {
 	home := filepath.Join(dir, "home")
 	cache := filepath.Join(dir, "cache")
 	record := filepath.Join(dir, generationFile)
-	release, err := w.lockSeat(ctx, dir)
+	release, err := w.lockSeat(ctx, dir, wait)
 	if err != nil {
 		return err
 	}
@@ -571,7 +657,7 @@ func (c *Checkout) Release(ctx context.Context) error {
 		return nil
 	}
 	c.released = true
-	if c.ws.profile.HomeDaemon != nil {
+	if c.turn {
 		// Let go after everything below, the generation's lock included.
 		defer func() { <-c.seat.turn }()
 	}
@@ -1232,8 +1318,8 @@ func (w *Workspace) carryFailed(slug string) time.Duration {
 	return wait
 }
 
-// sweep carries out every OTHER seat's open idle generation (a failed release,
-// or a process that ended mid-call) before the calling seat seeds.
+// sweep carries out every OTHER open idle generation, a seat's or a box's home's (a
+// failed release, or a process that ended mid-call), before the caller's home is seeded.
 //
 // IDLE IS THE SEAT'S GENERATION LOCK, taken without waiting: a takeable flock
 // means no call runs in the home, in this process or another.
@@ -1244,12 +1330,19 @@ func (w *Workspace) carryFailed(slug string) time.Duration {
 // pattern reads `[`, `*`, `?` as syntax. A listing failing but for a missing
 // directory is logged (`harness_sweep_failed`).
 func (w *Workspace) sweep(ctx context.Context, store loginStore, own string) {
+	w.sweepHomes(ctx, store, "seats", "", own)
+	w.sweepHomes(ctx, store, boxHomes, boxHomes+"/", own)
+}
+
+// sweepHomes is [Workspace.sweep] of the homes in one directory, each known by its name
+// after prefix.
+func (w *Workspace) sweepHomes(ctx context.Context, store loginStore, homes, prefix, own string) {
 	who := ""
 	if store != nil {
 		who = store.providerKey()
 	}
-	seats := filepath.Join(w.root, "seats")
-	entries, err := os.ReadDir(seats)
+	homes = filepath.Join(w.root, homes)
+	entries, err := os.ReadDir(homes)
 	if err != nil {
 		if !os.IsNotExist(err) {
 			log.WarnContext(ctx, "harness_sweep_failed", "provider", who, "agent", w.harness,
@@ -1258,11 +1351,11 @@ func (w *Workspace) sweep(ctx context.Context, store loginStore, own string) {
 		return
 	}
 	for _, entry := range entries {
-		slug := entry.Name()
+		slug := prefix + entry.Name()
 		if !entry.IsDir() || slug == own || !w.sweepDue(slug) {
 			continue
 		}
-		dir := filepath.Join(seats, slug)
+		dir := filepath.Join(homes, entry.Name())
 		record := filepath.Join(dir, generationFile)
 		if _, err := os.Lstat(record); os.IsNotExist(err) {
 			// Nothing open; any other failure to look is the carry's to
@@ -1754,8 +1847,10 @@ const seatLockWait = auxiliaryTimeout + hostbox.CredentialLockWait + time.Second
 // waiting ([Workspace.sweep]), and an flock is one per open file description, so
 // a sweep in this process and one in another exclude a running generation
 // alike, and a generation whose process died holds nothing.
-func (w *Workspace) lockSeat(ctx context.Context, dir string) (func(), error) {
-	return hostbox.LockFile(ctx, filepath.Join(dir, seatLockFile), seatLockWait, seatHolder)
+//
+// wait is [seatLockWait], or none for a home that another is as good as.
+func (w *Workspace) lockSeat(ctx context.Context, dir string, wait time.Duration) (func(), error) {
+	return hostbox.LockFile(ctx, filepath.Join(dir, seatLockFile), wait, seatHolder)
 }
 
 // seatHolder is who keeps a seat's generation lock past [seatLockWait]: a

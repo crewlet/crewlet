@@ -123,8 +123,8 @@ const (
 	KindHandle Kind = "handle"
 
 	// KindEmail is an address an account is identified by. Distinct from
-	// KindText because free text may legitimately hold a space (a Datadog
-	// role is "Datadog Read Only Role") and an address never can: a
+	// KindText because free text may legitimately hold a space (a
+	// role is "Read only") and an address never can: a
 	// trailing one off a copy is invisible in the box and authenticates as
 	// nobody.
 	KindEmail Kind = "email"
@@ -278,12 +278,12 @@ type Requirement struct {
 	// Connect marks a requirement as one of the few that ESTABLISH the
 	// connection, rather than one that configures what happens over it.
 	//
-	// Which seat a Datadog alert wakes is not decided while pasting an API
+	// Which seat an alert wakes is not decided while pasting an API
 	// key, so these fields LEAD the form, with a rule under them. An
 	// ordering, not VISIBILITY: the form is the same one in both directions.
 	//
 	// NOT the same as Required: a connect field can be optional to the
-	// integration (Datadog routes alerts with no keys) and still be what you
+	// integration (GitLab wakes agents with no token) and still be what you
 	// are asked for when you press Connect.
 	Connect bool `json:"connect,omitempty"`
 
@@ -321,8 +321,7 @@ type Requirement struct {
 	// A SUGGESTION, never a stored value: nothing is written until
 	// somebody submits, so a default that turns out to be wrong is one
 	// they change rather than one they have to discover. It exists for
-	// the field whose answer is the same for most companies — Datadog's
-	// region is US1 for most of them — where "Choose one" makes everybody
+	// the field whose answer is the same for most companies, where "Choose one" makes everybody
 	// answer a question that has an obvious answer.
 	Default string `json:"default,omitempty"`
 
@@ -370,8 +369,7 @@ type Requirement struct {
 
 	// CheckWith names the other fields of the same list that a check of
 	// this credential is made with, for a vendor that proves several
-	// values in one check (Datadog's API and application keys, against
-	// their region).
+	// values in one check (an API key and a secret key, against their region).
 	//
 	// Set on a [Requirement.Checkable] field only. A form offers one Test
 	// control for the group, enabled once every named field has a value.
@@ -560,6 +558,24 @@ func (r Requirement) MarshalJSON() ([]byte, error) {
 		out.Value = strings.TrimSpace(r.Stored)
 	}
 	return json.Marshal(out)
+}
+
+// UnmarshalJSON reads a requirement as MarshalJSON wrote it, its current value
+// back in Stored. Without it a list read off the wire holds no answer, and what
+// is asked under one answer alone ([Requirement.Asked]) goes by the default.
+func (r *Requirement) UnmarshalJSON(raw []byte) error {
+	type wire Requirement // no method of its own, so this one is not called again
+	if err := json.Unmarshal(raw, (*wire)(r)); err != nil {
+		return err
+	}
+	var current struct {
+		Value string `json:"value"`
+	}
+	if err := json.Unmarshal(raw, &current); err != nil {
+		return err
+	}
+	r.Stored = current.Value
+	return nil
 }
 
 // IsReference reports a value that is WHOLLY a `${VAR}`, and is therefore a

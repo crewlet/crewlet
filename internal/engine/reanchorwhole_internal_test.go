@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -151,6 +152,136 @@ func TestAReanchorIsRefusedWhileAPeerReanchoredAnotherLog(t *testing.T) {
 			trimBelow(t, e.backends, tracker, appendEvictionOf(t, s, tracker, "op-evict-d", "node-d"))
 		}
 	}
+}
+
+// NOR WHERE THIS NODE NEVER READ A RECORD OF THAT OTHER LOG: each of the two would have re-anchored one, and neither
+// could adopt from the other. ONLY A LOG THAT A PEER RE-ANCHORED COUNTS, so one that nobody did, as a release adds it,
+// refuses nothing. Nor does one whose peer is evicted. And where that log takes no eviction from this node, whose next
+// record a trim may take, the force flag goes on, or a last node would have no way left: unless the log holds a word on
+// the peer, by which an eviction does count.
+//
+// Where that log's floor can't be read, nothing tells whether an eviction counts, and the answer says that.
+//
+// Mutations: leave out a log on which this node has no checkpoint; leave the trim's floor out; leave the word out; take
+// an unread floor for one that lets every eviction through; say it of a peer that the log holds a word on.
+func TestALogThatThisNodeNeverReadCountsOnceAPeerReanchoredIt(t *testing.T) {
+	t.Parallel()
+	front := &floorsUnreadAtTimes{}
+	e, _ := aRunningNodeOver(t, nativeCleanupCompany, Options{}, func(back *Backends) {
+		front.fleetRegister = back.Fleet
+		back.Fleet = front
+	})
+	quietRetention(t, e)
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	tracker, pages := s.Domain(worklet.Domain{}.Name()), s.Domain(doclet.Domain{}.Name())
+	if _, _, err := e.native.Load().pages.EnsureContainer(t.Context(), testActivation, "ENG", "Engineering", "here"); err != nil {
+		t.Fatalf("a page write: %v", err)
+	}
+	s.haltApplier(tracker.domain.Name()) // so that what is appended stays unread
+	appendEvictionOf(t, s, tracker, "op-1", "node-x")
+	if _, found, err := statelog.CheckpointOf(t.Context(), s.estate().Reader(), tracker.spec.Name); err != nil || found {
+		t.Fatalf("this node has a checkpoint on the tracker's log: %v (%v), want none", found, err)
+	}
+	stats, err := tracker.log.Stats(t.Context())
+	if err != nil {
+		t.Fatalf("read the tracker's log: %v", err)
+	}
+	stands := func(gen uint32) func() {
+		return func() {
+			if err := e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-b", At: time.Now().UTC(),
+				Domains: map[string]coord.DomainPosition{tracker.domain.Name(): {Generation: gen, Seq: 1, AppliedThrough: 1,
+					StreamCreatedAt: stats.CreatedAt}}}); err != nil {
+				t.Fatalf("publish node-b's row: %v", err)
+			}
+		}
+	}
+	const named, force = "node-b already re-anchored ", "a trim may take the next record they would read"
+	doubt := "The floor that the trim published of " + tracker.spec.Name + " couldn't be read"
+	removeIt := "The trim's row for " + tracker.spec.Name + " is damaged and stays so until its key is removed"
+	cantRead := func(domain string) func() { return func() { front.unread.Store(&domain) } }
+	for _, step := range []struct {
+		what              string
+		do                func()
+		says, past, blind bool
+	}{
+		{"node-b re-anchored nothing", stands(0), false, false, false},
+		{"node-b re-anchored the tracker's log", stands(1), true, false, false},
+		{"that log's floor can't be read", cantRead(tracker.domain.Name()), true, false, true},
+		{"it can again", cantRead(""), true, false, false},
+		{"a trim may take that log's first record", func() {
+			if err := e.backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: tracker.domain.Name(), TrimTo: 2, Floor: 2,
+				RemovedFrom: stats.CreatedAt, At: time.Now().UTC(), By: "node-b"}); err != nil {
+				t.Fatalf("publish the floor: %v", err)
+			}
+		}, true, true, false},
+		{"that floor can't be read", cantRead(tracker.domain.Name()), true, false, true},
+		{"the log holds a word on node-b", func() {
+			appendEvictionOf(t, s, tracker, "op-2", "node-b")
+			appendReadmission(t, tracker, "op-3", "node-b")
+		}, true, false, false},
+		{"it can again, with that word on it", cantRead(""), true, false, false},
+		{"node-b is evicted", func() { appendEvictionOf(t, s, tracker, "op-4", "node-b") }, false, false, false},
+	} {
+		step.do()
+		view, err := e.ReanchorStatus(t.Context(), pages.spec.Name)
+		if err != nil || strings.Contains(view.Splitting, named+tracker.spec.Name) != step.says ||
+			strings.Contains(view.Splitting, force) != step.past || !step.says && view.Splitting != "" ||
+			strings.Contains(view.Splitting, doubt) != step.blind || strings.Contains(view.Splitting, removeIt) != step.blind ||
+			strings.Contains(view.Splitting, "in a minute") {
+			t.Errorf("once %s the status of the pages' log says %q (%v), want node-b named: %v, the force flag: %v, "+
+				"and the floor's doubt with what ends it: %v", step.what, view.Splitting, err, step.says, step.past, step.blind)
+		}
+	}
+	// NOR IS IT LEFT OUT WHERE THERE IS NOTHING TO RE-ANCHOR on the log asked about, a peer having done so: what says
+	// that sends the operator to evict it there.
+	own, err := pages.log.Stats(t.Context())
+	if err != nil {
+		t.Fatalf("read the pages' log: %v", err)
+	}
+	if err := e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-c", At: time.Now().UTC(),
+		Domains: map[string]coord.DomainPosition{pages.domain.Name(): {Generation: 1, Seq: 1, AppliedThrough: 1,
+			StreamCreatedAt: own.CreatedAt}}}); err != nil {
+		t.Fatalf("publish node-c's row: %v", err)
+	}
+	doubt = "The floor that the trim published of " + pages.spec.Name + " couldn't be read"
+	for _, unread := range []string{"", pages.domain.Name()} {
+		cantRead(unread)()
+		view, err := e.ReanchorStatus(t.Context(), pages.spec.Name)
+		if err != nil || !strings.Contains(view.Refusal, `"node-c" has re-anchored it past this node`) ||
+			strings.Contains(view.Refusal, doubt) != (unread != "") {
+			t.Errorf("with the floor of %q unread the pages' status says %+v (%v), want node-c named and that doubt if "+
+				"it's the pages'", unread, view, err)
+		}
+	}
+	// BOTH AT ONCE, as the verb says it: the other log's floor is named in the refusal, not in the split alone.
+	appendReadmission(t, tracker, "op-5", "node-b")
+	stands(1)()
+	if err := e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-d", At: time.Now().UTC(),
+		Domains: map[string]coord.DomainPosition{tracker.domain.Name(): {Generation: 1, Seq: 1, AppliedThrough: 1,
+			StreamCreatedAt: stats.CreatedAt}}}); err != nil {
+		t.Fatalf("publish node-d's row: %v", err)
+	}
+	cantRead(tracker.domain.Name())()
+	view, err := e.ReanchorStatus(t.Context(), pages.spec.Name)
+	if err != nil || !strings.Contains(view.Refusal, `"node-c" has re-anchored it past this node`) ||
+		!strings.Contains(view.Refusal, removeIt) {
+		t.Errorf("with the tracker's floor unread the refusal over the pages' log says %+v (%v), want that floor named", view,
+			err)
+	}
+}
+
+// floorsUnreadAtTimes is a fleet whose floor of the domain that unread names doesn't decode.
+type floorsUnreadAtTimes struct {
+	fleetRegister
+	unread atomic.Pointer[string]
+}
+
+func (f *floorsUnreadAtTimes) Floor(ctx context.Context, domain string) (coord.TrimFloor, bool, error) {
+	if unread := f.unread.Load(); unread != nil {
+		return (&oneFloorUnread{fleetRegister: f.fleetRegister, domain: *unread}).Floor(ctx, domain)
+	}
+	return f.fleetRegister.Floor(ctx, domain)
 }
 
 // A LOG THAT TAKES NO EVICTION FROM THIS NODE is one a restore left behind its rows, by where

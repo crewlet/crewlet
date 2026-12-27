@@ -310,7 +310,7 @@ export function screenFor(route: Resolved): ReactNode {
     case "integrations":
       // ONE PAGE FOR EVERY SELECTION, never keyed on it: the directory holds
       // its place and its readings while the detail beside it changes.
-      return <Integrations kind={route.kind} />;
+      return <Integrations kind={route.kind} module={route.module} />;
     case "atlas":
       return <Atlas />;
     case "atlas-changes":
@@ -514,6 +514,9 @@ function Screen({ where, path }: { where: Route; path: string[] }) {
   // open — and its own read decides, refusing anybody it names no ask to in
   // the same words it refuses an item that does not exist.
   if (where.screen === "item") return screenFor(where);
+  // A MEET IS OPEN TO WHOEVER LEADS AN AGENT IT NAMES, where the list of every
+  // meet is an admin's: its own read decides, and refuses anybody else.
+  if (where.screen === "meets" && where.id) return screenFor(where);
   // A WORKSPACE OR SECTION CLOSED TO THE READER is its refusal and nothing
   // else — see `GrantRequired` — decided by the rule every lock the
   // navigation draws is decided by (`nav.ts`'s `closedBy`, over

@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/mcp/catalogue"
 	"github.com/crewlet/crewlet/internal/org"
@@ -152,9 +153,8 @@ type MCPApproval struct {
 	Seat     string `json:"seat"`
 	TurnID   string `json:"turn_id"`
 	LaunchID string `json:"launch_id"`
-	// Item is the key of the work item the run was on, null where it was on
-	// none.
-	Item *string `json:"item"`
+	// WorkItem is the work item the run was on, null where it was on none.
+	WorkItem *types.WorkItem `json:"work_item"`
 	// Acting is the decision the call carries out: the newest question the
 	// seat asked on that item which a person answered; null for none.
 	Acting *sandbox.HeldAct `json:"acting"`
@@ -463,11 +463,7 @@ func (s Sources) mcpApprovals(ctx context.Context) ([]MCPApproval, error) {
 		}
 		row := MCPApproval{ID: held.ID, At: held.HeldAt, Server: held.Server, Tool: held.Tool,
 			Raw: held.Raw, Digest: held.Digest, Seat: run.AgentHandle, TurnID: run.TurnID,
-			LaunchID: run.LaunchID, Status: MCPApprovalWaiting, Acting: held.Acting}
-		if item := run.WorkItem; item != nil {
-			key := cmp.Or(item.Key, item.ID)
-			row.Item = &key
-		}
+			LaunchID: run.LaunchID, WorkItem: run.WorkItem, Status: MCPApprovalWaiting, Acting: held.Acting}
 		if run.Answer != nil {
 			row.Status = MCPApprovalAnswered
 			at := run.Answer.RecordedAt
@@ -526,6 +522,9 @@ func (s Sources) mcpStatusOf(leases []coord.Lease, records map[string]coord.Node
 			r.reported = true
 			r.servers = make(map[string]coord.MCPServerStatus, len(record.MCP))
 			for _, m := range record.MCP {
+				if _, ofModule := m.Connection(); ofModule {
+					continue // an installed app's, which its connection's page speaks for
+				}
 				r.servers[m.Server] = m
 			}
 		}

@@ -542,14 +542,22 @@ func TestACutListOfUnlistedKeysIsCountedPastWhatItNames(t *testing.T) {
 
 // A SERVER ONLY A NODE KNOWS STAYS VISIBLE: a node on an older revision still
 // runs a server this node's configuration removed, and that is the one row an
-// operator who just removed it is looking for.
+// operator who just removed it is looking for. One of a connection's is none of
+// the company's, and its own page tells of it.
 func TestAServerOnlyANodeReportsIsListedAsUnconfigured(t *testing.T) {
 	t.Parallel()
 	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{
-		MCP: []coord.MCPServerStatus{{Server: "retired", Shared: true, Started: 1, Tools: 3}},
+		MCP: []coord.MCPServerStatus{{Server: "retired", Shared: true, Started: 1, Tools: 3},
+			{Server: coord.ConnectionServer("desk", "search"), Failed: 1}},
 	})
-	row := serverRow(t, askMCPStatus(t, mcpSources(t, backend)), "retired")
+	answer := askMCPStatus(t, mcpSources(t, backend))
+	for _, row := range answer.Servers {
+		if strings.HasPrefix(row.Name, "desk") {
+			t.Errorf("a connection's server is listed among the company's: %+v", row)
+		}
+	}
+	row := serverRow(t, answer, "retired")
 	if row.Configured || row.State != queries.MCPRunning || !row.Shared {
 		t.Errorf("retired = %+v, want a running server the configuration does not carry", row)
 	}
@@ -686,13 +694,15 @@ func TestTheToolsScreenReadsWhatTheServerStatusSends(t *testing.T) {
 	body := asMap(t, raw)
 	holdShape(t, "McpServersStatusAnswer", []map[string]any{body}, false)
 	holdShape(t, "McpApproval", rowsOf(t, body["approvals"]), false)
-	var acting []map[string]any
-	for _, row := range rowsOf(t, body["approvals"]) {
-		if a, ok := row["acting"].(map[string]any); ok {
-			acting = append(acting, a)
+	for field, shape := range map[string]string{"acting": "McpApprovalActing", "work_item": "McpApprovalItem"} {
+		var held []map[string]any
+		for _, row := range rowsOf(t, body["approvals"]) {
+			if v, ok := row[field].(map[string]any); ok {
+				held = append(held, v)
+			}
 		}
+		holdShape(t, shape, held, false)
 	}
-	holdShape(t, "McpApprovalActing", acting, false)
 	holdShape(t, "McpStatusNode", rowsOf(t, body["nodes"]), false)
 	servers := rowsOf(t, body["servers"])
 	holdShape(t, "McpServerStatus", servers, false)

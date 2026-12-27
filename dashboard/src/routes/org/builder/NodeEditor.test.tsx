@@ -33,9 +33,15 @@ import {
 import { Callout } from "@crewlethq/ui";
 import { AVATAR_CHARACTERS } from "~/contract/avatar.ts";
 import { drawnClasses, isDrawnAs } from "~/testing.tsx";
+import { PEOPLED_DESK, withDesks } from "~/routes/settings/integrations/moduleFixtures.ts";
+import { engineAnswer, stubEngine } from "~/test/settingsScreen.tsx";
 import { afterMicrotasks } from "~/test/settle.ts";
+import { ADMIN_VIEWER } from "~/test/viewer.ts";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 function edit(
   state: BuilderState,
@@ -286,7 +292,7 @@ describe("a lead's draft of one unit", () => {
     company.units![0]!.roles![1]!.integrations = {
       gitlab: { enabled: true, access_level: 30 },
       jira: { enabled: true },
-      datadog: { enabled: false },
+      aws: { enabled: false },
     };
     edit(scopedState(company, "engineering"), "seat:dev");
     tab("Integrations");
@@ -973,7 +979,7 @@ describe("seat fields", () => {
   // THE ADVANCED FACTS ARE FIELDS NOW: the per-phase models on Model, and
   // placement and the executor box's own settings on
   // Advanced. What the builder still does not edit (the box's setup and
-  // environment, the tool credentials, the Datadog fallback) is shown with
+  // environment, the tool credentials, a setting that names it) is shown with
   // where it is edited instead.
   test("the advanced settings are fields, and what stays the document's says where it is edited", () => {
     const doc = fixtureCompany();
@@ -1003,7 +1009,8 @@ describe("seat fields", () => {
       within(section).getByText(label).closest(".crewlet-fact-list__row") as HTMLElement;
     expect(fact("Executor box setup").textContent).toContain("1 variable · up to 40 turns");
     expect(fact("Executor box setup").textContent).toContain("edited in the configuration file");
-    expect(fact("Datadog fallback").textContent).toContain("Another seat");
+    // One that names another seat is not this one's to show.
+    expect(within(section).queryByText(/Who gets a ticket/)).toBeNull();
     expect(section.innerHTML).not.toContain("__redacted__");
   });
 
@@ -1124,6 +1131,41 @@ describe("seat fields", () => {
       tab(label);
       expect(screen.queryByLabelText(labelled("Code access")), label).toBeNull();
     }
+  });
+
+  // AN APP THAT ASKS PEOPLE FOR THEIR ACCOUNT asks here in its own words, with what the
+  // engine said of one under its box; and an account at a connection that is gone stays
+  // until somebody takes it away.
+  test("a person's accounts at connected apps are asked for, and a stale one is there to clear", async () => {
+    stubEngine((call) =>
+      call.path === "/modules"
+        ? engineAnswer({ modules: [PEOPLED_DESK] }, 200)
+        : engineAnswer({}, 404),
+    );
+    const doc = withDesks(fixtureCompany());
+    const contact = { github_login: "dev", accounts: { desk: "jane", old: "o-1" } };
+    doc.units![0]!.roles![1] = { name: "Dev", kind: "human", contact };
+    const said = "no member is called that";
+    const state = checkWithProblems(keyedState(doc), [
+      problemAt(["units", 0, "roles", 1, "contact", "accounts", "desk"], said),
+    ]);
+    const view = edit(state, "seat:dev", {
+      viewer: ADMIN_VIEWER as unknown as NonNullable<HarnessOptions["viewer"]>,
+    });
+    tab("Contact");
+    expect((field("Account at old") as HTMLInputElement).value).toBe("o-1");
+    const desk = (await screen.findByLabelText(labelled("Desk member ID"))) as HTMLInputElement;
+    expect(desk.value).toBe("jane");
+    expect(errorOf(desk)?.textContent).toContain(said);
+    type("Desk member ID", "d-1");
+    type("Desk member ID (desk_eu)", "d-2");
+    type("Account at old", "");
+    expect(field("Account at old")).toBeDefined();
+    apply();
+    expect(seatData(view.state(), "seat:dev").contact).toEqual({
+      github_login: "dev",
+      accounts: { desk: "d-1", desk_eu: "d-2" },
+    });
   });
 });
 
@@ -1361,26 +1403,17 @@ describe("integrations", () => {
     expect(seatData(view.state(), "seat:dev").code).toEqual({ access: "full_access" });
   });
 
-  test("a seat with no chat app of its own says so, and the Datadog fallback is named on its seat", () => {
+  test("a seat with no chat app of its own says so, and a setting that names it is shown on it", () => {
     edit(keyedState(connected()), "seat:sre");
     tab("Integrations");
     expect(screen.getByText(/has no Slack app of its own/)).toBeDefined();
     tab("Advanced");
-    const fallback = () =>
-      screen.getByText("Datadog fallback").closest(".crewlet-fact-list__row")!.textContent;
-    expect(fallback()).toContain("This seat");
+    const named = screen
+      .getByText("Desk: Who gets a ticket nobody owns")
+      .closest(".crewlet-fact-list__row")!.textContent;
+    expect(named).toContain("This seat");
     // Where it is chosen, which is also where the builder asks for a new one.
-    expect(fallback()).toContain("Set it in Integrations.");
-    cleanup();
-
-    // Switched off, Datadog wakes nobody whatever its route_to names, which
-    // is how the engine and the chart read it.
-    const off = connected();
-    off.integrations = { ...off.integrations, datadog: { enabled: false, route_to: "sre" } };
-    edit(keyedState(off), "seat:sre");
-    tab("Advanced");
-    expect(fallback()).toContain("Datadog is off");
-    expect(fallback()).not.toContain("This seat");
+    expect(named).toContain("Set it in Integrations.");
   });
 
   test("no credential reaches the page: not a mask, not a reference, not the literal half of a partial one", () => {

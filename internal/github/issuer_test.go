@@ -157,12 +157,12 @@ func TestAnIssuedTokenIsScopedToThePermissionsAndRepositoriesItWasMintedFor(t *t
 	issuer := &github.Issuer{Now: c.now}
 
 	seat := installedSeat(t, "qa", 9)
-	seat.Permissions, seat.Repos = tierPerms("review", false), []string{"acme/backend"}
+	seat.Permissions, seat.Repos = reviews(), []string{"acme/backend"}
 	reviewer, err := issuer.Token(t.Context(), opts, seat, github.ToolTokenLife)
 	if err != nil {
 		t.Fatalf("issue: %v", err)
 	}
-	seat.Permissions = tierPerms("full_access", false)
+	seat.Permissions = writes()
 	writer, err := issuer.Token(t.Context(), opts, seat, github.ToolTokenLife)
 	if err != nil {
 		t.Fatalf("issue: %v", err)
@@ -175,7 +175,7 @@ func TestAnIssuedTokenIsScopedToThePermissionsAndRepositoriesItWasMintedFor(t *t
 	if again, _ := issuer.Token(t.Context(), opts, seat, github.ToolTokenLife); again.Token != writer.Token {
 		t.Error("one repository spelt differently was minted a second token")
 	}
-	seat.Permissions = tierPerms("full_access", true)
+	seat.Permissions = writesWorkflows()
 	workflows, err := issuer.Token(t.Context(), opts, seat, github.ToolTokenLife)
 	if err != nil {
 		t.Fatalf("issue: %v", err)
@@ -197,7 +197,7 @@ func TestAnIssuedTokenIsScopedToThePermissionsAndRepositoriesItWasMintedFor(t *t
 	}
 	perms, _ := srv.scopes[0]["permissions"].(map[string]any)
 	if perms["contents"] != "read" || perms["pull_requests"] != "write" {
-		t.Errorf("the review mint asked for %v, want the review tier's permissions", perms)
+		t.Errorf("the review mint asked for %v, want the reviewing seat's permissions", perms)
 	}
 	repos, _ := srv.scopes[0]["repositories"].([]any)
 	if len(repos) != 1 || repos[0] != "backend" {
@@ -216,7 +216,7 @@ func TestAnAppThatIsNotInstalledIssuesNothing(t *testing.T) {
 
 	installed := installedSeat(t, "pm", 3)
 	for name, seat := range map[string]github.SeatApp{
-		"no app":        {Handle: "pm", Permissions: tierPerms("read_only", false)},
+		"no app":        {Handle: "pm", Permissions: reads()},
 		"not installed": {Handle: "pm", AppID: 3, Slug: "pm", Key: installed.Key},
 		"no key":        {Handle: "pm", AppID: 3, Slug: "pm", InstallationID: 3},
 	} {
@@ -499,7 +499,7 @@ func TestAManifestGitHubCannotDeliverToHasNoWebhook(t *testing.T) {
 		DeliveryOff: true,
 		RedirectURL: "http://localhost:8200/webhooks/github-app",
 		SetupURL:    "http://localhost:8200/webhooks/github-app?installed=pm",
-		Permissions: tierPerms("review", false),
+		Permissions: reviews(),
 	})
 	// GitHub refuses an unreachable hook, active or not, and events with
 	// no hook, so a local engine's app carries neither.
@@ -511,7 +511,7 @@ func TestAManifestGitHubCannotDeliverToHasNoWebhook(t *testing.T) {
 	}
 	on := github.BuildManifest(github.ManifestOptions{
 		Seat: "pm", DeliveryURL: "https://hooks.example.com/webhooks/github/pm",
-		Permissions: tierPerms("review", false),
+		Permissions: reviews(),
 	})
 	if on.HookAttributes["active"] != true || on.HookAttributes["url"] == nil {
 		t.Errorf("hook = %v, want it active at its address", on.HookAttributes)

@@ -853,8 +853,8 @@ const issuerCheckedStatement = `
 // IssuerCheckedSessions lists every live session an issuer's sign-in opened, by
 // check, a counter's ends left out as [SessionRecord.Live] leaves them. VOUCHED IS
 // WHAT MAKES AN ABSENCE COUNT: false where these rows do not hold every record the
-// log held at end, or one doesn't decode and is left out, so a check whose session
-// isn't listed may yet have one.
+// log held at end, so a check whose session isn't listed may yet have one. One that
+// doesn't decode is listed with no check: whose sign-in it is can't be told.
 func (r *Reader) IssuerCheckedSessions(ctx context.Context, fleet fleettime.Clock, end uint64) (
 	[]IssuerCheckedSession, bool, error) {
 
@@ -892,8 +892,7 @@ func (r *Reader) IssuerCheckedSessions(ctx context.Context, fleet fleettime.Cloc
 			held, err := DecodeSession(doc)
 			if err != nil {
 				readLog.WarnContext(ctx, "iam_session_undecodable", "session", row.Lineage, "error", err.Error())
-				vouched = false
-				continue
+				held = Session{}
 			}
 			row.Check = held.IssuerCheck
 			out = append(out, row)

@@ -336,14 +336,16 @@ func (s *Service) endHeld(r *http.Request, presented session.Validation) Session
 		return SessionOver
 	}
 	lineage := bearer.Lineage.String()
-	announce := false
+	var announce bool
 	switch presented.Row {
 	case session.RowValid, session.RowBehind:
 		announce = true
 	case session.RowStalled:
 		// THE ROWS CANNOT SAY, so the close the person asked for is
 		// recorded and nothing is announced: a row saying this session
-		// ended here would be false if a record had already ended it.
+		// ended here would be false if a record had already ended it. BUT FOR ONE
+		// NOBODY ASKS THE ISSUER ABOUT, which they do hold.
+		announce = errors.Is(presented.Err, session.ErrIssuerUnasked)
 	default:
 		log.DebugContext(r.Context(), "api_sign_out_already_over",
 			"lineage", lineage, "row", string(presented.Row))
@@ -557,6 +559,7 @@ func (s *Service) LogoutOne(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(ctx)
 	owner, live, err := s.directory.SessionStanding(ctx, lineage, s.signer.Clock())
 	if err != nil {
+		log.Log(ctx, auth.UnreadLevel(ctx), "api_sign_out_one_unread", "lineage", lineage, "error", err)
 		auth.UnavailableIdentity(w, err)
 		return
 	}

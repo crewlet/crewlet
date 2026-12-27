@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/modulesapi"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/module"
+	moduleasks "github.com/crewlet/crewlet/internal/module/asks"
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
 	"github.com/crewlet/crewlet/internal/module/storeindex"
@@ -46,7 +48,8 @@ Usage:
   crewlet module add FILE                  Install one from a package file
   crewlet module remove NAME               Remove one
   crewlet module pack DIR [-o FILE]        Write a module's folder as one package file
-  crewlet module push FILE|DIR ADDRESS     Publish a module to a registry, under its version
+  crewlet module push FILE|DIR ADDRESS     Publish a module to a registry, under its version;
+                                           with -check, only say whether it could be
   crewlet module store DIR [ADDRESS]       Check a store's folder; with an address, sign and publish its list
 
 Flags of list, add and remove:
@@ -178,7 +181,7 @@ func offered(ctx context.Context, client *nodeClient, from, as string) (modulesa
 		if err != nil {
 			return offer, err
 		}
-		if _, err := readPackage(archive); err != nil {
+		if _, _, err := pack.Open(archive); err != nil {
 			return offer, fmt.Errorf("%s: %w", from, err)
 		}
 		return offer, client.send(ctx, http.MethodPost, "/modules?"+url.Values{"as": {as}}.Encode(), nil, archive, &offer)
@@ -222,7 +225,8 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 		}
 	}
 	section("Sends requests to", now.Hosts)
-	var secrets, writes, reads, events, reworded []string
+	section("Links people to pages at", now.Links)
+	var secrets, writes, reads, checks, parts, events, reworded []string
 	for _, s := range now.Secrets {
 		whose := "the company's"
 		if s.Agents {
@@ -231,17 +235,61 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 		secrets = append(secrets, s.Label+", "+whose)
 	}
 	for _, t := range now.Tools {
-		if line := t.Name + ": " + t.About; t.Writes {
+		line := t.Name + ": " + t.About
+		if said := t.Asks.Said(); said != "" {
+			line += " " + said
+		}
+		if t.From != "" {
+			line += " Only from the access " + t.From + " up."
+		}
+		if t.Writes {
 			writes = append(writes, line)
 		} else {
 			reads = append(reads, line)
 		}
 	}
 	section("Holds these secrets", secrets)
+	if p := now.People; p != nil {
+		people := []string{p.Label}
+		if p.Mention != "" {
+			people = append(people, "Agents name them there as "+p.Mention)
+		}
+		section("Asks each of your people for", people)
+	}
 	section("Puts in each agent's box", now.Box)
+	section("Signs git in, in each agent's box and as that agent, to", now.Git)
 	section("Connects agents to its own tool servers", now.Servers)
+	if now.Program {
+		section("Runs a program of its own on your nodes", []string{"It sees no files and none of your secrets there, " +
+			"and reaches nothing but the hosts this integration sends requests to."})
+	}
+	if now.Accounts {
+		section("Makes an account for each agent", []string{"It changes what the account may do as you choose for " +
+			"the agent, and turns it off or deletes it with the agent."})
+	}
+	if now.Ends {
+		section("Ends what an agent signs in with", []string{"When you turn the agent off or paste another, it stops " +
+			"working everywhere. Give each agent one of its own."})
+	}
+	if slices.Contains(now.Jobs, moduleasks.JobCodeHost) {
+		section("Answers for the company's code", []string{"The engine reads repositories, changes and checks through it, " +
+			"as your agents there. What it says decides whether a merge or a deployment they ask for can go ahead, " +
+			"and the merge is made through it."})
+	}
 	section("Lets agents change things with", writes)
 	section("Lets agents read with", reads)
+	for _, c := range now.Checks {
+		checks = append(checks, c.Name+": "+c.About)
+	}
+	section("Lets plans and watches look at", checks)
+	for _, p := range now.Atlas {
+		parts = append(parts, p.Label+", as "+p.As)
+	}
+	if slices.Contains(now.Jobs, moduleasks.JobCodeFiles) {
+		parts = append(parts, "What the deploy and dependency files of your repositories say, which the engine reads through it")
+	}
+	section("Adds to the company's atlas", parts)
+	section("Says which of these there are the company's own", now.Owns)
 	for _, e := range now.Events {
 		events = append(events, strings.Join(append([]string{e.Did}, e.Told...), ". "))
 	}
@@ -389,19 +437,6 @@ func moduleRemove(environ config.Source, args []string, stdin io.Reader, stdout,
 
 // ---- the author's half ---------------------------------------------------- //
 
-// readPackage reads a package as the engine will: its files, then its definition.
-func readPackage(archive []byte) (*module.Definition, error) {
-	files, err := pack.Read(archive)
-	if err != nil {
-		return nil, err
-	}
-	d, err := module.Parse(files.Definition)
-	if err != nil {
-		return nil, fmt.Errorf("%s:\n%w", pack.Definition, err)
-	}
-	return d, nil
-}
-
 // packed is a module's package, from its folder or a file packed before.
 func packed(from string) ([]byte, *module.Definition, error) {
 	info, err := os.Stat(from)
@@ -420,7 +455,7 @@ func packed(from string) ([]byte, *module.Definition, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", from, err)
 	}
-	d, err := readPackage(archive)
+	d, _, err := pack.Open(archive)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", from, err)
 	}
@@ -452,17 +487,21 @@ func modulePack(args []string, stdout, stderr io.Writer) error {
 }
 
 func modulePush(environ config.Source, args []string, stdout, stderr io.Writer) error {
-	return pushModule(environ, args, stdout, stderr, registry.New().Push)
+	return pushModule(environ, args, stdout, stderr, registry.New())
 }
 
-// pushModule is [modulePush] over the one call that reaches the registry.
-func pushModule(environ config.Source, args []string, stdout, stderr io.Writer,
-	push func(context.Context, registry.Reference, []byte, registry.Login) error) error {
+// publisher is the registry an author publishes to.
+type publisher interface {
+	Push(ctx context.Context, r registry.Reference, archive []byte, login registry.Login) error
+	Published(ctx context.Context, r registry.Reference, login registry.Login) (string, error)
+}
 
+func pushModule(environ config.Source, args []string, stdout, stderr io.Writer, to publisher) error {
 	from, args := splitSubject(args)
 	address, args := splitSubject(args)
 	fs := flag.NewFlagSet("module push", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	check := fs.Bool("check", false, "say whether this version can be published, and publish nothing")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -486,13 +525,43 @@ func pushModule(environ config.Source, args []string, stdout, stderr io.Writer,
 	r.Version = d.Version
 	user, _ := environ.Lookup(registryUserEnv)
 	token, _ := environ.Lookup(registryTokenEnv)
-	if err := push(context.Background(), r, archive, registry.Login{User: user, Token: token}); err != nil {
+	login := registry.Login{User: user, Token: token}
+	ctx, digest := context.Background(), pack.Digest(archive)
+	if *check {
+		there, err := to.Published(ctx, r, login)
+		switch {
+		case err != nil:
+			return err
+		case there != "" && there != digest:
+			return fmt.Errorf("%s: %w", r, registry.ErrPublished)
+		case there == "":
+			fmt.Fprintf(stdout, "%s isn't published yet\n%s\n", r, digest)
+		default:
+			fmt.Fprintf(stdout, "%s is published already\n%s\n", r, digest)
+		}
+		return nil
+	}
+	if err := to.Push(ctx, r, archive, login); err != nil {
 		if token == "" {
 			return fmt.Errorf("%w\n%s is not set; it and %s are how this command signs in", err, registryTokenEnv, registryUserEnv)
 		}
 		return err
 	}
-	fmt.Fprintf(stdout, "%s\n%s\n", r, pack.Digest(archive))
+	fmt.Fprintf(stdout, "%s\n%s\n", r, digest)
+	return fetchable(ctx, to, r)
+}
+
+// fetchable reads back what was just published as a node does, which has no
+// sign-in: a registry may keep a new repository to its owner, who would hear of
+// it from the first company that can't install the module.
+func fetchable(ctx context.Context, from publisher, r registry.Reference) error {
+	switch there, err := from.Published(ctx, r, registry.Login{}); {
+	case err != nil:
+		return fmt.Errorf("it is published, and reading it back as a node does failed: %w", err)
+	case there == "":
+		return fmt.Errorf("it is published, and %s shows it to nobody without a sign-in, so no node can fetch it: "+
+			"make %s public there, then run this again", r.Host, r.Repository)
+	}
 	return nil
 }
 
@@ -544,5 +613,5 @@ func moduleStore(environ config.Source, args []string, stdout, stderr io.Writer)
 		return err
 	}
 	fmt.Fprintf(stdout, "%s lists %d modules\n", r, len(index.Modules))
-	return nil
+	return fetchable(context.Background(), client, r)
 }

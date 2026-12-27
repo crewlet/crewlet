@@ -72,7 +72,7 @@ roles:
     llm: zulu
     integrations:
       slack:
-        enabled: false
+        enabled: true
         bot_token: "${TOK}"
         signing_secret: "${SIGN}"
     schedules:
@@ -1306,6 +1306,16 @@ func TestTheIntegrationsRoomReadsWhatThisAnswerSends(t *testing.T) {
 	cfg.Integrations.Jira = &config.Jira{
 		URL: "https://jira.example.com", Token: "t", WebhookSecret: "jr",
 	}
+	// AND A CONNECTION TO A MODULE, the one row that names its module and title.
+	desk, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed +
+		"\nintegrations: {desk: {}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Modules, cfg.Integrations.Connections = desk.Modules, desk.Integrations.Connections
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Desk}); err != nil {
+		t.Fatal(err)
+	}
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		Routed:  func(context.Context) []string { return []string{"gitlab"} },
@@ -1420,7 +1430,7 @@ func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 		// Configured, a pass converges it, and it has not reported yet.
 		"ssh": "not_connected",
 		// Nothing configured.
-		"datadog": "not_in_use",
+		"aws": "not_in_use",
 	} {
 		if got := tools[key]["state"]; got != state {
 			t.Errorf("%s rolled up as %v, want %s (%v)", key, got, state, tools[key])
@@ -2310,7 +2320,7 @@ units:
         llm: zulu
         integrations:
           slack:
-            enabled: false
+            enabled: true
             bot_token: "${SLACK_BOT_TOKEN_SWE}"
             signing_secret: "${SLACK_SIGNING_SECRET_SWE}"
     children:
@@ -2321,7 +2331,7 @@ units:
             llm: zulu
             integrations:
               slack:
-                enabled: false
+                enabled: true
                 bot_token: "${SLACK_BOT_TOKEN_SRE}"
 `
 	cfg, err := config.ParseCompany([]byte(doc))
@@ -2489,12 +2499,7 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 	cfg.Integrations.GitLab = &config.GitLab{Enabled: true}
 	cfg.Integrations.Jira = &config.Jira{}
 	cfg.Integrations.Confluence = &config.Confluence{}
-	cfg.Integrations.Datadog = &config.Datadog{Enabled: true, RouteTo: "sre-lead"}
 	cfg.Integrations.Atlassian = &config.Atlassian{OrgID: "acme"}
-	cfg.Integrations.Cloudflare = &config.Cloudflare{Enabled: true}
-	cfg.Integrations.Expo = &config.Expo{Enabled: true}
-	cfg.Integrations.DigitalOcean = &config.DigitalOcean{Enabled: true}
-	cfg.Integrations.Scaleway = &config.Scaleway{Enabled: true}
 	cfg.Integrations.AWS = &config.AWS{Enabled: true}
 	cfg.Integrations.GoogleCloud = &config.GoogleCloud{Enabled: true}
 	cfg.Integrations.GoogleAnalytics = &config.GoogleAnalytics{Enabled: true}
@@ -2535,16 +2540,14 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 // Its API key is a PROVISIONING credential, not a delivery-verification
 // secret, so `secret_usable` and `routes` must be null ("not applicable", which
 // the screen hides), never false, which the dashboard draws as "every delivery
-// is refused" and "routes nowhere". Expo is the same.
+// is refused" and "routes nowhere". AWS is the same.
 func TestTheAtlassianOrganizationClaimsNoIngress(t *testing.T) {
 	t.Parallel()
 	cfg := company(t)
 	cfg.Integrations.Atlassian = &config.Atlassian{
 		OrgID: "f1240761-c455-41b5-a7f5-4a64f9c6e729", APIKey: "${ATLASSIAN_API_KEY}",
 	}
-	cfg.Integrations.Expo = &config.Expo{Enabled: true, Provisioning: &config.ExpoProvisioning{
-		AccountName: "example-org",
-	}}
+	cfg.Integrations.AWS = &config.AWS{Enabled: true}
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		// BOTH KNOWN, so a null here is this surface's own answer rather
@@ -2555,7 +2558,7 @@ func TestTheAtlassianOrganizationClaimsNoIngress(t *testing.T) {
 	}, "integrations", nil))
 
 	rows, _ := body["integrations"].([]any)
-	for _, key := range []string{"atlassian", "expo"} {
+	for _, key := range []string{"atlassian", "aws"} {
 		var org map[string]any
 		for _, row := range rows {
 			if entry, _ := row.(map[string]any); entry["key"] == key {
@@ -2844,7 +2847,6 @@ func TestAnEnabledFalseRowIsAlwaysADeliberatePause(t *testing.T) {
 	cfg.Integrations.Slack = nil
 	cfg.Integrations.GitHub = nil
 	cfg.Integrations.GitLab = nil
-	cfg.Integrations.Datadog = nil
 	eachAuthoredSeat(cfg, func(role *config.Role) {
 		if !role.Seat().IsAgent() {
 			return

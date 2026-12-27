@@ -11,9 +11,28 @@ import (
 type Agent struct {
 	Party
 
+	// Access is nil for a module whose agents are on or off and no more.
+	Access  *Access
 	Box     Box
 	Servers []Server
+
+	// Leaves is what stays at the vendor of an agent that is turned off, where a
+	// person made its account and so has to delete it: "Its robot stays at Expo
+	// until you delete it there." Whoever turns one off reads it before.
+	Leaves string
+
+	// Revoke ends what an agent signed in with, at the vendor, when the agent is turned
+	// off or gets another: a person pasted it, and nobody else would think of it. It goes
+	// out with the very secrets it ends. Nil for a vendor that has no such request.
+	Revoke *Request
 }
+
+// RetiredField is what an agent signed in with before, until the vendor has ended it: a
+// name no setting of an agent's has where there is a [Agent.Revoke].
+const RetiredField = "retired"
+
+// Revokes reports whether the file says how what an agent signs in with is ended.
+func (d *Definition) Revokes() bool { return d.Agent != nil && d.Agent.Revoke != nil }
 
 // Box is what an agent's box gets, and only this agent's: a secret of the
 // company's never enters one (ADR-0102).
@@ -21,9 +40,38 @@ type Agent struct {
 // THE FILES STAND IN A FOLDER OF THE MODULE'S OWN, and a variable says where
 // (`{box.folder}`): one that could name any path would write a shell's startup
 // file, another module's settings or the harness's.
+//
+// A VALUE IN A FILE WHOSE NAME ENDS IN .json IS ESCAPED as inside a JSON string, so
+// a token or a name with a quote or a backslash in it leaves the file whole, and
+// the file writes the quotes around its place. Every other file and every variable
+// takes a value as it is.
 type Box struct {
 	Env   []Field
 	Files []File
+
+	// Git is nil for a module that signs an agent's git in nowhere.
+	Git *Git
+}
+
+// Git is the host that git in an agent's box signs in to, and whom the agent's
+// commits in its repositories are by.
+//
+// ONE HOST. Git asks for a sign-in at whatever address a repository, or a submodule
+// of one, names, and only this one is answered with the agent's credential. Which
+// program answers is the engine's to say, so no variable of git's is a module's
+// ([boxOwnPrefixes]).
+type Git struct {
+	// Host is written as one of [Definition.Hosts] is, and need not be one of them:
+	// it is the box that asks there, and no request of the module's.
+	Host Template
+
+	// User and Password are what the host is answered with, Password a secret of the
+	// agent's. Where one of the three has no value, git signs in nowhere.
+	User, Password Template
+
+	// Name and Email are both or neither. With neither, or where one has no value, a
+	// commit is by the agent as its company names it.
+	Name, Email Template
 }
 
 // boxFolder is the place that holds the folder's absolute path.
@@ -51,11 +99,24 @@ const (
 func (a at) agent() *Agent {
 	var g Agent
 	known := a.partyKeys(&g.Party, agentHalf)
+	known["access"] = func(v at) { v.r.access = v; g.Access = v.access() }
 	known["box"] = func(v at) { g.Box = v.box() }
 	known["servers"] = func(v at) {
 		v.named(maxServers, func(name string, v at) { g.Servers = append(g.Servers, v.server(name)) })
 	}
+	known["leaves"] = func(v at) {
+		g.Leaves = v.phrase(maxHint)
+		a.r.leaves = v
+	}
+	known["revoke"] = func(v at) {
+		g.Revoke, a.r.revoke = &Request{}, v
+		v.object(v.requestKeys(g.Revoke, spot{half: agentHalf}))
+		v.request(g.Revoke, agentHalf)
+	}
 	a.object(known)
+	if g.Leaves != "" && g.Access != nil && g.Access.By == ByProgram {
+		a.r.leaves.fail("is for an account that a person made, and the program makes them here: say it as a note of access.changes")
+	}
 	return &g
 }
 
@@ -88,14 +149,44 @@ func (a at) box() Box {
 					p.name.fail("must be a plain path inside the module's own folder, such as config.json")
 					continue
 				}
-				b.Files = append(b.Files, File{Path: p.key, Content: p.value.template(maxFileBody, s)})
+				content := p.value.template(maxFileBody, s)
+				if slices.Contains(content.Places(), boxFolder) {
+					p.value.fail("names {%s}, which only a variable can: a file names its neighbour by a relative path", boxFolder)
+				}
+				b.Files = append(b.Files, File{Path: p.key, Content: content})
 			}
 		},
+		"git": func(v at) { b.Git = v.git() },
 	})
 	if len(b.Files) > 0 && !slices.ContainsFunc(b.Env, func(f Field) bool { return slices.Contains(f.Value.Places(), boxFolder) }) {
 		a.fail("has files, and no variable that says where: they stand in {%s}", boxFolder)
 	}
 	return b
+}
+
+func (a at) git() *Git {
+	var g Git
+	line := func(into *Template, s spot) func(at) {
+		s.half, s.alone = agentHalf, true
+		return func(v at) {
+			*into = v.template(maxText, s)
+			if strings.Contains(into.String(), "\n") {
+				v.fail("must be one line")
+			}
+		}
+	}
+	password := line(&g.Password, spot{secrets: true, boxed: true})
+	a.object(keys{
+		"host":     func(v at) { g.Host = v.host() },
+		"user":     line(&g.User, spot{}),
+		"password": func(v at) { password(v); a.r.password = v },
+		"name":     line(&g.Name, spot{}),
+		"email":    line(&g.Email, spot{}),
+	}, "host", "user", "password")
+	if g.Name.IsZero() != g.Email.IsZero() {
+		a.fail("has one of name and email, and a commit is by both: say both, or leave both out for the agent's own")
+	}
+	return &g
 }
 
 // refusedVariable says why a box takes no variable by this name, and is empty
@@ -130,7 +221,7 @@ func (a at) server(name string) Server {
 	srv := Server{Name: name, As: agentHalf.String()}
 	a.object(keys{
 		"url": func(v at) { srv.URL = v.address(spot{half: agentHalf, optional: true}) },
-		"as":  func(v at) { srv.As = v.phrase(maxName) },
+		"as":  func(v at) { srv.As = v.phrase(MaxName) },
 	}, "url")
 	a.r.outgoing = append(a.r.outgoing, outgoing{at: a, half: agentHalf, as: srv.As, host: hostOf(srv.URL)})
 	return srv

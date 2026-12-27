@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/crewlet/crewlet/internal/coord"
 )
@@ -130,6 +131,20 @@ func (f *Fleet) AtlasCodeScans(_ context.Context, host string) (map[string][]byt
 			out[repo] = bytes.Clone(value)
 		}
 	}
+	return out, nil
+}
+
+// AtlasCodeHosts lists the hosts that have a standing of their own, sorted.
+func (f *Fleet) AtlasCodeHosts(context.Context) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for key := range f.atlasCode {
+		if host, ok := coord.AtlasCodeHostOf(key); ok {
+			out = append(out, host)
+		}
+	}
+	slices.Sort(out)
 	return out, nil
 }
 

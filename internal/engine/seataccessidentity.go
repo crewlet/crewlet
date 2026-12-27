@@ -38,8 +38,8 @@ func (a *SeatAccessAPI) Identity(ctx context.Context, q setupapi.AccessQuery, ha
 	if seat == nil {
 		return seataccess.IdentityCheck{}, fmt.Errorf("%w: %s", setupapi.ErrNoSuchAccessSeat, handle)
 	}
-	if want, _ := seataccess.DesiredOf(seat.Role, lane); ask.Keep && !want.Enabled {
-		return seataccess.IdentityCheck{}, fmt.Errorf("%w: %s", setupapi.ErrNotAwaitingHandIn, handle)
+	if want, _ := seataccess.DesiredOf(q.Company, seat.Role, lane); ask.Keep && !want.Enabled {
+		return seataccess.IdentityCheck{}, fmt.Errorf("%w: %s", setupapi.ErrAgentOff, handle)
 	}
 	// THE SYNC READS THE COMPANY THIS NODE RUNS, so a revision the route just
 	// wrote (the seat's `identity`) is applied first.
@@ -96,7 +96,7 @@ func (a *SeatAccessAPI) syncIdentity(ctx context.Context, kind integration.Kind,
 	case errors.Is(err, coord.ErrUnavailable):
 		return fmt.Errorf("%w: %w", setupapi.ErrAccessUnavailable, err)
 	case errors.Is(err, integration.ErrNotConfigured):
-		return fmt.Errorf("%w: %w", setupapi.ErrNotAwaitingHandIn, err)
+		return fmt.Errorf("%w: %w", setupapi.ErrAgentOff, err)
 	}
 	return err
 }

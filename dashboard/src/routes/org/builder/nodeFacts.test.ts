@@ -26,6 +26,7 @@ import {
   identityProblemOf,
   isConnected,
   isWorking,
+  moduleAccounts,
   nameOfHandle,
   placementSummary,
   providerOrder,
@@ -39,6 +40,7 @@ import {
   unpinnedProvider,
   vendorIdentities,
 } from "./nodeFacts.ts";
+import { DESK } from "~/routes/settings/integrations/moduleFixtures.ts";
 import { gitLabRolesInSchema } from "./schemaKeys.ts";
 import { keyedState, recheck } from "./testState.ts";
 
@@ -150,7 +152,7 @@ describe("the engine's answers about a node", () => {
 describe("integrations", () => {
   test("a tool is connected when its block is present, whatever it holds", () => {
     const company = fixtureCompany();
-    expect(isConnected(company, "datadog")).toBe(true);
+    expect(isConnected(company, "gitlab")).toBe(true);
     expect(isConnected(company, "slack")).toBe(false);
     expect(isConnected({ integrations: { jira: { enabled: false } } }, "jira")).toBe(true);
     expect(hasGitLabProvisioning(company)).toBe(true);
@@ -222,24 +224,20 @@ describe("credentials", () => {
 
   // An account exists at a provisioning vendor only for a seat that is on
   // there in its own `roles[].integrations` block, at a company that
-  // provisions it; a credential in `mcp_env` enrols nobody. A Cloudflare
-  // token is deleted with its seat, and a seat this draft created has nothing.
+  // provisions it; a credential in `mcp_env` enrols nobody. A
+  // seat this draft created has nothing.
   test("a vendor account is named only for an enrolled, saved seat", () => {
     const doc = fixtureCompany();
     doc.integrations = {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
-      datadog: { route_to: "sre", provisioning: { site: "datadoghq.eu" } },
-      cloudflare: { enabled: true, account_id: "acct", api_token: "${CLOUDFLARE_API_TOKEN}" },
     };
     doc.units![0]!.roles![1]!.integrations = {
       confluence: { enabled: true },
-      datadog: { enabled: true, role: "r-ro" },
-      cloudflare: { enabled: true, level: "operate" },
     };
     doc.units![1]!.roles![0]!.integrations = { gitlab: { enabled: true, access_level: 30 } };
     // The engine refuses a seat key in mcp_env, so it names no account.
-    doc.units![0]!.children![0]!.roles![0]!.mcp_env = { datadog: { DD_APP_KEY: "${SRE_DD}" } };
+    doc.units![0]!.children![0]!.roles![0]!.mcp_env = { jira: { JIRA_API_TOKEN: "${SRE_JIRA}" } };
     doc.units![0]!.children![0]!.roles![0]!.integrations = { jira: { enabled: false } };
     const state = keyedState(doc);
     const seat = (key: string) => {
@@ -247,10 +245,7 @@ describe("credentials", () => {
       if (found?.kind !== "seat") throw new Error(key);
       return found.node;
     };
-    expect(vendorIdentities(state, seat("seat:dev"))).toEqual([
-      "its Datadog service account",
-      "its Atlassian account",
-    ]);
+    expect(vendorIdentities(state, seat("seat:dev"))).toEqual(["its Atlassian account"]);
     expect(vendorIdentities(state, seat("seat:account-executive"))).toEqual([
       "its GitLab service account",
     ]);
@@ -272,81 +267,6 @@ describe("credentials", () => {
     });
     const qa = locate(added.draft, "new:qa");
     expect(qa?.kind === "seat" && vendorIdentities(added, qa.node)).toEqual([]);
-  });
-
-  // AN EXPO ROBOT STAYS AT EXPO until a person deletes it there, so deleting a
-  // seat that is on at Expo names it; a seat that is off there has none.
-  // Mutation: drop Expo from the vendor lanes and the robot goes unnamed.
-  test("an Expo seat names the robot a person deletes at Expo", () => {
-    const doc = fixtureCompany();
-    doc.integrations = {
-      ...doc.integrations,
-      expo: { enabled: true, provisioning: { account_name: "acme" } },
-    };
-    doc.units![0]!.children![0]!.roles![0]!.integrations = {
-      expo: { enabled: true, level: "developer" },
-    };
-    const state = keyedState(doc);
-    const sre = locate(state.draft, "seat:sre");
-    if (sre?.kind !== "seat") throw new Error("seat:sre");
-    expect(isConnected(doc, "expo")).toBe(true);
-    expect(TOOL_NAMES.expo).toBe("Expo");
-    expect(vendorIdentities(state, sre.node)).toEqual(["its Expo robot"]);
-    doc.units![0]!.children![0]!.roles![0]!.integrations = { expo: { enabled: false } };
-    const off = keyedState(doc);
-    const offSeat = locate(off.draft, "seat:sre");
-    if (offSeat?.kind !== "seat") throw new Error("seat:sre");
-    expect(vendorIdentities(off, offSeat.node)).toEqual([]);
-  });
-
-  // A DIGITALOCEAN TOKEN LEAVES WITH ITS SEAT: Crewlet revokes it itself once
-  // the seat is off or gone, so a seat on at DigitalOcean leaves nothing there.
-  test("a DigitalOcean seat names no account to decommission", () => {
-    const doc = fixtureCompany();
-    doc.integrations = {
-      ...doc.integrations,
-      digitalocean: { enabled: true, provisioning: { team: "acme" } },
-    };
-    doc.units![0]!.children![0]!.roles![0]!.integrations = {
-      digitalocean: { enabled: true, level: "operate" },
-    };
-    const state = keyedState(doc);
-    const sre = locate(state.draft, "seat:sre");
-    if (sre?.kind !== "seat") throw new Error("seat:sre");
-    expect(isConnected(doc, "digitalocean")).toBe(true);
-    expect(TOOL_NAMES.digitalocean).toBe("DigitalOcean");
-    expect(vendorIdentities(state, sre.node)).toEqual([]);
-  });
-
-  // A SCALEWAY APPLICATION LEAVES WITH ITS SEAT: the engine deletes the seat's
-  // key, policy and IAM application once it is off or gone, so a seat that is
-  // on at Scaleway has nothing there to decommission.
-  test("a Scaleway seat names no account to decommission", () => {
-    const doc = fixtureCompany();
-    doc.integrations = {
-      ...doc.integrations,
-      scaleway: {
-        enabled: true,
-        provisioning: {
-          organization_id: "33333333-3333-4333-8333-333333333333",
-          access_key: "SCWXXXXXXXXXXXXXXXXX",
-          secret_key: "${SCALEWAY_SECRET_KEY}",
-        },
-      },
-    };
-    doc.units![0]!.children![0]!.roles![0]!.integrations = {
-      scaleway: {
-        enabled: true,
-        level: "operate",
-        projects: ["11111111-1111-4111-8111-111111111111"],
-      },
-    };
-    const state = keyedState(doc);
-    const sre = locate(state.draft, "seat:sre");
-    if (sre?.kind !== "seat") throw new Error("seat:sre");
-    expect(isConnected(doc, "scaleway")).toBe(true);
-    expect(TOOL_NAMES.scaleway).toBe("Scaleway");
-    expect(vendorIdentities(state, sre.node)).toEqual([]);
   });
 
   // AN AWS ROLE OUTLIVES ITS SEAT: the engine denies it everything when the
@@ -375,7 +295,7 @@ describe("credentials", () => {
   // A GOOGLE CLOUD SERVICE ACCOUNT OUTLIVES ITS SEAT: the engine disables it
   // when the seat goes and deletes it only when somebody removes it, so a seat
   // enrolled at Google Cloud names it. One not enrolled names nothing, by the
-  // rule GitLab's and Datadog's accounts follow.
+  // rule GitLab's accounts follow.
   test("a Google Cloud seat names its service account to decommission", () => {
     const doc = fixtureCompany();
     doc.integrations = {
@@ -423,6 +343,54 @@ describe("credentials", () => {
     if (sre?.kind !== "seat") throw new Error("seat:sre");
     expect(TOOL_NAMES.ssh).toBe("SSH");
     expect(vendorIdentities(on, sre.node)).toEqual([]);
+  });
+
+  // AT AN INSTALLED MODULE, what a person made for a seat stays and what its
+  // program made is turned off with the seat: the module's own list of what it
+  // asks says which. A module whose agents use the company's credential gives a
+  // seat nothing, and one that is off there has nothing to lose.
+  test("a module's account is left where a person made it, and turned off where a program did", () => {
+    const doc = fixtureCompany();
+    const entry = { source: "ghcr.io/acme/x", version: "0.1.0", digest: "sha256:0" };
+    const company = {
+      ...doc,
+      modules: { desk: entry, meter: entry, ledger: entry },
+      integrations: {
+        ...doc.integrations,
+        desk: { settings: {} },
+        meter: { settings: {} },
+        meter_eu: { module: "meter", settings: {} },
+        ledger: { settings: {} },
+      },
+    } as CompanyDocument;
+    const role = company.units![0]!.children![0]!.roles![0]!;
+    const on = { enabled: true };
+    role.integrations = { desk: on, meter: on, meter_eu: on, ledger: on } as never;
+    const asks = { ...DESK.asks, secrets: [{ name: "token", label: "Token", agents: true }] };
+    const installed = [
+      { name: "desk", title: "Acme Desk", asks },
+      { name: "meter", title: "Meter", asks: { ...DESK.asks, accounts: true } },
+      {
+        name: "ledger",
+        title: "Ledger",
+        asks: { ...DESK.asks, secrets: [{ name: "key", label: "Key", agents: false }] },
+      },
+    ];
+    const at = (list?: typeof installed) => {
+      const state = keyedState(company);
+      const sre = locate(state.draft, "seat:sre");
+      if (sre?.kind !== "seat") throw new Error("seat:sre");
+      return moduleAccounts(state, sre.node, list);
+    };
+    expect(at(installed)).toEqual({
+      left: ["its account at Acme Desk"],
+      turnedOff: ["Meter", "Meter (meter_eu)"],
+    });
+    // THE LIST NOT READ: named, and nothing claimed of it.
+    expect(at().turnedOff).toEqual([]);
+    expect(at().left).toContain("its account at ledger, if it has one");
+    role.integrations = { desk: { enabled: false } } as never;
+    expect(at(installed)).toEqual({ left: [], turnedOff: [] });
   });
 
   // The labels are a map, which the fact once printed as "[object Object]".

@@ -586,6 +586,26 @@ func TestTwoAgentsNeverHaveOneAccount(t *testing.T) {
 	s.want("bob", "ok as U1 ")
 }
 
+// SEVERAL AGENTS HAVE ONE ACCOUNT where the module says they may, each with a token of its
+// own: one that two of them have, nobody could take from one alone.
+func TestAgentsShareAnAccountAndNeverAToken(t *testing.T) {
+	t.Parallel()
+	s := newStaff(t)
+	s.definition = desk(t, "account: {id: id, name: name, also: [login, email]}", "account: {id: id, shared: true}")
+	s.user("pat-1", "U1", "")
+	s.user("pat-2", "U1", "")
+	s.seal(bobsToken, "pat-1")
+	s.sync(ada, bob)
+	s.seal(adasToken, "pat-2")
+	s.sync(ada, bob)
+	s.want("ada", "ok as U1 ")
+	s.want("bob", "ok as U1 ")
+	s.seal(adasToken, "pat-1")
+	s.sync(ada, bob)
+	s.want("ada", "ok as U1 ")
+	s.want("bob", "failed: it signs in to Acme Desk as Ada does as U1 ")
+}
+
 // A NODE BEHIND THE STORE FORGETS NOTHING: an agent it reads nothing of may have
 // been given its token a moment ago, on another node.
 func TestANodeBehindTheStoreForgetsNothing(t *testing.T) {
@@ -761,6 +781,22 @@ func TestTheStepsOfAnAgentTurnedOn(t *testing.T) {
 	}
 }
 
+// WHAT STAYS AT THE APP IS SAID WHERE AN AGENT IS TURNED OFF, since a person made the
+// account and nobody else deletes it. Nothing of it is said while the agent is on.
+func TestTurningAnAgentOffSaysWhatItLeaves(t *testing.T) {
+	t.Parallel()
+	const leaves = "Its account stays at Acme Desk until you delete it there."
+	s := newStaff(t)
+	s.definition = desk(t, "\nagent:\n", "\nagent:\n  leaves: "+leaves+"\n")
+	for op, want := range map[seataccess.Op]string{seataccess.OpDisable: leaves, seataccess.OpCreate: "", seataccess.OpEnable: ""} {
+		steps := s.input(s.company(ada)).Vendor.Steps(
+			seataccess.SeatRef{Handle: "ada", Name: "Ada"}, "desk", op, seataccess.Desired{Enabled: true}, seataccess.Observed{Exists: true})
+		if len(steps) != 1 || steps[0].Note != want {
+			t.Errorf("%s has the steps %+v, want one with the note %q", op, steps, want)
+		}
+	}
+}
+
 // AN AGENT THAT NEEDS NOTHING IS TOLD NOTHING, except where it answered with a
 // variable: whether that is set, the pass finds out.
 func TestAnAgentThatNeedsNothingIsToldNothing(t *testing.T) {
@@ -864,4 +900,106 @@ func TestNothingIsMadeForAnAgentWhileTheStoreIsSilent(t *testing.T) {
 		t.Errorf("ada is %q, and the desk was asked as %q", got, s.asked)
 	}
 	s.want("bob", "ok as U2 ")
+}
+
+// deskLevels gives the desk's agents levels, which it calls roles.
+func deskLevels(t *testing.T) string {
+	t.Helper()
+	return desk(t, "    account: {id: id, name: name, also: [login, email]}\n",
+		"    account: {id: id, name: name, also: [login, email]}\n    level: roles[]\n",
+		"\nauth:\n", `
+  access:
+    levels:
+      - {value: read, label: Read, is: viewer}
+      - {value: answer, label: Answer, is: [agent, lead]}
+      - {value: run, label: Run the desk, is: OWNER, administers: true}
+auth:
+`)
+}
+
+const (
+	adaAnswers = "Ada, integrations: {desk: {enabled: true, level: answer}}"
+	noLevel    = `waiting: Its account has no level that Crewlet knows at Acme Desk, and you chose Answer. Change it there, or choose its level here.`
+)
+
+// AN AGENT'S LEVEL IS WHAT THE VENDOR SAYS ITS ACCOUNT HAS, never what somebody
+// chose: more than that waits for a person as less does, and so does one that
+// nobody here knows.
+func TestAnAgentsLevelIsWhatItsAccountHas(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ role, roles, want, level string }{
+		"what was chosen":        {adaAnswers, `["agent"]`, "ok as U1 ", "answer"},
+		"the most it has":        {adaAnswers, `["viewer", "lead"]`, "ok as U1 ", "answer"},
+		"the first where unsaid": {ada, `["viewer"]`, "ok as U1 ", "read"},
+		"more than chosen": {adaAnswers, `["OWNER"]`,
+			"waiting: Its account has the level Run the desk at Acme Desk, and you chose Answer. Change it there, or choose its level here. as U1 ", "run"},
+		"less than chosen": {adaAnswers, `["viewer"]`,
+			"waiting: Its account has the level Read at Acme Desk, and you chose Answer. Change it there, or choose its level here. as U1 ", "read"},
+		"more than the first": {ada, `["agent"]`,
+			"waiting: Its account has the level Answer at Acme Desk, and you chose Read. Change it there, or choose its level here. as U1 ", "answer"},
+		"one nobody knows": {adaAnswers, `["auditor"]`, noLevel + " as U1 ", ""},
+		"none at all":      {adaAnswers, `[]`, noLevel + " as U1 ", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newStaff(t)
+			s.definition = deskLevels(t)
+			s.user("pat-1", "U1", `, "roles": `+c.roles)
+			s.seal(adasToken, "pat-1")
+			s.sync(c.role)
+			s.want("ada", c.want)
+			if rec, _ := s.ledger.Record("desk", "ada"); rec.Lanes["desk"].Observed.Level != c.level {
+				t.Errorf("the ledger has it at %q, want %q", rec.Lanes["desk"].Observed.Level, c.level)
+			}
+		})
+	}
+}
+
+// THE FILE SAYS HOW A PERSON CHANGES A LEVEL where that is not a switch there: a token is
+// often made anew.
+func TestAPersonIsToldHowToChangeALevel(t *testing.T) {
+	t.Parallel()
+	s := newStaff(t)
+	s.definition = strings.Replace(deskLevels(t), "\nauth:\n", "\n    changes: {level: [\"Make a token for {level}, and paste it for {agent}\"]}\nauth:\n", 1)
+	s.user("pat-1", "U1", `, "roles": ["viewer"]`)
+	s.seal(adasToken, "pat-1")
+	s.sync(adaAnswers)
+	s.want("ada", "waiting: Its account has the level Read at Acme Desk, and you chose Answer. "+
+		"Make a token for Answer, and paste it for Ada, or choose its level here. as U1 ")
+}
+
+// A LEVEL AN UPDATE TOOK OUT OF THE MODULE IS NO LEVEL, and the agent waits for
+// another to be chosen.
+func TestALevelTheModuleHasNoMore(t *testing.T) {
+	t.Parallel()
+	s := newStaff(t)
+	s.definition = deskLevels(t)
+	s.user("pat-1", "U1", `, "roles": ["agent"]`)
+	s.seal(adasToken, "pat-1")
+	s.sync("Ada, integrations: {desk: {enabled: true, level: triage}}")
+	if got := s.is("ada"); !strings.Contains(got, `does not offer the access "triage" any more`) {
+		t.Errorf("Ada is %q", got)
+	}
+}
+
+// A CREDENTIAL THE VENDOR REFUSES SAYS NOTHING OF THE LEVEL: the person is asked
+// for a new one, and not to change a level nobody read. What stands is what the account
+// was last seen to have, which is not the level that was chosen.
+func TestARefusedCredentialSaysNoLevel(t *testing.T) {
+	t.Parallel()
+	s := newStaff(t)
+	s.definition = deskLevels(t)
+	s.user("pat-1", "U1", `, "roles": ["agent"]`)
+	s.seal(adasToken, "pat-1")
+	s.sync(ada)
+	s.mu.Lock()
+	s.users = map[string]http.HandlerFunc{}
+	s.mu.Unlock()
+	s.sync(ada)
+	if got := s.is("ada"); !strings.Contains(got, `no longer takes its "Personal token"`) || strings.Contains(got, "level") {
+		t.Errorf("Ada is %q", got)
+	}
+	if rec, _ := s.ledger.Record("desk", "ada"); rec.Lanes["desk"].Observed.Level != "answer" {
+		t.Errorf("the ledger has it at %q, want what it was", rec.Lanes["desk"].Observed.Level)
+	}
 }

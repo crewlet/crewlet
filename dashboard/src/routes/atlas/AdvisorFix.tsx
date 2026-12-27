@@ -16,7 +16,6 @@ import { WriteButton } from "~/components/WriteButton.tsx";
 import type { AtlasKind, AtlasReviewItem } from "~/contract/atlas.ts";
 import { useNow } from "~/lib/clock.ts";
 import { plural } from "~/lib/format.ts";
-import { useSeatBadgeOf } from "~/lib/seats.ts";
 import { useAct } from "~/lib/useAct.ts";
 import { useSeated } from "./access.tsx";
 import { useQuery } from "~/lib/useQuery.ts";
@@ -26,13 +25,14 @@ import type { AdvisorKeptFinding } from "~/protocol/advisorFindings.ts";
 /** What the dialog reads of a finding the Advisor keeps. */
 export type AtlasFinding = Pick<
   AdvisorKeptFinding,
-  "class" | "title" | "why" | "fix" | "entries" | "evidence"
+  "class" | "title" | "why" | "subject" | "fix" | "entries" | "evidence"
 >;
 import { ClaimList, DecisionButtons } from "./Decisions.tsx";
 import { entryPath } from "./entry.tsx";
 import { EntryPicker, OwnerField, type OwnerChoice } from "./pickers.tsx";
 import { subjectOf } from "./Review.tsx";
-import { KINDS, sourceName } from "./words.ts";
+import { useSourceNamer } from "./parts.tsx";
+import { KINDS } from "./words.ts";
 import { entryArg, reviewDecisions, undecided } from "./writes.ts";
 
 /** What may watch a service: a monitor, or the account of the vendor that monitors it. */
@@ -90,7 +90,10 @@ export function AdvisorAtlasFix({
           {finding.why}
         </Text>
         {finding.fix.act?.tool === "atlas_refresh" ? (
-          <RefreshRow source={finding.fix.act.args?.integration ?? ""} />
+          <RefreshRow
+            source={finding.fix.act.args?.integration ?? ""}
+            name={finding.subject.name}
+          />
         ) : asks === "value" ? (
           <Disagreements entries={entries} />
         ) : (
@@ -197,9 +200,8 @@ function MonitorRow({ entry }: { entry: AdvisorAtlasEntry }) {
 }
 
 /** Ask for a read of one source now. */
-function RefreshRow({ source }: { source: string }) {
+function RefreshRow({ source, name }: { source: string; name: string }) {
   const write = useAct("atlas_refresh");
-  const name = sourceName(source);
   return (
     <div>
       <WriteButton
@@ -223,10 +225,9 @@ function RefreshRow({ source }: { source: string }) {
  */
 function Disagreements({ entries }: { entries: readonly AdvisorAtlasEntry[] }) {
   const now = useNow();
-  const seatBadge = useSeatBadgeOf();
-  const seatName = (handle: string) => seatBadge(handle).name;
   const asked = useMemo(() => ({ kind: "disagreement", limit: REVIEW_ROWS }), []);
   const review = useQuery("atlas_review", asked);
+  const namer = useSourceNamer(review.data?.source_titles);
   const items = useMemo(() => {
     const named = new Set(entries.map((entry) => entry.id));
     return (review.data?.items ?? []).filter((item: AtlasReviewItem) => named.has(item.entry.id));
@@ -250,7 +251,7 @@ function Disagreements({ entries }: { entries: readonly AdvisorAtlasEntry[] }) {
               <ClaimList
                 shown={item.fact ?? item.relation!}
                 others={(item.fact ?? item.relation!).others ?? []}
-                seatName={seatName}
+                namer={namer}
                 now={now}
               />
               {undecided(item) && (

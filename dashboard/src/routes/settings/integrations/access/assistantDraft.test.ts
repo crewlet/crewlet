@@ -26,16 +26,16 @@ import type { AccessDraft } from "~/lib/seatAccess/api.ts";
 import { accessDraft, accessDraftPart, accessDraftsOf } from "./assistantDraft.ts";
 import {
   appStoreConnectAnswer,
-  cloudflareAnswer,
+  robotsAnswer,
   confluenceAnswer,
-  datadogAnswer,
+  pagerAnswer,
   githubAnswer,
   gitlabAnswer,
   jiraAnswer,
   offLane,
-  scalewayAnswer,
-  SCW_PROD,
-  SCW_STAGING,
+  cloudAnswer,
+  CLOUD_PROD,
+  CLOUD_STAGING,
   seat,
 } from "./fixtures.ts";
 import {
@@ -56,7 +56,7 @@ function tab(answer: AccessAnswer, draft: AccessDraft = {}) {
   const part = accessDraftPart(
     {
       kind: answer.kind,
-      name: laneWords(answer.options[0]!.lane).name,
+      name: laneWords({ key: answer.options[0]!.lane }).name || answer.name,
       syncing: answer.syncing,
       lanes: lanesOf(answer),
       seats: answer.seats,
@@ -86,69 +86,68 @@ describe("the Agents tab's draft, as Ask Crewlet reads it", () => {
   // comes first. Mutation: order the rows as the tab draws them, and QA's
   // turned-on row is second; read a level's id, and "r-ro" is sent.
   test("lists each control's value in the tab's words, the rows not saved yet first", () => {
-    const answer = datadogAnswer();
-    const { seat: qa, lane } = at(answer, "qa", "datadog");
+    const answer = pagerAnswer();
+    const { seat: qa, lane } = at(answer, "qa", "pager");
     const { spec } = tab(answer, withEnabled({}, qa, lane, true));
-    const levels =
-      "One of: Datadog Read Only Role, Datadog Standard Role, Datadog Admin Role, SRE Responder (custom)";
+    const levels = "One of: Read Only, Standard, Admin, SRE Responder (custom)";
     expect(draftSnapshot(spec)).toEqual({
       kind: "client",
-      id: "datadog",
+      id: "pager",
       revision: "rev-7",
       help: expect.stringContaining("rows with a change not saved yet first"),
       fields: [
         {
-          path: "agent_2.datadog.enabled",
-          label: "QA on Datadog (@qa)",
+          path: "agent_2.pager.enabled",
+          label: "QA on Pager (@qa)",
           kind: "text",
           value: "On",
           hint: "On or Off",
           editable: true,
         },
         {
-          path: "agent_2.datadog.level",
-          label: "QA's Datadog access (@qa)",
+          path: "agent_2.pager.level",
+          label: "QA's Pager access (@qa)",
           kind: "text",
-          value: "Datadog Read Only Role",
+          value: "Read Only",
           hint: levels,
           editable: true,
         },
         {
-          path: "agent_1.datadog.enabled",
-          label: "PM on Datadog (@pm)",
+          path: "agent_1.pager.enabled",
+          label: "PM on Pager (@pm)",
           kind: "text",
           value: "Off",
           hint: "On or Off",
           editable: true,
         },
         {
-          path: "agent_1.datadog.level",
-          label: "PM's Datadog access (@pm)",
+          path: "agent_1.pager.level",
+          label: "PM's Pager access (@pm)",
           kind: "text",
-          value: "Datadog Read Only Role",
+          value: "Read Only",
           hint: levels,
           editable: true,
         },
         {
-          path: "agent_3.datadog.enabled",
-          label: "SRE on Datadog (@sre)",
+          path: "agent_3.pager.enabled",
+          label: "SRE on Pager (@sre)",
           kind: "text",
           value: "On",
           hint: "On or Off",
           editable: true,
         },
         {
-          path: "agent_3.datadog.level",
-          label: "SRE's Datadog access (@sre)",
+          path: "agent_3.pager.level",
+          label: "SRE's Pager access (@sre)",
           kind: "text",
-          value: "Datadog Admin Role",
+          value: "Admin",
           hint: levels,
           editable: true,
         },
       ],
       more: 0,
     });
-    expect(spec.scope).toBe("Agents' access on Datadog (not saved)");
+    expect(spec.scope).toBe("Agents' access on Pager (not saved)");
   });
 
   // A PERMISSION IN GITHUB'S WORDS, a scope as the vendor names its entries,
@@ -190,8 +189,8 @@ describe("the Agents tab's draft, as Ask Crewlet reads it", () => {
       editable: true,
     });
     // A SCOPE ENTRY BY THE VENDOR'S NAME, where the stored id is not one.
-    const scaleway = draftSnapshot(tab(scalewayAnswer()).spec).fields;
-    expect(scaleway.find((f) => f.path === "agent_2.scaleway.scope")?.value).toBe("acme-prod");
+    const cloud = draftSnapshot(tab(cloudAnswer()).spec).fields;
+    expect(cloud.find((f) => f.path === "agent_2.cloud.scope")?.value).toBe("acme-prod");
   });
 
   // AN AGENT THAT LEFT HAS NO CONTROL, and a product managed outside Crewlet
@@ -199,25 +198,25 @@ describe("the Agents tab's draft, as Ask Crewlet reads it", () => {
   // is still its own, so the agents after it keep theirs. Mutation: number
   // the agents that have fields, and SRE becomes agent_2.
   test("draws a field only for a control the row draws, each agent at its own place", () => {
-    const answer = datadogAnswer();
+    const answer = pagerAnswer();
     const left: AccessAnswer = {
       ...answer,
       seats: answer.seats.map((s) => (s.handle === "qa" ? { ...s, departed: true } : s)),
     };
     expect(draftSnapshot(tab(left).spec).fields.map((f) => f.path)).toEqual([
-      "agent_1.datadog.enabled",
-      "agent_1.datadog.level",
-      "agent_3.datadog.enabled",
-      "agent_3.datadog.level",
+      "agent_1.pager.enabled",
+      "agent_1.pager.level",
+      "agent_3.pager.enabled",
+      "agent_3.pager.level",
     ]);
     const outside: AccessAnswer = {
       ...answer,
       options: [{ ...answer.options[0]!, managed: "external" }],
     };
     expect(draftSnapshot(tab(outside).spec).fields.map((f) => f.path)).toEqual([
-      "agent_1.datadog.enabled",
-      "agent_2.datadog.enabled",
-      "agent_3.datadog.enabled",
+      "agent_1.pager.enabled",
+      "agent_2.pager.enabled",
+      "agent_3.pager.enabled",
     ]);
   });
 
@@ -280,19 +279,19 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
   // (keeping a lane that asks for what is saved), and turning SRE off and on
   // again leaves a lane in the draft.
   test("turns an agent on or off as its switch does", () => {
-    const answer = datadogAnswer();
-    const qa = at(answer, "qa", "datadog");
-    const sre = at(answer, "sre", "datadog");
-    expect(proposed(answer, { "agent_2.datadog.enabled": "On" })).toEqual(
+    const answer = pagerAnswer();
+    const qa = at(answer, "qa", "pager");
+    const sre = at(answer, "sre", "pager");
+    expect(proposed(answer, { "agent_2.pager.enabled": "On" })).toEqual(
       withEnabled({}, qa.seat, qa.lane, true),
     );
-    expect(proposed(answer, { "agent_3.datadog.enabled": "off" })).toEqual(
+    expect(proposed(answer, { "agent_3.pager.enabled": "off" })).toEqual(
       withEnabled({}, sre.seat, sre.lane, false),
     );
     expect(
       proposed(
         answer,
-        { "agent_3.datadog.enabled": "On" },
+        { "agent_3.pager.enabled": "On" },
         withEnabled({}, sre.seat, sre.lane, false),
       ),
     ).toEqual({});
@@ -301,12 +300,12 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
   // Mutation: take a level by its id, or skip the update path, and the
   // levels named here land as nothing the picker makes.
   test("chooses a level as the picker does, by the name its menu gives it", () => {
-    const answer = datadogAnswer();
-    const sre = at(answer, "sre", "datadog");
-    expect(proposed(answer, { "agent_3.datadog.level": "Datadog Standard Role" })).toEqual(
+    const answer = pagerAnswer();
+    const sre = at(answer, "sre", "pager");
+    expect(proposed(answer, { "agent_3.pager.level": "Standard" })).toEqual(
       withLevel({}, sre.seat, sre.lane, "r-std"),
     );
-    expect(proposed(answer, { "agent_3.datadog.level": "sre responder (custom)" })).toEqual(
+    expect(proposed(answer, { "agent_3.pager.level": "sre responder (custom)" })).toEqual(
       withLevel({}, sre.seat, sre.lane, "r-sre"),
     );
     const confluence = confluenceAnswer();
@@ -352,18 +351,18 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
 
   // A SCOPE ENTRY BY THE NAME THE DIALOG SHOWS, or by its id as the dialog's
   // search finds it, and typed where the lane takes typed entries. Mutation:
-  // store the name a proposal gave, and Scaleway's projects are stored as
-  // names its policy cannot hold.
+  // store the name a proposal gave, and a module's projects are stored as
+  // names it cannot reach.
   test("chooses a scope as the scope dialog does", () => {
     const github = githubAnswer();
     const qa = at(github, "qa", "github");
     expect(proposed(github, { "agent_1.github.scope": ["acme/backend", "acme/frontend"] })).toEqual(
       withScope({}, qa.seat, qa.lane, ["acme/backend", "acme/frontend"]),
     );
-    const scaleway = scalewayAnswer();
-    const sre = at(scaleway, "sre", "scaleway");
-    expect(proposed(scaleway, { "agent_2.scaleway.scope": ["acme-prod", SCW_STAGING] })).toEqual(
-      withScope({}, sre.seat, sre.lane, [SCW_PROD, SCW_STAGING]),
+    const cloud = cloudAnswer();
+    const sre = at(cloud, "sre", "cloud");
+    expect(proposed(cloud, { "agent_2.cloud.scope": ["acme-prod", CLOUD_STAGING] })).toEqual(
+      withScope({}, sre.seat, sre.lane, [CLOUD_PROD, CLOUD_STAGING]),
     );
     const gitlab = gitlabAnswer();
     const dev = at(gitlab, "dev", "gitlab");
@@ -394,12 +393,12 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
   // the switch after the level, and the change is refused as QA's level
   // while QA is off.
   test("turns an agent on and chooses its access in one change", () => {
-    const answer = datadogAnswer();
-    const qa = at(answer, "qa", "datadog");
+    const answer = pagerAnswer();
+    const qa = at(answer, "qa", "pager");
     expect(
       proposed(answer, {
-        "agent_2.datadog.level": "Datadog Admin Role",
-        "agent_2.datadog.enabled": "On",
+        "agent_2.pager.level": "Admin",
+        "agent_2.pager.enabled": "On",
       }),
     ).toEqual(withLevel(withEnabled({}, qa.seat, qa.lane, true), qa.seat, qa.lane, "r-admin"));
   });
@@ -410,8 +409,8 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
   // agent that is off be given a level, take a level offered disabled, or
   // take any word for the switch, and its case here is set.
   test("refuses what the tab's controls do not offer, saying why", () => {
-    expect(proposed(datadogAnswer(), { "agent_3.datadog.level": "Owner" })).toBe(
-      "Datadog offers SRE no level called “Owner”. It offers Datadog Read Only Role, Datadog Standard Role, Datadog Admin Role or SRE Responder (custom).",
+    expect(proposed(pagerAnswer(), { "agent_3.pager.level": "Owner" })).toBe(
+      "Pager offers SRE no level called “Owner”. It offers Read Only, Standard, Admin or SRE Responder (custom).",
     );
     expect(proposed(githubAnswer(), { "agent_1.github.permission.workflows": "Read-only" })).toBe(
       "QA's Workflows permission is No access or Read and write.",
@@ -421,14 +420,14 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
     ).toBe(
       "GitHub's connection reaches no repository called “acme/secret”. It reaches: acme/backend, acme/frontend, acme/mobile-app.",
     );
-    expect(proposed(datadogAnswer(), { "agent_2.datadog.level": "Datadog Admin Role" })).toBe(
-      "QA is off on Datadog, and its access is chosen once it is on. Turn it on in the same change.",
+    expect(proposed(pagerAnswer(), { "agent_2.pager.level": "Admin" })).toBe(
+      "QA is off on Pager, and its access is chosen once it is on. Turn it on in the same change.",
     );
-    expect(proposed(cloudflareAnswer(), { "agent_2.cloudflare.level": "Secure" })).toBe(
-      "The Secure level is unavailable until the provisioner token holds Zone WAF: Edit and Account Filter Lists: Edit",
+    expect(proposed(robotsAnswer(), { "agent_2.robots.level": "Secure" })).toBe(
+      "The Secure level is unavailable until the admin key may manage members and shared secrets",
     );
-    expect(proposed(datadogAnswer(), { "agent_2.datadog.enabled": "Yes" })).toBe(
-      "QA on Datadog is On or Off.",
+    expect(proposed(pagerAnswer(), { "agent_2.pager.enabled": "Yes" })).toBe(
+      "QA on Pager is On or Off.",
     );
     expect(proposed(jiraAnswer(), { "agent_1.jira.scope": ["ENG"] })).toBe(
       "Product access only on Jira takes no projects. Choose PM's access first, in the same change.",
@@ -473,34 +472,34 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
         ...(o.scope ? { scope: [`acme/${long}`, `acme/${long}`] } : {}),
       })),
     });
-    const datadog = stretched(datadogAnswer());
+    const pager = stretched(pagerAnswer());
     const github = stretched(githubAnswer());
     const confluence = stretched(confluenceAnswer());
     const typed = `Owner ${long}`;
     const cases: [string, AccessAnswer, Record<string, unknown>, RegExp][] = [
-      ["a switch's word", datadog, { "agent_2.datadog.enabled": typed }, /is On or Off\.$/],
+      ["a switch's word", pager, { "agent_2.pager.enabled": typed }, /is On or Off\.$/],
       [
         "a level for an agent that is off",
-        datadog,
-        { "agent_2.datadog.level": typed },
+        pager,
+        { "agent_2.pager.level": typed },
         /Turn it on in the same change\.$/,
       ],
       [
         "a level no menu offers",
-        datadog,
-        { "agent_3.datadog.level": typed },
+        pager,
+        { "agent_3.pager.level": typed },
         /”\. It offers .+ and \d+ more\.$/,
       ],
       [
         "a level two of the menu's share",
-        twins(datadogAnswer()),
-        { "agent_3.datadog.level": `Twin ${long}` },
+        twins(pagerAnswer()),
+        { "agent_3.pager.level": `Twin ${long}` },
         /: choose it on .+'s row\.$/,
       ],
       [
         "a level offered disabled",
-        stretched(cloudflareAnswer()),
-        { "agent_2.cloudflare.level": "Secure" },
+        stretched(robotsAnswer()),
+        { "agent_2.robots.level": "Secure" },
         /^The Secure level is unavailable until .+…$/,
       ],
       [
@@ -533,18 +532,8 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
         { "agent_1.jira.scope": ["ENG"] },
         /, in the same change\.$/,
       ],
-      [
-        "a field the draft does not have",
-        datadog,
-        { [`agent_9.${"x".repeat(300)}`]: "On" },
-        /”\.$/,
-      ],
-      [
-        "a value of the wrong shape",
-        datadog,
-        { "agent_3.datadog.level": 7 },
-        /is a line of text\.$/,
-      ],
+      ["a field the draft does not have", pager, { [`agent_9.${"x".repeat(300)}`]: "On" }, /”\.$/],
+      ["a value of the wrong shape", pager, { "agent_3.pager.level": 7 }, /is a line of text\.$/],
     ];
     for (const [what, answer, values, ends] of cases) {
       const reason = proposed(answer, values);
@@ -559,10 +548,10 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
   // A RUNNING SYNC HOLDS EVERY CONTROL, so the card's Approve waits with the
   // tab's sentence. Mutation: drop the gate, and a change lands mid-sync.
   test("waits while a sync runs", () => {
-    expect(tab({ ...datadogAnswer(), syncing: true }).spec.blocked?.()).toBe(
-      "A sync with Datadog is running. Access can be changed here once it ends.",
+    expect(tab({ ...pagerAnswer(), syncing: true }).spec.blocked?.()).toBe(
+      "A sync with Pager is running. Access can be changed here once it ends.",
     );
-    expect(tab(datadogAnswer()).spec.blocked?.()).toBeNull();
+    expect(tab(pagerAnswer()).spec.blocked?.()).toBeNull();
   });
 });
 
@@ -573,20 +562,20 @@ describe("an agent's Access page, every tab one draft", () => {
   // and to no other. Mutation: apply the whole change to every tab, and the
   // Atlassian tab is handed a draft it did not change.
   test("reads and sets each tab's fields through that tab", () => {
-    const datadog = datadogAnswer();
+    const pager = pagerAnswer();
     const gitlab = gitlabAnswer();
     const only = (answer: AccessAnswer, handle: string): AccessAnswer => ({
       ...answer,
       seats: answer.seats.filter((s) => s.handle === handle),
     });
-    const sre = at(datadog, "sre", "datadog");
-    const first = tab(only(datadog, "sre"), withEnabled({}, sre.seat, sre.lane, false));
+    const sre = at(pager, "sre", "pager");
+    const first = tab(only(pager, "sre"), withEnabled({}, sre.seat, sre.lane, false));
     const second = tab(only(gitlab, "dev"));
     const spec = accessDraftsOf([second.part, first.part], "SRE")!;
     expect(spec.scope).toBe("SRE's access (not saved)");
     expect(draftSnapshot(spec).fields.map((f) => [f.path, f.value])).toEqual([
-      ["agent_1.datadog.enabled", "Off"],
-      ["agent_1.datadog.level", "Datadog Admin Role"],
+      ["agent_1.pager.enabled", "Off"],
+      ["agent_1.pager.level", "Admin"],
       ["agent_1.gitlab.enabled", "On"],
       ["agent_1.gitlab.level", "Developer"],
       ["agent_1.gitlab.scope", "acme/backend"],

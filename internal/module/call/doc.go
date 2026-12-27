@@ -11,15 +11,25 @@
 // a person of the company gave is dialled as it is, since a server of their own
 // on a private network is what such a setting is for. A redirect to another
 // host is followed for a read, without the credential and to a public address
-// over TLS, and never for a write.
+// over TLS, and never for a write. One on the same host is followed with it, but
+// where what signs the request is good for its one address ([module.Auth.Bound]).
+//
+// # A request that is signed whole goes out as it was signed
+//
+// The vendor computes such a signature over the characters it was sent, and
+// net/http leaves some as they are that AWS's rules escape. So the address is
+// written by those rules before anything is made of it (wire), and a program's
+// before it is judged or shown to anybody: to S3 a `%2F` is a slash like any
+// other, so a request that reads under one part of a path may not under two.
 //
 // # What was sent is never handed back
 //
 // A vendor that quotes a request in its answer would put the company's key in
-// an agent's transcript. So every secret a request carried, in the forms it was
-// sent in, is taken out of the answer and of the vendor's sentence before
-// anybody reads either, and neither an error nor a log line holds a query, where
-// some vendors take their key.
+// an agent's transcript. So every secret a request was signed with, in the forms
+// it was sent in, and what was made with one (a token, a hash, a signature) is
+// taken out of the answer and of the vendor's sentence before anybody reads
+// either, and neither an error nor a log line holds a query, where some vendors
+// take their key.
 //
 // # What is tried again
 //
@@ -34,10 +44,23 @@
 // got no answer, or only a gateway's, is an [Error] with Unsure, and whoever
 // asked for it has to look before asking again.
 //
+// # The vendor's own MCP servers
+//
+// An agent's session with one is an MCP client's, not this package's, which signs
+// what that client sends and hands back what it is answered ([Caller.Server]). So
+// a message is sent once: the client knows whether it may ask again.
+//
 // # Credentials fetched while an agent works
 //
-// A kept value with a request of its own (`issued`) is fetched when a request
-// first needs it, held in memory until shortly before its end, and never sealed
-// or logged. It is held for what it was fetched with, so a key a person replaced
-// is not outlived by what the old one fetched.
+// A kept value with a request of its own (`issued`) is fetched when something
+// first needs it, held in memory for as long as it serves, and never sealed or
+// logged. It is held for what it was fetched with, so a key a person replaced is
+// not outlived by what the old one fetched.
+//
+// ONE IS HELD FOR ALL WHO USE IT on this node: these requests, a tool server and
+// an agent's box ([Caller.Issue]). Some vendors end the last credential as they
+// give the next, so a second holder would take the first's away. Only a vendor's
+// clear no to the next fetch ends one before its time ([TakesAway]): one that did
+// not answer said nothing of what it gave before, nor did one that says no to an
+// agent whose last change it is still applying ([Early]).
 package call

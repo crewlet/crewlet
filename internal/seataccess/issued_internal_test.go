@@ -4,15 +4,13 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-
-	"github.com/crewlet/crewlet/internal/integration"
 )
 
 // issuedOnly is a catalog whose one lane's credential the engine issues at use
 // and never seals, as a cloud's hour-long access token is.
 var issuedOnly = Catalog{
-	Kind:  integration.KindDatadog,
-	Lanes: []LaneSpec{{Lane: LaneDatadog, Issued: "ACCESS_TOKEN"}},
+	Kind:  robotsKind,
+	Lanes: []LaneSpec{{Lane: robots, Issued: "ACCESS_TOKEN"}},
 }
 
 // AN ISSUED CREDENTIAL IS THE SEAT'S WHILE IT IS ON, named by its variable,
@@ -22,9 +20,9 @@ var issuedOnly = Catalog{
 func TestAnIssuedLaneReportsItsVariableAndNoMintTime(t *testing.T) {
 	t.Parallel()
 	on, made := Desired{Enabled: true}, Observed{Exists: true, Enabled: true}
-	got := issuedCredentialOf(issuedOnly, LaneDatadog, "qa", on, made)
-	if got == nil || got.Variable != "DATADOG_ACCESS_TOKEN_QA" || got.Source != CredentialIssued {
-		t.Fatalf("credential = %+v, want DATADOG_ACCESS_TOKEN_QA, issued", got)
+	got := issuedCredentialOf(issuedOnly, robots, "qa", on, made)
+	if got == nil || got.Variable != "ROBOTS_ACCESS_TOKEN_QA" || got.Source != CredentialIssued {
+		t.Fatalf("credential = %+v, want ROBOTS_ACCESS_TOKEN_QA, issued", got)
 	}
 	wire, err := json.Marshal(got)
 	if err != nil {
@@ -40,10 +38,10 @@ func TestAnIssuedLaneReportsItsVariableAndNoMintTime(t *testing.T) {
 	}{
 		"the seat off":    {issuedOnly, Desired{}, made},
 		"no account yet":  {issuedOnly, on, Observed{}},
-		"a sealed lane":   {Catalog{Kind: integration.KindDatadog, Credentials: []string{"APP_KEY"}, Lanes: []LaneSpec{{Lane: LaneDatadog}}}, on, made},
-		"a lane not held": {Catalog{Kind: integration.KindDatadog}, on, made},
+		"a sealed lane":   {Catalog{Kind: robotsKind, Credentials: []string{"APP_KEY"}, Lanes: []LaneSpec{{Lane: robots}}}, on, made},
+		"a lane not held": {Catalog{Kind: robotsKind}, on, made},
 	} {
-		if got := issuedCredentialOf(c.cat, LaneDatadog, "qa", c.want, c.have); got != nil {
+		if got := issuedCredentialOf(c.cat, robots, "qa", c.want, c.have); got != nil {
 			t.Errorf("%s: credential = %+v, want none", name, got)
 		}
 	}
@@ -55,27 +53,27 @@ func TestAnIssuedLaneReportsItsVariableAndNoMintTime(t *testing.T) {
 // issues a field it also seals, which would show one credential twice.
 func TestACatalogHoldsACredentialOnEveryLane(t *testing.T) {
 	t.Parallel()
-	if problem := catalogProblem(integration.KindDatadog, issuedOnly); problem != "" {
+	if problem := catalogProblem(robotsKind, issuedOnly); problem != "" {
 		t.Fatalf("a catalog whose every lane is issued is refused: %s", problem)
 	}
-	held := Catalog{Kind: integration.KindDatadog, Lanes: []LaneSpec{{Lane: LaneDatadog, EngineHeld: true}}}
-	if problem := catalogProblem(integration.KindDatadog, held); problem != "" {
+	held := Catalog{Kind: robotsKind, Lanes: []LaneSpec{{Lane: robots, EngineHeld: true}}}
+	if problem := catalogProblem(robotsKind, held); problem != "" {
 		t.Fatalf("a lane the engine alone holds the credential of is refused: %s", problem)
 	}
 	for name, c := range map[string]struct {
 		cat  Catalog
 		says string
 	}{
-		"no credential at all": {Catalog{Kind: integration.KindDatadog,
-			Lanes: []LaneSpec{{Lane: LaneDatadog}}}, "names no credential field"},
-		"an issued field it also seals": {Catalog{Kind: integration.KindDatadog, Credentials: []string{"TOKEN"},
-			Lanes: []LaneSpec{{Lane: LaneDatadog, Issued: "TOKEN"}}}, "one of its sealed fields"},
-		"a blank-padded issued field": {Catalog{Kind: integration.KindDatadog,
-			Lanes: []LaneSpec{{Lane: LaneDatadog, Issued: " TOKEN"}}}, "blank-padded"},
-		"an engine-held lane naming a field": {Catalog{Kind: integration.KindDatadog,
-			Lanes: []LaneSpec{{Lane: LaneDatadog, Issued: "TOKEN", EngineHeld: true}}}, "the engine alone holds"},
+		"no credential at all": {Catalog{Kind: robotsKind,
+			Lanes: []LaneSpec{{Lane: robots}}}, "names no credential field"},
+		"an issued field it also seals": {Catalog{Kind: robotsKind, Credentials: []string{"TOKEN"},
+			Lanes: []LaneSpec{{Lane: robots, Issued: "TOKEN"}}}, "one of its sealed fields"},
+		"a blank-padded issued field": {Catalog{Kind: robotsKind,
+			Lanes: []LaneSpec{{Lane: robots, Issued: " TOKEN"}}}, "blank-padded"},
+		"an engine-held lane naming a field": {Catalog{Kind: robotsKind,
+			Lanes: []LaneSpec{{Lane: robots, Issued: "TOKEN", EngineHeld: true}}}, "the engine alone holds"},
 	} {
-		if problem := catalogProblem(integration.KindDatadog, c.cat); !strings.Contains(problem, c.says) {
+		if problem := catalogProblem(robotsKind, c.cat); !strings.Contains(problem, c.says) {
 			t.Errorf("%s: the problem is %q, want it to say %q", name, problem, c.says)
 		}
 	}

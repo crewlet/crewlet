@@ -4,7 +4,10 @@ import (
 	"context"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/mcp"
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -22,8 +25,9 @@ func (namedTool) Call(context.Context, map[string]any) (tools.Result, error) {
 // A SERVER'S TOOL LEAVING TAKES NO BUILTIN WITH IT: a server tool sharing a
 // builtin's name was refused when filed, so when the server's change names it
 // removed, the registry's entry of that name is the builtin's and stays
-// (unregistering by name alone deleted it from the epoch). The server's own
-// tool of a removed name is still removed.
+// (unregistering by name alone deleted it from the epoch), and so does the tool a
+// module's file writes down. The server's own tool of a removed name is still
+// removed.
 func TestAServerToolLeavingTakesNoBuiltinOfItsName(t *testing.T) {
 	t.Parallel()
 	reg := tools.NewRegistry()
@@ -33,11 +37,21 @@ func TestAServerToolLeavingTakesNoBuiltinOfItsName(t *testing.T) {
 	if err := reg.Register(namedTool("tracker_search"), tools.Origin("tracker")); err != nil {
 		t.Fatalf("register the server's tool: %v", err)
 	}
+	desk, err := module.Parse([]byte(moduletest.Desk))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Register(builtin.ModuleTools(nil, nil, "desk", desk)[0], tools.Origin("desk")); err != nil {
+		t.Fatalf("register the module's tool: %v", err)
+	}
 	file(t.Context(), reg, "tracker",
-		mcp.Change{Removed: []string{"lookup_colleague", "tracker_search", "never_filed"}}, nil)
+		mcp.Change{Removed: []string{"lookup_colleague", "tracker_search", "desk_report", "never_filed"}}, nil)
 
 	if _, ok := reg.Lookup("lookup_colleague"); !ok {
 		t.Error("a server that stopped offering a tool named like a builtin took the builtin with it")
+	}
+	if _, ok := reg.Lookup("desk_report"); !ok {
+		t.Error("a server that stopped offering a tool named like a module's took the module's with it")
 	}
 	if _, ok := reg.Lookup("tracker_search"); ok {
 		t.Error("the server's own tool is still filed after the change removed it")

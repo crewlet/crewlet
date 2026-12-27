@@ -41,22 +41,19 @@ import {
   useGatheredAccessDraft,
 } from "./assistantDraft.ts";
 import {
-  expoIdentityAnswer,
+  NEUTRAL_LANE,
+  ago,
   metaAdsIdentityAnswer,
   appleAdsAnswer,
   appStoreConnectAnswer,
   appStoreConnectIdentityAnswer,
   awsAnswer,
-  cloudflareAnswer,
-  cloudflareGrantsAnswer,
-  scalewayGrantsAnswer,
+  robotsAnswer,
+  robotsGrantsAnswer,
+  cloudGrantsAnswer,
   confluenceAnswer,
-  datadogAnswer,
-  digitaloceanAnswer,
-  digitaloceanWaitingAnswer,
-  expoAnswer,
-  expoRetiredAnswer,
-  expoWaitingAnswer,
+  PAGER,
+  pagerAnswer,
   githubAnswer,
   gitlabAnswer,
   googleCloudAnswer,
@@ -64,7 +61,8 @@ import {
   neutralAnswer,
   offLane,
   onLane,
-  scalewayAnswer,
+  CLOUD_PROD,
+  cloudAnswer,
   seat,
   gaEntry,
   googleAnalyticsAnswer,
@@ -80,7 +78,6 @@ const calls = vi.hoisted(() => ({
   save: [] as unknown[],
   act: [] as unknown[],
   install: [] as unknown[],
-  credential: [] as unknown[],
   identity: [] as unknown[],
   useCompany: [] as unknown[],
   stepUp: false,
@@ -116,7 +113,7 @@ vi.mock("~/lib/seatAccess/api.ts", async (actual) => {
           plans: calls.plans ?? [
             {
               handle: "qa",
-              lane: "datadog",
+              lane: PAGER,
               ...(calls.stepUp ? { step_up: true } : {}),
               steps: [
                 {
@@ -129,7 +126,7 @@ vi.mock("~/lib/seatAccess/api.ts", async (actual) => {
                   op: "mint",
                   verb: "mint",
                   by: "crewlet",
-                  text: "Mint an application key, sealed as DATADOG_APP_KEY_QA",
+                  text: "Mint an application key, sealed as PAGER_APP_KEY_QA",
                 },
               ],
             },
@@ -143,26 +140,11 @@ vi.mock("~/lib/seatAccess/api.ts", async (actual) => {
           const { RestError } = await import("~/protocol/rest.ts");
           throw new RestError(409, { error: "revision_advanced" }, null, true);
         }
-        return datadogAnswer();
+        return pagerAnswer();
       }),
       install: vi.fn(async (kind: string, handle: string, lane: string) => {
         calls.install.push({ kind, handle, lane });
         return { url: "https://slack.com/oauth/v2/authorize?state=one-use" };
-      }),
-      credential: vi.fn(async (kind: string, handle: string, lane: string, value: string) => {
-        calls.credential.push({ kind, handle, lane, value });
-        return {
-          verdict: {
-            outcome: "works",
-            summary: "Works. The token is sealed for this agent.",
-            facts: [
-              { label: "Robot", value: "crewlet-acme-pm" },
-              { label: "Role", value: "Runner" },
-              { label: "Sealed as", value: "EXPO_TOKEN_PM" },
-            ],
-          },
-          access: { ...expoAnswer(), revision: "rev-8" },
-        };
       }),
       identity: vi.fn(async (kind: string, handle: string, lane: string, body: unknown) => {
         calls.identity.push({ kind, handle, lane, body });
@@ -188,7 +170,7 @@ vi.mock("~/lib/seatAccess/api.ts", async (actual) => {
       act: vi.fn(
         async (kind: string, handle: string, lane: string, action: string, revision?: string) => {
           calls.act.push({ kind, handle, lane, action, ...(revision ? { revision } : {}) });
-          return { ...datadogAnswer(), revision: "rev-8" };
+          return { ...pagerAnswer(), revision: "rev-8" };
         },
       ),
     },
@@ -200,7 +182,6 @@ beforeEach(() => {
   calls.save = [];
   calls.act = [];
   calls.install = [];
-  calls.credential = [];
   calls.identity = [];
   calls.useCompany = [];
   calls.stepUp = false;
@@ -249,7 +230,7 @@ function draw(
         <AppAnnouncer />
         <AgentsAccess
           kind={answer.kind}
-          name={laneWords(answer.options[0]!.lane).name}
+          name={answer.name}
           data={answer}
           reload={reload}
           onAnswer={onAnswer}
@@ -270,19 +251,19 @@ function draw(
 /** A lane before any sync ran: what the plan says is all there is. */
 const unsynced = ({ sync: _, ...lane }: AccessSeatLane): AccessSeatLane => lane;
 
-const details = (name: string, product = "Datadog") =>
+const details = (name: string, product = "Pager") =>
   fireEvent.click(screen.getByRole("button", { name: `Show ${name}'s ${product} details` }));
 
 test("an on seat's details are five pairs at one size, with only the actions it can take", () => {
-  draw(datadogAnswer());
+  draw(pagerAnswer());
   details("SRE");
-  const list = document.querySelector<HTMLElement>('dl[aria-label="SRE on Datadog"]')!;
+  const list = document.querySelector<HTMLElement>('dl[aria-label="SRE on Pager"]')!;
   const facts = within(list);
   expect(facts.getByText("Account")).toBeTruthy();
   expect(facts.getByText("crewlet-sre@agents.crewlet.invalid")).toBeTruthy();
-  expect(facts.getByText("Role at Datadog")).toBeTruthy();
-  expect(facts.getByText("DATADOG_APP_KEY_SRE")).toBeTruthy();
-  expect(facts.getByText("Live, Datadog MCP server, one per agent")).toBeTruthy();
+  expect(facts.getByText("Access")).toBeTruthy();
+  expect(facts.getByText("PAGER_APP_KEY_SRE")).toBeTruthy();
+  expect(facts.getByText("Live, Called by Crewlet itself")).toBeTruthy();
   expect(list.className).toContain("crewlet-description-list--uniform");
   // ONLY WHAT IT CAN DO: an on seat rotates; removing is for a seat that is off.
   expect(screen.getByRole("button", { name: "Rotate credential" })).toBeTruthy();
@@ -293,14 +274,10 @@ test("an on seat's details are five pairs at one size, with only the actions it 
 // is said above the grid. Mutation: draw a count of off agents over the table
 // and it is back.
 test("an off agent's box says what turning it on does, and nothing above the grid does", () => {
-  draw(datadogAnswer());
+  draw(pagerAnswer());
   expect(screen.queryByText(/agents? (is|are) off\./)).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Show QA's Datadog details" }));
-  expect(
-    screen.getByText(
-      "Off. Turning it on creates a Datadog service account with the chosen role and its own key.",
-    ),
-  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Show QA's Pager details" }));
+  expect(screen.getByText("Off. Turning it on has Crewlet make its account here.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Rotate credential" })).toBeNull();
 });
 
@@ -308,17 +285,17 @@ test("an off agent's box says what turning it on does, and nothing above the gri
 // picker with no value read as the kit's "Select an option". Mutation: draw
 // the Select for an off seat and its trigger is back in the row.
 test("an off agent's access is said in words, not as an empty picker", () => {
-  draw(datadogAnswer({ desired: { enabled: true } }));
-  expect(screen.queryByRole("combobox", { name: "QA's Datadog access" })).toBeNull();
+  draw(pagerAnswer({ desired: { enabled: true } }));
+  expect(screen.queryByRole("combobox", { name: "QA's Pager access" })).toBeNull();
   expect(screen.queryByText("Select an option")).toBeNull();
-  expect(screen.getByRole("combobox", { name: "SRE's Datadog access" }).textContent).toContain(
+  expect(screen.getByRole("combobox", { name: "SRE's Pager access" }).textContent).toContain(
     "Choose one",
   );
 });
 
 test("a change is a draft, and the review shows the engine's plan and saves against the revision read", async () => {
-  const { reload, onAnswer } = draw(datadogAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Datadog" }));
+  const { reload, onAnswer } = draw(pagerAnswer());
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Pager" }));
   expect(screen.getByText("Not saved")).toBeTruthy();
   expect(screen.getByRole("toolbar", { name: "Unsaved changes" }).textContent).toContain(
     "One change not saved",
@@ -328,7 +305,7 @@ test("a change is a draft, and the review shows the engine's plan and saves agai
     await screen.findByText("Create the service account crewlet-qa@agents.crewlet.invalid"),
   ).toBeTruthy();
   expect(calls.plan).toEqual([
-    { kind: "datadog", seats: { qa: { datadog: { enabled: true, level: "r-ro" } } } },
+    { kind: "pager", seats: { qa: { [PAGER]: { enabled: true, level: "r-ro" } } } },
   ]);
   fireEvent.click(screen.getByRole("button", { name: "Save and sync" }));
   await waitFor(() => expect(calls.save).toHaveLength(1));
@@ -349,17 +326,17 @@ test("a change is a draft, and the review shows the engine's plan and saves agai
 // no mark at all. Mutation: draw the steps as a numbered list again and the
 // list is no timeline, its nodes numbers.
 test("the review is a card per agent, its change as labels and values, then its steps unnumbered", async () => {
-  draw(datadogAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Datadog" }));
+  draw(pagerAnswer());
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Pager" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  const steps = await screen.findByRole("list", { name: "What the next sync does at Datadog" });
+  const steps = await screen.findByRole("list", { name: "What the next sync does at Pager" });
   expect(steps.className).toContain("crewlet-timeline");
   expect(steps.className).toContain("crewlet-timeline--compact");
   expect(steps.className).not.toContain("crewlet-list--numbered");
   expect([...steps.querySelectorAll(".agent-access-step")].map((step) => step.textContent)).toEqual(
     [
       "Create the service account crewlet-qa@agents.crewlet.invalid",
-      "Mint an application key, sealed as DATADOG_APP_KEY_QA",
+      "Mint an application key, sealed as PAGER_APP_KEY_QA",
     ],
   );
   const nodes = [...steps.querySelectorAll(".crewlet-timeline__node")];
@@ -369,17 +346,17 @@ test("the review is a card per agent, its change as labels and values, then its 
     expect(node.querySelector("svg")?.getAttribute("class")).toContain("crewlet-glyph");
   }
   expect(within(steps).queryByText("You")).toBeNull();
-  const review = screen.getByRole("region", { name: "QA on Datadog" });
+  const review = screen.getByRole("region", { name: "QA on Pager" });
   expect(review.className).toContain("crewlet-card");
   expect(within(review).getByRole("heading", { name: "QA" })).toBeTruthy();
   expect(within(review).getByText("@qa")).toBeTruthy();
   expect(within(review).getByText("Turned on")).toBeTruthy();
   const change = review.querySelector(".crewlet-change-list")!;
   expect(change.className).not.toContain("crewlet-change-list--inline");
-  // TURNED ON IS SAID ONCE, by the tag: no "On Datadog: Off to On" row repeats it.
+  // TURNED ON IS SAID ONCE, by the tag: no "On Pager: Off to On" row repeats it.
   expect(
     [...change.querySelectorAll(".crewlet-change-list__label")].map((l) => l.textContent),
-  ).toEqual(["Role at Datadog"]);
+  ).toEqual(["Access"]);
   expect(screen.queryByText(/the next sync will:/)).toBeNull();
 });
 
@@ -389,17 +366,17 @@ test("the review is a card per agent, its change as labels and values, then its 
 // review and the character and the hue both go.
 test("an agent's card wears its own face, and its steps its own colour", async () => {
   const faces: Record<string, AgentAvatar> = { qa: { character: "hexlet", color: "cyan" } };
-  draw(datadogAnswer(), { avatarOf: (handle) => faces[handle] ?? null });
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Datadog" }));
-  fireEvent.click(screen.getByRole("switch", { name: "PM on Datadog" }));
+  draw(pagerAnswer(), { avatarOf: (handle) => faces[handle] ?? null });
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Pager" }));
+  fireEvent.click(screen.getByRole("switch", { name: "PM on Pager" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  await screen.findAllByRole("list", { name: "What the next sync does at Datadog" });
-  const qa = screen.getByRole("region", { name: "QA on Datadog" });
+  await screen.findAllByRole("list", { name: "What the next sync does at Pager" });
+  const qa = screen.getByRole("region", { name: "QA on Pager" });
   const face = qa.querySelector(".crewlet-avatar")!;
   expect(face.className).toContain("crewlet-avatar--character");
   expect(face.className).toContain("crewlet-avatar--hue-cyan");
   expect(within(qa).getByRole("list").className).toContain("crewlet-timeline--hue-cyan");
-  const pm = screen.getByRole("region", { name: "PM on Datadog" });
+  const pm = screen.getByRole("region", { name: "PM on Pager" });
   expect(pm.querySelector(".crewlet-avatar")!.className).not.toContain("crewlet-avatar--character");
   expect(pm.querySelector(".crewlet-timeline")?.className ?? "").not.toContain(
     "crewlet-timeline--hued",
@@ -415,7 +392,7 @@ test("several agents are several cards, and the one turned off is drawn as dange
   calls.plans = [
     {
       handle: "qa",
-      lane: "datadog",
+      lane: PAGER,
       steps: [
         { op: "create", verb: "create", by: "crewlet", text: "Create the service account" },
         { op: "create", verb: "mint", by: "crewlet", text: "Mint an application key" },
@@ -423,7 +400,7 @@ test("several agents are several cards, and the one turned off is drawn as dange
     },
     {
       handle: "sre",
-      lane: "datadog",
+      lane: PAGER,
       steps: [
         { op: "level", verb: "rerole", by: "crewlet", text: "Change its role" },
         { op: "level", verb: "revoke", by: "crewlet", text: "Delete the key it replaces" },
@@ -431,7 +408,7 @@ test("several agents are several cards, and the one turned off is drawn as dange
     },
     {
       handle: "pm",
-      lane: "datadog",
+      lane: PAGER,
       steps: [
         { op: "disable", verb: "disable", by: "crewlet", text: "Disable the service account" },
         { op: "revoke", verb: "revoke", by: "crewlet", text: "Delete its application key" },
@@ -439,23 +416,23 @@ test("several agents are several cards, and the one turned off is drawn as dange
     },
   ];
   // PM is on here, so the draft turns it off; QA turns on; SRE drops a level.
-  const answer = datadogAnswer();
-  answer.seats[0]!.lanes.datadog = onLane({
-    variable: "DATADOG_APP_KEY_PM",
+  const answer = pagerAnswer();
+  answer.seats[0]!.lanes[PAGER] = onLane({
+    variable: "PAGER_APP_KEY_PM",
     desired: { enabled: true, level: "r-ro" },
   });
   draw(answer);
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Datadog" }));
-  fireEvent.click(screen.getByRole("switch", { name: "PM on Datadog" }));
-  pick(screen.getByRole("combobox", { name: "SRE's Datadog access" }), /Datadog Standard Role/);
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Pager" }));
+  fireEvent.click(screen.getByRole("switch", { name: "PM on Pager" }));
+  pick(screen.getByRole("combobox", { name: "SRE's Pager access" }), /Standard/);
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  const dialog = await screen.findByRole("dialog", { name: "Review changes to Datadog" });
-  await within(dialog).findAllByRole("list", { name: "What the next sync does at Datadog" });
+  const dialog = await screen.findByRole("dialog", { name: "Review changes to Pager" });
+  await within(dialog).findAllByRole("list", { name: "What the next sync does at Pager" });
   const cards = within(dialog).getAllByRole("region");
   expect(cards.map((c) => c.getAttribute("aria-label"))).toEqual([
-    "PM on Datadog",
-    "QA on Datadog",
-    "SRE on Datadog",
+    "PM on Pager",
+    "QA on Pager",
+    "SRE on Pager",
   ]);
   const word = (card: HTMLElement) =>
     card.querySelector(".agent-access-review-change")?.textContent;
@@ -466,7 +443,7 @@ test("several agents are several cards, and the one turned off is drawn as dange
   expect(pm.querySelector(".crewlet-change-list")).toBeNull();
   expect(pm.className).toContain("crewlet-card--rail-danger");
   expect(states(pm)).toEqual(["danger", "danger"]);
-  expect(within(pm).getByText(/Crewlet disables the service account/)).toBeTruthy();
+  expect(within(pm).getByText(/Crewlet takes away what the agent signs in with/)).toBeTruthy();
   expect(word(qa)).toBe("Turned on");
   expect(qa.className).not.toContain("crewlet-card--rail-danger");
   expect(states(qa)).toEqual(["default", "default"]);
@@ -479,29 +456,28 @@ test("several agents are several cards, and the one turned off is drawn as dange
 // screen. Mutation: render the step's text as plain text and the name is
 // prose again.
 test("a variable a step names is drawn as code", async () => {
-  draw(datadogAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Datadog" }));
+  draw(pagerAnswer());
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Pager" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  const steps = await screen.findByRole("list", { name: "What the next sync does at Datadog" });
-  expect(within(steps).getByText("DATADOG_APP_KEY_QA").tagName).toBe("CODE");
+  const steps = await screen.findByRole("list", { name: "What the next sync does at Pager" });
+  expect(within(steps).getByText("PAGER_APP_KEY_QA").tagName).toBe("CODE");
 });
 
-// THE DOCUMENT MOVED SINCE THE TAB READ IT: after a first connect, the access
-// migration writes a revision of its own, and a save sent with the tab's older
-// one was refused as stale. The plan names the revision it was drawn from, so
+// THE DOCUMENT MOVED SINCE THE TAB READ IT, by a colleague's save or a lapsed
+// grant's removal, and a save sent with the tab's older one is refused as stale. The plan names the revision it was drawn from, so
 // the tab reads again before Save is offered, keeping the draft, and saves
 // against the revision it then read. Mutation: drop the comparison and the
 // save goes out with rev-7.
 test("a plan drawn from a newer revision reads the tab again before Save is offered", async () => {
   calls.planRevision = "rev-8";
-  const { reload, redraw } = draw(datadogAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Datadog" }));
+  const { reload, redraw } = draw(pagerAnswer());
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Pager" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   await screen.findByText("Create the service account crewlet-qa@agents.crewlet.invalid");
   await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
   const save = () => screen.getByRole("button", { name: "Save and sync" }) as HTMLButtonElement;
   expect(save().getAttribute("aria-disabled") === "true" || save().disabled).toBe(true);
-  redraw({ ...datadogAnswer(), revision: "rev-8" });
+  redraw({ ...pagerAnswer(), revision: "rev-8" });
   await waitFor(() => expect(calls.plan).toHaveLength(2));
   await waitFor(() =>
     expect(save().getAttribute("aria-disabled") === "true" || save().disabled).toBe(false),
@@ -514,26 +490,12 @@ test("a plan drawn from a newer revision reads the tab again before Save is offe
   expect(screen.queryByText(/Somebody changed these agents/)).toBeNull();
 });
 
-// CLOUDFLARE'S ACCOUNT IS THE TOKEN ITSELF: the details name it, the level it
-// holds in the tab's own words, and the variable it is sealed in, never a value.
-test("a Cloudflare seat's details name its token, its permissions and its tool", () => {
-  draw(cloudflareAnswer());
-  details("SRE", "Cloudflare");
-  const facts = within(document.querySelector<HTMLElement>('dl[aria-label="SRE on Cloudflare"]')!);
-  expect(facts.getByText("crewlet-acme-sre")).toBeTruthy();
-  expect(facts.getByText("Token permissions")).toBeTruthy();
-  expect(facts.getByText("Operate")).toBeTruthy();
-  expect(facts.getByText("CLOUDFLARE_API_TOKEN_SRE")).toBeTruthy();
-  expect(facts.getByText("Live, Cloudflare MCP server, one per agent")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Rotate credential" })).toBeTruthy();
-});
-
 // A LEVEL THE CONNECTION CANNOT GRANT YET is offered, never as a choice that
 // would only fail: disabled, with the engine's reason as its second line in
 // place of its note. Every other level carries the engine's note.
-test("a Cloudflare level the provisioner cannot grant is offered disabled, saying why", () => {
-  draw(cloudflareAnswer());
-  fireEvent.click(screen.getByRole("combobox", { name: "SRE's Cloudflare access" }));
+test("a level a module cannot give is offered disabled, saying why", () => {
+  draw(robotsAnswer());
+  fireEvent.click(screen.getByRole("combobox", { name: "SRE's Acme Robots access" }));
   const levels = ["Read", "Operate", "Configure", "Secure"];
   const options = screen.getAllByRole("option");
   expect(options.map((o) => levels.find((l) => o.textContent?.startsWith(l)))).toEqual(levels);
@@ -541,121 +503,34 @@ test("a Cloudflare level the provisioner cannot grant is offered disabled, sayin
   const [read, configure, secure] = [option("Read"), option("Configure"), option("Secure")];
   expect(secure.getAttribute("aria-disabled")).toBe("true");
   expect(secure.textContent).toContain(
-    "The Secure level is unavailable until the provisioner token holds Zone WAF: Edit and Account Filter Lists: Edit",
+    "The Secure level is unavailable until the admin key may manage members and shared secrets",
   );
   expect(secure.textContent).not.toContain("Everything Configure does");
-  expect(read.textContent).toContain("firewall and WAF rules, IP lists");
+  expect(read.textContent).toContain("projects, builds and their logs");
   expect(configure.getAttribute("aria-disabled")).not.toBe("true");
 });
 
-test("an off Cloudflare seat says turning it on mints a token limited to the company's zones", () => {
-  draw(cloudflareAnswer());
-  fireEvent.click(screen.getByRole("button", { name: "Show PM's Cloudflare details" }));
-  expect(
-    screen.getByText(
-      /Turning (it|one) on mints an account API token for the agent with the chosen permissions, limited to the company's zones\./,
-    ),
-  ).toBeTruthy();
-});
-
-// A CLOUDFLARE TOKEN IS DELETED, NOT DISABLED: nothing is left at Cloudflare
-// to turn back on, so the review says a new token is minted instead.
-test("turning a Cloudflare seat off says the token is deleted and a new one minted on return", async () => {
-  draw(cloudflareAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "SRE on Cloudflare" }));
-  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  expect(
-    await screen.findByText(
-      /Crewlet disables the agent's API token, so it stops working at once, then deletes it/,
-    ),
-  ).toBeTruthy();
-});
-
-test("rotating a Cloudflare token says it is rolled, and the old value stops working", async () => {
-  draw(cloudflareAnswer());
-  details("SRE", "Cloudflare");
-  fireEvent.click(screen.getByRole("button", { name: "Rotate credential" }));
-  const dialog = screen.getByRole("alertdialog", { name: "Rotate SRE's Cloudflare credential?" });
-  expect(within(dialog).getByText(/rolls the token to a new value/)).toBeTruthy();
-  fireEvent.click(within(dialog).getByRole("button", { name: "Rotate credential" }));
-  await waitFor(() =>
-    expect(calls.act).toEqual([
-      { kind: "cloudflare", handle: "sre", lane: "cloudflare", action: "rotate" },
-    ]),
-  );
-});
-
-// AN EXPO SEAT IS A ROBOT USER: the details name it, the role it holds in
-// Expo's own word, the variable its token is sealed in and the CLI it drives.
-test("an Expo seat's details name its robot, its role and the CLI it uses", () => {
-  draw(expoAnswer());
-  details("QA", "Expo");
-  const facts = within(document.querySelector<HTMLElement>('dl[aria-label="QA on Expo"]')!);
-  expect(facts.getByText("crewlet-acme-qa")).toBeTruthy();
-  expect(facts.getByText("Role at Expo")).toBeTruthy();
-  expect(facts.getByText("Developer")).toBeTruthy();
-  expect(facts.getByText("EXPO_TOKEN_QA")).toBeTruthy();
-  expect(facts.getByText("Live, EAS CLI in its box, as EXPO_TOKEN")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Rotate credential" })).toBeTruthy();
-  expect(screen.queryByText("No Expo tool for its agents")).toBeNull();
-});
-
-// AN EXPO SEAT'S TOOL IS ITS BOX, which Crewlet fills: a seat the engine still
-// reports without a tool is told about a tool server alone, never a line to add.
-test("an Expo agent with no tool is never told to add a sandbox env line", () => {
-  draw(expoAnswer({ tool: "no_server" }));
-  expect(screen.getByText("No Expo tool for its agents")).toBeTruthy();
-  const advice = screen.getByText(/QA has an account at Expo and nothing to use it with/);
+// WHAT CREWLET PUTS IN THE BOX IS ITS OWN TO SET: a seat with no tool on a lane
+// that names no server is told about a tool server alone, never a line to add.
+test("an agent with no tool is never told to add a sandbox env line", () => {
+  draw(neutralAnswer({ tool: "no_server" }));
+  expect(screen.getByText("No neutral tool for its agents")).toBeTruthy();
+  const advice = screen.getByText(/SRE has an account at neutral and nothing to use it with/);
+  expect(advice.textContent).toContain("declares no tool server for it. Add one");
   expect(advice.textContent).not.toMatch(/sandbox/);
-  expect(advice.textContent).not.toContain("EXPO_TOKEN");
-});
-
-// AN EXPO ROBOT IS DELETED BY A PERSON: Crewlet drops the agent's token at
-// once, and the review says the robot is the person's to delete at Expo.
-test("turning an Expo seat off says the token goes at once and the robot is yours to delete", async () => {
-  draw(expoAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Expo" }));
-  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  expect(
-    await screen.findByText(
-      /Crewlet deletes the agent's sealed token at once.*you delete its robot at Expo/,
-    ),
-  ).toBeTruthy();
-});
-
-// AN EXPO ROTATE IS A PASTE: the sheet opens at "Paste it here" for the robot
-// the seat has, and the engine takes the paste as the rotate, so the rotate
-// seat action is never called. Mutation: route rotate to the dialog again.
-test("rotating an Expo token opens the sheet at the paste and never calls the rotate action", async () => {
-  draw(expoAnswer());
-  details("QA", "Expo");
-  fireEvent.click(screen.getByRole("button", { name: "Rotate credential" }));
-  expect(screen.queryByRole("alertdialog")).toBeNull();
-  const sheet = screen.getByRole("dialog", { name: "New token for QA" });
-  fireEvent.change(within(sheet).getByLabelText("Token"), {
-    target: { value: "robot-token-for-tests" },
-  });
-  fireEvent.click(within(sheet).getByRole("button", { name: "Check and save" }));
-  await waitFor(() =>
-    expect(calls.credential).toEqual([
-      { kind: "expo", handle: "qa", lane: "expo", value: "robot-token-for-tests" },
-    ]),
-  );
-  expect(calls.act).toEqual([]);
+  expect(advice.textContent).not.toContain("VENDOR_TOKEN");
 });
 
 test("turning a seat off says in the review what that does at the vendor", async () => {
-  draw(datadogAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "SRE on Datadog" }));
+  draw(pagerAnswer());
+  fireEvent.click(screen.getByRole("switch", { name: "SRE on Pager" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  expect(
-    await screen.findByText(/Crewlet disables the service account and deletes its application key/),
-  ).toBeTruthy();
+  expect(await screen.findByText(/Crewlet takes away what the agent signs in with/)).toBeTruthy();
 });
 
 test("a raise to an administration role warns that saving asks to confirm who you are", async () => {
-  draw(datadogAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Datadog" }));
+  draw(pagerAnswer());
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Pager" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   // QA turns on at its default role, which the plan does not mark.
   await screen.findByText("Create the service account crewlet-qa@agents.crewlet.invalid");
@@ -664,12 +539,12 @@ test("a raise to an administration role warns that saving asks to confirm who yo
 
 test("where the engine's plan asks for a step-up, the review names who gets administration access", async () => {
   calls.stepUp = true;
-  draw(datadogAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Datadog" }));
+  draw(pagerAnswer());
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Pager" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   expect(
     await screen.findByText(
-      "QA gets administration access at Datadog. Saving asks you to confirm it is you.",
+      "QA gets administration access at Pager. Saving asks you to confirm it is you.",
     ),
   ).toBeTruthy();
 });
@@ -679,9 +554,9 @@ test("where the engine's plan asks for a step-up, the review names who gets admi
 // the save, as the tab names it. Mutation: drop the callout and the review says
 // nothing of the questions the change makes stale.
 test("the review names each agent that will review its open work after the save", async () => {
-  calls.reviews = [{ handle: "qa", open: 3, changes: ["Datadog: its role is now Read Only."] }];
-  draw(datadogAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Datadog" }));
+  calls.reviews = [{ handle: "qa", open: 3, changes: ["Pager: its role is now Read Only."] }];
+  draw(pagerAnswer());
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Pager" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   expect(
     await screen.findByText(
@@ -691,8 +566,8 @@ test("the review names each agent that will review its open work after the save"
 });
 
 test("a plan naming nobody to review says nothing of open work", async () => {
-  draw(datadogAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Datadog" }));
+  draw(pagerAnswer());
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Pager" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   await screen.findByText("Create the service account crewlet-qa@agents.crewlet.invalid");
   expect(screen.queryByText("Open work to review")).toBeNull();
@@ -703,18 +578,18 @@ test("a plan naming nobody to review says nothing of open work", async () => {
 // accessory row (11px and a rule) beneath it. Mutation: hand the table the
 // element again and the first count goes to three.
 test("only a row with something waiting draws a row under it", () => {
-  draw(datadogAnswer());
+  draw(pagerAnswer());
   expect(document.querySelectorAll(".crewlet-data-grid__subrow--accessory")).toHaveLength(0);
   cleanup();
   draw(
-    datadogAnswer({
+    pagerAnswer({
       sync: {
         at: new Date().toISOString(),
         outcome: "failed",
         steps: [],
         error: {
-          said: "Datadog refused the role change.",
-          remedy: "Give that user User Access Manage at Datadog, then retry.",
+          said: "Pager refused the role change.",
+          remedy: "Give that user User Access Manage at Pager, then retry.",
           actor: "you",
           step: "rerole",
         },
@@ -726,50 +601,50 @@ test("only a row with something waiting draws a row under it", () => {
 
 test("a vendor's refusal is said under the row with a retry", () => {
   draw(
-    datadogAnswer({
+    pagerAnswer({
       sync: {
         at: new Date().toISOString(),
         outcome: "failed",
         steps: [],
         error: {
-          said: "Datadog refused the role change with 403 Forbidden.",
-          remedy: "Give that user User Access Manage at Datadog, then retry.",
+          said: "Pager refused the role change with 403 Forbidden.",
+          remedy: "Give that user User Access Manage at Pager, then retry.",
           actor: "you",
           step: "rerole",
-          action_url: "https://app.datadoghq.com/organization-settings/users",
+          action_url: "https://pager.example.com/organization-settings/users",
         },
       },
       status: "refused",
     }),
   );
   expect(screen.getByText("Refused")).toBeTruthy();
-  expect(screen.getByText("Datadog refused the role change with 403 Forbidden.")).toBeTruthy();
-  expect(screen.getByRole("link", { name: /Open Datadog/ }).getAttribute("href")).toBe(
-    "https://app.datadoghq.com/organization-settings/users",
+  expect(screen.getByText("Pager refused the role change with 403 Forbidden.")).toBeTruthy();
+  expect(screen.getByRole("link", { name: /Open Pager/ }).getAttribute("href")).toBe(
+    "https://pager.example.com/organization-settings/users",
   );
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  expect(calls.act).toEqual([{ kind: "datadog", handle: "sre", lane: "datadog", action: "retry" }]);
+  expect(calls.act).toEqual([{ kind: "pager", handle: "sre", lane: PAGER, action: "retry" }]);
 });
 
 test("a role changed by hand offers restore or keep", () => {
-  const base = datadogAnswer().seats[2]!.lanes.datadog!;
+  const base = pagerAnswer().seats[2]!.lanes[PAGER]!;
   draw(
-    datadogAnswer({
+    pagerAnswer({
       observed: { ...base.observed, level: "r-ro", changed_by_hand_at: new Date().toISOString() },
       plan: [{ op: "level", verb: "restore", by: "crewlet", text: "Change the role", drift: true }],
     }),
   );
-  expect(screen.getByText(/Datadog shows Datadog Read Only Role/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Keep Datadog's setting" }));
+  expect(screen.getByText(/Pager shows Read Only/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Keep Pager's setting" }));
   // KEEP WRITES THE DOCUMENT, so it states the revision it read.
   expect(calls.act).toEqual([
-    { kind: "datadog", handle: "sre", lane: "datadog", action: "keep", revision: "rev-7" },
+    { kind: "pager", handle: "sre", lane: PAGER, action: "keep", revision: "rev-7" },
   ]);
 });
 
 test("a reader who may not change access gets the reading and no control", () => {
-  draw(datadogAnswer(), { held: "Admins change an agent's access." });
-  expect((screen.getByRole("switch", { name: "QA on Datadog" }) as HTMLInputElement).disabled).toBe(
+  draw(pagerAnswer(), { held: "Admins change an agent's access." });
+  expect((screen.getByRole("switch", { name: "QA on Pager" }) as HTMLInputElement).disabled).toBe(
     true,
   );
   details("SRE");
@@ -836,28 +711,28 @@ test("the permissions pencil is held for an agent that is gone and on a held tab
 });
 
 test("on an agent's own page, the table is that agent's alone", () => {
-  draw(datadogAnswer(), { only: "sre" });
-  expect(screen.getByRole("table", { name: "Access on Datadog" })).toBeTruthy();
-  expect(screen.queryByRole("switch", { name: "QA on Datadog" })).toBeNull();
-  expect(screen.getByRole("switch", { name: "SRE on Datadog" })).toBeTruthy();
+  draw(pagerAnswer(), { only: "sre" });
+  expect(screen.getByRole("table", { name: "Access on Pager" })).toBeTruthy();
+  expect(screen.queryByRole("switch", { name: "QA on Pager" })).toBeNull();
+  expect(screen.getByRole("switch", { name: "SRE on Pager" })).toBeTruthy();
 });
 
 test("an agent with an account and no tool server is said once, above the table", () => {
-  const base = datadogAnswer().seats[2]!.lanes.datadog!;
-  draw(datadogAnswer({ tool: "no_server", observed: base.observed }));
-  expect(screen.getByText("No Datadog tool for its agents")).toBeTruthy();
+  const base = pagerAnswer().seats[2]!.lanes[PAGER]!;
+  draw(pagerAnswer({ tool: "no_server", observed: base.observed }));
+  expect(screen.getByText("No Pager tool for its agents")).toBeTruthy();
 });
 
 test("where the operator writes the document, only what writes a revision is hidden", () => {
-  const base = datadogAnswer().seats[2]!.lanes.datadog!;
+  const base = pagerAnswer().seats[2]!.lanes[PAGER]!;
   draw(
-    datadogAnswer({
+    pagerAnswer({
       observed: { ...base.observed, level: "r-ro" },
       sync: {
         at: new Date().toISOString(),
         outcome: "failed",
         steps: [],
-        error: { step: "rerole", said: "Datadog refused.", remedy: "Retry.", actor: "crewlet" },
+        error: { step: "rerole", said: "Pager refused.", remedy: "Retry.", actor: "crewlet" },
       },
     }),
     { readOnly: OPERATOR_MANAGED },
@@ -881,13 +756,13 @@ test("an agent's details say when it was checked and when its access was last ap
     const now = Date.parse("2026-11-10T12:00:00Z");
     vi.setSystemTime(now);
     draw(
-      datadogAnswer({
+      pagerAnswer({
         observed_at: new Date(now - 60_000).toISOString(),
         sync: { at: new Date(now - 10 * 60_000).toISOString(), outcome: "ok", steps: [] },
       }),
     );
     details("SRE");
-    const list = document.querySelector<HTMLElement>('dl[aria-label="SRE on Datadog"]')!;
+    const list = document.querySelector<HTMLElement>('dl[aria-label="SRE on Pager"]')!;
     expect(within(list).getByText("Sync")).toBeTruthy();
     expect(list.textContent).toContain("Checked 1 minute ago, last applied 10 minutes ago");
   } finally {
@@ -908,13 +783,13 @@ test("a permission the agent's app holds past its grant is said under the row", 
 });
 
 test("a credential provided externally says so, by its variable, and offers no rotation", () => {
-  const base = datadogAnswer().seats[2]!.lanes.datadog!;
+  const base = pagerAnswer().seats[2]!.lanes[PAGER]!;
   draw(
-    datadogAnswer({
+    pagerAnswer({
       observed: {
         ...base.observed,
         credential: {
-          variable: "DATADOG_APP_KEY_SRE",
+          variable: "PAGER_APP_KEY_SRE",
           minted_at: new Date().toISOString(),
           source: "external",
         },
@@ -922,17 +797,17 @@ test("a credential provided externally says so, by its variable, and offers no r
     }),
   );
   details("SRE");
-  const list = document.querySelector<HTMLElement>('dl[aria-label="SRE on Datadog"]')!;
+  const list = document.querySelector<HTMLElement>('dl[aria-label="SRE on Pager"]')!;
   expect(within(list).getByText("Credential")).toBeTruthy();
-  expect(list.textContent).toContain("DATADOG_APP_KEY_SRE, provided externally");
+  expect(list.textContent).toContain("PAGER_APP_KEY_SRE, provided externally");
   expect(screen.queryByRole("button", { name: "Rotate credential" })).toBeNull();
 });
 
 test("an agent that left the company offers to remove its account", () => {
-  const data = datadogAnswer();
+  const data = pagerAnswer();
   data.seats.push({
     ...seat("ops", "Ops", {
-      datadog: {
+      [PAGER]: {
         ...offLane("r-ro"),
         observed: { exists: true, enabled: false },
         status: "departed",
@@ -943,25 +818,25 @@ test("an agent that left the company offers to remove its account", () => {
   draw(data);
   expect(screen.getByText("Agent left")).toBeTruthy();
   expect(screen.getByText("Ops left the company")).toBeTruthy();
-  expect(
-    (screen.getByRole("switch", { name: "Ops on Datadog" }) as HTMLInputElement).disabled,
-  ).toBe(true);
+  expect((screen.getByRole("switch", { name: "Ops on Pager" }) as HTMLInputElement).disabled).toBe(
+    true,
+  );
   fireEvent.click(screen.getByRole("button", { name: "Remove account" }));
-  expect(screen.getByRole("alertdialog", { name: "Remove Ops's Datadog account?" })).toBeTruthy();
+  expect(screen.getByRole("alertdialog", { name: "Remove Ops's Pager account?" })).toBeTruthy();
 });
 
 test("a lane managed outside Crewlet keeps its switch and says so in place of a level", () => {
-  const data = datadogAnswer();
+  const data = pagerAnswer();
   data.options = [{ ...data.options[0]!, managed: "external" }];
-  data.seats[2]!.lanes.datadog!.observed.credential = undefined;
+  data.seats[2]!.lanes[PAGER]!.observed.credential = undefined;
   draw(data);
   // THE ON AGENT SAYS SO; the two that are off hold no access to say anything of.
   expect(screen.getAllByText("Managed outside Crewlet").length).toBe(1);
   expect(screen.getAllByText("None while off").length).toBe(2);
   expect(screen.queryByRole("combobox")).toBeNull();
-  expect(screen.getByRole("switch", { name: "QA on Datadog" })).toBeTruthy();
+  expect(screen.getByRole("switch", { name: "QA on Pager" })).toBeTruthy();
   details("SRE");
-  const list = document.querySelector<HTMLElement>('dl[aria-label="SRE on Datadog"]')!;
+  const list = document.querySelector<HTMLElement>('dl[aria-label="SRE on Pager"]')!;
   expect(within(list).getByText("Provided externally")).toBeTruthy();
 });
 
@@ -1051,18 +926,16 @@ test("Jira's product access with no project role is a choice of its own, with no
 test("an account turned off at the vendor by hand offers Turn back on and Keep off, with no plan", () => {
   // AS THE ENGINE SENDS IT: the seat stays on in the document, the account is
   // off by hand, nothing is planned and no change-by-hand time is set.
-  const base = datadogAnswer().seats[2]!.lanes.datadog!;
+  const base = pagerAnswer().seats[2]!.lanes[PAGER]!;
   draw(
-    datadogAnswer({
+    pagerAnswer({
       observed: { ...base.observed, enabled: false, disabled_by: "hand" },
       plan: [],
     }),
   );
-  expect(screen.getByText("Turned off at Datadog by somebody else")).toBeTruthy();
+  expect(screen.getByText("Turned off at Pager by somebody else")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Turn back on" }));
-  expect(calls.act).toEqual([
-    { kind: "datadog", handle: "sre", lane: "datadog", action: "restore" },
-  ]);
+  expect(calls.act).toEqual([{ kind: "pager", handle: "sre", lane: PAGER, action: "restore" }]);
   expect(screen.getByRole("button", { name: "Keep off" })).toBeTruthy();
 });
 
@@ -1070,7 +943,7 @@ test("an account turned off at the vendor by hand offers Turn back on and Keep o
 // and saying it is done. A remedy line restating the buttons is not drawn.
 test("a wait says the one thing to do, and links where the engine says", () => {
   draw(
-    datadogAnswer({
+    pagerAnswer({
       sync: {
         at: new Date().toISOString(),
         outcome: "waiting",
@@ -1089,13 +962,13 @@ test("a wait says the one thing to do, and links where the engine says", () => {
   expect(screen.queryByText("An organization owner approves it under Installed apps.")).toBeNull();
   expect(screen.queryByText("Approve it.")).toBeNull();
   expect(screen.getByRole("button", { name: "Done, check again" })).toBeTruthy();
-  expect(screen.getByRole("link", { name: /Open Datadog/ }).getAttribute("href")).toBe(
+  expect(screen.getByRole("link", { name: /Open Pager/ }).getAttribute("href")).toBe(
     "https://example.invalid/approve",
   );
 });
 
 test("an external lane that is on reads as managed outside Crewlet, with nothing to wait on", () => {
-  const data = datadogAnswer({ plan: [], tool: "live" });
+  const data = pagerAnswer({ plan: [], tool: "live" });
   data.options = [{ ...data.options[0]!, managed: "external" }];
   draw(data);
   expect(screen.getAllByText("Managed outside Crewlet").length).toBeGreaterThan(0);
@@ -1105,8 +978,8 @@ test("an external lane that is on reads as managed outside Crewlet, with nothing
 
 test("a save refused as stale keeps the draft, reads again and plans again against the new revision", async () => {
   calls.stale = true;
-  const { reload, redraw } = draw(datadogAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Datadog" }));
+  const { reload, redraw } = draw(pagerAnswer());
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Pager" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   await screen.findByText("Create the service account crewlet-qa@agents.crewlet.invalid");
   fireEvent.click(screen.getByRole("button", { name: "Save and sync" }));
@@ -1115,7 +988,7 @@ test("a save refused as stale keeps the draft, reads again and plans again again
   expect(screen.getByRole("dialog")).toBeTruthy();
   // The engine now plans from the revision the colleague's save wrote.
   calls.planRevision = "rev-8";
-  redraw({ ...datadogAnswer(), revision: "rev-8" });
+  redraw({ ...pagerAnswer(), revision: "rev-8" });
   await waitFor(() => expect(calls.plan).toHaveLength(2));
   expect(calls.plan[1]).toEqual(calls.plan[0]);
   fireEvent.click(await screen.findByRole("button", { name: "Save and sync" }));
@@ -1125,7 +998,7 @@ test("a save refused as stale keeps the draft, reads again and plans again again
 
 test("a seat action draws the answer it returns rather than reading again", async () => {
   const { reload, onAnswer } = draw(
-    datadogAnswer({
+    pagerAnswer({
       sync: {
         at: new Date().toISOString(),
         outcome: "failed",
@@ -1141,17 +1014,15 @@ test("a seat action draws the answer it returns rather than reading again", asyn
 });
 
 test("rotating a credential says what it does at the vendor before it runs", async () => {
-  draw(datadogAnswer());
+  draw(pagerAnswer());
   details("SRE");
   fireEvent.click(screen.getByRole("button", { name: "Rotate credential" }));
-  const dialog = screen.getByRole("alertdialog", { name: "Rotate SRE's Datadog credential?" });
-  expect(within(dialog).getByText(/deletes the old one/)).toBeTruthy();
+  const dialog = screen.getByRole("alertdialog", { name: "Rotate SRE's Pager credential?" });
+  expect(within(dialog).getByText(/ends the old one/)).toBeTruthy();
   expect(calls.act).toEqual([]);
   fireEvent.click(within(dialog).getByRole("button", { name: "Rotate credential" }));
   await waitFor(() =>
-    expect(calls.act).toEqual([
-      { kind: "datadog", handle: "sre", lane: "datadog", action: "rotate" },
-    ]),
+    expect(calls.act).toEqual([{ kind: "pager", handle: "sre", lane: PAGER, action: "rotate" }]),
   );
 });
 
@@ -1186,8 +1057,8 @@ test("an install the browser would not open in a new tab is drawn as a link", as
 // a row with something to open. Mutation: back on the DataTable, there is no
 // `.crewlet-data-grid` and no head sorts.
 test("the agents are the product's data grid, sortable by agent and status", () => {
-  draw(datadogAnswer());
-  const table = screen.getByRole("table", { name: "Agents on Datadog" });
+  draw(pagerAnswer());
+  const table = screen.getByRole("table", { name: "Agents on Pager" });
   expect(
     table.closest(".crewlet-data-grid") ?? table.querySelector(".crewlet-data-grid__head"),
   ).toBeTruthy();
@@ -1198,245 +1069,96 @@ test("the agents are the product's data grid, sortable by agent and status", () 
     expect(headers.some((h) => h.includes(label))).toBe(true);
   expect(within(table).getByRole("button", { name: /Agent/ })).toBeTruthy();
   expect(within(table).getByRole("button", { name: /Status/ })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Show SRE's Datadog details" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Show SRE's Pager details" })).toBeTruthy();
 });
 
-// AN EXPO AGENT WAITS ON A PERSON FOR ITS ROBOT: the row says Needs you, and
-// its one control opens the Set up sheet, which holds Expo's page and the
-// paste, so the row offers no "Done, check again" a paste would make pointless.
-// Mutation: drop the lane's handoff words and the row falls back to Open Expo.
-// A DIGITALOCEAN TOKEN ACTS AS THE PERSON WHO MADE IT: the details say whose
-// it is and never the engine's fingerprint of it, and its tool is either the
-// MCP server or doctl in the box. Mutation: draw `account_id` as the account.
-test("a DigitalOcean seat's details say whose token it is, its level and both routes to its tool", () => {
-  draw(digitaloceanAnswer());
-  details("SRE", "DigitalOcean");
-  const facts = within(
-    document.querySelector<HTMLElement>('dl[aria-label="SRE on DigitalOcean"]')!,
-  );
-  expect(facts.getByText("Alex on acme")).toBeTruthy();
-  expect(facts.getByText("Token scopes")).toBeTruthy();
-  expect(facts.getByText("Operate")).toBeTruthy();
-  expect(facts.getByText("DIGITALOCEAN_TOKEN_SRE")).toBeTruthy();
-  expect(
-    facts.getByText(
-      "Live, the DigitalOcean MCP server, or doctl in its box, as DIGITALOCEAN_ACCESS_TOKEN",
-    ),
-  ).toBeTruthy();
-  expect(document.body.textContent).not.toContain("hmac-sre");
-});
-
-// NO TOOL IS A MISSING SERVER: doctl's token is Crewlet's to set, so the MCP
-// server is the one remedy. Mutation: drop tool_server and the server goes unsaid.
-test("a DigitalOcean agent with no tool is offered the MCP server", () => {
-  draw(digitaloceanAnswer({ tool: "no_server" }));
-  expect(screen.getByText("No DigitalOcean tool for its agents")).toBeTruthy();
-  const advice = screen.getByText(/SRE has an account at DigitalOcean and nothing to use it with/);
-  expect(advice.textContent).toContain("declares no digitalocean tool server. Add it");
-  expect(advice.textContent).not.toMatch(/sandbox/);
-});
-
-// CREWLET REVOKES A DIGITALOCEAN TOKEN ITSELF, so turning an agent off asks
-// the person for nothing. Mutation: Expo's words here and the review says to
-// delete something at the vendor.
-test("turning a DigitalOcean seat off says Crewlet revokes its token at once", async () => {
-  draw(digitaloceanAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "SRE on DigitalOcean" }));
-  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  expect(
-    await screen.findByText(
-      /Crewlet revokes the agent's token at DigitalOcean, so it stops working at once/,
-    ),
-  ).toBeTruthy();
-});
-
-test("a DigitalOcean agent waiting on its token reads Needs you, with Set up opening the sheet", () => {
-  draw(digitaloceanWaitingAnswer());
-  expect(screen.getByText("Needs you")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Set up" }));
-  expect(screen.getByRole("dialog", { name: "Set up PM on DigitalOcean" })).toBeTruthy();
-});
-
-test("an Expo agent waiting on its robot reads Needs you, with Set up opening the sheet", () => {
-  draw(expoWaitingAnswer());
-  expect(screen.getByText("Needs you")).toBeTruthy();
-  expect(screen.getByText("Waiting on a person")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Done, check again" })).toBeNull();
-  expect(screen.queryByRole("link", { name: /Open Expo/ })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Set up" }));
-  expect(screen.getByRole("dialog", { name: "Set up PM on Expo" })).toBeTruthy();
-});
-
-// THE PASTE GOES TO THE ENGINE FOR THAT SEAT, and the tab draws the answer it
-// returns, which is the seat in sync. Mutation: adopt nothing and the row
-// still reads Needs you behind the sheet.
-test("a pasted token is checked for its seat and the tab draws the engine's answer", async () => {
-  const { onAnswer } = draw(expoWaitingAnswer("mint"));
-  fireEvent.click(screen.getByRole("button", { name: "Paste a new token" }));
-  const sheet = screen.getByRole("dialog", { name: "New token for PM" });
-  fireEvent.click(within(sheet).getByRole("button", { name: "Continue" }));
-  fireEvent.change(within(sheet).getByLabelText("Token"), {
-    target: { value: "robot-token-for-tests" },
-  });
-  fireEvent.click(within(sheet).getByRole("button", { name: "Check and save" }));
-  await waitFor(() =>
-    expect(calls.credential).toEqual([
-      { kind: "expo", handle: "pm", lane: "expo", value: "robot-token-for-tests" },
-    ]),
-  );
-  await waitFor(() => expect(onAnswer).toHaveBeenCalled());
-  const adopted = onAnswer.mock.calls[0]![0] as AccessAnswer;
-  expect(adopted.revision).toBe("rev-8");
-  expect(adopted.kind).toBe("expo");
-  expect(within(sheet).getByText("Works. The token is sealed for this agent.")).toBeTruthy();
-  expect(within(sheet).getByText("crewlet-acme-pm")).toBeTruthy();
-});
-
-test("a role changed at Expo is fixed from the row's Fix the role", () => {
-  draw(expoWaitingAnswer("rerole"));
-  fireEvent.click(screen.getByRole("button", { name: "Fix the role" }));
-  expect(screen.getByRole("dialog", { name: "PM's role on Expo" })).toBeTruthy();
-});
-
-// DELETING THE ROBOT AT EXPO IS THE PERSON'S, and nothing is pasted for it:
-// the row names the step, links to Expo and checks again when it is done.
-test("an Expo robot to delete at Expo is a plain wait with Open Expo, not the sheet", () => {
-  const answer = expoWaitingAnswer("mint");
-  const pm = answer.seats[0]!.lanes.expo!;
-  pm.sync!.error = {
-    ...pm.sync!.error!,
-    step: "remove",
-    said: "Delete robot crewlet-acme-pm at Expo",
+// A CREDENTIAL ONLY A PERSON CAN DELETE leaves the row of an agent that is off
+// naming the step, with the page it is done on and a check once it is.
+test("a credential to delete at the vendor is a wait with its page and a check", () => {
+  const answer = cloudAnswer();
+  const pm = answer.seats[0]!.lanes.cloud!;
+  pm.desired = { enabled: false };
+  const page = "https://cloud.example.com/tokens";
+  pm.status = "needs_you";
+  pm.sync = {
+    at: ago(60_000),
+    outcome: "waiting",
+    steps: [],
+    error: {
+      step: "revoke",
+      said: "Delete crewlet-acme-pm-… in the control panel",
+      remedy: "",
+      actor: "you",
+      action_url: page,
+    },
   };
   draw(answer);
-  expect(screen.getByText("Delete robot crewlet-acme-pm at Expo.")).toBeTruthy();
-  expect(screen.getByRole("link", { name: /Open Expo/ })).toBeTruthy();
+  expect(screen.getByText("Delete crewlet-acme-pm-… in the control panel.")).toBeTruthy();
+  expect(screen.getByRole("link", { name: /Open Acme Cloud/ }).getAttribute("href")).toBe(page);
   expect(screen.getByRole("button", { name: "Done, check again" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /Set up|Paste/ })).toBeNull();
 });
 
-// EXPO'S TURN-ON IS MOSTLY A PERSON'S, and the review says so step by step:
-// two steps tagged You, Crewlet's check last with no tag, and the footer
-// saying what the tag means. Mutation: drop the tag and the steps read as Crewlet's.
-test("turning an Expo agent on reviews the robot and the token as a person's steps", async () => {
+// A TURN-ON MOSTLY A PERSON'S is said so step by step in the review: two steps
+// tagged You, Crewlet's check last with no tag, and the footer saying what the
+// tag means. Mutation: drop the tag and the steps read as Crewlet's.
+test("turning an agent on reviews making and pasting its token as a person's steps", async () => {
   calls.plans = [
     {
       handle: "pm",
-      lane: "expo",
+      lane: "cloud",
       steps: [
         {
           op: "create",
           verb: "create",
           by: "you",
-          text: "Add a robot named `crewlet-acme-pm` with the Viewer role at Expo",
-          action_url: "https://expo.dev/accounts/acme/settings/access-tokens",
+          text: "In the team menu, switch to acme. Then create a personal access token named `crewlet-acme-pm-read` with Custom Scopes for the Read level",
+          action_url: "https://cloud.example.com/tokens",
         },
-        {
-          op: "create",
-          verb: "mint",
-          by: "you",
-          text: "Create an access token for it, then paste it here",
-        },
+        { op: "create", verb: "mint", by: "you", text: "Paste the token here" },
         {
           op: "create",
           verb: "mint",
           by: "crewlet",
-          text: "Check the token and seal it as EXPO_TOKEN_PM",
+          text: "Check the token and seal it as `CLOUD_TOKEN_PM`",
         },
       ],
     },
   ];
-  draw(expoAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "PM on Expo" }));
+  const data = cloudAnswer();
+  data.seats[0]!.lanes.cloud!.desired.scope = [CLOUD_PROD];
+  draw(data);
+  fireEvent.click(screen.getByRole("switch", { name: "PM on Acme Cloud" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  const dialog = await screen.findByRole("dialog", { name: "Review changes to Expo" });
+  const dialog = await screen.findByRole("dialog", { name: "Review changes to Acme Cloud" });
   const steps = await within(dialog).findAllByRole("listitem");
   const words = (li: HTMLElement) => li.querySelector(".agent-access-step")?.textContent;
   expect(steps.map(words)).toEqual([
-    "Add a robot named crewlet-acme-pm with the Viewer role at Expo" + "You",
-    "Create an access token for it, then paste it here" + "You",
-    "Check the token and seal it as EXPO_TOKEN_PM",
+    "In the team menu, switch to acme. Then create a personal access token named crewlet-acme-pm-read with Custom Scopes for the Read level" +
+      "You",
+    "Paste the token here" + "You",
+    "Check the token and seal it as CLOUD_TOKEN_PM",
   ]);
   expect(within(steps[0]!).getByText("You").closest(".crewlet-tag")).toBeTruthy();
-  expect(within(steps[2]!).getByText("EXPO_TOKEN_PM").tagName).toBe("CODE");
-  expect(within(dialog).getByText("Steps marked You need somebody at Expo.")).toBeTruthy();
+  expect(within(steps[2]!).getByText("CLOUD_TOKEN_PM").tagName).toBe("CODE");
+  expect(within(dialog).getByText("Steps marked You need somebody at Acme Cloud.")).toBeTruthy();
 });
 
-// AN OLD TOKEN THAT STILL WORKS IS ONE LINE ON THE ROW: what Expo shows for
-// it and when it was made, Open Expo, and a check that reads it again; the
-// wait that repeats it every pass is not said a second time. Mutation: drop
-// the branch and the row falls back to the wait's sentence alone.
-test("an Expo robot's old token still at Expo reads as one line with its label and date", () => {
-  draw(expoRetiredAnswer());
-  const under = screen
-    .getByText("An old token still works at Expo")
-    .closest(".agent-access-under")!;
-  const line = within(under as HTMLElement).getByText("9f3c1a…");
-  expect(line.tagName).toBe("CODE");
-  expect(line.parentElement!.textContent).toMatch(/^9f3c1a…, created /);
-  expect(
-    within(under as HTMLElement).getByText(/Delete it at Expo\. Crewlet notices once it is gone\./),
-  ).toBeTruthy();
-  expect(
-    within(under as HTMLElement)
-      .getByRole("link", { name: /Open Expo/ })
-      .getAttribute("href"),
-  ).toBe("https://expo.dev/accounts/acme/settings/access-tokens");
-  expect(
-    within(under as HTMLElement).getByRole("button", { name: "Done, check again" }),
-  ).toBeTruthy();
-  expect(screen.queryByText(/Delete robot crewlet-acme-qa's other tokens/)).toBeNull();
-});
-
-test("several old tokens are counted, and a lane with no words of its own says credentials", () => {
-  draw(expoRetiredAnswer(["9f3c1a…", "41be07…"]));
-  expect(screen.getByText("2 old tokens still work at Expo")).toBeTruthy();
-  expect(screen.getByText(/Delete them at Expo\./)).toBeTruthy();
+test("several old credentials are counted, each with its date, and one is said by itself", () => {
+  const neutral = neutralAnswer();
+  neutral.seats[1]!.lanes[NEUTRAL_LANE.key]!.observed.retired = [
+    { label: "9f3c1a…", since: "2026-11-01T09:30:00Z" },
+    { label: "41be07…", since: "2026-11-02T09:30:00Z" },
+  ];
+  draw(neutral);
+  expect(screen.getByText("2 old credentials still work at neutral")).toBeTruthy();
+  expect(screen.getByText("9f3c1a…").parentElement!.textContent).toMatch(/^9f3c1a…, created /);
+  expect(screen.getByText(/Delete them at neutral\./)).toBeTruthy();
   cleanup();
-  const datadog = datadogAnswer();
-  datadog.seats[2]!.lanes.datadog!.observed.retired = [{ label: "app-key-old" }];
-  draw(datadog);
-  expect(screen.getByText("An old credential still works at Datadog")).toBeTruthy();
+  const pager = pagerAnswer();
+  pager.seats[2]!.lanes[PAGER]!.observed.retired = [{ label: "app-key-old" }];
+  draw(pager);
+  expect(screen.getByText("An old credential still works at Pager")).toBeTruthy();
   expect(screen.getByText("app-key-old").parentElement!.textContent).toBe("app-key-old");
-});
-
-// KEEPING THE ROBOT IS THE PERSON'S CHOICE on the wait to delete it at Expo,
-// recorded by the engine. Mutation: drop the release words and it is gone.
-test("a robot to delete at Expo can be kept there instead", async () => {
-  const answer = expoWaitingAnswer("mint");
-  const pm = answer.seats[0]!.lanes.expo!;
-  pm.sync!.error = {
-    ...pm.sync!.error!,
-    step: "remove",
-    said: "Delete robot crewlet-acme-pm at Expo",
-  };
-  draw(answer);
-  fireEvent.click(screen.getByRole("button", { name: "Keep the robot at Expo" }));
-  await waitFor(() =>
-    expect(calls.act).toEqual([{ kind: "expo", handle: "pm", lane: "expo", action: "release" }]),
-  );
-});
-
-test("keeping the robot is offered only on the wait to delete it", () => {
-  draw(expoWaitingAnswer("mint"));
-  expect(screen.queryByRole("button", { name: "Keep the robot at Expo" })).toBeNull();
-});
-
-// KEEPING THE ACCOUNT IS THE LANE'S TO ALLOW: a lane that says it is not
-// releasable offers no way to keep it, whatever its words. Mutation: drop the
-// lane's flag from the rule and the button comes back.
-test("a lane that does not allow keeping the account offers no button to keep it", () => {
-  const answer = expoWaitingAnswer("mint");
-  answer.options = answer.options.map((o) => ({ ...o, releasable: false }));
-  const pm = answer.seats[0]!.lanes.expo!;
-  pm.sync!.error = {
-    ...pm.sync!.error!,
-    step: "remove",
-    said: "Delete robot crewlet-acme-pm at Expo",
-  };
-  draw(answer);
-  expect(screen.getByText("Delete robot crewlet-acme-pm at Expo.")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /^Keep the/ })).toBeNull();
 });
 
 // A SCOPE READS AS ITS CHOICE, NEVER A FIELD: a chip with no remove, or the
@@ -1584,10 +1306,10 @@ test("the repositories control is held for an agent that is gone and on a held t
 
 // WHERE NO ENTRY REACHES NOTHING the empty list is no choice to offer, so the
 // dialog is the list alone, named by the lane's word, and says what is needed.
-test("a Scaleway agent's projects are the list alone, with no empty choice", async () => {
-  draw(scalewayAnswer());
-  fireEvent.click(screen.getByRole("button", { name: "Edit SRE's Scaleway projects" }));
-  const dialog = await screen.findByRole("dialog", { name: "SRE's Scaleway projects" });
+test("a cloud agent's projects are the list alone, with no empty choice", async () => {
+  draw(cloudAnswer());
+  fireEvent.click(screen.getByRole("button", { name: "Edit SRE's Acme Cloud projects" }));
+  const dialog = await screen.findByRole("dialog", { name: "SRE's Acme Cloud projects" });
   expect(within(dialog).queryByRole("radio")).toBeNull();
   const list = within(dialog).getByRole("group", { name: "Projects" });
   expect(within(list).getAllByRole("checkbox").length).toBeGreaterThan(0);
@@ -1879,27 +1601,22 @@ test("a refusal naming no control stays in the review", async () => {
   expect(await within(review).findByText("Atlassian grants no lane forge.")).toBeTruthy();
 });
 
-// WHAT ELSE CREWLET PUTS IN AN AGENT'S BOX is named in its details, beside the
-// credentials its tool reads, and only where it puts something there.
-test("an agent's details name the settings Crewlet puts in its box, and only those", () => {
-  const data = expoAnswer();
-  const qa = data.seats.find((s) => s.handle === "qa")!.lanes.expo!;
-  qa.box = {
+// WHAT CREWLET PUTS IN AN AGENT'S BOX is named in its details, a setting and a
+// credential alike, and only where it puts something there.
+test("an agent's details name what Crewlet puts in its box, and only where it does", () => {
+  const box = {
     env: [
-      ...qa.box!.env,
-      { name: "EXPO_PUBLIC_ACCOUNT", value: "acme" },
-      { name: "EAS_NO_VCS", value: "1" },
+      { name: "GITLAB_HOST", value: "gitlab.example.com" },
+      { name: "GITLAB_TOKEN", value: "${GITLAB_TOKEN_SRE}" },
     ],
   };
-  draw(data);
-  details("QA", "Expo");
-  const facts = within(document.querySelector<HTMLElement>('dl[aria-label="QA on Expo"]')!);
-  expect(facts.getByText("Set by Crewlet")).toBeTruthy();
-  expect(facts.getByText("EXPO_PUBLIC_ACCOUNT and EAS_NO_VCS")).toBeTruthy();
-  expect(facts.getByText("Live, EAS CLI in its box, as EXPO_TOKEN")).toBeTruthy();
+  draw(cloudAnswer({ box }));
+  details("SRE", "Acme Cloud");
+  expect(screen.getByText("Set by Crewlet")).toBeTruthy();
+  expect(screen.getByText("GITLAB_HOST and GITLAB_TOKEN")).toBeTruthy();
   cleanup();
-  draw(expoAnswer());
-  details("QA", "Expo");
+  draw(cloudAnswer());
+  details("SRE", "Acme Cloud");
   expect(screen.queryByText("Set by Crewlet")).toBeNull();
 });
 
@@ -1910,83 +1627,35 @@ test("an agent's details name the settings Crewlet puts in its box, and only tho
 test("an agent's details read an issued token, the engine's wait and the files Crewlet sets", () => {
   draw(neutralAnswer({ tool: "waiting", tool_reason: "the vendor is still applying the grant" }));
   expect(screen.queryByText("Needs you")).toBeNull();
-  details("SRE", "the vendor");
-  const facts = within(document.querySelector<HTMLElement>('dl[aria-label="SRE on the vendor"]')!);
+  details("SRE", "neutral");
+  const facts = within(document.querySelector<HTMLElement>('dl[aria-label="SRE on neutral"]')!);
   expect(facts.getByText("VENDOR_TOKEN_SRE").parentElement!.textContent).toBe(
     "VENDOR_TOKEN_SRE, issued at use",
   );
   expect(
-    facts.getByText(
-      "Waiting: the vendor is still applying the grant, Its tool server, one per agent",
-    ),
+    facts.getByText("Waiting: the vendor is still applying the grant, Called by Crewlet itself"),
   ).toBeTruthy();
   expect(facts.getByText("VENDOR_TOKEN_FILE and .config/crewlet/token")).toBeTruthy();
 });
 
-// A SCALEWAY SEAT IS AN IAM APPLICATION: the details name it, its level under
-// Scaleway's word for what it holds, the key it is sealed in, its tool by both
-// routes, and the settings Crewlet puts in its box.
-test("a Scaleway seat's details name its application, its permission sets, its key and its tools", () => {
-  draw(scalewayAnswer());
-  details("SRE", "Scaleway");
-  const facts = within(document.querySelector<HTMLElement>('dl[aria-label="SRE on Scaleway"]')!);
-  expect(facts.getByText("crewlet-acme-sre")).toBeTruthy();
-  expect(facts.getByText("Permission sets")).toBeTruthy();
-  expect(facts.getByText("Operate")).toBeTruthy();
-  expect(facts.getByText("SCALEWAY_SECRET_KEY_SRE")).toBeTruthy();
-  expect(
-    facts.getByText(
-      "Live, the Scaleway MCP server, or scw in its box, as SCW_ACCESS_KEY and SCW_SECRET_KEY",
-    ),
-  ).toBeTruthy();
-  expect(
-    facts.getByText(
-      "SCW_DEFAULT_ORGANIZATION_ID, SCW_DEFAULT_PROJECT_ID and SCW_DISABLE_CHECK_VERSION",
-    ),
-  ).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Rotate credential" })).toBeTruthy();
-});
-
 // A SEAT'S PROJECTS ARE PICKED BY NAME, stored by ID: the picker reads the
 // project's name, never its UUID.
-test("a Scaleway seat's projects read by name", () => {
-  draw(scalewayAnswer());
+test("a cloud seat's projects read by name", () => {
+  draw(cloudAnswer());
   const chips = cellWith("acme-prod");
   expect(chips.textContent).not.toContain("11111111");
 });
 
-// NO PROJECT REACHES NOTHING: turning a Scaleway agent on with none holds the
+// NO PROJECT REACHES NOTHING: turning a cloud agent on with none holds the
 // review, in the engine's words, and says under its row what to choose.
-test("a Scaleway agent turned on with no project is held at the review", () => {
-  draw(scalewayAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "PM on Scaleway" }));
+test("a cloud agent turned on with no project is held at the review", () => {
+  draw(cloudAnswer());
+  fireEvent.click(screen.getByRole("switch", { name: "PM on Acme Cloud" }));
   expect(
     screen.getByText("Not in any project yet, so it can reach nothing. Choose its projects."),
   ).toBeTruthy();
   const review = screen.getByRole("button", { name: "Review changes" });
   expect(review.getAttribute("aria-disabled")).toBe("true");
-});
-
-// A SCALEWAY AGENT WITH NO TOOL is told about the server alone, never the key
-// or the settings Crewlet sets in its box.
-test("a Scaleway agent with no tool is told the server alone", () => {
-  draw(scalewayAnswer({ tool: "no_server" }));
-  const advice = screen.getByText(/SRE has an account at Scaleway and nothing to use it with/);
-  expect(advice.textContent).toContain("the company declares no scaleway tool server");
-  expect(advice.textContent).not.toMatch(/SCW_/);
-});
-
-// TURNING A SCALEWAY AGENT OFF deletes its key at once, then its policy and
-// application, and the review says so before the save.
-test("turning a Scaleway seat off says the key goes at once, then its policy and application", async () => {
-  draw(scalewayAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "SRE on Scaleway" }));
-  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  expect(
-    await screen.findByText(
-      "Crewlet deletes the agent's API key, so it stops working at once, then its policy and IAM application. Turning it back on creates new ones.",
-    ),
-  ).toBeTruthy();
 });
 
 // AN AWS SEAT IS AN IAM ROLE WITH CREDENTIALS NOBODY HOLDS: the details name
@@ -2119,9 +1788,9 @@ test("an idle access table does not re-render as the clock ticks", async () => {
         <LayerHost>
           <Profiler id="access" onRender={() => commits++}>
             <AgentsAccess
-              kind="datadog"
-              name="Datadog"
-              data={datadogAnswer()}
+              kind="pager"
+              name="Pager"
+              data={pagerAnswer()}
               reload={() => {}}
               held={undefined}
               avatarOf={() => null}
@@ -2144,8 +1813,8 @@ test("an idle access table does not re-render as the clock ticks", async () => {
 /** The integration's page, as the frame publishes it under the assistant. */
 const INTEGRATION_PAGE: FramePage = {
   screen: "integration",
-  title: "Settings › Integrations › Datadog",
-  path: ["company", "integrations", "datadog"],
+  title: "Settings › Integrations › Pager",
+  path: ["company", "integrations", "pager"],
   params: {},
   query: {},
 };
@@ -2170,19 +1839,19 @@ function propose(values: Record<string, unknown>) {
 // no draft to tell. Mutation: declare nothing, or declare a held tab's.
 test("tells Ask Crewlet the tab's draft, the row not saved yet first, and nothing where it is held", () => {
   setFramePage(INTEGRATION_PAGE);
-  draw(datadogAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Datadog" }));
+  draw(pagerAnswer());
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Pager" }));
   const context = pageSnapshot()!.context;
   expect(context.draft?.fields.slice(0, 2).map((f) => [f.path, f.value])).toEqual([
-    ["agent_2.datadog.enabled", "On"],
-    ["agent_2.datadog.level", "Datadog Read Only Role"],
+    ["agent_2.pager.enabled", "On"],
+    ["agent_2.pager.level", "Read Only"],
   ]);
   expect(context.accepts).toContain("draft.set");
   cleanup();
-  draw(datadogAnswer(), { readOnly: OPERATOR_MANAGED });
+  draw(pagerAnswer(), { readOnly: OPERATOR_MANAGED });
   expect(pageSnapshot()!.context.draft).toBeUndefined();
   cleanup();
-  draw(datadogAnswer(), { held: "Admins change an agent's access." });
+  draw(pagerAnswer(), { held: "Admins change an agent's access." });
   expect(pageSnapshot()!.context.draft).toBeUndefined();
 });
 
@@ -2258,35 +1927,35 @@ test("an agent's own page tells Ask Crewlet every tab's draft as one", () => {
       only="sre"
     />
   );
-  const page = (datadog: AccessAnswer) => (
+  const page = (pager: AccessAnswer) => (
     <Router>
       <LayerHost>
         <AppAnnouncer />
         <AccessDraftPartsContext.Provider value={parts}>
           <Gathered />
-          {tabFor(datadog, "Datadog")}
-          {tabFor(cloudflareAnswer(), "Cloudflare")}
+          {tabFor(pager, "Pager")}
+          {tabFor(robotsAnswer(), "Acme Robots")}
         </AccessDraftPartsContext.Provider>
       </LayerHost>
     </Router>
   );
-  const { rerender } = render(page(datadogAnswer()));
+  const { rerender } = render(page(pagerAnswer()));
   // ONE AGENT, SO ONE PLACE, and each product's key its own integration's.
   const both = [
-    "agent_1.datadog.enabled",
-    "agent_1.datadog.level",
-    "agent_1.cloudflare.enabled",
-    "agent_1.cloudflare.level",
+    "agent_1.pager.enabled",
+    "agent_1.pager.level",
+    "agent_1.robots.enabled",
+    "agent_1.robots.level",
   ];
   expect(pageSnapshot()!.context.draft?.fields.map((f) => f.path)).toEqual(both);
-  rerender(page({ ...datadogAnswer(), revision: "rev-8" }));
+  rerender(page({ ...pagerAnswer(), revision: "rev-8" }));
   expect(pageSnapshot()!.context.draft?.fields.map((f) => f.path)).toEqual(both);
-  expect(propose({ "agent_1.cloudflare.level": "Configure" })).toMatchObject({
+  expect(propose({ "agent_1.robots.level": "Configure" })).toMatchObject({
     outcome: "applied",
   });
   expect(screen.getAllByText("Not saved")).toHaveLength(1);
   expect(
-    within(screen.getByRole("table", { name: "Access on Cloudflare" })).getByText("Not saved"),
+    within(screen.getByRole("table", { name: "Access on Acme Robots" })).getByText("Not saved"),
   ).toBeTruthy();
 });
 
@@ -2295,34 +1964,34 @@ test("an agent's own page tells Ask Crewlet every tab's draft as one", () => {
 // draft, which the review saves. Mutation: drop the grants column and no tag
 // is drawn.
 test("an agent's grants show beside its level, and removing one is a change the review saves", async () => {
-  draw(cloudflareGrantsAnswer());
-  const tag = screen.getByText("Origin Rules: Edit · example.com · Permanent");
+  draw(robotsGrantsAnswer());
+  const tag = screen.getByText("Builds: Edit · web · Permanent");
   expect(tag.closest("[title]")?.getAttribute("title")).toContain(
-    "Granted by Ada: an origin rule for the new backend",
+    "Granted by Ada: a build for the new backend",
   );
-  fireEvent.click(screen.getByRole("button", { name: "Remove SRE's grant of Origin Rules: Edit" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove SRE's grant of Builds: Edit" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  await screen.findByRole("dialog", { name: "Review changes to Cloudflare" });
+  await screen.findByRole("dialog", { name: "Review changes to Acme Robots" });
   expect(calls.plan).toEqual([
     {
-      kind: "cloudflare",
-      seats: { sre: { cloudflare: { enabled: true, level: "operate", grants: [] } } },
+      kind: "robots",
+      seats: { sre: { robots: { enabled: true, level: "operate", grants: [] } } },
     },
   ]);
 });
 
-// A GRANT SPEAKS ITS LANE'S WORDS: on Scaleway a grant naming no project is
+// A GRANT SPEAKS ITS LANE'S WORDS: on Acme Cloud a grant naming no project is
 // the agent's own projects, the picker labels its entries Projects by the names
-// Scaleway gives them, and says where none chosen applies. Mutation: word the
-// dialog for zones and the Scaleway picker asks for zones.
-test("a Scaleway grant is worded by projects, by name, and its whole reach is the agent's own", async () => {
-  draw(scalewayGrantsAnswer());
+// the module gives them, and says where none chosen applies. Mutation: word the
+// dialog for zones and the the module picker asks for zones.
+test("a cloud grant is worded by projects, by name, and its whole reach is the agent's own", async () => {
+  draw(cloudGrantsAnswer());
   expect(
     screen.getByText("KubernetesFullAccess · The agent's own projects · Permanent"),
   ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Add grant" }));
   const dialog = screen.getByRole("dialog", { name: "Add a grant for SRE" });
-  fireEvent.click(within(dialog).getByRole("button", { name: "SRE's new Scaleway permission" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "SRE's new Acme Cloud permission" }));
   fireEvent.mouseDown(
     screen.getAllByRole("option").find((o) => o.textContent?.startsWith("KubernetesFullAccess"))!,
   );
@@ -2335,11 +2004,11 @@ test("a Scaleway grant is worded by projects, by name, and its whole reach is th
   });
   fireEvent.click(within(dialog).getByRole("button", { name: "Add grant" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  await screen.findByRole("dialog", { name: "Review changes to Scaleway" });
+  await screen.findByRole("dialog", { name: "Review changes to Acme Cloud" });
   const seats = calls.plan[0] as {
-    seats: { sre: { scaleway: { grants: Record<string, unknown>[] } } };
+    seats: { sre: { cloud: { grants: Record<string, unknown>[] } } };
   };
-  expect(seats.seats.sre.scaleway.grants[1]).toMatchObject({
+  expect(seats.seats.sre.cloud.grants[1]).toMatchObject({
     permission: "KubernetesFullAccess",
     scope: ["22222222-2222-4222-8222-222222222222"],
   });
@@ -2348,9 +2017,9 @@ test("a Scaleway grant is worded by projects, by name, and its whole reach is th
 // A PERMISSION GRANTED FOR ONE CHANGE IS OFFERED FOR IT ALONE: what else it
 // allows, an hour or four and never Permanent, and a held grant's target.
 // Mutation: offer GRANT_HOURS for it and Permanent is a choice.
-test("a Scaleway bucket grant is offered for one change, an hour up to four, saying what else it allows", async () => {
-  const answer = scalewayGrantsAnswer();
-  const lane = answer.seats.find((s) => s.handle === "sre")!.lanes.scaleway!;
+test("a cloud bucket grant is offered for one change, an hour up to four, saying what else it allows", async () => {
+  const answer = cloudGrantsAnswer();
+  const lane = answer.seats.find((s) => s.handle === "sre")!.lanes.cloud!;
   lane.desired.grants = [
     ...(lane.desired.grants ?? []),
     {
@@ -2370,7 +2039,7 @@ test("a Scaleway bucket grant is offered for one change, an hour up to four, say
   ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Add grant" }));
   const dialog = screen.getByRole("dialog", { name: "Add a grant for SRE" });
-  fireEvent.click(within(dialog).getByRole("button", { name: "SRE's new Scaleway permission" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "SRE's new Acme Cloud permission" }));
   const bucket = screen
     .getAllByRole("option")
     .find((o) => o.textContent?.startsWith("ObjectStorageBucketsWrite"))!;
@@ -2391,11 +2060,11 @@ test("a Scaleway bucket grant is offered for one change, an hour up to four, say
   });
   fireEvent.click(within(dialog).getByRole("button", { name: "Add grant" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  await screen.findByRole("dialog", { name: "Review changes to Scaleway" });
+  await screen.findByRole("dialog", { name: "Review changes to Acme Cloud" });
   const seats = calls.plan[0] as {
-    seats: { sre: { scaleway: { grants: Record<string, unknown>[] } } };
+    seats: { sre: { cloud: { grants: Record<string, unknown>[] } } };
   };
-  const added = seats.seats.sre.scaleway.grants.at(-1)!;
+  const added = seats.seats.sre.cloud.grants.at(-1)!;
   expect(added).toMatchObject({
     permission: "ObjectStorageBucketsWrite",
     reason: "close the public listing",
@@ -2407,37 +2076,39 @@ test("a Scaleway bucket grant is offered for one change, an hour up to four, say
 
 // ADD GRANT PICKS ONE PERMISSION FROM THE LIVE CATALOGUE, a write marked as
 // asking a fresh sign-in and an unavailable one offered disabled with why,
-// and drafts it with its zones, how long and why, leaving the id and author
+// and drafts it with its projects, how long and why, leaving the id and author
 // for the engine to write. Mutation: offer an unavailable entry enabled and
-// the case picks a permission the provisioner cannot mint.
-test("Add grant drafts one permission from the live catalogue with its zones, length and reason", async () => {
-  draw(cloudflareGrantsAnswer());
+// the case picks a permission the module cannot give.
+test("Add grant drafts one permission from the live catalogue with its projects, length and reason", async () => {
+  draw(robotsGrantsAnswer());
   fireEvent.click(screen.getByRole("button", { name: "Add grant" }));
   const dialog = screen.getByRole("dialog", { name: "Add a grant for SRE" });
-  fireEvent.click(within(dialog).getByRole("button", { name: "SRE's new Cloudflare permission" }));
-  const dns = screen.getAllByRole("option").find((o) => o.textContent?.startsWith("DNS Write"))!;
+  fireEvent.click(within(dialog).getByRole("button", { name: "SRE's new Acme Robots permission" }));
+  const dns = screen
+    .getAllByRole("option")
+    .find((o) => o.textContent?.startsWith("members.write"))!;
   expect(dns.getAttribute("aria-disabled")).toBe("true");
-  expect(dns.textContent).toContain("The provisioner token does not hold DNS Write");
+  expect(dns.textContent).toContain("The admin key does not hold members.write");
   fireEvent.mouseDown(
-    screen.getAllByRole("option").find((o) => o.textContent?.startsWith("Origin Rules: Edit"))!,
+    screen.getAllByRole("option").find((o) => o.textContent?.startsWith("Builds: Edit"))!,
   );
   expect(within(dialog).getByText(/asks you to sign in again/)).toBeTruthy();
-  fireEvent.click(within(dialog).getByRole("checkbox", { name: "example.com" }));
+  fireEvent.click(within(dialog).getByRole("checkbox", { name: "web" }));
   fireEvent.click(within(dialog).getByRole("radio", { name: "1 day" }));
   fireEvent.change(within(dialog).getByRole("textbox", { name: "Why SRE needs it" }), {
-    target: { value: "a second origin rule" },
+    target: { value: "a second build" },
   });
   fireEvent.click(within(dialog).getByRole("button", { name: "Add grant" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  await screen.findByRole("dialog", { name: "Review changes to Cloudflare" });
+  await screen.findByRole("dialog", { name: "Review changes to Acme Robots" });
   const seats = calls.plan[0] as {
-    seats: { sre: { cloudflare: { grants: Record<string, unknown>[] } } };
+    seats: { sre: { robots: { grants: Record<string, unknown>[] } } };
   };
-  const added = seats.seats.sre.cloudflare.grants[1]!;
+  const added = seats.seats.sre.robots.grants[1]!;
   expect(added).toMatchObject({
-    permission: "Origin Write",
-    scope: ["example.com"],
-    reason: "a second origin rule",
+    permission: "builds.write",
+    scope: ["web"],
+    reason: "a second build",
   });
   expect(added.id).toBeUndefined();
   expect(added.granted_by).toBeUndefined();
@@ -2635,32 +2306,6 @@ test("use the company's for now gives the refused identity up", async () => {
   expect(onAnswer).toHaveBeenCalledWith(expect.objectContaining({ revision: "rev-8" }));
 });
 
-// EXPO'S ROBOT IS SET UP ON THE SAME PATTERN: its identity heads PM's box with
-// the one Set up identity, the old wait's Set up button is gone, and the
-// token goes to the seat's credential route. Mutation: keep the handoff button
-// beside the box, or post the token to the identity route, and a case fails.
-test("Expo's robot is set up through the identity box and sheet, its token sealed as the seat's", async () => {
-  draw(expoIdentityAnswer());
-  expect(screen.queryByRole("button", { name: "Set up" })).toBeNull();
-  details("PM", "Expo");
-  fireEvent.click(screen.getByRole("button", { name: "Set up identity: PM" }));
-  const sheet = await screen.findByRole("dialog");
-  expect(within(sheet).getAllByText("crewlet-pm").length).toBeGreaterThan(0);
-  fireEvent.click(within(sheet).getByRole("button", { name: /Next|Back here|I have/ }));
-  fireEvent.change(within(sheet).getByLabelText(/Robot token/), {
-    target: { value: "fake-robot-token" },
-  });
-  fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
-  await waitFor(() => expect(calls.credential).toHaveLength(1));
-  expect(calls.credential[0]).toEqual({
-    kind: "expo",
-    handle: "pm",
-    lane: "expo",
-    value: "fake-robot-token",
-  });
-  expect(calls.identity).toHaveLength(0);
-});
-
 // META'S SYSTEM USER IS MADE WITH ONE BUTTON: the sheet leads with Make it for
 // me, which posts `made` to the identity route, and lists what making it does
 // before the check's reads. Mutation: drop the make reads, or post a token, and
@@ -2747,7 +2392,9 @@ test("the setup step that turns agents on names this tab's own controls", async 
       .filter((n) => n !== "Agents");
     draw(answer);
     const headers = screen.getAllByRole("columnheader").map((h) => h.textContent?.trim());
-    fireEvent.click(screen.getByRole("switch", { name: `SRE on ${laneWords(kind).name}` }));
+    fireEvent.click(
+      screen.getByRole("switch", { name: `SRE on ${laneWords({ key: kind }).name}` }),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
     await screen.findByRole("button", { name: "Save and sync" });
     for (const name of marked) {
@@ -2783,7 +2430,9 @@ test("the Google Analytics chooser lists the reader's properties by account and 
     }),
   ).toBeTruthy();
   expect(within(dialog).getByText("398765432")).toBeTruthy();
-  expect(within(dialog).getByText(laneWords("google_analytics").scope!.listed!)).toBeTruthy();
+  expect(
+    within(dialog).getByText(laneWords({ key: "google_analytics" }).scope!.listed!),
+  ).toBeTruthy();
   fireEvent.click(within(dialog).getByRole("button", { name: "Choose all" }));
   expect(within(dialog).getByText("3 of 3 chosen")).toBeTruthy();
 });
@@ -2817,7 +2466,7 @@ test("with no property listed the chooser says why and takes only a property ID"
   const button = within(dialog).getByRole("button", { name: "Add" });
   fireEvent.change(add, { target: { value: "Field Notes" } });
   expect(button.getAttribute("aria-disabled")).toBe("true");
-  expect(dialog.textContent).toContain(laneWords("google_analytics").scope!.typedHint!);
+  expect(dialog.textContent).toContain(laneWords({ key: "google_analytics" }).scope!.typedHint!);
   fireEvent.change(add, { target: { value: "412345670" } });
   fireEvent.click(button);
   expect(
@@ -2876,12 +2525,12 @@ test("an identity whose role is not checked reads Role not checked, never In syn
 // as the one the reader came for and moves focus to its toggle, and opens no
 // sheet. Mutation: drop the arrival, or focus nothing, and this fails.
 test("an address naming an agent opens its row, marks it and focuses it", async () => {
-  draw(datadogAnswer(), { arrive: agentArrivalOf("sre", null) });
-  const toggle = await screen.findByRole("button", { name: "Hide SRE's Datadog details" });
+  draw(pagerAnswer(), { arrive: agentArrivalOf("sre", null) });
+  const toggle = await screen.findByRole("button", { name: "Hide SRE's Pager details" });
   await waitFor(() => expect(document.activeElement).toBe(toggle));
   expect(toggle.closest('[role="row"]')?.getAttribute("aria-current")).toBe("true");
-  expect(document.querySelector('dl[aria-label="SRE on Datadog"]')).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Show QA's Datadog details" })).toBeTruthy();
+  expect(document.querySelector('dl[aria-label="SRE on Pager"]')).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Show QA's Pager details" })).toBeTruthy();
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByRole("alertdialog")).toBeNull();
 });
@@ -2897,10 +2546,10 @@ test.each([
     "Growth",
     "App Store Connect",
   ],
-  ["grant", cloudflareGrantsAnswer, "sre", "SRE", "Cloudflare"],
+  ["grant", robotsGrantsAnswer, "sre", "SRE", "Acme Robots"],
   ["permissions", githubAnswer, "qa", "QA", "GitHub"],
   ["scope", githubAnswer, "qa", "QA", "GitHub"],
-  ["rotate", () => datadogAnswer(), "sre", "SRE", "Datadog"],
+  ["rotate", () => pagerAnswer(), "sre", "SRE", "Pager"],
 ] as const)(
   "do=%s opens that sheet on the agent's row",
   async (action, answer, handle, name, product) => {
@@ -2928,8 +2577,8 @@ test.each([
 // the seat grammar, lands on the tab as it is. Mutation: open the sheet
 // whatever the row offers, or read `do=remove`, and a case fails.
 test("an action the row does not offer, a removal and an unknown agent open no sheet", async () => {
-  const offQa = datadogAnswer();
-  offQa.seats[1]!.lanes.datadog!.observed.exists = true;
+  const offQa = pagerAnswer();
+  offQa.seats[1]!.lanes[PAGER]!.observed.exists = true;
   for (const [answer, arrive, opened, over] of [
     [
       appStoreConnectIdentityAnswer("none"),
@@ -2937,10 +2586,10 @@ test("an action the row does not offer, a removal and an unknown agent open no s
       "Growth's App Store Connect",
       { held: "Saving elsewhere" },
     ],
-    [datadogAnswer(), agentArrivalOf("sre", "grant"), "SRE's Datadog", {}],
-    [datadogAnswer(), agentArrivalOf("qa", "rotate"), "QA's Datadog", {}],
-    [datadogAnswer(), agentArrivalOf("sre", "delete"), "SRE's Datadog", {}],
-    [offQa, agentArrivalOf("qa", "remove"), "QA's Datadog", {}],
+    [pagerAnswer(), agentArrivalOf("sre", "grant"), "SRE's Pager", {}],
+    [pagerAnswer(), agentArrivalOf("qa", "rotate"), "QA's Pager", {}],
+    [pagerAnswer(), agentArrivalOf("sre", "delete"), "SRE's Pager", {}],
+    [offQa, agentArrivalOf("qa", "remove"), "QA's Pager", {}],
   ] as const) {
     draw(answer, { ...over, arrive });
     expect(await screen.findByRole("button", { name: `Hide ${opened} details` })).toBeTruthy();
@@ -2953,7 +2602,7 @@ test("an action the row does not offer, a removal and an unknown agent open no s
   expect(agentArrivalOf("SRE!", "identity")).toBeNull();
   expect(agentArrivalOf("site_reliability", "identity")).toBeNull();
   expect(agentArrivalOf("a".repeat(65), null)).toBeNull();
-  draw(datadogAnswer(), { arrive: agentArrivalOf("nobody", "rotate") });
+  draw(pagerAnswer(), { arrive: agentArrivalOf("nobody", "rotate") });
   await afterMicrotasks();
   expect(screen.queryByRole("button", { name: /^Hide / })).toBeNull();
   expect(document.querySelector('[aria-current="true"]')).toBeNull();

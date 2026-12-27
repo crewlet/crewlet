@@ -20,6 +20,7 @@ import (
 	"github.com/nats-io/nats-server/v2/server"
 	natsjs "github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -50,22 +51,31 @@ func reanchorInputs() statelog.ReanchorInputs {
 	}
 }
 
+// errNoAnswer is a floor whose store didn't answer.
+var errNoAnswer = fmt.Errorf("read the floor: %w", coord.ErrUnavailable)
+
 func confirmed() statelog.ReanchorGuard {
 	return statelog.ReanchorGuard{Confirm: statelog.ConfirmationOf(reanchorCreated)}
 }
 
 // A PEER PAST ROWS THAT CAN EVICT NOBODY IS LEFT BY THE FORCE FLAG, and one past rows that can by its eviction alone.
 // What says which is the floor a trim published in the rows' own generation, though the log holds their next record.
-// One that can't be read says neither, and the answer says so.
+// One that can't be read says neither, and the answer says so, also where nothing needs a reanchor. Of a peer that the log
+// holds a word on it doesn't: that eviction asks for no floor. Rows that parted from the log write no eviction either.
 //
-// Mutations: go by the log's first record alone; say nothing of a floor that wasn't read.
+// Mutations: go by the log's first record alone; say nothing of a floor that wasn't read; say it of every peer; take
+// parted rows for rows that can evict.
 func TestAPeerIsPassedByForceOnlyBelowTheTrimsFloor(t *testing.T) {
 	t.Parallel()
 	forced := confirmed()
 	forced.Force = true
+	damaged := fmt.Errorf("read the floor: %w", coord.ErrFloorUnreadable)
 	for name, tc := range map[string]struct {
 		trim   statelog.TrimmedAt
-		unread bool
+		unread error
+		idle   bool     // nothing needs a reanchor
+		gated  []string // whom the log holds a word on
+		parted bool     // these rows went apart from the log's, so every write of theirs is refused
 		guard  statelog.ReanchorGuard
 		says   string // "" where it goes on
 	}{
@@ -73,15 +83,31 @@ func TestAPeerIsPassedByForceOnlyBelowTheTrimsFloor(t *testing.T) {
 		"below it, by force":         {trim: statelog.TrimmedAt{Known: true, Generation: 1, Floor: 9}, guard: forced},
 		"above it, by force":         {trim: statelog.TrimmedAt{Known: true, Generation: 1, Floor: 6}, guard: forced, says: "retention evict node-2"},
 		"another one's, by force":    {trim: statelog.TrimmedAt{Known: true, Floor: 9}, guard: forced, says: "retention evict node-2"},
-		"none that could be read":    {unread: true, guard: confirmed(), says: "Ask again in a minute, before you evict one"},
-		"none that could, by force ": {unread: true, guard: forced, says: "Ask again in a minute, before you evict one"},
+		"none that could be read":    {unread: errNoAnswer, guard: confirmed(), says: "Ask again in a minute, before you evict one"},
+		"none that could, by force ": {unread: errNoAnswer, guard: forced, says: "Ask again in a minute, before you evict one"},
+		"none, and nothing to do":    {unread: errNoAnswer, idle: true, guard: confirmed(), says: "Ask again in a minute, before you evict one"},
+		"below it, with a word on it": {trim: statelog.TrimmedAt{Known: true, Generation: 1, Floor: 9},
+			gated: []string{"node-2"}, guard: forced, says: "retention evict node-2"},
+		"below it, with a word on it, by parted rows": {trim: statelog.TrimmedAt{Known: true, Generation: 1, Floor: 9},
+			gated: []string{"node-2"}, parted: true, guard: forced},
+		"a damaged one": {unread: damaged, guard: confirmed(),
+			says: "The trim's row for " + probeStream + " is damaged and stays so until its key is removed"},
+		"a damaged one, and nothing to do": {unread: damaged, idle: true, guard: confirmed(),
+			says: "Ask again after that, before you evict one"},
+		"none, with a word on it": {unread: errNoAnswer, gated: []string{"node-2"}, guard: confirmed(), says: "retention evict node-2"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			in := reanchorInputs()
 			in.KeyedTo, in.FirstSeq, in.Position, in.Highest, in.LastSeq = in.StreamCreatedAt, 1, 5, 5, 12
 			in.Abandoned, in.ReanchoredPeers = 2, []string{"node-2"}
-			in.Trim, in.FloorUnread = tc.trim, tc.unread
+			in.Trim, in.FloorUnread, in.Gated = tc.trim, tc.unread, tc.gated
+			if tc.idle {
+				in.Abandoned = 0
+			}
+			if tc.parted {
+				in.Followed = &statelog.Followed{Parted: true, Generation: 2, Writer: "node-3", Cursor: 5}
+			}
 			_, err := statelog.PermitReanchor(in, tc.guard)
 			if tc.says == "" {
 				if err != nil {
@@ -91,6 +117,40 @@ func TestAPeerIsPassedByForceOnlyBelowTheTrimsFloor(t *testing.T) {
 			}
 			if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), tc.says) {
 				t.Fatalf("PermitReanchor = %v, want a refusal that says %q", err, tc.says)
+			}
+			if errors.Is(tc.unread, coord.ErrFloorUnreadable) && strings.Contains(err.Error(), "in a minute") {
+				t.Fatalf("PermitReanchor = %v, want no promise that a damaged row reads again by itself", err)
+			}
+			if known := len(tc.gated) > 0; known && strings.Contains(err.Error(), "Ask again") {
+				t.Fatalf("PermitReanchor = %v, want no word of a floor that this eviction doesn't ask for", err)
+			}
+		})
+	}
+}
+
+// WHERE NOTHING NEEDS A REANCHOR BELOW THE TRIM'S FLOOR, the answer names an eviction of just the peers that the log
+// still holds a word on.
+//
+// Mutation: ask the case itself who can be evicted, which never answers.
+func TestBelowTheFloorTheAnswerNamesWhoCanBeEvicted(t *testing.T) {
+	t.Parallel()
+	const evict = "retention evict node-2 -confirm node-2"
+	for name, tc := range map[string]struct {
+		gated []string
+		names bool
+	}{
+		"no word on it": {},
+		"a word on it":  {gated: []string{"node-2"}, names: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			in := reanchorInputs()
+			in.KeyedTo, in.FirstSeq, in.Position, in.Highest, in.LastSeq = in.StreamCreatedAt, 1, 5, 5, 12
+			in.ReanchoredPeers, in.Gated = []string{"node-2"}, tc.gated
+			in.Trim = statelog.TrimmedAt{Known: true, Generation: 1, Floor: 9}
+			_, _, err := in.Case()
+			if !errors.Is(err, statelog.ErrReanchorRefused) || strings.Contains(err.Error(), evict) != tc.names {
+				t.Fatalf("Case = %v, want a refusal that names the eviction: %v", err, tc.names)
 			}
 		})
 	}
@@ -161,16 +221,26 @@ func TestAReanchorRefusesEveryWayItCanBeWrong(t *testing.T) {
 				return in
 			}(),
 			guard: confirmed(),
-			names: "force flag",
+			names: "Nor is it known what this node had read, if its database was replaced since, nor which generation " +
+				"numbers other nodes have used. Re-run with the force flag",
 		},
 		"the trim's floor could not be read": {
 			in: func() statelog.ReanchorInputs {
 				in := reanchorInputs()
-				in.FloorUnread = true
+				in.FloorUnread = errNoAnswer
 				return in
 			}(),
 			guard: confirmed(),
-			names: "could open that number a second time, over other rows. Re-run in a minute",
+			names: "could open that number a second time, over other rows. Ask again in a minute. If the floor stays",
+		},
+		"the trim's floor row is damaged": {
+			in: func() statelog.ReanchorInputs {
+				in := reanchorInputs()
+				in.FloorUnread = coord.ErrFloorUnreadable
+				return in
+			}(),
+			guard: confirmed(),
+			names: "over other rows. The trim's row for " + probeStream + " is damaged and stays so until its key is removed",
 		},
 		"the last generation the packed form can carry": {
 			in: func() statelog.ReanchorInputs {
@@ -423,13 +493,14 @@ func TestTheNextGenerationIsPastEveryOneThatCounts(t *testing.T) {
 	}
 }
 
-// A LOG THAT STARTS PAST THE NEXT RECORD IS NOT SAID TO HOLD WHAT THE ROWS ARE MISSING: a
-// node away while it was trimmed has nothing to re-anchor either, and is told why.
+// A LOG THAT STARTS PAST THE NEXT RECORD IS NOT SAID TO HOLD WHAT THE ROWS ARE MISSING: a node
+// away while it was trimmed is told which records are gone, and what goes on without them.
 //
 // Mutation: promise it to every node, or to none.
 func TestTheRefusalPromisesNoRecordTheLogMayHaveRemoved(t *testing.T) {
 	t.Parallel()
-	const all, some = "It still holds every record the rows are missing", "It may no longer hold every record the rows are missing"
+	const all = "nothing to re-anchor"
+	some := fmt.Sprintf("records %d to %[1]d are gone from it", reanchorInputs().Position+1)
 	in := reanchorInputs()
 	in.KeyedTo = reanchorCreated.Truncate(time.Microsecond)
 	in.LastSeq = in.Position + 50
@@ -443,7 +514,7 @@ func TestTheRefusalPromisesNoRecordTheLogMayHaveRemoved(t *testing.T) {
 		in.FirstSeq = tc.first
 		_, err := statelog.PermitReanchor(in, confirmed())
 		said, _ := statelog.Tell(err)
-		if !strings.Contains(said, "nothing to re-anchor") || !strings.Contains(said, tc.says) || strings.Contains(said, tc.not) {
+		if !strings.Contains(said, tc.says) || strings.Contains(said, tc.not) {
 			t.Errorf("%s: the refusal says %q, want %q and not %q", name, said, tc.says, tc.not)
 		}
 	}
@@ -531,6 +602,27 @@ func TestAReanchorThatWouldSplitTheFleetIsRefused(t *testing.T) {
 		strings.Contains(said, " -force`") {
 		t.Errorf("where each is past the other on deleted logs the refusal says %q, want one emptied", said)
 	}
+	// AN EVICTION THAT NOBODY CAN TELL ABOUT, that log's floor being unread, is named with that doubt.
+	doubt := func(streams string) string {
+		return "The floor that the trim published of " + streams + " couldn't be read"
+	}
+	unread := statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2", Needs: true, FloorUnread: errNoAnswer}
+	blind := restored(unread, statelog.ReanchoredElsewhere{Stream: "THIRD", Peer: "node-2", Needs: true})
+	if said := says(blind); !strings.Contains(said, doubt("OTHER")) || !strings.Contains(said, "Ask again in a minute") {
+		t.Errorf("with the other log's floor unread the refusal says %q, want that said", said)
+	}
+	blind.Diverged, blind.LastSeq, blind.FloorUnread, blind.Abandoned = false, blind.Position+5, errNoAnswer, 2
+	if said := says(blind); !strings.Contains(said, doubt(probeStream+" and OTHER")) {
+		t.Errorf("with both floors unread the refusal says %q, want both logs named", said)
+	}
+	blind.Elsewhere[0].FloorUnread = coord.ErrFloorUnreadable
+	if said := says(blind); !strings.Contains(said, doubt(probeStream+" and OTHER")) ||
+		!strings.Contains(said, "The trim's row for OTHER is damaged") {
+		t.Errorf("with one unread and the other's row damaged the refusal says %q, want only that row to be removed", said)
+	}
+	if strings.Contains(needs, "couldn't be read") {
+		t.Errorf("with every floor read the refusal says %q", needs)
+	}
 	// WHERE THIS NODE CAN EVICT NOBODY on either log the force flag goes on, never where it can on one.
 	stuck := statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2", Needs: true, OffLog: true}
 	if _, err := statelog.PermitReanchor(restored(stuck), force); err != nil {
@@ -575,6 +667,97 @@ func TestADomainClaimingNoIdentityIsNotHeldToTheFleetGuards(t *testing.T) {
 	}); !errors.Is(err, statelog.ErrReanchorRefused) {
 		t.Fatalf("a wrong confirmation was accepted for a domain claiming no "+
 			"identity: %v", err)
+	}
+}
+
+// WHAT KEEPS THE RECORDS A REANCHOR WOULD DISCARD IS SAID ONLY WHERE IT CAN HAPPEN. A node that starts without its rows
+// reads a log that still begins at its first record, and stands empty over any other until somebody gives a snapshot.
+// The writer's rows hold what it wrote, and nobody takes them while it stands evicted, so its readmission comes first.
+//
+// Mutations: promise the replay of every log; name no evicted writer, or one that isn't.
+func TestTheWayThatKeepsWhatAReanchorDiscardsIsOneThatWorks(t *testing.T) {
+	t.Parallel()
+	const replays, given = "replays the log", "the log starts at 40 and can't be replayed"
+	readmit := "start it FIRST, wait a minute, so that this node has seen it, and readmit it (`crewlet retention readmit node-c"
+	newest := &statelog.TailRecord{Seq: 45, Kind: "edit", Subject: "object.c", Writer: "node-c", OpID: "op-lost"}
+	restored := func(in *statelog.ReanchorInputs) { in.LastSeq, in.Position, in.Unheld = 50, 60, newest }
+	below := func(in *statelog.ReanchorInputs) {
+		in.LastSeq, in.Position = 50, 60
+		in.Followed = &statelog.Followed{Off: true, Generation: 2, Lacks: 41, Cursor: 50}
+		in.Skipped = statelog.SkippedRecords{Newest: newest, Records: 1, Writers: []string{"node-c"}}
+	}
+	for name, tc := range map[string]struct {
+		of      func(*statelog.ReanchorInputs)
+		first   uint64
+		evicted []string
+	}{
+		"a restored log from its first record":   {of: restored, first: 1},
+		"one that a trim shortened":              {of: restored, first: 40},
+		"what its evicted writer still holds":    {of: restored, first: 40, evicted: []string{"node-c"}},
+		"what another evicted node didn't write": {of: restored, first: 1, evicted: []string{"node-d"}},
+		"what the open generation's rows read":   {of: below, first: 1},
+		"the same, once a trim shortened it":     {of: below, first: 40},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			in := reanchorInputs()
+			in.KeyedTo, in.FirstSeq, in.GonePeers = in.StreamCreatedAt, tc.first, tc.evicted
+			tc.of(&in)
+			err := in.Discarding()
+			if err == nil || !strings.Contains(err.Error(), "discard flag") {
+				t.Fatalf("Discarding = %v, want it to ask", err)
+			}
+			if said := err.Error(); strings.Contains(said, replays) != (tc.first == 1) || strings.Contains(said, given) != (tc.first > 1) {
+				t.Errorf("over a log from %d the refusal says %q, want a replay offered only from the first record", tc.first, said)
+			}
+			if said := err.Error(); strings.Contains(said, readmit) != slices.Equal(tc.evicted, []string{"node-c"}) {
+				t.Errorf("with %v evicted the refusal says %q, want the writer readmitted first, and only that one", tc.evicted, said)
+			}
+		})
+	}
+}
+
+// ROWS THAT END RIGHT BELOW THE LOG ARE PROMISED NOTHING ABOUT THE RECORD THEY END AT, which only the trim's row can
+// tell, though there's nothing to re-anchor. Those the log still holds, and those that end further down, are told as before.
+//
+// Mutation: say that the log holds all these rows miss.
+func TestRowsRightBelowTheLogArePromisedNothing(t *testing.T) {
+	t.Parallel()
+	const all, open = "It still holds every record the rows are missing", "no longer shows whether the two agree up to there"
+	for first, want := range map[uint64]string{1: all, 60: all, 61: open, 62: "may no longer hold every record"} {
+		in := reanchorInputs()
+		in.KeyedTo, in.FirstSeq, in.Position, in.LastSeq = in.StreamCreatedAt, first, 60, 70
+		in.ClaimsIdentity = first <= 61 // where it does, rows further down are the passed case
+		_, _, err := in.Case()
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("over a log from %d rows that end at 60 are told %v, want %q", first, err, want)
+			continue
+		}
+		if said := err.Error(); strings.Contains(said, all) != (want == all) ||
+			strings.Contains(said, "logs `statelog_checkpoint_unverified` where it doesn't say") != (want == open) {
+			t.Errorf("over a log from %d rows that end at 60 are told %q", first, said)
+		}
+	}
+}
+
+// WAITING IS SAID ONLY WHERE IT HELPS, on a log each node re-anchors for itself too: a damaged row of the trim's stays.
+//
+// Mutation: ask for another try whatever kept it from being read.
+func TestWhatATrimRemovedIsWaitedForOnlyWhereThatHelps(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		unread   error
+		says, no string
+	}{
+		"the store didn't answer": {errNoAnswer, "couldn't be read. Ask again in a minute, or re-run with the force flag", "damaged"},
+		"a damaged row": {coord.ErrFloorUnreadable, "is damaged and stays so until its key is removed: see " +
+			"\"An unreadable trim floor\" in docs/guides/retention.md. Ask again after that, or re-run with the force flag", "in a minute"},
+	} {
+		in := reanchorInputs()
+		in.ClaimsIdentity, in.LacksUnread = false, tc.unread
+		if err := in.Lacking(); err == nil || !strings.Contains(err.Error(), tc.says) || strings.Contains(err.Error(), tc.no) {
+			t.Errorf("%s: the refusal says %v, want %q", name, err, tc.says)
+		}
 	}
 }
 

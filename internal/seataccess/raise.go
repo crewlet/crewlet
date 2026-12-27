@@ -55,18 +55,22 @@ func RaisesBetween(prior, next *config.Company, managed bool, offers Offers) []R
 		held[seat.Handle] = seat.Role
 	}
 	var out []Raise
-	for _, kind := range Kinds() {
+	kinds := Kinds()
+	for _, name := range next.Connections() {
+		kinds = append(kinds, integration.Kind(name))
+	}
+	for _, kind := range kinds {
 		startsGranting := prior != nil &&
 			prior.SeatCredentialMode(string(kind), managed) != config.SeatCredentialEngine &&
 			next.SeatCredentialMode(string(kind), managed) == config.SeatCredentialEngine
 		var offer map[Lane]Options
 		for _, seat := range SeatsOf(next) {
 			for _, lane := range LanesOf(kind) {
-				after, _ := DesiredOf(seat.Role, lane)
-				before, _ := DesiredOf(held[seat.Handle], lane)
+				after, _ := DesiredOf(next, seat.Role, lane)
+				before, _ := DesiredOf(prior, held[seat.Handle], lane)
 				if startsGranting {
 					before = Desired{}
-				} else if !config.RaisesSeatAccess(held[seat.Handle], seat.Role, string(lane)) {
+				} else if !config.RaisesSeatAccess(next, held[seat.Handle], seat.Role, string(lane)) {
 					continue
 				}
 				before, after = before.Normalized(), after.Normalized()
@@ -87,20 +91,20 @@ func RaisesBetween(prior, next *config.Company, managed bool, offers Offers) []R
 
 // UnreadOffers is every lane of kind as an offer nobody could read: no levels,
 // so none is vouched for, and the static facts its vendor's catalog holds
-// where this build registers one (GitHub's permissions, whether a lane is
+// where c has one (GitHub's permissions, whether a lane is
 // scoped and requires a scope). What [RaisesBetween]
 // judges by when no vendor is asked, failing closed.
 // external is a company whose credentials for kind are handed in from outside
 // Crewlet ([config.Company.SeatCredentialMode]).
-func UnreadOffers(kind integration.Kind, external bool) map[Lane]Options {
-	vendor, registered := Lookup(kind)
+func UnreadOffers(c *config.Company, kind integration.Kind, external bool) map[Lane]Options {
+	vendor, registered := VendorOf(c, kind)
 	out := map[Lane]Options{}
 	for _, lane := range LanesOf(kind) {
 		o := Options{Lane: lane}
 		if registered {
+			o = vendor.Catalog().fixed(o)
 			if spec, ok := vendor.Catalog().Lane(lane); ok {
 				o.Permissions = spec.Permissions
-				o.Scoped, o.ScopeRequired = spec.Scoped, spec.ScopeRequired
 			}
 		}
 		if external {

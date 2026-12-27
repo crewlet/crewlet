@@ -121,10 +121,17 @@ type rig struct {
 	sessions map[string]iamdomain.IssuerCheckedSession
 	ended    map[string]Why
 
-	// readErr is what a check's read fails with, and noWritesUntil until when its writes
-	// do.
+	// readErr is what a check's read fails with, listErr the list of them, and
+	// noWritesUntil until when a check's writes do.
 	readErr       error
+	listErr       error
 	noWritesUntil time.Time
+
+	// hangs is whether reading the last pass waits for its caller to give up.
+	hangs bool
+
+	// rechecks is how often a watch had the open connections decided again.
+	rechecks int
 }
 
 func newRig(t *testing.T) *rig {
@@ -184,6 +191,9 @@ func (r *rig) IssuerCheck(ctx context.Context, id uuid.UUID) (coord.IssuerCheck,
 }
 
 func (r *rig) ListIssuerChecks(ctx context.Context) ([]coord.IssuerCheck, error) {
+	if r.listErr != nil {
+		return nil, r.listErr
+	}
 	return r.fleet.ListIssuerChecks(ctx)
 }
 
@@ -1014,7 +1024,7 @@ func TestARefusalBesideAGoodAnswerIsNoChanceYet(t *testing.T) {
 		since := d.o.Fleet.Proved()
 		d.alone, d.tried[p0] = false, try{bad: wordRefused, times: 2, first: since, after: since}
 		time.Sleep(2 * handsOnAfter)
-		all, err := d.load(t.Context())
+		all, _, err := d.load(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1926,6 +1936,12 @@ func TestARecordNoSessionNamesIsRemoved(t *testing.T) {
 			t.Fatal("a record was removed on a list that may lack its session")
 		}
 		r.whole = true
+		r.sessions["odd"] = iamdomain.IssuerCheckedSession{Lineage: "odd", PersonID: "p-odd"}
+		r.stepFor(r.duty, 2*orphanAfter)
+		if r.records() != 1 {
+			t.Fatal("a record was removed beside a session this build can't read, which may be its own")
+		}
+		delete(r.sessions, "odd")
 		r.stepFor(r.duty, orphanAfter-Tick)
 		if r.records() != 1 {
 			t.Fatal("a record was removed while its sign-in may be under way")

@@ -1,7 +1,6 @@
 package chatlet_test
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -9,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/chatlet"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -268,12 +268,14 @@ func TestTheRowsAGenerationWasOpenedOverAreOffALogTrimmedPastItsRecord(t *testin
 				w.fails("a goes on in generation %d without the rooms the trim took, and nobody was asked", plan.Generation)
 			}
 			if twice {
-				// It goes on from the record that is there, and is asked about the rooms the log holds below it.
-				_, err := a.reanchorsAs(true, false, false)
-				if !errors.Is(err, statelog.ErrReanchorRefused) {
-					w.fails("a skips two rooms that the log still holds (%v), and nobody was asked", err)
+				// It goes on from the log's first record, and keeps the rooms below the record that is there.
+				plan, err := a.reanchorsAs(true, false, false)
+				if err != nil || plan.Discarded != nil {
+					w.fails("a goes on without %v (%v), which the log holds", plan.Discarded, err)
 				}
-				a.says(err.Error(), "holds 2 records", "discard flag")
+				a.sync()
+				a.hasRooms("room-14", "room-15", last)
+				return
 			}
 			a.goesOnByWord(last)
 		})
@@ -405,7 +407,10 @@ func TestTheBetterRowsOpenTheNextOverEveryWorseGeneration(t *testing.T) {
 				}
 			}
 			a.replaced(first)
-			if a.sync(); !a.up() {
+			if over.twice {
+				a.staysOutUnasked("the log that this one was built in place of up to record 2 of generation 1") // room-3 was on that log alone
+				a.goesOnAsTold()
+			} else if a.sync(); !a.up() {
 				if plan := a.goesOnUnasked(); plan.Generation <= opened {
 					w.fails("the better rows go on in generation %d (hold more: %v), want one past %d", plan.Generation,
 						plan.HoldsMore, opened)
@@ -629,7 +634,7 @@ func TestWhatATrimTookFromABackupIsNamed(t *testing.T) {
 			a.opensRoom(12)
 			a.sync()
 			a.replaced(lacks)
-			a.staysOutUnasked(fmt.Sprintf("records of 1 to %d", first-1), "or may have", "force flag")
+			a.staysOutUnasked(fmt.Sprintf("removed records 1 to %d", first-1), "went on without them", "force flag")
 			plan, err := a.reanchorsAs(true, false, false)
 			if a.sync(); err != nil || !a.up() || plan.HoldsMore || plan.Gone == nil || plan.Gone.From != 1 || plan.Gone.To < 2 {
 				w.fails("with the force flag a goes on: %v (%v), with %+v, want records 1 and 2 named", a.up(), err, plan)
@@ -657,7 +662,7 @@ func TestWhatABackupHeldIsNamedPastALaterReanchor(t *testing.T) {
 	a.opensRoom(15)
 	a.sync()
 	a.replaced(lacks)
-	a.staysOutUnasked("records of 1 to 2", "or may have", "force flag")
+	a.staysOutUnasked("removed records 1 to 2", "went on without them", "force flag")
 	plan, err := a.reanchorsAs(true, false, false)
 	if a.sync(); err != nil || !a.up() || plan.HoldsMore || plan.Gone == nil || plan.Gone.From != 1 || plan.Gone.To < 2 {
 		w.fails("with the force flag a goes on: %v (%v), with %+v, want records 1 and 2 named", a.up(), err, plan)
@@ -665,11 +670,11 @@ func TestWhatABackupHeldIsNamedPastALaterReanchor(t *testing.T) {
 	w.agrees()
 }
 
-// WHAT A RESTORED LOG'S REANCHOR GAVE UP IS SAID FOR CERTAIN, since its record names it. a gave up what was written
+// WHAT A RESTORED LOG'S REANCHOR GAVE UP IS NAMED TOO, once a trim took it: its record says which. a gave up what was written
 // after a restore, and a trim took the record that says so. a went on from a backup that held those rooms, and is put
 // back to the rows that don't.
 //
-// Mutations: say nothing of it; say that these rows may lack it.
+// Mutation: say nothing of it.
 func TestWhatARestoredLogsRowsGaveUpIsNamedForCertain(t *testing.T) {
 	t.Parallel()
 	w := newFleetWorld(t, "a")
@@ -704,7 +709,7 @@ func TestWhatARestoredLogsRowsGaveUpIsNamedForCertain(t *testing.T) {
 	a.opensRoom(13)
 	a.sync()
 	a.replaced(lacks)
-	a.staysOutUnasked("Records 4 to 5 are gone from the log", "went on without them", "force flag")
+	a.staysOutUnasked("removed records 4 to 5", "went on without them", "force flag")
 	a.goesOnAsTold()
 	w.agrees()
 }
@@ -779,7 +784,7 @@ func TestWhatBothSidesLackedIsNotAsLost(t *testing.T) {
 					break
 				}
 				plan, err := a.reanchorsAs(flags[0], false, flags[1])
-				if err == nil && plan.Gone != nil || err != nil && strings.Contains(err.Error(), "are gone from the log") {
+				if err == nil && plan.Gone != nil || err != nil && strings.Contains(err.Error(), "went on without") {
 					w.fails("a is told of records %v that nobody gave up here: %v", plan.Gone, err)
 				}
 			}
@@ -791,11 +796,11 @@ func TestWhatBothSidesLackedIsNotAsLost(t *testing.T) {
 	}
 }
 
-// WHERE BOTH LACK THE SAME nothing is lost, but no row says where either database began. So the question says that
-// these rows may lack it, and asks for nothing that it didn't ask for before: a reanchor that opens a generation over
-// a log without its beginning takes the force flag anyway. On the force flag alone everything is there.
+// WHERE BOTH LACK THE SAME nothing is lost, each in a generation of its own too: every generation record says what its
+// rows went on without. A reanchor that opens a generation over a log without its beginning takes the force flag even
+// so, and says nothing of those records.
 //
-// Mutation: say for certain what these rows only may lack.
+// Mutation: name what these rows went on without, though the others had never read it either.
 func TestTwoDatabasesThatBeganAlikeAreAskedNothingMore(t *testing.T) {
 	t.Parallel()
 	w := newFleetWorld(t, "a")
@@ -816,9 +821,12 @@ func TestTwoDatabasesThatBeganAlikeAreAskedNothingMore(t *testing.T) {
 	a.replaced(began[0])
 	a.goesOnAsTold()
 	a.replaced(began[1])
-	a.staysOutUnasked("went on without some of them, or may have", "force flag")
+	a.staysOutUnasked("force flag")
+	if _, err := a.reanchorsAs(false, false, false); strings.Contains(err.Error(), "went on without") {
+		w.fails("a is told of records that neither had: %v", err)
+	}
 	plan, err := a.reanchorsAs(true, false, false)
-	if a.sync(); err != nil || !a.up() || plan.HoldsMore || plan.Discarded != nil {
+	if a.sync(); err != nil || !a.up() || plan.Gone != nil || plan.Discarded != nil {
 		w.fails("with the force flag a goes on: %v (%v), with %+v", a.up(), err, plan)
 	}
 	a.hasRooms("room-2", "room-3", "room-10", "room-11")
@@ -832,35 +840,135 @@ func TestTwoDatabasesThatBeganAlikeAreAskedNothingMore(t *testing.T) {
 // over others.
 func TestALossAcceptedOnceIsNotAskedAboutAfterFewerRows(t *testing.T) {
 	t.Parallel()
-	w := newFleetWorld(t, "a", "b")
-	a, b := w.nodes[0], w.nodes[1]
-	a.opensRoom(1)
-	b.sync()
-	fewer := b.copied()
-	a.opensRoom(2)
-	b.sync()
-	older := b.copied()
-	a.opensRoom(3)
-	a.sync()
-	w.restored(2)
-	a.goesOn(false)
-	b.adoptsFrom("a")
-	b.opensRoom(4)
-	b.sync()
-	b.leftAlone("a", b)
-	b.sync()
-	for _, kept := range []*fleetNode{older, fewer} {
-		b.replaced(kept)
-		b.staysOutUnasked("force flag", "up to record 3 of generation 0")
-		b.goesOn(true)
+	for name, older := range map[string]bool{"its row says where it stood": false, "an older build's row": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a", "b")
+			w.older = older
+			a, b := w.nodes[0], w.nodes[1]
+			a.opensRoom(1)
+			b.sync()
+			fewer := b.copied()
+			a.opensRoom(2)
+			b.sync()
+			first := b.copied()
+			a.opensRoom(3)
+			a.sync()
+			w.restored(2)
+			a.goesOn(false)
+			b.adoptsFrom("a")
+			b.opensRoom(4)
+			b.sync()
+			b.leftAlone("a", b)
+			b.sync()
+			b.replaced(first)
+			b.staysOutUnasked("force flag", "up to record 3 of generation 0")
+			b.goesOn(true)
+			b.replaced(fewer)
+			if older { // nothing says that b's own reanchor over the first copy was finished
+				b.staysOutUnasked("force flag", "up to record 3 of generation 0")
+				b.goesOn(true)
+			} else {
+				b.goesOnUnasked()
+				b.hasRooms("room-1", "room-2", "room-4")
+			}
+			b.replaced(first)
+			b.goesOnUnasked()
+			b.hasRooms("room-1", "room-2", "room-4")
+		})
 	}
-	b.replaced(older)
-	b.goesOnUnasked()
-	b.hasRooms("room-1", "room-2", "room-4")
 }
 
-// AN OLDER COPY THAT A TRIM PASSED IS TOLD ITS WAY ON where nobody ever re-anchored the log: no reanchor brings
-// such rows on and there is no peer to take newer ones from, so it's the replaced database, or an empty one.
+// ROWS THAT BEGAN PAST A TRIM ARE ASKED ABOUT WHAT IT HAD TAKEN once a restore brought that back: the log holds
+// it, and going on with these rows makes it void for every node. Two records are missing, and two are named, not
+// what lies past them. Then no database under that number holds them, whichever way it came there. Or the
+// database is started empty and has them.
+//
+// Mutations: look for what rows lack from the log's end alone; leave the ranges out of the generation record; ask
+// again though a record that says so stands on the log; say of a log a trim shortened that it is read from its beginning.
+func TestWhatATrimHadTakenIsAskedAboutOnceARestoreBroughtItBack(t *testing.T) {
+	t.Parallel()
+	story := func(t *testing.T) (a *fleetNode, past *fleetNode) {
+		w := newFleetWorld(t, "a")
+		a = w.nodes[0]
+		for z := 1; z < 6; z++ {
+			a.opensRoom(z)
+			a.sync()
+		}
+		w.trimmedTo(3)
+		a.replaced(nil)
+		a.staysOutUnasked("force flag")
+		a.goesOn(true)
+		a.opensRoom(6)
+		a.sync()
+		past = a.copied()
+		w.log.first = 1
+		w.restored(5)
+		a.build()
+		a.sync()
+		a.staysOutUnasked(`holds 2 records by "a" again`, "The newest is", "at sequence 2,", "discard flag")
+		return a, past
+	}
+	t.Run("given up", func(t *testing.T) {
+		t.Parallel()
+		a, past := story(t)
+		plan, err := a.reanchorsAs(false, false, true)
+		if err != nil {
+			a.w.fails("a can't re-anchor with the discard flag: %v", err)
+		}
+		a.sync()
+		if plan.Discarded == nil || plan.Discarded.Seq != 2 {
+			a.w.fails("the answer names %v as given up, want the record at 2", plan.Discarded)
+		}
+		a.hasRooms("room-3", "room-4", "room-5", "room-6")
+		a.replaced(nil)
+		a.goesOn(true)
+		if held := a.rooms(); slices.Contains(held, "room-1") || slices.Contains(held, "room-2") {
+			a.w.fails("an empty database holds %v, want what every node under that number holds", held)
+		}
+		a.replaced(past)
+		a.goesOnUnasked()
+		a.hasRooms("room-3", "room-4", "room-5", "room-6")
+		if held := a.rooms(); slices.Contains(held, "room-1") || slices.Contains(held, "room-2") {
+			a.w.fails("a holds %v, want neither room that was given up", held)
+		}
+	})
+	t.Run("given up, and restored again since", func(t *testing.T) {
+		t.Parallel()
+		a, _ := story(t)
+		if _, err := a.reanchorsAs(false, false, true); err != nil {
+			a.w.fails("a can't re-anchor with the discard flag: %v", err)
+		}
+		a.opensRoom(7)
+		a.sync()
+		a.w.again(len(a.w.log.recs) - 1)
+		a.goesOnUnasked()
+		a.hasRooms("room-3", "room-4", "room-5", "room-6", "room-7")
+	})
+	t.Run("started empty", func(t *testing.T) {
+		t.Parallel()
+		a, _ := story(t)
+		a.replaced(nil)
+		a.sync()
+		a.hasRooms("room-1", "room-2", "room-3", "room-4", "room-5")
+	})
+	t.Run("started empty, and the log begins later by now", func(t *testing.T) {
+		t.Parallel()
+		a, _ := story(t)
+		a.w.trimmedTo(2)
+		a.staysOutUnasked(`holds 1 record by "a" again`, "with the flags it names then, it goes on from the log's first record, 2.")
+		a.replaced(nil)
+		a.sync()
+		if _, err := a.reanchorsAs(true, false, true); err != nil {
+			a.w.fails("a can't go on from the log's first record: %v", err)
+		}
+		a.sync()
+		a.hasRooms("room-2", "room-3", "room-4", "room-5")
+	})
+}
+
+// AN OLDER COPY THAT A TRIM PASSED IS TOLD ITS WAY ON where nobody ever re-anchored the log: the replaced database, or
+// these rows with the force flag, and an operator who does as they are told keeps what those and the log hold.
 //
 // Mutation: answer that there is nothing to re-anchor, and name nothing to do.
 func TestAnOlderCopyThatATrimPassedIsToldItsWayOn(t *testing.T) {
@@ -876,16 +984,16 @@ func TestAnOlderCopyThatATrimPassedIsToldItsWayOn(t *testing.T) {
 	a.sync()
 	w.trimmedTo(4)
 	a.replaced(older)
-	a.staysOutUnasked("put that one back", statelog.MoveAside, "WITHOUT ANOTHER NODE THAT LOSES what the trim took below 4")
+	a.staysOutUnasked("put that one back", "records 2 to 3 are gone", "force flag")
 	a.goesOnAsTold()
-	a.hasRooms("room-4", "room-5", "room-6")
+	a.hasRooms("room-1", "room-4", "room-5", "room-6")
 }
 
-// SO IS A COPY FROM THE OPEN GENERATION, and it's told that one from before that generation goes on too: with the
-// force flag over the generation whose record the trim took, with its own rooms and those that the log still holds.
+// A COPY FROM BEFORE TWO REANCHORS GOES ON FROM THE LOG'S FIRST RECORD where a trim took the older one's record and not
+// the newer one's: what the log holds between them is history of the generation that is open, and no flag gives it up.
 //
-// Mutation: name the empty database alone.
-func TestACopyThatATrimPassedIsToldThatAnOlderOneGoesOn(t *testing.T) {
+// Mutation: go on from the newer one's record.
+func TestACopyFromBeforeTwoReanchorsKeepsWhatLiesBetweenThem(t *testing.T) {
 	t.Parallel()
 	w := newFleetWorld(t, "a")
 	a := w.nodes[0]
@@ -895,21 +1003,85 @@ func TestACopyThatATrimPassedIsToldThatAnOlderOneGoesOn(t *testing.T) {
 	a.sync()
 	before := a.copied()
 	w.again(3)
-	a.goesOn(false)
-	a.opensRoom(10)
-	a.sync()
-	open := a.copied()
+	a.goesOn(false) // at 4
 	for z := range 4 {
-		a.opensRoom(20 + z)
+		a.opensRoom(10 + z)
 	}
 	a.sync()
-	w.trimmedTo(8)
-	a.replaced(open)
-	a.staysOutUnasked("put that one back", "from before generation 1", "with the force flag", statelog.MoveAside)
+	w.again(7)
+	a.goesOn(false) // at 8
+	a.opensRoom(20)
+	a.sync()
+	w.trimmedTo(6)
 	a.replaced(before)
-	a.staysOutUnasked("force flag")
-	a.goesOn(true)
-	a.hasRooms("room-0", "room-1", "room-2", "room-3", "room-22", "room-23")
+	a.staysOutUnasked("The log begins at 6 now", "force flag")
+	plan, err := a.reanchorsAs(true, false, false)
+	if err != nil || plan.Discarded != nil || plan.Gone == nil || *plan.Gone != (statelog.GoneRecords{From: 4, To: 5}) {
+		w.fails("a with the force flag goes on without %v and %v (%v), want what the log holds kept", plan.Discarded, plan.Gone, err)
+	}
+	a.sync()
+	a.hasRooms("room-0", "room-1", "room-11", "room-12", "room-2", "room-20", "room-3")
+	w.agrees()
+}
+
+// A COPY THAT A TRIM PASSED GOES ON where nobody has more, over its own rows and what the log holds: in the log's first
+// generation, and in one that stands open. It says which records it never had and takes the force flag. While a node
+// that has them runs, no flag does it: this one takes that one's rows.
+//
+// Mutations: refuse it with every flag; go on unasked; go on beside the node that has them; leave out what lay between.
+func TestACopyThatATrimPassedGoesOnWithoutWhatLayBetween(t *testing.T) {
+	t.Parallel()
+	for _, reanchored := range []bool{false, true} {
+		for _, peer := range []string{"none", "gone", "up"} {
+			t.Run(fmt.Sprintf("an open generation %v, a peer %s", reanchored, peer), func(t *testing.T) {
+				t.Parallel()
+				w := newFleetWorld(t, "a", "b")
+				a, b := w.nodes[0], w.nodes[1]
+				if peer == "none" {
+					w.nodes = w.nodes[:1]
+				}
+				for z := range 4 {
+					a.opensRoom(z)
+				}
+				a.sync()
+				if reanchored {
+					w.again(3)
+					a.goesOn(false)
+				}
+				a.opensRoom(10)
+				a.sync()
+				kept := a.copied()
+				at := a.stands().seq
+				for z := range 4 {
+					a.opensRoom(20 + z)
+				}
+				a.sync()
+				if peer != "none" {
+					b.adoptsFrom("a")
+				}
+				w.trimmedTo(at + 3)
+				a.replaced(kept)
+				lost := fmt.Sprintf("records %d to %d are gone", at+1, at+2)
+				if peer == "up" {
+					a.staysOutUnasked(lost, `The rows of "b" hold more`)
+					if _, err := a.reanchorsAs(true, true, true); err == nil {
+						w.fails("a goes on beside b, which runs and holds what a lacks")
+					}
+					return
+				}
+				w.nodes = []*fleetNode{a}
+				a.staysOutUnasked(lost, "put that one back", "force flag")
+				plan, err := a.reanchorsAs(true, false, false)
+				if err != nil || plan.Gone == nil || plan.Gone.From != at+1 || plan.Gone.To != at+2 {
+					w.fails("a with the force flag goes on without %v (%v), want %d to %d", plan.Gone, err, at+1, at+2)
+				}
+				a.sync()
+				a.hasRooms("room-0", "room-1", "room-10", "room-2", "room-22", "room-23", "room-3")
+				a.opensRoom(30)
+				w.agrees()
+			})
+		}
+	}
 }
 
 // WHAT AN EVICTED PEER WROTE IS GIVEN UP WITH IT, and the answer counts it, though the reanchor's own record
@@ -1192,7 +1364,7 @@ func TestAnUnreadFloorOpensNoNumber(t *testing.T) {
 	b.replaced(nil)
 	b.goesOnAsTold()
 	b.replaced(kept)
-	w.floorUnread = true
+	w.floorUnread = coord.ErrUnavailable
 	b.staysOutUnasked("the floor that", "a second time, over other rows", "force flag")
 	b.goesOnAsTold()
 }

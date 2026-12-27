@@ -120,6 +120,7 @@ func TestAReplacedNodeIsAskedWhatItsStoppedReanchorDrops(t *testing.T) {
 func TestARoomThatLandsWhileANodeGoesPastItsStoppedReanchorIsAskedAbout(t *testing.T) {
 	t.Parallel()
 	w := newFleetWorld(t, "a", "c")
+	w.older = true // its row would ask about the replaced database first
 	a, c := w.nodes[0], w.nodes[1]
 	a.opensRoom(1)
 	a.sync()
@@ -155,6 +156,7 @@ func TestARoomThatLandsWhileANodeGoesPastItsStoppedReanchorIsAskedAbout(t *testi
 func TestWhatWasGivenUpBeforeAStoppedReanchorIsNotAskedAboutAgain(t *testing.T) {
 	t.Parallel()
 	w := newFleetWorld(t, "a", "c")
+	w.older = true // its row would ask about the replaced database first
 	a, c := w.nodes[0], w.nodes[1]
 	a.opensRoom(1)
 	a.sync()

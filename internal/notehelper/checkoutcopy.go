@@ -118,10 +118,14 @@ func (e *otherFilesystemError) Unwrap() error { return syscall.EXDEV }
 // the copy lands, or a rename across filesystems.
 var renameCopy = renameNoReplace
 
+// removeLinked removes what [landEntry] has linked elsewhere; a test stands in for it to
+// have another program there first.
+var removeLinked = os.Remove
+
 // landEntry moves the file from to to, or makes the directory it is there, over
-// nothing. A FILESYSTEM MAY KNOW NO RENAME THAT REPLACES NOTHING (NFS, CephFS and
-// 9p answer its flag with EINVAL), and a plain one is never used instead: there a
-// file goes by a link, which replaces nothing either.
+// nothing. A FILESYSTEM MAY KNOW NO RENAME THAT REPLACES NOTHING ([noSuchRename]),
+// and a plain one is never used instead: there a file goes by a link, which replaces
+// nothing either.
 func landEntry(from, to string) error {
 	info, err := os.Lstat(from)
 	if err != nil {
@@ -130,13 +134,14 @@ func landEntry(from, to string) error {
 	if info.IsDir() {
 		return os.Mkdir(to, info.Mode().Perm())
 	}
-	if err = renameCopy(from, to); !errors.Is(err, syscall.EINVAL) {
+	if err = renameCopy(from, to); !noSuchRename(err) {
 		return err
 	}
 	if err = os.Link(from, to); err != nil {
 		return err
 	}
-	if err = os.Remove(from); err != nil {
+	// GONE ALREADY, from was somebody's to sweep, and what stands at to may be another's by now.
+	if err = removeLinked(from); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return errors.Join(err, os.Remove(to))
 	}
 	return nil
@@ -497,7 +502,7 @@ func copyPlanned(ctx context.Context, p plannedSkill, spec checkoutSpec, staging
 		if spec.copies != nil {
 			err = spec.copies.land(ctx, built, p.name, list)
 		} else {
-			if err = renameCopy(built, final); errors.Is(err, syscall.EINVAL) {
+			if err = renameCopy(built, final); noSuchRename(err) {
 				err = landEach(built, final)
 			}
 		}

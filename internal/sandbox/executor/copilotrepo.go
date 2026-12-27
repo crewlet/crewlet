@@ -145,7 +145,9 @@ func copilotTrustUnhelped(ctx context.Context, box sandbox.Sandbox, paths Paths,
 // being an exec of its own: one whose engine died is passed as any dead holder's.
 // So is one whose engine stalled, which looks for its lock again before it writes,
 // as the helper does, and leaves the file where another has it. It writes on the
-// box's word that the lock is its own, and fails where the box can't say.
+// box's word that the lock is its own, and fails where the box can't say. What Copilot
+// saves between the last look and the write is lost: two files change places in one step
+// by the note helper's call alone, and this is the box that has no build of it.
 func copilotTrustWrite(ctx context.Context, box sandbox.Sandbox, file string, was, next []byte) (now []byte, written bool, err error) {
 	at := homeTarget(shellword.Quote(file), "crt") + `; [ -n "$crt" ] || { echo "crewlet: its links could not be followed" >&2; exit 1; }; ` +
 		`set -- "$crt` + heldShared + `"; `

@@ -26,14 +26,12 @@ func TestTheDashboardReadsAccessAsTheEngineWritesIt(t *testing.T) {
 		engine reflect.Type
 	}{
 		{"AccessAnswer", reflect.TypeFor[seataccess.Answer]()},
-		{"AccessNotice", reflect.TypeFor[seataccess.Notice]()},
 		{"AccessOptions", reflect.TypeFor[seataccess.Options]()},
 		{"AccessLevel", reflect.TypeFor[seataccess.Level]()},
 		{"AccessPermission", reflect.TypeFor[seataccess.PermissionSpec]()},
 		{"AccessSeat", reflect.TypeFor[seataccess.SeatAnswer]()},
 		{"AccessSeatLane", reflect.TypeFor[seataccess.LaneAnswer]()},
 		{"AccessBox", reflect.TypeFor[seataccess.Box]()},
-		{"AccessHandIn", reflect.TypeFor[seataccess.HandIn]()},
 		{"AccessIdentity", reflect.TypeFor[seataccess.IdentityAnswer]()},
 		{"AccessIdentityProblem", reflect.TypeFor[seataccess.IdentityProblem]()},
 		{"AccessRetiringIdentity", reflect.TypeFor[seataccess.RetiringIdentity]()},
@@ -53,7 +51,7 @@ func TestTheDashboardReadsAccessAsTheEngineWritesIt(t *testing.T) {
 		{"AccessObserved", reflect.TypeFor[seataccess.Observed]()},
 		{"AccessCredential", reflect.TypeFor[seataccess.Credential]()},
 		{"AccessRetired", reflect.TypeFor[seataccess.Retired]()},
-		{"AccessCredentialAnswer", reflect.TypeFor[seataccess.CredentialAnswer]()},
+		{"AccessIdentitySaved", reflect.TypeFor[seataccess.IdentitySaved]()},
 		{"AccessStep", reflect.TypeFor[seataccess.Step]()},
 		{"AccessStepOutcome", reflect.TypeFor[seataccess.StepOutcome]()},
 		{"AccessFailure", reflect.TypeFor[seataccess.Failure]()},
@@ -114,12 +112,13 @@ func wireMembers(typ reflect.Type) map[string]bool {
 	return out
 }
 
-// THE DASHBOARD KNOWS EXACTLY THE VALUES THE ENGINE SENDS AND TAKES: the lanes,
-// GitHub's access words, the seat actions, the tool states, a step's op, verb
-// and actor, a sync's outcome, who disabled an account, a credential's source,
-// and who manages a lane or the document. A value the dashboard names that the engine refuses is a control that
-// is always refused; one the engine sends that the dashboard lacks is a row
-// drawn with no words.
+// THE DASHBOARD KNOWS EXACTLY THE VALUES THE ENGINE SENDS AND TAKES: GitHub's
+// access words, the seat actions, the tool states, a step's op, verb and actor,
+// a sync's outcome, who disabled an account, a credential's source, and who
+// manages a lane or the document. A value the dashboard names that the engine
+// refuses is a control that is always refused; one the engine sends that the
+// dashboard lacks is a row drawn with no words. A lane is not one of them: a
+// module's is named by its connection, so the dashboard takes any.
 func TestTheDashboardKnowsExactlyTheAccessValues(t *testing.T) {
 	t.Parallel()
 	tree := clientsource.Tree(t)
@@ -129,14 +128,12 @@ func TestTheDashboardKnowsExactlyTheAccessValues(t *testing.T) {
 		engine []string
 		valid  func(string) bool
 	}{
-		{"AccessLaneKey", wire(seataccess.Lanes()), func(v string) bool { return seataccess.Lane(v).Valid() }},
 		{"GitHubAccess", strs(string(config.GitHubRead), string(config.GitHubWrite)),
 			func(v string) bool { return config.GitHubAccess(v).Valid() }},
 		{"AccessSeatAction", strs(
 			string(seataccess.ActionRotate), string(seataccess.ActionRemove),
 			string(seataccess.ActionKeep), string(seataccess.ActionRestore),
 			string(seataccess.ActionRetry), string(seataccess.ActionDone),
-			string(seataccess.ActionRelease),
 		), func(v string) bool { return seataccess.SeatAction(v).Valid() }},
 		{"AccessToolState", strs(
 			string(seataccess.ToolLive), string(seataccess.ToolBuiltin),

@@ -28,11 +28,11 @@ delegated.Act.digest
 delegated.Act.host
 delegated.Act.kind
 delegated.Kind account_admin
-delegated.Kind ad_spend
 delegated.Kind deploy
 delegated.Kind other
 delegated.Kind pr_merge
 delegated.Kind public_post
+delegated.Kind spend
 delegated.Kind ssh_operate
 iam.Grant admin
 iam.Grant artifacts
@@ -98,19 +98,27 @@ statelog.HeldRecord.generation
 statelog.HeldRecord.seq
 statelog.HeldRecord.stored_at
 statelog.HeldRecord.stream_created_at
+statelog.MissedRecords.from
+statelog.MissedRecords.held
+statelog.MissedRecords.may
+statelog.MissedRecords.to
 statelog.PeerStands.generation
 statelog.PeerStands.opener_seq
 statelog.PeerStands.opener_stored_at
 statelog.PeerStands.seq
 statelog.PeerStands.stored_at
 statelog.PeerStands.stream_created_at
+statelog.ReanchoredRows.ended
 statelog.ReanchoredRows.from
 statelog.ReanchoredRows.held
 statelog.ReanchoredRows.lacked
+statelog.ReanchoredRows.missed
 statelog.ReanchoredRows.opened
 statelog.ReanchoredRows.restored
 statelog.ReanchoredRows.seq
 statelog.ReanchoredRows.stored_at
+statelog.RowEnd.by
+statelog.RowEnd.from
 struct.reason
 types.WorkingFor.apps
 types.WorkingFor.kind
@@ -168,6 +176,7 @@ worklet.ChangeKind view_deleted
 worklet.ChangeKind view_saved
 worklet.ChangeKind watchers
 worklet.ChangeSettlement.at
+worklet.ChangeSettlement.host
 worklet.ChangeSettlement.ref
 worklet.ChangeSettlement.source
 worklet.ChangeSettlement.state

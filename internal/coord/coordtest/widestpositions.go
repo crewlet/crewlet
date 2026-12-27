@@ -112,6 +112,8 @@ func WidestPositionsRecords() []PositionsWidest {
 		node.Domains[numbered(i, coord.MaxDomainNameBytes)] = coord.DomainPosition{
 			Seq: math.MaxUint64, Generation: math.MaxUint32, AppliedThrough: math.MaxUint64,
 			StreamCreatedAt: widestAt, CheckpointStoredAt: widestAt, OpenerSeq: math.MaxUint64, OpenerStoredAt: widestAt,
+			Stood: coord.StoodIn{StreamCreatedAt: widestAt, Generation: math.MaxUint32, Seq: math.MaxUint64,
+				StoredAt: widestAt},
 			SnapshotSeq:        math.MaxUint64,
 			SnapshotGeneration: math.MaxUint32, SnapshotAt: widestAt, Deferred: math.MinInt64,
 			LogDiverged: true}
@@ -141,7 +143,7 @@ func WidestPositionsRecords() []PositionsWidest {
 
 	floor := coord.TrimFloor{Domain: plain(coord.MaxDomainNameBytes), Generation: math.MaxUint32,
 		TrimTo: math.MaxUint64, Floor: math.MaxUint64, Removed: math.MaxUint64, RemovedFrom: widestAt,
-		RemovedAt: widestAt, BlockedBy: plain(coord.MaxTrimTermNameBytes),
+		RemovedAt: widestAt, LeftAt: widestAt, OpenedSeq: math.MaxUint64, OpenedAt: widestAt, BlockedBy: plain(coord.MaxTrimTermNameBytes),
 		BlockedSince: widestAt, UnpurgedSince: widestAt, At: widestAt, By: plain(coord.MaxNodeIDBytes)}
 	for range coord.MaxTrimTerms {
 		floor.Terms = append(floor.Terms, coord.TrimTerm{Name: plain(coord.MaxTrimTermNameBytes),

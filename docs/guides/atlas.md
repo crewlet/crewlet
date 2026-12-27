@@ -16,13 +16,13 @@ The atlas draws what the engine already knows plus what people holding Atlas add
 
 | Lane | What fills it in this version |
 |---|---|
-| Entry | the zones the Cloudflare integration declares, the host names the engine answers at (`api.external_url`, `api.public.external_url`), and from the Cloudflare account every zone, every name an A, AAAA or CNAME record gives and what it points at, and every certificate pack ([what integrations read](../concepts/atlas.md#what-integrations-read)) |
-| Services | Crewlet itself on its nodes, the Datadog service catalogue and the services its monitors' `service:` tags name, the containers on each server you [let the atlas read](#reading-inside-a-server), the services a Gitlet repository's deploy files declare (shown as likely; [what a repository's files declare](../concepts/atlas.md#what-a-repositorys-files-declare)), and what people add |
-| Runtime | each node of the engine's fleet (address for administrators only, marked internal), the servers the SSH integration declares with the open ports of each one you let the atlas read, and the hosts reporting to Datadog |
+| Entry | the host names the engine answers at (`api.external_url`, `api.public.external_url`), the names in the DNS of AWS and what each points at, and the domains, names and certificates a connected module reads ([what integrations read](../concepts/atlas.md#what-integrations-read)) |
+| Services | Crewlet itself on its nodes, the containers on each server you [let the atlas read](#reading-inside-a-server), the services a Gitlet repository's deploy files declare (shown as likely; [what a repository's files declare](../concepts/atlas.md#what-a-repositorys-files-declare)), and what people add |
+| Runtime | each node of the engine's fleet (address for administrators only, marked internal), and the servers the SSH integration declares with the open ports of each one you let the atlas read |
 | Data | the engine's own event stream and object store as its nodes say them, the databases, queues and buckets a Gitlet repository's compose files, manifests and charts name (likely), and what people add |
 | Platforms | each connected integration's account, and the vendors a Gitlet repository's dependency and Terraform files name (likely) |
 | Code and delivery | Gitlet's repositories and checks, the repositories the GitHub and GitLab integrations name, and from the GitHub organisation every repository the agents' apps cover, its workflows and deploy environments ([what integrations read](../concepts/atlas.md#what-integrations-read)) |
-| Observability | from the Datadog organisation every monitor with its state and what it watches ([what integrations read](../concepts/atlas.md#what-integrations-read)), and what people add |
+| Observability | the monitors a connected [module](../getting-started/configuration.md#modules) reads, each with its state and what it watches, and what people add |
 | Tools and models | the tool servers of Settings › MCP & tools and the model entries of Settings › Models & Fleets |
 
 An empty cluster says on the map what would fill it. Anybody holding Atlas changes it from these screens ([adding and correcting](#adding-and-correcting)); Ask Crewlet can propose the same changes for you to approve, or they can be made through the operator tools.
@@ -54,7 +54,7 @@ Nothing on the page is a request rate, a latency or an error budget: the engine 
 
 The map reads the way a request travels. Row one: **Entry** (domains, host names, certificates), **Services** and **Data**. Row two, what those stand on: **Runtime** and **Platforms**. Row three, what stands around them: **Code and delivery**, **Observability**, **Tools and models**. The rows are arranged for the space the map has: on a wide screen a row's lanes take more columns and wider cards, and rows may stand side by side; on a phone a row splits into one or two lanes at a time. The order always reads left to right, top to bottom. Inside Services, a service stands one column right of the service that calls it. Each entry is a card: its kind's glyph, its vendor's mark on the corner, its name.
 
-- **A notch means something needs attention**: red with a badge for Alerting (a tool server that is down, a model whose last call failed, an integration whose last pass failed, a Datadog monitor in Alert and everything it watches), amber for Needs a look (a monitor in Warn or No Data, and a pipeline whose last run or deployment failed with everything it deploys). A quiet entry draws none. Each cluster's title counts its entries and how many need attention.
+- **A notch means something needs attention**: red with a badge for Alerting (a tool server that is down, a model whose last call failed, an integration whose last pass failed, a monitor in Alert and everything it watches), amber for Needs a look (a monitor in Warn or No Data, and a pipeline whose last run or deployment failed with everything it deploys). A quiet entry draws none. Each cluster's title counts its entries and how many need attention.
 - **A blue notch means it is being worked on**: a quiet entry that an open Worklet task names ([work on an entry](#work-on-an-entry)). An entry needing attention keeps its red or amber notch, and its card says how many open tasks name it. Drawn only for a reader who uses Worklet.
 - **A dashed edge means unconfirmed**: an entry only an agent reported, with nothing the engine could check. These are hidden until somebody confirms them; **Show unconfirmed** under Filter shows them and says how many it would add.
 - **There are three families of line**, each switched from the legend. *Calls* are drawn at rest, with dashes moving the way the call points (direction, never volume). *Runs on* is drawn at rest as one trunk between two clusters with its count ("7 run on"). *Around it* (the account an entry belongs to, the monitor on it, the repository it is built from) is drawn for the entry you stand on.
@@ -72,7 +72,7 @@ The search takes a name or a key. The catalogue lists matches, and the map keeps
 
 ## The coverage line
 
-Under the toolbar, one line says how many entries the filters leave and which vendors they come from: "48 entries, from GitHub, Cloudflare, Gitlet and Anthropic". It never says the atlas is complete. When a read could not read a source in full it says which and why (Gitlet, for a person who does not use it), and it counts the values left out for looking like a credential, which are never shown.
+Under the toolbar, one line says how many entries the filters leave and which vendors they come from: "48 entries, from GitHub, AWS, Gitlet and Anthropic". It never says the atlas is complete. When a read could not read a source in full it says which and why (Gitlet, for a person who does not use it), and it counts the values left out for looking like a credential, which are never shown.
 
 ## The catalogue
 
@@ -87,7 +87,7 @@ A row whose entry an open Worklet task names says so beside its health ("2 open 
 - its name, key, health, owner and confidence, and the one line a person gave it;
 - what is wrong with it, in sentences;
 - **What it touches**: how many entries rely on it, how many it relies on and how many stand around it, counted off the small diagram under the sentence, which draws the entry among its neighbours in the map's look (what uses it, depends on, runs on, stands around it);
-- its facts, each with its source, how far it is trusted and when last seen ("seen by Cloudflare · confirmed · 4 min ago", "observed by sre · likely · turn");
+- its facts, each with its source, how far it is trusted and when last seen ("seen by AWS · confirmed · 4 min ago", "observed by sre · likely · turn");
 - **Work**: the first five open tasks that name it, the rest on its page;
 - **Recent changes**: the atlas's log for this entry, newest first, each line with who recorded it.
 
@@ -161,7 +161,7 @@ Pick several with their boxes to decide them together: **Accept as shown** confi
 
 ## Sources and Refresh now
 
-**Sources** (from the band, `#/company/atlas/sources`) lists each integration the atlas reads for the company: Cloudflare, Datadog, GitHub, GitLab and the company's servers among them, once connected. DigitalOcean and Expo are read only once you give the atlas an optional read-only identity of its own there ([DigitalOcean](../integrations/digitalocean.md#let-the-atlas-read-the-team), [Expo](../integrations/expo.md#let-the-atlas-read-the-account)); until then their cards say Not read yet, and nothing else is affected. Each is read whole on a timer (every hour unless [`atlas.refresh_interval_seconds`](../getting-started/configuration.md) says otherwise; an administrator changes it at the top of **Sources**, in place, no shorter than five minutes), and its card says how the last read went:
+**Sources** (from the band, `#/company/atlas/sources`) lists each integration the atlas reads for the company: GitHub, GitLab and the company's servers among them, once connected. Each is read whole on a timer (every hour unless [`atlas.refresh_interval_seconds`](../getting-started/configuration.md) says otherwise; an administrator changes it at the top of **Sources**, in place, no shorter than five minutes), and its card says how the last read went:
 
 - **Its state**: Read, Partly read (the read finished and was refused some part), Last read failed, or Not read yet, with when it was read and when next. A failed read is retried five minutes later, and the atlas keeps what the last whole read found.
 - **Its last whole read in figures**: entries held, calls made at the vendor (for servers, commands run), changes recorded, and **Values withheld**: how many values it left out for being shaped like a credential. They are counted and never shown anywhere.

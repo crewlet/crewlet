@@ -147,7 +147,7 @@ The engine hardcodes no tool names: a bundled `mcp:gitlab` [Tool Skill](../conce
 
 Agents author code through the **code sandbox**, not a GitLab tool. Every seat's executor is its harness's [own run in a box](../concepts/llm-backends.md#the-executors-run-in-a-box) (Claude Code, Codex, Qwen Code, OpenCode, GitHub Copilot CLI, Grok Build, Muse Code, Kimi Code, Hermes Agent, Pi or Antigravity CLI), in a container or a box on the engine host, and opens a merge request **as the agent's own GitLab identity**: the token in its box as `GITLAB_TOKEN`, the same one its GitLab tool server reads ([Per-role wiring](#per-role-wiring)). The run is detached: the turn suspends at launch and resumes with the run's report, so the agent reports the MR in the same turn. Design: [Code Sandbox](../concepts/code-sandbox.md).
 
-The GitLab **git-auth recipe** is config you write; the engine ships no git-auth (same as GitHub). Without it a headless `git clone https://gitlab.com/...` dies with `could not read Username`. The GitLab form of the [recipe on the sandbox page](../concepts/code-sandbox.md#the-git-auth-recipe):
+The GitLab **git-auth recipe** is config you write: this integration puts the token in the box and leaves git to you (same as GitHub). Without it a headless `git clone https://gitlab.com/...` dies with `could not read Username`. The GitLab form of the [recipe on the sandbox page](../concepts/code-sandbox.md#the-git-auth-recipe):
 
 ```yaml
 providers:

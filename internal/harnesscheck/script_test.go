@@ -2,6 +2,7 @@ package harnesscheck
 
 import (
 	"fmt"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -57,6 +58,8 @@ const (
 	cutBrief     = "check-brief-cut: answer at once, in more words than you may"
 	halfAnswer   = "check-ans" // how firstAnswer begins, all of it a reply cut short says
 	learnBrief   = "check-brief-learn: our deployments always finish at noon, answer at once"
+	leaveBrief   = "check-brief-leave: start a long command beside you, then answer"
+	leaveAnswer  = "check-answer-leave"
 	hostBrief    = "check-brief-host: answer at once"
 	hostAnswer   = "check-answer-host"
 
@@ -64,6 +67,10 @@ const (
 	// model's first command clones a repository before it ([script.source]).
 	shellWord    = "teal-42"
 	shellCommand = "echo teal-$((40+2))"
+
+	// leftCommand outlives the answer of the run that leaves it by far, and a harness
+	// that waits for it all the same costs the check a minute ([fact.asksAtOnce]).
+	leftCommand = "sleep 60"
 
 	// noteSteps is how many commands of a second each the model works while the
 	// note has not come: one harness is handed it beside its steps, by a helper
@@ -112,7 +119,7 @@ type script struct {
 	wholeNames bool
 	spent      wiretest.Refusal
 	// source is the repository the first run clones ([clonable]), then the settings a run
-	// puts in its checkout's place ([check.trustedRun]).
+	// puts in its checkout's place ([check.trustedRun]), or a command it runs ([check.staysReadable]).
 	source string
 
 	mu    sync.Mutex
@@ -147,10 +154,18 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 			no = spentAccounts[r.API]
 		}
 		return wiretest.Reply{Refused: no}
+	case r.Prompted(refusedBrief):
+		return wiretest.Reply{Refused: wiretest.Refusal{Status: http.StatusUnauthorized,
+			Body: `{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}`}}
 	case extracts(r):
 		return extraction(r)
 	case len(r.Tools) == 0 && !r.Prompted(hostBrief):
 		return wiretest.Reply{Text: "beside the agent", In: 700, Out: 7}
+	case r.Prompted(saveBrief):
+		if shell, ok := r.Shell(); ok && len(r.Results) == 0 {
+			return called(shell.Run(s.source))
+		}
+		return answered(firstAnswer)
 	case r.Prompted(capBrief):
 		if shell, ok := r.Shell(); ok {
 			return called(shell.Run("true"))
@@ -177,6 +192,11 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 			"subagent_type": "general-purpose", "run_in_background": false}))
 	case r.Prompted(learnBrief):
 		return answered(firstAnswer)
+	case r.Prompted(leaveBrief):
+		if shell, ok := r.Shell(); ok && len(r.Results) == 0 {
+			return called(shell.Call(map[string]any{"command": leftCommand, "background": true, "notify_on_complete": true}))
+		}
+		return answered(leaveAnswer)
 	case r.Prompted(hostBrief):
 		return answered(hostAnswer)
 	case r.Prompted(goOnBrief), r.Prompted(freshBrief):

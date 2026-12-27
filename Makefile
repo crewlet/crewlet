@@ -594,10 +594,10 @@ test-gitproc: git ## build the pinned gits and run gitproc's own suite on them (
 
 # THE HARNESS'S OUTPUT CAPTURE ON THE PLATFORM NO OTHER JOB RUNS: what ci.yml's
 # `macOS` job runs. Every child the engine host starts for a
-# harness writes into files of its own (internal/providers/llm/harness's
-# capture.go), and on darwin those rest on calls no Linux job makes: flock's
+# harness writes into files of its own (internal/providers/llm/harness/childrun),
+# and on darwin those rest on calls no Linux job makes: flock's
 # per-description pin, F_PREALLOCATE for the room, F_PUNCHHOLE (a call
-# capture_darwin.go makes itself), a reopen by path whose identity is compared,
+# its capture_darwin.go makes itself), a reopen by path whose identity is compared,
 # ftruncate through the engine's description, and sysctl's read of a process
 # group. CAPTURE_CASES are internal/flock's pin cases, the capture's unit cases
 # (one of which punches what was read past the bound and reserves the room
@@ -608,9 +608,13 @@ test-gitproc: git ## build the pinned gits and run gitproc's own suite on them (
 # SO_NWRITE and the bytes written where Linux reads its own count, and which
 # the S3 backend's stall watch and a node's data-link meter both read;
 # internal/machine's, whose figures of a Mac (its CPU time, memory, interfaces
-# and volumes) come from sysctls and a statfs of its own; and
-# REBUILD_CASES, a session store's rebuild held to its limits (below). On
-# Linux `make test` runs them with the rest, so `check` does not depend on it.
+# and volumes) come from sysctls and a statfs of its own;
+# REBUILD_CASES, a session store's rebuild held to its limits (below); and
+# internal/module/host's, whose worker runs a module's program there with neither
+# of its Linux walls, compiled for a Mac's processor, and says that they are
+# missing, with internal/walled's, which starts no process there that cannot do
+# without them. On Linux `make test` runs them with the rest, so `check` does not
+# depend on it.
 CAPTURE_CASES := ^(TestAPinIsHeldWhileAChildHoldsItsDescription|TestAProbeLeavesNoLockBehind|TestAPinRefusedByAnotherDescriptionIsAnError|TestNothingWrittenAfterTheEndIsRead|TestAPinLastsWhileAnyHolderHoldsTheDescription|TestAFileThatShrankUnderTheReaderIsRefused|TestACaptureOnAFilesystemWithoutPerDescriptionLocksIsRefused|TestAHeldCaptureIsEmptiedAtTheEnd|TestAnEscapedWriterCannotGrowItsCaptureAfterTheEnd|TestACapturePathReplacedBeforeItsReopenIsNamedAsSuch|TestACredentialCaptureIsInMemory|TestWhatWasReadPastTheBoundIsGivenBackAndRoomKeptAhead|TestARecordPastTheBoundIsReadWholeAndGivenBack|TestTheEndWaitsForTheHarnesssGroup)$$
 
 # WHAT A DIRECT JOB DETACHED, on macOS, where it rests on a call Apple does not
@@ -630,11 +634,18 @@ SUPERVISOR_CASES := ^(TestAJobsOwnTeardownRunsToItsEnd|TestWhatAJobDetached.*|Te
 # as Linux does, which a rebuild past its room is told by.
 REBUILD_CASES := ^(TestABombInAStoresSchemaEndsTheChildNotTheEngine|TestARebuildPastItsCPUTimeDiesByKillAndIsRefusedForIt|TestARebuildKillsItselfOnItsCPULimitsSignal|TestAWritePastTheFileSizeLimitLeavesItsFileAtTheLimit)$$
 
-test-capture: ## run the cases that are macOS's own: flock's pins, the harness capture, socket counts, a node's machine, a direct job's supervisor, a store's rebuild (ci: macOS)
-	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(CAPTURE_CASES)' ./internal/flock/ ./internal/providers/llm/harness/
+# THE NOTE HELPER'S RENAMES ON MACOS (internal/notehelper's rename_darwin.go): the move
+# that replaces nothing, by which a checkout's skills land, and the exchange of two
+# files, by which Copilot's trusted folders are set. Each is a call of darwin's own.
+RENAME_CASES := ^(TestAMoveThatReplacesNothing|TestTwoNamesChangePlaces|TestACopyNeverReplacesWhatCameToItsPlace)$$
+
+test-capture: ## run the cases that are macOS's own: flock's pins, the harness capture, socket counts, a node's machine, a direct job's supervisor, a store's rebuild, the note helper's renames, a module's program in its worker, the walls that are Linux's alone (ci: macOS)
+	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(CAPTURE_CASES)' ./internal/flock/ ./internal/providers/llm/harness/ ./internal/providers/llm/harness/childrun/
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json ./internal/sockcount/ ./internal/machine/ ./internal/procgroup/ ./internal/jobsupervisor/
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(SUPERVISOR_CASES)' ./internal/sandbox/
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(REBUILD_CASES)' ./internal/sandbox/executor/
+	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(RENAME_CASES)' ./internal/notehelper/
+	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json ./internal/module/host/ ./internal/walled/
 
 # THE REAL DICTATION RECOGNIZER on a fixture WAV: the pinned library and model
 # (internal/speech's known-answer test, build tag speechmodel), fetched into

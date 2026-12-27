@@ -59,7 +59,6 @@ const ascDoc = `{
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
   "integrations": {"app_store_connect": {"enabled": true, "connections": {"main": {
     "issuer_id": "57246542-96fe-1a63-e053-0824d011072a"}}}},
-  "seat_access_migrated": ["app_store_connect"],
   "roles": [{"name": "Growth", "handle": "growth", "llm": "zulu",
     "integrations": {"app_store_connect": {"enabled": true, "level": "read", "apps": ["111"]}}}]
 }`
@@ -135,7 +134,7 @@ func TestAPassReadsTheTeamsAppsAgain(t *testing.T) {
 	if r := e.AppStoreConnectReach(); len(r) != 1 || r[0].Read {
 		t.Fatalf("before any read the card holds %+v", r)
 	}
-	if reads := e.seatReads(t.Context(), integration.KindAppStoreConnect); reads == nil || team.listed() != 1 {
+	if reads := e.seatReads(t.Context(), integration.KindAppStoreConnect, nil); reads == nil || team.listed() != 1 {
 		t.Fatalf("the first read handed %v after %d lists", reads, team.listed())
 	}
 	findings, reads, err := (&appStoreConnectPass{engine: e}).run(t.Context(), setup.PassInput{})

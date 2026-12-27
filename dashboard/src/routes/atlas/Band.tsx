@@ -40,6 +40,7 @@ import {
   HEALTH,
   HEALTH_ORDER,
   VENDORS,
+  vendorFace,
   WORDS,
   WORD_COLORS,
   entries,
@@ -129,8 +130,9 @@ export function Band({
     value: facets.words[word] ?? 0,
     color: WORD_COLORS[word],
   }));
+  // ONLY THE VENDORS WITH A MARK stand here, and a module's has none.
   const marks = (Object.entries(facets.vendors) as [AtlasVendor, number][])
-    .filter(([vendor, count]) => count > 0 && VENDORS[vendor].mark)
+    .filter(([vendor, count]) => count > 0 && vendorFace(vendor).mark)
     .sort((a, b) => b[1] - a[1] || VENDORS[a[0]].name.localeCompare(VENDORS[b[0]].name));
   return (
     <div className="atlas-band" data-beside={beside ? "sheet" : undefined}>

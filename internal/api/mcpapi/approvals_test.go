@@ -266,7 +266,7 @@ func TestALapsedGrowthActTakesDenyAlone(t *testing.T) {
 	heldAt := time.Now().UTC().Add(-sandbox.HeldLapse - time.Minute)
 	run.HeldCall.HeldAt = heldAt
 	run.HeldCall.LapsesAt = sandbox.HeldLapseIn(fleettime.New(func() time.Time { return heldAt }, nil))
-	run.HeldCall.Fixed, run.HeldCall.Approvers, run.HeldCall.Act = true, sandbox.HeldApproversAdmin, "ad_spend"
+	run.HeldCall.Fixed, run.HeldCall.Approvers, run.HeldCall.Act = true, sandbox.HeldApproversAdmin, "spend"
 	desk := &fakeApprovals{run: run}
 	svc := approvalSurface(t, desk, &fakeToolDocuments{}, &recordedAudit{})
 	code, body := answer(t, svc, proved(time.Minute), "/mcp-approvals/"+heldID,

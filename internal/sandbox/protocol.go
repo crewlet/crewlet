@@ -210,6 +210,11 @@ type Spec struct {
 	// launch makes.
 	Handing Handing
 
+	// gitHosts are what the git of the box's setup steps and of its job signs in to
+	// ([Given.GitHosts]), joined onto the box's home once it is known. Set by
+	// [Coordinator.Launch].
+	gitHosts gitHosts
+
 	// Repos are the repositories on Gitlet this run is
 	// given, each resolved at launch ([RunRepo]), at most [MaxRunRepos]. Empty
 	// for a run that clones nothing from Gitlet — a repository on
@@ -878,6 +883,13 @@ type Result struct {
 	// (internal/sandbox/executor's resumeRefuser). Read only on a run that did
 	// not succeed, and the box's word, as ContextExhausted is.
 	ResumeRefused bool
+
+	// ResumeWithheld says the harness refused to resume the session for what a
+	// person can undo, a key put back say: a run that is NotStarted, and never with
+	// ResumeRefused. It alone sets the session aside, as the second in a row that
+	// did not start does (unstarted.go), and a session set aside is still there for
+	// the launch that can go on in it.
+	ResumeWithheld bool
 
 	// NotStarted says the run's harness exited on a failure of its own and is
 	// KNOWN to have ended before its turn began: its stream shows nothing past
@@ -1671,6 +1683,10 @@ type RunRequest struct {
 	// shell has read its profile, unset where that is "" ([fitEnvironment]).
 	Held map[string]string
 
+	// Stated is each provider the run's own settings state, its key and its address in one
+	// entry, for a runner whose harness has such an entry.
+	Stated []harnessprofile.StatedSignIn
+
 	// SeededLogin is a run whose launch put its entry's login into the box's
 	// home ([Spec.CredentialFiles]), false where nobody is signed in to it: a
 	// sign-in Env does not show, which a runner holds to its entry's address as it
@@ -1678,11 +1694,15 @@ type RunRequest struct {
 	SeededLogin bool
 
 	// GitOwn is the variables that give the run's git its access to Gitlet
-	// ([BoxGit.Env]) as they are over no operator's configuration. A runner
-	// whose harness keeps variables from its model's commands hands them these,
-	// never Env's, which hold the operator's own entries too, one of which may
-	// be a credential. Nil for a run with no access to Gitlet.
+	// ([BoxGit.Env]) and to GitHosts, as they are over no operator's
+	// configuration. A runner whose harness keeps variables from its model's
+	// commands hands them these, never Env's, which hold the operator's own entries
+	// too, one of which may be a credential. Nil for a run with neither.
 	GitOwn map[string]string
+
+	// GitHosts is every host but Gitlet that the run's git signs in to, as a person
+	// reads one ([GitHost.Said]).
+	GitHosts []string
 
 	Limits Limits
 

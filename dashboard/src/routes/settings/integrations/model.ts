@@ -46,7 +46,17 @@ import {
   useSetup,
   type TileAction,
 } from "./catalogue.tsx";
-import { CATALOG, entryState, presentSurfaces, type Entry, type EntryState } from "./entries.ts";
+import {
+  CATALOG,
+  entryState,
+  moduleEntries,
+  presentSurfaces,
+  type Entry,
+  type EntryState,
+} from "./entries.ts";
+import { useInstalled } from "./store/modules.ts";
+import type { ModulesAnswer } from "~/contract/modules.ts";
+import type { RestResult } from "~/lib/useRest.ts";
 import { useRecheck } from "~/routes/settings/recheck.ts";
 import { workspaceRow, type Workspace } from "~/app/nav.ts";
 import { splitFields } from "../SetupForm.tsx";
@@ -150,74 +160,6 @@ export const STORIES: Record<string, ToolStory> = {
       "Hear about changes as they happen",
     ],
     identity: "Crewlet makes an Atlassian account for each agent.",
-  },
-  datadog: {
-    does: [
-      "Wake the agent a monitor is tagged for",
-      "Send untagged alerts to a fallback seat",
-      "Give each agent its own Datadog account",
-    ],
-    identity: "Crewlet makes a service account for each agent.",
-  },
-  cloudflare: {
-    does: [
-      "Read zone analytics, cache status and DNS",
-      "Check rules and settings across your zones",
-      "Purge the cache and edit cache rules, where you allow it",
-    ],
-    identity: "Crewlet mints a Cloudflare API token for each agent, limited to your zones.",
-    byHand: [
-      {
-        text: "Create one account API token at Cloudflare for Crewlet to mint the agents' tokens from. It needs every permission an agent can be given.",
-      },
-    ],
-  },
-  scaleway: {
-    does: [
-      "Read servers, storage, networks, DNS and databases in the projects you choose",
-      "Restart servers and change firewalls, IPs, load balancers and private networks, where you allow it",
-      "Use the Scaleway CLI or MCP server as themselves, with their own API key",
-    ],
-    identity:
-      "Crewlet makes a Scaleway IAM application for each agent, with its own policy and API key.",
-    byHand: [
-      { text: "Create an IAM application for Crewlet with an API key, and a policy giving it " },
-      { ui: ["IAMApplicationManager"] },
-      { text: ", " },
-      { ui: ["IAMPolicyManager"] },
-      { text: " and " },
-      { ui: ["ProjectReadOnly"] },
-      {
-        text: " on your Organization. That key is equivalent to an Organization administrator for IAM applications and policies, so give it a short expiry and rotate it.",
-      },
-    ],
-  },
-  expo: {
-    does: [
-      "Read EAS builds, their logs and submissions",
-      "Start builds and publish updates, where you allow it",
-      "Use the EAS CLI as themselves, with no login",
-    ],
-    identity: "Each agent acts at Expo as its own robot, with its own access token.",
-    byHand: [
-      {
-        text: "Add a robot for each agent at Expo with the role chosen here, and paste its token. Expo has no API for it.",
-      },
-    ],
-  },
-  digitalocean: {
-    does: [
-      "Read Droplets, Kubernetes clusters, databases and DNS",
-      "Create, resize and remove infrastructure, where you allow it",
-      "Use doctl or the DigitalOcean MCP server as themselves",
-    ],
-    identity:
-      "Each agent gets its own DigitalOcean token, so you can cut off one agent without touching the others.",
-    byHand: [
-      {
-        text: "Create a personal access token for each agent in DigitalOcean's control panel, with the scopes Crewlet lists, and paste it here. DigitalOcean has no API to create one.",
-      },
-    ],
   },
   aws: {
     does: [
@@ -341,7 +283,7 @@ export const STORIES: Record<string, ToolStory> = {
     does: [
       "Read reviews, listings, releases, products, vitals and the monthly reports for the apps you choose",
       "Draft releases, halt rollouts and manage testers and draft products where you allow operate",
-      "Ask you before any reply, listing, image, release, price or refund: building and uploading stays with Expo",
+      "Ask you before any reply, listing, image, release, price or refund: building and uploading stay with your own pipeline",
     ],
     identity:
       "Each agent has its own Google identity in your Google identity project; you invite it in Play Console with the app permissions it may act with. Its tokens never leave Crewlet.",
@@ -458,9 +400,10 @@ export function agentsWaiting(tool: Tool): WaitingAgent[] {
   for (const t of toolsOf(tool.sections)) {
     for (const handle of t.agents_waiting) {
       const seat = t.seats?.find((s) => s.handle === handle);
-      const inForm = (seat?.requirements ?? []).some(
-        (r) => r.required && !(r.present && r.resolved !== false),
-      );
+      // AN AGENT'S FORM AT A MODULE IS ITS ROW'S, never the settings form.
+      const inForm =
+        !seat?.module &&
+        (seat?.requirements ?? []).some((r) => r.required && !(r.present && r.resolved !== false));
       const was = out.get(handle);
       out.set(handle, {
         handle,
@@ -532,6 +475,8 @@ export interface Model {
   refusal: ComponentProps<typeof QueryState>["refusal"];
   tools: Tool[];
   byKey: Map<string, Tool>;
+  /** The modules installed, connected or not. */
+  modules: RestResult<ModulesAnswer>;
   /** The `integrations` rows by surface key, for the facts each surface counts. */
   rows: Map<string, IntegrationRow>;
   /** The address vendors deliver to, and whether it is one only this machine reaches. */
@@ -560,6 +505,8 @@ export interface DropPlan {
   stuckOn: "vendor" | "settings" | "";
   apps: { handle: string; name: string; url: string }[];
   appPath?: string | undefined;
+  /** Set for a connection to an installed module (`DisconnectDialog`'s `module`). */
+  module?: { address: boolean; agents: boolean } | undefined;
 }
 
 /** A finding about one agent, read off its subject. */
@@ -596,7 +543,6 @@ const KIND_WORDS: Record<string, string> = {
   identity_failed: "An agent's account could not be made",
   grant_pending: "A permission is waiting on approval",
   grant_short: "An agent has less access than it needs",
-  credential_shared: "Agents share one key",
 };
 
 /**
@@ -967,11 +913,15 @@ export function useIntegrations(): Model {
   // AN UNCHANGED RE-READ IS THE SAME READING, so no tool is derived again for it.
   const data = useStableValue(read.data);
   const setup = useSetup();
+  const modules = useInstalled(viewer.admin);
+  const reloadModules = modules.reload;
+  const installed = useStableValue(modules.data);
   const { watching, watch } = useRecheck(
     useCallback(() => {
       refetch();
       setup.reload();
-    }, [refetch, setup]),
+      void reloadModules({ quiet: true });
+    }, [refetch, setup, reloadModules]),
   );
   const rows = useMemo(
     () => new Map((data?.integrations ?? []).map((r) => [r.key, r] as [string, IntegrationRow])),
@@ -983,7 +933,7 @@ export function useIntegrations(): Model {
 
   const tools = useMemo<Tool[]>(
     () =>
-      CATALOG.map((entry) =>
+      [...CATALOG, ...moduleEntries(rows, setup.byKey, installed?.modules)].map((entry) =>
         deriveTool(entry, {
           rows,
           rollups: data?.tools,
@@ -994,7 +944,7 @@ export function useIntegrations(): Model {
           avatarOf,
         }),
       ),
-    [rows, data, setup.byKey, setup.guarded, trafficKnown, avatarOf, seatOf],
+    [rows, data, installed, setup.byKey, setup.guarded, trafficKnown, avatarOf, seatOf],
   );
   const byKey = useMemo(() => new Map(tools.map((t) => [t.entry.key, t])), [tools]);
 
@@ -1035,6 +985,12 @@ export function useIntegrations(): Model {
           url: seat.manage_url as string,
         })),
       appPath: tool.sections.find((s) => s.tool.manage_path)?.tool.manage_path,
+      module: tool.entry.module && {
+        address: tool.sections.some(
+          (s) => !!s.tool.public_url || s.tool.seats?.some((a) => a.enrolled && !!a.public_url),
+        ),
+        agents: tool.sections.some((s) => (s.tool.seats ?? []).length > 0),
+      },
     }),
     [rows],
   );
@@ -1048,6 +1004,7 @@ export function useIntegrations(): Model {
     refusal,
     tools,
     byKey,
+    modules,
     rows,
     base: setup.base ? { value: setup.base.value, loopback: setup.base.loopback === true } : null,
     guarded: setup.guarded,

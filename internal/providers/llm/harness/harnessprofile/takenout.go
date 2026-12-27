@@ -42,16 +42,19 @@ func (a AllTakenOut) sorted() AllTakenOut {
 
 // Why a setting is commented out. NONE HOLDS A QUOTE, A BACKSLASH OR A $, since the mark may
 // stand in a quoted value of several lines, which it must not end or change the reading of;
-// AND NONE A WORD OF THE FILE'S, which may be a key in a name's place: a log says each too.
+// AND NONE A WORD OF THE FILE'S, which may be a key in a name's place: a log says each too. A mark in a YAML file
+// holds such words beside its reason, by [filePlaces].
 const (
 	whyAddress = "the address of this sign-in is set in its entry, not here: set it there"
 	whyKey     = "a key of the entry stays only beside its own address: name one of your own here"
 	whyBeside  = "it goes together with its address, which this run leaves out: write both in an endpoint of your own, or set both at an entry of your own"
+	whyEmpty   = "nothing is left in it: set something there"
 	whyLent    = "a key of the entry is for its own provider: set one of your own here"
 	whyOpen    = "the launch names the provider: name one here"
 	whyUnsaid  = "the harness could not say which provider this name is: name the provider by its id"
 	whyUnalike = "releases of the harness read this line differently: write its name and value as one plain line"
 	whyUnread  = "the harness reads no key by this setting here: write it as api_key"
+	whyUnsure  = "the harness may read no key by this setting here: write it as api_key"
 	whyAll     = "settings here lead from one to another in more steps than a launch follows: write what you need of them with no reference"
 	whyUnset   = "nothing sets the variable it names: set it" + setIt
 	whyNoKey   = "the launch sees no key of the endpoint it names: write one there, or set the variable it names" + setIt
@@ -61,6 +64,19 @@ const (
 
 	setIt = " in .env or role.sandbox.env"
 )
+
+// whyEntry is why an entry goes whole for settings, the places of all it holds ([whyBeside]), and
+// under, where the part it stood in stays, that its lines go back there.
+func whyEntry(settings []string, under string) string {
+	why := whyEmpty
+	if len(settings) > 0 {
+		why = "of " + strings.Join(settings, ", ") + ": " + whyBeside
+	}
+	if under != "" {
+		why += "; these lines belong under " + under
+	}
+	return why
+}
 
 // whyOther is why a person's own key goes for a provider the launch's in signer signs in to
 // ([AddressNames.others]).
@@ -88,6 +104,12 @@ const commentMark = "# Commented out by Crewlet ("
 func markOf(why string) string { return commentMark + why + markEnd }
 
 const markEnd = " and take this mark away): "
+
+// markOfEmptied is [markOf] above a setting that is left empty below it ([settingsEmptied]): a file
+// with two lines of one name is refused, by Hermes as a whole (measured on 0.23.3 and 1.1.1).
+func markOfEmptied(why string) string {
+	return commentMark + why + " and take this mark and the empty line below it away): "
+}
 
 // takenOutOf is each variable that a line of lines sets which a launch commented out.
 func takenOutOf(lines []envLine) []string {

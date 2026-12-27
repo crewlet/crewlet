@@ -447,7 +447,7 @@ func codexStartHelper(req sandbox.RunRequest, session Session, paths Paths) stri
 hpid=$!
 ( while ! gone $$ && ! gone "$hpid"; do sleep %[4]s; done; ! gone $$ || exit 0; look=; while %[6]s < /dev/null > /dev/null 2>&1; [ $? = %[7]d ]; do if [ -S %[9]s ] || gone "$apid"; then : > %[8]s; exit 0; fi; [ -z "$look" ] || break; look=1; sleep %[4]s; done; : > %[5]s; [ -S %[9]s ] && %[2]s -interrupt-once < /dev/null > /dev/null || end "$apid" again ) &
 gpid=$!
-`, env, base, flags, codexGuardPoll, q(paths.CodexHelperLost()), codexAlive(paths), codexHoldLost, q(paths.CodexHelperEnded()), sock) + joined
+`, env, base, flags, codexGuardPoll, q(paths.CodexHelperLost()), codexAlive(paths), holdLostStatus, q(paths.CodexHelperEnded()), sock) + joined
 }
 
 // codexBridgeCheck is the part of a Codex run's script that starts nothing

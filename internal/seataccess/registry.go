@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -98,15 +99,6 @@ func catalogProblem(kind integration.Kind, cat Catalog) string {
 			return fmt.Sprintf("seataccess: the %s vendor's %s lane requires a scope it does not have",
 				kind, spec.Lane)
 		}
-		envs := map[string]bool{}
-		for _, b := range spec.BoxEnv {
-			if !slices.Contains(cat.Credentials, b.Field) || strings.TrimSpace(b.Env) == "" || envs[b.Env] {
-				return fmt.Sprintf("seataccess: the %s vendor's %s lane reads %q from %q: "+
-					"each box variable is named once, from one of its credential fields %s",
-					kind, spec.Lane, b.Field, b.Env, words.And(cat.Credentials))
-			}
-			envs[b.Env] = true
-		}
 	}
 	return ""
 }
@@ -156,11 +148,20 @@ type FixedLevels interface {
 	FixedLevels(lane Lane) []Level
 }
 
-// KnownLevels is lane's levels as kind's vendor fixes them, least access
-// first, and false for a vendor that lists every level live or is not
-// registered.
-func KnownLevels(kind integration.Kind, lane Lane) ([]Level, bool) {
-	v, ok := Lookup(kind)
+// ModuleLevels are the levels the file of an installed module gives its agents, least
+// access first, and none where they are on or off and no more.
+func ModuleLevels(d *module.Definition) []Level {
+	var out []Level
+	for _, l := range d.Levels() {
+		out = append(out, Level{ID: l.Value, Name: l.Label, Note: l.Note, Administers: l.Administers})
+	}
+	return out
+}
+
+// KnownLevels is lane's levels as c's vendor of kind fixes them, least access
+// first, and false for a vendor that lists every level live, or for none.
+func KnownLevels(c *config.Company, kind integration.Kind, lane Lane) ([]Level, bool) {
+	v, ok := VendorOf(c, kind)
 	if !ok {
 		return nil, false
 	}
@@ -168,7 +169,11 @@ func KnownLevels(kind integration.Kind, lane Lane) ([]Level, bool) {
 	if !ok {
 		return nil, false
 	}
-	return fixed.FixedLevels(lane), true
+	levels := fixed.FixedLevels(lane)
+	if spec, _ := v.Catalog().Lane(lane); len(levels) == 0 && spec.LiveLevels {
+		return nil, false
+	}
+	return levels, true
 }
 
 // Registered is every registered vendor, in [Kinds] order.

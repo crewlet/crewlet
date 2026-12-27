@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"os"
 	"runtime/debug"
 	"sync"
@@ -8,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
+	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
 	"github.com/crewlet/crewlet/internal/nodememory"
@@ -45,31 +47,91 @@ type gitletMemory struct {
 func (m gitletMemory) figures() statelog.NodeMemory {
 	return statelog.NodeMemory{Memory: m.memory.Bytes, Runtime: m.lines.Runtime, Answers: m.lines.Answers,
 		PageCache: m.lines.PageCache, ReadLane: m.lines.ReadLane, Boxes: m.lines.Boxes, Rebuild: m.lines.Rebuild,
-		Parent: m.lines.Parent, Transfers: m.transfers, PerTransfer: gitproc.TransferMemory, Floor: cache.MaintenanceFloor(),
-		Needed: m.needed}
+		Parent: m.lines.Parent, Programs: m.lines.Programs, Assistant: m.lines.Assistant, Transfers: m.transfers,
+		PerTransfer: gitproc.TransferMemory, Floor: cache.MaintenanceFloor(), Needed: m.needed}
 }
 
 // budgetNode is what this node's memory lines are computed from
-// ([nodeshape.Node]), with how its page cache is sized, the runs its company
-// makes on its host and whether a parent process stays beside it. Gitlet's reserve and the runtime's limit both
-// read it.
+// ([nodeshape.Node]), with how its page cache is sized, what its company runs
+// beside the engine and whether a parent process does. Gitlet's reserve and the
+// runtime's limit both read it.
 func (e *Engine) budgetNode(boot *config.Bootstrap) nodebudget.Node {
-	var runs []config.HostRun
-	if held := e.hostRuns.Load(); held != nil {
-		runs = *held
-	}
 	n := nodeshape.Node(e.profile, boot, e.cores)
-	n.PageCacheSized, n.Runs, n.Parent = pageCacheSized(), runs, e.hasParent
+	n.PageCacheSized, n.Parent = pageCacheSized(), e.hasParent
+	if held := e.companyWork.Load(); held != nil {
+		n.Runs, n.Programs, n.Assistant = held.runs, held.programs, held.assistant
+	}
 	return n
 }
 
-// holdHostRuns keeps the kinds of run c makes in boxes on this node's host as
-// the node's, once a process: the first company's, since the lines sized from
-// them are (Gitlet's lanes are sized once, by its pool). A later company that
-// places a heavier harness is told so ([Engine.boxesWanted]).
-func (e *Engine) holdHostRuns(c *config.Company) {
-	held := c.HostRuns()
-	e.hostRuns.CompareAndSwap(nil, &held)
+// companyWork is what a company has a node run beside the engine: the kinds of run
+// it makes in boxes on the node's own host ([config.Company.HostRuns]), whether its
+// modules bring programs ([config.Company.RunsPrograms]), and whether the node answers
+// its questions from a box ([Engine.answersInBox]).
+type companyWork struct {
+	runs                []config.HostRun
+	programs, assistant bool
+}
+
+// holdCompanyWork keeps what c has this node run as the node's, once a process: the
+// first company's, since the lines sized from it are (Gitlet's lanes are sized
+// once, by its pool). A later company that has it run more is told so
+// ([Engine.boxesWanted], [Engine.linesUnreserved]).
+//
+// NEITHER A MODULE NOR ASK CREWLET KEEPS A NODE FROM STARTING, which would be somebody's
+// install read as a node gone: one whose memory does not hold a line for its programs, or
+// for its box, beside what it cannot do without keeps none.
+func (e *Engine) holdCompanyWork(boot *config.Bootstrap, c *config.Company) {
+	read := e.gitMemory
+	if read == nil {
+		read = nodememory.Read
+	}
+	m, err := read()
+	n := e.budgetNode(boot)
+	n.Runs = c.HostRuns()
+	// A memory that can't be read sizes no line at all ([Engine.limitMemory]).
+	fits := func() bool { return err != nil || e.floorsOn(boot, n, m, e.hostsGit(builtFrom(c))) == nil }
+	if n.Programs = c.RunsPrograms(); n.Programs && !fits() {
+		n.Programs = false
+		log.Warn("node_program_memory_unreserved", "line", host.MemoryOf(m.Bytes), "memory", m.Bytes,
+			"memory_from", m.From, "detail", "this node's memory does not hold a line for the programs of its "+
+				"company's modules beside what it cannot do without; they run all the same, and where the "+
+				"memory runs out one of them is ended first")
+	}
+	if n.Assistant = e.answersInBox(c); n.Assistant && !fits() {
+		n.Assistant = false
+		log.Warn("node_assistant_memory_unreserved", "line", nodebudget.AssistantBox, "memory", m.Bytes,
+			"memory_from", m.From, "detail", "this node's memory does not hold a line for the box that Ask Crewlet "+
+				"answers from beside what it cannot do without; it answers from one where its agents' runs leave "+
+				"room, and without one where they do not")
+	}
+	e.companyWork.CompareAndSwap(nil, &companyWork{runs: n.Runs, programs: n.Programs, assistant: n.Assistant})
+}
+
+// linesUnreserved says it where next is the first company of this process whose modules
+// bring programs, or whose questions this node answers from a box, after the node's lines
+// were sized for one without.
+func (e *Engine) linesUnreserved(ctx context.Context, next *config.Company, memory int64) {
+	work := e.companyWork.Load()
+	if work == nil {
+		return
+	}
+	var now *config.Company
+	if c := e.Company(); c != nil {
+		now = c.Config
+	}
+	if next.RunsPrograms() && !work.programs && (now == nil || !now.RunsPrograms()) {
+		log.WarnContext(ctx, "node_program_memory_unreserved", "line", host.MemoryOf(memory), "memory", memory,
+			"detail", "this revision's modules are the first to bring programs, and the node sized its memory without "+
+				"them; they run all the same, its boxes' launches waiting for what they take, until it restarts and "+
+				"sizes its lines again")
+	}
+	if e.answersInBox(next) && !work.assistant && (now == nil || !e.answersInBox(now)) {
+		log.WarnContext(ctx, "node_assistant_memory_unreserved", "line", nodebudget.AssistantBox, "memory", memory,
+			"detail", "this revision is the first to have Ask Crewlet answer from a box, and the node sized its memory "+
+				"without one; it answers from one where its agents' runs leave room, until the node restarts and "+
+				"sizes its lines again")
+	}
 }
 
 // explicitLimitSaid logs an explicit GOMEMLIMIT once a process.
@@ -106,8 +168,8 @@ func (e *Engine) limitMemory(boot *config.Bootstrap, git *gitletMemory) error {
 	if err != nil {
 		return err
 	}
-	e.boxMemory.Store(&boxMemory{memory: m.Bytes, engine: f.engine, from: m.From, gitlet: git != nil,
-		room: e.runsRoom(boot, lines.Boxes)})
+	e.boxMemory.Store(&boxMemory{memory: m.Bytes, engine: f.engine, programs: lines.Programs,
+		assistant: lines.Assistant, from: m.From, gitlet: git != nil, room: e.runsRoom(boot, lines.Boxes)})
 	e.keepLiveAdvances(boot, m, &lines)
 	e.keepRestores(boot, &lines)
 	limit := nodebudget.Limit(m.Bytes, outside)
@@ -153,6 +215,17 @@ func (e *Engine) linesOn(boot *config.Bootstrap, budget nodebudget.Node, m nodem
 	}
 	git := gitletSized(budget, lanes)
 	return git.lines, &git, nil
+}
+
+// floorsOn refuses a node of boot whose work is budget that would not keep its floors
+// on memory m, sized as it boots ([Engine.linesOn]).
+func (e *Engine) floorsOn(boot *config.Bootstrap, budget nodebudget.Node, m nodememory.Memory, gitlet bool) error {
+	lines, git, err := e.linesOn(boot, budget, m, gitlet)
+	if err != nil {
+		return err
+	}
+	_, err = e.floorsHold(boot, budget, m, lines, git)
+	return err
 }
 
 // floorsHold refuses a node of boot whose work is budget that memory m cannot

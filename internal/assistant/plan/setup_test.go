@@ -1,6 +1,7 @@
 package plan_test
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -10,10 +11,8 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/datadog"
-	"github.com/crewlet/crewlet/internal/digitalocean"
-	"github.com/crewlet/crewlet/internal/expo"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/googleplay"
@@ -36,7 +35,7 @@ func play() plan.Input {
 			Role:  setup.IdentityRole{ID: "VIEW", Name: "View app information"},
 			Where: googleplay.Guide().Prepare[2].Text, Level: "company", State: "unknown"}}
 	reqs = slices.Insert(reqs, 1, reader)
-	return plan.Input{
+	return plan.Input{Vendors: outside.BuiltIn(),
 		ID:     uuid.New(),
 		Setup:  plan.Setup{Kind: "google_play", Requirements: reqs, Prepare: guide.Prepare},
 		Values: outside.Values{},
@@ -126,27 +125,25 @@ func TestAStepMovesOnlyWithTheSetupOrThePerson(t *testing.T) {
 // this fails.
 func TestACredentialIsAHandOffAndCarriesNoValue(t *testing.T) {
 	t.Parallel()
-	reqs := datadog.Requirements(nil, nil)
+	const secret = "gitlab-token-not-real"
+	reqs := gitlab.Requirements(nil, nil)
 	for i := range reqs {
-		if reqs[i].Field == "api_key" {
-			reqs[i].Present, reqs[i].Stored = true, "dd-secret-value"
+		if reqs[i].Field == "admin_token" {
+			reqs[i].Present, reqs[i].Stored = true, secret
 		}
 	}
-	card := plan.Build(plan.Input{Setup: plan.Setup{Kind: "datadog", Requirements: reqs,
-		Prepare: datadog.Guide().Prepare}})
-	for _, id := range []string{"api_key", "app_key"} {
-		s, ok := plan.Step(card, id)
-		if !ok || s.Kind != wire.PlanHandOff || s.Value != "" || len(s.Copy) != 0 {
-			t.Errorf("%s = %+v, want a hand-off with no value", id, s)
-		}
+	card := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "gitlab", Requirements: reqs,
+		Prepare: gitlab.Guide().Prepare}})
+	s, ok := plan.Step(card, "admin_token")
+	if !ok || s.Kind != wire.PlanHandOff || s.Value != "" || len(s.Copy) != 0 || s.State != wire.PlanDone {
+		t.Errorf("a saved token = %+v, want a hand-off that is done, with no value", s)
 	}
-	if s, _ := plan.Step(card, "api_key"); s.State != wire.PlanDone {
-		t.Errorf("a saved key is %s, want done", s.State)
+	missing := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "gitlab", Requirements: gitlab.Requirements(nil, nil),
+		Prepare: gitlab.Guide().Prepare}})
+	if url, _ := plan.Step(missing, "url"); url.Kind != wire.PlanChangeStep || url.Value != "https://gitlab.com" {
+		t.Errorf("the address = %+v, want a form step proposing the default", url)
 	}
-	if site, _ := plan.Step(card, "site"); site.Kind != wire.PlanChangeStep || site.Value != datadog.DefaultSite {
-		t.Errorf("the site = %+v, want a form step proposing the default", site)
-	}
-	if strings.Contains(plan.Said(card), "dd-secret-value") {
+	if strings.Contains(plan.Said(card), secret) {
 		t.Error("the model's words carry the credential")
 	}
 }
@@ -174,12 +171,11 @@ func TestTheLiveSetupOutranksAStoredCheck(t *testing.T) {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}
 
-	dd := datadog.Requirements(nil, nil)
-	ddPlan := plan.Build(plan.Input{Setup: plan.Setup{Kind: "datadog", Requirements: dd,
-		Prepare: datadog.Guide().Prepare}, State: assistantdomain.PlanState{Checks: map[string]wire.PlanCheck{
-		"api_key": {Outcome: wire.PlanCheckDone}}}})
-	if s, _ := plan.Step(ddPlan, "api_key"); s.State == wire.PlanDone {
-		t.Error("a key checked done and since removed reads done")
+	removed := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "gitlab", Requirements: gitlab.Requirements(nil, nil),
+		Prepare: gitlab.Guide().Prepare}, State: assistantdomain.PlanState{Checks: map[string]wire.PlanCheck{
+		"admin_token": {Outcome: wire.PlanCheckDone}}}})
+	if s, _ := plan.Step(removed, "admin_token"); s.State == wire.PlanDone {
+		t.Error("a token checked done and since removed reads done")
 	}
 }
 
@@ -215,24 +211,41 @@ func TestAStepThatMakesAValueAtTheVendorIsOutside(t *testing.T) {
 	}
 }
 
+// answered is s as every plan is handed it: what the setup route wrote, read back.
+// A setup handed over in Go holds what the wire doesn't carry.
+func answered(t *testing.T, s plan.Setup) plan.Setup {
+	t.Helper()
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var read plan.Setup
+	if err := json.Unmarshal(raw, &read); err != nil {
+		t.Fatal(err)
+	}
+	return read
+}
+
 // githubPlan is GitHub's plan for a company with the organization and webhook
 // secret set or not, and its agents' own setups.
-func githubPlan(org string, seats []plan.Seat, waiting ...string) wire.PlanCard {
+func githubPlan(t *testing.T, org string, seats []plan.Seat, waiting ...string) wire.PlanCard {
+	t.Helper()
 	block := &config.GitHub{Enabled: true, WebhookSecret: "${GH_SIGN}"}
 	if org != "" {
 		block.Provisioning = &config.GitHubProvisioning{Org: org}
 	}
-	return githubPlanOf(block, seats, waiting...)
+	return githubPlanOf(t, block, seats, waiting...)
 }
 
 // githubPlanOf is GitHub's plan for a company whose document has block.
-func githubPlanOf(block *config.GitHub, seats []plan.Seat, waiting ...string) wire.PlanCard {
+func githubPlanOf(t *testing.T, block *config.GitHub, seats []plan.Seat, waiting ...string) wire.PlanCard {
+	t.Helper()
 	reqs := github.Requirements(block, func(string) (string, bool) { return "s", true })
-	return plan.Build(plan.Input{
+	return plan.Build(plan.Input{Vendors: outside.BuiltIn(),
 		ID: uuid.New(),
-		Setup: plan.Setup{Kind: "github", Configured: true, Requirements: reqs,
+		Setup: answered(t, plan.Setup{Kind: "github", Configured: true, Requirements: reqs,
 			Prepare: github.Guide().Prepare, Satisfied: len(setup.Outstanding(reqs)) == 0,
-			AgentsWaiting: append([]string{}, waiting...), Seats: seats},
+			AgentsWaiting: append([]string{}, waiting...), Seats: seats}),
 		Open: wire.Link{Label: "GitHub setup", Href: "#/company/integrations/github?edit=settings"},
 		Page: wire.Link{Label: "GitHub", Href: "#/company/integrations/github"},
 		Agent: func(handle, name string) wire.Link {
@@ -255,7 +268,7 @@ var (
 // integration's page in place of the agent's row, and this fails.
 func TestAConnectedPlanNamesTheAgentWaitingAndNoConnectStep(t *testing.T) {
 	t.Parallel()
-	card := githubPlan("acme", []plan.Seat{reviewer, coder}, "coder")
+	card := githubPlan(t, "acme", []plan.Seat{reviewer, coder}, "coder")
 	if err := (wire.Card{Type: wire.CardPlan, Plan: &card}).Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -281,16 +294,16 @@ func TestAPlanAsksForWhatAnAnswerNeedsWhileItStands(t *testing.T) {
 		Provisioning: &config.GitHubProvisioning{Org: "acme", OrgWebhook: config.ContainerWebhookRequire}}
 	want := "provisioning.org=done guide-only-for-organization-wide-events=next " +
 		"guide-connect-then-create-each-agents=waiting token=waiting"
-	if got := states(githubPlanOf(block, []plan.Seat{reviewer})); got != want {
+	if got := states(githubPlanOf(t, block, []plan.Seat{reviewer})); got != want {
 		t.Errorf("organization-wide: steps = %s, want %s", got, want)
 	}
 
 	gated := func(site string) string {
-		return states(plan.Build(plan.Input{ID: uuid.New(), Setup: plan.Setup{Kind: "gitlab", Requirements: []setup.Requirement{
+		return states(plan.Build(plan.Input{Vendors: outside.BuiltIn(), ID: uuid.New(), Setup: answered(t, plan.Setup{Kind: "gitlab", Requirements: []setup.Requirement{
 			{Field: "site", Label: "Site", Kind: setup.KindChoice, Required: true, Present: true, Stored: site},
 			{Field: "address", Label: "Address", Kind: setup.KindURL, Required: true, Connect: true,
 				AskedWhen: &setup.Gate{Field: "site", In: []string{"own"}}},
-		}, Prepare: []setup.Step{{ID: "say-where", Text: vendortext.Plain("Say where it is."), Asks: []string{"site", "address"}}}}}))
+		}, Prepare: []setup.Step{{ID: "say-where", Text: vendortext.Plain("Say where it is."), Asks: []string{"site", "address"}}}})}))
 	}
 	if got, want := gated("own"), "site=done address=next"; got != want {
 		t.Errorf("a guide's step under its answer: steps = %s, want %s", got, want)
@@ -303,7 +316,7 @@ func TestAPlanAsksForWhatAnAnswerNeedsWhileItStands(t *testing.T) {
 // AND AN UNFINISHED CONNECTION IS STILL THE PLAN'S FIRST STEP, with no agent's.
 func TestAnUnfinishedPlanLeadsWithTheConnection(t *testing.T) {
 	t.Parallel()
-	card := githubPlan("", []plan.Seat{coder}, "coder")
+	card := githubPlan(t, "", []plan.Seat{coder}, "coder")
 	if got, want := states(card), "provisioning.org=next guide-only-for-organization-wide-events=optional "+
 		"guide-connect-then-create-each-agents=waiting"; got != want {
 		t.Fatalf("steps = %s, want %s", got, want)
@@ -314,12 +327,12 @@ func TestAnUnfinishedPlanLeadsWithTheConnection(t *testing.T) {
 // agent acts and none waits is done.
 func TestAConnectedPlanWithNoAgentWaitingReadsTheAgents(t *testing.T) {
 	t.Parallel()
-	if got, want := states(githubPlan("acme", []plan.Seat{{Handle: "coder", Name: "Coder", Step: "create_app"}})),
+	if got, want := states(githubPlan(t, "acme", []plan.Seat{{Handle: "coder", Name: "Coder", Step: "create_app"}})),
 		"provisioning.org=done guide-only-for-organization-wide-events=optional "+
 			"guide-connect-then-create-each-agents=next"; got != want {
 		t.Errorf("nobody acting: steps = %s, want %s", got, want)
 	}
-	if got, want := states(githubPlan("acme", []plan.Seat{reviewer, {Handle: "writer", Step: "create_app"}})),
+	if got, want := states(githubPlan(t, "acme", []plan.Seat{reviewer, {Handle: "writer", Step: "create_app"}})),
 		"provisioning.org=done guide-only-for-organization-wide-events=optional "+
 			"guide-connect-then-create-each-agents=done"; got != want {
 		t.Errorf("one acting: steps = %s, want %s", got, want)
@@ -339,16 +352,12 @@ func TestEveryVendorStepOfAPlanOpensTheCompanysOwnPage(t *testing.T) {
 		values outside.Values
 		want   string
 	}{
-		{"datadog", datadog.Guide().Prepare, outside.Values{"site": {"us5.datadoghq.com"}},
-			"https://us5.datadoghq.com/organization-settings/api-keys"},
 		{"gitlab", gitlab.Guide().Prepare, outside.Values{}, outside.GitLabLegacyToken},
-		{"digitalocean", digitalocean.Guide().Prepare, outside.Values{},
-			"https://cloud.digitalocean.com/account/api/tokens/new"},
-		{"expo", expo.Guide().Prepare, outside.Values{"account_name": {"acme"}},
-			"https://expo.dev/accounts/acme/settings/access-tokens"},
+		{"atlassian", atlassian.Guide(nil).Prepare, outside.Values{"org_id": {"abc-123"}},
+			"https://admin.atlassian.com/o/abc-123/api-keys"},
 	}
 	for _, c := range cases {
-		in := plan.Input{Setup: plan.Setup{Kind: c.kind, Prepare: c.guide}, Values: c.values}
+		in := plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: c.kind, Prepare: c.guide}, Values: c.values}
 		var pages []string
 		for _, s := range plan.Build(in).Steps {
 			if s.Kind != wire.PlanOutside {

@@ -38,7 +38,7 @@ twenty in full.
 | `create_work_item` | File one. `project` defaults to the seat's own unit's, and is required when the unit owns none. `status` says where it starts (default `todo`). With no `assignee` it goes to the project's default assignee, else to triage for the lead, and the answer's `assignee` says which. Work filed for yourself wakes nobody, the lead included. `ask` (with an optional `decision`) files it as a question to that person, in one record: the way to reach the lead when the work waits on their decision |
 | `update_work_item` | Move it — status, assignee (with an optional `reason` the new assignee reads), priority, labels, links, one checklist change — with an optional `if_match` that refuses on a concurrent edit. `verified` is the assignee's typed answer to a check the item asks it to make: an outcome (`passed`, `failed` or `unknown`) and one line of evidence |
 | `comment_on_work_item` | Post to the thread. Mentions wake the seats they name; the turn's own key makes a re-run turn post once. `ask` puts a question to somebody and `decision` structures it as options; `answers` with `choice` answers one |
-| `request_access` | Ask a person for one more kind of access from a closed list, or for one permission at an integration beside the agent's level (a Cloudflare permission group, for some hours or for good), as a decision on the work item that needs it; the person previews the exact change and applies it, or declines. |
+| `request_access` | Ask a person for one more kind of access from a closed list, or for one permission at an integration beside the agent's level (a Google Cloud role, or one that an installed module gives, for some hours or for good), as a decision on the work item that needs it; the person previews the exact change and applies it, or declines. |
 | `merge_work_item` | Fold a duplicate into the item that survives — linked, its subtasks re-parented, and closed as `cancelled` |
 | `move_work_item` | Move a top-level item and its subtasks to another project, re-keyed there with the old keys still resolving — the project lead's, as a re-route is |
 | `watch_work_item` | Set an item you hold in progress aside while the engine reads an outside check for it (a vendor probe, or a page on one of the company's own hosts) every few minutes with no turn of yours, and be handed it back once when the result changes, passes or fails, or at `until`. `stop` ends a watch: the item's assignee, its project's lead or an administrator |
@@ -133,7 +133,7 @@ a person writes **as the seat they hold** — every person holds one — and so
 does a token the identity directory binds to a seat, with kind `human`, while a
 credential nobody is bound through writes under its own login (`token:<id>`),
 with kind `operator` — the credential
-itself is recorded beside either as the write's `operator_id`. Eleven more are a
+itself is recorded beside either as the write's `operator_id`. Twelve more are a
 person's decisions about the company rather than its work, and are served only
 there too: `pause_seat` and `resume_seat`; `reset_session_plans`, which drops
 the plans and task lists a seat's conversation carries into its next launch
@@ -146,7 +146,9 @@ and `steer_turn` (a note to a
 running turn, decided on the seat its executor's record names once the executor
 is out in its box, and before that once a probe of the fleet names the turn's seat — a
 probe nobody answers is `unavailable`), each for the seat's holder, its lead
-or an administrator; `answer_executor`, for the person who asked for the work a parked
+or an administrator; `steer_meet`, a message to every agent in a
+[meet](../concepts/meets.md#steering-a-meet), for the lead of one of them or an
+administrator; `answer_executor`, for the person who asked for the work a parked
 executor asks about, or a lead of its seat; and, where the company hosts its code, `code_repo_readers`, who
 read a `visibility: unit` repository, an administrator's audit, and
 `code_mark_inbox`, a person's marks over their own code notices, served beside
@@ -1019,7 +1021,7 @@ server's own page:
 | `source` | Where the tool came from |
 |---|---|
 | `builtin` | Shipped by the engine, the [meet](../concepts/meets.md) tools too |
-| `mcp:<server>` | Discovered on an MCP server. `<server>` is the **bare** template name, never the per-role instance: two seats' children of one template are the same integration |
+| `mcp:<server>` | Discovered on an MCP server. `<server>` is the **bare** template name, never the per-role instance: two seats' children of one template are the same integration. A [connected module's](#a-connected-modules-tools) tools are filed the same way, under the connection's name |
 
 Those two are the whole grammar. A server that fails to start shows as a server
 with no tools, and as a row of its own: every node re-publishes its MCP servers
@@ -1034,6 +1036,32 @@ record carries each reason bounded, and the whole text is the node's
 `mcp_server_failed` log line, or `server_exited` for one that
 [went down after starting](#a-server-that-dies-or-will-not-start)). Clicking a
 server opens its own page: see [The MCP & tools page](#the-mcp--tools-page).
+
+### A connected module's tools
+
+A [module](../getting-started/configuration.md#connecting-an-installed-module) can bring tools of its own, written down in its `module.yaml`. No server runs for them: each call is one request, which the engine fills in, signs and sends itself, or a question to the [program](../getting-started/configuration.md#a-modules-program) the module brings, which has the engine send as many as it takes. It can also name [MCP servers the app's vendor runs](#an-apps-own-mcp-servers).
+
+- **Its name is `<connection>_<tool>`**: `find` of the connection `stripe` is `stripe_find`, and a second connection to the same app has `stripe_eu_find`. A connection whose name leaves a tool no room, or gives it the name another connection's tool has, is refused as it is made. A tool that would take a built-in's name is left out, and the connection's row in **Settings → Integrations** names it.
+- **An agent has them where it is turned on** at the connection, but for those the module gives only from a [level](../getting-started/configuration.md#connecting-an-installed-module) on. [`mcp_limits`](#setting-each-tools-level) takes the connection's name as it takes a server's, and the module's own name for a tool.
+- **Some ask an administrator before each call**: one that spends money, that customers read, or that manages the account ([ADR-0171](../../adr/0171-spend-public-and-admin-acts-are-held-for-an-administrator-never-a-delegate.md)). The agent says why, and the run [waits](#asking-a-person-before-a-tool-runs). The administrator reads every request as it would go out, without what signs it, and, where the module's program planned the call, what it changes: each value before and after, and any text whole. They answer **Allow once** or **Deny** within a day, after signing in again. What they allowed is sent once. If a setting, the module, the agent's level or anything the program says of the call but its notes is different by then, nothing is, and the agent has to ask again. No limit takes the question away, and no [delegate](delegated-decisions.md) answers it. The connection's **Settings** tab lists what was asked and what came of it, to an administrator.
+- **A program may ask about some calls only.** It says of each what it comes to. One that needs nobody's yes, such as pausing what it may not start, is made at once, and the connection's **Settings** tab lists it as well. One that comes to more than the module's file names for the tool is refused, and the agent told which of its tools asks for that much.
+- **Each call goes out as the module's file says**: with the agent's own sign-in, or with the company's where the tool or the whole module has none for an agent.
+- **What comes back is somebody else's words**, so it stands in a [fence](../concepts/agent-runtime.md). Where the file names the parts of the answer that matter, the agent reads those alone. An answer over 64 KiB is refused, and the agent is told how to ask for less.
+- **A write that got no answer may have been done.** The agent is told so, and told to look before it asks again. The engine never sends one twice. A program that ends without an answer after it asked for a change is one too.
+- **A missing or refused key is a person's to fix.** The agent is told which one and where it is filled in, and to pass that on.
+- **A call is held to what the module says now.** An agent turned off or lowered, or a module updated, while a run is going has its next call refused and nothing sent.
+
+#### An app's own MCP servers
+
+Where a module names a server its vendor runs, the engine connects each agent to it over HTTP, as that agent. You add nothing under `mcp_servers`, and the engine starts no program for it.
+
+- **Its tools stand beside the module's own**, under the connection: named `<connection>_<tool>`, had by the agents that are turned on there, and held back by the same `mcp_limits`. Whether one only reads is the server's own word, and one it says nothing about counts as a write.
+- **Its writing tools run without asking anybody.** What they can do is set by the agent's own account at the app. To hold one tool back, for one agent or for a unit, set it to `approve` or `blocked` in [`mcp_limits`](#setting-each-tools-level). A tool whose definition changes waits for no review.
+- **It is connected to while the agent is on and has all it signs in with**, by the node that runs the agent. A credential you replace, or an agent you turn off, ends the connection that was made with it.
+- **Each request is signed as it is sent**, with that agent's credential, to the hosts the module declared and public addresses alone. An address you gave the connection yourself may be on a private network. The credential is taken out of whatever the server answers.
+- **A server that is down costs those tools and nothing else.** The engine connects again on its own, and the connection's row in **Settings → Integrations** says whom it is down for and why, as of its last sync.
+- **A tool can go without its name.** The module's own tool keeps a name both have, and of two servers the one the file names first. A name too long for a model to call is left out. The connection's row names each, and how short the connection's own name would have to be.
+- **It is not on [the MCP & tools page](#the-mcp--tools-page)**, which holds the servers you added.
 
 ### What every server lists
 
@@ -1345,7 +1373,7 @@ mcp_servers:
   agents, and an executor box's `sandbox.mcp.servers` entry for a server the
   seat is not granted. A server turned off is held to the same rule, since it
   keeps its grant for when it is turned back on. The blocks the engine reads by
-  their own name (`github`, `gitlab`, `datadog`, `atlassian`, `jira`,
+  their own name (`github`, `gitlab`, `atlassian`, `jira`,
   `confluence`) are the engine's as well as a server's, and are not held to it.
 - **A grant names only what the company holds**: a unit key that is no unit's,
   a handle that is no seat's or is a person's (a person runs no tools), a name
@@ -1707,7 +1735,7 @@ vendor you follow closely) can have each change accepted as it is listed, with
 
 ```yaml
 mcp_servers:
-  - name: datadog
+  - name: tickets
     transport: http
     url: https://mcp.example.com/mcp
     tools:
@@ -1901,8 +1929,7 @@ revision.
 `?dry_run=true` check) it is refused with the list of every field that names
 the server, each located where it is written; sent with `"clear": true` it
 removes the server and clears all of them. An `mcp_env` block the engine reads
-for an integration under the same name (`github`, `gitlab`, `datadog`,
-`atlassian`, `jira`, `confluence`) stays, since the integration still reads it.
+for an integration under the same name (`github`, `gitlab`, `atlassian`, `jira`, `confluence`) stays, since the integration still reads it.
 
 The values a server and its blocks read are `${VAR}` references into the
 credential store. Once it is gone some are read by nothing, and the dry run
@@ -2005,14 +2032,14 @@ Adding a server starts from the **curated catalogue**: the MCP servers this buil
 | Entry | Server | Sign-in |
 |---|---|---|
 | `github` | GitHub's remote server | the GitHub integration (each agent's own app token), or a token header |
-| `datadog` | Datadog's remote server, at your site's address | the Datadog integration, OAuth, or the `DD_API_KEY` and `DD_APPLICATION_KEY` headers |
+| `datadog` | Datadog's remote server, at your site's address | OAuth, or the `DD_API_KEY` and `DD_APPLICATION_KEY` headers. With the [Datadog module](https://github.com/crewlet/integrations/tree/main/modules/datadog) connected, each agent reads it as its own service account |
 | `rovo` | Atlassian's Rovo remote server | OAuth, or an API token an organization admin has allowed |
 | `linear` | Linear's remote server | OAuth, or an API key header |
 | `notion` | Notion's remote server | OAuth |
 | `sentry` | Sentry's remote server | OAuth |
 | `stripe` | Stripe's remote server | OAuth, or an agent API key header |
-| `cloudflare` | The Cloudflare API server | the Cloudflare integration (each agent's own scoped token), OAuth, or an API token header |
-| `digitalocean` | DigitalOcean's MCP router | the DigitalOcean integration (each agent's own token), OAuth, or a token header |
+| `cloudflare` | The Cloudflare API server | OAuth, or an API token header |
+| `digitalocean` | DigitalOcean's MCP router | OAuth, or a token header |
 | `google-cloud-monitoring` | Google's Cloud Monitoring server | Google Cloud integration (own hour-long token per agent), or bearer header |
 | `google-cloud-logging` | Google's Cloud Logging server | Google Cloud integration (own hour-long token per agent), or bearer header |
 | `google-cloud-compute` | Google's Compute Engine server | Google Cloud integration (own hour-long token per agent), or bearer header |
@@ -2021,10 +2048,10 @@ Adding a server starts from the **curated catalogue**: the MCP servers this buil
 | `google-cloud-sql` | Google's Cloud SQL server | Google Cloud integration (own hour-long token per agent), or bearer header |
 | `google-cloud-storage` | Google's Cloud Storage server | Google Cloud integration (own hour-long token per agent), or bearer header |
 | `google-cloud-resource-manager` | Google's Resource Manager server | Google Cloud integration (own hour-long token per agent), or bearer header |
-| `expo` | Expo's hosted server | OAuth, as the person who signs it in. Each agent's own robot token signs in the EAS CLI instead, through its `sandbox.env` (see [Expo](../integrations/expo.md#the-agents-expo-tools)) |
+| `expo` | Expo's hosted server | OAuth, as the person who signs it in. With the [Expo module](https://github.com/crewlet/integrations/tree/main/modules/expo) connected, the EAS CLI in an agent's box signs in as the agent itself |
 | `aws` | AWS's MCP Server, one per agent | the AWS integration: the engine signs each request as the agent's own IAM role, so no credential is entered or sent (see [AWS](../integrations/aws.md#the-agents-tools)) |
 | `gitlab` | `glab mcp serve`, one per agent | the GitLab integration |
-| `scaleway` | `scw mcp server serve`, one per agent, serving the products the agent levels reach | the Scaleway integration (each agent's own API key). scw 2.65.2 must be installed on every engine host that runs agent seats (see [Scaleway](../integrations/scaleway.md#the-agents-scaleway-tools)) |
+| `scaleway` | `scw mcp server serve`, one per agent | an API key's access key and secret, each agent's own in its `mcp_env`. scw 2.65.2 must be installed on every engine host that runs agent seats |
 | `slack` | `slack-mcp-server` 1.3.0, one per agent | the Slack integration |
 | `atlassian` | `mcp-atlassian` 0.23.1 for Jira and Confluence, one per agent | the Atlassian integration |
 | `tavily` | `tavily-mcp` 0.2.22 | its API key variable |
@@ -2071,7 +2098,7 @@ The **Tools** screen shows the strongest thing a tool's hints positively assert,
 
 ### A call is held to the schema its tool advertises
 
-Every call to one of the engine's own tools is checked against the JSON schema that tool hands the model, before the tool runs, whoever makes it (a seat's executor run over the tool bridge, a phase on the engine's host, an operator's assistant over `/operator/mcp`, or the work API). Every finding is named in one pass by its path and the shape the tool reads there ([ADR-0059](../../adr/0059-a-tools-contract-is-its-validators-and-every-fault-comes-back-at-once.md)). A third-party MCP server holds its own schema and is not checked here.
+Every call to one of the engine's own tools, or to a connected module's, is checked against the JSON schema that tool hands the model, before the tool runs, whoever makes it (a seat's executor run over the tool bridge, a phase on the engine's host, an operator's assistant over `/operator/mcp`, or the work API). Every finding is named in one pass by its path and the shape the tool reads there ([ADR-0059](../../adr/0059-a-tools-contract-is-its-validators-and-every-fault-comes-back-at-once.md)). A third-party MCP server holds its own schema and is not checked here.
 
 - **A value the tool would misread is refused before anything runs.** That covers:
   - a string or a number where `true` or `false` belongs;
@@ -2107,8 +2134,8 @@ The engine's **own** tools therefore also give the *kind* of refusal, a machine-
 | `inbox_full` | A person's inbox list is at its ceiling | Mark older entries read |
 | `quota_exceeded` | The write would take what is kept past a limit: the company's storage (an artifact's bytes, a datastore's footprint), which the sentence names with the setting an operator raises, or a cap on what one datastore holds (a collection's rows, one participant's rows, a store's collections and documents), which the sentence names. No permission lifts it | Remove what is no longer needed, or ask whoever sets the limit to raise it |
 | `notes_full` | The running turn a note is for already holds as many notes as may wait unread | Send it again once the turn has read them, at its next step |
-| `notes_spent` | The running turn has taken as many notes as a turn takes | Do not send it again; put the rest on the work item |
-| `not_running` | The run or turn the call addresses is not running, or not waiting for this | Nothing to act on |
+| `notes_spent` | The running turn or the meet has taken as many such messages as one takes: people's, or in a meet its members' own | Do not send it again; put the rest on the work item |
+| `not_running` | The run, turn or meet the call addresses is not running, or not waiting for this | Nothing to act on |
 | `company_held` | Whatever runs the engine [holds the company](operate.md#holding-the-company), so a call that would start new work (a schedule run now) was not made; nothing was spent | Ask again once the hold is lifted; nobody in the company can lift it |
 | `store_full` | The object store has no room for the content the call would store (the fleet's NATS bucket holds as many bytes as it [reserves](../concepts/object-store.md#its-byte-reservation), or an S3-compatible bucket's provider [refuses the write for room](../concepts/object-store.md#an-s3-bucket--s3)), so nothing was stored or recorded. Waiting alone does not clear it | Tell an operator, who makes the room the sentence names. On NATS: move the files to a bucket, raise the bucket's reservation on an external broker, or let the collector remove what nothing names. On S3: free space or raise the quota at the provider, or let the collector remove what nothing names. The same call is refused until then |
 | `vendor_forbidden` | The vendor a built-in reaches refused the agent's own credential with a 403, and the engine's grant of the permission the tool declares it needs is not in place, as the seat access ledger last observed it at the vendor. Every built-in declares that need (`search_knowledge` on a Confluence knowledge base needs read access to the spaces it searches; every other built-in reaches no vendor). The refusal names it from the declaration, never from the vendor's words: the permission is not in the agent's Crewlet grant, the fix is in Crewlet rather than at the vendor, and an administrator adds it under Settings, Integrations, the integration's card, Agents. A refusal of the company's connection (a seat with no credential of its own searches as the company) is the company's, said as such; a 403 the grant does cover, or one whose grant cannot be read, stays a plain failure; a 401 is the credential itself, expired or revoked, never a missing permission. |
@@ -2127,13 +2154,14 @@ An argument that merely *names* something missing (a `parent`, a `waiting_on` it
 
 ## Extending the engine
 
-There is no plugin API and no runtime loading. Crewlet ships as one binary, and nothing under `internal/` is importable from outside the module, so an extension cannot be a library the engine loads.
+Crewlet ships as one binary, and nothing under `internal/` is importable from outside its Go module, so an extension is never a library the engine loads. There are two other ways in, and neither changes the engine:
 
-**The extension point is MCP**, deliberately. A tool server is a separate process (or a remote URL), carries its own credentials, can be written in any language, and a server that crashes takes down a tool group rather than the engine. Everything above about `mcp_servers` is that surface.
+- **A tool server** brings tools, over MCP. It is a separate process (or a remote URL), carries its own credentials, can be written in any language, and a server that crashes takes down a tool group rather than the engine. Everything above about `mcp_servers` is that surface.
+- **[A module](../getting-started/configuration.md#modules)** brings an integration: its settings, each agent's access, the webhook it receives and whom an event wakes, its tools, its checks and what the atlas reads. It is a file, with a WebAssembly program for what a file can't say, and an administrator installs it. Crewlet's own are in [crewlet/integrations](https://github.com/crewlet/integrations).
 
-Two things MCP does not cover, and what to do instead:
+Two things they do not cover, and what to do instead:
 
-- **A new chat or tracker third-party app.** Routing an inbound delivery to a seat needs a parser, an in-tree Go interface: the [notification spine](../concepts/event-system.md) is backend-neutral, but a third-party app contributes a client, a parser and a transport as code. That is a pull request, not a config entry. The seven this build routes are [Slack](../integrations/slack.md), [Jira](../integrations/jira.md), [Confluence](../integrations/confluence.md), [GitLab](../integrations/gitlab.md), [GitHub](../integrations/github.md) and [Datadog](../integrations/datadog.md), plus Atlassian's own Forge relay, and every one routes end to end. [Cloudflare](../integrations/cloudflare.md), [Expo](../integrations/expo.md), [DigitalOcean](../integrations/digitalocean.md), [Google Cloud](../integrations/google-cloud.md) and [SSH](../integrations/ssh.md) receive nothing yet: they provision each agent's credential and its tool only. A config block the engine cannot honour is refused rather than ignored, because a silently dropped integration block looks like a working one until somebody notices the messages never arrived.
+- **A new tracker, knowledge or chat backend.** What a company keeps its work, pages and messages in is an in-tree Go interface, so another one is a pull request, not a config entry. The integrations below are the engine's own, in its code. Those whose events it routes are [Slack](../integrations/slack.md), [Jira](../integrations/jira.md), [Confluence](../integrations/confluence.md), [GitLab](../integrations/gitlab.md) and [GitHub](../integrations/github.md), plus Atlassian's own Forge relay, and every one routes end to end. [Google Cloud](../integrations/google-cloud.md) and [SSH](../integrations/ssh.md) receive nothing yet: they provision each agent's credential and its tool only. A config block the engine cannot honour is refused rather than ignored, because a silently dropped integration block looks like a working one until somebody notices the messages never arrived.
 - **Company-wide periodic work.** An MCP server is called by an agent; it gets no tick of its own. Schedule it as [cron work](../concepts/scheduling.md) against a seat, which gives it an agent, a turn, and the engine's at-most-once delivery across a fleet, rather than a loop that would run once per node.
 
 ---
@@ -2387,7 +2415,7 @@ A per-role instance is launched with the base server config merged with the role
 
 ### Seat credentials the engine binds
 
-For an integration the engine manages an account or credential on (Atlassian, AWS, Cloudflare, Datadog, DigitalOcean, Expo, GitHub, GitLab, Google Cloud, Scaleway, Slack), a seat's own credential is never named in `mcp_env`. The engine seals it under a name derived from the handle and binds it to every per-seat server (`shared: false`) that reads that integration's credential, whatever the server is called, for each seat on at that integration. The binding wins over any value a unit or seat wrote for the same key.
+For an integration the engine manages an account or credential on (Atlassian, AWS, GitHub, GitLab, Google Cloud, Slack), a seat's own credential is never named in `mcp_env`. The engine seals it under a name derived from the handle and binds it to every per-seat server (`shared: false`) that reads that integration's credential, whatever the server is called, for each seat on at that integration. The binding wins over any value a unit or seat wrote for the same key.
 
 The `mcp_servers` entry says which variable or header a server reads, under `seat_credentials`:
 
@@ -2398,8 +2426,8 @@ mcp_servers:
     shared: false
     url: "https://mcp.example.com/"
     seat_credentials:
-      - kind: atlassian          # atlassian | cloudflare | datadog | digitalocean | expo | github | gitlab | google_cloud | scaleway | slack
-        field: EMAIL             # optional: Atlassian's TOKEN or EMAIL, Scaleway's SECRET_KEY or ACCESS_KEY; empty is the credential itself
+      - kind: atlassian          # atlassian | github | gitlab | google_cloud | slack
+        field: EMAIL             # optional: Atlassian's TOKEN or EMAIL; empty is the credential itself
         key: X-Atlassian-User    # the variable (stdio) or header (http) the server reads
       - kind: atlassian
         key: Authorization
@@ -2411,9 +2439,6 @@ An entry that declares nothing is bound by what the engine recognises it as, by 
 
 | Server | Recognised by | Reads |
 |---|---|---|
-| Datadog's remote server | a `datadoghq.` or `ddog-gov.` host | `DD_APPLICATION_KEY` |
-| The Cloudflare API server | `mcp.cloudflare.com` | `Authorization: Bearer <seat token>` |
-| DigitalOcean's MCP router and services | `mcp.digitalocean.com` or a host under it | `Authorization: Bearer <seat token>` |
 | Google's managed Google Cloud servers | the host of each: `monitoring`, `logging`, `compute`, `container`, `run`, `sqladmin`, `storage` and `cloudresourcemanager`, each `.googleapis.com` | `Authorization: Bearer <the agent's issued access token>` |
 | GitHub's remote server | `api.githubcopilot.com` | `Authorization: Bearer <installation token>` |
 | GitHub's local server | a `github-mcp-server` command or image | `GITHUB_PERSONAL_ACCESS_TOKEN` |
@@ -2423,13 +2448,7 @@ An entry that declares nothing is bound by what the engine recognises it as, by 
 | `mcp-atlassian` | the package or image name | `JIRA_API_TOKEN`, `JIRA_USERNAME`, `CONFLUENCE_API_TOKEN`, `CONFLUENCE_USERNAME` |
 | `scw mcp server serve` | the `scw` command with `mcp` | `SCW_SECRET_KEY`, `SCW_ACCESS_KEY` |
 
-A recognised server that also reads one of its integration's own values, the same for every seat, is handed that too, from the integration's block, beside each seat's credential:
-
-| Server | Reads | From |
-|---|---|---|
-| Datadog's remote server | `DD_API_KEY` | `integrations.datadog.provisioning.api_key` |
-
-A value the entry writes for one of these keys (`headers`, `env`), or a seat's own block writes, is sent instead. A remote server the engine recognises is refused when a header its catalogue entry requires is sent by nothing: not its entry, not its integration, and not any agent seat it reaches (a seat without it is reported on its own instance). Datadog answers every request without `DD_API_KEY` with 401, so a shared `datadog` entry signed in with headers names both keys. An OAuth sign-in replaces the headers, and a local server is not judged, since it may read its host's own sign-in.
+A value the entry writes for one of these keys (`headers`, `env`), or a seat's own block writes, is sent instead. A remote server the engine recognises is refused when a header its catalogue entry requires is sent by nothing: neither its entry nor any agent seat it reaches (a seat without it is reported on its own instance). An OAuth sign-in replaces the headers, and a local server is not judged, since it may read its host's own sign-in.
 
 A declaration replaces the recognised keys rather than adding to them. A per-seat server named after one of these integrations that neither declares nor is recognised is reported on the integration as **tool declared but no credential binding**: it would start for every agent and act as nobody. The integration's Agents tab reports each seat's tool as live, waiting for its credential, or missing because no per-seat server reads it.
 
@@ -2480,7 +2499,7 @@ A per-role child is reconciled just *after* the apply, by the node holding its s
 
 | The variable | The server | Where it shows |
 |---|---|---|
-| Is one a [provisioning pass](../concepts/integration-reconcile.md) mints for this seat, a GitLab or Datadog account's token, a Cloudflare seat's API token, a Scaleway seat's secret key or access key, an Expo robot's or a DigitalOcean seat's token once a person pastes it, or an Atlassian account's token or address, and nothing that pass last reported stops it or leaves it unable to say | **Waiting**, not failed. It starts once the seal reaches the node: the pass that sealed it asks its node for a pass over its seats at once, and re-activates the revision so every other node's apply does the same | `mcp_server_awaiting_credential` (info), naming the variable and the minting integration; on **Settings › MCP & tools** the row counts it as *waiting*, the server reads *Waiting* where nothing else is wrong, and its page lists each waiting instance |
+| Is one a [provisioning pass](../concepts/integration-reconcile.md) mints for this seat, a GitLab account's token, or an Atlassian account's token or address, and nothing that pass last reported stops it or leaves it unable to say | **Waiting**, not failed. It starts once the seal reaches the node: the pass that sealed it asks its node for a pass over its seats at once, and re-activates the revision so every other node's apply does the same | `mcp_server_awaiting_credential` (info), naming the variable and the minting integration; on **Settings › MCP & tools** the row counts it as *waiting*, the server reads *Waiting* where nothing else is wrong, and its page lists each waiting instance |
 | Is one such a pass mints, and its last report says it cannot until a person acts — its own credential is missing or refused, an administrator has an app or a setting to switch on, or this seat's account could not be made or was switched off by somebody else — or the integration is being disconnected | **Failed**, with the finding that pass recorded, the same one the integration's card shows. The wait would have no end until somebody acts, so it is not reported as one | `mcp_server_credential_missing` (error) when the seat's pass meets it; the row counts it as failed from the first heartbeat after the integration reports it, and as waiting again from the first after it clears |
 | Is one such a pass mints, and what that pass last reported cannot say whether it holds this seat up: a person owes one of its last pass's findings and one names something, and this node has not read those findings yet, could not read them, or the integration's [findings record](../concepts/integration-reconcile.md#what-a-surfaces-records-keep) was cut where it may have named this seat | **Failed** (held, never waiting), saying `whether the <kind> integration will mint ${…} cannot be read: ` and why. A stop the engine judged before stands. Findings not read yet are read off the heartbeat's path and judged by the next heartbeat | `mcp_server_credential_unsure`: info while the findings are only being read, warn for a read that failed or a cut record; the row counts it as failed, with the same sentence |
 | Is one nothing this engine runs mints — a secret nobody stored, a reference to a name nobody holds, or a variable set to an empty value; for a shared server, every variable is this | **Failed**, naming the variable and the remedies: seal it (`crewlet secrets set`, or for a seat's credential the integration's own `provision` command where it has one), which a running node re-activates the company for as it stores it (`POST /config/reload` for a value stored with the engine stopped), or set it in the engine's own environment and restart the engine — a running engine never reads an `export` made after it started; for an empty value, seal a value; and, where the server can run without it, list the key under the server's `optional_keys` — offered for the server's own settings, never for a seat's own credential (the identity its child acts as) nor a variable the `url` needs | `mcp_server_credential_missing` (error); the row counts it as failed, with the same sentence |

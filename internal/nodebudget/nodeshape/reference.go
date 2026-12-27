@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
+	modulehost "github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -146,6 +147,14 @@ func writeLines(b *strings.Builder) {
 			mib(shape{roles: everyRole}.budget().Of(0, 0).Rebuild), "running seats"},
 		{"**Parent process**", "What `crewlet run` stays as beside the engine it starts",
 			mib(engineparent.Memory), "every one but a pod, whose engine runs alone (`crewlet engine`)"},
+		{"**Modules' programs**", "The processes that run what modules bring as programs, which share it: a program " +
+			"used less recently makes room for another", fmt.Sprintf("one part in %d of the memory, from %s to %s",
+			modulehost.MemoryParts, mib(modulehost.MemoryOf(0)), mib(modulehost.MemoryOf(1<<50))), "whose company had a module with a program as " +
+			"it started, and room for this beside what it cannot do without"},
+		{"**Ask Crewlet's box**", "The container that Ask Crewlet answers a question from. A second question at the " +
+			"same moment takes room of the boxes' line that no run holds, or is answered without a container",
+			mib(nodebudget.AssistantBox), "running seats and serving ingress, whose company had Ask Crewlet answer from " +
+				"a container when it started, and room for this beside what it cannot do without"},
 		{"**Read lane**", "Gitlet's git processes answering reads", mib(gitproc.ReadMemory) + " a read slot",
 			"serving Gitlet"},
 		{"**Transfers**", "Gitlet's clones, fetches and pushes", "a transfer's memory for each at once",

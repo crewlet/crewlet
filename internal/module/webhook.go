@@ -1,6 +1,7 @@
 package module
 
 import (
+	"maps"
 	"slices"
 	"time"
 
@@ -15,6 +16,10 @@ type Webhook struct {
 	// Steps are what a person does with the address at the vendor.
 	Steps []vendortext.Text
 
+	// Register is [ByProgram] where the program gives the vendor the address, so
+	// that nobody has Steps to follow.
+	Register By
+
 	Proof      Proof
 	Handshakes []Handshake
 
@@ -23,7 +28,7 @@ type Webhook struct {
 
 	// At is when it happened by the vendor's clock, read by [Moment]. Zero,
 	// and a delivery that does not say, take the arrival.
-	At Path
+	At Value
 
 	Events []Event
 }
@@ -67,18 +72,12 @@ type Proof struct {
 	Part   string
 	Query  string
 
-	// Hash, Value and Signs are an [ProofHMAC]'s: the hash, how the
-	// signature is written ({hex} or {base64}), and the text it covers.
-	Hash  Hash
-	Value Template
-	Signs Template
+	// HMAC is a [ProofHMAC]'s signature. Every kind has its Secret.
+	HMAC
 
 	// Time is when the vendor signed, which makes an old delivery useless to
 	// whoever copied it. Nil where the vendor signs no time.
 	Time *ProofTime
-
-	// Secret is the one place holding the secret.
-	Secret Template
 }
 
 // ProofKind is a scheme of proof.
@@ -98,24 +97,6 @@ var ProofKinds = []ProofKind{ProofHMAC, ProofToken, ProofStandard}
 
 // Valid reports whether k is a scheme this build knows.
 func (k ProofKind) Valid() bool { return slices.Contains(ProofKinds, k) }
-
-// Hash is the hash of an HMAC.
-type Hash string
-
-// The hashes a vendor's HMAC may use.
-const (
-	SHA256 Hash = "sha256"
-	SHA512 Hash = "sha512"
-	// SHA1 is still what some vendors sign with. An HMAC does not rest on
-	// what SHA-1 lost.
-	SHA1 Hash = "sha1"
-)
-
-// Hashes is every one.
-var Hashes = []Hash{SHA256, SHA512, SHA1}
-
-// Valid reports whether h is one this build knows.
-func (h Hash) Valid() bool { return slices.Contains(Hashes, h) }
 
 // ProofTime is where the time of signing stands, read by [Moment], and how old
 // one may be.
@@ -152,17 +133,29 @@ const maxEvents = 100
 
 func (a at) webhook() *Webhook {
 	w := &Webhook{Address: AddressCompany}
-	var steps *at
+	var steps, register *at
 	known := keys{
-		"address":    func(v at) { w.Address = oneOf(v, Addresses) },
-		"steps":      func(v at) { steps = &v },
+		"address": func(v at) { w.Address = oneOf(v, Addresses) },
+		"steps":   func(v at) { steps = &v },
+		"register": func(v at) {
+			register = &v
+			v.object(keys{"by": func(v at) { w.Register = oneOf(v, Bys) }}, "by")
+			v.asks(companyHalf)
+		},
 		"proof":      func(v at) { w.Proof = v.proof() },
 		"handshakes": func(v at) { v.oneOrMore(4, func(v at) { w.Handshakes = append(w.Handshakes, v.handshake()) }) },
 		"id":         func(v at) { w.ID = v.value() },
-		"at":         func(v at) { w.At = v.pathInto() },
+		"at":         func(v at) { w.At = v.value() },
 		"events":     func(v at) { v.list(maxEvents, func(v at) { w.Events = append(w.Events, v.event()) }) },
 	}
 	a.object(known, "proof", "id", "events")
+	switch {
+	case register == nil:
+	case steps != nil:
+		register.fail("is the program's to do, so nobody has steps to follow: write one of the two")
+	case w.Address == AddressAgent:
+		register.fail("is for one address of the company's: with an address per agent, steps say where a person writes each")
+	}
 	if steps != nil {
 		// READ LAST: they stand on the form the address is announced by, and
 		// it may be written after them.
@@ -174,22 +167,18 @@ func (a at) webhook() *Webhook {
 func (a at) proof() Proof {
 	var p Proof
 	a.r.proof = a
-	signed := spot{own: []string{"body", "time", "address"}, headers: true}
-	a.object(keys{
+	// An optional secret is a webhook a company may leave alone.
+	known := p.HMAC.keys(spot{own: []string{"body", "time", "address"}, headers: true}, spot{half: agentHalf, alone: true})
+	maps.Copy(known, keys{
 		"kind":   func(v at) { p.Kind = oneOf(v, ProofKinds) },
 		"header": func(v at) { p.Header = v.phrase(maxLabel) },
-		"part":   func(v at) { p.Part = v.phrase(maxName) },
-		"query":  func(v at) { p.Query = v.phrase(maxName) },
-		"hash":   func(v at) { p.Hash = oneOf(v, Hashes) },
-		"value":  func(v at) { p.Value = v.template(maxLabel, spot{own: []string{"hex", "base64"}}) },
-		"signs":  func(v at) { p.Signs = v.template(maxValue, signed) },
-		// An optional secret is a webhook a company may leave alone.
-		"secret": func(v at) { p.Secret = v.template(maxLabel, spot{half: agentHalf, secrets: true, alone: true}) },
+		"part":   func(v at) { p.Part = v.phrase(MaxName) },
+		"query":  func(v at) { p.Query = v.phrase(MaxName) },
 		"time": func(v at) {
 			t := &ProofTime{}
 			v.object(keys{
 				"header": func(v at) { t.Header = v.phrase(maxLabel) },
-				"part":   func(v at) { t.Part = v.phrase(maxName) },
+				"part":   func(v at) { t.Part = v.phrase(MaxName) },
 				"within": func(v at) { t.Within = v.span(time.Minute, time.Hour) },
 			}, "within")
 			if t.Header == "" && t.Part == "" {
@@ -197,7 +186,8 @@ func (a at) proof() Proof {
 			}
 			p.Time = t
 		},
-	}, "kind", "secret")
+	})
+	a.object(known, "kind", "secret")
 
 	hmac := p.Hash != "" || !p.Value.IsZero() || !p.Signs.IsZero() || p.Time != nil || p.Part != ""
 	switch p.Kind {
@@ -208,8 +198,6 @@ func (a at) proof() Proof {
 		}
 		signsTime := slices.Contains(p.Signs.Places(), "time")
 		switch {
-		case len(p.Value.Places()) != 1:
-			a.fail("has a value that is not one signature: it holds {hex} or {base64}, once")
 		case !slices.Contains(p.Signs.Places(), "body"):
 			a.fail("does not sign {body}, so a copied signature would carry any event")
 		case signsTime != (p.Time != nil):
@@ -224,9 +212,6 @@ func (a at) proof() Proof {
 			a.fail("is the standard scheme, which says everything but the secret")
 		}
 	}
-	if _, only := p.Secret.Only(); !only && !p.Secret.IsZero() {
-		a.fail("has a secret that is more than one place such as {company.signing_secret}")
-	}
 	return p
 }
 
@@ -240,7 +225,7 @@ func (a at) handshake() Handshake {
 		"key":      func(v at) { h.Key = v.phrase(maxLabel) },
 		"unsigned": func(v at) { h.Unsigned = v.flag() },
 		"keep": func(v at) {
-			h.Keep = v.phrase(maxName)
+			h.Keep = v.phrase(MaxName)
 			a.r.fills = append(a.r.fills, fill{at: v, name: h.Keep, secret: true})
 		},
 	}, "when", "echo")

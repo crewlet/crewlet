@@ -156,7 +156,7 @@ func askedByAda(t *testing.T, e *Engine, c *Company) []*events.Event {
 		{auxspend.Use{Stage: types.AuxStageOperator, Purpose: types.AuxAssistantTurn,
 			TurnID: "t-2"}, llm.Request{Tools: host}},
 	} {
-		provider, _, err := AssistantModels(e).Model(ctx, ada, call.use)
+		provider, _, err := AssistantModels(e).Model(ctx, ada, call.use, nil)
 		if err != nil {
 			t.Fatalf("Model(%s): %v", call.use.Purpose, err)
 		}

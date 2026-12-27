@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/procgroup"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
@@ -242,14 +242,14 @@ func (d *deviceReading) said() string {
 // runDeviceLogin runs the device sign-in's harness in home and reads what it
 // prints until it exits: see [DeviceLogin]. NO TERMINAL: ANSI colour is
 // stripped ([ansiEscape]) before the profile's device_code_patterns read a
-// line, and the harness runs in a process group of its own ([procgroup.Set]),
+// line, and the harness runs in a process group of its own,
 // so a stopped sign-in takes everything it started with it.
 //
 // ITS TWO STREAMS ARE ONE CAPTURE, in the workspace's captures directory, read
-// to its end and kept nowhere ([childSpec.merged]): each line is handed to the
+// to its end and kept nowhere ([childrun.Spec.Merged]): each line is handed to the
 // reading as the reader reads it, the last one too, whether or not it ended in
 // a line break. Its end is a call's: the harness exited, its group gone and
-// nothing holding the capture, within the grace ([childRun.end]).
+// nothing holding the capture, within the grace ([childrun.Child.End]).
 func (p *Provider) runDeviceLogin(
 	ctx context.Context, home string, env []string, rx devicePatterns, timing deviceTiming, out func(DeviceCode),
 ) error {
@@ -279,12 +279,12 @@ func (p *Provider) runDeviceLogin(
 		out(code)
 		relayed <- by
 	}
-	ch, err := startChild(runCtx, childSpec{
-		binary: p.profile.Binary, args: p.profile.DeviceLoginArgs, dir: home, env: env,
-		outDir: captures, setting: p.stateSetting(), merged: true,
+	ch, err := childrun.Start(runCtx, childrun.Spec{
+		Binary: string(p.profile.Binary), Args: p.profile.DeviceLoginArgs, Dir: home, Env: env,
+		OutDir: captures, Setting: p.stateSetting(), Merged: true,
 		// No stdin: nobody types into a device sign-in.
-		out:   streamSpec{kind: readToEnd, onLine: read, last: lastLineHanded},
-		grace: p.termGrace, hooks: p.hooks, janitor: &p.janitor,
+		Out:   childrun.Stream{Kind: childrun.ReadToEnd, OnLine: read, Last: childrun.LastLineHanded},
+		Grace: p.termGrace, Hooks: p.hooks.child(), Janitor: &p.janitor,
 	})
 	if err != nil {
 		return fmt.Errorf("harness: starting %s: %w", command, err)
@@ -296,7 +296,6 @@ func (p *Provider) runDeviceLogin(
 	}
 	deadline := after(timing.clock().Add(timing.codeWait))
 	cancelled := runCtx.Done()
-	var waitErr error
 	waited := false
 	for !waited {
 		select {
@@ -324,7 +323,7 @@ func (p *Provider) runDeviceLogin(
 			}
 		case <-cancelled:
 			cancelled = nil
-		case waitErr = <-ch.exited:
+		case <-ch.Exited():
 			waited = true
 		}
 	}
@@ -332,19 +331,17 @@ func (p *Provider) runDeviceLogin(
 	if runCtx.Err() != nil {
 		// Stopped: Cancel signalled the group and WaitDelay killed the harness
 		// if it would not go; whatever it started that survived goes now, so
-		// nothing holding the capture outlives the sign-in. After the harness
-		// was reaped, so only while the group is still the one recorded
-		// ([harnessGroup.signal]).
-		ch.signal("device sign-in stopped", "SIGKILL", procgroup.Kill)
+		// nothing holding the capture outlives the sign-in.
+		ch.Kill("device sign-in stopped")
 	}
 	// What the harness printed before it exited is read to the end the end
 	// measured, its last line included.
-	ch.collect(ch.end(letGoBy))
-	ch.close()
+	waitErr, ended := ch.Waited(), ch.End(letGoBy)
+	ch.Close()
 	mu.Lock()
 	defer mu.Unlock()
 
-	switch cause, cut := context.Cause(runCtx), ch.cut.Load(); {
+	switch cause, cut := context.Cause(runCtx), ended.Cut; {
 	case ctx.Err() != nil:
 		return fmt.Errorf("harness: the device sign-in was stopped before it was approved: %w", ctx.Err())
 	case cut != nil:

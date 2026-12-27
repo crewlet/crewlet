@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -20,7 +21,9 @@ import (
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/e2e/standintest"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
@@ -102,7 +105,7 @@ roles:
 	}
 	agents := n.engine.SeatAccessAPI(func(context.Context) (*config.Company, string, error) {
 		return n.engine.Company().Config, "", nil
-	}, nil, func() bool { return false })
+	}, func() bool { return false })
 	if err := agents.Sync(t.Context(), setupapi.AccessSync{
 		Kind: connection, Handles: []string{"ceo"}, AfterSave: true, By: by,
 	}); err != nil {
@@ -201,4 +204,93 @@ roles:
 		t.Errorf("the node still routes %q", got)
 	}
 	onlyWakes(t, n, "ceo", 2)
+}
+
+// codingPackages are the packages a node of the coding company has: the made-up
+// desk, whose tool in a box reads a token and a file, and whose agents' git signs in.
+var codingPackages = moduletest.Packages{moduletest.Digest: strings.Replace(moduletest.Desk, "\nauth:\n", `
+  box:
+    env: {DESK_TOKEN: "{agent.token}", DESK_CONFIG: "{box.folder}/config.json"}
+    files:
+      config.json: '{{"token": "{agent.token}"}}'
+    git: {host: git.desk.example.com, user: oauth2, password: "{agent.token}"}
+auth:
+`, 1)}
+
+// A RUN'S BOX HOLDS WHAT ITS AGENT'S MODULE NAMES, from the company's document to
+// the harness's own environment: the variable and the file with this agent's
+// token, the file where its variable says and closed to everybody else, git signed in
+// to its host with that token and committing there as the agent, and nothing of a second
+// agent's. Gone with the box. Mutation: fill either with the other agent's, write the
+// file beside where the variable says, or leave git's hosts out of what a launch is given.
+func TestARunsBoxHoldsWhatItsAgentsModuleNames(t *testing.T) {
+	t.Parallel()
+	stateDir := t.TempDir()
+	release, argv := filepath.Join(stateDir, "release"), filepath.Join(stateDir, "argv.txt")
+	model := newScriptedModel(t)
+	doc := sandboxCompany(t, model, stateDir)
+	for was, is := range map[string]string{
+		"roles:\n": moduletest.Installed + `integrations:
+  desk: {settings: {url: "https://desk.example.com", key: example-key}}
+roles:
+  - {name: Ops, handle: ops, llm: [scripted, coder], integrations: {desk: {enabled: true}}}
+`,
+		"    handle: swe\n": "    handle: swe\n    integrations: {desk: {enabled: true}}\n",
+	} {
+		if strings.Count(doc, was) != 1 {
+			t.Fatalf("the coding company says %q %d times", was, strings.Count(doc, was))
+		}
+		doc = strings.Replace(doc, was, is, 1)
+	}
+	n := &codingNode{stateDir: stateDir, argvPath: argv, node: bootCompany(t, doc, model, map[string]string{
+		standintest.ModeEnv: standintest.ModeHeld, standintest.ReleaseEnv: release, standintest.ArgvEnv: argv,
+		module.SpaceOf("desk", "desk").SecretName("token", "swe"): "swe-desk-token",
+		module.SpaceOf("desk", "desk").SecretName("token", "ops"): "ops-desk-token",
+	})}
+	waitFor(t, "the seat to be claimed", func() bool {
+		return slices.Contains(n.engine.Node().Host().Held(), "swe")
+	})
+	n.wake(t, "swe", "the api test is flaking, please fix it")
+	waitFor(t, "the harness to start", func() bool { _, err := os.Stat(argv); return err == nil }, n.diagnose)
+
+	env := map[string]string{}
+	for _, line := range n.invocation(t).Env {
+		name, value, _ := strings.Cut(line, "=")
+		env[name] = value
+		if strings.Contains(value, "ops-desk-token") {
+			t.Errorf("%s holds the other agent's token", name)
+		}
+	}
+	if env["DESK_TOKEN"] != "swe-desk-token" {
+		t.Errorf("DESK_TOKEN is %q, want the agent's own", env["DESK_TOKEN"])
+	}
+	// A direct box's home is a directory of this host's.
+	file := env["DESK_CONFIG"]
+	if want := filepath.Join(env["HOME"], ".crewlet/apps/desk/config.json"); file != want {
+		t.Fatalf("DESK_CONFIG is %q, want %q", file, want)
+	}
+	content, err := os.ReadFile(file)
+	if err != nil || string(content) != `{"token": "swe-desk-token"}` {
+		t.Errorf("the file holds %q, %v", content, err)
+	}
+	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the file is %v, %v; want it its user's alone", info, err)
+	}
+
+	git := gittest.NewClient(t).Env("GIT_CONFIG_PARAMETERS=" + env["GIT_CONFIG_PARAMETERS"])
+	answer, said, err := git.Try(t, "", strings.NewReader("url=https://git.desk.example.com/org/app.git\n\n"), "credential", "fill")
+	if err != nil || !strings.Contains(answer, "username=oauth2\npassword=swe-desk-token\n") {
+		t.Errorf("the harness's git signs in with\n%s(%v, %s)", answer, err, said)
+	}
+	work := git.Init(t)
+	git.Run(t, work, "remote", "add", "origin", "git@git.desk.example.com:org/app.git")
+	if got := git.Run(t, work, "config", "user.email"); !strings.HasPrefix(got, "swe@") {
+		t.Errorf("the agent's commits there are by %q, want it by its handle", got)
+	}
+
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the run to settle", func() bool { return len(n.activeRuns(t)) == 0 }, n.diagnose)
+	waitFor(t, "its box to be reclaimed", func() bool { return len(n.liveBoxes(t)) == 0 })
 }

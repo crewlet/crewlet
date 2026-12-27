@@ -214,7 +214,29 @@ func (r engineRuntime) SeatPauses() queries.SeatPauseLister {
 // answers from: the engine's, and no test runtime that keeps none.
 type delegatedRuntime interface {
 	DelegatedReads() queries.DelegatedReads
-	DelegatedGitHub() queries.DelegatedGitHub
+	DelegatedCode() queries.DelegatedCode
+}
+
+// linkRuntime is a runtime that knows how links to the company's modules' apps
+// are drawn.
+type linkRuntime interface {
+	ModuleLinks(ctx context.Context) []queries.LinkHost
+}
+
+var _ linkRuntime = engineRuntime{}
+
+// ModuleLinks is the engine's, as the readers of links take them.
+func (r engineRuntime) ModuleLinks(ctx context.Context) []queries.LinkHost {
+	var out []queries.LinkHost
+	for _, l := range r.engine.ModuleLinks(ctx) {
+		forms := make([]queries.LinkForm, 0, len(l.Forms))
+		for _, f := range l.Forms {
+			forms = append(forms, queries.LinkForm(f))
+		}
+		out = append(out, queries.LinkHost{Kind: queries.LinkHostModule, URL: l.Base, Owners: l.Owners,
+			App: &queries.LinkApp{Title: l.Title, Logo: l.Logo, Forms: forms}})
+	}
+	return out
 }
 
 // atlasRuntime is a runtime that reads the company's atlas: the settings it
@@ -239,9 +261,9 @@ type growthRuntime interface {
 // GrowthReads is the engine's access log, as the growth changes read takes it.
 func (r engineRuntime) GrowthReads() queries.GrowthReads { return r.engine.GrowthAudit() }
 
-// DelegatedGitHub is the company's GitHub as a rule's form reads it, through
-// the agents' apps of the wiring the engine holds now.
-func (r engineRuntime) DelegatedGitHub() queries.DelegatedGitHub { return r.engine }
+// DelegatedCode is the company's code hosts as a rule's form reads them, through
+// the agents' accounts there.
+func (r engineRuntime) DelegatedCode() queries.DelegatedCode { return r.engine.CodeHosts() }
 
 func (r engineRuntime) AgentAccess() queries.AgentAccess {
 	return func(ctx context.Context) ([]queries.AgentAccessRow, error) {

@@ -20,6 +20,8 @@ const (
 	maxRule   = 460
 	maxBrief  = 2100
 	maxAround = 320
+	maxScope  = 660
+	maxBox    = 660
 )
 
 // THE STANDING TEXTS STAY SHORT: the rules, the brief's, and each block beside
@@ -33,8 +35,12 @@ func TestTheStandingTextsStayShort(t *testing.T) {
 		most int
 	}{
 		"the rules": {identityRules, maxRules}, "the brief's rules": {briefRules(), maxBrief},
-		"the hand-off to an agent":         {delegateBlock, maxAround},
 		"the lead to a person's own style": {instructionsPreamble, maxAround},
+		"whose work it is, in chat":        {scopeBlock(catalog.HandOverTool), maxScope},
+		"whose work it is, on the tracker": {scopeBlock(catalog.CreateTaskTool), maxScope},
+		"whose work it is, in words":       {scopeBlock(""), maxScope},
+		"what a box is for":                {boxWords, maxBox},
+		"why there is none":                {noBoxWords(strings.Repeat("w", 160)), maxAround},
 	} {
 		if n := utf8.RuneCountInString(text.said); n > text.most {
 			t.Errorf("%s are %d characters, over %d", name, n, text.most)
@@ -65,7 +71,8 @@ func TestTheStandingTextsNameOnlyToolsThatExist(t *testing.T) {
 		known = append(known, tool.Name)
 	}
 	named := 0
-	for _, text := range []string{identityRules, delegateBlock, briefRules()} {
+	for _, text := range []string{identityRules, scopeBlock(catalog.HandOverTool),
+		scopeBlock(catalog.CreateTaskTool), briefRules(), boxWords, noBoxWords("")} {
 		for _, name := range regexp.MustCompile(`[a-z]+(?:_[a-z]+)+`).FindAllString(text, -1) {
 			named++
 			if !slices.Contains(known, name) && !slices.Contains(briefFields, name) {

@@ -42,13 +42,9 @@ type Module struct {
 	Digest  string `yaml:"digest" json:"digest" js:"required" desc:"The SHA-256 of the module's package, as sha256: and 64 hex digits. Every node runs the package with this digest and no other."`
 }
 
-// The shapes of a module's name, version and digest. The name follows a
-// module's own rule for its name, since it is a key under integrations and the
-// start of a tool's name.
+// The shapes of a module's version and digest. Its name is held to the rule
+// its author's is ([module.IsName]).
 var (
-	moduleName = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
-	})
 	moduleVersion = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9.-]+)?$`)
 	})
@@ -57,20 +53,26 @@ var (
 	})
 )
 
-// maxModuleName is the longest name an author gives a module, and so a company.
-const maxModuleName = 40
-
 // ModuleUnchecked warns that the module connected under name was not looked at:
-// it was added as a file, which only the company's own nodes hold.
-func ModuleUnchecked(name string) Warning {
+// it was added as a file, which only the company's own nodes hold, or it was
+// published and the caller fetches nothing.
+func (c *Company) ModuleUnchecked(name string) Warning {
 	path := entry(field("modules"), name)
+	if c.Modules[name].Source != "" {
+		return moduleNotFetched.a.raise(path, fmt.Sprintf("%s: the module's package was not fetched, so nothing it "+
+			"is set to was checked here", path))
+	}
 	return moduleUnchecked.a.raise(path, fmt.Sprintf("%s: the module was added as a file, which only this company's "+
 		"nodes hold, so nothing it is set to was checked here", path))
 }
 
-var moduleUnchecked = saysElsewhere("Modules nobody checked here",
-	"This module was added as a file, and only your company's own servers hold it, so its settings were not checked. "+
-		"They are checked when you save.")
+var (
+	moduleUnchecked = saysElsewhere("Modules nobody checked here",
+		"This module was added as a file, and only your company's own servers hold it, so its settings were not "+
+			"checked. They are checked when you save.")
+	moduleNotFetched = saysElsewhere("Modules left unchecked offline",
+		"This module was not fetched, so its settings were not checked. They are checked when you save.")
+)
 
 // ModuleReader reads the definition of a module a company names.
 type ModuleReader interface {
@@ -113,6 +115,17 @@ func (c *Company) AttachModules(ctx context.Context, from ModuleReader) error {
 	}
 	c.attached = read
 	return p.err()
+}
+
+// RunsPrograms reports whether a module of the company's brings a program, which each
+// of its nodes runs.
+func (c *Company) RunsPrograms() bool {
+	for name := range c.Modules {
+		if d, read := c.Module(name); read && d.Program != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // JudgeModules attaches the company's modules and then holds it to rules,
@@ -197,12 +210,15 @@ func (c *Company) validateModuleNames() error {
 	for _, name := range slices.Sorted(maps.Keys(c.Modules)) {
 		m, path := c.Modules[name], entry(field("modules"), name)
 		switch {
-		case len(name) > maxModuleName || !moduleName().MatchString(name):
+		case !module.IsName(name):
 			p.add(path, ErrShape, "%q must be small letters, digits and single underscores, beginning with a "+
-				"letter, and at most %d characters", name, maxModuleName)
+				"letter, and at most %d characters", name, module.MaxName)
 		case slices.Contains(integrationKeys(), name):
 			p.add(path, ErrConflict, "%s is an integration of the engine's own, set up under integrations.%s; "+
 				"connect the module under another name", name, name)
+		case takenNames[name] != "":
+			// ITS OWN CONNECTION would have the name.
+			p.add(path, ErrConflict, "%s; connect the module under another name", takenNames[name])
 		}
 		switch {
 		case m.Version == "":

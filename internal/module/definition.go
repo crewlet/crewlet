@@ -14,6 +14,16 @@ import (
 // Format is the version of the format this build reads.
 const Format = 1
 
+// ConnectionName is what people read for a connection to the module installed as
+// installed, whose title is title: that alone, with the connection's own name
+// beside it where its owner gave it another, as for a second account at one app.
+func ConnectionName(title, installed, connection string) string {
+	if connection == installed {
+		return title
+	}
+	return title + " (" + connection + ")"
+}
+
 // Definition is a module's `module.yaml`, read and checked whole.
 type Definition struct {
 	// Name is the module's own, the same as its key under `integrations:`
@@ -32,10 +42,27 @@ type Definition struct {
 
 	Company Party
 	Agent   *Agent
+
+	// People is how the vendor knows the company's people, nil for a module that
+	// has no use for it.
+	People *People
+
 	Auths   []Auth
 	Answers Answers
 	Webhook *Webhook
 	Tools   []Tool
+	Checks  []Probe
+	Atlas   Atlas
+
+	// Pages are the vendor's own pages a person can be shown the way to. The
+	// first is the one shown where another can't be.
+	Pages []Page
+
+	// Jobs are the parts of the engine that the app is asked by.
+	Jobs Jobs
+
+	// Program is nil for a module that is its definition alone.
+	Program *Program
 }
 
 // Category is where the Integrations page lists a module.
@@ -100,6 +127,7 @@ func Parse(file []byte) (*Definition, error) {
 	}
 	r := &reader{named: map[string]at{}}
 	root := at{r: r, node: doc.Content[0]}
+	r.root = root
 	// Before anything else, since both make a short file stand for a long
 	// one, and a value for one written elsewhere.
 	if line := aliased(root.node); line > 0 {
@@ -128,12 +156,12 @@ func (a at) definition() *Definition {
 			}
 		},
 		"name": func(v at) {
-			if d.Name = v.phrase(maxName); d.Name != "" && !isName(d.Name) {
+			if d.Name = v.phrase(MaxName); d.Name != "" && !IsName(d.Name) {
 				v.fail("must be small letters, digits and single underscores, beginning with a letter")
 			}
 		},
 		"version": func(v at) {
-			if d.Version = v.phrase(maxName); d.Version != "" && !isVersion(d.Version) {
+			if d.Version = v.phrase(MaxName); d.Version != "" && !isVersion(d.Version) {
 				v.fail("must be three numbers such as 1.4.0")
 			}
 		},
@@ -142,25 +170,32 @@ func (a at) definition() *Definition {
 		"category": func(v at) { d.Category = oneOf(v, Categories) },
 		"hosts": func(v at) {
 			v.list(maxHosts, func(v at) {
-				h := v.template(maxLabel*4, spot{half: companyHalf, host: true, optional: true})
-				if !h.IsZero() && !isHost(h) {
-					v.fail("must be a host alone, such as api.example.com, or one url setting")
-					return
+				if h := v.host(); !h.IsZero() {
+					d.Hosts = append(d.Hosts, h)
+					v.r.hosts = append(v.r.hosts, v)
 				}
-				d.Hosts = append(d.Hosts, h)
-				v.r.hosts = append(v.r.hosts, v)
 			})
 		},
 		"company": func(v at) { v.object(v.partyKeys(&d.Company, companyHalf)) },
 		"agent":   func(v at) { d.Agent = v.agent() },
+		"people":  func(v at) { d.People = v.people() },
 		"auth": func(v at) {
 			v.named(maxAuths, func(name string, v at) { d.Auths = append(d.Auths, v.auth(name)); v.r.auths = append(v.r.auths, v) })
 		},
+		"atlas":   func(v at) { d.Atlas = v.atlas() },
 		"answers": func(v at) { d.Answers = v.answers() },
 		"webhook": func(v at) { d.Webhook = v.webhook() },
+		"program": func(v at) { d.Program = v.program() },
 		"tools": func(v at) {
-			v.named(maxTools, func(name string, v at) { d.Tools = append(d.Tools, v.tool(name)) })
+			v.named(maxTools, func(name string, v at) { d.Tools = append(d.Tools, v.tool(name)); v.r.tools = append(v.r.tools, v) })
 		},
+		"checks": func(v at) {
+			v.named(maxProbes, func(name string, v at) { d.Checks = append(d.Checks, v.probe(name)) })
+		},
+		"pages": func(v at) {
+			v.named(maxPages, func(name string, v at) { d.Pages = append(d.Pages, v.page(name)) })
+		},
+		"jobs": func(v at) { d.Jobs = v.jobs() },
 	}, "format", "name", "version", "title", "summary", "category")
 	return d
 }
@@ -198,6 +233,16 @@ func isVersion(s string) bool {
 		v, err := strconv.ParseUint(n, 10, 31)
 		return err != nil || strconv.FormatUint(v, 10) != n
 	})
+}
+
+// host is a host as a definition names one, and nothing where it is refused.
+func (a at) host() Template {
+	h := a.template(maxLabel*4, spot{half: companyHalf, host: true, optional: true})
+	if !h.IsZero() && !isHost(h) {
+		a.fail("must be a host alone, such as api.example.com, or one url setting")
+		return Template{}
+	}
+	return h
 }
 
 // isHost reports a host as a definition lists one: labels and dots, with a

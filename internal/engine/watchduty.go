@@ -12,14 +12,13 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/check/reads"
-	"github.com/crewlet/crewlet/internal/cloudflare"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
-	"github.com/crewlet/crewlet/internal/datadog"
-	"github.com/crewlet/crewlet/internal/expo"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/googleauth"
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/watch"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -334,18 +333,16 @@ func (v *watchEvaluator) Evaluate(ctx context.Context, seat string, s check.Spec
 }
 
 // watchRateLimited reports a vendor holding the engine to its rate: GitHub's
-// own word for it, or a 429 from a vendor whose client keeps the status.
+// own word for it, a module's vendor asking to wait, or a 429 from a vendor
+// whose client keeps the status.
 func watchRateLimited(err error) bool {
 	if api, ok := errors.AsType[*github.APIError](err); ok && api.RateLimited {
 		return true
 	}
-	for _, status := range []int{googleauth.Status(err), expo.Status(err), cloudflare.Status(err),
-		datadog.Status(err)} {
-		if status == http.StatusTooManyRequests {
-			return true
-		}
+	if no, ok := errors.AsType[*call.Error](err); ok && no.Outcome == module.Busy {
+		return true
 	}
-	return false
+	return googleauth.Status(err) == http.StatusTooManyRequests
 }
 
 // ---- watch_work_item's side --------------------------------------------- //

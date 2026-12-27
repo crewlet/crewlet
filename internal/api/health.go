@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/eventfan"
+	"github.com/crewlet/crewlet/internal/issuercheck"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -233,7 +234,8 @@ type Health struct {
 	Objects *HealthObjects `json:"objects,omitempty"`
 
 	// IssuerChecks is how the OpenID Connect issuer's hourly word on the sign-ins
-	// through it stands. ABSENT on every node but the one that asks the issuer.
+	// through it stands. ABSENT on every node but the one that asks the issuer, unless
+	// none does.
 	IssuerChecks *HealthIssuerChecks `json:"issuer_checks,omitempty"`
 }
 
@@ -250,7 +252,11 @@ type HealthIssuerChecks struct {
 	// Unkept is how many of its answers the coordination store hasn't taken, for which
 	// nobody else is asked about.
 	Unkept int `json:"unkept"`
-	// Detail says what to do where some can't be asked about.
+	// Waiting is how many haven't been confirmed for over an hour, while no node has got
+	// through the sign-ins for as long: their sessions are answered `503` once the grace
+	// is over too.
+	Waiting int `json:"waiting"`
+	// Detail says what to do where some wait, or can't be asked about.
 	Detail string `json:"detail,omitempty"`
 }
 
@@ -260,18 +266,31 @@ const issuerUnaskedDetail = "There is no refresh token to ask the issuer with fo
 	"offline_access, set api.auth.oidc.offline_access to true. After a change of issuer or client, the sign-ins " +
 	"before it are such ones"
 
-// issuerChecksHealth is that on the node holding the duty, nil on every other.
+// issuerWaitingDetail is that where no node asks the issuer again.
+const issuerWaitingDetail = "No node has got through the sign-ins for over an hour. One that writes, serves the API " +
+	"with api.auth.oidc set and holds sound identity data has to run, the coordination store has to take its writes, " +
+	"and the issuer has to answer"
+
+// issuerChecksHealth is that on the node holding the duty, on one with answers the store
+// hasn't taken, and on every node while sign-ins wait for one to hold it.
 func (a *App) issuerChecksHealth() *HealthIssuerChecks {
-	if a.issuerChecks == nil {
+	var stands issuercheck.Standing
+	if a.issuerChecks != nil {
+		stands = a.issuerChecks.Standing()
+	}
+	waiting := 0
+	if a.issuerWatch != nil {
+		waiting = a.issuerWatch.Waiting()
+	}
+	if !stands.Held && stands.Unkept == 0 && waiting == 0 {
 		return nil
 	}
-	stands := a.issuerChecks.Standing()
-	if !stands.Held {
-		return nil
-	}
-	out := &HealthIssuerChecks{SignIns: stands.SignIns, Unanswered: stands.Unanswered, Unasked: stands.Unasked,
-		Unkept: stands.Unkept}
-	if out.Unasked > 0 {
+	out := &HealthIssuerChecks{SignIns: max(stands.SignIns, waiting), Unanswered: stands.Unanswered,
+		Unasked: stands.Unasked, Unkept: stands.Unkept, Waiting: waiting}
+	switch {
+	case waiting > 0:
+		out.Detail = issuerWaitingDetail
+	case out.Unasked > 0:
 		out.Detail = issuerUnaskedDetail
 	}
 	return out

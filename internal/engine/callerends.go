@@ -208,6 +208,10 @@ type endedView struct {
 	// records ([endedView.granted]).
 	edits map[string][]grantsMade
 
+	// seats is where each person's last change of login or seat stands
+	// ([endedView.seated]).
+	seats map[string]iamdomain.Through
+
 	// credentials is where each revoked credential's end stands.
 	credentials map[string]statelog.Position
 
@@ -301,6 +305,21 @@ func (t *endedThrough) granted(person string, edit iamdomain.GrantsEdit, at iamd
 	t.held.edits = next
 }
 
+// moved is a change of person's login or seat, the furthest one held.
+func (t *endedThrough) moved(person string, at iamdomain.Through) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.held.seats[person].At.Packed() >= at.At.Packed() {
+		return
+	}
+	next := maps.Clone(t.held.seats)
+	if next == nil {
+		next = map[string]iamdomain.Through{}
+	}
+	next[person] = at
+	t.held.seats = next
+}
+
 func (t *endedThrough) credential(id string, at statelog.Position) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -334,7 +353,8 @@ func (t *endedThrough) everybody(generation uint64, at statelog.Position) {
 // a reanchor, whose later generation orders after every end made before it. OUT
 // OF SERVICE a position may be another log's, so only a record a copy that goes on
 // applying holds on the same log is left out, and only of what another server may
-// have given back since: that somebody is gone, and their permissions. It stays
+// have given back since: that somebody is gone, their permissions, their login and
+// their seat. It stays
 // held, since such a copy may go back.
 func (t *endedThrough) before(own ownCallerRows, out bool) endedView {
 	if t == nil {
@@ -343,13 +363,15 @@ func (t *endedThrough) before(own ownCallerRows, out bool) endedView {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if len(t.held.sessions) == 0 && len(t.held.people) == 0 && len(t.held.edits) == 0 &&
-		len(t.held.credentials) == 0 && t.held.everybody == (endedEpoch{}) {
+		len(t.held.credentials) == 0 && len(t.held.seats) == 0 && t.held.everybody == (endedEpoch{}) {
 		return t.held
 	}
 	reached := own.Through()
 	if out {
 		view := t.held
 		view.people, view.edits = maps.Clone(view.people), editsPast(view.edits, reached.Covers)
+		view.seats = maps.Clone(view.seats)
+		maps.DeleteFunc(view.seats, func(_ string, at iamdomain.Through) bool { return reached.Covers(at) })
 		for person, e := range view.people {
 			e.gone = e.gone && !reached.Covers(e.stood)
 			view.people[person] = e
@@ -361,8 +383,9 @@ func (t *endedThrough) before(own ownCallerRows, out bool) endedView {
 	}
 	ended := func(_ string, at statelog.Position) bool { return holds(at) }
 	next := endedView{sessions: maps.Clone(t.held.sessions), people: maps.Clone(t.held.people),
-		edits:       editsPast(t.held.edits, func(at iamdomain.Through) bool { return holds(at.At) }),
-		credentials: maps.Clone(t.held.credentials), everybody: t.held.everybody}
+		edits: editsPast(t.held.edits, func(at iamdomain.Through) bool { return holds(at.At) }),
+		seats: maps.Clone(t.held.seats), credentials: maps.Clone(t.held.credentials), everybody: t.held.everybody}
+	maps.DeleteFunc(next.seats, func(_ string, at iamdomain.Through) bool { return holds(at.At) })
 	maps.DeleteFunc(next.sessions, ended)
 	maps.DeleteFunc(next.credentials, ended)
 	maps.DeleteFunc(next.people, func(_ string, e endedEpoch) bool { return holds(e.at) })
@@ -407,8 +430,27 @@ func (v endedView) of(lineage, person string) (closed bool, epoch uint64) {
 	return closed, v.people[person].epoch
 }
 
+// errMovedSince is a person whose login or seat these rows may have wrong.
+var errMovedSince = errors.New("their login or seat was changed through another data node, " +
+	"and this node's rows don't hold the change yet")
+
+// seated is whether these rows may say which login and seat are person's.
+//
+// UNKNOWN UNTIL THEY HOLD THE CHANGE, rather than the new seat from memory: only
+// rows say who holds a seat now, and the change made here may not be the last.
+// Somebody gone has none, whatever the rows say.
+func (v endedView) seated(person string) error {
+	if _, moved := v.seats[person]; moved && !v.people[person].gone {
+		return errMovedSince
+	}
+	return nil
+}
+
 // session corrects one session's facts from this node's own rows.
-func (v endedView) session(lineage, person string, facts *session.Identity) {
+func (v endedView) session(lineage, person string, facts *session.Identity) error {
+	if err := v.seated(person); err != nil {
+		return err
+	}
 	closed, epoch := v.of(lineage, person)
 	if closed {
 		// FOUND, whatever these rows hold: an absence there proves nothing.
@@ -420,10 +462,14 @@ func (v endedView) session(lineage, person string, facts *session.Identity) {
 	if v.people[person].gone {
 		facts.Person.Stage = iam.StageSuspended
 	}
+	return nil
 }
 
 // token corrects one machine token's, whose name is id.
-func (v endedView) token(id string, row *credential.TokenRow) {
+func (v endedView) token(id string, row *credential.TokenRow) error {
+	if err := v.seated(row.Owner.ID); err != nil {
+		return err
+	}
 	_, epoch := v.of("", row.Owner.ID)
 	row.Owner.Epoch = max(row.Owner.Epoch, epoch)
 	row.Owner.Grants = v.granted(row.Owner.ID, row.Owner.Grants)
@@ -434,24 +480,32 @@ func (v endedView) token(id string, row *credential.TokenRow) {
 	if _, revoked := v.credentials[id]; revoked && row.RevokedAt.IsZero() {
 		row.RevokedAt = revokedAlready
 	}
+	return nil
 }
 
 // binding is the row a login names, or none where whoever holds it is gone.
-func (v endedView) binding(row iamdomain.Sighting) iamdomain.Sighting {
+func (v endedView) binding(row iamdomain.Sighting) (iamdomain.Sighting, error) {
 	if v.people[row.ID].gone {
-		return iamdomain.Sighting{}
+		return iamdomain.Sighting{}, nil
+	}
+	if err := v.seated(row.ID); err != nil {
+		return iamdomain.Sighting{}, err
 	}
 	row.Grants = v.granted(row.ID, row.Grants)
-	return row
+	return row, nil
 }
 
 // requester corrects who holds a seat: somebody gone may not act, and holds
 // nothing a turn could use.
-func (v endedView) requester(held *iamdomain.Requester) {
+func (v endedView) requester(held *iamdomain.Requester) error {
+	if err := v.seated(held.Person); err != nil {
+		return err
+	}
 	held.Grants = v.granted(held.Person, held.Grants)
 	if v.people[held.Person].gone {
 		held.Stage, held.Grants = iam.StageSuspended, nil
 	}
+	return nil
 }
 
 // standing corrects a named session's, whose own epoch the answer does not

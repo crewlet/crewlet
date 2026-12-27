@@ -91,8 +91,9 @@ func countedBy(ctx context.Context, manager *sandbox.Manager, seats *org.Organiz
 	out := machine.Counted{Engine: own, Boxes: make([]machine.CountedBox, len(boxes))}
 	for i, b := range boxes {
 		seat, _ := uuid.Parse(b.Seat) // A check's names none.
-		out.Boxes[i] = machine.CountedBox{Made: b.Made, Use: b.Use, Kept: b.Kept, Box: machine.Box{ID: b.SandboxID,
-			Agent: seats.AgentHandleByID(seat), TurnID: b.TurnID, Check: checkName(b.Check)}}
+		out.Boxes[i] = machine.CountedBox{Made: b.Made, Use: b.Use, Kept: b.Kept, Contained: b.Placement == sandbox.Container,
+			Group: b.Group, Box: machine.Box{ID: b.SandboxID, Agent: seats.AgentHandleByID(seat), TurnID: b.TurnID,
+				Check: checkName(b.Check)}}
 	}
 	return out, err
 }

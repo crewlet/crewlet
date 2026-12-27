@@ -367,10 +367,11 @@ const TopProviderSeats = 3
 
 // WorkerRow is the per-purpose breakdown of AUXILIARY spend: what the model
 // calls outside a phase were for — a busy seat's intake, a parked model's
-// probe, Ask Crewlet, the Advisor. Its rows sum to the records of the `auxiliary` phase
-// ([PhaseAuxiliary]), which is PART of the Auxiliary band and not the whole of
-// it: [PhaseBand] also files any phase this build does not know there, which
-// is no purpose here — so the band is this breakdown plus those phases.
+// probe, Ask Crewlet, the Advisor, a check of email. Its rows sum to the records
+// of the `auxiliary` phase ([PhaseAuxiliary]), which is PART of the Auxiliary
+// band and not the whole of it: [PhaseBand] also files any phase this build does
+// not know there, which is no purpose here — so the band is this breakdown plus
+// those phases.
 type WorkerRow struct {
 	Worker string `json:"worker"`
 	Bucket

@@ -87,11 +87,24 @@ type TrimFloor struct {
 	Removed     uint64    `json:"removed,omitempty"`
 	RemovedFrom time.Time `json:"removed_from,omitzero"`
 
-	// RemovedAt is the broker's instant of the newest record below Removed, on a log each
-	// data node re-anchors for itself alone. Rows past Removed that never consumed one so
-	// new are of the history a restore took away, which the log no longer shows once
-	// what was written since is trimmed.
+	// RemovedAt is the broker's instant of the record right below Removed, zero where the
+	// trim could not say it. Rows that end there on another record are of the history a
+	// restore took away, which the log no longer shows once what was written since is
+	// trimmed. On a log each data node re-anchors for itself, the newest instant below
+	// Removed: there a record can replace another, and rows past them all are held to it.
 	RemovedAt time.Time `json:"removed_at,omitzero"`
+
+	// LeftAt is, on every other log, the broker's instant of the record AT Removed, the first
+	// the trim left, zero where it could not say it. RemovedAt is of this log only while that
+	// record is its first: a log restored a second time can begin at the same number, and what
+	// it held below was another record.
+	LeftAt time.Time `json:"left_at,omitzero"`
+
+	// OpenedSeq and OpenedAt name the record that opened the generation in which the rows of the
+	// node that trimmed stood, zero where the log didn't show it to be of their history. A reanchor
+	// reads from it whether this log ever held a record that a trim took.
+	OpenedSeq uint64    `json:"opened_seq,omitempty"`
+	OpenedAt  time.Time `json:"opened_at,omitzero"`
 
 	// BlockedBy names the term that came lowest and permitted nothing, or
 	// that could not be read. Empty while the trim is advancing.

@@ -133,8 +133,8 @@ func (d *meetDesk) Call(ctx context.Context, t *turnctx.Turn, job string, call b
 }
 
 // Speak sends said to meet id from t's run ([Engine.sendMeet]). A `to` naming
-// the speaker or a seat the meet never called is refused before anything is
-// numbered. A message numbered whose delivery failed is in the meet: its
+// the speaker, a seat the meet never called or a person who has not spoken in it is
+// refused before anything is numbered. A message numbered whose delivery failed is in the meet: its
 // error says so, so the speaker reads the meet rather than say it again.
 func (d *meetDesk) Speak(ctx context.Context, t *turnctx.Turn, job string, id uuid.UUID,
 	said builtin.MeetSaid) (builtin.MeetSpoken, error) {
@@ -144,18 +144,22 @@ func (d *meetDesk) Speak(ctx context.Context, t *turnctx.Turn, job string, id uu
 	if err != nil {
 		return builtin.MeetSpoken{}, err
 	}
+	var people []string
 	for _, to := range said.To {
-		if _, called := in.meet.Participant(to); to == in.key || !called {
+		_, called := in.meet.Participant(to)
+		if _, spoke := in.meet.Person(to); spoke {
+			people = append(people, to)
+		} else if to == in.key || !called {
 			return builtin.MeetSpoken{}, d.refuse(ctx, tool, t, id.String(), builtin.MeetRefusedInvalid,
-				"`to` names "+to+", who is not one of the others in this meet: leave `to` out to speak to "+
-					"everyone in it.")
+				"`to` names "+to+", who is not one of the others in this meet, nor a person who spoke in it: leave "+
+					"`to` out to speak to everyone in it.")
 		}
 	}
 	sent, err := d.say(ctx, tool, t, in, in.message(said.To, said.Text, said.AsksAnswer, ""), nil)
 	if err != nil {
 		return builtin.MeetSpoken{}, err
 	}
-	out := builtin.MeetSpoken{Seq: sent.Seq, To: sent.To, Called: sent.Called,
+	out := builtin.MeetSpoken{Seq: sent.Seq, To: sent.To, Called: sent.Called, People: people,
 		Closing: d.closing(ctx, in, sent.Meet), Awaits: sent.Meet.Awaits(in.key)}
 	for _, a := range sent.Absent {
 		out.Absent = append(out.Absent, builtin.MeetAbsent{Seat: a.Key, Reason: a.Reason})
@@ -211,6 +215,9 @@ func (d *meetDesk) Wait(ctx context.Context, t *turnctx.Turn, job string, id uui
 		return builtin.MeetHeard{}, d.refuse(ctx, tool, t, id.String(), builtin.MeetRefusedEveryoneWaits,
 			"Nobody else in that meet would speak while you wait."+builtin.OthersSaid(out)+" Say what they need, or "+
 				"go on with your work: a message reaches you as a note at your next step.")
+	case errors.Is(err, meet.ErrAwaited):
+		reason, said := meetRefusalOf(err)
+		return builtin.MeetHeard{}, d.refuse(ctx, tool, t, id.String(), reason, said+builtin.AskedSaid(out))
 	case err != nil:
 		// NO RUN IS NAMED: only a closed meet is taken off one, and a wait in it
 		// hears the closing word rather than a refusal.
@@ -223,17 +230,19 @@ func (d *meetDesk) Wait(ctx context.Context, t *turnctx.Turn, job string, id uui
 // meetHeardOf is waited as the tools answer it.
 func meetHeardOf(waited meetWaited) builtin.MeetHeard {
 	out := builtin.MeetHeard{Ended: builtin.MeetWaitEnd(waited.Ended), Outcome: waited.Stands.Outcome,
-		Awaits: waited.Stands.Awaits, Others: waited.Stands.Others}
-	for _, msg := range waited.Heard {
-		out.Messages = append(out.Messages, meetMessageOf(msg))
+		Awaits: waited.Stands.Awaits, Others: waited.Stands.Others, Asked: waited.Stands.Asked}
+	for _, h := range waited.Heard {
+		msg := meetMessageOf(h.msg)
+		msg.Relation = h.wake.Relation
+		out.Messages = append(out.Messages, msg)
 	}
 	return out
 }
 
 // meetMessageOf is msg as the tools answer it.
 func meetMessageOf(msg types.MeetMessage) builtin.MeetMessage {
-	return builtin.MeetMessage{Seq: msg.Seq, From: msg.From, To: msg.To, Kind: msg.Kind, Text: msg.Text,
-		AsksAnswer: msg.AsksAnswer}
+	return builtin.MeetMessage{Seq: msg.Seq, From: msg.From, FromKind: msg.FromKind, To: msg.To, Kind: msg.Kind,
+		Text: msg.Text, AsksAnswer: msg.AsksAnswer}
 }
 
 // Leave takes t's run's participant out of meet id ([Engine.leaveMeetIf]), why
@@ -521,8 +530,8 @@ func meetReadOf(id uuid.UUID, rows []store.EventRecord, record *meet.Meet, after
 				out.Outcome = r.Seq // THE LAST ONE STANDS, and messages come in their order.
 			}
 			if r.Seq > after {
-				out.Messages = append(out.Messages, builtin.MeetMessage{Seq: r.Seq, From: r.Sender, To: r.To,
-					Kind: r.Kind, Text: r.Content, AsksAnswer: r.AsksAnswer, At: at})
+				out.Messages = append(out.Messages, builtin.MeetMessage{Seq: r.Seq, From: r.Sender,
+					FromKind: r.SenderKind, To: r.To, Kind: r.Kind, Text: r.Content, AsksAnswer: r.AsksAnswer, At: at})
 			}
 		case *types.MeetClosed:
 			closed = *r

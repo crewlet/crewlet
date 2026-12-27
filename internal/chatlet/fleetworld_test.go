@@ -18,6 +18,7 @@ import (
 	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/chatlet"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -35,6 +36,7 @@ type fleetRecord struct {
 
 type fleetLog struct {
 	mu      sync.Mutex
+	reads   int // how many records were asked for by their number
 	created time.Time
 	first   uint64
 	recs    []fleetRecord
@@ -208,6 +210,7 @@ func (l *fleetLog) CreatedAt(ctx context.Context) (time.Time, error) {
 func (l *fleetLog) At(_ context.Context, seq uint64) (string, []byte, time.Time, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.reads++
 	if l.gone(false) {
 		return "", nil, time.Time{}, false, errUnread
 	}
@@ -277,6 +280,9 @@ type fleetStands struct {
 	stored  time.Time
 	created time.Time
 	opener  statelog.Opener
+	stood   coord.StoodIn
+	left    time.Time       // on a trim's row, the record after it
+	opened  statelog.Opener // and what opened the trimming node's generation
 }
 
 type fleetNode struct {
@@ -292,6 +298,8 @@ type fleetNode struct {
 	// the last sequence up to which they are still this log's.
 	astray bool
 	shared uint64
+	// line is the log these rows are of where they are astray: a longer copy can bring more of it back.
+	line []fleetRecord
 	// took is the gates whose outcome the rows have by a reanchor ([fleetWorld.taken]), whatever
 	// they or their peers decided of the same node since.
 	took map[string]bool
@@ -313,9 +321,6 @@ type fleetNode struct {
 	// replaced, and went what its operator was told as it last re-anchored ([fleetNode.wentWithout]).
 	had  map[string]bool
 	went *fleetWent
-	// began is the record of the log created then after which the rows begin, where they held nothing and their
-	// operator accepted that a trim had taken what came before; none for rows that read the log from its start.
-	began fleetSpot
 }
 
 // fleetWent is a re-anchor that was done on the log created then: up to which record of it something
@@ -359,6 +364,9 @@ type fleetWorld struct {
 	nodes    []*fleetNode
 	copies   []*fleetNode // [fleetNode.copied]
 	register map[string]fleetStands
+	unread   bool                    // the register can't be read, by a verb
+	older    bool                    // rows are written by a build that doesn't say where a node stood
+	facts    statelog.ReanchorInputs // what the last verb was decided from
 	signer   *recordseal.Signer
 	verifier *recordseal.Verifier
 	said     []string
@@ -378,11 +386,17 @@ type fleetWorld struct {
 	// register no more: their rows there stay as they were.
 	floor fleetStands
 	quiet map[string]bool
-	// floorBy published it, floors is every one before, floorUnread that a verb can't read it, and
+	// floorBy published it, floors is every one before, floorUnread why a verb can't read it, and
 	// floorStays that a restore of the log leaves it: a whole broker's brings back that of the copy.
-	floorBy                 string
-	floors                  []fleetFloor
-	floorUnread, floorStays bool
+	floorBy     string
+	floors      []fleetFloor
+	floorUnread error
+	floorStays  bool
+	// floorSilent is a trim whose row doesn't say which record it removed last, and floorDown a store
+	// that can't be asked.
+	floorSilent, floorDown bool
+	// floorAsked is told each time that such a store is asked.
+	floorAsked func()
 	// runs is every node a re-anchor finds running beside it, and seenUnread that it can't tell.
 	runs       map[string]bool
 	seenUnread bool
@@ -481,6 +495,7 @@ func (n *fleetNode) build() {
 		Fetch: &fleetFetch{l: w.log}, Log: w.log, Node: n.db, DB: n.estate, Checkpoint: cp.At,
 		CheckpointKeyedTo: cp.KeyedTo, CheckpointStoredAt: cp.StoredAt, NewestStoredAt: cp.NewestAt,
 		CheckpointOpener: cp.Opener, StreamCreatedAt: created, NodeID: n.id,
+		Removed: w.removed,
 		OnDrained: func() {
 			select {
 			case n.drained <- struct{}{}:
@@ -497,13 +512,7 @@ func (n *fleetNode) build() {
 	w.must(err)
 	fence := chatlet.NewFence(n.estate.Reader(), n.id)
 	fence.Floor = func(_ context.Context, gen uint32) (uint64, error) {
-		// EVERY NODE'S TRIM publishes one at its own generation, and internal/engine's floorFor
-		// compares none with rows of the one before.
-		for id, at := range w.register {
-			if at.gen > gen && sameLog(at.created, n.runner.StreamCreatedAt()) {
-				return 0, fmt.Errorf("%w: %s published it at %d and this node is on %d", statelog.ErrFloorAhead, id, at.gen, gen)
-			}
-		}
+		// THE PUBLISHED FLOOR ALONE, of whichever node's trim: where a node's rows stand is no floor.
 		if w.floor.gen > gen && sameLog(w.floor.created, n.runner.StreamCreatedAt()) {
 			return 0, fmt.Errorf("%w: a trim published it at %d and this node is on %d", statelog.ErrFloorAhead, w.floor.gen, gen)
 		}
@@ -558,7 +567,14 @@ func (n *fleetNode) publish() {
 		cp.KeyedTo = n.runner.KeyedTo()
 	}
 	if !n.w.quiet[n.id] {
-		n.w.register[n.id] = fleetStands{cp.At.Generation, cp.At.Seq, cp.StoredAt, cp.KeyedTo, cp.Opener}
+		now, err := statelog.StoodIn(n.w.t.Context(), n.estate, chatlet.Domain{}.Stream().Name)
+		n.w.must(err)
+		n.w.register[n.id] = fleetStands{gen: cp.At.Generation, seq: cp.At.Seq, stored: cp.StoredAt, created: cp.KeyedTo,
+			opener: cp.Opener, stood: statelog.StoodSince(n.w.register[n.id].stood, now, n.w.log.created)}
+		if at := n.w.register[n.id]; n.w.older {
+			at.stood = coord.StoodIn{}
+			n.w.register[n.id] = at
+		}
 	}
 }
 
@@ -980,6 +996,10 @@ func (p fleetPast) overtakenBy(at fleetStands) bool {
 // inputs is internal/engine's reanchorInputs, over the model's register.
 func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error) {
 	w, d, spec := n.w, chatlet.Domain{}, chatlet.Domain{}.Stream()
+	register := w.register
+	if w.unread {
+		register = nil
+	}
 	enc := chatlet.GenerationRecord{}
 	db := n.estate.Reader()
 	created, first, last, err := w.log.Span(ctx)
@@ -988,8 +1008,8 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	}
 	cp, _ := n.checkpoint(ctx)
 	in := statelog.ReanchorInputs{Node: n.id, Stream: spec.Name, StreamCreatedAt: created, KeyedTo: cp.KeyedTo,
-		FirstSeq: first, LastSeq: last, Generation: cp.At.Generation, Position: cp.At.Seq, ClaimsIdentity: true, RegisterReadable: true}
-	if _, in.Diverged, err = statelog.CheckpointDiverged(ctx, w.log, cp, nil); err != nil {
+		FirstSeq: first, LastSeq: last, Generation: cp.At.Generation, Position: cp.At.Seq, ClaimsIdentity: true, RegisterReadable: !w.unread}
+	if _, in.Diverged, err = statelog.CheckpointDiverged(ctx, w.log, cp, w.trimWord()); err != nil {
 		return in, err
 	}
 	onLog := !in.Diverged
@@ -997,7 +1017,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	if in.Opener = cp.Opener.Seq; in.Opener > 0 {
 		stands := cp
 		stands.Opener = statelog.Opener{}
-		_, another, err := statelog.CheckpointDiverged(ctx, w.log, stands, nil)
+		_, another, err := statelog.CheckpointDiverged(ctx, w.log, stands, w.trimWord())
 		if err != nil {
 			return in, err
 		}
@@ -1006,7 +1026,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		if err != nil {
 			return in, err
 		}
-		with, err := statelog.LostWith(ctx, w.log, cp, earlier, last, nil)
+		with, err := statelog.LostWith(ctx, w.log, cp, earlier, last, w.trimWord())
 		if err != nil {
 			return in, err
 		}
@@ -1014,17 +1034,21 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	}
 	past := fleetPast{in.Generation, in.KeyedTo, created, statelog.IdentityOf(in.KeyedTo, created, true) != statelog.StreamSame}
 	var candidates []string
-	for id, at := range w.register {
+	for id, at := range register {
 		if id != n.id && (at.gen >= in.Generation || past.overtakenBy(at)) {
 			candidates = append(candidates, id)
 		}
 	}
 	in.FloorUnread = w.floorUnread
-	if w.floorBy != "" && !w.floorUnread && sameLog(w.floor.created, created) && w.floor.seq+1 >= first {
+	if w.floorBy != "" && w.floorUnread == nil && sameLog(w.floor.created, created) && w.floor.seq+1 >= first {
 		in.Trim = statelog.TrimmedAt{Known: true, Generation: w.floor.gen, Own: w.floorBy == n.id,
-			Before: w.floor.seq > last, Floor: w.floor.seq}
+			Before: w.floor.seq > last, Floor: w.floor.seq, Left: w.floor.seq + 1, LeftAt: w.floor.left,
+			Opened: w.floor.opened}
 	}
-	floorPast := w.floorBy != "" && !w.floorUnread && past.passed(w.floor)
+	if in.Reanchors, err = statelog.JudgeReanchors(ctx, d, spec, db, w.standing(), in); err != nil {
+		return in, err
+	}
+	floorPast := w.floorBy != "" && w.floorUnread == nil && past.passed(w.floor)
 	if floorPast && w.floorBy != n.id {
 		candidates = append(candidates, w.floorBy)
 	}
@@ -1093,13 +1117,14 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		Stamped: slices.Collect(maps.Keys(stamps)),
 		In: func(gen uint32) []string {
 			seen := slices.Clone(stamps[gen])
-			for id, at := range w.register {
+			for id, at := range register {
 				if at.gen == gen && sameLog(at.created, created) {
 					seen = append(seen, id)
 				}
 			}
 			return seen
 		},
+		Stood: register[n.id].stood, Unread: w.unread,
 		Evictions: func(ctx context.Context) ([]statelog.EvictionRow, error) {
 			return chatlet.Domain{}.Evictions(ctx, n.estate.Reader())
 		},
@@ -1107,6 +1132,9 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 			out, err := n.goneOn(ctx, false, node)
 			return out[node], err
 		}}); err != nil {
+		return in, err
+	}
+	if in.ReadBefore, err = statelog.ReadBefore(ctx, db, w.log, in, register[n.id].stood); err != nil {
 		return in, err
 	}
 	if in.Followed != nil {
@@ -1120,8 +1148,8 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		maps.DeleteFunc(openers, func(gen uint32, _ string) bool { return gen < from })
 	}
 	highest := in.Generation
-	for _, id := range slices.Sorted(maps.Keys(w.register)) {
-		at := w.register[id]
+	for _, id := range slices.Sorted(maps.Keys(register)) {
+		at := register[id]
 		if id == n.id || evicted[id] || !in.Beside(at.gen) ||
 			(!in.KeyedTo.IsZero() && !sameLog(at.created, in.KeyedTo)) {
 			continue
@@ -1144,7 +1172,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 			highest, in.Highest = at.gen, at.seq
 		}
 	}
-	for id, at := range w.register {
+	for id, at := range register {
 		if evicted[id] && past.passed(at) {
 			in.AbandonStood(at.gen, openers, evicted)
 		}
@@ -1155,8 +1183,11 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	if floorPast && sameLog(w.floor.created, created) {
 		in.PassedAt = max(in.PassedAt, w.floor.gen)
 	}
+	for _, at := range register {
+		in.PassedAt = max(in.PassedAt, statelog.NumberUsed(at.created, at.gen, at.stood, created))
+	}
 	live := map[string]bool{}
-	for id, at := range w.register {
+	for id, at := range register {
 		if past.overtakenBy(at) {
 			live[id] = sameLog(at.created, created)
 		}
@@ -1170,7 +1201,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		case live[id]:
 			in.ReanchoredPeers = append(in.ReanchoredPeers, id)
 		default:
-			in.FurtherOnDeleted = append(in.FurtherOnDeleted, statelog.FurtherPeer{Node: id, Level: w.register[id].gen < past.own})
+			in.FurtherOnDeleted = append(in.FurtherOnDeleted, statelog.FurtherPeer{Node: id, Level: register[id].gen < past.own})
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(live)) {
@@ -1191,6 +1222,11 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 			in.CameBack = append(in.CameBack, id)
 		}
 	}
+	if len(in.ReanchoredPeers) > 0 {
+		if in.Gated, err = standings.Gated(ctx); err != nil {
+			return in, err
+		}
+	}
 	unlisted := map[string]uint32{}
 	for gen, writer := range openers {
 		if evicted[writer] {
@@ -1201,7 +1237,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		}
 	}
 	for _, id := range in.ReanchoredPeers {
-		if at, listed := w.register[id]; listed && sameLog(at.created, created) {
+		if at, listed := register[id]; listed && sameLog(at.created, created) {
 			in.PassedAt = max(in.PassedAt, at.gen)
 			in.Passed = append(in.Passed, statelog.GivenUp{Node: id, Generation: at.gen, Seq: at.seq, StoredAt: at.stored})
 			delete(unlisted, id)
@@ -1227,6 +1263,12 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	if in.Through, err = statelog.WentThrough(ctx, db, d, spec, enc, w.standing(), in.Generation); err != nil {
 		return in, err
 	}
+	if in.Regained, in.Relost, err = statelog.Regained(ctx, d, spec, enc, w.standing(), in); err != nil {
+		return in, err
+	}
+	if in.Behind, err = statelog.Behind(ctx, d, spec, enc, w.standing(), in); err != nil {
+		return in, err
+	}
 	which, _, _ := in.Case()
 	if which != statelog.ReanchorRestored && which != statelog.ReanchorRepeated {
 		in.Skipped, err = statelog.SkippedBy(ctx, d, spec, enc, w.standing(), in, n.peerGone)
@@ -1248,7 +1290,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	}
 	in.Unheld, err = statelog.UnheldTail(ctx, d, spec, db, w.standing(), in.Generation, in.FirstSeq, bound)
 	if err == nil && in.Unheld != nil && in.FirstSeq > 1 {
-		in.HoldsNone, err = statelog.HoldsNone(ctx, d, spec, db, w.standing(), in.Generation, in.FirstSeq, bound)
+		in.LackedBelow, err = statelog.LackedBelow(ctx, d, spec, enc, db, w.standing(), in, bound)
 	}
 	return in, err
 }
@@ -1338,6 +1380,7 @@ func (n *fleetNode) reanchorsAs(force, dies, discard bool) (statelog.ReanchorPla
 	}
 	w.must(err)
 	w.sees(&in)
+	w.facts = in
 	landed := len(w.log.recs)
 	guard := fleetGuard(in, force)
 	guard.Discard = discard
@@ -1467,9 +1510,9 @@ func (n *fleetNode) adopts(from *fleetNode) {
 		}
 		return nil
 	}))
-	n.astray, n.shared, n.took, n.wentOn = from.astray, from.shared, maps.Clone(from.took), 0
+	n.astray, n.shared, n.line, n.took, n.wentOn = from.astray, from.shared, from.line, maps.Clone(from.took), 0
 	n.left, n.given, n.was, n.follows = maps.Clone(from.left), maps.Clone(from.given), nil, false
-	n.had, n.went, n.began = nil, nil, from.began
+	n.had, n.went = nil, nil
 	n.build()
 }
 
@@ -1584,8 +1627,36 @@ func (w *fleetWorld) trims(first uint64) {
 	if w.log.first = first; by == nil {
 		return
 	}
+	opened, err := statelog.OpenedOn(w.t.Context(), by.estate, w.log, chatlet.Domain{}.Stream().Name)
+	w.must(err)
 	w.floor, w.floorBy = by.stands().floor(created, first-1), by.id
+	if first > 1 && first-1 <= uint64(len(w.log.recs)) && !w.floorSilent {
+		w.floor.stored = w.log.recs[first-2].at
+		if first <= uint64(len(w.log.recs)) {
+			w.floor.left, w.floor.opened = w.log.recs[first-1].at, opened
+		}
+	}
 	w.floors = append(w.floors, fleetFloor{w.floor, by.id, len(w.log.recs)})
+}
+
+// removed is what the last trim's row says it removed, as a node reads it ([statelog.RemovedOf]).
+func (w *fleetWorld) removed(_ context.Context, created time.Time, last uint64) (statelog.Removed, error) {
+	switch {
+	case w.floorDown:
+		if w.floorAsked != nil {
+			w.floorAsked()
+		}
+		return statelog.Removed{}, errUnread
+	case w.floorBy == "" || !sameLog(w.floor.created, created):
+		return statelog.Removed{}, nil
+	case w.floor.seq > last:
+		return statelog.Removed{Unstated: true}, nil
+	}
+	return statelog.Removed{Below: w.floor.seq + 1, LastAt: w.floor.stored, LeftAt: w.floor.left}, nil
+}
+
+func (w *fleetWorld) trimWord() statelog.TrimWord {
+	return statelog.TrimWord{Of: w.removed, Exact: true}
 }
 
 // floor is what a trim of the log created then publishes from rows that stand at a.
@@ -1642,9 +1713,20 @@ func (w *fleetWorld) truths() []*fleetNode {
 	return out
 }
 
-// shorten is the log restored to recs, under every node: one whose rows go on past them holds
-// a history the log lost, until it re-anchors or takes another's rows.
+// alikeUpTo is how many records two logs begin with alike.
+func alikeUpTo(a, b []fleetRecord) int {
+	for i := range min(len(a), len(b)) {
+		if !a[i].at.Equal(b[i].at) {
+			return i
+		}
+	}
+	return min(len(a), len(b))
+}
+
+// shorten is the log restored to recs, under every node: one whose rows go on past what they are of holds
+// a history the log lost, until it re-anchors, takes another's rows or a longer copy brings it all back.
 func (w *fleetWorld) shorten(recs []fleetRecord, ids map[string]uint64, first uint64) {
+	was := slices.Clone(w.log.recs)
 	w.log.recs, w.log.ids, w.log.first = recs, ids, first
 	created, _ := w.log.CreatedAt(w.t.Context())
 	if !w.floorStays && sameLog(w.floor.created, created) {
@@ -1656,22 +1738,21 @@ func (w *fleetWorld) shorten(recs []fleetRecord, ids map[string]uint64, first ui
 			w.floor, w.floorBy = w.floors[last].fleetStands, w.floors[last].by
 		}
 	}
-	for _, m := range w.nodes {
-		if m.wentOn > uint64(len(recs)) {
+	for _, m := range slices.Concat(w.nodes, w.copies) {
+		if !m.astray {
+			m.line = was
+		}
+		same := uint64(alikeUpTo(m.line, recs))
+		cp, _ := m.checkpoint(w.t.Context())
+		if m.wentOn > same {
 			m.wentOn = 0
 		}
-		cp, _ := m.checkpoint(w.t.Context())
-		if last := uint64(len(recs)); m.astray {
-			m.shared = min(m.shared, last)
-		} else if m.keyed(created) && max(cp.At.Seq, cp.Opener.Seq) > last {
-			m.astray, m.shared = true, last
+		if m.astray = m.keyed(created) && max(cp.At.Seq, cp.Opener.Seq) > same; m.astray {
+			m.shared = same
 		}
-		m.build()
 	}
-	for _, m := range w.copies {
-		if cp, _ := m.checkpoint(w.t.Context()); m.keyed(created) && max(cp.At.Seq, cp.Opener.Seq) > uint64(len(recs)) {
-			m.astray, m.shared = true, min(m.shared, uint64(len(recs)))
-		}
+	for _, m := range w.nodes {
+		m.build()
 	}
 }
 

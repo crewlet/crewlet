@@ -16,17 +16,16 @@ import (
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
-// raiseDoc is a company with Datadog provisioned and the SRE on it at the
-// Standard Role.
+// raiseDoc is a company with AWS provisioned and the SRE on it at
+// Operate.
 const raiseDoc = `{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "integrations": {"datadog": {"enabled": true, "route_to": "sre",
-    "webhook_token": "${DATADOG_WEBHOOK_TOKEN}", "provisioning": {"site": "datadoghq.com",
-    "api_key": "${DATADOG_API_KEY}", "app_key": "${DATADOG_APP_KEY}"}}},
+  "integrations": {"aws": {"enabled": true, "provisioning": {
+    "slug": "acme", "home_region": "us-east-2", "certificate_authority": "${AWS_CERTIFICATE_AUTHORITY}"}}},
   "roles": [
     {"name": "SRE", "handle": "sre", "llm": "zulu",
-     "integrations": {"datadog": {"enabled": true, "role": "role-std"}}},
+     "integrations": {"aws": {"enabled": true, "level": "operate"}}},
     {"name": "Owner", "handle": "owner", "kind": "human"}
   ]
 }`
@@ -46,18 +45,18 @@ func adminPerson() iam.Principal {
 		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 }
 
-// toRole sets the SRE's Datadog role on a seat entity.
-func toRole(level string) func(map[string]any) {
+// toLevel sets the SRE's AWS level on a seat entity.
+func toLevel(level string) func(map[string]any) {
 	return func(entity map[string]any) {
 		in, _ := entity["integrations"].(map[string]any)
-		dd, _ := in["datadog"].(map[string]any)
-		dd["role"] = level
+		at, _ := in["aws"].(map[string]any)
+		at["level"] = level
 	}
 }
 
 // A RAISE WRITTEN THROUGH THE DOCUMENT IS A PERSON'S, AS IT IS ON THE TAB (D10).
 //
-// The SRE moved to another Datadog role through its seat's own write: with no
+// The SRE moved to another AWS level through its seat's own write: with no
 // vendor to say the role does not administer, the write is judged a raise, so
 // an administrator's machine token is refused it (naming the seat's lane) and
 // nothing is written, while the same write from a person at a keyboard lands.
@@ -70,18 +69,18 @@ func TestARaiseThroughTheDocumentNeedsAPerson(t *testing.T) {
 	s := newSurface(t)
 	base := s.seed(t, raiseDoc)
 
-	res := putEntityAs(t, s, adminToken(), "roles", "sre", toRole("role-admin"), "")
+	res := putEntityAs(t, s, adminToken(), "roles", "sre", toLevel("administer"), "")
 	body := decode(t, res)
 	if res.Code != http.StatusForbidden || body["error"] != string(httpjson.CodeTokenRefused) {
 		t.Fatalf("a token's raise = %d %v, want 403 token_refused", res.Code, body)
 	}
 	if raises, _ := body["raises"].([]any); len(raises) != 1 {
-		t.Errorf("the refusal names %v, want the SRE's Datadog", body["raises"])
+		t.Errorf("the refusal names %v, want the SRE's AWS", body["raises"])
 	}
 	if rev, _, _ := s.active(t.Context()); rev.ID != base {
 		t.Fatal("a refused raise wrote a revision")
 	}
-	if res := putEntityAs(t, s, adminToken(), "roles", "sre", toRole("role-admin"),
+	if res := putEntityAs(t, s, adminToken(), "roles", "sre", toLevel("administer"),
 		"?dry_run=true"); res.Code/100 != 2 {
 		t.Errorf("a token's check of a raise = %d %s, want it answered", res.Code, res.Body)
 	}
@@ -90,7 +89,7 @@ func TestARaiseThroughTheDocumentNeedsAPerson(t *testing.T) {
 	}, ""); res.Code/100 != 2 {
 		t.Errorf("a token's write that raises nobody = %d %s", res.Code, res.Body)
 	}
-	if res := putEntityAs(t, s, adminPerson(), "roles", "sre", toRole("role-admin"),
+	if res := putEntityAs(t, s, adminPerson(), "roles", "sre", toLevel("administer"),
 		""); res.Code/100 != 2 {
 		t.Errorf("a person's raise = %d %s, want it written", res.Code, res.Body)
 	}
@@ -112,7 +111,7 @@ func TestTheSurfaceAsksTheDeciderItIsGiven(t *testing.T) {
 	}
 	s := newSurfaceWith(t, func(o *configapi.Options) { o.Raises = ordinary })
 	s.seed(t, raiseDoc)
-	if res := putEntityAs(t, s, adminToken(), "roles", "sre", toRole("role-ro"),
+	if res := putEntityAs(t, s, adminToken(), "roles", "sre", toLevel("read"),
 		""); res.Code/100 != 2 {
 		t.Fatalf("a move the decider finds ordinary = %d %s", res.Code, res.Body)
 	}

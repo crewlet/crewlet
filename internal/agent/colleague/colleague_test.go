@@ -11,12 +11,12 @@ import (
 func corpus() []colleague.Seat {
 	return []colleague.Seat{
 		{Handle: "agent-ceo", Name: "Agent CEO", Kind: "agent",
-			External: map[string]string{"slack": "U0CEO"}},
+			External: []colleague.Account{{At: "slack", ID: "U0CEO"}}},
 		{Handle: "agent-cto", Name: "Agent CTO", Kind: "agent"},
 		{Handle: "eng-lead", Name: "Engineering Lead", Kind: "agent"},
 		{Handle: "blog-editor", Name: "Blog Editor", Kind: "agent"},
 		{Handle: "founder", Name: "Founder", Kind: "human",
-			External: map[string]string{"slack": "U0FOUNDER", "jira": "acct:9"}},
+			External: []colleague.Account{{At: "slack", ID: "U0FOUNDER"}, {At: "jira", ID: "acct:9"}}},
 		{Handle: "yazilim", Name: "Yazılım Mühendisi", Kind: "agent"},
 	}
 }

@@ -37,6 +37,7 @@ import (
 	"github.com/crewlet/crewlet/internal/backupschedule"
 	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/screen"
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/codesearch"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -61,12 +62,15 @@ import (
 	personinbox "github.com/crewlet/crewlet/internal/inbox" // a PERSON'S, apart from the seat's (internal/agent/inbox)
 	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/issuercheck"
 	"github.com/crewlet/crewlet/internal/issuereport"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/node"
+	"github.com/crewlet/crewlet/internal/nodelog"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -85,6 +89,7 @@ import (
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/secrets"
+	"github.com/crewlet/crewlet/internal/selfprofile"
 	"github.com/crewlet/crewlet/internal/setup"
 	sshint "github.com/crewlet/crewlet/internal/ssh"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -137,10 +142,9 @@ type Engine struct {
 	// boxSupply replaces what the vendors put in a seat's box, for a test;
 	// nil is theirs ([Engine.boxDefaults]).
 	boxSupply func(c *config.Company, handle string) []seataccess.BoxDefault
-	// githubPulls reads a pull request for a chat link's preview through the
-	// agents' apps the participant lookup uses, rebuilt with it and emptied
-	// when GitHub is retired. See githubpulls.go.
-	githubPulls githubPullReader
+	// codeHosts are the company's code hosts, each wired with the agents'
+	// accounts there as its integration is, and gone with it.
+	codeHosts codehost.Hosts
 	// changePoll is where the poll of open changes stopped (ADR-0121).
 	changePoll changePoll
 	// tokenWaits is what this node's polls have said of running jobs whose
@@ -203,11 +207,6 @@ type Engine struct {
 	// postures are the seats' live facts an item's flow reads
 	// ([Engine.UsePostures]); atomic, like grantSaver.
 	postures atomic.Pointer[worklet.Postures]
-
-	// seatAccessPending is why the migration onto per-seat access left each
-	// integration (by integration.Kind) unmigrated on its last attempt, for
-	// the access pass's finding ([Engine.MigrateSeatAccess]).
-	seatAccessPending sync.Map
 
 	// offers is each integration's per-seat offer, read live from its vendor
 	// and reused per revision ([Engine.seatOffers]).
@@ -463,6 +462,11 @@ type Engine struct {
 	// published on its status record.
 	machine machineMeter
 
+	// runningHere is what runs on that machine, for everybody who asks at once ([Engine.ownPrograms]).
+	runningHere shared[machine.Programs]
+	// profiling is what this engine is busy with, likewise ([Engine.ownProfile]).
+	profiling shared[selfprofile.Profile]
+
 	// errorCounts is what this node logged at error, by name, over the last hour
 	// (errorcounts.go), published on its status record.
 	errorCounts errorCounts
@@ -532,14 +536,17 @@ type Engine struct {
 	// ([Engine.executorMediaRead]).
 	keptAtText atomic.Pointer[string]
 
-	// hostRuns is the kinds of run the node's first company makes in boxes on
-	// its own host (config.Company.HostRuns), fixed for the process as
-	// the lines sized from them are ([Engine.holdHostRuns]).
-	hostRuns atomic.Pointer[[]config.HostRun]
+	// companyWork is what the node's first company has it run beside the engine,
+	// fixed for the process as the lines sized from it are
+	// ([Engine.holdCompanyWork]).
+	companyWork atomic.Pointer[companyWork]
 
 	// boxMemory is the room the node has for its boxes and what it sized it by
 	// ([Engine.limitMemory]), nil until its first company's lines are sized.
 	boxMemory atomic.Pointer[boxMemory]
+	// questionOnLine is whether a box that Ask Crewlet answers from has the memory that
+	// the node keeps for one ([Engine.roomForQuestion]).
+	questionOnLine atomic.Bool
 	// readingsBudget is the most bytes the readings of its runs hold at
 	// once, sized with its lines ([Engine.limitMemory]); zero until they are.
 	readingsBudget atomic.Int64
@@ -609,6 +616,10 @@ type Engine struct {
 	// issuerChecked is the duty that asks the issuer again whether its sign-ins stand
 	// ([Engine.IssuerChecks]), nil on a node with no issuer.
 	issuerChecked atomic.Pointer[issuerChecked]
+
+	// issuerWatch is this node's view of whether any node still does
+	// ([Engine.IssuerWatch]), nil on one that serves no API.
+	issuerWatch atomic.Pointer[issuercheck.Watch]
 
 	// sandboxWaiter is this node's completion poll, for the boxes it launched,
 	// which also claims the launch-node watch ([sandbox.Waiter]). It starts
@@ -883,6 +894,8 @@ type Engine struct {
 	// settingsFile is [Options.SettingsFile], and askedMode [Options.AskedMode].
 	settingsFile *SettingsFile
 	askedMode    statelog.MaintenanceMode
+	// nodeLog is [Options.Log].
+	nodeLog *nodelog.Log
 
 	// stopEstate withdraws this data node as an estate server, nil where it
 	// serves none ([Engine.serveEstate]).
@@ -934,8 +947,13 @@ type Engine struct {
 	// collector's duty (objects.go).
 	objects *objectStore
 
-	// modules is the packages of the company's modules ([Engine.Modules]).
-	modules *modulekeep.Packages
+	// modules is the packages of the company's modules ([Engine.Modules]), programs
+	// the host that runs the programs in them, made as it is first needed, and
+	// preparing what readies the company's next questions ahead of them: those
+	// programs, compiled (moduleprograms.go), and the image of Ask Crewlet's box.
+	modules   *modulekeep.Packages
+	programs  func() programHost
+	preparing sync.WaitGroup
 
 	// uploads is this node's artifact upload and publish pipeline, built on
 	// first use (artifactupload.go).
@@ -1491,6 +1509,9 @@ type Options struct {
 	// start is judged. Nil for an engine that was started with none, as a test's is.
 	SettingsFile *SettingsFile
 
+	// Log is the copy this node keeps of its log, for whoever asks what it logged ([FleetNodes.Log]). Nil keeps none.
+	Log *nodelog.Log
+
 	// Recovered is called once from New between the two halves of a boot, on
 	// every boot that gets that far. Nil calls nothing.
 	//
@@ -1641,6 +1662,11 @@ type Options struct {
 	// debug.SetMemoryLimit, so a case reads the limit its node would set; nil
 	// sets it, but in a test binary, which no case's figure may limit.
 	setMemoryLimit func(int64) int64
+
+	// programs is what runs the programs of the company's modules in place of
+	// this node's own host, nil for that, so a case reads which ones an engine
+	// compiles and ends.
+	programs func() programHost
 
 	// compactorEstate stands between the Gitlet compactor and the router's
 	// code seam it lists and proposes through ([gitletcompact.Options.Estate]),
@@ -2066,7 +2092,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	}
 	e.nextStart, e.hasParent = opts.NextStart, opts.HasParent
 	e.goesDown, e.closes = opts.GoesDown, opts.Closes
-	e.settingsFile, e.askedMode = opts.SettingsFile, opts.AskedMode
+	e.settingsFile, e.askedMode, e.nodeLog = opts.SettingsFile, opts.AskedMode, opts.Log
 	// On the engine's clock, which a test may pin after New.
 	e.ledger = fleet.NewLedger(e.now)
 	e.ledger.OnRunning(e.statusRowsMoved)
@@ -2358,6 +2384,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
 	if err := e.startObjects(opts.Bootstrap.Store.Path); err != nil {
 		return nil, err
+	}
+	if opts.programs != nil {
+		e.programs = opts.programs
 	}
 
 	// The core runtime, on every data node and before anything derived from a
@@ -3621,6 +3650,8 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.mintFindings.stop()
 	e.stopAtlasCollect()
 	e.stopAtlasWake()
+	// Once every tool, pass and collection that asks one has ended.
+	e.stopPrograms()
 	// After the integration loop, which runs the passes asking for a
 	// re-activation: disarming first would let a pass arm one more on a node that
 	// is shutting down.

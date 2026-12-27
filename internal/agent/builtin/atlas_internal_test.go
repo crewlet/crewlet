@@ -17,7 +17,7 @@ import (
 // as a colleague's.
 func TestAVendorsListingInTheAtlasIsAnOutsidePartysText(t *testing.T) {
 	t.Parallel()
-	listed := atlas.Entry{Sources: []atlas.Source{atlas.SettingsSource("r1"), atlas.IntegrationSource("cloudflare")}}
+	listed := atlas.Entry{Sources: []atlas.Source{atlas.SettingsSource("r1"), atlas.IntegrationSource("aws")}}
 	declared := atlas.Entry{Sources: []atlas.Source{atlas.SettingsSource("r1")}}
 	for _, c := range []struct {
 		entry atlas.Entry

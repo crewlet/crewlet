@@ -30,21 +30,13 @@ func TestRecognisedServersReadTheirOwnKeys(t *testing.T) {
 		server config.MCPServer
 		want   []config.BoundSeatKey
 	}{
-		"Datadog's remote server": {remote("dd", "https://mcp.datadoghq.com/v1/mcp"),
-			[]config.BoundSeatKey{bound("datadog", "APP_KEY", "DD_APPLICATION_KEY", "")}},
-		"Datadog's remote server on another site": {remote("dd", "https://mcp.us5.datadoghq.com/v1/mcp"),
-			[]config.BoundSeatKey{bound("datadog", "APP_KEY", "DD_APPLICATION_KEY", "")}},
-		"Datadog's government site": {remote("dd", "https://mcp.ddog-gov.com/v1/mcp"),
-			[]config.BoundSeatKey{bound("datadog", "APP_KEY", "DD_APPLICATION_KEY", "")}},
-		"Datadog's EU site": {remote("dd", "https://mcp.datadoghq.eu/v1/mcp"),
-			[]config.BoundSeatKey{bound("datadog", "APP_KEY", "DD_APPLICATION_KEY", "")}},
-		// A SEAT'S KEY GOES ONLY TO A DATADOG SITE: a host that merely
-		// contains a site's name is somebody else's server.
-		"a host that ends in a site's name":  {remote("dd", "https://mcp.datadoghq.com.example.net/v1/mcp"), nil},
-		"a host that contains a site's name": {remote("dd", "https://evil-datadoghq.com/v1/mcp"), nil},
-		"a site's name as a subdomain":       {remote("dd", "https://datadoghq.evil.example/v1/mcp"), nil},
 		"GitHub's remote server": {remote("gh", "https://api.githubcopilot.com/mcp/"),
 			[]config.BoundSeatKey{bound("github", "APP_TOKEN", "Authorization", "Bearer ")}},
+		// A SEAT'S TOKEN GOES ONLY TO THE VENDOR'S OWN HOST: one that merely
+		// contains its name is somebody else's server.
+		"a host that ends in the vendor's name":  {remote("gh", "https://api.githubcopilot.com.example.net/mcp"), nil},
+		"a host that contains the vendor's name": {remote("gh", "https://evil-api.githubcopilot.com/mcp"), nil},
+		"the vendor's name as a subdomain":       {remote("gh", "https://api.githubcopilot.com.evil.example/mcp"), nil},
 		"GitHub's local server": {stdio("gh", "docker", "run", "-i", "ghcr.io/github/github-mcp-server"),
 			[]config.BoundSeatKey{bound("github", "APP_TOKEN", "GITHUB_PERSONAL_ACCESS_TOKEN", "")}},
 		"glab": {stdio("gl", "glab", "mcp", "serve"),
@@ -66,7 +58,7 @@ func TestRecognisedServersReadTheirOwnKeys(t *testing.T) {
 			t.Errorf("%s: bindings %+v, want %+v", name, got, tc.want)
 		}
 	}
-	shared := remote("dd", "https://mcp.datadoghq.com/v1/mcp")
+	shared := stdio("code", "glab", "mcp", "serve")
 	shared.Shared = org.On()
 	if got := shared.SeatBindings(); got != nil {
 		t.Errorf("a shared server reads a seat's credential: %+v", got)
@@ -173,8 +165,8 @@ func TestTheSeatsCredentialIsBoundToEveryServerThatReadsIt(t *testing.T) {
 // one it recognises, one that declares, and a shared one are not.
 func TestUnboundSeatServersAreTheOnesThatActAsNobody(t *testing.T) {
 	t.Parallel()
-	declared := stdio("datadog", "my-dd")
-	declared.SeatCredentials = []config.SeatCredential{{Kind: "datadog", Key: "DD_KEY"}}
+	declared := stdio("github", "my-github")
+	declared.SeatCredentials = []config.SeatCredential{{Kind: "github", Key: "GH_KEY"}}
 	shared := stdio("jira", "my-jira")
 	shared.Shared = org.On()
 	cfg := &config.Company{MCPServers: []config.MCPServer{
@@ -182,7 +174,7 @@ func TestUnboundSeatServersAreTheOnesThatActAsNobody(t *testing.T) {
 		stdio("slack", "npx", "slack-mcp-server"),
 	}}
 	for kind, want := range map[string][]string{
-		"gitlab": {"gitlab"}, "atlassian": {"confluence"}, "datadog": nil, "slack": nil,
+		"gitlab": {"gitlab"}, "atlassian": {"confluence"}, "github": nil, "slack": nil,
 	} {
 		if got := cfg.UnboundSeatServers(kind); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: unbound %v, want %v", kind, got, want)
@@ -201,19 +193,19 @@ func TestAnExternalCredentialIsBoundFromWhereTheSeatNamesIt(t *testing.T) {
 	cfg := &config.Company{
 		Name: "acme",
 		Integrations: config.Integrations{
-			Slack:   &config.Slack{},
-			Datadog: &config.Datadog{},
+			Slack:  &config.Slack{},
+			GitLab: &config.GitLab{},
 		},
 		MCPServers: []config.MCPServer{
 			stdio("chat", "npx", "-y", "slack-mcp-server@latest", "--transport", "stdio"),
-			remote("dd", "https://mcp.datadoghq.com/v1/mcp"),
+			stdio("code", "glab", "mcp", "serve"),
 		},
 		Roles: []config.Role{{
 			Name: "SRE", Handle: "sre",
-			MCPEnv: map[string]map[string]string{"dd": {"DD_APPLICATION_KEY": "${SRE_OWN_DD_KEY}"}},
+			MCPEnv: map[string]map[string]string{"code": {"GITLAB_TOKEN": "${SRE_OWN_GITLAB_TOKEN}"}},
 			Integrations: config.RoleIntegrations{
-				Slack:   &config.RoleSlack{Enabled: &on, BotToken: "${SRE_SLACK_TOKEN}"},
-				Datadog: &config.RoleDatadog{Enabled: &on},
+				Slack:  &config.RoleSlack{Enabled: &on, BotToken: "${SRE_SLACK_TOKEN}"},
+				GitLab: &config.RoleGitLab{Enabled: &on},
 			},
 		}},
 	}
@@ -228,8 +220,8 @@ func TestAnExternalCredentialIsBoundFromWhereTheSeatNamesIt(t *testing.T) {
 	if got := sre.MCPEnv["chat"]["SLACK_MCP_XOXB_TOKEN"]; got != "${SRE_SLACK_TOKEN}" {
 		t.Errorf("the Slack server reads %q, want the seat's own bot token", got)
 	}
-	if got := sre.MCPEnv["dd"]["DD_APPLICATION_KEY"]; got != "${SRE_OWN_DD_KEY}" {
-		t.Errorf("the Datadog server reads %q, want the seat's own value left alone", got)
+	if got := sre.MCPEnv["code"]["GITLAB_TOKEN"]; got != "${SRE_OWN_GITLAB_TOKEN}" {
+		t.Errorf("the GitLab server reads %q, want the seat's own value left alone", got)
 	}
 }
 
@@ -241,31 +233,28 @@ func TestAnExternalCredentialIsBoundFromWhereTheSeatNamesIt(t *testing.T) {
 func TestASeatsBlockForAnUnsavedEntryIsTheOneItsSaveBinds(t *testing.T) {
 	t.Parallel()
 	on, off := true, false
-	declared := stdio("metrics", "my-datadog-server")
-	declared.SeatCredentials = []config.SeatCredential{{Kind: "datadog", Key: "DD_APPLICATION_KEY"}}
+	declared := stdio("code", "my-gitlab-server")
+	declared.SeatCredentials = []config.SeatCredential{{Kind: "gitlab", Key: "GL_TOKEN"}}
 	cfg := &config.Company{
 		Name: "acme",
 		Integrations: config.Integrations{
-			Cloudflare: &config.Cloudflare{Enabled: true, Provisioning: &config.CloudflareProvisioning{
-				AccountID: "0123456789abcdef0123456789abcdef", APIToken: "${CLOUDFLARE_API_TOKEN}"}},
-			Datadog: &config.Datadog{Enabled: true, Provisioning: &config.DatadogProvisioning{
-				Site: "datadoghq.com", APIKey: "${DD_API_KEY}", AppKey: "${DD_APP_KEY}"}},
+			GitLab: &config.GitLab{Enabled: true, URL: "https://gitlab.example.com",
+				Provisioning: &config.GitLabProvisioning{Group: "acme"}},
 		},
 		Roles: []config.Role{
-			{Name: "SRE", Handle: "sre", MCPEnv: map[string]map[string]string{"cloudflare": {"X-Team": "edge"}},
+			{Name: "SRE", Handle: "sre", MCPEnv: map[string]map[string]string{"gitlab": {"GITLAB_HOST": "gitlab.example.com"}},
 				Integrations: config.RoleIntegrations{
-					Cloudflare: &config.RoleCloudflare{Enabled: &on}, Datadog: &config.RoleDatadog{Enabled: &on}}},
+					GitLab: &config.RoleGitLab{Enabled: &on}}},
 			{Name: "Designer", Handle: "designer", Integrations: config.RoleIntegrations{
-				Cloudflare: &config.RoleCloudflare{Enabled: &off}, Datadog: &config.RoleDatadog{Enabled: &off}}},
+				GitLab: &config.RoleGitLab{Enabled: &off}}},
 		},
 	}
 	for _, tc := range []struct {
 		entry      config.MCPServer
 		key, bound string
 	}{
-		{remote("cloudflare", "https://mcp.cloudflare.com/mcp"), "Authorization",
-			"Bearer ${" + envref.SealedName("cloudflare", "API_TOKEN", "sre") + "}"},
-		{declared, "DD_APPLICATION_KEY", "${" + envref.SealedName("datadog", "APP_KEY", "sre") + "}"},
+		{stdio("gitlab", "glab", "mcp", "serve"), "GITLAB_TOKEN", "${" + envref.SealedName("gitlab", "TOKEN", "sre") + "}"},
+		{declared, "GL_TOKEN", "${" + envref.SealedName("gitlab", "TOKEN", "sre") + "}"},
 	} {
 		got := cfg.SeatToolEnv(&tc.entry, "sre")
 		if got[tc.key] != tc.bound {
@@ -284,7 +273,7 @@ func TestASeatsBlockForAnUnsavedEntryIsTheOneItsSaveBinds(t *testing.T) {
 			t.Errorf("%s: a seat that is off was bound: %v", tc.entry.Name, got)
 		}
 	}
-	if got := cfg.SeatToolEnv(new(remote("cloudflare", "https://mcp.cloudflare.com/mcp")), "sre"); got["X-Team"] != "edge" {
+	if got := cfg.SeatToolEnv(new(stdio("gitlab", "glab", "mcp", "serve")), "sre"); got["GITLAB_HOST"] != "gitlab.example.com" {
 		t.Errorf("the seat's own value was dropped: %v", got)
 	}
 	if len(cfg.MCPServers) != 0 {

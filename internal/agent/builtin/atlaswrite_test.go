@@ -758,7 +758,7 @@ func TestConfirmingAContestedValueSettlesIt(t *testing.T) {
 	service := atlas.MustRef(atlas.KindService, "checkout-api")
 	mustWrite(t, w[builtin.AtlasAddEntryTool], map[string]any{"kind": "service", "key": "checkout-api",
 		"name": "Checkout"})
-	reported, err := atlas.Says(service, atlas.FactName, "Checkout API", atlas.IntegrationSource("datadog"),
+	reported, err := atlas.Says(service, atlas.FactName, "Checkout API", atlas.IntegrationSource("google_cloud"),
 		atlasWriteAt.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
@@ -1021,7 +1021,7 @@ func TestAnAtlasWriteWaitsOnTheSourceThatDescribesItsEntry(t *testing.T) {
 		return gather.Sources{Log: ledger, Integrations: downIntegrations{}}
 	})
 	mustWrite(t, w[builtin.AtlasAddEntryTool], map[string]any{"kind": "service", "key": "ledger"})
-	got, _ := atlasCall(t, w[builtin.AtlasAddEntryTool], map[string]any{"kind": string(atlas.KindAccount), "key": "cloudflare/acme"})
+	got, _ := atlasCall(t, w[builtin.AtlasAddEntryTool], map[string]any{"kind": string(atlas.KindAccount), "key": "aws/acme"})
 	if waits, said := unreadBy(got); !waits || !strings.Contains(said, "the integrations' status") {
 		t.Errorf("an account added with the integrations' status down = %q (%v), told a person %q; "+
 			"want it to wait on that status by name", got.Output, got.Cause, said)

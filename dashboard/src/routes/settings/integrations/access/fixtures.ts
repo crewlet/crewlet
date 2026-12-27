@@ -1,13 +1,12 @@
 /**
  * Per-seat access answers as the engine sends them, for the Agents tab's
- * suites: Acme's Datadog (SRE on the Datadog Admin Role, its tool live,
- * the rest off), its GitHub (every agent on, with the app permissions its
+ * suites: a made-up module's Pager (SRE an Admin, its tool live, the rest
+ * off), Acme's GitHub (every agent on, with the app permissions its
  * old tier registered), its GitLab (Dev a Developer in a group that lists no
- * projects), its Cloudflare (SRE able to purge, the rest off), its Expo (QA's
- * robot a Developer, the rest off), its DigitalOcean (SRE's token at Operate,
- * the rest off), its Scaleway (SRE operating the production project, PM off),
- * its AWS (SRE's role on Operate, the rest off) and its Google Cloud (SRE an
- * Operator on production, the rest off), built from the fields a case names.
+ * projects), its robots module (SRE able to build, the rest off), its
+ * cloud module (SRE operating the production project, PM off), its AWS (SRE's role on Operate,
+ * the rest off) and its Google Cloud (SRE an Operator on production, the rest
+ * off), built from the fields a case names.
  *
  * Times are relative to the moment the fixture is built, so "1d ago" reads
  * the same on every run.
@@ -21,27 +20,33 @@ import type {
   AccessIdentityGuide,
   AccessIdentityMode,
   AccessIdentityStatus,
-  AccessLaneKey,
   AccessOptions,
   AccessSeat,
   AccessSeatLane,
 } from "~/contract/access.ts";
-import { lanesOf, type HandoffStep, type Lane } from "./logic.ts";
+import { lanesOf, type Lane } from "./logic.ts";
 
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
 
 export const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 
-const DATADOG_OPTIONS: AccessOptions = {
-  lane: "datadog",
-  tool_server: "datadog",
+/**
+ * An installed module's lane, whose levels its own program lists. No app is
+ * called this, so the suites that only need an example outlive every one.
+ */
+export const PAGER = "pager";
+
+const PAGER_OPTIONS: AccessOptions = {
+  lane: PAGER,
+  tool_server: "pager",
   live: true,
+  levelled: true,
   rotatable: true,
   levels: [
-    { id: "r-ro", name: "Datadog Read Only Role" },
-    { id: "r-std", name: "Datadog Standard Role" },
-    { id: "r-admin", name: "Datadog Admin Role", administers: true },
+    { id: "r-ro", name: "Read Only" },
+    { id: "r-std", name: "Standard" },
+    { id: "r-admin", name: "Admin", administers: true },
     { id: "r-sre", name: "SRE Responder", custom: true },
   ],
 };
@@ -81,147 +86,76 @@ const GITLAB_OPTIONS: AccessOptions = {
 };
 
 /**
- * Cloudflare's four fixed levels, each a set of permission groups the engine
- * resolves, with the engine's notes; Secure waits on groups the provisioner
- * token does not hold.
+ * An installed module's four levels, with the notes of its definition; Secure
+ * waits on what the company's own key may not do yet.
  */
-const CLOUDFLARE_OPTIONS: AccessOptions = {
-  lane: "cloudflare",
-  tool_server: "cloudflare",
+const ROBOTS_OPTIONS: AccessOptions = {
+  lane: "robots",
+  tool_server: "robots",
   live: false,
   rotatable: true,
+  levelled: true,
   levels: [
     {
       id: "read",
       name: "Read",
-      note: "Reads zones, zone settings, DNS, cache rules, transform rules, firewall and WAF rules, IP lists, SSL and analytics.",
+      note: "Reads projects, builds and their logs, artifacts, schedules, queues and usage.",
     },
     {
       id: "operate",
       name: "Operate",
-      note: "Everything Read does, plus purging the cache and editing cache rules.",
+      note: "Everything Read does, plus starting and stopping builds.",
     },
     {
       id: "configure",
       name: "Configure",
-      note: "Everything Operate does, plus editing transform rules, compression rules and every zone setting, the SSL mode and security level included.",
+      note: "Everything Operate does, plus editing schedules, queues and every project setting, the default branch included.",
     },
     {
       id: "secure",
       name: "Secure",
       administers: true,
-      note: "Everything Configure does, plus editing the zones' WAF rules and the account's IP lists. It can leave access behind that outlives the agent's token: an allow or skip rule, or an address added to an IP list.",
+      note: "Everything Configure does, plus managing members and shared secrets. It can leave access behind that outlives the agent's token: a member it added, or a secret it shared with another project of the company.",
       unavailable:
-        "The Secure level is unavailable until the provisioner token holds Zone WAF: Edit and Account Filter Lists: Edit",
+        "The Secure level is unavailable until the admin key may manage members and shared secrets",
     },
   ],
 };
 
-/** Expo's four levels, each a set of Expo permissions named for the Expo role that holds them. */
-const EXPO_TOKENS_PAGE = "https://expo.dev/accounts/acme/settings/access-tokens";
+/** The cloud module's two projects, by the IDs it stores, and the names a person reads. */
+export const CLOUD_PROD = "11111111-1111-4111-8111-111111111111";
+export const CLOUD_STAGING = "22222222-2222-4222-8222-222222222222";
 
-/** Scaleway's two projects, by the IDs a policy names, and the names a person reads. */
-export const SCW_PROD = "11111111-1111-4111-8111-111111111111";
-export const SCW_STAGING = "22222222-2222-4222-8222-222222222222";
-
-/** Scaleway's three fixed levels, each a set of Scaleway permission sets the engine grants. */
-const SCALEWAY_OPTIONS: AccessOptions = {
-  lane: "scaleway",
-  tool_server: "scaleway",
+/** A module whose agents each reach the projects a person chooses, at one of three levels. */
+const CLOUD_OPTIONS: AccessOptions = {
+  lane: "cloud",
   live: false,
+  levelled: true,
+  scope_words: { label: "Projects", one: "project" },
   rotatable: true,
   levels: [
     {
       id: "read",
       name: "Read",
-      note: "Reads servers, storage, networks, DNS and databases in its projects, plus the audit trail across the organization.",
+      note: "Reads what its projects hold.",
     },
     {
       id: "operate",
       name: "Operate",
-      note: "Also restarts servers and changes firewalls, IPs, load balancers and private networks in its projects.",
+      note: "Also restarts what runs in its projects.",
     },
     {
       id: "administer",
       name: "Administer",
       administers: true,
-      note: "Also creates, rebuilds and deletes servers, disks, databases, Kubernetes clusters and registry images, and can leave access behind in them: SSH keys and startup scripts on servers, database users, kubeconfigs with the cluster's admin token, and public images. When you take this level away, rotate what it could reach.",
+      note: "Also creates and deletes what its projects hold.",
     },
   ],
   scoped: true,
   scope_live: true,
   scope_required: true,
-  scope: [SCW_PROD, SCW_STAGING],
-  scope_names: { [SCW_PROD]: "acme-prod", [SCW_STAGING]: "acme-staging" },
-};
-
-const EXPO_OPTIONS: AccessOptions = {
-  lane: "expo",
-  live: false,
-  rotatable: true,
-  releasable: true,
-  action_url: EXPO_TOKENS_PAGE,
-  levels: [
-    { id: "viewer", name: "Viewer", note: "View all projects" },
-    {
-      id: "runner",
-      name: "Runner",
-      note: "View all projects and perform low-risk actions on them",
-    },
-    { id: "developer", name: "Developer" },
-    { id: "release_manager", name: "Release Manager" },
-  ],
-};
-
-/**
- * DigitalOcean's three levels over a few of its scope picker's sections, each
- * level holding the one before it. With `refused` and `unneeded` they cover
- * every scope of those sections, as the engine's lists cover the whole picker.
- */
-const DO_READ = [
-  "account:read",
-  "droplet:read",
-  "firewall:read",
-  "kubernetes:read",
-  "project:read",
-  "snapshot:read",
-];
-const DO_OPERATE = [
-  ...DO_READ,
-  "droplet:create",
-  "droplet:update",
-  "droplet:delete",
-  "firewall:create",
-  "firewall:update",
-  "firewall:delete",
-  "kubernetes:create",
-  "kubernetes:update",
-  "kubernetes:delete",
-  "project:assign_resource",
-  "snapshot:delete",
-];
-export const DO_TOKENS_PAGE = "https://cloud.digitalocean.com/account/api/tokens";
-
-const DIGITALOCEAN_OPTIONS: AccessOptions = {
-  lane: "digitalocean",
-  tool_server: "digitalocean",
-  live: false,
-  rotatable: true,
-  action_url: DO_TOKENS_PAGE,
-  vendor_account: "acme",
-  levels: [
-    { id: "read", name: "Read", grants: DO_READ },
-    { id: "operate", name: "Operate", grants: DO_OPERATE },
-    {
-      id: "administer",
-      name: "Administer",
-      administers: true,
-      note: "Can download cluster credentials, read database passwords and open consoles on Droplets and apps.",
-      grants: [...DO_OPERATE, "droplet:admin", "kubernetes:access_cluster"],
-    },
-  ],
-  refused: ["billing:read", "security:read", "security:create", "ssh_key:create"],
-  unneeded: ["genai:read", "genai:create", "project:create", "project:update", "project:delete"],
+  scope: [CLOUD_PROD, CLOUD_STAGING],
+  scope_names: { [CLOUD_PROD]: "acme-prod", [CLOUD_STAGING]: "acme-staging" },
 };
 
 /** AWS's three fixed levels, each Crewlet's own customer managed policy, attached additively. */
@@ -280,10 +214,11 @@ const GOOGLE_CLOUD_OPTIONS: AccessOptions = {
   scope_required: true,
 };
 
-const laneOf = (options: AccessOptions): Lane =>
+/** One lane of an answer; `name` is what the answer calls a module's, which has no words here. */
+const laneOf = (options: AccessOptions, name = ""): Lane =>
   lanesOf({
     kind: options.lane,
-    name: "",
+    name,
     revision: "",
     syncing: false,
     options: [options],
@@ -332,15 +267,12 @@ const JIRA_OPTIONS: AccessOptions = {
   scope: ["ENG", "OPS"],
 };
 
-export const DATADOG_LANE = laneOf(DATADOG_OPTIONS);
+export const PAGER_LANE = laneOf(PAGER_OPTIONS, "Pager");
 export const JIRA_LANE = laneOf(JIRA_OPTIONS);
 export const CONFLUENCE_LANE = laneOf(CONFLUENCE_OPTIONS);
 export const GITHUB_LANE = laneOf(GITHUB_OPTIONS);
 export const GITLAB_LANE = laneOf(GITLAB_OPTIONS);
-export const CLOUDFLARE_LANE = laneOf(CLOUDFLARE_OPTIONS);
-export const EXPO_LANE = laneOf(EXPO_OPTIONS);
-export const DIGITALOCEAN_LANE = laneOf(DIGITALOCEAN_OPTIONS);
-export const SCALEWAY_LANE = laneOf(SCALEWAY_OPTIONS);
+export const CLOUD_LANE = laneOf(CLOUD_OPTIONS);
 export const GOOGLE_CLOUD_LANE = laneOf(GOOGLE_CLOUD_OPTIONS);
 
 /** A lane that is on and in sync, holding what `over` says. */
@@ -382,27 +314,27 @@ export const seat = (handle: string, name: string, lanes: AccessSeat["lanes"]): 
   lanes,
 });
 
-export function datadogAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
+export function pagerAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
   return {
-    kind: "datadog",
-    name: "Datadog",
+    kind: "pager",
+    name: "Pager",
     revision: "rev-7",
     syncing: false,
     last_sync_at: ago(4 * MIN),
-    options: [DATADOG_OPTIONS],
+    options: [PAGER_OPTIONS],
     seats: [
-      seat("pm", "PM", { datadog: offLane("r-ro") }),
-      seat("qa", "QA", { datadog: offLane("r-ro") }),
+      seat("pm", "PM", { [PAGER]: offLane("r-ro") }),
+      seat("qa", "QA", { [PAGER]: offLane("r-ro") }),
       seat("sre", "SRE", {
-        datadog: onLane({
-          variable: "DATADOG_APP_KEY_SRE",
+        [PAGER]: onLane({
+          variable: "PAGER_APP_KEY_SRE",
           desired: { enabled: true, level: "r-admin" },
           observed: {
             exists: true,
             enabled: true,
             account: "crewlet-sre@agents.crewlet.invalid",
             level: "r-admin",
-            credential: { variable: "DATADOG_APP_KEY_SRE", minted_at: ago(DAY) },
+            credential: { variable: "PAGER_APP_KEY_SRE", minted_at: ago(DAY) },
           },
           ...sre,
         }),
@@ -628,8 +560,8 @@ export type AscIdentityStatus = Exclude<AccessIdentityStatus, "company">;
 
 /**
  * Growth's identity at Apple in one state, as the engine answers it. The lane
- * is own-only, as Expo's is: no company key signs for it, so nothing offers
- * the company's and an agent with no working key makes no call.
+ * is own-only: no company key signs for it, so nothing offers the company's
+ * and an agent with no working key makes no call.
  */
 export function ascIdentity(status: AscIdentityStatus): AccessIdentity {
   const base = {
@@ -755,67 +687,6 @@ export function appleAdsAnswer(): AccessAnswer {
       }),
     ],
   };
-}
-
-/**
- * Expo with PM's robot to make, its identity on the one pattern: offered, its
- * own by construction, the robot's token the thing brought back.
- */
-export function expoIdentityAnswer(): AccessAnswer {
-  const answer = expoWaitingAnswer("create");
-  const pm = answer.seats[0]!.lanes.expo!;
-  pm.hand_in = { name: "crewlet-pm" };
-  pm.identity = {
-    ...NO_ACTIONS,
-    offered: true,
-    mode: "own",
-    holds: "own",
-    status: "none",
-    status_label: "Not set up",
-    said: "Needs you: set up PM's own robot so Expo records its actions.",
-    set_up: true,
-    needs: "Runner",
-    guide: {
-      vendor: "Expo",
-      noun: "robot",
-      records: "its builds",
-      why: "Expo then records its builds under its own robot, and you can remove it alone.",
-      name: "crewlet-pm",
-      name_rule: "Lowercase letters, digits and hyphens, at most 30.",
-      name_what: "Robot name",
-      role: "Runner",
-      steps: [
-        {
-          text: [
-            { text: "Open " },
-            {
-              ui: ["Access tokens", "Robots"],
-              url: "https://expo.dev/accounts/acme/settings/access-tokens",
-            },
-            { text: ", then press " },
-            { ui: ["Add robot"] },
-            { text: "." },
-          ],
-        },
-        {
-          text: [{ text: "Name:" }],
-          copy: {
-            label: "robot's name",
-            value: "crewlet-pm",
-            rule: "Lowercase letters, digits and hyphens, at most 30.",
-          },
-        },
-        { text: [{ ui: ["Role"] }, { text: ": " }, { ui: ["Runner"] }, { text: "." }] },
-        { text: [{ text: "Create a token for the robot and copy it." }] },
-      ],
-      back: { kind: "token", label: "Robot token", hint: [{ text: "Expo shows the token once." }] },
-      checks: [
-        { id: "robot", label: "Read the robot the token belongs to" },
-        { id: "role", label: "Read its role on the account" },
-      ],
-    },
-  };
-  return answer;
 }
 
 /** Meta's sheet for Growth's own system user at Operate, as the engine words it. */
@@ -1087,27 +958,27 @@ export function jiraAnswer(): AccessAnswer {
   };
 }
 
-/** Cloudflare with SRE's token on Operate and its tool live, PM off at the default level. */
-export function cloudflareAnswer(): AccessAnswer {
+/** A module that makes the accounts: SRE on at Operate and its tool live, PM off at the default level. */
+export function robotsAnswer(): AccessAnswer {
   return {
-    kind: "cloudflare",
-    name: "Cloudflare",
+    kind: "robots",
+    name: "Acme Robots",
     revision: "rev-7",
     syncing: false,
     last_sync_at: ago(4 * MIN),
-    options: [CLOUDFLARE_OPTIONS],
+    options: [ROBOTS_OPTIONS],
     seats: [
-      seat("pm", "PM", { cloudflare: offLane("read") }),
+      seat("pm", "PM", { robots: offLane("read") }),
       seat("sre", "SRE", {
-        cloudflare: onLane({
-          variable: "CLOUDFLARE_API_TOKEN_SRE",
+        robots: onLane({
+          variable: "MODULE_ROBOTS__TOKEN__SRE",
           desired: { enabled: true, level: "operate" },
           observed: {
             exists: true,
             enabled: true,
             account: "crewlet-acme-sre",
             level: "operate",
-            credential: { variable: "CLOUDFLARE_API_TOKEN_SRE", minted_at: ago(DAY) },
+            credential: { variable: "MODULE_ROBOTS__TOKEN__SRE", minted_at: ago(DAY) },
           },
         }),
       }),
@@ -1116,50 +987,50 @@ export function cloudflareAnswer(): AccessAnswer {
 }
 
 /**
- * Cloudflare whose catalogue offers grants beside a level: Origin Rules read
- * and edit on its one zone, and DNS Write, which the provisioner does not
- * hold; SRE holds Origin Rules: Edit on example.com for good.
+ * The module with a catalogue of grants beside a level: Builds read and edit
+ * on its one project, and members.write, which the company's key does not
+ * hold; SRE holds Builds: Edit on web for good.
  */
-export function cloudflareGrantsAnswer(): AccessAnswer {
-  const answer = cloudflareAnswer();
+export function robotsGrantsAnswer(): AccessAnswer {
+  const answer = robotsAnswer();
   answer.options = [
     {
-      ...CLOUDFLARE_OPTIONS,
+      ...ROBOTS_OPTIONS,
       grants: [
-        { id: "Origin Read", name: "Origin Rules: Read", group: "Zone", scope_kind: "zone" },
+        { id: "builds.read", name: "Builds: Read", group: "Project", scope_kind: "project" },
         {
-          id: "Origin Write",
-          name: "Origin Rules: Edit",
-          group: "Zone",
-          scope_kind: "zone",
+          id: "builds.write",
+          name: "Builds: Edit",
+          group: "Project",
+          scope_kind: "project",
           write: true,
         },
         {
-          id: "DNS Write",
-          name: "DNS Write",
-          group: "Zone",
-          scope_kind: "zone",
+          id: "members.write",
+          name: "members.write",
+          group: "Project",
+          scope_kind: "project",
           write: true,
-          unavailable: "The provisioner token does not hold DNS Write",
-          missing: ["DNS Write"],
+          unavailable: "The admin key does not hold members.write",
+          missing: ["members.write"],
         },
       ],
-      grant_scope: ["example.com"],
-      grant_whole: "every zone the company's agents reach",
+      grant_scope: ["web"],
+      grant_whole: "every project it reaches",
       grant_account: "the account",
     },
   ];
-  const sre = answer.seats.find((s) => s.handle === "sre")!.lanes.cloudflare!;
+  const sre = answer.seats.find((s) => s.handle === "sre")!.lanes.robots!;
   sre.desired = {
     ...sre.desired,
     grants: [
       {
         id: "gaaaaaaaaaa",
-        permission: "Origin Write",
-        scope: ["example.com"],
+        permission: "builds.write",
+        scope: ["web"],
         granted_by: "Ada",
         granted_at: ago(DAY),
-        reason: "an origin rule for the new backend",
+        reason: "a build for the new backend",
       },
     ],
   };
@@ -1167,16 +1038,16 @@ export function cloudflareGrantsAnswer(): AccessAnswer {
 }
 
 /**
- * Scaleway whose catalogue offers grants beside a level: Kubernetes full
+ * The cloud module whose catalogue offers grants beside a level: Kubernetes full
  * access on projects, support tickets on the Organization, and a bucket's
  * settings for one change of at most four hours; SRE holds Kubernetes full
  * access on its own projects for good.
  */
-export function scalewayGrantsAnswer(): AccessAnswer {
-  const answer = scalewayAnswer();
+export function cloudGrantsAnswer(): AccessAnswer {
+  const answer = cloudAnswer();
   answer.options = [
     {
-      ...SCALEWAY_OPTIONS,
+      ...CLOUD_OPTIONS,
       grants: [
         {
           id: "KubernetesFullAccess",
@@ -1202,12 +1073,12 @@ export function scalewayGrantsAnswer(): AccessAnswer {
           max_hours: 4,
         },
       ],
-      grant_scope: [SCW_PROD, SCW_STAGING],
+      grant_scope: [CLOUD_PROD, CLOUD_STAGING],
       grant_whole: "the agent's own projects",
       grant_account: "the Organization",
     },
   ];
-  const sre = answer.seats.find((s) => s.handle === "sre")!.lanes.scaleway!;
+  const sre = answer.seats.find((s) => s.handle === "sre")!.lanes.cloud!;
   sre.desired = {
     ...sre.desired,
     grants: [
@@ -1223,129 +1094,6 @@ export function scalewayGrantsAnswer(): AccessAnswer {
   return answer;
 }
 
-/** The token Crewlet sets in an on seat's box for the EAS CLI, as the engine sends it. */
-const expoBox = (handle: string): AccessBox => ({
-  env: [{ name: "EXPO_TOKEN", value: `\${EXPO_TOKEN_${handle}}`, tool: true }],
-});
-
-/**
- * Expo with QA's robot on Developer, its token in its box so its tool is live,
- * and PM off at the default level.
- */
-export function expoAnswer(qa?: Partial<AccessSeatLane>): AccessAnswer {
-  return {
-    kind: "expo",
-    name: "Expo",
-    revision: "rev-7",
-    syncing: false,
-    last_sync_at: ago(4 * MIN),
-    options: [EXPO_OPTIONS],
-    seats: [
-      seat("pm", "PM", { expo: offLane("viewer") }),
-      seat("qa", "QA", {
-        expo: onLane({
-          variable: "EXPO_TOKEN_QA",
-          box: expoBox("QA"),
-          desired: { enabled: true, level: "developer" },
-          observed: {
-            exists: true,
-            enabled: true,
-            account: "crewlet-acme-qa",
-            level: "developer",
-            credential: { variable: "EXPO_TOKEN_QA", minted_at: ago(DAY) },
-          },
-          ...qa,
-        }),
-      }),
-    ],
-  };
-}
-
-const PM_ROBOT = "crewlet-acme-pm";
-
-/** The engine's sentence for each wait the Set up sheet opens on, for PM's robot at Runner. */
-const EXPO_WAITS: Record<HandoffStep, string> = {
-  create: `Add a robot named ${PM_ROBOT} with the Runner role at Expo`,
-  mint: `Create a new access token for robot ${PM_ROBOT}, then paste it here`,
-  rerole:
-    "This robot is a Developer on acme, and you chose Runner. Change its role with Edit robot at Expo, or choose Developer here",
-};
-
-/**
- * Expo with PM turned on at Runner and waiting on a person for its robot at
- * one step, QA as in [expoAnswer]. The robot's name is `observed.account`,
- * the name to give it while it does not exist yet; `named: false` leaves it
- * off, as an engine that sends none would.
- */
-export function expoWaitingAnswer(
-  step: HandoffStep = "create",
-  { renew = step !== "create", named = true }: { renew?: boolean; named?: boolean } = {},
-): AccessAnswer {
-  const answer = expoAnswer();
-  const robot = {
-    ...(named ? { account: PM_ROBOT } : {}),
-    ...(step === "create" ? {} : { account_id: "robot-pm" }),
-  };
-  answer.seats[0] = seat("pm", "PM", {
-    expo: {
-      desired: { enabled: true, level: "runner" },
-      observed:
-        step === "create"
-          ? { exists: false, enabled: false, ...robot }
-          : {
-              exists: step === "rerole",
-              enabled: step === "rerole",
-              ...robot,
-              ...(step === "rerole" ? { level: "developer" } : {}),
-              ...(renew
-                ? {
-                    credential: { variable: "EXPO_TOKEN_PM", minted_at: ago(DAY) },
-                    credential_gone: step === "mint",
-                  }
-                : {}),
-            },
-      sync: {
-        at: ago(MIN),
-        outcome: "waiting",
-        steps: [],
-        error: {
-          step,
-          said: EXPO_WAITS[step],
-          remedy: "",
-          actor: "you",
-          action_url: EXPO_TOKENS_PAGE,
-        },
-      },
-      status: "needs_you",
-      status_label: "Needs you",
-      plan: [],
-      tool: "off",
-    },
-  });
-  return answer;
-}
-
-/** QA's robot in sync and holding old tokens besides the sealed one, which Expo still accepts. */
-export function expoRetiredAnswer(labels: string[] = ["9f3c1a…"]): AccessAnswer {
-  const answer = expoAnswer();
-  const qa = answer.seats[1]!.lanes.expo!;
-  qa.observed.retired = labels.map((label) => ({ label, since: "2026-11-01T09:30:00Z" }));
-  qa.sync = {
-    at: ago(MIN),
-    outcome: "waiting",
-    steps: [],
-    error: {
-      step: "revoke",
-      said: `Delete robot crewlet-acme-qa's other tokens ${labels.join(", ")} at Expo`,
-      remedy: "",
-      actor: "you",
-      action_url: EXPO_TOKENS_PAGE,
-    },
-  };
-  qa.status = "needs_you";
-  return answer;
-}
-
 /**
  * A LANE NO VENDOR IS, for the shared mechanics no vendor sends yet (a
  * credential issued at use, a tool's reason, the box's files). Its key is one
@@ -1353,7 +1101,7 @@ export function expoRetiredAnswer(labels: string[] = ["9f3c1a…"]): AccessAnswe
  * asserts a shape some vendor's engine does not send.
  */
 const NEUTRAL_OPTIONS: AccessOptions = {
-  lane: "neutral" as AccessLaneKey,
+  lane: "neutral",
   live: false,
   levels: [{ id: "use", name: "Use" }],
 };
@@ -1407,146 +1155,32 @@ export function neutralAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
   };
 }
 
-/** The token Crewlet sets in an on seat's box for doctl, as the engine sends it. */
-const doBox = (handle: string): AccessBox => ({
-  env: [
-    { name: "DIGITALOCEAN_ACCESS_TOKEN", value: `\${DIGITALOCEAN_TOKEN_${handle}}`, tool: true },
-  ],
-});
-
-/** Whose token every DigitalOcean seat holds: the person who made it, on the company's team. */
-const DO_OWNER = "Alex on acme";
-
-/**
- * DigitalOcean with SRE's token at Operate, live through its box, and PM off
- * at Read. `observed.account` is whose token it is, never the token's name,
- * which only `hand_in` carries.
- */
-export function digitaloceanAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
+/** The cloud module with SRE operating the production project and its tool live, PM off at the default level. */
+export function cloudAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
   return {
-    kind: "digitalocean",
-    name: "DigitalOcean",
+    kind: "cloud",
+    name: "Acme Cloud",
     revision: "rev-7",
     syncing: false,
     last_sync_at: ago(4 * MIN),
-    options: [DIGITALOCEAN_OPTIONS],
+    options: [CLOUD_OPTIONS],
     seats: [
       seat("pm", "PM", {
-        digitalocean: {
-          ...offLane("read"),
-          hand_in: { name: "crewlet-acme-pm-read" },
-        },
+        cloud: offLane("read"),
       }),
       seat("sre", "SRE", {
-        digitalocean: onLane({
-          variable: "DIGITALOCEAN_TOKEN_SRE",
-          box: doBox("SRE"),
-          hand_in: { name: "crewlet-acme-sre-operate" },
-          desired: { enabled: true, level: "operate" },
-          observed: {
-            exists: true,
-            enabled: true,
-            account: DO_OWNER,
-            account_id: "hmac-sre",
-            level: "operate",
-            credential: { variable: "DIGITALOCEAN_TOKEN_SRE", minted_at: ago(DAY) },
-          },
-          ...sre,
-        }),
-      }),
-    ],
-  };
-}
-
-/**
- * DigitalOcean with PM turned on at Operate and waiting on a person for its
- * token: its first at `create`, a new one at `mint` (the old one refused, or
- * a level changed). `named: false` leaves `hand_in` off, as an engine that
- * sends none would.
- */
-export function digitaloceanWaitingAnswer(
-  step: "create" | "mint" = "create",
-  { named = true }: { named?: boolean } = {},
-): AccessAnswer {
-  const answer = digitaloceanAnswer();
-  const renew = step === "mint";
-  answer.seats[0] = seat("pm", "PM", {
-    digitalocean: {
-      desired: { enabled: true, level: "operate" },
-      observed: renew
-        ? {
-            exists: false,
-            enabled: false,
-            account: DO_OWNER,
-            credential: { variable: "DIGITALOCEAN_TOKEN_PM", minted_at: ago(DAY) },
-            credential_gone: true,
-          }
-        : { exists: false, enabled: false },
-      sync: {
-        at: ago(MIN),
-        outcome: "waiting",
-        steps: [],
-        error: {
-          step,
-          said: renew
-            ? "Create a new token crewlet-acme-pm-operate with the Operate scopes, then paste it here"
-            : "Create a personal access token named crewlet-acme-pm-operate with Custom Scopes for the Operate level, then paste it here",
-          remedy: "",
-          actor: "you",
-        },
-      },
-      status: "needs_you",
-      status_label: "Needs you",
-      plan: [],
-      tool: "off",
-      box: doBox("PM"),
-      ...(named ? { hand_in: { name: "crewlet-acme-pm-operate" } } : {}),
-    },
-  });
-  return answer;
-}
-
-/** What Crewlet puts in an on Scaleway seat's box: the key scw reads, then the settings beside it. */
-const scalewayBox = (handle: string): AccessBox => ({
-  env: [
-    { name: "SCW_ACCESS_KEY", value: `\${SCALEWAY_ACCESS_KEY_${handle}}`, tool: true },
-    { name: "SCW_SECRET_KEY", value: `\${SCALEWAY_SECRET_KEY_${handle}}`, tool: true },
-    {
-      name: "SCW_DEFAULT_ORGANIZATION_ID",
-      value: "33333333-3333-4333-8333-333333333333",
-    },
-    { name: "SCW_DEFAULT_PROJECT_ID", value: SCW_PROD },
-    { name: "SCW_DISABLE_CHECK_VERSION", value: "true" },
-  ],
-});
-
-/** Scaleway with SRE operating the production project and its tool live, PM off at the default level. */
-export function scalewayAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
-  return {
-    kind: "scaleway",
-    name: "Scaleway",
-    revision: "rev-7",
-    syncing: false,
-    last_sync_at: ago(4 * MIN),
-    options: [SCALEWAY_OPTIONS],
-    seats: [
-      seat("pm", "PM", {
-        scaleway: offLane("read"),
-      }),
-      seat("sre", "SRE", {
-        scaleway: onLane({
-          variable: "SCALEWAY_SECRET_KEY_SRE",
-          box: scalewayBox("SRE"),
-          desired: { enabled: true, level: "operate", scope: [SCW_PROD] },
+        cloud: onLane({
+          variable: "MODULE_CLOUD__SECRET_KEY__SRE",
+          desired: { enabled: true, level: "operate", scope: [CLOUD_PROD] },
           observed: {
             exists: true,
             enabled: true,
             account: "crewlet-acme-sre",
             level: "operate",
-            scope: [SCW_PROD],
+            scope: [CLOUD_PROD],
             credential: {
-              variable: "SCALEWAY_SECRET_KEY_SRE",
-              others: ["SCALEWAY_ACCESS_KEY_SRE"],
+              variable: "MODULE_CLOUD__SECRET_KEY__SRE",
+              others: ["MODULE_CLOUD__ACCESS_KEY__SRE"],
               minted_at: ago(DAY),
             },
           },

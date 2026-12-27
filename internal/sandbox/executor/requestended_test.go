@@ -280,6 +280,36 @@ func TestARequestUnansweredAsItsRunEndedIsMarked(t *testing.T) {
 	}
 }
 
+// A HERMES RUN SAYS THAT IT SENT NO REQUEST only where its plugin was loaded and
+// says so: not where a request was answered, refused or is open, nor where the
+// plugin left nothing at all.
+//
+// Mutation: leave the line out of the script, or print it whatever the plugin left,
+// and it goes red.
+func TestAHermesRunSaysThatItSentNoRequest(t *testing.T) {
+	t.Parallel()
+	for how, tc := range map[string]struct {
+		left []string
+		want int
+	}{
+		"none sent":           {[]string{executor.NoneSentMark + "\n"}, 1},
+		"answered or refused": {[]string{""}, 0},
+		"open":                {[]string{executor.UnansweredMark + "\n"}, 0},
+		"no plugin":           {nil, 0},
+	} {
+		added := recordsAdded(t, harnessOf(t, executor.HermesName), nil, func(p executor.Paths) map[string]string {
+			files := map[string]string{}
+			for _, content := range tc.left {
+				files[p.HermesOpenRequests()] = content
+			}
+			return files
+		})
+		if got := strings.Count(added, executor.NoneSentMark); got != tc.want {
+			t.Errorf("%s: the script says no request was sent %d times, want %d:\n%s", how, got, tc.want, added)
+		}
+	}
+}
+
 // A SIDE REQUEST GROK BUILD GAVE UP IS NAMED FOR WHAT IT IS, not as a run
 // interrupted: its run finished. One whose main request was out too is interrupted.
 // So is each memory capture 2.0.15 gave up, as its daemon logged it (measured):

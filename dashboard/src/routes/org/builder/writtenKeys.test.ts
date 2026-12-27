@@ -29,13 +29,17 @@ import { COMPANY_KEY, type NodeKey } from "./model/keys.ts";
 import type { EditPartIntent, Intent } from "./model/operations.ts";
 import { INITIAL_BUILDER, recordIntent, type BuilderState } from "./model/reducer.ts";
 import { templateIntent, type TemplateOptions } from "./model/templates.ts";
-import { countingKeys } from "./model/testkit.ts";
+import { countingKeys, TRIAGE } from "./model/testkit.ts";
 import { keysRefused } from "./schemaKeys.ts";
 import { keyedState, run } from "./testState.ts";
 
 const base = (): CompanyDocument => ({
   name: "Acme",
-  integrations: { github: {}, gitlab: { provisioning: {} }, datadog: {} },
+  integrations: {
+    github: {},
+    gitlab: { provisioning: {} },
+    desk: { settings: { triage: "seat" } },
+  },
 });
 const SCHEDULE = { name: "digest", cron: "0 8 * * *", task: "Digest" };
 const SEAT: NodeKey = "new:seat";
@@ -100,6 +104,7 @@ const CHANGED_SEAT: SeatForm = {
     github_login: "dev",
     gitlab_username: "dev",
   },
+  accounts: { desk: "d-1" },
   availability: "Weekdays",
   avatar: { character: "octlet", color: "blue" },
   llm: ["fast", "smart"],
@@ -153,8 +158,12 @@ describe("every key the builder writes is in the company schema", () => {
     expect(editRefused(COMPANY_KEY, companyParts(companyStart, form))).toEqual([]);
   });
 
-  test("the Datadog fallback", () => {
-    const state = recorded(start(), { type: "setDatadogRouteTo", routeTo: "seat" });
+  test("a setting that names a seat", () => {
+    const state = recorded(start(), {
+      type: "remove",
+      target: SEAT,
+      reassign: [{ holder: COMPANY_KEY, path: TRIAGE, handle: "none" }],
+    });
     expect(buildPatch(base(), toDocument(state.draft).document).integrations).toBeDefined();
     expect(refusedOf(state)).toEqual([]);
   });

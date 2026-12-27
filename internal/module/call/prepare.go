@@ -1,14 +1,14 @@
 package call
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/es256"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/plainjson"
 )
 
 const (
@@ -32,13 +33,16 @@ const (
 
 // prepared is a request filled and signed, ready to go out.
 type prepared struct {
-	method  string
-	address string
-	header  http.Header
-	body    []byte
+	method string
+	to     *url.URL
+	header http.Header
+	body   []byte
 
 	// shown is the address without its query, for a person.
 	shown string
+
+	// bound says that what signs it is good for its one address ([module.Auth.Bound]).
+	bound bool
 
 	// given says that a person of the company gave the address, where the
 	// definition names every other one.
@@ -47,10 +51,15 @@ type prepared struct {
 	writes  bool
 	account string
 
+	// passed says that a program reads the answer itself, and room is asked for that
+	// as it comes in ([Passed.Room]).
+	passed bool
+	room   func(bytes int) error
+
 	// secrets are what it carries that must not come back, and fetched the
-	// credentials in it that the engine had fetched.
+	// credentials in it that the engine had fetched, by the place of each.
 	secrets []string
-	fetched []fetch
+	fetched map[string]fetch
 }
 
 // secret marks v, and the form a query gives it, as not to come back.
@@ -64,18 +73,73 @@ func (p *prepared) secret(v string) {
 	}
 }
 
+// ask adds query to the address.
+func (p *prepared) ask(query url.Values) {
+	if len(query) == 0 {
+		return
+	}
+	if p.to.RawQuery != "" {
+		p.to.RawQuery += "&"
+	}
+	p.to.RawQuery += query.Encode()
+}
+
+// Drawn is a request before it goes out, for a person to read. What signs it is left
+// out, and only there may a secret stand.
+type Drawn struct {
+	Method  string
+	Address string
+
+	// As names the auth that signs it, and Own is that it goes out in the agent's own
+	// name: with a credential of theirs, or with a token the company signs for them.
+	As  string
+	Own bool
+
+	// Header is what the definition or its program writes itself, by name.
+	Header map[string]string
+	Body   string
+}
+
+// Draw fills r as [Caller.Send] does, and sends nothing.
+func (c *Caller) Draw(ctx context.Context, r *module.Request, to For) (*Drawn, error) {
+	p, err := c.fill(ctx, r, to, nil)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", c.connection, err)
+	}
+	if a := c.auths[r.As]; a != nil {
+		if err := wire(a, p.to); err != nil {
+			return nil, fmt.Errorf("%s: %w", c.connection, err)
+		}
+	}
+	d := &Drawn{Method: p.method, Address: p.to.String(), As: r.As, Own: c.SignsForAgent(r.As),
+		Header: map[string]string{}, Body: string(p.body)}
+	for _, f := range r.Headers {
+		if v := p.header.Get(f.Name); v != "" {
+			d.Header[f.Name] = v
+		}
+	}
+	return d, nil
+}
+
 // prepare fills r and signs it.
 func (c *Caller) prepare(ctx context.Context, r *module.Request, to For) (*prepared, error) {
+	return c.fill(ctx, r, to, c.auths[r.As])
+}
+
+// fill fills r, and signs it with as where that is there.
+func (c *Caller) fill(ctx context.Context, r *module.Request, to For, as *module.Auth) (*prepared, error) {
 	p := &prepared{
-		method: r.Method, writes: r.Writes, account: c.account(r, to), header: http.Header{},
+		method: r.Method, writes: r.Writes, account: c.account(r.As, to.Agent), header: http.Header{},
 		given: !strings.HasPrefix(r.URL.String(), "https://"),
 	}
-	values := module.Values(func(place string) (any, bool, error) { return c.value(ctx, p, to, place) })
+	values := c.values(ctx, p, to)
 	address, err := r.URL.Address(values)
 	if err != nil {
 		return nil, fmt.Errorf("the address: %w", err)
 	}
-	p.shown, _, _ = strings.Cut(address, "?")
+	if p.to, err = url.Parse(address); err != nil {
+		return nil, fmt.Errorf("the address: %w", bare(err))
+	}
 
 	query, form := url.Values{}, url.Values{}
 	for _, f := range r.Headers {
@@ -106,22 +170,19 @@ func (c *Caller) prepare(ctx context.Context, r *module.Request, to For) (*prepa
 			return nil, fmt.Errorf("the body: %w", err)
 		}
 	}
-	if a := c.auths[r.As]; a != nil {
-		if body, err = c.sign(a, p, values, query, form, body); err != nil {
-			return nil, fmt.Errorf("signing it as %s: %w", a.Name, err)
-		}
+	if as == nil {
+		p.ask(query)
+	} else if body, err = c.sign(as, p, values, query, form, body); err != nil {
+		return nil, fmt.Errorf("signing it as %s: %w", as.Name, err)
 	}
 
 	kind := ""
 	switch {
 	case body != nil:
-		var b bytes.Buffer
-		enc := json.NewEncoder(&b)
-		enc.SetEscapeHTML(false)
-		if err = enc.Encode(body); err != nil {
-			return nil, fmt.Errorf("the body: %w", err)
+		if p.body, err = encoded(body); err != nil {
+			return nil, err
 		}
-		p.body, kind = bytes.TrimSuffix(b.Bytes(), []byte("\n")), "application/json"
+		kind = "application/json"
 	case len(form) > 0:
 		p.body, kind = []byte(form.Encode()), "application/x-www-form-urlencoded"
 	case !r.Text.IsZero():
@@ -136,17 +197,44 @@ func (c *Caller) prepare(ctx context.Context, r *module.Request, to For) (*prepa
 			p.header.Set(name, usual)
 		}
 	}
+	return c.finish(as, p, values)
+}
+
+// finish writes what is the engine's own, and the signature over the whole where a is
+// one. Nothing of p may change after it.
+func (c *Caller) finish(a *module.Auth, p *prepared, values module.Values) (*prepared, error) {
+	p.shown, _, _ = strings.Cut(p.to.String(), "?")
 	p.header.Set("User-Agent", userAgent)
+	if a != nil && a.SigV4 != nil {
+		if err := c.signWhole(a.SigV4, p, values); err != nil {
+			return nil, fmt.Errorf("signing it as %s: %w", a.Name, err)
+		}
+	}
 	for name, all := range p.header {
-		if strings.ContainsFunc(all[0], func(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }) {
+		if slices.ContainsFunc(all, unprintable) {
 			return nil, fmt.Errorf("the header %s: its value holds a line break or another control character", name)
 		}
 	}
-	p.address = address
-	if len(query) > 0 {
-		p.address += map[bool]string{true: "&", false: "?"}[strings.Contains(address, "?")] + query.Encode()
-	}
 	return p, nil
+}
+
+// encoded is a JSON body as it is sent.
+func encoded(body any) ([]byte, error) {
+	text, err := plainjson.Marshal(body, "")
+	if err != nil {
+		return nil, fmt.Errorf("the body: %w", err)
+	}
+	return text, nil
+}
+
+// unprintable reports a value that would end its header, or that no person sees.
+func unprintable(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f })
+}
+
+// values are what stands in the places of a request for to ([Caller.value]).
+func (c *Caller) values(ctx context.Context, p *prepared, to For) module.Values {
+	return func(place string) (any, bool, error) { return c.value(ctx, p, to, place) }
 }
 
 // value is what stands in a place of a request, and marks a secret on p, which
@@ -161,39 +249,70 @@ func (c *Caller) value(ctx context.Context, p *prepared, to For, place string) (
 	case "company":
 		agent = ""
 	}
-	if _, kept := c.def.Find(place); kept != nil && kept.Issued != nil {
-		v, held, err := c.fetch(ctx, agent, place, kept.Issued)
+	if p == nil {
+		p = &prepared{}
+	}
+	if i, all, part := c.def.Issued(place); i != nil {
+		text, err := c.credential(ctx, p, For{Agent: agent, brought: to.brought}, all, i)
 		if err != nil {
 			return nil, false, err
 		}
-		if p != nil {
-			p.secret(v)
-			p.fetched = append(p.fetched, held)
-		}
-		return v, true, nil
+		v, ok := i.Part(text, part)
+		p.secret(v)
+		return v, ok, nil
 	}
-	v, ok, err := c.def.Value(place, func(place string) (any, bool, error) { return c.stored(ctx, agent, place) })
-	if s, isText := v.(string); p != nil && ok && isText && c.def.Secret(place) {
+	v, ok, err := c.def.Value(place, func(place string) (any, bool, error) {
+		if to.brought != nil {
+			if v, ok := to.brought(place); ok {
+				return v, true, nil
+			}
+		}
+		return c.stored(ctx, agent, place)
+	})
+	if s, isText := v.(string); ok && isText && c.def.Secret(place) {
 		p.secret(s)
 	}
 	return v, ok, err
 }
 
-// sign adds what a says to the request, and answers its JSON body.
+// credential is all of what i brings for a place of p's request, AND THE SAME FOR
+// EVERY PLACE THAT NAMES ITS PARTS: another fetch may be done between two of them.
+func (c *Caller) credential(ctx context.Context, p *prepared, to For, place string, i *module.Issued) (string, error) {
+	if of, ok := p.fetched[place]; ok {
+		return of.text, nil
+	}
+	held, key, err := c.fetch(ctx, to, place, i, use{needs: aRequest})
+	if err != nil {
+		return "", err
+	}
+	if p.fetched == nil {
+		p.fetched = map[string]fetch{}
+	}
+	p.fetched[place] = fetch{key: key, text: held.Text}
+	return held.Text, nil
+}
+
+// sign adds what a says to the request, and query to its address, and answers its JSON
+// body. A signature over the whole comes after everything else ([Caller.finish]).
 func (c *Caller) sign(a *module.Auth, p *prepared, values module.Values, query, form url.Values, body any) (any, error) {
-	token := ""
+	made := map[string]string{}
 	signed := module.Values(func(place string) (any, bool, error) {
-		if place != "jwt" {
-			return values(place)
-		}
-		if token == "" {
+		if made[place] == "" {
 			var err error
-			if token, err = c.token(a.JWT, values); err != nil {
+			switch place {
+			case "jwt":
+				made[place], err = c.token(a.JWT, p, values)
+			case "hmac":
+				made[place], err = c.hash(a.HMAC, p, values)
+			default:
+				return values(place)
+			}
+			if err != nil {
 				return nil, false, err
 			}
-			p.secret(token)
+			p.secret(made[place])
 		}
-		return token, true, nil
+		return made[place], true, nil
 	})
 	add := func(fields []module.Field, set func(name, value string)) error {
 		for _, f := range fields {
@@ -210,12 +329,18 @@ func (c *Caller) sign(a *module.Auth, p *prepared, values module.Values, query, 
 		}
 		return nil
 	}
+	// THE ADDRESS IS AS IT GOES OUT BEFORE ANYTHING ELSE IS MADE: a token may say which
+	// request it is for.
+	if err := add(a.Query, query.Set); err != nil {
+		return nil, err
+	}
+	p.ask(query)
+	if err := wire(a, p.to); err != nil {
+		return nil, err
+	}
+	p.bound = a.Bound()
 	if a.Basic != nil {
-		user, _, err := a.Basic.User.Text(signed)
-		if err == nil && user == "" {
-			place, _ := a.Basic.User.Only()
-			err = &module.Missing{Place: place}
-		}
+		user, err := needed(a.Basic.User, signed)
 		if err != nil {
 			return nil, err
 		}
@@ -236,7 +361,6 @@ func (c *Caller) sign(a *module.Auth, p *prepared, values module.Values, query, 
 	}
 	if err := errors.Join(
 		add(a.Headers, p.header.Set),
-		add(a.Query, query.Set),
 		add(a.Form, form.Set),
 		add(a.JSON, func(name, value string) { object[name] = value }),
 	); err != nil {
@@ -253,6 +377,11 @@ func (c *Caller) sign(a *module.Auth, p *prepared, values module.Values, query, 
 // request: one sent unsigned is not the one that was asked for.
 func (c *Caller) absent(t module.Template, values module.Values) error {
 	place, _ := t.Only()
+	return c.absentAt(place, values)
+}
+
+// absentAt is [Caller.absent] for one place.
+func (c *Caller) absentAt(place string, values module.Values) error {
 	if s, _ := c.def.Find(place); s != nil && s.Optional {
 		return nil
 	}
@@ -262,8 +391,39 @@ func (c *Caller) absent(t module.Template, values module.Values) error {
 	return &module.Missing{Place: place}
 }
 
+// needed is t filled, for what nothing can be signed without.
+func needed(t module.Template, values module.Values) (string, error) {
+	s, _, err := t.Text(values)
+	if err == nil && s == "" {
+		place, _ := t.Only()
+		err = &module.Missing{Place: place}
+	}
+	return s, err
+}
+
+// hash is one value's hash under another, as h has it written.
+func (c *Caller) hash(h *module.HMAC, p *prepared, values module.Values) (string, error) {
+	signs, err := needed(h.Signs, values)
+	if err != nil {
+		return "", err
+	}
+	secret, err := needed(h.Secret, values)
+	if err != nil {
+		return "", err
+	}
+	sum := h.Hash.Under(secret, signs)
+	return h.Value.Fill(func(as string) (string, error) {
+		text := hex.EncodeToString(sum)
+		if as == "base64" {
+			text = base64.StdEncoding.EncodeToString(sum)
+		}
+		p.secret(text)
+		return text, nil
+	})
+}
+
 // token signs one request's own token.
-func (c *Caller) token(j *module.JWT, values module.Values) (string, error) {
+func (c *Caller) token(j *module.JWT, p *prepared, values module.Values) (string, error) {
 	from := c.now().Add(-min(backdate, j.Lasts/4))
 	claims := jwt.MapClaims{"iat": from.Unix(), "exp": from.Add(j.Lasts).Unix()}
 	kid := ""
@@ -293,11 +453,10 @@ func (c *Caller) token(j *module.JWT, values module.Values) (string, error) {
 			claims[f.Name] = s
 		}
 	}
-	secret, ok, err := j.Key.Text(values)
-	if err == nil && !ok {
-		place, _ := j.Key.Only()
-		err = &module.Missing{Place: place}
+	if r := j.Request; r != nil {
+		claims[r.Name] = []string{r.Of(p.method, p.to.Path, p.to.Query())}
 	}
+	secret, err := needed(j.Key, values)
 	if err != nil {
 		return "", err
 	}

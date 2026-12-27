@@ -78,8 +78,9 @@ const (
 	LossResumeRefused Loss = "resume_refused"
 
 	// LossResumeUnstarted is when two runs in a row ended in the session before
-	// their turn began and nothing said why, and the model of one in a fresh session
-	// then answered ([Unstarted]), so it is retired. Deliberate.
+	// their turn began and nothing said why, or one its harness refused for what a
+	// person can undo, and the model of one in a fresh session then answered
+	// ([Unstarted]), so it is retired. Deliberate.
 	LossResumeUnstarted Loss = "resume_unstarted"
 
 	// LossRootsWithheld is when the run's script refused to resume the session
@@ -195,7 +196,7 @@ func (l Loss) Words() string {
 	case LossResumeRefused:
 		return "its harness refused to resume its session"
 	case LossResumeUnstarted:
-		return "two runs in a row could not start in its session"
+		return "no run could start in its session"
 	case LossRootsWithheld:
 		return "resuming its session could load a repository's config this start does not"
 	case LossHistoryTooLarge:

@@ -313,7 +313,7 @@ func TestANodeBackOnARebuiltUsageLogKeepsItsRowsWhereNothingWasLost(t *testing.T
 	if err := back.Fleet.PutFloor(t.Context(), row); err != nil {
 		t.Fatalf("publish a floor that names no stream: %v", err)
 	}
-	if in, err := e.reanchorInputs(t.Context(), running); err != nil || !in.LacksUnread || in.Lacks {
+	if in, err := e.reanchorInputs(t.Context(), running); err != nil || in.LacksUnread == nil || in.Lacks {
 		t.Errorf("under a trim that has not said, a reanchor reads lacking %v, unread %v (%v), want unread alone",
 			in.Lacks, in.LacksUnread, err)
 	}
@@ -423,12 +423,19 @@ func TestALogWhoseRecordsAgedOutIsJudgedByWhereItStarts(t *testing.T) {
 
 // WHAT A TICK SAYS IT REMOVED is its own purge or an earlier one of the same stream, and
 // nothing of a stream since deleted: never a rise of the first record by itself. All that
-// is gone where the earlier row doesn't say, or a node would read it as nothing.
+// is gone where the earlier row doesn't say, or a node would read it as nothing. ON A LOG
+// THAT CLAIMS AN IDENTITY the instant is of the record right below what it names, and unsaid
+// where that is another's: a wrong one stops a healthy node.
+//
+// Mutations: keep the newer instant there; keep it where the log holds that sequence again, or
+// where the tick purges less.
 func TestATickNamesWhatWasRemovedOfItsOwnStream(t *testing.T) {
 	t.Parallel()
 	made := time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
 	then, purged := made.Add(time.Hour), made.Add(2*time.Hour)
-	earlier := coord.TrimFloor{Domain: "usage", Removed: 40, RemovedFrom: made, RemovedAt: then}
+	left := func(at time.Time) time.Time { return at.Add(time.Minute) } // of the record beside each
+	earlier := coord.TrimFloor{Domain: "usage", Removed: 40, RemovedFrom: made, RemovedAt: then, LeftAt: left(then),
+		OpenedSeq: 7, OpenedAt: made}
 	later := earlier
 	later.RemovedAt = purged.Add(time.Hour)
 	unsaid := coord.TrimFloor{Domain: "usage", Floor: 40}
@@ -439,26 +446,40 @@ func TestATickNamesWhatWasRemovedOfItsOwnStream(t *testing.T) {
 		ends     statelog.LogEnds
 		created  time.Time
 		want     uint64
-		newest   time.Time
+		// newest is the instant on a log that claims no identity, last on every other.
+		newest, last time.Time
 	}{
-		"it purges":                          {decision: statelog.TrimDecision{To: 30}, ends: statelog.LogEnds{First: 1, Last: 90}, created: made, want: 30, newest: purged},
+		"it purges":                          {decision: statelog.TrimDecision{To: 30}, ends: statelog.LogEnds{First: 1, Last: 90}, created: made, want: 30, newest: purged, last: purged},
 		"the log already starts there":       {decision: statelog.TrimDecision{To: 30}, ends: statelog.LogEnds{First: 30, Last: 90}, created: made},
 		"it is blocked":                      {decision: blocked, ends: statelog.LogEnds{First: 30, Last: 90}, created: made},
 		"the earlier row doesn't say":        {previous: unsaid, decision: blocked, ends: statelog.LogEnds{First: 30, Last: 90}, created: made, want: 30},
 		"nor does it, of a whole log":        {previous: unsaid, decision: blocked, ends: statelog.LogEnds{First: 1, Last: 90}, created: made},
-		"it is blocked after an earlier one": {previous: earlier, decision: blocked, ends: statelog.LogEnds{First: 40, Last: 90}, created: made, want: 40, newest: then},
-		"it purges further":                  {previous: earlier, decision: statelog.TrimDecision{To: 60}, ends: statelog.LogEnds{First: 40, Last: 90}, created: made, want: 60, newest: purged},
-		"it purges nothing as new":           {previous: later, decision: statelog.TrimDecision{To: 60}, ends: statelog.LogEnds{First: 40, Last: 90}, created: made, want: 60, newest: later.RemovedAt},
+		"it is blocked after an earlier one": {previous: earlier, decision: blocked, ends: statelog.LogEnds{First: 40, Last: 90}, created: made, want: 40, newest: then, last: then},
+		"it purges further":                  {previous: earlier, decision: statelog.TrimDecision{To: 60}, ends: statelog.LogEnds{First: 40, Last: 90}, created: made, want: 60, newest: purged, last: purged},
+		"it purges nothing as new":           {previous: later, decision: statelog.TrimDecision{To: 60}, ends: statelog.LogEnds{First: 40, Last: 90}, created: made, want: 60, newest: later.RemovedAt, last: purged},
+		"it purges less than was named":      {previous: earlier, decision: statelog.TrimDecision{To: 30}, ends: statelog.LogEnds{First: 1, Last: 90}, created: made, want: 40, newest: purged},
+		"the log holds that sequence again":  {previous: earlier, decision: blocked, ends: statelog.LogEnds{First: 1, Last: 90}, created: made, want: 40, newest: then},
 		"the log was rebuilt since":          {previous: earlier, decision: blocked, ends: statelog.LogEnds{First: 3, Last: 90}, created: made.Add(time.Hour)},
 		"the log came back shorter":          {previous: earlier, decision: blocked, ends: statelog.LogEnds{First: 1, Last: 20}, created: made},
 		"shorter, and not from its start":    {previous: earlier, decision: blocked, ends: statelog.LogEnds{First: 5, Last: 20}, created: made, want: 5},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			removed, newest, from := nextRemoved(tc.previous, tc.previous.Domain != "", tc.decision, tc.ends, tc.created, purged)
-			if removed != tc.want || !newest.Equal(tc.newest) || !from.Equal(tc.created) {
-				t.Errorf("it names records removed below %d, the newest of %s, of the stream created at %s, want %d and %s",
-					removed, newest, from, tc.want, tc.newest)
+			for exact, want := range map[bool]time.Time{false: tc.newest, true: tc.last} {
+				edge := trimEdge{removed: purged}
+				if exact {
+					edge.left, edge.opened = left(purged), statelog.Opener{Seq: 7, StoredAt: made}
+				}
+				removed, at, from := nextRemoved(tc.previous, tc.previous.Domain != "", exact, tc.decision, tc.ends, tc.created, edge)
+				newest := at.removed
+				if exact && !want.IsZero() && !at.left.Equal(left(want)) || exact && want.IsZero() && !at.left.IsZero() ||
+					exact && (at.opened.Seq == 7) == want.IsZero() {
+					t.Errorf("it names a record left at %s, opened by %+v, beside the one removed at %s", at.left, at.opened, newest)
+				}
+				if removed != tc.want || !newest.Equal(want) || !from.Equal(tc.created) {
+					t.Errorf("where one instant is exact (%v) it names records removed below %d, by %s, of the stream created at %s, want %d and %s",
+						exact, removed, newest, from, tc.want, want)
+				}
 			}
 		})
 	}

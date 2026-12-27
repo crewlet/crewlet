@@ -176,6 +176,8 @@ type modulePass struct{ *gatePass }
 
 func (modulePass) Module() string { return "tracker" }
 
+func (modulePass) Ingress() integration.Ingress { return integration.IngressEngine }
+
 // A CONNECTION IS CONVERGED LIKE A SURFACE THIS BUILD HAS ITSELF, found when it
 // is asked for: the company adds one under a running engine. It never stands in
 // for one of the build's own, whatever a document calls it.
@@ -202,8 +204,11 @@ func TestARunnerServesTheCompanysConnections(t *testing.T) {
 	if of := r.Module(integration.KindGitHub); of != "" {
 		t.Errorf("the engine's own is said to be of the module %q", of)
 	}
-	if r = nil; r.Module("tracker") != "" {
-		t.Error("no runner names a module")
+	if by, own := r.Ingress("tracker"), r.Ingress(integration.KindSlack); by != integration.IngressEngine || own != integration.IngressOperator {
+		t.Errorf("its address is kept by %q, and Slack's by %q", by, own)
+	}
+	if r = nil; r.Module("tracker") != "" || r.Ingress(integration.KindSlack) != integration.IngressOperator {
+		t.Error("no runner names a module, or knows nothing of the engine's own")
 	}
 }
 
