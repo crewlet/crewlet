@@ -40,8 +40,10 @@ func StartAgain(keep Keep, argv func(wall string) []string) error {
 	}
 	// This start of the binary stands for the next, give or take a piece of heap:
 	// behind Landlock that one cannot read what it has mapped.
-	if err := Hold(os.Getpid(), keep.Room, keep.Good); err != nil {
-		return err
+	if keep.Room > 0 {
+		if err := Hold(os.Getpid(), keep.Room, keep.Good); err != nil {
+			return err
+		}
 	}
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("giving up new privileges: %w", err)
@@ -49,6 +51,9 @@ func StartAgain(keep Keep, argv func(wall string) []string) error {
 	wall, err := landlock(keep.Dir, keep.Writes)
 	if err != nil {
 		return err
+	}
+	if wall == "" && keep.Must {
+		return ErrNoLock
 	}
 	err = unix.Exec(sandbox.SelfExe(), append([]string{os.Args[0]}, argv(wall)...), os.Environ())
 	return fmt.Errorf("starting itself again: %w", err)
@@ -70,15 +75,24 @@ func keepDescriptors() error {
 	return nil
 }
 
+// landlockVersion is how much this kernel's Landlock knows, or why there is none:
+// Linux is older than 5.13, does not have it compiled in or switched on, or something
+// keeps it from this process.
+func landlockVersion() (int, error) {
+	version, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
+	if errno != 0 {
+		return 0, errno
+	}
+	return int(version), nil
+}
+
 // landlock leaves this thread, and what it starts, no file but this binary with what
 // it is linked to and dir, no TCP, and no signal to a process outside. It returns what
 // it is called where a person reads it, or nothing on a kernel that has none.
 func landlock(dir string, writes bool) (string, error) {
-	version, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
-	if errno != 0 {
-		// Older than Linux 5.13, not compiled in, not switched on, or kept
-		// from a container. The filter still stands ([GiveUp]).
-		return "", nil
+	version, err := landlockVersion()
+	if err != nil {
+		return "", nil //nolint:nilerr // the filter still stands ([GiveUp]), and the caller says whether it is enough
 	}
 	// Each version of it knows more, and refuses a ruleset that names what it does
 	// not know.
@@ -107,47 +121,65 @@ func landlock(dir string, writes bool) (string, error) {
 	}
 	defer func() { _ = unix.Close(int(set)) }()
 
-	linked, err := executable()
+	left, err := granted(dir, writes, rules.Handled_access_fs)
 	if err != nil {
 		return "", err
 	}
-	for _, file := range linked {
-		if err := leave(int(set), file, unix.LANDLOCK_ACCESS_FS_READ_FILE|unix.LANDLOCK_ACCESS_FS_EXECUTE); err != nil {
+	for _, r := range left {
+		if err := leave(int(set), r); err != nil && (!r.maybe || !errors.Is(err, unix.ENOENT)) {
 			return "", err
 		}
 	}
-	// What a dynamic loader reads to find those files.
+	if _, _, errno = unix.Syscall(unix.SYS_LANDLOCK_RESTRICT_SELF, set, 0, 0); errno != 0 {
+		return "", fmt.Errorf("holding itself to a Landlock ruleset: %w", errno)
+	}
+	return "landlock-" + strconv.Itoa(version), nil
+}
+
+// rule is what a process is left of the file at a path, or of a folder with all that is in it.
+type rule struct {
+	path   string
+	access uint64
+	maybe  bool // whether it is not on every machine
+}
+
+// granted are all the rules there are: for this binary with what it is linked to, for what a
+// dynamic loader reads to find that, and for dir. The kernel knows the rights in known.
+func granted(dir string, writes bool, known uint64) ([]rule, error) {
+	linked, err := executable()
+	if err != nil {
+		return nil, err
+	}
+	var rules []rule
+	for _, file := range linked {
+		rules = append(rules, rule{path: file, access: unix.LANDLOCK_ACCESS_FS_READ_FILE | unix.LANDLOCK_ACCESS_FS_EXECUTE})
+	}
 	for _, file := range []string{"/etc/ld.so.cache", "/etc/ld.so.preload", "/etc/ld-musl-" + muslArch + ".path"} {
-		if err := leave(int(set), file, unix.LANDLOCK_ACCESS_FS_READ_FILE); err != nil && !errors.Is(err, unix.ENOENT) {
-			return "", err
-		}
+		rules = append(rules, rule{path: file, access: unix.LANDLOCK_ACCESS_FS_READ_FILE, maybe: true})
 	}
 	folder := uint64(unix.LANDLOCK_ACCESS_FS_READ_FILE | unix.LANDLOCK_ACCESS_FS_READ_DIR)
 	if writes {
 		folder |= unix.LANDLOCK_ACCESS_FS_WRITE_FILE | unix.LANDLOCK_ACCESS_FS_REMOVE_FILE |
 			unix.LANDLOCK_ACCESS_FS_MAKE_REG | unix.LANDLOCK_ACCESS_FS_MAKE_DIR |
-			rules.Handled_access_fs&unix.LANDLOCK_ACCESS_FS_TRUNCATE
+			known&unix.LANDLOCK_ACCESS_FS_TRUNCATE
 	}
-	if err := leave(int(set), dir, folder); err != nil {
-		return "", err
+	if dir != "" {
+		rules = append(rules, rule{path: dir, access: folder})
 	}
-	if _, _, errno = unix.Syscall(unix.SYS_LANDLOCK_RESTRICT_SELF, set, 0, 0); errno != 0 {
-		return "", fmt.Errorf("holding itself to a Landlock ruleset: %w", errno)
-	}
-	return "landlock-" + strconv.Itoa(int(version)), nil
+	return rules, nil
 }
 
-// leave has a ruleset allow access to path, and to what is under it.
-func leave(set int, path string, access uint64) error {
-	fd, err := unix.Open(path, unix.O_PATH|unix.O_CLOEXEC, 0)
+// leave adds r to a ruleset.
+func leave(set int, r rule) error {
+	fd, err := unix.Open(r.path, unix.O_PATH|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return fmt.Errorf("opening %s for a Landlock rule: %w", path, err)
+		return fmt.Errorf("opening %s for a Landlock rule: %w", r.path, err)
 	}
 	defer func() { _ = unix.Close(fd) }()
-	rule := unix.LandlockPathBeneathAttr{Allowed_access: access, Parent_fd: int32(fd)} //nolint:gosec // a descriptor
+	attr := unix.LandlockPathBeneathAttr{Allowed_access: r.access, Parent_fd: int32(fd)} //nolint:gosec // a descriptor
 	if _, _, errno := unix.Syscall6(unix.SYS_LANDLOCK_ADD_RULE, uintptr(set), unix.LANDLOCK_RULE_PATH_BENEATH,
-		uintptr(unsafe.Pointer(&rule)), 0, 0, 0); errno != 0 {
-		return fmt.Errorf("a Landlock rule for %s: %w", path, errno)
+		uintptr(unsafe.Pointer(&attr)), 0, 0, 0); errno != 0 {
+		return fmt.Errorf("a Landlock rule for %s: %w", r.path, errno)
 	}
 	return nil
 }
@@ -214,7 +246,7 @@ func GiveUp() (string, error) {
 // seccomp has the kernel run prog for each system call of every thread of this process
 // from now on, beside those it runs already: the strictest answer counts.
 func seccomp(prog []unix.SockFilter) error {
-	arg := unix.SockFprog{Len: uint16(len(prog)), Filter: &prog[0]} //nolint:gosec // some seventy instructions
+	arg := unix.SockFprog{Len: uint16(len(prog)), Filter: &prog[0]} //nolint:gosec // some hundred instructions
 	thread, _, errno := unix.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER, unix.SECCOMP_FILTER_FLAG_TSYNC,
 		uintptr(unsafe.Pointer(&arg)))
 	if errno != 0 {
@@ -271,14 +303,17 @@ func bpfEnd(how uint32) unix.SockFilter {
 	return unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: how}
 }
 
-// ownNumbers begins a filter: it ends a process that makes a call by another number
-// than this architecture's own for it, which no filter here would know, and loads the
-// number.
-var ownNumbers = []unix.SockFilter{bpfLoad(callArchitecture),
+// ownArchitecture begins a filter: it ends a process that makes a call under another
+// architecture's name, whose numbers no filter here would know, and loads the number.
+var ownArchitecture = []unix.SockFilter{bpfLoad(callArchitecture),
 	{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: auditArch, Jt: 1}, bpfEnd(unix.SECCOMP_RET_KILL_PROCESS),
-	bpfLoad(callNumber), bpfAny(otherNumbers, 1), bpfEnd(unix.SECCOMP_RET_KILL_PROCESS)}
+	bpfLoad(callNumber)}
 
-// each answers one way for each of the calls.
+// ownNumbers ends one as well that makes a call by the second number it has here.
+var ownNumbers = slices.Concat(ownArchitecture,
+	[]unix.SockFilter{bpfAny(otherNumbers, 1), bpfEnd(unix.SECCOMP_RET_KILL_PROCESS)})
+
+// each answers one way for each of the calls, or whatever else is loaded.
 func each(how uint32, calls ...uintptr) (prog []unix.SockFilter) {
 	for _, nr := range calls {
 		prog = append(prog, bpfWhen(uint32(nr), 1), bpfEnd(how)) //nolint:gosec // a call's number
@@ -286,15 +321,51 @@ func each(how uint32, calls ...uintptr) (prog []unix.SockFilter) {
 	return prog
 }
 
+// only allows a call where its argument n is one of the values, and else refuses it.
+func only(nr uint32, n uint32, values ...uintptr) []unix.SockFilter {
+	return slices.Concat([]unix.SockFilter{bpfWhen(nr, uint8(2*len(values)+2)), bpfLoad(argument(n))}, //nolint:gosec // a few
+		each(allow, values...), []unix.SockFilter{bpfEnd(refuse)})
+}
+
 // computing is the filter [GiveUp] sets for process pid.
 func computing(pid uint32) []unix.SockFilter {
-	prog := slices.Concat(ownNumbers, each(allow, allowed...))
+	return slices.Concat(ownNumbers, computes(pid, unix.CLONE_THREAD), []unix.SockFilter{bpfEnd(refuse)})
+}
+
+// computes allows what a Go program does to run on what it already has. What it starts has to
+// be started with each of the flags in shared.
+func computes(pid uint32, shared ...uint32) []unix.SockFilter {
+	prog := each(allow, allowed...)
 	for _, nr := range []uint32{unix.SYS_MMAP, unix.SYS_MPROTECT} {
 		prog = append(prog, bpfWhen(nr, 4), bpfLoad(argument(2)), bpfAny(unix.PROT_EXEC, 1), bpfEnd(refuse), bpfEnd(allow))
 	}
-	return append(prog,
-		bpfWhen(unix.SYS_CLONE, 4), bpfLoad(argument(0)), bpfAny(unix.CLONE_THREAD, 1), bpfEnd(allow), bpfEnd(refuse),
+	n := uint8(len(shared)) //nolint:gosec // one or two
+	prog = append(prog, bpfWhen(unix.SYS_CLONE, n+3), bpfLoad(argument(0)))
+	for i, flag := range shared {
+		prog = append(prog, bpfAny(flag, n-uint8(i))) //nolint:gosec // less than n
+	}
+	return append(prog, bpfEnd(allow), bpfEnd(refuse),
 		bpfWhen(unix.SYS_TGKILL, 4), bpfLoad(argument(0)), bpfWhen(pid, 1), bpfEnd(allow), bpfEnd(refuse),
-		bpfWhen(unix.SYS_CLONE3, 1), bpfEnd(unknown),
-		bpfEnd(refuse))
+		bpfWhen(unix.SYS_CLONE3, 1), bpfEnd(unknown))
+}
+
+// talking is the filter of a process that computes and talks on the sockets it is handed
+// ([Run]): it takes in two sockets at a time with recvmsg, makes a connection of the second
+// as [net.FileConn] does, and closes half of that with shutdown. The package doc says what is
+// left out and why.
+//
+// A thread has to have its process's descriptors (CLONE_FILES), as every one has that Go or a C
+// library starts. One with a table of its own could fill that up to the limit once more, and so
+// could the next.
+//
+// A call by the second number it has on amd64 is refused as any other, and does not end
+// the process as in [computing], so that it is among what is tried at each start.
+func talking(pid uint32) []unix.SockFilter {
+	return slices.Concat(ownArchitecture, computes(pid, unix.CLONE_THREAD, unix.CLONE_FILES),
+		only(unix.SYS_RECVMSG, 2, unix.MSG_CMSG_CLOEXEC),
+		only(unix.SYS_FCNTL, 1, unix.F_GETFL, unix.F_DUPFD_CLOEXEC),
+		[]unix.SockFilter{bpfWhen(unix.SYS_GETSOCKOPT, 6), bpfLoad(argument(1)), bpfWhen(unix.SOL_SOCKET, 3),
+			bpfLoad(argument(2)), bpfWhen(unix.SO_TYPE, 1), bpfEnd(allow), bpfEnd(refuse)},
+		each(allow, unix.SYS_GETSOCKNAME, unix.SYS_SHUTDOWN),
+		[]unix.SockFilter{bpfEnd(refuse)})
 }
