@@ -36,6 +36,8 @@ type delivered struct {
 }
 
 // delivering begins a delivery.
+//
+//fixedwait:bubble
 func delivering(t testing.TB, delivery Delivery) *delivered {
 	return visiting(t, func(ctx context.Context, conn net.Conn) (Result, error) { return Deliver(ctx, conn, delivery) })
 }
