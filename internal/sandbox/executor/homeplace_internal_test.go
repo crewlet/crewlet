@@ -1091,7 +1091,8 @@ var homePrograms = strings.Fields("cat chmod cksum cp ln ls mkdir mv od readlink
 // stand-in on PATH. THE SCRIPT'S OWN SHELL TAKES THE NUMBER, and starts nothing more where when, a
 // test of "$_sn", says that body has nothing to do: a case runs a script once for each program it
 // starts. A pipe starts two at once, so the number is taken in one step, looked for from the last
-// one noted, which may be behind. A name reached past its function takes its number itself.
+// one noted. That one may be behind, and read as the other writes it, 99 becoming 100, it can be 900:
+// one nobody has taken counts for nothing. A name reached past its function takes its number itself.
 func numberedPrograms(t *testing.T, names []string, at, when, body string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -1104,7 +1105,7 @@ func numberedPrograms(t *testing.T, names []string, at, when, body string) strin
 		"if [ -z \"$n\" ]; then n=1; set -C; until { printf '' > "+at+"/$n; } 2> /dev/null || [ $n -gt 9999 ]; do n=$((n+1)); done; set +C; fi\n"+
 		body+"\nexec \"$name\" \"$@\"\n"), 0o700)
 	script := "PATH=" + shellword.Quote(bin) + `:"$PATH"; _snum() { _sn=; { read -r _sn < ` + last + ` || :; } 2> /dev/null; ` +
-		`case $_sn in ''|*[!0-9]*) _sn=1;; esac; case $- in *C*) _sc=;; *) _sc=1; set -C;; esac; ` +
+		`case $_sn in ''|*[!0-9]*) _sn=1;; esac; [ -e ` + at + `/$_sn ] || _sn=1; case $- in *C*) _sc=;; *) _sc=1; set -C;; esac; ` +
 		`until { true > ` + at + `/$_sn; } 2> /dev/null || [ $_sn -gt 9999 ]; do _sn=$((_sn+1)); done; ` +
 		`echo $_sn >| ` + last + `; [ -z "$_sc" ] || set +C; ` + when + `; }; `
 	for _, name := range names {
