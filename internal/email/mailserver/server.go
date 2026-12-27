@@ -49,9 +49,9 @@ type limit struct {
 
 // limits leave room above what the heaviest email takes, since one that takes more is refused
 // for good. Measured by BenchmarkRoom, with every email of 25 MB: a proof took 321 MiB and 1.8
-// seconds at most, a reading 322 MiB and 3.5. The memory is three more of the pieces of 64 MiB
-// that Go's heap comes in. The time is three times as long, which is by how much it grew for
-// the same email while others kept the processors of its machine busy.
+// seconds at most, a reading 322 MiB and 4.9. The memory is three more of the pieces of 64 MiB
+// that Go's heap comes in. The time is twice as long, since the same email took anything from
+// 2.7 to 4.9 seconds while others kept the processors of its machine busy.
 //
 // A delivery took 8 MiB and 0.4 seconds. What it may have is two of those pieces beside its
 // own, and the stacks of its threads, at 8 MiB each. Its time is the others': what it computes

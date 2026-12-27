@@ -68,13 +68,13 @@
 //
 // # What it takes
 //
-// Measured on 27 December 2026 with the heaviest of the fifty emails that mailproof and mailread
+// Measured on 27 December 2026 with the heaviest of the eighty emails that mailproof and mailread
 // were measured with, each of 25 MB, on a server of twelve processors that others kept busy
 // (linux/amd64, Go 1.27.5). It is the most of forty runs, and BenchmarkRoom does them again.
 //
 //	            beside the start   of the machine's memory   of one processor
-//	a proof     321 MiB            307 MiB                   1.8 s
-//	a reading   322 MiB            327 MiB                   3.5 s
+//	a proof     321 MiB            317 MiB                   1.8 s
+//	a reading   322 MiB            327 MiB                   4.9 s
 //	a delivery  8 MiB              39 MiB                    0.4 s
 //
 // Two emails are worked on at once, so the heaviest that are known take 650 MiB of a machine.

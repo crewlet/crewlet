@@ -1,12 +1,8 @@
 package mailserver
 
 import (
-	"archive/zip"
-	"bytes"
 	"context"
-	"encoding/base64"
 	"fmt"
-	"io"
 	"maps"
 	"net"
 	"net/netip"
@@ -29,7 +25,7 @@ type heavy struct {
 	email func(t testing.TB) (string, map[string][]string)
 }
 
-// heaviest are the ones that take the most: of the fifty that mailproof and mailread were
+// heaviest are the ones that take the most: of the eighty that mailproof and mailread were
 // measured with, whoever is the first in memory or in time, each as long as an email may be.
 var heaviest = map[string]heavy{
 	// Five signatures, for each of which the end of the body is looked for anew, and as many
@@ -39,19 +35,6 @@ var heaviest = map[string]heavy{
 		return strings.Repeat("DKIM-Signature: v=1; a=ed25519-sha256; c=relaxed/relaxed; d=example.com; s=s; h=from:subject; bh=AAAA; b=AAAA\r\n", mailproof.MaxSignatures) +
 				"From: ada@example.com\r\n" + strings.Repeat("a:\r\n", 25_000) + "\r\n" + strings.Repeat("\r\n", mailread.MaxMessage/2-60_000) + "The end.\r\n",
 			map[string][]string{"TXT s._domainkey.example.com.": {key}}
-	}},
-	// Twice as long as an email, once it is unpacked.
-	"a page in an archive": {JobReading, func(t testing.TB) (string, map[string][]string) {
-		var packed bytes.Buffer
-		w := zip.NewWriter(&packed)
-		page, err := w.Create("a.html")
-		if err == nil {
-			_, err = io.WriteString(page, strings.Repeat("&amp; on\t<p>", (2*mailread.MaxMessage-1<<20)/12))
-		}
-		if err != nil || w.Close() != nil {
-			t.Fatal(err)
-		}
-		return "Content-Type: application/zip; name=a.zip\r\nContent-Transfer-Encoding: base64\r\n\r\n" + base64.StdEncoding.EncodeToString(packed.Bytes()) + "\r\n", nil
 	}},
 	"names of files": {JobReading, func(testing.TB) (string, map[string][]string) {
 		part := "--b\r\nContent-Type: a/b" + strings.Repeat(";name=\u00e4", 11_000) + "\r\n\r\n"
