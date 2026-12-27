@@ -22,16 +22,16 @@ func (s *Step) moving() []column {
 		{"state", &s.State}, {"reason", &s.Reason}, {"agent_key", &s.AgentKey}, {"word", &s.Word},
 		{"asked_at", &s.AskedAt}, {"silent", &s.Silent}, {"due_at", &s.DueAt}, {"answer_by", &s.AnswerBy},
 		{"tries", &s.Tries}, {"rewrites", &s.Rewrites}, {"counted_at", &s.CountedAt}, {"sent_at", &s.SentAt},
-		{"shuts", &s.Shuts}, {"handed_at", &s.HandedAt}, {"told", flag{&s.Told}}, {"claimed_by", &s.ClaimedBy},
-		{"claims", &s.Claims}, {"copies", &s.Copies}, {"leaving", flag{&s.Leaving}},
+		{"shuts", &s.Shuts}, {"handed_at", &s.HandedAt}, {"told", &s.Told}, {"claimed_by", &s.ClaimedBy},
+		{"claims", &s.Claims}, {"copies", &s.Copies}, {"leaving", &s.Leaving},
 	}
 }
 
 // columns are all of a row's.
 func (r *Row) columns() []column {
 	return append(append([]column{{"id", &r.ID}}, r.moving()...), []column{
-		{"thread", &r.Thread}, {"answers", &r.Answers}, {"agent", &r.Agent}, {"out", flag{&r.Out}},
-		{"kind", &r.Kind}, {"who", &r.Who}, {"at", &r.At}, {"new", flag{&r.New}}, {"spf", flag{&r.SPF}},
+		{"thread", &r.Thread}, {"answers", &r.Answers}, {"agent", &r.Agent}, {"out", &r.Out},
+		{"kind", &r.Kind}, {"who", &r.Who}, {"at", &r.At}, {"new", &r.New}, {"spf", &r.SPF},
 		{"same_key", &r.SameKey}, {"word_key", &r.WordKey},
 		{"message_key", &r.MessageKey}, {"return_key", &r.ReturnKey}, {"address_key", &r.AddressKey},
 		{"writer_key", &r.WriterKey}, {"domain_key", &r.DomainKey}, {"ref", &r.Ref}, {"sealed", &r.Sealed},
@@ -56,27 +56,6 @@ func places(columns []column) []any {
 		out[i] = c.at
 	}
 	return out
-}
-
-// flag is a yes or no as the table holds it: 1 or 0.
-type flag struct{ on *bool }
-
-// Value is [driver.Valuer].
-func (f flag) Value() (driver.Value, error) {
-	if *f.on {
-		return int64(1), nil
-	}
-	return int64(0), nil
-}
-
-// Scan is [database/sql.Scanner].
-func (f flag) Scan(v any) error {
-	n, ok := v.(int64)
-	if !ok {
-		return fmt.Errorf("emaildomain: a yes or no is stored as a %T", v)
-	}
-	*f.on = n != 0
-	return nil
 }
 
 // orNull is a text the table holds as NULL where there is none.

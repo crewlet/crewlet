@@ -16,7 +16,7 @@ import (
 // AN EMAIL'S FILE holds what is too large for a row: of one that came in, the text its
 // agent reads and the original as it came; of one that goes out, the finished email, what
 // was asked for and what its agent had read. One file for each email, sealed under the
-// company's key for email ([Keys.Files]), and stored BEFORE the record that names it, so
+// company's key for email ([ContentKeyName]), and stored BEFORE the record that names it, so
 // no row names a file that is nowhere. One whose record never lands is named by no row and
 // collected a day later.
 //

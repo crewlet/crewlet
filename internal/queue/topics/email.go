@@ -21,8 +21,3 @@ const (
 
 // EmailLogSubject is the subject one email record is published on.
 func EmailLogSubject(kind, id string) string { return LogSubject(EmailLogPrefix, kind, id) }
-
-// EmailLogPath is [EmailLogSubject]'s inverse.
-func EmailLogPath(subject string) (kind, id string, ok bool) {
-	return LogPath(EmailLogPrefix, subject)
-}

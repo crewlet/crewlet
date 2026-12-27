@@ -34,7 +34,6 @@ const (
 // allows for 2^32 values under one key (SP 800-38D, section 8.3): at ten for each of a
 // thousand emails a day, that is more than a thousand years.
 type Keys struct {
-	ring   secrets.Keyring
 	cipher secrets.Cipher
 	lookup []byte
 }
@@ -50,21 +49,17 @@ func NewKeys(content, lookup string) (*Keys, error) {
 	if err != nil {
 		return nil, fmt.Errorf("emaildomain: the company's %s: %w", LookupKeyName, err)
 	}
-	ring := secrets.Keyring{ActiveID: contentKeyID, Keys: map[string][]byte{contentKeyID: key}}
-	cipher, err := secrets.NewCipher(ring)
+	cipher, err := secrets.NewCipher(secrets.Keyring{ActiveID: contentKeyID, Keys: map[string][]byte{contentKeyID: key}})
 	if err != nil {
 		return nil, fmt.Errorf("emaildomain: the company's %s: %w", ContentKeyName, err)
 	}
-	return &Keys{ring: ring, cipher: cipher, lookup: blind}, nil
+	return &Keys{cipher: cipher, lookup: blind}, nil
 }
 
-// KeySource is where the book gets the company's keys, at the moment it needs them: the
-// first email of a company makes them, long after every node has built its book. An error
-// says that they could not be had, and is never "no such email".
+// KeySource is where the book gets the company's keys, asked at each call. The first call in
+// the life of a company makes them, be it only a list, long after every node has built its
+// book. An error says that they could not be had, and is never "no such email".
 type KeySource func(ctx context.Context) (*Keys, error)
-
-// Files seals and opens an email's file, which is too large to hold whole.
-func (k *Keys) Files() (*secrets.StreamSealer, error) { return secrets.NewStreamSealer(k.ring) }
 
 // seal seals plain to the place aad names.
 func (k *Keys) seal(plain, aad string) (string, error) {
@@ -85,8 +80,8 @@ func (k *Keys) open(sealed, aad string) (string, error) {
 }
 
 // Hash is what a text is found by: the first 128 bits of the HMAC, in hexadecimal digits.
-// RFC 2104 (section 5) has half of the digest as the least that may be left of one, and
-// every email is in eight indexes by such a hash.
+// RFC 2104 (section 5) has half of the digest as the least that may be left of one, and an
+// email has up to seven of them, each in an index.
 func (k *Keys) Hash(text string) string {
 	mac := hmac.New(sha256.New, k.lookup)
 	_, _ = mac.Write([]byte("crewlet/email/lookup/v1\x00" + text))
