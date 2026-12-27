@@ -99,7 +99,7 @@ roles: [{name: Ada, integrations: {desk: {enabled: true}}}]
 			if err := q.Calls.Write(ctx, "seen", json.RawMessage(reply.Body)); err != nil {
 				return nil, err
 			}
-			return map[string]any{"found": []map[string]string{{"title": "Old tickets", "said": "Three wait"}}}, nil
+			return map[string]any{"found": []map[string]string{{"kind": "coverage_partial", "title": "Old tickets", "said": "Three wait"}}}, nil
 		},
 		"tool": func(ctx context.Context, q asktest.Question) (any, error) {
 			seen, err := q.Calls.Read(ctx, "seen")
@@ -128,7 +128,7 @@ roles: [{name: Ada, integrations: {desk: {enabled: true}}}]
 		t.Errorf("the card says %+v, %v", findings, err)
 	}
 	_, call := uses(t, e, "ada")
-	if res := call("desk_tidy", `{}`); res.Failed || !strings.Contains(res.Output, `\"tickets\": 3`) {
+	if res := call("desk_tidy", `{}`); res.Failed || !strings.Contains(res.Output, `{\"tickets\":3}`) {
 		t.Errorf("the tool answers %+v, and not what the look had seen", res)
 	}
 	if want := []string{"GET /api/tickets sk-1", "DELETE /api/tickets Bearer pat-ada"}; !slices.Equal(sent, want) {
