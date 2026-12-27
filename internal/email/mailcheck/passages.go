@@ -98,7 +98,7 @@ func (p *piece) ofNames() []string   { return p.names }
 func piecesOf(text string, given []email.Source) []piece {
 	text = plain(text)
 	numbers, names, others := knownIn(text), map[string]bool{}, map[string]bool{}
-	for _, w := range words(text) {
+	for w := range words(text) {
 		switch {
 		case strings.ContainsFunc(w.key, unicode.IsDigit): // which is among the numbers
 		case w.name:
@@ -119,7 +119,7 @@ func piecesOf(text string, given []email.Source) []piece {
 				}
 			}
 			found := map[string]bool{}
-			for _, w := range words(part) {
+			for w := range words(part) {
 				if name := names[w.key]; (name || others[w.key]) && !found[w.key] {
 					found[w.key] = true
 					stands[w.key]++

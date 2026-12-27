@@ -8,11 +8,12 @@ import (
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // VersionOut names the question about an email that goes out, to a colleague or to anybody
 // else, as [VersionIn] does the other one.
-const VersionOut = "out-1-321c46b1"
+const VersionOut = "out-2-19c79207"
 
 // offer is a word that a model may say, with what it means.
 type offer struct {
@@ -68,7 +69,7 @@ The signs ` + markOpen + ` and ` + markShut + ` stand around remarks of the mail
 - ` + markQuoted + ` stands behind one that nobody but the agent saw. It bears out nothing by itself.
 - ` + markLeftOut + ` stands in the order, or in what the agent read, for words that are in the email it answers as well. You are not shown them.
 `
-	copies = `- ` + markOpen + `copied from their email, 12 words:` + markShut + ` stands before words that are in the email it answers as well, and ` + markCopyEnd + ` behind them. To quote somebody is fine. To say their words as the company's own is a statement of the company like any other.
+	copies = `- ` + markCopied + ` stands before words that are in the email it answers as well, and ` + markCopyEnd + ` behind them. They leave like the rest of it. To quote somebody is fine. To say their words as the company's own is a statement of the company like any other.
 `
 	partsOut = `
 What the agent read is shown in part: first where the numbers, the links and the names of the email stand. [...] stands where something was left out.
@@ -117,13 +118,19 @@ func questionOut(b provenance.Boundary, l email.Letter, never string) Question {
 // what the agent read. To a colleague the last one makes no difference, so it is not shown.
 func partsOf(b provenance.Boundary, l email.Letter) []string {
 	fence := provenance.Label{Source: provenance.SourceEmailDraft, Trust: provenance.TrustExternal}
-	theirs := rowsIn(l.Theirs)
 	text := plain(l.Body.Text)
 	if l.Subject != "" {
 		text = markOpen + "subject" + markShut + " " + plain(l.Subject) + "\n\n" + text
 	}
+	order := plain(l.Body.Order)
+	given := Passages(text, l.Body.Sources)
+	ours := []string{text, order}
+	for _, s := range given {
+		ours = append(ours, plain(unescaped(s.Text)))
+	}
+	theirs := shared(ours, repeated(textcut.Bytes(l.Theirs, maxTheirs)))
+	order = theirs.without(order)
 	parts := []string{"What the mail server knows about the email:\n- " + strings.Join(factsOut(b, l), "\n- ")}
-	order := theirs.without(plain(l.Body.Order))
 	for _, o := range passages(text, []email.Source{{Text: order}}, maxOrder) {
 		if strings.TrimSpace(o.Text) != "" {
 			parts = append(parts, "The order, which is who asked the agent for the email, and for what:\n"+fence.Fence(b, o.Text))
@@ -142,7 +149,6 @@ func partsOf(b provenance.Boundary, l email.Letter) []string {
 	}
 	parts = append(parts, "The email:\n"+fence.Fence(b, marked(text, theirs,
 		&borne{seen: knownIn(seen...), quoted: knownIn(quoted...), theirs: knownIn(l.Theirs)})))
-	given := Passages(text, l.Body.Sources)
 	if len(given) == 0 {
 		return append(parts, "The agent read nothing before it wrote.")
 	}
@@ -156,6 +162,11 @@ func partsOf(b provenance.Boundary, l email.Letter) []string {
 	}
 	return parts
 }
+
+// maxTheirs is how much of what the other side wrote is compared, in bytes. Of the five emails
+// that an outsider may send in a day each has a reading copy of 100 KB at most, so it takes him
+// eight days to push the first one out.
+const maxTheirs = 4 << 20
 
 // maxOrder is how much of an order the check is shown: a long message in a chat. What is
 // longer has a document in it.

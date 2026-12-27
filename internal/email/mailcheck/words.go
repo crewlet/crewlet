@@ -1,11 +1,14 @@
 package mailcheck
 
 import (
+	"iter"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
 // word is a word of a text.
@@ -19,38 +22,34 @@ type word struct {
 	name bool
 }
 
-// unspaced is whether a sign belongs to a script that puts no space between words. Thai is
-// the first of them in Unicode.
-func unspaced(c rune) bool {
-	return c >= 0x0e00 && unicode.In(c, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar)
-}
-
-// words are the words of a text. Whatever stands between them is no part of one, so two
-// texts have the same words whatever their lines, quotes and stops are.
-func words(text string) []word {
-	var found []word
-	begins := true // whether a sentence does
-	for at := 0; at < len(text); {
-		c, size := utf8.DecodeRuneInString(text[at:])
-		if !unicode.IsLetter(c) && !unicode.IsDigit(c) {
-			begins = begins || c == '.' || c == '!' || c == '?' || c == ':' || c == '\n'
-			at += size
-			continue
-		}
-		w := word{span: span{at, at + size}, halves: 2, name: unicode.IsUpper(c) && !begins}
-		if unspaced(c) {
-			w.halves = 1
-		}
-		for w.to < len(text) {
-			next, more := utf8.DecodeRuneInString(text[w.to:])
-			if !unicode.IsMark(next) && (w.halves == 1 || !unicode.IsLetter(next) && !unicode.IsDigit(next) || unspaced(next)) {
-				break
+// words are the words of a text, one after the other. Whatever stands between them is no part
+// of one, so two texts have the same words whatever their lines, quotes and stops are.
+func words(text string) iter.Seq[word] {
+	return func(yield func(word) bool) {
+		begins := true // whether a sentence does
+		for at := 0; at < len(text); {
+			c, size := utf8.DecodeRuneInString(text[at:])
+			if !unicode.IsLetter(c) && !unicode.IsDigit(c) {
+				begins = begins || c == '.' || c == '!' || c == '?' || c == ':' || c == '\n'
+				at += size
+				continue
 			}
-			w.to += more
+			w := word{span: span{at, at + size}, halves: 2, name: unicode.IsUpper(c) && !begins}
+			if mailtext.Unspaced(c) {
+				w.halves = 1
+			}
+			for w.to < len(text) {
+				next, more := utf8.DecodeRuneInString(text[w.to:])
+				if !unicode.IsMark(next) && (w.halves == 1 || !unicode.IsLetter(next) && !unicode.IsDigit(next) || mailtext.Unspaced(next)) {
+					break
+				}
+				w.to += more
+			}
+			w.key = strings.ToLower(norm.NFKC.String(text[at:w.to]))
+			if !yield(w) {
+				return
+			}
+			begins, at = false, w.to
 		}
-		w.key = strings.ToLower(norm.NFKC.String(text[at:w.to]))
-		found = append(found, w)
-		begins, at = false, w.to
 	}
-	return found
 }

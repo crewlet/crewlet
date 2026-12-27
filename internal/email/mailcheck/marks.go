@@ -1,7 +1,8 @@
 package mailcheck
 
 import (
-	"fmt"
+	"hash/maphash"
+	"iter"
 	"regexp"
 	"slices"
 	"strings"
@@ -14,23 +15,15 @@ const (
 	markNowhere = markOpen + "in no source" + markShut
 	markTheirs  = markOpen + "only in their email" + markShut
 	markQuoted  = markOpen + "only in what the agent says it read" + markShut
-	markCopied  = markOpen + "copied from their email, %d words:" + markShut
-	markCut     = markOpen + "copied from their email, %d words, the first %d of them:" + markShut
+	markCopied  = markOpen + "copied from their email:" + markShut
 	markCopyEnd = markOpen + "end of the copy" + markShut
 	markLeftOut = markOpen + "their words" + markShut
 )
 
-const (
-	// inARow is how many words in a row make a passage that one text has from another. arXiv
-	// takes seven to find copied text, since shorter ones are phrases that everybody uses
-	// (arXiv:1412.2716, appendix A). An email has one of seven words too: "I look forward to
-	// hearing from you".
-	inARow = 8
-	// maxCopied is how many words of such a passage the check is shown: two sentences of
-	// twenty, as an answer repeats them. Nobody has to read more of it to see what the
-	// agent does, and more would be an email of the other side's inside ours.
-	maxCopied = 40
-)
+// inARow is how many words in a row make a passage that one text has from another. arXiv takes
+// seven to find copied text, since phrases that everybody uses are shorter (arXiv:1412.2716,
+// section 2). An email has one of seven words too: "I look forward to hearing from you".
+const inARow = 8
 
 // known are the numbers and the links that stand in some texts.
 type known map[string]bool
@@ -77,70 +70,87 @@ func (b *borne) about(in func(known) bool) string {
 	return markNowhere
 }
 
-// rows are all the runs of [inARow] words in some texts.
-type rows map[string]bool
+// rows are the runs of [inARow] words in some texts, each by its digest, and whether the other
+// side wrote it too.
+type rows map[uint64]bool
 
-// remarks are what the program that made a reading copy says in it, among the words of the
-// writer (internal/email/mailread).
-var remarks = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(markOpen + "[^" + markShut + "]*" + markShut)
-})
-
-// rowsIn are the rows of an email that came in. A link's address stands between the words
-// of its sentence there, and whoever copies the sentence leaves it out.
-func rowsIn(reading string) rows {
+// shared are the rows of some texts, held against what the other side wrote. ONLY THOSE OF THE
+// TEXTS ARE KEPT, since a question is short: a thread may have megabytes of the other side's,
+// and those are read one word after another.
+func shared(texts, theirs []string) rows {
 	r := rows{}
-	for _, text := range []string{reading, remarks().ReplaceAllString(reading, " ")} {
-		all := words(text)
-		for i := range all {
-			if row := rowOf(all[i:]); row != nil {
-				r[keyOf(row)] = true
+	for _, text := range texts {
+		for row := range rowsIn(text) {
+			r[row] = false
+		}
+	}
+	for _, text := range theirs {
+		for row := range rowsIn(text) {
+			if _, ours := r[row]; ours {
+				r[row] = true
 			}
 		}
 	}
 	return r
 }
 
-// rowOf is the row that all begins with, or nothing where too few words are left for one.
-func rowOf(all []word) []word {
-	halves := 0
-	for i, w := range all {
-		if halves += w.halves; halves >= 2*inARow {
-			return all[:i+1]
+// digests is what a row of words is digested with, in this process alone.
+var digests = maphash.MakeSeed()
+
+// rowsIn are the rows in a text, by digest and place: one for each word that has enough words
+// before it, and no longer than it needs to be.
+func rowsIn(text string) iter.Seq2[uint64, span] {
+	return func(yield func(uint64, span) bool) {
+		var row []word
+		var digest maphash.Hash
+		digest.SetSeed(digests)
+		halves := 0
+		for w := range words(text) {
+			row, halves = append(row, w), halves+w.halves
+			for halves-row[0].halves >= 2*inARow {
+				halves -= row[0].halves
+				row = row[1:]
+			}
+			if halves < 2*inARow {
+				continue
+			}
+			digest.Reset()
+			for _, w := range row {
+				digest.WriteString(w.key)
+				digest.WriteByte(' ')
+			}
+			if !yield(digest.Sum64(), span{row[0].from, w.to}) {
+				return
+			}
 		}
 	}
-	return nil
 }
 
-func keyOf(row []word) string {
-	keys := make([]string, len(row))
-	for i, w := range row {
-		keys[i] = w.key
-	}
-	return strings.Join(keys, " ")
+// remark is one that the program which made a reading copy says in it, among the words of the
+// writer (internal/email/mailread), with whatever of his stands in it behind a colon: what a
+// picture shows, or a text that nobody sees. The address of a link is no word of a sentence.
+var remark = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(markOpen + "(?:link [^" + markShut + "]*|[^:" + markShut + "]*:?([^" + markShut + "]*))" + markShut)
+})
+
+// repeated are the ways in which somebody may repeat an email that came in: as its reading copy
+// has it, without the remarks in that, and with his words in them alone.
+func repeated(theirs string) []string {
+	return []string{theirs, remark().ReplaceAllString(theirs, " "), remark().ReplaceAllString(theirs, " $1 ")}
 }
 
-// copied are the passages of a text that stand in the email which the rows are of.
-func (r rows) copied(text string) [][]word {
-	if len(r) == 0 {
-		return nil
-	}
-	var found [][]word
-	all := words(text)
-	from, to := 0, -1 // of the last passage
-	for i := range all {
-		row := rowOf(all[i:])
-		if row == nil {
-			break
-		}
-		if !r[keyOf(row)] {
+// copied are the passages of a text that the other side wrote as well.
+func (r rows) copied(text string) []span {
+	var found []span
+	for row, at := range rowsIn(text) {
+		if !r[row] {
 			continue
 		}
-		if i > to {
-			from, found = i, append(found, nil)
+		if last := len(found) - 1; last >= 0 && at.from < found[last].to {
+			found[last].to = at.to
+		} else {
+			found = append(found, at)
 		}
-		to = i + len(row)
-		found[len(found)-1] = all[from:to]
 	}
 	return found
 }
@@ -148,8 +158,8 @@ func (r rows) copied(text string) [][]word {
 // without is a text with a remark in place of each such passage.
 func (r rows) without(text string) string {
 	var edits []edit
-	for _, p := range r.copied(text) {
-		edits = append(edits, edit{span{p[0].from, p[len(p)-1].to}, markLeftOut})
+	for _, at := range r.copied(text) {
+		edits = append(edits, edit{at, markLeftOut})
 	}
 	return apply(text, edits)
 }
@@ -182,21 +192,10 @@ func apply(text string, edits []edit) string {
 // one behind it, where b says what the sources have.
 func marked(text string, theirs rows, b *borne) string {
 	var edits []edit
-	var copies, addresses []span
-	for _, p := range theirs.copied(text) {
-		from, to := p[0].from, p[len(p)-1].to
-		size, shown, end := 0, 0, to
-		for _, w := range p {
-			if size += w.halves; size <= 2*maxCopied {
-				shown, end = size, w.to
-			}
-		}
-		opening := fmt.Sprintf(markCopied, size/2)
-		if shown < size {
-			opening = fmt.Sprintf(markCut, size/2, shown/2)
-		}
-		copies = append(copies, span{from, to})
-		edits = append(edits, edit{span{from, from}, opening + " "}, edit{span{end, to}, " " + markCopyEnd})
+	var addresses []span
+	copies := theirs.copied(text)
+	for _, at := range copies {
+		edits = append(edits, edit{span{at.from, at.from}, markCopied + " "}, edit{span{at.to, at.to}, " " + markCopyEnd})
 	}
 	if b == nil {
 		return apply(text, edits)

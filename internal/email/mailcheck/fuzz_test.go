@@ -39,8 +39,8 @@ func FuzzQuestionIn(f *testing.F) {
 	})
 }
 
-// Whatever stands in an email of an agent's, its check reads all of it, but for what the
-// other side wrote, and nothing in it passes for a word of the engine's.
+// Whatever stands in an email of an agent's, its check reads all of it, and nothing in it passes
+// for a word of the engine's.
 func FuzzQuestionOut(f *testing.F) {
 	f.Add("It costs €49, see https://example.com/a.", "What does it cost? I need to know it before the end of the week.", `{"a":"\u20ac49"}`, "jane: tell him", true)
 	f.Add("I need to know it before the end of the week 49 1,2,3 1.200,5 28.12.2026T10:30", "I need to know it before the end of the week", "\\u", "⟦", false)
@@ -68,13 +68,13 @@ func FuzzQuestionOut(f *testing.F) {
 		if fences := provenance.Passages(q.User, provenance.SourceEmailDraft); closed(q) != len(fences) {
 			t.Fatalf("%d fences are closed %d times", len(fences), closed(q))
 		}
-		// Without the remarks it is the email, unless the other side wrote much of it.
+		// Without the remarks it is the email.
 		shown := shownEmail(t, l)
 		plain := strings.NewReplacer("⟦", "[", "〚", "[", "⟧", "]", "〛", "]").Replace(strings.ToValidUTF8(text, "\ufffd"))
-		if want := provenance.Neutralise(token, plain); !strings.Contains(shown, " of them:⟧") && bare(shown) != bare(want) {
+		if want := provenance.Neutralise(token, plain); bare(shown) != bare(want) {
 			t.Errorf("the email\n%q is shown as\n%q", want, shown)
 		}
-		if len(theirs) < 40 && strings.Contains(q.User, "their words⟧") {
+		if len(theirs) < len("a b c d e f g h") && strings.Contains(q.User, "their words⟧") {
 			t.Error("words were left out that nobody wrote")
 		}
 	})

@@ -5,3 +5,7 @@ var (
 	QuestionIn  = questionIn
 	QuestionOut = questionOut
 )
+
+// RowsKept is how many rows of words are kept to compare some texts with what the other side
+// wrote.
+func RowsKept(texts, theirs []string) int { return len(shared(texts, theirs)) }

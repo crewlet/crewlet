@@ -37,10 +37,10 @@
 // An agent can be asked to repeat something, and that may be written for whoever checks
 // it. So the check of an answer is told that there is an email it answers, and never what
 // that says. Eight of its words in a row are left out of what the agent read and of the
-// order. In the agent's own text they are marked, since an answer that says "we agree that
-// we owe you 5,000 euros" has to be seen to be stopped, and more than two sentences of
-// them are cut there as well. Words in another order, in another language or encoded are
-// not found: the marks make a trick harder, and nothing more.
+// order. In the agent's own text they are marked, and ALL OF THEM ARE SHOWN: the other side
+// chooses which words the agent repeats, so what the check were not shown would be the "we
+// agree that we owe you 5,000 euros" behind them. Words in another order, in another language
+// or encoded are not found: the marks make a trick harder, and nothing more.
 //
 // # Where a number comes from
 //
