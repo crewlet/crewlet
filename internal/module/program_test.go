@@ -86,7 +86,7 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		"a check with a request":   {[]string{"check: {by: program}", "check: {by: program, get: https://api.meter.example.com/v1/me}"}, "company.check is the program's"},
 		"a check that keeps":       {[]string{"check: {by: program}", "check: {by: program, keeps: {org: id}}"}, "company.check is the program's"},
 		"a check that ends":        {[]string{"check: {by: program}", "check: {by: program, expires: ends}"}, "company.check is the program's"},
-		"an agent's own check":     {[]string{"\nagent:\n", "\nagent:\n  check: {by: program}\n"}, "by is not a key of the format here"},
+		"an agent's own request":   {[]string{"\nagent:\n", "\nagent:\n  check: {by: program, get: https://api.meter.example.com/v1/me}\n"}, "agent.check is the program's"},
 		"a tool of nobody known":   {[]string{usage, "    by: engine\n    writes: false\n"}, `by is "engine"`},
 		"a tool that keeps quiet":  {[]string{usage, "    by: program\n"}, "tools.usage needs writes: true or false"},
 		"a tool with a request":    {[]string{usage, "    by: program\n    get: https://api.meter.example.com/v1/usage\n"}, "tools.usage has a request of its own"},

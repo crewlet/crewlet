@@ -97,7 +97,7 @@ func TestLevelsThatCannotBeToldAreRefused(t *testing.T) {
 	}{
 		"nothing reads them":       {[]string{readsLevel, ""}, "nothing says which one an account holds"},
 		"a reading of none":        {[]string{levels, ""}, "the agent has none: write them under access"},
-		"no level at all":          {[]string{levels, "  access: {}\n"}, `needs "levels"`},
+		"no level at all":          {[]string{levels, "  access: {}\n"}, "says nothing an agent may do there"},
 		"two of one value":         {[]string{"value: operate", "value: read"}, `is "read", which a level before it is`},
 		"two the vendor names one": {[]string{"is: OWNER", "is: guest"}, `what the vendor calls "guest", as a level before it is`},
 		"one named as another":     {[]string{"is: OWNER", "is: operate"}, `what the vendor calls "operate", as a level before it is`},

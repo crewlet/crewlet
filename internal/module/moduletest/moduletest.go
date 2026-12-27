@@ -19,6 +19,12 @@ import (
 //go:embed desk.yaml
 var Desk string
 
+// Robots is a module of a service whose program makes each agent an account: levels, a
+// scope, permissions beside them, and a token that only the engine keeps.
+//
+//go:embed robots.yaml
+var Robots string
+
 // Silent is the desk without its webhook, and without what only that uses.
 func Silent() string {
 	before, rest, _ := strings.Cut(Desk, "\nwebhook:\n")
