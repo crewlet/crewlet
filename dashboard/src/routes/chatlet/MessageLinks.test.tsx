@@ -9,16 +9,16 @@
  * flight, and each answer lets the next one ask.
  */
 
-import { act, cleanup, waitFor } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
+import type { LinkHost } from "~/contract/integrations.ts";
 import { MAX_IN_FLIGHT_QUERIES } from "~/contract/wire.ts";
 import { SERVED } from "~/test/chatAccess.ts";
 import { settled } from "~/test/settle.ts";
 
 import { mountInFrame } from "./frameKit.tsx";
 import { MessageUnfurls, unfurlSource } from "./MessageLinks.tsx";
-import { render } from "@testing-library/react";
 
 afterEach(() => {
   cleanup();
@@ -70,12 +70,46 @@ test("a screenful of previews asks one wave at a time, and the next as each answ
 // AN ARTIFACT'S PREVIEW CARRIES ITS KIND'S GLYPH (the engine sends the kind as
 // `meta`); every one was drawn with a design's palette.
 test("an artifact's preview is marked with its own kind's glyph", () => {
-  const glyph = (meta: string) =>
-    render(<>{unfurlSource("artifact", meta).mark}</>).container.innerHTML;
+  const source = (meta: string) => unfurlSource({ kind: "artifact", meta, href: "" }, []);
+  const glyph = (meta: string) => render(<>{source(meta).mark}</>).container.innerHTML;
   expect(glyph("slides")).not.toBe(glyph("design"));
-  expect(glyph("doc")).toBe(
-    render(<>{unfurlSource("artifact", "doc").mark}</>).container.innerHTML,
-  );
+  expect(glyph("doc")).toBe(render(<>{source("doc").mark}</>).container.innerHTML);
   expect(glyph("doc")).not.toBe(glyph("sheet"));
-  expect(unfurlSource("artifact", "doc").name).toBe("Artifacts");
+  expect(source("doc").name).toBe("Artifacts");
+});
+
+// A PULL REQUEST'S PREVIEW IS OF THE CODE HOST ITS ADDRESS IS ON: every one was
+// drawn as GitHub's.
+test("a pull request's preview carries the name and mark of its own code host", () => {
+  const hosts: LinkHost[] = [
+    { kind: "github", url: "https://github.example.com", owners: ["acme"] },
+    {
+      kind: "module",
+      url: "https://forge.example.com",
+      owners: ["acme"],
+      app: {
+        title: "Acme Forge",
+        logo: "<svg/>",
+        forms: [
+          {
+            address: "https://forge.example.com/{owner}/{name}/changes/{number}",
+            shown: "{repository}!{number}",
+          },
+        ],
+      },
+    },
+  ];
+  const drawn = (href: string, of = hosts) => {
+    const { name, mark } = unfurlSource({ kind: "pull_request", href }, of);
+    const { container } = render(<>{mark}</>);
+    const vendor = container.querySelector("[data-vendor]")?.getAttribute("data-vendor");
+    return [name, vendor ?? (container.querySelector("img") ? "logo" : "glyph")];
+  };
+  expect(drawn("https://github.example.com/acme/web/pull/7")).toEqual(["GitHub", "github"]);
+  expect(drawn("https://forge.example.com/acme/web/changes/7")).toEqual(["Acme Forge", "logo"]);
+  // BEFORE THE FRAME HAS READ THE COMPANY'S HOSTS, nobody's.
+  expect(drawn("https://forge.example.com/acme/web/changes/7", [])).toEqual([
+    "Pull request",
+    "glyph",
+  ]);
 });

@@ -118,7 +118,6 @@ var named = map[string]string{
 	"dashboard/src/routes/atlas/words.ts":                                 "atlassian aws cloudflare digitalocean github gitlab googlecloud scaleway slack",
 	"dashboard/src/routes/atlas/writes.ts":                                "cloudflare",
 	"dashboard/src/routes/chatlet/Attach.tsx":                             "github",
-	"dashboard/src/routes/chatlet/MessageLinks.tsx":                       "github",
 	"dashboard/src/routes/doclet/Doclet.tsx":                              "confluence",
 	"dashboard/src/routes/home/model.ts":                                  "slack",
 	"dashboard/src/routes/org/builder/AddNodeDialog.tsx":                  "slack",
