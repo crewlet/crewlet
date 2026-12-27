@@ -1,0 +1,121 @@
+package asks_test
+
+import (
+	"os"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/asks"
+)
+
+// tracker is the made-up module that uses every part of the format, with each
+// pair of edits made to its file.
+func tracker(t *testing.T, edits ...string) asks.Asks {
+	t.Helper()
+	file, err := os.ReadFile("../testdata/tracker.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(file)
+	for i := 0; i < len(edits); i += 2 {
+		if !strings.Contains(text, edits[i]) {
+			t.Fatalf("the file has no %q", edits[i])
+		}
+		text = strings.ReplaceAll(text, edits[i], edits[i+1])
+	}
+	d, err := module.Parse([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return asks.Of(d)
+}
+
+func TestEverythingAModuleAsksForIsNamed(t *testing.T) {
+	t.Parallel()
+	got := tracker(t)
+	// WHAT AN EVENT'S WAKES STAND FOR is for the comparison alone.
+	var events []string
+	for _, e := range got.Events {
+		events = append(events, e.Did+": "+strings.Join(e.Told, "|"))
+		if len(e.Wakes) == 0 {
+			t.Errorf("%q wakes nobody", e.Did)
+		}
+	}
+	if want := []string{"Somebody commented: Answer the comment if it asks you something.|You were named|The issue is labelled with you",
+		"An issue was opened or changed: You were assigned|Nobody owns it",
+		"A build you started failed: Find out why it failed and fix it.",
+		"The workspace's settings changed: "}; !slices.Equal(events, want) {
+		t.Errorf("events\n %q\nwant\n %q", events, want)
+	}
+	got.Events = nil
+	want := asks.Asks{
+		Hosts: []string{"<Workspace>.tracker.example.com", "mcp.tracker.example.com",
+			// EUROPE'S AND AMERICA'S, and no MCP host for America, which
+			// the definition gives none.
+			"files-eu.example.com", "files.example.com", "mcp-eu.example.com"},
+		Secrets: []asks.Secret{{Name: "api_key", Label: "API key"},
+			{Name: "audit_key", Label: "Audit key"}, {Name: "token", Label: "Personal token", Agents: true}},
+		Box: []string{"TRACKER_TOKEN", "TRACKER_CONFIG", "config.json"},
+		Tools: []asks.Tool{{Name: "comment", About: "Comment on an issue.", Writes: true},
+			{Name: "find_issues", About: "Search issues by their words."},
+			{Name: "attach", About: "Attach a text file to an issue.", Writes: true}},
+		Servers: []string{"tracker", "regional"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("asks for\n %+v\nwant\n %+v", got, want)
+	}
+}
+
+// AN UPDATE IS AGREED TO FOR WHAT IT CAN NEWLY DO OR REACH, and never for how
+// it is worded, which is shown instead.
+func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
+	t.Parallel()
+	before := tracker(t)
+	for name, tc := range map[string]struct {
+		edits []string
+		// more is what the answer names, by its kind, and words what is
+		// reworded, by what it is of.
+		more, words []string
+	}{
+		"nothing":            {[]string{"version: 1.4.0", "version: 1.5.0"}, nil, nil},
+		"a host":             {[]string{"files-eu", "files-de"}, []string{"files-de.example.com"}, nil},
+		"a secret":           {[]string{"api_key", "admin_key"}, []string{"admin_key"}, nil},
+		"a secret's label":   {[]string{"label: API key", "label: Admin key"}, nil, nil},
+		"a variable":         {[]string{"TRACKER_TOKEN:", "TRACKER_KEY:"}, []string{"TRACKER_KEY"}, nil},
+		"a server":           {[]string{"    regional: {url", "    local: {url"}, []string{"local"}, nil},
+		"a tool that writes": {[]string{"    writes: false\n", ""}, []string{"find_issues"}, nil},
+		"a wider event":      {[]string{"action: [opened, edited]", "action: [opened, edited, moved]"}, []string{"An issue was opened or changed"}, nil},
+		"somebody it wakes":  {[]string{"      for: build.started_by.id\n", "      for: [build.started_by.id, build.owner.id]\n"}, []string{"A build you started failed"}, nil},
+		"nobody more":        {[]string{"        - {followers: true}\n", ""}, nil, nil},
+		"a tool's words":     {[]string{"Comment on an issue.", "Say something on an issue."}, nil, []string{"comment"}},
+		"an event's words":   {[]string{"You were named", "You were asked"}, nil, []string{"Somebody commented"}},
+	} {
+		after := tracker(t, tc.edits...)
+		got := after.Beyond(before)
+		var more, words []string
+		more = append(more, got.Hosts...)
+		for _, s := range got.Secrets {
+			more = append(more, s.Name)
+		}
+		more = append(append(more, got.Box...), got.Servers...)
+		for _, x := range got.Tools {
+			more = append(more, x.Name)
+		}
+		for _, e := range got.Events {
+			more = append(more, e.Did)
+		}
+		for _, r := range after.Reworded(before) {
+			words = append(words, r.Of)
+		}
+		if !slices.Equal(more, tc.more) || !slices.Equal(words, tc.words) || got.None() != (len(tc.more) == 0) {
+			t.Errorf("an update with %s new asks for %q and rewords %q, want %q and %q", name, more, words, tc.more, tc.words)
+		}
+	}
+	// AND BACK: a tool that stops writing asks for nothing.
+	if more := before.Beyond(tracker(t, "    writes: false\n", "")); !more.None() {
+		t.Errorf("a tool that only reads now asks for %+v", more)
+	}
+}
