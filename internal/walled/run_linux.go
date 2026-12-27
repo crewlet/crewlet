@@ -184,11 +184,7 @@ func do(ctx context.Context, job Job, ends []*os.File) {
 		defer func() { _ = c.Close() }()
 		conn, _ = c.(*net.TCPConn)
 	}
-	// A connection that was reset has no address at its other end any more. A job that asks
-	// for it would panic, which ends the process with all the others. So it gets no job.
-	if conn == nil || conn.RemoteAddr() != nil {
-		job(ctx, ch, conn)
-	}
+	job(ctx, ch, conn)
 	_ = ch.out.use(ctx, func() error { return ch.write(kindEnd, make([]byte, headBytes)) })
 }
 

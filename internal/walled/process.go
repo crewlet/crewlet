@@ -25,16 +25,15 @@ type Command struct {
 
 // A Job is what a process does behind its walls with one channel, and with the connection
 // that was handed over beside it, or nil. The process has one of it for each channel, all
-// at once. Its return ends the channel and closes the connection. Where the other side had
-// reset that before, there is no job: the channel ends at once, with [io.EOF].
+// at once. Its return ends the channel and closes the connection.
 //
 // ctx is over once the process is to end: its engine told it to ([Process.Stop]), or is
 // gone. A PANIC ENDS THE PROCESS with every job in it.
 //
-// A job opens nothing, and that goes for what Go looks up by itself: a name, a time zone,
-// the certificate authorities a machine trusts. Its engine sends it what it needs of those.
-// Nor does it hear that its engine closed the channel until it uses that again, so it gives
-// what it does on conn a deadline.
+// A job can look nothing up, and its engine sends it what it needs: who is at the other end
+// of conn, whose RemoteAddr is nil, and what Go finds by itself elsewhere, as a name, a time
+// zone or the certificate authorities a machine trusts. Nor does it hear that its engine closed
+// the channel until it uses that again, so it gives what it does on conn a deadline.
 type Job func(ctx context.Context, ch *Channel, conn *net.TCPConn)
 
 // ErrStopped is a process that ended because its engine told it to.
