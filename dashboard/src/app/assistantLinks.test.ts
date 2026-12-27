@@ -25,6 +25,7 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { resolve } from "./routes.ts";
 import { parseRef } from "./frame/objects.ts";
+import { NODE_SETTING_SEARCH } from "~/lib/nodeSettings.ts";
 import { isTraceChoice, TRACE_KEY } from "~/routes/atlas/filters.ts";
 import { INTEGRATION_TABS } from "./routes.ts";
 import { INTEGRATION_FORMS, agentArrivalOf } from "~/routes/settings/integrations/address.ts";
@@ -68,12 +69,15 @@ test("every link the engine renders opens the screen it names", () => {
  * opened on an entry, and lit along a trace, as screens of their own, and
  * both are the atlas to the router, told apart by their query; one
  * integration's page is the integrations screen with its kind, and the
- * Google page is an Integrations page.
+ * Google page is an Integrations page; a node's page is the nodes screen with
+ * its id, and one of its settings is the page of them all, searched.
  */
 function routeScreenOf(screen: string): string {
   if (screen.startsWith("integration-") || screen === "integration" || screen === "google") {
     return "integrations";
   }
+  if (screen === "node") return "nodes";
+  if (screen === "node-setting") return "node-settings";
   return screen === "atlas-entry-on-map" || screen === "atlas-trace-on-map" ? "atlas" : screen;
 }
 
@@ -113,6 +117,23 @@ test("an integration's links open that integration, at a tab or form its page ha
     if (edit !== null) expect(INTEGRATION_FORMS).toContain(edit);
   }
   expect(ours.find((l) => l.screen === "integration-setup")!.label).toBe("Google Cloud setup");
+});
+
+// A NODE'S LINKS OPEN THAT NODE, never the list, and one of its settings opens
+// the page's own search on it. Mutation: rename that key on either side, and
+// this fails.
+test("a node's links open that node, one of its settings at the page's search", () => {
+  const links = JSON.parse(readFileSync(FIXTURE, "utf8")) as EngineLink[];
+  const ours = links.filter((link) => /^node(-|$)/.test(link.screen));
+  expect(ours.map((link) => link.screen)).toEqual(["node", "node-setting", "node-settings"]);
+  for (const link of ours) {
+    const [path = "", query = ""] = link.href.replace(/^#\//, "").split("?");
+    const route = resolve(path.split("/"));
+    expect(route.resolved && "node" in route && route.node, link.href).toBe("node-b");
+    expect([...new URLSearchParams(query)], link.href).toEqual(
+      link.screen === "node-setting" ? [[NODE_SETTING_SEARCH, "store.max_open_conns"]] : [],
+    );
+  }
 });
 
 // AN AGENT LINK'S QUERY IS WHAT THE AGENTS TAB READS ON ARRIVAL: the Agents

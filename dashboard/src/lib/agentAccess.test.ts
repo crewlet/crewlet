@@ -26,13 +26,34 @@ test("a vendor is said with its level and the permissions it writes with", () =>
       kind: "github",
       lane: "github",
       on: true,
+      shared: false,
       permissions: { pull_requests: "write", issues: "read" },
     }),
   ).toBe("github (pull requests: write)");
   expect(
-    integrationWords({ kind: "cloudflare", lane: "cloudflare", on: true, level_name: "Operate" }),
+    integrationWords({
+      kind: "cloudflare",
+      lane: "cloudflare",
+      on: true,
+      shared: false,
+      level_name: "Operate",
+    }),
   ).toBe("cloudflare (Operate)");
-  expect(integrationWords({ kind: "expo", lane: "expo", on: true })).toBe("expo");
+  expect(integrationWords({ kind: "expo", lane: "expo", on: true, shared: false })).toBe("expo");
+});
+
+// WHOSE ACCOUNT the vendor sees is part of what an agent may do there.
+test("an integration used with the company's account says so", () => {
+  expect(
+    integrationWords({
+      kind: "google_ads",
+      lane: "google_ads",
+      on: true,
+      shared: true,
+      level_name: "Read",
+      scope: ["c-1"],
+    }),
+  ).toBe("google_ads (Read) on c-1, with the company's account");
 });
 
 // A SERVER GRANTED BY ITS DEFAULT GRANTS EVERY TOOL: what the lists do not name
@@ -69,6 +90,7 @@ test("an integration says where it acts", () => {
       kind: "github",
       lane: "github",
       on: true,
+      shared: false,
       permissions: { pull_requests: "write" },
       scope: ["r-1", "r-2"],
       scope_labels: { "r-1": "web", "r-2": "api" },
@@ -80,6 +102,7 @@ test("an integration says where it acts", () => {
       kind: "ssh",
       lane: "ssh_read",
       on: true,
+      shared: false,
       scope: ["db-1"],
       commands: [{ host: "db-1", run: ["df -h", "uptime"], more: 1 }],
     }),

@@ -153,12 +153,17 @@ func (g generic) preview(ctx context.Context, read proposal.Read, _ time.Time,
 	}
 
 	var warnings []string
+	var answer any
 	if route.DryRun {
-		found, checkErr := checked(ctx, read, req, revision)
+		said, checkErr := checkAnswer(ctx, read, req, revision)
 		if checkErr != nil {
 			return proposal.Preview{}, checkErr
 		}
-		warnings = found
+		warnings = checkWarnings(said)
+		if answer, err = cards.Decode(said); err != nil {
+			return proposal.Preview{}, fmt.Errorf("%w: %s answered its check with no JSON: %w",
+				ErrPreviewRead, route.Pattern, err)
+		}
 	}
 
 	var after any
@@ -171,9 +176,10 @@ func (g generic) preview(ctx context.Context, read proposal.Read, _ time.Time,
 	}
 	l := newLabeller(before, after)
 	record, _ := body.(map[string]any)
-	said := describe(route, req.Method, creates, before, after, subject{body: record,
-		query: req.Query, named: g.named(ctx, read, route, req.Method, address)},
-		removals, address, l)
+	about := subject{body: record, query: req.Query, checked: answer, addressed: addressValue(address),
+		named: g.named(ctx, read, route, req.Method, address)}
+	said := describe(route, req.Method, creates, before, after, about, removals, address, l)
+	res, _ := resourceOf(route)
 	d := differ{l: l}
 	if len(removals) > 0 {
 		// THE REMOVALS LEAD THE ROWS as one line, beside the warning the
@@ -201,7 +207,11 @@ func (g generic) preview(ctx context.Context, read proposal.Read, _ time.Time,
 			d.queried(req.Query)
 		}
 	default:
-		d.diff("", before, after)
+		if res.Rows != nil {
+			d.c = append(d.c, res.Rows(about)...)
+		} else {
+			d.diff("", before, after)
+		}
 		// WHAT IS THERE NOW ALREADY HOLDS IT: a diff of the representation
 		// read finds nothing to move, so the change is already so.
 		if len(d.c) == 0 {
@@ -269,7 +279,8 @@ func checked(ctx context.Context, read proposal.Read, req exec.Request,
 
 // checkAnswer is [checked]'s request and the admitted check's whole answer,
 // for a preview that draws more of the check than its warnings (the plan an
-// agent's access change would take, set_seat_access).
+// agent's access change would take, set_seat_access; what the change of a node's
+// settings moves there).
 func checkAnswer(ctx context.Context, read proposal.Read, req exec.Request,
 	revision string) ([]byte, error) {
 

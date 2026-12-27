@@ -174,7 +174,7 @@ type Integration struct {
 
 	// Shared is whether the seat acts there through the company's connection,
 	// with no account of its own.
-	Shared bool `json:"shared,omitempty"`
+	Shared bool `json:"shared"`
 
 	Level     string `json:"level,omitempty"`
 	LevelName string `json:"level_name,omitempty"`

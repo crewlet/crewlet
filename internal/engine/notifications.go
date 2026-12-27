@@ -560,6 +560,7 @@ func (e *Engine) inboundService(c *Company, parsers []notify.Parser,
 		// Every source this build's producers write, run here or not, so a
 		// first-party delivery from any other (a newer build's) passes to a peer.
 		FirstParty:  declaredInboundSources(),
+		Behind:      e.behindSettings,
 		DeadLetters: letters,
 	})
 }

@@ -335,8 +335,8 @@ func TestCheckNowLeavesAConnectionsRow(t *testing.T) {
 	}
 }
 
-// staffed is the fixture's company with the desk connected, and the SRE lead on
-// there or off, as lead says.
+// staffed is the fixture's company with the desk connected, a person beside its
+// agents, and the SRE lead on there or off, as lead says.
 func staffed(t *testing.T, lead string) *surface {
 	t.Helper()
 	return staffedBy(t, moduletest.Digest, lead)
@@ -349,7 +349,8 @@ func staffedBy(t *testing.T, digest, lead string) *surface {
 	s.seedDocument(t, strings.NewReplacer(`"name": "Acme",`, `"name": "Acme",
 	"integrations": {"desk": {"settings": {"url": "https://desk.example.com", "key": "${MODULE_DESK__KEY}"}}},
 	"modules": {"desk": {"source": "ghcr.io/acme/crewlet-desk", "version": "1.0.0", "digest": "`+digest+`"}},`,
-		`"handle": "sre-lead",`, `"handle": "sre-lead", "integrations": {"desk": {"enabled": `+lead+`}},`).Replace(companyDoc))
+		`"handle": "sre-lead",`, `"handle": "sre-lead", "integrations": {"desk": {"enabled": `+lead+`}},`,
+		`"roles": [`, `"roles": [{"name": "Jane Doe", "handle": "jane", "kind": "human"},`).Replace(companyDoc))
 	s.vault.values = map[string]string{"MODULE_DESK__KEY": "sk-1"}
 	return s
 }
@@ -364,8 +365,38 @@ var posted = strings.NewReplacer(
 	"add the address with the signing secret.", "add the address of {agent.name}.",
 ).Replace(moduletest.Desk)
 
-// postedDigest is what a document pins its package by.
-var postedDigest = strings.ReplaceAll(moduletest.Digest, "1", "3")
+// companysOnly is the desk with one account, the company's.
+var companysOnly = strings.NewReplacer(`agent:
+  settings:
+    token: {kind: secret, label: Personal token}
+  check:
+    get: "{company.url}/api/me"
+    account: {id: id}
+`, "", `  agent: {headers: {Authorization: "Bearer {agent.token}"}}
+`, "").Replace(moduletest.Desk)
+
+// What a document pins their packages by.
+var (
+	postedDigest       = strings.ReplaceAll(moduletest.Digest, "1", "3")
+	companysOnlyDigest = strings.ReplaceAll(moduletest.Digest, "1", "4")
+)
+
+// ONLY AN AGENT HAS A FORM OF ITS OWN, a person never, and nobody has one at a
+// module that asks nothing of an agent.
+func TestWhoHasAFormOfItsOwnAtAModule(t *testing.T) {
+	t.Parallel()
+	for digest, want := range map[string]string{moduletest.Digest: "[sre-lead cto]", companysOnlyDigest: "[]"} {
+		handles := []any{}
+		seats, _ := staffedBy(t, digest, "true").state(t, "desk")["seats"].([]any)
+		for _, one := range seats {
+			held, _ := one.(map[string]any)
+			handles = append(handles, held["handle"])
+		}
+		if got := fmt.Sprint(handles); got != want {
+			t.Errorf("with the package %s, %s have a form of their own, want %s", digest[:12], got, want)
+		}
+	}
+}
 
 // seat is one agent's part of a state.
 func seat(t *testing.T, state map[string]any, handle string) map[string]any {
@@ -523,8 +554,12 @@ func TestAnAgentIsOnlyOnOrOffAtAModule(t *testing.T) {
 		"grants": `[{"permission": "Close tickets", "reason": "To tidy up"}]`,
 	} {
 		res := s.do(t, http.MethodPut, route, `{"seats": {"sre-lead": {"desk": {"enabled": true, "`+field+`": `+set+`}}}}`, nil)
-		if body := decode(t, res); res.Code != http.StatusBadRequest || body["error"] != string(httpjson.CodeAccessNotOffered) || body["field"] != field {
+		body := decode(t, res)
+		if res.Code != http.StatusBadRequest || body["error"] != string(httpjson.CodeAccessNotOffered) || body["field"] != field {
 			t.Errorf("a save with its %s answered %d: %s", field, res.Code, res.Body)
+		}
+		if detail := fmt.Sprint(body["detail"]); !strings.Contains(detail, "on or off") {
+			t.Errorf("the %s is refused because %s, want why no module takes one", field, detail)
 		}
 	}
 	if now := s.active(t).ID; now != before {
