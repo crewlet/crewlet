@@ -262,7 +262,9 @@ func (f *pdfFile) codes(v any) *pdfCodes {
 	if err != nil {
 		return nil
 	}
-	f.r.spend(4 * len(data))
+	if !f.r.spend(4 * len(data)) {
+		return nil
+	}
 	c := &pdfCodes{}
 	l := pdfLexer{data: data, values: &f.values}
 	var list []any

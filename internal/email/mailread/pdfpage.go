@@ -172,13 +172,12 @@ type pdfPainter struct {
 
 // run paints what data says.
 func (p *pdfPage) run(data []byte, named pdfDict, l pdfLook) {
-	p.f.r.spend(len(data))
 	x := &pdfPainter{p: p, named: named, l: l, text: unmoved, line: unmoved}
 	values := maxOperands
 	lexer := &pdfLexer{data: data, values: &values}
-	for p.f.r.work >= 0 && !p.long {
+	for from := 0; !p.long; from = lexer.at {
 		v, ok := lexer.next()
-		if !ok {
+		if !ok || !p.f.r.spend(4*(lexer.at-from)) { // an operator takes 40 nanoseconds for a byte
 			break
 		}
 		word, isWord := v.(pdfWord)
@@ -510,7 +509,7 @@ func (x *pdfPainter) show(s pdfString) {
 		b.Reset()
 	}
 	p.f.r.spend(6 * len(s))
-	for len(s) > 0 && !p.long {
+	for len(s) > 0 && !p.long && p.f.r.work >= 0 {
 		letter, code, size := l.font.next(s)
 		s = s[size:]
 		// Where it goes: along its line as far as it is wide, and up from there as its size.

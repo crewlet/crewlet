@@ -47,8 +47,9 @@ func newReader() *reader {
 
 // Read takes a message apart: message is what came over SMTP, its lines ended by CRLF. It
 // always returns, whatever stands in it, and what it returns passes [Message.Validate].
-func Read(message []byte) Message {
-	r := newReader()
+func Read(message []byte) Message { return newReader().read(message) }
+
+func (r *reader) read(message []byte) Message {
 	p := r.message(message, 0)
 	if r.broken != "" {
 		return Message{Broken: r.broken}

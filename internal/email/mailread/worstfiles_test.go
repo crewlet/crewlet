@@ -1,0 +1,184 @@
+package mailread_test
+
+import (
+	"fmt"
+	"maps"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/email/mailread"
+)
+
+// many is what one of them is, each with its number, as often as count says.
+func many(count int, one string) string {
+	var b strings.Builder
+	for i := range count {
+		b.WriteString(strings.ReplaceAll(one, "#", strconv.Itoa(i)))
+	}
+	return b.String()
+}
+
+// worstFiles are the messages with a file that takes the most work, each of one kind and of at
+// most length bytes. Nearly all are small: what they do is said in few words.
+func worstFiles(t testing.TB, length int) map[string]func() []byte {
+	room := length*70/100 - 2<<10 // of a file that is sent in base64
+	pdf := func(data string) []byte { return withFile("a.pdf", []byte(data)) }
+	page := func(content string, more ...string) []byte {
+		return pdf(pdfOf("", pageObjects(packed(t, "", content), "", more...)...))
+	}
+	fonts := func(font string, more ...string) []byte { // a thousand of one kind
+		objects := pageObjects(packed(t, "", "BT "+many(1_000, "/F# 9 Tf (abab) Tj ")), "", more...)
+		objects[4] = "<</Font<<" + many(1_000, "/F# "+font) + ">>>>"
+		return pdf(pdfOf("", objects...))
+	}
+	word := func(body, looks string) []byte { return withFile("a.docx", []byte(wordOf(t, body, styles(looks)))) }
+	book := func(table string, more map[string]string) []byte {
+		return withFile("a.xlsx", []byte(excelOf(t, table, more)))
+	}
+	const run, codes = `<w:p><w:r><w:t>a</w:t></w:r></w:p>`, "<</Subtype/Type0/Encoding 8 0 R/DescendantFonts[9 0 R]/ToUnicode 8 0 R>>"
+	return map[string]func() []byte{
+		"letters of a page, each by itself": func() []byte { return page("BT /F 9 Tf " + many(3_000_000, "(a)Tj ")) },
+		"words on one spot":                 func() []byte { return page("BT /F 9 Tf " + many(90_000, "1 0 0 1 50 700 Tm (a#)Tj ")) },
+		"words that stand before one another": func() []byte {
+			return page("BT /F 1 Tf -10 0 0 9 500 700 Tm " + many(90_000, "1 0 0 1 -10 0 Tm (a#)Tj "))
+		},
+		"words over many boxes": func() []byte {
+			return page(many(20_000, "9 9 5 5 re f ") + "BT /F 9 Tf " + many(90_000, "1 0 0 1 550 700 Tm (a#)Tj "))
+		},
+		"corners of a path":   func() []byte { return page(strings.Repeat("0 0 m "+strings.Repeat("9 9 l ", 40)+"f ", 60_000)) },
+		"looks that are kept": func() []byte { return page(strings.Repeat("q ", 3_000_000) + words(50, 700, "a")) },
+		"codes of four bytes": func() []byte {
+			var b strings.Builder
+			for i := range 100_000 {
+				fmt.Fprintf(&b, "%08d", i)
+			}
+			return page("BT /G 9 Tf <"+b.String()+"> Tj", codes, packed(t, "", "begincodespacerange <00000000> <ffffffff> endcodespacerange"), "<<>>")
+		},
+		"lengths of codes": func() []byte {
+			return page("BT /G 9 Tf ("+strings.Repeat("abcd", 100_000)+") Tj", codes,
+				packed(t, "", "begincodespacerange "+strings.Repeat("<00000001> <00000001> ", 100_000)+" endcodespacerange"), "<<>>")
+		},
+		"parts of a page that a layer has": func() []byte {
+			return page(strings.Repeat("/OC /L BDC EMC ", 200_000), "<</OCGs 8 0 R>>", "["+strings.Repeat("9 0 R ", 100_000)+"]")
+		},
+		"forms in forms": func() []byte {
+			return page("/X Do", streamOf("/Subtype/Form/Resources<</XObject<</X 8 0 R>>>>", strings.Repeat("/X Do ", 1_000)),
+				streamOf("/Subtype/Form/Resources<</XObject<</X 9 0 R>>>>", strings.Repeat("/X Do ", 1_000)), streamOf("/Subtype/Form/Resources 5 0 R", strings.Repeat("0 g ", 1_000)))
+		},
+		"widths that all fonts share": func() []byte {
+			return fonts("<</Subtype/TrueType/FirstChar 0/Widths 7 0 R>>", "["+strings.Repeat("1 ", room/2-60_000)+"]")
+		},
+		"a width for every letter": func() []byte {
+			return fonts("<</Subtype/Type0/Encoding/Identity-H/DescendantFonts[7 0 R]>>", "<</W["+strings.Repeat("1 1 1 ", room/6-20_000)+"]>>")
+		},
+		"letters that all fonts have a sense for": func() []byte {
+			return fonts("<</Subtype/TrueType/ToUnicode 7 0 R>>",
+				packed(t, "", "beginbfchar "+strings.Repeat("<01> <0041> ", 1_000_000)+"endbfchar"))
+		},
+		"notes that all pages share": func() []byte {
+			objects := pageObjects("null", "", "["+strings.Repeat("8 0 R ", room/8)+"]", "<</Subtype/Link/Rect[0 0 9 9]/A<</S/URI/URI(http://a.example)>>>>")
+			objects[1], objects[2] = "<</Kids["+strings.Repeat("3 0 R ", 1_000)+"]>>", "<</Contents 4 0 R/Annots 7 0 R>>"
+			return pdf(pdfOf("", objects...))
+		},
+		"links on every letter": func() []byte {
+			objects := pageObjects(packed(t, "", "BT /F 9 Tf 50 700 Td ("+strings.Repeat("a", 90_000)+") Tj"), "", "<</Subtype/Link/Rect[0 0 9 9]/A<</S/URI/URI(http://a.example)>>>>")
+			objects[2] = "<</Parent 2 0 R/Contents 4 0 R/Resources 5 0 R/Annots[" + strings.Repeat("7 0 R ", 30_000) + "]>>"
+			return pdf(pdfOf("", objects...))
+		},
+		"pages of pages": func() []byte {
+			objects := pageObjects("null", "")
+			objects[1] = "<</Kids[" + strings.Repeat("2 0 R ", 1_000) + "]>>"
+			return pdf(pdfOf("", objects...))
+		},
+		"lengths that stand elsewhere, one behind another": func() []byte {
+			return pdf("%PDF-1.7 1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Kids[3 0 R]>>endobj 3 0 obj<</Contents 10 0 R>>endobj " +
+				strings.ReplaceAll(many(min(room/60, 300_000), "1# 0 obj<</Length 1@ 0 R>>stream\nendstream endobj "), "@", "0"))
+		},
+		"ends of a file":        func() []byte { return pdf(pageOf("", "")[:200] + many(room/40, "trailer<</Root 1 0 R/A# 1>>")) },
+		"beginnings of objects": func() []byte { return pdf("%PDF-1.7 " + fill("1 0 obj ", room)) },
+		"empty dictionaries":    func() []byte { return pdf("%PDF-1.7 1 0 obj[" + fill("<<>>", room)) },
+		"a stream that is packed eight times": func() []byte {
+			content := strings.Repeat(" ", 15<<20)
+			for range 8 {
+				content = deflated(t, content)
+			}
+			return pdf(pdfOf("", pageObjects(streamOf("/Filter["+strings.Repeat("/FlateDecode", 8)+"]", content), "")...))
+		},
+		"a page of blanks": func() []byte { return page(strings.Repeat(" ", 16<<20)) },
+		"rows of a picture with large numbers": func() []byte {
+			return pdf(pdfOf("", pageObjects(packed(t, "/DecodeParms<</Predictor 12/Colors 65536/BitsPerComponent 65536/Columns 65536>>", "abc"), "")...))
+		},
+		"attributes of an element":       func() []byte { return word("<w:p "+many(room/8, `a#="" `)+"/>", "") },
+		"elements in elements of a file": func() []byte { return word(strings.Repeat("<w:sdt>", room/8), "") },
+		"paragraphs of a letter":         func() []byte { return word(strings.Repeat(run, 700_000), "") },
+		"hidden paragraphs": func() []byte {
+			return word(strings.Repeat(`<w:p><w:r><w:rPr><w:vanish/></w:rPr><w:t>a</w:t></w:r></w:p>`, 400_000), "")
+		},
+		"styles of a letter": func() []byte {
+			return word(strings.Repeat(`<w:p><w:pPr><w:pStyle w:val="S9"/></w:pPr></w:p>`, 200_000), many(100_000, `<w:style w:styleId="S#"><w:basedOn w:val="S#"/><w:rPr><w:b/></w:rPr></w:style>`))
+		},
+		"footnotes of a letter": func() []byte { return word("<w:p>"+many(200_000, `<w:footnoteReference w:id="#"/>`)+"</w:p>", "") },
+		"fields of a letter": func() []byte {
+			return word("<w:p>"+strings.Repeat(`<w:fldChar w:fldCharType="begin"/><w:instrText>x</w:instrText>`, 200_000)+"</w:p>", "")
+		},
+		"tables in tables of a letter": func() []byte {
+			return word(strings.Repeat(strings.Repeat("<w:tbl><w:tr><w:tc>", 80)+run+strings.Repeat("</w:tc></w:tr></w:tbl>", 80), 1_000), "")
+		},
+		"cells that share one long text": func() []byte {
+			return book("<sheetData><row>"+strings.Repeat(`<c t="s"><v>0</v></c>`, 600_000)+"</row></sheetData>", map[string]string{
+				"xl/sharedStrings.xml": `<sst` + excelNames + `><si>` + strings.Repeat(`<t>`+strings.Repeat("a ", 400_000)+`</t>`, 10) + `</si></sst>`,
+			})
+		},
+		"hidden cells that do": func() []byte {
+			return book(`<sheetData><row hidden="1">`+strings.Repeat(`<c t="s"><v>0</v></c>`, 600_000)+"</row></sheetData>", map[string]string{
+				"xl/sharedStrings.xml": `<sst` + excelNames + `><si>` + strings.Repeat(`<t>`+strings.Repeat("a ", 400_000)+`</t>`, 10) + `</si></sst>`,
+			})
+		},
+		"hidden columns of a table": func() []byte {
+			return book("<cols>"+strings.Repeat(`<col min="9" max="9" hidden="1"/>`, 200_000)+"</cols><sheetData>"+strings.Repeat(`<row><c><v>1</v></c></row>`, 200_000)+"</sheetData>", nil)
+		},
+		"tables of a book": func() []byte {
+			return book("", map[string]string{"xl/workbook.xml": `<workbook` + excelNames + `><sheets>` + strings.Repeat(`<sheet name="a" r:id="rId1"/>`, 500_000) + `</sheets></workbook>`})
+		},
+		"slides that are one": func() []byte {
+			return withFile("a.pptx", []byte(slidesOf(t, slide(strings.Repeat(shape("", "", " "), 20_000)), map[string]string{
+				"ppt/presentation.xml": `<p:presentation` + officeNames + `><p:sldIdLst>` + strings.Repeat(`<p:sldId r:id="rId2"/>`, 500_000) + `</p:sldIdLst></p:presentation>`,
+			})))
+		},
+	}
+}
+
+// TestEveryFileEndsInItsTimeAndRoom holds that no file makes its reader do more than it may,
+// nor hold more than the process has that reads it. The reader gets a tenth of the work that it
+// has in the engine, since what is held is that it stops there, and counts it, since a clock
+// says how busy the machine is. BenchmarkWorstMessages has the time and the room of it all.
+func TestEveryFileEndsInItsTimeAndRoom(t *testing.T) { // alone, since it looks at the memory of the process
+	const (
+		work  = 10_000_000
+		still = 16 << 20 // what one stream unpacks to, which is counted when it's done
+		room  = 256      // MiB, half of what the process has that reads messages
+	)
+	all := worstFiles(t, mailread.MaxMessage/25)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		message := all[name]()
+		if len(message) > mailread.MaxMessage/25 {
+			t.Fatalf("%s: the message has %d bytes", name, len(message))
+		}
+		m, done := mailread.ReadWith(message, work)
+		if done > work+still {
+			t.Errorf("%s: it does %d more than it may", name, done-work)
+		}
+		if err := m.Validate(); err != nil || len(m.Files) != 1 {
+			t.Errorf("%s: %v, %d files", name, err, len(m.Files))
+		}
+		runtime.ReadMemStats(&after)
+		if heap := (int64(after.HeapSys) - int64(before.HeapSys)) >> 20; heap > room {
+			t.Fatalf("%s: the heap has grown by %d MiB", name, heap)
+		}
+	}
+}

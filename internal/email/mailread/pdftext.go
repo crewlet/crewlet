@@ -58,7 +58,7 @@ func (s *sheet) showPDF(data []byte) (end string, err error) {
 // eachPage goes through the tree of pages, in which a page has from the nodes above it what
 // it does not say itself.
 func (f *pdfFile) eachPage(node, above pdfDict, depth int, do func(page pdfDict)) {
-	if node == nil || depth > maxPDFDepth || !f.r.spend(100) {
+	if !f.r.spend(100) || node == nil || depth > maxPDFDepth {
 		return
 	}
 	page := pdfDict{}
@@ -121,8 +121,13 @@ func (p *pdfPage) readLinks(notes []any) {
 	f := p.f
 	for _, v := range notes {
 		note, _ := v.(pdfDict)
-		flags, _ := integer(f.get(note["F"]))
-		if f.name(note["Subtype"]) != "Link" || flags&pdfUnseen != 0 || f.isOff(note["OC"]) || !f.r.spend(2_500) { // names of hosts are dear
+		if f.name(note["Subtype"]) != "Link" {
+			continue
+		}
+		if !f.r.spend(2_500) { // the names of hosts are dear
+			return
+		}
+		if flags, _ := integer(f.get(note["F"])); flags&pdfUnseen != 0 || f.isOff(note["OC"]) {
 			continue
 		}
 		box := numbers(f.list(note["Rect"]), 4)
@@ -151,7 +156,10 @@ func (p *pdfPage) readNotes(notes []any) {
 	for _, v := range notes {
 		note, _ := v.(pdfDict)
 		box := numbers(f.list(note["Rect"]), 4)
-		if box == nil || !f.r.spend(100) {
+		if !f.r.spend(100) {
+			return
+		}
+		if box == nil {
 			continue
 		}
 		flags, _ := integer(f.get(note["F"]))

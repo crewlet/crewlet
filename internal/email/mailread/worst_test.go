@@ -412,6 +412,7 @@ func TestAMillionOfOneThing(t *testing.T) {
 // the most memory that a process has which reads it once (with -benchtime=1x), the message in it.
 func BenchmarkWorstMessages(b *testing.B) {
 	all := worst(b, mailread.MaxMessage)
+	maps.Copy(all, worstFiles(b, mailread.MaxMessage))
 	for _, name := range slices.Sorted(maps.Keys(all)) {
 		b.Run(strings.ReplaceAll(name, " ", "-"), func(b *testing.B) {
 			message := all[name]()

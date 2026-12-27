@@ -40,6 +40,11 @@ func streamOf(about, data string) string {
 // packed is a stream with these bytes, packed as nearly every program does it.
 func packed(t testing.TB, about, data string) string {
 	t.Helper()
+	return streamOf(about+"/Filter/FlateDecode", deflated(t, data))
+}
+
+func deflated(t testing.TB, data string) string {
+	t.Helper()
 	var b bytes.Buffer
 	w := zlib.NewWriter(&b)
 	if _, err := w.Write([]byte(data)); err != nil {
@@ -48,7 +53,7 @@ func packed(t testing.TB, about, data string) string {
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
-	return streamOf(about+"/Filter/FlateDecode", b.String())
+	return b.String()
 }
 
 // pageOf is a PDF of one page of 600 by 800 points that paints this. Its font F is Helvetica,

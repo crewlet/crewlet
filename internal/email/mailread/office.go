@@ -264,7 +264,7 @@ func (x *officeXML) next() xml.Token {
 		x.err = err
 	case x.depth > maxOfficeDepth:
 		x.err = unreadBroken
-	case !x.r.spend(5 * x.token): // the decoder takes 50 nanoseconds for a byte
+	case !x.r.spend(8 * x.token): // the decoder and who asks it take 80 nanoseconds for a byte
 		x.err = unreadLong
 	default:
 		return t

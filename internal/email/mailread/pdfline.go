@@ -204,7 +204,7 @@ func (l *pdfLine) isBelow(other *pdfLine) bool {
 func (p *pdfPage) partner(l *pdfLine, byLevel []*pdfLine, at int, gone map[*pdfLine]bool) (first *pdfLine) {
 	look := func(i int) bool {
 		o := byLevel[i]
-		if !p.f.r.spend(1) {
+		if !p.f.r.spend(2) {
 			return false
 		}
 		if math.Abs(o.level-l.level) > 0.3*min(l.size, o.size) {
