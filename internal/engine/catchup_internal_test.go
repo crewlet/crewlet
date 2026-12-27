@@ -46,10 +46,10 @@ func TestAGitLabResendCountsAsAnAskOfItsDelivery(t *testing.T) {
 		event(2, "b", "502", time.Hour),
 		event(1, "a", "500", 0),
 	}
-	got := redeliver.Pending("gitlab", gitlabAttempts(events))
+	got := redeliver.Pending("gitlab", "", gitlabAttempts(events))
 	want := []redeliver.Failure{
-		{Key: redeliver.DeliveryKey("gitlab", "a"), Attempt: 4, At: at.Add(3 * time.Hour), Asked: 2},
-		{Key: redeliver.DeliveryKey("gitlab", "b"), Attempt: 2, At: at.Add(time.Hour), Asked: 0},
+		{Key: redeliver.DeliveryKey("gitlab", "", "a"), Attempt: 4, At: at.Add(3 * time.Hour), Asked: 2},
+		{Key: redeliver.DeliveryKey("gitlab", "", "b"), Attempt: 2, At: at.Add(time.Hour), Asked: 0},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("pending = %+v, want %+v", got, want)
@@ -248,7 +248,7 @@ func TestAGitLabDeliveryResentBeforeTheMemoryBeganIsNotAskedAgain(t *testing.T) 
 	}}
 	f.onSend = func(string) {
 		// The edge takes the resend, as the synchronous answer requires.
-		_ = fleet.RememberDelivery(ctx, redeliver.DeliveryKey("gitlab", "after"))
+		_ = fleet.RememberDelivery(ctx, redeliver.DeliveryKey("gitlab", "", "after"))
 	}
 	srv := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(srv.Close)
@@ -306,7 +306,8 @@ func TestCatchUpTargetsAreTheHooksThatDeliverHere(t *testing.T) {
 
 // ONLY A SEAT'S APP HOOK THAT DELIVERS HERE IS A TARGET, each app its own
 // credential: a switched-off seat's app is not read, and a hook a person
-// pointed elsewhere holds nothing of this engine's.
+// pointed elsewhere holds nothing of this engine's. What GitHub failed to send
+// it is owed to that seat, whose copy the company's hook doesn't bring.
 //
 // Not parallel: the app client takes the process's shared pool.
 func TestOnlyAnAppHookThatDeliversHereIsATarget(t *testing.T) {
@@ -322,7 +323,12 @@ func TestOnlyAnAppHookThatDeliversHereIsATarget(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var claims jwt.RegisteredClaims
 		bearer := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if _, _, err := jwt.NewParser().ParseUnverified(bearer, &claims); err != nil || r.URL.Path != "/app/hook/config" {
+		_, _, err := jwt.NewParser().ParseUnverified(bearer, &claims)
+		switch {
+		case err == nil && r.URL.Path == "/app/hook/deliveries":
+			_ = json.NewEncoder(w).Encode([]github.Delivery{{ID: 41, GUID: "g-1", DeliveredAt: time.Now()}})
+			return
+		case err != nil || r.URL.Path != "/app/hook/config":
 			http.NotFound(w, r)
 			return
 		}
@@ -344,6 +350,9 @@ func TestOnlyAnAppHookThatDeliversHereIsATarget(t *testing.T) {
 	}
 	if !slices.Equal(read, []string{"7", "8"}) {
 		t.Fatalf("read the hooks of apps %v, want 7 and 8 only", read)
+	}
+	if owed, err := got[0].Failed(t.Context()); err != nil || len(owed) != 1 || owed[0].Key != redeliver.DeliveryKey("github", "sre", "g-1") {
+		t.Errorf("app 7 is owed %+v (%v), want the one that failed, under its seat's own address", owed, err)
 	}
 }
 

@@ -1,6 +1,10 @@
 package deliver
 
-import "github.com/crewlet/crewlet/internal/module"
+import (
+	"slices"
+
+	"github.com/crewlet/crewlet/internal/module"
+)
 
 // maxEcho bounds what a handshake sends back. An unsigned one answers anybody,
 // and the longest a vendor is known to send is under a hundred characters.
@@ -20,8 +24,9 @@ type Reply struct {
 	Keep string
 }
 
-// Handshake is the answer to d where it tries the address, and false where it
-// is not one, or not one to be answered yet.
+// Handshake is the answer to d where it tries the address, agent's own or the
+// company's where none is named. It is false where d is no handshake, or not one
+// to be answered yet.
 //
 // proven says that [Verify] passed. Before that only a handshake marked
 // unsigned is answered, which tells a stranger no more than what it sent.
@@ -30,9 +35,9 @@ type Reply struct {
 // held is never replaced, and the delivery is then no handshake: it has to be
 // proven like any other, or whoever knows the address could bring a secret of
 // their own and sign with it.
-func Handshake(w *module.Webhook, d module.Doc, proven bool, held func(name string) bool) (Reply, bool) {
+func Handshake(w *module.Webhook, agent string, d module.Doc, proven bool, held func(name string) bool) (Reply, bool) {
 	for _, h := range w.Handshakes {
-		if !h.When.Holds(d) || !proven && !h.Unsigned || h.Keep != "" && held(h.Keep) {
+		if !comesTo(h.Address, agent) || !h.When.Holds(d) || !proven && !h.Unsigned || h.Keep != "" && held(h.Keep) {
 			continue
 		}
 		v, ok := h.Echo.Read(d)
@@ -44,13 +49,9 @@ func Handshake(w *module.Webhook, d module.Doc, proven bool, held func(name stri
 	return Reply{}, false
 }
 
-// TriesUnsigned reports whether w answers some delivery before it is proven,
-// which is the one reason to decode a body nobody has vouched for.
-func TriesUnsigned(w *module.Webhook) bool {
-	for _, h := range w.Handshakes {
-		if h.Unsigned {
-			return true
-		}
-	}
-	return false
+// TriesUnsigned reports whether w answers some delivery to agent's address, or to the
+// company's, before it is proven, which is the one reason to decode a body nobody has
+// vouched for.
+func TriesUnsigned(w *module.Webhook, agent string) bool {
+	return slices.ContainsFunc(w.Handshakes, func(h module.Handshake) bool { return h.Unsigned && comesTo(h.Address, agent) })
 }

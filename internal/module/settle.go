@@ -97,12 +97,28 @@ type outgoing struct {
 	request *Request
 }
 
-// fill is a kept value something brings.
+// fill is a kept value something brings. A handshake's has no half of its own: it is that of
+// each address it comes to, or of whose alone.
 type fill struct {
 	at     at
 	half   half
+	whose  Address
 	name   string
 	secret bool
+}
+
+// halves are those the value is kept in.
+func (f fill) halves(w *Webhook) []half {
+	if f.half != noHalf || w == nil {
+		return []half{f.half}
+	}
+	var out []half
+	for _, a := range w.Addresses {
+		if f.whose == "" || f.whose == a {
+			out = append(out, a.half())
+		}
+	}
+	return out
 }
 
 // answered is an event's answer, held until the tools are known.
@@ -624,47 +640,60 @@ func (r *reader) settleWebhook(d *Definition, values map[half]map[string]*held) 
 		return
 	}
 	for _, a := range r.addressed {
-		if d.Webhook.Address != AddressAgent {
+		if !d.Webhook.Has(AddressAgent) {
 			a.fail("needs an address per agent: write address: agent")
 		}
 	}
-	place, only := d.Webhook.Proof.Secret.Only()
-	if !only {
-		return
+	for _, a := range r.placed {
+		if len(d.Webhook.Addresses) == 1 {
+			a.fail("chooses one address, and the webhook has no other: leave it out")
+		}
 	}
+	for _, whose := range d.Webhook.Addresses {
+		if place := d.Webhook.Proof.Secret[whose]; place != "" {
+			r.settleProof(d, whose, place, values)
+		}
+	}
+}
+
+// settleProof holds what proves the deliveries to such an address to a secret of its own.
+func (r *reader) settleProof(d *Definition, whose Address, place string, values map[half]map[string]*held) {
 	proof := at{r: r, node: &yaml.Node{Line: r.proof.node.Line}, path: r.proof.path}
 	scope, name, _ := strings.Cut(valuePlace(place), ".")
-	of := d.Webhook.Address.half()
+	of := whose.half()
 	v := values[of][name]
 	switch {
 	case scope != of.String():
 		proof.fail("is proven with {%s}, and an address per %s with a secret of the %s's own", place, of, of)
 	case v != nil && v.keep != nil && v.keep.Issued != nil:
 		proof.fail("is proven with {%s}, which ends and is fetched again: a webhook's secret is one that stays", place)
+	case v != nil && v.keep != nil && v.keep.Make != "" && whose == AddressAgent && (d.Webhook.Has(AddressCompany) || !d.Pasted(whose)):
+		// THE SECRET SAYS WHO HAS AN ADDRESS OF ITS OWN there (internal/notify), and
+		// the engine's own is there before the vendor heard of one.
+		proof.fail("is proven with {%s}, which the engine makes: beside the company's address, or where the program makes "+
+			"the accounts, the vendor brings it or a person pastes it, and an agent without it has no address of its own", place)
 	}
 }
 
 // settleFills holds every kept value to exactly one thing that brings it.
 func (r *reader) settleFills(d *Definition, values map[half]map[string]*held) {
 	for _, f := range r.fills {
-		of := f.half
-		if of == noHalf && d.Webhook != nil {
-			of = d.Webhook.Address.half()
+		for _, of := range f.halves(d.Webhook) {
+			v := values[of][f.name]
+			switch {
+			case v == nil || v.keep == nil:
+				f.at.fail("fills %q, which %s.keeps does not have", f.name, of)
+				continue
+			case v.keep.Make != "" || v.keep.Issued != nil:
+				f.at.fail("fills %q, which is made or issued already", f.name)
+			case v.secret() != f.secret:
+				f.at.fail("%s", fmt.Sprintf(map[bool]string{
+					true:  "brings %q, a secret: write secret: true where it is kept",
+					false: "fills %q, a secret, from an answer anybody with the credential can read again",
+				}[f.secret], f.name))
+			}
+			v.filled++
 		}
-		v := values[of][f.name]
-		switch {
-		case v == nil || v.keep == nil:
-			f.at.fail("fills %q, which %s.keeps does not have", f.name, of)
-			continue
-		case v.keep.Make != "" || v.keep.Issued != nil:
-			f.at.fail("fills %q, which is made or issued already", f.name)
-		case v.secret() != f.secret:
-			f.at.fail("%s", fmt.Sprintf(map[bool]string{
-				true:  "brings %q, a secret: write secret: true where it is kept",
-				false: "fills %q, a secret, from an answer anybody with the credential can read again",
-			}[f.secret], f.name))
-		}
-		v.filled++
 	}
 	for h, of := range values {
 		for name, v := range of {

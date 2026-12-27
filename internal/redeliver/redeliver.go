@@ -114,9 +114,18 @@ import (
 // across every start before it leaves the delivery for a person.
 const MaxAsks = 3
 
-// DeliveryKey is the fleet's key for the vendor delivery id from source: the
-// edge's claim and memory key, and the catch-up's.
-func DeliveryKey(source, id string) string { return source + "|" + id }
+// DeliveryKey is the fleet's key for the vendor delivery id from source, sent to
+// agent's own address or to the company's where none is named: the edge's claim and
+// memory key, and the catch-up's.
+//
+// THE AGENT IS IN IT, since a vendor may give each app's copy of one event the same
+// id: the agent whose copy came second would never hear of it.
+func DeliveryKey(source, agent, id string) string {
+	if agent != "" {
+		source += "/" + agent
+	}
+	return source + "|" + id
+}
 
 // AppKey is the memory key of the last delivery a per-seat app took.
 func AppKey(source, handle string) string { return "app|" + source + "|" + handle }
@@ -152,10 +161,10 @@ type Failure struct {
 	Asked int
 }
 
-// Pending folds attempts from source into the deliveries still owed: by
-// delivery id, a delivery no try of which succeeded and whose newest try
-// failed retryably, newest first.
-func Pending(source string, attempts []Attempt) []Failure {
+// Pending folds attempts from source at one address ([DeliveryKey]) into the
+// deliveries still owed: by delivery id, a delivery no try of which succeeded and
+// whose newest try failed retryably, newest first.
+func Pending(source, agent string, attempts []Attempt) []Failure {
 	type folded struct {
 		newest    Attempt
 		succeeded bool
@@ -185,7 +194,7 @@ func Pending(source string, attempts []Attempt) []Failure {
 			continue
 		}
 		out = append(out, Failure{
-			Key: DeliveryKey(source, id), Attempt: f.newest.Attempt,
+			Key: DeliveryKey(source, agent, id), Attempt: f.newest.Attempt,
 			At: f.newest.At, Asked: f.asked,
 		})
 	}

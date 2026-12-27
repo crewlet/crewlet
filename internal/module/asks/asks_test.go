@@ -276,6 +276,28 @@ func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
 	}
 }
 
+// AN EVENT READ AT THE COMPANY'S ADDRESS ALONE wakes everybody it names there, so one that
+// becomes such is asked about. The fingerprint of any other event is what it always was: a
+// store's index is made by one version of the engine and read by others.
+func TestAnEventOfOneAddressIsAskedAbout(t *testing.T) {
+	t.Parallel()
+	of := func(file string) asks.Asks {
+		d, err := module.Parse([]byte(file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return asks.Of(d)
+	}
+	now := of(moduletest.Apps())
+	before := of(strings.Replace(moduletest.Apps(), "      address: company\n", "", 1))
+	if got := now.Beyond(before); len(got.Events) != 1 || got.Events[0].Did != "A run failed" {
+		t.Errorf("an event that wakes everybody at one address now asks for %+v", got.Events)
+	}
+	if got := of(moduletest.Desk).Events[0].Wakes; !slices.Equal(got, []string{"c9e7b310fa785d9e"}) {
+		t.Errorf("a ticket that came in wakes by %q, which a store's index has under another name", got)
+	}
+}
+
 // A MODULE THAT ENDS WHAT A PERSON PASTED IS AGREED TO FOR IT, since a token that also
 // works somewhere else stops there too.
 func TestAModuleThatEndsTokensIsAgreedToForIt(t *testing.T) {

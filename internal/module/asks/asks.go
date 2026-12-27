@@ -280,8 +280,12 @@ func eventOf(e module.Event) Event {
 		if f.Because != "" {
 			out.Told = append(out.Told, f.Because)
 		}
-		way, _ := json.Marshal([]any{when, f.Account.String(), f.Mention.String(), f.As.String(), f.Except.String(),
-			f.Project.String(), f.Space.String(), f.Agent.String(), f.Followers, f.Addressee, f.Otherwise}) // Words and flags always encode.
+		by := []any{when, f.Account.String(), f.Mention.String(), f.As.String(), f.Except.String(),
+			f.Project.String(), f.Space.String(), f.Agent.String(), f.Followers, f.Addressee, f.Otherwise}
+		if e.Address != "" {
+			by = append(by, e.Address) // ONLY THEN: every other event's is as a store's index has it.
+		}
+		way, _ := json.Marshal(by) // Words and flags always encode.
 		sum := sha256.Sum256(way)
 		out.Wakes = append(out.Wakes, hex.EncodeToString(sum[:8]))
 	}

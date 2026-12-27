@@ -601,8 +601,9 @@ func (r *Receiver) release(ctx context.Context, d delivery) {
 //
 // The SOURCE is in it, so two third-party apps that happen to mint the same delivery
 // id do not suppress each other — a UUID from one and a sequence number from
-// another collide far more easily than either third-party app's own ids do.
-func claimKey(d delivery) string { return redeliver.DeliveryKey(d.source, d.key) }
+// another collide far more easily than either third-party app's own ids do. And so
+// is the agent whose own address it came to ([redeliver.DeliveryKey]).
+func claimKey(d delivery) string { return redeliver.DeliveryKey(d.source, d.handle, d.key) }
 
 // record publishes the delivery's record, best effort: it runs after the wake
 // is safely queued, and cannot fail the delivery.

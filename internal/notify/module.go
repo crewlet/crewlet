@@ -83,9 +83,10 @@ type ModuleOptions struct {
 	Connection string
 	Definition *module.Definition
 
-	// Setting is a value of the company's (`company.triage`), false for one
-	// nobody filled in. An error is a store that could not say.
-	Setting func(ctx context.Context, place string) (string, bool, error)
+	// Value is what stands in one place of the definition, an agent's own or the
+	// company's (`company.triage`), false for one nobody filled in. An error is a
+	// store that could not say.
+	Value func(ctx context.Context, agent, place string) (string, bool, error)
 
 	Follows ModuleFollows
 
@@ -107,7 +108,7 @@ func NewModule(o ModuleOptions) (Parser, Prompt, error) {
 		return nil, nil, errors.New("notify: a module's parser needs the name of its connection")
 	case o.Definition == nil || o.Definition.Webhook == nil:
 		return nil, nil, fmt.Errorf("notify: the module of %q has no webhook, so nothing of it is parsed", o.Connection)
-	case o.Setting == nil, o.Follows == nil, o.Counter == nil, o.Org == nil:
+	case o.Value == nil, o.Follows == nil, o.Counter == nil, o.Org == nil:
 		return nil, nil, fmt.Errorf("notify: the parser of %q needs its settings, its follows, its counter and the "+
 			"company", o.Connection)
 	}
@@ -162,7 +163,7 @@ func (p *moduleParser) Parse(ctx context.Context, w types.RawWebhook, r *Registr
 	if err != nil {
 		return nil, err
 	}
-	reading, ok := deliver.Read(hook, doc)
+	reading, ok := deliver.Read(hook, w.Handle, doc)
 	if !ok || len(reading.Event.For) == 0 { // One that only tells the engine something wakes nobody.
 		return nil, nil
 	}
@@ -173,17 +174,25 @@ func (p *moduleParser) Parse(ctx context.Context, w types.RawWebhook, r *Registr
 			"this node has not read yet who each agent is at %s", p.Connection)}
 	}
 	var unread error
+	value := func(agent, place string) (string, bool) {
+		value, ok, err := p.Value(ctx, agent, place)
+		unread = errors.Join(unread, err)
+		return value, ok && err == nil
+	}
 	company := deliver.Company{
 		Agents:      agents,
 		Account:     func(id string) string { return r.account(p.Connection, id) },
 		ProjectLead: p.projects,
 		SpaceLead:   p.spaces,
-		Addressee:   w.Handle,
-		Setting: func(place string) (string, bool) {
-			value, ok, err := p.Setting(ctx, place)
-			unread = errors.Join(unread, err)
-			return value, ok && err == nil
-		},
+		Setting:     func(place string) (string, bool) { return value("", place) },
+	}
+	if own := hook.Proof.Secret[module.AddressAgent]; hook.Has(module.AddressAgent) {
+		// BY THE SECRET THAT PROVES WHAT COMES TO IT: without that the vendor has no
+		// such address for the agent, or nothing that comes there is taken.
+		company.HasAddress = func(handle string) bool {
+			secret, held := value(handle, own)
+			return held && secret != ""
+		}
 	}
 	thread := moduleThread(reading.About)
 	if thread != "" && reading.AsksFollowers() {
@@ -191,8 +200,8 @@ func (p *moduleParser) Parse(ctx context.Context, w types.RawWebhook, r *Registr
 	}
 	wakes := reading.Wakes(company)
 	if unread != nil {
-		// NOT TAKEN AS A SETTING NOBODY FILLED IN: whoever should have been
-		// woken would not be, and nobody would learn why.
+		// NOT TAKEN AS A VALUE NOBODY HAS: whoever should have been woken
+		// would not be, or twice, and nobody would learn why.
 		return nil, &Deferral{Reason: DeferUnreadSetting, Err: unread}
 	}
 	if thread != "" && remembers(hook) {

@@ -13,6 +13,9 @@ import (
 type Reading struct {
 	Event *module.Event
 
+	// Agent is the one whose own address it came to, empty for the company's.
+	Agent string
+
 	// ID tells the delivery from a repeat of itself.
 	ID string
 
@@ -56,10 +59,11 @@ type Answer struct {
 	Args []Fact
 }
 
-// Read is what d says, and false for a delivery that is none of w's events: a
-// vendor sends more than a module has a use for.
-func Read(w *module.Webhook, d module.Doc) (Reading, bool) {
-	i := slices.IndexFunc(w.Events, func(e module.Event) bool { return e.When.Holds(d) })
+// Read is what d says, which came to agent's own address, or to the company's where none is
+// named. It is false for a delivery that is none of w's events there: a vendor sends more
+// than a module has a use for.
+func Read(w *module.Webhook, agent string, d module.Doc) (Reading, bool) {
+	i := slices.IndexFunc(w.Events, func(e module.Event) bool { return comesTo(e.Address, agent) && e.When.Holds(d) })
 	if i < 0 {
 		return Reading{}, false
 	}
@@ -69,7 +73,7 @@ func Read(w *module.Webhook, d module.Doc) (Reading, bool) {
 		return s
 	}
 	r := Reading{
-		Event: e, ID: says(w.ID), At: instant(w.At, d), By: says(e.By), About: says(e.About),
+		Event: e, Agent: agent, ID: says(w.ID), At: instant(w.At, d), By: says(e.By), About: says(e.About),
 		Title: says(e.Title), Link: says(e.Link), Text: says(e.Text), Writer: says(e.Writer),
 		doc: d,
 	}
@@ -108,6 +112,12 @@ func (r Reading) Settled() (codehost.Settled, bool) {
 		at = r.At
 	}
 	return codehost.Settled{Address: address, State: codehost.State(s.State), At: at}, ok
+}
+
+// comesTo reports whether what is taken at only, or anywhere where that is empty, is taken
+// at the address of agent, or of the company where none is named.
+func comesTo(only module.Address, agent string) bool {
+	return only == "" || only == module.AddressOf(agent)
 }
 
 // ID is what tells d from a repeat of itself, and empty where it does not say.

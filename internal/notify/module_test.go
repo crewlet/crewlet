@@ -86,8 +86,8 @@ func newModuleRigIn(t *testing.T, o *org.Organization, replace ...string) *modul
 	m := &moduleRig{coord: coordmemory.NewFleet()}
 	parser, prompt, err := notify.NewModule(notify.ModuleOptions{
 		Connection: "tracker", Definition: d, Follows: m, Counter: m, Org: o,
-		Setting: func(_ context.Context, place string) (string, bool, error) {
-			return "engineering-lead", place == "company.triage", m.setting
+		Value: func(_ context.Context, agent, place string) (string, bool, error) {
+			return "engineering-lead", agent == "" && place == "company.triage", m.setting
 		},
 		Now: func() time.Time { return t0 },
 	})
@@ -496,7 +496,7 @@ func TestAnEventForTheEngineAloneWakesNobody(t *testing.T) {
 	}
 	m := &moduleRig{coord: coordmemory.NewFleet()}
 	parser, _, err := notify.NewModule(notify.ModuleOptions{Connection: "forge", Definition: d, Follows: m, Counter: m,
-		Org: &org.Organization{Name: "acme"}, Setting: func(context.Context, string) (string, bool, error) { return "", false, nil }})
+		Org: &org.Organization{Name: "acme"}, Value: func(context.Context, string, string) (string, bool, error) { return "", false, nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -509,5 +509,63 @@ func TestAnEventForTheEngineAloneWakesNobody(t *testing.T) {
 		BodyRaw: []byte(`{"id": "2", "type": "comment", "text": "@ana look", "writer": "u-x", ` + change + `}`)}, registry(t))
 	if deferred, ok := errors.AsType[*notify.Deferral](err); !ok || deferred.Reason != notify.DeferUnreadAccounts {
 		t.Errorf("a comment before the accounts are read answers %v", err)
+	}
+}
+
+// EACH APP'S COPY OF AN EVENT WAKES ITS OWN AGENT, and the company's those without an app
+// that hears for itself, which is one whose signing secret is held. Where nobody can say
+// whether it is, the delivery waits: the agent would be woken twice, or by no copy at all.
+func TestACopyOfAnEventWakesWhomNoOtherCopyDoes(t *testing.T) {
+	d, err := module.Parse([]byte(moduletest.Apps()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &moduleRig{coord: coordmemory.NewFleet()}
+	var unread error
+	var asked []string
+	parser, _, err := notify.NewModule(notify.ModuleOptions{Connection: "robots", Definition: d, Follows: m, Counter: m,
+		Org: &org.Organization{Name: "acme"}, Value: func(_ context.Context, agent, place string) (string, bool, error) {
+			asked = append(asked, agent+" "+place)
+			held := map[string]string{"backend-engineer": "s-1", "engineering-lead": ""}[agent]
+			return held, agent == "backend-engineer" || agent == "engineering-lead", unread
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := registry(t)
+	reg.SetAccounts(notify.Accounts{"robots": {
+		"backend-engineer": {IDs: []string{"u-ana"}, Name: "ana"}, "engineering-lead": {IDs: []string{"u-lee"}, Name: "lee"},
+	}})
+	const (
+		comment = `{"type": "comment", "text": "@ana and @lee, look", "by": "u-x", "on": "7"}`
+		run     = `{"type": "run", "for": ["u-ana", "u-lee"], "on": "9"}`
+	)
+	for name, c := range map[string]struct {
+		at, body string
+		want     []string
+	}{
+		"its own":             {"backend-engineer", comment, []string{"backend-engineer"}},
+		"the company's":       {"", comment, []string{"engineering-lead"}},
+		"what no app is sent": {"", run, []string{"backend-engineer", "engineering-lead"}},
+		"that, at an app's":   {"backend-engineer", run, nil},
+	} {
+		routed, err := parser.Parse(t.Context(), types.RawWebhook{Handle: c.at, BodyRaw: []byte(c.body)}, reg)
+		var woken []string
+		for _, r := range routed {
+			woken = append(woken, r.To.Handle)
+		}
+		if err != nil || !slices.Equal(woken, c.want) {
+			t.Errorf("%s: wakes %v (%v), want %v", name, woken, err, c.want)
+		}
+	}
+	slices.Sort(asked)
+	if want := []string{"backend-engineer agent.hook", "engineering-lead agent.hook"}; !slices.Equal(asked, want) {
+		t.Errorf("it read %v, and only the company's copy has to know who hears for itself", asked)
+	}
+
+	unread = errors.New("no store")
+	_, err = parser.Parse(t.Context(), types.RawWebhook{BodyRaw: []byte(comment)}, reg)
+	if deferred, ok := errors.AsType[*notify.Deferral](err); !ok || deferred.Reason != notify.DeferUnreadSetting {
+		t.Errorf("with nothing to say who hears for itself it answers %v", err)
 	}
 }

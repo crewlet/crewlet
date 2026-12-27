@@ -195,7 +195,7 @@ func githubAppHooks(ctx context.Context, seats []github.SeatApp, apiBase, base s
 		}
 		name := "app " + strconv.FormatInt(seat.AppID, 10)
 		out = append(out, &githubHook{
-			name: name + " hook", credential: "github " + name,
+			name: name + " hook", credential: "github " + name, seat: seat.Handle,
 			list: app.HookDeliveries, ask: app.RedeliverHook,
 		})
 	}
@@ -206,6 +206,7 @@ func githubAppHooks(ctx context.Context, seats []github.SeatApp, apiBase, base s
 // repository's, as a catch-up target.
 type githubHook struct {
 	name, credential string
+	seat             string // whose app it is, empty for an organization's or a repository's
 	list             func(ctx context.Context, since time.Time) ([]github.Delivery, error)
 	ask              func(ctx context.Context, id int64) error
 }
@@ -232,7 +233,7 @@ func (h *githubHook) Failed(ctx context.Context) ([]redeliver.Failure, error) {
 			Status: d.StatusCode, Redelivery: d.Redelivery,
 		})
 	}
-	return redeliver.Pending("github", attempts), nil
+	return redeliver.Pending("github", h.seat, attempts), nil
 }
 
 func (h *githubHook) Redeliver(ctx context.Context, f redeliver.Failure) error {
@@ -306,7 +307,7 @@ func (h *gitlabHook) Failed(ctx context.Context) ([]redeliver.Failure, error) {
 	if err != nil {
 		return nil, vendorLimited(err)
 	}
-	return redeliver.Pending("gitlab", gitlabAttempts(events)), nil
+	return redeliver.Pending("gitlab", "", gitlabAttempts(events)), nil
 }
 
 func (h *gitlabHook) Redeliver(ctx context.Context, f redeliver.Failure) error {

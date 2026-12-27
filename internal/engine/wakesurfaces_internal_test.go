@@ -61,7 +61,7 @@ func modulePrompt() notify.Prompt {
 	fleet := coordmemory.NewFleet()
 	_, prompt, err := notify.NewModule(notify.ModuleOptions{Connection: moduleSource, Definition: definition,
 		Follows: fleet, Counter: fleet, Org: &org.Organization{},
-		Setting: func(context.Context, string) (string, bool, error) { return "", false, nil }})
+		Value: func(context.Context, string, string) (string, bool, error) { return "", false, nil }})
 	if err != nil {
 		panic(err)
 	}

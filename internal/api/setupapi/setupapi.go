@@ -1126,7 +1126,7 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		guide, reqs = c.Guide(), c.Requirements("", s.resolve)
 		seats = s.moduleSeats(roster, c)
 		configured, enabled = c.Made, c.Made
-		inbound = c.Pasted()
+		inbound = c.Pasted("")
 		of = &ModuleState{
 			Name: c.Installed, Version: c.Module.Version, Title: c.Module.Title, Category: c.Module.Category,
 			Announce: c.Announce("", s.resolve), Kept: c.Kept("", s.resolve), of: c,

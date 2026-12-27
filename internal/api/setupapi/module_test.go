@@ -480,6 +480,7 @@ var (
 	robotsDigest       = strings.ReplaceAll(moduletest.Digest, "1", "7")
 	levelledDigest     = strings.ReplaceAll(moduletest.Digest, "1", "8")
 	endingDigest       = strings.ReplaceAll(moduletest.Digest, "1", "a")
+	appsDigest         = strings.ReplaceAll(moduletest.Digest, "1", "b")
 )
 
 // A WEBHOOK THE MODULE REGISTERS IS NOBODY'S TO SET UP: its page has no address to
@@ -505,6 +506,24 @@ func TestAWebhookAModuleRegistersAsksNothingOfAnybody(t *testing.T) {
 		s.connect(t, "desk", `{"values": {"connection.module": "desk", "url": "https://desk.example.com", "key": "sk-2"}}`)
 		if row := s.status.states["desk"]; (row.Endpoint == fixtureWebhookBase) != byHand {
 			t.Errorf("registered by hand: %v, and the row says %+v", byHand, row)
+		}
+	}
+}
+
+// SO IS ONE THAT COMES WITH AN AGENT'S ACCOUNT: the agent's form has no address to paste,
+// and nothing of the secret that goes with it.
+func TestAWebhookThatComesWithTheAccountIsOnNoForm(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t)
+	s.seedDocument(t, strings.NewReplacer(`"name": "Acme",`, `"name": "Acme",
+	"integrations": {"robots": {"settings": {"key": "${MODULE_ROBOTS__KEY}"}}},
+	"modules": {"robots": {"source": "ghcr.io/acme/crewlet-robots", "version": "1.0.0", "digest": "`+appsDigest+`"}},`,
+		`"handle": "sre-lead",`, `"handle": "sre-lead", "integrations": {"robots": {"enabled": true}},`).Replace(companyDoc))
+	s.vault.values = map[string]string{"MODULE_ROBOTS__KEY": "sk-1", "MODULE_ROBOTS__TOKEN__SRE_LEAD": "tok-1", "MODULE_ROBOTS__HOOK__SRE_LEAD": "s-1"}
+	said, _ := json.Marshal(seat(t, s.state(t, "robots"), "sre-lead"))
+	for what, there := range map[string]bool{"/webhooks/robots": false, "MODULE_ROBOTS__HOOK": false, "MODULE_ROBOTS__TOKEN__SRE_LEAD": true} {
+		if strings.Contains(string(said), what) != there {
+			t.Errorf("the agent's form has %s=%v, want %v: %s", what, !there, there, said)
 		}
 	}
 }

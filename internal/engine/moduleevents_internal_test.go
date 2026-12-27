@@ -104,6 +104,38 @@ func TestAnEventIsRoutedByTheSettingsOfToday(t *testing.T) {
 	}
 }
 
+// WHO HAS AN ADDRESS OF ITS OWN IS WHOSE SECRET THE NODE HOLDS NOW, so the company's copy
+// of an event leaves that agent to its own from the moment its app is there.
+func TestTheCompanysCopyLeavesAnAgentToItsOwn(t *testing.T) {
+	t.Parallel()
+	e := connectedEngine(t, "")
+	runs(t, e, deskAgents+"integrations: {desk: {}}\n", moduletest.Apps())
+	parser := parserOf(t, e)
+	reg := partyRegistry(e.Company().Org, e.LookupSecret)
+	reg.SetAccounts(notify.Accounts{"desk": {"ada": {IDs: []string{"u-ada"}, Name: "ada"}, "sam": {IDs: []string{"u-sam"}, Name: "sam"}}})
+	woken := func(at string) (handles []string) {
+		t.Helper()
+		routed, err := parser.Parse(t.Context(), types.RawWebhook{Handle: at,
+			BodyRaw: []byte(`{"type": "comment", "text": "@ada and @sam, look", "by": "u-x", "on": "7"}`)}, reg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range routed {
+			handles = append(handles, r.To.Handle)
+		}
+		return handles
+	}
+	if got := woken(""); !slices.Equal(got, []string{"ada", "sam"}) {
+		t.Errorf("before any app is there the company's copy wakes %q", got)
+	}
+	if kept, err := e.WebhookModules().Keep(t.Context(), "desk", "ada", "hook", "s-1"); !kept || err != nil {
+		t.Fatalf("the secret of Ada's app is not kept: %v", err)
+	}
+	if company, own := woken(""), woken("ada"); !slices.Equal(company, []string{"sam"}) || !slices.Equal(own, []string{"ada"}) {
+		t.Errorf("with Ada's app there the company's copy wakes %q, and Ada's %q", company, own)
+	}
+}
+
 // A CONNECTION IS VERIFIABLE ONCE ITS SECRET COULD CHECK A DELIVERY, and one
 // too weak to check with is none.
 func TestAConnectionIsVerifiableOnceItsSecretChecks(t *testing.T) {
@@ -142,6 +174,12 @@ func TestAConnectionIsVerifiableOnceItsSecretChecks(t *testing.T) {
 	can("with an agent's token anybody could guess")
 	seal("MODULE_DESK__TOKEN__SAM", strings.Repeat("0123456789", 4))
 	can("with one agent's of two", "desk")
+
+	// BOTH ADDRESSES: either's secret will do.
+	runs(t, e, deskAgents+"integrations: {desk: {}}\n", moduletest.Apps())
+	can("with neither address's")
+	seal("MODULE_DESK__HOOK__SAM", "s-2")
+	can("with an agent's beside a company's that is missing", "desk")
 }
 
 // THE ROUTE AND THE ENGINE SAY THE SAME OF A CONNECTION: each question the

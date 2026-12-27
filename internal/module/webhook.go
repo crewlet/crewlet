@@ -6,18 +6,22 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/vendortext"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // Webhook is what the vendor sends the engine: how a delivery is proven, told
 // from a repeat, and read. No module's code sees one before it is proven.
 type Webhook struct {
-	Address Address
+	// Addresses are whose addresses it has: the company's, each agent's, or both.
+	Addresses []Address
 
-	// Steps are what a person does with the address at the vendor.
-	Steps []vendortext.Text
+	// Steps are what a person does with each of them at the vendor. An agent's needs none
+	// where the program makes the account, and gives the vendor the address with it
+	// ([Definition.Pasted]).
+	Steps map[Address][]vendortext.Text
 
-	// Register is [ByProgram] where the program gives the vendor the address, so
-	// that nobody has Steps to follow.
+	// Register is [ByProgram] where the program gives the vendor the company's address, so
+	// that nobody has Steps to follow for that one.
 	Register By
 
 	Proof      Proof
@@ -33,7 +37,15 @@ type Webhook struct {
 	Events []Event
 }
 
-// Address is how many addresses a webhook has.
+// Has reports whether w has such an address. A module without a webhook has none.
+func (w *Webhook) Has(a Address) bool { return w != nil && slices.Contains(w.Addresses, a) }
+
+// Address is whose the address is that a vendor sends its events to.
+//
+// A VENDOR SENDS ONE EVENT TO EACH ADDRESS THAT LISTENS FOR IT. Where each agent is an app
+// of its own there, every one of them is sent a copy, and with a webhook of the company's
+// beside theirs there is one more. A copy wakes the agent whose address it came to, and the
+// company's those who have none (internal/module/deliver).
 type Address string
 
 const (
@@ -49,6 +61,14 @@ var Addresses = []Address{AddressCompany, AddressAgent}
 // Valid reports whether a is one this build knows.
 func (a Address) Valid() bool { return slices.Contains(Addresses, a) }
 
+// AddressOf is the kind of address that agent has, and the company's where none is named.
+func AddressOf(agent string) Address {
+	if agent == "" {
+		return AddressCompany
+	}
+	return AddressAgent
+}
+
 // half is whose form the address is announced on, and whose secret proves what
 // comes to it.
 func (a Address) half() half {
@@ -56,6 +76,19 @@ func (a Address) half() half {
 		return agentHalf
 	}
 	return companyHalf
+}
+
+// Pasted reports whether a person gives the vendor that address of d's webhook, and the
+// secret with it where the engine makes one. Nobody has to where the program registers the
+// company's, or makes the agent's account and the file has no steps for its address.
+func (d *Definition) Pasted(a Address) bool {
+	switch {
+	case !d.Webhook.Has(a):
+		return false
+	case a == AddressCompany:
+		return d.Webhook.Register != ByProgram
+	}
+	return !d.Makes() || len(d.Webhook.Steps[a]) > 0
 }
 
 // Proof is how the engine knows a delivery came from the vendor. The engine
@@ -72,12 +105,16 @@ type Proof struct {
 	Part   string
 	Query  string
 
-	// HMAC is a [ProofHMAC]'s signature. Every kind has its Secret.
-	HMAC
+	// Signature is a [ProofHMAC]'s.
+	Signature
 
 	// Time is when the vendor signed, which makes an old delivery useless to
 	// whoever copied it. Nil where the vendor signs no time.
 	Time *ProofTime
+
+	// Secret is the place holding the secret that proves what comes to each address, such
+	// as `company.signing_secret`.
+	Secret map[Address]string
 }
 
 // ProofKind is a scheme of proof.
@@ -112,6 +149,9 @@ type ProofTime struct {
 type Handshake struct {
 	When Condition
 
+	// Address is the one address it comes to, and empty for any the webhook has.
+	Address Address
+
 	// Echo is the value sent back: in Header, as the whole body where Text,
 	// and otherwise as JSON under Key, which is the last key of its own path
 	// unless the definition names another.
@@ -132,48 +172,100 @@ type Handshake struct {
 const maxEvents = 100
 
 func (a at) webhook() *Webhook {
-	w := &Webhook{Address: AddressCompany}
-	var steps, register *at
-	known := keys{
-		"address": func(v at) { w.Address = oneOf(v, Addresses) },
-		"steps":   func(v at) { steps = &v },
+	w := &Webhook{Steps: map[Address][]vendortext.Text{}}
+	var steps, register, proof *at
+	a.object(keys{
+		"address": func(v at) {
+			v.oneOrMore(len(Addresses), func(v at) {
+				switch whose := oneOf(v, Addresses); {
+				case whose == "":
+				case w.Has(whose):
+					v.fail("is there twice")
+				default:
+					w.Addresses = append(w.Addresses, whose)
+				}
+			})
+		},
+		"steps": func(v at) { steps = &v },
 		"register": func(v at) {
 			register = &v
 			v.object(keys{"by": func(v at) { w.Register = oneOf(v, Bys) }}, "by")
 			v.asks(companyHalf)
 		},
-		"proof":      func(v at) { w.Proof = v.proof() },
+		"proof":      func(v at) { proof = &v },
 		"handshakes": func(v at) { v.oneOrMore(4, func(v at) { w.Handshakes = append(w.Handshakes, v.handshake()) }) },
 		"id":         func(v at) { w.ID = v.value() },
 		"at":         func(v at) { w.At = v.value() },
 		"events":     func(v at) { v.list(maxEvents, func(v at) { w.Events = append(w.Events, v.event()) }) },
+	}, "proof", "id", "events")
+	if len(w.Addresses) == 0 {
+		w.Addresses = []Address{AddressCompany}
 	}
-	a.object(known, "proof", "id", "events")
-	switch {
-	case register == nil:
-	case steps != nil:
-		register.fail("is the program's to do, so nobody has steps to follow: write one of the two")
-	case w.Address == AddressAgent:
-		register.fail("is for one address of the company's: with an address per agent, steps say where a person writes each")
+	// READ LAST, since both are written for each address where there are two, and those may
+	// be written after them.
+	if proof != nil {
+		w.Proof = proof.proof(w.Addresses)
 	}
 	if steps != nil {
-		// READ LAST: they stand on the form the address is announced by, and
-		// it may be written after them.
-		w.Steps = steps.steps(w.Address.half())
+		steps.byAddress(w.Addresses, false, func(whose Address, v at) { w.Steps[whose] = v.steps(whose.half()) })
+	}
+	switch {
+	case register == nil:
+	case !w.Has(AddressCompany):
+		register.fail("is for one address of the company's: an agent's own goes to the vendor with its account, or by steps")
+	case len(w.Steps[AddressCompany]) > 0:
+		register.fail("is the program's to do, so nobody has steps to follow: write one of the two")
 	}
 	return w
 }
 
-func (a at) proof() Proof {
-	var p Proof
+// byAddress reads what a webhook that has these addresses says of each: the value itself
+// where there is one, and one under each one's name where there are two. all is something
+// that none of them can do without.
+func (a at) byAddress(has []Address, all bool, each func(Address, at)) {
+	switch {
+	case a.isMapping():
+	case len(has) == 1:
+		each(has[0], a)
+		return
+	default:
+		a.fail("is not the same for both addresses: write one under %s", words.And(has))
+		return
+	}
+	known, needed := keys{}, []string{}
+	for _, whose := range Addresses {
+		known[string(whose)] = func(v at) { each(whose, v) }
+		switch {
+		case !slices.Contains(has, whose):
+			known[string(whose)] = func(v at) { v.fail("is for an address that the webhook does not have") }
+		case all:
+			needed = append(needed, string(whose))
+		}
+	}
+	a.object(known, needed...)
+}
+
+// oneAddress is the one of a webhook's two addresses that something is taken at.
+func (a at) oneAddress() Address {
+	a.r.placed = append(a.r.placed, a)
+	return oneOf(a, Addresses)
+}
+
+func (a at) proof(of []Address) Proof {
+	p := Proof{Secret: map[Address]string{}}
 	a.r.proof = a
-	// An optional secret is a webhook a company may leave alone.
-	known := p.HMAC.keys(spot{own: []string{"body", "time", "address"}, headers: true}, spot{half: agentHalf, alone: true})
+	known := p.keys(spot{own: []string{"body", "time", "address"}, headers: true})
 	maps.Copy(known, keys{
 		"kind":   func(v at) { p.Kind = oneOf(v, ProofKinds) },
 		"header": func(v at) { p.Header = v.phrase(maxLabel) },
 		"part":   func(v at) { p.Part = v.phrase(MaxName) },
 		"query":  func(v at) { p.Query = v.phrase(MaxName) },
+		"secret": func(v at) {
+			v.byAddress(of, true, func(whose Address, v at) {
+				// An optional secret is a webhook a company may leave alone.
+				p.Secret[whose], _ = v.signingSecret(spot{half: agentHalf, alone: true}).Only()
+			})
+		},
 		"time": func(v at) {
 			t := &ProofTime{}
 			v.object(keys{
@@ -216,19 +308,23 @@ func (a at) proof() Proof {
 }
 
 func (a at) handshake() Handshake {
-	var h Handshake
+	var (
+		h    Handshake
+		keep at
+	)
 	a.object(keys{
 		"when":     func(v at) { h.When = v.condition() },
+		"address":  func(v at) { h.Address = v.oneAddress() },
 		"echo":     func(v at) { h.Echo = v.value() },
 		"header":   func(v at) { h.Header = v.phrase(maxLabel) },
 		"text":     func(v at) { h.Text = v.flag() },
 		"key":      func(v at) { h.Key = v.phrase(maxLabel) },
 		"unsigned": func(v at) { h.Unsigned = v.flag() },
-		"keep": func(v at) {
-			h.Keep = v.phrase(MaxName)
-			a.r.fills = append(a.r.fills, fill{at: v, name: h.Keep, secret: true})
-		},
+		"keep":     func(v at) { h.Keep = v.phrase(MaxName); keep = v },
 	}, "when", "echo")
+	if h.Keep != "" {
+		a.r.fills = append(a.r.fills, fill{at: keep, name: h.Keep, secret: true, whose: h.Address})
+	}
 	switch {
 	case h.Keep != "" && !h.Unsigned:
 		a.fail("brings the secret itself, so nothing can have signed it: write unsigned: true")

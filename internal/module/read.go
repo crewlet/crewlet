@@ -80,9 +80,11 @@ type reader struct {
 	tools []at
 
 	// accounts are the places that name an account, addressed those that
-	// name the agent a delivery's address is of, and proof the webhook's.
+	// name the agent a delivery's address is of, placed those that take something at one
+	// of the webhook's addresses alone, and proof the webhook's.
 	accounts  []at
 	addressed []at
+	placed    []at
 	proof     at
 
 	// people is where the file says how the vendor knows a person.
