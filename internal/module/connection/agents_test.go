@@ -761,6 +761,22 @@ func TestTheStepsOfAnAgentTurnedOn(t *testing.T) {
 	}
 }
 
+// WHAT STAYS AT THE APP IS SAID WHERE AN AGENT IS TURNED OFF, since a person made the
+// account and nobody else deletes it. Nothing of it is said while the agent is on.
+func TestTurningAnAgentOffSaysWhatItLeaves(t *testing.T) {
+	t.Parallel()
+	const leaves = "Its account stays at Acme Desk until you delete it there."
+	s := newStaff(t)
+	s.definition = desk(t, "\nagent:\n", "\nagent:\n  leaves: "+leaves+"\n")
+	for op, want := range map[seataccess.Op]string{seataccess.OpDisable: leaves, seataccess.OpCreate: "", seataccess.OpEnable: ""} {
+		steps := s.input(s.company(ada)).Vendor.Steps(
+			seataccess.SeatRef{Handle: "ada", Name: "Ada"}, "desk", op, seataccess.Desired{Enabled: true}, seataccess.Observed{Exists: true})
+		if len(steps) != 1 || steps[0].Note != want {
+			t.Errorf("%s has the steps %+v, want one with the note %q", op, steps, want)
+		}
+	}
+}
+
 // AN AGENT THAT NEEDS NOTHING IS TOLD NOTHING, except where it answered with a
 // variable: whether that is set, the pass finds out.
 func TestAnAgentThatNeedsNothingIsToldNothing(t *testing.T) {

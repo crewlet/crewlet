@@ -143,6 +143,9 @@ func (v vendor) StepsFor(in seataccess.StepsInput) []seataccess.Step {
 	case seataccess.OpDisable:
 		step.Verb, step.By = seataccess.VerbRevoke, seataccess.ByCrewlet
 		step.Text = "Forget what it signs in to " + v.Module.Title + " with"
+		if v.Module.Agent != nil {
+			step.Note = v.Module.Agent.Leaves
+		}
 	}
 	if step.Text == "" {
 		return nil // nothing to do, as for the mint of an agent that has no secret

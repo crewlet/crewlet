@@ -137,6 +137,7 @@ func TestWhatAProgramDoesForAgentsHoldsTogether(t *testing.T) {
 		"a change there is not":            {"      remove:", "      enlarge:", "enlarge"},
 		"a scope that says nothing of all": {reach, "", `needs "empty", what an agent that names none reaches`},
 		"a scope that says both":           {reach, reach + ", required: true", "every agent has to name one"},
+		"what an agent leaves behind":      {"\nagent:\n", "\nagent:\n  leaves: It stays there.\n", "say it as a note of access.changes"},
 	} {
 		if strings.Count(moduletest.Robots, c.was) != 1 {
 			t.Fatalf("%s: the definition has %q %d times", name, c.was, strings.Count(moduletest.Robots, c.was))
