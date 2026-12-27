@@ -105,11 +105,7 @@ func fetched(ctx context.Context, from Registry, at registry.Reference, digest s
 	if err != nil {
 		return pack.Files{}, nil, err
 	}
-	files, err := pack.Read(archive)
-	if err != nil {
-		return pack.Files{}, nil, err
-	}
-	d, err := module.Parse(files.Definition)
+	d, files, err := pack.Open(archive)
 	return files, d, err
 }
 
