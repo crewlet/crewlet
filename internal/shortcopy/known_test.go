@@ -19,8 +19,14 @@ func listed(c streamCopy) stoppedCopy {
 	return stoppedCopy{Group: c.group, counts: *c.counts(), Members: groupIs(map[string]fullness{"b": copyWhole})}
 }
 
+// listOf is the list of a clean stop that left copies.
+func listOf(copies map[string]stoppedCopy) stopList { return stopList{Settled: true, Copies: copies} }
+
 // A copy that lost a block file while its member was stopped, or had one cut short, is known to
-// be short at the next start, by that stop's list, which is good for this one start.
+// be short at the next start, by that stop's list, which is good for this one start. It comes back as after a
+// crash: its server may show it whole until it has read what is left.
+//
+// Mutation: take the stop for a clean one all the same.
 func TestACopyThatLostAFileWhileStoppedIsKnown(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -36,28 +42,38 @@ func TestACopyThatLostAFileWhileStoppedIsKnown(t *testing.T) {
 		"a file more":      {func(at string) error { return os.WriteFile(filepath.Join(at, "3.blk"), []byte("3"), 0o600) }, false},
 	} {
 		storeDir, msgs, _ := stoppedCopyOf(t)
-		if err := writeList(storeDir, map[string]stoppedCopy{"S": listed(held("a", 266, 1, 266)), "REMOVED": listed(held("a", 1, 1, 1))}); err != nil {
+		if err := writeList(storeDir, listOf(map[string]stoppedCopy{"S": listed(held("a", 266, 1, 266)), "REMOVED": listed(held("a", 1, 1, 1))})); err != nil {
 			t.Fatal(err)
 		}
 		if err := c.change(msgs); err != nil {
 			t.Fatal(err)
 		}
 		found, err := readList(storeDir)
-		was := found["S"]
-		if err != nil || was.lost != c.lost || len(found) != 1 {
-			t.Errorf("%s: found %+v (%v), want S lost: %t", name, found, err, c.lost)
+		if err != nil || found == nil {
+			t.Fatalf("%s: read %+v (%v), want the list", name, found, err)
+		}
+		was := found.Copies["S"]
+		if was.lost != c.lost || len(found.Copies) != 1 {
+			t.Errorf("%s: found %+v, want S lost: %t", name, found, c.lost)
+		}
+		if endedCleanly(storeDir, found) == c.lost {
+			t.Errorf("%s: the stop is taken for clean: %t", name, !c.lost)
 		}
 		if was.Group != "S-1" || was.Messages != 266 || was.Last != 266 {
 			t.Errorf("%s: read as %+v", name, was)
 		}
-		if again, err := readList(storeDir); err != nil || len(again) > 0 {
+		if again, err := readList(storeDir); err != nil || again != nil {
 			t.Errorf("%s: the start after that finds %+v (%v) by a list of before", name, again, err)
 		}
 	}
 }
 
 // WHAT COULDN'T BE READ AT A STOP IS SAID, and what could is listed all the same: a stream left
-// out of the list without a word is one whose lost file nobody hears of.
+// out of the list without a word is one whose lost file nobody hears of. The next start takes such a stop for a
+// crash. Where nothing could be read, there is no list at all.
+//
+// Mutation: leave an empty list, which says that there was nothing; or take what files are missing in it for
+// a detail.
 func TestAStopSaysWhatItCouldNotList(t *testing.T) {
 	t.Parallel()
 	storeDir, _, _ := stoppedCopyOf(t)
@@ -65,15 +81,27 @@ func TestAStopSaysWhatItCouldNotList(t *testing.T) {
 	if err := errOf(os.MkdirAll(blocked, 0o700), os.WriteFile(filepath.Join(blocked, blocksDir), nil, 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	err := writeList(storeDir, map[string]stoppedCopy{"S": listed(held("a", 266, 1, 266)), "BLOCKED": listed(held("a", 1, 1, 1))})
+	err := writeList(storeDir, listOf(map[string]stoppedCopy{"S": listed(held("a", 266, 1, 266)), "BLOCKED": listed(held("a", 1, 1, 1))}))
 	list, readErr := readList(storeDir)
-	if err == nil || !strings.Contains(err.Error(), "BLOCKED") || readErr != nil || len(list) != 1 || list["S"].Files["1.blk"] != 3 {
+	if err == nil || !strings.Contains(err.Error(), "BLOCKED") || readErr != nil || list == nil || len(list.Copies) != 1 || list.Copies["S"].Files["1.blk"] != 3 {
 		t.Errorf("listed %+v (%v), and said %v; want S listed, and BLOCKED said", list, readErr, err)
+	}
+	if endedCleanly(storeDir, list) {
+		t.Error("the stop is taken for clean, whose files of BLOCKED nobody knows")
+	}
+	if err := writeState(storeDir, listFile, listOf(map[string]stoppedCopy{"BLOCKED": listed(held("a", 1, 1, 1))})); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := readList(storeDir); err == nil || endedCleanly(storeDir, list) {
+		t.Errorf("read as %+v (%v), whose files of BLOCKED the start can't read; want it said, and no clean stop", list, err)
 	}
 	for name, ns := range map[string]ownServer{"no answer": brokenServer{errors.New("no answer")}, "its streams off": brokenServer{}} {
 		w := &Watch{ns: ns, stopped: writesAll, storeDir: storeDir, record: recordOf("a")}
 		if err := w.LeaveList()(); err == nil || !strings.Contains(err.Error(), "read this member's copies") {
 			t.Errorf("%s: the stop says %v", name, err)
+		}
+		if left, err := readList(storeDir); err != nil || left != nil {
+			t.Errorf("%s: the stop leaves %+v (%v), want no list", name, left, err)
 		}
 	}
 	mine := with(held("a", 197, 70, 266), func(c *streamCopy) { c.copies, c.leader = 3, idOf("b") })
@@ -82,9 +110,11 @@ func TestAStopSaysWhatItCouldNotList(t *testing.T) {
 	if err := w.LeaveList()(); err != nil {
 		t.Fatal(err)
 	}
-	list, readErr = readList(storeDir)
-	if s := list["S"]; readErr != nil || s.Messages != 197 || s.Last != 266 || s.Group != "S-1" || !maps.Equal(s.Members, groupIs(map[string]fullness{"b": copyWhole, "c": copyLacking})) {
-		t.Errorf("listed %+v (%v)", list, readErr)
+	if list, readErr = readList(storeDir); readErr != nil || list == nil {
+		t.Fatalf("listed %+v (%v)", list, readErr)
+	}
+	if s := list.Copies["S"]; s.Messages != 197 || s.Last != 266 || s.Group != "S-1" || !maps.Equal(s.Members, groupIs(map[string]fullness{"b": copyWhole, "c": copyLacking})) {
+		t.Errorf("listed %+v", list)
 	}
 }
 
@@ -99,7 +129,7 @@ func TestAStreamHeldAloneIsOneTheOthersLack(t *testing.T) {
 	t.Parallel()
 	storeDir := t.TempDir()
 	of := func(members map[string]fullness) stoppedCopy { return stoppedCopy{Members: groupIs(members)} }
-	if err := writeState(storeDir, listFile, map[string]stoppedCopy{
+	if err := writeState(storeDir, listFile, listOf(map[string]stoppedCopy{
 		"TWO":     of(map[string]fullness{"b": copyLacking, "c": copyLacking}),
 		"ONE":     of(map[string]fullness{"a": copyWhole, "b": copyLacking, "c": copyUnseen}),
 		"SHARED":  of(map[string]fullness{"b": copyWhole, "c": copyLacking}),
@@ -107,7 +137,7 @@ func TestAStreamHeldAloneIsOneTheOthersLack(t *testing.T) {
 		"LACKING": of(map[string]fullness{"a": copyLacking, "b": copyLacking, "c": copyUnseen}),
 		"STILL":   of(map[string]fullness{"a": copyStopped, "b": copyLacking, "c": copyLacking}),
 		"UNSURE":  of(map[string]fullness{"a": copyWhole, "b": copyLacking, "c": copyStopped}),
-	}); err != nil {
+	})); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
