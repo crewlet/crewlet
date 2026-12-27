@@ -535,7 +535,7 @@ export function refusedLevel(lane: Lane, want: AccessDesired): string | null {
   if (levelIds(want.level).length === 0 && lane.levels.length > 0 && !emptyLevel(lane))
     return lane.multiple
       ? `Choose at least one ${lane.name} permission for every agent that is on.`
-      : `Choose a ${lane.name} role for every agent that is on.`;
+      : `Choose a role at ${lane.name} for every agent that is on.`;
   return null;
 }
 

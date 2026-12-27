@@ -14,8 +14,16 @@ import {
   stubEngine,
   type EngineCall,
 } from "~/test/settingsScreen.tsx";
+import { pick } from "~/testing.tsx";
 import { Integrations } from "./Directory.tsx";
-import { DESK, connectedAs, deskAccess, staffedSetup, type Standings } from "./moduleFixtures.ts";
+import {
+  DESK,
+  LEVELS,
+  connectedAs,
+  deskAccess,
+  staffedSetup,
+  type Standings,
+} from "./moduleFixtures.ts";
 
 afterEach(() => {
   cleanup();
@@ -35,7 +43,11 @@ function Routed() {
   );
 }
 
-async function open(hash: string, operator = false): Promise<EngineCall[]> {
+async function open(
+  hash: string,
+  operator = false,
+  levels?: typeof LEVELS,
+): Promise<EngineCall[]> {
   const standings: Record<string, Standings[string]> = { ...STANDINGS };
   const calls = stubEngine((call) => {
     const [path] = call.path.split("?");
@@ -46,7 +58,7 @@ async function open(hash: string, operator = false): Promise<EngineCall[]> {
       return engineAnswer({ tools: [staffedSetup("desk", standings)], external_url: null }, 200);
     }
     if (path === "/setup/integrations/desk/access") {
-      const answer = deskAccess("desk", standings);
+      const answer = deskAccess("desk", standings, levels);
       return engineAnswer(operator ? { ...answer, managed_by: "operator" } : answer, 200);
     }
     if (path?.endsWith("/access/plan")) {
@@ -77,6 +89,24 @@ test("the Agents tab names the module and has no access to choose", async () => 
   expect(within(table).queryByRole("columnheader", { name: "Access" })).toBeNull();
   expect(document.body.textContent).toContain('Fill in its "Personal token".');
   expect(document.body.textContent).toContain("Dev has a step left, on its row below.");
+});
+
+// A MODULE WITH LEVELS HAS THEM TO CHOOSE, in the module's own words.
+test("an agent's level at a module is chosen on its row and named in the review", async () => {
+  const calls = await open(TAB, false, LEVELS);
+  const level = await screen.findByRole("combobox", { name: "QA's Acme Desk access" });
+  expect(level.textContent).toContain("Read");
+  expect(screen.queryByRole("combobox", { name: "CTO's Acme Desk access" })).toBeNull();
+  pick(level, /^Answer/);
+  fireEvent.click(await screen.findByRole("button", { name: "Review changes" }));
+  const review = await screen.findByRole("dialog");
+  expect(review.textContent).toContain("Level changed");
+  expect(review.textContent).toMatch(/Read.*Answer/);
+  await waitFor(() =>
+    expect(JSON.stringify(calls.find((c) => c.path.endsWith("/access/plan"))?.body)).toContain(
+      '"level":"answer"',
+    ),
+  );
 });
 
 // SAVING THE FORM TURNS THE AGENT ON, so an agent that is off sends its switch

@@ -376,7 +376,7 @@ test("Jira's empty level is product access only, which has no scope", () => {
 
 test("a lane with roles and no empty level refuses an agent that is on with none", () => {
   expect(refusedLevel(DATADOG_LANE, { enabled: true })).toBe(
-    "Choose a Datadog role for every agent that is on.",
+    "Choose a role at Datadog for every agent that is on.",
   );
   expect(refusedLevel(DATADOG_LANE, { enabled: true, level: "r-ro" })).toBeNull();
   expect(refusedLevel(DATADOG_LANE, { enabled: false })).toBeNull();
