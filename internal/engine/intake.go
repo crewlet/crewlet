@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/auxspend"
@@ -352,6 +353,11 @@ func intakeAnswers(in prompts.Intake) []string {
 	return out
 }
 
+// intakeForm is how a seat submits what it decides. Its reason reaches a log line alone, so
+// a sentence is enough of it.
+var intakeForm = decisionForm{tool: prompts.IntakeTool, says: "Submit what the seat decides.",
+	answer: "decision", words: "reason", hint: "one sentence", most: 300}
+
 // askIntake asks handle's seat what in puts to it, in the seat's own harness home;
 // runs is the runs in shows, in its order. Its spend is recorded as
 // [types.AuxIntake], of no turn: what it weighs has none yet, and may wait hours for
@@ -365,18 +371,18 @@ func (e *Engine) askIntake(ctx context.Context, handle string, in prompts.Intake
 		return intakeVerdict{}, err
 	}
 	boundary := provenance.NewBoundary()
-	answer, reason, err := decide(llm.WithSeat(ctx, handle), deps, closedDecision[string]{
-		seat: handle, tool: prompts.IntakeTool, says: "Submit what the seat decides.",
+	got, err := decide(llm.WithSeat(ctx, handle), deps, closedDecision[string]{
+		title: handle, phase: string(phase.Intake), decisionForm: intakeForm,
 		answers: intakeAnswers(in), system: in.Contract(),
 		user: prompts.BuildIntake(boundary, in), boundary: boundary,
 	})
 	if err != nil {
 		return intakeVerdict{}, fmt.Errorf("engine: the seat's intake: %w", err)
 	}
-	if i := slices.IndexFunc(in.Runs, func(r prompts.IntakeRun) bool { return r.Name == answer }); i >= 0 {
-		return intakeVerdict{decision: intakeSameWork, run: runs[i].TurnID, reason: reason}, nil
+	if i := slices.IndexFunc(in.Runs, func(r prompts.IntakeRun) bool { return r.Name == got.answer }); i >= 0 {
+		return intakeVerdict{decision: intakeSameWork, run: runs[i].TurnID, reason: got.words}, nil
 	}
-	return intakeVerdict{decision: intakeDecision(answer), reason: reason}, nil
+	return intakeVerdict{decision: intakeDecision(got.answer), reason: got.words}, nil
 }
 
 // intakeOf is what every decision of a working seat of company is made from,
