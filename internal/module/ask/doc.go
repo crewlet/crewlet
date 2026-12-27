@@ -37,9 +37,10 @@
 //     package and what the company gave stays as it is. It saves a program from asking
 //     twice, and may be empty at any time.
 //
-// NO ANSWER SHOWS IT A SECRET THE ENGINE HOLDS, not even where the vendor sends one
-// back: [call.Withheld] stands in its place. So a program sees that a webhook still
-// carries the secret of today, and never which that is.
+// NO ANSWER SHOWS IT A SECRET of the company's, or of an agent the question is about,
+// not even where the vendor sends one back: [call.Withheld] stands in its place. So a
+// program sees that a webhook still carries the secret of today, and never which that
+// is.
 //
 // # When it fails
 //
