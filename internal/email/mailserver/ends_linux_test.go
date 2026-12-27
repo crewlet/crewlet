@@ -80,7 +80,7 @@ func TestAnEmailThatEndsItsProcessIsRefused(t *testing.T) {
 	}{
 		"it falls over the email":     {"note " + theirs + "\npanic " + theirs, WhyCrashed, "level=ERROR msg=email_worker_lost"},
 		"it goes":                     {"exit", WhyCrashed, "level=ERROR msg=email_worker_lost"},
-		"it takes all memory":         {"grow", WhyOutOfRoom, "level=WARN msg=email_worker_ended"},
+		"it takes too much memory":    {"hold 300", WhyOutOfRoom, "level=WARN msg=email_worker_ended"},
 		"it computes without an end":  {"compute", WhyOutOfTime, "level=WARN msg=email_worker_ended"},
 		"it says what it could not":   {`say {"` + theirs + `":1}`, WhyLied, "level=ERROR msg=email_worker_lied"},
 		"it leaves without an answer": {"leave", WhyLied, "level=ERROR msg=email_worker_lied"},
@@ -106,6 +106,15 @@ func TestAnEmailThatEndsItsProcessIsRefused(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// What an email may take it may have.
+func TestAnEmailMayTakeItsRoom(t *testing.T) {
+	s := played(t, Options{})
+	s.limits = map[Job]limit{JobReading: {memory: 512 << 20, cpu: 10 * time.Second}}
+	if _, err := opens(t, s, JobReading, "hold 100\nsay "+aReading); err != nil {
+		t.Errorf("it is %v", err)
 	}
 }
 
@@ -196,8 +205,11 @@ func TestAClosedServerIsOver(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Error(err)
 	}
-	if left := processes(); len(left) > 0 {
-		t.Errorf("there still are the processes %v", left)
+	s.mu.Lock()
+	under := len(s.calls)
+	s.mu.Unlock()
+	if left := processes(); len(left) > 0 || under > 0 {
+		t.Errorf("there still are the processes %v, and %d calls under way", left, under)
 	}
 	if err := <-came; !errors.Is(err, ErrClosed) {
 		t.Errorf("what went on comes to %v", err)

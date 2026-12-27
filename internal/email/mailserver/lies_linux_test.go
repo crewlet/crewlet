@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
-	"net/netip"
 	"strings"
 	"testing"
 
@@ -17,10 +16,6 @@ const (
 	aProof   = `{"result":{"writer":"ada@example.com","proven":"no","reason":"unproven","both":"no","spf":{"verdict":"none","aligned":"no"}}}`
 	aReading = `{"text":"⟦text⟧\nHello"}`
 )
-
-func envelope() mailproof.Envelope {
-	return mailproof.Envelope{Client: netip.MustParseAddr(client), Helo: "mail.example.com"}
-}
 
 // opens has a server open an email for a job, and is what came of it.
 func opens(t testing.TB, s *Server, job Job, email string) (any, error) {

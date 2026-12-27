@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/logging"
 )
@@ -56,6 +57,11 @@ const (
 // client is where the emails of these cases come from. It is on the public internet, unlike
 // the addresses for documentation.
 const client = "93.184.215.14"
+
+// envelope is how an email comes from there.
+func envelope() mailproof.Envelope {
+	return mailproof.Envelope{Client: netip.MustParseAddr(client), Helo: "mail.example.com"}
+}
 
 // zone is a DNS that is a map, by kind and name: `TXT example.com.`, `A mail.example.com.`,
 // `AAAA mail.example.com.`, `MX example.com.`, `PTR 93.184.215.14`. What is not in it there is

@@ -135,8 +135,8 @@ func remembers(t *testing.T, pid int, word string) bool {
 		if _, err := fmt.Sscanf(line, "%x-%x %s", &from, &to, &may); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.HasPrefix(may, "rw") {
-			continue
+		if !strings.HasPrefix(may, "rw") || to-from > 1<<30 {
+			continue // no words are in the second: it is what the race detector knows of the rest
 		}
 		piece := make([]byte, 1<<20+len(word))
 		for ; from < to; from += 1 << 20 {

@@ -62,6 +62,9 @@ func plays(ctx context.Context, ch *walled.Channel, conn *net.TCPConn) {
 	}
 }
 
+// kept is what a process holds until it ends.
+var kept []byte
+
 var steps = map[string]func(ctx context.Context, ch *walled.Channel, conn *net.TCPConn, with string) error{
 	// say sends a message as it stands.
 	"say": func(ctx context.Context, ch *walled.Channel, _ *net.TCPConn, with string) error {
@@ -90,15 +93,17 @@ var steps = map[string]func(ctx context.Context, ch *walled.Channel, conn *net.T
 		fmt.Fprintln(os.Stderr, with)
 		return nil
 	},
-	"grow": func(context.Context, *walled.Channel, *net.TCPConn, string) error {
-		for all := [][]byte{}; ; {
-			more := make([]byte, 16<<20)
-			for i := 0; i < len(more); i += 4096 {
-				more[i] = 1
-			}
-			all = append(all, more)
-			runtime.KeepAlive(all)
+	// hold takes as many mebibytes and keeps them.
+	"hold": func(_ context.Context, _ *walled.Channel, _ *net.TCPConn, with string) error {
+		most, err := strconv.Atoi(with)
+		if err != nil {
+			return err
 		}
+		kept = make([]byte, most<<20)
+		for i := 0; i < len(kept); i += 4096 {
+			kept[i] = 1
+		}
+		return nil
 	},
 	"compute": func(context.Context, *walled.Channel, *net.TCPConn, string) error {
 		for range runtime.GOMAXPROCS(0) {
