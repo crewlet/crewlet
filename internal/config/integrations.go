@@ -28,8 +28,6 @@ type Integrations struct {
 	Slack           *Slack           `yaml:"slack,omitempty" json:"slack,omitempty" desc:"Slack working-indicator settings. Each seat carries its own app under role.integrations.slack. Absent = disabled."`
 	GitHub          *GitHub          `yaml:"github,omitempty" json:"github,omitempty" desc:"GitHub.com or Enterprise Server, webhook secret and provisioning. Absent = disabled."`
 	GitLab          *GitLab          `yaml:"gitlab,omitempty" json:"gitlab,omitempty" desc:"GitLab instance, webhook signing and provisioning. Absent = disabled."`
-	DigitalOcean    *DigitalOcean    `yaml:"digitalocean,omitempty" json:"digitalocean,omitempty" desc:"DigitalOcean team the agents' tokens act in: a person creates each agent's personal access token and pastes it. Absent = disabled."`
-	Scaleway        *Scaleway        `yaml:"scaleway,omitempty" json:"scaleway,omitempty" desc:"Scaleway Organization and provisioner key, used to make one IAM application, policy and API key per agent. Absent = disabled."`
 	GoogleCloud     *GoogleCloud     `yaml:"google_cloud,omitempty" json:"google_cloud,omitempty" desc:"Google Cloud provisioner service account and federation key, used to create one service account per agent and grant it on the projects prepared for Crewlet. Absent = disabled."`
 	Atlassian       *Atlassian       `yaml:"atlassian,omitempty" json:"atlassian,omitempty" desc:"Atlassian organization and its unscoped API key, used to create one service account per agent. Absent = accounts are made by hand."`
 	AWS             *AWS             `yaml:"aws,omitempty" json:"aws,omitempty" desc:"The Crewlet stack in an AWS account and the engine's certificate authority, used to create one IAM role per agent through IAM Roles Anywhere. Absent = disabled."`
@@ -136,12 +134,6 @@ func (i *Integrations) validate(path Path) error {
 	}
 	if i.Jira != nil {
 		p.wrap(i.Jira.validate(at(path, "jira"), i.DiscoversAtlassianSite(), i.Atlassian.Declared()))
-	}
-	if i.DigitalOcean != nil {
-		p.wrap(i.DigitalOcean.validate(at(path, "digitalocean")))
-	}
-	if i.Scaleway != nil {
-		p.wrap(i.Scaleway.validate(at(path, "scaleway")))
 	}
 	if i.AWS != nil {
 		p.wrap(i.AWS.validate(at(path, "aws")))

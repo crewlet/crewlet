@@ -207,6 +207,9 @@ func TestEveryRunSaysWhatItsFiringsLeftOutOnceTheyEnded(t *testing.T) {
 			if k, keeps := h.(homeKeeper); keeps {
 				restore = k.homeRestore(p)
 			}
+			if h.Name() == HermesName {
+				restore = hermesPutBack(p) // its settings are tidied later, after the pack
+			}
 			said, last := home.saySkipped(), restore+"; } || r=1; { "+home.saySkipped()
 			req := sandbox.RunRequest{Brief: "x", Model: "m"}
 			for of, script := range map[string]string{"fresh": h.Script(req, h.Session(req), p, ""),

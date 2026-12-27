@@ -22,7 +22,6 @@ const maxIntroWords = 28
 // cautioned is every tool whose form warns of its credential's risk, and the
 // risk: a warning is added here on purpose, or not at all.
 var cautioned = map[integration.Kind]string{
-	integration.KindScaleway:  "the provisioner key administers IAM for the whole Organization",
 	integration.KindAtlassian: "a scoped organization key cannot create the agents' accounts",
 }
 

@@ -42,7 +42,7 @@ const MaxDomainNameBytes = 64
 
 // MaxLogDomains is the most state logs a record names one per entry (a node's
 // positions, a hold's or a backup's streams). REASONED: the build registers
-// thirteen, and internal/engine holds the register to this, so a build that
+// fourteen, and internal/engine holds the register to this, so a build that
 // outgrows it moves this bound and its widest-record tests with it.
 const MaxLogDomains = 24
 

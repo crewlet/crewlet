@@ -53,11 +53,11 @@ func objectsRuntime() *native {
 
 // collectorEstates is every estate the collector reads on a data node, as
 // [Engine.startCollectorOver] builds them: [objectsRuntime]'s, and the
-// artifacts, assistant and executor logs', which every data node runs
+// artifacts, assistant, executor and email logs', which every data node runs
 // ([objectEstatesFor]).
 func collectorEstates() []collect.Estate {
 	return objectEstatesFor(objectsRuntime(), &artifactsdomain.Reader{}, &assistantdomain.Reader{},
-		&executordomain.Reader{})
+		&executordomain.Reader{}, &statelog.Reader{})
 }
 
 // EVERY REQUIRED TABLE NAMES ITS OWN DOMAIN'S LOG (ADR-0082). A backup reads
@@ -184,7 +184,7 @@ func TestEveryDeclaredDomainHasAnObjectEstate(t *testing.T) {
 			}
 			// The estates as [Engine.startCollectorOver] builds them.
 			estates := objectEstatesFor(n, e.ArtifactsReader(), e.AssistantReader(),
-				e.ExecutorReader())
+				e.ExecutorReader(), e.EmailLogReader())
 			offered := map[string]bool{}
 			for _, estate := range estates {
 				if offered[estate.Name()] {
@@ -261,9 +261,9 @@ func (c collectorTurns) collect(t *testing.T, e *Engine) {
 func TestANodeMissingADeclaredTablesEstateBuildsNoReferences(t *testing.T) {
 	t.Parallel()
 	estates := objectEstatesFor(&native{}, &artifactsdomain.Reader{}, &assistantdomain.Reader{},
-		&executordomain.Reader{})
+		&executordomain.Reader{}, &statelog.Reader{})
 	if len(estates) == 0 {
-		t.Fatal("the premise: the artifacts', Ask Crewlet's and the executor log's " +
+		t.Fatal("the premise: the artifacts', Ask Crewlet's, the executor and the email log's " +
 			"estates are offered, so the refusal below is about the tracker's alone")
 	}
 	if _, err := collect.Sources(references.All, estates...); err == nil {

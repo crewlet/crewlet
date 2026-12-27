@@ -23,8 +23,9 @@ import (
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
-// meterChecks are the meter's, whose program answers says what of each question.
-func meterChecks(t *testing.T, answers map[string]any, on connection.OnAtlas) connection.Checks {
+// meterChecks are the meter's, whose program answers says what of each question, with some
+// passages of its definition replaced.
+func meterChecks(t *testing.T, answers map[string]any, on connection.OnAtlas, replace ...string) connection.Checks {
 	t.Helper()
 	file, err := os.ReadFile("../testdata/meter.yaml")
 	if err != nil {
@@ -35,7 +36,7 @@ func meterChecks(t *testing.T, answers map[string]any, on connection.OnAtlas) co
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := company.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: string(file)}); err != nil {
+	if err := company.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: strings.NewReplacer(replace...).Replace(string(file))}); err != nil {
 		t.Fatal(err)
 	}
 	c, err := connection.Of(company, "meter")
@@ -59,7 +60,7 @@ func meterChecks(t *testing.T, answers map[string]any, on connection.OnAtlas) co
 		}
 	}
 	asker, err := ask.New(ask.Options{Definition: c.Module, Connection: c.Name, Sender: sender, Stored: stored,
-		Program: host.Program{Module: "meter"}, Runner: program})
+		Agents: func() ([]string, bool, error) { return nil, true, nil }, Program: host.Program{Module: "meter"}, Runner: program})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,6 +128,24 @@ func TestAProgramsCheckIsOfferedOnItsYes(t *testing.T) {
 				t.Errorf("says %v, %v", got, err)
 			}
 		})
+	}
+}
+
+// WHOSE ACCOUNT A CHECK IS MADE WITH is said beside what that must be allowed. Made with the
+// agents' it is offered nowhere while none of them is on.
+func TestAProgramsCheckSaysWhoseAccountItIsMadeWith(t *testing.T) {
+	t.Parallel()
+	for want, looks := range map[string]string{
+		"the company's own credentials for Acme Meter": "  protocol: 1\n",
+		"the agents' own accounts at Acme Meter":       "  protocol: 1\n  looks_as: agents\n",
+	} {
+		checks := meterChecks(t, map[string]any{"check_holds": map[string]any{"holds": true}}, nil, "  protocol: 1\n", looks)
+		if got := checks.Probes[0]; got.Credential != want || got.Permission != "Read projects" {
+			t.Errorf("the check is made with %q, which has to be allowed %q; want %q", got.Credential, got.Permission, want)
+		}
+		if ok, err := checks.Prober.Holds(t.Context(), "project"); err != nil || ok != !strings.Contains(looks, "agents") {
+			t.Errorf("made with %s it is offered: %v, %v", want, ok, err)
+		}
 	}
 }
 

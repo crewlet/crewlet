@@ -98,7 +98,7 @@ func (a *Asker) Change(ctx context.Context, q ChangeQuestion, keep Keeper) (*Cha
 	if q.Agent, err = a.member(ctx, q.Agent); err != nil {
 		return nil, err
 	}
-	may := allowed{agents: []string{q.Agent.Handle}, writes: true, keep: keep, within: changeWithin}
+	may := allowed{agents: []string{q.Agent.Handle}, writes: true, records: true, keep: keep, within: changeWithin}
 	answer := &ChangeAnswer{}
 	if err := a.ask(ctx, DoChange, may, q, answer); err != nil {
 		return nil, err

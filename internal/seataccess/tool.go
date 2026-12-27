@@ -51,9 +51,7 @@ func ToolServerOf(c *config.Company, lane Lane) string {
 
 // ToolStateOf is whether the seat with handle can use its credential through a
 // tool on lane right now: off while the seat or its account is off; live or
-// waiting where a per-seat server reads the lane's credential, or the lane's
-// tool is a CLI in the seat's box with engine-set credentials ([LaneSpec.BoxEnv],
-// [BoxDefaults]), waiting until sealed; server_off where every such server is
+// waiting where a per-seat server reads the lane's credential, waiting until sealed; server_off where every such server is
 // off; else builtin for Jira and Confluence and no_server for the rest. SSH is
 // builtin whatever the servers (`ssh_read`, `ssh_operate`), and so is a lane
 // whose credential the engine alone holds ([LaneSpec.EngineHeld], a module's).
@@ -61,8 +59,8 @@ func ToolServerOf(c *config.Company, lane Lane) string {
 // A SERVER TURNED OFF READS NO CREDENTIAL ([config.MCPServer.IsEnabled]): a lane
 // whose only server is off is not live however well sealed; Jira and Confluence
 // stay builtin, their credential being read by the engine's own tools.
-func ToolStateOf(c *config.Company, handle string, lane Lane, want Desired, have Observed) ToolState {
-	return toolState(c, handle, lane, laneSpecOf(c, lane), want, have)
+func ToolStateOf(c *config.Company, lane Lane, want Desired, have Observed) ToolState {
+	return toolState(c, lane, laneSpecOf(c, lane), want, have)
 }
 
 // laneSpecOf is lane's spec as its vendor for c offers it, the zero spec for a
@@ -77,7 +75,7 @@ func laneSpecOf(c *config.Company, lane Lane) LaneSpec {
 }
 
 // toolState is [ToolStateOf] for lane's spec.
-func toolState(c *config.Company, handle string, lane Lane, spec LaneSpec, want Desired, have Observed) ToolState {
+func toolState(c *config.Company, lane Lane, spec LaneSpec, want Desired, have Observed) ToolState {
 	if !want.Enabled || !have.Exists || !have.Enabled {
 		return ToolOff
 	}
@@ -92,9 +90,6 @@ func toolState(c *config.Company, handle string, lane Lane, spec LaneSpec, want 
 		switch {
 		case lane == LaneJira || lane == LaneConfluence:
 			return ToolBuiltin
-		case len(boxCredentials(c, lane, handle)) > 0:
-			// THE SEAT'S OWN BOX IS ITS TOOL: doctl reads the seat's token
-			// as DIGITALOCEAN_ACCESS_TOKEN, which the engine sets there.
 		case len(servers) > 0:
 			return ToolServerOff
 		default:
@@ -115,9 +110,9 @@ func toolState(c *config.Company, handle string, lane Lane, spec LaneSpec, want 
 // settling's reason, until its end has passed on fleet, and as ever after it.
 // A settling grant never makes the sync itself waiting, which is a person's
 // step.
-func ToolOf(c *config.Company, handle string, lane Lane, want Desired, have Observed,
+func ToolOf(c *config.Company, lane Lane, want Desired, have Observed,
 	settling *Settling, fleet fleettime.Clock) (ToolState, string) {
-	state := ToolStateOf(c, handle, lane, want, have)
+	state := ToolStateOf(c, lane, want, have)
 	switch {
 	case !settling.active(fleet):
 		return state, ""
@@ -127,80 +122,27 @@ func ToolOf(c *config.Company, handle string, lane Lane, want Desired, have Obse
 	return state, ""
 }
 
-// boxCredentials is each variable lane's tool reads in the box of the seat
-// with handle, set to the seat's own sealed credential ([LaneSpec.BoxEnv]):
-// for a seat on at the lane, where the engine seals the kind's credentials
-// ([sealsSeats]). Nil otherwise, for a lane whose tool is a server, and for a
-// kind with no vendor.
-func boxCredentials(c *config.Company, lane Lane, handle string) map[string]BoxValue {
-	vendor, ok := VendorOf(c, lane.Kind())
-	if !ok {
-		return nil
-	}
-	return laneCredentials(c, vendor.Catalog(), roleOf(c, handle), lane)
-}
-
-// laneCredentials is [boxCredentials] from cat, for role.
-func laneCredentials(c *config.Company, cat Catalog, role *config.Role, lane Lane) map[string]BoxValue {
-	spec, ok := cat.Lane(lane)
-	if !ok || len(spec.BoxEnv) == 0 || role == nil || !sealsSeats(c, cat.Kind) {
-		return nil
-	}
-	if d, _ := DesiredOf(c, role, lane); !d.Enabled {
-		return nil
-	}
-	handle := strings.TrimSpace(role.IdentityKey())
-	out := make(map[string]BoxValue, len(spec.BoxEnv))
-	for _, b := range spec.BoxEnv {
-		out[b.Env] = BoxRef("${" + cat.SinkName(b.Field, handle) + "}")
-	}
-	return out
-}
-
-// sealsSeats reports whether the engine seals kind's agent credentials, so
-// the name a box variable is set to holds the seat's own: where it provisions
-// the kind ([config.Company.SeatCredentialMode]). Where they are handed in from
-// outside Crewlet, the seat's own settings name the variable that holds one.
-func sealsSeats(c *config.Company, kind integration.Kind) bool {
-	// MANAGED OR NOT turns GitHub's mode alone, whose box credential is
-	// issued at use ([BoxDefaulter]) and never sealed.
-	return c.SeatCredentialMode(string(kind), false) == config.SeatCredentialEngine
-}
-
 // Credential reports whether f holds one of the seat's credentials, which is
 // the integration's, rather than a setting, which is a person's ([BoxSet]).
 func (f BoxFile) Credential() bool { return f.Content.Secret() }
 
-// BoxOf is the seat with handle's box as lane's vendor fills it while the seat
-// has one of its lanes on ([BoxDefaults]): the credentials lane's tool reads
-// there, then every other variable, the variables naming its files' paths
-// ([BoxFile.PathEnv]) among them, each by name, and the files it writes, by
-// path. Nil where there is none of them.
-func BoxOf(c *config.Company, kind integration.Kind, lane Lane, handle string) *Box {
-	vendor, ok := VendorOf(c, kind)
-	if !ok {
-		return nil
-	}
-	role := roleOf(c, handle)
-	sets, _ := boxSets(c, role, VendorsOf(c))
-	return boxOf(sets[kind], laneCredentials(c, vendor.Catalog(), role, lane))
+// BoxOf is the seat with handle's box as kind's vendor fills it while the seat
+// has one of its lanes on ([BoxDefaults]): every variable, those naming its
+// files' paths ([BoxFile.PathEnv]) among them, by name, and the files it
+// writes, by path. Nil where there is none of them.
+func BoxOf(c *config.Company, kind integration.Kind, handle string) *Box {
+	sets, _ := boxSets(c, roleOf(c, handle), VendorsOf(c))
+	return boxOf(sets[kind])
 }
 
-// boxOf is [BoxOf] of what its vendor supplies, tool being what the lane's tool
-// reads of it.
-func boxOf(set BoxSet, tool map[string]BoxValue) *Box {
-	var lines []BoxLine
-	for _, name := range slices.Sorted(maps.Keys(tool)) {
-		lines = append(lines, BoxLine{Name: name, Value: tool[name].String(), Tool: true})
-	}
+// boxOf is [BoxOf] of what its vendor supplies.
+func boxOf(set BoxSet) *Box {
 	supplied := map[string]string{}
 	for name, value := range set.Env {
 		supplied[name] = value.String()
 	}
 	for name, value := range set.Credentials {
-		if _, read := tool[name]; !read {
-			supplied[name] = value.String()
-		}
+		supplied[name] = value.String()
 	}
 	var files []BoxFileLine
 	for _, f := range set.Files {
@@ -211,17 +153,15 @@ func boxOf(set BoxSet, tool map[string]BoxValue) *Box {
 			supplied[f.PathEnv] = "~/" + f.Path
 		}
 	}
+	// A LIST ON THE WIRE, never null, for a box the engine fills with files
+	// alone.
+	lines := []BoxLine{}
 	for _, name := range slices.Sorted(maps.Keys(supplied)) {
 		lines = append(lines, BoxLine{Name: name, Value: supplied[name]})
 	}
 	slices.SortFunc(files, func(a, b BoxFileLine) int { return strings.Compare(a.Path, b.Path) })
 	if len(lines) == 0 && len(files) == 0 {
 		return nil
-	}
-	if lines == nil {
-		// ON THE WIRE AS A LIST, never null, for a box the engine fills
-		// with files alone.
-		lines = []BoxLine{}
 	}
 	return &Box{Env: lines, Files: files}
 }
@@ -357,27 +297,15 @@ func (d BoxDefault) order() (int, string) {
 	return 1, d.Env
 }
 
-// vendorDefaults is what v supplies to role's box: nothing unless role has
-// one of v's lanes on, and then each on lane's credentials ([LaneSpec.BoxEnv])
-// beside what v supplies as a [BoxDefaulter].
+// vendorDefaults is what v supplies to role's box as a [BoxDefaulter]: nothing
+// unless role has one of v's lanes on.
 func vendorDefaults(c *config.Company, role *config.Role, v Vendor) BoxSet {
-	cat := v.Catalog()
-	if role == nil || !laneOn(c, cat, role) {
+	defaulter, ok := v.(BoxDefaulter)
+	if !ok || role == nil || !laneOn(c, v.Catalog(), role) {
 		return BoxSet{}
 	}
-	var set BoxSet
-	if defaulter, ok := v.(BoxDefaulter); ok {
-		set = defaulter.BoxDefaults(c, role)
-		set.Env, set.Credentials = maps.Clone(set.Env), maps.Clone(set.Credentials)
-	}
-	for _, spec := range cat.Lanes {
-		for name, value := range laneCredentials(c, cat, role, spec.Lane) {
-			if set.Credentials == nil {
-				set.Credentials = map[string]BoxValue{}
-			}
-			set.Credentials[name] = value
-		}
-	}
+	set := defaulter.BoxDefaults(c, role)
+	set.Env, set.Credentials = maps.Clone(set.Env), maps.Clone(set.Credentials)
 	return set
 }
 

@@ -197,7 +197,7 @@ func (h *CodeHost) Merge(ctx context.Context, agent string, change codehost.Chan
 // Repositories are all that an agent's account covers. One that can't be asked takes
 // nothing away from what the others' have.
 func (h *CodeHost) Repositories(ctx context.Context) ([]codehost.Listed, error) {
-	able, _, err := h.able()
+	able, _, err := h.of.Able(h.with.Agents, h.with.Read)
 	if err != nil {
 		return nil, err
 	}
@@ -223,7 +223,7 @@ type Covered struct {
 // could not be asked, so that what it alone covers is not known. With nobody on there is
 // none, and that is all.
 func (h *CodeHost) Covered(ctx context.Context) (all []Covered, whole bool, err error) {
-	able, every, err := h.able()
+	able, every, err := h.of.Able(h.with.Agents, h.with.Read)
 	if err != nil || len(able) == 0 {
 		return nil, every, err
 	}
@@ -304,33 +304,9 @@ func (h *CodeHost) CheckNames(ctx context.Context, r codehost.Repository, branch
 	return slices.Compact(names), err
 }
 
-// able are the agents who can be asked, in the company's order: on, and with an account
-// that this node has read. every is false where another has all it was asked for, and its
-// account could not be read.
-//
-// NOBODY IS ASKED BEFORE THE ACCOUNTS ARE READ: an agent's approval of its own change, or
-// its report of a check on it, would count as somebody else's.
-func (h *CodeHost) able() (who []string, every bool, err error) {
-	agents, read := h.with.Agents()
-	if !read {
-		return nil, false, fmt.Errorf("%s: this node has not read yet who each agent is at %s", h.of.Name, h.of.Module.Title)
-	}
-	every = true
-	for _, a := range agents {
-		switch {
-		case !h.of.On(a.Handle):
-		case len(a.IDs) == 0:
-			every = every && h.of.ToFillIn(a.Handle, h.with.Read) != ""
-		default:
-			who = append(who, a.Handle)
-		}
-	}
-	return who, every, nil
-}
-
 // can is why agent can't be asked, and nil for one who can.
 func (h *CodeHost) can(agent string) error {
-	able, _, err := h.able()
+	able, _, err := h.of.Able(h.with.Agents, h.with.Read)
 	if err != nil || slices.Contains(able, agent) {
 		return err
 	}
@@ -350,7 +326,7 @@ func (h *CodeHost) as(agent string, r codehost.Repository, do func(agent string)
 		}
 		return h.told(do(agent))
 	}
-	able, _, err := h.able()
+	able, _, err := h.of.Able(h.with.Agents, h.with.Read)
 	if err != nil {
 		return err
 	}
