@@ -155,3 +155,69 @@ func TestALinkInTheOwnFoldersPlaceIsNotFollowed(t *testing.T) {
 		t.Errorf("the link is still there: %v", err)
 	}
 }
+
+// A CONVERSATION'S NEXT TURN FINDS ITS OWN LAUNCH'S FILES ALONE in the box its last
+// one left, whether the node kept it or restored it from its sealed copy: the folder
+// is cleared, and then written. Mutation: leave the clearing out of either.
+func TestTheNextTurnsBoxHoldsItsOwnLaunchsFolder(t *testing.T) {
+	t.Parallel()
+	const folder, file = ".own/apps", ".own/apps/desk/config.json"
+	given := gives(Given{OwnFolder: folder,
+		Setup: []SetupStep{{Name: "tools", Commands: []string{"fetch-tools"}}, {Name: "apps", Credentials: true, Files: map[string]string{file: "new"}}}})
+	// watched is how often the folder had been cleared as the file was written,
+	// which is minus one until it was.
+	watched := func(box *FakeSandbox) *int {
+		before, cleared := len(box.Execs()), -1
+		box.WriteErr = func(p string) error {
+			if strings.HasSuffix(p, file) {
+				cleared = 0
+				for _, ran := range box.Execs()[before:] {
+					if strings.HasPrefix(ran.Command, "rm -rf -- ") && strings.Contains(ran.Command, folder) {
+						cleared++
+					}
+				}
+			}
+			return nil
+		}
+		return &cleared
+	}
+	t.Run("kept", func(t *testing.T) {
+		t.Parallel()
+		inBubble(t, func(t *testing.T) {
+			rig, logbook, provider, _, _, m := keepingNode(t, 32<<30)
+			launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+			run := settled(rig, "t2")
+			if !keeps(t, rig.coordinator, run) {
+				t.Fatal("the box was not kept")
+			}
+			finish(t, rig, "t2")
+			rig.coordinator.syncSeat(t.Context(), "swe")
+			cleared := watched(provider.Box(run.SandboxID))
+			req := continuingBase("t3", frozenReadOf(logbook, logbook.endedTurn(t, "t2", "s-t2", "t2's")))
+			req.Session = runnerWrote(t, rig, req.Base, req.Turn.TurnID, nil)
+			req.Given = given
+			if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil {
+				t.Fatal(err)
+			}
+			if got := rig.get("t3").SandboxID; got != run.SandboxID || *cleared != 1 {
+				t.Errorf("in %s the folder was cleared %d times before its file was written, want once in %s", got, *cleared, run.SandboxID)
+			}
+		})
+	})
+	t.Run("restored", func(t *testing.T) {
+		t.Parallel()
+		inBubble(t, func(t *testing.T) {
+			rig := newSealedRig(t)
+			var cleared *int
+			rig.provider.onRestored = func(box *FakeSandbox) { cleared = watched(box) }
+			req := rig.request("t3")
+			req.Given = given
+			if err := rig.launch(t.Context(), req); err != nil {
+				t.Fatal(err)
+			}
+			if cleared == nil || *cleared != 1 {
+				t.Errorf("the folder of the restored box was cleared %v times before its file was written, want once", cleared)
+			}
+		})
+	})
+}

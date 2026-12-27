@@ -96,9 +96,6 @@ func (b *boxValue) Fill(read func(name string) (string, bool)) seataccess.BoxFil
 	for _, name := range b.of.boxReads(b.agent) {
 		read(name)
 	}
-	if !b.of.On(b.agent) {
-		return seataccess.BoxFill{Left: "it is turned off there"}
-	}
 	if left := b.of.ToFillIn(b.agent, read); left != "" {
 		return seataccess.BoxFill{Left: left}
 	}
@@ -128,11 +125,6 @@ func (b *boxValue) fill(read Lookup, secrets *[]string) (string, bool, error) {
 			// ADR-0102. The definition's reader refuses it, and a box must not
 			// depend on that.
 			return nil, false, fmt.Errorf("{%s} is the company's secret, and none enters an agent's box", place)
-		}
-		if _, kept := b.of.Module.Find(place); kept != nil && kept.Issued != nil {
-			// WHERE A CREDENTIAL ISSUED AT USE IS ASKED FOR. Nothing issues one
-			// yet, so it counts as missing.
-			return nil, false, &module.Missing{Place: place}
 		}
 		text, there, err := b.of.Text(read, b.agent, place)
 		if err != nil {

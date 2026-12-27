@@ -13,15 +13,15 @@ import (
 // to the box's home. What an earlier launch wrote for an app the agent no longer
 // has would else stay for its tools to find.
 //
-// A LINK IN THE FOLDER'S PLACE IS REMOVED AND NEVER FOLLOWED: the run could have
-// made it, and what it leads to is not the engine's.
+// A LINK IN THE FOLDER'S PLACE IS REMOVED AND NEVER FOLLOWED, which is what rm does
+// with a path that ends in no slash: the run could have made it, and what it leads
+// to is not the engine's.
 func clearOwnFolder(ctx context.Context, box Sandbox, folder string) error {
 	if folder == "" {
 		return nil
 	}
 	at := shellword.Quote(strings.TrimSuffix(box.Home(), "/") + "/" + folder)
-	script := `d=` + at + `; if [ -L "$d" ]; then exec rm -f -- "$d"; fi; [ -d "$d" ] || exit 0; exec rm -rf -- "$d"`
-	result, err := box.Exec(ctx, script, ExecOptions{TimeoutSec: DefaultSetupTimeout.Seconds()})
+	result, err := box.Exec(ctx, "rm -rf -- "+at, ExecOptions{TimeoutSec: DefaultSetupTimeout.Seconds()})
 	switch {
 	case err != nil:
 		return fmt.Errorf("%w: clearing %s: %w", errNotEmptied, folder, err)

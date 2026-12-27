@@ -1,6 +1,7 @@
 package connection_test
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -59,6 +60,23 @@ func boxedDesk(t *testing.T) string {
 		"    hook: {secret: true, make: token}\n", "")
 }
 
+// secretsOf is what a run's output is scrubbed of for each thing in an agent's box,
+// and whether it is marked as the integration's own.
+func secretsOf(c *config.Company, handle string, read connection.Lookup) map[string][]string {
+	out := map[string][]string{}
+	for _, d := range seataccess.BoxDefaults(c, handle) {
+		switch {
+		case d.File != nil:
+			out[d.File.Path] = d.File.Content.Fill(read).Secrets
+		case d.Credential:
+			out[d.Env] = d.Value.Fill(read).Secrets
+		default:
+			out["setting "+d.Env] = d.Value.Fill(read).Secrets
+		}
+	}
+	return out
+}
+
 const twoAgents = `integrations: {desk: {settings: {url: "https://desk.example.com", key: k, country: de}}}
 roles:
   - {name: 'Ada "A" L', handle: ada, integrations: {desk: {enabled: true, settings: {queue: "${QUEUE}"}}}}
@@ -90,6 +108,16 @@ func TestAnAgentsBoxHoldsItsOwnAnswers(t *testing.T) {
 		t.Errorf("an agent that is set up is left without: %v, missing %v", left, missing)
 	}
 
+	// THE TOKEN IS A CREDENTIAL WHEREVER IT STANDS: no person's to set, and
+	// scrubbed from what the run says.
+	token := []string{"ada-token"}
+	if got, want := secretsOf(c, "ada", sealed.read), (map[string][]string{
+		"DESK_TOKEN": token, ".crewlet/apps/desk/config.json": token,
+		"setting DESK_CONFIG": nil, "setting DESK_QUEUE": nil, "setting DESK_COUNTRY": nil,
+	}); !maps.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("the credentials in the box are %q, want %q", got, want)
+	}
+
 	set, _, _ = inBox(c, "bob", sealed.read)
 	if _, there := set["DESK_QUEUE"]; there || set["DESK_TOKEN"] != "bob-token" {
 		t.Errorf("Bob's box holds %v, want his own token and no queue", set)
@@ -113,19 +141,33 @@ func TestAnAgentHalfSetUpGetsNothingInItsBox(t *testing.T) {
 	}
 }
 
+// A CREDENTIAL THE VENDOR ISSUES AT USE IS MISSING from a box, since nothing puts
+// one there, and the value that needs it is left out by that name.
+func TestAnIssuedCredentialIsMissingFromABox(t *testing.T) {
+	t.Parallel()
+	c := company(t, desk(t, wasBoxed, "  box: {env: {DESK_ACCESS: \"Bearer {agent.access}\"}}\n",
+		"    hook: {secret: true, make: token}\n", `    access: {secret: true, issued: {post: "{company.url}/oauth", as: agent, json: {ask: access}, value: access_token, lasts: 1h}}
+`,
+		"    backup: {kind: secret, label: Backup token, optional: true}\n", ""), twoAgents)
+	set, left, missing := inBox(c, "ada", variables{adasToken: "a", "QUEUE": "q"}.read)
+	if len(set) > 0 || len(left) > 0 || !slices.Equal(missing, []string{"MODULE_DESK__ACCESS__ADA"}) {
+		t.Errorf("the box holds %v (%v), missing %v", set, left, missing)
+	}
+}
+
 // A LAUNCH LEARNS EVERY VARIABLE A BOX MAY NEED from a read that answers
 // nothing, which is how it knows what to issue and what to withhold; a secret of
 // the company's is not among them.
 func TestABoxSaysEveryVariableItReads(t *testing.T) {
 	t.Parallel()
-	c := deskOf(t, strings.Replace(twoAgents, "key: k", `key: "${COMPANY_KEY}"`, 1))
+	c := deskOf(t, strings.NewReplacer("key: k", `key: "${COMPANY_KEY}"`, "country: de", `country: "${COUNTRY}"`).Replace(twoAgents))
 	asked := map[string]bool{}
 	inBox(c, "ada", func(name string) (string, bool) {
 		asked[name] = true
 		return "", false
 	})
-	if !asked[adasToken] || !asked["QUEUE"] {
-		t.Errorf("asked for %v, want every one of Ada's", asked)
+	if !asked[adasToken] || !asked["QUEUE"] || !asked["COUNTRY"] {
+		t.Errorf("asked for %v, want every one of Ada's and the company's", asked)
 	}
 	if asked["COMPANY_KEY"] || asked[bobsToken] {
 		t.Errorf("asked for %v, which no value of Ada's box holds", asked)
