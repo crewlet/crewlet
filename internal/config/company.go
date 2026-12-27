@@ -1203,8 +1203,8 @@ func (c *Company) EachRole() iter.Seq2[*Role, Path] {
 	}
 }
 
-// SandboxPlacements is every cell an executor run could ACTUALLY land in, each
-// mapped to the path of the first thing that named it.
+// SandboxPlacements is every cell a run could ACTUALLY land in, each mapped to the
+// path of the first thing that named it.
 //
 // ONE COMPUTATION, TWO CALLERS, and they must agree or the company is refused
 // for a rule the engine then breaks anyway: validation requires a container
@@ -1213,12 +1213,21 @@ func (c *Company) EachRole() iter.Seq2[*Role, Path] {
 //
 // The DEFAULT IS ALWAYS REACHED when the catalogue is enabled: a run on an
 // entry naming no cell goes there. So is the cell a company's checks run in
-// ([Company.ChecksCell]).
+// ([Company.ChecksCell]), and the container that Ask Crewlet answers from
+// ([Company.AssistantBoxes]).
 func (c *Company) SandboxPlacements() map[Placement]string {
 	reached := c.SeatPlacements()
 	if cell, at := c.checksCell(); cell != "" {
 		if _, seen := reached[cell]; !seen {
 			reached[cell] = at
+		}
+	}
+	if !c.Assistant.On() {
+		return reached
+	}
+	for _, key := range c.FleetMembers(c.Assistant.Model) {
+		if _, seen := reached[PlacementContainer]; !seen && c.assistantCellProblem(key) == "" {
+			reached[PlacementContainer] = at(entryPath(key), "run_in").String()
 		}
 	}
 	return reached
@@ -1673,13 +1682,13 @@ func (c *Company) validateSandboxPlacement() error {
 	p.wrap(c.validateOffHostSignIns())
 	p.wrap(c.validateChecksPodLife())
 	if local := catalogue.localBlock(); local != nil {
-		// THE IMAGE IS ONLY NEEDED WHERE A SEAT'S CONTAINER IS ACTUALLY RUN,
-		// and only the walk above knows that. Required unconditionally it
-		// would refuse a perfectly good direct-only company; unchecked, a
-		// seat's first launch fails at container create, minutes into a turn.
-		// A check reaches the container only through the image, so only a
-		// seat ever asks for one; where the image is what a company's checks
-		// run in ([Company.imageRunsChecks]), it holds what they build with too.
+		// THE IMAGE IS ONLY NEEDED WHERE A CONTAINER IS ACTUALLY RUN on an entry,
+		// a seat's or Ask Crewlet's, and only the walk above knows that. Required
+		// unconditionally it would refuse a perfectly good direct-only company;
+		// unchecked, a seat's first launch fails at container create, minutes into
+		// a turn. A check reaches the container only through the image, so it
+		// never asks for one; where the image is what a company's checks run in
+		// ([Company.imageRunsChecks]), it holds what they build with too.
 		hosting := c.imageRunsChecks()
 		if named, wanted := reached[PlacementContainer]; wanted && strings.TrimSpace(local.Image) == "" {
 			holding := "with the harness installed"
@@ -1691,10 +1700,10 @@ func (c *Company) validateSandboxPlacement() error {
 				"%s runs in a container, so the local backend needs an image %s", named, holding)
 		}
 		if _, wanted := reached[PlacementContainer]; !wanted {
-			remedy := "Give an entry a seat runs on `run_in: container` (or make it " +
+			remedy := "Give an entry that a seat or Ask Crewlet runs on `run_in: container` (or make it " +
 				"providers.sandbox.default_run_in), or remove the field"
 			if hosting {
-				remedy = "Give an entry a seat runs on `run_in: container` (or make it " +
+				remedy = "Give an entry that a seat or Ask Crewlet runs on `run_in: container` (or make it " +
 					"providers.sandbox.default_run_in), set providers.sandbox.local.image to " +
 					"run this company's checks in containers, or remove the field"
 			}
@@ -1703,7 +1712,8 @@ func (c *Company) validateSandboxPlacement() error {
 					continue
 				}
 				p.add(at(field("providers.sandbox.local"), unread.field), ErrConflict,
-					"only a container box reads this, and no executor or check runs in one. %s", remedy)
+					"only a container box reads this, and no executor, check or answer of Ask Crewlet's runs in "+
+						"one. %s", remedy)
 			}
 		}
 	}
