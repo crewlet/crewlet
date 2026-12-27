@@ -1016,14 +1016,6 @@ type ModelAliasRow struct {
 	Model string `json:"model"`
 }
 
-// catalogueProviders is the catalogue provider each harness reads, where it reads
-// one fixed provider: the ids its vendor's harness takes as model arguments.
-var catalogueProviders = map[string]string{"claude-code": "anthropic", "codex": "openai", "grok": "xai"}
-
-// namedProvider is the harnesses that name their provider in the model, so a
-// caller names it: OpenCode and Pi as `<provider>/<model>`.
-var namedProvider = []string{"opencode", "pi"}
-
 // llmModels answers the models one harness can be given: the catalogue's list for
 // the harness's provider, the names the installed harness resolves itself and its
 // vendor's own page. No credential is read or sent (decision D1): the list is the
@@ -1037,8 +1029,8 @@ func (s Sources) llmModels(ctx context.Context, p Params) (any, error) {
 	if harness == "" || !known || harness == "custom" {
 		return nil, fmt.Errorf("%w: harness must be a built-in harness other than custom", ErrBadParams)
 	}
-	provider := catalogueProviders[harness]
-	named := slices.Contains(namedProvider, harness)
+	provider := config.Harness(harness).OwnProvider()
+	named := config.Harness(harness).NamesProvider()
 	if named {
 		provider = p.String("provider")
 		if provider == "" {
