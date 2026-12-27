@@ -123,9 +123,13 @@ func TestAHermesWaitIsSaidOnceForItsAddress(t *testing.T) {
 		"an address of digits": {`wait("::1", 80); answered("http://[::1]/v1")`, "wait [::1]:80 360; back [::1]:80 ;"},
 		"answered there":       {`wait("a"); answered("https://a/v1")`, "wait a:443 360; back a:443 ;"},
 		"answered elsewhere":   {`wait("a"); answered("https://b/v1"); answered(None)`, "wait a:443 360;"},
-		"a warning like it":    {`log.warning("%sNetwork unreachable (%s:%s), asked again in %.0fs", "[t] ", "a", 443, 5.0)`, ""},
-		"no wait":              {`log.warning("Network unreachable"); log.warning("%s", "Network back (a:443) after 9s"); back("a")`, ""},
-		"nowhere to write it":  {`os.mkdir(sys.argv[2]); wait("a"); os.rmdir(sys.argv[2]); wait("a")`, "wait a:443 360;"},
+		"again, answered elsewhere since": {`wait("a"); answered("https://b/v1"); wait("a"); wait("a"); back("a")`,
+			"wait a:443 360; wait a:443 360; back a:443 ;"},
+		"again, answered nowhere since": {`answered("https://b/v1"); wait("a"); wait("a"); back("a"); answered("https://b/v1"); wait("a"); wait("a")`,
+			"wait a:443 360; back a:443 ; wait a:443 360;"},
+		"a warning like it":   {`log.warning("%sNetwork unreachable (%s:%s), asked again in %.0fs", "[t] ", "a", 443, 5.0)`, ""},
+		"no wait":             {`log.warning("Network unreachable"); log.warning("%s", "Network back (a:443) after 9s"); back("a")`, ""},
+		"nowhere to write it": {`os.mkdir(sys.argv[2]); wait("a"); os.rmdir(sys.argv[2]); wait("a")`, "wait a:443 360;"},
 	} {
 		cmd := exec.CommandContext(t.Context(), python, "-I", "-B", "-c", hermesWaitProbe, plugin, filepath.Join(t.TempDir(), "waits"), c.does) //nolint:gosec // the probe under test
 		var errs strings.Builder

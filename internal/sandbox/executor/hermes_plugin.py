@@ -179,12 +179,15 @@ class _LostRequests(logging.Handler):
 
 class _Waits(logging.Handler):
     """Writes in path that Hermes begins to wait for an address, and that the wait is over (hermeswait.go), ONCE FOR AN
-    ADDRESS however many turns wait for it. BY HERMES'S OWN WARNING: api_request_error comes for a request sent again at
-    once too, and on a release that never waits, and names the model's address where a proxy's is waited for."""
+    ADDRESS however many turns wait for it, and anew once any request was answered since: a turn that a note redirected
+    as it waited says no end, and the answer after it names the model's address where a proxy's was waited for. BY
+    HERMES'S OWN WARNING: api_request_error comes for a request sent again at once too, and on a release that never
+    waits, and names the model's address there as well."""
 
     def __init__(self, path):
         super().__init__(logging.WARNING)
         self.path, self.since = path, {}  # when the wait for each address began
+        self.stale = set()  # those of them said before the last answer
 
     def emit(self, entry):
         try:
@@ -194,18 +197,21 @@ class _Waits(logging.Handler):
             if said.startswith(_WAITS):
                 at, now = _address(args[1], args[2]), time.time()
                 with _lock:
-                    if at not in self.since:
+                    if at not in self.since or at in self.stale:
                         self._say("wait", at=at, since=int(now), minutes=max(1, round(float(args[3]) / 60)))
                         self.since[at] = now
+                        self.stale.discard(at)
             elif said.startswith(_BACK):
                 self._over(_address(args[1], args[2]))
         except Exception as err:  # a warning of Hermes's never fails its request, nor is printed
             sys.stderr.write("crewlet: that Hermes waits for a model's address could not be shown: %s\n" % type(err).__name__)
 
     def answered(self, **kw):
-        """A request that was answered: a turn that a note redirected as it waited says no end of its wait."""
+        """A request that was answered, which ends the wait for its own address."""
         if not self.since:
             return
+        with _lock:
+            self.stale.update(self.since)
         url = urllib.parse.urlsplit(str(kw.get("base_url") or ""))
         self._over(_address(url.hostname, url.port or (80 if url.scheme == "http" else 443)))
 
