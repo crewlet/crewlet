@@ -1140,6 +1140,7 @@ func (r *Runner) Review(ctx context.Context, round int, w turn.Work, history []l
 		// The servers the seat's registry holds, not the reviewer's own surface (its
 		// submission alone): a review skill keys on what the work could reach.
 		MCPServers: snapshot.MCPServers(),
+		AsksNobody: r.cfg.Turn.Context.AsksNobody(),
 	})
 	r.emitter().skillsInjected(ctx, phase.Review, offer.Drain())
 	user := reviewTask(r.cfg.Task)

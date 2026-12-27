@@ -35,10 +35,11 @@ func agentFixture(t *testing.T, launcher runner.AgentLauncher, resume *runner.Re
 	return r
 }
 
-// A RUN WHOSE TURN ASKS NOBODY IS TOLD SO, in the prompt it is launched with: an email
-// started it, so the calls by which it would ask the person who decides are refused.
+// A RUN WHOSE TURN ASKS NOBODY IS TOLD SO, in the prompt it is launched with, and so is its
+// reviewer: an email started it, so the calls by which it would ask the person who decides
+// are refused, and what it left undone for that is no reason to send it back.
 //
-// Mutation: leave the turn's answer out of the executor's prompt.
+// Mutations, each red: leave the turn's answer out of the executor's prompt, or the review's.
 func TestARunWhoseTurnAsksNobodyIsToldSo(t *testing.T) {
 	t.Parallel()
 	const ask, never = "Ask the person who decides", "nobody is asked in it"
@@ -55,6 +56,17 @@ func TestARunWhoseTurnAsksNobodyIsToldSo(t *testing.T) {
 				}}, 1, "", nil)
 		if !strings.Contains(req.System, says.told) || strings.Contains(req.System, says.not) {
 			t.Errorf("a run in %s is not told %q, or is told %q:\n%s", conversation, says.told, says.not, req.System)
+		}
+		prov := &scriptedProvider{review: []llmtest.Response{
+			submitCall(t, runner.SubmitReviewTool, `{"decision":"done"}`)}}
+		r, _ := buildWith(t, []phase.Entry{{Key: "default", Provider: prov}}, buildOpts{calls: turnctx.NewCallLog(),
+			conversation: conversation})
+		if _, err := r.Review(t.Context(), 1, workFor("posted"), nil); err != nil {
+			t.Fatalf("Review: %v", err)
+		}
+		if system := prov.requestsFor("review")[0].Messages[0].Content; strings.Contains(system, never) !=
+			(says.told == never) {
+			t.Errorf("the reviewer of a run in %s is told %q: %v\n%s", conversation, never, says.told != never, system)
 		}
 	}
 }

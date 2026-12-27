@@ -21,7 +21,7 @@ import (
 // What an outcome means is the submission schema's (runner/schema.go).
 const ExecutorHeader = "\n## Your turn" +
 	"\nDo the task below in this one pass, then call `" + toolname.SubmitWork + "` once with what you " +
-	"actually did, unless you park on a person's answer." +
+	"actually did" + unlessParked + "." +
 	"\n- Only a tool call acts, so end by delivering: the reply, the comment, the status change. " +
 	"Search your tools before you say you lack one." +
 	"\n- Tell whoever asked, on the channel they asked on, even when the work lives elsewhere: that " +
@@ -30,6 +30,17 @@ const ExecutorHeader = "\n## Your turn" +
 	"your requester's ask covers it, answer what it asks, and hand the rest back with `" +
 	toolname.HandBack + "`. One you read after `" + toolname.SubmitWork + "` is answered, then `" +
 	toolname.SubmitWork + "` called again, or handed back."
+
+// unlessParked is the contract's one exception, which a turn that asks nobody has not.
+const unlessParked = ", unless you park on a person's answer"
+
+// executorHeader is [ExecutorHeader], without that exception in a turn that asks nobody.
+func executorHeader(asksNobody bool) string {
+	if asksNobody {
+		return strings.Replace(ExecutorHeader, unlessParked, "", 1)
+	}
+	return ExecutorHeader
+}
 
 // untrustedTextHeading titles the standing sentence about fenced text.
 const untrustedTextHeading = "\n## Text somebody else wrote"
@@ -309,7 +320,7 @@ func BuildExecutor(seat Seat, in ExecutorInput) Prompt {
 		b.Add("")
 	}
 
-	b.Heading("your_turn", ExecutorHeader)
+	b.Heading("your_turn", executorHeader(in.AsksNobody))
 	// After the contract: the one case where finishing the arc means stopping
 	// until somebody answers.
 	b.Heading("escalation", BuildEscalationSection(in.AvailableTools, in.AsksNobody)...)

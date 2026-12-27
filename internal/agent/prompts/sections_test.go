@@ -462,8 +462,10 @@ func TestATurnThatAsksNobodyIsToldToLeaveTheDecisionUndone(t *testing.T) {
 		}
 		contains(t, told, "## When a decision is not yours to make", "An email started this work, so nobody is asked in it",
 			"Don't choose for them either", "say in `submit_work` what you left undone and whose decision it is")
-		excludes(t, p.Text, "Ask the person who decides", "`ask`", "Their answer wakes you")
+		excludes(t, p.Text, "Ask the person who decides", "`ask`", "Their answer wakes you", "park on a person's answer")
+		contains(t, p.Text, "with what you actually did.\n")
 	}
+	contains(t, BuildExecutor(engineer(), ExecutorInput{}).Text, "unless you park on a person's answer")
 	asking := strings.Join(BuildEscalationSection([]string{escalationTool}, false), "\n")
 	if nobody := strings.Join(BuildEscalationSection(nil, true), "\n"); len(nobody) > len(asking) {
 		t.Errorf("a turn that asks nobody is told in %d bytes, more than the %d the budgets are measured with",

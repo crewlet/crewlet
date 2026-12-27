@@ -4081,7 +4081,8 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// search (search_knowledge), on a query it writes once it knows what the
 	// task needs. The seat's access and what changed in it since last told,
 	// read once and frozen on the turn like the endings below (capability.go).
-	told := e.capabilityFor(ctx, company, req.Handle, req.RunID, tel.workKey, tel.workSince)
+	told := e.capabilityFor(ctx, company, req.Handle, req.RunID, tel.workKey, tel.workSince,
+		types.AsksNobody(req.ConversationKey, tel.workingFor))
 	blocks := e.prefetchFor(ctx, company, req, task, tel.askParts, tel.boundary,
 		tel.workingFor, e.turnReadsAtlas(ctx, company, req.Handle, tel), tel.workItem)
 

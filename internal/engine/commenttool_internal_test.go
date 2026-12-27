@@ -29,6 +29,7 @@ import (
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
@@ -193,8 +194,12 @@ var errSweptRunNotLaunched = errors.New("the case launches the run itself")
 
 // sweptBox is what a swept run's box asks of the work its agent leaves running
 // ([sandbox.HoldAsker]): whether the runner it is launched on asks, and whether
-// the seat's chain holds, after that member, one whose runner does.
-type sweptBox struct{ asks, laterAsks bool }
+// the seat's chain holds, after that member, one whose runner does; and the
+// conversation its turn serves, none unless set.
+type sweptBox struct {
+	asks, laterAsks bool
+	conversation    string
+}
 
 // sweptRun is web's executor run on its company's tracker, launched by a
 // stateless node equipped as a node is: the run's request as the box got it,
@@ -297,7 +302,7 @@ func launchSwept(t *testing.T, tracker config.TrackerBackend, box sweptBox) swep
 		t.Fatalf("Put: %v", err)
 	}
 	turnID := uuid.NewString()
-	told := e.capabilityFor(t.Context(), c, "web", turnID, "", time.Time{})
+	told := e.capabilityFor(t.Context(), c, "web", turnID, "", time.Time{}, types.AsksNobody(box.conversation, nil))
 	refusing, err := phase.NewRegistry(refusals)
 	if err != nil {
 		t.Fatalf("phase registry: %v", err)
@@ -306,7 +311,10 @@ func launchSwept(t *testing.T, tracker config.TrackerBackend, box sweptBox) swep
 	// its launcher is launched below, on the harness the seat runs on.
 	c.Models = refusing
 	handed := &handedRun{}
+	l := launcherOn(e, c, seat, turnID)
+	l.turn.ConversationKey = box.conversation
 	r, err := c.RunnerFor(t.Context(), "web", e.seatRegistry(c, "web"), RunnerInput{Fleet: e.FleetTime(),
+		Turn: runner.Turn{RunID: turnID, ConversationKey: box.conversation, Context: l.turn},
 		Task: "check the release page", Reply: turn.NoReply(), Launcher: handed, Sessions: testSessions(t),
 		Access: told.access})
 	if err != nil {
@@ -319,7 +327,6 @@ func launchSwept(t *testing.T, tracker config.TrackerBackend, box sweptBox) swep
 		t.Fatal("the runner handed its launcher no run")
 	}
 
-	l := launcherOn(e, c, seat, turnID)
 	req := *run
 	req.Surface, req.Fence = req.Surface.ForTurn(l.turn), e.seatFence("web")
 	if _, err := l.LaunchExecutor(t.Context(), req); err != nil {
@@ -389,6 +396,31 @@ func namesUnlisted(universe, listed []string, said map[string]string) []string {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// A RUN OF A TURN AN EMAIL STARTED READS NO WAY TO ASK A PERSON in anything its launch hands
+// it, on a seat that holds every way: neither in the contract, nor beside its access, nor
+// among its own instructions, nor beside its browser. Each says what to do instead. One
+// text that still sent it to a person would have it spend its calls on refusals.
+//
+// Mutations, each red: launch it with the turn's conversation left off; compose its access
+// as any other turn's; leave the contract's word on parking.
+func TestARunOfAnEmailsTurnReadsNoWayToAskAPerson(t *testing.T) {
+	t.Parallel()
+	run := launchSwept(t, config.TrackerWorklet, sweptBox{conversation: bob.Login})
+	read := strings.Join([]string{run.job.System, run.job.Brief, run.job.FreshBrief, run.job.RefusedBrief}, "\n")
+	for _, never := range []string{builtin.AskAndWaitTool, builtin.RequestAccessTool, "a person's answer",
+		"Ask the person who decides", "ask an administrator", "ask one for more", "ask them"} {
+		if line := lineWith(read, never); line != "" {
+			t.Errorf("the run reads %q: %s", never, line)
+		}
+	}
+	for _, instead := range []string{"nobody is asked in it", "Nobody is asked for more in this work",
+		"nobody is asked in this work", "Ask nobody to take it"} {
+		if !strings.Contains(read, instead) {
+			t.Errorf("the run does not read %q:\n%s", instead, run.job.System)
+		}
+	}
 }
 
 // A RUN IS TOLD OF COMMENT_ON_WORK_ITEM AND REQUEST_ACCESS ONLY WHERE ITS
