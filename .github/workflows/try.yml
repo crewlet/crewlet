@@ -14,12 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'vets 5d21946a49c23cf7423ed919b1dd360be2c21fc3 adc6acafb91aa2991ffb7076f0b62c95e25a8b31'
-          - 'cases'
-          - 'suite ./internal/statelog ./internal/docsgate ./internal/commentgate ./internal/coord/...'
-          - 'look ./internal/engine RightBelowATrim|TestALogThatThisNodeNeverRead|RestoredLogWasTrimmed|TestALoneNodesJoin|WhatATrimRemoved|TestATick|TestATrimNames|TestWhatATrim|Rebuilt|Reanchor|Diverged|Adopt 60'
-          - 'brkset t4-copy-asks-nobody t11-names-the-newest t18-other-floor-uncarried'
-          - 'brkset t19-other-floor-known-peer t21-status-without-doubt t22-status-refusal-without'
+          - 'look ./internal/engine TestALogThatThisNodeNeverRead|RightBelowATrim|TestATrimNames 60'
+          - 'brkset t18-other-floor-uncarried t19-other-floor-known-peer'
+          - 'brkset t21-status-without-doubt t22-status-refusal-without'
+          - 'seeds 10160000-10160170'
+          - 'seeds 10160170-10160340'
+          - 'seeds 10160340-10160500'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 4bc482acd96b00272a57c68b680314873a5a6dab
+          ref: 9580717ec5542b3859d9e2290a4903ae5c14f047
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
