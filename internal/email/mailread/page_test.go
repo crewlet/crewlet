@@ -93,14 +93,16 @@ func TestADoctypeCounts(t *testing.T) {
 	}
 }
 
-// missing is how many KB of a message its copy says are missing.
-func missing(t *testing.T, m mailread.Message) (kb int) {
+// missing is how many KiB of a message its copy says are missing.
+func missing(t *testing.T, m mailread.Message) int {
 	t.Helper()
 	_, end, _ := strings.Cut(m.Text, "\u27e6cut, about ")
-	if _, err := fmt.Sscanf(end, "%d KB more\u27e7", &kb); err != nil {
+	var size float64
+	var unit string
+	if _, err := fmt.Sscanf(end, "%g %s more\u27e7", &size, &unit); err != nil {
 		t.Errorf("the copy ends with %q: %v", m.Text[max(0, len(m.Text)-60):], err)
 	}
-	return kb
+	return int(size * map[string]float64{"KiB": 1, "MiB": 1024}[unit])
 }
 
 // TestWhatIsMissingIsCounted holds that the copy says how much of a text it lacks, wherever
@@ -120,7 +122,7 @@ func TestWhatIsMissingIsCounted(t *testing.T) {
 		"letters of two bytes":   {readText(t, "x"+strings.Repeat("\u00fc", 1_500_000)), 2_930},
 		"a set that is not said": {mailread.Read([]byte("Subject: x\r\n\r\nx" + strings.Repeat("\u00fc", 1_500_000))), 2_930},
 	} {
-		if got := missing(t, c.m); got > c.most-90 || got < c.most-105 {
+		if got := missing(t, c.m); got > c.most-50 || got < c.most-155 { // it is said to a tenth of a MiB
 			t.Errorf("of %s with %d KB it says that %d are missing", name, c.most, got)
 		}
 		if strings.Contains(c.m.Text, "\u00c3") || strings.Contains(c.m.Text, "\ufffd") {
@@ -162,7 +164,7 @@ func TestAPictureInAPageLeavesRoomForTheText(t *testing.T) {
 	}
 	// Such words that are none of a file are counted, wherever they stand.
 	if m := readPage(t, "<p>before "+strings.Repeat("iVBO", 5_000)+" behind</p>"); !strings.Contains(m.Text, "before behind") ||
-		!strings.Contains(m.Text, "\u27e6cut, about 20 KB more\u27e7") {
+		!strings.Contains(m.Text, "\u27e6cut, about 19 KiB more\u27e7") {
 		t.Errorf("reads as\n%s", m.Text)
 	}
 }

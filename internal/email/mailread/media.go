@@ -89,7 +89,7 @@ func (s *styles) supports(head string) bool {
 			return answerOf(c.solid().kind == ':')
 		}
 		sets, _ := c.line(t.text, nil, true)
-		return answerOf(len(sets) > 0 && c.at == len(inside))
+		return answerOf(len(sets) > 0 && c.at == len(inside) && !strings.HasSuffix(inside, ";"))
 	})
 	return ok && holds == yes
 }
@@ -134,7 +134,7 @@ func isScreen(query string) bool {
 // screenWords are what the window says of itself in words, and the other words that there
 // are for it.
 var screenWords = map[string]string{
-	"any-hover": "hover none", "any-pointer": "fine coarse none", "color-gamut": "srgb p3 rec2020",
+	"any-hover": "hover none", "any-pointer": "fine coarse none", "color-gamut": "srgb p3 rec2020", "device-posture": "continuous folded",
 	"display-mode": "browser standalone minimal-ui fullscreen", "dynamic-range": "standard high", "forced-colors": "none active",
 	"hover": "hover none", "orientation": "landscape portrait", "overflow-block": "scroll none paged",
 	"overflow-inline": "scroll none", "pointer": "fine coarse none", "prefers-color-scheme": "light dark",
@@ -151,20 +151,22 @@ var screenNumbers = map[string]struct {
 	"aspect-ratio": {screen / float64(screenHigh), "/"}, "device-aspect-ratio": {screen / float64(screenHigh), "/"},
 	"width": {screen, "px"}, "device-width": {screen, "px"}, "height": {screenHigh, "px"}, "device-height": {screenHigh, "px"},
 	"color": {8, ""}, "color-index": {0, ""}, "monochrome": {0, ""}, "grid": {0, ""}, "-webkit-transform-3d": {1, ""},
+	"horizontal-viewport-segments": {1, ""}, "vertical-viewport-segments": {1, ""},
 	"-webkit-device-pixel-ratio": {1, ""}, "resolution": {1, "dppx"},
 }
 
-// feature is whether the window has a feature such as min-width: 600px.
-func feature(_, css string) answer {
-	var ts []token // without blanks
+// feature is whether the window has a feature such as min-width: 600px. A function is none.
+func feature(function, css string) answer {
+	var ts []token
 	s := scanner{css: css}
-	for t := s.solid(); t.kind != tokenEnd; t = s.solid() {
+	for t := s.next(); t.kind != tokenEnd; t = s.next() {
 		ts = append(ts, t)
 	}
-	if len(ts) == 0 {
+	if ts = trimmed(ts); len(ts) == 0 || function != "" {
 		return unknown
 	}
 	name := lowered(ts[0].text)
+	behind := trimmed(ts[1:])
 	bare, own := strings.CutPrefix(name, "-webkit-")
 	bare, least := strings.CutPrefix(bare, "min-")
 	bare, most := strings.CutPrefix(bare, "max-")
@@ -175,18 +177,23 @@ func feature(_, css string) answer {
 	ours, _, _ := strings.Cut(words, " ")
 	have, inNumbers := screenNumbers[bare]
 	switch {
-	case ts[0].kind != tokenName || len(ts) > 1 && ts[1].kind != ':':
+	case ts[0].kind != tokenName || len(behind) > 0 && behind[0].kind != ':':
 		return ranged(ts)
-	case len(ts) == 1 && inWords:
+	case len(behind) == 0 && inWords:
 		return answerOf(ours != "none" && ours != "no-preference")
-	case len(ts) == 1 && inNumbers && !least && !most:
+	case len(behind) == 0 && inNumbers && !least && !most:
 		return answerOf(have.n != 0)
-	case len(ts) == 3 && inWords && ts[2].kind == tokenName && strings.Contains(" "+words+" ", " "+lowered(ts[2].text)+" "):
-		return answerOf(lowered(ts[2].text) == ours)
-	case len(ts) == 1 || !inNumbers || least && most:
+	case len(behind) == 0 || !inWords && !inNumbers || least && most:
 		return unknown
 	}
-	n, ok := inUnit(ts[2:], have.in)
+	value := trimmed(behind[1:])
+	if inWords {
+		if word := wordIn(value); isAmong(word, " "+words+" ") {
+			return answerOf(word == ours)
+		}
+		return unknown
+	}
+	n, ok := inUnit(value, have.in)
 	switch {
 	case !ok:
 		return unknown
@@ -215,6 +222,9 @@ func ranged(ts []token) answer {
 		}
 	}
 	sides = append(sides, ts[from:])
+	for i := range sides {
+		sides[i] = trimmed(sides[i])
+	}
 	named := slices.IndexFunc(sides, func(side []token) bool { return len(side) == 1 && side[0].kind == tokenName })
 	if named < 0 || len(sides) < 2 || len(sides) > 3 || len(sides) == 3 && (named != 1 || signs[0][0] != signs[1][0] || signs[0] == "=") {
 		return unknown
@@ -255,13 +265,19 @@ func inUnit(value []token, unit string) (n float64, ok bool) {
 		size, ok := lengthOf(value, false)
 		return size.in(fontMedium, screen), ok
 	}
+	over, under, both := cutAt(value, '/')
+	if unit == "/" && both {
+		if under = trimmed(under); len(under) != 1 || under[0].kind != tokenNumber || under[0].text != "" || under[0].n == 0 {
+			return 0, false
+		}
+		n, ok = inUnit(trimmed(over), unit)
+		return n / under[0].n, ok
+	}
 	if len(value) == 0 || value[0].kind != tokenNumber {
 		return 0, false
 	}
 	n = value[0].n
 	switch {
-	case unit == "/" && len(value) == 3 && value[1].kind == '/' && value[2].kind == tokenNumber && value[2].text == "":
-		return n / value[2].n, value[0].text == ""
 	case len(value) != 1:
 		return 0, false
 	case unit == "dppx":

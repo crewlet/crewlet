@@ -273,7 +273,7 @@ func TestAMillionOfOneThing(t *testing.T) {
 	t.Run("signs in a line", func(t *testing.T) {
 		t.Parallel()
 		m := mailread.Read(letterOf(mailread.MaxMessage, "text/plain", func(n int) string { return strings.Repeat("a", n) }))
-		if !strings.HasSuffix(m.Text, "a\n\n\u27e6cut, about 25 MB more\u27e7") || m.Validate() != nil {
+		if !strings.HasSuffix(m.Text, "a\n\n\u27e6cut, about 24.9 MiB more\u27e7") || m.Validate() != nil {
 			t.Errorf("it ends with %q", m.Text[len(m.Text)-100:])
 		}
 	})

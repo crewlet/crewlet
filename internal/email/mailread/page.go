@@ -171,11 +171,10 @@ func (p *page) read(source string) {
 			}
 			raw = nil
 		case html.DoctypeToken:
-			// By it a table stands in a paragraph or ends it, and the case of a class counts.
-			if !p.begun {
-				p.out.Write(z.Raw())
-				p.r.page -= len(z.Raw())
-				p.styles.old = isOld(string(z.Raw()))
+			if !p.begun && !isOld(string(z.Raw())) {
+				// By it a table ends a paragraph, and the case of a class counts.
+				p.out.WriteString("<!doctype html>")
+				p.styles.old = false
 			}
 			p.begun = true
 		case html.TextToken:
@@ -201,10 +200,38 @@ func (p *page) read(source string) {
 	}
 }
 
-// isOld is whether a page with this doctype is read by the rules of old (HTML, section
-// 13.2.6.4.1). The parser knows which those are: by them a table stands in a paragraph.
+// isOld is whether a page with this <!doctype> is read by the rules of old (HTML, sections
+// 13.2.5.53 and 13.2.6.4.1). The parser has the list of those that are, and asks for more than
+// browsers do in how one is written.
 func isOld(doctype string) bool {
-	tree, err := html.Parse(strings.NewReader(doctype + "<p><table>"))
+	const blanks = " \t\r\n\f"
+	rest := strings.TrimLeft(strings.TrimSuffix(doctype[len("<!doctype"):], ">"), blanks)
+	end := strings.IndexAny(rest+" ", blanks)
+	name, rest := lowered(rest[:end]), strings.Trim(rest[end:], blanks)
+	quoted := func() (id string, ok bool) {
+		rest = strings.TrimLeft(rest, blanks)
+		if rest == "" || rest[0] != '"' && rest[0] != '\'' {
+			return "", false
+		}
+		id, rest, ok = strings.Cut(rest[1:], rest[:1])
+		return id, ok
+	}
+	if name != "html" || rest == "" {
+		return name != "html"
+	}
+	how := lowered(rest[:min(len(rest), len("public"))])
+	rest = rest[len(how):]
+	id, ok := quoted()
+	if how == "system" {
+		return !ok || strings.EqualFold(id, "http://www.ibm.com/data/dtd/v11/ibmxhtml1-transitional.dtd")
+	}
+	if _, more := quoted(); how != "public" || !ok || !more && rest != "" {
+		return true
+	} else if low := lowered(id); !more && (strings.HasPrefix(low, "-//w3c//dtd html 4.01 frameset//") || strings.HasPrefix(low, "-//w3c//dtd html 4.01 transitional//")) {
+		return true
+	}
+	// By the rules of old a table stands in a paragraph.
+	tree, err := html.Parse(strings.NewReader(`<!doctype html public "` + strings.ReplaceAll(id, `"`, "") + `" ""><p><table>`))
 	if err != nil {
 		return true
 	}

@@ -361,7 +361,14 @@ func (w *walk) input(e *start, l *look, b *box) {
 		return
 	}
 	value, _ := e.get("value")
-	if value != "" && lowered(kind) == "password" { // which shows as many dots
+	shows := true
+	switch lowered(kind) {
+	case "password": // which shows as many dots
+		shows = false
+	case "date", "datetime-local", "month", "number", "time", "week": // which show nothing but such a one
+		shows = strings.Trim(value, "0123456789-+.:eTW") == ""
+	}
+	if !shows && value != "" {
 		shut := *l
 		shut.shut()
 		l = &shut
@@ -425,7 +432,7 @@ func (w *walk) row(n *html.Node, l *look) {
 // browser keeps out of sight can be shown by a style.
 func displayOf(e *start) string {
 	switch e.tag {
-	case "base", "datalist", "noembed", "noframes", "rp", "script", "style", "title":
+	case "base", "datalist", "head", "noframes", "rp", "script", "style", "title":
 		return "none"
 	case "address", "article", "aside", "blockquote", "body", "center", "dd", "details", "dialog", "dir", "div", "dl", "dt",
 		"fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr",
@@ -482,7 +489,7 @@ func hasMargin(tag string) bool {
 // mail programs show a drawing that is written into a page.
 func isEmpty(e *start) bool {
 	switch e.tag {
-	case "audio", "canvas", "iframe", "math", "meter", "progress", "svg", "template", "video":
+	case "audio", "iframe", "math", "meter", "noembed", "progress", "svg", "template", "video":
 		return true
 	case "object":
 		address, _ := e.get("data")

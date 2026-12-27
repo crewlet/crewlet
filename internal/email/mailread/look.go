@@ -209,7 +209,9 @@ func (w *walk) match(e *start, all *rules, s *sets) {
 				continue
 			}
 			for i := range r.sets {
-				s.put(&r.sets[i], r.weight)
+				if d := &r.sets[i]; d.word != "revert-layer" { // which gives way to the layers before
+					s.put(d, r.weight)
+				}
 			}
 		}
 	}
@@ -454,11 +456,7 @@ func (w *walk) letters(e *start, s *sets, l, up *look) {
 	if s[cssBidi].is("bidi-override", "isolate-override") {
 		l.turned = l.left
 	}
-	if e.tag == "select" || e.tag == "optgroup" {
-		l.list = true
-	} else if e.tag == "option" {
-		l.list = false
-	}
+	l.list = e.tag == "select" || l.list && e.tag != "option" && e.tag != "optgroup"
 }
 
 // colors reads what the letters of an element are drawn with, and what is behind them. A

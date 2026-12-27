@@ -261,7 +261,7 @@ func (s *styles) declare(name string, ts []token) (sets []declaration) {
 		}
 		return sets
 	case "overflow":
-		words := strings.Fields(wordsIn(ts))
+		words := namesIn(ts)
 		if len(words) == 0 || len(words) > 2 || slices.ContainsFunc(words, func(w string) bool { return !isOverflow(w) }) {
 			return nil
 		}
@@ -283,7 +283,7 @@ func (s *styles) declare(name string, ts []token) (sets []declaration) {
 		for _, part := range inBlanks(ts) {
 			if one, ok := size(part, ""); ok && !found {
 				v, found = one, true
-			} else if !isAmong(wordsIn(part), " hanging each-line ") {
+			} else if !isAmong(wordIn(part), " hanging each-line ") {
 				return nil
 			}
 		}
@@ -409,20 +409,27 @@ func inBlanks(ts []token) (parts [][]token) {
 	return parts
 }
 
-// wordsIn are the words of a value, in lower case with a blank between them. Anything else
-// stands there as a sign that no word has.
-func wordsIn(ts []token) string {
-	var words []string
+// namesIn are the words of a value, in lower case. Anything else stands there as a sign that
+// no word has.
+func namesIn(ts []token) (names []string) {
 	for _, t := range ts {
 		switch t.kind {
 		case tokenBlank:
 		case tokenName:
-			words = append(words, lowered(t.text))
+			names = append(names, lowered(t.text))
 		default:
-			words = append(words, "?")
+			names = append(names, "?")
 		}
 	}
-	return strings.Join(words, " ")
+	return names
+}
+
+// wordIn is a value that is one word, or what no word is.
+func wordIn(ts []token) string {
+	if names := namesIn(ts); len(names) == 1 {
+		return names[0]
+	}
+	return "?"
 }
 
 func isOverflow(word string) bool {
@@ -438,7 +445,7 @@ const displays = " none block inline inline-block flow-root flex inline-flex gri
 // is none. Two and three words say how it stands among others and what stands in it (CSS
 // Display, section 2).
 func displayAs(ts []token) string {
-	words := strings.Fields(wordsIn(ts))
+	words := namesIn(ts)
 	if len(words) == 1 && isAmong(words[0], displays) {
 		return words[0]
 	}
@@ -524,7 +531,7 @@ var looks = []string{
 // up to four words or numbers for how it looks, its size, and the names of its letters.
 func fontOf(ts []token) (size length, line value, ok bool) {
 	line.word = "normal"
-	if isAmong(wordsIn(ts), " caption icon menu message-box small-caption status-bar ") {
+	if isAmong(wordIn(ts), " caption icon menu message-box small-caption status-bar ") {
 		return length{px: 13}, line, true
 	}
 	parts := inBlanks(ts)
@@ -533,7 +540,7 @@ func fontOf(ts []token) (size length, line value, ok bool) {
 		if len(parts) == 0 || count > 4 {
 			return size, line, false
 		}
-		word, t := wordsIn(parts[0]), parts[0][0]
+		word, t := wordIn(parts[0]), parts[0][0]
 		of := slices.IndexFunc(looks, func(words string) bool { return isAmong(word, words) })
 		if t.kind == tokenNumber && t.text == "" && 1 <= t.n && t.n <= 1000 {
 			of = 2
@@ -567,8 +574,8 @@ func fontOf(ts []token) (size length, line value, ok bool) {
 		rest = rest[end:]
 	}
 	for _, family := range splitAt(rest, ',') {
-		words := wordsIn(family)
-		if words == "" || isWide(words) || strings.Contains(words, "?") && (len(family) > 1 || family[0].kind != tokenString) {
+		names := namesIn(family)
+		if len(names) == 0 || len(names) == 1 && isWide(names[0]) || slices.Contains(names, "?") && (len(family) > 1 || family[0].kind != tokenString) {
 			return size, line, false
 		}
 	}
@@ -640,7 +647,7 @@ func pictureOf(part []token) (colors []color, ok bool) {
 		case isColor:
 			colors, colored = append(colors, c), true
 		case len(colors) == 0 && (i == 0 || t.text == "-webkit-gradient"): // where to
-			for word := range strings.FieldsSeq(wordsIn(stop)) {
+			for _, word := range namesIn(stop) {
 				if !isAmong(word, mixWords) {
 					return nil, false
 				}
@@ -688,7 +695,7 @@ func groundOf(ts []token) (ground, picture []color, clip string, ok bool) {
 		parts := inBlanks(layer)
 		for _, part := range parts {
 			_, isLength := lengthOf(part, false)
-			word := wordsIn(part)
+			word := wordIn(part)
 			colors, isPicture := pictureOf(part)
 			c, isColor := colorOf(part, false)
 			switch {
@@ -774,7 +781,7 @@ func clipPathOf(ts []token) (gone float64, ok bool) {
 		if parts[0][0].kind == tokenName {
 			parts[0], parts[1] = parts[1], parts[0]
 		}
-		if !isAmong(wordsIn(parts[1]), boxes) {
+		if !isAmong(wordIn(parts[1]), boxes) {
 			return 0, false
 		}
 		parts = parts[:1]
@@ -784,7 +791,7 @@ func clipPathOf(ts []token) (gone float64, ok bool) {
 	}
 	shape := parts[0]
 	if shape[0].kind != tokenFunction || shape[len(shape)-1].kind != ')' {
-		return 0, shape[0].kind == tokenAddress || isAmong(wordsIn(shape), " none"+boxes)
+		return 0, shape[0].kind == tokenAddress || isAmong(wordIn(shape), " none"+boxes)
 	}
 	inside := shape[1 : len(shape)-1]
 	switch shape[0].text {
@@ -796,7 +803,7 @@ func clipPathOf(ts []token) (gone float64, ok bool) {
 	case "polygon":
 		var x, y []float64
 		points := splitAt(inside, ',')
-		if len(points) > 1 && isAmong(wordsIn(points[0]), " nonzero evenodd ") {
+		if len(points) > 1 && isAmong(wordIn(points[0]), " nonzero evenodd ") {
 			points = points[1:]
 		}
 		for _, point := range points {
@@ -822,14 +829,14 @@ func clipPathOf(ts []token) (gone float64, ok bool) {
 		return oneIf(side(0)+side(2) >= screen-tiny || side(1)+side(3) >= screen-tiny), true
 	case "rect": // from the top and the left
 		if !ok || len(n) != 4 {
-			return 0, ok || strings.Contains(wordsIn(inside), "auto")
+			return 0, ok || slices.Contains(namesIn(inside), "auto")
 		}
 		return oneIf(n[2]-n[0] <= tiny || n[1]-n[3] <= tiny), true
 	case "xywh":
 		return oneIf(ok && len(n) == 4 && min(n[2], n[3]) <= tiny), ok && len(n) == 4
 	case "circle", "ellipse": // which without a size are as large as they can be
 		most := map[string]int{"circle": 1, "ellipse": 2}[shape[0].text]
-		return oneIf(ok && len(n) > 0 && slices.Min(n) <= tiny/2.0), ok && (len(n) == 0 || len(n) == most) || strings.Contains(wordsIn(inside), "-side")
+		return oneIf(ok && len(n) > 0 && slices.Min(n) <= tiny/2.0), ok && (len(n) == 0 || len(n) == most) || strings.HasSuffix(strings.Join(namesIn(inside), " "), "-side")
 	}
 	return 0, false
 }
@@ -960,7 +967,7 @@ func (v *value) then(name string, args [][]token) bool {
 	case "skew":
 		return of(len(angles), 1, 2)
 	case "perspective":
-		return of(len(lengths), 1, 1) || all == 1 && wordsIn(args[0]) == "none"
+		return of(len(lengths), 1, 1) || all == 1 && wordIn(args[0]) == "none"
 	}
 	return false
 }
@@ -969,7 +976,7 @@ func (v *value) then(name string, args [][]token) bool {
 func moveOf(name string, ts []token) (v value, ok bool) {
 	v.n, v.m = 1, 1
 	args := inBlanks(ts)
-	switch word := wordsIn(ts); {
+	switch word := wordIn(ts); {
 	case word == "none" && name != "zoom", word == "normal" && name == "zoom":
 		return v, true
 	case name == "zoom":
@@ -989,7 +996,7 @@ func moveOf(name string, ts []token) (v value, ok bool) {
 		return v, v.then(name, args)
 	}
 	// Turned around one of its axes, by a name or by three numbers.
-	switch axis := wordsIn(args[0]); {
+	switch axis := wordIn(args[0]); {
 	case args[len(args)-1][0].text == "": // an angle needs a unit here
 		return v, false
 	case len(args) == 1:

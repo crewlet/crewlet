@@ -97,6 +97,29 @@ func TestAPageIsReadAsTheParserReadsIt(t *testing.T) {
 	}
 }
 
+// TestADoctypeIsReadAsBrowsersDo holds which pages are read by the rules of old, as Chromium
+// 160 has it.
+func TestADoctypeIsReadAsBrowsersDo(t *testing.T) {
+	t.Parallel()
+	for doctype, old := range map[string]bool{
+		`<!doctype html>`: false, `<!DOCTYPE HTML>`: false, "<!DOCTYPE\r\nhtml" + strings.Repeat(" ", 3_000) + ">": false,
+		`<!DOCTYPE html SYSTEM "about:legacy-compat">`: false,
+		`<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">`: false,
+		`<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN" "http://www.w3.org/TR/html4/strict.dtd">`:                                false,
+		`<!DOCTYPE HTML PUBLIC '-//W3C//DTD HTML 4.01 Transitional//EN' "http://www.w3.org/TR/html4/loose.dtd" x>`:                  false,
+		`<!DOCTYPE html PUBLIC "x">`: false,
+
+		`<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">`: true, `<!DOCTYPE HTML PUBLIC "-//IETF//DTD HTML//EN" "x">`: true,
+		`<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN">`: true, `<!DOCTYPE foo>`: true, `<!DOCTYPE>`: true, `<!DOCTYPE html foo>`: true,
+		`<!DOCTYPE html PUBLIC>`: true, `<!DOCTYPE html PUBLIC "x>`: true, `<!DOCTYPE html PUBLIC "x" y>`: true, `<!DOCTYPE html SYSTEM x>`: true,
+		`<!DOCTYPE html SYSTEM "http://www.ibm.com/data/dtd/v11/ibmxhtml1-transitional.dtd">`: true,
+	} {
+		if got := isOld(doctype); got != old {
+			t.Errorf("%.80s is read by the rules of old: %t", doctype, got)
+		}
+	}
+}
+
 func nodes(n *html.Node) (count, depth int) {
 	for c := range n.ChildNodes() {
 		k, d := nodes(c)

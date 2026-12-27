@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"slices"
 	"strings"
+
+	"github.com/crewlet/crewlet/internal/kept"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // How much of what nobody sees stands in the copy. The rest is counted: a page that hides
@@ -118,7 +121,7 @@ func (s *sheet) begin() {
 
 func (s *sheet) write(text string) {
 	s.now = append(s.now, text...)
-	s.said = append(s.said, atMost(text, max(0, maxLine-len(s.said)))...)
+	s.said = append(s.said, textcut.Bytes(text, max(0, maxLine-len(s.said)))...)
 }
 
 // hide writes text that nobody sees, because of way.
@@ -137,7 +140,7 @@ func (s *sheet) hide(way SignKind, text string) {
 	if len(p.text) > 0 {
 		text = " " + text
 	}
-	fits := atMost(text, max(0, min(maxPassage-len(p.text), maxHidden-s.r.hidden)))
+	fits := textcut.Bytes(text, max(0, min(maxPassage-len(p.text), maxHidden-s.r.hidden)))
 	p.text = append(p.text, fits...)
 	p.left += len(text) - len(fits)
 	s.r.hidden += len(fits)
@@ -195,7 +198,7 @@ func (s *sheet) takeHidden() string {
 			continue
 		}
 		if p.left > 0 {
-			text += "\u2026 and " + size(p.left) + " more"
+			text += "\u2026 and " + kept.Size(p.left) + " more"
 		}
 		marks = append(marks, remark("hidden, "+p.way.how()+": "+text))
 	}

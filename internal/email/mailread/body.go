@@ -8,6 +8,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/net/html/charset"
+
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
@@ -162,15 +164,12 @@ func (r *reader) decode(set string, text []byte) string {
 	return decode(set, text)
 }
 
-// statedSet is the character set that a page itself says it is in, as browsers look for it
-// (HTML, section 13.2.3.2).
+// statedSet is the character set that a page itself says it is in, in one of its <meta>
+// elements, or nothing where it says none (HTML, section 13.2.3.2).
 func statedSet(page []byte) string {
-	head := strings.ToLower(string(page[:min(len(page), 1024)]))
-	_, name, _ := strings.Cut(head, "charset=")
-	name = strings.TrimLeft(name, "\"' ")
-	name = name[:strings.IndexAny(name+">", "\"'>;/ \r\n")]
-	if strings.HasPrefix(name, "utf-16") {
-		return "" // in which it could not have been read
+	_, name, _ := charset.DetermineEncoding(page, "")
+	if name == "windows-1252" { // which is also what is meant by a page that says nothing
+		return ""
 	}
 	return name
 }

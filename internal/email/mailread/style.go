@@ -220,7 +220,7 @@ func (c *styleReader) rules(in place) {
 		switch t := c.next(); {
 		case t.kind == tokenEnd || t.kind == '}' && in.depth > 0:
 			return
-		case t.kind == tokenBlank || t.kind == ';' && in.depth > 0 || in.depth == 0 && (t.kind == tokenOpen || t.kind == tokenShut):
+		case t.kind == tokenBlank || in.depth == 0 && (t.kind == tokenOpen || t.kind == tokenShut):
 		case t.kind == tokenAt:
 			c.atRule(t.text, in)
 		default:
@@ -238,7 +238,7 @@ func (c *styleReader) rule(in place) {
 	list, ok := c.selectors('{', in.around != nil, 0)
 	if !ok {
 		c.at = from
-		if c.head(in) == '{' {
+		if c.head(in, in.around != nil) == '{' {
 			c.skip(token{kind: '{'})
 		}
 		return
@@ -254,12 +254,16 @@ func (c *styleReader) rule(in place) {
 	c.block(in)
 }
 
-// head reads on to what ends the beginning of a rule: its block, a semicolon, or the end of
-// the block around it, which is left there.
-func (c *styleReader) head(in place) tokenKind {
-	stops := "{;}"
-	if in.depth == 0 {
-		stops = stops[:2]
+// head reads on to what ends the beginning of a rule: its block, or the end of the block
+// around it, which is left there. ends is whether a semicolon does as well, as it does that
+// of an at-rule, and of any that stands in another rule.
+func (c *styleReader) head(in place, ends bool) tokenKind {
+	stops := "{"
+	if in.depth > 0 {
+		stops += "}"
+	}
+	if ends {
+		stops += ";"
 	}
 	end := c.until(stops)
 	if end == '}' {
@@ -405,7 +409,7 @@ func (s *scanner) take(value []token) []token {
 // atRule reads a rule such as @media, behind that word.
 func (c *styleReader) atRule(name string, in place) {
 	from := c.at
-	end := c.head(in)
+	end := c.head(in, true)
 	head := c.css[from:c.at]
 	if end == '{' || end == ';' {
 		head = head[:len(head)-1]

@@ -581,14 +581,14 @@ func TestTextWhoseLettersAreTurnedAround(t *testing.T) {
 func TestHiddenTextLeavesRoomForTheText(t *testing.T) {
 	t.Parallel()
 	m := readPage(t, `<p hidden>`+strings.Repeat("hide ", 1_000)+`</p><p>the text</p>`)
-	if n := strings.Count(m.Text, "hide"); n != 400 || !strings.Contains(m.Text, "\u2026 and 3 KB more\u27e7\nthe text") {
+	if n := strings.Count(m.Text, "hide"); n != 400 || !strings.Contains(m.Text, "\u2026 and 2 KiB more\u27e7\nthe text") {
 		t.Errorf("%d of 1,000 hidden words are in\n%s", n, m.Text)
 	}
 	m = readPage(t, strings.Repeat(`<p hidden>`+strings.Repeat("hide ", 200)+`</p><p>text</p>`, 100))
 	if hidden, seen := strings.Count(m.Text, "hide"), strings.Count(m.Text, "\ntext"); hidden < 3_000 || hidden > 4_100 || seen != 100 {
 		t.Errorf("%d hidden words and %d others are in the copy", hidden, seen)
 	}
-	if s := signOf(m, mailread.SignNotShown); s.Count != 100 || !strings.HasSuffix(m.Text, " KB more\u27e7") || missing(t, m) < 78 || missing(t, m) > 84 {
+	if s := signOf(m, mailread.SignNotShown); s.Count != 100 || !strings.HasSuffix(m.Text, " KiB more\u27e7") || missing(t, m) < 78 || missing(t, m) > 84 {
 		t.Errorf("the sign is %+v, and the text ends with %q", s, m.Text[len(m.Text)-50:])
 	}
 }
