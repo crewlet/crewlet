@@ -174,6 +174,35 @@ func TestOnePodStandsReadyForTheNextQuestion(t *testing.T) {
 	})
 }
 
+// A QUESTION THAT WAS SAID TO BE ON ITS WAY FINDS ITS POD READY, however often that was said.
+// One that never comes holds the room for ten minutes from the last word of it.
+//
+// Mutations, each red: make a pod as a question comes alone; make one with each word; keep it
+// for a question that never came.
+func TestAQuestionOnItsWayFindsItsPodReady(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newPodsRig(t, 2*time.Second)
+		r.expect()
+		time.Sleep(5 * time.Minute)
+		r.expect()
+		time.Sleep(questionPodIdle - time.Minute)
+		if is := r.shows(); is != "up" {
+			t.Errorf("nine minutes after the last word of a question there are: %s", is)
+		}
+		if _, waited, err := r.askForPod(t, r.spec); err != nil || waited != 0 {
+			t.Errorf("it waited %s for its pod (%v)", waited, err)
+		}
+
+		never := newPodsRig(t, 2*time.Second)
+		never.expect()
+		time.Sleep(questionPodIdle + time.Minute)
+		if is := never.shows(); is != "closed" {
+			t.Errorf("eleven minutes after the word of one that never came there are: %s", is)
+		}
+	})
+}
+
 // A QUESTION WAITS FIVE SECONDS FOR ITS POD AT MOST, from when that was begun, and the pod
 // goes on for a later one: no second is made beside it, and no question waits for it anew.
 //
@@ -606,6 +635,31 @@ func TestAQuestionsPodIsAskedOfTheCluster(t *testing.T) {
 	r.e.profile = boot.Profile("")
 	if by, told := r.asked(t); by != "here" || !strings.HasPrefix(told, "without one: this server makes no boxes") || refused() != 1 {
 		t.Errorf("on a server that makes none it was answered %s, told %q; the cluster refused %d pods", by, told, refused())
+	}
+}
+
+// THE WORD OF A QUESTION ON ITS WAY REACHES THE CLUSTER through Ask Crewlet's models, which
+// is where the API brings it.
+//
+// Mutation: hear it and make nothing.
+func TestAQuestionOnItsWayIsToldToTheCluster(t *testing.T) {
+	t.Parallel()
+	manager, cluster := quotaManager(t, 0)
+	cluster.SetQuota(0)
+	cell, ok := manager.ClosedPods()
+	if !ok {
+		t.Fatal("the cluster makes no closed pods")
+	}
+	e := &Engine{}
+	e.questionPods = newQuestionPods(e)
+	e.questionPods.follow(&podSpec{cell: cell, lasts: time.Hour})
+	if n := cluster.DryRunsRefused(); n != 0 {
+		t.Errorf("before any word the cluster was asked %d times", n)
+	}
+	AssistantModels(e).Expect()
+	e.preparing.Wait()
+	if n := cluster.DryRunsRefused(); n != 1 {
+		t.Errorf("with a question on its way the cluster was asked for a pod's room %d times", n)
 	}
 }
 

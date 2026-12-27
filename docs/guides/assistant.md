@@ -198,7 +198,7 @@ spec:
 
 **The pod shows that the policy holds.** Some plugins close a new pod only a moment after its start, and without one that enforces policies nothing ever does. So a pod gets no work until it has tried, from inside, the cluster's API and name servers, the machine's metadata service, the engine and the model's address, and none has answered. It goes on trying every ten seconds, and once something answers the box is ended, with whatever runs in it.
 
-**One pod stands ready.** A pod takes two to three seconds to come up and show that it is closed, a container a fraction of one. So the first question waits for its pod, for five seconds at most: if it isn't up by then the answer does without, and the next question finds it there. From then on each node that is asked keeps one ready, until nobody has asked it for ten minutes.
+**One pod stands ready.** A pod takes two to three seconds to come up and show that it is closed, a container a fraction of one. So a node has one made as somebody opens Ask Crewlet or types in it, and keeps one ready after each question, until ten minutes have passed with neither. A question that comes before its pod is up waits for it, for five seconds at most: then the answer does without, and the next question finds it there. Each node keeps its own, so in a fleet the first question may reach a node that has none yet.
 
 **It takes its room from the boxes' quota.** Each asks for 250 millicores and 512 MiB there and counts in the [box seconds](../concepts/code-sandbox.md#counting-what-the-boxes-use). One that stands ready is given up within half a minute where the quota has no room left for an agent's box. An answer lasts no longer than `max_run_seconds` lets a pod.
 

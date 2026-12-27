@@ -10,6 +10,7 @@
   - `internal/providers/llm/harness/boxrun.TestARunWhoseBoxOpensIsStopped`
   - `internal/engine.TestAPodIsTriedAtWhatItMustNotReach`
   - `internal/engine.TestOnePodStandsReadyForTheNextQuestion`
+  - `internal/engine.TestAQuestionOnItsWayFindsItsPodReady`
   - `internal/engine.TestAQuestionWaitsOnlySoLongForItsPod`
   - `internal/engine.TestAStandingPodGivesItsRoomToAnAgent`
 - **Measured:** under a policy that allows nothing, a pod reached nothing on kind, on k3s and on minikube with Calico and with Cilium. Calico and Cilium had it closed from its first moment; on k3s it got out once, and on kind for up to half a second. It was up 0.53 to 0.65 s after it was asked for. In a trial on kind with the engine and Claude Code 2.1.358, and a stand-in for its model, a short answer took 0.27 to 0.30 s from a pod that stood ready, 0.24 s without a box, and 2.3 to 3.0 s where the question waited for its own pod. A pod ended 4.1 s after its policy was deleted, and 0.2 s after its engine was killed.
@@ -31,11 +32,13 @@ cluster's API and name servers, the machine's metadata service, this company's
 engine and wherever the entry's calls go. It keeps trying, and ends with the first
 answer.
 
-**One pod stands ready on each node that is asked.** A pod takes seconds where a
-container takes a fraction of one, and the look at a network that drops what it
-forbids takes all of its time limit. Nobody waits longer than five seconds for it.
-Its room is the company's, so it goes when nobody asks any more, and as soon as the
-quota has no room beside it for an agent's run.
+**One pod stands ready on each node that a question is likely to reach.** A pod takes
+seconds where a container takes a fraction of one, and the look at a network that
+drops what it forbids takes all of its time limit. A question is likely once the
+dashboard says that somebody has Ask Crewlet open or types in it, and after one has
+come. Nobody waits longer than five seconds for the pod. Its room is the company's, so
+it goes when none is likely any more, and as soon as the quota has no room beside it
+for an agent's run.
 
 **It ends by itself.** Its own process waits for the command that the engine runs in
 it, so a pod whose engine is gone ends with that and holds no room until its
@@ -61,6 +64,10 @@ a pod of its own.
 
 **To make the pod as the question comes, however long it takes.** The first answer
 after a pause would come minutes late where the cluster adds a machine for it.
+
+**A pod on every node that takes questions, once the dashboard says that one is
+likely.** Only one node gets the question, and the others would hold a pod's room
+each for nobody.
 
 ## What this does not decide
 

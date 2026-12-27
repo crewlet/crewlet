@@ -25,8 +25,8 @@ import (
 
 // ASK CREWLET'S BOX IN THE CLUSTER IS A POD (ADR-3957), which takes seconds to come up and to
 // be found closed, where a container takes a fraction of one. SO ONE STANDS READY for the next
-// question once somebody has asked, on each node that takes questions: a box proves itself
-// closed to the engine that made it, and no other could give it a run.
+// question once somebody has Ask Crewlet open or has asked, on each node that hears of it: a
+// box proves itself closed to the engine that made it, and no other could give it a run.
 //
 // IT COSTS ROOM THAT NOBODY USES YET, so it goes when nobody asks any more, and as soon as the
 // company may have no box beside it: an agent's run may be waiting for that room.
@@ -42,7 +42,8 @@ const (
 	// fetches, and its cell says then why it was not.
 	questionPodMade = 11 * time.Minute
 
-	// questionPodIdle is how long one stands after the last question.
+	// questionPodIdle is how long one stands after the last question, or the last word that
+	// one is on its way: a dashboard says so again after five minutes, while somebody types.
 	questionPodIdle = 10 * time.Minute
 
 	// questionPodLooks is how often a standing one is weighed against the room it takes.
@@ -119,7 +120,8 @@ type questionPods struct {
 	mu sync.Mutex
 	// spec is what the company in force has its boxes made with, nil where it has none here.
 	spec *podSpec
-	// next is the box that the next question gets, and asked when the last one came.
+	// next is the box that the next question gets, and asked when one last came or was said
+	// to be on its way.
 	next  *questionPod
 	asked time.Time
 	// rest is until when none is made ahead, and what questions are told till then, "" where
@@ -202,6 +204,14 @@ func (q *questionPods) claim(cell *sandbox.KubeBoxes, needs harness.BoxNeeds) (*
 	}
 	p.held = true
 	return p, nil
+}
+
+// expect has a box made for a question that is on its way: somebody has Ask Crewlet open.
+func (q *questionPods) expect() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.asked = time.Now()
+	q.makeAhead()
 }
 
 // makeAhead has a box made for the next question, where one may come soon. Under the lock, as
