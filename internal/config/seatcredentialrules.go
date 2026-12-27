@@ -40,8 +40,6 @@ type seatField struct {
 // internal/seataccess holds every registered vendor's catalog to this list.
 func seatFields(kind string) []seatField {
 	switch kind {
-	case "datadog":
-		return []seatField{{"APP_KEY", true}}
 	case "gitlab":
 		return []seatField{{"TOKEN", true}}
 	case "atlassian":
@@ -53,10 +51,6 @@ func seatFields(kind string) []seatField {
 		return []seatField{{"APP_KEY", false}, {"APP_WEBHOOK_SECRET", false}, {"APP_TOKEN", true}}
 	case "cloudflare":
 		return []seatField{{"API_TOKEN", true}}
-	case "expo":
-		// RETIRED_TOKEN is a turned-off seat's token, kept only to see its
-		// robot deleted at Expo, and read by no tool.
-		return []seatField{{"TOKEN", true}, {"RETIRED_TOKEN", false}}
 	case "digitalocean":
 		// RETIRED_TOKEN is a replaced or turned-off seat's token, kept only
 		// until Crewlet's revoke of it at DigitalOcean succeeds, and read by
@@ -235,7 +229,7 @@ func (c *Company) validateSeatCredentials(refs VariableReferences) error {
 			}
 		}
 
-		// A VALUE ONLY THE ENGINE READS (a turned-off Expo robot's token) is
+		// A VALUE ONLY THE ENGINE READS (a replaced DigitalOcean token) is
 		// named nowhere but its own credential position: never a box, a
 		// tool or a setting.
 		mine, atPosition := engineOnly(own), map[string]int{}

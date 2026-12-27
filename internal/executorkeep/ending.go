@@ -208,7 +208,8 @@ type SpentSession struct {
 
 // UnstartedLimit is how many runs in a row may end in a session without starting
 // before one is tried in a fresh session. TWO: one can be a fault that passes,
-// and each more is a turn that fails for the person who asked.
+// and each more is a turn that fails for the person who asked. One its harness refused
+// for what a person can undo counts as both: another would be refused the same way.
 const UnstartedLimit = 2
 
 // Unstarted is how many runs in a row ended in Session before their turn began,

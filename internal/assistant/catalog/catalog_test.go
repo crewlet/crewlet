@@ -40,7 +40,7 @@ func TestTheCatalogueHoldsTogether(t *testing.T) {
 		"comment_on_task", "answer_decision", "set_my_priorities", "mark_inbox",
 		"pause_agent", "resume_agent", "steer_turn", "answer_executor", "create_page",
 		"edit_page", "share_artifact", "unshare_artifact", "post_chat_message",
-		"reply_in_chat_thread", "send_direct_message", "edit_chat_message",
+		"reply_in_chat_thread", "send_direct_message", "hand_over_chat", "edit_chat_message",
 		"delete_chat_message", "update_chat_room", "set_chat_room_members",
 		"leave_chat_room", "propose_page_change", "open_in_app"} {
 		if !names[want] {

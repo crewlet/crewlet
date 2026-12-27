@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/nodelog"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -31,6 +32,9 @@ var lookReads = slices.Concat([]modelpass.Question{
 	{Name: "llm_check", Params: "{key: a model's key}", About: "what the last check of one model found, step by step", Words: "a model's last check"},
 	{Name: "machine_histories", Params: "{}", About: "which servers have a history of their machine, a server that is gone included", Words: "the servers' machines"},
 	{Name: "machine_history", Params: "{node, window: " + words.Or(advisordomain.MachineWindows) + ", until: RFC 3339}", About: "what one server's machine did over the window: processor, memory, disk and network", Words: "a server's machine"},
+	{Name: "node_log", Params: "{node, since, until: RFC 3339, level: " + words.Or(nodelog.Levels) + ", q: words each line holds, limit}", About: "what one server logged in the window, the last hour by default: how many lines have each name, and of the newest when each was logged, what it failed with and what the engine makes of that", Words: "a server's log"},
+	{Name: "node_programs", Params: "{node}", About: "what runs on one server's machine, watched for two seconds: how much processor and memory each program takes, what it reads and writes, whether it waits for a disk, and whose it is, an agent's among them", Words: "a server's programs"},
+	{Name: "node_profile", Params: "{node}", About: "what one server's engine is busy with, watched for five seconds: where in Crewlet's code its processor time and its memory go, which goroutines wait and for what, and what held the locks they waited for", Words: "what a server's engine does"},
 	{Name: "config_entities", Params: "{kind: " + words.Or(configapi.EntityKinds()) + ", id}", About: "one kind of the company's configuration: the ids it has, or the one named as it is set", Words: "the company's configuration"},
 	{Name: "config_diff", Params: "{revision_id}", About: "how one revision of the company's configuration differs from the active one", Words: "a change to the company's configuration"},
 }, advisorReads)

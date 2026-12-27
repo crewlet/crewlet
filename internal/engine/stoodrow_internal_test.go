@@ -96,6 +96,7 @@ func TestANodeWritesOverARowOfItsOwnThatDoesNotDecode(t *testing.T) {
 	logs := captureLogs(t)
 	e, js := aRunningNodeWith(t, nativeCleanupCompany, Options{})
 	ctx, s := t.Context(), e.core.Load().log
+	mustEvict(t, e, "a record for its rows to stand at", "op-gone", "node-gone")
 	s.publishPositions(ctx)
 	bucket, err := js.KeyValue(ctx, "crewlet_statelog_positions")
 	if err != nil {
@@ -112,11 +113,8 @@ func TestANodeWritesOverARowOfItsOwnThatDoesNotDecode(t *testing.T) {
 	s.publishPositions(ctx)
 	s.publishPositions(ctx)
 	row, found, err := s.fleet.PositionsOf(ctx, s.nodeID)
-	stands := false
-	for _, at := range row.Domains {
-		stands = stands || at.Seq > 0 && at.Stood.Seq == at.Seq
-	}
-	if err != nil || !found || !stands {
+	at := row.Domains[worklet.Domain{}.Name()]
+	if err != nil || !found || at.Seq == 0 || at.Stood.Seq != at.Seq {
 		t.Errorf("the node's row is %+v (%v, %v), want it written again with where its rows stand", row, found, err)
 	}
 	said := 0

@@ -161,6 +161,36 @@ func (d *Definition) Levels() []Level {
 	return d.Agent.Access.Levels
 }
 
+// AtLeast reports whether an agent at level has what is there from another level on.
+func (d *Definition) AtLeast(level, from string) bool {
+	if from == "" {
+		return true
+	}
+	has, ok := d.level(level)
+	least, _ := d.level(from)
+	return ok && has >= least
+}
+
+// LevelLabel is what a person calls the level of that value, an empty one being the
+// first.
+func (d *Definition) LevelLabel(value string) string {
+	if i, ok := d.level(value); ok {
+		return d.Levels()[i].Label
+	}
+	return value
+}
+
+// level is where the level of that value stands among them, an empty one being the
+// first.
+func (d *Definition) level(value string) (int, bool) {
+	levels := d.Levels()
+	if value == "" {
+		return 0, len(levels) > 0
+	}
+	i := slices.IndexFunc(levels, func(l Level) bool { return l.Value == value })
+	return i, i >= 0
+}
+
 // Held is the level a check's answer says an account has: the most of those it
 // names, since an account may hold several roles. It is false where the answer
 // names none, which is no level and never the least.

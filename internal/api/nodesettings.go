@@ -96,15 +96,21 @@ func answerNodeSettings(w http.ResponseWriter, r *http.Request, says engine.Node
 // ([RenderNodeRefusal]), whose codes say the same of a node here, but that nothing was asked for that the node
 // may be doing.
 func RenderNodeSettingsRefusal(node string, err error) FleetRefusal {
-	refusal, known := RenderNodeRefusal(node, err)
-	switch {
-	case !known:
+	refusal, known := renderNodeUnasked(node, err)
+	if !known {
 		return FleetRefusal{Status: http.StatusInternalServerError, Code: httpjson.CodeNodeSettingsFailed,
 			Fields: httpjson.Detail{"detail": err.Error(), "hint": "look at that node's log"}}
-	case errors.Is(err, engine.ErrNodeUnanswered), errors.Is(err, engine.ErrNodeStopping):
-		refusal.Fields["hint"] = "ask again in a moment, or ask the node itself at its own address"
 	}
 	return refusal
+}
+
+// renderNodeUnasked is [RenderNodeRefusal] for a node that was only asked what it says of itself.
+func renderNodeUnasked(node string, err error) (FleetRefusal, bool) {
+	refusal, known := RenderNodeRefusal(node, err)
+	if errors.Is(err, engine.ErrNodeUnanswered) || errors.Is(err, engine.ErrNodeStopping) {
+		refusal.Fields["hint"] = "ask again in a moment, or ask the node itself at its own address"
+	}
+	return refusal, known
 }
 
 // renderSettingsRefusal renders why, which a read says and a change is refused with.

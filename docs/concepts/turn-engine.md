@@ -477,6 +477,8 @@ A person watching a turn sometimes sees it heading the wrong way. Stopping it (a
 waiting costs a second turn. A **steer** is the third answer:
 a short note, sent with [`steer_turn`](../reference/api-endpoints.md#steering-a-running-turn),
 that the turn reads at its **next step** and keeps to for the rest of the turn.
+What a person says to every agent in a meet at once is
+[a message of that meet](meets.md#steering-a-meet) instead.
 
 ### Where a turn's notes wait
 

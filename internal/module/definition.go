@@ -49,6 +49,10 @@ type Definition struct {
 	Checks  []Probe
 	Atlas   Atlas
 
+	// Pages are the vendor's own pages a person can be shown the way to. The
+	// first is the one shown where another can't be.
+	Pages []Page
+
 	// Program is nil for a module that is its definition alone.
 	Program *Program
 }
@@ -181,6 +185,9 @@ func (a at) definition() *Definition {
 		},
 		"checks": func(v at) {
 			v.named(maxProbes, func(name string, v at) { d.Checks = append(d.Checks, v.probe(name)) })
+		},
+		"pages": func(v at) {
+			v.named(maxPages, func(name string, v at) { d.Pages = append(d.Pages, v.page(name)) })
 		},
 	}, "format", "name", "version", "title", "summary", "category")
 	return d

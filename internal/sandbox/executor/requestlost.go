@@ -58,16 +58,16 @@ type resender interface{ resent() bool }
 // is in no form this build knows ([lostUnwordedMark]);
 // whether its stream states each one sent again by a field, whether the run
 // said it would hear of one, or its record told of one sent again ([lostHeardMark]),
-// and whether its stream did ([resender]).
+// and whether its stream did ([resender]); and that it sent none ([noneSentMark]).
 type lostSigns struct {
-	streamed, recorded, unanswered, subagentCut, dropped, side, sideUnread, recallLogMissing, unread, unworded, stated, heard, resent bool
+	streamed, recorded, unanswered, subagentCut, dropped, side, sideUnread, recallLogMissing, unread, unworded, stated, heard, resent, noneSent bool
 }
 
 // lostSignsOf is what dec's stream and marks say of the run's lost requests.
 func lostSignsOf(dec Decoder, marks recordMarks) lostSigns {
 	signs := lostSigns{recorded: marks.lost, unanswered: marks.unanswered, dropped: marks.dropped,
 		side: marks.side, sideUnread: marks.sideUnread, recallLogMissing: marks.recallLogMissing, unread: marks.lostUnread,
-		unworded: marks.lostUnworded, heard: marks.lostHeard && !marks.lostUnread}
+		unworded: marks.lostUnworded, heard: marks.lostHeard && !marks.lostUnread, noneSent: marks.noneSent}
 	if ender, ok := dec.(unanswerer); ok {
 		signs.unanswered = signs.unanswered || ender.unanswered()
 	}

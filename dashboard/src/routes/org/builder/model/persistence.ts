@@ -310,10 +310,13 @@ function isFieldChange(v: unknown): v is FieldChange {
   return isRecord(v) && exactKeys(v, ["path"], ["before", "after"]) && isPath(v.path);
 }
 
-function isRouteToChange(v: unknown): boolean {
+function isSeatSettingChange(v: unknown): boolean {
   return (
     isRecord(v) &&
-    exactKeys(v, [], ["before", "after"]) &&
+    exactKeys(v, ["holder", "path", "subject"], ["before", "after"]) &&
+    isNodeKey(v.holder) &&
+    isStringList(v.path) &&
+    typeof v.subject === "string" &&
     isOptionalString(v.before) &&
     isOptionalString(v.after)
   );
@@ -362,12 +365,12 @@ export function isOperation(v: unknown): v is Operation {
       );
     case "remove":
       return (
-        exactKeys(v, ["type", "target", "snapshot", "placedSeats", "placed"], ["routeTo"]) &&
+        exactKeys(v, ["type", "target", "snapshot", "placedSeats", "placed"], ["reassigned"]) &&
         isNodeKey(v.target) &&
         isSnapshot(v.snapshot) &&
         (v.placedSeats === "remove" || v.placedSeats === "keep") &&
         list(v.placed, isSnapshot) &&
-        (v.routeTo === undefined || isRouteToChange(v.routeTo))
+        (v.reassigned === undefined || list(v.reassigned, isSeatSettingChange))
       );
     case "replaceSeat":
       return (
@@ -442,8 +445,6 @@ export function isOperation(v: unknown): v is Operation {
         (v.before === undefined || v.before === null || typeof v.before === "boolean") &&
         typeof v.after === "boolean"
       );
-    case "setDatadogRouteTo":
-      return exactKeys(v, ["type", "change"]) && isRouteToChange(v.change);
     case "updateCompany":
       return exactKeys(v, ["type", "changes"]) && list(v.changes, isFieldChange);
     case "applyTemplate":

@@ -20,16 +20,17 @@ import (
 
 // meetStanding is how an open meet stands for one participant: the number of the
 // message that puts its outcome, 0 for none, whether it waits for that one's word on
-// it, and every other participant in it, nil where nobody asked ([Engine.meetStands]).
-// The zero value is a meet that is over.
+// it, and every other participant in it with the people it asked who have not answered,
+// both nil where nobody asked ([Engine.meetStands]). The zero value is a meet that is over.
 type meetStanding struct {
 	Outcome int
 	Awaits  types.MeetAwaits
 	Others  []builtin.MeetOther
+	Asked   []builtin.MeetAsked
 }
 
-// meetStands is how m stands for its participant key, the others in it read only where
-// others asks for them.
+// meetStands is how m stands for its participant key, the others in it and the people it
+// asked read only where others asks for them.
 func (e *Engine) meetStands(ctx context.Context, m meet.Meet, key string, others bool) meetStanding {
 	if m.ID == uuid.Nil || !m.Open() {
 		return meetStanding{}
@@ -38,12 +39,19 @@ func (e *Engine) meetStands(ctx context.Context, m meet.Meet, key string, others
 	if m.Outcome != nil {
 		stands.Outcome = m.Outcome.Seq
 	}
+	if !others {
+		return stands
+	}
+	now := e.runSteers.now()
+	for _, p := range m.Unanswered() {
+		stands.Asked = append(stands.Asked, builtin.MeetAsked{Name: p.Name, Seq: p.Asked, Late: !now.Before(p.Due())})
+	}
 	for _, p := range m.Participants {
-		if !others || p.Key() == key || p.State != meet.StateJoined && p.State != meet.StateCalled {
+		if p.Key() == key || p.State != meet.StateJoined && p.State != meet.StateCalled {
 			continue
 		}
 		doing := builtin.MeetDoingWaitHere
-		if !p.Waits(e.runSteers.now()) {
+		if !p.Waits(now) {
 			doing = e.memberDoing(ctx, m.ID, p)
 		}
 		stands.Others = append(stands.Others, builtin.MeetOther{Seat: p.Key(), Done: m.IsDone(p), Owes: p.Owes(),

@@ -193,12 +193,6 @@ type Company struct {
 	// Units are the hierarchy, nesting to any depth.
 	Units []Unit `yaml:"units,omitempty" json:"units,omitempty" desc:"The org hierarchy; units nest to any depth."`
 
-	// SeatAccessMigrated are the integrations whose agent seats state their
-	// access per seat ([Company.SeatAccessMigratedFor]). Written by the
-	// engine's migration onto per-seat access, one integration at a time;
-	// the access pass for an integration not listed acts on no seat.
-	SeatAccessMigrated []string `yaml:"seat_access_migrated,omitempty" json:"seat_access_migrated,omitempty" desc:"Integrations whose agent seats state their access per seat. Written by the engine's migration."`
-
 	// attached are the definitions [Company.AttachModules] read. No part of
 	// the document: each process reads its own.
 	attached map[string]attachedModule
@@ -534,57 +528,13 @@ func (c *Company) validateRunnable(o *org.Organization) error {
 	// takes a seat handle or module.NoAgent, so a seat of that name would be
 	// silenced by its own name; only here is it caught, as whoever reads the
 	// setting sees the two as one string.
-	//
-	// AND THE FALLBACK MUST NAME SOMEBODY WHO CAN BE WOKEN. `route_to` is the
-	// only routing floor, and it fails silently on a handle no seat has (one
-	// `notification_undeliverable` warning per untagged alert, for ever) and on
-	// a HUMAN seat (dropped as a self-action). Only here can either be caught:
-	// the parser does not consult the roster (a bad monitor TAG must stay
-	// visible as the typo it is), and the setup form is one of three write
-	// paths.
-	fallback := ""
-	if dd := c.Integrations.Datadog; dd != nil && dd.Enabled {
-		fallback = strings.TrimSpace(dd.RouteTo)
-	}
-	agents, handles := 0, make([]string, 0, 8)
-	routed := false
 	for role, path := range c.EachRole() {
-		seat := role.Seat()
-		if seat.Handle() == module.NoAgent {
+		if role.Seat().Handle() == module.NoAgent {
 			p.add(at(path, "handle"), ErrUnknownValue,
 				"a seat cannot be called %q: it is what an integration's settings "+
 					"mean by nobody, so a seat of that name would be silenced by "+
 					"its own handle. %q derives that handle from its name",
 				module.NoAgent, role.Name)
-		}
-		if !seat.IsAgent() {
-			continue
-		}
-		agents++
-		handles = append(handles, seat.Handle())
-		if seat.Handle() == fallback {
-			routed = true
-		}
-	}
-	if fallback != "" && fallback != DatadogIgnore && !routed {
-		switch {
-		case !org.ValidHandle(fallback):
-			p.add(field("integrations.datadog.route_to"), ErrUnknownValue,
-				"%q is not a seat handle: a handle is lowercase letters, "+
-					"digits and hyphens starting with a letter or digit, so "+
-					"this names no seat and every untagged alert is verified, "+
-					"counted and delivered to nobody", fallback)
-		case agents == 0:
-			p.add(field("integrations.datadog.route_to"), ErrUnknownValue,
-				"%q names no seat: this company declares no agent seat at all, "+
-					"so there is nobody an untagged alert can wake", fallback)
-		default:
-			p.add(field("integrations.datadog.route_to"), ErrUnknownValue,
-				"%q is not an agent seat in this company. An alert naming no "+
-					"owner wakes this handle, and one that resolves to nothing "+
-					"(or to a human seat, which is dropped as a self-action) "+
-					"is coverage that is not there. The agent seats are: %s",
-				fallback, strings.Join(handles, ", "))
 		}
 	}
 
@@ -1193,12 +1143,8 @@ func (c *Company) DeclaresIntegration(surface string) bool {
 		return in.GitHub != nil
 	case "gitlab":
 		return in.GitLab != nil
-	case "datadog":
-		return in.Datadog != nil
 	case "cloudflare":
 		return in.Cloudflare != nil
-	case "expo":
-		return in.Expo != nil
 	case "digitalocean":
 		return in.DigitalOcean != nil
 	case "scaleway":

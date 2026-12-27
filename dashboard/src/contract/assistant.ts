@@ -727,6 +727,7 @@ type AssistantPhrase = AssistantPart[];
 interface AssistantReceipt {
   summary: AssistantPhrase;
   position?: string;
+  /** Where it takes the person who approved it, which their tab opens at once. */
   open?: AssistantLink;
 }
 

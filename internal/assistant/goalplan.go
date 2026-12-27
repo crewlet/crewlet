@@ -66,7 +66,8 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 	}
 	step := s.t.stepStart(tool, args, s.cardOptions(ctx), nil, "")
 	goal := plan.Goal{ID: uuid.New(), Title: catalog.Args(args).String("title"), Steps: steps,
-		Said: s.personSaid(t), Taint: s.t.taint(), Binder: &binder{s: s, values: map[string]outside.Values{}}}
+		Said: s.personSaid(t), Taint: s.t.taint(), Vendors: s.t.svc.vendors(),
+		Binder: &binder{s: s, values: map[string]outside.Values{}}}
 	var card wire.PlanCard
 	var state assistantdomain.PlanState
 	// THE STEPS A REVISION ADDS OR CHANGES, which wait for the person's press
@@ -226,7 +227,8 @@ func (s *surface) adjustWith(ctx context.Context, tool catalog.Tool, args map[st
 	// own page read labels the adjustment.
 	s.t.toldOf(prev.Taint)
 	goal := plan.Goal{ID: prev.PlanID, Title: prev.Title, Said: s.personSaid(t), Taint: s.t.taint(),
-		Binder: &binder{s: s, values: map[string]outside.Values{}}, Retired: plan.Retired(t, prev.PlanID)}
+		Vendors: s.t.svc.vendors(),
+		Binder:  &binder{s: s, values: map[string]outside.Values{}}, Retired: plan.Retired(t, prev.PlanID)}
 	state := t.Plans[prev.PlanID]
 	var card wire.PlanCard
 	var changed []string
@@ -890,7 +892,7 @@ func changeSummary(tool catalog.Tool, args map[string]any, o cards.Options) stri
 // company's values read as the person, refused where the company holds
 // nothing that page takes.
 func (b *binder) Outside(ctx context.Context, open map[string]any) (*wire.OpenOutsideCard, error) {
-	vendor, target, which, err := catalog.OutsideCall(open)
+	vendor, target, which, err := catalog.OutsideCall(b.s.t.svc.vendors(), open)
 	if err != nil {
 		return nil, err
 	}
@@ -941,7 +943,7 @@ func (b *binder) valuesOf(ctx context.Context, kind string) outside.Values {
 		return v
 	}
 	values := outside.Values{}
-	if req := catalog.PlacesRead(kind); req != nil {
+	if req := catalog.PlacesRead(b.s.t.svc.vendors(), kind); req != nil {
 		if got, err := b.s.t.svc.dispatcher.Do(ctx, b.s.t.read, *req); err == nil && cards.Permitted(got.Status) {
 			if read, err := catalog.PlacesValues(got.Body); err == nil {
 				values = read
@@ -1019,7 +1021,7 @@ func setupUnread(kind string, resp exec.Response) string {
 // Bound implements [plan.Binder]: value is an address under one of the
 // company's own pages at integration's vendor, not only its home.
 func (b *binder) Bound(ctx context.Context, kind, value string) bool {
-	vendor, ok := outside.VendorOf(kind)
+	vendor, ok := b.s.t.svc.vendors().Vendor(kind)
 	if !ok {
 		return false
 	}

@@ -230,13 +230,13 @@ test("every docs section a lane links to is a heading on that page", () => {
 // the card while its own surface drew amber below it.
 test("a disconnect in progress offers nothing", () => {
   const going = entryState(
-    CATALOG.find((e) => e.key === "datadog")!,
+    CATALOG.find((e) => e.key === "gitlab")!,
     rowsOf({
-      key: "datadog",
+      key: "gitlab",
       configured: true,
       reconcile: { phase: "ready", disconnecting: true },
     }),
-    rolled("datadog", "not_connected", "Disconnecting"),
+    rolled("gitlab", "not_connected", "Disconnecting"),
   );
   expect([going.tag, going.tone, going.busy]).toEqual(["Disconnecting", "warning", true]);
 });
@@ -501,22 +501,22 @@ test("a per-seat vendor becomes one section per agent", () => {
   expect(sections.map((s) => s.name)).toEqual(["SRE Lead", "CTO"]);
 });
 
-// AND AN INFORMATIONAL ROSTER DOES NOT. A Datadog seat holds a credential
-// written in its mcp_env, which this dialog does not edit: splitting the form
+// AND AN INFORMATIONAL ROSTER DOES NOT. A GitLab seat holds a credential
+// the engine sealed for it, which this dialog does not edit: splitting the form
 // into one section per agent gave every one of them a copy of the company's
 // own fields to fill in.
 test("an informational roster stays one section", () => {
-  const datadog = CATALOG.find((e) => e.key === "datadog")!;
+  const gitlab = CATALOG.find((e) => e.key === "gitlab")!;
   const tool = toolState({
-    key: "datadog",
+    key: "gitlab",
     configured: true,
     seats: [
       { handle: "sre-lead", name: "SRE Lead", requirements: [], satisfied: true },
       { handle: "cto", name: "CTO", requirements: [], satisfied: false },
     ],
   });
-  const sections = sectionsFor(datadog, new Map([["datadog", tool]]));
-  expect(sections.map((s) => s.name)).toEqual(["Datadog"]);
+  const sections = sectionsFor(gitlab, new Map([["gitlab", tool]]));
+  expect(sections.map((s) => s.name)).toEqual(["GitLab"]);
   expect(sections.map((s) => s.seat)).toEqual([undefined]);
 });
 
@@ -592,7 +592,7 @@ test("a per-seat app leaves the work to the agent's own row", () => {
     state,
     [
       toolState({
-        key: "datadog",
+        key: "gitlab",
         configured: true,
         satisfied: true,
         seats: [{ handle: "cto", requirements: [], satisfied: false }],

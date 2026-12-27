@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/panics"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/version"
 )
@@ -320,7 +321,7 @@ var (
 
 const (
 	modulePath   = "github.com/crewlet/crewlet"
-	modulePrefix = modulePath + "/"
+	modulePrefix = panics.ModulePrefix
 	maxSiteBytes = 200
 	// mainStamp starts the version the image of `main` is stamped with.
 	mainStamp = "main-"

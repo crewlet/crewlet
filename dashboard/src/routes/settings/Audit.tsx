@@ -1312,8 +1312,8 @@ function AuditTrail() {
             the read the download is about to make — and said nothing either
             way; `DownloadButton` waits a task and says what happened. */}
         {/* FOLDED INTO "MORE" ON A PHONE (`usePageMenu`, below): beside the
-            window's five choices, the bar's "…" and Ask, it was cut to a
-            faded "Expo" under the menu at 390px. */}
+            window's five choices, the bar's "…" and Ask, its label is cut
+            short under the menu at 390px. */}
         <span className="page-action-folds">
           {exportHeld?.withheld ? (
             <Button

@@ -50,7 +50,7 @@ func TestAnAskNothingWaitsOnIsDropped(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.source.set(world(t, t0, originA), nil)
-	for _, kind := range []integration.Kind{integration.KindCloudflare, integration.KindDatadog} {
+	for _, kind := range []integration.Kind{integration.KindCloudflare, integration.KindGoogleCloud} {
 		if err := h.store.Ask(t.Context(), kind, collect.Request{RequestedAt: t0.Add(-time.Minute)}); err != nil {
 			t.Fatal(err)
 		}
@@ -118,15 +118,15 @@ func TestTheReportDescribesEverySourceTheCompanyConnects(t *testing.T) {
 	standings := map[integration.Kind]collect.Status{
 		integration.KindCloudflare: {LastAttemptAt: t0, Completed: true, LastCompleteAt: t0, Entries: 7, Calls: 4,
 			Withheld: 1, Digest: "ab", Missed: 3},
-		integration.KindDatadog: {LastAttemptAt: t0, Completed: true, LastCompleteAt: t0,
+		integration.KindGoogleCloud: {LastAttemptAt: t0, Completed: true, LastCompleteAt: t0,
 			Unread: []collect.Finding{{Part: "monitors", Detail: "Grant monitors_read."}}},
 		integration.KindGitHub: {LastAttemptAt: t0, LastCompleteAt: t0.Add(-time.Hour), LastError: "boom"},
 	}
 	asked := map[integration.Kind]collect.Request{
-		integration.KindCloudflare: {RequestedAt: t0.Add(time.Minute), By: "ada"},
-		integration.KindDatadog:    {RequestedAt: t0.Add(-time.Minute), By: "ada"},
+		integration.KindCloudflare:  {RequestedAt: t0.Add(time.Minute), By: "ada"},
+		integration.KindGoogleCloud: {RequestedAt: t0.Add(-time.Minute), By: "ada"},
 	}
-	kinds := []integration.Kind{integration.KindSSH, integration.KindGitHub, integration.KindDatadog,
+	kinds := []integration.Kind{integration.KindSSH, integration.KindGitHub, integration.KindGoogleCloud,
 		integration.KindCloudflare}
 	got := collect.Describe(kinds, standings, asked, time.Hour, now)
 	if got.RefreshIntervalSeconds != 3600 || got.RefreshFloorSeconds != 300 {
@@ -140,7 +140,7 @@ func TestTheReportDescribesEverySourceTheCompanyConnects(t *testing.T) {
 		}
 	}
 	want := map[integration.Kind]collect.State{
-		integration.KindCloudflare: collect.StateRead, integration.KindDatadog: collect.StatePartial,
+		integration.KindCloudflare: collect.StateRead, integration.KindGoogleCloud: collect.StatePartial,
 		integration.KindGitHub: collect.StateFailed, integration.KindSSH: collect.StateNever,
 	}
 	for kind, state := range want {
@@ -156,10 +156,10 @@ func TestTheReportDescribesEverySourceTheCompanyConnects(t *testing.T) {
 		!cf.RefreshableAt.Equal(t0.Add(collect.RefreshFloor)) || !cf.NextReadAt.Equal(t0.Add(time.Hour)) {
 		t.Errorf("cloudflare's ask and next read = %+v", cf)
 	}
-	if dd := got.Sources[1]; !dd.RefreshRequestedAt.IsZero() {
-		t.Errorf("an ask made before the last read still waits: %+v", dd)
+	if gcp := got.Sources[2]; !gcp.RefreshRequestedAt.IsZero() {
+		t.Errorf("an ask made before the last read still waits: %+v", gcp)
 	}
-	if gh := got.Sources[2]; !gh.NextReadAt.Equal(t0.Add(collect.RetryAfter)) || gh.LastError != "boom" {
+	if gh := got.Sources[1]; !gh.NextReadAt.Equal(t0.Add(collect.RetryAfter)) || gh.LastError != "boom" {
 		t.Errorf("a failed source is retried at %v with %q", gh.NextReadAt, gh.LastError)
 	}
 	if ssh := got.Sources[3]; !ssh.NextReadAt.IsZero() || !ssh.RefreshableAt.IsZero() || ssh.Unread == nil ||

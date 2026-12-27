@@ -4,7 +4,6 @@ import (
 	"errors"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/crewlet/crewlet/internal/config"
 )
@@ -24,11 +23,6 @@ var ErrNoCloudflareLevel = errors.New("the token's permissions are not those of 
 var ErrNoGoogleCloudLevel = errors.New("the agent's roles are not one Google Cloud level on every project: " +
 	"save the level it should hold here, and Crewlet sets its roles to that")
 
-// ErrNoExpoLevel refuses keeping an Expo robot's permissions when they are no
-// level's: a seat names a level, and none of them holds what it holds.
-var ErrNoExpoLevel = errors.New("the robot's Expo permissions match no level: " +
-	"save the level it should hold here, and Crewlet moves it to that")
-
 // ErrNoDigitalOceanLevel refuses keeping a DigitalOcean token's scopes when
 // they are no level's: DigitalOcean cannot change a token's scopes, so the seat
 // needs a token made with a level's scopes.
@@ -39,12 +33,6 @@ var ErrNoDigitalOceanLevel = errors.New("the token's DigitalOcean scopes match n
 // level's: a seat names a level, and none of them is what it holds.
 var ErrNoAWSLevel = errors.New("the role's AWS policies match no level: " +
 	"save the level it should hold here, and Crewlet attaches that level's policies")
-
-// ErrSeveralRoles refuses keeping a Datadog account's roles when it holds more
-// than one: a seat names one role, and keeping one of several would take the
-// others away.
-var ErrSeveralRoles = errors.New("the account holds several Datadog roles, and an agent " +
-	"holds one: leave it one role at Datadog, or save the role it should hold here")
 
 // KeptAccess is one seat's lane as the vendor holds it, in the document's
 // terms: what "Keep the vendor's setting" (after drift, D2) and "Keep off"
@@ -65,19 +53,9 @@ func KeptAccess(lane Lane, want Desired, have Observed) (Desired, error) {
 	switch lane {
 	case LaneGitHub:
 		kept.Permissions = maps.Clone(have.Permissions)
-	case LaneDatadog:
-		if len(strings.Fields(have.Level)) > 1 {
-			return Desired{}, ErrSeveralRoles
-		}
-		kept.Level = have.Level
 	case LaneCloudflare:
 		if !slices.Contains(config.CloudflareLevels(), have.Level) {
 			return Desired{}, ErrNoCloudflareLevel
-		}
-		kept.Level = have.Level
-	case LaneExpo:
-		if !slices.Contains(config.ExpoLevels(), have.Level) {
-			return Desired{}, ErrNoExpoLevel
 		}
 		kept.Level = have.Level
 	case LaneDigitalOcean:

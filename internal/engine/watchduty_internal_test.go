@@ -18,8 +18,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
-	"github.com/crewlet/crewlet/internal/datadog"
-	"github.com/crewlet/crewlet/internal/expo"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/googleauth"
@@ -228,11 +226,9 @@ func TestAVendorsRateLimitIsToldFromItsOtherRefusals(t *testing.T) {
 		&github.APIError{Status: http.StatusForbidden, RateLimited: true}:     true,
 		&github.APIError{Status: http.StatusForbidden}:                        false,
 		fmt.Errorf("check: probe: %w", &googleauth.APIError{Status: limited}): true,
-		fmt.Errorf("expo: read: %w", &expo.APIError{Status: limited}):         true,
 		&cloudflare.APIError{Status: limited}:                                 true,
-		&datadog.APIError{Status: limited}:                                    true,
 		&cloudflare.APIError{Status: http.StatusForbidden}:                    false,
-		errors.New("datadog: 429 Too Many Requests, said in words only"):      false,
+		errors.New("cloudflare: 429 Too Many Requests, said in words only"):   false,
 	} {
 		if got := watchRateLimited(err); got != want {
 			t.Errorf("watchRateLimited(%v) = %v, want %v", err, got, want)

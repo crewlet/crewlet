@@ -18,6 +18,16 @@
   - `internal/accessdomain.TestAGrowthActHoldsOneAnswerAndOneOutcome`
   - `internal/googlegrowth.TestTwoAppliesOnOneTargetMakeOneCall`
   - `internal/googlegrowth.TestAHeldCallsAnswerIsRecordedBeforeItActs`
+  - `internal/agent/builtin.TestAModulesCallIsHeldForAnAdministrator`
+  - `internal/agent/builtin.TestAnAllowedCallIsMadeAsItWasRead`
+  - `internal/agent/builtin.TestAnAllowedCallThatChangedIsNotMade`
+  - `internal/module/plan.TestAnAllowedCallIsKnownByWhatItSends`
+  - `internal/module/call.TestWhatIsDrawnIsWhatIsSent`
+  - `internal/module/ask.TestAPlanNobodyCouldAllowIsNone`
+  - `internal/agent/builtin.TestAPlannedCallIsHeldForWhatItIs`
+  - `internal/agent/builtin.TestAnAllowedPlanIsMadeUnderItsAccountsLease`
+  - `internal/agent/builtin.TestAPlanThatMovedIsNotMade`
+  - `internal/engine.TestAProgramsPlanIsSentAsItWasAllowed`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -28,7 +38,7 @@ setup and policies, or an irreversible change) is a held call, answered Allow
 once or Deny by a person holding admin, present, at a fresh step-up.** It is
 the ssh_operate held call (ADR-0077) with approvers `admin`: never the seat's
 lead, a person a list names, a delegate, a machine credential or the
-assistant. Its acts, `ad_spend`, `public_post` and `account_admin`, are never
+assistant. Its acts, `spend`, `public_post` and `account_admin`, are never
 delegable, and the document refuses a delegated-decisions rule naming one. A
 block's `approvers` only route the question. The approval binds the digest of
 the exact vendor operation and of the target's before-state; the call is made
@@ -42,6 +52,18 @@ hold (Google Analytics' BigQuery exports), is admin rather than spend. Pausing a
 recorded, since a brake must not wait on a step-up and its undo is a decision.
 The access log records every step: an operate call made, and a held call's
 ask, its one answer and its one outcome.
+
+**So is a call of an installed module's tool whose definition says `asks`**,
+with one of the three acts. Its approval binds the plan of the call: the exact
+requests and, where the module's program makes them, every word it has for
+them (the values before and after, a text somebody will read) and the facts it
+went by. The plan is made as the agent asks, which is what the administrator
+reads, and again once they allowed it, a program's under the account's apply
+lease; where the two differ, or the module's version does, nothing is sent.
+Which of its tools ask is the module's own word, and so is what a program says
+of one call, up to the act its tool names: one that comes to more is refused,
+and one that comes to operate is made at once. Whoever installs the module is
+told of each such tool, and again where an update has one ask about fewer calls.
 
 ## Why the obvious alternative is wrong
 

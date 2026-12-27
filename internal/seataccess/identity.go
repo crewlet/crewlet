@@ -143,7 +143,7 @@ type IdentitySpec struct {
 
 	// Company is whether a seat may use the company's identity at all: false
 	// where each seat's identity is its own by construction (a Google growth
-	// identity, an Expo robot), so `identity` is never written there.
+	// identity, an App Store Connect key), so `identity` is never written there.
 	Company bool
 
 	// Name is the vendor's rule for the name Crewlet gives the identity.

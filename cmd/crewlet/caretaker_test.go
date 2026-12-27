@@ -146,11 +146,11 @@ func (n *wholeNode) ends(how string) {
 // why to an admin and to whoever waits for the restart that led to it. A command that works
 // while the engine is down works beside it. Whoever has put right what it failed at has it
 // started there, and waits for the node as after a restart. Told once more, the engine that runs
-// by then is left as it is.
+// by then is left as it is. What the node logged is read there all the while.
 //
 // Mutation: let the node end with its engine, hold the store, start the caretaker under
-// another name, go on waiting for a node whose engine can't run, take no order there, or start
-// an engine that runs once more.
+// another name, go on waiting for a node whose engine can't run, take no order there, start
+// an engine that runs once more, or leave the engine or what stands in for it without the log.
 func TestANodeWhoseEngineFailsAnswers(t *testing.T) {
 	node := runsNode(t)
 	cfg, url := node.cfg, node.url
@@ -191,6 +191,9 @@ func TestANodeWhoseEngineFailsAnswers(t *testing.T) {
 	if said, stderr, err := configCmd(t, cfg, "import", node.company); err != nil || !strings.Contains(said, "nothing imported") {
 		t.Errorf("a command beside a node whose engine can't run = %v, said %q\n%s", err, said, stderr)
 	}
+	if said, stderr, err := cli(t, "fleet", "log", "cli-test", cfg, "-words", "run_failed"); err != nil || !strings.Contains(said, why) {
+		t.Errorf("the log of a node whose engine can't run = %v, said %q, want why\n%s", err, said, stderr)
+	}
 
 	if err := os.WriteFile(cfg, written, 0o600); err != nil {
 		t.Fatal(err)
@@ -202,6 +205,9 @@ func TestANodeWhoseEngineFailsAnswers(t *testing.T) {
 	}
 	if said, err := node.told("start"); err != nil || said != runs {
 		t.Errorf("a node that runs, told to start = %v, said %q, want %q", err, said, runs)
+	}
+	if said, stderr, err := cli(t, "fleet", "log", "cli-test", cfg, "-words", "engine_started"); err != nil || strings.Count(said, "engine_started") < 2 {
+		t.Errorf("the log of a node that runs again = %v, said %q, want both its starts\n%s", err, said, stderr)
 	}
 	node.ends("runs again")
 }

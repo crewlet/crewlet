@@ -52,6 +52,11 @@ type Meet struct {
 	Budget int `json:"budget"`
 	Used   int `json:"used"`
 
+	// People is who spoke in it from outside it, and Steered how many messages
+	// people sent it.
+	People  []MeetPerson `json:"people,omitempty"`
+	Steered int          `json:"steered,omitempty"`
+
 	ClosedBy    string `json:"closed_by,omitempty"`
 	CloseReason string `json:"close_reason,omitempty"`
 	// Outcome is the outcome standing in it, nil while nobody has put one.
@@ -120,6 +125,22 @@ type MeetWaiting struct {
 	Until time.Time `json:"until,omitzero"`
 }
 
+// MeetPerson is a person who spoke in a meet, never one of its participants: under
+// their seat's handle, or their login where they hold none, which Kind tells apart.
+type MeetPerson struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+	// Spoke is the number of their last message, At when they sent it and Request
+	// the request that did.
+	Spoke   int       `json:"spoke"`
+	At      time.Time `json:"at"`
+	Request uuid.UUID `json:"request"`
+	// Asked is the number of the last message that asked them for an answer since,
+	// and AskedAt when it was sent.
+	Asked   int       `json:"asked,omitempty"`
+	AskedAt time.Time `json:"asked_at,omitzero"`
+}
+
 // MeetOutcome is the outcome standing in a meet: the number of the message that
 // says it, its writer by its PLACE in [Meet.Participants], as a [MeetWord] names
 // one, and when.
@@ -178,6 +199,10 @@ func (m Meet) Clone() Meet {
 			p.Waiting = &waiting
 		}
 	}
+	m.People = slices.Clone(m.People)
+	for i := range m.People {
+		m.People[i].At, m.People[i].AskedAt = m.People[i].At.UTC(), utcOrZero(m.People[i].AskedAt)
+	}
 	m.Unsent = slices.Clone(m.Unsent)
 	for i := range m.Unsent {
 		m.Unsent[i].At = m.Unsent[i].At.UTC()
@@ -222,6 +247,10 @@ const MaxMeetIDBytes = 64
 // says again.
 const MaxMeetUnsent = 10
 
+// MaxMeetPeople is the most people a meet's record names: what its widest has room
+// for. For room internal/meet lets go the one who spoke longest ago.
+const MaxMeetPeople = 4
+
 // MaxMeetSeq is the most a message's number takes: ten digits, where no meet comes
 // near four, its members having a budget of sixteen. Each participant holds five such
 // numbers, and the widest record must fit its key's class.
@@ -264,8 +293,14 @@ func (m Meet) Check() error {
 	case len(m.Unsent) > MaxMeetUnsent:
 		return fmt.Errorf("%w: a meet of %d words unsent, past the %d it holds", ErrValueTooLarge,
 			len(m.Unsent), MaxMeetUnsent)
+	case len(m.People) > MaxMeetPeople:
+		return fmt.Errorf("%w: a meet naming %d people, past the %d it holds", ErrValueTooLarge, len(m.People),
+			MaxMeetPeople)
 	}
 	if err := holdSeq("a meet", "last message", m.Seq); err != nil {
+		return err
+	}
+	if err := holdSeq("a meet", "count of messages from people", m.Steered); err != nil {
 		return err
 	}
 	if o := m.Outcome; o != nil {
@@ -317,12 +352,31 @@ func (m Meet) Check() error {
 		}
 		seen[key] = true
 	}
+	for _, p := range m.People {
+		if err := p.check(); err != nil {
+			return err
+		}
+	}
 	for _, w := range m.Unsent {
 		if err := w.check(len(m.Participants)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// check refuses a person with a field past its bound as stored.
+func (p MeetPerson) check() error {
+	if err := holdField("a meet's person", "kind", p.Kind, MaxMeetCodeBytes); err != nil {
+		return err
+	}
+	if err := holdField("a meet's person", "name", p.Name, iam.MaxLogin); err != nil {
+		return err
+	}
+	if err := holdSeq("a meet's person", "last message spoken", p.Spoke); err != nil {
+		return err
+	}
+	return holdSeq("a meet's person", "last message asking them", p.Asked)
 }
 
 // check refuses a word that names a place past the meet's participants, or has
