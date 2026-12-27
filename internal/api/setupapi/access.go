@@ -721,15 +721,15 @@ func accessSavePolicy() authz.Policy {
 // route refuses such a kind with, and what it declares ([authz.Absent]).
 const accessElsewhere = "an agent's access is set on an integration that manages one " +
 	"account per agent (slack, atlassian for Jira and Confluence, github, " +
-	"gitlab, datadog, cloudflare, expo, digitalocean, scaleway, aws, google_cloud, ssh, google_analytics, admob, " +
+	"gitlab, datadog, cloudflare, digitalocean, scaleway, aws, google_cloud, ssh, google_analytics, admob, " +
 	"adsense, google_ads, search_console, google_play, and every connected module); connect one with POST " +
 	"/setup/integrations/{kind}/inputs first"
 
 // accessAct serves POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/{action}.
 //
 // Every action but `keep` is an ask carried by a sync, which none of them can
-// come from otherwise: a rotate, a remove, a turn back on, a retry, a re-read
-// after a person's step at the vendor, and a person keeping an account there. `keep` writes the vendor's state
+// come from otherwise: a rotate, a remove, a turn back on, a retry, and a
+// re-read after a person's step at the vendor. `keep` writes the vendor's state
 // into the document as a revision, so nothing is restored.
 func (s *Service) accessAct(w http.ResponseWriter, r *http.Request) {
 	kind, handle, lane, ok := accessSeat(w, r)
@@ -740,7 +740,7 @@ func (s *Service) accessAct(w http.ResponseWriter, r *http.Request) {
 	if !action.Valid() {
 		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNotFound, map[string]string{
 			"detail": "no seat action " + string(action),
-			"hint":   "one of rotate, remove, keep, restore, retry, done, release",
+			"hint":   "one of " + words.Or(seataccess.SeatActions()),
 		})
 		return
 	}
@@ -805,25 +805,6 @@ func (s *Service) accessAct(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ask.Reenable = true
-	case seataccess.ActionRelease:
-		// ONLY A LANE WHOSE ACCOUNT IS WORTH KEEPING, and only a step waiting
-		// for its deletion: the person's choice, recorded below.
-		if !offerOf(q.Company, current, lane).Releasable {
-			httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalidInput, map[string]string{
-				"detail": string(lane) + " keeps nothing at the vendor a person may choose to keep",
-				"hint":   "delete the old credential at the vendor; the row clears once it stops working",
-			})
-			return
-		}
-		if sync := held.Sync; sync == nil || sync.Outcome != seataccess.OutcomeWaiting ||
-			sync.Error == nil || sync.Error.Step != seataccess.VerbRemove {
-			httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalidInput, map[string]string{
-				"detail": seat.Handle + " is not waiting for its account to be deleted at the vendor",
-				"hint":   "keep an account only when the row asks you to delete it",
-			})
-			return
-		}
-		ask.Release = true
 	}
 	// A RETRY AND A RE-READ ASK NOTHING: they run the sync for the one seat.
 	var asks []SeatAsk

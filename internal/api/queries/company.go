@@ -381,18 +381,8 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		}
 		add("scaleway", in.Scaleway.Enabled, nil, map[string]any{"organization_id": org})
 	}
-	if in.Expo != nil {
-		// PROVISIONING ONLY, like atlassian below: the provisioner token
-		// creates agents' robots and no delivery arrives, so there is no
-		// delivery secret to report. The account is what the row names.
-		var account string
-		if in.Expo.Provisioning != nil {
-			account = in.Expo.Provisioning.AccountName
-		}
-		add("expo", in.Expo.Enabled, nil, map[string]any{"account_name": account})
-	}
 	if in.DigitalOcean != nil {
-		// PROVISIONING ONLY, like expo above: a person pastes each agent's
+		// PROVISIONING ONLY, like atlassian below: a person pastes each agent's
 		// token, which the engine checks and seals, and no delivery arrives,
 		// so there is no delivery secret to report. The team is what the row
 		// names, as written in the document.
@@ -412,7 +402,7 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		add("aws", in.AWS.Enabled, nil, map[string]any{"slug": slug, "home_region": region})
 	}
 	if in.GoogleCloud.Started() {
-		// PROVISIONING ALONE, like Expo's: nothing arrives from Google, so
+		// PROVISIONING ALONE, like Scaleway's: nothing arrives from Google, so
 		// there is no delivery secret. The identity project, which holds
 		// every agent's account, is what the row names.
 		var project string

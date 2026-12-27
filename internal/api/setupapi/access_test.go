@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // fakeAccess is the engine's per-seat access as a case scripts it: an answer
@@ -198,8 +199,8 @@ func (f *fakeAccess) HandIn(_ context.Context, _ setupapi.AccessQuery, handle st
 		return seataccess.HandedIn{}, f.handInErr
 	}
 	return seataccess.HandedIn{Verdict: setup.Works("Works. The token is sealed for this agent.",
-		setup.Fact{Label: "Robot", Value: "crewlet-acme-" + handle}),
-		Account: "crewlet-acme-" + handle, AccountID: "robot-1", Label: value[:min(8, len(value))] + "…"}, nil
+		setup.Fact{Label: "Account", Value: "crewlet-acme-" + handle}),
+		Account: "crewlet-acme-" + handle, AccountID: "account-1", Label: value[:min(8, len(value))] + "…"}, nil
 }
 
 func (f *fakeAccess) lastSync(t *testing.T) setupapi.AccessSync {
@@ -538,6 +539,10 @@ func TestTheSeatActions(t *testing.T) {
 	if got := act("sre-lead", "remove"); got["error"] != string(httpjson.CodeSeatStillOn) {
 		t.Errorf("remove while on = %v", got)
 	}
+	if got := act("sre-lead", "release"); got["status"] != float64(http.StatusNotFound) ||
+		got["hint"] != "One of "+words.Or(seataccess.SeatActions())+"." {
+		t.Errorf("an action nobody knows = %v", got)
+	}
 	if got := act("cto", "remove"); got["status"] != float64(http.StatusOK) {
 		t.Fatalf("remove while off = %v", got)
 	}
@@ -724,14 +729,14 @@ func TestASlackInstallLinkIsMintedOnlyWhileWaiting(t *testing.T) {
 	}
 }
 
-// expoCompany is a company with Expo connected and its QA agent on.
-const expoCompany = `{
+// digitaloceanCompany is a company with DigitalOcean connected and its QA agent on.
+const digitaloceanCompany = `{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "integrations": {"expo": {"enabled": true, "provisioning": {"account_name": "example-org"}}},
+  "integrations": {"digitalocean": {"enabled": true, "provisioning": {"team": "Example Team"}}},
   "roles": [
     {"name": "QA", "handle": "qa", "llm": "zulu",
-     "integrations": {"expo": {"enabled": true, "level": "runner"}}}
+     "integrations": {"digitalocean": {"enabled": true, "level": "operate"}}}
   ]
 }`
 
@@ -740,8 +745,8 @@ const expoCompany = `{
 func TestAPastedCredentialIsCheckedBesideItsField(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
-	s.seedDocument(t, expoCompany)
-	const path = "/setup/integrations/expo/access/seats/qa/expo/credential"
+	s.seedDocument(t, digitaloceanCompany)
+	const path = "/setup/integrations/digitalocean/access/seats/qa/digitalocean/credential"
 	res := s.do(t, http.MethodPost, path, `{"value": "fake-good-token"}`, nil)
 	body := decode(t, res)
 	verdict, _ := body["verdict"].(map[string]any)
@@ -751,12 +756,12 @@ func TestAPastedCredentialIsCheckedBesideItsField(t *testing.T) {
 	if facts, _ := verdict["facts"].([]any); len(facts) != 1 {
 		t.Errorf("a good paste's facts = %v", verdict["facts"])
 	}
-	if len(s.access.handIns) != 1 || s.access.handIns[0] != "qa/expo=fake-good-token" {
+	if len(s.access.handIns) != 1 || s.access.handIns[0] != "qa/digitalocean=fake-good-token" {
 		t.Fatalf("hand-ins = %v", s.access.handIns)
 	}
 	for _, tc := range []struct{ name, body, says string }{
 		{"empty", `{"value": "  "}`, "Paste the token"},
-		{"a reference", `{"value": "${EXPO_TOKEN_QA}"}`, "not a ${VAR} reference"},
+		{"a reference", `{"value": "${DIGITALOCEAN_TOKEN_QA}"}`, "not a ${VAR} reference"},
 		{"a wrapped paste", `{"value": "fake-good\ntoken"}`, "line break"},
 		{"an invisible character", `{"value": "fake-good\u200btoken"}`, "invisible character"},
 	} {
@@ -773,7 +778,7 @@ func TestAPastedCredentialIsCheckedBesideItsField(t *testing.T) {
 	if len(s.access.handIns) != 1 {
 		t.Errorf("a refused paste reached the engine: %v", s.access.handIns)
 	}
-	if res := s.do(t, http.MethodPost, "/setup/integrations/expo/access/seats/qa/datadog/credential",
+	if res := s.do(t, http.MethodPost, "/setup/integrations/digitalocean/access/seats/qa/datadog/credential",
 		`{"value": "fake-good-token"}`, nil); res.Code != http.StatusNotFound {
 		t.Errorf("another lane = %d %s, want 404", res.Code, res.Body)
 	}
@@ -783,7 +788,7 @@ func TestAPastedCredentialIsCheckedBesideItsField(t *testing.T) {
 // not waiting, a kind that takes no paste and a sync in flight.
 func TestAPastedCredentialAnswersTheEnginesRefusals(t *testing.T) {
 	t.Parallel()
-	const path = "/setup/integrations/expo/access/seats/qa/expo/credential"
+	const path = "/setup/integrations/digitalocean/access/seats/qa/digitalocean/credential"
 	for _, tc := range []struct {
 		name   string
 		err    error
@@ -791,7 +796,7 @@ func TestAPastedCredentialAnswersTheEnginesRefusals(t *testing.T) {
 		code   httpjson.Code
 	}{
 		{"a refusal", &setupapi.AccessRefusal{Status: http.StatusBadRequest,
-			Reason: "This robot is a Developer on example-org, and you chose Runner.", Remedy: "Change its role"},
+			Reason: "This token holds the scopes of Read, and you chose Operate.", Remedy: "Make a new one"},
 			http.StatusBadRequest, httpjson.CodeInvalidInput},
 		{"not waiting", setupapi.ErrNotAwaitingHandIn, http.StatusConflict, httpjson.CodeInvalidInput},
 		{"no paste", setupapi.ErrNoHandIn, http.StatusNotFound, httpjson.CodeNoSeatAccess},
@@ -799,54 +804,16 @@ func TestAPastedCredentialAnswersTheEnginesRefusals(t *testing.T) {
 		{"in flight", setupapi.ErrAccessSyncInFlight, http.StatusConflict, httpjson.CodePassInFlight},
 	} {
 		s := newSurface(t)
-		s.seedDocument(t, expoCompany)
+		s.seedDocument(t, digitaloceanCompany)
 		s.access.handInErr = tc.err
 		res := s.do(t, http.MethodPost, path, `{"value": "fake-good-token"}`, nil)
 		body := decode(t, res)
 		if res.Code != tc.status || body["error"] != string(tc.code) {
 			t.Errorf("%s = %d %v, want %d %s", tc.name, res.Code, body, tc.status, tc.code)
 		}
-		if tc.name == "a refusal" && (body["field"] != "value" || body["hint"] != "Change its role.") {
+		if tc.name == "a refusal" && (body["field"] != "value" || body["hint"] != "Make a new one.") {
 			t.Errorf("the refusal = %v, want it beside the field with its remedy", body)
 		}
-	}
-}
-
-// KEEPING AN ACCOUNT AT THE VENDOR closes only a step waiting for its deletion,
-// carried by the seat's sync as the person's ask.
-func TestKeepingAnAccountAtTheVendorClosesOnlyADeleteWait(t *testing.T) {
-	t.Parallel()
-	const path = "/setup/integrations/expo/access/seats/qa/expo/release"
-	s := newSurface(t)
-	s.seedDocument(t, expoCompany)
-	s.access.options = []seataccess.Options{{Lane: seataccess.LaneExpo, Releasable: true}}
-	if res := s.do(t, http.MethodPost, path, `{}`, nil); res.Code != http.StatusConflict {
-		t.Fatalf("a release with nothing waiting = %d %s, want 409", res.Code, res.Body)
-	}
-	s.access.waitingOn = map[string]seataccess.StepVerb{"qa": seataccess.VerbMint}
-	if res := s.do(t, http.MethodPost, path, `{}`, nil); res.Code != http.StatusConflict {
-		t.Fatalf("a release while waiting for a token = %d %s, want 409", res.Code, res.Body)
-	}
-	if len(s.access.syncs) != 0 {
-		t.Fatalf("a refused release ran a sync: %+v", s.access.syncs)
-	}
-	s.access.waitingOn = map[string]seataccess.StepVerb{"qa": seataccess.VerbRemove}
-	if res := s.do(t, http.MethodPost, path, `{}`, nil); res.Code != http.StatusOK {
-		t.Fatalf("a release while waiting for the deletion = %d %s, want 200", res.Code, res.Body)
-	}
-	sync := s.access.lastSync(t)
-	if len(sync.Asks) != 1 || !sync.Asks[0].Ask.Release || sync.Asks[0].Ask.Lane != seataccess.LaneExpo {
-		t.Errorf("the release's sync = %+v, want the person's release on the lane", sync)
-	}
-
-	// A LANE THAT KEEPS ONLY A CREDENTIAL offers no keeping, waiting or not.
-	syncs := len(s.access.syncs)
-	s.access.options = []seataccess.Options{{Lane: seataccess.LaneExpo}}
-	if res := s.do(t, http.MethodPost, path, `{}`, nil); res.Code != http.StatusConflict {
-		t.Fatalf("a release on a lane that is not releasable = %d %s, want 409", res.Code, res.Body)
-	}
-	if len(s.access.syncs) != syncs {
-		t.Error("a refused release ran a sync")
 	}
 }
 
@@ -857,14 +824,14 @@ func TestAPastedCredentialIsNeverLogged(t *testing.T) {
 	var logs bytes.Buffer
 	logging.Configure(slog.LevelDebug, logging.FormatText, &logs)
 	t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })
-	const path = "/setup/integrations/expo/access/seats/qa/expo/credential"
+	const path = "/setup/integrations/digitalocean/access/seats/qa/digitalocean/credential"
 	s := newSurface(t)
-	s.seedDocument(t, expoCompany)
+	s.seedDocument(t, digitaloceanCompany)
 	var bodies []string
 	for _, value := range []string{"fake-good-token", "fake-good\ttoken"} {
 		bodies = append(bodies, s.do(t, http.MethodPost, path, `{"value": "`+value+`"}`, nil).Body.String())
 	}
-	s.access.handInErr = &setupapi.AccessRefusal{Status: http.StatusBadRequest, Reason: "Expo did not accept this token."}
+	s.access.handInErr = &setupapi.AccessRefusal{Status: http.StatusBadRequest, Reason: "DigitalOcean did not accept this token."}
 	bodies = append(bodies, s.do(t, http.MethodPost, path, `{"value": "fake-good-token"}`, nil).Body.String())
 	if !strings.Contains(logs.String(), "setup_access_credential_sealed") ||
 		!strings.Contains(logs.String(), "credential=fake-goo…") {

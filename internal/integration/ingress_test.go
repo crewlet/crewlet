@@ -23,7 +23,6 @@ func TestEverySurfaceDeclaresWhoOwnsItsAddress(t *testing.T) {
 		integration.KindSlack:           integration.IngressOperator,
 		integration.KindAtlassian:       integration.IngressNone,
 		integration.KindCloudflare:      integration.IngressNone,
-		integration.KindExpo:            integration.IngressNone,
 		integration.KindDigitalOcean:    integration.IngressNone,
 		integration.KindScaleway:        integration.IngressNone,
 		integration.KindAWS:             integration.IngressNone,

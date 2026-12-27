@@ -39,7 +39,7 @@ test("a vendor is said with its level and the permissions it writes with", () =>
       level_name: "Operate",
     }),
   ).toBe("cloudflare (Operate)");
-  expect(integrationWords({ kind: "expo", lane: "expo", on: true, shared: false })).toBe("expo");
+  expect(integrationWords({ kind: "slack", lane: "slack", on: true, shared: false })).toBe("slack");
 });
 
 // WHOSE ACCOUNT the vendor sees is part of what an agent may do there.

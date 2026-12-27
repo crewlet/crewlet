@@ -1,11 +1,10 @@
 /**
  * AN AGENT'S IDENTITY SAVED, THE ONE WAY. What a person brought back from the
  * vendor (a key file, a token) or asked Crewlet to make is held to the kit's
- * hand-in rule (`agentIdentityBrought`), sent to the seat's credential route
- * (a credential the lane seals, Expo's robot token) or its identity route, and
- * answered as the engine's verdict and the tab as it now stands. The identity
- * sheet's Check and the plan's own save of a downloaded key both go through here, so the
- * two can never check, require or send differently.
+ * hand-in rule (`agentIdentityBrought`), sent to the seat's identity route,
+ * and answered as the engine's verdict and the tab as it now stands. The
+ * identity sheet's Check and the plan's own save of a downloaded key both go
+ * through here, so the two can never check, require or send differently.
  *
  * A STEP-UP IS THE TRANSPORT'S: a request the engine refuses for a fresh proof
  * of identity is confirmed in the application's dialog and replayed
@@ -90,11 +89,13 @@ export async function saveIdentity(
   brought: AgentIdentityBrought,
   options: { stepUpRequestedBy?: string } = {},
 ): Promise<{ verdict: SetupVerdict; access: AccessAnswer }> {
-  const body = await identityRequest(brought);
-  const saved = at.seat.lanes[at.lane as keyof AccessSeat["lanes"]];
-  return saved?.hand_in && body.value !== undefined
-    ? accessApi.credential(at.kind, at.seat.handle, at.lane, body.value, options)
-    : accessApi.identity(at.kind, at.seat.handle, at.lane, body, options);
+  return accessApi.identity(
+    at.kind,
+    at.seat.handle,
+    at.lane,
+    await identityRequest(brought),
+    options,
+  );
 }
 
 /**
