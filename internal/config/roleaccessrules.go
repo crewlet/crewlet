@@ -46,7 +46,7 @@ func (c *Company) validateSeatBlocks() error {
 			present bool
 			enabled *bool
 		}{}
-		for _, lane := range SeatAccessLanes() {
+		for _, lane := range role.seatLanes() {
 			on, present := role.seatEnabled(lane)
 			blocks = append(blocks, struct {
 				lane    string
@@ -64,8 +64,7 @@ func (c *Company) validateSeatBlocks() error {
 				// each with its own remedy: the GitHub App by
 				// [Company.validateHumanSeatCode], the chat app by the org
 				// model's agent-only rule.
-				if slices.Contains([]string{"datadog", "gitlab", "jira", "confluence", "cloudflare", "expo", "digitalocean", "scaleway", "aws", "google_cloud", "ssh"}, b.lane) ||
-					isGrowthSeat(b.lane) {
+				if b.lane != "github" && b.lane != "slack" {
 					p.add(here, ErrConflict, "%s: a person signs in as themselves. "+
 						"Remove this block, or make the seat an agent seat", seatAccessOnHuman)
 				}
@@ -133,6 +132,9 @@ func (c *Company) connected(lane string) bool {
 	case "ssh":
 		return in.SSH != nil
 	default:
+		if !slices.Contains(SeatAccessLanes(), lane) {
+			return c.connects(lane)
+		}
 		// A growth product's seat acts through the company's connection.
 		return !isGrowthSeat(lane) || in.GrowthEnabled(lane)
 	}

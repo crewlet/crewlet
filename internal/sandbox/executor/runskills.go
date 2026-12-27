@@ -236,7 +236,7 @@ func skillJudge() string {
 }
 
 // releaseRunSkills is the shell giving up every skill the box holds in dir,
-// by the records it holds them by ([putBackHomeAt]): run by the run's script
+// by the records it holds them by ([putBackHomeWord]): run by the run's script
 // as it ends and by the clear before every run. No record of one names no
 // skill, so a `crewlet:` skill the box never wrote stays. A directory the runs
 // made goes with the last of them ([skillDirGone]). One that still reads as the
@@ -274,10 +274,14 @@ func dropDeadSkills(dir string) string {
 }
 
 // skillRecord reports whether name is of a record a hold of a skill's file
-// keeps beside it ([heldShared], [heldLock], [skillMade]).
+// keeps beside it ([heldShared], [heldLock], [skillMade]), or of what a put-back set
+// aside there ([heldAside]).
 func skillRecord(name string) bool {
+	if aside, is := strings.CutPrefix(name, executorkeep.SkillFile+heldAside); is {
+		return strings.Trim(aside, ".0123456789") == ""
+	}
 	rest, is := strings.CutPrefix(name, executorkeep.SkillFile+heldShared)
-	return is && (slices.Contains([]string{"", heldNone, ".d", ".lock", skillMade}, rest) ||
+	return is && (slices.Contains([]string{"", heldNone, heldDirs, ".d", ".lock", skillMade}, rest) ||
 		slices.ContainsFunc([]string{".lock.", ".lockn.", skillIn}, func(p string) bool { return strings.HasPrefix(rest, p) }))
 }
 

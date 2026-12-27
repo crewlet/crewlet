@@ -15,18 +15,31 @@ import (
 type roster struct {
 	mu      sync.Mutex
 	present map[string]bool
+	missed  map[string]time.Time
+	now     func() time.Time
 	fail    bool
 	asked   []string
 }
 
-func (r *roster) Present(_ context.Context, node string) (bool, error) {
+// Silent is how long node has been gone by the clock r is given, from the first question that
+// finds it so.
+func (r *roster) Silent(_ context.Context, node string) (time.Duration, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.asked = append(r.asked, node)
-	if r.fail {
-		return false, coord.ErrUnavailable
+	switch {
+	case r.fail:
+		return 0, coord.ErrUnavailable
+	case r.present[node]:
+		delete(r.missed, node)
+		return 0, nil
+	case r.missed == nil:
+		r.missed = map[string]time.Time{}
 	}
-	return r.present[node], nil
+	if _, missed := r.missed[node]; !missed {
+		r.missed[node] = r.now()
+	}
+	return r.now().Sub(r.missed[node]), nil //fixedwait:stated the cluster's own clock
 }
 
 // pass runs one meter pass with r as the roster, and answers who it asked.
@@ -44,15 +57,13 @@ func (r *roster) pass(t *testing.T, boxes *sandbox.KubeBoxes) []string {
 }
 
 // A BOX WHOSE NODE LEFT THE FLEET IS ENDED BY THE METER once the node has been
-// gone for the host grace and four polls, by the API server's clock, and
-// deleted by its UID. A node back in the meantime starts its
-// absence over; a node the roster cannot answer for is not judged; a box of
+// silent for the host grace and four polls, and deleted by its UID. A node back
+// in the meantime keeps its box; one the roster cannot answer for is not judged; a box of
 // another fleet (whose node may share a name) and this node's own are never
 // judged; and each node is asked about once a pass however many boxes it has.
 //
 // Mutation: sweep at the host grace alone, judge an unanswered node absent,
-// keep the absence across a return, or judge another fleet's box, and this
-// fails.
+// or judge another fleet's box, and this fails.
 func TestABoxWhoseNodeLeftTheFleetIsEndedByTheMeter(t *testing.T) {
 	t.Parallel()
 	f := newMeter(t)
@@ -63,7 +74,7 @@ func TestABoxWhoseNodeLeftTheFleetIsEndedByTheMeter(t *testing.T) {
 	f.boxPod(t, "box-0000000000d3", "f1eet/node-back")
 	f.boxPod(t, "box-0000000000d4", "0ther/node-gone")
 	f.boxPod(t, "box-0000000000d5", "f1eet/node-1")
-	r := &roster{present: map[string]bool{}}
+	r := &roster{present: map[string]bool{}, now: f.cluster.Now}
 	after := time.Minute + 4*sandbox.DefaultPollInterval // the fixture's host grace and four polls
 
 	if asked := r.pass(t, f.boxes); !slices.Equal(asked, []string{"node-back", "node-gone"}) {
@@ -115,7 +126,7 @@ func TestASweptBoxsPeaksAreKeptForItsSeat(t *testing.T) {
 	}
 	f.cluster.Advance(time.Second)
 	f.cluster.SetMetrics(box.ID(), "1200m", "3000Mi", 15*time.Second)
-	r := &roster{present: map[string]bool{}}
+	r := &roster{present: map[string]bool{}, now: f.cluster.Now}
 	r.pass(t, f.boxes)
 	f.cluster.Advance(time.Minute + 4*sandbox.DefaultPollInterval)
 	r.pass(t, f.boxes)

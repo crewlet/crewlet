@@ -1,0 +1,217 @@
+package registry
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/crewlet/crewlet/internal/httpx"
+	"github.com/crewlet/crewlet/internal/module/pack"
+)
+
+// Login is who publishes: a registry's user and the token it gave them.
+type Login struct{ User, Token string }
+
+// The image a module travels as: one layer, and the empty configuration the
+// protocol names for an artifact that has none.
+const (
+	manifestKind = "application/vnd.oci.image.manifest.v1+json"
+	artifactKind = "application/vnd.crewlet.module.v1"
+	layerKind    = "application/vnd.crewlet.module.v1.tar+gzip"
+	emptyKind    = "application/vnd.oci.empty.v1+json"
+	emptyConfig  = "{}"
+)
+
+// ErrPublished is a version the registry already has, with other bytes. Its
+// installs name those, so an author publishes a new version instead.
+var ErrPublished = errors.New("this version is already published with other bytes; give the module a new version")
+
+var errRefused = errors.New("the registry refused the sign-in: check its user and token, and that they may publish here")
+
+// Push publishes archive at r, as an author does from their own machine or
+// their pipeline. Publishing the same bytes again changes nothing.
+func (c *Client) Push(ctx context.Context, r Reference, archive []byte, login Login) error {
+	ctx, cancel := context.WithTimeoutCause(ctx, fetchWithin, errSlow)
+	defer cancel()
+	if err := c.push(ctx, r, archive, login); err != nil {
+		return fmt.Errorf("%s: %w", r, err)
+	}
+	return nil
+}
+
+func (c *Client) push(ctx context.Context, r Reference, archive []byte, login Login) error {
+	if r.Version == "" {
+		return errors.New("the address names no version; end it with one, such as :2.1.0")
+	}
+	p := &publisher{c: c, r: r, login: login}
+	switch there, err := p.layer(ctx); {
+	case err != nil:
+		return err
+	case there == pack.Digest(archive):
+		return nil
+	case there != "":
+		return ErrPublished
+	}
+	layer, err := p.upload(ctx, archive, layerKind)
+	if err != nil {
+		return err
+	}
+	config, err := p.upload(ctx, []byte(emptyConfig), emptyKind)
+	if err != nil {
+		return err
+	}
+	manifest, err := json.Marshal(map[string]any{
+		"schemaVersion": 2, "mediaType": manifestKind, "artifactType": artifactKind,
+		"config": config, "layers": []any{layer},
+	})
+	if err != nil {
+		return err
+	}
+	// THE MANIFEST LAST: until it stands the version doesn't, and a publish
+	// cut off before it leaves nothing anybody can install.
+	_, err = p.do(ctx, http.MethodPut, r.api("manifests/"+r.Version), manifestKind, manifest, http.StatusCreated)
+	return err
+}
+
+// publisher is one publish: signed in once, for all its requests.
+type publisher struct {
+	c     *Client
+	r     Reference
+	login Login
+	auth  string
+}
+
+// layer is the digest of the version as the registry has it, and "" for one it
+// doesn't have.
+func (p *publisher) layer(ctx context.Context) (string, error) {
+	a, err := p.do(ctx, http.MethodGet, p.r.api("manifests/"+p.r.Version), "", nil, http.StatusOK, http.StatusNotFound)
+	if err != nil || a.status == http.StatusNotFound {
+		return "", err
+	}
+	var manifest struct {
+		Layers []struct {
+			Digest string `json:"digest"`
+		} `json:"layers"`
+	}
+	if err := json.Unmarshal(a.body, &manifest); err != nil || len(manifest.Layers) != 1 {
+		return "other", nil //nolint:nilerr // Whatever stands there, it isn't this module.
+	}
+	return manifest.Layers[0].Digest, nil
+}
+
+// upload hands over one blob in one request, and answers how a manifest names
+// it.
+func (p *publisher) upload(ctx context.Context, blob []byte, kind string) (map[string]any, error) {
+	begun, err := p.do(ctx, http.MethodPost, p.r.api("blobs/uploads/"), "", nil, http.StatusAccepted)
+	if err != nil {
+		return nil, err
+	}
+	base, err := url.Parse(p.r.api(""))
+	if err != nil {
+		return nil, err
+	}
+	to, err := base.Parse(begun.location)
+	if err != nil || begun.location == "" || to.Scheme != "https" {
+		return nil, fmt.Errorf("the registry takes uploads at %.200q, which is no https address", begun.location)
+	}
+	digest := pack.Digest(blob)
+	query := to.Query()
+	query.Set("digest", digest)
+	to.RawQuery = query.Encode()
+	if _, err := p.do(ctx, http.MethodPut, to.String(), "application/octet-stream", blob, http.StatusCreated); err != nil {
+		return nil, err
+	}
+	return map[string]any{"mediaType": kind, "digest": digest, "size": len(blob)}, nil
+}
+
+type answer struct {
+	status   int
+	location string
+	body     []byte
+}
+
+// do sends one request, signing in where the registry asks, and refuses any
+// answer that is not one of want.
+func (p *publisher) do(ctx context.Context, method, address, kind string, body []byte, want ...int) (answer, error) {
+	a, challenge, err := p.once(ctx, method, address, kind, body, want)
+	if err != nil || challenge == "" {
+		return a, err
+	}
+	if p.auth != "" {
+		return answer{}, errRefused
+	}
+	if p.login.Token == "" {
+		return answer{}, errors.New("the registry wants a sign-in to publish")
+	}
+	if p.auth, err = p.signIn(ctx, challenge); err != nil {
+		return answer{}, err
+	}
+	a, challenge, err = p.once(ctx, method, address, kind, body, want)
+	if err == nil && challenge != "" {
+		err = errRefused
+	}
+	return a, err
+}
+
+func (p *publisher) once(ctx context.Context, method, address, kind string, body []byte, want []int) (answer, string, error) {
+	req, err := http.NewRequestWithContext(ctx, method, address, bytes.NewReader(body))
+	if err != nil {
+		return answer{}, "", err
+	}
+	if kind != "" {
+		req.Header.Set("Content-Type", kind)
+	}
+	if method == http.MethodGet {
+		req.Header.Set("Accept", manifestKind)
+	}
+	// ONLY WHERE THE SIGN-IN IS FOR: a registry may send an upload to a
+	// store elsewhere, whose address then carries its own permission.
+	if home, unread := url.Parse(p.r.api("")); unread == nil && home.Host == req.URL.Host && p.auth != "" {
+		req.Header.Set("Authorization", p.auth)
+	}
+	resp, err := p.c.http.Do(req)
+	if err != nil {
+		return answer{}, "", said(ctx, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusUnauthorized {
+		// NEVER EMPTY, which would read as no refusal.
+		return answer{}, cmp.Or(resp.Header.Get("WWW-Authenticate"), "none"), nil
+	}
+	for _, status := range want {
+		if status == resp.StatusCode {
+			got, err := io.ReadAll(io.LimitReader(resp.Body, maxManifest))
+			return answer{status: status, location: resp.Header.Get("Location"), body: got}, "", err
+		}
+	}
+	if words := httpx.ReadRefusal(resp); words != "" {
+		return answer{}, "", fmt.Errorf("the registry answered %d: %s", resp.StatusCode, words)
+	}
+	return answer{}, "", fmt.Errorf("the registry answered %d", resp.StatusCode)
+}
+
+// signIn trades the login for what the registry's challenge asks for.
+func (p *publisher) signIn(ctx context.Context, challenge string) (string, error) {
+	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte(p.login.User+":"+p.login.Token))
+	if scheme, _, _ := strings.Cut(challenge, " "); strings.EqualFold(scheme, "Basic") {
+		return basic, nil
+	}
+	token, err := p.c.token(ctx, challenge, p.r, "pull,push", basic)
+	if errors.Is(err, ErrNotFound) {
+		// WHAT THE SIGN-IN ANSWERS a user it doesn't know, in the words of
+		// a read by anybody.
+		return "", errRefused
+	}
+	if err != nil {
+		return "", err
+	}
+	return "Bearer " + token, nil
+}

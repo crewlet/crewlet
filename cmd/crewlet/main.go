@@ -7,7 +7,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -53,6 +52,9 @@ import (
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/mcprelay"
 	"github.com/crewlet/crewlet/internal/meet"
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/modulekeep"
+	"github.com/crewlet/crewlet/internal/module/registry"
 	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/org"
@@ -227,6 +229,8 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 		return runSecrets(environ, rest, stdout, stderr)
 	case "config":
 		return runConfig(environ, rest, stdout, stderr)
+	case "module":
+		return runModule(environ, rest, os.Stdin, stdout, stderr)
 	case "iam":
 		return runIAM(environ, rest, os.Stdin, stdout, stderr)
 	case "migrate":
@@ -354,6 +358,8 @@ Usage:
                               long a room keeps them
   crewlet secrets <cmd>       Read and rotate the encrypted secret store
   crewlet config <cmd>        Import, inspect and activate company revisions
+  crewlet module <cmd>        Install integrations from outside the engine, and
+                              pack and publish your own
   crewlet iam <cmd>           People, seats, invitations, permissions,
                               sessions and tokens
   crewlet llm <cmd>           Log in, verify and export the harnesses every model
@@ -808,7 +814,7 @@ func validateOne(file string, tier Tier, asJSON bool, stdout io.Writer) error {
 		return report(stdout, res, asJSON)
 	}
 
-	company, warnings, companyErr := checkCompany(raw)
+	company, warnings, companyErr := checkCompany(raw, publishedModules())
 	res.Warnings = warnings
 	if companyErr != nil {
 		res.Problems = config.Problems(companyErr)
@@ -838,20 +844,53 @@ type checkedCompany struct {
 // [config.Company.Warnings] and the advisories stay off that path (an
 // admission rule is already a problem, and advisories are noise beside a
 // refusal); a document that held up carries the whole set.
-func checkCompany(raw []byte) (*checkedCompany, []config.Warning, error) {
+//
+// ITS MODULES ARE FETCHED, and saved nowhere. One added as a file is a warning:
+// only the company's own nodes hold it.
+func checkCompany(raw []byte, modules config.ModuleReader) (*checkedCompany, []config.Warning, error) {
 	company, err := config.ParseCompanyDocument(raw)
 	if err != nil {
 		return nil, []config.Warning{}, err
 	}
 	warnings := company.ReferenceWarnings()
-	if err = errors.Join(company.Validate(), company.ValidateHost(os.Geteuid())); err != nil {
+	files := filesOnly{ModuleReader: modules}
+	err = company.JudgeModules(context.Background(), &files, func(c *config.Company) error {
+		return errors.Join(c.Validate(), c.ValidateHost(os.Geteuid()))
+	})
+	for _, name := range files.unread {
+		warnings = append(warnings, config.ModuleUnchecked(name))
+		err = config.WithoutFaultsAt(err, []config.Path{{"modules", name}})
+	}
+	if err != nil {
 		return nil, warnings, err
 	}
 	epoch, err := engine.NewCompany(company)
 	if err != nil {
 		return nil, warnings, err
 	}
-	return &checkedCompany{Company: company, epoch: epoch}, company.Warnings(), nil
+	all := company.Warnings()
+	for _, name := range files.unread {
+		all = append(all, config.ModuleUnchecked(name))
+	}
+	return &checkedCompany{Company: company, epoch: epoch}, all, nil
+}
+
+// publishedModules reads modules from where each was published, and saves none.
+func publishedModules() config.ModuleReader {
+	return &modulekeep.Packages{Registry: registry.New(), Log: slog.Default()}
+}
+
+// filesOnly notes the modules a document names that were added as files.
+type filesOnly struct {
+	config.ModuleReader
+	unread []string
+}
+
+func (f *filesOnly) Definition(ctx context.Context, name string, m config.Module) (*module.Definition, error) {
+	if m.Source == "" {
+		f.unread = append(f.unread, name)
+	}
+	return f.ModuleReader.Definition(ctx, name, m)
 }
 
 // validateBoth is the two-flag form: both tiers, reporting both's problems,
@@ -865,7 +904,7 @@ func validateBoth(cfg configFlags, asJSON bool, stdout io.Writer) error {
 	var company *checkedCompany
 	raw, companyErr := os.ReadFile(*cfg.company)
 	if companyErr == nil {
-		company, res.Warnings, companyErr = checkCompany(raw)
+		company, res.Warnings, companyErr = checkCompany(raw, publishedModules())
 	}
 	if err := errors.Join(bootErr, companyErr); err != nil {
 		res.Problems = config.Problems(err)
@@ -1200,12 +1239,8 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 		func(ctx context.Context, opts engine.Options) (*engine.Engine, error) {
 			opts.Metrics, opts.NextStart, opts.Mode, opts.AskedMode = recorder, nextStart, nodeMode, asked
 			opts.Process, opts.HasParent, opts.GoesDown = start.process, parent.Beside(), start.goesDown
-			opts.Closes, opts.SettingsFile = start.file.closes, flags.settingsFile(read.file)
+			opts.Closes, opts.SettingsFile = start.file.closes, flags.settingsFile(read.file, installed, true)
 			opts.SettingsFile.Keep = start.keep
-			// By the program that would make it, as whatever starts the node again would.
-			opts.CheckStart = func(ctx context.Context, file string) error {
-				return engineparent.Check(ctx, installed, flags.startedBy(cmp.Or(file, *flags.cfg.bootstrap), true)...)
-			}
 			// When /health turns 200: [engine.Options.Recovered].
 			opts.Recovered = listeners.recovered
 			// Where a direct box dials the bridge and telemetry receiver:
@@ -1320,7 +1355,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 		return err
 	}
 	start.started = true
-	go start.follow(ctx, e.AtWork(), e.GoBack, log)
+	go start.follow(ctx, e, log)
 
 	// Started only once serving: a mid-boot reconcile would apply an epoch to
 	// a node that has claimed nothing.
@@ -1816,6 +1851,8 @@ func companySurface(e *engine.Engine, boot *config.Bootstrap,
 		// The agent seat limit set through the operate grant, which a
 		// written document is held to.
 		AgentSeatLimit: e.AgentSeatLimit,
+		// The modules' packages, which a write reads and keeps for the company.
+		Modules: e.Modules(),
 		// What whatever runs the engine withholds, which no write takes up
 		// (ADR-0209).
 		Withheld: engine.WithheldFeatures(e),
@@ -1929,6 +1966,10 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	if accessValues == nil {
 		return nil, errors.New("api: the engine opened no access estate: " +
 			"engine.New opens it beside the identity estate on every node holding the estate")
+	}
+	moduleSurface, err := api.NewModuleSurface(e)
+	if err != nil {
+		return nil, err
 	}
 	secretSurface, err := secretsapi.New(secretsapi.Options{
 		Fleet: e.Backends().Fleet, Cipher: cipher, Clock: e.FleetTime(),
@@ -2272,8 +2313,8 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// listener writes the event store here, as the operator surface's does.
 		Audit:   e.Backends().Queue,
 		Config:  configSurface,
-		Secrets: secretSurface,
-		Setup:   setupSurface,
+		Secrets: secretSurface, Modules: moduleSurface,
+		Setup: setupSurface,
 		// The operate surface's own reads and writes: the active document as
 		// /config masks it, the directory's people, the fleet's executor runs,
 		// and this node's drain and box stop. Mounted only where Tier A sets
@@ -2306,6 +2347,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			Secrets:    func() webhooks.Secrets { return companySecrets(e) },
 			Publisher:  e.Backends().Queue,
 			Claims:     e.Backends().Fleet,
+			SettingsAt: e.SettingsAt,
 			Deliveries: e.Backends().Fleet,
 			AppFlow:    setupSurface.AppFlow(),
 			Recheck:    e,
@@ -2313,6 +2355,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// Each agent's Slack install, finished here when Slack returns the
 			// browser; the object the setup surface mints links with.
 			SlackInstalls: slackInstalls,
+			Modules:       e.WebhookModules(),
 		},
 	}
 	// How a person becomes a principal: the cookie's other end, the tokens

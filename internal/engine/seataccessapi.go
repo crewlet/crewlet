@@ -142,7 +142,7 @@ func (a *SeatAccessAPI) InstallLink(ctx context.Context, q setupapi.AccessQuery,
 func (a *SeatAccessAPI) HandIn(ctx context.Context, q setupapi.AccessQuery, handle string,
 	lane seataccess.Lane, value string, by iam.Actor) (seataccess.HandedIn, error) {
 
-	vendor, ok := seataccess.Lookup(q.Kind)
+	vendor, ok := seataccess.VendorOf(q.Company, q.Kind)
 	if !ok {
 		return seataccess.HandedIn{}, setupapi.ErrNoHandIn
 	}
@@ -193,9 +193,9 @@ func (a *SeatAccessAPI) HandIn(ctx context.Context, q setupapi.AccessQuery, hand
 			Reason: refusal.Said, Remedy: refusal.Remedy}
 	}
 	if err != nil {
-		name := seataccess.KindName(q.Kind)
 		return seataccess.HandedIn{}, &setupapi.AccessRefusal{Status: http.StatusBadGateway,
-			Reason: name + " did not answer, so the token was not checked. Nothing was stored.",
+			Reason: seataccess.KindNameIn(q.Company, q.Kind) + " did not answer, so the token was not " +
+				"checked. Nothing was stored.",
 			Remedy: "Try again in a moment"}
 	}
 	asks := map[string]seataccess.Ask{handle: {HandIn: value, Rotate: handed.Rotate, Lane: lane}}
@@ -244,7 +244,8 @@ func (a *SeatAccessAPI) Plan(ctx context.Context, q setupapi.AccessQuery,
 func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 	draft *seataccess.Draft) (seataccess.Answer, seataccess.PlanAnswer, error) {
 
-	answer := seataccess.Answer{Kind: q.Kind, Revision: q.Revision, Seats: []seataccess.SeatAnswer{}}
+	answer := seataccess.Answer{Kind: q.Kind, Name: seataccess.KindNameIn(q.Company, q.Kind),
+		Revision: q.Revision, Seats: []seataccess.SeatAnswer{}}
 	plan := seataccess.PlanAnswer{Kind: q.Kind, Revision: q.Revision, Plans: []seataccess.SeatPlan{}}
 	ledger, err := a.engine.SeatAccessLedger()
 	if err != nil {
@@ -257,7 +258,7 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 	if err != nil {
 		return answer, plan, err
 	}
-	vendor, registered := seataccess.Lookup(q.Kind)
+	vendor, registered := seataccess.VendorOf(q.Company, q.Kind)
 	provisioned := q.Company.SeatCredentialMode(string(q.Kind), a.managed()) ==
 		config.SeatCredentialEngine
 	answer.Options = a.engine.seatOffers(ctx, q.Kind, q.Company, q.Roster, q.Revision,
@@ -496,7 +497,7 @@ func (e *Engine) seatOffers(ctx context.Context, kind integration.Kind,
 			return cached.options
 		}
 	}
-	vendor, registered := seataccess.Lookup(kind)
+	vendor, registered := seataccess.VendorOf(company, kind)
 	provisioned := company.SeatCredentialMode(string(kind), managed) ==
 		config.SeatCredentialEngine
 	base := seataccess.UnreadOffers(kind, !provisioned)
@@ -805,31 +806,38 @@ func (a *SeatAccessAPI) waitApplied(ctx context.Context, kind integration.Kind) 
 	}
 }
 
-// settingsOf is every agent seat's setting on kind's lanes.
-func settingsOf(c *config.Company, kind integration.Kind) map[string]map[seataccess.Lane]seataccess.Desired {
-	out := map[string]map[seataccess.Lane]seataccess.Desired{}
+// seatSettings is what the document says of one agent at an integration: its
+// setting on each lane, and its answers at a connected module.
+type seatSettings struct {
+	lanes   map[seataccess.Lane]seataccess.Desired
+	answers map[string]any
+}
+
+// settingsOf is every agent seat's settings at kind.
+func settingsOf(c *config.Company, kind integration.Kind) map[string]seatSettings {
+	out := map[string]seatSettings{}
 	for _, seat := range seataccess.SeatsOf(c) {
 		lanes := map[seataccess.Lane]seataccess.Desired{}
 		for _, lane := range seataccess.LanesOf(kind) {
 			d, _ := seataccess.DesiredOf(seat.Role, lane)
 			lanes[lane] = d.Normalized()
 		}
-		out[seat.Handle] = lanes
+		out[seat.Handle] = seatSettings{lanes, seat.Role.Integrations.Connections[string(kind)].Settings}
 	}
 	return out
 }
 
-func equalSettings(a, b map[string]map[seataccess.Lane]seataccess.Desired) bool {
+func equalSettings(a, b map[string]seatSettings) bool {
 	if len(a) != len(b) {
 		return false
 	}
-	for handle, lanes := range a {
+	for handle, held := range a {
 		other, ok := b[handle]
-		if !ok || len(other) != len(lanes) {
+		if !ok || len(other.lanes) != len(held.lanes) || !reflect.DeepEqual(other.answers, held.answers) {
 			return false
 		}
-		for lane, d := range lanes {
-			o := other[lane]
+		for lane, d := range held.lanes {
+			o := other.lanes[lane]
 			if d.Enabled != o.Enabled || !d.SameAccess(o) {
 				return false
 			}

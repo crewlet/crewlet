@@ -34,9 +34,6 @@ func TestTheBlankNamesLineIsSaidOnlyWhereTheHelperRan(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := os.WriteFile(p.QwenContextHomes(), nil, 0o600); err != nil {
-				t.Fatal(err)
-			}
 			if helped {
 				writeHostProgram(t, h.helper, []byte("#!/bin/sh\nexit 0\n"), 0o700)
 			}

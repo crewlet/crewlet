@@ -3555,19 +3555,19 @@ kimi-code:
   # carries a `prompt_cache_key` that is a session id new on every call, on
   # either channel; that is the harness's, and no flag sets it.
   #
-  # THE HARNESS SUBSTITUTES ITS TEMPLATE VARIABLES ACROSS THE WHOLE BODY, the
-  # engine's text included, in one pass and with no escape: a `${cwd}` in a
-  # seat's prompt — from a knowledge page, a policy, a shell snippet — reaches
-  # the model as the call's directory. The names substituted, read from 2.7.2,
+  # THE HARNESS FILLS IN ITS TEMPLATE VARIABLES ACROSS THE WHOLE BODY, the
+  # engine's text included, in one pass: a `${cwd}` in a seat's prompt (from a
+  # knowledge page, a policy, a shell snippet) would reach the model as the
+  # call's directory. `escape: kimi` writes that text so that it reaches the
+  # model as it was. The names filled in, read from 2.7.2,
   # are `${base_prompt}`, `${product_name}`, `${role_additional}`,
   # `${reply_style_guide}`, `${notify_user_guidance}`, `${todo_list_guidance}`,
   # `${coding_section}`, `${delivering_work_section}`, `${os}`, `${shell}`,
   # `${windows_notes}`, `${cwd}`, `${cwd_listing}`, `${agents_md}`,
   # `${agents_section}`, `${additional_dirs_info}`,
   # `${additional_dirs_section}`, `${skills}`, `${skills_section}` and
-  # `${plugin_sections}`. Any other `${…}` stays verbatim (`${now}` among them,
-  # measured, which is not one) and a bare `$` is never special. That is the
-  # cost of the only per-call channel this harness has.
+  # `${plugin_sections}`. Any other `${…}` stays verbatim and a bare `$` is
+  # never special.
   #
   # The harness TRIMS the body, so the engine's text loses its leading and
   # trailing whitespace, and it REFUSES a body that trims to nothing: `Invalid
@@ -3600,6 +3600,7 @@ kimi-code:
       # `.md`: agent files are Markdown, and the discovery pass scans for that
       # extension. The default `.txt` name is not worth betting the channel on.
       name: crewlet-seat.md
+      escape: kimi
       # `name` is stated rather than left to the file name, so the channel does
       # not depend on what this package happens to call the file, and
       # `description` is stated because the harness requires it.
@@ -3616,6 +3617,7 @@ kimi-code:
     args: ["--agent-file", "{file}"]
     file:
       name: crewlet-seat.md
+      escape: kimi
       template: |
         ---
         name: crewlet-seat

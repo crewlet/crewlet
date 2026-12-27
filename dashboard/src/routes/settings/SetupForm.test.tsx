@@ -1141,7 +1141,7 @@ test("an untouched credential is not written", async () => {
   expect("api_key" in body.values).toBe(false);
 });
 
-// A PAUSED APP OPENS PAUSED, and an unconfigured one opens on.
+// A PAUSED APP OPENS PAUSED, and an unconfigured one as the engine declares.
 //
 // The toggle was seeded "true" unconditionally, so opening the settings of a
 // deliberately paused integration and saving anything else switched it back
@@ -1149,13 +1149,17 @@ test("an untouched credential is not written", async () => {
 // and something configured is a state to show.
 test("the toggle opens on what the app is set to", () => {
   const enabled = req({ field: "enabled", label: "Accept deliveries", kind: "toggle" });
-  const open = (configured: boolean, value: string) => {
+  const open = (configured: boolean, value: string, declared = "true") => {
     const view = render(
       <SetupForm
         sections={[
           {
             name: "Datadog",
-            tool: { ...tool, configured, requirements: [{ ...enabled, value, present: false }] },
+            tool: {
+              ...tool,
+              configured,
+              requirements: [{ ...enabled, value, present: false, default: declared }],
+            },
           },
         ]}
         title="Datadog"
@@ -1167,11 +1171,13 @@ test("the toggle opens on what the app is set to", () => {
     view.unmount();
     return got;
   };
-  // Nothing configured: on, whatever an unset block reports.
+  // Nothing configured: what the engine declares, whatever an unset block
+  // reports.
   expect(open(false, "false")).toBe("On");
+  expect(open(false, "false", "false")).toBe("Off");
   // Configured and paused: paused.
   expect(open(true, "false")).toBe("Off");
-  expect(open(true, "true")).toBe("On");
+  expect(open(true, "true", "false")).toBe("On");
 });
 
 // NOTHING TO JUDGE IS NOT "UNCONFIGURED".
@@ -2443,24 +2449,24 @@ const gated: SetupRequirement = {
   label: "Organization token",
   kind: "secret",
   config_path: "integrations.github.token",
-  required: false,
+  required: true,
   present: false,
-  required_when: { field: "provisioning.org_webhook", equals: "true" },
+  asked_when: { field: "provisioning.org_webhook", in: ["true", "auto"] },
 };
 
-test("a gated field is hidden until its answer is chosen", () => {
+test("a gated field is hidden until one of its answers is chosen", () => {
   expect(shownField(gated, () => "false")).toBe(false);
   expect(shownField(gated, () => "true")).toBe(true);
+  expect(shownField(gated, () => "auto")).toBe(true);
 });
 
-test("a gated field is required exactly when it is shown", () => {
-  // THE TWO ARE ONE DECISION. A field shown under an answer that needs it is
-  // a field that needs it, and splitting them would allow "visible but
-  // optional", a form asking a question whose answer it will ignore.
+test("a gated field holds a save only while it is asked, and only if it is needed", () => {
   expect(neededField(gated, () => "false")).toBe(false);
   expect(neededField(gated, () => "true")).toBe(true);
+  // AN ANSWER MAY ASK FOR SOMETHING THAT IS STILL OPTIONAL.
+  expect(neededField({ ...gated, required: false }, () => "true")).toBe(false);
   // AND AN UNGATED FIELD ANSWERS TO `required` ALONE.
-  expect(neededField({ ...gated, required_when: undefined, required: true }, () => "")).toBe(true);
+  expect(neededField({ ...gated, asked_when: undefined }, () => "")).toBe(true);
 });
 
 // AN UNGATED FIELD IS UNAFFECTED BY WHAT THE FORM HOLDS.
@@ -2473,7 +2479,7 @@ test("a gated field is required exactly when it is shown", () => {
 // the choice beside it was set. Required, every caller is a compile error
 // until it says what the form holds.
 test("an ungated field ignores the answers", () => {
-  const plain = { ...gated, required_when: undefined };
+  const plain = { ...gated, asked_when: undefined };
   expect(gateOpen(plain, () => "")).toBe(true);
   expect(shownField(plain, () => "")).toBe(true);
 });

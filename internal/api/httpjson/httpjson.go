@@ -1327,6 +1327,10 @@ const (
 	// CodeDeviceSignInUnavailable is a device sign-in whose harness printed no code
 	// in time, its first line beside it. 502.
 	CodeDeviceSignInUnavailable Code = "device_sign_in_unavailable"
+	// CodeModuleUnusable is a module looked up or handed over that can't be
+	// installed: its registry has none or didn't answer, or the package is no
+	// module this engine reads. The detail says which. 422.
+	CodeModuleUnusable Code = "module_unusable"
 	// CodeNoHostLogin is a host login check of a model that signs in with no
 	// harness login. 422.
 	CodeNoHostLogin Code = "no_host_login"
@@ -1652,7 +1656,7 @@ var codes = map[Code]string{
 	CodeNodeNotRunning: "No process answers for that node, so there was nothing " +
 		"to tell. Read who is live from the fleet view.",
 	CodeNodeStarting: "That node hasn't finished starting, so it takes no order " +
-		"yet. Ask again once it has.",
+		"yet. Ask again once it has, or once this start has failed.",
 	CodeNodeRestarting: "That node is already restarting, so it was told nothing " +
 		"else. Wait until it is back.",
 	CodeNodeRunning: "That node's engine runs already, so nothing was done.",
@@ -1965,6 +1969,7 @@ var codes = map[Code]string{
 		"then check again.",
 	CodeNoDeviceSignIn:          "This model can't sign in with a device code.",
 	CodeDeviceSignInUnavailable: "The harness didn't print a sign-in code in time. Try again.",
+	CodeModuleUnusable:          "This module can't be installed. The detail says why.",
 	CodeNoHostLogin:             "This model signs in without a harness login, so there is none to check.",
 	CodeUnknownProvider:         "The model catalogue lists no provider by that name.",
 }

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -117,6 +118,9 @@ func (c *Company) sealedOwners() map[string]string {
 			for _, field := range SeatSealedFields(kind) {
 				out[envref.SealedName(kind, field, handle)] = handle
 			}
+		}
+		for name := range c.agentReads(handle) {
+			out[name] = handle
 		}
 	}
 	return out
@@ -306,17 +310,19 @@ func allOwn(names []string, handle string, owners map[string]string) bool {
 func (c *Company) SeatCredentialVariables(handle string) map[string]string {
 	for role := range c.EachRole() {
 		if role.Kind != org.KindHuman && handle != "" && role.IdentityKey() == handle {
-			return role.credentialVariables()
+			return role.credentialVariables(c.agentReads(handle))
 		}
 	}
 	return map[string]string{}
 }
 
 // credentialVariables is [Company.SeatCredentialVariables] for the agent seat
-// r.
-func (r *Role) credentialVariables() map[string]string {
+// r, whose values at the connected modules are atModules
+// ([Company.agentReads]).
+func (r *Role) credentialVariables(atModules map[string]string) map[string]string {
 	handle := r.IdentityKey()
 	out := map[string]string{}
+	maps.Copy(out, atModules)
 	for _, kind := range SeatCredentialKinds() {
 		for _, field := range SeatSealedFields(kind) {
 			out[envref.SealedName(kind, field, handle)] = kind
@@ -341,12 +347,16 @@ func (r *Role) credentialVariables() map[string]string {
 	return out
 }
 
-// seatServerWords names the MCP server that reads a seat's credential at
-// kind, as a refusal offers it in place of a box line: Atlassian's are the
-// jira and confluence servers, and every other kind's is named for it.
+// seatServerWords names what reads a seat's credential at kind for the seat, as
+// a refusal offers it in place of a box line: Atlassian's are the jira and
+// confluence MCP servers, a connected module's are its tools, and every other
+// kind's is the MCP server named for it.
 func seatServerWords(kind string) string {
-	if kind == "atlassian" {
+	switch {
+	case kind == "atlassian":
 		return "jira or confluence MCP server"
+	case !slices.Contains(SeatCredentialKinds(), kind):
+		return kind + " tools"
 	}
 	return kind + " MCP server"
 }
@@ -400,7 +410,7 @@ func (c *Company) validateSeatSignIns() error {
 			continue
 		}
 		signs := c.signIns(seat)
-		mine := seat.role.credentialVariables()
+		mine := seat.role.credentialVariables(c.agentReads(seat.role.IdentityKey()))
 		check := func(here Path, name, value string) {
 			key, signsIn := signs[name]
 			if !signsIn {

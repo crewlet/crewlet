@@ -1,0 +1,75 @@
+// Package moduletest is a made-up module, for the tests of what meets one.
+package moduletest
+
+import (
+	"context"
+	_ "embed"
+	"errors"
+	"strings"
+	"sync"
+
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/module"
+)
+
+// Desk is a module of a support desk nobody runs: a setting of every kind, a
+// secret the engine makes, a check, a webhook and a tool. Its requests go to the
+// address the company gives, which a test's own server may have.
+//
+//go:embed desk.yaml
+var Desk string
+
+// Silent is the desk without its webhook, and without what only that uses.
+func Silent() string {
+	before, rest, _ := strings.Cut(Desk, "\nwebhook:\n")
+	_, tools, _ := strings.Cut(rest, "\ntools:\n")
+	var kept []string
+	for line := range strings.Lines(before) {
+		if key := strings.TrimSpace(line); !strings.HasPrefix(key, "triage:") && !strings.HasPrefix(key, "signing_secret:") {
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(kept, "") + "\ntools:\n" + tools
+}
+
+// Digest is what a document pins the desk's package by.
+const Digest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+
+// Installed is the part of a company's document that installs the desk.
+const Installed = `modules:
+  desk: {source: ghcr.io/acme/crewlet-desk, version: 1.0.0, digest: "` + Digest + `"}
+`
+
+// Packages are the definitions a node has the packages of, each by its digest.
+type Packages map[string]string
+
+// read holds each file's definition, which so stays the same one from revision
+// to revision, as a node's own does.
+var read sync.Map
+
+// Definition reads one, and fails for a package that is not there.
+func (p Packages) Definition(_ context.Context, _ string, m config.Module) (*module.Definition, error) {
+	file, ok := p[m.Digest]
+	if !ok {
+		return nil, errors.New("no node has this package")
+	}
+	if held, ok := read.Load(file); ok {
+		return held.(*module.Definition), nil
+	}
+	d, err := module.Parse([]byte(file))
+	if err != nil {
+		return nil, err
+	}
+	held, _ := read.LoadOrStore(file, d)
+	return held.(*module.Definition), nil
+}
+
+// Keep has nothing to do for a package that is there, and fails for another.
+func (p Packages) Keep(ctx context.Context, modules map[string]config.Module) error {
+	for name, m := range modules {
+		if _, err := p.Definition(ctx, name, m); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -486,6 +486,10 @@ type RoleIntegrations struct {
 	GoogleAds       *RoleGoogleAds       `yaml:"google_ads,omitempty" json:"google_ads,omitempty" desc:"This seat's Google Ads access: whether it is on, its level and its accounts."`
 	SearchConsole   *RoleSearchConsole   `yaml:"search_console,omitempty" json:"search_console,omitempty" desc:"This seat's Search Console access: whether it is on, its level and its sites."`
 	GooglePlay      *RoleGooglePlay      `yaml:"google_play,omitempty" json:"google_play,omitempty" desc:"This seat's Google Play access: whether it is on, its level and its apps."`
+
+	// Connections are this seat's parts in the modules the company connected,
+	// by the connection's name. See [RoleConnection].
+	Connections map[string]RoleConnection `yaml:",inline" json:"-"`
 }
 
 // IsZero lets an unset block drop out of a round trip.
@@ -493,7 +497,7 @@ func (r RoleIntegrations) IsZero() bool {
 	return r.GitHub == nil && r.Slack == nil &&
 		r.Datadog == nil && r.GitLab == nil && r.Jira == nil && r.Confluence == nil &&
 		r.Cloudflare == nil && r.Expo == nil && r.DigitalOcean == nil && r.Scaleway == nil && r.AWS == nil &&
-		r.GoogleCloud == nil && r.SSH == nil && !r.holdsGrowthSeat()
+		r.GoogleCloud == nil && r.SSH == nil && !r.holdsGrowthSeat() && len(r.Connections) == 0
 }
 
 // RoleGitHub is a seat's own GitHub App.

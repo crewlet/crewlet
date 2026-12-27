@@ -1031,30 +1031,39 @@ func TestAnInteriorSpaceIsRefusedNamingTheValue(t *testing.T) {
 // in the organization" and that being true, and a credential the other answer
 // never uses. Required, it blocked a connect that needed nothing; optional, it
 // let the API store a choice the engine cannot carry out.
-//
-// THE ASSERTION THAT MATTERS IS THE TRUE ONE. A gate honoured only in the
-// direction where it agrees with `Required` is a gate nothing is checking:
-// this pins the case where the two disagree — `Required: false`, and needed
-// anyway because of the answer beside it.
 func TestAGatedRequirementFollowsTheAnswerItIsGatedOn(t *testing.T) {
 	t.Parallel()
 	const on, off = "true", "false"
 	token := setup.Requirement{
-		Field:        "token",
-		Required:     false,
-		RequiredWhen: &setup.Gate{Field: "coverage", Equals: on},
+		Field:     "token",
+		Required:  true,
+		AskedWhen: &setup.Gate{Field: "coverage", In: []string{"auto", on}},
 	}
 	list := func(answer string) []setup.Requirement {
-		return []setup.Requirement{{Field: "coverage", Stored: answer}, token}
+		return []setup.Requirement{{Field: "coverage", Stored: answer, Default: off}, token}
 	}
 
-	if token.Needed(list(on)) != true {
-		t.Error("a field the stored answer demands is not needed, so the API " +
-			"stores a choice it cannot carry out")
+	for _, answer := range []string{on, "auto"} {
+		if !token.Needed(list(answer)) {
+			t.Errorf("a field the stored answer %q demands is not needed, so the API "+
+				"stores a choice it cannot carry out", answer)
+		}
 	}
-	if token.Needed(list(off)) != false {
-		t.Error("a field no answer demands is needed, so a company taking the " +
-			"recommendation cannot connect without a credential it never uses")
+	for _, answer := range []string{off, ""} {
+		if token.Needed(list(answer)) {
+			t.Errorf("a field the answer %q does not demand is needed, so a company taking the "+
+				"recommendation cannot connect without a credential it never uses", answer)
+		}
+	}
+	// WHAT THE FORM OFFERS IS THE ANSWER until somebody gives another.
+	offered := []setup.Requirement{{Field: "coverage", Default: on}, token}
+	if !token.Needed(offered) {
+		t.Error("a field the offered answer demands is not needed while nobody has answered")
+	}
+	// AN ANSWER MAY ASK FOR SOMETHING THAT IS STILL OPTIONAL.
+	token.Required = false
+	if token.Needed(list(on)) {
+		t.Error("an optional field became needed because an answer asked for it")
 	}
 	// AN UNGATED REQUIREMENT IS UNCHANGED, whatever else the list holds.
 	plain := setup.Requirement{Field: "org", Required: true}
@@ -1072,13 +1081,28 @@ func TestAGatedRequirementFollowsTheAnswerItIsGatedOn(t *testing.T) {
 func TestAGateOnAMissingFieldIsShut(t *testing.T) {
 	t.Parallel()
 	r := setup.Requirement{
-		Field:        "token",
-		Required:     true,
-		RequiredWhen: &setup.Gate{Field: "typo", Equals: "true"},
+		Field:     "token",
+		Required:  true,
+		AskedWhen: &setup.Gate{Field: "typo", In: []string{"true"}},
 	}
 	if r.Needed([]setup.Requirement{{Field: "coverage", Stored: "true"}}) {
 		t.Error("a gate on a field nobody declares reads as open, so a typo " +
 			"blocks every connect")
+	}
+}
+
+// An answer nobody is asked for any more is still stored, and must not go on
+// asking for what it once needed.
+func TestAGateBehindAShutGateIsShut(t *testing.T) {
+	t.Parallel()
+	region := setup.Requirement{Field: "region", Stored: "eu", Required: true,
+		AskedWhen: &setup.Gate{Field: "plan", In: []string{"enterprise"}}}
+	contract := setup.Requirement{Field: "contract", Required: true,
+		AskedWhen: &setup.Gate{Field: "region", In: []string{"eu"}}}
+	for plan, want := range map[string]bool{"enterprise": true, "team": false} {
+		if got := contract.Needed([]setup.Requirement{{Field: "plan", Stored: plan}, region, contract}); got != want {
+			t.Errorf("under plan %q the contract is needed = %v, want %v", plan, got, want)
+		}
 	}
 }
 
@@ -1146,6 +1170,70 @@ func TestARotationOfAManagedDocumentIsNotAsked(t *testing.T) {
 	}
 	if len(rec.asked) != 0 {
 		t.Errorf("a rotation asked Authorize about %v; it changes nothing in the document", rec.asked)
+	}
+}
+
+// A SECRET THE DOCUMENT NAMES NOWHERE IS ONLY SEALED: no line of the document
+// may hand it to another agent. So a new one beside answers that stand already
+// is a rotation, which a managed document is not asked about, and a name in its
+// place is refused, since nothing would read it.
+//
+// Mutation: have [setup.PointerFor] mint a pointer for one, and the seat carries
+// it; drop the compare in writeSeat, and the rotation is a change.
+func TestASecretTheDocumentNamesNowhereIsOnlySealed(t *testing.T) {
+	t.Parallel()
+	reqs := []setup.Requirement{
+		{Field: "on", Kind: setup.KindToggle, ConfigPath: "integrations.desk.enabled"},
+		{Field: "queue", Kind: setup.KindText, ConfigPath: "integrations.desk.settings.queue"},
+		{Field: "tags", Kind: setup.KindText, ConfigPath: "integrations.desk.settings.tags", Shape: setup.ShapeLines},
+		{Field: "note", Kind: setup.KindText, ConfigPath: "integrations.desk.settings.note"},
+		{Field: "token", Kind: setup.KindSecret, ConfigPath: "integrations.desk.settings.token",
+			SecretName: "MODULE_DESK__TOKEN__ADA", SealedOnly: true},
+	}
+	const sealed = "secret:MODULE_DESK__TOKEN__ADA by=" + founderRecorded + " source=setup"
+	for name, tc := range map[string]struct {
+		values map[string]string
+		want   []string
+	}{
+		"beside what stands": {
+			map[string]string{"on": "true", "queue": "billing", "tags": "a\nb", "token": "pat-1"},
+			[]string{sealed, "reload: expect="},
+		},
+		"nothing new": {map[string]string{"queue": "billing"}, []string{"reload: expect="}},
+		"a first answer": {
+			map[string]string{"note": "Hello"},
+			[]string{`seat:ada body={"handle":"ada","integrations":{"desk":{"enabled":true,` +
+				`"settings":{"note":"Hello","queue":"billing","tags":["a","b"]}}}} summary= expect= by=` + founderRecorded},
+		},
+		"beside an answer": {
+			map[string]string{"queue": "support", "token": "pat-1"},
+			[]string{sealed, `seat:ada body={"handle":"ada","integrations":{"desk":{"enabled":true,` +
+				`"settings":{"queue":"support","tags":["a","b"]}}}} summary= expect= by=` + founderRecorded},
+		},
+	} {
+		rec := &recorder{seat: []byte(`{"handle":"ada","integrations":{"desk":{"enabled":true,` +
+			`"settings":{"queue":"billing","tags":["a","b"]}}}}`)}
+		if len(tc.want) == 0 || strings.HasPrefix(tc.want[len(tc.want)-1], "reload") {
+			rec.writers = []string{deployToken.OperatorID}
+		}
+		result, err := writer(rec).Write(t.Context(), reqs, setup.Submission{Kind: "desk", Seat: "ada", Values: tc.values, By: founder})
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if !slices.Equal(rec.events, tc.want) || result.RevisionID == "" {
+			t.Errorf("%s wrote\n%q\nwant\n%q", name, rec.events, tc.want)
+		}
+	}
+
+	rec := &recorder{}
+	_, err := writer(rec).Write(t.Context(), reqs, setup.Submission{Kind: "desk", Seat: "ada",
+		Values: map[string]string{"token": "${SHARED_TOKEN}"}, By: founder})
+	if refused, ok := errors.AsType[*setup.ValueError](err); !ok || refused.Field != "token" || len(rec.events) != 0 {
+		t.Errorf("a name for it answered %v and wrote %q", err, rec.events)
+	}
+	if _, err := writer(rec).Write(t.Context(), reqs, setup.Submission{Kind: "desk", Seat: "ada", By: founder}); err == nil ||
+		!strings.Contains(err.Error(), "carried no values") || len(rec.events) != 0 {
+		t.Errorf("a form that says nothing answered %v and wrote %q", err, rec.events)
 	}
 }
 

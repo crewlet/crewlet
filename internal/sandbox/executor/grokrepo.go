@@ -55,22 +55,21 @@ func grokCheckouts(paths Paths) checkoutSpec {
 	return spec
 }
 
-// checkoutHome is where a Grok Build run keeps its checkouts'
-// instructions and skills ([checkoutHome]): ~/.grok/AGENTS.md, which 1.0
-// reads whole before the AGENTS.md of the directory it starts in (measured),
-// the home's own held beside the run; and ~/.grok/skills, each copied as
-// `<repository>:<skill>`, listed as Grok rewrites that name.
+// checkoutHome is where a Grok Build run keeps its checkouts' instructions and
+// skills ([checkoutHome]): a second file of the run's rules directory
+// ([grokRepoRuleName]), so ~/.grok/AGENTS.md is never written; and
+// ~/.grok/skills, each copied as `<repository>:<skill>`, listed as Grok
+// rewrites that name.
 func (Grok) checkoutHome(paths Paths) checkoutHome {
 	return checkoutHome{box: paths.Box, state: paths.GrokCheckouts(), helper: paths.GrokNoteHelper(), launch: paths.GrokCheckoutLaunch(),
-		agents: []string{paths.GrokHome() + "/AGENTS.md"}, held: paths.GrokHomeInstructions(),
-		sections: paths.GrokCheckoutSections(), skills: paths.GrokSkills(), copied: paths.GrokCheckoutCopied()}
+		sections: paths.GrokRules() + "/" + grokRepoRuleName, skills: paths.GrokSkills(), copied: paths.GrokCheckoutCopied()}
 }
 
 var _ homeKeeper = Grok{}
 
 // homeRestore puts the box's own ~/.grok/config.toml back over the run's
-// ([grokPutBackConfig]) and ~/.grok/AGENTS.md, removing the checkouts' copies
-// ([checkoutHome.restore]), and gives up the run's own skills
+// ([grokPutBackConfig]), removes the checkouts' copies ([checkoutHome.restore])
+// and gives up the run's own skills
 // ([releaseRunSkills]), each whatever came of the others
 // ([everyStep]), run by the script as it exits and by the clear before every
 // run, whichever harness it runs.
@@ -93,16 +92,6 @@ func (p Paths) GrokCheckouts() string { return p.WorkDir() + "/grok-checkouts" }
 // GrokCheckoutLaunch is the run's checkout-launch config ([grokCheckouts]).
 func (p Paths) GrokCheckoutLaunch() string { return p.WorkDir() + "/grok-checkout-launch.json" }
 
-// GrokCheckoutSections is where checkout-launch writes the run's checkouts'
-// instructions, which the gate writes after the home's own into
-// ~/.grok/AGENTS.md ([Grok.checkoutHome]).
-func (p Paths) GrokCheckoutSections() string { return p.WorkDir() + "/grok-checkout-sections.md" }
-
 // GrokCheckoutCopied lists, a name a line, the checkouts' skills a run copied
 // into [Paths.GrokSkills], so the next run's gate, or the clear, removes them.
 func (p Paths) GrokCheckoutCopied() string { return p.WorkDir() + "/grok-checkout-copied" }
-
-// GrokHomeInstructions is ~/.grok/AGENTS.md as the home keeps it, held while
-// the run's stands in its place; a killed run's copy waits there for the
-// clear ([Grok.homeRestore]).
-func (p Paths) GrokHomeInstructions() string { return p.WorkDir() + "/grok-home-AGENTS.md" }

@@ -38,7 +38,11 @@
 // Two copies are read at different moments, so they stand at different last
 // sequences. A sequence adds one message at most: a difference larger than the
 // distance between the two is a loss, whatever the traffic, and a smaller one is
-// open and asked again. Three differences are no loss:
+// open and asked again. BUT WHAT A MEMBER TAKES ON AFTER THE OTHER ANSWERED HIDES AS
+// MANY THAT IT LACKS. So it holds the answer against its copy as it was before it asked
+// too, and that goes no further than the other's ([compare]). Measured with one message
+// lost and some 180 written a second: against the later copy alone the alarm was on for
+// one second in five and a half minutes. Three differences are no loss:
 //
 //   - EXPIRY runs on each member's own clock, which its report carries. A copy
 //     whose first messages went no earlier than the two clocks explain is not
@@ -92,8 +96,9 @@
 // # Who acts, and what ends it
 //
 // Only the short leader itself hands over, so a stream has one actor. Each
-// hand-over rests on an own count read after the other's answer came in, and one
-// member gives a stream's lead to the same other member once a minute at most. The
+// hand-over rests on an own count read after the other's answer came in, or on two
+// looks a second apart that only the one before it told of, and one member gives a
+// stream's lead to the same other member once a minute at most. The
 // limit holds in that one direction: the other may give it back sooner, and a
 // third member has limits of its own. A short member elected again within that
 // minute leads until it is over, or until the other one's server starts anew.
@@ -469,6 +474,9 @@ type verdict struct {
 	settles bool
 	// unsure is a comparison with a copy that may no longer be written.
 	unsure bool
+	// hidden is a loss that only the own copy as it was before the question tells of, and lags is open
+	// because the other copy doesn't go as far as even that one yet ([compare]).
+	hidden, lags bool
 }
 
 // judge compares own with other (the package doc has the rule). ONE THAT IS NO LONGER WRITTEN IS
@@ -501,6 +509,27 @@ func judge(own, other streamCopy) verdict {
 		return v
 	}
 	v.settles = true
+	return v
+}
+
+// compare is judge of own, read once other had answered, and of before, own as it was when that was asked:
+// it goes no further than other, so nothing written since makes up for what it lacks. WHERE IT DOES GO
+// FURTHER, as a leader's does beside a member still to take on the last writes, equal counts prove
+// nothing, and it is open. Not on a mailbox, where they rarely are equal: there one whole look isn't
+// believed either ([record.mends]).
+func compare(own, before, other streamCopy) verdict {
+	v := judge(own, other)
+	filled := before.last > own.last || own.msgs > before.msgs && own.msgs-before.msgs > own.last-before.last
+	switch {
+	case !v.compared:
+	case before.group == own.group && !filled && before.last <= other.last:
+		if b := judge(before, other); b.missing > v.missing {
+			b.hidden = v.missing == 0
+			return b
+		}
+	case v.missing == 0 && !own.dropsOnAcks && own.last > other.last && own.last-other.last > own.msgs-other.msgs:
+		v.open, v.lags = true, true
+	}
 	return v
 }
 
@@ -595,8 +624,10 @@ type record struct {
 	processes map[peerID]string
 	differs   map[pair]difference
 	handed    map[pair]handed
-	// asks is how often a stream's election may still ask again.
-	asks map[string]int
+	// asks is how often a stream's election may still ask again, and lagged the streams of which another
+	// member was, since everyone was last asked, for lagging behind.
+	asks   map[string]int
+	lagged map[string]bool
 	// groups is the members of each stream this one was in the group of at the last
 	// look, and own its copies then; heard whose copies were compared since everyone was
 	// last asked.
@@ -610,7 +641,7 @@ type record struct {
 	// where this one has not seen it ([record.weigh]).
 	full map[string]map[peerID]fullness
 	// lacked is what each copy that full calls lacking did lack, and before this member's
-	// copies as they were before the others were last asked ([record.madeUp]).
+	// copies as they were before the others were last asked ([compare], [record.madeUp]).
 	lacked map[pair]lack
 	before map[string]streamCopy
 	// fresh is when a stream's lead was won, or a member of it was last away, this
@@ -709,7 +740,7 @@ func (r *record) away(member peerID, now time.Time) bool {
 type consumer struct{ stream, name string }
 
 func newRecord(self string) *record {
-	return &record{self: idOf(self), names: names{idOf(self): self}, processes: map[peerID]string{}, differs: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{},
+	return &record{self: idOf(self), names: names{idOf(self): self}, processes: map[peerID]string{}, differs: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{}, lagged: map[string]bool{},
 		groups: map[string][]peerID{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
 		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, lacked: map[pair]lack{}, moved: map[consumer]time.Time{}, kept: map[consumer]int{}, said: map[peerID]report{}, healths: map[peerID]health{}, held: map[string]string{},
 		filling: map[string]Short{}, halted: map[string]lacks{}, unled: map[string]time.Time{},
@@ -733,7 +764,7 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 	for stream, mine := range own {
 		r.groups[stream] = mine.members
 		theirs := others[stream]
-		v := judge(mine, theirs)
+		v := compare(mine, r.before[stream], theirs)
 		p := pair{stream, theirs.member}
 		if !v.compared {
 			// Not known is not whole: a difference already found stands. But not one that a
@@ -761,6 +792,7 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 		case v.open:
 			if mine.leads && r.asks[stream] > 0 {
 				r.asks[stream]--
+				r.lagged[stream] = r.lagged[stream] || v.lags
 				again = true
 			}
 			continue
@@ -792,7 +824,10 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 		if !v.unsure {
 			r.compared(stream, p.member, mine.members)
 		}
-		if !mine.leads || (v.settles && !d.stands()) {
+		// WHAT ONE MEMBER HAS DROPPED AND THE OTHER NOT YET LOOKS LOST TOO, and the more a look sees or the
+		// more there are, the more of that. So what none found before moves a lead from the second one on.
+		more := (v.hidden || r.lagged[stream]) && d.known.IsZero()
+		if !mine.leads || (v.settles && !d.stands()) || (more && !d.lasts()) {
 			continue
 		}
 		last := r.handed[p]

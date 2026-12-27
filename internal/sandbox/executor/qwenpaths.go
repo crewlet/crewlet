@@ -64,13 +64,14 @@ func (p Paths) QwenCheckouts() string { return p.WorkDir() + "/qwen-checkouts" }
 func (p Paths) QwenCheckoutLaunch() string { return p.WorkDir() + "/qwen-checkout-launch.json" }
 
 // QwenCheckoutSections is where checkout-launch writes the checkouts'
-// instructions, which the gate writes after the home's own into ~/.qwen/QWEN.md.
+// instructions, which the gate moves to [Paths.QwenContextFile]'s.
 func (p Paths) QwenCheckoutSections() string { return p.WorkDir() + "/qwen-checkout-sections.md" }
 
-// QwenHomeInstructions is the home's own ~/.qwen/QWEN.md, held in the work
-// directory while the run's, the home's with its checkouts' after it, stands
-// in its place ([QwenCode.checkoutHome], [QwenCode.homeRestore]).
-func (p Paths) QwenHomeInstructions() string { return p.WorkDir() + "/qwen-home-QWEN.md" }
+// QwenInstructions is the directory the run's settings have Qwen Code read a context
+// file from beside the home's and the working directory's ([qwenSettings]). THE RUN'S
+// OWN, HOLDING THAT ONE FILE and an empty .git, without which Qwen Code reads the
+// context files of the directories above it too (measured on 0.31.1).
+func (p Paths) QwenInstructions() string { return p.WorkDir() + "/qwen-instructions" }
 
 // QwenCheckoutSkills lists, a name a line, the checkouts' skills a run copied
 // into the home's ~/.qwen/skills, so the run's end removes them and none of
@@ -86,8 +87,7 @@ func (p Paths) QwenPlaced() string { return p.Home + "/" + sandbox.PlacedRecord 
 // dreams were handed ([qwenDreamFile]) before it takes that file's place.
 func (p Paths) QwenDreamNext() string { return p.WorkDir() + "/qwen-dream.next" }
 
-// QwenContextHomes lists the home's own context files Qwen Code reads, a path
-// a line, as the run's helper resolves context.fileName before the checkout
-// gate ([qwenCheckoutsGate]), the first that is there taking the checkouts'
-// sections.
-func (p Paths) QwenContextHomes() string { return p.WorkDir() + "/qwen-context-homes" }
+// QwenContextFile holds the path in [Paths.QwenInstructions] that Qwen Code reads a
+// context file at, as the run's helper settles context.fileName before the checkout gate
+// ([qwenCheckoutsGate]): empty where the setting names none there.
+func (p Paths) QwenContextFile() string { return p.WorkDir() + "/qwen-context-file" }

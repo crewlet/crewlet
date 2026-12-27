@@ -494,10 +494,13 @@ func (f *Fleet) Clocks(_ context.Context) ([]coord.NodeClock, error) {
 	return out, nil
 }
 
-// NodeRecords reads every node's position row, capture stamp record and
+// NodeRecords reads every node's position row, clock row, capture stamp record and
 // retirement. See the KV backend.
 func (f *Fleet) NodeRecords(ctx context.Context) (out coord.NodeRecords, err error) {
 	if out.Positions, err = f.Positions(ctx); err != nil {
+		return out, err
+	}
+	if out.Clocks, err = f.Clocks(ctx); err != nil {
 		return out, err
 	}
 	if out.Retirements, err = f.NodeRetirements(ctx); err != nil {

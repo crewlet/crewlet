@@ -1,0 +1,269 @@
+// Package pack is a module as one file: the archive an author publishes, a
+// registry keeps, a company document pins and the fleet's object store holds.
+//
+// # What it holds
+//
+// A gzipped tar of [Definition], [Logo], [Readme] and [Licence], and a
+// [Program] where the module has one. Nothing else, and no folder: a file this
+// build doesn't know is refused, never passed over, because whoever agrees to
+// a module agrees to what the page shows of it.
+//
+// It carries bytes and gives them no meaning beyond that: what `module.yaml`
+// says is internal/module's to read, and what a logo may do in a page belongs
+// to whoever serves it.
+//
+// # The digest is the archive's
+//
+// [Digest] is the SHA-256 of the archive's own bytes, compressed as they are,
+// so it can be checked before anything is opened, and a registry's name for
+// the layer that carries it is the same digest. [Write] gives the same bytes
+// for the same files under one Go release: the compressor's output may change
+// with the next, so a digest is computed once, from the archive, and never by
+// packing again.
+//
+// # Read refuses before it unpacks
+//
+// The archive is a stranger's. A name is judged before its body is read, so
+// is the size its header states, and what follows the last file is held to
+// zeros. So the most [Read] ever holds is the sum of the bounds here.
+package pack
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/crewlet/crewlet/internal/words"
+)
+
+// The names of the files a package holds.
+const (
+	Definition = "module.yaml"
+	Program    = "module.wasm"
+	Logo       = "logo.svg"
+	Readme     = "README.md"
+	Licence    = "LICENSE"
+)
+
+// MaxArchive bounds the archive as it travels. A program that links a whole
+// vendor SDK is 15 MB, under 4 MB compressed.
+const MaxArchive = 32 << 20
+
+// maxPadding is how many zeros may follow the last file: tar rounds an
+// archive up to a record, 10 KB unless its writer was told otherwise.
+const maxPadding = 64 << 10
+
+// Files is what a package holds, each file whole. Program is nil where the
+// module is a definition alone.
+type Files struct {
+	Definition []byte
+	Program    []byte
+	Logo       []byte
+	Readme     []byte
+	Licence    []byte
+}
+
+// part is one file a package may hold.
+type part struct {
+	name     string
+	max      int64
+	optional bool
+	// held is where Files keeps it.
+	held func(*Files) *[]byte
+	// check judges the bytes, and answers what is wrong with them.
+	check func([]byte) string
+}
+
+// parts are all of them, in the order [Write] writes them: the definition
+// first, so a reader of the stream meets what the rest is about.
+var parts = []part{
+	{name: Definition, max: 256 << 10, check: text, held: func(f *Files) *[]byte { return &f.Definition }},
+	{name: Program, max: 64 << 20, optional: true, check: program, held: func(f *Files) *[]byte { return &f.Program }},
+	{name: Logo, max: 256 << 10, check: text, held: func(f *Files) *[]byte { return &f.Logo }},
+	{name: Readme, max: 512 << 10, check: text, held: func(f *Files) *[]byte { return &f.Readme }},
+	{name: Licence, max: 256 << 10, check: text, held: func(f *Files) *[]byte { return &f.Licence }},
+}
+
+// Digest is the archive's name: `sha256:` and the hash of its bytes, as a
+// company document and a registry both write it.
+func Digest(archive []byte) string {
+	sum := sha256.Sum256(archive)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// Write packs f. What it refuses, [Read] would refuse.
+func Write(f Files) ([]byte, error) {
+	if err := f.check(); err != nil {
+		return nil, err
+	}
+	var out bytes.Buffer
+	// The header names no file and no time, or two packs of one module would
+	// differ. The level is stated so that a new default can't change it.
+	zip, err := gzip.NewWriterLevel(&out, gzip.BestCompression)
+	if err != nil {
+		return nil, fmt.Errorf("pack: %w", err)
+	}
+	archive := tar.NewWriter(zip)
+	for _, p := range parts {
+		body := *p.held(&f)
+		if body == nil {
+			continue
+		}
+		if err := archive.WriteHeader(&tar.Header{
+			Typeflag: tar.TypeReg, Name: p.name, Size: int64(len(body)), Mode: 0o644,
+			ModTime: time.Unix(0, 0), Format: tar.FormatUSTAR,
+		}); err != nil {
+			return nil, fmt.Errorf("pack: %s: %w", p.name, err)
+		}
+		if _, err := archive.Write(body); err != nil {
+			return nil, fmt.Errorf("pack: %s: %w", p.name, err)
+		}
+	}
+	if err := errors.Join(archive.Close(), zip.Close()); err != nil {
+		return nil, fmt.Errorf("pack: %w", err)
+	}
+	if out.Len() > MaxArchive {
+		return nil, tooLarge("the package", int64(out.Len()), MaxArchive)
+	}
+	return out.Bytes(), nil
+}
+
+// Read opens an archive whose digest the caller has already checked.
+func Read(archive []byte) (Files, error) {
+	if len(archive) > MaxArchive {
+		return Files{}, tooLarge("the package", int64(len(archive)), MaxArchive)
+	}
+	packed := bytes.NewReader(archive)
+	zip, err := gzip.NewReader(packed)
+	if err != nil {
+		return Files{}, fmt.Errorf("the package is not a gzipped tar: %w", err)
+	}
+	// One stream: a second one after it would be bytes nobody was shown.
+	zip.Multistream(false)
+	var f Files
+	files := tar.NewReader(zip)
+	for {
+		header, err := files.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return Files{}, fmt.Errorf("the package is not a gzipped tar: %w", err)
+		}
+		if err := f.take(header, files); err != nil {
+			return Files{}, err
+		}
+	}
+	if err := nothingAfter(zip, packed); err != nil {
+		return Files{}, err
+	}
+	if err := f.check(); err != nil {
+		return Files{}, err
+	}
+	return f, nil
+}
+
+// take reads one file of the archive into f, once its header is one a
+// package may hold.
+func (f *Files) take(header *tar.Header, body io.Reader) error {
+	p, known := partNamed(header.Name)
+	switch {
+	case !known:
+		return fmt.Errorf("the package holds %q, and a package holds only %s, with no folder around them",
+			header.Name, words.And(names()))
+	case header.Typeflag != tar.TypeReg:
+		return fmt.Errorf("%s in the package is a link or a special file; it must be the file itself", p.name)
+	case *p.held(f) != nil:
+		return fmt.Errorf("the package holds %s twice", p.name)
+	case header.Size > p.max:
+		return tooLarge(p.name, header.Size, p.max)
+	}
+	data := make([]byte, header.Size)
+	if _, err := io.ReadFull(body, data); err != nil {
+		return fmt.Errorf("the package ends inside %s: %w", p.name, err)
+	}
+	*p.held(f) = data
+	return nil
+}
+
+// check is every rule about the files themselves, for both directions.
+func (f *Files) check() error {
+	for _, p := range parts {
+		body := *p.held(f)
+		switch {
+		case body == nil && p.optional:
+			continue
+		case len(body) == 0:
+			return fmt.Errorf("the package has no %s, or an empty one; add it beside %s", p.name, Definition)
+		case int64(len(body)) > p.max:
+			return tooLarge(p.name, int64(len(body)), p.max)
+		}
+		if wrong := p.check(body); wrong != "" {
+			return fmt.Errorf("%s in the package %s", p.name, wrong)
+		}
+	}
+	return nil
+}
+
+// nothingAfter refuses bytes behind the last file: in the tar, past the zeros
+// that pad it, and behind the compressed stream. Padding past maxPadding is
+// left unread, so it is refused as bytes that stand there still.
+func nothingAfter(zip *gzip.Reader, packed *bytes.Reader) error {
+	padding, err := io.ReadAll(io.LimitReader(zip, maxPadding))
+	if err != nil {
+		return fmt.Errorf("the package is damaged: %w", err)
+	}
+	if len(bytes.Trim(padding, "\x00")) > 0 || packed.Len() > 0 {
+		return errors.New("the package holds more behind its last file; pack it again from its files alone")
+	}
+	return nil
+}
+
+func partNamed(name string) (part, bool) {
+	for _, p := range parts {
+		if p.name == name {
+			return p, true
+		}
+	}
+	return part{}, false
+}
+
+func names() []words.Said {
+	out := make([]words.Said, 0, len(parts))
+	for _, p := range parts {
+		out = append(out, words.Said(p.name))
+	}
+	return out
+}
+
+func tooLarge(what string, size, most int64) error {
+	return fmt.Errorf("%s is %d KB, and %d KB is the most", what, (size+1023)>>10, most>>10)
+}
+
+func text(body []byte) string {
+	if !utf8.Valid(body) || strings.ContainsRune(string(body), 0) {
+		return "is not UTF-8 text"
+	}
+	return ""
+}
+
+// program accepts a core WebAssembly module, version 1. A component carries
+// the same first four bytes and another version, and the engine runs none.
+func program(body []byte) string {
+	const magic = "\x00asm"
+	switch {
+	case !bytes.HasPrefix(body, []byte(magic)):
+		return "is not a WebAssembly module"
+	case !bytes.HasPrefix(body[len(magic):], []byte{1, 0, 0, 0}):
+		return "is a WebAssembly component or a newer version, and the engine runs core modules: build it for WASI preview 1"
+	}
+	return ""
+}

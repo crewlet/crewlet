@@ -1,0 +1,295 @@
+// Package asks says what a module asks of the company that installs it: where
+// it sends requests, the secrets it is handed, what it puts in an agent's box,
+// and every word of its author's that an agent reads.
+//
+// ONE ANSWER FOR EVERY PLACE THAT ASKS A PERSON, the command, the Integrations
+// page and the store's index, so none of them leaves something out. It is
+// read from the definition alone, never from what the author says about it.
+package asks
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/crewlet/crewlet/internal/module"
+)
+
+// Asks is what one version of a module asks for.
+type Asks struct {
+	// Hosts are the hosts its requests go to. One a choice completes is
+	// listed once for each answer, and what somebody types stands there by
+	// its label (`<Workspace>.example.com`).
+	Hosts []string `json:"hosts"`
+
+	Secrets []Secret `json:"secrets"`
+
+	// Box is the variables and files each agent's box gets.
+	Box []string `json:"box"`
+
+	// Events are what wakes an agent.
+	Events []Event `json:"events"`
+
+	// Tools are the requests an agent can make itself.
+	Tools []Tool `json:"tools"`
+
+	// Servers are the vendor's own MCP servers an agent is connected to,
+	// whose tools and words are the vendor's to change.
+	Servers []string `json:"servers"`
+}
+
+// Secret is one credential a person hands over.
+type Secret struct {
+	Name string `json:"name"`
+	// Label is what the form calls it.
+	Label string `json:"label"`
+	// Agents is one for each agent, and false for one of the company's.
+	Agents bool `json:"agents"`
+}
+
+// Event is one thing that wakes agents.
+type Event struct {
+	// Did is what happened, and Told what else an agent reads with it.
+	Did  string   `json:"did"`
+	Told []string `json:"told"`
+
+	// Wakes stands for the deliveries it takes and whom each wakes, one
+	// entry a way, so that two versions of an event can be told apart: it
+	// has no name.
+	Wakes []string `json:"wakes"`
+}
+
+// Tool is one tool, and what an agent is told it is for.
+type Tool struct {
+	Name   string `json:"name"`
+	About  string `json:"about"`
+	Writes bool   `json:"writes"`
+}
+
+// Of is what d asks for.
+func Of(d *module.Definition) Asks {
+	a := Asks{Hosts: hosts(d), Secrets: secrets(d.Company, false)}.Beyond(Asks{})
+	if d.Agent != nil {
+		a.Secrets = append(a.Secrets, secrets(d.Agent.Party, true)...)
+		for _, v := range d.Agent.Box.Env {
+			a.Box = append(a.Box, v.Name)
+		}
+		for _, f := range d.Agent.Box.Files {
+			a.Box = append(a.Box, f.Path)
+		}
+		for _, s := range d.Agent.Servers {
+			a.Servers = append(a.Servers, s.Name)
+		}
+	}
+	if d.Webhook != nil {
+		for _, e := range d.Webhook.Events {
+			a.Events = append(a.Events, eventOf(e))
+		}
+	}
+	for _, t := range d.Tools {
+		a.Tools = append(a.Tools, Tool{Name: t.Name, About: t.About, Writes: t.Request.Writes})
+	}
+	return a
+}
+
+func eventOf(e module.Event) Event {
+	out := Event{Did: e.Did, Told: []string{}, Wakes: []string{}}
+	if e.Do != "" {
+		out.Told = append(out.Told, e.Do)
+	}
+	when := []any{}
+	for _, t := range e.When {
+		when = append(when, t.Path.String(), t.Is, t.Not, t.Has, t.Present)
+	}
+	for _, f := range e.For {
+		if f.Because != "" {
+			out.Told = append(out.Told, f.Because)
+		}
+		way, _ := json.Marshal([]any{when, f.Account.String(), f.Mention.String(), f.As.String(), f.Except.String(),
+			f.Agent.String(), f.Followers, f.Addressee, f.Otherwise}) // Words and flags always encode.
+		sum := sha256.Sum256(way)
+		out.Wakes = append(out.Wakes, hex.EncodeToString(sum[:8]))
+	}
+	return out
+}
+
+// Beyond is what a asks for that before did not: what an update has to be
+// agreed to for.
+//
+// WHAT IT CAN DO OR REACH, never how it is worded ([Asks.Reworded]). Words steer
+// an agent only towards what was agreed to, and a question at every new wording
+// teaches people to answer without reading it.
+func (a Asks) Beyond(before Asks) Asks {
+	// EVERY LIST IS ONE, never null: a page draws each without asking first.
+	return Asks{
+		Hosts:   without(a.Hosts, before.Hosts, itself),
+		Secrets: without(a.Secrets, before.Secrets, func(s Secret) string { return fmt.Sprint(s.Name, s.Agents) }),
+		Box:     without(a.Box, before.Box, itself),
+		Events:  newEvents(a.Events, before.Events),
+		// ONE THAT READ BEFORE AND WRITES NOW is new, and not the reverse.
+		Tools: slices.DeleteFunc(append([]Tool{}, a.Tools...), func(t Tool) bool {
+			return slices.ContainsFunc(before.Tools, func(b Tool) bool { return b.Name == t.Name && (b.Writes || !t.Writes) })
+		}),
+		Servers: without(a.Servers, before.Servers, itself),
+	}
+}
+
+// None reports that nothing is asked for.
+func (a Asks) None() bool {
+	return len(a.Hosts)+len(a.Secrets)+len(a.Box)+len(a.Events)+len(a.Tools)+len(a.Servers) == 0
+}
+
+func itself(s string) string { return s }
+
+func without[T any](all, known []T, key func(T) string) []T {
+	out := []T{}
+	for _, v := range all {
+		if !slices.ContainsFunc(known, func(k T) bool { return key(k) == key(v) }) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// newEvents are those of all that wake somebody in a way none of known does.
+func newEvents(all, known []Event) []Event {
+	var held []string
+	for _, e := range known {
+		held = append(held, e.Wakes...)
+	}
+	out := []Event{}
+	for _, e := range all {
+		if slices.ContainsFunc(e.Wakes, func(w string) bool { return !slices.Contains(held, w) }) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// Rewording is one tool or event whose words an update changes.
+type Rewording struct {
+	// Of is the tool's name, or what happened as the update says it.
+	Of  string   `json:"of"`
+	Was []string `json:"was"`
+	Now []string `json:"now"`
+}
+
+// Reworded is what an update tells agents in other words than before. What
+// [Asks.Beyond] names is not in it, since its words are read there.
+func (a Asks) Reworded(before Asks) []Rewording {
+	out, beyond := []Rewording{}, a.Beyond(before)
+	for _, t := range a.Tools {
+		i := slices.IndexFunc(before.Tools, func(b Tool) bool { return b.Name == t.Name })
+		if i >= 0 && before.Tools[i].About != t.About && !slices.Contains(beyond.Tools, t) {
+			out = append(out, Rewording{Of: t.Name, Was: []string{before.Tools[i].About}, Now: []string{t.About}})
+		}
+	}
+	for _, e := range a.Events {
+		i := slices.IndexFunc(before.Events, func(b Event) bool {
+			return slices.ContainsFunc(b.Wakes, func(w string) bool { return slices.Contains(e.Wakes, w) })
+		})
+		if i < 0 || slices.ContainsFunc(beyond.Events, func(n Event) bool { return slices.Equal(n.Wakes, e.Wakes) }) {
+			continue
+		}
+		was := append([]string{before.Events[i].Did}, before.Events[i].Told...)
+		if now := append([]string{e.Did}, e.Told...); !slices.Equal(was, now) {
+			out = append(out, Rewording{Of: e.Did, Was: was, Now: now})
+		}
+	}
+	return out
+}
+
+func secrets(p module.Party, agents bool) []Secret {
+	var out []Secret
+	for _, s := range p.Settings {
+		if s.Kind == module.SettingSecret {
+			out = append(out, Secret{Name: s.Name, Label: s.Label, Agents: agents})
+		}
+	}
+	return out
+}
+
+// hosts writes out every host d's list can come to.
+func hosts(d *module.Definition) []string {
+	var out []string
+	for _, h := range d.Hosts {
+		answers := []map[string]string{{}}
+		for _, place := range h.Places() {
+			answers = answer(d, place, answers)
+		}
+		for _, given := range answers {
+			host, err := h.Fill(func(place string) (string, error) { return stands(d, place, given) })
+			if err == nil && !slices.Contains(out, host) {
+				out = append(out, host)
+			}
+		}
+	}
+	return out
+}
+
+// answer is every one of answers with each way to answer what decides place: a
+// choice, and before it the setting that says whether it is asked.
+func answer(d *module.Definition, place string, answers []map[string]string) []map[string]string {
+	setting, _ := d.Find(place)
+	if setting == nil {
+		return answers
+	}
+	half, _, _ := strings.Cut(place, ".")
+	if setting.Only != nil {
+		answers = answer(d, half+"."+setting.Only.Setting, answers)
+	}
+	var options []string
+	switch setting.Kind {
+	case module.SettingToggle:
+		options = []string{"true", "false"}
+	case module.SettingChoice:
+		for _, o := range setting.Options {
+			options = append(options, o.Value)
+		}
+	default:
+		return answers
+	}
+	name := half + "." + setting.Name
+	// ONCE, however many places read it: one answer fills them all.
+	if _, answered := answers[0][name]; answered {
+		return answers
+	}
+	var next []map[string]string
+	for _, given := range answers {
+		for _, o := range options {
+			one := maps.Clone(given)
+			one[name] = o
+			next = append(next, one)
+		}
+	}
+	return next
+}
+
+// errNothing is a place an answer leaves empty, so no request goes there.
+var errNothing = errors.New("nothing stands here")
+
+// stands is what stands at a place of a host once given is answered: what
+// somebody types stands there by its label.
+func stands(d *module.Definition, place string, given map[string]string) (string, error) {
+	v, ok, err := d.Value(place, func(name string) (any, bool, error) {
+		if o, ok := given[name]; ok {
+			return o, true, nil
+		}
+		if setting, _ := d.Find(name); setting != nil {
+			return "<" + setting.Label + ">", true, nil
+		}
+		return "<" + name + ">", true, nil
+	})
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", errNothing
+	}
+	return fmt.Sprint(v), nil
+}

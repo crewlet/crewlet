@@ -268,13 +268,22 @@ func (f *nodeFile) isAtWork() bool {
 	}
 	f.trial = trialAtWork
 	f.alarm.Stop()
-	if f.change.NeedsKeeping {
-		until := time.Now().Add(engine.NodeReturnWait())
-		f.at.AwaitsKeeping(until)
-		f.log.Warn("settings_change_awaits_keeping", f.about("until", until.UTC(),
-			"detail", "the node is at work with changed settings that may keep everybody out, and goes back to the old "+
-				"ones unless somebody who gets in has it keep them by then: crewlet fleet set "+f.node+" -keep")...)
+	return true
+}
+
+// awaitsKeeping has the change wait for somebody to have it kept, from now on, which the node is at work with. It reports
+// whether there still is one to keep.
+func (f *nodeFile) awaitsKeeping() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.trial != trialAtWork {
+		return false
 	}
+	until := time.Now().Add(engine.NodeReturnWait())
+	f.at.AwaitsKeeping(until)
+	f.log.Warn("settings_change_awaits_keeping", f.about("until", until.UTC(),
+		"detail", "the node is at work with changed settings that may keep everybody out, and goes back to the old "+
+			"ones unless somebody who gets in has it keep them by then: crewlet fleet set "+f.node+" -keep")...)
 	return true
 }
 

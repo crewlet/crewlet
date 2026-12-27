@@ -41,6 +41,26 @@ func TestAnEmptyOptionalPlainFieldIsAccepted(t *testing.T) {
 	}
 }
 
+// AND SO IS AN ANSWER NOBODY ASKS FOR ANY MORE: a required field under a choice
+// is required only while that choice stands, by what this submission says of it
+// and else by what the document holds.
+func TestAnAnswerNobodyAsksForMayBeCleared(t *testing.T) {
+	t.Parallel()
+	reqs := []setup.Requirement{
+		{Field: "site", Kind: setup.KindChoice, Stored: "own"},
+		{Field: "address", Kind: setup.KindURL, Required: true, Stored: "https://desk.example.com",
+			AskedWhen: &setup.Gate{Field: "site", In: []string{"own"}}},
+	}
+	if err := refuseEmpty(map[string]string{"site": "eu", "address": ""}, reqs); err != nil {
+		t.Errorf("an answer the new choice does not ask for could not be cleared: %v", err)
+	}
+	for _, values := range []map[string]string{{"address": ""}, {"site": "own", "address": ""}} {
+		if err := refuseEmpty(values, reqs); err == nil || !strings.Contains(err.Error(), "address is a required answer") {
+			t.Errorf("%v cleared what its own choice needs: %v", values, err)
+		}
+	}
+}
+
 // A FIELD NAMED TWICE IN generate IS TOLD SO, rather than told it was also
 // supplied. Minting writes into the map the collision check reads, so the
 // second mention met the first mention's own output.

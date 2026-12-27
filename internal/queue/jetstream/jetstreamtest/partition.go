@@ -60,16 +60,26 @@ type way struct {
 	mu     sync.Mutex
 	losing bool
 	lost   bytes.Buffer
+	// mark is the text whose until-th time from now starts the loss, with until 0
+	// for none waited for ([Cluster.LoseFrom]).
+	mark  []byte
+	until int
 }
 
 // wayTo writes to a connection what its way does not lose.
 type wayTo struct {
 	*way
 	conn net.Conn
+	// tail is the end of what conn was given while a mark is waited for, short of a
+	// whole one: a mark may come in two writes.
+	tail []byte
 }
 
-func (w wayTo) Write(p []byte) (int, error) {
+func (w *wayTo) Write(p []byte) (int, error) {
 	w.mu.Lock()
+	if !w.losing && w.until > 0 {
+		w.watch(p)
+	}
 	if w.losing {
 		defer w.mu.Unlock()
 		return w.lost.Write(p)
@@ -79,11 +89,24 @@ func (w wayTo) Write(p []byte) (int, error) {
 	return w.conn.Write(p)
 }
 
+// watch counts the marks p ends, and has the way lose p and all after it at the last one
+// waited for. w.mu is held.
+func (w *wayTo) watch(p []byte) {
+	seen := slices.Concat(w.tail, p)
+	w.until -= bytes.Count(seen, w.mark)
+	if w.until <= 0 {
+		w.losing = true
+		w.lost.Write(w.tail)
+		return
+	}
+	w.tail = seen[max(0, len(seen)-len(w.mark)+1):]
+}
+
 // heal has w carry again what it is given.
 func (w *way) heal() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.losing = false
+	w.losing, w.until = false, 0
 	w.lost.Reset()
 }
 
@@ -93,13 +116,28 @@ func (w *way) heal() {
 // ends it, and so does [Cluster.Reconnect].
 func (c *Cluster) Lose(t *testing.T, from, to int) (lost func(what string) bool) {
 	t.Helper()
+	t.Logf("losing what member %d sends member %d", from, to)
+	return c.lose(t, from, to, func(w *way) { w.losing = true })
+}
+
+// LoseFrom is [Cluster.Lose] from the nth time member from sends mark, counted from now. A
+// case that waited to see the time before and called Lose then would race the members. THE
+// LOSS TAKES THE WHOLE WRITE THE MARK ENDS IN, whatever comes before it there: what must
+// arrive has been answered before mark is sent.
+func (c *Cluster) LoseFrom(t *testing.T, from, to int, mark string, nth int) (lost func(what string) bool) {
+	t.Helper()
+	t.Logf("losing what member %d sends member %d from %q, time %d, on", from, to, mark, nth)
+	return c.lose(t, from, to, func(w *way) { w.mark, w.until = []byte(mark), nth })
+}
+
+func (c *Cluster) lose(t *testing.T, from, to int, set func(*way)) (lost func(what string) bool) {
+	t.Helper()
 	ways := []*way{&c.forwarderOf(t, from, to).sending, &c.forwarderOf(t, to, from).receiving}
 	for _, w := range ways {
 		w.mu.Lock()
-		w.losing = true
+		set(w)
 		w.mu.Unlock()
 	}
-	t.Logf("losing what member %d sends member %d", from, to)
 	return func(what string) bool {
 		return slices.ContainsFunc(ways, func(w *way) bool {
 			w.mu.Lock()
@@ -459,7 +497,7 @@ func (f *forwarder) settle() {
 // the other direction holds back is through, since what is on its way arrives though its
 // sender is gone.
 func (p *pipe) carry(dst, src net.Conn) {
-	_, _ = io.Copy(gated{wayTo{p.way, dst}, p}, src)
+	_, _ = io.Copy(gated{&wayTo{way: p.way, conn: dst}, p}, src)
 	close(p.ended)
 	if p.other.gate() != nil {
 		<-p.other.ended
@@ -477,7 +515,7 @@ func (p *pipe) gate() <-chan struct{} {
 
 // gated writes what its pipe lets through.
 type gated struct {
-	to wayTo
+	to *wayTo
 	p  *pipe
 }
 

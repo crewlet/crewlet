@@ -61,6 +61,7 @@ import {
   useStoredToast,
   type Stored,
 } from "./ConfigWrites.tsx";
+import { FLEET_POLL_MS } from "./useFleet.ts";
 import { QueryState } from "~/components/common.tsx";
 import { DiffView } from "~/components/DiffView.tsx";
 import { configHunks } from "~/lib/configHunks.ts";
@@ -100,16 +101,6 @@ type Lens = (typeof LENSES)[number];
  * on screen.
  */
 const HISTORY_LIMIT = 100;
-
-/**
- * How often the fleet's apply status is re-read.
- *
- * `admin/Fleet.tsx`'s interval, because it is the same lease table and the
- * same question — which node is on which revision — and two screens polling
- * one answer at different cadences is how two readings of one fleet come to
- * disagree while sitting side by side.
- */
-const FLEET_POLL_MS = 15_000;
 
 /**
  * What "no active revision" means, written ONCE.
