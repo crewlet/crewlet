@@ -14,9 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'look ./internal/engine TestANodeLeftBehindEvictsAPeerThatTrimmed 60'
-          - 'brkone zm-regained-alone ^Test'
-          - 'hist 10150304'
+          - 'step f714d8520823dc93d543920657fd199b320657b3'
+          - 'step 82baeb32dd8de423f29712fe8c4fbc750cf7a11c'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 9e0a5d302f39dc7c91322b51a034495cf47303e7
+          ref: 0b4673a394b8156a4d23368c9e83a5832787567a
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
