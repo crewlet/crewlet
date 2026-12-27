@@ -558,7 +558,7 @@ var (
 			"is ignored there. Remove it.")
 	BoxOneAccountAdvice = saysElsewhere("Two accounts, one box setting",
 		"Two of this agent's apps set the same variable in its box, which holds one value. Commands "+
-			"there use the first account. The agent reaches the other one through its tools.")
+			"there use the first account. The agent's tools reach the other one.")
 	BoxSharedLineIgnoredAdvice = saysElsewhere("Shared box settings some integrations replace",
 		"Agents on that integration get their own credential here, so this line is ignored for "+
 			"them. Keep it for the other agents or remove it.")
