@@ -48,8 +48,8 @@ var (
 type questions struct {
 	dns   Resolver
 	asked int
-	// silent is how often there was no answer, for a question that came up twice both
-	// times. spent is whether one of them had none because there were too many.
+	// silent counts the times that a question had no answer, each time it came up. spent is
+	// whether one had none because there had been too many.
 	silent int
 	spent  bool
 

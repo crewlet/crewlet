@@ -246,8 +246,8 @@ type Result struct {
 	// signatures are the first [MaxSignatures] from the top.
 	SPF        Proof   `json:"spf,omitzero"`
 	Signatures []Proof `json:"signatures,omitempty"`
-	// DMARC is none where there is no such record, where it asks for nothing that there
-	// is, and where the DNS did not say.
+	// DMARC is none where there is no such record, where the one there is applies to no
+	// mail (RFC 9989 section 4.10.1), and where the DNS did not say.
 	DMARC DMARC `json:"dmarc,omitzero"`
 }
 
