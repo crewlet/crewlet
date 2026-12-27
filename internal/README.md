@@ -267,7 +267,7 @@
 | `issuereport` | The defects the engine finds in itself, as typed records; a relay files them as GitHub issues for a company that opts in. |
 | `errorcount` | Counts the lines this node logs at error, by name, over the last hour, for the Advisor to find what keeps coming back. |
 | `email` | Agents' email (ADR-9999): an agent's address, the names no agent may have, and the rules that bind whatever in the engine carries a message. |
-| `email/mailout` | Makes a finished email of what an agent wrote, the same bytes each time. |
+| `email/mailout` | Makes a finished email of what an agent wrote, holds it to the rules that need no model, signs it, and takes it to the receiver's own mail server. |
 | `email/mailproof` | Says who wrote a message and whether SPF, DKIM and DMARC prove it: yes, no, or nobody can tell. It asks the DNS through whoever calls it. |
 | `email/mailtext` | Reads a message's header lines, addresses and character sets, one way for every part of the engine's email. |
 | `email/smtptalk` | Speaks SMTP over a connection somebody else opened: takes messages and asks a door about each, or delivers one and says what became of it. |

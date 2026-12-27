@@ -20,6 +20,7 @@
   - `internal/httpx.TestTheGuardAsksForTheNetworksPrefixesOnlyWhereTheyCanChangeAVerdict`
   - `internal/httpx.TestTheGuardRacesTheAddressFamiliesOfAName`
   - `internal/github.TestADeliverableAddressIsOneGitHubReaches`
+  - `internal/email/mailout.TestOnlyPublicAddressesAreDialled`
 - **Cost-when-tried:** the rule of which addresses the public internet routes was written twice, once in the artifact CDN fetch's dialer and once in GitHub's reachability check, and the two had already parted: the second admitted carrier-grade NAT, the documentation ranges and multicast, so it judged a webhook address on a tailnet's `100.x` range reachable by github.com, and an app would have been created pointing at an address no delivery can reach. Neither copy judged an IPv4 address behind the NAT64 prefix as the address it is, so `64:ff9b::a9fe:a9fe`, which a translator forwards to the metadata address, read as public to both, and a network-specific NAT64 prefix inside global unicast, which a DNS64 network's own resolver names, read as public whatever IPv4 address it carried.
 - **Tag-status:** unreleased
 
@@ -67,6 +68,11 @@ and every other caller keeps the plain rule, since a check of the company's own
 site or whether GitHub can deliver here asks about this very address. A public
 address the machine cannot see on its interfaces, a container's host's among them,
 is not known to be its own.
+
+A mail server is held to the same, since the domain an email goes to names it in
+the DNS and anybody can have an agent write to a domain of theirs.
+`internal/email/mailout` judges each address when the DNS has named it, and dials
+it through `httpx.DialOffHost`, over IPv4 alone.
 
 **An address the operator configured is not a remote party's.** An MCP
 server's url, a webhook sink, a self-hosted vendor and a proxy are dialled as

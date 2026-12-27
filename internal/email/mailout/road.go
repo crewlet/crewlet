@@ -1,0 +1,245 @@
+package mailout
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"net"
+	"net/netip"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/crewlet/crewlet/internal/email/mailproof"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/email/smtptalk"
+	"github.com/crewlet/crewlet/internal/httpx"
+)
+
+// What one try may take of a domain with many mail servers, each what Postfix has by itself.
+const (
+	// maxAddresses is how many addresses are dialled (smtp_mx_address_limit), and of how
+	// many hosts the DNS is asked for them.
+	maxAddresses = 5
+	// maxTalks is with how many servers a talk is begun (smtp_mx_session_limit). RFC 5321
+	// section 5.1 asks for two.
+	maxTalks = 2
+)
+
+// Carrier speaks with another mail server over a connection that it is handed, and closes
+// it at the end. It reads the email once the other server has agreed to take it, never
+// before, and its result is what [smtptalk.Deliver] says.
+type Carrier interface {
+	Deliver(ctx context.Context, c *net.TCPConn, d smtptalk.Delivery) (smtptalk.Result, error)
+}
+
+// Road is the way to a receiver's own mail server. It is for several emails at once.
+type Road struct {
+	// Names answers what the DNS knows of the receiver's domain.
+	Names mailproof.Resolver
+	// Carrier speaks with the servers.
+	Carrier Carrier
+	// Dial connects to port 25 of a public IPv4 address. Nil is [httpx.DialOffHost], which
+	// judges the address once more where the connection is made.
+	Dial func(ctx context.Context, address string) (net.Conn, error)
+
+	mu   sync.Mutex
+	busy map[string]chan struct{} // the domains that an email is on its way to
+}
+
+// Try takes a signed email to the receiver's mail server once, and says what became of it.
+// d is its [Envelope]. Two emails to one domain go one after the other: a server that knows
+// the sender little takes several connections at once for an attack.
+//
+// ahead is asked once, before the last bytes. Without its yes they never leave. An error,
+// ahead's own among them, is that nobody has the email. Where the [Carrier] fails and had
+// the last bytes by then, the result is [smtptalk.Unsure], and there is no error.
+func (r *Road) Try(ctx context.Context, d smtptalk.Delivery, message []byte, ahead func(context.Context) error) (smtptalk.Result, error) {
+	domain := d.To.Domain()
+	done, err := r.turn(ctx, domain)
+	if err != nil {
+		return smtptalk.Result{}, err
+	}
+	defer done()
+	hosts, result := r.hosts(ctx, domain)
+	dialled, talks := 0, 0
+	for _, host := range hosts {
+		addresses, answered := r.addresses(ctx, host)
+		if !answered {
+			result = better(result, noAnswer)
+		}
+		for _, address := range addresses {
+			if dialled == maxAddresses || talks == maxTalks {
+				return result, nil
+			}
+			dialled++
+			conn, err := r.dial(ctx, address)
+			switch {
+			case errors.Is(err, errNoTCP):
+				return smtptalk.Result{}, err
+			case errors.Is(err, httpx.ErrNotPublic): // it is this machine's own
+				continue
+			case err != nil:
+				result = better(result, noConnection)
+				continue
+			}
+			talks++
+			said, last, err := r.talk(ctx, conn, address, d, message, func() error { return ahead(ctx) })
+			if last || err != nil {
+				return said, err
+			}
+			result = better(result, said)
+		}
+	}
+	return result, nil
+}
+
+// What a try comes to where no server said a word. The first three are for good: RFC 5321
+// section 5.1 and RFC 7505 section 4.1 have a sender not try again. The codes are RFC 3463's.
+var (
+	takesNoEmail = smtptalk.Result{Outcome: smtptalk.Refused, Step: smtptalk.StepRcpt, Enhanced: "5.1.10", Text: "the domain says that it takes no email"}
+	noServer     = smtptalk.Result{Outcome: smtptalk.Refused, Step: smtptalk.StepRcpt, Enhanced: "5.1.2", Text: "the domain has no mail server"}
+	noWay        = smtptalk.Result{Outcome: smtptalk.Refused, Step: smtptalk.StepRcpt, Enhanced: "5.4.4", Text: "no mail server of the domain has a public IPv4 address"}
+	noAnswer     = smtptalk.Result{Outcome: smtptalk.Later, Step: smtptalk.StepGreeting, Text: "no DNS server answered"}
+	noConnection = smtptalk.Result{Outcome: smtptalk.Later, Step: smtptalk.StepGreeting, Text: "there was no connection"}
+)
+
+// better is what two servers of one domain come to, said being what is known so far. While
+// one of them may still take the email the no of another one is not the last word, and an
+// answer says more than silence.
+func better(said, next smtptalk.Result) smtptalk.Result {
+	if said.Outcome == smtptalk.Refused || said.Code == 0 && next.Outcome == smtptalk.Later {
+		return next
+	}
+	return said
+}
+
+// turn waits until no other email is on its way to domain. Whoever has the turn ends it with
+// what it returns.
+func (r *Road) turn(ctx context.Context, domain string) (done func(), err error) {
+	for {
+		r.mu.Lock()
+		over, busy := r.busy[domain]
+		if !busy {
+			over = make(chan struct{})
+			if r.busy == nil {
+				r.busy = map[string]chan struct{}{}
+			}
+			r.busy[domain] = over
+			r.mu.Unlock()
+			return func() {
+				r.mu.Lock()
+				delete(r.busy, domain)
+				r.mu.Unlock()
+				close(over)
+			}, nil
+		}
+		r.mu.Unlock()
+		select {
+		case <-over:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// hosts are the mail servers of domain in the order to try them, and what the try comes to
+// where none of them can be reached. A domain without an MX record is its own server.
+func (r *Road) hosts(ctx context.Context, domain string) ([]string, smtptalk.Result) {
+	records, err := r.Names.LookupMX(ctx, domain+".")
+	if !settled(len(records), err) {
+		return nil, noAnswer
+	}
+	if len(records) == 0 {
+		return []string{domain}, noServer
+	}
+	if len(records) == 1 && strings.Trim(records[0].Host, ".") == "" {
+		return nil, takesNoEmail
+	}
+	records = slices.Clone(records)
+	// Stable, since a resolver shuffles the ones that are equal, as RFC 5321 wants it.
+	slices.SortStableFunc(records, func(a, b *net.MX) int { return cmp.Compare(a.Pref, b.Pref) })
+	var hosts []string
+	for _, record := range records {
+		// An address in the place of a name is none, and neither is a name inside a network.
+		if host, err := mailtext.ParseDomain(strings.TrimSuffix(record.Host, ".")); err == nil && len(hosts) < maxAddresses {
+			hosts = append(hosts, host)
+		}
+	}
+	return hosts, noWay
+}
+
+// addresses are the public IPv4 addresses of host, and whether the DNS said all that it has.
+// Some DNS servers never answer the question for IPv6, so what there is of IPv4 counts also
+// beside an error.
+func (r *Road) addresses(ctx context.Context, host string) (public []string, answered bool) {
+	all, err := r.Names.LookupIPAddr(ctx, host+".")
+	for _, one := range all {
+		address, _ := netip.AddrFromSlice(one.IP)
+		if address = address.Unmap(); address.Is4() && httpx.Public(address) {
+			public = append(public, address.String())
+		}
+	}
+	return public, settled(len(all), err)
+}
+
+// settled is whether the DNS said what there is, which may be nothing. Every other error is
+// that nobody said ([mailproof.Resolver]), but for one beside records, which is about those
+// that were left out.
+func settled(records int, err error) bool {
+	var said *net.DNSError
+	return err == nil || errors.As(err, &said) && (said.IsNotFound || records > 0 && !said.Temporary())
+}
+
+// errNoTCP is a [Road.Dial] whose connection can't be handed to another process.
+var errNoTCP = errors.New("mailout: Road.Dial gave a connection that is not one of TCP")
+
+// dial connects to the mail server at address.
+func (r *Road) dial(ctx context.Context, address string) (*net.TCPConn, error) {
+	dial := r.Dial
+	if dial == nil {
+		dial = func(ctx context.Context, address string) (net.Conn, error) {
+			return httpx.DialOffHost(ctx, "tcp4", net.JoinHostPort(address, "25"))
+		}
+	}
+	conn, err := dial(ctx, address)
+	if err != nil {
+		return nil, err
+	}
+	tcp, ok := conn.(*net.TCPConn)
+	if !ok {
+		_ = conn.Close()
+		return nil, errNoTCP
+	}
+	return tcp, nil
+}
+
+// talk has the email delivered over conn, and where the two servers can't agree on an
+// encryption once more over a connection of its own that has none. last is whether this is
+// the end of the try: no other server is asked once this one said something of the email or
+// its receiver, or could have had it.
+func (r *Road) talk(ctx context.Context, conn *net.TCPConn, address string, d smtptalk.Delivery, message []byte, ahead func() error) (result smtptalk.Result, last bool, err error) {
+	g := newGate(message, ahead)
+	d.Message = g
+	result, err = r.Carrier.Deliver(ctx, conn, d)
+	asked, whole, refused := g.shut()
+	switch {
+	case refused != nil:
+		return smtptalk.Result{}, true, refused
+	case err != nil && whole:
+		return smtptalk.Result{Outcome: smtptalk.Unsure, Step: smtptalk.StepMessage}, true, nil
+	case err != nil:
+		return smtptalk.Result{}, true, err
+	case !result.Outcome.Valid(), !whole && (result.Outcome == smtptalk.Delivered || result.Outcome == smtptalk.Unsure):
+		return smtptalk.Result{}, true, errors.New("mailout: the Carrier says what can't have become of an email that it was not given the end of")
+	case result.EncryptionFailed && !d.Plain && !asked:
+		again, err := r.dial(ctx, address)
+		if err != nil {
+			return result, false, nil
+		}
+		d.Plain = true
+		return r.talk(ctx, again, address, d, message, ahead)
+	}
+	toUs := result.Step == smtptalk.StepGreeting || result.Step == smtptalk.StepHello
+	return result, asked || result.Outcome != smtptalk.Later && !(result.Outcome == smtptalk.Refused && toUs), nil
+}

@@ -1,9 +1,9 @@
-// Package mailout makes an email of what an agent wrote. [Faults] holds the words to the
-// rules that need no model. [Compose] writes the finished email, which the check reads and
+// Package mailout makes an email of what an agent wrote, and takes it to the receiver's own
+// mail server. [Faults] holds the words to the rules that need no model. [Compose] writes the finished email, which the check reads and
 // which is kept, and [Envelope] what is said about it to the receiver's mail server. [Sign]
 // signs it, at each try anew, with a key that [NewKey] made, and [Selector] and [KeyRecord]
-// are the DNS entry that goes with the key. The package keeps nothing, logs nothing, and
-// asks nobody whether an email may go: that is its caller's to know.
+// are the DNS entry that goes with the key. [Road.Try] is one try to deliver it. The package
+// keeps nothing, logs nothing, and has its caller say whether an email may go.
 //
 // # The fixed rules
 //
@@ -63,4 +63,21 @@
 // The code is the package's own. go-msgauth, which mailproof checks with, takes the time of
 // a signature from its own clock, and writes the names of the signed lines as one long word
 // that a server on the way may break. The tests hold it to that library.
+//
+// # The way out
+//
+// The receiver's domain names its mail servers in the DNS, so anybody can have the engine
+// connect to an address of his choice. ONLY PUBLIC ADDRESSES ARE DIALLED (ADR-0072): each
+// is judged when the DNS has named it, and again where the connection is made. They are of
+// IPv4, which is all that the sending domain's own entries speak for.
+//
+// The engine opens the connection, and somebody else speaks on it ([Carrier]), in a process
+// that holds no secret. It is handed the signed email and no key. It is not handed the end
+// of the email either before the caller has said that it may go. A text without its end
+// reaches nobody, and one with another end has a signature that does not hold.
+//
+// A domain that takes no email, or has no server that can be reached, is a no at once and
+// for good. One whose DNS is silent is not: then nobody knows, and the email goes later.
+// Encryption is taken wherever it is offered, and where it fails the email goes in the
+// clear, as smtptalk says why.
 package mailout
