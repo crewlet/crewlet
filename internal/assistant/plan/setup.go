@@ -59,6 +59,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/outside"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/setup"
 )
 
@@ -237,8 +238,9 @@ func Build(in Input) wire.PlanCard {
 			continue
 		}
 		s := step{PlanStep: wire.PlanStep{ID: guideID(g), Title: titleOf(g), Where: g.Where,
-			Text: textOf(g)}, required: !g.Optional && !unneeded(g, reqs, in.Setup.Requirements),
-			guided: !in.Setup.announced(g.ID), done: g.Done}
+			Authored: in.Setup.Module != nil && g.Where != setup.Here, Text: textOf(g)},
+			required: !g.Optional && !unneeded(g, reqs, in.Setup.Requirements),
+			guided:   !in.Setup.announced(g.ID), done: g.Done}
 		if g.PerAgent && agents && acting {
 			s.done, s.live = true, true
 		}
@@ -663,49 +665,59 @@ func Step(plan wire.PlanCard, id string) (wire.PlanStep, bool) {
 // a change's proposal, how the step is verified and its last check, never a
 // value to copy. A goal plan's titles, its steps' where and verify are its
 // author's words, so a plan written after outside text labels the turn it is
-// told to.
-func Said(plan wire.PlanCard) string {
-	var b strings.Builder
-	b.WriteString(plan.Title)
+// told to; what a module's file words is fenced under b ([Authored]).
+func Said(plan wire.PlanCard, b provenance.Boundary) string {
+	var out strings.Builder
+	out.WriteString(plan.Title)
 	if plan.Revision > 1 {
-		b.WriteString(", revision " + strconv.Itoa(plan.Revision))
+		out.WriteString(", revision " + strconv.Itoa(plan.Revision))
 	}
-	b.WriteString(":")
+	out.WriteString(":")
 	for i, s := range plan.Steps {
-		b.WriteString("\n" + strconv.Itoa(i+1) + ". [" + s.ID + "] " + s.Title + " (" + s.Where + ", " +
+		said := s.Title
+		if s.Authored {
+			said = "a step this plan's integration words, below"
+		}
+		out.WriteString("\n" + strconv.Itoa(i+1) + ". [" + s.ID + "] " + said + " (" + s.Where + ", " +
 			string(s.Kind) + "): " + string(s.State))
 		if s.Change != nil && s.Change.ProposalState != "" {
-			b.WriteString("; its proposal is " + string(s.Change.ProposalState))
+			out.WriteString("; its proposal is " + string(s.Change.ProposalState))
 		}
 		if s.State == wire.PlanDone && s.Run != nil && s.Run.Outcome == wire.PlanRunAlready {
-			b.WriteString("; its browser run found it already so")
+			out.WriteString("; its browser run found it already so")
 		}
 		if s.Verify != "" {
-			b.WriteString("; verified when: " + s.Verify)
+			out.WriteString("; verified when: " + s.Verify)
 		}
-		if s.Check != nil && s.Check.Said != "" {
-			b.WriteString("; last check: " + s.Check.Said)
+		if s.Check != nil && s.Check.Said != "" && !s.Check.Authored {
+			out.WriteString("; last check: " + s.Check.Said)
+		}
+		if s.Authored {
+			out.WriteString("\nWhat it asks, in the words of whoever wrote the integration:\n" + Authored(b, s.Title))
+		}
+		if s.Check != nil && s.Check.Said != "" && s.Check.Authored {
+			out.WriteString("\nIts last check, in words the integration's author wrote:\n" + Authored(b, s.Check.Said))
 		}
 	}
 	if g := plan.Goal; g != nil {
-		b.WriteString("\nIts goal, as the engine reads it now: " + g.Said)
+		out.WriteString("\nIts goal, as the engine reads it now: " + g.Said)
 		switch {
 		case g.Met:
-			b.WriteString(", which holds.")
+			out.WriteString(", which holds.")
 		case g.Blocks != "":
-			b.WriteString(", which does not hold yet: " + g.Blocks)
+			out.WriteString(", which does not hold yet: " + g.Blocks)
 		default:
-			b.WriteString(", which does not hold yet.")
+			out.WriteString(", which does not hold yet.")
 		}
 	}
 	if plan.Seat != nil {
-		b.WriteString("\nThe company reader (Crewlet's read-only account) and " + plan.Seat.Name + "'s own " +
+		out.WriteString("\nThe company reader (Crewlet's read-only account) and " + plan.Seat.Name + "'s own " +
 			"account are two identities, each invited on its own: say which one you mean.")
 	}
 	if plan.Stopped {
-		b.WriteString("\nThe person stopped this plan.")
+		out.WriteString("\nThe person stopped this plan.")
 	}
-	return b.String()
+	return out.String()
 }
 
 // Current is the step of plan the person is on: the first next, failed or
@@ -759,17 +771,17 @@ func Next(plan wire.PlanCard, at Asked) string {
 		return s.Browser != nil
 	})
 	if browsable && !plan.Mode.Valid() {
-		return fmt.Sprintf("The person is on step “%s” (%s), and has not started the plan yet: "+
+		return fmt.Sprintf("The person is on %s, and has not started the plan yet: "+
 			"the card asks first how to work it, %s or %s, and their choice of one starts it, "+
-			"showing no step's button until then.", s.Title, s.Where, quote(wire.PlanLabelAuto),
+			"showing no step's button until then.", stepAt(plan, s), quote(wire.PlanLabelAuto),
 			quote(wire.PlanLabelGuide)) + movesSaid(at)
 	}
 	identity := KeyIdentity(plan, s.ID)
 	if browsable && plan.Mode == wire.PlanAuto {
 		if act, ok := running(s, at, identity); ok {
 			return fmt.Sprintf("The plan is running: the person chose %s, so the dashboard "+
-				"works each step in turn by itself. Now on step “%s” (%s): %s.",
-				quote(wire.PlanLabelAuto), s.Title, s.Where, act) + movesSaid(at)
+				"works each step in turn by itself. Now on %s: %s.",
+				quote(wire.PlanLabelAuto), stepAt(plan, s), act) + movesSaid(at)
 		}
 	}
 	open, page := "", " from the page the step links"
@@ -843,7 +855,7 @@ func Next(plan wire.PlanCard, at Asked) string {
 	default:
 		act = "do it, then press " + quote(wire.PlanLabelDone)
 	}
-	said := fmt.Sprintf("The person is on step “%s” (%s): %s.", s.Title, s.Where, act)
+	said := fmt.Sprintf("The person is on %s: %s.", stepAt(plan, s), act)
 	said += movesSaid(at)
 	if identity != nil {
 		// A CREDENTIAL IS THE PERSON'S PRESS: asked to do it for them, the

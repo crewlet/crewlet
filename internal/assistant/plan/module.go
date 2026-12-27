@@ -185,7 +185,7 @@ func ownSteps(in Input) (before, after []step) {
 	}
 	for _, g := range atVendorOf(in.Setup.Module, own.Module.Steps) {
 		before = append(before, step{PlanStep: wire.PlanStep{ID: ownStepID(*in.Seat, g.ID), Title: titleOf(g),
-			Where: g.Where, Kind: wire.PlanOutside, Open: &form}, required: true, guided: true})
+			Authored: true, Where: g.Where, Kind: wire.PlanOutside, Open: &form}, required: true, guided: true})
 	}
 	for _, r := range own.Requirements {
 		if !toFill(r, own.Requirements) {
@@ -197,7 +197,7 @@ func ownSteps(in Input) (before, after []step) {
 	}
 	for _, g := range atVendorOf(in.Setup.Module, own.Module.Announce) {
 		after = append(after, step{PlanStep: wire.PlanStep{ID: ownStepID(*in.Seat, g.ID), Title: titleOf(g),
-			Where: g.Where, Kind: wire.PlanOutside, Copy: address(own.PublicURL), Open: &row}, required: true})
+			Authored: true, Where: g.Where, Kind: wire.PlanOutside, Copy: address(own.PublicURL), Open: &row}, required: true})
 	}
 	return before, after
 }

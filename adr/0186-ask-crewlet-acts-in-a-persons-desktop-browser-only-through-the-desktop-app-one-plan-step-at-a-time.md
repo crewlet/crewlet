@@ -15,6 +15,9 @@
   - `internal/assistant/proposal.TestABrowserCallIsRecordedOnlyAsABridgeCallInItsScope`
   - `internal/assistant/catalog.TestABrowserStepNeverTakesAnAddressACredentialOrTheScope`
   - `internal/outside.TestABrowserStepsSitesAreTheVendorsOwnHosts`
+  - `internal/outside.TestAModulesStepIsWorkedOnlyWhereItsInstallSaid`
+  - `internal/assistant.TestAModulesWordsReachTheModelOnlyAsItsAuthors`
+  - `internal/assistant/plan.TestAModulesSentencesAreFencedWhereverAPlanIsTold`
   - `internal/assistantdomain.TestTheBackstopNominatesATurnWhoseBrowserCallNoTabClaimed`
   - `internal/assistantdomain.TestAnAnsweredBrowserCallNeverHoldsItsTurn`
   - `internal/assistantdomain.TestTheBackstopNominatesExactlyTheTurnsLapsedCloses`
@@ -257,11 +260,14 @@ the person's say over every risky step there.
   engine reads the plan as the person and binds the step itself: its sites
   are the vendor's own hosts (`internal/outside`), at most five, and its first
   page the step's engine-built page, on the conversation's active plan (the
-  plan of its newest plan card). Only a bound turn is offered the browser
-  tools, the scope is never an argument the model sees or writes, and no tool
-  takes an address. A question asked from the desktop app may say so, which
-  changes the words the model is given about how the plan's steps are worked
-  and never its tools.
+  plan of its newest plan card). An installed module's hosts are those of the
+  pages its file names, which the question before the install lists, saying
+  that Ask Crewlet may work there; the words of its steps and checks are its
+  author's, so the run reads them fenced and is labelled from its start. Only
+  a bound turn is offered the browser tools, the scope is never an argument
+  the model sees or writes, and no tool takes an address. A question asked
+  from the desktop app may say so, which changes the words the model is given
+  about how the plan's steps are worked and never its tools.
 - **A browser call is the page's to run.** Each call is a browser-scope
   proposal the turn records and approves itself, sent once the turn has parked
   to the tab holding the scope, which claims it exactly once across tabs

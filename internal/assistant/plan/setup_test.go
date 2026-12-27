@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/outside"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
@@ -144,7 +145,7 @@ func TestACredentialIsAHandOffAndCarriesNoValue(t *testing.T) {
 	if url, _ := plan.Step(missing, "url"); url.Kind != wire.PlanChangeStep || url.Value != "https://gitlab.com" {
 		t.Errorf("the address = %+v, want a form step proposing the default", url)
 	}
-	if strings.Contains(plan.Said(card), secret) {
+	if strings.Contains(plan.Said(card, provenance.NewBoundary()), secret) {
 		t.Error("the model's words carry the credential")
 	}
 }

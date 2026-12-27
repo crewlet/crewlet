@@ -795,7 +795,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		t.used(told.apps)
 		var active *wire.PlanCard
 		in.Plan, active = s.planNow(ctx, ts.Read, history, planAsked{desktop: ts.DesktopBrowser,
-			bound: browser != nil, held: ts.HeldFiles, reach: t.reach})
+			bound: browser != nil, held: ts.HeldFiles, boundary: t.boundary, reach: t.reach})
 		if asked != nil {
 			in.Plan += "\n\n" + planAskBlock(asked)
 		}
