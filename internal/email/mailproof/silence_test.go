@@ -24,6 +24,9 @@ var silences = map[string]struct {
 	"a line that broke":      {nil, fmt.Errorf("asking the engine: %w", errors.New("broken pipe"))},
 	"half an answer":         {[]string{"v=spf1 +all"}, &net.DNSError{Err: "i/o timeout", IsTimeout: true}},
 	"a no, for the moment":   {nil, &net.DNSError{Err: "no such host", IsNotFound: true, IsTemporary: true}},
+	// A net.Resolver's own words, which nobody here is to know.
+	"names that were left out": {[]string{"v=spf1 +all"}, &net.DNSError{Err: "DNS response contained records which contain invalid names"}},
+	"no address of that kind":  {nil, &net.AddrError{Err: "no suitable address found", Addr: "mail.example.com."}},
 }
 
 // others are answers that a question could have had, too. The addresses of what they name
