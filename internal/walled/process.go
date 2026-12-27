@@ -17,14 +17,16 @@ type Command struct {
 	// thread's stack takes 8.
 	Memory int64
 
-	// CPU is how long it may compute, on all its processors together, and zero as long
-	// as it lives. It is what ends one that computes on once the engine is gone.
+	// CPU is how long it may compute, on all its processors together. The kernel counts
+	// whole seconds and ends it one or two later. Zero is no limit, and then nothing ends a
+	// process that somebody took over and that computes on once its engine is gone.
 	CPU time.Duration
 }
 
 // A Job is what a process does behind its walls with one channel, and with the connection
 // that was handed over beside it, or nil. The process has one of it for each channel, all
-// at once. Its return ends the channel and closes the connection.
+// at once. Its return ends the channel and closes the connection. Where the other side had
+// reset that before, there is no job: the channel ends at once, with [io.EOF].
 //
 // ctx is over once the process is to end: its engine told it to ([Process.Stop]), or is
 // gone. A PANIC ENDS THE PROCESS with every job in it.
@@ -45,11 +47,15 @@ const (
 	// Crashed is a fault of its own, a panic most of all.
 	Crashed Reason = "crashed"
 	// OutOfRoom is one that asked for more than [Command.Memory].
-	OutOfRoom Reason = "out-of-room"
+	OutOfRoom Reason = "out_of_room"
+	// OutOfThreads is one that was refused a thread: for want of its own memory, or because
+	// this machine, the engine's user or its container has none left. The words are the
+	// same, so IT SAYS NOTHING OF THE JOB.
+	OutOfThreads Reason = "out_of_threads"
 	// OutOfTime is one that computed for longer than [Command.CPU].
-	OutOfTime Reason = "out-of-time"
+	OutOfTime Reason = "out_of_time"
 	// BrokeRules is one its engine ended for what it said.
-	BrokeRules Reason = "broke-rules"
+	BrokeRules Reason = "broke_rules"
 	// Killed is one that somebody else ended, as the kernel does where a machine has no
 	// memory left. Whoever took a process over can have it end like that too.
 	Killed Reason = "killed"
@@ -58,7 +64,7 @@ const (
 // Valid is whether r is one of the reasons there are.
 func (r Reason) Valid() bool {
 	switch r {
-	case Crashed, OutOfRoom, OutOfTime, BrokeRules, Killed:
+	case Crashed, OutOfRoom, OutOfThreads, OutOfTime, BrokeRules, Killed:
 		return true
 	}
 	return false
@@ -76,6 +82,8 @@ func (e *EndError) Error() string {
 	switch e.Reason {
 	case OutOfRoom:
 		return "the process took more memory than it may have"
+	case OutOfThreads:
+		return "the process was refused a thread, for want of its own memory or because this machine has none left"
 	case OutOfTime:
 		return "the process computed for longer than it may"
 	case BrokeRules:

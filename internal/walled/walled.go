@@ -52,9 +52,9 @@ func OutOfMemory(said string) bool {
 		raceBuild && strings.Contains(said, "ThreadSanitizer failed to allocate")
 }
 
-// yield has the engine, and whatever else serves on this machine, go before the thread
-// that calls it and all it starts wherever there are too few processors: what computes
-// without an end has them only while nobody else wants them.
+// yield has the thread that calls it, and each that it starts, weigh less than the engine's
+// and whatever else serves on this machine, where there are too few processors for all. It
+// is each by itself: many of them have more of a processor than one of the engine's.
 func yield() {
 	// It fails for an engine that yields more than this already, whose processes do too.
 	_ = syscall.Setpriority(syscall.PRIO_PROCESS, 0, Niceness)

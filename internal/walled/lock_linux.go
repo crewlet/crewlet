@@ -121,29 +121,12 @@ func landlock(dir string, writes bool) (string, error) {
 	}
 	defer func() { _ = unix.Close(int(set)) }()
 
-	linked, err := executable()
+	left, err := granted(dir, writes, rules.Handled_access_fs)
 	if err != nil {
 		return "", err
 	}
-	for _, file := range linked {
-		if err := leave(int(set), file, unix.LANDLOCK_ACCESS_FS_READ_FILE|unix.LANDLOCK_ACCESS_FS_EXECUTE); err != nil {
-			return "", err
-		}
-	}
-	// What a dynamic loader reads to find those files.
-	for _, file := range []string{"/etc/ld.so.cache", "/etc/ld.so.preload", "/etc/ld-musl-" + muslArch + ".path"} {
-		if err := leave(int(set), file, unix.LANDLOCK_ACCESS_FS_READ_FILE); err != nil && !errors.Is(err, unix.ENOENT) {
-			return "", err
-		}
-	}
-	folder := uint64(unix.LANDLOCK_ACCESS_FS_READ_FILE | unix.LANDLOCK_ACCESS_FS_READ_DIR)
-	if writes {
-		folder |= unix.LANDLOCK_ACCESS_FS_WRITE_FILE | unix.LANDLOCK_ACCESS_FS_REMOVE_FILE |
-			unix.LANDLOCK_ACCESS_FS_MAKE_REG | unix.LANDLOCK_ACCESS_FS_MAKE_DIR |
-			rules.Handled_access_fs&unix.LANDLOCK_ACCESS_FS_TRUNCATE
-	}
-	if dir != "" {
-		if err := leave(int(set), dir, folder); err != nil {
+	for _, r := range left {
+		if err := leave(int(set), r); err != nil && !(r.maybe && errors.Is(err, unix.ENOENT)) {
 			return "", err
 		}
 	}
@@ -153,17 +136,50 @@ func landlock(dir string, writes bool) (string, error) {
 	return "landlock-" + strconv.Itoa(version), nil
 }
 
-// leave has a ruleset allow access to path, and to what is under it.
-func leave(set int, path string, access uint64) error {
-	fd, err := unix.Open(path, unix.O_PATH|unix.O_CLOEXEC, 0)
+// rule is what a process is left of the file at a path, or of a folder with all that is in it.
+type rule struct {
+	path   string
+	access uint64
+	maybe  bool // whether it is not on every machine
+}
+
+// granted are all the rules there are: for this binary with what it is linked to, for what a
+// dynamic loader reads to find that, and for dir. The kernel knows the rights in known.
+func granted(dir string, writes bool, known uint64) ([]rule, error) {
+	linked, err := executable()
 	if err != nil {
-		return fmt.Errorf("opening %s for a Landlock rule: %w", path, err)
+		return nil, err
+	}
+	var rules []rule
+	for _, file := range linked {
+		rules = append(rules, rule{path: file, access: unix.LANDLOCK_ACCESS_FS_READ_FILE | unix.LANDLOCK_ACCESS_FS_EXECUTE})
+	}
+	for _, file := range []string{"/etc/ld.so.cache", "/etc/ld.so.preload", "/etc/ld-musl-" + muslArch + ".path"} {
+		rules = append(rules, rule{path: file, access: unix.LANDLOCK_ACCESS_FS_READ_FILE, maybe: true})
+	}
+	folder := uint64(unix.LANDLOCK_ACCESS_FS_READ_FILE | unix.LANDLOCK_ACCESS_FS_READ_DIR)
+	if writes {
+		folder |= unix.LANDLOCK_ACCESS_FS_WRITE_FILE | unix.LANDLOCK_ACCESS_FS_REMOVE_FILE |
+			unix.LANDLOCK_ACCESS_FS_MAKE_REG | unix.LANDLOCK_ACCESS_FS_MAKE_DIR |
+			known&unix.LANDLOCK_ACCESS_FS_TRUNCATE
+	}
+	if dir != "" {
+		rules = append(rules, rule{path: dir, access: folder})
+	}
+	return rules, nil
+}
+
+// leave adds r to a ruleset.
+func leave(set int, r rule) error {
+	fd, err := unix.Open(r.path, unix.O_PATH|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("opening %s for a Landlock rule: %w", r.path, err)
 	}
 	defer func() { _ = unix.Close(fd) }()
-	rule := unix.LandlockPathBeneathAttr{Allowed_access: access, Parent_fd: int32(fd)} //nolint:gosec // a descriptor
+	attr := unix.LandlockPathBeneathAttr{Allowed_access: r.access, Parent_fd: int32(fd)} //nolint:gosec // a descriptor
 	if _, _, errno := unix.Syscall6(unix.SYS_LANDLOCK_ADD_RULE, uintptr(set), unix.LANDLOCK_RULE_PATH_BENEATH,
-		uintptr(unsafe.Pointer(&rule)), 0, 0, 0); errno != 0 {
-		return fmt.Errorf("a Landlock rule for %s: %w", path, errno)
+		uintptr(unsafe.Pointer(&attr)), 0, 0, 0); errno != 0 {
+		return fmt.Errorf("a Landlock rule for %s: %w", r.path, errno)
 	}
 	return nil
 }
@@ -313,17 +329,22 @@ func only(nr uint32, n uint32, values ...uintptr) []unix.SockFilter {
 
 // computing is the filter [GiveUp] sets for process pid.
 func computing(pid uint32) []unix.SockFilter {
-	return slices.Concat(ownNumbers, computes(pid), []unix.SockFilter{bpfEnd(refuse)})
+	return slices.Concat(ownNumbers, computes(pid, unix.CLONE_THREAD), []unix.SockFilter{bpfEnd(refuse)})
 }
 
-// computes allows what a Go program does to run on what it already has.
-func computes(pid uint32) []unix.SockFilter {
+// computes allows what a Go program does to run on what it already has. What it starts has to
+// be started with each of the flags in shared.
+func computes(pid uint32, shared ...uint32) []unix.SockFilter {
 	prog := each(allow, allowed...)
 	for _, nr := range []uint32{unix.SYS_MMAP, unix.SYS_MPROTECT} {
 		prog = append(prog, bpfWhen(nr, 4), bpfLoad(argument(2)), bpfAny(unix.PROT_EXEC, 1), bpfEnd(refuse), bpfEnd(allow))
 	}
-	return append(prog,
-		bpfWhen(unix.SYS_CLONE, 4), bpfLoad(argument(0)), bpfAny(unix.CLONE_THREAD, 1), bpfEnd(allow), bpfEnd(refuse),
+	n := uint8(len(shared)) //nolint:gosec // one or two
+	prog = append(prog, bpfWhen(unix.SYS_CLONE, n+3), bpfLoad(argument(0)))
+	for i, flag := range shared {
+		prog = append(prog, bpfAny(flag, n-uint8(i))) //nolint:gosec // less than n
+	}
+	return append(prog, bpfEnd(allow), bpfEnd(refuse),
 		bpfWhen(unix.SYS_TGKILL, 4), bpfLoad(argument(0)), bpfWhen(pid, 1), bpfEnd(allow), bpfEnd(refuse),
 		bpfWhen(unix.SYS_CLONE3, 1), bpfEnd(unknown))
 }
@@ -333,10 +354,14 @@ func computes(pid uint32) []unix.SockFilter {
 // as [net.FileConn] does, and closes half of that with shutdown. The package doc says what is
 // left out and why.
 //
+// A thread has to have its process's descriptors (CLONE_FILES), as every one has that Go or a C
+// library starts. One with a table of its own could fill that up to the limit once more, and so
+// could the next.
+//
 // A call by the second number it has on amd64 is refused as any other, and does not end
 // the process as in [computing], so that it is among what is tried at each start.
 func talking(pid uint32) []unix.SockFilter {
-	return slices.Concat(ownArchitecture, computes(pid),
+	return slices.Concat(ownArchitecture, computes(pid, unix.CLONE_THREAD, unix.CLONE_FILES),
 		only(unix.SYS_RECVMSG, 2, unix.MSG_CMSG_CLOEXEC),
 		only(unix.SYS_FCNTL, 1, unix.F_GETFL, unix.F_DUPFD_CLOEXEC),
 		[]unix.SockFilter{bpfWhen(unix.SYS_GETSOCKOPT, 6), bpfLoad(argument(1)), bpfWhen(unix.SOL_SOCKET, 3),

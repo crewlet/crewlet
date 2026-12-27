@@ -2,11 +2,15 @@ package walled
 
 import (
 	"encoding/binary"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"golang.org/x/net/bpf"
 	"golang.org/x/sys/unix"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // deciding is what a filter answers a call, run by somebody else's idea of the language.
@@ -84,7 +88,9 @@ func TestTheCallsOfAProcessThatTalks(t *testing.T) {
 		{"map code", unix.SYS_MMAP, []uint64{0, 4096, unix.PROT_READ | unix.PROT_EXEC}, refuse},
 		{"make memory readable", unix.SYS_MPROTECT, []uint64{0, 4096, unix.PROT_READ}, allow},
 		{"make memory code", unix.SYS_MPROTECT, []uint64{0, 4096, unix.PROT_EXEC}, refuse},
-		{"start a thread", unix.SYS_CLONE, []uint64{unix.CLONE_VM | unix.CLONE_THREAD}, allow},
+		{"start a thread", unix.SYS_CLONE, []uint64{unix.CLONE_VM | unix.CLONE_FILES | unix.CLONE_THREAD}, allow},
+		{"start one with a file table of its own", unix.SYS_CLONE, []uint64{unix.CLONE_VM | unix.CLONE_THREAD}, refuse},
+		{"start a process that shares its files", unix.SYS_CLONE, []uint64{unix.CLONE_VM | unix.CLONE_FILES}, refuse},
 		{"start a process", unix.SYS_CLONE, []uint64{uint64(unix.SIGCHLD)}, refuse},
 		{"start either, in a way no filter can read", unix.SYS_CLONE3, nil, unknown},
 		{"signal itself", unix.SYS_TGKILL, []uint64{pid}, allow},
@@ -135,6 +141,55 @@ func TestACallByAnotherNumber(t *testing.T) {
 			if got := answer(auditArch, otherNumbers|nr); got != want {
 				t.Fatalf("%s: call %d by its other number is answered %#x, want %#x", name, nr, got, want)
 			}
+		}
+	}
+}
+
+// LANDLOCK LEAVES A PROCESS THIS BINARY, ITS LIBRARIES AND ITS FOLDER, and what a loader reads
+// to find those. The filter behind it opens nothing, so of one more path only this case tells.
+func TestWhatLandlockLeaves(t *testing.T) {
+	const (
+		reads  = unix.LANDLOCK_ACCESS_FS_READ_FILE
+		runs   = reads | unix.LANDLOCK_ACCESS_FS_EXECUTE
+		lists  = reads | unix.LANDLOCK_ACCESS_FS_READ_DIR
+		writes = unix.LANDLOCK_ACCESS_FS_WRITE_FILE | unix.LANDLOCK_ACCESS_FS_REMOVE_FILE |
+			unix.LANDLOCK_ACCESS_FS_MAKE_REG | unix.LANDLOCK_ACCESS_FS_MAKE_DIR
+		cuts = unix.LANDLOCK_ACCESS_FS_TRUNCATE // from its third version on
+	)
+	loader := []string{"/etc/ld.so.cache", "/etc/ld.so.preload", "/etc/ld-musl-" + muslArch + ".path"}
+	for _, c := range []struct {
+		dir           string
+		writes        bool
+		known, folder uint64
+	}{
+		{known: cuts},
+		{dir: "/own", known: cuts, folder: lists},
+		{dir: "/own", writes: true, known: cuts, folder: lists | writes | cuts},
+		{dir: "/own", writes: true, folder: lists | writes},
+	} {
+		left, err := granted(c.dir, c.writes, c.known)
+		if err != nil {
+			t.Fatal(err)
+		}
+		self := false
+		for _, r := range left {
+			want := rule{path: r.path}
+			switch {
+			case r.path == sandbox.SelfExe():
+				self, want.access = true, runs
+			case slices.Contains(loader, r.path):
+				want.access, want.maybe = reads, true
+			case strings.Contains(filepath.Base(r.path), ".so"): // a library, or the loader
+				want.access = runs
+			case r.path == c.dir:
+				want.access = c.folder
+			}
+			if r != want {
+				t.Errorf("%+v leaves a process %+v, want %+v", c, r, want)
+			}
+		}
+		if !self || c.dir != "" && left[len(left)-1].path != c.dir {
+			t.Errorf("%+v leaves a process %+v", c, left)
 		}
 	}
 }

@@ -29,6 +29,10 @@ import (
 // alone, which [TestAProcessBehindItsWalls] says, and every other case goes on as it would.
 var here = terms{must: landlocked, starting: time.Minute, settling: 5 * time.Second}
 
+// hurried are those of the cases that wait for an end to be forced. The process that they start
+// as "hurried" goes by them too, and does what "many" does.
+var hurried = terms{must: landlocked, starting: time.Minute, settling: time.Second}
+
 var landlocked = func() bool { _, err := landlockVersion(); return err == nil }()
 
 // jobs are what the processes of this package's cases do, by the names they start under.
@@ -51,14 +55,18 @@ var jobs = map[string]Job{
 }
 
 func init() {
-	for name, job := range jobs {
-		standIns[name] = func() {
-			if err := here.run(name, os.Args[2:], job); err != nil {
+	runs := func(on terms, name string, job Job) func() {
+		return func() {
+			if err := on.run(name, os.Args[2:], job); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(1)
 			}
 		}
 	}
+	for name, job := range jobs {
+		standIns[name] = runs(here, name, job)
+	}
+	standIns["hurried"] = runs(hurried, "hurried", jobs["many"])
 }
 
 // theirs is what a job of a stranger's email would hold, and no error may.
@@ -81,6 +89,7 @@ func init() {
 		"a name there is not":    says(framed(kindMessage, `{"`+theirs+`":1}`)),
 		"no JSON":                says(framed(kindMessage, theirs)),
 		"a stream for a message": says(framed(kindPiece, theirs)),
+		"half a stream":          says(framed(kindPiece, "half"), framed(kindEnd, "")),
 		"a word on the line": func(ctx context.Context, _ *Channel, _ *net.TCPConn) {
 			_, _ = os.Stdin.Write([]byte(theirs))
 			<-ctx.Done()
@@ -129,6 +138,16 @@ func init() {
 			}
 			select {}
 		},
+		// For longer than a second, which is less than the two that the kernel then gives it.
+		"compute a little": func(ctx context.Context, ch *Channel, _ *net.TCPConn) {
+			for spent := (unix.Timespec{}); spent.Nano() < 1100*time.Millisecond.Nanoseconds(); {
+				if err := unix.ClockGettime(unix.CLOCK_PROCESS_CPUTIME_ID, &spent); err != nil {
+					panic(err)
+				}
+			}
+			_ = ch.Send(ctx, note{})
+			<-ctx.Done()
+		},
 		// A stream sent back as it comes, and one that nobody asked for.
 		"mirror": func(ctx context.Context, ch *Channel, _ *net.TCPConn) {
 			back, to := io.Pipe()
@@ -171,14 +190,37 @@ func init() {
 // begun starts a process of this package's, which ends with its case.
 func begun(t *testing.T, name string, with Command) *Process {
 	t.Helper()
-	with.Name, with.Memory = name, cmp.Or(with.Memory, 256<<20)
-	p, err := here.start(t.Context(), with)
+	with.Name = name
+	return begunUnder(t, here, with)
+}
+
+// begunUnder is [begun] under terms of the case's own.
+func begunUnder(t *testing.T, on terms, c Command) *Process {
+	t.Helper()
+	c.Memory = cmp.Or(c.Memory, 256<<20)
+	p, err := on.start(t.Context(), c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = p.Close() })
+	endsWith(t, p)
 	return p
 }
+
+// endsWith has a process end with its case, which fails for a data race on the process's side
+// as for one on its own.
+func endsWith(t *testing.T, p *Process) {
+	t.Helper()
+	t.Cleanup(func() {
+		_ = p.Close()
+		if raced(p) {
+			t.Errorf("behind its walls:\n%s", p.said.String())
+		}
+	})
+}
+
+// raced is whether the race detector found one in a process. It says so there alone, on the
+// standard error that the engine keeps to itself.
+func raced(p *Process) bool { return strings.Contains(p.said.String(), "DATA RACE") }
 
 // set has a process do what, and returns once it has begun to.
 func set(ctx context.Context, p *Process, what string, conn *net.TCPConn) (*Channel, error) {
@@ -375,6 +417,7 @@ func TestAProcessThatLiesIsEnded(t *testing.T) {
 		"no JSON":                "it sent a message that is no *walled.note",
 		"a stream for a message": "it sent a piece of a stream where a message was to come",
 		"a stream too long":      "it sent a stream of more than 5 bytes",
+		"half a stream":          "it said its last word in the middle of a stream",
 		"a word on the line":     "it spoke where nothing was asked of it",
 		"goodbye to its engine":  "it closed its line and went on",
 	} {
@@ -383,26 +426,22 @@ func TestAProcessThatLiesIsEnded(t *testing.T) {
 			if what == "goodbye to its engine" {
 				on.settling = 500 * time.Millisecond // which it takes
 			}
-			p, err := on.start(t.Context(), Command{Name: "many", Memory: 256 << 20})
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = p.Close() })
+			p := begunUnder(t, on, Command{Name: "many"})
 			beside := doing(t, p, "nothing", nil)
 			besides := make(chan error, 1)
 			go func() { besides <- message(t.Context(), beside) }()
 
 			ask := message
-			if what == "a stream too long" {
+			if what == "a stream too long" || what == "half a stream" {
 				ask = func(ctx context.Context, ch *Channel) error {
 					_, err := ch.ReceiveStream(ctx, io.Discard, 5)
 					return err
 				}
 			}
-			err = ask(t.Context(), doing(t, p, what, nil))
+			err := ask(t.Context(), doing(t, p, what, nil))
 			var end *EndError
 			if !errors.As(err, &end) || end.Reason != BrokeRules || end.Why != rule || !end.Reason.Valid() {
-				t.Errorf("it came to %v, want %q", err, rule)
+				t.Fatalf("it came to %v, want %q", err, rule)
 			}
 			if err := <-besides; !errors.As(err, &end) || end.Why != rule {
 				t.Errorf("the channel beside it came to %v, want %q", err, rule)
@@ -418,7 +457,8 @@ func TestAProcessThatLiesIsEnded(t *testing.T) {
 	}
 }
 
-// HOW A PROCESS ENDED IS TOLD BY ITS KIND, and never with its words.
+// HOW A PROCESS ENDED IS TOLD BY ITS KIND, and never with its words. What this machine did to it
+// is not told as a fault of its job, whose email would be refused for that.
 func TestHowAProcessEnded(t *testing.T) {
 	for what, want := range map[string]EndError{
 		"panic":        {Crashed, "a Go panic"},
@@ -426,19 +466,26 @@ func TestHowAProcessEnded(t *testing.T) {
 		"leave":        {Crashed, "it left without being told to"},
 		"leave badly":  {Crashed, "exit status 3"},
 		"take memory":  {OutOfRoom, ""},
-		"take threads": {OutOfRoom, ""},
+		"take threads": {OutOfThreads, ""},
 		"compute":      {OutOfTime, ""},
 		"kill itself":  {Killed, ""},
-		"nothing":      {Killed, ""}, // by this case
+		// These two by this case.
+		"nothing":          {Killed, ""},
+		"compute a little": {Killed, ""},
 	} {
 		t.Run(what, func(t *testing.T) {
 			c := Command{}
-			if what == "compute" {
+			if strings.HasPrefix(what, "compute") {
 				c.CPU = time.Second
 			}
 			p := begun(t, "many", c)
 			ch := doing(t, p, what, nil)
-			if what == "nothing" {
+			if what == "compute a little" {
+				if err := ch.Receive(t.Context(), &note{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if want.Reason == Killed && what != "kill itself" {
 				if err := unix.Kill(p.cmd.Process.Pid, unix.SIGKILL); err != nil {
 					t.Fatal(err)
 				}
@@ -477,11 +524,7 @@ func TestAProcessThatWritesDownTooMuch(t *testing.T) {
 func TestAChannelThatClosesInALivingProcess(t *testing.T) {
 	on := here
 	on.settling = 50 * time.Millisecond
-	p, err := on.start(t.Context(), Command{Name: "many", Memory: 256 << 20})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = p.Close() })
+	p := begunUnder(t, on, Command{Name: "many"})
 	ch := doing(t, p, "nothing any more", nil)
 	if err := ch.Receive(t.Context(), &note{}); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Errorf("it came to %v, want %v", err, io.ErrUnexpectedEOF)
@@ -505,11 +548,7 @@ func TestAProcessWithoutADescriptorLeft(t *testing.T) {
 	for _, left := range []uint64{0, 1, 2} {
 		on := here
 		on.settling = 50 * time.Millisecond
-		p, err := on.start(t.Context(), Command{Name: "echo", Memory: 256 << 20})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = p.Close() })
+		p := begunUnder(t, on, Command{Name: "echo"})
 		before, err := p.Open(t.Context(), nil)
 		if err != nil {
 			t.Fatal(err)
@@ -554,24 +593,39 @@ func TestAProcessThatTakesNothingIn(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
-	opened := 0
 	for {
 		ch, err := p.Open(ctx, nil)
 		if err != nil {
 			if !errors.Is(err, context.DeadlineExceeded) {
-				t.Errorf("it came to %v after %d channels, want %v", err, opened, context.DeadlineExceeded)
+				t.Errorf("it came to %v, want %v", err, context.DeadlineExceeded)
 			}
 			break
 		}
 		_ = ch.Close()
-		opened++
 	}
 	if err := unix.Kill(p.cmd.Process.Pid, unix.SIGCONT); err != nil {
 		t.Fatal(err)
 	}
+	// Nor did it take a place for good: there is one for each channel there may be.
+	for _, ch := range opened(t, p, channels) {
+		_ = ch.Close()
+	}
 	if err := answers(t, p); err != nil {
 		t.Errorf("a channel after them came to %v", err)
 	}
+}
+
+// opened is so many new channels of a process.
+func opened(t *testing.T, p *Process, n int) []*Channel {
+	t.Helper()
+	all := make([]*Channel, n)
+	for i := range all {
+		var err error
+		if all[i], err = p.Open(t.Context(), nil); err != nil {
+			t.Fatalf("channel %d of %d came to %v", i+1, n, err)
+		}
+	}
+	return all
 }
 
 // A STOP OF THE SERVICE REACHES EVERY PROCESS OF IT, and this one waits for its engine's
@@ -627,6 +681,7 @@ func TestTheContextOfAProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	endsWith(t, p)
 	ch := doing(t, p, "stay", nil)
 	cancel()
 	if err := ch.Receive(t.Context(), &note{}); !errors.Is(err, ErrStopped) {
@@ -665,13 +720,7 @@ func TestAProcessIsToldToEnd(t *testing.T) {
 		// Nobody has to say how long: what was taken over would be waited for for ever.
 		context.DeadlineExceeded: t.Context(),
 	} {
-		on := here
-		on.settling = 50 * time.Millisecond
-		p, err := on.start(t.Context(), Command{Name: "many", Memory: 256 << 20})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = p.Close() })
+		p := begunUnder(t, hurried, Command{Name: "hurried"})
 		doing(t, p, "stay", nil)
 		if err := p.Stop(ctx); !errors.Is(err, want) {
 			t.Errorf("stopping one that stays came to %v, want %v", err, want)
@@ -770,6 +819,38 @@ func TestAJobThatClosesItsHalf(t *testing.T) {
 	}
 }
 
+// WHO RESETS HIS CONNECTION BEFORE THE PROCESS HAS IT ENDS NOBODY'S TALK. Go gives that one no
+// address of its other side, so a job that asks for it, as "close its half" does, would panic.
+func TestAConnectionThatWasReset(t *testing.T) {
+	p := begun(t, "many", Command{})
+	doing(t, p, "nothing", nil)
+	its, mine := connected(t)
+	if err := errors.Join(mine.SetLinger(0), mine.Close()); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := its.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for there := error(nil); there == nil; { // until the kernel has heard of it
+		if err := raw.Control(func(fd uintptr) { _, there = unix.Getpeername(int(fd)) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ch, err := p.Open(t.Context(), its)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ch.Close() }()
+	_ = ch.Send(t.Context(), note{Said: "close its half"}) // which nobody may be there to take
+	if err := ch.Receive(t.Context(), &note{}); !errors.Is(err, io.EOF) {
+		t.Errorf("its channel came to %v, want %v and no job", err, io.EOF)
+	}
+	if err := answers(t, p); err != nil {
+		t.Errorf("a channel after it came to %v", err)
+	}
+}
+
 // ONE CHANNEL THAT IS STUCK HOLDS UP NO OTHER, and a large email goes both ways beside it.
 func TestAChannelThatIsStuck(t *testing.T) {
 	p := begun(t, "many", Command{})
@@ -813,51 +894,78 @@ func (c *counting) Read(p []byte) (int, error) {
 }
 
 type counted struct {
-	want  counting
-	wrong bool
+	want   counting
+	wrong  bool
+	writes int
 }
 
 func (c *counted) Write(p []byte) (int, error) {
+	c.writes++
 	want := make([]byte, len(p))
 	_, _ = c.want.Read(want)
 	c.wrong = c.wrong || !bytes.Equal(p, want)
 	return len(p), nil
 }
 
-// A PROCESS HAS ONLY SO MANY CHANNELS, and one more once one of them closes.
+// A PROCESS HAS ONLY SO MANY CHANNELS, and as many again once they close. One that was refused
+// takes no place.
 func TestAProcessHasOnlySoManyChannels(t *testing.T) {
 	p := begun(t, "echo", Command{})
-	var all []*Channel
-	for range channels {
-		ch, err := p.Open(t.Context(), nil)
+	for range 2 {
+		all := opened(t, p, channels)
+		if _, err := p.Open(t.Context(), nil); err == nil || !strings.Contains(err.Error(), "has 256 channels open") {
+			t.Errorf("one more came to %v", err)
+		}
+		for _, ch := range all {
+			var n note
+			if err := ch.Send(t.Context(), note{Said: "all at once"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := ch.Receive(t.Context(), &n); err != nil || n.Said != "all at once" {
+				t.Fatalf("one of them came to %+v (%v)", n, err)
+			}
+			_ = ch.Close()
+		}
+	}
+}
+
+// NOTHING OF A PROCESS STAYS WITH ITS ENGINE, neither of one that has ended nor of one that never
+// was ready: with a new process for each email it would run out of descriptors.
+func TestAnEngineKeepsNothingOfAProcess(t *testing.T) {
+	files := func() int {
+		there, err := os.ReadDir("/proc/self/fd")
 		if err != nil {
 			t.Fatal(err)
 		}
-		all = append(all, ch)
+		return len(there)
 	}
-	if _, err := p.Open(t.Context(), nil); err == nil || !strings.Contains(err.Error(), "has 256 channels open") {
-		t.Errorf("one more came to %v", err)
-	}
-	for _, ch := range all {
-		var n note
-		if err := ch.Send(t.Context(), note{Said: "all at once"}); err != nil {
+	starts := func() {
+		if p, err := here.start(t.Context(), Command{Name: "many", Memory: 256 << 20}); err != nil {
 			t.Fatal(err)
+		} else if err := p.Close(); err != nil {
+			t.Error(err)
 		}
-		if err := ch.Receive(t.Context(), &n); err != nil || n.Said != "all at once" {
-			t.Fatalf("one of them came to %+v (%v)", n, err)
+		if _, err := here.start(t.Context(), Command{Name: "leaves", Memory: 256 << 20}); err == nil {
+			t.Error("one that leaves was ready")
 		}
-		_ = ch.Close()
 	}
-	if ch, err := p.Open(t.Context(), nil); err != nil {
-		t.Errorf("one after they closed came to %v", err)
-	} else {
-		_ = ch.Close()
+	starts() // what an engine opens once is there after it
+	// Go closes what is left behind too, whenever it collects its garbage.
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	was := files()
+	starts()
+	for range 1000 { // the last is closed a moment after its process is told to have ended
+		if files() <= was {
+			return
+		}
+		time.Sleep(10 * time.Millisecond) //fixedwait:liveness
 	}
+	t.Errorf("its engine has %d descriptors, and had %d", files(), was)
 }
 
 // engine is an engine that starts a process, says which it is, and stays.
 func engine() {
-	p, err := here.start(context.Background(), Command{Name: "many", Memory: 256 << 20, CPU: 2 * time.Second})
+	p, err := hurried.start(context.Background(), Command{Name: "hurried", Memory: 256 << 20, CPU: 2 * time.Second})
 	if err != nil {
 		panic(err)
 	}
