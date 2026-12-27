@@ -434,7 +434,7 @@ func (w *world) hears(said smtptalk.Answer, want Outcome) {
 // has are the emails in the book.
 func (w *world) has() []email.Message {
 	w.t.Helper()
-	list, err := w.book.List(w.t.Context(), email.Filter{})
+	list, _, err := w.book.List(w.t.Context(), email.Filter{})
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -461,7 +461,7 @@ func (w *world) answers() email.Message {
 	}
 	step("the check", email.Outcome{Word: email.WordSend})
 	step("the delivery", email.Outcome{State: email.StateDelivered})
-	list, no := w.book.List(ctx, email.Filter{ID: s.ID})
+	list, _, no := w.book.List(ctx, email.Filter{ID: s.ID})
 	if err = errors.Join(err, no); err != nil || len(list) != 1 {
 		w.t.Fatalf("maya could not answer: %v", err)
 	}
