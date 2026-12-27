@@ -1,0 +1,155 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/configplane"
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/emaildomain"
+	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/secrets"
+)
+
+// emailDoc is a company that has settled its agents' email and not turned it on: the log
+// and the book over it are there all the same. day is how many emails a day it receives.
+func emailDoc(day int) string {
+	return companyWithoutSandboxDoc + fmt.Sprintf(`
+email:
+  domain: agents.example.com
+  budget: {received: {day: %d}}
+`, day)
+}
+
+// emailTexts keeps what emails say in memory.
+type emailTexts struct {
+	mu   sync.Mutex
+	kept map[objstore.Key]email.Body
+}
+
+func (x *emailTexts) Keep(_ context.Context, f emaildomain.File) (objstore.Object, error) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.kept == nil {
+		x.kept = map[objstore.Key]email.Body{}
+	}
+	o := objstore.Object{Key: objstore.KeyAt(time.Now()), Hash: objstore.HashOf([]byte(f.Body.Text)), Size: int64(len(f.Body.Text))}
+	x.kept[o.Key] = f.Body
+	return o, nil
+}
+
+func (x *emailTexts) Body(_ context.Context, o objstore.Object) (email.Body, error) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.kept[o.Key], nil
+}
+
+func (x *emailTexts) Original(context.Context, objstore.Object) (io.ReadCloser, error) {
+	return nil, errors.New("no original is kept here")
+}
+
+// emailBook is the book of e's company, with a gibibyte for its files.
+func emailBook(t *testing.T, e *Engine) *emaildomain.Book {
+	t.Helper()
+	b, err := e.EmailBook(&emailTexts{}, func(context.Context) (int64, error) { return 1 << 30, nil })
+	if err != nil {
+		t.Fatalf("EmailBook: %v", err)
+	}
+	return b
+}
+
+// emailToSWE is the n-th email from one of the company's people to its agent, which both
+// models found fine.
+func emailToSWE(t *testing.T, n int) email.Arrival {
+	t.Helper()
+	from, err := mailtext.ParseAddress(fmt.Sprintf("person-%d@example.com", n))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := fmt.Sprintf("Text %d", n)
+	return email.Arrival{Case: email.Case{Writer: email.Party{Who: email.WhoPerson, Address: from, Seat: fmt.Sprintf("person-%d", n)},
+		Copy: text}, With: "prompt 1", Kind: email.KindMail, MessageID: fmt.Sprintf("%d@mail.example", n),
+		To: []email.Target{{Agent: "swe"}}, Original: strings.NewReader(text), Size: int64(len(text)),
+		Word: email.WordFine, Looks: []email.Look{{Entry: "a", Word: email.WordFine}}}
+}
+
+// THE COMPANY'S KEYS FOR EMAIL ARE MADE WITH ITS FIRST EMAIL, AND NEVER OVER A LOST ONE. An
+// email sealed under a key that was deleted opens under no other, and an address hashed
+// under another is found by nobody: whoever is told so puts the key back.
+//
+// Mutation: let mayMintEmailKey allow every key.
+func TestALostKeyOfTheCompanysEmailsIsNotMadeAnew(t *testing.T) {
+	t.Parallel()
+	e := newSandboxNodeWith(t, parseCompany(t, emailDoc(2)), func(*Options) {})
+	fleet := e.backends.Fleet
+	store := fleetsecrets.New(fleet, e.cipher).Estate()
+	names := []string{emaildomain.ContentKeyName, emaildomain.LookupKeyName}
+	for _, name := range names {
+		if _, err := store.Get(t.Context(), name); !errors.Is(err, secrets.ErrNotFound) {
+			t.Fatalf("the premise: a company without an email holds %s: %v", name, err)
+		}
+	}
+	b := emailBook(t, e)
+	if s, err := b.Take(t.Context(), emailToSWE(t, 1)); err != nil || s.State != email.StateAccepted {
+		t.Fatalf("the first email: %+v, %v", s, err)
+	}
+	for _, name := range names {
+		record, found, err := fleet.Secret(t.Context(), name)
+		if err != nil || !found {
+			t.Fatalf("the first email made no %s: %v", name, err)
+		}
+		// DELETED UNDER THE ENGINE, and asked for by a node that starts then.
+		if removed, err := fleet.DeleteSecret(t.Context(), name); err != nil || !removed {
+			t.Fatalf("delete %s: %v, %v", name, removed, err)
+		}
+		e.emailKeysHeld.Store(nil)
+		if _, err := b.List(t.Context(), email.Filter{}); !errors.Is(err, errEmailKeyDeleted) {
+			t.Errorf("without %s the emails are read: %v", name, err)
+		}
+		if _, err := store.Get(t.Context(), name); !errors.Is(err, secrets.ErrNotFound) {
+			t.Errorf("%s was made anew over the one that was deleted: %v", name, err)
+		}
+		if err := fleet.PutSecret(t.Context(), record); err != nil {
+			t.Fatalf("put %s back: %v", name, err)
+		}
+		if listed, err := b.List(t.Context(), email.Filter{}); err != nil || len(listed) != 1 || listed[0].Party.Seat != "person-1" {
+			t.Errorf("with %s back: %d emails, %v", name, len(listed), err)
+		}
+	}
+}
+
+// THE BOOK IS HELD TO THE SETTINGS AS THEY STAND NOW: a budget that an admin raises counts
+// for the very next email, with no restart.
+//
+// Mutation: read the company once, in EmailBook.
+func TestARaisedEmailBudgetCountsForTheNextEmail(t *testing.T) {
+	t.Parallel()
+	e := newSandboxNodeWith(t, parseCompany(t, emailDoc(2)), func(*Options) {})
+	b := emailBook(t, e)
+	take := func(n int, state email.State, limit string) {
+		t.Helper()
+		if s, err := b.Take(t.Context(), emailToSWE(t, n)); err != nil || s.State != state || s.Room.Limit != limit {
+			t.Errorf("email %d stands %q for %q, %v; want %q for %q", n, s.State, s.Room.Limit, err, state, limit)
+		}
+	}
+	take(1, email.StateAccepted, "")
+	take(2, email.StateAccepted, "")
+	take(3, email.StateChecked, book.LimitReceived)
+	if status, stages, err := e.Apply(t.Context(), parseCompany(t, emailDoc(3)), time.Now()); err != nil || status != configplane.StatusOK {
+		t.Fatalf("Apply = (%s, %v, %v), want ok", status, stages, err)
+	}
+	take(3, email.StateAccepted, "")
+	used, err := b.Used(t.Context())
+	if err != nil || len(used) == 0 || used[0].Counter != book.CounterReceived || used[0].Used != 3 || used[0].Ceiling != 3 {
+		t.Errorf("Used: %+v, %v; want three of three received first", used, err)
+	}
+}
