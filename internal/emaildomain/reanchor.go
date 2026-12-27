@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -28,15 +29,15 @@ func (GenerationRecord) GenerationDecided(payload []byte) (statelog.Decided, err
 
 // GenerationRecord encodes the reanchor's record for the new generation, create-only on
 // the generation's own subject, under the operation id the framework derives
-// ([statelog.GenerationFacts.OpID]). It names the operator who ran it, or the node where
-// nobody is named.
+// ([statelog.GenerationFacts.OpID]). It names the operator who ran it, or the node as the
+// engine where nobody is named.
 func (GenerationRecord) GenerationRecord(f statelog.GenerationFacts) (statelog.GenerationRecord, bool, error) {
-	by := f.Writer
-	if party, named := f.Author(); named {
-		by = party.Name
+	by, named := f.Author()
+	if !named {
+		by = iam.Actor{Name: f.Writer, Kind: iam.ActorSystem}
 	}
 	body, err := json.Marshal(Generation{
-		Generation: f.Generation, By: by, PrevHighest: f.Inputs.Highest,
+		Generation: f.Generation, By: by.Name, PrevHighest: f.Inputs.Highest,
 		StreamAt: f.Inputs.StreamCreatedAt.UTC(), From: f.Inputs.Through, GivenUp: f.GivenUp,
 		Gates: f.Gates, Rows: f.Rows,
 	})
@@ -45,7 +46,7 @@ func (GenerationRecord) GenerationRecord(f statelog.GenerationFacts) (statelog.G
 	}
 	subject := GenerationSubject(f.Generation)
 	encoded, err := Encode(Record{Envelope: Envelope{OpID: f.OpID(), Subject: subject, Op: OpGeneration,
-		Gen: f.Generation, Writer: f.Writer}, Mutation: body})
+		Gen: f.Generation, Writer: f.Writer}, Mutation: body, Actor: by.Name, ActorKind: by.Kind, OperatorID: by.OperatorID})
 	if err != nil {
 		return statelog.GenerationRecord{}, false, err
 	}

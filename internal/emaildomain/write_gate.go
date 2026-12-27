@@ -68,7 +68,7 @@ func (w *GateWriter) gateNode(ctx context.Context, by iam.Actor, opID, node stri
 			return statelog.GateStanding(opID, node, readmit, held, row, found)
 		},
 		Decide: func(_ *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
-			return stamped(stamp, subject, OpEviction, opID, Eviction{
+			return stamped(stamp, by, subject, OpEviction, opID, Eviction{
 				NodeID: node, EvictedBy: by.Name, EvictedAt: at,
 				Readmitted: readmit, Stands: stamp.Stands,
 			})

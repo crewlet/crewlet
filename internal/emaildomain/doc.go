@@ -38,8 +38,9 @@
 // applied twice changes nothing. An email's words are most of it and change once at most:
 // they travel with the email, and a step ([Step]) has only what steps move.
 //
-// A record names no person. Who erased an email or changed a budget is told by the
-// engine's own events, and what a mail server did by the rows.
+// A change names no person. Who erased an email or changed a budget is told by the engine's
+// own events, and what a mail server did by the rows. Only a node's eviction, its
+// readmission and a reanchor name who ran them, as on every log.
 //
 // # Sealed, and found by a hash
 //

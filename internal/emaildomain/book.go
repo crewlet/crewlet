@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -142,7 +143,7 @@ func (b *Book) write(ctx context.Context, what string, keys *Keys, file *objstor
 				return statelog.Decision{}, refused
 			}
 			wrote = true
-			return stamped(stamp, subject, OpChange, opID, change)
+			return stamped(stamp, iam.Actor{}, subject, OpChange, opID, change)
 		},
 	})
 	switch {
@@ -166,14 +167,15 @@ func vouched(ctx context.Context, tx *sql.Tx, opID string) error {
 		Detail: fmt.Sprintf("this node holds %s, so its rows may lack an email, a count or a deletion", held.Told())}
 }
 
-// stamped encodes one record inside the snapshot's own transaction.
-func stamped(stamp statelog.Stamp, subject Subject, op OpKind, opID string, payload any) (statelog.Decision, error) {
+// stamped encodes one record inside the snapshot's own transaction, by whom it names, if
+// anybody.
+func stamped(stamp statelog.Stamp, by iam.Actor, subject Subject, op OpKind, opID string, payload any) (statelog.Decision, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return statelog.Decision{}, fmt.Errorf("emaildomain: encode the %s payload: %w", op, err)
 	}
 	encoded, err := Encode(Record{Envelope: Envelope{OpID: opID, Subject: subject, Op: op, Gen: stamp.Gen,
-		Writer: stamp.Writer}, Mutation: body})
+		Writer: stamp.Writer}, Mutation: body, Actor: by.Name, ActorKind: by.Kind, OperatorID: by.OperatorID})
 	return statelog.Decision{Payload: encoded}, err
 }
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsoncarry"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -75,15 +76,20 @@ func (e Envelope) readByEveryBuild() bool {
 	return e.Subject.Kind.InstallsGate() || e.Op == OpBarrier || e.Op == OpTrimmed || e.Op == OpGeneration
 }
 
-// Record is one committed record: the envelope and the typed payload as bytes. It names
-// no person: what a mail server, an agent or an admin did is told by the rows it wrote and
-// by the engine's own events.
+// Record is one committed record: the envelope and the typed payload as bytes.
 type Record struct {
 	Envelope
 
 	// Mutation is the typed payload for (Subject.Kind, Op), left as opaque bytes when the
 	// record needs a field this build does not read.
 	Mutation json.RawMessage `json:"mutation,omitempty"`
+
+	// Who evicted or readmitted a node, or ran a reanchor, as [iam.ActorFor] records a
+	// principal: the name, its kind and the credential it acted through. A change of the
+	// book names nobody (package doc, "What a record carries").
+	Actor      string        `json:"actor,omitempty"`
+	ActorKind  iam.ActorKind `json:"actor_kind,omitempty"`
+	OperatorID string        `json:"operator_id,omitempty"`
 
 	// Extra carries fields a newer build wrote, so a record round-trips losslessly through
 	// a node that cannot interpret them.

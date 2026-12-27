@@ -74,6 +74,50 @@ func TestTheEmailGateReaderKeepsTheEvictionWindow(t *testing.T) {
 	})
 }
 
+// AN EVICTION AND A REANCHOR SAY WHO RAN THEM, as on every log: the name, its kind and the
+// credential it acted through, by which a stolen token is found. A reanchor that names nobody
+// is the node's own.
+//
+// Mutation: leave the credential out of stamped, or out of GenerationRecord.
+func TestAnEvictionAndAReanchorSayWhoRanThem(t *testing.T) {
+	t.Parallel()
+	n, _ := open(t)
+	jane := iam.Actor{Name: "jane.doe", Kind: iam.ActorHuman, OperatorID: "pat:0192f00d"}
+	names := func(what string, payload []byte, want iam.Actor) {
+		t.Helper()
+		record, err := emaildomain.Decode(payload)
+		if err != nil {
+			t.Fatalf("decode %s: %v", what, err)
+		}
+		if got := (iam.Actor{Name: record.Actor, Kind: record.ActorKind, OperatorID: record.OperatorID}); got != want {
+			t.Errorf("%s names %+v, want %+v", what, got, want)
+		}
+	}
+	w, err := emaildomain.NewGateWriter(n.publisher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, gate := range map[string]func(context.Context, iam.Actor, string, string) (statelog.Result, error){
+		"an eviction": w.EvictNode, "a readmission": w.ReadmitNode,
+	} {
+		if _, err := gate(t.Context(), jane, statelog.NewOpID(time.Now(), "gate"), "node-gone"); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		records := n.payloads(t)
+		names(what, records[len(records)-1], jane)
+	}
+	facts := statelog.GenerationFacts{Generation: 2, Writer: "node-a", By: jane.Name, ByKind: jane.Kind,
+		OperatorID: jane.OperatorID, Inputs: statelog.ReanchorInputs{StreamCreatedAt: suiteStamped}}
+	for want, by := range map[iam.Actor]string{jane: jane.Name, {Name: "node-a", Kind: iam.ActorSystem}: ""} {
+		facts.By = by
+		record, _, err := emaildomain.GenerationRecord{}.GenerationRecord(facts)
+		if err != nil {
+			t.Fatalf("encode a generation: %v", err)
+		}
+		names("a reanchor", record.Payload, want)
+	}
+}
+
 // kindNames is every kind the domain writes, from the enum.
 func kindNames() []string {
 	out := make([]string, 0, len(emaildomain.ObjectKinds))
