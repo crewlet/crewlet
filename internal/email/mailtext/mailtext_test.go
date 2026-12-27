@@ -216,6 +216,19 @@ func TestACharacterSetNobodyKnowsLosesOnlyWhatItAloneCouldRead(t *testing.T) {
 	}
 }
 
+// Whoever reads a text wants to say that part of it is missing, and a replacement
+// character does not tell: the writer may have sent one.
+func TestWhetherACharacterSetIsKnown(t *testing.T) {
+	for set, want := range map[string]bool{
+		"": true, "us-ascii": true, " UTF-8 ": true, "windows-1252": true, "ibm850": true, "gb18030": true,
+		"x-nobody": false, "utf-7": false, "iso-2022-kr": false, "replacement": false,
+	} {
+		if got := mailtext.Knows(set); got != want {
+			t.Errorf("%q is known: %v, want %v", set, got, want)
+		}
+	}
+}
+
 func FuzzReadHeader(f *testing.F) {
 	for _, seed := range []string{"From: a@example.com\r\n\r\nx", "A:b\r\n c\r\n", "\r\n", " a\r\n", "A: b\nc\r\n"} {
 		f.Add([]byte(seed))
