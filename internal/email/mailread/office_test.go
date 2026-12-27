@@ -1,6 +1,7 @@
 package mailread_test
 
 import (
+	"cmp"
 	"maps"
 	"strings"
 	"testing"
@@ -109,9 +110,10 @@ func slide(shapes string) string {
 		shapes + `</p:spTree></p:cSld></p:sld>`
 }
 
-// shape is a shape on a slide with a text of this look, and with these properties.
+// shape is a shape on a slide with these properties and a text. look is what stands behind the
+// name of the element for the look of that.
 func shape(own, look, text string) string {
-	return `<p:sp><p:nvSpPr><p:cNvPr id="2" name="x"/></p:nvSpPr><p:spPr>` + own + `</p:spPr><p:txBody><a:p><a:r><a:rPr ` + look + `</a:rPr><a:t>` + text + `</a:t></a:r></a:p></p:txBody></p:sp>`
+	return `<p:sp><p:nvSpPr><p:cNvPr id="2" name="x"/></p:nvSpPr><p:spPr>` + own + `</p:spPr><p:txBody><a:p><a:r><a:rPr ` + cmp.Or(look, ">") + `</a:rPr><a:t>` + text + `</a:t></a:r></a:p></p:txBody></p:sp>`
 }
 
 // textOfFile is what the copy has of a file.
