@@ -45,8 +45,8 @@ type gitletMemory struct {
 func (m gitletMemory) figures() statelog.NodeMemory {
 	return statelog.NodeMemory{Memory: m.memory.Bytes, Runtime: m.lines.Runtime, Answers: m.lines.Answers,
 		PageCache: m.lines.PageCache, ReadLane: m.lines.ReadLane, Boxes: m.lines.Boxes, Rebuild: m.lines.Rebuild,
-		Parent: m.lines.Parent, Transfers: m.transfers, PerTransfer: gitproc.TransferMemory, Floor: cache.MaintenanceFloor(),
-		Needed: m.needed}
+		Parent: m.lines.Parent, Programs: m.lines.Programs, Transfers: m.transfers, PerTransfer: gitproc.TransferMemory,
+		Floor: cache.MaintenanceFloor(), Needed: m.needed}
 }
 
 // budgetNode is what this node's memory lines are computed from

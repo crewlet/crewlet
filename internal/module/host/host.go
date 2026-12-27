@@ -1,0 +1,306 @@
+package host
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/module/host/protocol"
+	"github.com/crewlet/crewlet/internal/nativelib"
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+var log = logging.Get("module.host")
+
+// Program is a module's program, as whoever installed the module names it.
+type Program struct {
+	// Module is the module's name.
+	Module string
+
+	// SHA256 is the digest of the program's file, in lower-case hex. It is what
+	// this node keeps the file under, and what it runs or nothing.
+	SHA256 string
+
+	// Protocol is the version of the protocol the program speaks
+	// ([protocol.Version]).
+	Protocol int
+
+	// Open opens the file, where this node does not have it yet. Reading it ends
+	// with ctx.
+	Open func(ctx context.Context) (io.ReadCloser, error)
+}
+
+// isDigest is whether s is a SHA-256 in lower-case hex, which is what makes it a
+// folder's name here.
+func isDigest(s string) bool {
+	return len(s) == hex.EncodedLen(sha256.Size) && strings.Trim(s, "0123456789abcdef") == ""
+}
+
+func (p Program) check() error {
+	switch {
+	case p.Module == "" || p.Open == nil:
+		return errors.New("host: a program needs its module's name and a way to open its file")
+	case !isDigest(p.SHA256):
+		return fmt.Errorf("host: %s's program has the digest %q, want 64 hex digits", p.Module, p.SHA256)
+	case p.Protocol != protocol.Version:
+		return &RunError{Module: p.Module, Reason: Unloadable, Why: fmt.Sprintf(
+			"it speaks version %d of the protocol, and this engine speaks version %d", p.Protocol, protocol.Version)}
+	}
+	return nil
+}
+
+// Reason says why a run has no answer.
+type Reason string
+
+// The reasons. All but [Lost] are the program's doing, and it would do the same again.
+const (
+	// Failed is a program that said it has no answer.
+	Failed Reason = "failed"
+	// Crashed is one that ended without a word.
+	Crashed Reason = "crashed"
+	// TooSlow is one that took more than its time.
+	TooSlow Reason = "too_slow"
+	// Broke is one that did not keep to the protocol.
+	Broke Reason = "broke_protocol"
+	// Unloadable is one this node cannot compile or load.
+	Unloadable Reason = "unloadable"
+	// Lost is a run whose process ended under it: another run's doing, or
+	// something outside.
+	Lost Reason = "lost"
+)
+
+// Reasons are all of them.
+var Reasons = []Reason{Failed, Crashed, TooSlow, Broke, Unloadable, Lost}
+
+// Valid is whether r is one of them.
+func (r Reason) Valid() bool { return slices.Contains(Reasons, r) }
+
+// RunError is a run that has no answer. What it had asked for by then is done.
+type RunError struct {
+	Module string
+	Reason Reason
+
+	// Why says what happened, and Said is what the program wrote to its standard
+	// error. The program's own words may be in both.
+	Why  string `untrusted:"fence"`
+	Said string `untrusted:"fence"`
+}
+
+func (e *RunError) Error() string {
+	text := fmt.Sprintf("the program of the module %s has no answer (%s): %s", e.Module, e.Reason, e.Why)
+	if e.Said != "" {
+		text += "\n" + e.Said
+	}
+	return text
+}
+
+// ErrClosed is a host that was closed.
+var ErrClosed = errors.New("host: the engine is stopping")
+
+// Config is what a host is made of.
+type Config struct {
+	// Dir is where programs are kept, each in a folder of its own. Empty is
+	// beside the engine's native libraries ([nativelib.CacheRoot]).
+	Dir string
+
+	// Memory is what its processes may hold at once, the node's line for them
+	// (internal/nodebudget), and never less than [MemoryOf] keeps. Zero is the most
+	// that keeps.
+	Memory int64
+}
+
+// Host runs the programs of a node's modules. It is safe for concurrent use.
+type Host struct {
+	dir     string
+	limits  limits
+	command func(args []string) *exec.Cmd // starts a worker, a test's where one brings its own
+
+	// stopping is closed once, by Close, and running counts what it waits for.
+	stopping chan struct{}
+	running  sync.WaitGroup
+
+	mu       sync.Mutex
+	closed   bool
+	programs map[programID]*installed
+	runs     int            // that have their turn
+	of       map[string]int // how many of them each module has
+	charged  int64          // what of the line is taken
+	leaving  int64          // how much of that is a worker's that was told to end
+	waiting  []*ticket      // in the order they came
+	unlocked sync.Once      // says once that a worker runs without a wall
+}
+
+// programID names a program.
+type programID struct{ module, digest string }
+
+// installed is a program this node has run or prepared.
+type installed struct {
+	Program
+
+	// prepared is its file and compiled form being put on this node, and anew has
+	// the next one begin from nothing.
+	prepared *preparation
+	anew     bool
+
+	// worker is the process that runs it, nil while none does.
+	worker *process
+
+	// holds is what its last worker held once it had loaded the program, zero
+	// before the first.
+	holds int64
+
+	// runs is how many of them the worker has, and idle ends it once it has had
+	// none for a while.
+	runs  int
+	since time.Time
+	idle  *time.Timer
+}
+
+// New is a host that has started nothing yet.
+func New(c Config) *Host {
+	if c.Dir == "" {
+		c.Dir = filepath.Join(nativelib.CacheRoot(), "crewlet-modules")
+	}
+	l := standard
+	l.line = max(cmp.Or(c.Memory, mostMemory), leastMemory)
+	l.compile = min(l.compile, l.line)
+	return &Host{dir: c.Dir, limits: l, command: workerProcess, stopping: make(chan struct{}),
+		programs: map[programID]*installed{}, of: map[string]int{}}
+}
+
+// workerEnv is all a worker has for an environment, since the engine's holds its secrets.
+// The C library would otherwise set 64 MiB of addresses aside for each thread, out of
+// those [hold] leaves a worker.
+var workerEnv = []string{"MALLOC_ARENA_MAX=1"}
+
+// workerProcess is this very binary as a worker.
+func workerProcess(args []string) *exec.Cmd {
+	// NO CONTEXT: a worker outlives the run that starts it, and ends when its host
+	// ends it or its input closes.
+	cmd := exec.Command(sandbox.SelfExe(), append([]string{WorkerCommand}, args...)...) //nolint:gosec,noctx // this binary
+	cmd.Args[0], cmd.Env, cmd.Dir = "crewlet", workerEnv, "/"
+	return cmd
+}
+
+// Run asks p's program one question and returns its answer. A run without one is a
+// [RunError], ctx's own error, [ErrClosed], or this node's error as of [Host.Prepare].
+// calls answers what the program asks for meanwhile, and has been let go of when Run
+// returns. IT ASKS THIS HOST FOR NO RUN of its own: that would wait for a turn which this
+// run, or others like it, keep until calls has answered.
+//
+// ctx is how long the caller waits in all: for its turn, for the vendor, and for the
+// program, which has a time of its own that stands still while it waits for calls.
+func (h *Host) Run(ctx context.Context, p Program, question json.RawMessage, calls protocol.Calls) (json.RawMessage, error) {
+	for try := 1; ; try++ {
+		if err := h.Prepare(ctx, p); err != nil {
+			return nil, err
+		}
+		t := &ticket{program: h.installed(p), turn: make(chan struct{})}
+		if err := h.take(ctx, t); err != nil {
+			return nil, err
+		}
+		select {
+		case <-t.worker.ready:
+		case <-ctx.Done():
+			h.leave(t)
+			return nil, ctx.Err()
+		}
+		if err := t.worker.failed; err != nil {
+			h.leave(t)
+			// Any other error is this node's, or its end.
+			if unloadable := (*RunError)(nil); !errors.As(err, &unloadable) || !h.forget(t.worker) || try == 3 {
+				return nil, err
+			}
+			continue
+		}
+		r, err := t.worker.begin(ctx, question, calls, func() { h.leave(t) })
+		if err != nil {
+			return nil, err
+		}
+		if r != nil {
+			return r.wait(ctx)
+		}
+		// The worker ended before this run reached it.
+		h.leave(t)
+		if try == 3 {
+			return nil, &RunError{Module: p.Module, Reason: Lost, Why: "its process ended before the run began, three times"}
+		}
+	}
+}
+
+// installed is what the host knows of p.
+func (h *Host) installed(p Program) *installed {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	id := programID{p.Module, p.SHA256}
+	i := h.programs[id]
+	if i == nil {
+		i = &installed{Program: p}
+		h.programs[id] = i
+	}
+	return i
+}
+
+// Close ends every worker and refuses every later run. It returns once nothing of the
+// host's is left.
+func (h *Host) Close() {
+	h.mu.Lock()
+	if !h.closed {
+		h.closed = true
+		close(h.stopping)
+	}
+	for _, i := range h.programs {
+		if i.idle != nil {
+			i.idle.Stop()
+		}
+		if i.worker != nil {
+			i.worker.end(ErrClosed)
+		}
+	}
+	h.mu.Unlock()
+	h.running.Wait()
+}
+
+// limits are what a host holds programs to.
+type limits struct {
+	// runs is how many run at once on the node, and each how many of one module's.
+	runs, each int
+
+	// memory is what one run may have, program what a worker is charged while it
+	// loads, compile what a compile may map, spare what a worker may map past what it
+	// is charged, and line what all that is charged may come to.
+	memory, program, compile, spare, line int64
+
+	// own is a run's own time, and grace what one told to end has to do so before
+	// its process is.
+	own, grace time.Duration
+
+	// compilers is how many processors a compile uses at once.
+	compilers int
+
+	// idle is how long a worker without a run is kept.
+	idle time.Duration
+
+	// loading and compiling bound the two.
+	loading, compiling time.Duration
+
+	// again is how long a program that did not compile is not tried again.
+	again time.Duration
+}
+
+// processors is how many a worker uses: as many as its module has runs, or the
+// engine has.
+func (l limits) processors() int { return min(l.each, runtime.GOMAXPROCS(0)) }

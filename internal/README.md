@@ -275,6 +275,9 @@
 | `module` | The format an integration outside the engine is written in: `module.yaml`, read strictly and checked as a whole, with the small language of its templates, paths and conditions. |
 | `module/call` | Sends the requests a module's definition writes down, for one connection: fills and signs each, waits and tries again as its vendor asks, and keeps what it signed with out of what comes back. |
 | `module/deliver` | Reads one webhook delivery by a module's definition: the proof over its raw bytes, the handshake, the event it is, and the agents it wakes. Pure. |
+| `module/host` | Runs the programs modules bring: each in a process of its own started from the engine's binary, WebAssembly behind Landlock and system call filters, held to a node's line of memory (ADR-3795). |
+| `module/host/protocol` | What a module's program and the engine say to each other over the program's standard input and output: one question, the calls it makes, its answer. |
+| `module/host/native` | Runs a module's program as an ordinary process for whoever writes one, with nothing holding it; no part of the engine. |
 | `module/connection` | One connection to an installed module: the form a person fills in, the Test beside a credential, and the pass that keeps its secrets and looks after it, read from the module's definition. |
 | `module/moduletest` | TEST-ONLY: a made-up support desk's module, and an installed package that holds it. |
 | `integration` | The app-neutral reconcile spine for external surfaces: the finding/phase vocabulary, the who-acts schedule, the fleet-singleton worker, the disconnect intent and the tool roll-up; `integrationtest` certifies every reconciler. |
