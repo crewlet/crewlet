@@ -272,8 +272,6 @@ func TestACallLeavesNothingOpen(t *testing.T) {
 	}
 }
 
-var errHasGone = errors.New("the sender has gone")
-
 // A process has nothing more to do for somebody who has gone, and goes with him.
 func TestACallThatIsOverTakesItsProcessWithIt(t *testing.T) {
 	r, h := recorder(t), held()

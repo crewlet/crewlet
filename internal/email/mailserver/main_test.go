@@ -77,6 +77,12 @@ func opened(t testing.TB, o Options) *Server {
 	return s
 }
 
+// theirs is a word of a stranger's, which a line of the log or an error may never hold.
+const theirs = "a-stranger-wrote-this"
+
+// errHasGone is what the calls of these cases end for.
+var errHasGone = errors.New("the sender has gone")
+
 // client is where the emails of these cases come from. It is on the public internet, unlike
 // the addresses for documentation.
 const client = "93.184.215.14"

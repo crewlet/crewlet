@@ -35,9 +35,6 @@ func init() {
 	}
 }
 
-// theirs is a word of a stranger's, which a line of the log or an error may never hold.
-const theirs = "a-stranger-wrote-this"
-
 // early is the name of a server whose email has the process of its proof fall before it is there.
 const early = "early.example.com"
 
