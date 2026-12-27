@@ -39,6 +39,12 @@ of JSON at a time: a question, the calls the program makes meanwhile, and an ans
 any language can write one, a program has many calls under way at once, and the same
 program runs as an ordinary process while somebody is writing it.
 
+**The program is one file**, and is handed no other and no argument. So one in Python or
+JavaScript carries its interpreter and its script, and one in Python its standard library
+too. Both languages were run over these pipes, an event in 0.2 s and in 15 ms, but with
+the script as an argument and Python's library in a folder. That they can be packed into
+the one file is not proven yet.
+
 ## Why the obvious alternatives are wrong
 
 **Inside the engine's process** saves a process and 2 ms a run. A fault in what the
