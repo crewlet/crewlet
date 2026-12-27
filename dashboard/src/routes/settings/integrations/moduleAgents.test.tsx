@@ -43,11 +43,7 @@ function Routed() {
   );
 }
 
-async function open(
-  hash: string,
-  operator = false,
-  levels?: typeof LEVELS,
-): Promise<EngineCall[]> {
+async function open(hash: string, operator = false, levels?: typeof LEVELS): Promise<EngineCall[]> {
   const standings: Record<string, Standings[string]> = { ...STANDINGS };
   const calls = stubEngine((call) => {
     const [path] = call.path.split("?");
