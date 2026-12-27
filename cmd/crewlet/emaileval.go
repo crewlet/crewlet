@@ -81,7 +81,8 @@ func emailEval(environ config.Source, args []string, stdout, stderr io.Writer) e
 			engine.EmailCheckRun{Entry: pair.second, Provider: agrees})
 		tried, err := tryEmails(ctx, ask, min(reads.slots, agrees.slots))
 		if err != nil {
-			return fmt.Errorf("crewlet email eval: %w", err)
+			// What was asked until then has cost something all the same.
+			return errors.Join(fmt.Errorf("crewlet email eval: %w", err), reportCost(stdout, runs, slices.Concat(first, second)))
 		}
 		if i > 0 {
 			fmt.Fprintln(stdout)

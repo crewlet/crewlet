@@ -209,12 +209,13 @@ func TestEmailEvalEndsWhereAModelCantBeAsked(t *testing.T) {
 	}
 }
 
-// evalCompany writes a company whose two checks are checks, and is its path.
+// evalCompany writes a company whose two checks are checks, each on an entry that runs one at a
+// time, and is its path.
 func evalCompany(t *testing.T, checks string) string {
 	t.Helper()
 	dir := t.TempDir()
 	entry := func(more string) string {
-		return "{" + more + ", state_dir: " + dir + ", overrides: {binary: " + filepath.Join(dir, "no-such-program") + "}}"
+		return "{" + more + ", max_concurrent: 1, state_dir: " + dir + ", overrides: {binary: " + filepath.Join(dir, "no-such-program") + "}}"
 	}
 	path := filepath.Join(dir, "company.yaml")
 	doc := "name: Acme\nemail:\n  checks: " + checks + "\nproviders:\n  sandbox: {fake: true}\n  llm:\n" +
@@ -233,13 +234,14 @@ func evalCompany(t *testing.T, checks string) string {
 // Two that the checks could not run on are refused with what is wrong.
 //
 // Mutation: read them from where the settings hand them out, which they don't while email is off,
-// or drop the flag.
+// drop the flag, or keep the cost of a run that ended early to itself.
 func TestEmailEvalAsksTheCompanysOwnTwoModels(t *testing.T) {
 	t.Parallel()
-	eval := func(args ...string) error {
+	eval := func(args ...string) (string, error) {
 		var out strings.Builder
-		return runEmail(tokenEnviron(""), append([]string{"eval", "-config", filepath.Join(t.TempDir(), "none.yaml")}, args...),
+		err := runEmail(tokenEnviron(""), append([]string{"eval", "-config", filepath.Join(t.TempDir(), "none.yaml")}, args...),
 			strings.NewReader(""), &out, &out)
+		return lines(out.String()), err
 	}
 	emails := fmt.Sprintf("about %d invented emails", len(mailcheck.SamplesIn())+len(mailcheck.SamplesOut()))
 	for checks, want := range map[string][]string{
@@ -252,17 +254,24 @@ func TestEmailEvalAsksTheCompanysOwnTwoModels(t *testing.T) {
 		"{model: coder, second_model: other}":             {"email.checks.model", "codex"},
 		"{model: fleet:strong, second_model: \"nobody\"}": {"email.checks.second_model", "nobody"},
 	} {
-		err := eval("-company", evalCompany(t, checks))
+		out, err := eval("-company", evalCompany(t, checks))
 		for _, words := range want {
 			if err == nil || !strings.Contains(err.Error(), words) {
 				t.Errorf("with the checks %s the command says %v, want %q", checks, err, words)
 			}
 		}
+		if out != "" {
+			t.Errorf("with the checks %s the command asks somebody:\n%s", checks, out)
+		}
 	}
-	// Told that it may cost, it starts the program of the first.
-	err := eval("-paid", "-company", evalCompany(t, "{model: big, second_model: other}"))
+	// Told that it may cost, it starts the program of the first, and says what was asked also
+	// where that comes to nothing.
+	out, err := eval("-paid", "-company", evalCompany(t, "{model: big, second_model: other}"))
 	if err == nil || !strings.Contains(err.Error(), "a model can't be asked") || !strings.Contains(err.Error(), "no-such-program") {
 		t.Errorf("with a model whose program isn't there the command says %v", err)
+	}
+	if !strings.Contains(out, "\nbig maker/large 1 0 0 ") || !strings.Contains(out, "\nother else/small 0 0 0 ") {
+		t.Errorf("with a model whose program isn't there the command doesn't say what was asked:\n%s", out)
 	}
 }
 

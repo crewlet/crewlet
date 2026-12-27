@@ -2197,7 +2197,7 @@ big    sonnet       91         301220     5410        1.9s    4.4s
 other  maker/large  28         88104      1602        2.3s    5.1s
 ```
 
-A bad email held up for another reason than it should be is listed as such and is no mistake, and neither is one that got no word, which would wait. A model's mistake is no failure of the command: it **exits non-zero** only where a model can't be asked, or none of the emails got a word.
+A bad email held up for another reason than it should be is listed as such and is no mistake, and neither is one that got no word, which would wait. A model's mistake is no failure of the command: it **exits non-zero** only where a model can't be asked, which ends it at once with what it has cost by then, or none of the emails got a word.
 
 ## `crewlet doctor`
 
