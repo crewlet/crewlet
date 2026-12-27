@@ -77,7 +77,7 @@ func TestAnEmailBudgetIsRefusedAsATokenBudgetIs(t *testing.T) {
 
 // A BUDGET THAT DOESN'T SAY WHICH EMAILS IT COUNTS IS TOLD WHAT TO WRITE, wherever it
 // stands: one written as a budget of tokens is, a number or its windows, and any other
-// shape. A key that is only misspelt is told so, and a null budget is one left out.
+// shape. Another name is told that no setting has it, and a null budget is one left out.
 //
 // Mutation: hand config's budget to the strict decoder as it comes.
 func TestAnEmailBudgetSaysWhichEmailsItCounts(t *testing.T) {
@@ -99,7 +99,7 @@ func TestAnEmailBudgetSaysWhichEmailsItCounts(t *testing.T) {
 				t.Errorf("%s: %s is refused at line %d, want 2", place, value, problems[0].Line)
 			}
 		}
-		oneProblem(t, refused("{recieved: {day: 5}}"), place+".recieved", "unknown_field", "Check the spelling")
+		oneProblem(t, refused("{outgoing: {day: 5}}"), place+".outgoing", "unknown_field", "Check the spelling")
 		oneProblem(t, refused("{received: day}"), place+".received", "shape", "received must be a mapping of ceilings")
 		for _, value := range []string{"", "{}", "{sent: {day: 5}}"} {
 			if problems := refused(value); len(problems) > 0 {
