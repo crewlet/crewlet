@@ -8,37 +8,36 @@ import (
 )
 
 const (
-	// closeFor is how long a look at a mailbox's copy in doubt goes on at least ([record.inDoubt]), closeEvery how often it
+	// closeFor is how long a look at a mailbox's copy in doubt goes on ([record.inDoubt]), closeEvery how often it
 	// asks meanwhile, and wholeIn how many askings that could tell there may be to each that showed the copy whole.
 	//
 	// ONE ASKING TELLS NOTHING WHERE MAIL IS READ ALL THE TIME: one member drops a letter before the other does, or
-	// after. Measured with three members, by looks of ten seconds: at copies that lacked 4 letters 1 of 325 showed them whole
-	// at 27 % of the askings that could tell, and no other at more than 19 %. At whole copies 1 of 232 did at 17 %, and no
+	// after. Measured with three members, by looks of ten seconds: at copies that lacked 4 letters 1 of 421 showed them whole
+	// at 27 % of the askings that could tell, and no other at more than 23 %. At whole copies 1 of 232 did at 17 %, and no
 	// other at less than 31 %. ONE IN FOUR LIES BETWEEN THEM, AND BOTH MISTAKES STAY POSSIBLE: so a short copy goes by two in
 	// a row, and a whole one is looked at again. A second is too short: at 474 letters whole ones showed none for up to 3.
 	closeFor   = 10 * time.Second
 	closeEvery = 250 * time.Millisecond
 	wholeIn    = 4
 
-	// closeAnswers is how many answers a look goes on for at least, those that can't tell among them. SLOW ONES ARE TOO FEW IN
-	// TEN SECONDS: of some 15 that came 0.9 s late 4 to 6 could tell, and where 1 of 4 showed it whole twice a short copy
-	// was let go (measured).
-	//
-	// ANSWERS THAT COME AT ONCE ARE FORTY IN TEN SECONDS, so they add nothing. At 0.9 s one comes each second, and a look
-	// takes 29 s: two of them with the pause between are over after 78 s, and after 108 where one before found the copy short,
-	// within the two minutes that the others wait (settledFor).
-	closeAnswers = 30
+	// wholeStill is how many askings more that showed it short such a look has to bear and still find the copy whole, or it
+	// can't tell. SLOW ANSWERS ARE FEW, for one question at a time is on its way: of some 14 in ten seconds, each 0.9 s late,
+	// four or five can tell, and where 1 of 4 showed it whole twice a short copy was let go (measured). By the answers that
+	// were recorded then, 244 looks that overlap call no short copy whole with six more, and 37 of 40 a whole one. TO WAIT
+	// FOR THIRTY ANSWERS INSTEAD let 6 of 42 looks call a short one whole, and with the six it only has whole copies wait
+	// longer. Where answers come at once 4 of 175 looks can't tell for the six, and another one follows.
+	wholeStill = 6
 
 	// closeGap is after how long without an answer such a look is given up, and the question put again: twelve times
 	// what a member waits between two of them, and thirty times the longest round trip measured with, 100 ms.
 	closeGap = 3 * time.Second
 )
 
-// closeLook is such a look: how many answers it had, and how many of them showed the copy whole, and how many short.
+// closeLook is such a look: how many askings showed the copy whole, and how many short.
 type closeLook struct {
-	began, latest         time.Time
-	answers, whole, short int
-	missing               uint64
+	began, latest time.Time
+	whole, short  int
+	missing       uint64
 }
 
 // holdsAll is whether c, read after earlier, holds everything that one did, which only a copy does that dropped
@@ -63,24 +62,23 @@ func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, 
 		l = closeLook{began: now}
 	}
 	l.latest = now
-	l.answers++
 	switch {
 	case v.sure():
 		l.whole++
 	case v.missing > 0:
 		l.short, l.missing = l.short+1, max(l.missing, v.missing)
 	}
-	if now.Sub(l.began) < closeFor || l.answers < closeAnswers {
+	if now.Sub(l.began) < closeFor {
 		r.closer[of] = l
 		return verdict{}, false
 	}
 	delete(r.closer, of)
 	all.compared = true
-	switch {
-	case l.whole+l.short == 0:
-		all.open = true
-	case l.whole*wholeIn < l.whole+l.short:
+	switch told := l.whole + l.short; {
+	case l.whole*wholeIn < told:
 		all.missing, all.settles = l.missing, true
+	case l.whole*wholeIn < told+wholeStill:
+		all.open = true
 	}
 	r.rest[of] = now.Add(r.restsFor(of, all, now))
 	return all, true

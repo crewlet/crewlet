@@ -136,13 +136,13 @@ one after a crash, for all of that node's copies.
 Of a mailbox no single look is sure. Its members drop what was acknowledged at different
 moments: under steady load a whole copy looked short in up to a fifth of the looks, and a
 short one whole in up to a third (measured). So one in doubt is looked at for ten seconds,
-four times a second, and where answers are slow until thirty have come. It lacks messages
-where fewer than a quarter of those that could tell showed it whole. That was wrong for 1 of
-232 such spans over whole copies and for 1 of 325 over copies that lacked four messages. It
-takes two in a row to let a copy go. A copy can stay short for days, so the next look comes a
-minute after one that found it so, and at once only while a member has just come back from a
-crash. So a refusal for a mailbox alone offers to force, unless a member is on its first start.
-One for a log or a bucket never does.
+four times a second. It lacks messages where fewer than a quarter of the looks that could tell
+showed it whole. It is whole only where six more that showed it short wouldn't change that,
+since of slow answers a handful can tell. In between nothing is told. So 1 of 232 such spans
+over whole copies was wrong, and none of 421 over copies that lacked four messages. A copy can
+stay short for days, so the next look comes a minute after one that found it so, and at once
+only while a member has just come back from a crash. So a refusal for a mailbox alone offers
+to force, unless a member is on its first start. One for a log or a bucket never does.
 
 Until that broker restarts, no node that starts gets up, since it is refused what a
 start asks for. So the node with the stopped list waits only for what can finish
