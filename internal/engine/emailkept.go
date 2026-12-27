@@ -144,7 +144,7 @@ func (e *Engine) sampleEmailSpace(ctx context.Context, duty *collectorDuty) {
 		if err != nil {
 			return
 		}
-		if now.all, now.ofNew, err = rows.Space(ctx); err != nil {
+		if now.Space, err = rows.Space(ctx); err != nil {
 			return
 		}
 		if now.may, err = e.roomForEmail(ctx); err != nil {
@@ -156,11 +156,14 @@ func (e *Engine) sampleEmailSpace(ctx context.Context, duty *collectorDuty) {
 	duty.email = now
 }
 
-// emailSpaceTaken is one reading of the room that the files of emails have: what they may take,
-// what they do, and those of new writers among them. It is zero where no agent has email, since
-// nobody has to wait for room then.
-type emailSpaceTaken struct{ may, all, ofNew int64 }
+// emailSpaceTaken is one reading of how much of their room the files of emails take. It is zero
+// where no agent has email, since nobody has to wait for room then.
+type emailSpaceTaken struct {
+	emaildomain.Space
+	may int64
+}
 
 func (s emailSpaceTaken) into(out *statelog.Reading) {
-	out.EmailSpaceBytes, out.EmailSpaceNewBytes, out.EmailSpaceMaxBytes = s.all, s.ofNew, s.may
+	out.EmailSpaceBytes, out.EmailSpaceNewBytes, out.EmailSpaceMaxBytes = s.All, s.New, s.may
+	out.EmailSpaceLargestBytes, out.EmailSpaceLargestOf = s.Largest, s.LargestOf
 }
