@@ -21,9 +21,9 @@ type record struct {
 	below  Policy // for the names below it, those that do not exist (np) too
 
 	strictSPF, strictDKIM bool
-	// void is whether the record does not apply to any mail: one of its policies is none
-	// there is, and it names no place for reports (section 4.10.1). It counts all the same
-	// where the owner of a name is looked for.
+	// void is whether the record applies to no mail: it has a policy that does not exist,
+	// and names no place for reports (section 4.10.1). It counts all the same where the
+	// owner of a name is looked for.
 	void bool
 }
 
@@ -204,8 +204,8 @@ func (q *questions) record(ctx context.Context, domain string) (record, bool, er
 	return r, true, nil
 }
 
-// sound is whether p, and sp and np where they stand, are policies that there are. If one is
-// not, the record counts as p=none if it names a place for reports, and else not at all
+// sound is whether p, and sp and np where they stand, are policies that exist. If one does
+// not, the record counts as p=none where it names a place for reports, and else not at all
 // (RFC 9989 section 4.10.1).
 func sound(tags map[string]string) bool {
 	for _, name := range []string{"sp", "np"} {
