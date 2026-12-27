@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/email/mailread"
 )
@@ -258,31 +259,40 @@ func worstFiles(t testing.TB, length int) map[string]func() []byte {
 // TestEveryFileEndsInItsTimeAndRoom holds that no file makes its reader do more than it may,
 // nor hold more than the process has that reads it. The reader gets a tenth of the work that it
 // has in the engine, since what is held is that it stops there, and counts it, since a clock
-// says how busy the machine is. BenchmarkWorstMessages has the time and the room of it all.
+// says how busy the machine is. The clock finds what the reader does and does not count: a
+// tenth of the work takes no reader a second and a half, with the race detector on a machine
+// that does much else. BenchmarkWorstMessages has the time and the room of it all.
 func TestEveryFileEndsInItsTimeAndRoom(t *testing.T) { // alone, since it looks at the memory of the process
 	const (
 		work  = 10_000_000
-		still = 16 << 20 // what one stream unpacks to, which is counted when it's done
-		room  = 256      // MiB, half of what the process has that reads messages
+		still = 16 << 20         // what one stream unpacks to, which is counted when it's done
+		end   = 10 * time.Second // what the process has for all of the work
+		room  = 256              // MiB, half of what it has
 	)
 	all := worstFiles(t, mailread.MaxMessage/25)
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	for _, name := range slices.Sorted(maps.Keys(all)) {
-		message := all[name]()
-		if len(message) > mailread.MaxMessage/25 {
-			t.Fatalf("%s: the message has %d bytes", name, len(message))
-		}
-		m, done := mailread.ReadWith(message, work)
-		if done > work+still {
-			t.Errorf("%s: it does %d more than it may", name, done-work)
-		}
-		if err := m.Validate(); err != nil || len(m.Files) != 1 {
-			t.Errorf("%s: %v, %d files", name, err, len(m.Files))
-		}
-		runtime.ReadMemStats(&after)
-		if heap := (int64(after.HeapSys) - int64(before.HeapSys)) >> 20; heap > room {
-			t.Fatalf("%s: the heap has grown by %d MiB", name, heap)
-		}
+		t.Run(name, func(t *testing.T) {
+			message := all[name]()
+			if len(message) > mailread.MaxMessage/25 {
+				t.Fatalf("the message has %d bytes", len(message))
+			}
+			begun := time.Now()
+			m, done := mailread.ReadWith(message, work)
+			if took := time.Since(begun); took > end {
+				t.Errorf("a tenth of the work takes %v", took)
+			}
+			if done > work+still {
+				t.Errorf("it does %d more than it may", done-work)
+			}
+			if err := m.Validate(); err != nil || len(m.Files) != 1 {
+				t.Errorf("%v, %d files", err, len(m.Files))
+			}
+			runtime.ReadMemStats(&after)
+			if heap := (int64(after.HeapSys) - int64(before.HeapSys)) >> 20; heap > room {
+				t.Errorf("the heap has grown by %d MiB", heap)
+			}
+		})
 	}
 }
