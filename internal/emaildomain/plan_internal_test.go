@@ -171,6 +171,7 @@ func emailStatements(t *testing.T) []planStatement {
 			index: "email_messages_state_idx", seeks: true},
 		{name: "all, the largest first", sql: selectRows + largestOfAll + restOfFilter + largestFirst, args: rest,
 			index: "email_messages_size_idx"},
+		{name: "the largest file", sql: largestFile, index: "email_messages_size_idx"},
 		// ONE ROW IS ENOUGH for it, so it needs no index.
 		{name: "whether there is any", sql: anything, whole: true},
 		{name: "whether a copy has a table for it", sql: theTable, args: make([]any, 1), whole: true},

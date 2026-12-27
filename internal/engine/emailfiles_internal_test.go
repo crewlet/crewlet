@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -117,13 +116,18 @@ func TestAFullSpaceSaysLaterAndDeletesNothing(t *testing.T) {
 	company.Email.Enabled = true
 	e := newSandboxNodeWith(t, company, func(o *Options) { o.collectorWait = turns.wait })
 	<-turns.over
-	near := func() bool {
+	near := func() (says string) {
 		t.Helper()
 		turns.next <- struct{}{}
 		<-turns.over
 		var r statelog.Reading
 		e.objectsReading(time.Now(), &r)
-		return slices.ContainsFunc(statelog.Evaluate(r), func(a statelog.Alarm) bool { return a.Kind == statelog.KindEmailSpaceNearLimit })
+		for _, a := range statelog.Evaluate(r) {
+			if a.Kind == statelog.KindEmailSpaceNearLimit {
+				says = a.Detail
+			}
+		}
+		return says
 	}
 	b := emailBook(t, e)
 	most := int64(5 * 2_400)
@@ -135,12 +139,12 @@ func TestAFullSpaceSaysLaterAndDeletesNothing(t *testing.T) {
 		}
 	}
 	take(1, email.StateAccepted, "")
-	if near() {
-		t.Error("an alarm says that their room is nearly full, and more than half of it is free")
+	if says := near(); says != "" {
+		t.Errorf("more than half of their room is free, and an alarm says %q", says)
 	}
 	take(2, email.StateAccepted, "")
-	if !near() {
-		t.Error("with five sixths of their room used up no alarm says so")
+	if says := near(); !strings.Contains(says, "an email of swe") {
+		t.Errorf("with five sixths of their room used up an alarm says %q, want whose the largest is", says)
 	}
 	take(3, email.StateChecked, book.LimitSpace)
 	taken, _, err := b.List(t.Context(), email.Filter{States: []email.State{email.StateAccepted}})

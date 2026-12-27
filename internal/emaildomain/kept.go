@@ -3,6 +3,7 @@ package emaildomain
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -43,6 +44,7 @@ const (
 	agentsOfRows = `SELECT DISTINCT agent_key FROM email_messages INDEXED BY email_messages_agent_idx WHERE agent_key != ''`
 	countedOf    = `SELECT DISTINCT scope FROM email_counts WHERE used != 0`
 	spaceTaken   = `SELECT counter, used FROM email_counts WHERE scope = ? AND counter IN (?, ?)`
+	largestFile  = `SELECT agent_key, size FROM email_messages INDEXED BY email_messages_size_idx WHERE size != 0 ORDER BY size DESC LIMIT 1`
 )
 
 // Over is the first emails that came or were written before then and are in one of states, or
@@ -90,10 +92,24 @@ func (l *Log) Agents(ctx context.Context) (handles []string, err error) {
 	return handles, err
 }
 
-// Space is how many bytes the files of all emails take by the book's reckoning, and those of
-// new writers among them, who may use half of the room ([book.LimitSpaceNew]).
-func (l *Log) Space(ctx context.Context) (all, ofNew int64, err error) {
+// Space is how many bytes the files of emails take, by the book's reckoning.
+type Space struct {
+	// All is what all of them take, and New those of new writers, who may use half of the
+	// room ([book.LimitSpaceNew]).
+	All, New int64
+	// Largest is what the largest takes, and LargestOf its agent, unless that has left.
+	Largest   int64
+	LargestOf string
+}
+
+// Space is how much room the files of emails take.
+func (l *Log) Space(ctx context.Context) (s Space, err error) {
 	err = l.unsealed(ctx, asItStands, func(tx *sql.Tx) error {
+		s = Space{}
+		err := tx.QueryRowContext(ctx, largestFile).Scan(&s.LargestOf, &s.Largest)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 		rows, err := tx.QueryContext(ctx, spaceTaken, coord.OrgScope, book.CounterBytes, book.CounterBytesNew)
 		if err != nil {
 			return err
@@ -106,14 +122,14 @@ func (l *Log) Space(ctx context.Context) (all, ofNew int64, err error) {
 				return err
 			}
 			if counter == book.CounterBytes {
-				all = used
+				s.All = used
 			} else {
-				ofNew = used
+				s.New = used
 			}
 		}
 		return rows.Err()
 	})
-	return all, ofNew, err
+	return s, err
 }
 
 // unsealed is [Log.read] for a question about nothing that is sealed.
