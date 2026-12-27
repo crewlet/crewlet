@@ -354,3 +354,10 @@ const (
 	BoxPodsOpen       = "crewlet.box_pods.open"
 	BoxPodsQuotaTaken = "crewlet.box_pods.quota.taken"
 )
+
+// THE CHECKS OF AGENTS' EMAIL, which internal/engine puts to the company's two models
+// (emailchecks.go). No attribute holds anything of an email.
+const (
+	EmailChecks        = "crewlet.email.checks"
+	EmailCheckDuration = "crewlet.email.check.duration"
+)

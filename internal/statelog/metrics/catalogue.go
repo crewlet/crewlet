@@ -95,6 +95,7 @@ func Catalogue() []Instrument {
 		servingInstruments(),
 		nodeInstruments(),
 		boxPodInstruments(),
+		emailCheckInstruments(),
 	)
 }
 
