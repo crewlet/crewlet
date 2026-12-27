@@ -2048,69 +2048,6 @@
         "null"
       ]
     },
-    "Expo": {
-      "additionalProperties": false,
-      "properties": {
-        "atlas": {
-          "$ref": "#/$defs/ExpoAtlas",
-          "description": "Optional. The view-only robot the atlas reads the account's projects and builds as. Without it the atlas shows the Expo account alone."
-        },
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "provisioning": {
-          "$ref": "#/$defs/ExpoProvisioning",
-          "description": "The Expo account the agents' robot users act for. Required when enabled."
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "ExpoAtlas": {
-      "additionalProperties": false,
-      "properties": {
-        "token": {
-          "description": "Reference to the sealed access token of a robot user made for the atlas, holding the Viewer role on the account. A robot with any other role is refused.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "ExpoProvisioning": {
-      "additionalProperties": false,
-      "properties": {
-        "account_name": {
-          "description": "Expo account or organization name, as it appears in expo.dev/accounts/<name>, that the agents' robot users act for.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "GitHub": {
       "additionalProperties": false,
       "properties": {
@@ -2937,10 +2874,6 @@
         "digitalocean": {
           "$ref": "#/$defs/DigitalOcean",
           "description": "DigitalOcean team the agents' tokens act in: a person creates each agent's personal access token and pastes it. Absent = disabled."
-        },
-        "expo": {
-          "$ref": "#/$defs/Expo",
-          "description": "Expo account the agents' robot users act for: a person creates each agent's robot and pastes its token. Absent = disabled."
         },
         "forge_app_id": {
           "description": "Forge app id, verified against a relayed Cloud event's invocation token. Required for Jira or Confluence Cloud.",
@@ -5172,35 +5105,6 @@
         "null"
       ]
     },
-    "RoleExpo": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Whether this agent has its own Expo robot user, which a person creates at Expo and pastes the token of. Off clears its sealed token.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "The robot's Expo role. viewer (the default): views all projects. runner: views projects and performs low-risk actions on them. developer: creates builds, publishes updates to unprotected channels and manages credentials. release_manager: developer plus protected channels.",
-          "enum": [
-            "viewer",
-            "runner",
-            "developer",
-            "release_manager",
-            "",
-            null
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "RoleGitHub": {
       "additionalProperties": false,
       "properties": {
@@ -5569,10 +5473,6 @@
         "digitalocean": {
           "$ref": "#/$defs/RoleDigitalOcean",
           "description": "This seat's own DigitalOcean personal access token: whether it is on and its level."
-        },
-        "expo": {
-          "$ref": "#/$defs/RoleExpo",
-          "description": "This seat's own Expo robot user: whether it is on and its level."
         },
         "github": {
           "$ref": "#/$defs/RoleGitHub",
@@ -6815,7 +6715,6 @@
             "cloudflare",
             "datadog",
             "digitalocean",
-            "expo",
             "github",
             "gitlab",
             "google_cloud",

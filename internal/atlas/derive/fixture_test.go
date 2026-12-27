@@ -36,7 +36,6 @@ func AcmeCompany() *config.Company {
 	in.Datadog = &config.Datadog{Enabled: true, Provisioning: &config.DatadogProvisioning{Site: "us5.datadoghq.com"}}
 	in.Cloudflare = &config.Cloudflare{Enabled: true, Provisioning: &config.CloudflareProvisioning{
 		AccountID: "0123456789abcdef0123456789abcdef", Zones: []string{"acme.example", "Acme-Status.example."}}}
-	in.Expo = &config.Expo{Enabled: true, Provisioning: &config.ExpoProvisioning{AccountName: "acme"}}
 	in.DigitalOcean = &config.DigitalOcean{Provisioning: &config.DigitalOceanProvisioning{Team: "acme"}}
 	in.Scaleway = &config.Scaleway{Enabled: true,
 		Provisioning: &config.ScalewayProvisioning{OrganizationID: "A1B2C3D4-0000-4000-8000-000000000001"}}

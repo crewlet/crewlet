@@ -10,7 +10,6 @@ import (
 var rules = map[string]seatname.Rule{
 	"app_store_connect": seatname.AppStoreConnect,
 	"meta_ads":          seatname.MetaAds,
-	"expo":              seatname.Expo,
 	"digitalocean":      seatname.DigitalOcean,
 	"google":            seatname.Google,
 	"gitlab":            seatname.GitLab,
@@ -49,7 +48,7 @@ func TestTheNameIsCrewletAndTheHandle(t *testing.T) {
 	}{
 		{seatname.AppStoreConnect, "growth", "crewlet-growth"},
 		{seatname.MetaAds, "Growth Marketer", "crewlet-growth-marketer"},
-		{seatname.Expo, "qa.lead", "crewlet-qa-lead"},
+		{seatname.DigitalOcean, "qa.lead", "crewlet-qa-lead"},
 		{rules["underscores"], "growth marketer", "crewlet_growth_marketer"},
 		{seatname.AppStoreConnect, "!!", "crewlet-agent"},
 	} {
@@ -101,7 +100,7 @@ func TestEachVendorCutsToItsOwnLength(t *testing.T) {
 		rule seatname.Rule
 		max  int
 	}{
-		{seatname.GitLab, 30}, {seatname.Expo, 30}, {seatname.DigitalOcean, 30},
+		{seatname.GitLab, 30}, {seatname.DigitalOcean, 30},
 		{seatname.Cloudflare, 120}, {seatname.Scaleway, 64},
 		{seatname.Datadog, 64},
 	} {
@@ -128,7 +127,7 @@ func TestWordsAfterTheHandleSurviveTheCut(t *testing.T) {
 		!strings.HasPrefix(got, "crewlet-growth-word") {
 		t.Fatalf("words longer than the cap gave %q", got)
 	}
-	if got := seatname.ForWith(seatname.Expo, "Example Co", "growth", "", "--"); got != "crewlet-growth" {
+	if got := seatname.ForWith(seatname.DigitalOcean, "Example Co", "growth", "", "--"); got != "crewlet-growth" {
 		t.Fatalf("empty words gave %q, want crewlet-growth", got)
 	}
 }

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
@@ -20,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/org"
 	queuememory "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -130,7 +133,17 @@ func withSeatControls(opts operator.Options) operator.Options {
 	opts.Pauses = builtin.SeatPauseDeps{Pauses: fleet, Announce: queue,
 		Org: func() *org.Organization { return nil }}
 	opts.Steer = builtin.SteerDeps{Asker: queue, Wire: seatControlWire, Runs: noRunRecords{}}
+	opts.Meets = noMeets{}
 	return opts
+}
+
+// noMeets is the meets [withSeatControls] lets a person speak in: none.
+type noMeets struct{}
+
+func (noMeets) Seats(context.Context, uuid.UUID) ([]string, error) { return nil, meet.ErrNoMeet }
+
+func (noMeets) Steer(context.Context, uuid.UUID, builtin.MeetSteer) (int, error) {
+	return 0, meet.ErrNoMeet
 }
 
 // noRunRecords is the run records [withSeatControls] files a note on: a fleet

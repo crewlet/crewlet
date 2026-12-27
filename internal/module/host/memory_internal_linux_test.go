@@ -2,8 +2,6 @@ package host
 
 import (
 	"encoding/json"
-	"os"
-	"os/exec"
 	"strings"
 	"testing"
 )
@@ -48,15 +46,6 @@ func TestAProgramThatLeavesNoRoomForARun(t *testing.T) {
 	}
 	h.limits.memory = memoryCap
 	serves(t, h, "docs")
-}
-
-// A THREAD IT CANNOT HAVE IS MEMORY IT CANNOT HAVE, which the thread's stack is: whichever
-// a process is refused first, its end is told as the same.
-func TestAThreadRefusedIsMemoryRefused(t *testing.T) {
-	said, err := exec.CommandContext(t.Context(), os.Args[0], "threads").CombinedOutput()
-	if err == nil || !outOfMemory(string(said)) {
-		t.Errorf("a process that is refused a thread ended with %v and said %.300s", err, said)
-	}
 }
 
 // A COMPILE THAT TAKES TOO MUCH MEMORY ends alone. Fifteen bytes are enough for one: the

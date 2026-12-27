@@ -207,7 +207,7 @@ func (s *session) end(ctx context.Context, in seataccess.ApplyInput) (seataccess
 	case why == nil:
 		done.Revoked = []string{module.RetiredField}
 		return done, nil
-	case in.Disconnect || in.Release:
+	case in.Disconnect:
 		done.Revoked = []string{module.RetiredField}
 		done.Did = quoting(s.Module.Title+" did not end what it signed in with, so delete that there", said)
 		return done, nil

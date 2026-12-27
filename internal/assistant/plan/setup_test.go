@@ -11,10 +11,10 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/digitalocean"
-	"github.com/crewlet/crewlet/internal/expo"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/googleplay"
@@ -362,8 +362,8 @@ func TestEveryVendorStepOfAPlanOpensTheCompanysOwnPage(t *testing.T) {
 		{"gitlab", gitlab.Guide().Prepare, outside.Values{}, outside.GitLabLegacyToken},
 		{"digitalocean", digitalocean.Guide().Prepare, outside.Values{},
 			"https://cloud.digitalocean.com/account/api/tokens/new"},
-		{"expo", expo.Guide().Prepare, outside.Values{"account_name": {"acme"}},
-			"https://expo.dev/accounts/acme/settings/access-tokens"},
+		{"atlassian", atlassian.Guide(nil).Prepare, outside.Values{"org_id": {"abc-123"}},
+			"https://admin.atlassian.com/o/abc-123/api-keys"},
 	}
 	for _, c := range cases {
 		in := plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: c.kind, Prepare: c.guide}, Values: c.values}

@@ -24,11 +24,10 @@
 // to its stack by choice: the Regions in use, instances, databases, load
 // balancers, queues, buckets and public DNS. Google Cloud's source also
 // searches what each project runs (ADR-0149), as a service account of its
-// own, where the company asks. Its eleventh and twelfth read DigitalOcean
-// and Expo (ADR-0146), each with a read-only identity a person makes for the
-// atlas alone, since neither vendor gives the company a credential of its
-// own: a team's resources and the names that point at them, and an
-// account's projects and their builds.
+// own, where the company asks. Its eleventh reads DigitalOcean (ADR-0146), with
+// a read-only token a person makes for the atlas alone, since the vendor gives the
+// company no credential of its own: a team's resources and the names that point at
+// them.
 //
 // A connection to an installed module is a source too, where the module's program
 // reads its vendor (internal/module/atlasread). The company's document brings those,

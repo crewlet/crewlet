@@ -199,10 +199,6 @@ type Ask struct {
 	// ("Turn back on"), which no pass does unasked (D3).
 	Reenable bool
 
-	// Release closes a step that waits for a person to delete the account at
-	// the vendor: they keep it there, and Crewlet stops tracking it.
-	Release bool
-
 	// Lane is the lane the person asked on. Reenable applies to it alone,
 	// and to every lane where it is empty. Rotate and Remove act on the
 	// ACCOUNT, which every lane of a kind shares, so they are taken once.

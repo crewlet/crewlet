@@ -258,7 +258,7 @@ func TestNoRunIsParkedOverAMessageOfTheMeetItHasNotBeenHanded(t *testing.T) {
 		listens(t, r, end)
 		r.decide(t, coming)
 		if got := <-end; got.err != nil || got.got.Ended != meetHeard || len(got.got.Heard) != 1 ||
-			got.got.Heard[0].Text != "and the canary?" {
+			got.got.Heard[0].msg.Text != "and the canary?" {
 			t.Fatalf("the park answered %+v, %v; want ops's message heard", got.got, got.err)
 		}
 		r.stoodDown(t)
@@ -275,9 +275,9 @@ func TestNoRunIsParkedOverAMessageOfTheMeetItHasNotBeenHanded(t *testing.T) {
 	t.Run("filed as it parks", func(t *testing.T) {
 		t.Parallel()
 		r := newUnreadRig(t)
-		placed, parks, err := r.e.placeMeetWait(t.Context(), r.m, "swe", r.job, 0, true, waitBound)
-		if err != nil || !parks {
-			t.Fatalf("placing the park: parks %v, %v", parks, err)
+		placed, hold, err := r.e.placeMeetWait(t.Context(), r.m, "swe", r.job, 0, true, waitBound)
+		if err != nil || hold != 0 {
+			t.Fatalf("placing the park: held for %s, %v", hold, err)
 		}
 		r.decide(t, r.says(t, "ops", "and the canary?"))
 		got, err := r.e.parkInMeet(t.Context(), mustRow(t, r.store, "run-1"), placed, "swe", waitBound)

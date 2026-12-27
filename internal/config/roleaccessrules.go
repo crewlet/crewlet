@@ -102,7 +102,6 @@ func (c *Company) validateSeatBlocks() error {
 		c.checkGitHubAccess(&p, at(base, "github"), in.GitHub)
 		c.checkCloudflare(&p, at(base, "cloudflare"), in.Cloudflare)
 		c.checkScaleway(&p, at(base, "scaleway"), in.Scaleway)
-		c.checkExpo(&p, at(base, "expo"), in.Expo)
 		c.checkDigitalOcean(&p, at(base, "digitalocean"), in.DigitalOcean)
 		c.checkAWS(&p, at(base, "aws"), in.AWS)
 		c.checkGoogleCloud(&p, at(base, "google_cloud"), in.GoogleCloud)

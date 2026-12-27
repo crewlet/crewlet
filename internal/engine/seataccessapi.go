@@ -221,9 +221,9 @@ func (a *SeatAccessAPI) HandIn(ctx context.Context, q setupapi.AccessQuery, hand
 	if after[handle].Credential == nil {
 		return seataccess.HandedIn{}, fmt.Errorf("engine: %s's %s sync sealed no credential", handle, q.Kind)
 	}
-	// READ BACK WITH THE SEALED VALUE, so the answer shows what else the
-	// account holds (a robot's older tokens). The seal stands either way; the
-	// next pass rereads it.
+	// READ BACK WITH THE SEALED VALUE, so the answer shows what else still
+	// works there (the token this one replaced). The seal stands either way;
+	// the next pass rereads it.
 	if reread := a.syncNow(ctx, q.Kind, by, nil, []string{handle}, nil); reread != nil {
 		log.WarnContext(ctx, "seat_access_reread_deferred", "kind", q.Kind, "seat", handle,
 			"error", reread.Error())
@@ -417,7 +417,7 @@ func (a *SeatAccessAPI) seatAnswer(q setupapi.AccessQuery, vendor seataccess.Ven
 			Administers: seataccess.Administers(offers[lane], d),
 			Box:         seataccess.BoxOf(q.Company, q.Kind, lane, ref.Handle),
 			HandIn:      seataccess.HandInOf(vendor, q.Company, ref, lane, d),
-			Identity:    seataccess.IdentityOf(vendor, q.Company, ref, lane, d, observed, lr.Identity, now),
+			Identity:    seataccess.IdentityOf(vendor, q.Company, ref, lane, d, lr.Identity, now),
 		}
 	}
 	return sa, nil
@@ -469,7 +469,7 @@ func seatInput(c *config.Company, ref seataccess.SeatRef, want map[seataccess.La
 // liveOffer is a vendor's answer for a lane with the catalog's facts kept from
 // base and a scoped lane's scope marked as read.
 func liveOffer(base, live seataccess.Options) seataccess.Options {
-	live.Rotatable, live.Releasable = base.Rotatable, base.Releasable
+	live.Rotatable = base.Rotatable
 	live.Scoped, live.ScopeRequired = base.Scoped, base.ScopeRequired
 	live.ScopeWords, live.Levelled, live.SignedIn = base.ScopeWords, base.Levelled, base.SignedIn
 	live.ScopeLive = base.Scoped
@@ -529,7 +529,7 @@ func (e *Engine) seatOffers(ctx context.Context, kind integration.Kind,
 		o := base[lane]
 		if registered {
 			if spec, ok := vendor.Catalog().Lane(lane); ok {
-				o.Rotatable, o.Releasable = spec.Rotatable, spec.Releasable
+				o.Rotatable = spec.Rotatable
 			}
 		}
 		read := false
@@ -550,7 +550,7 @@ func (e *Engine) seatOffers(ctx context.Context, kind integration.Kind,
 			o = seataccess.WithReach(o, vendor, company, roster)
 		}
 		if !provisioned {
-			o.Managed, o.Rotatable, o.Releasable = seataccess.ManagedExternal, false, false
+			o.Managed, o.Rotatable = seataccess.ManagedExternal, false
 		}
 		out = append(out, o)
 	}

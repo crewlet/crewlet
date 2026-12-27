@@ -30,7 +30,7 @@ const (
 // named systems write (`api.auth.company_writers`).
 //
 // Engine mode: an enabled `provisioning` block for datadog, gitlab,
-// cloudflare, expo, scaleway, aws, google_cloud and ssh, an enabled growth
+// cloudflare, digitalocean, scaleway, aws, google_cloud and ssh, an enabled growth
 // block; atlassian's organization block on a Cloud site; github with
 // `provisioning` on a document the engine writes (the manifest flow records its
 // result there); slack's sealed `integrations.slack.app_config_token` (D11);
@@ -55,8 +55,6 @@ func (c *Company) SeatCredentialMode(kind string, managed bool) SeatCredentialMo
 		engine = in.Slack != nil && strings.TrimSpace(in.Slack.AppConfigToken) != ""
 	case "cloudflare":
 		engine = in.Cloudflare != nil && in.Cloudflare.Enabled && in.Cloudflare.Provisioning != nil
-	case "expo":
-		engine = in.Expo != nil && in.Expo.Enabled && in.Expo.Provisioning != nil
 	case "digitalocean":
 		engine = in.DigitalOcean != nil && in.DigitalOcean.Enabled && in.DigitalOcean.Provisioning != nil
 	case "scaleway":

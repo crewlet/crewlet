@@ -7,8 +7,8 @@ import (
 )
 
 // ErrEveryoneWaits refuses a wait that would leave every seat still in the
-// meet waiting on it: nobody would be left to say the message each waits for.
-// Say what the others need, or leave the meet.
+// meet waiting on it: nobody would be left to say the message each waits for, but a
+// person who is not in it and may be gone. Say what the others need, or leave the meet.
 var ErrEveryoneWaits = errors.New("meet: everyone else in the meet waits already; say what they need, " +
 	"or leave the meet")
 
@@ -18,18 +18,18 @@ var ErrEveryoneWaits = errors.New("meet: everyone else in the meet waits already
 var ErrAwaited = errors.New("meet: everyone else in the meet is done with its outcome, or waits; say whether " +
 	"you are done with it, or what is missing")
 
-// Wait is m with the run of the participant key names, handed what was said to it
-// up to message read, waiting on m for job until until, a zero until being a run
-// parked on it. A wait changes no audit row, so none is answered.
+// Wait is m with key's run, handed what was said up to message read, waiting on it in
+// job: held up to the instant until, or parked for a zero one. No audit row changes.
 //
-// A meet wait ends at ANY message, so the meet is stuck only once every seat
-// in it waits with nothing on its way to it: Wait is refused unless a message past
-// read was said to it, which ends this wait, or another seat may still speak. One
-// may when it is called (its turn is starting) or joined with no live wait and its
-// run able to speak, as speaks reports from the run's row (nil for every run). ONE DONE
-// WITH THE OUTCOME HAS NOTHING LEFT TO SAY, so nobody waits for it. The refusal is
-// [ErrAwaited] to a seat not done itself, else [ErrEveryoneWaits]. Run inside
-// [Store.Update], so of the last two seats to wait at once one is refused.
+// ANY message ends a wait, so a meet is stuck only once every seat in it waits: Wait is
+// refused unless a message past read is on its way to key, or another seat may still
+// speak: one called, or joined with no live wait and a run that can, as speaks reports
+// (nil for every run). ONE DONE WITH THE OUTCOME HAS NOTHING LEFT TO SAY. A seat not
+// done itself is refused [ErrAwaited], else [ErrEveryoneWaits].
+//
+// WHERE ONLY A PERSON ASKED FOR AN ANSWER MAY STILL SPEAK, the wait never parks and lasts
+// until the answer is due at most ([Meet.AnswerDue]): they may be gone, and nothing would
+// carry on the run.
 func (m Meet) Wait(key, job string, until, now time.Time, read int, speaks func(Participant) bool) (Meet, error) {
 	if job == "" {
 		return Meet{}, errors.New("meet: a wait needs the job that waits")
@@ -57,8 +57,12 @@ func (m Meet) Wait(key, job string, until, now time.Time, read int, speaks func(
 		}
 		return speaks == nil || speaks(q)
 	})
-	switch {
+	switch due := m.AnswerDue(); {
 	case another || p.Unread > 0:
+	case now.Before(due):
+		if until.IsZero() || until.After(due) {
+			until = due
+		}
 	case m.Outcome != nil && !m.IsDone(p):
 		return Meet{}, ErrAwaited
 	default:

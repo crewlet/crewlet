@@ -272,7 +272,7 @@ func (d *Definition) Tells(r atlas.Ref) error {
 
 // Called is what the vendor itself calls entry r, which is what a check's argument
 // that is bound to the atlas may be: a key of the vendor's own without its name and,
-// where one follows, the word for what it is (`expo/project/shop` is `shop`), and a
+// where one follows, the word for what it is (`acme/project/shop` is `shop`), and a
 // repository without its host.
 func (d *Definition) Called(r atlas.Ref) string {
 	if r.Kind == atlas.KindRepository {

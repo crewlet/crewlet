@@ -116,13 +116,14 @@ const (
 	// its next step; nothing else changes it.
 	RefusalNotesFull Refusal = "notes_full"
 
-	// RefusalNotesSpent — the running turn has taken as many notes as a turn
-	// takes, read or not. Like [RefusalReassignmentBudget], the class that
-	// must NOT invite another attempt: nothing clears it for that turn, and
-	// what is left to say belongs on the work item.
+	// RefusalNotesSpent — the running turn or the meet has taken as many such
+	// messages as one takes, read or not: people's, or in a meet its members'
+	// own. Like [RefusalReassignmentBudget], the class that must NOT invite
+	// another attempt: nothing clears it for that turn or meet, and what is
+	// left to say belongs on the work item.
 	RefusalNotesSpent Refusal = "notes_spent"
 
-	// RefusalNotRunning — the run or turn the call addresses is not
+	// RefusalNotRunning — the run, turn or meet the call addresses is not
 	// running, or not waiting for what the call supplies.
 	RefusalNotRunning Refusal = "not_running"
 
