@@ -383,7 +383,7 @@ func TestAddresses(t *testing.T) {
 }
 
 // TestHello: the name is handed on as it was said, whatever it is, and is one word of
-// printable ASCII.
+// printable ASCII, no longer than a domain can be.
 func TestHello(t *testing.T) {
 	for name, want := range map[string]string{
 		"client.example": "250 ", "[192.0.2.7]": "250 ", "localhost": "250 ", "%x$(id)": "250 ",
@@ -405,6 +405,8 @@ func TestHello(t *testing.T) {
 			converse(t, mx, door, script...)
 		})
 	}
+	longest := strings.Repeat("a", 255)
+	converse(t, mx, &record{}, "S: 220 ", "C: EHLO "+longest+"a", "S: 501 ", "C: HELO "+longest, "S: 250 ")
 }
 
 // TestTheReceivedLine holds what this server knows and nothing a stranger made up: a

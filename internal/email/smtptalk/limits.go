@@ -15,6 +15,9 @@ const (
 	// section 4.5.3.1.4 asks for, and what Postfix reads (line_length_limit). It is
 	// also as much as this package reads ahead, in either half.
 	maxLine = 2048
+	// maxHelo is the longest name a client may give itself: no domain is longer (RFC 5321
+	// section 4.5.3.1.2).
+	maxHelo = 255
 	// maxRecipients is how many recipients of one message the door is asked about. RFC
 	// 5321 section 4.5.3.1.8 allows no fewer, and 4.5.3.1.10 has 452 for each one more.
 	maxRecipients = 100

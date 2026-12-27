@@ -51,7 +51,8 @@ type Door interface {
 type Envelope struct {
 	// Client is the address the connection came from.
 	Client netip.Addr
-	// Helo is the name the client gave itself, in printable ASCII. Nothing is proven by it.
+	// Helo is the name the client gave itself: one to 255 characters of printable ASCII,
+	// which prove nothing.
 	Helo string `untrusted:"name"`
 	// Encryption is the version and the cipher, and empty where the talk is in the clear.
 	Encryption string
