@@ -250,7 +250,10 @@ func TestAFileThatCannotBeReadSaysWhy(t *testing.T) {
 		"one with letters nobody knows":   {"a.pdf", unnamed, "it does not say what its letters are"},
 		"a page that is too much to read": {"a.pdf", pageOf("BT /F 12 Tf "+strings.Repeat("(a)Tj ", 200_000), ""), long},
 		"a letter with half a text":       {"a.docx", wordOf(t, "<w:p><w:r><w:t>hello</w:t></w:p>", nil), "it is broken"},
-		"a letter without a text":         {"a.docx", officeOf(t, "word/other.xml", nil, map[string]string{"word/document.xml": "<x/>"}), "it is broken"},
+		"a letter with two texts, of which programs take one each": {"a.docx", wordOf(t, "<w:p><w:r><w:t>hello</w:t></w:r></w:p>", map[string]string{
+			"word/DOCUMENT.xml": `<w:document` + officeNames + `><w:p><w:r><w:t>hello</w:t></w:r></w:p></w:document>`,
+		}), "it is broken"},
+		"a letter without a text": {"a.docx", officeOf(t, "word/other.xml", nil, map[string]string{"word/document.xml": "<x/>"}), "it is broken"},
 		"a letter that declares things": {"a.docx", officeOf(t, "word/document.xml", nil, map[string]string{
 			"word/document.xml": `<!DOCTYPE w [<!ENTITY x "hello">]><w:document` + officeNames + `><w:p><w:r><w:t>&x;</w:t></w:r></w:p></w:document>`,
 		}), "it is broken"},

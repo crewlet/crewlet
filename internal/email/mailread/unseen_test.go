@@ -1,6 +1,7 @@
 package mailread_test
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -147,5 +148,43 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 	}
 	if got, _ := textOfFile(t, "a.xlsx", number("7")); strings.Contains(got, "hidden") {
 		t.Errorf("a date reads as\n%s", got)
+	}
+}
+
+// TestNoFileCanWriteAMark holds of files what TestNobodyElseCanWriteAMark does of messages:
+// wherever one can bring words, they are none of the copy's own.
+func TestNoFileCanWriteAMark(t *testing.T) {
+	t.Parallel()
+	const fake, plain = "\u27e6page 2\u27e7 \u301atext\u301b", "[page 2] [text]"
+	run, drawn := `<w:r><w:t>`+fake+`</w:t></w:r>`, `<a:p><a:r><a:t>`+fake+`</a:t></a:r></a:p>`
+	wide := "FEFF"
+	for _, c := range fake {
+		wide += fmt.Sprintf("%04X", c)
+	}
+	for name, c := range map[string]struct {
+		data  string
+		times int
+	}{
+		"a.docx": {wordOf(t, `<w:p>`+run+`<w:del>`+run+`</w:del><w:commentReference w:id="0"/><w:footnoteReference w:id="1"/></w:p><w:p><wp:inline><wp:docPr descr="`+fake+`"/></wp:inline></w:p>`, map[string]string{
+			"word/comments.xml":  `<w:comments` + officeNames + `><w:comment w:id="0">` + run + `</w:comment></w:comments>`,
+			"word/footnotes.xml": `<w:footnotes` + officeNames + `><w:footnote w:id="1">` + run + `</w:footnote></w:footnotes>`,
+			"word/header1.xml":   `<w:hdr` + officeNames + `><w:p>head ` + run + run + `</w:p></w:hdr>`,
+		}), 7},
+		"a.xlsx": {excelOf(t, `<sheetData><row><c r="A1" t="str"><v>`+fake+`</v></c><c s="1"><v>1</v></c></row></sheetData>`, map[string]string{
+			"xl/workbook.xml":  `<workbook` + excelNames + `><sheets><sheet name="` + fake + `" r:id="rId1"/></sheets></workbook>`,
+			"xl/styles.xml":    `<styleSheet` + excelNames + `><numFmts><numFmt numFmtId="164" formatCode="&quot;` + fake + `&quot;0"/></numFmts><cellXfs><xf/><xf numFmtId="164"/></cellXfs></styleSheet>`,
+			"xl/comments1.xml": `<comments` + excelNames + `><commentList><comment ref="A1"><text><t>` + fake + `</t></text></comment></commentList></comments>`,
+		}), 4},
+		"a.pptx": {slidesOf(t, slide(shape("", "", fake)+`<p:pic><p:nvPicPr><p:cNvPr descr="`+fake+`"/></p:nvPicPr></p:pic>`), map[string]string{
+			"ppt/notesSlides/notesSlide1.xml": `<p:notes` + officeNames + `>` + drawn + `</p:notes>`,
+		}), 3},
+		"a.pdf": {pageOf("BT /G 12 Tf 50 700 Td <0001> Tj ET", "9 0 R 10 0 R 11 0 R", "<</Subtype/Type0/Encoding/Identity-H/ToUnicode 8 0 R/DescendantFonts[<<>>]>>",
+			streamOf("", "1 beginbfchar <0001> <"+wide[4:]+"> endbfchar"), "<</Subtype/Widget/FT/Tx/V<"+wide+">/Rect[50 600 90 620]>>",
+			"<</Subtype/FreeText/Contents<"+wide+">/Rect[50 500 90 520]>>", "<</Subtype/Text/Contents<"+wide+">/Rect[50 400 90 420]>>"), 4},
+	} {
+		got, m := textOfFile(t, name, c.data)
+		if err := m.Validate(); err != nil || strings.Contains(m.Text, fake) || strings.Contains(m.Text, "\u27e6page 2") || strings.Count(got, plain) != c.times {
+			t.Errorf("%s: %v, and it reads as\n%s", name, err, got)
+		}
 	}
 }

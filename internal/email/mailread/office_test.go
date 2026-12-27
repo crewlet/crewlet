@@ -206,3 +206,22 @@ func TestOfficeFilesAreRead(t *testing.T) {
 		})
 	}
 }
+
+// TestDocumentsShareWhatIsRead holds that all documents of a message have the room of one copy
+// together: what does not fit there is not even read.
+func TestDocumentsShareWhatIsRead(t *testing.T) {
+	t.Parallel()
+	letter := wordOf(t, strings.Repeat("<w:p><w:r><w:t>"+strings.Repeat("word ", 100)+"</w:t></w:r></w:p>", mailread.MaxText*2/3/500), nil)
+	message := "Content-Type: multipart/mixed; boundary=b\r\n\r\n"
+	for _, name := range []string{"a", "b", "c"} {
+		message += "--b\r\nContent-Type: a/b; name=\"" + name + ".docx\"\r\nContent-Transfer-Encoding: base64\r\n\r\n" + encoded([]byte(letter))
+	}
+	m := mailread.Read([]byte(message + "--b--\r\n"))
+	for name, end := range map[string]string{
+		"a": "whose text stands below", "b": "the beginning of which stands below", "c": "not read because there is more in the message than is read",
+	} {
+		if !strings.Contains(m.Text, end+"\u27e7 "+name+".docx") {
+			t.Errorf("of the letter %s it is not said that it is one %s:\n%.900s", name, end, m.Text)
+		}
+	}
+}
