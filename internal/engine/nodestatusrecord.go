@@ -165,8 +165,8 @@ func (e *Engine) removeStatusRecord(ctx context.Context) {
 // vendors, which every node's notices read; which harness memory that waits it can open;
 // where its backup schedule stands; what its machine is doing, as its meter last read it; on
 // the node that counts them, what the boxes on Kubernetes use together; what it logged at
-// error within the last hour; and, on a data node, the alarms about the company's models and
-// tool servers.
+// error within the last hour; on a data node, the alarms about the company's models and
+// tool servers; and its part in the company's email.
 func (e *Engine) statusRecordRows(ctx context.Context) coord.NodeStatusRecord {
 	// AND THE WINDOWS THE MODEL ROWS CARRY, kept in this node's own file, since
 	// a clean stop deletes the record.
@@ -181,6 +181,7 @@ func (e *Engine) statusRecordRows(ctx context.Context) coord.NodeStatusRecord {
 		Backups:      e.backupStatus(),
 		Machine:      e.machine.latest.Load(), BoxPods: e.boxPods.Load(),
 		Errors: e.errorRows(), Alarms: e.AlarmRuns(),
+		Mail: e.mailStatus(),
 	}
 }
 

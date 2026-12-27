@@ -1757,6 +1757,7 @@ type Fleet interface {
 	GoogleIdentities
 	OperatorLimitsRecords
 	OperatorLimitsWatch
+	EmailStops
 	NodesAwayRecords
 	StorageCounts
 	UsageTotalsRecords

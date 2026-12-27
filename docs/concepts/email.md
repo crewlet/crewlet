@@ -75,3 +75,34 @@ A direction that is left out keeps its default, which for a role's `email_budget
 Only an [administrator](identity-and-access.md#what-admin-runs) changes these settings, a role's `email_budget` included, and no agent can. [Ask Crewlet](assistant.md) can prepare the change for an administrator to approve.
 
 `enabled: true` asks for `domain`, `server_name`, `contact`, `postmaster` and both models, and a [fleet with no members](llm-fleets.md#a-fleet-with-no-members) is no model. It also asks that no agent's commands can run on the engine's own machine: `run_in: direct` is refused on every model entry an agent may run on, and as the default, since an agent with email reads what strangers write. [`crewlet validate`](../reference/cli.md) and every `/config` write name all that stands in the way at once, each at its own setting.
+
+## Whether there is email
+
+The switch says what the company wants. Its agents have email only while all of this holds, and every node judges it for itself, right before each step that can't be taken back:
+
+- the settings the node runs have email on and break none of its rules. An older Crewlet in the fleet can store settings that do;
+- nobody has [stopped it](#stopping-it-at-once);
+- whatever runs the company doesn't [hold it](../guides/operate.md#holding-the-company);
+- the node has read all of this. What it hasn't read yet is a no, as in the first moments after its start.
+
+[`crewlet email status`](../reference/cli.md#crewlet-email) and [`GET /email/status`](../reference/api-endpoints.md#agents-email) say which of them stands in the way and what to do about it.
+
+### A server's tests
+
+Each server that holds the company's data can be a mail server, and opens its door only once each of its tests has said yes. While one hasn't, all of them are asked every minute; behind an open door most are asked every hour. "Can't tell", as where a DNS server is silent, neither opens a door nor shuts one.
+
+| Test | Yes when | A later no |
+|---|---|---|
+| `builds` | every live node runs a Crewlet that can take on the work an email starts, since that work may reach any of them | shuts the door within a minute |
+
+So an older Crewlet that joins the fleet shuts email everywhere until it is upgraded: it doesn't know whom such work is for, and would let it join somebody else's. A node that has only just started and said nothing yet shuts nothing.
+
+## Stopping it at once
+
+An administrator stops email with [`crewlet email stop`](../reference/cli.md#crewlet-email) or [`PUT /email/stop`](../reference/api-endpoints.md#agents-email), and says why. The stop is one record in the [coordination store](coordination.md) that every node watches, so it is in force everywhere a moment later. A change of the switch has to be written and applied instead, which a node can miss and which can't be made here at all where [another system writes the settings](configuration.md#managed-configuration).
+
+**It wins over the switch until an administrator lifts it**, and lifting it turns nothing on. The first stop stands: a second one changes nothing and is told who stopped email and why. A lift names the stop it lifts, so nobody lifts one they never saw. A node cut off from the coordination store keeps what it last read.
+
+The right is that of every change of the settings: an administrator's, with a recent proof, or a machine token's. No agent has it, and [Ask Crewlet](assistant.md) can't take it with anybody's approval, since the stop holds back what Crewlet's own AI does.
+
+An agent's run under way goes on when email is stopped. [Pausing the agent](agent-runtime.md#pausing-a-seat) ends that.

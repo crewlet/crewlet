@@ -39,11 +39,6 @@ type Email struct {
 	SeatBudget EmailBudget `yaml:"seat_budget,omitempty" json:"seat_budget,omitzero" desc:"How many emails each agent may receive and send, per calendar window on the company clock, unless its role's email_budget says otherwise. The company's budget holds as well. A direction left out keeps its default: 100 sent a day, and no limit on what an agent receives. One that is written replaces its default whole, and {} is no limit."`
 }
 
-// emailRuns is whether this version of Crewlet can run agents' email. THE ONE PLACE
-// that says so: while it is false a write that turns email on is refused
-// ([Company.validateEmail]), and [Company.EmailOn] says no of a revision that holds it.
-const emailRuns = false
-
 // maxContact is the longest `email.contact`, in bytes: what an email address may have
 // (RFC 5321, section 4.5.3.1.3). A refusal is one line of the mail server's answer that
 // names it, and such a line has 512 (section 4.5.3.1.5), so an address on the web has no
@@ -51,12 +46,19 @@ const emailRuns = false
 const maxContact = 254
 
 // maxFooter bounds `email.footer`, in characters: some fifteen lines, several times what a
-// business letter has to show anywhere. The check of every email that goes out reads them
-// again.
+// business letter has to show anywhere, and they go out with every email.
 const maxFooter = 1000
 
-// EmailOn reports whether the company's agents have email.
-func (c *Company) EmailOn() bool { return emailRuns && c.Email.Enabled }
+// EmailOn reports whether the company's settings have its agents' email on.
+func (c *Company) EmailOn() bool { return EmailRuns() && c.Email.Enabled }
+
+// ValidateEmail reports what the rules of agents' email say against this company, nil for
+// nothing. They are admission rules, so a revision that breaks one runs all the same
+// ([Company.ValidateRunnable]); whoever is about to run email asks them again.
+func (c *Company) ValidateEmail() error {
+	_, index := c.organization()
+	return index.locate(c.validateEmail())
+}
 
 // validateEmail holds the `email:` block to its rules, and last of all refuses to have
 // it on in a version that can't run it.
@@ -80,7 +82,7 @@ func (c *Company) validateEmail() error {
 	p.wrap(c.validateEmailComplete(path))
 	p.wrap(c.validateEmailPlacement())
 	p.wrap(c.validateEmailHandles())
-	if !emailRuns {
+	if !EmailRuns() {
 		p.addSaying(at(path, "enabled"), ErrUnknownValue, "This version of Crewlet can't run email yet.",
 			"this version of Crewlet can't run email yet, so it can't be turned on: leave "+
 				"`enabled` out, or set it to false. The rest of the block may stay")

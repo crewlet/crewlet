@@ -1,0 +1,284 @@
+package main
+
+import (
+	"bufio"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"time"
+	"unicode"
+
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/words"
+)
+
+// `crewlet email`: whether the company's agents have email, and the stop beside the switch
+// in its settings.
+//
+// It goes through a running node: the stop is a record in the coordination store, which on
+// the default topology is inside the engine's own process, and how email stands is what the
+// nodes say. `status` is a client of `GET /email/status`, `stop` and `resume` of
+// `/email/stop`. The switch itself is a change of the settings like any other.
+
+const emailUsage = `crewlet email: your agents' email
+
+Usage:
+  crewlet email status     Whether there is any, why not, and how each server stands
+  crewlet email stop       Stop it on every server at once, whatever the settings say
+  crewlet email resume     Lift the stop, which turns nothing on
+
+Flags:
+  -config PATH   Tier A config of the node to ask (default ./crewlet.yaml)
+  -api URL       The node's API, where this machine holds no config of it
+  -json          status: print the node's answer as JSON, for a script
+  -reason TEXT   stop: why, for whoever wants to lift it; asked for where it is left out
+  -yes           resume: lift the stop without asking
+
+The switch is email.enabled in the company's settings. The node's token comes from
+` + apiTokenEnv + `.
+`
+
+func runEmail(environ config.Source, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	sub, rest := splitSubject(args)
+	switch sub {
+	case "status":
+		return emailStatus(environ, rest, stdout, stderr)
+	case "stop":
+		return emailStop(environ, rest, stdin, stdout, stderr)
+	case "resume":
+		return emailResume(environ, rest, stdin, stdout, stderr)
+	case "", "help":
+		fmt.Fprint(stderr, emailUsage)
+		return flag.ErrHelp
+	default:
+		fmt.Fprint(stderr, emailUsage)
+		return fmt.Errorf("unknown email command %q", sub)
+	}
+}
+
+// emailStanding is GET /email/status' answer as this command reads it: a shape of its own,
+// as [deadLetterListing] is, held to the engine's by its tests.
+type emailStanding struct {
+	Enabled bool `json:"enabled"`
+	On      bool `json:"on"`
+	Off     []struct {
+		Said string `json:"said"`
+		Do   string `json:"do"`
+	} `json:"off"`
+	Stop  *stoppedEmail `json:"stop"`
+	Nodes []struct {
+		Node    string    `json:"node"`
+		Said    bool      `json:"said"`
+		State   string    `json:"state"`
+		Since   time.Time `json:"since"`
+		Address string    `json:"address"`
+		Tests   []struct {
+			Name   string `json:"name"`
+			Answer string `json:"answer"`
+			Said   string `json:"said"`
+		} `json:"tests"`
+	} `json:"nodes"`
+}
+
+// stoppedEmail is a stop as the node answers it.
+type stoppedEmail struct {
+	By      string    `json:"by"`
+	ByKind  string    `json:"by_kind"`
+	Reason  string    `json:"reason"`
+	At      time.Time `json:"at"`
+	Version uint64    `json:"version"`
+}
+
+// says is who stopped email, when and why, in a line.
+func (s stoppedEmail) says() string {
+	by := printed(s.By)
+	if s.ByKind == "system" {
+		by = "Crewlet itself"
+	}
+	return fmt.Sprintf("%s stopped email on %s: %s", by, stampOrDash(s.At), printed(s.Reason))
+}
+
+// printed is text somebody wrote, as one line of a terminal: a character that moves a
+// terminal's cursor or colours its text is left out.
+func printed(text string) string {
+	text = strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r):
+			return ' '
+		case !unicode.IsPrint(r):
+			return -1
+		}
+		return r
+	}, text)
+	return strings.Join(strings.Fields(text), " ")
+}
+
+// readEmail is how the company's email stands, as the node says it, and its answer whole.
+func readEmail(ctx context.Context, client *nodeClient) (emailStanding, json.RawMessage, error) {
+	var raw json.RawMessage
+	var standing emailStanding
+	if err := client.get(ctx, "/email/status", &raw); err != nil {
+		return standing, nil, err
+	}
+	if err := json.Unmarshal(raw, &standing); err != nil {
+		return standing, nil, fmt.Errorf("the node's answer about email is not the shape this build reads: %w", err)
+	}
+	return standing, raw, nil
+}
+
+func emailStatus(environ config.Source, args []string, stdout, stderr io.Writer) error {
+	var asJSON *bool
+	client, err := nodeClientFor(environ, args, "email status", stderr, func(fs *flag.FlagSet) {
+		asJSON = fs.Bool("json", false, "print the node's answer as JSON, for a script")
+	})
+	if err != nil {
+		return err
+	}
+	standing, raw, err := readEmail(context.Background(), client)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return printAnswer(stdout, raw)
+	}
+	renderEmail(stdout, standing)
+	return nil
+}
+
+// renderEmail prints whether there is email and why not, the stop, and each server with what
+// its tests found.
+func renderEmail(w io.Writer, s emailStanding) {
+	taking := 0
+	for _, n := range s.Nodes {
+		if n.State == "open" {
+			taking++
+		}
+	}
+	switch {
+	case !s.On:
+		fmt.Fprintln(w, "Your agents have no email.")
+		for _, off := range s.Off {
+			fmt.Fprintf(w, "  %s\n", strings.TrimSpace(off.Said+" "+off.Do))
+		}
+	case taking == 0:
+		fmt.Fprintln(w, "Email is on, and no server takes any yet: see what its tests say.")
+	default:
+		fmt.Fprintf(w, "Email is on, and %s.\n", words.Count(taking, "server takes it", "servers take it"))
+	}
+	if s.Stop != nil {
+		fmt.Fprintf(w, "\n%s\n", s.Stop.says())
+	}
+	if len(s.Nodes) == 0 {
+		return
+	}
+	fmt.Fprintln(w)
+	table := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(table, "SERVER\tDOOR\tSINCE\tSENDS FROM")
+	for _, n := range s.Nodes {
+		door := n.State
+		if !n.Said {
+			door = "(says nothing of email)"
+		}
+		fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", n.Node, door, stampOrDash(n.Since), orDash(n.Address))
+	}
+	_ = table.Flush()
+	for _, n := range s.Nodes {
+		if len(n.Tests) == 0 {
+			continue
+		}
+		fmt.Fprintf(w, "\n%s\n", n.Node)
+		for _, t := range n.Tests {
+			fmt.Fprintf(w, "  %-10s  %s", cmp.Or(emailAnswers[t.Answer], t.Answer), t.Name)
+			if t.Said != "" {
+				fmt.Fprintf(w, ": %s", printed(t.Said))
+			}
+			fmt.Fprintln(w)
+		}
+	}
+}
+
+// emailAnswers is a test's answer in a person's words, where that is not the answer itself.
+var emailAnswers = map[string]string{"cant_tell": "can't tell"}
+
+func emailStop(environ config.Source, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	var reason *string
+	client, err := nodeClientFor(environ, args, "email stop", stderr, func(fs *flag.FlagSet) {
+		reason = fs.String("reason", "", "why email is stopped, for whoever wants to lift the stop")
+	})
+	if err != nil {
+		return err
+	}
+	why := strings.TrimSpace(*reason)
+	if why == "" {
+		fmt.Fprint(stdout, "Why is email stopped? ")
+		line, err := bufio.NewReader(stdin).ReadString('\n')
+		if why = strings.TrimSpace(line); why == "" {
+			fmt.Fprintln(stdout)
+			if err != nil && !errors.Is(err, io.EOF) {
+				return fmt.Errorf("read the reason: %w", err)
+			}
+			return fmt.Errorf("%w: a stop needs a reason, for whoever finds email stopped; pass -reason", errNotAgreed)
+		}
+	}
+	var answer struct {
+		Stop    stoppedEmail `json:"stop"`
+		Already bool         `json:"already"`
+	}
+	if err := client.putKeyed(context.Background(), "/email/stop", "", map[string]string{"reason": why}, &answer); err != nil {
+		return emailUnknown(err, "email may be stopped or not")
+	}
+	if answer.Already {
+		fmt.Fprintf(stdout, "Email is stopped already, and that stop stays as it is.\n%s\n", answer.Stop.says())
+		return nil
+	}
+	fmt.Fprintln(stdout, "Email is stopped on every server, until somebody lifts the stop with `crewlet email resume`.")
+	return nil
+}
+
+func emailResume(environ config.Source, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	var yes *bool
+	client, err := nodeClientFor(environ, args, "email resume", stderr, func(fs *flag.FlagSet) {
+		yes = fs.Bool("yes", false, "lift the stop without asking")
+	})
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	standing, _, err := readEmail(ctx, client)
+	if err != nil {
+		return err
+	}
+	if standing.Stop == nil {
+		fmt.Fprintln(stdout, "Email isn't stopped, so there is nothing to lift. `crewlet email status` says how it stands.")
+		return nil
+	}
+	fmt.Fprintln(stdout, standing.Stop.says())
+	if err := agree(stdin, stdout, "Lift this stop?", *yes); err != nil {
+		return err
+	}
+	// THE STOP THAT WAS SHOWN, and no other: one that somebody set since is refused.
+	header := http.Header{"If-Match": {strconv.Quote(strconv.FormatUint(standing.Stop.Version, 10))}}
+	if err := client.send(ctx, http.MethodDelete, "/email/stop", header, nil, nil); err != nil {
+		return emailUnknown(err, "the stop may be lifted or not")
+	}
+	fmt.Fprintln(stdout, "The stop is lifted. Whether there is email now is what the company's settings say: see "+
+		"`crewlet email status`.")
+	return nil
+}
+
+// emailUnknown is err, saying where a write got no answer that it may have been done.
+func emailUnknown(err error, what string) error {
+	var lost noAnswer
+	if !errors.As(err, &lost) {
+		return err
+	}
+	return fmt.Errorf("%w\n\nThe node gave no answer, so %s: `crewlet email status` says it", err, what)
+}

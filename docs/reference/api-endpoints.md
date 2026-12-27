@@ -307,6 +307,9 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `GET` | `/fleet/time` | An instant on the fleet's time, which a command installing a harness login on this host stamps it with. Waits up to 20 s for this node's clock to be measured. **Takes `admin`** (see [The fleet's time](#the-fleets-time)) |
 | `GET` | `/feeds/dead-letters` | Every wake feed's dead letters (records no node could read in the hour each was handed back), by feed, each entry by the id a discard names and what its feed kept of the record, never its frame; a feed that could not be listed is named with its error. **Takes `admin`** (see [The wake feeds' dead letters](#the-wake-feeds-dead-letters)) |
 | `POST` | `/feeds/dead-letters/{id}/discard` | Give one entry's wake up for good, whichever feed's subject holds it. `?confirm=` repeats the id; an id no wake feed holds is `404 no_dead_letter`. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are) |
+| `GET` | `/email/status` | Whether the company's [agents have email](../concepts/email.md), every reason why not, the stop where somebody set one, and how each server stands. **Takes `admin`** (see [Agents' email](#agents-email)) |
+| `PUT` | `/email/stop` | Stop agents' email on every server at once, whatever the settings say: `{"reason": "..."}`. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are) |
+| `DELETE` | `/email/stop` | Lift that stop, at the version `If-Match` carries, which turns nothing on. **Takes `admin`** and a recent proof |
 | `GET` | `/integrations` | Every inbound surface, how it is wired, whether a signing secret is present, and what has arrived through it (see [below](#get-integrations)) |
 | `GET` | `/link-hosts` | Where the company's own apps live in a browser: one `{kind, url}` per configured GitHub, GitLab, Jira and Confluence, and on a code host its `owners`. **Everybody's**: no repository, project, team, credential or health, and each `url` is reduced to scheme, host, port and path. `owners` are the organizations or top-level groups the company works in (GitHub's `provisioning.org`, GitLab's `provisioning.group`, and the owner part of every repository or project the integration and the seats name), lower case and sorted, never the repositories. The dashboard uses it for an app's mark beside a link, to link a bare `owner/repo#14`, and to read a bare `owner/repo` as a repository only under one of the owners. A Jira or Confluence on a cloud id with no `site_url` has no browser address and adds no row |
 | `GET` | `/advisor/access` | The change that grants an agent one access it asked for (`seat=` the agent's handle, `access=` the grant's key), built from the redacted company for that agent alone ([ADR-0118](../../adr/0118-an-agent-asks-for-access-as-one-grant-a-person-previews-and-sends.md)). **Takes `admin`**. Refused in its own words for a key the catalogue does not name, a grant the agent holds, or one it has nothing to add to |
@@ -780,7 +783,7 @@ admitted you: a caller who could never make the gesture is told what they lack.
 
 | Window | Setting (default) | What asks for it |
 |---|---|---|
-| `step_up` | `sign_in.step_up_seconds` (1 hour) | Every write under `/config*` (a [dry run](#dry-runs) excepted), `/setup`'s writes, `PUT`/`DELETE /secrets/{name}`, `POST /secrets/rekey` and revealing a value (`GET /secrets/{name}?reveal=true`, `POST /secrets/reveal`), the deployment's own controls (`POST /backup`, `POST /objects/migrate`, every `POST /worklet/retention*`, `POST /fleet/restart/{node}`, `/drain`, `/stop` and `/start`, `PATCH /fleet/settings/{node}` (a check excepted), `POST /fleet/settings/{node}/keep`, both `POST /fleet/broker/remove*` and `POST /feeds/dead-letters/{id}/discard`), the three purges (`POST /worklet/items/{key}/purge`, `POST /doclet/pages/{id}/purge`, `POST /artifacts/{id}/purge`), chat's three destructions (`POST /chatlet/channels/{channel_id}/erase` and `/prune`, `PUT /chatlet/channels/{channel_id}/retention`), and every `/iam` write: `POST /iam/people`, `PATCH /iam/people/{id}`, `DELETE /iam/people/{id}`, `POST /iam/invitations`, `DELETE /iam/invitations/{id}`, `POST /iam/people/{id}/mfa/reset`, `DELETE /iam/people/{id}/issuer-link`, `POST /iam/people/{id}/password-reset`, `POST /iam/credentials`, `DELETE /iam/credentials/{id}`, ending somebody else's sessions and `POST /iam/invalidate-all`; and your own `POST /auth/totp`, `POST /auth/totp/recovery`, `POST /auth/oidc/link` and `POST /auth/push` with `turned_on` |
+| `step_up` | `sign_in.step_up_seconds` (1 hour) | Every write under `/config*` (a [dry run](#dry-runs) excepted), `/setup`'s writes, `PUT`/`DELETE /secrets/{name}`, `POST /secrets/rekey` and revealing a value (`GET /secrets/{name}?reveal=true`, `POST /secrets/reveal`), the deployment's own controls (`POST /backup`, `POST /objects/migrate`, every `POST /worklet/retention*`, `POST /fleet/restart/{node}`, `/drain`, `/stop` and `/start`, `PATCH /fleet/settings/{node}` (a check excepted), `POST /fleet/settings/{node}/keep`, both `POST /fleet/broker/remove*` and `POST /feeds/dead-letters/{id}/discard`), `PUT` and `DELETE /email/stop`, the three purges (`POST /worklet/items/{key}/purge`, `POST /doclet/pages/{id}/purge`, `POST /artifacts/{id}/purge`), chat's three destructions (`POST /chatlet/channels/{channel_id}/erase` and `/prune`, `PUT /chatlet/channels/{channel_id}/retention`), and every `/iam` write: `POST /iam/people`, `PATCH /iam/people/{id}`, `DELETE /iam/people/{id}`, `POST /iam/invitations`, `DELETE /iam/invitations/{id}`, `POST /iam/people/{id}/mfa/reset`, `DELETE /iam/people/{id}/issuer-link`, `POST /iam/people/{id}/password-reset`, `POST /iam/credentials`, `DELETE /iam/credentials/{id}`, ending somebody else's sessions and `POST /iam/invalidate-all`; and your own `POST /auth/totp`, `POST /auth/totp/recovery`, `POST /auth/oidc/link` and `POST /auth/push` with `turned_on` |
 | none | | Every read (including `GET /worklet/retention/maintenance`, `GET /worklet/retention/reanchor`, `GET /feeds/dead-letters`); ending your own sessions (`DELETE /iam/people/{id}/sessions` naming yourself; an administrator ending somebody else's asks `step_up`); changing your own password (`POST /auth/password`), whose current password (and code, if you hold a second factor) is the proof; and every work, knowledge, artifact and chat verb but the three purges and chat's three destructions: the tools, `/operator/mcp`, `/operator/act` and the rest of the human write surface |
 
 A proof that is too old is **`403 step_up_required`**, the code the sign-in
@@ -4493,6 +4496,7 @@ REST route calls, so the two surfaces cannot diverge:
 | `advisor_snapshot` | `{range}` | `GET /advisor/snapshot`: the company's stats and charts over the range. **Takes `admin`** |
 | `advisor_capacity` | `{range}` | `GET /advisor/capacity`: the hours each model entry was out on its usage limit, per company day, with the seats it held. **Takes `admin`** |
 | `issue_reports` | `{}` | `GET /diagnostics/issue-reports`: Settings › Diagnostics. **Takes `admin`**. A store that cannot be read raises rather than answering an empty list |
+| `email_status` | `{}` | `GET /email/status`: whether the company's agents have email, why not, and how each server stands. **Takes `admin`**. Status records that cannot be read raise rather than answering a company without a server. See [below](#agents-email) |
 | `engine_errors` | `{}` | `GET /diagnostics/errors`: what the live nodes logged at error in the last hour, by name. **Takes `admin`**. Status records that cannot be read raise rather than answering an empty list |
 | `changes` | `{since, until}` | `GET /diagnostics/changes`: what changed under the company in the window, newest first. **Takes `admin`**. An event log that cannot be read raises rather than answering an empty list |
 | `diagnostics_insights` | `{}` | `GET /diagnostics/insights`: Settings › Diagnostics. **Takes `admin`**. A store that cannot be read raises rather than answering an empty list |
@@ -10226,6 +10230,40 @@ All of it is the header the feed kept the entry under, read without the entry's 
 | `404` | `no_dead_letter` | No wake feed's subject holds the id: never an entry, one a replay, its expiry or another discard took first, an entry on another `dlq.` subject, or one kept so recently the listing's copy has not caught up (a repeated discard finds it) |
 | `503` | `unavailable` | A feed's subject could not be listed and no other holds the id, so nothing was discarded; or the broker did not answer the drop, which may have landed. A `Retry-After` where waiting may clear it; list the dead letters before asking again |
 | `500` | `dead_letter_discard_failed` | Anything else; list the dead letters before asking again |
+
+### Agents' email
+
+```
+GET    /email/status
+PUT    /email/stop      {"reason": "Maya wrote to the wrong customer"}
+DELETE /email/stop      If-Match: "7"
+```
+
+**`GET /email/status`** answers `{enabled, on, off, stop, nodes}`, `admin`'s (`fleet.read`'s class, with no recent proof):
+
+```json
+{
+  "enabled": false,
+  "on": false,
+  "off": [
+    {"why": "version", "said": "This version of Crewlet can't run email yet."},
+    {"why": "stopped", "said": "Email is stopped.", "do": "An administrator lifts the stop with `crewlet email resume`."}
+  ],
+  "stop": {"by": "jane.founder", "by_kind": "operator", "operator_id": "pat:0190b6d2-7c4e-7a55-9c3e-2f1d5a6b7c8d",
+           "reason": "Maya wrote to the wrong customer", "at": "2026-12-27T09:00:00Z", "version": 7},
+  "nodes": [{"node": "node-a", "said": true, "carries": 0, "state": "off", "tests": []}]
+}
+```
+
+- `enabled` is the switch in the settings the answering node runs, and `on` whether there is email at this moment. `off` holds every reason why not, each with what to do where something is to be done, `why` being `no_company`, `version`, `switch`, `settings` (one for each rule of the settings a stored revision breaks), `stopped`, `stop_unread`, `held` or `hold_unread`. What the node hasn't read yet is a reason, never a yes.
+- `stop` is the stop that stands, `null` for none, with the `version` that lifts it.
+- `nodes` is every live node. `said` is `false` for one that has said nothing of email: it has just started, or its Crewlet knows nothing of it. `carries` is what the Crewlet there can do with the work an email starts, 0 being nothing, and `state` how its door stands: `off`, `shut` until every test says yes, or `open`; `since` and `address`, what it sends from, are left out where there is nothing to say. Each of `tests` is `{name, answer, said}`, `answer` one of `yes`, `no` and `cant_tell`, which neither opens a door nor shuts one.
+
+**`PUT /email/stop`** [stops email](../concepts/email.md#stopping-it-at-once) for the whole company and answers `{"stop": ..., "already": false}`, the version as its `ETag`. A `reason` of at most 500 characters is required (`400 invalid_body`). Where a stop stands already it changes nothing and answers that one with `already: true`, so asking again after a lost answer does no harm.
+
+**`DELETE /email/stop`** lifts the stop `If-Match` names by its version and answers `{"lifted": ...}`: `428 bad_if_match` without it, `412 version_moved` with the stop that stands where it is a later one, and `404 not_found` where none stands. Whether there is email then is what the settings say.
+
+Both are `email.stop`, decided as a write of the settings is (`admin`, at the `step_up` window), for a person or a machine token. An agent is refused, and so is Ask Crewlet, with anybody's approval too. They answer `503 unavailable` where the coordination store, which keeps the stop, doesn't answer. Each call, a refused one included, is one `operator_acted` in the audit log, as `email.stop` or `email.resume`, without the reason.
 
 ### `GET /executors`
 

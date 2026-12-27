@@ -1,0 +1,207 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+)
+
+// AGENTS' EMAIL ON ONE NODE (internal/email says what it is). Whether the company has it at
+// this moment is [Engine.emailOn], which is asked again right before every step that can't
+// be taken back: a yes to a sender, an email handed to an agent, one that leaves. What runs
+// because of it stands in the two lists below, a line for each worker and each test, whose
+// code is in a file of its own; emailloop.go runs them.
+
+// emailPart is a node's part in the company's email.
+type emailPart struct {
+	stop   emailStop   // its copy of the company's stop (emailstop.go)
+	loop   emailLoop   // what runs its workers (emailloop.go)
+	server emailServer // what its tests found, and so how its door stands (emailtests.go)
+
+	// workers and tests replace the lists below, for a test of the engine.
+	workers []emailWorker
+	tests   []emailTest
+}
+
+// emailNeed is what has to hold for a worker to run.
+type emailNeed string
+
+const (
+	// emailNeedsNothing: it runs whatever the switch says.
+	emailNeedsNothing emailNeed = "nothing"
+	// emailNeedsOn: the company has email ([Engine.emailOn]).
+	emailNeedsOn emailNeed = "on"
+	// emailNeedsOpen: the company has email, and this node's door is open.
+	emailNeedsOpen emailNeed = "open"
+)
+
+// emailWorker is one part of email that a node does by itself.
+type emailWorker struct {
+	name string
+	need emailNeed
+
+	// run starts what is due and comes back. It is called as soon as its need holds, at
+	// every kick ([Engine.kickEmail]) and every minute, never while the call before is still
+	// in it. ctx outlives the call: it ends once the worker is over for good, so what run
+	// started may go on under it. Its error is logged, so it says nothing out of an email.
+	run func(ctx context.Context) error
+
+	// stop ends what run started, once the need holds no more or the node leaves: it takes
+	// nothing new, ends at once what can end at once, gives the rest until ctx ends, and
+	// comes back with nothing left. run is not called until it has. Nil for a worker that
+	// starts nothing.
+	stop func(ctx context.Context)
+}
+
+// emailTest is one thing that has to be so before a mail server takes email.
+type emailTest struct {
+	name string
+	// always is one asked every minute while the door is open too, not every hour.
+	always bool
+	// shuts is one whose no shuts an open door. The no of any other keeps a shut one shut.
+	shuts bool
+	// run asks. It answers no only where it knows, heeds ctx, and leaves the name out.
+	run func(ctx context.Context) coord.MailTest
+}
+
+// emailWorkers is every worker a node has: a line for each, beside the tests, each of which
+// is asked by one of its own, so none waits for another.
+func (e *Engine) emailWorkers() []emailWorker {
+	if e.email.workers != nil {
+		return e.email.workers
+	}
+	var workers []emailWorker
+	for _, t := range e.emailTests() {
+		workers = append(workers, e.emailAsker(t))
+	}
+	return workers
+}
+
+// emailTests is every test of a mail server, in the order a person reads them.
+func (e *Engine) emailTests() []emailTest {
+	if e.email.tests != nil {
+		return e.email.tests
+	}
+	return []emailTest{
+		{name: "builds", always: true, shuts: true, run: e.testEmailBuilds},
+	}
+}
+
+// EmailOff is one reason why the company has no email at this moment.
+type EmailOff struct {
+	Why EmailOffWhy `json:"why"`
+	// Said is the reason in a sentence for a person, and Do what to do about it, empty
+	// where the reason says so itself or nothing is to be done.
+	Said string `json:"said"`
+	Do   string `json:"do,omitempty"`
+}
+
+// Error is the reason as an error says it.
+func (o *EmailOff) Error() string { return "agents' email is off: " + o.Said }
+
+// EmailOffWhy names an [EmailOff].
+type EmailOffWhy string
+
+// The reasons, in the order they are looked at.
+const (
+	EmailOffNoCompany  EmailOffWhy = "no_company"
+	EmailOffVersion    EmailOffWhy = "version"
+	EmailOffSwitch     EmailOffWhy = "switch"
+	EmailOffSettings   EmailOffWhy = "settings"
+	EmailOffStopped    EmailOffWhy = "stopped"
+	EmailOffStopUnread EmailOffWhy = "stop_unread"
+	EmailOffHeld       EmailOffWhy = "held"
+	EmailOffHoldUnread EmailOffWhy = "hold_unread"
+)
+
+// emailOn is nil while the company has email: the settings this node runs have it on and
+// break no rule of it, nobody stopped it, and the company is not on hold. Otherwise it is
+// the first reason why not, an [EmailOff].
+//
+// WHAT THIS NODE HASN'T READ IS A NO, never the yes of an empty answer. All of it is in
+// memory, so whoever is about to do something asks at that very moment.
+func (e *Engine) emailOn() error {
+	if off := e.emailOffs(); len(off) > 0 {
+		return &off[0]
+	}
+	return nil
+}
+
+// emailOffs is every reason why the company has no email at this moment, none while it has.
+func (e *Engine) emailOffs() []EmailOff {
+	var off []EmailOff
+	c := e.Company()
+	switch {
+	case c == nil || c.Config == nil:
+		off = append(off, EmailOff{EmailOffNoCompany, "This node runs no company yet.", "Give it a company's settings."})
+	case !config.EmailRuns():
+		off = append(off, EmailOff{EmailOffVersion, "This version of Crewlet can't run email yet.", ""})
+	case !c.Config.Email.Enabled:
+		off = append(off, EmailOff{EmailOffSwitch, "Email is off in the company's settings.",
+			"An administrator turns it on there, with `email.enabled: true`."})
+	default:
+		// ASKED AGAIN of the settings a node runs: these are rules a write is refused for,
+		// and a stored revision that breaks one is applied all the same.
+		for _, p := range config.Problems(c.emailFaults()) {
+			off = append(off, EmailOff{EmailOffSettings, p.Message, ""})
+		}
+	}
+	switch stop, known := e.emailStopped(); {
+	case !known:
+		off = append(off, EmailOff{EmailOffStopUnread, "This node hasn't read yet whether somebody stopped email.",
+			"It asks again by itself. If this lasts, look at the coordination store."})
+	case stop != nil:
+		off = append(off, EmailOff{EmailOffStopped, "Email is stopped.",
+			"An administrator lifts the stop with `crewlet email resume`."})
+	}
+	switch hold, known := e.companyHeld(); {
+	case !known:
+		off = append(off, EmailOff{EmailOffHoldUnread, "This node hasn't read yet whether the company is on hold.",
+			"It asks again by itself. If this lasts, look at the coordination store."})
+	case hold != nil:
+		off = append(off, EmailOff{EmailOffHeld, fmt.Sprintf("The company is on hold (%s).", hold.Reason),
+			"Email goes on when whatever runs the company lifts the hold."})
+	}
+	return off
+}
+
+// emailFaults is what the rules of email say against the settings of c, asked once of an
+// epoch ([Engine.installEpoch]), which never changes.
+func (c *Company) emailFaults() error {
+	if c.emailRules == nil {
+		return c.Config.ValidateEmail()
+	}
+	return c.emailRules()
+}
+
+// EmailState is what a node knows of the company's email.
+type EmailState struct {
+	// Enabled is the switch in the settings the node runs.
+	Enabled bool
+	// Off is every reason why the company has no email at this moment, none while it has.
+	Off []EmailOff
+	// Stop is the stop that stands, nil for none and where the node hasn't read it.
+	Stop *coord.EmailStop
+}
+
+// EmailState is what this node knows of the company's email.
+func (e *Engine) EmailState() EmailState {
+	stop, _ := e.emailStopped()
+	c := e.Company()
+	return EmailState{Enabled: c != nil && c.Config != nil && c.Config.Email.Enabled, Off: e.emailOffs(), Stop: stop}
+}
+
+// mailServer reports whether this node can be one of the company's mail servers, which
+// takes an email into the company's records itself and so has to hold them.
+func (e *Engine) mailServer() bool { return e.profile.HoldsData() }
+
+// emailCarries is what this build can do with the work an email starts
+// ([coord.MailStatus.Carries]): nothing in a version that can't run email.
+func emailCarries() int {
+	if config.EmailRuns() {
+		return 1
+	}
+	return 0
+}

@@ -269,6 +269,10 @@ type Sources struct {
 	// registered and whose Advisor says that source is unread.
 	IssueReports IssueReportReader
 
+	// Email is what the answering node knows of agents' email. Nil leaves `email_status`
+	// unregistered.
+	Email EmailReader
+
 	// Insights is the fleet's record of the operating insights the company
 	// shares (ADR-0119); nil leaves `diagnostics_insights` unregistered.
 	Insights insights.RecordStore
@@ -937,6 +941,12 @@ func Register(r *Registry, s Sources) {
 	if s.IssueReports != nil {
 		// THE COMPANY'S CHOICE, and an administrator's as the setting is.
 		r.Register("issue_reports", Requires(iam.GrantAdmin), s.issueReports)
+	}
+	if s.Email != nil && s.Coord != nil && s.NodeStatuses != nil {
+		// WHETHER THE COMPANY HAS EMAIL and what stands in the way, an administrator's
+		// as the switch and the stop are: it names servers, their addresses and what
+		// each lacks.
+		r.Register("email_status", Requires(iam.GrantAdmin), s.emailStatus)
 	}
 	if s.OperatorLimits != nil {
 		// WHAT WHATEVER RUNS THE ENGINE TELLS THE MEMBERS, everybody's,
