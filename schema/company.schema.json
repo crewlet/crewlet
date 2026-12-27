@@ -5053,6 +5053,16 @@
             "null"
           ]
         },
+        "level": {
+          "description": "What the agent may do there: one of the levels the module has. Absent: the module's first, which is the least.",
+          "maxLength": 40,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
         "settings": {
           "additionalProperties": {},
           "description": "The answers to what the module asks about each agent, each under its setting's name. Never a secret: an agent's own is kept sealed, apart from the settings.",
