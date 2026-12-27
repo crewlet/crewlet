@@ -76,6 +76,7 @@ func TestAModuleIsACodeHost(t *testing.T) {
 		api := func(w http.ResponseWriter, r *http.Request) {
 			status := map[codehosttest.Answer]int{codehosttest.Covered: http.StatusOK, codehosttest.Limited: http.StatusTooManyRequests}
 			if code := status[at.As(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))]; code != 0 {
+				w.Header().Set("Retry-After", "3600") // longer than one request waits, so none does
 				w.WriteHeader(code)
 				return
 			}
