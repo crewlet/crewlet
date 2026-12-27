@@ -105,6 +105,7 @@ var refusals = []struct {
 	{"it ends the process that reads it", func(w *world) { w.read = func(context.Context) error { return errBroken } }, Broken},
 	{"it can be read in two ways", func(w *world) { w.message = mailread.Message{Broken: mailread.BrokenAmbiguous} }, Broken},
 	{"it has too many parts", func(w *world) { w.message = mailread.Message{Broken: mailread.BrokenTooManyParts} }, Broken},
+	{"it is too long", func(w *world) { w.message = mailread.Message{Broken: mailread.BrokenTooLong} }, TooLong},
 	{"a program", func(w *world) { w.message.Files = []mailread.File{{Kind: mailread.KindProgram}} }, Program},
 	{"a script", func(w *world) { w.message.Files = []mailread.File{{Kind: mailread.KindScript}} }, Script},
 	{"macros", func(w *world) { w.message.Files = []mailread.File{{Kind: mailread.KindMacros}} }, Macros},

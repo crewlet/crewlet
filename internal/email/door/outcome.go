@@ -70,9 +70,10 @@ const (
 const (
 	NoSuchAddress Outcome = "no_such_address"
 	// Broken is a message that can't be read in one way, wears out whoever reads it, or goes
-	// round in a circle. NoWriter is one whose From line has no address, more than one, or
-	// one that is none.
+	// round in a circle, and TooLong one that is too long to be read. NoWriter is one whose
+	// From line has no address, more than one, or one that is none.
 	Broken   Outcome = "broken"
+	TooLong  Outcome = "too_long"
 	NoWriter Outcome = "no_writer"
 	// FromHere says it is from the agents' own mail domain, and comes from outside.
 	FromHere Outcome = "from_here"
@@ -150,6 +151,7 @@ var words = []line{
 
 	{NoSuchAddress, 550, "5.1.1", "There is no such address here."},
 	{Broken, 550, "5.6.0", "Message not accepted: it is broken, has too many parts, or came through too many servers."},
+	{TooLong, 552, "5.3.4", "Message not accepted: it is too large, or what is packed in it is."},
 	{NoWriter, 550, "5.6.0", "Message not accepted: its From line has to name exactly one writer."},
 	{FromHere, 550, "5.7.1", "Message not accepted: its From line names our own mail domain, and no such message comes from outside."},
 	// The code is RFC 7372's for a message that no proof holds for.

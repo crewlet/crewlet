@@ -51,9 +51,12 @@ func (d *Door) unread(ctx context.Context, err error) verdict {
 func (t *Talk) read(ctx context.Context, file *os.File, a *email.Arrival) (mailread.Message, verdict) {
 	m, err := t.door.asks.Mail.Read(ctx, file)
 	var v verdict
-	if err != nil {
+	switch {
+	case err != nil:
 		v = t.door.unread(ctx, err)
-	} else if m.Broken != "" {
+	case m.Broken == mailread.BrokenTooLong:
+		v = verdict{Outcome: TooLong}
+	case m.Broken != "":
 		v = verdict{Outcome: Broken}
 	}
 	if v.isNo() { // so that only its bytes tell it from the next one

@@ -31,7 +31,7 @@ var (
 	yeses  = []Outcome{Open, Accepted, Held, Automatic, Returned, Again}
 	laters = []Outcome{Closed, PrivateClient, Busy, NetworkBusy, Alone, LaterDirectory, LaterChecks, LaterBook, LaterServer,
 		LaterPlace, LaterRoom, LaterDNS, LaterWord, LaterFault, Unfinished}
-	noes = []Outcome{NoSuchAddress, Broken, NoWriter, FromHere, Unproven, OtherDomain, OwnDomain, Program, Script, Macros,
+	noes = []Outcome{NoSuchAddress, Broken, TooLong, NoWriter, FromHere, Unproven, OtherDomain, OwnDomain, Program, Script, Macros,
 		LockedArchive, SealedArchive, Bulk, ShutOut, NoRoom, Stopped}
 )
 
