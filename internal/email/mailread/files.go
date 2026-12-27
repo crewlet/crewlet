@@ -16,6 +16,7 @@ type verdict struct {
 	shown  string
 	holds  string
 	closed bool
+	sealed bool
 }
 
 // worse makes v of a kind that a file inside it is, where that is a worse one. Without a
@@ -48,14 +49,16 @@ func rank(k Kind) int {
 // within depth archives. Any of its names may be the one it is opened by.
 func (r *reader) judge(names []string, stated string, data []byte, depth int) verdict {
 	v := r.byContent(names, stated, data, depth)
+	v.sealed = v.sealed || slices.Contains(locking, v.shown)
 	if !isZip(data) && bytes.Contains(data[max(0, len(data)-zipTail):], []byte(zipEnd)) {
 		// A zip may stand behind anything, since its directory is looked for from the end.
 		inner := r.unzip(data, depth)
 		v.worse(inner.kind, inner.holds)
+		v.sealed = v.sealed || inner.sealed
 	}
 	for _, name := range names {
 		if v.kind != KindArchive && rank(v.kind) == 0 && !isZip(data) && isArchive(ending(name)) {
-			v.kind, v.closed = KindArchive, true
+			v.kind, v.closed, v.sealed = KindArchive, true, true
 		}
 		v.worse(byEnding(ending(name)), "")
 	}
@@ -143,6 +146,11 @@ func isArchive(end string) bool {
 		return true
 	}
 	return false
+}
+
+// locking are the archives that may have a password, which only somebody who opens them sees.
+var locking = []string{
+	"application/x-7z-compressed", "application/vnd.rar", "application/x-arj", "application/x-ace-compressed", "application/x-vhdx",
 }
 
 // signature is the bytes that every file of a type has at one place.

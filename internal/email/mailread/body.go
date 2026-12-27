@@ -287,7 +287,7 @@ func (r *reader) file(p *part, in int, shown bool) {
 	if p.closed {
 		v = verdict{kind: KindMessage, closed: true}
 	}
-	f.Kind, f.Shown, f.Holds, f.Closed, f.Size = v.kind, v.shown, v.holds, v.closed, len(data)
+	f.Kind, f.Shown, f.Holds, f.Closed, f.Sealed, f.Size = v.kind, v.shown, v.holds, v.closed, v.sealed, len(data)
 	r.files = append(r.files, f)
 	if f.Kind != KindText || shown {
 		r.about = append(r.about, f.about(shown))

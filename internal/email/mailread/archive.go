@@ -75,7 +75,7 @@ func (r *reader) unzip(data []byte, depth int) verdict {
 			inner.holds = shortName(name)
 		}
 		v.worse(inner.kind, inner.holds)
-		v.closed = v.closed || inner.closed
+		v.closed, v.sealed = v.closed || inner.closed, v.sealed || inner.sealed
 	}
 	if macros {
 		v.worse(KindMacros, "")

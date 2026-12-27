@@ -125,7 +125,8 @@
 //
 // WHAT IS NOT LOOKED INTO IS NOT ALWAYS CLOSED. [File.Closed] is said of every archive but a
 // zip, of a zip that is damaged or past a limit, and of the few other files that are known to
-// hold more. An office file of before 2007, a PDF and an RTF can hold files and scripts too.
+// hold more. [File.Sealed] is said of those archives that may have a password, also where one
+// stands in a zip, since only a zip says whether it has one. An office file of before 2007, a PDF and an RTF can hold files and scripts too.
 // Nothing looks for them, and such a file is a document like any other. One with a password is
 // told by its kind alone.
 //

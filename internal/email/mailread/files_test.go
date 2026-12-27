@@ -174,13 +174,13 @@ func TestWhatAFileIs(t *testing.T) {
 			mailread.File{Kind: mailread.KindUnknown, Shown: "application/pkcs7-signature"},
 		},
 		{"Outlook's own archive", "winmail.dat", "\x78\x9f\x3e\x22\x00", mailread.File{Kind: mailread.KindArchive, Shown: "application/ms-tnef", Closed: true}},
-		{"an archive that is no zip", "a.rar", "Rar!\x1a\x07\x01\x00", mailread.File{Kind: mailread.KindArchive, Shown: "application/vnd.rar", Closed: true}},
-		{"a disk", "a.iso", "\x00\x00", mailread.File{Kind: mailread.KindArchive, Closed: true}},
+		{"an archive that is no zip", "a.rar", "Rar!\x1a\x07\x01\x00", mailread.File{Kind: mailread.KindArchive, Shown: "application/vnd.rar", Closed: true, Sealed: true}},
+		{"a disk", "a.iso", "\x00\x00", mailread.File{Kind: mailread.KindArchive, Closed: true, Sealed: true}},
 		{
 			"a disk that begins with a text", "a.txt", strings.Repeat("hello ", 0x8001/6) + "hel" + "CD001",
 			mailread.File{Kind: mailread.KindArchive, Shown: "application/x-iso9660-image", Closed: true},
 		},
-		{"an archive that begins with a text", "a.rar", strings.Repeat("hello ", 1_000) + "Rar!\x1a\x07", mailread.File{Kind: mailread.KindArchive, Shown: "text/plain", Closed: true}},
+		{"an archive that begins with a text", "a.rar", strings.Repeat("hello ", 1_000) + "Rar!\x1a\x07", mailread.File{Kind: mailread.KindArchive, Shown: "text/plain", Closed: true, Sealed: true}},
 		{"a sound", "a.mp3", "ID3\x03\x00", mailread.File{Kind: mailread.KindUnknown, Shown: "audio/mpeg"}},
 		{"bytes that say nothing", "a", "\x00\x01\x02", mailread.File{Kind: mailread.KindUnknown}},
 
@@ -222,8 +222,16 @@ func TestWhatAFileIs(t *testing.T) {
 			mailread.File{Kind: mailread.KindLockedDocument, Shown: "application/zip", Holds: "a.pdf"},
 		},
 		{
-			"another archive in a zip", "a.zip", zipped("a.7z", "7z\xbc\xaf\x27\x1c"),
+			"another archive in a zip", "a.zip", zipped("a.gz", "\x1f\x8b\x08"),
 			mailread.File{Kind: mailread.KindArchive, Shown: "application/zip", Closed: true},
+		},
+		{
+			"one that may have a password in a zip in a zip", "a.zip", zipped("a.zip", zipped("a.txt", "7z\xbc\xaf\x27\x1c")),
+			mailread.File{Kind: mailread.KindArchive, Shown: "application/zip", Closed: true, Sealed: true},
+		},
+		{
+			"one by its name alone in a zip behind a picture", "a.png", "\x89PNG\r\n\x1a\n" + zipped("a.rar", "x"),
+			mailread.File{Kind: mailread.KindPicture, Shown: "image/png", Sealed: true},
 		},
 		{
 			"a zip behind a picture", "a.png", "\x89PNG\r\n\x1a\n" + zipped("a.exe", "x"),
@@ -289,6 +297,7 @@ func TestWhatAFileIs(t *testing.T) {
 func TestEveryBeginningIsKnown(t *testing.T) {
 	t.Parallel()
 	at := func(place int, bytes string) string { return strings.Repeat("\x00", place) + bytes }
+	const locking = "application/x-7z-compressed application/vnd.rar application/x-arj application/x-ace-compressed application/x-vhdx"
 	for _, c := range []struct {
 		data, shown string
 		kind        mailread.Kind
@@ -358,6 +367,9 @@ func TestEveryBeginningIsKnown(t *testing.T) {
 		f, _ := readFile(t, "a", c.data)
 		if f.Shown != c.shown || f.Kind != c.kind || f.Closed != c.closed {
 			t.Errorf("%q is %+v, and not a file of the type %s and the kind %s", c.data[:min(len(c.data), 20)], f, c.shown, c.kind)
+		}
+		if f.Sealed != slices.Contains(strings.Fields(locking), c.shown) {
+			t.Errorf("that a %s may have a password is %t", c.shown, f.Sealed)
 		}
 	}
 }

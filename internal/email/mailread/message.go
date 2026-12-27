@@ -124,6 +124,10 @@ type File struct {
 	// archive but no zip, or one that is damaged or past a limit, a page or a notebook with
 	// files in it, or a message that can't be read. One with a password is told by its Kind.
 	Closed bool `json:"closed,omitempty"`
+	// Sealed is whether it, or a file in it, is an archive that may have a password of which
+	// nobody here can tell: a RAR, a 7z and their like, or one that is an archive by its name
+	// alone. A zip says so itself, and has the Kind of it.
+	Sealed bool `json:"sealed,omitempty"`
 	// In is the nested message that it is a file of, as its place in [Message.Files]
 	// counted from 1. It is 0 for a file of the message itself.
 	In int `json:"in,omitempty"`

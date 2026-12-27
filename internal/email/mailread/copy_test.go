@@ -333,7 +333,7 @@ func TestWhatPassesIsShortEnough(t *testing.T) {
 			ListUnsubscribe: line, To: slices.Repeat([]mailread.Recipient{person}, people),
 		},
 		Files: slices.Repeat([]mailread.File{{
-			Name: name, Stated: name, Shown: name, Holds: name, Size: mailread.MaxMessage, Kind: mailread.KindLockedDocument, Closed: true,
+			Name: name, Stated: name, Shown: name, Holds: name, Size: mailread.MaxMessage, Kind: mailread.KindLockedDocument, Closed: true, Sealed: true,
 		}}, mailread.MaxFiles),
 	}
 	m.Files[0].Kind = mailread.KindMessage
