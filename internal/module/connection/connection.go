@@ -252,3 +252,12 @@ func (c *Connection) HasAgent(handle string) bool {
 
 // On reports whether the agent with this handle is turned on at the connection.
 func (c *Connection) On(handle string) bool { return c.agents()[handle].on }
+
+// Level is what the agent with this handle may do there, empty for the module's first
+// level.
+func (c *Connection) Level(handle string) string { return c.agents()[handle].want.Level }
+
+// Offers reports whether the agent with this handle has the module's tool t.
+func (c *Connection) Offers(handle string, t *module.Tool) bool {
+	return c.On(handle) && c.Module.AtLeast(c.Level(handle), t.From)
+}

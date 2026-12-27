@@ -69,8 +69,45 @@ func (p *prepared) secret(v string) {
 	}
 }
 
+// Drawn is a request before it goes out, for a person to read. What signs it is left
+// out, and only there may a secret stand.
+type Drawn struct {
+	Method  string
+	Address string
+
+	// As names the auth that signs it, and Own is that it goes out in the agent's own
+	// name: with a credential of theirs, or with a token the company signs for them.
+	As  string
+	Own bool
+
+	// Header is what the definition writes itself, by name.
+	Header map[string]string
+	Body   string
+}
+
+// Draw fills r as [Caller.Send] does, and sends nothing.
+func (c *Caller) Draw(ctx context.Context, r *module.Request, to For) (*Drawn, error) {
+	p, err := c.fill(ctx, r, to, nil)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", c.connection, err)
+	}
+	d := &Drawn{Method: p.method, Address: p.address, As: r.As, Own: c.signsForAgent(r.As),
+		Header: map[string]string{}, Body: string(p.body)}
+	for _, f := range r.Headers {
+		if v := p.header.Get(f.Name); v != "" {
+			d.Header[f.Name] = v
+		}
+	}
+	return d, nil
+}
+
 // prepare fills r and signs it.
 func (c *Caller) prepare(ctx context.Context, r *module.Request, to For) (*prepared, error) {
+	return c.fill(ctx, r, to, c.auths[r.As])
+}
+
+// fill fills r, and signs it with as where that is there.
+func (c *Caller) fill(ctx context.Context, r *module.Request, to For, as *module.Auth) (*prepared, error) {
 	p := &prepared{
 		method: r.Method, writes: r.Writes, account: c.account(r.As, to.Agent), header: http.Header{},
 		given: !strings.HasPrefix(r.URL.String(), "https://"),
@@ -111,9 +148,9 @@ func (c *Caller) prepare(ctx context.Context, r *module.Request, to For) (*prepa
 			return nil, fmt.Errorf("the body: %w", err)
 		}
 	}
-	if a := c.auths[r.As]; a != nil {
-		if body, err = c.sign(a, p, values, query, form, body); err != nil {
-			return nil, fmt.Errorf("signing it as %s: %w", a.Name, err)
+	if as != nil {
+		if body, err = c.sign(as, p, values, query, form, body); err != nil {
+			return nil, fmt.Errorf("signing it as %s: %w", as.Name, err)
 		}
 	}
 

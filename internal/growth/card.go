@@ -10,10 +10,12 @@ import (
 // read live when the held call is opened (`GET /mcp-approvals/{id}`), so it
 // shows the target as it is now and says whether it moved since the ask.
 type Card struct {
-	// Act is the decision's kind: ad_spend, public_post or account_admin.
+	// Act is the decision's kind: spend, public_post or account_admin.
 	Act delegated.Kind `json:"act"`
-	// Product is the integration kind; Tool the tool the agent called.
+	// Product is the integration's name in the company's settings, App what a
+	// person calls it, and Tool the tool the agent called.
 	Product string `json:"product"`
+	App     string `json:"app"`
 	Tool    string `json:"tool"`
 	// Account is the vendor account the act changes.
 	Account Account `json:"account"`
@@ -33,6 +35,20 @@ type Card struct {
 	Moved bool `json:"moved"`
 	// OtherOpenAsks counts other open asks that change the same target.
 	OtherOpenAsks int `json:"other_open_asks"`
+	// Sends are the exact requests Allow once sends, for a module's tool. A
+	// growth product has none: its acts say what it sends.
+	Sends []CardRequest `json:"sends"`
+}
+
+// CardRequest is one request as the vendor gets it, without what signs it.
+type CardRequest struct {
+	Method  string `json:"method"`
+	Address string `json:"address"`
+	// As names the way it is signed, and Own is that it goes out in the agent's own name.
+	As     string            `json:"as"`
+	Own    bool              `json:"own"`
+	Header map[string]string `json:"header"`
+	Body   string            `json:"body"`
 }
 
 // CardAct is one change of a held act, shown whole: a person sees exactly

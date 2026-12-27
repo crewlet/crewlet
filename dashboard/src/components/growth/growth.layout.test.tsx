@@ -56,8 +56,9 @@ const REPLY = "Thank you for the review. ".repeat(14).slice(0, 349) + ".";
 
 function spend(currency: string, micros: (units: number) => string): GrowthCard {
   return {
-    act: "ad_spend",
+    act: "spend",
     product: "google_ads",
+    app: "Google Ads",
     tool: "google_ads_raise_budget",
     account: {
       product: "google_ads",
@@ -100,6 +101,7 @@ function spend(currency: string, micros: (units: number) => string): GrowthCard 
     lapses_at: new Date(Date.now() + 23 * 3_600_000).toISOString(),
     moved: false,
     other_open_asks: 1,
+    sends: [],
   };
 }
 
@@ -108,6 +110,7 @@ function batch(): GrowthCard {
     ...spend("USD", (n) => String(n * 1_000_000)),
     act: "public_post",
     product: "google_play",
+    app: "Google Play",
     money: null,
     findings: [],
     acts: Array.from({ length: 10 }, (_, index) => ({
@@ -121,6 +124,41 @@ function batch(): GrowthCard {
       target_rating: (index % 5) + 1,
       target_author: `A reader whose display name runs long enough to wrap ${index}`,
     })),
+  };
+}
+
+/** A call of an installed app's, with words and a request as long as an app takes them. */
+function asked(): GrowthCard {
+  const note = "The order arrived broken and the customer would rather have the money. ".repeat(12);
+  const lines = Array.from({ length: 60 }, (_, n) => ({ sku: `sku-${n}`, amount: 4000 }));
+  return {
+    ...spend("USD", (n) => String(n * 1_000_000)),
+    product: "desk_eu",
+    app: "Acme Desk",
+    tool: "desk_eu_refund",
+    account: { product: "desk_eu", account: "desk_eu", account_name: ACCOUNT, roles: [] },
+    acts: [
+      {
+        target: "",
+        summary: "Refund ticket T-12",
+        danger: true,
+        text_limit: 0,
+        target_rating: 0,
+        changes: [{ field: "note", label: "Note", before: "", after: note, money: false }],
+      },
+    ],
+    money: null,
+    findings: [],
+    sends: [
+      {
+        method: "POST",
+        address: `https://desk.example.com/v1/tickets/T-12/refunds?expand=${"a".repeat(300)}`,
+        as: "company",
+        own: false,
+        header: { "Content-Type": "application/json", "Idempotency-Key": "9".repeat(120) },
+        body: JSON.stringify({ note, lines }),
+      },
+    ],
   };
 }
 
@@ -267,6 +305,20 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
       }
     },
   );
+
+  // WHAT IS ALLOWED IS READ TO THE LETTER, and a request has few places to wrap at.
+  test.each([1440, 390])("a module's request is drawn whole inside %ipx", async (width) => {
+    const data = asked();
+    await mount(width, theme, card(data));
+    const fold = [...host!.querySelectorAll<HTMLElement>("button")].find((button) =>
+      button.textContent?.includes("The whole request"),
+    )!;
+    flushSync(() => fold.click());
+    expect(overflowing(host!, width)).toEqual([]);
+    expect(host!.textContent).toContain(data.acts[0]!.changes[0]!.after.trim());
+    expect(host!.textContent).toContain(data.sends[0]!.address);
+    expect(host!.textContent).toContain(data.sends[0]!.body);
+  });
 
   test.each([1440, 390])(
     "a connection's accounts stay inside %ipx, a URL-long ID wrapped and a short one whole",

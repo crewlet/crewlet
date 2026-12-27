@@ -117,7 +117,9 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
         <Row glyph={<WrenchGlyph size="sm" aria-hidden />} title={title("Lets agents")}>
           {asks.tools.map((t) => (
             <p key={t.name}>
-              {t.about} {t.writes && <span className="t-caption">Makes changes.</span>}
+              {t.about} {t.writes && <span className="t-caption">Makes changes.</span>}{" "}
+              {t.asks && <span className="t-caption">An administrator allows each call.</span>}{" "}
+              {t.from && <span className="t-caption">Only from the access {t.from} up.</span>}
             </p>
           ))}
         </Row>

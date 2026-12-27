@@ -52,6 +52,14 @@
 //     that the vendor names nobody, and a definition that names accounts says
 //     which one is the agent's.
 //
+// # What it is taken at its word for
+//
+// No rule here can know what a vendor does with a request: whether it only looks
+// ([Request.Writes], for a program's tool), and whether it spends money, is read by
+// customers or manages the account, so that an administrator has to allow it
+// ([Tool.Asks]). Whoever installs a module is told both of every tool
+// (internal/module/asks), and again where an update changes either.
+//
 // # Strict on purpose
 //
 // An unknown key, a key written twice, an empty value and an anchor are all

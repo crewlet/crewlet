@@ -60,10 +60,15 @@ func heldAudience(company *Company, run sandbox.PendingRun, admins []string) san
 			}
 		}
 	case sandbox.HeldApproversAdmin:
-		// ROUTED ONLY: the people the product's block lists see it first, and
-		// only an administrator may answer it (ADR-0171).
-		if kind, ok := growth.KindOfTool(run.HeldCall.Tool); ok && company.Config != nil {
-			for _, handle := range company.Config.Integrations.GrowthApprovers(kind) {
+		// ROUTED ONLY: the people the product's block or the module's
+		// connection lists see it first, and only an administrator may answer
+		// it (ADR-0171).
+		if company.Config != nil {
+			first := company.Config.Integrations.Connections[run.HeldCall.Server].Approvers
+			if kind, ok := growth.KindOfTool(run.HeldCall.Tool); ok {
+				first = company.Config.Integrations.GrowthApprovers(kind)
+			}
+			for _, handle := range first {
 				add(handle)
 			}
 		}

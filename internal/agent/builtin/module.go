@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/host"
+	"github.com/crewlet/crewlet/internal/module/plan"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/tools/toolschema"
@@ -35,20 +36,35 @@ import (
 
 // ModuleConnections is the company's connections as they are now.
 type ModuleConnections interface {
-	// Uses is the definition of the module connection is to, and whether agent
-	// is turned on there. It fails where the company has no such connection.
-	Uses(connection, agent string) (*module.Definition, bool, error)
+	// Uses is what agent has of connection. It fails where the company has no such
+	// connection.
+	Uses(connection, agent string) (ModuleUse, error)
 
 	// Send sends r as connection's.
 	Send(ctx context.Context, connection string, r *module.Request, to call.For) (*call.Answer, error)
+
+	// Draw adds to p what Send would send of r, and the account it goes to.
+	Draw(ctx context.Context, p *plan.Plan, r *module.Request, to call.For) error
 
 	// Ask has the program of connection's module answer agent's call of t.
 	Ask(ctx context.Context, connection, agent string, t *module.Tool, args map[string]any) (*ask.ToolAnswer, error)
 }
 
+// ModuleUse is what an agent has of a connection.
+type ModuleUse struct {
+	// Of is the definition of the module it is to.
+	Of *module.Definition
+
+	// On is whether the agent is turned on there, and Level what it may do there,
+	// empty for the module's first.
+	On    bool
+	Level string
+}
+
 // ModuleTool is one tool of a connection's.
 type ModuleTool struct {
 	connections ModuleConnections
+	ledger      ModuleLedger
 	connection  string
 	of          *module.Definition
 	def         *module.Tool
@@ -61,13 +77,14 @@ var (
 	_ heldTool           = (*ModuleTool)(nil)
 )
 
-// ModuleTools is each tool the definition d gives the agents of a connection.
-func ModuleTools(connections ModuleConnections, connection string, d *module.Definition) []*ModuleTool {
+// ModuleTools is each tool the definition d gives the agents of a connection. ledger
+// records the calls of those that ask an administrator first.
+func ModuleTools(connections ModuleConnections, ledger ModuleLedger, connection string, d *module.Definition) []*ModuleTool {
 	out := make([]*ModuleTool, 0, len(d.Tools))
 	for i := range d.Tools {
 		parameters := moduleParameters(&d.Tools[i])
 		out = append(out, &ModuleTool{
-			connections: connections, connection: connection, of: d, def: &d.Tools[i],
+			connections: connections, ledger: ledger, connection: connection, of: d, def: &d.Tools[i],
 			parameters: parameters, digest: moduleDigest(d, &d.Tools[i], parameters),
 		})
 	}
@@ -96,6 +113,11 @@ func moduleParameters(t *module.Tool) map[string]any {
 			required = append(required, a.Name)
 		}
 	}
+	if t.Asks != nil {
+		props[module.AskReason] = map[string]any{"type": "string",
+			"description": "Why, in one line, for the administrator who allows or denies the call."}
+		required = append(required, module.AskReason)
+	}
 	return toolschema.Object(props, required...)
 }
 
@@ -110,8 +132,14 @@ func moduleDigest(d *module.Definition, t *module.Tool, parameters map[string]an
 // Name is what an agent calls the tool: the connection's name and its own.
 func (t *ModuleTool) Name() string { return module.ToolName(t.connection, t.def.Name) }
 
-// Description is what the module's file says of the tool.
-func (t *ModuleTool) Description() string { return t.def.About }
+// Description is what the module's file says of the tool, and that it asks first where
+// it does.
+func (t *ModuleTool) Description() string {
+	if !t.Asks() {
+		return t.def.About
+	}
+	return t.def.About + " An administrator is asked to allow each call, and your run is parked until they answer."
+}
 
 // Parameters is the schema a call is held to.
 func (t *ModuleTool) Parameters() map[string]any { return t.parameters }
@@ -125,6 +153,14 @@ func (t *ModuleTool) RawName() string { return t.def.Name }
 
 // Digest is the definition a person who allows a call has read.
 func (t *ModuleTool) Digest() string { return t.digest }
+
+// Filing is how the registry files it beside its name and its hints.
+func (t *ModuleTool) Filing() []tools.Option {
+	if t.Asks() {
+		return []tools.Option{tools.HeldToSchema, tools.AsksBeforeEveryCall}
+	}
+	return []tools.Option{tools.HeldToSchema}
+}
 
 // Annotations says whether a call changes something at the app. What a write
 // may undo there no module says, so each is taken for one that can.
@@ -143,6 +179,9 @@ func (t *ModuleTool) Call(ctx context.Context, args map[string]any) (tools.Resul
 // CallForTurn sends the tool's request for the agent whose turn it is, or asks the
 // module's program, and hands the answer back in a fence.
 func (t *ModuleTool) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map[string]any) (tools.Result, error) {
+	if t.Asks() {
+		return t.allowed(ctx, turn, args)
+	}
 	agent := turn.Handle()
 	if refusal := t.refusal(agent, args); refusal != nil {
 		return *refusal, nil
@@ -154,11 +193,16 @@ func (t *ModuleTool) CallForTurn(ctx context.Context, turn *turnctx.Turn, args m
 	if err != nil {
 		return t.failure(ctx, turn, err), nil
 	}
+	return t.said(ctx, turn, answer)
+}
+
+// said is the call done, with what the app said of it.
+func (t *ModuleTool) said(ctx context.Context, turn *turnctx.Turn, answer *call.Answer) (tools.Result, error) {
 	said, err := t.parts(answer)
 	if err != nil {
 		return tools.Result{}, err
 	}
-	return t.answer(ctx, turn, agent, said)
+	return t.answer(ctx, turn, turn.Handle(), said)
 }
 
 // ask has the module's program answer the call.
@@ -212,18 +256,22 @@ func (t *ModuleTool) refusal(agent string, args map[string]any) *tools.Result {
 	if agent == "" {
 		return refuse(tools.RefusalForbidden, "it is made for an agent's turn, and this call has none.")
 	}
-	d, on, err := t.connections.Uses(t.connection, agent)
+	use, err := t.connections.Uses(t.connection, agent)
 	switch {
 	case err != nil:
 		r := refusedBy(tools.RefusalForbidden, err, t.Name()+" didn't run: the company's connection to "+t.of.Title+
 			" can't be used now. Nothing was sent.")
 		return &r
-	case !on:
+	case !use.On:
 		return refuse(tools.RefusalForbidden, "you are not turned on at "+t.of.Title+" any more.")
 	}
-	if now, has := d.Tool(t.def.Name); !has || !reflect.DeepEqual(now, t.def) {
+	if now, has := use.Of.Tool(t.def.Name); !has || !reflect.DeepEqual(now, t.def) {
 		return refuse(tools.RefusalConflict, "the "+t.of.Title+" integration was updated since you began, so this tool "+
 			"may do something else now. You have the new one the next time you are woken.")
+	}
+	if !use.Of.AtLeast(use.Level, t.def.From) {
+		return refuse(tools.RefusalForbidden, "it takes the access "+use.Of.LevelLabel(t.def.From)+" at "+t.of.Title+
+			", and yours is "+use.Of.LevelLabel(use.Level)+". An administrator can change that.")
 	}
 	// HELD TO THE SCHEMA WHOLE: what a request is filled with goes to somebody
 	// else's app, where a value it doesn't take can be read as another.

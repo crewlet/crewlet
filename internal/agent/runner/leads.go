@@ -431,8 +431,7 @@ func answerItself(kind sandbox.LeadKind, a sandbox.LeadAnswer, result *sandbox.H
 	switch {
 	case a.Held != nil && a.Refused == nil:
 		h := heldAgain(*a.Held, result)
-		called := "A run of this work called `" + provenance.Neutralise(b, h.Tool) + "` on the `" +
-			provenance.Neutralise(b, h.Server) + "` MCP server, which asks a person before each call."
+		called := "A run of this work called `" + provenance.Neutralise(b, h.Tool) + "`, which asks a person before each call."
 		if a.Withdrawn {
 			w.WriteString("### A call this work's seat withdrew" + at.named + "\n" + called +
 				" The seat withdrew it before anybody answered: " + provenance.Neutralise(b, a.Words) +
@@ -572,7 +571,7 @@ func (a *Asked) lead() *sandbox.Lead {
 // call, the person's choice, what became of it ([makeHeld]) and what it returned
 // as the run's row sealed it.
 func (h *HeldCall) lead() *sandbox.LeadHeld {
-	return &sandbox.LeadHeld{Tool: h.Tool, Server: h.Server, HeldID: h.HeldID, Choice: h.Choice,
+	return &sandbox.LeadHeld{Tool: h.Tool, HeldID: h.HeldID, Choice: h.Choice,
 		Outcome: h.outcome.kind.leadOutcome(), Failed: h.outcome.result.Failed, Why: h.outcome.why,
 		Result: h.kept}
 }
@@ -598,7 +597,7 @@ func (k heldKind) leadOutcome() sandbox.LeadHeldOutcome {
 // did not open here is told as recorded but unreadable on this node, with
 // whether it failed; an outcome this build does not know, as effect unknown.
 func heldAgain(l sandbox.LeadHeld, result *sandbox.HeldResult) *HeldCall {
-	h := &HeldCall{Tool: l.Tool, Server: l.Server, HeldID: l.HeldID, Choice: l.Choice}
+	h := &HeldCall{Tool: l.Tool, HeldID: l.HeldID, Choice: l.Choice}
 	switch l.Outcome {
 	case sandbox.LeadHeldMade, sandbox.LeadHeldMadeUnread:
 		h.outcome = heldOutcome{kind: heldUnread, result: sandbox.HeldResult{Failed: l.Failed}}

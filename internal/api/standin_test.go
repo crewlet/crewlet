@@ -21,6 +21,8 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/nodelog"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/version"
 )
@@ -30,7 +32,8 @@ const engineError = "config: /etc/crewlet/crewlet.yaml: store.path is not writab
 
 // fakeDownNode is the seam a node whose engine is down is told through: the orders and the changes
 // of its settings it was given, the refusal it answers them with, what the first order it takes
-// closes, who has it stay down, until it takes one, and how often its settings were read.
+// closes, who has it stay down, until it takes one, how often its settings were read, and what it was
+// asked of its log.
 type fakeDownNode struct {
 	mu      sync.Mutex
 	orders  []engine.NodeOrder
@@ -39,6 +42,7 @@ type fakeDownNode struct {
 	asked   chan struct{}
 	stopped *engineparent.Stopped
 	read    int
+	log     []nodelog.Query
 }
 
 func (n *fakeDownNode) Asked() <-chan struct{} { return n.asked }
@@ -88,6 +92,18 @@ func (n *fakeDownNode) Change(_ context.Context, change engine.SettingsChange) (
 		out.Away = &engine.AwayNode{Node: "core-1", Reason: coord.AwayStop, State: coord.AwayStopped, By: stopper, Since: clock}
 	}
 	return out, nil
+}
+
+// Log is of an engine that logged why it can't run.
+func (n *fakeDownNode) Log(_ context.Context, q nodelog.Query) (nodelog.Answer, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.log = append(n.log, q)
+	if n.refuse != nil {
+		return nodelog.Answer{}, n.refuse
+	}
+	return nodelog.Answer{Since: clock, Until: clock, Total: 1, Names: []nodelog.Name{}, Lines: []nodelog.Line{{At: clock,
+		Level: logging.LevelError, Component: "cli", Name: "run_failed", Error: engineError}}}, nil
 }
 
 // takes has it take what it is told from here on.
@@ -381,7 +397,7 @@ func TestAnAdminHasAFailedNodeStartedAtItsOwnAddress(t *testing.T) {
 // no traffic, nor once it is told to stop.
 //
 // Mutation: take any token the node knows, judge the order before who gives it, or take one for
-// another node as its own; read its settings to any of them, or have them change those.
+// another node as its own; read its settings or its log to any of them, or have them change the settings.
 func TestNobodyElseHasAFailedNodeStarted(t *testing.T) {
 	t.Parallel()
 	b := threeListeners()
@@ -414,6 +430,7 @@ func TestNobodyElseHasAFailedNodeStarted(t *testing.T) {
 		for _, r := range []*http.Request{
 			httptest.NewRequest(http.MethodPost, "/fleet/start/"+tc.node+tc.confirms, nil),
 			httptest.NewRequest(http.MethodGet, "/fleet/settings/"+tc.node, nil),
+			httptest.NewRequest(http.MethodGet, "/fleet/log/"+tc.node, nil),
 			httptest.NewRequest(http.MethodPatch, "/fleet/settings/"+tc.node+tc.confirms, strings.NewReader(`{"settings": {}}`)),
 		} {
 			r.Header.Set("Content-Type", "application/json")
@@ -425,9 +442,9 @@ func TestNobodyElseHasAFailedNodeStarted(t *testing.T) {
 			if rec.Code != tc.status || !strings.Contains(rec.Body.String(), `"error":"`+string(tc.code)+`"`) {
 				t.Errorf("%s: %s %s answered %d %s, want %d %s", name, r.Method, r.URL, rec.Code, rec.Body, tc.status, tc.code)
 			}
-			if len(node.orders) != 0 || node.read != 0 || len(node.changes) != 0 {
-				t.Fatalf("%s: the node was told %+v, and its settings were read %d times and changed by %+v", name, node.orders,
-					node.read, node.changes)
+			if len(node.orders) != 0 || node.read != 0 || len(node.changes) != 0 || len(node.log) != 0 {
+				t.Fatalf("%s: the node was told %+v, its settings were read %d times and changed by %+v, and its log was asked %+v",
+					name, node.orders, node.read, node.changes, node.log)
 			}
 		}
 	}
@@ -447,6 +464,33 @@ func TestAnAdminReadsADownNodesSettingsAtItsOwnAddress(t *testing.T) {
 			!reflect.DeepEqual(body["effective"], []any{}) {
 			t.Errorf("a node whose engine %s answers %d %v, want what its file says", name, rec.Code, body)
 		}
+	}
+}
+
+// AND WHAT IT LOGGED, which is what the engine failed at: asked as any other node would be, and answered or refused the
+// same way.
+//
+// Mutations: serve no such request; leave out what was asked; answer a refusal with no lines.
+func TestAnAdminReadsADownNodesLogAtItsOwnAddress(t *testing.T) {
+	t.Parallel()
+	node := &fakeDownNode{}
+	boot := standInTold(t, threeListeners(), node)
+	rec, body := askBoot(t, boot.Handler(), http.MethodGet, "/fleet/log/core-1?level=error&q=store+path&limit=5")
+	lines, _ := body["lines"].([]any)
+	if rec.Code != http.StatusOK || body["node"] != "core-1" || body["total"] != 1.0 || len(lines) != 1 ||
+		!strings.Contains(fmt.Sprint(lines[0]), "store.path is not writable") {
+		t.Errorf("asked for its log, a node that is down answers %d %v", rec.Code, body)
+	}
+	if want := []nodelog.Query{{Level: logging.LevelError, Words: "store path", Limit: 5}}; !slices.Equal(node.log, want) {
+		t.Errorf("the node was asked %+v, want %+v", node.log, want)
+	}
+	if rec, body = askBoot(t, boot.Handler(), http.MethodGet, "/fleet/log/core-1?level=debug"); rec.Code != http.StatusBadRequest ||
+		body["error"] != string(httpjson.CodeBadParams) || len(node.log) != 1 {
+		t.Errorf("a level that no node keeps is answered %d %v", rec.Code, body)
+	}
+	node.refuse = nodelog.ErrNotKept
+	if rec, body = askBoot(t, boot.Handler(), http.MethodGet, "/fleet/log/core-1"); rec.Code != http.StatusNotFound || body["reason"] != "no_log" {
+		t.Errorf("a node that keeps no log answers %d %v", rec.Code, body)
 	}
 }
 

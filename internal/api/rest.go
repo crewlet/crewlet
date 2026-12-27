@@ -94,6 +94,8 @@ var namedRoutes = []struct {
 	// history, and one's, as `window=` that ends at `until=`.
 	{method: "GET", pattern: "/fleet/history", what: "machine_histories"},
 	{method: "GET", pattern: "/fleet/history/{node}", what: "machine_history", path: map[string]string{"node": "node"}},
+	// WHAT ONE NODE LOGGED, from `since=` until `until=`, by that node's own copy.
+	{method: "GET", pattern: nodeLogPath, what: "node_log", path: map[string]string{"node": "node"}},
 	// WHAT THE COMPANY REPORTED AND WHAT A REPORT WOULD SAY. The write is the
 	// setting's own, `diagnostics.issue_reports.enabled` under /config.
 	{method: "GET", pattern: "/diagnostics/issue-reports", what: "issue_reports"},

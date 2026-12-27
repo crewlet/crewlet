@@ -2314,7 +2314,7 @@ var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 			"and the assistant deciding it would be a model approving a model's call", tellApproval},
 		ActionSSHOperateApprove: {"an agent's command on a production server runs only as a person " +
 			"approved it, and the assistant approving it would be a model approving a model's command", tellApproval},
-		ActionGrowthSpendApprove: {"ad spend an agent asked for starts only as an administrator approved " +
+		ActionGrowthSpendApprove: {"what an agent asked to spend is spent only as an administrator approved " +
 			"it, and the assistant approving it would be a model approving a model's spend", tellApproval},
 		ActionGrowthPublicApprove: {"what an agent asked to publish goes out only as an administrator " +
 			"approved it, and the assistant approving it would be a model approving a model's words", tellApproval},

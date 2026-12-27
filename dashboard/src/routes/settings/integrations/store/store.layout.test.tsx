@@ -26,8 +26,14 @@ const ASKS: ModuleAsks = {
     { did: "A dispute was opened", told: ["Gather what answers it."], wakes: ["b"] },
   ],
   tools: [
-    { name: "refund_payment", about: "Give a payment back.", writes: true },
-    { name: "find_customer", about: "Look a customer up.", writes: false },
+    {
+      name: "refund_payment",
+      about: "Give a payment back.",
+      writes: true,
+      asks: true,
+      from: "Read and refund",
+    },
+    { name: "find_customer", about: "Look a customer up.", writes: false, asks: false, from: "" },
   ],
   checks: [{ name: "payout", about: "Where a payout has got to.", said: "It is {state}." }],
   atlas: [{ name: "domains", label: "Checkout domains", as: "payments" }],

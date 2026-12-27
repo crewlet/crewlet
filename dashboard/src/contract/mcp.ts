@@ -1342,7 +1342,7 @@ export interface McpHeldCall {
   approvers?: string;
   /**
    * What approving it does (ADR-0125): `ssh_operate`, `pr_merge`, `deploy`,
-   * a growth act (`ad_spend`, `public_post`, `account_admin`, ADR-0171), or
+   * a growth act (`spend`, `public_post`, `account_admin`, ADR-0171), or
    * `other`. The last four are never delegated.
    */
   act: DelegatedAct;

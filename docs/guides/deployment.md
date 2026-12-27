@@ -2900,6 +2900,8 @@ Every request a listener serves has an id. The engine answers it in `X-Request-I
 `logging.file.path` adds a durable copy of the log. It is a **second destination, not a redirect**: stderr keeps every line. Stderr is the only sink that exists before the document naming the file has been read, it is what a container platform captures, and it is where a boot failure and the [watchdog's exit
 notice](../concepts/seat-ownership.md) are written; a node silent there would look stopped. A deployment that wants the file alone redirects stderr in its unit file or container spec.
 
+**Every node also keeps a copy beside its store**, `<store.path>.log`, which [any node answers from](fleet.md#what-a-node-logged). It holds the lines at `info` and above in the JSON shape, takes 64 MB at most, and no setting changes or ends it. Collect the log from stderr or from this file, not from that copy.
+
 The two destinations each carry their own shape:
 
 ```yaml

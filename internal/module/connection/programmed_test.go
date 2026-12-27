@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptrace"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -757,16 +758,23 @@ func TestAProgramTestsAnAgentsForm(t *testing.T) {
 	t.Parallel()
 	soon := time.Now().Add(48 * time.Hour)
 	day := soon.UTC().Format(time.DateOnly)
+	chosen := ask.Access{Level: "build", Scope: []string{"p1"}}
 	for name, c := range map[string]struct {
 		seen *ask.Seen
 		err  error
 		want string
 	}{
-		"its account": {seen: &ask.Seen{There: true, On: true, ID: "rob-7", Name: "ada-bot"},
+		"its account": {seen: &ask.Seen{There: true, On: true, ID: "rob-7", Name: "ada-bot", Access: chosen},
 			want: "works: Works. Acme Robots accepts it. | Signs in as: ada-bot"},
-		"one without a name": {seen: &ask.Seen{There: true, On: true, ID: "rob-7"},
+		"one that may do more": {seen: &ask.Seen{There: true, On: true, ID: "rob-7", Access: ask.Access{Level: "admin", Scope: []string{"p1"}}},
+			want: "refused: Its account has the level Admin, and you chose Build. | ! Change that at Acme Robots, or choose here what it has there."},
+		"one that may do what nobody knows": {seen: &ask.Seen{There: true, On: true, ID: "rob-7", Access: ask.Access{Scope: []string{"p1"}}},
+			want: "refused: Its account has no level that Crewlet knows, and you chose Build. | ! Change that at Acme Robots, or choose here what it has there."},
+		"one that reaches more": {seen: &ask.Seen{There: true, On: true, ID: "rob-7", Access: ask.Access{Level: "build"}},
+			want: "refused: Its account may do something else than you chose here. | ! Change that at Acme Robots, or choose here what it has there."},
+		"one without a name": {seen: &ask.Seen{There: true, On: true, ID: "rob-7", Access: chosen},
 			want: "works: Works. Acme Robots accepts it. | Signs in as: rob-7"},
-		"one that ends": {seen: &ask.Seen{There: true, On: true, ID: "rob-7", Ends: soon},
+		"one that ends": {seen: &ask.Seen{There: true, On: true, ID: "rob-7", Ends: soon, Access: chosen},
 			want: "works: Works. Acme Robots accepts it. | Signs in as: rob-7 | Expires: " + day + " | ! It expires soon. Create its replacement before " + day + "."},
 		"none":    {seen: &ask.Seen{}, want: "refused: Acme Robots has no account for this."},
 		"one off": {seen: &ask.Seen{There: true, ID: "rob-7"}, want: "refused: Acme Robots has turned this account off. | ! Turn it on there, then test again."},
@@ -792,7 +800,8 @@ func TestAProgramTestsAnAgentsForm(t *testing.T) {
 						return answer, errors.Join(q.Into(&asked), fails)
 					}}})
 			}
-			of := connected(t, pasted(), "integrations: {desk: {settings: {key: \"${KEY}\"}}}\nroles: [{name: Ada}]\n")
+			of := connected(t, pasted(), "integrations: {desk: {settings: {key: \"${KEY}\"}}}\n"+
+				"roles: [{name: Ada, integrations: {desk: {enabled: true, level: build, scope: [p1]}}}]\n")
 			verdict, err := of.Probe("ada", variables{"KEY": "k"}.read, asks)(t.Context(), setup.Check{
 				Field: "token", Value: func(field string) string { return map[string]string{"token": "typed-token"}[field] }})
 			if err != nil {
@@ -801,7 +810,8 @@ func TestAProgramTestsAnAgentsForm(t *testing.T) {
 			if got := shown(verdict); got != c.want {
 				t.Errorf("it says\n %s\nwant\n %s", got, c.want)
 			}
-			if len(asked.Agents) != 1 || asked.Agents[0].Handle != "ada" || asked.Agents[0].Settings["token"] != true {
+			if len(asked.Agents) != 1 || asked.Agents[0].Handle != "ada" || asked.Agents[0].Settings["token"] != true ||
+				asked.Agents[0].Name != "Ada" || !reflect.DeepEqual(asked.Agents[0].Access, chosen) {
 				t.Errorf("the program was asked about %+v", asked.Agents)
 			}
 		})

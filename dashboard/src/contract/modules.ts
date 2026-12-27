@@ -46,6 +46,10 @@ interface ModuleTool {
   name: string;
   about: string;
   writes: boolean;
+  /** Whether an administrator allows each call first. */
+  asks: boolean;
+  /** What a person calls the least level that has it, empty where every agent does. */
+  from: string;
 }
 
 /** One thing a plan's step or an agent's watch may look at. */

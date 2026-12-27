@@ -28,7 +28,7 @@ export type GrowthClass = "read" | "operate" | "public" | "spend" | "admin" | "n
  * starting or raising spend, publishing to customers, or managing the vendor
  * account itself. None is ever answered by a delegate.
  */
-export type GrowthAct = "ad_spend" | "public_post" | "account_admin";
+export type GrowthAct = "spend" | "public_post" | "account_admin";
 
 /** A seat's level on a growth lane (`growth.Level`): absent reads `read`. */
 export type GrowthLevel = "read" | "operate" | "administer";
@@ -162,8 +162,10 @@ export interface GrowthCardMoney {
  */
 export interface GrowthCard {
   act: GrowthAct;
-  /** The integration's kind: `google_ads`, `meta_ads`. */
+  /** The integration's kind (`google_ads`, `meta_ads`), or the module a company installed. */
   product: string;
+  /** What a person calls it: "Google Ads". */
+  app: string;
   /** The tool the agent called. */
   tool: string;
   account: GrowthAccount;
@@ -181,6 +183,21 @@ export interface GrowthCard {
   moved: boolean;
   /** How many other open asks change the same thing: allowing one voids the others. */
   other_open_asks: number;
+  /** The exact requests Allow once sends, for a module's tool; empty for a growth product, whose acts say it. */
+  sends: GrowthCardRequest[];
+}
+
+/** One request as the vendor gets it, without what signs it (`growth.CardRequest`). */
+export interface GrowthCardRequest {
+  method: string;
+  address: string;
+  /** The way it is signed, as the module names it: `agent`, `company`, or `nobody` for a request without a credential. */
+  as: string;
+  /** Whether it goes out in the agent's own name, and not the company's. */
+  own: boolean;
+  /** The headers the module writes itself, by name. */
+  header: Record<string, string>;
+  body: string;
 }
 
 /**

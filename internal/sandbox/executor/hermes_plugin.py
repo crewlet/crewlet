@@ -101,6 +101,8 @@ _LOSSES_HEARD = '{"type":"crewlet.request_lost_heard"}'
 _LOSSES_UNHEARD = '{"type":"crewlet.request_lost_unread"}'
 # The open file's one line while a request has no answer (requestended.go's unansweredMark).
 _REQUEST_UNANSWERED = '{"type":"crewlet.request_unanswered"}'
+# And its one line until the run's first turn or request (requestended.go's noneSentMark).
+_NONE_SENT = '{"type":"crewlet.no_request_sent"}'
 _LOST_LOGGERS = ("agent.stream_diag", "agent.conversation_loop")
 _LOST_WARNING = re.compile(
     r"^Stream .{1,80}? on attempt (\d+)/(?!\1\b)\d+|^API call failed \(attempt (\d+)/(?!\2\))\d+\) error_type="
@@ -171,10 +173,20 @@ class _OpenRequests:
     otherwise. Hermes fires pre_api_request before each attempt, the main loop's or a subagent's, then one
     post_api_request once it is answered or one api_request_error for each failure (measured on 0.23.3); an attempt
     its client sends again itself keeps its id open. A session sends one at a time, so its next one or its turn's end
-    says the last is over, where the hook that would have went unheard (_hook_up's missed)."""
+    says the last is over, where the hook that would have went unheard (_hook_up's missed).
+
+    IT HOLDS _NONE_SENT FROM THE PLUGIN'S LOAD UNTIL THE FIRST OF THESE HOOKS: Hermes ends a run it refused to begin
+    and one whose provider refused it on the same words (0.23.3 and 1.1.1). A run this plugin never loaded in says
+    neither. Never over what another process of the run's wrote."""
 
     def __init__(self, path):
         self.path, self.open = path, {}  # each session's open request
+        self.none_sent = True
+        try:
+            with open(path, "x", encoding="utf-8") as f:
+                f.write(_NONE_SENT + "\n")
+        except OSError:  # there already, or not to be written: the run then says nothing of it
+            pass
 
     def sent(self, **kw):
         self._put(kw.get("session_id"), kw.get("api_request_id"))
@@ -190,9 +202,10 @@ class _OpenRequests:
                 self.open = {s: r for s, r in self.open.items() if s != session and (ended is None or r != ended)}
                 if request is not None:
                     self.open[session] = request
-                if was != bool(self.open):
+                if self.none_sent or was != bool(self.open):
                     with open(self.path, "w", encoding="utf-8") as f:
                         f.write(_REQUEST_UNANSWERED + "\n" if self.open else "")
+                    self.none_sent = False  # once the file says so: a write that failed is made up by the next hook
         except Exception as err:  # a file of the engine's never fails a request
             sys.stderr.write("crewlet: an open model request could not be marked: %s\n" % type(err).__name__)
 
@@ -767,6 +780,7 @@ def _hook_up(ctx, settings):
     ctx.register_hook("post_api_request", response)
     if settings.get("open"):
         requests = _OpenRequests(settings["open"])
+        ctx.register_hook("pre_llm_call", requests.over)
         ctx.register_hook("pre_api_request", requests.sent)
         ctx.register_hook("post_api_request", requests.over)
         ctx.register_hook("api_request_error", requests.over)

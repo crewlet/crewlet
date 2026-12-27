@@ -60,7 +60,7 @@ func (c Class) Rank() int { return slices.Index(Classes(), c) }
 func (c Class) Act() delegated.Kind {
 	switch c {
 	case ClassSpend:
-		return delegated.KindAdSpend
+		return delegated.KindSpend
 	case ClassPublic:
 		return delegated.KindPublicPost
 	case ClassAdmin:

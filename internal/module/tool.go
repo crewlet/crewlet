@@ -1,6 +1,11 @@
 package module
 
-import "slices"
+import (
+	"slices"
+	"strings"
+
+	"github.com/crewlet/crewlet/internal/growth"
+)
 
 // Tool is one thing an agent can do at the app itself: a request the engine sends
 // as the agent, or what the module's program makes of several. The engine holds it
@@ -17,7 +22,34 @@ type Tool struct {
 
 	// Answer is what the agent reads of the answer. Empty is all of it.
 	Answer []Kept
+
+	// From is the least level that has it, and empty where every agent does.
+	From string
+
+	// Asks is there where an administrator allows each call before it is made.
+	Asks *Asking
 }
+
+// Asking is what an administrator is asked before a call of a tool is made.
+type Asking struct {
+	// For is why somebody has to be asked: what the tool does is public, costs money,
+	// or changes who may do what.
+	For growth.Class
+
+	// To is what a call does, as the question has it after "May ops": "refund charge
+	// ch_12".
+	To Template
+
+	// Final is that nobody can undo it.
+	Final bool
+}
+
+// Asks is every reason a tool may ask for.
+var Asks = []growth.Class{growth.ClassPublic, growth.ClassSpend, growth.ClassAdmin}
+
+// AskReason is the argument that the engine adds to a tool which asks: why, in the
+// agent's words, for the administrator.
+const AskReason = "reason"
 
 // Arg is one thing the agent says.
 type Arg struct {
@@ -77,6 +109,7 @@ const (
 	maxTools     = 64
 	maxToolAbout = 800
 	maxArgAbout  = 300
+	maxAsked     = 200
 )
 
 func (a at) tool(name string) Tool {
@@ -96,7 +129,12 @@ func (a at) tool(name string) Tool {
 		v.named(maxFields, func(name string, v at) { t.Answer = append(t.Answer, Kept{Name: name, From: v.pathInto()}) })
 	}
 	known["by"] = func(v at) { t.By = oneOf(v, Bys) }
+	known["from"] = func(v at) { t.From = v.phrase(MaxName) }
+	known["asks"] = func(v at) { t.Asks = v.asking(spot{args: s.args}) }
 	a.object(known, "about")
+	if t.Asks != nil {
+		a.askingTool(t)
+	}
 	if t.By == ByProgram {
 		a.programTool(t)
 	} else {
@@ -120,6 +158,38 @@ func (a at) programTool(t *Tool) {
 		t.Request.Writes = *r.writes
 	}
 	a.asks()
+}
+
+// asking reads what an administrator is asked.
+func (a at) asking(s spot) *Asking {
+	q := &Asking{}
+	a.object(keys{
+		"for": func(v at) { q.For = oneOf(v, Asks) },
+		"to": func(v at) {
+			q.To = v.template(maxAsked, s)
+			if text := v.node.Value; strings.HasSuffix(text, ".") || strings.HasSuffix(text, "?") {
+				v.fail("ends in %q, and it is the middle of a question", text[len(text)-1:])
+			}
+		},
+		"final": func(v at) { q.Final = v.flag() },
+	}, "for", "to")
+	return q
+}
+
+// askingTool holds a tool that asks to what the engine does with it.
+func (a at) askingTool(t *Tool) {
+	r := t.Request
+	switch {
+	case t.By == ByProgram:
+		a.fail("asks, which only a tool with a request of its own can: the engine shows an administrator exactly what is sent")
+	case r.writes != nil:
+		a.fail("says writes beside asks, and what asks changes something")
+	case r.Method == "GET" || r.Method == "HEAD":
+		a.fail("asks before a %s, which changes nothing", r.Method)
+	}
+	if slices.ContainsFunc(t.Args, func(g Arg) bool { return g.Name == AskReason }) {
+		a.fail("has an argument called %s, which the engine adds to a tool that asks: the administrator reads it", AskReason)
+	}
 }
 
 func (a at) arg(name string) Arg {
