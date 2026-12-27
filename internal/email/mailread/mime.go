@@ -21,7 +21,7 @@ type part struct {
 	encoding string
 
 	raw    []byte  // as it was sent, where it holds no other parts
-	read   bool    // whether it was decoded and counted already
+	read   bool    // whether what is odd about its encoding was counted
 	parts  []*part // of a multipart
 	inner  *part   // the message in it, where it is one
 	size   int     // how many bytes that one has

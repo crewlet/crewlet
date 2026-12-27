@@ -267,7 +267,7 @@ func (p *page) start(z *html.Tokenizer, closed, full bool) (apart string) {
 func isRead(name string) bool {
 	switch name {
 	case "action", "alt", "bgcolor", "class", "color", "dir", "height", "hidden", "href", "id", "open", "placeholder",
-		"size", "start", "style", "text", "type", "value", "width":
+		"start", "style", "text", "type", "value", "width":
 		return true
 	}
 	return false

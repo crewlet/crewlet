@@ -177,6 +177,10 @@ var hiding = []struct {
 		`<p style="filter:opacity(0)">SECRET</p>`, `<p style="filter:opacity(1)">SECRET</p>`,
 	},
 	{
+		"pale ink that lets more than half through", mailread.SignSameColor,
+		`<p style="opacity:.3;color:#ccc">SECRET</p>`, `<p style="opacity:.9;color:#999">SECRET</p>`,
+	},
+	{
 		"transparent ink", mailread.SignTransparent,
 		`<p style="color:transparent">SECRET</p>`, `<p style="background:transparent">SECRET</p>`,
 	},
@@ -211,6 +215,10 @@ var hiding = []struct {
 		`<div style="font-size:0"><p style="font-size:3em">SECRET</p></div>`, `<div style="font-size:0"><p style="font-size:14px">SECRET</p></div>`,
 	},
 	{
+		"a size that is not set back", mailread.SignTiny,
+		`<div style="font-size:0"><p style="font-size:unset">SECRET</p></div>`, `<div style="font-size:0"><p style="font-size:initial">SECRET</p></div>`,
+	},
+	{
 		"a size in a font", mailread.SignTiny,
 		`<p style="font:bold 1px/20px Arial">SECRET</p>`, `<p style="font:100 11px/1px Arial">SECRET</p>`,
 	},
@@ -238,6 +246,11 @@ var hiding = []struct {
 	{
 		"a box that floats", mailread.SignNoRoom,
 		`<span style="float:left;height:0;overflow:hidden">SECRET</span>`, `<span style="float:left;height:20px;overflow:hidden">SECRET</span>`,
+	},
+	{
+		"a part of a line that is a box because what is around is one", mailread.SignNoRoom,
+		`<div><b style="display:inherit;height:0;overflow:hidden">SECRET</b></div>`,
+		`<i><b style="display:inherit;height:0;overflow:hidden">SECRET</b></i>`,
 	},
 	{
 		"a clip", mailread.SignNoRoom,
@@ -277,6 +290,10 @@ var hiding = []struct {
 		`<div style="position:absolute;left:9999px">SECRET</div>`, `<div style="position:absolute;left:300px">SECRET</div>`,
 	},
 	{
+		"to the right of the page by its right side", mailread.SignOffPage,
+		`<div style="position:absolute;right:-9999px">SECRET</div>`, `<div style="position:absolute;right:300px">SECRET</div>`,
+	},
+	{
 		"an indent", mailread.SignOffPage,
 		`<p style="text-indent:-9999px">SECRET</p>`, `<p style="text-indent:-2em;margin-left:2em">SECRET</p>`,
 	},
@@ -295,6 +312,10 @@ var hiding = []struct {
 	{
 		"a margin", mailread.SignOffPage,
 		`<p style="margin:0 0 0 -9999px">SECRET</p>`, `<p style="margin:0 -9999px 0 0">SECRET</p>`,
+	},
+	{
+		"a margin above it", mailread.SignOffPage,
+		`<p style="margin-top:-90%">SECRET</p>`, `<b style="margin-top:-90%">SECRET</b>`,
 	},
 	{
 		"a margin before it on its line", mailread.SignOffPage,
@@ -364,6 +385,10 @@ var hiding = []struct {
 		"a color behind it on top of a gradient", mailread.SignSameColor,
 		`<div style="background:linear-gradient(red,blue)"><p style="color:#fff;background:#fff">SECRET</p></div>`,
 		`<div style="background:linear-gradient(red,blue)"><p style="color:#fff">SECRET</p></div>`,
+	},
+	{
+		"a color that is not set back", mailread.SignSameColor,
+		`<div style="color:#fff"><p style="color:unset">SECRET</p></div>`, `<div style="color:#fff"><p style="color:initial">SECRET</p></div>`,
 	},
 	{
 		"the color of a link", mailread.SignSameColor,

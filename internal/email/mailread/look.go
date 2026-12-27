@@ -186,7 +186,8 @@ func (w *walk) around(parts []compound, path []step) bool {
 	return false
 }
 
-// oldStyle is what an attribute other than style sets, for the elements that have it.
+// oldStyle is what an attribute other than style sets, for the elements that have it. The
+// size of a <font> is none of them: the smallest there is has ten pixels.
 func oldStyle(tag, name, value string) []declaration {
 	paint := func(of property) []declaration {
 		if c, ok := oldColor(value); ok {
@@ -208,10 +209,6 @@ func oldStyle(tag, name, value string) []declaration {
 		if tag == "font" {
 			return paint(cssColor)
 		}
-	case "size":
-		if tag == "font" {
-			return []declaration{{of: cssFontSize, value: oldSize(value)}}
-		}
 	case "href":
 		if tag == "a" {
 			return []declaration{{of: cssColor, value: "#0000ee"}}
@@ -228,18 +225,6 @@ func oldStyle(tag, name, value string) []declaration {
 		}
 	}
 	return nil
-}
-
-// oldSize is the size of <font size>, which goes from 1 to 7 or says how many more or
-// fewer than 3 (HTML, section 15.3.4).
-func oldSize(value string) string {
-	value = strings.TrimSpace(value)
-	n, _, _ := number(value)
-	if strings.HasPrefix(value, "+") || strings.HasPrefix(value, "-") {
-		n += 3
-	}
-	sizes := []string{"10px", "13px", "16px", "18px", "24px", "32px", "48px"}
-	return sizes[int(min(max(n, 1), 7))-1]
 }
 
 // look is how a text looks that stands in an element, which stands in one with the look
@@ -348,12 +333,9 @@ func (w *walk) place(s *sets, l *look, b *box) {
 	}
 	gone := false
 	if !b.inLine() { // the others have no height of their own, and nothing turns them
-		if !strings.HasSuffix(s[cssMarginTop].value, "%") {
-			l.y += px(cssMarginTop)
-		}
 		var x, y float64
 		x, y, gone = transformed(s[cssTransform].value, l.size)
-		l.x, l.y = l.x+x, l.y+y
+		l.x, l.y = l.x+x, l.y+y+px(cssMarginTop)
 	}
 
 	b.above = px(cssMarginTop) >= halfLine

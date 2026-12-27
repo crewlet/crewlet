@@ -47,6 +47,26 @@ func TestALinkSaysWhereItLeads(t *testing.T) {
 			"www.example.com \u27e6link 1: https://click.example.com/1\u27e7", "", "",
 		},
 		{
+			"words that name another host with a path", `<a href="https://example.net/">example.com/login</a>`,
+			"example.com/login \u27e6link 1: https://example.net/\u27e7", elsewhere, "example.com opens example.net",
+		},
+		{
+			"words that name another host with other signs", `<a href="https://example.net/">my-shop24.com</a>`,
+			"my-shop24.com \u27e6link 1: https://example.net/\u27e7", elsewhere, "my-shop24.com opens example.net",
+		},
+		{
+			"words that name another host in letters with marks", `<a href="https://example.net/">` + "\u0939\u093f\u0928\u094d\u0926\u0940" + `.com</a>`,
+			"\u0939\u093f\u0928\u094d\u0926\u0940.com \u27e6link 1: https://example.net/\u27e7", elsewhere, "xn--j2bd4cyah0f.com opens example.net",
+		},
+		{
+			"words that name another host in capitals", `<a href="https://example.net/">EXAMPLE.COM</a>`,
+			"EXAMPLE.COM \u27e6link 1: https://example.net/\u27e7", elsewhere, "example.com opens example.net",
+		},
+		{
+			"words that name the host at another port", `<a href="https://example.com:8443/">example.com</a>`,
+			"example.com \u27e6link 1: https://example.com:8443/\u27e7", "", "",
+		},
+		{
 			"words that name an address of another host", `<a href="mailto:sam@example.net">sam@example.com</a>`,
 			"sam@example.com \u27e6link 1: mailto:sam@example.net\u27e7", elsewhere, "example.com opens example.net",
 		},
@@ -84,6 +104,10 @@ func TestALinkSaysWhereItLeads(t *testing.T) {
 		},
 		{
 			"a host in other signs", `<a href="https://%65xample&#46;NET./">x</a>`,
+			"x \u27e6link 1: https://example.net/\u27e7", "", "",
+		},
+		{
+			"a host in wide letters", `<a href="https://` + "\uff45xample\u3002\uff4eet" + `/">x</a>`,
 			"x \u27e6link 1: https://example.net/\u27e7", "", "",
 		},
 		{

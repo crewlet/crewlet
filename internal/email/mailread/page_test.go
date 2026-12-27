@@ -33,7 +33,7 @@ func TestHowAPageReadsAsText(t *testing.T) {
 		{"a row whose cells stand in boxes", `<table><tr><td><p>a</p><td><p>b</p></table>`, "a | b"},
 
 		{"text that keeps its blanks", "<pre>a   b\r\n  c</pre>d  e", "a   b\n  c\n\nd e"},
-		{"a style that keeps them", "<p style='white-space:pre-wrap'>a   b</p><pre style='white-space:normal'>c   d</pre>", "a   b\n\nc d"},
+		{"a style that keeps them", "<p style='white-space:pre-wrap'>a   b</p><pre><b style='white-space:normal'>c   d</b></pre>", "a   b\n\nc d"},
 		{"more blanks than any text needs", "<pre>a" + strings.Repeat(" ", 500) + "b</pre>", "a" + strings.Repeat(" ", 40) + "b"},
 
 		{"a quote", `<blockquote>one<blockquote>two</blockquote></blockquote>three`, "> one\n>\n> > two\n\nthree"},

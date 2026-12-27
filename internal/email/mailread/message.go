@@ -16,8 +16,8 @@ import (
 // The limits of what [Read] takes and returns. A message that passes one of the first
 // four is [Broken] for it, and what is longer than a later one is cut or left out.
 const (
-	// MaxMessage is how long a message may be, and what its parts may come to when they
-	// are decoded: 25 MB, the most that Gmail lets a person send.
+	// MaxMessage is how long a message may be, and so what its parts come to at most when
+	// they are decoded: 25 MB, the most that Gmail lets a person send.
 	MaxMessage = 25 << 20
 	// MaxLevels is how deep parts may stand in one another. Postfix stops at 100
 	// (mime_nesting_limit), and a message forwarded ten times has about thirty.
@@ -250,7 +250,8 @@ const (
 	BrokenTooManyParts Reason = "too_many_parts"
 	// BrokenTooManyFiles is one with more than [MaxFiles].
 	BrokenTooManyFiles Reason = "too_many_files"
-	// BrokenTooLong is one longer than [MaxMessage], as it is or decoded.
+	// BrokenTooLong is one longer than [MaxMessage], or in which messages that were sent
+	// encoded come to more than twice that.
 	BrokenTooLong Reason = "too_long"
 )
 

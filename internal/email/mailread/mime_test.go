@@ -110,6 +110,16 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 			text:    "one=3D", signs: []mailread.SignKind{mailread.SignBrokenPart},
 		},
 		{
+			name:    "a type with semicolons that part nothing",
+			message: lines("Content-Type: text/plain;; charset=utf-8 ;", "", "gr\u00fcn"),
+			text:    "gr\u00fcn",
+		},
+		{
+			name:    "a boundary with a sign that is quoted",
+			message: lines(`Content-Type: multipart/mixed; boundary="a\\b"`, "", `--a\b`, "", "one", `--a\b--`),
+			text:    "one",
+		},
+		{
 			name:    "a multipart that says it is encoded",
 			message: lines(mixed, "Content-Transfer-Encoding: base64", "", "--b", "", "one", "--b--"),
 			text:    "one", signs: []mailread.SignKind{mailread.SignBrokenPart},
@@ -120,9 +130,19 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 			text:    "one and two", signs: []mailread.SignKind{mailread.SignBrokenPart},
 		},
 		{
-			name:    "base64 of two texts, and without its last signs",
-			message: lines("Content-Transfer-Encoding: base64", "", "b25lIA==", "dHdv", "IQ"),
-			text:    "one two!", signs: []mailread.SignKind{mailread.SignBrokenPart},
+			name:    "base64 with blanks between its lines",
+			message: lines("Content-Transfer-Encoding: base64", "", "b25l ", "\tIHR3bw=="),
+			text:    "one two",
+		},
+		{
+			name:    "base64 of two texts",
+			message: lines("Content-Transfer-Encoding: base64", "", "b25lIA==", "dHdv"),
+			text:    "one two", signs: []mailread.SignKind{mailread.SignBrokenPart},
+		},
+		{
+			name:    "base64 without its last signs",
+			message: lines("Content-Transfer-Encoding: base64", "", "b25lIHR3bw"),
+			text:    "one two", signs: []mailread.SignKind{mailread.SignBrokenPart},
 		},
 		{
 			name: "quoted-printable with an = that begins nothing",
@@ -149,6 +169,21 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 			name:    "a page that says its set itself",
 			message: lines("Content-Type: text/html", "", `<meta http-equiv="Content-Type" content="text/html; charset=windows-1251"><p>`+"\xcf\xf0\xe8\xe2\xe5\xf2"),
 			text:    "\u041f\u0440\u0438\u0432\u0435\u0442",
+		},
+		{
+			name:    "a page that says it in a line of its own",
+			message: lines("Content-Type: text/html", "", `<META CHARSET="Windows-1251"><p>`+"\xcf\xf0\xe8\xe2\xe5\xf2"),
+			text:    "\u041f\u0440\u0438\u0432\u0435\u0442",
+		},
+		{
+			name:    "a page that says a set it can't be in",
+			message: lines("Content-Type: text/html", "", `<meta charset=utf-16><p>gr`+"\u00fcn"),
+			text:    "gr\u00fcn",
+		},
+		{
+			name:    "a mark of the byte order counts for more than the set",
+			message: lines("Content-Type: text/plain; charset=windows-1252", "", "\xef\xbb\xbfgr\u00fcn"),
+			text:    "gr\u00fcn",
 		},
 		{
 			name: "text whose lines are to be joined",
