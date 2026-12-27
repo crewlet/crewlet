@@ -233,8 +233,7 @@ func (t *talk) startTLS(ctx context.Context) error {
 		return err
 	}
 	conn := tls.Server(timed{t.wire.raw}, t.server.TLS)
-	t.wire.readUntil(time.Now().Add(commandTime))
-	t.wire.writeUntil(time.Now().Add(commandTime))
+	t.wire.readUntil(time.Now().Add(commandTime)) // the answer gave the writes theirs
 	if err := conn.HandshakeContext(ctx); err != nil {
 		return errNoTLS
 	}
@@ -421,7 +420,7 @@ func (t *talk) received() string {
 		with = "ESMTPS"
 	}
 	return fmt.Sprintf("Received: from %s (%s)\r\n\tby %s with %s; %s\r\n",
-		from, address, t.server.Name, with, time.Now().UTC().Format("Mon, 02 Jan 2006 15:04:05 -0700"))
+		from, address, t.server.Name, with, time.Now().UTC().Format(time.RFC1123Z))
 }
 
 // literal writes an address as SMTP does (RFC 5321 section 4.1.3).
