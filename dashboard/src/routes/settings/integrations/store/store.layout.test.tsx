@@ -28,6 +28,7 @@ const ASKS: ModuleAsks = {
     { name: "refund_payment", about: "Give a payment back.", writes: true },
     { name: "find_customer", about: "Look a customer up.", writes: false },
   ],
+  checks: [{ name: "payout", about: "Where a payout has got to.", said: "It is {state}." }],
   servers: ["payments-docs"],
   program: true,
 };
