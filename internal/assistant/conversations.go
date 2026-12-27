@@ -232,8 +232,10 @@ func (s *Service) Clear(ctx context.Context, p iam.Principal, id uuid.UUID, key 
 	if err != nil {
 		return wire.PurgeAnswer{}, s.readFailure(err)
 	}
+	var box *turnBox
 	if open := c.OpenTurn; open != uuid.Nil {
 		if t, ok := s.local(p.ID, open); ok {
+			box = t.box
 			t.stop()
 		}
 		s.revoker.RevokeTurn(open)
@@ -243,6 +245,7 @@ func (s *Service) Clear(ctx context.Context, p iam.Principal, id uuid.UUID, key 
 	if err != nil {
 		return wire.PurgeAnswer{}, s.writeFailure(err)
 	}
+	s.boxFiles.clear(id, box)
 	if c.OpenTurn != uuid.Nil {
 		s.hub.Forget(c.OpenTurn)
 	}
@@ -287,7 +290,7 @@ func (s *Service) nameConversation(ctx context.Context, t *turn, question, answe
 	// names, so the charge and the record count in one day ([seamBudget]).
 	use := auxspend.Use{Stage: types.AuxStageOperator, Purpose: types.AuxAssistantTitle,
 		TurnID: t.id.String(), Budget: seamBudget(meter)}
-	provider, _, err := s.models.Model(ctx, t.person, use)
+	provider, _, err := s.models.Model(ctx, t.person, use, nil)
 	if err != nil {
 		return err
 	}
@@ -334,6 +337,7 @@ func (s *Service) Close(ctx context.Context) error {
 	s.closed = true
 	s.mu.Unlock()
 	s.cancel(errDraining)
+	s.boxFiles.close()
 	s.reaperWG.Wait()
 	if err := waitWithin(ctx, s.admissions.Wait); err != nil {
 		return err
