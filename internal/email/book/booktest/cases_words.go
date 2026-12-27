@@ -42,7 +42,12 @@ func theSameEmailIsOneRow(w *world) {
 		w.Fatalf("with the word it has it is %s", words(first))
 	}
 	refused := says(w.mail(tom, "maya"), email.WordSpam)
-	if one, two := w.take(refused), w.take(fine(again(refused))); one.State != email.StateRefused || two.State != email.StateRefused ||
+	unheard := refused
+	unheard.Gone = true
+	if s := w.take(unheard); s.State != email.StateChecked || s.Word != email.WordSpam {
+		w.Errorf("nobody has heard a no yet, and it is %s", words(s))
+	}
+	if one, two := w.take(again(refused)), w.take(fine(again(refused))); one.State != email.StateRefused || two.State != email.StateRefused ||
 		one.ID != two.ID {
 		w.Errorf("a refusal is followed by %s", words(two))
 	}
@@ -106,7 +111,8 @@ func aWordNeverCoversAnotherText(w *world) {
 		"another name":              func(a *email.Arrival) { a.Writer.Name = "The boss" },
 		"another writer":            func(a *email.Arrival) { a.Writer.Address = address("tim@customer.example") },
 		"another proof":             func(a *email.Arrival) { a.Writer.Proof = "dkim" },
-		"another kind of writer":    func(a *email.Arrival) { a.Writer.Who, a.Writer.Seat = email.WhoPerson, "tom" },
+		"another kind of writer":    func(a *email.Arrival) { a.Writer.Who = email.WhoPerson },
+		"another seat":              func(a *email.Arrival) { a.Writer.Seat = "tom" },
 		"another fact":              func(a *email.Arrival) { a.Facts = []email.Fact{{Name: "links", Value: "two"}} },
 		"a fact more":               func(a *email.Arrival) { a.Facts = append(slices.Clone(a.Facts), email.Fact{Name: "hidden text"}) },
 		"no facts":                  func(a *email.Arrival) { a.Facts = nil },

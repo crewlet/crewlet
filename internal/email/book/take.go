@@ -381,11 +381,8 @@ func (t *arriving) each(r Row) []Row {
 // arrival says of it.
 func (t *arriving) of(agent string) Row {
 	r, known := t.known[agent]
-	switch {
-	case !known:
+	if !known {
 		r.ID = arrivalID(t.l.Now, t.same, agent)
-	case r.Keys.Word != t.wordKey: // what the check said was about something else
-		r.Word, r.Asked, r.Silent, r.Shuts = "", time.Time{}, 0, ShutsNobody
 	}
 	r.Agent, r.Kind, r.At = agent, t.a.Kind, t.l.Now
 	r.Subject = textcut.Within(t.a.Subject, maxSubject)
@@ -436,7 +433,7 @@ func (t *arriving) leave(r Row, room email.Room) (email.Standing, error) {
 // is used up it is not counted, so that a budget is never passed: it is then not taken
 // either, and counts when it is.
 func (t *arriving) count(r *Row) error {
-	if t.wasCounted || t.answered() {
+	if t.wasCounted {
 		return nil
 	}
 	room, err := t.toReceive(r.Agent, t.isNew)
@@ -698,8 +695,8 @@ func (t *arriving) stop(r *Row) error {
 		return err
 	}
 	different := map[string]bool{t.sameKey: true}
-	for _, o := range rows {
-		if stops(o.Word) && o.Party.Who == email.WhoOutsider && t.l.fresh(o.Asked, stoppedWithin) {
+	for _, o := range rows { // nobody else is at a domain that nobody knows
+		if stops(o.Word) && t.l.fresh(o.Asked, stoppedWithin) {
 			different[o.Keys.Same] = true
 		}
 	}
@@ -713,7 +710,7 @@ func (t *arriving) stop(r *Row) error {
 // has to take those (RFC 5321 section 4.5.1), and nobody can say there that he was shut
 // out by mistake if that is shut too.
 func (t *arriving) shutOut() (email.Room, error) {
-	if t.a.Writer.Who != email.WhoOutsider || t.a.Postmaster {
+	if t.a.Postmaster {
 		return roomy, nil
 	}
 	since := t.l.Now.Add(-ShutOutFor)

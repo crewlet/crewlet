@@ -1,6 +1,7 @@
 package booktest
 
 import (
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -229,6 +230,11 @@ func closingLosesNoAnswerUnderWay(w *world) {
 		if s := w.write(w.unasked("ben", in.Party)); s.State != "" || s.Reason != book.ReasonNoMail {
 			w.Errorf("somebody who wants no mail is written to first: %s", words(s))
 		}
+		// Nor under an address of his that only has another tag.
+		local, at, _ := strings.Cut(from, "@")
+		if s := w.write(w.unasked("maya", outsider(local+"+news@"+at))); s.State != "" || s.Reason != book.ReasonNoMail {
+			w.Errorf("somebody who wants no mail is written to under another name: %s", words(s))
+		}
 	}
 	// A draft that waits for other words is not under way: its agent says that none come.
 	in = w.taken(outsider("c@third.example"), "ben")
@@ -420,6 +426,22 @@ func aStoppedAnswerIsTheSentence(w *world) {
 	}
 	w.deliver(goodID)
 	w.is(two.ID, email.StateAnswered)
+
+	// He wrote twice, and each email has an answer of its own under way. The second one is
+	// stopped, and only what that was for gets the sentence.
+	older := w.taken(person("ada"), "ben")
+	w.hand(older.ID)
+	its := w.written(w.draft(older))
+	w.pass(time.Second)
+	newer := w.accepted(w.take(fine(named(w.mail(person("ada"), "ben"), older))))
+	w.check(w.written(w.draft(newer)), email.WordStop)
+	if n, before := len(w.sentences(newer.ID)), len(w.sentences(older.ID)); n != 1 || before != 0 {
+		w.Errorf("%d and %d sentences go out", n, before)
+	}
+	w.is(older.ID, email.StateHanded)
+	w.check(its, email.WordSend)
+	w.deliver(its)
+	w.is(older.ID, email.StateAnswered)
 }
 
 // The connection breaks after the last bytes, and nobody knows whether the email arrived.

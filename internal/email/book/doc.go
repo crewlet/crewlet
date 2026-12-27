@@ -6,4 +6,76 @@
 // no goroutine here. A store keeps rows and numbers, asks for a decision, writes the change
 // if nothing came in between, and asks again if something did. IT KNOWS NOTHING ABOUT
 // STATES, LIMITS OR WHO MAY ANSWER, so two stores can't differ about them.
+//
+// # A row
+//
+// Every email is one [Row], and one that is written to several agents is a row for each.
+// [Arrows] is every step a row can take. There is no other: each verb asks the table before
+// it changes a row, so a verb that is wrong ends in an error and not in a row that nobody
+// knows what to do with.
+//
+// A ROW THAT IS NOT AT REST SAYS WHEN SOMEBODY HAS TO LOOK AT IT AGAIN (Due), and [Due]
+// finds it then. So a server that dies leaves nothing to repair, and nobody has to notice
+// that it did. A step that costs money or reaches somebody outside is claimed before it is
+// taken, and the claim itself says when another server may try: 5 minutes for a check, at
+// least 20 for a delivery. A wake needs no claim, since the same wake twice is one turn.
+//
+// # The promise, and the place
+//
+// Whoever wrote was told by their own mail server that the email was taken, and by nobody
+// what became of it. So he hears something within a day ([AnswerWithin]): an answer, or the
+// fixed sentence that there is none. The promise lies on the email that came, in
+// Row.AnswerBy and nowhere else. A place goes with it, which is room to send one answer. An
+// email is only taken while there is such room, and what it takes nobody else can use up.
+// So an answer goes on the fullest day, and what nobody waits for goes after it.
+//
+// Both end in one change with what ends them: the first claim of an answer, the word of its
+// agent that none is needed ([Close]), or the sentence. AN ANSWER OR THE SENTENCE, NEVER
+// BOTH, whichever the book has first: the claim ends the promise that the sentence is for,
+// and the sentence ends every answer that nobody has claimed yet.
+//
+// One answer is for the email it was written to and for the earlier ones of its thread that
+// the agent has, whether an email woke the run that wrote it or work that came back. One
+// that came later wakes the agent by itself.
+//
+// # The word
+//
+// NOTHING IS WOKEN OR SENT WITHOUT THE WORD OF ITS CHECK, and none is never a yes. A word is
+// about exactly what the models were asked ([Prints]), and the first one stands: an email
+// that is brought again costs no second check, and neither do the copies of one. Whether a
+// model gave no word or could not be asked is told apart. The first is counted, or an email
+// that no model can read would cost a check each time. The second is waited for.
+//
+// # Copies
+//
+// A connection that breaks behind the last byte leaves open whether the email arrived. It
+// goes once more then, since a lost answer is worse than one that comes twice, and never a
+// third time. [Ahead] counts a copy before it goes, so that is so whatever dies.
+//
+// # New writers
+//
+// AN OUTSIDER WHOM NO AGENT HAS ANSWERED NEVER GETS THE LAST OF ANYTHING. Everybody can
+// write, and with as many addresses as he likes, so what new writers use together has a
+// ceiling of its own: half of what may be received, half of the space, three wakes at a time
+// for an agent. The company's own people, its systems and whoever was answered before have
+// the rest.
+//
+// # Threads
+//
+// A thread belongs to one agent and to one address as one kind of writer, since the agent's
+// session goes on by it. Naming an email of a thread is not enough to join it: whoever was
+// forwarded one has its id too.
+//
+// # Clocks
+//
+// All times are of one clock, the store's ([Limits].Now), and that one can run ahead. NO
+// STEP WAITS LONGER THAN A DAY, so what is due later than that was dated by such a clock and
+// is due now. For the same reason a word, a count or a promise from more than an hour ahead
+// holds nothing back.
+//
+// # Whose words these are
+//
+// A subject, a name and an address are a stranger's. They pass through here into the row and
+// into nothing else: not into an error, and not into a Reason of this package's. What a row
+// is found by are keyed hashes ([Keys]), so a store can seal the rest.
 package book
