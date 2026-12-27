@@ -39,7 +39,7 @@ const (
 // has answered the writer before. The answer to one of his emails changes it, and the copy
 // that comes next would be judged anew.
 func Prints(a email.Arrival) (same, word [32]byte) {
-	text := sha256.Sum256([]byte(a.Copy))
+	text := a.Printed().Sum
 	address := a.Writer.Address.Key()
 	same = digest(string(a.Kind), address, a.MessageID, a.Date.UTC().Format(time.RFC3339Nano), string(text[:]))
 	// The name and the subject are shown to the agent beside the text, so a word is about
@@ -528,7 +528,7 @@ func (t *arriving) answered() bool {
 func (t *arriving) owes() bool { return t.a.Writer.Who != email.WhoSystem }
 
 // size is what the file of the email takes, which is one for all agents that get a copy.
-func (t *arriving) size() int64 { return t.a.Size + int64(len(t.a.Copy)) }
+func (t *arriving) size() int64 { return t.a.Size + t.a.Printed().Size }
 
 // accept takes the email for the agent of r, or holds it, and gives the other agents a
 // copy. It takes a place for the answer, which nobody else can then use up.
