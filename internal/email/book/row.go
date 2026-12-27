@@ -1,6 +1,7 @@
 package book
 
 import (
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,22 +23,24 @@ type Row struct {
 	Asked time.Time
 	// Silent is how often in a row a model that works was asked and gave no word.
 	Silent int
-	// Counted is when an email that came in was counted as received, and Sent when one that
-	// goes out was counted as sent. Zero is not yet.
+	// Counted is when the check of an email that came in was last counted as received, and
+	// Sent when one that goes out was counted as sent. Zero is not yet.
 	Counted, Sent time.Time
 	// Size is how many bytes its file takes.
 	Size int64
 
 	// New is an email whose writer no agent had answered when it came.
 	New bool
-	// SPF is whether the domain it came from lists the address that brought it.
-	SPF bool
 	// Shuts is what this email shut out for [ShutOutFor], as the last of too many that
 	// the check stopped.
 	Shuts Shut
-	// Handed is when its agent first had it, and Wakes how often its agent was woken.
+	// Handed is when its agent first had an email that came in, and Told whether the agent of
+	// one that is to have other words was told so.
 	Handed time.Time
-	Wakes  int
+	Told   bool
+	// Also are the emails that an answer is for beside the one it was written to
+	// ([email.Message.Answers]): those of its thread that its agent had when it wrote.
+	Also []uuid.UUID
 
 	// By is who has claimed it, as long as Due is ahead, and Claims how many claims in a
 	// row nobody ended.
@@ -89,6 +92,9 @@ const (
 var Columns = []Column{ColumnID, ColumnThread, ColumnAnswers, ColumnAgent, ColumnSame, ColumnWord, ColumnMessage,
 	ColumnReturn, ColumnAddress, ColumnWriter, ColumnDomain, ColumnRef}
 
+// Valid reports one of [Columns].
+func (c Column) Valid() bool { return slices.Contains(Columns, c) }
+
 // Keys are what a row is found by, beside its ids. The book fills them in, each only where
 // the row is to be found by it, and a store looks up what it was given and no more.
 type Keys struct {
@@ -103,7 +109,7 @@ type Keys struct {
 	// Address is the other side's address as it is, for whoever lists or erases.
 	Address string
 	// Writer and Domain are whom the limits count: an address without its plus tag, and
-	// the domain somebody registered. An email that a rule refused has neither.
+	// the domain of one owner. An email that a rule refused has neither.
 	Writer, Domain string
 	// Ref is what a refusal ended in, in clear.
 	Ref string
@@ -158,6 +164,12 @@ const (
 	// ShutsDomain is everybody at its domain, which nobody of the company knows.
 	ShutsDomain Shut = "domain"
 )
+
+// Shuts is every [Shut].
+var Shuts = []Shut{ShutsNobody, ShutsWriter, ShutsDomain}
+
+// Valid reports one of [Shuts].
+func (s Shut) Valid() bool { return slices.Contains(Shuts, s) }
 
 // Count is one number of the book: how much of a counter a scope has used up in one
 // window. One that runs through all time has neither a period nor a label.

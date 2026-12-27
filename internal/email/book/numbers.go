@@ -14,11 +14,15 @@ import (
 // whose email it is as well.
 const (
 	// CounterReceived is the emails that a model was asked about or that were taken, each
-	// once however often it is brought, and CounterReceivedNew those of new writers.
+	// once however often it is brought. One that comes under another name is another question
+	// to the models, and one that is asked about again after its word has run out is asked
+	// about twice. CounterReceivedNew is those of new writers.
 	CounterReceived    = "received"
-	CounterReceivedNew = "received_new"
-	// CounterSent is the emails that went out, each once however often it is tried.
-	CounterSent = "sent"
+	CounterReceivedNew = CounterReceived + ofNew
+	// CounterSent is the emails that went out, each once however often it is tried, and
+	// CounterSentNew the answers to who was a new writer when he wrote.
+	CounterSent    = "sent"
+	CounterSentNew = CounterSent + ofNew
 	// CounterFirst is the emails to outsiders who had not written first.
 	CounterFirst = "first"
 	// CounterLines is the rows of what no model read.
@@ -26,37 +30,54 @@ const (
 	// CounterBytes is what the files of all emails take now, and CounterBytesNew those of
 	// new writers.
 	CounterBytes    = "bytes"
-	CounterBytesNew = "bytes_new"
+	CounterBytesNew = CounterBytes + ofNew
 	// CounterDays is on how many days the sending domain has sent, with the last of them.
 	CounterDays = "days"
 )
+
+// ofNew ends the name of a counter and of a limit that new writers have for themselves.
+const ofNew = "_new"
 
 // The limits, as [email.Room] names them.
 const (
 	LimitReceived      = "received"
 	LimitAgentReceived = "agent_received"
-	// LimitNew and LimitAgentNew are the half of either that new writers may use.
-	LimitNew       = "received_new"
-	LimitAgentNew  = "agent_received_new"
-	LimitSent      = "sent"
-	LimitAgentSent = "agent_sent"
-	LimitWriter    = "writer_day"
-	LimitDomain    = "domain_day"
-	LimitThread    = "thread_day"
-	LimitFirst     = "first_day"
+	LimitSent          = "sent"
+	LimitAgentSent     = "agent_sent"
+	// The half of each of those that new writers may use.
+	LimitNew          = LimitReceived + ofNew
+	LimitAgentNew     = LimitAgentReceived + ofNew
+	LimitSentNew      = LimitSent + ofNew
+	LimitAgentSentNew = LimitAgentSent + ofNew
+
+	LimitWriter = "writer_day"
+	LimitDomain = "domain_day"
+	LimitThread = "thread_day"
+	LimitFirst  = "first_day"
 	// LimitUnanswered is a first email to somebody who has not answered the last one.
 	LimitUnanswered = "first_unanswered"
 	// LimitShutOut is a writer whose emails the check stopped too often.
 	LimitShutOut = "shut_out"
 	LimitSpace   = "space"
 	// LimitSpaceNew is the half of the space that new writers may use.
-	LimitSpaceNew = "space_new"
+	LimitSpaceNew = LimitSpace + ofNew
 	// LimitWord is no room at all: the check gave no word.
 	LimitWord = "no_word"
 )
 
-func agentScope(handle string) string  { return "agent:" + handle }
+// scopeOf is where the numbers of an agent stand, or those of the whole company, whose
+// handle is empty.
+func scopeOf(agent string) string {
+	if agent == "" {
+		return coord.OrgScope
+	}
+	return "agent:" + agent
+}
+
 func domainScope(domain string) string { return "domain:" + domain }
+
+// company is the whole company alone, among those whose an email is ([numbers.add]).
+var company = []string{""}
 
 type counter struct{ scope, name string }
 
@@ -122,8 +143,25 @@ func (l Limits) unopened(i int, label string) bool {
 	return label > l.Windows[i].Label && l.ahead(l.Windows[i].End)
 }
 
-// add counts one email in the windows that are open now.
-func (n *numbers) add(c counter) error {
+// add counts one email, for each whose it is: the company, an agent, or both. One of a new
+// writer counts among theirs as well.
+func (n *numbers) add(name string, whose []string, isNew bool) error {
+	for _, agent := range whose {
+		if err := n.raise(counter{scopeOf(agent), name}); err != nil {
+			return err
+		}
+		if !isNew {
+			continue
+		}
+		if err := n.raise(counter{scopeOf(agent), name + ofNew}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// raise counts one in the windows that are open now.
+func (n *numbers) raise(c counter) error {
 	t, err := n.tally(c)
 	if err != nil {
 		return err
@@ -165,15 +203,15 @@ func (n *numbers) store(r Row, by int64) error {
 	return n.move(counter{coord.OrgScope, CounterBytesNew}, by)
 }
 
-// sent counts an email that goes out, and the day for the domain it goes out from.
-func (n *numbers) sent(agent string) error {
-	if err := n.add(counter{coord.OrgScope, CounterSent}); err != nil {
-		return err
+// sent counts an email that goes out, and the day for the domain it goes out from. For an
+// agent that has gone nobody counts any more. isNew is one to who was a new writer.
+func (n *numbers) sent(agent string, isNew bool) error {
+	whose := company
+	if agent != "" {
+		whose = []string{"", agent}
 	}
-	if agent != "" { // or it has gone, and nobody counts for it any more
-		if err := n.add(counter{agentScope(agent), CounterSent}); err != nil {
-			return err
-		}
+	if err := n.add(CounterSent, whose, isNew); err != nil {
+		return err
 	}
 	days, today, err := n.days()
 	if err != nil || today {
@@ -263,9 +301,9 @@ func worst(rooms ...email.Room) email.Room {
 	return out
 }
 
-// budget is whether one more email fits under caps, beside what t counted and the places
-// that are held for answers still to come.
-func (l Limits) budget(limit string, t coord.Tally, held int, caps coord.Caps) email.Room {
+// fits is whether one more email fits under caps, beside what t counted and the places that
+// are held for answers still to come.
+func (l Limits) fits(limit string, t coord.Tally, held int, caps coord.Caps) email.Room {
 	if full := t.Refusing(1, caps); len(full) > 0 {
 		shut := t.Refusal("", full, caps, l.Windows).RefusedWindow
 		// A day's window opens again within a day, also where the clocks are set back in it.
@@ -281,61 +319,54 @@ func (l Limits) budget(limit string, t coord.Tally, held int, caps coord.Caps) e
 	return roomy
 }
 
-// toReceive is whether the budgets have room for one more email to an agent. New writers
-// may use half of each, so that they never take the last of it from everybody else.
-func (n *numbers) toReceive(agent string, isNew bool) (email.Room, error) {
-	own, _ := n.l.Agent(agent)
-	limits := []struct {
-		limit string
-		counter
-		caps coord.Caps
-	}{
-		{LimitReceived, counter{coord.OrgScope, CounterReceived}, n.l.Received},
-		{LimitAgentReceived, counter{agentScope(agent), CounterReceived}, own},
-	}
-	if isNew {
-		limits = append(limits, limits[0], limits[1])
-		for i, limit := range []string{LimitNew, LimitAgentNew} {
-			half := &limits[2+i]
-			half.limit, half.name, half.caps = limit, CounterReceivedNew, halves(half.caps)
-		}
-	}
-	rooms := make([]email.Room, len(limits))
-	for i, l := range limits {
-		t, err := n.tally(l.counter)
+// budget is what one agent, or the whole company, may receive or send.
+type budget struct {
+	counter
+	limit string
+	caps  coord.Caps
+	held  Places
+}
+
+// fits is whether one more email has room in all of some budgets, and one of a new writer in
+// the half of each that they may use together: they never take the last of it from everybody
+// else.
+func (n *numbers) fits(isNew bool, budgets ...budget) (email.Room, error) {
+	room := roomy
+	for _, b := range budgets {
+		t, err := n.tally(b.counter)
 		if err != nil {
 			return email.Room{}, err
 		}
-		rooms[i] = n.l.budget(l.limit, t, 0, l.caps)
+		if room = worst(room, n.l.fits(b.limit, t, b.held.All, b.caps)); !isNew {
+			continue
+		}
+		if t, err = n.tally(counter{b.scope, b.name + ofNew}); err != nil {
+			return email.Room{}, err
+		}
+		room = worst(room, n.l.fits(b.limit+ofNew, t, b.held.New, halves(b.caps)))
 	}
-	return worst(rooms...), nil
+	return room, nil
 }
 
-// received counts one email to an agent.
-func (n *numbers) received(agent string, isNew bool) error {
-	names := []string{CounterReceived}
-	if isNew {
-		names = append(names, CounterReceivedNew)
-	}
-	for _, name := range names {
-		for _, scope := range []string{coord.OrgScope, agentScope(agent)} {
-			if err := n.add(counter{scope, name}); err != nil {
-				return err
-			}
+// toReceive is whether there is room for one more email in the budgets of those whose it is.
+func (n *numbers) toReceive(whose []string, isNew bool) (email.Room, error) {
+	budgets := make([]budget, len(whose))
+	for i, agent := range whose {
+		limit, caps := LimitReceived, n.l.Received
+		if agent != "" {
+			limit = LimitAgentReceived
+			caps, _ = n.l.Agent(agent)
 		}
+		budgets[i] = budget{counter: counter{scopeOf(agent), CounterReceived}, limit: limit, caps: caps}
 	}
-	return nil
+	return n.fits(isNew, budgets...)
 }
 
 // toSend is whether the budgets have room for one more email from an agent, beside all the
-// answers that a place is held for. So answers go before everything else. Of an agent that
-// has gone only the company's budget is asked.
-func (n *numbers) toSend(agent string) (email.Room, error) {
-	company, its, err := n.v.Held(agent)
-	if err != nil {
-		return email.Room{}, err
-	}
-	all, err := n.tally(counter{coord.OrgScope, CounterSent})
+// answers that a place is held for. So answers go before everything else. isNew is an answer
+// to a new writer. Of an agent that has gone only the company's budget is asked.
+func (n *numbers) toSend(agent string, isNew bool) (email.Room, error) {
+	all, its, err := n.v.Held(agent)
 	if err != nil {
 		return email.Room{}, err
 	}
@@ -343,16 +374,12 @@ func (n *numbers) toSend(agent string) (email.Room, error) {
 	if err != nil {
 		return email.Room{}, err
 	}
-	room := n.l.budget(LimitSent, all, company, caps)
-	if agent == "" {
-		return room, nil
+	budgets := []budget{{counter: counter{coord.OrgScope, CounterSent}, limit: LimitSent, caps: caps, held: all}}
+	if agent != "" {
+		_, own := n.l.Agent(agent)
+		budgets = append(budgets, budget{counter: counter{scopeOf(agent), CounterSent}, limit: LimitAgentSent, caps: own, held: its})
 	}
-	own, err := n.tally(counter{agentScope(agent), CounterSent})
-	if err != nil {
-		return email.Room{}, err
-	}
-	_, ownCaps := n.l.Agent(agent)
-	return worst(room, n.l.budget(LimitAgentSent, own, its, ownCaps)), nil
+	return n.fits(isNew, budgets...)
 }
 
 // toStore is whether there is room for so many bytes more.

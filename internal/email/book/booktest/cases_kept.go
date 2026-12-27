@@ -2,6 +2,7 @@ package booktest
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -82,12 +83,15 @@ func anErasedAddressIsNowhere(w *world) {
 		w.pass(5 * time.Minute)
 	}
 	w.taken(tom, "ben")
+	needless := w.taken(tom, "ben")
+	w.check(w.written(w.draft(needless)), email.WordRewriteSecret)
+	w.must(w.book.Close(w.Context(), needless.ID, false), "close, which drops the draft")
 	w.take(says(w.mail(tom, "ben"), email.WordSpam))
 	w.take(ruled(w.mail(tom, "ben"), "macros"))
 	other := w.taken(outsider("tim@customer.example"), "maya")
 	used, bytes := w.used("", book.CounterReceived, "day").Used, w.used("", book.CounterBytes, "").Used
 	n, err := w.book.Delete(w.Context(), email.Filter{Address: tom.Address})
-	if err != nil || n != 7 {
+	if err != nil || n != 9 {
 		w.Fatalf("%d emails went: %v", n, err)
 	}
 	if left := w.list(email.Filter{}); len(left) != 1 || left[0].ID != other.ID {
@@ -115,9 +119,12 @@ func anErasedAddressIsNowhere(w *world) {
 	}
 }
 
+// NO DELETION TAKES EVERYTHING BY MISTAKE. A filter whose fields are there and say nothing, as a
+// request with an empty list has them, names nothing either.
 func aDeletionNamesSomething(w *world) {
 	in := w.taken(tom, "maya")
-	for _, f := range []email.Filter{{}, {Largest: true}} {
+	for _, f := range []email.Filter{{}, {Largest: true}, {States: []email.State{}}, {Before: time.Time{}.In(time.FixedZone("east", 3600))},
+		{States: []email.State{}, Largest: true}} {
 		if n, err := w.book.Delete(w.Context(), f); !errors.Is(err, book.ErrNoFilter) || n != 0 {
 			w.Errorf("a deletion that names nothing took %d: %v", n, err)
 		}
@@ -154,6 +161,7 @@ func anEmailErasedInTheMiddle(w *world) {
 // word: what is on its way still arrives, and who waits gets the sentence. Nobody who gets
 // its handle next finds any of that.
 func anAnswerOutlivesItsAgent(w *world) {
+	w.written(w.unasked("maya", outsider("o@before.example")))
 	w.answered(w.taken(tom, "maya"))
 	sent := w.written(w.draft(w.taken(tom, "maya")))
 	w.check(sent, email.WordSend)
@@ -163,15 +171,15 @@ func anAnswerOutlivesItsAgent(w *world) {
 	w.check(rewrite, email.WordRewriteSecret)
 	waits := w.taken(eve, "maya")
 	bens := w.taken(eve, "ben")
-	n, err := w.book.Delete(w.Context(), email.Filter{Agent: "maya"})
+	n, err := w.book.Delete(w.Context(), email.Filter{Agent: "maya", States: []email.State{}}) // which leaves no state out
 	w.must(err, "delete an agent's email")
 	if n != 4 {
 		w.Errorf("%d emails went, want the two that were answered, their answer and the draft nobody will rewrite", n)
 	}
-	nothing := func() {
+	nothing := func(but int) {
 		w.Helper()
-		if list := w.list(email.Filter{Agent: "maya"}); len(list) != 0 {
-			w.Errorf("the next Maya has %d emails", len(list))
+		if list := w.list(email.Filter{Agent: "maya"}); len(list) != but {
+			w.Errorf("the next Maya has %d emails, and wrote %d", len(list), but)
 		}
 		for _, counter := range []string{book.CounterSent, book.CounterReceived} {
 			w.seat("maya", caps{received: day(9), sent: day(9)})
@@ -180,7 +188,10 @@ func anAnswerOutlivesItsAgent(w *world) {
 			}
 		}
 	}
-	nothing()
+	nothing(0)
+	for i := range 5 {
+		w.written(w.unasked("maya", outsider(fmt.Sprintf("o@first%d.example", i)))) // as many as an agent has a day
+	}
 	for _, m := range w.due(email.Ripe{States: []email.State{email.StateAccepted, email.StateHanded}}) {
 		if m.ID != bens.ID {
 			w.Error("a wake is due for an agent that has gone")
@@ -208,7 +219,7 @@ func anAnswerOutlivesItsAgent(w *world) {
 		w.Fatalf("%d sentences, want one from Maya's address", len(said))
 	}
 	w.deliver(said[0].ID)
-	nothing()
+	nothing(5)
 	for _, id := range []uuid.UUID{waits.ID, said[0].ID} {
 		if _, found := w.find(id); found {
 			w.Error("an email at rest is kept for nobody")

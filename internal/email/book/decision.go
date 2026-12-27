@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"golang.org/x/net/publicsuffix"
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
@@ -168,28 +168,9 @@ func (d *decision) key(c Column, text string) string { return keyOf(d.v, c, text
 // nobody who sees two columns sees that they hold the same.
 func keyOf(v View, c Column, text string) string { return v.Key(string(c) + ":" + text) }
 
-// registered is the domain that somebody registered to have domain below it, or domain
-// itself where the list at publicsuffix.org has it.
-func registered(domain string) string {
-	if own, err := publicsuffix.EffectiveTLDPlusOne(domain); err == nil {
-		return own
-	}
-	return domain
-}
-
 // untagged is an address in lower case and without its plus tag, behind which its owner
 // may write anything.
-func untagged(a mailtext.Address) string {
-	key := a.Key()
-	at := strings.LastIndexByte(key, '@')
-	if at < 0 {
-		return key
-	}
-	if tag := strings.IndexByte(key[:at], '+'); tag > 0 {
-		return key[:tag] + key[at:]
-	}
-	return key
-}
+func untagged(a mailtext.Address) string { return iam.NormalizeEmail(a.Key()) }
 
 // writer names p as the limits count: one of the company's people by their seat, a system
 // by its name, and an outsider by the address without its plus tag.
@@ -206,16 +187,16 @@ func (d *decision) party(r *Row, p email.Party) {
 	r.Party = p
 	r.Keys.Address = d.key(ColumnAddress, p.Address.Key())
 	r.Keys.Writer = d.key(ColumnWriter, writer(p))
-	r.Keys.Domain = d.key(ColumnDomain, registered(p.Address.Domain()))
+	r.Keys.Domain = d.key(ColumnDomain, owner(p.Address.Domain()))
 }
 
 // ---- ids ---- //
 
 // arrivalID is the id of the row of an email for one agent. It is of version 7, so it
-// begins with the time, and the rest is made of the email, since a decision has no source
-// of chance: asked twice at one moment it gives the same id.
-func arrivalID(now time.Time, same [32]byte, agent string) uuid.UUID {
-	sum := sha256.Sum256(append(same[:], agent...))
+// begins with the time, and the rest is made of the email and of what was asked about it,
+// since a decision has no source of chance: asked twice at one moment it gives the same id.
+func arrivalID(now time.Time, print [32]byte, agent string) uuid.UUID {
+	sum := sha256.Sum256(append(print[:], agent...))
 	var id uuid.UUID
 	binary.BigEndian.PutUint64(id[:8], uint64(now.UnixMilli())<<16)
 	copy(id[6:], sum[:])

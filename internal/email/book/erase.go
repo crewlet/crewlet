@@ -2,7 +2,6 @@ package book
 
 import (
 	"errors"
-	"reflect"
 	"slices"
 	"time"
 
@@ -25,6 +24,13 @@ func Picks(v View, f email.Filter, r Row) bool {
 		(f.Before.IsZero() || r.At.Before(f.Before))
 }
 
+// namesNothing is whether f leaves no row out. It asks each field what [Picks] asks it: a list
+// that is there and empty, or a zero time of another zone, names nothing either.
+func namesNothing(f email.Filter) bool {
+	return f.ID == uuid.Nil && f.Thread == uuid.Nil && f.Agent == "" && f.Ref == "" && f.Address.IsZero() &&
+		len(f.States) == 0 && f.Before.IsZero()
+}
+
 // ErrNoFilter is a deletion that names nothing, which would delete everything. Whoever
 // wants that says so with a time.
 var ErrNoFilter = errors.New("say which emails to delete: an address, an agent, or everything older than a time")
@@ -38,16 +44,16 @@ var ErrNoFilter = errors.New("say which emails to delete: an address, an agent, 
 // Each is deleted once it is at rest, and until then nobody finds it by the agent, whose
 // handle may be another's by now.
 func Delete(v View, l Limits, f email.Filter, rows []Row) (Change, error) {
-	largest := f
-	largest.Largest = false
-	if reflect.DeepEqual(largest, email.Filter{}) {
+	if namesNothing(f) {
 		return Change{}, ErrNoFilter
 	}
 	d, err := decide(v, l, VerbDelete)
 	if err != nil {
 		return Change{}, err
 	}
-	gone := f.Agent != "" && reflect.DeepEqual(largest, email.Filter{Agent: f.Agent})
+	but := f
+	but.Agent = ""
+	gone := namesNothing(but)
 	for _, r := range rows {
 		if !gone || r.AtRest() || !d.goesOn(&r) {
 			if err := d.drop(r, r.State); err != nil {
@@ -80,8 +86,8 @@ func (d *decision) goesOn(r *Row) bool {
 
 // forget takes the numbers of an agent out of the book.
 func (d *decision) forget(agent string) error {
-	for _, name := range []string{CounterReceived, CounterReceivedNew, CounterSent, CounterFirst} {
-		c := counter{agentScope(agent), name}
+	for _, name := range []string{CounterReceived, CounterReceivedNew, CounterSent, CounterSentNew, CounterFirst} {
+		c := counter{scopeOf(agent), name}
 		counts, err := d.of(c)
 		if err != nil {
 			return err
@@ -110,24 +116,25 @@ func Used(v View, l Limits) ([]email.Used, error) {
 		return nil, err
 	}
 	var out []email.Used
-	add := func(agent, scope string, received, sent coord.Caps) error {
-		company, held, err := d.v.Held(agent)
+	add := func(agent string, received, sent coord.Caps) error {
+		all, held, err := d.v.Held(agent)
 		if err != nil {
 			return err
 		}
 		if agent == "" {
-			held = company
+			held = all
 		}
 		for _, k := range []struct {
 			name string
 			caps coord.Caps
 			held int
-		}{{CounterReceived, received, 0}, {CounterReceivedNew, halves(received), 0}, {CounterSent, sent, held}} {
-			t, err := d.tally(counter{scope, k.name})
+		}{{CounterReceived, received, 0}, {CounterReceivedNew, halves(received), 0},
+			{CounterSent, sent, held.All}, {CounterSentNew, halves(sent), held.New}} {
+			t, err := d.tally(counter{scopeOf(agent), k.name})
 			if err != nil {
 				return err
 			}
-			usage := t.Usage(scope, l.Windows)
+			usage := t.Usage(scopeOf(agent), l.Windows)
 			for _, p := range period.Periods {
 				if ceiling, capped := k.caps[p]; capped {
 					in := usage.In(p)
@@ -138,7 +145,7 @@ func Used(v View, l Limits) ([]email.Used, error) {
 		}
 		return nil
 	}
-	if err := add("", coord.OrgScope, l.Received, sent); err != nil {
+	if err := add("", l.Received, sent); err != nil {
 		return nil, err
 	}
 	for _, k := range []struct {
@@ -153,7 +160,7 @@ func Used(v View, l Limits) ([]email.Used, error) {
 	}
 	for _, agent := range l.Agents() {
 		received, sent := l.Agent(agent)
-		if err := add(agent, agentScope(agent), received, sent); err != nil {
+		if err := add(agent, received, sent); err != nil {
 			return nil, err
 		}
 	}

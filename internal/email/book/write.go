@@ -128,16 +128,45 @@ func (w *writing) answer() (email.Standing, error) {
 		return email.Standing{}, err
 	}
 	if i := slices.IndexFunc(rows, func(r Row) bool { return r.State == email.StateRewrite }); i >= 0 {
-		return w.save(rows[i])
+		return w.saveAnswer(in, rows[i])
 	}
 	if i := slices.IndexFunc(rows, standsThere); i >= 0 && !w.d.Another {
 		s := stands(rows[i])
 		s.Reason = ReasonStands
 		return s, nil
 	}
-	return w.save(Row{Message: email.Message{ID: w.d.ID, Thread: in.Thread, Answers: in.ID, Kind: email.KindAnswer,
+	return w.saveAnswer(in, Row{Message: email.Message{ID: w.d.ID, Thread: in.Thread, Answers: in.ID, Kind: email.KindAnswer,
 		Party: in.Party, Subject: in.Subject, Refers: answering(in)},
 		Keys: Keys{Address: in.Keys.Address, Writer: in.Keys.Writer, Domain: in.Keys.Domain}})
+}
+
+// saveAnswer saves r, an answer to in and to the earlier emails of the thread that its agent
+// has. It notes that the agent has them, also where the word that it was woken has not come
+// yet: that may take longer than the agent does to answer.
+func (w *writing) saveAnswer(in, r Row) (email.Standing, error) {
+	owed, err := w.owed(in, w.d.Given...)
+	if err != nil {
+		return email.Standing{}, err
+	}
+	r.Also = nil
+	for _, o := range owed {
+		if o.ID != in.ID {
+			r.Also = append(r.Also, o.ID)
+		}
+	}
+	s, err := w.save(r)
+	if err != nil || s.State == "" {
+		return s, err
+	}
+	for _, o := range owed {
+		if o.State != email.StateAccepted {
+			continue
+		}
+		if err = w.handed(&o); err != nil {
+			return email.Standing{}, err
+		}
+	}
+	return s, nil
 }
 
 // answerable is whether an agent may answer in: it has it, it is not another's to answer,
@@ -172,7 +201,8 @@ func (w *writing) unasked() (email.Standing, error) {
 			return s, err
 		}
 	}
-	r := Row{Message: email.Message{ID: w.d.ID, Thread: w.d.ID, Kind: email.KindColleague}}
+	r := Row{Message: email.Message{ID: w.d.ID, Thread: w.d.ID, Kind: email.KindColleague,
+		Subject: textcut.Within(w.d.Subject, maxSubject)}}
 	w.party(&r, to)
 	before := Pick{Column: ColumnWriter, Key: r.Keys.Writer, States: []email.State{email.StateRewrite}}
 	if to.Who == email.WhoOutsider {
@@ -183,7 +213,8 @@ func (w *writing) unasked() (email.Standing, error) {
 		return email.Standing{}, err
 	}
 	for _, o := range rows {
-		if o.State == email.StateRewrite && o.Kind == r.Kind && o.Keys.Agent == w.d.Agent {
+		if o.State == email.StateRewrite && o.Keys.Agent == w.d.Agent && replaces(r, o) {
+			w.party(&o, to)
 			return w.save(o)
 		}
 	}
@@ -196,14 +227,23 @@ func (w *writing) unasked() (email.Standing, error) {
 	return w.first(r)
 }
 
-// unanswered is whether the last first email to somebody still waits for an answer. rows
-// are all emails to and from him, the newest first. What the check stopped is none.
+// replaces is whether r is the new words of o, an email that nobody asked for either and whose
+// check wants other ones. It is to the same address, which a plus tag or the next holder of a
+// seat makes another one. To an outsider there is only one such email. To a colleague there can
+// be many, and one with another subject is about something else.
+func replaces(r, o Row) bool {
+	return o.Kind == r.Kind && o.Keys.Address == r.Keys.Address && (r.Kind == email.KindFirst || o.Subject == r.Subject)
+}
+
+// unanswered is whether the last first email to somebody still waits for an answer, or for
+// other words of its agent. rows are all emails to and from him, the newest first. What the
+// check stopped is no answer.
 func unanswered(rows []Row) bool {
 	for _, r := range rows {
 		if !r.Out && r.Kind == email.KindMail && r.Word == email.WordFine && r.State != email.StateChecked {
 			return false
 		}
-		if r.Kind == email.KindFirst && standsThere(r) {
+		if r.Kind == email.KindFirst && (standsThere(r) || r.State == email.StateRewrite) {
 			return true
 		}
 	}
@@ -216,13 +256,13 @@ func (w *writing) first(r Row) (email.Standing, error) {
 	scopes := []struct {
 		counter
 		most int
-	}{{counter{coord.OrgScope, CounterFirst}, firstByCompany}, {counter{agentScope(w.d.Agent), CounterFirst}, firstByAgent}}
+	}{{counter{coord.OrgScope, CounterFirst}, firstByCompany}, {counter{scopeOf(w.d.Agent), CounterFirst}, firstByAgent}}
 	for _, c := range scopes {
 		t, err := w.tally(c.counter)
 		if err != nil {
 			return email.Standing{}, err
 		}
-		if room := w.l.budget(LimitFirst, t, 0, aDay(c.most)); room.May != email.MayYes {
+		if room := w.l.fits(LimitFirst, t, 0, aDay(c.most)); room.May != email.MayYes {
 			return email.Standing{Room: room}, nil
 		}
 	}
@@ -230,37 +270,20 @@ func (w *writing) first(r Row) (email.Standing, error) {
 	if err != nil || s.State == "" {
 		return s, err
 	}
-	for _, c := range scopes {
-		if err := w.add(c.counter); err != nil {
-			return email.Standing{}, err
-		}
-	}
-	return s, nil
+	return s, w.add(CounterFirst, []string{"", w.d.Agent}, false)
 }
 
 // save puts the draft into r, a new row or the one of a draft whose agent was asked for
 // other words, and has it checked.
 func (w *writing) save(r Row) (email.Standing, error) {
-	r.Agent, r.Out, r.Keys.Agent = w.d.Agent, true, w.d.Agent
-	promises, err := w.promises(r)
-	if err != nil {
-		return email.Standing{}, err
-	}
-	size, room := bodySize(w.d.Body), roomy
-	if len(promises) == 0 {
-		// What somebody waits for always goes. Anything else needs room, now or soon.
-		if room, err = w.unpromised(r); err != nil || room.May == email.MayNo {
-			return email.Standing{Room: room}, err
-		}
-		if space, err := w.toStore(size, false); err != nil || space.May != email.MayYes {
-			return email.Standing{Room: space}, err
-		}
+	r.Agent, r.Out, r.Keys.Agent, r.At = w.d.Agent, true, w.d.Agent, w.l.Now
+	size := bodySize(w.d.Body)
+	room, saved, err := w.roomFor(r, size)
+	if err != nil || !saved {
+		return email.Standing{Room: room}, err
 	}
 	if w.d.Subject != "" {
 		r.Subject = textcut.Within(w.d.Subject, maxSubject)
-	}
-	if r.At.IsZero() {
-		r.At = w.l.Now
 	}
 	if r.Return.Domain() != w.l.Domain { // it is new, or of a domain that the company has no longer
 		if r.Return, err = w.returnAddress(r.ID); err != nil {
@@ -275,9 +298,6 @@ func (w *writing) save(r Row) (email.Standing, error) {
 	if err := w.file(&r, size); err != nil {
 		return email.Standing{}, err
 	}
-	if err := w.has(r); err != nil {
-		return email.Standing{}, err
-	}
 	r.Word, r.Asked, r.Silent, r.Reason, r.By, r.Claims, r.Due = "", time.Time{}, 0, "", "", 0, w.l.Now
 	if err := w.step(&r, email.StateChecking); err != nil {
 		return email.Standing{}, err
@@ -287,22 +307,53 @@ func (w *writing) save(r Row) (email.Standing, error) {
 	return s, nil
 }
 
-// has notes that the agent has what its run was given, also where the word that it was
-// woken has not come yet: that may take longer than the agent does to answer.
-func (w *writing) has(r Row) error {
-	for _, id := range slices.Concat([]uuid.UUID{r.Answers}, w.d.Given) {
-		in, found, err := w.row(id)
-		if err != nil {
-			return err
-		}
-		if !found || in.State != email.StateAccepted || !in.Holds() || in.Thread != r.Thread || in.Keys.Agent != r.Keys.Agent {
-			continue
-		}
-		if err := w.handed(&in); err != nil {
-			return err
+// roomFor is whether there is room for r, now or soon, and whether r is saved. What somebody
+// waits for goes on its place, which is good for one answer. Anything else needs room in the
+// budgets, where it can wait for the next day, and at once in the store and in its thread: for
+// an outsider no more answers are saved than he may get in a day.
+func (w *writing) roomFor(r Row, bytes int64) (room email.Room, saved bool, err error) {
+	placed, err := w.placed(r)
+	if err != nil || placed {
+		return roomy, placed, err
+	}
+	if room, err = w.toSend(w.d.Agent, false); err != nil || room.May == email.MayNo {
+		return room, false, err
+	}
+	atOnce, err := w.toStore(bytes, false)
+	if err == nil && atOnce.May == email.MayYes && r.Kind == email.KindAnswer {
+		atOnce, err = w.threadRoom(r.Thread, r.Party.Who, w.isToGo(r.ID))
+	}
+	if err != nil || atOnce.May != email.MayYes {
+		return atOnce, false, err
+	}
+	return room, true, nil
+}
+
+// placed is whether r goes on the place of an email that no other answer is under way for.
+func (w *writing) placed(r Row) (bool, error) {
+	promises, err := w.promises(r)
+	if err != nil {
+		return false, err
+	}
+	for _, in := range promises {
+		under, underErr := w.underWay(in, r.ID)
+		if underErr != nil || !under {
+			return underErr == nil, underErr
 		}
 	}
-	return nil
+	return false, nil
+}
+
+// isToGo is whether an answer other than but is still to go for a row of a thread: one that is
+// saved, or one that somebody waits for and nobody has written.
+func (w *writing) isToGo(but uuid.UUID) func(r Row) (bool, error) {
+	return func(r Row) (bool, error) {
+		if r.Out {
+			return r.ID != but && r.Sent.IsZero() && slices.Contains(unsent, r.State), nil
+		}
+		drafts, err := w.drafts(r)
+		return r.Holds() && len(drafts) == 0, err
+	}
 }
 
 // bodySize is what the file of an email that goes out takes.
@@ -349,10 +400,10 @@ func Close(v View, l Limits, id uuid.UUID, noMail bool) (Change, error) {
 }
 
 func (d *decision) closeOne(in Row) error {
-	if under, err := d.underWay(in.ID, uuid.Nil); err != nil || under {
+	if under, err := d.underWay(in, uuid.Nil); err != nil || under {
 		return err
 	}
-	drafts, err := d.drafts(in.ID)
+	drafts, err := d.drafts(in)
 	if err != nil {
 		return err
 	}

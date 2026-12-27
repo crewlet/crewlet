@@ -1,10 +1,12 @@
 package booktest
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
+	_ "time/tzdata" // the zone of a case, on a machine that knows none
 
 	"github.com/google/uuid"
 
@@ -26,9 +28,13 @@ var wayCases = []suiteCase{
 	{"WhatMustWaitHidesNothingBehindIt", whatMustWaitHidesNothing},
 	{"AClockThatRanAheadStrandsNoEmail", aClockThatRanAhead},
 	{"AClockThatRanAheadClosesNothing", aClockThatRanAheadClosesNothing},
+	{"ADayIsUsedUpOnce", aDayIsUsedUpOnce},
 	{"AStepBelongsToOneClaim", aStepBelongsToOneClaim},
 	{"AnAnswerThatWaitsIsHeard", anAnswerThatWaitsIsHeard},
 	{"ASystemWaitsForNoAnswer", aSystemWaitsForNoAnswer},
+	{"NobodyGoesOnWhereAnEmailIsHeld", nobodyGoesOnWhereAnEmailIsHeld},
+	{"NobodyIsToldOfTheSentence", nobodyIsToldOfTheSentence},
+	{"OfAStrangersNameAndSubjectALineIsKept", aLineOfTheirsIsKept},
 	{"AnAutomaticReplyIsALineAndNothingElse", anAutomaticReplyIsALine},
 	{"AnEmailIsTriedForFiveDays", anEmailIsTriedForFiveDays},
 	{"AnEmailFromAnOldDomainNeverLeaves", anEmailFromAnOldDomainNeverLeaves},
@@ -179,7 +185,7 @@ func everyRowNotAtRestIsDue(w *world) {
 		w.Helper()
 		for _, m := range w.list(email.Filter{}) {
 			seen[m.State] = true
-			left := m.Due.Unix() - w.time().Unix()
+			left := m.Due.Sub(w.time()) //fixedwait:stated the clock of the book, which the case sets
 			switch {
 			case slices.Contains(atRest, m.State):
 				if !m.Due.IsZero() {
@@ -187,8 +193,8 @@ func everyRowNotAtRestIsDue(w *world) {
 				}
 			case m.Due.IsZero() && !slices.Contains([]email.State{email.StateStopped, email.StateUndelivered, email.StateUnsure, email.StateDropped}, m.State):
 				w.Errorf("an email that is %s is never due", m.State)
-			case left > int64((24*time.Hour)/time.Second):
-				w.Errorf("an email that is %s is due only in %d seconds", m.State, left)
+			case left > 24*time.Hour:
+				w.Errorf("an email that is %s is due only in %s", m.State, left)
 			}
 		}
 	}
@@ -398,6 +404,17 @@ func aClockThatRanAhead(w *world) {
 		}
 	}
 
+	// It comes first among all that is due, since each step puts it right.
+	w.newDay()
+	w.pass(ahead)
+	wrong := w.taken(eve, "maya")
+	w.pass(-ahead)
+	w.taken(tom, "maya")
+	w.pass(time.Hour)
+	if due := w.due(email.Ripe{Most: 1}); len(due) != 1 || due[0].ID != wrong.ID {
+		w.Error("what a wrong clock dated waits until nothing else is due")
+	}
+
 	// A clock that is wrong by an hour or two, as after a start with another time zone.
 	w.pass(3 * time.Hour)
 	soon := w.taken(eve, "maya")
@@ -446,6 +463,68 @@ func aClockThatRanAheadClosesNothing(w *world) {
 	}
 	if u := w.used("", book.CounterSent, period.Day); u.Ceiling != 60 {
 		w.Errorf("after three days on which it sent, the domain may send %d", u.Ceiling)
+	}
+}
+
+// A DAY'S BUDGET IS THERE ONCE, whatever a clock does around midnight. What one that is some
+// seconds ahead has counted in the new day counts in it, and a day of 25 hours that is used up
+// is no longer than a day.
+func aDayIsUsedUpOnce(w *world) {
+	w.set(func(l *book.Limits) { l.Received = day(3) })
+	w.pass(15*time.Hour + 10*time.Second) // ten seconds into Tuesday
+	for range 3 {
+		w.taken(person("ada"), "maya")
+	}
+	w.pass(-30 * time.Second)
+	for _, moment := range []string{"before midnight, by another clock", "after it"} {
+		if s := w.look(w.mail(person("ada"), "maya")); s.Room.May != email.MayLater || s.Room.Limit != book.LimitReceived {
+			w.Errorf("%s the new day's budget is there again: %s", moment, words(s))
+		}
+		w.pass(30 * time.Second)
+	}
+
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	w.must(err, "a zone in which clocks are set back")
+	w.at(time.Date(2027, time.October, 31, 0, 10, 0, 0, berlin))
+	for range 3 {
+		w.taken(person("ada"), "maya")
+	}
+	if s := w.look(w.mail(person("ada"), "maya")); s.Room.May != email.MayLater || s.Room.Until.IsZero() {
+		w.Errorf("at the beginning of a day of 25 hours that is used up: %s", words(s))
+	}
+}
+
+// Whoever wrote what is held is an attacker or a spammer, and no agent is shown it. So his next
+// email, which names that one, goes on nowhere.
+func nobodyGoesOnWhereAnEmailIsHeld(w *world) {
+	a := w.mail(eve, "maya")
+	a.Postmaster = true
+	held := w.take(says(a, email.WordSpam))
+	next := w.mail(eve, "maya")
+	next.Refers = []string{a.MessageID}
+	if m := w.accepted(w.take(fine(next))); m.Thread == w.message(held.ID).Thread {
+		w.Error("an email goes on in the thread of one that is held")
+	}
+}
+
+// No agent wrote the fixed sentence, so none is told that it did not arrive.
+func nobodyIsToldOfTheSentence(w *world) {
+	in := w.taken(tom, "maya")
+	w.check(w.written(w.draft(in)), email.WordStop)
+	said := w.sentences(in.ID)[0]
+	_, by := w.claim(said.ID)
+	w.end(said.ID, by, email.Outcome{State: email.StateUndelivered, Reason: "no"})
+	if m := w.message(said.ID); m.State != email.StateUndelivered || !m.Due.IsZero() {
+		w.Errorf("a sentence that came back is %q, and due %s", m.State, m.Due)
+	}
+}
+
+// Whoever writes chooses how long his name and his subject are.
+func aLineOfTheirsIsKept(w *world) {
+	long := w.mail(eve, "maya")
+	long.Subject, long.Writer.Name = strings.Repeat("s", 2000), strings.Repeat("n", 2000)
+	if m := w.accepted(w.take(fine(long))); len(m.Subject) != 255 || len(m.Party.Name) != 255 {
+		w.Errorf("of a subject and a name of 2,000 bytes %d and %d are kept", len(m.Subject), len(m.Party.Name))
 	}
 }
 
@@ -551,7 +630,7 @@ func anAutomaticReplyIsALine(w *world) {
 	if other := w.answered(w.taken(tom, "maya")); other.Return == ours.Return || other.Return.Domain() != domain {
 		w.Errorf("two emails have the return address %q", ours.Return)
 	}
-	if _, err := w.book.Returned(w.Context(), address("engine.aaaaaaaaaaaaaaaaaaaaaaaaaa@"+domain)); err != email.ErrNobody {
+	if _, err := w.book.Returned(w.Context(), address("engine.aaaaaaaaaaaaaaaaaaaaaaaaaa@"+domain)); !errors.Is(err, email.ErrNobody) {
 		w.Errorf("an invented return address: %v, want nobody", err)
 	}
 
@@ -571,8 +650,8 @@ func anAutomaticReplyIsALine(w *world) {
 		if b, err := w.book.Body(w.Context(), m.ID); err != nil || b.Text != "" {
 			w.Errorf("%s: its text is kept: %v", a.Kind, err)
 		}
-		if s := w.write(w.draft(m)); s.State != "" || s.Reason != book.ReasonNotYours {
-			w.Errorf("%s is answered: %s", a.Kind, words(s))
+		if answer := w.write(w.draft(m)); answer.State != "" || answer.Reason != book.ReasonNotYours {
+			w.Errorf("%s is answered: %s", a.Kind, words(answer))
 		}
 		if twice := w.take(again(a)); twice.ID != s.ID {
 			w.Errorf("%s: brought again it is another row", a.Kind)
@@ -582,6 +661,18 @@ func anAutomaticReplyIsALine(w *world) {
 		w.Errorf("they were counted as received: %d", now-received)
 	}
 	w.is(ours.ID, email.StateDelivered)
+
+	// A notice about an email that somebody erased meanwhile has nobody left to tell. Its
+	// server hears yes, or it would bring it for days.
+	if _, err := w.book.Delete(w.Context(), email.Filter{Address: tom.Address}); err != nil {
+		w.Fatal(err)
+	}
+	late := w.mail(email.Party{Who: email.WhoOutsider})
+	late.Kind, late.To, late.With = email.KindReturned, []email.Target{{Returned: ours.ID}}, ""
+	rows := len(w.list(email.Filter{}))
+	if s := w.take(late); s.State != email.StateClosed || len(w.list(email.Filter{})) != rows {
+		w.Errorf("a notice about an erased email is %s", words(s))
+	}
 }
 
 // An email is tried after 5, 15 and 30 minutes, 1 and 2 hours, and then every three, 44
@@ -616,8 +707,8 @@ func anEmailIsTriedForFiveDays(w *world) {
 		}
 		w.pass(wait)
 	}
-	if days := float64(w.time().Unix()-begun.Unix()) / (24 * 3600); days < 4.5 || days > 5 {
-		w.Errorf("it was given up after %.1f days", days)
+	if tried := w.time().Sub(begun); tried < 4*24*time.Hour+12*time.Hour || tried > 5*24*time.Hour { //fixedwait:stated the clock of the book
+		w.Errorf("it was given up after %s", tried)
 	}
 	if !w.isDue(id) {
 		w.Error("its agent is not told")
@@ -630,18 +721,18 @@ func anEmailIsTriedForFiveDays(w *world) {
 	// A server that dies at each try ends none of them, and whoever comes next finds that
 	// there were enough. If a copy may have arrived, nobody says that none did.
 	for state, leaves := range map[email.State]bool{email.StateUndelivered: false, email.StateUnsure: true} {
-		id := w.written(w.draft(w.taken(tom, "maya")))
-		w.check(id, email.WordSend)
+		ends := w.written(w.draft(w.taken(tom, "maya")))
+		w.check(ends, email.WordSend)
 		for try := range 44 {
-			_, by := w.claim(id)
+			_, by := w.claim(ends)
 			if leaves && try == 7 {
-				w.must(w.book.Ahead(w.Context(), id, by), "the last bytes")
+				w.must(w.book.Ahead(w.Context(), ends, by), "the last bytes")
 			}
 			w.pass(3 * time.Hour)
 		}
-		w.lost(errOf(w.book.Claim(w.Context(), id, "one more")), "a 45th try")
-		if m := w.message(id); m.State != state || !w.isDue(id) {
-			w.Errorf("after 44 tries that nobody ended it is %q, want %q, and its agent is told: %v", m.State, state, w.isDue(id))
+		w.lost(errOf(w.book.Claim(w.Context(), ends, "one more")), "a 45th try")
+		if m := w.message(ends); m.State != state || !w.isDue(ends) {
+			w.Errorf("after 44 tries that nobody ended it is %q, want %q, and its agent is told: %v", m.State, state, w.isDue(ends))
 		}
 	}
 

@@ -5,6 +5,11 @@ import "time"
 // The figures of the book, each with its reason. "Nobody has measured it" marks one that
 // was chosen without a figure from outside, and that a company's own mail may prove wrong.
 
+// pageSize is how many due rows are read at once: more than are due at one moment in a company
+// that receives a few hundred emails a day, so one question is enough as a rule. What can't
+// go now is passed over, and hides nothing behind it. Nobody has measured it.
+const pageSize = 64
+
 // How long somebody waits, and how long a step may take.
 const (
 	// AnswerWithin is when whoever wrote has to have heard something. Their own mail server
@@ -42,8 +47,8 @@ const (
 var wakesAgain = []time.Duration{time.Hour, 4 * time.Hour, 12 * time.Hour}
 
 // waits is the time from one try to deliver an email to the next, the last one for all that
-// follow. RFC 5321 (section 4.5.4.1) asks for half an hour; the three shorter ones are for
-// servers that turn away whoever they have not seen before, for a few minutes.
+// follow. RFC 5321 (section 4.5.4.1) asks for half an hour at least; the two shorter ones are
+// for servers that turn away whoever they have not seen before, for a few minutes.
 var waits = []time.Duration{5 * time.Minute, 15 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour, 3 * time.Hour}
 
 // How often something is tried.
@@ -82,18 +87,22 @@ const (
 // When a writer is shut out.
 const (
 	// stoppedEmails different ones that the check stopped within stoppedWithin shut their
-	// writer out for [ShutOutFor]. One may be a mistake of the models, and three are not.
+	// writer out for [ShutOutFor]. One may be a mistake of the models, and three judgements
+	// are not. Nobody has measured the three figures.
 	stoppedEmails = 3
 	stoppedWithin = 30 * 24 * time.Hour
-	// ShutOutFor is how long that lasts.
+	// ShutOutFor is how long that lasts: longer than a server brings an email again, so what
+	// is refused in it comes back to its writer, and short enough that a person who was shut
+	// out by mistake can write again.
 	ShutOutFor = 7 * 24 * time.Hour
 )
 
-// The limits of one day, beside the company's own budgets.
+// The limits of one day, beside the company's own budgets. Nobody has measured any of them.
 const (
 	// A person who writes to an agent and waits for its answers writes a handful of emails
-	// a day. A colleague or a system may well send more, and a hundred is one in a minute
-	// of a loop that nobody noticed.
+	// a day. A colleague or a system may well send more. A hundred is half of what a company
+	// receives in a day where it sets no budget (internal/config), so a program that writes
+	// in a loop leaves the others the rest.
 	fromOutsider = 5
 	fromKnown    = 100
 	// fromUnknownDomain is for everybody at a domain that nobody of the company has had to
@@ -107,14 +116,16 @@ const (
 	firstByCompany = 20
 	// maxLines is how many rows of what no model read are kept: refused by a rule, an
 	// automatic reply, a notice of failure. A stranger causes them at no cost, and each is a
-	// record on a log that may be no larger than 64 MiB. Nobody has measured it.
+	// record on a log that may be no larger than 64 MiB.
 	maxLines = 1000
 )
 
 // A domain that begins to send is watched by the large mail services, and one that sends
-// a thousand emails on its first day looks taken over. It starts with slowStart a day and
-// may send half as many more after every slowDays days on which it sent, until that is
-// slowTop. From then on the company's own budget counts alone.
+// a thousand emails on its first day looks taken over: Google says to begin low and that
+// "immediately doubling" may be held back (support.google.com/mail/answer/81126), and senders
+// of newsletters raise by at most a half at a time. It starts with slowStart a day and may send
+// half as many more after every slowDays days on which it sent, until that is slowTop. From
+// then on the company's own budget counts alone. Nobody has measured the three.
 const (
 	slowStart = 50
 	slowDays  = 3
@@ -136,7 +147,8 @@ const (
 	maxSubject = 255
 	maxName    = 255
 	// maxRefers is what the ids of the thread before an email may come to together: what
-	// one header line may hold (RFC 5322 section 2.1.1), since the answer names them on one.
+	// one header line may hold (RFC 5322 section 2.1.1). An answer names the email itself
+	// behind them, so whoever writes its line cuts it to its length once more.
 	maxRefers = 998
 	// maxNamed is how many of the ids an email names are looked up, the last ones: a mail
 	// program names the email it answers last. It is as many as are read of one line
