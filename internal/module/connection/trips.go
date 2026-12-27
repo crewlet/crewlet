@@ -45,11 +45,7 @@ func (c *Connection) traveller(reads Reads, t Trip) (ask.Member, error) {
 	if reads.Asker == nil {
 		return ask.Member{}, c.noProgram()
 	}
-	want := c.agents()[t.Agent.Handle].want
-	if len(want.Grants) > 0 {
-		want.Grants = seataccess.LiveGrants(want.Grants, t.Fleet)
-	}
-	return c.member(t.Agent, want, t.Record), nil
+	return c.member(t.Agent, c.wanted(t.Agent.Handle, t.Fleet), t.Record), nil
 }
 
 // SetOut has the module's program say where somebody who leaves on t goes, with state to
