@@ -60,7 +60,7 @@ func TestATakenRunKnowsTheBriefOfABrowserAPersonCanTake(t *testing.T) {
 			ready := sandbox.BrowserOutcome{}
 			ready.Record.State, ready.Record.ChromiumMajor = browser.EnsureReady, major
 			file := filepath.Join(t.TempDir(), "system.md")
-			if err := os.WriteFile(file, []byte(ready.Brief(nil, leads)), 0o600); err != nil {
+			if err := os.WriteFile(file, []byte(ready.Brief(nil, sandbox.AskBrief{Leads: leads})), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if told, err := toldOfTakes(codingArgs{systemFile: file}); err != nil || told != want {
