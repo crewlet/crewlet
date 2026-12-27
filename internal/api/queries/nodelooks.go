@@ -9,13 +9,15 @@ import (
 
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/nodelog"
 )
 
-// NodeLogs is what each node of the fleet logged, by the copy each keeps itself — see
-// [engine.FleetNodes.Log]. A node that can't be asked is [ErrNotFound] or [ErrUnavailable].
-type NodeLogs interface {
+// NodeLooks is what goes on inside each node of the fleet, as the node itself says it — see
+// [engine.FleetNodes]. A node that can't be asked is [ErrNotFound] or [ErrUnavailable].
+type NodeLooks interface {
 	NodeLog(ctx context.Context, node string, q nodelog.Query) (nodelog.Answer, error)
+	NodePrograms(ctx context.Context, node string) (machine.Programs, error)
 }
 
 // NodeLog is what one node logged in a window.
@@ -24,11 +26,39 @@ type NodeLog struct {
 	nodelog.Answer
 }
 
-// nodeLog answers `node_log`: what `node=` logged, as [NodeLogQuery] reads the rest.
-func (s Sources) nodeLog(ctx context.Context, p Params) (any, error) {
+// NodePrograms is what runs on one node's machine.
+type NodePrograms struct {
+	Node string `json:"node"`
+	machine.Programs
+}
+
+// nodePrograms answers `node_programs`: what runs on the machine of `node=`, and how much of it each program takes.
+func (s Sources) nodePrograms(ctx context.Context, p Params) (any, error) {
+	node, err := nodeAsked(p)
+	if err != nil {
+		return nil, err
+	}
+	says, err := s.NodeLooks.NodePrograms(ctx, node)
+	if err != nil {
+		return nil, err
+	}
+	return NodePrograms{Node: node, Programs: says}, nil
+}
+
+// nodeAsked is the node that p names.
+func nodeAsked(p Params) (string, error) {
 	node := strings.TrimSpace(p.String("node"))
 	if node == "" {
-		return nil, badParams("node", node, nil)
+		return "", badParams("node", node, nil)
+	}
+	return node, nil
+}
+
+// nodeLog answers `node_log`: what `node=` logged, as [NodeLogQuery] reads the rest.
+func (s Sources) nodeLog(ctx context.Context, p Params) (any, error) {
+	node, err := nodeAsked(p)
+	if err != nil {
+		return nil, err
 	}
 	q, err := NodeLogQuery(p)
 	if err != nil {
@@ -38,7 +68,7 @@ func (s Sources) nodeLog(ctx context.Context, p Params) (any, error) {
 	// no more than it.
 	by, how := iam.From(ctx)
 	q.Sentences = how != iam.Resolved || by.Kind == iam.KindEngine
-	says, err := s.NodeLogs.NodeLog(ctx, node, q)
+	says, err := s.NodeLooks.NodeLog(ctx, node, q)
 	if err != nil {
 		return nil, err
 	}

@@ -1007,8 +1007,8 @@ const (
 	// CodeNodeSettingsNothingToKeep is a node that waits for nobody to have it keep a change. 409.
 	CodeNodeSettingsNothingToKeep Code = "node_settings_nothing_to_keep"
 
-	// CodeNodeLogUnread is a node that couldn't read the copy it keeps of its log. 503.
-	CodeNodeLogUnread Code = "node_log_unread"
+	// CodeNodeUnread is a node that couldn't read what it was asked of itself, as its log. 503.
+	CodeNodeUnread Code = "node_unread"
 
 	// THE WAKE FEEDS' DEAD LETTERS: an operator's discard of one entry under
 	// /feeds/dead-letters. Refusals carry `detail` and `hint` (`crewlet feeds
@@ -1708,7 +1708,7 @@ var codes = map[Code]string{
 	CodeNodeSettingsNothingToKeep: "That node isn't waiting to be told to keep a change of " +
 		"its settings.",
 
-	CodeNodeLogUnread: "That node couldn't read its own copy of its log. The detail says why.",
+	CodeNodeUnread: "That node couldn't read what it was asked of itself. The detail says why.",
 
 	CodeDeadLetterInvalid: "That is not a dead letter's id, so nothing was " +
 		"discarded. Name the entry by the id the dead-letter listing shows.",

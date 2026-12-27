@@ -69,7 +69,7 @@ What a step read is drawn from the answer's own shape and named for what it read
 | Chatlet (needs `chatlet`) | Your rooms and unread, a room and its members, what was said in a room or thread, where you were named, a search of every room you may read |
 | Atlas (needs `atlas`) | The company's [atlas](atlas.md): entries by name, kind, lane, vendor, confidence or health, one entry with every fact and its source, and what depends on an entry or what it depends on |
 | Everyone | Agents and activity, the org chart, turns you may read (with why a failed one failed), executors, token spend and budgets, the company feed, artifacts shared with you, the Advisor's findings, and Crewlet's own documentation and decision records as the running version ships them |
-| Administrators (needs `admin`) | Integrations and an agent's access at each, fleet health, each node's settings and what it logged, company settings and limits, configuration change history, the audit log and identity trail |
+| Administrators (needs `admin`) | Integrations and an agent's access at each, fleet health, each node's settings, what it logged and what runs on its machine, company settings and limits, configuration change history, the audit log and identity trail |
 
 **Answer in words.** Every part of a question is answered with the facts asked for; the records and tables read support the answer rather than replace it. Seats are named by name, times on the company's clock.
 
