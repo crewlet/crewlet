@@ -124,23 +124,23 @@ func judged(ctx context.Context, err error) (outcome, string) {
 // tell has the log say how a process ended that nobody told to. Each line comes once a
 // minute at most, since a stranger can bring one about as often as he sends an email.
 func (s *Server) tell(job Job, how outcome, why string) {
-	line := map[outcome]string{
-		outcome(WhyLied): "email_worker_lied", outcome(WhyCrashed): "email_worker_lost", outcomeKilled: "email_worker_lost",
-		outcome(WhyOutOfRoom): "email_worker_ended", outcome(WhyOutOfTime): "email_worker_ended",
-		outcomeNotStarted: "email_worker_not_started", outcomeNotHeld: "email_lock_open",
-	}[how]
-	if line == "" {
-		return
-	}
-	untold, now := s.lines.now(line+" "+string(job), time.Now())
+	untold, now := s.lines.now(string(job)+" "+string(how), time.Now())
 	if !now {
 		return
 	}
-	say := log.Error
-	if line == "email_worker_ended" {
-		say = log.Warn // which is what the limits are there for
+	switch how {
+	case outcome(WhyLied):
+		log.Error("email_worker_lied", "job", job, "why", why, "untold", untold)
+	case outcome(WhyCrashed), outcomeKilled:
+		log.Error("email_worker_lost", "job", job, "why", why, "untold", untold)
+	case outcome(WhyOutOfRoom), outcome(WhyOutOfTime):
+		// Which is what the limits are there for.
+		log.Warn("email_worker_ended", "job", job, "why", why, "untold", untold)
+	case outcomeNotStarted:
+		log.Error("email_worker_not_started", "job", job, "why", why, "untold", untold)
+	case outcomeNotHeld:
+		log.Error("email_lock_open", "job", job, "why", why, "untold", untold)
 	}
-	say(line, "job", job, "why", why, "untold", untold)
 }
 
 // often is how long a line stands for all that are like it.

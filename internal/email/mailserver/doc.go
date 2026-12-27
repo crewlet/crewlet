@@ -15,14 +15,14 @@
 //
 // # What is on which side
 //
-// The engine opens no email. It holds the file, opens the connections, asks the DNS, keeps
-// the time, and judges. What it still reads of a stranger's itself is what a DNS server
-// answers, by Go's own reader, and what these processes say.
+// The engine opens no email. It holds the file, opens the connections, asks the DNS, and
+// judges. What it still reads of a stranger's itself is what a DNS server answers, by Go's own
+// reader, and what these processes say.
 //
-// A process gets the email, how it came, and answers from the DNS, all of it a stranger's
-// anyway, or one email to deliver, which its receiver is to read. NO KEY, NO PASSWORD, NO
-// ENVIRONMENT AND NO FILE REACHES ONE. The first message of its channel says what it is there
-// for ([order]), and there is no second one.
+// A process gets the email, how it came, and what the DNS says, all of it a stranger's anyway,
+// or one email to deliver, which its receiver is to read. NO KEY, NO PASSWORD, NO ENVIRONMENT
+// AND NO FILE REACHES ONE. The first message of its channel says what it is there for
+// ([order]), and it does nothing else.
 //
 // # Nothing they say is believed
 //
@@ -32,10 +32,10 @@
 // [mailread.Message.Validate], [smtptalk.Result.Valid]). ONE THING THAT COULD NOT BE SO ENDS
 // THE PROCESS, and what it said before counts for nothing.
 //
-// A lie that could be so cannot be told from the truth. So this is what somebody has who got
-// in, and no more: with a proof, another writer for this one email, his own; with a reading,
-// another text for it; with a delivery, the one email that was to go out, the talk with the
-// one server it goes to, and the word on what became of it.
+// A lie that could be so cannot be told from the truth, so this is what somebody who got in
+// can still do. In a proof he can name another writer for the email that he sent, and in a
+// reading another text. In a delivery he has the one email that was to go out, the talk with
+// the one server it goes to, and the word on what became of it.
 //
 // # Whose fault an end is
 //

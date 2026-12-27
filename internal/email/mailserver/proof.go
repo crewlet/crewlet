@@ -175,7 +175,7 @@ func (a answer) long() bool {
 }
 
 // isAsked is whether name is as mailproof asks for one: in lower case, with a dot behind each
-// part.
+// part, and no longer than a name can be (253 characters by RFC 1035, and that last dot).
 func isAsked(name string) bool {
 	return len(name) <= 254 && strings.HasSuffix(name, ".") && !strings.Contains("."+name, "..") &&
 		!strings.ContainsFunc(name, func(r rune) bool {
