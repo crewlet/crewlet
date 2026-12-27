@@ -68,6 +68,14 @@ var hiding = []struct {
 		`<p style="display:none;display:nonsense">SECRET</p>`, `<p style="display:none;display:block">SECRET</p>`,
 	},
 	{
+		"an important line counts for more than the one behind it", mailread.SignNotShown,
+		`<p style="display:none!important;display:block">SECRET</p>`, `<p style="display:none;display:block ! important">SECRET</p>`,
+	},
+	{
+		"an element of a name that nobody knows", mailread.SignNotShown,
+		`<our-b hidden>SECRET</our-b>`, `<our-b hidden></our-b>SECRET`,
+	},
+	{
 		"the attribute hidden", mailread.SignNotShown,
 		`<p hidden>SECRET</p>`, `<p hidden style="display:block">SECRET</p>`,
 	},
@@ -86,6 +94,10 @@ var hiding = []struct {
 	{
 		"a class", mailread.SignNotShown,
 		`<style>.x{display:none}</style><p class="a x b">SECRET</p>`, `<style>.y{display:none}</style><p class="a x b">SECRET</p>`,
+	},
+	{
+		"a class with an escape", mailread.SignNotShown,
+		`<style>.\78 {display:none}</style><p class=x>SECRET</p>`, `<style>.\79 {display:none}</style><p class=x>SECRET</p>`,
 	},
 	{
 		"several classes in another order", mailread.SignNotShown,
@@ -142,14 +154,46 @@ var hiding = []struct {
 		`<style>#x{display:block}p.x{display:none}</style><p class=x id=x>SECRET</p>`,
 	},
 	{
+		"an element counts for more than any", mailread.SignNotShown,
+		`<style>p{visibility:hidden}*{visibility:visible}</style><p>SECRET</p>`,
+		`<style>p{visibility:visible}*{visibility:hidden}</style><p>SECRET</p>`,
+	},
+	{
+		"a rule in a rule", mailread.SignNotShown,
+		`<style>p{b{display:block}display:none}</style><p>SECRET</p>`, `<style>p{b{display:none}display:block}</style><p>SECRET</p>`,
+	},
+	{
 		"an important rule counts for more than the element's own style", mailread.SignNotShown,
 		`<style>p{display:none!important}</style><p style="display:block">SECRET</p>`,
 		`<style>p{display:none}</style><p style="display:block">SECRET</p>`,
 	},
 	{
 		"a rule for a screen", mailread.SignNotShown,
-		`<style>@media only screen and (min-width:600px){p{display:none}}</style><p>SECRET</p>`,
-		`<style>@media only screen and (max-width:480px){p{display:none}}@media print{p{display:none}}</style><p>SECRET</p>`,
+		"<style>@media only screen\r\n\tand (min-width: 600px){p{display:none}}</style><p>SECRET</p>",
+		`<style>@media only screen and (max-width: 480px){p{display:none}}@media print{p{display:none}}</style><p>SECRET</p>`,
+	},
+	{
+		"a rule for a screen that is not large", mailread.SignNotShown,
+		`<style>@media (max-width:2000px){p{display:none}}</style><p>SECRET</p>`,
+		`<style>@media screen and(min-width:1px){p{display:none}}</style><p>SECRET</p>`,
+	},
+	{
+		"a rule for light colors", mailread.SignNotShown,
+		`<style>@media (prefers-color-scheme:light){p{display:none}}</style><p>SECRET</p>`,
+		`<style>@media (prefers-color-scheme:dark){p{display:none}}</style><p>SECRET</p>`,
+	},
+	{
+		"a rule for all but paper", mailread.SignNotShown,
+		`<style>@media not print{p{display:none}}</style><p>SECRET</p>`, `<style>@media not screen{p{display:none}}</style><p>SECRET</p>`,
+	},
+	{
+		"a rule in a layer", mailread.SignNotShown,
+		`<style>@layer a{p{display:none}}</style><p>SECRET</p>`, `<style>@keyframes a{p{display:none}}</style><p>SECRET</p>`,
+	},
+	{
+		"a sheet as Word writes one", mailread.SignNotShown,
+		"<style>\r\n<!--\r\n /* Styles */\r\n p\r\n\t{display:none;}\r\n-->\r\n</style><p>SECRET</p>",
+		"<style>\r\n<!--\r\n /* p{display:none} */\r\n p\r\n\t{margin:0cm;}\r\n-->\r\n</style><p>SECRET</p>",
 	},
 	{
 		"a sheet for a screen", mailread.SignNotShown,
@@ -190,7 +234,7 @@ var hiding = []struct {
 	},
 	{
 		"opacity as a filter", mailread.SignTransparent,
-		`<p style="filter:opacity(0)">SECRET</p>`, `<p style="filter:opacity(1)">SECRET</p>`,
+		`<p style="filter:contrast(2) opacity(0);filter:opacity(x)">SECRET</p>`, `<p style="filter:opacity(0);filter:opacity( 90% )">SECRET</p>`,
 	},
 	{
 		"pale ink that lets more than half through", mailread.SignSameColor,
@@ -239,12 +283,32 @@ var hiding = []struct {
 		`<p style="font:bold 1px/20px Arial">SECRET</p>`, `<p style="font:100 11px/1px Arial">SECRET</p>`,
 	},
 	{
+		"no size in a font", mailread.SignTiny,
+		`<p style="font:0 Arial">SECRET</p>`, `<p style="font:300 14px Arial">SECRET</p>`,
+	},
+	{
+		"a size with an exponent", mailread.SignTiny,
+		`<p style="font-size:10e-1px">SECRET</p>`, `<p style="font-size:1em">SECRET</p>`,
+	},
+	{
 		"no width", mailread.SignNoRoom,
 		`<div style="width:0;overflow:hidden">SECRET</div>`, `<div style="width:0">SECRET</div>`,
 	},
 	{
 		"no height", mailread.SignNoRoom,
-		`<div style="height:0px;overflow:hidden">SECRET</div>`, `<div style="height:20px;overflow:hidden">SECRET</div>`,
+		`<div style="height:0px;overflow:hidden">SECRET</div>`, `<div style="height:0;height:auto;overflow:hidden">SECRET</div>`,
+	},
+	{
+		"no height, to one side", mailread.SignNoRoom,
+		`<div style="height:0;overflow-y:hidden;overflow-x:visible">SECRET</div>`, `<div style="height:0;overflow-x:visible">SECRET</div>`,
+	},
+	{
+		"no height at most, and no bound", mailread.SignNoRoom,
+		`<div style="max-height:none;max-height:0;overflow:hidden">SECRET</div>`, `<div style="max-height:0;max-height:none;overflow:hidden">SECRET</div>`,
+	},
+	{
+		"a height below nothing is none", mailread.SignNoRoom,
+		`<div style="height:0;height:-9px;overflow:hidden">SECRET</div>`, `<div style="height:-9px;overflow:hidden">SECRET</div>`,
 	},
 	{
 		"no height at most", mailread.SignNoRoom,
@@ -347,6 +411,10 @@ var hiding = []struct {
 	{
 		"a margin", mailread.SignOffPage,
 		`<p style="margin:0 0 0 -9999px">SECRET</p>`, `<p style="margin:0 -9999px 0 0">SECRET</p>`,
+	},
+	{
+		"margins of which some are worked out", mailread.SignOffPage,
+		`<p style="margin:-1e4px auto 0">SECRET</p>`, `<p style="margin:0 auto">SECRET</p>`,
 	},
 	{
 		"a margin above it", mailread.SignOffPage,

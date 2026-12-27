@@ -44,7 +44,7 @@ func TestHowAPageReadsAsText(t *testing.T) {
 		{"a quote", `<blockquote>one<blockquote>two</blockquote></blockquote>three`, "> one\n>\n> > two\n\nthree"},
 
 		{"a picture with words", `see<img alt="the plan">here`, "see \u27e6picture: the plan\u27e7 here"},
-		{"a picture without", `<img src=x>`, "\u27e6picture\u27e7"},
+		{"a picture without", `<img src=x>here`, "\u27e6picture\u27e7 here"},
 		{"a picture by its other name", `<image alt="the plan">`, "\u27e6picture: the plan\u27e7"},
 		{"a picture that nobody sees", `a<img alt="" width=1 height=1>b`, "ab"},
 		{"a picture with a story", `<img alt="` + strings.Repeat("a", 600) + `">`, "\u27e6picture: " + strings.Repeat("a", 499) + "\u2026\u27e7"},
@@ -134,8 +134,8 @@ func TestWhatIsMissingIsCounted(t *testing.T) {
 func TestAPageThatIsTooMuchSaysSo(t *testing.T) {
 	t.Parallel()
 	const cut = "\u27e6cut, about "
-	deep := strings.Repeat("<div>", 600) + "<p style='display:none'>the words</p>"
-	if m := readPage(t, deep); !strings.Contains(m.Text, "\u27e6which of these words a person sees could not be worked out\u27e7\nthe words") ||
+	deep := strings.Repeat("<div>", 600) + "<p style='display:none'>the words</p>and more"
+	if m := readPage(t, deep); !strings.Contains(m.Text, "\u27e6which of these words a person sees could not be worked out\u27e7\nthe words\nand more") ||
 		signOf(m, mailread.SignBrokenPart).Count != 1 {
 		t.Errorf("a page that is too deep reads as\n%s\nwith the signs %+v", m.Text, m.Signs)
 	}
