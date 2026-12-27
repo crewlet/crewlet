@@ -2,7 +2,10 @@ package builtin
 
 import (
 	"slices"
+	"strings"
 
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/tools/argval"
 )
@@ -68,6 +71,59 @@ func inAMessage(offered []string) string {
 		return "in a message, or with `" + AskAndWaitTool + "` for an answer your run cannot go on without"
 	}
 	return "in a message"
+}
+
+// nobodyAsked is the refusal of a call to name that would ask a person, in a turn that
+// asks nobody ([turnctx.Turn.AsksNobody]), and nil in any other. AT ONCE, where the tool
+// would ask: held for an answer nobody is to give, the call would keep the run's box and
+// tell its agent nothing. What it was to do is not done either.
+func nobodyAsked(name string, turn *turnctx.Turn) *tools.Result {
+	if !turn.AsksNobody() {
+		return nil
+	}
+	return refusalOf(refused(tools.RefusalForbidden, name+" did nothing: it would ask a person, and "+
+		turnctx.NobodyAsked+". No other tool asks one either. Do what needs nobody's word, leave this "+
+		"undone, and say in your report what you left and whose decision it is."))
+}
+
+// nobodyAskedInWords is [nobodyAsked] for a tool that posts an agent's words, which may
+// still tell a person something, or ask an agent, with its argument arg saying which.
+func nobodyAskedInWords(name, arg string, turn *turnctx.Turn) *tools.Result {
+	refusal := nobodyAsked(name, turn)
+	if refusal != nil {
+		refusal.Output += " Words that only tell somebody something go with `" + arg + "` set to false, and a " +
+			"question for an agent names that agent."
+	}
+	return refusal
+}
+
+// wordsAskAPerson is that refusal of words by name that ask (`asks`) and are put to asked, nil
+// where agents alone are asked, or in a turn that may ask anybody. ONE NOT KNOWN TO BE AN
+// AGENT IS ASKED AS A PERSON, as on a work item ([WorkDeps.checkAskOfPerson]), and words put
+// to nobody else ([othersAsked]) ask whoever reads them, the company's people among them.
+func wordsAskAPerson(name string, turn *turnctx.Turn, asked ...string) *tools.Result {
+	if !turn.AsksNobody() {
+		return nil
+	}
+	kindOf, others := kindIn(turn.Org), othersAsked(turn, asked)
+	if len(others) > 0 && !slices.ContainsFunc(others, func(handle string) bool {
+		return kindOf(handle) != iam.ActorAgent
+	}) {
+		return nil
+	}
+	return nobodyAskedInWords(name, "asks", turn)
+}
+
+// othersAsked is asked without turn's own seat, of whom its words ask nothing: what it adds
+// to its own thread is put to whoever else is there.
+func othersAsked(turn *turnctx.Turn, asked []string) []string {
+	var out []string
+	for _, handle := range asked {
+		if handle = strings.TrimSpace(handle); turn.Seat == nil || handle != turn.Seat.Handle() {
+			out = append(out, handle)
+		}
+	}
+	return out
 }
 
 // asksOf is the call's `asks`, or, for an agent, the refusal of a call that

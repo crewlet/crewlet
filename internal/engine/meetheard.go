@@ -49,13 +49,16 @@ func (e *Engine) hearInMeet(ctx context.Context, handle string, run sandbox.Pend
 }
 
 // mailCarriesOn carries every run of listed that waits in a meet, parked or its job
-// ended and being collected to park, and is not yet carried on, on with the mail
-// evs (never one whose job still works, which reads its mail itself): each run whose conversation evs are of, or
-// which one of evs relates to ([Engine.relatedRuns], over work, what each of
-// listed worked on). Other mail ends a wait in a meet, held or parked; the mail
-// itself waits aside for the job that carries the run on, whose router files it
-// as a note. It answers the parked run it carried on that the mail waits behind,
-// if there is one.
+// ended and being collected to park, and is not yet carried on, on with the mail evs
+// (never one whose job still works, which reads its mail itself): each run whose
+// conversation evs are of, or which one of evs relates to ([Engine.relatedRuns], over
+// work, what each of listed worked on). Other mail ends a wait in a meet, held or
+// parked; the mail itself waits aside for the job that carries the run on, whose
+// router files it as a note. NEVER FOR MAIL THE RUN IS NOT HANDED, which it may not
+// share ([Engine.mayJoin]) or which says nothing of what happened, as an email does
+// ([routeOf]): the run would be started again for nothing, its answer in the meet
+// unheard. It answers the parked run it carried on that the mail waits behind, if
+// there is one.
 func (e *Engine) mailCarriesOn(ctx context.Context, handle string, listed []sandbox.PendingRun,
 	conversation string, evs []*events.Event, work map[string]runWork) (sandbox.PendingRun, bool) {
 
@@ -65,9 +68,14 @@ func (e *Engine) mailCarriesOn(ctx context.Context, handle string, listed []sand
 	if len(parked) == 0 {
 		return sandbox.PendingRun{}, false
 	}
+	handed := func(run sandbox.PendingRun, ev *events.Event) bool {
+		at, given := takerOf(listed, ev, work)
+		return e.mayJoin(handle, run, ev) && (tells(ev) || given && at.run.TurnID == run.TurnID)
+	}
 	var carried []sandbox.PendingRun
 	for _, run := range parked {
-		if conversation != "" && run.ConversationKey == conversation {
+		if conversation != "" && run.ConversationKey == conversation && (len(evs) == 0 ||
+			slices.ContainsFunc(evs, func(ev *events.Event) bool { return handed(run, ev) })) {
 			carried = append(carried, run)
 		}
 	}
@@ -78,7 +86,8 @@ func (e *Engine) mailCarriesOn(ctx context.Context, handle string, listed []sand
 		// OVER THE WHOLE LISTING, so mail about another run's work is not
 		// read as a lead's word to the one parked here.
 		for _, at := range e.relatedRuns(ctx, handle, listed, ev, work) {
-			if slices.ContainsFunc(parked, is(at.run.TurnID)) && !slices.ContainsFunc(carried, is(at.run.TurnID)) {
+			if slices.ContainsFunc(parked, is(at.run.TurnID)) && !slices.ContainsFunc(carried, is(at.run.TurnID)) &&
+				handed(at.run, ev) {
 				carried = append(carried, at.run)
 			}
 		}

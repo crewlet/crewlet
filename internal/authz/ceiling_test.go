@@ -14,6 +14,9 @@ func requester(p iam.Principal) authz.Ceiling {
 	return authz.Ceiling{Kind: authz.CeilingRequester, Principal: p}
 }
 
+// outsiders is the ceiling of a turn for somebody outside who wrote an email.
+var outsiders = authz.Ceiling{Kind: authz.CeilingOutsider, Outsider: "email:7d9f2c1e-0b34-4a55-9c11-6f3b2ad01e77"}
+
 // AN AGENT NEVER DISCLOSES TO, OR WRITES FOR, A REQUESTER WHO COULD NOT.
 //
 // The confused deputy, as a table. The agent `ops-bot` may read and fill in a
@@ -48,6 +51,8 @@ func TestAnAgentNeverDisclosesToOrWritesForARequesterWhoCouldNot(t *testing.T) {
 		{"and writing the data", requester(viewer), authz.ActionArtifactDataWrite, true},
 		{"a stranger woke it, reading", authz.Ceiling{Kind: authz.CeilingStranger},
 			authz.ActionArtifactRead, false},
+		{"an outsider wrote it an email, reading", outsiders, authz.ActionArtifactRead, true},
+		{"and writing the data", outsiders, authz.ActionArtifactDataWrite, true},
 		{"a ceiling nobody filled in", authz.Ceiling{}, authz.ActionArtifactRead, false},
 	} {
 		d := authz.DecideWithin(t.Context(), bot, c.ceiling, c.action, board, nimbus(),
@@ -132,13 +137,15 @@ func TestTheCeilingOnlyNarrowsAndCannotTellIsNotNo(t *testing.T) {
 	t.Parallel()
 	bot := seat("ops-bot", iam.Apps...)
 	lead := requester(personLeading("cto", iam.Apps...))
-	d := authz.DecideWithin(t.Context(), bot, lead, authz.ActionArtifactTrash,
-		agentOwned("ops-bot"), nimbus(), decidedOn)
-	if d.Allowed || d.Reason != authz.ReasonSeatRefused {
-		t.Errorf("an agent trashing its own artifact for its lead decided %+v, want "+
-			"refused as a seat", d)
+	for whom, c := range map[string]authz.Ceiling{"its lead": lead, "an outsider": outsiders} {
+		d := authz.DecideWithin(t.Context(), bot, c, authz.ActionArtifactTrash,
+			agentOwned("ops-bot"), nimbus(), decidedOn)
+		if d.Allowed || d.Reason != authz.ReasonSeatRefused {
+			t.Errorf("an agent trashing its own artifact for %s decided %+v, want "+
+				"refused as a seat", whom, d)
+		}
 	}
-	d = authz.DecideWithin(t.Context(), bot, lead, authz.ActionArtifactRead, artifact("jane"),
+	d := authz.DecideWithin(t.Context(), bot, lead, authz.ActionArtifactRead, artifact("jane"),
 		nimbus(), decidedOn)
 	if !d.NotFound() {
 		t.Errorf("an agent reading what it holds no relation to decided %+v, want not "+
@@ -157,5 +164,52 @@ func TestTheCeilingOnlyNarrowsAndCannotTellIsNotNo(t *testing.T) {
 	}
 	if !authz.CeilingNone.Valid() || authz.CeilingKind("").Valid() {
 		t.Error("the ceiling kinds do not validate as declared")
+	}
+}
+
+// AN OUTSIDER WHOSE EMAIL PASSED THE COMPANY'S CHECKS BOUNDS NOTHING, so the agent works
+// for them with all it holds, and with nothing it does not: over the whole table each
+// verb is answered as the agent's own turn is. Of the kinds they and nobody are the
+// only two, and a ceiling nobody filled in is neither.
+//
+// Mutation: hold the outsider to a stranger's apps, or read the zero as unbounded, and
+// this goes red.
+func TestAnOutsiderBoundsNothingOfWhatTheAgentHolds(t *testing.T) {
+	t.Parallel()
+	bot := seat("cto", iam.Apps...)
+	admitted := 0
+	for _, a := range authz.Actions() {
+		object := objectFor(appsOf(a))
+		own := authz.Decide(t.Context(), bot, a, object, nimbus(), decidedOn)
+		if own.Allowed {
+			admitted++
+		}
+		for half, decide := range map[string]func(authz.Ceiling) authz.Decision{
+			"the relation": func(c authz.Ceiling) authz.Decision {
+				return authz.DecideWithin(t.Context(), bot, c, a, object, nimbus(), decidedOn)
+			},
+			"the app": func(c authz.Ceiling) authz.Decision {
+				return authz.DecideWithinApps(t.Context(), bot, c, a, object, nimbus(), decidedOn)
+			},
+		} {
+			if got := decide(outsiders); got.Allowed != own.Allowed || got.Reason != own.Reason {
+				t.Errorf("%s, as far as %s goes: decided %+v for an outsider and %+v for the agent itself", a, half,
+					got, own)
+			}
+		}
+	}
+	if admitted == 0 {
+		t.Error("the agent may take no verb, so the walk held nothing")
+	}
+	for kind, want := range map[authz.CeilingKind]bool{authz.CeilingNone: true, authz.CeilingOutsider: true,
+		authz.CeilingRequester: false, authz.CeilingStranger: false, "": false, "guild": false} {
+		if got := (authz.Ceiling{Kind: kind}).Unbounded(); got != want {
+			t.Errorf("a ceiling of kind %q is unbounded: %v, want %v", kind, got, want)
+		}
+	}
+	for _, kind := range authz.CeilingKinds {
+		if !kind.Valid() {
+			t.Errorf("the kind %q is not valid", kind)
+		}
 	}
 }

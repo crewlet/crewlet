@@ -210,6 +210,77 @@ func TestAFailedCheckWakesForWhomItsHeadWasPushed(t *testing.T) {
 	}
 }
 
+// A CONFLICT AND READINESS WAKE FOR WHOM THE HEAD WAS PUSHED (ADR-0109): the home's word
+// that a head conflicts, or may be merged now, names no actor and is about its push, so it
+// carries whom that was made for, off the revision's row. cto moves dev's change's head to
+// B2 in a turn for an outsider who wrote an email: dev is told of its conflict, and once it
+// merges cleanly that it may be merged, by the engine for that outsider, never as dev's own
+// work. A head pushed for nobody, or by a person, is told of for nobody.
+//
+// Mutations: no carrier on the mergeability's routing, or writerOf handing none on — dev is
+// woken for nobody, red.
+func TestAConflictAndReadinessWakeForWhomTheHeadWasPushed(t *testing.T) {
+	t.Parallel()
+	outsider := types.OutsiderOf(uuid.MustParse("7d9f3b52-1111-4222-8333-444455556666"))
+	run := gitlet.RunProvenance{TurnID: uuid.Must(uuid.NewV7()).String()}
+	for name, tc := range map[string]struct {
+		by   gitlet.Principal
+		f    types.WrittenFor
+		want *types.WorkingFor
+	}{
+		"cto, for an outsider": {gitlet.Principal{Kind: gitlet.PrincipalAgent, Seat: "cto", Run: run},
+			types.ForTurn(outsider), outsider},
+		"cto, for nobody": {gitlet.Principal{Kind: gitlet.PrincipalAgent, Seat: "cto", Run: run},
+			types.ForTurn(nil), nil},
+		"ada, a person": {ada, types.ForNobody(), nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := newNode(t)
+			n.chart = testChart()
+			repo, change := discussed(t, n, "web")
+			c, _ := committerOn(t, n, n.pub)
+			w, _ := writerOn(t, n, n.pub)
+			moved := proposal(repo, update(featureRef, oidOf("B"), oidOf("B2")))
+			moved.Principal, moved.WrittenFor = tc.by, tc.f
+			if tc.by.Kind == gitlet.PrincipalAgent {
+				moved.Via = gitlet.ViaEngine
+			}
+			res, err := c.Propose(t.Context(), moved)
+			requireOK(t, answer{res, err})
+			told := func(at statelog.Position, want string) {
+				t.Helper()
+				routings := routingAt(t, n, at)
+				if len(routings) != 1 || routings[0].Actor != "" {
+					t.Fatalf("the home's word carries %+v, want one routing naming no actor", routings)
+				}
+				if f, needs := routings[0].WorkingFor, n.recordAt(at).Needs; !reflect.DeepEqual(f, tc.want) ||
+					!slices.Equal(needs, routingNeeds(tc.want)) {
+					t.Errorf("its routing carries %+v and its record needs %v, want %+v and %v", f, needs, tc.want,
+						routingNeeds(tc.want))
+				}
+				_, relayed, routed := wakesOf(t, feedRecord(t, n, at))
+				writer := types.NotificationWriter{Kind: iam.ActorSystem, WorkingFor: tc.want}
+				if i := slices.Index(woken(routed), want); !relayed || i < 0 {
+					t.Fatalf("it wakes %v (relayed %v), want %s among them", woken(routed), relayed, want)
+				} else if got := routed[i].Writer; got == nil || !reflect.DeepEqual(*got, writer) {
+					t.Errorf("%s is written by %s, want %s", want, writtenBy(got), writtenBy(&writer))
+				}
+			}
+			converse(t, w, n.patched(repo, change, 2, "B2", oidOf("the retry diff")))
+			conflict := converse(t, w, n.merging(repo, change, 2, oidOf("B2"), mainRef, gitlet.MergeConflict,
+				"upload/retry.go"))
+			told(conflict.Position, "dev:conflicted")
+
+			converse(t, w, reviewing(repo, change, platLead, 2, gitlet.VerdictApprove, nil))
+			n.passed(repo, oidOf("B2"), mainRef, "unit")
+			n.push(repo, entry(uuid.Must(uuid.NewV7()).String(), set(mainRef, oidOf("A"), oidOf("A2"))))
+			ready := converse(t, w, n.merging(repo, change, 2, oidOf("B2"), mainRef, gitlet.MergeClean))
+			told(ready.Position, "dev:ready_to_merge")
+		})
+	}
+}
+
 // A BROKEN LANDING WAKES ITS AUTHORS AND LEAD (D-QUEUE): ada's override merge
 // lands dev's queued change ahead of its checks, and its required check then
 // fails on the landed tip: the broken record tells dev, its author, and cto,
