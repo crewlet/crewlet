@@ -12,10 +12,12 @@
 //
 // A leaf: the standard library only. Its tests run AWS's published
 // Signature Version 4 test suite (testdata/aws4_testsuite, with AWS's NOTICE
-// and LICENSE beside it) and the Roles Anywhere guide's own example request.
+// and LICENSE beside it), S3's four worked examples and the Roles Anywhere
+// guide's own example request.
 package sigv4
 
 import (
+	"cmp"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/hmac"
@@ -29,6 +31,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -103,29 +106,35 @@ func URIPath(path string) string {
 	return EncodeURI(path, true)
 }
 
-// canonicalURI escapes the wire path again for every service but S3, as
-// AWS's own signers do.
+// canonicalURI is the wire path as AWS signs it: S3's as it stands, since a key may
+// hold empty parts, and every other service's escaped again, its repeated slashes
+// one. It resolves no part that is only dots, so a caller sends no such path.
 func canonicalURI(path string, s3 bool) string {
+	sent := URIPath(path)
 	if s3 {
-		return URIPath(path)
+		return sent
 	}
-	return EncodeURI(URIPath(path), true)
+	for strings.Contains(sent, "//") {
+		sent = strings.ReplaceAll(sent, "//", "/")
+	}
+	return EncodeURI(sent, true)
 }
 
-// CanonicalQuery sorts by name, then value, and escapes both.
+// CanonicalQuery escapes each name and value, and sorts by both as escaped: a
+// character that is escaped sorts as its percent sign.
 func CanonicalQuery(q url.Values) string {
-	keys := make([]string, 0, len(q))
-	for k := range q {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	var parts []string
-	for _, k := range keys {
-		vals := append([]string(nil), q[k]...)
-		sort.Strings(vals)
+	var pairs [][2]string
+	for k, vals := range q {
 		for _, v := range vals {
-			parts = append(parts, EncodeURI(k, false)+"="+EncodeURI(v, false))
+			pairs = append(pairs, [2]string{EncodeURI(k, false), EncodeURI(v, false)})
 		}
+	}
+	slices.SortFunc(pairs, func(a, b [2]string) int {
+		return cmp.Or(strings.Compare(a[0], b[0]), strings.Compare(a[1], b[1]))
+	})
+	parts := make([]string, len(pairs))
+	for i, p := range pairs {
+		parts[i] = p[0] + "=" + p[1]
 	}
 	return strings.Join(parts, "&")
 }
@@ -151,7 +160,10 @@ func CanonicalRequest(r Request) (string, string) {
 	for _, k := range names {
 		trimmed := make([]string, len(vals[k]))
 		for i, v := range vals[k] {
-			trimmed[i] = strings.Join(strings.Fields(v), " ")
+			// Spaces alone, as AWS's own signers have it: any other white space inside
+			// a value goes out as it is.
+			words := strings.FieldsFunc(strings.Trim(v, " \t"), func(r rune) bool { return r == ' ' })
+			trimmed[i] = strings.Join(words, " ")
 		}
 		hdrs.WriteString(k + ":" + strings.Join(trimmed, ",") + "\n")
 	}
