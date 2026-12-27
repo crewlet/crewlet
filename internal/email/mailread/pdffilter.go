@@ -18,7 +18,7 @@ const (
 // unpack is what stands in a stream, read through its filters. It fails for one that holds
 // a picture, and for one with more in it than may still be unpacked of the message.
 func (f *pdfFile) unpack(s *pdfStream) ([]byte, error) {
-	if f.key != nil && !f.r.spend(len(s.raw)) {
+	if !f.r.spend(1_000 + len(s.raw)) { // a filter is set up in ten microseconds
 		return nil, unreadLong
 	}
 	data := f.key.stream(s)

@@ -35,6 +35,8 @@ const (
 	// maxPDFValues is how many values the objects of a message's PDFs may have that are
 	// kept, some forty bytes each. A catalog of a thousand pages has 200,000.
 	maxPDFValues = 1_000_000
+	// maxPDFName is how much of a name is read: the most that one may have (annex C).
+	maxPDFName = 127
 )
 
 // pdfLexer reads the values that stand one behind another in data.
@@ -130,7 +132,7 @@ func (l *pdfLexer) word() string {
 // name reads a name behind its slash. In it #41 stands for A.
 func (l *pdfLexer) name() pdfName {
 	name := l.word()
-	if !strings.Contains(name, "#") {
+	if name = name[:min(len(name), maxPDFName)]; !strings.Contains(name, "#") {
 		return pdfName(name)
 	}
 	return pdfName(unescaped(strings.ReplaceAll(name, "#", "%")))
@@ -347,14 +349,16 @@ func (s pdfString) words() string {
 	case strings.HasPrefix(string(s), markLittle), strings.HasPrefix(string(s), markUTF8):
 		return decode("", []byte(s))
 	}
+	low, high := []rune("\u02d8\u02c7\u02c6\u02d9\u02dd\u02db\u02da\u02dc"),
+		[]rune("\u2022\u2020\u2021\u2026\u2014\u2013\u0192\u2044\u2039\u203a\u2212\u2030\u201e\u201c\u201d\u2018"+
+			"\u2019\u201a\u2122\ufb01\ufb02\u0141\u0152\u0160\u0178\u017d\u0131\u0142\u0153\u0161\u017e\ufffd\u20ac")
 	var b strings.Builder
 	for i := range len(s) {
 		switch c := s[i]; {
 		case 0x18 <= c && c < 0x20:
-			b.WriteRune([]rune("\u02d8\u02c7\u02c6\u02d9\u02dd\u02db\u02da\u02dc")[c-0x18])
+			b.WriteRune(low[c-0x18])
 		case 0x80 <= c && c <= 0xa0:
-			b.WriteRune([]rune("\u2022\u2020\u2021\u2026\u2014\u2013\u0192\u2044\u2039\u203a\u2212\u2030\u201e\u201c\u201d\u2018" +
-				"\u2019\u201a\u2122\ufb01\ufb02\u0141\u0152\u0160\u0178\u017d\u0131\u0142\u0153\u0161\u017e\ufffd\u20ac")[c-0x80])
+			b.WriteRune(high[c-0x80])
 		default:
 			b.WriteRune(rune(c))
 		}

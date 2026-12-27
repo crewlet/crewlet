@@ -226,6 +226,9 @@ func (p *pdfPage) partner(l *pdfLine, byLevel []*pdfLine, at int, gone map[*pdfL
 // join puts the runs of one line on another.
 func (p *pdfPage) join(to, l *pdfLine) {
 	to.runs = append(to.runs, l.runs...)
+	if !p.f.r.spend(10 * len(to.runs)) {
+		return
+	}
 	slices.SortStableFunc(to.runs, func(a, b int) int {
 		from, _ := p.runs[a].span(to.along)
 		other, _ := p.runs[b].span(to.along)

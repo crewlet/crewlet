@@ -52,7 +52,7 @@ func (f *pdfFile) paintOf(v any, named pdfDict, depth int) pdfPaint {
 	switch list[0] {
 	case pdfName("ICCBased"):
 		n, _ := integer(f.get(f.dict(list[1])["N"]))
-		return pdfPaint{parts: n}
+		return pdfPaint{parts: min(n, 5)} // there are none with more than 4
 	case pdfName("CalGray"), pdfName("CalRGB"):
 		return f.paintOf(list[0], nil, depth+1)
 	case pdfName("Separation"), pdfName("DeviceN"):

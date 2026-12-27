@@ -175,11 +175,12 @@ func (p *pdfPage) run(data []byte, named pdfDict, l pdfLook) {
 	x := &pdfPainter{p: p, named: named, l: l, text: unmoved, line: unmoved}
 	values := maxOperands
 	lexer := &pdfLexer{data: data, values: &values}
-	for from := 0; !p.long; from = lexer.at {
+	for from := 0; !p.long; {
 		v, ok := lexer.next()
 		if !ok || !p.f.r.spend(4*(lexer.at-from)) { // an operator takes 40 nanoseconds for a byte
 			break
 		}
+		from = lexer.at
 		word, isWord := v.(pdfWord)
 		if !isWord {
 			x.args = append(x.args, v)
@@ -531,6 +532,7 @@ func (x *pdfPainter) show(s pdfString) {
 			run.unknown++
 			b.WriteRune(utf8.RuneError)
 		}
+		p.f.r.spend(4 * len(letter.text)) // for all that is done with it later
 		b.WriteString(letter.text)
 		room := l.letter
 		if size == 1 && code == ' ' {

@@ -74,6 +74,9 @@ func (f *pdfFile) eachPage(node, above pdfDict, depth int, do func(page pdfDict)
 		return
 	}
 	for _, kid := range kids {
+		if f.r.work < 0 {
+			return
+		}
 		f.eachPage(f.dict(kid), page, depth+1, do)
 	}
 }
@@ -93,7 +96,7 @@ func (f *pdfFile) readPage(page pdfDict) *pdfPage {
 		parts = []any{s}
 	}
 	for _, v := range parts {
-		if s, ok := v.(*pdfStream); ok && len(data) < maxPDFStream {
+		if s, ok := v.(*pdfStream); ok && len(data) < maxPDFStream && f.r.work >= 0 {
 			more, _ := f.unpack(s)
 			data = append(append(data, more...), '\n')
 		}
@@ -192,6 +195,9 @@ func (p *pdfPage) readNotes(notes []any) {
 // words is the text that v stands for, as a person reads it.
 func (f *pdfFile) words(v any) string {
 	text, _ := f.get(v).(pdfString)
+	if !f.r.spend(4 * len(text)) { // many notes can share one, and an address is read more than once
+		return ""
+	}
 	return text.words()
 }
 
@@ -344,6 +350,12 @@ func (s *sheet) showPDFLines(p *pdfPage, lines []*pdfLine) {
 		}
 	}
 	for i, l := range lines {
+		if s.isFull() { // it is only counted, since the copy has no room for it
+			for _, run := range l.runs {
+				s.left += len(p.runs[run].text)
+			}
+			continue
+		}
 		if i > 0 && !l.isBelow(lines[i-1]) {
 			s.gap = true
 		}

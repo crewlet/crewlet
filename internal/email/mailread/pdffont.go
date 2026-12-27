@@ -23,7 +23,8 @@ type pdfFont struct {
 	unit    float64   // how large one of the widths is, in letters of size 1
 	usual   float64   // the width of those that widths leaves out, or -1
 	upright bool      // whether its lines go down the page
-	letters map[uint32]pdfLetter
+	file    *pdfFile
+	letters map[uint32]pdfLetter // those that were looked up
 }
 
 // pdfLetter is one code of a font.
@@ -53,9 +54,12 @@ const (
 	// maxPDFSpaces is how many ranges there are of a font by the length of its codes. The
 	// tables that PDF has names for have at most six.
 	maxPDFSpaces = 100
-	// maxPDFLetters is how many letters of a font are remembered. Unicode has as many in
+	// maxPDFLetters is how many letters of all fonts are remembered. Unicode has as many in
 	// its first plane.
 	maxPDFLetters = 1 << 16
+	// maxPDFSaid is how long a text may be that one code stands for, in bytes of UTF-16: what
+	// Adobe allows (Technical Note 5411).
+	maxPDFSaid = 512
 )
 
 // fontNamed is the font that v stands for, or nil. Each is read once.
@@ -65,7 +69,7 @@ func (f *pdfFile) fontNamed(v any) *pdfFont {
 		return t
 	}
 	d := f.dict(v)
-	if d == nil || len(f.fonts) == maxPDFFonts {
+	if d == nil || len(f.fonts) == maxPDFFonts || !f.r.spend(1_000) { // one that stands in the page is read each time
 		return nil
 	}
 	t := f.font(d)
@@ -81,7 +85,7 @@ func (f *pdfFile) font(d pdfDict) *pdfFont {
 	if _, own, ok := strings.Cut(base, "+"); ok {
 		base = own
 	}
-	t := &pdfFont{base: base, unit: 0.001, usual: -1, letters: map[uint32]pdfLetter{}}
+	t := &pdfFont{base: base, unit: 0.001, usual: -1, file: f, letters: map[uint32]pdfLetter{}}
 	t.sense = f.codes(d["ToUnicode"])
 	if f.name(d["Subtype"]) == "Type0" {
 		f.wideFont(t, d)
@@ -118,6 +122,9 @@ func (f *pdfFile) font(d pdfDict) *pdfFont {
 	}
 	code := 0
 	for _, v := range f.list(encoding["Differences"]) {
+		if !f.r.spend(20) {
+			break
+		}
 		switch v := v.(type) {
 		case float64:
 			code, _ = integer(v)
@@ -377,7 +384,7 @@ func (s pdfString) letters(up uint32) string {
 	if len(s) == 1 {
 		return string(rune(uint32(s[0]) + up))
 	}
-	signs := []rune(fromUTF16(string(s)))
+	signs := []rune(fromUTF16(string(s[:min(len(s), maxPDFSaid)])))
 	if len(signs) == 0 {
 		return ""
 	}
@@ -398,7 +405,9 @@ func (t *pdfFont) next(text pdfString) (letter pdfLetter, code uint32, size int)
 		return letter, code, size
 	}
 	letter = pdfLetter{text: t.says(code, text[:size]), width: t.widthOf(code)}
-	if len(t.letters) < maxPDFLetters {
+	t.file.r.spend(50 + len(letter.text))
+	if t.file.letters < maxPDFLetters {
+		t.file.letters++
 		t.letters[code] = letter
 	}
 	return letter, code, size

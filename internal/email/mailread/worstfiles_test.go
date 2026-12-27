@@ -111,6 +111,58 @@ func worstFiles(t testing.TB, length int) map[string]func() []byte {
 		"rows of a picture with large numbers": func() []byte {
 			return pdf(pdfOf("", pageObjects(packed(t, "/DecodeParms<</Predictor 12/Colors 65536/BitsPerComponent 65536/Columns 65536>>", "abc"), "")...))
 		},
+		"texts that do not end": func() []byte { return pdf("%PDF-1.7 " + fill("1 0 obj(/XRef ", room)) },
+		"one long text that all objects of a stream are": func() []byte {
+			heads := many(300_000, "# 0 ")
+			return pdf("%PDF-1.7\n1 0 obj " + packed(t, fmt.Sprintf("/Type/ObjStm/N 9/First %d", len(heads)), heads+"("+strings.Repeat("a", 10<<20)+")") + " endobj")
+		},
+		"streams without anything in them": func() []byte {
+			objects := pageObjects("["+strings.Repeat("7 0 R ", room/8)+"]", "", packed(t, "", ""))
+			return pdf(pdfOf("", objects...))
+		},
+		"links with one long address on a page": func() []byte {
+			objects := pageObjects("null", "", "<</Subtype/Link/Rect[0 0 9 9]/A<</S/URI/URI 8 0 R>>>>", "(http://"+strings.Repeat("a", room/2)+")")
+			objects[2] = "<</Contents 4 0 R/Annots[" + strings.Repeat("7 0 R ", 40_000) + "]>>"
+			return pdf(pdfOf("", objects...))
+		},
+		"a color of many parts": func() []byte {
+			objects := pageObjects(packed(t, "", "/C cs "+strings.Repeat("0 sc ", 100_000)), "", "<</N 2147483647>>")
+			objects[4] = "<</ColorSpace<</C[/Indexed[/ICCBased 7 0 R]9(abc)]>>>>"
+			return pdf(pdfOf("", objects...))
+		},
+		"names of letters that all fonts have": func() []byte {
+			return fonts("<</Subtype/Type1/Encoding<</Differences 7 0 R>>>>", "["+strings.Repeat("/a_b_x ", room/8)+"]")
+		},
+		"a font with a long name": func() []byte {
+			objects := pageObjects(packed(t, "", "BT "+strings.Repeat("/F 9 Tf ", 1_000_000)), "")
+			objects[4] = "<</Font<</F<</Subtype/Type1/BaseFont/" + strings.Repeat("a", room/2) + ">>>>>>"
+			return pdf(pdfOf("", objects...))
+		},
+		"letters that say a lot": func() []byte {
+			var all strings.Builder
+			for i := range 1 << 16 {
+				all.Write([]byte{'\\', byte(i >> 8), '\\', byte(i)})
+			}
+			return page("BT /G 9 Tf ("+all.String()+") Tj", "<</Subtype/Type0/Encoding/Identity-H/DescendantFonts[<<>>]/ToUnicode 8 0 R>>",
+				packed(t, "", "beginbfrange <0000> <ffff> <"+strings.Repeat("0061", 100_000)+"> endbfrange"))
+		},
+		"all letters of many fonts": func() []byte {
+			var codes strings.Builder
+			for i := range 100 * 100 {
+				codes.Write([]byte{byte(0x5d + i/100), byte(0x5d + i%100)})
+			}
+			objects := pageObjects(packed(t, "", "BT "+many(700, "/F# 9 Tf ("+codes.String()+") Tj ")), "", "<</Subtype/Type0/Encoding/Identity-H/DescendantFonts[<<>>]/ToUnicode 0 0 R>>")
+			objects[4] = "<</Font<<" + many(700, "/F# <</Subtype/Type0/Encoding/Identity-H/DescendantFonts[<<>>]>>") + ">>>>"
+			return pdf(pdfOf("", objects...))
+		},
+		"words on two lines in turns": func() []byte {
+			return page("BT /F 9 Tf " + many(50_000, "1 0 0 1 # 700 Tm (a) Tj 1 0 0 1 # 600 Tm (b) Tj "))
+		},
+		"many pages of pages": func() []byte {
+			objects := pageObjects("null", "")
+			objects[1] = "<</Kids[" + strings.Repeat("2 0 R ", room/8) + "]>>"
+			return pdf(pdfOf("", objects...))
+		},
 		"attributes of an element":       func() []byte { return word("<w:p "+many(room/8, `a#="" `)+"/>", "") },
 		"elements in elements of a file": func() []byte { return word(strings.Repeat("<w:sdt>", room/8), "") },
 		"paragraphs of a letter":         func() []byte { return word(strings.Repeat(run, 700_000), "") },

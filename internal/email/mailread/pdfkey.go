@@ -217,24 +217,27 @@ func (k *pdfKey) stream(s *pdfStream) []byte {
 	return k.open(k.streams, s.id, s.raw)
 }
 
-// strings opens every string in a value of an object, in its place.
-func (k *pdfKey) strings(v any, id pdfID) any {
-	if k == nil || k.text == pdfPlain {
+// opened is a value of an object, in which every string is as it was before it was encrypted.
+func (f *pdfFile) opened(v any, id pdfID) any {
+	if f.key == nil || f.key.text == pdfPlain {
 		return v
 	}
 	switch v := v.(type) {
 	case pdfString:
-		return pdfString(k.open(k.text, id, []byte(v)))
+		if !f.r.spend(150 + len(v)) { // which is what making the key for it takes
+			return nil
+		}
+		return pdfString(f.key.open(f.key.text, id, []byte(v)))
 	case []any:
 		for i := range v {
-			v[i] = k.strings(v[i], id)
+			v[i] = f.opened(v[i], id)
 		}
 	case pdfDict:
 		for name := range v {
-			v[name] = k.strings(v[name], id)
+			v[name] = f.opened(v[name], id)
 		}
 	case *pdfStream:
-		k.strings(v.dict, id)
+		f.opened(v.dict, id)
 	}
 	return v
 }

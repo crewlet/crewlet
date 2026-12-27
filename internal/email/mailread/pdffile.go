@@ -20,6 +20,7 @@ type pdfFile struct {
 	off     map[pdfRef]bool // for each of its layers whether it is not shown
 	key     *pdfKey         // of an encrypted one
 	values  int             // how many more it may have
+	letters int             // how many its fonts remember
 	deep    int             // how many objects are being read, each for the one before it
 }
 
@@ -233,6 +234,7 @@ func (f *pdfFile) lookThrough() {
 		case bytes.Contains(about, []byte("/XRef")):
 			l := pdfLexer{f.data, at, &f.values}
 			v, _ := l.next()
+			f.r.spend(l.at - at) // which can go on to the end of the file each time
 			trailer, _ := v.(pdfDict)
 			f.endsWith(trailer)
 		}
@@ -258,7 +260,7 @@ func (f *pdfFile) lookThrough() {
 		}
 		for i := range len(p.heads) / 2 {
 			n := int(p.heads[2*i])
-			if _, ok := f.found[n]; ok || n < 0 {
+			if _, ok := f.found[n]; ok || n < 0 || f.r.work < 0 {
 				continue
 			}
 			f.found[n] = pdfPlace{at: i, in: number}
@@ -346,7 +348,7 @@ func (f *pdfFile) valueAt(number int, place pdfPlace) (any, bool) {
 	if s, ok := v.(*pdfStream); ok {
 		s.id = id
 	}
-	return f.key.strings(v, id), true
+	return f.opened(v, id), true
 }
 
 // objectAt reads the object that stands at a place in the file.
