@@ -548,7 +548,7 @@ func TestNewRefusesAProbeSetMissingAKind(t *testing.T) {
 	_, err := setupapi.New(setupapi.Options{
 		Config: cfg, Secrets: v, Resolve: v.get, CloudIDs: fixtureSites{},
 		Passes: setup.NewRunner(nil, nil, nil), Probes: probes,
-		Asks:   func(*connection.Connection, *call.Caller, connection.Stored) (*ask.Asker, error) { return nil, nil },
+		Asks:   noAsker,
 		Sink:   func(iam.Actor) (provision.TokenSink, error) { return nil, nil },
 		Status: &statusStore{}, SlackApps: func() map[string]string { return nil },
 		StateCipher: testCipher(t), StateClaims: coordmemory.NewFleet(),
@@ -676,4 +676,9 @@ func TestAVerifyRefusesAMalformedValueBeforeAnyVendorIsAsked(t *testing.T) {
 			t.Errorf("%s: the vendor was asked %d times", tc.name, len(probe.calls))
 		}
 	}
+}
+
+// noAsker asks no program, for a test whose modules have none.
+func noAsker(*connection.Connection, *call.Caller, connection.Stored) (*ask.Asker, error) {
+	return nil, nil
 }

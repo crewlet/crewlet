@@ -258,13 +258,13 @@ func TestAModulesTestAsksItsProgram(t *testing.T) {
 	s := staffedBy(t, programmedDigest, "true")
 	asked := asktest.Program{"company": func(ctx context.Context, q asktest.Question) (any, error) {
 		var about struct {
-			Test     bool           `json:"test"`
-			Settings map[string]any `json:"settings"`
+			Test    bool           `json:"test"`
+			Company map[string]any `json:"company"`
 		}
 		if err := q.Into(&about); err != nil {
 			return nil, err
 		}
-		url, _ := about.Settings["url"].(string)
+		url, _ := about.Company["url"].(string)
 		if reply, err := q.Get(ctx, url+"/api/anything", "company"); err != nil || reply.Status != http.StatusOK || !about.Test {
 			return nil, fmt.Errorf("status %d, %w, a test: %v", reply.Status, err, about.Test)
 		}
