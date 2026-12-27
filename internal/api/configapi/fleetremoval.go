@@ -26,8 +26,8 @@ var fleetRemoval = removalRoute{
 		req, summary, err := readRemoval(text)
 		return fleetRemove{id: id, req: req}, summary, err
 	},
-	bodyHint: "name every field that runs on the fleet by its seat and job, Ask Crewlet's " +
-		"chat or the Advisor's findings, with the fleet (fleet:<key>) or model it moves to " +
+	bodyHint: "name every field that runs on the fleet by its seat and job or by a helper's " +
+		"work (" + helperWork() + "), with the fleet (fleet:<key>) or model it moves to " +
 		"(null to leave it unset)",
 	summaryHint: "name the fleet removed and where its seats move",
 	logAs:       "fleet",

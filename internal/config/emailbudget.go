@@ -12,12 +12,9 @@ import (
 
 // EmailBudget is how many emails may pass in each direction: the company's
 // (`email.budget`), every agent's (`email.seat_budget`) or one agent's (its role's
-// `email_budget`).
-//
-// EMAILS, NOT TOKENS. One that is received counts from when it has passed the spam rules,
-// so what they refuse is taken from nobody's share, and one that is sent counts once,
-// however often its delivery is tried. Its windows are a token budget's ([TokenBudget]),
-// on the same clock and under the same rules.
+// `email_budget`). One that is received counts from when it has passed the spam rules, so
+// what they refuse is taken from nobody's share, and one that is sent counts once, however
+// often its delivery is tried. The windows are a token budget's ([TokenBudget]).
 //
 // A DIRECTION LEFT OUT KEEPS ITS DEFAULT, where a window left out of a budget has no
 // ceiling: a company that turns email on and writes no figure must not be one whose

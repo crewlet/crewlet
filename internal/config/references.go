@@ -6,7 +6,7 @@ import (
 )
 
 // ProviderJob is the work a written providers.llm reference points at a model:
-// a seat's executor or one of its satellites, or the assistant's model.
+// a seat's executor or one of its satellites, or a helper's.
 type ProviderJob string
 
 const (
@@ -23,11 +23,16 @@ const (
 	// JobAdvisor is `advisor.model`, the model the Advisor explains its
 	// findings with.
 	JobAdvisor ProviderJob = "advisor"
+	// JobEmailCheck is `email.checks.model`, the model that reads every email,
+	// and JobEmailSecondCheck `email.checks.second_model`, the one that has to
+	// agree before an email is refused.
+	JobEmailCheck       ProviderJob = "email_check"
+	JobEmailSecondCheck ProviderJob = "email_second_check"
 )
 
 // ProviderJobs is the closed set.
 var ProviderJobs = []ProviderJob{
-	JobExecutor, JobReview, JobIntake, JobAssistant, JobAdvisor,
+	JobExecutor, JobReview, JobIntake, JobAssistant, JobAdvisor, JobEmailCheck, JobEmailSecondCheck,
 }
 
 // Valid reports whether j is one of [ProviderJobs].

@@ -375,7 +375,7 @@ func TestEveryModelEntrySaysWhetherAHelperCanRunOnIt(t *testing.T) {
 		t.Errorf("an ordinary Claude Code entry cannot run a helper: %q", *p)
 	}
 	p := entryOf(t, got, "codex-review").HelperProblem
-	if p == nil || !strings.Contains(*p, "cannot run Ask Crewlet or the Advisor") ||
+	if p == nil || !strings.Contains(*p, "cannot run Ask Crewlet, the Advisor or a check of email") ||
 		strings.Contains(*p, "providers.llm") {
 		t.Errorf("Codex's helper problem = %v, want a person's sentence", p)
 	}

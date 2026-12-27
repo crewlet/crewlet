@@ -176,10 +176,10 @@ type ModelEntry struct {
 	UsedBy       []ModelUse        `json:"used_by"`
 	DeviceSignIn *ModelDevice      `json:"device_sign_in"`
 	Limits       []ModelLimit      `json:"limits"`
-	// HelperProblem is why no helper (Ask Crewlet, the Advisor) can run on
-	// the entry, in a person's words, or null where one can: the one rule
-	// ([config.Company.HelperModelProblem]), so a model picker never states
-	// its own.
+	// HelperProblem is why no helper (Ask Crewlet, the Advisor, a check of
+	// email) can run on the entry, in a person's words, or null where one can:
+	// the one rule ([config.Company.HelperModelProblem]), so a model picker
+	// never states its own.
 	HelperProblem *string `json:"helper_problem"`
 
 	// answeredAge and failedAge are how long ago LastSuccess and LastFailure
@@ -297,15 +297,20 @@ type ModelUsage struct {
 }
 
 // ModelUse is one job the entry runs, or is a fallback for: a seat's, by
-// handle and job, Ask Crewlet's chat, or the Advisor's findings. Position is the
-// entry's place in the resolved chain, 0 for the model that runs it.
+// handle and job, Ask Crewlet's chat, the Advisor's findings, or a check of
+// email. Position is the entry's place in the resolved chain, 0 for the model that
+// runs it.
 type ModelUse struct {
 	Seat      string `json:"seat,omitempty"`
 	Job       string `json:"job,omitempty"`
 	Assistant string `json:"assistant,omitempty"`
 	// Advisor is "findings" where the Advisor explains its findings with the
 	// entry (`advisor.model`).
-	Advisor  string `json:"advisor,omitempty"`
+	Advisor string `json:"advisor,omitempty"`
+	// Email is "check" where the entry reads every email (`email.checks.model`),
+	// and "second_check" where it has to agree before one is refused
+	// (`email.checks.second_model`), set whether or not email is on.
+	Email    string `json:"email,omitempty"`
 	Position int    `json:"position"`
 	// Written is whether the seat wrote the field that resolved the job;
 	// Source is the level that decided it (phase.Source). Absent for the
@@ -860,6 +865,10 @@ func usedBy(company *config.Company, key string) []ModelUse {
 			use.Assistant = "chat"
 		case config.JobAdvisor:
 			use.Advisor = "findings"
+		case config.JobEmailCheck:
+			use.Email = "check"
+		case config.JobEmailSecondCheck:
+			use.Email = "second_check"
 		}
 		out = append(out, use)
 	}

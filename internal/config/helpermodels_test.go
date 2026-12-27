@@ -99,29 +99,38 @@ func TestAHelpersModelIsSetByItsJobAlone(t *testing.T) {
 	}
 }
 
-// EACH HELPER'S MODEL IS HANDED OUT BY ITS OWN RULE, by its job as by its name: Ask
-// Crewlet's and the Advisor's answer what [config.Company.AssistantModel] and
-// [config.Company.AdvisorModel] answer, unset, set, and set to a model no helper runs on.
+// EACH HELPER'S MODEL IS HANDED OUT BY ITS OWN RULE, by its job as by its name: each
+// answers what its own function does ([config.Company.AssistantModel] and the others),
+// unset, set, and set to a model no helper runs on, and what is off runs on nothing.
 //
 // Mutation: give one row the other's.
 func TestAHelpersModelIsHandedOutByItsOwnRule(t *testing.T) {
 	t.Parallel()
 	for name, body := range map[string]string{
 		"unset":            "",
-		"both set":         "assistant: {model: one}\nadvisor: {model: two}\n",
-		"one on a refused": "assistant: {model: tools}\nadvisor: {model: two}\n",
+		"all set":          "assistant: {model: one}\nadvisor: {model: two}\nemail: {checks: {model: one, second_model: two}}\n",
+		"one on a refused": "assistant: {model: tools}\nadvisor: {model: two}\nemail: {checks: {model: tools}}\n",
 	} {
 		c, err := config.ParseCompanyDocument([]byte("name: Acme\nproviders:\n  llm:\n    one: {model: sonnet}\n" +
 			"    two: {model: haiku}\n    tools: {model: gpt-5.6-sol, harness: codex}\n" + body))
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		for job, own := range map[config.ProviderJob]func() (string, error){
-			config.JobAssistant: c.AssistantModel, config.JobAdvisor: c.AdvisorModel} {
-			want, wantErr := own()
-			got, err := c.HelperModel(job)
+		own := map[config.ProviderJob]func() (string, error){
+			config.JobAssistant: c.AssistantModel, config.JobAdvisor: c.AdvisorModel,
+			config.JobEmailCheck: c.EmailCheckModel, config.JobEmailSecondCheck: c.EmailSecondCheckModel}
+		for _, h := range c.HelperModels() {
+			if own[h.Job] == nil {
+				t.Errorf("nothing here says what hands out the model of %s", h.Path)
+				continue
+			}
+			want, wantErr := own[h.Job]()
+			got, err := c.HelperModel(h.Job)
 			if got != want || (err == nil) != (wantErr == nil) || (err != nil && err.Error() != wantErr.Error()) {
-				t.Errorf("%s: %s is handed %q (%v), want %q (%v)", name, job, got, err, want, wantErr)
+				t.Errorf("%s: %s is handed %q (%v), want %q (%v)", name, h.Job, got, err, want, wantErr)
+			}
+			if h.Off && err == nil {
+				t.Errorf("%s: %s is off and is handed %q", name, h.Job, got)
 			}
 		}
 	}

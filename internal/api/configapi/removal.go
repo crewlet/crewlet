@@ -20,10 +20,10 @@ import (
 
 // Removing a model: `DELETE /config/llm-providers/{id}`.
 //
-// Every seat and assistant field running on an entry names it, so removing it
+// Every seat's and helper's field running on an entry names it, so removing it
 // alone leaves a document validation refuses. The removal and the repoint of
 // every dependant are ONE write, addressed by IDENTITY (a seat's handle and
-// job, or the assistant's chat), never a list index (a position
+// job, or a helper's work), never a list index (a position
 // moves with what is above it). Each reference
 // ([config.Company.ProviderReferences], validation's too) must be answered; an
 // unanswered one refuses the write naming every reference.
@@ -40,12 +40,14 @@ const WarningResolutionMoved = "resolution_moved"
 
 // RemovalAt addresses one written reference by identity: a seat's handle and
 // the job its field points at a model, the assistant's `chat` (its `model`),
-// the Advisor's `findings`, or a fleet by its key (its `members`).
+// the Advisor's `findings`, a `check` or the `second_check` of email, or a fleet
+// by its key (its `members`).
 type RemovalAt struct {
 	Seat      string `json:"seat,omitempty"`
 	Job       string `json:"job,omitempty"`
 	Assistant string `json:"assistant,omitempty"`
 	Advisor   string `json:"advisor,omitempty"`
+	Email     string `json:"email,omitempty"`
 	Fleet     string `json:"fleet,omitempty"`
 }
 
@@ -56,11 +58,20 @@ const AssistantChat = "chat"
 // it explains its findings with.
 const AdvisorFindings = "findings"
 
+// EmailCheck and EmailSecondCheck are the email targets a [RemovalAt] can name:
+// the model that reads every email, and the one that has to agree before an
+// email is refused.
+const (
+	EmailCheck       = "check"
+	EmailSecondCheck = "second_check"
+)
+
 // Repoint is what one reference to the removed entry becomes: To replaces the
 // entry in the field's chain where it stood, and nil removes it, a chain left
 // empty deleting the field so the job resolves as an unset one does. Ask
-// Crewlet's model repointed to nil turns Ask Crewlet off; a fleet's member
-// repointed to nil leaves the fleet.
+// Crewlet's model repointed to nil turns Ask Crewlet off; a check of email
+// repointed to nil is refused while email is on; a fleet's member repointed to
+// nil leaves the fleet.
 type Repoint struct {
 	At RemovalAt `json:"at"`
 	To *string   `json:"to"`
@@ -106,6 +117,9 @@ var jobWords = map[config.ProviderJob]string{
 	config.JobIntake:    "deciding what a busy seat takes on",
 	config.JobAssistant: "Ask Crewlet's chat",
 	config.JobAdvisor:   "the Advisor's findings",
+
+	config.JobEmailCheck:       "the check of every email",
+	config.JobEmailSecondCheck: "the second check of an email",
 }
 
 // phaseJobs is the job each phase's chain is resolved for, the phases a
@@ -124,6 +138,32 @@ var phaseJobs = []struct {
 var helperAt = map[config.ProviderJob]RemovalAt{
 	config.JobAssistant: {Assistant: AssistantChat},
 	config.JobAdvisor:   {Advisor: AdvisorFindings},
+
+	config.JobEmailCheck:       {Email: EmailCheck},
+	config.JobEmailSecondCheck: {Email: EmailSecondCheck},
+}
+
+// helperWork is every helper's work in a person's words, as a hint lists it.
+func helperWork() string {
+	return helperList(func(job config.ProviderJob) string { return jobWords[job] })
+}
+
+// helperAddresses is where every helper's work is addressed, as a repoint writes it.
+func helperAddresses() string {
+	return helperList(func(job config.ProviderJob) string {
+		at, _ := json.Marshal(helperAt[job]) // strings alone, which always marshal
+		return string(at)
+	})
+}
+
+// helperList is what say answers for each helper there is
+// ([config.Company.HelperModels]), so no text here leaves one out.
+func helperList(say func(config.ProviderJob) string) string {
+	var out []string
+	for _, h := range new(config.Company).HelperModels() {
+		out = append(out, say(h.Job))
+	}
+	return strings.Join(out, ", ")
 }
 
 // addressOf is where a reference is answered.
@@ -195,7 +235,7 @@ func readRemoval(text []byte) (RemovalRequest, string, error) {
 	for i, r := range req.Repoint {
 		seat := r.At.Seat != "" || r.At.Job != ""
 		others := 0
-		for _, named := range []string{r.At.Assistant, r.At.Advisor, r.At.Fleet} {
+		for _, named := range []string{r.At.Assistant, r.At.Advisor, r.At.Email, r.At.Fleet} {
 			if named != "" {
 				others++
 			}
@@ -203,13 +243,13 @@ func readRemoval(text []byte) (RemovalRequest, string, error) {
 		switch {
 		case (seat && others > 0) || others > 1:
 			return RemovalRequest{}, "", fmt.Errorf("repoint[%d].at names more than one of "+
-				"a seat, Ask Crewlet, the Advisor and a fleet: address one", i)
+				"a seat, a helper's work (%s) and a fleet: address one", i, helperWork())
 		case seat && (r.At.Seat == "" || !seatJob(r.At.Job)):
 			return RemovalRequest{}, "", fmt.Errorf("repoint[%d].at needs a seat and its job, "+
 				"one of executor, review or intake", i)
 		case !seat && r.At.Fleet == "" && !addressesHelper(r.At):
-			return RemovalRequest{}, "", fmt.Errorf("repoint[%d].at needs {seat, job}, "+
-				"{assistant: chat}, {advisor: findings} or {fleet: <key>}", i)
+			return RemovalRequest{}, "", fmt.Errorf("repoint[%d].at needs a seat and its job, a "+
+				"fleet's key, or one of %s", i, helperAddresses())
 		}
 	}
 	return req, summary, nil
@@ -369,11 +409,10 @@ func describeAt(at RemovalAt) string {
 	if at.Fleet != "" {
 		return "the fleet " + at.Fleet
 	}
-	if at.Assistant != "" {
-		return "Ask Crewlet's " + strings.ReplaceAll(at.Assistant, "_", " ")
-	}
-	if at.Advisor != "" {
-		return "the Advisor's " + at.Advisor
+	for job, helper := range helperAt {
+		if at == helper {
+			return jobWords[job]
+		}
 	}
 	return at.Seat + "'s " + jobWords[config.ProviderJob(at.Job)]
 }
@@ -405,7 +444,7 @@ func rewrite(c *config.Company, ref config.ProviderReference, id string, to *str
 		return
 	}
 	// A HELPER'S ONE MODEL moves with the removal, or is cleared: Ask Crewlet is
-	// then off, and the Advisor's checks run with no model.
+	// then off, the Advisor's rules run with no model, and email can't be on.
 	if ref.Job.Helper() {
 		model := ""
 		if to != nil {
@@ -561,8 +600,8 @@ var modelRemoval = removalRoute{
 		req, summary, err := readRemoval(text)
 		return providerRemoval{id: id, req: req}, summary, err
 	},
-	bodyHint: "name every field that runs on the model by its seat and job, or " +
-		"Ask Crewlet's chat, with the model it moves to " +
+	bodyHint: "name every field that runs on the model by its seat and job, by a helper's " +
+		"work (" + helperWork() + ") or by its fleet, with the model it moves to " +
 		"(null to leave it unset), and \"delete_secrets\" with the stored values it read " +
 		"that should go with it",
 	summaryHint: "name the model removed and where its work moves",
@@ -816,9 +855,8 @@ func refuseRemoval(w http.ResponseWriter, e *RemovalError) {
 			"detail":     e.Error(),
 			"problems":   e.Problems,
 			"references": e.References,
-			"hint": "answer every reference in repoint, by its seat and job, " +
-				"Ask Crewlet's chat, the Advisor's findings or a fleet, with the " +
-				"model or fleet it moves to or null",
+			"hint": "answer every reference in repoint, by its seat and job, a helper's work (" +
+				helperWork() + ") or its fleet, with the model or fleet it moves to or null",
 		})
 }
 

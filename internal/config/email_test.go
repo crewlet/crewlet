@@ -23,9 +23,13 @@ email:
   server_name: mx.agents.example.com
   contact: https://example.com/contact
   postmaster: maya
+  checks:
+    model: big
+    second_model: other
 providers:
   llm:
     big: {model: sonnet}
+    other: {harness: pi, model: maker/large}
   sandbox:
     default_run_in: container
     local: {image: ghcr.io/example/box:1}
@@ -149,10 +153,11 @@ func TestAnEmailSettingWrittenRightIsAdmitted(t *testing.T) {
 // EMAIL CAN'T BE ON WITHOUT WHAT IT RUNS WITH, each missing part named at its own field,
 // all in one answer.
 //
-// Mutation: leave a row out of config's validateComplete, or stop at the first.
+// Mutation: leave a row out of config's validateEmailComplete, or stop at the first.
 func TestEmailOnAsksForEverythingItRunsWith(t *testing.T) {
 	t.Parallel()
-	needs := []string{"email.domain", "email.server_name", "email.contact", "email.postmaster"}
+	needs := []string{"email.domain", "email.server_name", "email.contact", "email.postmaster",
+		"email.checks.model", "email.checks.second_model"}
 	var missing []string
 	for _, p := range emailProblems(t, "name: Acme\nemail: {enabled: true}") {
 		if p.Kind != "missing" {
@@ -248,8 +253,8 @@ func TestEmailIsRefusedWhereAnAgentRunsOnTheEnginesMachine(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			head, _, _ := strings.Cut(emailCompany, "providers:")
-			doc := head + "providers:\n  sandbox:\n" + tc.sandbox + "  llm:\n" + tc.models +
-				"roles:\n  - name: Maya\n    llm: " + tc.chain + "\n"
+			doc := head + "providers:\n  sandbox:\n" + tc.sandbox + "  llm:\n    other: {harness: pi, model: maker/large}\n" +
+				tc.models + "roles:\n  - name: Maya\n    llm: " + tc.chain + "\n"
 			var at []string
 			for _, p := range emailProblems(t, doc) {
 				if p.Kind != "conflict" || !strings.Contains(p.Message, "`direct` box") {
@@ -332,17 +337,84 @@ func TestACompanyWithoutEmailIsStoredAsBefore(t *testing.T) {
 	}
 }
 
+// EVERY SETTING OF EMAIL SURVIVES EVERY FORM A REVISION TAKES: the read an administrator
+// edits, the stored one and the export.
+//
+// Mutation: give a setting one name in YAML and another in JSON, or none.
+func TestEveryEmailSettingSurvivesTheStoreAndExport(t *testing.T) {
+	t.Parallel()
+	original := parsed(t, `name: Acme
+email:
+  enabled: true
+  domain: agents.example.com
+  server_name: mx.agents.example.com
+  contact: https://example.com/contact
+  postmaster: maya
+  checks:
+    model: fleet:strong
+    second_model: other
+    token_budget: {day: 10000000}
+    never_send: |
+      Prices we have not published.
+      What we pay: "gross" and net.
+  budget: {received: {day: 200, month: 4000}, sent: {day: 1000}}
+  seat_budget: {sent: {day: 100}}
+`)
+	if left := unset(reflect.ValueOf(original.Email)); len(left) > 0 {
+		t.Errorf("the document here writes nothing of %q, so nothing shows that they survive", left)
+	}
+	stored, err := json.Marshal(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := config.DecodeCompany(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exported, err := config.EncodeCompanyYAML(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for form, got := range map[string]*config.Company{
+		"redacted": original.Redact(), "stored": decoded, "exported": parsed(t, string(exported)),
+	} {
+		if !reflect.DeepEqual(got.Email, original.Email) {
+			t.Errorf("%s it is\n%+v\nwant\n%+v", form, got.Email, original.Email)
+		}
+	}
+}
+
+// unset is every setting that says nothing in v, email's block or the checks' in it.
+func unset(v reflect.Value) []string {
+	var out []string
+	for i := range v.NumField() {
+		switch of := v.Field(i); {
+		case of.IsZero():
+			out = append(out, v.Type().Field(i).Name)
+		case of.Type() == reflect.TypeFor[config.EmailChecks]():
+			out = append(out, unset(of)...)
+		}
+	}
+	return out
+}
+
 // THE SCHEMA'S LENGTHS ARE VALIDATION'S, so an editor and a write agree on them.
 //
 // Mutation: set a tag's maxlen to a figure its constant does not carry.
 func TestEmailsLengthsInTheSchemaAreTheRules(t *testing.T) {
 	t.Parallel()
-	for field, want := range map[string]int{
-		"Domain": email.MaxDomain, "Contact": config.MaxContact,
+	for _, want := range []struct {
+		block reflect.Type
+		field string
+		max   int
+	}{
+		{reflect.TypeFor[config.Email](), "Domain", email.MaxDomain},
+		{reflect.TypeFor[config.Email](), "Contact", config.MaxContact},
+		{reflect.TypeFor[config.EmailChecks](), "NeverSend", config.MaxNeverSend},
 	} {
-		f, ok := reflect.TypeFor[config.Email]().FieldByName(field)
-		if tag := f.Tag.Get("js"); !ok || tag != fmt.Sprintf("maxlen=%d", want) {
-			t.Errorf("%s's schema says %q, want maxlen=%d", field, tag, want)
+		f, ok := want.block.FieldByName(want.field)
+		if tag := f.Tag.Get("js"); !ok || tag != fmt.Sprintf("maxlen=%d", want.max) {
+			t.Errorf("%s's schema says %q, want maxlen=%d", want.field, tag, want.max)
 		}
 	}
 }

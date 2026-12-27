@@ -9,8 +9,8 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
-// A HELPER (Ask Crewlet, the Advisor) RUNS ON AN ENTRY THE COMPANY ALREADY HAS,
-// never on one made for it. Its run is not the entry's: the engine builds it
+// A HELPER (Ask Crewlet, the Advisor, a check of email) RUNS ON AN ENTRY THE COMPANY
+// ALREADY HAS, never on one made for it. Its run is not the entry's: the engine builds it
 // from [LLMProvider.HelperOverrides], which turns the harness's own web tools
 // off whatever the entry says, so the helper's model has no tool but the
 // engine's own while a seat on the same entry keeps its web (ADR-0050). What a
@@ -27,11 +27,18 @@ var helpers = []struct {
 	// field is the setting, and model where its model is handed out.
 	field func(*Company) *string
 	model func(*Company) (string, error)
+	// part is whether the company has the part of Crewlet it works for, nil for a
+	// helper that is a part of its own.
+	part func(*Company) bool
 }{
 	{JobAssistant, "Ask Crewlet", "assistant.model",
-		func(c *Company) *string { return &c.Assistant.Model }, (*Company).AssistantModel},
+		func(c *Company) *string { return &c.Assistant.Model }, (*Company).AssistantModel, nil},
 	{JobAdvisor, "Advisor", "advisor.model",
-		func(c *Company) *string { return &c.Advisor.Model }, (*Company).AdvisorModel},
+		func(c *Company) *string { return &c.Advisor.Model }, (*Company).AdvisorModel, nil},
+	{JobEmailCheck, "Email check", "email.checks.model",
+		func(c *Company) *string { return &c.Email.Checks.Model }, (*Company).EmailCheckModel, (*Company).EmailOn},
+	{JobEmailSecondCheck, "Second email check", "email.checks.second_model",
+		func(c *Company) *string { return &c.Email.Checks.SecondModel }, (*Company).EmailSecondCheckModel, (*Company).EmailOn},
 }
 
 // HelperModel is one setting that names a helper's model.
@@ -44,6 +51,9 @@ type HelperModel struct {
 	Ref string
 	// Path is where it is written.
 	Path Path
+	// Off is whether nothing runs on it whatever Ref names, since the company does
+	// not have the part of Crewlet it works for: a check while no agent has email.
+	Off bool
 }
 
 // HelperModels is every setting that names a helper's model, unset ones included,
@@ -51,14 +61,15 @@ type HelperModel struct {
 func (c *Company) HelperModels() []HelperModel {
 	out := make([]HelperModel, 0, len(helpers))
 	for _, h := range helpers {
-		out = append(out, HelperModel{Job: h.job, Name: h.name, Ref: *h.field(c), Path: field(h.path)})
+		out = append(out, HelperModel{Job: h.job, Name: h.name, Ref: *h.field(c), Path: field(h.path),
+			Off: h.part != nil && !h.part(c)})
 	}
 	return out
 }
 
 // HelperModel is what the helper of job runs on now, or why it runs on nothing:
-// the one place each helper's model is handed out ([Company.AssistantModel],
-// [Company.AdvisorModel]), by its job.
+// the one place each helper's model is handed out ([Company.AssistantModel] and
+// the others of its row), by its job.
 func (c *Company) HelperModel(job ProviderJob) (string, error) {
 	for _, h := range helpers {
 		if h.job == job {
@@ -151,9 +162,9 @@ func (c *Company) helperEntryProblem(path Path, key string) error {
 	if problem := helperRunProblem(&entry); problem != "" {
 		p.addSaying(path, ErrConflict, helperRefusal,
 			"providers.llm.%s runs the %s harness, which %s, so a helper's run of it could "+
-				"read what no request of the person's returned: a helper runs only on a "+
-				"harness the engine can run with no tool of its own, which of the built-in "+
-				"profiles is %s", key, entry.HarnessName(), problem,
+				"reach what the engine did not hand it: a helper runs only on a harness the "+
+				"engine can run with no tool of its own, which of the built-in profiles is %s",
+			key, entry.HarnessName(), problem,
 			strings.Join(harnessprofile.HelperEligible(), ", "))
 	}
 	return p.err()
@@ -161,7 +172,7 @@ func (c *Company) helperEntryProblem(path Path, key string) error {
 
 // helperRefusal is a refused harness in a person's words.
 const helperRefusal = "This model runs with tools of its own that Crewlet cannot turn off, " +
-	"so it cannot run Ask Crewlet or the Advisor."
+	"so it cannot run Ask Crewlet, the Advisor or a check of email."
 
 // helperRunProblem says why the run a helper makes of entry would leave its
 // model a tool of its own, or "": judged on the argv that run carries
@@ -205,11 +216,11 @@ func mcpSeeds(p harnessprofile.Profile) []harnessprofile.SeedFile {
 
 // HelperKeys are the providers.llm entries the company's helpers run on,
 // each once, a fleet's members included: what the engine builds a helper's
-// run of.
+// run of. A helper that is off runs on none.
 func (c *Company) HelperKeys() []string {
 	var out []string
 	for _, h := range c.HelperModels() {
-		if h.Ref == "" {
+		if h.Ref == "" || h.Off {
 			continue
 		}
 		for _, key := range c.FleetMembers(h.Ref) {
@@ -219,6 +230,14 @@ func (c *Company) HelperKeys() []string {
 		}
 	}
 	return out
+}
+
+// HelpersOn is the helpers that run on the providers.llm entry key, by itself or as a
+// member of their fleet. A helper that is off runs on none.
+func (c *Company) HelpersOn(key string) []HelperModel {
+	return slices.DeleteFunc(c.HelperModels(), func(h HelperModel) bool {
+		return h.Ref == "" || h.Off || !slices.Contains(c.FleetMembers(h.Ref), key)
+	})
 }
 
 // localToolsWord renders a local-tools stance inside a sentence.

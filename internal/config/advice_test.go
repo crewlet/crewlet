@@ -145,6 +145,10 @@ func everyRule(t *testing.T) []config.Warning {
 			"assistant:\n  token_budget: {day: 10, week: 5000}\n" +
 			"roles:\n  - name: Dev\n    token_budget: {day: 5000}\n" +
 			"  - {name: Founder, handle: founder, kind: human}\n",
+		// Both checks of email on one maker's models, their tokens held to no
+		// less than the company's.
+		"name: Acme\ntoken_budget: {day: 900}\nproviders:\n  llm:\n    one: {model: sonnet}\n    two: {model: haiku}\n" +
+			"email: {checks: {model: one, second_model: two, token_budget: {day: 900}}}\n",
 		// An agent's limit on emails above the company's.
 		"name: Acme\nemail: {budget: {sent: {day: 50}}, seat_budget: {sent: {day: 60}}}\n",
 		// A variable nothing supplies, an executor chain with a member that

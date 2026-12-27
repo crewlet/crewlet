@@ -2040,6 +2040,10 @@
           "$ref": "#/$defs/EmailBudget",
           "description": "How many emails the whole company may receive and send, per calendar window on the company clock. A direction left out keeps its default: 200 received and 1000 sent a day. One that is written replaces its default whole, and {} is no limit."
         },
+        "checks": {
+          "$ref": "#/$defs/EmailChecks",
+          "description": "The models that read every email, in and out, before it goes any further: which ones, what they may spend, and what must never leave the company."
+        },
         "contact": {
           "description": "Where somebody who wrote to an agent can turn when that went wrong: an https address, such as https://example.com/contact, or an email address outside the agents' domain. Every refusal names it. At most 254 characters.",
           "maxLength": 254,
@@ -2108,6 +2112,47 @@
         "sent": {
           "$ref": "#/$defs/EmailsSent",
           "description": "The emails that may go out, each counted once however often its delivery is tried. Absent = the default, which for one agent is email.seat_budget's; {} = no limit."
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "EmailChecks": {
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "description": "The model that reads every email, in and out, before it goes any further: a providers.llm key or fleet:<key>, on a harness the engine can run with no tool of its own (Claude Code or pi), which turns the harness's own web tools off for the checks whatever the entry says.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "never_send": {
+          "description": "What must never leave the company in an email, in your own words, such as prices you have not published: the check of each email that goes out reads it. At most 4000 characters. A credential is refused: the text reaches every such check's prompt.",
+          "maxLength": 4000,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "second_model": {
+          "description": "The model that has to agree before an email is refused, held to the same rule. It shares no entry with model, and is best another maker's, since what tricks one model often tricks others from the same maker.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "token_budget": {
+          "$ref": "#/$defs/TokenBudget",
+          "description": "The most tokens the two checks together may spend per calendar window on the company clock: day, week and month, each optional. Absent = no ceiling of their own; the company's own budget still applies. A ceiling at or above the company's on a window that holds it is warned of, since the company's is reached first."
         }
       },
       "type": [

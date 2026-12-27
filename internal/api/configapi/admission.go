@@ -28,8 +28,7 @@ import (
 // document it was read in (where an object was: the revision replaced; where
 // it lands and what its new references name: the one proposed). Settings,
 // credentials, a `${VAR}`, a key another system finds a seat or unit by and a
-// seat role's grants (`health_tools`, deployment reads; `email_budget`, the
-// company's emails) are `config.write`.
+// seat role's grants (`health_tools`, `email_budget`) are `config.write`.
 
 // WIDENING AN MCP SERVER IS ADMIN'S TOO. A lead writes `mcp_limits` only to
 // hold a server back from their teams: every limit a write lifts or loosens

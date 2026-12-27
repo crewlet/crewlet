@@ -426,10 +426,15 @@ type runsOn struct {
 }
 
 // assignments is every helper and agent seat, sorted by name, with what each
-// runs on now: its work in flight, else where its next piece would go.
+// runs on now: its work in flight, else where its next piece would go. A helper
+// whose part of Crewlet the company does not have ([config.HelperModel.Off]) is
+// none of its helpers.
 func (r *fleetReader) assignments(models phase.Models) []FleetAssignment {
 	out := []FleetAssignment{}
 	for _, h := range r.company.HelperModels() {
+		if h.Off {
+			continue
+		}
 		subject := string(h.Job)
 		on := r.helper(subject, h.Ref)
 		out = append(out, FleetAssignment{Subject: subject, Kind: AssignmentHelper, Name: h.Name,

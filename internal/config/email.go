@@ -13,16 +13,7 @@ import (
 )
 
 // Email is agents' email (internal/email): one address for every agent, at the
-// company's mail domain.
-//
-//	email:
-//	  enabled: true
-//	  domain: agents.example.com
-//	  server_name: mx.agents.example.com
-//	  contact: https://example.com/contact
-//	  postmaster: maya
-//	  budget: {received: {day: 200, month: 4000}, sent: {day: 1000}}
-//	  seat_budget: {sent: {day: 100}}
+// company's mail domain. docs/concepts/email.md has a block written out.
 //
 // ONE SWITCH covers all of it, and a company that writes nothing has none. What is
 // written is held to its rules whether or not email is on, so an administrator can
@@ -34,6 +25,9 @@ type Email struct {
 	ServerName string `yaml:"server_name,omitempty" json:"server_name,omitempty" js:"maxlen=253" desc:"The mail server's own name, such as mx.agents.example.com: the one the domain's MX entry names, that it greets other mail servers with, and that its certificate is for. Not the domain itself."`
 	Contact    string `yaml:"contact,omitempty" json:"contact,omitempty" js:"maxlen=254" desc:"Where somebody who wrote to an agent can turn when that went wrong: an https address, such as https://example.com/contact, or an email address outside the agents' domain. Every refusal names it. At most 254 characters."`
 	Postmaster string `yaml:"postmaster,omitempty" json:"postmaster,omitempty" desc:"The agent, by handle, who reads what is written to postmaster and to abuse at the domain."`
+
+	// Checks is the models that read every email. See [EmailChecks].
+	Checks EmailChecks `yaml:"checks,omitempty" json:"checks,omitzero" desc:"The models that read every email, in and out, before it goes any further: which ones, what they may spend, and what must never leave the company."`
 
 	// Budget is how many emails the whole company may receive and send, and SeatBudget
 	// how many each agent may, unless its role's `email_budget` says. See [EmailBudget].
@@ -68,11 +62,12 @@ func (c *Company) validateEmail() error {
 	p.wrap(c.Email.validateNames(path))
 	p.wrap(c.Email.validateContact(path))
 	p.wrap(c.validatePostmaster(path))
+	p.wrap(c.validateEmailChecks(path))
 	p.wrap(c.validateEmailBudgets(path))
 	if !c.Email.Enabled {
 		return p.err()
 	}
-	p.wrap(c.Email.validateComplete(path))
+	p.wrap(c.validateEmailComplete(path))
 	p.wrap(c.validateEmailPlacement())
 	p.wrap(c.validateEmailHandles())
 	if !emailRuns {
@@ -197,8 +192,9 @@ func (c *Company) validatePostmaster(path Path) error {
 	return p.err()
 }
 
-// validateComplete asks a block that is on for everything email runs with.
-func (e Email) validateComplete(path Path) error {
+// validateEmailComplete asks a block that is on for everything email runs with.
+func (c *Company) validateEmailComplete(path Path) error {
+	e := c.Email
 	var p problems
 	for _, need := range []struct{ at, value, what string }{
 		{"domain", e.Domain, "what stands behind the @ of every agent's address, such as agents.example.com"},
@@ -210,6 +206,8 @@ func (e Email) validateComplete(path Path) error {
 			p.add(at(path, need.at), ErrMissing, "email can't be on without it: %s", need.what)
 		}
 	}
+	p.wrap(c.checkMissing(at(path, "checks.model"), e.Checks.Model, checkReads))
+	p.wrap(c.checkMissing(at(path, "checks.second_model"), e.Checks.SecondModel, checkAgrees))
 	return p.err()
 }
 

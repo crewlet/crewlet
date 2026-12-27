@@ -52,7 +52,7 @@ type Company struct {
 	// rather than crashed.
 	Models *phase.Registry
 
-	// Helpers are the entries a helper (Ask Crewlet, the Advisor) runs on,
+	// Helpers are the entries a helper ([config.Company.HelperModels]) runs on,
 	// each built again as a helper's run ([buildHelpers]), by key. Nil where
 	// no helper runs on any.
 	Helpers map[string]llm.Provider

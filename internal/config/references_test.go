@@ -12,7 +12,7 @@ import (
 // referencesDoc writes the entry `big` in every shape a document can name a
 // providers.llm entry in: a scalar llm, a list llm, the llm mapping's default
 // beside another phase and each of its satellites, each flat satellite, a seat
-// at the root and seats nested two units deep, and the assistant's model.
+// at the root and seats nested two units deep, and each helper's model.
 // `other` is named beside it, so a chain is reported whole.
 const referencesDoc = `
 name: Acme
@@ -52,6 +52,8 @@ assistant:
   model: big
 advisor:
   model: big
+email:
+  checks: {model: big, second_model: big}
 `
 
 // EVERY FIELD THAT NAMES AN ENTRY IS A REFERENCE TO IT, at the path it is
@@ -83,6 +85,8 @@ func TestProviderReferencesCoverEveryWrittenShape(t *testing.T) {
 		{"flat", config.JobIntake, "units[0].children[0].roles[1].llm_intake", []string{"other", "big"}},
 		{"", config.JobAssistant, "assistant.model", []string{"big"}},
 		{"", config.JobAdvisor, "advisor.model", []string{"big"}},
+		{"", config.JobEmailCheck, "email.checks.model", []string{"big"}},
+		{"", config.JobEmailSecondCheck, "email.checks.second_model", []string{"big"}},
 	}
 	var got []ref
 	for _, r := range cfg.ProviderReferences("big") {

@@ -358,6 +358,7 @@ func TestARemovalAnswersEveryHelpersModel(t *testing.T) {
 	doc := strings.Replace(strings.Replace(removalDoc, "[house-review, aux]", "house-review", 1),
 		"assistant:\n  model: aux\n", "", 1)
 	said := map[string]config.ProviderJob{}
+	var works, addresses []string
 	for _, h := range new(config.Company).HelperModels() {
 		company, err := config.ParseCompany([]byte(doc))
 		if err != nil {
@@ -383,12 +384,13 @@ func TestARemovalAnswersEveryHelpersModel(t *testing.T) {
 			t.Errorf("%s is said as %q (as %q is), want a name of its own", h.Path, message, other)
 		}
 		said[whose] = h.Job
-		body, err := json.Marshal(map[string]any{"repoint": []any{map[string]any{
-			"at": references[0].(map[string]any)["at"], "to": "default"}}})
+		at, err := json.Marshal(references[0].(map[string]any)["at"])
 		if err != nil {
 			t.Fatal(err)
 		}
-		code, answer := removeModel(t, s, "aux", "", string(body), map[string]string{"X-Summary": "remove aux"})
+		works, addresses = append(works, whose), append(addresses, string(at))
+		body := `{"repoint": [{"at": ` + string(at) + `, "to": "default"}]}`
+		code, answer := removeModel(t, s, "aux", "", body, map[string]string{"X-Summary": "remove aux"})
 		if code != http.StatusCreated {
 			t.Fatalf("%s answered at the address the refusal gave = %d %v", h.Path, code, answer)
 		}
@@ -399,18 +401,44 @@ func TestARemovalAnswersEveryHelpersModel(t *testing.T) {
 			}
 		}
 	}
+
+	// AND NO TEXT A REMOVAL ANSWERS WITH LEAVES ONE OUT.
+	s := newSurface(t)
+	s.seed(t, doc)
+	const model, fleet = "/config/llm-providers/sonnet", "/config/llm-fleets/default-fleet"
+	for name, tc := range map[string]struct {
+		path, body, field string
+		names             []string
+	}{
+		"a model's body that does not read": {model, `{"repoint": 5}`, "hint", works},
+		"a fleet's body that does not read": {fleet, `{"repoint": 5}`, "hint", works},
+		"a reference left unanswered":       {model, "", "hint", works},
+		"an address of two places":          {model, `{"repoint": [{"at": {"assistant": "chat", "fleet": "x"}}]}`, "detail", works},
+		"an address of no place":            {model, `{"repoint": [{"at": {"assistant": "voice"}}]}`, "detail", addresses},
+	} {
+		text, _ := decode(t, s.do(t, http.MethodDelete, tc.path+"?dry_run=true", tc.body, nil))[tc.field].(string)
+		for _, helper := range tc.names {
+			if !strings.Contains(text, helper) {
+				t.Errorf("%s is told %q, which leaves out %s", name, text, helper)
+			}
+		}
+	}
 }
 
-// AN ADDRESS NAMES ONE PLACE: a seat, Ask Crewlet or the Advisor, never two.
+// AN ADDRESS NAMES ONE PLACE: a seat, one helper's work or a fleet, never two.
 func TestARepointAddressesOnePlace(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
 	s.seed(t, removalDoc+"advisor:\n  model: aux\n")
 	for _, at := range []string{
 		`{"assistant": "chat", "advisor": "findings"}`,
+		`{"assistant": "chat", "email": "check"}`,
 		`{"seat": "qa", "job": "review", "advisor": "findings"}`,
+		`{"seat": "qa", "job": "review", "email": "second_check"}`,
 		`{"advisor": "explanations"}`,
+		`{"email": "third_check"}`,
 		`{"seat": "qa", "job": "advisor"}`,
+		`{"seat": "qa", "job": "email_check"}`,
 	} {
 		code, body := removeModel(t, s, "aux", "?dry_run=true",
 			`{"repoint": [{"at": `+at+`, "to": null}]}`, nil)
