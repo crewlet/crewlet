@@ -132,7 +132,7 @@ func TestTurningAnyIntegrationOnForAnAgentIsARaise(t *testing.T) {
 func TestSayingAnyFieldOfASeatBlockIsARaise(t *testing.T) {
 	t.Parallel()
 	narrows := []string{
-		"github.repos", "gitlab.projects", "jira.projects", "confluence.spaces", // everything until listed
+		"github.repos", "jira.projects", "confluence.spaces", // everything until listed
 		"google_analytics.role", // operate, narrowed
 	}
 	judged := 0
@@ -192,10 +192,6 @@ func fillField(t *testing.T, lane string, v reflect.Value, field reflect.StructF
 		}
 	case *bool:
 		*v = true
-	case *int:
-		*v = GitLabRoleOwner
-	case *int64:
-		*v = 7
 	case *[]string:
 		*v = []string{"x"}
 	case *[]SeatGrant:
@@ -212,24 +208,23 @@ func fillField(t *testing.T, lane string, v reflect.Value, field reflect.StructF
 // can be shown to give less is no raise, and any other is.
 func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 	t.Parallel()
-	gitlab := func(on *bool, level int, projects ...string) RoleIntegrations {
-		return RoleIntegrations{GitLab: &RoleGitLab{Enabled: on, AccessLevel: level, Projects: projects}}
-	}
 	github := func(permissions map[string]GitHubAccess, repos ...string) RoleIntegrations {
 		return RoleIntegrations{GitHub: &RoleGitHub{Enabled: yes(), Permissions: permissions, Repos: repos}}
 	}
-	jira := func(role string, projects ...string) RoleIntegrations {
-		return RoleIntegrations{Jira: &RoleJira{Enabled: yes(), ProjectRole: role, Projects: projects}}
+	jiraAt := func(on *bool, role string, projects ...string) RoleIntegrations {
+		return RoleIntegrations{Jira: &RoleJira{Enabled: on, ProjectRole: role, Projects: projects}}
 	}
+	jira := func(role string, projects ...string) RoleIntegrations { return jiraAt(yes(), role, projects...) }
 	confluence := func(role string, ops []string, spaces ...string) RoleIntegrations {
 		return RoleIntegrations{Confluence: &RoleConfluence{Enabled: yes(), SpaceRole: role, Operations: ops, Spaces: spaces}}
 	}
 	cloudflare := func(level string, grants ...SeatGrant) RoleIntegrations {
 		return RoleIntegrations{Cloudflare: &RoleCloudflare{Enabled: yes(), Level: level, Grants: grants}}
 	}
-	ssh := func(level string, hosts ...string) RoleIntegrations {
-		return RoleIntegrations{SSH: &RoleSSH{Enabled: yes(), Level: level, Hosts: hosts}}
+	sshAt := func(on *bool, level string, hosts ...string) RoleIntegrations {
+		return RoleIntegrations{SSH: &RoleSSH{Enabled: on, Level: level, Hosts: hosts}}
 	}
+	ssh := func(level string, hosts ...string) RoleIntegrations { return sshAt(yes(), level, hosts...) }
 	analytics := func(level, role string) RoleIntegrations {
 		return RoleIntegrations{GoogleAnalytics: &RoleGoogleAnalytics{Enabled: yes(), Level: level, Role: role,
 			Properties: []string{"1"}}}
@@ -249,26 +244,6 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 		before, after RoleIntegrations
 		want          string
 	}{
-		{"gitlab raised", gitlab(yes(), 20), gitlab(yes(), 30), "gitlab.access_level level"},
-		{"gitlab lowered", gitlab(yes(), 30), gitlab(yes(), 20), ""},
-		{"gitlab from reporter to planner", gitlab(yes(), 20), gitlab(yes(), 15), "gitlab.access_level level"},
-		{"gitlab from developer to planner", gitlab(yes(), 30), gitlab(yes(), 15), ""},
-		{"gitlab level cleared while on", gitlab(yes(), 20), gitlab(yes(), 0), "gitlab.access_level level"},
-		{"gitlab to a custom role", gitlab(yes(), 50),
-			RoleIntegrations{GitLab: &RoleGitLab{Enabled: yes(), MemberRoleID: 7}}, "gitlab.access_level level"},
-		{"gitlab raised while off", gitlab(no(), 20), gitlab(no(), 30), "gitlab.access_level level"},
-		{"gitlab turned off and raised", gitlab(yes(), 20), gitlab(no(), 30), "gitlab.access_level level"},
-		{"gitlab cleared while off", gitlab(no(), 20, "a/b"), gitlab(no(), 0), ""},
-		{"gitlab its projects emptied while off", gitlab(no(), 20, "a/b"), gitlab(no(), 20), "gitlab.projects scope"},
-		{"gitlab turned off and its projects emptied", gitlab(yes(), 20, "a/b"), gitlab(no(), 20), "gitlab.projects scope"},
-		{"gitlab turned off with nothing else said", gitlab(yes(), 20, "a/b"), gitlab(no(), 0), ""},
-		{"gitlab removed", gitlab(yes(), 20), RoleIntegrations{}, ""},
-		{"gitlab narrowed to projects", gitlab(yes(), 20), gitlab(yes(), 20, "a/b"), ""},
-		{"gitlab a project taken out", gitlab(yes(), 20, "a/b", "a/c"), gitlab(yes(), 20, "a/b"), ""},
-		{"gitlab projects reordered", gitlab(yes(), 20, "a/b", "a/c"), gitlab(yes(), 20, "a/c", "a/b"), ""},
-		{"gitlab a project added", gitlab(yes(), 20, "a/b"), gitlab(yes(), 20, "a/b", "a/c"), "gitlab.projects scope"},
-		{"gitlab the last project taken out", gitlab(yes(), 20, "a/b"), gitlab(yes(), 20), "gitlab.projects scope"},
-
 		{"github write", github(read), github(write), "github.permissions permission"},
 		{"github read", github(write), github(read), ""},
 		{"github no permission", github(read), github(nil), ""},
@@ -278,6 +253,17 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 		{"jira no role", jira("10001", "OPS"), jira(""), ""},
 		{"jira a role", jira(""), jira("10001"), "jira.project_role level"},
 		{"jira a project respelled", jira("10001", "ops"), jira("10001", "OPS"), ""},
+		{"jira cleared while off", jiraAt(no(), "10001", "OPS"), jiraAt(no(), ""), ""},
+		{"jira its projects emptied while off", jiraAt(no(), "10001", "OPS"), jiraAt(no(), "10001"),
+			"jira.projects scope"},
+		{"jira turned off and its projects emptied", jira("10001", "OPS"), jiraAt(no(), "10001"),
+			"jira.projects scope"},
+		{"jira turned off with nothing else said", jira("10001", "OPS"), jiraAt(no(), ""), ""},
+		{"jira removed", jira("10001"), RoleIntegrations{}, ""},
+		{"jira narrowed to projects", jira("10001"), jira("10001", "OPS"), ""},
+		{"jira a project taken out", jira("10001", "OPS", "ENG"), jira("10001", "OPS"), ""},
+		{"jira projects reordered", jira("10001", "OPS", "ENG"), jira("10001", "ENG", "OPS"), ""},
+		{"jira a project added", jira("10001", "OPS"), jira("10001", "OPS", "ENG"), "jira.projects scope"},
 		{"jira every project", jira("10001", "OPS"), jira("10001"), "jira.projects scope"},
 
 		{"confluence an operation taken out", confluence("", []string{"read:space", "create:page"}),
@@ -295,6 +281,9 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 		{"cloudflare a grant taken out", cloudflare("read", dns), cloudflare("read"), ""},
 		{"cloudflare a grant widened", cloudflare("read", dns), cloudflare("read", wider), "cloudflare.grants grant"},
 
+		{"ssh raised", ssh("read", "a"), ssh("operate", "a"), "ssh.level level"},
+		{"ssh raised while off", sshAt(no(), "read", "a"), sshAt(no(), "operate", "a"), "ssh.level level"},
+		{"ssh turned off and raised", ssh("read", "a"), sshAt(no(), "operate", "a"), "ssh.level level"},
 		{"ssh a server added", ssh("read", "a"), ssh("read", "a", "b"), "ssh.hosts scope"},
 		{"ssh a server taken out", ssh("operate", "a", "b"), ssh("read", "a"), ""},
 
@@ -329,8 +318,8 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 // its settings as they were is not.
 func TestAnAgentThatArrivesWithAnIntegrationOnIsARaise(t *testing.T) {
 	t.Parallel()
-	on := RoleIntegrations{GitLab: &RoleGitLab{Enabled: yes(), AccessLevel: GitLabRoleReporter}}
-	off := RoleIntegrations{GitLab: &RoleGitLab{Enabled: no()}}
+	on := RoleIntegrations{Jira: &RoleJira{Enabled: yes(), ProjectRole: "10001"}}
+	off := RoleIntegrations{Jira: &RoleJira{Enabled: no()}}
 	dev := Role{Name: "Dev", Handle: "dev", Integrations: on}
 	company := func(rooted []Role, teamed ...Role) *Company {
 		return &Company{Name: "Acme", Roles: rooted, Units: []Unit{{Name: "Eng", ID: "eng", Roles: teamed}}}
@@ -342,13 +331,13 @@ func TestAnAgentThatArrivesWithAnIntegrationOnIsARaise(t *testing.T) {
 		before, after *Company
 		want          []string
 	}{
-		{"added on", company(nil), company(nil, dev), []string{"dev integrations.gitlab.enabled on new"}},
+		{"added on", company(nil), company(nil, dev), []string{"dev integrations.jira.enabled on new"}},
 		{"added with no block", company(nil), company(nil, Role{Name: "Dev", Handle: "dev"}), nil},
 		{"added off", company(nil), company(nil, Role{Name: "Dev", Handle: "dev", Integrations: off}), nil},
 		{"under another handle", company(nil, dev), company(nil, renamed),
-			[]string{"developer integrations.gitlab.enabled on new"}},
+			[]string{"developer integrations.jira.enabled on new"}},
 		{"a person's seat made an agent's", company(nil, person), company(nil, dev),
-			[]string{"dev integrations.gitlab.enabled on new"}},
+			[]string{"dev integrations.jira.enabled on new"}},
 		{"moved", company([]Role{dev}), company(nil, dev), nil},
 		{"removed", company(nil, dev), company(nil), nil},
 	} {

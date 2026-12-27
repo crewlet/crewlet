@@ -257,7 +257,6 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 		// (TestEveryVendorReconcilerRunsOnApply).
 		e.reconcileConfluence(next)
 		e.reconcileJira(ctx, next)
-		e.reconcileGitLab(ctx, next)
 		e.reconcileGitHub(ctx, next)
 		e.reconcileModules(ctx, next)
 		// The chat surface too, or one connected after boot routes every

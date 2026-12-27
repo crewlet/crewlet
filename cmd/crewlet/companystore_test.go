@@ -21,23 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/store"
-	"github.com/crewlet/crewlet/internal/whsec"
 )
-
-// storedSigningSecret is the GitLab signing secret the fleet holds in these
-// cases: a well-formed whsec_ value over 32 bytes, which the plan reuses.
-const storedSigningSecret = "whsec_c3RvcmVkLXNpZ25pbmcta2V5LW9mLTMyLWJ5dGVzISE="
-
-// THE FIXTURE IS THE SHAPE ITS COMMENT CLAIMS. Nothing on the paths these
-// cases drive checks the shape of a value the store hands back, so a fixture
-// one byte short passed every one of them — and would break them all, for a
-// reason the comment denies, the day a reused secret's shape is checked.
-func TestTheStoredSigningSecretIsAWellFormedKey(t *testing.T) {
-	t.Parallel()
-	if !whsec.Valid(storedSigningSecret) {
-		t.Fatalf("storedSigningSecret is not a whsec_ value over %d bytes", whsec.KeyBytes)
-	}
-}
 
 // storePathOf is the database the Tier A at cfg names.
 func storePathOf(t *testing.T, cfg string) string {
@@ -98,7 +82,7 @@ func companyAt(t *testing.T, doc, vendor string) string {
 }
 
 // readerCompanyDoc is a company every reader of the company has work in: a
-// GitLab seat, a Slack app, a GitHub, Jira and Confluence
+// seat with a GitHub token and a Slack app, a GitHub, Jira and Confluence
 // block, each signing secret a whole ${VAR}, every vendor at VENDOR — GitHub's
 // with an organization to register its hook on, without which a run registers
 // none.
@@ -110,12 +94,6 @@ providers:
     main:
       model: claude-sonnet-5
 integrations:
-  gitlab:
-    enabled: true
-    url: VENDOR
-    signing_secret: "${GITLAB_SIGNING_SECRET}"
-    provisioning:
-      group: nimbus
   github:
     enabled: true
     url: VENDOR
@@ -138,8 +116,8 @@ roles:
     handle: ceo
     llm: main
     mcp_env:
-      gitlab:
-        GITLAB_TOKEN: "${GITLAB_TOKEN_CEO}"
+      github:
+        GITHUB_TOKEN: "${GITHUB_TOKEN_CEO}"
     integrations:
       slack:
         enabled: false
@@ -260,9 +238,6 @@ func readersOfTheCompany() []readerRun {
 	}
 	const sink, public = "-print", "-public-url=https://crewlet.example.com"
 	return []readerRun{
-		vendorRun("gitlab provision", sink, public, "-admin-token=glpat-admin"),
-		vendorRun("gitlab provision", "-dry-run", public),
-		vendorRun("gitlab provision", sink, public, "-admin-token=glpat-admin", "-rotate"),
 		vendorRun("github provision", sink, public),
 		vendorRun("github provision", "-dry-run"),
 		vendorRun("github provision", sink, public, "-recreate-webhooks"),
@@ -369,17 +344,18 @@ func TestARunThatReadsNoStoredValueDecidesNoRoute(t *testing.T) {
 // sink records into that store, where the engine reads it at its next start.
 //
 // Mutation: answer a stopped node from anywhere but the fleet's store, and the
-// plan mints over the stored key and the record lands nowhere the engine reads.
+// run finds no token and the record lands nowhere the engine reads.
 func TestAStoppedNodeReadsAndRecordsTheFleetsStoreItself(t *testing.T) {
 	t.Parallel()
 	t.Run("the store answers, and the run says how it got there", func(t *testing.T) {
 		t.Parallel()
 		cfg := bootstrapWithKeyring(t, "k1")
-		if _, errs, err := secretsCmd(t, cfg, "set", "GITLAB_SIGNING_SECRET",
-			"-value", storedSigningSecret); err != nil {
+		if _, errs, err := secretsCmd(t, cfg, "set", "GITHUB_ORG_TOKEN",
+			"-value", storedOrgToken); err != nil {
 			t.Fatalf("seed: %v (%s)", err, errs)
 		}
-		out, errs, err := provisionCmd(t, gitlabCompanyFile(t), "-dry-run", "-config", cfg,
+		vendor := newGitHubStub(t)
+		out, errs, err := provisionCmd(t, githubCompanyFile(t, vendor.URL), "-dry-run", "-config", cfg,
 			"-public-url", "https://crewlet.example.com")
 		if err != nil {
 			t.Fatalf("a dry run with the engine stopped: %v\n%s", err, errs)
@@ -391,19 +367,19 @@ func TestAStoppedNodeReadsAndRecordsTheFleetsStoreItself(t *testing.T) {
 				t.Errorf("the first line does not say %q: %q", want, first)
 			}
 		}
-		if !strings.Contains(out, "reused — the configured one already resolves") {
-			t.Errorf("the stored signing key did not reach the plan:\n%s", out)
+		if got := vendor.bearers(); !slices.Equal(got, []string{storedOrgToken}) {
+			t.Errorf("GitHub was asked with %q, want the stored token alone:\n%s", got, out)
 		}
 	})
 	t.Run("a -secret-store record lands on the fleet's store", func(t *testing.T) {
 		t.Parallel()
 		cfg := bootstrapWithKeyring(t, "k1")
 		sink, closeRun := secretStoreSink(t, noEnviron, "-config", cfg)
-		if err := sink.Record(t.Context(), "GITLAB_TOKEN_SWE", "glpat-minted"); err != nil {
+		if err := sink.Record(t.Context(), "GITHUB_TOKEN_SWE", "ghp-minted"); err != nil {
 			t.Fatalf("record into the fleet's store: %v", err)
 		}
 		closeRun()
-		if got := fleetRowsOf(t, cfg)["GITLAB_TOKEN_SWE"]; got != "glpat-minted" {
+		if got := fleetRowsOf(t, cfg)["GITHUB_TOKEN_SWE"]; got != "ghp-minted" {
 			t.Errorf("a -secret-store write with the engine stopped did not land on the "+
 				"fleet's store: %q", got)
 		}
@@ -425,7 +401,7 @@ func secretStoreSink(t *testing.T, environ config.Source, flags ...string) (prov
 		*sinks.store.bootstrap = filepath.Join(t.TempDir(), "absent.yaml")
 	}
 	companySecrets, err := openCompanyStore(environ, sinks.store,
-		"crewlet gitlab provision")
+		"crewlet github provision")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -613,14 +589,13 @@ func TestASecretsUsageErrorIsAnsweredBeforeAnyRoute(t *testing.T) {
 // would not fix it — and reaches no vendor.
 //
 // Mutation: check the sink only where it is opened, after the route, and the
-// GitLab, GitHub, Jira and Confluence rows get the cluster member's refusal
+// GitHub, Jira and Confluence rows get the cluster member's refusal
 // instead.
 func TestAProvisioningRunsChoiceOfSinkIsAnsweredBeforeAnyRoute(t *testing.T) {
 	t.Parallel()
 	cfg := clusterMemberConfig(t)
 	const public = "-public-url=https://crewlet.example.com"
 	for _, command := range [][]string{
-		{"gitlab", "provision", public, "-admin-token=glpat-admin"},
 		{"github", "provision", public},
 		{"jira", "provision", public},
 		{"confluence", "provision", public},
@@ -665,21 +640,22 @@ func TestAProvisioningRunsChoiceOfSinkIsAnsweredBeforeAnyRoute(t *testing.T) {
 // value the node holds.
 func TestARunOnARunningNodeReadsTheFleetThroughIt(t *testing.T) {
 	t.Parallel()
-	node := newRevealNode(t, map[string]string{"GITLAB_SIGNING_SECRET": storedSigningSecret,
+	node := newRevealNode(t, map[string]string{"GITHUB_ORG_TOKEN": storedOrgToken,
 		"UNREAD": "x"})
 	cfg := bootstrapForURL(t, node.server.URL)
 	holdTheStore(t, storePathOf(t, cfg), store.EstateNode)
 
-	out, errs, err := cli(t, "gitlab", "provision", gitlabCompanyFile(t), "-dry-run",
+	vendor := newGitHubStub(t)
+	out, errs, err := cli(t, "github", "provision", githubCompanyFile(t, vendor.URL), "-dry-run",
 		"-config", cfg, "-public-url", "https://crewlet.example.com")
 	if err != nil {
 		t.Fatalf("a dry run on a running node failed: %v\n%s", err, errs)
 	}
-	if !strings.Contains(out, "reused — the configured one already resolves") {
-		t.Errorf("the plan did not reuse the fleet's signing secret:\n%s", out)
+	if got := vendor.bearers(); !slices.Equal(got, []string{storedOrgToken}) {
+		t.Errorf("GitHub was asked with %q, want the fleet's token alone:\n%s", got, out)
 	}
 	asked, gets := node.batches()
-	if want := []string{"GITLAB_SIGNING_SECRET"}; len(asked) != 1 ||
+	if want := []string{"GITHUB_ORG_TOKEN"}; len(asked) != 1 ||
 		!slices.Equal(asked[0], want) || len(gets) != 0 {
 		t.Errorf("asked %v and %v, want one batch of %v", asked, gets, want)
 	}
@@ -697,16 +673,16 @@ func TestARunOnARunningNodeReadsTheFleetThroughIt(t *testing.T) {
 // and the refusal are both in the error, with the token a reveal takes — and
 // stopping the engine is NOT offered: it would let the command reach the store
 // itself, but a node taken down to read a value is an outage to save a token.
-// Nothing is printed: the plan the refused values would have decided is not.
+// Nothing is printed, and no vendor is asked with a credential that is not there.
 func TestARefusedReadThroughTheNodeSaysBothWhyAndWhatItTakes(t *testing.T) {
 	t.Parallel()
-	node := newRevealNode(t, map[string]string{"GITLAB_SIGNING_SECRET": storedSigningSecret})
+	node := newRevealNode(t, map[string]string{"GITHUB_ORG_TOKEN": storedOrgToken})
 	node.refuse = http.StatusForbidden
 	cfg := bootstrapForURL(t, node.server.URL)
 	holdTheStore(t, storePathOf(t, cfg), store.EstateNode)
 
-	out, _, err := cliIn(t, tokenEnviron("pat-of-a-person"), "gitlab", "provision",
-		gitlabCompanyFile(t), "-dry-run", "-config", cfg,
+	out, _, err := cliIn(t, tokenEnviron("pat-of-a-person"), "github", "provision",
+		githubCompanyFile(t, untouchedVendor(t)), "-dry-run", "-config", cfg,
 		"-public-url", "https://crewlet.example.com")
 	if err == nil {
 		t.Fatalf("a refused reveal resolved anyway:\n%s", out)
@@ -740,7 +716,7 @@ func TestARunReadingTheCompanysValuesIsToldItsOwnWayPast(t *testing.T) {
 	node := newRevealNode(t, nil)
 	cfg := bootstrapForURL(t, node.server.URL)
 	holdTheStore(t, storePathOf(t, cfg), store.EstateNode)
-	company := gitlabCompanyFile(t)
+	company := githubCompanyFile(t, untouchedVendor(t))
 
 	for _, tc := range []struct {
 		name string
@@ -754,12 +730,12 @@ func TestARunReadingTheCompanysValuesIsToldItsOwnWayPast(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, _, err := cliIn(t, noEnviron, append([]string{"gitlab", "provision",
+			_, _, err := cliIn(t, noEnviron, append([]string{"github", "provision",
 				company, "-dry-run"}, tc.args...)...)
 			if err == nil {
 				t.Fatal("a run with no bearer for the node read its values")
 			}
-			for _, want := range append([]string{"crewlet gitlab provision", apiTokenEnv,
+			for _, want := range append([]string{"crewlet github provision", apiTokenEnv,
 				"Tier A", "machine token"}, tc.also...) {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("the refusal omits %q: %v", want, err)
@@ -816,7 +792,7 @@ func TestAScratchStoreIsRefusedByTheCommandThatWasRun(t *testing.T) {
 	cfg := seatsNodeTierA(t, dir)
 	company, _ := harnessCompanyFile(t)
 	for _, args := range [][]string{
-		{"gitlab", "provision", gitlabCompanyFile(t), "-dry-run", "-config", cfg},
+		{"github", "provision", githubCompanyFile(t, untouchedVendor(t)), "-dry-run", "-config", cfg},
 		{"llm", "list", "-company", company, "-config", cfg},
 	} {
 		command := "crewlet " + args[0] + " " + args[1]
@@ -852,14 +828,14 @@ func TestAScratchStoreIsRefusedByTheCommandThatWasRun(t *testing.T) {
 // more batch, and an unheld one costs nothing — never a GET reveal per seat.
 func TestASecretStoreSinkReadsBackThroughTheRunsRoute(t *testing.T) {
 	t.Parallel()
-	held := map[string]string{"GITLAB_TOKEN_SWE": "glpat-held", "GITLAB_TOKEN_CTO": "glpat-cto"}
+	held := map[string]string{"GITHUB_TOKEN_SWE": "ghp-held", "GITHUB_TOKEN_CTO": "ghp-cto"}
 	readBack := func(t *testing.T, sink provision.TokenSink) {
 		t.Helper()
-		if value, ok, err := sink.Value(t.Context(), "GITLAB_TOKEN_SWE"); err != nil ||
-			!ok || value != "glpat-held" {
+		if value, ok, err := sink.Value(t.Context(), "GITHUB_TOKEN_SWE"); err != nil ||
+			!ok || value != "ghp-held" {
 			t.Errorf("a held token read back as %q, %v, %v", value, ok, err)
 		}
-		if value, ok, err := sink.Value(t.Context(), "GITLAB_TOKEN_NEW"); err != nil || ok {
+		if value, ok, err := sink.Value(t.Context(), "GITHUB_TOKEN_NEW"); err != nil || ok {
 			t.Errorf("a token nothing holds read back as %q, %v, %v", value, ok, err)
 		}
 	}
@@ -894,13 +870,13 @@ func TestASecretStoreSinkReadsBackThroughTheRunsRoute(t *testing.T) {
 				*sinks.store.bootstrap = filepath.Join(t.TempDir(), "absent.yaml")
 			}
 			companySecrets, err := openCompanyStore(tokenEnviron(cliFixtureToken), sinks.store,
-				"crewlet gitlab provision")
+				"crewlet github provision")
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(companySecrets.Close)
 			if _, err := companySecrets.resolver(t.Context(),
-				[]string{"GITLAB_TOKEN_SWE", "GITLAB_TOKEN_NEW"}, io.Discard); err != nil {
+				[]string{"GITHUB_TOKEN_SWE", "GITHUB_TOKEN_NEW"}, io.Discard); err != nil {
 				t.Fatal(err)
 			}
 			sink, err := sinks.open(t.Context(), companySecrets, io.Discard)
@@ -912,85 +888,26 @@ func TestASecretStoreSinkReadsBackThroughTheRunsRoute(t *testing.T) {
 				t.Errorf("the read-backs asked %v and %v, want them answered from the run's "+
 					"one batch", asked, gets)
 			}
-			if value, ok, err := sink.Value(t.Context(), "GITLAB_TOKEN_CTO"); err != nil ||
-				!ok || value != "glpat-cto" {
+			if value, ok, err := sink.Value(t.Context(), "GITHUB_TOKEN_CTO"); err != nil ||
+				!ok || value != "ghp-cto" {
 				t.Errorf("a held token the run did not read read back as %q, %v, %v",
 					value, ok, err)
 			}
 			if asked, gets := node.batches(); len(asked) != 2 ||
-				!slices.Equal(asked[1], []string{"GITLAB_TOKEN_CTO"}) || len(gets) != 0 {
+				!slices.Equal(asked[1], []string{"GITHUB_TOKEN_CTO"}) || len(gets) != 0 {
 				t.Errorf("a read-back beyond the batch asked %v and %v, want one more batch "+
 					"of that name", asked, gets)
 			}
-			if err := sink.Record(t.Context(), "GITLAB_TOKEN_NEW", "glpat-minted"); err != nil {
+			if err := sink.Record(t.Context(), "GITHUB_TOKEN_NEW", "ghp-minted"); err != nil {
 				t.Fatal(err)
 			}
-			if value, ok, _ := sink.Value(t.Context(), "GITLAB_TOKEN_NEW"); !ok || value != "glpat-minted" {
+			if value, ok, _ := sink.Value(t.Context(), "GITHUB_TOKEN_NEW"); !ok || value != "ghp-minted" {
 				t.Errorf("a token this run recorded read back as %q, %v", value, ok)
 			}
-			if stored, _ := node.holds("GITLAB_TOKEN_NEW"); stored != "glpat-minted" {
+			if stored, _ := node.holds("GITHUB_TOKEN_NEW"); stored != "ghp-minted" {
 				t.Errorf("the record did not reach the named node: %q", stored)
 			}
 		})
-	}
-}
-
-// A PROVISIONING RUN RECORDING INTO THE STORE ASKS FOR ITS SEATS' TOKENS IN
-// ITS FIRST BATCH: the sink reads each one back to keep a working token, so a
-// run through a node asks for them beside the values it resolves, before it
-// does anything — and with its flag for a fresh value, which reads none back,
-// it asks for none. Slack reads back only the token of an app its ledger
-// records installed, which is the only one an install can spare, so a run
-// whose app nobody has installed asks for none either, whatever the store
-// holds. Each run here stops after the reads, before it reaches the vendor:
-// GitLab at the provisioning token it was not given — the
-// invocation's environment holds none, whatever the process exports
-// ([operatorCredential]) — Slack at the deployment address no Tier A and no
-// -public-url gives it.
-func TestAProvisioningRunAsksForItsSeatsTokensInItsFirstBatch(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name  string
-		args  func(vendor string) []string
-		want  []string
-		fresh string
-		stop  string
-	}{
-		// GITLAB READS NO SEAT TOKEN: an agent's token is per-seat access,
-		// minted by the engine, so the run asks for the signing secret alone.
-		{"gitlab provision", func(vendor string) []string {
-			return []string{"gitlab", "provision", companyAt(t, readerCompanyDoc, vendor),
-				"-public-url", "https://crewlet.example.com"}
-		}, []string{"GITLAB_SIGNING_SECRET"}, "-rotate", "no provisioning token"},
-	} {
-		for _, fresh := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s, fresh %v", tc.name, fresh), func(t *testing.T) {
-				held := map[string]string{"GITLAB_SIGNING_SECRET": storedSigningSecret,
-					"GITLAB_TOKEN_CEO":    "glpat-ceo",
-					"SLACK_BOT_TOKEN_CEO": "xoxb-ceo"}
-				node := newRevealNode(t, held)
-				args := append(tc.args(untouchedVendor(t)), "-secret-store", "-api", node.server.URL,
-					"-config", filepath.Join(t.TempDir(), "absent.yaml"))
-				if fresh {
-					args = append(args, tc.fresh)
-				}
-				_, _, err := cli(t, args...)
-				if err == nil || !strings.Contains(err.Error(), tc.stop) {
-					t.Fatalf("err = %v, want the run to stop at %q", err, tc.stop)
-				}
-				want := tc.want
-				if fresh {
-					want = slices.DeleteFunc(slices.Clone(want), func(name string) bool {
-						return strings.Contains(name, "TOKEN")
-					})
-				}
-				asked, gets := node.batches()
-				if len(gets) != 0 || len(want) == 0 && len(asked) != 0 ||
-					len(want) > 0 && (len(asked) != 1 || !slices.Equal(asked[0], want)) {
-					t.Errorf("asked %v and %v, want one batch of %v", asked, gets, want)
-				}
-			})
-		}
 	}
 }
 

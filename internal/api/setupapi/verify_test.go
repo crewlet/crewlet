@@ -114,15 +114,15 @@ func (v *vault) put(t *testing.T, name, value string) {
 	}
 }
 
-// gitlabDoc is a company that has connected a GitLab it hosts itself, with
-// both tokens in the sealed store.
-const gitlabDoc = `{
+// githubDoc is a company that has connected a GitHub it hosts itself, with
+// both secrets in the sealed store.
+const githubDoc = `{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
   "integrations": {
-    "gitlab": {"enabled": true, "url": "https://gitlab.example.com", "signing_secret": "${GITLAB_SIGNING_SECRET}",
-               "token": "${GITLAB_ROUTING_TOKEN}",
-               "provisioning": {"group": "acme", "admin_token": "${GITLAB_ADMIN_TOKEN}"}}
+    "github": {"enabled": true, "url": "https://github.example.com/api/v3",
+               "webhook_secret": "${GITHUB_WEBHOOK_SECRET}", "token": "${GITHUB_TOKEN}",
+               "provisioning": {"org": "acme"}}
   },
   "roles": [
     {"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu"},
@@ -146,17 +146,17 @@ func TestAVerifyAnswersTheProbesVerdict(t *testing.T) {
 		setup.Works("Works. The token is valid.",
 			setup.Fact{Label: "Organization", Value: "Acme"},
 			setup.Warning{Title: "It is broad.", Action: "Narrow it."}),
-		setup.Refused("GitLab refused it.", setup.SaidBy("GitLab", "Forbidden")),
-		setup.Unreachable("GitLab did not answer."),
+		setup.Refused("GitHub refused it.", setup.SaidBy("GitHub", "Forbidden")),
+		setup.Unreachable("GitHub did not answer."),
 	} {
 		t.Run(string(want.Outcome), func(t *testing.T) {
 			t.Parallel()
 			s := newSurface(t)
 			s.seed(t)
 			probe := &recordingProbe{verdict: want}
-			s.withProbe(t, integration.KindGitLab, probe.probe)
-			res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/verify",
-				verifyBody("admin_token", "glpat-admin", `"values": {"token": "glpat-routing"}`), nil)
+			s.withProbe(t, integration.KindGitHub, probe.probe)
+			res := s.do(t, http.MethodPost, "/setup/integrations/github/verify",
+				verifyBody("token", "ghp-admin", `"values": {"webhook_secret": "a-typed-secret"}`), nil)
 			if res.Code != http.StatusOK {
 				t.Fatalf("status = %d: %s", res.Code, res.Body)
 			}
@@ -181,10 +181,10 @@ func TestAVerifyAnswersTheProbesVerdict(t *testing.T) {
 func TestAVerifyWritesNothing(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
-	s.seedDocument(t, gitlabDoc)
-	s.vault.put(t, "GITLAB_ROUTING_TOKEN", "glpat-routing")
+	s.seedDocument(t, githubDoc)
+	s.vault.put(t, "GITHUB_WEBHOOK_SECRET", "stored-secret")
 	probe := &recordingProbe{verdict: setup.Works("Works.")}
-	s.withProbe(t, integration.KindGitLab, probe.probe)
+	s.withProbe(t, integration.KindGitHub, probe.probe)
 
 	before, err := s.configs.List(t.Context(), 100, 0)
 	if err != nil {
@@ -194,10 +194,10 @@ func TestAVerifyWritesNothing(t *testing.T) {
 	sealed := s.vault.snapshot()
 
 	for _, body := range []string{
-		verifyBody("admin_token", "a-new-token", ""),
-		verifyBody("signing_secret", "a-typed-token", ""),
+		verifyBody("token", "a-new-token", ""),
+		verifyBody("webhook_secret", "a-typed-secret", ""),
 	} {
-		if res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/verify", body, nil); res.Code != http.StatusOK {
+		if res := s.do(t, http.MethodPost, "/setup/integrations/github/verify", body, nil); res.Code != http.StatusOK {
 			t.Fatalf("status = %d: %s", res.Code, res.Body)
 		}
 	}
@@ -215,12 +215,12 @@ func TestAVerifyWritesNothing(t *testing.T) {
 	if got := s.vault.snapshot(); !maps.Equal(got, sealed) {
 		t.Errorf("a check changed the sealed store: %v, was %v", got, sealed)
 	}
-	if _, recorded := s.status.get(integration.KindGitLab); recorded {
+	if _, recorded := s.status.get(integration.KindGitHub); recorded {
 		t.Error("a check wrote a reconcile row")
 	}
 	// AND THE CHECKED VALUE NEVER COMES BACK.
-	res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/verify",
-		verifyBody("admin_token", "a-new-token", ""), nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/github/verify",
+		verifyBody("token", "a-new-token", ""), nil)
 	if strings.Contains(res.Body.String(), "a-new-token") {
 		t.Errorf("the answer carries the checked value: %s", res.Body)
 	}
@@ -233,19 +233,19 @@ func TestAVerifyWritesNothing(t *testing.T) {
 func TestAVerifyReadsTheStoredValueOfAnUntypedField(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
-	s.seedDocument(t, gitlabDoc)
-	s.vault.put(t, "GITLAB_ROUTING_TOKEN", "stored-token")
-	probe := &recordingProbe{verdict: setup.Works("Works."), read: []string{"url", "token"}}
-	s.withProbe(t, integration.KindGitLab, probe.probe)
+	s.seedDocument(t, githubDoc)
+	s.vault.put(t, "GITHUB_WEBHOOK_SECRET", "stored-secret")
+	probe := &recordingProbe{verdict: setup.Works("Works."), read: []string{"url", "webhook_secret"}}
+	s.withProbe(t, integration.KindGitHub, probe.probe)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/verify",
-		verifyBody("admin_token", "typed-admin-token", ""), nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/github/verify",
+		verifyBody("token", "typed-token", ""), nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
 	seen := probe.seen(t)
 	for field, want := range map[string]string{
-		"admin_token": "typed-admin-token", "url": "https://gitlab.example.com", "token": "stored-token",
+		"token": "typed-token", "url": "https://github.example.com/api/v3", "webhook_secret": "stored-secret",
 	} {
 		if seen.values[field] != want {
 			t.Errorf("Value(%q) = %q, want %q", field, seen.values[field], want)
@@ -254,29 +254,29 @@ func TestAVerifyReadsTheStoredValueOfAnUntypedField(t *testing.T) {
 
 	// AND A TYPED VALUE WINS over the stored one.
 	typed := newSurface(t)
-	typed.seedDocument(t, gitlabDoc)
-	typed.vault.put(t, "GITLAB_ROUTING_TOKEN", "stored-token")
-	again := &recordingProbe{verdict: setup.Works("Works."), read: []string{"url", "token"}}
-	typed.withProbe(t, integration.KindGitLab, again.probe)
-	typed.do(t, http.MethodPost, "/setup/integrations/gitlab/verify",
-		verifyBody("admin_token", "typed-admin-token", `"values": {"url": "https://gitlab.example.org", "token": "typed-token"}`), nil)
-	if got := again.seen(t).values; got["url"] != "https://gitlab.example.org" || got["token"] != "typed-token" {
+	typed.seedDocument(t, githubDoc)
+	typed.vault.put(t, "GITHUB_WEBHOOK_SECRET", "stored-secret")
+	again := &recordingProbe{verdict: setup.Works("Works."), read: []string{"url", "webhook_secret"}}
+	typed.withProbe(t, integration.KindGitHub, again.probe)
+	typed.do(t, http.MethodPost, "/setup/integrations/github/verify",
+		verifyBody("token", "typed-token", `"values": {"url": "https://github.example.org/api/v3", "webhook_secret": "typed-secret"}`), nil)
+	if got := again.seen(t).values; got["url"] != "https://github.example.org/api/v3" || got["webhook_secret"] != "typed-secret" {
 		t.Errorf("the typed values were not what was checked: %v", got)
 	}
 }
 
-// AND WHERE THE DOCUMENT HOLDS NOTHING, THE FIELD'S DEFAULT: GitLab's
-// address is offered as gitlab.com, so a first connect is checked there.
+// AND WHERE THE DOCUMENT HOLDS NOTHING, THE FIELD'S DEFAULT, which is what the
+// form shows and a first connect would write.
 func TestAVerifyFallsBackToTheFieldsDefault(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
 	s.seed(t)
-	probe := &recordingProbe{verdict: setup.Works("Works."), read: []string{"url"}}
-	s.withProbe(t, integration.KindGitLab, probe.probe)
-	s.do(t, http.MethodPost, "/setup/integrations/gitlab/verify",
-		verifyBody("admin_token", "typed", ""), nil)
-	if got := probe.seen(t).values["url"]; got != "https://gitlab.com" {
-		t.Errorf("url = %q, want the field's default", got)
+	probe := &recordingProbe{verdict: setup.Works("Works."), read: []string{"provisioning.org_webhook"}}
+	s.withProbe(t, integration.KindGitHub, probe.probe)
+	s.do(t, http.MethodPost, "/setup/integrations/github/verify",
+		verifyBody("token", "typed", ""), nil)
+	if got := probe.seen(t).values["provisioning.org_webhook"]; got != string(config.ContainerWebhookNever) {
+		t.Errorf("provisioning.org_webhook = %q, want the field's default", got)
 	}
 }
 
@@ -288,21 +288,21 @@ func TestAVerifyResolvesAReferenceAndRefusesOneNamingNothing(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
 	s.seed(t)
-	s.vault.put(t, "SPARE_GITLAB_TOKEN", "the-spare-token")
-	probe := &recordingProbe{verdict: setup.Works("Works."), read: []string{"token"}}
-	s.withProbe(t, integration.KindGitLab, probe.probe)
+	s.vault.put(t, "SPARE_GITHUB_TOKEN", "the-spare-token")
+	probe := &recordingProbe{verdict: setup.Works("Works."), read: []string{"webhook_secret"}}
+	s.withProbe(t, integration.KindGitHub, probe.probe)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/verify",
-		verifyBody("admin_token", "${SPARE_GITLAB_TOKEN}", `"values": {"token": "  ${SPARE_GITLAB_TOKEN} "}`), nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/github/verify",
+		verifyBody("token", "${SPARE_GITHUB_TOKEN}", `"values": {"webhook_secret": "  ${SPARE_GITHUB_TOKEN} "}`), nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
-	if got := probe.seen(t).values; got["admin_token"] != "the-spare-token" || got["token"] != "the-spare-token" {
+	if got := probe.seen(t).values; got["token"] != "the-spare-token" || got["webhook_secret"] != "the-spare-token" {
 		t.Errorf("the references were not resolved: %v", got)
 	}
 
-	missing := s.do(t, http.MethodPost, "/setup/integrations/gitlab/verify",
-		verifyBody("admin_token", "${NO_SUCH_SECRET}", ""), nil)
+	missing := s.do(t, http.MethodPost, "/setup/integrations/github/verify",
+		verifyBody("token", "${NO_SUCH_SECRET}", ""), nil)
 	if missing.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d: %s", missing.Code, missing.Body)
 	}
@@ -362,7 +362,7 @@ func TestAVerifyCarriesTheDeclaredAtlassianDeployment(t *testing.T) {
   },
   "roles": [{"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu"}]
 }`)
-	probe := &recordingProbe{verdict: setup.Works("Works."), read: []string{"url"}}
+	probe := &recordingProbe{verdict: setup.Works("Works."), read: []string{"provisioning.org_webhook"}}
 	s.withProbe(t, integration.KindJira, probe.probe)
 	res := s.do(t, http.MethodPost, "/setup/integrations/jira/verify",
 		verifyBody("token", "a-pat", ""), nil)
@@ -416,26 +416,26 @@ func TestAVerifyRefusesWhatItCannotCheck(t *testing.T) {
 	}{
 		{"an unknown kind", "/setup/integrations/zendesk/verify",
 			verifyBody("token", "x", ""), http.StatusNotFound, httpjson.CodeUnknownKind},
-		{"a field the kind does not take", "/setup/integrations/gitlab/verify",
+		{"a field the kind does not take", "/setup/integrations/github/verify",
 			verifyBody("password", "x", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
-		{"a field nothing checks on its own", "/setup/integrations/gitlab/verify",
-			verifyBody("provisioning.group", "acme", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
-		{"a field with no check and no note", "/setup/integrations/gitlab/verify",
-			verifyBody("url", "https://gitlab.com", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
-		{"an empty value", "/setup/integrations/gitlab/verify",
-			verifyBody("admin_token", "  ", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
-		{"no field", "/setup/integrations/gitlab/verify",
+		{"a field nothing checks on its own", "/setup/integrations/github/verify",
+			verifyBody("provisioning.org", "acme", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
+		{"a field with no check and no note", "/setup/integrations/github/verify",
+			verifyBody("url", "https://github.example.com/api/v3", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
+		{"an empty value", "/setup/integrations/github/verify",
+			verifyBody("token", "  ", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
+		{"no field", "/setup/integrations/github/verify",
 			`{"value": "x"}`, http.StatusBadRequest, httpjson.CodeInvalidInput},
-		{"a form value the kind does not take", "/setup/integrations/gitlab/verify",
-			verifyBody("admin_token", "x", `"values": {"region": "eu"}`),
+		{"a form value the kind does not take", "/setup/integrations/github/verify",
+			verifyBody("token", "x", `"values": {"region": "eu"}`),
 			http.StatusBadRequest, httpjson.CodeInvalidInput},
 		{"a per-seat field asked of the company", "/setup/integrations/slack/verify",
 			verifyBody("bot_token", "xoxb-1", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
 		{"a seat that takes no setup", "/setup/integrations/slack/verify",
 			verifyBody("bot_token", "xoxb-1", `"seat": "nobody"`), http.StatusNotFound,
 			httpjson.CodeInvalidInput},
-		{"an unknown key", "/setup/integrations/gitlab/verify",
-			`{"field": "admin_token", "value": "x", "store": true}`,
+		{"an unknown key", "/setup/integrations/github/verify",
+			`{"field": "token", "value": "x", "store": true}`,
 			http.StatusBadRequest, httpjson.CodeInvalidBody},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -443,7 +443,7 @@ func TestAVerifyRefusesWhatItCannotCheck(t *testing.T) {
 			s := newSurface(t)
 			s.seed(t)
 			probe := &recordingProbe{verdict: setup.Works("Works.")}
-			s.withProbe(t, integration.KindGitLab, probe.probe)
+			s.withProbe(t, integration.KindGitHub, probe.probe)
 			res := s.do(t, http.MethodPost, c.path, c.body, nil)
 			if res.Code != c.status {
 				t.Fatalf("status = %d, want %d: %s", res.Code, c.status, res.Body)
@@ -463,8 +463,8 @@ func TestAVerifyRefusesWhatItCannotCheck(t *testing.T) {
 func TestAVerifyWithNoActiveRevisionIsRefused(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
-	res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/verify",
-		verifyBody("admin_token", "x", ""), nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/github/verify",
+		verifyBody("token", "x", ""), nil)
 	if res.Code != http.StatusConflict ||
 		decode(t, res)["error"] != string(httpjson.CodeNoActiveRevision) {
 		t.Fatalf("answered %d %s, want 409 no_active_revision", res.Code, res.Body)
@@ -483,9 +483,9 @@ func TestAProbesOwnRefusalsAreAnsweredByWhoseFaultTheyAre(t *testing.T) {
 		detail string
 	}{
 		{"unusable input", &recordingProbe{err: setup.Unusable(
-			"GitLab checks the token at its address.")},
-			http.StatusBadRequest, "GitLab checks the token at its address."},
-		{"a wiring fault", &recordingProbe{err: setup.NotCheckable("GitLab", "admin_token")},
+			"GitHub checks the token at its address.")},
+			http.StatusBadRequest, "GitHub checks the token at its address."},
+		{"a wiring fault", &recordingProbe{err: setup.NotCheckable("GitHub", "token")},
 			http.StatusInternalServerError, ""},
 		{"an engine fault", &recordingProbe{err: errors.New("boom")},
 			http.StatusInternalServerError, ""},
@@ -496,9 +496,9 @@ func TestAProbesOwnRefusalsAreAnsweredByWhoseFaultTheyAre(t *testing.T) {
 			t.Parallel()
 			s := newSurface(t)
 			s.seed(t)
-			s.withProbe(t, integration.KindGitLab, c.probe.probe)
-			res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/verify",
-				verifyBody("admin_token", "x", ""), nil)
+			s.withProbe(t, integration.KindGitHub, c.probe.probe)
+			res := s.do(t, http.MethodPost, "/setup/integrations/github/verify",
+				verifyBody("token", "x", ""), nil)
 			if res.Code != c.status {
 				t.Fatalf("status = %d, want %d: %s", res.Code, c.status, res.Body)
 			}
@@ -517,7 +517,7 @@ func TestAProbesOwnRefusalsAreAnsweredByWhoseFaultTheyAre(t *testing.T) {
 func TestNewRefusesAProbeSetMissingAKind(t *testing.T) {
 	t.Parallel()
 	probes := inertProbes()
-	delete(probes, integration.KindGitLab)
+	delete(probes, integration.KindGitHub)
 	cfg := newConfigSurface(t).svc
 	v := &vault{}
 	_, err := setupapi.New(setupapi.Options{
@@ -530,8 +530,8 @@ func TestNewRefusesAProbeSetMissingAKind(t *testing.T) {
 		WebhookBaseKey: oneListener, Access: &fakeAccess{}, SSHTests: coordmemory.NewFleet(), SSH: &fakeSSHAccess{},
 		FleetTime: fleettime.New(nil, nil),
 	})
-	if err == nil || !strings.Contains(err.Error(), "gitlab") {
-		t.Fatalf("a probe set without gitlab built a surface: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "github") {
+		t.Fatalf("a probe set without github built a surface: %v", err)
 	}
 }
 

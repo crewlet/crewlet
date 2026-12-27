@@ -1005,18 +1005,18 @@ func TestAnInteriorSpaceIsRefusedNamingTheValue(t *testing.T) {
 	t.Parallel()
 	reqs := []setup.Requirement{{
 		Field: "url", Kind: setup.KindURL, Required: true,
-		ConfigPath: "integrations.gitlab.url",
+		ConfigPath: "integrations.github.url",
 	}}
 	rec := &recorder{}
 	_, err := writer(rec).Write(context.Background(), reqs, setup.Submission{
-		Kind:    integration.KindGitLab,
-		Values:  map[string]string{"url": "https://gitlab example.com"},
-		Summary: "connect gitlab", By: founder,
+		Kind:    integration.KindGitHub,
+		Values:  map[string]string{"url": "https://github example.com"},
+		Summary: "connect github", By: founder,
 	})
 	if err == nil {
 		t.Fatal("a url with a space in the middle was accepted")
 	}
-	if !strings.Contains(err.Error(), "https://gitlab example.com") {
+	if !strings.Contains(err.Error(), "https://github example.com") {
 		t.Errorf("the refusal is %q; it does not show the value that has the "+
 			"space in it, which is the only thing an operator can act on",
 			err.Error())

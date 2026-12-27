@@ -29,7 +29,7 @@ func SeatAccessOn(enabled *bool) bool { return enabled != nil && *enabled }
 // SeatAccessLanes is every per-seat block, by its key under
 // `roles[].integrations`.
 func SeatAccessLanes() []string {
-	return append([]string{"slack", "jira", "confluence", "github", "gitlab", "cloudflare", "digitalocean", "scaleway", "aws", "google_cloud", "ssh"}, growthSeatKeys()...)
+	return append([]string{"slack", "jira", "confluence", "github", "cloudflare", "digitalocean", "scaleway", "aws", "google_cloud", "ssh"}, growthSeatKeys()...)
 }
 
 // SeatScope is the key and the entries of r's scope at lane: the containers
@@ -38,10 +38,6 @@ func SeatAccessLanes() []string {
 func (r *Role) SeatScope(lane string) (string, []string) {
 	in := r.Integrations
 	switch lane {
-	case "gitlab":
-		if in.GitLab != nil {
-			return "projects", in.GitLab.Projects
-		}
 	case "jira":
 		if in.Jira != nil {
 			return "projects", in.Jira.Projects
@@ -144,10 +140,6 @@ func (r *Role) turnOff(lane string) bool {
 func (r *Role) seatEnabledField(lane string) **bool {
 	in := &r.Integrations
 	switch lane {
-	case "gitlab":
-		if in.GitLab != nil {
-			return &in.GitLab.Enabled
-		}
 	case "jira":
 		if in.Jira != nil {
 			return &in.Jira.Enabled
@@ -276,45 +268,6 @@ func GitHubPermissionKeys() []string {
 		GitHubPermContents, GitHubPermIssues, GitHubPermPullRequests,
 		GitHubPermChecks, GitHubPermActions, GitHubPermDeployments, GitHubPermWorkflows,
 	}
-}
-
-// GitLab's member roles, by the integer its Members API takes (D6). Security
-// Manager and Minimal Access are deliberately absent: the first is a beta
-// disabled by default outside GitLab.com, and the second grants an agent
-// nothing by itself.
-const (
-	GitLabRoleGuest      = 10
-	GitLabRolePlanner    = 15
-	GitLabRoleReporter   = 20
-	GitLabRoleDeveloper  = 30
-	GitLabRoleMaintainer = 40
-	GitLabRoleOwner      = 50
-)
-
-// GitLabRoles is the closed set, least access first.
-func GitLabRoles() []int {
-	return []int{
-		GitLabRoleGuest, GitLabRolePlanner, GitLabRoleReporter,
-		GitLabRoleDeveloper, GitLabRoleMaintainer, GitLabRoleOwner,
-	}
-}
-
-// RoleGitLab is a seat's GitLab service account.
-type RoleGitLab struct {
-	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"Whether this agent has a GitLab service account. Off blocks the account and keeps it."`
-
-	// AccessLevel is GitLab's integer: 10 Guest, 15 Planner, 20 Reporter,
-	// 30 Developer, 40 Maintainer, 50 Owner. Zero is unset.
-	AccessLevel int `yaml:"access_level,omitempty" json:"access_level,omitempty" js:"enum=10|15|20|30|40|50" desc:"GitLab role: 10 Guest, 15 Planner, 20 Reporter, 30 Developer, 40 Maintainer, 50 Owner."`
-
-	// MemberRoleID is a custom role on GitLab Ultimate, held INSTEAD of a
-	// default role. Checked against the group by the GitLab pass.
-	MemberRoleID int64 `yaml:"member_role_id,omitempty" json:"member_role_id,omitempty" desc:"GitLab custom role id (Ultimate), instead of access_level."`
-
-	// Projects narrow the account to these projects, as group/project;
-	// empty is the whole group. Each must be in provisioning.projects where
-	// that list is set.
-	Projects []string `yaml:"projects,omitempty" json:"projects,omitempty" desc:"Projects this agent is a member of; empty means the whole group."`
 }
 
 // RoleJira is a seat's access to Jira, through its Atlassian account.

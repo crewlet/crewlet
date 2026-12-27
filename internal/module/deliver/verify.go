@@ -65,9 +65,9 @@ func Usable(p module.Proof, secret string) error {
 			return fmt.Errorf("%w: %w", ErrUnusableSecret, err)
 		}
 	case module.ProofStandard:
-		if _, ok := whsec.VendorKey(secret); !ok {
+		if _, ok := whsec.Key(secret); !ok {
 			return fmt.Errorf("%w: it is no Standard Webhooks secret, which is %s and the base64 of %d to %d bytes",
-				ErrUnusableSecret, whsec.Prefix, whsec.MinVendorKeyBytes, whsec.MaxVendorKeyBytes)
+				ErrUnusableSecret, whsec.Prefix, whsec.MinKeyBytes, whsec.MaxKeyBytes)
 		}
 	}
 	return nil
@@ -206,7 +206,7 @@ func written(value module.Template) (func(string) ([]byte, bool), error) {
 // under the key a `whsec_` secret stands for, sent as `v1,<base64>`, several
 // with spaces between.
 func verifyStandard(d Delivery, secret string, now time.Time) error {
-	key, _ := whsec.VendorKey(secret) // [Verify] has refused one that is none.
+	key, _ := whsec.Key(secret) // [Verify] has refused one that is none.
 	id, at := d.Header.Get("webhook-id"), d.Header.Get("webhook-timestamp")
 	if id == "" || at == "" {
 		return unproven("it has no webhook-id or no webhook-timestamp")

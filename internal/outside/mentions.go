@@ -11,7 +11,6 @@ import (
 // home's own label: proper nouns, matched with their case.
 var consoleNames = map[string][]string{
 	"github":            {"GitHub"},
-	"gitlab":            {"GitLab"},
 	"cloudflare":        {"Cloudflare"},
 	"digitalocean":      {"DigitalOcean"},
 	"scaleway":          {"Scaleway"},

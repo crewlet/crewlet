@@ -33,11 +33,6 @@ const (
 	AWSConsoleURL = "https://console.aws.amazon.com/"
 	AWSStacksURL  = AWSConsoleURL + "cloudformation/home"
 
-	GitLabURL         = "https://gitlab.com/"
-	GitLabGroupsURL   = GitLabURL + "dashboard/groups"
-	GitLabTokensURL   = GitLabURL + "-/user_settings/personal_access_tokens"
-	GitLabLegacyToken = GitLabTokensURL + "/legacy/new"
-
 	AtlassianAdminURL     = "https://admin.atlassian.com"
 	AtlassianAPIKeysURL   = AtlassianAdminURL + "/o/{org_id}/api-keys"
 	AtlassianProfileURL   = "https://id.atlassian.com/manage-profile/profile-and-visibility"
@@ -68,8 +63,8 @@ const (
 // value, compiled at first use: Gitlet's push hook is this binary and pays
 // every package's init (cmd/crewlet's TestTheHookPaysLittleForTheEnginesInit).
 type grammars struct {
-	digits, packageName, gcpProject, slug, hex32, hostname, orgID, ghLogin, glGroup,
-	repo, glProject, consolePath, awsRegion, scSite *regexp.Regexp
+	digits, packageName, gcpProject, slug, hex32, hostname, orgID, ghLogin,
+	repo, consolePath, awsRegion, scSite *regexp.Regexp
 }
 
 func compileGrammars() grammars {
@@ -82,11 +77,9 @@ func compileGrammars() grammars {
 		hostname:    regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`),
 		orgID:       regexp.MustCompile(`^[0-9A-Za-z-]{1,64}$`),
 		ghLogin:     regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`),
-		glGroup:     regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$`),
 		// repo is owner/name, each held to GitHub's grammar; a name never
 		// starts with a dot, so neither `.` nor `..` can be one.
 		repo:        regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$`),
-		glProject:   regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,254}$`),
 		consolePath: regexp.MustCompile(`^[0-9]{1,25}/app/[0-9]{1,25}$`),
 		awsRegion:   regexp.MustCompile(`^[a-z]{2}(?:-gov|-iso[a-z]?)?-[a-z]+-[0-9]$`),
 		scSite:      regexp.MustCompile(`^(?:sc-domain:[a-z0-9.-]{1,253}|https?://[a-z0-9.-]{1,253}(?::[0-9]{1,5})?/[^?#\s]*)$`),
@@ -232,44 +225,6 @@ var vendors = sync.OnceValue(func() Set {
 					}
 				}
 				out["repo"] = each(nil, out["repo"])
-				return out
-			},
-		},
-		{
-			Kind: "gitlab", Hosts: []string{"gitlab.com"},
-			Params: map[string]Param{"host": host, "group": {Pattern: g.glGroup},
-				"project": {Pattern: g.glProject, Atlas: "{host}/{group}/", AtlasKind: "repository", AtlasOwner: true}},
-			Roots: []Root{
-				{ID: "home", Label: []string{"GitLab"}, URL: "https://{host}/"},
-				{ID: "group", Label: []string{"GitLab", "{group}"}, URL: "https://{host}/groups/{group}", Tail: true},
-				{ID: "project", Label: []string{"GitLab", "{project}"}, URL: "https://{host}/{project}",
-					Which: "project", Tail: true},
-				{ID: "account", Label: []string{"GitLab", "User settings"}, URL: "https://{host}/-/user_settings",
-					Tail: true},
-			},
-			Places: []Place{
-				{ID: "groups", Root: "home", Tail: "dashboard/groups", Label: []string{"GitLab", "Groups"}},
-				{ID: "identity_verification", Root: "home", Tail: "-/identity_verification",
-					Label: []string{"GitLab", "Identity verification"}},
-				{ID: "group", Root: "group", Label: []string{"GitLab", "{group}"}},
-				{ID: "group_members", Root: "group", Tail: "-/group_members",
-					Label: []string{"GitLab", "{group}", "Members"}},
-				{ID: "access_tokens", Root: "account", Tail: "personal_access_tokens",
-					Label: []string{"GitLab", "Personal access tokens"}},
-				{ID: "legacy_token", Root: "account", Tail: "personal_access_tokens/legacy/new",
-					Label: []string{"GitLab", "Personal access tokens", "Add new token"}},
-			},
-			Deny: []string{"users/sign_in", "users/sign_up", "users/sign_out", "oauth", "-/raw", "-/archive",
-				"-/jobs/*/artifacts", "uploads"},
-			Values: func(c *config.Company, deref func(string) string) Values {
-				if c == nil || c.Integrations.GitLab == nil {
-					return Values{"host": {"gitlab.com"}}
-				}
-				b := c.Integrations.GitLab
-				out := Values{"host": one(nil, hostOf(deref, b.URL, "gitlab.com"))}
-				if b.Provisioning != nil {
-					out["group"] = one(deref, b.Provisioning.Group)
-				}
 				return out
 			},
 		},

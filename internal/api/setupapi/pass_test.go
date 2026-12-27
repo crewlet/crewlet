@@ -34,16 +34,16 @@ func TestTheSurfaceLeaseIsHeldWhenThePassIsRecorded(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	status, runner := s.withPass(t, &recordingPass{kind: integration.KindGitLab})
+	status, runner := s.withPass(t, &recordingPass{kind: integration.KindGitHub})
 
 	var writes, unguarded int
 	status.mu.Lock()
 	status.onSave = func(state integration.State) {
-		if state.Kind != integration.KindGitLab {
+		if state.Kind != integration.KindGitHub {
 			return
 		}
 		writes++
-		_, release, held, err := runner.Hold(context.Background(), integration.KindGitLab)
+		_, release, held, err := runner.Hold(context.Background(), integration.KindGitHub)
 		if err != nil {
 			return
 		}
@@ -54,7 +54,7 @@ func TestTheSurfaceLeaseIsHeldWhenThePassIsRecorded(t *testing.T) {
 	}
 	status.mu.Unlock()
 
-	out := s.do(t, http.MethodPost, "/setup/integrations/gitlab/provision", `{}`, nil)
+	out := s.do(t, http.MethodPost, "/setup/integrations/github/provision", `{}`, nil)
 	if out.Code != http.StatusOK {
 		t.Fatalf("provision = %d: %s", out.Code, out.Body)
 	}
@@ -86,12 +86,12 @@ func TestThePassesOfOneSurfaceAreListable(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s.withPass(t, &recordingPass{kind: integration.KindGitLab})
+	s.withPass(t, &recordingPass{kind: integration.KindGitHub})
 
 	// BEFORE ANY PASS: an empty list, never null, and it says whose
 	// history it is — a node that ran nothing here is an honest answer to
 	// a question the reader did not mean to ask.
-	before := s.do(t, http.MethodGet, "/setup/integrations/gitlab/runs", "", nil)
+	before := s.do(t, http.MethodGet, "/setup/integrations/github/runs", "", nil)
 	if before.Code != http.StatusOK {
 		t.Fatalf("runs = %d: %s", before.Code, before.Body)
 	}
@@ -111,13 +111,13 @@ func TestThePassesOfOneSurfaceAreListable(t *testing.T) {
 			"this node's rather than the fleet's")
 	}
 
-	if out := s.do(t, http.MethodPost, "/setup/integrations/gitlab/provision",
+	if out := s.do(t, http.MethodPost, "/setup/integrations/github/provision",
 		`{}`, nil); out.Code != http.StatusOK {
 
 		t.Fatalf("provision = %d: %s", out.Code, out.Body)
 	}
 
-	after := s.do(t, http.MethodGet, "/setup/integrations/gitlab/runs", "", nil)
+	after := s.do(t, http.MethodGet, "/setup/integrations/github/runs", "", nil)
 	var listed struct {
 		Runs []map[string]any `json:"runs"`
 	}
@@ -134,7 +134,7 @@ func TestThePassesOfOneSurfaceAreListable(t *testing.T) {
 	}
 
 	// AND THE ID ADDRESSES THE RUN, which is what the listing exists for.
-	one := s.do(t, http.MethodGet, "/setup/integrations/gitlab/runs/"+id, "", nil)
+	one := s.do(t, http.MethodGet, "/setup/integrations/github/runs/"+id, "", nil)
 	if one.Code != http.StatusOK {
 		t.Fatalf("runs/%s = %d: %s", id, one.Code, one.Body)
 	}

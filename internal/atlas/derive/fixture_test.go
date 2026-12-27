@@ -31,8 +31,6 @@ func AcmeCompany() *config.Company {
 	in.Confluence = &config.Confluence{CloudID: "11111111-2222-4333-8444-555555555555"}
 	in.GitHub = &config.GitHub{Enabled: true,
 		Provisioning: &config.GitHubProvisioning{Org: "acme", Repos: []string{"acme/api", "web"}}}
-	in.GitLab = &config.GitLab{Enabled: true, URL: "https://gitlab.acme.example",
-		Provisioning: &config.GitLabProvisioning{Group: "platform", Projects: []string{"platform/infra"}}}
 	in.Cloudflare = &config.Cloudflare{Enabled: true, Provisioning: &config.CloudflareProvisioning{
 		AccountID: "0123456789abcdef0123456789abcdef", Zones: []string{"acme.example", "Acme-Status.example."}}}
 	in.DigitalOcean = &config.DigitalOcean{Provisioning: &config.DigitalOceanProvisioning{Team: "acme"}}

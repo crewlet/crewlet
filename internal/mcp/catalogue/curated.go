@@ -31,11 +31,7 @@ var (
 	// Google's managed servers read a short-lived OAuth access token as a
 	// bearer header: each agent's own, issued at use.
 	googleCloudKeys = []SeatKey{{Field: "ACCESS_TOKEN", Header: "Authorization", Prefix: "Bearer "}}
-	// glab reads GITLAB_TOKEN, the community GitLab servers
-	// GITLAB_PERSONAL_ACCESS_TOKEN: one integration, two spellings.
-	glabKeys         = []SeatKey{{Field: "TOKEN", Env: "GITLAB_TOKEN", Header: "Private-Token"}}
-	gitlabServerKeys = []SeatKey{{Field: "TOKEN", Env: "GITLAB_PERSONAL_ACCESS_TOKEN", Header: "Private-Token"}}
-	slackKeys        = []SeatKey{{Field: "BOT_TOKEN", Env: "SLACK_MCP_XOXB_TOKEN", Header: "Authorization", Prefix: "Bearer "}}
+	slackKeys       = []SeatKey{{Field: "BOT_TOKEN", Env: "SLACK_MCP_XOXB_TOKEN", Header: "Authorization", Prefix: "Bearer "}}
 	// The scw CLI's own server reads the agent's API key as the CLI does:
 	// the secret, and the access key that names it.
 	scalewayKeys      = []SeatKey{{Field: "SECRET_KEY", Env: "SCW_SECRET_KEY"}, {Field: "ACCESS_KEY", Env: "SCW_ACCESS_KEY"}}
@@ -269,34 +265,6 @@ var curated = sync.OnceValue(func() []Entry {
 			Docs:      "https://docs.expo.dev/eas/ai/mcp/",
 			ReadAt:    "2026-11-02",
 			recognise: []recognition{{match: hostIs("mcp.expo.dev")}},
-		},
-		{
-			ID: "gitlab", Name: "gitlab", Title: "GitLab", Vendor: "gitlab",
-			Description: "Merge requests, issues, pipelines and the GitLab API, through the glab CLI's own " +
-				"server, one per agent.",
-			Transport: TransportStdio, Command: "glab", Args: []string{"mcp", "serve"},
-			Env: []Input{
-				{Name: "GITLAB_TOKEN", Required: true, Secret: true, FromIntegration: true,
-					Description: "Each agent's own token, which the GitLab integration hands it."},
-				{Name: "GITLAB_HOST", Format: "gitlab.example.com",
-					Description: "The instance's host, for GitLab Self-Managed; leave it out for GitLab.com."},
-				{Name: "GLAB_CHECK_UPDATE", Value: "false",
-					Description: "Keeps glab's update notice out of the agents' tool results."},
-				{Name: "GLAB_SHOW_WHATS_NEW", Value: "false",
-					Description: "Keeps glab's banner after an upgrade out of the agents' tool results."},
-				{Name: "GLAB_SEND_TELEMETRY", Value: "false",
-					Description: "Stops glab sending the instance a usage event on every call."},
-			},
-			Auth:        []AuthMethod{AuthIntegration},
-			Integration: "gitlab",
-			Prerequisite: "glab is installed on every engine host that runs agent seats. GitLab marks " +
-				"glab mcp serve as an experiment.",
-			Docs:   "https://gitlab.com/gitlab-org/cli",
-			ReadAt: "2026-10-19",
-			recognise: []recognition{
-				{match: glabServe, keys: glabKeys},
-				{match: launches("server-gitlab", "gitlab-mcp"), keys: gitlabServerKeys},
-			},
 		},
 		{
 			// THE PRODUCTS THE AGENT LEVELS REACH, and no other: a command

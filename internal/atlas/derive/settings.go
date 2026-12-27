@@ -158,7 +158,6 @@ var integrationRows = map[integration.Kind]func(b *builder, c *config.Company, z
 	integration.KindJira:            jira,
 	integration.KindConfluence:      confluence,
 	integration.KindGitHub:          github,
-	integration.KindGitLab:          gitlab,
 	integration.KindCloudflare:      cloudflare,
 	integration.KindScaleway:        scaleway,
 	integration.KindDigitalOcean:    digitalocean,
@@ -335,19 +334,6 @@ func github(b *builder, c *config.Company, _ map[string]atlas.Ref) {
 		org, repos = p.Org, p.Repos
 	}
 	forge(b, "integrations.github", atlas.VendorGitHub, g.WebURL(), org, "GitHub", g.Enabled, repos)
-}
-
-func gitlab(b *builder, c *config.Company, _ map[string]atlas.Ref) {
-	g := c.Integrations.GitLab
-	if g == nil {
-		return
-	}
-	var group string
-	var projects []string
-	if p := g.Provisioning; p != nil {
-		group, projects = p.Group, p.Projects
-	}
-	forge(b, "integrations.gitlab", atlas.VendorGitLab, g.URL, group, "GitLab", g.Enabled, projects)
 }
 
 func cloudflare(b *builder, c *config.Company, zones map[string]atlas.Ref) {

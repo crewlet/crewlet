@@ -211,7 +211,7 @@
 | `mcpreview` | Decides from the fleet's MCP listings and the accepted tool definitions which tools a server changed since their levels were decided and which ask a person first (ADR-0078); one pure reading shared by every caller |
 | `toolsession` | One phase's tools served to one harness run over MCP, on a unix socket per run: the engine's end of `crewlet mcp-relay`. Transport only; the tool loop decides every call. |
 | `toolsession/toolsessiontest` | The one contract suite every `toolsession.Dispatcher` (the tool loop's, the bridge's) runs, through a real MCP session, so the gates both hold are written once |
-| `whsec` | The Standard Webhooks signing-secret format, decided in one place for config, the webhook edge and integration startup. |
+| `whsec` | The Standard Webhooks signing-secret format, decided in one place for minting and verifying. |
 | `atlassianhost` | Decides once whether a Jira or Confluence address is Atlassian Cloud or Data Center (`Of`), and which API gateway a cloud id is read through (`Gateway`), for config validation and both clients |
 | `api/authapi` | `/auth`: how a person becomes a principal (sign-in, second factor, step-up, invitation and reset links, password change, token exchange, sign-out); owns the HTTP shape and the refusals. |
 | `api/iamapi` | `/iam`: the company's identity directory over HTTP: people, service accounts, seats, invitations, tokens and password links, always guarded. |

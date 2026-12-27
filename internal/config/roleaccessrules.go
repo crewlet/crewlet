@@ -95,7 +95,6 @@ func (c *Company) validateSeatBlocks() error {
 		if role.Kind == org.KindHuman {
 			continue
 		}
-		c.checkGitLab(&p, at(base, "gitlab"), in.GitLab)
 		c.checkJira(&p, at(base, "jira"), in.Jira, projects)
 		c.checkConfluence(&p, at(base, "confluence"), in.Confluence, spaces)
 		c.checkGitHubAccess(&p, at(base, "github"), in.GitHub)
@@ -120,8 +119,8 @@ func (c *Company) validateSeatBlocks() error {
 // engine's own tools read (a Data Center site included, whose seats'
 // credentials are external, D4b), and the company's SSH block.
 //
-// THE OTHER LANES NEED NONE OF THEIR OWN. Where the engine provisions Slack,
-// GitHub or GitLab the company block is there by definition
+// THE OTHER LANES NEED NONE OF THEIR OWN. Where the engine provisions Slack
+// or GitHub the company block is there by definition
 // ([Company.SeatCredentialMode]); where it does not, an agent's app or token
 // was made outside Crewlet and is bound to its tool from the seat alone, so
 // `enabled` there needs no company block.
@@ -188,36 +187,6 @@ func withinReach(p *problems, path Path, scope, reach []string, key func(string)
 					"%s to %s first, or remove it here", entry, noun, where)
 		}
 	}
-}
-
-func (c *Company) checkGitLab(p *problems, path Path, b *RoleGitLab) {
-	if b == nil {
-		return
-	}
-	if b.AccessLevel != 0 && !slices.Contains(GitLabRoles(), b.AccessLevel) {
-		p.add(at(path, "access_level"), ErrUnknownValue,
-			"%d is not a GitLab role this engine offers; give 10 Guest, 15 Planner, "+
-				"20 Reporter, 30 Developer, 40 Maintainer or 50 Owner", b.AccessLevel)
-	}
-	if b.AccessLevel != 0 && b.MemberRoleID != 0 {
-		p.add(at(path, "member_role_id"), ErrConflict,
-			"a GitLab member holds a default role or a custom role, not both: "+
-				"remove access_level or member_role_id")
-	}
-	if b.MemberRoleID < 0 {
-		p.add(at(path, "member_role_id"), ErrOutOfRange, "%d is not a GitLab custom role id", b.MemberRoleID)
-	}
-	if SeatAccessOn(b.Enabled) && b.AccessLevel == 0 && b.MemberRoleID == 0 && c.levelRequired("gitlab") {
-		p.add(at(path, "access_level"), ErrMissing,
-			"required while this agent is on: its GitLab role (access_level) or "+
-				"a custom role (member_role_id)")
-	}
-	var reach []string
-	if gl := c.Integrations.GitLab; gl != nil && gl.Provisioning != nil {
-		reach = gl.Provisioning.Projects
-	}
-	withinReach(p, at(path, "projects"), b.Projects, reach, strings.TrimSpace, "project",
-		"integrations.gitlab.provisioning.projects")
 }
 
 func (c *Company) checkJira(p *problems, path Path, b *RoleJira, projects []string) {

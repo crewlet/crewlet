@@ -1076,7 +1076,7 @@ const (
 	CodeNoWebhookSecret Code = "no_webhook_secret"
 	// CodeUnusableWebhookSecret is a route whose configured secret cannot do its
 	// check: a shared token too short to be a signing-less provider's whole
-	// authentication, or a GitLab signing key in a form GitLab never signs with. The
+	// authentication, or a signing key in a form its vendor never signs with. The
 	// same 503 as an absent secret, under its own code because an operator told no
 	// secret is set hunts for one they can see.
 	CodeUnusableWebhookSecret Code = "unusable_webhook_secret"

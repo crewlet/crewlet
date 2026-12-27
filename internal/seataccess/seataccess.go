@@ -4,8 +4,8 @@
 //
 // # Why a contract of its own
 //
-// Four vendor packages create an account per agent: GitLab, Atlassian
-// (for Jira and Confluence), Slack and GitHub. Before this package
+// Several vendor packages create an account per agent: Atlassian (for Jira and
+// Confluence), Slack and GitHub among them. Before this package
 // each decided on its own whether a seat was "on" (by finding a `${VAR}` in the
 // seat's `mcp_env`), what it could do (one company-wide role), and what to do
 // when the vendor disagreed (nothing: no pass read an account back). Three
@@ -98,7 +98,6 @@ type Lane string
 // The lanes this build manages.
 const (
 	LaneGitHub       Lane = "github"
-	LaneGitLab       Lane = "gitlab"
 	LaneJira         Lane = "jira"
 	LaneConfluence   Lane = "confluence"
 	LaneSlack        Lane = "slack"
@@ -149,7 +148,7 @@ const (
 func Lanes() []Lane {
 	return []Lane{
 		LaneSlack, LaneJira, LaneConfluence,
-		LaneGitHub, LaneGitLab, LaneCloudflare, LaneDigitalOcean, LaneScaleway, LaneAWS, LaneGoogleCloud,
+		LaneGitHub, LaneCloudflare, LaneDigitalOcean, LaneScaleway, LaneAWS, LaneGoogleCloud,
 		LaneSSH, LaneMetaAds, LaneAppStoreConnect, LaneAppleAds, LaneGoogleAnalytics, LaneAdMob, LaneAdSense,
 		LaneGoogleAds, LaneSearchConsole, LaneGooglePlay,
 	}
@@ -277,8 +276,7 @@ func unionKeys(a, b Permissions) []string {
 // Desired is what the company document asks for one seat on one lane.
 //
 // IN THE VENDOR'S TERMS. Level is the identifier the vendor's API takes (a
-// GitLab access level as its integer, a Jira project role
-// id, a Confluence space role id), never a cross-vendor word. GitHub has no levels: it holds Permissions.
+// Jira project role id, a Confluence space role id), never a cross-vendor word. GitHub has no levels: it holds Permissions.
 //
 // The wire shape is the dashboard's (`desired` on the access routes).
 type Desired struct {
@@ -290,7 +288,6 @@ type Desired struct {
 	// has no levels (GitHub, Slack). Per lane:
 	//
 	//   - jira: the role id.
-	//   - gitlab: the access level integer (`30`), or `member_role:<id>` (Ultimate).
 	//   - confluence: the space role id, else the space permissions as sorted,
 	//     space-separated `<operation>:<target>` (`create:page read:space`).
 	//   - cloudflare `read`..`secure`; scaleway and aws `read`, `operate`,

@@ -6,7 +6,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,7 +19,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -30,7 +29,6 @@ import (
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
-	"github.com/crewlet/crewlet/internal/whsec"
 )
 
 // A SIGNALLED NODE DRAINS WITH ITS PROBES UP.
@@ -44,7 +42,7 @@ import (
 //
 // The model holds the turn in flight, answering only when the parent says so,
 // which makes the drain observable. It is a real turn on the real path: a signed
-// GitLab delivery through to [heldHarness], the call of the turn's reviewer.
+// GitHub delivery through to [heldHarness], the call of the turn's reviewer.
 const (
 	drainProbeEnv     = "CREWLET_RUN_DRAIN_PROBE"
 	drainProbeArgsEnv = "CREWLET_RUN_DRAIN_PROBE_ARGS"
@@ -63,9 +61,8 @@ const (
 	// no token.
 	drainProbeToken = "drain-probe-token-long-enough"
 
-	// drainProbeSecret is a well-formed Standard-Webhooks key, the only
-	// shape the GitLab route verifies with.
-	drainProbeSecret = "whsec_ZHJhaW4tcHJvYmUtc2lnbmluZy1rZXktMzItYnl0ZXM="
+	// drainProbeSecret is what the delivery is signed with.
+	drainProbeSecret = "drain-probe-webhook-secret"
 
 	// drainProbeBudget is how long any one wait here gets: a node booted
 	// under the race detector on a machine running every other package.
@@ -216,17 +213,17 @@ providers:
 %s
 %s
 integrations:
-  gitlab:
+  github:
     enabled: true
     url: %s
-    signing_secret: %s
+    webhook_secret: %s
 roles:
   - name: CEO
     handle: ceo
     llm: [held, coder]
     mcp_env:
-      gitlab:
-        GITLAB_TOKEN: glpat-ceo
+      github:
+        GITHUB_TOKEN: ghp-ceo
 turn_engine:
   max_iterations: 1
 `, model.entry("held", filepath.Join(dir, "llm")), unreachableCoder("coder", filepath.Join(dir, "coder")),
@@ -567,61 +564,60 @@ func unreachableCoder(key, stateDir string) string {
         binary: %q`, key, stateDir, filepath.Join(stateDir, "no-cli-here"))
 }
 
-// newAccountForge is a GitLab that answers the one thing the engine reads a
+// newAccountForge is a GitHub that answers the one thing the engine reads a
 // seat's credential for: whose account it is. That is what makes an issue
 // assigned to ceo-bot wake the seat holding that credential.
 func newAccountForge(t *testing.T) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v4/user" || r.Header.Get("PRIVATE-TOKEN") != "glpat-ceo" {
+		if r.URL.Path != "/api/v3/user" || r.Header.Get("Authorization") != "Bearer ghp-ceo" {
 			http.NotFound(w, r)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"username":"ceo-bot","id":9}`)
+		_, _ = io.WriteString(w, `{"login":"ceo-bot","id":9}`)
 	}))
 	t.Cleanup(server.Close)
 	return server
 }
 
-// deliver posts one signed GitLab delivery assigning an issue to the seat,
+// deliver posts one signed GitHub delivery assigning an issue to the seat,
 // and returns the status it got. Each id is a distinct delivery, so the
 // fleet's dedupe cannot be what answers the second one.
 func deliver(t *testing.T, client *http.Client, base, id string) int {
 	t.Helper()
+	assignee := map[string]any{"login": "ceo-bot"}
 	body, err := json.Marshal(map[string]any{
-		"object_kind": "issue",
-		"user":        map[string]any{"username": "human-dev"},
-		"project":     map[string]any{"id": 7, "path_with_namespace": "acme/api"},
-		"object_attributes": map[string]any{
-			"action": "open", "iid": 42, "title": "Fix the login redirect",
-			"description": "the redirect loops on staging",
-			"url":         "https://gitlab.example.com/acme/api/-/issues/42",
+		"action":   "assigned",
+		"assignee": assignee,
+		"issue": map[string]any{
+			"number": 42, "title": "Fix the login redirect",
+			"body":      "the redirect loops on staging",
+			"html_url":  "https://github.example.com/acme/api/issues/42",
+			"user":      map[string]any{"login": "human-dev"},
+			"assignees": []any{assignee},
 		},
-		"assignees": []any{map[string]any{"username": "ceo-bot"}},
+		"repository": map[string]any{
+			"full_name": "acme/api", "name": "api",
+			"owner": map[string]any{"login": "acme"},
+		},
+		"sender": map[string]any{"login": "human-dev"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, ok := whsec.Key(drainProbeSecret)
-	if !ok {
-		t.Fatal("the probe's signing secret is not a whsec key")
-	}
-	stamp := strconv.FormatInt(time.Now().Unix(), 10)
-	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte(id + "." + stamp + "."))
+	mac := hmac.New(sha256.New, []byte(drainProbeSecret))
 	mac.Write(body)
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
-		base+"/webhooks/gitlab", bytes.NewReader(body))
+		base+"/webhooks/github", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Gitlab-Event", "Issue Hook")
-	req.Header.Set("webhook-id", id)
-	req.Header.Set("webhook-timestamp", stamp)
-	req.Header.Set("webhook-signature", "v1,"+base64.StdEncoding.EncodeToString(mac.Sum(nil)))
+	req.Header.Set("X-GitHub-Event", "issues")
+	req.Header.Set("X-GitHub-Delivery", id)
+	req.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 	res, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("delivering %s: %v", id, err)

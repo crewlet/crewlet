@@ -83,7 +83,7 @@ func runJiraProvision(inv invocation, args []string, stdout, stderr io.Writer) e
 	// and is refused where a real run would be. Its webhook secret's
 	// whole ${VAR}, which a real run's sink reads back before it mints,
 	// is in the reads already. A real run's sink is chosen before that, for
-	// the reason GitLab's command gives.
+	// the reason GitHub's command gives.
 	if !*dryRun {
 		if err = sinks.check(); err != nil {
 			return err

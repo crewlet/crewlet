@@ -18,8 +18,8 @@ import (
 // credential, under the key that server reads. The document names none, so no
 // writer can point a seat's tool at a variable anything else reads (D4).
 //
-// No fixed key fits every server (`glab mcp serve` reads GITLAB_TOKEN, another
-// GitLab server GITLAB_PERSONAL_ACCESS_TOKEN): an `mcp_servers` entry declares
+// No fixed key fits every server (one server reads
+// GITHUB_TOKEN, another GITHUB_PERSONAL_ACCESS_TOKEN): an `mcp_servers` entry declares
 // it ([MCPServer.SeatCredentials]) or the catalogue does ([catalogue.SeatKeysFor]);
 // a per-seat server with neither is reported ([Company.UnboundSeatServers]).
 // BOUND WHERE THE ORG MODEL IS BUILT ([Company.organization]), the one source.
@@ -28,7 +28,7 @@ import (
 // `mcp_servers` entry declares it.
 type SeatCredential struct {
 	// Kind is the integration whose seat credential it is.
-	Kind string `yaml:"kind" json:"kind" js:"required;enum=atlassian|cloudflare|digitalocean|github|gitlab|google_cloud|scaleway|slack" desc:"Integration whose per-seat credential this server reads."`
+	Kind string `yaml:"kind" json:"kind" js:"required;enum=atlassian|cloudflare|digitalocean|github|google_cloud|scaleway|slack" desc:"Integration whose per-seat credential this server reads."`
 
 	// Field is which of the integration's seat credentials: TOKEN or EMAIL
 	// for Atlassian; empty is the integration's credential itself.
@@ -62,7 +62,7 @@ func SeatToolFields(kind string) []string {
 // SeatCredentialKinds is every integration a server can read a seat
 // credential of.
 func SeatCredentialKinds() []string {
-	return []string{"atlassian", "cloudflare", "digitalocean", "github", "gitlab", "google_cloud", "scaleway", "slack"}
+	return []string{"atlassian", "cloudflare", "digitalocean", "github", "google_cloud", "scaleway", "slack"}
 }
 
 // SeatCredentialKind is the integration a seat block's lane belongs to:

@@ -11,7 +11,6 @@ import (
 	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/digitalocean"
 	"github.com/crewlet/crewlet/internal/github"
-	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/googleads"
 	"github.com/crewlet/crewlet/internal/googleanalytics"
 	"github.com/crewlet/crewlet/internal/googlecloud"
@@ -46,7 +45,6 @@ func SetupProbes() map[integration.Kind]setup.Probe {
 		integration.KindDigitalOcean:    digitalocean.Probe(nil),
 		integration.KindAWS:             awsint.Probe(nil),
 		integration.KindGitHub:          github.Probe(nil),
-		integration.KindGitLab:          gitlab.Probe(nil),
 		integration.KindGoogleCloud:     googlecloud.Probe(nil),
 		integration.KindGoogleAds:       googleads.Probe(nil),
 		integration.KindGooglePlay:      googleplay.Probe(nil),

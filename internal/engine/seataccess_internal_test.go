@@ -120,27 +120,27 @@ func TestAPassHasOneWriterOfASeatsCredential(t *testing.T) {
 	sink := newSealingTestSink()
 
 	mintsTheSeats := func(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-		return nil, in.Sink.Record(ctx, "GITLAB_TOKEN_SWE", "minted-by-the-company-half")
+		return nil, in.Sink.Record(ctx, "ATLASSIAN_TOKEN_SWE", "minted-by-the-company-half")
 	}
-	_, err := e.withSeatAccess(t.Context(), integration.KindGitLab, setup.PassInput{Sink: sink}, mintsTheSeats)
+	_, err := e.withSeatAccess(t.Context(), integration.KindAtlassian, setup.PassInput{Sink: sink}, mintsTheSeats)
 	if !errors.Is(err, errSeatCredentialOwned) || !strings.Contains(err.Error(), "swe") {
 		t.Fatalf("withSeatAccess = %v, want the seat's own credential refused, naming the agent", err)
 	}
-	if v, ok, _ := sink.Value(t.Context(), "GITLAB_TOKEN_SWE"); ok || v != "" {
+	if v, ok, _ := sink.Value(t.Context(), "ATLASSIAN_TOKEN_SWE"); ok || v != "" {
 		t.Fatal("the company half sealed the agent's credential")
 	}
 
-	guarded := e.seatCredentialGuard(integration.KindGitLab, sink)
-	if err := guarded.Record(t.Context(), "GITLAB_SIGNING_SECRET", "s3cret"); err != nil {
+	guarded := e.seatCredentialGuard(integration.KindAtlassian, sink)
+	if err := guarded.Record(t.Context(), "JIRA_WEBHOOK_SECRET", "s3cret"); err != nil {
 		t.Fatalf("a company credential was refused: %v", err)
 	}
-	if v, _, _ := sink.Value(t.Context(), "GITLAB_SIGNING_SECRET"); v != "s3cret" {
+	if v, _, _ := sink.Value(t.Context(), "JIRA_WEBHOOK_SECRET"); v != "s3cret" {
 		t.Error("a company credential did not reach the sink")
 	}
-	if err := guarded.Forget(t.Context(), "GITLAB_TOKEN_SWE"); !errors.Is(err, errSeatCredentialOwned) {
+	if err := guarded.Forget(t.Context(), "ATLASSIAN_TOKEN_SWE"); !errors.Is(err, errSeatCredentialOwned) {
 		t.Errorf("Forget of a seat's credential = %v, want it refused", err)
 	}
-	if got := e.seatCredentialGuard(integration.KindGitLab, nil); got != nil {
+	if got := e.seatCredentialGuard(integration.KindAtlassian, nil); got != nil {
 		t.Errorf("a dry run's nil sink became %T, which reads as permission to write", got)
 	}
 }

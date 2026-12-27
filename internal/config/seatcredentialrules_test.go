@@ -24,8 +24,8 @@ func TestASeatBlockWithoutEnabledIsRefused(t *testing.T) {
 	err := rejects(t, `
 name: Acme
 roles:
-  - {name: SRE, handle: sre, integrations: {gitlab: {access_level: 30}}}
-`, "roles[0].integrations.gitlab.enabled")
+  - {name: SRE, handle: sre, integrations: {jira: {project_role: "10101"}}}
+`, "roles[0].integrations.jira.enabled")
 	if !errors.Is(err, ErrMissing) {
 		t.Fatalf("want ErrMissing, got %v", err)
 	}
@@ -115,12 +115,12 @@ roles:
   - {name: CTO, handle: cto}
   - name: SRE
     handle: sre
-    sandbox: {env: {GITLAB_TOKEN: %q}}
+    sandbox: {env: {CHAT_TOKEN: %q}}
 `
-	if _, err := ParseCompany([]byte(strings.Replace(doc, "%q", `"${GITLAB_TOKEN_SRE}"`, 1))); err != nil {
+	if _, err := ParseCompany([]byte(strings.Replace(doc, "%q", `"${SLACK_BOT_TOKEN_SRE}"`, 1))); err != nil {
 		t.Fatalf("a seat's own sealed name was refused in its sandbox: %v", err)
 	}
-	err := rejects(t, strings.Replace(doc, "%q", `"${GITLAB_TOKEN_CTO}"`, 1), "roles[1]")
+	err := rejects(t, strings.Replace(doc, "%q", `"${SLACK_BOT_TOKEN_CTO}"`, 1), "roles[1]")
 	if !strings.Contains(err.Error(), "seat cto's own credential") {
 		t.Fatalf("the refusal must name the seat whose credential it is: %v", err)
 	}
@@ -188,8 +188,7 @@ const opencodeOnDigitalOcean = `    oc:
 // A SEAT'S OWN VENDOR CREDENTIAL NEVER SIGNS ITS EXECUTOR IN: doctl's
 // DIGITALOCEAN_ACCESS_TOKEN set to the seat's sealed token is refused, in its
 // env or a setup step's, where a member of its executor chain is OpenCode on
-// DigitalOcean's models, which reads that name as its model key, and so is
-// GitLab's token under GITLAB_TOKEN. The same line beside an entry signed in
+// DigitalOcean's models, which reads that name as its model key. The same line beside an entry signed in
 // by another name, and the seat's own model key under the same name, pass.
 // Mutation: drop validateSeatSignIns from validateSeatAccess, and every
 // refusal here is accepted.
@@ -213,14 +212,6 @@ func TestASeatsToolCredentialNeverSignsItsExecutorIn(t *testing.T) {
 		{name: "beside a fallback member", llm: claude + opencodeOnDigitalOcean, chain: "[cc, oc]",
 			server: doServer, box: "      env: {" + line + "}\n",
 			path: "roles[0].sandbox.env.DIGITALOCEAN_ACCESS_TOKEN"},
-		{name: "GitLab's token", path: "roles[0].sandbox.env.GITLAB_TOKEN", chain: "oc",
-			server: "Give this agent the gitlab MCP server instead",
-			llm: `    oc:
-      harness: opencode
-      model: gitlab/duo-chat-sonnet-4-5
-      auth: {mode: env}
-      env: {GITLAB_TOKEN: "${GITLAB_DUO_TOKEN}"}
-`, box: `      env: {GITLAB_TOKEN: "${GITLAB_TOKEN_SRE}"}` + "\n"},
 	} {
 		err := rejects(t, seatSignInDoc(tc.llm, tc.chain, tc.box), tc.path)
 		if !errors.Is(err, ErrConflict) ||

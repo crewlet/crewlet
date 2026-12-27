@@ -151,8 +151,8 @@ func Lookup(kind integration.Kind) (Vendor, bool) {
 // FixedLevels is a vendor whose levels are, at least in part, this engine's own
 // fixed set rather than a list it reads from the vendor, so they can be named
 // with no session: those levels as its [Session.Options] offers them, before
-// any is marked unavailable. A vendor that also lists levels live (GitLab's
-// custom roles) answers its fixed ones alone.
+// any is marked unavailable. A vendor that also lists levels live
+// answers its fixed ones alone.
 type FixedLevels interface {
 	FixedLevels(lane Lane) []Level
 }

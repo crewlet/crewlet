@@ -141,7 +141,7 @@ func TestAColleagueIsKeyedOnTheirHandleAcrossBackends(t *testing.T) {
 	o.Normalize()
 	reg := notify.NewRegistry(o, nil)
 	for _, id := range []struct{ ns, external string }{
-		{"chat", "U-lead"}, {"gitlab", "lead-bot"},
+		{"chat", "U-lead"}, {"github", "lead-bot"},
 	} {
 		if err := reg.Register(id.ns, id.external, "lead"); err != nil {
 			t.Fatalf("register %s: %v", id.external, err)
@@ -150,7 +150,7 @@ func TestAColleagueIsKeyedOnTheirHandleAcrossBackends(t *testing.T) {
 
 	onChat := notification("chat", "Tech Lead",
 		map[string]string{notify.ActorField: "U-lead"})
-	onGitletHost := notification("gitlab", "lead-bot",
+	onGitletHost := notification("github", "lead-bot",
 		map[string]string{notify.ActorField: "lead-bot"})
 
 	for _, ev := range []*events.Event{onChat, onGitletHost} {
@@ -237,7 +237,7 @@ func TestThePrefetchReportsWhatEachBlockSurfaced(t *testing.T) {
 		Handle:  "lead",
 		RunID:   "run-1",
 		WorkKey: "work-1",
-		Events:  []*events.Event{notification("gitlab", "dev", nil)},
+		Events:  []*events.Event{notification("github", "dev", nil)},
 	}
 	e.prefetchFor(t.Context(), company, req, "a pull request got a comment", e.askOf(req), provenance.NewBoundary(), nil, false, nil)
 
@@ -420,7 +420,7 @@ func TestPrefetchSummaryIsTimed(t *testing.T) {
 	before := time.Now().UTC()
 	req := Request{
 		Handle: "lead", RunID: "run-4", WorkKey: "work-4",
-		Events: []*events.Event{notification("gitlab", "dev", nil)},
+		Events: []*events.Event{notification("github", "dev", nil)},
 	}
 	e.prefetchFor(t.Context(), company, req, "a pull request got a comment", e.askOf(req), provenance.NewBoundary(), nil, false, nil)
 	after := time.Now().UTC()

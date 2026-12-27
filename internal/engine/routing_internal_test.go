@@ -112,7 +112,7 @@ func TestASeatWithNoCredentialIsNotReportedAsUnresolved(t *testing.T) {
 	}
 }
 
-// Only Jira, GitLab and GitHub look an account up, so only they can report an
+// Only Jira and GitHub look an account up, so only they can report an
 // unresolved seat; any other surface reporting one would be inventing it.
 func TestOnlyTheSurfacesThatLookUpAnAccountReportRouting(t *testing.T) {
 	t.Parallel()
@@ -121,7 +121,7 @@ func TestOnlyTheSurfacesThatLookUpAnAccountReportRouting(t *testing.T) {
 
 	for _, kind := range integration.Kinds {
 		switch kind {
-		case integration.KindJira, integration.KindGitLab, integration.KindGitHub:
+		case integration.KindJira, integration.KindGitHub:
 			continue
 		}
 		if found := e.resolveRouting(t.Context(), kind, nil); len(found) != 0 {
@@ -199,7 +199,7 @@ func TestTheLoopTickCarriesTheEnginesOwnRoutingFindings(t *testing.T) {
 	}
 }
 
-// The retry makes the refusal [Engine.startGitLab] makes, through the same
+// The retry makes the refusal [Engine.startGitHub] makes, through the same
 // function, and asks nobody anything: a code host whose signing secret does
 // not resolve answers 503 to every delivery, so wiring seats behind it would
 // report agents that receive nothing.
@@ -211,20 +211,10 @@ func TestTheRetryWillNotWireASurfaceTheStartPathRefuses(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	// Both through a ${VAR}: config itself refuses an unusable literal.
-	for _, bad := range []struct{ name, value string }{
-		{"a reference nothing answers", ""},
-		{"a value the vendor could not have produced", "not-a-whsec-value"},
-	} {
-		t.Run(bad.name, func(t *testing.T) {
-			t.Parallel()
-			// The case's own environment, independent of the runner's.
-			env := config.MapSource{}
-			if bad.value != "" {
-				env["GITLAB_SIGNING_FOR_THIS_CASE"] = bad.value
-			}
-			e := &Engine{environ: env}
-			cfg, err := config.ParseCompany([]byte(`
+	// An empty environment, so the secret's variable is unset whatever the
+	// runner exports: config itself refuses an empty literal.
+	e := &Engine{environ: config.MapSource{}}
+	cfg, err := config.ParseCompany([]byte(`
 name: Acme
 providers:
   sandbox: {fake: true}
@@ -232,36 +222,34 @@ providers:
     zulu:
       model: claude-sonnet-5
 integrations:
-  gitlab:
+  github:
     enabled: true
     url: ` + srv.URL + `
-    signing_secret: "${GITLAB_SIGNING_FOR_THIS_CASE}"
+    webhook_secret: "${GITHUB_SECRET_FOR_THIS_CASE}"
 roles:
   - name: CEO
     handle: ceo
     llm: zulu
     mcp_env:
-      gitlab: {GITLAB_TOKEN: "seat-token"}
+      github: {GITHUB_TOKEN: "seat-token"}
 `))
-			if err != nil {
-				t.Fatalf("parse: %v", err)
-			}
-			company, err := NewCompanyWith(cfg, e.resolver())
-			if err != nil {
-				t.Fatalf("company: %v", err)
-			}
-			e.epoch.current.Store(company)
-			e.refreshParties(t.Context(), company)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	company, err := NewCompanyWith(cfg, e.resolver())
+	if err != nil {
+		t.Fatalf("company: %v", err)
+	}
+	e.epoch.current.Store(company)
+	e.refreshParties(t.Context(), company)
 
-			if found := e.resolveRouting(t.Context(), integration.KindGitLab, nil); len(found) != 0 {
-				t.Errorf("findings = %+v; the surface's own pass reports the "+
-					"unusable secret, and one finding per seat here buries it", found)
-			}
-			if _, ok := e.Registry().ByExternalID("gitlab", "anyone"); ok {
-				t.Error("an identity was registered for a surface that can " +
-					"verify no delivery")
-			}
-		})
+	if found := e.resolveRouting(t.Context(), integration.KindGitHub, nil); len(found) != 0 {
+		t.Errorf("findings = %+v; the surface's own pass reports the "+
+			"unusable secret, and one finding per seat here buries it", found)
+	}
+	if _, ok := e.Registry().ByExternalID("github", "anyone"); ok {
+		t.Error("an identity was registered for a surface that can " +
+			"verify no delivery")
 	}
 }
 
@@ -305,11 +293,11 @@ func TestTheSeatIdentityRecoveryIsLoggedOnTheTransition(t *testing.T) {
 		t.Error("a seat that newly resolved said nothing")
 	}
 	// Zero is not news: the finding and the warning already say it.
-	if r.changed(integration.KindGitLab, 0) {
+	if r.changed(integration.KindGitHub, 0) {
 		t.Error("a surface that resolved nothing logged a recovery")
 	}
 	// The surfaces do not share a count.
-	if !r.changed(integration.KindGitLab, 1) {
-		t.Error("gitlab was silenced by jira's count")
+	if !r.changed(integration.KindGitHub, 1) {
+		t.Error("github was silenced by jira's count")
 	}
 }

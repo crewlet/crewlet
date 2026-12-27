@@ -128,8 +128,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 // the process ([runIn]).
 type invocation struct {
 	// environ is where a node-talking command reads its credential
-	// ([nodeTokenOrEmpty]) and a provisioning command the operator's
-	// ([operatorCredential]).
+	// ([nodeTokenOrEmpty]).
 	environ config.Source
 }
 
@@ -281,7 +280,7 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 	case "module-worker":
 		// The literal is modulehost.WorkerCommand, held together as mcp-relay's.
 		return modulehost.RunWorker(rest, os.Stdin, stdout, stderr)
-	case "gitlab", "github", "jira", "slack", "confluence":
+	case "github", "jira", "slack", "confluence":
 		return runIntegration(inv, cmd, rest, stdout, stderr)
 	default:
 		usage(stderr)
@@ -390,7 +389,6 @@ Usage:
                               runs as a child process
   crewlet module-worker       Not for people: the process the engine runs a module's
                               program in
-  crewlet gitlab <cmd>        Register a GitLab group's webhook and its signing secret
   crewlet github <cmd>        Report a GitHub deployment's seat accounts and hook it
   crewlet jira <cmd>          Report a Jira instance's seat accounts and projects
   crewlet slack <cmd>         Retired: each agent's Slack app is the reconcile loop's

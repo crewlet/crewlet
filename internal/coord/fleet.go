@@ -199,8 +199,8 @@ const (
 	// DeliveryRetention is how long the fleet remembers a webhook delivery it
 	// took ([Deliveries]), and so the deliveries bucket's age.
 	//
-	// Eight days: GitLab resends an event for seven days after its log entry
-	// and GitHub redelivers for three, each under the delivery's own id, so a
+	// Eight days: a vendor resends an event for up to seven days after its log
+	// entry (GitLab; GitHub for three), each under the delivery's own id, so a
 	// shorter memory would take a resend for a new delivery. The eighth day is
 	// clock margin. Longer keeps records no vendor can resend against.
 	DeliveryRetention = 8 * 24 * time.Hour

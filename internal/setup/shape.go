@@ -12,28 +12,21 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/es256"
-	"github.com/crewlet/crewlet/internal/whsec"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
 // Shape is what a value has to look like, minted or pasted.
 //
-// ONE FIELD NEEDS ONE, and that is why this exists rather than every mint
-// being the same random token: GitLab's signing secret is `whsec_` and base64
-// over exactly 32 bytes, and a value of any other shape cannot be the HMAC
-// key for a delivery it will then refuse. Every other mintable field here is a
-// shared token the third-party app compares verbatim, and takes any string.
+// A FIELD THE APP TAKES IN EXACTLY ONE FORM NEEDS ONE, and that is why this
+// exists rather than every mint being the same random token. Most mintable
+// fields are a shared token that the third-party app compares verbatim, and
+// take any string.
 type Shape string
 
 const (
 	// ShapeToken is a shared secret compared verbatim, which is the
-	// default and every mintable field but one.
+	// default.
 	ShapeToken Shape = ""
-
-	// ShapeSigningKey is the Standard Webhooks signing secret: `whsec_`
-	// followed by standard base64 over a 32-byte key, with the DECODED
-	// bytes as the HMAC key. See [whsec].
-	ShapeSigningKey Shape = "signing_key"
 
 	// ShapeOpaqueToken is a vendor-issued token of letters, digits, hyphens
 	// and underscores alone, such as a Cloudflare API token: a pasted value
@@ -324,8 +317,6 @@ func opaqueTokenRune(r rune) bool {
 // or the person made, and one Crewlet made up would name nothing.
 func (s Shape) Mint(token func() string) (string, error) {
 	switch s {
-	case ShapeSigningKey:
-		return whsec.Mint()
 	case ShapeCertificateAuthority:
 		return GenerateCertificateAuthority(CertificateAuthorityName(), time.Now())
 	case ShapeSSHCertificateAuthority:

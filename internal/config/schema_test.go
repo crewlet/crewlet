@@ -172,11 +172,6 @@ func TestSchemaEnumsMatchTheValidators(t *testing.T) {
 		// next value.
 		{"Slack", "typing_status", strs(WorkingStatuses)},
 		{"ChatletConfig", "typing_status", strs(WorkingStatuses)},
-		{"GitLabProvisioning", "group_webhook", strs(ContainerWebhookModes)},
-		// The same closed set on both code hosts, which is why it is one
-		// type — and why both rows are here: a rename that updated one
-		// field's tag and not the other would leave two enums that agree
-		// today and drift on the next value.
 		{"GitHubProvisioning", "org_webhook", strs(ContainerWebhookModes)},
 		{"CodeProtection", "direct_push", strs(CodeDirectPushes)},
 		{"CodeRepo", "visibility", strs(CodeVisibilities)},
@@ -717,16 +712,15 @@ integrations:
   slack:
     typing_status: addressed
     status_phrases: {execute: ["is working on it"]}
-  gitlab:
+  github:
     enabled: true
-    url: https://gitlab.com
-    signing_secret: "${GITLAB_SIGNING_SECRET}"
-    provisioning: {group: acme, group_webhook: auto}
+    webhook_secret: "${GITHUB_WEBHOOK_SECRET}"
+    provisioning: {org: acme, org_webhook: auto}
 mcp_servers:
-  - name: gitlab
+  - name: tracker
     shared: false
-    command: glab
-    args: [mcp, serve]
+    command: tracker-mcp
+    args: [serve]
     tools: {default: allow}
   - name: gh
     transport: http
@@ -749,18 +743,18 @@ units:
   - name: Core
     id: core
     lead: cto
-    mcp_env: {gitlab: {GITLAB_HOST: gitlab.com}}
+    mcp_env: {tracker: {TRACKER_HOST: tracker.example.com}}
     project: ENG
     roles:
       - name: CTO
         handle: cto
         llm: [oc, default]
-        integrations: {slack: {enabled: false, bot_token: "${SLACK_BOT_TOKEN_CTO}", signing_secret: "${SLACK_SIGNING_SECRET_CTO}"}, gitlab: {enabled: true, access_level: 30}}
+        integrations: {slack: {enabled: false, bot_token: "${SLACK_BOT_TOKEN_CTO}", signing_secret: "${SLACK_SIGNING_SECRET_CTO}"}, github: {enabled: true, permissions: {contents: read}}}
         sandbox:
           max_turns: 0
           pause_ttl_seconds: 600
           env: {GITHUB_TOKEN: "${GH_CTO}"}
-          mcp: {servers: [gitlab]}
+          mcp: {servers: [tracker]}
 `,
 		},
 		{
@@ -788,17 +782,6 @@ units:
 				"stream:\n  leaf:\n    urls: [nats-leaf://data-a.internal:7422]\n" +
 				"coordination:\n  type: embedded-kv\n",
 		},
-		// A LITERAL signing secret, not a ${VAR}. The full company above
-		// carries the reference form, which validate() deliberately does not
-		// inspect — so without this document nothing proves a correctly
-		// shaped secret survives the whsec_<base64 of 32 bytes> check that
-		// the rejection case further down relies on.
-		{
-			name: "a literal gitlab signing secret", tier: TierCompany,
-			yaml: "name: Acme\nintegrations:\n  gitlab:\n    enabled: true\n    url: https://gitlab.example.com\n" +
-				"    signing_secret: \"whsec_YS1maXh0dXJlLXNpZ25pbmcta2V5LW9mLTMyYnl0ZXM=\"\n",
-		},
-
 		{
 			name: "a company's files in an S3 bucket", tier: TierBootstrap,
 			yaml: "store:\n  objects:\n    backend: s3\n    s3:\n      bucket: files\n" +
@@ -945,11 +928,6 @@ units:
 		{
 			name: "the documented org_webhook spelling", tier: TierCompany,
 			yaml: "name: Acme\nintegrations:\n  github: {enabled: true, webhook_secret: s, provisioning: {org: acme, org_webhook: false}}\n",
-		},
-		{
-			name: "a group webhook written as a boolean", tier: TierCompany,
-			yaml: "name: Acme\nintegrations:\n  gitlab: {enabled: true, url: https://gitlab.example.com, " +
-				"signing_secret: \"${GITLAB_SIGNING_SECRET}\", provisioning: {group: acme, group_webhook: true}}\n",
 		},
 		{name: "a company name YAML reads as a number", tier: TierCompany, yaml: "name: 2024\n"},
 		{
@@ -1334,22 +1312,6 @@ units:
 		// Rules the schema cannot express. They belong here to prove the
 		// SOUNDNESS direction on documents the schema must let through and
 		// the validator must not.
-		//
-		// The credential-shape case used to be a per-seat Slack app carrying
-		// a signing_secret with no bot_token. That seat block is refused
-		// outright now, so the schema stopped letting it through and the
-		// case stopped proving anything; GitLab's webhook token carries the
-		// same shape of rule on a third-party app this build serves: a format
-		// contract with the third-party app, checked in Go, invisible to the
-		// schema.
-		{
-			name: "a signing secret gitlab would refuse", tier: TierCompany, validatorOnly: true,
-			// Deliberately NOT a whsec_ token: GitLab accepts only
-			// whsec_<standard base64 of 32 bytes>, and a bare shared secret
-			// is what an operator reaches for first. The schema sees a
-			// string and has nothing to say.
-			yaml: "name: Acme\nintegrations:\n  gitlab: {enabled: true, url: https://gitlab.example.com, signing_secret: plain-shared-secret}\n",
-		},
 		// AN EXTERNAL STREAM PRESENTING NO CREDENTIAL. A credential in the
 		// url's userinfo counts, and a url may be a ${VAR} whose value
 		// carries one, so the schema cannot tell a url that presents

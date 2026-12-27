@@ -49,11 +49,6 @@ func (p *atlassianPass) seatPlan(c *Company) (*provision.Plan, error) {
 	return p.engine.seatAccessPlan(c, integration.KindAtlassian)
 }
 
-// seatPlan is every agent that is on at GitLab.
-func (p *gitlabPass) seatPlan(c *Company) (*provision.Plan, error) {
-	return p.engine.seatAccessPlan(c, integration.KindGitLab)
-}
-
 // seatPlan is every agent that is on at Cloudflare.
 func (p *cloudflarePass) seatPlan(c *Company) (*provision.Plan, error) {
 	return p.engine.seatAccessPlan(c, integration.KindCloudflare)

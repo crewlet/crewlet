@@ -292,9 +292,9 @@ func TestAnAddressOffTheVendorsHostsIsRefused(t *testing.T) {
 			t.Errorf("Allowed(google_play, %s) = %v, want %v", address, got, want)
 		}
 	}
-	own := outside.Values{"host": {"gitlab.acme.example"}}
-	if !vendor(t, "gitlab").Allows("https://gitlab.acme.example/", own) ||
-		vendor(t, "gitlab").Allows("https://gitlab.acme.example/", nil) {
+	own := outside.Values{"host": {"github.acme.example"}}
+	if !vendor(t, "github").Allows("https://github.acme.example/", own) ||
+		vendor(t, "github").Allows("https://github.acme.example/", nil) {
 		t.Error("a configured host is not allowed for its company alone")
 	}
 }

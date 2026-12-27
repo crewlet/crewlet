@@ -985,7 +985,7 @@ const (
 	// TrackerNone is a company with no tracker at all: nothing is filed or
 	// routed as a work item, and a seat is woken by everything else — chat,
 	// schedules, a meet, and its connected integrations' webhooks (a
-	// GitHub or GitLab issue among them).
+	// GitHub issue among them).
 	TrackerNone TrackerBackend = "none"
 )
 
@@ -1136,8 +1136,6 @@ func (c *Company) DeclaresIntegration(surface string) bool {
 		return in.Confluence != nil
 	case "github":
 		return in.GitHub != nil
-	case "gitlab":
-		return in.GitLab != nil
 	case "cloudflare":
 		return in.Cloudflare != nil
 	case "digitalocean":

@@ -89,7 +89,7 @@ type OrgProjection struct {
 // runs, as [config.Company.TrackerBackendFor],
 // [config.Company.KnowledgeBackendFor], [config.Company.ChatBackendFor] and
 // [config.Company.CodeBackendFor] resolve it: the named backend, else the connected vendor, else the engine's own. The
-// git host is `none` unless the document names `gitlet` (a GitHub or GitLab
+// git host is `none` unless the document names `gitlet` (a GitHub
 // repository is an integration, never a host drawn in Gitlet's place).
 //
 // AN OVERVIEW FIELD, the one narrow exception to the guarded `tracker:`,

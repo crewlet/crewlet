@@ -16,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/digitalocean"
 	"github.com/crewlet/crewlet/internal/github"
-	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -140,9 +139,10 @@ func TestACredentialIsAHandOffAndCarriesNoValue(t *testing.T) {
 	if !ok || s.Kind != wire.PlanHandOff || s.Value != "" || len(s.Copy) != 0 || s.State != wire.PlanDone {
 		t.Errorf("a saved token = %+v, want a hand-off that is done, with no value", s)
 	}
-	missing := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "gitlab", Requirements: gitlab.Requirements(nil, nil),
-		Prepare: gitlab.Guide().Prepare}})
-	if url, _ := plan.Step(missing, "url"); url.Kind != wire.PlanChangeStep || url.Value != "https://gitlab.com" {
+	missing := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "github",
+		Requirements: []setup.Requirement{{Field: "url", Label: "Address", Kind: setup.KindURL, Required: true,
+			Connect: true, Default: "https://github.com"}}}})
+	if url, _ := plan.Step(missing, "url"); url.Kind != wire.PlanChangeStep || url.Value != "https://github.com" {
 		t.Errorf("the address = %+v, want a form step proposing the default", url)
 	}
 	if strings.Contains(plan.Said(card), secret) {
@@ -301,7 +301,7 @@ func TestAPlanAsksForWhatAnAnswerNeedsWhileItStands(t *testing.T) {
 	}
 
 	gated := func(site string) string {
-		return states(plan.Build(plan.Input{Vendors: outside.BuiltIn(), ID: uuid.New(), Setup: answered(t, plan.Setup{Kind: "gitlab", Requirements: []setup.Requirement{
+		return states(plan.Build(plan.Input{Vendors: outside.BuiltIn(), ID: uuid.New(), Setup: answered(t, plan.Setup{Kind: "github", Requirements: []setup.Requirement{
 			{Field: "site", Label: "Site", Kind: setup.KindChoice, Required: true, Present: true, Stored: site},
 			{Field: "address", Label: "Address", Kind: setup.KindURL, Required: true, Connect: true,
 				AskedWhen: &setup.Gate{Field: "site", In: []string{"own"}}},
@@ -354,7 +354,6 @@ func TestEveryVendorStepOfAPlanOpensTheCompanysOwnPage(t *testing.T) {
 		values outside.Values
 		want   string
 	}{
-		{"gitlab", gitlab.Guide().Prepare, outside.Values{}, outside.GitLabLegacyToken},
 		{"digitalocean", digitalocean.Guide().Prepare, outside.Values{},
 			"https://cloud.digitalocean.com/account/api/tokens/new"},
 		{"atlassian", atlassian.Guide(nil).Prepare, outside.Values{"org_id": {"abc-123"}},

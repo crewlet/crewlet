@@ -240,7 +240,7 @@ func TestAHumanSeatNeedsNoContactIdentity(t *testing.T) {
 // warnings from reporting it unreachable before the variable is even read.
 func TestAReferenceIsADeclaredContactIdentity(t *testing.T) {
 	t.Parallel()
-	c := &HumanContact{GitLabUsername: "${GL_FOUNDER_USERNAME}"}
+	c := &HumanContact{GitHubLogin: "${GH_FOUNDER_LOGIN}"}
 	if c.IsEmpty() {
 		t.Error("IsEmpty() = true for a contact holding a reference, want false")
 	}
@@ -354,8 +354,8 @@ func TestContactNormalization(t *testing.T) {
 			// Each platform compares these without case, so a capital
 			// here names the same account.
 			name: "case-insensitive accounts are lowercased",
-			in:   HumanContact{GitHubLogin: "JaneDoe", GitLabUsername: "Jane.Doe"},
-			want: HumanContact{GitHubLogin: "janedoe", GitLabUsername: "jane.doe"},
+			in:   HumanContact{GitHubLogin: "JaneDoe"},
+			want: HumanContact{GitHubLogin: "janedoe"},
 		},
 		{
 			name: "opaque ids keep their case",
@@ -371,8 +371,8 @@ func TestContactNormalization(t *testing.T) {
 			// Lowercasing a reference would make it permanently
 			// unresolvable: variable names are case-sensitive.
 			name: "a whole ${VAR} reference is stored verbatim",
-			in:   HumanContact{GitHubLogin: "${GH_FOUNDER_LOGIN}", GitLabUsername: " ${GL_FOUNDER_USERNAME} "},
-			want: HumanContact{GitHubLogin: "${GH_FOUNDER_LOGIN}", GitLabUsername: "${GL_FOUNDER_USERNAME}"},
+			in:   HumanContact{GitHubLogin: " ${GH_FOUNDER_LOGIN} "},
+			want: HumanContact{GitHubLogin: "${GH_FOUNDER_LOGIN}"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -402,7 +402,7 @@ func TestContactRejectsEmbeddedEnvRefs(t *testing.T) {
 		{"slack_user_id", HumanContact{SlackUserID: "U${SLACK_SUFFIX}"}},
 		// Two adjacent whole references still resolve to a concatenation,
 		// which is not an identity.
-		{"gitlab_username", HumanContact{GitLabUsername: "${A}${B}"}},
+		{"github_login", HumanContact{GitHubLogin: "${A}${B}"}},
 	} {
 		t.Run(tc.field, func(t *testing.T) {
 			t.Parallel()
@@ -446,8 +446,8 @@ func TestResolvedIdentitiesEnumeration(t *testing.T) {
 // and a different method.
 func TestIdentitiesAreConfigVerbatim(t *testing.T) {
 	t.Parallel()
-	c := HumanContact{SlackUserID: "U1", GitLabUsername: "${GL_FOUNDER_USERNAME}"}
-	want := []string{"slack U1", "gitlab ${GL_FOUNDER_USERNAME}"}
+	c := HumanContact{SlackUserID: "U1", GitHubLogin: "${GH_FOUNDER_LOGIN}"}
+	want := []string{"slack U1", "github ${GH_FOUNDER_LOGIN}"}
 	if got := reached(c.Identities()); !slices.Equal(got, want) {
 		t.Errorf("Identities() = %v, want %v", got, want)
 	}
@@ -458,10 +458,10 @@ func TestIdentitiesAreConfigVerbatim(t *testing.T) {
 
 func TestResolvedIdentitiesResolveThenNormalize(t *testing.T) {
 	t.Parallel()
-	c := HumanContact{SlackUserID: "U1", GitLabUsername: "${GL_FOUNDER_USERNAME}"}
-	env := lookupFrom(map[string]string{"GL_FOUNDER_USERNAME": " Jane.Doe-0000 "})
+	c := HumanContact{SlackUserID: "U1", GitHubLogin: "${GH_FOUNDER_LOGIN}"}
+	env := lookupFrom(map[string]string{"GH_FOUNDER_LOGIN": " Jane.Doe-0000 "})
 	got := reached(c.ResolvedIdentities(env))
-	want := []string{"slack U1", "gitlab jane.doe-0000"}
+	want := []string{"slack U1", "github jane.doe-0000"}
 	if !slices.Equal(got, want) {
 		t.Errorf("ResolvedIdentities() = %v, want %v", got, want)
 	}
@@ -473,13 +473,13 @@ func TestResolvedIdentitiesResolveThenNormalize(t *testing.T) {
 // mentioned.
 func TestResolvedIdentitiesOmitUnresolved(t *testing.T) {
 	t.Parallel()
-	c := HumanContact{SlackUserID: "U1", GitLabUsername: "${GL_FOUNDER_USERNAME}"}
+	c := HumanContact{SlackUserID: "U1", GitHubLogin: "${GH_FOUNDER_LOGIN}"}
 	for _, tc := range []struct {
 		name string
 		env  EnvLookup
 	}{
 		{"unset", lookupFrom(nil)},
-		{"set but empty", lookupFrom(map[string]string{"GL_FOUNDER_USERNAME": "  "})},
+		{"set but empty", lookupFrom(map[string]string{"GH_FOUNDER_LOGIN": "  "})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -503,7 +503,7 @@ func TestContactFieldTableIsConsistent(t *testing.T) {
 	t.Parallel()
 	want := []string{
 		"slack_user_id", "atlassian_account_id",
-		"github_login", "gitlab_username",
+		"github_login",
 	}
 	for i, key := range want {
 		if contactFields[i].key != key {

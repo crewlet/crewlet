@@ -39,7 +39,7 @@ type Pass interface {
 	Run(ctx context.Context, in PassInput) ([]integration.Finding, error)
 
 	// Needs reports the transient third-party app credential this pass requires,
-	// or nil. A GitLab group Owner token is asked for on every run and never
+	// or nil. A credential that can create accounts is asked for on every run and never
 	// stored: it can create accounts, and a permanently held one turns a
 	// one-time grant into a standing power.
 	Needs() *Requirement

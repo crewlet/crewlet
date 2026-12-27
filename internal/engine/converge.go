@@ -38,7 +38,6 @@ func (e *Engine) followCompany(ctx context.Context, c *Company) []string {
 	// an unchanged company spends no requests; each refuses itself when its
 	// surface is not configured.
 	e.rewireJira(ctx, c)
-	e.rewireGitLab(ctx, c)
 	e.rewireGitHub(ctx, c)
 	steps = append(steps, "seat_identities")
 

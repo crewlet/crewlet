@@ -14,7 +14,7 @@ func TestEveryLanesGrantIsPlacedOnItsIntegrationsCard(t *testing.T) {
 	card := map[seataccess.Lane]string{
 		seataccess.LaneSlack: "Slack",
 		seataccess.LaneJira:  "Atlassian", seataccess.LaneConfluence: "Atlassian",
-		seataccess.LaneGitHub: "GitHub", seataccess.LaneGitLab: "GitLab",
+		seataccess.LaneGitHub:       "GitHub",
 		seataccess.LaneCloudflare:   "Cloudflare",
 		seataccess.LaneDigitalOcean: "DigitalOcean",
 		seataccess.LaneScaleway:     "Scaleway", seataccess.LaneAWS: "AWS",

@@ -18,16 +18,6 @@ name: Acme
 roles:
   - {name: SRE, handle: sre, integrations: {jira: {enabled: true, project_role: "10101"}}}
 `, "roles[0].integrations.jira.enabled", ErrConflict},
-		{"a GitLab role GitLab does not have", `
-name: Acme
-roles:
-  - {name: SRE, handle: sre, integrations: {gitlab: {enabled: false, access_level: 35}}}
-`, "roles[0].integrations.gitlab.access_level", ErrUnknownValue},
-		{"a default and a custom GitLab role at once", `
-name: Acme
-roles:
-  - {name: SRE, handle: sre, integrations: {gitlab: {enabled: false, access_level: 30, member_role_id: 4}}}
-`, "roles[0].integrations.gitlab.member_role_id", ErrConflict},
 		{"a GitHub permission an agent's app does not hold", `
 name: Acme
 roles:
@@ -55,8 +45,8 @@ units:
 		{"a block on a human seat", `
 name: Acme
 roles:
-  - {name: Founder, handle: founder, kind: human, integrations: {gitlab: {enabled: false}}}
-`, "roles[0].integrations.gitlab", ErrConflict},
+  - {name: Founder, handle: founder, kind: human, integrations: {jira: {enabled: false}}}
+`, "roles[0].integrations.jira", ErrConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -93,17 +83,17 @@ func TestTheOrgModelBindsASeatsCredentialToItsTool(t *testing.T) {
 name: Acme
 integrations:
   cloudflare: {enabled: true, provisioning: {account_id: 0123456789abcdef0123456789abcdef, api_token: "${CLOUDFLARE_API_TOKEN}"}}
-  gitlab: {enabled: true, url: "https://gitlab.example.com", provisioning: {group: acme}}
+  github: {enabled: true, webhook_secret: "${GITHUB_HOOK}", provisioning: {org: acme}}
 mcp_servers:
   - {name: cloudflare, transport: http, url: "https://mcp.cloudflare.com/mcp", shared: false}
-  - {name: gitlab, command: gitlab-mcp, shared: false}
+  - {name: github, command: github-mcp-server, shared: false}
 roles:
   - name: SRE
     handle: sre
     mcp_env: {cloudflare: {authorization: "stale"}}
     integrations:
       cloudflare: {enabled: true, level: read}
-      gitlab: {enabled: true, access_level: 30}
+      github: {enabled: true, permissions: {contents: read}}
   - name: CTO
     handle: cto
     integrations:
@@ -117,8 +107,8 @@ roles:
 	if got := sre.MCPEnv["cloudflare"]; len(got) != 1 || got["Authorization"] != "Bearer ${CLOUDFLARE_API_TOKEN_SRE}" {
 		t.Errorf("sre's cloudflare block = %v, want only Authorization bound to its own token", got)
 	}
-	if got := sre.MCPEnv["gitlab"]["GITLAB_PERSONAL_ACCESS_TOKEN"]; got != "${GITLAB_TOKEN_SRE}" {
-		t.Errorf("sre's gitlab variable = %q", got)
+	if got := sre.MCPEnv["github"]["GITHUB_PERSONAL_ACCESS_TOKEN"]; got != "${GITHUB_APP_TOKEN_SRE}" {
+		t.Errorf("sre's github variable = %q", got)
 	}
 	if _, bound := o.AgentSeatByHandle("cto").MCPEnv["cloudflare"]; bound {
 		t.Error("a seat that is off was bound a tool")
@@ -271,7 +261,7 @@ func TestALevelIsRequiredOnlyWhereTheEngineGrantsIt(t *testing.T) {
 	external := `
 name: Acme
 roles:
-  - {name: SRE, handle: sre, integrations: {github: {enabled: true}, gitlab: {enabled: true}}}
+  - {name: SRE, handle: sre, integrations: {github: {enabled: true}, slack: {enabled: true}}}
 `
 	if _, err := ParseCompany([]byte(external)); err != nil {
 		t.Fatalf("an external seat that is on with no level was refused: %v", err)
@@ -279,11 +269,12 @@ roles:
 	engine := `
 name: Acme
 integrations:
-  gitlab: {enabled: true, url: "https://gitlab.example.com", provisioning: {group: acme}}
+  atlassian: {org_id: org-1, api_key: "${ATLASSIAN_KEY}"}
+  jira: {url: "https://jira.example.com", token: "${JIRA_TOKEN}"}
 roles:
-  - {name: SRE, handle: sre, integrations: {gitlab: {enabled: true}}}
+  - {name: SRE, handle: sre, integrations: {jira: {enabled: true}}}
 `
-	if err := rejects(t, engine, "roles[0].integrations.gitlab.access_level"); !errors.Is(err, ErrMissing) {
+	if err := rejects(t, engine, "roles[0].integrations.jira.project_role"); !errors.Is(err, ErrMissing) {
 		t.Fatalf("an engine-provisioned seat with no role: want ErrMissing, got %v", err)
 	}
 }

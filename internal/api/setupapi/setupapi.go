@@ -153,7 +153,6 @@ import (
 	"github.com/crewlet/crewlet/internal/digitalocean"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
-	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/googleads"
 	"github.com/crewlet/crewlet/internal/googleanalytics"
 	"github.com/crewlet/crewlet/internal/googlecloud"
@@ -1008,22 +1007,6 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		seats = credentialSeats(roster, s.resolve, at, "Atlassian",
 			s.passes.Serves(kind))
 		configured, enabled = block != nil, block != nil
-	case integration.KindGitLab:
-		block := company.Integrations.GitLab
-		guide = gitlab.Guide()
-		reqs = gitlab.Requirements(block, s.resolve)
-		at := mcpEnvAt([]string{gitlab.SeatEnv}, gitlab.CredentialKeys)
-		at.Identity = derivedIdentity(func(handle string) string {
-			if block == nil {
-				return ""
-			}
-			return gitlab.Username(block.Provisioning, handle)
-		})
-		at.Configured = block != nil
-		seats = credentialSeats(roster, s.resolve, at, "GitLab",
-			s.passes.Serves(kind))
-		configured = block != nil
-		enabled = block != nil && block.Enabled
 	case integration.KindMetaAds:
 		// No roster: no seat holds a token (ADR-0170).
 		block := company.Integrations.MetaAds
@@ -1994,8 +1977,6 @@ func inboundPath(kind integration.Kind) string {
 		return "/webhooks/github"
 	case integration.KindJira:
 		return "/webhooks/jira"
-	case integration.KindGitLab:
-		return "/webhooks/gitlab"
 	case integration.KindConfluence:
 		// The Data Center route; Cloud registers one hook per event under
 		// this prefix, so the surface shows the base.

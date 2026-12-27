@@ -80,9 +80,6 @@ var (
 	// DigitalOcean is a token's name: DigitalOcean publishes no rule.
 	DigitalOcean = with(Crewlet, "Token name")
 
-	// GitLab is a personal access token's name: GitLab publishes no rule.
-	GitLab = with(Crewlet, "Token name")
-
 	// Cloudflare is an account API token's name: at most 120
 	// (developers.cloudflare.com/api/resources/accounts/subresources/tokens/methods/create/).
 	Cloudflare = Rule{What: "Token name", Min: 1, Max: 120, LetterFirst: true,

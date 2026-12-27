@@ -36,22 +36,13 @@ func TestTheLinkHostsAnswerCarriesHostsAndNothingElse(t *testing.T) {
 		Enabled: true, URL: "${GHE_URL}", WebhookSecret: secret + "-gh-hook", Token: secret + "-gh-token",
 		Provisioning: &config.GitHubProvisioning{Org: "ORGMARK", Repos: []string{"ORGMARK/REPOMARK"}},
 	}
-	cfg.Integrations.GitLab = &config.GitLab{
-		Enabled: true, URL: "https://deploy:" + secret + "@GitLab.Example.com/scm/?private_token=" + secret + "#frag",
-		SigningSecret: secret + "-gl-sign", Token: secret + "-gl-token",
-		Provisioning: &config.GitLabProvisioning{
-			Group: "GROUPMARK", AdminToken: secret + "-gl-admin",
-			// A NUMERIC PROJECT ID AND A BARE NAME ARE NO OWNER: only a
-			// path's first segment is one.
-			Projects: []string{"GROUPMARK/PROJECTMARK", "4242", "BARENAME"},
-		},
-	}
 	cfg.Integrations.Jira = &config.Jira{
 		CloudID: "CLOUDMARK", SiteURL: "https://acme.atlassian.net", Token: secret + "-jira", Email: "EMAILMARK@example.com",
 		WebhookSecret: secret + "-jira-hook",
 	}
 	cfg.Integrations.Confluence = &config.Confluence{
-		URL: "https://wiki.example.com/confluence", Token: secret + "-wiki", WebhookSecret: secret + "-wiki-hook",
+		URL:   "https://deploy:" + secret + "@Wiki.Example.com/confluence/?private_token=" + secret + "#frag",
+		Token: secret + "-wiki", WebhookSecret: secret + "-wiki-hook",
 	}
 	// A SEAT'S REPOSITORIES NAME OWNERS TOO, and a value no owner can be is
 	// dropped rather than sent.
@@ -71,7 +62,7 @@ func TestTheLinkHostsAnswerCarriesHostsAndNothingElse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mark := range []string{secret, "REPOMARK", "SEATREPOMARK", "PROJECTMARK", "CLOUDMARK", "EMAILMARK", "frag", "private_token", "deploy", "${", "-bad", "4242", "barename"} {
+	for _, mark := range []string{secret, "REPOMARK", "SEATREPOMARK", "CLOUDMARK", "EMAILMARK", "frag", "private_token", "deploy", "${", "-bad", "barename"} {
 		if strings.Contains(string(raw), mark) {
 			t.Errorf("the answer every reader gets carries %q: %s", mark, raw)
 		}
@@ -84,7 +75,7 @@ func TestTheLinkHostsAnswerCarriesHostsAndNothingElse(t *testing.T) {
 	for _, row := range rows {
 		kind, _ := row["kind"].(string)
 		fields := 2
-		if kind == "github" || kind == "gitlab" {
+		if kind == "github" {
 			fields = 3
 		}
 		if len(row) != fields {
@@ -105,11 +96,10 @@ func TestTheLinkHostsAnswerCarriesHostsAndNothingElse(t *testing.T) {
 		// RESOLVED, and the browser's address rather than the REST base;
 		// the organization and every repository's owner, lower case, once.
 		"github https://github.example.com orgmark seatowner",
-		// The credential, query and fragment gone; the host lowercased and
-		// the path prefix kept, since a GitLab can live under one.
-		"gitlab https://gitlab.example.com/scm groupmark",
 		// A cloud id's site, never its API gateway.
 		"jira https://acme.atlassian.net",
+		// The credential, query and fragment gone; the host lowercased and
+		// the path prefix kept, since a wiki can live under one.
 		"confluence https://wiki.example.com/confluence",
 	}
 	if !slices.Equal(got, want) {
@@ -136,11 +126,11 @@ func TestALinkHostIsOnlyAnAddressABrowserOpens(t *testing.T) {
 			in.Jira = &config.Jira{CloudID: "abc"}
 		}, nil},
 		{"a scheme no browser follows", func(in *config.Integrations) {
-			in.GitLab = &config.GitLab{URL: "javascript:alert(1)"}
+			in.Jira = &config.Jira{URL: "javascript:alert(1)"}
 			in.Confluence = &config.Confluence{URL: "ftp://wiki.example.com"}
 		}, nil},
 		{"a reference nothing resolves", func(in *config.Integrations) {
-			in.GitLab = &config.GitLab{URL: "${UNSET_GITLAB_URL}"}
+			in.Jira = &config.Jira{URL: "${UNSET_JIRA_URL}"}
 		}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

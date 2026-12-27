@@ -41,12 +41,6 @@ func TestRecognisedServersReadTheirOwnKeys(t *testing.T) {
 			[]config.BoundSeatKey{bound("github", "APP_TOKEN", "Authorization", "Bearer ")}},
 		"GitHub's local server": {stdio("gh", "docker", "run", "-i", "ghcr.io/github/github-mcp-server"),
 			[]config.BoundSeatKey{bound("github", "APP_TOKEN", "GITHUB_PERSONAL_ACCESS_TOKEN", "")}},
-		"glab": {stdio("gl", "glab", "mcp", "serve"),
-			[]config.BoundSeatKey{bound("gitlab", "TOKEN", "GITLAB_TOKEN", "")}},
-		"glab at a full path": {stdio("gl", "/usr/local/bin/glab", "mcp", "serve"),
-			[]config.BoundSeatKey{bound("gitlab", "TOKEN", "GITLAB_TOKEN", "")}},
-		"GitLab's community server": {stdio("gl", "npx", "-y", "@modelcontextprotocol/server-gitlab"),
-			[]config.BoundSeatKey{bound("gitlab", "TOKEN", "GITLAB_PERSONAL_ACCESS_TOKEN", "")}},
 		"slack-mcp-server": {stdio("chat", "npx", "-y", "slack-mcp-server@latest", "--transport", "stdio"),
 			[]config.BoundSeatKey{bound("slack", "BOT_TOKEN", "SLACK_MCP_XOXB_TOKEN", "")}},
 		"mcp-atlassian, both fields for both products": {stdio("atl", "docker", "run", "-i", "ghcr.io/sooperset/mcp-atlassian:latest"),
@@ -117,7 +111,7 @@ func TestASeatCredentialDeclarationIsChecked(t *testing.T) {
 		}
 	}
 	ok := "  - {name: x, transport: http, url: \"https://mcp.example.com/\", shared: false, " +
-		"seat_credentials: [{kind: gitlab, key: Private-Token, as: header}]}\n"
+		"seat_credentials: [{kind: github, key: X-Token, as: header}]}\n"
 	if _, err := config.ParseCompany([]byte(doc(ok))); err != nil {
 		t.Errorf("a well-formed declaration was refused: %v", err)
 	}
@@ -172,11 +166,11 @@ func TestUnboundSeatServersAreTheOnesThatActAsNobody(t *testing.T) {
 	shared := stdio("jira", "my-jira")
 	shared.Shared = org.On()
 	cfg := &config.Company{MCPServers: []config.MCPServer{
-		stdio("gitlab", "my-gitlab"), stdio("confluence", "my-wiki"), declared, shared,
+		stdio("github", "my-github"), stdio("confluence", "my-wiki"), declared, shared,
 		stdio("slack", "npx", "slack-mcp-server"),
 	}}
 	for kind, want := range map[string][]string{
-		"gitlab": {"gitlab"}, "atlassian": {"confluence"}, "cloudflare": nil, "slack": nil,
+		"github": {"github"}, "atlassian": {"confluence"}, "cloudflare": nil, "slack": nil,
 	} {
 		if got := cfg.UnboundSeatServers(kind); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: unbound %v, want %v", kind, got, want)
@@ -235,22 +229,22 @@ func TestAnExternalCredentialIsBoundFromWhereTheSeatNamesIt(t *testing.T) {
 func TestASeatsBlockForAnUnsavedEntryIsTheOneItsSaveBinds(t *testing.T) {
 	t.Parallel()
 	on, off := true, false
-	declared := stdio("code", "my-gitlab-server")
-	declared.SeatCredentials = []config.SeatCredential{{Kind: "gitlab", Key: "GL_TOKEN"}}
+	declared := stdio("code", "my-code-server")
+	declared.SeatCredentials = []config.SeatCredential{{Kind: "github", Key: "GH_TOKEN"}}
 	cfg := &config.Company{
 		Name: "acme",
 		Integrations: config.Integrations{
 			Cloudflare: &config.Cloudflare{Enabled: true, Provisioning: &config.CloudflareProvisioning{
 				AccountID: "0123456789abcdef0123456789abcdef", APIToken: "${CLOUDFLARE_API_TOKEN}"}},
-			GitLab: &config.GitLab{Enabled: true, URL: "https://gitlab.example.com",
-				Provisioning: &config.GitLabProvisioning{Group: "acme"}},
+			GitHub: &config.GitHub{Enabled: true, WebhookSecret: "${GITHUB_HOOK}",
+				Provisioning: &config.GitHubProvisioning{Org: "acme"}},
 		},
 		Roles: []config.Role{
 			{Name: "SRE", Handle: "sre", MCPEnv: map[string]map[string]string{"cloudflare": {"X-Team": "edge"}},
 				Integrations: config.RoleIntegrations{
-					Cloudflare: &config.RoleCloudflare{Enabled: &on}, GitLab: &config.RoleGitLab{Enabled: &on}}},
+					Cloudflare: &config.RoleCloudflare{Enabled: &on}, GitHub: &config.RoleGitHub{Enabled: &on}}},
 			{Name: "Designer", Handle: "designer", Integrations: config.RoleIntegrations{
-				Cloudflare: &config.RoleCloudflare{Enabled: &off}, GitLab: &config.RoleGitLab{Enabled: &off}}},
+				Cloudflare: &config.RoleCloudflare{Enabled: &off}, GitHub: &config.RoleGitHub{Enabled: &off}}},
 		},
 	}
 	for _, tc := range []struct {
@@ -259,7 +253,7 @@ func TestASeatsBlockForAnUnsavedEntryIsTheOneItsSaveBinds(t *testing.T) {
 	}{
 		{remote("cloudflare", "https://mcp.cloudflare.com/mcp"), "Authorization",
 			"Bearer ${" + envref.SealedName("cloudflare", "API_TOKEN", "sre") + "}"},
-		{declared, "GL_TOKEN", "${" + envref.SealedName("gitlab", "TOKEN", "sre") + "}"},
+		{declared, "GH_TOKEN", "${" + envref.SealedName("github", "APP_TOKEN", "sre") + "}"},
 	} {
 		got := cfg.SeatToolEnv(&tc.entry, "sre")
 		if got[tc.key] != tc.bound {

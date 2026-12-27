@@ -50,7 +50,7 @@ roles:
     llm: zulu
     sandbox:
       env:
-        GITLAB_TOKEN: "${GITLAB_TOKEN_SWE}"
+        CODE_HOST_TOKEN: "${CODE_HOST_TOKEN_SWE}"
         DATABASE_URL: "${SWE_TEST_DATABASE}"
       optional_keys: [DATABASE_URL]
 `
@@ -81,12 +81,12 @@ func TestAnExecutorRunCarriesWhatItsEnvironmentResolves(t *testing.T) {
 	if err := launchExecutor(t, e, c, seat, "t1"); err != nil {
 		t.Fatalf("an executor was refused for a code-host token nothing has sealed yet: %v", err)
 	}
-	if value, present := jobs.Started()[0].Env["GITLAB_TOKEN"]; present {
-		t.Errorf("the unset GITLAB_TOKEN reached the run as %q, want it absent", value)
+	if value, present := jobs.Started()[0].Env["CODE_HOST_TOKEN"]; present {
+		t.Errorf("the unset CODE_HOST_TOKEN reached the run as %q, want it absent", value)
 	}
 
 	e.secretsMu.Lock()
-	e.installSecrets(map[string]string{"GITLAB_TOKEN_SWE": "glpat-swe"})
+	e.installSecrets(map[string]string{"CODE_HOST_TOKEN_SWE": "fake-swe"})
 	e.secretsMu.Unlock()
 	if err := launchExecutor(t, e, c, seat, "t2"); err != nil {
 		t.Fatalf("LaunchExecutor once the token was sealed: %v", err)
@@ -96,8 +96,8 @@ func TestAnExecutorRunCarriesWhatItsEnvironmentResolves(t *testing.T) {
 		t.Fatalf("%d jobs started, want the two launches", len(started))
 	}
 	env := started[1].Env
-	if env["GITLAB_TOKEN"] != "glpat-swe" {
-		t.Errorf("the run's GITLAB_TOKEN is %q, want the sealed token", env["GITLAB_TOKEN"])
+	if env["CODE_HOST_TOKEN"] != "fake-swe" {
+		t.Errorf("the run's CODE_HOST_TOKEN is %q, want the sealed token", env["CODE_HOST_TOKEN"])
 	}
 	for _, key := range []string{"DATABASE_URL", "NPM_TOKEN"} {
 		if value, present := env[key]; present {
@@ -116,11 +116,11 @@ func TestARunWaitingForAMintedCredentialSaysWhatItWaitsFor(t *testing.T) {
 	e := &Engine{}
 
 	run := launchEnvironment(t.Context(), e, c, seat, &org.RoleSandbox{
-		Env: map[string]string{"GITLAB_TOKEN": "${GITLAB_TOKEN_SWE}"}}, nil, nil)
+		Env: map[string]string{"JIRA_API_TOKEN": "${ATLASSIAN_TOKEN_SWE}"}}, nil, nil)
 	if run.gap == nil || !run.gap.waiting() {
-		t.Fatalf("gap = %+v: want a run waiting for the gitlab integration", run.gap)
+		t.Fatalf("gap = %+v: want a run waiting for the atlassian integration", run.gap)
 	}
-	if said := "waiting for the gitlab integration to mint ${GITLAB_TOKEN_SWE}"; !strings.Contains(run.gap.reason(), said) {
+	if said := "waiting for the atlassian integration to mint ${ATLASSIAN_TOKEN_SWE}"; !strings.Contains(run.gap.reason(), said) {
 		t.Errorf("the gap %q does not say %q", run.gap.reason(), said)
 	}
 	run.logGap(t.Context(), seat.Handle(), "the run starts without them")
@@ -146,30 +146,30 @@ func TestARunWaitingForAMintedCredentialSaysWhatItWaitsFor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store: %v", err)
 	}
-	if err := store.RecordPass(t.Context(), statedAs(integration.KindGitLab,
+	if err := store.RecordPass(t.Context(), statedAs(integration.KindAtlassian,
 		integration.Finding{Kind: integration.FindingCredentialMissing,
-			Detail: "the GitLab admin token did not resolve"})); err != nil {
+			Detail: "the Atlassian organization's API key did not resolve"})); err != nil {
 		t.Fatalf("save: %v", err)
 	}
 	stopped := launchEnvironment(t.Context(), blocked, c, seat, &org.RoleSandbox{
-		Env: map[string]string{"GITLAB_TOKEN": "${GITLAB_TOKEN_SWE}"}}, nil, nil)
+		Env: map[string]string{"JIRA_API_TOKEN": "${ATLASSIAN_TOKEN_SWE}"}}, nil, nil)
 	if stopped.gap == nil || stopped.gap.waiting() {
-		t.Fatalf("gap = %+v: want a run the blocked gitlab pass will not mint for", stopped.gap)
+		t.Fatalf("gap = %+v: want a run the blocked atlassian pass will not mint for", stopped.gap)
 	}
 	reason := stopped.gap.reason()
-	for _, said := range []string{"the gitlab integration will not mint", "until a person acts",
-		"admin token"} {
+	for _, said := range []string{"the atlassian integration will not mint", "until a person acts",
+		"API key"} {
 		if !strings.Contains(reason, said) {
 			t.Errorf("the gap %q does not say %q", reason, said)
 		}
 	}
 
 	// DECLARED OPTIONAL, IT IS STILL WAITED FOR: the declaration is for a
-	// value nothing will supply, and started without its code-host identity
-	// the run would spend its box cloning nothing.
+	// value nothing will supply, and started without its tracker identity
+	// the run would spend its box reading nothing.
 	declared := launchEnvironment(t.Context(), e, c, seat, &org.RoleSandbox{
-		Env:          map[string]string{"GITLAB_TOKEN": "${GITLAB_TOKEN_SWE}"},
-		OptionalKeys: []string{"GITLAB_TOKEN"}}, nil, nil)
+		Env:          map[string]string{"JIRA_API_TOKEN": "${ATLASSIAN_TOKEN_SWE}"},
+		OptionalKeys: []string{"JIRA_API_TOKEN"}}, nil, nil)
 	if declared.gap == nil || !declared.gap.waiting() {
 		t.Errorf("gap = %+v: a key a pass mints, declared optional, must still wait for it",
 			declared.gap)
@@ -308,7 +308,7 @@ func TestARunStartedWithoutTheSeatsEmailSaysSo(t *testing.T) {
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	e.secretsMu.Lock()
-	e.installSecrets(map[string]string{"GITLAB_TOKEN_SWE": "glpat-swe"})
+	e.installSecrets(map[string]string{"CODE_HOST_TOKEN_SWE": "fake-swe"})
 	e.secretsMu.Unlock()
 	seat := c.Org.AgentSeatByHandle("swe")
 	seat.Email = "${SWE_EMAIL_NOBODY_SETS}"

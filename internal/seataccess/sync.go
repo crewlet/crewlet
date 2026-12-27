@@ -1172,8 +1172,6 @@ func LaneName(lane Lane) string {
 	switch lane {
 	case LaneGitHub:
 		return "GitHub"
-	case LaneGitLab:
-		return "GitLab"
 	case LaneJira:
 		return "Jira"
 	case LaneConfluence:

@@ -14,7 +14,7 @@ import (
 // The split is the point. Whether an account somebody disabled by hand may be
 // re-enabled, whether remove is allowed, whether a changed role is drift or an
 // edit: those are decided here, once, so no vendor can answer them
-// differently. How a role is changed at GitLab is GitLab's.
+// differently. How a role is changed at Jira is Jira's.
 type Op string
 
 const (

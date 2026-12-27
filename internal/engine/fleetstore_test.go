@@ -70,14 +70,14 @@ func TestAStoppedNodesFleetStoreIsReachedAndTheEngineReadsIt(t *testing.T) {
 	if !strings.Contains(fs.Where, dir) {
 		t.Errorf("Where = %q, want it to name the store directory %s", fs.Where, dir)
 	}
-	putSecret(t, b, fs, "GITLAB_TOKEN", "glpat-offline")
+	putSecret(t, b, fs, "GITHUB_TOKEN", "ghp-offline")
 	fs.Close()
 
 	again, err := engine.OpenFleetStore(t.Context(), b)
 	if err != nil {
 		t.Fatalf("open the fleet's store a second time: %v", err)
 	}
-	if got := readSecret(t, b, again.Fleet, "GITLAB_TOKEN"); got != "glpat-offline" {
+	if got := readSecret(t, b, again.Fleet, "GITHUB_TOKEN"); got != "ghp-offline" {
 		t.Errorf("a second open read %q, want the value the first wrote", got)
 	}
 	again.Close()
@@ -87,7 +87,7 @@ func TestAStoppedNodesFleetStoreIsReachedAndTheEngineReadsIt(t *testing.T) {
 		t.Fatalf("the engine did not boot on the store the opener created: %v", err)
 	}
 	t.Cleanup(func() { back.Close(t.Context()) })
-	if got := readSecret(t, b, back.Fleet, "GITLAB_TOKEN"); got != "glpat-offline" {
+	if got := readSecret(t, b, back.Fleet, "GITHUB_TOKEN"); got != "ghp-offline" {
 		t.Errorf("the engine read %q, want the value written while it was stopped", got)
 	}
 }

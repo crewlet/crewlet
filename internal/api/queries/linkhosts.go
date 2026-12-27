@@ -20,7 +20,6 @@ type LinkHostKind string
 // wiki on an Atlassian site.
 const (
 	LinkHostGitHub     LinkHostKind = "github"
-	LinkHostGitLab     LinkHostKind = "gitlab"
 	LinkHostJira       LinkHostKind = "jira"
 	LinkHostConfluence LinkHostKind = "confluence"
 )
@@ -28,7 +27,7 @@ const (
 // LinkHostKinds is every kind this answer sends, the closed set the
 // dashboard's `LinkHostKind` declares.
 var LinkHostKinds = []LinkHostKind{
-	LinkHostGitHub, LinkHostGitLab, LinkHostJira, LinkHostConfluence,
+	LinkHostGitHub, LinkHostJira, LinkHostConfluence,
 }
 
 // Valid reports whether k is one of the kinds this answer sends.
@@ -39,9 +38,8 @@ func (k LinkHostKind) Valid() bool { return slices.Contains(LinkHostKinds, k) }
 type LinkHost struct {
 	Kind LinkHostKind `json:"kind"`
 	URL  string       `json:"url"`
-	// Owners are a code host's organizations (GitHub) or top-level groups
-	// (GitLab), sorted, each once. Absent on every other kind. See
-	// [codeOwners].
+	// Owners are a code host's organizations, sorted, each once. Absent on
+	// every other kind. See [config.CodeOwners].
 	Owners []string `json:"owners,omitempty"`
 }
 
@@ -49,7 +47,7 @@ type LinkHost struct {
 // a person opens a pull request, a channel or an issue at, per configured app.
 // The `integrations` answer is an administrator's; THIS IS THE LEAST A READER
 // NEEDS, AND IT IS EVERYBODY'S: a kind and a base address per app and a code
-// host's OWNERS ([codeOwners]), no repository, credential or health.
+// host's OWNERS ([config.CodeOwners]), no repository, credential or health.
 //
 // THE ADDRESS IS REDUCED TO WHERE A BROWSER GOES: scheme, host, port and path
 // prefix, with user information, query and fragment dropped and a scheme other
@@ -71,13 +69,6 @@ func (s Sources) linkHosts(_ context.Context, _ Params) (any, error) {
 	in := company.Integrations
 	if web, owners, ok := githubHost(company, lookup, expand); ok {
 		add(LinkHostGitHub, web, owners)
-	}
-	if in.GitLab != nil {
-		var groups, projects []string
-		if p := in.GitLab.Provisioning; p != nil {
-			groups, projects = []string{p.Group}, p.Projects
-		}
-		add(LinkHostGitLab, expand(in.GitLab.URL), config.CodeOwners(groups, projects, expand))
 	}
 	// THE SHAREABLE BASE, never the REST one: a cloud id's API gateway is
 	// not a place a browser goes, and a cloud id with no site URL has no

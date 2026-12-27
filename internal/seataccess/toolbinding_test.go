@@ -9,7 +9,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/digitalocean"
 	"github.com/crewlet/crewlet/internal/github"
-	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/mcp/catalogue"
@@ -70,7 +69,7 @@ func TestTheToolStateComesFromTheResolvedBinding(t *testing.T) {
 		{"a recognised server under another name", &config.Company{MCPServers: []config.MCPServer{
 			server("chat", "slack-mcp-server")}}, seataccess.LaneSlack, seataccess.ToolLive},
 		{"a server reading another integration", &config.Company{MCPServers: []config.MCPServer{
-			server("chat", "slack-mcp-server")}}, seataccess.LaneGitLab, seataccess.ToolNoServer},
+			server("chat", "slack-mcp-server")}}, seataccess.LaneGitHub, seataccess.ToolNoServer},
 		{"Jira on the engine's own tools", &config.Company{}, seataccess.LaneJira, seataccess.ToolBuiltin},
 		{"Jira through mcp-atlassian", &config.Company{MCPServers: []config.MCPServer{
 			server("atl", "mcp-atlassian")}}, seataccess.LaneJira, seataccess.ToolLive},
@@ -97,7 +96,6 @@ func TestTheToolStateComesFromTheResolvedBinding(t *testing.T) {
 func TestRecognisedKeysAreTheVendorsCredentialKeys(t *testing.T) {
 	t.Parallel()
 	vendors := map[string][]string{
-		"gitlab":       gitlab.CredentialKeys,
 		"github":       github.CredentialKeys,
 		"cloudflare":   cloudflare.CredentialKeys,
 		"digitalocean": digitalocean.CredentialKeys,
@@ -163,9 +161,9 @@ func TestAnOnSeatsBoxIsItsToolWithNoLine(t *testing.T) {
 	}
 	// A LANE WITH NO BOX VARIABLE IS UNMOVED by a box naming its credential.
 	boxed := &config.Company{Roles: []config.Role{{Name: "QA", Handle: "qa",
-		Sandbox: &config.RoleSandbox{Env: map[string]string{"GITLAB_KEY": "${GITLAB_TOKEN_QA}"}}}}}
-	if got := seataccess.ToolStateOf(boxed, "qa", seataccess.LaneGitLab, on("a"), held("a")); got != seataccess.ToolNoServer {
-		t.Errorf("GitLab with its key in the box = %q, want no_server", got)
+		Sandbox: &config.RoleSandbox{Env: map[string]string{"SLACK_KEY": "${SLACK_BOT_TOKEN_QA}"}}}}}
+	if got := seataccess.ToolStateOf(boxed, "qa", seataccess.LaneSlack, on("a"), held("a")); got != seataccess.ToolNoServer {
+		t.Errorf("Slack with its key in the box = %q, want no_server", got)
 	}
 }
 
@@ -176,9 +174,9 @@ func TestEveryLaneAServerReadsNamesItsEntry(t *testing.T) {
 	t.Parallel()
 	for lane, want := range map[seataccess.Lane]string{
 		seataccess.LaneGitHub: "github", robots: "",
-		seataccess.LaneCloudflare: "cloudflare", seataccess.LaneGitLab: "gitlab",
-		seataccess.LaneSlack: "slack",
-		seataccess.LaneJira:  "atlassian", seataccess.LaneConfluence: "atlassian",
+		seataccess.LaneCloudflare: "cloudflare",
+		seataccess.LaneSlack:      "slack",
+		seataccess.LaneJira:       "atlassian", seataccess.LaneConfluence: "atlassian",
 		seataccess.LaneScaleway: "scaleway", seataccess.LaneSSH: "", seataccess.LaneGoogleCloud: "google-cloud-monitoring",
 	} {
 		if got := seataccess.ToolServerOf(&config.Company{}, lane); got != want {

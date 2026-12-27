@@ -336,7 +336,7 @@ const (
 	CodeGitlet CodeBackend = "gitlet"
 
 	// CodeNone hosts no repositories in the engine: what unset reads as. Seats may
-	// still use a GitHub or GitLab integration, never a host the engine runs in
+	// still use a GitHub integration, never a host the engine runs in
 	// Gitlet's place, so this axis names no vendor.
 	CodeNone CodeBackend = "none"
 )
@@ -351,7 +351,7 @@ func (b CodeBackend) Valid() bool { return slices.Contains(CodeBackends, b) }
 
 // CodeBackendFor resolves the git host: the backend the document names, else
 // none. Unlike the tracker, knowledge base and chat, no other block's vendor
-// implies Gitlet: a GitHub or GitLab integration is not a host the engine runs.
+// implies Gitlet: a GitHub integration is not a host the engine runs.
 func (c *Company) CodeBackendFor() CodeBackend {
 	if c.Code.Backend != "" {
 		return c.Code.Backend

@@ -466,7 +466,6 @@ func (s *RoleSandbox) EnvValue(key string) (string, bool) {
 type RoleIntegrations struct {
 	GitHub          *RoleGitHub          `yaml:"github,omitempty" json:"github,omitempty" desc:"This seat's own GitHub App: whether it is on, its permissions, and where."`
 	Slack           *RoleSlack           `yaml:"slack,omitempty" json:"slack,omitempty" desc:"This seat's own Slack app: whether it is on."`
-	GitLab          *RoleGitLab          `yaml:"gitlab,omitempty" json:"gitlab,omitempty" desc:"This seat's GitLab service account: whether it is on, its role and its projects."`
 	Jira            *RoleJira            `yaml:"jira,omitempty" json:"jira,omitempty" desc:"This seat's Jira access: whether it is on, its project role and its projects."`
 	Confluence      *RoleConfluence      `yaml:"confluence,omitempty" json:"confluence,omitempty" desc:"This seat's Confluence access: whether it is on, its space role and its spaces."`
 	Cloudflare      *RoleCloudflare      `yaml:"cloudflare,omitempty" json:"cloudflare,omitempty" desc:"This seat's own Cloudflare account API token: whether it is on and its level."`
@@ -493,7 +492,7 @@ type RoleIntegrations struct {
 // IsZero lets an unset block drop out of a round trip.
 func (r RoleIntegrations) IsZero() bool {
 	return r.GitHub == nil && r.Slack == nil &&
-		r.GitLab == nil && r.Jira == nil && r.Confluence == nil &&
+		r.Jira == nil && r.Confluence == nil &&
 		r.Cloudflare == nil && r.DigitalOcean == nil && r.Scaleway == nil && r.AWS == nil &&
 		r.GoogleCloud == nil && r.SSH == nil && !r.holdsGrowthSeat() && len(r.Connections) == 0
 }

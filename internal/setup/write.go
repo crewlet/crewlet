@@ -609,8 +609,8 @@ func typed(r Requirement, value string) any {
 
 // setPath writes a value into a nested map from a dotted config path.
 //
-// Merge-patch shaped: `integrations.gitlab.url` becomes
-// {"integrations":{"gitlab":{"url":"..."}}}, so two fields of one
+// Merge-patch shaped: `integrations.github.url` becomes
+// {"integrations":{"github":{"url":"..."}}}, so two fields of one
 // third-party app merge into one object rather than the second replacing the
 // first.
 //
