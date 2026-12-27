@@ -109,7 +109,7 @@ func BoxCredentialWarnings(c *config.Company) []config.Warning {
 func boxCredentialsOf(c *config.Company, handle string) (env, files map[string]string) {
 	env, files = map[string]string{}, map[string]string{}
 	for _, d := range seataccess.BoxDefaults(c, handle) {
-		switch kind := seataccess.KindName(d.Kind); {
+		switch kind := seataccess.KindNameIn(c, d.Kind); {
 		case d.Credential:
 			env[d.Env] = kind
 		case d.File != nil && d.File.Credential():

@@ -72,7 +72,7 @@ func (e *Engine) ConnectionKeep(ctx context.Context, name, agent, kept, value st
 	if err != nil {
 		return false, err
 	}
-	made, err := seal.Create(ctx, module.SecretName(name, kept, agent), value)
+	made, err := seal.Create(ctx, c.SecretName(kept, agent), value)
 	if err != nil || !made {
 		return false, err
 	}

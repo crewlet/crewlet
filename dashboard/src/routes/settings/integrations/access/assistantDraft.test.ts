@@ -234,6 +234,7 @@ describe("the Agents tab's draft, as Ask Crewlet reads it", () => {
     );
     const answer: AccessAnswer = {
       kind: "atlassian",
+      name: "Atlassian",
       revision: "rev-7",
       syncing: false,
       options,

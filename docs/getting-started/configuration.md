@@ -1916,6 +1916,8 @@ modules:
     digest: "sha256:9f2c…"                 # the package's SHA-256, which is what runs
 ```
 
+[`crewlet module add`](../reference/cli.md#crewlet-module-add) writes an entry for you, after showing what the module asks for.
+
 - **The digest decides.** The engine fetches the package with that digest and refuses any other bytes, wherever they come from. The package has to say the version you write.
 - **A change that names a module fetches its package**, checks it and has the company keep it in its [object store](../concepts/object-store.md), and only then takes effect. A package that can't be fetched, isn't the one the digest names or can't be kept refuses the change at `modules.<name>`, saying why, and nothing changes.
 - **An installed module needs no registry.** Every node reads the package from the object store and saves a copy in `modules/` beside its database, which is what it starts from while the object store is still coming up. A node with neither starts without its company, says so in its log (`module_not_on_this_node`) and applies the company once it has read the package.
@@ -1946,11 +1948,14 @@ roles:
 ```
 
 - **The module says what it asks**: which settings there are, what each may hold and which of them is a secret. A change with an answer that doesn't fit, or to a question the module doesn't ask, is refused at that setting. One that is only missing is a warning, since some apps show their key only once they have the connection's address.
-- **An agent is off until its part says `enabled: true`.** The `settings` there answer what the module asks about each agent. An agent's own secret is never one of them. Turning an agent on, or changing one of its answers, takes an administrator, as for every integration.
+- **An agent is off until its part says `enabled: true`.** The `settings` there answer what the module asks about each agent. Turning an agent on, or changing one of its answers, takes an administrator, as for every integration.
+- **An agent's own secret is never in the settings.** You paste it on the agent's form in **Settings → Integrations**. The engine signs in with it, shows which account that is, and tells you when the app stops taking it. Every agent needs an account of its own, and turning an agent off deletes its secret.
 - **Texts go in quotes** where YAML would read something else: an account number is a text.
 - **A secret is masked wherever the settings are shown.** On a node that couldn't read the module's package every answer is, because only the package says which of them is a secret.
 - **The engine looks after the connection** as it does for its own integrations: it signs in on the [reconcile loop's](../concepts/integration-reconcile.md) cadence, and says in **Settings → Integrations** what is missing, refused or about to expire. A secret the app needs and nobody has, such as the one its events are signed with, the engine makes once and never replaces.
-- **What the engine keeps for a connection** isn't in the settings. It is sealed under a name of its own: `MODULE_STRIPE__SIGNING_SECRET` for the company's, `MODULE_STRIPE__TOKEN__ADA` for one agent's. Disconnecting deletes all of it. A secret the settings name stays.
+- **What the engine keeps for a connection** isn't in the settings. It is sealed under a name of its own: `MODULE_STRIPE__SIGNING_SECRET` for the company's, `MODULE_STRIPE__TOKEN__ADA` for one agent's, and `CONNECTION_STRIPE_EU__STRIPE__TOKEN__ADA` at a second connection called `stripe_eu`. Disconnecting deletes all of it. A secret the settings name stays.
+- **An app in another's place starts afresh.** The name holds the module's, so a connection you point at another `module` never hands it what was given to the first: every agent is asked again.
+- **Its events arrive at `/webhooks/<connection>`**, or at `/webhooks/<connection>/<agent>` for a module with an address per agent, and wake [whom the module's file says](../concepts/event-system.md#a-modules-event-wakes-agents). A connection taken out of the settings takes none from then on: its address answers `404`.
 - **A name under `integrations`** that is neither an integration of the engine's own nor an installed module's is refused. A second connection to one module takes a name of its own and says which `module` it is.
 
 ## Knowledge

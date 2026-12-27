@@ -587,6 +587,33 @@ func (e *Engine) SetupSink(by iam.Actor) (provision.TokenSink, error) {
 	return seal, nil
 }
 
+// SetupSecrets is the company's sealed store as a person's setup form is saved
+// to it.
+//
+// WHAT IT SEALS THIS NODE READS AT ONCE, as it does what a pass seals
+// ([refreshingSink]), where every other node reads it with the revision the save
+// ends in. An agent's own secret is named by no document, so the answer to a save
+// could not say that it is there, nor the sync the save starts sign in with it.
+func (e *Engine) SetupSecrets(store *fleetsecrets.Store) setup.Secrets {
+	return setupSecrets{Store: store, engine: e}
+}
+
+type setupSecrets struct {
+	*fleetsecrets.Store
+	engine *Engine
+}
+
+// Set implements [setup.Secrets].
+func (s setupSecrets) Set(ctx context.Context, name, value string, by secrets.Author,
+	source secrets.Source, now time.Time) error {
+
+	if err := s.Store.Set(ctx, name, value, by, source, now); err != nil {
+		return err
+	}
+	s.engine.refreshSecrets(ctx)
+	return nil
+}
+
 // refreshingSink republishes what a run sealed, so the company runs on it.
 //
 // `${VAR}` resolves from a snapshot taken at apply time and minting advances

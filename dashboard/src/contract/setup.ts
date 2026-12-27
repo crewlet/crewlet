@@ -93,6 +93,8 @@ export interface SetupRequirement {
   kind: SetupRequirementKind;
   config_path: string;
   secret_name?: string;
+  /** Kept for one agent alone and named nowhere in the document, so it takes the value itself and no `${VAR}`. */
+  sealed_only?: boolean;
   /** Whether the app cannot work without it, where it is asked. */
   required: boolean;
   /** Asked only while another field of the form holds one of these values. */
@@ -254,6 +256,15 @@ interface SetupKept {
   present: boolean;
 }
 
+/** What a person is told of one agent at a connected module, beside its form. */
+interface SetupSeatModule {
+  /** What to do at the app before the agent's form is filled in. */
+  steps?: SetupStep[];
+  /** What to do there once the agent is on, the address its own events arrive at among it. */
+  announce?: SetupStep[];
+  kept?: SetupKept[];
+}
+
 export interface SetupToolState {
   key: string;
   configured: boolean;
@@ -312,6 +323,8 @@ export interface SetupSeatState {
   action_url?: string;
   /** Where a person deletes what the engine cannot (a GitHub App registration). */
   manage_url?: string;
+  /** Its part of a connection to an installed module; absent for what this build has itself. */
+  module?: SetupSeatModule;
 }
 
 /** What a Test of a typed credential found (`setup.VerifyOutcomes`). */

@@ -74,6 +74,7 @@ type Objects interface {
 
 // Registry is where a package was published.
 type Registry interface {
+	Resolve(ctx context.Context, r registry.Reference) (string, error)
 	Fetch(ctx context.Context, r registry.Reference, digest string) ([]byte, error)
 }
 
@@ -160,6 +161,46 @@ func (p *Packages) archive(ctx context.Context, m config.Module) ([]byte, error)
 	p.write(ctx, hash, archive)
 	return archive, nil
 }
+
+// Look answers how the settings would name the version published at address,
+// and what it is. Nothing is installed: this node has read it.
+func (p *Packages) Look(ctx context.Context, address string) (config.Module, *module.Definition, error) {
+	r, err := registry.ParseReference(address)
+	if err != nil {
+		return config.Module{}, nil, err
+	}
+	digest, err := p.Registry.Resolve(ctx, r)
+	if err != nil {
+		return config.Module{}, nil, err
+	}
+	r.Version = ""
+	m := config.Module{Source: r.String(), Digest: digest}
+	d, err := p.Definition(ctx, "", m)
+	if err != nil {
+		return config.Module{}, nil, err
+	}
+	// THE VERSION IS THE PACKAGE'S, not the tag's: somebody may have asked
+	// for `latest`, and the settings are held to what the package says.
+	m.Version = d.Version
+	return m, d, nil
+}
+
+// Take is [Packages.Add] for a package the whole company is to have: the change
+// that installs it may be sent to another node.
+func (p *Packages) Take(ctx context.Context, archive []byte) (config.Module, *module.Definition, error) {
+	digest, d, _, err := p.Add(archive)
+	if err != nil {
+		return config.Module{}, nil, err
+	}
+	m := config.Module{Version: d.Version, Digest: digest}
+	if err := p.keep(ctx, m); err != nil {
+		return config.Module{}, nil, fmt.Errorf("%w: %w", ErrNotKept, err)
+	}
+	return m, d, nil
+}
+
+// ErrNotKept is a sound package the company's object store did not take.
+var ErrNotKept = errors.New("the company's object store did not take the package")
 
 // Add takes a package handed to this node as a file, and answers its digest and
 // what it holds. It is the node's own until a change names it.

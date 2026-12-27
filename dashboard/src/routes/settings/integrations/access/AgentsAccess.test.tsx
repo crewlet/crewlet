@@ -970,6 +970,7 @@ test("Slack's waiting install opens a freshly minted link in a new tab", async (
   const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
   draw({
     kind: "slack",
+    name: "Slack",
     revision: "rev-7",
     syncing: false,
     options: [{ lane: "slack", live: false }],
@@ -1158,6 +1159,7 @@ test("an install the browser would not open in a new tab is drawn as a link", as
   const open = vi.spyOn(window, "open").mockReturnValue(null);
   draw({
     kind: "slack",
+    name: "Slack",
     revision: "rev-7",
     syncing: false,
     options: [{ lane: "slack", live: false }],
