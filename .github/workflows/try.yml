@@ -14,12 +14,15 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/engine TestARestoreOfABusyFleets|TestARestore|TestABackup 1'
-          - 'suite ./internal/backup ./internal/coord/kv ./internal/coord ./internal/backupschedule'
-          - 'brkset r-as-on-main r-put-back-nothing r-own-alone'
-          - 'brkset r-newcomer-stays r-every-row r-stamp-stays r-unread-is-none r-read-late'
-          - 'lint ./internal/engine ./internal/backup ./internal/coord/...'
-          - 'suite ./internal/docsgate ./internal/commentgate ./internal/api'
+          - 'say ./internal/chatlet TestAReanchorWhoseRecordIsBack|TestWhatARevivedReanchorSaid|TestAReanchorOffTheLog|TestWhatOnlyTheLongerCopy 1'
+          - 'suite ./internal/statelog ./internal/store'
+          - 'suite ./internal/chatlet'
+          - 'lint ./internal/statelog/... ./internal/chatlet/...'
+          - 'brkset v41-row-stays-ended v42-revival-unwritten v43-revival-unsaid'
+          - 'brkset v44-trimmed-stays-ended v45-last-word-on-the-older v46-earlier-words-forgotten'
+          - 'brkset v47-ended-one-limits v48-a-hole-revives v49-behind-an-ended-one-unasked v50-judged-by-the-newer-word'
+          - 'seeds 12000000-12000250'
+          - 'seeds 13000000-13000250'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 97a4294d89e5a08b55b180ee742e147ac9e8f000
+          ref: af443fa34198242d55cb3e2e2c5f7d7fe28afe67
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
