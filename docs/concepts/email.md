@@ -63,7 +63,7 @@ A direction that is left out keeps its default, which for a role's `email_budget
 
 Every email is a row on every data node, written through [a log of its own](architecture.md#5-where-state-lives), so any server can take its next step. The other side's address and name, the subject and the ids of messages are sealed under a key that the engine makes for the company and [nobody can read back](secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace), and an email is found by keyed hashes of them. In the clear stand the agent's handle, times, sizes and how far an email got.
 
-The log is there with email off too, and empty then. It takes at least 64 MiB of [the room the stream's volume needs](../guides/deployment.md#the-room-the-streams-volume-needs).
+The log is there with email off too, and holds next to nothing then. It takes at least 64 MiB of [the room the stream's volume needs](../guides/deployment.md#the-room-the-streams-volume-needs).
 
 ## Turning it on
 

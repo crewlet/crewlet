@@ -2,6 +2,7 @@ package emaildomain_test
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // named is the file each email's row names, "" for none.
@@ -187,13 +189,21 @@ func TestTheLargestRecordFitsWhatTheLogAdmits(t *testing.T) {
 	a.Writer.Name, a.Subject, a.Writer.Seat = quotes, quotes, strings.Repeat("s", 64)
 	a.Writer.Proof = strings.Repeat("p", 2*253)
 	a.MessageID = quotes[:995]
-	a.Refers = []string{quotes[:400], quotes[:400], quotes[:995]}
+	a.Refers = []string{quotes[:497], quotes[:497]} // as much of a thread as the book keeps
 	a.To = nil
 	for i := range 100 {
 		a.To = append(a.To, email.Target{Agent: fmt.Sprintf("agent-%058d", i)})
 	}
 	if s, err := n.Take(t.Context(), a); err != nil || s.State != email.StateAccepted {
 		t.Fatalf("an email to a hundred agents: %+v, %v", s, err)
+	}
+	shown, err := n.List(t.Context(), email.Filter{})
+	if err != nil || len(shown) != len(a.To) {
+		t.Fatalf("list them: %d, %v", len(shown), err)
+	}
+	if listed, err := json.Marshal(shown); err != nil || len(listed)/len(shown)*emaildomain.ListMost > statelog.AnswerBytes {
+		t.Errorf("%d of the longest are %d bytes (%v), and a list of %d has to fit one answer of %d", len(shown), len(listed), err,
+			emaildomain.ListMost, statelog.AnswerBytes)
 	}
 
 	const most = 200

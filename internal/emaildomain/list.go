@@ -11,8 +11,9 @@ import (
 )
 
 const (
-	// ListMost is the most emails one list shows: a screen of them many times over, and
-	// under a megabyte of what they seal. The next ones are those before the last of them.
+	// ListMost is the most emails one list shows: a screen of them many times over, and with
+	// every word at its longest half of what one answer between two nodes may have
+	// ([statelog.AnswerBytes]). The next ones are those before the last of them.
 	ListMost = 500
 
 	// deleteMost is the most emails one record deletes. Of an agent that has gone, those

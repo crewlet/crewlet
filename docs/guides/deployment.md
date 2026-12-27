@@ -567,8 +567,8 @@ figure up.
   reference company's only on one, so a larger fleet on a host this small sets
   `stream.advisor_log_max_bytes` itself. The email log grows with the emails the
   company's agents get and send, about 9 KB for one and its answer (measured): a
-  week of a thousand of those a day fits in 64 MiB, and it stays empty while
-  email is off. The usage log is
+  week of a thousand of those a day fits in 64 MiB, and while email is off it
+  holds next to nothing. The usage log is
   a census of node-days (about 18 MB for a ten-seat node's 181 days).
 - **More room buys longer logs, up to a point.** Unset, the mutation log asks
   for a quarter of the free space (4..64 GiB), the knowledge base's log, the
