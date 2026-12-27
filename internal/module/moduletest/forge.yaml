@@ -51,5 +51,7 @@ jobs:
     called: merge request
     repositories: "https://forge.example.com/{repository}"
     changes: "https://forge.example.com/{repository}/changes/{number}"
+    issues: "https://forge.example.com/{repository}/issues/{number}"
+    commits: "https://forge.example.com/{repository}/commits/{commit}"
     shown: "{repository}!{number}"
     under: ["{company.group}"]

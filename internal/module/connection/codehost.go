@@ -69,6 +69,9 @@ func (h *CodeHost) Host() codehost.Host {
 // Owners are whose repositories there are the company's.
 func (h *CodeHost) Owners() []string { return h.job().Owners(h.settings()) }
 
+// Forms are how its pages are linked ([module.CodeHost.Forms]).
+func (h *CodeHost) Forms() (base string, forms []module.Form) { return h.job().Forms(h.settings()) }
+
 // Agent is the agent whose account it is. Accounts are compared without case, as
 // repositories are: it is how a person writes their own name there.
 func (h *CodeHost) Agent(account string) (handle string, ok bool) {

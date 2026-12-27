@@ -1,11 +1,17 @@
 package engine
 
 import (
+	"log/slog"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
+	"github.com/crewlet/crewlet/internal/module/pack"
 )
 
 // THE COMPANY'S CODE HOSTS ARE ITS CONNECTIONS' TO THOSE, from the revision that makes one
@@ -66,5 +72,60 @@ func TestTheCodeHostsAreTheRevisions(t *testing.T) {
 	e.reconcileModules(t.Context(), revised(t, e, "integrations: {desk: {}}\n", moduletest.Desk))
 	if e.codeHosts.Any() {
 		t.Error("a support desk is a code host")
+	}
+}
+
+// LINKS TO A MODULE'S APP ARE DRAWN AS ITS FILE SAYS, with the answers of each connection and
+// the logo of the very package the settings name. A connection whose addresses wait for an
+// answer has no links yet, and a logo that can't be read costs the others nothing.
+func TestLinksToAModulesAppAreDrawnAsItSays(t *testing.T) {
+	t.Parallel()
+	// Each group has a server of its own here, so that an address waits for an answer.
+	definition := strings.NewReplacer("https://forge.example.com/", "https://{company.group}.forge.example.com/",
+		"{kind: text, label: Group}", `{kind: text, label: Group, shape: {pattern: "[a-z-]+", says: small letters}}`,
+	).Replace(moduletest.Forge)
+	archive, err := pack.Write(pack.Files{Definition: []byte(definition), Program: []byte("\x00asm\x01\x00\x00\x00 and its sections"),
+		Logo: []byte("<svg/>"), Readme: []byte("# Forge\n"), Licence: []byte("MIT\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := func() *modulekeep.Packages {
+		return &modulekeep.Packages{Dir: filepath.Join(t.TempDir(), "modules"), Log: slog.New(slog.DiscardHandler)}
+	}
+	e := connectedEngine(t, "")
+	e.modules = node()
+	digest, _, _, err := e.modules.Add(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.ParseCompanyDocument([]byte("name: Acme\nmodules:\n  forge: {version: 1.0.0, digest: \"" + digest + "\"}\n" +
+		"integrations: {forge: {settings: {group: acme}}, forge_labs: {module: forge, settings: {group: acme-labs}}, forge_new: {module: forge}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.AttachModules(t.Context(), e.modules); err != nil {
+		t.Fatal(err)
+	}
+	company, err := NewCompanyWith(cfg, e.resolver())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.epoch.current.Store(company)
+
+	of := func(group, logo string) ModuleLinks {
+		at := "https://" + group + ".forge.example.com"
+		return ModuleLinks{Title: "Acme Forge", Logo: logo, Owners: []string{group}, Base: at, Forms: []module.Form{
+			{Address: at + "/{repository}/issues/{number}", Shown: "{repository}#{number}"},
+			{Address: at + "/{repository}/changes/{number}", Shown: "{repository}!{number}"},
+			{Address: at + "/{repository}/commits/{commit}", Shown: "{repository}@{commit}"},
+			{Address: at + "/{repository}", Shown: "{repository}"},
+		}}
+	}
+	if got, want := e.ModuleLinks(t.Context()), []ModuleLinks{of("acme", "<svg/>"), of("acme-labs", "<svg/>")}; !reflect.DeepEqual(got, want) {
+		t.Errorf("links are drawn as\n%q\nwant\n%q", got, want)
+	}
+	e.modules = node()
+	if got, want := e.ModuleLinks(t.Context()), []ModuleLinks{of("acme", ""), of("acme-labs", "")}; !reflect.DeepEqual(got, want) {
+		t.Errorf("without the package, links are drawn as\n%q\nwant\n%q", got, want)
 	}
 }

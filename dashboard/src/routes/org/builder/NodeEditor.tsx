@@ -69,7 +69,7 @@ import {
 } from "~/lib/fleets.ts";
 import { appAccounts, type AppAccount } from "~/lib/connectedApps.ts";
 import { sandboxWords } from "~/routes/agents/seat/profile.ts";
-import { ModuleLogo } from "~/routes/settings/integrations/EntryMark.tsx";
+import { ModuleLogo } from "~/components/AppMark.tsx";
 import { useConnectedModules } from "~/routes/settings/integrations/store/modules.ts";
 import { VendorWords } from "~/ui/VendorWords.tsx";
 import { useViewer } from "~/lib/viewer.ts";
