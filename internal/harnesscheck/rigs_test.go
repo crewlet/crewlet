@@ -84,6 +84,9 @@ type rig struct {
 	// own run as a session starts, saying nothing: what the harness writes of it comes
 	// before what it says it started with, which the runner's check looks for.
 	startHook map[string]string
+	// homeSkills is the directory, by path below the home, its runs' own skills are written in
+	// where the home keeps a person's, "" for a harness given them another way.
+	homeSkills string
 	// startsTrusted is a harness a run starts in a checkout only where its seat trusts that
 	// one's config, by settings of the checkout it reads as Claude Code's.
 	startsTrusted bool
@@ -149,9 +152,10 @@ var rigs = map[string]rig{
 		outsideImports: map[string]string{".claude.json": `{"projects":{"{WORK}":{"hasClaudeMdExternalIncludesApproved":true}}}`},
 	},
 	executor.CodexName: {
-		model:  "stand-in",
-		listed: codexModel,
-		auth:   harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
+		homeSkills: ".codex/skills",
+		model:      "stand-in",
+		listed:     codexModel,
+		auth:       harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
 		home: map[string]string{".codex/config.toml": "model_provider = \"standin\"\nmodel_context_window = 100000\n\n" +
 			"[model_providers.standin]\nname = \"standin\"\nbase_url = \"{URL}/v1\"\nwire_api = \"responses\"\n"},
 		// Its own provider at another address, not one of a config's: to any but its
@@ -186,14 +190,16 @@ var rigs = map[string]rig{
 		edge: &edge{slack: 200, words: true, spread: 50},
 	},
 	executor.GrokName: {
-		model: "stand-in",
-		auth:  harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
-		env:   map[string]string{"GROK_XAI_API_BASE_URL": "{URL}/v1", "GROK_MODELS_BASE_URL": "{URL}/v1"},
+		homeSkills: ".grok/skills",
+		model:      "stand-in",
+		auth:       harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
+		env:        map[string]string{"GROK_XAI_API_BASE_URL": "{URL}/v1", "GROK_MODELS_BASE_URL": "{URL}/v1"},
 		spent: wiretest.Refusal{Status: http.StatusTooManyRequests, Body: `{"code":"Some resource has been exhausted",` +
 			`"error":"Your team has used all available credits or reached its monthly spending limit."}`},
 		handsUnseen: true,
 	},
 	executor.MuseName: {
+		homeSkills: ".agents/skills",
 		model:      "stand-in",
 		wholeNames: true,
 		spent: wiretest.Refusal{Status: http.StatusPaymentRequired, Body: `{"error":{"message":"Billing verification failed.",` +
@@ -219,9 +225,10 @@ var rigs = map[string]rig{
 			`current token quota, please check your account balance","type":"exceeded_current_quota_error"}}`},
 	},
 	executor.HermesName: {
-		model:    "openrouter/stand-in",
-		env:      map[string]string{"OPENROUTER_API_KEY": key},
-		staysPut: true,
+		homeSkills: ".hermes/skills",
+		model:      "openrouter/stand-in",
+		env:        map[string]string{"OPENROUTER_API_KEY": key},
+		staysPut:   true,
 		// It loads the skills of the repositories its person trusts, by their paths; and
 		// its tool search is on, which it is otherwise only past so many tools.
 		home: map[string]string{".hermes/config.yaml": hermesProvider + "tools:\n  tool_search:\n    enabled: \"on\"\n" +

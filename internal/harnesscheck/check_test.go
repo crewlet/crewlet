@@ -81,6 +81,11 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	for path, body := range c.rig.startHook {
 		writeFile(t, filepath.Join(first.Home(), path), body)
 	}
+	if at := c.rig.homeSkills; at != "" {
+		const skill = "---\nname: %[1]s\ndescription: The home's %[1]s.\n---\nSay it."
+		writeFile(t, filepath.Join(first.Home(), at, homeWord, "SKILL.md"), fmt.Sprintf(skill, homeWord))
+		writeFile(t, filepath.Join(first.Home(), at, sandbox.SkillNamespace+":"+asideWord, "SKILL.md.changed-0a1b2c3d"), fmt.Sprintf(skill, asideWord))
+	}
 	c.model.source = clonable(t, first)
 	run := c.run(t, first, "run", sandbox.RunRequest{System: standingRule, Brief: firstBrief})
 	c.fact(t, "run", func(f *fact) { f.ended(run, firstAnswer) })
@@ -113,6 +118,16 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 			f.broke("a request held an agent defined beside that repository's skill: more than the skill was handed over")
 		}
 	})
+	if c.rig.homeSkills != "" { // where a run's end sets aside a skill of its own that somebody changed
+		c.fact(t, "set-aside", func(f *fact) {
+			if !run.held(homeWord) {
+				f.broke("no request listed a skill of the box's home")
+			}
+			if run.held(asideWord) {
+				f.broke("a request listed a directory with no SKILL.md as a skill: a text set aside there is offered to every later run")
+			}
+		})
+	}
 	c.fact(t, "clone", func(f *fact) {
 		if !run.held(cloneWord) {
 			f.broke("no request held anything of the repository the run cloned, its instructions or its skill: "+
