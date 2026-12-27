@@ -143,8 +143,8 @@ func (q *questions) answer(ctx context.Context, said proving) (answer, error) {
 			var records []netip.Addr
 			records, err = q.names.LookupNetIP(ctx, string(said.Ask.Kind), name)
 			for _, ip := range records {
-				if ip, is := shown(ip); is {
-					a.IPs = append(a.IPs, ip)
+				if may, is := shown(ip); is {
+					a.IPs = append(a.IPs, may)
 				}
 			}
 		}

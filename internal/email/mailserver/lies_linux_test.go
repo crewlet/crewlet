@@ -11,10 +11,12 @@ import (
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 )
 
-// A proof and a reading that there can be, as their processes say them.
+// A proof and a reading that there can be, as their processes say them. Each copy begins with
+// the remarks in aCopy.
 const (
 	aProof   = `{"result":{"writer":"ada@example.com","proven":"no","reason":"unproven","both":"no","spf":{"verdict":"none","aligned":"no"}}}`
-	aReading = `{"text":"⟦text⟧\nHello"}`
+	aReading = `{"text":"` + aCopy + `Hello"}`
+	aCopy    = `⟦subject⟧ Hello\n\n⟦text⟧\n`
 )
 
 // opens has a server open an email for a job, and is what came of it.
@@ -57,11 +59,11 @@ func TestEveryLieEndsTheProcess(t *testing.T) {
 		},
 		JobReading: {
 			"a proof":                "say " + aProof,
-			"a text that is none":    `say {"text":"a\u0007b"}`,
-			"a text without an end":  `say {"text":"` + strings.Repeat("a", 101<<10) + `"}`,
+			"a text that is none":    `say {"text":"` + aCopy + `a\u0007b"}`,
+			"a text without an end":  `say {"text":"` + aCopy + strings.Repeat("a", 101<<10) + `"}`,
 			"broken and whole":       `say {"broken":"header","text":"` + theirs + `"}`,
 			"a reason there is not":  `say {"broken":"` + theirs + `"}`,
-			"too many files":         `say {"text":"⟦text⟧\n","files":[` + strings.Repeat("{},", 5_000) + `{}]}`,
+			"too many files":         `say {"text":"` + aCopy + `","files":[` + strings.Repeat("{},", 5_000) + `{}]}`,
 			"a question":             ask("txt", "example.com."),
 			"a stream in its middle": "stream " + theirs + "\nsay " + aReading,
 		},
@@ -208,7 +210,7 @@ func TestWhateverAProcessSays(t *testing.T) {
 		`say {"ask":{"kind":"txt","name":"example.com."}}` + "\nhear", `say {"ask":{"kind":"ip4","name":"db.internal."}}` + "\nhear",
 		`say {"ask":{"kind":"mx","name":"x."},"received":1}`, `say {"ask":null}`, `say {"received":7}`, "say " + aProof, "say " + aReading,
 		`say {}`, `say []`, `say null`, `say 0`, `say {"result":{}}`, `say {"result":{"proven":"unknown","both":"unknown","reason":"private_client"}}`,
-		`say {"broken":"header"}`, `say {"text":""}`, `say {"text":"x","signs":[{"kind":"tag_letters","count":1}]}`, `say {"wants":true}`,
+		`say {"broken":"header"}`, `say {"text":""}`, `say {"text":"` + aCopy + `","signs":[{"kind":"tag_letters","count":1}]}`, `say {"wants":true}`,
 		"stream x", "stream ", "note " + theirs, "leave",
 	}
 	random := rand.New(rand.NewPCG(1, 2))
