@@ -45,8 +45,8 @@ func owner(domain string) string {
 // those of Microsoft 365, of help desks and of Jira. It is closed and kept by hand. Without it
 // three stopped emails of three customers would shut out all of them.
 const sharedNames = `
-onmicrosoft.com mail.onmicrosoft.com onmicrosoft.de onmicrosoft.us onmschina.cn partner.onmschina.cn
-zendesk.com freshdesk.com zohodesk.com zohodesk.eu intercom-mail.com atlassian.net
+onmicrosoft.com mail.onmicrosoft.com onmicrosoft.us mail.onmicrosoft.us onmicrosoft.de onmschina.cn partner.onmschina.cn
+zendesk.com freshdesk.com zohodesk.com intercom-mail.com atlassian.net
 `
 
 // serviceNames are the large mail services of the world, those of internet providers that
