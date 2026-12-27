@@ -992,7 +992,7 @@ func TestWhatTwoServersGiveAtOnceIsGivenOnce(t *testing.T) {
 // edit that changes nothing leaves nothing to wait for.
 //
 // Mutations: send the name in the clear; ask the other node's organisation; ask none;
-// hold a change without a record; hold none.
+// hold none.
 func TestANameALoginAndASeatChangedElsewhere(t *testing.T) {
 	t.Parallel()
 	d := newDirectoryOfTwo(t)

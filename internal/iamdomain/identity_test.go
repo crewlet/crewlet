@@ -3,6 +3,7 @@ package iamdomain_test
 import (
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -80,21 +81,22 @@ func TestARefusedIdentityChangeMovesNothing(t *testing.T) {
 		person string
 		edit   iamdomain.IdentityEdit
 		want   error
+		says   string
 	}{
 		{"a machine taking a person's login", rig.machine,
-			iamdomain.IdentityEdit{Login: login("ops.bot")}, iamdomain.ErrInvalidLogin},
+			iamdomain.IdentityEdit{Login: login("ops.bot")}, iamdomain.ErrInvalidLogin, ""},
 		{"a person taking a login outside the grammar", rig.sarah,
 			iamdomain.IdentityEdit{Login: login("Jane.Doe"),
-				Seat: login("platform-lead")}, iamdomain.ErrInvalidLogin},
+				Seat: login("platform-lead")}, iamdomain.ErrInvalidLogin, ""},
 		{"a login cleared", rig.sarah,
-			iamdomain.IdentityEdit{Login: login("")}, iamdomain.ErrInvalidLogin},
+			iamdomain.IdentityEdit{Login: login("")}, iamdomain.ErrInvalidLogin, "can be changed but not removed"},
 		{"a person's seat cleared beside a rename", rig.sarah,
 			iamdomain.IdentityEdit{Login: login("sarah.c"), Seat: login("")},
-			iamdomain.ErrSeatRequired},
+			iamdomain.ErrSeatRequired, ""},
 		{"a person moved onto an agent's seat", rig.sarah,
-			iamdomain.IdentityEdit{Seat: login("release-bot")}, iamdomain.ErrInvalid},
+			iamdomain.IdentityEdit{Seat: login("release-bot")}, iamdomain.ErrInvalid, ""},
 		{"a service account bound to an agent's seat", rig.machine,
-			iamdomain.IdentityEdit{Seat: login("release-bot")}, iamdomain.ErrInvalid},
+			iamdomain.IdentityEdit{Seat: login("release-bot")}, iamdomain.ErrInvalid, ""},
 	} {
 		beforeLogin, beforeSeat := rig.held(tc.person)
 		edit := tc.edit
@@ -102,8 +104,8 @@ func TestARefusedIdentityChangeMovesNothing(t *testing.T) {
 		if err := rig.during(func() error {
 			_, err := rig.writer.SetIdentity(t.Context(), edit)
 			return err
-		}); !errors.Is(err, tc.want) {
-			t.Errorf("%s: refused with %v, want %v", tc.name, err, tc.want)
+		}); !errors.Is(err, tc.want) || !strings.Contains(err.Error(), tc.says) {
+			t.Errorf("%s: refused with %v, want %v, saying %q", tc.name, err, tc.want, tc.says)
 		}
 		if gotLogin, gotSeat := rig.held(tc.person); gotLogin != beforeLogin ||
 			gotSeat != beforeSeat {
