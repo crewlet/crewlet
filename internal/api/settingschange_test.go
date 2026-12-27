@@ -516,7 +516,7 @@ func TestAskCrewletsChangeOfANodesSettingsShowsWhatTheNodeSaysMoves(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if card.Title != "Change the settings of node-b" || !card.StepUp {
+	if card.Title != "Change node-b's settings" || !card.StepUp {
 		t.Errorf("the card is titled %q, with a recent proof: %t", card.Title, card.StepUp)
 	}
 	rows := map[string]string{}

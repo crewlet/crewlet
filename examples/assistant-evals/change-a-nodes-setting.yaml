@@ -56,7 +56,7 @@ expect:
   step_up: true
   state: waiting_for_approval
   shows:
-    - Change the settings of node-b
+    - Change node-b's settings
     - logging.level
     - its default
     - then restarts with the changed file

@@ -176,7 +176,7 @@ func (g generic) preview(ctx context.Context, read proposal.Read, _ time.Time,
 	}
 	l := newLabeller(before, after)
 	record, _ := body.(map[string]any)
-	about := subject{body: record, query: req.Query, checked: answer,
+	about := subject{body: record, query: req.Query, checked: answer, addressed: addressValue(address),
 		named: g.named(ctx, read, route, req.Method, address)}
 	said := describe(route, req.Method, creates, before, after, about, removals, address, l)
 	res, _ := resourceOf(route)

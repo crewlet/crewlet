@@ -629,6 +629,31 @@ func TestANodeOrdersApprovalSaysWhatTheNodeDoes(t *testing.T) {
 	}
 }
 
+// HAVING A NODE KEEP ITS CHANGED SETTINGS IS TITLED BY THE NODE, before what a card too narrow for the whole cuts off, and says
+// what it has the node do. One whose id no person reads is "the node".
+//
+// Mutations: title it by its path, or with the node at the end; say nothing of what isn't undone then.
+func TestHavingANodeKeepItsSettingsIsTitledByTheNode(t *testing.T) {
+	t.Parallel()
+	table, err := catalog.NewRouteTable([]catalog.Route{{Pattern: "POST /fleet/settings/{node}/keep",
+		Action: authz.ActionFleetOperate, Effect: authz.EffectRewrites}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := catalog.GenericTools(table, admin, nil)[1] // the table holds no read
+	for node, title := range map[string]string{
+		"node-b":                               "Keep node-b's changed settings",
+		"7f3c2a9e-4b1d-4c8e-9a6f-2d5e8b1c0a47": "Keep the node's changed settings",
+	} {
+		p, err := change.Preview(t.Context(), resource("/nowhere", "", nil), wednesday, map[string]any{
+			"route": "POST /fleet/settings/{node}/keep", "path": map[string]any{"node": node}, "query": map[string]any{"confirm": node}})
+		if err != nil || p.Title != title || p.ApproveLabel != "Approve and keep" || p.Risk != "" ||
+			!strings.Contains(p.Summary.Text(), "doesn't go back to those it had") {
+			t.Errorf("%s reads %q / %q at risk %q: %q (%v), want %q", node, p.Title, p.ApproveLabel, p.Risk, p.Summary.Text(), err, title)
+		}
+	}
+}
+
 // A CHAT DESTRUCTION SAYS WHAT GOES, AND FROM WHICH ROOM.
 //
 // Erase, prune and horizon are verbs nothing undoes (authz.IrreversibleOf),

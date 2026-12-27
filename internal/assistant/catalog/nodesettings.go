@@ -21,6 +21,14 @@ const (
 	triedByNextStart = "next_start"
 )
 
+// nodeSettingsTitle titles what is done to a node's settings, which approves says as the approval's verb. THE NODE COMES
+// FIRST: a card gives its title one line, and the end is what a long one loses.
+func nodeSettingsTitle(does, what, approves string) func(s subject) (title, verb string) {
+	return func(s subject) (string, string) {
+		return does + " " + possessive(firstOf(s.addressed, "the node")) + " " + what, approves
+	}
+}
+
 // restartsChanged is what a node whose engine runs does with a change of its settings.
 var restartsChanged = nodeOrderSays("the turns it runs", "then restarts with the changed file.",
 	"It goes although another node is away, the fleet's broker needs this one or no other node does what it gives up, "+

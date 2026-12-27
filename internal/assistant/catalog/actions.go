@@ -198,9 +198,9 @@ var resources = []resource{
 			"does undone until it is started."),
 		Note: "What agents keep in boxes there, such as uncommitted changes, can't be reached while it " +
 			"is stopped. A node whose engine can't run is tried no more."},
-	{Path: "/fleet/settings/{node}", Noun: "the settings of", Says: nodeSettingsSay,
-		Noted: nodeSettingsNote, Rows: nodeSettingsRows},
-	{Path: "/fleet/settings/{node}/keep", Action: "keep the changed settings of", Noun: "node",
+	{Path: "/fleet/settings/{node}", Noun: "node settings", Title: nodeSettingsTitle("Change", "settings", "save"),
+		Says: nodeSettingsSay, Noted: nodeSettingsNote, Rows: nodeSettingsRows},
+	{Path: "/fleet/settings/{node}/keep", Noun: "node", Title: nodeSettingsTitle("Keep", "changed settings", "keep"),
 		Summary: "It goes on with the settings it was changed to last, and doesn't go back to those it had."},
 	{Path: "/fleet/start/{node}", Says: func(subject) wire.Phrase {
 		return wire.Plain("If somebody stopped it, or its engine can't run, the next one is started now. " +
@@ -467,15 +467,17 @@ type described struct {
 
 // subject is what a change is shown against beyond its route and its diff:
 // the body and the query it sends, what the route answered when it was asked to
-// check it (nil for one that takes no check, [Route.DryRun]), the name a
-// best-effort read of the record it acts on answered ("#general"), or "" where
-// nothing could be read, and that record as a ref where its kind is known.
+// check it (nil for one that takes no check, [Route.DryRun]), what its path
+// calls the record it acts on, where a person reads that ("node-b"), the name a
+// best-effort read of that record answered ("#general"), or "" where nothing
+// could be read, and the record as a ref where its kind is known.
 type subject struct {
-	body    map[string]any
-	query   url.Values
-	checked any
-	named   string
-	ref     wire.Phrase
+	body      map[string]any
+	query     url.Values
+	checked   any
+	addressed string
+	named     string
+	ref       wire.Phrase
 }
 
 // describe names the change req makes on route to the resource read as before
