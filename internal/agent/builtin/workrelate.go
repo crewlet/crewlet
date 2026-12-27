@@ -560,8 +560,8 @@ func fieldMap(raw any) (map[string]json.RawMessage, string) {
 	return out, ""
 }
 
-// resolveBlocker is resolveRef, and for `waiting_on` also a pull request on
-// the company's GitHub by its URL, kept under its tracker name.
+// resolveBlocker is resolveRef, and for `waiting_on` also a change on the
+// company's code host by its address, kept under its tracker name.
 func (d WorkDeps) resolveBlocker(ctx context.Context, tool, field, ref string) (string, *tools.Result) {
 	if field == "waiting_on" && d.ChangeRef != nil {
 		switch change, refused := d.ChangeRef(ref); {

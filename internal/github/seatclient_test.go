@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/github"
 )
 
@@ -46,7 +47,7 @@ func TestClientForActsAsTheNamedSeatAlone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ClientFor: %v", err)
 	}
-	pr, err := client.PullRequest(t.Context(), "acme", "web", 41)
+	pr, err := client.Change(t.Context(), "acme", "web", 41, codehost.Want{})
 	if err != nil {
 		t.Fatalf("read through the seat's client: %v", err)
 	}

@@ -213,8 +213,8 @@ func everySeam(t *testing.T) queries.Sources {
 		AgentAccess:  func(context.Context) ([]queries.AgentAccessRow, error) { return nil, nil },
 		// WHAT DELEGATES DECIDED, read off an access log holding nothing.
 		Delegated: emptyVerdicts{},
-		// AND WHAT A RULE CAN NAME FROM THE COMPANY'S GITHUB.
-		DelegatedGitHub: ruleGitHub{},
+		// AND WHAT A RULE CAN NAME AT THE COMPANY'S CODE HOST.
+		DelegatedCode: ruleCode{},
 		// WHAT AGENTS CHANGED ON THE GROWTH ACCOUNTS, off the same empty log.
 		Growth: emptyGrowth{},
 		// THE ATLAS, read off a node that runs no company yet.

@@ -125,9 +125,9 @@ type Sources struct {
 	// reads (ADR-0171); nil serves no such question.
 	Growth GrowthReads
 
-	// DelegatedGitHub is the company's GitHub a rule's form offers
-	// (delegatedgithub.go); nil serves none of its three questions.
-	DelegatedGitHub DelegatedGitHub
+	// DelegatedCode is the company's code hosts as a rule's form offers them
+	// (delegatedcode.go); nil serves none of its three questions.
+	DelegatedCode DelegatedCode
 
 	// Atlas is the atlas's reads on this node (atlas.go); nil serves no
 	// atlas question.
@@ -613,10 +613,10 @@ type Sources struct {
 	// under somebody else's address would vouch for a link that does not
 	// go there.
 	DashboardBase func() string
-	// PullRequests reads a pull request for a chat link's preview, through
-	// the company's GitHub wiring (`chat_unfurls`). Nil previews none: a
-	// pull request's link is then drawn by the link rules alone.
-	PullRequests PullRequestReader
+	// CodeChanges reads a change on the company's code host for a chat link's
+	// preview (`chat_unfurls`). Nil previews none: a change's link is then drawn
+	// by the link rules alone.
+	CodeChanges CodeChanges
 	// Retention is this node's answer about the state log's own history:
 	// how far each domain's log may be trimmed, what is stopping it, and
 	// what this node costs to replace.
@@ -1367,8 +1367,8 @@ func Register(r *Registry, s Sources) {
 		// company-wide trail's question (ADR-0171).
 		r.Register("growth_changes", DecidedBy(authz.ActionAuditRead), s.growthChanges)
 	}
-	if s.DelegatedGitHub != nil {
-		// WHAT A RULE CAN NAME FROM THE COMPANY'S GITHUB, for the
+	if s.DelegatedCode != nil {
+		// WHAT A RULE CAN NAME AT THE COMPANY'S CODE HOST, for the
 		// administrator who writes the rule into the document.
 		r.Register("delegated_repositories", Requires(iam.GrantAdmin), s.delegatedRepositories)
 		r.Register("delegated_branches", Requires(iam.GrantAdmin), s.delegatedBranches)
