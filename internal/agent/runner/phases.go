@@ -968,6 +968,7 @@ func (r *Runner) executorSystem(ctx context.Context, built *tools.Surface) promp
 		OpenAsks:      r.cfg.Context.OpenAsks,
 		Systems:       r.cfg.Context.Systems,
 		Access:        r.cfg.Access,
+		AsksNobody:    r.cfg.Turn.Context.AsksNobody(),
 	})
 }
 

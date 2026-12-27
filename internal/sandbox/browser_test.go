@@ -1288,7 +1288,7 @@ func TestTheBriefTellsAReadyBrowserAndAWithheldOneInTheEnginesWords(t *testing.T
 	printed := types.ExecutorBrowser{Chromium: "zq.1.2.3", Node: "zq-node", Pin: "zq-pin", Helper: "zq-helper"}
 	ready := BrowserOutcome{Record: printed}
 	ready.Record.State = browser.EnsureReady
-	brief := ready.Brief(nil, nil)
+	brief := ready.Brief(nil, AskBrief{})
 	for _, said := range []string{
 		"**Your browser.** This box has a web browser: a headless Chromium you drive through the `" +
 			browser.ServerName + "` MCP server",
@@ -1313,11 +1313,11 @@ func TestTheBriefTellsAReadyBrowserAndAWithheldOneInTheEnginesWords(t *testing.T
 		withheld.Record.State, withheld.Record.Reason = browser.EnsureWithheld, reason
 		want := "**Your browser.** This seat has a browser, but this box cannot run it: " +
 			browserWithheldWords(reason) + ". Say so in your report if the work needed one."
-		if got := withheld.Brief(nil, []string{"jane-founder"}); got != want {
+		if got := withheld.Brief(nil, AskBrief{Leads: []string{"jane-founder"}}); got != want {
 			t.Errorf("withheld as %s, the brief says %q, want %q", reason, got, want)
 		}
 	}
-	if (*BrowserOutcome)(nil).Brief(nil, nil) != "" {
+	if (*BrowserOutcome)(nil).Brief(nil, AskBrief{}) != "" {
 		t.Error("a seat with no browser is told of one")
 	}
 }
@@ -1332,15 +1332,15 @@ func TestTheBriefTellsAReadyBrowserAndAWithheldOneInTheEnginesWords(t *testing.T
 func TestTheBriefTellsABrowserSeatHowAPersonTakesItsBrowser(t *testing.T) {
 	t.Parallel()
 	tools := []string{toolname.AskAndWait, toolname.CommentOnWorkItem, toolname.WaitForBrowser}
-	leads := []string{"jane-founder"}
+	ask := AskBrief{Leads: []string{"jane-founder"}}
 	below := BrowserOutcome{}
 	below.Record.State, below.Record.ChromiumMajor = browser.EnsureReady, browser.MinChromiumMajor-1
-	if got := below.Brief(tools, leads); got != browserReadyBrief(leads) {
+	if got := below.Brief(tools, ask); got != browserReadyBrief(ask) {
 		t.Errorf("a ready browser below the floor, which nobody can take, is told:\n%s", got)
 	}
 	ready := below
 	ready.Record.ChromiumMajor = browser.MinChromiumMajor
-	brief := ready.Brief(tools, leads)
+	brief := ready.Brief(tools, ask)
 	if said := "The people who lead you can take control of your browser from the dashboard."; strings.Count(brief,
 		said) != 1 {
 		t.Errorf("the ready paragraph does not say %q once:\n%s", said, brief)
@@ -1379,7 +1379,7 @@ func TestTheBriefNamesThePeopleWhoLeadTheRunOnce(t *testing.T) {
 				"the people who lead you (maria, jane-founder)": {"maria", "jane-founder"},
 				"a person": nil,
 			} {
-				brief := ready.Brief(tools, leads)
+				brief := ready.Brief(tools, AskBrief{Leads: leads})
 				if !strings.Contains(brief, "submit company data on a page, ask "+said+" with `"+
 					toolname.AskAndWait+"`, and act only on their answer") {
 					t.Errorf("led by %v, the run is not told to ask %q:\n%s", leads, said, brief)
@@ -1431,8 +1431,9 @@ func TestTheBriefTellsARunHowToAskAPersonToActInItsBrowser(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			brief := ready.Brief(c.tools, c.leads)
-			want := browserReadyBrief(c.leads) + " " + c.ask + ", then wait with `" + toolname.WaitForBrowser +
+			ask := AskBrief{Leads: c.leads}
+			brief := ready.Brief(c.tools, ask)
+			want := browserReadyBrief(ask) + " " + c.ask + ", then wait with `" + toolname.WaitForBrowser +
 				"`, not `" + toolname.AskAndWait + "`, which can park your run and your browser with it."
 			if c.closes {
 				want += " Once they hand it back, close the `ask` with `" + toolname.WithdrawAsk + "`."
@@ -1447,6 +1448,38 @@ func TestTheBriefTellsARunHowToAskAPersonToActInItsBrowser(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A RUN THAT ASKS NOBODY IS TOLD TO LEAVE UNDONE WHAT IT WOULD ASK FOR FIRST, whoever
+// leads it: no purchase, sign-up or public post on a page, and nobody asked to act in its
+// browser. A person can still take it, so it is told how to wait for it back.
+//
+// Mutations, each red: tell it to ask before it buys; tell it whom to ask to act.
+func TestTheBriefTellsARunThatAsksNobodyToLeaveUndoneWhatItWouldAskFor(t *testing.T) {
+	t.Parallel()
+	tools := []string{toolname.AskAndWait, toolname.CommentOnWorkItem, toolname.WaitForBrowser, toolname.WithdrawAsk}
+	for who, leads := range map[string][]string{"The people who lead you": {"jane-founder"},
+		"Only an administrator": nil} {
+		ready := BrowserOutcome{}
+		ready.Record.State, ready.Record.ChromiumMajor = browser.EnsureReady, browser.MinChromiumMajor
+		brief := ready.Brief(tools, AskBrief{Leads: leads, Nobody: true})
+		for _, said := range []string{
+			"Do not buy anything, sign up, accept terms, post publicly or submit company data on a page",
+			"nobody is asked in this work", "Never type a password or other secret into a page",
+			who + " can take control of your browser from the dashboard. While one has it, wait with `" +
+				toolname.WaitForBrowser + "`.",
+		} {
+			if !strings.Contains(brief, said) {
+				t.Errorf("the run is not told %q:\n%s", said, brief)
+			}
+		}
+		for _, never := range []string{toolname.AskAndWait, toolname.CommentOnWorkItem, toolname.WithdrawAsk,
+			"jane-founder", "ask them", "ask an administrator"} {
+			if strings.Contains(brief, never) {
+				t.Errorf("a run that asks nobody is told of %q:\n%s", never, brief)
+			}
+		}
 	}
 }
 
@@ -1483,7 +1516,7 @@ func TestALaunchTellsItsRunToAskForAHandWithWhatItsServersList(t *testing.T) {
 				t.Fatalf("Launch: %v", err)
 			}
 			system := rig.runner.Started()[0].System
-			want := browserReadyBrief(leads) + " " + browserControlBrief(listed, leads)
+			want := browserReadyBrief(req.Ask) + " " + browserControlBrief(listed, req.Ask)
 			if !strings.Contains(system, want) {
 				t.Errorf("the run is not told of its browser as %q:\n%s", want, system)
 			}

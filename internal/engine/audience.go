@@ -206,8 +206,10 @@ func leadChain(o *org.Organization, seat *org.Role) []string {
 // ([builtin.AskAndWait]). The roster and manager are handles, so a `to` copying
 // either resolves through [exactTiers] rather than falling back. Beside it go
 // the PEOPLE who lead the seat, to whom a browser seat's brief sends its run:
-// the manager this text names may be an agent.
-func askBrief(o *org.Organization, seat *org.Role) sandbox.AskBrief {
+// the manager this text names may be an agent. A turn that asks nobody
+// (internal/agent/turnctx's Turn.AsksNobody) has no such text: its seat's prompt says that every
+// question is refused, and what to do instead.
+func askBrief(o *org.Organization, seat *org.Role, asksNobody bool) sandbox.AskBrief {
 	var roster, leads []string
 	manager := ""
 	if o != nil && seat != nil {
@@ -229,6 +231,9 @@ func askBrief(o *org.Organization, seat *org.Role) sandbox.AskBrief {
 	}
 	if manager != "" {
 		named = append(named, "Your manager: "+manager+".")
+	}
+	if asksNobody {
+		return sandbox.AskBrief{Leads: leads, Nobody: true}
 	}
 	return sandbox.AskBrief{Leads: leads, Text: func(tools []string) string {
 		return strings.Join(append([]string{"## When you need a person's answer", askWays(tools)}, named...), "\n")

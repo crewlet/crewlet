@@ -618,6 +618,11 @@ type AskBrief struct {
 	// and to act in its browser ([BrowserOutcome.Brief]). Empty where no person
 	// leads it.
 	Leads []string
+
+	// Nobody says that the run's turn asks nobody (internal/agent/turnctx's
+	// Turn.AsksNobody), as its seat's own prompt tells it: Text is then nil, and
+	// what a browser seat's run would ask a person first it leaves undone.
+	Nobody bool
 }
 
 // text is the brief written for a run listed tools, "" where the engine
@@ -2279,7 +2284,7 @@ func buildSystem(req LaunchRequest, workspace string, browserOut *BrowserOutcome
 	parts := []string{
 		own,
 		strings.TrimSpace(EnvironmentBrief(workspace, req.given.Setup, req.given.MCPServers,
-			browserOut.Brief(listed, req.Ask.Leads))),
+			browserOut.Brief(listed, req.Ask))),
 		strings.TrimSpace(req.Ask.text(listed)),
 		workLeftRunning(listed, shellLimit),
 	}

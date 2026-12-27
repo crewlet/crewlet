@@ -424,3 +424,28 @@ func TestTheExecutorIsToldToAskAndStopOnTheBranch(t *testing.T) {
 		AvailableTools: []string{"post_message"},
 	}).Text, "## When a decision is not yours to make")
 }
+
+// A TURN THAT ASKS NOBODY IS TOLD THAT AND NOTHING OF HOW TO ASK, whatever its surface
+// holds: every such call is refused. Nor does it choose for whoever decides: what needs
+// them is left undone and said, in no more words than how to ask takes.
+//
+// Mutation: gate the statement on the comment tool, or render both.
+func TestATurnThatAsksNobodyIsToldToLeaveTheDecisionUndone(t *testing.T) {
+	t.Parallel()
+	for name, tools := range map[string][]string{"with the comment tool": {"comment_on_work_item", "ask_and_wait"},
+		"with neither": {"post_message"}} {
+		p := BuildExecutor(engineer(), ExecutorInput{AvailableTools: tools, AsksNobody: true})
+		told, ok := slice(p, "escalation")
+		if !ok {
+			t.Fatalf("%s: the turn is not told that nobody is asked", name)
+		}
+		contains(t, told, "## When a decision is not yours to make", "An email started this work, so nobody is asked in it",
+			"Don't choose for them either", "say in `submit_work` what you left undone and whose decision it is")
+		excludes(t, p.Text, "Ask the person who decides", "`ask`", "Their answer wakes you")
+	}
+	asking := strings.Join(BuildEscalationSection([]string{escalationTool}, false), "\n")
+	if nobody := strings.Join(BuildEscalationSection(nil, true), "\n"); len(nobody) > len(asking) {
+		t.Errorf("a turn that asks nobody is told in %d bytes, more than the %d the budgets are measured with",
+			len(nobody), len(asking))
+	}
+}

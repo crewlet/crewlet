@@ -132,7 +132,7 @@ func TestTheAskBriefNamesWhomTheParkCanResolve(t *testing.T) {
 	t.Parallel()
 	o := audienceChart(t)
 	seat := o.SeatByHandle("swe")
-	told := askBrief(o, seat)
+	told := askBrief(o, seat, false)
 	listed := []string{builtin.AskAndWaitTool, runner.SubmitWorkTool}
 	brief := told.Text(append(slices.Clone(listed), builtin.CommentOnWorkTool))
 	if !strings.Contains(brief, "`"+builtin.AskAndWaitTool+"`") {
@@ -167,6 +167,20 @@ func TestTheAskBriefNamesWhomTheParkCanResolve(t *testing.T) {
 		if got.Fallback || !slices.Equal(got.Handles, []string{name}) {
 			t.Errorf("a `to` %q copied from the brief resolved to %v (fallback %v)", name, got.Handles, got.Fallback)
 		}
+	}
+}
+
+// A RUN WHOSE TURN ASKS NOBODY IS TOLD NO WAY TO ASK, park or message, at its launch: its
+// seat's own prompt says that nobody is asked, and its browser's paragraph is told so too,
+// with who leads the seat, who may still take its browser.
+//
+// Mutation: compose the two ways whatever the turn.
+func TestARunThatAsksNobodyIsToldNoWayToAsk(t *testing.T) {
+	t.Parallel()
+	o := audienceChart(t)
+	told := askBrief(o, o.SeatByHandle("swe"), true)
+	if told.Text != nil || !told.Nobody || !slices.Equal(told.Leads, []string{"founder"}) {
+		t.Errorf("the run is told how to ask (%v), asks nobody: %v, led by %v", told.Text != nil, told.Nobody, told.Leads)
 	}
 }
 

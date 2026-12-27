@@ -262,6 +262,10 @@ type ExecutorInput struct {
 	// YourAccess), current on every turn, so it outranks what an earlier turn
 	// of a continued session said. Empty where no integration is connected.
 	Access string
+
+	// AsksNobody says the turn puts no question to a person, as each tool that
+	// would refuses (internal/agent/turnctx's Turn.AsksNobody).
+	AsksNobody bool
 }
 
 // BuildExecutor renders the executor's system prompt, and its outline.
@@ -308,7 +312,7 @@ func BuildExecutor(seat Seat, in ExecutorInput) Prompt {
 	b.Heading("your_turn", ExecutorHeader)
 	// After the contract: the one case where finishing the arc means stopping
 	// until somebody answers.
-	b.Heading("escalation", BuildEscalationSection(in.AvailableTools)...)
+	b.Heading("escalation", BuildEscalationSection(in.AvailableTools, in.AsksNobody)...)
 	// Beside it, the other way an exchange with somebody resolves: live, with
 	// colleagues, on the tools the run is offered (not merely holds).
 	b.Heading(KeyMeet, meetSection(in.OfferedTools)...)
