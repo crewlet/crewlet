@@ -32,9 +32,9 @@ type copyVerdict struct {
 
 // domainVerdict is one domain's copy as the request gate reads it.
 type domainVerdict struct {
-	// unread is a domain whose health this reading could not read: it says
-	// nothing about the copy, and the verdict that stores the reading keeps
-	// what it held for it ([copyVerdict.carried]).
+	// unread is a domain whose health this reading could not read: it says no
+	// more of the copy than a record it lacks, and the verdict that stores the
+	// reading keeps what it held for it ([copyVerdict.carried]).
 	unread bool
 
 	// wrong is [statelog.Health.Healthy] false: the copy cannot become
@@ -111,7 +111,8 @@ func (v copyVerdict) answers(domain string) bool {
 // nothing it could not see, and only for the domain it hid: a tracker found
 // sound is served at once beside an unread knowledge base. A copy never judged
 // answers nothing on an unread reading; a shut reading needs no broker, so it
-// is definite and carries nothing.
+// is definite and carries nothing. A record the copy lacks counts where either
+// says so: an unread reading may have found one.
 func (v copyVerdict) carried(held copyVerdict, known bool) copyVerdict {
 	if v.shut {
 		return v
@@ -122,7 +123,7 @@ func (v copyVerdict) carried(held copyVerdict, known bool) copyVerdict {
 			before, had := held.domains[name]
 			had = known && had
 			d.answers = had && before.answers
-			d.deferred = had && before.deferred
+			d.deferred = d.deferred || (had && before.deferred)
 			// A copy that was shut stays out: the reading that would
 			// bring it back is the one that could not be made.
 			d.wrong = known && (held.shut || (had && before.wrong))

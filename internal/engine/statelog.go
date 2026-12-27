@@ -1123,6 +1123,11 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 	if err != nil {
 		return nil, fmt.Errorf("engine: build %s's applier: %w", domain.Name(), err)
 	}
+	// And the record these rows lack, which the first verdict may ask for before
+	// the loop has loaded it.
+	if err := runner.RefreshDeferred(ctx); err != nil {
+		return nil, fmt.Errorf("engine: read what %s's rows lack: %w", domain.Name(), err)
+	}
 	// Where the log ends, against the checkpoint the loop will load, at boot
 	// before any write reaches the publisher: a broker restored from an older
 	// copy is met at boot and keeps its stream's creation instant, so the
@@ -1963,13 +1968,14 @@ func judgeReads(now time.Time, reads []healthRead) copyVerdict {
 	out := copyVerdict{domains: make(map[string]domainVerdict, len(reads))}
 	for _, read := range reads {
 		running := read.running
-		d := domainVerdict{gates: running.domain.GatesSeatAdmission()}
+		// A record these rows lack is this node's own finding, so a log whose
+		// ends couldn't be read says it too.
+		d := domainVerdict{gates: running.domain.GatesSeatAdmission(), deferred: read.health.Deferred > 0}
 		if read.err != nil {
 			d.unread = true
 		} else {
 			d.why = read.health.Fault(now, running.progress.deferredSinceValue())
 			d.wrong = d.why != ""
-			d.deferred = read.health.Deferred > 0
 			d.answers, _ = read.health.Answers()
 		}
 		out.domains[running.domain.Name()] = d
