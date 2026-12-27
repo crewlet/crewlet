@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net"
@@ -187,9 +188,9 @@ func TestARunInABoxIsTheEntrysOwn(t *testing.T) {
 				return nil, err
 			}
 			job.Copies[0].Changed()
-			for ctx.Err() == nil {
-				if now, _ := os.ReadFile(shared); string(now) == login {
-					break
+			for now := []byte(nil); string(now) != login; now, _ = os.ReadFile(shared) {
+				if ctx.Err() != nil {
+					return nil, fmt.Errorf("the box's new login is not the entry's while its run goes on, which has %s", now)
 				}
 				time.Sleep(5 * time.Millisecond) //fixedwait:liveness
 			}
