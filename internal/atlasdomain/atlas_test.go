@@ -552,11 +552,11 @@ func TestEveryClaimLandsOnItsOwnEntrysSubject(t *testing.T) {
 
 // The entries an integration's read talks about.
 var (
-	apiHost    = atlas.MustRef(atlas.KindHostname, "api.acme.example")
-	acmeZone   = atlas.MustRef(atlas.KindDomain, "acme.example")
-	originA    = atlas.MustRef(atlas.KindHost, "addr/9.9.9.9")
-	originB    = atlas.MustRef(atlas.KindHost, "addr/149.112.112.112")
-	cloudflare = atlas.IntegrationSource("cloudflare")
+	apiHost  = atlas.MustRef(atlas.KindHostname, "api.acme.example")
+	acmeZone = atlas.MustRef(atlas.KindDomain, "acme.example")
+	originA  = atlas.MustRef(atlas.KindHost, "addr/9.9.9.9")
+	originB  = atlas.MustRef(atlas.KindHost, "addr/149.112.112.112")
+	scaleway = atlas.IntegrationSource("scaleway")
 )
 
 // readAs writes one integration's read of entry on n as the engine, and stops
@@ -582,13 +582,13 @@ func TestAReadRecordsWhatChangedAndWithdrawsTheRestOnEveryNode(t *testing.T) {
 	log := openAtlasLog(t)
 	a, b := newWriteNode(t, log, "data-1"), newWriteNode(t, log, "data-2")
 	m := must(t)
-	exists := m(atlas.Exists(apiHost, cloudflare, writerClock))
-	inZone := m(atlas.Relates(apiHost, atlas.RelationInZone, acmeZone, cloudflare, writerClock))
-	toA := m(atlas.Relates(apiHost, atlas.RelationResolvesTo, originA, cloudflare, writerClock))
-	a.readAs(cloudflare, apiHost, writerClock, nil, exists, inZone, toA)
+	exists := m(atlas.Exists(apiHost, scaleway, writerClock))
+	inZone := m(atlas.Relates(apiHost, atlas.RelationInZone, acmeZone, scaleway, writerClock))
+	toA := m(atlas.Relates(apiHost, atlas.RelationResolvesTo, originA, scaleway, writerClock))
+	a.readAs(scaleway, apiHost, writerClock, nil, exists, inZone, toA)
 	later := writerClock.Add(time.Hour)
-	toB := m(atlas.Relates(apiHost, atlas.RelationResolvesTo, originB, cloudflare, later))
-	b.readAs(cloudflare, apiHost, later, []string{toA.Slot()}, toB)
+	toB := m(atlas.Relates(apiHost, atlas.RelationResolvesTo, originB, scaleway, later))
+	b.readAs(scaleway, apiHost, later, []string{toA.Slot()}, toB)
 	a.drain()
 	b.drain()
 	if got, want := a.dump(), b.dump(); !maps.EqualFunc(got, want, func(x, y []string) bool {
@@ -635,28 +635,28 @@ func TestAReadWithdrawsOnlyItsOwnVoice(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openAtlasLog(t), "data-1")
 	m := must(t)
-	toA := m(atlas.Relates(apiHost, atlas.RelationResolvesTo, originA, cloudflare, writerClock))
-	n.readAs(cloudflare, apiHost, writerClock, nil, m(atlas.Exists(apiHost, cloudflare, writerClock)), toA)
+	toA := m(atlas.Relates(apiHost, atlas.RelationResolvesTo, originA, scaleway, writerClock))
+	n.readAs(scaleway, apiHost, writerClock, nil, m(atlas.Exists(apiHost, scaleway, writerClock)), toA)
 	n.record("ada", m(atlas.Relates(apiHost, atlas.RelationResolvesTo, originA, asPerson, writerClock)))
 	datadog := atlas.IntegrationSource("datadog")
 	n.readAs(datadog, apiHost, writerClock, nil, m(atlas.Relates(apiHost, atlas.RelationResolvesTo, originA,
 		datadog, writerClock)))
-	n.readAs(cloudflare, apiHost, writerClock.Add(time.Hour), []string{toA.Slot()})
+	n.readAs(scaleway, apiHost, writerClock.Add(time.Hour), []string{toA.Slot()})
 	n.drain()
 	voices := map[atlas.Source]int{}
 	for _, c := range n.live() {
 		voices[c.Source]++
 	}
-	if voices[atlas.PersonSource("ada")] != 1 || voices[datadog] != 1 || voices[cloudflare] != 1 {
-		t.Errorf("the live voices are %v: want ada's and datadog's claims kept, and cloudflare's exists alone",
+	if voices[atlas.PersonSource("ada")] != 1 || voices[datadog] != 1 || voices[scaleway] != 1 {
+		t.Errorf("the live voices are %v: want ada's and datadog's claims kept, and scaleway's exists alone",
 			voices)
 	}
-	mine, err := n.reader().LiveOf(t.Context(), cloudflare, statelog.Freshness{Level: statelog.ReadStale})
+	mine, err := n.reader().LiveOf(t.Context(), scaleway, statelog.Freshness{Level: statelog.ReadStale})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(mine.Claims) != 1 || mine.Claims[0].Facet.Kind != atlas.FacetExists {
-		t.Errorf("LiveOf(cloudflare) = %+v, want its exists claim alone", mine.Claims)
+		t.Errorf("LiveOf(scaleway) = %+v, want its exists claim alone", mine.Claims)
 	}
 }
 
@@ -666,8 +666,8 @@ func TestOnlyTheEngineRecordsAnIntegrationsRead(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openAtlasLog(t), "data-1")
 	m := must(t)
-	exists := m(atlas.Exists(apiHost, cloudflare, writerClock))
-	in := atlasdomain.ReadInput{Source: cloudflare, Entry: apiHost, Claims: []atlas.Claim{exists}, ObservedAt: writerClock}
+	exists := m(atlas.Exists(apiHost, scaleway, writerClock))
+	in := atlasdomain.ReadInput{Source: scaleway, Entry: apiHost, Claims: []atlas.Claim{exists}, ObservedAt: writerClock}
 	if _, err := n.writer.Read(t.Context(), personCall("ada"), in); !errors.Is(err, atlasdomain.ErrInvalid) {
 		t.Errorf("a person's read: %v, want ErrInvalid", err)
 	}
@@ -675,13 +675,13 @@ func TestOnlyTheEngineRecordsAnIntegrationsRead(t *testing.T) {
 		"a person's voice": {Source: asPerson, Entry: apiHost, Claims: []atlas.Claim{exists}},
 		"an agent's voice": {Source: atlas.AgentSource("sre", "turn-1", atlas.EvidenceCall), Entry: apiHost,
 			Claims: []atlas.Claim{exists}},
-		"another entry's claim": {Source: cloudflare, Entry: acmeZone, Claims: []atlas.Claim{exists}},
-		"a credential as a key": {Source: cloudflare, Entry: apiHost, Claims: []atlas.Claim{
+		"another entry's claim": {Source: scaleway, Entry: acmeZone, Claims: []atlas.Claim{exists}},
+		"a credential as a key": {Source: scaleway, Entry: apiHost, Claims: []atlas.Claim{
 			m(atlas.Relates(apiHost, atlas.RelationResolvesTo, atlas.Ref{Kind: atlas.KindHostname, Key: tokenHost()},
-				cloudflare, writerClock))}},
-		"a slot claimed and withdrawn": {Source: cloudflare, Entry: apiHost, Claims: []atlas.Claim{exists},
+				scaleway, writerClock))}},
+		"a slot claimed and withdrawn": {Source: scaleway, Entry: apiHost, Claims: []atlas.Claim{exists},
 			Withdrawn: []string{exists.Slot()}},
-		"nothing": {Source: cloudflare, Entry: apiHost},
+		"nothing": {Source: scaleway, Entry: apiHost},
 	} {
 		if _, err := n.writer.Read(t.Context(), engineCall(), bad); !errors.Is(err, atlasdomain.ErrInvalid) {
 			t.Errorf("%s: %v, want ErrInvalid", name, err)
@@ -756,12 +756,12 @@ func TestAReadsRetirementIsTheEntrysDenialAndALaterReadRestoresIt(t *testing.T) 
 	t.Parallel()
 	n := newWriteNode(t, openAtlasLog(t), "data-1")
 	m := must(t)
-	exists := m(atlas.Exists(apiHost, cloudflare, writerClock))
-	inZone := m(atlas.Relates(apiHost, atlas.RelationInZone, acmeZone, cloudflare, writerClock))
-	n.readAs(cloudflare, apiHost, writerClock, nil, exists, inZone)
+	exists := m(atlas.Exists(apiHost, scaleway, writerClock))
+	inZone := m(atlas.Relates(apiHost, atlas.RelationInZone, acmeZone, scaleway, writerClock))
+	n.readAs(scaleway, apiHost, writerClock, nil, exists, inZone)
 	gone := exists
 	gone.Denied = true
-	n.readAs(cloudflare, apiHost, writerClock.Add(48*time.Hour), []string{inZone.Slot()}, gone)
+	n.readAs(scaleway, apiHost, writerClock.Add(48*time.Hour), []string{inZone.Slot()}, gone)
 	n.drain()
 	if e, ok := n.view().Find(apiHost.ID()); !ok || e.State != atlas.StateRetired || len(e.Relations) != 0 {
 		t.Fatalf("a name the read stopped seeing reads as %+v, want retired with nothing left on it", e)
@@ -775,8 +775,8 @@ func TestAReadsRetirementIsTheEntrysDenialAndALaterReadRestoresIt(t *testing.T) 
 	if retired != 0 {
 		t.Error("an integration's retirement marked the entry for the retention, which takes only what a person retired")
 	}
-	n.readAs(cloudflare, apiHost, writerClock.Add(72*time.Hour), nil,
-		m(atlas.Exists(apiHost, cloudflare, writerClock.Add(72*time.Hour))))
+	n.readAs(scaleway, apiHost, writerClock.Add(72*time.Hour), nil,
+		m(atlas.Exists(apiHost, scaleway, writerClock.Add(72*time.Hour))))
 	n.drain()
 	if e, ok := n.view().Find(apiHost.ID()); !ok || e.State != atlas.StateDiscovered {
 		t.Errorf("a name a later read saw again reads as %+v, want discovered", e)

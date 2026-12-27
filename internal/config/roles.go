@@ -98,6 +98,10 @@ type Role struct {
 	// company. See [TokenBudget].
 	TokenBudget TokenBudget `yaml:"token_budget,omitempty" json:"token_budget,omitzero" desc:"This seat's own token ceilings per calendar window on the company clock: day, week and month, each optional. Absent = only the company's ceilings apply."`
 
+	// EmailBudget is how many emails this agent may receive and send, instead of
+	// `email.seat_budget`. See [EmailBudget].
+	EmailBudget EmailBudget `yaml:"email_budget,omitempty" json:"email_budget,omitzero" desc:"Agent seats only. How many emails this agent may receive and send, per calendar window on the company clock, on top of the company's email.budget. A direction with no figure is held to email.seat_budget. One with a figure replaces it whole."`
+
 	// LLM points the seat at providers.llm — one key, a fallback chain, or
 	// a per-phase mapping.
 	LLM PhaseLLM `yaml:"llm,omitempty" json:"llm,omitzero" desc:"Provider key, chain, or per-phase mapping."`
@@ -469,7 +473,6 @@ type RoleIntegrations struct {
 	GitLab          *RoleGitLab          `yaml:"gitlab,omitempty" json:"gitlab,omitempty" desc:"This seat's GitLab service account: whether it is on, its role and its projects."`
 	Jira            *RoleJira            `yaml:"jira,omitempty" json:"jira,omitempty" desc:"This seat's Jira access: whether it is on, its project role and its projects."`
 	Confluence      *RoleConfluence      `yaml:"confluence,omitempty" json:"confluence,omitempty" desc:"This seat's Confluence access: whether it is on, its space role and its spaces."`
-	Cloudflare      *RoleCloudflare      `yaml:"cloudflare,omitempty" json:"cloudflare,omitempty" desc:"This seat's own Cloudflare account API token: whether it is on and its level."`
 	DigitalOcean    *RoleDigitalOcean    `yaml:"digitalocean,omitempty" json:"digitalocean,omitempty" desc:"This seat's own DigitalOcean personal access token: whether it is on and its level."`
 	Scaleway        *RoleScaleway        `yaml:"scaleway,omitempty" json:"scaleway,omitempty" desc:"This seat's own Scaleway IAM application: whether it is on, its level and its projects."`
 	AWS             *RoleAWS             `yaml:"aws,omitempty" json:"aws,omitempty" desc:"This seat's own IAM role: whether it is on and its level."`
@@ -494,7 +497,7 @@ type RoleIntegrations struct {
 func (r RoleIntegrations) IsZero() bool {
 	return r.GitHub == nil && r.Slack == nil &&
 		r.GitLab == nil && r.Jira == nil && r.Confluence == nil &&
-		r.Cloudflare == nil && r.DigitalOcean == nil && r.Scaleway == nil && r.AWS == nil &&
+		r.DigitalOcean == nil && r.Scaleway == nil && r.AWS == nil &&
 		r.GoogleCloud == nil && r.SSH == nil && !r.holdsGrowthSeat() && len(r.Connections) == 0
 }
 
@@ -725,7 +728,7 @@ func pointerOrLiteral(p *problems, path Path, value string) {
 func (r *Role) validate(path Path) error {
 	var p problems
 	// THE SEAT'S TOKEN BUDGET IS NOT CHECKED HERE: org.Role.Validate holds
-	// it to the one rule ([org.TokenCeilings.Faults]) and reports it at this
+	// it to the one rule ([org.CeilingFaults]) and reports it at this
 	// seat's `token_budget.<window>` — see [TokenBudget.validate].
 	if r.Code != nil {
 		p.wrap(r.Code.validate(at(path, "code")))

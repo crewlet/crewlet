@@ -301,6 +301,34 @@ func TestWorkOrHomesARowCouldNotNameAreCountedAndNeverGuessed(t *testing.T) {
 	}
 }
 
+// A HELPER THAT IS OFF RUNS ON NOTHING, so it is no line of who runs on what, whatever
+// its setting names: the checks of email, while no agent has any. Every other is one.
+//
+// Mutation: list every helper there is a setting for, or leave one out that is on.
+func TestAHelperThatIsOffIsNoAssignment(t *testing.T) {
+	t.Parallel()
+	var on, listed []string
+	got := llmFleetsOf(t, llmFleetSources(t, queries.StillLeases(), func(c *config.Company) {
+		c.Email.Enabled = true
+		for _, h := range c.HelperModels() {
+			c.SetHelperModel(h.Job, config.FleetRef("opus"))
+			if !h.Off {
+				on = append(on, string(h.Job))
+			}
+		}
+	}))
+	for _, a := range got.Assignments {
+		if a.Kind == queries.AssignmentHelper {
+			listed = append(listed, a.Subject)
+		}
+	}
+	slices.Sort(on)
+	slices.Sort(listed)
+	if len(on) == 0 || !slices.Equal(listed, on) {
+		t.Errorf("the helpers listed are %q, want the ones that are on: %q", listed, on)
+	}
+}
+
 // A SEAT CARRIES EACH OF ITS JOBS BY THE ENGINE'S NAME, each resolved as the
 // engine resolves it: a reviewer pinned beside a fleet stays pinned. Helpers
 // carry their field: a fleet, or off.

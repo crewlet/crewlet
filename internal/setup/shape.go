@@ -36,7 +36,7 @@ const (
 	ShapeSigningKey Shape = "signing_key"
 
 	// ShapeOpaqueToken is a vendor-issued token of letters, digits, hyphens
-	// and underscores alone, such as a Cloudflare API token: a pasted value
+	// and underscores alone, such as a Meta app secret: a pasted value
 	// holding any other character is not one the vendor issued.
 	ShapeOpaqueToken Shape = "opaque_token"
 

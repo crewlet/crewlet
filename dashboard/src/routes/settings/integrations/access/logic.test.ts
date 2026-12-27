@@ -24,7 +24,7 @@ import {
   offLane,
   onLane,
   scalewayAnswer,
-  cloudflareGrantsAnswer,
+  robotsGrantsAnswer,
 } from "./fixtures.ts";
 import {
   accessHold,
@@ -878,28 +878,26 @@ describe("reviewWords", () => {
 // is its length from now; its words say how long it has left, Permanent or
 // Expired. Mutation: leave grants out of sameDesired and a removal is no change.
 test("a grant is part of a seat's draft, with its length from now and its words", () => {
-  const lane = lanesOf(cloudflareGrantsAnswer())[0]!;
-  const seat = cloudflareGrantsAnswer().seats.find((s) => s.handle === "sre")!;
-  const saved = seat.lanes.cloudflare!.desired;
+  const lane = lanesOf(robotsGrantsAnswer())[0]!;
+  const seat = robotsGrantsAnswer().seats.find((s) => s.handle === "sre")!;
+  const saved = seat.lanes.robots!.desired;
   expect(sameDesired(lane, saved, { ...saved, grants: [] })).toBe(false);
   const now = Date.parse("2026-11-15T09:00:00Z");
-  const g = newGrant("Origin Read", ["example.com"], 4, " read the rules ", now);
+  const g = newGrant("builds.read", ["web"], 4, " read the rules ", now);
   expect(g).toEqual({
-    permission: "Origin Read",
-    scope: ["example.com"],
+    permission: "builds.read",
+    scope: ["web"],
     expires_at: "2026-11-15T13:00:00.000Z",
     reason: "read the rules",
   });
-  expect(newGrant("Origin Read", [], 0, "x", now).expires_at).toBeUndefined();
+  expect(newGrant("builds.read", [], 0, "x", now).expires_at).toBeUndefined();
   const drafted = withGrant({}, seat, lane, g);
-  expect(drafted.sre?.cloudflare?.grants).toHaveLength(2);
+  expect(drafted.sre?.robots?.grants).toHaveLength(2);
   expect(withoutGrant(drafted, seat, lane, 1)).toEqual({});
   expect(grantExpiry(g, now)).toBe("Expires in 4h");
   expect(grantExpiry(g, now + 5 * 3_600_000)).toBe("Expired");
   expect(grantExpiry({ ...g, expires_at: undefined }, now)).toBe("Permanent");
-  expect(grantReach(lane, { ...g, scope: undefined })).toBe(
-    "Every zone the company's agents reach",
-  );
+  expect(grantReach(lane, { ...g, scope: undefined })).toBe("Every project it reaches");
 });
 
 // CREWLET ONLY SIGNS IN AT A MODULE, so an agent off there has no account of

@@ -224,18 +224,18 @@ describe("credentials", () => {
 
   // An account exists at a provisioning vendor only for a seat that is on
   // there in its own `roles[].integrations` block, at a company that
-  // provisions it; a credential in `mcp_env` enrols nobody. A Cloudflare
-  // token is deleted with its seat, and a seat this draft created has nothing.
+  // provisions it; a credential in `mcp_env` enrols nobody. A Scaleway
+  // application is deleted with its seat, and a seat this draft created has nothing.
   test("a vendor account is named only for an enrolled, saved seat", () => {
     const doc = fixtureCompany();
     doc.integrations = {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
-      cloudflare: { enabled: true, account_id: "acct", api_token: "${CLOUDFLARE_API_TOKEN}" },
+      scaleway: { enabled: true },
     };
     doc.units![0]!.roles![1]!.integrations = {
       confluence: { enabled: true },
-      cloudflare: { enabled: true, level: "operate" },
+      scaleway: { enabled: true, level: "operate" },
     };
     doc.units![1]!.roles![0]!.integrations = { gitlab: { enabled: true, access_level: 30 } };
     // The engine refuses a seat key in mcp_env, so it names no account.

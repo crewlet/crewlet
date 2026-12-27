@@ -171,8 +171,11 @@ func TestThePartsAModuleAnswersForAreAgreedTo(t *testing.T) {
 	for _, e := range now.Events {
 		events = append(events, e.Did)
 	}
-	if !slices.Equal(now.Jobs, []asks.Job{asks.JobCodeHost}) || !slices.Equal(events, []string{"Somebody commented"}) {
+	if !slices.Equal(now.Jobs, asks.AllJobs) || !slices.Equal(events, []string{"Somebody commented"}) {
 		t.Errorf("it answers for %q and wakes agents when %q", now.Jobs, events)
+	}
+	if quiet := version(strings.Replace(moduletest.Forge, "    files: true\n", "", 1)); !slices.Equal(quiet.Jobs, []asks.Job{asks.JobCodeHost}) {
+		t.Errorf("without files it answers for %q", quiet.Jobs)
 	}
 	before := now
 	before.Jobs = nil

@@ -49,10 +49,10 @@ func (a Atlas) AgentsRecord() bool { return a.AgentRecords == nil || *a.AgentRec
 // The atlas refresh interval's default and floor.
 const (
 	// DefaultAtlasRefreshInterval is an hour: inventory moves at the pace of
-	// deploys, and at that cadence the largest read the first source makes
-	// (a Cloudflare account of ten thousand records, about 300 calls) spends
-	// a quarter of one five-minute window of the token's 1,200 calls, a
-	// window it shares with the reconcile loop, once an hour.
+	// deploys, and at that cadence the largest read a source makes (a DNS
+	// account of ten thousand records, about 300 calls) spends a quarter of a
+	// vendor's five-minute window of 1,200 calls, which it shares with the
+	// reconcile loop, once an hour.
 	DefaultAtlasRefreshInterval = time.Hour
 
 	// MinAtlasRefreshInterval is five minutes, one rate-limit window: below

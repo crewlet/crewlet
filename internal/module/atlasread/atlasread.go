@@ -5,6 +5,10 @@
 // through the builder a built-in integration's does ([collect.Builder]), in the
 // connection's own voice, about an entry the module may tell of
 // ([module.Definition.Tells]) and the part holds.
+//
+// A module that hosts the company's code may hand its repositories' files over as well, as
+// a built-in forge does ([collect.CodeHost]). Which are read and what one declares is the
+// atlas's own reader's to say (internal/atlas/codescan, ADR-0136).
 package atlasread
 
 import (
@@ -16,6 +20,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/atlas/collect"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/module"
@@ -25,9 +30,15 @@ import (
 
 var log = logging.Get("module.atlasread")
 
-// Source is what the program of c's module reads for the atlas.
-func Source(c *connection.Connection, asker *ask.Asker) collect.Source {
-	return &source{of: c, asker: asker}
+// Source is what the program of c's module reads for the atlas: the parts its file has,
+// and the files of the repositories that h, where c hosts the company's code, hands over.
+// h is nil for any other.
+func Source(c *connection.Connection, asker *ask.Asker, h *connection.CodeHost) collect.Source {
+	s := source{of: c, asker: asker}
+	if h != nil && c.Module.Jobs.CodeHost.Files {
+		return &codeSource{source: s, host: h}
+	}
+	return &s
 }
 
 type source struct {
@@ -36,6 +47,10 @@ type source struct {
 }
 
 func (s *source) Kind() integration.Kind { return integration.Kind(s.of.Name) }
+
+// On reports whether there is anything to read ([collect.Optional]). A module without is a
+// source all the same: that it was read, and has nothing, is what the duty is told.
+func (s *source) On(*config.Company) bool { return len(s.of.Module.Atlas.Parts) > 0 }
 
 // Collect asks for each part. One that fails is left as it was, as one the vendor
 // refuses and one that is too long are, and the others count; where every part fails

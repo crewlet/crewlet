@@ -259,9 +259,9 @@ var atlasSourceCases = []fleetCase{
 	{name: "a recorded standing reads back byte for byte", fn: func(h *fleetHarness) {
 		// The value is OPAQUE to this store: internal/atlas/collect marshals
 		// the last read, its digest and what it has stopped seeing into it.
-		const standing = `{"kind":"cloudflare","last_complete_at":"2026-11-12T07:00:00Z","digest":"ab12"}`
-		h.putAtlasSource("cloudflare", standing)
-		if got := string(h.atlasSources()["cloudflare"]); got != standing {
+		const standing = `{"kind":"scaleway","last_complete_at":"2026-11-12T07:00:00Z","digest":"ab12"}`
+		h.putAtlasSource("scaleway", standing)
+		if got := string(h.atlasSources()["scaleway"]); got != standing {
 			h.t.Fatalf("read back %q, want %q", got, standing)
 		}
 	}},
@@ -271,7 +271,7 @@ var atlasSourceCases = []fleetCase{
 		// nothing to retire"; an empty value would parse as a standing with
 		// no read in it, which is not the same fact.
 		h.putAtlasSource("desk", `{"kind":"desk"}`)
-		if _, present := h.atlasSources()["cloudflare"]; present {
+		if _, present := h.atlasSources()["scaleway"]; present {
 			h.t.Fatal("a source nothing recorded came back present")
 		}
 	}},
@@ -280,26 +280,26 @@ var atlasSourceCases = []fleetCase{
 		// No compare-and-set: the collect duty is a fleet singleton that
 		// re-claims its lease before every source it visits, so one writer
 		// holds a key at a time. See [coord.AtlasSources].
-		h.putAtlasSource("cloudflare", `{"calls":1}`)
-		h.putAtlasSource("cloudflare", `{"calls":2}`)
-		if got := string(h.atlasSources()["cloudflare"]); got != `{"calls":2}` {
+		h.putAtlasSource("scaleway", `{"calls":1}`)
+		h.putAtlasSource("scaleway", `{"calls":2}`)
+		if got := string(h.atlasSources()["scaleway"]); got != `{"calls":2}` {
 			h.t.Fatalf("read back %q, want the second write", got)
 		}
 	}},
 
 	{name: "every recorded source is listed", fn: func(h *fleetHarness) {
-		h.putAtlasSource("cloudflare", `{}`)
+		h.putAtlasSource("scaleway", `{}`)
 		h.putAtlasSource("desk", `{}`)
-		want := []string{"cloudflare", "desk"}
+		want := []string{"desk", "scaleway"}
 		if got := h.atlasSourceNames(); !slices.Equal(got, want) {
 			h.t.Fatalf("listed %v, want %v", got, want)
 		}
 	}},
 
 	{name: "a deleted standing is gone and the rest survive", fn: func(h *fleetHarness) {
-		h.putAtlasSource("cloudflare", `{}`)
+		h.putAtlasSource("scaleway", `{}`)
 		h.putAtlasSource("desk", `{}`)
-		if err := h.f.DeleteAtlasSourceStatus(h.ctx, "cloudflare"); err != nil {
+		if err := h.f.DeleteAtlasSourceStatus(h.ctx, "scaleway"); err != nil {
 			h.t.Fatalf("DeleteAtlasSourceStatus: %v", err)
 		}
 		if got := h.atlasSourceNames(); !slices.Equal(got, []string{"desk"}) {
@@ -317,11 +317,11 @@ var atlasSourceCases = []fleetCase{
 
 	{name: "a standing the caller mutates afterwards does not change the store", fn: func(h *fleetHarness) {
 		value := []byte(`{"calls":1}`)
-		if err := h.f.PutAtlasSourceStatus(h.ctx, "cloudflare", value); err != nil {
+		if err := h.f.PutAtlasSourceStatus(h.ctx, "scaleway", value); err != nil {
 			h.t.Fatalf("PutAtlasSourceStatus: %v", err)
 		}
 		copy(value, []byte(`{"calls":9}`))
-		if got := string(h.atlasSources()["cloudflare"]); got != `{"calls":1}` {
+		if got := string(h.atlasSources()["scaleway"]); got != `{"calls":1}` {
 			h.t.Fatalf("read back %q after the caller reused its buffer", got)
 		}
 	}},
@@ -330,15 +330,15 @@ var atlasSourceCases = []fleetCase{
 		// The two are the same shape of record about the same vendors, and
 		// a backend that kept them in one place would hand the reconcile
 		// loop a row it forgets as a surface nothing declares.
-		h.putAtlasSource("cloudflare", `{"calls":1}`)
-		h.putIntegration("cloudflare", `{"phase":"ready"}`)
-		if got := string(h.integrations()["cloudflare"]); got != `{"phase":"ready"}` {
+		h.putAtlasSource("scaleway", `{"calls":1}`)
+		h.putIntegration("scaleway", `{"phase":"ready"}`)
+		if got := string(h.integrations()["scaleway"]); got != `{"phase":"ready"}` {
 			h.t.Fatalf("the integration status reads %q", got)
 		}
-		if err := h.f.DeleteIntegrationStatus(h.ctx, "cloudflare"); err != nil {
+		if err := h.f.DeleteIntegrationStatus(h.ctx, "scaleway"); err != nil {
 			h.t.Fatal(err)
 		}
-		if got := string(h.atlasSources()["cloudflare"]); got != `{"calls":1}` {
+		if got := string(h.atlasSources()["scaleway"]); got != `{"calls":1}` {
 			h.t.Fatalf("forgetting the integration status took the standing with it: %q", got)
 		}
 	}},
@@ -348,19 +348,19 @@ var atlasSourceCases = []fleetCase{
 		// carried each source's misses would wait the crossing of them all.
 		// Mutation: list the misses beside the standings, and desk is
 		// listed.
-		h.putAtlasSource("cloudflare", `{"calls":1}`)
-		h.putAtlasMisses("cloudflare", `{"missing":[{"entries":["a"]}]}`)
+		h.putAtlasSource("scaleway", `{"calls":1}`)
+		h.putAtlasMisses("scaleway", `{"missing":[{"entries":["a"]}]}`)
 		h.putAtlasMisses("desk", `{"missing":[]}`)
-		if got := h.atlasSourceNames(); !slices.Equal(got, []string{"cloudflare"}) {
-			h.t.Fatalf("the standings listed %v, want cloudflare's alone", got)
+		if got := h.atlasSourceNames(); !slices.Equal(got, []string{"scaleway"}) {
+			h.t.Fatalf("the standings listed %v, want scaleway's alone", got)
 		}
-		if got := string(h.atlasSources()["cloudflare"]); got != `{"calls":1}` {
+		if got := string(h.atlasSources()["scaleway"]); got != `{"calls":1}` {
 			h.t.Fatalf("the standing reads %q beside its misses", got)
 		}
-		if got, found := h.atlasMisses("cloudflare"); !found || got != `{"missing":[{"entries":["a"]}]}` {
+		if got, found := h.atlasMisses("scaleway"); !found || got != `{"missing":[{"entries":["a"]}]}` {
 			h.t.Fatalf("the misses read back %q (%v)", got, found)
 		}
-		if _, found := h.atlasMisses("scaleway"); found {
+		if _, found := h.atlasMisses("github"); found {
 			h.t.Fatal("a source nothing recorded the misses of came back with some")
 		}
 	}},
@@ -369,13 +369,13 @@ var atlasSourceCases = []fleetCase{
 		// A source the company connects again starts its misses afresh
 		// with its standing, never from an earlier connection's.
 		// Mutation: purge the standing alone, and its misses survive.
-		h.putAtlasSource("cloudflare", `{}`)
-		h.putAtlasMisses("cloudflare", `{"missing":[]}`)
+		h.putAtlasSource("scaleway", `{}`)
+		h.putAtlasMisses("scaleway", `{"missing":[]}`)
 		h.putAtlasMisses("desk", `{"missing":[]}`)
-		if err := h.f.DeleteAtlasSourceStatus(h.ctx, "cloudflare"); err != nil {
+		if err := h.f.DeleteAtlasSourceStatus(h.ctx, "scaleway"); err != nil {
 			h.t.Fatalf("DeleteAtlasSourceStatus: %v", err)
 		}
-		if _, found := h.atlasMisses("cloudflare"); found {
+		if _, found := h.atlasMisses("scaleway"); found {
 			h.t.Fatal("the forgotten source's misses survived it")
 		}
 		if _, found := h.atlasMisses("desk"); !found {
@@ -412,32 +412,32 @@ func (h *fleetHarness) atlasRefreshNames() []string {
 var atlasSourceRefreshCases = []fleetCase{
 	{name: "a recorded ask reads back byte for byte", fn: func(h *fleetHarness) {
 		const ask = `{"requested_at":"2026-01-02T03:04:05Z","by":"ada"}`
-		h.putAtlasRefresh("cloudflare", ask)
-		if got := string(h.atlasRefreshes()["cloudflare"]); got != ask {
+		h.putAtlasRefresh("scaleway", ask)
+		if got := string(h.atlasRefreshes()["scaleway"]); got != ask {
 			h.t.Fatalf("read back %q, want %q", got, ask)
 		}
 	}},
 
 	{name: "a source nobody asked for is absent rather than empty", fn: func(h *fleetHarness) {
 		h.putAtlasRefresh("desk", `{}`)
-		if _, present := h.atlasRefreshes()["cloudflare"]; present {
+		if _, present := h.atlasRefreshes()["scaleway"]; present {
 			h.t.Fatal("a source nobody asked for came back present")
 		}
 	}},
 
 	{name: "the last ask wins", fn: func(h *fleetHarness) {
-		h.putAtlasRefresh("cloudflare", `{"by":"ada"}`)
-		h.putAtlasRefresh("cloudflare", `{"by":"grace"}`)
-		if got := string(h.atlasRefreshes()["cloudflare"]); got != `{"by":"grace"}` {
+		h.putAtlasRefresh("scaleway", `{"by":"ada"}`)
+		h.putAtlasRefresh("scaleway", `{"by":"grace"}`)
+		if got := string(h.atlasRefreshes()["scaleway"]); got != `{"by":"grace"}` {
 			h.t.Fatalf("read back %q, want the second ask", got)
 		}
 	}},
 
 	{name: "a dropped ask is gone, the rest survive, and dropping it again is fine", fn: func(h *fleetHarness) {
-		h.putAtlasRefresh("cloudflare", `{}`)
+		h.putAtlasRefresh("scaleway", `{}`)
 		h.putAtlasRefresh("desk", `{}`)
 		for range 2 {
-			if err := h.f.DeleteAtlasSourceRefresh(h.ctx, "cloudflare"); err != nil {
+			if err := h.f.DeleteAtlasSourceRefresh(h.ctx, "scaleway"); err != nil {
 				h.t.Fatalf("DeleteAtlasSourceRefresh: %v", err)
 			}
 		}
@@ -448,11 +448,11 @@ var atlasSourceRefreshCases = []fleetCase{
 
 	{name: "an ask the caller mutates afterwards does not change the store", fn: func(h *fleetHarness) {
 		value := []byte(`{"by":"ada"}`)
-		if err := h.f.PutAtlasSourceRefresh(h.ctx, "cloudflare", value); err != nil {
+		if err := h.f.PutAtlasSourceRefresh(h.ctx, "scaleway", value); err != nil {
 			h.t.Fatalf("PutAtlasSourceRefresh: %v", err)
 		}
 		copy(value, []byte(`{"by":"eve"}`))
-		if got := string(h.atlasRefreshes()["cloudflare"]); got != `{"by":"ada"}` {
+		if got := string(h.atlasRefreshes()["scaleway"]); got != `{"by":"ada"}` {
 			h.t.Fatalf("read back %q after the caller reused its buffer", got)
 		}
 	}},
@@ -460,12 +460,12 @@ var atlasSourceRefreshCases = []fleetCase{
 	{name: "an ask is kept apart from its source's standing", fn: func(h *fleetHarness) {
 		// The duty replaces a standing whole on every visit: an ask stored
 		// beside it would be lost to a visit in flight.
-		h.putAtlasRefresh("cloudflare", `{"by":"ada"}`)
-		h.putAtlasSource("cloudflare", `{"calls":1}`)
-		if err := h.f.DeleteAtlasSourceStatus(h.ctx, "cloudflare"); err != nil {
+		h.putAtlasRefresh("scaleway", `{"by":"ada"}`)
+		h.putAtlasSource("scaleway", `{"calls":1}`)
+		if err := h.f.DeleteAtlasSourceStatus(h.ctx, "scaleway"); err != nil {
 			h.t.Fatal(err)
 		}
-		if got := string(h.atlasRefreshes()["cloudflare"]); got != `{"by":"ada"}` {
+		if got := string(h.atlasRefreshes()["scaleway"]); got != `{"by":"ada"}` {
 			h.t.Fatalf("forgetting the source's standing took its ask with it: %q", got)
 		}
 	}},

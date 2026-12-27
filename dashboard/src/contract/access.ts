@@ -11,8 +11,7 @@
  * IN THE VENDOR'S OWN TERMS. A level is the identifier the vendor's API takes
  * (a GitLab `access_level` such as "30", or
  * "member_role:<id>"; a Jira project role id; a Confluence space role id, or
- * sorted "<op>:<target>" permissions; Cloudflare's `read`, `operate`, `configure` or `secure`,
- * Crewlet's own sets of permission groups; DigitalOcean's `read`, `operate` or
+ * sorted "<op>:<target>" permissions; DigitalOcean's `read`, `operate` or
  * `administer`, each a set of DigitalOcean token scopes sent as its `grants`;
  * Scaleway's `read`, `operate` or `administer`, Crewlet's own sets of Scaleway
  * permission sets; AWS's `read`, `operate` or `administer`, Crewlet's own
@@ -28,29 +27,6 @@ import type { VendorTextPart } from "./vendortext.ts";
 
 /** GitHub's access to one permission. Absent from a map means No access. */
 export type GitHubAccess = "read" | "write";
-
-/** One product a seat can be on: Atlassian has two, every other integration one. */
-export type AccessLaneKey =
-  | "github"
-  | "gitlab"
-  | "jira"
-  | "confluence"
-  | "slack"
-  | "cloudflare"
-  | "digitalocean"
-  | "scaleway"
-  | "aws"
-  | "google_cloud"
-  | "ssh"
-  | "meta_ads"
-  | "app_store_connect"
-  | "apple_ads"
-  | "google_analytics"
-  | "admob"
-  | "adsense"
-  | "google_ads"
-  | "search_console"
-  | "google_play";
 
 /** "external" on a lane the engine does not provision for the company. */
 type AccessManaged = "external";
@@ -97,7 +73,7 @@ interface AccessLevel {
 
 /**
  * One permission a lane's live catalogue offers a seat beside its level (a
- * Cloudflare permission group), as the company's connection can grant it now.
+ * Google Cloud role), as the company's connection can grant it now.
  */
 export interface AccessGrantEntry {
   /** The vendor's own name for it, which a grant stores ("Origin Write"). */
@@ -155,7 +131,8 @@ export const GRANT_REQUEST_OPTION_PREFIX = "grant-r";
 export interface AccessGrantRequest {
   id: string;
   kind: string;
-  lane: AccessLaneKey;
+  /** The product: an integration's kind, `jira` or `confluence`, or a module's connection. */
+  lane: string;
   handle: string;
   permission: string;
   scope?: string[];
@@ -182,7 +159,7 @@ interface AccessPermission {
 
 /** What one lane offers a seat, in the vendor's own terms. */
 export interface AccessOptions {
-  lane: AccessLaneKey;
+  lane: string;
   /** The vendor's levels in its own order, least access first; absent where it has none. */
   levels?: AccessLevel[];
   /** Whether the levels were read live from the vendor, rather than its fixed set. */
@@ -669,7 +646,7 @@ export interface AccessSeat {
   name: string;
   /** A seat that left the company document whose account is still in the ledger. */
   departed?: boolean;
-  lanes: Partial<Record<AccessLaneKey, AccessSeatLane>>;
+  lanes: Record<string, AccessSeatLane>;
 }
 
 /** `GET /setup/integrations/{kind}/access`, and the answer to every write below. */
@@ -697,13 +674,13 @@ export interface AccessAnswer {
  * the desired state per seat and lane, only for what changed.
  */
 export interface AccessDraftRequest {
-  seats: Record<string, Partial<Record<AccessLaneKey, AccessDesired>>>;
+  seats: Record<string, Record<string, AccessDesired>>;
 }
 
 /** What the next sync does for one seat on one lane, as a draft stands. */
 interface AccessSeatPlan {
   handle: string;
-  lane: AccessLaneKey;
+  lane: string;
   steps: AccessStep[];
   /** This seat's change is an administration grant. */
   step_up?: boolean;
@@ -744,7 +721,7 @@ export type AccessRefusalField = "level" | "permissions" | "scope" | "grants";
  */
 export interface AccessRefusal {
   seat: string;
-  lane: AccessLaneKey;
+  lane: string;
   field: AccessRefusalField;
   detail: string;
   /** What the lane offers instead, where it lists them. */

@@ -2500,7 +2500,6 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 	cfg.Integrations.Jira = &config.Jira{}
 	cfg.Integrations.Confluence = &config.Confluence{}
 	cfg.Integrations.Atlassian = &config.Atlassian{OrgID: "acme"}
-	cfg.Integrations.Cloudflare = &config.Cloudflare{Enabled: true}
 	cfg.Integrations.DigitalOcean = &config.DigitalOcean{Enabled: true}
 	cfg.Integrations.Scaleway = &config.Scaleway{Enabled: true}
 	cfg.Integrations.AWS = &config.AWS{Enabled: true}

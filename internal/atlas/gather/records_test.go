@@ -135,11 +135,11 @@ func (f fakeUsage) ServerToolCalls(_ context.Context, q usage.ServerToolCallsQue
 	return out, f.err
 }
 
-// company is acme with Cloudflare, two servers, two tool servers and a model.
+// company is acme with Scaleway, two servers, two tool servers and a model.
 func company() *config.Company {
 	c := acme()
-	c.Integrations.Cloudflare = &config.Cloudflare{Enabled: true,
-		Provisioning: &config.CloudflareProvisioning{AccountID: "0123456789abcdef0123456789abcdef"}}
+	c.Integrations.Scaleway = &config.Scaleway{Enabled: true,
+		Provisioning: &config.ScalewayProvisioning{OrganizationID: "11111111-1111-4111-8111-111111111111"}}
 	c.Integrations.SSH = &config.SSH{Enabled: true, Hosts: []config.SSHHost{
 		{ID: "web-1", Address: "9.9.9.9"}, {ID: "db-1", Address: "10.0.0.5"}}}
 	c.MCPServers = []config.MCPServer{
@@ -183,11 +183,11 @@ func records(t *testing.T, c *config.Company) gather.Sources {
 		Log:    fakeLog{},
 		Gitlet: &fakeGitlet{page: 10},
 		Integrations: fakeIntegrations{
-			{Kind: integration.KindCloudflare, Endpoint: "https://hooks.acme.example", Outcome: integration.OutcomeBlocked,
+			{Kind: integration.KindScaleway, Endpoint: "https://hooks.acme.example", Outcome: integration.OutcomeBlocked,
 				LastAttemptAt: now.Add(-time.Hour), RequestedBy: integration.Requester{Name: "ops@acme.example"}},
 		},
-		SeatAccess: fakeLedger{integration.KindCloudflare: {
-			"sre": {Kind: integration.KindCloudflare, Handle: "sre", Name: "sre@acme.example",
+		SeatAccess: fakeLedger{integration.KindScaleway: {
+			"sre": {Kind: integration.KindScaleway, Handle: "sre", Name: "sre@acme.example",
 				Account: &seataccess.Account{ID: "u-1", Name: "sre@acme.example"},
 				Lanes: map[seataccess.Lane]seataccess.LaneRecord{"account": {
 					Observed:   seataccess.Observed{Exists: true, Enabled: true, Level: "edit", Account: "sre@acme.example"},
@@ -255,15 +255,15 @@ func TestRecordsJoinTheEntryTheyAreAbout(t *testing.T) {
 		}
 		return ""
 	}
-	cf := find(atlas.KindAccount, "cloudflare/0123456789abcdef0123456789abcdef")
+	cf := find(atlas.KindAccount, "scaleway/11111111-1111-4111-8111-111111111111")
 	if value(cf, atlas.FactInboundURL) != "https://hooks.acme.example" {
-		t.Errorf("Cloudflare's inbound address: %+v", cf.Facts)
+		t.Errorf("Scaleway's inbound address: %+v", cf.Facts)
 	}
 	if got := cf.Signals; len(got) != 1 || got[0].Kind != atlas.SignalIntegrationBlocked || got[0].Audience != atlas.AudienceAdmins {
-		t.Errorf("Cloudflare's signals: %+v, want one for administrators", got)
+		t.Errorf("Scaleway's signals: %+v, want one for administrators", got)
 	}
 	if len(cf.Holders) != 1 || cf.Holders[0].Seat != "sre" || cf.Holders[0].Level != "edit" {
-		t.Errorf("the agents holding a Cloudflare account: %+v", cf.Holders)
+		t.Errorf("the agents holding a Scaleway account: %+v", cf.Holders)
 	}
 	tickets := find(atlas.KindToolServer, "mcp/tickets")
 	for f, want := range map[atlas.Fact]string{atlas.FactServerName: "Tickets", atlas.FactServerVersion: "2.4.1",

@@ -993,9 +993,9 @@ type ModelCondition struct {
 	RefusedAt              time.Time
 	RefusedOn, RefusedSaid string
 
-	// NoSignInOn is each live node nothing signs the entry in on where an agent,
-	// Ask Crewlet or the Advisor would run it there, sorted. A node nobody runs
-	// it on is no alarm.
+	// NoSignInOn is each live node nothing signs the entry in on where an agent
+	// or a helper (Ask Crewlet, the Advisor, a check of email) would run it there,
+	// sorted. A node nobody runs it on is no alarm.
 	NoSignInOn []string
 
 	// SittingOut is the window with the most left across live nodes, nil if
@@ -2769,7 +2769,7 @@ var table = []rule{
 					m.ExpiresAt.UTC().Format("2 Jan 2006")), Since: m.ExpiresAt}, true
 			case len(m.NoSignInOn) > 0:
 				return AlarmEntry{Detail: fmt.Sprintf("nothing signs %s in on %s, where an agent, "+
-					"Ask Crewlet or the Advisor runs on it", m.Key,
+					"Ask Crewlet, the Advisor or a check of email runs on it", m.Key,
 					words.AndMore(m.NoSignInOn, signInNodesNamed))}, true
 			}
 			return AlarmEntry{}, false

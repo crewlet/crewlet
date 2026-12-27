@@ -391,7 +391,7 @@ proof goes the other way: the node that took it stamps the instant at the earlie
 the fleet's time can be and every node judges its window at the latest, so the
 proof is honoured at most until its window ends, never late, and refused early by
 at most twice the sum of the two bounds. An agent's
-[grant beside its level](../integrations/cloudflare.md#giving-one-agent-one-more-permission)
+[grant beside its level](../integrations/scaleway.md#giving-one-agent-one-more-permission)
 goes the same way: its `expires_at` is minted at the earliest and judged at
 the latest, so a grant is honoured at most until that instant on the fleet's
 clock (never late), and leaves the credential a minute before it. So does a
