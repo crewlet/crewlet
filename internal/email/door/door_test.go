@@ -473,8 +473,8 @@ func TestAPrivateClientHearsLater(t *testing.T) {
 		v.client = netip.MustParseAddr(client)
 		d := w.door()
 		w.hears(brings(d, v), PrivateClient)
-		if !slices.Equal(w.asked, []string{"now"}) || d.connections.in != 0 {
-			t.Errorf("%s: %v was asked, and %d connections are counted", client, w.asked, d.connections.in)
+		if !slices.Equal(w.asked, []string{"now"}) || d.connections.holds() != 0 {
+			t.Errorf("%s: %v was asked, and %d connections are counted", client, w.asked, d.connections.holds())
 		}
 	}
 }
@@ -509,8 +509,8 @@ func TestConnectionsHaveTheirLimits(t *testing.T) {
 		for _, talk := range talks {
 			talk.End()
 		}
-		if d.connections.in != 0 || len(d.connections.networks) != 0 {
-			t.Errorf("all have left, and %d connections are counted", d.connections.in)
+		if d.connections.holds() != 0 || len(d.connections.networks) != 0 {
+			t.Errorf("all have left, and %d connections are counted", d.connections.holds())
 		}
 
 		time.Sleep(time.Minute)

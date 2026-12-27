@@ -205,7 +205,9 @@ func (w *world) Keep(ctx context.Context, _ netip.Addr, message io.Reader) (*os.
 
 func (w *world) Prove(ctx context.Context, e mailproof.Envelope, _ *os.File) (mailproof.Result, error) {
 	err := w.ask(ctx, "prove")
+	w.mu.Lock()
 	w.envelope = e
+	w.mu.Unlock()
 	if w.prove != nil {
 		err = errors.Join(err, w.prove(ctx))
 	}
@@ -441,6 +443,20 @@ func (w *world) taken() []email.Arrival {
 	return slices.Clone(w.took)
 }
 
+// holds is how many are in.
+func (c *crowd) holds() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.in
+}
+
+// underWay is how many checks there are.
+func (c *checks) underWay() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.under)
+}
+
 // fill takes all that is free for a network.
 func fill(c *crowd, client netip.Addr) {
 	for {
@@ -453,10 +469,7 @@ func fill(c *crowd, client netip.Addr) {
 // fillBut has other networks than the client's take all but so many places.
 func fillBut(c *crowd, client netip.Addr, free int) {
 	for i := byte(0); ; i++ {
-		c.mu.Lock()
-		left := c.most - c.in
-		c.mu.Unlock()
-		if left <= free {
+		if c.most-c.holds() <= free {
 			return
 		}
 		if other := networkOf(netip.AddrFrom4([4]byte{94, 1, i, 1})); other != networkOf(client) {

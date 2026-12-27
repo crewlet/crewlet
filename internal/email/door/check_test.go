@@ -58,13 +58,13 @@ func TestACheckTheDoorLeftKeepsItsWord(t *testing.T) {
 		if first.after != 15*time.Second {
 			t.Errorf("the sender waited %v", first.after)
 		}
-		if d.places.in != 1 {
-			t.Errorf("the check goes on, and %d places are taken", d.places.in)
+		if d.places.holds() != 1 {
+			t.Errorf("the check goes on, and %d places are taken", d.places.holds())
 		}
 		time.Sleep(25 * time.Second)
 		synctest.Wait()
-		if d.places.in != 0 {
-			t.Errorf("the check is over, and %d places are taken", d.places.in)
+		if d.places.holds() != 0 {
+			t.Errorf("the check is over, and %d places are taken", d.places.holds())
 		}
 		if has := w.has(); len(has) != 1 || has[0].State != email.StateChecked {
 			t.Fatalf("the book has %+v, want the word alone", has)
@@ -140,8 +140,8 @@ func TestCopiesAtOnceAskOnce(t *testing.T) {
 		if has := w.has(); len(has) != 2 {
 			t.Errorf("the book has %+v, want one for each agent", has)
 		}
-		if d.places.in != 0 || len(d.checks.under) != 0 {
-			t.Errorf("all is over, and %d places and %d checks are left", d.places.in, len(d.checks.under))
+		if d.places.holds() != 0 || d.checks.underWay() != 0 {
+			t.Errorf("all is over, and %d places and %d checks are left", d.places.holds(), d.checks.underWay())
 		}
 		w.message.Text += " And plan C?"
 		w.hears((<-comes(d, letterTo("maya"))).Answer, Accepted)
@@ -195,7 +195,10 @@ func TestTheClockRunsFromTheLastByte(t *testing.T) {
 			w.prove = takes(9 * time.Second)
 			w.takes(time.Hour, email.WordFine)
 		}, LaterWord, 20 * time.Second}, // of which five are for saving
-		{"a DNS server that took it all", func(w *world) { w.prove = takes(22 * time.Second) }, LaterWord, 22 * time.Second},
+		{"a DNS server that took it all", func(w *world) {
+			w.prove = takes(22 * time.Second)
+			w.takes(time.Second, email.WordFine)
+		}, LaterWord, 22 * time.Second},
 		{"the book", func(w *world) { w.take = takeHangs }, LaterBook, 25 * time.Second},
 		{"the book behind a slow DNS server", func(w *world) {
 			w.prove, w.take = takes(23*time.Second), takeHangs
@@ -239,13 +242,13 @@ func TestACheckHasAnEndOfItsOwn(t *testing.T) {
 		d := w.door()
 		w.hears((<-comes(d, letterTo("maya"))).Answer, LaterWord)
 		time.Sleep((90 - 15 - 1) * time.Second)
-		if d.places.in != 1 {
-			t.Errorf("a second before its end %d places are taken", d.places.in)
+		if d.places.holds() != 1 {
+			t.Errorf("a second before its end %d places are taken", d.places.holds())
 		}
 		time.Sleep(time.Second)
 		synctest.Wait()
-		if d.places.in != 0 || len(d.checks.under) != 0 {
-			t.Errorf("behind its end there are %d places and %d checks", d.places.in, len(d.checks.under))
+		if d.places.holds() != 0 || d.checks.underWay() != 0 {
+			t.Errorf("behind its end there are %d places and %d checks", d.places.holds(), d.checks.underWay())
 		}
 	})
 }
@@ -370,8 +373,8 @@ func TestCloseEndsTheChecks(t *testing.T) {
 			t.Errorf("the checks ended after a second, and Close after %v", took)
 		}
 		w.hears((<-waits).Answer, LaterWord)
-		if has := w.has(); len(has) != 0 || d.places.in != 0 {
-			t.Errorf("the book has %+v, and %d places are taken", has, d.places.in)
+		if has := w.has(); len(has) != 0 || d.places.holds() != 0 {
+			t.Errorf("the book has %+v, and %d places are taken", has, d.places.holds())
 		}
 		asked := w.times("in")
 		w.hears((<-comes(d, letterTo("maya"))).Answer, LaterWord)
@@ -399,9 +402,9 @@ func TestAPanicEndsItsTalkAlone(t *testing.T) {
 				w.hears(said, LaterFault)
 			}
 			synctest.Wait()
-			if d.connections.in != 0 || d.places.in != 0 || len(d.checks.under) != 0 {
+			if d.connections.holds() != 0 || d.places.holds() != 0 || d.checks.underWay() != 0 {
 				t.Errorf("after a panic in question %d, %s, there are %d connections, %d places and %d checks",
-					i+1, question, d.connections.in, d.places.in, len(d.checks.under))
+					i+1, question, d.connections.holds(), d.places.holds(), d.checks.underWay())
 			}
 			w.hears(brings(d, letterTo("maya")), Accepted)
 		}
@@ -428,8 +431,8 @@ func TestAPanicInACheckTheDoorLeft(t *testing.T) {
 			w.hears((<-comes(d, letterTo("maya"))).Answer, LaterWord)
 			time.Sleep(time.Minute)
 			synctest.Wait()
-			if d.places.in != 0 || len(d.checks.under) != 0 {
-				t.Errorf("after a panic in %s there are %d places and %d checks", where, d.places.in, len(d.checks.under))
+			if d.places.holds() != 0 || d.checks.underWay() != 0 {
+				t.Errorf("after a panic in %s there are %d places and %d checks", where, d.places.holds(), d.checks.underWay())
 			}
 			w.in, w.take = nil, nil
 			w.hears(brings(d, letterTo("maya")), Accepted)
