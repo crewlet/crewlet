@@ -81,6 +81,9 @@ func (p *process) live() {
 		log.Error("module_worker_lost", "module", p.i.Module, "runs", len(runs), "hint", "the next run starts another")
 		log.Debug("module_worker_said", "module", p.i.Module, "why", err.Error(), "stderr", p.said.String())
 		err = fmt.Errorf("its process ended: %w", err)
+	case errors.Is(err, errNotStarted):
+		log.Error("module_worker_not_started", "module", p.i.Module, "error", err.Error(), "hint", "the next run tries again")
+		err = fmt.Errorf("host: running the program of the module %s: %w", p.i.Module, err)
 	default:
 		log.Error("module_worker_not_loaded", "module", p.i.Module, "sha256", p.i.SHA256,
 			"hint", "the module's integration says why")
@@ -118,24 +121,9 @@ func (p *process) converse(began time.Time) error {
 	cmd.Stderr = &p.said
 	// What only an escape could have started does not keep its end from being seen.
 	cmd.WaitDelay = h.limits.grace
-	in, err := cmd.StdinPipe()
+	in, out, err := p.spawn(cmd)
 	if err != nil {
-		return err
-	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	p.mu.Lock()
-	if err = p.why; err == nil {
-		if err = cmd.Start(); err == nil {
-			p.cmd = cmd
-		}
-	}
-	p.mu.Unlock()
-	if err != nil {
-		_, _ = in.Close(), out.Close()
-		return err
+		return fmt.Errorf("%w: %w", errNotStarted, err)
 	}
 	written := make(chan struct{})
 	go func() { defer close(written); p.write(in) }()
@@ -167,6 +155,32 @@ func (p *process) converse(began time.Time) error {
 		return status
 	}
 	return errors.New("exit status 0")
+}
+
+// errNotStarted is a node out of processes or descriptors, which says nothing of the
+// program: what is kept of it stays, and it is not held back as one that does not load.
+var errNotStarted = errors.New("its process could not be started")
+
+// spawn starts cmd, unless the process was told to end before there was one, and returns
+// its input and output.
+func (p *process) spawn(cmd *exec.Cmd) (in io.WriteCloser, out io.ReadCloser, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.why != nil {
+		return nil, nil, p.why
+	}
+	if in, err = cmd.StdinPipe(); err != nil {
+		return nil, nil, err
+	}
+	if out, err = cmd.StdoutPipe(); err != nil {
+		_ = in.Close()
+		return nil, nil, err
+	}
+	if err = cmd.Start(); err != nil { // which closes both
+		return nil, nil, err
+	}
+	p.cmd = cmd
+	return in, out, nil
 }
 
 // hear does what one frame says. An error ends the process.

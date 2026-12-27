@@ -196,8 +196,10 @@ func workerProcess(args []string) *exec.Cmd {
 }
 
 // Run asks p's program one question and returns its answer. A run without one is a
-// [RunError], ctx's own error, or [ErrClosed]. calls answers what the program asks for
-// meanwhile, and has been let go of when Run returns.
+// [RunError], ctx's own error, [ErrClosed], or this node's error as of [Host.Prepare].
+// calls answers what the program asks for meanwhile, and has been let go of when Run
+// returns. IT ASKS THIS HOST FOR NO RUN of its own: that would wait for a turn which this
+// run, or others like it, keep until calls has answered.
 //
 // ctx is how long the caller waits in all: for its turn, for the vendor, and for the
 // program, which has a time of its own that stands still while it waits for calls.
@@ -218,7 +220,8 @@ func (h *Host) Run(ctx context.Context, p Program, question json.RawMessage, cal
 		}
 		if err := t.worker.failed; err != nil {
 			h.leave(t)
-			if errors.Is(err, ErrClosed) || !h.forget(t.worker) || try == 3 {
+			// Any other error is this node's, or its end.
+			if unloadable := (*RunError)(nil); !errors.As(err, &unloadable) || !h.forget(t.worker) || try == 3 {
 				return nil, err
 			}
 			continue

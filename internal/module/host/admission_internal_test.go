@@ -49,6 +49,25 @@ func TestAHostHoldsProgramsToItsNodesLine(t *testing.T) {
 	}
 }
 
+// A NODE RUNS SO MANY AT ONCE, whichever modules they belong to.
+func TestANodeHasSoManyRuns(t *testing.T) {
+	h, v := node(t, func(l *limits) { l.runs, l.each = 2, 2 }), newVendor()
+	first, second := shipped("first", asks), shipped("second", asks)
+	h.prepared(t, first, second)
+	runs := []<-chan outcome{begun(t, h, first, `{}`, v), begun(t, h, second, `{}`, v)}
+	<-v.came
+	<-v.came
+	runs = append(runs, begun(t, h, first, `{}`, v))
+	h.queued(t, 1)
+	if n := len(v.came); n != 0 {
+		t.Errorf("%d runs more than a node has at once have begun", n)
+	}
+	close(v.pass)
+	for _, run := range runs {
+		wantAnswer(t, <-run, `"asked"`)
+	}
+}
+
 // NO MODULE HAS MORE THAN ITS HALF of a node's runs: past it, its runs wait, and those
 // of another that came after them go first.
 func TestAModuleLeavesRoomForTheOthers(t *testing.T) {
@@ -130,6 +149,34 @@ func TestTheLeastRecentlyUsedWorkerGoes(t *testing.T) {
 	}
 }
 
+// WHAT WAITS FOR MEMORY IS NOT PASSED OVER, or smaller ones would go past it forever. On a
+// node that keeps the least, a compile takes the whole line, and what came after it waits
+// until it is done.
+func TestACompileIsNotPassedOver(t *testing.T) {
+	h := New(Config{Dir: programs, Memory: 1})
+	take := func(room int64) *ticket {
+		c := &ticket{room: room, turn: make(chan struct{})}
+		go func() {
+			if err := h.take(t.Context(), c); err != nil {
+				t.Error(err)
+			}
+		}()
+		return c
+	}
+	before := take(1)
+	<-before.turn
+	compile := take(h.limits.compile)
+	h.queued(t, 1)
+	after := take(1)
+	h.queued(t, 2)
+	h.leave(before)
+	<-compile.turn
+	h.queued(t, 1)
+	h.leave(compile)
+	<-after.turn
+	h.leave(after)
+}
+
 // MEMORY IS GIVEN OUT AGAIN ONCE IT IS FREE, not as soon as the worker that holds it is
 // told to end. No second worker is ended for it meanwhile.
 func TestAWorkerThatIsLeavingHoldsItsMemory(t *testing.T) {
@@ -141,6 +188,18 @@ func TestAWorkerThatIsLeavingHoldsItsMemory(t *testing.T) {
 	h.charged, h.leaving = 30, 0
 	if !h.room(40, nil) {
 		t.Error("it is still refused once that worker is gone")
+	}
+
+	// One that has just loaded when it is told to is charged what it holds all the
+	// same, and all of that is given back.
+	h.charged, h.leaving = 50, 50
+	w := &process{h: h, i: &installed{}, charge: 50, leaving: true, from: &preparation{}}
+	h.loaded(w, 20)
+	if h.charged != 20 || h.leaving != 20 {
+		t.Errorf("a worker that holds 20 bytes is charged %d, %d of them leaving", h.charged, h.leaving)
+	}
+	if h.gone(w); h.charged != 0 || h.leaving != 0 {
+		t.Errorf("once it is gone, %d bytes are still charged, %d of them leaving", h.charged, h.leaving)
 	}
 }
 

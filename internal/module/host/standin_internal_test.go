@@ -2,6 +2,7 @@ package host
 
 import (
 	"encoding/binary"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -33,11 +34,14 @@ func TestMain(m *testing.M) {
 			os.Exit(0)
 		case "ends":
 			os.Exit(0)
+		case "breaks":
+			fmt.Fprintln(os.Stderr, "panic: index out of range")
+			os.Exit(2)
 		case "threads":
 			threads()
 			os.Exit(0)
 		case "lies":
-			lie(os.Args[2])
+			lie(os.Args[2], os.Args[3])
 			os.Exit(0)
 		}
 	}
@@ -55,13 +59,16 @@ func TestMain(m *testing.M) {
 func (h *Host) first(compile bool, as ...string) *atomic.Int32 {
 	started := &atomic.Int32{}
 	h.command = func(args []string) *exec.Cmd {
-		if slices.Contains(args, "-compile=true") != compile || started.Add(1) > 1 {
+		if compiles(args) != compile || started.Add(1) > 1 {
 			return workerProcess(args)
 		}
 		return exec.Command(os.Args[0], as...)
 	}
 	return started
 }
+
+// compiles is whether a process is started with args to compile.
+func compiles(args []string) bool { return slices.Contains(args, "-compile=true") }
 
 // threads has this process keep to the memory it has, with less to come than a thread's
 // stack takes, and start threads until it is refused one.
@@ -79,6 +86,13 @@ func threads() {
 		<-started
 	}
 }
+
+// walled is how a worker says that it has loaded, with both its walls up, and silent has
+// it say nothing after that.
+const (
+	walled = `{"walls":["one","two"]}`
+	silent = "nothing"
+)
 
 // lies are what a worker should never say of the run it was given.
 var lies = map[string]func(run uint64) []byte{
@@ -102,17 +116,17 @@ var lies = map[string]func(run uint64) []byte{
 	},
 }
 
-// lie is a worker that loads, is given a run, says one of the lies, and then waits to
-// be ended.
-func lie(what string) {
-	_, _ = os.Stdout.Write(frame{frameLoaded, 0, []byte(`{"walls":["one","two"]}`)}.bytes())
+// lie is a worker that says how it has loaded, is given a run, says one of the lies or
+// stays silent, and then waits to be ended.
+func lie(loaded, what string) {
+	_, _ = os.Stdout.Write(frame{frameLoaded, 0, []byte(loaded)}.bytes())
 	from := &frameReader{from: os.Stdin}
 	for {
 		f, err := from.next()
 		if err != nil {
 			return
 		}
-		if f.kind == frameStart {
+		if f.kind == frameStart && what != silent {
 			_, _ = os.Stdout.Write(lies[what](f.run))
 		}
 	}

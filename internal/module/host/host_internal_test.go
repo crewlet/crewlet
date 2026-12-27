@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +20,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/module/host/protocol"
 )
 
@@ -149,7 +152,7 @@ func wantAnswer(t *testing.T, o outcome, want string) {
 func wantReason(t *testing.T, err error, reason Reason, words string) *RunError {
 	t.Helper()
 	var failed *RunError
-	if !errors.As(err, &failed) || failed.Reason != reason || !strings.Contains(failed.Error(), words) {
+	if !errors.As(err, &failed) || !failed.Reason.Valid() || failed.Reason != reason || !strings.Contains(failed.Error(), words) {
 		t.Fatalf("the run ended with %v\nwant the reason %s and %q", err, reason, words)
 	}
 	return failed
@@ -264,12 +267,73 @@ func TestAWorkerThatLiesIsEnded(t *testing.T) {
 		t.Run(what, func(t *testing.T) {
 			t.Parallel()
 			h := node(t)
-			h.first(false, "lies", what)
+			h.first(false, "lies", walled, what)
 			_, err := h.Run(t.Context(), shipped("tracker", answers), json.RawMessage(`{}`), newVendor())
 			wantReason(t, err, Lost, "its process ended")
 			serves(t, h, "tracker")
 		})
 	}
+}
+
+// A RUN THAT DOES NOT END WHEN IT IS TOLD TO takes its worker with it, or it would keep
+// its turn for good.
+func TestARunThatDoesNotEnd(t *testing.T) {
+	h := node(t, func(l *limits) { l.own, l.grace = 50*time.Millisecond, 50*time.Millisecond })
+	h.first(false, "lies", walled, silent)
+	p := shipped("tracker", answers)
+	h.prepared(t, p)
+	_, err := h.Run(t.Context(), p, json.RawMessage(`{}`), newVendor())
+	wantReason(t, err, TooSlow, "more than 50ms")
+	h.mu.Lock()
+	h.limits.own = time.Minute
+	h.mu.Unlock()
+	serves(t, h, "tracker")
+}
+
+// A WORKER CAN END JUST BEFORE A RUN REACHES IT. The run tries for another, three times
+// and not forever.
+func TestARunThatFindsItsWorkerGone(t *testing.T) {
+	h := node(t)
+	p := shipped("tracker", answers)
+	serves(t, h, "tracker")
+	worker := h.worker(p)
+	worker.end(errIdle)
+	eventually(t, "the worker to be gone", func() bool {
+		worker.mu.Lock()
+		defer worker.mu.Unlock()
+		return worker.gone
+	})
+	// As if its end had yet to be taken in.
+	i := h.installed(p)
+	h.mu.Lock()
+	i.worker = worker
+	h.mu.Unlock()
+	_, err := h.Run(t.Context(), p, json.RawMessage(`{}`), newVendor())
+	wantReason(t, err, Lost, "ended before the run began, three times")
+}
+
+// AN ANSWER IS THE LAST A RUN SAYS. What its program asks for after it is not done.
+func TestNothingIsDoneAfterTheAnswer(t *testing.T) {
+	h, v := node(t), newVendor()
+	p := shipped("tracker", built(hear(1), say(`{"answer":1}`), say(request(1)), forever))
+	for range 50 {
+		answer, err := h.Run(t.Context(), p, json.RawMessage(`{}`), v)
+		wantAnswer(t, outcome{answer, err}, `1`)
+	}
+	h.Close()
+	if n := len(v.came); n != 0 {
+		t.Errorf("%d requests were sent after the answer", n)
+	}
+}
+
+// A question that is no JSON is its caller's fault, and leaves the next run its turn.
+func TestAQuestionThatIsNoJSON(t *testing.T) {
+	h := node(t, func(l *limits) { l.each = 1 })
+	_, err := h.Run(t.Context(), shipped("tracker", answers), json.RawMessage(`{`), newVendor())
+	if err == nil || !strings.Contains(err.Error(), "the question is no JSON") {
+		t.Errorf("it was asked, and came to %v", err)
+	}
+	serves(t, h, "tracker")
 }
 
 // INPUT ON ITS WAY ENDS A WAIT. A program's own time can be up while what it waited for
@@ -374,27 +438,33 @@ func TestAWorkerKeepsNothingOfARun(t *testing.T) {
 	}
 }
 
-// Closing a host ends every run, and it starts none after.
+// Closing a host ends every run, one that waits for its turn among them, and it starts
+// none after.
 func TestAClosedHostRunsNothing(t *testing.T) {
-	h, v := node(t), newVendor()
+	h, v := node(t, func(l *limits) { l.each = 1 }), newVendor()
 	p := shipped("tracker", asks)
 	run := begun(t, h, p, `{}`, v)
 	<-v.came
+	waits := begun(t, h, p, `{}`, v)
+	h.queued(t, 1)
 	h.Close()
 	if o := <-run; !errors.Is(o.err, ErrClosed) {
 		t.Errorf("the run under way ended with %v, want %v", o.err, ErrClosed)
+	}
+	if o := <-waits; !errors.Is(o.err, ErrClosed) {
+		t.Errorf("the run that waited for its turn ended with %v, want %v", o.err, ErrClosed)
 	}
 	if _, err := h.Run(t.Context(), p, json.RawMessage(`{}`), v); !errors.Is(err, ErrClosed) {
 		t.Errorf("a run after it ended with %v, want %v", err, ErrClosed)
 	}
 }
 
-// A caller that goes away leaves nothing behind, whether its run waited for its turn or
-// for its vendor.
+// A caller that goes away leaves nothing behind, whether its run waited for its turn, for
+// its worker or for its vendor.
 func TestACallerGoesAway(t *testing.T) {
 	h, v := node(t, func(l *limits) { l.each = 1 }), newVendor()
 	p := shipped("tracker", asks)
-	comes := func() (leave func(), left <-chan error) {
+	comes := func(h *Host) (leave func(), left <-chan error) {
 		ctx, leave := context.WithCancel(t.Context())
 		ended := make(chan error, 1)
 		go func() {
@@ -403,9 +473,9 @@ func TestACallerGoesAway(t *testing.T) {
 		}()
 		return leave, ended
 	}
-	leaves, first := comes()
+	leaves, first := comes(h)
 	<-v.came
-	goes, second := comes()
+	goes, second := comes(h)
 	h.queued(t, 1)
 	goes()
 	if err := <-second; !errors.Is(err, context.Canceled) {
@@ -415,7 +485,38 @@ func TestACallerGoesAway(t *testing.T) {
 	if err := <-first; !errors.Is(err, context.Canceled) {
 		t.Errorf("the run that waited for its vendor ended with %v, want %v", err, context.Canceled)
 	}
+	// Another node's, since this worker never loads.
+	other := node(t)
+	started := other.first(false, "hangs")
+	leaves, third := comes(other)
+	eventually(t, "its worker to start", func() bool { return started.Load() == 1 })
+	leaves()
+	if err := <-third; !errors.Is(err, context.Canceled) {
+		t.Errorf("the run that waited for its worker ended with %v, want %v", err, context.Canceled)
+	}
 	close(v.pass)
 	answer, err := h.Run(t.Context(), p, json.RawMessage(`{}`), v)
 	wantAnswer(t, outcome{answer, err}, `"asked"`)
+}
+
+// A WALL THAT IS MISSING IS SAID, once and not with every worker. NOT PARALLEL: it reads
+// the process's log, which [logging.Configure] owns.
+func TestAMissingWallIsSaid(t *testing.T) {
+	var logs ends
+	logging.Configure(slog.LevelWarn, logging.FormatJSON, &logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+	for walls, want := range map[string]int{walled: 0, `{"walls":["seccomp"]}`: 1, `{}`: 1} {
+		h := node(t, func(l *limits) { l.own, l.grace = 50*time.Millisecond, 50*time.Millisecond })
+		p := shipped("tracker", answers)
+		h.prepared(t, p)
+		h.command = func([]string) *exec.Cmd { return exec.Command(os.Args[0], "lies", walls, silent) }
+		before := strings.Count(logs.String(), "module_worker_unlocked")
+		for range 2 {
+			_, err := h.Run(t.Context(), p, json.RawMessage(`{}`), newVendor())
+			wantReason(t, err, TooSlow, "more than 50ms")
+		}
+		if said := strings.Count(logs.String(), "module_worker_unlocked") - before; said != want {
+			t.Errorf("of two workers with the walls %s it was said %d times that one is missing, want %d", walls, said, want)
+		}
+	}
 }

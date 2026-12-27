@@ -72,7 +72,8 @@
 // What is kept can be damaged, or cleaned away under a running engine. Where a worker
 // does not load, its program is prepared from nothing, once, before a run hears of it.
 // What did not compile, or did not load then either, is not tried again for a while
-// ([limits].again).
+// ([limits].again). What this node could not do, such as have the file or start a process,
+// is not held against the program: the next run tries again.
 //
 // # Time
 //
@@ -93,6 +94,10 @@
 // runs, so one that hangs in every run leaves the others theirs. Where there is no room,
 // the idle worker used least recently is ended. One without a run for [limits].idle is
 // ended whether there is or not.
+//
+// A compile stands in the same queue, for [compileRoom] or, on a node that keeps less,
+// for the whole line. What comes after it waits until it has that, and on such a node
+// until it is done.
 //
 // A run's cap is on its WebAssembly memory. A program's tables, its call stack and what
 // the runtime holds for it are outside that, so the kernel holds the process as a whole

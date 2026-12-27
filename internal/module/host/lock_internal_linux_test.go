@@ -326,6 +326,37 @@ func TestAWorkerIsHandedNoSecret(t *testing.T) {
 	wantAnswer(t, <-run, `"asked"`)
 }
 
+// WHERE A MACHINE HAS NO MEMORY LEFT, the kernel ends a worker before the engine. And it
+// writes no core file of one, which would hold what a company's run was asked.
+func TestTheKernelEndsAWorkerFirst(t *testing.T) {
+	h, v := node(t), newVendor()
+	p := shipped("tracker", asks)
+	run := begun(t, h, p, `{}`, v)
+	<-v.came
+	worker := h.worker(p).pid()
+	score := func(pid int) int {
+		b, err := os.ReadFile(fmt.Sprintf("/proc/%d/oom_score_adj", pid))
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(string(b)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	const most = 1000
+	if engines, its := score(os.Getpid()), score(worker); its <= engines && engines < most {
+		t.Errorf("its oom_score_adj is %d, and the engine's %d", its, engines)
+	}
+	var core unix.Rlimit
+	if err := unix.Prlimit(worker, unix.RLIMIT_CORE, nil, &core); err != nil || core != (unix.Rlimit{}) {
+		t.Errorf("a core file of it may have %+v bytes (%v), want none", core, err)
+	}
+	close(v.pass)
+	wantAnswer(t, <-run, `"asked"`)
+}
+
 // THE ENGINE GOES FIRST where there are too few processors: every thread of a worker
 // yields, the ones the runtime started for a program's runs among them.
 func TestAWorkerYieldsToTheEngine(t *testing.T) {

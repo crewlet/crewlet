@@ -43,8 +43,8 @@ func (p *preparation) over(now time.Time) bool {
 
 // Prepare puts a program on this node and compiles it, which takes some seconds the
 // first run would otherwise wait for. One that can never run here is a [RunError] with
-// [Unloadable], in words for whoever built it. Any other error is this node's: the file
-// could not be had or kept.
+// [Unloadable], in words for whoever built it. Any other error is this node's, and the
+// next run tries again: the file could not be had or kept, or a process not started.
 func (h *Host) Prepare(ctx context.Context, p Program) error {
 	if err := p.check(); err != nil {
 		return err
