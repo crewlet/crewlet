@@ -42,13 +42,14 @@
 // A process that falls over an email, takes more than it may, or lies, would do so again with
 // each try. Such an email is a [Broken] one, and whoever sent it hears a no. EVERY OTHER
 // ERROR IS NO WORD ABOUT THE EMAIL, which is to come again: a process that this machine could
-// not start or has killed, a wall that did not hold, a file that cannot be read, a caller that
-// has gone. A no there would lose honest mail for a fault on this side, and a yes is never
-// what an error means.
+// not start or has killed, or had no thread for, one that fell before it had the whole email,
+// a wall that did not hold, a file that cannot be read, a caller that has gone. A no there
+// would lose honest mail for a fault on this side, and a yes is never what an error means.
 //
 // For a delivery there is one moment that counts. Until the last bytes are handed over an
-// error says that the email reached nobody. From then on no error says that any more, and what
-// goes wrong is [smtptalk.Unsure], since to say no would have it sent twice.
+// error says that the email reached nobody. From then on what goes wrong is [smtptalk.Unsure],
+// since to say no would have it sent twice. But an email that can't be sent as it is written
+// reached nobody whenever that shows, and never will ([smtptalk.ErrUnfit]).
 //
 // # What a proof may ask
 //
@@ -62,20 +63,26 @@
 //   - NOBODY SAID IS NOT NO. A DNS server that is silent, refuses, or talks nonsense leaves the
 //     proof open. To take that for "there is none" would refuse a domain's mail each time its
 //     DNS is down.
-//   - A question has five seconds and all of them ten.
+//   - A question has five seconds and all of them ten, and a proof that waits for them is in
+//     nobody's way ([place.rest]).
 //
 // # What it takes
 //
-// Measured on 27 December 2026 with the worst of the fifty emails that mailproof and mailread
+// Measured on 27 December 2026 with the heaviest of the fifty emails that mailproof and mailread
 // were measured with, each of 25 MB, on a server of twelve processors that others kept busy
-// (linux/amd64, Go 1.27.5). BenchmarkRoom does it again with the heaviest of them.
+// (linux/amd64, Go 1.27.5). It is the most of forty runs, and BenchmarkRoom does them again.
 //
 //	            beside the start   of the machine's memory   of one processor
-//	a proof     321 MiB            342 MiB                   1.4 s
-//	a reading   258 MiB            279 MiB                   3.5 s
-//	a delivery  1 MiB              32 MiB                    0.4 s
+//	a proof     321 MiB            307 MiB                   1.8 s
+//	a reading   322 MiB            327 MiB                   3.5 s
+//	a delivery  8 MiB              39 MiB                    0.4 s
 //
-// All of them had room with 384 MiB, and may have 512. With 320 two had not. At most two
-// emails are open at once, so what strangers send takes 700 MiB of a machine at most, and each
-// delivery beside them 32.
+// Two emails are worked on at once, so the heaviest that are known take 650 MiB of a machine.
+// THAT IS NOT THE MOST THAT STRANGERS CAN TAKE. Somebody may find a heavier one, and what holds
+// that is the limit: 512 MiB beside the start for each, so 1,080 for two. A server that has
+// less to give runs out of memory by an email. A delivery may take 280 MiB, but nothing that a
+// stranger sends is long there, so only somebody who got in has it take more than 39.
+//
+// A proof that waits for the DNS holds its email and some 10 MiB: 150 MiB for all the long ones
+// together, and 10 for each short one, of which there are as many as the caller has at once.
 package mailserver

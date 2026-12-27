@@ -30,7 +30,8 @@ type Options struct {
 }
 
 // atOnce is how many emails are worked on at the same time, and the rest wait for their turn.
-// Each can take 340 MiB of this machine's memory, and a small server has no more to give.
+// The heaviest that are known take 330 MiB of this machine's memory each, and one may take 540
+// ([limits]), so a small server has no more to give.
 const atOnce = 2
 
 // mostResting is how long the emails may be together whose proofs wait for the DNS without a
@@ -47,13 +48,14 @@ type limit struct {
 }
 
 // limits leave room above what the heaviest email takes, since one that takes more is refused
-// for good. Measured by BenchmarkRoom, with every email of 25 MB: a proof took 321 MiB and 1.4
-// seconds at most, a reading 258 MiB and 3.5. The time is three times that, which is by how
-// much it grew for the same email while others kept the processors of its machine busy.
+// for good. Measured by BenchmarkRoom, with every email of 25 MB: a proof took 321 MiB and 1.8
+// seconds at most, a reading 322 MiB and 3.5. The memory is three more of the pieces of 64 MiB
+// that Go's heap comes in. The time is three times as long, which is by how much it grew for
+// the same email while others kept the processors of its machine busy.
 //
-// A delivery took 1 MiB and 0.4 seconds. What it may have is two more of the pieces of 64 MiB
-// that Go's heap comes in, and the stacks of its threads, at 8 MiB each. Its time is the
-// others': what it computes over is our own email, so only somebody who got in needs more.
+// A delivery took 8 MiB and 0.4 seconds. What it may have is two of those pieces beside its
+// own, and the stacks of its threads, at 8 MiB each. Its time is the others': what it computes
+// over is our own email, so only somebody who got in needs more.
 var limits = map[Job]limit{
 	JobProof:   {memory: 512 << 20, cpu: 10 * time.Second},
 	JobReading: {memory: 512 << 20, cpu: 10 * time.Second},

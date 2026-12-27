@@ -394,8 +394,8 @@ Usage:
                               runs as a child process
   crewlet module-worker       Not for people: the process the engine runs a module's
                               program in
-  crewlet email-worker        Not for people: the walled-off process the engine opens
-                              an email in, or hands one to another mail server
+  crewlet email-worker        Not for people: the walled-off process that opens an
+                              email for the engine, or takes one to another mail server
   crewlet gitlab <cmd>        Register a GitLab group's webhook and its signing secret
   crewlet github <cmd>        Report a GitHub deployment's seat accounts and hook it
   crewlet jira <cmd>          Report a Jira instance's seat accounts and projects
