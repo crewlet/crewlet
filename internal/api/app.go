@@ -1546,6 +1546,7 @@ func (o Options) missing() error {
 		{"Inbound.Publisher", o.Inbound.Publisher == nil},
 		{"Inbound.Claims", o.Inbound.Claims == nil},
 		{"Inbound.Secrets", o.Inbound.Secrets == nil},
+		{"Inbound.SettingsAt", o.Inbound.SettingsAt == nil},
 		{"Inbound.AppFlow", o.Inbound.AppFlow == nil},
 		{"Inbound.CloudIDs", o.Inbound.CloudIDs == nil},
 		{"Config", o.Config == nil},
@@ -1659,13 +1660,17 @@ func deploymentPolicy(pattern string) authz.Policy {
 // cannot be wired differently here than elsewhere on this node. It needs no
 // event log or live stream: a delivery's row and live envelope both come from
 // the record it PUBLISHES, through the publish listener and every node's
-// projection. Publisher, Claims, Secrets and AppFlow are required; see
+// projection. Publisher, Claims, Secrets, SettingsAt and AppFlow are required; see
 // [Options]. Mounted on every node serving the API, each of which runs the
 // queue a delivery is republished onto.
 type Inbound struct {
 	Secrets   func() webhooks.Secrets
 	Publisher queue.Publisher
 	Claims    coord.Claims
+
+	// SettingsAt is when the settings this node runs were activated. See
+	// [webhooks.Options.SettingsAt].
+	SettingsAt func() time.Time
 
 	// Deliveries remembers the GitHub and GitLab deliveries the edge took
 	// for as long as either can redeliver one. See [webhooks.Options.Deliveries].
@@ -1715,6 +1720,7 @@ func (a *App) mountWebhooks(mux httpjson.Router, in Inbound, signIns webhooks.OA
 		AppFlow:    in.AppFlow,
 		Recheck:    in.Recheck,
 		Configured: a.Configured,
+		SettingsAt: in.SettingsAt,
 		Now:        now,
 
 		SlackInstalls: in.SlackInstalls,

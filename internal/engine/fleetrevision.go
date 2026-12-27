@@ -148,12 +148,33 @@ func (e *Engine) fleetCompany(ctx context.Context, c *Company) error {
 // ([Engine.followCompany]). A company no activation named (a booted Tier B
 // file) is not the pointer's until the reconciler's first apply.
 func fleetCompanyAt(target coord.Activation, c *Company) (*Company, error) {
-	if c != nil && !c.ActivatedAt.IsZero() &&
-		store.EncodeTime(c.ActivatedAt) >= store.EncodeTime(target.At) {
+	if appliedSince(c, target.At) {
 		return c, nil
 	}
 	return nil, errors.New("engine: " + servedAgainst(target, c))
 }
+
+// appliedSince reports whether c was applied from the activation of at or a
+// later one.
+func appliedSince(c *Company, at time.Time) bool {
+	return c != nil && !c.ActivatedAt.IsZero() && store.EncodeTime(c.ActivatedAt) >= store.EncodeTime(at)
+}
+
+// SettingsAt is when the settings this node serves were activated, zero where
+// it serves none an activation named: what the webhook edge puts on each
+// delivery it takes.
+func (e *Engine) SettingsAt() time.Time {
+	if c := e.Company(); c != nil {
+		return c.ActivatedAt
+	}
+	return time.Time{}
+}
+
+// behindSettings reports whether this node serves older settings than the ones
+// activated at that instant. The deliveries of a revision are routed before its
+// company is served ([Engine.Apply]), so a node that is not behind has a parser
+// for every app those settings connect.
+func (e *Engine) behindSettings(at time.Time) bool { return !appliedSince(e.Company(), at) }
 
 // servedAgainst names, by instant, the activation c was applied from and the
 // one the fleet's pointer names: the words [fleetCompanyAt] and
