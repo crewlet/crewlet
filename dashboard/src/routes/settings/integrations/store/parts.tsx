@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { Callout, CodeBlock, Disclosure, InlineCode, Section } from "@crewlethq/ui";
 import {
   CodeGlyph,
+  ExternalLinkGlyph,
   GlobeGlyph,
   KeyGlyph,
   ListChecksGlyph,
@@ -48,6 +49,18 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
       {asks.hosts.length > 0 && (
         <Row glyph={<GlobeGlyph size="sm" aria-hidden />} title={title("Talks to")}>
           {asks.hosts.map((host) => (
+            <p key={host}>
+              <InlineCode>{host}</InlineCode>
+            </p>
+          ))}
+        </Row>
+      )}
+      {asks.links.length > 0 && (
+        <Row
+          glyph={<ExternalLinkGlyph size="sm" aria-hidden />}
+          title={title("Links you to pages at")}
+        >
+          {asks.links.map((host) => (
             <p key={host}>
               <InlineCode>{host}</InlineCode>
             </p>

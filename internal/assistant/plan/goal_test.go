@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
@@ -107,7 +108,7 @@ func variable() []plan.GoalStep {
 }
 
 func goal(steps []plan.GoalStep) plan.Goal {
-	return plan.Goal{ID: uuid.New(), Title: "Set EXPERIMENT_FLAG for acme/web", Steps: steps,
+	return plan.Goal{Vendors: outside.BuiltIn(), ID: uuid.New(), Title: "Set EXPERIMENT_FLAG for acme/web", Steps: steps,
 		Said: []string{"The deploy of acme/web needs EXPERIMENT_FLAG=variant."}, Binder: binder{}}
 }
 
