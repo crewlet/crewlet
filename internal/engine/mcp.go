@@ -609,7 +609,7 @@ func file(ctx context.Context, reg *tools.Registry, server string, change mcp.Ch
 	// so the name here is the builtin's, and removing by name would drop it.
 	for _, name := range change.Removed {
 		if entry, ok := reg.Lookup(name); ok {
-			if bridged(entry) != nil {
+			if served(entry) {
 				reg.Unregister(name)
 			}
 		}

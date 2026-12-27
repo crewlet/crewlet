@@ -7,7 +7,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/connection"
@@ -103,9 +102,10 @@ func (e *Engine) unfiledTools(name string, d *module.Definition) []integration.F
 	}}
 }
 
-// bridged is entry's tool where an MCP server serves it, and nil for any other,
-// a connection's among them.
-func bridged(entry tools.Entry) *mcp.Tool {
-	t, _ := entry.Tool.(*mcp.Tool)
-	return t
+// served reports whether an MCP server serves entry's tool: no built-in's, nor
+// one that a module's file writes down, though that is filed as a server's is.
+func served(entry tools.Entry) bool {
+	_, fromMCP := entry.FromMCP()
+	_, ofModule := entry.Tool.(*builtin.ModuleTool)
+	return fromMCP && !ofModule
 }
