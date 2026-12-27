@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -19,8 +20,8 @@ const (
 	// maxAddresses is how many addresses are dialled (smtp_mx_address_limit), and of how
 	// many hosts the DNS is asked for them.
 	maxAddresses = 5
-	// maxTalks is with how many servers a talk is begun (smtp_mx_session_limit). RFC 5321
-	// section 5.1 asks for two.
+	// maxTalks is with how many servers a talk may come to the email (smtp_mx_session_limit,
+	// which does not count one that ends before it either). RFC 5321 section 5.1 asks for two.
 	maxTalks = 2
 )
 
@@ -60,18 +61,27 @@ func (r *Road) Try(ctx context.Context, d smtptalk.Delivery, message []byte, ahe
 	}
 	defer done()
 	hosts, result := r.hosts(ctx, domain)
-	dialled, talks := 0, 0
-	for _, host := range hosts {
-		addresses, answered := r.addresses(ctx, host)
+	tried, talks := map[netip.Addr]bool{}, 0
+	for i, host := range hosts {
+		if i == maxAddresses {
+			return unfinished(result), nil
+		}
+		addresses, answered := r.addresses(ctx, "ip4", host)
+		if answered && result == noServer {
+			result, answered = r.itself(ctx, host, addresses)
+		}
 		if !answered {
 			result = better(result, noAnswer)
 		}
 		for _, address := range addresses {
-			if dialled == maxAddresses || talks == maxTalks {
-				return result, nil
+			if address = address.Unmap(); !address.Is4() || !httpx.Public(address) || tried[address] {
+				continue
 			}
-			dialled++
-			conn, err := r.dial(ctx, address)
+			if len(tried) == maxAddresses || talks == maxTalks {
+				return unfinished(result), nil
+			}
+			tried[address] = true
+			conn, err := r.dial(ctx, address.String())
 			switch {
 			case errors.Is(err, errNoTCP):
 				return smtptalk.Result{}, err
@@ -81,10 +91,12 @@ func (r *Road) Try(ctx context.Context, d smtptalk.Delivery, message []byte, ahe
 				result = better(result, noConnection)
 				continue
 			}
-			talks++
-			said, last, err := r.talk(ctx, conn, address, d, message, func() error { return ahead(ctx) })
+			said, last, err := r.talk(ctx, conn, address.String(), d, message, func() error { return ahead(ctx) })
 			if last || err != nil {
 				return said, err
+			}
+			if !aboutUs(said) {
+				talks++
 			}
 			result = better(result, said)
 		}
@@ -100,6 +112,7 @@ var (
 	noWay        = smtptalk.Result{Outcome: smtptalk.Refused, Step: smtptalk.StepRcpt, Enhanced: "5.4.4", Text: "no mail server of the domain has a public IPv4 address"}
 	noAnswer     = smtptalk.Result{Outcome: smtptalk.Later, Step: smtptalk.StepGreeting, Text: "no DNS server answered"}
 	noConnection = smtptalk.Result{Outcome: smtptalk.Later, Step: smtptalk.StepGreeting, Text: "there was no connection"}
+	notAll       = smtptalk.Result{Outcome: smtptalk.Later, Step: smtptalk.StepGreeting, Text: "the domain has more mail servers than one try asks"}
 )
 
 // better is what two servers of one domain come to, said being what is known so far. While
@@ -110,6 +123,23 @@ func better(said, next smtptalk.Result) smtptalk.Result {
 		return next
 	}
 	return said
+}
+
+// unfinished is what a try comes to that left a server of the domain unasked. That one may take
+// the email, so what the others said is no no for good.
+func unfinished(result smtptalk.Result) smtptalk.Result {
+	if result.Outcome == smtptalk.Refused && result.Code == 0 {
+		return notAll
+	}
+	if result.Outcome == smtptalk.Refused {
+		result.Outcome = smtptalk.Later
+	}
+	return result
+}
+
+// aboutUs is whether a server ended the talk before it knew anything of the email.
+func aboutUs(said smtptalk.Result) bool {
+	return slices.Contains([]smtptalk.Step{smtptalk.StepGreeting, smtptalk.StepHello, smtptalk.StepEncrypt}, said.Step)
 }
 
 // turn waits until no other email is on its way to domain. Whoever has the turn ends it with
@@ -161,23 +191,32 @@ func (r *Road) hosts(ctx context.Context, domain string) ([]string, smtptalk.Res
 	for _, record := range records {
 		// One label alone is a name inside somebody's network. An underscore is let pass, as
 		// Postfix lets it: a server that has one takes email from everybody else.
-		if host := strings.TrimSuffix(record.Host, "."); strings.Contains(host, ".") && len(hosts) < maxAddresses {
+		if host := strings.TrimSuffix(record.Host, "."); strings.Contains(host, ".") && !slices.Contains(hosts, host) {
 			hosts = append(hosts, host)
 		}
 	}
 	return hosts, noWay
 }
 
-// addresses are the public IPv4 addresses of host, and whether the DNS said what it has. It
-// is not asked for those of IPv6, so a server that never answers that holds up no email.
-func (r *Road) addresses(ctx context.Context, host string) (public []string, answered bool) {
-	all, err := r.Names.LookupNetIP(ctx, "ip4", host+".")
-	for _, address := range all {
-		if address = address.Unmap(); address.Is4() && httpx.Public(address) {
-			public = append(public, address.String())
-		}
+// itself is what a try comes to where a domain that has no MX record can't be reached, by the
+// addresses it has of IPv4. IT IS GONE ONLY WHERE NOTHING IS THERE, no address of IPv6 either,
+// since nobody writes to an address again whose domain is gone.
+func (r *Road) itself(ctx context.Context, domain string, addresses []netip.Addr) (result smtptalk.Result, answered bool) {
+	if len(addresses) > 0 {
+		return noWay, true
 	}
-	return public, settled(len(all), err)
+	if addresses, answered = r.addresses(ctx, "ip6", domain); len(addresses) > 0 {
+		return noWay, true
+	}
+	return noServer, answered
+}
+
+// addresses are what the DNS has for host of that network, "ip4" or "ip6", and whether it said
+// what it has. For a mail server it is asked for those of IPv4 alone, so one that never answers
+// the other question holds up no email.
+func (r *Road) addresses(ctx context.Context, network, host string) (all []netip.Addr, answered bool) {
+	all, err := r.Names.LookupNetIP(ctx, network, host+".")
+	return all, settled(len(all), err)
 }
 
 // settled is whether the DNS said what there is, which may be nothing. Every other error is
@@ -230,13 +269,10 @@ func (r *Road) talk(ctx context.Context, conn *net.TCPConn, address string, d sm
 	case !result.Outcome.Valid(), !whole && (result.Outcome == smtptalk.Delivered || result.Outcome == smtptalk.Unsure):
 		return smtptalk.Result{}, true, errors.New("mailout: the Carrier says what can't have become of an email that it was not given the end of")
 	case result.EncryptionFailed && !d.Plain && !asked:
-		again, err := r.dial(ctx, address)
-		if err != nil {
-			return result, false, nil
+		if again, dialErr := r.dial(ctx, address); dialErr == nil {
+			d.Plain = true
+			return r.talk(ctx, again, address, d, message, ahead)
 		}
-		d.Plain = true
-		return r.talk(ctx, again, address, d, message, ahead)
 	}
-	toUs := result.Step == smtptalk.StepGreeting || result.Step == smtptalk.StepHello
-	return result, asked || result.Outcome != smtptalk.Later && !(result.Outcome == smtptalk.Refused && toUs), nil
+	return result, asked || result.Outcome == smtptalk.Refused && !aboutUs(result), nil
 }

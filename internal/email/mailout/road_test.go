@@ -4,10 +4,12 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -206,6 +208,29 @@ func TestADomainSaysWhereItsEmailGoes(t *testing.T) {
 			},
 			want: gone("5.4.4"),
 		},
+		"it is its own server, at an address nobody reaches": {
+			to: "tom@nomx.customer.example",
+			change: func(w *internet) {
+				w.zone.records["A nomx.customer.example"] = []string{"10.0.0.5"}
+			},
+			want: gone("5.4.4"),
+		},
+		"it is its own server, of IPv6 alone": {
+			to: "tom@nomx.customer.example",
+			change: func(w *internet) {
+				delete(w.zone.records, "A nomx.customer.example")
+				w.zone.records["AAAA nomx.customer.example"] = []string{"2606:4700::1"}
+			},
+			want: gone("5.4.4"),
+		},
+		"nobody says whether anything of it is there": {
+			to:     "tom@nowhere.example",
+			change: func(w *internet) { w.zone.silent = map[string]bool{"AAAA nowhere.example": true} }, want: later,
+		},
+		"it takes no email, and names a server all the same": {
+			change: func(w *internet) { w.zone.records["MX customer.example"] = []string{"0 .", "10 mx1.customer.example."} },
+			want:   delivered, dialled: []string{first},
+		},
 		"its server has an underscore": {
 			change: func(w *internet) {
 				w.zone.records["MX customer.example"] = []string{"10 mx_1.customer.example."}
@@ -289,16 +314,19 @@ func TestOnlyPublicAddressesAreDialled(t *testing.T) {
 	if result, _, err := w.try("tom@customer.example", nil); err != nil || result.Outcome != smtptalk.Refused || result.Enhanced != "5.4.4" || len(w.dialled) > 0 {
 		t.Errorf("the result is %+v, %v, and %q were dialled", result, err, w.dialled)
 	}
-	// One that a server is dialled at all the same is refused where the connection is made.
-	w = world(t, map[string]peer{second: {}})
-	road := mailout.Road{Names: w.zone, Carrier: carrier{}, Dial: func(ctx context.Context, address string) (net.Conn, error) {
-		if address == first {
-			return httpx.DialOffHost(ctx, "tcp4", "127.0.0.1:25")
+	// One that is this machine's own is refused where the connection is made, which asks nobody.
+	for want, own := range map[smtptalk.Outcome][]string{smtptalk.Delivered: {first}, smtptalk.Refused: {first, second}} {
+		w = world(t, map[string]peer{second: {}})
+		road := mailout.Road{Names: w.zone, Carrier: carrier{}, Dial: func(ctx context.Context, address string) (net.Conn, error) {
+			if slices.Contains(own, address) {
+				return nil, fmt.Errorf("dial: %w", httpx.ErrNotPublic)
+			}
+			return w.dial(ctx, address)
+		}}
+		result, err := road.Try(t.Context(), envelope("tom@customer.example"), []byte(signedText), func(context.Context) error { return nil })
+		if err != nil || result.Outcome != want || want == smtptalk.Refused && result.Enhanced != "5.4.4" {
+			t.Errorf("where %q are this machine's own the result is %+v, %v", own, result, err)
 		}
-		return w.dial(ctx, address)
-	}}
-	if result, err := road.Try(t.Context(), envelope("tom@customer.example"), []byte(signedText), func(context.Context) error { return nil }); err != nil || result.Outcome != smtptalk.Delivered {
-		t.Errorf("behind a server that is no public one the result is %+v, %v", result, err)
 	}
 }
 
@@ -372,8 +400,7 @@ func TestTheLastBytesWaitForAhead(t *testing.T) {
 		t.Errorf("a no makes %+v, %v, asked %d times, and %q arrived, %q were dialled", result, err, asked, w.arrived, w.dialled)
 	}
 
-	// Whatever speaks with the other server has no byte of the end before the answer, and one
-	// that somebody else controls can't make up the rest.
+	// Whatever speaks with the other server has no byte of the end before the answer.
 	for _, text := range []string{signedText, "Subject: x\r\n\r\nx\r\n\r\n   \r\n", "x"} {
 		var before []byte
 		road := mailout.Road{Names: w.zone, Dial: w.dial, Carrier: carrier{func(_ context.Context, _ *net.TCPConn, d smtptalk.Delivery) (smtptalk.Result, error) {
@@ -417,11 +444,12 @@ func (w writer) Write(p []byte) (int, error) { w(p); return len(p), nil }
 
 // A SERVER'S NO ENDS THE TRY WHERE IT IS ABOUT THE EMAIL OR ITS RECEIVER. One that says it
 // before it knows either has something against us, and one that says "later" may be the only
-// one that does: then the next one is asked, but never a third.
+// one that does: then the next one is asked. Two that came to the email are enough.
 func TestAServersNoIsTheLastWordOnlyWhereItKnowsTheEmail(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		first, second peer
+		alone         bool            // the domain has no third server, which takes everything
 		want          smtptalk.Result // without its text
 		asked         int
 		dialled       []string
@@ -451,12 +479,24 @@ func TestAServersNoIsTheLastWordOnlyWhereItKnowsTheEmail(t *testing.T) {
 			want: smtptalk.Result{Outcome: smtptalk.Delivered, Step: smtptalk.StepMessage, Code: 250},
 		},
 		"no at the greeting of both": {
-			first: peer{"greeting": "554 5.7.1 no"}, second: peer{"greeting": "554 5.7.2 no"}, dialled: []string{first, second},
+			alone: true, first: peer{"greeting": "554 5.7.1 no"}, second: peer{"greeting": "554 5.7.2 no"}, dialled: []string{first, second},
 			want: smtptalk.Result{Outcome: smtptalk.Refused, Step: smtptalk.StepGreeting, Code: 554, Enhanced: "5.7.2"},
 		},
 		"no at the greeting, and the second is silent": {
-			first: peer{"greeting": "554 5.7.1 no"}, second: peer{"greeting": "-"}, dialled: []string{first, second},
+			alone: true, first: peer{"greeting": "554 5.7.1 no"}, second: peer{"greeting": "-"}, dialled: []string{first, second},
 			want: smtptalk.Result{Outcome: smtptalk.Later, Step: smtptalk.StepGreeting},
+		},
+		"no to our name, and the second takes it": {
+			first: peer{"EHLO": "550 5.7.1 no", "HELO": "550 5.7.1 no"}, dialled: []string{first, second}, asked: 1,
+			want: smtptalk.Result{Outcome: smtptalk.Delivered, Step: smtptalk.StepMessage, Code: 250},
+		},
+		"two that know nothing of the email, and the third takes it": {
+			first: peer{"greeting": "554 5.7.1 no"}, second: peer{"greeting": "-"}, dialled: []string{first, second, third}, asked: 1,
+			want: smtptalk.Result{Outcome: smtptalk.Delivered, Step: smtptalk.StepMessage, Code: 250},
+		},
+		"later at both, and there is a third": {
+			first: peer{"RCPT": "451 4.7.1 later"}, second: peer{"MAIL": "451 4.7.2 later"}, dialled: []string{first, second},
+			want: smtptalk.Result{Outcome: smtptalk.Later, Step: smtptalk.StepRcpt, Code: 451, Enhanced: "4.7.1"},
 		},
 		"later, and the second takes it": {
 			first: peer{"RCPT": "451 4.7.1 later"}, dialled: []string{first, second}, asked: 1,
@@ -467,11 +507,11 @@ func TestAServersNoIsTheLastWordOnlyWhereItKnowsTheEmail(t *testing.T) {
 			want: smtptalk.Result{Outcome: smtptalk.Later, Step: smtptalk.StepRcpt, Code: 451, Enhanced: "4.7.1"},
 		},
 		"silent, and the second says later": {
-			first: peer{"greeting": "-"}, second: peer{"RCPT": "451 4.7.1 later"}, dialled: []string{first, second},
+			alone: true, first: peer{"greeting": "-"}, second: peer{"RCPT": "451 4.7.1 later"}, dialled: []string{first, second},
 			want: smtptalk.Result{Outcome: smtptalk.Later, Step: smtptalk.StepRcpt, Code: 451, Enhanced: "4.7.1"},
 		},
 		"silent, and the second says no at the greeting": {
-			first: peer{"greeting": "-"}, second: peer{"greeting": "554 5.7.1 no"}, dialled: []string{first, second},
+			alone: true, first: peer{"greeting": "-"}, second: peer{"greeting": "554 5.7.1 no"}, dialled: []string{first, second},
 			want: smtptalk.Result{Outcome: smtptalk.Later, Step: smtptalk.StepGreeting},
 		},
 		"later, and the second says no": {
@@ -480,7 +520,9 @@ func TestAServersNoIsTheLastWordOnlyWhereItKnowsTheEmail(t *testing.T) {
 		},
 	} {
 		w := world(t, map[string]peer{first: c.first, second: c.second, third: {}})
-		w.zone.records["MX customer.example"] = append(w.zone.records["MX customer.example"], "30 mx.elsewhere.example.")
+		if !c.alone {
+			w.zone.records["MX customer.example"] = append(w.zone.records["MX customer.example"], "30 mx.elsewhere.example.")
+		}
 		result, asked, err := w.try("tom@customer.example", nil)
 		result.Text = ""
 		if err != nil || result != c.want || asked != c.asked {
@@ -510,8 +552,58 @@ func TestATryEndsAfterAFewServers(t *testing.T) {
 	}
 	w = world(t, nil)
 	w.zone.records["MX customer.example"] = servers
-	if result, _, err := w.try("tom@customer.example", nil); err != nil || result.Outcome != smtptalk.Refused || len(w.zone.asked) != 6 {
+	if result, _, err := w.try("tom@customer.example", nil); err != nil || result.Outcome != smtptalk.Later || len(w.zone.asked) != 6 {
 		t.Errorf("the result is %+v, %v, and the DNS was asked %d questions", result, err, len(w.zone.asked))
+	}
+}
+
+// A SERVER THAT WAS NOT ASKED MAY TAKE THE EMAIL, so a try that ends before it says no "never",
+// whatever the others said. And none is asked twice, which would use up the place of another.
+func TestAServerThatWasNotAskedMayTakeTheEmail(t *testing.T) {
+	t.Parallel()
+	hosts := func(w *internet, count int, record func(i int) (kind, address string)) {
+		w.zone.records["MX customer.example"] = nil
+		for i := range count {
+			host := "one-of-many-" + strconv.Itoa(i) + ".customer.example"
+			kind, address := record(i)
+			w.zone.records["MX customer.example"] = append(w.zone.records["MX customer.example"], strconv.Itoa(10+i)+" "+host+".")
+			w.zone.records[kind+" "+host] = []string{address}
+		}
+	}
+	at := func(i int) string { return netip.AddrFrom4([4]byte{93, 184, 217, byte(i)}).String() }
+
+	w := world(t, map[string]peer{at(5): {}}) // five that only IPv6 reaches, and one
+	hosts(w, 6, func(i int) (string, string) {
+		if i < 5 {
+			return "AAAA", "2606:4700::" + strconv.Itoa(i+1)
+		}
+		return "A", at(i)
+	})
+	if result, _, err := w.try("tom@customer.example", nil); err != nil || result.Outcome != smtptalk.Later || len(w.dialled) > 0 || result.Text == "" {
+		t.Errorf("behind five that can't be reached the result is %+v, %v, and %q were dialled", result, err, w.dialled)
+	}
+
+	no := peer{"greeting": "554 5.7.1 no"}
+	for count, want := range map[int]smtptalk.Outcome{5: smtptalk.Refused, 6: smtptalk.Later} { // all of them, and all but one
+		w = world(t, map[string]peer{at(0): no, at(1): no, at(2): no, at(3): no, at(4): no, at(5): {}})
+		hosts(w, count, func(i int) (string, string) { return "A", at(i) })
+		if result, _, err := w.try("tom@customer.example", nil); err != nil || result.Outcome != want || result.Code != 554 || len(w.dialled) != 5 {
+			t.Errorf("of %d servers five say no at the greeting: %+v, %v, and %q were dialled", count, result, err, w.dialled)
+		}
+	}
+
+	w = world(t, map[string]peer{at(0): no, at(1): no, at(2): no, at(3): no, at(4): no, at(5): {}}) // one with six addresses
+	w.zone.records["MX customer.example"] = []string{"10 mx1.customer.example."}
+	w.zone.records["A mx1.customer.example"] = []string{at(0), at(1), at(2), at(3), at(4), at(5)}
+	if result, _, err := w.try("tom@customer.example", nil); err != nil || result.Outcome != smtptalk.Later || result.Code != 554 || len(w.dialled) != 5 {
+		t.Errorf("where five of six addresses say no at the greeting the result is %+v, %v, and %q were dialled", result, err, w.dialled)
+	}
+
+	w = world(t, map[string]peer{first: {"RCPT": "451 4.7.1 later"}, second: {}}) // three names of one server
+	w.zone.records["MX customer.example"] = []string{"10 mx1.customer.example.", "10 mx1.customer.example.", "15 same.customer.example.", "20 mx2.customer.example."}
+	w.zone.records["A same.customer.example"] = []string{first, first}
+	if result, asked, err := w.try("tom@customer.example", nil); err != nil || result.Outcome != smtptalk.Delivered || asked != 1 || !slices.Equal(w.dialled, []string{first, second}) {
+		t.Errorf("behind three names of one server the result is %+v, %v, asked %d times, and %q were dialled", result, err, asked, w.dialled)
 	}
 }
 
@@ -524,7 +616,18 @@ func TestWhereEncryptionFailsTheEmailGoesInTheClear(t *testing.T) {
 	if err != nil || result.Outcome != smtptalk.Delivered || result.Encrypted || asked != 1 || !slices.Equal(w.dialled, []string{first, first}) {
 		t.Errorf("the result is %+v, %v, asked %d times, and %q were dialled", result, err, asked, w.dialled)
 	}
-	// One whose second connection fails too is as good as one that is not there.
+	// Where the second connection is refused, or fails too, the next server is asked.
+	w = world(t, map[string]peer{first: {"EHLO": "250-mx\r\n250 STARTTLS", "STARTTLS": "-"}, second: {}})
+	road := mailout.Road{Names: w.zone, Carrier: carrier{}, Dial: func(ctx context.Context, address string) (net.Conn, error) {
+		if slices.Contains(w.dialled, address) {
+			return nil, errRefused
+		}
+		return w.dial(ctx, address)
+	}}
+	result, err = road.Try(t.Context(), envelope("tom@customer.example"), []byte(signedText), func(context.Context) error { return nil })
+	if err != nil || result.Outcome != smtptalk.Delivered || !slices.Equal(w.dialled, []string{first, second}) {
+		t.Errorf("behind a server that takes one connection the result is %+v, %v, and %q were dialled", result, err, w.dialled)
+	}
 	w = world(t, map[string]peer{first: {"EHLO": "250-mx\r\n250 STARTTLS", "STARTTLS": "-", "MAIL": "-"}, second: {}})
 	if result, asked, err = w.try("tom@customer.example", nil); err != nil || result.Outcome != smtptalk.Delivered || asked != 1 || !slices.Equal(w.dialled, []string{first, first, second}) {
 		t.Errorf("the result is %+v, %v, asked %d times, and %q were dialled", result, err, asked, w.dialled)
@@ -533,12 +636,13 @@ func TestWhereEncryptionFailsTheEmailGoesInTheClear(t *testing.T) {
 
 // AN ERROR IS THAT NOBODY HAS THE EMAIL. Where whatever speaks with the other server dies, or
 // says what can't be, it depends on whether it had the last bytes by then: if so somebody
-// may have the email, and saying otherwise would send it for ever.
+// may have the email, and saying otherwise would send it for ever. One yes is for one copy.
 func TestWhatIsLostBehindTheLastBytesIsUnsure(t *testing.T) {
 	t.Parallel()
 	died := errors.New("the process died")
 	reads := func(d smtptalk.Delivery) { _, _ = io.Copy(io.Discard, d.Message) }
 	unsure := smtptalk.Result{Outcome: smtptalk.Unsure, Step: smtptalk.StepMessage}
+	unencrypted := smtptalk.Result{Outcome: smtptalk.Later, Step: smtptalk.StepEncrypt, EncryptionFailed: true}
 	for name, c := range map[string]struct {
 		deliver func(d smtptalk.Delivery) (smtptalk.Result, error)
 		want    smtptalk.Result
@@ -553,20 +657,22 @@ func TestWhatIsLostBehindTheLastBytesIsUnsure(t *testing.T) {
 		"it says delivered without the text": {func(smtptalk.Delivery) (smtptalk.Result, error) {
 			return smtptalk.Result{Outcome: smtptalk.Delivered, Step: smtptalk.StepMessage, Code: 250}, nil
 		}, smtptalk.Result{}, true},
-		"it says unsure without the text": {func(smtptalk.Delivery) (smtptalk.Result, error) { return unsure, nil }, smtptalk.Result{}, true},
-		"it says nothing":                 {func(d smtptalk.Delivery) (smtptalk.Result, error) { reads(d); return smtptalk.Result{}, nil }, smtptalk.Result{}, true},
-		"it says unsure":                  {func(d smtptalk.Delivery) (smtptalk.Result, error) { reads(d); return unsure, nil }, unsure, false},
+		"it says unsure without the text":            {func(smtptalk.Delivery) (smtptalk.Result, error) { return unsure, nil }, smtptalk.Result{}, true},
+		"it says nothing":                            {func(d smtptalk.Delivery) (smtptalk.Result, error) { reads(d); return smtptalk.Result{}, nil }, smtptalk.Result{}, true},
+		"it says unsure":                             {func(d smtptalk.Delivery) (smtptalk.Result, error) { reads(d); return unsure, nil }, unsure, false},
+		"it wants to begin again without encryption": {func(d smtptalk.Delivery) (smtptalk.Result, error) { reads(d); return unencrypted, nil }, unencrypted, false},
 	} {
 		w := world(t, map[string]peer{first: {}, second: {}})
 		road := mailout.Road{Names: w.zone, Dial: w.dial, Carrier: carrier{func(_ context.Context, _ *net.TCPConn, d smtptalk.Delivery) (smtptalk.Result, error) {
 			return c.deliver(d)
 		}}}
-		result, err := road.Try(t.Context(), envelope("tom@customer.example"), []byte(signedText), func(context.Context) error { return nil })
+		asked := 0
+		result, err := road.Try(t.Context(), envelope("tom@customer.example"), []byte(signedText), func(context.Context) error { asked++; return nil })
 		if result != c.want || (err != nil) != c.err {
 			t.Errorf("%s: %+v, %v, want %+v", name, result, err, c.want)
 		}
-		if len(w.dialled) != 1 {
-			t.Errorf("%s: %d servers were tried", name, len(w.dialled))
+		if len(w.dialled) != 1 || asked > 1 {
+			t.Errorf("%s: there were %d connections, and the last bytes were asked for %d times", name, len(w.dialled), asked)
 		}
 	}
 }

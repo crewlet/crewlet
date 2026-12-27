@@ -21,6 +21,7 @@
   - `internal/httpx.TestTheGuardRacesTheAddressFamiliesOfAName`
   - `internal/github.TestADeliverableAddressIsOneGitHubReaches`
   - `internal/email/mailout.TestOnlyPublicAddressesAreDialled`
+  - `internal/email/mailout.TestTheRoadDialsThroughTheGuard`
 - **Cost-when-tried:** the rule of which addresses the public internet routes was written twice, once in the artifact CDN fetch's dialer and once in GitHub's reachability check, and the two had already parted: the second admitted carrier-grade NAT, the documentation ranges and multicast, so it judged a webhook address on a tailnet's `100.x` range reachable by github.com, and an app would have been created pointing at an address no delivery can reach. Neither copy judged an IPv4 address behind the NAT64 prefix as the address it is, so `64:ff9b::a9fe:a9fe`, which a translator forwards to the metadata address, read as public to both, and a network-specific NAT64 prefix inside global unicast, which a DNS64 network's own resolver names, read as public whatever IPv4 address it carried.
 - **Tag-status:** unreleased
 
