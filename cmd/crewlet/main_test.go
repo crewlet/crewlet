@@ -1630,7 +1630,7 @@ func TestValidateRefusesAnUnknownTier(t *testing.T) {
 // validateJSON runs `crewlet validate <file> -json` and decodes the payload
 // into the config package's own problem and warning types, which is the
 // contract: a loop written against the API reads the CLI's output unchanged.
-func validateJSON(t *testing.T, body string) (payload struct {
+func validateJSON(t *testing.T, body string, flags ...string) (payload struct {
 	Valid    bool             `json:"valid"`
 	Problems []config.Problem `json:"problems"`
 	Warnings []config.Warning `json:"warnings"`
@@ -1638,7 +1638,7 @@ func validateJSON(t *testing.T, body string) (payload struct {
 	t.Helper()
 	path := writeYAML(t, "company.yaml", body)
 	var out, errOut bytes.Buffer
-	runErr := run([]string{"validate", path, "-json"}, &out, &errOut)
+	runErr := run(append([]string{"validate", path, "-json"}, flags...), &out, &errOut)
 	if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
 		t.Fatalf("the -json output is not JSON: %v\n%s", err, out.String())
 	}
@@ -1657,6 +1657,51 @@ func validateJSON(t *testing.T, body string) (payload struct {
 		}
 	}
 	return payload, out.String(), errOut.String()
+}
+
+// A MODULE NOBODY LOOKED AT IS A WARNING, NEVER A REFUSAL: only the company's
+// nodes hold one added as a file, and -offline fetches none. Without it a
+// published one that can't be fetched is a problem. Every other rule still
+// judges the document.
+func TestAModuleNobodyLookedAtIsAWarning(t *testing.T) {
+	t.Parallel()
+	const digest = "    digest: sha256:1f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a7988\n"
+	const file = companyYAML + "modules:\n  tracker:\n    version: 1.0.0\n" + digest +
+		"integrations:\n  tracker:\n    settings:\n      team: core\n"
+	// NOT A PUBLIC HOST, so a fetch is refused before anything is dialled.
+	published := strings.Replace(file, "    version:", "    source: 127.0.0.1/acme/tracker\n    version:", 1)
+	broken := func(doc string) string { return strings.Replace(doc, "llm: primary\n", "llm: nonexistent\n", 1) }
+	for name, c := range map[string]struct {
+		document string
+		flags    []string
+		problem  string
+		warning  string
+	}{
+		"added as a file":             {document: file, warning: "added as a file"},
+		"added as a file, offline":    {document: file, flags: []string{"-offline"}, warning: "added as a file"},
+		"published":                   {document: published, problem: "modules.tracker"},
+		"published, offline":          {document: published, flags: []string{"-offline"}, warning: "was not fetched"},
+		"offline, with another fault": {document: broken(published), flags: []string{"-offline"}, problem: "roles[0].llm"},
+		"added, with another fault":   {document: broken(file), problem: "roles[0].llm"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, raw, _ := validateJSON(t, c.document, c.flags...)
+			var problems []string
+			for _, p := range got.Problems {
+				problems = append(problems, p.Path)
+			}
+			if c.problem == "" && !got.Valid || c.problem != "" && !slices.Equal(problems, []string{c.problem}) {
+				t.Errorf("valid = %v with problems at %q, want one at %q: %s", got.Valid, problems, c.problem, raw)
+			}
+			warned := slices.ContainsFunc(got.Warnings, func(w config.Warning) bool {
+				return w.Path == "modules.tracker" && strings.Contains(w.Message, c.warning)
+			})
+			if c.warning != "" && !warned {
+				t.Errorf("no warning at modules.tracker saying %q: %s", c.warning, raw)
+			}
+		})
+	}
 }
 
 // THE -json PAYLOAD CARRIES A LOCATED, CLASSIFIED PROBLEM PER FAILURE, which is
