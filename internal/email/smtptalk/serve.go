@@ -17,9 +17,11 @@ import (
 type Server struct {
 	// Name is the host name it greets with and writes into every Received line.
 	Name string
-	// TLS is what it offers STARTTLS with. Nil offers none. A key in it that has somebody
-	// else sign keeps a time of its own and reports its own failures: neither the talk's
-	// context nor the error of [Server.Serve] knows of them.
+	// TLS is what it offers STARTTLS with. Nil offers none. A client that can't agree on it
+	// sends its message in the clear, so what is too strict here costs encryption (RFC 9325
+	// section 5.2). If the private key is a [crypto.Signer] that asks somebody else, that
+	// signer has to limit its own waiting and to report its own errors: the talk's context
+	// does not reach it, and [Server.Serve] only says that no encryption was agreed on.
 	TLS *tls.Config
 }
 
@@ -33,7 +35,9 @@ type Door interface {
 	Connect(ctx context.Context, client netip.Addr) Answer
 	// Mail is asked at MAIL FROM, with an envelope that has no recipient yet.
 	Mail(ctx context.Context, envelope Envelope) Answer
-	// Rcpt is asked at each RCPT TO. The zero address is <postmaster>, which RFC 5321
+	// Rcpt is asked about the first 100 recipients that a message names. It never hears of an
+	// address that mailtext refuses, nor again of one it has taken, in whatever case that is
+	// written ([mailtext.Address.Key]). The zero address is <postmaster>, which RFC 5321
 	// section 4.5.1 has every server take without a domain.
 	Rcpt(ctx context.Context, to mailtext.Address) Answer
 	// Message is handed the message, which is good until it returns. ONLY AN [io.EOF]
@@ -41,9 +45,11 @@ type Door interface {
 	// was not read to its end is not passed on. The context also ends when the client
 	// leaves before it has its answer, unless it has sent its next command already.
 	Message(ctx context.Context, envelope Envelope, message io.Reader) Answer
-	// Unheard says that the client did not get the answer of the last Message: it was
-	// gone, or heard something else because of what was wrong with the message. It may
-	// bring it again. The context does not end, so the Door sets its own time.
+	// Unheard says that the client did not get the answer of the last Message, as far as
+	// anybody can tell: it had closed its side, the answer could not be sent, or it heard
+	// something else because of what was wrong with the message. It may bring it again.
+	// NOTHING MAY REST ON THIS: a client that had sent its next command by then and has left
+	// is not noticed. The context does not end, so the Door sets its own time.
 	Unheard(ctx context.Context)
 }
 
@@ -58,8 +64,8 @@ type Envelope struct {
 	Encryption string
 	// From is the return address, and zero for the empty one that failure notices have.
 	From mailtext.Address
-	// To are the recipients the door took, in the client's order. One of them may stand
-	// there twice, and a zero one is <postmaster>.
+	// To are the recipients the door took, each once, in the client's order. A zero one is
+	// <postmaster>.
 	To []mailtext.Address
 }
 

@@ -92,4 +92,6 @@ release and so leave the promise above.
 5. To go further, repeat from the next release.
 
 Before step 4, run the new binary's `crewlet validate` on your configuration
-files: it tells you whether the new release accepts them.
+files: it tells you whether the new release accepts them. Add `-offline` where
+the registries your modules come from can't be reached: it checks everything but
+the modules.

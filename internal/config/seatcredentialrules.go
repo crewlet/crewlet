@@ -49,8 +49,6 @@ func seatFields(kind string) []seatField {
 			{"CLIENT_SECRET", false}, {"CLIENT_ID", false}}
 	case "github":
 		return []seatField{{"APP_KEY", false}, {"APP_WEBHOOK_SECRET", false}, {"APP_TOKEN", true}}
-	case "cloudflare":
-		return []seatField{{"API_TOKEN", true}}
 	case "digitalocean":
 		// RETIRED_TOKEN is a replaced or turned-off seat's token, kept only
 		// until Crewlet's revoke of it at DigitalOcean succeeds, and read by
@@ -122,14 +120,19 @@ func (c *Company) sealedOwners() map[string]string {
 
 // engineOnly is handle's sealed names that no tool reads ([seatField.tool]):
 // values the engine reads itself, from the role's credential position where
-// it has one.
-func engineOnly(handle string) map[string]bool {
+// it has one. At a module they are what waits for its vendor to end it.
+func (c *Company) engineOnly(handle string) map[string]bool {
 	out := map[string]bool{}
 	for _, kind := range SeatCredentialKinds() {
 		for _, f := range seatFields(kind) {
 			if !f.tool {
 				out[envref.SealedName(kind, f.name, handle)] = true
 			}
+		}
+	}
+	for _, name := range c.Connections() {
+		if d, ok := c.Connected(name); ok && d.Revokes() {
+			out[c.retired(name, handle)] = true
 		}
 	}
 	return out
@@ -232,7 +235,7 @@ func (c *Company) validateSeatCredentials(refs VariableReferences) error {
 		// A VALUE ONLY THE ENGINE READS (a replaced DigitalOcean token) is
 		// named nowhere but its own credential position: never a box, a
 		// tool or a setting.
-		mine, atPosition := engineOnly(own), map[string]int{}
+		mine, atPosition := c.engineOnly(own), map[string]int{}
 		for _, pos := range role.credentialPositions() {
 			for _, name := range envref.Names(pos.value) {
 				atPosition[name]++

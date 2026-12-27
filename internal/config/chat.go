@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -78,13 +79,17 @@ type chatVendor struct {
 	// howToDeclare is how an author declares it, for the refusal of a vendor
 	// backend with no vendor to talk to.
 	howToDeclare string
-	// title is how a sentence names the surface to a person.
+	chatSurface
+}
+
+// chatSurface is a chat of somebody else's that people are reached on, for the
+// advisory that names a person nobody can mention there
+// ([Company.unreachableWarnings]).
+type chatSurface struct {
+	// title is how a sentence names it to a person.
 	title string
-	// transport is the contact identity a person is reached at on this
-	// surface ([org.HumanContact.Identities]), and contactKey the key it is
-	// written under in a seat's `contact` — for the advisory that names a
-	// person nobody can mention here ([Company.unreachableWarnings]).
-	transport  org.Transport
+	// contactKey is where a seat's `contact` has the person's account there
+	// ([org.Identity.Key]).
 	contactKey string
 }
 
@@ -122,10 +127,26 @@ var chatVendors = []chatVendor{
 			return ""
 		},
 		howToDeclare: "integrations.slack, or a seat carrying its own Slack app",
-		title:        "Slack",
-		transport:    org.TransportSlack,
-		contactKey:   "slack_user_id",
+		chatSurface:  chatSurface{title: "Slack", contactKey: "slack_user_id"},
 	},
+}
+
+// chatSurfaces are the vendor chats this company is on: those of [chatVendors] it
+// declares, then each connected chat app whose module says how to name a person.
+func (c *Company) chatSurfaces() []chatSurface {
+	var out []chatSurface
+	for _, vendor := range chatVendors {
+		if vendor.declaredAt(c) != "" {
+			out = append(out, vendor.chatSurface)
+		}
+	}
+	apps := c.peopleApps()
+	for _, name := range c.Connections() {
+		if d, read := c.Connected(name); read && d.Category == module.CategoryChat && apps[name].Mention != nil {
+			out = append(out, chatSurface{title: apps[name].Title, contactKey: org.AccountKey(name)})
+		}
+	}
+	return out
 }
 
 // chatVendorNamed is the vendor chat surface called name, if it is one.

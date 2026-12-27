@@ -102,7 +102,6 @@ const (
 	LaneJira         Lane = "jira"
 	LaneConfluence   Lane = "confluence"
 	LaneSlack        Lane = "slack"
-	LaneCloudflare   Lane = "cloudflare"
 	LaneDigitalOcean Lane = "digitalocean"
 	LaneScaleway     Lane = "scaleway"
 	LaneAWS          Lane = "aws"
@@ -149,7 +148,7 @@ const (
 func Lanes() []Lane {
 	return []Lane{
 		LaneSlack, LaneJira, LaneConfluence,
-		LaneGitHub, LaneGitLab, LaneCloudflare, LaneDigitalOcean, LaneScaleway, LaneAWS, LaneGoogleCloud,
+		LaneGitHub, LaneGitLab, LaneDigitalOcean, LaneScaleway, LaneAWS, LaneGoogleCloud,
 		LaneSSH, LaneMetaAds, LaneAppStoreConnect, LaneAppleAds, LaneGoogleAnalytics, LaneAdMob, LaneAdSense,
 		LaneGoogleAds, LaneSearchConsole, LaneGooglePlay,
 	}
@@ -293,7 +292,7 @@ type Desired struct {
 	//   - gitlab: the access level integer (`30`), or `member_role:<id>` (Ultimate).
 	//   - confluence: the space role id, else the space permissions as sorted,
 	//     space-separated `<operation>:<target>` (`create:page read:space`).
-	//   - cloudflare `read`..`secure`; scaleway and aws `read`, `operate`,
+	//   - scaleway and aws `read`, `operate`,
 	//     `administer`; google_cloud `viewer`, `operator`, `administer`; ssh
 	//     `read`, `operate`. Unset reads as the first.
 	Level string `json:"level,omitempty"`
@@ -489,8 +488,8 @@ type Observed struct {
 	CredentialGone bool `json:"credential_gone,omitempty"`
 
 	// Retired is every credential the account still holds besides the sealed
-	// one, which a person deletes at the vendor ([OpRetire]). Nil where the
-	// vendor cannot tell.
+	// one, which a person deletes at the vendor or a step of the engine's ends there
+	// ([OpRetire]). Nil where nobody can tell.
 	Retired []Retired `json:"retired,omitempty"`
 
 	// CreatedAt is when this engine created the account.

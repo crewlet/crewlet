@@ -29,9 +29,9 @@ func TestTheCodeToolsAreOfferedWhereGitletIsServed(t *testing.T) {
 		t.Parallel()
 		e := newSandboxNode(t, parseCompany(t, gitletHostCompany))
 		if deps := CodeToolDeps(e); deps.Code == nil || deps.CloneURL == nil || deps.Requesters == nil ||
-			deps.Chart == nil || deps.Searcher == nil {
+			deps.Chart == nil || deps.Searcher == nil || deps.Connected == nil {
 			t.Fatalf("a node serving Gitlet offers no code tools, none decided again for whoever "+
-				"woke a turn, or no search: %+v", deps)
+				"woke a turn, no search, or none that knows the company's connections: %+v", deps)
 		}
 		for _, name := range append(builtin.CodeToolNames(), builtin.CodeSearchTool) {
 			if _, ok := e.Company().Tools.Lookup(name); !ok {

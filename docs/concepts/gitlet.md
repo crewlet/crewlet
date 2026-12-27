@@ -709,7 +709,8 @@ asked).
   owner's changes are kept by state, so an owner's are listed in a state, a
   repository, or a work item.
   - A work item is its identity across trackers, `<backend>:<id>`, such as
-    `native:<task id>`, which a change's row holds. The code tools also take a
+    `native:<task id>`, which a change's row holds; at an installed module the
+    backend is the connection's name. The code tools also take a
     Worklet item's key and resolve it; an identity (a Worklet task's id, bare or
     under `native:`) is listed as named, with no read of the tracker.
   - Order: a repository's by number; a reviewer's by the change's id (minted as

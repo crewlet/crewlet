@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
@@ -129,7 +130,7 @@ func TestEveryStepSequenceOpenCodePrintsReadsAsItsAnswer(t *testing.T) {
 			total := llm.Usage{Input: p.Usage.PromptTokens(in, cached, 0), Output: out, CacheRead: cached}
 
 			prov := &Provider{profile: p, harness: "opencode", key: "oc", model: "stub/stub-model", now: time.Now}
-			comp, err := prov.completion(t.Context(), "prompt", &rawResult{stdout: raw}, report)
+			comp, err := prov.completion(t.Context(), "prompt", &rawResult{Result: childrun.Result{Stdout: raw}}, report)
 			if err != nil {
 				t.Fatalf("the text function: %v", err)
 			}
@@ -151,7 +152,7 @@ func TestEveryStepSequenceOpenCodePrintsReadsAsItsAnswer(t *testing.T) {
 				t.Fatalf("the record's end told the host %d requests, want the one it showed", len(lastByID(turns)))
 			}
 			tprov := &Provider{profile: p, harness: "opencode", key: "oc", model: "stub/stub-model", now: time.Now}
-			tcomp, err := tprov.toolCompletion(t.Context(), &rawResult{stdout: raw}, report,
+			tcomp, err := tprov.toolCompletion(t.Context(), &rawResult{Result: childrun.Result{Stdout: raw}}, report,
 				&toolRun{reader: reader, connected: true}, true)
 			if err != nil {
 				t.Fatalf("the run with tools: %v", err)
@@ -238,7 +239,7 @@ func TestARemainderIsTheOneCountlessRequestsAlone(t *testing.T) {
 			}
 			reader.finish()
 			prov := &Provider{profile: p, harness: "opencode", key: "oc", model: "stub/stub-model", now: time.Now}
-			if _, err := prov.toolCompletion(t.Context(), &rawResult{stdout: strings.Join(c.lines, "\n") + "\n"},
+			if _, err := prov.toolCompletion(t.Context(), &rawResult{Result: childrun.Result{Stdout: strings.Join(c.lines, "\n") + "\n"}},
 				report, &toolRun{reader: reader, connected: true}, true); err != nil {
 				t.Fatalf("toolCompletion: %v", err)
 			}

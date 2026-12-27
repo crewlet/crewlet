@@ -100,7 +100,8 @@ func (f form) unanswered() []*module.Setting {
 }
 
 // keptReads is every value the engine keeps for f under a name of its own
-// making, at the connection it is kept for.
+// making, at the connection it is kept for. One that is issued is kept nowhere,
+// so nobody has to be told not to clear it out.
 func (f form) keptReads() []Reference {
 	var out []Reference
 	add := func(value string) {
@@ -120,18 +121,34 @@ func (f form) keptReads() []Reference {
 }
 
 // agentReads is what the engine keeps for the agent of this handle at the
-// connected modules, whether it is on there or not: the name each value is
-// under, and the connection it is of.
+// connected modules, or has issued, whether it is on there or not: the name each
+// value is under, and the connection it is of.
 func (c *Company) agentReads(handle string) map[string]string {
 	out := map[string]string{}
 	for _, name := range c.Connections() {
-		if d, ok := c.Connected(name); ok && d.Agent != nil {
-			for _, read := range (form{Party: &d.Agent.Party, space: c.space(name), agent: handle}).keptReads() {
-				out[read.Name] = name
+		d, ok := c.Connected(name)
+		if !ok || d.Agent == nil {
+			continue
+		}
+		for _, read := range (form{Party: &d.Agent.Party, space: c.space(name), agent: handle}).keptReads() {
+			out[read.Name] = name
+		}
+		for _, k := range d.Agent.Keeps {
+			if k.Issued != nil {
+				out[c.space(name).SecretName(k.Name, handle)] = name
 			}
+		}
+		if d.Revokes() {
+			out[c.retired(name, handle)] = name
 		}
 	}
 	return out
+}
+
+// retired is the name that what the agent with handle signed in with before at a
+// connection is sealed under, until its vendor has ended it.
+func (c *Company) retired(connection, handle string) string {
+	return c.space(connection).SecretName(module.RetiredField, handle)
 }
 
 // space is where the connection's own values are sealed.
@@ -269,18 +286,30 @@ func (f form) judgeLevel(p *problems) {
 	p.add(at(f.path, "level"), ErrUnknownValue, "%q is no level of %s: write %s", f.part.Level, f.module.Title, words.Or(known))
 }
 
-// takenPages are the well-formed names no connection has, and why: the page at
-// integrations/<name>, which would be its own, shows something else.
-var takenPages = map[string]string{
-	"google": "google is the page that the engine's own Google integrations share",
-	"store":  "store is where the Integrations page lists what there is to install",
-}
+// takenNames are the well-formed names no connection has, and why: the page at
+// integrations/<name>, which would be its own, shows something else, or the
+// engine's own events and work items go by the name.
+//
+// WHOSE A NAME IS DECIDES HOW IT IS READ. Under one of the engine's, a module's
+// parser would take the engine's place, a stranger's account would be read as an
+// agent's handle, and an app's item as a task of Worklet's.
+var takenNames = func() map[string]string {
+	names := map[string]string{
+		"google": "google is the page that the engine's own Google integrations share",
+		"store":  "store is where the Integrations page lists what there is to install",
+	}
+	for _, own := range []string{"access_review", "alarms", "artifact", "atlas_drift", "chat", "code", "native",
+		"page", "work"} {
+		names[own] = own + " is what the engine calls something of its own"
+	}
+	return names
+}()
 
 // IsConnectionName reports a name a connection to a module may have, so none of
 // the engine's own integrations'. Whether the company has made one under it is
 // [Company.Connected]'s to say.
 func IsConnectionName(name string) bool {
-	return module.IsName(name) && takenPages[name] == "" && !slices.Contains(integrationKeys(), name)
+	return module.IsName(name) && takenNames[name] == "" && !slices.Contains(integrationKeys(), name)
 }
 
 // judgeConnection holds a connection to what one may be called, and to a module
@@ -294,8 +323,8 @@ func (c *Company) judgeConnection(p *problems, name, named string) {
 	case !module.IsName(name):
 		p.add(path, ErrShape, "%q must be small letters, digits and single underscores, beginning with a letter, "+
 			"and at most %d characters", name, module.MaxName)
-	case takenPages[name] != "":
-		p.add(path, ErrConflict, "%s; call this connection something else", takenPages[name])
+	case takenNames[name] != "":
+		p.add(path, ErrConflict, "%s; call this connection something else", takenNames[name])
 	case !installed && named == "":
 		p.add(path, ErrUnknownValue, "%s is no integration of the engine's own, and no module is installed under "+
 			"that name. Install it under modules.%s, or name the module it connects under module", name, name)

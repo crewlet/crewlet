@@ -955,6 +955,19 @@ func TestAnAgentsLevelIsWhatItsAccountHas(t *testing.T) {
 	}
 }
 
+// THE FILE SAYS HOW A PERSON CHANGES A LEVEL where that is not a switch there: a token is
+// often made anew.
+func TestAPersonIsToldHowToChangeALevel(t *testing.T) {
+	t.Parallel()
+	s := newStaff(t)
+	s.definition = strings.Replace(deskLevels(t), "\nauth:\n", "\n    changes: {level: [\"Make a token for {level}, and paste it for {agent}\"]}\nauth:\n", 1)
+	s.user("pat-1", "U1", `, "roles": ["viewer"]`)
+	s.seal(adasToken, "pat-1")
+	s.sync(adaAnswers)
+	s.want("ada", "waiting: Its account has the level Read at Acme Desk, and you chose Answer. "+
+		"Make a token for Answer, and paste it for Ada, or choose its level here. as U1 ")
+}
+
 // A LEVEL AN UPDATE TOOK OUT OF THE MODULE IS NO LEVEL, and the agent waits for
 // another to be chosen.
 func TestALevelTheModuleHasNoMore(t *testing.T) {

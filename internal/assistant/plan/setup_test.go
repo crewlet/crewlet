@@ -12,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/atlassian"
-	"github.com/crewlet/crewlet/internal/cloudflare"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/digitalocean"
 	"github.com/crewlet/crewlet/internal/github"
@@ -127,16 +126,16 @@ func TestAStepMovesOnlyWithTheSetupOrThePerson(t *testing.T) {
 // this fails.
 func TestACredentialIsAHandOffAndCarriesNoValue(t *testing.T) {
 	t.Parallel()
-	const secret = "cloudflare-token-not-real"
-	reqs := cloudflare.Requirements(nil, nil)
+	const secret = "gitlab-token-not-real"
+	reqs := gitlab.Requirements(nil, nil)
 	for i := range reqs {
-		if reqs[i].Field == "api_token" {
+		if reqs[i].Field == "admin_token" {
 			reqs[i].Present, reqs[i].Stored = true, secret
 		}
 	}
-	card := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "cloudflare", Requirements: reqs,
-		Prepare: cloudflare.Guide().Prepare}})
-	s, ok := plan.Step(card, "api_token")
+	card := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "gitlab", Requirements: reqs,
+		Prepare: gitlab.Guide().Prepare}})
+	s, ok := plan.Step(card, "admin_token")
 	if !ok || s.Kind != wire.PlanHandOff || s.Value != "" || len(s.Copy) != 0 || s.State != wire.PlanDone {
 		t.Errorf("a saved token = %+v, want a hand-off that is done, with no value", s)
 	}
@@ -173,10 +172,10 @@ func TestTheLiveSetupOutranksAStoredCheck(t *testing.T) {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}
 
-	removed := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "cloudflare", Requirements: cloudflare.Requirements(nil, nil),
-		Prepare: cloudflare.Guide().Prepare}, State: assistantdomain.PlanState{Checks: map[string]wire.PlanCheck{
-		"api_token": {Outcome: wire.PlanCheckDone}}}})
-	if s, _ := plan.Step(removed, "api_token"); s.State == wire.PlanDone {
+	removed := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "gitlab", Requirements: gitlab.Requirements(nil, nil),
+		Prepare: gitlab.Guide().Prepare}, State: assistantdomain.PlanState{Checks: map[string]wire.PlanCheck{
+		"admin_token": {Outcome: wire.PlanCheckDone}}}})
+	if s, _ := plan.Step(removed, "admin_token"); s.State == wire.PlanDone {
 		t.Error("a token checked done and since removed reads done")
 	}
 }

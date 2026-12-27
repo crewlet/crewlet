@@ -233,7 +233,7 @@ func (p *Process) limit(c Command) error {
 		// itself would only have it send a signal, which Go passes over.
 		seconds := uint64((c.CPU + 2*time.Second - 1) / time.Second)
 		if err := unix.Prlimit(pid, unix.RLIMIT_CPU, &unix.Rlimit{Cur: seconds, Max: seconds}, nil); err != nil {
-			return fmt.Errorf("holding process %d to %d seconds of computing: %w", pid, seconds, err)
+			return fmt.Errorf("holding process %d to its time of computing: %w", pid, err)
 		}
 	}
 	var was unix.Rlimit

@@ -126,6 +126,11 @@ func parseManifest(where string, body []byte) (Manifest, error) {
 			"(%w); it was written by engine %s, so restore it with that build",
 			ErrIncompatible, ManifestName, err, versionOf(loose))
 	}
+	if len(m.Streams) > 0 && m.Positions == nil {
+		return Manifest{}, fmt.Errorf("%w: %s holds the fleet's streams but not where its nodes stood "+
+			"before they were copied (positions), so a restore could not tell what each had read; "+
+			"use another backup", ErrUnverified, where)
+	}
 	return m, nil
 }
 

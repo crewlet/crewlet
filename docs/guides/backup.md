@@ -113,6 +113,10 @@ The store carries a **position**: the replicated rows are derived from an ordere
 
 The manifest records the position **read from the copy itself**, not the live database: the checkpoint commits with the rows, so the position inside a file is the only one describing that file, and the applier ran throughout the copy. The hold and the assertion cover every registered domain, a domain at position zero included.
 
+It also keeps **where every node stood before the first copy** (`positions`), the nodes' rows in the positions register. The register is copied after the logs, so on a fleet that writes, its rows name records that the copied logs don't hold. Restored as they are, they would say that each node had read more than there is: a node would refuse its writes as if its log had lost records, and a [re-anchor](retention.md#re-anchoring-a-recreated-or-restored-log) would ask about a database that nobody replaced. So a restore puts the manifest's rows back, and a question that was open when the backup began is still open after it. A backup fails if the register doesn't answer. A row that can't be read fails nothing: the manifest names its node (`positions_unread`), the command says so, and a restore leaves the row to its node, which writes it again when it starts.
+
+What else the coordination store says of a log needs nothing in the manifest. A wake feed's mark, a node's backup point and a person's read cursor each say "everything up to here", so a restore brings the ones that name a place past a restored log's end back to that end. Otherwise they would count the records written after the restore: the trim would delete them as backed up, and nobody would see them as unread.
+
 **Every backup somebody asks for is audited.** Once the copy begins, the node writes a `backup_requested` event to its own event store: who asked (the token's name and the person it is bound to), which node, which directory, and whether it finished, a failed run included since it can leave files behind. A directory refused before the copy began (relative, longer than 1,024 bytes, which the fleet's backup register names and holds to a small record, not empty, or one the host cannot create or write because of the path itself) wrote nothing, answers `400`, and is not recorded. Everything else is recorded as a failed backup: one a disk had no room for (`507`), before it began or part-way, a disk that fails while the directory is prepared (`500`), and a refusal once part of the copy is in the directory. Filter the event log on `source=operator` to see it beside every other change a person made through the engine; see [the runtime audit](../reference/api-endpoints.md#the-runtime-audit-sourceoperator).
 
 ### From the dashboard
@@ -428,10 +432,14 @@ It restores, a line of progress for each step:
    every node would refuse to boot against the new one. The restore points the
    record at the configured store and says so, whether the record came back
    with the backup's streams or with the cluster's own restore.
-5. **The usage totals' epoch**: the restored [usage totals](operate.md#usage-totals)
+5. **What the coordination store counts of the logs**: a wake feed's mark, a
+   node's backup point or a person's read cursor past a log's end goes back to
+   that end ([why](#what-crewlet-backup-produces)), also after a cluster's own
+   restore.
+6. **The usage totals' epoch**: the restored [usage totals](operate.md#usage-totals)
    are the backup's, older than any reported since, so the restore mints them
    a new epoch in the coordination store and says so. Their source stays.
-6. **The store files**: each copied beside its destination, checked, opened,
+7. **The store files**: each copied beside its destination, checked, opened,
    then renamed into place with no stale `-wal` beside it. Then the marker is
    removed.
 
@@ -547,6 +555,54 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
   the usage log the copies are on a new generation and nothing is detected:
   the answers hold at the old largest totals, meter by meter, until the usage
   since passes them.
+- **Put back where every node stood**, before any node starts, with the
+  manifest's `positions` ([why](#what-crewlet-backup-produces)). A row
+  that nobody wrote since the backup began stays as it is: the time of its
+  write says whether a retired node came back. The row of a node that
+  `positions` doesn't name goes, since it was first written while the backup
+  ran, and so does one of `positions_unread` that can be read now:
+
+  ```sh
+  bucket=crewlet_statelog_positions
+  jq -c '.positions | to_entries[]' manifest.json | while read -r row; do
+    key=$(printf %s "$row" | jq -r .key)
+    now=$(nats kv get --raw "$bucket" "$key" </dev/null | jq -r .at)
+    [ "$now" = "$(printf %s "$row" | jq -r .value.at)" ] && continue
+    printf %s "$row" | jq -c '.value | del(.ack_within)' | nats kv put "$bucket" "$key"
+  done
+  nats kv ls "$bucket" | grep '^node\.' | while read -r key; do
+    jq -e --arg key "$key" '.positions[$key]' manifest.json >/dev/null && continue
+    nats kv get --raw "$bucket" "$key" </dev/null | jq -e .node_id >/dev/null 2>&1 &&
+      nats kv purge -f "$bucket" "$key" </dev/null
+  done
+  ```
+- **Hold the coordination store to the restored logs**, before any node
+  starts. It is copied after them, so a wake feed's mark, a node's backup point
+  or a person's read cursor can count records that no restored log holds, and
+  would then count the ones written after the restore. Each goes back to its
+  log's end:
+
+  ```sh
+  jq -c '.domains as $at | [.streams[] | select($at[.name])
+    | {(.name): [$at[.name].generation, .state.last_seq]}] | add' manifest.json >ends.json
+  held='def held($log): $ends[0][$log] as $end
+    | if $end == null or .[0] < $end[0] then . else [$end[0], ([.[1], $end[1]] | min)] end;'
+  hold() { # a bucket, its keys, and what to do with each value
+    nats kv ls "$1" | grep "$2" | while read -r key; do
+      was=$(nats kv get --raw "$1" "$key" </dev/null | jq -c .)
+      now=$(printf %s "$was" | jq -c --slurpfile ends ends.json "$held $3")
+      [ "$now" = "$was" ] || printf %s "$now" | nats kv put "$1" "$key"
+    done
+  }
+  hold crewlet_statelog_positions '^feedmark\.' '.stream as $log
+    | ([.generation, .floor] | held($log)) as $to | .generation = $to[0] | .floor = $to[1]'
+  hold crewlet_statelog_positions '^backup\.' '.streams |= with_entries(.key as $log
+    | ([.value.generation, .value.seq] | held($log)) as $to
+    | .value.generation = $to[0] | .value.seq = $to[1])'
+  hold crewlet_chat_reads '^chatread\.' 'def cursor: [(. / 1099511627776 | floor), . % 1099511627776]
+    | held("CREWLET_CHAT_LOG") | .[0] * 1099511627776 + .[1];
+    (.cursors[]?, .thread_cursors[]?) |= cursor'
+  ```
 - **Keep node identity.** An embedded member's replicas are placed by server
   name, the node's resolved id (`node.id`, else `CREWLET_NODE_ID`). A node
   restored under a fresh name is a new peer, its old replicas are orphaned, and

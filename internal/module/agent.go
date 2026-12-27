@@ -20,7 +20,19 @@ type Agent struct {
 	// person made its account and so has to delete it: "Its robot stays at Expo
 	// until you delete it there." Whoever turns one off reads it before.
 	Leaves string
+
+	// Revoke ends what an agent signed in with, at the vendor, when the agent is turned
+	// off or gets another: a person pasted it, and nobody else would think of it. It goes
+	// out with the very secrets it ends. Nil for a vendor that has no such request.
+	Revoke *Request
 }
+
+// RetiredField is what an agent signed in with before, until the vendor has ended it: a
+// name no setting of an agent's has where there is a [Agent.Revoke].
+const RetiredField = "retired"
+
+// Revokes reports whether the file says how what an agent signs in with is ended.
+func (d *Definition) Revokes() bool { return d.Agent != nil && d.Agent.Revoke != nil }
 
 // Box is what an agent's box gets, and only this agent's: a secret of the
 // company's never enters one (ADR-0102).
@@ -71,6 +83,11 @@ func (a at) agent() *Agent {
 	known["leaves"] = func(v at) {
 		g.Leaves = v.phrase(maxHint)
 		a.r.leaves = v
+	}
+	known["revoke"] = func(v at) {
+		g.Revoke, a.r.revoke = &Request{}, v
+		v.object(v.requestKeys(g.Revoke, spot{half: agentHalf}))
+		v.request(g.Revoke, agentHalf)
 	}
 	a.object(known)
 	if g.Leaves != "" && g.Access != nil && g.Access.By == ByProgram {

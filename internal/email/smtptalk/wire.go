@@ -41,11 +41,11 @@ type timed struct{ net.Conn }
 // SetWriteDeadline does nothing.
 func (timed) SetWriteDeadline(time.Time) error { return nil }
 
-// encrypt goes on over TLS. The new reader begins with nothing: what was read ahead
-// in the clear is no part of the encrypted talk.
+// encrypt goes on over TLS. What was read ahead in the clear is thrown away, since it is
+// no part of the encrypted talk.
 func (w *wire) encrypt(conn *tls.Conn) {
 	w.conn = conn
-	w.in = bufio.NewReaderSize(conn, maxLine)
+	w.in.Reset(conn)
 }
 
 // cut ends every read, now and later. A write keeps a moment, since what waits for a
@@ -102,6 +102,14 @@ func (w *wire) command() ([]byte, error) {
 		return nil, errBareLF
 	}
 	return line, nil
+}
+
+// early reports whether the other side has said more already. It looks for it on the
+// connection too: what was read ahead ends where a stranger can reckon that it will.
+func (w *wire) early() bool {
+	w.readUntil(time.Now().Add(lookTime))
+	_, err := w.in.Peek(1)
+	return err == nil
 }
 
 // watch calls gone if the other side leaves, until it is stopped, which it has to be

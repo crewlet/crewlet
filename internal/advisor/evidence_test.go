@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/advisor"
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -566,47 +567,54 @@ func TestARunStoppedForMemoryTwiceIsTheOwnersToSize(t *testing.T) {
 
 // ONLY THE POLL SETTLING SAYS THE WEBHOOK IS SILENT: a pull request the poll
 // settled after the webhook's newest is the owner's to look into, and a
-// delivery since clears it.
+// delivery since clears it. Each code host is judged by its own, and one whose
+// deliveries never settle anything is not silent.
 func TestOnlyThePollSettlingSaysTheWebhookIsSilent(t *testing.T) {
 	t.Parallel()
 	at := func(h int) time.Time { return time.Date(2026, 3, 6, h, 0, 0, 0, time.UTC) }
-	settled := func(polled, polledAt, delivered, deliveredAt int) []worklet.ChangeSettles {
-		var out []worklet.ChangeSettles
-		if polled > 0 {
-			out = append(out, worklet.ChangeSettles{Source: worklet.SettledByPoll, Count: polled, Newest: at(polledAt)})
-		}
-		if delivered > 0 {
-			out = append(out, worklet.ChangeSettles{Source: worklet.SettledByWebhook, Count: delivered,
-				Newest: at(deliveredAt)})
-		}
-		return out
+	polled := func(host string, n, h int) worklet.ChangeSettles {
+		return worklet.ChangeSettles{Host: host, Source: worklet.SettledByPoll, Count: n, Newest: at(h)}
 	}
-	silent := func(s []worklet.ChangeSettles) []advisor.Finding {
+	delivered := func(host string, n, h int) worklet.ChangeSettles {
+		return worklet.ChangeSettles{Host: host, Source: worklet.SettledByWebhook, Count: n, Newest: at(h)}
+	}
+	hosts := []codehost.Host{{Connection: "forge", Title: "Forge", Noun: "change", Tells: true},
+		{Connection: "forge_eu", Title: "Forge (forge_eu)", Noun: "change", Tells: true},
+		{Connection: "mute", Title: "Mute", Noun: "change"}}
+	silent := func(s ...worklet.ChangeSettles) []advisor.Finding {
 		var out []advisor.Finding
-		for _, f := range advisor.Detect(advisor.Evidence{Work: worklet.WorkPatterns{Settled: s}}, kindOf) {
+		ev := advisor.Evidence{Work: worklet.WorkPatterns{Settled: s}, CodeHosts: hosts}
+		for _, f := range advisor.Detect(ev, kindOf) {
 			if f.Class == advisor.ClassInboundSilent {
 				out = append(out, f)
 			}
 		}
 		return out
 	}
-	found := silent(settled(2, 9, 1, 8))
+	found := silent(delivered("forge", 1, 10), polled("forge", 1, 9), polled("forge_eu", 2, 9), delivered("forge_eu", 1, 8))
 	if len(found) != 1 {
-		t.Fatalf("the poll settled after the webhook's newest and raised %d findings, want one", len(found))
+		t.Fatalf("the poll settled after one host's newest delivery and raised %d findings, want that host's", len(found))
 	}
 	f := found[0]
 	if f.Actor != advisor.ActorOwner || f.Severity != advisor.SeverityCosts ||
-		f.Subject.Kind != advisor.SubjectIntegration || f.Subject.Name != "GitHub" ||
-		f.Fix.Kind != advisor.FixExternalStep || f.Fix.Setting != "github" || len(f.Evidence) != 2 {
-		t.Errorf("the finding is %+v, want the owner's external step on GitHub with its two counts", f)
+		f.Subject != (advisor.Subject{Kind: advisor.SubjectIntegration, Name: "Forge (forge_eu)"}) ||
+		f.Path != "integrations.forge_eu" || f.Item != "2 pull requests" || len(f.Evidence) != 2 ||
+		f.Fix.Kind != advisor.FixExternalStep || f.Fix.Setting != "forge_eu" ||
+		!strings.Contains(f.Fix.Sentence, "Open Forge (forge_eu)'s settings") {
+		t.Errorf("the finding is %+v, want the owner's external step at the silent host with its two counts", f)
+	}
+	if both := silent(polled("forge", 1, 9), polled("forge_eu", 1, 9)); len(both) != 2 {
+		t.Errorf("two silent hosts raised %d findings, want one each", len(both))
 	}
 	for name, s := range map[string][]worklet.ChangeSettles{
-		"a delivery since":               settled(2, 9, 1, 10),
-		"only deliveries":                settled(0, 0, 3, 9),
+		"a delivery since":               {polled("forge", 2, 9), delivered("forge", 1, 10)},
+		"only deliveries":                {delivered("forge", 3, 9)},
 		"nothing settled":                nil,
-		"a delivery at the same instant": settled(1, 9, 1, 9),
+		"a delivery at the same instant": {polled("forge", 1, 9), delivered("forge", 1, 9)},
+		"a host that never tells":        {polled("mute", 2, 9)},
+		"a host the company has no more": {polled("gone", 2, 9)},
 	} {
-		if got := silent(s); len(got) != 0 {
+		if got := silent(s...); len(got) != 0 {
 			t.Errorf("%s raised %+v", name, got)
 		}
 	}

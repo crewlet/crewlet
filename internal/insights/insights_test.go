@@ -301,7 +301,7 @@ func TestAnAtlasFindingMakesNoRecord(t *testing.T) {
 	}
 	findings := advisor.DetectAtlas(advisor.AtlasEvidence{Until: monday, Names: true, Interval: time.Hour,
 		View:    atlas.Fold([]atlas.Claim{service}, coord.LogAt(monday)),
-		Sources: []advisor.AtlasSource{{Kind: "cloudflare", Name: "Cloudflare", LastCompleteAt: at}}})
+		Sources: []advisor.AtlasSource{{Kind: "aws", Name: "AWS", LastCompleteAt: at}}})
 	if len(findings) == 0 {
 		t.Fatal("the atlas raised nothing to hold a record against")
 	}

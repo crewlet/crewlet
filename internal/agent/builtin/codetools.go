@@ -129,6 +129,11 @@ type CodeDeps struct {
 	// key nobody resolved.
 	Tasks TaskReader
 
+	// Connected says whether the company has a connection of that name to an
+	// installed module, whose items a change may carry ([CodeDeps.tracks]).
+	// Nil knows of none.
+	Connected func(name string) bool
+
 	// Closer is Worklet's writer FOR ONE ACTOR (the tracker's rule), through
 	// which code_merge_change's `close_task` closes a merged change's item as
 	// the caller who merged it. Set beside Tasks; nil closes none, and the
