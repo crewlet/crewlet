@@ -142,6 +142,7 @@ A node told to stop before it serves (a signal during the boot) answers a drain'
 | `POST /fleet/start/{node}` for this node, on `api.port` where that serves the API | [Starts the engine at once](#restarting-and-draining-a-node), for a token of the node's own that holds `admin`: `202`, and from then on every answer is a starting node's |
 | `POST /fleet/stop/{node}` for this node, likewise | The engine is tried no more: the node [is stopped](#while-a-node-is-stopped) |
 | `GET /fleet/settings/{node}` for this node, likewise | [The node's settings](#a-nodes-settings) |
+| `PATCH /fleet/settings/{node}` for this node, likewise | [Changes them](#changing-a-nodes-settings) and starts the engine at once, as `POST /fleet/start/{node}` does |
 | Anything else | What [a starting node](#while-a-node-is-starting) answers |
 
 `/health` says how many engines have failed in a row, since when, and when the next one starts. `version` is the release that failed:
@@ -200,6 +201,7 @@ A node that somebody [stopped](../guides/fleet.md#stopping-a-node-and-starting-i
 - **The `Retry-After` is a minute**, since nothing starts the node until somebody does.
 - **Who stopped it** is what only a token of the node's own that holds `admin` is told, in a refusal's `detail`.
 - **`POST /fleet/start/{node}` and `POST /fleet/restart/{node}` both start it**, and so does **Start now** on the page.
+- **`PATCH /fleet/settings/{node}` leaves it stopped**: its next start tries the change.
 
 ---
 
@@ -9698,8 +9700,8 @@ GET /fleet/settings/{node}[?defaults=false]
   },
   "effective": [
     {"path": "api.external_url", "value": "https://crewlet.example.com", "from": "file"},
-    {"path": "api.port", "value": 8000, "from": "default"},
-    {"path": "node.roles", "value": ["data", "ingress"], "from": "flag", "by": "-roles"}
+    {"path": "node.roles", "value": ["data", "ingress"], "from": "flag", "by": "-roles"},
+    {"path": "stream.replicas", "value": 1, "from": "default"}
   ],
   "refusal": {
     "error": "node_settings_managed",
@@ -9737,10 +9739,10 @@ GET /fleet/settings/{node}[?defaults=false]
 PATCH /fleet/settings/{node}?confirm={node}[&dry_run=true][&now=true][&force=true]
 Content-Type: application/merge-patch+json
 
-{"settings": {"node": {"max_concurrent": 4, "owner": null}}}
+{"settings": {"node": {"max_concurrent": 4}, "logging": {"level": null}}}
 ```
 
-[Change a node's settings file](../guides/node-settings.md#changing-a-setting) through any node. `settings` is a [JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396) of the `settings` that [the `GET`](#a-nodes-settings) answers: what is to change, `null` for what is to go, and a list as a whole. The node judges it, puts the changed file in the place of the old one and restarts. `crewlet fleet set` is a client.
+[Change a node's settings file](../guides/node-settings.md#changing-a-setting) through any node. `settings` is a [JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396) of the `settings` that [the `GET`](#a-nodes-settings) answers: what is to change, `null` for what is to go, and a list as a whole. The node judges it, puts the changed file in the place of the old one and restarts. While its engine is down, what stands in for it takes the change, at [the node's own address](#while-a-nodes-engine-cant-run) as well. `crewlet fleet set` is a client.
 
 | | |
 |---|---|
@@ -9749,18 +9751,19 @@ Content-Type: application/merge-patch+json
 | `now`, `force` | As for [a restart](#restarting-and-draining-a-node), but nothing forces a file on a node that wouldn't start with it |
 | `If-Match` | The `ETag` of the `GET` that the change was made from. Without it, or with `*`, the change is made to what the file holds by then |
 
-The answer is `202` where the node restarts with the changed file, and `200` for a check and for a change that changes nothing:
+The answer is `202` where the file was changed, and `200` for a check and for a change that changes nothing:
 
 ```json
 {
   "node": "node-b",
   "changed": true,
   "moves": [
-    {"path": "node.max_concurrent", "class": "open", "before": 2, "after": 4},
-    {"path": "node.owner", "class": "open", "before": "platform"}
+    {"path": "logging.level", "class": "open", "before": "debug"},
+    {"path": "node.max_concurrent", "class": "open", "before": 2, "after": 4}
   ],
   "warnings": [],
   "needs_keeping": false,
+  "tried_by": "restart",
   "away": {"node": "node-b", "reason": "restart", "state": "draining", "in_flight": 2}
 }
 ```
@@ -9770,7 +9773,8 @@ The answer is `202` where the node restarts with the changed file, and `200` for
 | `moves` | Every setting that comes to hold something else, by `path`: `before` and `after` as the file writes it, left out where it doesn't, a credential masked. `class` is `person` for one that only a person changes, and otherwise `open` |
 | `warnings` | What is worth knowing about the changed file, each with its `path`, its `message` and whether the change `introduced` it |
 | `needs_keeping` | Whether the node goes back to the file it had unless [somebody has it keep the change](#keeping-a-change-of-a-nodes-settings). Otherwise it keeps it once it is at work with it |
-| `away` | The node's entry in [`GET /fleet`](#get-fleet)'s `away`, `null` where it doesn't restart. What came of the change is then the `GET`'s `change` |
+| `tried_by` | What has the node try the changed file, left out where nothing changes. `restart`: it goes down and comes back with it. `start`: its engine can't run, and is started with it at once. `next_start`: it was stopped, stays so, and tries it once somebody starts it |
+| `away` | The node's entry in [`GET /fleet`](#get-fleet)'s `away`, `null` where nothing was done. What came of the change is then the `GET`'s `change` |
 
 **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are). [Some settings](../guides/node-settings.md#changing-a-setting) also take a person who is there, or a token of the node's own file: `403 unauthorized`, with their paths in `settings`.
 
@@ -9782,13 +9786,13 @@ The answer is `202` where the node restarts with the changed file, and `200` for
 | `409` | `node_settings_procedure` | [It takes more than a restart](../guides/node-settings.md#settings-that-take-more-than-a-restart): `settings` has the paths, and `detail` the page with the steps for each |
 | `409` | `node_settings_managed`, `node_settings_unwritable`, `node_settings_shared`, `node_settings_by_hand` | Crewlet can't change the file, for the reason the `GET` gives, or because of how it is written (`by_hand`), with an anchor for one. `change` is what to write there by hand: `give`, a piece of YAML, and `remove`, the paths to take out |
 | `409` | `node_settings_unreadable`, `node_settings_changing`, `node_settings_edited` | For the reason the `GET` gives |
-| `412` | `version_moved` | The node's settings aren't what `If-Match` names any more |
+| `412` | `version_moved` | The node's settings aren't what `If-Match` names any more, or somebody edited the file as the change was judged |
 | `413` | `body_too_large` | The body is over 256 KiB |
 | `415` | `unsupported_patch_media_type` | The body is another kind of patch |
 | `503` | `node_settings_undecided` | Whether Crewlet can change the file could not be told. It has `change` too |
 | `500` | `node_settings_failed` | Anything else |
 
-The rest is refused as [a restart](#restarting-and-draining-a-node) is, `node_needed` also where the node gives up a role that no other has. A node whose engine is stopped or can't run is `404 node_not_running`: change its file there.
+The rest is refused as [a restart](#restarting-and-draining-a-node) is, `node_needed` also where the node gives up a role that no other has. A node whose engine is down is held up by no other that is away, and by nothing the broker needs.
 
 ### Keeping a change of a node's settings
 
