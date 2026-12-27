@@ -144,7 +144,7 @@ func TestNoWebhookIsAskedForThatCouldNotBe(t *testing.T) {
 // what the check found, and that a program without an answer ends nothing else.
 func TestWhatAProgramFindsOfItsWebhookIsOnTheCard(t *testing.T) {
 	short := ask.CompanyAnswer{Found: []ask.Found{{Kind: integration.FindingCoveragePartial, Title: "Old tickets", Said: "Some are hidden."}}}
-	const at = "integrations.desk"
+	const at, stopped = "integrations.desk", "the desk answered 502."
 	for name, c := range map[string]struct {
 		says  ask.WebhookAnswer
 		fails error
@@ -159,7 +159,7 @@ func TestWhatAProgramFindsOfItsWebhookIsOnTheCard(t *testing.T) {
 		"something about it": {says: ask.WebhookAnswer{Found: []ask.Found{{Kind: integration.FindingApprovalRequired, Title: "Webhook waits", Said: "An owner has to confirm it.", Remedy: "Confirm it."}}},
 			want: integration.Finding{Kind: integration.FindingApprovalRequired, Subject: at, Title: "Webhook waits",
 				Detail: "An owner has to confirm it", Remedy: "Confirm it"}},
-		"no answer": {fails: errors.New("the desk answered 502."),
+		"no answer": {fails: errors.New(stopped),
 			want: integration.Finding{Kind: integration.FindingIngressPending, Subject: at, Title: "Webhook not settled",
 				Detail: "The Acme Desk module could not see to it that events arrive: the desk answered 502",
 				Remedy: "Wait for the next try, or check again"}},

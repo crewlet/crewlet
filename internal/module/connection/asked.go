@@ -42,8 +42,7 @@ func (c *Connection) registered(ctx context.Context, p Pass) ([]integration.Find
 	err := c.keeping(ctx, p, func(keep ask.Keeper) (err error) {
 		answer, err = p.Asker.KeepWebhook(ctx, p.PublicURL+c.Inbound(""), keep)
 		if run, ok := errors.AsType[*host.RunError](err); ok {
-			failed = run
-			return nil
+			failed, err = run, nil
 		}
 		return err
 	})

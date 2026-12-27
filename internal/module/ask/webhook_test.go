@@ -99,7 +99,10 @@ func TestASecretIsWrittenAsItsPlaceNeedsIt(t *testing.T) {
 			var got string
 			b.answer = func(_ http.ResponseWriter, r *http.Request) {
 				body, err := io.ReadAll(r.Body)
-				if got, err = c.read(string(body)); err != nil {
+				if err == nil {
+					got, err = c.read(string(body))
+				}
+				if err != nil {
 					t.Error(err)
 				}
 			}
