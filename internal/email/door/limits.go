@@ -31,17 +31,22 @@ const (
 	maxWrong = 5
 )
 
-// How long a message may take, from its last byte on.
+// How long a client waits for an answer.
 const (
-	// clockTime is the time for all of it. RFC 5321 has the other server wait ten minutes
-	// (section 4.5.3.2.6), but Postal and mox hang up after 30 seconds.
+	// answerTime is the longest wait for each answer before the text. What is asked for one
+	// stands in this server's memory and its database, so whatever takes longer hangs, and a
+	// connection that waits for it is one of maxConnections.
+	answerTime = 5 * time.Second
+	// clockTime is the time for a message, from its last byte to its answer. RFC 5321 has the
+	// other server wait ten minutes (section 4.5.3.2.6), but Postal and mox hang up after 30
+	// seconds.
 	clockTime = 25 * time.Second
+	// saveTime is the end of the clock, in which nothing is asked any more and the message is
+	// saved. The broker gives a record up after five seconds.
+	saveTime = 5 * time.Second
 	// wordTime is how long the door waits for the check. Two models, one after the other,
 	// need three to six seconds: measured on 27 December 2026.
 	wordTime = 15 * time.Second
-	// saveTime is what is kept of the clock for saving the message, which has the rest of it
-	// as well. The broker gives a record up after five seconds.
-	saveTime = 5 * time.Second
 	// checkTime is how long a check may take, whether the door still waits for it or not:
 	// what one closed question to a model has everywhere in the engine.
 	checkTime = 90 * time.Second

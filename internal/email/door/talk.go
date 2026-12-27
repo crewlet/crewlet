@@ -74,6 +74,11 @@ func (t *Talk) say(v verdict) smtptalk.Answer {
 // begin reads the settings anew.
 func (t *Talk) begin() { t.domain, t.contact = t.door.asks.Domain(), t.door.asks.Contact() }
 
+// soon is a context for one answer before the text.
+func soon(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeoutCause(ctx, answerTime, errClock)
+}
+
 // open is whether an email may come at this moment.
 func (d *Door) open(ctx context.Context) verdict {
 	if d.asks.Company.Now(ctx).Code != yes {
@@ -85,6 +90,8 @@ func (d *Door) open(ctx context.Context) verdict {
 // Connect is asked before the greeting.
 func (t *Talk) Connect(ctx context.Context, client netip.Addr) (said smtptalk.Answer) {
 	defer t.contain(&said)
+	ctx, stop := soon(ctx)
+	defer stop()
 	t.begin()
 	return t.say(t.connect(ctx, client))
 }
@@ -114,6 +121,8 @@ func (t *Talk) connect(ctx context.Context, client netip.Addr) verdict {
 // Mail is asked at MAIL FROM, which begins a message.
 func (t *Talk) Mail(ctx context.Context, envelope smtptalk.Envelope) (said smtptalk.Answer) {
 	defer t.contain(&said)
+	ctx, stop := soon(ctx)
+	defer stop()
 	t.begin()
 	t.helo, t.from, t.to = envelope.Helo, envelope.From, nil
 	if v := t.door.open(ctx); v.stands() {
@@ -125,6 +134,8 @@ func (t *Talk) Mail(ctx context.Context, envelope smtptalk.Envelope) (said smtpt
 // Rcpt is asked at each RCPT TO, and is the last question before the text.
 func (t *Talk) Rcpt(ctx context.Context, to mailtext.Address) (said smtptalk.Answer) {
 	defer t.contain(&said)
+	ctx, stop := soon(ctx)
+	defer stop()
 	target, v := t.recipient(ctx, to)
 	if !v.stands() {
 		t.to = append(t.to, recipient{address: to, target: target})

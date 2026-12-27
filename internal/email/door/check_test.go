@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -186,36 +187,33 @@ func TestTheClockRunsFromTheLastByte(t *testing.T) {
 	}
 	for _, c := range []struct {
 		what  string
-		hangs func(*world)
+		hangs func(*world, *Door)
 		want  Outcome
 		after time.Duration
 	}{
-		{"the process that proves", func(w *world) { w.prove = hangs }, LaterServer, 25 * time.Second},
-		{"the process that reads", func(w *world) { w.read = hangs }, LaterServer, 25 * time.Second},
-		{"the same behind a slow disk", func(w *world) { w.keep, w.read = takes(9*time.Second), hangs }, LaterServer, 25 * time.Second},
-		{"a model", func(w *world) { w.takes(time.Hour, email.WordFine) }, LaterWord, 15 * time.Second},
-		{"a model behind a slow DNS server", func(w *world) {
+		{"the disk that keeps it", func(w *world, _ *Door) { w.keep = hangs }, LaterServer, 20 * time.Second},
+		{"the process that proves", func(w *world, _ *Door) { w.prove = hangs }, LaterServer, 20 * time.Second},
+		{"the process that reads", func(w *world, _ *Door) { w.read = hangs }, LaterServer, 20 * time.Second},
+		{"the same behind a slow disk", func(w *world, _ *Door) { w.keep, w.read = takes(9*time.Second), hangs }, LaterServer, 20 * time.Second},
+		{"a model", func(w *world, _ *Door) { w.takes(time.Hour, email.WordFine) }, LaterWord, 15 * time.Second},
+		{"a model behind a slow DNS server", func(w *world, _ *Door) {
 			w.prove = takes(9 * time.Second)
 			w.takes(time.Hour, email.WordFine)
-		}, LaterWord, 20 * time.Second}, // of which five are for saving
-		{"a DNS server that took it all", func(w *world) {
-			w.prove = takes(22 * time.Second)
-			w.takes(time.Second, email.WordFine)
-		}, LaterWord, 22 * time.Second},
-		{"the book", func(w *world) { w.take = takeHangs }, LaterBook, 25 * time.Second},
-		{"the book behind a slow DNS server", func(w *world) {
-			w.prove, w.take = takes(23*time.Second), takeHangs
-			w.standing(func(s *email.Standing) { s.Word = email.WordFine })
-		}, LaterBook, 28 * time.Second},
-		{"the book, which is to have a line", func(w *world) {
-			w.message.Header.ListID, w.take = "news", takeHangs
-		}, Bulk, 5 * time.Second},
+		}, LaterWord, 20 * time.Second},
+		{"the book", func(w *world, _ *Door) { w.take = takeHangs }, LaterBook, 25 * time.Second},
+		{"the book, late", func(w *world, d *Door) {
+			w.learns(d, email.WordFine)
+			w.prove, w.take = takes(19*time.Second), takeHangs
+		}, LaterBook, 25 * time.Second},
+		{"the book, which is to have a line", func(w *world, _ *Door) {
+			w.prove, w.message.Header.ListID, w.take = takes(19*time.Second), "news", takeHangs
+		}, Bulk, 24 * time.Second},
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				w := newWorld(t)
-				c.hangs(w)
 				d, v := w.door(), letterTo("maya")
+				c.hangs(w, d)
 				const slow = 10 * time.Minute
 				text := v.text
 				v.text = readerFunc(func(into []byte) (int, error) {
@@ -233,6 +231,24 @@ func TestTheClockRunsFromTheLastByte(t *testing.T) {
 					t.Errorf("the client heard %v after the last byte, want %v", heard.after-slow, c.after)
 				}
 			})
+		})
+	}
+}
+
+// TestNobodyWaitsLongBeforeTheText: a part of the engine that hangs there keeps a client, and
+// with him a connection, for five seconds and not until the talk is over.
+func TestNobodyWaitsLongBeforeTheText(t *testing.T) {
+	honest := newWorld(t)
+	honest.hears(brings(honest.door(), letterTo("maya")), Accepted)
+	before := honest.asked[:slices.Index(honest.asked, "keep")]
+	for i, question := range before {
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorld(t)
+			w.at, w.trouble = i+1, func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+			heard := <-comes(w.door(), letterTo("maya"))
+			if heard.Code < 400 || heard.Code >= 500 || heard.after != 5*time.Second {
+				t.Errorf("without an answer to question %d, %s, the client hears %d after %v", i+1, question, heard.Code, heard.after)
+			}
 		})
 	}
 }

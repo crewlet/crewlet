@@ -15,8 +15,8 @@ import (
 	"github.com/crewlet/crewlet/internal/panics"
 )
 
-// errClock is a message for which clockTime is over.
-var errClock = errors.New("the message took longer than there is time for")
+// errClock is that the time for an answer is over.
+var errClock = errors.New("it took longer than there is time for")
 
 // isLeft is whether nobody waits for an answer any more: the sender left, or the talk was
 // told to end.
@@ -70,22 +70,30 @@ func (d *Door) enter(ctx context.Context, a email.Arrival, most time.Duration) (
 // arriving is a text on its way in. It keeps how that ended, and when.
 type arriving struct {
 	io.Reader
-	end error // [io.EOF] where nothing is missing
-	at  time.Time
+	over func() // called when it has ended
+	end  error  // [io.EOF] where nothing is missing
+	at   time.Time
 }
 
 func (a *arriving) Read(into []byte) (int, error) {
 	count, err := a.Reader.Read(into)
 	if err != nil && a.end == nil {
 		a.end, a.at = err, time.Now()
+		a.over()
 	}
 	return count, err
 }
 
 // message is what becomes of the text.
 func (t *Talk) message(ctx context.Context, text io.Reader) verdict {
-	d, coming := t.door, &arriving{Reader: text}
-	file, err := d.asks.Mail.Keep(ctx, t.client, coming)
+	d := t.door
+	// THE CLOCK BEGINS BEHIND THE LAST BYTE, or whoever sends one a second has it run out. It
+	// runs too while the file that the text went into is still not done.
+	const asking = clockTime - saveTime
+	keeping, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	coming := &arriving{Reader: text, over: func() { time.AfterFunc(asking, func() { stop(errClock) }) }}
+	file, err := d.asks.Mail.Keep(keeping, t.client, coming)
 	if err == nil {
 		defer func() { _ = file.Close() }()
 	}
@@ -98,11 +106,10 @@ func (t *Talk) message(ctx context.Context, text io.Reader) verdict {
 	if err != nil {
 		return d.failed(ctx, LaterServer, err)
 	}
+	ctx, done := context.WithDeadlineCause(ctx, coming.at.Add(asking), errClock)
+	defer done()
 
-	// The clock and the place begin AFTER THE LAST BYTE, or whoever sends a byte a second
-	// has the one run out and keeps the others from the other.
-	ctx, stop := context.WithDeadlineCause(ctx, coming.at.Add(clockTime), errClock)
-	defer stop()
+	// The place begins there too, or slow texts would hold all of them.
 	place, _ := d.places.enter(t.network)
 	if place == nil {
 		return verdict{Outcome: LaterPlace}
@@ -254,7 +261,7 @@ func (d *Door) take(ctx context.Context, a email.Arrival, as Outcome) verdict {
 	closed := d.open(ctx)
 	a.Gone = closed.stands() || ctx.Err() != nil
 	end, _ := ctx.Deadline()
-	standing, failed := d.enter(ctx, a, max(saveTime, time.Until(end))) // a long one takes its time
+	standing, failed := d.enter(ctx, a, max(0, time.Until(end))+saveTime)
 	switch {
 	case closed.stands():
 		return closed
@@ -314,8 +321,7 @@ func (d *Door) ask(ctx context.Context, a email.Arrival, place *place) (email.Wo
 	if k == nil {
 		return "", nil
 	}
-	end, _ := ctx.Deadline()
-	return d.checks.wait(ctx, k, min(wordTime, time.Until(end)-saveTime))
+	return d.checks.wait(ctx, k, wordTime)
 }
 
 // check gets the word about an email for all who wait for it. It is what puts it into the
