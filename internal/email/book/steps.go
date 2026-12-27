@@ -715,7 +715,7 @@ func (d *decision) endTry(r *Row, by string, o email.Outcome) error {
 }
 
 func (d *decision) endTold(r *Row, o email.Outcome) error {
-	if o.State != r.State || r.AtRest() {
+	if o.State != r.State || !d.l.due(*r) { // Another server has told it.
 		return email.ErrLost
 	}
 	if r.State != email.StateRewrite {
