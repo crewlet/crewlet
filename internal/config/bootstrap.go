@@ -1015,8 +1015,8 @@ func (n *Node) validate(path Path) error {
 	if n.MaxConcurrent < 0 {
 		p.add(at(path, "max_concurrent"), ErrOutOfRange,
 			"must be 0 (the engine default) or a positive number of turns, "+
-				"got %d: there is no \"unbounded\"; write a large number for "+
-				"effectively no limit", n.MaxConcurrent)
+				"got %d: there is no \"unbounded\", since the node keeps "+
+				"memory for each turn", n.MaxConcurrent)
 	}
 
 	p.wrap(n.Boxes.validate(at(path, "boxes")))

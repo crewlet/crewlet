@@ -101,7 +101,7 @@ type verified struct {
 
 // Options wire the receiver.
 //
-// Secrets, Publisher, Claims, Configured and AppFlow are
+// Secrets, Publisher, Claims, Configured, SettingsAt and AppFlow are
 // REQUIRED, and [New] refuses a missing one by name. The API mounts this beside
 // an engine that supplies every one, so a nil is a wiring mistake, and a
 // receiver that quietly did less around it (refusing every delivery, recording
@@ -164,6 +164,11 @@ type Options struct {
 	// with, so it answers 503 and the provider retries.
 	Configured func() bool
 
+	// SettingsAt is when the settings this node runs were activated, zero
+	// where no activation named them. Every accepted delivery carries it
+	// (types.RawWebhook.SettingsAt).
+	SettingsAt func() time.Time
+
 	// Now is injectable so a test can pin the replay windows.
 	Now func() time.Time
 
@@ -188,6 +193,7 @@ type Receiver struct {
 	publisher  queue.Publisher
 	claims     coord.Claims
 	configured func() bool
+	settingsAt func() time.Time
 	now        func() time.Time
 	forge      *forgeVerifier
 	cloudIDs   CloudIDSource
@@ -224,6 +230,7 @@ func New(opts Options) (*Receiver, error) {
 		{"Publisher", opts.Publisher == nil},
 		{"Claims", opts.Claims == nil},
 		{"Configured", opts.Configured == nil},
+		{"SettingsAt", opts.SettingsAt == nil},
 		{"AppFlow", opts.AppFlow == nil},
 		{"CloudIDs", opts.CloudIDs == nil},
 		{"Modules.Place", opts.Modules.Definition != nil && opts.Modules.Place == nil},
@@ -251,6 +258,7 @@ func New(opts Options) (*Receiver, error) {
 		memory:        opts.Deliveries,
 		appNoted:      map[string]time.Time{},
 		configured:    opts.Configured,
+		settingsAt:    opts.SettingsAt,
 		now:           opts.Now,
 		cloudIDs:      opts.CloudIDs,
 		modules:       opts.Modules,
@@ -505,6 +513,7 @@ func (r *Receiver) accept(w http.ResponseWriter, req *http.Request, v verified, 
 		BodyRaw:          d.raw,
 		Handle:           d.handle,
 		ForgeAtlassianID: d.forgeID,
+		SettingsAt:       r.settingsAt(),
 	}, trace)
 	ev.Source = d.source
 

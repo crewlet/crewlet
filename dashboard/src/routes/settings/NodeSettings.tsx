@@ -63,6 +63,7 @@ import {
 } from "~/lib/nodeSettingChange.ts";
 import {
   fileGives,
+  NODE_SETTING_SEARCH,
   OTHER_SETTINGS,
   SETTING_GROUPS,
   settingCard,
@@ -184,7 +185,7 @@ function Settings({
   onTold: (by?: AwayNode) => void;
 }) {
   const nav = useNavigator();
-  const [q, setQ] = useParam("q", "");
+  const [q, setQ] = useParam(NODE_SETTING_SEARCH, "");
   const [show] = useParam("show", "here" satisfies Shown);
   const [staged, setStaged] = useDraftState<Staged>({});
   const [reviewing, setReviewing] = useState(false);
@@ -318,7 +319,8 @@ function Settings({
         onClear={() => setStaged({})}
         labels={{
           count: (n) => plural(n, "change"),
-          cleared: "Changes discarded",
+          // Said once none is left: they may have been made as well as discarded.
+          cleared: "No changes left to make",
           clear: "Discard",
           label: "Changes not made yet",
         }}

@@ -300,7 +300,7 @@ func newConfigSurface(t *testing.T, writers ...string) configFixture {
 			return nil, nil
 		},
 		CompanyWriters: writers, Node: thisNode,
-		Modules: moduletest.Packages{moduletest.Digest: moduletest.Desk, postedDigest: posted},
+		Modules: moduletest.Packages{moduletest.Digest: moduletest.Desk, postedDigest: posted, companysOnlyDigest: companysOnly},
 		Now:     func() time.Time { return pinned },
 	})
 	if err != nil {

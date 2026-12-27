@@ -11,6 +11,9 @@ import type { NodeSettingInForce, SETTING_SOURCES } from "~/contract/nodeSetting
 import { fmtSetting, REDACTED } from "~/lib/format.ts";
 import { FROM_NODE_FILE } from "~/lib/nodeFile.ts";
 
+/** The address key of the page's search, by which a link opens it on one setting. */
+export const NODE_SETTING_SEARCH = "q";
+
 /** One card of a node's settings. */
 export interface NodeSettingGroup {
   readonly key: string;

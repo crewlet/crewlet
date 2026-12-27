@@ -252,7 +252,8 @@ func RenderNodeRefusal(node string, err error) (FleetRefusal, bool) {
 		return refuse(http.StatusNotFound, httpjson.CodeNodeNotRunning, err.Error(),
 			"name a node that runs, or ask again once this one is back")
 	case errors.Is(err, engine.ErrNodeStarting):
-		return refuse(http.StatusConflict, httpjson.CodeNodeStarting, err.Error(), "ask again once it has started")
+		return refuse(http.StatusConflict, httpjson.CodeNodeStarting, err.Error(),
+			"ask again once it has started, or once this start has failed")
 	case errors.Is(err, engine.ErrNodeRestarting):
 		return refuse(http.StatusConflict, httpjson.CodeNodeRestarting, err.Error(), "ask again once it is back")
 	case errors.Is(err, engine.ErrNodeRunning):

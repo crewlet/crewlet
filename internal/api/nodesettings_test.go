@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -113,6 +115,33 @@ func TestTheSettingsThereAreSayWhatAChangeOfOneHasToBe(t *testing.T) {
 	} {
 		if got := said[want["path"]]; !reflect.DeepEqual(got, want) {
 			t.Errorf("%v is answered as %v, want %v", want["path"], got, want)
+		}
+	}
+}
+
+// A SETTING IS FOUND BY WHAT IT IS CALLED AND BY WHAT IT DOES, by every word of what is looked for and in either case. What
+// nothing is about is answered with no setting, which a client reads as one.
+//
+// Mutations: take one word of them for enough; look at the names alone, or at what they do alone; tell the cases apart;
+// answer null for none.
+func TestASettingIsFoundByItsNameAndByWhatItDoes(t *testing.T) {
+	t.Parallel()
+	b := closedPosture()
+	a := newApp(t, api.Options{Bootstrap: &b})
+	for q, want := range map[string][]any{
+		"max_open_conns":          {"store.max_open_conns"},
+		"Readers of the DATABASE": {"store.max_open_conns"},
+		"logging rotated":         {"logging.file.max_backups"},
+		"sails":                   {},
+	} {
+		status, body := getAs(t, a, "/fleet/settings?q="+url.QueryEscape(q))
+		rows, listed := body["settings"].([]any)
+		found := []any{}
+		for _, row := range rows {
+			found = append(found, row.(map[string]any)["path"])
+		}
+		if status != http.StatusOK || !listed || !slices.Equal(found, want) {
+			t.Errorf("%q finds %v (%d), want %v", q, found, status, want)
 		}
 	}
 }
