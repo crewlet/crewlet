@@ -168,7 +168,7 @@ func base(s string) (string, error) {
 	case u.User != nil, u.RawQuery != "" || u.ForceQuery, u.Fragment != "":
 		return "", errors.New("is more than an address: it has a user, a query or a fragment")
 	}
-	return strings.TrimRight(u.Scheme+"://"+u.Host+u.EscapedPath(), "/"), nil
+	return strings.TrimRight(u.Scheme+"://"+strings.ToLower(u.Host)+u.EscapedPath(), "/"), nil
 }
 
 // hostIn is the host at the front of an address without its scheme.
@@ -317,6 +317,25 @@ func (p *Party) asked(s *Setting, stored Values) (bool, error) {
 		return false, err
 	}
 	answer, _ := scalarText(on)
+	return slices.Contains(s.Only.Is, answer), nil
+}
+
+// Served reports whether agents have the vendor's server s, by the answer that it rests on,
+// which values gives as [Definition.Value] has it.
+func (d *Definition) Served(s *Server, values Values) (bool, error) {
+	if s.Only == nil {
+		return true, nil
+	}
+	v, ok, err := values(s.Only.Setting)
+	if err != nil || !ok {
+		return false, err
+	}
+	answer, _ := scalarText(v)
+	if on, _ := d.Find(s.Only.Setting); on != nil && on.Kind == SettingURL {
+		if answer, err = base(answer); err != nil {
+			return false, err
+		}
+	}
 	return slices.Contains(s.Only.Is, answer), nil
 }
 

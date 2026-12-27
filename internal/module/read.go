@@ -59,6 +59,7 @@ type reader struct {
 
 	uses     []use
 	outgoing []outgoing
+	served   []served
 	fills    []fill
 	answers  []answered
 	probes   []probing

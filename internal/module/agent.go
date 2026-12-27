@@ -64,6 +64,11 @@ type Server struct {
 	Name string
 	URL  Template
 	As   string
+
+	// Only is the answer under which agents have it, to the setting in this place
+	// (`company.url`), and nil where they always do: a vendor may run it for its own
+	// cloud alone, and a company's own installation has none.
+	Only *Only
 }
 
 const (
@@ -172,6 +177,11 @@ func (a at) server(name string) Server {
 	a.object(keys{
 		"url": func(v at) { srv.URL = v.address(spot{half: agentHalf, optional: true}) },
 		"as":  func(v at) { srv.As = v.phrase(MaxName) },
+		"only": func(v at) {
+			if srv.Only = v.only(); srv.Only != nil {
+				v.r.served = append(v.r.served, served{at: v, only: srv.Only})
+			}
+		},
 	}, "url")
 	a.r.outgoing = append(a.r.outgoing, outgoing{at: a, half: agentHalf, as: srv.As, host: hostOf(srv.URL)})
 	return srv

@@ -97,6 +97,12 @@ type outgoing struct {
 	request *Request
 }
 
+// served is what one of the vendor's own servers rests on.
+type served struct {
+	at   at
+	only *Only
+}
+
 // fill is a kept value something brings.
 type fill struct {
 	at     at
@@ -192,6 +198,7 @@ func (r *reader) settle(d *Definition) {
 	}
 	r.settleProgram(d)
 	r.settleOutgoing(d, perAgent)
+	r.settleServed(values)
 	r.settleTools(d)
 	r.settleProbes(d, values)
 	r.settlePages(d, values)
@@ -248,18 +255,59 @@ func (r *reader) declare(h half, p *Party) map[string]*held {
 			continue
 		}
 		out[only.Setting].used = true
-		switch s := p.Settings[on]; {
-		case s.Kind == SettingToggle:
-			if slices.ContainsFunc(only.Is, func(v string) bool { return v != "true" && v != "false" }) {
-				here.fail("is asked only under an answer %q does not have: it is true or false", s.Name)
-			}
-		case s.Kind != SettingChoice:
-			here.fail("is asked only under %q, which is neither a choice nor a toggle", s.Name)
-		case slices.ContainsFunc(only.Is, func(v string) bool { return !s.has(v) }):
-			here.fail("is asked only under an answer that is none of %q's options", s.Name)
+		if why := p.Settings[on].never(only.Is); why != "" {
+			here.fail("is asked only under %s", why)
 		}
 	}
 	return out
+}
+
+// never is which of these answers s never has, in words, and empty where it can have each.
+func (s *Setting) never(answers []string) string {
+	switch {
+	case s.Kind == SettingToggle:
+		if slices.ContainsFunc(answers, func(v string) bool { return v != "true" && v != "false" }) {
+			return fmt.Sprintf("an answer %q does not have: it is true or false", s.Name)
+		}
+	case s.Kind != SettingChoice:
+		return fmt.Sprintf("%q, which is neither a choice nor a toggle", s.Name)
+	case slices.ContainsFunc(answers, func(v string) bool { return !s.has(v) }):
+		return fmt.Sprintf("an answer that is none of %q's options", s.Name)
+	}
+	return ""
+}
+
+// settleServed holds what the vendor's servers rest on to the settings there are. AN
+// ADDRESS IS ONE OF THEM HERE, which it is not for another setting: a form would have to
+// tell one address from another while it is typed.
+func (r *reader) settleServed(values map[half]map[string]*held) {
+	for _, s := range r.served {
+		of, name, _ := strings.Cut(s.only.Setting, ".")
+		var v *held
+		for h, all := range values {
+			if h.String() == of {
+				v = all[name]
+			}
+		}
+		if v == nil || v.setting == nil {
+			s.at.fail("rests on %q, which is no setting: name one as company.<name> or agent.<name>", s.only.Setting)
+			continue
+		}
+		v.used = true
+		if v.setting.Kind != SettingURL {
+			if why := v.setting.never(s.only.Is); why != "" {
+				s.at.fail("rests on %s", why)
+			}
+			continue
+		}
+		for i, answer := range s.only.Is {
+			address, err := base(answer)
+			if err != nil {
+				s.at.fail("rests on %q, which %s", answer, err)
+			}
+			s.only.Is[i] = address
+		}
+	}
 }
 
 // noSecret is what is wrong with a place that something is signed under.
