@@ -72,9 +72,6 @@ type Row struct {
 	// address that brought the email.
 	New bool `json:"new,omitempty"`
 	SPF bool `json:"spf,omitempty"`
-	// BeganAt is when the run that wrote it began, and Call the call that wrote its words.
-	BeganAt int64  `json:"began_at,omitempty"`
-	Call    string `json:"call,omitempty"`
 
 	// The keyed hashes it is found by ([book.Keys]), and Ref in the clear.
 	SameKey    string `json:"same_key,omitempty"`
@@ -200,7 +197,7 @@ func split(r book.Row) (Row, private) {
 			Copies: r.Copies, Leaving: r.Leaving,
 		},
 		Thread: idText(r.Thread), Answers: idText(r.Answers), Agent: r.Agent, Out: r.Out, Kind: r.Kind,
-		Who: r.Party.Who, At: micros(r.At), New: r.New, SPF: r.SPF, BeganAt: micros(r.Began), Call: idText(r.Call),
+		Who: r.Party.Who, At: micros(r.At), New: r.New, SPF: r.SPF,
 		SameKey: r.Keys.Same, WordKey: r.Keys.Word, MessageKey: r.Keys.Message, ReturnKey: r.Keys.Return,
 		AddressKey: r.Keys.Address, WriterKey: r.Keys.Writer, DomainKey: r.Keys.Domain, Ref: r.Keys.Ref,
 		Size: r.Size,
@@ -222,12 +219,12 @@ func joined(r Row, p private) (book.Row, error) {
 			Return: r.ReturnKey, Address: r.AddressKey, Writer: r.WriterKey, Domain: r.DomainKey, Ref: r.Ref},
 		Word: r.Word, Asked: instant(r.AskedAt), Silent: r.Silent, Counted: instant(r.CountedAt), Sent: instant(r.SentAt),
 		Size: r.Size, New: r.New, SPF: r.SPF, Shuts: r.Shuts, Handed: instant(r.HandedAt), Wakes: r.Wakes,
-		Began: instant(r.BeganAt), By: r.ClaimedBy, Claims: r.Claims, Copies: r.Copies, Leaving: r.Leaving,
+		By: r.ClaimedBy, Claims: r.Claims, Copies: r.Copies, Leaving: r.Leaving,
 	}
 	for _, id := range []struct {
 		text string
 		into *uuid.UUID
-	}{{r.ID, &out.ID}, {r.Thread, &out.Thread}, {r.Answers, &out.Answers}, {r.Call, &out.Call}} {
+	}{{r.ID, &out.ID}, {r.Thread, &out.Thread}, {r.Answers, &out.Answers}} {
 		if id.text == "" {
 			continue
 		}

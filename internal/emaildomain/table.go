@@ -32,7 +32,7 @@ func (r *Row) columns() []column {
 	return append(append([]column{{"id", &r.ID}}, r.moving()...), []column{
 		{"thread", &r.Thread}, {"answers", &r.Answers}, {"agent", &r.Agent}, {"out", flag{&r.Out}},
 		{"kind", &r.Kind}, {"who", &r.Who}, {"at", &r.At}, {"new", flag{&r.New}}, {"spf", flag{&r.SPF}},
-		{"began_at", &r.BeganAt}, {"call", &r.Call}, {"same_key", &r.SameKey}, {"word_key", &r.WordKey},
+		{"same_key", &r.SameKey}, {"word_key", &r.WordKey},
 		{"message_key", &r.MessageKey}, {"return_key", &r.ReturnKey}, {"address_key", &r.AddressKey},
 		{"writer_key", &r.WriterKey}, {"domain_key", &r.DomainKey}, {"ref", &r.Ref}, {"sealed", &r.Sealed},
 		{"size", &r.Size}, {"object", orNull{&r.Object}}, {"object_hash", &r.ObjectHash},

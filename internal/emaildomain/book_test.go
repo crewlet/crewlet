@@ -83,7 +83,7 @@ func letter(t testing.TB, key func(string) string) book.Row {
 			Domain: key("domain/customer.example"), Ref: email.Ref(id)},
 		Word: email.WordFine, Asked: monday, Silent: 1, Counted: monday, Sent: monday.Add(time.Second), Size: 4096,
 		New: true, SPF: true, Shuts: book.ShutsWriter, Handed: monday.Add(2 * time.Second), Wakes: 3,
-		Began: monday.Add(-time.Minute), Call: uuid.New(), By: "claim-1", Claims: 4, Copies: 5, Leaving: true,
+		By: "claim-1", Claims: 4, Copies: 5, Leaving: true,
 	}
 }
 
@@ -233,7 +233,7 @@ func TestEveryFieldOfARowComesBack(t *testing.T) {
 	}
 	// A STEP moves what a step moves and leaves the rest.
 	if err := n.move(t.Context(), want.ID, func(r *book.Row) {
-		*r = book.Row{Message: r.Message, Keys: r.Keys, New: r.New, SPF: r.SPF, Began: r.Began, Call: r.Call, Size: r.Size}
+		*r = book.Row{Message: r.Message, Keys: r.Keys, New: r.New, SPF: r.SPF, Size: r.Size}
 		r.State, r.Reason, r.Due, r.AnswerBy, r.Tries, r.Rewrites = email.StateClosed, "", time.Time{}, time.Time{}, 0, 0
 		r.Keys.Agent = ""
 		want = *r

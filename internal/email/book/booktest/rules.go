@@ -1,0 +1,256 @@
+package booktest
+
+import (
+	"bytes"
+	"cmp"
+	"maps"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
+)
+
+// working are the states in which an email is not done, with how long its next step may be
+// away. In every other state it is due at once or never.
+var working = map[email.State]time.Duration{email.StateAccepted: 0, email.StateHanded: 12 * time.Hour,
+	email.StateChecking: 5 * time.Minute, email.StateRewrite: 24 * time.Hour, email.StateWaiting: 24 * time.Hour}
+
+// watch holds the book to what is true after every step, and notes what the step did.
+func (h *history) watch() {
+	all := h.list(email.Filter{})
+	now := make(map[uuid.UUID]email.Message, len(all))
+	threads := map[uuid.UUID]email.Party{}
+	var sentence email.Message // that this step wrote
+	for _, m := range all {
+		m.Late = false // which the clock alone changes
+		now[m.ID] = m
+		if old, was := h.before[m.ID]; !was || moving(old) != moving(m) {
+			h.walk(old.State, m.State, m)
+			if !was && m.Kind == email.KindSentence {
+				sentence = m
+			}
+			if m.Due.After(h.time().Add(working[m.State])) && h.verb != book.VerbDelete { // of an agent that has gone
+				h.breaks("a %s that is %s now is only due at %s", kindOf(m), m.State, m.Due)
+			}
+		}
+		_, isWorking := working[m.State]
+		waits := m.State == email.StateAccepted || m.State == email.StateHanded
+		switch {
+		case isWorking && m.Due.IsZero():
+			h.breaks("a %s that is %s is never due", kindOf(m), m.State)
+		case (waits && m.Party.Who != email.WhoSystem) != !m.AnswerBy.IsZero():
+			h.breaks("a %s that is %s holds a place, or has none and should: %s", kindOf(m), m.State, m.AnswerBy)
+		}
+		if m.Thread != uuid.Nil && !m.Party.Address.IsZero() { // or it was not taken
+			p := email.Party{Who: m.Party.Who, Seat: m.Party.Seat, Address: m.Party.Address, Name: m.Agent}
+			if owner, known := threads[m.Thread]; known && owner != p {
+				h.breaks("two writers or two agents share a thread")
+			}
+			threads[m.Thread] = p
+		}
+	}
+	if k := h.taken[sentence.Answers]; k != nil {
+		k.word = sentence.ID // one to postmaster was held, and never promised an answer
+	}
+	for _, old := range slices.SortedFunc(maps.Values(h.before), byAge) {
+		m, there := now[old.ID]
+		if !there {
+			h.walk(old.State, "", old)
+		}
+		if !old.AnswerBy.IsZero() && m.AnswerBy.IsZero() {
+			h.promiseEnds(old, m, sentence)
+		}
+		underWay := old.State == email.StateChecking || old.State == email.StateWaiting
+		if in := h.before[old.Answers]; underWay && m.State == email.StateDropped && m.Reason == book.ReasonSentence &&
+			in.AnswerBy.After(h.time()) && !in.AnswerBy.After(h.time().Add(25*time.Hour)) {
+			h.breaks("a %s that was under way is given up, and nobody had waited too long", kindOf(old))
+		}
+	}
+	h.before = now
+	used, err := h.book.Used(h.Context())
+	h.mine(err, "used")
+	for _, u := range used {
+		if u.Counter != book.CounterBytes && u.Counter != book.CounterBytesNew && u.Used+u.Held > u.Ceiling {
+			h.breaks("of %d emails %s a day %d are used up and %d held", u.Ceiling, u.Counter, u.Used, u.Held)
+		}
+	}
+}
+
+func byAge(a, b email.Message) int {
+	return cmp.Or(compare(a.At, b.At), bytes.Compare(a.ID[:], b.ID[:]))
+}
+
+// moved is what a step can change of an email.
+type moved struct {
+	state             email.State
+	reason, messageID string
+	tries, rewrites   int
+	at, due, answerBy time.Time
+}
+
+func moving(m email.Message) moved {
+	return moved{state: m.State, reason: m.Reason, messageID: m.MessageID, tries: m.Tries, rewrites: m.Rewrites, at: m.At, due: m.Due, answerBy: m.AnswerBy}
+}
+
+// promiseEnds notes how the promise to answer an email ended, which m is by now: with an
+// email of ours that goes to whoever wrote it, or because its agent said that it needs no
+// answer, or somebody erased it. There is no other way.
+func (h *history) promiseEnds(old, m, sentence email.Message) {
+	k := h.taken[old.ID]
+	switch {
+	case k == nil:
+		h.breaks("nobody took a %s that was promised an answer", kindOf(old))
+	case h.verb == book.VerbDelete:
+		if !k.gone {
+			h.breaks("email %d is deleted, and whoever wrote it waits for a word", k.letter.n)
+		}
+	case h.verb == book.VerbClose:
+		if k.closed = true; !k.woken || m.Reason != book.ReasonNoAnswer {
+			h.breaks("email %d needs no answer, says an agent that never had it", k.letter.n)
+		}
+	case sentence.ID != uuid.Nil:
+		if k.word = sentence.ID; k.answered {
+			h.breaks("a run that had email %d has answered, and whoever wrote it gets the sentence as well", k.letter.n)
+		}
+	case h.verb == book.VerbClaim:
+		k.word = h.at
+	default:
+		h.breaks("the promise to answer email %d ends, and nobody says why", k.letter.n)
+	}
+}
+
+// arrows is the table of the book.
+var arrows = sync.OnceValue(func() map[book.Arrow]bool {
+	table := map[book.Arrow]bool{}
+	for _, a := range book.Arrows() {
+		a.Why = ""
+		table[a] = true
+	}
+	return table
+})
+
+// walk holds one step of an email to the table.
+func (h *history) walk(from, to email.State, m email.Message) {
+	a := book.Arrow{From: from, To: to, By: h.verb}
+	if !arrows()[a] {
+		h.breaks("a %s went from %q to %q by %q, and no arrow leads there", kindOf(m), from, to, h.verb)
+	}
+	h.walked[a]++
+}
+
+// rest is the end of every history: both servers are dead and one starts again, email is
+// on, the clock is right, and no agent ever answers. NOBODY IS LEFT WITHOUT A WORD then,
+// also where an agent stays paused. And nothing stays where it is.
+func (h *history) rest() {
+	h.hands = [2][]*job{}
+	h.on = true
+	h.isRight()
+	h.tell("and now everything works, and no agent answers")
+	// Within a day whoever waits has heard, or the hours later that a wrong clock may have
+	// dated a wake which was sent, and what clocks may differ by.
+	day, isOver := h.time().Add(26*time.Hour), false
+	if h.wrong {
+		day = day.Add(12 * time.Hour)
+	}
+	for range 3000 {
+		if h.worksAll() {
+			continue
+		}
+		for _, name := range []string{"maya", "ben"} {
+			if since, gone := h.removed[name]; gone && h.time().Unix() >= since.Unix()+24*3600 {
+				h.forget(name)
+				h.watch()
+			}
+		}
+		next, stuck := h.upcoming()
+		switch {
+		case !isOver && !h.time().Before(day):
+			for _, m := range h.list(email.Filter{}) {
+				if !m.AnswerBy.IsZero() {
+					h.breaks("whoever wrote a %s waits for a word for longer than a day", kindOf(m))
+				}
+			}
+			isOver, h.paused = true, map[string]bool{}
+			h.tell("nobody is paused any more")
+		case !isOver:
+			h.passTo(day, next)
+		case stuck: // too many new writers for an agent, for an hour
+			h.passTo(h.time().Add(time.Hour), next)
+		case !next.IsZero():
+			h.passTo(next, next)
+		default:
+			h.atRest()
+			return
+		}
+	}
+	h.breaks("after three thousand looks something is still due")
+}
+
+// worksAll has one server do whatever is due, all of which goes well.
+func (h *history) worksAll() (any bool) {
+	for lane := range lanes {
+		r := h.ripe(lane, 0)
+		r.Most = 20
+		for _, m := range h.due(r) {
+			any = true
+			for j := h.work(0, m); j != nil; {
+				h.call("", uuid.Nil)
+				j = j.run(0)
+				h.watch()
+			}
+		}
+	}
+	return any
+}
+
+// upcoming is when the next thing is due, and whether something is due that can't go now.
+func (h *history) upcoming() (next time.Time, stuck bool) {
+	for _, m := range h.list(email.Filter{}) {
+		switch {
+		case m.Due.IsZero():
+		case !m.Due.After(h.time()):
+			stuck = true
+		case next.IsZero() || m.Due.Before(next):
+			next = m.Due
+		}
+	}
+	return next, stuck
+}
+
+// passTo moves the clock to the earlier of two times, of which the second may be none.
+func (h *history) passTo(t, or time.Time) {
+	if !or.IsZero() && or.Before(t) {
+		t = or
+	}
+	h.pass(max(time.Second, time.Duration(t.UnixNano()-h.time().UnixNano())))
+}
+
+// atRest is what holds once nothing is due any more.
+func (h *history) atRest() {
+	for _, m := range h.list(email.Filter{}) {
+		if _, isWorking := working[m.State]; isWorking || !m.Due.IsZero() {
+			h.breaks("a %s stays %s for ever", kindOf(m), m.State)
+		}
+	}
+	for id, k := range h.taken {
+		_, removed := h.removed[k.agent]
+		switch ours := h.ours[k.word]; {
+		case k.gone, k.closed:
+		case k.letter.arrival.Writer.Who == email.WhoSystem:
+			if !k.woken && !removed && h.there(id) {
+				h.breaks("email %d was taken, and its agent never got it", k.letter.n)
+			}
+		case k.word == uuid.Nil:
+			h.breaks("email %d was taken, and whoever wrote it never hears a word", k.letter.n)
+		case ours == nil || ours.copies == 0 && !ours.over:
+			h.breaks("email %d was answered, and the answer never went", k.letter.n)
+		}
+	}
+	if u := h.used("", book.CounterSent, "day"); u.Held != 0 {
+		h.breaks("%d places are held for ever", u.Held)
+	}
+}

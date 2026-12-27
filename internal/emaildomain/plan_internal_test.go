@@ -230,7 +230,7 @@ func seedEmails(t *testing.T, db store.ReplicatedHandle) {
 		"address_key": `'address-' || i`, "writer_key": `'writer-' || i`, "domain_key": `'domain-' || i`,
 	}
 	integers := []string{"asked_at", "silent", "tries", "rewrites", "counted_at", "sent_at", "handed_at", "wakes", "claims",
-		"copies", "leaving", "out", "new", "spf", "began_at", "object_size"}
+		"copies", "leaving", "out", "new", "spf", "object_size"}
 	values := make([]string, len(columns))
 	for i, c := range columns {
 		fallback := `''`

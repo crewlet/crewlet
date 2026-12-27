@@ -73,13 +73,27 @@ type writing struct {
 }
 
 func (w *writing) write() (email.Standing, error) {
-	if r, found, err := w.row(w.d.ID); err != nil || found {
+	if r, found, err := w.made(); err != nil || found {
 		return stands(r), err
 	}
 	if w.d.Answers == uuid.Nil {
 		return w.unasked()
 	}
 	return w.answer()
+}
+
+// made is the row that this very call wrote when it was made before: its own, or that of an
+// earlier draft, which has the call's Message-ID since then.
+func (w *writing) made() (Row, bool, error) {
+	if r, found, err := w.row(w.d.ID); err != nil || found {
+		return r, found, err
+	}
+	rows, err := w.pick(Pick{Column: ColumnMessage, Key: w.key(ColumnMessage, email.MessageID(w.d.ID, w.l.Domain))})
+	i := slices.IndexFunc(rows, func(r Row) bool { return r.Out })
+	if err != nil || i < 0 {
+		return Row{}, false, err
+	}
+	return rows[i], true, nil
 }
 
 // stands is how a row that goes out stands.
@@ -113,9 +127,6 @@ func (w *writing) answer() (email.Standing, error) {
 	if err != nil {
 		return email.Standing{}, err
 	}
-	if i := slices.IndexFunc(rows, func(r Row) bool { return r.Call == w.d.ID }); i >= 0 {
-		return stands(rows[i]), nil
-	}
 	if i := slices.IndexFunc(rows, func(r Row) bool { return r.State == email.StateRewrite }); i >= 0 {
 		return w.save(rows[i])
 	}
@@ -146,8 +157,11 @@ func standsThere(r Row) bool {
 // limits of its own, or one of the company's people.
 func (w *writing) unasked() (email.Standing, error) {
 	to := w.d.To
-	if !to.Who.Valid() || to.Address.IsZero() {
+	switch {
+	case !to.Who.Valid() || to.Address.IsZero():
 		return email.Standing{}, errors.New("book: a draft that answers nobody needs whom it goes to")
+	case w.d.Thread != uuid.Nil:
+		return email.Standing{}, errors.New("book: a draft that answers nobody begins a thread, and is in none yet")
 	}
 	if to.Who == email.WhoSystem {
 		return refused(ReasonNotYours) // nobody reads what a system is sent
@@ -158,12 +172,8 @@ func (w *writing) unasked() (email.Standing, error) {
 			return s, err
 		}
 	}
-	r := Row{Message: email.Message{ID: w.d.ID, Thread: w.d.Thread, Kind: email.KindColleague}}
-	if r.Thread == uuid.Nil {
-		r.Thread = r.ID
-	}
-	to.Name = textcut.Within(to.Name, maxName)
-	w.party(&r, to, true)
+	r := Row{Message: email.Message{ID: w.d.ID, Thread: w.d.ID, Kind: email.KindColleague}}
+	w.party(&r, to)
 	before := Pick{Column: ColumnWriter, Key: r.Keys.Writer, States: []email.State{email.StateRewrite}}
 	if to.Who == email.WhoOutsider {
 		r.Kind, before.States = email.KindFirst, nil
@@ -173,10 +183,7 @@ func (w *writing) unasked() (email.Standing, error) {
 		return email.Standing{}, err
 	}
 	for _, o := range rows {
-		switch {
-		case o.Call == w.d.ID:
-			return stands(o), nil
-		case o.State == email.StateRewrite && o.Kind == r.Kind && o.Keys.Agent == w.d.Agent:
+		if o.State == email.StateRewrite && o.Kind == r.Kind && o.Keys.Agent == w.d.Agent {
 			return w.save(o)
 		}
 	}
@@ -190,10 +197,10 @@ func (w *writing) unasked() (email.Standing, error) {
 }
 
 // unanswered is whether the last first email to somebody still waits for an answer. rows
-// are all emails to and from him, the newest first.
+// are all emails to and from him, the newest first. What the check stopped is none.
 func unanswered(rows []Row) bool {
 	for _, r := range rows {
-		if !r.Out && r.Kind == email.KindMail && r.State != email.StateRefused && r.State != email.StateChecked {
+		if !r.Out && r.Kind == email.KindMail && r.Word == email.WordFine && r.State != email.StateChecked {
 			return false
 		}
 		if r.Kind == email.KindFirst && standsThere(r) {
@@ -235,7 +242,6 @@ func (w *writing) first(r Row) (email.Standing, error) {
 // other words, and has it checked.
 func (w *writing) save(r Row) (email.Standing, error) {
 	r.Agent, r.Out, r.Keys.Agent = w.d.Agent, true, w.d.Agent
-	r.Began, r.Call = w.d.Began, w.d.ID
 	promises, err := w.promises(r)
 	if err != nil {
 		return email.Standing{}, err
@@ -253,15 +259,23 @@ func (w *writing) save(r Row) (email.Standing, error) {
 	if w.d.Subject != "" {
 		r.Subject = textcut.Within(w.d.Subject, maxSubject)
 	}
-	if r.Return.IsZero() {
+	if r.At.IsZero() {
+		r.At = w.l.Now
+	}
+	if r.Return.Domain() != w.l.Domain { // it is new, or of a domain that the company has no longer
 		if r.Return, err = w.returnAddress(r.ID); err != nil {
 			return email.Standing{}, err
 		}
-		r.MessageID = email.MessageID(r.ID, w.l.Domain)
-		r.Keys.Return, r.Keys.Message = w.key(ColumnReturn, r.Return.Key()), w.key(ColumnMessage, r.MessageID)
-		r.At = w.l.Now
+		r.Keys.Return = w.key(ColumnReturn, r.Return.Key())
 	}
+	// Whoever composed the email put its Message-ID into it, and knew only the id of the
+	// call and not into which row it goes. With another one here no answer finds its thread.
+	r.MessageID = email.MessageID(w.d.ID, w.l.Domain)
+	r.Keys.Message = w.key(ColumnMessage, r.MessageID)
 	if err := w.file(&r, size); err != nil {
+		return email.Standing{}, err
+	}
+	if err := w.has(r); err != nil {
 		return email.Standing{}, err
 	}
 	r.Word, r.Asked, r.Silent, r.Reason, r.By, r.Claims, r.Due = "", time.Time{}, 0, "", "", 0, w.l.Now
@@ -271,6 +285,24 @@ func (w *writing) save(r Row) (email.Standing, error) {
 	s := stands(r)
 	s.Room = room
 	return s, nil
+}
+
+// has notes that the agent has what its run was given, also where the word that it was
+// woken has not come yet: that may take longer than the agent does to answer.
+func (w *writing) has(r Row) error {
+	for _, id := range slices.Concat([]uuid.UUID{r.Answers}, w.d.Given) {
+		in, found, err := w.row(id)
+		if err != nil {
+			return err
+		}
+		if !found || in.State != email.StateAccepted || !in.Holds() || in.Thread != r.Thread || in.Keys.Agent != r.Keys.Agent {
+			continue
+		}
+		if err := w.handed(&in); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // bodySize is what the file of an email that goes out takes.
@@ -304,15 +336,11 @@ func Close(v View, l Limits, id uuid.UUID, noMail bool) (Change, error) {
 	if noMail {
 		d.block = append(d.block, Block{Address: d.key(ColumnAddress, untagged(r.Party.Address)), Why: ReasonNoMail})
 	}
-	waiting, err := d.pick(Pick{Column: ColumnThread, Key: idKey(r.Thread),
-		States: []email.State{email.StateAccepted, email.StateHanded}})
+	owed, err := d.owed(r)
 	if err != nil {
 		return Change{}, err
 	}
-	for _, in := range waiting {
-		if !in.Holds() || in.Keys.Agent != r.Keys.Agent || in.At.After(r.At) {
-			continue
-		}
+	for _, in := range owed {
 		if err := d.closeOne(in); err != nil {
 			return Change{}, err
 		}
@@ -321,8 +349,11 @@ func Close(v View, l Limits, id uuid.UUID, noMail bool) (Change, error) {
 }
 
 func (d *decision) closeOne(in Row) error {
+	if under, err := d.underWay(in.ID, uuid.Nil); err != nil || under {
+		return err
+	}
 	drafts, err := d.drafts(in.ID)
-	if err != nil || slices.ContainsFunc(drafts, func(r Row) bool { return r.State != email.StateRewrite }) {
+	if err != nil {
 		return err
 	}
 	for _, r := range drafts {

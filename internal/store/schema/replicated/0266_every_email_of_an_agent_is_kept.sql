@@ -71,8 +71,6 @@ CREATE TABLE email_messages (
     at          INTEGER NOT NULL,
     new         INTEGER NOT NULL,
     spf         INTEGER NOT NULL,
-    began_at    INTEGER NOT NULL,
-    call        TEXT    NOT NULL,
     same_key    TEXT    NOT NULL,
     word_key    TEXT    NOT NULL,
     message_key TEXT    NOT NULL,

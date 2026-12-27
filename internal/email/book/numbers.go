@@ -107,11 +107,19 @@ func (n *numbers) tally(c counter) (coord.Tally, error) {
 	}
 	var t coord.Tally
 	for _, k := range counts {
-		if i := slices.Index(period.Periods[:], k.Period); i >= 0 {
+		if i := slices.Index(period.Periods[:], k.Period); i >= 0 && !n.l.unopened(i, k.Label) {
 			t.Slots[i] = coord.Slot{Label: k.Label, Used: int(k.Used)}
 		}
 	}
 	return t.Roll(n.l.Windows), nil
+}
+
+// unopened is whether the window called label can't be open yet for any clock that is
+// right, so that one which ran ahead has counted in it. A [coord.Tally] never goes back to
+// an earlier window, so without this a budget of a month would stay used up until the
+// month that the clock had reached. The price is one allowance more.
+func (l Limits) unopened(i int, label string) bool {
+	return label > l.Windows[i].Label && l.ahead(l.Windows[i].End)
 }
 
 // add counts one email in the windows that are open now.
@@ -167,37 +175,36 @@ func (n *numbers) sent(agent string) error {
 			return err
 		}
 	}
-	c := counter{domainScope(n.l.Domain), CounterDays}
-	counts, err := n.of(c)
-	if err != nil {
+	days, today, err := n.days()
+	if err != nil || today {
 		return err
 	}
-	today := n.l.Windows[0].Label
-	var days int64
-	if len(counts) > 0 {
-		if days = counts[0].Used; counts[0].Label >= today {
-			return nil
-		}
-	}
-	n.set(c, []Count{{Scope: c.scope, Counter: c.name, Period: period.Day, Label: today, Used: days + 1}})
+	c := counter{domainScope(n.l.Domain), CounterDays}
+	n.set(c, []Count{{Scope: c.scope, Counter: c.name, Period: period.Day, Label: n.l.Windows[0].Label, Used: days + 1}})
 	return nil
+}
+
+// days is on how many days the sending domain has sent, and whether today is one of them.
+func (n *numbers) days() (days int64, today bool, err error) {
+	counts, err := n.of(counter{domainScope(n.l.Domain), CounterDays})
+	if err != nil || len(counts) == 0 {
+		return 0, false, err
+	}
+	last := counts[0].Label
+	return counts[0].Used, last >= n.l.Windows[0].Label && !n.l.unopened(0, last), nil
 }
 
 // sentCaps is the ceilings of what the whole company may send, those of a young domain
 // among them.
 func (n *numbers) sentCaps() (coord.Caps, error) {
-	counts, err := n.of(counter{domainScope(n.l.Domain), CounterDays})
+	days, today, err := n.days()
 	if err != nil {
 		return nil, err
 	}
-	var before int64
-	if len(counts) > 0 {
-		// Today is no day on which it has sent already: the ceiling must not rise at noon.
-		if before = counts[0].Used; counts[0].Label >= n.l.Windows[0].Label {
-			before--
-		}
+	if today { // which is none on which it had sent when it began: the ceiling must not rise at noon
+		days--
 	}
-	slow, over := slowly(before)
+	slow, over := slowly(days)
 	if over {
 		return n.l.Sent, nil
 	}
@@ -262,7 +269,7 @@ func (l Limits) budget(limit string, t coord.Tally, held int, caps coord.Caps) e
 	if full := t.Refusing(1, caps); len(full) > 0 {
 		shut := t.Refusal("", full, caps, l.Windows).RefusedWindow
 		// A day's window opens again within a day, also where the clocks are set back in it.
-		if shut.Period == period.Day || !shut.End.After(l.Now.Add(24*time.Hour)) {
+		if shut.Period == period.Day || !shut.End.After(l.Now.Add(longestWait)) {
 			return later(limit, shut.End)
 		}
 		return email.Room{May: email.MayNo, Limit: limit, Until: shut.End}

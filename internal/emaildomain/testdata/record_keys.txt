@@ -71,8 +71,6 @@ emaildomain.Row.address_key
 emaildomain.Row.agent
 emaildomain.Row.answers
 emaildomain.Row.at
-emaildomain.Row.began_at
-emaildomain.Row.call
 emaildomain.Row.domain_key
 emaildomain.Row.kind
 emaildomain.Row.message_key

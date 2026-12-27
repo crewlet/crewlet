@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // decision is one verb at work: what it has read, and what it has changed so far.
@@ -114,22 +115,43 @@ func (d *decision) file(r *Row, bytes int64) error {
 
 // ---- time ---- //
 
-// fresh is whether t is less than so long ago. A time that is far ahead is not: a clock
-// that ran ahead wrote it, and what it dates would seem fresh for as long.
+// ahead is whether t is so far ahead that a clock which ran ahead must have written it.
+func (l Limits) ahead(t time.Time) bool { return t.After(l.Now.Add(clockError)) }
+
+// fresh is whether t is less than so long ago. One that is far ahead is not: what it dates
+// would seem fresh until then.
 func (l Limits) fresh(t time.Time, within time.Duration) bool {
-	return !t.IsZero() && t.After(l.Now.Add(-within)) && !t.After(l.Now.Add(clockError))
+	return !t.IsZero() && t.After(l.Now.Add(-within)) && !l.ahead(t)
 }
 
 // today is whether t is in the company's day.
-func (l Limits) today(t time.Time) bool { return !t.Before(l.Windows[0].Start) }
+func (l Limits) today(t time.Time) bool { return !t.Before(l.Windows[0].Start) && !l.ahead(t) }
 
-// due is whether somebody may look at a row now that wants to be looked at then.
-func (l Limits) due(then time.Time) bool {
-	return !then.IsZero() && (!then.After(l.Now) || then.After(l.Now.Add(aheadOfTime)))
+// longest is how long an email in a state waits for its next step at most.
+func longest(s email.State) time.Duration {
+	switch s {
+	case email.StateHanded: // from the last of its wakes to the sentence
+		return AnswerWithin - wakesAgain[len(wakesAgain)-1]
+	case email.StateChecking:
+		return checkClaim
+	case email.StateRewrite, email.StateWaiting:
+		return longestWait
+	}
+	return 0 // due at once, or never
+}
+
+// due is whether somebody may look at r now. One that would wait longer than any in its
+// state does was dated by a clock that ran ahead, and is due now.
+func (l Limits) due(r Row) bool {
+	return !r.AtRest() && (!r.Due.After(l.Now) || l.ahead(r.Due.Add(-longest(r.State))))
 }
 
 // late is whether whoever wrote r has waited too long for a word.
 func (l Limits) late(r Row) bool { return r.Holds() && !r.AnswerBy.After(l.Now) }
+
+// undated is whether a clock that ran ahead has dated the promise to answer r, so that
+// nobody can say when its day is over.
+func (l Limits) undated(r Row) bool { return r.Holds() && r.AnswerBy.After(l.Now.Add(aheadOfTime)) }
 
 func earlier(a, b time.Time) time.Time {
 	if b.Before(a) {
@@ -178,15 +200,13 @@ func writer(p email.Party) string {
 	return string(p.Who) + ":" + untagged(p.Address)
 }
 
-// party puts the other side into r, with what it is found by. counts says whether the
-// limits count the row.
-func (d *decision) party(r *Row, p email.Party, counts bool) {
+// party puts the other side into r, with what it is found by and what the limits count.
+func (d *decision) party(r *Row, p email.Party) {
+	p.Name = textcut.Within(p.Name, maxName)
 	r.Party = p
 	r.Keys.Address = d.key(ColumnAddress, p.Address.Key())
-	if counts {
-		r.Keys.Writer = d.key(ColumnWriter, writer(p))
-		r.Keys.Domain = d.key(ColumnDomain, registered(p.Address.Domain()))
-	}
+	r.Keys.Writer = d.key(ColumnWriter, writer(p))
+	r.Keys.Domain = d.key(ColumnDomain, registered(p.Address.Domain()))
 }
 
 // ---- ids ---- //

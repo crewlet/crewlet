@@ -36,7 +36,7 @@ func arrival(t testing.TB, i int) email.Arrival {
 
 // answer is maya's answer to an email.
 func answer(in uuid.UUID) email.Draft {
-	return email.Draft{ID: uuid.New(), Answers: in, Began: monday, Agent: "maya", Body: email.Body{Text: "Dear Jane"}}
+	return email.Draft{ID: uuid.New(), Answers: in, Given: []uuid.UUID{in}, Agent: "maya", Body: email.Body{Text: "Dear Jane"}}
 }
 
 // accepted takes an email, and wants it to be the agent's.
