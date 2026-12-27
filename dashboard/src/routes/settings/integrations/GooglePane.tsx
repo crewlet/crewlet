@@ -46,6 +46,7 @@ import {
   integrationAddress,
   type GoogleForm,
 } from "./address.ts";
+import { EntryMark } from "./EntryMark.tsx";
 import { googlePlace, needsSignIn, type GooglePlace, type GoogleProductRow } from "./google.ts";
 import type { Model } from "./model.ts";
 import { IssueRow, SettingsSummary } from "./parts.tsx";
@@ -443,12 +444,7 @@ function ProductRow({
   };
   return (
     <li ref={ref} className="int-google-product" data-focused={focused || undefined}>
-      <VendorMark
-        vendor={row.tool.entry.vendor}
-        size={24}
-        aria-hidden
-        className="int-google-mark"
-      />
+      <EntryMark entry={row.tool.entry} size={24} className="int-google-mark" />
       <div className="int-google-main">
         {row.enabled ? (
           <a className="int-google-name" href={href(["company", "integrations", row.kind])}>
@@ -649,12 +645,7 @@ function Landing({ place, focus }: { place: GooglePlace; focus: GoogleProduct | 
           <ul className="int-google-products">
             {place.products.map((p) => (
               <li key={p.kind} className="int-google-product int-google-product--preview">
-                <VendorMark
-                  vendor={p.tool.entry.vendor}
-                  size={24}
-                  aria-hidden
-                  className="int-google-mark"
-                />
+                <EntryMark entry={p.tool.entry} size={24} className="int-google-mark" />
                 <div className="int-google-main">
                   <span className="int-google-name">{p.tool.entry.name}</span>
                   <p className="t-caption int-google-does">{p.tool.entry.description}</p>

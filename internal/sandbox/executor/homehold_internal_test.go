@@ -286,7 +286,7 @@ func TestASharedCopyNoHolderStandsBesideIsNeverThePersons(t *testing.T) {
 }
 
 // A LOST RECORD OF THE RUN'S KEEPS NO CLAIM ON A SHARED HOLD: where the run
-// left its held copy, none marker, link record, target record or token record
+// left its held copy, none marker, target record or token record
 // as no file, the put-back never reads it, finds the hold again from the live
 // file and the box, and releases it as any end does: alone, the person's own
 // back (or the file gone, the person having had none); beside another
@@ -300,9 +300,9 @@ func TestASharedCopyNoHolderStandsBesideIsNeverThePersons(t *testing.T) {
 func TestALostRecordOfTheRunsKeepsNoClaimOnASharedHold(t *testing.T) {
 	t.Parallel()
 	const person, run, edited = `{"theme":"dark"}`, `{"run":1}`, `{"theme":"light"}`
-	for _, lost := range []string{"", heldNone, heldLink, heldTarget, heldToken} {
+	for _, lost := range []string{"", heldNone, heldTarget, heldToken} {
 		for _, other := range []bool{false, true} {
-			name := map[string]string{"": "held copy", heldNone: "none marker", heldLink: "link record",
+			name := map[string]string{"": "held copy", heldNone: "none marker",
 				heldTarget: "target record", heldToken: "token record"}[lost]
 			t.Run(fmt.Sprintf("%s, beside another holder %v", name, other), func(t *testing.T) {
 				t.Parallel()
@@ -311,8 +311,8 @@ func TestALostRecordOfTheRunsKeepsNoClaimOnASharedHold(t *testing.T) {
 				if !none {
 					putAt(t, target, person)
 				}
-				// NONE THE PERSON HAS behind a linked directory: a link to no file
-				// is held per run, aside ([heldLink]).
+				// NONE THE PERSON HAS behind a linked directory: a link to no file is
+				// held beside the link, not beside the file it names ([heldNone]).
 				boxes, paths := linkedBoxes(t, 3, target, none)
 				hold := func(i int) {
 					t.Helper()
@@ -338,7 +338,7 @@ func TestALostRecordOfTheRunsKeepsNoClaimOnASharedHold(t *testing.T) {
 				if err := back(0); err != nil {
 					t.Fatalf("the run's put-back with its %s lost: %v", name, err)
 				}
-				for _, suffix := range []string{"", heldNone, heldLink, heldTarget, heldToken} {
+				for _, suffix := range []string{"", heldNone, heldTarget, heldToken} {
 					if _, err := os.Lstat(paths[0].CopilotHeldSettings() + suffix); err == nil {
 						t.Errorf("the run's record %q is left after its put-back", suffix)
 					}

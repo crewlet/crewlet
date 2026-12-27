@@ -67,6 +67,14 @@ func (l listed) SeatClaimsHeld(ctx context.Context, fleet fleettime.Clock) (iamd
 	return l.SeatClaims(ctx, fleet)
 }
 
+func (l listed) SeatHolders(context.Context) ([]iamdomain.SeatHolder, error) {
+	return []iamdomain.SeatHolder{{Seat: l.node, Person: "p-1"}}, nil
+}
+
+func (l listed) SeatHoldersHeld(ctx context.Context) ([]iamdomain.SeatHolder, error) {
+	return l.SeatHolders(ctx)
+}
+
 func (l listed) History(context.Context, iamdomain.HistoryQuery) (iamdomain.HistoryPage, error) {
 	return iamdomain.HistoryPage{Entries: []iamdomain.HistoryRow{{ID: "h-1", Actor: l.node}}}, nil
 }
@@ -108,6 +116,10 @@ var peopleReads = map[string]func(context.Context, PeopleRows) (string, error){
 	"SeatClaims": func(ctx context.Context, p PeopleRows) (string, error) {
 		claims, err := p.SeatClaims(ctx, fleettime.Clock{})
 		return one(claims.Bindings, err, func(r iamdomain.SeatBinding) string { return r.Login })
+	},
+	"SeatHolders": func(ctx context.Context, p PeopleRows) (string, error) {
+		rows, err := p.SeatHolders(ctx)
+		return one(rows, err, func(r iamdomain.SeatHolder) string { return r.Seat })
 	},
 	"History": func(ctx context.Context, p PeopleRows) (string, error) {
 		page, err := p.History(ctx, iamdomain.HistoryQuery{})
@@ -253,6 +265,35 @@ func TestNoPeoplePageIsOlderThanTheOneBefore(t *testing.T) {
 			}
 		}
 	})
+}
+
+// swapped is an own copy replaced by an older one under a read of it.
+type swapped struct {
+	listed
+	replace func()
+}
+
+func (s swapped) People(ctx context.Context, q iamdomain.PeopleQuery) (iamdomain.PeoplePage, error) {
+	page, err := s.listed.People(ctx, q)
+	s.replace()
+	return page, err
+}
+
+// A PAGE READ AS THIS NODE'S COPY WAS REPLACED COUNTS FOR WHAT IT WAS READ FROM,
+// not for the older copy that is there by the end of it. Mutation: record what the
+// rows hold after the read alone.
+func TestAPageReadAsTheCopyIsReplacedCountsForTheRowsItWasReadFrom(t *testing.T) {
+	t.Parallel()
+	wrote := peopleThrough(60)
+	rows := PeopleRows{written: func() iamdomain.Through { return wrote }, out: func(context.Context) bool { return false },
+		own:   swapped{listed{node: "own", through: peopleThrough(60)}, func() { wrote = peopleThrough(40) }},
+		shown: &peopleShown{}}
+	if _, err := rows.People(t.Context(), iamdomain.PeopleQuery{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := rows.shown.through(); got != peopleThrough(60) {
+		t.Errorf("the next page is held to %s, want the replaced copy's %s", got.At, peopleThrough(60).At)
+	}
 }
 
 // OF TWO PAGES READ AT ONCE THE OLDER LOWERS NOTHING, though it is shown last: it was

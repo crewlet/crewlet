@@ -46,12 +46,21 @@ export interface Lane extends AccessOptions {
   levels: NonNullable<AccessOptions["levels"]>;
 }
 
+/** What the next sync does with what an agent that is off was signed in with ([LaneWords.signsIn]). */
+export const FORGETS = "The next sync forgets what it signed in with.";
+
+/** Whether a seat's access is anything but on or off on this lane. */
+export function choosesAccess(lane: Lane): boolean {
+  return !laneWords(lane.key).signsIn || lane.levels.length > 0 || lane.permissions !== undefined;
+}
+
 /** The lanes an answer offers, in the engine's order. */
 export function lanesOf(answer: AccessAnswer): Lane[] {
   return answer.options.map((o) => ({
     ...o,
     key: o.lane,
-    name: laneWords(o.lane).name,
+    // A CONNECTION TO A MODULE IS CALLED WHAT THE ANSWER CALLS IT.
+    name: laneWords(o.lane).name || answer.name,
     levels: o.levels ?? [],
   }));
 }
@@ -856,12 +865,18 @@ export function availableActions(
   const out: SeatAction[] = [];
   const o = saved.observed;
   if (lane.rotatable && o.credential && !providedExternally(lane, o)) out.push("rotate");
-  if (!saved.desired.enabled && o.exists) out.push("remove");
+  // NOTHING OF CREWLET'S IS LEFT THERE where it only signs in: the sync forgets the rest.
+  if (!saved.desired.enabled && o.exists && !laneWords(lane.key).signsIn) out.push("remove");
   return out;
 }
 
 /** The one sentence a seat that is off reads as. */
 export function offSentence(lane: Lane, saved: AccessSeatLane, departed = false): string {
+  if (laneWords(lane.key).signsIn && (departed || saved.observed.exists))
+    return [
+      departed ? "This agent left the company." : "Off.",
+      ...(saved.observed.exists ? [FORGETS] : []),
+    ].join(" ");
   if (departed)
     return saved.observed.exists
       ? "This agent left the company. Its account is kept, disabled, until you remove it."

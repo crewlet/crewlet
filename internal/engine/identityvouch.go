@@ -18,14 +18,15 @@ import (
 // past [statelog.StallGrace] every identity read here answers unknown. So the
 // crossing is the event: it closes every open socket for its reconnect's
 // handshake to decide, once per crossing, re-armed on catching up. Not at the
-// halt: inside the grace the guard still serves this node's rows. Seats are not
-// named: contact routing is rebuilt from rows, and a stall wrote none.
+// halt: inside the grace the guard still serves this node's rows. It names no
+// seat: contact routing is rebuilt from rows, and a stall wrote none.
 
 // vouching is that watch. WHILE THE COPY IS OUT OF SERVICE it also says when to
 // decide every open connection again (openchecks.go): as the copy goes out,
 // every [openCheckEvery] after, at the crossing (the peers' rows still vouch, so
 // nobody is dropped unread), and once as the copy comes back, its own applier
-// announcing again from there.
+// announcing again from there. Going out and coming back name the seats too: whose
+// rows contact routing is built from changes ([seatDirectory]).
 type vouching struct {
 	// lag is the identity log's lag as of an instant — the figure every
 	// identity read on this node carries, [runningLog.lagAt].
@@ -62,7 +63,7 @@ func (v *vouching) observe(ctx context.Context, now time.Time) {
 	switch {
 	case out != v.wasOut, out && (crossed || now.Sub(v.round) >= openCheckEvery):
 		v.round = now
-		v.moved(iamdomain.Moved{Recheck: true})
+		v.moved(iamdomain.Moved{Recheck: true, Seats: out != v.wasOut})
 	case crossed:
 		v.moved(iamdomain.Moved{Everyone: true})
 	}

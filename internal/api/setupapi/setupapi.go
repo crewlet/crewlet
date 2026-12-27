@@ -590,9 +590,9 @@ func (c configWriter) Authorize(by iam.Actor) error {
 	return c.svc.Authorize(by)
 }
 
-// Current is the fleet's revision ([configapi.Service.ActiveRevision]).
-func (c configWriter) Current(ctx context.Context) (string, error) {
-	return c.svc.ActiveRevision(ctx)
+// StillStands is [configapi.Service.StillStands].
+func (c configWriter) StillStands(ctx context.Context, expect string) (string, bool, error) {
+	return c.svc.StillStands(ctx, expect)
 }
 
 // Reload is [configapi.Service.Reload], held to the revision the submission was

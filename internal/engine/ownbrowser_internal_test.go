@@ -173,8 +173,16 @@ func (b *ownBrowser) throughIssuer(path string) *httptest.ResponseRecorder {
 // whether what it is asked with is kept.
 func (b *ownBrowser) checks() map[string]bool {
 	b.d.t.Helper()
-	held, _, err := b.d.node.issuerCheckedSessions(b.d.t.Context())
-	b.d.must("read who the issuer is asked about", err)
+	var held []iamdomain.IssuerCheckedSession
+	// OF ROWS THAT HOLD THE WHOLE LOG: a session just opened through another node may
+	// not be applied here yet.
+	waitUntil(b.d.t, 20*time.Second, "the rows to hold every session", func() bool {
+		var whole bool
+		var err error
+		held, whole, err = b.d.node.issuerCheckedSessions(b.d.t.Context())
+		b.d.must("read who the issuer is asked about", err)
+		return whole
+	})
 	out := map[string]bool{}
 	for _, s := range held {
 		if s.Check.ID == "" {

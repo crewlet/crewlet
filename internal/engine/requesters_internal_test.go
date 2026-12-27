@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -54,13 +53,9 @@ func TestARequesterIsComposedFromTheRunningChart(t *testing.T) {
 
 // oneSeatDirectory is a data node's identity directory as a turn's requester
 // asks it: ONE seat's holder and their grants, by its handle, from holders.
-// Its whole-directory read counts its callers and answers nothing, because a
-// requester that reads it reads every binding and every tombstone the company
-// ever wrote.
 type oneSeatDirectory struct {
 	holders map[string]iamdomain.Requester
 	err     error
-	whole   *atomic.Int64
 }
 
 func (d oneSeatDirectory) PersonByLoginVouched(context.Context, string) (iamdomain.Sighting,
@@ -84,15 +79,6 @@ func (d oneSeatDirectory) SessionStanding(context.Context, string, uint64) (iamd
 
 func (d oneSeatDirectory) Resolve(context.Context, string, string) (session.Identity, error) {
 	return session.Identity{}, errors.New("not asked here")
-}
-
-func (d oneSeatDirectory) SeatHoldersHeld(ctx context.Context) ([]iamdomain.SeatHolder, error) {
-	return d.SeatHolders(ctx)
-}
-
-func (d oneSeatDirectory) SeatHolders(context.Context) ([]iamdomain.SeatHolder, error) {
-	d.whole.Add(1)
-	return nil, errors.New("the whole directory was read for one seat")
 }
 
 func (d oneSeatDirectory) Requester(_ context.Context, seat string) (iamdomain.Requester, bool, error) {
@@ -125,9 +111,8 @@ func TestAPersonRequesterIsComposedFromThatSeatsHolderAlone(t *testing.T) {
 		o.Normalize()
 		jane := uuid.Must(uuid.NewV7())
 		priya := uuid.Must(uuid.NewV7())
-		whole := &atomic.Int64{}
 		served := &directoryCopy{}
-		served.set(oneSeatDirectory{whole: whole, holders: map[string]iamdomain.Requester{
+		served.set(oneSeatDirectory{holders: map[string]iamdomain.Requester{
 			"jane":  {SeatHolder: iamdomain.SeatHolder{Seat: "jane", Person: jane.String(), Stage: iam.StageActive}},
 			"priya": {SeatHolder: iamdomain.SeatHolder{Seat: "priya", Person: priya.String(), Stage: iam.StageSuspended}},
 			"omar":  {SeatHolder: iamdomain.SeatHolder{Seat: "omar", Person: uuid.NewString(), Removed: true}},
@@ -157,11 +142,8 @@ func TestAPersonRequesterIsComposedFromThatSeatsHolderAlone(t *testing.T) {
 					tc.id, tc.stage)
 			}
 		}
-		if n := whole.Load(); n != 0 {
-			t.Errorf("composing four requesters read the whole directory %d times", n)
-		}
 
-		served.set(oneSeatDirectory{whole: whole, err: store.ErrNoEstate})
+		served.set(oneSeatDirectory{err: store.ErrNoEstate})
 		if p, err := r.Requester(t.Context(), "jane"); !errors.Is(err, store.ErrNoEstate) {
 			t.Errorf("an unreadable directory composed (%+v, %v), want its error", p, err)
 		}
@@ -292,7 +274,7 @@ func TestTheRequesterCarriesTheirApps(t *testing.T) {
 		}}
 		o.Normalize()
 		served := &directoryCopy{}
-		served.set(oneSeatDirectory{whole: &atomic.Int64{}, holders: map[string]iamdomain.Requester{
+		served.set(oneSeatDirectory{holders: map[string]iamdomain.Requester{
 			"jane": {SeatHolder: iamdomain.SeatHolder{Seat: "jane", Person: uuid.NewString(), Stage: iam.StageActive},
 				Grants: []iam.Grant{iam.GrantWorklet, "a-later-build's-app"}},
 			"priya": {SeatHolder: iamdomain.SeatHolder{Seat: "priya", Person: uuid.NewString(), Stage: iam.StageActive},

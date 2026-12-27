@@ -1,6 +1,7 @@
 package setup_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -308,11 +309,9 @@ func (r *recorder) SetSeat(
 	return "rev-3", 9, nil
 }
 
-func (r *recorder) Current(context.Context) (string, error) {
-	if r.active == "" {
-		return "rev-0", nil
-	}
-	return r.active, nil
+func (r *recorder) StillStands(_ context.Context, expect string) (string, bool, error) {
+	active := cmp.Or(r.active, "rev-0")
+	return active, active == expect, nil
 }
 
 func (r *recorder) Reload(_ context.Context, summary string, _ iam.Actor,

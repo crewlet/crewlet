@@ -36,11 +36,12 @@ func (accessVendor) BoxDefaults(_ *config.Company, role *config.Role) seataccess
 		return seataccess.BoxSet{}
 	}
 	out := seataccess.BoxSet{Files: []seataccess.BoxFile{{
-		Path: TokenFile, Ref: "${" + seataccess.SinkName(integration.KindGoogleCloud, AccessTokenField, handle) + "}",
+		Path:    TokenFile,
+		Content: seataccess.BoxContent("${" + seataccess.SinkName(integration.KindGoogleCloud, AccessTokenField, handle) + "}"),
 		PathEnv: TokenFileEnv, Rewritten: true,
 	}}}
 	if seat := role.Integrations.GoogleCloud; seat != nil && len(seat.Projects) > 0 {
-		out.Env = map[string]string{ProjectEnv: strings.TrimSpace(seat.Projects[0])}
+		out.Env = map[string]seataccess.BoxValue{ProjectEnv: seataccess.BoxRef(strings.TrimSpace(seat.Projects[0]))}
 	}
 	return out
 }

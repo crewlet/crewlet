@@ -147,6 +147,9 @@ func oneLogsSilenceLeavesNoOtherDomainUnread(t *testing.T) {
 		if running.domain.Name() == pagesName {
 			h.Err = "the applier halted at a page it cannot apply"
 		}
+		if running.domain.Name() == codeName {
+			h.Deferred, h.DeferredFrom = 1, end
+		}
 		return h, nil
 	}
 	// EVERY DOMAIN'S FLOOR READ AND ABSENT — a fleet whose trim has not
@@ -175,6 +178,10 @@ func oneLogsSilenceLeavesNoOtherDomainUnread(t *testing.T) {
 	for _, name := range []string{trackerName, codeName} {
 		if d := v.domains[name]; d.unread || d.wrong || !d.answers {
 			t.Errorf("the usage log's silence left %s %+v", name, d)
+		}
+		// IN SERVICE, AND SAID TO LACK A RECORD where one was just retained.
+		if d := v.domains[name]; d.deferred != (name == codeName) {
+			t.Errorf("%s is judged to lack a record = %v", name, d.deferred)
 		}
 	}
 	if d := v.domains[pagesName]; d.unread || !d.wrong || d.why != statelog.RefuseStalled {

@@ -73,6 +73,10 @@ func (p *peopleRows) PersonByLogin(_ context.Context, login string) (iamdomain.S
 		Credentials: []iamdomain.Credential{{ID: "c-1", Verifier: verifier}}}, nil
 }
 
+func (p *peopleRows) SeatHoldersHeld(context.Context) ([]iamdomain.SeatHolder, error) {
+	return []iamdomain.SeatHolder{{Seat: "jane", Person: "p-1", Stage: iam.StageActive}}, nil
+}
+
 func (p *peopleRows) Holdings(context.Context, string) (iamdomain.HoldingPage, error) {
 	return iamdomain.HoldingPage{}, nil
 }
@@ -217,6 +221,7 @@ func TestANodeBeforeThePeopleReadsIsPassedOver(t *testing.T) {
 			return err
 		},
 		"identity.seat_claims": func(ctx context.Context, p People) error { _, err := p.SeatClaims(ctx); return err },
+		"identity.held_seats":  func(ctx context.Context, p People) error { _, err := p.SeatHolders(ctx); return err },
 		"identity.history": func(ctx context.Context, p People) error {
 			_, err := p.History(ctx, iamdomain.HistoryQuery{})
 			return err

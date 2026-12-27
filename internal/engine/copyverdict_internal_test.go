@@ -225,4 +225,9 @@ func TestOnlyANewlyWrongCopyIsAnnounced(t *testing.T) {
 	if got := kept.domains[trackerName]; !got.wrong || got.why != evicted {
 		t.Errorf("an unread domain found evicted before carried %+v", got)
 	}
+	// AND THE RECORD IT WAS FOUND TO LACK. Mutation: carry the fault alone.
+	lacking := reading(func(d *domainVerdict) { d.deferred = true }, trackerName)
+	if got := unreadOn(trackerName).carried(lacking, true).domains[trackerName]; !got.deferred {
+		t.Errorf("an unread domain that lacked a record before carried %+v", got)
+	}
 }
