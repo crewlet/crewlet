@@ -88,11 +88,17 @@ func call(t *testing.T, h http.Handler, as iam.Principal, method, body, ifMatch 
 	if ifMatch != "" {
 		req.Header.Set("If-Match", ifMatch)
 	}
+	return send(t, h, req)
+}
+
+// send makes one request, whose answer is JSON.
+func send(t *testing.T, h http.Handler, req *http.Request) answered {
+	t.Helper()
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	out := answered{status: w.Code, etag: w.Header().Get("ETag")}
 	if err := json.Unmarshal(w.Body.Bytes(), &out.body); err != nil {
-		t.Fatalf("%s answered %d with %q", method, w.Code, w.Body.String())
+		t.Fatalf("%s %s answered %d with %q", req.Method, req.URL.Path, w.Code, w.Body.String())
 	}
 	return out
 }

@@ -1,6 +1,31 @@
-// Package emailapi is the stop of agents' email over HTTP: `PUT /email/stop` stops it for
-// the whole company, and `DELETE` of that address lifts the stop (coord.EmailStops). How
-// email stands is a question like any other, `GET /email/status` (internal/api/queries).
+// Package emailapi is what an administrator does about agents' email over HTTP: `PUT
+// /email/stop` stops it for the whole company and `DELETE` of that address lifts the stop
+// (coord.EmailStops), and `POST /email/erase` erases emails for good. Beside them `GET
+// /email/messages/{id}/original` hands out one email as it came, to whoever may read it. How
+// email stands and what it says are questions like any other (internal/api/queries).
+//
+// # The original is a download
+//
+// It is a stranger's file, and mostly HTML. So it is sent as bytes of no kind, as an attachment
+// under a name of ours, and never as anything a browser would draw. Who may have it is decided
+// on the agent whose email it is, by the very decision the question about that email makes.
+// What it hands out is only whole at its end, so where the store breaks off the answer has no
+// end either.
+//
+// # An erase says what it takes before it takes it
+//
+// Its body names one of four things: an address, everything older than a date, and while email
+// is off what waits to go out, or everything. `dry_run=true` answers how many emails that is
+// and whose, and `?confirm=` has to repeat the number, so a wrong date is seen and not learned
+// of. What an erase doesn't reach it says afterwards ([Stays]).
+//
+// EVERYTHING GOES ONLY WHILE EMAIL IS OFF, and off for sure: a node that hasn't read yet
+// whether somebody stopped email can't tell. While it is on, an email that arrives a moment
+// later would stay, and one whose writer was promised an answer would be gone without a word.
+// For that reason a date lies at least [youngest] back.
+//
+// NO ADDRESS LEAVES THE BODY it came in: none is in a path, a log line, a refusal or an audit
+// record, which say what kind of erase it was and how many emails went.
 //
 // # A brake beside the switch
 //
@@ -39,13 +64,14 @@
 //
 // # Every call is audited
 //
-// Each call, a refused one included, is one `operator_acted`: `email.stop` or
-// `email.resume`, its outcome read off the answer. One the store didn't answer is
-// `unknown`, since it may have landed. The reason is on the record while the stop stands,
-// and in no event.
+// Each call that changes something, a refused one included, is one `operator_acted`:
+// `email.stop`, `email.resume`, or `email.erase` with what it was to erase behind it. Its
+// outcome is read off the answer. One the store didn't answer is `unknown`, since it may have
+// landed. The reason of a stop is on the record while it stands, and in no event.
 package emailapi
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -54,12 +80,15 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/operator"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -70,14 +99,26 @@ var log = logging.Get("api.email")
 
 // The routes, by pattern.
 const (
-	StopRoute   = "PUT /email/stop"
-	ResumeRoute = "DELETE /email/stop"
+	StopRoute     = "PUT /email/stop"
+	ResumeRoute   = "DELETE /email/stop"
+	OriginalRoute = "GET /email/messages/{id}/original"
+	EraseRoute    = "POST /email/erase"
 )
 
 // What the audit calls either gesture.
 const (
 	AuditStop   = "email.stop"
 	AuditResume = "email.resume"
+)
+
+// What the audit calls an erase: [AuditErase] where nobody can say what it was to erase, and
+// else with that behind it.
+const (
+	AuditErase        = "email.erase"
+	AuditEraseAddress = AuditErase + ".address"
+	AuditEraseOlder   = AuditErase + ".older_than"
+	AuditEraseWaiting = AuditErase + ".waiting"
+	AuditEraseAll     = AuditErase + ".all"
 )
 
 // Store is where the stop is kept ([coord.EmailStops]).
@@ -93,8 +134,21 @@ type Options struct {
 	// answers both routes unavailable.
 	Store Store
 
+	// Book is the book of the company's emails. Nil, on a node that has none, answers the
+	// original and an erase unavailable.
+	Book Book
+
+	// State says whether email is off, which an erase of everything asks. Required with Book.
+	State queries.EmailReader
+
+	// Readable decides whether the caller may read an email, and answers it: the question's
+	// own decision ([queries.Sources.ReadableEmail]). Failed answers an error of it as the
+	// question does. Both are required with Book.
+	Readable func(ctx context.Context, id uuid.UUID) (email.Message, error)
+	Failed   func(w http.ResponseWriter, r *http.Request, what string, err error)
+
 	// Audit is where each call's `operator_acted` is published. Required, since a stop
-	// that was lifted leaves no record anywhere else.
+	// that was lifted, and an email that was erased, leave no record anywhere else.
 	Audit operator.AuditPublisher
 
 	// Guard decides each route's policy; nil is the request context's principal with no org
@@ -104,12 +158,14 @@ type Options struct {
 	// Clock is the fleet's time a route is decided on. Required.
 	Clock fleettime.Clock
 
-	// Now is the instant a stop is stamped with; nil is the wall clock.
+	// Now is the instant a stop is stamped with, and from which a date is long past; nil is the
+	// wall clock.
 	Now func() time.Time
 }
 
 // Service is the surface.
 type Service struct {
+	reading
 	store Store
 	audit operator.AuditPublisher
 	guard authz.Guard
@@ -125,8 +181,11 @@ func New(opts Options) (*Service, error) {
 	case opts.Clock.IsZero():
 		return nil, errors.New("emailapi: Options.Clock is required: a route is decided on the fleet's time; " +
 			"pass the engine's FleetTime()")
+	case opts.Book != nil && (opts.State == nil || opts.Readable == nil || opts.Failed == nil):
+		return nil, errors.New("emailapi: Options.State, Readable and Failed are required with Options.Book: they say " +
+			"whether email is off and who may read an email")
 	}
-	s := &Service{store: opts.Store, audit: opts.Audit, guard: opts.Guard, clock: opts.Clock, now: opts.Now}
+	s := &Service{reading: reading{book: opts.Book, state: opts.State, readable: opts.Readable, failed: opts.Failed}, store: opts.Store, audit: opts.Audit, guard: opts.Guard, clock: opts.Clock, now: opts.Now}
 	if s.guard == nil {
 		s.guard = authz.ContextGuard(authz.NoChart{}, opts.Clock)
 	}
@@ -143,7 +202,13 @@ func (s *Service) Routes(mux authz.Mux) error {
 		authz.NewRouter(mux, s.guard, s.clock).Refusing(s.refusedAudited(AuditStop)).
 			Handle(StopRoute, stop, s.audited(AuditStop, s.serveStop)),
 		authz.NewRouter(mux, s.guard, s.clock).Refusing(s.refusedAudited(AuditResume)).
-			Handle(ResumeRoute, stop, s.audited(AuditResume, s.serveResume)))
+			Handle(ResumeRoute, stop, s.audited(AuditResume, s.serveResume)),
+		authz.NewRouter(mux, s.guard, s.clock).Refusing(s.refusedAudited(AuditErase)).
+			Handle(EraseRoute, authz.Policy{Action: authz.ActionEmailErase}.Destroying().Checked(), s.audited(AuditErase, s.serveErase)),
+		// ADMITTED ON THE CALLER'S OWN RECORD, which refuses any agent and Ask Crewlet before
+		// anything is read, and decided on the agent whose email it is once that is.
+		authz.NewRouter(mux, s.guard, s.clock).
+			Handle(OriginalRoute, authz.Policy{Action: authz.ActionEmailRead, Object: authz.CallersOwnRecord}, http.HandlerFunc(s.serveOriginal)))
 }
 
 // StopAnswer is what a stop answers: the stop that stands, and whether it did before.
@@ -165,9 +230,17 @@ const maxStopBody = 8 << 10
 // coordination store's leader election, the likeliest reason.
 var unavailableRetrySeconds = httpjson.RetrySeconds(statelog.ElectionRetryHint)
 
-// call is what the audit has to know beside the answer: unanswered is a write whose answer
-// was lost, which may have landed.
-type call struct{ unanswered bool }
+// call is what the audit has to know beside the answer.
+type call struct {
+	// unanswered is a write whose answer was lost, which may have landed.
+	unanswered bool
+	// verb is what the call turned out to be, where its route can be several things, and count
+	// how many emails it erased.
+	verb  string
+	count int
+	// asks is one that changes nothing, and is no act.
+	asks bool
+}
 
 // serveStop stops the company's email, or answers the stop that stands.
 func (s *Service) serveStop(w http.ResponseWriter, r *http.Request, c *call) {
@@ -304,7 +377,9 @@ func (s *Service) audited(verb string, h func(http.ResponseWriter, *http.Request
 		if c.unanswered && outcome == types.AuditFailed {
 			outcome = types.AuditUnknown
 		}
-		s.record(r, verb, outcome, refusal)
+		if !c.asks {
+			s.record(r, cmp.Or(c.verb, verb), outcome, refusal, c.count)
+		}
 	}
 }
 
@@ -315,12 +390,13 @@ func (s *Service) refusedAudited(verb string) authz.Refusal {
 		watched := operator.RecordAnswer(w)
 		authz.EnvelopeRefusal(watched, r, p, d)
 		outcome, refusal := watched.Outcome()
-		s.record(r, verb, outcome, refusal)
+		s.record(r, verb, outcome, refusal, 0)
 	}
 }
 
-// record publishes one call's `operator_acted`.
-func (s *Service) record(r *http.Request, verb string, outcome types.AuditOutcome, refusal string) {
-	operator.Audit(r.Context(), s.audit,
-		operator.Acted(r.Context(), types.TransportWork, verb, "", outcome, "", refusal))
+// record publishes one call's `operator_acted`, of which count emails were erased.
+func (s *Service) record(r *http.Request, verb string, outcome types.AuditOutcome, refusal string, count int) {
+	acted := operator.Acted(r.Context(), types.TransportWork, verb, "", outcome, "", refusal)
+	acted.Count = count
+	operator.Audit(r.Context(), s.audit, acted)
 }
