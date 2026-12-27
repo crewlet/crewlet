@@ -330,13 +330,13 @@ func (t *talk) rcpt(ctx context.Context, rest string) error {
 	if !strings.EqualFold(address, "postmaster") {
 		var err error
 		if to, err = mailtext.ParseAddress(address); err != nil {
-			return t.aside(553, "5.1.3", "This is no address")
+			return t.aside(553, "5.1.3", "This is not a valid email address")
 		}
 	}
 	switch t.rcpts++; {
-	case t.rcpts > maxRcpt:
+	case t.rcpts > maxAnswered:
 		return t.bye("4.5.3", "Far too many recipients")
-	case t.rcpts > maxRecipients:
+	case t.rcpts > maxAsked:
 		return t.say(452, "4.5.3", "Too many recipients, send the rest in another message")
 	case slices.ContainsFunc(t.envelope.To, func(taken mailtext.Address) bool { return taken.Key() == to.Key() }):
 		return t.say(yes, "2.1.5", "This recipient is taken already")

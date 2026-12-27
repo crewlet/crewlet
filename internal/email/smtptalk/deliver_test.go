@@ -135,9 +135,9 @@ func upTo(word string) []string {
 
 func hello(t testing.TB) Delivery { return letter(t, "Subject: x", "", "Hello.") }
 
-// TestADelivery says each command, waits for each answer and sends the message as it
-// was given, with nothing changed but the dots.
-func TestADelivery(t *testing.T) {
+// TestNothingIsChangedButTheDots: each command is said, each answer waited for, and the
+// message goes out as it was given, but for a second dot where one begins a line.
+func TestNothingIsChangedButTheDots(t *testing.T) {
 	d := letter(t, "Subject: x", "", ".", "..", ".a", "a.", "", ".")
 	got := respond(t, d, slices.Concat(upTo("DATA"), []string{
 		"S: 354 Go on",
@@ -662,9 +662,9 @@ func TestNothingIsSmuggledOutEither(t *testing.T) {
 	}
 }
 
-// TestNoSuchAddress is what makes a caller write there never again, so it takes a code
-// that says so, at a step that is about the recipient.
-func TestNoSuchAddress(t *testing.T) {
+// TestOnlyACodeThatSaysSoMakesAnAddressGone, at a step that is about the recipient, since a
+// caller never writes there again.
+func TestOnlyACodeThatSaysSoMakesAnAddressGone(t *testing.T) {
 	for _, test := range []struct {
 		result Result
 		want   bool

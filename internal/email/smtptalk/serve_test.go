@@ -361,9 +361,9 @@ func TestWhatIsOfferedAndWhatNot(t *testing.T) {
 	}
 }
 
-// TestParameters: SIZE and BODY are read, and any other is refused with 555, where the
-// door is not even asked.
-func TestParameters(t *testing.T) {
+// TestOnlySIZEAndBODYAreTaken: any other parameter is refused with 555, and the door is not
+// even asked.
+func TestOnlySIZEAndBODYAreTaken(t *testing.T) {
 	for params, want := range map[string]string{
 		"":                                "250 ",
 		" SIZE=26214400":                  "250 ",
@@ -398,9 +398,9 @@ func TestParameters(t *testing.T) {
 	)...)
 }
 
-// TestAddresses: what mailtext refuses is refused here, with a code that says which
-// address it was, and the two that have no domain are the ones the standard names.
-func TestAddresses(t *testing.T) {
+// TestWhatMailtextRefusesIsRefusedHere, with a code that says which address it was. The two
+// that have no domain are the ones the standard names.
+func TestWhatMailtextRefusesIsRefusedHere(t *testing.T) {
 	for text, want := range map[string]struct{ mail, rcpt string }{
 		"<ann@client.example>":              {"250 ", "250 "},
 		" <ann@client.example>":             {"250 ", "250 "},
@@ -439,9 +439,9 @@ func TestAddresses(t *testing.T) {
 	converse(t, mx, &record{}, after("C: MAIL <>", "S: 501 ", "C: MAIL", "S: 501 ", "C: MAIL TO:<a@b.example>", "S: 501 ")...)
 }
 
-// TestHello: the name is handed on as it was said, whatever it is, and is one word of
-// printable ASCII, no longer than a domain can be.
-func TestHello(t *testing.T) {
+// TestAHelloIsOneWordOfPrintableASCII, no longer than a domain can be, and is handed on as
+// it was said.
+func TestAHelloIsOneWordOfPrintableASCII(t *testing.T) {
 	for name, want := range map[string]string{
 		"client.example": "250 ", "[192.0.2.7]": "250 ", "localhost": "250 ", "%x$(id)": "250 ",
 		"": "501 ", "two words": "501 ",

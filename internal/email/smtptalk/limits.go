@@ -2,10 +2,12 @@ package smtptalk
 
 import "time"
 
-// MaxMessage is the largest message a [Server] takes, in bytes, and what it says
-// after SIZE: 25 MiB, since Gmail lets a person send 25 MB. As RFC 1870 has it, the
-// dots a sender doubled do not count, nor does the line that ends the message. A
-// [Door] is handed one thing more, of less than 1,000 bytes: the Received line on top.
+// MaxMessage is the largest message a [Server] takes, in bytes, and what it says after
+// SIZE. It is two and a half times what Postfix takes by itself (message_size_limit), and
+// counts the message as it travels: files do in base64, 78 bytes for every 57, so some 19 MB
+// of them fit. As RFC 1870 has it, the dots a sender doubled do not count, nor does the line
+// that ends the message. A [Door] is handed one thing more, of less than 1,000 bytes: the
+// Received line on top.
 const MaxMessage = 25 << 20
 
 // What one connection may cost. Each is a constant, since no company has a reason to
@@ -18,17 +20,22 @@ const (
 	// maxHelo is the longest name a client may give itself: no domain is longer (RFC 5321
 	// section 4.5.3.1.2).
 	maxHelo = 255
-	// maxRecipients is how many recipients of one message the door is asked about. RFC
-	// 5321 section 4.5.3.1.8 allows no fewer, and 4.5.3.1.10 has 452 for each one more.
-	maxRecipients = 100
-	// maxRcpt is how many recipients of one message are answered at all. A sender may
+	// maxAsked is how many recipients of one message the door is asked about. RFC 5321
+	// section 4.5.3.1.8 allows no fewer, and 4.5.3.1.10 has 452 for each one more.
+	maxAsked = 100
+	// maxAnswered is how many recipients of one message are answered at all. A sender may
 	// name all it has at once and then sends the ones that heard 452 in a message of
 	// their own, so these are no abuse until there are more than Postfix takes at most
 	// (smtpd_recipient_limit).
-	maxRcpt = 1000
-	// maxMails is how many messages one connection may begin. A sender with more opens
-	// another one, and how many of those it may have is the caller's to say.
+	maxAnswered = 1000
+	// maxMails is how many messages one connection may begin. That there is a limit makes the
+	// caller's own, on connections, one on messages too. Ten is a judgement: one server seldom
+	// has more for one company at a time, and one that has opens another connection.
 	maxMails = 10
+	// maxSent is how many bytes may come for one message before it is given up. A sender a
+	// little over MaxMessage hears so behind the end and keeps its connection, and one that has
+	// sent as much again is not about to end.
+	maxSent = 2 * MaxMessage
 	// maxUseless is how many commands that are wrong, or bring no message nearer, are
 	// answered: Postfix ends a talk at as many errors (smtpd_hard_error_limit).
 	maxUseless = 20

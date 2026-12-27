@@ -157,7 +157,7 @@ func (m *mailData) read(into []byte) (count int) {
 		_, _ = m.wire.in.Discard(taken)
 		m.came += taken
 		m.given += count
-		if m.came >= 2*MaxMessage {
+		if m.came >= maxSent {
 			m.err = errEndless
 		}
 	}
