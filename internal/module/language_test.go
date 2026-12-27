@@ -151,7 +151,8 @@ func TestAConditionHoldsWhenEveryTestDoes(t *testing.T) {
 		}
 		return c
 	}
-	d := message(t, `{"type": "issue", "draft": false, "n": 3, "labels": [{"name": "bug"}, {"name": "ui"}]}`, map[string]string{"X-Event": "issues"})
+	d := message(t, `{"type": "issue", "draft": false, "n": 3, "labels": [{"name": "bug"}, {"name": "ui"}],
+		"errors": [], "error": {}, "parent": null, "body": ""}`, map[string]string{"X-Event": "issues"})
 	for file, want := range map[string]bool{
 		"{type: issue}":                             true,
 		"{type: [comment, issue]}":                  true,
@@ -166,6 +167,15 @@ func TestAConditionHoldsWhenEveryTestDoes(t *testing.T) {
 		"{closed_at: {present: false}}":             true,
 		"{closed_at: {present: true}}":              false,
 		"{draft: {present: true}}":                  true,
+		"{labels: {present: false}}":                false, // a list of objects has no text, and is there
+		`{"labels[0]": {present: true}}`:            true,
+		`{"labels[2]": {present: true}}`:            false,
+		"{errors: {present: false}}":                true,
+		"{error: {present: false}}":                 true,
+		"{parent: {present: false}}":                true,
+		"{body.body: {present: true}}":              true,
+		"{header.X-Event: {present: true}}":         true,
+		"{header.X-Other: {present: true}}":         false,
 		"{closed_at: {not: x}}":                     true,
 		"{closed_at: x}":                            false,
 		`{"labels[].name": {has: UG}}`:              true,
