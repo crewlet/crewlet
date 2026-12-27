@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -76,6 +77,10 @@ type Company struct {
 	// [Engine] because it belongs to the seat's lease and an epoch is
 	// replaced by every apply (the seatTools field in run.go).
 	Tools *tools.Registry
+
+	// connections are the company's connections to its modules, by name, as
+	// their tools were filed on Tools ([Engine.fileModuleTools]).
+	connections map[string]*connection.Connection
 
 	// AskTool is `ask_and_wait`, the tool an executor's run asks a person
 	// through and parks on (ADR-0068): offered on that run's surface alone

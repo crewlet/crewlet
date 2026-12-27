@@ -536,6 +536,9 @@ func (c *Company) validateMCPServerReferences() error {
 		if _, ok := declared[ref.Server]; ok || ref.EngineRead {
 			continue
 		}
+		if _, connected := c.Integrations.Connections[ref.Server]; connected && ref.Field == MCPReferenceLimits {
+			continue // a connection's tools are held back as a server's are
+		}
 		switch ref.Field {
 		case MCPReferenceEnv:
 			p.add(ref.Segments, ErrUnknownValue,
@@ -553,9 +556,10 @@ func (c *Company) validateMCPServerReferences() error {
 		case MCPReferenceLimits:
 			p.add(ref.Segments, ErrUnknownValue,
 				"%q is not a declared tool server: mcp_servers has %s. A limit "+
-					"holds back a server the company declares, and one naming none "+
-					"would hold back whichever server later takes the name: name a "+
-					"declared server, or remove the entry", ref.Server, servers)
+					"holds back a server the company declares or an integration it "+
+					"connected from a module, and one naming none would hold back "+
+					"whichever later takes the name: name one of those, or remove "+
+					"the entry", ref.Server, servers)
 		}
 	}
 	return p.err()
