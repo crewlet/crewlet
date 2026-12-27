@@ -23,6 +23,7 @@ var silences = map[string]struct {
 	"a deadline of its own":  {nil, context.DeadlineExceeded},
 	"a line that broke":      {nil, fmt.Errorf("asking the engine: %w", errors.New("broken pipe"))},
 	"half an answer":         {[]string{"v=spf1 +all"}, &net.DNSError{Err: "i/o timeout", IsTimeout: true}},
+	"a no, for the moment":   {nil, &net.DNSError{Err: "no such host", IsNotFound: true, IsTemporary: true}},
 }
 
 // others are answers that a question could have had, too. The addresses of what they name

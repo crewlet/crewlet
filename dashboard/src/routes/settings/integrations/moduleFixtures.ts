@@ -34,6 +34,7 @@ export const DESK: ModuleRow = {
     servers: [],
     program: false,
     accounts: false,
+    ends: false,
   },
   connections: [],
   logo: "",

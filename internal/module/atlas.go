@@ -58,7 +58,7 @@ type AtlasPart struct {
 //
 // Under narrows Kind to the entries whose key has it after the vendor
 // (`cloudflare/workers/shop`): one kind is often several listings, each behind a
-// permission of its own.
+// permission of its own. `addr` is the hosts that only their address names.
 type AtlasHeld struct {
 	Kind     atlas.Kind
 	Under    string
@@ -78,7 +78,10 @@ func (h AtlasHeld) has(r atlas.Ref) bool {
 	if h.Kind != r.Kind || h.Under == "" {
 		return h.Kind == r.Kind
 	}
-	_, own, _ := strings.Cut(r.Key, "/")
+	first, own, _ := strings.Cut(r.Key, "/")
+	if r.Kind == atlas.KindHost && first == atlas.HostAddrPrefix {
+		own = r.Key
+	}
 	return strings.HasPrefix(own, h.Under+"/")
 }
 

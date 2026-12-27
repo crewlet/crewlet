@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/procgroup"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
@@ -262,12 +263,12 @@ func TestACodeRelayedAsTheWaitForItRunsOutIsNotExpired(t *testing.T) {
 func TestADeviceSignInEndedOverItsOutputSaysSo(t *testing.T) {
 	t.Parallel()
 	p := deviceProvider(t, nil)
-	p.hooks = &captureHooks{reserve: func(f *os.File, off, n int64) error {
+	p.hooks = &runHooks{Hooks: childrun.Hooks{Reserve: func(_ *os.File, off, _ int64) error {
 		if off > 0 {
 			return syscall.ENOSPC
 		}
-		return reserveRoom(f, off, n)
-	}}
+		return nil
+	}}}
 	err := DeviceLogin(t.Context(), p, ownTime, func(DeviceCode) {})
 	if err == nil {
 		t.Fatal("a sign-in whose room was refused succeeded")

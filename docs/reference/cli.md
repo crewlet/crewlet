@@ -1108,8 +1108,8 @@ The command fetches every version named, checks it as the engine will, and reads
 ## `crewlet validate`
 
 ```
-crewlet validate [<file.yaml>] [-tier auto|company|bootstrap|checks] [-json]
-crewlet validate [-config <tier-a.yaml>] [-company <tier-b.yaml>] [-json]
+crewlet validate [<file.yaml>] [-tier auto|company|bootstrap|checks] [-offline] [-json]
+crewlet validate [-config <tier-a.yaml>] [-company <tier-b.yaml>] [-offline] [-json]
 ```
 
 Validates a config, or a repository's [checks
@@ -1118,6 +1118,7 @@ broker, no store and no provider. The one thing it fetches is the package of
 each [module](../getting-started/configuration.md#modules) a company names, from
 where it was published, and it keeps none. A module added as a file is on the
 company's own nodes alone, so that one is a warning that nobody checked it here.
+With `-offline` it fetches nothing, and every module is such a warning.
 
 **Two forms.** Name **one file** and it validates that document. Name
 **neither** and it validates both tiers together, from `-config` and
@@ -1147,6 +1148,7 @@ node applies it, and its seats hold their work until a provider is added (see
 | `-tier` | Which document a positional file is: `company`, `bootstrap` or `checks`. `auto` (default) reads the document's **keys**, not its filename. The tiers share no top-level key: `name`/`roles`/`units`/`providers` mean Tier B, `node`/`stream`/`store`/`coordination` mean Tier A; a document with `checks:` and no key of either tier is a checks file (a typo'd key beside `checks:` is refused at its own line by the checks file's reading). A document with none of them, or an equal count of both tiers', is **refused naming this flag** rather than guessed at, since a wrong guess reports every field as invalid. |
 | `-json` | Emit a machine-readable result on stdout instead of prose, text as written: a problem naming `token:<id>` says so, never `token:\u003cid\u003e`. |
 | `-config` / `-company` | The two-tier form. Ignored when a positional file is given. |
+| `-offline` | Fetch no module, for a place that reaches no registry. Everything else is checked. |
 
 A Tier A document's prose summary names what it resolved to, and a checks
 file's names its checks:

@@ -90,6 +90,7 @@ import { GoneNode, GoneNodes } from "./GoneNodes.tsx";
 import { AwayTag } from "./AwayTag.tsx";
 import { NodeAlarms } from "./NodeAlarms.tsx";
 import { AwayNodes, AwayNote, DownNodeOrders, NodeOrders } from "./NodeOrders.tsx";
+import { NodeTabs } from "./NodeTabs.tsx";
 import { FLEET_POLL_MS, useFleet } from "./useFleet.ts";
 import { ROLE_LABELS, LABEL_LABELS } from "~/lib/listNouns.ts";
 
@@ -822,37 +823,40 @@ export function NodeScreen({ id }: { id: string }) {
                   </>
                 }
               />
+              {/* OVER THE TABS: what is wrong with a node holds for each of them. */}
               {away && <AwayNote away={away} now={now} />}
               <NodeAlarms answer={data} node={id} />
-              <NodePanels
-                node={node}
-                answer={data}
-                now={now}
-                history={<MachineHistoryCard key={node.id} node={node.id} />}
-              />
-              <Card>
-                <Card.Header>
-                  <Card.Title>Placement</Card.Title>
-                </Card.Header>
-                <div className="col gap-2">
-                  {/* ITS ROLES ARE A HEADER FACT (`nodeFacts`), which the peek
-                      shares; this card keeps what only the page draws. */}
-                  <div className="row wrap gap-2">
-                    <span className="t-label">Labels</span>
-                    <TableTagsCell
-                      tags={Object.entries(node.labels ?? {}).map(([k, v]) => `${k}=${v}`)}
-                      max={8}
-                      labels={LABEL_LABELS}
-                    />
+              <NodeTabs key={node.id} node={node.id} running>
+                <NodePanels
+                  node={node}
+                  answer={data}
+                  now={now}
+                  history={<MachineHistoryCard key={node.id} node={node.id} />}
+                />
+                <Card>
+                  <Card.Header>
+                    <Card.Title>Placement</Card.Title>
+                  </Card.Header>
+                  <div className="col gap-2">
+                    {/* ITS ROLES ARE A HEADER FACT (`nodeFacts`), which the peek
+                        shares; this card keeps what only the page draws. */}
+                    <div className="row wrap gap-2">
+                      <span className="t-label">Labels</span>
+                      <TableTagsCell
+                        tags={Object.entries(node.labels ?? {}).map(([k, v]) => `${k}=${v}`)}
+                        max={8}
+                        labels={LABEL_LABELS}
+                      />
+                    </div>
+                    {node.owner && (
+                      <p className="t-caption">
+                        Fencing token <InlineCode close=".">{node.owner}</InlineCode>
+                        {node.protocol != null && ` Seat protocol v${node.protocol}.`}
+                      </p>
+                    )}
                   </div>
-                  {node.owner && (
-                    <p className="t-caption">
-                      Fencing token <InlineCode close=".">{node.owner}</InlineCode>
-                      {node.protocol != null && ` Seat protocol v${node.protocol}.`}
-                    </p>
-                  )}
-                </div>
-              </Card>
+                </Card>
+              </NodeTabs>
             </>
           ) : (
             <GoneNode
