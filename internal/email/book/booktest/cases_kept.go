@@ -59,6 +59,10 @@ func theListFindsWhatAFilterNames(w *world) {
 			w.Errorf("%s: %d emails, want %d: %v", name, len(got), len(tc.want), got)
 		}
 	}
+	// Whoever makes room has to see which emails take it.
+	if large, small := w.message(second.ID).Size, w.message(first.ID).Size; small <= 0 || large < small+5000 || w.message(refused.ID).Size != 0 {
+		w.Errorf("the large email is shown with %d bytes, the small one with %d and one without a file with %d", large, small, w.message(refused.ID).Size)
+	}
 	// A list goes on behind any of its emails, also among those of one moment: an email to
 	// several agents is several.
 	w.pass(time.Minute)
