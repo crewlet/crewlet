@@ -145,11 +145,14 @@ func (h *held) parts() []Kept {
 	return h.keep.Issued.Parts
 }
 
-// hasFurther reports a credential with a part of that name, or a choice whose
-// options have a further value of it: every one, or some of them where the spot
-// can do without.
+// hasFurther reports a credential with a part of that name, an address where it is
+// [addressHost], or a choice whose options have a further value of it: every one, or some
+// of them where the spot can do without.
 func (h *held) hasFurther(name string, some bool) bool {
-	if h.setting == nil || h.setting.Kind != SettingChoice {
+	switch {
+	case h.setting != nil && h.setting.Kind == SettingURL:
+		return name == addressHost
+	case h.setting == nil || h.setting.Kind != SettingChoice:
 		return slices.ContainsFunc(h.parts(), func(p Kept) bool { return p.Name == name })
 	}
 	has := 0
@@ -358,7 +361,7 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 		u.at.fail(noSecret, u.place)
 	case v.secret() && u.spot.boxed && scope == companyHalf.String():
 		u.at.fail("puts {%s} in an agent's box, and only an agent's own secret goes there", u.place)
-	case u.spot.shown && v.setting == nil:
+	case u.spot.shown && (v.setting == nil || isFurther && v.setting.Kind == SettingURL):
 		u.at.fail("names {%s}, which is no setting: the words of a form know its answers alone", u.place)
 	case u.spot.agentName && (v.setting == nil || v.setting.Kind != SettingAgent):
 		u.at.fail("names {%s}, which is no setting of the kind agent", u.place)
@@ -388,7 +391,7 @@ func (u use) settleAbsent(mayLack, isList bool) {
 // keys are sent.
 func (r *reader) settleHost(u use, v *held) {
 	text := u.at.node.Value
-	whole := text == "{"+u.place+"}"
+	whole := text == "{"+u.place+"}" && u.place == valuePlace(u.place)
 	switch {
 	case v.setting == nil:
 		u.at.fail("names {%s}, which is no setting", u.place)
