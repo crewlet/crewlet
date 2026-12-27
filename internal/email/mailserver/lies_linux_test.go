@@ -101,6 +101,20 @@ func TestEveryLieEndsTheProcess(t *testing.T) {
 	})
 }
 
+// A PROCESS THAT GOES BEFORE ITS ANSWER COMES has no result, whatever it said in between: to
+// take that for one would end the engine itself, for whoever got into one process.
+func TestAProcessThatDoesNotWaitForItsAnswer(t *testing.T) {
+	h := held()
+	came := proves(t.Context(), t, played(t, Options{Names: h}), strings.TrimSuffix(asksOnce, "hear\n")+"say {}\nexit")
+	<-h.asked
+	ended(t)
+	close(h.answers)
+	var bad *Broken
+	if err := <-came; !errors.As(err, &bad) || *bad != (Broken{JobProof, WhyLied}) {
+		t.Errorf("it comes to %v, want a lie", err)
+	}
+}
+
 // A PROCESS THAT WAS BROKEN INTO SAYS NO MORE OF A DELIVERY THAN CAN BE: not that an email is
 // there which it never had, and from when it has had it not that nothing is.
 func TestALieAboutADelivery(t *testing.T) {
