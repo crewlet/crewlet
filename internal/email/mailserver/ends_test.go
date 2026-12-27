@@ -122,7 +122,7 @@ func TestAProofRestsWhileItWaits(t *testing.T) {
 
 // Only what is an email's own fault has the name of one.
 func TestTheSetsAreClosed(t *testing.T) {
-	for _, how := range []outcome{outcomeDone, outcomeStopped, outcomeKilled, outcomeNotStarted, outcomeNotHeld, outcomeFailed, outcomeUnfit, ""} {
+	for _, how := range []outcome{outcomeDone, outcomeStopped, outcomeKilled, outcomeNotStarted, outcomeNotHeld, outcomeFailed, outcomeUnfit, outcomeNoRoom, ""} {
 		if Why(how).Valid() {
 			t.Errorf("%q is a fault of the email's", how)
 		}
@@ -166,7 +166,7 @@ func TestWhatTheLogSaysOfAnEnd(t *testing.T) {
 		outcome(WhyLied): "level=ERROR msg=email_worker_lied", outcome(WhyCrashed): "level=ERROR msg=email_worker_lost", outcomeKilled: "level=ERROR msg=email_worker_lost",
 		outcome(WhyOutOfRoom): "level=WARN msg=email_worker_ended", outcome(WhyOutOfTime): "level=WARN msg=email_worker_ended",
 		outcomeNotStarted: "level=ERROR msg=email_worker_not_started", outcomeNotHeld: "level=ERROR msg=email_lock_open",
-		outcomeStopped: "", outcomeFailed: "", outcomeUnfit: "",
+		outcomeStopped: "", outcomeFailed: "", outcomeUnfit: "", outcomeNoRoom: "level=WARN msg=email_no_room",
 	} {
 		said := logged(t)
 		New(Options{}).tell(event{JobReading, how}, "io_uring worked")
@@ -174,7 +174,11 @@ func TestWhatTheLogSaysOfAnEnd(t *testing.T) {
 		if want == "" && got == "" {
 			continue
 		}
-		if !strings.Contains(got, want+" ") || !strings.HasSuffix(got, " job=reading why=\"io_uring worked\" untold=0\n") {
+		whose := " job=reading"
+		if how == outcomeNoRoom { // which is no process's
+			whose = ""
+		}
+		if !strings.Contains(got, want+" ") || !strings.HasSuffix(got, " component=email.mailserver"+whose+" why=\"io_uring worked\" untold=0\n") {
 			t.Errorf("of %q the log says %q, want %s", how, got, want)
 		}
 	}

@@ -1,9 +1,12 @@
 package mailserver
 
 import (
+	"cmp"
+	"crypto/tls"
 	jsonv2 "encoding/json/v2"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -80,14 +83,18 @@ func TestTheFullestIsNoLie(t *testing.T) {
 		t.Fatalf("this is no result there can be: %+v", result)
 	}
 
+	cipher := slices.MaxFunc(slices.Concat(tls.CipherSuites(), tls.InsecureCipherSuites()), func(a, b *tls.CipherSuite) int { return cmp.Compare(len(a.Name), len(b.Name)) })
+	mail := talking{What: askedMail, Helo: strings.Repeat(`"`, smtptalk.MaxHelo), Encryption: "TLS 1.2 " + cipher.Name, Address: longAddress(t, "ada")}
+
 	for name, c := range map[string]struct {
 		said, to any
 		most     int
 	}{
-		"a question": {&proving{Ask: &question{Kind: kindTXT, Name: longName("a") + "."}}, &proving{}, maxProving},
-		"a proof":    {&proof, &proving{}, maxProving},
-		"a reading":  {&reading{full}, &reading{}, mailread.MaxJSON},
-		"a delivery": {&delivering{Result: &result}, &delivering{}, maxDelivering},
+		"a question":         {&proving{Ask: &question{Kind: kindTXT, Name: longName("a") + "."}}, &proving{}, maxProving},
+		"a proof":            {&proof, &proving{}, maxProving},
+		"a reading":          {&reading{full}, &reading{}, mailread.MaxJSON},
+		"a delivery":         {&delivering{Result: &result}, &delivering{}, maxDelivering},
+		"an email of a talk": {&mail, &talking{}, maxAsking},
 	} {
 		text, err := jsonv2.Marshal(c.said)
 		if err != nil {
@@ -111,6 +118,7 @@ func TestAMessageIsHeldToItsSize(t *testing.T) {
 	}{
 		"a proof that is too long":     {`{"result":null` + strings.Repeat(" ", maxProving) + `}`, &proving{}},
 		"a delivery that is too long":  {`{"wants":true` + strings.Repeat(" ", maxDelivering) + `}`, &delivering{}},
+		"a talk that is too long":      {`{"what":"connect"` + strings.Repeat(" ", maxAsking) + `}`, &talking{}},
 		"a reading that is too long":   {`{"text":"x"` + strings.Repeat(" ", mailread.MaxJSON) + `}`, &reading{}},
 		"a reading of too many things": {`{"files":[` + strings.Repeat("{},", maxValues/2) + `{}]}`, &reading{}},
 	} {

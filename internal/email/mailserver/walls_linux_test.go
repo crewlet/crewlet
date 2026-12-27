@@ -61,16 +61,27 @@ func TestNothingBehindTheWallsHoldsAKey(t *testing.T) {
 	})
 
 	h := held()
-	s := opened(t, Options{Names: h})
 	wanted := make(chan struct{})
 	for job, c := range map[Job]struct {
 		atWork <-chan struct{}
-		begin  func(ctx context.Context, t *testing.T) <-chan error
+		begin  func(ctx context.Context, t *testing.T, s *Server) <-chan error
 	}{
-		JobProof: {h.asked, func(ctx context.Context, t *testing.T) <-chan error {
+		JobProof: {h.asked, func(ctx context.Context, t *testing.T, s *Server) <-chan error {
 			return proves(ctx, t, s, "From: "+theirs+"@example.com\r\n\r\n")
 		}},
-		JobDeliver: {wanted, func(ctx context.Context, t *testing.T) <-chan error {
+		JobTalk: {wanted, func(ctx context.Context, t *testing.T, s *Server) <-chan error {
+			d, over := speaks(ctx, t, s, here, &porter{})
+			go func() {
+				d.hears()
+				d.says("EHLO out.example.com")
+				d.says("MAIL FROM:<" + theirs + "@example.com>")
+				wanted <- struct{}{}
+				d.hears()
+				d.leaves()
+			}()
+			return over
+		}},
+		JobDeliver: {wanted, func(ctx context.Context, t *testing.T, s *Server) <-chan error {
 			its, mine := connected(t)
 			serves(mine, nil, nil)
 			d := smtptalk.Delivery{Name: "out.example.com", From: address(t, theirs+"@example.com"), To: address(t, "ann@example.org"),
@@ -82,7 +93,7 @@ func TestNothingBehindTheWallsHoldsAKey(t *testing.T) {
 	} {
 		t.Run("from outside, "+string(job), func(t *testing.T) {
 			ctx, leave := context.WithCancel(t.Context())
-			over := c.begin(ctx, t)
+			over := c.begin(ctx, t, opened(t, Options{Names: h, Folder: t.TempDir()}))
 			defer func() { leave(); <-over }()
 			<-c.atWork
 			all := processes()
@@ -181,7 +192,13 @@ func TestNoWordOfAnEmailReachesALogLine(t *testing.T) {
 		}
 	}
 
-	real := opened(t, Options{Names: z})
+	talk := func(s *Server, name string, lines ...string) {
+		d, over := speaks(t.Context(), t, s, name, &porter{})
+		d.script(t, lines...)
+		errs = append(errs, <-over)
+	}
+
+	real := opened(t, Options{Names: z, Folder: t.TempDir()})
 	for _, letter := range []string{letter, theirs, strings.Repeat("Received: "+theirs+"\r\n", mostReceived+1) + letter} {
 		_, err := real.Prove(t.Context(), from, fileOf(t, letter))
 		errs = append(errs, err)
@@ -193,6 +210,9 @@ func TestNoWordOfAnEmailReachesALogLine(t *testing.T) {
 	visit(real, map[string]string{"RCPT": "550 5.1.1 " + theirs}, strings.NewReader(letter))
 	visit(real, map[string]string{"EHLO": theirs}, strings.NewReader(letter))
 	visit(real, nil, strings.NewReader(theirs))
+	talk(real, here, "EHLO "+theirs, "MAIL FROM:<"+theirs+"@example.com>", "RCPT TO:<"+theirs+"@example.org>", "DATA", letter+".", theirs)
+	talk(real, here, theirs)
+	talk(real, here, "EHLO "+theirs, "STARTTLS", theirs)
 
 	broken := []string{"panic " + theirs, "note " + theirs + "\nexit", "note " + theirs + "\nleave", `say {"` + theirs + `":1}`, `say "` + theirs + `"`,
 		`say {"ask":{"kind":"` + theirs + `","name":"` + theirs + `"}}`, `say {"ask":{"kind":"txt","name":"` + theirs + `"}}`,
@@ -206,6 +226,7 @@ func TestNoWordOfAnEmailReachesALogLine(t *testing.T) {
 		its, _ := connected(t)
 		_, err := s.Deliver(t.Context(), its, smtptalk.Delivery{Name: script, To: from.From, Message: strings.NewReader(letter)})
 		errs = append(errs, err)
+		talk(s, script)
 	}
 
 	for _, err := range errs {
