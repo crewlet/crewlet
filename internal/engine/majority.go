@@ -484,6 +484,8 @@ type HoldsMore struct {
 	Lacking    []string
 	Likely     bool
 	FirstStart []string
+	// settling is FirstStart and those that started like that before, by this node's own word: it crosses to none.
+	settling []string
 }
 
 func (h *HoldsMore) Error() string { return h.Refusal.Error() }
@@ -519,8 +521,9 @@ func (e *Engine) besideItsCopies(ctx context.Context, refusal error) error {
 		}
 	}
 	if members, streams := lackingBeside(idle, copies, nil); len(members) > 0 || len(copies.Uncompared) > 0 {
-		_, first := byStarts(copies.Settling)
-		return &HoldsMore{Refusal: refusal, Lacking: members, Likely: likely(copies, streams), FirstStart: first}
+		again, first := byStarts(copies.Settling)
+		return &HoldsMore{Refusal: refusal, Lacking: members, Likely: likely(copies, streams), FirstStart: first,
+			settling: slices.Concat(first, again)}
 	}
 	return refusal
 }

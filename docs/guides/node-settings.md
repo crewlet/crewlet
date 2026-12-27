@@ -64,9 +64,10 @@ the browser first, leave it out.
 It goes back by a [restart](fleet.md#restarting-or-draining-a-node), and what holds one up holds
 this one up for 10 more minutes at most. Two things hold it for as long as they last: a start that
 would fail, and another node's [copy that lacks messages](deployment.md#a-member-whose-copy-is-short)
-which this node's own copy holds. A node that has just come back from a crash holds it for two
-minutes at most, until it can be told whether its copies lack any. Where the copies can't be
-compared it goes after those minutes, and its log says that messages may be lost.
+which this node's own copy holds. A node that has just come back from a crash holds it until it
+can be told whether its copies lack any, for two minutes at most. Another crash holds it anew, but
+no longer than 4 minutes past those 10. Where the copies can't be compared it goes then, and its
+log says that messages may be lost.
 
 **An administrator may change most settings.** Who gets in to the node and at what address, what
 the engine trusts, and where credentials or the company's data go take one who is signed in as

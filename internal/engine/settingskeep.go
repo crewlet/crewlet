@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -12,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/settingsfile"
+	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -115,10 +117,11 @@ func personsAmong(settings []string) []config.SettingMove {
 // WAITS ONLY SO LONG: nobody may get in to put right what holds it, a node that was stopped for a week say.
 //
 // NOT SO FOR A COPY THAT IS KNOWN TO LACK WHAT ITS OWN HOLD: nobody was asked whether that may be lost. Where it can't be told
-// any more the time begins anew, so one look that fails doesn't have it go past what the last one found.
+// any more the time begins anew, so one look that fails doesn't have it go past what the last one found. And where another
+// node came back from a crash a moment ago it waits a little longer ([crashWait]).
 func (e *Engine) GoBack(ctx context.Context) {
 	for since, held := time.Now(), ""; ; {
-		err := e.goesBack(ctx, time.Since(since) >= returnWithin)
+		err := e.goesBack(ctx, time.Since(since))
 		if err == nil || ctx.Err() != nil {
 			return
 		}
@@ -129,7 +132,8 @@ func (e *Engine) GoBack(ctx context.Context) {
 			detail += ", which is not before the copies on " + words.And(short) + " hold all the messages that its own do"
 		} else if len(starting) > 0 {
 			detail += ", which is not before it can be told whether the copies on " + words.And(starting) +
-				" hold all the messages that its own do"
+				" hold all the messages that its own do, or it has waited for " +
+				strconv.Itoa(int((returnWithin+crashWait)/time.Minute)) + " minutes"
 		}
 		if why := waitsFor(err) + detail; why != held {
 			held = why
@@ -143,19 +147,25 @@ func (e *Engine) GoBack(ctx context.Context) {
 	}
 }
 
+// crashWait is how much longer than [returnWithin] a node that goes back waits for others that came back from a crash a
+// moment ago, whose copies aren't told of yet: two such waits in full, for a second node or a second crash. WITHOUT AN END
+// two nodes that crash in turn would hold it for hours.
+var crashWait = 2 * shortcopy.SettlesWithin()
+
 // copiesBeside is the members, beside what err holds a node for, whose copies are known to lack what its own hold, and
-// those of which that may turn out within a minute or two ([HoldsMore.FirstStart]).
+// those of which that may turn out within a minute or two, as they crashed: for the first time in a row or not.
 func copiesBeside(err error) (short, starting []string) {
 	if more, is := errors.AsType[*HoldsMore](err); is {
-		return more.Lacking, more.FirstStart
+		return more.Lacking, more.settling
 	}
 	return nil, nil
 }
 
-// goesBack is nil once this node is on its way to that, or has nothing to go back from any more. overdue is that it has
-// waited for the rest of the fleet as long as it does. NOTHING GETS PAST A START THAT WOULD FAIL: a node that nobody gets in
-// to goes on with the work of its agents, and one that is down does nothing. Nor past [copiesBeside].
-func (e *Engine) goesBack(ctx context.Context, overdue bool) error {
+// goesBack is nil once this node is on its way to that, or has nothing to go back from any more. waited is how long it has
+// waited for the rest of the fleet. NOTHING GETS PAST A START THAT WOULD FAIL: a node that nobody gets in to goes on with the
+// work of its agents, and one that is down does nothing. Nor past a copy that is known to be short ([copiesBeside]).
+func (e *Engine) goesBack(ctx context.Context, waited time.Duration) error {
+	overdue := waited >= returnWithin
 	ctx, cancel := context.WithTimeout(ctx, nodeJudgeWait)
 	defer cancel()
 	done, err := e.orders.taking.take(ctx)
@@ -181,7 +191,8 @@ func (e *Engine) goesBack(ctx context.Context, overdue bool) error {
 	held := e.mayGo(ctx, &t, e.startsAgain)
 	if held != nil {
 		held = e.unchanged(ctx, held)
-		if short, starting := copiesBeside(held); !overdue || isRefused(held) || len(short)+len(starting) > 0 {
+		short, starting := copiesBeside(held)
+		if !overdue || isRefused(held) || len(short) > 0 || len(starting) > 0 && waited < returnWithin+crashWait {
 			return held
 		}
 	}

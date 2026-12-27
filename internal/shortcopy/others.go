@@ -76,6 +76,9 @@ type Settling struct {
 	Starts int
 }
 
+// SettlesWithin is how long a member stays in [Others.Settling] at most after its start.
+func SettlesWithin() time.Duration { return settledFor }
+
 // OthersLack is what the other members' copies lack of this one's, for whoever wants to stop
 // it (package doc). It asks now and knows within four seconds. A nil watch has no others to
 // compare with, and one whose own server has switched its streams off no copies: it tells only who
