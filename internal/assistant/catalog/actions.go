@@ -318,6 +318,9 @@ func emailEraseTitle(s subject) (string, string) { return "Erase " + erasedEmail
 func emailEraseGoes(s subject) wire.Phrase {
 	many := ""
 	if n := value(s.checked, "emails"); n != "" && n != "0" {
+		if cards.Lookup(s.checked, "more") == true {
+			n = "more than " + n
+		}
 		many = ", " + n + " by now,"
 	}
 	return wire.Plain("This erases " + erasedEmail(s) + many + " for good.")

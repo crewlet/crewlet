@@ -794,12 +794,13 @@ func TestAnEraseOfEmailSaysWhatGoes(t *testing.T) {
 		t.Fatal(err)
 	}
 	change := catalog.GenericTools(table, admin, nil)[2]
+	more := false
 	check := func(_ context.Context, r exec.Request) (exec.Response, error) {
 		if r.Query.Get("dry_run") != "true" || r.Query.Get("confirm") != "14" {
 			return exec.Response{Status: http.StatusUnprocessableEntity,
 				Body: []byte(`{"error":"invalid","detail":"14 emails would go: repeat the number"}`)}, nil
 		}
-		return exec.Response{Status: http.StatusOK, Body: []byte(`{"emails":14,"more":false,"agents":["maya"]}`)}, nil
+		return exec.Response{Status: http.StatusOK, Body: []byte(`{"emails":14,"more":` + strconv.FormatBool(more) + `,"agents":["maya"]}`)}, nil
 	}
 	preview := func(body map[string]any, confirm string) (proposal.Preview, error) {
 		return change.Preview(t.Context(), check, wednesday, map[string]any{"route": "POST /email/erase",
@@ -822,6 +823,10 @@ func TestAnEraseOfEmailSaysWhatGoes(t *testing.T) {
 		if at, is := c.body["address"]; is && rows(p)["address"].To.Text() != at {
 			t.Errorf("the card doesn't say whose emails go: %+v", rows(p))
 		}
+	}
+	more = true
+	if p, err := preview(map[string]any{"all": true}, "14"); err != nil || !strings.Contains(p.Summary.Text(), ", more than 14 by now, for good.") {
+		t.Errorf("an erase of more than its route counts reads %q (%v)", p.Summary.Text(), err)
 	}
 	var refused *catalog.PreviewRefusal
 	if _, err := preview(map[string]any{"all": true}, "13"); !errors.As(err, &refused) || !strings.Contains(err.Error(), "14 emails would go") {
