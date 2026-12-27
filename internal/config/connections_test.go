@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
 // stripeDefinition is a module with a secret and something that is none in both
@@ -428,6 +429,46 @@ func TestADisconnectedModuleIsOffForEveryAgent(t *testing.T) {
 	}
 }
 
+// A LIMIT HOLDS A CONNECTION'S TOOLS BACK as it does a server's: lifting one for
+// an agent that is on there is an administrator's to do, and a disconnect takes
+// each with it, or the company would be refused for it.
+func TestALimitOnAConnectionHoldsAndGoesWithIt(t *testing.T) {
+	t.Parallel()
+	const limited = twoConnections + `units:
+  - {name: Money, id: money, mcp_limits: {stripe: {tools: {refund: approve}}, stripe_eu: {enabled: false}},
+     roles: [{name: Cleo, integrations: {stripe: {enabled: true}}, mcp_limits: {stripe: {tools: {charge: blocked}}}},
+             {name: Dana, integrations: {stripe: {enabled: false}}, mcp_limits: {stripe: {tools: {charge: blocked}}}}]}
+`
+	before, lifted, after := connected(t, limited, true), connected(t, limited, true), connected(t, limited, true)
+	if err := before.Validate(); err != nil {
+		t.Fatalf("a limit on a connection is refused: %v", err)
+	}
+	for _, r := range lifted.Units[0].Roles {
+		delete(r.MCPLimits, "stripe")
+	}
+	delete(lifted.Units[0].MCPLimits, "stripe")
+	var widened []string
+	for _, w := range config.DiffOrg(before, lifted).Widened {
+		widened = append(widened, w.Seat+" "+w.Field())
+	}
+	if want := []string{"cleo mcp_limits.stripe.tools.charge", "cleo mcp_limits.stripe.tools.refund"}; !slices.Equal(widened, want) {
+		t.Errorf("lifted for everybody, the change widens %q, want %q", widened, want)
+	}
+
+	delete(after.Integrations.Connections, "stripe")
+	after.TurnOffDisconnected(before)
+	seats, units := after.DropDisconnectedLimits(before)
+	if !slices.Equal(seats, []string{"cleo", "dana"}) || !slices.Equal(units, []string{"money"}) {
+		t.Errorf("the disconnect took limits from the seats %q and the units %q", seats, units)
+	}
+	if left := after.Units[0].MCPLimits; len(left) != 1 || !left["stripe_eu"].Enabled.IsSet() {
+		t.Errorf("the other connection's limit is %+v", left)
+	}
+	if err := after.Validate(); err != nil {
+		t.Errorf("the company is refused after a disconnect: %v", err)
+	}
+}
+
 // A LATER BUILD'S OWN INTEGRATION never stops an older node that shares the
 // company, and a write there keeps it: what is no connection is carried like
 // any other key.
@@ -470,6 +511,56 @@ func TestAModulesReferencesAreFound(t *testing.T) {
 	counted, err := c.References()
 	if err != nil || counted.Integrations["STRIPE_KEY"] != 1 {
 		t.Errorf("the company's integrations name %v (%v)", counted.Integrations, err)
+	}
+}
+
+// AN AGENT CALLS A CONNECTION'S TOOLS BY ITS NAME AND THEIRS, which every harness
+// has to take and which has to be nobody else's.
+func TestAConnectionsNameHasToSuitItsTools(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("r", 42) // with stripe_ the most any harness takes
+	const linearDigest = "sha256:" + "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	c := withModules(t, stripe+"  linear: {source: ghcr.io/acme/crewlet-linear, version: 2.1.0, digest: "+linearDigest+"}\n"+
+		"integrations: {stripe: {}}\n"+
+		"mcp_servers: [{name: ledger, url: \"https://ledger.example.com/mcp\"}]\n")
+	if err := c.AttachModules(t.Context(), packages{
+		stripeDigest: {Name: "stripe", Version: "2.1.0", Title: "Stripe", Tools: []module.Tool{{Name: "report"}, {Name: "eu_refund"}, {Name: long}}},
+		linearDigest: {Name: "linear", Version: "2.1.0", Title: "Linear", Tools: []module.Tool{{Name: "refund"}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, installed, says string }{
+		{"linear", "linear", ""},
+		{"stripe_us", "linear", ""},
+		{"stripe_eu", "linear", "stripe_eu and stripe would both give an agent a tool called stripe_eu_refund"},
+		{"ledger", "linear", "ledger is an MCP server too"},
+		{"crewlet", "linear", "a name the engine gives tools of its own"},
+		{"container", "linear", "a name the engine gives tools of its own"},
+		{"browser", "linear", "a name the engine gives tools of its own"},
+		{"stripey", "stripe", "Take a name of at most 6 characters"},
+	} {
+		var says string
+		for _, p := range config.Problems(c.CanConnect(tc.name, tc.installed)) {
+			says += p.Path + ": " + p.Message
+		}
+		if !strings.Contains(says, tc.says) || (says == "") != (tc.says == "") {
+			t.Errorf("connecting %s as %s says %q, want %q", tc.installed, tc.name, says, tc.says)
+		}
+	}
+	if err := c.ValidateAdmission(); err != nil {
+		t.Errorf("the connection whose longest tool just fits is refused: %v", err)
+	}
+	// THE BOUND IS THE HARNESSES': under either server a harness may list the
+	// tool on, the longest connection's name fits, and one longer does not.
+	fits := func(connection, tool string) bool {
+		called := module.ToolName(connection, tool)
+		return harnessprofile.BridgeToolName(called) &&
+			len("mcp__"+connection+"__"+called) < harnessprofile.ModelToolNameMax
+	}
+	for _, tool := range []string{"a", "find", "refund_a_charge", strings.Repeat("t", 40), long, strings.Repeat("t", 45)} {
+		if most := module.MaxConnectionName(tool); !fits(strings.Repeat("c", most), tool) || fits(strings.Repeat("c", most+1), tool) {
+			t.Errorf("beside a tool of %d characters a connection's name may have %d, which is not the most a harness takes", len(tool), most)
+		}
 	}
 }
 

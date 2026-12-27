@@ -137,6 +137,7 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		"an exception of followers": {[]string{"- {followers: true}", "- {followers: true, except: was.body}"}, "which goes with account or mention"},
 		"a value that is no text":   {[]string{"about: audit.id", `about: "{audit.id"`}, "webhook.events[3].about "},
 		"a value of no path":        {[]string{"about: audit.id", `about: "{audit..id}"`}, "has {audit..id}, which is no path into the message"},
+		"a tool of too long a name": {[]string{"\nname: tracker\n", "\nname: " + strings.Repeat("a", MaxName) + "\n"}, "is " + strings.Repeat("a", maxName) + "_"},
 		"options of a toggle":       {[]string{notify, "      notify: {about: Whether, kind: toggle, optional: true, options: [a]}\n"}, "has options, which only a text has"},
 	} {
 		t.Run(name, func(t *testing.T) {
