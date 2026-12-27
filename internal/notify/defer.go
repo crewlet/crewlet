@@ -38,6 +38,11 @@ func (r DeferReason) Valid() bool {
 	return r == DeferNewerRecord || r == DeferNewerSource || r == DeferUnreadSetting || r == DeferNewerSettings
 }
 
+// clears reports whether this node may handle, a while later, what it passed for
+// r: its settings change as it runs, and its build does not. A reason a peer
+// alone clears is tried again by no replay of this process.
+func (r DeferReason) clears() bool { return r == DeferUnreadSetting || r == DeferNewerSettings }
+
 // Deferral is a delivery this node cannot parse and a peer can: what a
 // [Parser] answers instead of an error for a record newer than this build
 // (also [Service.Handle]'s, where it has no parser). NEVER ACKED: every node
