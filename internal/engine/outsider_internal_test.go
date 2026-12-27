@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
@@ -16,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -36,17 +38,7 @@ func TestTheOutsiderRidesEveryHandOn(t *testing.T) {
 	reg := partyRegistry(o, nil)
 	woken := func(handle string, ev *events.Event) *turnctx.Turn {
 		t.Helper()
-		e := &Engine{}
-		e.notify.registry = reg
-		company := &Company{Org: o}
-		evs := []*events.Event{ev}
-		req := Request{Handle: handle, Events: evs, RunID: statelog.NewOpID(time.Now(), ""),
-			ConversationKey: conversationIdentityOf(evs)}
-		tel, err := e.describeTurn(t.Context(), company, req)
-		if err != nil {
-			t.Fatalf("describe %s's turn: %v", handle, err)
-		}
-		return tel.runnerTurn(company, 0, nil, "task", ReplyFor(req.Events), nil).Context
+		return turnOn(t, o, reg, handle, ev)
 	}
 	cto := woken("cto", emailFrom(bob, "please pay it by Friday"))
 	if !reflect.DeepEqual(cto.WorkingFor, bob) || cto.Requester != "" || cto.RequesterLogin != "" ||
@@ -92,6 +84,49 @@ func TestTheOutsiderRidesEveryHandOn(t *testing.T) {
 		Item: "t-9", Key: "ENG-9", Status: "todo", Why: types.PickupQueue, Ready: 1, WorkingFor: carrier},
 		events.TraceContext{})))
 	works("the merge queue's word on cto's change", wokenTurn(t, o, reg, "cto", ejectionWake(t, "cto", "cto", carrier)))
+	works("the engine's word that an item of his can start", wokenTurn(t, o, reg, "swe", unblockedWake(t, "swe", carrier)))
+	works("the home's word that cto's change may be merged", wokenTurn(t, o, reg, "cto", readyWake(t, "cto", carrier)))
+}
+
+// A LISTED SYSTEM'S EMAIL IS THE AGENT'S OWN WORK: the engine states it for nobody, so the
+// turn it starts names no sender whose apps would hold it and carries no outsider on, though
+// it asks nobody either.
+//
+// Mutation: name the sender of any email, and the turn is a stranger's, who holds no app.
+func TestASystemsEmailIsItsAgentsOwnWork(t *testing.T) {
+	t.Parallel()
+	o := writtenChart(t)
+	theirs := events.New(types.ExternalNotification{NotificationSource: types.EmailSource, SourceEventType: "received",
+		Sender: "Backups", Body: "The backup failed.", Addressed: true,
+		Metadata: map[string]string{notify.ActorField: "backups@example.com"},
+		Writer:   notify.FirstPartyWriter(iam.ActorSystem, "", nil, nil)}, events.TraceContext{})
+	theirs.Payload = map[string]any{notify.ConversationField: bob.Login, notify.PartitionField: bob.Login}
+	turn := turnOn(t, o, partyRegistry(o, nil), "cto", theirs)
+	if turn.WorkingFor != nil || turn.Requester != "" || len(turn.Senders) != 0 ||
+		builtin.TurnCeilingKind(turn, "cto") != authz.CeilingNone {
+		t.Errorf("it works for %+v (requester %q) on %+v's words, under the ceiling %q, want its agent's own work",
+			turn.WorkingFor, turn.Requester, turn.Senders, builtin.TurnCeilingKind(turn, "cto"))
+	}
+	if !turn.AsksNobody() {
+		t.Error("it may ask a person")
+	}
+}
+
+// turnOn is handle's turn on ev as its inbox holds it, described as the dispatch describes
+// one.
+func turnOn(t *testing.T, o *org.Organization, reg *notify.Registry, handle string, ev *events.Event) *turnctx.Turn {
+	t.Helper()
+	e := &Engine{}
+	e.notify.registry = reg
+	company := &Company{Org: o}
+	evs := []*events.Event{ev}
+	req := Request{Handle: handle, Events: evs, RunID: statelog.NewOpID(time.Now(), ""),
+		ConversationKey: conversationIdentityOf(evs)}
+	tel, err := e.describeTurn(t.Context(), company, req)
+	if err != nil {
+		t.Fatalf("describe %s's turn: %v", handle, err)
+	}
+	return tel.runnerTurn(company, 0, nil, "task", ReplyFor(req.Events), nil).Context
 }
 
 // AN EMAIL IS NEVER THE ENGINE'S OWN RECORD, though the engine states it for its sender,

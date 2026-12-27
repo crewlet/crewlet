@@ -229,8 +229,8 @@ func askInRoom(t *testing.T, o *org.Organization, people personSeats, turn *turn
 
 	t.Helper()
 	room := &roomSaid{}
-	got := called(t, seatTool(t, o, people, builtin.Deps{Chat: builtin.ChatDeps{Writer: room, Reader: roomRead{}}},
-		builtin.PostMessageTool), turn, map[string]any{
+	got := called(t, seatTool(t, o, people, builtin.Deps{Chat: builtin.ChatDeps{Writer: room, Reader: roomRead{},
+		Mentions: seatMentions{org: o}}}, builtin.PostMessageTool), turn, map[string]any{
 		"channel": launchRoom, "asks": true, "body": "@" + woken + " can you read the runbook?"})
 	if got.Failed || len(room.actors) != 1 {
 		t.Fatalf("post_message answered %q, writing %d times", got.Output, len(room.actors))
@@ -742,6 +742,61 @@ func ejectionWake(t *testing.T, enqueuer, told string, carrier *types.WorkingFor
 		t.Fatalf("the ejection relayed nothing: %v", err)
 	}
 	return rawDelivery(t, gitlet.Source, delivery.Body)
+}
+
+// readyWake is the home's word that author's change launch!1 may be merged, carrying
+// carrier as whom its head was pushed for ([gitlet.Mergeability]).
+func readyWake(t *testing.T, author string, carrier *types.WorkingFor) *events.Event {
+	t.Helper()
+	body, err := json.Marshal(gitlet.Mergeability{RepoID: launchRepoID, ChangeID: launchChangeID, Revision: 1,
+		HeadOID: strings.Repeat("b", 40), TargetRef: "refs/heads/main", TargetOID: strings.Repeat("a", 40),
+		TargetPosition: codeLogAt(3), State: gitlet.MergeClean, Ready: true, Node: "node-a",
+		Routing: &gitlet.ChangeRouting{ChangeID: launchChangeID, ChangeRef: "launch!1", RepoName: "launch",
+			Title: "Retry the upload", Owner: author, OwnerKind: gitlet.PartyAgent, ReadyFor: []string{author},
+			WorkingFor: carrier}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := gitlet.MutationRecord{
+		RecordEnvelope: gitlet.RecordEnvelope{
+			OpID: "op-ready", Subject: gitlet.ChangeSubject(launchChangeID), Op: gitlet.OpMergeability,
+			CreatedAt: time.Unix(1_700_000_000, 0).UTC(), Gen: 1, Writer: "node-a",
+			Scope: gitlet.Scope{gitlet.RepoPath(launchRepoID)},
+		},
+		Mutation: body, Actor: "node-a", ActorKind: gitlet.ActorSystem,
+	}
+	payload, err := gitlet.Encode(record)
+	if err != nil {
+		t.Fatalf("encode the mergeability: %v", err)
+	}
+	delivery, wake, err := gitlet.NewTranslator().Translate(t.Context(),
+		changefeed.Record{Payload: payload, Key: record.Subject.Wire()})
+	if err != nil || !wake {
+		t.Fatalf("the mergeability relayed nothing: %v", err)
+	}
+	return rawDelivery(t, gitlet.Source, delivery.Body)
+}
+
+// unblockedWake is the engine's word to holder that a work item's blocker ended, carrying
+// carrier as whom the item is for ([worklet.Writer.TellUnblocked]).
+func unblockedWake(t *testing.T, holder string, carrier *types.WorkingFor) *events.Event {
+	t.Helper()
+	record := worklet.MutationRecord{
+		RecordEnvelope: worklet.RecordEnvelope{
+			OpID: "op-unblocked", Subject: worklet.TaskSubject("t-9"), Op: worklet.OpPatch,
+			CreatedAt: time.Unix(1_700_000_000, 0).UTC(), Writer: "node-a",
+			Scope: worklet.ScopeSet{Subject: true, Container: "ENG"},
+		},
+		Kind: worklet.ChangeRelations, Mutation: json.RawMessage(`{}`), Actor: "node-a",
+		ActorKind: worklet.AuthorSystem, WorkingFor: carrier,
+		Notify: &worklet.Notify{Kind: worklet.ChangeRelations, Late: true, Snapshot: worklet.Snapshot{Key: "ENG-9",
+			Project: "ENG", Unblocked: []worklet.TaskParty{{Task: "t-9", Key: "ENG-9", Assignee: holder}}}},
+	}
+	payload, err := record.Encode()
+	if err != nil {
+		t.Fatalf("encode the unblocked notice: %v", err)
+	}
+	return inboundDelivery(t, worklet.Source, payload)
 }
 
 // AN ENGINE RECORD ABOUT AN AGENT'S ACT IS WORKED FOR WHOM THE ACT WAS MADE FOR
