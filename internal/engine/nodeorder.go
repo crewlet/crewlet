@@ -289,6 +289,9 @@ func (e *Engine) orderSelf(ctx context.Context, order NodeOrder, from string) (c
 	}
 	done, err := e.orders.taking.take(ctx)
 	if err != nil {
+		if order.Op.goesDown() { // No copy was compared for it either, and forcing it is offered.
+			err = e.besideItsCopies(ctx, e.awayFor(order).Reason, err)
+		}
 		return coord.NodeAway{}, err
 	}
 	defer done()

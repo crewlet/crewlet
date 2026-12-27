@@ -165,6 +165,55 @@ func TestAStopLeavesWordOfWhatIsSoAsTheNodeGoes(t *testing.T) {
 	})
 }
 
+// AN ORDER THAT NOBODY COULD JUDGE IN TIME SAYS WHAT FORCING IT MAY LOSE, as no copy was compared for it either: another one
+// was judged for all that time. Of a node's own last whole copies it says what it heard last. A drain costs no copy.
+//
+// Mutation: answer that it couldn't be judged and no more; say of a drain that it may lose messages; or say nothing of the
+// last whole ones where the others can't be asked, or of a stop that a start would cost them.
+func TestAnOrderThatWasntJudgedInTimeSaysWhatForceMayLose(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		order func(context.Context, *Engine) error
+		risks bool
+		last  bool
+	}{
+		"a restart": {order: orders(restart), risks: true, last: true},
+		"a stop":    {order: orders(stop), risks: true},
+		"a drain":   {order: orders(drain)},
+		"a change of its settings": {risks: true, last: true, order: func(ctx context.Context, e *Engine) error {
+			_, err := e.changeSettings(ctx, SettingsChange{By: ada}, "node-a")
+			return err
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				_, e := besideItsLast(t, lastKnown)
+				e.backends.Queue.(*comparedQueue).fail = context.DeadlineExceeded // As for an asker whose time is up.
+				e.orders.taking <- struct{}{}
+				ctx, cancel := context.WithTimeout(t.Context(), nodeJudgeWait)
+				defer cancel()
+				err := tc.order(ctx, e)
+				more, risks := errors.AsType[*HoldsMore](err)
+				if !errors.Is(err, ErrNodeUndecided) || risks != tc.risks {
+					t.Fatalf("it is answered with %v, which says that force may lose messages: %v, want %v", err, risks, tc.risks)
+				}
+				if last := risks && more.Last != nil && more.Last.Known(); last != tc.last {
+					t.Errorf("it says that the node's copies are the last whole ones: %v, want %v", last, tc.last)
+				}
+			})
+		})
+	}
+}
+
+// orders is a node being given order.
+func orders(order NodeOrder) func(context.Context, *Engine) error {
+	return func(ctx context.Context, e *Engine) error {
+		_, err := e.orderSelf(ctx, order, "node-a")
+		return err
+	}
+}
+
 // A NODE THAT WOULD GO BACK TO ITS SETTINGS FROM BEFORE STAYS ON THE CHANGED ONES FOR GOOD where that is known to lose
 // messages, and where it can't be told goes once it has waited as long as for anybody else. Its log and its alarm say
 // so before it does, for that is when somebody can still do something about it. NOT PARALLEL, for the process's log.

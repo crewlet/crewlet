@@ -261,7 +261,7 @@ func (e *Engine) changeSettings(ctx context.Context, c SettingsChange, from stri
 	none := nothingMoves()
 	done, err := e.orders.taking.take(ctx)
 	if err != nil {
-		return none, err
+		return none, e.unchanged(ctx, err)
 	}
 	defer done()
 	t, err := e.takes(NodeOrder{Op: NodeRestart, Mode: e.askedMode, Now: c.Now, Force: c.Force, By: c.By})
