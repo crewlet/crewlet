@@ -359,8 +359,9 @@ providers:
 
       timeout_seconds: 600           # one stretch of a harness run on this host, wall clock (default 600);
                                      #   an executor run is not on this clock
-      max_concurrent: 4              # live harness processes on this host (default 4); executor
-                                     #   runs are not counted: a node starts one where it has room
+      max_concurrent: 4              # live harness processes on this host (default 4), for each
+                                     #   kind of caller; executor runs are not counted: a node
+                                     #   starts one where it has room
 
       env:                           # extra child environment, ${VAR}-resolved
         OPENROUTER_API_KEY: "${OPENROUTER_API_KEY}"
@@ -418,7 +419,11 @@ the seat or company sets a turn cap (`role.sandbox.max_turns`, else
 their peak memory: each harness is a full Node or Rust runtime, measured at 120
 to 630 MiB resident on one turn ([Each runner's
 memory](code-sandbox.md#each-runners-memory)), so four can hold about 2.5 GB,
-and seats starting turns together could exhaust a small host. A process holds its slot for its whole run, and a model call made from
+and seats starting turns together could exhaust a small host. **Each kind of
+caller has that many slots of its own**, so that none waits for another: the
+seats, Ask Crewlet with the Advisor, Ask Crewlet's web searches, and the
+[checks of agents' email](email.md#who-goes-first). An entry that serves all four
+can run four times as many. A process holds its slot for its whole run, and a model call made from
 *inside* one of its tool calls on the same entry (a memory filter) borrows the run's slot when no free one comes first, since the run is idle
 until the call answers and waiting on a slot only its caller can free would wait
 for ever. Subscription plans throttle concurrency well below what an API key
@@ -689,7 +694,7 @@ roles:
 
 **Keep the key entry's directory apart.** `claude-key` above takes the default `state_dir`, so its seats' homes hold no plan login; with one, which the harness bills is the vendor's precedence, not the entry's.
 
-**Concurrency is per entry.** `max_concurrent` caps one entry's processes, so the four entries above at the default of 4 can run 16 harness processes at once. Size them together against the engine host's memory.
+**Concurrency is per entry.** `max_concurrent` caps one entry's processes for each kind of caller, so for the seats alone the four entries above at the default of 4 can run 16 harness processes at once. Size them together against the engine host's memory.
 
 ### An entry moved to another harness
 
@@ -709,8 +714,9 @@ The turn-start blocks ask no model, and nothing after a turn asks one. `llm_inta
 |---|---|
 | A working seat's intake (`llm_intake`, `sandbox.concurrency: auto`), the whole decision | 90 s |
 | The same seat's answer to a meet's call | 30 s |
+| A [check of an email](email.md#without-a-word), both its looks and its time in line | 90 s, and 30 s for each member of a fleet |
 
-The entry's `timeout_seconds` caps the process; these cap the *call*; whichever ends first ends it. It is fixed because the intake holds the seat's inbox until it answers, and a meet's call its caller's run. A call cut off degrades rather than fails: the intake starts the work, and the seat joins the meet. A slow side model quietly does less.
+The entry's `timeout_seconds` caps the process; these cap the *call*; whichever ends first ends it. It is fixed because the intake holds the seat's inbox until it answers, and a meet's call its caller's run. An intake cut off degrades rather than fails: it starts the work, and the seat joins the meet. A slow side model quietly does less. A check cut off is the exception: without its word the email waits.
 
 **Point `llm_intake` at a fast, cheap model** (`haiku` on Claude Code, a small open model on OpenCode), not the seat's own: a frontier model thinking at length behind a Node launch is the shape most likely to be cut off.
 

@@ -17,6 +17,8 @@
   - `internal/engine.TestWhatIsNotReadYetIsANo`
   - `internal/engine.TestTheStopWinsUntilItIsLifted`
   - `internal/engine.TestLiftingAStopTurnsNothingOn`
+  - `internal/engine.TestASilentModelIsNeverAYes`
+  - `internal/engine.TestTheChecksHaveRunsOfTheirOwn`
 - **Tag-status:** unreleased
 
 ## The decision
