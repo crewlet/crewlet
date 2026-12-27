@@ -76,14 +76,16 @@ func readSignature(text string, header mailtext.Header) (signature, Verdict) {
 	return s, ""
 }
 
-// covers is whether s is over each From and each Subject line there is, and over each of
-// the other [Lines] if over one. A signature is over the lowest lines of a name, as many as
-// it says, so another can be put on top of them and it holds as before (sections 5.4.2 and
-// 8.15). A reader then goes by the one on top.
+// covers is whether s is over each From and each Subject line there is, and nobody can have
+// put another of the [Lines] that it is over on top of the signed one. A signature is over
+// the lowest lines of a name, as many as it says, and holds as before with one more
+// (sections 5.4.2 and 8.15). One that says the same is no harm: some mail programs write a
+// line twice.
 func (s signature) covers(header mailtext.Header) bool {
 	named := s.named()
 	for _, line := range Lines {
-		if n := named[string(line)]; n > 0 && len(header.All(string(line))) > n {
+		n, there := named[string(line)], header.All(string(line))
+		if n > 0 && len(there) > n && len(slices.Compact(there)) > 1 {
 			return false
 		}
 	}

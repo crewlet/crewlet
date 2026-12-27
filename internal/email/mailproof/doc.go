@@ -23,8 +23,8 @@
 // A signature counts only where it is over the whole body (one with `l=` leaves the end of
 // it open) and over each From and each Subject line there is. It is over the lowest lines
 // of a name, so one that is put on top later changes what is read and not the signature.
-// So where it is over one of the other lines that a message has once ([Lines]), it has to
-// be over all that there are, too: with a new Date and Message-ID on top, an old message
+// So where it is over one of the other lines that a message has once ([Lines]), no other of
+// that name may say something else: with a new Date and Message-ID on top, an old message
 // would pass for another one as often as somebody likes. SHA-1, an RSA key under 1,024
 // bits (RFC 8301) and a time that has passed rule a signature out as well.
 //

@@ -250,6 +250,9 @@ func TestNoLineOnTopOfASignedOneGoesUnseen(t *testing.T) {
 		}{
 			"signed":                    {once.on(message), mailproof.VerdictPass},
 			"another on top":            {another + once.on(message), mailproof.VerdictPolicy},
+			"two of the other on top":   {another + another + once.on(message), mailproof.VerdictPolicy},
+			"two that nobody signed":    {signature{names: "From:Subject"}.on(another + message), mailproof.VerdictPass},
+			"the same on top":           {strings.ToUpper(string(line)) + ":  <1@example.com> \r\n" + once.on(message), mailproof.VerdictPass},
 			"another below":             {strings.Replace(once.on(message), "Subject: x\r\n", "Subject: x\r\n"+another, 1), mailproof.VerdictPolicy},
 			"two that are both signed":  {twice.on(another + message), mailproof.VerdictPass},
 			"a third on top of two":     {one + twice.on(another+message), mailproof.VerdictPolicy},

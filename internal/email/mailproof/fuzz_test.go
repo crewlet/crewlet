@@ -14,8 +14,8 @@ import (
 )
 
 // asRead is what a reader takes from a message, as far as a signature in the relaxed form
-// holds it: the lines that stand there once, but for the open ones, and the text, both
-// without the spaces that may vary.
+// holds it: what the lines say that stand there once, but for the open ones, and the text,
+// both without the spaces that may vary.
 func asRead(message []byte, open []mailproof.Line) string {
 	h, at, err := mailtext.ReadHeader(message)
 	if err != nil {
@@ -29,7 +29,7 @@ func asRead(message []byte, open []mailproof.Line) string {
 	read := strings.TrimRight(strings.Join(rows, "\n"), "\n")
 	for _, line := range append([]mailproof.Line{"from", "subject"}, mailproof.Lines...) {
 		if !slices.Contains(open, line) {
-			read = squeeze(strings.Join(h.All(string(line)), "\n")) + "\n" + read
+			read = squeeze(strings.Join(slices.Compact(h.All(string(line))), "\n")) + "\n" + read
 		}
 	}
 	return read
