@@ -153,7 +153,8 @@ var strict = jsonv2.JoinOptions(jsonwhole.Rule, jsonv2.MatchCaseInsensitiveNames
 
 // SendStream sends what r holds, and returns how much that was. Where r fails the other
 // side is told that the stream broke off, r's error is returned, and the channel is as it
-// was. The context is for the channel: r has to end by itself.
+// was. Any other error is one of [Channel.Send]'s. The context is for the channel: r has to
+// end by itself.
 func (c *Channel) SendStream(ctx context.Context, r io.Reader) (int64, error) {
 	var sent int64
 	var failed error

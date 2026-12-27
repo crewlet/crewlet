@@ -15,6 +15,10 @@ func threads() {
 	if err := Hold(os.Getpid(), 1<<20, true); err != nil {
 		panic(err)
 	}
+	startThreads()
+}
+
+func startThreads() {
 	for range 1000 {
 		started := make(chan struct{})
 		go func() {
