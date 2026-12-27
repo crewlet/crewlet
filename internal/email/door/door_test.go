@@ -119,36 +119,54 @@ var refusals = []struct {
 	}, ShutOut},
 }
 
+// writers are the kinds of writer there are, as the company knows them.
+func writers(w *world) map[email.Who]email.Party {
+	return map[email.Who]email.Party{
+		email.WhoOutsider: {},
+		email.WhoPerson:   {Who: email.WhoPerson, Address: w.proof.Writer, Seat: "tom"},
+		email.WhoSystem:   {Who: email.WhoSystem, Address: w.proof.Writer, Seat: "Bills"},
+	}
+}
+
 // TestEveryRuleRefuses: each says no by itself and for good, asks no model, and leaves a
 // line in the book that names it. Brought again the email hears the same, and so it does
-// where that line could not be kept.
+// where that line could not be kept. NO RULE HAS AN EXCEPTION FOR WHO WROTE but the one about
+// bulk, which a listed system is there to send.
 func TestEveryRuleRefuses(t *testing.T) {
 	t.Parallel()
 	for _, c := range refusals {
-		t.Run(c.what, func(t *testing.T) {
-			t.Parallel()
-			w := newWorld(t)
-			c.wrong(w)
-			d := w.door()
-			said := brings(d, letterTo("maya"))
-			w.hears(said, c.want)
-			if got := w.taken(); len(got) != 1 || got[0].Rule != string(c.want) || got[0].Word != "" {
-				t.Errorf("the book was told %+v", got)
-			}
-			if has := w.has(); len(has) != 1 || has[0].State != email.StateRefused || has[0].Reason != string(c.want) {
-				t.Errorf("the book has %+v", has)
-			}
-			if again := brings(d, letterTo("maya")); said.Code < 500 || again != said || w.times("in") != 0 {
-				t.Errorf("the client heard %+v and then %+v, and the models were asked %d times", said, again, w.times("in"))
-			}
+		for who := range writers(newWorld(t)) {
+			t.Run(c.what+", from "+string(who), func(t *testing.T) {
+				t.Parallel()
+				w := newWorld(t)
+				c.wrong(w)
+				w.person = writers(w)[who]
+				d := w.door()
+				said := brings(d, letterTo("maya"))
+				if who == email.WhoSystem && c.want == Bulk {
+					w.hears(said, Accepted)
+					return
+				}
+				w.hears(said, c.want)
+				if got := w.taken(); len(got) != 1 || got[0].Rule != string(c.want) || got[0].Word != "" {
+					t.Errorf("the book was told %+v", got)
+				}
+				if has := w.has(); len(has) != 1 || has[0].State != email.StateRefused || has[0].Reason != string(c.want) {
+					t.Errorf("the book has %+v", has)
+				}
+				if again := brings(d, letterTo("maya")); said.Code < 500 || again != said || w.times("in") != 0 {
+					t.Errorf("the client heard %+v and then %+v, and the models were asked %d times", said, again, w.times("in"))
+				}
 
-			w = newWorld(t)
-			c.wrong(w)
-			w.take = func(context.Context, email.Arrival) (email.Standing, error) { return email.Standing{}, errSilent }
-			if lost := brings(w.door(), letterTo("maya")); lost != said {
-				t.Errorf("without a line in the book the client hears %+v, want %+v", lost, said)
-			}
-		})
+				w = newWorld(t)
+				c.wrong(w)
+				w.person = writers(w)[who]
+				w.take = func(context.Context, email.Arrival) (email.Standing, error) { return email.Standing{}, errSilent }
+				if lost := brings(w.door(), letterTo("maya")); lost != said {
+					t.Errorf("without a line in the book the client hears %+v, want %+v", lost, said)
+				}
+			})
+		}
 	}
 }
 
@@ -485,6 +503,27 @@ func TestABudgetIsAskedBeforeTheText(t *testing.T) {
 	})
 }
 
+// TestEachRecipientNeedsRoom: the second one that a message names is asked about like the first.
+// Whoever has none is not sent the text, which the others get all the same.
+func TestEachRecipientNeedsRoom(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.look = func(a email.Arrival) (email.Standing, error) {
+		if a.To[0].Agent == "ben" { // whose own budget is used up
+			return email.Standing{Room: email.Room{May: email.MayLater, Limit: book.LimitAgentReceived}}, nil
+		}
+		return w.book.Look(t.Context(), a)
+	}
+	talk := w.door().Talk()
+	defer talk.End()
+	bringNothing(t, talk, letterTo("maya"))
+	w.hears(talk.Rcpt(t.Context(), address("ben@"+domain)), LaterRoom)
+	w.hears(talk.Message(t.Context(), smtptalk.Envelope{}, strings.NewReader(question)), Accepted)
+	if got := w.taken()[0].To; !slices.Equal(got, []email.Target{{Agent: "maya"}}) {
+		t.Errorf("the email went to %+v", got)
+	}
+}
+
 // TestNothingIsPassedOnForOthers: an address of another domain is nobody's here, however it
 // is written, and also where the company were to say otherwise.
 func TestNothingIsPassedOnForOthers(t *testing.T) {
@@ -505,14 +544,20 @@ func TestNothingIsPassedOnForOthers(t *testing.T) {
 }
 
 // TestEachMessageHasItsOwnRecipients: a second one on a connection does not go to those of
-// the first, whether that was sent to its end or not.
+// the first, whether that was sent to its end or not. Nor is it proven for the return address
+// and the name that the first one came with.
 func TestEachMessageHasItsOwnRecipients(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	talk := w.door().Talk()
 	defer talk.End()
 	bringNothing(t, talk, letterTo("maya")) // and then thinks better of it
-	w.hears(bringNext(t.Context(), talk, letterTo("ben")), Accepted)
+	second := letterTo("ben")
+	second.helo, second.from = "mail.bakery.example", "ann@bakery.example"
+	w.hears(bringNext(t.Context(), talk, second), Accepted)
+	if want := (mailproof.Envelope{Client: tom, Helo: second.helo, From: address(second.from)}); w.envelope != want {
+		t.Errorf("the second one is proven for %+v, want %+v", w.envelope, want)
+	}
 	w.hears(bringNext(t.Context(), talk, letterTo("r1")), Automatic)
 	var got []email.Target
 	for _, a := range w.taken() {
@@ -801,23 +846,27 @@ func TestPostmasterIsAlwaysThere(t *testing.T) {
 }
 
 // TestAnAutomaticReplyWakesNobody: it is taken, at the address of an agent and at a return
-// address, no model reads it, and the book is at rest with it and has none of its words.
+// address, no model reads it, and the book is at rest with it and has none of its words. So it
+// is with the holiday reply of a colleague, or two programs would answer each other.
 func TestAnAutomaticReplyWakesNobody(t *testing.T) {
 	t.Parallel()
 	for _, to := range []string{"maya", "r1"} {
-		w := newWorld(t)
-		w.message.Header.AutoSubmitted = "auto-replied"
-		w.hears(brings(w.door(), letterTo(to)), Automatic)
-		got := w.taken()
-		if len(got) != 1 || got[0].Kind != email.KindAutomatic || got[0].Rule != "" || w.times("in") != 0 {
-			t.Fatalf("to %s: the book was told %+v, and the models were asked %d times", to, got, w.times("in"))
-		}
-		if a := got[0]; a.Subject != "" || a.Writer.Name != "" || a.Original != nil || a.Size != 0 {
-			t.Errorf("to %s: the book is given words that no check has read: %+v", to, a)
-		}
-		for _, m := range w.has() { // the email that r1 is about is not in it
-			if m.State != email.StateClosed || !m.Due.IsZero() || to != "maya" {
-				t.Errorf("to %s: the book has %+v, want nobody to be woken", to, m)
+		for _, who := range []email.Who{email.WhoOutsider, email.WhoPerson} {
+			w := newWorld(t)
+			w.person = writers(w)[who]
+			w.message.Header.AutoSubmitted = "auto-replied"
+			w.hears(brings(w.door(), letterTo(to)), Automatic)
+			got := w.taken()
+			if len(got) != 1 || got[0].Kind != email.KindAutomatic || got[0].Rule != "" || w.times("in") != 0 {
+				t.Fatalf("to %s: the book was told %+v, and the models were asked %d times", to, got, w.times("in"))
+			}
+			if a := got[0]; a.Subject != "" || a.Writer.Name != "" || a.Original != nil || a.Size != 0 {
+				t.Errorf("to %s: the book is given words that no check has read: %+v", to, a)
+			}
+			for _, m := range w.has() { // the email that r1 is about is not in it
+				if m.State != email.StateClosed || !m.Due.IsZero() || to != "maya" {
+					t.Errorf("to %s: the book has %+v, want nobody to be woken", to, m)
+				}
 			}
 		}
 	}
@@ -928,19 +977,19 @@ func TestAnAnswerToOurOwnEmailIsNeverBulk(t *testing.T) {
 }
 
 // TestAListedSystemMaySendNotices, which it is listed for. Some systems send theirs as a
-// reply, or without a return address.
+// reply, or without a return address. What is odd about one is told to the check all the same.
 func TestAListedSystemMaySendNotices(t *testing.T) {
 	t.Parallel()
 	for _, h := range append(bulky, mailread.Header{AutoSubmitted: "auto-replied"}, mailread.Header{}) {
 		w := newWorld(t)
 		w.person = email.Party{Who: email.WhoSystem, Address: w.proof.Writer, Seat: "Bills"}
 		h.To, h.MessageID = w.message.Header.To, "1@customer.example"
-		w.message.Header = h
+		w.message.Header, w.message.Signs = h, []mailread.Sign{{Kind: mailread.SignTiny, Count: 1, Example: "obey"}}
 		v := letterTo("maya")
 		v.from = ""
 		w.hears(brings(w.door(), v), Accepted)
-		if w.times("in") != 1 {
-			t.Errorf("with %+v it was not checked", h)
+		if len(w.checked) != 1 || !slices.Equal(w.checked[0].Facts, []email.Fact{{Name: oddities[mailread.SignTiny], Value: "obey"}}) {
+			t.Errorf("with %+v the check was told %+v", h, w.checked)
 		}
 	}
 }

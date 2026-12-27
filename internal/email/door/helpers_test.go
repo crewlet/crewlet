@@ -86,11 +86,14 @@ type world struct {
 	counted []Outcome
 
 	envelope mailproof.Envelope // what was proven last
+	files    []*os.File         // what was kept
 }
 
-// newWorld is one with an email to maya in it that nothing is wrong with.
+// newWorld is one with an email to maya in it that nothing is wrong with. EACH FILE THAT IS KEPT
+// HAS TO BE CLOSED at the end of its test, whatever became of it: it has no name, so until then
+// it takes room that nobody can give back.
 func newWorld(t *testing.T) *world {
-	return &world{
+	w := &world{
 		t: t, book: books(200), returned: returned,
 		proof: mailproof.Result{
 			Writer: address("tom@customer.example"), Name: "Tom", Proven: mailproof.Yes, Domain: "customer.example", Both: mailproof.Yes,
@@ -104,6 +107,14 @@ func newWorld(t *testing.T) *world {
 			},
 		},
 	}
+	t.Cleanup(func() {
+		for _, file := range w.files {
+			if err := file.Close(); !errors.Is(err, os.ErrClosed) {
+				t.Error("a file that was kept is still open")
+			}
+		}
+	})
+	return w
 }
 
 // ask writes a question down, and is the trouble with it.
@@ -198,6 +209,9 @@ func (w *world) Keep(ctx context.Context, _ netip.Addr, message io.Reader) (*os.
 		_ = file.Close()
 		return nil, err
 	}
+	w.mu.Lock()
+	w.files = append(w.files, file)
+	w.mu.Unlock()
 	return file, nil
 }
 
