@@ -71,7 +71,7 @@ func TestASignInOrLimitFieldTheEngineCannotUseIsRefused(t *testing.T) {
 		"a route stated by a key that isn't its own": {
 			overrides: map[string]any{"sign_in_routes": []any{map[string]any{"id": "a", "address": []any{"A_URL"},
 				"signs": []any{"A_KEY"}, "stated_by": "B_KEY"}}},
-			want: "sign_in_routes[0] stated_by needs",
+			want: "sign_in_routes[0] stated_by needs an address, and is one of the route's signs",
 		},
 		"a provider named on a harness of one": {
 			overrides: map[string]any{"provider_named_by": "model"},
