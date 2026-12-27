@@ -204,11 +204,12 @@ func TestNobodyIsAskedInATurnAnEmailStarted(t *testing.T) {
 		}
 	}
 
-	refused := func(t *testing.T, what string, got tools.Result) {
+	refused := func(t *testing.T, what, tool string, got tools.Result) {
 		t.Helper()
+		// BY ITS OWN NAME, and at once: one that posts through another is refused before it.
 		if !got.Failed || tools.RefusalOf(got) != tools.RefusalForbidden || !strings.Contains(got.Output,
-			turnctx.NobodyAsked) {
-			t.Errorf("%s answers %+v, want it refused, told that nobody is asked", what, got)
+			turnctx.NobodyAsked) || !strings.HasPrefix(got.Output, tool+" did nothing") {
+			t.Errorf("%s answers %+v, want %s refused, told that nobody is asked", what, got, tool)
 		}
 	}
 	for name, theirs := range turnsThatAskNobody {
@@ -218,12 +219,12 @@ func TestNobodyIsAskedInATurnAnEmailStarted(t *testing.T) {
 			turn := turnFor(t, "agent-cto")
 			theirs(turn)
 			for what, q := range questions(r.artifact) {
-				refused(t, what, r.call(t, turn, q.tool, q.args))
+				refused(t, what, q.tool, r.call(t, turn, q.tool, q.args))
 			}
 			held := 0
 			for _, call := range r.callsThatWait() {
 				got, waits := r.hold.Hold(turnctx.WithJob(t.Context(), "launch-1"), turn, call)
-				refused(t, call.Name, got)
+				refused(t, "a call that waits", call.Name, got)
 				if held++; waits {
 					t.Errorf("%s parks the run on a person's approval", call.Name)
 				}
