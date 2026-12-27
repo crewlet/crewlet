@@ -3,6 +3,7 @@ package mailserver
 import (
 	"context"
 	"fmt"
+	"io"
 	"maps"
 	"net"
 	"net/netip"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -149,6 +151,13 @@ func measured(t testing.TB, do order, conn *net.TCPConn, hear talk) taken {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return tookBy(t, pid, started)
+}
+
+// tookBy is what a process has taken by now that had started mebibytes of addresses once it had
+// started.
+func tookBy(t testing.TB, pid int, started int64) taken {
+	t.Helper()
 	// Behind its name, which can hold anything: its state, and the ticks it has computed
 	// for are the 12th and 13th from there (proc_pid_stat(5)).
 	_, stat, _ := strings.Cut(about(t, pid, "stat"), ") ")
@@ -211,4 +220,64 @@ func BenchmarkRoom(b *testing.B) {
 			})
 		})
 	}
+	// As many as a server has at once (internal/email/door), each encrypted, with the longest
+	// hello that there can be, whose room Go keeps.
+	for _, hangs := range []bool{true, false} {
+		b.Run(fmt.Sprintf("two-hundred-talks,-hanging-%t", hangs), func(b *testing.B) {
+			report(b, func() taken { return throng(b, 200, hangs) })
+		})
+	}
+}
+
+// throng has a server talk with so many at once that each bring a megabyte, and looks at the
+// process of all of them. Where they hang nobody takes more than a quarter of it.
+func throng(t testing.TB, talks int, hang bool) taken {
+	t.Helper()
+	s := opened(t, Options{Folder: t.TempDir()})
+	if _, err := s.speaker(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	pid := processes()[0]
+	started := mebibytes(t, pid, "VmSize")
+	const size = 1 << 20
+	ctx, end := context.WithCancel(t.Context())
+	defer end()
+	var there, all sync.WaitGroup
+	for range talks {
+		there.Add(1)
+		all.Go(func() {
+			d, over := speaks(ctx, t, s, here, &porter{reads: func(ctx context.Context, _ smtptalk.Envelope, message io.Reader) error {
+				if _, err := io.CopyN(io.Discard, message, size/4); err != nil {
+					t.Error(err)
+				}
+				if hang {
+					there.Done()
+					<-ctx.Done()
+					return ctx.Err()
+				}
+				_, err := io.Copy(io.Discard, message)
+				there.Done()
+				return err
+			}})
+			d.hears()
+			d.says("EHLO out.example.com")
+			d.says("STARTTLS")
+			with := anyKey()
+			with.NextProtos = slices.Repeat([]string{strings.Repeat("x", 255)}, 235)
+			if _, err := d.encrypts(with); err != nil {
+				t.Error(err)
+			}
+			for _, line := range []string{"EHLO out.example.com", "MAIL FROM:<ada@example.com>", "RCPT TO:<ann@example.org>", "DATA"} {
+				d.says(line)
+			}
+			d.says(strings.Repeat(strings.Repeat("x", 998)+"\r\n", size/1000) + ".")
+			d.leaves()
+			<-over
+		})
+	}
+	there.Wait()
+	is := tookBy(t, pid, started)
+	end()
+	all.Wait()
+	return is
 }

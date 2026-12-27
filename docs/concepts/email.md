@@ -139,9 +139,11 @@ An email that its server brings again counts once. If the writer's name, the sub
 
 ## What opens an email
 
-The engine opens no email itself. It starts its own binary again for that ([`crewlet email-worker`](../reference/cli.md)): one process finds out who wrote an email and what proves it, another what it says, and one more hands an agent's email to the other mail server. Every email gets new ones, so no two strangers meet in one.
+The engine opens no email itself. It starts its own binary again for that ([`crewlet email-worker`](../reference/cli.md)): one process finds out who wrote an email and what proves it, another what it says, and one more hands an agent's email to the other mail server. Every email gets new ones, so no two strangers meet in one. A fourth takes emails in. It talks with every mail server that connects, and lives as long as the engine does.
 
-Such a process holds no key, no password and nothing of the engine's environment. Before it reads a word it gives up all files, new connections and starting programs, and it doesn't run where one of them still works. The engine asks the DNS for it, opens the connection a delivery goes over, and believes nothing it says that could not be so. A fault in the code that reads emails is then one in a process that reaches nothing.
+Such a process holds no key, no password and nothing of the engine's environment. Before it reads a word it gives up all files, new connections and starting programs, and it doesn't run where one of them still works. The engine asks the DNS for it, takes and opens its connections, says which address gets an email, and believes nothing it says that could not be so. A fault in the code that reads emails is then one in a process that reaches nothing.
+
+**Whoever broke into the process that takes emails in** could read them all while it lives, change them, and write one of their own in the name of anybody whose mail server is connected at that moment and whose emails no signature proves. An email in the name of your own domains needs [both proofs](#what-is-turned-away) for that reason. The key for its encryption is one that this process makes for itself, so no other key is there to be found.
 
 It takes Linux 5.13 or newer with Landlock switched on, and no right that a container doesn't have. On any other machine, macOS among them, no email is opened.
 
@@ -151,10 +153,23 @@ It takes Linux 5.13 or newer with Landlock switched on, and no right that a cont
 | Memory to open an email | 512 MiB |
 | Memory to deliver one | 256 MiB |
 | Processor time for either | 10 seconds |
+| Memory to take emails in, for all at once | 256 MiB |
 
-A process takes some 20 MiB more to start. The heaviest known email takes 320 MiB in all, and a delivery 40. An email whose proof waits for a DNS server isn't worked on meanwhile, so somebody whose DNS servers say nothing holds up nobody else's.
+A process takes some 20 MiB more to start. The heaviest known email takes 320 MiB in all, and a delivery 40. The process that takes emails in has 40 where nobody is connected, and 110 with 200 connections. An email whose proof waits for a DNS server isn't worked on meanwhile, so somebody whose DNS servers say nothing holds up nobody else's.
 
-An email that brings its process down, or needs more than that, is refused, since it would do the same each time. A process that the machine can't start, or kills, is no fault of the email's, so its sender is asked to come again later.
+An email that brings its process down, or needs more than that, is refused, since it would do the same each time. A process that the machine can't start, or kills, is no fault of the email's, so its sender is asked to come again later. Where the process that takes emails in ends, every connection to it is cut, whoever was connected comes again, and the next one starts another process. Ends soon behind each other have it start after a pause, of up to a minute.
+
+### Where an email lies until it is judged
+
+In a file without a name, beside the engine's store. It is gone once the email is judged, or with the engine, whatever ends that.
+
+| | At most |
+|---|---|
+| One email | 25 MB |
+| Emails of one [network](#what-is-turned-away) | 50 MiB |
+| All of them | 300 MiB |
+
+A server whose disk has less than 1 GiB free takes no email: the other mail server is told to come again before it sends one, and the log says `email_no_room`.
 
 ## What is kept
 

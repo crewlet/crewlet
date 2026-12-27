@@ -3,26 +3,32 @@
 // engine's own binary started once more, as `crewlet email-worker`, behind the walls of
 // internal/walled, which says what those are and what gets past them.
 //
+//   - A TALK takes an email from another mail server ([Server.Serve]), over a connection
+//     that the engine accepted. The engine's own door says what is taken, and for whom.
 //   - A PROOF says who wrote an email and what proves it ([Server.Prove]). It asks the DNS
 //     through the engine.
 //   - A READING says what stands in it ([Server.Read]).
 //   - A DELIVERY hands an email to another mail server ([Server.Deliver]), over a connection
 //     that the engine opened, or only says hello there ([Server.Greet]).
 //
-// There is a new process for each, and none is kept for the next: whoever got into one would
-// have the next stranger's email too. A start takes a tenth of a second, which is what it
-// costs.
+// There is a new process for each of the last three, and none is kept for the next: whoever
+// got into one would have the next stranger's email too. A start takes a tenth of a second,
+// which is what it costs. ALL TALKS ARE IN ONE PROCESS, which lives as long as its engine. There
+// may be 200 at once, and with one for each they would take two gigabytes before anybody has
+// said a word.
 //
 // # What is on which side
 //
-// The engine opens no email. It holds the file, opens the connections, asks the DNS, and
-// judges. What it still reads of a stranger's itself is what a DNS server answers, by Go's own
-// reader, and what these processes say.
+// The engine opens no email. It takes and opens the connections, holds the file, asks the DNS,
+// and judges. What it still reads of a stranger's itself is what a DNS server answers, by Go's
+// own reader, and what these processes say.
 //
 // A process gets the email, how it came, and what the DNS says, all of it a stranger's anyway,
-// or one email to deliver, which its receiver is to read. NO KEY, NO PASSWORD, NO ENVIRONMENT
-// AND NO FILE REACHES ONE. The first message of its channel says what it is there for
-// ([order]), and it does nothing else.
+// or one email to deliver, which its receiver is to read. A talk gets its connection, whose
+// that is, and the name that this server answers by. NO KEY, NO PASSWORD, NO ENVIRONMENT AND NO
+// FILE REACHES ONE: the key that a talk is encrypted with its process makes for itself
+// ([certificate]). The first message of its channel says what it is there for ([order]), and it
+// does nothing else.
 //
 // # Nothing they say is believed
 //
@@ -32,10 +38,20 @@
 // [mailread.Message.Validate], [smtptalk.Result.Valid]). ONE THING THAT COULD NOT BE SO ENDS
 // THE PROCESS, and what it said before counts for nothing.
 //
+// The engine knows what a talk can ask next ([course]), and what it knows itself it does not
+// ask for: who has connected is whom it took the connection from, and an email is for whom its
+// door said yes to.
+//
 // A lie that could be so cannot be told from the truth, so this is what somebody who got in
 // can still do. In a proof he can name another writer for the email that he sent, and in a
 // reading another text. In a delivery he has the one email that was to go out, the talk with
 // the one server it goes to, and the word on what became of it.
+//
+// WHOEVER GETS INTO THE TALKS HAS ALL OF THEM, for as long as that process lives. He can read what
+// comes in, change it, say yes to an email that nobody here ever had, and bring one of his own
+// over a connection that is somebody else's. An email that is proven by where it came from alone
+// (SPF) may then be his, and one that is proven by its signature is not. So one that says it is
+// from the company itself has to have both proofs (internal/email/door).
 //
 // # Whose fault an end is
 //
@@ -45,6 +61,11 @@
 // not start or has killed, or had no thread for, one that fell before it had the whole email,
 // a wall that did not hold, a file that cannot be read, a caller that has gone. A no there
 // would lose honest mail for a fault on this side, and a yes is never what an error means.
+//
+// A talk has nobody to tell. Where its process ends, all of them are cut, and whoever was to
+// bring an email there brings it again. The next to connect has a new process at once. Behind a
+// second end that comes soon there is none for a moment, and a longer one each time ([pause]):
+// somebody who knows how to end it could else have this machine start one after the other.
 //
 // For a delivery there is one moment that counts. Until the last bytes are handed over an
 // error says that the email reached nobody. From then on what goes wrong is [smtptalk.Unsure],
@@ -66,16 +87,34 @@
 //   - A question has five seconds and all of them ten, and a proof that waits for them is in
 //     nobody's way ([place.rest]).
 //
+// # Where an email is meanwhile
+//
+// In a file without a name on the disk of the engine's store ([Server.Keep]), from its first
+// byte on until whoever has it closes it. So it is gone with the engine, whatever ends that, and
+// there is nothing to clear away at the next start. What strangers can take of the disk is
+// limited ([mostTexts]), and it is never the last of it: a node that has none left commits
+// nothing any more. Where there is no room an email is put off before it is sent.
+//
+// # The trial
+//
+// [Server.Try] sends one email that is built in through all four jobs. The tries of the walls
+// show that nothing gets out, and only this that work is possible behind them.
+//
 // # What it takes
 //
 // Measured on 27 December 2026 with the heaviest of the ninety emails that mailproof and mailread
 // were measured with, each of 25 MB, on a server of twelve processors that others kept busy
-// (linux/amd64, Go 1.27.5). It is the most of forty runs, and BenchmarkRoom does them again.
+// (linux/amd64, Go 1.27.5). It is the most of forty runs, and BenchmarkRoom does them again. The
+// talks are encrypted, each with the longest hello there can be, and bring a megabyte.
 //
 //	            beside the start   of the machine's memory   of one processor
 //	a proof     321 MiB            316 MiB                   2.6 s
 //	a reading   257 MiB            298 MiB                   4.1 s
 //	a delivery  8 MiB              39 MiB                    0.4 s
+//	200 talks   129 MiB            106 MiB                   2.4 s
+//
+// The process of the talks takes 38 MiB of the machine's memory while there is none. A trial
+// takes half a second.
 //
 // Two emails are worked on at once, so the heaviest that are known take 630 MiB of a machine.
 // THAT IS NOT THE MOST THAT STRANGERS CAN TAKE. Somebody may find a heavier one, and what holds

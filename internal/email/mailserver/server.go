@@ -62,6 +62,9 @@ type limit struct {
 // A delivery took 8 MiB and 0.4 seconds. What it may have is two of those pieces beside its
 // own, and the stacks of its threads, at 8 MiB each. Its time is the others': what it computes
 // over is our own email, so only somebody who got in needs more.
+//
+// Two hundred talks took 129 MiB, which is two of those pieces, and may have two more. Their time
+// has no limit, since their process lives as long as its engine.
 var limits = map[Job]limit{
 	JobProof:   {memory: 512 << 20, cpu: 10 * time.Second},
 	JobReading: {memory: 512 << 20, cpu: 10 * time.Second},
@@ -72,8 +75,8 @@ var limits = map[Job]limit{
 // ErrClosed is a server that was closed.
 var ErrClosed = errors.New("mailserver: the mail server is closed")
 
-// Server opens emails and carries them to other mail servers, each in a process of its own.
-// It is safe for concurrent use.
+// Server takes emails, opens them, and carries them to other mail servers, all of it in
+// processes of its own. It is safe for concurrent use.
 type Server struct {
 	names   mailproof.Resolver
 	metrics *metrics.Recorder
@@ -105,10 +108,11 @@ func New(o Options) *Server {
 		texts: texts{folder: o.Folder, most: mostTexts, each: textsOfNetwork, free: staysFree}}
 }
 
-// Close ends every process with what goes on in it, and refuses every later call. It returns
-// once nothing of the server's is left, and so not before the reader of each email that was on
-// its way has come back: whoever closes a server ends the contexts of its calls first. Its error
-// is always nil.
+// Close ends every process with what goes on in it, and refuses every later call. Each talk says
+// goodbye first, which takes some seconds at most behind the last answer of its door
+// ([smtptalk.MaxGoodbye]). It returns once nothing of the server's is left, and so not before the
+// reader of each email that was on its way has come back: whoever closes a server ends the
+// contexts of its calls first. Its error is always nil.
 func (s *Server) Close() error {
 	s.mu.Lock()
 	s.closed = true
