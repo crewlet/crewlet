@@ -269,9 +269,31 @@ func TestAnAnswerStaysInItsThread(t *testing.T) {
 		ids[len(ids)-1] != "<"+m.Refers[199]+">" || ids[len(ids)-2] != "<"+m.Refers[198]+">" || ids[len(ids)-1] != header.Get("In-Reply-To") {
 		t.Errorf("a long thread has %d ids: %.200q", len(ids), ids)
 	}
-	m.Refers = []string{strings.Repeat("x", 2_000) + "@customer.example"}
-	if header, _ = read(t, compose(t, house, m, "Hello")); header.Get("References") != "" || header.Get("In-Reply-To") != "" {
-		t.Error("an id that fits on no line stands on one")
+	// Around the length at which an id fits on no line, or leaves no room for the first.
+	for length := 960; length < 1_000; length++ {
+		last := strings.Repeat("x", length)
+		for _, refers := range [][]string{{last}, {"first", last}, {"first", "second", last}} {
+			m.Refers = refers
+			header, _ = read(t, compose(t, house, m, "Hello"))
+			ids := strings.Fields(header.Get("References"))
+			want := []string{"<" + last + ">"}
+			if length > 983 {
+				want = nil
+			} else if len(refers) > 1 && length <= 975 {
+				want = []string{"<first>", "<" + last + ">"}
+			}
+			if len(refers) == 3 && length <= 966 {
+				want = []string{"<first>", "<second>", "<" + last + ">"}
+			}
+			if !slices.Equal(ids, want) || want != nil && header.Get("In-Reply-To") != want[len(want)-1] {
+				t.Errorf("of %d ids, the last of %d signs, %d stand on the line", len(refers), length, len(ids))
+			}
+		}
+	}
+	// As many as a stranger likes cost no more than one look at each.
+	m.Refers = slices.Repeat([]string{"x"}, 200_000)
+	if header, _ = read(t, compose(t, house, m, "Hello")); len(strings.Fields(header.Get("References"))) != 246 {
+		t.Errorf("of 200,000 ids %d stand on the line", len(strings.Fields(header.Get("References"))))
 	}
 }
 

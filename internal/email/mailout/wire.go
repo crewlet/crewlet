@@ -51,7 +51,9 @@ func isPlain(text string) bool {
 }
 
 // encoded is text in encoded words (RFC 2047), each on a line of its own and with whole
-// characters in it. The first one stands behind the name of the header line.
+// characters in it. The first one stands behind the name of the header line. The standard
+// library's encoder knows no lines, and leaves a text of plain signs as it is, also one that
+// looks like an encoded word.
 func encoded(name, text string) string {
 	const begin, end = "=?utf-8?q?", "?="
 	var out strings.Builder
@@ -116,7 +118,8 @@ func quotedPrintable(out *strings.Builder, text string) {
 
 // printable is the first character of rest, which has size bytes, as quoted-printable has
 // it. A dot and "From " are encoded where a line begins with them, since some servers
-// change such a line (RFC 2049 section 3, rule 8).
+// change such a line (RFC 2049 section 3, rule 8). The standard library's writer lets both
+// stand.
 func printable(rest string, begins bool) (sign string, size int) {
 	r, size := utf8.DecodeRuneInString(rest)
 	sign = rest[:size]

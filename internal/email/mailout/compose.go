@@ -139,26 +139,35 @@ func subjectOf(m email.Message) string {
 	return textcut.Within(subject, maxSubject)
 }
 
-// maxReferences is how long the references may be on one line (RFC 5537 section 3.4.4).
-const maxReferences = 998
+// maxThread is how long a header line that names the thread may be, once it is unfolded (RFC
+// 5537 section 3.4.4) and as it stands (RFC 5322 section 2.1.1).
+const maxThread = 998
 
 // thread is the ids that may stand on a header line, in their brackets. Of too many the
 // first one stays, which began the thread, and the last ones, which the email answers.
+// Strangers wrote them, so there can be many, and long ones.
 func thread(ids []string) []string {
 	var kept []string
-	length := len("References:")
 	for _, id := range ids {
 		if isID(id) {
 			kept = append(kept, "<"+id+">")
-			length += len(" <>") + len(id)
 		}
 	}
-	for length > maxReferences {
-		drop := max(min(1, len(kept)-2), 0) // the second, or where there are two the first
-		length -= len(" ") + len(kept[drop])
-		kept = slices.Delete(kept, drop, drop+1)
+	room := maxThread - len("In-Reply-To:") // the longer one of the two names
+	if len(kept) > 0 && len(" "+kept[len(kept)-1]) > room {
+		return nil
 	}
-	return kept
+	from := len(kept)
+	for ; from > 1 && len(" "+kept[0])+len(" "+kept[from-1]) <= room; from-- {
+		room -= len(" " + kept[from-1])
+	}
+	switch {
+	case from <= 1:
+		return kept
+	case from == len(kept): // the last one leaves no room for the first
+		return kept[from-1:]
+	}
+	return append(kept[:1], kept[from:]...)
 }
 
 // isID is whether id can stand between the brackets of a message id. A stranger wrote it.
