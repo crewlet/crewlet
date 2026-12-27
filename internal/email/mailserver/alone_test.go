@@ -18,16 +18,20 @@ import (
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
-// THE ENGINE OPENS NO EMAIL ITSELF (ADR-3915). What reads one, its header lines alone too, is
-// called by the processes of this package, behind their walls, and nowhere else in the module.
-// Whoever reads one that Crewlet wrote itself belongs on the list.
+// THE ENGINE OPENS NO EMAIL ITSELF, AND LISTENS TO NO MAIL SERVER (ADR-3915). What reads an
+// email, its header lines alone too, and what talks with another server is called by the
+// processes of this package, behind their walls, and nowhere else in the module. Whoever reads
+// an email that Crewlet wrote itself belongs on the list.
 func TestNobodyElseOpensAnEmail(t *testing.T) {
-	opens := map[string][]string{"internal/email/mailproof": {"Check"}, "internal/email/mailread": {"Read"}, "internal/email/mailtext": {"ReadHeader", "SplitHeader"}}
+	opens := map[string][]string{"internal/email/mailproof": {"Check"}, "internal/email/mailread": {"Read"}, "internal/email/mailtext": {"ReadHeader", "SplitHeader"},
+		"internal/email/smtptalk": {"Server", "Deliver", "Greet"}}
 	want := []string{
 		"internal/email/mailproof/mailproof.go calls mailtext.ReadHeader", "internal/email/mailproof/mailproof.go calls mailtext.SplitHeader",
 		"internal/email/mailread/mime.go calls mailtext.ReadHeader",
+		"internal/email/mailserver/deliver.go calls smtptalk.Deliver", "internal/email/mailserver/deliver.go calls smtptalk.Greet",
 		"internal/email/mailserver/proof.go calls mailproof.Check", "internal/email/mailserver/proof.go calls mailtext.ReadHeader",
 		"internal/email/mailserver/reading.go calls mailread.Read",
+		"internal/email/mailserver/talk.go calls smtptalk.Server",
 	}
 
 	root := sourcetree.Root(t)
@@ -37,7 +41,7 @@ func TestNobodyElseOpensAnEmail(t *testing.T) {
 			return err
 		}
 		text, err := os.ReadFile(file)
-		if err != nil || !bytes.Contains(text, []byte("internal/email/mail")) {
+		if err != nil || !bytes.Contains(text, []byte("internal/email/")) {
 			return err
 		}
 		tree, err := parser.ParseFile(token.NewFileSet(), file, text, parser.SkipObjectResolution)
