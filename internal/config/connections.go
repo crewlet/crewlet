@@ -137,9 +137,9 @@ func (c *Company) agentReads(handle string) map[string]string {
 			if k.Issued != nil {
 				out[c.space(name).SecretName(k.Name, handle)] = name
 			}
-			if d.Revokes() {
-				out[c.retired(name, handle)] = name
-			}
+		}
+		if d.Revokes() {
+			out[c.retired(name, handle)] = name
 		}
 	}
 	return out
