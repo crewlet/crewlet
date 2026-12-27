@@ -1,0 +1,143 @@
+package mailserver
+
+import (
+	"context"
+	"errors"
+	"io"
+	"math"
+	"net"
+	"sync"
+
+	"github.com/crewlet/crewlet/internal/email/smtptalk"
+	"github.com/crewlet/crewlet/internal/walled"
+)
+
+// errUnfit is an email that is not sent because of how it is written.
+var errUnfit = errors.New("the email is none that can be sent: it has to have a host's name to say, a recipient, " +
+	"and nothing but ASCII in lines that end in CRLF (smtptalk.Delivery)")
+
+// Deliver hands one email to the server at the other end of c, which it closes
+// ([smtptalk.Deliver]). d.Message is read once that server has agreed to take the email.
+// WHERE ITS READER FAILS THE EMAIL HAS NO END AND REACHES NOBODY, so whoever may still forbid
+// it can do so there, before the last bytes.
+//
+// Nor does one with an error, which says why. Once the last bytes were handed over nobody
+// here can know that any more: whatever goes wrong from then on is [smtptalk.Unsure]. It
+// takes as long as the other server lets it, and the context is what bounds that.
+func (s *Server) Deliver(ctx context.Context, c *net.TCPConn, d smtptalk.Delivery) (smtptalk.Result, error) {
+	return s.visit(ctx, c, visit{Name: d.Name, From: d.From, To: d.To, Plain: d.Plain}, d.Message)
+}
+
+// Greet says hello to the server at the other end of c, which it closes, and leaves
+// ([smtptalk.Greet]).
+func (s *Server) Greet(ctx context.Context, c *net.TCPConn, name string) (smtptalk.Result, error) {
+	return s.visit(ctx, c, visit{Name: name, Greet: true}, nil)
+}
+
+func (s *Server) visit(ctx context.Context, c *net.TCPConn, to visit, email io.Reader) (smtptalk.Result, error) {
+	defer func() { _ = c.Close() }() // also where the process never had it
+	if email == nil && !to.Greet {
+		return smtptalk.Result{}, errUnfit
+	}
+	ctx, leave, err := s.enter(ctx)
+	if err != nil {
+		return smtptalk.Result{}, err
+	}
+	defer leave()
+	v := visiting{to: to, email: email}
+	_, err = s.run(ctx, order{Job: JobDeliver, Visit: to}, c, v.hear)
+	switch {
+	case err == nil:
+		return v.result, nil
+	case v.gone && !errors.Is(err, errUnfit):
+		return smtptalk.Result{Outcome: smtptalk.Unsure, Step: smtptalk.StepMessage}, nil
+	}
+	return smtptalk.Result{}, err
+}
+
+// visiting is the engine's side of a visit.
+type visiting struct {
+	to    visit
+	email io.Reader
+
+	wanted bool // the process has asked for the email
+	gone   bool // it has all of it, and so may the other server
+	result smtptalk.Result
+}
+
+func (v *visiting) hear(ctx context.Context, ch *walled.Channel) error {
+	for {
+		var said delivering
+		if err := ch.Receive(ctx, &said); err != nil {
+			return err
+		}
+		switch {
+		case said == delivering{Wants: true} && !v.wanted && !v.to.Greet:
+			v.wanted = true
+			err := give(ctx, ch, v.email)
+			if v.gone = err == nil; !v.gone && !errors.Is(err, io.ErrClosedPipe) {
+				return err
+			}
+			// A process that takes no more of it has a result: the other server broke off.
+		case said == delivering{Unfit: true}:
+			return errUnfit
+		case said == delivering{Result: said.Result} && v.can(said.Result):
+			v.result = *said.Result
+			return nil
+		default:
+			return lie("it said what no visit comes to")
+		}
+	}
+}
+
+// can is whether r is a result that there can be by now.
+func (v *visiting) can(r *smtptalk.Result) bool {
+	switch {
+	case r == nil || !r.Valid():
+		return false
+	case v.to.Greet:
+		return r.Step == smtptalk.StepGreeting || r.Step == smtptalk.StepHello
+	case r.Outcome == smtptalk.Delivered || r.Outcome == smtptalk.Unsure:
+		return v.gone
+	}
+	return r.Outcome != smtptalk.Greeted && (r.Step == smtptalk.StepMessage) == v.wanted
+}
+
+// deliver is a visit inside its process.
+func deliver(ctx context.Context, ch *walled.Channel, conn *net.TCPConn, to visit) {
+	var r smtptalk.Result
+	var err error
+	if to.Greet {
+		r, err = smtptalk.Greet(ctx, conn, to.Name)
+	} else {
+		from, into := io.Pipe()
+		r, err = smtptalk.Deliver(ctx, conn, smtptalk.Delivery{Name: to.Name, From: to.From, To: to.To, Plain: to.Plain,
+			Message: wanted{from, sync.OnceFunc(func() {
+				go func() {
+					bad := ch.Send(ctx, delivering{Wants: true})
+					if bad == nil {
+						_, bad = ch.ReceiveStream(ctx, into, math.MaxInt64)
+					}
+					_ = into.CloseWithError(bad)
+				}()
+			})}})
+		_ = from.Close() // where the other server broke off, more of it may be on its way
+	}
+	if err != nil {
+		_ = ch.Send(ctx, delivering{Unfit: true})
+		return
+	}
+	_ = ch.Send(ctx, delivering{Result: &r})
+}
+
+// wanted is an email that is asked for with its first read, which comes once the other server
+// has agreed to take it.
+type wanted struct {
+	io.Reader
+	ask func()
+}
+
+func (w wanted) Read(p []byte) (int, error) {
+	w.ask()
+	return w.Reader.Read(p)
+}
