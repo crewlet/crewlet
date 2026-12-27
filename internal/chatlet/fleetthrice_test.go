@@ -683,6 +683,94 @@ func TestWhatANewerReanchorDecidedIsntAskedAgain(t *testing.T) {
 	w.agrees()
 }
 
+// WHAT A REANCHOR ABANDONED IS ASKED ABOUT WHERE A LONGER COPY BRINGS IT BACK. a wrote room 23 in generation 2, and then
+// opened 3 over a shorter log that never had 2, which gave 2 up. The log with room 23 is back and shows nothing of 3. No node
+// that went on over 3 applies the room, so a doesn't go on without it unasked, and its answer names it.
+//
+// Mutations: ask only about what lies behind a reanchor that nothing ends; count what no reanchor abandoned; name another
+// generation.
+func TestWhatWasAbandonedIsAskedAboutOnceItIsBack(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a")
+	a := w.nodes[0]
+	for z := range 4 {
+		a.opensRoom(1 + z)
+	}
+	a.sync()
+	w.again(2)
+	a.goesOn(false) // into 1, at 3
+	short := w.logCopy()
+	for z := range 3 {
+		a.opensRoom(20 + z) // at 4 to 6
+	}
+	a.sync()
+	w.trimmedTo(6)
+	a.opensRoom(23)
+	a.sync()
+	w.again(6)
+	a.goesOn(false) // into 2, at 7
+	a.opensRoom(30)
+	a.sync()
+	whole := w.logCopy()
+	w.comesBack(short, 3, 1)
+	a.replaced(nil)
+	a.goesOnAsTold() // into 3, at 4
+	if at := a.stands(); at.gen != 3 {
+		w.fails("a stands at %+v, want it in generation 3", at)
+	}
+	w.comesBack(whole, 8, 6)
+	_, err := a.reanchorsAs(true, false, false)
+	if err == nil {
+		w.fails("by force alone a goes on, want it asked about room-30: it holds %v", a.rooms())
+	}
+	a.says(err.Error(), "discard flag", `1 record by "a" of generations that were given up when generation 3 was opened`, "at sequence 8")
+	plan, err := a.reanchorsAs(true, false, true)
+	if err != nil || plan.Discarded == nil || plan.Discarded.Seq != 8 {
+		w.fails("on every word a goes on with %+v (%v), want record 8 named", plan, err)
+	}
+	a.sync()
+	a.neverHas("room-30")
+	w.agrees()
+}
+
+// A GENERATION ABANDONED LONG AGO IS NO NEW QUESTION on the log that shows who abandoned it, nor once a trim took that record,
+// since it took theirs before.
+//
+// Mutation: count what every reanchor abandoned.
+func TestWhatWasAbandonedOnThisLogIsntAskedAgain(t *testing.T) {
+	t.Parallel()
+	for name, trimmed := range map[string]bool{"its record is there": false, "a trim took it": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, b, c := fleetOf(t)
+			a.lostTo(2, b) // into 1
+			a.opensRoom(3)
+			w.nodes = []*fleetNode{c}
+			c.sync()
+			c.takes("a", false)
+			c.takes("b", false)
+			if plan := c.goesOnUnasked(); plan.VoidOfEvicted == 0 {
+				w.fails("c's reanchor says %+v, want it to abandon what a wrote in generation 1", plan)
+			}
+			opened := uint64(len(w.log.recs))
+			for z := range 4 {
+				c.opensRoom(20 + z)
+			}
+			c.sync()
+			if trimmed {
+				w.trimmedTo(opened + 2)
+			}
+			w.again(len(w.log.recs) - 1)
+			plan, err := c.reanchorsAs(false, false, false)
+			if err != nil || plan.Discarded != nil || plan.Refused != nil {
+				w.fails("c's ordinary reanchor answers %+v (%v), want nothing named or asked", plan, err)
+			}
+			c.sync()
+			w.agrees()
+		})
+	}
+}
+
 // WHAT GOES ON OVER A GENERATION THAT A TRIM TOOK SAYS WHERE THE OLDER ONES END on this log, as any other does. a's rows
 // are from its first reanchor, which had left out b's rooms at 6 to 8, and the log with a's own rooms there is back. a wrote
 // onto it in generation 2, whose record it doesn't show.

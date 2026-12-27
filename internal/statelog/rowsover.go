@@ -412,10 +412,17 @@ type VoidBehind struct {
 	// Before and Since are the others, stored before that reanchor and after it, and the operator is asked about both. THE
 	// INSTANTS ONLY SAY WHICH IT WAS, and decide nothing: a broker's clock can go back.
 	Before, Since SkippedRecords
+
+	// Abandoned are of generations that a reanchor abandoned which is over on this log ([RowEnd]), and AbandonedBy the
+	// generation it opened, the newest where there are more. That was decided with another log at hand.
+	Abandoned   SkippedRecords
+	AbandonedBy uint32
 }
 
 // Newest is the newest record the operator is asked about, nil for none.
-func (v VoidBehind) Newest() *TailRecord { return newerOf(v.Before.Newest, v.Since.Newest) }
+func (v VoidBehind) Newest() *TailRecord {
+	return newerOf(newerOf(v.Before.Newest, v.Since.Newest), v.Abandoned.Newest)
+}
 
 // RefusedWrites is what [VoidBehind.Refused] says in the answer.
 type RefusedWrites struct {
@@ -451,7 +458,7 @@ func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncode
 	if err != nil {
 		return VoidBehind{}, err
 	}
-	var trimmed reanchorRows
+	var trimmed, over reanchorRows
 	for _, r := range own {
 		onIt, holdsErr := HoldsRecord(ctx, log, r.openerSeq, r.openerAt)
 		if holdsErr != nil {
@@ -462,13 +469,12 @@ func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncode
 		}
 		if r.openerSeq > 0 && (r.end == 0 || r.unsettled && r.openerSeq < ends.First) {
 			trimmed = append(trimmed, r)
+		} else if r.end > 0 && r.opened > r.from+1 { // else it abandoned none, and the walk is long
+			over = append(over, r)
 		}
 	}
-	if len(trimmed) == 0 {
-		return VoidBehind{}, nil
-	}
-	out := VoidBehind{Opener: trimmed[0].openerOf()}
-	count := func(of func(time.Time) bool) (SkippedRecords, error) {
+	out := VoidBehind{}
+	count := func(void func(gen uint32, seq uint64, storedAt time.Time) bool) (SkippedRecords, error) {
 		return countSkipped(ctx, log, ends.Last, max(ends.First, 1)-1,
 			func(_ context.Context, seq uint64, read loggedRecord) (*TailRecord, bool, error) {
 				env, readErr := read.envelope(d, spec, seq, "whether it writes rows")
@@ -478,14 +484,33 @@ func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncode
 				if opener, _ := enc.GenerationSubject(env.Gen); read.subject == wireSubject(spec.SubjectPrefix, opener) {
 					return nil, false, nil
 				}
-				if _, void := trimmed.voids(env.Gen, seq, false); !void || !of(read.storedAt) {
+				if !void(env.Gen, seq, read.storedAt) {
 					return nil, false, nil
 				}
 				return tailRecordOf(env, seq, read), false, nil
 			})
 	}
-	if out.Before, err = count(func(time.Time) bool { return true }); err != nil || out.Before.Newest == nil {
-		return VoidBehind{}, err
+	behind := func(gen uint32, seq uint64) bool {
+		_, void := trimmed.voids(gen, seq, false)
+		return void
+	}
+	if len(over) > 0 {
+		out.Abandoned, err = count(func(gen uint32, seq uint64, _ time.Time) bool {
+			by := slices.IndexFunc(over, func(r reanchorRow) bool { return r.abandoned(gen, seq) })
+			if by < 0 || behind(gen, seq) {
+				return false
+			}
+			out.AbandonedBy = max(out.AbandonedBy, over[by].opened)
+			return true
+		})
+	}
+	if len(trimmed) == 0 || err != nil {
+		return out, err
+	}
+	out.Opener = trimmed[0].openerOf()
+	out.Before, err = count(func(gen uint32, seq uint64, _ time.Time) bool { return behind(gen, seq) })
+	if err != nil || out.Before.Newest == nil {
+		return out, err
 	}
 	shown, err := openerWasOn(ctx, log, in, out.Opener)
 	if err != nil {
@@ -496,8 +521,9 @@ func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncode
 		return out, nil
 	}
 	before := func(stored time.Time) bool { return !stored.After(out.Opener.StoredAt) }
-	if out.Before, err = count(before); err == nil {
-		out.Since, err = count(func(stored time.Time) bool { return !before(stored) })
+	out.Before, err = count(func(gen uint32, seq uint64, at time.Time) bool { return behind(gen, seq) && before(at) })
+	if err == nil {
+		out.Since, err = count(func(gen uint32, seq uint64, at time.Time) bool { return behind(gen, seq) && !before(at) })
 	}
 	return out, err
 }
@@ -535,7 +561,9 @@ func OpenedOn(ctx context.Context, db ReadEstate, log LogReader, stream string) 
 
 // behindSaid is refusal, which may be nil, and what of in.Behind the operator is asked about.
 func (in ReanchorInputs) behindSaid(refusal error) error {
-	newest, before, since := in.Behind.Newest(), in.Behind.Before, in.Behind.Since
+	refusal = in.abandonedSaid(refusal)
+	before, since := in.Behind.Before, in.Behind.Since
+	newest := newerOf(before.Newest, since.Newest)
 	if newest == nil {
 		return refusal
 	}
@@ -563,4 +591,18 @@ func (in ReanchorInputs) behindSaid(refusal error) error {
 		"hold them: another data node's snapshot, or a backup from before that reanchor. Otherwise re-run with the discard "+
 		"flag, which gives them up for good", in.Behind.Opener.Generation, in.Stream, opened, gone,
 		words.And(said), *newest, newest.StoredAt.UTC().Format(time.RFC3339Nano)))
+}
+
+// abandonedSaid is refusal, which may be nil, and what a restore brought back of generations that were given up.
+func (in ReanchorInputs) abandonedSaid(refusal error) error {
+	back, by := in.Behind.Abandoned, in.Behind.AbandonedBy
+	if back.Newest == nil {
+		return refusal
+	}
+	return joined(refusal, fmt.Sprintf("%s holds %s by %s of generations that were given up when generation %d was opened, and "+
+		"shows no record of that one: a restore from a longer copy brought them back. No node that went on over "+
+		"generation %d applies them, so this reanchor leaves them out. The newest is %s, stored at %s. To keep them, this node "+
+		"needs rows that hold them: another data node's snapshot, or a backup from before that reanchor. Otherwise re-run with "+
+		"the discard flag, which gives them up for good", in.Stream, back.count(), words.And(back.Writers), by, by,
+		*back.Newest, back.Newest.StoredAt.UTC().Format(time.RFC3339Nano)))
 }

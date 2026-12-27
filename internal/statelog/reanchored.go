@@ -58,6 +58,11 @@ type reanchorRow struct {
 // ends is whether r says nothing of the record at seq any more.
 func (r reanchorRow) ends(seq uint64) bool { return r.until > 0 && seq >= r.until }
 
+// abandoned is whether r gave up generation gen, whose record is at seq.
+func (r reanchorRow) abandoned(gen uint32, seq uint64) bool {
+	return gen > r.from && gen < r.opened && !r.ends(seq)
+}
+
 // lacks is whether the rows r re-anchored went on without the record at seq of the log they were on.
 func (r reanchorRow) lacks(seq uint64) bool {
 	return r.lacked > 0 && seq >= r.lacked && seq < r.openerSeq
@@ -100,7 +105,7 @@ func (rows reanchorRows) bounded() reanchorRows {
 // abandoned generation still takes its gates along: the operator gave that history up.
 func (rows reanchorRows) voids(gen uint32, seq uint64, nodeGate bool) (Reason, bool) {
 	for _, r := range rows {
-		if gen > r.from && gen < r.opened && !r.ends(seq) {
+		if r.abandoned(gen, seq) {
 			return ReasonAbandoned, true
 		}
 	}
