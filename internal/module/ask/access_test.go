@@ -29,7 +29,7 @@ func says(text string, asked *json.RawMessage) func(context.Context, asktest.Que
 	}
 }
 
-// ada is an agent with an account, bob one that left before a create of his answered.
+// ada is an agent with an account, bob one that left before its create was answered.
 func ada() Member {
 	return Member{
 		Agent: Agent{Handle: "ada"}, On: true, Access: Access{Level: "build", Scope: []string{"p1"}, Grants: []Grant{{Permission: "logs", Scope: []string{"p1"}}}},
@@ -91,7 +91,7 @@ func TestOneAgentsWrongAnswerIsItsOwn(t *testing.T) {
 		"another credential":      {`{"there":true,"id":"a","credential":"stale"}`, `its credential is "stale"`},
 		"an old one with no name": {`{"there":true,"id":"a","retired":[{"label":" "}]}`, "without a label"},
 		"too many other ids":      {`{"there":true,"id":"a","also":["1","2","3","4","5","6","7","8","9"]}`, "more than 8 other ids"},
-		"a silent refusal":        {`{"refused":{"said":""}}`, "says nothing"},
+		"a silent refusal":        {`{"refused":{"said":""}}`, "without a word about why"},
 		"its own failure":         {`{"there":true,"id":"a","failed":"It answered\n500."}`, "It answered 500."},
 	} {
 		t.Run(name, func(t *testing.T) {
