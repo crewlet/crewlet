@@ -21,14 +21,21 @@
 //
 // A stop needs a reason, for whoever comes to lift it. Where one stands already, `PUT`
 // changes nothing and answers the one that stands with `already`: what the caller wants is
-// so, and asking again after a lost answer does no harm.
+// so, and asking again after a lost answer does no harm. One that was lifted before it could
+// be read is `409 conflict`: nothing stands, and the caller asks again.
 //
 // # A lift names the stop it lifts
 //
 // `If-Match` carries the version of the stop that was read, from the status or from the
 // answer to the `PUT`, and is required: `428 bad_if_match` without it, and `412
 // version_moved` with the stop that stands where it is another one, so nobody lifts one
-// they never saw. Where none stands it is `404 not_found`.
+// they never saw. Where none stands it is `404 not_found`. THE STORE COMPARES, in the write
+// itself: a stop read before it says nothing of the one that stands then.
+//
+// # A draining node takes a stop
+//
+// It writes one record and starts nothing, and in a company of one node there is no other
+// to ask while the drain waits for the longest turn. A lift waits, as any other write does.
 //
 // # Every call is audited
 //
@@ -40,7 +47,6 @@ package emailapi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -135,7 +141,7 @@ func (s *Service) Routes(mux authz.Mux) error {
 	stop := authz.Policy{Action: authz.ActionEmailStop}
 	return errors.Join(
 		authz.NewRouter(mux, s.guard, s.clock).Refusing(s.refusedAudited(AuditStop)).
-			Handle(StopRoute, stop.WhenAbsent(authz.CreatesWhenAbsent()), s.audited(AuditStop, s.serveStop)),
+			Handle(StopRoute, stop, s.audited(AuditStop, s.serveStop)),
 		authz.NewRouter(mux, s.guard, s.clock).Refusing(s.refusedAudited(AuditResume)).
 			Handle(ResumeRoute, stop, s.audited(AuditResume, s.serveResume)))
 }
@@ -170,32 +176,28 @@ func (s *Service) serveStop(w http.ResponseWriter, r *http.Request, c *call) {
 		return
 	}
 	ctx, by := r.Context(), auth.AttributionOf(r.Context())
-	stop := coord.EmailStop{By: by.Name, ByKind: by.Kind, OperatorID: by.OperatorID, Reason: reason, At: s.now()}
-	// TWICE AT MOST: a stop that stood and was lifted between the two reads as neither.
-	for range 2 {
-		written, created, err := s.store.CreateEmailStop(ctx, stop)
-		if err != nil {
-			c.unanswered = true
-			s.unanswered(w, r, err, "so email may or may not be stopped now: ask again, which does no harm")
-			return
-		}
-		if created {
-			answer(w, http.StatusOK, written, StopAnswer{Stop: queries.NewEmailStop(written)})
-			return
-		}
-		standing, found, err := s.store.EmailStop(ctx)
-		if err != nil {
+	stop, created, err := s.store.CreateEmailStop(ctx, coord.EmailStop{By: by.Name, ByKind: by.Kind,
+		OperatorID: by.OperatorID, Reason: reason, At: s.now()})
+	if err != nil {
+		c.unanswered = true
+		s.unanswered(w, r, err, "so email may or may not be stopped now: ask again, which does no harm")
+		return
+	}
+	if !created {
+		var stands bool
+		if stop, stands, err = s.store.EmailStop(ctx); err != nil {
 			s.unanswered(w, r, err, "but somebody else's stop of email stood a moment ago")
 			return
 		}
-		if found {
-			answer(w, http.StatusOK, standing, StopAnswer{Stop: queries.NewEmailStop(standing), Already: true})
+		if !stands {
+			httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeConflict, httpjson.Detail{
+				"detail": "somebody else's stop of email was lifted at this very moment, so email isn't stopped: " +
+					"ask again if it is to be"})
 			return
 		}
 	}
-	httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeConflict, httpjson.Detail{
-		"detail": "email was stopped and the stop lifted by others in this very moment, twice, so nothing was " +
-			"changed: ask again if it is to be stopped"})
+	w.Header().Set("ETag", strconv.Quote(strconv.FormatUint(stop.Version, 10)))
+	httpjson.Write(w, http.StatusOK, StopAnswer{Stop: queries.NewEmailStop(stop), Already: !created})
 }
 
 // serveResume lifts the stop If-Match names.
@@ -215,33 +217,23 @@ func (s *Service) serveResume(w http.ResponseWriter, r *http.Request, c *call) {
 			"detail": "email isn't stopped, so there is nothing to lift; whether there is email is what the " +
 				"company's settings say"})
 		return
-	case standing.Version != version:
-		moved(w, standing)
-		return
 	}
 	lifted, err := s.store.DeleteEmailStop(ctx, version)
 	switch {
 	case err != nil:
 		c.unanswered = true
 		s.unanswered(w, r, err, "so the stop may or may not be lifted now: look at the status before you ask again")
-	case !lifted:
-		// THE STORE'S COMPARE-AND-SET decides, never the read above: somebody lifted it
-		// in between, and another stop may stand by now.
-		if now, found, err := s.store.EmailStop(ctx); err == nil && found {
-			moved(w, now)
-			return
-		}
+	case lifted:
+		httpjson.Write(w, http.StatusOK, ResumeAnswer{Lifted: queries.NewEmailStop(standing)})
+	case standing.Version != version:
+		httpjson.FailWithFields(w, http.StatusPreconditionFailed, httpjson.CodeVersionMoved, httpjson.Detail{
+			"detail": "somebody stopped email again since the stop you read, so nothing was lifted: read who and " +
+				"why, and decide on that",
+			"stop": queries.NewEmailStop(standing)})
+	default:
 		httpjson.FailWithFields(w, http.StatusNotFound, httpjson.CodeNotFound, httpjson.Detail{
 			"detail": "somebody else lifted this stop a moment ago"})
-	default:
-		httpjson.Write(w, http.StatusOK, ResumeAnswer{Lifted: queries.NewEmailStop(standing)})
 	}
-}
-
-// answer writes body under the version of stop.
-func answer(w http.ResponseWriter, status int, stop coord.EmailStop, body any) {
-	w.Header().Set("ETag", strconv.Quote(strconv.FormatUint(stop.Version, 10)))
-	httpjson.Write(w, status, body)
 }
 
 // readReason is the reason a stop's body gives, answering the refusal where it gives none.
@@ -254,13 +246,11 @@ func readReason(w http.ResponseWriter, r *http.Request) (string, bool) {
 	var body struct {
 		Reason string `json:"reason"`
 	}
-	decoder := json.NewDecoder(strings.NewReader(string(raw)))
-	decoder.DisallowUnknownFields()
 	refuse := func(detail string) (string, bool) {
 		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeInvalidBody, httpjson.Detail{"detail": detail})
 		return "", false
 	}
-	if err := decoder.Decode(&body); err != nil || decoder.More() {
+	if err := httpjson.DecodeStrict(raw, &body); err != nil {
 		return refuse(`the body is {"reason": "why email is stopped"}, and nothing else`)
 	}
 	reason := strings.TrimSpace(body.Reason)
@@ -285,14 +275,6 @@ func ifMatch(w http.ResponseWriter, r *http.Request) (uint64, bool) {
 		return 0, false
 	}
 	return version, true
-}
-
-// moved answers a lift that named another stop than the one that stands.
-func moved(w http.ResponseWriter, standing coord.EmailStop) {
-	httpjson.FailWithFields(w, http.StatusPreconditionFailed, httpjson.CodeVersionMoved, httpjson.Detail{
-		"detail": "somebody stopped email again since the stop you read, so nothing was lifted: read who and why, " +
-			"and decide on that",
-		"stop": queries.NewEmailStop(standing)})
 }
 
 // held reports whether the node holds the store, answering the refusal where it does not.
