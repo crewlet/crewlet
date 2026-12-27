@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -37,14 +39,24 @@ var (
 type deskMCP struct {
 	mu    sync.Mutex
 	takes map[string]bool
-	asked map[string][]string // by path, each token a request came with
+	asked map[string][]string // by path, each token a request came with, but to listen
 }
 
 func (v *deskMCP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	token := r.Header.Get("Authorization")
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
 	v.mu.Lock()
 	takes := v.takes[token]
-	v.asked[r.URL.Path] = append(v.asked[r.URL.Path], token)
+	// A client listens for changes on a goroutine of its own once it is connected,
+	// so that request may come after whoever connected has gone on.
+	if !bytes.Contains(body, []byte(`"subscriptions/listen"`)) {
+		v.asked[r.URL.Path] = append(v.asked[r.URL.Path], token)
+	}
 	v.mu.Unlock()
 	if !takes {
 		w.Header().Set("WWW-Authenticate", "Bearer")
