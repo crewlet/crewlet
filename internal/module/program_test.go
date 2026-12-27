@@ -316,6 +316,13 @@ func TestPartsShareAKind(t *testing.T) {
 // TestAModuleTellsOfItsOwnAlone holds a program's entries to its vendor's: what has no
 // vendor in its key is everybody's, and what the engine names is the engine's.
 func TestAModuleTellsOfItsOwnAlone(t *testing.T) {
+	// A server that only its address names has no vendor in its key.
+	a = mustParse(t, meter(t, "{kind: domain}]", "{kind: domain}, {kind: host, under: vm}]", "{kind: monitor}", "{kind: monitor}, {kind: host, under: addr}")).Atlas
+	for key, want := range map[string]string{"meter/vm/7": "projects", "addr/192.0.2.7": "alerts"} {
+		if p := a.PartOf(atlas.Claim{Subject: atlas.MustRef(atlas.KindHost, key)}); p == nil || p.Name != want {
+			t.Errorf("%s is part %v's, want %q", key, p, want)
+		}
+	}
 	d := mustParse(t, meter(t))
 	for _, c := range []struct {
 		kind   atlas.Kind
