@@ -47,7 +47,7 @@ Fixed rules judge an email that comes in before any model reads it. The other ma
 | Your own domains | an email from one of them without both proofs |
 | The agents' domain | every email that says it is from there: no agent's email comes in from outside |
 | Form | a broken email, one without exactly one writer, one over 25 MB |
-| Files | a program, a script, an Office file with macros, an archive with a password, a RAR or 7z archive, since nobody here can tell whether it has one |
+| Files | a program, a script, an Office file with macros, an archive with a password, and a RAR, 7z or other archive of which nobody here can tell whether it has one |
 | Bulk | a newsletter, mass mail or an automatic notice, unless it answers an agent's email |
 | Repeat | an email of a writer whom the checks [stopped too often](#limits-that-always-hold) |
 

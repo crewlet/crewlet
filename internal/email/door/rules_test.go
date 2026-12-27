@@ -91,8 +91,9 @@ func TestNoFileThatRunsGetsIn(t *testing.T) {
 }
 
 // TestAnArchiveThatMayBeLockedIsRefused: a RAR and a 7z may have a password, which the text beside
-// it names, and mailread can't look into either. What can have none is named and goes on, such
-// as the winmail.dat that Outlook adds to an honest email.
+// it names, and mailread can't look into either. Neither can it into a file that is an archive by
+// its name alone, since what opens a RAR looks for its beginning further in. What can have none is
+// named and goes on, such as the winmail.dat that Outlook adds to an honest email.
 func TestAnArchiveThatMayBeLockedIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -102,7 +103,10 @@ func TestAnArchiveThatMayBeLockedIsRefused(t *testing.T) {
 		{"invoice.rar", "Rar!\x1a\x07\x01\x00\x21\x04\x00\x00", SealedArchive}, // whose first header is the one of an encrypted one
 		{"invoice.rar", "Rar!\x1a\x07\x00", SealedArchive},
 		{"invoice.txt", "7z\xbc\xaf\x27\x1c\x00\x04", SealedArchive},
+		{"invoice.rar", "one line on top\nRar!\x1a\x07\x01\x00\x21\x04\x00\x00", SealedArchive},
+		{"disk.vhdx", "vhdxfile", SealedArchive}, // BitLocker locks one
 		{"log.gz", "\x1f\x8b\x08\x00", ""},
+		{"offer.zip", "PK\x03\x04", ""}, // which is damaged
 		{"winmail.dat", "\x78\x9f\x3e\x22", ""},
 	} {
 		m := mailread.Read([]byte(strings.Join([]string{"From: tom@customer.example", "MIME-Version: 1.0",

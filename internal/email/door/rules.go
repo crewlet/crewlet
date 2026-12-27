@@ -59,10 +59,14 @@ func within(domain string, list []string) bool {
 	})
 }
 
-// sealed are the archives that may have a password and that mailread can't look into, so that
-// nobody can tell whether one does. Any other that it can't look into has none, and stands as such
-// in what the check and the agent read.
-var sealed = []string{"application/vnd.rar", "application/x-7z-compressed", "application/x-ace-compressed", "application/x-arj"}
+// unlocked are the archives that go on where mailread couldn't look into them, which the check and
+// the agent read: those that can have no password, and a zip, whose password it sees. OF ANY OTHER
+// NOBODY CAN TELL whether it has one. That is a RAR, a 7z, and whatever is an archive by its name
+// alone, since what opens a RAR looks for its beginning further in.
+var unlocked = []string{
+	"application/zip", "application/gzip", "application/x-bzip2", "application/x-xz", "application/zstd", "application/x-tar",
+	"application/x-lzh-compressed", "application/vnd.ms-cab-compressed", "application/x-iso9660-image", "application/ms-tnef",
+}
 
 // files holds an email to what it carries. What a file is comes from its content, and from
 // inside an archive.
@@ -78,7 +82,7 @@ func files(list []mailread.File) Outcome {
 		case mailread.KindLockedArchive:
 			return LockedArchive
 		case mailread.KindArchive:
-			if f.Closed && slices.Contains(sealed, f.Shown) {
+			if f.Closed && !slices.Contains(unlocked, f.Shown) {
 				return SealedArchive
 			}
 		}
