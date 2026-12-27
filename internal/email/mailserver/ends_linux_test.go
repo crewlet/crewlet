@@ -22,26 +22,6 @@ import (
 // asksOnce has the process of a proof ask the DNS, and hear what that says.
 const asksOnce = `say {"ask":{"kind":"txt","name":"example.com."}}` + "\nhear\n"
 
-// recorder counts for one case.
-func recorder(t testing.TB) *metrics.Recorder {
-	t.Helper()
-	r, err := metrics.New()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return r
-}
-
-// ran is how the processes ended that r has counted, each as `job outcome times`.
-func ran(r *metrics.Recorder) (ends []string) {
-	for _, s := range r.Read() {
-		if s.Name == metrics.EmailWorkerRuns {
-			ends = append(ends, fmt.Sprintf("%s %s %d", s.Attrs["job"], s.Attrs["outcome"], s.Total))
-		}
-	}
-	return ends
-}
-
 // holding is a DNS that says when it is asked for a text, and answers when it is let.
 type holding struct {
 	mailproof.Resolver
@@ -97,7 +77,7 @@ func TestAnEmailThatEndsItsProcessIsRefused(t *testing.T) {
 				if !errors.As(err, &bad) || *bad != (Broken{job, c.why}) {
 					t.Errorf("it comes to %v, want %s", err, c.why)
 				}
-				if got := ran(r); !slices.Equal(got, []string{fmt.Sprintf("%s %s 1", job, c.why)}) {
+				if got := counted(r, metrics.EmailWorkerRuns); !slices.Equal(got, []string{fmt.Sprintf("%s %s 1", job, c.why)}) {
 					t.Errorf("counted are %q", got)
 				}
 				if line := said.String(); !strings.Contains(line, c.line) || !strings.Contains(line, "job="+string(job)) || strings.Contains(line, theirs) {
@@ -135,6 +115,25 @@ func TestManySuchEmailsAreALine(t *testing.T) {
 	want("closed again", 2, 2)
 }
 
+// A PROCESS IS HELD TO WHAT ITS JOB MAY TAKE, by the very table that the engine goes by.
+func TestEachJobIsHeldToItsMemory(t *testing.T) {
+	r := recorder(t)
+	s := played(t, Options{Names: dns(nil), Metrics: r})
+	for _, job := range []Job{JobProof, JobReading} {
+		if _, err := opens(t, s, job, "hold 600\nsay {}"); err == nil {
+			t.Errorf("a %s that takes 600 MiB is one", job)
+		}
+	}
+	its, _ := connected(t)
+	d := smtptalk.Delivery{Name: "hold 300\nsay " + `{"result":{"Outcome":"later","Step":"rcpt","Code":450}}`, To: address(t, "ann@example.org"), Message: strings.NewReader("")}
+	if got, err := s.Deliver(t.Context(), its, d); err == nil {
+		t.Errorf("a delivery that takes 300 MiB is %+v", got)
+	}
+	if got := counted(r, metrics.EmailWorkerRuns); !slices.Equal(got, []string{"deliver out_of_room 1", "proof out_of_room 1", "reading out_of_room 1"}) {
+		t.Errorf("counted are %q", got)
+	}
+}
+
 // What an email may take it may have.
 func TestAnEmailMayTakeItsRoom(t *testing.T) {
 	s := played(t, Options{})
@@ -153,7 +152,7 @@ func TestWhatThisMachineDoesIsNoWordAboutTheEmail(t *testing.T) {
 		if err == nil || errors.As(err, &bad) {
 			t.Errorf("it comes to %v", err)
 		}
-		if got := ran(r); !slices.Equal(got, []string{fmt.Sprintf("proof %s 1", how)}) {
+		if got := counted(r, metrics.EmailWorkerRuns); !slices.Equal(got, []string{fmt.Sprintf("proof %s 1", how)}) {
 			t.Errorf("counted are %q", got)
 		}
 	}
@@ -264,8 +263,8 @@ func TestACallThatIsOverTakesItsProcessWithIt(t *testing.T) {
 	if err := <-came; !errors.Is(err, errHasGone) {
 		t.Errorf("it comes to %v", err)
 	}
-	if left := processes(); len(left) > 0 || !slices.Equal(ran(r), []string{"proof stopped 1"}) {
-		t.Errorf("there still are the processes %v, and counted are %q", left, ran(r))
+	if left := processes(); len(left) > 0 || !slices.Equal(counted(r, metrics.EmailWorkerRuns), []string{"proof stopped 1"}) {
+		t.Errorf("there still are the processes %v, and counted are %q", left, counted(r, metrics.EmailWorkerRuns))
 	}
 }
 

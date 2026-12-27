@@ -69,9 +69,12 @@ It takes Linux 5.13 or newer with Landlock switched on, and no right that a cont
 
 | | At most |
 |---|---|
-| Emails open at the same time | 2 |
-| Memory for one of these processes | 512 MB |
-| Its processor time | 10 seconds |
+| Emails worked on at the same time | 2 |
+| Memory to open an email | 512 MiB |
+| Memory to deliver one | 256 MiB |
+| Processor time for either | 10 seconds |
+
+A process takes some 20 MiB more to start. The heaviest known email takes 340 MiB in all, and a delivery 32. An email whose proof waits for a DNS server isn't worked on meanwhile, so somebody whose DNS servers say nothing holds up nobody else's.
 
 An email that brings its process down, or needs more than that, is refused, since it would do the same each time. A process that the machine can't start, or kills, is no fault of the email's, so its sender is asked to come again later.
 

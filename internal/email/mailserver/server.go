@@ -52,7 +52,8 @@ type limit struct {
 // much it grew for the same email while others kept the processors of its machine busy.
 //
 // A delivery took 1 MiB and 0.4 seconds. What it may have is two more of the pieces of 64 MiB
-// that Go's heap comes in, and the stacks of its threads, at 8 MiB each.
+// that Go's heap comes in, and the stacks of its threads, at 8 MiB each. Its time is the
+// others': what it computes over is our own email, so only somebody who got in needs more.
 var limits = map[Job]limit{
 	JobProof:   {memory: 512 << 20, cpu: 10 * time.Second},
 	JobReading: {memory: 512 << 20, cpu: 10 * time.Second},

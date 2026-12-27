@@ -181,11 +181,13 @@ func TestALieAboutADelivery(t *testing.T) {
 	})
 	t.Run("encryption where none was to be", func(t *testing.T) {
 		s := played(t, Options{})
-		for plain, want := range map[bool]smtptalk.Outcome{false: smtptalk.Later, true: ""} {
-			its, _ := connected(t)
-			d := smtptalk.Delivery{Name: encrypted, To: address(t, "ann@example.org"), Message: strings.NewReader(""), Plain: plain}
-			if got, err := s.Deliver(t.Context(), its, d); got.Outcome != want || (err == nil) == plain {
-				t.Errorf("plain %t comes to %+v, %v", plain, got, err)
+		for _, script := range []string{encrypted, `say {"result":{"Outcome":"later","Step":"encrypt","EncryptionFailed":true}}`} {
+			for plain, want := range map[bool]smtptalk.Outcome{false: smtptalk.Later, true: ""} {
+				its, _ := connected(t)
+				d := smtptalk.Delivery{Name: script, To: address(t, "ann@example.org"), Message: strings.NewReader(""), Plain: plain}
+				if got, err := s.Deliver(t.Context(), its, d); got.Outcome != want || (err == nil) == plain {
+					t.Errorf("%s, plain %t, comes to %+v, %v", script, plain, got, err)
+				}
 			}
 		}
 	})

@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
 // Where a platform has such processes, standIn is one in place of the package's own, and left
@@ -144,6 +145,28 @@ func fileOf(t testing.TB, email string) *os.File {
 	}
 	t.Cleanup(func() { _ = f.Close() })
 	return f
+}
+
+// recorder counts for one case.
+func recorder(t testing.TB) *metrics.Recorder {
+	t.Helper()
+	r, err := metrics.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// counted is what r has counted of name, each as its attributes and how often: `job outcome
+// times`, or `kind outcome times`.
+func counted(r *metrics.Recorder, name string) (all []string) {
+	for _, s := range r.Read() {
+		if s.Name == name {
+			all = append(all, fmt.Sprintf("%s%s %s %d", s.Attrs["job"], s.Attrs["kind"], s.Attrs["outcome"], s.Total))
+		}
+	}
+	slices.Sort(all)
+	return all
 }
 
 // logged is what the engine writes down from here on, down to what only a developer sees.

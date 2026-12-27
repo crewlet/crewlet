@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/email/mailread"
+	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/walled"
 )
 
@@ -136,6 +139,23 @@ func TestTheSetsAreClosed(t *testing.T) {
 	}
 	if Job("talking").Valid() || Job("").Valid() {
 		t.Error("a word that is no job is one")
+	}
+}
+
+// THE PAGE SAYS WHAT THESE PROCESSES MAY TAKE OF A SERVER, and whoever plans one goes by it.
+func TestThePageHasTheLimits(t *testing.T) {
+	page, err := os.ReadFile(filepath.Join(sourcetree.Root(t), "docs", "concepts", "email.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	open, deliver := limits[JobProof], limits[JobDeliver]
+	want := fmt.Sprintf("| Emails worked on at the same time | %d |\n| Memory to open an email | %d MiB |\n| Memory to deliver one | %d MiB |\n| Processor time for either | %d seconds |\n",
+		atOnce, open.memory>>20, deliver.memory>>20, open.cpu/time.Second)
+	if !strings.Contains(string(page), want) {
+		t.Errorf("the page has another table than\n%s", want)
+	}
+	if limits[JobReading] != open || deliver.cpu != open.cpu {
+		t.Errorf("the page has one row for limits that differ: %+v", limits)
 	}
 }
 

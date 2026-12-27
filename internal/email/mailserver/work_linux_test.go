@@ -71,6 +71,9 @@ func TestAProofBehindTheWalls(t *testing.T) {
 			"A mail.example.com.": {client}}, mailproof.Yes, ""},
 		"by the list of a mail service": {client, aLetter, map[string][]string{spf: {"v=spf1 exists:%{i}.list.example.net -all"},
 			"A " + client + ".list.example.net.": {"127.0.0.2"}}, mailproof.Yes, ""},
+		// Its own DNS says where they are inside, which the proof is not shown.
+		"behind servers of its own network": {client, aLetter, map[string][]string{spf: {"v=spf1 a:a.example.com a:b.example.com a:c.example.com ip4:" + client + " -all"},
+			"A a.example.com.": {"10.0.0.1"}, "A b.example.com.": {"10.0.0.2"}, "A c.example.com.": {"10.0.0.3"}}, mailproof.Yes, ""},
 		"over IPv6":                       {six, aLetter, map[string][]string{spf: {"v=spf1 a -all"}, "AAAA example.com.": {six}}, mailproof.Yes, ""},
 		"by nothing":                      {client, aLetter, nil, mailproof.No, mailproof.ReasonUnproven},
 		"by a list that has another":      {client, aLetter, map[string][]string{spf: {"v=spf1 ip4:93.184.215.99 -all"}}, mailproof.No, mailproof.ReasonUnproven},

@@ -103,7 +103,7 @@ type questions struct {
 }
 
 func (s *Server) questions(client netip.Addr) *questions {
-	return &questions{names: s.names, metrics: s.metrics, client: client.Unmap().WithZone(""), left: allAnswers}
+	return &questions{names: s.names, metrics: s.metrics, client: client.Unmap(), left: allAnswers}
 }
 
 // answer answers what a process asks. An error is what no proof asks.

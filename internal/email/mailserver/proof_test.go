@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/jsonwhole"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
 // asking is the DNS of one proof as the engine has it.
@@ -97,6 +98,8 @@ func TestAProofShowsNothingOfTheNetwork(t *testing.T) {
 		"A listed.example.com.":    {listed.String()},
 		"A silent.example.com.":    {},
 	})
+	r := recorder(t)
+	q := New(Options{Names: z, Metrics: r}).questions(netip.MustParseAddr(client))
 	for question, want := range map[question]answer{
 		{kindIP4, "inside.example.com."}: {},
 		{kindIP6, "inside.example.com."}: {},
@@ -107,9 +110,14 @@ func TestAProofShowsNothingOfTheNetwork(t *testing.T) {
 		{kindIP4, "nowhere.example.com."}: {},
 		{kindIP4, "silent.example.com."}:  {Silent: true},
 	} {
-		if got, err := asking(z).answer(t.Context(), proving{Ask: &question}); err != nil || got.Silent != want.Silent || !slices.Equal(got.IPs, want.IPs) {
+		if got, err := q.answer(t.Context(), proving{Ask: &question}); err != nil || got.Silent != want.Silent || !slices.Equal(got.IPs, want.IPs) {
 			t.Errorf("%+v is answered with %+v (%v), want %+v", question, got, err, want)
 		}
+	}
+	// Which tells an admin that it is his DNS servers that keep email out.
+	want := []string{"ip4 none 2", "ip4 records 2", "ip4 silence 1", "ip6 none 1", "ip6 records 1"}
+	if got := counted(r, metrics.EmailDNSQuestions); !slices.Equal(got, want) {
+		t.Errorf("counted are %q, want %q", got, want)
 	}
 }
 

@@ -18,11 +18,17 @@ import (
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
-// THE ENGINE OPENS NO EMAIL ITSELF (ADR-3915). What reads one is called by the processes of
-// this package, behind their walls, and nowhere else in the module.
+// THE ENGINE OPENS NO EMAIL ITSELF (ADR-3915). What reads one, its header lines alone too, is
+// called by the processes of this package, behind their walls, and nowhere else in the module.
+// Whoever reads one that Crewlet wrote itself belongs on the list.
 func TestNobodyElseOpensAnEmail(t *testing.T) {
-	opens := map[string]string{"internal/email/mailproof": "Check", "internal/email/mailread": "Read"}
-	want := []string{"internal/email/mailserver/proof.go calls mailproof.Check", "internal/email/mailserver/reading.go calls mailread.Read"}
+	opens := map[string][]string{"internal/email/mailproof": {"Check"}, "internal/email/mailread": {"Read"}, "internal/email/mailtext": {"ReadHeader", "SplitHeader"}}
+	want := []string{
+		"internal/email/mailproof/mailproof.go calls mailtext.ReadHeader", "internal/email/mailproof/mailproof.go calls mailtext.SplitHeader",
+		"internal/email/mailread/mime.go calls mailtext.ReadHeader",
+		"internal/email/mailserver/proof.go calls mailproof.Check", "internal/email/mailserver/proof.go calls mailtext.ReadHeader",
+		"internal/email/mailserver/reading.go calls mailread.Read",
+	}
 
 	root := sourcetree.Root(t)
 	calls := map[string]bool{}
@@ -38,7 +44,7 @@ func TestNobodyElseOpensAnEmail(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		as := map[string]string{} // what opens an email, by what this file calls its package
+		as := map[string][]string{} // what opens an email, by what this file calls its package
 		for _, i := range tree.Imports {
 			of, err := strconv.Unquote(i.Path.Value)
 			if err != nil {
@@ -55,7 +61,7 @@ func TestNobodyElseOpensAnEmail(t *testing.T) {
 		}
 		ast.Inspect(tree, func(n ast.Node) bool {
 			if s, is := n.(*ast.SelectorExpr); is {
-				if of, is := s.X.(*ast.Ident); is && as[of.Name] == s.Sel.Name {
+				if of, is := s.X.(*ast.Ident); is && slices.Contains(as[of.Name], s.Sel.Name) {
 					in, err := filepath.Rel(root, file)
 					if err != nil {
 						t.Error(err)
