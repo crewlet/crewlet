@@ -123,7 +123,9 @@ For each request Ask Crewlet asks who knows enough to do it well, and says whose
 
 When it is somebody else's, it prepares a message to them with your request in your own words and what it found so far, and leaves the plan to them. **Approve and continue there** sends it as you and takes you to your conversation with them, where they answer and ask you for whatever is missing. The conversation you had with Ask Crewlet stays under **Conversations**. If the work could be two people's, it asks you whose; if it is nobody's, it says what seat your company is missing.
 
-This is a direct message in Crewlet's own [chat](chatlet.md). Where your company has none, or you don't hold Chatlet, Ask Crewlet proposes a task instead, assigned to them and asking them, and the answer reaches your Inbox.
+What only an administrator can change comes back the same way. An agent that needs a new project, for example, says what to add, and **Ask Crewlet about this** in the menu of its message brings that here, as one change for you to approve.
+
+Handing over is a direct message in Crewlet's own [chat](chatlet.md). Where your company has none, or you don't hold Chatlet, Ask Crewlet proposes a task instead, assigned to them and asking them, and the answer reaches your Inbox.
 
 ## Approving a change
 

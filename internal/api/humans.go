@@ -716,6 +716,7 @@ func NativeToolDeps(e *engine.Engine) (builtin.WorkDeps, builtin.PageDeps) {
 			// A PERSON'S ANSWER THAT APPROVES AN ACT is decided as that
 			// act's approval, at its proof (ADR-0125).
 			ApprovesAct: e.ApprovesAct,
+			AskCrewlet:  e.RunsAskCrewlet,
 			// THE OPERATOR'S OWN CREDENTIAL IS THE PARTY, and it comes
 			// from the request's context rather than from the call: a
 			// tracker whose author field is chosen by the writer is not
