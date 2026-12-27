@@ -1,0 +1,355 @@
+package connection_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/ask"
+	"github.com/crewlet/crewlet/internal/module/ask/asktest"
+	"github.com/crewlet/crewlet/internal/module/call"
+	"github.com/crewlet/crewlet/internal/module/connection"
+	"github.com/crewlet/crewlet/internal/module/host"
+	"github.com/crewlet/crewlet/internal/module/host/protocol"
+	"github.com/crewlet/crewlet/internal/setup"
+	"github.com/crewlet/crewlet/internal/setup/setuptest"
+)
+
+// programmed is the desk whose company a program of its own looks at. It finds the
+// team, and brings a session no request of the file does.
+func programmed(t *testing.T) string {
+	t.Helper()
+	return desk(t,
+		"hosts: [", "program: {protocol: 1}\nhosts: [",
+		"    team: {label: Team}\n", "    team: {label: Team, by: program}\n    session: {secret: true, by: program}\n",
+		"  check:\n    get: \"{company.url}/api/team\"\n    expires: key.ends_at\n    keeps: {team: team.name}\n", "  check: {by: program}\n",
+		`X-Audit-Key: "{company.audit_key}"}}`, `X-Audit-Key: "{company.audit_key}"}}
+  session: {headers: {X-Session: "{company.session}"}}`,
+	)
+}
+
+// program answers the desk's question about the company, and nothing else.
+type program func(ctx context.Context, q asktest.Question) (any, error)
+
+// asks has it asked, as the engine has a real one.
+func (p program) asks(c *connection.Connection, sender *call.Caller, stored connection.Stored) (*ask.Asker, error) {
+	return ask.New(ask.Options{Definition: c.Module, Connection: c.Name, Program: host.Program{Module: c.Module.Name},
+		Runner: asktest.Program{"company": p}, Sender: sender, Stored: stored})
+}
+
+// lookWith is a look at the desk that p is asked in.
+func lookWith(t *testing.T, settings string, sealed variables, h http.HandlerFunc, p program) *look {
+	t.Helper()
+	l := lookAt(t, programmed(t), settings, sealed, h)
+	asker, err := p.asks(l.Connection, l.pass.Sender, l.Stored(l.kept.read))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.pass.Asker = asker
+	return l
+}
+
+const session = "MODULE_DESK__SESSION"
+
+// login asks the desk who the company is, and keeps the session it brings.
+func login(ctx context.Context, q asktest.Question) (any, error) {
+	r := get(q, "/api/login")
+	r.Keeps = map[string]string{"company.session": "session"}
+	reply, err := q.Send(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	if reply.Unkept != "" {
+		return nil, errors.New(reply.Unkept)
+	}
+	return map[string]any{"keep": map[string]string{"team": "Acme"}}, nil
+}
+
+// TestWhatAProgramFindsIsKept holds that what a program brings is where a later
+// request looks for it, and that it is written when it changes and not on every pass.
+func TestWhatAProgramFindsIsKept(t *testing.T) {
+	l := lookWith(t, ready, variables{"KEY": "sk-1"}, answers(http.StatusOK, `{"session": "s-1"}`), login)
+	if got := l.found(t); len(got) > 0 {
+		t.Errorf("a company the program is content with leaves %v", got)
+	}
+	slices.Sort(l.kept.wrote)
+	if got := strings.Join(l.kept.wrote, " "); got != session+" "+signer+" "+team {
+		t.Errorf("it wrote %s", got)
+	}
+	if l.kept.values[session] != "s-1" || l.kept.values[team] != "Acme" {
+		t.Errorf("it kept %v", l.kept.values)
+	}
+	was := l.kept.flushed
+	l.kept.wrote = nil
+	l.found(t)
+	if len(l.kept.wrote) > 0 || l.kept.flushed != was {
+		t.Errorf("the same again wrote %v, and flushed %d times", l.kept.wrote, l.kept.flushed-was)
+	}
+}
+
+// TestWhatWasKeptOutlivesAFailedRun holds that a credential the vendor just made is
+// used even where its program then fails: it exists, and a second one would be made.
+func TestWhatWasKeptOutlivesAFailedRun(t *testing.T) {
+	stop := errors.New("it stops here")
+	l := lookWith(t, ready, variables{"KEY": "sk-1", signer: "made"}, answers(http.StatusOK, `{"session": "s-1"}`),
+		func(ctx context.Context, q asktest.Question) (any, error) {
+			if _, err := login(ctx, q); err != nil {
+				return nil, err
+			}
+			return nil, stop
+		})
+	_, err := l.Converge(t.Context(), l.pass)
+	if run, ok := errors.AsType[*host.RunError](err); !ok || run.Reason != host.Failed || run.Why != stop.Error() {
+		t.Errorf("the look says %v", err)
+	}
+	if l.kept.values[session] != "s-1" || l.kept.flushed != 1 {
+		t.Errorf("it kept %v, and flushed %d times", l.kept.values, l.kept.flushed)
+	}
+}
+
+// TestCheckNowKeepsNothingAProgramFinds holds that a look which only looks leaves the
+// company as it is, whatever its program tries.
+func TestCheckNowKeepsNothingAProgramFinds(t *testing.T) {
+	var asked ask.CompanyQuestion
+	l := lookWith(t, ready, variables{"KEY": "sk-1", signer: "made"}, answers(http.StatusOK, `{"session": "s-1"}`),
+		func(ctx context.Context, q asktest.Question) (any, error) {
+			if err := q.Into(&asked); err != nil {
+				return nil, err
+			}
+			if _, err := login(ctx, q); err == nil {
+				t.Error("a request that keeps something was sent")
+			}
+			return ask.CompanyAnswer{Keep: map[string]string{"team": "Acme"}}, nil
+		})
+	l.pass.Seal = nil
+	l.found(t)
+	if !asked.Test {
+		t.Error("the program is not told that this only looks")
+	}
+	if len(l.kept.wrote) > 0 || l.kept.flushed > 0 || l.asked > 0 {
+		t.Errorf("it wrote %v, flushed %d times and asked the vendor %d times", l.kept.wrote, l.kept.flushed, l.asked)
+	}
+}
+
+// TestAProgramIsNotAskedAboutHalfAForm holds that a program never sees a setup a
+// person is not done with, which it would take for one that does not work.
+func TestAProgramIsNotAskedAboutHalfAForm(t *testing.T) {
+	for name, c := range map[string]struct {
+		settings string
+		want     string
+	}{
+		"nothing typed yet": {`url: "${DESK}"`, "credential_missing integrations.desk"},
+		"a wrong answer":    {ready + `, country: "${KEY}"`, "credential_missing integrations.desk.settings.country"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := lookWith(t, c.settings, variables{"KEY": "sk-1"}, fine, func(context.Context, asktest.Question) (any, error) {
+				t.Error("the program was asked")
+				return nil, nil
+			})
+			if got := l.found(t); !slices.Equal(got, []string{c.want}) {
+				t.Errorf("it found %v, want %s", got, c.want)
+			}
+		})
+	}
+}
+
+// TestWhatAProgramFindsIsOnTheCard holds what a person reads of a program's answer.
+func TestWhatAProgramFindsIsOnTheCard(t *testing.T) {
+	var says ask.CompanyAnswer
+	l := lookWith(t, ready, variables{"KEY": "sk-1", signer: "made"}, fine,
+		func(context.Context, asktest.Question) (any, error) { return says, nil })
+	soon := l.pass.Now.Add(48 * time.Hour)
+	for name, c := range map[string]struct {
+		says ask.CompanyAnswer
+		want integration.Finding
+	}{
+		"a refusal": {
+			ask.CompanyAnswer{Refused: &ask.Refused{Said: "The key is of another account.", Remedy: "Paste a key of this one.", URL: "https://desk.example.com/keys"}},
+			integration.Finding{Kind: integration.FindingCredentialRejected, Subject: "integrations.desk", Title: "Setup refused",
+				Detail: "The key is of another account", Remedy: "Paste a key of this one", ActionURL: "https://desk.example.com/keys"}},
+		"a refusal without a remedy": {
+			ask.CompanyAnswer{Refused: &ask.Refused{Said: "The key is of another account"}},
+			integration.Finding{Kind: integration.FindingCredentialRejected, Subject: "integrations.desk", Title: "Setup refused",
+				Detail: "The key is of another account", Remedy: "Check each answer against Acme Desk"}},
+		"a key that ends": {
+			ask.CompanyAnswer{Ends: soon},
+			integration.Finding{Kind: integration.FindingCredentialExpiring, Subject: "integrations.desk", Title: "Credential expires soon",
+				Detail: "What Crewlet signs in to Acme Desk with ends on " + soon.Format(time.DateOnly) + ", and nothing works there from then on",
+				Remedy: "Create its replacement and paste it here", ExpiresAt: soon}},
+		"something about a setting": {
+			ask.CompanyAnswer{Found: []ask.Found{{Kind: integration.FindingGrantShort, Title: "Audit log", Said: "The key can't read it.",
+				Remedy: "Add Audit: Read.", URL: "https://desk.example.com/keys", About: "key"}}},
+			integration.Finding{Kind: integration.FindingGrantShort, Subject: "integrations.desk.settings.key", Title: "Audit log",
+				Detail: "The key can't read it", Remedy: "Add Audit: Read", ActionURL: "https://desk.example.com/keys"}},
+		"something about the connection": {
+			ask.CompanyAnswer{Found: []ask.Found{{Kind: integration.FindingCoveragePartial, Title: "Old tickets", Said: "Some are hidden."}}},
+			integration.Finding{Kind: integration.FindingCoveragePartial, Subject: "integrations.desk", Title: "Old tickets",
+				Detail: "Some are hidden", Remedy: "Look at Acme Desk"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			says = c.says
+			found, err := l.Converge(t.Context(), l.pass)
+			if err != nil || len(found) != 1 || !same(found[0], c.want) {
+				t.Errorf("it found\n %+v, %v\nwant\n %+v", found, err, c.want)
+			}
+		})
+	}
+	says = ask.CompanyAnswer{Ends: l.pass.Now.AddDate(2, 0, 0)}
+	if got := l.found(t); len(got) > 0 {
+		t.Errorf("a key that lasts for years leaves %v", got)
+	}
+}
+
+// same is whether two findings say the same.
+func same(a, b integration.Finding) bool {
+	return a.Kind == b.Kind && a.Subject == b.Subject && a.Title == b.Title && a.Detail == b.Detail &&
+		a.Remedy == b.Remedy && a.ActionURL == b.ActionURL && a.ExpiresAt.Equal(b.ExpiresAt)
+}
+
+// get is a request to the address the company gave.
+func get(q asktest.Question, path string) protocol.Request {
+	var asked ask.CompanyQuestion
+	if err := q.Into(&asked); err != nil {
+		panic(err)
+	}
+	address, _ := asked.Company["url"].(string)
+	return protocol.Request{Method: http.MethodGet, URL: address + path, As: "company"}
+}
+
+// TestAProgramsTestIsHeldToWhatEveryTestIs holds a form whose Test a program makes to
+// what a file's is: a key that works, one that is refused, and a vendor that is not
+// there are told apart.
+func TestAProgramsTestIsHeldToWhatEveryTestIs(t *testing.T) {
+	c := connected(t, programmed(t), "")
+	p := program(func(ctx context.Context, q asktest.Question) (any, error) {
+		reply, err := q.Send(ctx, get(q, "/api/team"))
+		switch {
+		case err != nil:
+			return nil, err
+		case reply.Outcome == "refused":
+			return ask.CompanyAnswer{Refused: &ask.Refused{Said: "No such key."}}, nil
+		case reply.Outcome != "yes":
+			return nil, errors.New("Acme Desk answered " + http.StatusText(reply.Status))
+		}
+		return ask.CompanyAnswer{Facts: []ask.Fact{{Label: "Team", Value: "Acme"}}}, nil
+	})
+	setuptest.Run(t, setuptest.Vendor{
+		App: "Acme Desk", Requirements: c.Requirements("", nil),
+		Probe: func(*httptest.Server) setup.Probe { return c.Probe("", variables{}.read, p.asks) },
+		Values: func(srv *httptest.Server) map[string]string {
+			return map[string]string{"url": srv.URL, "plan": "team", "key": "another"}
+		},
+		Accept: fine,
+		Refuse: answers(http.StatusUnauthorized, `{"error": "No such key."}`),
+		Outage: answers(http.StatusInternalServerError, "oops"),
+	})
+}
+
+// TestAProgramsTestSaysWhatItFound holds what stands beside the Test of a form whose
+// program looks at it.
+func TestAProgramsTestSaysWhatItFound(t *testing.T) {
+	soon := time.Now().Add(48 * time.Hour)
+	for name, c := range map[string]struct {
+		says any
+		err  error
+		want string
+	}{
+		"all is well": {ask.CompanyAnswer{}, nil, "works: Works. Acme Desk accepts it."},
+		"what it read": {ask.CompanyAnswer{Facts: []ask.Fact{{Label: "Team", Value: "Acme."}}, Ends: soon}, nil,
+			"works: Works. Acme Desk accepts it. | Team: Acme | Expires: " + soon.UTC().Format(time.DateOnly) +
+				" | ! It expires soon. Create its replacement before " + soon.UTC().Format(time.DateOnly) + "."},
+		"what is left to do": {ask.CompanyAnswer{Found: []ask.Found{
+			{Kind: integration.FindingGrantShort, Title: "Audit log", Said: "The key can't read it", Remedy: "Add Audit: Read"},
+			{Kind: integration.FindingCoveragePartial, Title: "Old tickets", Said: "Some are hidden."}}}, nil,
+			"works: Works. Acme Desk accepts it. | ! The key can't read it. Add Audit: Read. | ! Some are hidden. Look at Acme Desk."},
+		"a refusal": {ask.CompanyAnswer{Refused: &ask.Refused{Said: "The key is of another account.", Remedy: "Paste one of this"}}, nil,
+			"refused: Acme Desk does not work with this. | The module said: The key is of another account | ! Paste one of this."},
+		"a fault": {nil, errors.New("the desk is closed"),
+			"unreachable: The Acme Desk module could not say whether this works. | The module said: the desk is closed | Stored: Nothing"},
+		"an answer that is none": {map[string]any{"well": true}, nil,
+			"unreachable: The Acme Desk module could not say whether this works. | Error: its answer to \"company\" is not in the shape of one"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := program(func(context.Context, asktest.Question) (any, error) { return c.says, c.err })
+			verdict, err := connected(t, programmed(t), "").Probe("", variables{}.read, p.asks)(t.Context(), setup.Check{
+				Field: "key", Value: func(field string) string {
+					return map[string]string{"url": "https://desk.example.com", "plan": "team", "key": "sk-typed"}[field]
+				}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			setuptest.Said(t, "the test", verdict, "sk-typed")
+			got := string(verdict.Outcome) + ": " + verdict.Summary
+			for _, f := range verdict.Facts {
+				got += " | " + f.Label + ": " + f.Value
+			}
+			for _, w := range verdict.Warnings {
+				got += " | ! " + strings.TrimSpace(w.Title+" "+w.Action)
+			}
+			if !strings.HasPrefix(got, c.want) {
+				t.Errorf("it says\n %s\nwant\n %s", got, c.want)
+			}
+		})
+	}
+}
+
+// TestAProgramTestsWhatIsTyped holds that a program is told of the form as it stands
+// and not of what is stored, and signs with what is typed.
+func TestAProgramTestsWhatIsTyped(t *testing.T) {
+	c := connected(t, programmed(t), `integrations:
+  desk: {settings: {url: "https://stored.example.com", plan: pro, key: "${STORED}", audit_key: "${STORED}", owner: ada@example.com}}
+`)
+	var asked ask.CompanyQuestion
+	var signed string
+	p := program(func(ctx context.Context, q asktest.Question) (any, error) {
+		if err := q.Into(&asked); err != nil {
+			return nil, err
+		}
+		_, err := q.Send(ctx, get(q, "/api/team"))
+		return ask.CompanyAnswer{}, err
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		signed = r.Header.Get("X-Api-Key")
+	}))
+	defer srv.Close()
+	typed := map[string]string{"url": srv.URL, "plan": "team", "key": "sk-typed"}
+	if _, err := c.Probe("", variables{"STORED": "sk-stored"}.read, p.asks)(t.Context(), setup.Check{
+		Field: "key", Value: func(field string) string { return typed[field] },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if signed != "sk-typed" {
+		t.Errorf("it signs with %q", signed)
+	}
+	if asked.Company["url"] != srv.URL || asked.Company["plan"] != "team" || asked.Company["key"] != true || !asked.Test {
+		t.Errorf("the program is told %v, test %v", asked.Company, asked.Test)
+	}
+}
+
+// TestAProgramsFormHasOneTest holds which settings a program's look is made with: all
+// of them but one that only proves a delivery.
+func TestAProgramsFormHasOneTest(t *testing.T) {
+	var tested, with []string
+	for _, r := range connected(t, programmed(t), "").Requirements("", nil) {
+		if r.Checkable {
+			tested, with = append(tested, r.Field), append(with, r.CheckWith...)
+		}
+	}
+	if !slices.Equal(tested, []string{"key"}) || !slices.Equal(with, []string{"url", "plan"}) {
+		t.Errorf("the Test is beside %v, and needs %v", tested, with)
+	}
+}
+
+// Without its program a check can't be made, and the look says so rather than that all is well.
+func TestALookWithoutItsProgramFails(t *testing.T) {
+	l := lookAt(t, programmed(t), ready, variables{"KEY": "sk-1", signer: "made"}, fine)
+	if _, err := l.Converge(t.Context(), l.pass); err == nil || !strings.Contains(err.Error(), "nothing to ask the module's program with") {
+		t.Errorf("it says %v", err)
+	}
+}

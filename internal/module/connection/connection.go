@@ -32,8 +32,10 @@ type Connection struct {
 
 	// Module is what it is to, and Installed that module's name under
 	// `modules`: a second connection to a module has a name of its own.
+	// Package is how the settings pin the version of it.
 	Module    *module.Definition
 	Installed string
+	Package   config.Module
 
 	// Made says the company's document holds the connection. Without it, this
 	// is what connects an installed module nobody connected yet.
@@ -84,7 +86,7 @@ func build(c *config.Company, name, installed string, answers map[string]any, ma
 		return nil, config.ModuleUnavailable(installed, errors.New("this node has not read its package"))
 	}
 	return &Connection{
-		Name: name, Module: d, Installed: installed, Made: made, answers: answers,
+		Name: name, Module: d, Installed: installed, Package: c.Modules[installed], Made: made, answers: answers,
 		agents: sync.OnceValue(func() map[string]part {
 			out := map[string]part{}
 			for role := range c.EachRole() {

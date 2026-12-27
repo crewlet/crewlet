@@ -221,7 +221,7 @@ func TestAConnectionsSenderOutlivesARevision(t *testing.T) {
 		if again, _ := e.connection("desk"); again != c {
 			t.Error("one revision has the connection twice")
 		}
-		sends, err := e.moduleCaller(c)
+		sends, err := e.moduleSender(c)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -78,6 +78,7 @@ type objectStore struct {
 // keeps them; an engine with none reads its own folder and the registry.
 func (e *Engine) startObjects(storePath string) error {
 	e.modules = &modulekeep.Packages{Dir: modulekeep.Dir(storePath), Registry: registry.New(), Log: log}
+	e.programs = sync.OnceValue(newProgramHost)
 	if e.backends == nil || e.backends.Objects == nil {
 		return nil
 	}

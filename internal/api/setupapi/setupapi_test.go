@@ -37,6 +37,9 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
+	"github.com/crewlet/crewlet/internal/module/ask"
+	"github.com/crewlet/crewlet/internal/module/call"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -300,8 +303,9 @@ func newConfigSurface(t *testing.T, writers ...string) configFixture {
 			return nil, nil
 		},
 		CompanyWriters: writers, Node: thisNode,
-		Modules: moduletest.Packages{moduletest.Digest: moduletest.Desk, postedDigest: posted, companysOnlyDigest: companysOnly},
-		Now:     func() time.Time { return pinned },
+		Modules: moduletest.Packages{moduletest.Digest: moduletest.Desk, postedDigest: posted, companysOnlyDigest: companysOnly,
+			programmedDigest: programmed},
+		Now: func() time.Time { return pinned },
 	})
 	if err != nil {
 		t.Fatalf("configapi.New: %v", err)
@@ -347,6 +351,11 @@ func newService(t *testing.T, opts setupapi.Options) *setupapi.Service {
 	}
 	if opts.Probes == nil {
 		opts.Probes = inertProbes()
+	}
+	if opts.Asks == nil {
+		opts.Asks = func(*connection.Connection, *call.Caller, connection.Stored) (*ask.Asker, error) {
+			return nil, errors.New("the fixture runs no module's program")
+		}
 	}
 	if opts.Drawers == nil {
 		opts.Drawers = map[integration.Kind]setup.Drawer{integration.KindGoogleCloud: googlecloud.Draw}

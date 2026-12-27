@@ -49,6 +49,8 @@ func (e *Engine) followCompany(ctx context.Context, c *Company) []string {
 	// startup timeout and every step below would wait on a vendor's
 	// handshake. See seatservers.go.
 	e.reconcileSeatServers(ctx)
+	// Nor for the programs of its modules, which some of those tools ask.
+	e.prepareModules(c.Config)
 	steps = append(steps, "seat_tools")
 	// The steps that write a store, before any mail is released
 	// ([Engine.followWrites]).

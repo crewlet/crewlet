@@ -110,7 +110,8 @@
 //
 // NOT COUNTED IN THE LINE is what the engine itself holds for a run, in its own heap: a
 // line the program has yet to end, its calls and the pieces of their answers, 10 MiB at
-// the most (internal/module/host/protocol).
+// the most (internal/module/host/protocol), and what is kept of those answers by whoever
+// answers its calls (internal/module/ask).
 //
 // # Measured
 //

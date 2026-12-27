@@ -1,0 +1,245 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/artifactsdomain"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/module/ask/asktest"
+	"github.com/crewlet/crewlet/internal/module/connection"
+	"github.com/crewlet/crewlet/internal/module/host"
+	"github.com/crewlet/crewlet/internal/module/host/protocol"
+	"github.com/crewlet/crewlet/internal/module/modulekeep"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
+	"github.com/crewlet/crewlet/internal/module/pack"
+	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/setup"
+)
+
+// programmedDesk is the desk whose company a program of its own looks at, and which
+// answers one of its tools.
+var programmedDesk = strings.NewReplacer(
+	"hosts:", "program: {protocol: 1}\nhosts:",
+	`  check:
+    get: "{company.url}/api/team"
+    expires: key.ends_at
+    keeps: {team: team.name}
+`, "  check: {by: program}\n",
+	"    team: {label: Team}\n", "",
+).Replace(moduletest.Desk) + `  tidy:
+    about: Close what nobody answers.
+    by: program
+    writes: true
+`
+
+// standInHost is a node's host of programs in which Go functions stand for them.
+type standInHost struct {
+	asktest.Program
+
+	mu       sync.Mutex
+	prepared []host.Program
+	comes    error // what preparing one comes to
+	closed   bool
+}
+
+func (s *standInHost) Prepare(_ context.Context, p host.Program) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.prepared = append(s.prepared, p)
+	return s.comes
+}
+
+func (s *standInHost) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+}
+
+// on puts the stand-in in the place of e's own.
+func (s *standInHost) on(e *Engine) { e.programs = func() programHost { return s } }
+
+// WHOEVER NEEDS A MODULE'S PROGRAM ASKS THE SAME ONE: the pass, a sync a person starts
+// and an agent's tool, so what it remembered at one is there at the next, and a wait the
+// vendor asked for holds for all of them.
+func TestWhateverNeedsAModulesProgramAsksTheOne(t *testing.T) {
+	t.Parallel()
+	var sent []string
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent = append(sent, r.Method+" "+r.URL.Path+" "+r.Header.Get("X-Api-Key")+r.Header.Get("Authorization"))
+		fmt.Fprint(w, `{"tickets": 3}`)
+	}))
+	defer vendor.Close()
+	settings := fmt.Sprintf(`integrations: {desk: {settings: {url: %q, key: "${DESK_KEY}"}}}
+roles: [{name: Ada, integrations: {desk: {enabled: true}}}]
+`, vendor.URL)
+	e := connectedEngine(t, settings)
+	(&standInHost{Program: asktest.Program{
+		"company": func(ctx context.Context, q asktest.Question) (any, error) {
+			reply, err := q.Get(ctx, vendor.URL+"/api/tickets", "company")
+			if err != nil {
+				return nil, err
+			}
+			if err := q.Calls.Write(ctx, "seen", json.RawMessage(reply.Body)); err != nil {
+				return nil, err
+			}
+			return map[string]any{"found": []map[string]string{{"title": "Old tickets", "said": "Three wait"}}}, nil
+		},
+		"tool": func(ctx context.Context, q asktest.Question) (any, error) {
+			seen, err := q.Calls.Read(ctx, "seen")
+			if err != nil {
+				return nil, err
+			}
+			_, err = q.Send(ctx, protocol.Request{Method: "DELETE", URL: vendor.URL + "/api/tickets", As: "agent"})
+			return map[string]any{"output": seen}, err
+		},
+	}}).on(e)
+	runs(t, e, settings, programmedDesk)
+	sink, err := e.SetupSink(testParty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(sink.Record(t.Context(), "MODULE_DESK__TOKEN__ADA", "pat-ada"), sink.Flush(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.fileModuleTools(t.Context(), e.Company()); err != nil {
+		t.Fatal(err)
+	}
+
+	pass, _ := e.connectionPass("desk")
+	findings, err := pass.Run(t.Context(), setup.PassInput{WebhookBase: "https://crewlet.example.com"})
+	if err != nil || len(findings) != 1 || findings[0].Title != "Old tickets" {
+		t.Errorf("the card says %+v, %v", findings, err)
+	}
+	_, call := uses(t, e, "ada")
+	if res := call("desk_tidy", `{}`); res.Failed || !strings.Contains(res.Output, `\"tickets\": 3`) {
+		t.Errorf("the tool answers %+v, and not what the look had seen", res)
+	}
+	if want := []string{"GET /api/tickets sk-1", "DELETE /api/tickets Bearer pat-ada"}; !slices.Equal(sent, want) {
+		t.Errorf("the desk was sent %q, want %q", sent, want)
+	}
+
+	c, err := e.connection("desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	by, err := e.moduleSender(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reads, _ := e.seatReads(t.Context(), "desk").(connection.Reads); by.asker == nil || reads.Asker != by.asker {
+		t.Error("a sync a person starts asks a program that knows nothing of the last time")
+	}
+}
+
+// packageOf is the desk's package with definition, in a node's folder, as the settings
+// name it.
+func packageOf(t *testing.T, p *modulekeep.Packages, definition string, program []byte) config.Module {
+	t.Helper()
+	archive, err := pack.Write(pack.Files{Definition: []byte(definition), Program: program,
+		Licence: []byte("MIT License\n"), Logo: []byte("<svg/>"), Readme: []byte("# Desk\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, d, _, err := p.Add(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return config.Module{Source: "ghcr.io/acme/crewlet-desk", Version: d.Version, Digest: digest}
+}
+
+// heldRows is the company's list of packages, which has every one already.
+type heldRows struct {
+	modulekeep.Rows
+	held []string
+}
+
+func (h *heldRows) HoldModule(_ context.Context, _ artifactsdomain.Call, hash objstore.Hash) (artifactsdomain.Written, error) {
+	h.held = append(h.held, "sha256:"+string(hash))
+	return artifactsdomain.Written{}, nil
+}
+
+// wasm is the start of a WebAssembly file, which is what tells a package's program.
+var wasm = []byte("\x00asm\x01\x00\x00\x00")
+
+// A MODULE WHOSE PROGRAM CAN NEVER RUN HERE IS NOT INSTALLED, and whoever installs it
+// reads why. One this node could not try for a reason of its own is, and so is one the
+// company has already, which nobody waits for again.
+func TestAModuleWhoseProgramCannotRunIsNotInstalled(t *testing.T) {
+	t.Parallel()
+	rows := &heldRows{}
+	packages := &modulekeep.Packages{Dir: t.TempDir(), Rows: rows}
+	m := packageOf(t, packages, programmedDesk, wasm)
+	silent := packageOf(t, packages, moduletest.Desk, nil)
+	unloadable := &host.RunError{Module: "desk", Reason: host.Unloadable, Why: "it needs threads,\nwhich no program has"}
+	for name, tc := range map[string]struct {
+		comes          error
+		module         config.Module
+		runs           bool // the company has it already
+		prepared, kept int
+		says           string
+	}{
+		"one that never runs":           {comes: unloadable, module: m, prepared: 1, says: "its program can't run on this node, so nothing was changed: it needs threads, which no program has"},
+		"one that runs":                 {module: m, prepared: 1, kept: 1},
+		"a node that could not try":     {comes: errors.New("the disk is full"), module: m, prepared: 1, kept: 1},
+		"one the company has already":   {comes: unloadable, module: m, runs: true, kept: 1},
+		"a module that brings no other": {comes: unloadable, module: silent, kept: 1},
+	} {
+		rows.held = nil
+		s := &standInHost{comes: tc.comes}
+		e := &Engine{modules: packages}
+		s.on(e)
+		if tc.runs {
+			e.epoch.current.Store(&Company{Config: &config.Company{Modules: map[string]config.Module{"desk": tc.module}}})
+		}
+		err := e.Installs().Keep(t.Context(), map[string]config.Module{"desk": tc.module})
+		if len(s.prepared) != tc.prepared || len(rows.held) != tc.kept {
+			t.Errorf("%s: %d prepared and %d kept", name, len(s.prepared), len(rows.held))
+		}
+		if tc.says == "" && err != nil || tc.says != "" && (!errors.Is(err, config.ErrModuleUnavailable) || !strings.Contains(err.Error(), tc.says)) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A COMPANY'S PROGRAMS ARE COMPILED AS IT IS TAKEN ON, each from the package its
+// settings name, and an engine that stops ends what runs them.
+func TestAModulesProgramIsReadyBeforeItIsAsked(t *testing.T) {
+	t.Parallel()
+	packages := &modulekeep.Packages{Dir: t.TempDir()}
+	program := append(slices.Clone(wasm), "of the desk"...)
+	cfg := &config.Company{Modules: map[string]config.Module{
+		"desk":   packageOf(t, packages, programmedDesk, program),
+		"silent": packageOf(t, packages, strings.Replace(moduletest.Desk, "name: desk", "name: silent", 1), nil),
+	}}
+	if err := cfg.AttachModules(t.Context(), packages); err != nil {
+		t.Fatal(err)
+	}
+	e, s := &Engine{modules: packages}, &standInHost{comes: errors.New("the disk is full")}
+	s.on(e)
+	e.prepareModules(cfg)
+	e.stopPrograms()
+	if len(s.prepared) != 1 || s.prepared[0].Module != "desk" || !s.closed {
+		t.Fatalf("prepared %+v, closed %v", s.prepared, s.closed)
+	}
+	file, err := s.prepared[0].Open(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := io.ReadAll(file); err != nil || string(got) != string(program) {
+		t.Errorf("its file holds %q, %v", got, err)
+	}
+	if d, _ := cfg.Module("desk"); s.prepared[0].SHA256 != d.Program.SHA256 || s.prepared[0].Protocol != protocol.Version {
+		t.Errorf("it is named %s, protocol %d", s.prepared[0].SHA256, s.prepared[0].Protocol)
+	}
+	(&Engine{}).stopPrograms() // one a failed boot left without a host
+}

@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/words"
@@ -153,6 +154,7 @@ func (v vendor) toFillIn(handle string) string {
 type Reads struct {
 	Connection string
 	Sender     *call.Caller
+	Asker      *ask.Asker // nil for a module without a program
 	Read       Lookup
 }
 
