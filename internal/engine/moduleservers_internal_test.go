@@ -118,6 +118,8 @@ roles:
 	}
 	onDesk(t, e, settings)
 	held := map[string]*seatChildren{}
+	// A SEALED VALUE STARTS A PASS OF ITS OWN, which another only asks to go again:
+	// what a pass did is read once the seat is idle.
 	pass = func(handles ...string) {
 		t.Helper()
 		for _, handle := range handles {
@@ -127,7 +129,13 @@ roles:
 				t.Cleanup(func() { e.stopSeatServers(context.WithoutCancel(t.Context()), handle) })
 				continue
 			}
-			e.convergeSeat(t.Context(), held[handle], true)
+			s := held[handle]
+			e.convergeSeat(t.Context(), s, true)
+			s.mu.Lock()
+			for s.running {
+				s.idle.Wait()
+			}
+			s.mu.Unlock()
 		}
 	}
 	return e, vendor, settings, pass
@@ -294,8 +302,14 @@ func TestTheConnectionSaysWhatItsServersDoNotGive(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatalf("the connection says %+v", got)
 	}
-	if !strings.HasPrefix(got[0].Detail, "Ada can't use the tools Acme Desk serves itself: ") {
-		t.Errorf("of a server that is down it says %q", got[0].Detail)
+	if got[0].Detail != "Ada can't use the tools Acme Desk serves itself: its server refuses how the agent signs in. Crewlet tries again on its own" ||
+		got[0].Remedy != "Check the agent's credential at Acme Desk" {
+		t.Errorf("of a server that is down it says %q, %q", got[0].Detail, got[0].Remedy)
+	}
+	bob, _ := e.Company().Org.AgentIDFor(e.Company().Org.AgentSeatByHandle("bob"))
+	later := coord.MCPServerStatus{Server: "desk/wiki", Failed: 1, ErrorSeat: bob, DownSince: time.Now().Add(time.Hour)}
+	if two := e.serversOf(desk, []coord.NodeStatusRecord{{MCP: rows}, {MCP: []coord.MCPServerStatus{later}}}); !strings.HasPrefix(two[0].Detail, "Ada and others can't use") {
+		t.Errorf("of a server down for two agents it says %q", two[0].Detail)
 	}
 	if !slices.Equal(got[1].Subjects, []string{"desk_" + longTool}) || got[1].Remedy != "" {
 		t.Errorf("of a name too long it says %+v", got[1])

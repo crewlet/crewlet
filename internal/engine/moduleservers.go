@@ -134,18 +134,18 @@ func serverFindings(
 		slices.SortStableFunc(down, func(a, b coord.MCPServerStatus) int {
 			return cmp.Or(a.DownSince.Compare(b.DownSince), cmp.Compare(a.Server, b.Server))
 		})
-		agents := 0
-		for _, row := range down {
-			agents += row.Failed
-		}
 		who := cmp.Or(nameOf(down[0].ErrorSeat), "An agent")
-		if agents > 1 {
+		// A ROW NAMES ONE AGENT and counts them, and one agent can lack two servers.
+		if slices.ContainsFunc(down, func(row coord.MCPServerStatus) bool {
+			return row.Failed > 1 || row.ErrorSeat != down[0].ErrorSeat
+		}) {
 			who += " and others"
 		}
+		why, remedy := whyDown(mcp.FailureClass(down[0].ErrorClass), c.Module.Title)
 		f := finding
 		f.Title = "Some tools can't be reached"
-		f.Detail = who + " can't use the tools " + c.Module.Title + " serves itself: " + down[0].Error +
-			". Everything else at the connection works, and Crewlet tries again on its own"
+		f.Detail = who + " can't use the tools " + c.Module.Title + " serves itself: " + why + ". Crewlet tries again on its own"
+		f.Remedy = remedy
 		out = append(out, f)
 	}
 	if len(long) > 0 {
@@ -170,4 +170,20 @@ func serverFindings(
 		out = append(out, f)
 	}
 	return out
+}
+
+// whyDown is why a server gives an agent no tools, for a person, and what they can
+// do about it where that is theirs. The vendor's own words are in the node's log.
+func whyDown(class mcp.FailureClass, title string) (why, remedy string) {
+	switch class {
+	case mcp.FailCredentialRejected, mcp.FailNeedsSignIn:
+		return "its server refuses how the agent signs in", "Check the agent's credential at " + title
+	case mcp.FailMissingPermission:
+		return "its server doesn't allow the agent's account", "Check what the agent's account may do at " + title
+	case mcp.FailRateLimited:
+		return "its server asked for fewer requests", ""
+	case mcp.FailNoEndpoint, mcp.FailNotMCP, mcp.FailOldProtocol:
+		return "what answers at its server's address offers no tools this version can use", ""
+	}
+	return "its server doesn't answer", ""
 }
