@@ -369,6 +369,9 @@ func (r *reader) settleTools(d *Definition) {
 			r.tools[i].fail("is %s to an agent, which is too long beside a module called %s: give one of the two a shorter name",
 				ToolName(d.Name, t.Name), d.Name)
 		}
+		if _, listed := d.level(t.From); t.From != "" && !listed {
+			r.tools[i].fail("is from the level %q on, which is none of the levels under agent.access", t.From)
+		}
 	}
 }
 

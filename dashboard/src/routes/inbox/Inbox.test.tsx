@@ -2805,8 +2805,9 @@ describe("the pane", () => {
         ...WHOLE,
         question: "Raise the daily budget of Spring sale?",
         card: {
-          act: "ad_spend",
+          act: "spend",
           product: "google_ads",
+          app: "Google Ads",
           tool: "google_ads_raise_budget",
           account: {
             product: "google_ads",
@@ -2837,6 +2838,7 @@ describe("the pane", () => {
           lapses_at: new Date(Date.now() + 3_600_000).toISOString(),
           moved: false,
           other_open_asks: 0,
+          sends: [],
         },
       });
       uninstall = setStepUpConfirmer(async () => true);
@@ -2846,7 +2848,7 @@ describe("the pane", () => {
         tool: "google_ads_raise_budget",
         fixed: true,
         approvers: "admin",
-        act: "ad_spend",
+        act: "spend",
       });
       mount({
         answers: {

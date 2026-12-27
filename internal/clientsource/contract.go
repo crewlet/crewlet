@@ -1433,6 +1433,7 @@ var contract = []Entry{
 	{"GrowthCardChange", ReadInterface, "internal/growth.TestTheDashboardReadsTheGrowthWire"},
 	{"GrowthCardAct", ReadInterface, "internal/growth.TestTheDashboardReadsTheGrowthWire"},
 	{"GrowthCardMoney", ReadInterface, "internal/growth.TestTheDashboardReadsTheGrowthWire"},
+	{"GrowthCardRequest", ReadInterface, "internal/growth.TestTheDashboardReadsTheGrowthWire"},
 	{"GrowthCard", ReadInterface, "internal/growth.TestTheDashboardReadsTheGrowthWire"},
 	{"GrowthSpend", ReadInterface, "internal/growth.TestTheDashboardReadsTheGrowthWire"},
 	{"GrowthSpendAccount", ReadInterface, "internal/growth.TestTheDashboardReadsTheGrowthWire"},

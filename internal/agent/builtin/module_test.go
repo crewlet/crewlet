@@ -18,6 +18,7 @@ import (
 	modulecall "github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
+	"github.com/crewlet/crewlet/internal/module/plan"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -29,6 +30,12 @@ type oneConnection struct {
 	answer *modulecall.Answer
 	err    error
 	sent   int
+
+	off      bool             // whether the agent is off there
+	level    string           // the agent's
+	drawn    modulecall.Drawn // what a call would send now
+	undrawn  error            // why nothing can be drawn
+	unusable error            // why the connection can't be used
 
 	said  ask.ToolAnswer
 	asked []string // which tool, by whom and with what
@@ -42,8 +49,16 @@ func (o *oneConnection) Ask(_ context.Context, _, agent string, t *module.Tool, 
 	return &o.said, nil
 }
 
-func (o *oneConnection) Uses(string, string) (*module.Definition, bool, error) {
-	return o.desk, true, nil
+func (o *oneConnection) Uses(string, string) (builtin.ModuleUse, error) {
+	return builtin.ModuleUse{Of: o.desk, On: !o.off, Level: o.level}, o.unusable
+}
+
+func (o *oneConnection) Draw(_ context.Context, p *plan.Plan, _ *module.Request, _ modulecall.For) error {
+	if o.undrawn != nil {
+		return o.undrawn
+	}
+	p.Account, p.Sends = "Acme GmbH", []modulecall.Drawn{o.drawn}
+	return nil
 }
 
 func (o *oneConnection) Send(context.Context, string, *module.Request, modulecall.For) (*modulecall.Answer, error) {
@@ -59,7 +74,7 @@ func toolsOf(t *testing.T, file string) (*oneConnection, map[string]*builtin.Mod
 		t.Fatal(err)
 	}
 	o, out := &oneConnection{desk: desk}, map[string]*builtin.ModuleTool{}
-	for _, tool := range builtin.ModuleTools(o, "desk_eu", desk) {
+	for _, tool := range builtin.ModuleTools(o, nil, "desk_eu", desk) {
 		out[tool.Name()] = tool
 	}
 	return o, out
@@ -285,7 +300,7 @@ func TestAModulesToolIsAllowedAsItWasRead(t *testing.T) {
 		o, _ := deskTools(t)
 		change(o.desk)
 		at := slices.IndexFunc(o.desk.Tools, func(t module.Tool) bool { return t.Name == "find" })
-		return builtin.ModuleTools(o, "desk", o.desk)[at].Digest()
+		return builtin.ModuleTools(o, nil, "desk", o.desk)[at].Digest()
 	}
 	read := digest(func(*module.Definition) {})
 	if again := digest(func(*module.Definition) {}); again != read {

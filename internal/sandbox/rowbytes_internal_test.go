@@ -592,7 +592,7 @@ func worstLeads(t *testing.T, held HeldCall) []KeptLead {
 			Label: &provenance.Label{Source: provenance.Source(markup(32)), Trust: provenance.Trust(markup(32)),
 				Authors: []provenance.Author{{Kind: iam.ActorKind(markup(32)), Seat: markup(iam.MaxLogin)}}},
 			Withdrawn: true, Refused: &LeadRefused{Messages: math.MaxInt, Bytes: math.MaxInt, MaxBytes: math.MaxInt},
-			Held: &LeadHeld{Tool: markup(MaxBridgeCallNameBytes), Server: markup(128), HeldID: uuid.NewString(),
+			Held: &LeadHeld{Tool: markup(MaxBridgeCallNameBytes), HeldID: uuid.NewString(),
 				Choice: markup(32), Outcome: LeadHeldOutcome(markup(32)), Failed: true, Why: markup(1 << 10),
 				Result: held.Kept()}}})
 	if err != nil {
