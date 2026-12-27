@@ -26,8 +26,8 @@ type Options struct {
 	Metrics *metrics.Recorder
 }
 
-// atOnce is how many emails are open at the same time, each in a process that may take the
-// room of its job. A small server has no memory for more, and the rest wait for their turn.
+// atOnce is how many emails are open at the same time, and the rest wait for their turn. Each
+// can take 340 MiB of this machine's memory, and a small server has no more to give.
 const atOnce = 2
 
 // limit is what a process may take for its job, beside what it took to start
@@ -37,6 +37,13 @@ type limit struct {
 	cpu    time.Duration
 }
 
+// limits leave room above what the heaviest email takes, since one that takes more is refused
+// for good. Measured by BenchmarkRoom, with every email of 25 MB: a proof took 321 MiB and 1.4
+// seconds at most, a reading 258 MiB and 3.5. The time is three times that, which is by how
+// much it grew for the same email while others kept the processors of its machine busy.
+//
+// A delivery took 1 MiB and 0.4 seconds. What it may have is two more of the pieces of 64 MiB
+// that Go's heap comes in, and the stacks of its threads, at 8 MiB each.
 var limits = map[Job]limit{
 	JobProof:   {memory: 512 << 20, cpu: 10 * time.Second},
 	JobReading: {memory: 512 << 20, cpu: 10 * time.Second},
@@ -174,8 +181,8 @@ func (s *Server) start(ctx context.Context, do order, conn *net.TCPConn, hear ta
 	if err = ch.Send(ctx, do); err == nil {
 		err = hear(ctx, ch)
 	}
-	if errors.Is(err, io.ErrClosedPipe) {
-		// It takes nothing in any more, and how it ended is there to be heard.
+	if isGone(err) {
+		// How it ended is there to be heard.
 		if err = ch.Receive(ctx, new(struct{})); err == nil {
 			err = lie("it spoke before it was asked")
 		}
@@ -186,17 +193,36 @@ func (s *Server) start(ctx context.Context, do order, conn *net.TCPConn, hear ta
 // give sends a process an email. Where the engine itself cannot read that to its end the
 // error is an [unread].
 func give(ctx context.Context, ch *walled.Channel, email io.Reader) error {
-	_, err := ch.SendStream(ctx, source{email})
+	from := source{Reader: email}
+	_, err := ch.SendStream(ctx, &from)
+	if from.failed != nil {
+		return &unread{from.failed}
+	}
 	return err
 }
 
-// source is an email as the engine reads it.
-type source struct{ io.Reader }
+// source is an email as the engine reads it. ONLY [io.EOF] ITSELF IS ITS END. One inside of
+// another error is that something else ended, as the connection to whoever may forbid a
+// delivery, and the stream would take it for the end of the email all the same. So failed
+// keeps what went wrong, and the stream is only told that it is cut.
+type source struct {
+	io.Reader
+	failed error
+}
 
-func (s source) Read(p []byte) (int, error) {
+func (s *source) Read(p []byte) (int, error) {
 	n, err := s.Reader.Read(p)
-	if err != nil && !errors.Is(err, io.EOF) {
-		err = &unread{err}
+	if err != nil && err != io.EOF { //nolint:errorlint // which is the point
+		s.failed = err
+		err = errCut
 	}
 	return n, err
+}
+
+var errCut = errors.New("the email was not read to its end")
+
+// isGone is whether err is that a process takes nothing in any more.
+func isGone(err error) bool {
+	var ours *unread // whose own error may be the same
+	return errors.Is(err, io.ErrClosedPipe) && !errors.As(err, &ours)
 }

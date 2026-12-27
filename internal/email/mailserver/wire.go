@@ -109,15 +109,16 @@ type delivering struct {
 
 // The most that a process may say at once, in bytes of JSON.
 const (
-	// maxProving is a proof's result with each of its texts as long as it may be: six
-	// addresses, a name of 254 characters that take six bytes each, and seven domains.
+	// maxProving is for a proof's result with each of its texts as long as it may be, four
+	// addresses, a name and eight domains, which comes to half of this.
 	maxProving = 8 << 10
-	// maxDelivering is a delivery's, with 500 characters of the other server's words, each
-	// of six bytes.
+	// maxDelivering is for a delivery's, with 500 characters of the other server's words:
+	// a quarter of this, though each character took two bytes.
 	maxDelivering = 4 << 10
-	// maxValues is how many values there may be in any of them. A reading has the most:
-	// some 3,000, with 100 files, 100 recipients and 100 message IDs. An array of nothing
-	// but `{}` would else take fifty times its length in the engine's memory.
+	// maxValues is how many names, values and brackets there may be in any of them. A
+	// reading has the most: some 3,000, with 100 files, 100 recipients and 100 message
+	// IDs. An array of nothing but `{}` would else take fifty times its length in the
+	// engine's memory.
 	maxValues = 5_000
 )
 

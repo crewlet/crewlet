@@ -75,7 +75,7 @@ func (v *visiting) hear(ctx context.Context, ch *walled.Channel) error {
 		case said == delivering{Wants: true} && !v.wanted && !v.to.Greet:
 			v.wanted = true
 			err := give(ctx, ch, v.email)
-			if v.gone = err == nil; !v.gone && !errors.Is(err, io.ErrClosedPipe) {
+			if v.gone = err == nil; !v.gone && !isGone(err) {
 				return err
 			}
 			// A process that takes no more of it has a result: the other server broke off.
@@ -93,14 +93,15 @@ func (v *visiting) hear(ctx context.Context, ch *walled.Channel) error {
 // can is whether r is a result that there can be by now.
 func (v *visiting) can(r *smtptalk.Result) bool {
 	switch {
-	case r == nil || !r.Valid():
+	case r == nil || !r.Valid(), (v.to.Plain || v.to.Greet) && (r.Encrypted || r.EncryptionFailed):
 		return false
 	case v.to.Greet:
 		return r.Step == smtptalk.StepGreeting || r.Step == smtptalk.StepHello
-	case r.Outcome == smtptalk.Delivered || r.Outcome == smtptalk.Unsure:
-		return v.gone
+	case r.Step != smtptalk.StepMessage:
+		return !v.wanted && r.Outcome != smtptalk.Greeted
 	}
-	return r.Outcome != smtptalk.Greeted && (r.Step == smtptalk.StepMessage) == v.wanted
+	// What the other server says of the email, and that it says nothing, comes behind its end.
+	return v.gone || v.wanted && r.Outcome == smtptalk.Later && r.Code == 0
 }
 
 // deliver is a visit inside its process.
