@@ -3,6 +3,7 @@ package issuercheck
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -160,6 +161,17 @@ func TestOnlyAFinishedPassIsWrittenDown(t *testing.T) {
 		"nobody signed in":  {func(*rig) {}, false},
 		"a list in part":    {func(r *rig) { r.signIn("jane", "rt"); r.whole = false }, false},
 		"an end that fails": {func(r *rig) { r.signIn("jane", ""); r.duty.o.End = failingEnd }, false},
+		"some not asked yet": {func(r *rig) {
+			r.signIn("bob", "rt") // whom it answers about, and then nobody
+			r.issuer.answer = func(_ int, subject string) error {
+				if subject == "bob" {
+					return nil
+				}
+				return down()
+			}
+			time.Sleep(time.Minute)
+			r.signInAll(3 * asksAtOnce)
+		}, false},
 		"a record the list missed": {func(r *rig) {
 			r.signIn("jane", "rt")
 			r.duty.o.Records = missing{r}
@@ -195,10 +207,13 @@ func TestOnePersonsTroubleHoldsNoPassUp(t *testing.T) {
 				r := newRig(t)
 				r.signIn("ann", "rt")
 				r.signIn("bob", "rt")
-				r.watchFor(r.duty, time.Hour)
+				for i := range 12 { // so the issuer confirms somebody every five minutes
+					r.watchFor(r.duty, 5*time.Minute)
+					r.signIn(fmt.Sprint("p", i), "rt")
+				}
 				bob, odd := r.sessions["bob"].Check, false
 				r.issuer.answer = func(_ int, subject string) error {
-					if subject == "bob" && others {
+					if subject != "ann" && others {
 						return nil
 					}
 					if odd = !odd; odd {
@@ -208,12 +223,12 @@ func TestOnePersonsTroubleHoldsNoPassUp(t *testing.T) {
 				}
 				w := r.watch()
 				unknown := false
-				for range 12 * time.Hour / Tick {
+				for range 24 * time.Hour / Tick {
 					r.watchFor(r.duty, Tick, w)
 					unknown = unknown || w.Unknown(bob) && r.sessions["bob"].Lineage != ""
 				}
-				if _, served := r.sessions["bob"]; others && (!served || unknown) {
-					t.Errorf("bob, whom the issuer confirms: unknown %v, sessions %v", unknown, r.sessions)
+				if others && (len(r.ended) != 0 || unknown) {
+					t.Errorf("with only ann in trouble: bob unknown %v, ended %v, want neither", unknown, r.ended)
 				}
 				if !others && !unknown && len(r.ended) == 0 {
 					t.Errorf("with nobody confirmed nobody is unknown or ended, sessions %v", r.sessions)

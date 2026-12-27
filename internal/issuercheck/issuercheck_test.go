@@ -1926,6 +1926,12 @@ func TestARecordNoSessionNamesIsRemoved(t *testing.T) {
 			t.Fatal("a record was removed on a list that may lack its session")
 		}
 		r.whole = true
+		r.sessions["odd"] = iamdomain.IssuerCheckedSession{Lineage: "odd", PersonID: "p-odd"}
+		r.stepFor(r.duty, 2*orphanAfter)
+		if r.records() != 1 {
+			t.Fatal("a record was removed beside a session this build can't read, which may be its own")
+		}
+		delete(r.sessions, "odd")
 		r.stepFor(r.duty, orphanAfter-Tick)
 		if r.records() != 1 {
 			t.Fatal("a record was removed while its sign-in may be under way")
