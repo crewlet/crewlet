@@ -19,7 +19,7 @@ func FuzzCleaned(f *testing.F) {
 		if again, odd := cleaned(seen); again != seen || odd != (oddity{}) {
 			t.Errorf("%q is cleaned to %q, and that to %q with %+v", text, seen, again, odd)
 		}
-		if !isClean(seen, "") || strings.ContainsAny(seen, markOpen+markShut) {
+		if !isClean(seen) || strings.ContainsAny(seen, markOpen+markShut) {
 			t.Errorf("%q is cleaned to %q", text, seen)
 		}
 	})

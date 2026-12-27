@@ -10,8 +10,9 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
-// param is one parameter of a line such as Content-Type, its name in lower case.
-type param struct{ name, value string }
+// param is one parameter of a line such as Content-Type, its name in lower case, and with
+// all that stands behind the = as it is written.
+type param struct{ name, value, written string }
 
 type params []param
 
@@ -32,8 +33,9 @@ func parameters(line string) (first string, ps params) {
 			continue
 		}
 		var value string
-		value, rest = parameter(strings.TrimLeft(rest[sign+1:], " \t"))
-		ps = append(ps, param{name, value})
+		written := strings.TrimLeft(rest[sign+1:], " \t")
+		value, rest = parameter(written)
+		ps = append(ps, param{name, value, strings.TrimRight(strings.TrimSuffix(written[:len(written)-len(rest)], ";"), " \t")})
 	}
 	return strings.ToLower(first), ps
 }
@@ -62,6 +64,23 @@ func parameter(text string) (value, rest string) {
 	return b.String(), rest
 }
 
+// others are the values that other programs read where this package reads value, if the way
+// it is written leaves them a choice: of one without quotes what stands before a blank or a
+// comment, and of one with quotes that end early, or with a backslash before a sign that
+// needs none, whatever such a program makes of those.
+func (p *param) others() (values []string) {
+	inside, quoted := strings.CutPrefix(p.written, `"`)
+	switch {
+	case !quoted:
+		first := p.written[:strings.IndexAny(p.written+" ", " \t")]
+		values = []string{first, first[:strings.IndexAny(first+"(", "(")]}
+	case inside != p.value+`"` || strings.Contains(inside, `\`):
+		plain, _, _ := strings.Cut(inside, `"`)
+		values = []string{p.written, plain, strings.ReplaceAll(plain, `\`, "")}
+	}
+	return slices.DeleteFunc(values, func(v string) bool { return v == "" || v == p.value })
+}
+
 // all are the values that stand behind name.
 func (ps params) all(name string) (values []string) {
 	for _, p := range ps {
@@ -80,6 +99,15 @@ func (ps params) first(name string) string {
 // pieces is whether name is written the way of RFC 2231, whose names have a star.
 func (ps params) pieces(name string) bool {
 	return slices.ContainsFunc(ps, func(p param) bool { return strings.HasPrefix(p.name, name+"*") })
+}
+
+// readings are the names that programs may make of one: all of it, or what stands before a
+// NUL in it.
+func readings(name string) []string {
+	if before, _, ok := strings.Cut(name, "\x00"); ok {
+		return []string{name, before}
+	}
+	return []string{name}
 }
 
 // names is each way that a file's name is given behind name, decoded. Two programs may
@@ -119,10 +147,10 @@ func (ps params) names(name string) (names []string) {
 		whole = append(whole, value...)
 	}
 	if len(whole) > 0 {
-		names = append(names, mailtext.Decode(set, whole))
+		names = append(names, readings(mailtext.Decode(set, whole))...)
 	}
 	for _, value := range ps.all(name) {
-		names = append(names, mailtext.Words(value))
+		names = append(names, readings(mailtext.Decoded(value))...)
 	}
 	return names
 }

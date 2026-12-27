@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/kept"
@@ -280,8 +278,16 @@ func (m Message) Validate() error {
 		}
 		return nil
 	}
-	if len(m.Text) > MaxText || kept.Len(m.Text) > maxTextJSON || !isClean(m.Text, "\n") || !isMarked(m.Text) {
-		return fmt.Errorf("%w: the text is too long, or holds what it never does", errMessage)
+	if len(m.Text) > MaxText || kept.Len(m.Text) > maxTextJSON {
+		return fmt.Errorf("%w: the text is too long", errMessage)
+	}
+	if !strings.HasPrefix(m.Text, markOpen+remarks[0].begins) || !isMarked(m.Text) {
+		return fmt.Errorf("%w: the text has other remarks than a copy", errMessage)
+	}
+	for line := range strings.SplitSeq(plainMarks.Replace(m.Text), "\n") {
+		if !isClean(line) {
+			return fmt.Errorf("%w: the text holds what nobody sees", errMessage)
+		}
 	}
 	if err := m.Header.validate(); err != nil {
 		return err
@@ -295,11 +301,13 @@ func (m Message) Validate() error {
 			return fmt.Errorf("%w: file %d", errMessage, i+1)
 		}
 	}
+	last := -1
 	for i, s := range m.Signs {
-		if !s.Kind.Valid() || s.Count < 1 || !short(s.Example, maxExample) ||
-			slices.ContainsFunc(m.Signs[:i], func(o Sign) bool { return o.Kind == s.Kind }) {
+		at := slices.Index(signKinds, s.Kind)
+		if at <= last || s.Count < 1 || !short(s.Example, maxExample) {
 			return fmt.Errorf("%w: sign %d", errMessage, i+1)
 		}
+		last = at
 	}
 	return nil
 }
@@ -320,7 +328,7 @@ func (h Header) validate() error {
 		}
 	}
 	for _, line := range []string{h.Subject, h.AutoSubmitted, h.Precedence, h.ListID, h.ListUnsubscribe} {
-		if len(line) > maxLine || !isClean(line, "") {
+		if len(line) > maxLine || !isClean(line) {
 			return fmt.Errorf("%w: a header line", errMessage)
 		}
 	}
@@ -340,14 +348,13 @@ func (h Header) validate() error {
 func (r Recipient) weight() int { return kept.Len(r.Name) + kept.Len(r.Address.String()) }
 
 // short is whether text is one that [reader.name] gives.
-func short(text string, letters int) bool {
-	return fits(text, letters) && isClean(text, "") && !strings.ContainsAny(text, markOpen+markShut)
+func short(text string, letters int) bool { return fits(text, letters) && isClean(text) }
+
+// isClean is whether text is one that [cleaned] leaves as it is.
+func isClean(text string) bool {
+	seen, odd := cleaned(text)
+	return seen == text && odd == oddity{}
 }
 
-// isClean is whether text is one that [reader.clean] leaves: valid, and with no control
-// character, those in but aside, and none that changes the direction.
-func isClean(text, but string) bool {
-	return utf8.ValidString(text) && !strings.ContainsFunc(text, func(c rune) bool {
-		return unicode.IsControl(c) && !strings.ContainsRune(but, c) || unicode.Is(unicode.Bidi_Control, c)
-	})
-}
+// plainMarks makes the marks of a copy into signs that any text can have.
+var plainMarks = strings.NewReplacer(markOpen, "[", markShut, "]")
