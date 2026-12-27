@@ -270,9 +270,20 @@ test("a guard that lets a move go is not in its way, and no guard holds nothing"
   view.rerender(null);
   act(() => history.back());
   settleOn("#/company/org");
-  act(() => history.forward());
-  settleOn("#/company/org/roster");
   expect(asked).toEqual(["#/company/org/roster"]);
+});
+
+// TWO ENTRIES OF ONE ADDRESS, as a link to the page it is on makes them: a
+// browser fires one event for the move between them, where any other has two.
+// Mutation: leave the undo standing that a move nobody held had no use for.
+test("a move between two entries of one address is followed, and so is the next", () => {
+  mount(null);
+  act(() => nav!.to(["company", "org", "roster"]));
+  act(() => nav!.to(["company", "org", "roster"]));
+  act(() => history.back());
+  settleOn("#/company/org/roster");
+  act(() => history.back());
+  settleOn("#/company/org");
 });
 
 // An editor's question is asked over the builder's: the guard that began to
