@@ -176,6 +176,30 @@ func sameHere[R any](t *testing.T, what string, routed, local R, err error) {
 	}
 }
 
+// WHOM THE LOG HAS EVICTED CROSSES WHOLE, in the order the data node said it, and is the same in-process.
+//
+// Mutation: have the operation answer nothing for the half it was handed.
+func TestWhomTheLogEvictedCrossesWhole(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t)
+		serveExecutor(t, f.start(t), "data-x", &logbook{})
+		f.placement.set(func(p *fakePlacement) { p.nodes = []string{"data-x"} })
+		local, err := NewRouter(RouterOptions{Self: "data-self", Queue: f.start(t),
+			Placement: &fakePlacement{}, Git: &fakePlacement{}, Session: NewSession(), Timing: Production(),
+			Envelopes: fleetEnvelopes, Local: &logbook{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		evicted, err := f.client.ExecutorEvicted(t.Context())
+		if err != nil || !slices.Equal(evicted, []string{"node-c", "node-a"}) {
+			t.Errorf("whom the log evicted = (%v, %v)", evicted, err)
+		}
+		here, err := local.ExecutorEvicted(t.Context())
+		sameHere(t, "whom the log evicted", evicted, here, err)
+	})
+}
+
 // serveExecutor makes local answer the fleet as the data node name, on q.
 func serveExecutor(t *testing.T, q Server, name string, local LocalBackends) {
 	t.Helper()
@@ -205,7 +229,7 @@ type logbook struct {
 
 func (l *logbook) For(context.Context, string) (Backend, bool) {
 	return Backend{
-		Executor: ExecutorHalf{Reader: l, Writer: l},
+		Executor: ExecutorHalf{Reader: l, Writer: l, Evicted: l.Evicted},
 		Reached: func(_ context.Context, at statelog.Position) error {
 			l.mu.Lock()
 			defer l.mu.Unlock()
@@ -377,6 +401,11 @@ func (l *logbook) BoxNaming(_ context.Context, row executorkeep.BoxArchiveRow) (
 		return executorkeep.BoxNamingMoot, nil
 	}
 	return executorkeep.BoxNamingPassed, nil
+}
+
+// Evicted answers two nodes, the last one first.
+func (l *logbook) Evicted(context.Context) ([]string, error) {
+	return []string{"node-c", "node-a"}, nil
 }
 
 func (l *logbook) AgedBoxArchives(_ context.Context, before time.Time,
@@ -1727,10 +1756,11 @@ func methodSet(ty reflect.Type) map[string]string {
 // THE FACADES ASK EXACTLY THE EXECUTOR LOG'S OPERATIONS, one per method: every
 // executor read through the reader, every engine write through the writer, and
 // nothing else, so a method wired to a surface's operation, or asking nothing,
-// is named.
+// is named. Whom the log has evicted is the one read beside the reader's: the
+// engine answers it, and the router asks it ([Router.ExecutorEvicted]).
 //
 // Mutation: point ExecutorWrites.End at opExecutorEndLost and the writer's
-// operations lack executor.end.
+// operations lack executor.end; point ExecutorEvicted at opExecutorHandles.
 func TestTheExecutorFacadesAskExactlyTheExecutorOperations(t *testing.T) {
 	t.Parallel()
 	asker := &recordingAsker{answer: reply{Node: "data-a", Unserved: unservedNoBackend,
@@ -1745,7 +1775,9 @@ func TestTheExecutorFacadesAskExactlyTheExecutorOperations(t *testing.T) {
 		facade any
 		want   func(*opSpec) bool
 	}{
-		{r.ExecutorReads(), func(s *opSpec) bool { return s.domain == executorDomain && s.class == opRead }},
+		{r.ExecutorReads(), func(s *opSpec) bool {
+			return s.domain == executorDomain && s.class == opRead && s != opExecutorEvicted.spec
+		}},
 		{r.ExecutorWrites(), func(s *opSpec) bool { return s.origin == originEngine && s.domain == executorDomain }},
 	} {
 		v := reflect.ValueOf(tc.facade)
@@ -1776,5 +1808,12 @@ func TestTheExecutorFacadesAskExactlyTheExecutorOperations(t *testing.T) {
 			t.Errorf("%s asks %v, want exactly %v", v.Type().Name(),
 				slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)))
 		}
+	}
+	before := len(asker.requests())
+	if _, err := r.ExecutorEvicted(t.Context()); err == nil {
+		t.Error("whom the log evicted was answered by a node that runs nothing for it")
+	}
+	if sent := asker.requests()[before:]; len(sent) != 1 || opened(sent[0].payload).Op != opExecutorEvicted.spec.name {
+		t.Errorf("whom the log evicted was asked in %d requests, want one of %s", len(sent), opExecutorEvicted.spec.name)
 	}
 }

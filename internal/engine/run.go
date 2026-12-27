@@ -868,12 +868,10 @@ type Engine struct {
 
 	// nextStart is [Options.NextStart].
 	nextStart *issuereport.NextStart
-	// hasParent is [Options.HasParent], checkStart [Options.CheckStart], goesDown
-	// [Options.GoesDown], and closes [Options.Closes].
-	hasParent  bool
-	checkStart func(ctx context.Context, file string) error
-	goesDown   func(stays *engineparent.Stopped)
-	closes     func(watched func() bool)
+	// hasParent is [Options.HasParent], goesDown [Options.GoesDown], and closes [Options.Closes].
+	hasParent bool
+	goesDown  func(stays *engineparent.Stopped)
+	closes    func(watched func() bool)
 	// settingsFile is [Options.SettingsFile], and askedMode [Options.AskedMode].
 	settingsFile *SettingsFile
 	askedMode    statelog.MaintenanceMode
@@ -1387,6 +1385,10 @@ type Engine struct {
 	archiveAsks         *archiveAsks
 	stopArchiveAskServe queue.Unsubscribe
 
+	// evictions is whom the executor log has evicted, as last asked for on a node that
+	// holds none of its rows (evictedkeeper.go).
+	evictions evictionsHeard
+
 	// mcpChecks asks the fleet to test an MCP server and answers the tests of
 	// the servers this node runs. Nil without a broker, which is the whole
 	// fleet and tests everything itself (mcpcheck.go).
@@ -1466,14 +1468,6 @@ type Options struct {
 	// that says of an engine that couldn't start which one it was. Empty mints it.
 	Process string
 
-	// CheckStart says whether the node would start again, as the program its next start is
-	// from finds without starting it: nil where it would, an [*engineparent.WouldFail]
-	// where it wouldn't, and any other error where that couldn't be asked. A restart is
-	// judged by it, and a change of the node's settings with the changed file at the path
-	// given, which is "" for the node's own. Nil is a node nothing starts again, and holds
-	// no order up.
-	CheckStart func(ctx context.Context, file string) error
-
 	// GoesDown is told what is to become of the node each time it takes an order to go down:
 	// nil where it is to be started again, and who stopped it where it is to stay down until
 	// somebody has it started. AS THE ORDER IS TAKEN, before [Engine.DownAsked] is closed or
@@ -1485,8 +1479,8 @@ type Options struct {
 	// this process to a limit too leaves the stop to the engine for as long. Nil is told nothing.
 	Closes func(watched func() bool)
 
-	// SettingsFile is the file the node was started with, which whoever runs the node is told of. Nil for an
-	// engine that was started with none, as a test's is.
+	// SettingsFile is the file the node was started with, which whoever runs the node is told of, and by which its next
+	// start is judged. Nil for an engine that was started with none, as a test's is.
 	SettingsFile *SettingsFile
 
 	// Recovered is called once from New between the two halves of a boot, on
@@ -2062,7 +2056,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// nil channel would block every send forever on the apply loop.
 		directoryNudge: make(chan struct{}, 1),
 	}
-	e.nextStart, e.hasParent, e.checkStart = opts.NextStart, opts.HasParent, opts.CheckStart
+	e.nextStart, e.hasParent = opts.NextStart, opts.HasParent
 	e.goesDown, e.closes = opts.GoesDown, opts.Closes
 	e.settingsFile, e.askedMode = opts.SettingsFile, opts.AskedMode
 	// On the engine's clock, which a test may pin after New.

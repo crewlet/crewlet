@@ -51,7 +51,7 @@ func NewSetupSurface(boot *config.Bootstrap, e *engine.Engine, configSurface *co
 		Config: configSurface,
 		// The fleet's own store, sealed with the same keyring: the one
 		// every node holds, since Tier A refuses a file without it.
-		Secrets: fleetStore,
+		Secrets: e.SetupSecrets(fleetStore),
 		// WHAT EACH AGENT MAY DO AT EACH VENDOR: the Agents tab's answer,
 		// plan and sync, over the engine's own plan, ledger and lease, and
 		// each agent's Slack install link.

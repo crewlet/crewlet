@@ -135,7 +135,10 @@ func (v *vault) Set(_ context.Context, name, value string, by secrets.Author,
 		return v.fail
 	}
 	if v.values == nil {
-		v.values, v.authors = map[string]string{}, map[string]secrets.Author{}
+		v.values = map[string]string{}
+	}
+	if v.authors == nil {
+		v.authors = map[string]secrets.Author{}
 	}
 	if winner, ok := v.replaced[name]; ok {
 		value = winner
@@ -297,7 +300,7 @@ func newConfigSurface(t *testing.T, writers ...string) configFixture {
 			return nil, nil
 		},
 		CompanyWriters: writers, Node: thisNode,
-		Modules: moduletest.Packages{moduletest.Digest: moduletest.Desk},
+		Modules: moduletest.Packages{moduletest.Digest: moduletest.Desk, postedDigest: posted},
 		Now:     func() time.Time { return pinned },
 	})
 	if err != nil {

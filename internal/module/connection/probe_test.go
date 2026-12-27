@@ -33,8 +33,8 @@ func TestAModulesTestIsHeldToWhatEveryTestIs(t *testing.T) {
 			t.Parallel()
 			c := connected(t, definition, "")
 			setuptest.Run(t, setuptest.Vendor{
-				App: "Acme Desk", Requirements: c.Requirements(nil),
-				Probe: func(*httptest.Server) setup.Probe { return c.Probe(variables{}.read) },
+				App: "Acme Desk", Requirements: c.Requirements("", nil),
+				Probe: func(*httptest.Server) setup.Probe { return c.Probe("", variables{}.read) },
 				Values: func(srv *httptest.Server) map[string]string {
 					return map[string]string{"url": srv.URL, "plan": "team", "key": "another"}
 				},
@@ -58,7 +58,7 @@ func try(t *testing.T, h http.HandlerFunc, typed map[string]string) (setup.Verdi
 	c := connected(t, moduletest.Desk, `integrations:
   desk: {settings: {url: "https://stored.example.com", plan: pro, key: "${STORED}", audit_key: "${STORED}"}}
 `)
-	verdict, err := c.Probe(variables{"STORED": "sk-stored"}.read)(t.Context(), setup.Check{
+	verdict, err := c.Probe("", variables{"STORED": "sk-stored"}.read)(t.Context(), setup.Check{
 		Field: "key", Value: func(field string) string { return values[field] },
 	})
 	if err == nil {
@@ -98,6 +98,33 @@ func TestATestAsksForWhatIsNotTyped(t *testing.T) {
 	}, map[string]string{"plan": "pro"})
 	if !errors.Is(err, setup.ErrUnusableInput) || err.Error() != "Fill in Audit key first." {
 		t.Errorf("without the key the other plan needs, it says %v", err)
+	}
+}
+
+// WHAT CREWLET MAKES IS THERE FROM THE FIRST SAVE ON, so a test that needs it
+// waits for that and finds no fault.
+func TestATestWaitsForWhatTheEngineMakes(t *testing.T) {
+	t.Parallel()
+	c := connected(t, desk(t, `X-Api-Key: "{company.key}"`, `X-Api-Key: "{company.key}", X-Signer: "{company.signing_secret}"`), "")
+	typed := map[string]string{"url": "https://desk.example.com", "plan": "team", "key": "sk-typed"}
+	verdict, err := c.Probe("", variables{}.read)(t.Context(), setup.Check{
+		Field: "key", Value: func(field string) string { return typed[field] },
+	})
+	if err != nil || verdict.Outcome != setup.VerifyUnchecked {
+		t.Errorf("it says %+v, %v", verdict, err)
+	}
+	setuptest.Said(t, "the test", verdict, "sk-typed")
+}
+
+// AN ADDRESS WHERE NOBODY ANSWERS is told from a vendor that answered with a
+// fault: the first is the person's to correct.
+func TestATestSaysThatNobodyAnswers(t *testing.T) {
+	t.Parallel()
+	gone := httptest.NewServer(nil)
+	gone.Close()
+	verdict, err := try(t, nil, map[string]string{"url": gone.URL})
+	if err != nil || verdict.Outcome != setup.VerifyUnreachable || !strings.Contains(setuptest.Spoken(verdict), "the connection was refused") {
+		t.Errorf("it says %+v, %v", verdict, err)
 	}
 }
 

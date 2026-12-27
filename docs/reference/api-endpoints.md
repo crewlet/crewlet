@@ -142,6 +142,7 @@ A node told to stop before it serves (a signal during the boot) answers a drain'
 | `POST /fleet/start/{node}` for this node, on `api.port` where that serves the API | [Starts the engine at once](#restarting-and-draining-a-node), for a token of the node's own that holds `admin`: `202`, and from then on every answer is a starting node's |
 | `POST /fleet/stop/{node}` for this node, likewise | The engine is tried no more: the node [is stopped](#while-a-node-is-stopped) |
 | `GET /fleet/settings/{node}` for this node, likewise | [The node's settings](#a-nodes-settings) |
+| `PATCH /fleet/settings/{node}` for this node, likewise | [Changes them](#changing-a-nodes-settings) and starts the engine at once, as `POST /fleet/start/{node}` does |
 | Anything else | What [a starting node](#while-a-node-is-starting) answers |
 
 `/health` says how many engines have failed in a row, since when, and when the next one starts. `version` is the release that failed:
@@ -200,6 +201,7 @@ A node that somebody [stopped](../guides/fleet.md#stopping-a-node-and-starting-i
 - **The `Retry-After` is a minute**, since nothing starts the node until somebody does.
 - **Who stopped it** is what only a token of the node's own that holds `admin` is told, in a refusal's `detail`.
 - **`POST /fleet/start/{node}` and `POST /fleet/restart/{node}` both start it**, and so does **Start now** on the page.
+- **`PATCH /fleet/settings/{node}` leaves it stopped**: its next start tries the change.
 
 ---
 
@@ -289,6 +291,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `POST` | `/fleet/drain/{node}` | Have a node finish its work, take no more and go on serving, until it is restarted. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
 | `POST` | `/fleet/stop/{node}` | Have a node finish its work and go down until somebody starts it. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
 | `POST` | `/fleet/start/{node}` | Start a node that was stopped, or that can't run its engine now, rather than at its next try. An engine that runs is left as it is. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
+| `GET` | `/fleet/settings` | Every setting a node's file can hold, and what each takes. **Takes `admin`** (see [The settings there are](#the-settings-there-are)) |
 | `GET` | `/fleet/settings/{node}` | What a node runs with and what gives each value, what its settings file says now, and what would keep Crewlet from changing that file. `?defaults=false` leaves out what is at its default. **Takes `admin`** (see [A node's settings](#a-nodes-settings)) |
 | `PATCH` | `/fleet/settings/{node}` | Change a node's settings file and have the node restart with it. `?confirm=` repeats the node id; `?dry_run=true` judges the change and does nothing. **Takes `admin`** and a recent proof (see [Changing a node's settings](#changing-a-nodes-settings)) |
 | `POST` | `/fleet/settings/{node}/keep` | Have a node keep a change of its settings that it would go back from. No body. **Takes `admin`** and a recent proof (see [Keeping a change of a node's settings](#keeping-a-change-of-a-nodes-settings)) |
@@ -2879,6 +2882,28 @@ A connection to a [module](../getting-started/configuration.md#modules) the comp
 - **`kept`** are the values the engine keeps for the connection that nobody typed: a secret it made (`made`), which a person may have to paste at the app, and what the app answered with. `secret_name` is the name each is sealed under, and `value` is what it holds where that is no secret. A secret is read like any other, never here.
 - **Its form always has the hidden field `connection.module`**, the module it is to. Sending that alone makes the connection, with every answer still to come: some apps show their key only once they have the address and the secret above.
 
+**Each agent has a form of its own**, where the module has anything for each agent: something it asks, a value the engine keeps, an address its events arrive at. `seats` then lists every agent, those that are off too:
+
+```json
+{
+  "handle": "sre", "name": "SRE", "enrolled": true, "present": false, "satisfied": false,
+  "detail": "Fill in its \"Personal token\"",
+  "requirements": [
+    {"field": "connection.enabled", "kind": "toggle", "hidden": true, "default": "true", "present": true},
+    {"field": "token", "label": "Personal token", "kind": "secret", "required": true,
+     "secret_name": "MODULE_STRIPE__TOKEN__SRE", "sealed_only": true, "present": false}
+  ],
+  "module": {"steps": [], "announce": [], "kept": []}
+}
+```
+
+- **`enrolled`** says the agent is on. **`detail`** is what is left to fill in for one that is, and `agents_waiting` lists it until nothing is.
+- **`sealed_only`** marks an agent's own secret. The document never names it: it is sealed under its `secret_name`, and a `${VAR}` in its place is refused. A save of nothing else changes no setting, so it works where [the operator writes the document](#each-agents-access-to-an-integration) too.
+- **A save for an agent turns it on**, unless it sends `"connection.enabled": "false"`. The engine then signs in as the agent at once, and [the agent's access](#each-agents-access-to-an-integration) says who it is at the app, or why the app refuses it. An agent that is turned off has its secrets deleted.
+- **`module`** holds the agent's own `steps`, `announce` and `kept`.
+
+[`verify`](#checking-a-credential-before-it-is-stored) with a `seat` signs in as that agent, and its fact `Signs in as` names the account.
+
 **A second account at the same app is a second connection, under a name you choose.** Until it's made, ask for it with the module it is to: `?module=stripe` on `GET /setup/integrations/stripe_eu` answers the module's empty form, and the same on its `verify`, `settings` and `inputs` tests and saves it under that name. A name that is taken or can't be one is `400 validation_error` at `integrations.<name>`. Leave `module` out once the connection is there.
 
 A module whose package this node hasn't read yet is `503 unavailable`, naming it. A name that is neither an integration's nor a module's is `404 unknown_kind`.
@@ -3032,6 +3057,10 @@ removing. It covers each seat's own credential too (the token a pass minted
 under the name the seat's `mcp_env` points at, Atlassian's address slot beside
 it, Slack's per-seat bot token and signing secret). The dashboard shows the
 list rather than closing.
+
+> **A connection to a module takes what was kept for it along**: the secrets the
+> engine made and every agent's own are deleted, so only the company's own are
+> named. A forced disconnect deletes nothing and names them all.
 
 > **A credential a sibling surface still reads is not on the list.** Jira and
 > Confluence normally share one seat credential (one Atlassian API token per
@@ -3352,6 +3381,8 @@ Every integration that has an account or credential per agent (Slack, Atlassian 
 
 A lane is the block's key: `atlassian` has two, `jira` and `confluence`, over one account per agent; every other integration has one named after itself. Jira and Confluence asked for by their own names answer `404 no_seat_access`.
 
+A connection to an [installed module](#an-installed-modules-connection) answers here too, under the connection's name. Its one lane is on or off and has no levels. The engine makes no account at the app: a person fills in what the agent signs in with, on the agent's own form, and the account is whoever that signs in as. Two agents can't sign in as the same one.
+
 The agent's credential is never in the document or a request. The engine seals it under a name it derives for the seat (`DATADOG_APP_KEY_SRE`, `GITLAB_TOKEN_SRE`), binds it to the integration's tool server itself, and answers the name and when it was minted, never the value.
 
 **`GET /setup/integrations/{kind}/access`** answers the tab:
@@ -3359,6 +3390,7 @@ The agent's credential is never in the document or a request. The engine seals i
 ```json
 {
   "kind": "datadog",
+  "name": "Datadog",
   "revision": "01J9...",
   "syncing": false,
   "last_sync_at": "2026-10-29T17:02:11Z",
@@ -3396,7 +3428,7 @@ Each seat lane's `tool` says whether the agent can use its credential through a 
 
 - `live`.
 - `waiting`: a server reads it and it is not sealed yet.
-- `builtin`: Jira and Confluence, whose credential the engine's own tools read, and SSH, whose tools are the engine's own `ssh_read` and `ssh_operate`.
+- `builtin`: Jira and Confluence, whose credential the engine's own tools read, SSH, whose tools are the engine's own `ssh_read` and `ssh_operate`, and a connection to a module, whose tools the engine offers.
 - `no_server`: no server the company declares reads it.
 - `server_off`: every server that reads it is turned off (`enabled: false`).
 - `off`: the seat or its account is off.
@@ -9726,6 +9758,44 @@ Asked again of a node that does it already, an order changes `mode`, `now` and `
 | `504` | `node_unanswered` | The node gave no answer within 22 seconds and may be doing it: read `GET /fleet` first |
 | `500` | `node_order_failed` | Anything else |
 
+### The settings there are
+
+```
+GET /fleet/settings
+```
+
+Every setting that a node's file can hold, one by one, for a client that offers to [change them](#changing-a-nodes-settings). [`crewlet schema bootstrap`](cli.md#crewlet-schema) prints the same as a JSON Schema for the whole file.
+
+```json
+{
+  "settings": [
+    {
+      "path": "logging.level",
+      "class": "open",
+      "type": "string",
+      "enum": ["debug", "info", "warn", "error"],
+      "minimum": null,
+      "maximum": null,
+      "secret": false,
+      "fleet_wide": false,
+      "description": "debug, info (default), warn or error."
+    }
+  ]
+}
+```
+
+| Field | What it is |
+|---|---|
+| `path` | The setting: a list or a map is one |
+| `class` | Who changes it through Crewlet. `open`: whoever may operate the node, and Ask Crewlet once somebody says yes. `person`: [a person who is there](../guides/node-settings.md#changing-a-setting), or a token of the node's own file. `procedure`: nobody, since [it takes more than a restart](../guides/node-settings.md#settings-that-take-more-than-a-restart), and `how` is the page with its steps |
+| `type` | `string`, `integer`, `number`, `boolean`, `array` or `object`, and `items` the same of each entry of the last two |
+| `enum` | All that it takes, or that each of its entries does. Left out where it takes any value of its type |
+| `minimum`, `maximum` | A number's bounds, `null` for none |
+| `secret` | Whether it is a credential, or its entries hold one |
+| `fleet_wide` | Whether [every node should have it alike](../guides/node-settings.md#changing-a-setting) |
+
+**Takes `admin`.** The node that answers says it of its own release.
+
 ### A node's settings
 
 ```
@@ -9745,14 +9815,15 @@ GET /fleet/settings/{node}[?defaults=false]
   },
   "effective": [
     {"path": "api.external_url", "value": "https://crewlet.example.com", "from": "file"},
-    {"path": "api.port", "value": 8000, "from": "default"},
-    {"path": "node.roles", "value": ["data", "ingress"], "from": "flag", "by": "-roles"}
+    {"path": "node.roles", "value": ["data", "ingress"], "from": "flag", "by": "-roles"},
+    {"path": "stream.replicas", "value": 1, "from": "default"}
   ],
   "refusal": {
     "error": "node_settings_managed",
     "message": "Another tool writes that node's settings file, so nothing in it is changed from here.",
     "detail": "Ansible writes the file, and would write over a change made here.",
-    "hint": "Make the change where ansible takes the file from."
+    "hint": "Make the change where ansible takes the file from.",
+    "by_hand": true
   }
 }
 ```
@@ -9764,7 +9835,7 @@ GET /fleet/settings/{node}[?defaults=false]
 | `settings` | What the file says now, as it is written: a `${VAR}` stays one, and a credential written out is masked. `null` where the file can't be read |
 | `effective` | Every setting the node runs with, by `path`: a list or a map is one setting, a `${VAR}` is what it stands for, a credential is masked. `from` is `file`, `flag`, `environment` or `default`, and `by` names the flag or the variable. One that is empty and that nobody gives is left out, and with `defaults=false` every one at its default is. While the engine is down this is what the next one would run with, and empty where none could start |
 | `change` | The last change that Crewlet made in the file, left out where it made none: `by`, `by_kind`, `operator_id` and `at` for whoever asked, `settings` by path, `needs_keeping` where [somebody has to have the node keep it](#keeping-a-change-of-a-nodes-settings), and its `state`. A start tries one that is `untried`. One it is `trying` the node isn't at work with yet, or it is, waits to be told to keep it, and goes back at `keep_by`. It stays with one that was `kept`. The file holds again what it held before one that was `put_back`, and `why` says why the node didn't keep that. An edit made before it was settled stays, and the change is `overwritten`. `settled_at` is when that was |
-| `refusal` | What would keep Crewlet from changing the file, `null` where nothing does |
+| `refusal` | What would keep Crewlet from changing the file, `null` where nothing does. `by_hand` is whether [a change](#changing-a-nodes-settings) asked for all the same is answered with what to put in the file |
 
 | `refusal.error` | When |
 |---|---|
@@ -9784,10 +9855,10 @@ GET /fleet/settings/{node}[?defaults=false]
 PATCH /fleet/settings/{node}?confirm={node}[&dry_run=true][&now=true][&force=true]
 Content-Type: application/merge-patch+json
 
-{"settings": {"node": {"max_concurrent": 4, "owner": null}}}
+{"settings": {"node": {"max_concurrent": 4}, "logging": {"level": null}}}
 ```
 
-[Change a node's settings file](../guides/node-settings.md#changing-a-setting) through any node. `settings` is a [JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396) of the `settings` that [the `GET`](#a-nodes-settings) answers: what is to change, `null` for what is to go, and a list as a whole. The node judges it, puts the changed file in the place of the old one and restarts. `crewlet fleet set` is a client.
+[Change a node's settings file](../guides/node-settings.md#changing-a-setting) through any node. `settings` is a [JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396) of the `settings` that [the `GET`](#a-nodes-settings) answers: what is to change, `null` for what is to go, and a list as a whole. The node judges it, puts the changed file in the place of the old one and restarts. While its engine is down, what stands in for it takes the change, at [the node's own address](#while-a-nodes-engine-cant-run) as well. `crewlet fleet set` is a client.
 
 | | |
 |---|---|
@@ -9796,18 +9867,19 @@ Content-Type: application/merge-patch+json
 | `now`, `force` | As for [a restart](#restarting-and-draining-a-node), but nothing forces a file on a node that wouldn't start with it |
 | `If-Match` | The `ETag` of the `GET` that the change was made from. Without it, or with `*`, the change is made to what the file holds by then |
 
-The answer is `202` where the node restarts with the changed file, and `200` for a check and for a change that changes nothing:
+The answer is `202` where the file was changed, and `200` for a check and for a change that changes nothing:
 
 ```json
 {
   "node": "node-b",
   "changed": true,
   "moves": [
-    {"path": "node.max_concurrent", "class": "open", "before": 2, "after": 4},
-    {"path": "node.owner", "class": "open", "before": "platform"}
+    {"path": "logging.level", "class": "open", "before": "debug"},
+    {"path": "node.max_concurrent", "class": "open", "before": 2, "after": 4}
   ],
   "warnings": [],
   "needs_keeping": false,
+  "tried_by": "restart",
   "away": {"node": "node-b", "reason": "restart", "state": "draining", "in_flight": 2}
 }
 ```
@@ -9817,7 +9889,8 @@ The answer is `202` where the node restarts with the changed file, and `200` for
 | `moves` | Every setting that comes to hold something else, by `path`: `before` and `after` as the file writes it, left out where it doesn't, a credential masked. `class` is `person` for one that only a person changes, and otherwise `open` |
 | `warnings` | What is worth knowing about the changed file, each with its `path`, its `message` and whether the change `introduced` it |
 | `needs_keeping` | Whether the node goes back to the file it had unless [somebody has it keep the change](#keeping-a-change-of-a-nodes-settings). Otherwise it keeps it once it is at work with it |
-| `away` | The node's entry in [`GET /fleet`](#get-fleet)'s `away`, `null` where it doesn't restart. What came of the change is then the `GET`'s `change` |
+| `tried_by` | What has the node try the changed file, left out where nothing changes. `restart`: it goes down and comes back with it. `start`: its engine can't run, and is started with it at once. `next_start`: it was stopped, stays so, and tries it once somebody starts it |
+| `away` | The node's entry in [`GET /fleet`](#get-fleet)'s `away`, `null` where nothing was done. What came of the change is then the `GET`'s `change` |
 
 **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are). [Some settings](../guides/node-settings.md#changing-a-setting) also take a person who is there, or a token of the node's own file: `403 unauthorized`, with their paths in `settings`.
 
@@ -9829,13 +9902,13 @@ The answer is `202` where the node restarts with the changed file, and `200` for
 | `409` | `node_settings_procedure` | [It takes more than a restart](../guides/node-settings.md#settings-that-take-more-than-a-restart): `settings` has the paths, and `detail` the page with the steps for each |
 | `409` | `node_settings_managed`, `node_settings_unwritable`, `node_settings_shared`, `node_settings_by_hand` | Crewlet can't change the file, for the reason the `GET` gives, or because of how it is written (`by_hand`), with an anchor for one. `change` is what to write there by hand: `give`, a piece of YAML, and `remove`, the paths to take out |
 | `409` | `node_settings_unreadable`, `node_settings_changing`, `node_settings_edited` | For the reason the `GET` gives |
-| `412` | `version_moved` | The node's settings aren't what `If-Match` names any more |
+| `412` | `version_moved` | The node's settings aren't what `If-Match` names any more, or somebody edited the file as the change was judged |
 | `413` | `body_too_large` | The body is over 256 KiB |
 | `415` | `unsupported_patch_media_type` | The body is another kind of patch |
 | `503` | `node_settings_undecided` | Whether Crewlet can change the file could not be told. It has `change` too |
 | `500` | `node_settings_failed` | Anything else |
 
-The rest is refused as [a restart](#restarting-and-draining-a-node) is, `node_needed` also where the node gives up a role that no other has. A node whose engine is stopped or can't run is `404 node_not_running`: change its file there.
+The rest is refused as [a restart](#restarting-and-draining-a-node) is, `node_needed` also where the node gives up a role that no other has. A node whose engine is down is held up by no other that is away, and by nothing the broker needs.
 
 ### Keeping a change of a node's settings
 
@@ -10966,7 +11039,7 @@ It is `null` for a surface nothing ever arrives from, which differs from `false`
 
 Health failures such as a revoked bot token or a mis-pasted webhook secret are invisible here: rejected deliveries are never written to the event store (verification runs before the row is logged), so a signature mismatch leaves no trace except the provider's own delivery UI.
 
-**A connection to an installed module has a row of its own**, under the connection's name, with the module's `module` (its name under `modules`), `title` and `version`. Its `inbound_path` and `routes` follow the module's webhook, `null` for a module without one, and `{handle}` stands in the path where each agent has an address of its own. A node that hasn't read the module's package yet answers the row without `title` and `version`.
+**A connection to an installed module has a row of its own**, under the connection's name, with the module's `module` (its name under `modules`), `title` and `version`. Its `inbound_path` and `routes` follow the module's webhook, `null` for a module without one, and `{handle}` stands in the path where each agent has an address of its own. A secret the engine makes, a vendor brings or an agent holds is in no document, so `secret_present` is then whether this node holds one that can check a delivery, for an address per agent any one agent's. A node that hasn't read the module's package yet answers the row without `title` and `version`.
 
 **Health is deliberately not inferred.** An idle Slack and a 401-ing Slack are indistinguishable in the event store, so silence is reported as "no traffic seen", never healthy, never down. `traffic_known` is `false` when this node could not read the event log at all, so the zeros are absence of measurement rather than measurement of absence.
 

@@ -114,34 +114,44 @@ func TestAChangeThatMayShutEverybodyOutNeedsKeeping(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if got := e.needsKeeping(t.Context(), judged(tc.patch)); got != tc.needs {
-				t.Errorf("whether it has to be kept is %v, want %v", got, tc.needs)
+			change := judged(tc.patch)
+			if got := mayShutOut("node-a", change.since, change.is, readOnce(t.Context(), e.whereAll)); got != tc.needs {
+				t.Errorf("as it is made, whether it has to be kept is %v, want %v", got, tc.needs)
+			}
+			// And as the node is at work with it.
+			e.boot = change.is
+			if got := e.MayShutOut(t.Context(), change.since); got != tc.needs {
+				t.Errorf("at work with it, whether it has to be kept is %v, want %v", got, tc.needs)
 			}
 		})
 	}
 }
 
 // WHETHER A CHANGE HAS TO BE KEPT IS SAID AS IT IS ASKED FOR, checked or made, and lies beside the file for the process that
-// tries it.
+// tries it. One that joins another is tried with that.
 //
-// Mutations: leave it out of the answer, of a check, or of what lies there.
+// Mutations: leave it out of the answer, of a check, or of what lies there; look at the last step alone.
 func TestANodeSaysWhichChangeHasToBeKept(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newToldFleet()
 		a, b := f.started(t, "node-a", nil), f.started(t, "node-b", nil)
-		for patch, needs := range map[string]bool{`{"api": {"port": 8001}}`: true, `{"node": {"max_concurrent": 4}}`: false} {
+		const moved, turns = `{"api": {"port": 8001}}`, `{"node": {"max_concurrent": 4}}`
+		for _, steps := range [][]string{{moved, turns}, {turns}} {
 			a.settingsFile = reachable(t, "")
-			for _, check := range []bool{true, false} {
-				c := changes(patch)
-				c.Check = check
-				said, err := b.FleetNodes().Change(t.Context(), "node-a", c)
-				if err != nil || said.NeedsKeeping != needs {
-					t.Errorf("%s (only checked: %v) is answered %+v (%v), want that it has to be kept: %v", patch, check, said, err, needs)
+			needs := steps[0] == moved
+			for _, patch := range steps {
+				for _, check := range []bool{true, false} {
+					c := changes(patch)
+					c.Check = check
+					said, err := b.FleetNodes().Change(t.Context(), "node-a", c)
+					if err != nil || said.NeedsKeeping != needs {
+						t.Errorf("%s (only checked: %v) is answered %+v (%v), want that it has to be kept: %v", patch, check, said, err, needs)
+					}
 				}
-			}
-			if last := becameOf(t, a.settingsFile, "node-a"); last.NeedsKeeping != needs {
-				t.Errorf("%s lies there as %+v, want that it has to be kept: %v", patch, last, needs)
+				if last := becameOf(t, a.settingsFile, "node-a"); last.NeedsKeeping != needs {
+					t.Errorf("%s lies there as %+v, want that it has to be kept: %v", patch, last, needs)
+				}
 			}
 		}
 	})
@@ -322,13 +332,13 @@ func TestANodeGoesBackFromAChangeThatNobodyKeeps(t *testing.T) {
 				f := &goingBack{toldFleet: newToldFleet()}
 				e, _ := f.working(t, "node-a")
 				f.e, e.askedMode, e.orders.pause = e, statelog.ModeSeal, func() time.Duration { return pause }
-				e.checkStart = func(ctx context.Context, file string) error {
+				s := onTrial(t, e, "api.port")
+				checkedBy(t, e, func(ctx context.Context, file string) error {
 					if f.broken.Load() {
 						return wouldFail("no such key")(ctx, file)
 					}
 					return nil
-				}
-				s := onTrial(t, e, "api.port")
+				})
 				if tc.first != nil {
 					tc.first(t, f)
 				}

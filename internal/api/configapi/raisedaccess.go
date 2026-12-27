@@ -13,6 +13,7 @@ import (
 // ([RefusedChange.Detail]): the integration by its name and what would be
 // raised there, in its vendor's own words where the vendor fixes them.
 type raisedAccess struct {
+	company       *config.Company
 	before, after map[string]*config.Role
 }
 
@@ -24,13 +25,13 @@ func raisedAccessOf(prior, next *config.Company) raisedAccess {
 		}
 		return out
 	}
-	return raisedAccess{before: byHandle(prior), after: byHandle(next)}
+	return raisedAccess{company: next, before: byHandle(prior), after: byHandle(next)}
 }
 
 // says is r in words, a clause with no full stop.
 func (a raisedAccess) says(r config.OrgRaise) string {
 	lane := seataccess.Lane(r.Lane)
-	name := seataccess.LaneName(lane)
+	name := seataccess.LaneNameIn(a.company, lane)
 	was, _ := seataccess.DesiredOf(a.before[r.Seat], lane)
 	now, _ := seataccess.DesiredOf(a.after[r.Seat], lane)
 	switch r.Kind {

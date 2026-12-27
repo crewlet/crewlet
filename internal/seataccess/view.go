@@ -125,7 +125,7 @@ func rowOf(answer Answer, handle string, lane Lane) (LaneView, Options, LaneAnsw
 			seat = s
 		}
 	}
-	if seat == nil || !lane.Valid() {
+	if seat == nil || !slices.Contains(LanesOf(answer.Kind), lane) {
 		return LaneView{}, Options{}, LaneAnswer{}, false
 	}
 	var offer Options
@@ -135,7 +135,7 @@ func rowOf(answer Answer, handle string, lane Lane) (LaneView, Options, LaneAnsw
 		}
 	}
 	la := seat.Lanes[lane]
-	title := LaneName(lane)
+	title := answer.laneName(lane)
 	want, have := la.Desired, la.Observed
 	out := LaneView{Kind: answer.Kind, Lane: lane, Integration: title, Handle: seat.Handle,
 		Name:   SeatRef{Handle: seat.Handle, Name: seat.Name}.Label(),

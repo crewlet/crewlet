@@ -615,8 +615,8 @@ type opSpec struct {
 	// attempt is a git write's attempt on one Gitlet node FOR ITS ARGUMENTS
 	// ([op.attemptBy]) — an engine write's, which follows its kind's build
 	// (Timing.GitWriteAttemptFor) — a caller check's [CallerAttempt]
-	// ([op.checksACaller]) or a way-in write's [WayInAttempt]
-	// ([op.byTheWayIn]), and nil for every operation whose attempt is its
+	// ([op.checksACaller]), another short read's ([op.waitsAtMost]) or a
+	// way-in write's [WayInAttempt] ([op.byTheWayIn]), and nil for every operation whose attempt is its
 	// class's alone ([Router.wholeAttempt]).
 	attempt func(args any, t Timing) time.Duration
 }
@@ -674,7 +674,13 @@ func (o op[A, R]) attemptBy(of func(A, Timing) time.Duration) op[A, R] {
 // checksACaller declares a read a request waits on before it is admitted: it
 // waits [CallerAttempt] on one node, not a whole read's attempt.
 func (o op[A, R]) checksACaller() op[A, R] {
-	o.spec.attempt = func(_ any, t Timing) time.Duration { return min(t.ReadAttempt, CallerAttempt) }
+	return o.waitsAtMost(CallerAttempt)
+}
+
+// waitsAtMost declares a read that waits attempt on one node, where a whole read's attempt
+// would leave its caller's deadline no time for a second node.
+func (o op[A, R]) waitsAtMost(attempt time.Duration) op[A, R] {
+	o.spec.attempt = func(_ any, t Timing) time.Duration { return min(t.ReadAttempt, attempt) }
 	return o
 }
 

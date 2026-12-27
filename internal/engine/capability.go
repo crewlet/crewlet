@@ -266,7 +266,7 @@ func (e *Engine) capabilityInputOf(ctx context.Context, cfg *config.Company, o *
 	in := capability.Input{Company: cfg, Handle: handle,
 		Observed: map[seataccess.Lane]seataccess.Observed{}, Words: map[seataccess.Lane]capability.Words{}}
 	var kinds []integration.Kind
-	for _, kind := range integration.Kinds {
+	for _, kind := range seataccess.KindsIn(cfg) {
 		if cfg.SeatAccessConnected(string(kind)) {
 			kinds = append(kinds, kind)
 		}

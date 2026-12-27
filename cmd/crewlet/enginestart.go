@@ -74,18 +74,32 @@ func (s *engineStart) comesBack(log *slog.Logger) {
 	}
 }
 
-// follow keeps the settings that this start tries once the engine is at work with them. Where that takes somebody, it is
-// theirs to do ([engineStart.keep]), and goBack is to have the node restart where nobody has in time.
-func (s *engineStart) follow(ctx context.Context, atWork <-chan struct{}, goBack func(context.Context), log *slog.Logger) {
+// triesSettings is the engine of a start, as one that tries changed settings is followed ([engine.Engine]).
+type triesSettings interface {
+	AtWork() <-chan struct{}
+	MayShutOut(ctx context.Context, settings []string) bool
+	GoBack(ctx context.Context)
+}
+
+// follow keeps the settings that this start tries once the node is at work with them. Where that takes somebody, it is
+// theirs to do ([engineStart.keep]), and e goes back where nobody has in time.
+func (s *engineStart) follow(ctx context.Context, e triesSettings, log *slog.Logger) {
 	select {
 	case <-ctx.Done():
 		return
-	case <-atWork:
+	case <-e.AtWork():
 	}
 	if !s.file.isAtWork() {
 		return
 	}
-	if !s.file.change.NeedsKeeping {
+	// WHETHER IT TAKES SOMEBODY IS JUDGED AGAIN, by who takes requests now: a node that was stopped tries the change
+	// whenever it is started, and the others may be gone by then. What was said of it as it was made stands.
+	change := s.file.change
+	takes := change.NeedsKeeping || e.MayShutOut(ctx, change.Settings)
+	if ctx.Err() != nil {
+		return
+	}
+	if !takes {
 		if err := s.keep(); err != nil {
 			log.Error("settings_change_not_settled", "error", err.Error(),
 				"detail", "the node is at work with its changed settings, and that couldn't be written down, so its "+
@@ -94,11 +108,14 @@ func (s *engineStart) follow(ctx context.Context, atWork <-chan struct{}, goBack
 		}
 		return
 	}
+	if !s.file.awaitsKeeping() {
+		return
+	}
 	select {
 	case <-ctx.Done():
 	case <-time.After(engine.NodeReturnWait()):
 		if s.file.unkept() {
-			goBack(ctx)
+			e.GoBack(ctx)
 		}
 	}
 }

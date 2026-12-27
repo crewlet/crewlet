@@ -36,9 +36,10 @@ func TestADefaultToolLevelChangeIsTold(t *testing.T) {
 
 // largestSnapshot is every lane granted with lists and words far past what
 // any company document holds: names and notes past their bounds, a scope of a
-// thousand long entries with long labels in a three-byte script, hundreds of
-// tool servers with hundreds of tools at each level, and more policies and
-// setup steps than a company keeps, each at its longest.
+// thousand long entries with long labels in a three-byte script, as many
+// connected modules as a company may have, hundreds of tool servers with
+// hundreds of tools at each level, and more policies and setup steps than a
+// company keeps, each at its longest.
 func largestSnapshot(scopeTail string) Snapshot {
 	long := func(prefix string, n int) string { return prefix + strings.Repeat("வ", n) }
 	quoting := strings.Repeat(`"\`, 300)
@@ -74,6 +75,14 @@ func largestSnapshot(scopeTail string) Snapshot {
 		}
 		s.Integrations = append(s.Integrations, in)
 		s.NotGranted = append(s.NotGranted, string(lane))
+	}
+	s.Names = map[string]string{}
+	for i := range config.MaxConnections {
+		name := fmt.Sprintf("%s_%03d", strings.Repeat("m", 36), i)
+		s.Integrations = append(s.Integrations, Integration{Kind: name, Lane: name, On: true, Shared: true,
+			Tool: string(seataccess.ToolBuiltin)})
+		s.NotGranted = append(s.NotGranted, name)
+		s.Names[name] = strings.Repeat("வ", 40) + " (" + name + ")"
 	}
 	for i := range 300 {
 		ts := ToolServer{Server: fmt.Sprintf("%s-%03d", long("server", 200), i),

@@ -5,6 +5,7 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	"strings"
 	"sync"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -17,6 +18,19 @@ import (
 //
 //go:embed desk.yaml
 var Desk string
+
+// Silent is the desk without its webhook, and without what only that uses.
+func Silent() string {
+	before, rest, _ := strings.Cut(Desk, "\nwebhook:\n")
+	_, tools, _ := strings.Cut(rest, "\ntools:\n")
+	var kept []string
+	for line := range strings.Lines(before) {
+		if key := strings.TrimSpace(line); !strings.HasPrefix(key, "triage:") && !strings.HasPrefix(key, "signing_secret:") {
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(kept, "") + "\ntools:\n" + tools
+}
 
 // Digest is what a document pins the desk's package by.
 const Digest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"

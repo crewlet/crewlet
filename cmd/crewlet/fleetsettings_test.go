@@ -127,11 +127,11 @@ func TestANodesSettingsArePrinted(t *testing.T) {
 				"node.roles  [\"data\"]  -roles\n" +
 				"node.id     node-b    CREWLET_NODE_ID\n\n" +
 				"Every other setting is at its default, which -all lists.\n"},
-		{[]string{"-all"}, `{"node": "node-b", "file": "/srv/b.yaml", "effective": [{"path": "node.owner", "value": "",
+		{[]string{"-all"}, `{"node": "node-b", "file": "/srv/b.yaml", "effective": [{"path": "node.managed_by", "value": "",
 			"from": "somewhere new"}], "refusal": {"detail": "Ansible writes it.", "hint": "Ask Ansible."}}`, "",
 			"node-b reads /srv/b.yaml as it starts.\n\n" +
-				"SETTING     VALUE  FROM\n" +
-				"node.owner  \"\"     somewhere new\n\n" +
+				"SETTING          VALUE  FROM\n" +
+				"node.managed_by  \"\"     somewhere new\n\n" +
 				"Crewlet can't change that file for you. Ansible writes it. Ask Ansible.\n"},
 		{nil, `{"node": "node-b", "file": "/srv/b.yaml", "effective": [], "refusal": null}`, "?defaults=false",
 			"node-b reads /srv/b.yaml as it starts.\n\n" +
@@ -189,7 +189,7 @@ func TestEveryFlagThatGivesASettingIsSaidTo(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := flags.settingsFile(file)
+		s := flags.settingsFile(file, "", true)
 		held, err := config.InForce(s.File.Text(), nil, s.Flags, s.Over)
 		if err != nil {
 			t.Fatal(err)

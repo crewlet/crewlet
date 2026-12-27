@@ -21,7 +21,7 @@ import (
 func (a *SeatAccessAPI) Identity(ctx context.Context, q setupapi.AccessQuery, handle string,
 	lane seataccess.Lane, ask seataccess.IdentityAsk, by iam.Actor) (seataccess.IdentityCheck, error) {
 
-	vendor, ok := seataccess.Lookup(q.Kind)
+	vendor, ok := seataccess.VendorOf(q.Company, q.Kind)
 	if !ok {
 		return seataccess.IdentityCheck{}, setupapi.ErrNoIdentity
 	}

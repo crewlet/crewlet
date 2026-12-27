@@ -1011,11 +1011,6 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	if err != nil {
 		return sandbox.RunHandle{}, err
 	}
-	// AND WHAT ITS SCRIPT WILL HOLD OF THE HOME JUDGED NOW, WriteConfig having
-	// written what names it, while a refusal still fails the launch.
-	if err = r.homeHoldable(ctx, box, req, paths); err != nil {
-		return sandbox.RunHandle{}, err
-	}
 	if err = writeRelayWirings(ctx, box, paths, req); err != nil {
 		return sandbox.RunHandle{}, err
 	}
