@@ -72,8 +72,12 @@ type page struct {
 	open   []opened // the elements that are open, as far as the tags tell
 	tables int      // how many of them are tables
 	sheets int      // how many styles were read
-	// held is how many elements such as font the parser may still open anew, and room how
-	// many it may. The first unsure ones of open began before an end that skipped others.
+
+	// The parser keeps a list of the elements such as <font> that were not ended in their
+	// turn, and opens all of them anew in every paragraph. held is how long that list can be
+	// by now, and room how long it may be, so that the tree stays below maxNodes. An element
+	// may be on it even when it was ended, if that was out of turn: that can be so for the
+	// first unsure ones of open.
 	held, room, unsure int
 }
 

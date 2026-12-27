@@ -35,8 +35,8 @@ const (
 	// of its address. The copy counts them in the order that it has them in.
 	linkMark = markOpen + "link "
 	// maxLink is how long one may be: the most that Internet Explorer opened, which whoever
-	// makes links still goes by. In 1,200 real pages the longest has 2,700
-	// characters, and 99 in 100 have at most 360.
+	// makes links still goes by. In 1,200 real pages 99 of 100 have none of more than 360
+	// characters, and the longest has 2,700.
 	maxLink = 2_048
 	// maxLinks is how much of the copy the addresses take, a hundred of the usual ones.
 	// Behind them a link is named by its host.

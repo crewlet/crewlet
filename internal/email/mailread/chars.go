@@ -107,8 +107,8 @@ func cleaned(text string) (seen string, odd oddity) {
 }
 
 // isDrawn is whether a character can be drawn in the ways that how, a variation selector,
-// chooses between: an emoji and what becomes one, or, for the later selectors, one
-// of the letters that Chinese and Japanese share.
+// chooses between: an emoji and what becomes one, or, for the later selectors, one of the
+// letters that Chinese and Japanese share.
 func isDrawn(c, how rune) bool {
 	if how >= 0xe0100 {
 		return unicode.Is(unicode.Han, c)

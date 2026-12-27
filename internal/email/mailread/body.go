@@ -148,7 +148,7 @@ func (r *reader) data(p *part) []byte {
 		return data
 	}
 	if p.read = true; !clean {
-		r.sign(SignBrokenPart, 1, "a part with signs that its encoding does not have")
+		r.sign(SignBrokenPart, 1, "a part with characters that its encoding does not have")
 	}
 	return data
 }
@@ -177,7 +177,7 @@ func statedSet(page []byte) string {
 // compare counts the texts beside a page that say other things than it does. Where the
 // page has no words, as one that is a picture, a text beside it is shown as well.
 func (r *reader) compare(s *sheet, others []*part) {
-	if r.broken != "" || s.left > 0 {
+	if r.broken != "" || s.left > 0 { // what was not read may say the same, and the copy says that it is missing
 		return
 	}
 	said := map[string]bool{}

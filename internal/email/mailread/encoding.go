@@ -203,8 +203,9 @@ func (p *part) decoded() (data []byte, clean bool) {
 	return p.raw, false // RFC 2045, section 6.4: to be taken as bytes
 }
 
-// fromBase64 reads base64 as mail programs do: a character that it does not have is passed over, and
-// what stands behind the padding, as where two texts were put together, is read as well.
+// fromBase64 reads base64 as mail programs do: a character that it does not have is passed
+// over, and what stands behind the padding, as where two texts were put together, is read as
+// well.
 func fromBase64(raw []byte) (data []byte, clean bool) {
 	data = make([]byte, 0, len(raw)/4*3+3)
 	clean = true
