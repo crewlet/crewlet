@@ -128,7 +128,12 @@ func TestOneAgentsWrongAnswerIsItsOwn(t *testing.T) {
 // without any is that agent's failure, and never shown as what it has.
 func TestAnAccountHasNothingTheDefinitionHasNot(t *testing.T) {
 	levelled := strings.NewReplacer("    scope: {label: Projects, one: project, empty: every project}\n", "",
-		"    grants: {whole: every project it reaches, account: the whole account}\n", "").Replace(moduletest.Robots)
+		`    grants:
+      whole: every project it reaches
+      account: the whole account
+      permission: a permission of the robot's, such as logs.read
+      refusal: 403 and the name of the permission
+`, "").Replace(moduletest.Robots)
 	for what, said := range map[string]string{"scope": `"scope":["p1"]`, "grants": `"grants":[{"permission":"logs"}]`} {
 		b := benchOf(t, []byte(levelled))
 		b.program[string(DoAccounts)] = says(`{"agents":{"bob":{"there":true,"on":true,"id":"a",`+said+`}}}`, nil)

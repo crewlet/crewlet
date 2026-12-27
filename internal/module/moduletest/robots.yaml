@@ -26,7 +26,11 @@ agent:
       - {value: build, label: Build, note: Starts builds.}
       - {value: admin, label: Admin, note: Manages members., administers: true}
     scope: {label: Projects, one: project, empty: every project}
-    grants: {whole: every project it reaches, account: the whole account}
+    grants:
+      whole: every project it reaches
+      account: the whole account
+      permission: a permission of the robot's, such as logs.read
+      refusal: 403 and the name of the permission
     rotates: true
     changes:
       create:

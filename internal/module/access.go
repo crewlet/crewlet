@@ -57,6 +57,12 @@ type Grants struct {
 	// where one for the whole connection does.
 	Whole   string
 	Account string
+
+	// Permission is what an agent asks for one by ("a permission group, such as
+	// `Origin Write`"), and Refusal how the vendor says that it lacks one. Where they
+	// are empty the engine says both in general words.
+	Permission string
+	Refusal    string
 }
 
 // ChangeStep is one step of a change, as a person reads it before it is taken.
@@ -213,6 +219,9 @@ func (a at) access() *Access {
 			v.object(keys{
 				"whole":   func(v at) { g.Whole = v.phrase(maxLabel) },
 				"account": func(v at) { g.Account = v.phrase(maxLabel) },
+
+				"permission": func(v at) { g.Permission = v.phrase(maxHint) },
+				"refusal":    func(v at) { g.Refusal = v.phrase(maxHint) },
 			}, "whole", "account")
 			v.asks()
 			acc.Grants = g
