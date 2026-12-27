@@ -37,9 +37,9 @@
 //
 // # Links
 //
-// [Links] finds the addresses in a text that a program would open. No two mail programs agree
-// on what a link is, so where in doubt it is one: whoever asks wants to know where a reader may
-// end up, and a link that one part of the engine passes over is one that no part looked at.
+// [Links] finds the addresses in a text that a program would open. Mail programs differ in what
+// they make a link of, so where in doubt it is one: whoever asks wants to know where a reader
+// may end up, and a link that one part of the engine passes over is one that no part looked at.
 // [Link.Key] is the same for all ways to write one address, and different where a server could
 // tell two apart.
 package mailtext
