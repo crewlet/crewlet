@@ -241,10 +241,12 @@ sweep, which nothing certifies and which owes nobody a complete answer, ends a
 pass that goes quiet the same way and sweeps the rest on its next tick.
 
 The **watches** the store hands its callers all begin with exactly this
-listing. Two follow a family of records, through one implementation: the
-[seat pauses](agent-runtime.md#pausing-a-seat) every node follows, and the
-`chat reads` every node serving sockets pushes to a seat's own tabs from. The
-third follows one
+listing. Three follow a family of records, through one implementation: the
+[seat pauses](agent-runtime.md#pausing-a-seat) every node follows, the
+`chat reads` every node serving sockets pushes to a seat's own tabs from, and
+the seat access ledger, from which every node knows
+[who each agent is at an app](event-system.md#a-modules-event-wakes-agents). The
+fourth follows one
 [executor](code-sandbox.md#durability-completion-and-observability)'s record,
 its listing over that record's key alone: the node serving the executor's tool
 bridge opens it for the turn's notes. A first answer is

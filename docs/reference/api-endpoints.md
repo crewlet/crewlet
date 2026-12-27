@@ -1274,9 +1274,9 @@ landed would hand back the first attempt's record (whose secret was shown to
 nobody) beside this attempt's value, a token that verifies against nothing. A
 mint answered `unknown` is retried as a new mint, and the one that may have
 landed is a token nobody holds, which expires. So its `503` carries
-`"outcome": "unknown"` and the `op_id` (which finds the attempt in the trail),
-and its `detail` says to mint again, not to send the `op_id` back as every other
-unknown here does.
+`"outcome": "unknown"`, the `op_id` (which finds the attempt in the trail) and
+the `credential` to revoke should the token be listed, and its `detail` says to
+mint again, not to send the `op_id` back as every other unknown here does.
 
 Presented as `Authorization: Bearer cwl_pat_…`, the token acts as its owner (a
 person's seat, or a service account's where bound to one) carrying the grants it
@@ -1958,6 +1958,23 @@ cleared, secrets, oauth}`, where `removed` is the server's name and `cleared` is
 Assistant never takes it, so it may remove a server and never its values),
 `412 version_moved` (the server changed since its `ETag`),
 `422 validation_error` and `400 summary_required`.
+### `/modules`: integrations from outside the engine (auth-gated)
+
+What the company installed is [`modules`](../getting-started/configuration.md#modules) in its settings, so installing, updating and removing one is a `PATCH /config`. These routes say what there is to install.
+
+| Method | Path | Needs | Answer |
+|---|---|---|---|
+| `GET` | `/modules` | `config.read` | `{modules}`: every installed module, by name, each with its `logo`, `readme` and `licence` as `/modules/store` answers them; empty on a node that runs no company |
+| `GET` | `/modules/store` | `config.read` | What there is to install: `{off, problem, read_at, modules}`. `off` is a node that reads no list: [`modules.store`](../getting-started/configuration.md#modules) is `none`, or its engine ships no key to check one with; `problem` is why there is no list, or why the one shown is not the newest. A module is `{name, title, summary, category, publisher, logo, readme, licence, newest}`: `logo` is an SVG file, to be shown as an image only, `readme` is Markdown, and `newest` is `{version, source, digest, published, format, asks}`, null where every version needs a newer engine |
+| `POST` | `/modules/look` | `config.write` | The body is `{"name": "stripe"}`, a module of the store, or `{"address": "ghcr.io/acme/crewlet-stripe:2.1.0"}`, and beside either `"as"`, the name to install it under, if not its own. The node fetches the package from its public registry and answers an offer. An address without a version is the highest one that is three plain numbers |
+| `POST` | `/modules` | `config.write` | The body is the package file, at most 32 MiB, and `?as=` the name to install it under, if not its own. The node checks the file, has the company keep it, and answers an offer |
+
+A module is `{name, title, summary, category, source, version, digest, asks, connections}`, `source` empty for one added as a file and `connections` the names it is connected under. It can't be removed while it has one. `asks` is what it asks of the company, every list always present: `hosts` it sends requests to; `secrets` as `{name, label, agents}`, `agents` true where each agent has its own; `box`, the names of the variables and files it puts in an agent's box; `events` as `{did, told, wakes}`, what wakes agents and every sentence they are told with it (`wakes` stands for the deliveries it takes and whom each wakes, to compare two versions by); `tools` as `{name, about, writes}`; and `servers`, the vendor tool servers it connects agents to.
+
+An offer is `{module, installed, new, reworded, stale, needed}`: `installed` is the version installed under the same name, or null, and `new` is what `module` asks for that `installed` does not: something it can newly do or reach, or a tool that read before and writes now. Changed words are not in it but in `reworded`, as `{of, was, now}`. `stale` and `needed` are answers to the module's form, each `{connection, agent, setting, label}` with `agent` the handle of the agent whose answer it is, or empty for the company's: a `stale` one is not taken by this version and has to leave the settings in the same change, and a `needed` one is missing, so the module does not work until somebody fills it in. To install it, write `source` (none for a file), `version` and `digest` under `modules.<name>`.
+
+Refusals: `422 module_unusable`, `detail` saying what is wrong with the package or why it could not be fetched; `503 unavailable` with a `Retry-After` when the object store did not take a file.
+
 ### `/secrets/*` — the company's credentials (auth-gated)
 
 Every `/secrets/*` and `/setup/*` route takes `admin`, reads included: the listing alone says which credentials a company holds and when each last changed. Every node serving the API serves them, because every node opens the fleet's [coordination store](../concepts/coordination.md) that holds the rows.
@@ -2865,6 +2882,28 @@ A connection to a [module](../getting-started/configuration.md#modules) the comp
 - **`kept`** are the values the engine keeps for the connection that nobody typed: a secret it made (`made`), which a person may have to paste at the app, and what the app answered with. `secret_name` is the name each is sealed under, and `value` is what it holds where that is no secret. A secret is read like any other, never here.
 - **Its form always has the hidden field `connection.module`**, the module it is to. Sending that alone makes the connection, with every answer still to come: some apps show their key only once they have the address and the secret above.
 
+**Each agent has a form of its own**, where the module has anything for each agent: something it asks, a value the engine keeps, an address its events arrive at. `seats` then lists every agent, those that are off too:
+
+```json
+{
+  "handle": "sre", "name": "SRE", "enrolled": true, "present": false, "satisfied": false,
+  "detail": "Fill in its \"Personal token\"",
+  "requirements": [
+    {"field": "connection.enabled", "kind": "toggle", "hidden": true, "default": "true", "present": true},
+    {"field": "token", "label": "Personal token", "kind": "secret", "required": true,
+     "secret_name": "MODULE_STRIPE__TOKEN__SRE", "sealed_only": true, "present": false}
+  ],
+  "module": {"steps": [], "announce": [], "kept": []}
+}
+```
+
+- **`enrolled`** says the agent is on. **`detail`** is what is left to fill in for one that is, and `agents_waiting` lists it until nothing is.
+- **`sealed_only`** marks an agent's own secret. The document never names it: it is sealed under its `secret_name`, and a `${VAR}` in its place is refused. A save of nothing else changes no setting, so it works where [the operator writes the document](#each-agents-access-to-an-integration) too.
+- **A save for an agent turns it on**, unless it sends `"connection.enabled": "false"`. The engine then signs in as the agent at once, and [the agent's access](#each-agents-access-to-an-integration) says who it is at the app, or why the app refuses it. An agent that is turned off has its secrets deleted.
+- **`module`** holds the agent's own `steps`, `announce` and `kept`.
+
+[`verify`](#checking-a-credential-before-it-is-stored) with a `seat` signs in as that agent, and its fact `Signs in as` names the account.
+
 **A second account at the same app is a second connection, under a name you choose.** Until it's made, ask for it with the module it is to: `?module=stripe` on `GET /setup/integrations/stripe_eu` answers the module's empty form, and the same on its `verify`, `settings` and `inputs` tests and saves it under that name. A name that is taken or can't be one is `400 validation_error` at `integrations.<name>`. Leave `module` out once the connection is there.
 
 A module whose package this node hasn't read yet is `503 unavailable`, naming it. A name that is neither an integration's nor a module's is `404 unknown_kind`.
@@ -3018,6 +3057,10 @@ removing. It covers each seat's own credential too (the token a pass minted
 under the name the seat's `mcp_env` points at, Atlassian's address slot beside
 it, Slack's per-seat bot token and signing secret). The dashboard shows the
 list rather than closing.
+
+> **A connection to a module takes what was kept for it along**: the secrets the
+> engine made and every agent's own are deleted, so only the company's own are
+> named. A forced disconnect deletes nothing and names them all.
 
 > **A credential a sibling surface still reads is not on the list.** Jira and
 > Confluence normally share one seat credential (one Atlassian API token per
@@ -3338,6 +3381,8 @@ Every integration that has an account or credential per agent (Slack, Atlassian 
 
 A lane is the block's key: `atlassian` has two, `jira` and `confluence`, over one account per agent; every other integration has one named after itself. Jira and Confluence asked for by their own names answer `404 no_seat_access`.
 
+A connection to an [installed module](#an-installed-modules-connection) answers here too, under the connection's name. Its one lane is on or off and has no levels. The engine makes no account at the app: a person fills in what the agent signs in with, on the agent's own form, and the account is whoever that signs in as. Two agents can't sign in as the same one.
+
 The agent's credential is never in the document or a request. The engine seals it under a name it derives for the seat (`DATADOG_APP_KEY_SRE`, `GITLAB_TOKEN_SRE`), binds it to the integration's tool server itself, and answers the name and when it was minted, never the value.
 
 **`GET /setup/integrations/{kind}/access`** answers the tab:
@@ -3345,6 +3390,7 @@ The agent's credential is never in the document or a request. The engine seals i
 ```json
 {
   "kind": "datadog",
+  "name": "Datadog",
   "revision": "01J9...",
   "syncing": false,
   "last_sync_at": "2026-10-29T17:02:11Z",
@@ -3382,7 +3428,7 @@ Each seat lane's `tool` says whether the agent can use its credential through a 
 
 - `live`.
 - `waiting`: a server reads it and it is not sealed yet.
-- `builtin`: Jira and Confluence, whose credential the engine's own tools read, and SSH, whose tools are the engine's own `ssh_read` and `ssh_operate`.
+- `builtin`: Jira and Confluence, whose credential the engine's own tools read, SSH, whose tools are the engine's own `ssh_read` and `ssh_operate`, and a connection to a module, whose tools the engine offers.
 - `no_server`: no server the company declares reads it.
 - `server_off`: every server that reads it is turned off (`enabled: false`).
 - `off`: the seat or its account is off.
@@ -10994,7 +11040,7 @@ It is `null` for a surface nothing ever arrives from, which differs from `false`
 
 Health failures such as a revoked bot token or a mis-pasted webhook secret are invisible here: rejected deliveries are never written to the event store (verification runs before the row is logged), so a signature mismatch leaves no trace except the provider's own delivery UI.
 
-**A connection to an installed module has a row of its own**, under the connection's name, with the module's `module` (its name under `modules`), `title` and `version`. Its `inbound_path` and `routes` follow the module's webhook, `null` for a module without one, and `{handle}` stands in the path where each agent has an address of its own. A node that hasn't read the module's package yet answers the row without `title` and `version`.
+**A connection to an installed module has a row of its own**, under the connection's name, with the module's `module` (its name under `modules`), `title` and `version`. Its `inbound_path` and `routes` follow the module's webhook, `null` for a module without one, and `{handle}` stands in the path where each agent has an address of its own. A secret the engine makes, a vendor brings or an agent holds is in no document, so `secret_present` is then whether this node holds one that can check a delivery, for an address per agent any one agent's. A node that hasn't read the module's package yet answers the row without `title` and `version`.
 
 **Health is deliberately not inferred.** An idle Slack and a 401-ing Slack are indistinguishable in the event store, so silence is reported as "no traffic seen", never healthy, never down. `traffic_known` is `false` when this node could not read the event log at all, so the zeros are absence of measurement rather than measurement of absence.
 

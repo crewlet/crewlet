@@ -367,6 +367,21 @@ var contract = []Entry{
 	{"MODEL_CREDENTIAL_BUDGET_SECONDS", ReadScalar, "internal/api/llmapi.TestTheModelsScreenWaitsAsLongAsTheEngineWorks"},
 	{"MODEL_RETRY_BUDGET_SECONDS", ReadScalar, "internal/api/llmapi.TestTheModelsScreenWaitsAsLongAsTheEngineWorks"},
 
+	// modules.ts
+	{"ModuleCategory", ReadUnion, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"ModuleSecret", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"ModuleEvent", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"ModuleTool", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"ModuleAsks", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"ModuleRow", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"ModulesAnswer", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"ModuleRewording", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"ModuleAnswer", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"ModuleOffer", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"StoreVersion", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"StoreModule", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"StoreAnswer", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+
 	// config.ts
 	{"ENTITY_KINDS", ReadLiteral, "internal/api/configapi.TestEntityKindsMatchTheClient"},
 	{"BUDGET_WINDOWS", ReadLiteral, "internal/config.TestTheBudgetEditorOffersExactlyTheEnginesWindows"},
@@ -473,6 +488,7 @@ var contract = []Entry{
 	{"SetupToolState", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 	{"SetupModule", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 	{"SetupKept", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
+	{"SetupSeatModule", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 	{"SetupSeatState", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 	{"SetupSSHServers", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 	{"SetupSSHServer", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},

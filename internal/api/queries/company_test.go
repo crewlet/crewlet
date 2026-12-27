@@ -1448,9 +1448,10 @@ func TestIntegrationsListsTheCompanysModules(t *testing.T) {
 		t.Fatal("a package no node has was read")
 	}
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
-		Company:   companySource(t, cfg),
-		Routed:    func(context.Context) []string { return []string{"desk_eu"} },
-		Converges: func(kind integration.Kind) bool { return kind == "desk_eu" },
+		Company:    companySource(t, cfg),
+		Routed:     func(context.Context) []string { return []string{"desk_eu"} },
+		Verifiable: func(context.Context) []string { return []string{"desk_eu"} },
+		Converges:  func(kind integration.Kind) bool { return kind == "desk_eu" },
 		Reconciles: func(context.Context) []integration.State {
 			return []integration.State{{Kind: "desk_eu", Module: "desk", Endpoint: "https://crewlet.example.com",
 				Report: integration.Report{Phase: integration.PhaseReady}, Outcome: integration.OutcomeSettled}}
@@ -1466,6 +1467,7 @@ func TestIntegrationsListsTheCompanysModules(t *testing.T) {
 	}
 	for key, want := range map[string]any{
 		"module": "desk", "title": "Acme Desk", "version": "1.0.0", "inbound_path": "/webhooks/desk_eu", "routes": true,
+		"secret_present": true, "secret_usable": true,
 	} {
 		if got := rows["desk_eu"][key]; got != want {
 			t.Errorf("the connection's %s is %v, want %v", key, got, want)
@@ -1484,6 +1486,45 @@ func TestIntegrationsListsTheCompanysModules(t *testing.T) {
 		"desk": "not_in_use", "desk_eu": "connected", "unread": "connected",
 	}; !maps.Equal(tools, want) {
 		t.Errorf("the modules roll up as %v, want %v", tools, want)
+	}
+}
+
+// A MODULE'S SECRET IS SAID AS EVERY OTHER'S IS: one the document holds is
+// present once it is written there, whether or not it resolved, and one the
+// engine makes is present once the node holds it.
+func TestAModulesDeliverySecretIsSaidWhereItStands(t *testing.T) {
+	t.Parallel()
+	inDocument := strings.NewReplacer(
+		"    signing_secret: {secret: true, make: token}\n", "",
+		`secret: "{company.signing_secret}"`, `secret: "{company.key}"`).Replace(moduletest.Desk)
+	for name, c := range map[string]struct {
+		file, settings  string
+		verifiable      []string
+		present, usable any
+	}{
+		"made, and held":             {moduletest.Desk, "{}", []string{"desk"}, true, true},
+		"made, and not held":         {moduletest.Desk, "{}", []string{}, false, false},
+		"made, and nobody can say":   {moduletest.Desk, "{}", nil, nil, nil},
+		"written, and resolved":      {inDocument, `{key: "${DESK_KEY}"}`, []string{"desk"}, true, true},
+		"written, and unset":         {inDocument, `{key: "${DESK_KEY}"}`, []string{}, true, false},
+		"asked for, and not written": {inDocument, "{}", []string{}, false, false},
+		"of no use":                  {moduletest.Silent(), "{}", []string{}, nil, nil},
+	} {
+		cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed +
+			"integrations: {desk: {settings: " + c.settings + "}}\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: c.file}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		row := rowsOf(t, asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
+			Company: companySource(t, cfg), Verifiable: func(context.Context) []string { return c.verifiable },
+		}, "integrations", nil))["integrations"])[0]
+		if row["secret_present"] != c.present || row["secret_usable"] != c.usable {
+			t.Errorf("a secret %s: present %v, usable %v; want %v and %v", name,
+				row["secret_present"], row["secret_usable"], c.present, c.usable)
+		}
 	}
 }
 

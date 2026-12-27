@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
 // stripeDefinition is a module with a secret and something that is none in both
@@ -150,6 +152,54 @@ roles:
 	}
 }
 
+// AN AGENT IS TURNED ON WHERE THERE IS SOMETHING FOR IT, a form of its own or a
+// tool. One that is off may stand anywhere: an update that takes both away
+// leaves it so.
+func TestAnAgentIsOnWhereAModuleHasSomethingForIt(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		form, tool, on bool
+		want           []string
+	}{
+		"a form":                 {form: true, on: true},
+		"a tool":                 {tool: true, on: true},
+		"nothing":                {on: true, want: []string{"roles[0].integrations.stripe"}},
+		"nothing, and it is off": {},
+	} {
+		d := stripeDefinition()
+		if !tc.form {
+			d.Agent = nil
+		}
+		if tc.tool {
+			d.Tools = []module.Tool{{Name: "refund"}}
+		}
+		c := withModules(t, stripe+fmt.Sprintf("integrations: {stripe: {}}\nroles: [{name: Ada, integrations: {stripe: {enabled: %t}}}]\n", tc.on))
+		if err := c.AttachModules(t.Context(), packages{stripeDigest: d}); err != nil {
+			t.Fatal(err)
+		}
+		if got := moduleFaults(c.Validate()); !slices.Equal(got, tc.want) {
+			t.Errorf("with %s for it the agent is refused at %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+// AN INTEGRATION OF THE ENGINE'S OWN IS NEVER A CONNECTION, however its name is
+// written: none is read as one, and none is written in its place.
+func TestAnIntegrationOfTheEnginesOwnIsNoConnection(t *testing.T) {
+	t.Parallel()
+	var c config.Integrations
+	if err := json.Unmarshal([]byte(`{"expo": {}, "Slack": {}, "stripe": {}}`), &c); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Connections) != 1 || c.Expo == nil || c.Slack == nil {
+		t.Errorf("it reads as %+v", c)
+	}
+	c.Connections["slack"] = config.Connection{}
+	if out, err := json.Marshal(c); err == nil || !strings.Contains(err.Error(), "slack") {
+		t.Errorf("a connection is written over Slack: %s (%v)", out, err)
+	}
+}
+
 // A NAME CREWLET DOESN'T HAVE IS TAKEN FOR A MODULE'S, so what is wrong with a
 // misspelt one is its name, and the key beneath it is only where that shows.
 func TestAMisspeltIntegrationIsToldByItsName(t *testing.T) {
@@ -181,11 +231,11 @@ roles:
 	var told []string
 	for _, w := range c.AdvisoryWarnings() {
 		if strings.Contains(w.Path, "stripe") {
-			told = append(told, w.Path+": "+w.Message)
+			told = append(told, w.Path+" ("+w.Item+"): "+w.Message)
 		}
 	}
-	if len(told) != 2 || !strings.HasPrefix(told[0], "integrations.stripe.settings.secret_key: ") || !strings.Contains(told[0], "Secret key") ||
-		!strings.HasPrefix(told[1], "roles[0].integrations.stripe.settings.nickname: ") {
+	if len(told) != 2 || !strings.HasPrefix(told[0], "integrations.stripe.settings.secret_key (Secret key): ") ||
+		!strings.HasPrefix(told[1], "roles[0].integrations.stripe.settings.nickname (Nickname): ") {
 		t.Errorf("what is missing is told as %q", told)
 	}
 }
@@ -326,10 +376,13 @@ func TestAConnectionsKeptValuesAreRead(t *testing.T) {
 	if err := c.AttachModules(t.Context(), packages{stripeDigest: d}); err != nil {
 		t.Fatal(err)
 	}
+	kept := func(r config.Reference) bool {
+		return strings.HasPrefix(r.Name, "MODULE_") || strings.HasPrefix(r.Name, "CONNECTION_")
+	}
 	read := func() []string {
 		var out []string
 		for _, r := range c.VariablesRead() {
-			if strings.HasPrefix(r.Name, "MODULE_") {
+			if kept(r) {
 				out = append(out, r.Path+" "+r.Name)
 			}
 		}
@@ -337,9 +390,9 @@ func TestAConnectionsKeptValuesAreRead(t *testing.T) {
 	}
 	want := []string{
 		"integrations.stripe MODULE_STRIPE__SIGNING_SECRET",
-		"integrations.stripe_eu MODULE_STRIPE_EU__SIGNING_SECRET",
+		"integrations.stripe_eu CONNECTION_STRIPE_EU__STRIPE__SIGNING_SECRET",
 		"roles[0].integrations.stripe MODULE_STRIPE__TOKEN__ADA",
-		"roles[1].integrations.stripe_eu MODULE_STRIPE_EU__TOKEN__BOB",
+		"roles[1].integrations.stripe_eu CONNECTION_STRIPE_EU__STRIPE__TOKEN__BOB",
 	}
 	if got := read(); !slices.Equal(got, want) {
 		t.Errorf("the company reads\n%q\nwant\n%q", got, want)
@@ -349,7 +402,7 @@ func TestAConnectionsKeptValuesAreRead(t *testing.T) {
 	unread := connected(t, twoConnections, false)
 	names := unread.VariablesRead()
 	if !slices.ContainsFunc(names, func(r config.Reference) bool { return r.Name == "STRIPE_KEY" }) ||
-		slices.ContainsFunc(names, func(r config.Reference) bool { return strings.HasPrefix(r.Name, "MODULE_") }) {
+		slices.ContainsFunc(names, kept) {
 		t.Errorf("with the module unread the company reads %+v", names)
 	}
 }
@@ -366,6 +419,46 @@ func TestADisconnectedModuleIsOffForEveryAgent(t *testing.T) {
 	part := after.Roles[0].Integrations.Connections["stripe"]
 	if after.Roles[0].SeatAccessEnabled("stripe") || part.Settings["nickname"] != "ada-bot" {
 		t.Errorf("the agent's part is %+v", part)
+	}
+	if err := after.Validate(); err != nil {
+		t.Errorf("the company is refused after a disconnect: %v", err)
+	}
+}
+
+// A LIMIT HOLDS A CONNECTION'S TOOLS BACK as it does a server's: lifting one for
+// an agent that is on there is an administrator's to do, and a disconnect takes
+// each with it, or the company would be refused for it.
+func TestALimitOnAConnectionHoldsAndGoesWithIt(t *testing.T) {
+	t.Parallel()
+	const limited = twoConnections + `units:
+  - {name: Money, id: money, mcp_limits: {stripe: {tools: {refund: approve}}, stripe_eu: {enabled: false}},
+     roles: [{name: Cleo, integrations: {stripe: {enabled: true}}, mcp_limits: {stripe: {tools: {charge: blocked}}}},
+             {name: Dana, integrations: {stripe: {enabled: false}}, mcp_limits: {stripe: {tools: {charge: blocked}}}}]}
+`
+	before, lifted, after := connected(t, limited, true), connected(t, limited, true), connected(t, limited, true)
+	if err := before.Validate(); err != nil {
+		t.Fatalf("a limit on a connection is refused: %v", err)
+	}
+	for _, r := range lifted.Units[0].Roles {
+		delete(r.MCPLimits, "stripe")
+	}
+	delete(lifted.Units[0].MCPLimits, "stripe")
+	var widened []string
+	for _, w := range config.DiffOrg(before, lifted).Widened {
+		widened = append(widened, w.Seat+" "+w.Field())
+	}
+	if want := []string{"cleo mcp_limits.stripe.tools.charge", "cleo mcp_limits.stripe.tools.refund"}; !slices.Equal(widened, want) {
+		t.Errorf("lifted for everybody, the change widens %q, want %q", widened, want)
+	}
+
+	delete(after.Integrations.Connections, "stripe")
+	after.TurnOffDisconnected(before)
+	seats, units := after.DropDisconnectedLimits(before)
+	if !slices.Equal(seats, []string{"cleo", "dana"}) || !slices.Equal(units, []string{"money"}) {
+		t.Errorf("the disconnect took limits from the seats %q and the units %q", seats, units)
+	}
+	if left := after.Units[0].MCPLimits; len(left) != 1 || !left["stripe_eu"].Enabled.IsSet() {
+		t.Errorf("the other connection's limit is %+v", left)
 	}
 	if err := after.Validate(); err != nil {
 		t.Errorf("the company is refused after a disconnect: %v", err)
@@ -417,20 +510,75 @@ func TestAModulesReferencesAreFound(t *testing.T) {
 	}
 }
 
+// AN AGENT CALLS A CONNECTION'S TOOLS BY ITS NAME AND THEIRS, which every harness
+// has to take and which has to be nobody else's.
+func TestAConnectionsNameHasToSuitItsTools(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("r", 42) // with stripe_ the most any harness takes
+	const linearDigest = "sha256:" + "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	c := withModules(t, stripe+"  linear: {source: ghcr.io/acme/crewlet-linear, version: 2.1.0, digest: "+linearDigest+"}\n"+
+		"integrations: {stripe: {}}\n"+
+		"mcp_servers: [{name: ledger, url: \"https://ledger.example.com/mcp\"}]\n")
+	if err := c.AttachModules(t.Context(), packages{
+		stripeDigest: {Name: "stripe", Version: "2.1.0", Title: "Stripe", Tools: []module.Tool{{Name: "report"}, {Name: "eu_refund"}, {Name: long}}},
+		linearDigest: {Name: "linear", Version: "2.1.0", Title: "Linear", Tools: []module.Tool{{Name: "refund"}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, installed, says string }{
+		{"linear", "linear", ""},
+		{"stripe_us", "linear", ""},
+		{"stripe_eu", "linear", "stripe_eu and stripe would both give an agent a tool called stripe_eu_refund"},
+		{"ledger", "linear", "ledger is an MCP server too"},
+		{"crewlet", "linear", "a name the engine gives tools of its own"},
+		{"container", "linear", "a name the engine gives tools of its own"},
+		{"browser", "linear", "a name the engine gives tools of its own"},
+		{"stripey", "stripe", "Take a name of at most 6 characters"},
+	} {
+		var says string
+		for _, p := range config.Problems(c.CanConnect(tc.name, tc.installed)) {
+			says += p.Path + ": " + p.Message
+		}
+		if !strings.Contains(says, tc.says) || (says == "") != (tc.says == "") {
+			t.Errorf("connecting %s as %s says %q, want %q", tc.installed, tc.name, says, tc.says)
+		}
+	}
+	if err := c.ValidateAdmission(); err != nil {
+		t.Errorf("the connection whose longest tool just fits is refused: %v", err)
+	}
+	// THE BOUND IS THE HARNESSES': under either server a harness may list the
+	// tool on, the longest connection's name fits, and one longer does not.
+	fits := func(connection, tool string) bool {
+		called := module.ToolName(connection, tool)
+		return harnessprofile.BridgeToolName(called) &&
+			len("mcp__"+connection+"__"+called) < harnessprofile.ModelToolNameMax
+	}
+	for _, tool := range []string{"a", "find", "refund_a_charge", strings.Repeat("t", 40), long, strings.Repeat("t", 45)} {
+		if most := module.MaxConnectionName(tool); !fits(strings.Repeat("c", most), tool) || fits(strings.Repeat("c", most+1), tool) {
+			t.Errorf("beside a tool of %d characters a connection's name may have %d, which is not the most a harness takes", len(tool), most)
+		}
+	}
+}
+
 // A PERSON CHOOSES A CONNECTION'S NAME, and is told what is wrong with it before
 // they fill in a form that no save would take.
 func TestAConnectionsNameIsJudgedBeforeItsForm(t *testing.T) {
 	t.Parallel()
 	c := connected(t, "  linear: {source: ghcr.io/acme/crewlet-linear, version: 2.1.0, digest: "+stripeDigest+"}\n"+
 		"integrations: {stripe_eu: {module: stripe}}\n", true)
+	long := strings.Repeat("s", 41)
 	for _, tc := range []struct{ name, installed, at, says string }{
 		{"stripe_us", "stripe", "", ""},
+		{long[1:], "stripe", "", ""},
 		{"stripe", "stripe", "", ""},
 		{"stripe_eu", "stripe", "integrations.stripe_eu", "taken already"},
 		{"slack", "stripe", "integrations.slack", "taken already"},
 		{"check_interval_seconds", "stripe", "integrations.check_interval_seconds", "taken already"},
 		{"linear", "stripe", "integrations.linear", "is an installed module"},
 		{"stripe-us", "stripe", "integrations.stripe-us", "small letters, digits and single underscores"},
+		{long, "stripe", "integrations." + long, "at most 40 characters"},
+		{"store", "stripe", "integrations.store", "call this connection something else"},
+		{"google", "stripe", "integrations.google", "call this connection something else"},
 		{"stripe_us", "stirpe", "integrations.stripe_us.module", "no module is installed under modules.stirpe"},
 	} {
 		var at, says string
@@ -440,5 +588,81 @@ func TestAConnectionsNameIsJudgedBeforeItsForm(t *testing.T) {
 		if at != tc.at || !strings.Contains(says, tc.says) || (says == "") != (tc.says == "") {
 			t.Errorf("connecting %s as %s is refused at %q: %q, want %q: %q", tc.installed, tc.name, at, says, tc.at, tc.says)
 		}
+	}
+}
+
+// A CONNECTION COSTS EVERY NODE A PASS, so a company has only so many, as it has
+// modules.
+func TestACompanyHasAHundredConnectionsAtMost(t *testing.T) {
+	t.Parallel()
+	c := connected(t, "integrations:\n  stripe: {}\n", true)
+	for i := range config.MaxConnections - 1 {
+		c.Integrations.Connections[fmt.Sprintf("stripe_%d", i)] = config.Connection{Module: "stripe"}
+	}
+	if err := c.Validate(); err != nil {
+		t.Errorf("%d connections are refused: %v", len(c.Connections()), err)
+	}
+	c.Integrations.Connections["stripe_more"] = config.Connection{Module: "stripe"}
+	if got := moduleFaults(c.Validate()); !slices.Equal(got, []string{"integrations"}) {
+		t.Errorf("%d connections are refused at %q", len(c.Connections()), got)
+	}
+	if err := c.ValidateRunnable(); err != nil {
+		t.Errorf("a node refuses to run what a newer build let in: %v", err)
+	}
+}
+
+// WHAT AN AGENT SIGNS IN WITH AT A MODULE IS ITS OWN, as at every integration of
+// the engine's: nothing hands it to another agent, and the access page answers
+// for the module as for them.
+func TestAnAgentsSecretAtAModuleIsItsOwn(t *testing.T) {
+	t.Parallel()
+	c := connected(t, twoConnections, true)
+	const atStripe, atStripeEU = "MODULE_STRIPE__TOKEN__ADA", "CONNECTION_STRIPE_EU__STRIPE__TOKEN__ADA"
+	if got := c.SeatCredentialVariables("ada"); got[atStripe] != "stripe" || got[atStripeEU] != "stripe_eu" {
+		t.Errorf("Ada's credentials are %v", got)
+	}
+	if got := c.SeatCredentialVariables("bob"); got[atStripe] != "" || got[atStripeEU] != "" {
+		t.Errorf("Bob's credentials are %v", got)
+	}
+	for _, name := range []string{atStripe, atStripeEU} {
+		c.Roles[1].Sandbox = &config.RoleSandbox{Env: map[string]string{"THEIRS": "${" + name + "}"}}
+		err := c.Validate()
+		if got := moduleFaults(err); !slices.Equal(got, []string{"roles[1]"}) || !strings.Contains(err.Error(), "seat ada's own credential") {
+			t.Errorf("with %s in Bob's box the company is refused at %q: %v", name, got, err)
+		}
+	}
+	c.Roles[1].Sandbox = nil
+
+	// NOR DOES IT SIGN THE AGENT'S OWN MODEL CALLS IN, as no integration's does:
+	// what gives an agent a module is the module's tools.
+	signing := connected(t, `integrations: {stripe: {settings: {account: acme, secret_key: "${STRIPE_KEY}"}}}
+providers:
+  sandbox: {local: {}, default_run_in: direct}
+  llm:
+    oc:
+      harness: opencode
+      model: digitalocean/llama3.3-70b-instruct
+      auth: {mode: env}
+      env: {DIGITALOCEAN_ACCESS_TOKEN: "${DO_MODEL_ACCESS_KEY}"}
+roles:
+  - name: Ada
+    llm: oc
+    integrations: {stripe: {enabled: true, settings: {nickname: ada-bot}}}
+    sandbox: {env: {DIGITALOCEAN_ACCESS_TOKEN: "${`+atStripe+`}"}}
+`, true)
+	if err := signing.Validate(); !slices.Equal(moduleFaults(err), []string{"roles[0].sandbox.env.DIGITALOCEAN_ACCESS_TOKEN"}) ||
+		!strings.Contains(err.Error(), "its own stripe credential") || !strings.Contains(err.Error(), "Give this agent the stripe tools instead") {
+		t.Errorf("a harness signed in with Ada's token is refused at %q: %v", moduleFaults(err), err)
+	}
+
+	for _, kind := range []string{"stripe", "stripe_eu"} {
+		if !c.SeatAccessConnected(kind) || !c.SeatAccessMigratedFor(kind) || c.SeatAccessPending(kind) ||
+			c.SeatCredentialMode(kind, true) != config.SeatCredentialEngine {
+			t.Errorf("%s is connected %v, migrated %v, pending %v and %s", kind, c.SeatAccessConnected(kind),
+				c.SeatAccessMigratedFor(kind), c.SeatAccessPending(kind), c.SeatCredentialMode(kind, true))
+		}
+	}
+	if c.SeatAccessConnected("stripe_us") || c.SeatAccessMigratedFor("stripe_us") {
+		t.Error("a connection nobody made is one")
 	}
 }

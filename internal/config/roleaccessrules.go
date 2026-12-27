@@ -133,8 +133,7 @@ func (c *Company) connected(lane string) bool {
 		return in.SSH != nil
 	default:
 		if !slices.Contains(SeatAccessLanes(), lane) {
-			_, connected := in.Connections[lane]
-			return connected
+			return c.connects(lane)
 		}
 		// A growth product's seat acts through the company's connection.
 		return !isGrowthSeat(lane) || in.GrowthEnabled(lane)

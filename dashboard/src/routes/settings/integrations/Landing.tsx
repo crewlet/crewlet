@@ -3,13 +3,12 @@
  *
  * # Only what is active
  *
- * The list beside the page is the catalogue, every integration by category;
- * this home is the company's own: the connected apps (Jira and Confluence each
+ * The store is the catalogue, every integration by category; this home and
+ * the list beside it are the company's own: the connected apps (Jira and Confluence each
  * as its own product of the one Atlassian connection) and the Crewlet services
  * it runs, each a compact card in one header line with its state, its figure
- * and its one action. Services not in use and apps nobody connected are the list's,
- * and appear here only as the way to them: a home with nothing active says so
- * and points at the list. The heading's sentence and the count beside In use
+ * and its one action. Services not in use and apps nobody connected are the store's: a
+ * home with nothing active says so and points there. The heading's sentence and the count beside In use
  * are `home.ts`'s, which says why the one is fixed and what the other counts.
  *
  * EVERY FIGURE IS ONE THE ENGINE BACKS, or it is not drawn. An app is read by
@@ -80,7 +79,11 @@ function lastDelivery(tool: Tool, rows: Map<string, IntegrationRow>): string | n
 }
 
 /** Whether a line is in use: a service the company runs, or a connected app or product. */
-function active(line: Line, model: Model | null, services: BuiltInService[]): boolean {
+export function active(
+  line: Line,
+  model: Model | null,
+  services: readonly BuiltInService[],
+): boolean {
   if (line.kind === "service") return services.some((s) => s.key === line.key && s.known && s.on);
   // GOOGLE IS NO CARD OF ITS OWN: each Google product in use is one.
   if (line.kind === "google") return false;
@@ -134,7 +137,11 @@ export function Landing({
           size="compact"
           icon={<PlugGlyph size={32} />}
           title="Nothing is in use yet"
-          description="Choose an app or a Crewlet service from the list to see what it does for your agents."
+          description={
+            model
+              ? "Add an integration to see what it does for your agents."
+              : "Choose an app or a Crewlet service from the list to see what it does for your agents."
+          }
         />
       )}
       {model && model.tools.some((t) => t.configured) && <Activity model={model} now={now} />}

@@ -301,7 +301,7 @@ afterEach(() => {
 // name Atlassian. Mutation: drop the services' vendor and the four lines lose
 // "Crewlet".
 test("the directory groups by need, with Crewlet's own service first in each", async () => {
-  mount(ADMIN);
+  mount(MEMBER);
   const nav = await screen.findByRole("navigation", { name: "Integrations" });
   const groups = within(nav)
     .getAllByRole("heading")
@@ -336,14 +336,18 @@ test("the directory groups by need, with Crewlet's own service first in each", a
 });
 
 // A PRODUCT'S STATE IS ITS OWN: Confluence is connected and Jira is not, so
-// the Jira line says nothing, and an app with no state says nothing rather
-// than "Not connected" on every line.
+// the list has no line for Jira, nor for an app nobody connected: those are in
+// the store. Mutation: draw every line for an Admin and Slack is back.
 test("each line carries its own state, and a product only its own", async () => {
   mount(ADMIN);
   expect((await line(/Confluence/)).textContent).toContain("Connected");
-  expect((await line(/^Jira/)).textContent).not.toContain("Connected");
+  const nav = screen.getByRole("navigation", { name: "Integrations" });
+  expect(within(nav).queryByRole("link", { name: /^Jira/ })).toBeNull();
+  expect(within(nav).queryByRole("link", { name: /Slack/ })).toBeNull();
+  expect(screen.getByRole("link", { name: "Add integration" }).getAttribute("href")).toBe(
+    "#/company/integrations/store",
+  );
   expect((await line(/GitLab/)).textContent).toContain("Needs attention");
-  expect((await line(/Slack/)).textContent).toBe("Slack");
   expect((await line(/Worklet/)).textContent).toContain("In use");
   expect((await line(/Chatlet/)).textContent).toContain("In use");
 });
@@ -359,7 +363,7 @@ test("an address selects its line, Atlassian and its relay on Jira's", async () 
     ["worklet", /^Worklet/],
     ["gitlet", /^Gitlet/],
   ] as const) {
-    mount(ADMIN, kind);
+    mount(MEMBER, kind);
     expect((await line(name)).getAttribute("aria-current"), kind).toBe("page");
     cleanup();
   }
@@ -570,8 +574,8 @@ test("coming back to an app through the list does not reopen its form", async ()
   location.hash = "#/company/integrations/gitlab?edit=key";
   mount(ADMIN, ROUTED);
   expect(await screen.findByRole("form", { name: "Replace the GitLab key" })).toBeTruthy();
-  location.hash = (await line(/GitHub/)).getAttribute("href")!;
-  expect(await screen.findByRole("heading", { level: 2, name: "GitHub" })).toBeTruthy();
+  location.hash = (await line(/Datadog/)).getAttribute("href")!;
+  expect(await screen.findByRole("heading", { level: 2, name: "Datadog" })).toBeTruthy();
   location.hash = (await line(/GitLab/)).getAttribute("href")!;
   expect(await screen.findByRole("heading", { level: 2, name: "GitLab" })).toBeTruthy();
   expect(screen.getByRole("tab", { name: /Agents/, selected: true })).toBeTruthy();
@@ -1065,7 +1069,6 @@ test("a service run elsewhere says what replaces it and asks nothing of it", asy
   expect(screen.getByRole("link", { name: "Open Jira" }).getAttribute("href")).toBe(
     "#/company/integrations/jira",
   );
-  expect((await line(/Worklet/)).textContent).toContain("Not in use");
   expect(asked).not.toContain("work_projects");
 });
 
@@ -1297,7 +1300,7 @@ test("a service the company runs none of says so, with no product to open", asyn
 // UNTIL THE ENGINE HAS SAID, nothing is guessed: a node running no company
 // says so, and no service wears In use or Not in use.
 test("a node running no company says so and wears no state", async () => {
-  mount(ADMIN, "worklet", null);
+  mount(MEMBER, "worklet", null);
   expect(await screen.findByText("This node runs no company yet.")).toBeTruthy();
   // ITS NAME AND ITS MAKER, and nothing after them: Crewlet beside each service.
   for (const [name, says] of [
@@ -1344,7 +1347,6 @@ test("a company talking on a vendor's chat is told which, with the way to it", a
     "#/company/integrations/slack",
   );
   expect(screen.getByText("Slack is not connected.")).toBeTruthy();
-  expect((await line(/Chatlet/)).textContent).toContain("Not in use");
   expect(screen.queryByRole("link", { name: "Open Chatlet" })).toBeNull();
 });
 
@@ -1410,5 +1412,4 @@ test("a company with Gitlet off is told Crewlet hosts none of its code", async (
   expect(screen.queryByText("Nothing does this for your company")).toBeNull();
   expect(screen.getByRole("region", { name: "What Gitlet would give you" })).toBeTruthy();
   expect(screen.queryByRole("link", { name: "Open Gitlet" })).toBeNull();
-  expect((await line(/Gitlet/)).textContent).toContain("Not in use");
 });

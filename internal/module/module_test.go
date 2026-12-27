@@ -2,6 +2,7 @@ package module
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -92,6 +93,17 @@ func TestADefinitionSaysWhatItsFileSays(t *testing.T) {
 	}
 }
 
+// manyRegions is n options more, each with an MCP host of its own, so that with
+// one that is there and the two plans a region is asked for, that host has
+// 2(n+1) ways to be answered.
+func manyRegions(n int) string {
+	var out strings.Builder
+	for i := range n {
+		fmt.Fprintf(&out, "        - {value: r%d, label: Region %d, with: {files: files, mcp: mcp-r%d}}\n", i, i, i)
+	}
+	return out.String()
+}
+
 // TestAWrongDefinitionIsRefusedWithItsLine names, for each rule, one file that
 // breaks it. A rule with no case here is one nobody would notice losing.
 func TestAWrongDefinitionIsRefusedWithItsLine(t *testing.T) {
@@ -130,6 +142,7 @@ func TestAWrongDefinitionIsRefusedWithItsLine(t *testing.T) {
 		"a host with a login":       {[]string{"get: https://{company.workspace}.tracker.example.com/api/team", "get: https://a@mcp.tracker.example.com/api/team"}, "must begin with https://"},
 		"a plain http address":      {[]string{"get: https://{company.workspace}.tracker.example.com/api/team", "get: http://{company.workspace}.tracker.example.com/api/team"}, "must begin with https://"},
 		"a host nothing goes to":    {[]string{"  - mcp.tracker.example.com\n", "  - mcp.tracker.example.com\n  - more.example.com\n"}, "hosts[2] is a host no request goes to"},
+		"a host of many choices":    {[]string{"        - {value: us, label: United States, with: {files: files}}\n", manyRegions(33), "      label: Region\n", "      label: Region\n      only: {plan: enterprise}\n"}, "hosts[3] comes to more than 64 hosts"},
 		"a host typed freely":       {[]string{"      shape: {pattern: \"[a-z0-9-]{2,40}\", says: \"small letters, digits and dashes\"}\n", ""}, "may hold a choice, a text with a shape"},
 		"an auth not there":         {[]string{"url: https://mcp.tracker.example.com/v1", "url: https://mcp.tracker.example.com/v1, as: robot"}, `goes out as "robot", and auth has none by that name`},
 		"an auth nothing uses":      {[]string{key, key + "\n  spare:\n    headers: {X: y}"}, "auth.spare signs nothing"},
@@ -151,6 +164,7 @@ func TestAWrongDefinitionIsRefusedWithItsLine(t *testing.T) {
 
 		// What one part names, another has.
 		"a place nothing fills":      {[]string{`X-Region: "{company.region}"`, `X-Region: "{company.regoin}"`}, `names {company.regoin}, which nothing here fills: "company.plan"`},
+		"an agent's in a webhook":    {[]string{"add the address with this secret", "add the address for {agent.name}"}, "names {agent.name}, which nothing here fills"},
 		"an agent's in the company":  {[]string{`X-Region: "{company.region}"`, `X-Region: "{agent.nickname}"`}, "which nothing here fills"},
 		"an argument not there":      {[]string{"issues/{args.issue}/comments", "issues/{args.number}/comments"}, "an argument the tool does not have"},
 		"a setting nothing uses":     {[]string{"    api_key: {kind", "    note: {kind: text, label: Note}\n    api_key: {kind"}, "company.settings.note is asked for, and nothing uses it"},
@@ -201,6 +215,20 @@ func TestAWrongDefinitionIsRefusedWithItsLine(t *testing.T) {
 				t.Errorf("one mistake is reported as %d:\n%v", len(invalid.Problems), err)
 			}
 		})
+	}
+}
+
+// TestAnAgentsAddressIsAnnouncedOnItsOwnForm holds that the steps of an address
+// per agent know that agent's answers, wherever the file says whose it is.
+func TestAnAgentsAddressIsAnnouncedOnItsOwnForm(t *testing.T) {
+	const steps = "Under **Webhooks** of {agent.nickname} in {company.workspace}, add the address of {agent.name}."
+	d := mustParse(t, tracker(t,
+		"    - Under **Webhooks**, add the address with this secret.\n", "    - "+steps+"\n  address: agent\n",
+		"    signing_secret: {secret: true, make: token}\n", "",
+		"  keeps:\n    session:\n", "  keeps:\n    hook: {secret: true, make: token}\n    session:\n",
+		"{company.signing_secret}", "{agent.hook}"))
+	if got := d.Webhook.Steps[0].String(); d.Webhook.Address != AddressAgent || got != strings.ReplaceAll(steps, "**", "") {
+		t.Errorf("the address of an %s is announced with %q", d.Webhook.Address, got)
 	}
 }
 

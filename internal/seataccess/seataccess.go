@@ -144,9 +144,10 @@ const (
 	LaneGooglePlay Lane = "google_play"
 )
 
-// Lanes is every lane, in the order an operator reads integrations
-// ([integration.Kinds]): chat, then the tracker and its wiki, then the code
-// hosts, then observability, the edge, app delivery, the cloud and servers.
+// Lanes is every lane of the engine's own integrations, in the order an operator
+// reads them ([integration.Kinds]): chat, then the tracker and its wiki, then the
+// code hosts, then observability, the edge, app delivery, the cloud and servers.
+// A company's connections have one each beside them ([LanesIn]).
 func Lanes() []Lane {
 	return []Lane{
 		LaneSlack, LaneJira, LaneConfluence,
@@ -156,8 +157,9 @@ func Lanes() []Lane {
 	}
 }
 
-// Valid reports whether l is a lane this build manages. A value off the wire
-// is a value rather than a panic, for [integration.Kind.Valid]'s reason.
+// Valid reports whether l is a lane of the engine's own integrations. A value
+// off the wire is a value rather than a panic, for [integration.Kind.Valid]'s
+// reason.
 func (l Lane) Valid() bool { return slices.Contains(Lanes(), l) }
 
 // String makes a Lane printable without a conversion at every log site.
@@ -174,8 +176,8 @@ func (l Lane) Kind() integration.Kind {
 	}
 }
 
-// Kinds is every integration that manages per-seat access, in reading order.
-// It is the set the access routes answer for.
+// Kinds is every integration of the engine's own that manages per-seat access,
+// in reading order.
 func Kinds() []integration.Kind {
 	var out []integration.Kind
 	for _, lane := range Lanes() {
@@ -186,9 +188,37 @@ func Kinds() []integration.Kind {
 	return out
 }
 
-// LanesOf is the lanes one integration grants, in reading order. Empty for a
-// kind that manages no per-seat access.
+// KindsIn is every integration an agent of c's may be set up for, which the
+// access routes answer for: the engine's own, then c's connections.
+func KindsIn(c *config.Company) []integration.Kind {
+	out := Kinds()
+	for _, v := range VendorsOf(c) {
+		if !v.Kind().Valid() {
+			out = append(out, v.Kind())
+		}
+	}
+	return out
+}
+
+// LanesIn is every lane an agent of c's may have: the engine's own, then one for
+// each of c's connections.
+func LanesIn(c *config.Company) []Lane {
+	out := Lanes()
+	for _, v := range VendorsOf(c) {
+		if !v.Kind().Valid() {
+			out = append(out, LanesOf(v.Kind())...)
+		}
+	}
+	return out
+}
+
+// LanesOf is the lanes one integration grants, in reading order. Empty for one
+// of the engine's own that manages no per-seat access. A connection to an
+// installed module has the one of its own name.
 func LanesOf(kind integration.Kind) []Lane {
+	if !kind.Valid() {
+		return []Lane{Lane(kind)}
+	}
 	var out []Lane
 	for _, lane := range Lanes() {
 		if lane.Kind() == kind {
@@ -405,7 +435,7 @@ func issuedCredentialOf(cat Catalog, lane Lane, handle string, want Desired, hav
 	if !ok || spec.Issued == "" || strings.TrimSpace(handle) == "" || !want.Enabled || !have.Exists {
 		return nil
 	}
-	return &Credential{Variable: SinkName(cat.Kind, spec.Issued, handle), Source: CredentialIssued}
+	return &Credential{Variable: cat.SinkName(spec.Issued, handle), Source: CredentialIssued}
 }
 
 // Observed is what the vendor showed on the last sync for one seat on one
@@ -427,6 +457,10 @@ type Observed struct {
 	// records it.
 	Account   string `json:"account,omitempty"`
 	AccountID string `json:"account_id,omitempty"`
+
+	// Also are other ids the vendor's events name the account by, which the
+	// ledger keeps with the account ([Account.Also]).
+	Also []string `json:"-"`
 
 	// Level, Permissions, Scope and Grants are what the vendor holds now, in
 	// the same terms as [Desired].

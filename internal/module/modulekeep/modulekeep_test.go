@@ -33,6 +33,7 @@ type company struct {
 	store    *objstore.Store
 	rows     map[objstore.Hash]artifactsdomain.ModulePackage
 	registry map[string][]byte
+	tags     map[string]string
 
 	rowsAway, storeAway, registryAway error
 	uploads, fetches                  int
@@ -47,7 +48,7 @@ func newCompany(t *testing.T) *company {
 		t.Fatal(err)
 	}
 	return &company{t: t, backend: backend, store: store, rows: map[objstore.Hash]artifactsdomain.ModulePackage{},
-		registry: map[string][]byte{}}
+		registry: map[string][]byte{}, tags: map[string]string{}}
 }
 
 func (c *company) Module(_ context.Context, h objstore.Hash, _ statelog.Freshness) (artifactsdomain.ModulePackage, error) {
@@ -116,6 +117,14 @@ func (c *company) Open(ctx context.Context, o objstore.Object) (io.ReadCloser, e
 	return c.store.Open(ctx, o)
 }
 
+func (c *company) Resolve(_ context.Context, r registry.Reference) (string, error) {
+	digest, ok := c.tags[r.String()]
+	if !ok {
+		return "", registry.ErrNotFound
+	}
+	return digest, c.registryAway
+}
+
 func (c *company) Fetch(_ context.Context, r registry.Reference, digest string) ([]byte, error) {
 	c.fetches++
 	if c.registryAway != nil {
@@ -157,6 +166,7 @@ func (c *company) publish(version string) (config.Module, []byte) {
 	}
 	m := config.Module{Source: "registry.example.com/acme/crewlet-tracker", Version: version, Digest: pack.Digest(archive)}
 	c.registry[m.Source+"@"+m.Digest] = archive
+	c.tags[m.Source+":"+version], c.tags[m.Source+":latest"] = m.Digest, m.Digest
 	return m, archive
 }
 
@@ -210,6 +220,28 @@ func TestAKeptPackageIsReadWithTheRegistryGone(t *testing.T) {
 	reads(t, c.node(), s)
 	if c.fetches != 1 {
 		t.Errorf("asked the registry %d times, want the one of the install", c.fetches)
+	}
+}
+
+// WHAT A PERSON IS SHOWN IS THE PACKAGE'S OWN, of the very version the settings
+// name, and it is there as long as the definition is.
+func TestAModulesPageIsReadFromItsPackage(t *testing.T) {
+	c := newCompany(t)
+	s, _ := c.publish("2.1.0")
+	n := c.node()
+	keeps(t, n, s)
+	c.registryAway, c.storeAway = errors.New("gone"), errors.New("gone")
+	for _, p := range []*modulekeep.Packages{n, c.restarted(n)} {
+		page, err := p.Page(t.Context(), s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := (modulekeep.Page{Logo: "<svg/>", Readme: "# Tracker\n", Licence: "MIT"}); page != want {
+			t.Errorf("read %+v, want %+v", page, want)
+		}
+	}
+	if page, err := c.node().Page(t.Context(), s); err == nil {
+		t.Errorf("a node that reaches no copy shows %+v", page)
 	}
 }
 
@@ -417,4 +449,43 @@ func TestAPlaceThatIsNotThereIsPassedOver(t *testing.T) {
 	file, _ := c.publish("2.0.0")
 	file.Source = ""
 	refuses(t, command, file, "added as a file", "running nodes")
+}
+
+// WHAT SOMEBODY TYPES IS A VERSION, and what the settings keep is the digest it
+// had then and the version the package says.
+func TestAnAddressIsLookedUpOnce(t *testing.T) {
+	c := newCompany(t)
+	want, _ := c.publish("2.1.0")
+	n := c.node()
+	for _, version := range []string{"2.1.0", "latest"} {
+		got, d, err := n.Look(t.Context(), want.Source+":"+version)
+		if err != nil || got != want || d.Version != "2.1.0" {
+			t.Errorf(":%s is %+v (%v), want %+v", version, got, err, want)
+		}
+	}
+	if len(c.rows) != 0 {
+		t.Error("a module that was only looked at is kept")
+	}
+	if _, _, err := n.Look(t.Context(), want.Source+":9.9.9"); !errors.Is(err, registry.ErrNotFound) {
+		t.Errorf("a version nobody published says %v", err)
+	}
+}
+
+// A FILE IS THE COMPANY'S AS SOON AS ONE NODE TOOK IT: the change that installs
+// it may reach another.
+func TestATakenFileIsReadByEveryNode(t *testing.T) {
+	c := newCompany(t)
+	_, archive := c.publish("2.1.0")
+	c.registry = map[string][]byte{}
+	m, _, err := c.node().Take(t.Context(), archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads(t, c.node(), m)
+
+	c.rows, c.storeAway = map[objstore.Hash]artifactsdomain.ModulePackage{}, errors.New("the bucket is gone")
+	if _, _, err := c.node().Take(t.Context(), archive); !errors.Is(err, modulekeep.ErrNotKept) ||
+		!strings.Contains(err.Error(), "the bucket is gone") {
+		t.Errorf("a file the store refused says %v", err)
+	}
 }

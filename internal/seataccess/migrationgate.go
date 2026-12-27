@@ -3,6 +3,7 @@ package seataccess
 import (
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
 )
 
@@ -16,6 +17,28 @@ func KindName(kind integration.Kind) string {
 		return LaneName(lanes[0])
 	}
 	return string(kind)
+}
+
+// KindNameIn is [KindName] for c, whose connections are called what their
+// modules are. One of a name its owner chose, as a second account at the same
+// app has, says that name too.
+func KindNameIn(c *config.Company, kind integration.Kind) string {
+	d, ok := c.Connected(string(kind))
+	switch {
+	case !ok || kind.Valid():
+		return KindName(kind)
+	case d.Name != string(kind):
+		return d.Title + " (" + string(kind) + ")"
+	}
+	return d.Title
+}
+
+// LaneNameIn is [LaneName] for c, as [KindNameIn] is.
+func LaneNameIn(c *config.Company, lane Lane) string {
+	if lane.Valid() {
+		return LaneName(lane)
+	}
+	return KindNameIn(c, integration.Kind(lane))
 }
 
 // UnmigratedFinding is what the access pass reports for an integration the

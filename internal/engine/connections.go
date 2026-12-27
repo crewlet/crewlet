@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/provision"
+	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
 )
@@ -115,33 +116,54 @@ func (p *modulePass) Module() string { return p.module }
 func (*modulePass) Needs() *setup.Requirement { return nil }
 
 func (p *modulePass) Run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
+	return p.engine.withSeatAccessReads(ctx, p.Kind(), in, p.run)
+}
+
+// run is the company's half, before its agents'.
+func (p *modulePass) run(
+	ctx context.Context, in setup.PassInput,
+) ([]integration.Finding, seataccess.PassReads, error) {
 	c, err := p.engine.connection(p.name)
 	switch {
 	case errors.Is(err, connection.ErrNone):
-		return nil, integration.ErrNotConfigured
+		return nil, nil, integration.ErrNotConfigured
 	case err != nil:
-		return nil, err
+		return nil, nil, err
 	}
-	caller, err := p.engine.moduleCaller(c)
+	reads, err := p.engine.moduleReads(c)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	pass := connection.Pass{
-		Read: p.engine.LookupSecret, Sender: caller,
+		Read: reads.Read, Sender: reads.Sender,
 		PublicURL: in.WebhookBase, PublicURLKey: in.WebhookBaseKey, Now: time.Now().UTC(),
 	}
 	if in.Sink != nil {
-		if pass.Seal, err = p.engine.sealer(in.By); err != nil {
-			return nil, err
+		seal, ok := in.Sink.(connection.Sealer)
+		if !ok {
+			return nil, nil, fmt.Errorf("engine: %s: %T cannot keep what a module makes", p.name, in.Sink)
 		}
+		pass.Seal = seal
 	}
-	return c.Converge(ctx, pass)
+	findings, err := c.Converge(ctx, pass)
+	if err != nil {
+		return findings, reads, err
+	}
+	return append(findings, p.engine.unfiledTools(p.name, c.Module)...), reads, nil
+}
+
+// moduleReads is what a sync of the agents of c's shares with the rest of the
+// engine.
+func (e *Engine) moduleReads(c *connection.Connection) (connection.Reads, error) {
+	sender, err := e.moduleCaller(c)
+	return connection.Reads{Connection: c.Name, Sender: sender, Read: e.LookupSecret}, err
 }
 
 // Teardown deletes what the engine keeps for the connection: what it made and
-// found, and every agent's own secret, one that has left the company included,
-// which nothing names once the connection is gone. The company's own stay, and
-// so does all that is at the vendor, which a person set up there.
+// found, and every agent's own secret and record, one that has left the company
+// included, which nothing names once the connection is gone. The company's own
+// secrets stay, and so does all that is at the vendor, which a person set up
+// there.
 func (p *modulePass) Teardown(ctx context.Context, in setup.TeardownInput) (provision.Removed, error) {
 	c, err := p.engine.connection(p.name)
 	switch {
@@ -155,7 +177,7 @@ func (p *modulePass) Teardown(ctx context.Context, in setup.TeardownInput) (prov
 		return provision.Removed{}, err
 	}
 	var names []string
-	for _, kept := range c.Kept(nil) {
+	for _, kept := range c.Kept("", nil) {
 		names = append(names, kept.SecretName)
 	}
 	held, err := seal.store.List(ctx)
@@ -167,7 +189,25 @@ func (p *modulePass) Teardown(ctx context.Context, in setup.TeardownInput) (prov
 			names = append(names, secret.Name)
 		}
 	}
-	return provision.Removed{}, seal.Forget(ctx, names...)
+	if err = seal.Forget(ctx, names...); err != nil {
+		return provision.Removed{}, err
+	}
+	// LAST, once nothing is sealed for them: an agent's record is all that says
+	// there was an account to forget.
+	ledger, err := p.engine.SeatAccessLedger()
+	if err != nil {
+		return provision.Removed{}, fmt.Errorf("engine: %s teardown: %w", p.name, err)
+	}
+	records, err := ledger.Records(ctx, p.Kind())
+	if err != nil {
+		return provision.Removed{}, fmt.Errorf("engine: %s teardown: %w", p.name, err)
+	}
+	for handle := range records {
+		if err := ledger.Drop(ctx, p.Kind(), handle); err != nil {
+			return provision.Removed{}, fmt.Errorf("engine: %s teardown: %w", p.name, err)
+		}
+	}
+	return provision.Removed{}, nil
 }
 
 // connectionPass is the pass of the connection kind names, where the company

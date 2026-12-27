@@ -1009,7 +1009,7 @@ func Repository(src Source) Label {
 	return Label{Source: src, Trust: TrustExternal}
 }
 
-// VendorAnswer is the label of a growth vendor's answer: EXTERNAL, naming
+// VendorAnswer is the label of what an app the engine asked said: EXTERNAL, naming
 // nobody, since a customer's review or a stranger's search query is in it.
 func VendorAnswer() Label {
 	return Label{Source: SourceAPIAnswer, Trust: TrustExternal}

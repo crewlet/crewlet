@@ -167,6 +167,7 @@ func (r *reader) settle(d *Definition) {
 		}
 	}
 	r.settleOutgoing(d, perAgent)
+	r.settleTools(d)
 	r.settleIssued(values)
 	r.settleWebhook(d, values)
 	r.settleFills(d, values)
@@ -343,6 +344,17 @@ func known(u use, values map[half]map[string]*held) string {
 	return ": " + words.AndMore(names, 8)
 }
 
+// settleTools refuses a tool that nobody could be given while the connection
+// has the module's own name, which most have.
+func (r *reader) settleTools(d *Definition) {
+	for i, t := range d.Tools {
+		if room := MaxConnectionName(t.Name); len(d.Name) > room {
+			r.tools[i].fail("is %s to an agent, which is too long beside a module called %s: give one of the two a shorter name",
+				ToolName(d.Name, t.Name), d.Name)
+		}
+	}
+}
+
 func (r *reader) settleOutgoing(d *Definition, perAgent map[string]bool) {
 	usedAuth, usedHost := map[string]bool{}, map[string]bool{}
 	for _, o := range r.outgoing {
@@ -372,7 +384,43 @@ func (r *reader) settleOutgoing(d *Definition, perAgent map[string]bool) {
 		if !usedHost[h.String()] {
 			r.hosts[i].fail("is a host no request goes to")
 		}
+		if d.comesTo(h) > maxComesTo {
+			r.hosts[i].fail("comes to more than %d hosts, by what is chosen, and whoever installs it agrees to each: "+
+				"name fewer choices in it", maxComesTo)
+		}
 	}
+}
+
+// maxComesTo is the most hosts one entry may come to as its choices are
+// answered. Each is written out for whoever installs the module, and a dozen
+// choices in one host would come to more than a node can hold.
+const maxComesTo = 64
+
+// comesTo is how many ways there are to answer what decides h.
+func (d *Definition) comesTo(h Template) int {
+	ways, asked := 1, map[*Setting]bool{}
+	var ask func(place string)
+	ask = func(place string) {
+		s, _ := d.Find(place)
+		if s == nil || asked[s] || ways > maxComesTo {
+			return
+		}
+		asked[s] = true
+		if s.Only != nil {
+			half, _, _ := strings.Cut(place, ".")
+			ask(half + "." + s.Only.Setting)
+		}
+		switch s.Kind {
+		case SettingToggle:
+			ways *= 2
+		case SettingChoice:
+			ways *= len(s.Options)
+		}
+	}
+	for _, place := range h.Places() {
+		ask(place)
+	}
+	return ways
 }
 
 // settleBody holds what an auth adds to a request to a place the request has
@@ -496,7 +544,7 @@ func (r *reader) settleWebhook(d *Definition, values map[half]map[string]*held) 
 	}
 	proof := at{r: r, node: &yaml.Node{Line: r.proof.node.Line}, path: r.proof.path}
 	scope, name, _ := strings.Cut(place, ".")
-	of := map[Address]half{AddressCompany: companyHalf, AddressAgent: agentHalf}[d.Webhook.Address]
+	of := d.Webhook.Address.half()
 	v := values[of][name]
 	switch {
 	case scope != of.String():
@@ -511,7 +559,7 @@ func (r *reader) settleFills(d *Definition, values map[half]map[string]*held) {
 	for _, f := range r.fills {
 		of := f.half
 		if of == noHalf && d.Webhook != nil {
-			of = map[Address]half{AddressCompany: companyHalf, AddressAgent: agentHalf}[d.Webhook.Address]
+			of = d.Webhook.Address.half()
 		}
 		v := values[of][f.name]
 		switch {

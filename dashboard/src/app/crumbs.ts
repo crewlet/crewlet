@@ -538,6 +538,13 @@ function ownCrumbs(path: string[], labels: Labels): Crumb[] {
         },
       ];
     case "integrations":
+      if (where.module) {
+        return [
+          root(row, true),
+          { label: "Store", path: ["company", "integrations", "store"] },
+          { label: labels[`store/${where.module}`] ?? toolName(where.module) },
+        ];
+      }
       return where.kind
         ? [root(row, true), { label: labels[where.kind] ?? toolName(where.kind) }]
         : [root(row, false)];

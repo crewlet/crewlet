@@ -74,6 +74,7 @@ type Objects interface {
 
 // Registry is where a package was published.
 type Registry interface {
+	Resolve(ctx context.Context, r registry.Reference) (string, error)
 	Fetch(ctx context.Context, r registry.Reference, digest string) ([]byte, error)
 }
 
@@ -102,27 +103,54 @@ type Packages struct {
 	Registry Registry
 	Log      *slog.Logger
 
-	// read is every definition read so far, by digest. One digest is one
-	// definition for ever, and every settings change asks for them all.
+	// read is every package read so far, by digest ([known]). One digest is
+	// one definition for ever, and every settings change asks for them all.
 	read sync.Map
+}
+
+// known is what is kept in memory of a package: all but its program.
+type known struct {
+	definition *module.Definition
+	page       Page
+}
+
+// Page is what a person is shown of a module beside its definition.
+type Page struct {
+	// Logo is an SVG file and Readme Markdown, both somebody else's.
+	Logo, Readme string
+
+	// Licence is its licence's name.
+	Licence string
 }
 
 // Definition is the definition of one module the settings name, read from the
 // nearest place that has its package ([config.ModuleReader]).
 func (p *Packages) Definition(ctx context.Context, _ string, m config.Module) (*module.Definition, error) {
-	if d, ok := p.read.Load(m.Digest); ok {
-		return d.(*module.Definition), nil //nolint:forcetypeassert,errcheck // Only this method stores one.
+	k, err := p.known(ctx, m)
+	return k.definition, err
+}
+
+// Page is what a person is shown of one module the settings name.
+func (p *Packages) Page(ctx context.Context, m config.Module) (Page, error) {
+	k, err := p.known(ctx, m)
+	return k.page, err
+}
+
+func (p *Packages) known(ctx context.Context, m config.Module) (known, error) {
+	if k, ok := p.read.Load(m.Digest); ok {
+		return k.(known), nil //nolint:forcetypeassert,errcheck // Only this method stores one.
 	}
 	archive, err := p.archive(ctx, m)
 	if err != nil {
-		return nil, err
+		return known{}, err
 	}
-	d, _, err := open(archive)
+	d, files, err := open(archive)
 	if err != nil {
-		return nil, err
+		return known{}, err
 	}
-	p.read.Store(m.Digest, d)
-	return d, nil
+	k := known{definition: d, page: Page{Logo: string(files.Logo), Readme: string(files.Readme), Licence: files.LicenceName()}}
+	p.read.Store(m.Digest, k)
+	return k, nil
 }
 
 // open reads a package and the definition in it.
@@ -160,6 +188,46 @@ func (p *Packages) archive(ctx context.Context, m config.Module) ([]byte, error)
 	p.write(ctx, hash, archive)
 	return archive, nil
 }
+
+// Look answers how the settings would name the version published at address,
+// and what it is. Nothing is installed: this node has read it.
+func (p *Packages) Look(ctx context.Context, address string) (config.Module, *module.Definition, error) {
+	r, err := registry.ParseReference(address)
+	if err != nil {
+		return config.Module{}, nil, err
+	}
+	digest, err := p.Registry.Resolve(ctx, r)
+	if err != nil {
+		return config.Module{}, nil, err
+	}
+	r.Version = ""
+	m := config.Module{Source: r.String(), Digest: digest}
+	d, err := p.Definition(ctx, "", m)
+	if err != nil {
+		return config.Module{}, nil, err
+	}
+	// THE VERSION IS THE PACKAGE'S, not the tag's: somebody may have asked
+	// for `latest`, and the settings are held to what the package says.
+	m.Version = d.Version
+	return m, d, nil
+}
+
+// Take is [Packages.Add] for a package the whole company is to have: the change
+// that installs it may be sent to another node.
+func (p *Packages) Take(ctx context.Context, archive []byte) (config.Module, *module.Definition, error) {
+	digest, d, _, err := p.Add(archive)
+	if err != nil {
+		return config.Module{}, nil, err
+	}
+	m := config.Module{Version: d.Version, Digest: digest}
+	if err := p.keep(ctx, m); err != nil {
+		return config.Module{}, nil, fmt.Errorf("%w: %w", ErrNotKept, err)
+	}
+	return m, d, nil
+}
+
+// ErrNotKept is a sound package the company's object store did not take.
+var ErrNotKept = errors.New("the company's object store did not take the package")
 
 // Add takes a package handed to this node as a file, and answers its digest and
 // what it holds. It is the node's own until a change names it.

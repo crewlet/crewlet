@@ -660,6 +660,7 @@ type ToolState struct {
 	// company block's requirements and every seat's). A GitHub agent with no
 	// app has nothing to type, since both acts producing an app happen at
 	// GitHub, so a Continue button there would open a form that could do nothing.
+	// An agent at a connected module has a form of its own.
 	FormComplete bool `json:"form_complete"`
 
 	// InboundPath is where this app's deliveries arrive, PublicURL that path on
@@ -769,6 +770,10 @@ type SeatState struct {
 	// uninstall it; the disconnect dialog hands over a link rather than claim
 	// to have finished.
 	ManageURL string `json:"manage_url,omitempty"`
+
+	// Module is what a connected module has for this agent, nil at an
+	// integration this build has itself.
+	Module *AgentState `json:"module,omitempty"`
 }
 
 // The steps a seat can be waiting on, as [SeatState.Step] spells them.
@@ -1164,12 +1169,13 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		if c == nil {
 			return ToolState{}, false
 		}
-		guide, reqs = c.Guide(), c.Requirements(s.resolve)
+		guide, reqs = c.Guide(), c.Requirements("", s.resolve)
+		seats = s.moduleSeats(roster, c)
 		configured, enabled = c.Made, c.Made
 		inbound = c.Inbound("")
 		of = &ModuleState{
 			Name: c.Installed, Version: c.Module.Version, Title: c.Module.Title, Category: c.Module.Category,
-			Announce: c.Announce(), Kept: c.Kept(s.resolve), of: c,
+			Announce: c.Announce("", s.resolve), Kept: c.Kept("", s.resolve), of: c,
 		}
 	}
 	// A handle field is a picker and needs the roster to pick from; without it
@@ -1198,7 +1204,7 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 	// help.
 	formComplete := satisfied
 	for _, seat := range seats {
-		if len(setup.Outstanding(seat.Requirements)) > 0 {
+		if seat.Module == nil && len(setup.Outstanding(seat.Requirements)) > 0 {
 			formComplete = false
 			break
 		}
@@ -1211,7 +1217,7 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		Requirements:  reqs,
 		Seats:         seats,
 		Satisfied:     satisfied,
-		AgentsWaiting: agentsWaiting(seats, seatsRequired, nil),
+		AgentsWaiting: agentsWaiting(seats, seatsRequired || of != nil, nil),
 		FormComplete:  formComplete,
 		InboundPath:   inbound,
 		CanProvision:  s.passes.Serves(kind),
@@ -1347,7 +1353,7 @@ func withLoopFindings(state ToolState, loop loopFound) ToolState {
 			named[handle] = true
 		}
 	}
-	state.AgentsWaiting = agentsWaiting(state.Seats, state.SeatsRequired, named)
+	state.AgentsWaiting = agentsWaiting(state.Seats, state.SeatsRequired || state.Module != nil, named)
 	seats := make([]SeatState, 0, len(state.Seats))
 	for _, seat := range state.Seats {
 		if f, named := faults[seat.Handle]; named {
@@ -1368,13 +1374,13 @@ func withLoopFindings(state ToolState, loop loopFound) ToolState {
 }
 
 // agentsWaiting are the seats with a step of their own left, in roster order:
-// where agents act only through their own app (seatsRequired), one turned on
+// where agents act only through what is their own (ownRequired), one turned on
 // that cannot act; on any app, one a finding names for a person. A seat that
 // is off is the company's choice, never waiting.
-func agentsWaiting(seats []SeatState, seatsRequired bool, named map[string]bool) []string {
+func agentsWaiting(seats []SeatState, ownRequired bool, named map[string]bool) []string {
 	out := []string{}
 	for _, seat := range seats {
-		if named[seat.Handle] || (seatsRequired && seat.Enrolled && !seat.Satisfied) {
+		if named[seat.Handle] || (ownRequired && seat.Enrolled && !seat.Satisfied) {
 			out = append(out, seat.Handle)
 		}
 	}
@@ -1583,6 +1589,9 @@ func orphanedSecrets(kind integration.Kind, state ToolState) []string {
 	}
 	add(state.Requirements)
 	for _, seat := range state.Seats {
+		if seat.Module != nil {
+			continue // deleted with the connection ([ToolState.left])
+		}
 		// A per-seat form's fields (Slack's) and the mcp_env slots every
 		// other app seals into.
 		add(seat.Requirements)
@@ -2079,6 +2088,11 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 	for field, value := range req.Values {
 		values[field] = value
 	}
+	if _, said := values[connection.OnField]; req.Seat != "" && state.Module != nil && !said {
+		// WHO GIVES AN AGENT WHAT IT SIGNS IN WITH MEANS IT TO BE ON: of one
+		// that is off, the next pass forgets it.
+		values[connection.OnField] = "true"
+	}
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
 	if err := mintInto(values, against, req.Generate); err != nil {
 		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidInput, map[string]string{
@@ -2148,6 +2162,12 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 		"kind", kind, "revision", result.RevisionID, "epoch", result.Epoch,
 		"secrets", strings.Join(result.Secrets, ","), "reloaded", result.Reloaded,
 		"by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
+	if state.Module != nil && req.Seat != "" {
+		// THE AGENT SIGNS IN NOW, so who it is there, or why the vendor refuses
+		// it, is on its row while the person still looks at it.
+		s.startSync(r.Context(), AccessSync{Kind: kind, Revision: result.RevisionID, By: attributionOf(r),
+			Handles: []string{req.Seat}, AfterSave: true})
+	}
 
 	after, afterErr := s.readCompany(r.Context())
 	// The address this surface was set up against, for surfaces whose address
@@ -2260,13 +2280,8 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 	// (force within this request, the 202 path when teardown finishes).
 	orphaned := orphanedSecrets(kind, state)
 	orphaned = slices.DeleteFunc(orphaned, s.stillUsedBySibling(r.Context(), kind, company, fc.roster))
-	if state.Module != nil && req.Force {
-		// No teardown runs, so what the engine kept for it stays as well.
-		for _, kept := range state.Module.Kept {
-			if kept.Present {
-				orphaned = append(orphaned, kept.SecretName)
-			}
-		}
+	if req.Force {
+		orphaned = append(orphaned, state.left()...) // no teardown runs
 	}
 
 	// Asked for, not done here: the block carries the credential the teardown

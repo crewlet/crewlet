@@ -265,6 +265,9 @@ type PersonEdit struct {
 	// Name is a new name in the clear, or nil to leave it ([PersonUpdate.Name]).
 	Name *string
 
+	// NameSealed is [PersonUpdate.NameSealed].
+	NameSealed string
+
 	// Grants is applied to what the person holds in the record's snapshot, never
 	// to what an editor read earlier: another administrator's edit may have
 	// landed in between, and this one changes only what it names.
@@ -280,7 +283,7 @@ func (w *Writer) EditPerson(ctx context.Context, in PersonEdit) (
 	statelog.Result, error) {
 
 	return w.UpdatePerson(ctx, PersonUpdate{
-		PersonID: in.PersonID, Name: in.Name, OpID: in.OpID, Reason: in.Reason,
+		PersonID: in.PersonID, Name: in.Name, NameSealed: in.NameSealed, OpID: in.OpID, Reason: in.Reason,
 		Apply: func(p Person) (Person, error) {
 			p.Grants, _ = in.Grants.On(p.Grants)
 			return p, nil

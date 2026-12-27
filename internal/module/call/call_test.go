@@ -538,6 +538,9 @@ func TestAWriteThatLeftMayHaveBeenDone(t *testing.T) {
 	if failed := failure(t, err); !failed.Unsure || failed.Outcome != module.Down || failed.Status != 0 {
 		t.Errorf("a write whose answer never came said %+v", failed)
 	}
+	if _, err := b.tool(t, "write", "ada", map[string]any{"text": "x"}); failure(t, err).Unsure || !strings.Contains(err.Error(), "fetching {agent.access}") {
+		t.Errorf("a write whose credential could not be fetched, so it never went out, said %v", err)
+	}
 	if _, err := b.tool(t, "bare", "ada", nil); err == nil || strings.Contains(err.Error(), "key-of") {
 		t.Errorf("a read with the key in its address, which got no answer, said %v", err)
 	}

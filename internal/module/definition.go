@@ -159,7 +159,7 @@ func (a at) definition() *Definition {
 		"answers": func(v at) { d.Answers = v.answers() },
 		"webhook": func(v at) { d.Webhook = v.webhook() },
 		"tools": func(v at) {
-			v.named(maxTools, func(name string, v at) { d.Tools = append(d.Tools, v.tool(name)) })
+			v.named(maxTools, func(name string, v at) { d.Tools = append(d.Tools, v.tool(name)); v.r.tools = append(v.r.tools, v) })
 		},
 	}, "format", "name", "version", "title", "summary", "category")
 	return d
