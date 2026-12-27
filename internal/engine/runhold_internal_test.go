@@ -122,10 +122,10 @@ func TestANoteSaysWhyItIsGiven(t *testing.T) {
 	t.Parallel()
 	work := working(0).Work
 	for why, c := range map[sandbox.HoldWhy]struct{ want, without string }{
-		sandbox.WhyFinished: {"Finished since you ended your turn: c3", "held open for"},
-		sandbox.WhyCheck:    {"held open for 2 hours", "Finished since"},
+		sandbox.WhyFinished: {"Work you started has finished: c3", "held open for"},
+		sandbox.WhyCheck:    {"held open for 2 hours", "has finished: c3"},
 		sandbox.WhyUnchosen: {"You ended your turn while", "held open for"},
-		sandbox.WhyUnlisted: {"You chose to wait for c3, which is not among", "Finished since"},
+		sandbox.WhyUnlisted: {"You chose to wait for c3, which is not among", "has finished: c3"},
 	} {
 		say := holdMessage(sandbox.HoldAnswer{Why: why, Named: []string{"c3"}}, work, 2*time.Hour, "swe", "", provenance.NewBoundary())
 		if !strings.Contains(say, c.want) || strings.Contains(say, c.without) {
@@ -137,6 +137,26 @@ func TestANoteSaysWhyItIsGiven(t *testing.T) {
 	}
 	if say := holdMessage(sandbox.HoldAnswer{Why: sandbox.WhyUnlisted, Named: []string{"c3"}}, nil, 0, "swe", "", provenance.NewBoundary()); !strings.Contains(say, "Nothing is still running") || strings.Contains(say, "keep_open") {
 		t.Errorf("with nothing running the agent is given a choice:\n%s", say)
+	}
+}
+
+// WHAT ENDED UNTOLD IS SAID AHEAD OF WHAT THE NOTE IS FOR, once, and with nothing
+// else to say it is the note.
+//
+// Mutations, each red: leave it out of a note given for something else; say it
+// twice where it is the note.
+func TestANoteTellsOfWhatEndedUntold(t *testing.T) {
+	t.Parallel()
+	const finished = "Work you started has finished: c3. Read the result"
+	for name, work := range map[string][]sandbox.HeldWork{"beside the question": working(0).Work, "alone": nil} {
+		_, _, report := heldRun(t)
+		word := report(sandbox.HoldReport{StepsLeft: -1, Work: work, Untold: []string{"c3"}})
+		if word.Do != sandbox.HoldSay || !strings.HasPrefix(word.Say, finished) || strings.Count(word.Say, finished) != 1 {
+			t.Errorf("%s: answered %q, want it told once, first:\n%s", name, word.Do, word.Say)
+		}
+		if asks := strings.Contains(word.Say, "You ended your turn while"); asks != (work != nil) {
+			t.Errorf("%s: the note asks about work still running: %v", name, asks)
+		}
 	}
 }
 

@@ -126,6 +126,53 @@ func TestTheLastFinishIsSaidBeforeTheRunEnds(t *testing.T) {
 	}
 }
 
+// WHAT ENDED BEFORE THE AGENT RESTED AND NOBODY TOLD IT OF IS SAID ONCE, by the
+// next note, whichever that is, and holds the run open for that one turn alone:
+// also where nothing runs and nothing was chosen. Never to an agent that chose to
+// end, or that can act on no note; a box that reports none is answered as before.
+//
+// Mutations, each red: end a run nothing holds without telling it; say it to an
+// agent that chose the end, or past its cap; name it in a note of its own alone;
+// say again what the last note named; ask about a choice met by it.
+func TestWhatEndedUntoldIsSaidOnce(t *testing.T) {
+	ended := func(report HoldReport) HoldReport {
+		report.Untold = []string{"s9"}
+		return report
+	}
+	h, got := wantHold(t, RunHold{}, ended(atRest(0)), 0, HoldSay, WhyFinished)
+	if !slices.Equal(got.Named, []string{"s9"}) || len(got.Untold) != 0 {
+		t.Errorf("the note names %v and %v beside it, want s9 once", got.Named, got.Untold)
+	}
+	h, got = wantHold(t, h, ended(atRest(0)), time.Minute, HoldSay, WhyFinished)
+	if got.Said != 1 {
+		t.Errorf("a note whose answer was lost is number %d, want 1 again", got.Said)
+	}
+	wantHold(t, h, atRest(1), 2*time.Minute, HoldStop, WhyFinished)
+	wantHold(t, h, ended(atRest(1)), 2*time.Minute, HoldStop, WhyFinished)
+
+	// Beside another note, and then no more.
+	h, got = wantHold(t, RunHold{}, ended(atRest(0, shellWork)), 0, HoldSay, WhyUnchosen)
+	if !slices.Equal(got.Untold, []string{"s9"}) {
+		t.Errorf("the ask tells of %v beside it, want s9", got.Untold)
+	}
+	wantHold(t, h.Choose(HoldKeepOpen, nil, 0, holdAt(time.Minute)), atRest(1, shellWork), time.Minute, HoldWait, "")
+
+	// Chosen to wait for: told, and the choice is met.
+	kept := RunHold{}.Choose(HoldKeepOpen, []string{"s9"}, 0, holdAt(0))
+	h, _ = wantHold(t, kept, ended(atRest(0, shellWork)), 0, HoldSay, WhyFinished)
+	wantHold(t, h, atRest(1, shellWork), time.Minute, HoldStop, WhyFinished)
+	both := RunHold{}.Choose(HoldKeepOpen, []string{"s9", "s1"}, 0, holdAt(0))
+	h, _ = wantHold(t, both, ended(atRest(0, shellWork)), 0, HoldSay, WhyFinished)
+	wantHold(t, h, atRest(1, shellWork), time.Minute, HoldWait, "")
+
+	wantHold(t, RunHold{}.Choose(HoldEnd, nil, 0, holdAt(0)), ended(atRest(0, shellWork)), 0, HoldStop, WhyChosen)
+	for name, spent := range map[string]HoldReport{"past its cap": {StepsLeft: holdAskSteps - 1}, "deaf": {StepsLeft: -1, Deaf: true}} {
+		if h, _ = wantHold(t, RunHold{}, ended(spent), 0, HoldStop, WhyFinished); h.Ended != "" {
+			t.Errorf("%s: the end of a run nothing held is recorded", name)
+		}
+	}
+}
+
 // AN END IS TOLD AGAIN TO A BOX THAT LOST IT, whatever it reports, and no later
 // choice opens the hold anew: the agent it would ask is being stopped. A run's
 // `finished` is recorded once something held it; with nothing held it is never
