@@ -6,15 +6,18 @@ import (
 	"crypto/ed25519"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/module/asks"
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
 	"github.com/crewlet/crewlet/internal/module/storeindex"
@@ -214,6 +217,41 @@ func TestOnlyASignedListIsRead(t *testing.T) {
 	bare := []byte("crewlet-module-index-v1 " + b64(ed25519.Sign(private, list)) + "\n" + string(list))
 	if _, err := storeindex.Open(bare, []ed25519.PublicKey{public}); !errors.Is(err, storeindex.ErrSignature) {
 		t.Errorf("a signature over other bytes than a list's says %v", err)
+	}
+}
+
+// WHAT AN OLDER BUILD'S LIST DOESN'T SAY A MODULE ASKS FOR is nothing asked for, which a
+// page draws as an empty list; and what a list says is read as it was made.
+func TestAnOlderBuildsListAsksForNothingItDidNotKnow(t *testing.T) {
+	t.Parallel()
+	public, private := newKey(t)
+	index := built(t, newShelf(), monday, "1.4.0")
+	made := index.Modules[0].Versions[0].Asks
+	read := func(file []byte) asks.Asks {
+		t.Helper()
+		got, err := storeindex.Open(file, []ed25519.PublicKey{public})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Modules[0].Versions[0].Asks
+	}
+	file := sealed(t, index, private)
+	if got := read(file); !reflect.DeepEqual(got, made) {
+		t.Errorf("a list says\n%+v\nand was made with\n%+v", got, made)
+	}
+	_, list, _ := bytes.Cut(file, []byte("\n"))
+	git, err := json.Marshal(made.Git)
+	if err != nil {
+		t.Fatal(err)
+	}
+	older := bytes.Replace(list, []byte(`"git":`+string(git)+`,`), nil, 1)
+	if len(older) == len(list) {
+		t.Fatalf("the list has no word of git's hosts:\n%s", list)
+	}
+	older = append([]byte("crewlet-module-index-v1 "+b64(ed25519.Sign(private, append([]byte("crewlet-module-index-v1\n"), older...)))+"\n"), older...)
+	made.Git = []string{}
+	if got := read(older); !reflect.DeepEqual(got, made) {
+		t.Errorf("an older build's list says\n%+v\nwant\n%+v", got, made)
 	}
 }
 

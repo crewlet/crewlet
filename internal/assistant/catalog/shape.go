@@ -42,6 +42,9 @@ type Result struct {
 	// Empty is an answer that held nothing: no card is drawn, and the
 	// model is told what was asked and that nothing matched.
 	Empty bool
+	// Whole is the file that Model names with all of the answer in it, "" for none
+	// ([cards.Options.Whole]).
+	Whole string
 }
 
 // Failed reports a read the route refused or could not answer.
@@ -57,11 +60,21 @@ func (t Tool) trusted(args Args, answer any) (provenance.Trust, provenance.Sourc
 	return got.Trust, got.Source
 }
 
+// unread is [Tool.trusted] of a call whose answer holds nothing to judge it by, so that a
+// read of a route outside the company still marks the turn: a cut read of the event log is
+// a read of it, and so is one that answers in no JSON.
+func (t Tool) unread(args Args) (provenance.Trust, provenance.Source) {
+	if t.TrustOf == nil {
+		return t.Trust, t.Source
+	}
+	return t.trusted(args, nil)
+}
+
 // Shape is a read's answer as the person and the model receive it, in order:
 //
 //  1. A refusal is an error card in the engine's words; the model reads it.
-//  2. A truncated answer is never carded as whole: the person gets an oversize
-//     card, the model only the engine's words, none of it ([oversize], ADR-0061).
+//  2. One past what a step reads is never carded as whole: the person gets an oversize
+//     card, the model none of it ([oversize], ADR-0061) or a file's name ([pastAStep]).
 //  3. Every string passes redact.Secrets before a card, the log or the model.
 //  4. The card is built by the tool's spec; AN EMPTY ANSWER DRAWS NO CARD
 //     (cards.Built.Empty, [cards.EmptySummary]). The title carries the call's
@@ -99,7 +112,8 @@ func Shape(t Tool, args Args, resp exec.Response, b provenance.Boundary, now tim
 		return Result{Cards: drawn, Model: model, Refusal: &refusal}, nil
 	}
 	if resp.Truncated {
-		return oversize(t, args, b, o)
+		// A cut answer is as long as the bound that cut it.
+		return oversize(t, args, b, o, max(exec.MaxResponseBytes, len(resp.Body)))
 	}
 	if t.Infer {
 		return shapeAnswer(t, args, resp, b, now, o)
@@ -112,10 +126,6 @@ func Shape(t Tool, args Args, resp exec.Response, b provenance.Boundary, now tim
 	if err != nil {
 		return Result{}, err
 	}
-	built, err := cards.BuildWith(scoped(spec, t.ScopeOf(args, o)), body, now, o)
-	if err != nil {
-		return Result{}, fmt.Errorf("catalog: card %s's answer: %w", t.Name, err)
-	}
 	trust, source := t.Trust, t.Source
 	if t.TrustOf != nil {
 		answer, decodeErr := cards.Decode(body)
@@ -124,6 +134,13 @@ func Shape(t Tool, args Args, resp exec.Response, b provenance.Boundary, now tim
 		}
 		trust, source = t.trusted(args, answer)
 	}
+	if len(resp.Body) > exec.MaxResponseBytes {
+		return pastAStep(t, args, string(body), trust, source, b, o)
+	}
+	built, err := cards.BuildWith(scoped(spec, t.ScopeOf(args, o)), body, now, o)
+	if err != nil {
+		return Result{}, fmt.Errorf("catalog: card %s's answer: %w", t.Name, err)
+	}
 	if built.Empty {
 		model, emptyErr := emptyModel(t, trust, args, built.Note, b)
 		if emptyErr != nil {
@@ -131,11 +148,30 @@ func Shape(t Tool, args Args, resp exec.Response, b provenance.Boundary, now tim
 		}
 		return Result{Model: model, Trust: trust, Source: source, Empty: true}, nil
 	}
-	model, err := fitModel(t, trust, built, b)
+	whole := ""
+	if len(body) > cards.ModelBytes-fenceBytes {
+		whole = asFile(body, o)
+	}
+	model, err := fitModel(t, trust, built, b, whole)
 	if err != nil {
 		return Result{}, err
 	}
-	return Result{Cards: []wire.Card{built.Card}, Model: model, Trust: trust, Source: source}, nil
+	return Result{Cards: []wire.Card{built.Card}, Model: model, Trust: trust, Source: source, Whole: whole}, nil
+}
+
+// asFile hands the redacted answer over as a file, where something takes one, and says
+// where it lies: BY LINES, since a shell's tools and a harness's own read a file by them,
+// and the API answers in one.
+func asFile(answer []byte, o cards.Options) (at string) {
+	if o.Whole == nil {
+		return ""
+	}
+	var lines bytes.Buffer
+	if json.Indent(&lines, answer, "", " ") != nil {
+		return o.Whole("txt", answer)
+	}
+	lines.WriteByte('\n')
+	return o.Whole("json", lines.Bytes())
 }
 
 // scoped is spec with its table's title carrying scope, the one spelling a
@@ -150,26 +186,37 @@ func scoped(spec cards.Spec, scope string) cards.Spec {
 	return spec
 }
 
-// modelText is a summary as the model reads it: fenced whole, with the
-// envelope that labels it, for a tool that reads somebody's text; defused for
-// one that does not.
+// modelText is a summary as the model reads it: fenced whole, with the envelope that
+// labels it, for a tool that reads somebody's text; defused for one that does not. whole
+// is the file with all of the answer ([asFile]), "" for none: named outside the fence.
 //
-// ONE FENCE PER RESULT, labelled with the tool's Source and Trust. A route's
-// answer is the company's own rows, written by its people and its agents, and
-// the answer does not name each field's writer the way a builtin read does;
-// so the label is the least it can vouch for that is still true of every
-// writer, and a model told it is a colleague's weighs a request in it as one.
+// ONE FENCE PER RESULT, labelled with the tool's Source and Trust. A route's answer is
+// the company's own rows, written by its people and its agents, and does not name each
+// field's writer the way a builtin read does; so the label is the least it can vouch for
+// that is still true of every writer, and a model told it is a colleague's weighs a
+// request in it as one.
 //
-// THE MODEL CUT INCLUDES THE FENCE: the summary is built to [cards.ModelBytes]
-// less [fenceBytes], so what the model is handed never passes the bound.
-func modelText(t Tool, trust provenance.Trust, b provenance.Boundary, summary []byte) (string, error) {
-	if !t.Fence {
-		return provenance.Neutralise(b, string(summary)), nil
+// THE MODEL CUT INCLUDES THE FENCE: the summary is built to [cards.ModelBytes] less
+// [fenceBytes], so what the model is handed never passes the bound.
+func modelText(t Tool, trust provenance.Trust, b provenance.Boundary, summary []byte, whole string) (string, error) {
+	if whole != "" {
+		whole = "The whole answer is in your box, in the file " + whole + "."
 	}
-	out, err := json.Marshal(map[string]any{
+	if !t.Fence {
+		text := provenance.Neutralise(b, string(summary))
+		if whole != "" {
+			text += "\n" + whole
+		}
+		return text, nil
+	}
+	fenced := map[string]any{
 		"provenance": provenance.NewEnvelope(trust, nil),
 		"answer":     provenance.Fence(b, t.Source, trust, nil, string(summary)),
-	})
+	}
+	if whole != "" {
+		fenced["whole"] = whole
+	}
+	out, err := json.Marshal(fenced)
 	if err != nil {
 		return "", fmt.Errorf("catalog: encode a fenced result: %w", err)
 	}
@@ -187,10 +234,11 @@ func modelText(t Tool, trust provenance.Trust, b provenance.Boundary, summary []
 // and fenced the same way, with no card. An answer with no body is its status
 // and the headers that describe the resource. A call naming select reads only
 // the fields it names ([Select]), which are then what one step reads: past its
-// bound they are cut as a whole answer is ([oversize]).
+// bound they are what a whole answer is there ([pastAStep]).
 func shapeAnswer(t Tool, args Args, resp exec.Response, b provenance.Boundary,
 	now time.Time, o cards.Options) (Result, error) {
 
+	trust, source := t.unread(args)
 	if len(bytes.TrimSpace(resp.Body)) == 0 {
 		described := map[string]any{"status": resp.Status}
 		headers := map[string]string{}
@@ -202,17 +250,21 @@ func shapeAnswer(t Tool, args Args, resp exec.Response, b provenance.Boundary,
 		if len(headers) > 0 {
 			described["headers"] = headers
 		}
-		model, err := modelFact(t, t.Trust, b, described)
+		model, err := modelFact(t, trust, b, described)
 		if err != nil {
 			return Result{}, err
 		}
-		return Result{Model: model, Trust: t.Trust, Source: t.Source, Empty: true}, nil
+		return Result{Model: model, Trust: trust, Source: source, Empty: true}, nil
 	}
 	body, err := redacted(resp.Body)
+	past := len(resp.Body) > exec.MaxResponseBytes
 	if err != nil {
 		text := redact.Secrets(string(bytes.ToValidUTF8(resp.Body, nil)))
-		model, fitErr := fitAnswer(t, t.Trust, b, text)
-		return Result{Model: model, Trust: t.Trust, Source: t.Source}, fitErr
+		if past {
+			return pastAStep(t, args, text, trust, source, b, o)
+		}
+		model, whole, fitErr := fitAnswer(t, trust, b, text, o)
+		return Result{Model: model, Trust: trust, Source: source, Whole: whole}, fitErr
 	}
 	doc, err := cards.Decode(body)
 	if err != nil {
@@ -220,7 +272,6 @@ func shapeAnswer(t Tool, args Args, resp exec.Response, b provenance.Boundary,
 	}
 	// TRUST IS READ OFF THE WHOLE ANSWER, before any selection, so a field
 	// a call leaves out cannot lift what the answer is fenced as.
-	trust, source := t.Trust, t.Source
 	if t.TrustOf != nil {
 		trust, source = t.trusted(args, doc)
 	}
@@ -242,16 +293,16 @@ func shapeAnswer(t Tool, args Args, resp exec.Response, b provenance.Boundary,
 		if encodeErr != nil {
 			return Result{}, fmt.Errorf("catalog: encode %s's selection: %w", t.Name, encodeErr)
 		}
-		if len(encoded) > exec.MaxResponseBytes {
-			return oversize(t, args, b, o)
-		}
-		answer, doc = string(encoded), picked
+		answer, doc, past = string(encoded), picked, len(encoded) > exec.MaxResponseBytes
 	}
-	model, err := fitAnswer(t, trust, b, answer)
+	if past {
+		return pastAStep(t, args, answer, trust, source, b, o)
+	}
+	model, whole, err := fitAnswer(t, trust, b, answer, o)
 	if err != nil {
 		return Result{}, err
 	}
-	out := Result{Model: model, Trust: trust, Source: source}
+	out := Result{Model: model, Trust: trust, Source: source, Whole: whole}
 	title := callTitle(args)
 	if t.Title != nil {
 		title = t.Title(args)
@@ -281,27 +332,34 @@ var describingHeaders = []string{"Content-Type", "Content-Length", "ETag", "Last
 
 // fitAnswer is an answer's text as the model reads it, fenced, within
 // [cards.ModelBytes] fence included: cut on a character, saying it was cut and
-// how to ask for less.
-func fitAnswer(t Tool, trust provenance.Trust, b provenance.Boundary, answer string) (string, error) {
-	const cutNote = " [cut here: the answer goes on; narrow it with the route's own " +
-		"filters or paging]"
+// how to ask for less, or the file that holds it whole ([asFile]).
+func fitAnswer(t Tool, trust provenance.Trust, b provenance.Boundary, answer string,
+	o cards.Options) (model, whole string, err error) {
+
+	cutNote, cut := " [cut here: the answer goes on; narrow it with the route's own "+
+		"filters or paging]", false
 	budget := cards.ModelBytes - fenceBytes
 	for budget > len(cutNote) {
 		text := answer
 		if len(text) > budget {
+			if !cut {
+				cut, whole = true, asFile([]byte(answer), o)
+			}
+			if whole != "" {
+				cutNote = " [cut here: the answer goes on]"
+			}
 			text = strings.ToValidUTF8(text[:budget-len(cutNote)], "") + cutNote
 		}
-		model, err := modelText(t, trust, b, []byte(text))
-		if err != nil {
-			return "", err
+		if model, err = modelText(t, trust, b, []byte(text), whole); err != nil {
+			return "", "", err
 		}
 		over := len(model) - cards.ModelBytes
 		if over <= 0 {
-			return model, nil
+			return model, whole, nil
 		}
 		budget -= over + over/4 + 64
 	}
-	return "", fmt.Errorf("catalog: %s's answer does not fit the %d bytes a model is handed",
+	return "", "", fmt.Errorf("catalog: %s's answer does not fit the %d bytes a model is handed",
 		t.Name, cards.ModelBytes)
 }
 
@@ -364,9 +422,28 @@ const cutNote = "None of this answer reached you or the person: it is larger tha
 	"names. Or tell the person it is too large to show here, and that its screen shows " +
 	"all of it."
 
-// oversize is the result of a read whose answer was past what one step reads:
-// the oversize card for the person, and for the model what the read was, that
-// none of it was read and what narrows it.
+// pastAStep is an answer longer than what one step reads ([exec.MaxResponseBytes]), which
+// is asked for where a file may take it: the model has its beginning and where all of it
+// lies, and the person what a read too large to show is. Where no file took it the model
+// is told nothing of it ([oversize]): it would answer from the beginning as though that
+// were all.
+func pastAStep(t Tool, args Args, answer string, trust provenance.Trust, source provenance.Source,
+	b provenance.Boundary, o cards.Options) (Result, error) {
+
+	model, whole, err := fitAnswer(t, trust, b, answer, o)
+	if err != nil {
+		return Result{}, err
+	}
+	if whole == "" {
+		return oversize(t, args, b, o, exec.MaxResponseBytes)
+	}
+	card, _ := oversizeCard(t, args, o)
+	return Result{Cards: []wire.Card{card}, Model: model, Trust: trust, Source: source, Whole: whole}, nil
+}
+
+// oversize is the result of a read whose answer was past what it reads, limit: the
+// oversize card for the person, and for the model what the read was, that none of it
+// was read and what narrows it.
 //
 // THE MODEL IS TOLD ONLY WHAT THE ENGINE KNOWS: the tool's name, the route
 // pattern it read (the catalogue's own, matched from the request the tool
@@ -376,7 +453,23 @@ const cutNote = "None of this answer reached you or the person: it is larger tha
 // text nobody vouched for. The fact goes through [modelFact], fenced or
 // defused as every result of the tool is, held to the same bound and labelled
 // with the trust the call earns.
-func oversize(t Tool, args Args, b provenance.Boundary, o cards.Options) (Result, error) {
+func oversize(t Tool, args Args, b provenance.Boundary, o cards.Options, limit int) (Result, error) {
+	card, narrow := oversizeCard(t, args, o)
+	cut := map[string]any{"tool": t.Name, "shown": false, "limit_bytes": limit,
+		"narrow_by": narrow, "note": cutNote}
+	if route := readRoute(t, args); route != "" {
+		cut["route"] = route
+	}
+	trust, source := t.unread(args)
+	model, err := modelFact(t, trust, b, map[string]any{"cut": cut})
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Cards: []wire.Card{card}, Model: model, Trust: trust, Source: source}, nil
+}
+
+// oversizeCard is a read too large to show as the person sees it, and what would narrow it.
+func oversizeCard(t Tool, args Args, o cards.Options) (card wire.Card, narrow []string) {
 	title := t.StepLabel(args, o)
 	var open *wire.Link
 	if spec, ok := t.CardFor(args); ok {
@@ -388,27 +481,8 @@ func oversize(t Tool, args Args, b provenance.Boundary, o cards.Options) (Result
 			open = cards.OpenFor(spec.Entity.Open, args)
 		}
 	}
-	route := readRoute(t, args)
-	narrow := narrowing(t, route)
-	cut := map[string]any{"tool": t.Name, "shown": false, "limit_bytes": exec.MaxResponseBytes,
-		"narrow_by": narrow, "note": cutNote}
-	if route != "" {
-		cut["route"] = route
-	}
-	// THE TRUST THE CALL EARNS, decided as every read's is: the tool's, or
-	// what its TrustOf makes of the call with no answer to read, so a
-	// generic read of a route outside the company still marks the turn
-	// (a cut read of the event log is still a read of it).
-	trust, source := t.Trust, t.Source
-	if t.TrustOf != nil {
-		trust, source = t.trusted(args, nil)
-	}
-	model, err := modelFact(t, trust, b, map[string]any{"cut": cut})
-	if err != nil {
-		return Result{}, err
-	}
-	return Result{Cards: []wire.Card{cards.Oversize(title, open, narrow)}, Model: model,
-		Trust: trust, Source: source}, nil
+	narrow = narrowing(t, readRoute(t, args))
+	return cards.Oversize(title, open, narrow), narrow
 }
 
 // readRoute is the route pattern a read's call was sent to, as the engine
@@ -454,7 +528,7 @@ func modelFact(t Tool, trust provenance.Trust, b provenance.Boundary, fact any) 
 	if err != nil {
 		return "", fmt.Errorf("catalog: encode %s's result: %w", t.Name, err)
 	}
-	model, err := modelText(t, trust, b, encoded)
+	model, err := modelText(t, trust, b, encoded, "")
 	if err != nil {
 		return "", err
 	}
@@ -474,14 +548,14 @@ const fenceBytes = 2 << 10
 // [cards.ModelBytes] with the fence included: the summary is built to the
 // bound less the fence's guess, and built again smaller by what the result
 // went past it, whole rows still, until it fits.
-func fitModel(t Tool, trust provenance.Trust, built cards.Built, b provenance.Boundary) (string, error) {
+func fitModel(t Tool, trust provenance.Trust, built cards.Built, b provenance.Boundary, whole string) (string, error) {
 	budget := cards.ModelBytes - fenceBytes
 	for budget > 0 {
 		summary, err := cards.SummaryOf(built, budget)
 		if err != nil {
 			return "", fmt.Errorf("catalog: summarise %s's answer: %w", t.Name, err)
 		}
-		model, err := modelText(t, trust, b, summary)
+		model, err := modelText(t, trust, b, summary, whole)
 		if err != nil {
 			return "", err
 		}
@@ -519,7 +593,7 @@ func emptyModel(t Tool, trust provenance.Trust, args Args, note string,
 	if err != nil {
 		return "", fmt.Errorf("catalog: summarise %s's empty answer: %w", t.Name, err)
 	}
-	model, err := modelText(t, trust, b, summary)
+	model, err := modelText(t, trust, b, summary, "")
 	if err != nil {
 		return "", err
 	}

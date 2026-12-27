@@ -9,10 +9,9 @@
 //     worker, since it runs commands through the node's SSH runner.
 //   - GitLab (ADR-0135): every project of the company's group, its pipeline
 //     and its environments.
-//   - Google Cloud and Scaleway (ADR-0137): every project as an account, and
-//     what a Google Cloud project's enabled APIs say it is used for. Where a
-//     company asks, what each project runs (ADR-0149) and Scaleway's products
-//     (ADR-0144), each under an identity made for the atlas.
+//   - Google Cloud (ADR-0137): every project as an account, and what its
+//     enabled APIs say it is used for. Where a company asks, what each runs
+//     (ADR-0149), under an identity made for the atlas.
 //   - Atlassian (ADR-0138): every site of the organization as an account, and
 //     each product as what its account does.
 //   - Slack (ADR-0139): the workspace's own id and name, with a bot token one
@@ -20,13 +19,11 @@
 //   - AWS (ADR-0148), as a role of its own that the company adds to its stack
 //     by choice: the Regions in use, instances, databases, load balancers,
 //     queues, buckets and public DNS.
-//   - DigitalOcean (ADR-0146), with a read-only token a person makes for the
-//     atlas alone, since the vendor gives the company no credential of its own:
-//     a team's resources and the names that point at them.
 //
 // A connection to an installed module is a source too, where the module's program
 // reads its vendor (internal/module/atlasread). The company's document brings those,
-// so the worker asks for them on every tick (Options.More).
+// so the worker asks for them on every tick (Options.More). ADR-0144 and ADR-0146 are how
+// Scaleway and DigitalOcean were read before each became a module.
 //
 // # A source may be the company's choice
 //
@@ -47,7 +44,7 @@
 // needs the node's own wiring. The duty's lease is re-claimed before every
 // source and sized from one visit ([VisitDeadline]), and a read is recorded
 // as the engine's own actor. Where the two read the same
-// list (Scaleway's projects), this one repeats one cheap call an hour, which is
+// list (Google Cloud's projects), this one repeats one cheap call an hour, which is
 // the price of keeping the two contracts apart.
 //
 // # A read is level-triggered, and records only what changed
@@ -125,6 +122,10 @@
 // pass keeps its own standing and comes due apart from the read, and the
 // duty's lease is claimed again for it as for any visit. The seam is here so
 // a vendor implements it without importing the reader of the files.
+//
+// What a forge's files declared goes with the forge ([CodePass.Retain], first
+// in every tick). A connection without a source is not gone: this node could
+// not read its module just now, and what the atlas has of it stands.
 //
 // # Values are typed, and a credential has nowhere to go
 //

@@ -15,6 +15,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -85,6 +86,9 @@ func (on terms) run(name string, args []string, job Job) error {
 			return append([]string{name}, s.args()...)
 		}))
 	}
+	if err := endOnTime(); err != nil {
+		return failed(err)
+	}
 	runtime.GOMAXPROCS(s.cpus)
 	collectBefore(s.memory)
 	var at targets
@@ -107,9 +111,9 @@ func (on terms) run(name string, args []string, job Job) error {
 // Linux where nobody says otherwise.
 const threadStack = 8 << 20
 
-// holdStacks has every thread take that once this process has started itself again. The C
-// library goes by RLIMIT_STACK as a process starts, which would be the engine's: with 64 MiB
-// there, four threads would take a [Command.Memory] of 256 between them.
+// holdStacks has every thread take [threadStack] once this process has started itself again.
+// The C library goes by RLIMIT_STACK as a process starts, which would be the engine's: with 64
+// MiB there, four threads would take a [Command.Memory] of 256 between them.
 func holdStacks() error {
 	var was unix.Rlimit
 	if err := unix.Getrlimit(unix.RLIMIT_STACK, &was); err != nil {
@@ -118,6 +122,18 @@ func holdStacks() error {
 	long := min(threadStack, was.Max)
 	if err := unix.Setrlimit(unix.RLIMIT_STACK, &unix.Rlimit{Cur: long, Max: long}); err != nil {
 		return fmt.Errorf("holding its stacks to %d KiB: %w", long>>10, err)
+	}
+	return nil
+}
+
+// endOnTime has SIGXCPU end this process, as it does where nobody asks for it. The kernel
+// sends it to one that has computed for as long as it may ([Command.CPU]), and Go takes it
+// and goes on. Its engine then sees what ended it, and need not guess ([Process.limit]).
+func endOnTime() error {
+	var plain [4]uint64 // the kernel's struct sigaction: no handler, flags, restorer or mask
+	if _, _, errno := unix.RawSyscall6(unix.SYS_RT_SIGACTION, uintptr(unix.SIGXCPU),
+		uintptr(unsafe.Pointer(&plain)), 0, unsafe.Sizeof(plain[3]), 0, 0); errno != 0 {
+		return fmt.Errorf("having its end told once its time of computing is over: %w", errno)
 	}
 	return nil
 }
@@ -133,8 +149,8 @@ func collectBefore(room int64) {
 	debug.SetMemoryLimit(int64(has.Sys-has.HeapReleased) + room/4*3) //nolint:gosec // a process's memory
 }
 
-// serve does job for each channel the engine opens, until it closes the line. It then has
-// what is under way told, and waits for it a moment.
+// serve does job for each channel the engine opens, until that closes the line. It then
+// tells the jobs under way, and gives them time to end.
 func (on terms) serve(line *os.File, job Job) error {
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
@@ -154,7 +170,9 @@ func (on terms) serve(line *os.File, job Job) error {
 	go func() { jobs.Wait(); close(over) }()
 	select {
 	case <-over:
-	case <-time.After(on.settling / 5 * 4): // before its engine loses patience
+	case <-time.After(2 * on.settling):
+		// For an engine that is gone. One that is there has ended this process by now,
+		// and knows that jobs were cut ([Process.Stop]).
 	}
 	if errors.Is(err, io.EOF) {
 		return nil
@@ -162,7 +180,7 @@ func (on terms) serve(line *os.File, job Job) error {
 	return fmt.Errorf("reading what its engine hands over: %w", err)
 }
 
-// do is one job, and the end of its channel and its connection.
+// do runs one job, and then ends its channel and its connection.
 func do(ctx context.Context, job Job, ends []*os.File) {
 	ch := newChannel(ends[0]).ahead()
 	defer func() { _ = ch.Close() }()
@@ -186,9 +204,9 @@ func do(ctx context.Context, job Job, ends []*os.File) {
 	_ = ch.out.use(ctx, func() error { return ch.write(kindEnd, make([]byte, headBytes)) })
 }
 
-// handed waits for the next channel, and is this side's end of it with its connection, if
-// it has one. Where there were no descriptors left for them it is none: the kernel has
-// closed them, which is how the engine hears.
+// handed waits for the next channel, and returns this side's end of it, with its connection
+// where it has one. It returns none where there were no descriptors left for them: the
+// kernel has closed them, which is how the engine hears.
 func handed(line *os.File) ([]*os.File, error) {
 	raw, err := line.SyscallConn()
 	if err != nil {

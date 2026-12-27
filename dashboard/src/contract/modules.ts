@@ -55,8 +55,11 @@ interface ModuleEvent {
 /** Which of a tool's calls an administrator allows first (`asks.Askings`): none, those its program says, or each. */
 type ModuleAsking = "" | "some" | "each";
 
-/** A part of the engine a module answers for (`asks.AllJobs`): `code_host` is the company's code. */
-type ModuleJob = "code_host";
+/**
+ * A part of the engine a module answers for (`asks.AllJobs`): `code_host` is the company's
+ * code, and `code_files` its files that say what runs where, for the atlas.
+ */
+type ModuleJob = "code_host" | "code_files";
 
 /** One tool an agent gets. */
 interface ModuleTool {
@@ -93,6 +96,8 @@ export interface ModuleAsks {
   /** What each person is asked for, null for nothing. */
   people: ModulePeople | null;
   box: string[];
+  /** The hosts that git in an agent's box signs in to with the agent's own credential. */
+  git: string[];
   events: ModuleEvent[];
   tools: ModuleTool[];
   checks: ModuleCheck[];

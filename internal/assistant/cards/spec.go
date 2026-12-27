@@ -124,6 +124,10 @@ type Options struct {
 	// says none. A direct conversation has no name, and is said by its people
 	// ([Entity.Room], and a read's scope).
 	Room func(ref string) (Room, bool)
+	// Whole takes an answer that is longer than a model is handed ([ModelBytes]) as a
+	// file of kind, "json" or "txt", and answers where the model finds it: "" where it
+	// was not taken, and nil where nothing takes one.
+	Whole func(kind string, answer []byte) (at string)
 }
 
 // Room is a chat room as the turn says it where an answer cannot: a named room

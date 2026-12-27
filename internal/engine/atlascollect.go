@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/atlasread"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	sshint "github.com/crewlet/crewlet/internal/ssh"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -113,12 +114,15 @@ func (e *Engine) atlasSources() []collect.Source {
 }
 
 // connectionSources is what the program of each connection's module reads for the
-// atlas now.
+// atlas now. ONE WHOSE MODULE HAS NOTHING FOR IT IS AMONG THEM, off
+// ([collect.Optional]): a connection that is missing here is one this node could not
+// read, of which the atlas keeps what it has.
 func (e *Engine) connectionSources() []collect.Source {
 	var out []collect.Source
 	for _, name := range slices.Sorted(maps.Keys(e.connectedModules())) {
 		c, err := e.connection(name)
 		if err == nil && len(c.Module.Atlas.Parts) == 0 {
+			out = append(out, atlasread.Source(c, nil, nil))
 			continue
 		}
 		var by sender
@@ -129,7 +133,11 @@ func (e *Engine) connectionSources() []collect.Source {
 			log.Warn("connection_atlas_unread", "connection", name, "error", err.Error())
 			continue
 		}
-		out = append(out, atlasread.Source(c, by.asker))
+		var code *connection.CodeHost
+		if hostsCode(c.Module) {
+			code = e.moduleCodeHost(c, by)
+		}
+		out = append(out, atlasread.Source(c, by.asker, code))
 	}
 	return out
 }

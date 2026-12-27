@@ -588,6 +588,11 @@ type Given struct {
 	// of the job's environment for the names it shares. Nil sets none.
 	HomePaths map[string][]string
 
+	// GitHosts are the hosts that the box's git signs in to beside Gitlet, each by a file
+	// of Setup's credential steps: in every setup step's command and in the job. Nil
+	// signs it in to none.
+	GitHosts []GitHost
+
 	// OwnFolder is a folder of the box's home, relative to it, that holds nothing
 	// but files of Setup's credential steps: a box used again holds there what this
 	// launch gives and nothing else ([renewOwnFolder]). Empty for none.
@@ -1386,6 +1391,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		return LaunchResult{}, fmt.Errorf("sandbox: the run's environment: %w", err)
 	}
 	req.Spec.Env, req.Spec.Issued = env, issuedNames(env, req.given.Issued)
+	req.Spec.gitHosts = gitHosts{hosts: req.given.GitHosts, gitlet: added.GitOwn[GitConfigParametersVar]}
 	gitAccess := added.GitAccess
 	if gitAccess != "" {
 		// THE CREDENTIAL'S FILE, named to the job by its path in the box once the
@@ -1616,7 +1622,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// WHERE THE SIGN-IN'S CALLS GO, by the files and the values the job starts with: a
 	// step's file may have been written anew just now. The environment last, since what is
 	// left out of it or named in it goes by the files.
-	var addressed map[string]string
+	var addressed fitted
 	if err = c.holdToAddresses(ctx, req, box, runner); err == nil {
 		addressed, err = fitEnvironment(ctx, req, box)
 	}
@@ -1693,9 +1699,11 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		Searched:     searched.sessions,
 		PlansReset:   continued.plansReset,
 		Env:          jobEnv,
-		Held:         addressed,
+		Held:         addressed.held,
+		Stated:       addressed.stated,
 		SeededLogin:  launchSeeded(req, box),
-		GitOwn:       added.GitOwn,
+		GitOwn:       req.Spec.gitHosts.over(added.GitOwn, box.Home()),
+		GitHosts:     gitHostsSaid(req.given.GitHosts),
 		// FROM THE SPEC, which is where the provider default and the
 		// seat's override have already been reconciled. A Limits the
 		// caller passed alongside would be a second answer to the same
@@ -2353,7 +2361,7 @@ func withTelemetry(m *Manager, req LaunchRequest, box Sandbox, runner Runner) (m
 }
 
 // jobEnvFor is the environment a job is started with in box: the launch's own
-// with the run's telemetry ([withTelemetry]), and the paths of box's own home
+// with the run's telemetry ([withTelemetry]), and what names box's own home
 // ([withHomePaths]). A copy, never the launch's map.
 // An error where the telemetry's token cannot be minted ([withTelemetry]).
 func jobEnvFor(m *Manager, req LaunchRequest, box Sandbox, runner Runner) (map[string]string, error) {
@@ -2366,7 +2374,8 @@ func jobEnvFor(m *Manager, req LaunchRequest, box Sandbox, runner Runner) (map[s
 
 // withHomePaths is a copy of env with each of [Given.HomePaths] joined
 // onto box's own home beneath it, so the path is right in every backend's box,
-// and box's workspace above it ([WorkspaceVar]): the environment a job is
+// and above it box's workspace ([WorkspaceVar]) and the settings its git signs in
+// to [Given.GitHosts] by, whose files stand in that home: the environment a job is
 // started with but for its telemetry ([jobEnvFor]), which is also what the
 // launch reads an OpenCode box's point under ([PointAsk.Env]).
 func withHomePaths(env map[string]string, req LaunchRequest, box Sandbox) map[string]string {
@@ -2376,7 +2385,7 @@ func withHomePaths(env map[string]string, req LaunchRequest, box Sandbox) map[st
 	}
 	maps.Copy(out, env)
 	out[WorkspaceVar] = Workspace(box.Home())
-	return out
+	return req.Spec.gitHosts.over(out, box.Home())
 }
 
 // RunEnvFor is [withTelemetry] under a name a test can reach.

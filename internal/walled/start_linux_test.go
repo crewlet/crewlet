@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -66,10 +67,18 @@ func init() {
 	for name, does := range impostors {
 		standIns[name] = func() { does(newChannel(os.Stdin)) }
 	}
-	if len(os.Args) > 1 && os.Args[1] == "is held in part" {
+	if len(os.Args) > 1 && (os.Args[1] == "is held in part" || os.Args[1] == "first thread") {
 		runtime.LockOSThread() // its main function then runs on its first thread
 	}
 	standIns["contained"], standIns["without Landlock"] = contained, withoutLandlock
+	standIns["ends threads"], standIns["first thread"] = endsThreads, firstThread
+	standIns["lays"] = func() {
+		if _, clear, err := lay(context.Background()); err != nil {
+			fmt.Println(err)
+		} else {
+			clear()
+		}
+	}
 	standIns["strict"] = func() { _ = standard.run("strict", os.Args[2:], nil) }
 }
 
@@ -117,12 +126,55 @@ func withoutLandlock() {
 	fmt.Println(err)
 }
 
+// endsThreads is an engine behind a filter that ends the thread of a call: of any by its other
+// number, or of one that every process tries. It starts a process, and says what came of it.
+func endsThreads() {
+	ends := bpfAny(otherNumbers, 1)
+	if os.Args[2] == ringTry {
+		ends = bpfWhen(unix.SYS_IO_URING_SETUP, 1)
+	}
+	behindOwn(bpfLoad(callNumber), ends, bpfEnd(unix.SECCOMP_RET_KILL_THREAD), bpfEnd(allow))
+	p, err := here.start(context.Background(), Command{Name: "many", Memory: 256 << 20})
+	if err == nil {
+		_, err = set(context.Background(), p, "count processors", nil)
+	}
+	fmt.Println(err)
+}
+
+// firstThread says whether what is done apart is done on its first thread, from where it asks.
+func firstThread() {
+	on := make(chan int, 1)
+	apart(func() { on <- unix.Gettid() })
+	fmt.Println(<-on == os.Getpid())
+}
+
+// A FILTER AROUND THE ENGINE CAN ANSWER A TRY BY ENDING ITS THREAD, which nobody waits for. One
+// that knows a single architecture, as systemd's SystemCallArchitectures=native sets, does so to a
+// call by x32's number: that way is shut, and the process starts. Of any other it is not known
+// which wall that was.
+func TestATryThatEndsItsThread(t *testing.T) {
+	// The first thread stays there until the last has ended, whatever ended it.
+	if said, err := exec.CommandContext(t.Context(), os.Args[0], "first thread").Output(); err != nil || string(said) != "false\n" {
+		t.Fatalf("whether a try is made on the first thread came to %q (%v)", said, err)
+	}
+	const starting = "starting crewlet many behind its walls: the lock on this process does not hold: "
+	for try, want := range map[string]string{
+		"open a socket by the call's other number": "<nil>",
+		ringTry: starting + "it did not say whether it could " + ringTry,
+	} {
+		said, err := exec.CommandContext(t.Context(), os.Args[0], "ends threads", try).Output()
+		if err != nil || string(said) != want+"\n" {
+			t.Errorf("where the thread is ended that tries to %s, a start came to %q (%v), want %q", try, said, err, want)
+		}
+	}
+}
+
 // A PROCESS THAT WAS NOT SEEN TO BE HELD IS NONE, whatever it says of itself, and nothing
-// is left of it.
+// is left of it. Nor is its end one that a job came to, whose email would be refused for it.
 func TestAProcessThatIsNotHeldIsNotStarted(t *testing.T) {
 	const starting = "starting crewlet "
 	liars := map[string]string{
-		"leaves":               `the process crashed: exit status 4: "crewlet: unknown command \"leaves\""`,
+		"leaves":               `it ended before it was ready: the process crashed: exit status 4: "crewlet: unknown command \"leaves\""`,
 		"is silent":            "it was not ready within 100ms",
 		"is not itself":        "it sent a message that is no *walled.report",
 		"says that it failed":  "holding itself to a ruleset: no space left",
@@ -146,6 +198,10 @@ func TestAProcessThatIsNotHeldIsNotStarted(t *testing.T) {
 			}
 			if is := strings.HasPrefix(want, ErrNotHeld.Error()); errors.Is(err, ErrNotHeld) != is {
 				t.Errorf("%v is %v: %t, want %t", err, ErrNotHeld, !is, is)
+			}
+			var end *EndError
+			if errors.As(err, &end) {
+				t.Errorf("%v is told as the end of a job: %v", err, end)
 			}
 			if left, err := os.ReadDir(os.Getenv("TMPDIR")); err != nil || len(left) > 0 {
 				t.Errorf("it left %v (%v)", left, err)
@@ -253,11 +309,48 @@ func TestAStartThatIsGivenUp(t *testing.T) {
 	}
 }
 
-// NOTHING OF WHAT A START MADE IS LEFT once the process is behind its walls.
+// NOTHING OF WHAT A START MADE IS LEFT once the process is behind its walls. That is laid out
+// where the engine has its temporary files, which it may name from the folder it is in.
 func TestAStartLeavesNothing(t *testing.T) {
-	t.Setenv("TMPDIR", t.TempDir())
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("own", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", "own")
 	begun(t, "many", Command{})
 	if left, err := os.ReadDir(os.Getenv("TMPDIR")); err != nil || len(left) > 0 {
 		t.Errorf("it left %v (%v)", left, err)
+	}
+}
+
+// WHAT AN ENGINE LEFT THAT WAS KILLED IN A START goes with a later one, and what another may
+// still be at stays.
+func TestWhatAKilledEngineLeft(t *testing.T) {
+	temp := t.TempDir()
+	t.Setenv("TMPDIR", temp)
+	want := map[string]bool{laid + "killed": false, laid + "at it": true, "of somebody else": true}
+	for name := range want {
+		dir := filepath.Join(temp, name)
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "secret"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		was := time.Now().Add(-2 * time.Hour)
+		if name == laid+"at it" {
+			was = time.Now().Add(-time.Minute)
+		}
+		if err := os.Chtimes(dir, was, was); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if said, err := exec.CommandContext(t.Context(), os.Args[0], "lays").CombinedOutput(); err != nil || len(said) > 0 {
+		t.Fatalf("a later engine came to %s (%v)", said, err)
+	}
+	for name, stays := range want {
+		if _, err := os.Stat(filepath.Join(temp, name)); (err == nil) != stays {
+			t.Errorf("the folder %q is still there: %t (%v)", name, !stays, err)
+		}
 	}
 }

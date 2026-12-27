@@ -406,10 +406,6 @@ providers:
     zulu:
       model: claude-sonnet-5
 integrations:
-  digitalocean:
-    enabled: true
-    provisioning:
-      team: acme
   gitlab:
     enabled: true
     url: https://gitlab.acme.example
@@ -422,19 +418,17 @@ roles:
     handle: ceo
     llm: zulu
     integrations:
-      digitalocean: {enabled: true}
       gitlab: {enabled: true, access_level: 30}
 `)
 	sealed := config.MapSource{
-		envref.SealedName("digitalocean", "TOKEN", "ceo"): "digitalocean-seat-token-not-real-0001",
-		envref.SealedName("gitlab", "TOKEN", "ceo"):       "gitlab-seat-token-not-real-0001",
+		envref.SealedName("gitlab", "TOKEN", "ceo"): "gitlab-seat-token-not-real-0001",
 	}
 	e := &Engine{testNode: "node-a", mcp: mcp.NewBridge(nil, mcp.Supervision{}), cipher: valueRing(t, "k1"),
 		environ: sealed}
 	e.epoch.current.Store(company)
 	heldSeatChildren(t, e, "ceo", func() bool { return true })
 
-	for _, kind := range []string{"digitalocean", "gitlab"} {
+	for _, kind := range []string{"gitlab"} {
 		draft := config.MCPServer{Name: kind + "-tools", Transport: config.TransportStdio, Command: os.Args[0],
 			Shared: org.Off(), Env: map[string]string{
 				ToolServerModeEnv:    "server",

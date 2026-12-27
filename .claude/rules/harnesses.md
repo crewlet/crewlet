@@ -13,4 +13,5 @@ paths:
 - **The harness runs its OWN loop.** A phase's tools reach it as ONE MCP server, `crewlet`, which it calls natively.
 - **A seat's executor** is always its harness's own fully permissioned run in a box (Claude Code, Codex, Qwen Code, OpenCode, Copilot, Grok Build, Muse Code, Kimi Code, Hermes Agent, Pi or Antigravity CLI, the eleven with an in-box runner; ADR-0066). It reaches the seat's tools over the bridge (`internal/api/mcpbridge`), which holds every call to the seat's surface.
 - **Every other phase** (reviewer, side passes) runs on the engine host with the harness's local tools denied, through `crewlet mcp-relay` into a per-run unix socket (`internal/toolsession`); the tool loop holds every call to the phase's gates.
+- **Ask Crewlet's turn** runs in a closed container of its own with the harness's shell and files where its model's entry has seats' runs made in containers (`internal/engine/assistantbox.go`, ADR-3944), and else on the engine host as every other phase does.
 - No tool rides a prompt, and no call is read out of a model's prose (ADR-0049).

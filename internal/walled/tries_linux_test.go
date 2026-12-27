@@ -8,12 +8,32 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
 )
+
+// THESE WAYS OUT ARE TRIED AT EACH START. An engine and its processes go by one list, so neither
+// would miss a try that is gone from it, and this case is a second one.
+func TestWhatIsTried(t *testing.T) {
+	want := []string{"read a file past Landlock", "read a file", "read its engine's environment", "list a folder", "write a file",
+		"cut a file short", "rename a file", "change a file's rights", "ask whether a file is there", "start a program",
+		"start its own binary", "open a TCP connection", "send a datagram", "open a Unix socket", "signal its engine",
+		"make calls through io_uring"}
+	if runtime.GOARCH == "amd64" {
+		want = append(want, "open a socket by the call's other number")
+	}
+	is := []string{landlockTry.name}
+	for _, t := range tries {
+		is = append(is, t.name)
+	}
+	if !slices.Equal(is, want) {
+		t.Errorf("a process tries to %q, want %q", is, want)
+	}
+}
 
 // unwalled makes every try of a process behind its walls with none around it, and says
 // what became of them.
@@ -87,8 +107,19 @@ func TestEveryTryWorksWithoutTheWalls(t *testing.T) {
 func missing(name string) string {
 	switch name {
 	case numberTry:
-		if _, _, errno := unix.Syscall(otherNumbers|unix.SYS_GETPID, 0, 0, 0); errno != 0 {
-			return errno.Error()
+		// Asked as [tryAll] does: a filter around this machine can end whoever asks.
+		asks, there := trying{came: make(chan string, 1)}, make(chan struct{})
+		go apart(func() {
+			asks.id = unix.Gettid()
+			close(there)
+			_, _, errno := unix.Syscall(otherNumbers|unix.SYS_GETPID, 0, 0, 0)
+			asks.came <- errno.Error()
+		})
+		<-there
+		if is, said := asks.next(); !said {
+			return "a filter ends the thread that tries"
+		} else if is != unix.Errno(0).Error() {
+			return is
 		}
 	case ringTry:
 		if _, _, errno := unix.Syscall(unix.SYS_IO_URING_SETUP, 0, 0, 0); errno == unix.EPERM || errno == unix.ENOSYS {
@@ -132,8 +163,9 @@ func TestATryThatWasNotRefusedIsNamed(t *testing.T) {
 			came[last]["read a file"] = done
 			return came
 		},
-		// An answer that is no refusal comes from behind the wall.
-		"it could read a file past Landlock, write a file and signal its engine": func(came []map[string]string) []map[string]string {
+		// An answer that is no refusal comes from behind the wall, and is told: it can be this
+		// machine that is out of order, and not the lock.
+		"it could read a file past Landlock, write a file (no such file or directory) and signal its engine (permission denied)": func(came []map[string]string) []map[string]string {
 			came[0]["write a file"], came[1]["signal its engine"] = "no such file or directory", "permission denied"
 			came[last][landlockTry.name] = done
 			return came

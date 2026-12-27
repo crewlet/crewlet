@@ -84,6 +84,11 @@ func TestADefinitionSaysWhatItsFileSays(t *testing.T) {
 		t.Errorf("a request goes out as %q and %q, and each half signs its own unless it says otherwise", d.Agent.Check.Request.As, d.Company.Check.Request.As)
 	}
 
+	if g := d.Agent.Box.Git; g == nil || g.Host.String() != "git.{company.region.files}.example.com" || g.User.String() != "x-token" ||
+		g.Password.String() != "{agent.session}" || g.Name.String() != "{agent.nickname}" || g.Email.String() != "{agent.handle}@bots.example.com" {
+		t.Errorf("an agent's git signs in as %+v", g)
+	}
+
 	w := d.Webhook
 	if w.Address != AddressCompany || w.Proof.Kind != ProofHMAC || w.Proof.Part != "v1" || w.Proof.Time.Within != 5*time.Minute {
 		t.Errorf("the webhook is %+v", w)
@@ -102,7 +107,25 @@ func TestADefinitionSaysWhatItsFileSays(t *testing.T) {
 		t.Errorf("a changed issue is about the item %+v", work)
 	}
 
-	if len(d.Answers.Waits) != 1 || d.Answers.Waits[0] != "X-Reset" {
+	scoped, files := d.Auths[4], d.Auths[5]
+	if r := scoped.JWT.Request; r == nil || r.Name != "scope" || !slices.Equal(r.Without, []string{"page", "proof"}) {
+		t.Errorf("a token is good for %+v", r)
+	}
+	if h := scoped.HMAC; h.Hash != SHA512 || h.Value.String() != "v2={base64}" || h.Signs.String() != "{company.workspace}:{agent.token}" || h.Secret.String() != "{company.api_key}" {
+		t.Errorf("the hash beside it is %+v", h)
+	}
+	if s := files.SigV4; s.Service != "s3" || !s.S3() || s.Region.String() != "{company.region.files}" || s.KeyID.String() != "{agent.token}@{company.workspace}" ||
+		s.Secret.String() != "{company.api_key}" || s.Token.String() != "{company.audit_key}" {
+		t.Errorf("the files are signed for as %+v", s)
+	}
+	if want := []string{"company.region.files", "agent.token", "company.workspace", "company.api_key", "company.audit_key"}; !slices.Equal(files.Places(), want) {
+		t.Errorf("signing for the files takes %q, want %q", files.Places(), want)
+	}
+	if want := []string{"company.api_key", "company.workspace", "agent.token", "company.api_key"}; !slices.Equal(scoped.Places(), want) {
+		t.Errorf("a scoped token and its hash take %q, want %q", scoped.Places(), want)
+	}
+
+	if w := d.Answers.Waits; len(w) != 1 || w[0].Header != "X-Reset" || len(w[0].When) != 0 {
 		t.Errorf("the vendor's waits are %+v", d.Answers.Waits)
 	}
 
@@ -149,7 +172,11 @@ func manyRegions(n int) string {
 // TestAWrongDefinitionIsRefusedWithItsLine names, for each rule, one file that
 // breaks it. A rule with no case here is one nobody would notice losing.
 func TestAWrongDefinitionIsRefusedWithItsLine(t *testing.T) {
-	const key = `    headers: {X-Api-Key: "{company.api_key}", X-Audit-Key: "{company.audit_key}"}`
+	const (
+		key   = `    headers: {X-Api-Key: "{company.api_key}", X-Audit-Key: "{company.audit_key}"}`
+		hash  = `    hmac: {hash: sha512, signs: "{company.workspace}:{agent.token}", secret: "{company.api_key}", value: "v2={base64}"}` + "\n"
+		sigv4 = `    sigv4: {service: s3, region: "{company.region.files}", key_id: "{agent.token}@{company.workspace}", secret: "{company.api_key}", token: "{company.audit_key}"}` + "\n"
+	)
 	for name, c := range map[string]struct {
 		replace []string
 		want    string // a problem holds this, after its path
@@ -176,6 +203,9 @@ func TestAWrongDefinitionIsRefusedWithItsLine(t *testing.T) {
 		"a secret in a tool":           {[]string{"source: crewlet", `source: "{agent.token}"`}, "a secret, where one may not stand"},
 		"a secret in a form's words":   {[]string{"Invite a user named {agent.nickname}", "Invite {agent.nickname} with {agent.token}"}, "a secret, where one may not stand"},
 		"the company's in a box":       {[]string{`TRACKER_TOKEN: "{agent.session}"`, `TRACKER_TOKEN: "{company.api_key}"`}, "only an agent's own secret goes there"},
+		"the company's in git":         {[]string{`password: "{agent.session}"`, `password: "{company.api_key}"`}, "only an agent's own secret goes there"},
+		"nobody's secret in git":       {[]string{`password: "{agent.session}"`, `password: "{agent.handle}"`}, "agent.box.git.password holds no secret of the agent's"},
+		"a secret for who commits":     {[]string{`name: "{agent.nickname}"`, `name: "{agent.token}"`}, "a secret, where one may not stand"},
 		"a secret with a default":      {[]string{"{kind: secret, label: API key}", "{kind: secret, label: API key, default: abc}"}, "is a secret, which has no default"},
 		"a kept credential not secret": {[]string{"signing_secret: {secret: true, make: token}", "signing_secret: {make: token}"}, "is a credential: write secret: true"},
 
@@ -192,6 +222,16 @@ func TestAWrongDefinitionIsRefusedWithItsLine(t *testing.T) {
 		"a credential from itself":  {[]string{"        as: trade\n", "", "  trade:\n    json: {token: \"{agent.token}\"}\n", ""}, "which needs it already"},
 		"an auth that adds nothing": {[]string{"    json: {token: \"{agent.token}\"}\n", "    jwt: {algorithm: HS256, key: \"{agent.token}\", lasts: 5m}\n"}, "adds nothing to a request"},
 		"a jwt nobody sends":        {[]string{"    json: {token: \"{agent.token}\"}\n", "    json: {token: \"{agent.token}\"}\n    jwt: {algorithm: HS256, key: \"{agent.token}\", lasts: 5m}\n"}, "needs both jwt and a value"},
+		"a hash nobody sends":       {[]string{"    query: {proof: \"{hmac}\"}\n", ""}, "auth.scoped needs both hmac and a value that holds {hmac}"},
+		"a hash nobody makes":       {[]string{hash, ""}, "auth.scoped needs both hmac and a value that holds {hmac}"},
+		"a token in its own claim":  {[]string{`{proof: "{hmac}"}`, `{proof: "{hmac}", token: "{jwt}"}`}, "auth.scoped has {jwt} in the query"},
+		"two ways to sign a whole":  {[]string{sigv4, sigv4 + "    basic: {user: \"{agent.token}\"}\n"}, "auth.files has sigv4, which signs all that is sent"},
+		"a whole with a form":       {[]string{sigv4, sigv4 + "    form: {token: \"{agent.token}\"}\n"}, "only headers and query may stand beside it"},
+		"a whole with a body":       {[]string{sigv4, sigv4 + "    json: {token: \"{agent.token}\"}\n"}, "only headers and query may stand beside it"},
+		"a whole with a hash":       {[]string{sigv4, sigv4 + "    headers: {X-Proof: \"{hmac}\"}\n" + hash}, "only headers and query may stand beside it"},
+		"a whole with a token":      {[]string{sigv4, sigv4 + "    headers: {X-Token: \"{jwt}\"}\n    jwt: {algorithm: HS256, key: \"{agent.token}\", lasts: 5m}\n"}, "only headers and query may stand beside it"},
+		"a time signed twice":       {[]string{sigv4, sigv4 + "    headers: {x-amz-date: \"20261227T100000Z\"}\n"}, "auth.files writes the X-Amz-Date header twice: sigv4 is one"},
+		"a body's hash twice":       {[]string{"    as: files\n", "    as: files\n    headers: {x-amz-content-sha256: UNSIGNED-PAYLOAD}\n"}, `writes "X-Amz-Content-Sha256" itself, which "files" adds`},
 		"two addresses":             {[]string{"    writes: false\n", "    get: https://mcp.tracker.example.com/x\n"}, "is a second address"},
 		"a body on a GET":           {[]string{`headers: {X-Region: "{company.region}"}`, `headers: {X-Region: "{company.region}"}` + "\n    json: {a: b}"}, "is a GET, which has no body"},
 		"a check that writes":       {[]string{"    get: https://{company.workspace}.tracker.example.com/api/me", "    post: https://{company.workspace}.tracker.example.com/api/me"}, "it must only read"},
@@ -199,6 +239,11 @@ func TestAWrongDefinitionIsRefusedWithItsLine(t *testing.T) {
 		"a file outside its folder": {[]string{"      config.json:", "      ../config.json:"}, "must be a plain path inside the module's own folder"},
 		"a file nobody can find":    {[]string{`, TRACKER_CONFIG: "{box.folder}/config.json"`, ""}, "no variable that says where"},
 		"a proxy in a box":          {[]string{"env: {TRACKER_TOKEN", `env: {HTTPS_PROXY: "http://x", TRACKER_TOKEN`}, "is a variable the box itself runs on"},
+		"half of who commits":       {[]string{`, email: "{agent.handle}@bots.example.com"`, ""}, "agent.box.git has one of name and email"},
+		"git without a host":        {[]string{`git: {host: "git.{company.region.files}.example.com", `, "git: {"}, `agent.box.git needs "host"`},
+		"git at an address":         {[]string{`host: "git.{company.region.files}.example.com"`, "host: https://git.example.com"}, "agent.box.git.host must be a host alone"},
+		"git for two lines":         {[]string{"user: x-token", `user: "x\ntoken"`}, "agent.box.git.user must be one line"},
+		"git at anybody's host":     {[]string{`host: "git.{company.region.files}.example.com"`, `host: "{company.workspace}"`}, "agent.box.git.host may hold a choice"},
 		"a host through an option":  {[]string{"with: {files: files-eu,", `with: {files: "evil.test/x#",`}, `may hold "evil.test/x#", which is no part of a host`},
 		"a port through an option":  {[]string{"with: {files: files-eu,", `with: {files: "evil.test:443",`}, "which is no part of a host"},
 		"a value only some have":    {[]string{"{company.region.files}.example.com/issues", "{company.region.mcp}.example.com/issues"}, "names {company.region.mcp}, which nothing here fills"},
@@ -224,8 +269,10 @@ func TestAWrongDefinitionIsRefusedWithItsLine(t *testing.T) {
 		"a proof with half a scheme": {[]string{"    hash: sha256\n", ""}, "is an hmac and needs header, hash, value and signs"},
 		"a token in two places":      {[]string{"    kind: hmac\n    header: X-Tracker-Signature\n    part: v1\n    hash: sha256\n    value: \"{hex}\"\n    signs: \"{time}.{body}\"\n    time: {part: t, within: 5m}\n", "    kind: token\n    header: X-Token\n    query: token\n"}, "takes one of header and query"},
 		"a proof with no secret":     {[]string{`secret: "{company.signing_secret}"`, `secret: "{company.workspace}"`}, "which is no secret"},
-		"an address of the other":    {[]string{"webhook:\n", "webhook:\n  address: agent\n"}, "an address per agent with a secret of the agent's own"},
-		"a signed secret":            {[]string{"echo: challenge}", "echo: challenge, keep: team}"}, "nothing can have signed it"},
+		"a proof with a handle": {[]string{`secret: "{company.signing_secret}"`, `secret: "{agent.handle}"`, "webhook:\n", "webhook:\n  address: agent\n",
+			"    signing_secret: {secret: true, make: token}\n", ""}, "is {agent.handle}, which is no secret"},
+		"an address of the other": {[]string{"webhook:\n", "webhook:\n  address: agent\n"}, "an address per agent with a secret of the agent's own"},
+		"a signed secret":         {[]string{"echo: challenge}", "echo: challenge, keep: team}"}, "nothing can have signed it"},
 
 		// Events.
 		"a place in a sentence":       {[]string{"did: Somebody commented", `did: "{comment.user.login} commented"`}, "is a sentence of the module's own"},
@@ -267,6 +314,37 @@ func TestAWrongDefinitionIsRefusedWithItsLine(t *testing.T) {
 				t.Errorf("one mistake is reported as %d:\n%v", len(invalid.Problems), err)
 			}
 		})
+	}
+}
+
+// TestAWayToSignIsNotRefused holds what the made-up file signs in no request, and is no
+// mistake.
+func TestAWayToSignIsNotRefused(t *testing.T) {
+	const session = `, token: "{company.audit_key}"}` + "\n"
+	for name, replace := range map[string][]string{
+		"a token for any request in the query": {", request: {claim: scope, without: [page, proof]}", "", `{proof: "{hmac}"}`, `{proof: "{hmac}", token: "{jwt}"}`},
+		"a whole with headers and a query":     {session, session + "    headers: {X-Plan: \"{company.plan}\"}\n    query: {token: \"{agent.token}\"}\n"},
+		"a whole without a session":            {session, "}\n"},
+		"a delivery whose secret may be left out": {`secret: "{company.signing_secret}"`, `secret: "{company.audit_key}"`,
+			"    signing_secret: {secret: true, make: token}\n", ""},
+	} {
+		if _, err := Parse(tracker(t, replace...)); err != nil {
+			t.Errorf("%s was refused:\n%v", name, err)
+		}
+	}
+}
+
+// TestWhatAServerAloneRestsOnIsUsed holds that a form may ask what decides nothing but
+// whether agents have one of the vendor's servers.
+func TestWhatAServerAloneRestsOnIsUsed(t *testing.T) {
+	const url, triage = "{url: https://mcp.tracker.example.com/v1", "    triage: {kind: agent,"
+	d := mustParse(t, tracker(t, triage, "    cloud: {kind: toggle, label: Cloud}\n"+triage, url, url+", only: {company.cloud: true}"))
+	for answer, has := range map[any]bool{true: true, false: false, nil: false} {
+		answered := func(string) (any, bool, error) { return answer, answer != nil, nil }
+		got, err := d.Served(&d.Agent.Servers[0], func(place string) (any, bool, error) { return d.Value(place, answered) })
+		if got != has || err != nil {
+			t.Errorf("an agent of a tracker whose answer is %v has the server: %v, %v", answer, got, err)
+		}
 	}
 }
 

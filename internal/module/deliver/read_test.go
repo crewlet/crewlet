@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/deliver"
 )
@@ -47,6 +48,17 @@ func TestAMessageWithTwoMeaningsIsRefused(t *testing.T) {
 		if _, err := (deliver.Delivery{Body: []byte(body)}).Doc(p); err != nil {
 			t.Errorf("%s is refused: %v", name, err)
 		}
+	}
+}
+
+// TestAKeptDeliveryIsReadAsItCame holds what the event log has of a delivery to all that a
+// file may read of one: its body, and the words in its headers and its address.
+func TestAKeptDeliveryIsReadAsItCame(t *testing.T) {
+	t.Parallel()
+	d := deliver.Kept(types.RawWebhook{BodyRaw: []byte(`{"a": 1}`), Headers: map[string]string{"x-event": "merged"},
+		Query: map[string]string{"team": "core"}})
+	if string(d.Body) != `{"a": 1}` || d.Header.Get("X-Event") != "merged" || d.Query.Get("team") != "core" {
+		t.Errorf("it is read as %+v", d)
 	}
 }
 
@@ -96,6 +108,25 @@ func TestAnEventSaysWhatItsFileSays(t *testing.T) {
 	}
 	if edit := read(t, w, `{"type": "issue", "action": "edited", "actor": {"id": 900}, "issue": {"author": {"id": 901}}}`); edit.By != "900" || edit.Writer != "901" {
 		t.Errorf("an edit is by %q, and its text by %q", edit.By, edit.Writer)
+	}
+}
+
+// TestADeliverySaysWhenAtAPlaceOfItsOwn holds that each kind of event may say it at
+// another place, and that one which says none, or something else, takes its arrival.
+func TestADeliverySaysWhenAtAPlaceOfItsOwn(t *testing.T) {
+	t.Parallel()
+	w := tracker(t).Webhook
+	sent, edited := time.Date(2026, 12, 26, 20, 0, 0, 0, time.UTC), time.Date(2026, 12, 27, 9, 30, 0, 0, time.UTC)
+	for body, want := range map[string]time.Time{
+		`"created_at": "2026-12-26T20:00:00Z"`:                                                   sent,
+		`"created_at": "2026-12-26T20:00:00Z", "comment": {"edited_at": "2026-12-27T09:30:00Z"}`: edited,
+		`"created_at": "2026-12-26T20:00:00Z", "comment": {"edited_at": null}`:                   sent,
+		`"comment": {"body": "hello"}`:                                                           {},
+		`"comment": {"edited_at": "soon"}`:                                                       {},
+	} {
+		if got := read(t, w, `{"type": "comment", "action": "created", `+body+`}`).At; !got.Equal(want) {
+			t.Errorf("%s happened at %s, want %s", body, got, want)
+		}
 	}
 }
 

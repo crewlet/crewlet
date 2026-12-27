@@ -39,6 +39,7 @@ const NOTHING: ModuleAsks = {
   secrets: [],
   people: null,
   box: [],
+  git: [],
   events: [],
   tools: [],
   checks: [],
@@ -57,6 +58,7 @@ const ASKS: ModuleAsks = {
   secrets: [{ name: "key", label: "Stripe key", agents: false }],
   people: { label: "Stripe user ID", hint: [], mention: "@{id}" },
   box: ["STRIPE_KEY"],
+  git: ["git.stripe.example.com"],
   events: [{ did: "A payment failed", told: ["Find out why."], wakes: ["a1"] }],
   tools: [
     {
@@ -75,7 +77,7 @@ const ASKS: ModuleAsks = {
   program: true,
   accounts: true,
   ends: true,
-  jobs: ["code_host"],
+  jobs: ["code_host", "code_files"],
 };
 
 const digest = (c: string) => `sha256:${c.repeat(64)}`;
@@ -234,7 +236,7 @@ test("a module's logo is drawn as an image and never put into the page", async (
   await open(PAGE);
   await screen.findByRole("heading", { level: 2, name: "Stripe" });
   expect(document.querySelector("script")).toBeNull();
-  expect(document.querySelector<HTMLImageElement>(".int-module-logo")!.src).toMatch(
+  expect(document.querySelector<HTMLImageElement>(".module-logo")!.src).toMatch(
     /^data:image\/svg\+xml,/,
   );
   expect(screen.getByText("It watches payments.")).toBeTruthy();
@@ -262,11 +264,13 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "Version 2.1.0, made by acme.",
     "api.stripe.com",
     "dashboard.stripe.com",
+    "Ask Crewlet may work on these sites in your browser, once you start it.",
     "stripe-docs",
     "Stripe key, one for the company",
     "Stripe user ID",
     "Your agents name them there as @{id}",
     "STRIPE_KEY",
+    "git.stripe.example.com",
     "Give a payment back. Makes changes. An administrator allows each call. Only from the access Read and refund up.",
     "Look a customer up.",
     "Where a payout has got to.",
@@ -323,7 +327,7 @@ test("an update asks only for what the installed version didn't", async () => {
         hosts: ["files.stripe.com"],
         program: true,
         accounts: true,
-        jobs: ["code_host"],
+        jobs: ["code_host", "code_files"],
       },
       reworded: [{ of: "find", was: ["Find a customer."], now: ["Look a customer up."] }],
       stale: [],
@@ -337,6 +341,9 @@ test("an update asks only for what the installed version didn't", async () => {
   expect(asked.textContent).toContain("Also runs a program of its own");
   expect(asked.textContent).toContain("Also makes accounts for your agents");
   expect(asked.textContent).toContain("Also answers for your company's code");
+  expect(asked.textContent).toContain(
+    "Also adds to your atlasWhat your repositories' deploy and dependency files say",
+  );
   expect(asked.textContent).toContain("files.stripe.com");
   expect(asked.textContent).not.toContain("api.stripe.com");
   fireEvent.click(within(asked).getByRole("button", { name: /Words that changed/ }));

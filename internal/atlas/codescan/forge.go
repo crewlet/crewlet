@@ -72,16 +72,7 @@ type Forges struct {
 	// forge: what lets the duty's every tick ask whether a pass is due
 	// without reading the bucket.
 	standings map[integration.Kind]ForgeStatus
-	// forgotten is when this node last made sure it holds nothing of a
-	// forge the company does not connect.
-	forgotten map[integration.Kind]time.Time
 }
-
-// forgetAgain is how long a forge this node made sure it holds nothing of is
-// taken to hold nothing: an hour, the duty's default interval. The duty asks
-// at every tick, and only another node holding the duty in between could
-// have written a standing since.
-const forgetAgain = time.Hour
 
 // NewForges builds the reader.
 func NewForges(o ForgeOptions) (*Forges, error) {
@@ -94,7 +85,7 @@ func NewForges(o ForgeOptions) (*Forges, error) {
 		return nil, errors.New("codescan: Gitlet's mirrors are required: a mirrored repository is read by Gitlet's scan")
 	}
 	return &Forges{reader: reader{log: o.Log, readings: newReadings(MaxReadingBytes)}, store: o.Store,
-		mirrored: o.Mirrored, standings: map[integration.Kind]ForgeStatus{}, forgotten: map[integration.Kind]time.Time{}}, nil
+		mirrored: o.Mirrored, standings: map[integration.Kind]ForgeStatus{}}, nil
 }
 
 // Due implements [collect.CodePass].
@@ -118,7 +109,6 @@ func (f *Forges) Due(ctx context.Context, kind integration.Kind, interval time.D
 func (f *Forges) remember(fs ForgeStatus) {
 	f.mu.Lock()
 	f.standings[fs.Kind] = fs
-	delete(f.forgotten, fs.Kind)
 	f.mu.Unlock()
 }
 
@@ -142,18 +132,18 @@ func (f *Forges) Pass(ctx context.Context, host collect.CodeHost, in collect.Inp
 	session, err := host.OpenCode(ctx, in)
 	switch {
 	case errors.Is(err, integration.ErrNotConfigured):
-		f.Forget(ctx, kind)
+		f.forget(ctx, kind, now)
 		// NOT ASKED AGAIN BEFORE THE INTERVAL, remembered here alone: a forge
 		// there is nothing to read with has no standing worth a record.
-		f.mu.Lock()
-		f.standings[kind] = ForgeStatus{Kind: kind, LastAttemptAt: now}
-		f.mu.Unlock()
+		f.remember(ForgeStatus{Kind: kind, LastAttemptAt: now})
 		return
 	case err != nil:
 		f.fault(ctx, fs, fmt.Errorf("codescan: open %s: %w", kind, err))
 		return
 	}
-	err = f.pass(ctx, kind, session, standings, &fs, now)
+	if err = f.begin(ctx, fs, prev); err == nil {
+		err = f.pass(ctx, kind, session, standings, &fs, now)
+	}
 	// EVERY CREDENTIAL THE SESSION MINTED IS WITHDRAWN, however it ended,
 	// and withdrawing one is a request the pass made too.
 	session.Close(context.WithoutCancel(ctx))
@@ -169,6 +159,17 @@ func (f *Forges) Pass(ctx context.Context, host collect.CodeHost, in collect.Inp
 		"mirrored", fs.Mirrored, "refused", fs.Refused, "waiting", fs.Waiting, "calls", fs.Calls, "trees", fs.Trees,
 		"reads", fs.Reads, "bytes", fs.Bytes, "released", fs.Released)
 	f.save(ctx, fs)
+}
+
+// begin records that a first pass over a forge has begun. ITS OWN STANDING COMES BEFORE ANY
+// OF ITS REPOSITORIES', since [Forges.Retain] finds a forge by it: a pass that dies would
+// otherwise leave repositories that nothing ever releases.
+func (f *Forges) begin(ctx context.Context, fs, prev ForgeStatus) error {
+	if !prev.LastAttemptAt.IsZero() {
+		return nil
+	}
+	fs.LastError = "The first pass over its repositories did not end."
+	return f.store.SaveForge(ctx, fs)
 }
 
 // pass lists the forge's repositories and reads each that moved, within the
@@ -217,20 +218,15 @@ func (f *Forges) pass(ctx context.Context, kind integration.Kind, session collec
 			}
 		}
 	}
-	for _, voice := range slices.Sorted(maps.Keys(standings)) {
-		st := standings[voice]
-		// A REPOSITORY THE LISTING DOES NOT HOLD IS RELEASED ONLY WHERE THE
-		// LISTING IS WHOLE: a part of the forge that could not be listed
-		// says nothing of what it holds. A mirrored one is released at once.
-		if read[voice] || (!whole && !mirrored[keyOfVoice(voice)]) {
-			continue
-		}
-		if err := f.release(ctx, kind, st, now); err != nil {
-			return errors.Join(append(faults, err)...)
-		}
-		fs.Released++
-	}
-	return errors.Join(faults...)
+	// A REPOSITORY THE LISTING DOES NOT HOLD IS RELEASED ONLY WHERE THE
+	// LISTING IS WHOLE: a part of the forge that could not be listed says
+	// nothing of what it holds. A mirrored one is released at once.
+	maps.DeleteFunc(standings, func(voice string, _ Status) bool {
+		return read[voice] || (!whole && !mirrored[keyOfVoice(voice)])
+	})
+	released, releaseErr := f.release(ctx, kind, standings, now)
+	fs.Released = released
+	return errors.Join(append(faults, releaseErr)...)
 }
 
 // keyOfVoice is the atlas key a forge repository's voice was named for.
@@ -376,43 +372,69 @@ func (f *Forges) faulted(ctx context.Context, kind integration.Kind, st Status, 
 	return err
 }
 
-// release withdraws everything a repository's files said and forgets its
-// standing and its readings.
-func (f *Forges) release(ctx context.Context, kind integration.Kind, st Status, now time.Time) error {
-	if err := f.reader.publish(ctx, st.Name, nil, now, &st); err != nil {
-		return fmt.Errorf("codescan: withdraw what the files of %s declared: %w", st.Name, err)
+// release withdraws everything that the files of these repositories of a forge
+// said, and forgets their standings and readings. It answers how many.
+//
+// WHAT ANOTHER CONNECTION READS TOO STAYS: a voice is its repository's, and
+// two connections to one forge can cover the same. The other would not say it
+// again before the default branch moves.
+func (f *Forges) release(ctx context.Context, kind integration.Kind, standings map[string]Status, now time.Time) (int, error) {
+	if len(standings) == 0 {
+		return 0, nil
 	}
-	if err := f.store.Forget(ctx, kind, st.Name); err != nil {
-		return err
+	forges, err := f.store.Forges(ctx)
+	if err != nil {
+		return 0, err
 	}
-	f.reader.readings.drop(readingsID(kind, st.Name))
-	log.InfoContext(ctx, "atlas_code_released", "repo", st.Name, "recorded", st.Recorded,
-		"detail", "the repository is no longer read through its forge, so what its files declared is withdrawn")
-	return nil
+	others := slices.DeleteFunc(forges, func(k integration.Kind) bool { return k == kind })
+	released := 0
+	for _, voice := range slices.Sorted(maps.Keys(standings)) {
+		st := standings[voice]
+		stays, err := f.store.ReadsToo(ctx, others, voice)
+		if err == nil && !stays {
+			err = f.reader.publish(ctx, voice, nil, now, &st)
+		}
+		if err != nil {
+			return released, fmt.Errorf("codescan: withdraw what the files of %s declared: %w", voice, err)
+		}
+		if err := f.store.Forget(ctx, kind, voice); err != nil {
+			return released, err
+		}
+		f.reader.readings.drop(readingsID(kind, voice))
+		released++
+		log.InfoContext(ctx, "atlas_code_released", "forge", kind.String(), "repo", voice, "recorded", st.Recorded, "stays", stays,
+			"detail", "the repository is no longer read through this forge; what its files declared is withdrawn, "+
+				"unless another connection reads it too")
+	}
+	return released, nil
 }
 
-// Forget implements [collect.CodePass]: a forge the company no longer
-// connects has what its repositories' files declared withdrawn, and its
-// standings forgotten.
-func (f *Forges) Forget(ctx context.Context, kind integration.Kind) {
-	now := time.Now().UTC()
-	f.mu.Lock()
-	at, done := f.forgotten[kind]
-	f.mu.Unlock()
-	if done && now.Sub(at) < forgetAgain {
+// Retain implements [collect.CodePass].
+func (f *Forges) Retain(ctx context.Context, hosts func(integration.Kind) bool) {
+	forges, err := f.store.Forges(ctx)
+	if err != nil {
+		log.WarnContext(ctx, "atlas_forge_standings_unreadable", "error", err)
 		return
 	}
+	for _, kind := range forges {
+		if !hosts(kind) {
+			f.forget(ctx, kind, time.Now().UTC())
+		}
+	}
+}
+
+// forget withdraws what the files of a forge's every repository declared, and
+// then forgets its standing: the last to go, since a forge is found by it.
+func (f *Forges) forget(ctx context.Context, kind integration.Kind, now time.Time) {
 	_, standings, err := f.store.Load(ctx, kind)
 	if err != nil {
 		log.WarnContext(ctx, "atlas_forge_standing_unreadable", "forge", kind.String(), "error", err)
 		return
 	}
-	for _, voice := range slices.Sorted(maps.Keys(standings)) {
-		if err := f.release(ctx, kind, standings[voice], now); err != nil {
-			log.WarnContext(ctx, "atlas_forge_code_kept", "forge", kind.String(), "error", err,
-				"detail", "what the files of this forge's repositories declared is withdrawn at the next tick")
-			return
-		}
+	if _, err := f.release(ctx, kind, standings, now); err != nil {
+		log.WarnContext(ctx, "atlas_forge_code_kept", "forge", kind.String(), "error", err,
+			"detail", "what the files of this forge's repositories declared is withdrawn at the next tick")
+		return
 	}
 	if err := f.store.ForgetForge(ctx, kind); err != nil {
 		log.WarnContext(ctx, "atlas_forge_standing_kept", "forge", kind.String(), "error", err)
@@ -420,7 +442,6 @@ func (f *Forges) Forget(ctx context.Context, kind integration.Kind) {
 	}
 	f.mu.Lock()
 	delete(f.standings, kind)
-	f.forgotten[kind] = now
 	f.mu.Unlock()
 }
 

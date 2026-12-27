@@ -57,6 +57,10 @@ func TestHowAPageReadsAsText(t *testing.T) {
 		{
 			"what is not shown at all", `<title>a</title>1<style>p{}b</style>2<script>c</script>3<!-- d --><noscript>e</noscript><![CDATA[f]]>g`, "123eg",
 		},
+		{
+			"other pages in it", `a<iframe src=x></iframe>b<embed src=x>c<object data=" data:text/html,x"></object>d<object data=x>e</object><embed hidden><frame>`,
+			"a \u27e6a page in a frame, which was not read\u27e7 b \u27e6a page in a frame, which was not read\u27e7 c \u27e6a page in a frame, which was not read\u27e7 de",
+		},
 		{"a drawing", `a<svg><title>b</title><text>c</text></svg>d`, "ad \u27e6hidden, not shown: b c\u27e7"},
 		{"a drawing that ends in its tag", `a<svg/><math/>b`, "ab"},
 		{"a style in a drawing that ends in its tag", `a<svg><style/></svg><math><style/></math>b`, "ab"},
@@ -93,14 +97,16 @@ func TestADoctypeCounts(t *testing.T) {
 	}
 }
 
-// missing is how many KB of a message its copy says are missing.
-func missing(t *testing.T, m mailread.Message) (kb int) {
+// missing is how many KiB of a message its copy says are missing.
+func missing(t *testing.T, m mailread.Message) int {
 	t.Helper()
 	_, end, _ := strings.Cut(m.Text, "\u27e6cut, about ")
-	if _, err := fmt.Sscanf(end, "%d KB more\u27e7", &kb); err != nil {
+	var size float64
+	var unit string
+	if _, err := fmt.Sscanf(end, "%g %s more\u27e7", &size, &unit); err != nil {
 		t.Errorf("the copy ends with %q: %v", m.Text[max(0, len(m.Text)-60):], err)
 	}
-	return kb
+	return int(size * map[string]float64{"KiB": 1, "MiB": 1024}[unit])
 }
 
 // TestWhatIsMissingIsCounted holds that the copy says how much of a text it lacks, wherever
@@ -120,7 +126,7 @@ func TestWhatIsMissingIsCounted(t *testing.T) {
 		"letters of two bytes":   {readText(t, "x"+strings.Repeat("\u00fc", 1_500_000)), 2_930},
 		"a set that is not said": {mailread.Read([]byte("Subject: x\r\n\r\nx" + strings.Repeat("\u00fc", 1_500_000))), 2_930},
 	} {
-		if got := missing(t, c.m); got > c.most-90 || got < c.most-105 {
+		if got := missing(t, c.m); got > c.most-50 || got < c.most-155 { // it is said to a tenth of a MiB
 			t.Errorf("of %s with %d KB it says that %d are missing", name, c.most, got)
 		}
 		if strings.Contains(c.m.Text, "\u00c3") || strings.Contains(c.m.Text, "\ufffd") {
@@ -143,12 +149,81 @@ func TestAPageThatIsTooMuchSaysSo(t *testing.T) {
 	if m := readPage(t, long); !strings.Contains(m.Text, "before") || strings.Contains(m.Text, "behind") || !strings.Contains(m.Text, cut) {
 		t.Errorf("a page with too many tags reads as\n%s", m.Text)
 	}
+	// A tag counts for more where many elements are open, since the parser looks through them.
+	for open, whole := range map[int]bool{0: true, 500: false} {
+		m := readPage(t, strings.Repeat("<div>", open)+strings.Repeat("<i></i>", 10_000)+"<p>behind</p>")
+		if strings.Contains(m.Text, "behind") != whole || strings.Contains(m.Text, cut) == whole {
+			t.Errorf("a page with 20,000 tags in %d others reads as\n%s", open, m.Text)
+		}
+	}
+	// Of the source of a page 8 MB are looked at, whatever stands in them.
+	if m := readPage(t, "<p>before</p><!--"+strings.Repeat("x ", 4<<20)+"--><p>behind</p>"); strings.Contains(m.Text, "behind") || !strings.Contains(m.Text, cut) {
+		t.Errorf("a page with a long remark reads as\n%s", m.Text)
+	}
 	rules := "<style>" + strings.Repeat("*{color:red}", 10_000) + "</style><p>before</p>" + strings.Repeat("<i>x</i>", 1_000)
 	if m := readPage(t, rules); !strings.Contains(m.Text, "before") || !strings.Contains(m.Text, cut) {
 		t.Errorf("a page with too many comparisons reads as\n%s", m.Text)
 	}
-	if m := readPage(t, rules+"<style>"+strings.Repeat("b{color:red}", 10)+"</style>"); signOf(m, mailread.SignBrokenPart).Count != 1 {
-		t.Errorf("a page with too many rules has the signs %+v", m.Signs)
+	// Behind the last rule that is read, or the last thing of another kind that a style can have
+	// many of, one more hides nothing.
+	for name, c := range map[string]struct {
+		most   int
+		before func(count int) string
+		last   string
+	}{
+		"rules":  {9_999, func(n int) string { return "<style>" + strings.Repeat("b{color:red}", n) }, "p{display:none}"},
+		"styles": {999, func(n int) string { return strings.Repeat("<style></style>", n) + "<style>" }, "p{display:none}"},
+		// A rule in another one has a selector for each of those of that one.
+		"rules in a list of selectors": {4_999, func(n int) string { return "<style>b" + strings.Repeat(",b", n-1) + "{i{color:red}}" }, "p{display:none}"},
+		"words of variables": {99_998, func(n int) string { // each variable is one word more, and the last one two
+			return "<style>:root{" + strings.Repeat("--a:"+strings.Repeat(",", 999)+";", n/1_000) + "--b:" + strings.Repeat(",", n%1_000-1) + "}"
+		}, ":root{--c:none}p{display:var(--c)}"},
+		"places with a variable": {9_999, func(n int) string {
+			return "<style>:root{--a:a;--c:none}" + strings.Repeat("b{content:"+strings.Repeat("var(--a)", 99)+"}", n/99)
+		}, "p{display:var(--c)}"},
+	} {
+		for count, hides := range map[int]bool{c.most: true, c.most + 1: false} {
+			if name == "places with a variable" && !hides {
+				count += 98
+			}
+			m := readPage(t, c.before(count)+c.last+"</style><p>the words</p>")
+			if hidden := strings.Contains(m.Text, "\u27e6hidden, not shown: the words\u27e7"); hidden != hides || (signOf(m, mailread.SignBrokenPart).Count == 0) != hides {
+				t.Errorf("behind %d %s one more counts: %t, with the signs %+v", count, name, hidden, m.Signs)
+			}
+		}
+	}
+	// A layer that is one too many is left out, and what stands in it counts as if it stood in none.
+	for names, whole := range map[int]bool{2_000: true, 2_001: false} {
+		m := readPage(t, "<style>"+strings.Repeat("@layer a"+strings.Repeat(".a", names-1)+";", 5)+"</style><p>the words</p>")
+		if got := signOf(m, mailread.SignBrokenPart).Count == 0; got != whole {
+			t.Errorf("a page with %d names of layers has the signs %+v", 5*names, m.Signs)
+		}
+	}
+	// What nobody writes in a selector, a rule or a value is passed over.
+	nest := func(depth int, inside string) string {
+		return strings.Repeat("@media all{", depth) + inside + strings.Repeat("}", depth)
+	}
+	for sheet, hides := range map[string]bool{
+		strings.Repeat("* ", 15) + "p{display:none}": false, strings.Repeat("p", 1) + strings.Repeat(".a", 8) + "{display:none}": true,
+		"p" + strings.Repeat(".a", 9) + "{display:none}": false, nest(7, "p{display:none}"): true, nest(8, "p{display:none}"): false,
+		"p{font-size:calc(" + strings.Repeat("(", 7) + "0px" + strings.Repeat(")", 7) + ")}": true,
+		"p{font-size:calc(" + strings.Repeat("(", 8) + "0px" + strings.Repeat(")", 8) + ")}": false,
+		"p{font-size:calc(0px" + strings.Repeat(" + 0px", 249) + ")}":                        true,
+		"p{font-size:calc(0px" + strings.Repeat(" + 0px", 251) + ")}":                        false,
+		"@media all" + strings.Repeat(" ", 4_000) + "{p{display:none}}":                      true,
+		"@media all" + strings.Repeat(" ", 4_100) + "{p{display:none}}":                      false,
+	} {
+		m := readPage(t, "<style>"+sheet+"</style><p class=a>the words</p>")
+		if hidden := strings.Contains(m.Text, "\u27e6hidden"); hidden != hides {
+			t.Errorf("%.60s hides: %t", sheet, hidden)
+		}
+	}
+	div := strings.Repeat("<div>", 15)
+	for parts, hides := range map[int]bool{15: true, 16: false} {
+		m := readPage(t, "<style>"+strings.Repeat("* ", parts)+"p{display:none}</style>"+div+"<p>the words</p>")
+		if hidden := strings.Contains(m.Text, "\u27e6hidden"); hidden != hides {
+			t.Errorf("a selector of %d parts hides: %t", parts+1, hidden)
+		}
 	}
 }
 
@@ -162,7 +237,7 @@ func TestAPictureInAPageLeavesRoomForTheText(t *testing.T) {
 	}
 	// Such words that are none of a file are counted, wherever they stand.
 	if m := readPage(t, "<p>before "+strings.Repeat("iVBO", 5_000)+" behind</p>"); !strings.Contains(m.Text, "before behind") ||
-		!strings.Contains(m.Text, "\u27e6cut, about 20 KB more\u27e7") {
+		!strings.Contains(m.Text, "\u27e6cut, about 19 KiB more\u27e7") {
 		t.Errorf("reads as\n%s", m.Text)
 	}
 }

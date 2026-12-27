@@ -22,14 +22,14 @@ import (
 
 // fakeSource is a source whose world the test sets.
 type fakeSource struct {
-	kind   integration.Kind // Scaleway's, where it is not said
+	kind   integration.Kind // AWS's, where it is not said
 	mu     sync.Mutex
 	claims []atlas.Claim
 	err    error
 	reads  int
 }
 
-func (s *fakeSource) Kind() integration.Kind { return cmp.Or(s.kind, integration.KindScaleway) }
+func (s *fakeSource) Kind() integration.Kind { return cmp.Or(s.kind, integration.KindAWS) }
 
 func (s *fakeSource) Collect(_ context.Context, in collect.Input) (collect.Read, error) {
 	s.mu.Lock()
@@ -137,8 +137,7 @@ func newHarness(t *testing.T, more ...func(*collect.Options)) *harness {
 	}
 	h := &harness{t: t, source: &fakeSource{}, log: newFakeLog(), store: store, clock: t0, held: true}
 	company := &config.Company{Name: "acme"}
-	company.Integrations.Scaleway = &config.Scaleway{Enabled: true, Provisioning: &config.ScalewayProvisioning{
-		OrganizationID: "11111111-1111-4111-8111-111111111111", SecretKey: "${SCW_KEY}"}}
+	company.Integrations.AWS = &config.AWS{Enabled: true, Provisioning: &config.AWSProvisioning{Slug: "acme", HomeRegion: "us-east-2"}}
 	opts := collect.Options{
 		Sources:  []collect.Source{h.source},
 		Store:    store,
@@ -182,13 +181,13 @@ func (h *harness) standing() collect.Status {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	return all[integration.KindScaleway]
+	return all[integration.KindAWS]
 }
 
 // misses is the source's standing with its misses, read by their key.
 func (h *harness) misses() collect.Status {
 	h.t.Helper()
-	st, err := h.store.Misses(h.t.Context(), collect.Status{Kind: integration.KindScaleway})
+	st, err := h.store.Misses(h.t.Context(), collect.Status{Kind: integration.KindAWS})
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -237,7 +236,7 @@ func TestAFailedReadRecordsAndRetiresNothing(t *testing.T) {
 	h := newHarness(t)
 	h.source.set(world(t, t0, originA), nil)
 	h.tick(0)
-	h.source.set(nil, errors.New("scaleway: read the zones: 503"))
+	h.source.set(nil, errors.New("aws: read the zones: 503"))
 	h.tick(time.Hour)
 	st := h.standing()
 	if st.Completed || st.LastError == "" || !st.LastCompleteAt.Equal(t0) || h.log.recorded() != 4 {
@@ -296,7 +295,7 @@ func TestOnlyTheDutysHolderReadsAndADisconnectedSourceIsForgotten(t *testing.T) 
 	}
 	h.source.set(nil, integration.ErrNotConfigured)
 	h.tick(time.Hour)
-	if _, kept := mustLoad(t, h)[integration.KindScaleway]; kept {
+	if _, kept := mustLoad(t, h)[integration.KindAWS]; kept {
 		t.Error("a source the company no longer connects keeps its standing")
 	}
 	if h.log.recorded() != 4 {
@@ -332,6 +331,35 @@ func TestASourceTheDocumentBringsComesAndGoes(t *testing.T) {
 	}
 }
 
+// A CONNECTION THIS NODE CAN'T READ JUST NOW KEEPS ITS STANDING: that its module could not
+// be read says nothing of what the company connects, and when it was last read whole is
+// what its entries are retired by. One the company disconnected keeps none.
+func TestAConnectionThatCanNotBeReadKeepsItsStanding(t *testing.T) {
+	t.Parallel()
+	const desk = integration.Kind("desk")
+	company := &config.Company{Name: "acme"}
+	company.Integrations.Connections = map[string]config.Connection{"desk": {}}
+	brought := &fakeSource{kind: desk}
+	brought.set(world(t, t0, originA), nil)
+	there := []collect.Source{brought}
+	h := newHarness(t, func(o *collect.Options) {
+		o.More = func() []collect.Source { return there }
+		o.Input = func(context.Context) (collect.Input, bool) { return collect.Input{Config: company}, true }
+	})
+	h.tick(0)
+	read := mustLoad(t, h)[desk]
+	there = nil
+	h.tick(time.Hour)
+	if now, kept := mustLoad(t, h)[desk]; brought.reads != 1 || !kept || !now.LastCompleteAt.Equal(read.LastCompleteAt) || !read.LastCompleteAt.Equal(t0) {
+		t.Errorf("read %d times, its standing was %+v and is %+v, kept: %v", brought.reads, read, now, kept)
+	}
+	company.Integrations.Connections = nil
+	h.tick(time.Hour)
+	if _, kept := mustLoad(t, h)[desk]; kept {
+		t.Error("a connection the company no longer has keeps its standing")
+	}
+}
+
 func mustLoad(t *testing.T, h *harness) map[integration.Kind]collect.Status {
 	t.Helper()
 	all, err := h.store.Load(t.Context())
@@ -354,7 +382,7 @@ func TestAStandingRoundTripsThroughTheStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := collect.Status{Kind: integration.KindScaleway, LastAttemptAt: t0, Completed: true, LastCompleteAt: t0,
+	want := collect.Status{Kind: integration.KindAWS, LastAttemptAt: t0, Completed: true, LastCompleteAt: t0,
 		Digest: "ab", Entries: 3, Missed: 3, Missing: []collect.Missing{{Since: t0, Entries: []string{"a", "b"}}},
 		MissingOverflow: 1}
 	if err := store.SaveMisses(t.Context(), want); err != nil {
@@ -375,8 +403,8 @@ func TestAStandingRoundTripsThroughTheStore(t *testing.T) {
 		t.Errorf("Load = %+v, want the saved standing alone, its misses counted and not carried", got)
 	}
 	raw, err := fleet.AtlasSourceStatuses(t.Context())
-	if err != nil || strings.Contains(string(raw["scaleway"]), `"a"`) {
-		t.Errorf("the standing's record %s (%v) carries its misses", raw["scaleway"], err)
+	if err != nil || strings.Contains(string(raw["aws"]), `"a"`) {
+		t.Errorf("the standing's record %s (%v) carries its misses", raw["aws"], err)
 	}
 	missed, err := store.Misses(t.Context(), got[want.Kind])
 	if err != nil || missed.MissingOverflow != 1 || len(missed.Missing) != 1 ||
@@ -413,8 +441,7 @@ func (s optionalSource) On(*config.Company) bool { return s.on }
 func TestAnOptionalSourceIsReadOnlyOnceAsked(t *testing.T) {
 	t.Parallel()
 	company := &config.Company{Name: "acme"}
-	company.Integrations.Scaleway = &config.Scaleway{Enabled: true, Provisioning: &config.ScalewayProvisioning{
-		OrganizationID: "11111111-1111-4111-8111-111111111111", SecretKey: "${SCW_KEY}"}}
+	company.Integrations.AWS = &config.AWS{Enabled: true, Provisioning: &config.AWSProvisioning{Slug: "acme", HomeRegion: "us-east-2"}}
 	src := optionalSource{fakeSource: &fakeSource{}}
 	if collect.Connected(src, company) {
 		t.Fatal("an optional source nobody asked for counts as connected")
@@ -441,7 +468,7 @@ func TestAnOptionalSourceIsReadOnlyOnceAsked(t *testing.T) {
 	if src.reads != 0 {
 		t.Fatal("an optional source nobody asked for was read")
 	}
-	if _, kept := mustLoadStore(t, store)[integration.KindScaleway]; kept {
+	if _, kept := mustLoadStore(t, store)[integration.KindAWS]; kept {
 		t.Fatal("an optional source nobody asked for keeps a standing")
 	}
 	src.on = true

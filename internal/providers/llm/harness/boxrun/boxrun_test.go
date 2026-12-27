@@ -55,7 +55,7 @@ func TestAChildInABoxIsTheSameChild(t *testing.T) {
 			again.Dir = child.Dir
 			// What the box has already, the run doesn't tell it.
 			again.Env = again.Env[1:]
-			got, err := Run(t.Context(), aBox(""), aHelper, Job{Child: again})
+			got, err := openAndRun(t.Context(), aBox(""), aHelper, Job{Child: again})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -121,7 +121,7 @@ func TestEveryShellBecomesItsHelper(t *testing.T) {
 		at, machine := filepath.Join(t.TempDir(), "helper"), ""
 		child := childOf(t, "echo")
 		child.Stdin = strings.NewReader("a question")
-		out, err := Run(t.Context(), func(ctx context.Context, _ []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		out, err := openAndRun(t.Context(), func(ctx context.Context, _ []string, stdin io.Reader, stdout, stderr io.Writer) error {
 			cmd := command(ctx, at)
 			cmd.Stdout, cmd.Stderr = stdout, stderr
 			in, err := cmd.StdinPipe()
@@ -200,7 +200,7 @@ func TestAShellAnswersForAWholeHelper(t *testing.T) {
 // A MACHINE THAT NO HELPER IS BUILT FOR is said in the words of whoever looked.
 func TestABoxWithoutAHelperIsSaid(t *testing.T) {
 	none := errors.New("there is no build for it")
-	out, err := Run(t.Context(), aBox(""), func(uname string) ([]byte, error) {
+	out, err := openAndRun(t.Context(), aBox(""), func(uname string) ([]byte, error) {
 		if uname != aMachine {
 			t.Errorf("the box said %q", uname)
 		}
@@ -215,11 +215,11 @@ func TestABoxWithoutAHelperIsSaid(t *testing.T) {
 // its credentials least of all.
 func TestABoxWithANetworkIsToldNothing(t *testing.T) {
 	const secret = "the-key-of-the-run"
-	for _, open := range []string{"", "up in it beside the loopback: eth0"} {
+	run := func(ctx context.Context, t *testing.T, open string) (out *Outcome, heard bool, err error) {
 		var mu sync.Mutex
 		var told bytes.Buffer
 		job := Job{Child: childOf(t, "echo", "KEY="+secret)}
-		out, err := Run(t.Context(), func(ctx context.Context, argv []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		out, err = openAndRun(ctx, func(ctx context.Context, argv []string, stdin io.Reader, stdout, stderr io.Writer) error {
 			return aBox(open)(ctx, argv, readerFunc(func(p []byte) (int, error) {
 				n, err := stdin.Read(p)
 				mu.Lock()
@@ -229,18 +229,21 @@ func TestABoxWithANetworkIsToldNothing(t *testing.T) {
 			}), stdout, stderr)
 		}, aHelper, job)
 		mu.Lock()
-		heard := strings.Contains(told.String(), secret)
-		mu.Unlock()
-		if open == "" {
-			if err != nil || !out.Exited || !heard {
-				t.Errorf("a closed box ran %+v, %v, and was told its key: %v", out, err, heard)
-			}
-			continue
-		}
-		if !errors.Is(err, ErrOpen) || !strings.Contains(err.Error(), "eth0") || heard {
+		defer mu.Unlock()
+		return out, strings.Contains(told.String(), secret), err
+	}
+	if out, heard, err := run(t.Context(), t, ""); err != nil || !out.Exited || !heard {
+		t.Errorf("a closed box ran %+v, %v, and was told its key: %v", out, err, heard)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		// NOTHING WILL CLOSE ITS NETWORK, so it is given up at once and not once its time is up.
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		out, heard, err := run(ctx, t, "up in it beside the loopback: eth0")
+		if !errors.Is(err, ErrOpen) || !strings.Contains(err.Error(), "eth0") || heard || ctx.Err() != nil {
 			t.Errorf("an open box answered %+v, %v, and was told its key: %v", out, err, heard)
 		}
-	}
+	})
 }
 
 // shortDir is a directory in which a socket's path is within every system's bound.
@@ -314,7 +317,7 @@ func TestACallMadeInTheBoxReachesTheEngine(t *testing.T) {
 		_, _ = io.WriteString(conn, "you said "+string(heard))
 	})
 	at := Address{Network: "unix", Address: filepath.Join(shortDir(t), "of", "the-box")}
-	out, err := Run(t.Context(), aBox(""), aHelper, Job{
+	out, err := openAndRun(t.Context(), aBox(""), aHelper, Job{
 		Child: childOf(t, "call", callAt+"="+at.Address), Forward: []Forward{{At: at, To: to}},
 	})
 	if err != nil || out.Stdout != "you said hello" {
@@ -340,7 +343,7 @@ func TestALineIsHeardWhileTheChildRuns(t *testing.T) {
 			close(first)
 		}
 	}}
-	out, err := Run(t.Context(), aBox(""), aHelper, Job{Child: child, Forward: []Forward{{At: at, To: to}}})
+	out, err := openAndRun(t.Context(), aBox(""), aHelper, Job{Child: child, Forward: []Forward{{At: at, To: to}}})
 	if err != nil || out.ExitCode != 0 || lines.String() != "one\ntwo" || !started {
 		t.Errorf("heard %q of %+v, %v, started %v", lines.String(), out, err, started)
 	}
@@ -379,7 +382,7 @@ func TestAStoppedRunIsStoppedInItsBox(t *testing.T) {
 					stop(why)
 				}
 			}}
-			out, err := Run(ctx, aBox(""), aHelper, Job{Child: child, Copies: []Copy{{At: filepath.Join(child.Dir, "last"), To: to}}})
+			out, err := openAndRun(ctx, aBox(""), aHelper, Job{Child: child, Copies: []Copy{{At: filepath.Join(child.Dir, "last"), To: to}}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -408,7 +411,7 @@ func TestAChildDoesNotOutliveItsEngine(t *testing.T) {
 			close(up)
 		}
 	}}
-	out, err := Run(t.Context(), func(ctx context.Context, argv []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	out, err := openAndRun(t.Context(), func(ctx context.Context, argv []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		cut, w := io.Pipe()
 		go func() { _, _ = io.Copy(w, stdin) }()
 		go func() {
@@ -431,20 +434,23 @@ func TestABoxThatDiesIsSaid(t *testing.T) {
 	died := errors.New("exit status 137")
 	for name, asks := range map[string]bool{"before it was given its run": false, "with its run": true} {
 		t.Run(name, func(t *testing.T) {
-			out, err := Run(t.Context(), boxOf(func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) error {
+			child := childOf(t, "echo")
+			out, err := openAndRun(t.Context(), boxOf(func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) error {
 				if asks {
-					if _, err := newBoxEnd(stdin, stdout).job(ctx, ""); err != nil {
+					if err := begin(ctx, newBoxEnd(stdin, stdout)); err != nil {
 						t.Error(err)
 					}
 				}
 				_, _ = io.WriteString(stderr, strings.Repeat("x", maxSaid)+"\nout of memory\n")
 				return died
-			}), aHelper, Job{Child: childOf(t, "echo")})
+			}), aHelper, Job{Child: child, Keep: child.Dir, KeepBytes: 1 << 20})
 			if asks {
 				if err != nil {
 					t.Fatalf("a run that may have been under way is no run: %v", err)
 				}
-				err = out.WaitErr
+				if err = out.WaitErr; err == nil || out.Kept != nil || out.Unkept != err.Error() {
+					t.Errorf("what it held came back as %q, lost for %q", out.Kept, out.Unkept)
+				}
 			}
 			if !errors.Is(err, died) || !strings.Contains(err.Error(), "out of memory") {
 				t.Errorf("it is said as %v", err)
@@ -461,20 +467,22 @@ func TestASilentPeerIsGivenUp(t *testing.T) {
 		return ctx.Err()
 	}
 	synctest.Test(t, func(t *testing.T) {
-		from, ended := time.Now(), false
-		_, err := Run(t.Context(), func(ctx context.Context, _ []string, _ io.Reader, _, _ io.Writer) error {
+		ended := false
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		_, err := Open(ctx, func(ctx context.Context, _ []string, _ io.Reader, _, _ io.Writer) error {
 			defer func() { ended = true }()
 			return silent(ctx)
-		}, aHelper, Job{Child: childOf(t, "echo")})
-		if waited := time.Since(from); err == nil || !strings.Contains(err.Error(), "nothing was heard of it") || waited != askWithin || !ended {
-			t.Errorf("a box that never spoke was given up after %s with %v, its command ended: %v", waited, err, ended)
+		}, aHelper, nil)
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "nothing was heard of it") || !ended {
+			t.Errorf("a box that never spoke was given up with %v, its command ended: %v", err, ended)
 		}
 	})
 	synctest.Test(t, func(t *testing.T) {
 		from := time.Now()
 		froze := make(chan struct{})
-		out, err := Run(t.Context(), boxOf(func(ctx context.Context, stdin io.Reader, stdout, _ io.Writer) error {
-			_, err := newBoxEnd(readerFunc(func(p []byte) (int, error) {
+		out, err := openAndRun(t.Context(), boxOf(func(ctx context.Context, stdin io.Reader, stdout, _ io.Writer) error {
+			err := begin(ctx, newBoxEnd(readerFunc(func(p []byte) (int, error) {
 				n, err := stdin.Read(p)
 				if closed(froze) {
 					return 0, silent(ctx)
@@ -486,7 +494,7 @@ func TestASilentPeerIsGivenUp(t *testing.T) {
 					return 0, silent(ctx)
 				}
 				return stdout.Write(p)
-			})).job(ctx, "")
+			})))
 			if err != nil {
 				return err
 			}
@@ -501,7 +509,7 @@ func TestASilentPeerIsGivenUp(t *testing.T) {
 		from := time.Now()
 		never, w := io.Pipe()
 		defer func() { _ = w.Close() }()
-		err := do(t.Context(), never, io.Discard, func() string { return "" })
+		err := do(t.Context(), never, io.Discard, finds(""))
 		if waited := time.Since(from); err == nil || waited != pingAfter+pingWithin {
 			t.Errorf("an engine that never spoke was given up after %s with %v", waited, err)
 		}
@@ -523,9 +531,9 @@ func TestWhatABoxSaysIsTakenOnceAndWithinItsBound(t *testing.T) {
 		}
 		return &b
 	}
-	out, err := Run(t.Context(), boxOf(func(ctx context.Context, stdin io.Reader, stdout, _ io.Writer) error {
+	out, err := openAndRun(t.Context(), boxOf(func(ctx context.Context, stdin io.Reader, stdout, _ io.Writer) error {
 		b := newBoxEnd(stdin, stdout)
-		if _, err := b.job(ctx, ""); err != nil {
+		if err := begin(ctx, b); err != nil {
 			return err
 		}
 		for _, says := range []struct {
@@ -556,6 +564,7 @@ func TestWhatABoxSaysIsTakenOnceAndWithinItsBound(t *testing.T) {
 			{pathCopy + "1?name=login&from=0", inTwo("a", "new", func() { stood = standing(filepath.Join(to, "logins")) }), true},
 			{pathCopy + "1?name=login&from=4", strings.NewReader("x"), false},
 			{pathCopy + "2?name=a.jsonl&from=0", strings.NewReader("x"), false},
+			{pathPut, nil, false},
 			{pathForward + "0", strings.NewReader("x"), false},
 			{pathKept, strings.NewReader("x"), false},
 			{pathEnd, strings.NewReader(`{"exited":true}`), true},
@@ -567,7 +576,7 @@ func TestWhatABoxSaysIsTakenOnceAndWithinItsBound(t *testing.T) {
 				t.Errorf("%s was answered %v, want it taken: %v", says.path, err, says.taken)
 			}
 		}
-		if _, err := b.job(ctx, ""); err == nil {
+		if err := b.read(ctx, pathJob, &jobMessage{}); err == nil {
 			t.Error("the run was handed over twice")
 		}
 		return nil
@@ -666,7 +675,7 @@ func TestAFileIsCopiedOutAsItChanges(t *testing.T) {
 	}
 	child := childOf(t, "renews", callAt+"="+at.Address)
 	child.Dir = box
-	out, err := Run(t.Context(), aBox(""), aHelper, Job{Child: child, Forward: []Forward{{At: at, To: step}}, Copies: []Copy{
+	out, err := openAndRun(t.Context(), aBox(""), aHelper, Job{Child: child, Forward: []Forward{{At: at, To: step}}, Copies: []Copy{
 		{At: filepath.Join(box, "login"), To: to, Changed: told},
 		{At: filepath.Join(box, "*.record"), To: to, Grows: true, Changed: told},
 	}})
@@ -676,6 +685,34 @@ func TestAFileIsCopiedOutAsItChanges(t *testing.T) {
 	if got, want := filesIn(t, to), map[string]string{"login": "login 2", "run-1.record": "request 0\nrequest 1\nrequest 2\n"}; !maps.Equal(got, want) {
 		t.Errorf("at its end the engine had %q, want %q", got, want)
 	}
+}
+
+// THE ONE LINK IS REFUSED TO NOBODY WHILE IT STANDS. net/http asks for a second one where a
+// request comes in the moment that the first is still on its way to those who share it, and
+// one refused then would fail over a link that is there.
+func TestAQuestionWaitsForTheOneLinkWhileItStands(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dial := newBoxEnd(strings.NewReader(""), io.Discard).client.Transport.(*http.Transport).DialContext
+		link, err := dial(t.Context(), "tcp", "engine:80")
+		if err != nil {
+			t.Fatal(err)
+		}
+		second := make(chan error, 1)
+		go func() {
+			_, err := dial(t.Context(), "tcp", "engine:80")
+			second <- err
+		}()
+		synctest.Wait()
+		select {
+		case err := <-second:
+			t.Fatalf("while the link stood, another was answered with %v", err)
+		default:
+		}
+		_ = link.Close()
+		if err := <-second; err == nil || err.Error() != "the engine is gone" {
+			t.Errorf("once the link was gone, another was answered with %v", err)
+		}
+	})
 }
 
 // A RUN WHOSE FILES CANNOT BE FOLLOWED IS ENDED, and says why: the engine would go on
@@ -709,9 +746,9 @@ func TestAFileThatCannotBeCopiedEndsItsRun(t *testing.T) {
 		// Its child may have ended by itself when its last file came.
 		for _, end := range []string{`{"stopped":true}`, `{"exited":true}`} {
 			t.Run(name+" "+end, func(t *testing.T) {
-				out, err := Run(t.Context(), boxOf(func(ctx context.Context, stdin io.Reader, stdout, _ io.Writer) error {
+				out, err := openAndRun(t.Context(), boxOf(func(ctx context.Context, stdin io.Reader, stdout, _ io.Writer) error {
 					b := newBoxEnd(stdin, stdout)
-					if _, err := b.job(ctx, ""); err != nil {
+					if err := begin(ctx, b); err != nil {
 						return err
 					}
 					if err := of.says(b, pathCopy+"0"); err == nil {
@@ -813,7 +850,7 @@ func TestAQuestionAfterTheRunIsRefused(t *testing.T) {
 	e := newEngineEnd(t.Context(), Job{Child: childrun.Spec{Started: func() { called = true }}}, jobMessage{})
 	e.leave()
 	w := httptest.NewRecorder()
-	e.routes().ServeHTTP(w, httptest.NewRequest(http.MethodPost, pathStarted, nil))
+	e.answers.ServeHTTP(w, httptest.NewRequest(http.MethodPost, pathStarted, nil))
 	if called || w.Code != http.StatusGone {
 		t.Errorf("it was answered %d, and the caller was told: %v", w.Code, called)
 	}
@@ -860,7 +897,7 @@ func TestFilesCrossAndComeBack(t *testing.T) {
 		if kept != nil {
 			job.Trees = append(job.Trees, Tree{Dir: work, Archive: kept})
 		}
-		out, err := Run(t.Context(), aBox(""), aHelper, job)
+		out, err := openAndRun(t.Context(), aBox(""), aHelper, job)
 		if err != nil || out.ExitCode != 0 || out.Stdout != want || out.Unkept != "" {
 			t.Fatalf("run %d ended as %+v, %v", run, out, err)
 		}
@@ -898,12 +935,28 @@ func TestTooMuchIsNotKept(t *testing.T) {
 	if err := os.Truncate(filepath.Join(child.Dir, "holes"), 3<<20); err != nil {
 		t.Fatal(err)
 	}
-	out, err := Run(t.Context(), aBox(""), aHelper, Job{Child: child, Keep: child.Dir, KeepBytes: 2 << 20})
+	out, err := openAndRun(t.Context(), aBox(""), aHelper, Job{Child: child, Keep: child.Dir, KeepBytes: 2 << 20})
 	if err != nil || out.Stdout != "an answer" || out.Kept != nil || !strings.Contains(out.Unkept, "more than 2 MiB") {
 		t.Errorf("a run that left too much ended as %+v, %v", out, err)
 	}
 	if archive, err := Pack(child.Dir, 4<<20); err != nil || int64(len(archive)) > maxPacked(4<<20) {
 		t.Errorf("what fits was not packed: %d bytes, %v", len(archive), err)
+	}
+}
+
+// A DIRECTORY LEFT EMPTY IS NOTHING KEPT, so that nobody is told of files where there are
+// none, and what is laid out from nothing is a directory. A child that failed left it no
+// less.
+//
+// Mutations: send the archive of nothing; ask for an archive in every tree.
+func TestAnEmptyDirectoryIsNothingKept(t *testing.T) {
+	child, work := childOf(t, "fail"), filepath.Join(t.TempDir(), "work")
+	out, err := openAndRun(t.Context(), aBox(""), aHelper, Job{Child: child, Trees: []Tree{{Dir: work}}, Keep: work, KeepBytes: 1 << 20})
+	if err != nil || out.ExitCode != 3 || out.Kept != nil || out.Unkept != "" {
+		t.Errorf("it ended as %+v, %v", out, err)
+	}
+	if info, err := os.Stat(work); err != nil || !info.IsDir() {
+		t.Errorf("the directory is %v, %v", info, err)
 	}
 }
 
@@ -974,12 +1027,13 @@ func TestWhatCannotCrossIsRefused(t *testing.T) {
 	} {
 		job := Job{Child: childOf(t, "echo")}
 		change(&job)
-		out, err := Run(t.Context(), func(context.Context, []string, io.Reader, io.Writer, io.Writer) error {
-			t.Error("a box was asked for")
-			return nil
-		}, aHelper, job)
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("want %q, got %+v, %v", want, out, err)
+		b, err := Open(t.Context(), aBox(""), aHelper, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := b.Run(t.Context(), job)
+		if err == nil || !strings.Contains(err.Error(), want) || !closed(b.Gone()) {
+			t.Errorf("want %q and no box, got %+v, %v, its box gone: %v", want, out, err, closed(b.Gone()))
 		}
 	}
 }

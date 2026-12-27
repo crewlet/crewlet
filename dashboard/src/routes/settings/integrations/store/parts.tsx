@@ -6,6 +6,7 @@ import {
   AtSignGlyph,
   CodeGlyph,
   ExternalLinkGlyph,
+  GitBranchGlyph,
   GitMergeGlyph,
   GlobeGlyph,
   KeyGlyph,
@@ -46,6 +47,7 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
   const title = (words: string) =>
     also ? `Also ${words.charAt(0).toLowerCase()}${words.slice(1)}` : words;
   const told = asks.events;
+  const files = asks.jobs.includes("code_files");
   return (
     <ul className="int-asks">
       {asks.hosts.length > 0 && (
@@ -67,6 +69,7 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
               <InlineCode>{host}</InlineCode>
             </p>
           ))}
+          <p>Ask Crewlet may work on these sites in your browser, once you start it.</p>
         </Row>
       )}
       {asks.program && (
@@ -151,6 +154,19 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
           ))}
         </Row>
       )}
+      {asks.git.length > 0 && (
+        <Row
+          glyph={<GitBranchGlyph size="sm" aria-hidden />}
+          title={title("Signs each agent's git in to")}
+        >
+          {asks.git.map((host) => (
+            <p key={host}>
+              <InlineCode>{host}</InlineCode>
+            </p>
+          ))}
+          <p>In the agent's box, with its own credential.</p>
+        </Row>
+      )}
       {asks.tools.length > 0 && (
         <Row glyph={<WrenchGlyph size="sm" aria-hidden />} title={title("Lets agents")}>
           {asks.tools.map((t) => (
@@ -178,13 +194,14 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
           ))}
         </Row>
       )}
-      {asks.atlas.length + asks.owns.length > 0 && (
+      {(asks.atlas.length + asks.owns.length > 0 || files) && (
         <Row glyph={<MapGlyph size="sm" aria-hidden />} title={title("Adds to your atlas")}>
           {asks.atlas.map((part) => (
             <p key={part.name}>
               {part.label}, as <InlineCode>{part.as}</InlineCode>
             </p>
           ))}
+          {files && <p>What your repositories' deploy and dependency files say</p>}
           {asks.owns.length > 0 && (
             <p>
               It says which {listed(asks.owns.map((kind) => OWNED[kind] ?? kind))} are yours. A

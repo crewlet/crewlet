@@ -33,6 +33,7 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		account  = "  account: \"{company.workspace}\"\n"
 		apiKey   = "    api_key: {kind: secret, label: API key}\n"
 		triage   = "    triage: {kind: agent, label: Who gets an issue nobody owns, optional: true}\n"
+		site     = "    site: {kind: url, label: Site}\n"
 		checks   = "\nchecks:\n"
 		space    = "      space: {from: {setting: workspace}}\n"
 
@@ -53,6 +54,7 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		"a list for a word":       {[]string{"title: Acme Tracker", "title: [Acme Tracker]"}, "title must be one value"},
 		"two lines for one":       {[]string{"title: Acme Tracker", `title: "Acme\nTracker"`}, "title must be one line"},
 		"a word with a space":     {[]string{"title: Acme Tracker", `title: "Acme Tracker "`}, "title must not be empty, or begin or end with a space"},
+		"Crewlet as its name":     {[]string{"title: Acme Tracker", "title: CREWLET"}, "title must be the vendor's name, and Crewlet is this engine's"},
 		"a word for a list":       {[]string{"options:\n        - team\n        - {value: enterprise, label: Enterprise, note: Has audit events.}", "options: team"}, "options must be a list"},
 		"an empty list":           {[]string{"steps:\n    - Under **Webhooks**, add the address with this secret.", "steps: []"}, "steps is an empty list"},
 		"too long a list":         {[]string{"    - Under **Webhooks**, add the address with this secret.\n", strings.Repeat("    - Once more.\n", maxTodo+1)}, fmt.Sprintf("has %d items, and %d is the most", maxTodo+1, maxTodo)},
@@ -80,8 +82,31 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		"a time too short":        {[]string{"within: 5m", "within: 2s"}, "must be between 1m0s and 1h0m0s"},
 		"a time from nowhere":     {[]string{"time: {part: t, within: 5m}", "time: {within: 5m}"}, "needs a header, or a part of the signature's own"},
 		"the standard, explained": {[]string{"    kind: hmac\n", "    kind: standard\n"}, "is the standard scheme, which says everything but the secret"},
-		"a signature of no place": {[]string{`value: "{hex}"`, "value: signed"}, "has a value that is not one signature"},
-		"a signature twice":       {[]string{`value: "{hex}"`, `value: "{hex}{base64}"`}, "has a value that is not one signature"},
+		"a signature of no place": {[]string{`value: "{hex}"`, "value: signed"}, "proof.value is not one signature"},
+		"a signature twice":       {[]string{`value: "{hex}"`, `value: "{hex}{base64}"`}, "proof.value is not one signature"},
+		"a hash twice":            {[]string{`"v2={base64}"`, `"{hex}{base64}"`}, "hmac.value is not one signature"},
+		"a hash under no secret":  {[]string{`secret: "{company.api_key}", value`, `secret: "{company.workspace}", value`}, "hmac.secret is {company.workspace}, which is no secret"},
+		"a hash under two":        {[]string{`secret: "{company.api_key}", value`, `secret: "{company.api_key}{agent.token}", value`}, "hmac.secret is not the place of one secret"},
+		"a hash under a word":     {[]string{`secret: "{company.api_key}", value`, `secret: tracker, value`}, "hmac.secret is not the place of one secret"},
+		"a hash rarely there":     {[]string{`secret: "{company.api_key}", value`, `secret: "{company.audit_key}", value`}, "names {company.audit_key}, which may have no value, where one is needed"},
+		"a hash of what may lack": {[]string{`signs: "{company.workspace}:{agent.token}"`, `signs: "{company.audit_key}"`}, "names {company.audit_key}, which may have no value, where one is needed"},
+		"a hash of nothing":       {[]string{`signs: "{company.workspace}:{agent.token}", `, ""}, `hmac needs "signs"`},
+		"a hash of no kind":       {[]string{"{hash: sha512, ", "{"}, `hmac needs "hash"`},
+		"a hash under nothing":    {[]string{`secret: "{company.api_key}", value`, "value"}, `hmac needs "secret"`},
+		"a hash written nowhere":  {[]string{`, value: "v2={base64}"`, ""}, `hmac needs "value"`},
+		"a claim of the engine's": {[]string{"{claim: scope,", "{claim: sub,"}, "scoped.jwt has sub say which request the token is for"},
+		"a claim made twice":      {[]string{"lasts: 10m, request: {claim: scope", "lasts: 10m, claims: {scope: all}, request: {claim: scope"}, "scoped.jwt has scope under claims too"},
+		"a claim without a name":  {[]string{"{claim: scope, without", "{without"}, `jwt.request needs "claim"`},
+		"one left out twice":      {[]string{"[page, proof]", "[page, page]"}, "request.without[1] is here twice"},
+		"a service in capitals":   {[]string{"{service: s3,", "{service: S3,"}, "sigv4.service is no name that a signature gives a service"},
+		"a secret for a region":   {[]string{`region: "{company.region.files}"`, `region: "{company.api_key}"`}, "sigv4.region holds {company.api_key}, a secret, where one may not stand"},
+		"a key that may lack":     {[]string{`key_id: "{agent.token}@{company.workspace}"`, `key_id: "{company.audit_key}"`}, "names {company.audit_key}, which may have no value, where one is needed"},
+		"a whole under no secret": {[]string{`secret: "{company.api_key}", token`, `secret: "{company.workspace}", token`}, "sigv4.secret is {company.workspace}, which is no secret"},
+		"a session among words":   {[]string{`token: "{company.audit_key}"`, `token: "s-{company.audit_key}"`}, "names {company.audit_key}, which may have no value, where one is needed"},
+		"a whole without a key":   {[]string{`key_id: "{agent.token}@{company.workspace}", `, ""}, `sigv4 needs "key_id"`},
+		"a whole under nothing":   {[]string{`secret: "{company.api_key}", token`, "token"}, `sigv4 needs "secret"`},
+		"a whole for nothing":     {[]string{"{service: s3, ", "{"}, `sigv4 needs "service"`},
+		"a whole for nowhere":     {[]string{`region: "{company.region.files}", `, ""}, `sigv4 needs "region"`},
 		"an echo without a name":  {[]string{"echo: challenge}", `echo: "{challenge}"}`}, "sends back an echo that has no name of its own"},
 		"an echo of a list":       {[]string{"echo: challenge}", "echo: [challenge, token]}"}, "sends back an echo that has no name of its own"},
 		"an echo in two ways":     {[]string{"echo: challenge}", "echo: challenge, header: X-Echo, text: true}"}, "sends its echo back in one way"},
@@ -97,11 +122,16 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		"a header not its own":    {[]string{"headers: {X-Region:", "headers: {host: example.com, X-Region:"}, "is a header the engine writes itself"},
 		"two authorizations":      {[]string{`headers: {Authorization: "Bearer {agent.session}"}`, `{headers: {authorization: "Bearer {agent.session}"}, basic: {user: "{agent.session}"}}`}, "writes the Authorization header twice"},
 		"a body for a GET":        {[]string{"/api/me\n", "/api/me\n    as: trade\n"}, `goes out as "trade", which adds to a request's body, and a GET has none`},
-		"a body of another kind":  {[]string{"    form: {q", "    as: trade\n    form: {q"}, `goes out as "trade", which adds to another kind of body`},
+		"a body of another kind":  {[]string{"    as: files\n", "    as: trade\n"}, `goes out as "trade", which adds to another kind of body`},
 		"a body for a server":     {[]string{"{url: https://mcp.tracker.example.com/v1}", "{url: https://mcp.tracker.example.com/v1, as: trade}"}, "what a tool server is sent is the engine's own"},
 		"a name two write":        {[]string{"json: {minutes: 60}", "json: {minutes: 60, token: mine}"}, `writes "token" itself, which "trade" adds`},
 		"a header two write":      {[]string{`headers: {X-Region:`, `headers: {x-api-key: mine, X-Region:`}, `writes "X-Api-Key" itself, which "company" adds`},
-		"a proof of two secrets":  {[]string{`secret: "{company.signing_secret}"`, `secret: "{company.signing_secret}{company.api_key}"`}, "is more than one place"},
+		"a proof of two secrets":  {[]string{`secret: "{company.signing_secret}"`, `secret: "{company.signing_secret}{company.api_key}"`}, "proof.secret is not the place of one secret"},
+
+		// What the vendor answers.
+		"a wait at any time":  {[]string{"  wait: X-Reset\n", "  wait: {header: X-Reset}\n"}, `needs "when"`},
+		"a wait said nowhere": {[]string{"  wait: X-Reset\n", "  wait: {when: {header.X-Left: \"0\"}}\n"}, `needs "header"`},
+		"a wait of its own":   {[]string{"  wait: X-Reset\n", "  wait: {header: X-Reset, for: 5}\n"}, "for is not a key of the format here"},
 
 		// Settings.
 		"a choice of nothing":       {[]string{"      options:\n        - {value: eu, label: Europe, with: {files: files-eu, mcp: mcp-eu}}\n        - {value: us, label: United States, with: {files: files}}\n", ""}, "is a choice and needs options"},
@@ -117,6 +147,15 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		"asked under two others":    {[]string{"only: {plan: enterprise}", "only: {plan: enterprise, workspace: x}"}, "names one other setting and its answer"},
 		"asked under a text":        {[]string{"only: {plan: enterprise}", "only: {workspace: acme}"}, "which is neither a choice nor a toggle"},
 		"asked under half a toggle": {[]string{triage, "    loud: {kind: toggle, label: Loud}\n    triage: {kind: agent, label: Who, optional: true, only: {loud: maybe}}\n"}, "it is true or false"},
+		"a server under a text":     {[]string{"{url: https://mcp.tracker.example.com/v1}", "{url: https://mcp.tracker.example.com/v1, only: {company.workspace: acme}}"}, `servers.tracker.only rests on "workspace", which is neither a choice nor a toggle`},
+		"a server under no option":  {[]string{"{url: https://mcp.tracker.example.com/v1}", "{url: https://mcp.tracker.example.com/v1, only: {company.plan: free}}"}, `rests on an answer that is none of "plan"'s options`},
+		"a server under nothing":    {[]string{"{url: https://mcp.tracker.example.com/v1}", "{url: https://mcp.tracker.example.com/v1, only: {plan: team}}"}, `rests on "plan", which is no setting: name one as company.<name> or agent.<name>`},
+		"a server under what stays": {[]string{"{url: https://mcp.tracker.example.com/v1}", "{url: https://mcp.tracker.example.com/v1, only: {company.team: Core}}"}, `rests on "company.team", which is no setting`},
+		"a server under two":        {[]string{"{url: https://mcp.tracker.example.com/v1}", "{url: https://mcp.tracker.example.com/v1, only: {company.plan: team, company.region: eu}}"}, "names one other setting and its answer"},
+		"a server under no address": {[]string{nickname, "    nickname: {kind: url, label: Site, optional: true}\n", "{url: https://mcp.tracker.example.com/v1}", "{url: https://mcp.tracker.example.com/v1, only: {agent.nickname: tracker.example.com}}"}, `rests on "tracker.example.com", which is no address beginning with https:// or http://`},
+		"a part of an address":      {[]string{triage, site + triage, "/api/team\n", "/api/team/{company.site.port}\n"}, "names {company.site.port}, which nothing here fills"},
+		"a host's name for itself":  {[]string{triage, site + triage, "  - mcp.tracker.example.com\n", "  - \"{company.site.host}\"\n"}, "or one url setting alone"},
+		"a hint of a host's name":   {[]string{triage, site + triage, "hint: The first part of your address, before **.tracker.example.com**.", `hint: "Open {company.site.host}."`}, "names {company.site.host}, which is no setting"},
 		"a hint of a kept value":    {[]string{"hint: The first part of your address, before **.tracker.example.com**.", `hint: "You are {company.team}."`}, "names {company.team}, which is no setting"},
 		"a hint with half a place":  {[]string{"hint: The first part of your address, before **.tracker.example.com**.", `hint: "Write { here."`}, "company.settings.workspace.hint "},
 

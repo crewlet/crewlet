@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/kept"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // headerOf reads the header lines of the message that the engine needs. subjects are the
@@ -16,7 +17,7 @@ import (
 func (r *reader) headerOf(h mailtext.Header) (head Header, subjects []string) {
 	subjects = []string{r.line(h, "Subject")}
 	if all := h.All("Subject"); len(all) > 1 {
-		subjects = append(subjects, atMost(r.words(all[len(all)-1]), maxLine))
+		subjects = append(subjects, textcut.Bytes(r.words(all[len(all)-1]), maxLine))
 		r.sign(SignSecondSubject, len(all)-1, subjects[1])
 	}
 	head = Header{
@@ -39,15 +40,7 @@ func (r *reader) words(line string) string { return r.path(mailtext.Words(line))
 // line is the first line called name, as far as a line goes.
 func (r *reader) line(h mailtext.Header, name string) string {
 	value, _ := h.First(name)
-	return atMost(r.words(value), maxLine)
-}
-
-// atMost is as much of text as length bytes hold without cutting a character.
-func atMost(text string, length int) string {
-	if len(text) <= length {
-		return text
-	}
-	return strings.ToValidUTF8(text[:length], "")
+	return textcut.Bytes(r.words(value), maxLine)
 }
 
 // date is when the writer says the message was sent.

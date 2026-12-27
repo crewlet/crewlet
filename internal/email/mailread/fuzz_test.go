@@ -12,8 +12,8 @@ import (
 )
 
 // holds fails where what is read of a message is not what the package promises of every one:
-// what passes the checks, is as short as it says, has no mark but ours, and is the same each
-// time.
+// what passes the checks, no mark but ours among them, is as short as it says, and is the
+// same each time.
 func holds(t *testing.T, message []byte) mailread.Message {
 	t.Helper()
 	m := mailread.Read(message)
@@ -27,7 +27,6 @@ func holds(t *testing.T, message []byte) mailread.Message {
 	if again, _ := json.Marshal(mailread.Read(message)); !bytes.Equal(again, data) {
 		t.Errorf("it is read as\n%s\nand then as\n%s", data, again)
 	}
-	holdsMarks(t, m)
 	return m
 }
 
