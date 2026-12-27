@@ -709,7 +709,7 @@ func TestEveryRoadsAnnouncementSaysWhenItsStoreWasAsked(t *testing.T) {
 		clock := &stepClock{at: rig.now}
 		waiter := waiterOn(t, rig, clock)
 		asked := clock.now()
-		waiter.endGone(t.Context(), run, rig.now, rig.now.Add(-time.Hour), rig.now.Add(-time.Minute))
+		waiter.endGone(t.Context(), run, rig.now, time.Hour, rig.now.Add(-time.Minute))
 		rowAskedOfEvery(t, rig, asked, "when the waiter asked the store to record the job's loss, a second "+
 			"before it answered")
 	})
@@ -1366,7 +1366,7 @@ func TestAPassLeavesNoChildOfItsContextBehind(t *testing.T) {
 		Fleet: fleetOf(func() time.Time { return rig.now }),
 		Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers), Node: "node-a",
 		Now:        func() time.Time { return rig.now },
-		Roster:     &roster{},
+		Roster:     &roster{now: func() time.Time { return rig.now }},
 		SeatHolder: seatsHeldBy("node-b:1"),
 		ClaimDuty:  func(context.Context) (bool, error) { return true, nil },
 		DutyTTL:    time.Minute,
