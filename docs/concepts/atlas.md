@@ -178,7 +178,7 @@ atlas:
 ```
 
 - **A program says only what `holds` names.** One kind, or one relation from a kind, is one part's alone, so a part that fails withdraws nothing another part found.
-- **It speaks for its own vendor.** An account it names is its own connection's. An entry is recorded in the connection's voice, held to the same grammars, retirement and history as a built-in integration's.
+- **It speaks for its own vendor.** An account it names is its own connection's. An entry is recorded in the connection's voice, held to the same grammars, retirement and history as a built-in integration's. A name with brackets or a `>` in it, which a label can't carry, is made one: `[prod] API` is `(prod) API`.
 - **A part answers whole, every time.** The engine works out what is new and what is gone. A part that fails or is refused is a finding with the definition's words, never the program's, and keeps what it recorded before.
 - **`owns`** makes the domains or host names it reports the company's own, so a [`public_url` check](checks.md#public-url-checks) may open them. A person agrees to that when the module is installed.
 

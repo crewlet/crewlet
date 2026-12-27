@@ -102,7 +102,11 @@ func (s *source) tell(b *collect.Builder, p *module.AtlasPart, e ask.AtlasEntry)
 		b.Ref(where, e.Kind, e.Key)
 	}
 	for _, f := range slices.Sorted(maps.Keys(e.Says)) {
-		b.Says(where, subject, atlas.Fact(f), e.Says[f])
+		fact, raw := atlas.Fact(f), e.Says[f]
+		if fact.Spec().Type == atlas.TypeLabel {
+			raw = collect.PlainLabel(raw)
+		}
+		b.Says(where, subject, fact, raw)
 	}
 	for _, r := range e.Relates {
 		if to, ok := b.Names(where, r.To.Kind, r.To.Key); ok && holds(r.As) {

@@ -174,6 +174,38 @@ func TestAProgramsEntriesAreTheConnectionsClaims(t *testing.T) {
 	}
 }
 
+// TestAVendorsNameIsALabel holds that a name the vendor wrote with markup's characters
+// is on the atlas as every integration's is, that a word of the atlas's own is not
+// reshaped into one, and that a credential in a name's place is withheld whole.
+func TestAVendorsNameIsALabel(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ fact, says, want string }{
+		"a scope in brackets": {"name", "[prod] API", "(prod) API"},
+		"a threshold":         {"name", "CPU > 90%", "CPU 90%"},
+		"longer than a label": {"name", strings.Repeat("a", atlas.MaxLabelRunes+1), strings.Repeat("a", atlas.MaxLabelRunes-1) + "…"},
+		"a credential":        {"name", "[prod] ghp_" + strings.Repeat("a", 36), ""},
+		"a state":             {"monitor_state", "<ok>", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			read, err := (parts{"projects": entries(),
+				"alerts": entries(entry{"kind": "monitor", "key": "meter/alert/17", "says": entry{tc.fact: tc.says}})}).source(t).Collect(t.Context(), collect.Input{Now: start})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := ""
+			for _, c := range read.Claims {
+				if c.Facet.Fact == atlas.Fact(tc.fact) {
+					got = c.Value.Text
+				}
+			}
+			if got != tc.want || (tc.want == "") != (len(read.Withheld) == 1) {
+				t.Errorf("%q is on the atlas as %q, want %q, and withholds %+v", tc.says, got, tc.want, read.Withheld)
+			}
+		})
+	}
+}
+
 // TestAPartThatIsNotReadKeepsItsClaims holds that a part the vendor refuses, and one the
 // program fails at, retire nothing, while a part beside it that is read moves on.
 func TestAPartThatIsNotReadKeepsItsClaims(t *testing.T) {
