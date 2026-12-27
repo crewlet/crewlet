@@ -1,4 +1,4 @@
-# ADR-9999: Agents' email runs inside the engine, and no person stands in between
+# ADR-3915: Agents' email runs inside the engine, and no person stands in between
 
 - **Status:** accepted
 - **Authority:** `internal/email`

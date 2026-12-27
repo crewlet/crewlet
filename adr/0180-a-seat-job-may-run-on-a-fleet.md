@@ -40,4 +40,4 @@ The class was read off the model id: `opus`, `sonnet`, `haiku` or `codex` anywhe
 
 ## Amendment: email is not on while a check of it has no model
 
-A seat job or helper on an empty fleet waits, and is warned of. The two checks of agents' email are helpers too ([ADR-9999](9999-agents-email-runs-inside-the-engine-and-no-person-stands-in-between.md)), and an email goes no further without their answer, so with one of them on an empty fleet nothing would come in or go out. **A document that turns email on so, or takes the last member out of such a fleet while email is on, is refused.** While email is off, a check waits like any other helper.
+A seat job or helper on an empty fleet waits, and is warned of. The two checks of agents' email are helpers too ([ADR-3915](3915-agents-email-runs-inside-the-engine-and-no-person-stands-in-between.md)), and an email goes no further without their answer, so with one of them on an empty fleet nothing would come in or go out. **A document that turns email on so, or takes the last member out of such a fleet while email is on, is refused.** While email is off, a check waits like any other helper.
