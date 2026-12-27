@@ -46,7 +46,8 @@ type page struct {
 	r      *reader
 	out    strings.Builder
 	styles styles
-	base   string // where its links begin, by its <base> element
+	base   origin // where its links begin, by its <base> element
+	based  bool   // whether there was one, of which only the first counts
 	left   int    // how many bytes of its text were not read
 	broken string // why it is read more simply than a browser reads it, if it is
 
@@ -219,8 +220,8 @@ func (p *page) start(z *html.Tokenizer, closed, full bool) (apart string) {
 		return ""
 	case "base":
 		for _, a := range attributes {
-			if a.Key == "href" && p.base == "" {
-				p.base = a.Val
+			if a.Key == "href" && !p.based {
+				p.base, p.based = originOf(a.Val), true
 			}
 		}
 		return ""
@@ -266,8 +267,8 @@ func (p *page) start(z *html.Tokenizer, closed, full bool) (apart string) {
 // isRead is whether an attribute can matter to what a person sees.
 func isRead(name string) bool {
 	switch name {
-	case "action", "alt", "bgcolor", "class", "color", "dir", "height", "hidden", "href", "id", "open", "placeholder",
-		"start", "style", "text", "type", "value", "width":
+	case "action", "alt", "bgcolor", "class", "color", "dir", "formaction", "height", "hidden", "href", "id", "open",
+		"placeholder", "start", "style", "text", "type", "value", "width":
 		return true
 	}
 	return false

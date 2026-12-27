@@ -195,6 +195,17 @@ func worst(t testing.TB, length int) map[string]func() []byte {
 		"address of a reopened link": page(func(n int) string {
 			return "<p><a href='http://example.com/" + strings.Repeat("a", min(1_000_000, n/2)) + "'>" + strings.Repeat("<p>x", 30_000)
 		}),
+		"a host of nothing but dots in a reopened link": page(func(n int) string {
+			return "<p><a href='http://" + fill("1.", min(1_000_000, n/2)) + "com'>" + strings.Repeat("<p>a.com ", 30_000)
+		}),
+		"links behind a long base": page(func(n int) string {
+			var b strings.Builder
+			b.WriteString("<base href='https://example.com/" + strings.Repeat("a", min(1_000_000, n/4)) + "/'>")
+			for i := range 32_000 {
+				fmt.Fprintf(&b, "<a href=%d>x</a>", i)
+			}
+			return b.String()
+		}),
 		"links": page(func(n int) string {
 			var b strings.Builder
 			for i := 0; b.Len() < n-60; i++ {

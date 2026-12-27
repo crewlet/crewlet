@@ -37,6 +37,9 @@ const (
 	// maxLinks is how much of the copy the addresses take, a hundred of the usual ones.
 	// Behind them a link is named by its host.
 	maxLinks = 40 << 10
+	// maxStart holds the longest host there is, with what begins an address and a port. The
+	// end of a host says whose it is, so that is never what is cut.
+	maxStart = len("https://") + maxHost + len(":65535/")
 )
 
 // section is a run of lines under a heading.
@@ -204,7 +207,7 @@ func (w *writer) number(text string) string {
 			short := atMost(address, maxLink)
 			if w.linked += len(short); w.linked > maxLinks {
 				if scheme, rest, ok := strings.Cut(address, "://"); ok {
-					short = atMost(scheme+"://"+rest[:strings.IndexAny(rest+"/", "/?#")]+"/", maxHost)
+					short = atMost(scheme+"://"+rest[:strings.IndexAny(rest+"/", "/?#")]+"/", maxStart)
 				}
 			}
 			if about += ": " + short; short != address {

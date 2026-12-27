@@ -181,6 +181,9 @@ func (w *walk) element(n *html.Node, up *look) {
 	if e.tag == "area" && w.seen > seen {
 		w.leads(e, "href", "", line)
 	}
+	if _, ok := e.get("formaction"); ok && w.seen > seen { // a button that leads elsewhere than its form
+		w.leads(e, "formaction", "", line)
+	}
 	if block {
 		w.newline()
 		w.gap = w.gap || b.below
