@@ -165,7 +165,7 @@ type issuerAnswers struct {
 	bubble bool // its client waits between attempts, so a case runs on a bubble's clock
 
 	// holds is how long every read is served what was issued last, or the vendor's
-	// last no: each case waits it out before it reads, in a bubble.
+	// last no: a case lets it go by before it reads. For an issuer in a bubble alone.
 	holds time.Duration
 	// oneAtATime is an issuer whose reads wait for one another, so none overtakes.
 	oneAtATime bool
@@ -173,6 +173,16 @@ type issuerAnswers struct {
 	vendor func() *turnedVendor
 	engine func(t *testing.T, v http.Handler) (*Engine, *Company)
 	cases  []vendorCase
+}
+
+// run runs an issuer's test, in a bubble where its client waits. wait lets go by what
+// the issuer holds: outside a bubble there is nothing to wait for.
+func (a issuerAnswers) run(t *testing.T, test func(t *testing.T, wait func())) {
+	if !a.bubble {
+		test(t, func() {})
+		return
+	}
+	synctest.Test(t, func(t *testing.T) { test(t, func() { time.Sleep(a.holds) }) })
 }
 
 func answersOfEveryIssuer() map[integration.Kind]issuerAnswers {
@@ -330,7 +340,7 @@ func TestOnlyAVendorsClearNoTakesACredentialAway(t *testing.T) {
 		a := answers[kind]
 		t.Run(string(kind), func(t *testing.T) {
 			t.Parallel()
-			run := func(t *testing.T) {
+			a.run(t, func(t *testing.T, wait func()) {
 				v := a.vendor()
 				e, c := a.engine(t, v)
 				seat := c.Org.AgentSeatByHandle("builder")
@@ -345,13 +355,13 @@ func TestOnlyAVendorsClearNoTakesACredentialAway(t *testing.T) {
 				for _, tc := range a.cases {
 					name := tc.at + ": " + tc.name
 					v.at = ""
-					time.Sleep(a.holds)
+					wait()
 					first := givenNow(t, e, c, seat, agent)
 					if first.Renew == nil || first.Env["HELD"] == "" {
 						t.Fatalf("%s: the premise: the box is given a credential it can read again, not %v", name, first.Env)
 					}
 					v.at, v.says = tc.at, tc.says
-					time.Sleep(a.holds)
+					wait()
 					want := first.Env["HELD"]
 					if tc.no {
 						want = ""
@@ -368,19 +378,14 @@ func TestOnlyAVendorsClearNoTakesACredentialAway(t *testing.T) {
 					}
 				}
 				v.at = ""
-				time.Sleep(a.holds)
+				wait()
 				first := givenNow(t, e, c, seat, agent)
 				e.environ = config.MapSource{}
-				time.Sleep(a.holds)
+				wait()
 				if got, want := first.Renew(t.Context()).Env["HELD"], first.Env["HELD"]; got != want || want == "" {
 					t.Errorf("with the connection's own secret not read, the job is given %q, want %q", got, want)
 				}
-			}
-			if a.bubble {
-				synctest.Test(t, run)
-				return
-			}
-			run(t)
+			})
 		})
 	}
 }
@@ -428,7 +433,7 @@ func TestThePollPutsNoWithdrawnCredentialBack(t *testing.T) {
 		a := answers[kind]
 		t.Run(string(kind), func(t *testing.T) {
 			t.Parallel()
-			run := func(t *testing.T) {
+			a.run(t, func(t *testing.T, wait func()) {
 				v := a.vendor()
 				e, c := a.engine(t, v)
 				seat, variable := issuedTo(t, e, c, kind)
@@ -444,14 +449,14 @@ func TestThePollPutsNoWithdrawnCredentialBack(t *testing.T) {
 				for _, tc := range a.cases {
 					name := tc.at + ": " + tc.name
 					v.at = ""
-					time.Sleep(a.holds)
+					wait()
 					first := givenNow(t, e, c, seat, agent)
 					token := first.Env["HELD"]
 					if first.Renew == nil || token == "" {
 						t.Fatalf("%s: the premise: the box is given a credential, not %v", name, first.Env)
 					}
 					v.at, v.says = tc.at, tc.says
-					time.Sleep(a.holds)
+					wait()
 					given := first.Renew(t.Context())
 					box, want := sandbox.NewFakeSandbox("box-1"), token
 					if tc.no {
@@ -473,12 +478,7 @@ func TestThePollPutsNoWithdrawnCredentialBack(t *testing.T) {
 						}
 					}
 				}
-			}
-			if a.bubble {
-				synctest.Test(t, run)
-				return
-			}
-			run(t)
+			})
 		})
 	}
 }
@@ -526,7 +526,7 @@ func TestATokenOvertakenByANoIsHandedToNobody(t *testing.T) {
 		}
 		t.Run(string(kind), func(t *testing.T) {
 			t.Parallel()
-			run := func(t *testing.T) {
+			a.run(t, func(t *testing.T, _ func()) {
 				v := &overtakenVendor{turnedVendor: a.vendor(), asked: make(chan struct{}), said: make(chan struct{})}
 				i := slices.IndexFunc(a.cases, func(tc vendorCase) bool { return tc.no && tc.at == last[kind] })
 				v.at, v.says = a.cases[i].at, a.cases[i].says
@@ -550,12 +550,7 @@ func TestATokenOvertakenByANoIsHandedToNobody(t *testing.T) {
 				if got := read(refreshTokenLife); got != "" {
 					t.Errorf("a later reader is handed %q, issued before the no", got)
 				}
-			}
-			if a.bubble {
-				synctest.Test(t, run)
-				return
-			}
-			run(t)
+			})
 		})
 	}
 }

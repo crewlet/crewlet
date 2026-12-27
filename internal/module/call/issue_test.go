@@ -199,6 +199,7 @@ func TestABoxIsGivenWhatRequestsGoOutWith(t *testing.T) {
 	read()
 	b.asked(&seen)
 	first := issue()
+	//fixedwait:stated the test's clock, by which the credential was asked for and the vendor gave it an hour
 	if got := b.asked(&seen); got != "" || token(first) != "session-token-1" || first.Ends.Sub(first.From) != time.Hour {
 		t.Errorf("beside the credential held the vendor was asked for %q, and gave %+v", got, first)
 	}
@@ -214,6 +215,7 @@ func TestABoxIsGivenWhatRequestsGoOutWith(t *testing.T) {
 
 	s.lives["session"] = 4 * time.Minute
 	_ = b.clock.Wait(t.Context(), 40*time.Minute)
+	//fixedwait:stated the test's clock, by which the vendor gave it four minutes
 	if short := issue(); token(short) != "session-token-3" || short.Ends.Sub(b.clock.Now()) != 4*time.Minute {
 		t.Errorf("a vendor that gives four minutes gave %+v", short)
 	}
