@@ -33,8 +33,10 @@ type trio struct {
 	t *testing.T
 	// hub is what its brokers ask each other over, whether one may leave.
 	hub brokerleavetest.Hub
-	// stepsAside is whether a broker whose list stopped leaves by itself where the others spare it.
+	// stepsAside is whether a broker whose list stopped leaves by itself where the others spare it, and
+	// forced how often a person had to force a node.
 	stepsAside bool
+	forced     int
 
 	mu    sync.Mutex // held for what the engines read of nodes meanwhile
 	nodes map[string]*trioNode
@@ -65,12 +67,13 @@ type trioNode struct {
 	list, aside   bool
 	copies, short map[string]bool
 	// untold is that nobody can tell that its copies are whole, though it is heard. Where wavers it comes
-	// and goes: no broker was seen whose copies are never compared, only ones that are written too much for
-	// a while.
+	// and goes, as on a broker that is written too much for a while. Else it is for good: whether one can be
+	// like that isn't known.
 	untold, wavers bool
-	// afterCrash is whether its last process ended by a crash, and settling that nobody can tell yet
-	// whether its copies stay whole, since this one's broker started just after that, at up. cuts is the
-	// streams whose copies that one cuts seconds later, and which look whole until then.
+	// afterCrash is whether its last process ended by a crash, or in order but too soon after one, and
+	// settling that nobody can tell yet whether its copies stay whole, since this one's broker started just
+	// after that, at up. cuts is the streams whose copies a broker cuts seconds after such a start, each one
+	// anew until it was up for that long, and which look whole until then.
 	afterCrash, settling bool
 	up                   time.Time
 	cuts                 map[string]bool
@@ -163,9 +166,8 @@ func (f *trio) ends(id string, orderly bool) {
 	n.member.Goes()
 	n.member.Close()
 	f.is(func() {
-		n.broker, n.list, n.aside, n.afterCrash, n.settling = "", false, false, !orderly, false
-		maps.Copy(n.short, n.cuts)
-		clear(n.cuts)
+		n.afterCrash = !orderly || n.settling
+		n.broker, n.list, n.aside, n.settling = "", false, false, false
 		clear(n.copies)
 	})
 	if orderly {
@@ -644,6 +646,7 @@ func trioStates() []trioState {
 		{name: "works and isn't heard", becomes: unheard},
 		{name: "is short", becomes: short},
 		{name: "works, and its copies can't be compared", becomes: func(f *trio, n *trioNode) { f.is(func() { n.untold, n.wavers = true, true }) }},
+		{name: "works, and its copies can never be compared", becomes: func(f *trio, n *trioNode) { f.is(func() { n.untold = true }) }},
 		{name: "writes its list no more", becomes: func(f *trio, n *trioNode) { f.is(func() { n.list = true }) }},
 		{name: "writes its copy no more", becomes: func(f *trio, n *trioNode) { f.is(func() { n.copies["S"] = true }) }},
 		// The third of a circle: node-a's copy of S, this one's list, and another that is short of S.
@@ -777,13 +780,12 @@ func (f *trio) apart() bool {
 	return f.listStopped() && left == 2 && hold == 2
 }
 
-// NO TWO NODES WAIT FOR EACH OTHER FOR GOOD where their copies can be compared now and then, whatever
-// the other two do as one's broker writes no more: an order that nobody forces is taken and brings the end
-// nearer, or a refusal names the node that a person has to see to or that somebody stopped. On the way there
-// never are two down at once by an order, nor is the only whole copy, nor a majority a restart doesn't mend.
-//
-// Two that both wait and are told so before are one state less: the second is refused while the first is
-// away. How two of them can still hold each other is TestTwoThatWaitUnheardAreEndedByOneThatDoesNot.
+// NO TWO NODES WAIT FOR EACH OTHER FOR GOOD where copies can be compared at times, whatever the other two do
+// as one's broker writes no more: an order that nobody forces is taken and brings the end nearer, or a refusal
+// names the node to see to. On the way there never are two down at once by an order, nor is the only whole
+// copy, nor a majority a restart doesn't mend. WHERE THE COPIES OF ONE NEVER CAN BE, 72 of the 2,233 pairs
+// do until a person forces a node ([trio.forces]). Of two that both wait and are told so, the second is
+// refused while the first is away: TestTwoThatWaitUnheardAreEndedByOneThatDoesNot has how they still can.
 //
 // Mutation: hold a node whose own start alone fills its copy for one that can't get up, or for one that
 // lacks what a third holds whole; hold one that no longer writes for one that somebody drained; say of a
@@ -800,6 +802,7 @@ func TestNoTwoNodesWaitForEachOtherForGood(t *testing.T) {
 		"its list, short of Q, and its copies can't be compared": func(_ *trio, a *trioNode) {
 			a.list, a.short["Q"], a.untold, a.wavers = true, true, true, true
 		},
+		"its list, and its copies can never be compared": func(_ *trio, a *trioNode) { a.list, a.untold = true, true },
 		"its list, which it steps aside for": func(f *trio, a *trioNode) {
 			f.stepsAside, a.list = true, true
 		},
@@ -859,7 +862,15 @@ func (f *trio) isSeenTo(asked []string) {
 	f.t.Helper()
 	var refused map[string]error
 	// A START THAT FAILS AND IS TRIED AGAIN fills a copy meanwhile, so nothing is stuck before that is over.
-	for still, round := 0, 0; still < 4 && round < 40; still, round = still+1, round+1 {
+	for still, round := 0, 0; round < 40; still, round = still+1, round+1 {
+		// THE START OF A NODE THAT FAILED IS TAKEN EACH TIME, and brings nothing nearer while a list is stopped: so
+		// a person's patience ends after some rounds too.
+		if (still == 4 || round%10 == 9) && f.forces(asked, refused) {
+			still = 0
+		}
+		if still == 4 {
+			break
+		}
 		f.runsFor(4 * time.Minute)
 		if f.t.Failed() || f.over() {
 			return
@@ -890,6 +901,39 @@ func (f *trio) isSeenTo(asked []string) {
 		f.t.Errorf("%s: list %t, aside %t, copies %v, short of %v; away %t, %s for a %s, waits for %q; refused: %v", id, n.list, n.aside,
 			n.copies, n.short, on, says.State, says.Reason, says.Waits, refused[id])
 	}
+}
+
+// forces has a person force a node, where the copies of one can never be compared, and says whether there was
+// one to force: one held for another reason than what another's copy lacks, or may turn out to, since forcing
+// is offered for no other. WHERE IT IS OFFERED FOR NONE, two are short crosswise, and each is told that the
+// other's copy lacks what its own holds. Then it is one that is short itself, which its alarm has restarted.
+func (f *trio) forces(asked []string, refused map[string]error) bool {
+	f.t.Helper()
+	if !slices.ContainsFunc(trioIDs, func(id string) bool { return f.nodes[id].untold && !f.nodes[id].wavers }) {
+		return false
+	}
+	for _, offered := range []bool{true, false} {
+		for _, id := range asked {
+			n := f.nodes[id]
+			says, _ := f.says(f.t, id)
+			held := says.Waits
+			if err := refused[id]; err != nil {
+				held = err.Error()
+			}
+			lacks := strings.Contains(held, "lack") || strings.Contains(held, "still drop messages")
+			if !n.begun || held == "" || lacks && (offered || len(n.short) == 0) {
+				continue
+			}
+			forced := restart
+			forced.Force = true
+			if err := f.told(n, forced); err != nil {
+				f.t.Errorf("%s is forced, and answers %v", id, err)
+			}
+			f.forced++
+			return true
+		}
+	}
+	return false
 }
 
 // ONE THAT WAITED SAYS THAT IT GOES BEFORE ANYTHING OF IT ENDS, whatever ends the wait: another node may go

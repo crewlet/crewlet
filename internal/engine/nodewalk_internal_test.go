@@ -13,8 +13,12 @@ import (
 )
 
 // walks is how many a run takes, each its own by its number alone. Where nobody asks whether another's
-// copy lacks what this one's holds, 9 of them go wrong, and 61 of the first 400. Where nobody waits for one
-// that came back from a crash, 2 do, and 13 of the first 400.
+// copy lacks what this one's holds, 9 of them go wrong, and 57 of the first 400. Where nobody waits for one
+// that came back from a crash, 2 do, and 10 of the first 400; where a stop in order right after that ends the
+// wait, 1 and 4.
+//
+// EVERY FOURTH IS TAKEN TWICE, with a node whose copies can be compared now and then, and one whose copies
+// never can. Of those hundred of the first 400, 4 wait for good until a person forces a node ([trio.forces]).
 //
 // TWO THINGS THEY DON'T GUARD, since none goes wrong without them, and each has tests of its own: how a turn
 // is claimed (TestAClaimedTurnIsNotOneThatWaits), and that of two that only wait neither holds the other
@@ -23,46 +27,49 @@ const walks = 60
 
 // NO ORDER THAT NOBODY FORCES TAKES THE LAST OF ANYTHING, whatever befalls three nodes and whatever they are
 // told, in whatever order ([trio.mayGo]); and once it is over, orders that nobody forces have everything
-// mended. TestNoTwoNodesWaitForEachOtherForGood has every pair of states, and this what comes of one after
-// the other.
+// mended, where every copy can be compared at times. TestNoTwoNodesWaitForEachOtherForGood has every pair of
+// states, and this what comes of one after the other.
 //
 // Mutation: ask no more whether another's copy lacks what this one's holds, or whether it stays whole after a
-// crash; hold one whose copy only its own start fills for what a third holds whole; or hold one that waits
+// crash; have a stop in order end that crash at once; hold one whose copy only its own start fills for what a third holds whole; or hold one that waits
 // for another that only waits.
 func TestNoWalkTakesTheLastOfAnything(t *testing.T) {
 	t.Parallel()
 	for walk := range walks {
-		t.Run(strconv.Itoa(walk), func(t *testing.T) {
-			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				w := &trioWalk{trio: newTrio(t), draws: rand.New(rand.NewPCG(uint64(walk), 7))} //nolint:gosec // drawn alike each time
-				w.stepsAside = walk%2 == 1
-				w.nodes[trioIDs[walk%3]].wavers = walk%4 == 3
-				switch {
-				case walk%3 == 2:
-					w.beginsWithOneThatWaits()
-				case walk%5 == 0:
-					w.beginsWithACrash()
-				}
-				for range 6 + w.draws.IntN(18) {
-					w.befalls()
-					w.runsFor([]time.Duration{time.Second, trioStep, time.Minute, 6 * time.Minute, 15 * time.Minute}[w.draws.IntN(5)])
-				}
-				for _, id := range trioIDs { // What a machine or its network does by itself, in the end.
-					n := w.nodes[id]
-					w.is(func() { n.unheard, n.works = false, 0 })
-					if n.crashed() {
-						w.runs(id)
+		for _, compared := range []string{"", "/never compared"}[:1+walk%4/3] {
+			t.Run(strconv.Itoa(walk)+compared, func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					w := &trioWalk{trio: newTrio(t), draws: rand.New(rand.NewPCG(uint64(walk), 7))} //nolint:gosec // drawn alike each time
+					w.stepsAside = walk%2 == 1
+					one := w.nodes[trioIDs[walk%3]]
+					one.untold, one.wavers = compared != "", compared == "" && walk%4 == 3
+					switch {
+					case walk%3 == 2:
+						w.beginsWithOneThatWaits()
+					case walk%5 == 0:
+						w.beginsWithACrash()
 					}
-				}
-				asked := slices.Clone(trioIDs)
-				w.draws.Shuffle(len(asked), func(i, j int) { asked[i], asked[j] = asked[j], asked[i] })
-				w.isSeenTo(asked)
-				if t.Failed() {
-					t.Logf("what happened in walk %d:\n%s", walk, strings.Join(w.happened, "\n"))
-				}
+					for range 6 + w.draws.IntN(18) {
+						w.befalls()
+						w.runsFor([]time.Duration{time.Second, trioStep, time.Minute, 6 * time.Minute, 15 * time.Minute}[w.draws.IntN(5)])
+					}
+					for _, id := range trioIDs { // What a machine or its network does by itself, in the end.
+						n := w.nodes[id]
+						w.is(func() { n.unheard, n.works = false, 0 })
+						if n.crashed() {
+							w.runs(id)
+						}
+					}
+					asked := slices.Clone(trioIDs)
+					w.draws.Shuffle(len(asked), func(i, j int) { asked[i], asked[j] = asked[j], asked[i] })
+					w.isSeenTo(asked)
+					if t.Failed() {
+						t.Logf("what happened in walk %d:\n%s", walk, strings.Join(w.happened, "\n"))
+					}
+				})
 			})
-		})
+		}
 	}
 }
 
@@ -118,7 +125,7 @@ func (w *trioWalk) crashesAndStarts() {
 }
 
 // comesBack has the machine of n start it after a crash, which every other time has cost its copy of stream
-// messages. That shows some seconds later.
+// messages. That shows some seconds later. Half the time it stops in order right after that, and is started again.
 func (w *trioWalk) comesBack(n *trioNode, stream string) {
 	w.runs(n.id)
 	w.notes(n, "is started by its machine")
@@ -128,6 +135,11 @@ func (w *trioWalk) comesBack(n *trioNode, stream string) {
 			w.notes(n, "its copy of "+stream+" lost messages by that")
 		}
 	})
+	if w.draws.IntN(2) == 0 {
+		w.ends(n.id, true)
+		w.runs(n.id)
+		w.notes(n, "stops at once, and is started again")
+	}
 }
 
 // befalls has one thing happen, or none where what is drawn can't: at most one broker crashes, and two stop
