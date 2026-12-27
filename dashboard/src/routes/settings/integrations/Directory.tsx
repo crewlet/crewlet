@@ -68,6 +68,7 @@ import { href, useRoute } from "~/app/router.tsx";
 import { useFillScreen } from "~/app/fill.tsx";
 import { PHONE_BREAKPOINT } from "~/app/layout.ts";
 import { usePageLabels } from "~/app/Shell.tsx";
+import { ModuleLogo } from "~/components/AppMark.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { needsWords } from "~/lib/access.ts";
 import { authorityWords } from "~/lib/refusal.ts";
@@ -95,7 +96,7 @@ import { googlePlace } from "./google.ts";
 import { GooglePane, googleWords } from "./GooglePane.tsx";
 import { MODULE_CATEGORIES } from "./store/categories.ts";
 import { STORE, storeHref } from "./store/modules.ts";
-import { EntryMark, ModuleLogo } from "./EntryMark.tsx";
+import { EntryMark } from "./EntryMark.tsx";
 import { Store } from "./store/Store.tsx";
 import type { ModuleRow } from "~/contract/modules.ts";
 

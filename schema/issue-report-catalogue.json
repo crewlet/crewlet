@@ -181,7 +181,8 @@
             "code_hook",
             "relay",
             "api",
-            "session_take"
+            "session_take",
+            "email"
           ]
         },
         {

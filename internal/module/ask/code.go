@@ -26,7 +26,8 @@ const (
 	maxReports      = 5000
 	maxRepositories = 10_000
 	maxPaths        = 10_000
-	maxName         = 1000 // of a label, a check and a branch, which no host lets grow to that
+	maxFiles        = 10_000 // of the names asked for, which an answer of 4 MiB has room for
+	maxName         = 1000   // of a label, a check and a branch, which no host lets grow to that
 )
 
 // CodeQuestion is what every question about code has: the agent it is asked as, whose
@@ -167,6 +168,11 @@ type CodeRepository struct {
 	Path     string `json:"path"`
 	Branch   string `json:"branch,omitempty" untrusted:"name"`
 	Archived bool   `json:"archived,omitempty"`
+
+	// Stamp is any text that is another one once the default branch may have moved, and
+	// left out where the host says nothing of the kind: the time of the last push. A
+	// repository with the stamp it was read at is not asked about.
+	Stamp string `json:"stamp,omitempty"`
 }
 
 // CodeBranchesAnswer is a repository's branches, and whether it has more than these.
@@ -174,6 +180,73 @@ type CodeBranchesAnswer struct {
 	Branches []string `json:"branches" untrusted:"name"`
 	More     bool     `json:"more,omitempty"`
 	CodeAnswer
+}
+
+// CodeCommitQuestion asks for the newest commit of a branch.
+type CodeCommitQuestion struct {
+	CodeQuestion
+	Repository string `json:"repository"`
+	Branch     string `json:"branch"`
+}
+
+// CodeCommitAnswer is its id, empty where the branch has none.
+type CodeCommitAnswer struct {
+	Commit *string `json:"commit"`
+	CodeAnswer
+}
+
+// CodeFilesQuestion asks for the files a commit's tree has.
+type CodeFilesQuestion struct {
+	CodeQuestion
+	Repository string `json:"repository"`
+	Commit     string `json:"commit"`
+
+	// Names are what the last part of a path may be, whatever its case, each a pattern of
+	// [path.Match]. A file of another name is of no use, so the program leaves it out.
+	Names []string `json:"names"`
+}
+
+// CodeFilesAnswer is each regular file: no directory, no submodule and no symbolic link.
+type CodeFilesAnswer struct {
+	Files []CodeFile `json:"files"`
+
+	// Over is that these are not all: the host lists no more, or there are more than an
+	// answer takes.
+	Over bool `json:"over,omitempty"`
+	CodeAnswer
+}
+
+// CodeFile is one, by the id git gives its bytes. Size is left out where the host's list
+// does not say it.
+type CodeFile struct {
+	Path string `json:"path"`
+	ID   string `json:"id"`
+	Size *int64 `json:"size,omitempty"`
+}
+
+// CodeFileQuestion asks for the bytes of one, by its id.
+type CodeFileQuestion struct {
+	CodeQuestion
+	Repository string `json:"repository"`
+	ID         string `json:"id"`
+
+	// Most is how many bytes are read. Of a longer one nothing is.
+	Most int64 `json:"most"`
+}
+
+// CodeFileAnswer is them, which may be none, or that there are more than were asked for.
+type CodeFileAnswer struct {
+	Bytes *[]byte `json:"bytes,omitempty"`
+	Over  bool    `json:"over,omitempty"`
+	CodeAnswer
+}
+
+type counted struct{}
+
+// Counting is ctx under which each request that a question about code sends to the vendor is
+// counted into sent, as [net/http/httptrace.WithClientTrace] watches what a client does.
+func Counting(ctx context.Context, sent *atomic.Int64) context.Context {
+	return context.WithValue(ctx, counted{}, sent)
 }
 
 // code has the program answer one question about the company's code as agent.
@@ -191,7 +264,8 @@ func (a *Asker) code(ctx context.Context, do Do, agent string, question func(Cod
 		return err
 	}
 	var busy atomic.Bool
-	may := allowed{agents: []string{agent}, writes: do == DoCodeMerge, own: true, within: codeWithin, busy: &busy}
+	sent, _ := ctx.Value(counted{}).(*atomic.Int64)
+	may := allowed{agents: []string{agent}, writes: do == DoCodeMerge, own: true, within: codeWithin, sent: sent, busy: &busy}
 	err = a.ask(ctx, do, may, question(CodeQuestion{Question: asked, Agent: who}), answer)
 	if no := answer.no(); err == nil && no != nil {
 		err = no
@@ -270,6 +344,42 @@ func (a *Asker) CodeBranches(ctx context.Context, agent, path string) ([]string,
 		return nil, false, err
 	}
 	return answer.Branches, answer.More, nil
+}
+
+// CodeCommit has the program look which commit branch of the repository at path is at, and
+// answers "" for a branch without one.
+func (a *Asker) CodeCommit(ctx context.Context, agent, path, branch string) (string, error) {
+	var answer CodeCommitAnswer
+	err := a.code(ctx, DoCodeCommit, agent, func(q CodeQuestion) asks { return CodeCommitQuestion{q, path, branch} }, &answer)
+	if err != nil {
+		return "", err
+	}
+	return *answer.Commit, nil
+}
+
+// CodeFiles has the program list the files that commit has of these names. over says that
+// they are not all.
+func (a *Asker) CodeFiles(ctx context.Context, agent, path, commit string, names []string) (files []CodeFile, over bool, err error) {
+	var answer CodeFilesAnswer
+	err = a.code(ctx, DoCodeFiles, agent, func(q CodeQuestion) asks { return CodeFilesQuestion{q, path, commit, names} }, &answer)
+	if err != nil {
+		return nil, false, err
+	}
+	return answer.Files, answer.Over, nil
+}
+
+// CodeFile has the program read the file with this id, of at most most bytes. over says
+// that it is longer.
+func (a *Asker) CodeFile(ctx context.Context, agent, path, id string, most int64) (raw []byte, over bool, err error) {
+	var answer CodeFileAnswer
+	err = a.code(ctx, DoCodeFile, agent, func(q CodeQuestion) asks { return CodeFileQuestion{q, path, id, most} }, &answer)
+	switch {
+	case err != nil:
+		return nil, false, err
+	case answer.Over, int64(len(*answer.Bytes)) > most:
+		return nil, true, nil
+	}
+	return *answer.Bytes, false, nil
 }
 
 func (c *CodeChangeAnswer) judge(*module.Definition) error {
@@ -369,9 +479,9 @@ func (c *CodeRepositoriesAnswer) judge(d *module.Definition) error {
 		return fmt.Errorf("lists more than %d repositories", maxRepositories)
 	}
 	for _, r := range c.Repositories {
-		if !d.Jobs.CodeHost.IsRepository(r.Path) || !fit(1, []string{r.Branch}) && r.Branch != "" {
-			return fmt.Errorf("lists %q, which is not how the definition's address has a repository, or whose branch has no name",
-				said(r.Path, maxFact))
+		if !d.Jobs.CodeHost.IsRepository(r.Path) || !fit(1, []string{r.Branch}) && r.Branch != "" || len(r.Stamp) > maxName {
+			return fmt.Errorf("lists %q, which is not how the definition's address has a repository, or whose branch has no name, "+
+				"or whose stamp is longer than %d bytes", said(r.Path, maxFact), maxName)
 		}
 	}
 	return nil
@@ -383,6 +493,42 @@ func (c *CodeBranchesAnswer) judge(*module.Definition) error {
 		return c.Refused.judge()
 	case !fit(maxOf, c.Branches):
 		return fmt.Errorf("lists more than %d branches, or one without a name: list the first, and say more", maxOf)
+	}
+	return nil
+}
+
+func (c *CodeCommitAnswer) judge(*module.Definition) error {
+	switch {
+	case c.Refused != nil:
+		return c.Refused.judge()
+	case c.Commit == nil || !commitID(c.Commit):
+		return errors.New("needs the whole id of the branch's newest commit, or an empty one for a branch without any")
+	}
+	return nil
+}
+
+func (c *CodeFilesAnswer) judge(*module.Definition) error {
+	switch {
+	case c.Refused != nil:
+		return c.Refused.judge()
+	case len(c.Files) > maxFiles:
+		return fmt.Errorf("lists more than %d files: list the first, and say over", maxFiles)
+	}
+	for i := range c.Files {
+		f := &c.Files[i]
+		if f.Path == "" || f.ID == "" || !commitID(&f.ID) || f.Size != nil && *f.Size < 0 {
+			return errors.New("lists a file without a path or its whole id, or of fewer than no bytes")
+		}
+	}
+	return nil
+}
+
+func (c *CodeFileAnswer) judge(*module.Definition) error {
+	switch {
+	case c.Refused != nil:
+		return c.Refused.judge()
+	case (c.Bytes == nil) != c.Over:
+		return errors.New("needs a file's bytes, or that it has more than it was asked for")
 	}
 	return nil
 }

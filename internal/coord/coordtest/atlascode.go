@@ -123,6 +123,27 @@ var atlasCodeScanCases = []fleetCase{
 		}
 	}},
 
+	{name: "the hosts are those with a standing of their own", fn: func(h *fleetHarness) {
+		// Whoever releases what a disconnected host's files declared finds the host here, and
+		// a repository's standing alone names none.
+		h.putAtlasCodeScan("repo-a", `{}`)
+		h.putAtlasCodeScanOf("gitlab", "gitlab.com:acme:shop", `{}`)
+		if got, err := h.f.AtlasCodeHosts(h.ctx); err != nil || len(got) != 0 {
+			h.t.Fatalf("with no host's standing the hosts are %v (%v)", got, err)
+		}
+		h.putAtlasCodeScanOf("github", "", `{}`)
+		h.putAtlasCodeScanOf("forge_eu", "", `{}`)
+		if got, err := h.f.AtlasCodeHosts(h.ctx); err != nil || !slices.Equal(got, []string{"forge_eu", "github"}) {
+			h.t.Fatalf("the hosts are %v (%v)", got, err)
+		}
+		if err := h.f.DeleteAtlasCodeScan(h.ctx, "github", ""); err != nil {
+			h.t.Fatal(err)
+		}
+		if got, err := h.f.AtlasCodeHosts(h.ctx); err != nil || !slices.Equal(got, []string{"forge_eu"}) {
+			h.t.Fatalf("after one was forgotten the hosts are %v (%v)", got, err)
+		}
+	}},
+
 	{name: "a standing the caller mutates afterwards does not change the store", fn: func(h *fleetHarness) {
 		value := []byte(`{"tip":"1"}`)
 		if err := h.f.PutAtlasCodeScan(h.ctx, coord.AtlasCodeGitlet, "repo-a", value); err != nil {
@@ -137,12 +158,12 @@ var atlasCodeScanCases = []fleetCase{
 	{name: "a standing is kept apart from the atlas sources' standings", fn: func(h *fleetHarness) {
 		// The collect duty forgets every key of its bucket that is no source
 		// of its build, which is what a repository's id is to it.
-		h.putAtlasCodeScan("cloudflare", `{"tip":"1"}`)
-		h.putAtlasSource("cloudflare", `{"calls":1}`)
-		if err := h.f.DeleteAtlasSourceStatus(h.ctx, "cloudflare"); err != nil {
+		h.putAtlasCodeScan("scaleway", `{"tip":"1"}`)
+		h.putAtlasSource("scaleway", `{"calls":1}`)
+		if err := h.f.DeleteAtlasSourceStatus(h.ctx, "scaleway"); err != nil {
 			h.t.Fatal(err)
 		}
-		if got, _ := h.atlasCodeScan(coord.AtlasCodeGitlet, "cloudflare"); got != `{"tip":"1"}` {
+		if got, _ := h.atlasCodeScan(coord.AtlasCodeGitlet, "scaleway"); got != `{"tip":"1"}` {
 			h.t.Fatalf("forgetting the source's standing took the scan's with it: %q", got)
 		}
 	}},

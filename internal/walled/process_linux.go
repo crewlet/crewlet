@@ -306,7 +306,7 @@ func (p *Process) reap(ctx context.Context) error {
 	case strings.HasPrefix(said, "panic: "):
 		// First, since what follows can be a stranger's.
 		return &EndError{Reason: Crashed, Why: "a Go panic"}
-	case strings.Contains(said, "pthread_create failed"):
+	case strings.Contains(said, noThread):
 		return &EndError{Reason: OutOfThreads}
 	case OutOfMemory(said):
 		return &EndError{Reason: OutOfRoom}

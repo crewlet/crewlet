@@ -56,7 +56,7 @@ const numbers = 2000
 func TestTheCallsOfAProcessThatTalks(t *testing.T) {
 	const pid = 4321
 	answer := deciding(t, talking(pid))
-	free := slices.Concat(allowed, []uintptr{unix.SYS_GETSOCKNAME, unix.SYS_GETPEERNAME, unix.SYS_SHUTDOWN})
+	free := slices.Concat(allowed, []uintptr{unix.SYS_GETSOCKNAME, unix.SYS_SHUTDOWN})
 	// These are answered by their arguments, below.
 	asked := []uintptr{unix.SYS_MMAP, unix.SYS_MPROTECT, unix.SYS_CLONE, unix.SYS_TGKILL, unix.SYS_CLONE3,
 		unix.SYS_RECVMSG, unix.SYS_FCNTL, unix.SYS_GETSOCKOPT}
@@ -73,8 +73,8 @@ func TestTheCallsOfAProcessThatTalks(t *testing.T) {
 		}
 	}
 	// Of clone3 it only says that there is none.
-	if n := len(free) + len(asked) - 1; n != 38 {
-		t.Errorf("there are %d calls, and the package doc says 38", n)
+	if n := len(free) + len(asked) - 1; n != 37 {
+		t.Errorf("there are %d calls, and the package doc says 37", n)
 	}
 
 	const high = 1 << 32 // what the kernel does not look at in an argument that is an int

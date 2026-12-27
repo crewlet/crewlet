@@ -86,7 +86,6 @@ const SURFACE_NAMES: Record<string, string> = {
   forge: "Forge relay",
   github: "GitHub",
   gitlab: "GitLab",
-  cloudflare: "Cloudflare",
   digitalocean: "DigitalOcean",
   scaleway: "Scaleway",
   aws: "AWS",
@@ -150,14 +149,6 @@ export const CATALOG: Entry[] = [
     vendor: INTEGRATION_VENDORS.gitlab,
     surfaces: surfacesOf("gitlab"),
     doc: "gitlab",
-  },
-  {
-    key: "cloudflare",
-    name: "Cloudflare",
-    description: "Zones, cache and DNS.",
-    vendor: INTEGRATION_VENDORS.cloudflare,
-    surfaces: surfacesOf("cloudflare"),
-    doc: "cloudflare",
   },
   {
     key: "scaleway",

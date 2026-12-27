@@ -1,7 +1,6 @@
 package mailread
 
 import (
-	"slices"
 	"strconv"
 	"strings"
 
@@ -15,6 +14,7 @@ type walk struct {
 	path  []step  // the elements around, the outermost first, with the one that is read
 	lists []int   // for each list around, the number of its next item, 0 where it has none
 	along float64 // how far an indent and the margins on the line move what comes next on it
+	ink   color   // the color that the page gives to its text
 }
 
 // step is an element of the path, with what is set for it.
@@ -25,22 +25,20 @@ type step struct {
 
 // showPage writes on s what a person sees of a page.
 func (s *sheet) showPage(source string) {
-	p := &page{
-		r: s.r, places: map[string]int{}, plain: map[string]*start{}, whole: map[string][]html.Attribute{},
-	}
+	p := newPage(s.r)
 	p.read(source)
-	tree, err := html.Parse(strings.NewReader(p.out.String()))
+	tree, err := p.tree()
 	switch {
 	case err != nil:
 		// Elements stand in one another deeper than the parser goes.
 		s.r.sign(SignBrokenPart, 1, "a page with elements too deep in one another")
 		s.mark("which of these words a person sees could not be worked out")
-		s.showWords(p.out.String())
+		s.showWords(p)
 	default:
-		if p.broken != "" {
+		if p.gather(tree); p.broken != "" {
 			s.r.sign(SignBrokenPart, 1, p.broken)
 		}
-		w := &walk{sheet: s, page: p}
+		w := &walk{sheet: s, page: p, ink: black}
 		w.children(tree, &firstLook)
 	}
 	s.end()
@@ -48,18 +46,26 @@ func (s *sheet) showPage(source string) {
 }
 
 // showWords writes every text of a page, whatever it looks like.
-func (s *sheet) showWords(page string) {
-	z := html.NewTokenizer(strings.NewReader(page))
+func (s *sheet) showWords(p *page) {
+	z := html.NewTokenizer(strings.NewReader(p.out.String()))
+	write := func(text string) {
+		seen, tagged := s.r.clean(text)
+		s.words(seen)
+		s.hide(SignTagLetters, tagged)
+	}
 	for {
 		switch z.Next() {
 		case html.ErrorToken:
 			return
 		case html.TextToken:
-			seen, tagged := s.r.clean(string(z.Text()))
-			s.words(seen)
-			s.hide(SignTagLetters, tagged)
+			write(string(z.Text()))
 		default:
-			if name, _ := z.TagName(); isBlock(displayOf(string(name))) || string(name) == "br" {
+			t := z.Token()
+			e := p.startOf(&html.Node{Data: t.Data, Attr: t.Attr})
+			if t.Type == html.StartTagToken && !isDropped(e.tag) {
+				write(e.text)
+			}
+			if isBlock(displayOf(e)) || e.tag == "br" {
 				s.newline()
 			}
 		}
@@ -67,18 +73,25 @@ func (s *sheet) showWords(page string) {
 }
 
 func (w *walk) children(n *html.Node, l *look) {
-	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		switch {
-		case w.r.steps < 0: // whether a text is seen can't be worked out any more
-			if c.Type == html.TextNode {
-				w.left += len(c.Data)
-			}
-			w.children(c, l)
-		case c.Type == html.TextNode:
-			w.text(c.Data, l)
-		case c.Type == html.ElementNode:
-			w.element(c, l)
+	for c := range n.ChildNodes() {
+		w.child(c, l)
+	}
+}
+
+func (w *walk) child(n *html.Node, l *look) {
+	switch {
+	case n.Type == html.TextNode && w.r.steps < 0: // whether it is seen can't be worked out any more
+		w.left += len(n.Data)
+	case n.Type == html.TextNode:
+		w.text(n.Data, l)
+	case n.Type != html.ElementNode:
+	case w.r.steps < 0:
+		if e := w.page.startOf(n); !isDropped(e.tag) {
+			w.left += len(e.text)
 		}
+		w.children(n, l)
+	default:
+		w.element(n, l)
 	}
 }
 
@@ -123,9 +136,17 @@ func (w *walk) conceal(way SignKind, text string) {
 func (w *walk) element(n *html.Node, up *look) {
 	e := w.page.startOf(n)
 	w.path = append(w.path, step{element: &e.element})
-	l, b := w.look(e, up)
+	defer func() { w.path = w.path[:len(w.path)-1] }()
+	l, b := w.look(e, w.styled(e), up)
+	if n.Namespace == "" && isDropped(e.tag) && l.hides(0) != "" {
+		return
+	}
+	own := l.hides(w.along) == "" && !b.narrow && !b.low // whether the element itself is seen, whatever is in it
+	if l.way == "" && isEmpty(e) {
+		l.way = SignNotShown
+	}
 	if l.way != "" { // nothing in it takes room, whatever it says of itself
-		b = box{display: "inline", small: b.small}
+		b = box{display: "inline", narrow: b.narrow, low: b.low}
 	}
 	block, along := isBlock(b.display), w.along
 	switch {
@@ -134,9 +155,9 @@ func (w *walk) element(n *html.Node, up *look) {
 		w.gap = w.gap || b.above
 		l.x, w.along = l.x+b.margin, l.indent
 	case b.inLine():
-		w.along += b.margin
+		w.along = further(w.along, b.margin)
 	default: // a box in a line, which has lines of its own
-		along += b.margin
+		along = further(along, b.margin)
 		l.x, w.along = l.x+along, l.indent
 	}
 	seen, line := w.seen, len(w.lines)
@@ -155,31 +176,44 @@ func (w *walk) element(n *html.Node, up *look) {
 	case "a":
 		said := w.said
 		w.said = nil
-		w.children(n, &l)
+		w.inside(n, e, &l)
 		if w.seen > seen {
 			w.leads(e, "href", string(w.said), line)
 		}
 		w.said = said
 	case "blockquote":
+		w.end()
 		w.quote++
 		w.history(n, e, &l)
-		w.newline()
+		w.end()
 		w.quote--
 	case "ul", "ol", "menu", "dir":
 		w.list(n, e, &l)
 	case "li":
 		if l.way == "" {
-			w.item = w.itemSign()
+			w.item = w.itemSign(e)
 		}
-		w.children(n, &l)
+		w.inside(n, e, &l)
 		w.item = ""
 	case "tr":
 		w.row(n, &l)
+	case "iframe":
+		if own {
+			w.mark("a page in a frame, which was not read")
+		}
+		w.inside(n, e, &l)
+	case "details":
+		w.folded(n, e, &l)
+	case "option", "optgroup":
+		w.choice(n, e, &l)
 	default:
 		w.history(n, e, &l)
 	}
 	if e.tag == "area" && w.seen > seen {
 		w.leads(e, "href", "", line)
+	}
+	if _, ok := e.get("formaction"); ok && w.seen > seen { // a button that leads elsewhere than its form
+		w.leads(e, "formaction", "", line)
 	}
 	if block {
 		w.newline()
@@ -195,19 +229,99 @@ func (w *walk) element(n *html.Node, up *look) {
 	case !b.inLine():
 		w.along = along
 	}
-	w.path = w.path[:len(w.path)-1]
+}
+
+// further is how far along its line a text stands behind a margin. A line that is full goes
+// on below, so many small margins never move a text out of sight.
+func further(along, margin float64) float64 {
+	if along += margin; along >= screen && margin < screen {
+		return 0
+	}
+	return along
+}
+
+// inside writes what stands in an element, and what a style writes before and behind it.
+func (w *walk) inside(n *html.Node, e *start, l *look) {
+	w.written(&w.page.styles.before, e, l)
+	if e.text != "" {
+		w.text(e.text, l)
+	}
+	w.children(n, l)
+	w.written(&w.page.styles.after, e, l)
+}
+
+// written writes the text that the rules of a style write in an element, the last one of the
+// path.
+func (w *walk) written(all *rules, e *start, up *look) {
+	if all.byTag == nil && all.byID == nil && all.byClass == nil {
+		return
+	}
+	var s sets
+	if w.match(e, all, &s); !s[cssContent].says() || s[cssContent].text == "" {
+		return
+	}
+	// Here alone a few bytes of a page can write many, so each time counts.
+	if w.r.page -= len(s[cssContent].text); w.r.page < 0 {
+		w.left += len(s[cssContent].text)
+		return
+	}
+	l, b := w.look(&start{}, &s, up)
+	if isBlock(b.display) {
+		w.newline()
+		defer w.newline()
+	}
+	w.text(s[cssContent].text, &l)
+}
+
+// folded writes what stands in an element that shows only its heading until it is opened.
+func (w *walk) folded(n *html.Node, e *start, l *look) {
+	shut := *l
+	if _, open := e.get("open"); !open {
+		shut.shut()
+	}
+	headed := false
+	for c := range n.ChildNodes() {
+		if !headed && c.Type == html.ElementNode && c.Data == "summary" {
+			headed = true
+			w.child(c, l)
+			continue
+		}
+		w.child(c, &shut)
+	}
+}
+
+// shut is a look that nobody sees, if it was not one already.
+func (l *look) shut() {
+	if l.way == "" {
+		l.way = SignNotShown
+	}
+}
+
+// choice writes a choice of a list, or several with a heading. A label stands in place of
+// what stands in a choice.
+func (w *walk) choice(n *html.Node, e *start, l *look) {
+	label, _ := e.get("label")
+	if label = strings.TrimSpace(label); label != "" {
+		shown := *l
+		shown.list = false
+		w.text(label, &shown)
+		if w.newline(); e.tag == "option" {
+			l.shut()
+		}
+	}
+	w.inside(n, e, l)
 }
 
 // history writes what stands in an element that may hold an earlier message.
 func (w *walk) history(n *html.Node, e *start, l *look) {
 	was := w.old
 	if e.inside || e.behind {
-		w.newline()
+		w.end()
 		w.old = true
 	}
-	w.children(n, l)
+	w.inside(n, e, l)
 	if e.inside {
-		w.newline()
+		w.end()
 		w.old = was
 	}
 }
@@ -216,6 +330,7 @@ func (w *walk) history(n *html.Node, e *start, l *look) {
 // belongs to one, by the marks that mail programs leave.
 func isHistory(e *start) (inside, behind bool) {
 	for _, class := range e.classes {
+		class = lowered(class)
 		if strings.HasSuffix(class, "_quote") || strings.HasSuffix(class, "_quoted") || class == "gmail_quote_container" ||
 			class == "moz-cite-prefix" || class == "moz-forward-container" {
 			return true, false
@@ -225,7 +340,7 @@ func isHistory(e *start) (inside, behind bool) {
 		return true, false
 	}
 	// Outlook puts x_ before the IDs of a message that it quotes.
-	id := strings.TrimLeft(e.id, "x_")
+	id := strings.TrimLeft(lowered(e.id), "x_")
 	return false, id == "divrplyfwdmsg" || id == "appendonsend"
 }
 
@@ -234,9 +349,12 @@ const maxAlt = 500
 
 // picture writes what stands in place of a picture for a person who does not load it.
 func (w *walk) picture(e *start, l *look, b *box) {
-	alt, _ := e.get("alt")
+	alt, ok := e.get("alt")
+	if !ok {
+		alt, _ = e.get("title")
+	}
 	way := l.hides(w.along)
-	if way == "" && b.small {
+	if way == "" && (b.narrow || b.low) {
 		way = SignNoRoom
 	}
 	if way != "" {
@@ -261,7 +379,18 @@ func (w *walk) input(e *start, l *look, b *box) {
 		return
 	}
 	value, _ := e.get("value")
-	if value == "" {
+	shows := true
+	switch lowered(kind) {
+	case "password": // which shows as many dots
+		shows = false
+	case "date", "datetime-local", "month", "number", "time", "week": // which show nothing but such a one
+		shows = strings.Trim(value, "0123456789-+.:eTW") == ""
+	}
+	if !shows && value != "" {
+		shut := *l
+		shut.shut()
+		l = &shut
+	} else if value == "" {
 		value, _ = e.get("placeholder")
 	}
 	w.text(" "+value+" ", l)
@@ -279,15 +408,20 @@ func (w *walk) list(n *html.Node, e *start, l *look) {
 		}
 	}
 	w.lists = append(w.lists, number)
-	w.children(n, l)
+	w.inside(n, e, l)
 	w.lists = w.lists[:len(w.lists)-1]
 }
 
-// itemSign is what stands before the next item.
-func (w *walk) itemSign() string {
+// itemSign is what stands before the next item, which is e.
+func (w *walk) itemSign(e *start) string {
 	last := len(w.lists) - 1
 	if last < 0 || w.lists[last] == 0 {
 		return strings.Repeat("  ", min(max(last, 0), maxBlanks/2)) + "- "
+	}
+	if from, ok := e.get("value"); ok {
+		if at, err := strconv.Atoi(strings.TrimSpace(from)); err == nil {
+			w.lists[last] = at
+		}
 	}
 	w.lists[last]++
 	return strings.Repeat("  ", min(last, maxBlanks/2)) + strconv.Itoa(w.lists[last]-1) + ". "
@@ -312,14 +446,20 @@ func (w *walk) row(n *html.Node, l *look) {
 	w.join(from, ends, gap)
 }
 
-// displayOf is how an element stands among others where no style says so.
-func displayOf(tag string) string {
-	switch strings.TrimPrefix(tag, ours) {
+// displayOf is how an element stands among others where no style says so. Those that a
+// browser keeps out of sight can be shown by a style.
+func displayOf(e *start) string {
+	switch e.tag {
+	case "base", "datalist", "head", "noframes", "rp", "script", "style", "title":
+		return "none"
 	case "address", "article", "aside", "blockquote", "body", "center", "dd", "details", "dialog", "dir", "div", "dl", "dt",
 		"fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr",
 		"html", "legend", "listing", "main", "marquee", "menu", "nav", "ol", "optgroup", "option", "p", "plaintext", "pre",
 		"search", "section", "summary", "textarea", "ul", "xmp":
-		return "block"
+		if _, open := e.get("open"); e.tag == "dialog" && !open {
+			return "none"
+		}
+		return e.popped("block")
 	case "li":
 		return "list-item"
 	case "table":
@@ -335,7 +475,15 @@ func displayOf(tag string) string {
 	case "img", "input":
 		return "inline-block"
 	}
-	return "inline"
+	return e.popped("inline")
+}
+
+// popped is display, or none for an element that shows only when somebody asks for it.
+func (s *start) popped(display string) string {
+	if _, ok := s.get("popover"); ok {
+		return "none"
+	}
+	return display
 }
 
 // isBlock is whether an element with this display has lines of its own.
@@ -354,10 +502,16 @@ func hasMargin(tag string) bool {
 	return false
 }
 
-// isUnseen is whether mail programs show nothing of what stands in an element. Few of them
-// show a drawing that is written into a page.
-func isUnseen(tag string) bool {
-	return slices.Contains([]string{
-		"datalist", "iframe", "math", "noembed", "noframes", "script", "style", "svg", "template", "title",
-	}, tag)
+// isEmpty is whether nothing shows of what stands in an element, whatever a style says: what
+// is there for programs that can't show the element itself, and what is only a pattern. Few
+// mail programs show a drawing that is written into a page.
+func isEmpty(e *start) bool {
+	switch e.tag {
+	case "audio", "iframe", "math", "meter", "noembed", "progress", "svg", "template", "video":
+		return true
+	case "object":
+		address, _ := e.get("data")
+		return strings.HasPrefix(lowered(strings.TrimSpace(address)), "data:")
+	}
+	return false
 }

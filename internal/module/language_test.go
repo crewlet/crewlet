@@ -367,6 +367,7 @@ func TestTheClosedSetsKnowTheirOwn(t *testing.T) {
 	check("ArgKind", ArgList.Valid(), ArgKind("x").Valid())
 	check("Category", CategoryOther.Valid(), Category("x").Valid())
 	check("By", ByProgram.Valid(), By("engine").Valid())
+	check("SettledState", SettledClosed.Valid(), SettledState("open").Valid())
 }
 
 // TestWhatFillsAnAddressStaysInItsPlace holds that a value chosen outside the

@@ -25,10 +25,13 @@ func (s *sheet) showText(text string) {
 // Where delsp is said too, the space that a line ends with is none of the text.
 func (s *sheet) showLetter(text string, flowed, delsp bool) {
 	open := false // whether the line goes on
-	for line := range linesOf(text) {
-		depth, line := quoted(line)
+	for whole := range linesOf(text) {
+		depth, line := quoted(whole)
 		if open && depth != s.quote {
 			s.lineEnd()
+		}
+		if min(depth, maxQuote) != s.quote { // what is hidden stands on the side of the quote that it was on
+			s.showHidden()
 		}
 		s.quote, s.old, open = min(depth, maxQuote), depth > 0, false
 		if flowed {
@@ -121,9 +124,9 @@ func isRule(text string) bool {
 // in the languages they are most used in.
 const (
 	fromWords    = " from von de da van från fra lähettäjä od от kimden gönderen 发件人 寄件者 差出人 "
-	dateWords    = " sent date gesendet datum envoyé enviado enviada fecha data inviato verzonden skickat sendt dato lähetetty päivämäärä wysłano odesláno отправлено дата gönderildi tarih 发送时间 日期 送信日時 日付 "
-	toWords      = " to an à para a aan till til vastaanottaja do komu кому kime 收件人 宛先 "
-	subjectWords = " subject betreff objet asunto assunto oggetto onderwerp ämne emne aihe temat předmět тема konu 主题 件名 "
+	dateWords    = " sent date gesendet datum envoyé enviado enviada fecha data inviato verzonden skickat sendt dato lähetetty päivämäärä wysłano odesláno отправлено дата gönderildi tarih 发送时间 日期 寄件日期 送信日時 日付 "
+	toWords      = " to an à para a aan till til vastaanottaja do komu кому kime 收件人 收件者 宛先 "
+	subjectWords = " subject betreff objet asunto assunto oggetto onderwerp ämne emne aihe temat předmět тема konu 主题 主旨 件名 "
 )
 
 // isLetterhead is whether lines begin with the header lines of an earlier message: who

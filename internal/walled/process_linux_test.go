@@ -124,7 +124,11 @@ func init() {
 				}
 			}
 		},
-		"take threads": func(context.Context, *Channel, *net.TCPConn) { startThreads() },
+		// As it ends where the kernel starts it no thread, for want of memory or of threads.
+		"be refused a thread": func(context.Context, *Channel, *net.TCPConn) {
+			fmt.Fprintln(os.Stderr, "runtime/cgo: "+noThread+": Resource temporarily unavailable\nSIGABRT: abort")
+			os.Exit(2)
+		},
 		"kill itself": func(context.Context, *Channel, *net.TCPConn) {
 			_ = unix.Tgkill(os.Getpid(), unix.Gettid(), unix.SIGKILL)
 		},
@@ -171,7 +175,7 @@ func init() {
 			_, _ = io.WriteString(conn, "221 bye\r\n")
 			_ = conn.CloseWrite()
 			said, _ := io.ReadAll(conn)
-			_ = ch.Send(ctx, note{Said: conn.RemoteAddr().String() + " said " + string(said)})
+			_ = ch.Send(ctx, note{Said: fmt.Sprint(conn.RemoteAddr()) + " said " + string(said)})
 		},
 		"write down more than anybody reads": func(ctx context.Context, _ *Channel, _ *net.TCPConn) {
 			for ctx.Err() == nil {
@@ -461,14 +465,14 @@ func TestAProcessThatLiesIsEnded(t *testing.T) {
 // is not told as a fault of its job, whose email would be refused for that.
 func TestHowAProcessEnded(t *testing.T) {
 	for what, want := range map[string]EndError{
-		"panic":        {Crashed, "a Go panic"},
-		"break Go":     {Crashed, "an error that Go does not go on after"},
-		"leave":        {Crashed, "it left without being told to"},
-		"leave badly":  {Crashed, "exit status 3"},
-		"take memory":  {OutOfRoom, ""},
-		"take threads": {OutOfThreads, ""},
-		"compute":      {OutOfTime, ""},
-		"kill itself":  {Killed, ""},
+		"panic":               {Crashed, "a Go panic"},
+		"break Go":            {Crashed, "an error that Go does not go on after"},
+		"leave":               {Crashed, "it left without being told to"},
+		"leave badly":         {Crashed, "exit status 3"},
+		"take memory":         {OutOfRoom, ""},
+		"be refused a thread": {OutOfThreads, ""},
+		"compute":             {OutOfTime, ""},
+		"kill itself":         {Killed, ""},
 		// These two by this case.
 		"nothing":          {Killed, ""},
 		"compute a little": {Killed, ""},
@@ -802,7 +806,8 @@ func TestAConnectionIsHandedOver(t *testing.T) {
 }
 
 // A JOB CLOSES ITS OWN HALF OF A CONNECTION: its last word is heard, and it hears the other
-// side out. A connection that is closed whole with something unread takes that word back.
+// side out. A connection that is closed whole with something unread takes that word back. Who
+// is there it has to be told: a job that found out by itself would not of who has just reset.
 func TestAJobThatClosesItsHalf(t *testing.T) {
 	its, mine := connected(t)
 	ch := doing(t, begun(t, "many", Command{}), "close its half", its)
@@ -814,13 +819,13 @@ func TestAJobThatClosesItsHalf(t *testing.T) {
 	}
 	_ = mine.Close()
 	var heard note
-	if err := ch.Receive(t.Context(), &heard); err != nil || heard.Said != mine.LocalAddr().String()+" said thanks" {
+	if err := ch.Receive(t.Context(), &heard); err != nil || heard.Said != "<nil> said thanks" {
 		t.Errorf("after its last word the job heard that %q (%v)", heard.Said, err)
 	}
 }
 
-// WHO RESETS HIS CONNECTION BEFORE THE PROCESS HAS IT ENDS NOBODY'S TALK. Go gives that one no
-// address of its other side, so a job that asks for it, as "close its half" does, would panic.
+// WHO RESETS HIS CONNECTION BEFORE THE PROCESS HAS IT is one who is gone, to a job like any other
+// that finds him so, and nobody else's talk ends for it.
 func TestAConnectionThatWasReset(t *testing.T) {
 	p := begun(t, "many", Command{})
 	doing(t, p, "nothing", nil)
@@ -837,14 +842,9 @@ func TestAConnectionThatWasReset(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ch, err := p.Open(t.Context(), its)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = ch.Close() }()
-	_ = ch.Send(t.Context(), note{Said: "close its half"}) // which nobody may be there to take
-	if err := ch.Receive(t.Context(), &note{}); !errors.Is(err, io.EOF) {
-		t.Errorf("its channel came to %v, want %v and no job", err, io.EOF)
+	var heard note
+	if err := doing(t, p, "close its half", its).Receive(t.Context(), &heard); err != nil || heard.Said != "<nil> said " {
+		t.Errorf("its job heard that %q (%v)", heard.Said, err)
 	}
 	if err := answers(t, p); err != nil {
 		t.Errorf("a channel after it came to %v", err)

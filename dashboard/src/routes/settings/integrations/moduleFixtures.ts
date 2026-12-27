@@ -3,12 +3,7 @@
  * from Set up to its connection. Nothing outside this file names it.
  */
 
-import type {
-  AccessAnswer,
-  AccessLaneKey,
-  AccessOptions,
-  AccessSeatLane,
-} from "~/contract/access.ts";
+import type { AccessAnswer, AccessOptions, AccessSeatLane } from "~/contract/access.ts";
 import type { IntegrationsAnswer } from "~/contract/integrations.ts";
 import type { ModuleRow } from "~/contract/modules.ts";
 import type { CompanyDocument } from "~/protocol/index.ts";
@@ -252,7 +247,7 @@ export function deskAccess(
   levels?: typeof LEVELS,
   says: Partial<AccessOptions> = SIGNED_IN,
 ): AccessAnswer {
-  const lane = key as AccessLaneKey;
+  const lane = key;
   return {
     kind: key,
     name: "Acme Desk",

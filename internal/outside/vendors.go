@@ -22,9 +22,6 @@ const (
 	GoogleCloudCredentialURL = GoogleCloudConsoleURL + "apis/credentials"
 	GoogleCloudAudienceURL   = GoogleCloudConsoleURL + "auth/audience"
 
-	CloudflareDashboardURL = "https://dash.cloudflare.com/"
-	CloudflareAPITokensURL = "https://dash.cloudflare.com/?to=/:account/api-tokens"
-
 	DigitalOceanURL     = "https://cloud.digitalocean.com/"
 	DigitalOceanTeamURL = DigitalOceanURL + "account/team"
 
@@ -271,36 +268,6 @@ var vendors = sync.OnceValue(func() Set {
 					out["group"] = one(deref, b.Provisioning.Group)
 				}
 				return out
-			},
-		},
-		{
-			Kind: "cloudflare", Hosts: []string{"dash.cloudflare.com"},
-			Params: map[string]Param{"account_id": {Pattern: g.hex32}, "zone": {Pattern: g.hostname}},
-			Roots: []Root{
-				{ID: "home", Label: []string{"Cloudflare dashboard"}, URL: CloudflareDashboardURL},
-				{ID: "account", Label: []string{"Cloudflare", "Account home"},
-					URL: "https://dash.cloudflare.com/{account_id}", Tail: true},
-				{ID: "zone", Label: []string{"Cloudflare", "{zone}"}, Which: "zone", Tail: true,
-					URL: "https://dash.cloudflare.com/{account_id}/{zone}"},
-				{ID: "profile", Label: []string{"Cloudflare", "My Profile"}, URL: "https://dash.cloudflare.com/profile",
-					Tail: true},
-			},
-			Places: []Place{
-				{ID: "account", Root: "account", Label: []string{"Cloudflare", "Account home"}},
-				{ID: "zone", Root: "zone", Label: []string{"Cloudflare", "{zone}"}},
-				{ID: "dns_records", Root: "zone", Tail: "dns/records", Label: []string{"Cloudflare", "{zone}", "DNS", "Records"}},
-				{ID: "api_tokens", Root: "home", Tail: "?to=/:account/api-tokens",
-					Label: []string{"Cloudflare", "Account API tokens"}},
-				{ID: "user_api_tokens", Root: "profile", Tail: "api-tokens",
-					Label: []string{"Cloudflare", "My Profile", "API Tokens"}},
-			},
-			Deny: []string{"sign-up", "login", "oauth"},
-			Values: func(c *config.Company, deref func(string) string) Values {
-				if c == nil || c.Integrations.Cloudflare == nil || c.Integrations.Cloudflare.Provisioning == nil {
-					return Values{}
-				}
-				p := c.Integrations.Cloudflare.Provisioning
-				return Values{"account_id": one(deref, p.AccountID), "zone": each(deref, p.Zones)}
 			},
 		},
 		{

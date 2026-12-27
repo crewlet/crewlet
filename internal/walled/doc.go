@@ -24,7 +24,7 @@
 //     which Landlock knows one kind, and starting programs. The second ([GiveUp]) leaves
 //     the 32 calls a Go program computes with: nothing is opened, connected, started or
 //     signalled, and no memory is made code. What gets past is a fault in how the kernel
-//     answers those. One that talks has a single filter, those and six more.
+//     answers those. One that talks has a single filter, those and five more.
 //
 // It is held to its memory as well, on Linux ([Hold]): the kernel refuses it more, which
 // ends it, and where a machine has none left it ends such a process before the engine.
@@ -66,13 +66,16 @@
 //
 // # What its filter allows
 //
-// 38 calls. Six are for sockets: recvmsg, fcntl and getsockopt, each the way it is used
-// here and no other, and getsockname, getpeername and shutdown. With the first it takes in
-// what it is handed, without MSG_PEEK and MSG_OOB: on a Unix socket each has been a way
-// from inside a browser's sandbox into the kernel (CVE-2021-0920, CVE-2025-38236). With the
-// next four Go makes a connection of that, and with the last a job closes its own half of
-// one and hears the other out. Left out, since nothing here needs them:
+// 37 calls. Five are for sockets: recvmsg, fcntl and getsockopt, each the way it is used
+// here and no other, and getsockname and shutdown. With the first it takes in what it is
+// handed, without MSG_PEEK and MSG_OOB: on a Unix socket each has been a way from inside a
+// browser's sandbox into the kernel (CVE-2021-0920, CVE-2025-38236). With the next three Go
+// makes a connection of that, and with the last a job closes its own half of one and hears
+// the other out. Left out, since nothing here needs them:
 //
+//   - getpeername, which says who is at the other end. Its engine knows. The kernel does not
+//     once a connection was reset, so a job that went by it would fall over the first
+//     stranger who resets at once, with every other job of its process.
 //   - sendmsg, which hands descriptors on, and like sendto can name who it sends to.
 //   - setsockopt, which reaches more of the kernel than all of those. What a connection
 //     needs is set by the engine before it hands it over, and stays.
@@ -128,7 +131,7 @@
 //     engine's wanted too. A process without [Command.CPU] does so until it is ended.
 //   - Hold its memory, and as many threads as the engine's user or its container has left,
 //     until it is ended.
-//   - Look for a fault in how the kernel answers those 38 calls, and measure what a
+//   - Look for a fault in how the kernel answers those 37 calls, and measure what a
 //     processor gives away of the work beside his.
 //
 // # What it takes

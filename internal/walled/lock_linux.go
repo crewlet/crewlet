@@ -126,7 +126,7 @@ func landlock(dir string, writes bool) (string, error) {
 		return "", err
 	}
 	for _, r := range left {
-		if err := leave(int(set), r); err != nil && !(r.maybe && errors.Is(err, unix.ENOENT)) {
+		if err := leave(int(set), r); err != nil && (!r.maybe || !errors.Is(err, unix.ENOENT)) {
 			return "", err
 		}
 	}
@@ -366,6 +366,6 @@ func talking(pid uint32) []unix.SockFilter {
 		only(unix.SYS_FCNTL, 1, unix.F_GETFL, unix.F_DUPFD_CLOEXEC),
 		[]unix.SockFilter{bpfWhen(unix.SYS_GETSOCKOPT, 6), bpfLoad(argument(1)), bpfWhen(unix.SOL_SOCKET, 3),
 			bpfLoad(argument(2)), bpfWhen(unix.SO_TYPE, 1), bpfEnd(allow), bpfEnd(refuse)},
-		each(allow, unix.SYS_GETSOCKNAME, unix.SYS_GETPEERNAME, unix.SYS_SHUTDOWN),
+		each(allow, unix.SYS_GETSOCKNAME, unix.SYS_SHUTDOWN),
 		[]unix.SockFilter{bpfEnd(refuse)})
 }

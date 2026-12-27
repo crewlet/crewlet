@@ -2053,14 +2053,15 @@ Whether the reader may open each ref, and its current name, is one `references` 
   - A label built from an address names only what its site vouches for: an unconfigured Atlassian Cloud tenant is said after its key or page ("DES page 123 (evil.atlassian.net)"); a page is named by space and id, never by the title its address carries; a path segment that decodes to a slash (`a%2Fevil`) or that no code host allows labels nothing, so the address shows as host and path.
 - **Too slow.** Every pattern runs in linear time, since every reader renders an agent's comment, and a run is read once, not on every render of the surrounding surface.
 
-**The company's hosts reach every reader, and nothing else of its integrations does.** A self-hosted GitLab, an Enterprise Server or a Jira site lives at an address no rule can guess, so the frame reads `link_hosts` once ([API Endpoints](api-endpoints.md)): a kind and base address per configured app, which every reader may ask for (`integrations` is an administrator's). A code host's row also names its owners (organizations or top-level groups the company works in), which is what makes a bare `owner/repo` a repository; it carries no repository, project, team, credential or health.
+**The company's hosts reach every reader, and nothing else of its integrations does.** A self-hosted GitLab, an Enterprise Server or a Jira site lives at an address no rule can guess, so the frame reads `link_hosts` once ([API Endpoints](api-endpoints.md)): a kind and base address per configured app, which every reader may ask for (`integrations` is an administrator's). A code host's row also names its owners (organizations or groups the company works in), which is what makes a bare `owner/repo` a repository; it carries no repository, project, team, credential or health. A row of a [module's code host](../guides/delegated-decisions.md#a-code-host-from-a-module) brings what the dashboard can't know of its app: the name, the logo, and how its pages are addressed and written.
+- One rule draws every code host's links (`lib/codeHosts.ts`); what differs between hosts is only how their pages are addressed and written.
 - A link to a code host is built only to a repository under an owner its row names: `attacker/exfil#1` keeps GitHub's mark and links nowhere, since owner and name are the writer's words.
 - A code host whose row names no owners links no reference at all.
-- With GitHub and GitLab both configured, a reference goes to the host whose owners hold it; one neither or both hold is words.
-- On GitHub a repository is exactly `owner/repo`; a longer path is words.
+- With several code hosts whose people write a reference the same way, it goes to the host whose owners hold it; one that none or several hold is words.
+- Where a host has no groups, as GitHub has none, a repository is exactly `owner/repo`; a longer path is words.
 - With no code host configured, `owner/repo#14` keeps GitHub's mark and links nowhere.
 - Project keys are the reader's own `work_projects`, read once by the frame where Worklet is served to them. Room names are the reader's own `chat_room_names` (every room they may read, joined or not), read once by the frame where Chatlet is served to them as a seat, plus any room this tab has seen a live frame for since.
-- No mark is ever fetched from anywhere: every mark is the design system's.
+- No mark is ever fetched from anywhere: every mark is the design system's, or the logo in a module's row. A logo is its author's file, so it is always drawn as an image, in which nothing runs (`components/AppMark.tsx`).
 
 **A bare `#11` is placed by its message.** `#11` alone is a list number, a rank or an issue in some repository, so it is a reference only where its message says which: the same sentence binds it (`#7 in acme/frontend`, `acme/frontend PR #7`, read as one reference); the message names that number in full (`acme/backend#11`); or the message names exactly one repository. Otherwise it is words. Chosen trade-off: in a message naming one repository, a rank or heading number ("our #1 priority", a heading "#2 Rollout") is read as an issue in it too, as GitHub's own autolinking does, rather than guess at the words around a number. A message is one comment, page or answer, or an ask's question, context, reasoning and options together (`TokenScope`), so the Inbox's "the #11 PR body" is placed by the `acme/backend` its context names. A render joins a scope only when it says so (`scoped`): a reply drawn under an ask is its own message. A number with a leading zero, inside a word, path or entity, or in code is never one.
 
@@ -3708,11 +3709,11 @@ a new canvas would drop the screen a fullscreen map holds. It follows the
 box, or the screen while the map is fullscreen, when that changes by more
 than 3%, and is held while an entry is selected, so a sheet opening beside
 the page never moves the entries. **Every lane is drawn**: an
-empty one says what in this build fills it (the Cloudflare integration's zones,
-the SSH servers, the integrations' accounts, Gitlet and the repositories the
+empty one says what in this build fills it (the zones a connected vendor
+serves, the SSH servers, the integrations' accounts, Gitlet and the repositories the
 code hosts name, the models and tool servers) or, for a lane only people fill,
 that a person adds one with Add entry, never a promise. A link to fill it (Open
-Cloudflare, Open SSH, Open Integrations, Open Models) is drawn only for a reader
+SSH, Open Integrations, Open Models) is drawn only for a reader
 who may open it. With a filter set, an empty lane says nothing matched.
 
 A card is one line: the kind's glyph in a ruled cell, the vendor's mark on its
@@ -3802,7 +3803,7 @@ shows them and holds the switch on, with its reason.
 **The coverage line** (kit `PageNote` under the toolbar, which wraps on a phone)
 is how many entries the filters leave and which vendors they come from, most
 entries first, four named before "and N more": "48 entries, from GitHub,
-Cloudflare, Gitlet and Anthropic". It never says complete. Its notes are what
+AWS, Gitlet and Anthropic". It never says complete. Its notes are what
 the read could not read in full, in the engine's reason (Gitlet for a reader who
 does not use it), and how many values were left out for looking like a
 credential, counted, never shown. Drawn once the first count arrives.
@@ -3855,7 +3856,7 @@ closes. It holds:
 
 - **Overview**: signals, what it touches with the diagram drawn wide, facts
   grouped Identity, Meaning, Details, each with a by-line of where the value came
-  from and how far it is trusted ("seen by Cloudflare · confirmed · 4 min ago",
+  from and how far it is trusted ("seen by AWS · confirmed · 4 min ago",
   "observed by sre · likely · turn"), use channel by channel, agents holding an
   account at it, the exact keys merged into it, its eight latest changes, then
   the way to History.
@@ -4751,7 +4752,7 @@ The directory is **every integration by category**, Crewlet's own services first
 | Work tracking | Worklet, Jira |
 | Docs and knowledge | Doclet, Confluence |
 | Code | Gitlet, GitHub, GitLab |
-| Cloud and Infrastructure | AWS, Cloudflare, DigitalOcean, Google Cloud, Scaleway, SSH |
+| Cloud and Infrastructure | AWS, DigitalOcean, Google Cloud, Scaleway, SSH |
 | Mobile apps | App Store Connect, Google Play |
 | Advertising | Google Ads, Meta Ads, Apple Ads |
 | Analytics | Google Analytics, Search Console |
@@ -4913,7 +4914,7 @@ Add checks the whole company with the server in it (the create-only `PUT /config
 
 A model's page (`models/{id}`) has its sign-in (the route, the secret, when and by whom stored, its expiry, and on a harness login each node's state with the command that makes it there), its sit-out with **Retry now** and **Clear sit-out** for every model on its plan, its last answer and failure, usage over seven days, limits, and every place that runs on it, grouped by category with backups apart and Ask Crewlet and the Advisor named. **Test** runs the harness's own checks on the answering node and says each in words. A Codex model signs in with a device code: the page shows the address and code and follows the session until it ends.
 
-**Remove** says in one line what uses the model ("Used by 9 seats, Ask Crewlet, and the Advisor.", or that nothing does) and asks one question, where all of it moves: a model that fits every place, or Leave unset. It preselects a model only where every place already runs on it (a backup in its field, another of the seat's jobs, the other helper's model); otherwise it asks, *Choose a model*, and holds the button. *Choose per seat* opens a row per place, its name (a seat's jobs in the page's categories) and a picker, for the rare split. The list is read (`GET /config/llm-providers/{id}/references`), never asked as a refused dry run, and each complete set of moves is checked with a dry run as it changes; a refusal is said in its own words under the choice. A removal that moves everything to another model needs only the button; one that turns Ask Crewlet off, runs the Advisor with no model, or leaves seats with no model at all (the last model) asks for one tick of a box that says so. The model and every move are removed as one revision, and no config path is printed. Its own stored secrets (the ones nothing else reads, as the references read lists them) go with it by default, said in one ticked line naming them ("Delete its secret ANTHROPIC_API_KEY_SONNET"); one another model or setting still uses is said to stay. A caller the engine refuses `secrets.write` is told the secrets stay and that an admin deletes them in Settings › Secrets, and the model is removed without them. A secret the engine could not delete is said in the toast after the removal, with where to delete it.
+**Remove** says in one line what uses the model ("Used by 9 seats, Ask Crewlet, and the Advisor.", or that nothing does) and asks one question, where all of it moves: a model that fits every place, or Leave unset. It preselects a model only where every place already runs on it (a backup in its field, another of the seat's jobs, the other helper's model); otherwise it asks, *Choose a model*, and holds the button. *Choose per seat* opens a row per place, its name (a seat's jobs in the page's categories) and a picker, for the rare split. The list is read (`GET /config/llm-providers/{id}/references`), never asked as a refused dry run, and each complete set of moves is checked with a dry run as it changes; a refusal is said in its own words under the choice. A removal that moves everything to another model needs only the button; one that turns Ask Crewlet off, leaves the Advisor, a [check of email](../concepts/email.md#the-checks) or a fleet with no model, or leaves seats with no model at all (the last model) asks for one tick of a box that says so. The model and every move are removed as one revision, and no config path is printed. Its own stored secrets (the ones nothing else reads, as the references read lists them) go with it by default, said in one ticked line naming them ("Delete its secret ANTHROPIC_API_KEY_SONNET"); one another model or setting still uses is said to stay. A caller the engine refuses `secrets.write` is told the secrets stay and that an admin deletes them in Settings › Secrets, and the model is removed without them. A secret the engine could not delete is said in the toast after the removal, with where to delete it.
 
 **Adding and editing a model is one wizard**, a page of its own in place of the list: the name and harness (fixed once the model exists), how it signs in, the model (the harness's own names, each saying the model it runs today as the harness on the answering node reports it, the public catalogue's models, or any name as text), where it runs a seat's executor (for a harness with a runner), its limits, and a review of exactly what changes (where adding a model on the default fleet's harness offers to add it to that fleet, ticked where the fleet is empty or runs that very model, and otherwise naming what it runs; a company's first model always joins it, with every seat job, Ask Crewlet and the Advisor, where on no fleet, set to the default fleet rather than pinned to it), where the test call is run with its button and said in one line (the failure's own words, the engine's detail on hover).
 

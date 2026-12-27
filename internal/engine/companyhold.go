@@ -167,6 +167,7 @@ func (e *Engine) adoptCompanyHold(ctx context.Context, hold *coord.OperatorHold)
 		e.hold.lifted, e.hold.liftedAt = nil, e.now()
 	}
 	e.hold.mu.Unlock()
+	e.kickEmail()
 	if first {
 		// The resumes an unread copy refused wait on the pauses' wait.
 		e.readmitResumes(waitPause)

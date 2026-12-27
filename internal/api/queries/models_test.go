@@ -323,15 +323,20 @@ func TestAModelsUsersAreTheEnginesResolution(t *testing.T) {
 	}
 }
 
-// EVERY HELPER IS NAMED AMONG A MODEL'S USERS, each in a way of its own: a model is
-// removed or kept by who runs on it, and a use that names nobody reads as no use at all.
+// EVERY HELPER IS NAMED AMONG A MODEL'S USERS, by the name a caller knows it by: a model is
+// removed or kept by who runs on it, and a use that names nobody, or another, misleads.
 //
-// Mutation: leave a helper out of the switch in usedBy.
+// Mutation: leave a helper out of the switch in usedBy, or swap two of its names.
 func TestEveryHelperIsNamedAmongAModelsUsers(t *testing.T) {
 	t.Parallel()
 	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{})
-	said := map[queries.ModelUse]config.ProviderJob{}
+	known := map[config.ProviderJob]queries.ModelUse{
+		config.JobAssistant:        {Assistant: "chat"},
+		config.JobAdvisor:          {Advisor: "findings"},
+		config.JobEmailCheck:       {Email: "check"},
+		config.JobEmailSecondCheck: {Email: "second_check"},
+	}
 	for _, h := range new(config.Company).HelperModels() {
 		company, err := config.ParseCompany([]byte(modelsCompany))
 		if err != nil {
@@ -349,14 +354,9 @@ func TestEveryHelperIsNamedAmongAModelsUsers(t *testing.T) {
 				uses = append(uses, u)
 			}
 		}
-		if len(uses) != 1 || uses[0] == (queries.ModelUse{}) {
-			t.Errorf("with %s on the model, its helpers are %+v, want that one named", h.Path, uses)
-			continue
+		if want, listed := known[h.Job]; !listed || len(uses) != 1 || uses[0] != want {
+			t.Errorf("with %s on the model, its helpers are %+v, want that one named as %+v", h.Path, uses, want)
 		}
-		if other, twice := said[uses[0]]; twice {
-			t.Errorf("%s and %s are named alike: %+v", h.Job, other, uses[0])
-		}
-		said[uses[0]] = h.Job
 	}
 }
 

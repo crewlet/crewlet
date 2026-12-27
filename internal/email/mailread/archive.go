@@ -7,21 +7,24 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 )
 
 // How far the archives of one message are looked into. One that goes past a limit is
 // [File.Closed].
 const (
-	// maxMembers is how many files may stand in them: ClamAV's own limit (MaxFiles).
+	// maxMembers is how many files may stand in them: ClamAV's own limit (MaxFiles). As many
+	// names are read before the files themselves.
 	maxMembers = 10_000
 	// maxInside is how deep they may stand in one another. A table in a letter in an
 	// archive that was packed once more stands three deep.
 	maxInside = 4
-	// maxUnpacked is what may be unpacked of them: twice what a message may come to. The
-	// first 4 KB are enough for most files. Only one that holds others, or that can hide a
-	// script or a password further in, is unpacked whole.
-	maxUnpacked = 2 * MaxMessage
+	// maxUnpacked is what may be unpacked of them: as much as a message may come to, which
+	// is what its other files come to at most. The first 4 KB are enough for most files. Only
+	// one that holds others, or that can hide a script or a password further in, is unpacked
+	// whole.
+	maxUnpacked = MaxMessage
 	// maxPath is how much of a file's path is looked at, from its end: what Windows takes
 	// of one.
 	maxPath = 260
@@ -59,20 +62,21 @@ func (r *reader) unzip(data []byte, depth int) verdict {
 		v.closed = true
 		return v
 	}
+	shown, macros := office(z)
 	for _, f := range z.File {
-		if strings.HasSuffix(f.Name, "/") {
-			continue
+		names := r.zipNames(f.Name, f.Extra)
+		if !slices.ContainsFunc(names, func(name string) bool { return !strings.HasSuffix(name, "/") }) {
+			continue // a folder
 		}
-		path := r.path(f.Name[max(0, len(f.Name)-maxPath):])
-		inner := r.member(f, path, depth)
-		inner.worse(byEnding(ending(path)), "") // of one that can't be read nothing else is known
+		name := worstOf(names)
+		inner := r.member(f, names, shown != "", depth)
+		inner.worse(byEnding(ending(name)), "") // of one that can't be read nothing else is known
 		if inner.holds == "" {
-			inner.holds = shortName(path)
+			inner.holds = shortName(name)
 		}
 		v.worse(inner.kind, inner.holds)
 		v.closed = v.closed || inner.closed
 	}
-	shown, macros := office(z)
 	if macros {
 		v.worse(KindMacros, "")
 	}
@@ -85,8 +89,9 @@ func (r *reader) unzip(data []byte, depth int) verdict {
 	return v
 }
 
-// member judges one file of a zip, which stands within depth others.
-func (r *reader) member(f *zip.File, path string, depth int) verdict {
+// member judges one file of a zip, which stands within depth others. office is whether the
+// zip is an office file, whose own parts nobody opens in a browser.
+func (r *reader) member(f *zip.File, names []string, office bool, depth int) verdict {
 	if f.Flags&1 != 0 {
 		return verdict{kind: KindLockedArchive}
 	}
@@ -96,23 +101,33 @@ func (r *reader) member(f *zip.File, path string, depth int) verdict {
 		return unread
 	}
 	defer in.Close()
-	names, manifest := []string{path}, strings.EqualFold(path, "META-INF/manifest.xml")
 	data, err := io.ReadAll(io.LimitReader(in, headForText))
 	if err != nil {
 		return unread
 	}
+	is := func(name string) bool {
+		return slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, name) })
+	}
+	manifest := is("META-INF/manifest.xml")
 	if manifest || isZip(data) || bytes.HasPrefix(data, []byte(oleHead)) || bytes.Contains(data, []byte(pdfHead)) ||
+		!office && isNamed(names, "xml", "xsl", "xslt") ||
 		(isText(data) || isPageFile(names, "")) && ofText(names, "", data).shown != "text/plain" {
-		rest, err := io.ReadAll(io.LimitReader(in, int64(maxUnpacked-r.unpacked)+1))
-		if r.unpacked += len(rest); err != nil || r.unpacked > maxUnpacked {
+		left := maxUnpacked - r.unpacked
+		if left < 0 {
 			return unread
 		}
-		data = append(data, rest...)
+		whole, err := io.ReadAll(io.LimitReader(io.MultiReader(bytes.NewReader(data), in), int64(len(data)+left)+1))
+		if r.unpacked += len(whole) - len(data); err != nil || r.unpacked > maxUnpacked {
+			return unread
+		}
+		data = whole
 	}
 	v := r.judge(names, "", data, depth+1)
-	low := "/" + strings.ToLower(strings.ReplaceAll(path, `\`, "/"))
-	if strings.HasSuffix(low, "/vbaproject.bin") || strings.Contains(low, "/macrosheets/") {
-		v.worse(KindMacros, "")
+	for _, name := range names {
+		low := "/" + strings.ToLower(strings.ReplaceAll(name, `\`, "/"))
+		if strings.HasSuffix(low, "/vbaproject.bin") || strings.Contains(low, "/macrosheets/") {
+			v.worse(KindMacros, "")
+		}
 	}
 	if manifest && bytes.Contains(data, []byte("encryption-data")) { // LibreOffice's file with a password
 		v.worse(KindLockedDocument, "")
@@ -123,22 +138,44 @@ func (r *reader) member(f *zip.File, path string, depth int) verdict {
 // localNames judges a zip by the names that stand before the files themselves. Some
 // programs go by these and not by the directory, which need not name each of them.
 func (r *reader) localNames(data []byte, v *verdict) {
-	for range maxMembers {
+	const head = 30 // bytes before the name, its length and that of the fields behind it the last (APPNOTE.TXT, section 4.3.7)
+	for {
 		n := bytes.Index(data, []byte(zipLocal))
-		if n < 0 {
+		if n < 0 || len(data)-n < head {
+			return
+		}
+		if r.locals++; r.locals > maxMembers {
+			v.closed = true
 			return
 		}
 		data = data[n:]
-		if len(data) < 30 { // what stands before the name (APPNOTE.TXT, section 4.3.7)
-			return
-		}
-		name := data[30:]
-		name = name[:min(len(name), int(binary.LittleEndian.Uint16(data[26:])))]
-		path := r.path(string(name[max(0, len(name)-maxPath):]))
-		v.worse(byEnding(ending(path)), shortName(path))
+		size, more := int(binary.LittleEndian.Uint16(data[head-4:])), int(binary.LittleEndian.Uint16(data[head-2:]))
+		end := min(len(data), head+size)
+		name := worstOf(r.zipNames(string(data[head:end]), data[end:min(len(data), end+more)]))
+		v.worse(byEnding(ending(name)), shortName(name))
 		data = data[len(zipLocal):]
 	}
-	v.closed = true
+}
+
+// zipNames are what programs may call a file in a zip: the name as it is written, and the
+// one in UTF-8 that may stand in the fields behind it (APPNOTE.TXT, section 4.6.9).
+func (r *reader) zipNames(name string, fields []byte) (names []string) {
+	all := readings(name)
+	for len(fields) >= 4 {
+		id, size := binary.LittleEndian.Uint16(fields), int(binary.LittleEndian.Uint16(fields[2:]))
+		if fields = fields[4:]; size > len(fields) {
+			break
+		}
+		if id == 0x7075 && size > 5 { // behind its version and a checksum of the other name
+			all = append(all, readings(string(fields[5:size]))...)
+			break
+		}
+		fields = fields[size:]
+	}
+	for _, name := range all {
+		names = append(names, r.path(name[max(0, len(name)-maxPath):]))
+	}
+	return names
 }
 
 // office is the type of an office file or a book, or nothing for any other zip, and

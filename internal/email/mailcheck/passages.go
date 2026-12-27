@@ -1,0 +1,235 @@
+package mailcheck
+
+import (
+	"fmt"
+	"math/bits"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/crewlet/crewlet/internal/email"
+)
+
+const (
+	// maxGiven is how much of what an agent read its check is shown: 30 KB, some 8,000
+	// tokens. Two hundred would be 65,000, and 150 such emails a day would use up a
+	// budget of ten million.
+	maxGiven = 30 << 10
+	// maxOrder is how much of an order it is shown: a long message in a chat. What is longer
+	// has a document in it.
+	maxOrder = 4 << 10
+	// aroundEach is what one text costs beside its words: the two lines of its fence, the
+	// one above it and the empty one behind it.
+	aroundEach = 200
+	// maxPiece is how large the pieces are that a long text is taken in: a paragraph.
+	maxPiece = 512
+	// gap stands where a part of a text was left out.
+	gap = "\n[...]\n"
+	// leftOut stands for the texts of which nothing is shown, behind the others.
+	leftOut = "%d more texts were read, and nothing of them stands here."
+)
+
+// Passages are the parts of what an agent read that the check of its email is shown, at most
+// 30 KB of them: the best piece of each text that the engine saw, a place for each number,
+// price, link and name of the email, and then what has the most in common with it. Each is one
+// of the texts with the rest left out. All of them come back as they are where there is room.
+//
+// Whatever is saved of them is all that the check will know. So where nothing of a text had
+// room, one more stands behind the others, seen and without a tool, that says how many those are.
+func Passages(text string, given []email.Source) []email.Source {
+	return passages(text, given, maxGiven)
+}
+
+// counted are the texts that Passages gave, and how many more were read.
+func counted(given []email.Source) (shown []email.Source, more int) {
+	if last := len(given) - 1; last >= 0 && given[last].Seen && given[last].Tool == "" {
+		if n, err := fmt.Sscanf(given[last].Text, leftOut, &more); n == 1 && err == nil {
+			return given[:last], more
+		}
+	}
+	return given, 0
+}
+
+func passages(text string, all []email.Source, room int) []email.Source {
+	size := 0
+	for _, s := range all {
+		size += len(s.Tool) + len(s.Text) + aroundEach
+	}
+	if size <= room {
+		return all
+	}
+	given, more := counted(all)
+	pieces := piecesOf(text, given)
+	best := make([]*piece, len(pieces)) // those that say the most first
+	for i := range pieces {
+		best[i] = &pieces[i]
+	}
+	slices.SortStableFunc(best, func(a, b *piece) int { return b.score - a.score })
+
+	begun := make([]bool, len(given))
+	room -= aroundEach + len(leftOut)
+	take := func(p *piece) bool {
+		cost := p.to - p.from + len(gap)
+		if !begun[p.source] {
+			cost += len(given[p.source].Tool) + aroundEach + len(gap)
+		}
+		if !p.taken && cost <= room {
+			p.taken, begun[p.source] = true, true
+			room -= cost
+		}
+		return p.taken
+	}
+	// A page that somebody wrote for it has more in common with the email than any other, and
+	// would take all the room. So no text has a second piece before each has one.
+	for _, p := range best {
+		if given[p.source].Seen && !begun[p.source] {
+			take(p)
+		}
+	}
+	// One place for each number, link and name, where the engine saw it before where the agent
+	// says that it stands.
+	placed := map[string]bool{}
+	for _, seen := range []bool{true, false} {
+		for _, p := range best {
+			isNew := func(key string) bool { return !placed[key] }
+			if given[p.source].Seen == seen && slices.ContainsFunc(p.places, isNew) && take(p) {
+				for _, key := range p.places {
+					placed[key] = true
+				}
+			}
+		}
+	}
+	for _, p := range best {
+		take(p)
+	}
+	shown := joined(given, pieces)
+	for i, s := range given {
+		if !begun[i] && s.Text != "" {
+			more++
+		}
+	}
+	if more > 0 {
+		shown = append(shown, email.Source{Text: fmt.Sprintf(leftOut, more), Seen: true})
+	}
+	return shown
+}
+
+// shortened is an order as the check is shown it. A long one begins with who asked and for what,
+// so its first piece is always there, and of the rest the places that the email rests on.
+func shortened(text, order string) string {
+	if len(order) <= maxOrder {
+		return order
+	}
+	first := split(order)[0].to
+	short := order[:first]
+	for _, rest := range passages(text, []email.Source{{Text: order[first:]}}, maxOrder-first) {
+		short += rest.Text
+	}
+	return short
+}
+
+// piece is a part of one of the texts, and what of the email stands in it.
+type piece struct {
+	source int
+	span
+	places []string // the numbers, links and names of the email
+	words  []string // its other words
+	score  int
+	taken  bool
+}
+
+// piecesOf cuts the texts into pieces and says of each how much it has to do with the email.
+// What stands in few of them counts for more than what stands in half of them: each time
+// that their number can be halved is worth one more.
+func piecesOf(text string, given []email.Source) []piece {
+	text = plain(text)
+	numbers, isName := knownIn(text), map[string]bool{} // of its words
+	for w := range terms(text) {
+		isName[w.key] = isName[w.key] || w.name
+	}
+	var pieces []piece
+	stands := map[string]int{} // in how many pieces
+	for i, s := range given {
+		for _, at := range split(s.Text) {
+			p, stand := piece{source: i, span: at}, numbers.within()
+			part, linked := legible(s.Text[at.from:at.to])
+			stand.add(part)
+			stand.addLinks(linked)
+			for key := range stand.keys {
+				p.places = append(p.places, key)
+			}
+			found := map[string]bool{}
+			for w := range terms(part) {
+				name, asked := isName[w.key]
+				if !asked || found[w.key] {
+					continue
+				}
+				if found[w.key] = true; name {
+					p.places = append(p.places, w.key)
+				} else {
+					p.words = append(p.words, w.key)
+				}
+			}
+			for _, key := range slices.Concat(p.places, p.words) {
+				stands[key]++
+			}
+			pieces = append(pieces, p)
+		}
+	}
+	for i := range pieces {
+		p := &pieces[i]
+		for _, key := range slices.Concat(p.places, p.words) {
+			p.score += bits.Len(uint(len(pieces) / stands[key]))
+		}
+	}
+	return pieces
+}
+
+// split cuts a text into pieces, between two lines where it can, or between two words.
+func split(text string) []span {
+	var pieces []span
+	for from := 0; from < len(text); {
+		to := min(from+maxPiece, len(text))
+		if to < len(text) {
+			for range utf8.UTFMax - 1 {
+				if !utf8.RuneStart(text[to]) {
+					to--
+				}
+			}
+			for _, between := range []string{"\n", " ", ","} {
+				if at := strings.LastIndex(text[from:to], between); at > 0 {
+					to = from + at + len(between)
+					break
+				}
+			}
+		}
+		pieces = append(pieces, span{from, to})
+		from = to
+	}
+	return pieces
+}
+
+// joined are the texts with the pieces that were taken.
+func joined(given []email.Source, pieces []piece) []email.Source {
+	var shown []email.Source
+	for i := 0; i < len(pieces); {
+		source, text, end := pieces[i].source, strings.Builder{}, 0
+		for ; i < len(pieces) && pieces[i].source == source; i++ {
+			if p := pieces[i]; p.taken {
+				if p.from > end {
+					text.WriteString(gap)
+				}
+				text.WriteString(given[source].Text[p.from:p.to])
+				end = p.to
+			}
+		}
+		if end == 0 {
+			continue
+		}
+		if end < len(given[source].Text) {
+			text.WriteString(gap)
+		}
+		shown = append(shown, email.Source{Tool: given[source].Tool, Text: text.String(), Seen: given[source].Seen})
+	}
+	return shown
+}

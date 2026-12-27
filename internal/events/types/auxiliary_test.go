@@ -2,12 +2,11 @@ package types
 
 import (
 	"encoding/json"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"slices"
-	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
 // AN AUXILIARY RECORD CARRIES NO `failed` KEY, and its type is not a failure.
@@ -100,35 +99,15 @@ func TestAnAuxiliarySummaryNamesTheSpendAndWhoItWasFor(t *testing.T) {
 	}
 }
 
-// namedPurposes is every purpose auxiliary.go has a constant for, sorted.
+// namedPurposes is every purpose this package has a constant for, sorted.
 func namedPurposes(t *testing.T) []AuxPurpose {
 	t.Helper()
-	file, err := parser.ParseFile(token.NewFileSet(), "auxiliary.go", nil, parser.SkipObjectResolution)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var out []AuxPurpose
-	ast.Inspect(file, func(n ast.Node) bool {
-		spec, ok := n.(*ast.ValueSpec)
-		if !ok {
-			return true
+	for name, text := range sourcetree.StringConstants(t, ".") {
+		if strings.HasPrefix(name, "Aux") && !strings.HasPrefix(name, "AuxStage") {
+			out = append(out, AuxPurpose(text))
 		}
-		if of, typed := spec.Type.(*ast.Ident); !typed || of.Name != "AuxPurpose" {
-			return false
-		}
-		for _, value := range spec.Values {
-			literal, ok := value.(*ast.BasicLit)
-			if !ok {
-				t.Fatalf("a purpose is named by %T, want its text", value)
-			}
-			name, err := strconv.Unquote(literal.Value)
-			if err != nil {
-				t.Fatal(err)
-			}
-			out = append(out, AuxPurpose(name))
-		}
-		return false
-	})
+	}
 	slices.Sort(out)
 	return out
 }
