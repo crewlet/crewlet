@@ -449,6 +449,10 @@ func aThirdCopyNeverLeaves(w *world) {
 		if m := w.message(id); m.State != email.StateUnsure || copies != 2 || !w.isDue(id) {
 			w.Errorf("%s: after %d copies it is %q, and its agent hears of it: %v", name, copies, m.State, w.isDue(id))
 		}
+		w.end(id, "", email.Outcome{State: email.StateUnsure})
+		if w.isDue(id) {
+			w.Errorf("%s: its agent hears of it twice", name)
+		}
 	}
 	// A try that ended before its last bytes, or that the other server answered, left no
 	// copy, so it takes none of the two.
@@ -495,10 +499,14 @@ func aCheckWithoutAWord(w *world) {
 }
 
 // Something in an email ends the server that checks it, and the next one, and the next.
-// The fifth claim that nobody lived to end stops it.
+// The fifth claim that nobody lived to end stops it. Whoever waits hears the sentence, and
+// a draft that still waited for other words of its agent is over with it.
 func aDraftThatEndsItsServer(w *world) {
 	in := w.taken(tom, "maya")
-	id := w.written(w.draft(in))
+	waits, ends := w.draft(in), w.draft(in)
+	ends.Another = true
+	other, id := w.written(waits), w.written(ends)
+	w.check(other, email.WordRewriteSecret)
 	for range 4 {
 		w.claim(id)
 		w.pass(5 * time.Minute)
@@ -506,6 +514,9 @@ func aDraftThatEndsItsServer(w *world) {
 	w.lost(errOf(w.book.Claim(w.Context(), id, "fifth")), "the fifth claim")
 	if m := w.message(id); m.State != email.StateStopped || m.Reason != book.ReasonBroken || len(w.sentences(in.ID)) != 1 {
 		w.Errorf("it is %q for %q, with %d sentences", m.State, m.Reason, len(w.sentences(in.ID)))
+	}
+	if m := w.message(other); m.State != email.StateDropped || m.Reason != book.ReasonSentence || !m.Due.IsZero() {
+		w.Errorf("after the sentence a draft that wants other words is %q for %q", m.State, m.Reason)
 	}
 }
 
