@@ -160,11 +160,11 @@ func (b *excelBook) showRow(x *officeXML, e *officeTag, look officeLook, row *ex
 		if len(texts) == 0 && notes[name] == "" || !b.r.spend(len(row.hidden)) {
 			return
 		}
-		look := look.with(b.lookOf(e).officeLook)
-		look.way = cmp.Or(look.way, way)
+		cell := look.with(b.lookOf(e).officeLook)
+		cell.way = cmp.Or(cell.way, way)
 		for _, hidden := range row.hidden {
 			if hidden[0] <= column && column <= hidden[1] {
-				look.way = SignNotShown
+				cell.way = SignNotShown
 			}
 		}
 		var words strings.Builder
@@ -174,12 +174,12 @@ func (b *excelBook) showRow(x *officeXML, e *officeTag, look officeLook, row *ex
 				x.err = unreadLong
 				return
 			}
-			look := look
+			one := cell
 			if t.look != nil {
-				look = look.with(*t.look)
+				one = cell.with(*t.look)
 			}
-			if look.hides() != "" {
-				b.say(t.text, look.hides())
+			if one.hides() != "" {
+				b.say(t.text, one.hides())
 				continue
 			}
 			if words.Len() == 0 {

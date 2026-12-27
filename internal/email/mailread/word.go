@@ -276,7 +276,7 @@ func (w *officeText) linked(l *officeLook, picture bool) {
 // sayAgain puts what was said before a link in front of what was said since, which is a part
 // of the words of a link around it too.
 func (w *officeText) sayAgain(before []byte) {
-	all := append(before, w.said...)
+	all := slices.Concat(before, w.said)
 	w.said = all[:min(len(all), maxLine)]
 }
 

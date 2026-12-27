@@ -33,7 +33,7 @@ func (s *sheet) showOffice(data []byte) (end string, err error) {
 	if err != nil {
 		return "", err
 	}
-	kind, whole := "", ""
+	var kind, whole string
 	o.read(o.main, func(x *officeXML) {
 		x.each(func(e *officeTag) { kind, x.err = e.name, io.EOF })
 	})
