@@ -59,6 +59,12 @@ These hold where nothing is written. An agent is held to its own budget and to t
 
 A direction that is left out keeps its default, which for a role's `email_budget` is what `seat_budget` says. One that is written replaces it whole: `sent: {month: 2000}` sets no limit for a day, and `sent: {}` sets none at all.
 
+## What is kept
+
+Every email is a row on every data node, written through [a log of its own](architecture.md#5-where-state-lives), so any server can take its next step. The other side's address and name, the subject and the ids of messages are sealed under a key that the engine makes for the company and [nobody can read back](secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace), and an email is found by keyed hashes of them. In the clear stand the agent's handle, times, sizes and how far an email got.
+
+The log is there with email off too, and empty then. It takes at least 64 MiB of [the room the stream's volume needs](../guides/deployment.md#the-room-the-streams-volume-needs).
+
 ## Turning it on
 
 Only an [administrator](identity-and-access.md#what-admin-runs) changes these settings, a role's `email_budget` included, and no agent can. [Ask Crewlet](assistant.md) can prepare the change for an administrator to approve.

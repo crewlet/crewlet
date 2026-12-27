@@ -3,8 +3,9 @@
 Worklet and Doclet, Crewlet's identity directory, its artifacts, artifact
 datastores, Ask Crewlet conversations, chat, the seats' executor sessions,
 [Gitlet](../concepts/gitlet.md), the seats' access history, the
-[atlas](../concepts/atlas.md) and the Advisor's findings are **replicated state
-machines**: thirteen domains on one framework, each data node's usage history
+[atlas](../concepts/atlas.md), the Advisor's findings and
+[agents' emails](../concepts/email.md) are **replicated state
+machines**: fourteen domains on one framework, each data node's usage history
 riding it as
 [a compacted domain](#the-compacted-domain-each-data-nodes-day).
 One ordered stream per domain is the write-ahead log; every data node applies it
@@ -1035,13 +1036,15 @@ The decision is [ADR-0020](https://github.com/crewlet/crewlet/blob/main/adr/0020
    `stream.iam_log_max_bytes`, `stream.usage_log_max_bytes`,
    `stream.assistant_log_max_bytes`, `stream.chat_log_max_bytes`,
    `stream.executor_log_max_bytes`, `stream.access_log_max_bytes`,
-   `stream.atlas_log_max_bytes` and `stream.advisor_log_max_bytes`, sized
+   `stream.atlas_log_max_bytes`, `stream.advisor_log_max_bytes` and
+   `stream.email_log_max_bytes`, sized
    together as [below](#how-the-byte-ceilings-are-sized). The identity, usage,
-   Ask Crewlet, executor, access, atlas and advisor logs' are **not derived
+   Ask Crewlet, executor, access, atlas, advisor and email logs' are **not derived
    from the disk**, since a volume has no opinion on what drives them
    (sign-ins, node-days held, how many people ask, the turns the seats run,
    what seats are told and the SSH they use, what people record about what the
-   company runs on, what the Advisor records and how many nodes there are);
+   company runs on, what the Advisor records and how many nodes there are, the
+   emails the agents get and send);
    each takes a flat default and its own floor. A full log **refuses** appends
    rather than shedding old records; see [Retention](retention.md). On every
    log but the usage log, ordinary writes are refused short of it, the top
@@ -1066,10 +1069,10 @@ A byte ceiling is a **reservation**. The broker grants it in full when it
 creates the stream, before a single record is written, and refuses to create a
 stream whose ceiling it could not honour. So the state logs compete for one
 number, and a node sizes them together, once, when it creates their streams:
-**all thirteen** this build registers (the tracker's, the
+**all fourteen** this build registers (the tracker's, the
 knowledge base's, the identity estate's, the usage log, the artifacts log, the
 artifact datastore's log, Ask Crewlet's log, chat's, the executor log, Gitlet's,
-the access log, the atlas log and the advisor log). Every data node runs every
+the access log, the atlas log, the advisor log and the email log). Every data node runs every
 one whatever its other roles, and a stream keeps the ceiling of the node that
 created it, so whichever node creates them first sets the ceilings the fleet
 keeps:
@@ -1083,14 +1086,14 @@ rate (1..16 GiB from a volume alone); the artifacts log (`stream.artifacts_log_m
 log (`stream.artifact_data_log_max_bytes`, 1..512 GiB) for the same quarter (1..16 GiB from a volume alone), although its records carry the rows themselves, every cell an artifact page or a seat writes, and a busy sheet writes at the tracker's rate or above it: every node reserves the log whether or not a page ever writes, and a larger share would shorten every other log's window, so a company whose pages write heavily sets the field, which accepts twice the artifacts log's bound for that reason; the code
 log (`stream.code_log_max_bytes`) for two thirds of the mutation log's ceiling, set or derived (2⅔..42⅔ GiB from a volume alone), because it too holds a trailing window of records, at a share weighed against what it costs the other logs, since every node reserves it whether or not the company hosts code — and that is below what a company whose seats work through changes writes to it: a company's push records (1 694 bytes a seat's push from its coding box, measured), the records that compact their packs and sweep what each compaction retired (152 bytes a push, measured) and publish their layers, the barriers its git clients' reads append (170 bytes a read) and the records of its changes (each change's open, reviews, comments and merge, every revision's facts and mergeability its home records, and its queue's and its checks' records where they run, all measured
 — take nearly twice to about eight times what its tracker writes and its seats' reads take a day, so a company whose seats open changes sizes the code log for them in two steps, which [What the code log's reservation costs](#what-the-code-logs-reservation-costs) gives — a push record never carries its pack, so how large the repositories grow is the object store's to hold, not this
-log's; the chat log for 8 GiB (`stream.chat_log_max_bytes`, 1..256 GiB), the excursion a completely blocked trim may spend, rather than a ratio to the mutation log's, because chat grows faster than the tracker and following it would make chat the largest ask here; flat asks: the identity estate's log 512 MiB (`stream.iam_log_max_bytes`, 64 MiB..16 GiB); Ask Crewlet's log 512 MiB (`stream.assistant_log_max_bytes`, 64 MiB..64 GiB); the executor log 512 MiB (`stream.executor_log_max_bytes`, 64 MiB..64 GiB); the access log 128 MiB (`stream.access_log_max_bytes`, 64 MiB..64 GiB); the atlas log 128 MiB (`stream.atlas_log_max_bytes`, 64 MiB..64 GiB); the advisor log 512 MiB (`stream.advisor_log_max_bytes`, 64 MiB..64 GiB); the usage log 1 GiB (`stream.usage_log_max_bytes`, 64 MiB..64 GiB). Ask Crewlet's, the executor, access, atlas and advisor logs give way down to the 64 MiB floor where the broker is short. None of these seven grows with anything the volume has a say in (the usage log is a count of node-days, which more disk does not grow). The code log asks whether or not the company hosts any code, and below about 472 GiB free its ask is room the others give up in the fit below (the figures are under [What the code log's reservation costs](#what-the-code-logs-reservation-costs)); a company that hosts no code and is short of broker room sets `stream.code_log_max_bytes: 1073741824`, its floor, **before the first boot**. |
-| **The fit** | A log whose stream already exists takes the ceiling it **holds** off the logs' share first, whatever its field says now. A ceiling you set for a log being created comes off next, and is never scaled. The unset ones being created share what is left in proportion to what each asked for; none goes below 1 GiB but Ask Crewlet's, the executor log's, the access log's, the atlas log's and the advisor log's, which give way down to their fields' 64 MiB floor, and none is created above what it would get if no log existed yet, the figure every later boot reports its stream against. The 1 GiB is a floor on scaling DOWN, never a raise: any other unset ask already below it, the identity log's, is held at exactly what it asked for, whatever the pool. |
+log's; the chat log for 8 GiB (`stream.chat_log_max_bytes`, 1..256 GiB), the excursion a completely blocked trim may spend, rather than a ratio to the mutation log's, because chat grows faster than the tracker and following it would make chat the largest ask here; flat asks: the identity estate's log 512 MiB (`stream.iam_log_max_bytes`, 64 MiB..16 GiB); Ask Crewlet's log 512 MiB (`stream.assistant_log_max_bytes`, 64 MiB..64 GiB); the executor log 512 MiB (`stream.executor_log_max_bytes`, 64 MiB..64 GiB); the access log 128 MiB (`stream.access_log_max_bytes`, 64 MiB..64 GiB); the atlas log 128 MiB (`stream.atlas_log_max_bytes`, 64 MiB..64 GiB); the advisor log 512 MiB (`stream.advisor_log_max_bytes`, 64 MiB..64 GiB); the email log 512 MiB (`stream.email_log_max_bytes`, 64 MiB..64 GiB); the usage log 1 GiB (`stream.usage_log_max_bytes`, 64 MiB..64 GiB). Ask Crewlet's, the executor, access, atlas, advisor and email logs give way down to the 64 MiB floor where the broker is short. None of these eight grows with anything the volume has a say in (the usage log is a count of node-days, which more disk does not grow). The code log asks whether or not the company hosts any code, and below about 472 GiB free its ask is room the others give up in the fit below (the figures are under [What the code log's reservation costs](#what-the-code-logs-reservation-costs)); a company that hosts no code and is short of broker room sets `stream.code_log_max_bytes: 1073741824`, its floor, **before the first boot**. |
+| **The fit** | A log whose stream already exists takes the ceiling it **holds** off the logs' share first, whatever its field says now. A ceiling you set for a log being created comes off next, and is never scaled. The unset ones being created share what is left in proportion to what each asked for; none goes below 1 GiB but Ask Crewlet's, the executor log's, the access log's, the atlas log's, the advisor log's and the email log's, which give way down to their fields' 64 MiB floor, and none is created above what it would get if no log existed yet, the figure every later boot reports its stream against. The 1 GiB is a floor on scaling DOWN, never a raise: any other unset ask already below it, the identity log's, is held at exactly what it asked for, whatever the pool. |
 
 #### What the code log's reservation costs
 
 The code log asks on every node that runs a state log, whether or not the
 company hosts any code, and on a first boot with less than about 472 GiB free
-the thirteen asks are more than the logs' share of it — five eighths of what an
+the fourteen asks are more than the logs' share of it — five eighths of what an
 embedded broker can grant once the object store's `nats` bucket has
 taken its quarter of the broker's limit, about 35 % of the free space —
 so its share
@@ -1138,19 +1141,19 @@ there.
 stream.pages_log_max_bytes is unset, so the ceiling was derived and scaled
 into what the state logs that already exist leave of their share of the
 broker, and it goes no lower than 1073741824 bytes. Give the broker more room;
-a fresh node of this configuration reserves at least 11184810666 bytes of the
-broker: 8388608000 for the state logs at their floors and 2796202666 for the
+a fresh node of this configuration reserves at least 11274289151 bytes of the
+broker: 8455716864 for the state logs at their floors and 2818572287 for the
 nats object bucket, a quarter of the broker's limit unless
 store.objects.nats_max_bytes sets it; the state logs that already exist keep
 the ceilings they were created with, and no Tier A setting changes them: …
 ```
 
-The Tier A sentence says which of three things the ceiling was: **set** (`… sets the ceiling`, with what would have fitted), **derived** from the volume and scaled, or the log's own **fixed default** — the identity log's and the usage log's, which do not follow the volume. The chat log's, Ask Crewlet's, the executor, access, atlas and advisor logs' are fixed defaults that are also **scaled**: where the broker is short each gives way down to its field's floor (1 GiB for the chat log, 64 MiB for the others), so a company that never turns Ask Crewlet on does not need room for it, and a fresh node on a small volume boots with every one of them.
+The Tier A sentence says which of three things the ceiling was: **set** (`… sets the ceiling`, with what would have fitted), **derived** from the volume and scaled, or the log's own **fixed default** — the identity log's and the usage log's, which do not follow the volume. The chat log's, Ask Crewlet's, the executor, access, atlas, advisor and email logs' are fixed defaults that are also **scaled**: where the broker is short each gives way down to its field's floor (1 GiB for the chat log, 64 MiB for the others), so a company that never turns Ask Crewlet or email on needs little room for its log, and a fresh node on a small volume boots with every one of them.
 
 Remedies:
 
 - Give the broker more room: raise `stream.store_max_bytes` where you set one, or free space on the volume, which the broker measures again at the next start. The refusal quotes how much a fresh node reserves; [Deployment](deployment.md#the-minimum-room-for-a-fresh-node) breaks that down and names the settings that lower it on a small host (`store.objects.nats_max_bytes` above all).
-- Where the refused log's ceiling is above the smallest value its own field accepts, set that field smaller. The refusal offers it only then, and names the floor: 1 GiB for the tracker's, the knowledge base's, Gitlet's, the artifacts log's, the artifact datastore's and the chat log's fields; 64 MiB for `stream.iam_log_max_bytes`, `stream.usage_log_max_bytes`, `stream.assistant_log_max_bytes`, `stream.executor_log_max_bytes`, `stream.access_log_max_bytes`, `stream.atlas_log_max_bytes` and `stream.advisor_log_max_bytes`. So a refused identity log at its 512 MiB default, or a refused usage log at its 1 GiB, is offered a smaller one.
+- Where the refused log's ceiling is above the smallest value its own field accepts, set that field smaller. The refusal offers it only then, and names the floor: 1 GiB for the tracker's, the knowledge base's, Gitlet's, the artifacts log's, the artifact datastore's and the chat log's fields; 64 MiB for `stream.iam_log_max_bytes`, `stream.usage_log_max_bytes`, `stream.assistant_log_max_bytes`, `stream.executor_log_max_bytes`, `stream.access_log_max_bytes`, `stream.atlas_log_max_bytes`, `stream.advisor_log_max_bytes` and `stream.email_log_max_bytes`. So a refused identity log at its 512 MiB default, or a refused usage log at its 1 GiB, is offered a smaller one.
 
 A log that already exists cannot be shrunk from here. Its ceiling changes only through `crewlet retention set-capacity`, which runs on a node whose state logs are up, and every mode starts them, `maintenance` and `seal` included: a node refused here cannot run it.
 

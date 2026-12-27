@@ -312,15 +312,15 @@ Two policies decide which copies count:
   `CREWLET_PAGES_LOG`, `CREWLET_IAM_LOG`, `CREWLET_ARTIFACTS_LOG`,
   `CREWLET_ARTIFACT_DATA_LOG`, `CREWLET_ASSISTANT_LOG`, `CREWLET_CHAT_LOG`,
   `CREWLET_EXECUTOR_LOG`, `CREWLET_CODE_LOG`, `CREWLET_ACCESS_LOG`,
-  `CREWLET_ATLAS_LOG` and `CREWLET_ADVISOR_LOG`, each grow until their own
+  `CREWLET_ATLAS_LOG`, `CREWLET_ADVISOR_LOG` and `CREWLET_EMAIL_LOG`, each grow until their own
   ceiling refuses writes. A full identity log refuses every sign-in, a full Ask
   Crewlet log every question, a full chat log every message, a full executor log
   every session a turn would keep for its conversation's next, a full code log
   every push and every record of a change, a full access log every SSH command
   and every change of access a seat would be told, a full atlas log every edit to
-  the atlas, and a full advisor log every finding the Advisor would record,
+  the atlas, a full advisor log every finding the Advisor would record,
   every decision a person makes on one and what every node's machine did each
-  minute. The compacted log, `CREWLET_USAGE_LOG`, ages its records out on the
+  minute, and a full email log every step of an agent's email. The compacted log, `CREWLET_USAGE_LOG`, ages its records out on the
   broker whatever the trim decides; its trim and alarms wait on an
   acknowledgement just the same. `crewlet validate` warns about this policy on
   every node that holds data (the nodes that run the trim), as each of them does
@@ -1046,14 +1046,15 @@ for what a stored record carries beside it. The reserve is the larger of:
 | access | 256 KiB | 64 MiB | 4 MiB (a sixteenth) | 60 MiB |
 | atlas | 256 KiB | 64 MiB | 4 MiB (a sixteenth) | 60 MiB |
 | advisor | 256 KiB | 64 MiB | 4 MiB (a sixteenth) | 60 MiB |
+| email | 384 KiB | 64 MiB | 4 MiB (a sixteenth) | 60 MiB |
 
 During a rolling upgrade a node on an older build keeps no reserve, so the reserve holds once every node counts its own. If a gate record is refused even there, the refusal points at `crewlet retention set-capacity`, not a retry. The [`log_headroom`](../reference/alarms.md) alarm, at a tenth of the soft ceiling left, exists so that never happens.
 
 ## Changing a log's ceiling
 
-A log's Tier A ceiling (`stream.tracker_log_max_bytes`, `stream.pages_log_max_bytes`, `stream.iam_log_max_bytes`, `stream.usage_log_max_bytes`, `stream.code_log_max_bytes`, `stream.artifacts_log_max_bytes`, `stream.artifact_data_log_max_bytes`, `stream.assistant_log_max_bytes`, `stream.chat_log_max_bytes`, `stream.executor_log_max_bytes`, `stream.access_log_max_bytes`, `stream.atlas_log_max_bytes`, `stream.advisor_log_max_bytes`) is not live: it is the value the log's stream is created with, sized with the other logs inside what the broker can grant (see [Replication](replication.md#how-the-byte-ceilings-are-sized)). Changing it, up or down, is a **fleet-wide maintenance window**, because:
+A log's Tier A ceiling (`stream.tracker_log_max_bytes`, `stream.pages_log_max_bytes`, `stream.iam_log_max_bytes`, `stream.usage_log_max_bytes`, `stream.code_log_max_bytes`, `stream.artifacts_log_max_bytes`, `stream.artifact_data_log_max_bytes`, `stream.assistant_log_max_bytes`, `stream.chat_log_max_bytes`, `stream.executor_log_max_bytes`, `stream.access_log_max_bytes`, `stream.atlas_log_max_bytes`, `stream.advisor_log_max_bytes`, `stream.email_log_max_bytes`) is not live: it is the value the log's stream is created with, sized with the other logs inside what the broker can grant (see [Replication](replication.md#how-the-byte-ceilings-are-sized)). Changing it, up or down, is a **fleet-wide maintenance window**, because:
 
-- A resize is decided against usage, which publishers keep moving. The verb decides before the window opens. It refuses a target whose soft ceiling is at or below what the log holds (naming both and the least target that would do), since that ceiling would refuse every append. The soft ceiling is the target less its [gate reserve](#the-gate-reserve) on the logs that claim identity, the whole target on the usage log. It also refuses a target under the Tier A floor, naming the field: a gibibyte on the tracker's, the knowledge base's, Gitlet's, the artifacts log's, the artifact datastore's and chat's; 64 MiB on the identity estate's, the usage log's, Ask Crewlet's, the executor's, the access, the atlas and the advisor log's. Anything else is fair, including a target under the current ceiling, which gives a reservation back.
+- A resize is decided against usage, which publishers keep moving. The verb decides before the window opens. It refuses a target whose soft ceiling is at or below what the log holds (naming both and the least target that would do), since that ceiling would refuse every append. The soft ceiling is the target less its [gate reserve](#the-gate-reserve) on the logs that claim identity, the whole target on the usage log. It also refuses a target under the Tier A floor, naming the field: a gibibyte on the tracker's, the knowledge base's, Gitlet's, the artifacts log's, the artifact datastore's and chat's; 64 MiB on the identity estate's, the usage log's, Ask Crewlet's, the executor's, the access, the atlas, the advisor and the email log's. Anything else is fair, including a target under the current ceiling, which gives a reservation back.
 - A raise is a reservation, and the broker refuses one it cannot honour. Where the node can read the limit (a lone embedded node, or a NATS account's own JetStream limit on any topology), a raise past it is refused before the window opens, naming what it reserves and what is left. A clustered member cannot read it, so there the broker refuses when the window applies it, and the seal retires the attempt.
 - Only the **broker process restarting** retires a request the broker has queued, not a client disconnecting. So an apply with unknown outcome is resolved only by everything restarting.
 
