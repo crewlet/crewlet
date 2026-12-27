@@ -1,0 +1,253 @@
+package config
+
+import (
+	"net/url"
+	"slices"
+	"strings"
+
+	"golang.org/x/net/publicsuffix"
+
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/words"
+)
+
+// Email is agents' email (internal/email): one address for every agent, at the
+// company's mail domain.
+//
+//	email:
+//	  enabled: true
+//	  domain: agents.example.com
+//	  server_name: mx.agents.example.com
+//	  contact: https://example.com/contact
+//	  postmaster: maya
+//
+// ONE SWITCH covers all of it, and a company that writes nothing has none. What is
+// written is held to its rules whether or not email is on, so an administrator can
+// prepare the block first. What only running email needs is asked of a block that is on
+// ([Company.validateEmail]).
+type Email struct {
+	Enabled    bool   `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"The one switch of agents' email. Absent or false: no agent has an address, and nothing takes or sends an email. This version of Crewlet can't run email yet, so true is refused."`
+	Domain     string `yaml:"domain,omitempty" json:"domain,omitempty" js:"maxlen=189" desc:"What stands behind the @ of every agent's address, handle@domain: a domain of the company's own, best a subdomain that carries no other mail, such as agents.example.com. At most 189 characters, which leaves room for the longest handle."`
+	ServerName string `yaml:"server_name,omitempty" json:"server_name,omitempty" js:"maxlen=253" desc:"The mail server's own name, such as mx.agents.example.com: the one the domain's MX entry names, that it greets other mail servers with, and that its certificate is for. Not the domain itself."`
+	Contact    string `yaml:"contact,omitempty" json:"contact,omitempty" js:"maxlen=254" desc:"Where somebody who wrote to an agent can turn when that went wrong: an https address, such as https://example.com/contact, or an email address outside the agents' domain. Every refusal names it. At most 254 characters."`
+	Postmaster string `yaml:"postmaster,omitempty" json:"postmaster,omitempty" desc:"The agent, by handle, who reads what is written to postmaster and to abuse at the domain."`
+}
+
+// emailRuns is whether this version of Crewlet can run agents' email. THE ONE PLACE
+// that says so: while it is false a write that turns email on is refused
+// ([Company.validateEmail]), and [Company.EmailOn] says no of a revision that holds it.
+const emailRuns = false
+
+// maxContact is the longest `email.contact`, in bytes: what an email address may have
+// (RFC 5321, section 4.5.3.1.3). A refusal is one line of the mail server's answer that
+// names it, and such a line has 512 (section 4.5.3.1.5), so an address on the web has no
+// more either.
+const maxContact = 254
+
+// EmailOn reports whether the company's agents have email.
+func (c *Company) EmailOn() bool { return emailRuns && c.Email.Enabled }
+
+// validateEmail holds the `email:` block to its rules, and last of all refuses to have
+// it on in a version that can't run it.
+//
+// AN ADMISSION RULE, every part of it: no seat's run depends on the block, so applying
+// a revision that breaks one is safe, and refusing it would stop every seat over email.
+// [Company.validateAdmission] joins it last, so whoever turns email on reads everything
+// else that stands in the way before the refusal they can't fix.
+func (c *Company) validateEmail() error {
+	path := field("email")
+	var p problems
+	p.wrap(c.Email.validateNames(path))
+	p.wrap(c.Email.validateContact(path))
+	p.wrap(c.validatePostmaster(path))
+	if !c.Email.Enabled {
+		return p.err()
+	}
+	p.wrap(c.Email.validateComplete(path))
+	p.wrap(c.validateEmailPlacement())
+	p.wrap(c.validateEmailHandles())
+	if !emailRuns {
+		p.addSaying(at(path, "enabled"), ErrUnknownValue, "This version of Crewlet can't run email yet.",
+			"this version of Crewlet can't run email yet, so it can't be turned on: leave "+
+				"`enabled` out, or set it to false. The rest of the block may stay")
+	}
+	return p.err()
+}
+
+// validateNames holds the domain and the mail server's name to being names of the
+// company's own that other mail servers can look up, and to being two.
+func (e Email) validateNames(path Path) error {
+	var p problems
+	domain := mailName(&p, at(path, "domain"), e.Domain)
+	if len(domain) > email.MaxDomain {
+		p.add(at(path, "domain"), ErrOutOfRange,
+			"has %d characters: over %d, an agent whose handle has 64 letters would have no "+
+				"address, since one may have 254", len(domain), email.MaxDomain)
+	}
+	server := mailName(&p, at(path, "server_name"), e.ServerName)
+	if server != "" && server == domain {
+		p.add(at(path, "server_name"), ErrConflict,
+			"is the domain itself: give the mail server a name of its own, such as mx.%s. Its "+
+				"address and its certificate are the mail server's, and the domain's own stay "+
+				"free for a website", domain)
+	}
+	return p.err()
+}
+
+// mailName is name in lower case, or "" where it is unset or no name a company can have
+// at a mail server, which it adds to p at path.
+func mailName(p *problems, path Path, name string) string {
+	if name == "" {
+		return ""
+	}
+	parsed, err := mailtext.ParseDomain(name)
+	if err != nil {
+		p.add(path, ErrShape,
+			"%q is not a name on the internet: write letters, digits and hyphens with dots "+
+				"between them, such as agents.example.com, and nothing else of an address. A "+
+				"name with other letters goes in its xn-- form", name)
+		return ""
+	}
+	if suffix, _ := publicsuffix.PublicSuffix(parsed); suffix == parsed {
+		p.add(path, ErrUnknownValue,
+			"%q is an ending that many owners' domains share (publicsuffix.org), so it is no "+
+				"company's own: write a domain below it", name)
+		return ""
+	}
+	return parsed
+}
+
+// validateContact holds the contact to being one a stranger can use while the agents'
+// email doesn't work: a page on the web, or an email address that some other mail server
+// takes mail for.
+func (e Email) validateContact(path Path) error {
+	if e.Contact == "" {
+		return nil
+	}
+	path = at(path, "contact")
+	var p problems
+	// PLAIN CHARACTERS ONLY, since it goes into a line of the mail server's as it stands.
+	plain := !strings.ContainsFunc(e.Contact, func(r rune) bool { return r <= ' ' || r > '~' })
+	address, notAddress := mailtext.ParseAddress(e.Contact)
+	switch {
+	case plain && len(e.Contact) > maxContact:
+		p.add(path, ErrOutOfRange, "has %d characters, and at most %d fit into the one line a "+
+			"mail server refuses with", len(e.Contact), maxContact)
+	case !plain || notAddress != nil && !webPage(e.Contact):
+		p.add(path, ErrShape, "%q is neither an https address, such as https://example.com/contact, "+
+			"nor an email address, such as help@example.com", e.Contact)
+	case notAddress == nil && (strings.EqualFold(address.Domain(), e.Domain) || strings.EqualFold(address.Domain(), e.ServerName)):
+		p.add(path, ErrConflict, "%q is an address at the agents' own mail server, which is what "+
+			"doesn't work when somebody needs the contact: name an address somewhere else, or "+
+			"an https one", e.Contact)
+	}
+	return p.err()
+}
+
+// webPage is whether text is an https address anybody can open.
+func webPage(text string) bool {
+	u, err := url.Parse(text)
+	if err != nil || u.Scheme != "https" || u.User != nil {
+		return false
+	}
+	_, err = mailtext.ParseDomain(u.Hostname())
+	return err == nil
+}
+
+// validatePostmaster holds `email.postmaster` to naming an agent.
+func (c *Company) validatePostmaster(path Path) error {
+	name := c.Email.Postmaster
+	if name == "" {
+		return nil
+	}
+	var agents []string
+	human := false
+	for role := range c.EachRole() {
+		seat := role.Seat()
+		switch {
+		case seat.IsAgent():
+			agents = append(agents, seat.Handle())
+		case seat.Handle() == name:
+			human = true
+		}
+	}
+	if slices.Contains(agents, name) {
+		return nil
+	}
+	have := "This company has no agent yet"
+	if len(agents) > 0 {
+		have = "The agents are " + words.And(agents)
+	}
+	what := "is no agent of this company"
+	if human {
+		what = "is a person, and people have no address here"
+	}
+	var p problems
+	p.add(at(path, "postmaster"), ErrUnknownValue, "%q %s: name the agent who reads what is "+
+		"written to postmaster and abuse, by its handle. %s", name, what, have)
+	return p.err()
+}
+
+// validateComplete asks a block that is on for everything email runs with.
+func (e Email) validateComplete(path Path) error {
+	var p problems
+	for _, need := range []struct{ at, value, what string }{
+		{"domain", e.Domain, "what stands behind the @ of every agent's address, such as agents.example.com"},
+		{"server_name", e.ServerName, "the mail server's own name, such as mx.agents.example.com"},
+		{"contact", e.Contact, "where somebody turns when an email went wrong, such as https://example.com/contact"},
+		{"postmaster", e.Postmaster, "the agent who reads what is written to postmaster and abuse, by its handle"},
+	} {
+		if need.value == "" {
+			p.add(at(path, need.at), ErrMissing, "email can't be on without it: %s", need.what)
+		}
+	}
+	return p.err()
+}
+
+// validateEmailPlacement refuses email where an agent's commands may run on the
+// engine's own machine.
+//
+// SINCE A STRANGER'S WORDS REACH THE AGENT. A `direct` box runs as the engine's own user,
+// so one of them that the checks let through could have it read the engine's keys and
+// every other agent's. Judged on every cell a run can be placed in, one problem each:
+// the default, whoever takes it today, and each entry an agent's run can be launched on,
+// a fallback's among them. The double (`fake: true`) runs nothing.
+func (c *Company) validateEmailPlacement() error {
+	catalogue := c.Providers.Sandbox
+	if !catalogue.Enabled() || catalogue.Fake {
+		return nil
+	}
+	const why = "an agent with email reads what strangers write, and a `direct` box runs its " +
+		"commands as the engine's own user, on the engine's own machine. Have it run in " +
+		"`container` or `kubernetes`"
+	var p problems
+	if catalogue.RunIn() == PlacementDirect {
+		p.add(field("providers.sandbox.default_run_in"), ErrConflict,
+			"email can't be on while agents run `direct` by default: %s", why)
+	}
+	for _, key := range c.executorKeys() {
+		if c.Providers.LLM[key].RunIn == PlacementDirect {
+			p.add(at(entryPath(key), "run_in"), ErrConflict,
+				"email can't be on while an agent may run on this entry: %s", why)
+		}
+	}
+	return p.err()
+}
+
+// validateEmailHandles refuses an agent whose handle is a name no agent may have at a
+// mail domain ([email.ReservedNames]).
+func (c *Company) validateEmailHandles() error {
+	var p problems
+	for role, path := range c.EachRole() {
+		seat := role.Seat()
+		if !seat.IsAgent() || !email.Reserved(seat.Handle()) {
+			continue
+		}
+		p.add(at(path, "handle"), ErrConflict,
+			"%q can't be an agent's handle while the company has email: at a mail domain it is "+
+				"not read as the name of one who answers. Give the agent another handle",
+			seat.Handle())
+	}
+	return p.err()
+}

@@ -2033,6 +2033,63 @@
         "null"
       ]
     },
+    "Email": {
+      "additionalProperties": false,
+      "properties": {
+        "contact": {
+          "description": "Where somebody who wrote to an agent can turn when that went wrong: an https address, such as https://example.com/contact, or an email address outside the agents' domain. Every refusal names it. At most 254 characters.",
+          "maxLength": 254,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "domain": {
+          "description": "What stands behind the @ of every agent's address, handle@domain: a domain of the company's own, best a subdomain that carries no other mail, such as agents.example.com. At most 189 characters, which leaves room for the longest handle.",
+          "maxLength": 189,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "enabled": {
+          "description": "The one switch of agents' email. Absent or false: no agent has an address, and nothing takes or sends an email. This version of Crewlet can't run email yet, so true is refused.",
+          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
+          "type": [
+            "boolean",
+            "string",
+            "null"
+          ]
+        },
+        "postmaster": {
+          "description": "The agent, by handle, who reads what is written to postmaster and to abuse at the domain.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "server_name": {
+          "description": "The mail server's own name, such as mx.agents.example.com: the one the domain's MX entry names, that it greets other mail servers with, and that its certificate is for. Not the domain itself.",
+          "maxLength": 253,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "Expo": {
       "additionalProperties": false,
       "properties": {
@@ -7441,6 +7498,10 @@
     },
     "diagnostics": {
       "$ref": "#/$defs/Diagnostics"
+    },
+    "email": {
+      "$ref": "#/$defs/Email",
+      "description": "Agents' email: an address for every agent, at a mail server inside the engine. Absent: off."
     },
     "inbox": {
       "$ref": "#/$defs/Inbox"

@@ -107,6 +107,9 @@ type Company struct {
 
 	Advisor Advisor `yaml:"advisor,omitempty" json:"advisor,omitzero" desc:"The Advisor: the model it runs on. Its rules run whatever this says."`
 
+	// Email is agents' email: an address for every agent. See [Email].
+	Email Email `yaml:"email,omitempty" json:"email,omitzero" desc:"Agents' email: an address for every agent, at a mail server inside the engine. Absent: off."`
+
 	// DelegatedDecisions is which requests agent seats decide in a person's
 	// place, within the engine's rules. See [DelegatedDecisions].
 	DelegatedDecisions DelegatedDecisions `yaml:"delegated_decisions,omitempty" json:"delegated_decisions,omitzero"`
@@ -324,8 +327,9 @@ func (c *Company) ValidateRunnable() error {
 // [CodeMaxDeletedRetentionDays], [CodeMaxRemoteCredentials],
 // [CodeMaxRemoteCredentialHosts]), [Company.validateFileRules] the
 // WHOLE-DOCUMENT rules, [Company.validateAssistant] the `assistant:` block,
-// whose chain is held again wherever it is handed out, and
-// [Company.validateBrowserSeats] where a seat's browser may run.
+// whose chain is held again wherever it is handed out,
+// [Company.validateBrowserSeats] where a seat's browser may run, and
+// [Company.validateEmail], last, agents' email.
 func (c *Company) ValidateAdmission() error {
 	o, index := c.organization()
 	return index.locate(c.validateAdmission(o))
@@ -344,7 +348,8 @@ func (c *Company) validateAdmission(o *org.Organization) error {
 		c.validateFileRules(), c.validateMCPNames(), c.validateAssistant(), c.validateAdvisor(), c.validateSeatAccess(),
 		c.validateMCPRegistry(), c.validateMCPAccess(o), c.validateMCPRequiredKeys(o), c.validateBoxToolLevels(),
 		c.validateMCPLimits(o), c.Code.validateAdmission(field("code")), c.validateSSHApprovers(),
-		c.validateDelegatedDecisions(o), c.validateGrowth(), c.validatePublicHosts(), c.validateModuleNames(), c.validateConnections(o))
+		c.validateDelegatedDecisions(o), c.validateGrowth(), c.validatePublicHosts(), c.validateModuleNames(), c.validateConnections(o),
+		c.validateEmail())
 }
 
 // validateUnitIDs requires an id on every authored unit, at any depth. See

@@ -150,3 +150,10 @@ func Advices() []Advice {
 	}
 	return out
 }
+
+// EmailRuns is whether this version runs agents' email, and MaxContact the longest
+// contact it takes.
+const (
+	EmailRuns  = emailRuns
+	MaxContact = maxContact
+)
