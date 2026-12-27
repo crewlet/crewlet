@@ -1,0 +1,421 @@
+package host
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/module/host/protocol"
+)
+
+// node is a host whose limits a case may change. WHATEVER HAPPENED TO ITS RUNS, all
+// that was counted for them is given back by the end.
+func node(t *testing.T, change ...func(*limits)) *Host {
+	t.Helper()
+	h := New(Config{Dir: programs})
+	for _, c := range change {
+		c(&h.limits)
+	}
+	t.Cleanup(func() {
+		h.Close()
+		if h.runs != 0 || len(h.of) != 0 || h.charged != 0 || h.leaving != 0 || len(h.waiting) != 0 {
+			t.Errorf("a closed host still counts %d runs, %v by module, %d bytes, %d of them leaving, and %d waiting",
+				h.runs, h.of, h.charged, h.leaving, len(h.waiting))
+		}
+	})
+	return h
+}
+
+// worker is the process that runs p, nil where none does.
+func (h *Host) worker(p Program) *process {
+	i := h.installed(p)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return i.worker
+}
+
+func (p *process) pid() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.cmd.Process.Pid
+}
+
+// eventually waits for something no signal tells of.
+func eventually(t *testing.T, what string, is func() bool) {
+	t.Helper()
+	for range 60_000 {
+		if is() {
+			return
+		}
+		time.Sleep(time.Millisecond) //fixedwait:liveness
+	}
+	t.Fatal("still waiting for " + what)
+}
+
+// shipped is a program as whoever installs a module hands it over.
+func shipped(module string, wasm []byte) Program {
+	sum := sha256.Sum256(wasm)
+	return Program{Module: module, SHA256: hex.EncodeToString(sum[:]), Protocol: protocol.Version,
+		Open: func(context.Context) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(wasm)), nil }}
+}
+
+// vendor answers a program's requests. Each says that it came and then waits to be let
+// through.
+type vendor struct {
+	came chan protocol.Request
+	pass chan struct{}
+
+	mu   sync.Mutex
+	logs []string
+}
+
+func newVendor() *vendor {
+	return &vendor{came: make(chan protocol.Request, 64), pass: make(chan struct{})}
+}
+
+func (v *vendor) logged() []string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return slices.Clone(v.logs)
+}
+
+func (v *vendor) Send(ctx context.Context, r protocol.Request) (protocol.Response, error) {
+	v.came <- r
+	select {
+	case <-v.pass:
+		return protocol.Response{Status: 204}, nil
+	case <-ctx.Done():
+		return protocol.Response{}, ctx.Err()
+	}
+}
+
+func (v *vendor) Read(context.Context, string) (json.RawMessage, error) { return nil, nil }
+
+func (v *vendor) Write(context.Context, string, json.RawMessage) error { return nil }
+
+func (v *vendor) Log(_ context.Context, _ slog.Level, line string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.logs = append(v.logs, line)
+}
+
+// request is a line that sends one.
+func request(n int) string {
+	return fmt.Sprintf(`{"call":%d,"send":{"method":"GET","url":"https://api.example.com/%d"}}`, n, n)
+}
+
+// asking sends one request, and answers once that is answered.
+var asking = []step{say(request(1)), hear(1), say(`{"answer":"asked"}`)}
+
+// asks is the program that does that.
+var asks = built(append([]step{hear(1)}, asking...)...)
+
+// outcome is what a run came to.
+type outcome struct {
+	answer json.RawMessage
+	err    error
+}
+
+// begun asks a program a question without waiting for the answer.
+func begun(t *testing.T, h *Host, p Program, question string, v *vendor) <-chan outcome {
+	out := make(chan outcome, 1)
+	go func() {
+		answer, err := h.Run(t.Context(), p, json.RawMessage(question), v)
+		out <- outcome{answer, err}
+	}()
+	return out
+}
+
+func wantAnswer(t *testing.T, o outcome, want string) {
+	t.Helper()
+	if o.err != nil || string(o.answer) != want {
+		t.Fatalf("the answer is %s, error %v; want %s", o.answer, o.err, want)
+	}
+}
+
+func wantReason(t *testing.T, err error, reason Reason, words string) *RunError {
+	t.Helper()
+	var failed *RunError
+	if !errors.As(err, &failed) || failed.Reason != reason || !strings.Contains(failed.Error(), words) {
+		t.Fatalf("the run ended with %v\nwant the reason %s and %q", err, reason, words)
+	}
+	return failed
+}
+
+// serves has the host answer a run of module's, by the program that does nothing else.
+func serves(t *testing.T, h *Host, module string) {
+	t.Helper()
+	answer, err := h.Run(t.Context(), shipped(module, answers), json.RawMessage(`{"n":1}`), newVendor())
+	wantAnswer(t, outcome{answer, err}, `{"protocol":1,"question":{"n":1}}`)
+}
+
+func TestAProgramAnswersItsQuestion(t *testing.T) {
+	h := node(t)
+	serves(t, h, "tracker")
+	serves(t, h, "tracker")
+}
+
+// TWENTY REQUESTS ARE UNDER WAY AT ONCE. None is let through before the last has come,
+// so a program that waited for each would never answer.
+func TestTheRequestsOfOneRunGoSideBySide(t *testing.T) {
+	steps := []step{hear(1)}
+	for n := range 20 {
+		steps = append(steps, say(request(n)))
+	}
+	v := newVendor()
+	run := begun(t, node(t), shipped("tracker", built(append(steps, hear(20), say(`{"answer":20}`))...)), `{}`, v)
+	for range 20 {
+		<-v.came
+	}
+	close(v.pass)
+	wantAnswer(t, <-run, "20")
+}
+
+// WHAT A PROGRAM DOES ENDS ITS OWN RUN. Beside each of these a run of the same program
+// waits for its vendor, in the same process, and still answers.
+func TestAProgramEndsOnlyItsOwnRun(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		does   []step
+		reason Reason
+		words  string
+	}{
+		{"it traps", []step{complain("the index is wrong"), crash}, Crashed, "unreachable"},
+		{"it exits", []step{complain("no key"), exit(3)}, Crashed, "exit code 3"},
+		{"it ends without an answer", nil, Crashed, "it ended without an answer"},
+		{"it says it has none", []step{say(`{"failed":"the key lacks a scope"}`)}, Failed, "the key lacks a scope"},
+		{"it goes round forever", []step{forever}, TooSlow, "more than 200ms"},
+		{"it goes round with a call open", []step{say(request(1)), forever}, TooSlow, "more than 200ms"},
+		{"it sleeps", []step{nap(3_600_000)}, TooSlow, "more than 200ms"},
+		{"it takes all the memory there is", []step{swallow, crash}, Crashed, "unreachable"},
+		{"it calls itself forever", []step{descend}, Crashed, "stack overflow"},
+		{"it prints", []step{say("hello")}, Broke, `it wrote "hello" to standard output`},
+		{"it reads where nothing is owed", []step{hear(1)}, Broke, "it has no call open"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h := node(t)
+			p := shipped("tracker", built(either('b', c.does, asking)))
+			v := newVendor()
+			beside := begun(t, h, p, `"a"`, v)
+			<-v.came
+			worker := h.worker(p)
+			if c.reason == TooSlow {
+				h.limits.own = 200 * time.Millisecond
+			}
+
+			_, err := h.Run(t.Context(), p, json.RawMessage(`"b"`), newVendor())
+			failed := wantReason(t, err, c.reason, c.words)
+			if said := map[string]string{"it traps": "the index is wrong", "it exits": "no key"}[c.name]; failed.Said != said {
+				t.Errorf("it left the words %q, want %q", failed.Said, said)
+			}
+
+			close(v.pass)
+			wantAnswer(t, <-beside, `"asked"`)
+			if h.worker(p) != worker {
+				t.Error("its neighbour's worker was replaced")
+			}
+		})
+	}
+}
+
+// A program that is told there is no more memory can go on: its cap is an answer.
+func TestAProgramIsToldWhenItsMemoryIsUp(t *testing.T) {
+	h := node(t)
+	answer, err := h.Run(t.Context(), shipped("tracker", built(swallow, say(`{"answer":"told"}`))), json.RawMessage(`{}`), newVendor())
+	wantAnswer(t, outcome{answer, err}, `"told"`)
+}
+
+// A WORKER KILLED FROM OUTSIDE takes its runs with it, and no more.
+func TestAWorkerIsKilledFromOutside(t *testing.T) {
+	h := node(t)
+	p := shipped("tracker", asks)
+	v := newVendor()
+	run := begun(t, h, p, `{}`, v)
+	<-v.came
+	if err := syscall.Kill(h.worker(p).pid(), syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	o := <-run
+	wantReason(t, o.err, Lost, "signal: killed")
+	next := newVendor()
+	close(next.pass)
+	answer, err := h.Run(t.Context(), p, json.RawMessage(`{}`), next)
+	wantAnswer(t, outcome{answer, err}, `"asked"`)
+}
+
+// WHATEVER A WORKER SAYS, the engine goes on: a frame that lies ends the process it came
+// from, and the next run has another.
+func TestAWorkerThatLiesIsEnded(t *testing.T) {
+	for what := range lies {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			h := node(t)
+			h.first(false, "lies", what)
+			_, err := h.Run(t.Context(), shipped("tracker", answers), json.RawMessage(`{}`), newVendor())
+			wantReason(t, err, Lost, "its process ended")
+			serves(t, h, "tracker")
+		})
+	}
+}
+
+// INPUT ON ITS WAY ENDS A WAIT. A program's own time can be up while what it waited for
+// is in the pipe, and it then reads on: the engine, which owes it nothing by now, does
+// not take that for a program that waits forever.
+func TestARunIsNotOverWhileItsInputIsOnItsWay(t *testing.T) {
+	h := node(t)
+	p := &process{h: h, i: &installed{Program: Program{Module: "tracker"}}, runs: map[uint64]*run{}, more: make(chan struct{}, 1)}
+	r, err := p.begin(t.Context(), json.RawMessage(`{}`), newVendor(), func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	says := func(on waiting, had uint64) {
+		if err := p.hear(frame{frameWaiting, r.id, waits{on, had}.bytes()}, time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	says(waitingBriefly, 0)
+	if len(p.out) != 2 {
+		t.Fatalf("the engine sent %d frames, want the start and the question", len(p.out))
+	}
+	says(waitingNot, 0)
+	says(waitingForever, 0)
+	if r.isOver() {
+		t.Fatalf("the run ended before it had its question: %v", r.err)
+	}
+	says(waitingForever, 1)
+	wantReason(t, r.err, Broke, "it has no call open")
+	r.end(ending{}, nil)
+}
+
+// A RUN'S OWN TIME STANDS STILL WHILE IT WAITS FOR A CALL, however long that takes, and
+// runs on from where it stood.
+func TestARunSpendsNoneOfItsTimeWaitingForACall(t *testing.T) {
+	h := node(t)
+	synctest.Test(t, func(t *testing.T) {
+		p := &process{h: h, i: &installed{Program: Program{Module: "tracker"}}, runs: map[uint64]*run{}, more: make(chan struct{}, 1)}
+		v := newVendor()
+		r, err := p.begin(t.Context(), json.RawMessage(`{}`), v, func() {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		says := func(kind frameKind, body []byte) {
+			if err := p.hear(frame{kind, r.id, body}, time.Time{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// after waits, and is whether the run is over by then.
+		after := func(d time.Duration) bool { time.Sleep(d); synctest.Wait(); return r.isOver() }
+
+		says(frameWaiting, waits{waitingForever, 0}.bytes())
+		says(frameOutput, []byte(request(1)+"\n"))
+		if after(h.limits.own - time.Second) {
+			t.Fatalf("it had a second left, and ended with %v", r.err)
+		}
+		says(frameWaiting, waits{waitingForever, 1}.bytes())
+		if after(time.Hour) {
+			t.Fatalf("it waited for its vendor, and ended with %v", r.err)
+		}
+		close(v.pass)
+		if after(time.Second / 2) {
+			t.Fatalf("it had half a second left, and ended with %v", r.err)
+		}
+		if !after(time.Second) {
+			t.Fatal("it went on past its time")
+		}
+		wantReason(t, r.err, TooSlow, "more than 10s")
+		r.end(ending{}, nil)
+	})
+}
+
+// A program can wait for an answer and for a time of its own together, as an
+// interpreter's event loop does.
+func TestAProgramWaitsForInputUntilATimeOfItsOwn(t *testing.T) {
+	h, v := node(t), newVendor()
+	p := shipped("tracker", built(hear(1), say(request(1)), watch(1), watch(3_600_000), hear(1), say(`{"answer":"both"}`)))
+	run := begun(t, h, p, `{}`, v)
+	eventually(t, "the program's own time to be up", func() bool { return len(v.logged()) == 1 })
+	close(v.pass)
+	wantAnswer(t, <-run, `"both"`)
+	if got := v.logged(); !slices.Equal(got, []string{"1", "2"}) {
+		t.Errorf("of the two it waited for it had %v, want its time alone and then both", got)
+	}
+}
+
+// A run's memory is the machine's again once it ends: a worker that has had a hundred
+// of the largest holds what it did before them.
+func TestAWorkerKeepsNothingOfARun(t *testing.T) {
+	h := node(t)
+	p := shipped("tracker", built(swallow, say(`{"answer":1}`)))
+	for range 100 {
+		answer, err := h.Run(t.Context(), p, json.RawMessage(`{}`), newVendor())
+		wantAnswer(t, outcome{answer, err}, `1`)
+	}
+	worker := h.worker(p)
+	is, err := footprintOf(worker.pid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if is.resident > worker.charge+h.limits.memory {
+		t.Errorf("it holds %d MiB after its runs and held %d MiB before them", is.resident>>20, worker.charge>>20)
+	}
+}
+
+// Closing a host ends every run, and it starts none after.
+func TestAClosedHostRunsNothing(t *testing.T) {
+	h, v := node(t), newVendor()
+	p := shipped("tracker", asks)
+	run := begun(t, h, p, `{}`, v)
+	<-v.came
+	h.Close()
+	if o := <-run; !errors.Is(o.err, ErrClosed) {
+		t.Errorf("the run under way ended with %v, want %v", o.err, ErrClosed)
+	}
+	if _, err := h.Run(t.Context(), p, json.RawMessage(`{}`), v); !errors.Is(err, ErrClosed) {
+		t.Errorf("a run after it ended with %v, want %v", err, ErrClosed)
+	}
+}
+
+// A caller that goes away leaves nothing behind, whether its run waited for its turn or
+// for its vendor.
+func TestACallerGoesAway(t *testing.T) {
+	h, v := node(t, func(l *limits) { l.each = 1 }), newVendor()
+	p := shipped("tracker", asks)
+	comes := func() (leave func(), left <-chan error) {
+		ctx, leave := context.WithCancel(t.Context())
+		ended := make(chan error, 1)
+		go func() {
+			_, err := h.Run(ctx, p, json.RawMessage(`{}`), v)
+			ended <- err
+		}()
+		return leave, ended
+	}
+	leaves, first := comes()
+	<-v.came
+	goes, second := comes()
+	h.queued(t, 1)
+	goes()
+	if err := <-second; !errors.Is(err, context.Canceled) {
+		t.Errorf("the run that waited for its turn ended with %v, want %v", err, context.Canceled)
+	}
+	leaves()
+	if err := <-first; !errors.Is(err, context.Canceled) {
+		t.Errorf("the run that waited for its vendor ended with %v, want %v", err, context.Canceled)
+	}
+	close(v.pass)
+	answer, err := h.Run(t.Context(), p, json.RawMessage(`{}`), v)
+	wantAnswer(t, outcome{answer, err}, `"asked"`)
+}

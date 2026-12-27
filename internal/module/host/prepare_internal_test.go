@@ -1,0 +1,253 @@
+package host
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/module/host/protocol"
+)
+
+// alone is a host with a folder of its own, for a case that counts compiles or damages
+// what one left.
+func alone(t *testing.T, change ...func(*limits)) *Host {
+	h := node(t, change...)
+	h.dir = filepath.Join(t.TempDir(), "programs")
+	return h
+}
+
+// A FILE THAT IS NO PROGRAM is refused before anything runs, in words for whoever
+// built it.
+func TestAProgramThatCouldNeverRun(t *testing.T) {
+	const i32 = 0x7f
+	nothing := section(1, list(signature(nil, 0)))
+	start := join(section(3, list(u(0))), section(5, list([]byte{0, 1})))
+	starts := section(7, list(exported("_start", 0, 0), exported("memory", 2, 0)))
+	body := section(10, list(function(0, nil)))
+	for _, c := range []struct {
+		name, words string
+		wasm        []byte
+	}{
+		{"it is something else", "does not compile", []byte("#!/bin/sh\n")},
+		{"it is a component", "is a WebAssembly component", []byte("\x00asm\x0d\x00\x01\x00")},
+		{"it is a library", "is a library", module(nothing, start, section(7, list(exported("memory", 2, 0))), body)},
+		{"it keeps its memory to itself", "is a library", module(nothing, start, section(7, list(exported("_start", 0, 0))), body)},
+		{"it needs another host", `needs the function log of env`, module(nothing,
+			section(2, list(imported("env", "log", 0))), start,
+			section(7, list(exported("_start", 0, 1), exported("memory", 2, 0))), body)},
+		{"it needs what WASI does not have", "needs the function sock_open of wasi_snapshot_preview1", module(nothing,
+			section(2, list(imported("wasi_snapshot_preview1", "sock_open", 0))), start,
+			section(7, list(exported("_start", 0, 1), exported("memory", 2, 0))), body)},
+		{"it wants more memory than a run may have", "does not compile", module(nothing,
+			section(3, list(u(0))), section(5, list(join([]byte{0}, u(memoryCap/page+1)))), starts, body)},
+		{"its code is wrong", "does not compile", module(section(1, list(signature(nil, 0))), start, starts,
+			section(10, list(function(0, []byte{i32}))))},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			err := node(t).Prepare(t.Context(), shipped("tracker", c.wasm))
+			wantReason(t, err, Unloadable, c.words)
+		})
+	}
+}
+
+func TestAProgramIsHeldToWhatItWasInstalledAs(t *testing.T) {
+	h := alone(t)
+	p := shipped("tracker", answers)
+
+	other := p
+	other.Open = shipped("tracker", asks).Open
+	if err := h.Prepare(t.Context(), other); err == nil || !strings.Contains(err.Error(), p.SHA256) {
+		t.Errorf("another file than the one installed was taken: %v", err)
+	}
+	later := p
+	later.Protocol = protocol.Version + 1
+	wantReason(t, h.Prepare(t.Context(), later), Unloadable, "speaks version 2 of the protocol, and this engine speaks version 1")
+
+	large := p
+	large.Open = func(context.Context) (io.ReadCloser, error) { return io.NopCloser(nulls{}), nil }
+	wantReason(t, h.Prepare(t.Context(), large), Unloadable, "larger than 64 MiB")
+
+	for _, none := range []Program{{Module: "tracker", SHA256: p.SHA256, Protocol: 1}, {SHA256: p.SHA256, Protocol: 1, Open: p.Open},
+		{Module: "tracker", SHA256: "../" + p.SHA256[3:], Protocol: 1, Open: p.Open}} {
+		if err := h.Prepare(t.Context(), none); err == nil {
+			t.Errorf("a program was taken without a part of what it needs: %+v", none)
+		}
+	}
+	// The last is what is remembered: a file that is too large is not fetched again
+	// for each run.
+	wantReason(t, h.Prepare(t.Context(), p), Unloadable, "larger than 64 MiB")
+}
+
+// nulls is a file without an end.
+type nulls struct{}
+
+func (nulls) Read(p []byte) (int, error) { clear(p); return len(p), nil }
+
+// A COMPILE THAT HANGS IS ENDED, and its program is not tried again for a while: a
+// node does not spend its time on one that never compiles.
+func TestACompileThatHangs(t *testing.T) {
+	h := alone(t, func(l *limits) { l.compiling = 100 * time.Millisecond })
+	started := h.first(true, "hangs")
+	p := shipped("tracker", answers)
+	for range 2 {
+		_, err := h.Run(t.Context(), p, json.RawMessage(`{}`), newVendor())
+		wantReason(t, err, Unloadable, "not compiled within 100ms")
+	}
+	if n := started.Load(); n != 1 {
+		t.Errorf("it was compiled %d times, want once", n)
+	}
+	// Meanwhile another module's program is prepared and runs.
+	h.limits.compiling = time.Minute
+	serves(t, h, "docs")
+
+	h.tried(p)
+	serves(t, h, "tracker")
+}
+
+// WHAT IS KEPT OF A PROGRAM CAN BE DAMAGED OR TAKEN AWAY, and the next worker's first run
+// then brings it back, as often as that happens.
+func TestAProgramIsBroughtBack(t *testing.T) {
+	compiled := func(t *testing.T, dir string) string {
+		t.Helper()
+		found, err := filepath.Glob(filepath.Join(dir, "wazero-*", "*"))
+		if err != nil || len(found) != 1 {
+			t.Fatalf("the compiled forms in its folder are %v (%v), want one", found, err)
+		}
+		return found[0]
+	}
+	damage := func(t *testing.T, path string) {
+		t.Helper()
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b[len(b)/2] ^= 0xff
+		if err := os.WriteFile(path, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for what, do := range map[string]func(t *testing.T, dir string){
+		"its compiled form is damaged": func(t *testing.T, dir string) { damage(t, compiled(t, dir)) },
+		"its compiled form is gone": func(t *testing.T, dir string) {
+			if err := os.Remove(compiled(t, dir)); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"its file is damaged": func(t *testing.T, dir string) { damage(t, filepath.Join(dir, programFile)) },
+		"its folder is gone": func(t *testing.T, dir string) {
+			if err := os.RemoveAll(dir); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			h := alone(t)
+			p := shipped("tracker", answers)
+			if err := h.Prepare(t.Context(), p); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				do(t, h.folder(p))
+				serves(t, h, "tracker")
+				i := h.installed(p)
+				h.mu.Lock()
+				h.end(i, errIdle)
+				h.mu.Unlock()
+			}
+		})
+	}
+}
+
+// A PROGRAM THAT NEVER LOADS is prepared from nothing once, and then not tried for a
+// while: a compile for each event a module hears would take a node's processors for
+// nothing.
+func TestAProgramThatNeverLoads(t *testing.T) {
+	h := alone(t)
+	var compiles, workers atomic.Int32
+	broken := true
+	h.command = func(args []string) *exec.Cmd {
+		if slices.Contains(args, "-compile=true") {
+			compiles.Add(1)
+		} else if workers.Add(1); broken {
+			return exec.Command(os.Args[0], "ends")
+		}
+		return workerProcess(args)
+	}
+	p := shipped("tracker", answers)
+	for range 3 {
+		_, err := h.Run(t.Context(), p, json.RawMessage(`{}`), newVendor())
+		wantReason(t, err, Unloadable, "exit status 0")
+	}
+	if c, w := compiles.Load(), workers.Load(); c != 2 || w != 2 {
+		t.Errorf("it was compiled %d times and started %d times, want each twice", c, w)
+	}
+	broken = false
+	h.tried(p)
+	serves(t, h, "tracker")
+}
+
+// tried has the time be up for which p is not tried again.
+func (h *Host) tried(p Program) {
+	i := h.installed(p)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	i.prepared.until = time.Now()
+}
+
+// A folder everybody can write to is not where programs are kept: what is in it runs.
+func TestAFolderOthersWriteToIsRefused(t *testing.T) {
+	h := alone(t)
+	if err := os.MkdirAll(h.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(h.dir, 0o777); err != nil { //nolint:gosec // what the case is about
+		t.Fatal(err)
+	}
+	err := h.Prepare(t.Context(), shipped("tracker", answers))
+	if err == nil || !strings.Contains(err.Error(), "that not everybody writes to") {
+		t.Fatalf("a folder anybody writes to was taken: %v", err)
+	}
+	if failed := (*RunError)(nil); errors.As(err, &failed) {
+		t.Errorf("the node's fault is told as the program's: %v", err)
+	}
+}
+
+// A program nothing has started for a month and more is dropped, and one that has been
+// is kept.
+func TestUnusedProgramsAreDropped(t *testing.T) {
+	h := alone(t)
+	old, used := shipped("old", answers), shipped("used", asks)
+	for _, p := range []Program{old, used} {
+		if err := h.Prepare(t.Context(), p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	long := time.Now().Add(-keep - time.Hour)
+	for _, p := range []Program{old, used} {
+		if err := os.Chtimes(h.folder(p), long, long); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v := newVendor()
+	close(v.pass)
+	answer, err := h.Run(t.Context(), used, json.RawMessage(`{}`), v)
+	wantAnswer(t, outcome{answer, err}, `"asked"`)
+	h.sweep()
+	if _, err := os.Stat(h.folder(old)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a program nothing uses is still there (%v)", err)
+	}
+	if _, err := os.Stat(h.folder(used)); err != nil {
+		t.Errorf("a program that is used was dropped: %v", err)
+	}
+}
