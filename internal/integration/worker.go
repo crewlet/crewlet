@@ -193,9 +193,7 @@ func Reject(err error, status int) error {
 // made it. Three reconcilers had "was refused" written into the sentence, so
 // every other way a check can fail — a 404 from a path this build got wrong, a
 // 500, a timeout, a name that does not resolve — reported a working credential
-// as rejected and sent an operator to rotate a key that was fine. Exactly that
-// happened: Datadog's verify call named a route that does not exist, answered
-// 404, and the pass reported the organization credentials refused.
+// as rejected and sent an operator to rotate a key that was fine.
 //
 // Pass the error AFTER [Reject] has classified it; the wording follows the
 // classification rather than guessing at it a second time.
@@ -270,6 +268,19 @@ type Registration struct {
 	// that comes from [Options.Connections]. Its row carries it, so the row is
 	// known for a connection's once the connection is gone ([State.Module]).
 	Module string
+
+	// Ingress says who keeps that connection's address current, as [Kind.Ingress]
+	// does for a surface this build has itself. Empty is a module that can't be read
+	// now, and its row keeps the address it has.
+	Ingress Ingress
+}
+
+// ingress is who keeps the address of kind, the surface r is for.
+func (r Registration) ingress(kind Kind) Ingress {
+	if r.Module != "" {
+		return r.Ingress
+	}
+	return kind.Ingress()
 }
 
 // DutyFunc claims the single-owner reconcile duty for one tick.
@@ -340,20 +351,6 @@ type Options struct {
 	// "moved".
 	Endpoint func() string
 
-	// Registration reports the NAME this surface's registration is held
-	// under at the third-party app right now, for a surface where the
-	// address is not enough to find it again.
-	//
-	// Datadog is the case: a webhook definition is addressed by a live config
-	// name and Datadog serves no listing (a GET on the collection answers
-	// 405), so a renamed field orphans the first definition for good.
-	//
-	// Compared with what was recorded, so the orphan is REPORTED, not
-	// deleted: monitors still naming it deliver correctly, and removing it
-	// would silence exactly those. Empty for a kind with no such name; nil
-	// leaves every row's field empty.
-	Registration func(Kind) string
-
 	// SettledInterval is how long a CONVERGED surface is trusted before it
 	// is read back, as the applied revision holds it right now.
 	//
@@ -387,21 +384,20 @@ type Options struct {
 // identities for one agent and the engine records whichever wrote last, which
 // is not a state any later pass can detect or repair.
 type Worker struct {
-	surfaces     []Registration
-	connections  func(recorded []State) []Registration
-	store        Store
-	schedule     Schedule
-	claim        DutyFunc
-	guard        Guard
-	admits       AdmitsFunc
-	configured   func(Kind) bool
-	endpoint     func() string
-	registration func(Kind) string
-	settled      func() time.Duration
-	interval     time.Duration
-	spread       func(time.Duration) time.Duration
-	settle       time.Duration
-	now          func() time.Time
+	surfaces    []Registration
+	connections func(recorded []State) []Registration
+	store       Store
+	schedule    Schedule
+	claim       DutyFunc
+	guard       Guard
+	admits      AdmitsFunc
+	configured  func(Kind) bool
+	endpoint    func() string
+	settled     func() time.Duration
+	interval    time.Duration
+	spread      func(time.Duration) time.Duration
+	settle      time.Duration
+	now         func() time.Time
 
 	// wake carries a config apply to the loop, so the tick that
 	// reconsiders comes now rather than at the end of the cadence. Buffered
@@ -589,13 +585,12 @@ func New(opts Options) (*Worker, error) {
 	return &Worker{
 		surfaces: surfaces, connections: opts.Connections, store: opts.Store,
 		schedule: opts.Schedule.WithDefaults(), claim: opts.ClaimDuty,
-		guard:        opts.Guard,
-		admits:       opts.Admits,
-		configured:   opts.Configured,
-		endpoint:     opts.Endpoint,
-		registration: opts.Registration,
-		settled:      opts.SettledInterval,
-		interval:     interval, settle: settle, now: now, spread: spread,
+		guard:      opts.Guard,
+		admits:     opts.Admits,
+		configured: opts.Configured,
+		endpoint:   opts.Endpoint,
+		settled:    opts.SettledInterval,
+		interval:   interval, settle: settle, now: now, spread: spread,
 		wake: make(chan struct{}, 1),
 	}, nil
 }
@@ -1051,16 +1046,6 @@ func (w *Worker) currentEndpoint() string {
 	return w.endpoint()
 }
 
-// currentRegistration is the name this surface's registration is held under
-// right now, or empty where the question does not apply or this node cannot
-// say.
-func (w *Worker) currentRegistration(kind Kind) string {
-	if w.registration == nil {
-		return ""
-	}
-	return w.registration(kind)
-}
-
 // reconcile runs one surface and records what it found.
 //
 // Both halves run under the guard [Worker.visit] holds, which is what makes
@@ -1076,14 +1061,9 @@ func (w *Worker) reconcile(
 	// keeps behind that deadline is what the write actually gets to use.
 	findings, err := reg.Reconciler.Reconcile(bounded)
 
-	// WHAT THE REGISTRATION IS HELD UNDER, taken BEFORE the fold because
-	// the orphan a rename leaves behind is a finding like any other and has
-	// to be classified with the rest. See [StampRegistration].
-	findings = append(findings, StampRegistration(&state, w.currentRegistration(kind))...)
-
 	// THE FOLD IS integration.Observe, shared with the pass an operator
 	// runs from the dashboard: a status row must not depend on which
-	// surface produced it. It carries the field stamped above through.
+	// surface produced it.
 	LogWhole(ctx, kind, findings, err)
 	state, forget := Observe(state, kind, findings, err, now)
 	state.Module = reg.Module
@@ -1093,7 +1073,7 @@ func (w *Worker) reconcile(
 	// against the base it was given. Which surfaces that applies to is
 	// [StampEndpoint]'s to decide, because the dashboard's pass writes these
 	// same rows and the two must not disagree.
-	StampEndpoint(&state, kind, w.currentEndpoint())
+	StampEndpoint(&state, reg.ingress(kind), w.currentEndpoint())
 	switch {
 	case forget:
 		// AND IT IS NOT ASKED AGAIN until the company document moves.
@@ -1145,7 +1125,7 @@ func (w *Worker) scheduleNow() Schedule {
 // StampEndpoint records the address a pass ran against, where that pass is
 // what keeps the address current.
 //
-// THREE-WAY on [Kind.Ingress]: IngressEngine (a pass registers the delivery,
+// THREE-WAY on who keeps it: IngressEngine (a pass registers the delivery,
 // so the address it ran against is the registered one) stamps; IngressNone
 // (nothing delivers) records none, or it would become an unactionable false
 // alarm once the base moved; IngressOperator (a person typed it at the app)
@@ -1153,38 +1133,14 @@ func (w *Worker) scheduleNow() Schedule {
 //
 // EXPORTED because two writers share these rows, the loop's tick and an
 // operator's dashboard pass, and the rule must not differ between them.
-func StampEndpoint(state *State, kind Kind, current string) {
-	if kind.Ingress() == IngressEngine {
+func StampEndpoint(state *State, by Ingress, current string) {
+	switch by {
+	case IngressEngine:
 		state.Endpoint = current
+	case IngressNone:
+		// A module's next version may take no events any more.
+		state.Endpoint = ""
 	}
-}
-
-// StampRegistration records the name this surface's registration is now held
-// under, and reports the one the previous name left behind.
-//
-// A NAME IS NOT AN ADDRESS, hence separate from [StampEndpoint]: changing a
-// name (Datadog's webhook definition) creates a second registration and
-// abandons the first, which keeps delivering for monitors still naming it.
-// SO IT IS REPORTED, NEVER DELETED: removal would silence them, and Datadog
-// serves no listing to find it again. The advisory is the operator's only way
-// to learn it exists. EXPORTED for [StampEndpoint]'s reason.
-func StampRegistration(state *State, current string) []Finding {
-	previous := state.Registration
-	state.Registration = current
-	if previous == "" || current == "" || previous == current {
-		return nil
-	}
-	return []Finding{{
-		Kind:    FindingRegistrationOrphaned,
-		Subject: previous,
-		Title:   "An old registration is still delivering",
-		Detail: fmt.Sprintf(
-			"this engine registered %q and now registers %q. %q is still "+
-				"there, unmanaged, and keeps delivering, so it was not removed",
-			previous, current, previous),
-		Remedy: fmt.Sprintf("Repoint anything naming %q at %q, then delete %q "+
-			"at the third-party app", previous, current, previous),
-	}}
 }
 
 // forgetDeparted drops the row of a TEARDOWN-ONLY surface the company

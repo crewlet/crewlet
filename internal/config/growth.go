@@ -396,9 +396,9 @@ func checkGrowthConnections(p *problems, here Path, ids []string) {
 }
 
 // validateGrowth holds every growth block to the framework's rules: its
-// approvers are people, its caps are amounts, its credential variables are
-// named at its own fields alone, and no vendor's own MCP server runs beside
-// it.
+// approvers are people, as a module's connection's are, its caps are amounts, its
+// credential variables are named at its own fields alone, and no vendor's own MCP
+// server runs beside it.
 func (c *Company) validateGrowth() error {
 	var p problems
 	humans := map[string]bool{}
@@ -407,10 +407,10 @@ func (c *Company) validateGrowth() error {
 			humans[role.IdentityKey()] = true
 		}
 	}
-	for _, b := range c.Integrations.growthBlocks() {
+	approvers := func(path Path, handles []string) {
 		seen := map[string]bool{}
-		for i, handle := range b.block.GrowthApprovers() {
-			here := idx(at(b.path, "approvers"), i)
+		for i, handle := range handles {
+			here := idx(at(path, "approvers"), i)
 			switch {
 			case !humans[handle]:
 				p.add(here, ErrUnknownValue, "%q is not a person's seat; only people are asked about "+
@@ -420,7 +420,13 @@ func (c *Company) validateGrowth() error {
 			}
 			seen[handle] = true
 		}
+	}
+	for _, b := range c.Integrations.growthBlocks() {
+		approvers(b.path, b.block.GrowthApprovers())
 		b.block.GrowthSpend().validate(&p, at(b.path, "spend"))
+	}
+	for _, name := range c.Connections() {
+		approvers(entry(field("integrations"), name), c.Integrations.Connections[name].Approvers)
 	}
 	c.checkGrowthCredentials(&p)
 	c.checkRefusedServers(&p)

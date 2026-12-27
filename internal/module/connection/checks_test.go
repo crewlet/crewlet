@@ -75,7 +75,7 @@ func checksOf(t *testing.T, d *checkDesk) connection.Checks {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return c.Checks(sender, nil, read)
+	return c.Checks(sender, nil, read, nil)
 }
 
 // A CHECK ASKS ABOUT THE COMPANY'S OWN: what a person wrote in the settings is
@@ -235,7 +235,7 @@ func TestAModulesProgramSaysWhetherItsCheckMayBeMade(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			checks := l.Checks(l.pass.Sender, asker, l.kept.read)
+			checks := l.Checks(l.pass.Sender, asker, l.kept.read, nil)
 			for range 2 {
 				if ok, err := checks.Prober.Holds(t.Context(), "queue"); ok != c.offers || (err != nil) != (c.fails != nil) {
 					t.Errorf("it is offered: %v, %v", ok, err)

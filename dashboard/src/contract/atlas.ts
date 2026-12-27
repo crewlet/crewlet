@@ -66,7 +66,6 @@ export type AtlasVendor =
   | "cloudflare"
   | "datadog"
   | "digitalocean"
-  | "expo"
   | "github"
   | "gitlab"
   | "gitlet"
@@ -259,6 +258,9 @@ export interface AtlasRead {
   withheld: number;
   /** What people call each vendor that is an installed module's, by its word. */
   vendor_titles: Readonly<Record<string, string>>;
+  /** What people call each connection to an installed module, by the name of a
+   *  source whose kind is `integration`. */
+  source_titles: Readonly<Record<string, string>>;
 }
 
 /** Who answers for an entry (`atlas.Owner`): a seat by its handle or a unit
@@ -603,6 +605,9 @@ export interface AtlasSourceScope {
 export interface AtlasSourceStanding {
   kind: string;
   state: AtlasSourceState;
+  /** What people call a connection to an installed module, absent for the
+   *  engine's own sources. */
+  title?: string;
   last_attempt_at?: string;
   last_complete_at?: string;
   entries: number;
@@ -737,7 +742,6 @@ export const ATLAS_FACT_SPECS = {
       "cloudflare",
       "datadog",
       "digitalocean",
-      "expo",
       "github",
       "gitlab",
       "gitlet",

@@ -37,7 +37,7 @@ func adaAtDesk(t *testing.T, e *Engine) seataccess.LaneAnswer {
 	company := e.Company()
 	api := e.SeatAccessAPI(func(context.Context) (*config.Company, string, error) {
 		return company.Config, "rev-1", nil
-	}, nil, func() bool { return false })
+	}, func() bool { return false })
 	synced := make(chan struct{})
 	if err := api.Sync(t.Context(), setupapi.AccessSync{
 		Kind: "desk", Handles: []string{"ada"}, AfterSave: true, By: testParty, Then: func(context.Context) { close(synced) },
@@ -49,6 +49,8 @@ func adaAtDesk(t *testing.T, e *Engine) seataccess.LaneAnswer {
 	case <-time.After(30 * time.Second): //fixedwait:liveness
 		t.Fatal("the sync of a save never ran")
 	}
+	// THE FOLLOW-UP'S END IS NOT THE SYNC'S: the desk reads as syncing until it has returned.
+	eventually(t, "the desk stops reading as syncing", func() bool { return !syncingNow(api, "desk") })
 	answer, err := api.Answer(t.Context(), setupapi.AccessQuery{Kind: "desk", Company: company.Config, Roster: company.Org})
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +138,7 @@ func TestAConnectionsPassLooksAfterItsAgents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reads, _ := e.seatReads(t.Context(), "desk").(connection.Reads); reads.Sender != by.caller {
+	if reads, _ := e.seatReads(t.Context(), "desk", e.Company().Config).(connection.Reads); reads.Sender != by.caller {
 		t.Error("a sync a person starts has a sender of its own, which knows of no wait the vendor asked for")
 	}
 

@@ -41,9 +41,7 @@ import (
 	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/cloudflare"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/envref"
-	"github.com/crewlet/crewlet/internal/expo"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/googleplay"
@@ -64,8 +62,9 @@ type Deps struct {
 	// none.
 	Atlas func(ctx context.Context) (AtlasValues, error)
 	// Connections are what the company's connections to installed modules let a
-	// check look at, by the connection's name.
-	Connections map[string]connection.Checks
+	// check look at, by the connection's name, with what each has on the atlas.
+	// Nil is none.
+	Connections func(on map[string]connection.OnAtlas) map[string]connection.Checks
 }
 
 // AtlasValues are the company's targets the atlas holds, each taken from an
@@ -73,14 +72,15 @@ type Deps struct {
 type AtlasValues struct {
 	// Repos are GitHub repositories as owner/name.
 	Repos []string
-	// ExpoProjects are Expo project slugs.
-	ExpoProjects []string
 	// Zones are Cloudflare zones.
 	Zones []string
-	// Monitors are Datadog monitor ids.
-	Monitors []string
 	// Addresses are public host names a vendor serves the company at.
 	Addresses []string
+	// Connections are the entries each connection to a module has there.
+	Connections map[string]connection.OnAtlas
+	// Domains are zones a connection's vendor says are the company's: a check
+	// may ask a public address under one, as under one of Zones.
+	Domains []string
 }
 
 // Person is the authority of a person's plan: the company's credentials only.
@@ -100,11 +100,11 @@ type Reads struct {
 // probe offered is one its prober's credential holds. An error is the atlas
 // read failing.
 func For(ctx context.Context, c *config.Company, env *config.Resolver, seat string, d Deps) (Reads, error) {
-	r, err := open(ctx, c, env, seat, d)
+	r, all, err := open(ctx, c, env, seat, d)
 	if err != nil {
 		return Reads{}, err
 	}
-	r.Probes = held(ctx, r.Probers, declared(d))
+	r.Probes = held(ctx, r.Probers, all)
 	r.Bounds.Probes = r.Probes
 	return r, nil
 }
@@ -113,11 +113,11 @@ func For(ctx context.Context, c *config.Company, env *config.Resolver, seat stri
 // every probe of an integration with a prober, asking none whether it holds
 // the read.
 func ForRuns(ctx context.Context, c *config.Company, env *config.Resolver, seat string, d Deps) (Reads, error) {
-	r, err := open(ctx, c, env, seat, d)
+	r, all, err := open(ctx, c, env, seat, d)
 	if err != nil {
 		return Reads{}, err
 	}
-	for _, p := range declared(d) {
+	for _, p := range all {
 		if r.Probers[p.Integration] != nil {
 			r.Probes = append(r.Probes, p)
 		}
@@ -126,8 +126,9 @@ func ForRuns(ctx context.Context, c *config.Company, env *config.Resolver, seat 
 	return r, nil
 }
 
-// open builds the probers and the bounds but the probes.
-func open(ctx context.Context, c *config.Company, env *config.Resolver, seat string, d Deps) (Reads, error) {
+// open builds the probers and the bounds but the probes, and beside them every probe
+// that is declared.
+func open(ctx context.Context, c *config.Company, env *config.Resolver, seat string, d Deps) (Reads, check.Probes, error) {
 	if c == nil {
 		c = &config.Company{}
 	}
@@ -135,32 +136,37 @@ func open(ctx context.Context, c *config.Company, env *config.Resolver, seat str
 	if d.Atlas != nil {
 		var err error
 		if held, err = d.Atlas(ctx); err != nil {
-			return Reads{}, fmt.Errorf("check/reads: read the company's targets from the atlas: %w", err)
+			return Reads{}, nil, fmt.Errorf("check/reads: read the company's targets from the atlas: %w", err)
 		}
 	}
+	var connected map[string]connection.Checks
+	if d.Connections != nil {
+		connected = d.Connections(held.Connections)
+	}
 	values := valuesOf(c, env, seat, held)
-	for name, of := range d.Connections {
-		values[name] = of.Values
+	probers := probersOf(ctx, c, env, seat, d)
+	for name, of := range connected {
+		values[name], probers[name] = of.Values, of.Prober
 	}
 	return Reads{
-		Probers: probersOf(ctx, c, env, seat, d),
+		Probers: probers,
 		Bounds: check.Bounds{
 			Values: values,
-			Hosts:  check.HostsOf(c, held.Zones, held.Addresses),
+			Hosts:  check.HostsOf(c, slices.Concat(held.Zones, held.Domains), held.Addresses),
 		},
-	}, nil
+	}, declared(connected), nil
 }
 
 // declared is every integration's declared probes and every connection's, an
 // integration's together.
-func declared(d Deps) check.Probes {
+func declared(connected map[string]connection.Checks) check.Probes {
 	var out check.Probes
-	for _, ps := range []check.Probes{github.Probes(), googleplay.Probes(), googlecloud.Probes(), expo.Probes(),
-		cloudflare.Probes(), datadog.Probes()} {
+	for _, ps := range []check.Probes{github.Probes(), googleplay.Probes(), googlecloud.Probes(),
+		cloudflare.Probes()} {
 		out = append(out, ps...)
 	}
-	for _, name := range slices.Sorted(maps.Keys(d.Connections)) {
-		out = append(out, d.Connections[name].Probes...)
+	for _, name := range slices.Sorted(maps.Keys(connected)) {
+		out = append(out, connected[name].Probes...)
 	}
 	return out
 }
@@ -218,9 +224,7 @@ func probersOf(ctx context.Context, c *config.Company, env *config.Resolver, sea
 		}
 	}
 	add(integration.KindGitHub, func() (check.Prober, error) { return github.NewProber(c, env, d.HTTP) })
-	add(integration.KindExpo, func() (check.Prober, error) { return expo.NewProber(c, env, d.HTTP) })
 	add(integration.KindCloudflare, func() (check.Prober, error) { return cloudflare.NewProber(c, env, d.HTTP) })
-	add(integration.KindDatadog, func() (check.Prober, error) { return datadog.NewProber(c, env, d.HTTP) })
 	add(integration.KindGoogleCloud, func() (check.Prober, error) {
 		client, err := googlecloud.ClientFor(c, env, d.HTTP)
 		if err != nil {
@@ -234,9 +238,6 @@ func probersOf(ctx context.Context, c *config.Company, env *config.Resolver, sea
 			as = googleplay.AsReader()
 		}
 		out[string(integration.KindGooglePlay)] = googleplay.NewProber(d.GooglePlay, as)
-	}
-	for name, of := range d.Connections {
-		out[name] = of.Prober
 	}
 	return out
 }
@@ -276,9 +277,7 @@ func valuesOf(c *config.Company, env *config.Resolver, seat string, a AtlasValue
 	put(integration.KindGitHub, "repo", repos, a.Repos)
 	put(integration.KindGooglePlay, "app", apps, seatApps(c, seat))
 	put(integration.KindGoogleCloud, "project", preparedProjects(c, env))
-	put(integration.KindExpo, "project", a.ExpoProjects)
 	put(integration.KindCloudflare, "zone", zones, a.Zones)
-	put(integration.KindDatadog, "monitor", a.Monitors)
 	return out
 }
 

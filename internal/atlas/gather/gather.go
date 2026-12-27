@@ -177,6 +177,10 @@ type Answer struct {
 	// module's ([derive.Settings.VendorTitles]).
 	VendorTitles map[atlas.Vendor]string `json:"vendor_titles"`
 
+	// SourceTitles is how people call each connection to one, by the name its
+	// claims are in ([derive.Settings.SourceTitles]).
+	SourceTitles map[string]string `json:"source_titles"`
+
 	// Recorded is every live claim the log answered, folded into View, for a
 	// caller that decides on one the view does not show (a person's "not the
 	// same"), and RecordedAt where that answer is current through. Never
@@ -207,7 +211,8 @@ var ErrNoSource = errors.New("not served here, or not readable by this reader")
 func Read(ctx context.Context, src Sources, req Request) Answer {
 	settings := derive.FromSettings(req.Company, req.Revision, req.Deployment)
 	var derived []derive.Derived
-	answer := Answer{Revision: req.Revision, Clock: req.Clock, VendorTitles: settings.VendorTitles()}
+	answer := Answer{Revision: req.Revision, Clock: req.Clock, VendorTitles: settings.VendorTitles(),
+		SourceTitles: settings.SourceTitles()}
 	take := func(d derive.Derived) {
 		derived = append(derived, d)
 		answer.Withheld = append(answer.Withheld, d.Withheld...)

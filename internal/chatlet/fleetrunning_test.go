@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -308,7 +309,7 @@ func beforeATrim(w *fleetWorld, a, b *fleetNode) {
 // WHERE THE FLOOR CAN'T BE READ nobody is sent to evict a node: that is refused until it can, and the log's first
 // record alone says nothing of it. Once it can, the way that is named is taken.
 //
-// Mutation: go by the log's first record alone.
+// Mutations: go by the log's first record alone; ask for another try where the trim's row is damaged, which stays so.
 func TestNobodyIsSentToEvictWhereTheFloorCantBeRead(t *testing.T) {
 	t.Parallel()
 	w := newFleetWorld(t, "a", "b")
@@ -320,15 +321,19 @@ func TestNobodyIsSentToEvictWhereTheFloorCantBeRead(t *testing.T) {
 	b.sync()
 	beforeATrim(w, a, b)
 	a.sync()
-	w.runs, w.floorUnread = map[string]bool{"a": true, "b": true}, true
-	for _, force := range []bool{false, true} {
-		err := a.reanchors(force)
-		if err == nil || !strings.Contains(err.Error(), "nothing says which node can still write an eviction") ||
-			strings.Contains(err.Error(), "retention evict") {
-			w.fails("a says %v (force %v), want that nobody can tell who can evict", err, force)
+	w.runs = map[string]bool{"a": true, "b": true}
+	for unread, next := range map[error]string{coord.ErrUnavailable: "write an eviction there. Ask again in a minute.",
+		coord.ErrFloorUnreadable: "is damaged and stays so until its key is removed"} {
+		w.floorUnread = unread
+		for _, force := range []bool{false, true} {
+			err := a.reanchors(force)
+			if err == nil || !strings.Contains(err.Error(), "nothing says which node can still write an eviction") ||
+				!strings.Contains(err.Error(), next) || strings.Contains(err.Error(), "retention evict") {
+				w.fails("a says %v (force %v), want that nobody can tell who can evict, and %q", err, force, next)
+			}
 		}
 	}
-	w.floorUnread = false
+	w.floorUnread = nil
 	if err := w.goOnTogether(a); err != nil {
 		w.fails("no way on is named: %v", err)
 	}
@@ -595,12 +600,12 @@ func TestAPeerOfWhomTheLogHoldsAWordIsEvictedBelowTheFloor(t *testing.T) {
 				strings.Contains(err.Error(), none) != tc.another {
 				w.fails("a says %v, want the eviction of b, and that c can't be evicted there: %v", err, tc.another)
 			}
-			w.floorUnread = true
+			w.floorUnread = coord.ErrUnavailable
 			again := "Ask again in a minute, before you evict one"
 			if err := a.reanchors(true); err == nil || strings.Contains(err.Error(), again) != tc.another {
 				w.fails("a says %v with no floor read, want %q only for a peer that asks for one: %v", err, again, tc.another)
 			}
-			w.floorUnread = false
+			w.floorUnread = nil
 			a.takes("b", false)
 			if tc.another {
 				a.refusedGate("c", statelog.ReasonBehind)

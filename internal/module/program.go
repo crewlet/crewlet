@@ -237,19 +237,19 @@ func originOf(u *url.URL) origin {
 func (d *Definition) Reaches(u *url.URL, values Values) (reaches, given bool, err error) {
 	for _, h := range d.Hosts {
 		_, whole := h.Only()
-		var address string
-		if whole {
-			address, err = h.Address(values)
-		} else if address, err = h.Fill(values.text); err == nil {
-			address = "https://" + strings.ToLower(address)
+		if !whole {
+			// AS A REQUEST'S ADDRESS IS FILLED, so an answer in it is part of a name and
+			// can't end one: "evil.example/x" would.
+			h = Template{parts: slices.Concat([]part{{words: "https://"}}, h.parts)}
 		}
+		address, err := h.Address(values)
 		if _, unanswered := errors.AsType[*Missing](err); unanswered {
 			continue // nothing goes there yet
 		}
 		if err != nil {
 			return false, false, err
 		}
-		if at, bad := url.Parse(address); bad == nil && (whole || isHostName(at.Host)) && originOf(at) == originOf(u) {
+		if at, bad := url.Parse(address); bad == nil && originOf(at) == originOf(u) {
 			return true, whole, nil
 		}
 	}

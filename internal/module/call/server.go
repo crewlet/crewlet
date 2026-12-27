@@ -211,7 +211,7 @@ func (w *withholding) next() {
 		}
 	}
 	if w.known.Within(line) {
-		line = []byte(w.known.Replace(string(line), "[withheld]"))
+		line = []byte(w.known.Replace(string(line), Withheld))
 	}
 	w.line = line
 }

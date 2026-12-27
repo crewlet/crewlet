@@ -327,7 +327,7 @@ func (r *roomed) Read(p []byte) (int, error) {
 // says is the vendor's sentence about its answer, from where the definition
 // says it stands, or whatever of the answer reads as one.
 func (c *Caller) says(resp *http.Response, doc module.Doc, text string) string {
-	if said, ok := c.def.Answers.Says.First(doc); ok && !c.def.Answers.Says.IsZero() {
+	if said, ok := c.def.Answers.Says.Read(doc); ok {
 		return httpx.Refusal("text/plain", []byte(said))
 	}
 	return httpx.Refusal(resp.Header.Get("Content-Type"), []byte(text))
@@ -424,11 +424,14 @@ func (p *prepared) withholdHeader(h http.Header) http.Header {
 	return out
 }
 
+// Withheld stands in an answer for a secret the engine holds.
+const Withheld = "[withheld]"
+
 // withhold is an answer without the secrets the request carried.
 func (p *prepared) withhold(raw []byte) string {
 	known := redact.NewKnown(p.secrets, len(raw))
 	if !known.Within(raw) {
 		return string(raw)
 	}
-	return known.Replace(string(raw), "[withheld]")
+	return known.Replace(string(raw), Withheld)
 }

@@ -18,8 +18,10 @@ import (
 	"time"
 
 	expsys "github.com/tetratelabs/wazero/experimental/sys"
+	wasys "github.com/tetratelabs/wazero/sys"
 
 	"github.com/crewlet/crewlet/internal/version"
+	"github.com/crewlet/crewlet/internal/walled"
 )
 
 // WorkerCommand is the subcommand a worker runs as: `crewlet module-worker`. One name
@@ -33,7 +35,7 @@ type settings struct {
 	// version is the engine's, for a worker to know that it is the same program.
 	version string
 
-	// again is whether it has started itself again behind [confine]'s walls, and
+	// again is whether it has started itself again behind its walls ([confine]), and
 	// wall the name of the one that is not on every kernel.
 	again bool
 	wall  string
@@ -44,7 +46,7 @@ type settings struct {
 	dir     string
 	digest  string
 
-	// memory is an instance's cap, and room what loading may take ([hold]).
+	// memory is an instance's cap, and room what loading may take ([walled.Hold]).
 	memory, room int64
 
 	// cpus is how many processors it uses at once.
@@ -94,11 +96,11 @@ func RunWorker(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 			"restart the engine", s.version, is))
 	}
 	if !s.again {
-		if err := confine(s); err != nil { //nolint:staticcheck // it returns nil where a platform has no walls
-			return w.fail(err)
+		if err := w.fail(confine(s)); err != nil {
+			return err
 		}
 	}
-	if err := refuseStarts(); err != nil {
+	if err := walled.RefuseStarts(); err != nil {
 		return w.fail(err)
 	}
 	runtime.GOMAXPROCS(s.cpus)
@@ -124,17 +126,17 @@ func RunWorker(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 // service and a terminal, and a run under way is the engine's to finish.
 func ignoreSignals() { signal.Ignore(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP) }
 
-// yield has the engine, and whatever else serves on this machine, go before the thread
-// that calls it and all it starts wherever there are too few processors: a program
-// that computes without an end has them only while nobody else wants them.
-func yield() {
-	// It fails for an engine that yields more than this already, whose workers do too.
-	_ = syscall.Setpriority(syscall.PRIO_PROCESS, 0, niceness)
+// confine starts this binary again as the same worker, with no file but those a worker
+// still reads. It returns where that failed, and nil where the platform has no walls. What
+// it may map is for good where it only compiles, and else until its engine knows what the
+// program holds.
+func confine(s settings) error {
+	keep := walled.Keep{Dir: s.dir, Writes: s.compile, Room: s.room, Good: s.compile}
+	return walled.StartAgain(keep, func(wall string) []string {
+		s.again, s.wall = true, wall
+		return append([]string{WorkerCommand}, s.args()...)
+	})
 }
-
-// niceness gives a worker's thread a tenth of what the engine's gets where both want
-// one processor.
-const niceness = 10
 
 // DispatchIfWorker runs this process as a worker where it was started as one, and ends
 // it. For test binaries that stand in for the engine's.
@@ -174,7 +176,7 @@ func (w *worker) load(s settings) (err error) {
 		return err
 	}
 	debug.FreeOSMemory() // what loading took and the program does not hold
-	filter, err := giveUp()
+	filter, err := walled.GiveUp()
 	if err != nil {
 		return err
 	}
@@ -249,6 +251,17 @@ func (o output) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// written is where a run writes, which ends there once it is over.
+type written struct {
+	by *input
+	to io.Writer
+}
+
+func (w written) Write(p []byte) (int, error) {
+	w.by.endIfOver()
+	return w.to.Write(p)
+}
+
 // input is a run's standard input. It is asked of the engine as the program reads, so
 // the engine knows when a run does nothing but wait: its clock then stands still, and
 // where nothing is owed to it, it is over.
@@ -280,20 +293,27 @@ func (i *input) add(p []byte) {
 	}
 }
 
+// endIfOver ends the program that calls it, there and then, where its run is over. It is
+// in whatever a program that goes on has to call again and again: to read, write, wait or
+// look at the clock.
+func (i *input) endIfOver() {
+	if isClosed(i.over) {
+		panic(wasys.NewExitError(wasys.ExitCodeContextCanceled))
+	}
+}
+
 // Read gives the program what has come. Where nothing has, it waits, or says so where
-// the program asked for that. A run that is over reads the end.
+// the program asked for that.
 func (i *input) Read(p []byte) (int, error) {
-	switch {
-	case len(p) == 0:
+	if len(p) == 0 {
 		return 0, nil
-	case i.atOnce:
+	}
+	if !i.atOnce {
+		i.wait(waitingForever, nil)
+	} else if !i.wait(waitingBriefly, past) {
 		// Told to the engine as a wait all the same: one that reads until something
 		// comes would else be sent nothing.
-		if !i.wait(waitingBriefly, past) {
-			return 0, syscall.EAGAIN
-		}
-	case !i.wait(waitingForever, nil):
-		return 0, io.EOF
+		return 0, syscall.EAGAIN
 	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
@@ -328,8 +348,7 @@ func (i *input) Poll(flag expsys.Pflag, timeout int32) (bool, expsys.Errno) {
 	return i.wait(waitingBriefly, timer.C), 0
 }
 
-// wait waits until there is something to read, and is false where the run is over or
-// the time is up first.
+// wait waits until there is something to read, and is false where the time is up first.
 func (i *input) wait(how waiting, up <-chan time.Time) bool {
 	has, had := i.has()
 	if has {
@@ -341,7 +360,7 @@ func (i *input) wait(how waiting, up <-chan time.Time) bool {
 		case <-i.came:
 			has, _ = i.has()
 		case <-i.over:
-			return false
+			i.endIfOver()
 		case <-up:
 			has, had = i.has()
 			_ = i.out.write(frameWaiting, i.run, waits{waitingNot, had}.bytes())
@@ -366,4 +385,19 @@ func (i *input) nap(ns int64) {
 	case <-timer.C:
 	case <-i.over:
 	}
+	i.endIfOver()
+}
+
+// started is what a program's own clock counts from.
+var started = time.Now()
+
+func (i *input) nanotime() int64 {
+	i.endIfOver()
+	return time.Since(started).Nanoseconds()
+}
+
+func (i *input) walltime() (seconds int64, nanoseconds int32) {
+	i.endIfOver()
+	now := time.Now()
+	return now.Unix(), int32(now.Nanosecond()) //nolint:gosec // below a thousand million
 }

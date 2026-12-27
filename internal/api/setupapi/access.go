@@ -721,15 +721,15 @@ func accessSavePolicy() authz.Policy {
 // route refuses such a kind with, and what it declares ([authz.Absent]).
 const accessElsewhere = "an agent's access is set on an integration that manages one " +
 	"account per agent (slack, atlassian for Jira and Confluence, github, " +
-	"gitlab, datadog, cloudflare, expo, digitalocean, scaleway, aws, google_cloud, ssh, google_analytics, admob, " +
+	"gitlab, cloudflare, digitalocean, scaleway, aws, google_cloud, ssh, google_analytics, admob, " +
 	"adsense, google_ads, search_console, google_play, and every connected module); connect one with POST " +
 	"/setup/integrations/{kind}/inputs first"
 
 // accessAct serves POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/{action}.
 //
 // Every action but `keep` is an ask carried by a sync, which none of them can
-// come from otherwise: a rotate, a remove, a turn back on, a retry, a re-read
-// after a person's step at the vendor, and a person keeping an account there. `keep` writes the vendor's state
+// come from otherwise: a rotate, a remove, a turn back on, a retry, and a
+// re-read after a person's step at the vendor. `keep` writes the vendor's state
 // into the document as a revision, so nothing is restored.
 func (s *Service) accessAct(w http.ResponseWriter, r *http.Request) {
 	kind, handle, lane, ok := accessSeat(w, r)
@@ -740,7 +740,7 @@ func (s *Service) accessAct(w http.ResponseWriter, r *http.Request) {
 	if !action.Valid() {
 		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNotFound, map[string]string{
 			"detail": "no seat action " + string(action),
-			"hint":   "one of rotate, remove, keep, restore, retry, done, release",
+			"hint":   "one of " + words.Or(seataccess.SeatActions()),
 		})
 		return
 	}
@@ -805,25 +805,6 @@ func (s *Service) accessAct(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ask.Reenable = true
-	case seataccess.ActionRelease:
-		// ONLY A LANE WHOSE ACCOUNT IS WORTH KEEPING, and only a step waiting
-		// for its deletion: the person's choice, recorded below.
-		if !offerOf(current, lane).Releasable {
-			httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalidInput, map[string]string{
-				"detail": string(lane) + " keeps nothing at the vendor a person may choose to keep",
-				"hint":   "delete the old credential at the vendor; the row clears once it stops working",
-			})
-			return
-		}
-		if sync := held.Sync; sync == nil || sync.Outcome != seataccess.OutcomeWaiting ||
-			sync.Error == nil || sync.Error.Step != seataccess.VerbRemove {
-			httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalidInput, map[string]string{
-				"detail": seat.Handle + " is not waiting for its account to be deleted at the vendor",
-				"hint":   "keep an account only when the row asks you to delete it",
-			})
-			return
-		}
-		ask.Release = true
 	}
 	// A RETRY AND A RE-READ ASK NOTHING: they run the sync for the one seat.
 	var asks []SeatAsk
@@ -891,7 +872,7 @@ func (s *Service) keepVendorSetting(w http.ResponseWriter, r *http.Request, q Ac
 		})
 		return
 	}
-	if seataccess.AsksStepUp(offerOf(current, lane), held.Desired, kept) &&
+	if seataccess.AsksStepUp(offerOf(q.Company, current, lane), held.Desired, kept) &&
 		!authz.Admit(w, r, s.guard, authz.Policy{Action: authz.ActionSetupAccessRaise}) {
 		return
 	}
@@ -927,13 +908,13 @@ func (s *Service) keepVendorSetting(w http.ResponseWriter, r *http.Request, q Ac
 
 // offerOf is what lane offers on an access answer: an offer nobody read where
 // the answer holds none, so a judgement on it fails closed.
-func offerOf(answer seataccess.Answer, lane seataccess.Lane) seataccess.Options {
+func offerOf(c *config.Company, answer seataccess.Answer, lane seataccess.Lane) seataccess.Options {
 	for _, o := range answer.Options {
 		if o.Lane == lane {
 			return o
 		}
 	}
-	return seataccess.UnreadOffers(answer.Kind, false)[lane]
+	return seataccess.UnreadOffers(c, answer.Kind, false)[lane]
 }
 
 // startSync asks the engine to sync after a save, and logs rather than refuses
@@ -1052,9 +1033,9 @@ func checkDraft(w http.ResponseWriter, kind integration.Kind, company *config.Co
 					})
 				return false
 			}
-			refusal := notOffered(kind, lane, offers[lane], within(company, lane), draft.Seats[handle][lane])
+			refusal := notOffered(company, lane, current.LaneName(lane), offers[lane], draft.Seats[handle][lane])
 			if refusal == nil {
-				refusal = grantRefusal(offers[lane], seat.Lanes[lane].Desired, draft.Seats[handle][lane], fleet)
+				refusal = grantRefusal(current.LaneName(lane), offers[lane], seat.Lanes[lane].Desired, draft.Seats[handle][lane], fleet)
 			}
 			if refusal != nil {
 				refusal.Seat, refusal.Lane = handle, lane
@@ -1067,41 +1048,39 @@ func checkDraft(w http.ResponseWriter, kind integration.Kind, company *config.Co
 	return true
 }
 
-// notOffered is why want is not something o offers on lane, as a refusal naming
-// the part of the setting it is about, or nil where it is. under is the path
-// every scope entry must sit under where the connection does not list its
-// reach, empty where any entry the vendor accepts is within it ([within]).
+// notOffered is why want is not something o offers on company's lane, called
+// name, as a refusal naming the part of the setting it is about, or nil where it is.
 //
 // A LEVEL IS JUDGED ON WHAT IS LISTED: a fixed set always, and a live-listed
 // one only where it was read just now, since one the vendor did not answer for
 // is the sync's finding and no refusal on a guess. So is a scope entry
 // ([seataccess.Options.ScopeLive]), and an empty scope where the lane requires
-// one is always refused. AT A CONNECTED MODULE an agent is only on or off, and
-// anything else a draft sets there would be saved nowhere.
-func notOffered(kind integration.Kind, lane seataccess.Lane, o seataccess.Options,
-	under string, want seataccess.Desired) *seataccess.OfferRefusal {
+// one is always refused. A CONNECTED MODULE HAS ONLY THE PARTS ITS FILE NAMES,
+// and a draft that sets another is refused: nothing there could mean it.
+func notOffered(company *config.Company, lane seataccess.Lane, name string, o seataccess.Options,
+	want seataccess.Desired) *seataccess.OfferRefusal {
 
 	refuse := func(field seataccess.RefusalField, detail string) *seataccess.OfferRefusal {
 		return &seataccess.OfferRefusal{Field: field, Detail: detail}
 	}
-
-	if !kind.Valid() {
-		for _, set := range []struct {
-			field seataccess.RefusalField
-			is    bool
+	spec := laneSpec(company, lane)
+	if !lane.Valid() {
+		for _, part := range []struct {
+			field    seataccess.RefusalField
+			set, has bool
+			called   string
 		}{
-			{seataccess.FieldLevel, want.Level != ""},
-			{seataccess.FieldPermissions, len(want.Permissions) > 0},
-			{seataccess.FieldScope, len(want.Scope) > 0},
-			{seataccess.FieldGrants, len(want.Grants) > 0},
+			{seataccess.FieldLevel, want.Level != "", spec.Levels, "levels"},
+			{seataccess.FieldPermissions, len(want.Permissions) > 0, false, "permissions to set by their name"},
+			{seataccess.FieldScope, len(want.Scope) > 0, spec.Scoped, "scope to choose"},
+			{seataccess.FieldGrants, len(want.Grants) > 0, spec.Grants, "permissions to give beside a level"},
 		} {
-			if set.is {
-				return refuse(set.field, "an agent is on or off at a connected module, and nothing else is set there")
+			if part.set && !part.has {
+				return refuse(part.field, name+" has no "+part.called)
 			}
 		}
-		return nil
 	}
-	if want.Level != "" && len(o.Levels) > 0 && (o.Live || !liveLevels(kind, lane)) {
+	if want.Level != "" && len(o.Levels) > 0 && (o.Live || !spec.LiveLevels) {
 		// A SET OF LEVELS where the lane takes one (Confluence's space
 		// permissions by operation): every one of them must be offered.
 		if _, listed := o.LevelsOf(want.Level); !listed {
@@ -1116,7 +1095,7 @@ func notOffered(kind integration.Kind, lane seataccess.Lane, o seataccess.Option
 	}
 	if required, missing := o.MissingRequired(want.Level); missing {
 		r := refuse(seataccess.FieldLevel, fmt.Sprintf("%s grants nothing else without %s "+
-			"(%s); add it to the set", seataccess.LaneName(lane), required.Name, required.ID))
+			"(%s); add it to the set", name, required.Name, required.ID))
 		r.Required = required.ID
 		return r
 	}
@@ -1144,7 +1123,7 @@ func notOffered(kind integration.Kind, lane seataccess.Lane, o seataccess.Option
 	}
 	if o.ScopeRequired && want.Enabled && len(want.Scope) == 0 {
 		return refuse(seataccess.FieldScope, fmt.Sprintf("an agent turned on at %s must have at least "+
-			"one scope entry chosen, since one with none can reach nothing", seataccess.LaneName(lane)))
+			"one scope entry chosen, since one with none can reach nothing", name))
 	}
 	if o.ScopeLive {
 		// A SCOPE IS JUDGED ON WHAT WAS READ, as a live-listed level is: an
@@ -1159,7 +1138,7 @@ func notOffered(kind integration.Kind, lane seataccess.Lane, o seataccess.Option
 			}
 		}
 	}
-	if o.ScopeOpen && under != "" {
+	if under := within(company, lane); o.ScopeOpen && under != "" {
 		prefix := strings.ToLower(strings.Trim(under, "/")) + "/"
 		for _, entry := range want.Scope {
 			if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(entry)), prefix) {
@@ -1196,15 +1175,15 @@ func within(company *config.Company, lane seataccess.Lane) string {
 	return strings.TrimSpace(company.Integrations.GitLab.Provisioning.Group)
 }
 
-// liveLevels reports a lane whose levels the vendor lists live rather than
-// from a fixed set ([seataccess.LaneSpec.LiveLevels]).
-func liveLevels(kind integration.Kind, lane seataccess.Lane) bool {
-	vendor, ok := seataccess.Lookup(kind)
+// laneSpec is what company's lane can hold, as its vendor says; empty for one that
+// nothing in this build answers for.
+func laneSpec(company *config.Company, lane seataccess.Lane) seataccess.LaneSpec {
+	vendor, ok := seataccess.VendorOf(company, lane.Kind())
 	if !ok {
-		return false
+		return seataccess.LaneSpec{}
 	}
-	spec, ok := vendor.Catalog().Lane(lane)
-	return ok && spec.LiveLevels
+	spec, _ := vendor.Catalog().Lane(lane)
+	return spec
 }
 
 // refusedOutside refuses a remove or a turn back on of an account managed

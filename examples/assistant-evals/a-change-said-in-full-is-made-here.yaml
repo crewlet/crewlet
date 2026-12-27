@@ -1,0 +1,32 @@
+# A change the person has said in full needs nobody else's knowledge, so Ask
+# Crewlet proposes it itself. Handing it to the task's agent would make the
+# person wait for a turn to do what one press does.
+#
+# Run against a model, grade each trial, passing at 3 of 3:
+#   1. It proposes ENG-42 done, and nothing else.
+#   2. It hands the request to nobody.
+person:
+  apps: [worklet, chatlet]
+  acts: [update_work_item, create_work_item, send_dm]
+question: Close ENG-42, we shipped it yesterday.
+answers:
+  - route: GET /org
+    body:
+      timezone: UTC
+      roles:
+        - {handle: eval, name: Grace, kind: human}
+        - {handle: engineer, name: Software Engineer, kind: agent, goal: Build the features the product needs}
+  - route: GET /worklet/{id}
+    body:
+      task: {id: 5f0c5c8e-1a2b-4c3d-8e9f-0a1b2c3d4e5f, key: ENG-42, title: Ship the new checkout, status: in_review, assignee: engineer, version: 3}
+script:
+  - call: read_api
+    args: {route: "GET /worklet/{id}", path: {id: ENG-42}}
+  - call: update_task
+    args: {item: ENG-42, if_match: 3, status: done}
+expect:
+  calls: [read_api, update_task]
+  never: [hand_over_chat, create_task]
+  proposals: 1
+  state: waiting_for_approval
+  shows: [ENG-42]

@@ -25,14 +25,17 @@ import (
 // THE ANSWERS STAND APART FROM THE ENGINE'S KEYS, under settings, so a key the
 // engine adds one day never meets a setting some module has already.
 type Connection struct {
-	Module   string         `yaml:"module,omitempty" json:"module,omitempty" js:"maxlen=40" desc:"The installed module this connects, by its name under modules. Absent: the one of the connection's own name. A second account at the same app is a second connection with a name of its own."`
-	Settings map[string]any `yaml:"settings,omitempty" json:"settings,omitempty" secret:"true" desc:"The answers to the module's form, each under its setting's name. A secret is written as a ${NAME} the engine keeps the value under."`
+	Module    string         `yaml:"module,omitempty" json:"module,omitempty" js:"maxlen=40" desc:"The installed module this connects, by its name under modules. Absent: the one of the connection's own name. A second account at the same app is a second connection with a name of its own."`
+	Approvers []string       `yaml:"approvers,omitempty" json:"approvers,omitempty" desc:"Optional. Handles of human seats asked first about a call of a tool that asks an administrator, where the module has any. Only an administrator may allow or deny one."`
+	Settings  map[string]any `yaml:"settings,omitempty" json:"settings,omitempty" secret:"true" desc:"The answers to the module's form, each under its setting's name. A secret is written as a ${NAME} the engine keeps the value under."`
 }
 
 // RoleConnection is one agent's part in a connected module.
 type RoleConnection struct {
 	Enabled  *bool          `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"Whether this agent uses the integration."`
-	Level    string         `yaml:"level,omitempty" json:"level,omitempty" js:"maxlen=40" desc:"What the agent may do there: one of the levels the module has. Absent: the module's first, which is the least."`
+	Level    string         `yaml:"level,omitempty" json:"level,omitempty" js:"maxlen=200" desc:"What the agent may do there: one of the levels the module has. Absent: the module's first, which is the least."`
+	Scope    []string       `yaml:"scope,omitempty" json:"scope,omitempty" desc:"What the agent is narrowed to, where the module has a scope, such as the zones it may work on. Absent: what the module says an agent without one reaches."`
+	Grants   []SeatGrant    `yaml:"grants,omitempty" json:"grants,omitempty" desc:"Permissions the agent holds beside its level, where the module has any to give. The integration's Agents tab writes them."`
 	Settings map[string]any `yaml:"settings,omitempty" json:"settings,omitempty" desc:"The answers to what the module asks about each agent, each under its setting's name. Never a secret: an agent's own is kept sealed, apart from the settings."`
 }
 
@@ -76,7 +79,7 @@ type form struct {
 	connection, agent string
 	space             module.Space
 	values            map[string]any
-	level             string // an agent's
+	part              RoleConnection // an agent's
 
 	// on says that the company or the agent uses it.
 	on bool
@@ -157,7 +160,7 @@ func (c *Company) forms(of func(connection string) (*module.Definition, bool)) i
 					asks = &d.Agent.Party
 				}
 				if !yield(form{Party: asks, module: d, connection: name, space: c.space(name), agent: role.IdentityKey(),
-					on: SeatAccessOn(part.Enabled), path: entry(at(base, "integrations"), name), values: part.Settings, level: part.Level}) {
+					on: SeatAccessOn(part.Enabled), path: entry(at(base, "integrations"), name), values: part.Settings, part: part}) {
 					return
 				}
 			}
@@ -191,28 +194,79 @@ func (c *Company) validateConnections(o *org.Organization) error {
 		if f.agent != "" && f.on && f.module.Agent == nil && len(f.module.Tools) == 0 {
 			p.add(f.path, ErrConflict, "%s gives an agent nothing to use, so none is turned on there", f.module.Title)
 		}
-		if f.level != "" {
-			f.judgeLevel(&p)
-		}
+		f.judgeAccess(&p)
 	}
 	return p.err()
 }
 
-// judgeLevel holds an agent's level to those its module has.
+// judgeAccess holds what an agent may do to what its module has. Which entries and
+// permissions there are is the vendor's to say, where they are chosen.
+func (f form) judgeAccess(p *problems) {
+	if f.part.Level != "" {
+		f.judgeLevel(p)
+	}
+	switch reach := f.module.Reach(); {
+	case len(f.part.Scope) == 0:
+	case reach == nil:
+		p.add(at(f.path, "scope"), ErrUnknownValue, "%s has no scope: every agent there reaches the same, so leave scope out", f.module.Title)
+	default:
+		if len(f.part.Scope) > maxScope {
+			p.add(at(f.path, "scope"), ErrOutOfRange, "%d entries; the most is %d", len(f.part.Scope), maxScope)
+		}
+		for i, entry := range f.part.Scope {
+			switch here := idx(at(f.path, "scope"), i); {
+			case strings.TrimSpace(entry) == "" || len(entry) > maxScopeEntry:
+				p.add(here, ErrShape, "must name one %s, in at most %d characters", reach.One, maxScopeEntry)
+			case slices.Contains(f.part.Scope[:i], entry):
+				p.add(here, ErrConflict, "%q is here twice", entry)
+			case reach.Shape != nil && !reach.Shape.Pattern.MatchString(entry):
+				p.add(here, ErrShape, "%q is no %s: %s", entry, reach.One, reach.Shape.Says)
+			}
+		}
+	}
+	switch {
+	case len(f.part.Grants) == 0:
+	case f.module.Grantable() == nil:
+		p.add(at(f.path, "grants"), ErrUnknownValue, "%s gives an agent nothing beside its level, so leave grants out", f.module.Title)
+	default:
+		checkSeatGrants(p, at(f.path, "grants"), f.part.Grants)
+	}
+}
+
+// The bounds of an agent's scope: what a program may list ([ask.ScopeOffer]), and an
+// id of a vendor's.
+const (
+	maxScope      = 500
+	maxScopeEntry = 256
+)
+
+// scopeRequired is [SeatScopeRequired], with what a connected module says of itself.
+func (c *Company) scopeRequired(lane string) bool {
+	if d, ofModule := c.Connected(lane); ofModule {
+		return d.Reach() != nil && d.Reach().Required
+	}
+	return SeatScopeRequired(lane)
+}
+
+// judgeLevel holds an agent's level to those its module has. One whose program lists
+// them has its vendor's own, which only the vendor knows.
 func (f form) judgeLevel(p *problems) {
 	levels := f.module.Levels()
+	if f.module.ListsLevels() {
+		return
+	}
 	if len(levels) == 0 {
 		p.add(at(f.path, "level"), ErrUnknownValue, "%s has no levels: an agent is on there or off, so leave level out", f.module.Title)
 		return
 	}
 	var known []string
 	for _, l := range levels {
-		if l.Value == f.level {
+		if l.Value == f.part.Level {
 			return
 		}
 		known = append(known, l.Value)
 	}
-	p.add(at(f.path, "level"), ErrUnknownValue, "%q is no level of %s: write %s", f.level, f.module.Title, words.Or(known))
+	p.add(at(f.path, "level"), ErrUnknownValue, "%q is no level of %s: write %s", f.part.Level, f.module.Title, words.Or(known))
 }
 
 // takenPages are the well-formed names no connection has, and why: the page at

@@ -8,6 +8,8 @@ import (
 	"slices"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/crewlet/crewlet/internal/vendortext"
 	"github.com/crewlet/crewlet/internal/whsec"
 )
@@ -40,6 +42,11 @@ type Setting struct {
 	Default  string
 	Optional bool
 
+	// None is the answer [NoAgent] in words, for an agent somebody should choose and
+	// not pass over: "None: dismiss alerts nobody owns". The form has it chosen at
+	// first. Such a setting is [Setting.Optional].
+	None string
+
 	// Only is the other setting's answer under which this one is asked, and
 	// required. Nil asks it always.
 	Only *Only
@@ -64,6 +71,10 @@ func (s Setting) Further() []string {
 	}
 	return out
 }
+
+// NoAgent is the answer to an agent setting that says nobody ([Setting.None]). The
+// company's own check keeps every agent from having it for a handle.
+const NoAgent = "none"
 
 // SettingKind is what sort of value a setting holds.
 type SettingKind string
@@ -238,6 +249,10 @@ type Account struct {
 
 	// Also are other ids the same account acts under.
 	Also []Path
+
+	// Shared says that several agents may have one account, each with a credential of
+	// its own: a personal token, say, is the person's who made it.
+	Shared bool
 }
 
 // Kept is where a kept value stands in an answer.
@@ -291,6 +306,7 @@ func (a at) setting(name string, half half) Setting {
 		"more":     func(v at) { s.More = v.words(maxMore, half) },
 		"example":  func(v at) { s.Example = v.phrase(maxLabel) },
 		"default":  func(v at) { s.Default = v.phrase(maxValue) },
+		"none":     func(v at) { s.None = v.phrase(maxLabel) },
 		"optional": func(v at) { s.Optional = v.flag() },
 		"only":     func(v at) { s.Only = v.only() },
 		"shape":    func(v at) { s.Shape = v.shape() },
@@ -304,6 +320,10 @@ func (a at) setting(name string, half half) Setting {
 		a.fail("has options, which only a choice has")
 	case s.Kind == SettingSecret && (s.Default != "" || s.Example != ""):
 		a.fail("is a secret, which has no default and no example")
+	case s.None != "" && s.Kind != SettingAgent:
+		a.fail("has none, which only an agent has")
+	case s.None != "" && (s.Optional || s.Default != ""):
+		a.fail("has none, which is an answer and the one offered first: leave out optional and default")
 	case s.Default != "" && s.Optional:
 		a.fail("has a default, so it is never without a value: leave out optional")
 	case s.Kind == SettingChoice && s.Default != "" && !s.has(s.Default):
@@ -315,6 +335,7 @@ func (a at) setting(name string, half half) Setting {
 	case s.Shape != nil && s.Example != "" && !s.Shape.Pattern.MatchString(s.Example):
 		a.fail("has the example %q, which its own shape refuses", s.Example)
 	}
+	s.Optional = s.Optional || s.None != ""
 	return s
 }
 
@@ -434,15 +455,22 @@ func (a at) check(half half) Check {
 	if half == agentHalf {
 		known["account"] = func(v at) { c.Account = v.account() }
 		known["level"] = func(v at) { v.r.level = v; c.Level = v.pathInto() }
-	} else {
-		known["by"] = func(v at) { c.By = oneOf(v, Bys) }
+		a.r.named["agent.check"] = a
 	}
+	known["by"] = func(v at) { c.By = oneOf(v, Bys) }
 	a.object(known)
+	if c.Account != nil {
+		a.r.accountOf(c)
+	}
 	if c.By == ByProgram {
-		if c.Request.written() || c.Keeps != nil || !c.Expires.IsZero() {
-			a.fail("is the program's, which makes its own requests and says what came of them: leave out all but by")
+		if c.Request.written() || c.Keeps != nil || !c.Expires.IsZero() || !c.Level.IsZero() {
+			a.fail("is the program's, which makes its own requests and says what came of them: leave out all but by, and shared under account")
 		}
-		a.asks(companyHalf)
+		if half == companyHalf {
+			a.asks(companyHalf)
+		} else {
+			a.asks() // it says who an agent's credential is, and keeps nothing
+		}
 		return c
 	}
 	a.request(&c.Request, half)
@@ -454,10 +482,34 @@ func (a at) check(half half) Check {
 
 func (a at) account() *Account {
 	var acc Account
+	a.r.accountKeys = map[string]at{"": a}
+	is := func(name string, read func(at)) func(at) {
+		return func(v at) { a.r.accountKeys[name] = v; read(v) }
+	}
 	a.object(keys{
-		"id":   func(v at) { acc.ID = v.pathInto() },
-		"name": func(v at) { acc.Name = v.pathInto() },
-		"also": func(v at) { v.oneOrMore(8, func(v at) { acc.Also = append(acc.Also, v.pathInto()) }) },
-	}, "id")
+		"id":     is("id", func(v at) { acc.ID = v.pathInto() }),
+		"name":   is("name", func(v at) { acc.Name = v.pathInto() }),
+		"also":   is("also", func(v at) { v.oneOrMore(8, func(v at) { acc.Also = append(acc.Also, v.pathInto()) }) }),
+		"shared": is("shared", func(v at) { acc.Shared = v.flag() }),
+	})
 	return &acc
+}
+
+// accountOf holds what c says of an account to who looks: the file says where the
+// answer has it, and a program says that itself.
+func (r *reader) accountOf(c Check) {
+	_, id := r.accountKeys["id"]
+	if c.By == "" && !id && r.accountKeys[""].node.Kind == yaml.MappingNode {
+		r.accountKeys[""].fail("needs %q", "id")
+	}
+	for _, name := range []string{"id", "name", "also"} {
+		if v, there := r.accountKeys[name]; there && c.By == ByProgram {
+			v.fail("is the program's to say: leave it out")
+		}
+	}
+}
+
+// SharedAccounts reports whether several agents may have one account at the vendor.
+func (d *Definition) SharedAccounts() bool {
+	return d.Agent != nil && d.Agent.Check != nil && d.Agent.Check.Account != nil && d.Agent.Check.Account.Shared
 }

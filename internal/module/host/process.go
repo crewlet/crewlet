@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/module/host/protocol"
 	"github.com/crewlet/crewlet/internal/version"
+	"github.com/crewlet/crewlet/internal/walled"
 )
 
 // process is a worker as its host sees it: the process, and the runs it has. One
@@ -147,9 +148,9 @@ func (p *process) converse(began time.Time) error {
 	switch {
 	case !errors.Is(err, io.EOF):
 		return err
-	case outOfMemory(p.said.String()) && !isClosed(p.ready):
+	case walled.OutOfMemory(p.said.String()) && !isClosed(p.ready):
 		return fmt.Errorf("loading it takes more than the %d MiB a node has for that", h.limits.program>>20)
-	case outOfMemory(p.said.String()):
+	case walled.OutOfMemory(p.said.String()):
 		return errors.New("it took more memory than its module's runs may have together")
 	case status != nil:
 		return status
@@ -234,18 +235,18 @@ func (p *process) loaded(body []byte, began time.Time) error {
 		return fmt.Errorf("it did not say how it had loaded: %w", err)
 	}
 	pid := p.cmd.Process.Pid
-	is, err := footprintOf(pid)
+	is, err := walled.FootprintOf(pid)
 	if err != nil {
 		return err
 	}
-	if most := p.h.limits.line - p.h.limits.run(); is.resident > most {
-		return fmt.Errorf("it holds %d MiB once it has loaded, and this node has %d MiB for it beside one run", is.resident>>20, most>>20)
+	if most := p.h.limits.line - p.h.limits.run(); is.Resident > most {
+		return fmt.Errorf("it holds %d MiB once it has loaded, and this node has %d MiB for it beside one run", is.Resident>>20, most>>20)
 	}
-	if err = hold(pid, int64(p.h.limits.each)*p.h.limits.run()+p.h.limits.spare, true); err != nil {
+	if err = walled.Hold(pid, int64(p.h.limits.each)*p.h.limits.run()+p.h.limits.spare, true); err != nil {
 		return err
 	}
-	p.h.loaded(p, is.resident)
-	log.Info("module_worker_started", "module", p.i.Module, "pid", pid, "walls", l.Walls, "bytes", is.resident,
+	p.h.loaded(p, is.Resident)
+	log.Info("module_worker_started", "module", p.i.Module, "pid", pid, "walls", l.Walls, "bytes", is.Resident,
 		"took", time.Since(began).Round(time.Millisecond).String())
 	p.h.sayUnlocked(l.Walls)
 	close(p.ready)
@@ -349,7 +350,8 @@ func (p *process) write(to io.WriteCloser) {
 // begin starts a run in the worker, whose turn done ends. It returns nil where the
 // worker is gone, and an error where there is no question to ask.
 func (p *process) begin(ctx context.Context, question json.RawMessage, calls protocol.Calls, done func()) (*run, error) {
-	r := &run{in: p, left: p.h.limits.own, done: done, over: make(chan struct{}), ended: make(chan struct{})}
+	own := p.h.limits.ownTime(ctx)
+	r := &run{in: p, own: own, left: own, done: done, over: make(chan struct{}), ended: make(chan struct{})}
 	talk, err := protocol.Begin(question, calls, r.ready)
 	if err != nil {
 		done()

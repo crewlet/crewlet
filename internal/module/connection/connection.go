@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -54,7 +55,7 @@ type part struct {
 	name    string
 	on      bool
 	answers map[string]any
-	level   string
+	want    seataccess.Desired
 }
 
 // Of is the company's connection of that name, or the one its installed module
@@ -96,7 +97,7 @@ func build(c *config.Company, name, installed string, answers map[string]any, ma
 					own := role.Integrations.Connections[name]
 					want, _ := seataccess.DesiredOf(c, role, seataccess.Lane(name))
 					out[role.IdentityKey()] = part{
-						name: role.Name, on: config.SeatAccessOn(own.Enabled), answers: own.Settings, level: want.Level,
+						name: role.Name, on: config.SeatAccessOn(own.Enabled), answers: own.Settings, want: want,
 					}
 				}
 			}
@@ -136,16 +137,20 @@ func (c *Connection) Stored(read Lookup) func(ctx context.Context, agent, place 
 	}
 }
 
+// stored is what [Connection.Stored] gives. An agent that left the company still has
+// what a program made for it, until that program has taken it away.
 func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 	half, name, _ := strings.Cut(place, ".")
 	answers := c.answers
 	if half == "agent" {
 		own, ok := c.agents()[agent]
 		switch {
-		case !ok:
+		case !ok && !c.Module.Makes():
 			return nil, false
 		case name == "handle":
 			return agent, true
+		case name == "name" && !ok:
+			return nil, false
 		case name == "name":
 			return own.name, true
 		}
@@ -223,6 +228,12 @@ func (c *Connection) party(agent string) (of *module.Party, half string) {
 	return vendor{c}.forAgents(), "agent."
 }
 
+// Same reports whether o is the same connection as c: to one version of a module, with
+// one set of answers from the company. What its agents are given may differ.
+func (c *Connection) Same(o *Connection) bool {
+	return c.Name == o.Name && c.Installed == o.Installed && c.Package == o.Package && reflect.DeepEqual(c.answers, o.answers)
+}
+
 // EachAgent reports whether the module has something of its own for each agent:
 // what it asks, or what the engine keeps for it. An address per agent is proven
 // with one of those, so it never comes alone.
@@ -236,3 +247,13 @@ func (c *Connection) HasAgent(handle string) bool {
 
 // On reports whether the agent with this handle is turned on at the connection.
 func (c *Connection) On(handle string) bool { return c.agents()[handle].on }
+
+// Level is what the agent with this handle may do there, empty for the module's first
+// level.
+func (c *Connection) Level(handle string) string { return c.agents()[handle].want.Level }
+
+// Offers reports whether the level of the agent with this handle has the module's tool t.
+// Whether the agent has any there is for [Connection.On] to say.
+func (c *Connection) Offers(handle string, t *module.Tool) bool {
+	return c.Module.AtLeast(c.Level(handle), t.From)
+}

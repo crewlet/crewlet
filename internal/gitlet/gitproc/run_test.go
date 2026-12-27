@@ -332,8 +332,12 @@ func TestAReservedSlotIsHeldUntilItIsReleased(t *testing.T) {
 }
 
 // treeBody backgrounds a grandchild, records its pid and waits on it.
+//
+// THE LEADER OUTLIVES IT: a group's processes are signalled one after another, and a
+// leader that ended with its grandchild could exit 0 before its own signal reached it,
+// which macOS allows, in a run the pool did kill.
 func treeBody(pids pidFile) string {
-	return "sleep 600 & echo $! > " + pids.shell() + "; wait"
+	return "sleep 600 & echo $! > " + pids.shell() + "; wait; exec sleep 600"
 }
 
 // A DEADLINE ENDS THE WHOLE TREE, the grandchild with the leader.

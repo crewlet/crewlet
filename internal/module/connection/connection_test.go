@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
@@ -214,8 +215,8 @@ func TestAPlaceAsOneText(t *testing.T) {
 	}
 }
 
-// A CONNECTION'S EVENTS COME TO ONE KIND OF ADDRESS, and only the company's has
-// steps on the company's form.
+// A CONNECTION'S EVENTS COME TO ONE KIND OF ADDRESS, and only the company's has steps on
+// the company's form. Whoever gave it to the vendor keeps it current there.
 func TestWhereAConnectionsEventsArrive(t *testing.T) {
 	t.Parallel()
 	perAgent := strings.NewReplacer("  steps:\n    - Under **Webhooks**, add the address with the signing secret.\n", "  address: agent\n",
@@ -227,12 +228,17 @@ func TestWhereAConnectionsEventsArrive(t *testing.T) {
 		definition     string
 		company, agent string
 		steps          int
+		keeps          integration.Ingress
 	}{
-		"the company's": {moduletest.Desk, "/webhooks/desk", "", 1},
-		"each agent's":  {perAgent, "", "/webhooks/desk/ada", 0},
-		"none":          {none, "", "", 0},
+		"the company's":  {moduletest.Desk, "/webhooks/desk", "", 1, integration.IngressOperator},
+		"each agent's":   {perAgent, "", "/webhooks/desk/ada", 0, integration.IngressOperator},
+		"by the program": {registers(t, false), "/webhooks/desk", "", 0, integration.IngressEngine},
+		"none":           {none, "", "", 0, integration.IngressNone},
 	} {
 		c := connected(t, tc.definition, "")
+		if got := c.Ingress(); got != tc.keeps {
+			t.Errorf("%s: the address is kept by %q, want %q", name, got, tc.keeps)
+		}
 		if got := c.Inbound(""); got != tc.company {
 			t.Errorf("%s: the company's address is %q, want %q", name, got, tc.company)
 		}

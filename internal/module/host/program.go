@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/experimental"
@@ -48,11 +49,12 @@ func load(ctx context.Context, s settings) (*program, error) {
 		return nil, fmt.Errorf("opening the compiled form's folder: %w", err)
 	}
 	// Compiled or not at all: this runtime's interpreter is what it falls back to
-	// where it cannot compile, some fifty times slower.
+	// where it cannot compile, some fifty times slower. And WITHOUT ITS OWN CHECK for a
+	// run that is over, WithCloseOnContextDone, for which the compiled code calls Go at
+	// every loop ([input.endIfOver] is in its place).
 	runtime := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigCompiler().
 		WithCompilationCache(cache).
 		WithMemoryLimitPages(uint32(s.memory>>16)). //nolint:gosec // a cap the engine chose
-		WithCloseOnContextDone(true).
 		// Go's own reader of it is not made for one somebody wrote to harm it.
 		WithDebugInfoEnabled(false))
 	if err = provide(ctx, runtime); err != nil {
@@ -83,7 +85,8 @@ func load(ctx context.Context, s settings) (*program, error) {
 // the calls that led there.
 const maxFault = 2 << 10
 
-// run runs the program once, in an instance of its own, until it ends or ctx does.
+// run runs the program once, in an instance of its own, until it ends, or calls its host
+// once the run is over.
 func (p *program) run(ctx context.Context, in *input, out output) (end ending) {
 	var said ends
 	defer func() {
@@ -94,8 +97,9 @@ func (p *program) run(ctx context.Context, in *input, out output) (end ending) {
 		end.Said = said.String()
 	}()
 	config := wazero.NewModuleConfig().WithName("").WithArgs("module").
-		WithStdin(in).WithStdout(out).WithStderr(&said).
-		WithRandSource(rand.Reader).WithSysWalltime().WithSysNanotime().WithNanosleep(in.nap)
+		WithStdin(in).WithStdout(written{in, out}).WithStderr(written{in, &said}).
+		WithRandSource(rand.Reader).WithNanosleep(in.nap).WithOsyield(in.endIfOver).
+		WithWalltime(in.walltime, wasys.ClockResolution(time.Microsecond)).WithNanotime(in.nanotime, 1)
 	ctx = context.WithValue(ctx, inputKey{}, in)
 	instance, err := p.runtime.InstantiateModule(
 		experimental.WithMemoryAllocator(ctx, experimental.MemoryAllocatorFunc(allocate)), p.compiled, config)

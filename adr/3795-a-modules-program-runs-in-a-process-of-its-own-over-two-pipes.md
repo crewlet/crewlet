@@ -4,13 +4,14 @@
 - **Authority:** `internal/module/host`
 - **Enforced-by:**
   - `internal/module/host.TestAProgramEndsOnlyItsOwnRun`
+  - `internal/module/host.TestAProgramThatNeverCallsIsEndedWithItsProcess`
   - `internal/module/host.TestAWorkerThatLiesIsEnded`
   - `internal/module/host.TestAWorkerThatTakesTooMuchIsEnded`
   - `internal/module/host.TestAWorkerBehindItsWalls`
   - `internal/module/host.TestTheRequestsOfOneRunGoSideBySide`
   - `internal/module/host/native.TestTheEngineDoesNotImportIt`
-- **Measured:** a 12 MB Go program written as the engine's own vendor clients are, in a release build on two cores. Compiling it takes 4.8 s and 224 MiB, once on each node. Its first answer takes 0.55 s where no process of it runs. After that an event of 10 KB takes 32 ms (p95 47 ms), and twenty requests to a vendor that takes 100 ms take 0.29 s. Loaded, it holds 77 MiB, and 7 MiB more for each run that waits.
-- **Cost-when-tried:** the same program inside the calling process answered 2 ms sooner a run. Twenty requests of 100 ms took 2.1 s through an imported function and 0.17 s over the pipes. Fifteen bytes that say they hold 268 million functions had the runtime ask for a gigabyte, and Go ends a process that is refused memory. A process behind Landlock alone still opened a socket and listened on it.
+- **Measured:** a 12 MB Go program written as the engine's own vendor clients are, in a release build on two cores. Compiling it takes 4.9 s and 217 MiB, once on each node. Its first answer takes 0.48 s where no process of it runs. After that an event of 10 KB takes 24 ms (p95 41 ms), and twenty requests to a vendor that takes 100 ms take 0.21 s. Loaded, it holds 76 MiB, and 7 MiB more for each run that waits.
+- **Cost-when-tried:** the same program inside the calling process answered 2 ms sooner a run. Twenty requests of 100 ms took 2.1 s through an imported function and 0.17 s over the pipes. Fifteen bytes that say they hold 268 million functions had the runtime ask for a gigabyte, and Go ends a process that is refused memory. A process behind Landlock alone still opened a socket and listened on it. With the runtime's own way to end a run, a list of 4.9 MB took 6.2 s to read and not 1.8 s.
 - **Tag-status:** unreleased
 
 ## The decision
@@ -33,6 +34,10 @@ it gives up files, sockets and starting programs. On macOS it gives up nothing, 
 program there has WebAssembly and the process alone. A node on macOS runs programs all
 the same and says so: it is what people develop on, and refusing would have them run the
 program with no wall at all.
+
+**A run that is over ends at its program's next call**, to read, write, wait or look at
+the clock, and the others in the process go on. A program that computes on without a call
+is ended with its process, and the other runs of the same module with it.
 
 **The engine and the program talk over the program's standard input and output**, a line
 of JSON at a time: a question, the calls the program makes meanwhile, and an answer. So
@@ -66,6 +71,12 @@ every platform. It stays as the way to run a program while writing it.
 **A function for each call, imported into the program**, is what WebAssembly offers. The
 program stands still until it returns, so a pass over twenty accounts asks for one after
 another. Each language would bind the functions its own way, too.
+
+**The runtime's own way to end a run** ends any program alone, one that never calls too.
+wazero has the compiled code ask at each turn of each loop whether the run is over, by a
+call to Go, and all that programs compute takes three times as long for the sake of one
+that hangs. [A check inside the compiled code](https://github.com/wazero/wazero/pull/2533)
+waits upstream.
 
 **An instance kept from one run to the next** saves its start, some 30 ms. What one run
 leaves behind would be there for the next, which may be another agent's.

@@ -27,6 +27,10 @@ type Asks struct {
 	// its label (`<Workspace>.example.com`).
 	Hosts []string `json:"hosts"`
 
+	// Links are the hosts of the vendor's pages people are sent to, written as
+	// Hosts are. Nothing is sent there.
+	Links []string `json:"links"`
+
 	Secrets []Secret `json:"secrets"`
 
 	// Box is the variables and files each agent's box gets.
@@ -42,6 +46,12 @@ type Asks struct {
 	// company's credentials.
 	Checks []Check `json:"checks"`
 
+	// Atlas is what its program puts on the company's atlas, and Owns the kinds
+	// of name there it says are the company's own (`domain`, `hostname`), which a
+	// check may then ask at their public addresses.
+	Atlas []AtlasPart `json:"atlas"`
+	Owns  []string    `json:"owns"`
+
 	// Servers are the vendor's own MCP servers an agent is connected to,
 	// whose tools and words are the vendor's to change.
 	Servers []string `json:"servers"`
@@ -49,6 +59,14 @@ type Asks struct {
 	// Program is whether it brings one, which runs on the company's nodes and
 	// decides what is sent to the hosts.
 	Program bool `json:"program"`
+
+	// Accounts is whether the program makes each agent an account of its own at
+	// the vendor, changes what the account may do and takes it away again.
+	Accounts bool `json:"accounts"`
+
+	// levels are what an agent may be given there, least first: whether an update
+	// gives a tool to more agents is read in the order they had before it.
+	levels []string
 }
 
 // Secret is one credential a person hands over.
@@ -77,6 +95,63 @@ type Tool struct {
 	Name   string `json:"name"`
 	About  string `json:"about"`
 	Writes bool   `json:"writes"`
+
+	// Asks is which of its calls an administrator allows first.
+	Asks Asking `json:"asks"`
+
+	// From is what a person calls the least level that has it, and empty where every
+	// agent does. least is that level as the definition has it.
+	From  string `json:"from"`
+	least string
+}
+
+// Asking is which of a tool's calls an administrator allows before they are made.
+type Asking string
+
+const (
+	// AsksNobody is a tool whose every call is made at once.
+	AsksNobody Asking = ""
+
+	// AsksSome is one whose program says of each call whether it is asked.
+	AsksSome Asking = "some"
+
+	// AsksEach is one that asks for every call.
+	AsksEach Asking = "each"
+)
+
+// Askings is every one, the fewer calls it holds back the earlier.
+var Askings = []Asking{AsksNobody, AsksSome, AsksEach}
+
+// Valid reports whether a is one this build knows.
+func (a Asking) Valid() bool { return slices.Contains(Askings, a) }
+
+// Said is a in a sentence, and empty where nobody is asked.
+func (a Asking) Said() string {
+	switch a {
+	case AsksSome:
+		return "Its program says which calls an administrator allows first."
+	case AsksEach:
+		return "An administrator allows each call."
+	}
+	return ""
+}
+
+// askingOf is which calls of t are held back.
+func askingOf(t module.Tool) Asking {
+	switch {
+	case t.Asks == nil:
+		return AsksNobody
+	case t.By == module.ByProgram:
+		return AsksSome
+	}
+	return AsksEach
+}
+
+// within reports whether every agent that has t could do as much with b, the tool of a
+// version with those levels. One they do not hold is below them all, as none is.
+func (t Tool) within(b Tool, levels []string) bool {
+	return b.Name == t.Name && (b.Writes || !t.Writes) && slices.Index(Askings, t.Asks) >= slices.Index(Askings, b.Asks) &&
+		slices.Index(levels, t.least) >= slices.Index(levels, b.least)
 }
 
 // Check is one thing a plan or a watch may look at.
@@ -87,9 +162,19 @@ type Check struct {
 	Said string `json:"said"`
 }
 
+// AtlasPart is one listing that goes on the atlas.
+type AtlasPart struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
+
+	// As is the vendor whose the entries are said to be, by its word on the
+	// atlas.
+	As string `json:"as"`
+}
+
 // Of is what d asks for.
 func Of(d *module.Definition) Asks {
-	a := Asks{Hosts: hosts(d), Secrets: secrets(d.Company, false), Program: d.Program != nil}.Beyond(Asks{})
+	a := Asks{Hosts: hosts(d, d.Hosts), Links: hosts(d, d.PageHosts()), Secrets: secrets(d.Company, false), Program: d.Program != nil}.Beyond(Asks{})
 	if d.Agent != nil {
 		a.Secrets = append(a.Secrets, secrets(d.Agent.Party, true)...)
 		for _, v := range d.Agent.Box.Env {
@@ -101,17 +186,31 @@ func Of(d *module.Definition) Asks {
 		for _, s := range d.Agent.Servers {
 			a.Servers = append(a.Servers, s.Name)
 		}
+		a.Accounts = d.Agent.Access != nil && d.Agent.Access.By == module.ByProgram
 	}
 	if d.Webhook != nil {
 		for _, e := range d.Webhook.Events {
 			a.Events = append(a.Events, eventOf(e))
 		}
 	}
+	for _, l := range d.Levels() {
+		a.levels = append(a.levels, l.Value)
+	}
 	for _, t := range d.Tools {
-		a.Tools = append(a.Tools, Tool{Name: t.Name, About: t.About, Writes: t.Request.Writes})
+		tool := Tool{Name: t.Name, About: t.About, Writes: t.Request.Writes, Asks: askingOf(t), least: t.From}
+		if t.From != "" {
+			tool.From = d.LevelLabel(t.From)
+		}
+		a.Tools = append(a.Tools, tool)
 	}
 	for _, c := range d.Checks {
 		a.Checks = append(a.Checks, Check{Name: c.Name, About: c.About, Said: c.Said.String()})
+	}
+	for _, p := range d.Atlas.Parts {
+		a.Atlas = append(a.Atlas, AtlasPart{Name: p.Name, Label: p.Label, As: string(d.AtlasVendor())})
+	}
+	for _, k := range d.Atlas.Owns {
+		a.Owns = append(a.Owns, string(k))
 	}
 	return a
 }
@@ -147,23 +246,29 @@ func (a Asks) Beyond(before Asks) Asks {
 	// EVERY LIST IS ONE, never null: a page draws each without asking first.
 	return Asks{
 		Hosts:   without(a.Hosts, before.Hosts, itself),
+		Links:   without(a.Links, before.Links, itself),
 		Secrets: without(a.Secrets, before.Secrets, func(s Secret) string { return fmt.Sprint(s.Name, s.Agents) }),
 		Box:     without(a.Box, before.Box, itself),
 		Events:  newEvents(a.Events, before.Events),
-		// ONE THAT READ BEFORE AND WRITES NOW is new, and not the reverse.
+		// ONE THAT READ BEFORE AND WRITES NOW is new, and not the reverse. So is one that
+		// asks about fewer calls, and one that agents of a lower level have now.
 		Tools: slices.DeleteFunc(append([]Tool{}, a.Tools...), func(t Tool) bool {
-			return slices.ContainsFunc(before.Tools, func(b Tool) bool { return b.Name == t.Name && (b.Writes || !t.Writes) })
+			return slices.ContainsFunc(before.Tools, func(b Tool) bool { return t.within(b, before.levels) })
 		}),
 		Checks:  without(a.Checks, before.Checks, func(c Check) string { return c.Name }),
+		Atlas:   without(a.Atlas, before.Atlas, func(p AtlasPart) string { return p.Name + " " + p.As }),
+		Owns:    without(a.Owns, before.Owns, itself),
 		Servers: without(a.Servers, before.Servers, itself),
 		// ANOTHER PROGRAM CAN DO WHAT THE LAST ONE COULD: send to its hosts.
-		Program: a.Program && !before.Program,
+		Program:  a.Program && !before.Program,
+		Accounts: a.Accounts && !before.Accounts,
 	}
 }
 
 // None reports that nothing is asked for.
 func (a Asks) None() bool {
-	return !a.Program && len(a.Hosts)+len(a.Secrets)+len(a.Box)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Servers) == 0
+	return !a.Program && !a.Accounts && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
+		len(a.Servers) == 0
 }
 
 func itself(s string) string { return s }
@@ -247,10 +352,10 @@ func secrets(p module.Party, agents bool) []Secret {
 	return out
 }
 
-// hosts writes out every host d's list can come to.
-func hosts(d *module.Definition) []string {
+// hosts writes out every host that list, one of d's, can come to.
+func hosts(d *module.Definition, list []module.Template) []string {
 	var out []string
-	for _, h := range d.Hosts {
+	for _, h := range list {
 		answers := []map[string]string{{}}
 		for _, place := range h.Places() {
 			answers = answer(d, place, answers)

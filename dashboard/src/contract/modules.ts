@@ -41,11 +41,17 @@ interface ModuleEvent {
   wakes: string[];
 }
 
+/** Which of a tool's calls an administrator allows first (`asks.Askings`): none, those its program says, or each. */
+type ModuleAsking = "" | "some" | "each";
+
 /** One tool an agent gets. */
 interface ModuleTool {
   name: string;
   about: string;
   writes: boolean;
+  asks: ModuleAsking;
+  /** What a person calls the least level that has it, empty where every agent does. */
+  from: string;
 }
 
 /** One thing a plan's step or an agent's watch may look at. */
@@ -56,17 +62,32 @@ interface ModuleCheck {
   said: string;
 }
 
+/** One listing a module puts on the company's atlas. */
+interface ModuleAtlasPart {
+  name: string;
+  label: string;
+  /** The vendor whose the entries are said to be, by its word on the atlas. */
+  as: string;
+}
+
 /** What a version of a module asks of the company that installs it. */
 export interface ModuleAsks {
   hosts: string[];
+  /** The hosts of the vendor's pages people are sent to. Nothing is sent there. */
+  links: string[];
   secrets: ModuleSecret[];
   box: string[];
   events: ModuleEvent[];
   tools: ModuleTool[];
   checks: ModuleCheck[];
+  atlas: ModuleAtlasPart[];
+  /** The kinds of name on the atlas it says are the company's own. */
+  owns: string[];
   servers: string[];
   /** It brings a program, which runs on the company's nodes and sends to its hosts. */
   program: boolean;
+  /** The program makes each agent an account of its own there, changes it and takes it away. */
+  accounts: boolean;
 }
 
 /** One version of a module, and how the settings name it. */

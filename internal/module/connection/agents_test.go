@@ -586,6 +586,26 @@ func TestTwoAgentsNeverHaveOneAccount(t *testing.T) {
 	s.want("bob", "ok as U1 ")
 }
 
+// SEVERAL AGENTS HAVE ONE ACCOUNT where the module says they may, each with a token of its
+// own: one that two of them have, nobody could take from one alone.
+func TestAgentsShareAnAccountAndNeverAToken(t *testing.T) {
+	t.Parallel()
+	s := newStaff(t)
+	s.definition = desk(t, "account: {id: id, name: name, also: [login, email]}", "account: {id: id, shared: true}")
+	s.user("pat-1", "U1", "")
+	s.user("pat-2", "U1", "")
+	s.seal(bobsToken, "pat-1")
+	s.sync(ada, bob)
+	s.seal(adasToken, "pat-2")
+	s.sync(ada, bob)
+	s.want("ada", "ok as U1 ")
+	s.want("bob", "ok as U1 ")
+	s.seal(adasToken, "pat-1")
+	s.sync(ada, bob)
+	s.want("ada", "ok as U1 ")
+	s.want("bob", "failed: it signs in to Acme Desk as Ada does as U1 ")
+}
+
 // A NODE BEHIND THE STORE FORGETS NOTHING: an agent it reads nothing of may have
 // been given its token a moment ago, on another node.
 func TestANodeBehindTheStoreForgetsNothing(t *testing.T) {
@@ -757,6 +777,22 @@ func TestTheStepsOfAnAgentTurnedOn(t *testing.T) {
 		}
 		if got != tc.want {
 			t.Errorf("%s is %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+// WHAT STAYS AT THE APP IS SAID WHERE AN AGENT IS TURNED OFF, since a person made the
+// account and nobody else deletes it. Nothing of it is said while the agent is on.
+func TestTurningAnAgentOffSaysWhatItLeaves(t *testing.T) {
+	t.Parallel()
+	const leaves = "Its account stays at Acme Desk until you delete it there."
+	s := newStaff(t)
+	s.definition = desk(t, "\nagent:\n", "\nagent:\n  leaves: "+leaves+"\n")
+	for op, want := range map[seataccess.Op]string{seataccess.OpDisable: leaves, seataccess.OpCreate: "", seataccess.OpEnable: ""} {
+		steps := s.input(s.company(ada)).Vendor.Steps(
+			seataccess.SeatRef{Handle: "ada", Name: "Ada"}, "desk", op, seataccess.Desired{Enabled: true}, seataccess.Observed{Exists: true})
+		if len(steps) != 1 || steps[0].Note != want {
+			t.Errorf("%s has the steps %+v, want one with the note %q", op, steps, want)
 		}
 	}
 }
@@ -934,18 +970,19 @@ func TestALevelTheModuleHasNoMore(t *testing.T) {
 }
 
 // A CREDENTIAL THE VENDOR REFUSES SAYS NOTHING OF THE LEVEL: the person is asked
-// for a new one, and not to change a level nobody read.
+// for a new one, and not to change a level nobody read. What stands is what the account
+// was last seen to have, which is not the level that was chosen.
 func TestARefusedCredentialSaysNoLevel(t *testing.T) {
 	t.Parallel()
 	s := newStaff(t)
 	s.definition = deskLevels(t)
 	s.user("pat-1", "U1", `, "roles": ["agent"]`)
 	s.seal(adasToken, "pat-1")
-	s.sync(adaAnswers)
+	s.sync(ada)
 	s.mu.Lock()
 	s.users = map[string]http.HandlerFunc{}
 	s.mu.Unlock()
-	s.sync(adaAnswers)
+	s.sync(ada)
 	if got := s.is("ada"); !strings.Contains(got, `no longer takes its "Personal token"`) || strings.Contains(got, "level") {
 		t.Errorf("Ada is %q", got)
 	}

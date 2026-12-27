@@ -100,19 +100,16 @@ roles:
 	}
 }
 
-// provisioningDoc is a company whose agents are each on at three vendors under
+// provisioningDoc is a company whose agents are each on at a vendor under
 // per-seat access, with the provisioning blocks iff provisioned. Off, no
-// integration may create an agent's account, so the accounts are made by hand
-// and Datadog (which refuses an enabled block without provisioning) is off.
+// integration may create an agent's account, so the accounts are made by hand.
 //
 // Each seat's tool names its own sealed names ([envref.SealedName]): what the
 // engine seals under where it provisions, and what an operator hands an
 // external credential in under where it does not.
 func provisioningDoc(provisioned bool) string {
 	atlassian, gitlab := "", ""
-	datadogEnabled := "false"
 	if provisioned {
-		datadogEnabled = "true"
 		atlassian = `
   atlassian:
     org_id: "${ATLASSIAN_ORG_ID}"
@@ -124,7 +121,6 @@ func provisioningDoc(provisioned bool) string {
 	}
 	return `
 name: Acme
-seat_access_migrated: [atlassian, datadog, gitlab]
 providers:
   sandbox: {fake: true}
   llm:
@@ -138,14 +134,6 @@ integrations:` + atlassian + `
     enabled: true
     url: https://gitlab.example.com
     signing_secret: "whsec_Y3Jld2xldC10ZXN0LXNpZ25pbmcta2V5LTMyYnl0ZXM="` + gitlab + `
-  datadog:
-    enabled: ` + datadogEnabled + `
-    webhook_token: EXAMPLEDATADOGTOKEN0000000
-    route_to: ops
-    provisioning:
-      site: datadoghq.com
-      api_key: "${DD_API_KEY}"
-      app_key: "${DD_APP_KEY}"
 roles:
   - name: CEO
     handle: ceo
@@ -164,14 +152,6 @@ roles:
     mcp_env:
       gitlab:
         GITLAB_TOKEN: "${GITLAB_TOKEN_SWE}"
-  - name: Ops
-    handle: ops
-    llm: zulu
-    integrations:
-      datadog: {enabled: true, role: "dd-role-ops"}
-    mcp_env:
-      datadog:
-        DD_APP_KEY: "${DATADOG_APP_KEY_OPS}"
 `
 }
 
@@ -193,7 +173,6 @@ func TestWhatAPassMintsIsReadFromItsOwnPlan(t *testing.T) {
 			"ATLASSIAN_TOKEN_CEO": integration.KindAtlassian,
 		},
 		"swe": {"GITLAB_TOKEN_SWE": integration.KindGitLab},
-		"ops": {"DATADOG_APP_KEY_OPS": integration.KindDatadog},
 	}
 	for handle, minted := range want {
 		if got := e.mintedFor(provisioned, handle); !maps.Equal(got, minted) {
@@ -267,7 +246,6 @@ func heldBackCompany(t *testing.T) *Company {
 	t.Helper()
 	return specCompany(t, `
 name: Acme
-seat_access_migrated: [atlassian]
 providers:
   sandbox: {fake: true}
   llm:

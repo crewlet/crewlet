@@ -34,7 +34,7 @@ func AskFaults(opts seataccess.Options) []error {
 		}
 		req := seataccess.GrantRequest{ID: seataccess.NewRequestID(), Kind: opts.Lane.Kind(), Lane: opts.Lane,
 			Handle: "agent", Permission: e.ID, Scope: scope, Hours: hours, Reason: reason, Target: target}
-		body, asked := seataccess.RequestAsk(seat, req, e)
+		body, asked := seataccess.RequestAsk(nil, seat, req, e)
 		if err := asked.ValidateRecommendedAt(decision.FieldPrefix); err != nil {
 			out = append(out, fmt.Errorf("%s: %w", e.ID, err))
 		}

@@ -730,4 +730,29 @@ describe("an entry", () => {
     expect(await screen.findByText("The files of shop")).toBeTruthy();
     expect(screen.getByText("A repository's deploy and dependency files")).toBeTruthy();
   });
+
+  // A CONNECTION TO AN INSTALLED MODULE is a source by its own name in the
+  // record, which only its owner knows it by.
+  test("a fact a module's connection reported names it as people call it", async () => {
+    const company = grownCompany();
+    const reported = {
+      ...entryAnswer(company.ordersDb, {
+        facts: [
+          fact(
+            "engine",
+            { type: "word", text: "postgres" },
+            { source: { kind: "integration", name: "desk_eu" } },
+          ),
+        ],
+      }),
+      source_titles: { desk_eu: "Acme Desk (desk_eu)" },
+    };
+    mount(
+      `#/company/atlas/${company.ordersDb.id}`,
+      <EntryPage id={company.ordersDb.id} />,
+      company,
+      (id) => (id === company.ordersDb.id ? reported : undefined),
+    );
+    expect(await screen.findByText(/seen by Acme Desk \(desk_eu\)/)).toBeTruthy();
+  });
 });

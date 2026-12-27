@@ -442,7 +442,7 @@ func widestResult(t *testing.T) Result {
 		ResumedCount: &ResumedCount{Tokens: math.MaxInt64, Mark: CountUnanchored, Restart: &restart},
 		CountAnchor:  strings.Repeat("a", MaxCountAnchorBytes), NextRequest: NextRequest{Tokens: math.MaxInt64},
 		Turns: math.MaxInt, DeliveredRefs: refs, Error: text, ContextExhausted: true, RequestRefused: true,
-		ResumeRefused: true, NotStarted: true, SessionUnasked: true, ModelUnreached: true, RoundCapped: true,
+		ResumeRefused: true, ResumeWithheld: true, NotStarted: true, SessionUnasked: true, ModelUnreached: true, RoundCapped: true,
 		StoppedAtCap: true, TurnCapExceeded: true, Unbridged: true, Event: grows, Limits: grows, NoLimitExit: true,
 		Transcript: text, TranscriptElidedLines: math.MaxInt32, TranscriptElidedBytes: math.MaxInt32,
 		Steps: slices.Repeat([]runstep.Step{{Tool: markup(runstep.ToolLimit), Call: markup(runstep.LineLimit),

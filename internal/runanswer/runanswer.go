@@ -87,7 +87,7 @@ func HeldCall(run sandbox.PendingRun, company *config.Company) Authority {
 // that is no growth act gets the admin verb, the strictest of the three.
 func GrowthApprove(kind delegated.Kind) authz.Action {
 	switch kind {
-	case delegated.KindAdSpend:
+	case delegated.KindSpend:
 		return authz.ActionGrowthSpendApprove
 	case delegated.KindPublicPost:
 		return authz.ActionGrowthPublicApprove

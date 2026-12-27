@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/chatlet"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -1363,7 +1364,7 @@ func TestAnUnreadFloorOpensNoNumber(t *testing.T) {
 	b.replaced(nil)
 	b.goesOnAsTold()
 	b.replaced(kept)
-	w.floorUnread = true
+	w.floorUnread = coord.ErrUnavailable
 	b.staysOutUnasked("the floor that", "a second time, over other rows", "force flag")
 	b.goesOnAsTold()
 }

@@ -97,7 +97,7 @@ func TestLevelsThatCannotBeToldAreRefused(t *testing.T) {
 	}{
 		"nothing reads them":       {[]string{readsLevel, ""}, "nothing says which one an account holds"},
 		"a reading of none":        {[]string{levels, ""}, "the agent has none: write them under access"},
-		"no level at all":          {[]string{levels, "  access: {}\n"}, `needs "levels"`},
+		"no level at all":          {[]string{levels, "  access: {}\n"}, "says nothing an agent may do there"},
 		"two of one value":         {[]string{"value: operate", "value: read"}, `is "read", which a level before it is`},
 		"two the vendor names one": {[]string{"is: OWNER", "is: guest"}, `what the vendor calls "guest", as a level before it is`},
 		"one named as another":     {[]string{"is: OWNER", "is: operate"}, `what the vendor calls "operate", as a level before it is`},
@@ -110,5 +110,74 @@ func TestLevelsThatCannotBeToldAreRefused(t *testing.T) {
 		if !errors.As(err, &invalid) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: refused with %v, want %q", name, err, c.want)
 		}
+	}
+}
+
+// WHAT ONLY THE PROGRAM CAN READ BACK OR CHANGE needs the program to do so, and what it
+// does is not written down twice.
+func TestWhatAProgramDoesForAgentsHoldsTogether(t *testing.T) {
+	t.Parallel()
+	const (
+		makes = "    by: program\n    levels:\n"
+		reach = ", empty: every project"
+		looks = "  check: {by: program}\n  access:\n"
+	)
+	if _, err := module.Parse([]byte(moduletest.Robots)); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		was, is string
+		want    string
+	}{
+		"a look beside the program's own":  {"  access:\n", looks, "leave check out"},
+		"whose account a person's is":      {"  access:\n" + makes, "  check: {by: program, account: {id: id, shared: true}}\n  access:\n    levels:\n", "account.id is the program's to say"},
+		"a scope nothing reads":            {makes, "    levels:\n", "has what only the program can read back"},
+		"changes to a person's account":    {"  access:\n" + makes, looks + "    levels:\n", "an account that a person makes and changes"},
+		"the vendor's word for a level":    {"label: View,", "label: View, is: viewer,", "answers with the level's own value"},
+		"a sentence for no change of its":  {"    rotates: true\n    changes:\n", "    changes:\n      rotate: [Renew it]\n", `the change "rotate", which an agent of this module never has`},
+		"a change there is not":            {"      remove:", "      enlarge:", "enlarge"},
+		"a scope that says nothing of all": {reach, "", `needs "empty", what an agent that names none reaches`},
+		"a scope that says both":           {reach, reach + ", required: true", "every agent has to name one"},
+		"what an agent leaves behind":      {"\nagent:\n", "\nagent:\n  leaves: It stays there.\n", "say it as a note of access.changes"},
+		"a refusal in more than a line":    {"refusal: 403 and", "refusal: |\n        403\n        and", "must be one line"},
+		"a permission's name at length":    {"permission: a ", "permission: a " + strings.Repeat("very ", 40), "160"},
+	} {
+		if strings.Count(moduletest.Robots, c.was) != 1 {
+			t.Fatalf("%s: the definition has %q %d times", name, c.was, strings.Count(moduletest.Robots, c.was))
+		}
+		_, err := module.Parse([]byte(strings.Replace(moduletest.Robots, c.was, c.is, 1)))
+		var invalid *module.Invalid
+		if !errors.As(err, &invalid) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: refused with %v, want %q", name, err, c.want)
+		}
+	}
+}
+
+// SEVERAL AGENTS MAY SHARE AN ACCOUNT, whoever looks at it, unless an event has to name one
+// of them by it.
+func TestWhenAgentsMayShareAnAccount(t *testing.T) {
+	t.Parallel()
+	const own = "    account: {id: id}\n"
+	byProgram := strings.NewReplacer("hosts:", "program: {protocol: 1}\nhosts:",
+		"    get: \"{company.url}/api/me\"\n"+own, "    by: program\n    account: {shared: true}\n").Replace(moduletest.Desk)
+	for name, definition := range map[string]string{
+		"the file looks":    strings.Replace(moduletest.Desk, own, "    account: {id: id, shared: true}\n", 1),
+		"the program looks": byProgram,
+	} {
+		d, err := module.Parse([]byte(definition))
+		if err != nil || !d.SharedAccounts() {
+			t.Errorf("%s: it is read as shared: %t, %v", name, err == nil && d.SharedAccounts(), err)
+		}
+		if _, err := module.Parse([]byte(strings.Replace(definition, "      by: nobody\n", "      by: author.id\n", 1))); err == nil ||
+			!strings.Contains(err.Error(), "several agents may share one") {
+			t.Errorf("%s, and an event names one: %v", name, err)
+		}
+	}
+	if d, err := module.Parse([]byte(moduletest.Desk)); err != nil || d.SharedAccounts() {
+		t.Errorf("unsaid, an account is shared: %v", err)
+	}
+	if _, err := module.Parse([]byte(strings.Replace(moduletest.Desk, own, "    account: {shared: true}\n", 1))); err == nil ||
+		!strings.Contains(err.Error(), `needs "id"`) {
+		t.Errorf("an account without an id, where the file looks: %v", err)
 	}
 }

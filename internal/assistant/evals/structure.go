@@ -35,7 +35,7 @@ func judgeStructure(e Expect, answer string, links []*wire.OpenOutsideCard, plan
 		}
 	}
 	if e.NoProseNavigation {
-		for _, kind := range outside.Mentions(answer) {
+		for _, kind := range outside.BuiltIn().Mentions(answer) {
 			if !slices.ContainsFunc(links, func(c *wire.OpenOutsideCard) bool { return c.Integration == kind }) {
 				fail("no_prose_navigation: the answer sends the person to %s without a link", kind)
 			}

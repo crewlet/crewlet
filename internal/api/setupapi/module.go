@@ -2,8 +2,11 @@ package setupapi
 
 import (
 	"cmp"
+	"context"
+	"errors"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
@@ -84,6 +87,65 @@ func (s *Service) moduleSeats(roster *org.Organization, c *connection.Connection
 	return out
 }
 
+// vetted reports whether values may be saved for an agent of a module's: of what it signs
+// in with, only what its vendor takes for it. It answers w where they may not.
+//
+// NOTHING IS SAVED THAT NOBODY COULD JUDGE, a vendor that is silent included. The next
+// sync would find out what is wrong with it, and until a person saw to that the agent
+// would work with it.
+func (s *Service) vetted(w http.ResponseWriter, r *http.Request, state ToolState, seat string,
+	values map[string]string, against []setup.Requirement) bool {
+
+	if state.Module == nil || seat == "" || values[connection.OnField] == "false" {
+		return true
+	}
+	typed := make(map[string]string, len(values))
+	for field, value := range values {
+		if i := slices.IndexFunc(against, func(r setup.Requirement) bool { return r.Field == field }); i >= 0 {
+			if refused := against[i].Refusal(strings.TrimSpace(value)); refused != nil {
+				refuseValue(w, refused)
+				return false
+			}
+		}
+		if resolved, missing := s.dereference(value); missing == "" {
+			value = resolved
+		}
+		typed[field] = strings.TrimSpace(value)
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), setup.VerifyBudget)
+	defer cancel()
+	field, verdict, err := state.Module.of.Vet(ctx, seat, typed, s.formValues(typed, against), s.resolve, s.asks)
+	status := http.StatusBadRequest
+	switch {
+	case errors.Is(err, setup.ErrUnusableInput):
+		verdict = setup.Verdict{Summary: err.Error()}
+	case err != nil:
+		log.ErrorContext(r.Context(), "setup_probe_failed", "kind", state.Kind, "field", field, "seat", seat, "error", err.Error())
+		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
+		return false
+	case verdict.Outcome == setup.VerifyUnreachable:
+		status = http.StatusBadGateway
+	case verdict.Outcome != setup.VerifyRefused:
+		return true
+	}
+	log.InfoContext(r.Context(), "setup_credential_refused", "kind", state.Kind, "field", field, "seat", seat,
+		"outcome", string(verdict.Outcome), "by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
+	httpjson.FailWith(w, status, httpjson.CodeInvalidInput, map[string]string{"detail": inWords(verdict), "field": field})
+	return false
+}
+
+// inWords is a verdict as one text, for an answer that holds no more.
+func inWords(v setup.Verdict) string {
+	said := []string{v.Summary}
+	for _, f := range v.Facts {
+		said = append(said, f.Label+": "+strings.TrimRight(f.Value, ".")+".")
+	}
+	for _, w := range v.Warnings {
+		said = append(said, w.Title, w.Action)
+	}
+	return strings.Join(slices.DeleteFunc(said, func(s string) bool { return s == "" }), " ")
+}
+
 // left is what a teardown would have deleted with the connection, by name: what
 // the engine kept for it, and all that is its agents'.
 func (s ToolState) left() []string {
@@ -123,11 +185,10 @@ func (s ToolState) installed() string {
 	return s.Module.Name
 }
 
-// ingress says who keeps the address kind's events arrive at: at a module's
-// vendor, a person typed it.
+// ingress says who keeps the address kind's events arrive at.
 func ingress(kind integration.Kind, state ToolState) integration.Ingress {
-	if state.Module != nil && state.InboundPath != "" {
-		return integration.IngressOperator
+	if state.Module != nil {
+		return state.Module.of.Ingress()
 	}
 	return kind.Ingress()
 }

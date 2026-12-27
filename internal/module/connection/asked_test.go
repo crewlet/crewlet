@@ -39,15 +39,24 @@ type program func(ctx context.Context, q asktest.Question) (any, error)
 
 // asks has it asked, as the engine has a real one.
 func (p program) asks(c *connection.Connection, sender *call.Caller, stored connection.Stored) (*ask.Asker, error) {
+	return askerOf(asktest.Program{"company": p}, c, sender, stored)
+}
+
+func askerOf(p asktest.Program, c *connection.Connection, sender *call.Caller, stored connection.Stored) (*ask.Asker, error) {
 	return ask.New(ask.Options{Definition: c.Module, Connection: c.Name, Program: host.Program{Module: c.Module.Name},
-		Runner: asktest.Program{"company": p}, Sender: sender, Stored: stored})
+		Runner: p, Sender: sender, Stored: stored})
 }
 
 // lookWith is a look at the desk that p is asked in.
 func lookWith(t *testing.T, settings string, sealed variables, h http.HandlerFunc, p program) *look {
 	t.Helper()
-	l := lookAt(t, programmed(t), settings, sealed, h)
-	asker, err := p.asks(l.Connection, l.pass.Sender, l.Stored(l.kept.read))
+	return lookAsking(t, programmed(t), settings, sealed, h, asktest.Program{"company": p})
+}
+
+func lookAsking(t *testing.T, definition, settings string, sealed variables, h http.HandlerFunc, p asktest.Program) *look {
+	t.Helper()
+	l := lookAt(t, definition, settings, sealed, h)
+	asker, err := askerOf(p, l.Connection, l.pass.Sender, l.Stored(l.kept.read))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,18 +304,24 @@ func TestAProgramsTestSaysWhatItFound(t *testing.T) {
 				t.Fatal(err)
 			}
 			setuptest.Said(t, "the test", verdict, "sk-typed")
-			got := string(verdict.Outcome) + ": " + verdict.Summary
-			for _, f := range verdict.Facts {
-				got += " | " + f.Label + ": " + f.Value
-			}
-			for _, w := range verdict.Warnings {
-				got += " | ! " + strings.TrimSpace(w.Title+" "+w.Action)
-			}
+			got := shown(verdict)
 			if !strings.HasPrefix(got, c.want) {
 				t.Errorf("it says\n %s\nwant\n %s", got, c.want)
 			}
 		})
 	}
+}
+
+// shown is all that a person reads of a verdict.
+func shown(verdict setup.Verdict) string {
+	got := string(verdict.Outcome) + ": " + verdict.Summary
+	for _, f := range verdict.Facts {
+		got += " | " + f.Label + ": " + f.Value
+	}
+	for _, w := range verdict.Warnings {
+		got += " | ! " + strings.TrimSpace(w.Title+" "+w.Action)
+	}
+	return got
 }
 
 // TestAProgramTestsWhatIsTyped holds that a program is told of the form as it stands

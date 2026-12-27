@@ -61,8 +61,8 @@
  * open work (the strip's count, the Overview's card, the Work tab) is asked
  * only of a reader holding Worklet; and what it does on Gitlet (the Work
  * tab's changes and reviews) only of a reader holding Gitlet, every other
- * reader finding that block locked in place. What it SAID (the Turns and
- * Memory tabs, a call's prompt and answer) is its trail, which the engine
+ * reader finding that block locked in place. What it SAID (its turns, its
+ * meets, its memory, a call's prompt and answer) is its trail, which the engine
  * answers to an admin and to whoever leads the seat (`seat/profile.ts`'
  * `mayReadTrail`);
  * every other reader finds those tabs drawn and locked, saying what would
@@ -175,6 +175,7 @@ import type { AgentRow } from "~/protocol/index.ts";
 import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
 import { Access } from "./seat/Access.tsx";
 import { HarnessMemory } from "./seat/HarnessMemory.tsx";
+import { SeatMeets } from "./seat/Meets.tsx";
 import { Overview } from "./seat/Overview.tsx";
 import {
   ACTIVITY_JUMPS,
@@ -609,6 +610,7 @@ export function SeatScreen({ handle }: { handle: string }) {
               <div className="col gap-4">
                 <ActivityJumps />
                 <Turns seat={seat} agent={agent} now={now} />
+                <SeatMeets seat={seat} now={now} />
                 <SeatSectionBlock section="memory" title="Memory">
                   <HarnessMemory seat={seat} now={now} />
                 </SeatSectionBlock>

@@ -16,8 +16,6 @@ import (
 	_ "github.com/crewlet/crewlet/internal/atlassian/agentaccess"
 	_ "github.com/crewlet/crewlet/internal/aws"
 	_ "github.com/crewlet/crewlet/internal/cloudflare"
-	_ "github.com/crewlet/crewlet/internal/datadog"
-	_ "github.com/crewlet/crewlet/internal/expo"
 	_ "github.com/crewlet/crewlet/internal/github"
 	_ "github.com/crewlet/crewlet/internal/gitlab"
 	_ "github.com/crewlet/crewlet/internal/googleads"
@@ -85,7 +83,7 @@ func TestEveryDocumentScopedLaneReadsItsReachWithoutItsVendor(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s: no vendor registered", tc.lane)
 		}
-		unread := seataccess.UnreadOffers(tc.lane.Kind(), false)[tc.lane]
+		unread := seataccess.UnreadOffers(nil, tc.lane.Kind(), false)[tc.lane]
 		got := seataccess.WithReach(unread, v, listed, roster)
 		if !got.Scoped || !got.ScopeLive || got.ScopeOpen || !slices.Equal(got.Scope, tc.want) {
 			t.Errorf("%s with a list: %+v, want scope %v, read", tc.lane, got, tc.want)
@@ -108,8 +106,8 @@ func TestEveryDocumentScopedLaneReadsItsReachWithoutItsVendor(t *testing.T) {
 		t.Errorf("an open reach's listing is %v, want what the vendor listed", got.Listing())
 	}
 	// A VENDOR THAT READS ITS REACH FROM ITSELF is left as it answered.
-	fake := seataccesstest.NewVendor(integration.KindDatadog, "APP_KEY")
-	unread := seataccess.Options{Lane: seataccess.LaneDatadog, Scoped: true}
+	fake := seataccesstest.NewVendor(robotsKind, "APP_KEY")
+	unread := seataccess.Options{Lane: robots, Scoped: true}
 	if got := seataccess.WithReach(unread, fake, listed, roster); got.ScopeLive {
 		t.Errorf("a vendor that reads its own reach was marked read: %+v", got)
 	}

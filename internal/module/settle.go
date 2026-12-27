@@ -75,12 +75,13 @@ type spot struct {
 }
 
 // use is one place in one template, held until every value is known. only
-// says that the template is this place and nothing else.
+// says that the template is this place and nothing else, and asked that whoever
+// sends it learns first whether there is a value.
 type use struct {
-	at    at
-	place string
-	only  bool
-	spot  spot
+	at          at
+	place       string
+	only, asked bool
+	spot        spot
 }
 
 // outgoing is one request or tool server, and what it goes out as.
@@ -161,8 +162,15 @@ func (r *reader) settle(d *Definition) {
 	if d.Agent != nil {
 		values[agentHalf] = r.declare(agentHalf, &d.Agent.Party)
 	}
-	perAgent := map[string]bool{}
+	perAgent, byFile := map[string]bool{}, map[string]bool{}
+	for _, o := range r.outgoing {
+		byFile[o.as] = true
+	}
 	for _, u := range r.uses {
+		// A SIGNATURE ONLY THE PROGRAM USES may rest on a value a person can leave
+		// out: the program is told whether there is one, and a request it makes
+		// without is refused to it by the value's name.
+		u.asked = u.spot.auth != "" && !byFile[u.spot.auth]
 		r.settleUse(u, values)
 		if u.spot.auth != "" && strings.HasPrefix(u.place, agentHalf.String()+".") {
 			perAgent[u.spot.auth] = true
@@ -172,6 +180,7 @@ func (r *reader) settle(d *Definition) {
 	r.settleOutgoing(d, perAgent)
 	r.settleTools(d)
 	r.settleProbes(d, values)
+	r.settlePages(d, values)
 	r.settleAtlas(d)
 	r.settleIssued(values)
 	r.settleWebhook(d, values)
@@ -286,7 +295,7 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 // that needs one. Found here and not when a request is sent, so a definition
 // does not work for one company and fail for the next.
 func (u use) settleAbsent(mayLack, isList bool) {
-	fine := u.spot.shown || u.spot.optional || u.only && u.spot.alone
+	fine := u.spot.shown || u.spot.optional || u.asked || u.only && u.spot.alone
 	switch {
 	case mayLack && !fine:
 		u.at.fail("names {%s}, which may have no value, where one is needed: always ask for it, or let it stand alone", u.place)
@@ -359,6 +368,9 @@ func (r *reader) settleTools(d *Definition) {
 		if room := MaxConnectionName(t.Name); len(d.Name) > room {
 			r.tools[i].fail("is %s to an agent, which is too long beside a module called %s: give one of the two a shorter name",
 				ToolName(d.Name, t.Name), d.Name)
+		}
+		if _, listed := d.level(t.From); t.From != "" && !listed {
+			r.tools[i].fail("is from the level %q on, which is none of the levels under agent.access", t.From)
 		}
 	}
 }
@@ -523,8 +535,11 @@ func (r *reader) settleIssued(values map[half]map[string]*held) {
 }
 
 func (r *reader) settleWebhook(d *Definition, values map[half]map[string]*held) {
-	if len(r.accounts) > 0 && (d.Agent == nil || d.Agent.Check == nil || d.Agent.Check.Account == nil) {
+	if len(r.accounts) > 0 && (!d.Looks() && (d.Agent == nil || d.Agent.Check == nil || d.Agent.Check.Account == nil)) {
 		r.accounts[0].fail("names an account, and nothing says which one is an agent's: agent.check needs account")
+	}
+	if len(r.accounts) > 0 && d.SharedAccounts() {
+		r.accounts[0].fail("names an account, and several agents may share one (agent.check.account): it would mean them all")
 	}
 	for _, a := range r.answers {
 		i := slices.IndexFunc(d.Tools, func(t Tool) bool { return t.Name == a.answer.With })

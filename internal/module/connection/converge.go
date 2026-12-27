@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -98,7 +99,23 @@ func (c *Connection) Converge(ctx context.Context, p Pass) ([]integration.Findin
 		return findings, nil
 	}
 	checked, err := c.check(ctx, p)
-	return append(findings, checked...), err
+	findings = append(findings, checked...)
+	if err != nil || len(left) > 0 || !c.Registers() || p.PublicURL == "" || refuses(checked) {
+		// The vendor would say no to the webhook for the same reason.
+		return findings, err
+	}
+	hooked, err := c.registered(ctx, p)
+	return append(findings, hooked...), err
+}
+
+// unfinished reports that the company's form still lacks an answer it needs.
+func (c *Connection) unfinished(read Lookup) bool {
+	return len(c.Module.Company.Unanswered(c.answered(read, ""))) > 0
+}
+
+// refuses reports that the vendor doesn't take what the company signs in with.
+func refuses(findings []integration.Finding) bool {
+	return slices.ContainsFunc(findings, func(f integration.Finding) bool { return f.Kind == integration.FindingCredentialRejected })
 }
 
 // labels is what the form calls each of these settings.

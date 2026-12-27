@@ -35,27 +35,41 @@ afterEach(() => {
 
 const NOTHING: ModuleAsks = {
   hosts: [],
+  links: [],
   secrets: [],
   box: [],
   events: [],
   tools: [],
   checks: [],
+  atlas: [],
+  owns: [],
   servers: [],
   program: false,
+  accounts: false,
 };
 
 const ASKS: ModuleAsks = {
   hosts: ["api.stripe.com"],
+  links: ["dashboard.stripe.com"],
   secrets: [{ name: "key", label: "Stripe key", agents: false }],
   box: ["STRIPE_KEY"],
   events: [{ did: "A payment failed", told: ["Find out why."], wakes: ["a1"] }],
   tools: [
-    { name: "refund", about: "Give a payment back.", writes: true },
-    { name: "find", about: "Look a customer up.", writes: false },
+    {
+      name: "refund",
+      about: "Give a payment back.",
+      writes: true,
+      asks: "each",
+      from: "Read and refund",
+    },
+    { name: "find", about: "Look a customer up.", writes: false, asks: "", from: "" },
   ],
   checks: [{ name: "payout", about: "Where a payout has got to.", said: "" }],
+  atlas: [{ name: "domains", label: "Checkout domains", as: "stripe" }],
+  owns: ["domain"],
   servers: ["stripe-docs"],
   program: true,
+  accounts: true,
 };
 
 const digest = (c: string) => `sha256:${c.repeat(64)}`;
@@ -241,14 +255,18 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "Install Stripe?",
     "Version 2.1.0, made by acme.",
     "api.stripe.com",
+    "dashboard.stripe.com",
     "stripe-docs",
     "Stripe key, one for the company",
     "STRIPE_KEY",
-    "Give a payment back. Makes changes.",
+    "Give a payment back. Makes changes. An administrator allows each call. Only from the access Read and refund up.",
     "Look a customer up.",
     "Where a payout has got to.",
+    "Checkout domains, as stripe",
+    "It says which domains are yours. A check can open their public addresses.",
     "“A payment failed” “Find out why.”",
     "Runs a program of its own",
+    "Makes accounts for your agents",
   ]) {
     expect(asked.textContent, words).toContain(words);
   }
@@ -290,7 +308,7 @@ test("an update asks only for what the installed version didn't", async () => {
     offer: {
       module: STRIPE,
       installed: OLD,
-      new: { ...NOTHING, hosts: ["files.stripe.com"], program: true },
+      new: { ...NOTHING, hosts: ["files.stripe.com"], program: true, accounts: true },
       reworded: [{ of: "find", was: ["Find a customer."], now: ["Look a customer up."] }],
       stale: [],
       needed: [],
@@ -301,6 +319,7 @@ test("an update asks only for what the installed version didn't", async () => {
   expect(asked.textContent).toContain("Update Stripe from 2.0.0 to 2.1.0?");
   expect(asked.textContent).toContain("Also talks to");
   expect(asked.textContent).toContain("Also runs a program of its own");
+  expect(asked.textContent).toContain("Also makes accounts for your agents");
   expect(asked.textContent).toContain("files.stripe.com");
   expect(asked.textContent).not.toContain("api.stripe.com");
   fireEvent.click(within(asked).getByRole("button", { name: /Words that changed/ }));

@@ -1580,6 +1580,21 @@
     "Connection": {
       "additionalProperties": false,
       "properties": {
+        "approvers": {
+          "description": "Optional. Handles of human seats asked first about a call of a tool that asks an administrator, where the module has any. Only an administrator may allow or deny one.",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "module": {
           "description": "The installed module this connects, by its name under modules. Absent: the one of the connection's own name. A second account at the same app is a second connection with a name of its own.",
           "maxLength": 40,
@@ -1650,113 +1665,6 @@
           "minimum": 0,
           "type": [
             "integer",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "Datadog": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "handle_tag": {
-          "description": "Monitor tag key naming the seat an alert wakes (default crewlet).",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "provisioning": {
-          "$ref": "#/$defs/DatadogProvisioning",
-          "description": "Inputs for provisioning agent identities at Datadog."
-        },
-        "route_to": {
-          "description": "Handle of the seat an alert naming no owner wakes; required when enabled.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "webhook_name": {
-          "description": "Name of the webhook the engine keeps at Datadog; monitors name it as @webhook-<name> (default crewlet). At most 255 characters.",
-          "maxLength": 255,
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "webhook_token": {
-          "description": "Shared token compared against X-Crewlet-Token; required when enabled.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "DatadogProvisioning": {
-      "additionalProperties": false,
-      "properties": {
-        "api_key": {
-          "description": "Datadog API key; says which organization.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "app_key": {
-          "description": "Datadog application key; says which user acts.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "email_domain": {
-          "description": "Domain agent service-account addresses are built under.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "site": {
-          "description": "Datadog region hostname, e.g. datadoghq.com.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
             "null"
           ]
         }
@@ -1911,7 +1819,7 @@
           ]
         },
         "kinds": {
-          "description": "The kinds of request this rule delegates: ssh_operate (an agent's command on a server as its operate user), pr_merge (merging a change at the head it was asked about, ask_to_merge) and deploy (deploying a commit that holds merged changes, ask_to_deploy). ad_spend, public_post, account_admin and other are never delegated.",
+          "description": "The kinds of request this rule delegates: ssh_operate (an agent's command on a server as its operate user), pr_merge (merging a change at the head it was asked about, ask_to_merge) and deploy (deploying a commit that holds merged changes, ask_to_deploy). spend, public_post, account_admin and other are never delegated.",
           "items": {
             "type": [
               "string",
@@ -2020,69 +1928,6 @@
       "properties": {
         "team": {
           "description": "The DigitalOcean team the agents' tokens act in, by its name as the control panel's team menu shows it. The first agent's token proves it.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "Expo": {
-      "additionalProperties": false,
-      "properties": {
-        "atlas": {
-          "$ref": "#/$defs/ExpoAtlas",
-          "description": "Optional. The view-only robot the atlas reads the account's projects and builds as. Without it the atlas shows the Expo account alone."
-        },
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "provisioning": {
-          "$ref": "#/$defs/ExpoProvisioning",
-          "description": "The Expo account the agents' robot users act for. Required when enabled."
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "ExpoAtlas": {
-      "additionalProperties": false,
-      "properties": {
-        "token": {
-          "description": "Reference to the sealed access token of a robot user made for the atlas, holding the Viewer role on the account. A robot with any other role is refused.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "ExpoProvisioning": {
-      "additionalProperties": false,
-      "properties": {
-        "account_name": {
-          "description": "Expo account or organization name, as it appears in expo.dev/accounts/<name>, that the agents' robot users act for.",
           "type": [
             "string",
             "number",
@@ -2915,17 +2760,9 @@
           "$ref": "#/$defs/Confluence",
           "description": "Confluence instance or Cloud site, org read account and webhook secret. Absent = disabled."
         },
-        "datadog": {
-          "$ref": "#/$defs/Datadog",
-          "description": "Datadog monitor alerts delivered as inbound events. Absent = disabled."
-        },
         "digitalocean": {
           "$ref": "#/$defs/DigitalOcean",
           "description": "DigitalOcean team the agents' tokens act in: a person creates each agent's personal access token and pastes it. Absent = disabled."
-        },
-        "expo": {
-          "$ref": "#/$defs/Expo",
-          "description": "Expo account the agents' robot users act for: a person creates each agent's robot and pastes its token. Absent = disabled."
         },
         "forge_app_id": {
           "description": "Forge app id, verified against a relayed Cloud event's invocation token. Required for Jira or Confluence Cloud.",
@@ -5053,13 +4890,38 @@
             "null"
           ]
         },
+        "grants": {
+          "description": "Permissions the agent holds beside its level, where the module has any to give. The integration's Agents tab writes them.",
+          "items": {
+            "$ref": "#/$defs/SeatGrant"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "level": {
           "description": "What the agent may do there: one of the levels the module has. Absent: the module's first, which is the least.",
-          "maxLength": 40,
+          "maxLength": 200,
           "type": [
             "string",
             "number",
             "boolean",
+            "null"
+          ]
+        },
+        "scope": {
+          "description": "What the agent is narrowed to, where the module has a scope, such as the zones it may work on. Absent: what the module says an agent without one reaches.",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "type": [
+            "array",
             "null"
           ]
         },
@@ -5068,33 +4930,6 @@
           "description": "The answers to what the module asks about each agent, each under its setting's name. Never a secret: an agent's own is kept sealed, apart from the settings.",
           "type": [
             "object",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "RoleDatadog": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Whether this agent has a Datadog service account. Off disables the account and keeps it.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "role": {
-          "description": "Datadog role id (GET /api/v2/roles), managed or custom.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
             "null"
           ]
         }
@@ -5122,35 +4957,6 @@
             "read",
             "operate",
             "administer",
-            "",
-            null
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "RoleExpo": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Whether this agent has its own Expo robot user, which a person creates at Expo and pastes the token of. Off clears its sealed token.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "The robot's Expo role. viewer (the default): views all projects. runner: views projects and performs low-risk actions on them. developer: creates builds, publishes updates to unprotected channels and manages credentials. release_manager: developer plus protected channels.",
-          "enum": [
-            "viewer",
-            "runner",
-            "developer",
-            "release_manager",
             "",
             null
           ]
@@ -5522,17 +5328,9 @@
           "$ref": "#/$defs/RoleConfluence",
           "description": "This seat's Confluence access: whether it is on, its space role and its spaces."
         },
-        "datadog": {
-          "$ref": "#/$defs/RoleDatadog",
-          "description": "This seat's Datadog service account: whether it is on and its role."
-        },
         "digitalocean": {
           "$ref": "#/$defs/RoleDigitalOcean",
           "description": "This seat's own DigitalOcean personal access token: whether it is on and its level."
-        },
-        "expo": {
-          "$ref": "#/$defs/RoleExpo",
-          "description": "This seat's own Expo robot user: whether it is on and its level."
         },
         "github": {
           "$ref": "#/$defs/RoleGitHub",
@@ -6773,9 +6571,7 @@
           "enum": [
             "atlassian",
             "cloudflare",
-            "datadog",
             "digitalocean",
-            "expo",
             "github",
             "gitlab",
             "google_cloud",
@@ -7539,21 +7335,6 @@
     },
     "scheduling": {
       "$ref": "#/$defs/Scheduling"
-    },
-    "seat_access_migrated": {
-      "description": "Integrations whose agent seats state their access per seat. Written by the engine's migration.",
-      "items": {
-        "type": [
-          "string",
-          "number",
-          "boolean",
-          "null"
-        ]
-      },
-      "type": [
-        "array",
-        "null"
-      ]
     },
     "sign_in": {
       "$ref": "#/$defs/SignIn"

@@ -1,17 +1,22 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/connection"
+	"github.com/crewlet/crewlet/internal/module/plan"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -24,37 +29,86 @@ type moduleTools struct{ engine *Engine }
 
 var _ builtin.ModuleConnections = moduleTools{}
 
-// Uses says what connection is to, and whether agent is turned on there.
-func (m moduleTools) Uses(name, agent string) (*module.Definition, bool, error) {
+// Uses says what connection is to, and what agent has of it.
+func (m moduleTools) Uses(name, agent string) (builtin.ModuleUse, error) {
 	c, err := m.engine.connection(name)
 	if err != nil {
-		return nil, false, err
+		return builtin.ModuleUse{}, err
 	}
-	return c.Module, c.On(agent), nil
+	return builtin.ModuleUse{Of: c.Module, On: c.On(agent), Level: c.Level(agent)}, nil
+}
+
+// through is the connection of that name, and the one caller it has.
+func (m moduleTools) through(name string) (*connection.Connection, sender, error) {
+	c, err := m.engine.connection(name)
+	if err != nil {
+		return nil, sender{}, err
+	}
+	by, err := m.engine.moduleSender(c)
+	return c, by, err
 }
 
 // Send sends r through the one caller the connection has.
 func (m moduleTools) Send(ctx context.Context, name string, r *module.Request, to call.For) (*call.Answer, error) {
-	c, err := m.engine.connection(name)
-	if err != nil {
-		return nil, err
-	}
-	by, err := m.engine.moduleSender(c)
+	_, by, err := m.through(name)
 	if err != nil {
 		return nil, err
 	}
 	return by.caller.Send(ctx, r, to)
 }
 
+// Plan has p be all that the call of t it is of would change, as the file writes it down
+// or as the module's program says, and holds what sends it.
+func (m moduleTools) Plan(ctx context.Context, p *plan.Plan, t *module.Tool, to call.For) error {
+	c, by, err := m.through(p.Connection)
+	if err != nil {
+		return err
+	}
+	if t.By != module.ByProgram {
+		drawn, unfit := by.caller.Draw(ctx, &t.Request, to)
+		if unfit != nil {
+			return unfit
+		}
+		p.Account.Name = c.AtlasAccount().Name
+		p.Sends = []plan.Send{{Drawn: *drawn, Reads: t.Answer, Whole: len(t.Answer) == 0,
+			Now: func(ctx context.Context) (*call.Answer, error) { return by.caller.Send(ctx, &t.Request, to) }}}
+		return nil
+	}
+	if by.asker == nil {
+		return fmt.Errorf("the module of %s brings no program", p.Connection)
+	}
+	said, err := by.asker.Plan(ctx, to.Agent, t, to.Args)
+	if err != nil {
+		return err
+	}
+	p.Take(said)
+	if p.Account == (ask.PlanAccount{}) {
+		p.Account.Name = c.AtlasAccount().Name
+	}
+	sends := make([]plan.Send, len(said.Writes))
+	for i, w := range said.Writes {
+		drawn, err := by.caller.Show(ctx, w.Sends)
+		if err != nil {
+			return err
+		}
+		sends[i] = plan.Send{Drawn: *drawn, Does: w.To, Reads: w.Reads,
+			Now: func(ctx context.Context) (*call.Answer, error) { return by.caller.Make(ctx, w.Sends) }}
+	}
+	p.Sends = sends
+	return nil
+}
+
+// Hold takes the lease on p's account, by the vendor's id for it where the program named
+// it, so that two connections to one account wait for each other.
+func (m moduleTools) Hold(ctx context.Context, p *plan.Plan) (func(), error) {
+	return growthLeases(m).Hold(ctx, "module/"+p.Module+"/"+cmp.Or(p.Account.ID, "connection/"+p.Connection))
+}
+
 // Ask has the program of the connection's module answer agent's call of t.
 func (m moduleTools) Ask(
 	ctx context.Context, name, agent string, t *module.Tool, args map[string]any,
 ) (*ask.ToolAnswer, error) {
-	c, err := m.engine.connection(name)
-	if err != nil {
-		return nil, err
-	}
-	by, err := m.engine.moduleSender(c)
+	_, by, err := m.through(name)
 	switch {
 	case err != nil:
 		return nil, err
@@ -62,6 +116,35 @@ func (m moduleTools) Ask(
 		return nil, fmt.Errorf("the module of %s brings no program", name)
 	}
 	return by.asker.Tool(ctx, agent, t, args)
+}
+
+// moduleCard is what an administrator reads of agent's held call of a connection's
+// tool, planned as it would be made now, and nil where no connection has that tool or it
+// asks nobody any more.
+func (e *Engine) moduleCard(ctx context.Context, agent string, held *sandbox.HeldCall, args map[string]any) (*growth.Card, error) {
+	if !config.IsConnectionName(held.Server) {
+		return nil, nil
+	}
+	c, err := e.connection(held.Server)
+	if err != nil {
+		return nil, err
+	}
+	t, has := c.Module.Tool(held.Raw)
+	if !has || t.Asks == nil {
+		return nil, nil
+	}
+	to := call.For{Agent: agent, Args: args}
+	p := plan.Of(c.Module, c.Name, t, to)
+	if err := (moduleTools{e}).Plan(ctx, p, t, to); err != nil {
+		no, declined := errors.AsType[*ask.Refused](err)
+		if !declined {
+			return nil, err
+		}
+		// ALLOWED, IT WOULD BE REFUSED BY NOW, which is what there is to know of it.
+		p.Notes = []string{no.Said}
+	}
+	card := p.Card(!growth.BindingHolds(held.Binding, p.Binding()))
+	return &card, nil
 }
 
 // fileModuleTools files the tools of c's connections, after the built-ins,
@@ -77,8 +160,8 @@ func (e *Engine) fileModuleTools(ctx context.Context, c *Company) error {
 			return fmt.Errorf("engine: the tools of %s: %w", name, err)
 		}
 		c.connections[name] = conn
-		for _, t := range builtin.ModuleTools(moduleTools{e}, name, conn.Module) {
-			if err := c.Tools.RegisterWith(t, tools.Origin(name), t.Annotations(), tools.HeldToSchema); err != nil {
+		for _, t := range builtin.ModuleTools(moduleTools{e}, e.GrowthAudit(), name, conn.Module) {
+			if err := c.Tools.RegisterWith(t, tools.Origin(name), t.Annotations(), t.Filing()...); err != nil {
 				log.WarnContext(ctx, "module_tool_unfiled", "connection", name, "tool", t.Name(), "error", err)
 			}
 		}
@@ -87,11 +170,19 @@ func (e *Engine) fileModuleTools(ctx context.Context, c *Company) error {
 }
 
 // takeOffModules takes the tools of each connection seat is not turned on for,
-// or that a limit turns off for it, off reg.
+// or that a limit turns off for it, off reg, and each tool its level is too low for.
 func takeOffModules(reg *tools.Registry, c *Company, seat *org.Role) {
 	for name, conn := range c.connections {
 		if seat == nil || !conn.On(seat.Handle()) || seat.LimitOn(name).Off {
 			reg.UnregisterOrigin(tools.Origin(name))
+			continue
+		}
+		for i := range conn.Module.Tools {
+			t := &conn.Module.Tools[i]
+			called := module.ToolName(name, t.Name)
+			if entry, filed := reg.Lookup(called); filed && entry.Origin == tools.Origin(name) && !conn.Offers(seat.Handle(), t) {
+				reg.Unregister(called)
+			}
 		}
 	}
 }

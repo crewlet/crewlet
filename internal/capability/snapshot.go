@@ -210,6 +210,10 @@ type Integration struct {
 	// the seat types them ([sshint.ReadCommands]).
 	Commands []HostCommands `json:"commands,omitempty"`
 
+	// GrantTerms is how the seat reads what a connected module grants beside a
+	// level, nil where it grants nothing. The engine knows its own integrations'.
+	GrantTerms *seataccess.GrantTerms `json:"grant_terms,omitempty"`
+
 	// Grants is each permission the seat's credential holds beside its
 	// level, as the last sync read it back, in the vendor's own name with
 	// where it applies and when it lapses: `Origin Write on example.com
@@ -279,7 +283,7 @@ func Take(in Input) Snapshot {
 	role := roleOf(c, in.Handle)
 	for _, lane := range seataccess.LanesIn(c) {
 		kind := lane.Kind()
-		if !laneConnected(c, lane) || c.SeatAccessPending(string(kind)) {
+		if !laneConnected(c, lane) {
 			continue
 		}
 		if !lane.Valid() {
@@ -345,6 +349,9 @@ func integrationOf(c *config.Company, handle string, lane seataccess.Lane, want 
 	if v, ok := seataccess.VendorOf(c, lane.Kind()); ok {
 		spec, _ := v.Catalog().Lane(lane)
 		out.Shared = spec.EngineHeld
+		if spec.Grants && !lane.Valid() {
+			out.GrantTerms = &spec.GrantTerms
+		}
 	}
 	out.LevelName, out.LevelNote = levelWords(want.Level, words.Levels)
 	if len(words.Permissions) > 0 {

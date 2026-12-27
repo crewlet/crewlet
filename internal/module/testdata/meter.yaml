@@ -32,6 +32,7 @@ company:
   keeps:
     org: {label: Organization, by: program}
     session: {secret: true, by: program}
+    hook_secret: {secret: true, make: token}
   check: {by: program}
 
 agent:
@@ -46,6 +47,18 @@ auth:
   agent:
     headers: {Authorization: "Bearer {agent.token}"}
 
+webhook:
+  register: {by: program}
+  proof: {kind: token, header: X-Meter-Token, secret: "{company.hook_secret}"}
+  id: id
+  events:
+    - when: {type: limit.reached}
+      did: A month's limit was reached
+      do: Say who used the most.
+      for: {mention: tags, as: "agent:{handle}", because: The limit is tagged with you}
+      by: nobody
+      about: month
+
 tools:
   usage:
     about: What the company used in a month.
@@ -57,3 +70,29 @@ tools:
     args: {most: {about: The most it may use, kind: number}}
     by: program
     writes: true
+
+checks:
+  project:
+    about: How much of its limit a project has used.
+    needs: Read projects
+    args:
+      project: {from: {atlas: service}}
+    by: program
+    fields: [state, used]
+    said: The project {args.project} is {state}, with {used} used.
+    holds: {by: program}
+
+atlas:
+  parts:
+    projects:
+      by: program
+      label: Projects
+      needs: Read projects
+      holds: [{kind: service}, {kind: domain}]
+    alerts:
+      by: program
+      label: Alerts
+      needs: Read alerts
+      optional: true
+      holds: [{kind: monitor}, {relation: monitored_by, from: service, to: monitor}]
+  owns: domain

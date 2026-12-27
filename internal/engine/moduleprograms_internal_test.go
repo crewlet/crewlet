@@ -16,7 +16,9 @@ import (
 
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/machine"
+	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/module/host"
@@ -42,6 +44,7 @@ var programmedDesk = strings.NewReplacer(
 	"    team: {label: Team}\n", "",
 ).Replace(moduletest.Desk) + `  tidy:
     about: Close what nobody answers.
+    args: {days: {about: How long nobody answered, kind: number}}
     by: program
     writes: true
 `
@@ -70,6 +73,13 @@ func (s *standInHost) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closed = true
+}
+
+// did is what it was told to compile, and whether it was ended.
+func (s *standInHost) did() ([]host.Program, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.prepared), s.closed
 }
 
 // on puts the stand-in in the place of e's own.
@@ -106,12 +116,13 @@ roles: [{name: Ada, integrations: {desk: {enabled: true}}}]
 			return map[string]any{"found": []map[string]string{{"kind": "coverage_partial", "title": "Old tickets", "said": "Three wait"}}}, nil
 		},
 		"tool": func(ctx context.Context, q asktest.Question) (any, error) {
+			var asked struct{ Args json.RawMessage }
 			seen, err := q.Calls.Read(ctx, "seen")
-			if err != nil {
+			if err = errors.Join(err, q.Into(&asked)); err != nil {
 				return nil, err
 			}
 			_, err = q.Send(ctx, protocol.Request{Method: "DELETE", URL: vendor.URL + "/api/tickets", As: "agent"})
-			return map[string]any{"output": seen}, err
+			return map[string]any{"output": map[string]any{"seen": seen, "asked": asked.Args}}, err
 		},
 	}}).on(e)
 	runs(t, e, settings, programmedDesk)
@@ -132,8 +143,9 @@ roles: [{name: Ada, integrations: {desk: {enabled: true}}}]
 		t.Errorf("the card says %+v, %v", findings, err)
 	}
 	_, call := uses(t, e, "ada")
-	if res := call("desk_tidy", `{}`); res.Failed || !strings.Contains(res.Output, `{\"tickets\":3}`) {
-		t.Errorf("the tool answers %+v, and not what the look had seen", res)
+	if res := call("desk_tidy", `{"days": 30}`); res.Failed || !strings.Contains(res.Output, `\"seen\":{\"tickets\":3}`) ||
+		!strings.Contains(res.Output, `\"asked\":{\"days\":30}`) {
+		t.Errorf("the tool answers %+v, and neither what the look had seen nor what it was asked", res)
 	}
 	if want := []string{"GET /api/tickets sk-1", "GET /api/me Bearer pat-ada", "DELETE /api/tickets Bearer pat-ada"}; !slices.Equal(sent, want) {
 		t.Errorf("the desk was sent %q, want %q", sent, want)
@@ -147,8 +159,93 @@ roles: [{name: Ada, integrations: {desk: {enabled: true}}}]
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reads, _ := e.seatReads(t.Context(), "desk").(connection.Reads); by.asker == nil || reads.Asker != by.asker {
+	if reads, _ := e.seatReads(t.Context(), "desk", e.Company().Config).(connection.Reads); by.asker == nil || reads.Asker != by.asker {
 		t.Error("a sync a person starts asks a program that knows nothing of the last time")
+	}
+
+	// A CHANGE NOBODY SAVED is judged by the connection it would make, and one that
+	// leaves the connection alone by the one that runs.
+	draft := revised(t, e, strings.Replace(settings, "Ada", "Adah", 1), programmedDesk).Config
+	if reads, _ := e.seatReads(t.Context(), "desk", draft).(connection.Reads); reads.Asker != by.asker || reads.Sender != by.caller {
+		t.Error("a change of something else has an asker and a sender of its own")
+	}
+	draft = revised(t, e, strings.Replace(settings, vendor.URL, "https://another.example.com", 1), programmedDesk).Config
+	if reads, _ := e.seatReads(t.Context(), "desk", draft).(connection.Reads); reads.Asker == nil || reads.Asker == by.asker || reads.Sender == by.caller {
+		t.Error("another address of the desk is judged by what the one that runs says")
+	}
+}
+
+// A DISCONNECT HAS THE PROGRAM TAKE ITS WEBHOOK AWAY while there is still a key to sign
+// that with, and where the vendor won't, nothing the engine keeps is gone either.
+func TestADisconnectTakesAProgramsWebhookAway(t *testing.T) {
+	t.Parallel()
+	var sent []string
+	vendor := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		sent = append(sent, r.Method+" "+r.URL.Path+" "+r.Header.Get("X-Api-Key")+" "+string(body))
+	}))
+	defer vendor.Close()
+	settings := fmt.Sprintf(`integrations: {desk: {settings: {url: %q, key: "${DESK_KEY}"}}}`+"\n", vendor.URL)
+	e := connectedEngine(t, settings)
+	e.webhookBase = "https://crewlet.example.com"
+	held := true // by somebody the vendor asks first
+	(&standInHost{Program: asktest.Program{
+		"company": func(context.Context, asktest.Question) (any, error) { return ask.CompanyAnswer{}, nil },
+		"webhook": func(ctx context.Context, q asktest.Question) (any, error) {
+			var about ask.WebhookQuestion
+			if err := q.Into(&about); err != nil {
+				return nil, err
+			}
+			r := protocol.Request{Method: "DELETE", URL: vendor.URL + "/api/hooks", As: "company", Body: []protocol.Piece{{Text: about.Address}}}
+			switch {
+			case about.Want == ask.WantKept:
+				r.Method, r.Body = "PUT", append(r.Body, protocol.Piece{Text: " "},
+					protocol.Piece{Secret: &protocol.Secret{Place: "company.signing_secret", In: protocol.InForm}})
+			case held:
+				return ask.WebhookAnswer{Refused: &ask.Refused{Said: "An owner has to let it go."}}, nil
+			}
+			_, err := q.Send(ctx, r)
+			return ask.WebhookAnswer{}, err
+		},
+	}}).on(e)
+	const steps, register = "  steps:\n    - Under **Webhooks**, add the address with the signing secret.\n", "  register: {by: program}\n"
+	if !strings.Contains(programmedDesk, steps) {
+		t.Fatal("the desk has other steps")
+	}
+	runs(t, e, settings, strings.Replace(programmedDesk, steps, register, 1))
+
+	const signer, address = "MODULE_DESK__SIGNING_SECRET", "https://crewlet.example.com/webhooks/desk"
+	sink, err := e.SetupSink(testParty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// WHO KEEPS THE ADDRESS CURRENT is what a moved public address goes by.
+	if passes := e.connectionPasses(nil); len(passes) != 1 || passes[0].Ingress != integration.IngressEngine {
+		t.Errorf("the engine looks after %+v, and the program keeps this address", passes)
+	}
+	pass, _ := e.connectionPass("desk")
+	findings, err := pass.Run(t.Context(), setup.PassInput{WebhookBase: e.webhookBase, Sink: sink, By: testParty})
+	secret, _ := e.LookupSecret(signer)
+	if err != nil || len(findings) > 0 || len(secret) < 40 || !slices.Equal(sent, []string{"PUT /api/hooks sk-1 " + address + " " + secret}) {
+		t.Fatalf("the desk was sent %q for a secret of %d characters: %+v, %v", sent, len(secret), findings, err)
+	}
+
+	down := pass.(setup.Teardowner)
+	_, err = down.Teardown(t.Context(), setup.TeardownInput{By: testParty})
+	e.refreshSecrets(t.Context())
+	if now, _ := e.LookupSecret(signer); err == nil || !strings.Contains(err.Error(), "An owner has to let it go") || now != secret {
+		t.Errorf("a webhook that stays leaves the secret %q, and says %v", now, err)
+	}
+	held, sent = false, nil
+	if _, err = down.Teardown(t.Context(), setup.TeardownInput{By: testParty}); err != nil {
+		t.Fatal(err)
+	}
+	e.refreshSecrets(t.Context())
+	if now, _ := e.LookupSecret(signer); now != "" || !slices.Equal(sent, []string{"DELETE /api/hooks sk-1 " + address}) {
+		t.Errorf("the desk was sent %q, and the engine holds the secret %q", sent, now)
 	}
 }
 
@@ -326,4 +423,74 @@ func TestAModulesProgramIsReadyBeforeItIsAsked(t *testing.T) {
 		t.Errorf("it is named %s, protocol %d", s.prepared[0].SHA256, s.prepared[0].Protocol)
 	}
 	(&Engine{}).stopPrograms() // one a failed boot left without a host
+}
+
+// WHAT A NODE KEEPS FOR ITS COMPANY'S PROGRAMS REFUSES THAT COMPANY NOTHING. It is told
+// apart as the node is sized, beside what its runs take, so a later revision and a move
+// of the files are judged without it, as a node that has no room for it starts.
+func TestWhatANodeKeepsForProgramsRefusesNothing(t *testing.T) {
+	t.Parallel()
+	boot, cfg := testBootstrap(t), parseCompany(t, boxCompanyDoc("direct", ""))
+	e := &Engine{boot: &boot, profile: boot.Profile("node-a"), cores: 4, gitCores: 2}
+	e.companyWork.Store(&companyWork{runs: cfg.HostRuns(), programs: true})
+	n := e.budgetNode(&boot)
+	run, _ := n.BoxFloor()
+	if !n.Programs || run == 0 {
+		t.Fatalf("a node whose company makes runs on it and brings programs is sized for %+v", n)
+	}
+	lines, git, err := e.linesOn(&boot, n, nodememory.Memory{Bytes: 64 << 30}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.limitMemory(&boot, git); err != nil {
+		t.Fatal(err)
+	}
+	kept := *e.boxMemory.Load()
+	if lines.Programs == 0 || kept.programs != lines.Programs {
+		t.Fatalf("of a line of %d for them the node says %d", lines.Programs, kept.programs)
+	}
+
+	// Each on the least memory it does with where no line is kept for them.
+	revised := kept
+	revised.memory = kept.engine - kept.programs + run
+	e.boxMemory.Store(&revised)
+	if err := e.boxesWanted(t.Context(), cfg); err != nil {
+		t.Errorf("a revision is refused for it: %v", err)
+	}
+	nats := config.StoreObjects{Backend: config.ObjectBackendNATS}
+	without := e.migrationBudget(nats)
+	without.Programs = false
+	e.boxMemory.Store(&boxMemory{memory: nodeFloor(t, without), programs: kept.programs})
+	if err := e.objectsFit(nats); err != nil {
+		t.Errorf("a move of the files is refused for it: %v", err)
+	}
+}
+
+// AN ENGINE COMPILES THE PROGRAMS OF THE COMPANY IT TAKES ON, before anything asks one,
+// and none of them outlives it.
+func TestAnEngineReadiesItsCompanysProgramsAndEndsThem(t *testing.T) {
+	t.Parallel()
+	s, r := &standInHost{}, newDrainRig(t)
+	r.programs = func() programHost { return s }
+	e := r.start(t)
+	cfg, err := config.ParseCompanyDocument([]byte(companyWithoutSandboxDoc + moduletest.Installed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: programmedDesk}); err != nil {
+		t.Fatal(err)
+	}
+	next, err := NewCompanyWith(cfg, e.resolver())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.followCompany(t.Context(), next)
+	e.preparing.Wait()
+	if prepared, closed := s.did(); len(prepared) != 1 || prepared[0].Module != "desk" || closed {
+		t.Errorf("it compiled %+v as it took the company on, and ended them: %v", prepared, closed)
+	}
+	e.Stop(context.WithoutCancel(t.Context()))
+	if _, closed := s.did(); !closed {
+		t.Error("it stopped, and its programs run on")
+	}
 }

@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/atlas"
 )
 
 // meter is testdata/meter.yaml, with some passages replaced.
@@ -35,8 +37,24 @@ func TestADefinitionSaysWhatItsProgramDoes(t *testing.T) {
 	if _, session := d.Find("company.session"); session == nil || session.By != ByProgram || !session.Secret {
 		t.Errorf("the session is brought by %+v", session)
 	}
-	if d := mustParse(t, tracker(t)); d.Program != nil {
-		t.Errorf("a file without a program has %+v", d.Program)
+	if d.Webhook == nil || d.Webhook.Register != ByProgram {
+		t.Errorf("the webhook is %+v", d.Webhook)
+	}
+	// What registers the webhook brings the company's values too, its number at the vendor.
+	alone := mustParse(t, meter(t, "  check: {by: program}\n", ""))
+	if _, org := alone.Find("company.org"); alone.Company.Check != nil || org == nil || org.By != ByProgram {
+		t.Errorf("with the webhook alone the organization is brought by %+v", org)
+	}
+	project := d.Checks[0]
+	if project.By != ByProgram || project.HoldsBy != ByProgram || project.Holds != nil || project.Args[0].Atlas != atlas.KindService ||
+		len(project.Fields) != 2 || project.Fields[1].Name != "used" {
+		t.Errorf("the check is %+v", project)
+	}
+	if len(d.Atlas.Parts) != 2 || !d.Atlas.Parts[1].Optional || !slices.Equal(d.Atlas.Owns, []atlas.Kind{atlas.KindDomain}) {
+		t.Errorf("the atlas is %+v", d.Atlas)
+	}
+	if d := mustParse(t, tracker(t)); d.Program != nil || d.Webhook.Register != "" {
+		t.Errorf("a file without a program has %+v, and %q registers its webhook", d.Program, d.Webhook.Register)
 	}
 }
 
@@ -48,11 +66,14 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		check   = "  check: {by: program}\n"
 		usage   = "    by: program\n    writes: false\n"
 		limit   = "    by: program\n    writes: true\n"
+		fields  = "    fields: [state, used]\n"
 		request = "    post: https://api.meter.example.com/v1/limit\n    json: {most: \"{args.most}\"}\n"
+		hook    = "  register: {by: program}\n"
 	)
 	whole := string(meter(t))
 	program := whole[strings.Index(whole, "program:\n"):strings.Index(whole, "company:\n")]
 	reads := program[strings.Index(program, "  reads:\n"):]
+	reading := whole[strings.Index(whole, "\nchecks:\n"):]
 	for name, c := range map[string]struct {
 		replace []string
 		want    string
@@ -80,19 +101,54 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		"a tool of no program":     {[]string{program, ""}, "tools.usage is done by the module's program, and the file has none"},
 		"a value of no program":    {[]string{program, ""}, "company.keeps.org.by is done by the module's program, and the file has none"},
 		"a check of no program":    {[]string{program, ""}, "company.check is done by the module's program, and the file has none"},
-		"a program without a task": {[]string{usage, "    get: https://api.meter.example.com/v1/usage\n", limit, request, check, ""}, "program is asked nothing"},
-		"a value nobody may keep":  {[]string{check, ""}, "company.keeps.org.by is brought by the program, and nothing it is asked keeps a value of the company's"},
+		"a webhook of no program":  {[]string{program, ""}, "webhook.register is done by the module's program, and the file has none"},
+		"a webhook of nobody's":    {[]string{hook, "  register: {}\n"}, `webhook.register needs "by"`},
+		"a webhook with steps":     {[]string{hook, hook + "  steps: [Add the address.]\n"}, "webhook.register is the program's to do, so nobody has steps to follow"},
+		"a webhook for each agent": {[]string{hook, hook + "  address: agent\n"}, "webhook.register is for one address of the company's"},
+		"a program without a task": {[]string{usage, "    get: https://api.meter.example.com/v1/usage\n", limit, request, check, "", reading, "", hook, ""}, "program is asked nothing"},
+		"a value nobody may keep":  {[]string{check, "", hook, ""}, "company.keeps.org.by is brought by the program, and nothing it is asked keeps a value of the company's"},
 		"an agent's in a check":    {[]string{"\nagent:\n", "\nagent:\n  keeps:\n    id: {by: program}\n"}, "agent.keeps.id.by is brought by the program, and nothing it is asked keeps a value of an agent's"},
 		"a check with a request":   {[]string{"check: {by: program}", "check: {by: program, get: https://api.meter.example.com/v1/me}"}, "company.check is the program's"},
 		"a check that keeps":       {[]string{"check: {by: program}", "check: {by: program, keeps: {org: id}}"}, "company.check is the program's"},
 		"a check that ends":        {[]string{"check: {by: program}", "check: {by: program, expires: ends}"}, "company.check is the program's"},
-		"an agent's own check":     {[]string{"\nagent:\n", "\nagent:\n  check: {by: program}\n"}, "by is not a key of the format here"},
+		"an agent's own request":   {[]string{"\nagent:\n", "\nagent:\n  check: {by: program, get: https://api.meter.example.com/v1/me}\n"}, "agent.check is the program's"},
 		"a tool of nobody known":   {[]string{usage, "    by: engine\n    writes: false\n"}, `by is "engine"`},
 		"a tool that keeps quiet":  {[]string{usage, "    by: program\n"}, "tools.usage needs writes: true or false"},
 		"a tool with a request":    {[]string{usage, "    by: program\n    get: https://api.meter.example.com/v1/usage\n"}, "tools.usage has a request of its own"},
 		"a tool with an answer":    {[]string{usage, usage + "    answer: {used: used}\n"}, "tools.usage picks parts of an answer"},
 		"a value made and brought": {[]string{"session: {secret: true, by: program}", "session: {secret: true, make: token, by: program}"}, "company.keeps.session is brought by the program, so nothing makes it"},
 		"an idle secret":           {[]string{`X-Admin: "{company.admin_key}"`, "X-Admin: none"}, "admin_key"},
+
+		"a check with a request of its own": {[]string{fields, fields + "    get: https://api.meter.example.com/v1/p\n"}, "checks.project is the program's"},
+		"a check that says pending":         {[]string{fields, fields + "    pending: {state: new}\n"}, "checks.project is the program's"},
+		"a check with paths":                {[]string{fields, "    fields: {state: state}\n"}, "checks.project.fields must be a list"},
+		"a field twice":                     {[]string{fields, "    fields: [state, used, state]\n"}, "checks.project.fields[2] is here twice"},
+		"a field of no name":                {[]string{fields, "    fields: [state, used, In use]\n"}, "checks.project.fields[2] must be a name"},
+		"a yes with a request":              {[]string{"holds: {by: program}", "holds: {by: program, get: https://api.meter.example.com/v1/p}"}, "checks.project.holds is the program's"},
+		"an argument from nowhere":          {[]string{"{atlas: service}", "{}"}, "checks.project.args.project.from needs setting, atlas or both"},
+		"an argument of no part":            {[]string{"{atlas: service}", "{atlas: bucket}"}, "no part of atlas.parts holds any"},
+		"a part of nobody's":                {[]string{"    projects:\n      by: program\n", "    projects:\n"}, "atlas.parts.projects needs \"by\""},
+		"a part that holds nothing":         {[]string{"      holds: [{kind: service}, {kind: domain}]\n", ""}, "atlas.parts.projects needs \"holds\""},
+		"two parts, one kind":               {[]string{"{kind: monitor}", "{kind: service}"}, "atlas.parts.alerts.holds[0] holds service a second time"},
+		"one part, one kind twice":          {[]string{"{kind: domain}]", "{kind: service}]"}, "atlas.parts.projects.holds[1] holds service a second time"},
+		"two parts, one relation":           {[]string{"{kind: domain}]", "{kind: domain}, {relation: monitored_by, from: [host, service]}]"}, "atlas.parts.alerts.holds[1] holds monitored_by a second time"},
+		"two parts, one relation to one":    {[]string{"{kind: domain}]", "{kind: domain}, {relation: monitored_by, from: service, to: [vendor_account, monitor]}]"}, "atlas.parts.alerts.holds[1] holds monitored_by a second time"},
+		"a kind and where it goes":          {[]string{"{relation: monitored_by, from: service, to: monitor}", "{kind: host, to: monitor}"}, "not both"},
+		"a target alone":                    {[]string{"{relation: monitored_by, from: service, to: monitor}", "{to: monitor}"}, "needs a relation together with what it is from"},
+		"a relation from nothing":           {[]string{"{relation: monitored_by, from: service, to: monitor}", "{relation: monitored_by}"}, "needs a relation together with what it is from"},
+		"a kind and a relation":             {[]string{"{relation: monitored_by, from: service, to: monitor}", "{kind: host, relation: monitored_by, from: service}"}, "not both"},
+		"one kind, under and whole":         {[]string{"{kind: domain}]", "{kind: domain}, {kind: monitor, under: alert}]"}, "atlas.parts.alerts.holds[0] holds monitor a second time"},
+		"one kind, under one name twice":    {[]string{"{kind: domain}]", "{kind: domain}, {kind: host, under: vm}, {kind: host, under: vm}]"}, "atlas.parts.projects.holds[3] holds host a second time"},
+		"under two names":                   {[]string{"{kind: monitor}", "{kind: monitor, under: alert/eu}"}, "under must be the part of a key after the vendor's name"},
+		"under, without a vendor's key":     {[]string{"{kind: domain}]", "{kind: domain, under: eu}]"}, "has an under, which only a kind with the vendor's name in its key"},
+		"an account under a name":           {[]string{"{kind: domain}]", "{kind: vendor_account, under: eu}]"}, "has an under, which only a kind with the vendor's name in its key"},
+		"a relation under a name":           {[]string{"from: service, to: monitor}", "from: service, under: alert}"}, "has an under, which only a kind with the vendor's name in its key"},
+		"a part that does one thing twice":  {[]string{"      optional: true\n", "      optional: true\n      does: [monitoring, monitoring]\n"}, "atlas.parts.alerts.does[1] is here twice"},
+		"a part that does what nobody does": {[]string{"      optional: true\n", "      optional: true\n      does: alarms\n"}, "atlas.parts.alerts.does is \"alarms\": choose"},
+		"what the engine declares":          {[]string{"{kind: monitor}", "{kind: model_provider}"}, "is \"model_provider\": choose"},
+		"a name nobody holds":               {[]string{"owns: domain", "owns: hostname"}, "atlas.owns has hostname, and no part holds any"},
+		"a thing nobody owns by a name":     {[]string{"owns: domain", "owns: service"}, "atlas.owns is \"service\": choose"},
+
 		"an address of no reading": {[]string{reads, "  reads: https://api.meter.example.com/graphql\n"}, "program.reads"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -109,6 +165,26 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 				t.Errorf("names no line: %s", invalid.Problems[at])
 			}
 		})
+	}
+}
+
+// TestASignatureOfTheProgramsAloneMayLackItsValue holds that a module can ask for a
+// second key nobody has to give, where only its program signs with it: the program hears
+// whether there is one. A request the file writes itself would go out without.
+func TestASignatureOfTheProgramsAloneMayLackItsValue(t *testing.T) {
+	const (
+		key    = "    admin_key: {kind: secret, label: Admin key}\n"
+		signer = "auth:\n"
+		usage  = "    by: program\n    writes: false\n"
+	)
+	second := []string{
+		key, key + "    read_key: {kind: secret, label: Read key, optional: true}\n",
+		signer, signer + "  reader:\n    headers: {Authorization: \"Bearer {company.read_key}\"}\n",
+	}
+	mustParse(t, meter(t, second...))
+	_, err := Parse(meter(t, append(second, usage, "    get: https://api.meter.example.com/v1/usage\n    as: reader\n")...))
+	if want := "names {company.read_key}, which may have no value, where one is needed"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("a request of the file's own is refused with %v, want %q", err, want)
 	}
 }
 
@@ -199,9 +275,75 @@ func TestAProgramReachesTheDefinitionsHostsAlone(t *testing.T) {
 			t.Errorf("%s is reached before anybody gave it: %v, %v", address, reaches, err)
 		}
 	}
+	// AN ANSWER IN A HOST'S NAME IS PART OF IT and never ends it.
+	const own = "  - \"{company.own}\"\n"
+	named := mustParse(t, meter(t, own, own+"  - \"{company.team}.meter.example.com\"\n",
+		"    admin_key: {", "    team: {kind: text, label: Team, shape: {pattern: \".+\", says: a name}}\n    admin_key: {"))
+	for team, reached := range map[string]bool{"acme": true, "evil.example/x": false, "evil.example?x": false, "evil.example:443/": false} {
+		u, err := url.Parse("https://" + team + ".meter.example.com/v1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reaches, _, err := named.Reaches(u, company(named, map[string]any{"company.team": team})); reaches != reached || (err == nil) != reached {
+			t.Errorf("with the team %q a request to %s is let through: %t, %v", team, u.Host, reaches, err)
+		}
+	}
 	away := errors.New("the store is away")
 	u, _ := url.Parse("https://meter.internal:8443/api")
 	if _, _, err := d.Reaches(u, func(string) (any, bool, error) { return nil, false, away }); !errors.Is(err, away) {
 		t.Errorf("a store that gives no answer reads as %v", err)
+	}
+}
+
+// TestPartsShareAKind holds that parts with one kind each hold the entries under their
+// own name, and that nothing else of the kind is anybody's.
+func TestPartsShareAKind(t *testing.T) {
+	a := mustParse(t, meter(t, "{kind: domain}]", "{kind: domain}, {kind: workload, under: jobs}]", "{kind: monitor}", "{kind: monitor}, {kind: workload, under: sites}")).Atlas
+	for key, want := range map[string]string{
+		"meter/jobs/shop": "projects", "meter/jobs/eu/shop": "projects", "meter/sites/shop": "alerts",
+		"meter/jobs": "", "meter/jobsite/shop": "", "meter/shop/jobs": "",
+	} {
+		got := ""
+		if p := a.PartOf(atlas.Claim{Subject: atlas.MustRef(atlas.KindWorkload, key)}); p != nil {
+			got = p.Name
+		}
+		if got != want {
+			t.Errorf("%s is part %q's, want %q", key, got, want)
+		}
+	}
+}
+
+// TestAModuleTellsOfItsOwnAlone holds a program's entries to its vendor's: what has no
+// vendor in its key is everybody's, and what the engine names is the engine's.
+func TestAModuleTellsOfItsOwnAlone(t *testing.T) {
+	d := mustParse(t, meter(t))
+	for _, c := range []struct {
+		kind   atlas.Kind
+		key    string
+		tells  bool
+		called string
+	}{
+		{atlas.KindMonitor, "meter/alert/17", true, "17"},
+		{atlas.KindBucket, "meter/logs", true, "logs"},
+		{atlas.KindAccount, "meter/acme", true, "acme"},
+		{atlas.KindDatastore, "meter/db/eu/main", true, "eu/main"},
+		{atlas.KindMonitor, "datadog/monitor/17", false, ""},
+		{atlas.KindAccount, "aws/123456789012", false, ""},
+		{atlas.KindCertificate, "cloudflare/c1", false, ""},
+		{atlas.KindService, "shop", true, "shop"},
+		{atlas.KindDomain, "example.com", true, "example.com"},
+		{atlas.KindRepository, "github.com/acme/shop", true, "acme/shop"},
+		{atlas.KindRepository, "gitlet/shop", false, ""},
+		{atlas.KindHost, "addr/192.0.2.7", true, "addr/192.0.2.7"},
+		{atlas.KindHost, "ssh/web", false, ""},
+		{atlas.KindQueue, "crewlet/broker", false, ""},
+		{atlas.KindModel, "llm/main", false, ""},
+	} {
+		r := atlas.MustRef(c.kind, c.key)
+		if err := d.Tells(r); (err == nil) != c.tells {
+			t.Errorf("%s: tells of it: %v, want %v", r, err, c.tells)
+		} else if called := d.Called(r); c.tells && called != c.called {
+			t.Errorf("%s is called %q, want %q", r, called, c.called)
+		}
 	}
 }

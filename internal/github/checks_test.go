@@ -7,35 +7,36 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/github"
 )
 
-// commitChecks reads required on factsHead through routes.
-func commitChecks(
-	t *testing.T, routes map[string]http.HandlerFunc, required ...github.RequiredCheck,
-) ([]github.CheckResult, *factsAPI) {
+// commitChecks is how each of required stands on factsHead, read through routes.
+func commitChecks(t *testing.T, routes map[string]http.HandlerFunc, required ...codehost.Required) (
+	[]codehost.Check, *factsAPI) {
+
 	t.Helper()
 	client, api := newFactsAPI(t, routes)
-	got, err := client.CommitChecks(t.Context(), "acme", "web", factsHead, required, github.Reporters{})
+	reports, unread, err := client.Reports(t.Context(), "acme", "web", factsHead, required, github.Reporters{})
 	if err != nil {
-		t.Fatalf("CommitChecks: %v", err)
+		t.Fatalf("Reports: %v", err)
 	}
-	return got, api
+	return codehost.Checks{Required: required, Reports: reports, Unread: unread}.Judge(nil), api
 }
 
-// statesOf is each result's context and state, for a comparison.
-func statesOf(results []github.CheckResult) map[string]github.CheckState {
-	out := map[string]github.CheckState{}
-	for _, r := range results {
-		out[r.Context] = r.State
+// statesOf is how each check stands, by its name, for a comparison.
+func statesOf(checks []codehost.Check) map[string]codehost.Standing {
+	out := map[string]codehost.Standing{}
+	for _, c := range checks {
+		out[c.Name] = c.Standing
 	}
 	return out
 }
 
-func anySource(contexts ...string) []github.RequiredCheck {
-	out := make([]github.RequiredCheck, 0, len(contexts))
-	for _, c := range contexts {
-		out = append(out, github.RequiredCheck{Context: c})
+func anySource(names ...string) []codehost.Required {
+	out := make([]codehost.Required, 0, len(names))
+	for _, name := range names {
+		out = append(out, codehost.Required{Name: name})
 	}
 	return out
 }
@@ -48,7 +49,7 @@ func TestAContextReportedOnlyByACommitStatusPasses(t *testing.T) {
 		factsRuns:     answer(runsJSON()),
 		factsStatuses: answer(statusesJSON("deploy/preview", "success")),
 	}, anySource("deploy/preview")...)
-	if s := statesOf(got)["deploy/preview"]; s != github.CheckPassed {
+	if s := statesOf(got)["deploy/preview"]; s != codehost.CheckPassed {
 		t.Errorf("a successful status read as %q", s)
 	}
 }
@@ -59,7 +60,6 @@ func TestAContextReportedOnlyByACommitStatusPasses(t *testing.T) {
 // skipped are GitHub's three passes.
 func TestAFailedPendingOrMissingRequiredContextIsSaid(t *testing.T) {
 	t.Parallel()
-	required := anySource("unit", "lint", "docs", "fmt", "e2e", "sign", "scan", "license")
 	got, _ := commitChecks(t, map[string]http.HandlerFunc{
 		factsRuns: answer(runsJSON(
 			runJSON(1, "unit", "completed", "failure", 101),
@@ -68,28 +68,22 @@ func TestAFailedPendingOrMissingRequiredContextIsSaid(t *testing.T) {
 			runJSON(4, "fmt", "completed", "neutral", 101),
 			runJSON(5, "e2e", "completed", "timed_out", 101))),
 		factsStatuses: answer(statusesJSON("sign", "error", "scan", "pending")),
-	}, required...)
-	want := map[string]github.CheckState{
-		"unit": github.CheckFailed, "lint": github.CheckPending, "docs": github.CheckPassed,
-		"fmt": github.CheckPassed, "e2e": github.CheckFailed, "sign": github.CheckFailed,
-		"scan": github.CheckPending, "license": github.CheckMissing,
+	}, anySource("unit", "lint", "docs", "fmt", "e2e", "sign", "scan", "license")...)
+	want := map[string]codehost.Standing{
+		"unit": codehost.CheckFailed, "lint": codehost.CheckPending, "docs": codehost.CheckPassed,
+		"fmt": codehost.CheckPassed, "e2e": codehost.CheckFailed, "sign": codehost.CheckFailed,
+		"scan": codehost.CheckPending, "license": codehost.CheckMissing,
 	}
-	for context, state := range want {
-		if g := statesOf(got)[context]; g != state {
-			t.Errorf("%s read as %q, want %q", context, g, state)
-		}
-	}
-	for i, r := range got {
-		if r.RequiredCheck != required[i] {
-			t.Errorf("result %d is %s: results are not in the order required", i, r.Context)
-		}
+	if g := statesOf(got); !maps.Equal(g, want) {
+		t.Errorf("read %v, want %v", g, want)
 	}
 }
 
 // EVERY SOURCE REPORTING A CONTEXT MUST PASS, as GitHub requires of a check
 // and a status of one name: a newer success from another app does not hide a
 // failure, and a status's failure is not hidden by a check run's pass. A
-// re-run from the SAME app does supersede the run it repeats.
+// re-run from the SAME app does supersede the run it repeats, and a status the
+// older ones of its name, which GitHub lists after it.
 func TestEverySourceReportingAContextMustPass(t *testing.T) {
 	t.Parallel()
 	got, _ := commitChecks(t, map[string]http.HandlerFunc{
@@ -99,10 +93,11 @@ func TestEverySourceReportingAContextMustPass(t *testing.T) {
 			runJSON(20, "build", "completed", "success", 101),
 			runJSON(30, "test", "completed", "failure", 101),
 			runJSON(31, "test", "completed", "success", 101))),
-		factsStatuses: answer(statusesJSON("build", "failure")),
-	}, anySource("ci", "build", "test")...)
-	want := map[string]github.CheckState{
-		"ci": github.CheckFailed, "build": github.CheckFailed, "test": github.CheckPassed,
+		factsStatuses: answer(statusesJSON("build", "failure", "deploy", "success", "deploy", "failure")),
+	}, anySource("ci", "build", "test", "deploy")...)
+	want := map[string]codehost.Standing{
+		"ci": codehost.CheckFailed, "build": codehost.CheckFailed, "test": codehost.CheckPassed,
+		"deploy": codehost.CheckPassed,
 	}
 	if g := statesOf(got); !maps.Equal(g, want) {
 		t.Errorf("read %v, want %v", g, want)
@@ -120,8 +115,8 @@ func TestAnAppBoundCheckCountsOnlyThatAppsRuns(t *testing.T) {
 			runJSON(40, "ci", "completed", "success", 666),
 			runJSON(41, "lint", "completed", "success", 101))),
 		factsStatuses: answer(statusesJSON("ci", "success")),
-	}, github.RequiredCheck{Context: "ci", AppID: 101}, github.RequiredCheck{Context: "lint", AppID: 101})
-	want := map[string]github.CheckState{"ci": github.CheckMissing, "lint": github.CheckPassed}
+	}, codehost.Required{Name: "ci", By: "101"}, codehost.Required{Name: "lint", By: "101"})
+	want := map[string]codehost.Standing{"ci": codehost.CheckMissing, "lint": codehost.CheckPassed}
 	if g := statesOf(got); !maps.Equal(g, want) {
 		t.Errorf("read %v, want %v", g, want)
 	}
@@ -143,25 +138,24 @@ func TestASourceGitHubRefusesIsUnreadNotMissing(t *testing.T) {
 			runJSON(2, "lint", "completed", "failure", 101),
 			runJSON(3, "build", "completed", "success", 101))),
 		factsStatuses: refuse(http.StatusForbidden),
-	}, github.RequiredCheck{Context: "ci"}, github.RequiredCheck{Context: "lint"},
-		github.RequiredCheck{Context: "build", AppID: 101})
-	want := map[string]github.CheckState{
-		"ci": github.CheckUnread, "lint": github.CheckFailed, "build": github.CheckPassed,
+	}, codehost.Required{Name: "ci"}, codehost.Required{Name: "lint"},
+		codehost.Required{Name: "build", By: "101"})
+	want := map[string]codehost.Standing{
+		"ci": codehost.CheckUnread, "lint": codehost.CheckFailed, "build": codehost.CheckPassed,
 	}
 	if g := statesOf(got); !maps.Equal(g, want) {
 		t.Errorf("read %v, want %v", g, want)
 	}
-	if !slices.Equal(got[0].Unreadable, []string{"Commit statuses"}) || len(got[2].Unreadable) != 0 {
-		t.Errorf("unreadable %v and %v, want Commit statuses for the any-source check alone",
-			got[0].Unreadable, got[2].Unreadable)
+	// SORTED BY NAME: build, ci, lint.
+	if !slices.Equal(got[1].Unread, []string{"Commit statuses"}) || len(got[0].Unread) != 0 {
+		t.Errorf("unread %v and %v, want Commit statuses for the any-source check alone", got[1].Unread, got[0].Unread)
 	}
 
 	runsRefused, _ := commitChecks(t, map[string]http.HandlerFunc{
 		factsRuns:     refuse(http.StatusForbidden),
 		factsStatuses: answer(statusesJSON("ci", "success")),
 	}, anySource("ci")...)
-	if runsRefused[0].State != github.CheckUnread ||
-		!slices.Equal(runsRefused[0].Unreadable, []string{"Checks"}) {
+	if runsRefused[0].Standing != codehost.CheckUnread || !slices.Equal(runsRefused[0].Unread, []string{"Checks"}) {
 		t.Errorf("refused check runs read as %+v", runsRefused[0])
 	}
 
@@ -169,30 +163,23 @@ func TestASourceGitHubRefusesIsUnreadNotMissing(t *testing.T) {
 		factsRuns:     answer(runsJSON()),
 		factsStatuses: refuse(http.StatusForbidden, "X-RateLimit-Remaining", "0"),
 	})
-	if _, err := client.CommitChecks(t.Context(), "acme", "web", factsHead, anySource("ci"), github.Reporters{}); err == nil {
+	if _, _, err := client.Reports(t.Context(), "acme", "web", factsHead, anySource("ci"), github.Reporters{}); err == nil {
 		t.Error("a rate-limited read of the statuses answered as if read")
 	}
 }
 
 // A COMMIT IS NAMED BY ITS FULL ID, never a branch whose tip moves between
-// the read and the act, and a commit nothing is required of costs no read.
-func TestCommitChecksNamesOneCommit(t *testing.T) {
+// the read and the act.
+func TestReportsAreOfOneCommit(t *testing.T) {
 	t.Parallel()
 	client, api := newFactsAPI(t, map[string]http.HandlerFunc{})
 	for _, sha := range []string{"main", factsHead[:12], factsHead + "0", "g" + factsHead[1:], ""} {
-		if _, err := client.CommitChecks(t.Context(), "acme", "web", sha, anySource("ci"), github.Reporters{}); err == nil {
+		if _, _, err := client.Reports(t.Context(), "acme", "web", sha, anySource("ci"), github.Reporters{}); err == nil {
 			t.Errorf("%q was read as a commit", sha)
 		}
 	}
 	if n := api.total(); n != 0 {
 		t.Errorf("%d requests for names that are not a commit's full id", n)
-	}
-	got, err := client.CommitChecks(t.Context(), "acme", "web", factsHead, nil, github.Reporters{})
-	if err != nil || len(got) != 0 {
-		t.Errorf("nothing required read as %v, %v", got, err)
-	}
-	if n := api.total(); n != 0 {
-		t.Errorf("%d reads for a commit nothing is required of", n)
 	}
 }
 
@@ -216,9 +203,9 @@ func TestRequiredChecksAreTheUnionOfProtectionAndRulesets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RequiredChecks: %v", err)
 	}
-	want := []github.RequiredCheck{
-		{Context: "ci"}, {Context: "ci", AppID: 101}, {Context: "e2e"},
-		{Context: "legacy"}, {Context: "lint", AppID: 101},
+	want := []codehost.Required{
+		{Name: "ci"}, {Name: "ci", By: "101"}, {Name: "e2e"},
+		{Name: "legacy"}, {Name: "lint", By: "101"},
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("required %v, want %v", got, want)
@@ -237,7 +224,7 @@ func TestABranchWithoutRulesRequiresItsProtectionAlone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a rules 404 failed the read: %v", err)
 	}
-	if !slices.Equal(got, []github.RequiredCheck{{Context: "ci"}}) || api.count(factsRules) != 1 {
+	if !slices.Equal(got, []codehost.Required{{Name: "ci"}}) || api.count(factsRules) != 1 {
 		t.Errorf("required %v after %d rules reads, want ci alone", got, api.count(factsRules))
 	}
 
@@ -267,24 +254,6 @@ func TestAProtectedBranchWithoutItsProtectionIsNotUnprotected(t *testing.T) {
 	})
 	if got, err := client.RequiredChecks(t.Context(), "acme", "web", "main"); err == nil {
 		t.Errorf("an unshown protection required %v", got)
-	}
-}
-
-// A STATE OFF THE WIRE IS A VALUE, and only the six are valid.
-func TestCheckStatesAreClosed(t *testing.T) {
-	t.Parallel()
-	for _, s := range []github.CheckState{
-		github.CheckPassed, github.CheckFailed, github.CheckPending, github.CheckMissing, github.CheckUnread,
-		github.CheckInconclusive,
-	} {
-		if !s.Valid() {
-			t.Errorf("%q is not valid", s)
-		}
-	}
-	for _, s := range []github.CheckState{"", "success", "Passed"} {
-		if s.Valid() {
-			t.Errorf("%q is valid", s)
-		}
 	}
 }
 
@@ -327,19 +296,20 @@ func TestACheckAnAgentReportedCountsForNothing(t *testing.T) {
 	for _, c := range []struct {
 		name      string
 		untrusted github.Reporters
-		want      github.CheckState
+		want      codehost.Standing
 	}{
-		{"reported by the company's agent", agents, github.CheckMissing},
-		{"reported by anybody else", github.Reporters{}, github.CheckPassed},
+		{"reported by the company's agent", agents, codehost.CheckMissing},
+		{"reported by anybody else", github.Reporters{}, codehost.CheckPassed},
 	} {
 		client, _ := newFactsAPI(t, routes)
-		got, err := client.CommitChecks(t.Context(), "acme", "web", factsHead, anySource("ci", "lint"), c.untrusted)
+		required := anySource("ci", "lint")
+		reports, _, err := client.Reports(t.Context(), "acme", "web", factsHead, required, c.untrusted)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		for _, r := range got {
-			if r.State != c.want {
-				t.Errorf("%s: %s reads %s, want %s", c.name, r.Context, r.State, c.want)
+		for _, k := range (codehost.Checks{Required: required, Reports: reports}).Judge(nil) {
+			if k.Standing != c.want {
+				t.Errorf("%s: %s reads %s, want %s", c.name, k.Name, k.Standing, c.want)
 			}
 		}
 	}

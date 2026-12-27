@@ -15,6 +15,11 @@ type Agent struct {
 	Access  *Access
 	Box     Box
 	Servers []Server
+
+	// Leaves is what stays at the vendor of an agent that is turned off, where a
+	// person made its account and so has to delete it: "Its robot stays at Expo
+	// until you delete it there." Whoever turns one off reads it before.
+	Leaves string
 }
 
 // Box is what an agent's box gets, and only this agent's: a secret of the
@@ -63,7 +68,14 @@ func (a at) agent() *Agent {
 	known["servers"] = func(v at) {
 		v.named(maxServers, func(name string, v at) { g.Servers = append(g.Servers, v.server(name)) })
 	}
+	known["leaves"] = func(v at) {
+		g.Leaves = v.phrase(maxHint)
+		a.r.leaves = v
+	}
 	a.object(known)
+	if g.Leaves != "" && g.Access != nil && g.Access.By == ByProgram {
+		a.r.leaves.fail("is for an account that a person made, and the program makes them here: say it as a note of access.changes")
+	}
 	return &g
 }
 

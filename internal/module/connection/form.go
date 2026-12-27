@@ -46,13 +46,17 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 		s := &party.Settings[i]
 		r := setup.Requirement{
 			Field: s.Name, Label: s.Label, Kind: kinds[s.Kind], ConfigPath: c.path("settings", s.Name),
-			Connect: !s.Optional, Required: !s.Optional && s.Default == "" && s.Kind != module.SettingToggle,
+			Connect: !s.Optional || s.None != "", Required: !s.Optional && s.Default == "" && s.Kind != module.SettingToggle,
 			Default: s.Default, Example: s.Example, Hint: wording(s.Hint), More: wording(s.More),
 			Judge: func(value string) string { return c.judge(party, s, value) },
 		}
 		if s.Kind == module.SettingToggle {
 			// A form opens a switch with no default as on.
 			r.Default = strconv.FormatBool(s.Default == "true")
+		}
+		if s.None != "" {
+			// The company's agents follow it, as whoever serves the form knows them.
+			r.Default, r.Choices = module.NoAgent, []setup.Choice{{Value: module.NoAgent, Label: s.None}}
 		}
 		if s.Shape != nil {
 			r.Format = s.Shape.Says
@@ -199,15 +203,19 @@ func (c *Connection) checked(agent string) []*module.Setting {
 // that is all but what only proves a delivery.
 func (c *Connection) needs(check *module.Check) map[string]bool {
 	needs := map[string]bool{}
-	switch {
-	case check == nil:
+	if check == nil {
 		return needs
-	case check.Asks():
-		for _, s := range c.Module.Company.Settings {
-			needs["company."+s.Name] = !c.proves("company." + s.Name)
+	}
+	if check.Asks() {
+		half, party := "company.", &c.Module.Company
+		if check != party.Check {
+			half, party = "agent.", vendor{c}.forAgents()
 		}
-		for _, k := range c.Module.Company.Keeps {
-			needs["company."+k.Name] = true
+		for _, s := range party.Settings {
+			needs[half+s.Name] = !c.proves(half + s.Name)
+		}
+		for _, k := range party.Keeps {
+			needs[half+k.Name] = true
 		}
 		return needs
 	}
@@ -343,6 +351,27 @@ func (c *Connection) Inbound(agent string) string {
 	return path
 }
 
+// Ingress is who keeps that address at the vendor: the module's program, or the
+// person who typed it there.
+func (c *Connection) Ingress() integration.Ingress {
+	switch {
+	case c.Module.Webhook == nil:
+		return integration.IngressNone
+	case c.Registers():
+		return integration.IngressEngine
+	}
+	return integration.IngressOperator
+}
+
+// Pasted is the company's path where a person gives it to the vendor, and "" where the
+// module's program does. An agent's own is always a person's to give.
+func (c *Connection) Pasted() string {
+	if c.Registers() {
+		return ""
+	}
+	return c.Inbound("")
+}
+
 func steps(id string, texts []vendortext.Text, wording func(vendortext.Text) vendortext.Text) []setup.Step {
 	var out []setup.Step
 	for i, text := range texts {
@@ -393,15 +422,28 @@ type Kept struct {
 	Present    bool   `json:"present"`
 }
 
-// Kept is every value the engine keeps for agent, or for the company where none
-// is named: what it made, and what its checks brought. They go with the
-// connection, unlike what the company pasted. One the vendor issues for an hour
-// is kept nowhere.
-func (c *Connection) Kept(agent string, read Lookup) []Kept {
+// Sealed is the name of every value the engine keeps for agent, or for the company
+// where none is named: what it made, and what its checks brought. They go with the
+// connection, unlike what the company pasted. One the vendor issues for an hour is
+// kept nowhere.
+func (c *Connection) Sealed(agent string) []string {
 	party, _ := c.party(agent)
+	var names []string
+	for _, keep := range party.Keeps {
+		if keep.Issued == nil {
+			names = append(names, c.SecretName(keep.Name, agent))
+		}
+	}
+	return names
+}
+
+// Kept is what of those values a person may want to see. A secret that the module's
+// program tells the vendor is nobody's to paste.
+func (c *Connection) Kept(agent string, read Lookup) []Kept {
+	party, half := c.party(agent)
 	var out []Kept
 	for _, keep := range party.Keeps {
-		if keep.Issued != nil {
+		if keep.Issued != nil || c.Registers() && c.proves(half+keep.Name) {
 			continue
 		}
 		k := Kept{Label: keep.Label, Made: keep.Make != "", SecretName: c.SecretName(keep.Name, agent)}

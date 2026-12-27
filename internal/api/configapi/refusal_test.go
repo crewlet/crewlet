@@ -191,16 +191,12 @@ func TestNoRefusalRepeatsARestoredCredentialOrItsLength(t *testing.T) {
 	t.Parallel()
 	const (
 		signing    = "not-a-whsec-SIGNINGLITERAL"
-		datadog    = "DATADOGLITERAL"
 		confluence = "CONFLUENCELITERAL"
 	)
 	s := newSurface(t)
 	s.seedStored(t, companyDoc, func(document map[string]any) {
 		integrations := document["integrations"].(map[string]any)
 		integrations["gitlab"].(map[string]any)["signing_secret"] = signing
-		integrations["datadog"] = map[string]any{
-			"enabled": true, "site": "datadoghq.com", "webhook_token": datadog, "route_to": "ceo",
-		}
 		integrations["confluence"] = map[string]any{
 			"url": "https://example.atlassian.net/wiki", "webhook_token": confluence,
 		}
@@ -209,7 +205,7 @@ func TestNoRefusalRepeatsARestoredCredentialOrItsLength(t *testing.T) {
 	if read.Code != http.StatusOK {
 		t.Fatalf("GET /config = %d: %s", read.Code, read.Body)
 	}
-	for _, literal := range []string{signing, datadog, confluence} {
+	for _, literal := range []string{signing, confluence} {
 		if strings.Contains(read.Body.String(), literal) {
 			t.Fatalf("the read served the literal %q, so this proves nothing", literal)
 		}
@@ -226,15 +222,14 @@ func TestNoRefusalRepeatsARestoredCredentialOrItsLength(t *testing.T) {
 			judged[p.Path] = true
 		}
 		for _, path := range []string{
-			"integrations.gitlab.signing_secret", "integrations.datadog.webhook_token",
-			"integrations.confluence.webhook_token",
+			"integrations.gitlab.signing_secret", "integrations.confluence.webhook_token",
 		} {
 			if !judged[path] {
 				t.Errorf("%s: nothing judged %s, so its message was never checked: %s", name, path, res.Body)
 			}
 		}
 		text := res.Body.String()
-		for _, literal := range []string{signing, datadog, confluence} {
+		for _, literal := range []string{signing, confluence} {
 			if strings.Contains(text, literal) {
 				t.Errorf("%s repeats the restored credential %q: %s", name, literal, text)
 			}

@@ -62,6 +62,10 @@ type AtlasRead struct {
 	// VendorTitles names each vendor the dashboard has no name for: an
 	// installed module's, by its title.
 	VendorTitles map[atlas.Vendor]string `json:"vendor_titles"`
+
+	// SourceTitles names each connection to one, by the name of a source of
+	// the kind `integration`.
+	SourceTitles map[string]string `json:"source_titles"`
 }
 
 // AtlasEntriesAnswer is one page of the atlas as a list.
@@ -208,7 +212,7 @@ func (s Sources) atlasView(ctx context.Context, what string) (atlas.View, AtlasR
 			"atlas to read", ErrUnavailable)
 	}
 	read := AtlasRead{Revision: answer.Revision, Coverage: answer.Coverage, Withheld: len(answer.Withheld),
-		VendorTitles: answer.VendorTitles}
+		VendorTitles: answer.VendorTitles, SourceTitles: answer.SourceTitles}
 	return atlas.For(answer.View, atlas.Reader{Admin: principal.Can(iam.GrantAdmin)}), read, nil
 }
 

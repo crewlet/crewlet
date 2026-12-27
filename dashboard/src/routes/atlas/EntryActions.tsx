@@ -42,7 +42,6 @@ import type {
   AtlasSummary,
 } from "~/contract/atlas.ts";
 import { useNow } from "~/lib/clock.ts";
-import { useSeatBadgeOf } from "~/lib/seats.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useHeldGrants } from "~/lib/viewer.ts";
 import { useAct } from "~/lib/useAct.ts";
@@ -51,7 +50,7 @@ import { SEATLESS, SeatlessNote, useSeatedAccess, useSeated } from "./access.tsx
 import { LABEL_MAX, WriteDialog } from "./AddEntry.tsx";
 import { ClaimList } from "./Decisions.tsx";
 import { EntryPicker, OwnerField, PageField, type OwnerChoice } from "./pickers.tsx";
-import { FactValue } from "./parts.tsx";
+import { FactValue, useSourceNamer } from "./parts.tsx";
 import { KINDS, RELATIONS, entries, factLabel, valueWord } from "./words.ts";
 import {
   declaredBy,
@@ -244,7 +243,9 @@ export function EntryActions({ answer, names }: { answer: AtlasEntryAnswer; name
       {declared && <DeclaredNote declared={declared} linked={admin} />}
       <RefusalNote write={confirm} />
       <RefusalNote write={restore} />
-      {dialog === "correct" && <CorrectDialog entry={entry} onClose={close} />}
+      {dialog === "correct" && (
+        <CorrectDialog entry={entry} titles={answer.source_titles} onClose={close} />
+      )}
       {dialog === "owner" && <OwnerDialog entry={entry} onClose={close} />}
       {dialog === "relate" && <RelateDialog entry={entry} onClose={close} />}
       {dialog === "unrelate" && (
@@ -318,11 +319,18 @@ function wordOf(fact: AtlasFact, text: string): string {
  * source that later reports another is shown beside it, and the entry waits
  * in Review.
  */
-function CorrectDialog({ entry, onClose }: { entry: AtlasEntry; onClose: () => void }) {
+function CorrectDialog({
+  entry,
+  titles,
+  onClose,
+}: {
+  entry: AtlasEntry;
+  titles: AtlasEntryAnswer["source_titles"];
+  onClose: () => void;
+}) {
   const write = useSeated(useAct("atlas_correct"));
   const now = useNow();
-  const seatBadge = useSeatBadgeOf();
-  const seatName = (handle: string) => seatBadge(handle).name;
+  const namer = useSourceNamer(titles);
   const carried = useMemo(() => factsOf(entry.ref.kind), [entry.ref.kind]);
   const [fact, setFact] = useState<AtlasFact>(
     carried.includes("purpose") ? "purpose" : carried[0]!,
@@ -407,7 +415,7 @@ function CorrectDialog({ entry, onClose }: { entry: AtlasEntry; onClose: () => v
                 key={`${view.value.text}:${view.of?.key ?? ""}`}
                 shown={view}
                 others={view.others ?? []}
-                seatName={seatName}
+                namer={namer}
                 now={now}
               />
             ))}

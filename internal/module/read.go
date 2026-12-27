@@ -62,10 +62,14 @@ type reader struct {
 	fills    []fill
 	answers  []answered
 	probes   []probing
+	pages    []paging
 
 	// root is the whole file, and account the atlas's name for the connection's.
 	root    at
 	account at
+
+	// accountKeys is what the file says of an agent's account, by key, and the whole of it.
+	accountKeys map[string]at
 
 	// hosts, auths and tools stand beside the definition's own, in its order.
 	hosts []at
@@ -80,6 +84,11 @@ type reader struct {
 
 	// access and level are the agent's levels, and where its check reads one.
 	access, level at
+
+	// levelWords are where the levels say what the vendor calls them, and leaves
+	// what an agent turned off leaves behind.
+	levelWords []at
+	leaves     at
 
 	// program is where the file has one, asked each place that asks it
 	// something, and brought each value it brings.

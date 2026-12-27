@@ -64,7 +64,7 @@ func firstGap(cp Checkpoint, run []Record) (after uint64, at time.Time, next Rec
 // between these rows and it that only a peer's holds. Asked of every run with a gap,
 // before anything of it is applied; one without costs nothing.
 func (r *Runner) holdsShort(ctx context.Context, run []Record) (bool, error) {
-	if r.removed == nil {
+	if r.trim.Exact || r.trim.Of == nil {
 		return false, nil
 	}
 	r.mu.Lock()
@@ -83,7 +83,7 @@ func (r *Runner) holdsShort(ctx context.Context, run []Record) (bool, error) {
 		return false, nil
 	}
 	// AFTER THE ENDS: the trim writes its row before it removes ([RemovedOf]).
-	gone, err := r.removed(ctx, cp.KeyedTo, last)
+	gone, err := r.trim.Of(ctx, cp.KeyedTo, last)
 	if err != nil {
 		return false, fmt.Errorf("statelog: read what the trim removed of %s to tell what the gap after "+
 			"%d is: %w", r.spec.Name, after, err)
