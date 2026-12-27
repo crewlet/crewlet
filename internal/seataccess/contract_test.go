@@ -35,7 +35,7 @@ func TestDesiredRoundTripsThroughTheDocument(t *testing.T) {
 		if err := seataccess.SetDesired(role, lane, want); err != nil {
 			t.Fatalf("%s: SetDesired: %v", lane, err)
 		}
-		got, present := seataccess.DesiredOf(role, lane)
+		got, present := seataccess.DesiredOf(nil, role, lane)
 		if !present || got.Enabled != want.Enabled || !got.SameAccess(want) {
 			t.Errorf("%s: read back %+v (present %v), want %+v", lane, got, present, want)
 		}
@@ -58,10 +58,10 @@ func TestAnAbsentBlockIsOff(t *testing.T) {
 	role := &config.Role{Handle: "sre", Integrations: config.RoleIntegrations{
 		Datadog: &config.RoleDatadog{Role: "role-1"},
 	}}
-	if d, present := seataccess.DesiredOf(role, seataccess.LaneDatadog); !present || d.Enabled {
+	if d, present := seataccess.DesiredOf(nil, role, seataccess.LaneDatadog); !present || d.Enabled {
 		t.Fatalf("a block with no enabled = %+v, want present and off", d)
 	}
-	if d, present := seataccess.DesiredOf(role, seataccess.LaneGitLab); present || d.Enabled {
+	if d, present := seataccess.DesiredOf(nil, role, seataccess.LaneGitLab); present || d.Enabled {
 		t.Fatalf("an absent block = %+v present %v, want off and absent", d, present)
 	}
 }
@@ -346,7 +346,7 @@ func TestEveryGrowthSeatRoundTripsThroughItsOnePath(t *testing.T) {
 		if err := seataccess.SetDesired(role, lane, want); err != nil {
 			t.Fatalf("%s: SetDesired: %v", lane, err)
 		}
-		got, present := seataccess.DesiredOf(role, lane)
+		got, present := seataccess.DesiredOf(nil, role, lane)
 		generic, ok := role.GrowthSeatAccess(key)
 		if !present || !ok || !got.SameAccess(want.NormalizedFor(lane)) || got.Enabled != want.Enabled ||
 			generic.Level != got.Level || !config.SeatAccessOn(generic.On) {

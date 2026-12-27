@@ -67,7 +67,7 @@ func (accessVendor) BoxDefaults(c *config.Company, role *config.Role) seataccess
 			env[OrganizationEnv] = seataccess.BoxRef(org)
 		}
 	}
-	if d, ok := seataccess.DesiredOf(role, seataccess.LaneScaleway); ok {
+	if d, ok := seataccess.DesiredOf(c, role, seataccess.LaneScaleway); ok {
 		if project := defaultProject(d.Scope); project != "" {
 			env[ProjectEnv] = seataccess.BoxRef(project)
 		}

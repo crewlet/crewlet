@@ -72,6 +72,9 @@ type reader struct {
 	accounts  []at
 	addressed []at
 	proof     at
+
+	// access and level are the agent's levels, and where its check reads one.
+	access, level at
 }
 
 // at is one value of the file: its node, and the path a problem names it by.

@@ -43,7 +43,7 @@ func TestAnOnSeatsBoxHoldsItsGcloudTokenFile(t *testing.T) {
 			defaults, googlecloud.TokenFileEnv)
 	}
 
-	want, _ := seataccess.DesiredOf(&w.company.Roles[0], lane)
+	want, _ := seataccess.DesiredOf(w.company, &w.company.Roles[0], lane)
 	have := seataccess.Observed{Exists: true, Enabled: true}
 	have.Credential = seataccess.IssuedCredential(integration.KindGoogleCloud, lane, "sre", want, have)
 	if got := seataccess.ToolStateOf(w.company, "sre", lane, want, have); got != seataccess.ToolNoServer {

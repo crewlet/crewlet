@@ -869,7 +869,7 @@ func (e *Engine) draftReviews(ctx context.Context, cfg *config.Company, roster *
 // wordsOffered words in's lanes of answer's kind as answer's offers name them.
 func wordsOffered(in *capability.Input, answer seataccess.Answer) {
 	for _, offer := range answer.Options {
-		in.Words[offer.Lane] = capability.OfferedWords(answer.Kind, offer)
+		in.Words[offer.Lane] = capability.OfferedWords(in.Company, answer.Kind, offer)
 	}
 }
 

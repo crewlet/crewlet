@@ -156,11 +156,10 @@ type FixedLevels interface {
 	FixedLevels(lane Lane) []Level
 }
 
-// KnownLevels is lane's levels as kind's vendor fixes them, least access
-// first, and false for a vendor that lists every level live or is not
-// registered.
-func KnownLevels(kind integration.Kind, lane Lane) ([]Level, bool) {
-	v, ok := Lookup(kind)
+// KnownLevels is lane's levels as c's vendor of kind fixes them, least access
+// first, and false for a vendor that lists every level live, or for none.
+func KnownLevels(c *config.Company, kind integration.Kind, lane Lane) ([]Level, bool) {
+	v, ok := VendorOf(c, kind)
 	if !ok {
 		return nil, false
 	}

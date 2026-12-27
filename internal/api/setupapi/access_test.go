@@ -588,7 +588,7 @@ func (s *surface) activeCompany(t *testing.T) *config.Company {
 
 // desiredOf is a seat's lane as the document holds it.
 func desiredOf(r *config.Role, lane seataccess.Lane) seataccess.Desired {
-	d, _ := seataccess.DesiredOf(r, lane)
+	d, _ := seataccess.DesiredOf(nil, r, lane)
 	return d
 }
 
