@@ -469,8 +469,13 @@ func (s *session) seen(
 		return out, &seataccess.Refusal{Said: "its account is turned off at " + app, Remedy: "Turn it on there", Actor: seataccess.ByYou}
 	}
 	out.Exists, out.Enabled = true, seen.On
-	if out.Enabled {
+	switch {
+	case out.Enabled:
 		out.DisabledBy = ""
+	case rec == nil || !rec.Held() && rec.Tried.IsZero():
+		// THE ENGINE HAS NO RECORD OF IT, so somebody else may have turned it off, and
+		// only a person turns it on again. One a create left behind is the engine's own.
+		out.DisabledBy = seataccess.DisabledByHand
 	}
 	out.AccountID, out.Account, out.Also = seen.ID, seen.Name, seen.Also
 	out.Level, out.Scope, out.Grants = seen.Level, seen.Scope, grantsOf(seen.Access)

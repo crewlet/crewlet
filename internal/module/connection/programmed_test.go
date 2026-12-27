@@ -448,6 +448,30 @@ func TestAnAccountOfACreateWithoutAnAnswerIsFound(t *testing.T) {
 	}
 }
 
+// AN ACCOUNT FOUND THERE AND OFF WAITS FOR A PERSON where the engine has no record of it:
+// somebody may have turned it off for a reason. One its own create left behind does not.
+func TestAnAccountFoundOffIsNotTurnedOn(t *testing.T) {
+	t.Parallel()
+	w := newWorks(t)
+	w.robots = []*robot{{ID: "rob-9", For: "ada"}}
+	w.sync(robotAda)
+	w.did("ada", "waiting: the account was turned off at Acme Robots by somebody else")
+	in := w.input(w.company(robotAda))
+	in.Asks = map[string]seataccess.Ask{"ada": {Reenable: true}}
+	w.run(in)
+	w.did("ada", "ok", "ada enable 1/1")
+	if !w.robots[0].On {
+		t.Error("a person turned it on again, and it is off")
+	}
+
+	own := newWorks(t)
+	own.cut = true
+	own.sync(robotAda)
+	own.cut, own.robots[0].On, own.changes = false, false, nil
+	own.sync(robotAda)
+	own.did("ada", "ok", "ada enable 1/1")
+}
+
 // ONE AGENT'S TROUBLE IS ITS OWN, and nothing is changed for an agent nobody could read.
 func TestAnAgentTheProgramCannotReadIsLeftAlone(t *testing.T) {
 	t.Parallel()
