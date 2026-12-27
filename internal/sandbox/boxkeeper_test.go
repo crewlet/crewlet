@@ -220,7 +220,7 @@ func TestAHolderWaitsForABoxsHostAsLongAsItMayKeepIt(t *testing.T) {
 	runs := func(boot string) func(*movedSeat) {
 		return func(s *movedSeat) { s.at, s.atErr = BoxHost{Boot: boot}, nil }
 	}
-	starting := func(s *movedSeat) { s.at, s.atErr = BoxHost{Returns: true}, nil }
+	starting := func(s *movedSeat) { s.at, s.atErr = BoxHost{Awaited: "is starting again"}, nil }
 	unread := func(s *movedSeat) { s.at, s.atErr = BoxHost{}, errors.New("no answer") }
 	gone := func(s *movedSeat) { s.at, s.atErr = BoxHost{}, nil }
 	says := func(boot string) func(*movedSeat) {
@@ -319,18 +319,33 @@ func TestAHolderWaitsForABoxsHostAsLongAsItMayKeepIt(t *testing.T) {
 }
 
 // A WAIT FOR A BOX'S HOST IS SAID ONCE, with the node: an operator finds what a conversation waits for,
-// whatever the wait goes through.
+// whatever the wait goes through. For the alarm it is one wait from its first look on, with what the
+// last one found, and none once the box is let go.
 //
-// Mutations: say none, or one a look; have a count that starts over say it again.
+// Mutations: say none, or one a look; have a count that starts over say it again, or begin the wait
+// anew; keep the first look's cause; count a wait that is over.
 func TestAWaitForABoxsHostIsSaidOnce(t *testing.T) {
 	logs := captureLogs(t)
 	inBubble(t, func(t *testing.T) {
 		s := newMovedSeat(t)
-		for _, at := range []BoxHost{{Boot: hostBoot}, {Returns: true}, {Returns: true}, {Boot: "node-a:2"}} {
+		var began time.Time
+		for _, at := range []BoxHost{{Boot: hostBoot}, {Awaited: "is starting again"}, {Awaited: "is starting again"}, {Boot: "node-a:2"}} {
 			s.at = at
 			if s.look(boxHostLook); !s.waits() {
 				t.Fatalf("the holder let the box go with its host %+v", at)
 			}
+			waits := s.holder.HostWaits()
+			if began.IsZero() {
+				began = waits.Since
+			}
+			if waits.Boxes != 1 || waits.Seat != "swe" || !waits.Since.Equal(began) || !strings.Contains(waits.Why, "node-a") ||
+				strings.Contains(waits.Why, "evicting") != (at.Awaited != "") {
+				t.Errorf("with its host %+v the alarm is told %+v, want one wait since %v", at, waits, began)
+			}
+		}
+		s.at = BoxHost{}
+		if s.look(boxHostLook); s.holder.HostWaits() != (HostWaits{}) {
+			t.Errorf("with the box let go the alarm is told %+v, want nothing", s.holder.HostWaits())
 		}
 	})
 	said := slices.DeleteFunc(strings.Split(logs.String(), "\n"), func(line string) bool {
@@ -891,7 +906,7 @@ func TestARetirementLetsItsRunsBoxGo(t *testing.T) {
 		}
 	}
 	for name, at := range map[string]BoxHost{
-		"its host starting again": {Returns: true},
+		"its host starting again": {Awaited: "is starting again"},
 		"its host yet to begin":   {Boot: hostBoot},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -1,0 +1,241 @@
+package engine
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/call"
+	"github.com/crewlet/crewlet/internal/module/connection"
+	"github.com/crewlet/crewlet/internal/provision"
+	"github.com/crewlet/crewlet/internal/secrets"
+	"github.com/crewlet/crewlet/internal/setup"
+)
+
+// connections is what this node holds of the company's connections to installed
+// modules: each as the applied revision has it, and the sender of its requests,
+// which outlives the revision.
+type connections struct {
+	mu   sync.Mutex
+	of   *Company
+	made map[string]*connection.Connection
+
+	// senders hold the tokens their vendors issued and the waits they asked
+	// for, so one is kept from request to request for as long as its
+	// connection is to the same package. A definition is read once for a
+	// package, so another value is another package's.
+	senders map[string]sender
+}
+
+type sender struct {
+	of     *module.Definition
+	caller *call.Caller
+}
+
+// connection is the company's connection of that name, and [connection.ErrNone]
+// where it has none.
+func (e *Engine) connection(name string) (*connection.Connection, error) {
+	company := e.Company()
+	if company == nil {
+		return nil, connection.ErrNone
+	}
+	e.connections.mu.Lock()
+	defer e.connections.mu.Unlock()
+	if e.connections.of != company {
+		e.connections.of, e.connections.made = company, map[string]*connection.Connection{}
+		maps.DeleteFunc(e.connections.senders, func(name string, _ sender) bool {
+			_, made := company.Config.Integrations.Connections[name]
+			return !made
+		})
+	}
+	if c, ok := e.connections.made[name]; ok {
+		return c, nil
+	}
+	c, err := connection.Of(company.Config, name)
+	if err != nil {
+		return nil, err
+	}
+	if !c.Made {
+		return nil, fmt.Errorf("%w: %q is installed, and nobody connected it", connection.ErrNone, name)
+	}
+	e.connections.made[name] = c
+	return c, nil
+}
+
+// moduleCaller sends c's requests, with what the company has stored for them
+// when each is sent.
+func (e *Engine) moduleCaller(c *connection.Connection) (*call.Caller, error) {
+	e.connections.mu.Lock()
+	defer e.connections.mu.Unlock()
+	if held, ok := e.connections.senders[c.Name]; ok && held.of == c.Module {
+		return held.caller, nil
+	}
+	caller, err := call.New(call.Options{
+		Definition: c.Module, Connection: c.Name,
+		Stored: func(ctx context.Context, agent, place string) (any, bool, error) {
+			now, err := e.connection(c.Name)
+			if err != nil {
+				return nil, false, err
+			}
+			return now.Stored(e.LookupSecret)(ctx, agent, place)
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("engine: %s: %w", c.Name, err)
+	}
+	if e.connections.senders == nil {
+		e.connections.senders = map[string]sender{}
+	}
+	e.connections.senders[c.Name] = sender{of: c.Module, caller: caller}
+	return caller, nil
+}
+
+// modulePass keeps one connection to an installed module working, as a built-in
+// integration's pass keeps that. What to do is in the module's definition.
+type modulePass struct {
+	engine       *Engine
+	name, module string
+}
+
+func (p *modulePass) Kind() integration.Kind { return integration.Kind(p.name) }
+
+// Module is the installed module it is a connection to ([setup.Runner.Module]).
+func (p *modulePass) Module() string { return p.module }
+
+// Needs is nil: what a module signs in with is among its settings.
+func (*modulePass) Needs() *setup.Requirement { return nil }
+
+func (p *modulePass) Run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
+	c, err := p.engine.connection(p.name)
+	switch {
+	case errors.Is(err, connection.ErrNone):
+		return nil, integration.ErrNotConfigured
+	case err != nil:
+		return nil, err
+	}
+	caller, err := p.engine.moduleCaller(c)
+	if err != nil {
+		return nil, err
+	}
+	pass := connection.Pass{
+		Read: p.engine.LookupSecret, Sender: caller,
+		PublicURL: in.WebhookBase, PublicURLKey: in.WebhookBaseKey, Now: time.Now().UTC(),
+	}
+	if in.Sink != nil {
+		if pass.Seal, err = p.engine.sealer(in.By); err != nil {
+			return nil, err
+		}
+	}
+	return c.Converge(ctx, pass)
+}
+
+// Teardown deletes what the engine keeps for the connection: what it made and
+// found, and every agent's own secret, one that has left the company included,
+// which nothing names once the connection is gone. The company's own stay, and
+// so does all that is at the vendor, which a person set up there.
+func (p *modulePass) Teardown(ctx context.Context, in setup.TeardownInput) (provision.Removed, error) {
+	c, err := p.engine.connection(p.name)
+	switch {
+	case errors.Is(err, connection.ErrNone):
+		return provision.Removed{}, nil
+	case err != nil:
+		return provision.Removed{}, fmt.Errorf("engine: %s teardown: %w", p.name, err)
+	}
+	seal, err := p.engine.sealer(in.By)
+	if err != nil {
+		return provision.Removed{}, err
+	}
+	var names []string
+	for _, kept := range c.Kept(nil) {
+		names = append(names, kept.SecretName)
+	}
+	held, err := seal.store.List(ctx)
+	if err != nil {
+		return provision.Removed{}, fmt.Errorf("engine: %s teardown: %w", p.name, err)
+	}
+	for _, secret := range held {
+		if module.AgentSecret(p.name, secret.Name) {
+			names = append(names, secret.Name)
+		}
+	}
+	return provision.Removed{}, seal.Forget(ctx, names...)
+}
+
+// connectionPass is the pass of the connection kind names, where the company
+// has one ([setup.Runner.WithConnections]).
+func (e *Engine) connectionPass(kind integration.Kind) (setup.Pass, bool) {
+	of, ok := e.connectedModules()[string(kind)]
+	return &modulePass{engine: e, name: string(kind), module: of}, ok
+}
+
+// connectedModules is the installed module of each of the company's
+// connections, by the connection's name.
+func (e *Engine) connectedModules() map[string]string {
+	out := map[string]string{}
+	company := e.Company()
+	if company == nil {
+		return out
+	}
+	for name, c := range company.Config.Integrations.Connections {
+		of := cmp.Or(c.Module, name)
+		if _, installed := company.Config.Modules[of]; installed {
+			out[name] = of
+		}
+	}
+	return out
+}
+
+// connectionPasses is every connection the loop looks at: the company's, and
+// one a row is still of although the company has it no longer. A row naming no
+// module is of a surface only a newer build knows, and is that build's.
+func (e *Engine) connectionPasses(recorded []integration.State) []integration.Registration {
+	if e.Company() == nil {
+		return nil // cannot say, which is not that there are none
+	}
+	modules := e.connectedModules()
+	for _, state := range recorded {
+		if _, connected := modules[string(state.Kind)]; !connected && state.Module != "" {
+			modules[string(state.Kind)] = state.Module
+		}
+	}
+	out := make([]integration.Registration, 0, len(modules))
+	for _, name := range slices.Sorted(maps.Keys(modules)) {
+		pass := &modulePass{engine: e, name: name, module: modules[name]}
+		out = append(out, integration.Registration{
+			Module:       pass.module,
+			Reconciler:   &passConverger{pass: pass, engine: e},
+			Disconnector: vendorDisconnect{engine: e, kind: pass.Kind(), pass: pass},
+		})
+	}
+	return out
+}
+
+// sealer is the writer of what a pass seals as by's.
+func (e *Engine) sealer(by iam.Actor) (*refreshingSink, error) {
+	if e.cipher == nil || e.backends == nil || e.backends.Fleet == nil {
+		return nil, errors.New("engine: this engine holds no company secret " +
+			"store to seal a minted credential into; it was not built by engine.New")
+	}
+	author := secrets.Author{Name: by.Name, Kind: string(by.Kind), OperatorID: by.OperatorID}
+	store := fleetsecrets.New(e.backends.Fleet, e.cipher)
+	return &refreshingSink{TokenSink: provision.NewSecretStoreSink(store, author), store: store, author: author,
+		engine: e, by: by}, nil
+}
+
+// Create seals value where nothing is sealed under name, in one step of the
+// store's: of two nodes, or two deliveries, that bring one, a single one's
+// stands.
+func (s *refreshingSink) Create(ctx context.Context, name, value string) (bool, error) {
+	made, err := s.store.Create(ctx, name, value, s.author, secrets.SourceProvision, time.Now().UTC(), "")
+	s.changed = s.changed || made
+	return made, err
+}

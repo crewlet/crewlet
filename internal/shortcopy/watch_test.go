@@ -154,7 +154,8 @@ func TestAServerThatJoinsIsAskedAtOnce(t *testing.T) {
 }
 
 // THIS MEMBER'S COPIES ARE READ BEFORE THE OTHERS ARE ASKED, each time everyone is: what one of them
-// answers then is held against a look that is older than its own ([record.madeUp]).
+// answers then is held against a look that is older than its own ([compare], [record.madeUp]). Who lagged
+// behind at the last question doesn't count at the next.
 func TestTheOwnCopiesAreReadBeforeTheOthersAreAsked(t *testing.T) {
 	t.Parallel()
 	w := (&groupOfThree{}).watch(t)
@@ -163,7 +164,7 @@ func TestTheOwnCopiesAreReadBeforeTheOthersAreAsked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	type look struct{ asked, before int }
+	type look struct{ asked, before, lagged int }
 	reads, looks := 0, make(chan look, 3)
 	w.ns = ownCopyNow(func() *streamCopy {
 		reads++
@@ -176,15 +177,17 @@ func TestTheOwnCopiesAreReadBeforeTheOthersAreAsked(t *testing.T) {
 		}
 		w.mu.Lock()
 		defer w.mu.Unlock()
-		looks <- look{asked, int(w.record.before["S"].msgs)}
+		looks <- look{asked, int(w.record.before["S"].msgs), len(w.record.lagged)}
+		w.record.lagged["S"] = true
 		return new(held("a", uint64(reads), 1, uint64(reads)))
 	})
 	ctx, stop := context.WithCancel(t.Context())
 	ran := make(chan struct{})
 	go func() { defer close(ran); w.run(ctx) }()
 	for n := range 3 {
-		if got := <-looks; got != (look{2 * n, n}) {
-			t.Errorf("read %d of this member's copies comes after %d questions and finds read %d kept, want %d and %d", n+1, got.asked, got.before, 2*n, n)
+		if got := <-looks; got != (look{2 * n, n, 0}) {
+			t.Errorf("read %d of this member's copies comes after %d questions and finds read %d kept and %d streams that lagged, want %d, %d and none",
+				n+1, got.asked, got.before, got.lagged, 2*n, n)
 		}
 		if n < 2 {
 			w.askEveryone()

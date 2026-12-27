@@ -201,6 +201,8 @@ type clockedBox struct {
 	// stall is when the process stops for [returnLate]: a read standing then ends as it
 	// goes on, with what it had.
 	stall time.Time
+	// fails is how every read that waits ends, nil for one that is answered.
+	fails error
 }
 
 type dueAgain struct {
@@ -212,6 +214,9 @@ func (b *clockedBox) take(ctx context.Context, n, _ int, wait time.Duration) (go
 	if n < 1 {
 		b.t.Errorf("the %s was asked for %d messages", b.name, n)
 	}
+	if b.fails != nil && wait > 0 {
+		return nil, pullUnanswered, b.fails
+	}
 	for until := time.Now().Add(wait); ; {
 		b.out = slices.DeleteFunc(b.out, func(o dueAgain) bool {
 			due := len(got) < n && !o.at.After(time.Now()) //fixedwait:measure the broker played here hands out by the bubble's clock
@@ -221,6 +226,9 @@ func (b *clockedBox) take(ctx context.Context, n, _ int, wait time.Duration) (go
 			return due
 		})
 		left := time.Until(until) //fixedwait:measure the broker played here hands out by the bubble's clock
+		if len(got) == 0 && wait <= 0 {
+			return nil, pullNone, nil
+		}
 		if len(got) == n || left <= 0 {
 			return got, pullAnswered, nil
 		}
@@ -409,19 +417,22 @@ func TestAMessageThatNeverComesIsWaitedForOnce(t *testing.T) {
 	})
 }
 
-// A LAST LOOK THE BROKER DOES NOT ANSWER ENDS THE DRAIN AS ITS OTHER READS DO, since it
-// may have stood for a third of the ack window: what is held waits for the next, unspent.
-// One it refuses costs nothing, and the turn goes ahead with what there is.
+// A READ FOR A FAILED BATCH THAT THE BROKER DOES NOT ANSWER ENDS THE DRAIN AS ITS OTHERS
+// DO, the last look or one that waits, since it may have stood for a third of the ack
+// window: what is held waits for the next, unspent. One it refuses costs nothing, and the
+// turn goes ahead with what there is.
 //
-// Mutations: go ahead after an unanswered one; end the drain on a refusal.
-func TestALastLookTheBrokerDoesNotAnswerKeepsTheMail(t *testing.T) {
+// Mutations: go ahead after an unanswered one, of either kind; end the drain on a refusal.
+func TestAFailedBatchsReadTheBrokerDoesNotAnswerKeepsTheMail(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		err        error
-		held, kept int
+		look, waits error
+		held, kept  int
 	}{
-		"not answered": {err: errUnanswered, kept: 2},
-		"refused":      {err: errors.New("refused"), held: 2},
+		"the last look not answered":  {look: errUnanswered, kept: 2},
+		"the last look refused":       {look: errors.New("refused"), held: 2},
+		"one that waits not answered": {waits: errUnanswered, kept: 2},
+		"one that waits refused":      {waits: errors.New("refused"), held: 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -429,10 +440,11 @@ func TestALastLookTheBrokerDoesNotAnswerKeepsTheMail(t *testing.T) {
 				a, _ := failedTogether(t, map[string]time.Duration{"first": 0, "second": 0}, 0)
 				a.q.cfg.readFault = func(read drainRead) error {
 					if read == readLate {
-						return tc.err
+						return tc.look
 					}
 					return nil
 				}
+				a.lane.(*clockedBox).fails = tc.waits
 				held := a.drain(t.Context(), queue.DefaultBatchOptions())
 				for len(held)+len(a.readmitted) == 0 { // an idle poll
 					held = a.drain(t.Context(), queue.DefaultBatchOptions())

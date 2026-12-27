@@ -33,7 +33,7 @@ func (r repoRun) hermesLaunch(t *testing.T, own []byte, bytes int, gate checkout
 		}
 	}
 	raw, _ := json.Marshal(launchConfig{Workdir: r.work, State: r.state, Agents: r.agents, checkoutSpec: hermesSpec(r.skills),
-		Budget: &launchBudget{Form: budgetHermes, Own: ownFile, Bytes: bytes}})
+		Budget: &launchBudget{Form: budgetHermes, Own: []string{ownFile}, Bytes: bytes}})
 	config := filepath.Join(t.TempDir(), "launch.json")
 	if err := os.WriteFile(config, raw, 0o600); err != nil {
 		t.Fatal(err)

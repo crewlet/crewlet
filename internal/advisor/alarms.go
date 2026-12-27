@@ -144,9 +144,8 @@ func poolWaits(ev Evidence, _ func(string) SeatKind) []Finding {
 		item, facts := w.waitedItem()
 		out = append(out, stallFinding(ClassPoolWaits, AreaSetup, Subject{Kind: SubjectNode, Name: w.node},
 			item, facts, nil,
-			Fix{Kind: FixExternalStep, Options: []Option{}, Setting: "store.max_open_conns",
-				Sentence: fmt.Sprintf("On %s, raise store.max_open_conns in its bootstrap file and restart it, "+
-					"or move work off it.", w.node),
+			Fix{Kind: FixOpenPage, Page: PageNodeSettings, Target: w.node, Options: []Option{}, Setting: "store.max_open_conns",
+				Sentence:  fmt.Sprintf("Raise store.max_open_conns in the settings of %s, or move work off it.", w.node),
 				Unchanged: "Callers keep queuing for a connection whenever the node is this busy."}))
 	}
 	return out
@@ -161,9 +160,9 @@ func boxRoomHeld(ev Evidence, _ func(string) SeatKind) []Finding {
 		item, facts := w.waitedItem()
 		out = append(out, stallFinding(ClassBoxRoomHeld, AreaSetup, Subject{Kind: SubjectNode, Name: w.node},
 			item, facts, nil,
-			Fix{Kind: FixExternalStep, Options: []Option{}, Setting: "node.boxes",
-				Sentence: fmt.Sprintf("Give %s more memory or processors and restart it (raising node.boxes "+
-					"where that sets less than it has), or add a node that runs agents.", w.node),
+			Fix{Kind: FixOpenPage, Page: PageNodeSettings, Target: w.node, Options: []Option{}, Setting: "node.boxes",
+				Sentence: fmt.Sprintf("Raise node.boxes in the settings of %s where that sets less than its machine has. "+
+					"Otherwise give it more memory or processors, or add a node that runs agents.", w.node),
 				Unchanged: "Launches keep waiting for room whenever the node runs this many agents at once."}))
 	}
 	return out

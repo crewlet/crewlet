@@ -49,8 +49,8 @@ type AdvisorActions struct {
 // sent; those its kind does not use are null.
 type AdvisorAction struct {
 	// Kind is "apply" (re-check and send fix option Option), "reassign" (move
-	// Items to the seat To), "open" (Page and Target, or Setting, in the
-	// dashboard), "step" (outside the engine, at URL where one is named),
+	// Items to the seat To), "open" (Page on Target and the Setting of it, or
+	// Setting alone, in the dashboard), "step" (outside the engine, at URL where one is named),
 	// "ask" (Ask Crewlet drafts it from Question) or "fix" (the finding's fix
 	// as it stands, for a kind no action names yet).
 	Kind     string   `json:"kind"`
@@ -116,6 +116,10 @@ func pageLabel(page advisor.Page, target string) string {
 		return "Open the item"
 	case page == advisor.PageSeat:
 		return "Open the seat"
+	case page == advisor.PageNodeSettings && target != "":
+		return "Open its settings"
+	case page == advisor.PageNodeSettings:
+		return "Open the nodes"
 	}
 	return "Open the page"
 }
@@ -147,7 +151,7 @@ func actionsOf(fix advisor.Fix) AdvisorActions {
 		out.Primary = &AdvisorAction{Kind: ActionOpen, Label: "Open the setting", Setting: some(fix.Setting)}
 	case advisor.FixOpenPage:
 		out.Primary = &AdvisorAction{Kind: ActionOpen, Label: pageLabel(fix.Page, fix.Target),
-			Page: some(string(fix.Page)), Target: some(fix.Target)}
+			Page: some(string(fix.Page)), Target: some(fix.Target), Setting: some(fix.Setting)}
 	case advisor.FixExternalStep:
 		out.Primary = &AdvisorAction{Kind: ActionStep, Label: "Take the step", Setting: some(fix.Setting),
 			URL: some(fix.URL)}

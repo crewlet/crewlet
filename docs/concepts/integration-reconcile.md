@@ -369,7 +369,7 @@ type Reconciler interface {
 }
 ```
 
-and is registered in `internal/engine/integrations.go`. Findings (statements about your world) and errors (a failure to read it) are different answers and must not be collapsed.
+and is registered in `internal/engine/integrations.go`. A connection to a [module](../getting-started/configuration.md#connecting-an-installed-module) the company installed needs no code of its own: one pass, read from the module's file, serves them all, under the same cadence, findings and disconnect. Findings (statements about your world) and errors (a failure to read it) are different answers and must not be collapsed.
 
 Every implementation is certified against **one suite**, `internal/integration/integrationtest`, like `queuetest` and `coordtest`. Each app's package holds its own harness, which stands its world up already converged (every seat has its account, every credential works, every webhook points at the address in force) and counts what the pass writes into it.
 

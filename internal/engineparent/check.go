@@ -19,6 +19,10 @@ import (
 // path this one was started by from any other.
 func Installed() string { return program(os.Args[0]) }
 
+// NextProgram is that path as a caretaker knows it: the name its parent process started it by. Its own program is that
+// one's ("When the engine fails" in the package doc), and so is what [Installed] finds.
+func NextProgram() string { return os.Args[0] }
+
 // WouldFail is an engine that wouldn't start, and why, as the program it would be started
 // from says.
 type WouldFail struct {

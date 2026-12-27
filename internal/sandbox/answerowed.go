@@ -581,8 +581,7 @@ type answerRetry struct {
 	// this series ends, under that ending, and heard nothing — by this node's
 	// own clock; zero until then, and cleared where the host answers busy (it
 	// is there) ([Coordinator.hostSilence]). Not carried to the seat's next
-	// holder, which counts from its own first unanswered ask, as the fleet's
-	// waiter counts a launch node's absence from its own first sight.
+	// holder, which counts from its own first unanswered ask.
 	silent silence
 
 	// unlooked is when a keep of the box this series ends its run with first got no answer

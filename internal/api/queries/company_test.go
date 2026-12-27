@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,6 +33,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/machine"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/search"
@@ -1426,6 +1428,62 @@ func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 	}
 	if got := tools["gitlab"]["label"]; got != "Credential expiring" {
 		t.Errorf("gitlab's label = %v, want the expiry named", got)
+	}
+}
+
+// A MODULE STANDS IN THE LIST BESIDE WHAT THE ENGINE HAS ITSELF: each
+// connection as a row, and each installed module as a tool, connected or not.
+// One whose package this node has not read is there by its name, and nothing is
+// said of where its deliveries go.
+func TestIntegrationsListsTheCompanysModules(t *testing.T) {
+	t.Parallel()
+	other := strings.ReplaceAll(moduletest.Digest, "1", "2")
+	cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed +
+		`  unread: {source: ghcr.io/acme/unread, version: 1.0.0, digest: "` + other + `"}` +
+		"\nintegrations: {desk_eu: {module: desk}, unread: {}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Desk}); err == nil {
+		t.Fatal("a package no node has was read")
+	}
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
+		Company:   companySource(t, cfg),
+		Routed:    func(context.Context) []string { return []string{"desk_eu"} },
+		Converges: func(kind integration.Kind) bool { return kind == "desk_eu" },
+		Reconciles: func(context.Context) []integration.State {
+			return []integration.State{{Kind: "desk_eu", Module: "desk", Endpoint: "https://crewlet.example.com",
+				Report: integration.Report{Phase: integration.PhaseReady}, Outcome: integration.OutcomeSettled}}
+		},
+	}, "integrations", nil))
+
+	rows := map[string]map[string]any{}
+	for _, row := range rowsOf(t, body["integrations"]) {
+		rows[row["key"].(string)] = row
+	}
+	if len(rows) != 2 {
+		t.Fatalf("the rows are %v, want one for each connection and none for a module nobody connected", rows)
+	}
+	for key, want := range map[string]any{
+		"module": "desk", "title": "Acme Desk", "version": "1.0.0", "inbound_path": "/webhooks/desk_eu", "routes": true,
+	} {
+		if got := rows["desk_eu"][key]; got != want {
+			t.Errorf("the connection's %s is %v, want %v", key, got, want)
+		}
+	}
+	for key, want := range map[string]any{"module": "unread", "title": nil, "inbound_path": nil, "routes": nil} {
+		if got := rows["unread"][key]; got != want {
+			t.Errorf("the unread module's %s is %v, want %v", key, got, want)
+		}
+	}
+	tools := map[string]string{}
+	for _, tool := range rowsOf(t, body["tools"])[len(integration.Tools):] {
+		tools[tool["key"].(string)] = fmt.Sprint(tool["state"])
+	}
+	if want := map[string]string{
+		"desk": "not_in_use", "desk_eu": "connected", "unread": "connected",
+	}; !maps.Equal(tools, want) {
+		t.Errorf("the modules roll up as %v, want %v", tools, want)
 	}
 }
 

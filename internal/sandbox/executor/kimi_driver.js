@@ -402,6 +402,7 @@ process.exit(process.exitCode)
 
 async function run() {
   const brief = fs.readFileSync(0, "utf8")
+  addSections()
   const address = await start()
   if (typeof address === "string") return fail(address)
   api = address
@@ -721,6 +722,27 @@ async function hooksFor(event, value) {
 async function refuse() {
   await end()
   return refusal(typeof refused === "string" ? refused : await hookBlock(refused))
+}
+
+// addSections adds the checkouts' instructions to the run's own profile, behind
+// its standing instructions, before Kimi reads it. The profile is read first:
+// one that is gone ends the run, never made again without its head.
+function addSections() {
+  let text = ""
+  try {
+    text = fs.readFileSync(settings.sections, "utf8")
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error
+  }
+  if (text.trim() === "") return
+  const profile = fs.readFileSync(settings.profileFile, "utf8")
+  fs.writeFileSync(settings.profileFile, profile + "\n" + literal(text))
+}
+
+// literal is text as a profile's body holds it for the model to read it
+// unchanged (harnessprofile, EscapeKimi).
+function literal(text) {
+  return text.split("${").join("$${role_additional}{")
 }
 
 // start starts the server and reads its line, or says what it never printed.

@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/settingsfile"
@@ -101,20 +102,34 @@ type trace struct {
 
 func (f *toldFleet) trace(t *testing.T, e *Engine) trace {
 	t.Helper()
+	out := f.traceBeside(t, e.id, e.settingsFile, e.starts)
+	_, out.Told = f.goes(e.id)
+	return out
+}
+
+// downTrace is the same of a node that n answers for, which ends as somebody has the engine started.
+func (f *toldFleet) downTrace(t *testing.T, n *DownNode) trace {
+	t.Helper()
+	out := f.traceBeside(t, n.id, n.settings, n.starts)
+	out.Told = n.asked.is()
+	return out
+}
+
+func (f *toldFleet) traceBeside(t *testing.T, id string, s *SettingsFile, starts nodestart.Files) trace {
+	t.Helper()
 	synctest.Wait()
-	out := trace{Holds: holdsNow(t, e.settingsFile)}
-	lies, err := os.ReadDir(filepath.Dir(e.settingsFile.File.Path()))
+	out := trace{Holds: holdsNow(t, s)}
+	lies, err := os.ReadDir(filepath.Dir(s.File.Path()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, entry := range lies {
 		out.Beside = append(out.Beside, entry.Name())
 	}
-	out.Says, out.Stands = f.says(t, e.id)
-	if out.Mode, err = e.starts.AskedMode(); err != nil {
+	out.Says, out.Stands = f.says(t, id)
+	if out.Mode, err = starts.AskedMode(); err != nil {
 		t.Fatal(err)
 	}
-	_, out.Told = f.goes(e.id)
 	return out
 }
 
@@ -131,12 +146,14 @@ func TestWhatIsWrongWithAChangeIsSaidInOneOrder(t *testing.T) {
 		f := newToldFleet()
 		f.started(t, "node-b", nil).DrainAtOnce(t.Context(), ada)
 		e := f.node(t, "node-a", "1", nil)
-		e.askedMode, e.checkStart = statelog.ModeSeal, wouldFail("no such key")
+		e.askedMode = statelog.ModeSeal
 		reserved(e, budgetOf{Committed: 9 * gib, Limit: 90 * gib, Source: jetstream.BudgetServerStore})
-		// file has the node go by one that holds more, whose command line wouldn't go with four turns at once.
+		// file has the node go by one that holds more, whose command line wouldn't go with four turns at once, and which it
+		// wouldn't start with.
 		file := func(more string) func() {
 			return func() {
-				goesBy(t, e, more).Over = func(b *config.Bootstrap) error {
+				goesBy(t, e, more).CheckStart = wouldFail("no such key")
+				e.settingsFile.Over = func(b *config.Bootstrap) error {
 					if b.Node.MaxConcurrent != 4 {
 						return nil
 					}
@@ -181,7 +198,7 @@ func TestWhatIsWrongWithAChangeIsSaidInOneOrder(t *testing.T) {
 			{"settings_kept by_hand", file(plain)},
 			{"settings_invalid stream.store_max_bytes", asks(`{` + fits + `}`)},
 			{"needed seats", func() { f.started(t, "node-c", nil) }},
-			{"would_not_start no such key", func() { e.checkStart = nil }},
+			{"would_not_start no such key", func() { e.settingsFile.CheckStart = nil }},
 			{"others_away node-b", func() { c.Force = true }},
 		} {
 			before := f.trace(t, e)
@@ -219,7 +236,7 @@ func TestAChangeOfItsSettingsRestartsTheNode(t *testing.T) {
 		e := f.started(t, "node-a", nil)
 		s := goesBy(t, e, "node: {max_concurrent: 2} # The rack by the door.\n")
 		var checked []string
-		e.askedMode, e.checkStart = statelog.ModeSeal, func(_ context.Context, file string) error {
+		e.askedMode, s.CheckStart = statelog.ModeSeal, func(_ context.Context, file string) error {
 			text, err := os.ReadFile(file)
 			checked = append(checked, string(text))
 			return err
@@ -331,10 +348,11 @@ func TestNothingForcesAFileThatTheNodeWouldNotStartWith(t *testing.T) {
 			e.backends.Coord = unlistedLeases{e.backends.Coord}
 		}, `{"node": {"roles": ["data"]}}`, "undecided", true},
 		"the next start can't be checked": {func(_ *testing.T, _ *toldFleet, e *Engine) {
-			e.checkStart = func(context.Context, string) error { return errStoreDown }
+			e.settingsFile.CheckStart = func(context.Context, string) error { return errStoreDown }
 		}, `{"node": {"max_concurrent": 4}}`, "undecided", true},
-		"the next start would fail": {func(_ *testing.T, _ *toldFleet, e *Engine) { e.checkStart = wouldFail("no such key") },
-			`{"node": {"max_concurrent": 4}}`, "would_not_start no such key", false},
+		"the next start would fail": {func(_ *testing.T, _ *toldFleet, e *Engine) {
+			e.settingsFile.CheckStart = wouldFail("no such key")
+		}, `{"node": {"max_concurrent": 4}}`, "would_not_start no such key", false},
 		"the broker has reserved more": {func(_ *testing.T, _ *toldFleet, e *Engine) {
 			reserved(e, budgetOf{Committed: 8*gib + 1, Limit: 16 * gib, Source: jetstream.BudgetServerStore})
 		}, less, "settings_invalid stream.store_max_bytes", false},
@@ -505,12 +523,12 @@ func TestAChangeIsJudgedAsARestartIs(t *testing.T) {
 		e := f.started(t, "node-a", nil)
 		e.settingsFile = reachable(t, "")
 		e.backends.Coord = slowLeases{e.backends.Coord}
-		e.checkStart = func(ctx context.Context, file string) error {
+		checkedBy(t, e, func(ctx context.Context, file string) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
 			return wouldFail("no such key")(ctx, file)
-		}
+		})
 		c := changes(`{"api": {"port": 8001}}`)
 		c.Force = true
 		ctx, done := context.WithTimeout(t.Context(), nodeJudgeWait)
@@ -632,7 +650,7 @@ func TestAChangeThatCannotBeMadeAfterAllIsNoOrder(t *testing.T) {
 					mustTake(t, e, order)
 				}
 				edited := holdsNow(t, s) + "# Edited as the next start was checked.\n"
-				e.askedMode, e.checkStart = statelog.ModeSeal, func(context.Context, string) error {
+				e.askedMode, s.CheckStart = statelog.ModeSeal, func(context.Context, string) error {
 					writeSettings(t, s.File.Path(), edited)
 					return nil
 				}
@@ -640,7 +658,7 @@ func TestAChangeThatCannotBeMadeAfterAllIsNoOrder(t *testing.T) {
 				_, err := e.changeSettings(t.Context(), changes(`{"node": {"max_concurrent": 4}}`), "node-a")
 				after := f.trace(t, e)
 				before.Holds = edited
-				if whyNot(err) != "settings_kept edited" || !reflect.DeepEqual(after, before) {
+				if whyNot(err) != "settings_moved" || !reflect.DeepEqual(after, before) {
 					t.Errorf("refused for %q (%v), it leaves %+v, want %+v", whyNot(err), err, after, before)
 				}
 				if goes := e.orders.down.is(); goes != (len(first) > 0 && first[0].Op == NodeRestart) {
@@ -651,8 +669,7 @@ func TestAChangeThatCannotBeMadeAfterAllIsNoOrder(t *testing.T) {
 	}
 }
 
-// ANY NODE HAS ANY OTHER CHANGE ITS SETTINGS, and hears of it what that one says itself; a node whose engine is down says
-// what to do instead.
+// ANY NODE HAS ANY OTHER CHANGE ITS SETTINGS, and hears of it what that one says itself.
 //
 // Mutations: change the settings of the node that was asked; leave out who asks, or that they may change what only a person
 // does; answer with a restart alone.
@@ -698,17 +715,6 @@ func TestSettingsAreChangedThroughAnyOther(t *testing.T) {
 		if same, err := ask("node-b", func(c *SettingsChange) { c.Patch = json.RawMessage(`{}`) }); err != nil ||
 			same.Node != "node-b" || same.Moves == nil || len(same.Moves) > 0 || same.Away != nil {
 			t.Errorf("a change to nothing else answers %+v (%v)", same, err)
-		}
-	})
-	synctest.Test(t, func(t *testing.T) {
-		f := newToldFleet()
-		b := f.started(t, "node-b", nil)
-		n := into(f).stopped(t, "stand-in")
-		n.Start(t.Context())
-		synctest.Wait()
-		if _, err := b.FleetNodes().Change(t.Context(), "node-a", changes(`{}`)); !errors.Is(err, ErrNodeNotRunning) ||
-			!strings.Contains(err.Error(), "Start it first, or make the change in the file on its machine") {
-			t.Errorf("a node whose engine is down answers %v", err)
 		}
 	})
 }
@@ -784,7 +790,7 @@ func TestWhatAChangeBringsIsToldFromWhatWasSo(t *testing.T) {
 				was := BootstrapWarnings(judged.was)
 				var brings, held []string
 				said := map[string]string{}
-				for _, w := range e.settingsWarnings(t.Context(), judged) {
+				for _, w := range judged.warnings("node-c", readOnce(t.Context(), e.whereAll)) {
 					switch {
 					case strings.HasPrefix(w.Message, alike):
 						if !w.Introduced {
@@ -863,7 +869,7 @@ func TestTheTagIsOfAllThatTheNodeSays(t *testing.T) {
 			}
 			seen[now] = when
 		}
-		s.Flags["node.owner"] = "-owner" // No word of the file is another, and what gives a setting is.
+		s.Flags["logging.level"] = "-log-level" // No word of the file is another, and what gives a setting is.
 		s.Over = func(b *config.Bootstrap) error { b.Logging.Level = "warn"; return nil }
 		is("once a flag gives another value")
 		writeSettings(t, s.File.Path(), holdsNow(t, s)+"# Edited.\n")

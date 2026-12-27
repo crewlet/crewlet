@@ -30,10 +30,13 @@ const (
 	SettingProcedure SettingClass = "procedure"
 )
 
-// Valid reports whether c is one of this build's classes.
-func (c SettingClass) Valid() bool {
-	return c == SettingOpen || c == SettingPerson || c == SettingProcedure
+// SettingClasses is every class there is.
+func SettingClasses() []SettingClass {
+	return []SettingClass{SettingOpen, SettingPerson, SettingProcedure}
 }
+
+// Valid reports whether c is one of this build's classes.
+func (c SettingClass) Valid() bool { return slices.Contains(SettingClasses(), c) }
 
 // SettingRule is what a change of one setting is held to.
 type SettingRule struct {

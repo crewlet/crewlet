@@ -22,8 +22,15 @@ const DeferNewerRecord DeferReason = "newer_record"
 // acked here as a source nothing parses ([Service.Handle]).
 const DeferNewerSource DeferReason = "newer_source"
 
+// DeferUnreadSetting is a delivery whose routing asks for a setting this node
+// could not read, which a peer, or this node a moment later, can. Routed
+// without it, an agent the company chose would be passed over in silence.
+const DeferUnreadSetting DeferReason = "unread_setting"
+
 // Valid reports whether r is one of the reasons this build names.
-func (r DeferReason) Valid() bool { return r == DeferNewerRecord || r == DeferNewerSource }
+func (r DeferReason) Valid() bool {
+	return r == DeferNewerRecord || r == DeferNewerSource || r == DeferUnreadSetting
+}
 
 // Deferral is a delivery this node cannot parse and a peer can: what a
 // [Parser] answers instead of an error for a record newer than this build

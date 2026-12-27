@@ -16,15 +16,23 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
 
+// copilotReads is the shell function reads: the home's instruction file, then
+// every `*.instructions.md` of each directory COPILOT_CUSTOM_INSTRUCTIONS_DIRS
+// names, a blank line before each, as Copilot 1.0.129 orders them (measured).
+const copilotReads = `reads() { cat "$COPILOT_HOME/copilot-instructions.md" 2> /dev/null
+( IFS=,; for d in $COPILOT_CUSTOM_INSTRUCTIONS_DIRS; do for f in "$d"/*.instructions.md; do
+[ ! -f "$f" ] || { printf '\n\n'; cat "$f"; }; done; done ); }
+`
+
 // copilotRepoStandIn is the `copilot` the checkout rows run: it answers the
-// release check and the guard's asks, records the home's instruction file, the instruction
+// release check and the guard's asks, records what it reads ([copilotReads]), the instruction
 // directories and the home's skills as the harness starts, and ends the run
 // with an answer.
 const copilotRepoStandIn = `#!/bin/sh
-case " $* " in *" config --list --json"*) while [ "$1" != config ]; do shift; done;; esac
+` + copilotReads + `case " $* " in *" config --list --json"*) while [ "$1" != config ]; do shift; done;; esac
 case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; config) [ "$3" != --json ] || if [ -z "$4" ] && [ -s "$COPILOT_HOME/settings.json" ]; then printf '%s\n' "$(cat "$COPILOT_HOME/settings.json")"; else echo '{}'; fi; exit 0;; esac
 s="$HOME/seen"; mkdir -p "$s"
-cat "$COPILOT_HOME/copilot-instructions.md" > "$s/instructions" 2> /dev/null
+reads > "$s/instructions"
 printf '%s' "${COPILOT_CUSTOM_INSTRUCTIONS_DIRS-unset}" > "$s/dirs"
 [ ! -d "$COPILOT_HOME/skills" ] || cp -R "$COPILOT_HOME/skills" "$s/skills"
 (cd "$COPILOT_HOME" && find . -type f -print) | sort > "$s/files"
@@ -56,11 +64,11 @@ func copilotClone(name string) map[string]string {
 // WHAT A CHECKOUT A COPILOT RUN DOES NOT START IN BRINGS IT at launch, in a
 // real box: its .github/instructions through COPILOT_CUSTOM_INSTRUCTIONS_DIRS
 // after the person's own value; its root files, .claude/CLAUDE.md and unscoped
-// .claude/rules in the home's copilot-instructions.md after the run's and the
-// home's own, a scoped rule left to Copilot's lazy load; its skills as
+// .claude/rules in the run's own instruction directory beside its standing
+// instructions, a scoped rule left to Copilot's lazy load; its skills as
 // `repo:<skill>`, .github's winning a name and .copilot's losing one, one past
 // 64 characters cut to 64. Its hooks, MCP servers, extensions, agents and
-// settings reach nothing; once it ends the home's file is its own, no copy left.
+// settings reach nothing, and the home's file is its own all along.
 //
 // Mutation: drop the gate, set the variable to the checkout alone, leave out
 // the home's own text, .claude/CLAUDE.md or .copilot/skills, rank .copilot's
@@ -100,7 +108,7 @@ func TestWhatACheckoutACopilotRunDoesNotStartInBringsIt(t *testing.T) {
 		files[rel] = body
 	}
 	plantTree(t, home+"/workspace", files)
-	plantFile(t, p.CopilotInstructions(), "HOME-OWN\n")
+	plantFile(t, p.CopilotHome()+"/copilot-instructions.md", "HOME-OWN\n")
 	plantFile(t, p.CopilotSkills()+"/mine/SKILL.md", "---\nname: mine\n---\n")
 
 	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", System: "Work well.",
@@ -115,19 +123,18 @@ func TestWhatACheckoutACopilotRunDoesNotStartInBringsIt(t *testing.T) {
 	seen := func(name string) string { return boxFile(t, box, home+"/seen/"+name) }
 
 	t.Run(".github/instructions", func(t *testing.T) {
-		if got, want := seen("dirs"), home+"/own,"+work+"/repo/.github/instructions"; got != want {
+		if got, want := seen("dirs"), home+"/own,"+p.CopilotInstructionsDir()+","+work+"/repo/.github/instructions"; got != want {
 			t.Errorf("COPILOT_CUSTOM_INSTRUCTIONS_DIRS was %q as Copilot started, want %q", got, want)
 		}
 	})
 	t.Run("root files and rules", func(t *testing.T) {
-		want := "\n\nfor `repo` with root " + work + "/repo\n\n" +
-			"CPI\n\n\nAGENTS\n\n\nCLAUDE\n\n\nDOTCLAUDE\n\n\nGEMINI\n\n\nRULE\n"
-		if got := seen("instructions"); !strings.HasPrefix(got, "Work well.") || !strings.HasSuffix(got, want) ||
-			strings.Count(got, "HOME-OWN") != 1 || strings.Index(got, "HOME-OWN") > strings.Index(got, want) {
-			t.Errorf("copilot-instructions.md was\n%q\nas Copilot started, want the run's text, the home's own, then\n%q", got, want)
+		first, last := "HOME-OWN\n\n\nWork well.\n\n", "\n\nfor `repo` with root "+work+"/repo\n\n"+
+			"CPI\n\n\nAGENTS\n\n\nCLAUDE\n\n\nDOTCLAUDE\n\n\nGEMINI\n\n\nRULE\n\n\nINSTR\n"
+		if got := seen("instructions"); !strings.HasPrefix(got, first) || !strings.HasSuffix(got, last) || strings.Count(got, "with root") != 1 {
+			t.Errorf("Copilot read\n%q\nwant the home's own and the run's text\n%q\nfirst, the checkout's\n%q\nlast and once", got, first, last)
 		}
-		if got := boxFile(t, box, p.CopilotInstructions()); got != "HOME-OWN\n" {
-			t.Errorf("the home's copilot-instructions.md is %q after the run, want its own", got)
+		if got := boxFile(t, box, p.CopilotHome()+"/copilot-instructions.md"); got != "HOME-OWN\n" {
+			t.Errorf("the home's copilot-instructions.md is %q, want its own", got)
 		}
 	})
 	t.Run("skills", func(t *testing.T) {
@@ -196,20 +203,20 @@ func TestWhatACheckoutACopilotRunDoesNotStartInBringsIt(t *testing.T) {
 // sign-in does. $HOME/unheld plays a session Copilot reads nothing of, the
 // extension's mark left and its first prompt refused (exit 1, no request). Each attempt's home file, brief, directory and dirs are kept.
 const copilotBudgetStandIn = `#!/bin/sh
-case " $* " in *" config --list --json"*) while [ "$1" != config ]; do shift; done;; esac
+` + copilotReads + `case " $* " in *" config --list --json"*) while [ "$1" != config ]; do shift; done;; esac
 case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; config)
   if [ -z "$4" ] && [ -f "$HOME/answer.settings" ]; then cat "$HOME/answer.settings"; else echo '{}'; fi; exit 0;; esac
 ext=; if [ ! -e "$HOME/noext" ] && grep -q '"helper":"/' "$COPILOT_HOME/extensions/$CREWLET_COPILOT_EXTENSION/extension.mjs" 2> /dev/null; then ext=1; fi
 id=; prev=; for a in "$@"; do [ "$prev" = --session-id ] && id=$a; prev=$a; done
 d="$COPILOT_HOME/session-state/$id"; s="$HOME/seen"; mkdir -p "$s"
 n=$(($(cat "$s/attempts" 2> /dev/null | wc -l) + 1))
-cp "$COPILOT_HOME/copilot-instructions.md" "$s/instructions-$n" 2> /dev/null
+reads > "$s/instructions-$n"
 cat > "$s/brief-$n"
 pwd > "$s/pwd-$n"
 printf '%s\n' "$id" > "$s/id"
 printf '%s|%s\n' "${COPILOT_CUSTOM_INSTRUCTIONS_DIRS-unset}" "$(cat "$HOME/.crewlet/copilot-attempt")" >> "$s/attempts"
 [ ! -e "$HOME/early" ] || { echo 'Error: authentication failed' >&2; exit 1; }
-size=$(wc -c < "$COPILOT_HOME/copilot-instructions.md" 2> /dev/null) || size=0
+size=$(wc -c < "$s/instructions-$n")
 [ ! -f AGENTS.md ] || size=$((size + $(wc -c < AGENTS.md)))
 src=new; [ ! -f "$d/events.jsonl" ] || src=resume
 mkdir -p "$d"; printf '{"type":"user.message","data":{"content":"brief"}}\n' >> "$d/events.jsonl"
@@ -276,7 +283,7 @@ func copilotAttemptsSeen(t *testing.T, box sandbox.Sandbox) []string {
 // CHECKOUT'S LAUNCH SET, at most once more than the checkouts with one, on
 // the same session, its brief again, each attempt numbered for the
 // extension's state: (a) every set that fits is handed in one attempt; (b) the
-// last set is dropped, named by a line in the home file and out of the
+// last set is dropped, named by a line in the run's instructions and out of the
 // instruction directories, and the run answers; (c) a checkout too big alone
 // ends pointed at; (d) a run refused with no set left fails, typed, after
 // checkouts+1 attempts; (e) never more.
@@ -338,7 +345,7 @@ func TestACopilotLaunchPastItsBudgetDropsItsLastCheckoutsSet(t *testing.T) {
 					t.Errorf("%s handed %v in the accepted attempt, want %v:\n%.400s", name, handed, want, last)
 				}
 				if !handed && !strings.Contains(last, "/"+name+": its instructions arrive when you first view a file in it") {
-					t.Errorf("the dropped %s is not named in the home file:\n%.400s", name, last)
+					t.Errorf("the dropped %s is not named in the instructions:\n%.400s", name, last)
 				}
 			}
 			if strings.Contains(dirs, "beta") != strings.Contains(tc.kept, "beta") {

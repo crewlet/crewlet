@@ -313,6 +313,47 @@ func TestAModuleTurnedOnForAnAgentIsARaise(t *testing.T) {
 	}
 }
 
+// WHAT THE ENGINE KEEPS FOR A CONNECTION IS READ, though the document names none
+// of it: an index of the names written alone calls such a secret unused, and
+// whoever clears it out signs the agent out.
+func TestAConnectionsKeptValuesAreRead(t *testing.T) {
+	t.Parallel()
+	d := stripeDefinition()
+	d.Company.Keeps = []module.Keep{
+		{Name: "signing_secret", Secret: true, Make: module.MakeWhsec}, {Name: "access", Secret: true, Issued: &module.Issued{}},
+	}
+	c := withModules(t, stripe+twoConnections)
+	if err := c.AttachModules(t.Context(), packages{stripeDigest: d}); err != nil {
+		t.Fatal(err)
+	}
+	read := func() []string {
+		var out []string
+		for _, r := range c.VariablesRead() {
+			if strings.HasPrefix(r.Name, "MODULE_") {
+				out = append(out, r.Path+" "+r.Name)
+			}
+		}
+		return out
+	}
+	want := []string{
+		"integrations.stripe MODULE_STRIPE__SIGNING_SECRET",
+		"integrations.stripe_eu MODULE_STRIPE_EU__SIGNING_SECRET",
+		"roles[0].integrations.stripe MODULE_STRIPE__TOKEN__ADA",
+		"roles[1].integrations.stripe_eu MODULE_STRIPE_EU__TOKEN__BOB",
+	}
+	if got := read(); !slices.Equal(got, want) {
+		t.Errorf("the company reads\n%q\nwant\n%q", got, want)
+	}
+	// Unread, a definition names nothing, and the names the document itself
+	// writes are there as ever.
+	unread := connected(t, twoConnections, false)
+	names := unread.VariablesRead()
+	if !slices.ContainsFunc(names, func(r config.Reference) bool { return r.Name == "STRIPE_KEY" }) ||
+		slices.ContainsFunc(names, func(r config.Reference) bool { return strings.HasPrefix(r.Name, "MODULE_") }) {
+		t.Errorf("with the module unread the company reads %+v", names)
+	}
+}
+
 // A DISCONNECT TURNS ITS AGENTS OFF, as for the engine's own integrations, and
 // keeps what each answered.
 func TestADisconnectedModuleIsOffForEveryAgent(t *testing.T) {
@@ -373,5 +414,31 @@ func TestAModulesReferencesAreFound(t *testing.T) {
 	counted, err := c.References()
 	if err != nil || counted.Integrations["STRIPE_KEY"] != 1 {
 		t.Errorf("the company's integrations name %v (%v)", counted.Integrations, err)
+	}
+}
+
+// A PERSON CHOOSES A CONNECTION'S NAME, and is told what is wrong with it before
+// they fill in a form that no save would take.
+func TestAConnectionsNameIsJudgedBeforeItsForm(t *testing.T) {
+	t.Parallel()
+	c := connected(t, "  linear: {source: ghcr.io/acme/crewlet-linear, version: 2.1.0, digest: "+stripeDigest+"}\n"+
+		"integrations: {stripe_eu: {module: stripe}}\n", true)
+	for _, tc := range []struct{ name, installed, at, says string }{
+		{"stripe_us", "stripe", "", ""},
+		{"stripe", "stripe", "", ""},
+		{"stripe_eu", "stripe", "integrations.stripe_eu", "taken already"},
+		{"slack", "stripe", "integrations.slack", "taken already"},
+		{"check_interval_seconds", "stripe", "integrations.check_interval_seconds", "taken already"},
+		{"linear", "stripe", "integrations.linear", "is an installed module"},
+		{"stripe-us", "stripe", "integrations.stripe-us", "small letters, digits and single underscores"},
+		{"stripe_us", "stirpe", "integrations.stripe_us.module", "no module is installed under modules.stirpe"},
+	} {
+		var at, says string
+		for _, p := range config.Problems(c.CanConnect(tc.name, tc.installed)) {
+			at, says = at+p.Path, says+p.Message
+		}
+		if at != tc.at || !strings.Contains(says, tc.says) || (says == "") != (tc.says == "") {
+			t.Errorf("connecting %s as %s is refused at %q: %q, want %q: %q", tc.installed, tc.name, at, says, tc.at, tc.says)
+		}
 	}
 }
