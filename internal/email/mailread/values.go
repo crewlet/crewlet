@@ -110,11 +110,11 @@ func (s *sums) sum(depth int) (total amount, end tokenKind, ok bool) {
 	total, t, blank, ok := s.product(depth)
 	for ok && blank && (t.kind == '+' || t.kind == '-') && s.at < len(s.value) && s.value[s.at].kind == tokenBlank {
 		var more amount
-		sign := t.kind
+		how := t.kind
 		if more, t, blank, ok = s.product(depth); more.plain != total.plain {
 			return total, t.kind, false
 		}
-		if sign == '-' {
+		if how == '-' {
 			more.length = more.times(-1)
 		}
 		total.length = total.plus(more.length)
@@ -127,14 +127,14 @@ func (s *sums) product(depth int) (total amount, t token, blank, ok bool) {
 	total, ok = s.operand(depth)
 	for t, blank = s.next(); ok && (t.kind == '*' || t.kind == '/'); t, blank = s.next() {
 		var more amount
-		sign := t.kind
+		how := t.kind
 		more, ok = s.operand(depth)
 		switch {
-		case sign == '/' && more.plain && more.px != 0:
+		case how == '/' && more.plain && more.px != 0:
 			total.length = total.times(1 / more.px)
-		case sign == '*' && more.plain:
+		case how == '*' && more.plain:
 			total.length = total.times(more.px)
-		case sign == '*' && total.plain:
+		case how == '*' && total.plain:
 			total = amount{more.times(total.px), false}
 		default:
 			return total, t, blank, false
@@ -420,11 +420,11 @@ func blockEnd(value []token, at int) int {
 	return at
 }
 
-// splitAt splits a value at a sign that stands in no brackets.
-func splitAt(value []token, sign tokenKind) (parts [][]token) {
+// splitAt splits a value at the tokens of a kind that stand in no brackets.
+func splitAt(value []token, kind tokenKind) (parts [][]token) {
 	from := 0
 	for i := 0; i < len(value); {
-		if value[i].kind == sign {
+		if value[i].kind == kind {
 			parts, from = append(parts, value[from:i]), i+1
 			i++
 			continue

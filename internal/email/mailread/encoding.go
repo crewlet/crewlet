@@ -18,22 +18,22 @@ type params []param
 
 // parameters takes apart a line such as Content-Type: the word it begins with, in lower
 // case, and the parameters behind it. Many a program forgets the quotes around a value
-// with odd signs or spaces, so one without quotes goes on to the next semicolon.
+// with odd characters or spaces, so one without quotes goes on to the next semicolon.
 func parameters(line string) (first string, ps params) {
 	first, rest, _ := strings.Cut(line, ";")
 	first = first[:strings.IndexAny(first+" ", " \t(")] // a comment may follow, or a semicolon is missing
 	for rest != "" {
-		sign := strings.IndexAny(rest, "=;")
-		if sign < 0 {
+		at := strings.IndexAny(rest, "=;")
+		if at < 0 {
 			break
 		}
-		name := strings.ToLower(strings.TrimSpace(rest[:sign]))
-		if rest[sign] == ';' {
-			rest = rest[sign+1:]
+		name := strings.ToLower(strings.TrimSpace(rest[:at]))
+		if rest[at] == ';' {
+			rest = rest[at+1:]
 			continue
 		}
 		var value string
-		written := strings.TrimLeft(rest[sign+1:], " \t")
+		written := strings.TrimLeft(rest[at+1:], " \t")
 		value, rest = parameter(written)
 		ps = append(ps, param{name, value, strings.TrimRight(strings.TrimSuffix(written[:len(written)-len(rest)], ";"), " \t")})
 	}
@@ -54,7 +54,7 @@ func parameter(text string) (value, rest string) {
 			_, rest, _ = strings.Cut(text[i:], ";")
 			break
 		}
-		// Before any other sign a backslash is part of a path, which some programs send.
+		// Before any other character a backslash is part of a path, which some programs send.
 		if c == '\\' && i+1 < len(text) && (text[i+1] == '"' || text[i+1] == '\\') {
 			i++
 			c = text[i]
@@ -66,7 +66,7 @@ func parameter(text string) (value, rest string) {
 
 // others are the values that other programs read where this package reads value, if the way
 // it is written leaves them a choice: of one without quotes what stands before a blank or a
-// comment, and of one with quotes that end early, or with a backslash before a sign that
+// comment, and of one with quotes that end early, or with a backslash before a character that
 // needs none, whatever such a program makes of those.
 func (p *param) others() (values []string) {
 	inside, quoted := strings.CutPrefix(p.written, `"`)
@@ -155,7 +155,7 @@ func (ps params) names(name string) (names []string) {
 	return names
 }
 
-// unescaped is text with its %41 read. What is no such sign stays as it is.
+// unescaped is text with its %41 read. What is no such number stays as it is.
 func unescaped(text string) string {
 	var b strings.Builder
 	for i := 0; i < len(text); i++ {
@@ -203,13 +203,13 @@ func (p *part) decoded() (data []byte, clean bool) {
 	return p.raw, false // RFC 2045, section 6.4: to be taken as bytes
 }
 
-// fromBase64 reads base64 as mail programs do: a sign that is none is passed over, and
+// fromBase64 reads base64 as mail programs do: a character that it does not have is passed over, and
 // what stands behind the padding, as where two texts were put together, is read as well.
 func fromBase64(raw []byte) (data []byte, clean bool) {
 	data = make([]byte, 0, len(raw)/4*3+3)
 	clean = true
 	var bits uint32
-	var have int  // how many signs of a group of four are in bits
+	var have int  // how many characters of a group of four are in bits
 	var done bool // whether a group ended early
 	for _, c := range raw {
 		v := base64Digit(c)
@@ -236,7 +236,7 @@ func fromBase64(raw []byte) (data []byte, clean bool) {
 	return data, clean
 }
 
-// partOfThree is the bytes that a group of fewer than four signs holds.
+// partOfThree is the bytes that a group of fewer than four characters holds.
 func partOfThree(bits uint32, have int) []byte {
 	switch have {
 	case 2:

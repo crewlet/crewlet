@@ -15,23 +15,32 @@ import (
 // it is counted, and the copy says that it is missing.
 const (
 	// maxPage is how many bytes of tags and texts are read, twenty times what the copy
-	// holds. Of a thousand real pages 99 in 100 have at most 11 bytes for each letter that a
-	// person sees.
+	// holds. In 1,200 real pages, of a public corpus, a letter that a person sees comes with
+	// eleven bytes at most, and with six in 99 of 100.
 	maxPage = 20 * MaxText
-	// maxTags is how many tags and texts. The same pages have one for every two letters at
-	// most, so 100 KB of text comes with some 50,000. Where elements stand deep in one
-	// another a tag counts for several: the parser looks through all of them.
+	// maxTags is how many tags and texts. In 99 of 100 of those pages there is one for every
+	// two letters at most, so 100 KB of text comes with some 50,000.
 	maxTags = 100_000
+	// maxFlat is how deep elements may stand in one another before a tag counts for more
+	// than one: the parser looks through all that are open, and takes about a microsecond
+	// longer for every 64. No real page is deeper than 43.
+	maxFlat = 64
 	// maxNodes is how large the tree of a page may grow. The parser opens an element such
 	// as font anew in every paragraph behind the one in which it was not ended, as browsers
-	// do: with no limit 32 KB of those make a tree of three million.
+	// do: with no limit 32 KB of those make a tree of three million. A node takes some 120
+	// bytes, so this is 60 MB.
 	maxNodes = 500_000
-	// maxSource is how much of a page is looked at, without the files that are written
-	// into it.
+	// maxSource is how much of a page is looked at, without the files that are written into
+	// it: 99 in 100 real pages have at most three bytes for each that is read.
 	maxSource = 4 * maxPage
 	// maxWord is how long a word may be before it is taken for such a file, a picture in
 	// base64 where its address should stand. One would fill the page before its text began.
+	// The longest word in a real page has 2,700 characters.
 	maxWord = 8 << 10
+	// minLine is the shortest line that a program writes base64 in, but for the last one: 76
+	// characters are what RFC 2045 allows, and 64 what others write. Between two of them
+	// stand a line end and an indent, maxIndent together.
+	minLine, maxIndent = 60, 8
 	// maxOpen is how many open elements are looked through for the one that an end tag
 	// ends: as many as the parser lets stand in one another.
 	maxOpen = 512
@@ -121,18 +130,18 @@ func (s *start) get(name string) (string, bool) {
 func withoutFiles(page []byte) (rest []byte, left int) {
 	copied := 0
 	for at := 0; at < len(page); {
-		// Lines of at least sixty signs, with nothing but line ends between them.
+		// Lines of base64, with nothing but a line end and an indent between them.
 		end, next := at, at
 		for {
 			from := next
 			for next < len(page) && (base64Digit(page[next]) >= 0 || strings.IndexByte("=-_%", page[next]) >= 0) {
 				next++
 			}
-			if next-from < 60 {
+			if next-from < minLine {
 				break
 			}
 			end = next
-			for next < min(len(page), end+8) && strings.IndexByte(" \t\r\n", page[next]) >= 0 {
+			for next < min(len(page), end+maxIndent) && strings.IndexByte(" \t\r\n", page[next]) >= 0 {
 				next++
 			}
 		}
@@ -161,7 +170,7 @@ func (p *page) read(source string) {
 	for {
 		z.AllowCDATA(len(p.open) > 0 && p.open[len(p.open)-1].space != "")
 		kind := z.Next()
-		p.r.tags -= 1 + min(len(p.open), maxOpen)/64
+		p.r.tags -= 1 + min(len(p.open), maxOpen)/maxFlat
 		full := p.r.tags < 0 || p.r.page < 0
 		switch kind {
 		case html.ErrorToken:

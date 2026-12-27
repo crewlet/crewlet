@@ -52,7 +52,7 @@ const (
 	// them the longest name there is and an address of 400 bytes.
 	maxPeople = 64 << 10
 	// maxTextJSON is what the copy may come to in JSON, where <, > and & take six bytes
-	// each. Text takes about what it is long, and one that is mostly such signs ends sooner.
+	// each. Text takes about what it is long, and one that is mostly those three ends sooner.
 	maxTextJSON = 240_000
 	// maxName is how many letters are kept of a name, of a file or of a person: what a
 	// line of the copy holds beside the rest of it.
@@ -80,7 +80,7 @@ type Message struct {
 // them: a From line is only a claim, and proving it is another package's work.
 type Header struct {
 	// MessageID, InReplyTo and References name messages, without the brackets around an
-	// ID. Each is of visible ASCII signs, so it can be written into a header line.
+	// ID. Each is of visible ASCII characters, so it can be written into a header line.
 	MessageID  string   `json:"message_id,omitempty" untrusted:"name"`
 	InReplyTo  []string `json:"in_reply_to,omitempty" untrusted:"name"`
 	References []string `json:"references,omitempty" untrusted:"name"`
@@ -356,5 +356,5 @@ func isClean(text string) bool {
 	return seen == text && odd == oddity{}
 }
 
-// plainMarks makes the marks of a copy into signs that any text can have.
+// plainMarks makes the brackets of a copy into those that any text can have.
 var plainMarks = strings.NewReplacer(markOpen, "[", markShut, "]")

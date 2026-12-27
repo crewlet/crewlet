@@ -409,8 +409,8 @@ func inBlanks(ts []token) (parts [][]token) {
 	return parts
 }
 
-// namesIn are the words of a value, in lower case. Anything else stands there as a sign that
-// no word has.
+// namesIn are the words of a value, in lower case. Anything else stands there as a question
+// mark.
 func namesIn(ts []token) (names []string) {
 	for _, t := range ts {
 		switch t.kind {
@@ -424,7 +424,7 @@ func namesIn(ts []token) (names []string) {
 	return names
 }
 
-// wordIn is a value that is one word, or what no word is.
+// wordIn is a value that is one word, or a question mark.
 func wordIn(ts []token) string {
 	if names := namesIn(ts); len(names) == 1 {
 		return names[0]
@@ -582,9 +582,9 @@ func fontOf(ts []token) (size length, line value, ok bool) {
 	return size, line, true
 }
 
-// cutAt cuts a value at the first sign of a kind.
-func cutAt(ts []token, sign tokenKind) (before, behind []token, found bool) {
-	at := slices.IndexFunc(ts, func(t token) bool { return t.kind == sign })
+// cutAt cuts a value at the first token of a kind.
+func cutAt(ts []token, kind tokenKind) (before, behind []token, found bool) {
+	at := slices.IndexFunc(ts, func(t token) bool { return t.kind == kind })
 	if at < 0 {
 		return ts, nil, false
 	}

@@ -82,7 +82,7 @@ func (s *sheet) plain(text string) {
 	s.hide(SignTagLetters, tagged)
 }
 
-// findHistory marks the lines of an earlier message that neither a sign nor an element
+// findHistory marks the lines of an earlier message that neither a quote sign nor an element
 // tells: what stands behind header lines such as Outlook writes, and the line before a
 // quote that says who wrote it.
 func findHistory(lines []line) {

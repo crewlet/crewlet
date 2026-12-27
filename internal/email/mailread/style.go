@@ -27,8 +27,8 @@ type rules struct{ byTag, byID, byClass map[string][]*rule }
 // The work that the styles of one message may take, and what of a sheet is passed over
 // because nobody writes it.
 const (
-	// maxRules is how many selectors are read. The longest sheets, which a framework
-	// writes into every newsletter, have some 2,000.
+	// maxRules is how many selectors are read, and how many names of layers and variables.
+	// The longest sheets, which a framework writes into every newsletter, have some 2,000.
 	maxRules = 10_000
 	// maxSteps allows 100 comparisons for each of 100,000 elements. Real pages take one.
 	maxSteps = 10_000_000
@@ -417,7 +417,7 @@ func (c *styleReader) atRule(name string, in place) {
 	known := len(head) <= maxHead
 	switch {
 	case end != '{' && name == "layer" && known:
-		for _, part := range partsOf(head, ",") {
+		for _, part := range partsOf(head) {
 			c.to.layerOf(in.layer, part)
 		}
 		return
@@ -469,11 +469,11 @@ func (s *scanner) until(stops string) tokenKind {
 	}
 }
 
-// partsOf are the parts of a text between signs that stand in no brackets.
-func partsOf(css, sign string) (parts []string) {
+// partsOf are the parts of a text between commas that stand in no brackets.
+func partsOf(css string) (parts []string) {
 	s := scanner{css: css}
 	for from := 0; ; from = s.at {
-		if s.until(sign) == tokenEnd {
+		if s.until(",") == tokenEnd {
 			return append(parts, css[from:])
 		}
 		parts = append(parts, css[from:s.at-1])

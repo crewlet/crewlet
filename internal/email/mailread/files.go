@@ -399,10 +399,10 @@ func isActive(xml []byte) bool {
 	return strings.Contains(text, "w3.org/1999/xhtml") || strings.Contains(text, "w3.org/2000/svg") || strings.Contains(text, "<!ENTITY")
 }
 
-// hasScript is whether a page or a drawing has a script in it. It looks for the signs of
-// one, wherever they stand and in whatever signs they are written: a page can stand in an
-// attribute of another one, written in the signs of that attribute, and that page can hold
-// another. What is a page in a page in a page and still has some to read counts as one.
+// hasScript is whether a page or a drawing has a script in it. It looks for what one begins
+// with, wherever that stands, also written as numbers and names: a page can stand in an
+// attribute of another one, and hold a third in the same way. One that has more to read behind
+// the fourth counts as a script.
 func hasScript(page []byte) bool {
 	text := strings.ReplaceAll(string(page), "\x00", "") // UTF-16 that does not say so has them
 	for range 4 {
@@ -418,10 +418,11 @@ func hasScript(page []byte) bool {
 	return true
 }
 
-// runs is whether a page in lower case, written in no other signs, has an element with a
-// script, an attribute that runs one, or an address that is one or holds a page.
+// runs is whether a page in lower case, with nothing in it written as a number or a name,
+// has an element with a script, an attribute that runs one, or an address that is one or
+// holds a page.
 func runs(page []byte) bool {
-	has := func(sign string) bool { return bytes.Contains(page, []byte(sign)) }
+	has := func(text string) bool { return bytes.Contains(page, []byte(text)) }
 	if hasEvent(page) {
 		return true
 	}
@@ -451,7 +452,7 @@ func runs(page []byte) bool {
 	}
 }
 
-// lower is data with the letters of ASCII in lower case. No other sign becomes one of
+// lower is data with the letters of ASCII in lower case. No other character becomes one of
 // them, as a K for kelvin would.
 func lower(data []byte) []byte {
 	low := make([]byte, len(data))

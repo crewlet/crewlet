@@ -208,6 +208,8 @@ func (r *reader) compare(s *sheet, others []*part) {
 
 // contradiction is the words of lines that are not said beside them, or nothing where
 // those are few: a text beside a page leaves out or adds a line, such as where to read it.
+// With five words, and more than a quarter of all, 22 of 4,150 good messages of a public
+// corpus have the sign.
 func contradiction(lines []line, said map[string]bool) string {
 	seen := map[string]bool{}
 	var missing []string

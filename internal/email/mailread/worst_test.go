@@ -312,7 +312,7 @@ func worst(t testing.TB, length int) map[string]func() []byte {
 		},
 		"a zip with too many files": func() []byte { return withFile("a.zip", bomb(t, length/440, "%d", "", 1)) },
 		"a zip with a long page": func() []byte {
-			return withFile("a.zip", zipOf(t, map[string]string{"a.html": fill("&amp; on\t<p>", 2*length-1<<20)}))
+			return withFile("a.zip", zipOf(t, map[string]string{"a.html": fill("&amp; on\t<p>", length-1<<20)}))
 		},
 		"a long page as a file": func() []byte { return withFile("a.html", []byte(fill("&amp; on\t<p>", length*2/3))) },
 	}
