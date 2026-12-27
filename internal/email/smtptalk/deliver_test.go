@@ -424,7 +424,7 @@ func TestAnAnswerHasAnyShape(t *testing.T) {
 }
 
 // TestAServerThatStopsReading holds a delivery for the time that what it does not take may
-// wait, and no longer. Whether it had the end of the message, nobody knows.
+// wait, and no longer. An end that it did not take was not sent, so nobody has the message.
 func TestAServerThatStopsReading(t *testing.T) {
 	answers := []string{"250 EHLO", "250 MAIL", "250 RCPT", "354 DATA", "", "250 Taken"}
 	for name, test := range map[string]struct {
@@ -434,7 +434,7 @@ func TestAServerThatStopsReading(t *testing.T) {
 	}{
 		"at the first command":      {0, Result{Outcome: Later, Step: StepHello}, 5 * time.Minute},
 		"in the message":            {4, Result{Outcome: Later, Step: StepMessage}, 3 * time.Minute},
-		"at the end of the message": {5, Result{Outcome: Unsure, Step: StepMessage}, 3 * time.Minute},
+		"at the end of the message": {5, Result{Outcome: Later, Step: StepMessage}, 3 * time.Minute},
 		"behind its last answer":    {6, Result{Outcome: Delivered, Step: StepMessage, Code: 250, Text: "Taken"}, 2 * time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
