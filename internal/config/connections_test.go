@@ -487,6 +487,7 @@ func TestAConnectionsNameIsJudgedBeforeItsForm(t *testing.T) {
 		{"stripe-us", "stripe", "integrations.stripe-us", "small letters, digits and single underscores"},
 		{long, "stripe", "integrations." + long, "at most 40 characters"},
 		{"store", "stripe", "integrations.store", "call this connection something else"},
+		{"google", "stripe", "integrations.google", "call this connection something else"},
 		{"stripe_us", "stirpe", "integrations.stripe_us.module", "no module is installed under modules.stirpe"},
 	} {
 		var at, says string
