@@ -65,9 +65,18 @@ func (v Value) All(d Doc) []string {
 // all reads one way. A template with one part missing has no value: half a
 // name is another thing's name, and an event grouped by it would join a
 // conversation it is not of.
+//
+// AN EMPTY TEXT IS NONE, since a vendor writes what it does not have that way as often
+// as it leaves it out, and the next way may have it.
 func (w way) all(d Doc) []string {
 	if !w.path.IsZero() {
-		return w.path.Values(d)
+		var out []string
+		for _, s := range w.path.Values(d) {
+			if s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
 	}
 	n, missing := 0, false
 	s, _ := w.text.Fill(func(string) (string, error) {

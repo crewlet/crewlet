@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -88,7 +89,37 @@ func (p Path) Values(d Doc) []string {
 	case inQuery:
 		return lookUp(d.Query, p.steps[0].key)
 	}
-	at := []any{d.Body}
+	var out []string
+	for _, v := range p.in(d.Body) {
+		if s, ok := scalarText(v); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// There reports whether anything stands at the path. An object or a list with something
+// in it does, though it has no text: a vendor that lists what went wrong lists objects.
+func (p Path) There(d Doc) bool {
+	if p.root != inBody {
+		return len(p.Values(d)) > 0
+	}
+	return slices.ContainsFunc(p.in(d.Body), func(v any) bool {
+		switch v := v.(type) {
+		case nil:
+			return false
+		case map[string]any:
+			return len(v) > 0
+		case []any:
+			return len(v) > 0
+		}
+		return true
+	})
+}
+
+// in is all that stands at the path in a message's body, in order.
+func (p Path) in(body any) []any {
+	at := []any{body}
 	for _, s := range p.steps {
 		var next []any
 		for _, v := range at {
@@ -96,13 +127,7 @@ func (p Path) Values(d Doc) []string {
 		}
 		at = next
 	}
-	var out []string
-	for _, v := range at {
-		if s, ok := scalarText(v); ok {
-			out = append(out, s)
-		}
-	}
-	return out
+	return at
 }
 
 // First is the first value at the path, and false for none.

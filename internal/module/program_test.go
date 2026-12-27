@@ -168,6 +168,26 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 	}
 }
 
+// TestASignatureOfTheProgramsAloneMayLackItsValue holds that a module can ask for a
+// second key nobody has to give, where only its program signs with it: the program hears
+// whether there is one. A request the file writes itself would go out without.
+func TestASignatureOfTheProgramsAloneMayLackItsValue(t *testing.T) {
+	const (
+		key    = "    admin_key: {kind: secret, label: Admin key}\n"
+		signer = "auth:\n"
+		usage  = "    by: program\n    writes: false\n"
+	)
+	second := []string{
+		key, key + "    read_key: {kind: secret, label: Read key, optional: true}\n",
+		signer, signer + "  reader:\n    headers: {Authorization: \"Bearer {company.read_key}\"}\n",
+	}
+	mustParse(t, meter(t, second...))
+	_, err := Parse(meter(t, append(second, usage, "    get: https://api.meter.example.com/v1/usage\n    as: reader\n")...))
+	if want := "names {company.read_key}, which may have no value, where one is needed"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("a request of the file's own is refused with %v, want %q", err, want)
+	}
+}
+
 // company answers a definition's places from what it holds.
 func company(d *Definition, answers map[string]any) Values {
 	return func(place string) (any, bool, error) {
@@ -253,6 +273,19 @@ func TestAProgramReachesTheDefinitionsHostsAlone(t *testing.T) {
 		}
 		if reaches, given, err := d.Reaches(u, company(d, nil)); want.given && (reaches || given || err != nil) {
 			t.Errorf("%s is reached before anybody gave it: %v, %v", address, reaches, err)
+		}
+	}
+	// AN ANSWER IN A HOST'S NAME IS PART OF IT and never ends it.
+	const own = "  - \"{company.own}\"\n"
+	named := mustParse(t, meter(t, own, own+"  - \"{company.team}.meter.example.com\"\n",
+		"    admin_key: {", "    team: {kind: text, label: Team, shape: {pattern: \".+\", says: a name}}\n    admin_key: {"))
+	for team, reached := range map[string]bool{"acme": true, "evil.example/x": false, "evil.example?x": false, "evil.example:443/": false} {
+		u, err := url.Parse("https://" + team + ".meter.example.com/v1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reaches, _, err := named.Reaches(u, company(named, map[string]any{"company.team": team})); reaches != reached || (err == nil) != reached {
+			t.Errorf("with the team %q a request to %s is let through: %t, %v", team, u.Host, reaches, err)
 		}
 	}
 	away := errors.New("the store is away")

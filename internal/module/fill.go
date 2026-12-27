@@ -250,6 +250,10 @@ func (p *Party) value(name string, stored Values) (any, bool, error) {
 	case SettingList:
 		items := listOf(v)
 		return items, len(items) > 0, nil
+	case SettingAgent:
+		if s.None != "" && v == NoAgent {
+			return nil, false, nil
+		}
 	case SettingChoice:
 		i := slices.IndexFunc(s.Options, func(o Option) bool { return o.Value == v })
 		if i < 0 {

@@ -40,6 +40,11 @@ type Setting struct {
 	Default  string
 	Optional bool
 
+	// None is the answer [NoAgent] in words, for an agent somebody should choose and
+	// not pass over: "None: dismiss alerts nobody owns". The form has it chosen at
+	// first. Such a setting is [Setting.Optional].
+	None string
+
 	// Only is the other setting's answer under which this one is asked, and
 	// required. Nil asks it always.
 	Only *Only
@@ -64,6 +69,10 @@ func (s Setting) Further() []string {
 	}
 	return out
 }
+
+// NoAgent is the answer to an agent setting that says nobody ([Setting.None]). The
+// company's own check keeps every agent from having it for a handle.
+const NoAgent = "none"
 
 // SettingKind is what sort of value a setting holds.
 type SettingKind string
@@ -291,6 +300,7 @@ func (a at) setting(name string, half half) Setting {
 		"more":     func(v at) { s.More = v.words(maxMore, half) },
 		"example":  func(v at) { s.Example = v.phrase(maxLabel) },
 		"default":  func(v at) { s.Default = v.phrase(maxValue) },
+		"none":     func(v at) { s.None = v.phrase(maxLabel) },
 		"optional": func(v at) { s.Optional = v.flag() },
 		"only":     func(v at) { s.Only = v.only() },
 		"shape":    func(v at) { s.Shape = v.shape() },
@@ -304,6 +314,10 @@ func (a at) setting(name string, half half) Setting {
 		a.fail("has options, which only a choice has")
 	case s.Kind == SettingSecret && (s.Default != "" || s.Example != ""):
 		a.fail("is a secret, which has no default and no example")
+	case s.None != "" && s.Kind != SettingAgent:
+		a.fail("has none, which only an agent has")
+	case s.None != "" && (s.Optional || s.Default != ""):
+		a.fail("has none, which is an answer and the one offered first: leave out optional and default")
 	case s.Default != "" && s.Optional:
 		a.fail("has a default, so it is never without a value: leave out optional")
 	case s.Kind == SettingChoice && s.Default != "" && !s.has(s.Default):
@@ -315,6 +329,7 @@ func (a at) setting(name string, half half) Setting {
 	case s.Shape != nil && s.Example != "" && !s.Shape.Pattern.MatchString(s.Example):
 		a.fail("has the example %q, which its own shape refuses", s.Example)
 	}
+	s.Optional = s.Optional || s.None != ""
 	return s
 }
 

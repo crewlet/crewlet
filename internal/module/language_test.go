@@ -151,7 +151,8 @@ func TestAConditionHoldsWhenEveryTestDoes(t *testing.T) {
 		}
 		return c
 	}
-	d := message(t, `{"type": "issue", "draft": false, "n": 3, "labels": [{"name": "bug"}, {"name": "ui"}]}`, map[string]string{"X-Event": "issues"})
+	d := message(t, `{"type": "issue", "draft": false, "n": 3, "labels": [{"name": "bug"}, {"name": "ui"}],
+		"errors": [], "error": {}, "parent": null, "body": ""}`, map[string]string{"X-Event": "issues"})
 	for file, want := range map[string]bool{
 		"{type: issue}":                             true,
 		"{type: [comment, issue]}":                  true,
@@ -166,6 +167,15 @@ func TestAConditionHoldsWhenEveryTestDoes(t *testing.T) {
 		"{closed_at: {present: false}}":             true,
 		"{closed_at: {present: true}}":              false,
 		"{draft: {present: true}}":                  true,
+		"{labels: {present: false}}":                false, // a list of objects has no text, and is there
+		`{"labels[0]": {present: true}}`:            true,
+		`{"labels[2]": {present: true}}`:            false,
+		"{errors: {present: false}}":                true,
+		"{error: {present: false}}":                 true,
+		"{parent: {present: false}}":                true,
+		"{body.body: {present: true}}":              true,
+		"{header.X-Event: {present: true}}":         true,
+		"{header.X-Other: {present: true}}":         false,
 		"{closed_at: {not: x}}":                     true,
 		"{closed_at: x}":                            false,
 		`{"labels[].name": {has: UG}}`:              true,
@@ -206,6 +216,44 @@ func TestAnAnswerMeansWhatTheVendorSays(t *testing.T) {
 	}
 	if got := (Answers{}).Read(200, Doc{}); got != Yes {
 		t.Errorf("with no rules a 200 means %s", got)
+	}
+}
+
+// TestNobodyIsNoValue holds that an agent chosen as nobody reads as none, so that what
+// would wake it wakes nobody, and as an answer all the same: nothing is left to choose.
+func TestNobodyIsNoValue(t *testing.T) {
+	const triage = "triage: {kind: agent, label: Who gets an issue nobody owns, "
+	d := mustParse(t, tracker(t, triage+"optional: true}", triage+`none: "None: leave it"}`))
+	for answer, want := range map[string]any{"ada": "ada", NoAgent: nil, "": nil} {
+		got, ok, err := d.Value("company.triage", func(string) (any, bool, error) { return answer, answer != "", nil })
+		if got != want || ok != (want != nil) || err != nil {
+			t.Errorf("answered with %q it is %v, %t, %v; want %v", answer, got, ok, err, want)
+		}
+	}
+	plain := mustParse(t, tracker(t))
+	if got, ok, _ := plain.Value("company.triage", func(string) (any, bool, error) { return NoAgent, true, nil }); got != NoAgent || !ok {
+		t.Errorf("without a word for nobody it is %v, %t", got, ok)
+	}
+	if left := d.Company.Unanswered(map[string]any{}); slices.ContainsFunc(left, func(s *Setting) bool { return s.Name == "triage" }) {
+		t.Error("who gets an issue is still to be answered")
+	}
+}
+
+// TestAVendorsSentenceIsReadWhereverItWroteIt holds a vendor whose API has two
+// generations, each with a place of its own for the sentence, and one that leaves a
+// place there and empty.
+func TestAVendorsSentenceIsReadWhereverItWroteIt(t *testing.T) {
+	says := mustParse(t, tracker(t, "  says: error.message\n", "  says: [\"errors[0].detail\", \"errors[0].title\", \"errors[0]\"]\n")).Answers.Says
+	for body, want := range map[string]string{
+		`{"errors": ["The key is unknown."]}`:                                   "The key is unknown.",
+		`{"errors": [{"title": "Forbidden", "detail": "It may not do that."}]}`: "It may not do that.",
+		`{"errors": [{"title": "Forbidden", "detail": ""}]}`:                    "Forbidden",
+		`{"errors": []}`: "",
+		`{}`:             "",
+	} {
+		if got, ok := says.Read(message(t, body, nil)); got != want || ok != (want != "") {
+			t.Errorf("%s says %q, %t, want %q", body, got, ok, want)
+		}
 	}
 }
 

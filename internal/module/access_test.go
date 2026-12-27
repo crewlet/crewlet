@@ -137,6 +137,7 @@ func TestWhatAProgramDoesForAgentsHoldsTogether(t *testing.T) {
 		"a change there is not":            {"      remove:", "      enlarge:", "enlarge"},
 		"a scope that says nothing of all": {reach, "", `needs "empty", what an agent that names none reaches`},
 		"a scope that says both":           {reach, reach + ", required: true", "every agent has to name one"},
+		"what an agent leaves behind":      {"\nagent:\n", "\nagent:\n  leaves: It stays there.\n", "say it as a note of access.changes"},
 		"a refusal in more than a line":    {"refusal: 403 and", "refusal: |\n        403\n        and", "must be one line"},
 		"a permission's name at length":    {"permission: a ", "permission: a " + strings.Repeat("very ", 40), "160"},
 	} {

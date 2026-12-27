@@ -439,6 +439,9 @@ func (s *session) look(
 			continue
 		}
 		out[seat.Handle] = map[seataccess.Lane]seataccess.Observed{lane: seen}
+		if said := all[seat.Handle]; said.There {
+			s.looked[seat.Handle] = said
+		}
 	}
 	return nil
 }
@@ -471,8 +474,13 @@ func (s *session) seen(
 		return out, &seataccess.Refusal{Said: "its account is turned off at " + app, Remedy: "Turn it on there", Actor: seataccess.ByYou}
 	}
 	out.Exists, out.Enabled = true, seen.On
-	if out.Enabled {
+	switch {
+	case out.Enabled:
 		out.DisabledBy = ""
+	case rec == nil || !rec.Held() && rec.Tried.IsZero():
+		// THE ENGINE HAS NO RECORD OF IT, so somebody else may have turned it off, and
+		// only a person turns it on again. One a create left behind is the engine's own.
+		out.DisabledBy = seataccess.DisabledByHand
 	}
 	out.AccountID, out.Account, out.Also = seen.ID, seen.Name, seen.Also
 	out.Level, out.Scope, out.Grants = seen.Level, seen.Scope, grantsOf(seen.Access)
@@ -541,7 +549,7 @@ func (s *session) change(ctx context.Context, in seataccess.ApplyInput) (seatacc
 		return seataccess.StepResult{Waiting: &seataccess.Waiting{Detail: fillIn(left) + "."}}, nil
 	}
 	q := ask.ChangeQuestion{
-		Change: string(op), Step: in.Step.Index, Steps: s.stepsOf(op), Agent: s.member(in.Seat, in.Want, in.Record), Have: haveOf(in.Have),
+		Change: string(op), Step: in.Step.Index, Steps: s.stepsOf(op), Agent: s.member(in.Seat, in.Want, in.Record), Have: s.looked[handle],
 	}
 	var res seataccess.StepResult
 	kept := map[string]bool{} // by this step and the change's earlier ones
@@ -613,19 +621,4 @@ func (s *session) shortOf(in seataccess.ApplyInput, res seataccess.StepResult, k
 		return fmt.Errorf("%s's program says that it is done, and brought nothing that the agent signs in with", s.Module.Title)
 	}
 	return nil
-}
-
-// haveOf is what the last look found, as the program said it.
-func haveOf(o seataccess.Observed) *ask.Seen {
-	if !o.Exists {
-		return nil
-	}
-	out := &ask.Seen{There: true, On: o.Enabled, ID: o.AccountID, Name: o.Account, Also: o.Also, Access: accessOf(o.Access())}
-	if o.CredentialGone {
-		out.Credential = ask.Gone
-	}
-	for _, r := range o.Retired {
-		out.Retired = append(out.Retired, ask.Retired{Label: r.Label, Since: r.Since})
-	}
-	return out
 }

@@ -143,6 +143,9 @@ func (v vendor) StepsFor(in seataccess.StepsInput) []seataccess.Step {
 	case seataccess.OpDisable:
 		step.Verb, step.By = seataccess.VerbRevoke, seataccess.ByCrewlet
 		step.Text = "Forget what it signs in to " + v.Module.Title + " with"
+		if v.Module.Agent != nil {
+			step.Note = v.Module.Agent.Leaves
+		}
 	}
 	if step.Text == "" {
 		return nil // nothing to do, as for the mint of an agent that has no secret
@@ -197,7 +200,7 @@ func (r Reads) ReadFor() integration.Kind { return integration.Kind(r.Connection
 func (v vendor) Open(_ context.Context, in seataccess.OpenInput) (seataccess.Session, error) {
 	s := &session{
 		vendor: v, read: func(string) (string, bool) { return "", false }, now: time.Now().UTC(),
-		left: map[string][]*module.Setting{}, said: map[string]string{},
+		left: map[string][]*module.Setting{}, said: map[string]string{}, looked: map[string]*ask.Seen{},
 	}
 	if in.Env != nil {
 		s.read = in.Env.LookupOK
@@ -249,6 +252,9 @@ type session struct {
 	// words for refusing its credential: the step that waits says both.
 	left map[string][]*module.Setting
 	said map[string]string
+
+	// looked is what the program said of each account there is, for a change to it.
+	looked map[string]*ask.Seen
 
 	// silent counts the agents in a row that the vendor gave no answer for.
 	silent int
