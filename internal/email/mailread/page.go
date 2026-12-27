@@ -179,6 +179,9 @@ func (p *page) read(source string) {
 func (p *page) start(z *html.Tokenizer, closed, full bool) (apart string) {
 	word, more := z.TagName()
 	name := string(word)
+	if name == "image" { // which is one of the two names that browsers know a picture by
+		name = "img"
+	}
 	var attributes []html.Attribute
 	media := ""
 	for more {
@@ -242,7 +245,7 @@ func (p *page) start(z *html.Tokenizer, closed, full bool) (apart string) {
 	}
 	p.write(e.as, name, attributes)
 	switch {
-	case name == "area" || name == "br" || name == "hr" || name == "image" || name == "img" || name == "input":
+	case name == "area" || name == "br" || name == "hr" || name == "img" || name == "input":
 	case closed:
 		p.out.WriteString("</" + e.as + ">")
 	default:
