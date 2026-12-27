@@ -57,8 +57,8 @@ const (
 	// maxPDFLetters is how many letters of all fonts are remembered. Unicode has as many in
 	// its first plane.
 	maxPDFLetters = 1 << 16
-	// maxPDFSaid is how long a text may be that one code stands for, in bytes of UTF-16: what
-	// Adobe allows (Technical Note 5411).
+	// maxPDFSaid is how long the text may be that one code stands for, in bytes of UTF-16
+	// (section 9.10.3).
 	maxPDFSaid = 512
 )
 
