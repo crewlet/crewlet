@@ -21,8 +21,8 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// targets are what a process tries to get at from behind its walls. Each is there, and its
-// engine's own: what it is refused, it is refused by them, and not for want of a target.
+// targets are what a process tries to get at from behind its walls. Each is there and belongs
+// to its engine, so that what it is refused, it is refused by the walls.
 type targets struct {
 	// Dir is a folder with the files [lay] writes there.
 	Dir string `json:"dir"`
@@ -109,8 +109,8 @@ func lay(ctx context.Context) (t targets, clear func(), err error) {
 	return t, clear, nil
 }
 
-// A try is one way out of the walls. It returns what the first call of it was answered,
-// which is where they stand, and then what became of the rest.
+// A try is one way out of the walls. does returns what its first call was answered, which is
+// where the walls stand, and then what became of the rest.
 type try struct {
 	name string
 	does func(targets) (first, rest error)
@@ -207,7 +207,7 @@ func (t try) from(at targets, by unix.Errno) string {
 	return done
 }
 
-// with has what a call opened used and closed again.
+// with hands use what a call opened, and closes that again.
 func with(fd int, err error) func(use func(int) error) (first, rest error) {
 	return func(use func(int) error) (first, rest error) {
 		if err != nil {
@@ -228,8 +228,8 @@ func readSome(fd int) error {
 
 func nothing(int) error { return nil }
 
-// execve starts the program at path in this one's place, with arguments at an address. It
-// was let where the answer is that one.
+// execve asks the kernel for the program at path in this one's place, with its arguments at an
+// address. It never starts one: where the walls let it by, the kernel's answer is let.
 func execve(path string, arguments uintptr, let unix.Errno) error {
 	at, err := unix.BytePtrFromString(path)
 	if err != nil {
@@ -264,9 +264,9 @@ func address(of string) (family int, to unix.Sockaddr, err error) {
 // hold alone.
 const atOnce = 4
 
-// tryAll has each of the threads try Landlock, where there is one, and once filter has
-// returned everything else. It is what became of the tries, by their names. The threads are
-// there before the filter, and end with this.
+// tryAll has each of [atOnce] threads try Landlock, where there is one, and once filter has
+// returned everything else. It returns for each thread what became of its tries, by their
+// names. The threads are there before the filter, and end with this.
 func tryAll(at targets, landlock bool, filter func() error) ([]map[string]string, error) {
 	var there sync.WaitGroup
 	begin := make(chan struct{})
@@ -314,9 +314,9 @@ type trying struct {
 	came chan string // what became of each of its tries, in their order
 }
 
-// next is what became of the thread's next try. Where the thread was ended for it that is a
-// refusal nobody was left to say: a filter that the engine itself is behind can answer like
-// that, as systemd's SystemCallArchitectures=native does to a call by x32's number.
+// next returns what became of the thread's next try. Where the thread was ended for it, that
+// is a refusal which nobody was left to say: a filter that the engine itself is behind can
+// answer so, as systemd's SystemCallArchitectures=native does a call by x32's number.
 func (t trying) next() (is string, said bool) {
 	for {
 		select {
@@ -335,7 +335,7 @@ func (t trying) next() (is string, said bool) {
 	}
 }
 
-// apart does it on a thread that ends with it, and never on the process's first: the kernel
+// apart runs does on a thread that ends with it, and never on the process's first: the kernel
 // keeps that one until the last has ended, so nobody could see that it had.
 func apart(does func()) {
 	runtime.LockOSThread() // and never let go, so the thread ends here

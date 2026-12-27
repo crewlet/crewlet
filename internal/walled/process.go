@@ -17,8 +17,9 @@ type Command struct {
 	// thread's stack takes 8.
 	Memory int64
 
-	// CPU is how long it may compute, on all its processors together, and zero as long
-	// as it lives. It is what ends one that computes on once the engine is gone.
+	// CPU is how long it may compute, on all its processors together. The kernel counts
+	// whole seconds and ends it one or two later. Zero is no limit, and then nothing ends a
+	// process that somebody took over and that computes on once its engine is gone.
 	CPU time.Duration
 }
 

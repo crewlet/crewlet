@@ -25,15 +25,16 @@ import (
 // longer than a message. One goroutine may send while another receives, and has to where
 // the other side sends as well: two that both send and neither receive wait for each other.
 //
-// What fails ends its direction, since nothing after it could be told apart: a context
-// that is over in the middle does. Only what says so below leaves the channel as it was.
+// A call that fails ends its direction of the channel for good, also where its context ended
+// in the middle of it, since nobody could tell what comes after apart. Only what says so
+// below leaves the channel as it was.
 //
 // In the engine, receiving from a process that is gone says how it ended ([EndError]), from
 // a job that went without a word it is [io.ErrUnexpectedEOF], and what a job could not have
 // said ends the process.
 type Channel struct {
 	sock    *os.File
-	from    io.Reader // what sock says
+	from    io.Reader // reads sock, or what was read ahead of it
 	in, out direction
 	head    [headBytes]byte // of the frame that [Channel.next] reads
 
@@ -62,7 +63,7 @@ const (
 	// kindMessage holds a message, as JSON.
 	kindMessage kind = iota + 1
 	// kindPiece holds a piece of a stream, kindWhole ends one that is complete, and
-	// kindBroken one that broke off where it was read.
+	// kindBroken one whose sender could not read it to its end.
 	kindPiece
 	kindWhole
 	kindBroken
@@ -71,7 +72,7 @@ const (
 )
 
 // ErrBrokenOff is a stream whose sender could not read it to its end. The channel is as it
-// was, but what came of the stream is not what was to come.
+// was, but what came of the stream is not the whole.
 var ErrBrokenOff = errors.New("the stream broke off before its end")
 
 var (

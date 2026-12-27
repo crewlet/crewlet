@@ -24,7 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// terms are what holds for every process, and a case of this package's changes.
+// terms are what every process is started under. Only this package's cases change them.
 type terms struct {
 	// must is whether there is no process without Landlock.
 	must bool
@@ -42,21 +42,20 @@ type terms struct {
 var standard = terms{must: true, starting: 30 * time.Second, settling: 5 * time.Second}
 
 const (
-	// channels is how many a process may have open: twice the connections that a mail
-	// server takes at once where nobody says otherwise (Postfix's
-	// default_process_limit is 100), and few enough that a job which goes on after its
-	// channel has closed finds descriptors for itself and for another.
+	// channels is how many a process may have open: twice the 100 connections that Postfix
+	// takes at once where nobody says otherwise (default_process_limit), and some to spare
+	// for jobs that have none.
 	channels = 256
 
 	// descriptors is how many files a process may have open, each of which is memory of
 	// the kernel's that no limit of [Hold]'s counts: two for each channel, and as many
-	// again.
+	// again for jobs that go on after their channel has closed.
 	descriptors = 4 * channels
 
-	// processors is how many a process computes on at once, where the engine has as
-	// many: more than one, or a job that computes would hold up all others, and no
-	// more than this, since each takes a thread with 8 MiB of the process's addresses
-	// for its stack.
+	// processors is how many a process computes on at once, where the engine has as many:
+	// more than one, or a job that computes would hold up all others. Eight streams of 25
+	// MB there and back took 147 ms on one, 99 on two, 80 on four and 100 on eight, and
+	// each takes a thread with 8 MiB of the process's addresses for its stack.
 	processors = 4
 )
 
@@ -70,7 +69,7 @@ var environment = []string{"MALLOC_ARENA_MAX=1"}
 type Process struct {
 	terms
 	cmd  *exec.Cmd
-	line *Channel // its standard input: closed at either end, it is over
+	line *Channel // its standard input: once either end closes, it is to end
 	said beginning
 	cpu  time.Duration // what the kernel ends it after, where it does
 	open atomic.Int64  // its channels
@@ -78,8 +77,8 @@ type Process struct {
 	mu  sync.Mutex
 	why error // why its engine ended it, nil while it has not
 
-	ending chan struct{} // closed once its end has begun, which it closes the line by
-	done   chan struct{} // closed once it has ended, and err is how
+	ending chan struct{} // closed once its line has closed, which begins its end
+	done   chan struct{} // closed once it has ended, and err says how
 	err    error
 }
 
@@ -150,8 +149,9 @@ func (p *Process) ready(ctx context.Context, c Command, at targets) error {
 	return p.limit(c)
 }
 
-// unready ends a process that is not ready for err, and is why that is. Its own words can
-// be in it, as in no other error: it has read nobody else's yet.
+// unready ends a process that did not get ready, and returns why: err, or how it ended where
+// err is only that. The process's own words can be in it, as in no other error: it has read
+// nobody else's yet.
 func (p *Process) unready(ctx context.Context, err error) error {
 	_ = p.cmd.Process.Kill()
 	end := p.reap(ctx)
@@ -169,8 +169,8 @@ func (p *Process) unready(ctx context.Context, err error) error {
 	return err
 }
 
-// look sees from outside that every thread there is runs a filter of its own beside those
-// this process has, and can gain no privilege.
+// look checks from outside that every thread of the process is behind a filter which this
+// engine is not behind, and can gain no privilege.
 func (p *Process) look() error {
 	own, err := os.ReadFile("/proc/self/status")
 	if err != nil {
@@ -200,8 +200,8 @@ func (p *Process) look() error {
 	return nil
 }
 
-// held is whether a thread with this status runs a filter that this process, whose own is
-// the other, does not, and gains no privilege that would have it run none.
+// held is whether the thread with one status is behind a filter that the engine, whose own
+// is the other, is not behind, and can gain no privilege that would free it of that.
 func held(thread, own []byte) bool {
 	const filters = 2 // what decides the calls of a thread
 	if of(thread, "Seccomp") != filters || of(thread, "NoNewPrivs") != 1 {
@@ -212,7 +212,7 @@ func held(thread, own []byte) bool {
 	return was < 0 || of(thread, "Seccomp_filters") > was
 }
 
-// of is a number in a status of the kernel's, or -1 where it does not say.
+// of is the number that a status of the kernel's has for name, or -1 where it has none.
 func of(status []byte, name string) int {
 	_, rest, found := bytes.Cut(status, []byte("\n"+name+":"))
 	line, _, _ := bytes.Cut(rest, []byte("\n"))
@@ -275,7 +275,7 @@ func (p *Process) because(why error) {
 	}
 }
 
-// reap waits for an end that has begun, and is how the process came to it.
+// reap waits for an end that has begun, and returns how the process came to it.
 func (p *Process) reap(ctx context.Context) error {
 	late := time.AfterFunc(p.settling, func() { p.end(&EndError{Reason: BrokeRules, Why: "it closed its line and went on"}) })
 	_ = p.cmd.Wait() // its state says more
