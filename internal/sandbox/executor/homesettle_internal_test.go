@@ -371,3 +371,186 @@ func TestALaunchKilledWithinARecordsRemovalLeavesNothingBehind(t *testing.T) {
 		h.backAsItWas()
 	})
 }
+
+// A FILE MADE PRIVATE DURING A RUN STAYS PRIVATE, with a change taken up from it or none, and saved so at whatever
+// program its put-back starts; one left as it was has its mode again, though the put-back was killed, and the next.
+//
+// Mutations, each red: give the copy the home's mode whatever the file's is; ask the mode alone whether
+// the file is the one the put-back closed; forget, killed, the mode that one had.
+func TestAFileMadePrivateStaysPrivate(t *testing.T) {
+	t.Parallel()
+	mode := func(t *testing.T, at string) os.FileMode {
+		t.Helper()
+		info, err := os.Stat(at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Mode().Perm()
+	}
+	open := func(t *testing.T, argv []string, layout string) (*placedHome, string) {
+		t.Helper()
+		h, launch, back := launchedHome(t, argv, layout)
+		for _, at := range []string{h.target, h.held, h.holds + heldShared} {
+			h.do(os.Chmod(at, 0o644))
+		}
+		h.launches(launch)
+		return h, back
+	}
+	t.Run("and nothing else", func(t *testing.T) {
+		underEveryShell(t, func(t *testing.T, argv []string) {
+			for _, text := range []string{"own\nrun\n", "own\n"} { // as launched, and with the run's taken out
+				h, back := open(t, argv, "a file")
+				putAt(t, h.target, text)
+				h.do(os.Chmod(h.target, 0o600))
+				code, said := h.runs(back)
+				if got := mode(t, h.target); code != 0 || got != 0o600 || readAt(h.target) != h.own {
+					t.Errorf("reading %q then, the end exited %d saying %q, the file %v reading %q", text, code, said, got, readAt(h.target))
+				}
+			}
+		})
+	})
+	t.Run("a change with it", func(t *testing.T) {
+		underEveryShell(t, func(t *testing.T, argv []string) {
+			for end, want := range map[os.FileMode]os.FileMode{0o600: 0o600, 0o640: 0o640, 0o644: 0o644, 0o664: 0o644} {
+				h, back := open(t, argv, "a link")
+				putAt(t, h.target, "own\nmine\nrun\n")
+				h.do(os.Chmod(h.target, end))
+				code, said := h.runs(back)
+				if got := mode(t, h.target); code != 0 || got != want || readAt(h.target) != "own\nmine\n" {
+					t.Errorf("left %v, the end exited %d saying %q, the file %v reading %q, want %v", end, code, said, got, readAt(h.target), want)
+				}
+			}
+		})
+	})
+	// Left open to more than the copy is, the file is closed for the write.
+	for name, left := range map[string]os.FileMode{"saved within the end": 0o600, "saved within the end that closed it": 0o664} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			shells := [][]string{{"dash"}, {"bash"}, {"busybox", "sh"}, {"mksh"}}
+			met, opened := 0, []int{}
+			for n, steps := 1, 1; n <= steps; n++ {
+				h, back := open(t, shells[n%len(shells)], "a file")
+				h.do(os.Chmod(h.target, left))
+				at := shellword.Quote(h.target)
+				var codes [2]int
+				var said [2]string
+				codes, said, steps = whileAt(t, h.argv, n, back, strings.ReplaceAll("( umask 077; { cat AT; echo late; } > AT.new ); mv -f AT.new AT", "AT", at), false)
+				if n > steps {
+					break
+				}
+				if !strings.Contains(readAt(h.target), "late") {
+					continue // saved between the last look and the write
+				}
+				met++
+				if codes[0] != 0 {
+					t.Errorf("saved as program %d of %d started, the end exited %d saying %q", n, steps, codes[0], said[0])
+				}
+				if mode(t, h.target) != 0o600 {
+					opened = append(opened, n)
+				}
+			}
+			// Between the last look at which file it is and the change of its mode, one is past help.
+			if met < 5 || len(opened) > 1 {
+				t.Errorf("of %d saves those at programs %v are open to others, want that of one of five at most", met, opened)
+			}
+		})
+	}
+	t.Run("killed", func(t *testing.T) {
+		inode := func(at string) string {
+			out, err := exec.CommandContext(t.Context(), "ls", "-di", at).Output() //nolint:gosec // the test's own file
+			if err != nil || len(strings.Fields(string(out))) != 2 {
+				t.Fatalf("ls -di: %v, %q", err, out)
+			}
+			return strings.Fields(string(out))[0]
+		}
+		closed, copied := 0, 0
+		for left, want := range map[os.FileMode]os.FileMode{0o644: 0o644, 0o640: 0o640, 0o664: 0o644} {
+			h, back := open(t, []string{"dash"}, "a file")
+			putAt(t, h.target, "own\nmine\nrun\n")
+			h.do(os.Chmod(h.target, left))
+			// killed is what a kill at each step of the put-back leaves, the file closed for its write or not.
+			killed := func(then func(step homeStep, shut bool)) {
+				was, note := inode(h.target), h.holds+heldShared+heldShut
+				for _, step := range h.steps("che=1 chl=1; " + back) {
+					h.do(os.RemoveAll(h.root))
+					h.do(os.Rename(step.tree, h.root))
+					h.do(os.RemoveAll(h.holds + heldShared + ".lock"))
+					// The tree is a copy, so the file is another there.
+					if of, is := strings.CutPrefix(readAt(note), was+"\n"); is {
+						putAt(t, note, inode(h.target)+"\n"+of)
+					}
+					then(step, mode(t, h.target) == 0o600)
+				}
+			}
+			ends := func(step homeStep) {
+				t.Helper()
+				code, said := h.runs("che=1 chl=1; " + back)
+				if got := mode(t, h.target); code != 0 || got != want || readAt(h.target) != "own\nmine\n" {
+					t.Errorf("left %v and killed as it started %s, the next end exited %d saying %q, the file %v reading %q, want %v", left, step.program, code, said, got, readAt(h.target), want)
+				}
+			}
+			killed(func(step homeStep, shut bool) {
+				// Whatever holds the change by then is open to nobody the file is not.
+				h.do(filepath.WalkDir(h.root, func(at string, d os.DirEntry, err error) error {
+					if err != nil || !d.Type().IsRegular() || at == h.target || !strings.Contains(readAt(at), "mine") {
+						return err
+					}
+					copied++
+					if got := mode(t, at); got&^left&0o077 != 0 {
+						t.Errorf("left %v and killed as it started %s, %s is %v with the change in it", left, step.program, filepath.Base(at), got)
+					}
+					return nil
+				}))
+				if shut {
+					if closed++; closed == 1 {
+						killed(func(step homeStep, _ bool) { ends(step) }) // and the next one too
+						return
+					}
+				}
+				ends(step)
+			})
+		}
+		if closed == 0 || copied == 0 {
+			t.Errorf("%d kills left the file closed and %d a copy with the change, so the rest tells nothing", closed, copied)
+		}
+	})
+}
+
+// A LINK PUT THERE BEHIND A SAVE IS NOT FOLLOWED: the put-back that closed the file gives a save made
+// in it since its mode again, and never the file somebody's link leads to by then.
+//
+// Mutation: have a put-back's own closing told by the number alone.
+func TestALinkPutThereBehindASaveIsNotFollowed(t *testing.T) {
+	t.Parallel()
+	shells := [][]string{{"dash"}, {"bash"}, {"busybox", "sh"}, {"mksh"}}
+	met := 0
+	for n, steps := 1, 1; n <= steps; n++ {
+		h, launch, back := launchedHome(t, shells[n%len(shells)], "a file")
+		for _, at := range []string{h.target, h.held, h.holds + heldShared} {
+			h.do(os.Chmod(at, 0o644))
+		}
+		h.launches(launch)
+		h.do(os.Chmod(h.target, 0o664)) // so the put-back closes it
+		theirs, armed := h.root+"/theirs.json", h.root+"/armed"
+		putAt(t, theirs, "somebody else's\n")
+		h.do(os.Chmod(theirs, 0o640))
+		at := strings.NewReplacer("AT", shellword.Quote(h.target), "THEIRS", shellword.Quote(theirs), "ARMED", shellword.Quote(armed))
+		behind := at.Replace(`ls() { command ls "$@"; hls=$?; [ ! -e ARMED ] || { command rm -f ARMED AT; command ln -s THEIRS AT; }; return "$hls"; }; `)
+		_, _, steps = whileAt(t, h.argv, n, behind+back, at.Replace("echo late >> AT; : > ARMED"), false)
+		if n > steps {
+			break
+		}
+		if _, err := os.Stat(armed); err == nil {
+			continue // no question for the file's number came behind the save
+		}
+		met++
+		info, err := os.Stat(theirs)
+		h.do(err)
+		if info.Mode().Perm() != 0o640 || readAt(theirs) != "somebody else's\n" {
+			t.Fatalf("saved as program %d of %d started: the file the link leads to is %v, reading %q", n, steps, info.Mode(), readAt(theirs))
+		}
+	}
+	if met == 0 {
+		t.Error("no link came behind a save, so nothing is shown")
+	}
+}

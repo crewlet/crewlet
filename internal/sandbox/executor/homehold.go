@@ -519,7 +519,10 @@ const heldAge = `hrg=0; case $hrw:$hra in :*|*:|*[!0-9:]*) ;; *) hrg=9999999 hrp
 
 // heldMode is the shell function `hmode FILE` setting hmo to the permissions
 // of the file FILE leads to, "" where no stat here reads them.
-const heldMode = `hmode() { hmo=$(stat -L -c %a -- "$1" 2> /dev/null) || hmo=$(stat -L -f %Lp -- "$1" 2> /dev/null) || hmo=; }; `
+// `hino FILE` sets hin to the number of the file itself, and `hshut FILE` asks whether that is the
+// one a put-back closed for its write (hbc): a file saved over it since keeps the mode it was saved with.
+const heldMode = `hino() { hin=$(ls -di -- "$1" 2> /dev/null) && hin=${hin#"${hin%%[! ]*}"} && hin=${hin%% *} && [ -n "$hin" ]; }; ` +
+	`hbc=; hshut() { [ -n "$hbc" ] && hino "$1" && [ "$hin" = "$hbc" ] && [ ! -L "$1" ]; }; hmode() { hmo=$(stat -L -c %a -- "$1" 2> /dev/null) || hmo=$(stat -L -f %Lp -- "$1" 2> /dev/null) || hmo=; }; `
 
 // heldCopy is the shell function `hcopy FROM TO` making TO a copy of the
 // person's own at FROM, its permissions and its time with it, for [heldBack] to
@@ -591,7 +594,7 @@ func heldBack() string {
 		`{ ! hhas "$1" || haway "$1"; } && { [ -z "$hqk" ] || { hzstill "$hqk" || { hzn=1; hgive "$1"; return 1; }; hnew "$hqk"; }; if [ -n "$hwv" ] && ! { hours && hlin "$1" "$hwv"; }; then ` +
 		`[ -z "$hqk" ] || if hours; then hgive "$1"; else hname "$1"; fi; else [ ! -L "$hqk" ] || hled "$1" "$hqk"; hedited "$4" "$hbe"; [ -z "$hqk" ] || hdrop "$1"; return 0; fi; }; ` +
 		`[ -z "$hwv" ] || { hours || [ -z "${hba-}" ] || return 1; echo "crewlet: $4 was not made the link to $hwv again that it was" >&2; return 1; }; elif [ ! -e "$2" ]; then return 0; else ` +
-		`hbs= hbt=$1; if [ ! -e "$1" ]; then hbt=${hln:-${hrd-}}; [ -n "$hbt" ] && hbt=$1` + heldShared + `.lockn.$hbt && hcopy "$2" "$hbt"; elif hsame "$2" "$1"; then hbs=1; else ` +
+		`hbs= hbc= hbt=$1; if [ ! -e "$1" ]; then hbt=${hln:-${hrd-}}; [ -n "$hbt" ] && hbt=$1` + heldShared + `.lockn.$hbt && hcopy "$2" "$hbt"; elif hsame "$2" "$1"; then hbs=1; else ` +
 		// WRITTEN WHERE IT STANDS, never moved aside first: it stays the person's own file, so that a
 		// hard link to it, or a mount of the file alone, goes on leading to it. That leaves one
 		// command's gap behind the look at the lock ([heldLock]). THE COPY IS OPENED FIRST: where
@@ -599,9 +602,9 @@ func heldBack() string {
 		// is a link is asked before each program that would follow one. What is put there, or saved
 		// in place, between the last question and the end of the `cat` is not seen.
 		`[ -w "$1" ] && hmode "$2" && hbm=$hmo && hmode "$1" && { { [ -z "${hbk-}" ] || hbeg "$hbk"; } && ` +
-		`{ [ "$hbm" = "$hmo" ] || { hours && [ -f "$1" ] && [ ! -L "$1" ] && chmod 600 "$1"; } || :; } && { hours || { [ "$hbm" = "$hmo" ] || [ -L "$1" ] || chmod "$hbm" "$1"; false; }; } && ` +
-		`{ hbo=${hed-}; hnew "$1"; [ "$hbo" = "${hed-}" ] || [ -z "${hbk-}" ] || hbeg "$hbk"; } && { hzstill "$1" || { [ "$hbm" = "$hmo" ] || [ -L "$1" ] || chmod "$hmo" "$1"; hzn=1; false; }; } && [ ! -L "$1" ] && hzmark && cat > "$1"; } < "$2"; fi 2> /dev/null && hmode "$2" && hbm=$hmo && hmode "$hbt" && ` +
-		`{ [ -z "$hbm" ] || [ "$hbm" = "$hmo" ] || [ -L "$hbt" ] || { [ "$hmo" != 600 ] && ! hsame "$2" "$hbt"; } || [ -L "$hbt" ] || chmod "$hbm" "$hbt" 2> /dev/null || echo "crewlet: $4 was put back, but not its mode $hbm" >&2; } && ` +
+		`{ [ "$hbm" = "$hmo" ] || { hours && [ -f "$1" ] && [ ! -L "$1" ] && hino "$1" && hzshut "$1" "$2" && [ ! -L "$1" ] && chmod 600 "$1" && hbc=$hin; } || :; } && { hours || { ! hshut "$1" || chmod "$hbm" "$1"; false; }; } && ` +
+		`{ hbo=${hed-}; hnew "$1"; [ "$hbo" = "${hed-}" ] || [ -z "${hbk-}" ] || hbeg "$hbk"; } && { hzstill "$1" || { ! hshut "$1" || chmod "$hmo" "$1"; hzn=1; false; }; } && [ ! -L "$1" ] && hzmark && cat > "$1"; } < "$2"; fi 2> /dev/null && hmode "$2" && hbm=$hmo && hmode "$hbt" && ` +
+		`{ [ -z "$hbm" ] || [ "$hbm" = "$hmo" ] || [ -L "$hbt" ] || { ! hshut "$hbt" && ! hsame "$2" "$hbt"; } || [ -L "$hbt" ] || chmod "$hbm" "$hbt" 2> /dev/null || echo "crewlet: $4 was put back, but not its mode $hbm" >&2; } && ` +
 		`{ { [ ! "$hbt" -nt "$2" ] && [ ! "$2" -nt "$hbt" ]; } || [ -L "$hbt" ] || ! hsame "$2" "$hbt" || [ -L "$hbt" ] || touch -c -r "$2" "$hbt" 2> /dev/null || :; } && ` +
 		`{ [ "$hbt" = "$1" ] || { hours && hlink "$hbt" "$1" "${hbk-}" && rm -f "$hbt"; }; } && ` +
 		`{ { [ -n "$hbs" ] && [ ! -s "${hbk:-/dev/null}" ]; } || hedited "$4" "given back as it was before that run"; [ -z "${hbk-}" ] || [ ! -e "$hbk" ] || rm -f "$hbk"; } && return 0; [ "$hbt" = "$1" ] || rm -f "$hbt" 2> /dev/null; [ -z "$hzn" ] || return 1; ` +
