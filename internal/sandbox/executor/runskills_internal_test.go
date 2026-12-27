@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"maps"
 	"os"
@@ -299,24 +300,29 @@ func TestALookForDeadRunsSkillsTakesOnlyThose(t *testing.T) {
 // newer than its entry, its text its own. An edit is said once, with what the
 // file became. With no program for a SHA-256 the time decides alone.
 //
+// A changed text is set aside, whoever gives the skill up. Its name rests on a directory without a
+// SKILL.md being no skill to the four harnesses that read them (internal/harnesscheck holds each to it).
+//
 // Mutations, each red: judge by the time alone; say no skill's edit; say a
 // removed skill is given back; count every text as the launch's where no
-// program tells one.
+// program tells one; set nothing aside, or what the launch wrote.
 func TestASkillsPutBackSaysOnlyAnEditSomebodyMade(t *testing.T) {
 	t.Parallel()
 	const name, text = "crewlet:deploy", "deploy\n"
 	for title, tc := range map[string]struct {
 		own, now string // what the person had before, and what the skill reads as it is taken back
 		sumless  bool
-		became   string // "" where nothing is said
+		aside    bool   // the text is set aside, said
+		became   string // what is said of an edit lost, "" for none
 	}{
 		"as its launch wrote it":                    {now: text},
 		"as its launch wrote it, over a person's":   {own: "own\n", now: text},
-		"edited since":                              {now: "since\n", became: "removed, as there was none before that run"},
-		"edited since, over a person's":             {own: "own\n", now: "since\n", became: "given back as it was before that run"},
+		"edited since":                              {now: "since\n", aside: true},
+		"edited since, over a person's":             {own: "own\n", now: "since\n", aside: true},
+		"edited since, no program to say":           {own: "own\n", now: "since\n", sumless: true, became: "given back as it was before that run"},
 		"as its launch wrote it, no program to say": {now: text, sumless: true, became: "removed, as there was none before that run"},
 	} {
-		for _, by := range []string{"its box's clear", "another box's look"} {
+		for _, by := range []string{"its run's end", "its box's clear", "another box's look"} {
 			t.Run(title+"/"+by, func(t *testing.T) {
 				t.Parallel()
 				shared, boxes, paths := skillBoxes(t)
@@ -328,16 +334,22 @@ func TestASkillsPutBackSaysOnlyAnEditSomebodyMade(t *testing.T) {
 				lapse(t, file+heldShared+".d/*")
 				putAt(t, file, tc.now)
 				i, script := 1, dropDeadSkills(paths[1].MuseSkills())
+				if by != "another box's look" {
+					i, script = 0, releaseRunSkills(paths[0].MuseSkills(), paths[0].MuseSkillHeld, paths[0])
+				}
 				if by == "its box's clear" {
-					i, script = 0, "che=1; "+releaseRunSkills(paths[0].MuseSkills(), paths[0].MuseSkillHeld, paths[0])
+					script = "che=1; " + script
 				}
 				if tc.sumless {
 					if script = strings.ReplaceAll(script, copySums, "crs=; "); strings.Contains(script, "sha256sum") {
 						t.Fatal("the script looks for the program some other way, so this case shows nothing")
 					}
 				}
-				want := ""
-				if tc.became != "" {
+				want, aside := "", fmt.Sprintf("SKILL.md.changed-%x", sha256.Sum256([]byte(tc.now)))[:len("SKILL.md.changed-")+8]
+				if tc.aside {
+					want = "crewlet: " + paths[i].MuseSkills() + "/" + name + "/SKILL.md was changed during the run, so that text is set aside beside it as " + aside + "\n"
+				}
+				if tc.became != "" && by != "its run's end" {
 					want = "crewlet: " + paths[i].MuseSkills() + "/" + name + "/SKILL.md changed after the run that held it was last seen alive, and is " +
 						tc.became + ". If you edited it since, that edit is gone: make it again\n"
 				}
@@ -347,6 +359,22 @@ func TestASkillsPutBackSaysOnlyAnEditSomebodyMade(t *testing.T) {
 				}
 				if got := readAt(file); got != tc.own {
 					t.Errorf("the skill reads %q past it, want what stood there before the run, %q", got, tc.own)
+				}
+				beside, err := filepath.Glob(filepath.Join(filepath.Dir(file), "*"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var asides, wants []string
+				for _, at := range beside {
+					if at != file {
+						asides = append(asides, filepath.Base(at)+": "+readAt(at))
+					}
+				}
+				if tc.aside {
+					wants = []string{aside + ": " + tc.now}
+				}
+				if !slices.Equal(asides, wants) {
+					t.Errorf("beside the skill are %q past it, want %q", asides, wants)
 				}
 			})
 		}

@@ -64,7 +64,7 @@ const unsettled = `hzd= hzn=; hzrm() { :; }; hzgone() { :; }; hzruns() { :; }; h
 	`hgiven() { hback "$@"; }; `
 
 // settling is the shell functions of a put-back that settles what it finds before it writes, own
-// being its `hsettle` ([homeSettings.settle]):
+// being its `hsettle` ([homeSettings.settle], [skillSettle]):
 //
 //   - `hgiven FILE COPY NONE NAMED` settles, then gives FILE back ([heldBack]), and again where
 //     FILE was saved in between (hzn), its records gone once that is done.
