@@ -1251,6 +1251,20 @@ The node watches its machine for two seconds and lists the programs that take mo
 - **It says what it can't show**: other users' programs, where the machine hides them (`/proc` mounted with `hidepid`, and any Mac); what runs outside the container that the node runs in; and what its agents' containers run, where they are on another machine.
 - **A node [whose engine can't run](#a-node-whose-engine-cant-run) still answers**, since a full machine can be why. It can't say then which programs run in its agents' containers.
 
+### What a node's engine is busy with
+
+Where it is Crewlet itself that takes [most of a machine](#what-runs-on-a-nodes-machine), or that is slow on one with room to spare, the engine says with what, by places in its own code:
+
+```
+crewlet fleet profile node-b
+```
+
+It watches itself for five seconds and says where its processor time went, which goroutines another one keeps waiting and for what, who held the locks they waited for, and where the memory that it holds was made. Any node answers for any other. Ask Crewlet reads the same, and so does the Advisor's model when it [looks into a finding](advisor.md#looking-into-a-finding): each can read [Crewlet's source](https://github.com/crewlet/crewlet) at the places named. Reading it takes `admin`.
+
+- **It holds names of functions, counts and sizes**, never anything that the engine works on.
+- **Watching costs little**, about a hundredth of what the engine does anyway, so it can be asked of a node that is busy.
+- **An engine that isn't running has nothing to say here.** [What it logged](#what-a-node-logged) says why it ended.
+
 ### The health tools
 
 Two read-only tools give an assistant or agent the same view:
