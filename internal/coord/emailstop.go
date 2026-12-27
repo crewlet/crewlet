@@ -22,6 +22,9 @@ import (
 // at the version whoever lifts it read, so nobody lifts one they haven't seen.
 
 // EmailStop is the company's email, stopped.
+//
+// ONE THIS BUILD CAN'T READ IS A STOP ALL THE SAME, as a later build may write it: it stands,
+// and its version lifts it. What could not be read of it is empty, its author included.
 type EmailStop struct {
 	// By, ByKind and OperatorID are who stopped it, as [SeatPause] records a pause's
 	// author: the engine itself where a restore did.
