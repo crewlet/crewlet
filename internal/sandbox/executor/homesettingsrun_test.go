@@ -211,8 +211,12 @@ type settingsCase struct {
 	left      func(raw string) string // what a save cut short leaves of the file, in place
 	gone      bool                    // the file is deleted, and stays so
 	noHelper  bool                    // the box's note helper is gone by the end
-	kept      bool                    // what stood there is kept beside the file
-	said      bool                    // the end says it, naming the file
+	// over has the file a link to one elsewhere in the home, the change saved over that link, and end
+	// is one made before it in the file the link leads to.
+	over bool
+	end  settingsChange
+	kept bool // what stood there is kept beside the file
+	said bool // the end says it, naming the file
 }
 
 func hasServers(h settingsHarness) bool { return h.servers != "" }
@@ -242,7 +246,23 @@ var settingsCases = map[string]settingsCase{
 	"a server added": both(hasServers, func(h settingsHarness, m map[string]any, _ string) {
 		h.server(m, "extra")["command"] = "extra-mcp"
 	}),
-	"the file deleted":              {gone: true, said: true},
+	"the file deleted": {gone: true, said: true},
+	"a value changed, saved over a link": {over: true,
+		edit:  func(_ settingsHarness, m map[string]any, _ string) { m["model"] = "new-value" },
+		stays: func(_ settingsHarness, m map[string]any, _ string) { m["model"] = "new-value" }},
+	"a value changed, saved over a link, and another where it leads": {over: true,
+		end:  func(_ settingsHarness, m map[string]any, _ string) { m["added"] = "a" },
+		edit: func(_ settingsHarness, m map[string]any, _ string) { m["model"] = "new-value" },
+		stays: func(_ settingsHarness, m map[string]any, _ string) {
+			m["added"], m["model"] = "a", "new-value"
+		}},
+	"a value changed, saved over a link, and otherwise where it leads": {over: true, said: true,
+		end:   func(_ settingsHarness, m map[string]any, _ string) { m["model"] = "where-it-leads" },
+		edit:  func(_ settingsHarness, m map[string]any, _ string) { m["model"] = "new-value" },
+		stays: func(_ settingsHarness, m map[string]any, _ string) { m["model"] = "new-value" }},
+	"the run's server edited, saved over a link": {in: hasServers, over: true, said: true,
+		edit: func(h settingsHarness, m map[string]any, ours string) { h.server(m, ours)["note"] = "edited" }},
+	"cut short, saved over a link":  {over: true, kept: true, said: true, left: func(raw string) string { return raw[:len(raw)-len(raw)/3] }},
 	"the file cut short":            {left: func(raw string) string { return raw[:len(raw)-len(raw)/3] }, kept: true, said: true},
 	"the file left empty":           {left: func(string) string { return "" }, said: true},
 	"the file left with a line end": {left: func(string) string { return "\n" }, said: true},
@@ -322,6 +342,19 @@ func (h settingsHarness) apply(t *testing.T, c settingsCase, file, runHome strin
 	real, err := filepath.EvalSymlinks(file)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if c.end != nil {
+		tree := h.tree(raw)
+		c.end(h, tree, "")
+		if err = os.WriteFile(real, []byte(h.text(t, tree)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c.over {
+		if err = errors.Join(os.WriteFile(file+".tmp", []byte(raw), 0o600), os.Rename(file+".tmp", file)); err != nil {
+			t.Fatal(err)
+		}
+		real = file
 	}
 	var next string
 	switch {
@@ -429,7 +462,8 @@ func killRun(t *testing.T, box sandbox.Sandbox) {
 // WHAT IS CHANGED IN A SETTINGS FILE WHILE A RUN HOLDS IT IS THERE AFTER THE RUN, AND NOTHING OF THE
 // RUN'S IS, however the run ends and on whichever side of a kill the change came; unchanged, the
 // person's bytes are back. The run's server goes though it was edited, which is said, and what somebody
-// put in its place stays. A save cut short is nobody's removal of the rest.
+// put in its place stays. A save cut short is nobody's removal of the rest. One over the link the file
+// was goes into the file it leads to, before what was made there in the same entry, which is said.
 // What the shared script and note helper alone decide is shown on one file in TOML and one in JSON,
 // after a kill on the latter.
 //
@@ -460,7 +494,15 @@ func TestAChangeToASettingsFileDuringARunStays(t *testing.T) {
 					runner, box := h.box(t)
 					p, own := executor.PathsFor(box), h.owns(c)
 					file := h.file(p)
-					plantFile(t, file, own)
+					const elsewhere = "dotfiles/settings"
+					if c.over {
+						plantFile(t, box.Home()+"/"+elsewhere, own)
+						if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o700), os.Symlink(box.Home()+"/"+elsewhere, file)); err != nil {
+							t.Fatal(err)
+						}
+					} else {
+						plantFile(t, file, own)
+					}
 					handle, err := runner.Start(t.Context(), box, settingsRequest(settingsServer))
 					if err != nil {
 						t.Fatalf("Start: %v", err)
@@ -494,6 +536,9 @@ func TestAChangeToASettingsFileDuringARunStays(t *testing.T) {
 						}
 					}
 					h.isAfter(t, c, own, ours, file)
+					if to, _ := os.Readlink(file); c.over && to != box.Home()+"/"+elsewhere {
+						t.Errorf("the path leads to %q, want it the link again", to)
+					}
 					said := strings.Join(logs.of(box)[launched:], "")
 					if end == "ends" {
 						said = boxFile(t, box, p.Err())

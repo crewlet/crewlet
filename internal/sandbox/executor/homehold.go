@@ -294,13 +294,13 @@ func homePut() string {
 			// Its mark of none then says the link, for the last of them to make ([heldBack]).
 			`{ printf '%s' "$hwk" > "$k.lockn.$hln" && hours && mv -f "$k.lockn.$hln" "$k` + heldNone + `"; } 2> /dev/null || { echo "crewlet: $crl $hlm" >&2; exit 1; }; ` +
 			`echo "crewlet: $crl $hlm yet: another run holds it, and makes it the link as it ends" >&2; exit 0; done; fi; ` +
-			`set --; if [ -e "$hwa" ] && [ ! -L "$hwa" ] && [ -n "${che-}" ] && ! hsame "$hwa" "$hwt"; then ` +
-			`set -- "$crl was no link any more once the run that held it was gone" "the link to $hwk again"; fi; ` +
+			`! hzled "$hwa" || exit 0; set --; if [ -e "$hwa" ] && [ ! -L "$hwa" ] && ! hzseen "$hwa"; then ` +
+			`set -- "$crl was no link any more as the run that held it was over" "the link to $hwk again"; fi; ` +
 			`hno() { echo "crewlet: $crl $hlm" >&2; exit "$1"; }; ` +
 			`! hhas "$hwa" || haway "$hwa" "$@" || { [ ! -d "$hwa" ] || [ -L "$hwa" ] || ! hours || hno 0; hno 1; }; ` +
 			`if hours && hlin "$hwa" "$hwk" && hours; then [ -z "$hqk" ] || [ "$#" != 0 ] || ` +
 			// What was moved aside is looked at once more: a file saved there since reads otherwise.
-			`if [ -n "${che-}" ] && [ -f "$hqk" ] && [ ! -L "$hqk" ] && ! hsame "$hqk" "$hwt"; then hname "$hwa"; else [ ! -L "$hqk" ] || [ "$(readlink "$hqk")" = "$hql" ] || hled "$hwa" "$hqk"; hdrop "$hwa"; fi; exit 0; fi; ` +
+			`if [ -f "$hqk" ] && [ ! -L "$hqk" ] && ! hzseen "$hqk"; then hname "$hwa"; else [ ! -L "$hqk" ] || [ "$(readlink "$hqk")" = "$hql" ] || hled "$hwa" "$hqk"; hdrop "$hwa"; fi; exit 0; fi; ` +
 			// The lock another's by now, this link is no longer theirs to find; what was moved aside is
 			// then named, and given back while it is ours.
 			`if hours; then [ -z "$hqk" ] || hgive "$hwa"; else [ ! -L "$hwa" ] || [ "$(readlink "$hwa")" != "$hwk" ] || rm -f "$hwa"; ` +
@@ -950,7 +950,7 @@ func putBackHomeWord(live, held, box, reap, look, settle string, kind sandbox.Ho
 	records := h + " " + none + ` "$crt" "$cro" "$hbk" "$crm" "$haw" "$crh` + heldPlace + `"`
 	// The longer tokens first: a replacer tries its pairs in order.
 	return strings.NewReplacer(
-		"PARTGONE", removeAny(part), "PLACES", homePut(), "PLACEGONE", removeAny(`"$crh`+heldPlace+`"`), "SAYLOST", homeLost(records, kind, l),
+		"PARTGONE", removeAny(part), "SEENGONE", removeAny(`"$crh`+heldSeen+`"`)+"; "+removeAny(`"$crh`+heldLed+`"`), "PLACES", homePut(), "PLACEGONE", removeAny(`"$crh`+heldPlace+`"`), "SAYLOST", homeLost(records, kind, l),
 		"SHAREDBACK", sharedRelease(true, reap, look), "CLEARRELEASE", `{ [ -z "${chl-}" ] || [ -z "$crs" ] || `+sharedRelease(false, reap, "")+`; }`,
 		"SHAREDHERE", `{ [ -e "$crt" ] || [ -L "$crt" ] || [ -e "$cro" ] || [ -L "$cro" ] || [ -e "$crm" ] || { [ -z "$hqt" ] && `+sharedStands(`"$hwt"`)+`; }; }`,
 		"NONELOST", lostFile(none), "HELDLOST", lostFile(h),
@@ -964,7 +964,7 @@ func putBackHomeWord(live, held, box, reap, look, settle string, kind sandbox.Ho
 		`elif [ ! -e "$crn" ] && HELDLOST; then crhl=1; elif [ -e "$crn" ] || [ -e "$crh" ]; then ` +
 		`hpriv && hrelink && rm -f "$hbk" "$crn" "$crh" || { [ "$?" = ` + heldKeeps + ` ] && crkp=1; }; fi && ` +
 		`{ [ -z "$crhl" ] || { CLEARRELEASE && SAYLOST; }; } && ` +
-		`{ [ -n "$crkp" ] || { if [ -z "$hqt" ] && [ -f "$crm" ] && [ ! -L "$crm" ]; then hunmake "$(cat "$crm")"; fi; MADEGONE; hzb=$crh; hzrm; PLACEGONE; }; }; }`)
+		`{ [ -n "$crkp" ] || { if [ -z "$hqt" ] && [ -f "$crm" ] && [ ! -L "$crm" ]; then hunmake "$(cat "$crm")"; fi; MADEGONE; hzb=$crh; hzrm; SEENGONE; PLACEGONE; }; }; }`)
 }
 
 // sharedRelease is the shell releasing the shared hold of "$crl" held at
@@ -981,7 +981,7 @@ func putBackHomeWord(live, held, box, reap, look, settle string, kind sandbox.Ho
 // it. The link is made again once the lock is let go. A subshell; the records go last.
 func sharedRelease(restore bool, reap, look string) string {
 	failed, gone, lost, back, own, held := "$crl was not released", `"$cro" "$crt"`, "", "", ":", ""
-	stands, relink := "STANDS", ""
+	stands, relink, leave := "STANDS", "", ""
 	if restore {
 		failed, lost, held = "$crl was not put back", `! { KLOST; } || exit 3; `, `[ ! -f "$crh" ] || mv -f "$crh" "$crp"; for f in "$hbk" "$crn" "$crh" "$crp"; do GONE; done; `
 		gone = `"$hbk" "$crh" "$crn" ` + gone
@@ -992,6 +992,7 @@ func sharedRelease(restore bool, reap, look string) string {
 			`if [ -n "$m" ] && [ -f "$crn" ] && [ ! -L "$crn" ] && hwas "$kNONE"; then cp "$kNONE" "$crp" && mv -f "$crp" "$crn" || exit 1; fi; ` +
 			`hput "$k" "$kNONE" || exit "$?"; [ -z "$m" ] || hzsync || exit 1; hqb=1; fi; `
 		own = `hmine || exit "$?"`
+		leave = `elif [ -n "$m" ] && { [ -e "$k" ] || [ -e "$kNONE" ]; }; then OURS; hzleave "$t" "$k" "$kNONE" "$crl" || exit 1; `
 	}
 	return strings.NewReplacer("KLOST", lostFile(`"$k"`)+" || "+
 		lostFile(`"$k`+heldNone+`"`), "KGONE", sharedGone(failed), "GONE", removeAny(`"$f"`), "LOCK", `hlock "$t" "`+strings.TrimPrefix(failed, "$crl ")+`"`, "OURS", heldOurs(failed), "REAP", reap,
@@ -1004,7 +1005,7 @@ func sharedRelease(restore bool, reap, look string) string {
 			`{ [ -e "$k.d/$o" ] || [ -L "$k.d/$o" ]; } && mo=1; elif [ -n "$crb" ]; then for f in "$k.d"/*; do ` +
 			`[ -f "$f" ] && [ ! -L "$f" ] || continue; eh= ep= eb=; { IFS= read -r eh; IFS= read -r ep; IFS= read -r eb; } < "$f" || :; ` +
 			`if [ "$eb" = "$crb" ] && [ "$ep" = "$crh" ]; then o=${f##*/} mo=1; break; fi; done; fi; ` +
-			`if [ -z "$mo" ]; then ! hheld "$t" || b=-; ` + own + `; if [ -z "$b" ] && { [ ! -e "$k" ] || [ -f "$crh" ] || [ -f "$crn" ] || hsame "$k" "$t"; }; then KGONE; rmdir "$k.d" 2> /dev/null || :; fi; else LOOK` + lost + `REAP; if [ -z "$b" ]; then OURS; ` + back + `fi; ` + own + `; ` +
+			`if [ -z "$mo" ]; then ! hheld "$t" || b=-; ` + own + `; if [ -z "$b" ] && { [ ! -e "$k" ] || [ -f "$crh" ] || [ -f "$crn" ] || hsame "$k" "$t"; }; then KGONE; rmdir "$k.d" 2> /dev/null || :; fi; else LOOK` + lost + `REAP; if [ -z "$b" ]; then OURS; ` + back + leave + `fi; ` + own + `; ` +
 			// THE ENTRY STRAIGHT AFTER THE COPY, the lock still held: a hold taken between the two would
 			// count this run as one that holds the file, and leave it. ASKED FOR AGAIN once the entry is
 			// gone, while the run's copy still stands for the next look; that goes in one step then.

@@ -117,14 +117,18 @@ func TestAChangeIsTakenUpWhereverAPutBackIsKilled(t *testing.T) {
 		argv         []string
 		layout, left string // what stands there as the run ends, "" for no file
 		want         string
+		over         string // what was saved over the link by then
 	}{
-		"a line added":               {[]string{"dash"}, "a file", "own\nmine\nrun\n", "own\nmine\n"},
-		"a line gone":                {[]string{"busybox", "sh"}, "a file", "mine\nrun\n", "mine\n"},
-		"through a link":             {[]string{"bash"}, "a link", "own\nmine\nrun\n", "own\nmine\n"},
-		"where there was no file":    {[]string{"mksh"}, "no file", "mine\nrun\n", "mine\n"},
-		"the file deleted":           {[]string{"dash"}, "a file", "", ""},
-		"nothing changed":            {[]string{"mksh"}, "a file", "own\nrun\n", "own\n"},
-		"nothing, with no file then": {[]string{"bash"}, "no file", "run\n", ""},
+		"a line added":               {[]string{"dash"}, "a file", "own\nmine\nrun\n", "own\nmine\n", ""},
+		"a line gone":                {[]string{"busybox", "sh"}, "a file", "mine\nrun\n", "mine\n", ""},
+		"through a link":             {[]string{"bash"}, "a link", "own\nmine\nrun\n", "own\nmine\n", ""},
+		"where there was no file":    {[]string{"mksh"}, "no file", "mine\nrun\n", "mine\n", ""},
+		"the file deleted":           {[]string{"dash"}, "a file", "", "", ""},
+		"nothing changed":            {[]string{"mksh"}, "a file", "own\nrun\n", "own\n", ""},
+		"nothing, with no file then": {[]string{"bash"}, "no file", "run\n", "", ""},
+		"over the link":              {[]string{"dash"}, "a link", "own\nrun\n", "own\nmine\n", "own\nmine\nrun\n"},
+		"over the link and behind":   {[]string{"mksh"}, "a link to a link", "own\nmine\nrun\n", "own\nmine\nlate\n", "own\nlate\nrun\n"},
+		"over a linked directory's":  {[]string{"busybox", "sh"}, "a link in a linked directory", "own\nrun\n", "mine\n", "mine\nrun\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -133,6 +137,9 @@ func TestAChangeIsTakenUpWhereverAPutBackIsKilled(t *testing.T) {
 			h.do(os.Remove(h.target))
 			if c.left != "" {
 				putAt(t, h.target, c.left)
+			}
+			if c.over != "" {
+				h.savedOver(h.live, c.over)
 			}
 			h.own = c.want
 			finished := map[string]bool{}
@@ -226,7 +233,8 @@ func TestADeadRunsLaunchIsForgottenByTheNextHold(t *testing.T) {
 // and the write behind it, it is past help.
 //
 // Mutations, each red: write without looking whether the file still reads as it did; have a look start
-// at the copy an earlier one changed; take a file left empty for one all of whose lines were removed.
+// at the copy an earlier one changed; take a file left empty for one all of whose lines were removed;
+// have the launch write a file saved over the link, in its place.
 func TestASaveWithinALaunchOrItsEndStays(t *testing.T) {
 	t.Parallel()
 	const pastHelp = 1
@@ -242,6 +250,8 @@ func TestASaveWithinALaunchOrItsEndStays(t *testing.T) {
 		want   string
 	}{
 		"the launch":                           {"-", adds, "own\nlate\n"},
+		"the launch, over the link":            {"-", adds, "own\nlate\n"},
+		"the end, over the link":               {"own\nmine\nrun\n", adds, "own\nmine\nlate\n"},
 		"the end":                              {"own\nmine\nrun\n", adds, "own\nmine\nlate\n"},
 		"the end, taking an added line back":   {"own\nmine\nrun\n", saves("own"), "own\n"},
 		"the end, putting a removed line back": {"mine\nrun\n", saves("own", "mine"), "own\nmine\n"},
@@ -252,7 +262,11 @@ func TestASaveWithinALaunchOrItsEndStays(t *testing.T) {
 	} {
 		t.Run(within, func(t *testing.T) {
 			t.Parallel()
-			h, launch, back := launchedHome(t, shells[0], "a file")
+			layout := "a file"
+			if strings.Contains(within, "over the link") {
+				layout = "a link"
+			}
+			h, launch, back := launchedHome(t, shells[0], layout)
 			cmd := launch
 			if c.before != "-" {
 				h.launches(launch)
@@ -263,7 +277,7 @@ func TestASaveWithinALaunchOrItsEndStays(t *testing.T) {
 				}
 			}
 			anew := h.startsAnew()
-			lost, met := []int{}, 0
+			lost, met, linked := []int{}, 0, 0
 			for n, steps := 1, 1; n <= steps; n++ {
 				anew()
 				h.argv = shells[n%len(shells)]
@@ -275,17 +289,25 @@ func TestASaveWithinALaunchOrItsEndStays(t *testing.T) {
 					break
 				}
 				met++
+				if to, _ := os.Readlink(h.live); to != "" {
+					linked++
+				}
 				code, heard := h.runs(back)
 				if codes[0] != 0 || code != 0 {
 					t.Fatalf("saved as program %d of %d started, it exited %d saying %q, and the put-back past it %d saying %q", n, steps, codes[0], said[0], code, heard)
 				}
-				if got := readAt(h.target); got != c.want {
+				// Saved over the link once the file was given back, it is the person's own file there.
+				if got := readAt(h.live); got != c.want {
 					lost = append(lost, n)
 					t.Logf("saved as program %d of %d started, the file ends as %q", n, steps, strings.TrimSpace(got))
 				}
 			}
 			if met == 0 || len(lost) > pastHelp {
 				t.Errorf("of %d saves those at programs %v are not there as made, want that of %d of them at most", met, lost, pastHelp)
+			}
+			// The next run at that path is to find the link.
+			if strings.Contains(within, "over the link") && linked < met/2 {
+				t.Errorf("of %d saves over the link %d found it made again, want half of them", met, linked)
 			}
 		})
 	}
@@ -412,12 +434,20 @@ func TestAFileMadePrivateStaysPrivate(t *testing.T) {
 	t.Run("a change with it", func(t *testing.T) {
 		underEveryShell(t, func(t *testing.T, argv []string) {
 			for end, want := range map[os.FileMode]os.FileMode{0o600: 0o600, 0o640: 0o640, 0o644: 0o644, 0o664: 0o644} {
-				h, back := open(t, argv, "a link")
-				putAt(t, h.target, "own\nmine\nrun\n")
-				h.do(os.Chmod(h.target, end))
-				code, said := h.runs(back)
-				if got := mode(t, h.target); code != 0 || got != want || readAt(h.target) != "own\nmine\n" {
-					t.Errorf("left %v, the end exited %d saying %q, the file %v reading %q, want %v", end, code, said, got, readAt(h.target), want)
+				for _, over := range []bool{false, true} {
+					h, back := open(t, argv, "a link")
+					at := h.target
+					if over {
+						at = h.live
+						h.savedOver(at, "own\nmine\nrun\n")
+					} else {
+						putAt(t, at, "own\nmine\nrun\n")
+					}
+					h.do(os.Chmod(at, end))
+					code, said := h.runs(back)
+					if got := mode(t, h.target); code != 0 || got != want || readAt(h.target) != "own\nmine\n" {
+						t.Errorf("left %v (over the link: %t), the end exited %d saying %q, the file %v reading %q, want %v", end, over, code, said, got, readAt(h.target), want)
+					}
 				}
 			}
 		})

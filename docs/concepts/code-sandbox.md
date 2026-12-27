@@ -657,6 +657,8 @@ A runner that writes into a file of the box home (Copilot's `settings.json`, Cod
 
 **A change made to a settings file while a run holds it is kept**, by you or by the run's agent, whether before the run ended or after it was killed. The put-back compares, entry by entry, what the launch wrote with what stands there: what still reads as the launch wrote it was the run's and goes, your own coming back where you had one; what reads otherwise was set by somebody and stays. An entry of yours that is removed stays removed, and a file deleted stays deleted, which is said. The change is edited into your own text, so its comments and layout stay; where it has no place there, the file is written anew without the comments, and that is said. Where nothing changed, your file comes back byte for byte. A file made private during a run stays private.
 
+**So is a change saved over a link** (`sed -i` on a linked file makes it a plain one): it goes into the file the link led to, beside what was changed there, and the path is made the link again. Where both changed one entry, the one saved at the path counts, and the other is said. While another run uses the file by the same path, that run's end does this.
+
 Six things don't stay:
 
 - **A server that leads into the run**, under its own name, another or in a profile: one with the address or a token of a server of the run's, or, under that server's name, its whole command line. It goes, or your own of that name comes back. A server that only runs the same program is yours.
