@@ -151,12 +151,13 @@ const (
 
 // issues is the desk that puts in an agent's box what the vendor issues it: one
 // credential that is a single text, and one that is two, which a file has among other
-// words.
+// words, and a variable of both.
 func issues(t *testing.T) string {
 	t.Helper()
 	return desk(t, wasBoxed, `  box:
     env:
       DESK_ACCESS: "Bearer {agent.access}"
+      DESK_BOTH: "{agent.session.key}:{agent.access}"
       DESK_KEY: "{agent.session.key}"
       DESK_CONFIG: "{box.folder}/session.json"
       DESK_QUEUE: "{agent.queue}"
@@ -184,13 +185,14 @@ func TestABoxHoldsWhatTheVendorIssues(t *testing.T) {
 	issued := variables{adasToken: "a", "QUEUE": "q", adasAccess: "at-1", adasSession: `{"key":"k-1","secret":"s\"1"}`}
 	set, left, missing := inBox(c, "ada", issued.read)
 	if want := (map[string]string{
-		"DESK_ACCESS": "Bearer at-1", "DESK_KEY": "k-1", "DESK_CONFIG": "~/" + sessionFile, "DESK_QUEUE": "q", queueFile: "q",
+		"DESK_ACCESS": "Bearer at-1", "DESK_BOTH": "k-1:at-1", "DESK_KEY": "k-1",
+		"DESK_CONFIG": "~/" + sessionFile, "DESK_QUEUE": "q", queueFile: "q",
 		sessionFile: `{"key": "k-1", "secret": "s\"1", "name": "Ada \"A\" L"}`,
 	}); !maps.Equal(set, want) || len(left) > 0 || len(missing) > 0 {
 		t.Errorf("the box holds %q (%v, missing %v), want %q", set, left, missing, want)
 	}
 	if got, want := secretsOf(c, "ada", issued.read), (map[string][]string{
-		"DESK_ACCESS": {"at-1"}, "DESK_KEY": {"k-1"}, sessionFile: {"k-1", `s"1`},
+		"DESK_ACCESS": {"at-1"}, "DESK_BOTH": {"k-1", "at-1"}, "DESK_KEY": {"k-1"}, sessionFile: {"k-1", `s"1`},
 		"setting DESK_CONFIG": nil, "setting DESK_QUEUE": nil, queueFile: nil,
 	}); !maps.EqualFunc(got, want, slices.Equal) {
 		t.Errorf("the credentials in the box are %q, want %q", got, want)
@@ -209,6 +211,7 @@ func TestABoxHoldsWhatTheVendorIssues(t *testing.T) {
 	}
 	if want := (map[string]string{
 		"DESK_ACCESS": "Bearer ${" + adasAccess + "}", "DESK_KEY": "${" + adasSession + "}.key",
+		"DESK_BOTH":   "${" + adasSession + "}.key:${" + adasAccess + "}",
 		"DESK_CONFIG": "~/" + sessionFile, "DESK_QUEUE": "${QUEUE}", queueFile: "${QUEUE}",
 		sessionFile: `{"key": "${` + adasSession + `}.key", "secret": "${` + adasSession + `}.secret", "name": "Ada \"A\" L"}`,
 	}); !maps.Equal(shown, want) {
@@ -224,8 +227,8 @@ func TestABoxGoesWithoutWhatIsNotIssued(t *testing.T) {
 	if want := (map[string]string{"DESK_CONFIG": "~/" + sessionFile, "DESK_QUEUE": "q", queueFile: "q"}); !maps.Equal(set, want) || len(left) > 0 {
 		t.Errorf("the box holds %q (%v), want %q", set, left, want)
 	}
-	if want := []string{adasAccess, adasSession, adasSession}; !slices.Equal(missing, want) {
-		t.Errorf("missing is %q, want %q: each value by the credential it lacks", missing, want)
+	if want := []string{adasAccess, adasAccess, adasSession, adasSession, adasSession}; !slices.Equal(missing, want) {
+		t.Errorf("missing is %q, want %q: each value by every credential it lacks", missing, want)
 	}
 }
 
@@ -236,7 +239,7 @@ func TestABoxValueReadsTheCredentialsInItAlone(t *testing.T) {
 	t.Parallel()
 	c := company(t, issues(t), twoAgents)
 	want := map[string][]string{
-		"DESK_ACCESS": {adasAccess}, "DESK_KEY": {adasSession}, sessionFile: {adasSession},
+		"DESK_ACCESS": {adasAccess}, "DESK_BOTH": {adasAccess, adasSession}, "DESK_KEY": {adasSession}, sessionFile: {adasSession},
 		"DESK_CONFIG": nil, "DESK_QUEUE": nil, queueFile: nil,
 	}
 	got := map[string][]string{}
