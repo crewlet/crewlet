@@ -171,7 +171,7 @@ func FuzzWhatAProofSays(f *testing.F) {
 				return
 			}
 			if said.Ask == nil {
-				if r, err := said.proof(); err == nil && !r.Valid() {
+				if said.proves() == nil && !said.Result.Valid() {
 					t.Fatalf("%s is taken for a proof", line)
 				}
 				return

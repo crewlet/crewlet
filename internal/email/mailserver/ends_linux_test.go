@@ -1,0 +1,262 @@
+package mailserver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/email/mailproof"
+	"github.com/crewlet/crewlet/internal/email/smtptalk"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
+)
+
+// asksOnce has the process of a proof ask the DNS, and hear what that says.
+const asksOnce = `say {"ask":{"kind":"txt","name":"example.com."}}` + "\nhear\n"
+
+// recorder counts for one case.
+func recorder(t testing.TB) *metrics.Recorder {
+	t.Helper()
+	r, err := metrics.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// ran is how the processes ended that r has counted, each as `job outcome times`.
+func ran(r *metrics.Recorder) (ends []string) {
+	for _, s := range r.Read() {
+		if s.Name == metrics.EmailWorkerRuns {
+			ends = append(ends, fmt.Sprintf("%s %s %d", s.Attrs["job"], s.Attrs["outcome"], s.Total))
+		}
+	}
+	return ends
+}
+
+// holding is a DNS that says when it is asked for a text, and answers when it is let.
+type holding struct {
+	mailproof.Resolver
+	asked, answers chan struct{}
+}
+
+func held() holding { return holding{dns(nil), make(chan struct{}), make(chan struct{})} }
+
+func (h holding) LookupTXT(ctx context.Context, name string) ([]string, error) {
+	h.asked <- struct{}{}
+	select {
+	case <-h.answers:
+	case <-ctx.Done():
+		return nil, errSilent
+	}
+	return h.Resolver.LookupTXT(ctx, name)
+}
+
+// proves begins a proof by a script, which came has the end of.
+func proves(ctx context.Context, t *testing.T, s *Server, script string) (came <-chan error) {
+	t.Helper()
+	email := fileOf(t, script)
+	ended := make(chan error, 1)
+	go func() {
+		_, err := s.Prove(ctx, envelope(), email)
+		ended <- err
+	}()
+	return ended
+}
+
+// TestAnEmailThatEndsItsProcessIsRefused is each way for an email to end the process that
+// has it, through real ones.
+func TestAnEmailThatEndsItsProcessIsRefused(t *testing.T) {
+	for name, c := range map[string]struct {
+		script string
+		why    Why
+		line   string
+	}{
+		"it falls over the email":     {"note " + theirs + "\npanic " + theirs, WhyCrashed, "level=ERROR msg=email_worker_lost"},
+		"it goes":                     {"exit", WhyCrashed, "level=ERROR msg=email_worker_lost"},
+		"it takes all memory":         {"grow", WhyOutOfRoom, "level=WARN msg=email_worker_ended"},
+		"it computes without an end":  {"compute", WhyOutOfTime, "level=WARN msg=email_worker_ended"},
+		"it says what it could not":   {`say {"` + theirs + `":1}`, WhyLied, "level=ERROR msg=email_worker_lied"},
+		"it leaves without an answer": {"leave", WhyLied, "level=ERROR msg=email_worker_lied"},
+	} {
+		for _, job := range []Job{JobProof, JobReading} {
+			t.Run(string(job)+", "+name, func(t *testing.T) {
+				said, r := logged(t), recorder(t)
+				s := played(t, Options{Names: dns(nil), Metrics: r})
+				s.limits = map[Job]limit{job: {memory: 256 << 20, cpu: time.Second}}
+				_, err := opens(t, s, job, c.script)
+				var bad *Broken
+				if !errors.As(err, &bad) || *bad != (Broken{job, c.why}) {
+					t.Errorf("it comes to %v, want %s", err, c.why)
+				}
+				if got := ran(r); !slices.Equal(got, []string{fmt.Sprintf("%s %s 1", job, c.why)}) {
+					t.Errorf("counted are %q", got)
+				}
+				if line := said.String(); !strings.Contains(line, c.line) || !strings.Contains(line, "job="+string(job)) || strings.Contains(line, theirs) {
+					t.Errorf("the log says %q", line)
+				}
+				if left := processes(); len(left) > 0 {
+					t.Errorf("there still are the processes %v", left)
+				}
+			})
+		}
+	}
+}
+
+// NOTHING ELSE IS A WORD ABOUT THE EMAIL: a machine that cannot start the process, or that
+// kills it, has every email come again, and refuses none.
+func TestWhatThisMachineDoesIsNoWordAboutTheEmail(t *testing.T) {
+	later := func(t *testing.T, err error, r *metrics.Recorder, how outcome) {
+		t.Helper()
+		var bad *Broken
+		if err == nil || errors.As(err, &bad) {
+			t.Errorf("it comes to %v", err)
+		}
+		if got := ran(r); !slices.Equal(got, []string{fmt.Sprintf("proof %s 1", how)}) {
+			t.Errorf("counted are %q", got)
+		}
+	}
+	t.Run("it cannot start one", func(t *testing.T) {
+		said, r := logged(t), recorder(t)
+		s := opened(t, Options{Names: dns(nil), Metrics: r})
+		s.command = stillbornCommand
+		_, err := s.Prove(t.Context(), envelope(), fileOf(t, theirs))
+		later(t, err, r, outcomeNotStarted)
+		if line := said.String(); !strings.Contains(line, "level=ERROR msg=email_worker_not_started") || !strings.Contains(line, stillborn) {
+			t.Errorf("the log says %q", line)
+		}
+	})
+	t.Run("it kills one", func(t *testing.T) {
+		said, r, h := logged(t), recorder(t), held()
+		s := played(t, Options{Names: h, Metrics: r})
+		came := proves(t.Context(), t, s, asksOnce+"stay")
+		<-h.asked
+		for _, pid := range processes() {
+			if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+				t.Error(err)
+			}
+		}
+		close(h.answers)
+		later(t, <-came, r, outcomeKilled)
+		if line := said.String(); !strings.Contains(line, "level=ERROR msg=email_worker_lost") {
+			t.Errorf("the log says %q", line)
+		}
+	})
+	t.Run("it cannot read the email", func(t *testing.T) {
+		r := recorder(t)
+		s := opened(t, Options{Names: dns(nil), Metrics: r})
+		folder, err := os.Open(t.TempDir()) // which has a length, and nothing to read
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = folder.Close() }()
+		_, err = s.Prove(t.Context(), envelope(), folder)
+		later(t, err, r, outcomeFailed)
+		if !errors.Is(err, syscall.EISDIR) {
+			t.Errorf("it does not say why: %v", err)
+		}
+		gone := fileOf(t, "")
+		_ = gone.Close()
+		if _, err = s.Read(t.Context(), gone); !errors.Is(err, fs.ErrClosed) {
+			t.Errorf("without a file it is %v", err)
+		}
+	})
+}
+
+var errHasGone = errors.New("the sender has gone")
+
+// A process has nothing more to do for somebody who has gone, and goes with him.
+func TestACallThatIsOverTakesItsProcessWithIt(t *testing.T) {
+	r, h := recorder(t), held()
+	s := played(t, Options{Names: h, Metrics: r})
+	ctx, leave := context.WithCancelCause(t.Context())
+	came := proves(ctx, t, s, asksOnce+"stay")
+	<-h.asked
+	leave(errHasGone)
+	if err := <-came; !errors.Is(err, errHasGone) {
+		t.Errorf("it comes to %v", err)
+	}
+	if left := processes(); len(left) > 0 || !slices.Equal(ran(r), []string{"proof stopped 1"}) {
+		t.Errorf("there still are the processes %v, and counted are %q", left, ran(r))
+	}
+}
+
+// A SERVER THAT CLOSES LEAVES NOTHING BEHIND, and takes nothing any more.
+func TestAClosedServerIsOver(t *testing.T) {
+	h := held()
+	s := played(t, Options{Names: h})
+	came := proves(t.Context(), t, s, asksOnce+"stay")
+	<-h.asked
+	if err := s.Close(); err != nil {
+		t.Error(err)
+	}
+	if left := processes(); len(left) > 0 {
+		t.Errorf("there still are the processes %v", left)
+	}
+	if err := <-came; !errors.Is(err, ErrClosed) {
+		t.Errorf("what went on comes to %v", err)
+	}
+	if err := <-proves(t.Context(), t, s, asksOnce); !errors.Is(err, ErrClosed) {
+		t.Errorf("a proof comes to %v", err)
+	}
+	if _, err := s.Read(t.Context(), fileOf(t, "")); !errors.Is(err, ErrClosed) {
+		t.Errorf("a reading comes to %v", err)
+	}
+	its, mine := connected(t)
+	if _, err := s.Greet(t.Context(), its, "mail.example.com"); !errors.Is(err, ErrClosed) {
+		t.Errorf("a hello comes to %v", err)
+	}
+	if n, err := mine.Read(make([]byte, 1)); n > 0 || err == nil {
+		t.Errorf("its connection is still open (%d bytes, %v)", n, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Error(err)
+	}
+}
+
+// A SMALL SERVER HAS THE MEMORY OF TWO OPEN EMAILS. A third waits as long as its caller does,
+// and a delivery, which has no email open, waits for none.
+func TestTwoEmailsAreOpenAtOnce(t *testing.T) {
+	r, h := recorder(t), held()
+	s := played(t, Options{Names: h, Metrics: r})
+	var open []<-chan error
+	for range 2 {
+		open = append(open, proves(t.Context(), t, s, asksOnce+"say "+aProof))
+		<-h.asked
+	}
+	ctx, leave := context.WithCancelCause(t.Context())
+	leave(errHasGone)
+	for range 20 { // since one that found a place might still see first that its caller has gone
+		if _, err := s.Read(ctx, fileOf(t, "say "+aReading)); !errors.Is(err, errHasGone) {
+			t.Fatalf("a third email is open: %v", err)
+		}
+	}
+	if n := len(processes()); n != 2 || len(ran(r)) > 0 {
+		t.Errorf("there are %d processes, and counted are %q", n, ran(r))
+	}
+	its, _ := connected(t)
+	d := smtptalk.Delivery{Name: `say {"result":{"Outcome":"later","Step":"rcpt","Code":450}}`, To: address(t, "ann@example.org"), Message: strings.NewReader("")}
+	if got, err := s.Deliver(t.Context(), its, d); err != nil || got.Outcome != smtptalk.Later {
+		t.Errorf("a delivery beside them is %+v, %v", got, err)
+	}
+
+	third := make(chan error, 1)
+	email := fileOf(t, "say "+aReading)
+	go func() { _, err := s.Read(t.Context(), email); third <- err }()
+	h.answers <- struct{}{}
+	if err := <-third; err != nil {
+		t.Errorf("the third, once there was a place, is %v", err)
+	}
+	h.answers <- struct{}{}
+	for _, came := range open {
+		if err := <-came; err != nil {
+			t.Error(err)
+		}
+	}
+}

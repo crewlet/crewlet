@@ -25,18 +25,15 @@ const mostReceived = 100
 // ([mailproof.Check]). The email is the whole file, wherever that was read to. An error that
 // is no [Broken] is nobody's no: the email may be proven the next time.
 func (s *Server) Prove(ctx context.Context, e mailproof.Envelope, email *os.File) (mailproof.Result, error) {
-	var r mailproof.Result
+	var said proving
 	q := s.questions(e.Client)
 	err := s.open(ctx, order{Job: JobProof, Envelope: e}, email, func(ctx context.Context, ch *walled.Channel) error {
 		for {
-			var said proving
 			if err := ch.Receive(ctx, &said); err != nil {
 				return err
 			}
 			if said.Ask == nil {
-				var err error
-				r, err = said.proof()
-				return err
+				return said.proves()
 			}
 			a, err := q.answer(ctx, said)
 			if err == nil {
@@ -47,23 +44,24 @@ func (s *Server) Prove(ctx context.Context, e mailproof.Envelope, email *os.File
 			}
 		}
 	})
-	if err != nil {
-		return mailproof.Result{}, err
-	}
-	return r, nil
-}
-
-// proof is the result that a process gives, held to what one can be.
-func (p proving) proof() (mailproof.Result, error) {
 	switch {
-	case p.Result == nil || !p.Result.Valid():
-		return mailproof.Result{}, lie("it gave a proof that there cannot be")
-	case p.Received < 0 || p.Received > mailtext.MaxHeader/len("Received:\r\n"):
-		return mailproof.Result{}, lie("it counted more lines than an email can have")
-	case p.Received > mostReceived:
+	case err != nil:
+		return mailproof.Result{}, err
+	case said.Received > mostReceived:
 		return mailproof.Result{}, &Broken{Job: JobProof, Why: WhyLoops}
 	}
-	return *p.Result, nil
+	return *said.Result, nil
+}
+
+// proves is a lie unless p has a result that there can be.
+func (p proving) proves() error {
+	switch {
+	case p.Result == nil || !p.Result.Valid():
+		return lie("it gave a proof that there cannot be")
+	case p.Received < 0 || p.Received > mailtext.MaxHeader/len("Received:\r\n"):
+		return lie("it counted more lines than an email can have")
+	}
+	return nil
 }
 
 // How long the DNS may take over a proof. A process that waits for it holds one of [atOnce]

@@ -30,12 +30,14 @@ type Options struct {
 // room of its job. A small server has no memory for more, and the rest wait for their turn.
 const atOnce = 2
 
-// limits are what a process may take for its job, beside what it took to start
+// limit is what a process may take for its job, beside what it took to start
 // ([walled.Command]).
-var limits = map[Job]struct {
+type limit struct {
 	memory int64
 	cpu    time.Duration
-}{
+}
+
+var limits = map[Job]limit{
 	JobProof:   {memory: 512 << 20, cpu: 10 * time.Second},
 	JobReading: {memory: 512 << 20, cpu: 10 * time.Second},
 	JobDeliver: {memory: 256 << 20, cpu: 10 * time.Second},
@@ -50,6 +52,7 @@ type Server struct {
 	names   mailproof.Resolver
 	metrics *metrics.Recorder
 	command string        // [WorkerCommand], or a test's own
+	limits  map[Job]limit // [limits], or a test's own
 	places  chan struct{} // holds one for each email that is open
 	lines   lines
 
@@ -65,8 +68,8 @@ func New(o Options) *Server {
 	if o.Names == nil {
 		o.Names = Names()
 	}
-	return &Server{names: o.Names, metrics: o.Metrics, command: WorkerCommand, places: make(chan struct{}, atOnce),
-		calls: map[int]context.CancelCauseFunc{}}
+	return &Server{names: o.Names, metrics: o.Metrics, command: WorkerCommand, limits: limits,
+		places: make(chan struct{}, atOnce), calls: map[int]context.CancelCauseFunc{}}
 }
 
 // Close ends every process with what goes on in it, and refuses every later call. It returns
@@ -158,15 +161,15 @@ func (s *Server) run(ctx context.Context, do order, conn *net.TCPConn, hear talk
 }
 
 func (s *Server) start(ctx context.Context, do order, conn *net.TCPConn, hear talk) error {
-	with := limits[do.Job]
-	p, err := walled.Start(ctx, walled.Command{Name: s.command, Memory: with.memory, CPU: with.cpu})
+	may := s.limits[do.Job]
+	p, err := walled.Start(ctx, walled.Command{Name: s.command, Memory: may.memory, CPU: may.cpu})
 	if err != nil {
 		return fmt.Errorf("%w: %w", errNotStarted, err)
 	}
 	defer func() { _ = p.Close() }()
 	ch, err := p.Open(ctx, conn)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errNotStarted, err)
 	}
 	if err = ch.Send(ctx, do); err == nil {
 		err = hear(ctx, ch)

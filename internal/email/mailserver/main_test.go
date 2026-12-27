@@ -27,8 +27,13 @@ var (
 
 func TestMain(m *testing.M) {
 	DispatchIfWorker()
-	if len(os.Args) > 1 && os.Args[1] == standInCommand {
-		standIn()
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case standInCommand:
+			standIn()
+		case stillbornCommand:
+			panic(stillborn)
+		}
 	}
 	logging.Configure(slog.LevelError, logging.FormatText, io.Discard)
 	code := m.Run()
@@ -40,7 +45,13 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-const standInCommand = "email-stand-in"
+// standInCommand plays a script in place of a job, and stillbornCommand falls before it is
+// behind its walls.
+const (
+	standInCommand   = "email-stand-in"
+	stillbornCommand = "email-stillborn"
+	stillborn        = "a fault before there is an email"
+)
 
 // client is where the emails of these cases come from. It is on the public internet, unlike
 // the addresses for documentation.

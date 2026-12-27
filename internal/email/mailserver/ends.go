@@ -54,7 +54,7 @@ type lie string
 
 func (l lie) Error() string { return "the process was ended: " + string(l) }
 
-// errNotStarted is a process that there never was, which is this machine's fault alone.
+// errNotStarted is an email that no process ever had, which is this machine's fault alone.
 var errNotStarted = errors.New("there is no process for it")
 
 // unread is an email that the engine could not read to its end, which is no fault of the
@@ -89,8 +89,16 @@ func judged(ctx context.Context, err error) (outcome, string) {
 		return outcomeDone, ""
 	case errors.As(err, &ours):
 		return outcomeFailed, ""
+	case errors.Is(err, walled.ErrNotHeld):
+		return outcomeNotHeld, err.Error()
+	case errors.Is(err, errNotStarted) && context.Cause(ctx) == nil:
+		// Also for one that crashed: it had not seen the email yet.
+		return outcomeNotStarted, err.Error()
+	case errors.Is(err, errNotStarted):
+		return outcomeStopped, ""
 	case errors.As(err, &end):
-		// First: one that fell over its email did, whatever happened meanwhile.
+		// Before its caller's time: one that fell over its email did, whatever happened
+		// meanwhile.
 		switch end.Reason {
 		case walled.Crashed:
 			return outcome(WhyCrashed), end.Why
@@ -107,10 +115,6 @@ func judged(ctx context.Context, err error) (outcome, string) {
 		return outcome(WhyLied), string(said)
 	case context.Cause(ctx) != nil:
 		return outcomeStopped, ""
-	case errors.Is(err, walled.ErrNotHeld):
-		return outcomeNotHeld, err.Error()
-	case errors.Is(err, errNotStarted):
-		return outcomeNotStarted, err.Error()
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 		return outcome(WhyLied), "it left without an answer"
 	}
