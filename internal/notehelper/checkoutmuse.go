@@ -1,23 +1,19 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 )
 
-// THE LAUNCH'S BUDGET (launchConfig.Budget): a harness that renders the home
-// instruction file the launch writes into one bound it shares with what else
-// it loads at the start would cut a person's own text where the sections took
-// it all. Muse Code 1.4.25 renders the home's rules file (the own file's
-// text, then the sections) and W's own (the first of the slots' names there,
-// none where it is whitespace), markup escaped, into one reminder of at most
-// 65,536 bytes, cutting what passes it (measured, rows capa and capb), so
-// each checkout is first named ("read <file> for its instructions"), then
-// handed whole, in order, while that reminder fits by Muse's exact
-// rendering; the home's and W's own text are never cut for them.
+// THE LAUNCH'S BUDGET (launchConfig.Budget): a harness that renders what the
+// launch hands it into one bound it shares with a person's own text would cut
+// either where the two pass it. Muse Code 1.4.25 renders the home's rules file
+// and the start directory's, which the sections are here, markup escaped, into
+// one reminder of at most 65,536 bytes, cutting what passes it (measured, rows
+// capa and capb; on 1.5.5 too), so each checkout is first named ("read <file>
+// for its instructions"), then handed whole, in order, while that reminder
+// fits by Muse's exact rendering; the home's own text is never cut for them.
 
 // budgetMuse is the [launchBudget] form of Muse Code 1.4.25's rules reminder.
 const budgetMuse = "muse"
@@ -38,6 +34,10 @@ const (
 // museUserPath is the path Muse Code 1.4.25 names the home's rules file by,
 // $CONFIG_DIR/AGENTS.md or $CONFIG_DIR/CLAUDE.md, the same length (measured).
 const museUserPath = "$CONFIG_DIR/AGENTS.md"
+
+// museStartPath is the path Muse Code names the start directory's rules file by,
+// the one the run writes there.
+const museStartPath = "AGENTS.md"
 
 // museTag is a rules file's opening tag in the reminder, its path as Muse names
 // it: the start directory's relative to it.
@@ -94,27 +94,21 @@ func museEscape(text string) string {
 	return b.String()
 }
 
-// museSectionsApart is what the run's script writes between the home file's
-// own text and the sections, and the launch between two sections.
+// museSectionsApart is what the launch writes between two sections.
 const museSectionsApart = len("\n\n")
 
 // museSections is the launch's sections under Muse Code's reminder bound
 // ([launchBudget]): every checkout with instructions named first ("read
 // <file> for its instructions"), then each made whole, in order, where the
-// reminder holding the home file's own text ([launchBudget.Own]), the
-// sections after it as the run's script joins them, and the start
-// directory's own rules file (the first of slots' names there) still fits;
-// one too big is named, said. Neither the home's own text nor the start
-// directory's is ever cut for them; a name that would cut one is left out,
-// said.
-func museSections(b launchBudget, work string, slots []instructionSlot, handed []handedCheckout, said *skips) []string {
-	own, _ := readBounded(b.Own, museRulesCap+1)
-	fixed := len(museRulesOpen) + len(museRulesClose) + len(museTag("user", museUserPath)) + len(museFileClose)
+// reminder holding the home's own rules ([launchBudget.own]) and the sections,
+// the start directory's file there, still fits; one too big is named, said.
+// The home's own text is never cut for them; a name that would cut it is left
+// out, said.
+func museSections(b launchBudget, handed []handedCheckout, said *skips) []string {
+	own, _ := b.own(museRulesCap + 1)
+	fixed := len(museRulesOpen) + len(museRulesClose) + len(museTag("project", museStartPath)) + len(museFileClose)
 	if len(own) > 0 {
-		fixed += museTextBytes(string(own)) + museSectionsApart
-	}
-	if rel, text, ok := museStartFile(work, slots); ok {
-		fixed += museFilesApart + len(museTag("project", rel)) + museBodyBytes(text) + len(museFileClose)
+		fixed += len(museTag("user", museUserPath)) + museBodyBytes(string(own)) + len(museFileClose) + museFilesApart
 	}
 	var whole, named []string
 	var roots []string
@@ -129,7 +123,7 @@ func museSections(b launchBudget, work string, slots []instructionSlot, handed [
 		label := "for `" + h.name + "` with root " + h.root + "\n\n"
 		whole = append(whole, label+h.text)
 		named = append(named, label+"read "+strings.Join(files, ", ")+" for its instructions, which pass what "+
-			"Muse Code loads at the start beside the home's and the start directory's own")
+			"Muse Code loads at the start beside the home's own")
 		roots = append(roots, h.root)
 	}
 	fits := func(blocks []string) bool {
@@ -150,8 +144,8 @@ func museSections(b launchBudget, work string, slots []instructionSlot, handed [
 		blocks = blocks[:len(blocks)-1]
 	}
 	for _, root := range roots[len(blocks):] {
-		said.say("the instructions of %s are left out: even naming them would cut the home's or the start "+
-			"directory's own rules out of Muse Code's %d-byte rules reminder", root, museRulesCap)
+		said.say("the instructions of %s are left out: even naming them would cut the home's own rules out of "+
+			"Muse Code's %d-byte rules reminder", root, museRulesCap)
 	}
 	blocks = append([]string(nil), blocks...)
 	for i := range blocks {
@@ -159,35 +153,10 @@ func museSections(b launchBudget, work string, slots []instructionSlot, handed [
 		if blocks[i] = whole[i]; !fits(blocks) {
 			blocks[i] = name
 			said.say("the instructions of %s are named, not handed: whole they pass what is left of Muse Code's "+
-				"%d-byte rules reminder beside the home's and the start directory's own", roots[i], museRulesCap)
+				"%d-byte rules reminder beside the home's own", roots[i], museRulesCap)
 		}
 	}
 	return blocks
-}
-
-// museStartFile is the start directory's own rules file as Muse Code renders
-// it, the first regular file of slots' names in work, its path relative to
-// work as Muse prints it (measured, rows tp1-tp3) and its text (read to just
-// past the bound, which is all the count needs); false for none, and for a
-// first file of whitespace alone, which Muse renders nothing of and falls
-// through nowhere from (measured, rows em5 and em6).
-func museStartFile(work string, slots []instructionSlot) (string, string, bool) {
-	for _, slot := range slots {
-		for _, name := range slot.Names {
-			path := filepath.Join(work, name)
-			info, err := os.Stat(path)
-			if err != nil || !info.Mode().IsRegular() {
-				continue
-			}
-			raw, err := readBounded(path, museRulesCap+1)
-			if err != nil {
-				continue
-			}
-			whole := info.Size() <= int64(len(raw))
-			return name, string(raw), !whole || strings.TrimSpace(string(raw)) != ""
-		}
-	}
-	return "", "", false
 }
 
 // listedMuse is the [checkoutSpec.ListedAs] of a harness that lists skills as

@@ -19,6 +19,7 @@
 import { href } from "~/app/router.tsx";
 import { TAKE_BACKUP } from "~/lib/backups.ts";
 import { fmtCount } from "~/lib/format.ts";
+import { NODE_SETTING_SEARCH } from "~/lib/nodeSettings.ts";
 import type {
   AdvisorAction,
   AdvisorChart,
@@ -270,18 +271,29 @@ export interface ViewFinding {
 }
 
 /**
- * Where an `open` press is taken, by the page the engine names and what it
- * opens on; `acts` where the page opens on the fix itself.
+ * Where an `open` press is taken, by the page the engine names, what it opens
+ * on and which setting there it is about; `acts` where the page opens on the
+ * fix itself.
  */
 export const PAGE_FIXES: Readonly<
   Record<
     AdvisorPage,
-    (target: string) => { path: string[]; query?: Record<string, string>; acts?: boolean } | null
+    (
+      target: string,
+      setting: string,
+    ) => { path: string[]; query?: Record<string, string>; acts?: boolean } | null
   >
 > = {
   backups: () => ({ path: ["settings", "backups"], query: { take: TAKE_BACKUP }, acts: true }),
   item: (key) => (key ? { path: ["worklet", key] } : null),
   seat: (handle) => (handle ? { path: ["company", "org", "seats", handle] } : null),
+  node_settings: (node, setting) =>
+    node
+      ? {
+          path: ["settings", "nodes", node, "settings"],
+          query: { [NODE_SETTING_SEARCH]: setting },
+        }
+      : { path: ["settings", "nodes"] },
 };
 
 /**
@@ -314,7 +326,9 @@ export function actionView(a: AdvisorAction, f: AdvisorKeptFinding): ViewAction 
     case "open": {
       if (a.page) {
         const page =
-          a.page in PAGE_FIXES ? PAGE_FIXES[a.page as AdvisorPage](a.target ?? "") : null;
+          a.page in PAGE_FIXES
+            ? PAGE_FIXES[a.page as AdvisorPage](a.target ?? "", a.setting ?? "")
+            : null;
         return page
           ? {
               kind: "open",

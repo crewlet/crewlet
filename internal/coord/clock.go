@@ -11,7 +11,8 @@ import (
 // row on every beat, stamped by its own clock, and the register's stream
 // leader stores it, so the one leader that stamps the data nodes' positions
 // rows stamps it too. A data node is measured off its positions row and writes
-// none. In the positions register, never a bucket of its own: a second bucket
+// none. For the same reason the later that either of a node's two rows says is when an
+// engine last ran there (silence.go there). In the positions register, never a bucket of its own: a second bucket
 // has a stream of its own, led by whichever member it elects, and an offset
 // taken against another member's clock is off by the two members' disagreement.
 
@@ -35,12 +36,18 @@ type NodeClock struct {
 	// its stamp to the store's acknowledgement ([NodePositions.AckWithin]).
 	AckWithin time.Duration `json:"ack_within,omitempty"`
 
+	// LastRan is as on the positions row ([NodePositions.LastRan]).
+	LastRan Stored[InPositions] `json:"last_ran,omitzero"`
+
 	// StoredAt is the instant the store took the row, by the store's clock
 	// (on the KV backend the register's stream leader's), filled by every
 	// [ClockRegister.Clocks] and never written. ZERO ON A ROW NOTHING READ
 	// BACK, which a reader takes as nothing measured.
 	StoredAt Stored[InPositions] `json:"-"`
 }
+
+// Ran is when an engine last ran on c's node ([NodePositions.Ran]).
+func (c NodeClock) Ran() Stored[InPositions] { return lastRan(c.LastRan, c.StoredAt) }
 
 // Validate reports why a row cannot be written.
 func (c NodeClock) Validate() error {

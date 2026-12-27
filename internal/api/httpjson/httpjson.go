@@ -1656,7 +1656,7 @@ var codes = map[Code]string{
 	CodeNodeNotRunning: "No process answers for that node, so there was nothing " +
 		"to tell. Read who is live from the fleet view.",
 	CodeNodeStarting: "That node hasn't finished starting, so it takes no order " +
-		"yet. Ask again once it has.",
+		"yet. Ask again once it has, or once this start has failed.",
 	CodeNodeRestarting: "That node is already restarting, so it was told nothing " +
 		"else. Wait until it is back.",
 	CodeNodeRunning: "That node's engine runs already, so nothing was done.",

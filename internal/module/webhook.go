@@ -44,6 +44,15 @@ var Addresses = []Address{AddressCompany, AddressAgent}
 // Valid reports whether a is one this build knows.
 func (a Address) Valid() bool { return slices.Contains(Addresses, a) }
 
+// half is whose form the address is announced on, and whose secret proves what
+// comes to it.
+func (a Address) half() half {
+	if a == AddressAgent {
+		return agentHalf
+	}
+	return companyHalf
+}
+
 // Proof is how the engine knows a delivery came from the vendor. The engine
 // computes and compares; a definition only says what is signed and where the
 // signature stands.
@@ -143,9 +152,10 @@ const maxEvents = 100
 
 func (a at) webhook() *Webhook {
 	w := &Webhook{Address: AddressCompany}
+	var steps *at
 	known := keys{
 		"address":    func(v at) { w.Address = oneOf(v, Addresses) },
-		"steps":      func(v at) { w.Steps = v.steps(companyHalf) },
+		"steps":      func(v at) { steps = &v },
 		"proof":      func(v at) { w.Proof = v.proof() },
 		"handshakes": func(v at) { v.oneOrMore(4, func(v at) { w.Handshakes = append(w.Handshakes, v.handshake()) }) },
 		"id":         func(v at) { w.ID = v.value() },
@@ -153,6 +163,11 @@ func (a at) webhook() *Webhook {
 		"events":     func(v at) { v.list(maxEvents, func(v at) { w.Events = append(w.Events, v.event()) }) },
 	}
 	a.object(known, "proof", "id", "events")
+	if steps != nil {
+		// READ LAST: they stand on the form the address is announced by, and
+		// it may be written after them.
+		w.Steps = steps.steps(w.Address.half())
+	}
 	return w
 }
 

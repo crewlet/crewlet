@@ -404,8 +404,9 @@ func DropFirst(t testing.TB, srv *server.Server, subject string, n int, signIn .
 // SlowLoads has the broker load the message of every pull asked on subject, a
 // [ConsumerNext], for longer than the pull stands: it looks at a wait only once the
 // message is loaded, so each is passed on standing for a nanosecond. One that states no
-// wait has none to outlast, and passes as it was asked. signIn is [Hold]'s.
-func SlowLoads(t testing.TB, srv *server.Server, subject string, signIn ...nats.Option) *Held {
+// wait has none to outlast, and passes as it was asked. asked, where not nil, is called
+// as each reaches the broker, before it goes on. signIn is [Hold]'s.
+func SlowLoads(t testing.TB, srv *server.Server, subject string, asked func(), signIn ...nats.Option) *Held {
 	t.Helper()
 	var passing sync.WaitGroup
 	t.Cleanup(passing.Wait) // waited for once the interception has ended, as in OwnCopyFirst
@@ -415,6 +416,9 @@ func SlowLoads(t testing.TB, srv *server.Server, subject string, signIn ...nats.
 			r, err := h.Next(h.done)
 			if err != nil {
 				return
+			}
+			if asked != nil {
+				asked()
 			}
 			// ONE HELD AS THE CASE ENDS goes nowhere: the connection may be closed.
 			if err := r.hurry(); err != nil && h.done.Err() == nil {

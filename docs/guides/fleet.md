@@ -860,8 +860,10 @@ often it has failed and when it is tried again: on **Settings › Nodes**, on
 [`GET /fleet`](../reference/api-endpoints.md#get-fleet) (`away`, as `failed`), and to
 whoever waits for it with `-wait`. It holds the other nodes up as one that restarts does.
 
-Where a setting is what it fails at, [what its file says](node-settings.md#seeing-what-a-node-runs-with)
-can be read through them too.
+Where a setting is what it fails at, you can [see what its file
+says](node-settings.md#seeing-what-a-node-runs-with) and [change
+it](node-settings.md#changing-a-setting) through them too, between two of its starts. The node then
+starts its engine with the change at once.
 
 **Once you have put right what it fails at, start it at once**: its next try can be five
 minutes away. Press **Start now** on the node's page, or tell it through any other node:
@@ -1034,8 +1036,10 @@ lease lapses or is released. A rolling deploy converges that way.
   hands it back rather than acknowledge it for the whole fleet
   (`inbound_deferred` and `delivery_passed`, both at `INFO`). So does a
   delivery from a first-party source the newer build added (a domain given a
-  wake feed, say) that the older node cannot parse (`reason=newer_source`); a
-  vendor's webhook nothing parses is acknowledged as before. Handed-back
+  wake feed, say) that the older node cannot parse (`reason=newer_source`), and
+  a delivery from an app connected since the settings this node runs
+  (`reason=newer_settings`), which says when the settings it was taken under
+  were activated. Any other webhook nothing parses is acknowledged. Handed-back
   deliveries return on the redelivery backoff (a second doubling to thirty) for
   the group's 25 deliveries, about ten minutes, and nothing steers them to a
   newer node, so early in a roll every one can go to an older node.

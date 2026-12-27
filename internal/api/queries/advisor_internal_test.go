@@ -858,7 +858,7 @@ func TestEveryAlarmHasOneWayToItsOwner(t *testing.T) {
 // takes them off themselves. A node with none yet has nothing beside anything, and one
 // that has not said may be the one that copies.
 //
-// Mutations: ask it of every node; count a node that has taken none; count beside a
+// Mutations: ask it of every node; name a node that has taken none; name any beside a
 // silent one.
 func TestBackupsAreBesideTheirDataWhereNoNodeCopiesAny(t *testing.T) {
 	t.Parallel()
@@ -869,15 +869,15 @@ func TestBackupsAreBesideTheirDataWhereNoNodeCopiesAny(t *testing.T) {
 	for name, tc := range map[string]struct {
 		nodes []*coord.BackupSchedule
 		floor config.BackupFloor
-		want  int
+		want  []string
 	}{
-		"a node on its own":          {[]*coord.BackupSchedule{held}, "", 1},
-		"one that has taken none":    {[]*coord.BackupSchedule{none}, "", 0},
-		"no schedule anywhere":       {[]*coord.BackupSchedule{off, off}, "", 0},
-		"some of three":              {[]*coord.BackupSchedule{held, off, held}, config.BackupFloorEngine, 2},
-		"one of two copies its own":  {[]*coord.BackupSchedule{held, copied}, "", 0},
-		"one of two has not said":    {[]*coord.BackupSchedule{held, silent}, "", 0},
-		"an operator takes them off": {[]*coord.BackupSchedule{held}, config.BackupFloorOperator, 0},
+		"a node on its own":          {[]*coord.BackupSchedule{held}, "", []string{"data-0"}},
+		"one that has taken none":    {[]*coord.BackupSchedule{none}, "", nil},
+		"no schedule anywhere":       {[]*coord.BackupSchedule{off, off}, "", nil},
+		"some of three":              {[]*coord.BackupSchedule{held, off, held}, config.BackupFloorEngine, []string{"data-0", "data-2"}},
+		"one of two copies its own":  {[]*coord.BackupSchedule{held, copied}, "", nil},
+		"one of two has not said":    {[]*coord.BackupSchedule{held, silent}, "", nil},
+		"an operator takes them off": {[]*coord.BackupSchedule{held}, config.BackupFloorOperator, nil},
 	} {
 		fleet, records := StillLeases(), coordmemory.NewFleet()
 		for i, backups := range tc.nodes {
@@ -897,8 +897,8 @@ func TestBackupsAreBesideTheirDataWhereNoNodeCopiesAny(t *testing.T) {
 			}
 		}
 		s := Sources{FleetTime: fleettime.New(nil, nil), Coord: fleet, NodeStatuses: records, BackupFloor: tc.floor}
-		if got, err := s.ownBackups(t.Context()); err != nil || got.Beside != tc.want {
-			t.Errorf("%s: %d nodes' backups are beside their data (%v), want %d", name, got.Beside, err, tc.want)
+		if got, err := s.ownBackups(t.Context()); err != nil || !slices.Equal(got.Beside, tc.want) {
+			t.Errorf("%s: the backups of %v are beside their data (%v), want those of %v", name, got.Beside, err, tc.want)
 		}
 	}
 }

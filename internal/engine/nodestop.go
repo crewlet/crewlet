@@ -38,15 +38,23 @@ func (r *RolesNeedNode) Why() string {
 	return "no other node that takes work has the roles " + words.Or(r.Roles)
 }
 
-// rolesSpare is nil where another node does each thing this one does for the company and won't once it
-// has only the roles that keeps holds of, nil for none of them, and a [*RolesNeedNode] where none does;
-// any other error is a fleet that couldn't be read.
-func (e *Engine) rolesSpare(ctx context.Context, keeps func(placement.NodeRole) bool) error {
+// rolesSpare is nil where another node does each thing this one does for the company, and a
+// [*RolesNeedNode] where none does; any other error is a fleet that couldn't be read.
+func (e *Engine) rolesSpare(ctx context.Context) error {
 	others, err := e.othersAtWork(ctx)
 	if err != nil {
 		return err
 	}
-	needs := &RolesNeedNode{Node: e.id, Alone: keeps == nil && len(others) == 0}
+	return rolesSpared(e.profile, others, e.roleNeeded, nil)
+}
+
+// rolesSpared is nil where one of others does each thing that node does for the company and won't once it
+// has only the roles that keeps holds of, nil for none of them, and a [*RolesNeedNode] where none does.
+// needed is whether the company needs a node with a role.
+func rolesSpared(node placement.NodeProfile, others []placement.NodeProfile,
+	needed, keeps func(placement.NodeRole) bool) error {
+
+	needs := &RolesNeedNode{Node: node.ID, Alone: keeps == nil && len(others) == 0}
 	for _, role := range placement.Vocabulary() {
 		does := func(n placement.NodeProfile) bool {
 			return n.Roles.Has(role) && (role != placement.RoleSeats || n.PlacesSeats())
@@ -54,7 +62,7 @@ func (e *Engine) rolesSpare(ctx context.Context, keeps func(placement.NodeRole) 
 		if keeps != nil && keeps(role) {
 			continue
 		}
-		if e.profile.Roles.Has(role) && e.roleNeeded(role) && !slices.ContainsFunc(others, does) {
+		if node.Roles.Has(role) && needed(role) && !slices.ContainsFunc(others, does) {
 			needs.Roles = append(needs.Roles, role)
 		}
 	}
@@ -64,23 +72,13 @@ func (e *Engine) rolesSpare(ctx context.Context, keeps func(placement.NodeRole) 
 	return needs
 }
 
-// othersAtWork is every other node that takes work, by what its presence says of it. One that
-// drains or was drained holds none: it is on its way to doing nothing.
+// othersAtWork is every other node that takes work ([fleetWhere.atWorkBeside]).
 func (e *Engine) othersAtWork(ctx context.Context) ([]placement.NodeProfile, error) {
 	all, err := e.whereAll(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var others []placement.NodeProfile
-	for node, at := range all.nodes {
-		if node == e.id || at.held == nil || at.entry() != nil {
-			continue
-		}
-		if profile, ok := placement.FromLease(*at.held); ok {
-			others = append(others, profile)
-		}
-	}
-	return others, nil
+	return all.atWorkBeside(e.id), nil
 }
 
 // seatsElsewhere is the agents that another node may run, by handle, and for each whether one

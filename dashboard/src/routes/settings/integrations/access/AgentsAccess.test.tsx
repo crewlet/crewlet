@@ -21,7 +21,7 @@ import { installDesktop, removeDesktop, routeFile } from "~/test/desktopApp.ts";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { LayerHost } from "@crewlethq/ui";
 import { PencilGlyph, PlusGlyph } from "@crewlethq/icons/glyphs";
-import { AppAnnouncer } from "~/app/announcer.tsx";
+import { ANNOUNCER_LABEL, AppAnnouncer } from "~/app/announcer.tsx";
 import {
   applyPageAction,
   pageSnapshot,
@@ -336,6 +336,10 @@ test("a change is a draft, and the review shows the engine's plan and saves agai
   // THE SAVE'S ANSWER IS THE TAB AS IT NOW STANDS, drawn rather than read again.
   await waitFor(() => expect(onAnswer).toHaveBeenCalledTimes(1));
   expect(reload).not.toHaveBeenCalled();
+  // Nor is a screen reader told that what was saved was discarded.
+  expect(screen.getByRole("status", { name: ANNOUNCER_LABEL }).textContent).toBe(
+    "No unsaved changes",
+  );
 });
 
 // THE REVIEW IS ONE CARD PER AGENT: the change as labels and values in one
@@ -966,6 +970,7 @@ test("Slack's waiting install opens a freshly minted link in a new tab", async (
   const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
   draw({
     kind: "slack",
+    name: "Slack",
     revision: "rev-7",
     syncing: false,
     options: [{ lane: "slack", live: false }],
@@ -1154,6 +1159,7 @@ test("an install the browser would not open in a new tab is drawn as a link", as
   const open = vi.spyOn(window, "open").mockReturnValue(null);
   draw({
     kind: "slack",
+    name: "Slack",
     revision: "rev-7",
     syncing: false,
     options: [{ lane: "slack", live: false }],

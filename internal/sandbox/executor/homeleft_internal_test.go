@@ -189,7 +189,6 @@ func TestARecordARunLeftLostNeverFailsTheClear(t *testing.T) {
 		{name: "claude skip log", plant: func(t *testing.T, p Paths) { leftDir(t, claude(p).skipped()) }},
 		{name: "claude staging", plant: func(t *testing.T, p Paths) { leftDir(t, claude(p).staging()) }},
 		{name: "claude state closed", plant: func(t *testing.T, p Paths) {
-			putAt(t, claude(p).held+heldNone, "")
 			putAt(t, claude(p).state+"/gate.json", "{}")
 			if err := os.Chmod(claude(p).state, 0); err != nil {
 				t.Fatal(err)

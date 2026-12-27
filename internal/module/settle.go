@@ -119,9 +119,11 @@ func (h *held) secret() bool {
 	return h.setting != nil && h.setting.Kind == SettingSecret || h.keep != nil && h.keep.Secret
 }
 
-// mayLack reports a value a person may leave out. A toggle is on or off.
+// mayLack reports a value that may not be there: one a person may leave out, or
+// is asked for under another answer alone. A toggle that is asked is on or off.
 func (h *held) mayLack() bool {
-	return h.setting != nil && h.setting.Optional && h.setting.Kind != SettingToggle
+	s := h.setting
+	return s != nil && (s.Only != nil || s.Optional && s.Kind != SettingToggle)
 }
 
 // hasFurther reports a choice whose options have a further value of that
@@ -278,7 +280,7 @@ func (u use) settleAbsent(mayLack, isList bool) {
 	fine := u.spot.shown || u.spot.optional || u.only && u.spot.alone
 	switch {
 	case mayLack && !fine:
-		u.at.fail("names {%s}, which may have no value, where one is needed: give it a default, or let it stand alone", u.place)
+		u.at.fail("names {%s}, which may have no value, where one is needed: always ask for it, or let it stand alone", u.place)
 	case isList && (!u.only || !u.spot.many):
 		u.at.fail("names {%s}, a list, where one value goes: only a query, a form and a body take one, and alone", u.place)
 	}
@@ -530,7 +532,7 @@ func (r *reader) settleWebhook(d *Definition, values map[half]map[string]*held) 
 	}
 	proof := at{r: r, node: &yaml.Node{Line: r.proof.node.Line}, path: r.proof.path}
 	scope, name, _ := strings.Cut(place, ".")
-	of := map[Address]half{AddressCompany: companyHalf, AddressAgent: agentHalf}[d.Webhook.Address]
+	of := d.Webhook.Address.half()
 	v := values[of][name]
 	switch {
 	case scope != of.String():
@@ -545,7 +547,7 @@ func (r *reader) settleFills(d *Definition, values map[half]map[string]*held) {
 	for _, f := range r.fills {
 		of := f.half
 		if of == noHalf && d.Webhook != nil {
-			of = map[Address]half{AddressCompany: companyHalf, AddressAgent: agentHalf}[d.Webhook.Address]
+			of = d.Webhook.Address.half()
 		}
 		v := values[of][f.name]
 		switch {

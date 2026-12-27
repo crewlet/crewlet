@@ -296,13 +296,16 @@ var (
 func (QwenCode) artifactFiles(p Paths) []string {
 	return []string{p.QwenSettings(), p.QwenSettings() + ".fresh", p.QwenSystemDefaults(), p.QwenHelper(),
 		p.HoldClient(), p.QwenHelperConfig(), p.QwenHelperConfig() + ".fresh", p.QwenRunStart(), p.QwenUsageBefore(),
-		p.QwenNoteHelper(), p.QwenCheckoutLaunch(), p.QwenCheckoutSections(), p.QwenContextHomes(),
+		p.QwenNoteHelper(), p.QwenCheckoutLaunch(), p.QwenCheckoutSections(), p.QwenContextFile(),
 		p.QwenDreamNext()}
 }
 
-// artifactDirs is the directory a Qwen Code run leaves of its own
-// ([artifactDirHolder]): its skills, removed whole.
-func (QwenCode) artifactDirs(p Paths) []string { return []string{p.QwenSkills()} }
+// artifactDirs is the directories a Qwen Code run leaves of its own
+// ([artifactDirHolder]), removed whole: its skills and its checkouts'
+// instructions.
+func (QwenCode) artifactDirs(p Paths) []string {
+	return []string{p.QwenSkills(), p.QwenInstructions()}
+}
 
 // WriteConfig writes what a run's helper and harness read: the run's system
 // text, the helper and its configuration, the run's settings
@@ -467,6 +470,15 @@ func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[
 			servers[name] = qwenMCP(s)
 		}
 		settings["mcpServers"] = servers
+	}
+	// THE CHECKOUTS' INSTRUCTIONS FROM A DIRECTORY OF THE RUN'S OWN
+	// ([Paths.QwenInstructions]), read after the home's context file at a start, a
+	// resume and after a compaction (measured on 0.31.1). Qwen Code unions the
+	// directories across its tiers, so one a person's settings list has its context
+	// files read too.
+	if helped {
+		settings["context"] = map[string]any{"includeDirectories": []string{paths.QwenInstructions()},
+			"loadFromIncludeDirectories": true}
 	}
 	// THE RUN'S SKILLS BESIDE EVERY OTHER LEVEL'S: Qwen Code unions skill
 	// directories across its tiers, so the home's own stay listed.

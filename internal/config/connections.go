@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"iter"
@@ -33,12 +34,7 @@ type RoleConnection struct {
 }
 
 // moduleOf is the name of the module the connection called name is of.
-func (c Connection) moduleOf(name string) string {
-	if c.Module != "" {
-		return c.Module
-	}
-	return name
-}
+func (c Connection) moduleOf(name string) string { return cmp.Or(c.Module, name) }
 
 // Connected is the definition of the module a connection is of, and false where
 // the company has no such connection or its module's definition was not read.
@@ -51,6 +47,13 @@ func (c *Company) Connected(connection string) (*module.Definition, bool) {
 		return nil, false
 	}
 	return c.Module(conn.moduleOf(connection))
+}
+
+// connects reports whether the company has a connection of that name to an
+// installed module.
+func (c *Company) connects(connection string) bool {
+	_, made := c.Integrations.Connections[connection]
+	return made
 }
 
 // Connections is the name of every connected module, sorted.
@@ -68,6 +71,7 @@ type form struct {
 	module            *module.Definition
 	path              Path
 	connection, agent string
+	space             module.Space
 	values            map[string]any
 
 	// on says that the company or the agent uses it.
@@ -88,12 +92,52 @@ func (f form) unanswered() []*module.Setting {
 	})
 }
 
+// keptReads is every value the engine keeps for f under a name of its own
+// making, at the connection it is kept for.
+func (f form) keptReads() []Reference {
+	var out []Reference
+	add := func(value string) {
+		out = append(out, Reference{Path: f.path.String(), Name: f.space.SecretName(value, f.agent)})
+	}
+	for _, k := range f.Keeps {
+		if k.Issued == nil {
+			add(k.Name)
+		}
+	}
+	for _, s := range f.Settings {
+		if s.Kind == module.SettingSecret && f.agent != "" {
+			add(s.Name)
+		}
+	}
+	return out
+}
+
+// agentReads is what the engine keeps for the agent of this handle at the
+// connected modules, whether it is on there or not: the name each value is
+// under, and the connection it is of.
+func (c *Company) agentReads(handle string) map[string]string {
+	out := map[string]string{}
+	for _, name := range c.Connections() {
+		if d, ok := c.Connected(name); ok && d.Agent != nil {
+			for _, read := range (form{Party: &d.Agent.Party, space: c.space(name), agent: handle}).keptReads() {
+				out[read.Name] = name
+			}
+		}
+	}
+	return out
+}
+
+// space is where the connection's own values are sealed.
+func (c *Company) space(connection string) module.Space {
+	return module.SpaceOf(connection, c.Integrations.Connections[connection].moduleOf(connection))
+}
+
 // forms is every form somebody of the company filled in, by the definition of
 // says each connection has. A connection it has none for is passed over.
 func (c *Company) forms(of func(connection string) (*module.Definition, bool)) iter.Seq[form] {
 	return func(yield func(form) bool) {
 		for _, name := range c.Connections() {
-			if d, ok := of(name); ok && !yield(form{Party: &d.Company, module: d, connection: name, on: true,
+			if d, ok := of(name); ok && !yield(form{Party: &d.Company, module: d, connection: name, space: c.space(name), on: true,
 				path: entry(field("integrations"), name), values: c.Integrations.Connections[name].Settings}) {
 				return
 			}
@@ -108,14 +152,19 @@ func (c *Company) forms(of func(connection string) (*module.Definition, bool)) i
 				if d.Agent != nil {
 					asks = &d.Agent.Party
 				}
-				if !yield(form{Party: asks, module: d, connection: name, agent: role.IdentityKey(), on: SeatAccessOn(part.Enabled),
-					path: entry(at(base, "integrations"), name), values: part.Settings}) {
+				if !yield(form{Party: asks, module: d, connection: name, space: c.space(name), agent: role.IdentityKey(),
+					on: SeatAccessOn(part.Enabled), path: entry(at(base, "integrations"), name), values: part.Settings}) {
 					return
 				}
 			}
 		}
 	}
 }
+
+// MaxConnections bounds a company's connections to installed modules, at as many
+// as it has modules at most ([MaxModules]). Each is a pass of its own every
+// reconcile interval, and a line of what every agent is told it may use.
+const MaxConnections = MaxModules
 
 // validateConnections holds every connection to the form of the module it is
 // of, and every agent's part in one to the form the module has for an agent.
@@ -125,23 +174,11 @@ func (c *Company) forms(of func(connection string) (*module.Definition, bool)) i
 // connection of nothing to this one, and it must run the company all the same.
 func (c *Company) validateConnections(o *org.Organization) error {
 	var p problems
+	if made := len(c.Integrations.Connections); made > MaxConnections {
+		p.add(field("integrations"), ErrOutOfRange, "%d connections to installed modules; the most is %d", made, MaxConnections)
+	}
 	for _, name := range c.Connections() {
-		conn, path := c.Integrations.Connections[name], entry(field("integrations"), name)
-		_, installed := c.Modules[conn.moduleOf(name)]
-		_, taken := c.Modules[name]
-		switch {
-		case len(name) > maxModuleName || !moduleName().MatchString(name):
-			p.add(path, ErrShape, "%q must be small letters, digits and single underscores, beginning with a letter, "+
-				"and at most %d characters", name, maxModuleName)
-		case !installed && conn.Module == "":
-			p.add(path, ErrUnknownValue, "%s is no integration of the engine's own, and no module is installed under "+
-				"that name. Install it under modules.%s, or name the module it connects under module", name, name)
-		case !installed:
-			p.add(at(path, "module"), ErrUnknownValue, "no module is installed under modules.%s", conn.Module)
-		case taken && conn.moduleOf(name) != name:
-			p.add(path, ErrConflict, "%s is an installed module, whose own connection has that name; "+
-				"call this connection something else", name)
-		}
+		c.judgeConnection(&p, name, c.Integrations.Connections[name].Module)
 	}
 	for f := range c.forms(c.Connected) {
 		for _, fault := range f.judge(func(handle string) bool { return o.AgentSeatByHandle(handle) != nil }) {
@@ -151,6 +188,44 @@ func (c *Company) validateConnections(o *org.Organization) error {
 			p.add(f.path, ErrConflict, "%s gives an agent nothing to use, so none is turned on there", f.module.Title)
 		}
 	}
+	return p.err()
+}
+
+// judgeConnection holds a connection to what one may be called, and to a module
+// there is. named is what it says it connects, empty for the module of its own
+// name.
+func (c *Company) judgeConnection(p *problems, name, named string) {
+	path := entry(field("integrations"), name)
+	_, installed := c.Modules[cmp.Or(named, name)]
+	_, taken := c.Modules[name]
+	switch {
+	case len(name) > maxModuleName || !moduleName().MatchString(name):
+		p.add(path, ErrShape, "%q must be small letters, digits and single underscores, beginning with a letter, "+
+			"and at most %d characters", name, maxModuleName)
+	case name == "store":
+		// ITS PAGE WOULD BE the store's: both stand at integrations/<name>.
+		p.add(path, ErrConflict, "store is where the Integrations page lists what there is to install; "+
+			"call this connection something else")
+	case !installed && named == "":
+		p.add(path, ErrUnknownValue, "%s is no integration of the engine's own, and no module is installed under "+
+			"that name. Install it under modules.%s, or name the module it connects under module", name, name)
+	case !installed:
+		p.add(at(path, "module"), ErrUnknownValue, "no module is installed under modules.%s", named)
+	case taken && named != "" && named != name:
+		p.add(path, ErrConflict, "%s is an installed module, whose own connection has that name; "+
+			"call this connection something else", name)
+	}
+}
+
+// CanConnect says why no connection called name can be made to the module
+// installed as installed, and nil where one can.
+func (c *Company) CanConnect(name, installed string) error {
+	var p problems
+	if c.connects(name) || slices.Contains(integrationKeys(), name) {
+		p.add(entry(field("integrations"), name), ErrConflict, "%s is taken already; call this connection something else", name)
+		return p.err()
+	}
+	c.judgeConnection(&p, name, installed)
 	return p.err()
 }
 

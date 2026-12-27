@@ -961,7 +961,7 @@ type Node struct {
 	// Subtracting a role subtracts it from THIS node, never the company: a fleet
 	// with no workers node runs no scheduler or retention sweep. No single node's
 	// config shows that, so the engine checks live node presence at runtime.
-	Roles []string `yaml:"roles,omitempty" json:"roles,omitempty" desc:"What this node does: data, gitlet, ingress, seats, workers. Omit for all five. A node without data keeps no durable state and needs store.scratch; it joins an embedded fleet as a leaf, through stream.leaf.urls, and runs neither ingress nor workers. gitlet needs ingress."`
+	Roles []string `yaml:"roles,omitempty" json:"roles,omitempty" js:"enum=data|gitlet|ingress|seats|workers" desc:"What this node does: data, gitlet, ingress, seats, workers. Omit for all five. A node without data keeps no durable state and needs store.scratch; it joins an embedded fleet as a leaf, through stream.leaf.urls, and runs neither ingress nor workers. gitlet needs ingress."`
 
 	// Labels are free-form facts about where this process runs (zone: eu),
 	// matched exactly by a seat's role.placement selector.
@@ -1015,8 +1015,8 @@ func (n *Node) validate(path Path) error {
 	if n.MaxConcurrent < 0 {
 		p.add(at(path, "max_concurrent"), ErrOutOfRange,
 			"must be 0 (the engine default) or a positive number of turns, "+
-				"got %d: there is no \"unbounded\"; write a large number for "+
-				"effectively no limit", n.MaxConcurrent)
+				"got %d: there is no \"unbounded\", since the node keeps "+
+				"memory for each turn", n.MaxConcurrent)
 	}
 
 	p.wrap(n.Boxes.validate(at(path, "boxes")))

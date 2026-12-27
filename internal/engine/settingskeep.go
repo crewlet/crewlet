@@ -38,21 +38,29 @@ func takesRequests(b *config.Bootstrap, id string) bool {
 	return b.API.Port != 0 && b.Profile(id).RunsIngress()
 }
 
-// needsKeeping reports whether what was judged may shut everybody out, so that it stays only once somebody has it kept: it
-// moves who gets in or where, and no other node is known to take requests. NOT WHERE THIS ONE TAKES NONE ANY MORE EITHER,
-// which was forced on it: nobody could ever have it keep that.
-func (e *Engine) needsKeeping(ctx context.Context, judged settingsJudged) bool {
-	if !slices.ContainsFunc(judged.since, config.Entrance) || !takesRequests(judged.is, e.id) {
+// mayShutOut reports whether a change of settings may shut everybody out of the node called id, which comes to run with b, so
+// that it stays only once somebody has it kept: it moves who gets in or where, and no other node is known to take requests. NOT
+// WHERE THIS ONE TAKES NONE ANY MORE EITHER, which was forced on it: nobody could ever have it keep that.
+func mayShutOut(id string, settings []string, b *config.Bootstrap, where fleetOnce) bool {
+	if !slices.ContainsFunc(settings, config.Entrance) || !takesRequests(b, id) {
 		return false
 	}
-	others, err := e.othersAtWork(ctx)
-	return err != nil || !slices.ContainsFunc(others, placement.NodeProfile.RunsIngress)
+	all, err := where()
+	return err != nil || !slices.ContainsFunc(all.atWorkBeside(id), placement.NodeProfile.RunsIngress)
+}
+
+// MayShutOut is [mayShutOut] of a change that this node is at work with. WHO ELSE TAKES REQUESTS MAY BE ANOTHER BY THEN than as
+// the change was made: a node that was stopped tries it whenever somebody has it started.
+func (e *Engine) MayShutOut(ctx context.Context, settings []string) bool {
+	ctx, cancel := context.WithTimeout(ctx, nodeJudgeWait)
+	defer cancel()
+	return mayShutOut(e.id, settings, e.boot, func() (fleetWhere, error) { return e.whereAll(ctx) })
 }
 
 // keepSettings has this node keep the change of its settings that it is at work with, and answers what became of that. One
 // that is kept already is answered as one that is. from is the node that took the request.
 func (e *Engine) keepSettings(ctx context.Context, keep SettingsKeep, from string) (*settingsfile.Change, error) {
-	done, err := e.orders.take(ctx)
+	done, err := e.orders.taking.take(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +154,7 @@ func shortBeside(err error) []string {
 func (e *Engine) goesBack(ctx context.Context, overdue bool) error {
 	ctx, cancel := context.WithTimeout(ctx, nodeJudgeWait)
 	defer cancel()
-	done, err := e.orders.take(ctx)
+	done, err := e.orders.taking.take(ctx)
 	if err != nil {
 		return err
 	}

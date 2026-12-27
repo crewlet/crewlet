@@ -2,6 +2,7 @@ package coordtest
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 )
@@ -197,6 +198,40 @@ var followCases = []fleetCase{{
 		}
 		if ok || reason != "" {
 			h.t.Fatal("a message with no thread read as a followed thread")
+		}
+	},
+}, {
+	// A MODULE'S EVENT REACHES THE COMPANY ONCE, so one read answers for every
+	// seat: all of them, each with its own reason, and nobody of another
+	// thread, channel or backend, whatever bytes the thread's id is written in.
+	name: "the followers of a thread are exactly the seats that follow it",
+	fn: func(h *fleetHarness) {
+		const thread = "https://tracker.example.com/i/7?a=*.b"
+		h.follow("tracker", "agent-swe", "item", thread, "mention")
+		h.follow("tracker", "agent.pm", "item", thread, "participated")
+		h.follow("tracker", "agent-qa", "item", "another", "mention")
+		h.follow("tracker", "agent-qa", "other", thread, "mention")
+		h.follow("tracker2", "agent-qa", "item", thread, "mention")
+
+		read := func(backend, channel, thread string) map[string]string {
+			h.t.Helper()
+			got, err := h.f.Followers(h.ctx, backend, channel, thread)
+			if err != nil {
+				h.t.Fatalf("Followers(%q, %q, %q): %v", backend, channel, thread, err)
+			}
+			return got
+		}
+		want := map[string]string{"agent-swe": "mention", "agent.pm": "participated"}
+		if got := read("tracker", "item", thread); !maps.Equal(got, want) {
+			h.t.Errorf("the thread's followers are %v, want %v", got, want)
+		}
+		for _, none := range [][3]string{
+			{"tracker", "item", "nobody's"}, {"tracker", "item", "*"}, {"tracker", "*", thread},
+			{"", "item", thread}, {"tracker", "", thread}, {"tracker", "item", ""},
+		} {
+			if got := read(none[0], none[1], none[2]); len(got) != 0 {
+				h.t.Errorf("the followers of %q are %v, want nobody", none, got)
+			}
 		}
 	},
 }}
