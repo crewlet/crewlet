@@ -103,6 +103,7 @@ type conversation struct {
 	ch     *walled.Channel
 	course course
 	stop   context.CancelFunc // of the last question, for whoever listens
+	told   bool               // the door knows that nobody heard its last word on an email
 }
 
 // What a talk is that is not over by the time that each is, by whom it waits for.
@@ -116,7 +117,7 @@ var (
 func (t *conversation) run(ctx context.Context, begin order) error {
 	// The channel has a context of its own, or the end of ctx would leave no way to say so.
 	talk, end := context.WithCancelCause(context.WithoutCancel(ctx))
-	late := time.AfterFunc(longestTalk, func() { end(t.course.late()) })
+	late := time.AfterFunc(t.s.longest, func() { end(t.course.late()) })
 	defer late.Stop()
 	questions := make(chan func() smtptalk.Answer)
 	var heard error
@@ -255,14 +256,17 @@ func (t *conversation) ask(ctx context.Context, q talking, e smtptalk.Envelope, 
 		defer func() { _ = text.Close() }()
 		whole := &toItsEnd{Reader: text}
 		a := t.door.Message(ctx, e, whole)
-		if a.Code == 250 && !whole.is {
-			// A YES IS FOR A TEXT THAT THE DOOR HAS READ, and the process knows only that it
-			// handed all of it on.
+		if t.told = a.Code == 250 && !whole.is; t.told {
+			// A YES IS FOR A TEXT THAT THE DOOR HAS READ ([smtptalk.Door]), and the process
+			// knows only that it handed all of it on.
+			t.door.Unheard(context.WithoutCancel(ctx))
 			return smtptalk.Answer{End: a.End}
 		}
 		return a
 	}
-	t.door.Unheard(context.WithoutCancel(ctx))
+	if !t.told {
+		t.door.Unheard(context.WithoutCancel(ctx))
+	}
 	return smtptalk.Answer{}
 }
 

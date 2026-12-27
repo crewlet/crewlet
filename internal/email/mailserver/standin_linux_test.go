@@ -42,8 +42,8 @@ const theirs = "a-stranger-wrote-this"
 const early = "early.example.com"
 
 // plays is a process behind the same walls that does what a script says, a step on each line,
-// where the package's own would do its job. The script is the email, or the name to say hello
-// with where there is none to open.
+// where the package's own would do its job. The script is the email, or where there is none to
+// open the name to say hello with, or the one that a talk answers by.
 func plays(ctx context.Context, ch *walled.Channel, conn *net.TCPConn) {
 	var do order
 	if ch.Receive(ctx, &do) != nil {
@@ -52,8 +52,8 @@ func plays(ctx context.Context, ch *walled.Channel, conn *net.TCPConn) {
 	if do.Envelope.Helo == early {
 		panic(theirs)
 	}
-	script := do.Visit.Name
-	if do.Job != JobDeliver {
+	script := do.Visit.Name + do.Caller.Name
+	if do.Job != JobDeliver && do.Job != JobTalk {
 		email, err := whole(ctx, ch, do.Size)
 		if err != nil {
 			return
@@ -85,6 +85,14 @@ var steps = map[string]func(ctx context.Context, ch *walled.Channel, conn *net.T
 	},
 	"stream": func(ctx context.Context, ch *walled.Channel, _ *net.TCPConn, with string) error {
 		_, err := ch.SendStream(ctx, strings.NewReader(with))
+		return err
+	},
+	// flood sends a stream of as many bytes.
+	"flood": func(ctx context.Context, ch *walled.Channel, _ *net.TCPConn, with string) error {
+		size, err := strconv.ParseInt(with, 10, 64)
+		if err == nil {
+			_, err = ch.SendStream(ctx, io.LimitReader(nothing{}, size))
+		}
 		return err
 	},
 	"wait": func(ctx context.Context, _ *walled.Channel, _ *net.TCPConn, _ string) error {

@@ -79,6 +79,7 @@ type Server struct {
 	metrics *metrics.Recorder
 	command string        // [WorkerCommand], or a test's own
 	limits  map[Job]limit // [limits], or a test's own
+	longest time.Duration // [longestTalk], or a test's own
 	places  chan struct{} // holds one for each email that is worked on
 	resting atomic.Int64  // the bytes of the ones whose proofs wait for the DNS
 	lines   lines
@@ -99,7 +100,7 @@ func New(o Options) *Server {
 	if o.Names != nil {
 		asked = names{o.Names}
 	}
-	return &Server{names: asked, metrics: o.Metrics, command: WorkerCommand, limits: limits,
+	return &Server{names: asked, metrics: o.Metrics, command: WorkerCommand, limits: limits, longest: longestTalk,
 		places: make(chan struct{}, atOnce), calls: map[int]context.CancelCauseFunc{}, name: o.Name,
 		texts: texts{folder: o.Folder, most: mostTexts, each: textsOfNetwork, free: staysFree}}
 }
