@@ -161,3 +161,32 @@ func TestANoBehindTheHandshakeIsNoFailureToEncrypt(t *testing.T) {
 		})
 	})
 }
+
+// TestADeliveryIsOverFourSecondsBehindItsContext, also where the other server reads
+// nothing: two for what it was saying, and two for the word that ends TLS, which would
+// take five by itself.
+func TestADeliveryIsOverFourSecondsBehindItsContext(t *testing.T) {
+	for name, test := range map[string]struct {
+		reads bool // the EHLO, so that the delivery waits for the answer
+		want  time.Duration
+	}{
+		"it waits for an answer": {true, 2 * time.Second},
+		"it waits to be heard":   {false, 4 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				d, stop, done := encrypting(t, "220 Go ahead")
+				if test.reads {
+					d.hears("EHLO ")
+				}
+				synctest.Wait()
+				start := time.Now()
+				stop()
+				<-done
+				if took := time.Since(start); took != test.want {
+					t.Errorf("Deliver went on for %v, want %v", took, test.want)
+				}
+			})
+		})
+	}
+}

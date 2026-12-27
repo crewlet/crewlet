@@ -79,7 +79,9 @@ func (t *talk) answer(a Answer) error {
 // bye ends the talk for a reason of the server's own. It is a 421, since RFC 5321
 // section 3.8 has a server that closes unasked say so.
 func (t *talk) bye(enhanced, text string) error {
-	_ = t.say(421, enhanced, text)
+	if err := t.say(421, enhanced, text); err != nil {
+		return err
+	}
 	return errors.New("smtptalk: the client was told: " + text)
 }
 
@@ -207,7 +209,7 @@ func (t *talk) startTLS(ctx context.Context) error {
 	if err := t.say(220, "2.0.0", "Go ahead"); err != nil {
 		return err
 	}
-	conn := tls.Server(t.wire.raw, t.server.TLS)
+	conn := tls.Server(timed{t.wire.raw}, t.server.TLS)
 	t.wire.readUntil(time.Now().Add(commandTime))
 	t.wire.writeUntil(time.Now().Add(commandTime))
 	if err := conn.HandshakeContext(ctx); err != nil {

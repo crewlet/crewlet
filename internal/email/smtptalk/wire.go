@@ -34,6 +34,13 @@ func newWire(conn net.Conn) *wire {
 	return &wire{raw: conn, conn: conn, in: bufio.NewReaderSize(conn, maxLine)}
 }
 
+// timed is the connection as TLS has it, which would give its own last word five
+// seconds. How long a write may take is the wire's to say, on the connection itself.
+type timed struct{ net.Conn }
+
+// SetWriteDeadline does nothing.
+func (timed) SetWriteDeadline(time.Time) error { return nil }
+
 // encrypt goes on over TLS. The new reader begins with nothing: what was read ahead
 // in the clear is no part of the encrypted talk.
 func (w *wire) encrypt(conn *tls.Conn) {
@@ -133,5 +140,8 @@ func (w *wire) leave() {
 	}
 }
 
-// close ends the connection.
-func (w *wire) close() { _ = w.conn.Close() }
+// close ends the connection. TLS says that it ends, where that is not said yet.
+func (w *wire) close() {
+	w.writeUntil(time.Now().Add(lastTime))
+	_ = w.conn.Close()
+}

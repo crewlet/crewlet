@@ -119,6 +119,25 @@ func (d *dialog) encrypts() *dialog {
 	return newDialog(d.t, conn)
 }
 
+// encryptedTalk begins a talk in a bubble, and goes on with it over TLS.
+func encryptedTalk(t *testing.T, door Door) (client *dialog, stop context.CancelFunc, done <-chan error) {
+	t.Helper()
+	config, _ := withKeyElsewhere(t)
+	near, conn := net.Pipe()
+	ctx, stop := context.WithCancel(t.Context())
+	ended := make(chan error, 1)
+	server := &Server{Name: "mx.example.com", TLS: config}
+	go func() { ended <- server.Serve(ctx, near, here, door) }()
+	t.Cleanup(func() { stop(); _ = conn.Close() })
+	client = newDialog(t, conn)
+	client.hears("220 ")
+	client.says("EHLO client.example")
+	client.hears("250-", "250-", "250-", "250-", "250-STARTTLS", "250 ")
+	client.says("STARTTLS")
+	client.hears("220 ")
+	return client.encrypts(), stop, ended
+}
+
 // TestEncryptionBeginsTheTalkAnew: nothing said in the clear counts behind STARTTLS but
 // the limits, it is not offered twice, and the message is known to have come encrypted.
 func TestEncryptionBeginsTheTalkAnew(t *testing.T) {
@@ -178,8 +197,9 @@ func TestEncryptionBeginsTheTalkAnew(t *testing.T) {
 		if envelope.Helo != "client.example" || envelope.From.String() != "ann@client.example" || len(envelope.To) != 1 {
 			t.Errorf("the envelope is %+v, want nothing of what was said in the clear", envelope)
 		}
-		if envelope.Encryption != "TLS 1.3 TLS_AES_128_GCM_SHA256" {
-			t.Errorf("the envelope says it was encrypted by %q", envelope.Encryption)
+		agreed := d.conn.(*tls.Conn).ConnectionState()
+		if want := "TLS 1.3 " + tls.CipherSuiteName(agreed.CipherSuite); envelope.Encryption != want {
+			t.Errorf("the envelope says it was encrypted by %q, want %q", envelope.Encryption, want)
 		}
 		if line, _ := received(t, door.mails[0].text); !strings.Contains(line, " with ESMTPS; ") {
 			t.Errorf("the Received line is %q, want it to say ESMTPS", line)
@@ -286,6 +306,47 @@ func TestAnAnswerInTheMiddleOfAnEncryptedCommand(t *testing.T) {
 		d.hears("250 2.0.0 Taken", "221 ")
 		if err := <-done; err != nil {
 			t.Errorf("Serve: %v", err)
+		}
+	})
+}
+
+// TestAnEncryptedTalkEndsWithAWordToo: a wait that was cut short leaves TLS able to say
+// why, whether the server stops or the client took too long.
+func TestAnEncryptedTalkEndsWithAWordToo(t *testing.T) {
+	for want, stops := range map[string]bool{"421 4.3.2 This server is stopping": true, "421 4.4.2 You took too long": false} {
+		t.Run(want, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				client, stop, done := encryptedTalk(t, &record{})
+				client.says("NOOP")
+				client.hears("250 ")
+				if stops {
+					stop()
+				}
+				client.hears(want)
+				if _, err := client.in.ReadByte(); !errors.Is(err, io.EOF) {
+					t.Errorf("behind the last word comes %v, want the end", err)
+				}
+				if err := <-done; err == nil {
+					t.Error("Serve says that all went well")
+				}
+			})
+		})
+	}
+}
+
+// TestAnEncryptedClientThatNeverReads holds a server that stops for two seconds with the
+// 421, and for two more with the word that ends TLS, which would take five by itself.
+func TestAnEncryptedClientThatNeverReads(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, stop, done := encryptedTalk(t, &record{})
+		synctest.Wait()
+		start := time.Now()
+		stop()
+		if err := <-done; !errors.Is(err, errGone) {
+			t.Errorf("Serve says %v, want that the client is as good as gone", err)
+		}
+		if took := time.Since(start); took != 4*time.Second {
+			t.Errorf("the talk went on for %v, want 4 seconds", took)
 		}
 	})
 }

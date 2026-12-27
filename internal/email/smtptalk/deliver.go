@@ -132,8 +132,9 @@ var (
 )
 
 // Deliver offers one message to the server at the other end of conn, which it closes.
-// It takes as long as the other server lets it: the context is what bounds it. An error
-// is about the [Delivery] alone, which then reached nobody, and leaves the Result empty.
+// It takes as long as the other server lets it: the context is what bounds it, and four
+// seconds behind that it is over. An error is about the [Delivery] alone, which then
+// reached nobody, and leaves the Result empty.
 func Deliver(ctx context.Context, conn net.Conn, delivery Delivery) (Result, error) {
 	wire := newWire(conn)
 	defer wire.close()
@@ -231,7 +232,7 @@ func (c *client) hello() bool {
 func (c *client) encrypt(ctx context.Context) bool {
 	if c.ask(StepEncrypt, "STARTTLS", 2, commandTime) {
 		c.begin(StepEncrypt)
-		conn := tls.Client(c.wire.raw, &tls.Config{InsecureSkipVerify: true})
+		conn := tls.Client(timed{c.wire.raw}, &tls.Config{InsecureSkipVerify: true})
 		c.wire.readUntil(time.Now().Add(commandTime))
 		c.wire.writeUntil(time.Now().Add(commandTime))
 		if conn.HandshakeContext(ctx) == nil {
