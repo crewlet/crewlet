@@ -1161,6 +1161,23 @@ type MCPToolShadow struct {
 	By   string
 }
 
+// connectionServer parts a connection's name from its server's. The name of a
+// server in `mcp_servers` never holds it.
+const connectionServer = "/"
+
+// ConnectionServer is what a node runs the server under that an installed app
+// names for the agents of a connection.
+func ConnectionServer(connection, server string) string {
+	return connection + connectionServer + server
+}
+
+// Connection is the connection the server is of ([ConnectionServer]), and false
+// for one of the company's own `mcp_servers`.
+func (m MCPServerStatus) Connection() (string, bool) {
+	name, _, of := strings.Cut(m.Server, connectionServer)
+	return name, of
+}
+
 // MaxMCPToolNotes bounds [MCPServerStatus.Refused] and
 // [MCPServerStatus.Shadowed] on the wire: EIGHT, the first by tool name, as a
 // model row names its parked seats ([MaxModelParkedSeats]). What a person
