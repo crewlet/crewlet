@@ -59,7 +59,7 @@ func holdsUp(t *testing.T, sent []byte, piece int, waits manners) {
 				s.watched()
 			}
 		}
-		synctest.Wait()
+		s.watched() // it hears all that there is before it leaves
 		_ = s.conn.Close()
 		_ = s.ended()
 		said = s.heard.String()
@@ -119,6 +119,7 @@ func FuzzServe(f *testing.F) {
 		f.Add([]byte(before+"a"+sequence+"MAIL FROM:<>\r\n.\r\nMAIL FROM:<>\r\n"), uint8(7), uint8(forAnswers))
 	}
 	f.Add([]byte("\r\n\n\r\x00\xff"), uint8(0), uint8(forAnswers))
+	f.Add([]byte(""), uint8(0), uint8(forNothing))
 	f.Fuzz(func(t *testing.T, sent []byte, piece, waits uint8) { holdsUp(t, sent, int(piece)+1, manners(waits%3)) })
 }
 
