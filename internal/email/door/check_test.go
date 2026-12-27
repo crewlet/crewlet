@@ -408,7 +408,9 @@ func TestASilentDNSServerKeepsNobodyOut(t *testing.T) {
 				for n := 0; ctx.Err() == nil; n++ {
 					v := letterTo("maya")
 					v.client, v.text = netip.AddrFrom4([4]byte{94, 1, i % 6, i}), strings.NewReader(fmt.Sprint(i, n))
-					brings(d, v)
+					talk := d.Talk()
+					bring(ctx, talk, v)
+					talk.End()
 					time.Sleep(6 * time.Second) // so that the pace of connections lets it
 				}
 			})

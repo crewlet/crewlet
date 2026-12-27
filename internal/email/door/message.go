@@ -135,7 +135,7 @@ func (t *Talk) message(ctx context.Context, text io.Reader) verdict {
 		defer func() { _ = file.Close() }()
 	}
 	switch {
-	case coming.end != nil && coming.end != io.EOF: // an error with one in it is none (smtptalk.Door)
+	case coming.end != nil && coming.end != io.EOF: //nolint:errorlint // an error with one in it is no end (smtptalk.Door)
 		return verdict{Outcome: Unfinished}
 	case err == nil && (coming.end == nil || len(t.to) == 0):
 		err = errors.New("a message came that has no end, or no recipient")
