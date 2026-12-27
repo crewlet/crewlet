@@ -255,6 +255,35 @@ func TestNoPeoplePageIsOlderThanTheOneBefore(t *testing.T) {
 	})
 }
 
+// swapped is an own copy replaced by an older one under a read of it.
+type swapped struct {
+	listed
+	replace func()
+}
+
+func (s swapped) People(ctx context.Context, q iamdomain.PeopleQuery) (iamdomain.PeoplePage, error) {
+	page, err := s.listed.People(ctx, q)
+	s.replace()
+	return page, err
+}
+
+// A PAGE READ AS THIS NODE'S COPY WAS REPLACED COUNTS FOR WHAT IT WAS READ FROM,
+// not for the older copy that is there by the end of it. Mutation: record what the
+// rows hold after the read alone.
+func TestAPageReadAsTheCopyIsReplacedCountsForTheRowsItWasReadFrom(t *testing.T) {
+	t.Parallel()
+	wrote := peopleThrough(60)
+	rows := PeopleRows{written: func() iamdomain.Through { return wrote }, out: func(context.Context) bool { return false },
+		own:   swapped{listed{node: "own", through: peopleThrough(60)}, func() { wrote = peopleThrough(40) }},
+		shown: &peopleShown{}}
+	if _, err := rows.People(t.Context(), iamdomain.PeopleQuery{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := rows.shown.through(); got != peopleThrough(60) {
+		t.Errorf("the next page is held to %s, want the replaced copy's %s", got.At, peopleThrough(60).At)
+	}
+}
+
 // OF TWO PAGES READ AT ONCE THE OLDER LOWERS NOTHING, though it is shown last: it was
 // asked for before the newer one was seen. Mutation: record whatever came last.
 func TestAPageReadBesideANewerOneLowersNothing(t *testing.T) {

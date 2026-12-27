@@ -142,9 +142,13 @@ func peoplePage[T any](ctx context.Context, p PeopleRows, own func(ownPeople) (T
 		var none T
 		return none, err
 	case from == nil:
+		// BEFORE THE ROWS AND AFTER THEM: after, as another node's answer says it
+		// (estate's heldRows), and before, for a copy replaced meanwhile by an
+		// older one, whose position is short of what was read.
+		before := p.written()
 		rows, err := own(p.own)
 		if err == nil {
-			// AFTER THE ROWS, as another node's answer says it (estate's heldRows).
+			p.shown.saw(before)
 			p.shown.saw(p.written())
 		}
 		return rows, err
