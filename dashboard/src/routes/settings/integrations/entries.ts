@@ -362,7 +362,7 @@ export function moduleEntries(
         name: of,
         category: state?.category ?? module?.category ?? "other",
         logo: module?.logo ?? "",
-        asks: module?.asks.tools.some((t) => t.asks) ?? false,
+        asks: module?.asks.tools.some((t) => t.asks !== "") ?? false,
       },
       surfaces: [{ key, name }],
     };

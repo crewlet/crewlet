@@ -24,6 +24,7 @@ function spend(extra: Partial<GrowthCard> = {}): GrowthCard {
     product: "google_ads",
     app: "Google Ads",
     tool: "google_ads_raise_budget",
+    does: "",
     account: {
       product: "google_ads",
       account: "123-456-7890",
@@ -382,6 +383,7 @@ function refund(extra: Partial<GrowthCard> = {}): GrowthCard {
     product: "desk",
     app: "Acme Desk",
     tool: "desk_eu_refund",
+    does: "Refund ticket T-12",
     account: {
       product: "desk",
       connection: "desk_eu",
@@ -391,7 +393,7 @@ function refund(extra: Partial<GrowthCard> = {}): GrowthCard {
     acts: [
       {
         target: "",
-        summary: "Refund ticket T-12",
+        summary: "",
         danger: true,
         text_limit: 0,
         target_rating: 0,
@@ -443,6 +445,77 @@ test("a module's call is read whole: whose app it is, what the agent said, and t
   expect(
     screen.getByText("Sent in the agent's own name, with a credential that isn't shown."),
   ).toBeTruthy();
+});
+
+/** What a module's program plans: two changes, one of which answers somebody. */
+function planned(extra: Partial<GrowthCard> = {}): GrowthCard {
+  const act = { danger: false, text_limit: 0, target_rating: 0, changes: [] };
+  return refund({
+    tool: "desk_eu_move",
+    does: "Move two tickets to the desk in Bonn",
+    acts: [
+      {
+        ...act,
+        target: "Ticket 12",
+        summary: "",
+        changes: [
+          { field: "desk", label: "Desk", before: "Berlin", after: "Bonn", money: false },
+          { field: "owner", label: "Owner", before: "Ana", after: "", money: false },
+          { field: "due", label: "Due", before: "", after: "Friday", money: false },
+        ],
+      },
+      {
+        ...act,
+        target: "Ticket 13",
+        summary: "tell the customer",
+        text: "Bonn has it now.",
+        text_limit: 350,
+        target_excerpt: "Where is my ticket?",
+        target_rating: 2,
+        target_author: "Ana",
+      },
+    ],
+    findings: ["Bonn is closed on Friday."],
+    ...extra,
+  });
+}
+
+// ALL THAT A PROGRAM SAYS OF A CHANGE IS WHAT IS ALLOWED, whatever the call's class, so
+// each word of it has its place on the card. Mutation: draw the text of a public act
+// alone, and nobody reads what the customer is told.
+test("a change that a module's program plans is read whole, in every class", () => {
+  for (const act of ["account_admin", "spend", "public_post"] as const) {
+    const rows = growthCardRows(planned({ act }));
+    expect(rows.map((row) => `${row.kind} ${String(row.label)}`)).toEqual([
+      "fact Account",
+      "fact Change 1 of 2",
+      "changed Desk",
+      "removed Owner",
+      "fact Due",
+      "fact Change 2 of 2",
+      "fact What it answers",
+      "added Text",
+      "fact The agent's reason",
+      "fact What is sent",
+    ]);
+  }
+  draw(planned({ act: "account_admin" }));
+  expect(screen.getByText("Move two tickets to the desk in Bonn")).toBeTruthy();
+  expect(screen.getByText("What will change (2)")).toBeTruthy();
+  expect(screen.getByText("Ticket 13: tell the customer")).toBeTruthy();
+  expect(screen.getByText("Bonn has it now.")).toBeTruthy();
+  expect(screen.getByText("16 of 350 characters")).toBeTruthy();
+  expect(screen.getByText("Where is my ticket?")).toBeTruthy();
+  expect(screen.getByRole("img", { name: /^Rated 2/ })).toBeTruthy();
+  expect(screen.getByText("Worth knowing, says Acme Desk's integration:")).toBeTruthy();
+  expect(screen.getByText("Bonn is closed on Friday.")).toBeTruthy();
+  cleanup();
+
+  // ONE CHANGE needs no number, and one that its program refuses by now has no request.
+  const [first] = planned().acts;
+  draw(planned({ acts: [first!], sends: [] }));
+  expect(screen.getByText("What changes")).toBeTruthy();
+  expect(screen.getByText("Ticket 12")).toBeTruthy();
 });
 
 test("a module's call says in whose name each of its requests goes", () => {

@@ -1946,6 +1946,7 @@ What a module's file can't say, a program in its package can do, such as a tool 
 
 - **It runs on your nodes, shut in.** Each node compiles it once and runs it in a process of its own when there is something to ask it. It has no network, no files and none of your secrets there ([ADR-3795](https://github.com/crewlet/crewlet/blob/main/adr/3795-a-modules-program-runs-in-a-process-of-its-own-over-two-pipes.md)).
 - **The engine sends its requests**, to the module's hosts alone, and signs them itself. A secret one of them brings back is sealed before the program reads the answer, and no answer shows it a secret of the company or of an agent it is asked about.
+- **It plans a change that an administrator has to allow**, and the engine makes it once they did ([a connected module's tools](../guides/tools-and-mcp.md#a-connected-modules-tools)).
 - **It can set up the app's webhook**, so that nobody pastes an address or a secret there. It is kept in line with your public address, and taken away when you disconnect.
 - **It can say what is at its vendor**: what goes on the [atlas](../concepts/atlas.md#what-a-modules-program-reads), and what a plan or a watch [checks](../concepts/checks.md#an-installed-modules-checks). For these it can only read.
 - **One that can't run refuses the install** at `modules.<name>`, saying why, and nothing changes.

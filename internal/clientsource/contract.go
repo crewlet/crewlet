@@ -372,6 +372,7 @@ var contract = []Entry{
 	{"ModuleSecret", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
 	{"ModuleEvent", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
 	{"ModuleTool", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"ModuleAsking", ReadUnion, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
 	{"ModuleAsks", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
 	{"ModuleRow", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
 	{"ModulesAnswer", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
