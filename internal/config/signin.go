@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -33,6 +34,10 @@ type SignIn struct {
 	// IssuerSecondFactor is who must also give the engine's own second
 	// factor when signing in through the node's OpenID Connect issuer.
 	IssuerSecondFactor IssuerSecondFactor `yaml:"issuer_second_factor,omitempty" json:"issuer_second_factor,omitempty" js:"enum=none|admins|everyone" desc:"Who must also give their own second factor (an authenticator code) when signing in through the node's OpenID Connect issuer: none, admins (people holding admin) or everyone. Empty is none. The issuer's word about its own factors is never read. At least the node's api.auth.limits.issuer_second_factor."`
+
+	// IssuerGraceSeconds is how long a session opened through the issuer goes on
+	// past the hour it is asked about in, while the issuer gives no good answer.
+	IssuerGraceSeconds *float64 `yaml:"issuer_grace_seconds,omitempty" json:"issuer_grace_seconds,omitempty" desc:"How long a session opened through the node's OpenID Connect issuer goes on while the issuer doesn't confirm it, past the hour in which it is asked: 0 to 86400 seconds (none to 1 day). Empty is 14400 (4 hours). At most the node's api.auth.limits.max_issuer_grace."`
 }
 
 // IssuerSecondFactor is who a sign-in through the issuer asks the engine's
@@ -108,6 +113,13 @@ const (
 	StepUpFloor = 5 * time.Minute
 	// StepUpCeiling: past a day a step-up asks for nothing.
 	StepUpCeiling = 24 * time.Hour
+
+	// DefaultIssuerGrace outlasts most of an issuer's outages, and ends half a
+	// working day after an account was closed there unheard.
+	DefaultIssuerGrace = 4 * time.Hour
+	// IssuerGraceCeiling is [coord.MaxIssuerGrace], which what the issuer is asked
+	// with is kept for.
+	IssuerGraceCeiling = coord.MaxIssuerGrace
 )
 
 // SignInPolicy is a sign-in policy resolved: every default applied, and on a
@@ -119,6 +131,7 @@ type SignInPolicy struct {
 	SessionLifetime    time.Duration
 	IdleTimeout        time.Duration
 	StepUp             time.Duration
+	IssuerGrace        time.Duration
 }
 
 // DefaultSignInPolicy is the engine's sign-in policy: a company that says
@@ -134,6 +147,7 @@ func (s SignIn) Policy() SignInPolicy {
 		IdleTimeout:        DefaultIdleTimeout,
 		StepUp:             DefaultStepUp,
 		IssuerSecondFactor: IssuerFactorNone,
+		IssuerGrace:        DefaultIssuerGrace,
 	}
 	if s.IssuerSecondFactor != "" {
 		p.IssuerSecondFactor = s.IssuerSecondFactor
@@ -153,6 +167,9 @@ func (s SignIn) Policy() SignInPolicy {
 	if s.StepUpSeconds != nil {
 		p.StepUp = secondsOf(*s.StepUpSeconds)
 	}
+	if s.IssuerGraceSeconds != nil {
+		p.IssuerGrace = secondsOf(*s.IssuerGraceSeconds)
+	}
 	return p
 }
 
@@ -166,6 +183,7 @@ const (
 	SignInIdleTimeoutKey     = "sign_in.idle_timeout_seconds"
 	SignInStepUpKey          = "sign_in.step_up_seconds"
 	SignInIssuerFactorKey    = "sign_in.issuer_second_factor"
+	SignInIssuerGraceKey     = "sign_in.issuer_grace_seconds"
 )
 
 // Why each bound exists, for the operator reading a refusal.
@@ -177,6 +195,8 @@ const (
 		"lifetime ends a session first"
 	signInStepUpWhy = "under five minutes people confirm it's them between screens, and past a day " +
 		"a step-up protects nothing"
+	signInGraceWhy = "past a day an account closed at the issuer stays open here for longer than an " +
+		"outage lasts"
 )
 
 func (s SignIn) validate(path Path) error {
@@ -192,6 +212,9 @@ func (s SignIn) validate(path Path) error {
 	}
 	if v := s.StepUpSeconds; v != nil {
 		p.within(at(path, "step_up_seconds"), *v, signInStepUpWhy)
+	}
+	if v := s.IssuerGraceSeconds; v != nil {
+		p.within(at(path, "issuer_grace_seconds"), *v, signInGraceWhy)
 	}
 	if f := s.IssuerSecondFactor; f != "" && !f.Valid() {
 		p.add(at(path, "issuer_second_factor"), ErrUnknownValue, "%q (want %s, %s or %s; unset is %s)",
@@ -224,6 +247,10 @@ type SignInLimits struct {
 	// IssuerSecondFactor is the least the company's
 	// `sign_in.issuer_second_factor` may ask.
 	IssuerSecondFactor IssuerSecondFactor `yaml:"issuer_second_factor,omitempty" json:"issuer_second_factor,omitempty" js:"enum=none|admins|everyone" desc:"The least the company's sign_in.issuer_second_factor may ask: none (the default), admins or everyone."`
+
+	// MaxIssuerGraceRaw is the longest `sign_in.issuer_grace_seconds` the company
+	// may set.
+	MaxIssuerGraceRaw string `yaml:"max_issuer_grace,omitempty" json:"max_issuer_grace,omitempty" desc:"Longest sign_in.issuer_grace_seconds the company may set (default 24h, 0s..24h)."`
 }
 
 // IsZero lets an unset block drop out of a JSON round trip.
@@ -255,6 +282,11 @@ func (l SignInLimits) MaxStepUp() time.Duration {
 	return durationOr(l.MaxStepUpRaw, StepUpCeiling)
 }
 
+// MaxIssuerGrace is the longest issuer grace the company may set.
+func (l SignInLimits) MaxIssuerGrace() time.Duration {
+	return durationOr(l.MaxIssuerGraceRaw, IssuerGraceCeiling)
+}
+
 // Hold is p held within the limits: what a node enforces when the company's
 // choice lies past one (an operator who lowered a limit after it was set).
 func (l SignInLimits) Hold(p SignInPolicy) SignInPolicy {
@@ -265,6 +297,7 @@ func (l SignInLimits) Hold(p SignInPolicy) SignInPolicy {
 	p.SessionLifetime = min(p.SessionLifetime, l.MaxSessionLifetime())
 	p.IdleTimeout = min(p.IdleTimeout, l.MaxIdleTimeout())
 	p.StepUp = min(p.StepUp, l.MaxStepUp())
+	p.IssuerGrace = min(p.IssuerGrace, l.MaxIssuerGrace())
 	if l.IssuerSecondFactor.rank() > p.IssuerSecondFactor.rank() {
 		p.IssuerSecondFactor = l.IssuerSecondFactor
 	}
@@ -294,6 +327,8 @@ func (l SignInLimits) Range(key string) (Range, bool) {
 		narrow(l.MaxIdleTimeout())
 	case SignInStepUpKey:
 		narrow(l.MaxStepUp())
+	case SignInIssuerGraceKey:
+		narrow(l.MaxIssuerGrace())
 	}
 	return r, true
 }
@@ -342,6 +377,8 @@ func (l SignInLimits) Admit(next, prior *Company) error {
 			now.IdleTimeoutSeconds, was.IdleTimeoutSeconds, l.MaxIdleTimeout()},
 		{SignInStepUpKey, "api.auth.limits.max_step_up", "a proof of identity",
 			now.StepUpSeconds, was.StepUpSeconds, l.MaxStepUp()},
+		{SignInIssuerGraceKey, "api.auth.limits.max_issuer_grace", "a single sign-on session its issuer doesn't confirm",
+			now.IssuerGraceSeconds, was.IssuerGraceSeconds, l.MaxIssuerGrace()},
 	}
 	for _, c := range limits {
 		if c.now != nil && changed(c.now, c.was) {
@@ -432,6 +469,9 @@ func SignInWeakens(next, prior *Company) []Warning {
 	longer(longerStepUpAdvice, SignInStepUpKey, was.StepUp, now.StepUp,
 		"This lets one proof of identity authorise sensitive changes for %s instead of %s, "+
 			"so a session left open can make them for longer.")
+	longer(longerGraceAdvice, SignInIssuerGraceKey, was.IssuerGrace, now.IssuerGrace,
+		"This keeps people signed in through single sign-on for %s instead of %s while the "+
+			"issuer doesn't confirm them, so an account closed there can stay open here for longer.")
 	return out
 }
 
@@ -453,6 +493,8 @@ var (
 	longerStepUpAdvice = says("Sensitive changes need proof less often",
 		"One proof of identity covers sensitive changes for longer, so a session left open can "+
 			"make them for longer.")
+	longerGraceAdvice = says("Single sign-on sessions last longer unconfirmed",
+		"While the issuer doesn't answer, an account closed there stays signed in here for longer.")
 )
 
 // validateLimits checks the operator's limits against the engine's bounds.
@@ -478,6 +520,8 @@ func (l SignInLimits) validate(path Path) error {
 		IdleTimeoutFloor, IdleTimeoutCeiling, signInIdleWhy)
 	checkDurationRange(&p, at(path, "max_step_up"), l.MaxStepUpRaw,
 		StepUpFloor, StepUpCeiling, signInStepUpWhy)
+	checkDurationRange(&p, at(path, "max_issuer_grace"), l.MaxIssuerGraceRaw,
+		0, IssuerGraceCeiling, signInGraceWhy)
 	return p.err()
 }
 

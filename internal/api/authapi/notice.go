@@ -10,15 +10,24 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/oidc"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
+
+// IssuerChecks keeps a sign-in's refresh token under id, for who the issuer named when
+// asked at `asked` ([issuercheck.File]).
+type IssuerChecks interface {
+	File(ctx context.Context, id uuid.UUID, who oidc.Identity, asked fleettime.Proved) error
+}
 
 // NoticeClaims is the fleet's create-if-absent memory a notice's `jti` is
 // claimed in ([coord.Claims]), so a replay to any node is refused while the

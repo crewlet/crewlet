@@ -865,6 +865,10 @@ type Options struct {
 	// route of the issuer's answering 404 and every other route as it was.
 	Issuer RelyingParty
 
+	// Checks keeps what the issuer is asked again with whether a sign-in stands
+	// ([IssuerChecks]). REQUIRED with an Issuer.
+	Checks IssuerChecks
+
 	// Claims is the fleet's memory a notice from the issuer is claimed in
 	// once ([NoticeClaims]). REQUIRED with an Issuer.
 	Claims NoticeClaims
@@ -912,6 +916,7 @@ type Service struct {
 	issuer   RelyingParty
 	flights  *flights
 	requests *requestKeys
+	checks   IssuerChecks
 	claims   NoticeClaims
 	marks    NoticeMarks
 	devices  Devices
@@ -970,6 +975,7 @@ func New(opts Options) (*Service, error) {
 		{"Clients", opts.Clients == nil},
 		{"Audit", opts.Audit == nil},
 		{"Devices", opts.Devices == nil},
+		{"Checks", opts.Issuer != nil && opts.Checks == nil},
 		{"Claims", opts.Issuer != nil && opts.Claims == nil},
 		{"Marks", opts.Marks == nil},
 	} {
@@ -994,7 +1000,7 @@ func New(opts Options) (*Service, error) {
 		sessions: auth.SessionSubjects(opts.Bootstrap, opts.Sessions),
 		sealer:   opts.Sealer,
 		clients:  opts.Clients, audit: opts.Audit, now: opts.Now,
-		seats: opts.Seats, issuer: opts.Issuer, claims: opts.Claims, marks: opts.Marks,
+		seats: opts.Seats, issuer: opts.Issuer, checks: opts.Checks, claims: opts.Claims, marks: opts.Marks,
 		devices: opts.Devices,
 	}
 	s.logouts.limit = maxLogoutFollowUps

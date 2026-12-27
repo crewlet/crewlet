@@ -563,35 +563,62 @@ func TestARunningReplayHoldsBackWhatItsBuildCannotRead(t *testing.T) {
 	})
 }
 
-// A COPY THAT WAITS ON THIS NODE'S SETTINGS IS DELIVERED ONCE THEY ARE READ OR
-// CHANGE, with no restart: they change as a node runs, unlike its build.
+// waitingParser passes every delivery for reason until this node has read what
+// it takes, and then finds nobody in it.
+type waitingParser struct {
+	reason notify.DeferReason
+	read   *atomic.Bool
+}
+
+func (waitingParser) Source() string { return "desk" }
+
+func (p waitingParser) Parse(context.Context, types.RawWebhook, *notify.Registry) ([]notify.Routed, error) {
+	if !p.read.Load() {
+		return nil, notify.Defer(p.reason, errors.New("not read yet"))
+	}
+	return nil, nil
+}
+
+// A COPY THAT WAITS ON WHAT THIS NODE READS AS IT RUNS IS DELIVERED ONCE IT HAS
+// READ IT, with no restart: its settings and who its agents are, unlike its
+// build.
 //
 // Mutation: hold back every passed copy, and an app's first events wait in the
 // dead letters for the node's next start.
-func TestARunningReplayTriesAgainWhatWaitsOnItsSettings(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		var caughtUp atomic.Bool
-		h := newService(t, func(o *notify.Options, _ *harness) {
-			o.Behind = func(time.Time) bool { return !caughtUp.Load() }
-		})
-		start(t, h.svc)
-		ev := events.New(types.RawWebhook{Body: map[string]any{"id": "1"}, Headers: map[string]string{},
-			SettingsAt: time.Now()}, events.NewTrace())
-		ev.Source = "desk"
-		staged(t, h, "an app connected since", ev)
-		time.Sleep(notify.ReplayPoll + time.Second)
-		synctest.Wait()
-		if left := inboundLetters(t, h.q, notify.UnhandledSubject()); len(left) != 1 {
-			t.Fatalf("a node behind the copy's settings left %d copies, want it kept", len(left))
-		}
+func TestARunningReplayTriesAgainWhatItMayReadLater(t *testing.T) {
+	for _, reason := range []notify.DeferReason{
+		notify.DeferNewerSettings, notify.DeferUnreadSetting, notify.DeferUnreadAccounts,
+	} {
+		t.Run(string(reason), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var read atomic.Bool
+				h := newService(t, func(o *notify.Options, _ *harness) {
+					o.Parsers = []notify.Parser{waitingParser{reason, &read}}
+					o.Behind = func(time.Time) bool { return !read.Load() }
+				})
+				start(t, h.svc)
+				ev := events.New(types.RawWebhook{Body: map[string]any{"id": "1"}, Headers: map[string]string{},
+					SettingsAt: time.Now()}, events.NewTrace())
+				ev.Source = "desk"
+				if reason == notify.DeferNewerSettings {
+					ev.Source = "connected_since"
+				}
+				staged(t, h, "an app's delivery", ev)
+				time.Sleep(notify.ReplayPoll + time.Second)
+				synctest.Wait()
+				if left := inboundLetters(t, h.q, notify.UnhandledSubject()); len(left) != 1 {
+					t.Fatalf("a node that has not read it yet left %d copies, want it kept", len(left))
+				}
 
-		caughtUp.Store(true)
-		time.Sleep(notify.ReplayRetry + notify.ReplayPoll)
-		synctest.Wait()
-		if left := inboundLetters(t, h.q, notify.UnhandledSubject()); len(left) != 0 {
-			t.Errorf("a node that caught up left %d copies, want none", len(left))
-		}
-	})
+				read.Store(true)
+				time.Sleep(notify.ReplayRetry + notify.ReplayPoll)
+				synctest.Wait()
+				if left := inboundLetters(t, h.q, notify.UnhandledSubject()); len(left) != 0 {
+					t.Errorf("a node that has read it left %d copies, want none", len(left))
+				}
+			})
+		})
+	}
 }
 
 // refusingWakes is a queue whose wakes the broker does not take while refusing

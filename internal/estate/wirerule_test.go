@@ -851,6 +851,8 @@ var zeroByMethod = map[string]string{
 	"gitlet.HumanPathMatch.Waived": "an empty list and none are one answer to the decide, which reads its length",
 	"objstore.Key":                 "Go's own zero: its method compares the key with Key{}",
 	"artifacts.ID":                 "Go's own zero: its method compares the id with ID{}",
+	"session.IssuerCheck": "a session no issuer's sign-in opened: every reader asks IsZero of it or " +
+		"looks for its ID, and a time without an ID is one nothing reads",
 	"types.WrittenFor": "a carrier of nobody, stated or not: the asking node refuses an agent's " +
 		"actor, or a code write's agent asker, that states nothing before anything is asked (estate's " +
 		"actorWrites and codeWrites), and the serving node reads the absence as stated nobody (each " +

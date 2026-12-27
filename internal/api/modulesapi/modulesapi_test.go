@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/module/registry"
+	"github.com/crewlet/crewlet/internal/module/storeindex"
 )
 
 const digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -32,9 +33,16 @@ type packages struct {
 	definition *module.Definition
 	err        error
 	asked      string
+
+	listing  storeindex.Listing
+	storeErr error
+	pinned   config.Module
 }
 
-func (p *packages) Definition(context.Context, string, config.Module) (*module.Definition, error) {
+func (p *packages) Read(context.Context) (storeindex.Listing, error) { return p.listing, p.storeErr }
+
+func (p *packages) Definition(_ context.Context, _ string, m config.Module) (*module.Definition, error) {
+	p.pinned = m
 	return p.definition, p.err
 }
 
@@ -57,7 +65,7 @@ func ask(t *testing.T, p *packages, company *config.Company, grants []iam.Grant,
 // askSignedIn is [ask] by a caller whose sign-in is fresh for that much longer.
 func askSignedIn(t *testing.T, p *packages, company *config.Company, grants []iam.Grant, fresh time.Duration, route, body string, into any) *httptest.ResponseRecorder {
 	t.Helper()
-	s, err := modulesapi.New(modulesapi.Options{Packages: p, Clock: fleettime.New(nil, nil),
+	s, err := modulesapi.New(modulesapi.Options{Packages: p, Store: p, Clock: fleettime.New(nil, nil),
 		Company: func() *config.Company { return company }})
 	if err != nil {
 		t.Fatal(err)
@@ -193,7 +201,7 @@ func TestARefusalSaysWhoseItIs(t *testing.T) {
 
 func TestOnlyWhoChangesTheSettingsLooksAModuleUp(t *testing.T) {
 	t.Parallel()
-	for _, route := range []string{"GET /modules", "POST /modules/look", "POST /modules"} {
+	for _, route := range []string{"GET /modules", "GET /modules/store", "POST /modules/look", "POST /modules"} {
 		p := &packages{definition: tracker(t)}
 		if w := ask(t, p, nil, nil, route, `{"address":"ghcr.io/acme/tracker"}`, nil); w.Code != http.StatusForbidden || p.asked != "" {
 			t.Errorf("%s answers a caller with no grant %d %s", route, w.Code, w.Body)
@@ -209,5 +217,50 @@ func TestOnlyWhoChangesTheSettingsLooksAModuleUp(t *testing.T) {
 	}
 	if w := askSignedIn(t, p, nil, iam.AllGrants, -time.Hour, "GET /modules", "", nil); w.Code != http.StatusOK {
 		t.Errorf("the list on an old sign-in answers %d %s", w.Code, w.Body)
+	}
+}
+
+// WHAT THE LIST NAMES IS INSTALLED BY ITS DIGEST, never by asking the registry
+// what has that version now.
+func TestAModuleOfTheStoreIsTakenAtItsDigest(t *testing.T) {
+	t.Parallel()
+	read := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	entry := storeindex.Entry{Name: "tracker", Title: "Acme Tracker", Publisher: "Acme", Logo: "<svg/>", Versions: []storeindex.Version{
+		{Version: "2.0.0", Source: "ghcr.io/acme/tracker", Digest: "sha256:newer", Format: module.Format + 1},
+		{Version: "1.4.0", Source: "ghcr.io/acme/tracker", Digest: digest, Format: module.Format}}}
+	p := &packages{definition: tracker(t), listing: storeindex.Listing{ReadAt: read, Late: errors.New("the registry is away"),
+		Index: &storeindex.Index{Modules: []storeindex.Entry{entry}}}}
+
+	var shelf modulesapi.Shelf
+	w := ask(t, p, nil, iam.AllGrants, "GET /modules/store", "", &shelf)
+	if len(shelf.Modules) != 1 || shelf.Modules[0].Newest == nil || shelf.Modules[0].Newest.Version != "1.4.0" ||
+		shelf.Off || shelf.Problem != "the registry is away" || !shelf.ReadAt.Equal(read) {
+		t.Errorf("the store answers %d %s", w.Code, w.Body)
+	}
+	var offer modulesapi.Offer
+	want := config.Module{Source: "ghcr.io/acme/tracker", Version: "1.4.0", Digest: digest}
+	if w = ask(t, p, nil, iam.AllGrants, "POST /modules/look", `{"name":"tracker"}`, &offer); p.pinned != want ||
+		p.asked != "" || offer.Module.Digest != digest || offer.Module.Source != want.Source {
+		t.Errorf("a look by name answers %d %s, having read %+v", w.Code, w.Body, p.pinned)
+	}
+	for body, status := range map[string]int{`{"name":"other"}`: http.StatusUnprocessableEntity, `{}`: http.StatusBadRequest,
+		`{"name":"tracker","address":"ghcr.io/acme/tracker"}`: http.StatusBadRequest} {
+		if w = ask(t, p, nil, iam.AllGrants, "POST /modules/look", body, nil); w.Code != status {
+			t.Errorf("%s answers %d %s, want %d", body, w.Code, w.Body, status)
+		}
+	}
+}
+
+// NO LIST IS AN ANSWER, saying whether one was asked for.
+func TestANodeWithoutAListStillAnswers(t *testing.T) {
+	t.Parallel()
+	for want, err := range map[string]error{
+		`{"off":true,"problem":"","read_at":null,"modules":[]}`:                                         storeindex.ErrNone,
+		`{"off":false,"problem":"` + storeindex.ErrSignature.Error() + `","read_at":null,"modules":[]}`: storeindex.ErrSignature,
+	} {
+		w := ask(t, &packages{storeErr: err}, nil, iam.AllGrants, "GET /modules/store", "", nil)
+		if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != want {
+			t.Errorf("%v answers %d %s, want %s", err, w.Code, w.Body, want)
+		}
 	}
 }

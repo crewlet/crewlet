@@ -192,6 +192,13 @@ func (c *Company) validateConnections(o *org.Organization) error {
 	return p.err()
 }
 
+// takenPages are the well-formed names no connection has, and why: the page at
+// integrations/<name>, which would be its own, shows something else.
+var takenPages = map[string]string{
+	"google": "google is the page that the engine's own Google integrations share",
+	"store":  "store is where the Integrations page lists what there is to install",
+}
+
 // judgeConnection holds a connection to what one may be called, and to a module
 // there is. named is what it says it connects, empty for the module of its own
 // name.
@@ -203,10 +210,8 @@ func (c *Company) judgeConnection(p *problems, name, named string) {
 	case len(name) > maxModuleName || !moduleName().MatchString(name):
 		p.add(path, ErrShape, "%q must be small letters, digits and single underscores, beginning with a letter, "+
 			"and at most %d characters", name, maxModuleName)
-	case name == "store":
-		// ITS PAGE WOULD BE the store's: both stand at integrations/<name>.
-		p.add(path, ErrConflict, "store is where the Integrations page lists what there is to install; "+
-			"call this connection something else")
+	case takenPages[name] != "":
+		p.add(path, ErrConflict, "%s; call this connection something else", takenPages[name])
 	case !installed && named == "":
 		p.add(path, ErrUnknownValue, "%s is no integration of the engine's own, and no module is installed under "+
 			"that name. Install it under modules.%s, or name the module it connects under module", name, name)

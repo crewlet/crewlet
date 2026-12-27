@@ -125,6 +125,10 @@ type retention struct {
 	// ([Engine.boxReading]); nil (a test's retention) reads none.
 	boxes func(now time.Time, out *statelog.Reading)
 
+	// issuer reads how the issuer's word on the company's sign-ins stands
+	// ([Engine.issuerReading]); nil (a test's retention) reads none.
+	issuer func(out *statelog.Reading)
+
 	// volumes identifies the volume a directory is on and measures what it
 	// has free ([measureVolume], nil); a parameter for the tests.
 	volumes func(dir string) (volume string, free int64, err error)
@@ -330,6 +334,7 @@ func (e *Engine) startRetention(ctx context.Context, boot *config.Bootstrap, s *
 		metrics:       e.metrics,
 		objectives:    e.objectives,
 		boxes:         e.boxReading,
+		issuer:        e.issuerReading,
 		claim:         e.workerDuty(retentionDutyName, retentionDutyTTL),
 		giveBack:      e.workerGiveBack(retentionDutyName),
 		holder:        e.dutyHolder(retentionDutyName),
