@@ -22,7 +22,8 @@ type Change struct {
 	// changed.
 	Rows []Row `json:"rows,omitempty"`
 	// Steps are emails of which only what a step moves changed. An email's words are most
-	// of its record, and up to five steps follow it.
+	// of its record, and each step of it is another one: five for an answer that arrives at
+	// the first try, and two or three for each further one.
 	Steps  []Step  `json:"steps,omitempty"`
 	Counts []Count `json:"counts,omitempty"`
 	Blocks []Block `json:"blocks,omitempty"`

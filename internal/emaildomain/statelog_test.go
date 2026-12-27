@@ -67,7 +67,7 @@ func TestTheEmailDomainsDeclaration(t *testing.T) {
 // A SERVER THAT IS OUT TAKES NO EMAIL, AND ONE THAT WAS TAKEN BACK DOES AGAIN. Every other
 // server drops what the first one writes, so it must not tell a sender yes.
 //
-// Mutation: have Fence.Evicted answer found alone, or no.
+// Mutation: have Fence.Evicted answer found alone.
 func TestAServerThatWasTakenBackTakesEmailAgain(t *testing.T) {
 	t.Parallel()
 	a, b := pair(t)

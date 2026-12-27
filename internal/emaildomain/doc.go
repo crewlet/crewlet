@@ -35,8 +35,9 @@
 // # What a record carries
 //
 // The rows and counts as they are afterwards, never what to add to them, so a record
-// applied twice changes nothing. An email's words are most of it and change once at most:
-// they travel with the email, and a step ([Step]) has only what steps move.
+// applied twice changes nothing. An email's words are most of it and seldom change, since a
+// check asks its agent for other ones twice at most. They travel with the email, and a step
+// ([Step]) has only what steps move.
 //
 // A change names no person. Who erased an email or changed a budget is told by the engine's
 // own events, and what a mail server did by the rows. Only a node's eviction, its
@@ -47,13 +48,16 @@
 // The estate is not encrypted at rest. Addresses, names, subjects, the ids of messages and
 // what another mail server said are sealed under a key of the company's own
 // ([ContentKeyName]), and rows are found by hashes under a second one ([LookupKeyName]):
-// an address can be guessed, so a plain digest of it would tell who writes to whom. What
-// stands in the clear is an agent's handle, a state, a time, a size, and the outcome of a
-// check.
+// an address can be guessed, so a plain digest of it would tell who writes to whom.
 //
-// The keys are made when the first email needs them ([KeySource]) and never changed. The
-// applier needs none, so every node writes the same bytes. Nothing of an email is ever in a
-// log line, a subject or a metric.
+// In the clear stand an agent's handle, times, sizes and how far an email got; what the
+// checks said of it, and whether it shut its writer out; whether the other side is one of the
+// company's people, a system or an outsider, and new; which emails belong together; and the
+// signs that a refusal ended in.
+//
+// The keys are made when the book is first asked for anything ([KeySource]) and never
+// changed. The applier needs none, so every node writes the same bytes. Nothing of an email
+// is ever in a log line, a subject or a metric.
 //
 // # A node that is behind
 //

@@ -18,8 +18,8 @@ import (
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
 
-// many is more emails than a company with the default budgets keeps: 1,200 a day for the
-// month that an answered one is there.
+// many is a month's emails of a company at its default budgets, 1,200 a day. A plan does not
+// change with more rows: the planner does not know how many there are.
 const many = 40_000
 
 // EVERY STATEMENT OVER THE EMAILS SEEKS ITS INDEX, AND EVERY INDEX SERVES ONE. A decision

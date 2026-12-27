@@ -517,8 +517,8 @@ func TestEveryEmailIsOnOnePageOfAList(t *testing.T) {
 }
 
 // A LIST SHOWS NO MORE THAN ITS MOST, and a deletion takes as many records as it needs, each
-// small enough for the log. One that finds nothing writes nothing, however often it is
-// asked: what a removed agent leaves is deleted by a pass that comes again and again.
+// small enough for the log. One that finds nothing writes nothing but the barrier it is asked
+// on, however often it is asked.
 //
 // Mutation: end Book.Delete after its first record, list more than ListMost, or have the
 // book write an agent's numbers that are nothing already.

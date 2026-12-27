@@ -107,8 +107,8 @@ CREATE INDEX email_messages_address_idx ON email_messages (address_key, at, id) 
 CREATE INDEX email_messages_writer_idx  ON email_messages (writer_key, at, id)  WHERE writer_key != '';
 CREATE INDEX email_messages_domain_idx  ON email_messages (domain_key, at, id)  WHERE domain_key != '';
 CREATE INDEX email_messages_ref_idx     ON email_messages (ref, at, id)         WHERE ref != '';
-CREATE INDEX email_messages_state_idx   ON email_messages (state, at, id);                                -- a list by state, and the keeping time of a few states
-CREATE INDEX email_messages_at_idx      ON email_messages (at, id);                                       -- the list of them all, and the keeping time of the others
+CREATE INDEX email_messages_state_idx   ON email_messages (state, at, id);                                -- lists and deletions by state
+CREATE INDEX email_messages_at_idx      ON email_messages (at, id);                                       -- the list of them all, and deletions by age
 CREATE INDEX email_messages_size_idx    ON email_messages (size, at, id)        WHERE size != 0;          -- the list of the largest
 CREATE INDEX email_messages_due_idx     ON email_messages (due_at, id)          WHERE due_at != 0;        -- what has something to do
 CREATE INDEX email_messages_held_idx    ON email_messages (agent_key, new)      WHERE answer_by != 0;     -- the places held, all and one agent's, and those of new writers
