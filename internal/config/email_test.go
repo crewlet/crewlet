@@ -185,8 +185,9 @@ func TestEmailOnAsksForEverythingItRunsWith(t *testing.T) {
 
 // THIS VERSION REFUSES EMAIL ITSELF, AND NOTHING ELSE OF A COMPANY THAT HAS ALL OF IT,
 // and says so wherever somebody reads about the switch: the refusal's words for a person,
-// the setting's own, the docs and the package's doc. A revision that holds it all the
-// same (a peer of another version wrote it) runs without email.
+// the setting's own, the docs, an example answer among them, and the package's doc. A
+// revision that holds it all the same (a peer of another version wrote it) runs without
+// email.
 //
 // Mutation: turn config's emailRuns on, and what still says that email can't run is
 // named here.
@@ -211,7 +212,8 @@ func TestThisVersionRefusesToTurnEmailOn(t *testing.T) {
 		"the refusal's words for a person": said, "the setting's description": field.Tag.Get("desc"),
 	}
 	for _, page := range []string{
-		"docs/concepts/email.md", "docs/getting-started/configuration.md", "docs/index.md", "internal/email/email.go",
+		"docs/concepts/email.md", "docs/getting-started/configuration.md", "docs/reference/api-endpoints.md", "docs/index.md",
+		"internal/email/email.go",
 	} {
 		raw, err := os.ReadFile(filepath.Join(sourcetree.Root(t), filepath.FromSlash(page)))
 		if err != nil {
@@ -220,8 +222,10 @@ func TestThisVersionRefusesToTurnEmailOn(t *testing.T) {
 		// One line, since a sentence wraps where its page does, in Go behind slashes.
 		texts[page] = strings.Join(strings.Fields(strings.ReplaceAll(string(raw), "\n//", "\n")), " ")
 	}
+	// In the middle of a line too, so without its first letter and its full stop.
+	sentence := strings.TrimSuffix(config.EmailDoesNotRun, ".")[1:]
 	for where, text := range texts {
-		if says := strings.Contains(text, "his version of Crewlet can't run email yet"); says == config.EmailRuns() {
+		if says := strings.Contains(text, sentence); says == config.EmailRuns() {
 			t.Errorf("%s says that email can't run: %t, and it can: %t", where, says, config.EmailRuns())
 		}
 	}

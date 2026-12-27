@@ -74,7 +74,7 @@ func (c *Company) validateEmail() error {
 	p.wrap(c.validateEmailPlacement())
 	p.wrap(c.validateEmailHandles())
 	if !EmailRuns() {
-		p.addSaying(at(path, "enabled"), ErrUnknownValue, "This version of Crewlet can't run email yet.",
+		p.addSaying(at(path, "enabled"), ErrUnknownValue, EmailDoesNotRun,
 			"this version of Crewlet can't run email yet, so it can't be turned on: leave "+
 				"`enabled` out, or set it to false. The rest of the block may stay")
 	}

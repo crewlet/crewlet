@@ -137,7 +137,7 @@ func (e *Engine) emailOffs() []EmailOff {
 	case c == nil || c.Config == nil:
 		off = append(off, EmailOff{EmailOffNoCompany, "This node runs no company yet.", "Give it a company's settings."})
 	case !config.EmailRuns():
-		off = append(off, EmailOff{EmailOffVersion, "This version of Crewlet can't run email yet.", ""})
+		off = append(off, EmailOff{EmailOffVersion, config.EmailDoesNotRun, ""})
 	case !c.Config.Email.Enabled:
 		off = append(off, EmailOff{EmailOffSwitch, "Email is off in the company's settings.",
 			"An administrator turns it on there, with `email.enabled: true`."})
