@@ -289,7 +289,7 @@ func (e *Engine) capabilityInputOf(ctx context.Context, cfg *config.Company, o *
 			for lane, lr := range rec.Lanes {
 				in.Observed[lane] = lr.Observed
 				if lr.Words != nil {
-					in.Words[lane] = capability.RecordedWords(kind, lane, lr.Words)
+					in.Words[lane] = capability.RecordedWords(in.Company, kind, lane, lr.Words)
 				}
 			}
 		}

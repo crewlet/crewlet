@@ -55,7 +55,7 @@ func TestTheDocumentIsReadAndWrittenInTheVendorsSpelling(t *testing.T) {
 	role := &config.Role{Integrations: config.RoleIntegrations{
 		Jira: &config.RoleJira{Enabled: yes(), ProjectRole: "a", Projects: []string{"eng"}},
 	}}
-	if d, _ := seataccess.DesiredOf(role, seataccess.LaneJira); !slices.Equal(d.Scope, []string{"ENG"}) {
+	if d, _ := seataccess.DesiredOf(nil, role, seataccess.LaneJira); !slices.Equal(d.Scope, []string{"ENG"}) {
 		t.Fatalf("read = %v", d.Scope)
 	}
 	err := seataccess.SetDesired(role, seataccess.LaneConfluence,

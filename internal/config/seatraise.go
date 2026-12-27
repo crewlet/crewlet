@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/growth"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
@@ -131,7 +132,7 @@ func raised(before, after *Company) []OrgRaise {
 			was = &Role{}
 		}
 		for _, lane := range role.seatLanes() {
-			for _, r := range raisedAt(was, role, lane) {
+			for _, r := range raisedAt(after, was, role, lane) {
 				r.Seat, r.Lane, r.New = role.IdentityKey(), lane, !had
 				out = append(out, r)
 			}
@@ -142,12 +143,13 @@ func raised(before, after *Company) []OrgRaise {
 }
 
 // RaisesSeatAccess reports whether the seat is holds more at lane than the seat
-// was, which is nil for one that held nothing ([OrgDiff.Raised]).
-func RaisesSeatAccess(was, is *Role, lane string) bool {
+// was, which is nil for one that held nothing ([OrgDiff.Raised]). c is the
+// document is stands in, whose modules say the order of their own levels.
+func RaisesSeatAccess(c *Company, was, is *Role, lane string) bool {
 	if was == nil {
 		was = &Role{}
 	}
-	return len(raisedAt(was, is, lane)) > 0
+	return len(raisedAt(c, was, is, lane)) > 0
 }
 
 // raisedAt is what is raises over was at one lane.
@@ -156,9 +158,13 @@ func RaisesSeatAccess(was, is *Role, lane string) bool {
 // the integration is off is handed to the agent by whoever turns it on next,
 // who may only have meant to turn it on. One that is off and says nothing else
 // is a block removed.
-func raisedAt(was, is *Role, lane string) []OrgRaise {
+func raisedAt(c *Company, was, is *Role, lane string) []OrgRaise {
 	if part, ok := is.Integrations.Connections[lane]; ok {
-		return raisedPart(was.Integrations.Connections[lane], part)
+		var levels []module.Level
+		if d, read := c.Connected(lane); read {
+			levels = d.Levels()
+		}
+		return raisedPart(levels, was.Integrations.Connections[lane], part)
 	}
 	now := is.seatBlock(lane)
 	if !now.IsValid() {
@@ -194,18 +200,27 @@ func raisedAt(was, is *Role, lane string) []OrgRaise {
 	return out
 }
 
-// raisedPart is [raisedAt] for a seat's part in a connected module, whose
-// settings are its author's: the engine knows no order among their answers, nor
-// what an empty one reaches, so an answer that differs is a raise.
-func raisedPart(was, is RoleConnection) []OrgRaise {
+// raisedPart is [raisedAt] for a seat's part in a connected module with these
+// levels, least first. Its settings are its author's: the engine knows no order
+// among their answers, nor what an empty one reaches, so an answer that differs
+// is a raise.
+func raisedPart(levels []module.Level, was, is RoleConnection) []OrgRaise {
 	on := SeatAccessOn(is.Enabled)
 	if on && !SeatAccessOn(was.Enabled) {
 		return []OrgRaise{{Kind: RaiseOn, Name: "enabled"}}
 	}
-	if !on && len(is.Settings) == 0 {
+	if !on && len(is.Settings) == 0 && is.Level == "" {
 		return nil
 	}
 	var out []OrgRaise
+	if was.Level != is.Level {
+		place := func(level string) int {
+			return slices.IndexFunc(levels, func(l module.Level) bool { return l.Value == level || level == "" })
+		}
+		if held, now := place(was.Level), place(is.Level); held < 0 || now < 0 || now > held {
+			out = append(out, OrgRaise{Kind: RaiseLevel, Name: "level"})
+		}
+	}
 	for _, name := range fieldsChanged(encodeFields(was.Settings), encodeFields(is.Settings)) {
 		out = append(out, OrgRaise{Kind: RaiseSetting, Name: "settings." + name})
 	}

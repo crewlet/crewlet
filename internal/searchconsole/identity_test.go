@@ -93,7 +93,7 @@ roles:
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, _ := seataccess.DesiredOf(seataccess.SeatsOf(company)[0].Role, seataccess.LaneSearchConsole)
+	want, _ := seataccess.DesiredOf(company, seataccess.SeatsOf(company)[0].Role, seataccess.LaneSearchConsole)
 	in := seataccess.IdentityInput{Seat: seataccess.SeatRef{Handle: "growth-lead", Name: "Growth lead"},
 		Lane: seataccess.LaneSearchConsole, Want: want}
 	check, err := s.(seataccess.IdentityMaker).CheckIdentity(t.Context(), in)

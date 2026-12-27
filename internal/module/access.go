@@ -43,6 +43,15 @@ func (a *Access) Level(value string) (Level, bool) {
 	return a.Levels[i], true
 }
 
+// Levels are the levels an agent may have, least first, and none for a module
+// whose agents are on or off and no more.
+func (d *Definition) Levels() []Level {
+	if d.Agent == nil || d.Agent.Access == nil {
+		return nil
+	}
+	return d.Agent.Access.Levels
+}
+
 // Held is the level a check's answer says an account has: the most of those it
 // names, since an account may hold several roles. It is false where the answer
 // names none, which is no level and never the least.

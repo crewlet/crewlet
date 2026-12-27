@@ -55,18 +55,22 @@ func RaisesBetween(prior, next *config.Company, managed bool, offers Offers) []R
 		held[seat.Handle] = seat.Role
 	}
 	var out []Raise
-	for _, kind := range Kinds() {
+	kinds := Kinds()
+	for _, name := range next.Connections() {
+		kinds = append(kinds, integration.Kind(name))
+	}
+	for _, kind := range kinds {
 		startsGranting := prior != nil &&
 			prior.SeatCredentialMode(string(kind), managed) != config.SeatCredentialEngine &&
 			next.SeatCredentialMode(string(kind), managed) == config.SeatCredentialEngine
 		var offer map[Lane]Options
 		for _, seat := range SeatsOf(next) {
 			for _, lane := range LanesOf(kind) {
-				after, _ := DesiredOf(seat.Role, lane)
-				before, _ := DesiredOf(held[seat.Handle], lane)
+				after, _ := DesiredOf(next, seat.Role, lane)
+				before, _ := DesiredOf(prior, held[seat.Handle], lane)
 				if startsGranting {
 					before = Desired{}
-				} else if !config.RaisesSeatAccess(held[seat.Handle], seat.Role, string(lane)) {
+				} else if !config.RaisesSeatAccess(next, held[seat.Handle], seat.Role, string(lane)) {
 					continue
 				}
 				before, after = before.Normalized(), after.Normalized()

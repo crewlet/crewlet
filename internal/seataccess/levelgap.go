@@ -71,7 +71,7 @@ func LevelsInUse(c *config.Company, lane Lane) []string {
 	}
 	var out []string
 	for role := range c.EachRole() {
-		if d, ok := DesiredOf(role, lane); ok && d.Enabled && !slices.Contains(out, d.Level) {
+		if d, ok := DesiredOf(c, role, lane); ok && d.Enabled && !slices.Contains(out, d.Level) {
 			out = append(out, d.Level)
 		}
 	}

@@ -80,8 +80,8 @@ func holdsPastLead(g Grant, c fleettime.Clock) bool {
 
 // DesiredAt is [DesiredOf] as a plan reads it on c: its grants only the live
 // ones.
-func DesiredAt(role *config.Role, lane Lane, c fleettime.Clock) (Desired, bool) {
-	d, ok := DesiredOf(role, lane)
+func DesiredAt(company *config.Company, role *config.Role, lane Lane, c fleettime.Clock) (Desired, bool) {
+	d, ok := DesiredOf(company, role, lane)
 	d.Grants = LiveGrants(d.Grants, c)
 	return d, ok
 }
@@ -96,7 +96,7 @@ func NextExpiry(company *config.Company, kind integration.Kind, c fleettime.Cloc
 	found := false
 	for _, seat := range SeatsOf(company) {
 		for _, lane := range LanesOf(kind) {
-			d, ok := DesiredOf(seat.Role, lane)
+			d, ok := DesiredOf(company, seat.Role, lane)
 			if !ok || !d.Enabled {
 				continue
 			}

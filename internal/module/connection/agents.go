@@ -43,7 +43,7 @@ func (v vendor) Catalog() seataccess.Catalog {
 		Kind: v.Kind(), Credentials: fields, Space: v.space(), SignedIn: true,
 		Lanes: []seataccess.LaneSpec{{
 			Lane: seataccess.Lane(v.Name), CreatedBy: seataccess.ByYou, EnabledBy: seataccess.ByYou,
-			EngineHeld: len(fields) == 0,
+			EngineHeld: len(fields) == 0, Levels: len(v.Module.Levels()) > 0,
 		}},
 	}
 }
@@ -93,7 +93,7 @@ func (v vendor) provedBy() []*module.Setting {
 
 // Steps says what a person has to fill in, and what is forgotten.
 func (v vendor) Steps(
-	seat seataccess.SeatRef, _ seataccess.Lane, op seataccess.Op, _ seataccess.Desired, have seataccess.Observed,
+	seat seataccess.SeatRef, _ seataccess.Lane, op seataccess.Op, want seataccess.Desired, have seataccess.Observed,
 ) []seataccess.Step {
 	step := seataccess.Step{Op: op, By: seataccess.ByYou}
 	switch op {
@@ -106,6 +106,8 @@ func (v vendor) Steps(
 		if refused := v.provedBy(); have.CredentialGone && len(refused) > 0 {
 			step.Verb, step.Text = seataccess.VerbMint, "Paste a new "+words.And(labels(refused))
 		}
+	case seataccess.OpLevel:
+		step.Verb, step.Text = seataccess.VerbRerole, "Give its account the level "+v.levelNamed(want.Level)+" at "+v.Module.Title
 	case seataccess.OpDisable:
 		step.Verb, step.By = seataccess.VerbRevoke, seataccess.ByCrewlet
 		step.Text = "Forget what it signs in to " + v.Module.Title + " with"
@@ -206,9 +208,29 @@ type session struct {
 	ending []integration.Finding
 }
 
-// Options is on or off, which no vendor has to be asked for.
+// Options is the module's levels, or on and off alone, which no vendor has to be
+// asked for.
 func (s *session) Options(_ context.Context, lane seataccess.Lane) (seataccess.Options, error) {
-	return seataccess.Options{Lane: lane}, nil
+	return seataccess.Options{Lane: lane, Levels: s.FixedLevels(lane)}, nil
+}
+
+// FixedLevels is the module's levels, least access first ([seataccess.FixedLevels]).
+func (v vendor) FixedLevels(seataccess.Lane) []seataccess.Level {
+	var out []seataccess.Level
+	for _, l := range v.Module.Levels() {
+		out = append(out, seataccess.Level{ID: l.Value, Name: l.Label, Note: l.Note, Administers: l.Administers})
+	}
+	return out
+}
+
+// levelNamed is what a person calls the level of that value.
+func (v vendor) levelNamed(value string) string {
+	for _, l := range v.Module.Levels() {
+		if l.Value == value {
+			return l.Label
+		}
+	}
+	return value
 }
 
 // Findings is each agent's credential that ends soon ([seataccess.Reporter]).
@@ -261,6 +283,14 @@ func (s *session) observe(ctx context.Context, handle string, rec *seataccess.Re
 	out := seataccess.Observed{Exists: true, Enabled: true, AccountID: noAccount(handle)}
 	if held {
 		out.AccountID, out.Account, out.Also = rec.Account.ID, rec.Account.Name, rec.Account.Also
+	}
+	// UNTIL THE VENDOR SAYS IT ANEW, an account has the level it had, and one
+	// nobody asked about yet the level it was made for.
+	out.Level = s.agents()[handle].level
+	if held {
+		if last, read := rec.Lanes[seataccess.Lane(s.Name)]; read && last.Observed.Exists {
+			out.Level = last.Observed.Level
+		}
 	}
 	if fields := s.sealedFields(); len(fields) > 0 && slices.Contains(sealed, fields[0]) {
 		out.Credential = &seataccess.Credential{Variable: s.SecretName(fields[0], handle)}
@@ -347,6 +377,10 @@ func (s *session) check(
 	}
 	if err := s.account(check, answer, &out); err != nil {
 		return out, err
+	}
+	if !check.Level.IsZero() {
+		held, _ := s.Module.Agent.Access.Held(check.Level.Values(answer.Doc))
+		out.Level = held.Value
 	}
 	if ends, ok := expiry(check, answer, s.now); ok && integration.ExpiresSoon(ends, s.now) {
 		s.ending = append(s.ending, integration.Finding{
@@ -483,6 +517,13 @@ func (s *session) Apply(_ context.Context, in seataccess.ApplyInput) (seataccess
 			return waits(fillIn(left))
 		}
 		return waits(finish)
+	case seataccess.OpLevel:
+		has := "no level that Crewlet knows"
+		if in.Have.Level != "" {
+			has = "the level " + s.levelNamed(in.Have.Level)
+		}
+		return waits("Its account has " + has + " at " + s.Module.Title + ", and you chose " + s.levelNamed(in.Want.Level) +
+			". Change it there, or choose its level here")
 	case seataccess.OpMint:
 		return waits(quoting(s.Module.Title+" no longer takes its "+words.And(labels(s.provedBy())), s.said[handle]) +
 			". Paste a new one")

@@ -95,16 +95,16 @@ func TestOnlyOnePackageAnswersForConnections(t *testing.T) {
 func TestAnAgentIsTurnedOnAndOffAtAConnection(t *testing.T) {
 	t.Parallel()
 	role := &atDesk(t).Roles[0]
-	if d, present := seataccess.DesiredOf(role, desk); !present || !d.Enabled {
+	if d, present := seataccess.DesiredOf(nil, role, desk); !present || !d.Enabled {
 		t.Errorf("the desk's is %+v (%v)", d, present)
 	}
-	if d, present := seataccess.DesiredOf(role, deskEU); present || d.Enabled {
+	if d, present := seataccess.DesiredOf(nil, role, deskEU); present || d.Enabled {
 		t.Errorf("the other desk's is %+v (%v)", d, present)
 	}
 	// ANSWERS ALONE TURN NOBODY ON: a person fills them in before.
 	unsaid := &config.Role{Name: "Ada"}
 	unsaid.Integrations.Connections = map[string]config.RoleConnection{"desk": {Settings: map[string]any{"signature": "Hers"}}}
-	if d, present := seataccess.DesiredOf(unsaid, desk); !present || d.Enabled {
+	if d, present := seataccess.DesiredOf(nil, unsaid, desk); !present || d.Enabled {
 		t.Errorf("with answers and no word on it, it is %+v (%v)", d, present)
 	}
 	draft := *role
@@ -115,14 +115,14 @@ func TestAnAgentIsTurnedOnAndOffAtAConnection(t *testing.T) {
 		if err := seataccess.SetDesired(&draft, set.lane, seataccess.Desired{Enabled: set.on}); err != nil {
 			t.Fatal(err)
 		}
-		if d, present := seataccess.DesiredOf(&draft, set.lane); !present || d.Enabled != set.on {
+		if d, present := seataccess.DesiredOf(nil, &draft, set.lane); !present || d.Enabled != set.on {
 			t.Errorf("%s set to %v is %+v (%v)", set.lane, set.on, d, present)
 		}
 	}
 	if got := draft.Integrations.Connections["desk"].Settings["signature"]; got != "Yours" {
 		t.Errorf("turned off, its answer is %v", got)
 	}
-	if d, _ := seataccess.DesiredOf(role, desk); !d.Enabled || len(role.Integrations.Connections) != 1 {
+	if d, _ := seataccess.DesiredOf(nil, role, desk); !d.Enabled || len(role.Integrations.Connections) != 1 {
 		t.Errorf("the draft changed the role it was made from: %+v", role.Integrations.Connections)
 	}
 }

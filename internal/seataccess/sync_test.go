@@ -886,7 +886,7 @@ func TestASettlingGrantHoldsTheToolNotTheSync(t *testing.T) {
 		lane.Settling.Reason != why || !lane.Settling.Until.Equal(fleetAt(at).DeadlineIn(10*time.Minute)) {
 		t.Fatalf("lane = %+v, want an OK sync whose grant is settling", lane)
 	}
-	want, _ := seataccess.DesiredOf(&c.Roles[0], dd)
+	want, _ := seataccess.DesiredOf(c, &c.Roles[0], dd)
 	for name, tc := range map[string]struct {
 		now    time.Time
 		tool   seataccess.ToolState

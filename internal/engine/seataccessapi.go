@@ -162,7 +162,7 @@ func (a *SeatAccessAPI) HandIn(ctx context.Context, q setupapi.AccessQuery, hand
 	if seat == nil {
 		return seataccess.HandedIn{}, fmt.Errorf("%w: %s", setupapi.ErrNoSuchAccessSeat, handle)
 	}
-	want, _ := seataccess.DesiredOf(seat.Role, lane)
+	want, _ := seataccess.DesiredOf(q.Company, seat.Role, lane)
 	if !want.Enabled {
 		return seataccess.HandedIn{}, fmt.Errorf("%w: %s", setupapi.ErrNotAwaitingHandIn, handle)
 	}
@@ -292,7 +292,7 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 		rec, held := records[seat.Handle]
 		want := map[seataccess.Lane]seataccess.Desired{}
 		for _, lane := range lanes {
-			want[lane], _ = seataccess.DesiredOf(seat.Role, lane)
+			want[lane], _ = seataccess.DesiredOf(q.Company, seat.Role, lane)
 		}
 		sa, err := a.seatAnswer(q, vendor, planned, seat.SeatRef, want, rec, held, offers, fleet)
 		if err != nil {
@@ -827,7 +827,7 @@ func settingsOf(c *config.Company, kind integration.Kind) map[string]seatSetting
 	for _, seat := range seataccess.SeatsOf(c) {
 		lanes := map[seataccess.Lane]seataccess.Desired{}
 		for _, lane := range seataccess.LanesOf(kind) {
-			d, _ := seataccess.DesiredOf(seat.Role, lane)
+			d, _ := seataccess.DesiredOf(c, seat.Role, lane)
 			lanes[lane] = d.Normalized()
 		}
 		out[seat.Handle] = seatSettings{lanes, seat.Role.Integrations.Connections[string(kind)].Settings}

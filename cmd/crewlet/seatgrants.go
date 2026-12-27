@@ -115,7 +115,8 @@ func lapsedHandles(changes []seataccess.GrantChange) []string {
 // id, leaving every other setting as it was.
 func dropGrants(role *config.Role, changes []seataccess.GrantChange) error {
 	for _, c := range changes {
-		d, ok := seataccess.DesiredOf(role, c.Lane)
+		// Only the engine's own lanes take grants, and none of them reads the document.
+		d, ok := seataccess.DesiredOf(nil, role, c.Lane)
 		if !ok {
 			continue
 		}

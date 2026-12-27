@@ -70,7 +70,7 @@ func TestASettlingIsNeverClearedEarlyOnAnotherNode(t *testing.T) {
 	t.Parallel()
 	const why, window = "the vendor is still applying the grant", 10 * time.Minute
 	c := settlingCompany("a")
-	want, _ := seataccess.DesiredOf(&c.Roles[0], dd)
+	want, _ := seataccess.DesiredOf(c, &c.Roles[0], dd)
 	late := 4 * fleettime.WindowClockErr
 	for _, stamp := range nodes() {
 		h := newHarness()
@@ -170,7 +170,7 @@ func TestALaneTurnedOffRecordsItsSettling(t *testing.T) {
 	if lane.Settling == nil || lane.Settling.Reason != "disabling" || !lane.Settling.Until.Equal(disabled) {
 		t.Fatalf("the lane turned off recorded %+v, want its disable's settling", lane.Settling)
 	}
-	want, _ := seataccess.DesiredOf(&off.Roles[0], dd)
+	want, _ := seataccess.DesiredOf(off, &off.Roles[0], dd)
 	if tool, _ := seataccess.ToolOf(off, "sre", dd, want, lane.Observed, lane.Settling,
 		fleetAt(at.Add(time.Minute))); tool != seataccess.ToolOff {
 		t.Errorf("the tool of a lane turned off reads %q, want off", tool)
