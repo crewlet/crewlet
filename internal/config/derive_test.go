@@ -107,9 +107,47 @@ func TestTheDerivedHierarchyWithoutPaths(t *testing.T) {
 
 		t.Errorf("the anonymous form lost what it is for: %+v", public)
 	}
+	// WHICH SETTINGS NAME A SEAT goes too: each is a place in the document, and
+	// says what the company has connected.
+	full.SeatSettings = []config.SeatSetting{{Integration: "Stripe"}}
+	if got := full.WithoutPaths().SeatSettings; got != nil {
+		t.Errorf("the anonymous form says which settings name a seat: %+v", got)
+	}
 	var empty config.Derived
 	if got := empty.WithoutPaths(); got.Seats != nil || got.Units != nil {
 		t.Errorf("an empty hierarchy gained lists: %+v", got)
+	}
+}
+
+// A CLIENT TAKING A SEAT AWAY LEARNS WHERE ELSE IT IS NAMED: every setting that
+// holds an agent's handle, the company's and each agent's own, by the
+// connection's own name, and Datadog's fallback only while Datadog is on.
+func TestTheDerivationSaysWhichSettingsNameASeat(t *testing.T) {
+	t.Parallel()
+	const datadog = "integrations: {datadog: {enabled: %t, route_to: ada}}\nroles: [{name: Ada}]\n"
+	fallback := []config.SeatSetting{{Path: []string{"integrations", "datadog", "route_to"},
+		Integration: "Datadog", Label: "Fallback seat", None: "None: dismiss alerts nobody owns"}}
+	owner := func(connection, title string) []config.SeatSetting {
+		return []config.SeatSetting{
+			{Path: []string{"integrations", connection, "settings", "owner"},
+				Integration: title, Label: "Who hears of a dispute", Optional: true},
+			{Path: []string{"integrations", connection, "settings", "deputy"}, PerSeat: true,
+				Integration: title, Label: "Who stands in"},
+		}
+	}
+	for name, tc := range map[string]struct {
+		c    *config.Company
+		want []config.SeatSetting
+	}{
+		"datadog on":  {parsed(t, fmt.Sprintf(datadog, true)), fallback},
+		"datadog off": {parsed(t, fmt.Sprintf(datadog, false)), nil},
+		"two accounts at one module": {connected(t, twoConnections, true),
+			append(owner("stripe", "Stripe"), owner("stripe_eu", "Stripe (stripe_eu)")...)},
+		"a module nobody read": {connected(t, twoConnections, false), nil},
+	} {
+		if got := config.Derive(tc.c).SeatSettings; !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
+		}
 	}
 }
 

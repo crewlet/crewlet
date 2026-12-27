@@ -29,6 +29,7 @@ func stripeDefinition() *module.Definition {
 		Agent: &module.Agent{Party: module.Party{Settings: []module.Setting{
 			{Name: "nickname", Kind: module.SettingText, Label: "Nickname"},
 			{Name: "token", Kind: module.SettingSecret, Label: "Restricted key"},
+			{Name: "deputy", Kind: module.SettingAgent, Label: "Who stands in"},
 		}}},
 	}
 }
@@ -229,7 +230,7 @@ func TestAMissingAnswerIsToldAndNotRefused(t *testing.T) {
 	c := connected(t, `integrations:
   stripe: {settings: {account: acme}}
 roles:
-  - {name: Ada, integrations: {stripe: {enabled: true}}}
+  - {name: Ada, integrations: {stripe: {enabled: true, settings: {deputy: bob}}}}
   - {name: Bob, integrations: {stripe: {enabled: false}}}
 `, true)
 	if err := c.Validate(); err != nil {
