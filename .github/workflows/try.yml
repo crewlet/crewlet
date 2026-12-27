@@ -14,16 +14,16 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'histp 13000086 10000117'
-          - 'on tmp/rebuilt-hist histp 13000164'
-          - 'on tmp/rebuilt-seeds look ./internal/chatlet TestZZ'
-          - 'on tmp/rebuilt-breaks brksay r-as-on-main r-own-alone'
-          - 'on tmp/rebuilt-breaks brkset r-ack-stays r-stamp-goes r-skew-by-a-restored-row r-put-back-is-life r-put-back-nothing r-newcomer-stays r-every-row r-unread-is-none r-read-late'
-          - 'brkset v69-ended-ones-lists-dropped'
-          - 'brk v51-undecided-hides 11000000-11000250'
-          - 'brk v51-undecided-hides 12000000-12000250'
-          - 'brk v59-parted-unheeded 11000000-11000250'
-          - 'brk v59-parted-unheeded 12000000-12000250'
+          - 'on tmp/rebuilt-breaks suite ./internal/backup/... ./internal/coord/... ./internal/commentgate ./internal/docsgate ./internal/wordsgate ./internal/wiregate ./internal/fixedwait'
+          - 'on tmp/rebuilt-breaks lint ./internal/backup/... ./internal/coord/... ./internal/engine'
+          - 'on tmp/rebuilt-breaks say ./internal/engine Restore|Backup|TestARowThatARestore|TestClockSkew|Silence 1'
+          - 'suite ./internal/statelog'
+          - 'say ./internal/chatlet TestAReanchor|TestWhat|TestATrimmed|TestNothing|TestALogThatIsBack|TestARoomThatALonger|TestARow|TestARecord|TestAWrite 1'
+          - 'lint ./internal/statelog/... ./internal/chatlet/... ./internal/engine'
+          - 'seeds 13000000-13000250'
+          - 'seeds 14000000-14000250'
+          - 'brk v51-undecided-hides 14000000-14000250'
+          - 'brk v59-parted-unheeded 14000000-14000250'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 2c841d4ff23c36ba0785dc13d226d42488628f26
+          ref: b5d42883243bbeefd33b9746beb83358738a2e02
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
