@@ -950,10 +950,13 @@ type Engine struct {
 	// modules is the packages of the company's modules ([Engine.Modules]), programs
 	// the host that runs the programs in them, made as it is first needed, and
 	// preparing what readies the company's next questions ahead of them: those
-	// programs, compiled (moduleprograms.go), and the image of Ask Crewlet's box.
+	// programs, compiled (moduleprograms.go), and Ask Crewlet's box: its image, and in the
+	// cluster the box itself (questionpods.go).
 	modules   *modulekeep.Packages
 	programs  func() programHost
 	preparing sync.WaitGroup
+	// questionPods keeps a box in the cluster ready for the next question to Ask Crewlet.
+	questionPods *questionPods
 
 	// uploads is this node's artifact upload and publish pipeline, built on
 	// first use (artifactupload.go).
@@ -2090,6 +2093,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// nil channel would block every send forever on the apply loop.
 		directoryNudge: make(chan struct{}, 1),
 	}
+	e.questionPods = newQuestionPods(e)
 	e.nextStart, e.hasParent = opts.NextStart, opts.HasParent
 	e.goesDown, e.closes = opts.GoesDown, opts.Closes
 	e.settingsFile, e.askedMode, e.nodeLog = opts.SettingsFile, opts.AskedMode, opts.Log
