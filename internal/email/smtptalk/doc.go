@@ -40,8 +40,7 @@
 // forbids a server that the whole world writes to. SMTPUTF8 is not offered, since
 // mailtext reads no such address, and neither are CHUNKING, AUTH and EXPN; the answer to
 // VRFY is 252. Nothing is relayed unless the door takes the recipient. Behind STARTTLS
-// nothing counts that was said in the clear, except towards the limits, and a command
-// that came along with it ends the talk.
+// nothing counts that was said in the clear, except towards the limits.
 //
 // A message has one line on top that this server wrote, Received (RFC 5321 section 4.4).
 // Everything under it is the stranger's, so a message that begins with a space or a tab,
@@ -49,25 +48,25 @@
 // stop a message that goes round in circles counts those lines with mailtext, the one
 // reader of header lines; RFC 5321 section 6.3 names 100 as the number.
 //
-// # Who does not speak SMTP
+// # Who does not listen
 //
 // Many a web server sends a request to an address that a stranger names, with words of the
 // stranger's in it, and such words can be a whole talk. The message would come from that
 // server, which SPF lets speak for its domains. So a talk ends at a first line that is no
 // command of SMTP, as Postfix ends it at those of HTTP (smtpd_forbidden_commands). It also
 // ends where more comes behind EHLO, HELO, STARTTLS or DATA before that has its answer, as
-// with Postfix and Exim (smtpd_forbid_unauth_pipelining, smtp_enforce_sync): a talk that was
-// written down beforehand waits for none. That is watched for a moment only, so what a slow
-// network brings later is not noticed.
+// with Postfix and Exim (smtpd_forbid_unauth_pipelining, smtp_enforce_sync). A talk that was
+// written down beforehand waits for no answer, and what comes along with STARTTLS may have
+// been put there by somebody between the two servers (CVE-2011-0411). That is watched for a
+// moment only, so what a slow network brings later is not noticed.
 //
 // # What a stranger may cost
 //
 // Every limit stands in limits.go with its reason. A client over one hears a 421 or a
 // 452, or a 552 where its message is too large and a 501 where its name is too long. It
 // hears nothing only where nothing can be said, which is in the middle of a handshake, and
-// where it does not take its answers.
-// A server that stops says 421 where it waits for a client, and 451 to a client that
-// waits for the door.
+// where it does not take its answers. A server that stops says 421 where it waits for a
+// client, and 451 to a client that waits for the door.
 //
 // The pace of a message is Postfix's (smtpd_min_data_rate). A client has three minutes to
 // be silent in, spends them by waiting and earns them by sending, so one that stumbles is

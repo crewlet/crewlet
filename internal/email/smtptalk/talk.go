@@ -66,7 +66,7 @@ func (t *talk) say(code int, enhanced, text string) error {
 	return t.send(replyLine(code, enhanced, text))
 }
 
-// answer sends what the door said.
+// answer sends what the door said, or what is said in its place.
 func (t *talk) answer(a Answer) error {
 	if err := t.say(a.Code, a.Enhanced, a.Text); err != nil {
 		return err

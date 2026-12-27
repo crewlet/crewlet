@@ -187,7 +187,7 @@ func (c *client) deliver(ctx context.Context, d Delivery) error {
 		return err
 	}
 	if !c.say(".", messageTime) {
-		return nil // a write that fails has left something of the end behind
+		return nil // the end did not go out whole, so nobody has the message
 	}
 	// From here on the other server may have the message, whatever goes wrong.
 	c.result.Outcome = Unsure
