@@ -124,7 +124,9 @@ broker's. A log whose clock cannot be read is neither published nor purged that
 tick, as when its state cannot be. The last record a trim removes and the first it
 leaves are read beforehand and their instants published, so that a node which ends there can tell
 whether the removed one was [its own](#re-anchoring-a-recreated-or-restored-log). One that can't be read
-blocks that log's trim under `age_floor`. Where the log answers those but not how old its
+blocks that log's trim under `age_floor`. **The newest record always stays**, however old it is, on every
+log but the usage log: without any record, nothing would show whether the log is still the one that a node's
+rows are of. Where the log answers those but not how old its
 records are, `age_floor` is unreadable and blocks the trim, with the broker's
 answer in the term. So it is on a strict log whose stream leader lost records, a
 file of its disk gone or damaged, where the window begins: a purge there would

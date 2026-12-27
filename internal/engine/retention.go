@@ -1224,10 +1224,18 @@ func edgeAt(ctx context.Context, log *jetstream.DomainLog, domain statelog.Domai
 // of it for the point they permit. ONE IT CANNOT READ BLOCKS as the age term, published like
 // any block: a purge whose row did not say it would hide a restored log from the rows it was
 // trimmed past.
+//
+// THE NEWEST RECORD STAYS: it alone shows whether the log is still the one some rows were of, and
+// what the row says of it is held to the first record left. The applied term keeps it as a rule.
+// Right after a restore from an older copy the register's positions can stand past the log's end,
+// and every record left be older than the age.
 func decideTrim(in statelog.TrimInputs, ends statelog.LogEnds,
 	find func(to uint64) (trimEdge, error)) (statelog.TrimDecision, trimEdge) {
 
 	decision := statelog.Trim(in.Terms())
+	if decision.To > ends.Last {
+		decision.To = max(ends.First, ends.Last)
+	}
 	if !removes(decision, ends) {
 		return decision, trimEdge{}
 	}

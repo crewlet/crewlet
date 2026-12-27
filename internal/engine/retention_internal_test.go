@@ -782,6 +782,27 @@ func TestATickThatCannotFindWhatItRemovesIsBlocked(t *testing.T) {
 	}
 }
 
+// THE NEWEST RECORD STAYS, also right after a restore from an older copy, when every
+// position on the register stands past the log's end and every record there is older than the age.
+//
+// Mutation: remove what the terms permit.
+func TestATrimLeavesTheNewestRecord(t *testing.T) {
+	t.Parallel()
+	in := statelog.TrimInputs{CountedReadable: true, HoldsReadable: true, AgeFloor: 6, HasBackupFloor: true, BackupFloor: 90,
+		Counted: []statelog.NodePosition{{NodeID: "node-a", Seq: 90}}, LogEnd: 5}
+	if permitted := statelog.Trim(in.Terms()); permitted.Blocked() || permitted.To != 6 {
+		t.Fatalf("the premise: the terms permit removing below %d (%s: %s), want 6, which is all of it",
+			permitted.To, permitted.BlockedBy, permitted.Detail)
+	}
+	at := func(to uint64) (trimEdge, error) { return trimEdge{removed: time.Unix(int64(to), 0)}, nil }
+	if d, edge := decideTrim(in, statelog.LogEnds{First: 1, Last: 5}, at); d.To != 5 || edge.removed.Unix() != 5 {
+		t.Errorf("it removes below %d, and names the edge at %d; want 5, which stays", d.To, edge.removed.Unix())
+	}
+	if d, _ := decideTrim(in, statelog.LogEnds{First: 5, Last: 5}, at); removes(d, statelog.LogEnds{First: 5, Last: 5}) {
+		t.Errorf("it removes below %d of a log that holds one record at 5", d.To)
+	}
+}
+
 // WHAT A TRIM SAYS IT REMOVED LAST is the one record right below where it leaves the log, beside the one it leaves there,
 // and nothing where the broker holds none: the one before it isn't what rows that end there read, and named in its place
 // would stop them. A log that claims no identity keeps the newest there is, whichever sequence it has.
