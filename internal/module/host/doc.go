@@ -94,6 +94,10 @@
 // the idle worker used least recently is ended. One without a run for [limits].idle is
 // ended whether there is or not.
 //
+// A compile stands in the same queue, for [compileRoom] or, on a node that keeps less,
+// for the whole line. What comes after it waits until it has that, and on such a node
+// until it is done.
+//
 // A run's cap is on its WebAssembly memory. A program's tables, its call stack and what
 // the runtime holds for it are outside that, so the kernel holds the process as a whole
 // (RLIMIT_AS, on Linux) to what it had mapped once loaded, the caps of the runs it may

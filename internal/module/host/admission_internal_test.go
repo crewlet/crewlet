@@ -130,6 +130,34 @@ func TestTheLeastRecentlyUsedWorkerGoes(t *testing.T) {
 	}
 }
 
+// WHAT WAITS FOR MEMORY IS NOT PASSED OVER, or smaller ones would go past it forever. On a
+// node that keeps the least, a compile takes the whole line, and what came after it waits
+// until it is done.
+func TestACompileIsNotPassedOver(t *testing.T) {
+	h := New(Config{Dir: programs, Memory: 1})
+	take := func(room int64) *ticket {
+		c := &ticket{room: room, turn: make(chan struct{})}
+		go func() {
+			if err := h.take(t.Context(), c); err != nil {
+				t.Error(err)
+			}
+		}()
+		return c
+	}
+	before := take(1)
+	<-before.turn
+	compile := take(h.limits.compile)
+	h.queued(t, 1)
+	after := take(1)
+	h.queued(t, 2)
+	h.leave(before)
+	<-compile.turn
+	h.queued(t, 1)
+	h.leave(compile)
+	<-after.turn
+	h.leave(after)
+}
+
 // MEMORY IS GIVEN OUT AGAIN ONCE IT IS FREE, not as soon as the worker that holds it is
 // told to end. No second worker is ended for it meanwhile.
 func TestAWorkerThatIsLeavingHoldsItsMemory(t *testing.T) {
