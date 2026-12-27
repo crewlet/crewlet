@@ -1150,9 +1150,14 @@ func (in ReanchorInputs) Case() (ReanchorCase, uint64, error) {
 			}
 		}
 	}
-	// ROWS BELOW THE LOG'S FIRST RECORD are not promised what it may have removed.
+	// ROWS BELOW THE LOG'S FIRST RECORD are not promised what it may have removed, and those right below it not
+	// that they agree with it: only the trim's row can say that ([TrimWord]).
 	holds := "on the record the checkpoint names. It still holds every record the rows are missing"
-	if !Replayable(in.Position, in.FirstSeq) {
+	if in.Position > 0 && in.Position+1 == in.FirstSeq {
+		holds = fmt.Sprintf("but starts at %d, right above it, so it no longer shows whether the two agree up to there. "+
+			"The node asks the trim's row that, and logs `statelog_checkpoint_unverified` where it doesn't say. What came "+
+			"after is all on the log", in.FirstSeq)
+	} else if !Replayable(in.Position, in.FirstSeq) {
 		holds = fmt.Sprintf("but starts at %d, past the next record. It may no longer hold every record "+
 			"the rows are missing, and a reanchor brings none of them back", in.FirstSeq)
 	}

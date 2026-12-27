@@ -1839,6 +1839,7 @@ func (s *stateLog) verifyCheckpoint(ctx context.Context, domain string, v checkp
 		log.WarnContext(ctx, "statelog_checkpoint_unverified",
 			"node", s.nodeID, "domain", domain, "error", err.Error(),
 			"detail", "the record at this node's checkpoint could not be read, "+
+				"or, where a trim removed it, what the trim's row says of it, "+
 				"or a divergence found there could not be recorded in this "+
 				"node's database; the applier asks again before it applies "+
 				"past the checkpoint, and so does every heartbeat")

@@ -103,6 +103,9 @@ func TestANodeRightBelowATrimReadsOnFromItsOwnRecord(t *testing.T) {
 			}
 			w.floorDown = tc.down
 			b.build()
+			if tc.first == 5 && !tc.down {
+				b.staysOutUnasked("starts at 5, right above it, so it no longer shows whether the two agree up to there")
+			}
 			if tc.first == 5 && tc.down {
 				ctx, cancel := context.WithCancel(t.Context())
 				asked := 0

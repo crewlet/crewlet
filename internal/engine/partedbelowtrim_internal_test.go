@@ -136,6 +136,10 @@ func TestANodeRightBelowATrimIsHeldToWhatItTook(t *testing.T) {
 			for _, line := range logs.records(t)[from:] {
 				if line["msg"] == "statelog_checkpoint_unverified" && line["stream"] == running.spec.Name {
 					said++
+					if detail, _ := line["detail"].(string); !strings.Contains(detail, "If another data node was up throughout, "+
+						"take its snapshot to be sure: stop this node, "+statelog.MoveAside) {
+						t.Errorf("it says %q, want what settles it", detail)
+					}
 				}
 			}
 			if want := map[bool]int{true: 1}[tc.silent]; said != want {

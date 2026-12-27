@@ -1164,7 +1164,7 @@ func (r *Runner) checkCheckpoint(ctx context.Context) (checkpointCheck, *diverge
 }
 
 // sayUntold says once that rows ending at at couldn't be compared with the log, which
-// starts right above them: the trim's row names no record there. They go on.
+// starts right above them: no row of the trim's names the record there. They go on.
 func (r *Runner) sayUntold(ctx context.Context, at Position) {
 	r.mu.Lock()
 	said := r.untold == at
@@ -1175,10 +1175,12 @@ func (r *Runner) sayUntold(ctx context.Context, at Position) {
 	}
 	r.logger.WarnContext(ctx, "statelog_checkpoint_unverified", "domain", r.domain.Name(), "stream", r.spec.Name,
 		"checkpoint", at.Seq,
-		"detail", "the trim removed the record this node's rows end at, and its row doesn't say which record "+
+		"detail", "the trim removed the record this node's rows end at, and no row of it says which record "+
 			"that was, so this node can't tell whether it's the one its rows applied. If the broker was "+
 			"restored from an older copy while this node was away, its rows may lack records that were "+
-			"written and trimmed since. It goes on")
+			"written and trimmed since. It goes on. If another data node was up throughout, take its "+
+			"snapshot to be sure: stop this node, "+MoveAside+" and start it again, which gives up what "+
+			"only its rows hold")
 }
 
 // CheckpointDiverged reports whether log is, at checkpoint cp, ANOTHER history than

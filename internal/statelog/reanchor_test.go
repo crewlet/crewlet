@@ -670,6 +670,29 @@ func TestADomainClaimingNoIdentityIsNotHeldToTheFleetGuards(t *testing.T) {
 	}
 }
 
+// ROWS THAT END RIGHT BELOW THE LOG ARE PROMISED NOTHING ABOUT THE RECORD THEY END AT, which only the trim's row can
+// tell, though there's nothing to re-anchor. Those the log still holds, and those that end further down, are told as before.
+//
+// Mutation: say that the log holds all these rows miss.
+func TestRowsRightBelowTheLogArePromisedNothing(t *testing.T) {
+	t.Parallel()
+	const all, open = "It still holds every record the rows are missing", "no longer shows whether the two agree up to there"
+	for first, want := range map[uint64]string{1: all, 60: all, 61: open, 62: "may no longer hold every record"} {
+		in := reanchorInputs()
+		in.KeyedTo, in.FirstSeq, in.Position, in.LastSeq = in.StreamCreatedAt, first, 60, 70
+		in.ClaimsIdentity = first <= 61 // where it does, rows further down are the passed case
+		_, _, err := in.Case()
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("over a log from %d rows that end at 60 are told %v, want %q", first, err, want)
+			continue
+		}
+		if said := err.Error(); strings.Contains(said, all) != (want == all) ||
+			strings.Contains(said, "logs `statelog_checkpoint_unverified` where it doesn't say") != (want == open) {
+			t.Errorf("over a log from %d rows that end at 60 are told %q", first, said)
+		}
+	}
+}
+
 // WAITING IS SAID ONLY WHERE IT HELPS, on a log each node re-anchors for itself too: a damaged row of the trim's stays.
 //
 // Mutation: ask for another try whatever kept it from being read.
