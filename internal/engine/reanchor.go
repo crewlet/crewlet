@@ -284,6 +284,10 @@ func (e *Engine) reanchorInputs(ctx context.Context, running *runningLog) (state
 // ([Engine.ReanchorStatusWithin]).
 var errTimeUp = errors.New("engine: the time was up before the log was read")
 
+// errRemovedUnstated is a trim's row that can be read and doesn't say what the trim removed of the live log
+// ([statelog.Removed.Unstated]). The next trim writes one that does.
+var errRemovedUnstated = errors.New("engine: the trim's row doesn't say what it removed of this log")
+
 // walkUntil runs walk, whose time goes with a log's length, until by, zero for as long as it
 // takes: [errTimeUp] where that was too short.
 func walkUntil(ctx context.Context, by time.Time, walk func(context.Context) error) error {
@@ -375,8 +379,13 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		case which == statelog.ReanchorRecreated && !in.KeyedTo.IsZero():
 			name := running.domain.Name()
 			gone, floorErr := readFloorsOf(ctx, s.fleet, []string{name}).removed(name, stats.CreatedAt, stats.LastSeq)
-			in.LacksUnread = stats.FirstSeq > 1 && (floorErr != nil || gone.Unstated)
-			in.Lacks = !in.LacksUnread && lacksRemoved(running.domain, rowsOn(checkpoint, stats),
+			if floorErr == nil && gone.Unstated {
+				floorErr = errRemovedUnstated
+			}
+			if stats.FirstSeq > 1 {
+				in.LacksUnread = floorErr
+			}
+			in.Lacks = in.LacksUnread == nil && lacksRemoved(running.domain, rowsOn(checkpoint, stats),
 				stats.FirstSeq, gone, time.Now())
 			in.RemovedAt = gone.NewestAt
 			in.LacksSince = stats.CreatedAt
@@ -388,7 +397,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 					"from there", stream)
 			}
 			in.Start, in.LacksSince = from.start, checkpoint.NewestAt
-			in.Lacks, in.LacksUnread, in.RemovedAt = from.lacks, fromErr != nil, from.removedAt
+			in.Lacks, in.LacksUnread, in.RemovedAt = from.lacks, fromErr, from.removedAt
 		}
 		return in, nil
 	}
@@ -404,7 +413,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	// A FLOOR SHOWS A GENERATION WHOSE RECORD THE TRIM REMOVED, so one that can't be read
 	// leaves open whether the next number is free.
 	floor, published, floorErr := readFloorsOf(ctx, c.log.fleet, []string{domain}).row(domain)
-	in.FloorUnread = floorErr != nil
+	in.FloorUnread = floorErr
 	if floorErr == nil && published {
 		in.Trim = trimOf(floor, stats, self)
 	}

@@ -379,11 +379,12 @@ type fleetWorld struct {
 	// register no more: their rows there stay as they were.
 	floor fleetStands
 	quiet map[string]bool
-	// floorBy published it, floors is every one before, floorUnread that a verb can't read it, and
+	// floorBy published it, floors is every one before, floorUnread why a verb can't read it, and
 	// floorStays that a restore of the log leaves it: a whole broker's brings back that of the copy.
-	floorBy                 string
-	floors                  []fleetFloor
-	floorUnread, floorStays bool
+	floorBy     string
+	floors      []fleetFloor
+	floorUnread error
+	floorStays  bool
 	// floorSilent is a trim whose row doesn't say which record it removed last, and floorDown a store
 	// that can't be asked.
 	floorSilent, floorDown bool
@@ -1032,11 +1033,11 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		}
 	}
 	in.FloorUnread = w.floorUnread
-	if w.floorBy != "" && !w.floorUnread && sameLog(w.floor.created, created) && w.floor.seq+1 >= first {
+	if w.floorBy != "" && w.floorUnread == nil && sameLog(w.floor.created, created) && w.floor.seq+1 >= first {
 		in.Trim = statelog.TrimmedAt{Known: true, Generation: w.floor.gen, Own: w.floorBy == n.id,
 			Before: w.floor.seq > last, Floor: w.floor.seq}
 	}
-	floorPast := w.floorBy != "" && !w.floorUnread && past.passed(w.floor)
+	floorPast := w.floorBy != "" && w.floorUnread == nil && past.passed(w.floor)
 	if floorPast && w.floorBy != n.id {
 		candidates = append(candidates, w.floorBy)
 	}

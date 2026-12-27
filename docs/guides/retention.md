@@ -506,7 +506,8 @@ There are two ways a floor cannot be read:
   filed under one domain's key and names another. Only that domain refuses, and
   the refusal (on the trim's `retention_trim_failed` line and on every write it
   refuses) names the key and the bucket, and says it clears once the key is
-  removed, not when coordination answers. The remedy is to remove the key; the next
+  removed, not when coordination answers. `crewlet retention reanchor` sends you
+  here too, where it can't say which node can still be evicted. The remedy is to remove the key; the next
   trim tick publishes the floor afresh from what every node has applied. On an
   external NATS cluster (`stream.type: nats`) that is
   `nats kv purge crewlet_statelog_positions floor.<domain>`, and so it is on an

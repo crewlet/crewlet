@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -192,7 +193,7 @@ func TestAGenerationNothingSpeaksForIsAskedAbout(t *testing.T) {
 		floor func(w *fleetWorld)
 		says  string
 	}{
-		"the floor can't be read":       {func(w *fleetWorld) { w.floorUnread = true }, "doesn't say which generation"},
+		"the floor can't be read":       {func(w *fleetWorld) { w.floorUnread = coord.ErrUnavailable }, "doesn't say which generation"},
 		"the floor is gone":             {func(w *fleetWorld) { w.floorBy = "" }, "doesn't say which generation"},
 		"another node stood in a later": {func(w *fleetWorld) { w.floorBy, w.floor.gen = "z", 2 }, "generation 2 stood by then"},
 	} {

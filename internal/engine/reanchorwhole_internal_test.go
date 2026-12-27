@@ -198,6 +198,7 @@ func TestALogThatThisNodeNeverReadCountsOnceAPeerReanchoredIt(t *testing.T) {
 	}
 	const named, force = "node-b already re-anchored ", "a trim may take the next record they would read"
 	doubt := "The floor that the trim published of " + tracker.spec.Name + " couldn't be read"
+	removeIt := "The trim's row for " + tracker.spec.Name + " is damaged and stays so until its key is removed"
 	cantRead := func(domain string) func() { return func() { front.unread.Store(&domain) } }
 	for _, step := range []struct {
 		what              string
@@ -226,9 +227,10 @@ func TestALogThatThisNodeNeverReadCountsOnceAPeerReanchoredIt(t *testing.T) {
 		view, err := e.ReanchorStatus(t.Context(), pages.spec.Name)
 		if err != nil || strings.Contains(view.Splitting, named+tracker.spec.Name) != step.says ||
 			strings.Contains(view.Splitting, force) != step.past || !step.says && view.Splitting != "" ||
-			strings.Contains(view.Splitting, doubt) != step.blind {
+			strings.Contains(view.Splitting, doubt) != step.blind || strings.Contains(view.Splitting, removeIt) != step.blind ||
+			strings.Contains(view.Splitting, "in a minute") {
 			t.Errorf("once %s the status of the pages' log says %q (%v), want node-b named: %v, the force flag: %v, "+
-				"and the floor's doubt: %v", step.what, view.Splitting, err, step.says, step.past, step.blind)
+				"and the floor's doubt with what ends it: %v", step.what, view.Splitting, err, step.says, step.past, step.blind)
 		}
 	}
 	// NOR IS IT LEFT OUT WHERE THERE IS NOTHING TO RE-ANCHOR on the log asked about, a peer having done so: what says

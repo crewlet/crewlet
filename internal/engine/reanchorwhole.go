@@ -76,7 +76,9 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 				Behind: c.log.aheadOf(rows, peer, created), Level: stands.level, Deleted: stands.deleted,
 				Trimmed: rebuilt.Trimmed || shut && (rebuilt.Out != "" || !slices.Contains(but, peer)),
 				OffLog:  leftBehindBy(stats, stance, other.runner.Diverged())}
-			elsewhere.FloorUnread = unfloored && !slices.Contains(but, peer) && !elsewhere.Trimmed && !elsewhere.OffLog
+			if !slices.Contains(but, peer) && !elsewhere.Trimmed && !elsewhere.OffLog {
+				elsewhere.FloorUnread = unfloored
+			}
 			out = append(out, elsewhere)
 		}
 	}
@@ -215,24 +217,24 @@ func peerHoldsPast(ctx context.Context, on *runningLog, rows []coord.NodePositio
 // shutBelow is whether running's log, as log has it, takes no eviction from the rows at stance, an empty database's
 // among them: it begins past the next record they would read, or a trim may take that one. There it does take one of
 // the nodes in but, of whom it still holds a word ([statelog.ReanchorInputs]). A floor that can't be read says neither,
-// which is unfloored: -force isn't offered then, and what the other logs say is still told.
+// and unfloored is why: -force isn't offered then, and what the other logs say is still told.
 func (s *stateLog) shutBelow(ctx context.Context, running *runningLog, log jetstream.LogStats,
-	stance statelog.Stance) (shut, unfloored bool, but []string, err error) {
+	stance statelog.Stance) (shut bool, unfloored error, but []string, err error) {
 
 	if !stance.KeyedTo.IsZero() && !sameStream(stance.KeyedTo, log.CreatedAt) {
-		return false, false, nil, nil
+		return false, nil, nil, nil
 	}
 	if !statelog.Replayable(stance.At.Seq, log.FirstSeq) {
-		return true, false, nil, nil
+		return true, nil, nil, nil
 	}
 	name := running.domain.Name()
 	floor, published, floorErr := readFloorsOf(ctx, s.fleet, []string{name}).row(name)
 	if floorErr == nil && (!published ||
 		trimOf(floor, log, s.nodeID).Evicts(stance.At.Generation, stance.At.Seq, log.FirstSeq)) {
-		return false, false, nil, nil
+		return false, nil, nil, nil
 	}
 	but, err = s.gatedOn(ctx, running)
-	return floorErr == nil, floorErr != nil, but, err
+	return floorErr == nil, floorErr, but, err
 }
 
 // leftBehindBy is whether a restore left the log behind the rows at stance

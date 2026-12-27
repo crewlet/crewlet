@@ -313,7 +313,7 @@ func TestANodeBackOnARebuiltUsageLogKeepsItsRowsWhereNothingWasLost(t *testing.T
 	if err := back.Fleet.PutFloor(t.Context(), row); err != nil {
 		t.Fatalf("publish a floor that names no stream: %v", err)
 	}
-	if in, err := e.reanchorInputs(t.Context(), running); err != nil || !in.LacksUnread || in.Lacks {
+	if in, err := e.reanchorInputs(t.Context(), running); err != nil || in.LacksUnread == nil || in.Lacks {
 		t.Errorf("under a trim that has not said, a reanchor reads lacking %v, unread %v (%v), want unread alone",
 			in.Lacks, in.LacksUnread, err)
 	}
