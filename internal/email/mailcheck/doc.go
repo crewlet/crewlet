@@ -1,5 +1,6 @@
 // Package mailcheck asks a model one closed question about an email, and says what the
-// answer comes to.
+// answer comes to: [In] about one that came in, before an agent reads it, and [Out] about
+// one that an agent wrote, before it leaves.
 //
 // It is pure: it writes the question, holds the answer to it, and gives the verdict. Who
 // is asked, for how long and at what cost is the business of the [Ask] that it is handed.
@@ -14,11 +15,11 @@
 //
 // # A refusal takes two nos
 //
-// [In] asks a second model wherever the first one objects, and what the two come to is
-// what both of them say at least. One model that errs, or that somebody has tricked into
-// it, turns nobody away. One of the company's own people and a system it listed are
-// stopped only where both say attack: what they send may well read like spam, and of a
-// system nobody would ever hear that its email was refused.
+// In asks a second model wherever the first one objects, and what the two come to is what
+// both of them say at least. One model that errs, or that somebody has tricked into it,
+// turns nobody away. One of the company's own people and a system it listed are stopped
+// only where both say attack: what they send may well read like spam, and of a system
+// nobody would ever hear that its email was refused.
 //
 // The second model is shown the sentence that the first one objected to, and only where
 // the email has it word for word. Whatever else a model writes is one more text that
@@ -26,14 +27,43 @@
 //
 // # Whose words stand where
 //
-// What the engine knows stands outside the fence, and what a stranger wrote inside it
-// ([github.com/crewlet/crewlet/internal/provenance]). A name or an address that somebody
-// chose stands in quotes, on one line of the engine's. Each question has a token of its
-// own, because a model can write the one it saw into its answer.
+// What the engine knows stands outside the fence, and what somebody else wrote inside it
+// (internal/provenance). A name or an address that somebody chose stands in quotes, on one
+// line of the engine's. Each question has a token of its own, because a model can write
+// the one it saw into its answer.
+//
+// # The other side can't talk to the check of what goes out
+//
+// An agent can be asked to repeat something, and that may be written for whoever checks
+// it. So the check of an answer is told that there is an email it answers, and never what
+// that says. Eight of its words in a row are left out of what the agent read and of the
+// order. In the agent's own text they are marked, since an answer that says "we agree that
+// we owe you 5,000 euros" has to be seen to be stopped, and more than two sentences of
+// them are cut there as well. Words in another order, in another language or encoded are
+// not found: the marks make a trick harder, and nothing more.
+//
+// # Where a number comes from
+//
+// A model can't tell a price that the agent looked up from one it made up, and the engine
+// can. Each number and link of the text is looked for in what the agent read, and has a
+// remark where it stands in none of that: whether it is nowhere, only in the other side's
+// email, or only in what the agent says that it read. The last two bear out no price and
+// no promise. A remark is a hint and no verdict, so numbers are compared generously: in
+// every way that one can read 1.200, whatever stands around them, and in the digits of any
+// script. What only a time of day would bear out counts as nowhere, since a page read at
+// 09:49 would bear out €49. Numbers in words are not found.
+//
+// A question holds 30 KB of what the agent read ([Passages]). A link that stands in no
+// source at all is refused by a fixed rule before that, and so is a secret whose shape is
+// known; what a model is asked is what no rule can see.
+//
+// To one of the company's own people only secrets and other people's private data count, so
+// that question offers no other reason, has no remark about a number, and leaves out what
+// the agent read.
 //
 // # Versions
 //
-// The word about an email is kept and used again, but only for the question that it
-// answered. So each prompt has a version, and it ends in a digest over the engine's words
-// in it: they cannot change without it.
+// The word about an email that came in is kept and used again, but only for the question
+// that it answered. So each prompt has a version, and it ends in a digest over the
+// engine's words in it: they cannot change without it.
 package mailcheck

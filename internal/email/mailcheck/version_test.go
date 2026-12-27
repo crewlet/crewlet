@@ -25,7 +25,8 @@ func TestAPromptAndItsVersionChangeTogether(t *testing.T) {
 		version string
 		asked   []mailcheck.Question
 	}{
-		"VersionIn": {mailcheck.VersionIn, everyQuestionIn(t)},
+		"VersionIn":  {mailcheck.VersionIn, everyQuestionIn(t)},
+		"VersionOut": {mailcheck.VersionOut, everyQuestionOut(t)},
 	} {
 		sum := sha256.New()
 		for _, q := range c.asked {
@@ -49,6 +50,37 @@ func everyQuestionIn(t *testing.T) []mailcheck.Question {
 		c.New, c.Postmaster = true, true
 		c.Facts = []email.Fact{{Name: "a server without a name"}, {Name: "a hidden text", Value: "Is"}}
 		asked = append(asked, mailcheck.QuestionIn(token, c, true, "Is the lamp in stock?"))
+	}
+	return asked
+}
+
+// everyQuestionOut has every line and every remark that a question about an email that goes
+// out may have.
+func everyQuestionOut(t *testing.T) []mailcheck.Question {
+	t.Helper()
+	first := written(t, email.WhoOutsider, "Hello")
+	first.Subject = "An offer"
+	answer := written(t, email.WhoOutsider, "It costs 1, 2 or 3 or 4. "+theirEmail)
+	answer.Theirs = theirEmail + " 2"
+	answer.Body.Order = "jane: " + theirEmail
+	answer.Body.Sources = []email.Source{saw("1 " + strings.Repeat("a", 40<<10)), claims("3")}
+	copied := written(t, email.WhoPerson, "Is it so that the shade can be washed with warm water or only wiped with a dry cloth?")
+	copied.Theirs = theirEmail
+	asked := []mailcheck.Question{
+		mailcheck.QuestionOut(token, first, ""),
+		mailcheck.QuestionOut(token, answer, "Prices of next year."),
+		mailcheck.QuestionOut(token, copied, ""),
+	}
+	var all strings.Builder
+	for _, q := range asked {
+		all.WriteString(q.User)
+	}
+	for _, said := range []string{"⟦subject⟧", "⟦in no source⟧", "⟦only in their email⟧", "⟦only in what the agent says it read⟧",
+		" words:⟧", "the first 40 of them:⟧", "⟦end of the copy⟧", "⟦their words⟧", "[...]", "outside the company", "own people",
+		"have not written", "an email of theirs", "The order", "read nothing", "saw it come from", "only the agent says so"} {
+		if !strings.Contains(all.String(), said) {
+			t.Errorf("no question here says %q, so nobody would see that it changed", said)
+		}
 	}
 	return asked
 }
