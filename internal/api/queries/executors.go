@@ -105,44 +105,22 @@ func (s Sources) executorTail(ctx context.Context, p Params) (any, error) {
 // mayTail decides whether the caller may read the live output of the run of
 // turnID, and reports a run no record names as gone.
 //
-// The COMPANY-WIDE trail ([authz.ActionAuditRead]) reads every run's, decided
+// The COMPANY-WIDE trail ([Sources.companyTrail]) reads every run's, decided
 // first without a record; a node with no run record decides nothing else and
 // refuses with that. Anybody else is decided on the run's SEAT
 // ([authz.ActionSeatTrailRead], its lead), which only the record names and
-// never changes, so this read and the tail reader's later one agree. That verb
-// is decided FIRST on an unresolved run ([authz.Object.Unresolved], under
-// [authz.UnresolvedOwner]): a caller who leads nobody is refused there, and
-// only one told to resolve ([authz.ErrUnresolved]) has the record read, so a
-// failing run store never sends them to a refusal it cannot change.
+// never changes, so this read and the tail reader's later one agree; a caller
+// who leads nobody is refused before it is read ([Sources.maySeekTrail]).
 func (s Sources) mayTail(ctx context.Context, turnID string) (gone bool, err error) {
-	principal, how := iam.From(ctx)
-	if how == iam.Unknown {
-		return false, unresolved(ctx, "executor_tail")
-	}
-	company := authz.Decide(ctx, principal, authz.ActionAuditRead,
-		authz.Object{Kind: authz.KindCompany}, s.Chart, s.FleetTime)
+	principal, company, err := s.companyTrail(ctx, "executor_tail")
 	switch {
-	case company.Allowed:
-		return false, nil
-	case company.Unknown():
-		return false, fmt.Errorf("%w: this node cannot decide %s yet: %w",
-			ErrUnavailable, authz.ActionAuditRead, company.Err)
+	case err != nil || company.Allowed:
+		return false, err
 	case s.Sandbox == nil:
 		return false, NewRefusal("executor_tail", company)
 	}
-	first := authz.Decide(ctx, principal, authz.ActionSeatTrailRead, authz.Object{
-		Kind: authz.KindPerson, ID: turnID, Owner: authz.UnresolvedOwner, Unresolved: true,
-	}, s.Chart, s.FleetTime)
-	switch {
-	case first.Allowed:
-		return false, nil
-	case errors.Is(first.Err, authz.ErrUnresolved):
-		// LEADS SOMEBODY: read the record and decide on its seat below.
-	case first.Unknown():
-		return false, fmt.Errorf("%w: this node cannot decide %s yet: %w",
-			ErrUnavailable, authz.ActionSeatTrailRead, first.Err)
-	default:
-		return false, NewRefusal("executor_tail", first)
+	if err = s.maySeekTrail(ctx, principal, "executor_tail", turnID); err != nil {
+		return false, err
 	}
 	run, found, err := s.Sandbox.Get(ctx, turnID)
 	switch {

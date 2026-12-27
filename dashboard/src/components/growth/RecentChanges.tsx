@@ -67,6 +67,10 @@ export function stepWords(row: GrowthChangeRow, nameOf: (handle: string) => stri
   return step;
 }
 
+/** Whether a changed field held nothing before. */
+const isNew = (change: GrowthChangeField) =>
+  change.text ? !change.before_bytes : (change.before ?? "") === "";
+
 /** A changed field's value: money in its currency, a text (`text`, as it is called here) by its size, else as written. */
 function value(
   change: GrowthChangeField,
@@ -171,10 +175,11 @@ export function RecentChanges({
   product: string;
   /** Each account the product reaches, by ID: its name and currency. */
   accounts?: ReadonlyMap<string, CapAccount>;
-  /** An installed app's: every row is a call that asked an administrator, and its fields what the agent said in it. */
+  /** An installed app's: a field without a before is what the agent said, and no value that was set for the first time. */
   said?: boolean;
 }) {
   const index = useOrgIndex();
+  const text = said ? "a text" : undefined;
   // A seat by the name the chart gives it, or its handle for a seat no longer there.
   const nameOf = (handle: string) => index.byHandle.get(handle)?.name ?? handle;
   const [seen, setSeen] = useState<ReadonlyMap<string, GrowthChangeRow>>(new Map());
@@ -261,8 +266,10 @@ export function RecentChanges({
                 {row.changes.map((change) => (
                   <li key={change.field}>
                     {change.label || change.field}:{" "}
-                    {!said && <>{value(change, "before", currencyOf(row, accounts))} → </>}
-                    {value(change, "after", currencyOf(row, accounts), said ? "a text" : undefined)}
+                    {!(said && isNew(change)) && (
+                      <>{value(change, "before", currencyOf(row, accounts), text)} → </>
+                    )}
+                    {value(change, "after", currencyOf(row, accounts), text)}
                   </li>
                 ))}
               </ul>

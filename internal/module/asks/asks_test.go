@@ -242,18 +242,24 @@ func TestAModuleThatEndsTokensIsAgreedToForIt(t *testing.T) {
 // or that agents of a lower level have now, is asked about anew.
 func TestAToolIsAgreedToForWhoIsAsked(t *testing.T) {
 	t.Parallel()
+	const (
+		asked  = "    asks: {for: spend, to: refund it}\n"
+		chosen = "    by: program\n    asks: {for: spend}\n"
+	)
 	version := func(from, rest string, changed ...string) asks.Asks {
 		t.Helper()
+		if rest != chosen {
+			rest += "    post: https://api.robots.example.com/refunds\n"
+		}
 		d, err := module.Parse([]byte(strings.NewReplacer(changed...).Replace(moduletest.Robots) +
-			"\ntools:\n  refund:\n    about: Give it back.\n" + from + rest + "    post: https://api.robots.example.com/refunds\n"))
+			"\ntools:\n  refund:\n    about: Give it back.\n" + from + rest))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return asks.Of(d)
 	}
-	const asked = "    asks: {for: spend, to: refund it}\n"
 	now := version("    from: build\n", asked)
-	if tool := now.Tools[0]; !tool.Asks || tool.From != "Build" || !tool.Writes {
+	if tool := now.Tools[0]; tool.Asks != asks.AsksEach || tool.From != "Build" || !tool.Writes {
 		t.Errorf("it asks for %+v", tool)
 	}
 	for name, c := range map[string]struct {
@@ -262,6 +268,7 @@ func TestAToolIsAgreedToForWhoIsAsked(t *testing.T) {
 	}{
 		"as before":            {"    from: build\n", asked, false},
 		"asks nobody any more": {"    from: build\n", "", true},
+		"its program chooses":  {"    from: build\n", chosen, true},
 		"from a lower level":   {"    from: view\n", asked, true},
 		"from no level":        {"", asked, true},
 		"from a higher level":  {"    from: admin\n", asked, false},
@@ -272,6 +279,16 @@ func TestAToolIsAgreedToForWhoIsAsked(t *testing.T) {
 	}
 	if got := now.Beyond(version("    from: build\n", "")); !got.None() {
 		t.Errorf("one that asks from now on is asked about: %+v", got.Tools)
+	}
+	some := version("    from: build\n", chosen)
+	if got := some.Tools[0]; got.Asks != asks.AsksSome || !got.Writes {
+		t.Errorf("one whose program chooses asks for %+v", got)
+	}
+	if got := now.Beyond(some); !got.None() {
+		t.Errorf("one that asks about each from now on is asked about: %+v", got.Tools)
+	}
+	if got := version("    from: build\n", "").Beyond(some); len(got.Tools) != 1 {
+		t.Error("one that asks about none any more is not asked about")
 	}
 	// A LEVEL ADDED BEFORE THE OTHERS moves each of them up, and not who has the tool.
 	const first = "      - {value: view, "

@@ -84,8 +84,8 @@ type Request struct {
 // (internal/module).
 var Methods = []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}
 
-// check holds a request to its shape.
-func (r Request) check() error {
+// Check holds a request to its shape.
+func (r Request) Check() error {
 	switch {
 	case !slices.Contains(Methods, r.Method):
 		return Refusal("a request's method is one of " + words.Or(Methods))

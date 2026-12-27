@@ -76,7 +76,7 @@ func offeredTracker() modulesapi.Offer {
 		Box: []string{"TRACKER_TOKEN"}, Events: []moduleasks.Event{{Did: "Somebody commented", Told: []string{"Answer the comment."}, Wakes: []string{"a"}}}, Servers: []string{"tracker"},
 		Program: true, Accounts: true, Ends: true,
 		Tools: []moduleasks.Tool{{Name: "comment", About: "Comment on an issue.", Writes: true}, {Name: "find", About: "Search."},
-			{Name: "drop", About: "Delete a space.", Writes: true, Asks: true, From: "Admin"}},
+			{Name: "drop", About: "Delete a space.", Writes: true, Asks: moduleasks.AsksEach, From: "Admin"}},
 		Checks: []moduleasks.Check{{Name: "issue_state", About: "The state of an issue."}},
 		Atlas:  []moduleasks.AtlasPart{{Name: "sites", Label: "Sites", As: "acme"}}, Owns: []string{"domain"}}
 	return modulesapi.Offer{New: a, Module: modulesapi.Module{Name: "tracker", Title: "Acme Tracker", Summary: "Tracks.",

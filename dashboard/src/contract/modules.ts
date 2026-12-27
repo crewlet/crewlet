@@ -41,13 +41,15 @@ interface ModuleEvent {
   wakes: string[];
 }
 
+/** Which of a tool's calls an administrator allows first (`asks.Askings`): none, those its program says, or each. */
+type ModuleAsking = "" | "some" | "each";
+
 /** One tool an agent gets. */
 interface ModuleTool {
   name: string;
   about: string;
   writes: boolean;
-  /** Whether an administrator allows each call first. */
-  asks: boolean;
+  asks: ModuleAsking;
   /** What a person calls the least level that has it, empty where every agent does. */
   from: string;
 }

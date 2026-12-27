@@ -85,6 +85,7 @@ describe("the tabs", () => {
       tokens: "activity",
       turns: "activity",
       transcripts: "activity",
+      meets: "activity",
       memory: "activity",
       sessions: "activity",
       schedules: "settings",

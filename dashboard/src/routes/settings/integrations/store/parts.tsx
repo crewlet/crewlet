@@ -129,7 +129,13 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
           {asks.tools.map((t) => (
             <p key={t.name}>
               {t.about} {t.writes && <span className="t-caption">Makes changes.</span>}{" "}
-              {t.asks && <span className="t-caption">An administrator allows each call.</span>}{" "}
+              {t.asks && (
+                <span className="t-caption">
+                  {t.asks === "each"
+                    ? "An administrator allows each call."
+                    : "Its program says which calls an administrator allows first."}
+                </span>
+              )}{" "}
               {t.from && <span className="t-caption">Only from the access {t.from} up.</span>}
             </p>
           ))}

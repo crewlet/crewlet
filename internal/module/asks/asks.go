@@ -100,8 +100,8 @@ type Tool struct {
 	About  string `json:"about"`
 	Writes bool   `json:"writes"`
 
-	// Asks is whether an administrator allows each call first.
-	Asks bool `json:"asks"`
+	// Asks is which of its calls an administrator allows first.
+	Asks Asking `json:"asks"`
 
 	// From is what a person calls the least level that has it, and empty where every
 	// agent does. least is that level as the definition has it.
@@ -109,10 +109,52 @@ type Tool struct {
 	least string
 }
 
+// Asking is which of a tool's calls an administrator allows before they are made.
+type Asking string
+
+const (
+	// AsksNobody is a tool whose every call is made at once.
+	AsksNobody Asking = ""
+
+	// AsksSome is one whose program says of each call whether it is asked.
+	AsksSome Asking = "some"
+
+	// AsksEach is one that asks for every call.
+	AsksEach Asking = "each"
+)
+
+// Askings is every one, the fewer calls it holds back the earlier.
+var Askings = []Asking{AsksNobody, AsksSome, AsksEach}
+
+// Valid reports whether a is one this build knows.
+func (a Asking) Valid() bool { return slices.Contains(Askings, a) }
+
+// Said is a in a sentence, and empty where nobody is asked.
+func (a Asking) Said() string {
+	switch a {
+	case AsksSome:
+		return "Its program says which calls an administrator allows first."
+	case AsksEach:
+		return "An administrator allows each call."
+	}
+	return ""
+}
+
+// askingOf is which calls of t are held back.
+func askingOf(t module.Tool) Asking {
+	switch {
+	case t.Asks == nil:
+		return AsksNobody
+	case t.By == module.ByProgram:
+		return AsksSome
+	}
+	return AsksEach
+}
+
 // within reports whether every agent that has t could do as much with b, the tool of a
 // version with those levels. One they do not hold is below them all, as none is.
 func (t Tool) within(b Tool, levels []string) bool {
-	return b.Name == t.Name && (b.Writes || !t.Writes) && (t.Asks || !b.Asks) &&
+	return b.Name == t.Name && (b.Writes || !t.Writes) && slices.Index(Askings, t.Asks) >= slices.Index(Askings, b.Asks) &&
 		slices.Index(levels, t.least) >= slices.Index(levels, b.least)
 }
 
@@ -160,7 +202,7 @@ func Of(d *module.Definition) Asks {
 		a.levels = append(a.levels, l.Value)
 	}
 	for _, t := range d.Tools {
-		tool := Tool{Name: t.Name, About: t.About, Writes: t.Request.Writes, Asks: t.Asks != nil, least: t.From}
+		tool := Tool{Name: t.Name, About: t.About, Writes: t.Request.Writes, Asks: askingOf(t), least: t.From}
 		if t.From != "" {
 			tool.From = d.LevelLabel(t.From)
 		}
@@ -214,7 +256,7 @@ func (a Asks) Beyond(before Asks) Asks {
 		Box:     without(a.Box, before.Box, itself),
 		Events:  newEvents(a.Events, before.Events),
 		// ONE THAT READ BEFORE AND WRITES NOW is new, and not the reverse. So is one that
-		// asks nobody any more, and one that agents of a lower level have now.
+		// asks about fewer calls, and one that agents of a lower level have now.
 		Tools: slices.DeleteFunc(append([]Tool{}, a.Tools...), func(t Tool) bool {
 			return slices.ContainsFunc(before.Tools, func(b Tool) bool { return t.within(b, before.levels) })
 		}),
