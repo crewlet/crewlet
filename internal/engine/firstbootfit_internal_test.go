@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -123,7 +124,8 @@ func TestThePagesPrintTheCeilingsAFirstBootCreates(t *testing.T) {
 	order := []string{trackerLog, doclet.Domain{}.Name(), artifactsdomain.Domain{}.Name(),
 		artifactdata.Domain{}.Name(), codeLog, usage.Domain{}.Name(), iamdomain.Domain{}.Name(),
 		assistantdomain.Domain{}.Name(), chatlet.Domain{}.Name(), executordomain.Domain{}.Name(),
-		accessdomain.Domain{}.Name(), atlasdomain.Domain{}.Name(), advisordomain.Domain{}.Name()}
+		accessdomain.Domain{}.Name(), atlasdomain.Domain{}.Name(), advisordomain.Domain{}.Name(),
+		emaildomain.Domain{}.Name()}
 	var registered []string
 	for _, domain := range registeredDomains() {
 		registered = append(registered, domain.Name())

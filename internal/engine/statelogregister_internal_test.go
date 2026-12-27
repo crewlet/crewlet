@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -142,6 +143,9 @@ func TestABarrierDecisionIsExplicit(t *testing.T) {
 		// A BARRIER, for every strict log's reason: a read may ask for
 		// linearizable, though none does today.
 		advisordomain.Domain{}.Name(): true,
+		// A BARRIER: an email that this node's rows don't hold is asked for
+		// again on rows that hold the whole log.
+		emaildomain.Domain{}.Name(): true,
 	}
 	for name, want := range shipped {
 		if got, held := stated[name]; !held || got != want {
@@ -208,6 +212,9 @@ func TestEveryBarrierDeclaresItsReadModel(t *testing.T) {
 		// No read takes a barrier: the duty decides each write in its own
 		// snapshot and the page reads at session.
 		advisordomain.Domain{}.Name(): new(0),
+		// None a day that a seat makes: an email is asked for at linearizable
+		// only where this node's rows lack it.
+		emaildomain.Domain{}.Name(): new(0),
 	}
 	for _, entry := range register() {
 		name := entry.Domain.Name()
@@ -598,6 +605,7 @@ func TestTheRegisteredOrderIsTheDeclaredOrder(t *testing.T) {
 		accessdomain.Domain{}.Name(),
 		atlasdomain.Domain{}.Name(),
 		advisordomain.Domain{}.Name(),
+		emaildomain.Domain{}.Name(),
 	}
 	got := []string{}
 	for _, domain := range registeredDomains() {

@@ -40,6 +40,7 @@ import (
 	"github.com/crewlet/crewlet/internal/codesearch"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/eventfan"
@@ -278,6 +279,11 @@ type Engine struct {
 	// companykeys.go.
 	keyMint      ctxGate
 	personBlinds personBlinds
+
+	// emailKeysHeld are the company's keys for email once they were read, and emailMoves
+	// what the email applier tells of every commit. See emailregister.go.
+	emailKeysHeld atomic.Pointer[emaildomain.Keys]
+	emailMoves    emaildomain.Moves
 
 	// startedAt is when THIS engine was built, i.e. the node started; the API
 	// reports the same instant. Carried on the presence heartbeat so a peer

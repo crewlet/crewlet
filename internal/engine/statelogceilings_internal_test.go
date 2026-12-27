@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -120,6 +121,7 @@ func TestTheRetentionGuideStatesEveryLogsGateReserve(t *testing.T) {
 		accessdomain.Domain{}.Name():    "access",
 		atlasdomain.Domain{}.Name():     "atlas",
 		advisordomain.Domain{}.Name():   "advisor",
+		emaildomain.Domain{}.Name():     "email",
 	}
 	keys := streamKeys(t)
 	held := map[string]bool{}

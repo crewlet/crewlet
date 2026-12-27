@@ -656,8 +656,8 @@ func (e *Engine) startNativeCollector(ctx context.Context) {
 }
 
 // startCollectorOver starts the collector over n's estates and the core's
-// artifacts, assistant and executor estates ([objectEstatesFor]), and answers
-// why it did not.
+// artifacts, assistant, executor and email estates ([objectEstatesFor]), and
+// answers why it did not.
 //
 // A RUNTIME THAT OFFERS NO ESTATE IS REFUSED, NEVER SKIPPED: every published
 // runtime offers one per declaring domain, so none is a wiring mistake, and
@@ -668,7 +668,7 @@ func (e *Engine) startCollectorOver(ctx context.Context, n *native) error {
 		return nil
 	}
 	refs, err := collect.Sources(references.All, objectEstatesFor(n, e.ArtifactsReader(),
-		e.AssistantReader(), e.ExecutorReader())...)
+		e.AssistantReader(), e.ExecutorReader(), e.EmailLogReader())...)
 	if err != nil {
 		return err
 	}
