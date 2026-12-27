@@ -33,7 +33,7 @@ const signedFor = 48 * time.Hour
 // leaves out what a server on the way adds, such as Received.
 var signedLines = []string{
 	"From", "Sender", "Reply-To", "To", "Cc", "Subject", "Date", "Message-ID", "In-Reply-To", "References",
-	"Auto-Submitted", "MIME-Version", "Content-Type", "Content-Transfer-Encoding",
+	"Auto-Submitted", "MIME-Version", "Content-Type", "Content-Transfer-Encoding", "Content-Disposition",
 }
 
 // NewKey makes a signing key, as the text to keep.

@@ -7,6 +7,9 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"net/netip"
 	"regexp"
 	"strings"
@@ -109,8 +112,9 @@ func TestOurOwnProofAcceptsWhatWeSign(t *testing.T) {
 		if result.Proven != mailproof.Yes || result.Both != mailproof.Yes || result.Domain != "agents.example.com" {
 			t.Errorf("%s: %+v", name, result)
 		}
-		// From an address that the domain doesn't list, the signature alone proves it.
-		if result = proof(t, unlisted, signed); result.Proven != mailproof.Yes || result.Both != mailproof.No {
+		// From an address that the domain doesn't list, the signature alone proves it, and it
+		// is over every line that a reader goes by.
+		if result = proof(t, unlisted, signed); result.Proven != mailproof.Yes || result.Both != mailproof.No || len(result.Unproven) > 0 {
 			t.Errorf("%s from another address: %+v", name, result)
 		}
 	}
@@ -141,9 +145,8 @@ func TestASignatureHoldsForWhatWasSignedAlone(t *testing.T) {
 			t.Errorf("the line %s can be taken away", field.Name)
 		}
 	}
-	for _, name := range []string{"From", "Sender", "Reply-To", "To", "Cc", "Subject", "Date", "Message-ID", "In-Reply-To", "References",
-		"Auto-Submitted", "MIME-Version", "Content-Type", "Content-Transfer-Encoding"} {
-		more := name + ": x@evil.example\r\n"
+	for _, name := range append([]mailproof.Line{"from", "subject", "auto-submitted"}, mailproof.Lines...) {
+		more := string(name) + ": x@evil.example\r\n"
 		top, rest, _ := strings.Cut(signed, "\r\nFrom: ")
 		if holds(t, more+signed) || holds(t, top+"\r\n"+more+"From: "+rest) {
 			t.Errorf("a line %s can be put beside ours", name)
@@ -151,6 +154,41 @@ func TestASignatureHoldsForWhatWasSignedAlone(t *testing.T) {
 	}
 	if holds(t, strings.Replace(signed, "49", "94", 1)) || holds(t, signed+"One more line.\r\n") {
 		t.Error("the text can be changed")
+	}
+}
+
+// A SIGNATURE IS OVER THE BYTES AS THE STANDARD READS THEM, also where a line stands twice or
+// blanks and empty lines stand where nobody expects them.
+func TestASignatureHoldsForAnyMessage(t *testing.T) {
+	t.Parallel()
+	const header = "From: maya@agents.example.com\r\nTo: one@customer.example\r\nSubject:\r\n  Plan  B \t\r\nto: two@customer.example\r\n"
+	for _, body := range []string{
+		"", "\r\n", "\r\n\r\n\r\n", "text", "text\r\n", "text  \r\n \t \r\nmore\t\r\n\r\n", " \r\n\r\ntext\r\n \r\n", "\t text \t of  words\r\n",
+	} {
+		signed := string(sign(t, []byte(header+"\r\n"+body), time.Now()))
+		if !holds(t, signed) {
+			t.Errorf("the signature over the body %q doesn't hold", body)
+		}
+		for _, changed := range []string{
+			strings.Replace(signed, "one@", "six@", 1), strings.Replace(signed, "two@", "six@", 1), signed + "\r\nmore",
+		} {
+			if holds(t, changed) {
+				t.Errorf("with the body %q it holds for another message too", body)
+			}
+		}
+	}
+}
+
+// A SIGNATURE'S LINES ARE SHORT, since a server on the way may break a long one in the
+// middle of a word.
+func TestTheLinesOfASignatureAreShort(t *testing.T) {
+	t.Parallel()
+	signed := sign(t, compose(t, house, letter(email.KindAnswer), "Hello"), time.Now())
+	signature, _, _ := strings.Cut(string(signed), "\r\nFrom: ")
+	for line := range strings.SplitSeq(signature, "\r\n") {
+		if len(line) > 78 {
+			t.Errorf("a line has %d characters: %q", len(line), line)
+		}
 	}
 }
 
@@ -224,6 +262,10 @@ func TestAKeyIsNamedByItself(t *testing.T) {
 		record, err := mailout.KeyRecord(key.Public())
 		if err != nil || !strings.HasPrefix(record, "v=DKIM1; k=rsa; p=MII") {
 			t.Errorf("its entry is %q, %v", record, err)
+		}
+		der, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(record, "v=DKIM1; k=rsa; p="))
+		if sum := sha256.Sum256(der); err != nil || name != "crewlet-"+hex.EncodeToString(sum[:])[:8] {
+			t.Errorf("the name %q is not made of the key in the entry, %v", name, err)
 		}
 		names[name], records[record] = true, true
 	}
