@@ -17,6 +17,7 @@ var keptCases = []suiteCase{
 	{"TheListFindsWhatAFilterNames", theListFindsWhatAFilterNames},
 	{"AnErasedAddressIsNowhere", anErasedAddressIsNowhere},
 	{"ADeletionNamesSomething", aDeletionNamesSomething},
+	{"ACompanyWithoutEmailStillErases", aCompanyWithoutEmailStillErases},
 	{"AnEmailErasedInTheMiddleIsOver", anEmailErasedInTheMiddle},
 	{"AnAnswerOutlivesItsAgent", anAnswerOutlivesItsAgent},
 	{"WhatAGoneAgentLeavesComesToRest", whatAGoneAgentLeaves},
@@ -129,6 +130,24 @@ func aDeletionNamesSomething(w *world) {
 	w.is(in.ID, email.StateAccepted)
 	if n, err := w.book.Delete(w.Context(), email.Filter{Agent: "ben", Before: w.time()}); err != nil || n != 0 {
 		w.Errorf("nothing to delete: %d, %v", n, err)
+	}
+}
+
+// A company that has taken email out of its settings still has what came before, and erases it
+// as before: for somebody who asks for it, for its age, and for an agent that has gone. It has
+// no domain then, and nobody says how much room its emails have.
+func aCompanyWithoutEmailStillErases(w *world) {
+	w.taken(tom, "maya")
+	w.taken(eve, "maya")
+	w.taken(eve, "ben")
+	w.set(func(l *book.Limits) { l.Domain, l.Space = "", 0 })
+	for _, f := range []email.Filter{{Address: tom.Address}, {Agent: "ben", States: email.States}, {Before: w.time().Add(time.Second)}} {
+		if n, err := w.book.Delete(w.Context(), f); err != nil || n != 1 {
+			w.Errorf("%d emails went: %v", n, err)
+		}
+	}
+	if left := w.list(email.Filter{}); len(left) != 0 {
+		w.Errorf("%d emails are left", len(left))
 	}
 }
 

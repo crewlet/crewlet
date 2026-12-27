@@ -69,15 +69,15 @@ type decision func(v book.View, l book.Limits) (book.Change, error)
 //
 // NOBODY ARBITRATES A DECISION THAT WRITES NOTHING. This node's rows may lack the very
 // record it is about, and a delivery whose end finds no claim is made a second time.
-func (b *Book) settle(ctx context.Context, what string, body *File, make decision) error {
-	wrote, err := b.decide(ctx, what, body, make)
+func (b *Book) settle(ctx context.Context, by book.Verb, body *File, make decision) error {
+	wrote, err := b.decide(ctx, by, body, make)
 	if wrote || err != nil && !errors.Is(err, email.ErrLost) {
 		return err
 	}
 	if err = b.catchUp(ctx); err != nil {
 		return err
 	}
-	_, err = b.decide(ctx, what, body, make)
+	_, err = b.decide(ctx, by, body, make)
 	return err
 }
 
@@ -88,41 +88,43 @@ func (b *Book) settle(ctx context.Context, what string, body *File, make decisio
 // THE BODY IS STORED BEFORE THE RECORD THAT NAMES IT, and only once a decision asks for
 // it: most calls bring one that nothing is kept of. So the decision is made once without,
 // which writes nothing, and again when the file is safe.
-func (b *Book) decide(ctx context.Context, what string, body *File, make decision) (wrote bool, err error) {
+func (b *Book) decide(ctx context.Context, by book.Verb, body *File, make decision) (wrote bool, err error) {
 	keys, err := b.keys(ctx)
 	if err != nil {
 		return false, fmt.Errorf("emaildomain: get the company's keys for email: %w", err)
 	}
-	wrote, err = b.write(ctx, what, keys, nil, make)
+	wrote, err = b.write(ctx, by, keys, nil, make)
 	if !errors.Is(err, errNeedsFile) {
 		return wrote, err
 	}
 	if body == nil {
-		return false, fmt.Errorf("emaildomain: %s keeps a body, and its call brings none", what)
+		return false, fmt.Errorf("emaildomain: %s keeps a body, and its call brings none", by)
 	}
 	object, err := b.files.Keep(ctx, *body)
 	if err != nil {
 		return false, fmt.Errorf("emaildomain: store what an email says: %w", err)
 	}
-	return b.write(ctx, what, keys, &object, make)
+	return b.write(ctx, by, keys, &object, make)
 }
 
 // write decides on this node's rows and publishes the change where they were read. Whoever
 // comes second at the broker decides again, on rows that hold the first.
-func (b *Book) write(ctx context.Context, what string, keys *Keys, file *objstore.Object, make decision) (wrote bool, err error) {
+func (b *Book) write(ctx context.Context, by book.Verb, keys *Keys, file *objstore.Object, make decision) (wrote bool, err error) {
 	select {
 	case b.turn <- struct{}{}:
 		defer func() { <-b.turn }()
 	case <-ctx.Done():
 		return false, ctx.Err()
 	}
-	limits, err := b.limits(ctx)
-	if err != nil {
-		return false, err
+	var limits book.Limits
+	if by != book.VerbDelete { // which is held to none ([book.Delete])
+		if limits, err = b.limits(ctx); err != nil {
+			return false, err
+		}
 	}
 	// A FRESH ID FOR EACH DECISION. A call that is made again finds its own first one in
 	// the rows, which is what the book's states are for, and not in the ledger.
-	opID := statelog.NewOpID(time.Now(), "email-"+what)
+	opID := statelog.NewOpID(time.Now(), "email-"+string(by))
 	subject := BookSubject()
 	// besides is what a decision says beside the change it comes to, if any: that the step is
 	// over or somebody else's, or that a body has to be stored first. Neither is an error of
@@ -156,7 +158,7 @@ func (b *Book) write(ctx context.Context, what string, keys *Keys, file *objstor
 	case err != nil:
 		return false, err
 	case res.Outcome == statelog.OutcomeUnknown:
-		return wrote, fmt.Errorf("%w: %s", ErrUnsure, what)
+		return wrote, fmt.Errorf("%w: %s", ErrUnsure, by)
 	}
 	return wrote, besides
 }

@@ -467,10 +467,11 @@ func TestAnEmailNobodyCanVouchForIsNotTaken(t *testing.T) {
 }
 
 // WHAT AN EMAIL SAYS IS READ WHERE NOBODY CAN SAY WHAT THE LIMITS ARE, since it depends on
-// none. What does depend on them is refused, and never taken for a company without any.
+// none, and one is erased there. What does depend on them is refused, and never taken for a
+// company without any.
 //
-// Mutation: ask for the limits in Book.read, or pass over their error in Book.judge or
-// Book.write.
+// Mutation: ask for the limits in Book.read or for a deletion, or pass over their error in
+// Book.judge or Book.write.
 func TestWhatAnEmailSaysNeedsNoLimits(t *testing.T) {
 	t.Parallel()
 	n, _ := open(t)
@@ -498,6 +499,9 @@ func TestWhatAnEmailSaysNeedsNoLimits(t *testing.T) {
 	}
 	if got := len(n.payloads(t)); got != 1 {
 		t.Errorf("the log holds %d records, want the one email", got)
+	}
+	if gone, err := n.Delete(t.Context(), email.Filter{ID: in}); err != nil || gone != 1 {
+		t.Errorf("Delete: %d went, %v", gone, err)
 	}
 }
 

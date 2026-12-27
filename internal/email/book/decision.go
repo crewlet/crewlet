@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base32"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -32,7 +33,15 @@ func decide(v View, l Limits, by Verb) (*decision, error) {
 	if err := l.Validate(); err != nil {
 		return nil, err
 	}
-	return &decision{numbers: numbers{v: v, l: l}, by: by, from: map[uuid.UUID]email.State{}}, nil
+	if l.Domain == "" && slices.Contains([]Verb{VerbTake, VerbWrite, VerbClaim, VerbEnd}, by) {
+		// Each of them can write or try an email of ours, which has it in its addresses.
+		return nil, errors.New("book: Limits.Domain is not set: an email of ours needs what stands behind the @")
+	}
+	return begin(v, l, by), nil
+}
+
+func begin(v View, l Limits, by Verb) *decision {
+	return &decision{numbers: numbers{v: v, l: l}, by: by, from: map[uuid.UUID]email.State{}}
 }
 
 // change is what the decision comes to.

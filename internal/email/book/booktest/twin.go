@@ -298,7 +298,7 @@ func (b *twin) Used(context.Context) ([]email.Used, error) {
 func (b *twin) Delete(_ context.Context, f email.Filter) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	c, err := book.Delete(view{b}, b.limits(), f, b.named(f))
+	c, err := book.Delete(view{b}, f, b.named(f))
 	if err == nil {
 		view{b}.write(c, email.Body{})
 	}

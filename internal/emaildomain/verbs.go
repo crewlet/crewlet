@@ -42,7 +42,7 @@ func (b *Book) Take(ctx context.Context, a email.Arrival) (email.Standing, error
 		body.Original = &exactly{from: a.Original, left: a.Size}
 	}
 	var standing email.Standing
-	if _, err := b.decide(ctx, "take", &body, func(v book.View, l book.Limits) (change book.Change, err error) {
+	if _, err := b.decide(ctx, book.VerbTake, &body, func(v book.View, l book.Limits) (change book.Change, err error) {
 		change, standing, err = book.Take(v, l, a)
 		return change, err
 	}); err != nil {
@@ -91,7 +91,7 @@ func (b *Book) Returned(ctx context.Context, to mailtext.Address) (id uuid.UUID,
 // Write decides what becomes of an email an agent wrote.
 func (b *Book) Write(ctx context.Context, d email.Draft) (email.Standing, error) {
 	var standing email.Standing
-	if err := b.settle(ctx, "write", &File{Body: d.Body}, func(v book.View, l book.Limits) (change book.Change, err error) {
+	if err := b.settle(ctx, book.VerbWrite, &File{Body: d.Body}, func(v book.View, l book.Limits) (change book.Change, err error) {
 		change, standing, err = book.Write(v, l, d)
 		return change, err
 	}); err != nil {
@@ -119,7 +119,7 @@ func (b *Book) Await(ctx context.Context, id uuid.UUID) (email.Standing, error) 
 
 // Close ends the promise to answer an email.
 func (b *Book) Close(ctx context.Context, id uuid.UUID, noMail bool) error {
-	return b.settle(ctx, "close", nil, func(v book.View, l book.Limits) (book.Change, error) {
+	return b.settle(ctx, book.VerbClose, nil, func(v book.View, l book.Limits) (book.Change, error) {
 		return book.Close(v, l, id, noMail)
 	})
 }
@@ -141,7 +141,7 @@ func (b *Book) Due(ctx context.Context, r email.Ripe) (due []email.Message, err 
 // email, and one that lost for want of a record finds the email due when it looks next.
 func (b *Book) Claim(ctx context.Context, id uuid.UUID, by string) (email.Message, error) {
 	var claimed email.Message
-	if _, err := b.decide(ctx, "claim", nil, func(v book.View, l book.Limits) (change book.Change, err error) {
+	if _, err := b.decide(ctx, book.VerbClaim, nil, func(v book.View, l book.Limits) (change book.Change, err error) {
 		change, claimed, err = book.Claim(v, l, id, by)
 		return change, err
 	}); err != nil {
@@ -152,14 +152,14 @@ func (b *Book) Claim(ctx context.Context, id uuid.UUID, by string) (email.Messag
 
 // Ahead asks whether the last bytes of a delivery may go. Without a nil error they may not.
 func (b *Book) Ahead(ctx context.Context, id uuid.UUID, by string) error {
-	return b.settle(ctx, "ahead", nil, func(v book.View, l book.Limits) (book.Change, error) {
+	return b.settle(ctx, book.VerbAhead, nil, func(v book.View, l book.Limits) (book.Change, error) {
 		return book.Ahead(v, l, id, by)
 	})
 }
 
 // End says how a step ended.
 func (b *Book) End(ctx context.Context, id uuid.UUID, by string, o email.Outcome) error {
-	return b.settle(ctx, "end", nil, func(v book.View, l book.Limits) (book.Change, error) {
+	return b.settle(ctx, book.VerbEnd, nil, func(v book.View, l book.Limits) (book.Change, error) {
 		return book.End(v, l, id, by, o)
 	})
 }

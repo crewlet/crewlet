@@ -49,12 +49,12 @@ func (b *Book) Delete(ctx context.Context, f email.Filter) (int, error) {
 	gone := 0
 	for {
 		var named, dropped int
-		wrote, err := b.decide(ctx, "delete", nil, func(v book.View, l book.Limits) (book.Change, error) {
+		wrote, err := b.decide(ctx, book.VerbDelete, nil, func(v book.View, _ book.Limits) (book.Change, error) {
 			rows, err := v.(*view).named(f, deleteMost)
 			if err != nil {
 				return book.Change{}, err
 			}
-			change, err := book.Delete(v, l, f, rows)
+			change, err := book.Delete(v, f, rows)
 			named, dropped = len(rows), len(change.Gone)
 			return change, err
 		})

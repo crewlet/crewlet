@@ -43,15 +43,14 @@ var ErrNoFilter = errors.New("say which emails to delete: an address, an agent, 
 // still on its way then goes on without it, and one whose writer waits for a word gets it.
 // Each is deleted once it is at rest, and until then nobody finds it by the agent, whose
 // handle may be another's by now.
-func Delete(v View, l Limits, f email.Filter, rows []Row) (Change, error) {
+//
+// IT IS HELD TO NO LIMIT, so whoever has a right to be forgotten is, whatever a company has
+// done to its settings and also where nobody can say how much room there is.
+func Delete(v View, f email.Filter, rows []Row) (Change, error) {
 	if namesNothing(f) {
 		return Change{}, ErrNoFilter
 	}
-	d, err := decide(v, l, VerbDelete)
-	if err != nil {
-		return Change{}, err
-	}
-	but := f
+	d, but := begin(v, Limits{}, VerbDelete), f
 	but.Agent = ""
 	gone := namesNothing(but)
 	for _, r := range rows {
