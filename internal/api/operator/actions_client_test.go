@@ -397,6 +397,7 @@ func fullSurface(t *testing.T) *operator.Server {
 		Runs:   builtin.RunDeps{Desk: struct{ builtin.RunDesk }{}},
 		Pauses: builtin.SeatPauseDeps{Pauses: struct{ builtin.SeatPauseStore }{}},
 		Steer:  builtin.SteerDeps{Asker: struct{ builtin.FleetAsker }{}},
+		Meets:  struct{ builtin.MeetSteers }{},
 	})
 	// EVERY CHAT GESTURE A PERSON MAKES IS AMONG THEM, the read-state flush
 	// included: the chat screen writes through nothing else (ADR-0024), so a

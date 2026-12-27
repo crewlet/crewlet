@@ -44,6 +44,11 @@ func WidestMeet(id uuid.UUID) coord.Meet {
 			Done: coord.MaxMeetSeq, Unread: coord.MaxMeetSeq, Waiting: &coord.MeetWaiting{Job: ident, Until: at},
 			At: at})
 	}
+	for i := range coord.MaxMeetPeople {
+		m.People = append(m.People, coord.MeetPerson{Kind: code, Name: widestSeat(i), Spoke: coord.MaxMeetSeq, At: at,
+			Request: id, Asked: coord.MaxMeetSeq, AskedAt: at})
+	}
+	m.Steered = coord.MaxMeetSeq
 	for range coord.MaxMeetUnsent {
 		m.Unsent = append(m.Unsent, coord.MeetWord{Seq: coord.MaxMeetSeq, Kind: code,
 			About: coord.MaxMeetParticipants - 1, Reason: code, To: 1<<coord.MaxMeetParticipants - 1,
@@ -131,6 +136,8 @@ var meetCases = []fleetCase{{
 		at := h.now()
 		want := meetAt(uuid.New(), at)
 		want.Outcome, want.Participants[0].Done = &coord.MeetOutcome{Seq: 4, By: 1, At: at}, 5
+		ada := coord.MeetPerson{Kind: "human", Name: "ada", Spoke: 6, At: at, Request: uuid.New(), Asked: 7, AskedAt: at}
+		want.People, want.Steered = []coord.MeetPerson{ada}, 2
 		h.createMeet(want)
 		got, found, err := h.nodes(2)[1].Meet(h.ctx, want.ID)
 		if err != nil || !found {
@@ -151,6 +158,9 @@ var meetCases = []fleetCase{{
 		}
 		if o := got.Outcome; o == nil || o.Seq != 4 || o.By != 1 || !o.At.Equal(at) || got.Participants[0].Done != 5 {
 			h.t.Errorf("the outcome reads %+v and lead done at %d, want eng's message 4 and 5", o, got.Participants[0].Done)
+		}
+		if !slices.Equal(got.People, want.People) || got.Steered != 2 {
+			h.t.Errorf("the people read %+v, their messages %d, want %+v and 2", got.People, got.Steered, want.People)
 		}
 		eng := got.Participants[1]
 		if eng.Seat != "eng" || eng.ClaimedBy == nil || *eng.ClaimedBy != (coord.MeetClaim{Node: "node-b", Epoch: 7}) ||
@@ -372,14 +382,17 @@ var meetCases = []fleetCase{{
 	fn: func(h *fleetHarness) {
 		m := meetAt(uuid.New(), h.now())
 		m.Outcome = &coord.MeetOutcome{Seq: 2, By: 1, At: h.now()}
+		m.People = []coord.MeetPerson{{Kind: "human", Name: "ada", Spoke: 1, At: h.now(), Request: uuid.New()}}
 		h.createMeet(m)
 		got, _ := h.meet(m.ID)
 		got.Participants[0].State = "left"
 		got.Participants[1].ClaimedBy.Epoch = 99
 		got.WorkItem[0] = '['
 		got.Outcome.Seq = 99
+		got.People[0].Spoke = 99
 		if again, _ := h.meet(m.ID); again.Participants[0].State != "joined" || again.WorkItem[0] != '{' ||
-			again.Participants[1].ClaimedBy.Epoch != 7 || again.Outcome == nil || again.Outcome.Seq != 2 {
+			again.Participants[1].ClaimedBy.Epoch != 7 || again.Outcome == nil || again.Outcome.Seq != 2 ||
+			len(again.People) != 1 || again.People[0].Spoke != 1 {
 			h.t.Errorf("the store took a caller's change: %+v", again)
 		}
 		var handed coord.Meet
@@ -529,6 +542,12 @@ var meetRecordCases = []fleetCase{{
 			"the message it has unread":  func(m *coord.Meet) { m.Participants[7].Unread++ },
 			"the message it was done at": func(m *coord.Meet) { m.Participants[3].Done++ },
 			"a number below none":        func(m *coord.Meet) { m.Participants[7].Unread = -1 },
+			"a person more":              func(m *coord.Meet) { m.People = append(m.People, m.People[0]) },
+			"a person's name":            func(m *coord.Meet) { m.People[1].Name += "<" },
+			"a person's kind":            func(m *coord.Meet) { m.People[2].Kind += "<" },
+			"the message a person said":  func(m *coord.Meet) { m.People[3].Spoke++ },
+			"the message asking one":     func(m *coord.Meet) { m.People[0].Asked++ },
+			"how many people sent":       func(m *coord.Meet) { m.Steered++ },
 		}
 		for what, pass := range past {
 			m := WidestMeet(uuid.New())
