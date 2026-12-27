@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -675,8 +676,8 @@ var kimiGoalTools = []string{"CreateGoal", "GetGoal", "SetGoalBudget", "UpdateGo
 // ([kimiDefaultTools] and every MCP server's tools, the run's, the home's and
 // the repository's alike, as a person's session offers them), and the body
 // `${base_prompt}` then the run's standing instructions, word for word
-// ([kimiLiteral]), so they are APPENDED to Kimi's own prompt; the driver adds
-// the checkouts' sections behind them ([kimiSettings.Sections]). A
+// ([harnessprofile.EscapeKimi]), so they are APPENDED to Kimi's own prompt; the
+// driver adds the checkouts' sections behind them ([kimiSettings.Sections]). A
 // web-denied run's allowlist leaves out [kimiWebTools], an uncapped run's
 // (goalDenied) [kimiGoalTools].
 func kimiProfile(name, system string, webDenied, goalDenied bool) string {
@@ -692,18 +693,9 @@ func kimiProfile(name, system string, webDenied, goalDenied bool) string {
 	b.WriteString("  - " + kimiYAMLString(kimiMCPTools) + "\n")
 	b.WriteString("---\n${base_prompt}\n")
 	if system = strings.TrimSpace(system); system != "" {
-		b.WriteString("\n" + kimiLiteral(system) + "\n")
+		b.WriteString("\n" + harnessprofile.EscapeKimi.Write(system) + "\n")
 	}
 	return b.String()
-}
-
-// kimiLiteral is text as a profile's body holds it for the model to read it
-// unchanged. Kimi fills in each `${name}` it knows, in one pass and with no
-// escape, so every `${` is broken by a variable a profile leaves empty, which
-// that pass takes out again (measured on 2.7.2 and 2.11.0). The driver writes
-// the checkouts' sections the same way (kimi_driver.js, literal).
-func kimiLiteral(text string) string {
-	return strings.ReplaceAll(text, "${", "$${role_additional}{")
 }
 
 // kimiMCPTools is every MCP server's tools as a profile's allowlist names

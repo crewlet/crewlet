@@ -740,7 +740,7 @@ function addSections() {
 }
 
 // literal is text as a profile's body holds it for the model to read it
-// unchanged (kimi.go, kimiLiteral).
+// unchanged (harnessprofile, EscapeKimi).
 function literal(text) {
   return text.split("${").join("$${role_additional}{")
 }
