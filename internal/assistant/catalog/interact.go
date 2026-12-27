@@ -9,8 +9,11 @@ import (
 
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/atlas"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
 // PageAction is a change a screen applies to itself when the person approves
@@ -204,14 +207,15 @@ func interactionTools() []Tool {
 	}
 
 	// NO LABEL: the link's text is the engine's, from what it opens
-	// ([cards.Link], [OpenedTitle]), so it never names another place.
+	// ([cards.Link], [Opened]), so it never names another place.
 	params := map[string]*schema{
 		"screen": oneOf("", cards.Screens()...),
 	}
 	for _, name := range []string{"key", "id"} {
 		params[name] = text("Where the screen takes one.", nameBytes)
 	}
-	params["kind"] = text("An integration's key, for its page: google_cloud, github.", nameBytes)
+	params["kind"] = text("An integration's key, for its page: google_cloud, github, or the name of a "+
+		"connected module.", nameBytes)
 	params["handle"] = text("A seat's handle or name, for its screen or its row on an "+
 		"integration's Agents tab.", nameBytes)
 	params["action"] = oneOf("For integration-agent-action: the sheet to open.",
@@ -265,10 +269,64 @@ var probes = map[string]struct {
 	"atlas-trace-on-map": {atlasEntryRoute, "id", "id"},
 }
 
-// OpenedTitle is the name of the record screen's probe answered with body: its
+// probeOf is the read that decides whether the person may open screen with
+// params, false for a screen that names no record.
+//
+// A CONNECTION TO A MODULE IS ONE: which there are is the company's own, so its
+// setup is asked, or for an agent there the agent's row, where an integration of
+// this build's own is in the table and only the agent is asked for.
+func probeOf(screen string, params map[string]string) (exec.Request, bool, error) {
+	if kind := params["kind"]; config.IsConnectionName(kind) {
+		handle, agent := params["handle"]
+		if !agent {
+			return SetupRead(kind), true, nil
+		}
+		req, err := get(AccessSeatRoute, map[string]string{"kind": kind, "handle": handle, "lane": kind}, nil)
+		return req, true, err
+	}
+	p, ok := probes[screen]
+	if !ok {
+		return exec.Request{}, false, nil
+	}
+	req, err := get(p.route, map[string]string{p.wildcard: params[p.param]}, nil)
+	return req, true, err
+}
+
+// Opened is what screen with params opens once its probe answered with body: the
+// text of the link to it, in the screen's words, and what the integration it is of
+// is called where only the answer says so. Both are "" where it names nothing.
+func Opened(screen string, params map[string]string, body []byte) (label, integration string) {
+	called := cards.Called{Record: openedTitle(screen, body)}
+	if config.IsConnectionName(params["kind"]) {
+		called = openedConnection(params, body)
+	}
+	if called == (cards.Called{}) {
+		return "", ""
+	}
+	return cards.RecordLabel(screen, params, called), called.Integration
+}
+
+// openedConnection is what a connection to a module, and the agent params name
+// there, are called by the probe's answer.
+func openedConnection(params map[string]string, body []byte) cards.Called {
+	if _, agent := params["handle"]; agent {
+		var row seataccess.LaneView
+		if json.Unmarshal(body, &row) != nil {
+			return cards.Called{}
+		}
+		return cards.Called{Record: oneLineValue(row.Name), Integration: oneLineValue(row.Integration)}
+	}
+	var s plan.Setup
+	if json.Unmarshal(body, &s) != nil {
+		return cards.Called{}
+	}
+	return cards.Called{Integration: oneLineValue(s.Name())}
+}
+
+// openedTitle is the name of the record screen's probe answered with body: its
 // title as the person's own read returned it, "" where the screen names no
 // record or the answer holds no title.
-func OpenedTitle(screen string, body []byte) string {
+func openedTitle(screen string, body []byte) string {
 	p, ok := probes[screen]
 	if !ok {
 		return ""
@@ -294,7 +352,7 @@ func OpenedTitle(screen string, body []byte) string {
 
 // ProbeRoutes are every route open_in_app may send.
 func ProbeRoutes() []string {
-	var out []string
+	out := []string{plan.SetupRoute, AccessSeatRoute}
 	for _, p := range probes {
 		if !slices.Contains(out, p.route) {
 			out = append(out, p.route)
@@ -328,13 +386,12 @@ func Open(a Args) (wire.Link, *exec.Request, error) {
 	if err != nil {
 		return wire.Link{}, nil, fmt.Errorf("%w: %w", ErrInvalidArguments, err)
 	}
-	p, ok := probes[screen]
-	if !ok {
-		return link, nil, nil
-	}
-	req, err := get(p.route, map[string]string{p.wildcard: params[p.param]}, nil)
-	if err != nil {
+	req, asked, err := probeOf(screen, params)
+	switch {
+	case err != nil:
 		return wire.Link{}, nil, err
+	case !asked:
+		return link, nil, nil
 	}
 	return link, &req, nil
 }

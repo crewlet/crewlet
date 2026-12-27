@@ -142,7 +142,7 @@ func (a at) server(name string) Server {
 	srv := Server{Name: name, As: agentHalf.String()}
 	a.object(keys{
 		"url": func(v at) { srv.URL = v.address(spot{half: agentHalf, optional: true}) },
-		"as":  func(v at) { srv.As = v.phrase(maxName) },
+		"as":  func(v at) { srv.As = v.phrase(MaxName) },
 	}, "url")
 	a.r.outgoing = append(a.r.outgoing, outgoing{at: a, half: agentHalf, as: srv.As, host: hostOf(srv.URL)})
 	return srv

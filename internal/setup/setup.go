@@ -562,6 +562,24 @@ func (r Requirement) MarshalJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
+// UnmarshalJSON reads a requirement as MarshalJSON wrote it, its current value
+// back in Stored. Without it a list read off the wire holds no answer, and what
+// is asked under one answer alone ([Requirement.Asked]) goes by the default.
+func (r *Requirement) UnmarshalJSON(raw []byte) error {
+	type wire Requirement // no method of its own, so this one is not called again
+	if err := json.Unmarshal(raw, (*wire)(r)); err != nil {
+		return err
+	}
+	var current struct {
+		Value string `json:"value"`
+	}
+	if err := json.Unmarshal(raw, &current); err != nil {
+		return err
+	}
+	r.Stored = current.Value
+	return nil
+}
+
 // IsReference reports a value that is WHOLLY a `${VAR}`, and is therefore a
 // name rather than a credential.
 //

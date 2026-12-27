@@ -55,11 +55,13 @@ func (binder) InApp(context.Context, map[string]any) (*wire.Link, error) {
 	return &wire.Link{Label: "Budgets", Screen: "budgets", Href: "#/company/budgets"}, nil
 }
 
-func (binder) Setup(_ context.Context, kind string) (*wire.Link, error) {
-	if kind != "github" {
-		return nil, errors.New("no integration")
+// Setup takes GitHub by its key and by its name, as the engine's own does.
+func (binder) Setup(_ context.Context, named string) (string, *wire.Link, error) {
+	if !strings.EqualFold(named, "github") {
+		return "", nil, errors.New("no integration")
 	}
-	return &wire.Link{Label: "GitHub setup", Screen: "integration-setup", Href: "#/company/integrations/github"}, nil
+	return "github", &wire.Link{Label: "GitHub setup", Screen: "integration-setup",
+		Href: "#/company/integrations/github"}, nil
 }
 
 func (binder) Bound(_ context.Context, _, value string) bool {

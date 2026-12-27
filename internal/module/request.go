@@ -230,7 +230,7 @@ func (a at) requestKeys(r *Request, s spot) keys {
 	several, whole, header := s, s, s
 	several.many, whole.alone, header.header = true, true, true
 	known := keys{
-		"as":      func(v at) { r.As = v.phrase(maxName) },
+		"as":      func(v at) { r.As = v.phrase(MaxName) },
 		"headers": func(v at) { r.Headers = v.fields(header) },
 		"query":   func(v at) { r.Query = v.fields(several) },
 		"json":    func(v at) { j := v.json(several, 0); r.JSON = &j },

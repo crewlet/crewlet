@@ -186,10 +186,10 @@ type Models struct {
 	Images bool
 	// Search is whether the model's harness has a search-only run.
 	Search bool
-	// Summary answers a conversation's background summary call where set, so
-	// a case's scripted or measured rounds are its turns' own; nil answers it
-	// from Provider.
-	Summary llm.Provider
+	// Title and Summary answer the two calls a conversation makes in the
+	// background where set, so a case's scripted or measured rounds are its
+	// turns' own; nil answers from Provider.
+	Title, Summary llm.Provider
 }
 
 // ReadsImages implements [assistant.Models].
@@ -210,10 +210,14 @@ func (m Models) Model(ctx context.Context, _ iam.Principal, use auxspend.Use) (l
 			return nil, "", err
 		}
 	}
-	if use.Purpose == types.AuxAssistantSummary && m.Summary != nil {
-		return m.Summary, m.Key, nil
+	provider := m.Provider
+	switch {
+	case use.Purpose == types.AuxAssistantTitle && m.Title != nil:
+		provider = m.Title
+	case use.Purpose == types.AuxAssistantSummary && m.Summary != nil:
+		provider = m.Summary
 	}
-	return m.Provider, m.Key, nil
+	return provider, m.Key, nil
 }
 
 // HeldSummary answers every summary call with the same words: a call no turn

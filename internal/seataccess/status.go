@@ -115,7 +115,7 @@ func (a *Answer) SetStatuses() {
 	for i, seat := range a.Seats {
 		for lane, la := range seat.Lanes {
 			la.Status = StatusOf(la, a.Syncing, seat.Departed)
-			la.StatusLabel = la.Status.Label(a.laneName(lane))
+			la.StatusLabel = la.Status.Label(a.LaneName(lane))
 			a.Seats[i].Lanes[lane] = la
 		}
 	}
