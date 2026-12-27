@@ -20,13 +20,14 @@ import (
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/nodelog"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/selfprofile"
 	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // fakeFleetNodes is the seam a node is told through: the orders it was given, the
-// refusal it answers them with, what a node says of its settings, its log or its programs, and
-// what comes of a change of the settings.
+// refusal it answers them with, what a node says of its settings, its log, its programs or what
+// its engine does, and what comes of a change of the settings.
 type fakeFleetNodes struct {
 	orders   []toldNode
 	refuse   error
@@ -36,6 +37,7 @@ type fakeFleetNodes struct {
 	keep     func(node string, k engine.SettingsKeep) (*settingsfile.Change, error)
 	log      func(node string, q nodelog.Query) (nodelog.Answer, error)
 	programs func(node string) (machine.Programs, error)
+	profile  func(node string) (selfprofile.Profile, error)
 }
 
 type toldNode struct {
@@ -87,6 +89,13 @@ func (f *fakeFleetNodes) Programs(_ context.Context, node string) (machine.Progr
 		return machine.Programs{Programs: []machine.Program{}}, nil
 	}
 	return f.programs(node)
+}
+
+func (f *fakeFleetNodes) Profile(_ context.Context, node string) (selfprofile.Profile, error) {
+	if f.profile == nil {
+		return selfprofile.Profile{}, nil
+	}
+	return f.profile(node)
 }
 
 // AN ORDER REACHES THE ENGINE AS IT WAS ASKED, for the node the path names and by whoever

@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/nodelog"
+	"github.com/crewlet/crewlet/internal/selfprofile"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -239,6 +240,10 @@ type askedLogs struct{ of []nodelog.Query }
 
 func (l *askedLogs) NodePrograms(context.Context, string) (machine.Programs, error) {
 	return machine.Programs{}, nil
+}
+
+func (l *askedLogs) NodeProfile(context.Context, string) (selfprofile.Profile, error) {
+	return selfprofile.Profile{}, nil
 }
 
 func (l *askedLogs) NodeLog(_ context.Context, _ string, q nodelog.Query) (nodelog.Answer, error) {

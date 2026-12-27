@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/nodelog"
+	"github.com/crewlet/crewlet/internal/selfprofile"
 )
 
 // logApp is an app whose nodes answer what they logged by log.
@@ -177,6 +178,60 @@ func TestWhatRunsOnANodeIsAnsweredAsItSaysIt(t *testing.T) {
 		refuse = tc.err
 		if status, body := getAs(t, a, "/fleet/programs/node-b"); status != tc.status || body["error"] != tc.code || body["programs"] != nil {
 			t.Errorf("%v is answered %d %v, want %d %s", tc.err, status, body, tc.status, tc.code)
+		}
+	}
+	if !slices.Equal(asked, []string{"node-b", "node-b", "node-b", "node-b"}) {
+		t.Errorf("the nodes asked are %v", asked)
+	}
+}
+
+// WHAT AN ENGINE IS BUSY WITH IS ANSWERED AS IT SAYS IT, under its node's name: a place in Crewlet's own code, and one in
+// another's by whose it is. One that isn't running is said to be that, and one that somebody else is watching, that.
+//
+// Mutations: ask another node; leave out whose a place is; answer a refusal with nothing that it is busy with; answer that
+// an engine isn't running as a node that couldn't be read.
+func TestWhatAnEngineIsBusyWithIsAnsweredAsItSaysIt(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 4, 1, 9, 0, 0, 0, time.UTC)
+	own, other := selfprofile.Path{Functions: []string{"a.f", "b.g"}, In: "os.Open"}, selfprofile.Path{Of: "net/http", Functions: []string{"serve"}}
+	var asked []string
+	var refuse error
+	b := closedPosture()
+	a := newApp(t, api.Options{Bootstrap: &b, FleetNodes: &fakeFleetNodes{profile: func(node string) (selfprofile.Profile, error) {
+		asked = append(asked, node)
+		return selfprofile.Profile{At: at, Seconds: 5, Cores: 1.5, Allowed: 4, Busy: []selfprofile.Busy{{Cores: 1.2, Path: own}}, Elsewhere: 0.2,
+			Collecting: 0.1, ToRun: &selfprofile.Waits{Half: 0.1, P99: 9}, Locks: selfprofile.Locks{Waited: 3, Held: []selfprofile.Held{{Waited: 3, Path: own}}},
+			Goroutines: selfprofile.Goroutines{Count: 9, States: map[string]int{"select": 9},
+				Waiting: []selfprofile.Waiting{{Count: 9, State: "select", Minutes: 7, Path: other}}},
+			Memory: selfprofile.Memory{Total: 8, Live: 4, CollectsAt: 6, Collections: 2, PerSecond: 5, Holding: []selfprofile.Holding{{Bytes: 3, Path: other}}}}, refuse
+	}}})
+	status, body := getAs(t, a, "/fleet/profile/node-b")
+	ours := func(name string, value any) []any {
+		return []any{map[string]any{name: value, "path": []any{"a.f", "b.g"}, "in": "os.Open"}}
+	}
+	want := map[string]any{"node": "node-b", "at": "2026-04-01T09:00:00Z", "seconds": 5.0, "cores": 1.5, "cores_allowed": 4.0,
+		"busy": ours("cores", 1.2), "elsewhere_cores": 0.2, "collecting_cores": 0.1, "waited_to_run": map[string]any{"half_ms": 0.1, "p99_ms": 9.0},
+		"locks": map[string]any{"waited_seconds": 3.0, "held": ours("waited_seconds", 3.0)},
+		"goroutines": map[string]any{"count": 9.0, "states": map[string]any{"select": 9.0}, "waiting": []any{map[string]any{
+			"count": 9.0, "state": "select", "longest_minutes": 7.0, "of": "net/http", "path": []any{"serve"}}}},
+		"memory": map[string]any{"total_bytes": 8.0, "live_bytes": 4.0, "collects_at_bytes": 6.0, "collections": 2.0, "allocated_bytes_per_second": 5.0,
+			"holding": []any{map[string]any{"bytes": 3.0, "of": "net/http", "path": []any{"serve"}}}}}
+	if status != http.StatusOK || !reflect.DeepEqual(body, want) {
+		t.Errorf("answered %d\n%v, want 200\n%v", status, body, want)
+	}
+	for _, tc := range []struct {
+		err          error
+		status       int
+		code, reason string
+	}{
+		{engine.ErrNoEngine, http.StatusNotFound, "not_found", "no_engine"},
+		{engine.ErrNodeNotRunning, http.StatusNotFound, "not_found", "node_not_running"},
+		{selfprofile.ErrTaken, http.StatusServiceUnavailable, "node_unread", ""},
+	} {
+		refuse = tc.err
+		status, body := getAs(t, a, "/fleet/profile/node-b")
+		if reason, _ := body["reason"].(string); status != tc.status || body["error"] != tc.code || reason != tc.reason || body["busy"] != nil {
+			t.Errorf("%v is answered %d %v, want %d %s %s", tc.err, status, body, tc.status, tc.code, tc.reason)
 		}
 	}
 	if !slices.Equal(asked, []string{"node-b", "node-b", "node-b", "node-b"}) {

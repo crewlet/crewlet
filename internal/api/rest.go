@@ -98,6 +98,8 @@ var namedRoutes = []struct {
 	{method: "GET", pattern: nodeLogPath, what: "node_log", path: map[string]string{"node": "node"}},
 	// AND WHAT RUNS ON ITS MACHINE, watched for a moment.
 	{method: "GET", pattern: nodeProgramsPath, what: "node_programs", path: map[string]string{"node": "node"}},
+	// AND WHAT ITS ENGINE IS BUSY WITH, likewise.
+	{method: "GET", pattern: nodeProfilePath, what: "node_profile", path: map[string]string{"node": "node"}},
 	// WHAT THE COMPANY REPORTED AND WHAT A REPORT WOULD SAY. The write is the
 	// setting's own, `diagnostics.issue_reports.enabled` under /config.
 	{method: "GET", pattern: "/diagnostics/issue-reports", what: "issue_reports"},
