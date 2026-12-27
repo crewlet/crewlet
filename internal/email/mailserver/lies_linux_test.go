@@ -131,6 +131,7 @@ func TestALieAboutADelivery(t *testing.T) {
 		script string
 		want   smtptalk.Result
 	}{
+		"nothing":                                  {"leave", smtptalk.Result{}},
 		"another shape":                            {`say {"` + theirs + `":1}`, smtptalk.Result{}},
 		"delivered, before it had the email":       {delivered, smtptalk.Result{}},
 		"unsure, before it had the email":          {`say {"result":{"Outcome":"unsure","Step":"message"}}`, smtptalk.Result{}},

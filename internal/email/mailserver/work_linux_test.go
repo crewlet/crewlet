@@ -369,8 +369,8 @@ func TestADeliveryThatBreaksOff(t *testing.T) {
 	})
 }
 
-// A SERVER THAT HANGS UP AT ONCE IS NO SIGN OF A BREAK-IN, which the line about a lie is. On a
-// connection that was reset there is no job, so nothing is said at all.
+// A SERVER THAT HANGS UP AT ONCE IS NO SIGN OF A BREAK-IN, which the line about a lie is: its
+// connection may be reset before the process has it.
 func TestAServerThatHangsUpAtOnce(t *testing.T) {
 	said := logged(t)
 	s := opened(t, Options{})
