@@ -33,7 +33,7 @@ type ToolAnswer struct {
 
 // Tool has the program answer agent's call of t.
 func (a *Asker) Tool(ctx context.Context, agent string, t *module.Tool, args map[string]any) (*ToolAnswer, error) {
-	asked, err := a.question(ctx, DoTool)
+	asked, err := a.question(ctx, DoTool, toolWithin)
 	if err != nil {
 		return nil, err
 	}

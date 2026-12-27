@@ -22,25 +22,35 @@ const (
 // state is what a program has the engine remember for it: in this node's memory, for
 // as long as the connection is to the same package. Nothing may rest on it, since
 // another node has its own and a restart empties it.
+//
+// WHAT WAS LEARNT WITH OTHER CREDENTIALS IS FORGOTTEN. A program is told that there is a
+// key and never which, so it could not know that another account's is in its place.
 type state struct {
 	mu    sync.Mutex
+	with  uint64 // what the company had given when it was learnt ([Question].with)
 	of    map[string]json.RawMessage
 	bytes int
 }
 
-func (s *state) read(key string) json.RawMessage {
+func (s *state) read(with uint64, key string) json.RawMessage {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.with != with {
+		return nil
+	}
 	return slices.Clone(s.of[key])
 }
 
 // write remembers value under key, or forgets key where value is null.
-func (s *state) write(key string, value json.RawMessage) error {
+func (s *state) write(with uint64, key string, value json.RawMessage) error {
 	if key == "" || len(key) > maxKey {
 		return protocol.Refusal(fmt.Sprintf("a key has between 1 and %d characters", maxKey))
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.with != with {
+		s.with, s.of, s.bytes = with, nil, 0
+	}
 	was, there := s.of[key]
 	size := s.bytes - len(was)
 	if string(value) == "null" {

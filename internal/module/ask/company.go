@@ -93,13 +93,13 @@ const (
 // Company has the program look at what the company gave. keep seals what it finds, and
 // is nil for a look that may change nothing.
 func (a *Asker) Company(ctx context.Context, keep Keeper) (*CompanyAnswer, error) {
-	asked, err := a.question(ctx, DoCompany)
-	if err != nil {
-		return nil, err
-	}
 	may := allowed{writes: true, keep: keep, within: companyWithin}
 	if keep == nil {
 		may = allowed{within: testWithin}
+	}
+	asked, err := a.question(ctx, DoCompany, may.within)
+	if err != nil {
+		return nil, err
 	}
 	answer := &CompanyAnswer{}
 	if err := a.ask(ctx, DoCompany, may, CompanyQuestion{Question: asked, Test: keep == nil}, answer); err != nil {

@@ -6,6 +6,8 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"hash/maphash"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -68,6 +70,7 @@ type Options struct {
 type Asker struct {
 	Options
 	state state
+	seed  maphash.Seed // of [Question].with
 	now   func() time.Time
 }
 
@@ -80,7 +83,7 @@ func New(o Options) (*Asker, error) {
 		return nil, errors.New("ask: an asker needs the connection's name, what runs its program, what sends its requests " +
 			"and what is stored for it")
 	}
-	return &Asker{Options: o, now: time.Now}, nil
+	return &Asker{Options: o, seed: maphash.MakeSeed(), now: time.Now}, nil
 }
 
 // allowed is what a question lets its run do.
@@ -114,14 +117,18 @@ type answers interface {
 	judge(d *module.Definition) error
 }
 
-// ask has the program answer question, which is a struct with a [Question] in it,
-// and reads that into answer.
-func (a *Asker) ask(ctx context.Context, do Do, may allowed, question any, answer answers) error {
+// asks is a question whole: a struct with a [Question] in it.
+type asks interface{ base() Question }
+
+func (q Question) base() Question { return q }
+
+// ask has the program answer question, and reads that into answer.
+func (a *Asker) ask(ctx context.Context, do Do, may allowed, question asks, answer answers) error {
 	asked, err := json.Marshal(question)
 	if err != nil {
 		return fmt.Errorf("ask: %s: %w", do, err)
 	}
-	calls := &calls{asker: a, do: do, may: may}
+	calls := &calls{asker: a, do: do, may: may, with: question.base().with}
 	if err := a.run(ctx, do, calls, asked, answer); err != nil {
 		if calls.wrote.Load() {
 			return &Unfinished{Err: err}
@@ -177,14 +184,20 @@ func (a *Asker) fault(r host.Reason, format string, args ...any) error {
 type Question struct {
 	Do Do `json:"do"`
 
-	// Now is the engine's clock, in UTC.
-	Now time.Time `json:"now"`
+	// Now is the engine's clock, in UTC, and Until when it waits for the answer no
+	// longer.
+	Now   time.Time `json:"now"`
+	Until time.Time `json:"until"`
 
 	Module     Module `json:"module"`
 	Connection string `json:"connection"`
 
 	// Company is what the company answered, and what is kept for it.
 	Company Values `json:"company"`
+
+	// with stands for all of Company as it is, each secret by its own text, and for
+	// nothing outside of this process.
+	with uint64
 }
 
 // Module is which one is asked.
@@ -208,11 +221,18 @@ type Agent struct {
 // under its name and their own (`region.site`).
 type Values map[string]any
 
-// question is do's, before what it asks is added.
-func (a *Asker) question(ctx context.Context, do Do) (Question, error) {
-	company, err := a.values(ctx, "")
-	return Question{Do: do, Now: a.now().UTC(), Module: Module{Name: a.Definition.Name, Version: a.Definition.Version},
-		Connection: a.Connection, Company: company}, err
+// question is do's, before what it asks is added. within is how long it may take.
+func (a *Asker) question(ctx context.Context, do Do, within time.Duration) (Question, error) {
+	var with maphash.Hash
+	with.SetSeed(a.seed)
+	company, err := a.values(ctx, "", &with)
+	now := a.now().UTC()
+	until := now.Add(within)
+	if ends, bounded := ctx.Deadline(); bounded && ends.Before(until) {
+		until = ends.UTC()
+	}
+	return Question{Do: do, Now: now, Until: until, Module: Module{Name: a.Definition.Name, Version: a.Definition.Version},
+		Connection: a.Connection, Company: company, with: with.Sum64()}, err
 }
 
 // agent is what a question says of the agent with this handle.
@@ -221,13 +241,14 @@ func (a *Asker) agent(ctx context.Context, handle string) (Agent, error) {
 	if err != nil {
 		return Agent{}, err
 	}
-	settings, err := a.values(ctx, handle)
+	settings, err := a.values(ctx, handle, io.Discard)
 	called, _ := name.(string)
 	return Agent{Handle: handle, Name: called, Settings: settings}, err
 }
 
-// values are agent's, or the company's where none is named.
-func (a *Asker) values(ctx context.Context, agent string) (Values, error) {
+// values are agent's, or the company's where none is named. whole is written each of
+// them as it is, a secret's own text too.
+func (a *Asker) values(ctx context.Context, agent string, whole io.Writer) (Values, error) {
 	party, half := &a.Definition.Company, "company."
 	if agent != "" {
 		if a.Definition.Agent == nil {
@@ -241,6 +262,7 @@ func (a *Asker) values(ctx context.Context, agent string) (Values, error) {
 		if err != nil || !ok || v == nil {
 			return err
 		}
+		fmt.Fprintf(whole, "%s=%#v\n", name, v)
 		if secret {
 			v = true
 		}

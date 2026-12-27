@@ -46,11 +46,16 @@ type Refusal string
 
 func (r Refusal) Error() string { return string(r) }
 
-// Failure is a call that did not work out, in words the program is told. A request
-// may have reached the vendor all the same.
-type Failure string
+// Failure is a call that did not work out, in words the program is told.
+type Failure struct {
+	Why string
 
-func (f Failure) Error() string { return string(f) }
+	// Unsure is a request that may have changed something at the vendor all the
+	// same: whoever makes it again looks there first.
+	Unsure bool
+}
+
+func (f Failure) Error() string { return f.Why }
 
 // Request is one a program asks the engine to send. This package holds it to its
 // shape alone: which hosts and which names it may use is the definition's to say.

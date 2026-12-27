@@ -42,8 +42,8 @@
 // A result holds what was asked for, or a sentence in one of two words:
 //
 //   - `refused`: the engine did not do it, and asking again changes nothing.
-//   - `failed`: it did not work out. A request may have reached the vendor all the
-//     same.
+//   - `failed`: it did not work out. With `"unsure":true` beside it, the request may
+//     have changed something at the vendor all the same: look before asking again.
 //
 // # Requests
 //

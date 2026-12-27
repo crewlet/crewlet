@@ -31,7 +31,8 @@
 //     is lost with a run that ends there, and the program never holds a secret. One
 //     that cannot be sealed is told as `unkept`: the program undoes it.
 //   - A SMALL MEMORY, on this node, for as long as the connection is to the same
-//     package. It saves a program from asking twice, and may be empty at any time.
+//     package and what the company gave stays as it is. It saves a program from asking
+//     twice, and may be empty at any time.
 //
 // # When it fails
 //

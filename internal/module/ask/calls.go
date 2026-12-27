@@ -43,6 +43,7 @@ type calls struct {
 	asker *Asker
 	do    Do
 	may   allowed
+	with  uint64 // what the company had given when the question was asked
 
 	asks    atomic.Int64
 	wrote   atomic.Bool // a request left that may have changed something
@@ -219,7 +220,7 @@ func (c *calls) body(pieces []protocol.Piece) ([]byte, error) {
 func (c *calls) told(ctx context.Context, err error) error {
 	// First, since it was sent, whatever kept its answer from here.
 	if no, ok := errors.AsType[*call.Error](err); ok {
-		return protocol.Failure(no.Error())
+		return protocol.Failure{Why: no.Error(), Unsure: no.Unsure}
 	}
 	if refusal, ok := errors.AsType[protocol.Refusal](err); ok {
 		return refusal
@@ -324,7 +325,7 @@ func (c *calls) Read(_ context.Context, key string) (json.RawMessage, error) {
 	if err := c.one(); err != nil {
 		return nil, err
 	}
-	return c.asker.state.read(key), nil
+	return c.asker.state.read(c.with, key), nil
 }
 
 // Write has the engine remember one.
@@ -332,7 +333,7 @@ func (c *calls) Write(_ context.Context, key string, value json.RawMessage) erro
 	if err := c.one(); err != nil {
 		return err
 	}
-	return c.asker.state.write(key, value)
+	return c.asker.state.write(c.with, key, value)
 }
 
 // Log takes a line of the program's, whose words are its own at any level: the
