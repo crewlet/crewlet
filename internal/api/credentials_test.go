@@ -425,9 +425,10 @@ func TestATabWhoseSignInNobodyAsksAboutIsClosed(t *testing.T) {
 	old := fleettime.New(func() time.Time { return clock.Add(-6 * time.Hour) }, nil).Proved()
 	young := fleettime.New(node.now, nil).Proved()
 	passes := &oldPasses{pass: young, confirmed: coord.IssuerCheck{ID: uuid.New(), Answered: young}}
+	var held []iamdomain.IssuerCheckedSession
 	watch, err := issuercheck.NewWatch(issuercheck.WatchOptions{
 		Passes: passes, Fleet: fleettime.New(node.now, nil), Now: node.now,
-		Sessions: func(context.Context) ([]iamdomain.IssuerCheckedSession, bool, error) { return nil, true, nil },
+		Sessions: func(context.Context) ([]iamdomain.IssuerCheckedSession, bool, error) { return held, true, nil },
 		Grace:    func() time.Duration { return 4 * time.Hour },
 		Recheck:  func() { node.feed.fire(t, iamdomain.Moved{Recheck: true}) },
 	})
@@ -442,6 +443,7 @@ func TestATabWhoseSignInNobodyAsksAboutIsClosed(t *testing.T) {
 		identity := node.rows.rows[person]
 		identity.Session.IssuerCheck = session.IssuerCheck{ID: id, Since: old}
 		node.rows.rows[person] = identity
+		held = append(held, iamdomain.IssuerCheckedSession{PersonID: person, Check: identity.Session.IssuerCheck})
 	}
 	node.rows.mu.Unlock()
 

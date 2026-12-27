@@ -107,6 +107,38 @@ func TestASignInNobodyAsksAboutIsUnknownAfterTheGrace(t *testing.T) {
 	})
 }
 
+// THE OPEN CONNECTIONS ARE LEFT ALONE WHERE NO SESSION IS HELD BACK, though no pass was
+// ever written down: nobody signed in through the issuer, or not for as long. Where the
+// sessions can't be listed they are decided again. Mutations: go by the pass alone, or
+// take a failed list for nobody.
+func TestTheOpenConnectionsAreDecidedAgainOnlyForASessionHeldBack(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		w := r.watch()
+		r.watchFor(nil, 12*time.Hour, w)
+		r.signIn("jane", "rt")
+		r.watchFor(nil, r.grace+time.Hour-Tick, w)
+		if r.rechecks != 0 {
+			t.Errorf("with nobody held back they were decided again %d times", r.rechecks)
+		}
+
+		list := w.o.Sessions
+		w.o.Sessions = func(context.Context) ([]iamdomain.IssuerCheckedSession, bool, error) {
+			return nil, false, errors.New("the rows can't be read")
+		}
+		if err := w.Step(t.Context()); err == nil || r.rechecks != 1 || w.Waiting() != 1 {
+			t.Errorf("with no list: %v, decided again %d times, %d waiting; want an error, once, and the one known of",
+				err, r.rechecks, w.Waiting())
+		}
+		w.o.Sessions = list
+		r.watchFor(nil, 2*Tick, w)
+		if !w.Unknown(r.sessions["jane"].Check) || r.rechecks < 2 {
+			t.Errorf("past the grace: unknown %v, decided again %d times", w.Unknown(r.sessions["jane"].Check), r.rechecks)
+		}
+	})
+}
+
 // A READ THAT FAILS IS NO ANSWER: the last pass read goes on counting, and a node that
 // has read none judges nobody. Mutation: take a failed read for "no pass".
 func TestAPassThatCantBeReadIsNoPassMissed(t *testing.T) {

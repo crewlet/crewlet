@@ -46,9 +46,9 @@ type WatchOptions struct {
 	Sessions func(ctx context.Context) ([]iamdomain.IssuerCheckedSession, bool, error)
 	Grace    func() time.Duration
 
-	// Recheck decides every open connection again. Called after each look while no pass
-	// has finished for the hour and the grace, since nothing else asks about a
-	// connection that is open already.
+	// Recheck decides every open connection again. Called after each look that holds a
+	// live session back ([Watch.Unknown]) or can't list them, since nothing else asks
+	// about a connection that is open already.
 	Recheck func()
 
 	// Fleet is the fleet's time, which ages a pass.
@@ -76,8 +76,9 @@ type Watch struct {
 	judges bool
 	// answered is [Watch.answers] as read beside last, nil where last is recent.
 	answered map[string]fleettime.Proved
-	// waiting is [Watch.Waiting].
+	// waiting is [Watch.Waiting], and holds whether the last look held a session back.
 	waiting int
+	holds   bool
 }
 
 // NewWatch builds the watch, whose [firstPassWithin] counts from here.
@@ -110,16 +111,15 @@ func (w *Watch) Serve(ctx context.Context) {
 }
 
 // Step is one tick: a look at the last pass, and the open connections decided again
-// where it is older than the hour and the grace.
+// where it holds a session back.
 func (w *Watch) Step(ctx context.Context) error {
 	looking, done := context.WithTimeout(ctx, lookWithin)
 	err := w.look(looking)
 	done()
-	left := w.o.Grace() + coord.IssuerCheckEvery
 	w.mu.Lock()
-	late := w.late(left)
+	holds := w.holds
 	w.mu.Unlock()
-	if late {
+	if holds {
 		w.o.Recheck()
 	}
 	return err
@@ -149,26 +149,28 @@ func (w *Watch) look(ctx context.Context) error {
 	}
 	late := w.late(coord.IssuerCheckEvery)
 	if !late {
-		w.waiting = 0
+		w.waiting, w.holds = 0, false
 	}
 	w.mu.Unlock()
 	if !late {
 		return err
 	}
 	sessions, _, listed := w.o.Sessions(ctx)
-	if listed != nil {
-		return errors.Join(err, listed)
-	}
+	left := w.o.Grace() + coord.IssuerCheckEvery
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	signIns := map[string]bool{}
+	unknown, signIns := listed != nil, map[string]bool{}
 	for _, s := range sessions {
 		if s.Check.ID != "" && !w.confirmed(s.Check, coord.IssuerCheckEvery) {
 			signIns[s.Check.ID] = true
+			unknown = unknown || !w.confirmed(s.Check, left)
 		}
 	}
-	w.waiting = len(signIns)
-	return err
+	w.holds = unknown && w.late(left)
+	if listed == nil {
+		w.waiting = len(signIns)
+	}
+	return errors.Join(err, listed)
 }
 
 // late is whether no pass has finished within that long, as far as this node may judge:
