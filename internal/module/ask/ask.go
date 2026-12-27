@@ -57,10 +57,30 @@ const (
 
 	// DoChange is one step of a change to an agent's account ([Asker.Change]).
 	DoChange Do = "change"
+
+	// The company's code, each as one agent: how a change stands ([Asker.CodeChange]), the
+	// checks of a commit ([Asker.CodeChecks]), whether one commit holds another
+	// ([Asker.CodeContains]), a merge ([Asker.CodeMerge]), and what there is to choose from
+	// ([Asker.CodeRepositories], [Asker.CodeBranches]).
+	DoCodeChange       Do = "code_change"
+	DoCodeChecks       Do = "code_checks"
+	DoCodeContains     Do = "code_contains"
+	DoCodeMerge        Do = "code_merge"
+	DoCodeRepositories Do = "code_repositories"
+	DoCodeBranches     Do = "code_branches"
+
+	// A repository's files, for the atlas: where a branch is ([Asker.CodeCommit]), what a
+	// commit's tree has ([Asker.CodeFiles]) and what is in one of its files
+	// ([Asker.CodeFile]).
+	DoCodeCommit Do = "code_commit"
+	DoCodeFiles  Do = "code_files"
+	DoCodeFile   Do = "code_file"
 )
 
 // Dos is every question.
-var Dos = []Do{DoCompany, DoWebhook, DoTool, DoPlan, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange}
+var Dos = []Do{DoCompany, DoWebhook, DoTool, DoPlan, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange,
+	DoCodeChange, DoCodeChecks, DoCodeContains, DoCodeMerge, DoCodeRepositories, DoCodeBranches,
+	DoCodeCommit, DoCodeFiles, DoCodeFile}
 
 // Valid reports whether d is one this build asks.
 func (d Do) Valid() bool { return slices.Contains(Dos, d) }
@@ -118,8 +138,9 @@ type allowed struct {
 	// with.
 	agents []string
 
-	// writes says that it may change something at the vendor.
-	writes bool
+	// writes says that it may change something at the vendor, and own that it does so in
+	// the name of the agent it is about, never in the company's.
+	writes, own bool
 
 	// keep seals what a request brings, nil where the question keeps nothing.
 	keep Keeper
@@ -131,8 +152,10 @@ type allowed struct {
 	// within bounds the run, the time it waits for the vendor included.
 	within time.Duration
 
-	// sent counts the requests that left for the vendor, nil where nobody asks.
+	// sent counts the requests that left for the vendor, and busy is set once the vendor
+	// has asked to wait. Each is nil where nobody wants to know.
 	sent *atomic.Int64
+	busy *atomic.Bool
 }
 
 // Unfinished is a question without an answer whose run had sent something by then

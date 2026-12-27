@@ -22,6 +22,13 @@ const coverageNodeID = "coverage-node"
 func mixedNode(t *testing.T) *Engine {
 	t.Helper()
 	e := bootDirectoryNodeWith(t, nil, func(b *config.Bootstrap) { b.Node.ID = coverageNodeID })
+	applyIdentityRecord(t, e)
+	return e
+}
+
+// applyIdentityRecord writes a record to the identity log and waits until e has applied it.
+func applyIdentityRecord(t *testing.T, e *Engine) {
+	t.Helper()
 	written, err := e.IAMWriter().InvalidateAll(t.Context(),
 		statelog.NewOpID(time.Now(), "backup-coverage"), "a record on one log")
 	if err != nil {
@@ -30,7 +37,6 @@ func mixedNode(t *testing.T) *Engine {
 	if err := e.WaitReached(t.Context(), written.Position); err != nil {
 		t.Fatalf("apply the identity record: %v", err)
 	}
-	return e
 }
 
 // backUp takes a backup of e and answers its directory and manifest.

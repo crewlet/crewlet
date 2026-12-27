@@ -109,7 +109,7 @@ const WEB_42 = change("web", 42, {
   revision: 3,
   open_findings: 2,
   source_ref: "refs/heads/frontend/stream-shell",
-  work_item: { backend: "worklet", id: "t-415", key: "ENG-415" },
+  work_item: { backend: "native", id: "t-415", key: "ENG-415" },
   readiness: readiness([
     { kind: "facts", state: "met" },
     { kind: "owners_approval", state: "unmet", waits_on: [{ handle: "jane", kind: "person" }] },
@@ -259,7 +259,7 @@ test("a row is a code host's row: its state glyph, its title and tags, the line 
   expect(meta.textContent).toContain("revision 3");
   const work = within(meta as HTMLElement).getByRole("link", { name: "ENG-415" });
   const query = new URLSearchParams(work.getAttribute("href")!.split("?")[1]);
-  expect(Object.fromEntries(query)).toEqual({ state: "all", work: "worklet:t-415" });
+  expect(Object.fromEntries(query)).toEqual({ state: "all", work: "native:t-415" });
   const updated = row.querySelector(".code-change-updated time")!;
   expect(updated.textContent).toBe("2 minutes ago");
   expect(updated.getAttribute("title")).not.toBe("");
@@ -623,7 +623,7 @@ test("Sort lists a live state by its last move or its opening, and says the walk
     shown: "opened",
     byDefault: "opened",
   });
-  expect(changeOrder({ ...none, work: "worklet:t-1" }, "updated").send).toBe("updated");
+  expect(changeOrder({ ...none, work: "native:t-1" }, "updated").send).toBe("updated");
   expect(changeOrder({ ...none, reviewer: "jane" }, "opened")).toMatchObject({
     send: undefined,
     shown: "Newest opened",

@@ -495,6 +495,8 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 	ledThere.Replicas, ledThere.Leader = 3, "node-c"
 	ledThere.Peers = append(ledThere.Peers, ledByThird.Peers[0])
 	const listGone = ` no longer writes its list of streams and has to be restarted first`
+	const copyFirst = ` ("node-b" may hold the only whole copy of a stream, and what only it holds can be lost as soon as it starts: ` +
+		`copy its stream.store_dir while it is stopped, to be able to read that afterwards)`
 	for name, tc := range map[string]struct {
 		queue   comparedQueue
 		streams []shortcopy.Stream
@@ -580,8 +582,11 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 		"one no longer written, of five that nobody leads": {queue: comparedQueue{still: map[string][]string{"F": {"node-b"}}},
 			streams: []shortcopy.Stream{fiveUnled}, waits: `1 stream didn't say how the copies stand`},
 		"one that may hold the only whole copy": {queue: comparedQueue{still: map[string][]string{"T": {"node-b"}}, first: []string{"node-b"}},
-			streams: []shortcopy.Stream{ofThree}, waits: `"node-b" no longer writes its copy of 1 stream and has to be restarted first ` +
-				`(copy the stream.store_dir of "node-b" while it is stopped, since it may hold the only whole copy of a stream)`},
+			streams: []shortcopy.Stream{ofThree}, waits: `"node-b" no longer writes its copy of 1 stream and has to be restarted first` + copyFirst},
+		"two that may each hold the only whole copy": {queue: comparedQueue{still: map[string][]string{"T": {"node-b", "node-c"}}, first: []string{"node-b", "node-c"}},
+			streams: []shortcopy.Stream{ledByNone}, waits: `"node-b" and "node-c" no longer write their copies of 1 stream and have to be restarted first ` +
+				`("node-b" and "node-c" may each hold the only whole copy of a stream, and what only one holds can be lost as soon as it starts: ` +
+				`copy the stream.store_dir of each while it is stopped, to be able to read that afterwards)`},
 
 		// THE CLUSTER'S LIST OF STREAMS COUNTS AS A STREAM DOES: one that no longer writes it is none of
 		// its majority, and writes its copies on as long as their own groups run.
@@ -601,8 +606,7 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 		// One reason to restart it is enough.
 		"a list and a copy no longer written, by one that may hold the only whole copy": {members: three,
 			queue:   comparedQueue{still: map[string][]string{"T": {"node-b"}}, unlisted: []string{"node-b"}, first: []string{"node-b"}},
-			streams: []shortcopy.Stream{ofThree}, waits: `"node-b" no longer writes its copy of 1 stream and has to be restarted first` +
-				` (copy the stream.store_dir of "node-b" while it is stopped, since it may hold the only whole copy of a stream)`},
+			streams: []shortcopy.Stream{ofThree}, waits: `"node-b" no longer writes its copy of 1 stream and has to be restarted first` + copyFirst},
 		"a list there, and a copy of two": {members: three,
 			queue: comparedQueue{still: map[string][]string{"T": {"node-b", "node-c"}}, unlisted: []string{"node-c"}}, streams: []shortcopy.Stream{unheard},
 			waits: `"node-b" and "node-c" no longer write their copies of 1 stream and have to be restarted first`},

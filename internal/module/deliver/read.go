@@ -4,6 +4,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/module"
 )
 
@@ -29,11 +30,18 @@ type Reading struct {
 	Text   string
 	Writer string
 
+	// Work is the item it is about, zero where the message names none.
+	Work WorkItem
+
 	Facts  []Fact
 	Answer *Answer
 
 	doc module.Doc
 }
+
+// WorkItem is the ticket, issue or task a delivery is about, as
+// [module.WorkItem] says where each stands.
+type WorkItem struct{ ID, Key, Project string }
 
 // Fact is one pair of [module.Event.Facts] the message has a value for.
 type Fact struct {
@@ -65,6 +73,11 @@ func Read(w *module.Webhook, d module.Doc) (Reading, bool) {
 		Title: says(e.Title), Link: says(e.Link), Text: says(e.Text), Writer: says(e.Writer),
 		doc: d,
 	}
+	// BY ITS ID OR NOT AT ALL: a move or a rename changes a key, and one item would
+	// be charged as two.
+	if id := says(e.Work.ID); id != "" {
+		r.Work = WorkItem{ID: id, Key: says(e.Work.Key), Project: says(e.Work.Project)}
+	}
 	for _, f := range e.Facts {
 		if v := says(f.Value); v != "" {
 			r.Facts = append(r.Facts, Fact{Name: f.Name, Value: v})
@@ -79,6 +92,22 @@ func Read(w *module.Webhook, d module.Doc) (Reading, bool) {
 		}
 	}
 	return r, true
+}
+
+// Settled is the change at the code host that the delivery says was merged or closed, and
+// false for one that says so of none. Without a time of the change's own it was when the
+// delivery says that it happened.
+func (r Reading) Settled() (codehost.Settled, bool) {
+	s := r.Event.Tells.Change
+	if s == nil {
+		return codehost.Settled{}, false
+	}
+	address, ok := s.Address.Read(r.doc)
+	at := instant(s.At, r.doc)
+	if at.IsZero() {
+		at = r.At
+	}
+	return codehost.Settled{Address: address, State: codehost.State(s.State), At: at}, ok
 }
 
 // ID is what tells d from a repeat of itself, and empty where it does not say.

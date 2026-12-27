@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/deliver"
 )
@@ -50,6 +51,17 @@ func TestAMessageWithTwoMeaningsIsRefused(t *testing.T) {
 	}
 }
 
+// TestAKeptDeliveryIsReadAsItCame holds what the event log has of a delivery to all that a
+// file may read of one: its body, and the words in its headers and its address.
+func TestAKeptDeliveryIsReadAsItCame(t *testing.T) {
+	t.Parallel()
+	d := deliver.Kept(types.RawWebhook{BodyRaw: []byte(`{"a": 1}`), Headers: map[string]string{"x-event": "merged"},
+		Query: map[string]string{"team": "core"}})
+	if string(d.Body) != `{"a": 1}` || d.Header.Get("X-Event") != "merged" || d.Query.Get("team") != "core" {
+		t.Errorf("it is read as %+v", d)
+	}
+}
+
 var crew = deliver.Company{
 	Agents: []deliver.Agent{
 		{Handle: "ana", IDs: []string{"101", "legacy-1"}, Name: "Ana"},
@@ -83,13 +95,42 @@ func TestAnEventSaysWhatItsFileSays(t *testing.T) {
 	}
 	want := map[string]string{
 		"did": "Somebody commented", "id": "d-1", "at": "2026-12-26T20:00:00Z", "by": "900", "about": "ENG#7",
-		"link": "https://acme.tracker.example.com/7", "text": "@ana please look", "writer": "zoe", "with": "comment",
+		"link": "https://acme.tracker.example.com/7", "text": "@ana please look", "writer": "900", "with": "comment",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %v\nwant %v", got, want)
 	}
 	if args := []deliver.Fact{{Name: "issue", Value: "123456789012345678"}}; !reflect.DeepEqual(r.Answer.Args, args) {
 		t.Errorf("the answer's arguments are %v, want %v", r.Answer.Args, args)
+	}
+	if work := (deliver.WorkItem{ID: "123456789012345678", Key: "ENG-7", Project: "ENG"}); r.Work != work {
+		t.Errorf("it is about %+v, want %+v", r.Work, work)
+	}
+	if edit := read(t, w, `{"type": "issue", "action": "edited", "actor": {"id": 900}, "issue": {"author": {"id": 901}}}`); edit.By != "900" || edit.Writer != "901" {
+		t.Errorf("an edit is by %q, and its text by %q", edit.By, edit.Writer)
+	}
+}
+
+// TestAnItemIsNamedByItsIDOrNotAtAll holds that a turn is never charged to a key,
+// which another item may have once this one moves.
+func TestAnItemIsNamedByItsIDOrNotAtAll(t *testing.T) {
+	t.Parallel()
+	w := tracker(t).Webhook
+	for name, c := range map[string]struct {
+		body string
+		want deliver.WorkItem
+	}{
+		"a key alone":  {`"project": {"key": "ENG"}, "issue": {"number": 7}`, deliver.WorkItem{}},
+		"an empty id":  {`"project": {"key": "ENG"}, "issue": {"number": 7, "id": ""}`, deliver.WorkItem{}},
+		"an id alone":  {`"issue": {"id": "i-7"}`, deliver.WorkItem{ID: "i-7"}},
+		"half the key": {`"issue": {"id": "i-7", "number": 7}`, deliver.WorkItem{ID: "i-7"}},
+	} {
+		if got := read(t, w, `{"type": "comment", "action": "created", `+c.body+`}`).Work; got != c.want {
+			t.Errorf("%s: it is about %+v, want %+v", name, got, c.want)
+		}
+	}
+	if got := read(t, w, `{"type": "audit", "audit": {"id": "a-1"}}`).Work; got != (deliver.WorkItem{}) {
+		t.Errorf("an event about no item is about %+v", got)
 	}
 }
 
@@ -184,6 +225,66 @@ func TestWhomAnEventWakes(t *testing.T) {
 				t.Errorf("got  %+v\nwant %+v", got, c.want)
 			}
 		})
+	}
+}
+
+// TestALeadIsNamedByWhatTheirUnitHas holds that a project and a page space reach the
+// agent whose unit has them, and nobody where a person has them or no unit does.
+func TestALeadIsNamedByWhatTheirUnitHas(t *testing.T) {
+	t.Parallel()
+	const issue = `{"type": "issue", "action": "opened", `
+	has := func(leads map[string]string) func(string) string {
+		return func(key string) string { return leads[key] }
+	}
+	company := crew
+	company.Setting = nil // nobody chosen for an issue that nobody owns
+	company.ProjectLead = has(map[string]string{"ENG": "ben", "OPS": "pat-founder"})
+	company.SpaceLead = has(map[string]string{"HANDBOOK": "ana", "ENG": "cleo"})
+	for name, c := range map[string]struct {
+		body string
+		want []deliver.Wake
+	}{
+		"a project an agent leads": {issue + `"project": {"key": "ENG"}}`,
+			[]deliver.Wake{{Handle: "ben", Because: "It is in your unit's project", Joins: true}}},
+		"one a person leads": {issue + `"project": {"key": "OPS"}}`, nil},
+		"one nobody has":     {issue + `"project": {"key": "WEB"}}`, nil},
+		"no project":         {issue + `"issue": {"title": "New"}}`, nil},
+		"one somebody is on": {issue + `"project": {"key": "ENG"}, "issue": {"assignees": [{"id": 101}]}}`,
+			[]deliver.Wake{{Handle: "ana", Because: "You were assigned", Waits: true, Joins: true}}},
+		"a page space, and not the project of its name": {`{"type": "page", "page": {"space": {"key": "ENG"}}}`,
+			[]deliver.Wake{{Handle: "cleo", Because: "It is in your unit's space", Joins: true}}},
+	} {
+		if got := read(t, tracker(t).Webhook, c.body).Wakes(company); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: got %+v, want %+v", name, got, c.want)
+		}
+	}
+	if got := read(t, tracker(t).Webhook, issue+`"project": {"key": "ENG"}}`).Wakes(deliver.Company{Agents: crew.Agents}); got != nil {
+		t.Errorf("a company that names no leads wakes %+v", got)
+	}
+}
+
+// TestAccountsThatDifferInCaseAreOne holds an agent's own act, an assignment and one
+// that stood before to the account and not to how the message spells it.
+func TestAccountsThatDifferInCaseAreOne(t *testing.T) {
+	t.Parallel()
+	w := tracker(t).Webhook
+	exact := deliver.Company{Agents: []deliver.Agent{{Handle: "ana", IDs: []string{"u-ana"}}, {Handle: "ben", IDs: []string{"u-ben"}}}}
+	folded := exact
+	folded.Account = strings.ToLower
+	acted := read(t, w, `{"type": "comment", "action": "created", "comment": {"body": "hi", "user": {"id": "U-Ana"}}}`)
+	assigned := read(t, w, `{"type": "issue", "action": "edited", "issue": {"assignees": [{"id": "U-Ana"}, {"id": "u-Ben"}]},
+		"was": {"assignees": [{"id": "U-ANA"}]}}`)
+	if got, _ := acted.Actor(folded); got != "ana" {
+		t.Errorf("an act of U-Ana is by %q", got)
+	}
+	if got := assigned.Wakes(folded); len(got) != 1 || got[0].Handle != "ben" {
+		t.Errorf("u-Ben, assigned beside U-Ana who was already, wakes %+v", got)
+	}
+	if got, ok := acted.Actor(exact); ok {
+		t.Errorf("where case tells accounts apart, an act of U-Ana is by %q", got)
+	}
+	if got := assigned.Wakes(exact); got != nil {
+		t.Errorf("where case tells accounts apart, U-Ana and u-Ben wake %+v", got)
 	}
 }
 

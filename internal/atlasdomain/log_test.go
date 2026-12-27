@@ -10,11 +10,11 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// readRecord is cloudflare's read of r under opID: the claims it holds, and
+// readRecord is scaleway's read of r under opID: the claims it holds, and
 // the slots of its earlier claims it stopped holding.
 func readRecord(t *testing.T, opID string, r atlas.Ref, withdrawn []string, claims ...atlas.Claim) []byte {
 	t.Helper()
-	rd := atlasdomain.Read{Source: atlasdomain.Source{Kind: cloudflare.Kind, Name: cloudflare.Name},
+	rd := atlasdomain.Read{Source: atlasdomain.Source{Kind: scaleway.Kind, Name: scaleway.Name},
 		ObservedAt: claimsAt(claims), Withdrawn: withdrawn}
 	for _, c := range claims {
 		wire := wireClaim(opID, c)
@@ -37,7 +37,7 @@ func claimsAt(claims []atlas.Claim) time.Time {
 }
 
 // logged is an estate with a small log: ada's purpose for checkout and her
-// correction of it, checkout's dependency on orders, cloudflare's read of the
+// correction of it, checkout's dependency on orders, scaleway's read of the
 // API's name with its zone and origin, and a later read that stopped holding
 // the origin. Days apart, so each record is a day of its own.
 func logged(t *testing.T) *estate {
@@ -48,9 +48,9 @@ func logged(t *testing.T) *estate {
 	e.apply(claimRecord(t, "op-1", m(atlas.Says(checkout, atlas.FactPurpose, "Takes payments", ada, t0))), t0)
 	e.apply(claimRecord(t, "op-2", m(atlas.Says(checkout, atlas.FactPurpose, "Takes refunds", ada, t1))), t1)
 	e.apply(claimRecord(t, "op-3", m(atlas.Relates(checkout, atlas.RelationDependsOn, orders, ada, t1))), t1.Add(time.Minute))
-	toA := m(atlas.Relates(apiHost, atlas.RelationResolvesTo, originA, cloudflare, t2))
-	e.apply(readRecord(t, "op-4", apiHost, nil, m(atlas.Exists(apiHost, cloudflare, t2)),
-		m(atlas.Relates(apiHost, atlas.RelationInZone, acmeZone, cloudflare, t2)), toA), t2)
+	toA := m(atlas.Relates(apiHost, atlas.RelationResolvesTo, originA, scaleway, t2))
+	e.apply(readRecord(t, "op-4", apiHost, nil, m(atlas.Exists(apiHost, scaleway, t2)),
+		m(atlas.Relates(apiHost, atlas.RelationInZone, acmeZone, scaleway, t2)), toA), t2)
 	e.apply(readRecord(t, "op-5", apiHost, []string{toA.Slot()}), t3)
 	return e
 }

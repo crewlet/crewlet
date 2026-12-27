@@ -17,7 +17,7 @@
   - `internal/scaleway.TestAScalewayProjectTwoReadsMissIsRetired`
   - `internal/scaleway.TestNoCredentialShapeReachesTheAtlasFromScaleway`
   - `internal/scaleway.TestAListingThatFailsFailsTheScalewayRead`
-- **Cost-when-tried:** not tried. Cloudflare, Datadog, GitHub and GitLab each hold things the vocabulary already had a kind for. A cloud is the first vendor whose first layer is a container of everything else, and the first whose existing credential reads that layer and nothing inside it.
+- **Cost-when-tried:** not tried. GitHub, GitLab, a DNS vendor and a monitoring vendor each hold things the vocabulary already had a kind for. A cloud is the first vendor whose first layer is a container of everything else, and the first whose existing credential reads that layer and nothing inside it.
 - **Tag-status:** unreleased
 
 ## The decision

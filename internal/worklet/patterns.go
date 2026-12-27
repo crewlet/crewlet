@@ -432,24 +432,26 @@ func readNoticeLoads(ctx context.Context, tx *sql.Tx, people []string, since, un
 	return nil
 }
 
-// ChangeSettles is how many changes one source settled in the window, and
-// when the newest settled.
+// ChangeSettles is how many changes at one code host one source settled in the
+// window, and when the newest settled.
 type ChangeSettles struct {
+	Host   string    `json:"host"` // the company's connection to it
 	Source string    `json:"source"`
 	Count  int       `json:"count"`
 	Newest time.Time `json:"newest"`
 }
 
-// changeSettlesStatement counts the window's settled changes by source: a
-// range of the dependency key, which a change's URL begins, each row's source
+// changeSettlesStatement counts the window's settled changes by host and
+// source: a range of the dependency key, which a change's URL begins, both
 // read off its task's record of the settle.
 const changeSettlesStatement = `
-	SELECT COALESCE(json_extract(t.document, '$.changes."' || d.blocker_id || '".source'), ''),
+	SELECT COALESCE(json_extract(t.document, '$.changes."' || d.blocker_id || '".host'), ''),
+	       COALESCE(json_extract(t.document, '$.changes."' || d.blocker_id || '".source'), ''),
 	       COUNT(*), MAX(d.cleared_at)
 	  FROM tracker_task_deps d JOIN tracker_tasks t ON t.id = d.task_id
 	 WHERE d.blocker_id > 'http' AND d.blocker_id < 'httq'
 	   AND d.cleared_at >= ? AND d.cleared_at < ?
-	 GROUP BY 1 ORDER BY 1`
+	 GROUP BY 1, 2 ORDER BY 1, 2`
 
 func readChangeSettles(ctx context.Context, tx *sql.Tx, since, until int64, out *WorkPatterns) error {
 	rows, err := tx.QueryContext(ctx, changeSettlesStatement, since, until)
@@ -460,7 +462,7 @@ func readChangeSettles(ctx context.Context, tx *sql.Tx, since, until int64, out 
 	for rows.Next() {
 		var s ChangeSettles
 		var newest int64
-		if err := rows.Scan(&s.Source, &s.Count, &newest); err != nil {
+		if err := rows.Scan(&s.Host, &s.Source, &s.Count, &newest); err != nil {
 			return fmt.Errorf("worklet: read the settled changes: %w", err)
 		}
 		s.Newest = store.DecodeTime(newest)

@@ -85,7 +85,7 @@ func (t *atlasRefresh) Parameters() map[string]any {
 		"properties": map[string]any{
 			"integration": map[string]any{
 				"type":        "string",
-				"description": "One the atlas reads, by name, such as `cloudflare` or `ssh`.",
+				"description": "One the atlas reads, by name, such as `ssh`.",
 			},
 		},
 		"required": []any{"integration"},

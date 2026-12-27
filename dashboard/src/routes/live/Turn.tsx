@@ -164,7 +164,7 @@ import { TURN_STOP } from "~/contract/turnbands.ts";
 import { useAgents, useClient, useConnection, usePhaseEvents } from "~/lib/store-hooks.ts";
 import { callOfTurn, turnById } from "~/lib/seatturn.ts";
 import { seatOnTurn, UNSETTLED, WATCH_TAB } from "~/lib/turns.ts";
-import { itemAddress, turnItem } from "~/lib/work.ts";
+import { turnAddress } from "~/lib/work.ts";
 import type {
   EventRecord,
   LiveCall,
@@ -1749,9 +1749,9 @@ export function TurnScreen({ turnId }: { turnId: string }) {
   // THE TRAIL: Live › {agent} › Turn n · KEY — see [turnCrumbLabel], and
   // `app/crumbs.ts` for the seat crumb, which leads back to what is running
   // for that seat.
-  // ASKED FOR AND OPENED BY ITS ADDRESS ([turnItem]): a key another task
+  // ASKED FOR AND OPENED BY ITS ADDRESS ([turnAddress]): a key another task
   // claimed first would number and open the claimant.
-  const taskAddress = view.workItem?.key ? itemAddress(turnItem(view.workItem)) : "";
+  const taskAddress = view.workItem?.key ? turnAddress(view.workItem) : "";
   const ordinal = useTurnOrdinal(taskAddress, turnId, running, view.startedAt || view.span.from);
   const crumb = turnCrumbLabel(view, ordinal);
   const seatAvatar = view.handle ? badgeOf(view.handle).avatar : null;
@@ -1926,14 +1926,14 @@ export function TurnScreen({ turnId }: { turnId: string }) {
               <SeatControlButtons s={seat} controls={controls} labelled compact />
             </span>
           )}
-          {view.workItem?.key && (
+          {taskAddress && (
             <span className="page-action-folds">
               <Button
                 size="small"
                 variant="secondary"
                 leadingIcon={<SquareKanbanGlyph size="xs" />}
                 onClick={openTask}
-                title={`the task this turn is charged to, ${view.workItem.key}`}
+                title={`the task this turn is charged to, ${view.workItem?.key}`}
               >
                 Open task
               </Button>

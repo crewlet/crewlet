@@ -217,6 +217,28 @@ type delegatedRuntime interface {
 	DelegatedCode() queries.DelegatedCode
 }
 
+// linkRuntime is a runtime that knows how links to the company's modules' apps
+// are drawn.
+type linkRuntime interface {
+	ModuleLinks(ctx context.Context) []queries.LinkHost
+}
+
+var _ linkRuntime = engineRuntime{}
+
+// ModuleLinks is the engine's, as the readers of links take them.
+func (r engineRuntime) ModuleLinks(ctx context.Context) []queries.LinkHost {
+	var out []queries.LinkHost
+	for _, l := range r.engine.ModuleLinks(ctx) {
+		forms := make([]queries.LinkForm, 0, len(l.Forms))
+		for _, f := range l.Forms {
+			forms = append(forms, queries.LinkForm(f))
+		}
+		out = append(out, queries.LinkHost{Kind: queries.LinkHostModule, URL: l.Base, Owners: l.Owners,
+			App: &queries.LinkApp{Title: l.Title, Logo: l.Logo, Forms: forms}})
+	}
+	return out
+}
+
 // atlasRuntime is a runtime that reads the company's atlas: the settings it
 // runs and the engine's records.
 type atlasRuntime interface {

@@ -97,11 +97,11 @@ test("a variable's bare name is picked out, and an acronym is not", () => {
   render(
     <span>
       {marked(
-        "Mint an API token, sealed as CLOUDFLARE_API_TOKEN_SRE, then check mcp_env.tracker.API_TOKEN",
+        "Mint an API token, sealed as GITLAB_TOKEN_SRE, then check mcp_env.tracker.API_TOKEN",
       )}
     </span>,
   );
-  const name = screen.getByText("CLOUDFLARE_API_TOKEN_SRE");
+  const name = screen.getByText("GITLAB_TOKEN_SRE");
   expect(name.tagName).toBe("CODE");
   expect(name.className).toContain("crewlet-inline-code--reference");
   expect(screen.getByText("mcp_env.tracker.API_TOKEN").tagName).toBe("CODE");

@@ -112,6 +112,12 @@ func (d *Definition) Looks() bool {
 	return d.Makes() || d.Agent != nil && d.Agent.Check != nil && d.Agent.Check.By == ByProgram
 }
 
+// SaysWho reports whether anything says which account is an agent's: the program, or the
+// answer to the agent's check.
+func (d *Definition) SaysWho() bool {
+	return d.Looks() || d.Agent != nil && d.Agent.Check != nil && d.Agent.Check.Account != nil
+}
+
 // Reach is what an agent may be narrowed to, nil where all reach the same.
 func (d *Definition) Reach() *Scope {
 	if d.Agent == nil || d.Agent.Access == nil {

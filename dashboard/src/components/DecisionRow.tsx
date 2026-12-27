@@ -60,7 +60,14 @@ import { indexOrg, stateWord, type OrgIndex } from "~/lib/seats.ts";
 import { PERIOD_ADJECTIVE } from "~/lib/budget.ts";
 import { fmtCivilDay, relTime } from "~/lib/format.ts";
 import type { ExecutorRow, WorkAskRow } from "~/protocol/index.ts";
-import { itemAddress, itemPath, type ItemRef } from "~/lib/work.ts";
+import {
+  itemAddress,
+  itemPath,
+  turnAddress,
+  turnItem,
+  type ItemRef,
+  type TurnItemRef,
+} from "~/lib/work.ts";
 import { QUESTION_WITHHELD, questionWithheld } from "~/lib/access.ts";
 import { RunQuestionLine } from "./RunQuestion.tsx";
 import { Said } from "./Said.tsx";
@@ -367,7 +374,7 @@ function Row({
   /** Blocks under the row, across its whole width: an escalation, the arguments. */
   detail?: ReactNode;
   /** The item it is on, said on the head as an asker's questions say theirs. */
-  item: ItemRef | null;
+  item: TurnItemRef | null;
   /** Since when, said on the head after the item. */
   at: string | undefined;
   now: number;
@@ -376,7 +383,7 @@ function Row({
   const meta = joined([
     item ? (
       <span key="k">
-        on <Key item={item} />
+        on <Key item={item} task={turnItem(item)} />
       </span>
     ) : (
       ""
@@ -412,13 +419,16 @@ function seatOf(index: OrgIndex, handle: string): Who & { avatar: AgentAvatar | 
 }
 
 /**
- * A key, in the mono face every key is drawn in, linking to its item by its
+ * A key, in the mono face every key is drawn in, linking to its task by its
  * ADDRESS (`itemAddress`): a key another task claimed first opens that task.
+ * Another tracker's item, whose `task` is null, is named alone.
  */
-function Key({ item }: { item: ItemRef }) {
+function Key({ item, task = item }: { item: ItemRef; task?: ItemRef | null }) {
+  const said = item.key || item.id;
+  if (!task) return <span className="decision-key mono">{said}</span>;
   return (
-    <a className="decision-key mono" href={href(itemPath(item))}>
-      {item.key || item.id}
+    <a className="decision-key mono" href={href(itemPath(task))}>
+      {said}
     </a>
   );
 }
@@ -643,7 +653,7 @@ export interface HeldCall {
   /** When the call was held. */
   at: string;
   /** The work item the run was on, or null. */
-  item: ItemRef | null;
+  item: TurnItemRef | null;
   /**
    * What the call would send. Undefined where this reader is not shown it
    * (it is the seat's trail: an administrator's and the seat's lead's); null
@@ -882,6 +892,7 @@ function SeatRow({ seat, index, now }: { seat: SeatCondition; index: OrgIndex; n
   const handle = seat.row.handle ?? seat.row.role;
   const who = seatOf(index, handle);
   const item = turnOf(seat.row)?.work_item ?? callOf(seat.row)?.work_item ?? null;
+  const task = turnAddress(item);
   const period = seat.window ? PERIOD_ADJECTIVE[seat.window.period] : "";
   const sub = joined([item ? "stopped mid-turn" : ""]);
   return (
@@ -903,7 +914,7 @@ function SeatRow({ seat, index, now }: { seat: SeatCondition; index: OrgIndex; n
             window={seat.window}
             variant="primary"
           />
-          {item && <ReassignItem item={itemAddress(item)} />}
+          {task && <ReassignItem item={task} />}
         </>
       }
     />

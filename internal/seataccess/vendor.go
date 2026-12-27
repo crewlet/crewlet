@@ -89,9 +89,9 @@ type OpenInput struct {
 	Tokens IssuedTokens
 
 	// Reads is what the company half of the same pass already read at the
-	// vendor, handed on so the session reads it no second time: Cloudflare's
-	// inspection of the token and the account (its permission groups and
-	// zones) is one read a pass, not two. Nil where the session opens on its
+	// vendor, handed on so the session reads it no second time: Google
+	// Cloud's inspection of its projects and roles is one read a pass, not
+	// two. Nil where the session opens on its
 	// own (a preview, a migration), or the pass read nothing it can use. A
 	// session takes only its own vendor's reads and never another's.
 	Reads PassReads
@@ -685,7 +685,7 @@ type BoxFile struct {
 	PathEnv string
 
 	// Rewritten is a file the completion poll keeps current for as long as
-	// the run lasts, where Content is one credential issued at use, which
+	// the run lasts, where Content holds a credential issued at use, which
 	// renews under a running box; a launch alone writes the rest.
 	Rewritten bool
 }

@@ -98,12 +98,6 @@ func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) 
 			return Desired{}, false
 		}
 		d = Desired{Enabled: config.SeatAccessOn(b.Enabled)}
-	case LaneCloudflare:
-		b := in.Cloudflare
-		if b == nil {
-			return Desired{}, false
-		}
-		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: b.LevelOrDefault(), Grants: b.Grants}
 	case LaneDigitalOcean:
 		b := in.DigitalOcean
 		if b == nil {
@@ -205,11 +199,6 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 			in.Slack = &config.RoleSlack{}
 		}
 		in.Slack.Enabled = &on
-	case LaneCloudflare:
-		if in.Cloudflare == nil {
-			in.Cloudflare = &config.RoleCloudflare{}
-		}
-		in.Cloudflare.Enabled, in.Cloudflare.Level, in.Cloudflare.Grants = &on, d.Level, d.Grants
 	case LaneDigitalOcean:
 		if in.DigitalOcean == nil {
 			in.DigitalOcean = &config.RoleDigitalOcean{}

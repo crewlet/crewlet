@@ -39,6 +39,9 @@ type Registry struct {
 	// [NewRegistry]. A fact about the engine rather than the org, and
 	// fixed for the registry's life like the rest of this half.
 	handles map[string]bool
+	// apps are the connected apps whose modules say how they know people, by
+	// connection ([org.Organization.PeopleApps]).
+	apps map[string]org.PeopleApp
 
 	// external and reverse are exact INVERSES of each other within each
 	// namespace — a bijection between the ids a namespace knows and the
@@ -103,7 +106,7 @@ func NewRegistry(o *org.Organization, lookup org.EnvLookup, handleNamespaces ...
 	if o == nil {
 		return r
 	}
-	r.orgName = o.Name
+	r.orgName, r.apps = o.Name, o.PeopleApps
 	for role := range o.AllRoles() {
 		handle := role.Handle()
 		if handle == "" {

@@ -25,6 +25,12 @@ var Desk string
 //go:embed robots.yaml
 var Robots string
 
+// Forge is a module of a code host nobody runs, whose program reads the company's merge
+// requests there, and whose webhook tells of one that ended.
+//
+//go:embed forge.yaml
+var Forge string
+
 // Refunds is the desk whose agents have the levels read and operate, with a tool from
 // the second on, refund, whose every call an administrator allows.
 func Refunds() string {

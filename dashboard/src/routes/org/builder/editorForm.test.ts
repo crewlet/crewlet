@@ -448,6 +448,31 @@ describe("a seat", () => {
     const person: ConfigRole = { name: "Dev", kind: "human", contact: { github_login: "dev" } };
     expect(seatForm(person, undefined).avatar).toBeNull();
   });
+
+  // ONE PART PER CONNECTION, never the whole map: a colleague's account at another app
+  // survives an update that only changed this one.
+  test("an account at a connected app is written, and taken away, by itself", () => {
+    const person: ConfigRole = {
+      name: "Dev",
+      kind: "human",
+      contact: { accounts: { desk: " d-1", old: "o-1" } },
+    };
+    const initial = seatForm(person, undefined);
+    expect(initial.accounts).toEqual({ desk: " d-1", old: "o-1" });
+    const parts = (accounts: Record<string, string>) =>
+      seatParts("seat:dev", person, initial, { ...initial, accounts }, { editableHandle: false });
+    expect(parts({ ...initial.accounts })).toEqual([]);
+    expect(parts({ ...initial.accounts, old: "", desk_eu: "d-2 " })).toEqual([
+      {
+        type: "updateSeat",
+        target: "seat:dev",
+        set: [
+          { path: ["contact", "accounts", "old"], value: undefined },
+          { path: ["contact", "accounts", "desk_eu"], value: "d-2" },
+        ],
+      },
+    ]);
+  });
 });
 
 describe("a unit and the company", () => {

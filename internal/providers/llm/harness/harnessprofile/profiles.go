@@ -72,9 +72,9 @@ func BuiltinNames() []string {
 	return names
 }
 
-// HelperEligible lists the built-in profiles a helper (Ask Crewlet, the
-// Advisor) can run on, sorted: those whose web-denied run is left with no tool
-// of its own by construction ([Profile.ToolsOffProblem]). Derived from the
+// HelperEligible lists the built-in profiles a helper (Ask Crewlet, the Advisor,
+// a check of email) can run on, sorted: those whose web-denied run is left with no
+// tool of its own by construction ([Profile.ToolsOffProblem]). Derived from the
 // table, as [WebDeniable] is, of which it is a subset.
 func HelperEligible() []string {
 	var out []string

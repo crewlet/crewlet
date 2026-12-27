@@ -22,6 +22,8 @@ export const JOB_WORDS: Record<ModelJob, string> = {
   intake: "deciding what to take on",
   assistant: "Ask Crewlet's chat",
   advisor: "the Advisor's findings",
+  email_check: "the check of every email",
+  email_second_check: "the second check of an email",
 };
 
 /** A seat's display name, or its handle where the chart does not hold it. */

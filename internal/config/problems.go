@@ -228,7 +228,7 @@ var problemKinds = []struct {
 	// key accepts, and a budget keyed by something no calendar window is
 	// a value outside the set — the company's own block reports the first
 	// as [ErrOutOfRange] through the same org rule.
-	{"out_of_range", org.ErrTokenCeiling},
+	{"out_of_range", org.ErrCeiling},
 	{"unknown_value", org.ErrUnknownWindow},
 	{"conflict", org.ErrAgentSeatField},
 	{"conflict", org.ErrUnrunnableSchedule},
@@ -607,8 +607,8 @@ func (c *Company) Warnings() []Warning {
 
 // AdmissionWarnings is every admission rule c breaks, as warnings located
 // exactly like the problems a write keeping them is refused with, and every
-// charter rule it breaks ([Company.CharterWarnings]), which a write is refused
-// for only where it changes the part at fault.
+// rule of [Company.ValidateChange] it breaks, which a write is refused for only
+// where it changes the part at fault.
 //
 // Built from those problems rather than beside them, so the two cannot place
 // one violation differently: one warning per entity it is about (a duplicated
@@ -617,7 +617,7 @@ func (c *Company) Warnings() []Warning {
 // person (Said) as Person. Ref, From and To are empty, because an admission
 // rule names no reference.
 func (c *Company) AdmissionWarnings() []Warning {
-	return append(warningsOf(c.ValidateAdmission()), c.CharterWarnings()...)
+	return append(warningsOf(c.ValidateAdmission()), c.ChangeWarnings()...)
 }
 
 // warningsOf is the problems err reports, as admission warnings.
@@ -690,8 +690,9 @@ var (
 // logged by every node applying it.
 //
 // It gathers [Company.peoplelessWarnings], [Company.executorWarnings],
-// [Company.budgetWarnings], [Company.codeWarnings],
-// [Company.connectionWarnings], [Company.delegatedAdvisories], [Company.playwrightWarnings],
+// [Company.budgetWarnings], [Company.emailCheckWarnings], [Company.emailBudgetWarnings],
+// [Company.codeWarnings], [Company.connectionWarnings], [Company.delegatedAdvisories],
+// [Company.playwrightWarnings],
 // [Company.channelAdvisories] and the setup advisor's two
 // ([AdvisoryClass]): [Company.healthWarnings] and [Company.scheduleWarnings]. A unit with no id is an ADMISSION rule, a
 // warning only on a STORED revision ([Company.AdmissionWarnings]). EMPTY,
@@ -718,6 +719,8 @@ func (c *Company) AdvisoryWarnings() []Warning {
 	out = append(out, c.executorWarnings()...)
 	out = append(out, c.emptyFleetWarnings()...)
 	out = append(out, c.budgetWarnings()...)
+	out = append(out, c.emailCheckWarnings()...)
+	out = append(out, c.emailBudgetWarnings()...)
 	out = append(out, c.codeWarnings()...)
 	out = append(out, c.sshAdvisories()...)
 	out = append(out, c.connectionWarnings()...)
@@ -866,8 +869,8 @@ var peoplelessAdvice = says("Nobody can join this company",
 // ONLY ON A VENDOR SURFACE (`chat.backend: vendor`): on the engine's chat a
 // person reads rooms on the dashboard as their seat, and `none` has no surface.
 // Said everywhere, it falsely told every Chatlet founder their people were
-// unreachable. JUDGED AGAINST THE DECLARED SURFACES ([chatVendors]), not the
-// whole contact block: a GitHub login says nothing about a Slack mention.
+// unreachable. JUDGED AGAINST THE DECLARED SURFACES ([Company.chatSurfaces]), not
+// the whole contact block: a GitHub login says nothing about a Slack mention.
 //
 // A WARNING AND NOT A RULE: a dashboard-only person has no chat account.
 // Located AT the seat's `contact`. The HANDLE IS QUOTED: a reader that
@@ -876,18 +879,17 @@ func (c *Company) unreachableWarnings() []Warning {
 	if c.ChatBackendFor() != ChatVendor {
 		return nil
 	}
-	var surfaces []chatVendor
+	surfaces := c.chatSurfaces()
 	var titles, keys []words.Said
-	for _, vendor := range chatVendors {
-		if vendor.declaredAt(c) != "" {
-			surfaces = append(surfaces, vendor)
-			titles = append(titles, words.Said(vendor.title))
-			keys = append(keys, words.Said("`"+vendor.contactKey+"`"))
-		}
+	for _, s := range surfaces {
+		titles = append(titles, words.Said(s.title))
+		keys = append(keys, words.Said("`"+s.contactKey+"`"))
 	}
 	var out []Warning
 	for role, path := range c.EachRole() {
-		if role.Kind != org.KindHuman || reachableOn(role.Contact, surfaces) {
+		// A ${VAR} counts: it is an account the operator has committed to.
+		if role.Kind != org.KindHuman ||
+			slices.ContainsFunc(surfaces, func(s chatSurface) bool { return role.Contact.Has(s.contactKey) }) {
 			continue
 		}
 		handle := role.IdentityKey()
@@ -906,20 +908,6 @@ func (c *Company) unreachableWarnings() []Warning {
 var unreachableAdvice = says("People with no chat account",
 	"Chat messages to this person reach nobody, because their seat has no chat account. "+
 		"Add one, unless they only use the dashboard.")
-
-// reachableOn reports whether a human seat's contact names an account on any
-// of surfaces. A ${VAR} reference counts, as [org.HumanContact.IsEmpty]
-// counts one: it is an identity the operator has committed to.
-func reachableOn(contact *org.HumanContact, surfaces []chatVendor) bool {
-	for _, identity := range contact.Identities() {
-		for _, surface := range surfaces {
-			if identity.Transport == surface.transport {
-				return true
-			}
-		}
-	}
-	return false
-}
 
 // Warnings is everything valid about this bootstrap that its author should
 // still know: printed by `crewlet validate`, and logged by `crewlet run` on

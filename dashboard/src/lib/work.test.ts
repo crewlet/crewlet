@@ -78,7 +78,7 @@ import {
   targetLabel,
   unfinished,
   answersAddress,
-  itemAddress,
+  turnAddress,
   turnItem,
   labelAfterKey,
   readsBlocked,
@@ -1965,14 +1965,22 @@ test("a saved view's change is named by the view, not by its storage", () => {
 });
 
 // A TURN'S TASK CARRIES NO COLLISION FLAG: it is the turn's record, not a
-// tracker row, so its key may be one another task claimed first. A Worklet
-// task is therefore addressed by its id, which every question about a task
-// takes, and a vendor item (whose id is the vendor's) by its key.
-test("a turn's task is addressed by its id where it is Worklet's, and by its key elsewhere", () => {
+// tracker row, so its key may be one another task claimed first. A task is
+// therefore addressed by its id, which every question about a task takes, and
+// another tracker's item not at all: Worklet may have a task of the same key.
+test("a turn's task is addressed by its id, and another tracker's item not at all", () => {
   const worklet = { backend: "native", id: "t-dup", key: "ENG-7", project: "ENG" };
-  expect(itemAddress(turnItem(worklet))).toBe("t-dup");
-  const jira = { backend: "jira", id: "10042", key: "OPS-3", project: "OPS" };
-  expect(itemAddress(turnItem(jira))).toBe("OPS-3");
+  expect(turnAddress(worklet)).toBe("t-dup");
+  expect(turnAddress({ ...worklet, id: "" })).toBe("ENG-7");
+  for (const other of [
+    { backend: "jira", id: "10042", key: "ENG-7" },
+    { backend: "desk", id: "i-7", key: "desk/ENG-7" },
+    null,
+    undefined,
+  ]) {
+    expect(turnItem(other), other?.backend).toBeNull();
+    expect(turnAddress(other), other?.backend).toBe("");
+  }
   // An answer about the task is the answer to the question either way.
   expect(answersAddress("t-dup", "t-dup", "ENG-7")).toBe(true);
   expect(answersAddress("OPS-3", "", "OPS-3")).toBe(true);
