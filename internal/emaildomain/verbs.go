@@ -275,7 +275,7 @@ func (v *view) email(id uuid.UUID) (book.Row, error) {
 	return rows[0], nil
 }
 
-// anything is whether the book ever held an email or an address nobody writes to.
+// anything is whether the book holds an email or an address nobody writes to.
 const anything = `SELECT EXISTS(SELECT 1 FROM email_messages) OR EXISTS(SELECT 1 FROM email_blocked)`
 
 // Holds is whether the rows of log hold anything that the company's keys were needed for,
