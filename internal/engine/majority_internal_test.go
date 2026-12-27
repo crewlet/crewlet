@@ -390,9 +390,10 @@ type comparedQueue struct {
 	// node's copies lack, first whose store is to be copied before it starts, and aside who has
 	// its streams switched off.
 	unlisted, fuller, first, aside []string
-	// elsewhere are the streams of lacking that a third member holds whole, and uncompared who
-	// holds a copy that couldn't be compared.
+	// elsewhere are the streams of lacking that a third member holds whole, likely the mailboxes among them, and
+	// uncompared who holds a copy that couldn't be compared.
 	elsewhere  []string
+	likely     []string
 	uncompared map[string][]string
 	settling   []shortcopy.Settling
 	fail       error
@@ -423,7 +424,7 @@ func (q *comparedQueue) OthersLack(context.Context) (shortcopy.Others, error) {
 	}
 	return shortcopy.Others{Lacking: q.lacking, Stopped: q.still, Unlisted: q.unlisted, Fuller: q.fuller, CopyFirst: q.first,
 		Heard: q.heard, Untold: q.untold, Aside: q.aside, Elsewhere: q.elsewhere, Uncompared: q.uncompared,
-		Settling: q.settling}, q.fail
+		Settling: q.settling, Likely: q.likely}, q.fail
 }
 
 func (q *comparedQueue) StoppedWrites() []stoppedwrites.Stop { return q.stopped }
@@ -551,6 +552,9 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 			waits: `"node-b" and "node-c" started within the last 40 seconds and may still drop messages, so it can't be told yet whether their copies are whole`},
 		"one that crashed before this node started": {queue: comparedQueue{settling: []shortcopy.Settling{{Member: "node-c"}}},
 			waits: `"node-c" may still drop messages after its last start, so it can't be told yet whether its copies are whole`},
+		"one that keeps crashing, beside one that did once": {queue: comparedQueue{settling: []shortcopy.Settling{{Member: "node-b", Up: 40 * time.Second, Starts: 1}, {Member: "node-c", Up: time.Second, Starts: 3}}},
+			waits: `"node-b" and "node-c" started within the last 40 seconds and may still drop messages, so it can't be told yet whether their copies are whole; ` +
+				`"node-c" has now started 3 times in a row without staying up for two minutes`},
 		"two that crashed, one of them before this node started": {queue: comparedQueue{settling: []shortcopy.Settling{{Member: "node-b", Up: time.Second}, {Member: "node-c"}}},
 			waits: `"node-b" and "node-c" may still drop messages after their last start, so it can't be told yet whether their copies are whole`},
 		"one that crashed, and one filled at its start here": {queue: comparedQueue{fuller: []string{"node-b"},

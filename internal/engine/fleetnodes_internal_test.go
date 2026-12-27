@@ -275,8 +275,8 @@ func TestEveryRefusalCrossesAsItWasMade(t *testing.T) {
 		t.Errorf("a refusal with nothing to add crossed as %q, want %q", got, want)
 	}
 	away := ordered("node-b", "1", coord.AwayRestart)
-	more, is := errors.AsType[*HoldsMore](crossed(&HoldsMore{Refusal: &OthersAway{Nodes: []coord.NodeAway{away}}, Lacking: []string{"node-c"}}))
-	if !is || !slices.Equal(more.Lacking, []string{"node-c"}) || !heldFor(more, "node-b") {
+	more, is := errors.AsType[*HoldsMore](crossed(&HoldsMore{Refusal: &OthersAway{Nodes: []coord.NodeAway{away}}, Lacking: []string{"node-c"}, Likely: true}))
+	if !is || !slices.Equal(more.Lacking, []string{"node-c"}) || !more.Likely || more.Sure() || !heldFor(more, "node-b") {
 		t.Errorf("a refusal of a node that holds more crossed as %+v", more)
 	}
 	if more, is = errors.AsType[*HoldsMore](crossed(&HoldsMore{Refusal: ErrNodeUndecided})); !is || len(more.Lacking) > 0 || !errors.Is(more, ErrNodeUndecided) {

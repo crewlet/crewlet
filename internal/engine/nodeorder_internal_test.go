@@ -1799,7 +1799,11 @@ func TestAWaitingNodeSaysWhatNotWaitingCosts(t *testing.T) {
 		"for another node, and one can't be compared": {queue: comparedQueue{uncompared: map[string][]string{"T": {"node-c"}}}, away: true, hint: atOnce + ", " + MayLose},
 		"for an answer, where none could be compared": {queue: comparedQueue{fail: errStoreDown}, hint: atOnce + ", " + MayLose},
 		"for half a minute, until it is told whether one is whole": {queue: comparedQueue{uncompared: map[string][]string{"T": {"node-c"}},
-			settling: []shortcopy.Settling{{Member: "node-c", Up: time.Second}}}, hint: "it goes once that is over"},
+			settling: []shortcopy.Settling{{Member: "node-c", Up: time.Second, Starts: 1}}}, hint: "it goes once that is over"},
+		"for one that keeps crashing": {queue: comparedQueue{uncompared: map[string][]string{"T": {"node-c"}},
+			settling: []shortcopy.Settling{{Member: "node-c", Up: time.Second, Starts: 2}}}, hint: atOnce + ", " + MayLose},
+		"for a copy of a mailbox":                           {queue: comparedQueue{lacking: lack, likely: []string{"T"}}, hint: atOnce + ", " + MayLose},
+		"for one of a mailbox and one of a log":             {queue: comparedQueue{lacking: map[string][]string{"T": {"node-c"}, "U": {"node-c"}}, likely: []string{"T"}}, hint: costs},
 		"for a restart of one that writes its list no more": {queue: comparedQueue{unlisted: []string{"node-c"}}, hint: atOnce},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -206,12 +206,12 @@ func RenderNodeRefusal(node string, err error) (FleetRefusal, bool) {
 	}
 	// WHAT FORCING GETS PAST says so in `actions`, as a gate's refusal does
 	// ([statelog.GateAction]): each surface offers it in its own way. The hint names the node that is
-	// forced, which may not be the one to see to. NEVER WHERE OTHER COPIES LACK WHAT THE NODE'S OWN
-	// HOLD, though it is taken: they may be the only ones.
+	// forced, which may not be the one to see to. NEVER WHERE OTHER COPIES ARE KNOWN TO LACK WHAT THE NODE'S
+	// OWN HOLD ([engine.HoldsMore.Sure]), though it is taken: they may be the only ones.
 	more, unsure := errors.AsType[*engine.HoldsMore](err)
 	forceable := func(status int, code httpjson.Code, detail, first, force string) (FleetRefusal, bool) {
 		switch {
-		case unsure && len(more.Lacking) > 0:
+		case more.Sure():
 			return refuse(status, code, detail, first+", and don't force "+node+": copies on "+words.And(more.Lacking)+
 				" lack messages that its own hold")
 		case unsure:
@@ -242,11 +242,19 @@ func RenderNodeRefusal(node string, err error) (FleetRefusal, bool) {
 	case errors.As(err, &away):
 		return forceable(http.StatusConflict, httpjson.CodeNodesAway, away.Why(), endsAway(away.Nodes), allTheSame)
 	case errors.As(err, &needs) && len(needs.Short) > 0:
-		return refuse(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(),
-			"wait until no copy lacks any: one is filled by itself, or by restarting its node where that one's "+
-				"stream_copy_short alarm says so")
+		const filled = "wait until no copy lacks any: one is filled by itself, or by restarting its node where that one's " +
+			"stream_copy_short alarm says so"
+		if unsure && more.Likely {
+			return forceable(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(), filled, allTheSame)
+		}
+		return refuse(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(), filled)
 	case errors.As(err, &needs) && len(needs.Settling) > 0:
-		return refuse(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(), beforeThat(needs)+"wait half a minute and ask again")
+		first := beforeThat(needs) + "wait a minute and ask again"
+		if again := needs.KeepStarting(); len(again) > 0 && unsure {
+			return forceable(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(), first+", look at why "+words.And(again)+
+				" didn't stay up", allTheSame)
+		}
+		return refuse(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(), first)
 	case errors.As(err, &needs) && needs.TooFew(): // for a stop, which waiting brings no nearer
 		return forceable(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(),
 			"have the broker keep three copies on three members", doWithout)

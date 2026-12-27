@@ -786,10 +786,11 @@ Two kinds of pair do wait for each other, both while a node no longer writes the
   node is back, and the refusal says where forcing may lose messages.
 
 `-force` has the node you name go all the same. A refusal says what to do first, and
-offers forcing except where another member's copy lacks messages that this node's holds, or
-half a minute will tell whether it does: no other node may have them. Where not every copy
-could be compared, it says that forcing may lose messages that only this node's copies
-hold. A stop by the machine itself (`SIGTERM`) is never held up ([ADR-3395](https://github.com/crewlet/crewlet/blob/main/adr/3395-a-node-restarts-when-the-fleet-can-spare-it.md)).
+offers forcing except where another member's copy is known to lack messages that this
+node's holds, or a minute will tell whether it does: no other node may have them. Where not
+every copy could be compared, or [only a mailbox's seem to lack
+some](deployment.md#a-member-whose-copy-is-short), it says that forcing may lose messages
+that only this node's copies hold. A stop by the machine itself (`SIGTERM`) is never held up ([ADR-3395](https://github.com/crewlet/crewlet/blob/main/adr/3395-a-node-restarts-when-the-fleet-can-spare-it.md)).
 
 **A drain waits for the turns it runs**, however long they take. `-now` ends them
 where they are, and whichever node takes each seat runs its turn again, so what a

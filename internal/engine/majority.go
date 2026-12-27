@@ -185,7 +185,24 @@ func (b *BrokerNeedsNode) settling() string {
 		up := words.Count(int((longest+time.Second-1)/time.Second), "second", "seconds")
 		is = oneOr(names, " started "+up+" ago", " started within the last "+up) + " and may still drop messages"
 	}
-	return words.AndMore(names, namesSaid) + is + ", so it can't be told yet whether " + oneOr(names, "its", "their") + " copies are whole"
+	said := words.AndMore(names, namesSaid) + is + ", so it can't be told yet whether " + oneOr(names, "its", "their") + " copies are whole"
+	for _, s := range b.Settling {
+		if slices.Contains(b.KeepStarting(), s.Member) {
+			said += fmt.Sprintf("; %q has now started %d times in a row without staying up for two minutes", s.Member, s.Starts)
+		}
+	}
+	return said
+}
+
+// KeepStarting is those of Settling that started like that at least twice in a row. Each start has everybody wait
+// anew, so whoever is refused for one is offered a way past it.
+func (b *BrokerNeedsNode) KeepStarting() (members []string) {
+	for _, s := range b.Settling {
+		if s.Starts > 1 {
+			members = append(members, s.Member)
+		}
+	}
+	return members
 }
 
 // copied is how the sentence about the stopped members goes on where the store of one has to be
@@ -437,22 +454,22 @@ func untoldOf(copies shortcopy.Others, streams []string) []string {
 // HoldsMore is a refusal of a node whose copies hold messages that those of Lacking, other members,
 // don't, or may hold some, where Lacking is empty: not every copy could be compared. Forcing the node
 // gets past the refusal, and may take away the only copy that has them.
+//
+// Likely is whether all of those streams drop what is acknowledged, so that they lack some is likely and never
+// sure ([shortcopy.Others.Likely]).
 type HoldsMore struct {
 	Refusal error
 	Lacking []string
+	Likely  bool
 }
 
 func (h *HoldsMore) Error() string { return h.Refusal.Error() }
 
 func (h *HoldsMore) Unwrap() error { return h.Refusal }
 
-// lacking is Lacking of one that there may not be.
-func (h *HoldsMore) lacking() []string {
-	if h == nil {
-		return nil
-	}
-	return h.Lacking
-}
+// Sure is whether copies are known to lack messages that this node's hold. Then forcing it is offered nowhere,
+// though it is taken: its own may be the only ones.
+func (h *HoldsMore) Sure() bool { return h != nil && len(h.Lacking) > 0 && !h.Likely }
 
 // MayLose is what is said to whoever has a node go in spite of what holds it, where its copies weren't
 // all compared.
@@ -475,8 +492,9 @@ func (e *Engine) besideItsCopies(ctx context.Context, refusal error) error {
 			return &HoldsMore{Refusal: refusal}
 		}
 	}
-	if members, _ := lackingBeside(idle, copies, nil); len(members) > 0 || len(copies.Uncompared) > 0 {
-		return &HoldsMore{Refusal: refusal, Lacking: members}
+	if members, streams := lackingBeside(idle, copies, nil); len(members) > 0 || len(copies.Uncompared) > 0 {
+		sure := slices.ContainsFunc(streams, func(stream string) bool { return !slices.Contains(copies.Likely, stream) })
+		return &HoldsMore{Refusal: refusal, Lacking: members, Likely: len(members) > 0 && !sure}
 	}
 	return refusal
 }
