@@ -428,9 +428,10 @@ func TestAWorkerFollowsTheSwitchTheStopAndTheHold(t *testing.T) {
 }
 
 // A RUN HEARS IN THE MIDDLE OF IT THAT ITS NEED IS OVER: from the first moment of a drain, a
-// stop or a hold it begins nothing more, though it has more to do. What it had begun has a
-// minute to end by itself and is cut then, or at once by the teardown, and none of that is
-// a worker that failed. What started the node may end, and the worker goes on.
+// stop or a hold it begins nothing more, though it has more to do and somebody kicks it. What
+// it had begun has a minute to end by itself and is cut then, or at once by the teardown,
+// and none of that is a worker that failed. What started the node may end, and the worker
+// goes on.
 //
 // Mutation: end run's ctx only once run is back, cut its work with it or never, let the
 // context that started the node end either, or log what was cut as failing.
@@ -480,6 +481,7 @@ func TestARunBeginsNothingOnceItsNeedIsOver(t *testing.T) {
 				time.Sleep(5500 * time.Millisecond)
 				ended := time.Now()
 				tc.end(t, e, fleet)
+				e.kickEmail()
 				time.Sleep(10 * time.Minute)
 				synctest.Wait()
 				if got := begun.Load(); got != 6 {
@@ -978,7 +980,7 @@ func TestANodeFollowsTheCompanysEmailFromStartToEnd(t *testing.T) {
 		select {
 		case <-over:
 		default:
-			t.Errorf("once the node is gone %s go on", what)
+			t.Errorf("the node is gone, and still at work: %s", what)
 		}
 	}
 }
@@ -1097,85 +1099,36 @@ func TestAnOlderNodeKeepsTheDoorShut(t *testing.T) {
 	})
 }
 
-// A NODE THAT DRAINS TAKES NO NEW STEP OF EMAIL FROM THE FIRST MOMENT, and gives one in hand
-// its minute, which the drain waits for and no longer: not for a worker that heeds
-// nothing, nor once somebody says not to wait. The teardown cuts what is left at once.
+// A DRAIN WAITS FOR WHAT EMAIL HAS IN HAND, AND NO LONGER THAN ITS MINUTE, which a worker that
+// heeds nothing would outlast, nor once somebody says not to wait. On a node that never
+// started any there is nothing to wait for.
 //
-// Mutation: run a worker once more after leaveEmail, end what is in hand with it, or have
-// the teardown give a worker its minute.
-func TestADrainLetsAStepInHandEndAndStartsNoOther(t *testing.T) {
+// Mutation: wait without the minute, or on past the word not to.
+func TestADrainWaitsForEmailAMinuteAtMost(t *testing.T) {
 	t.Parallel()
-	// in is a node whose one worker has a step in hand that ends takes after it is
-	// stopped, or when its time is up, unless it is deaf to that.
-	type in struct {
-		e     *Engine
-		runs  int
-		ended time.Duration
-	}
-	node := func(t *testing.T, takes time.Duration, deaf bool) *in {
-		t.Helper()
-		n := &in{e: readyEmailNode(t, coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc)), ended: -1}
-		n.e.email.workers = []emailWorker{{name: "delivery", need: emailNeedsOn,
-			run: func(context.Context, context.Context) error { n.runs++; return nil },
-			stop: func(ctx context.Context) {
-				began, step := time.Now(), time.NewTimer(takes)
-				if deaf {
-					ctx = context.WithoutCancel(ctx)
-				}
-				select {
-				case <-step.C:
-				case <-ctx.Done():
-				}
-				n.ended = time.Since(began)
-			}}}
-		n.e.startEmail(t.Context())
-		synctest.Wait()
-		return n
-	}
-	for name, tc := range map[string]struct {
-		takes time.Duration
-		deaf  bool
-		waits time.Duration
-	}{
-		"one that is over soon":         {5 * time.Second, false, 5 * time.Second},
-		"one that takes all its time":   {time.Hour, false, emailStopTime},
-		"one that heeds nothing at all": {time.Hour, true, emailStopTime},
+	for name, tc := range map[string]struct{ over, hurried, waits time.Duration }{
+		"for what is over soon":    {5 * time.Second, time.Hour, 5 * time.Second},
+		"for what heeds nothing":   {time.Hour, time.Hour, emailStopTime},
+		"until told not to wait":   {time.Hour, 3 * time.Second, 3 * time.Second},
+		"where nothing is in hand": {0, time.Hour, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				n, began := node(t, tc.takes, tc.deaf), time.Now()
-				left := n.e.leaveEmail()
-				n.e.kickEmail()
-				awaitEmail(t.Context(), left)
-				if waited := time.Since(began); waited != tc.waits || n.runs != 1 {
-					t.Errorf("the drain waited %s with %d runs, want %s and the one before it", waited, n.runs, tc.waits)
+				left := make(chan struct{})
+				defer time.AfterFunc(tc.over, func() { close(left) }).Stop()
+				ctx, cancel := context.WithTimeout(t.Context(), tc.hurried)
+				defer cancel()
+				began := time.Now()
+				awaitEmail(ctx, left)
+				if waited := time.Since(began); waited != tc.waits {
+					t.Errorf("the drain waited %s, want %s", waited, tc.waits)
 				}
-				n.e.stopEmail()
 			})
 		})
 	}
-	t.Run("somebody says not to wait", func(t *testing.T) {
-		t.Parallel()
-		synctest.Test(t, func(t *testing.T) {
-			n, began := node(t, time.Hour, false), time.Now()
-			hurried, hurry := context.WithTimeout(t.Context(), 3*time.Second)
-			defer hurry()
-			awaitEmail(hurried, n.e.leaveEmail())
-			if waited := time.Since(began); waited != 3*time.Second {
-				t.Errorf("a drain told not to wait after three seconds waited %s", waited)
-			}
-			n.e.stopEmail()
-			if gone := time.Since(began); gone != 3*time.Second || n.ended != 3*time.Second {
-				t.Errorf("the teardown took until %s, and the step in hand ended after %s, want both at once", gone, n.ended)
-			}
-		})
-	})
-	t.Run("a node that never started", func(t *testing.T) {
-		t.Parallel()
-		e := &Engine{}
-		awaitEmail(t.Context(), e.leaveEmail())
-		e.stopEmail()
-		e.kickEmail()
-	})
+	never := &Engine{}
+	awaitEmail(t.Context(), never.leaveEmail())
+	never.stopEmail()
+	never.kickEmail()
 }
