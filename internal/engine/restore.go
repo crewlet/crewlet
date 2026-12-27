@@ -303,6 +303,12 @@ func restoreAll(ctx context.Context, b *config.Bootstrap, v backup.Verified, rep
 		}
 		progress.Say("put back where every node stood before the backup's first copy")
 	}
+	if changed, holdErr := holdToLogs(ctx, b, broker, v.Manifest()); holdErr != nil {
+		return holdErr
+	} else if changed > 0 {
+		progress.Say("brought back %d record(s) of the coordination store that counted more than the restored logs hold",
+			changed)
+	}
 	// WITH OR WITHOUT STREAMS IN THE BACKUP: on an external broker the record
 	// came back with the cluster's own restore, done before this one.
 	if report.MovedObjectStore, err = pointObjectStore(ctx, b, broker); err != nil {
