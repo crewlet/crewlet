@@ -184,10 +184,10 @@ type Reply struct {
 	Says bool
 
 	// WorkingFor is whom the delivery's writer wrote it for: the carrier an
-	// agent's write states (ADR-0109), and the one the engine's record about
-	// an agent's earlier act carries, read off the newest event by the rule a
-	// wake is read by; nil for a person's or a credential's writer, for a
-	// vendor's delivery and for an agent's write made for nobody else. A reply
+	// agent's write states (ADR-0109), and the one the engine's record on what
+	// is somebody's carries, read off the newest event by the rule a wake is
+	// read by; nil for a person's or a credential's writer, for a vendor's
+	// delivery and for an agent's write made for nobody else. A reply
 	// answers a run only when it was written for whom the run works for
 	// ([Reply.putTo]), and the engine's answers none, its writer holding no
 	// seat (Writer).

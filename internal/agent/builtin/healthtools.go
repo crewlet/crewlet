@@ -653,9 +653,9 @@ type requesterTerms struct {
 // for ([ceilingOf]), decided by the authority table on terms.action, and
 // otherwise its refusal. A stranger or a person who may not act in the company
 // now is refused; a colleague seat, a person of the company, an outsider who
-// wrote an email and a turn nobody woke are not. A requester this node could not compose or decide is
-// undecidable, never a turn nobody woke. A person's or a token's own call is
-// no deputy. A credential acting as no seat is refused too
+// wrote an email and a turn nobody woke are not. A requester this node could not
+// compose or decide is undecidable, never a turn nobody woke. A person's or a
+// token's own call is no deputy. A credential acting as no seat is refused too
 // ([worksForACredential]): it is of the company only for the apps its grants
 // name (ADR-0109), and what these tools read is no app, so neither a
 // `[worklet]` nor an `[admin]` token's turn reads them.

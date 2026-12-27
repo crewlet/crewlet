@@ -157,9 +157,9 @@ func integrationLine(in Integration, name string, how asking) string {
 // grantSentence is where a lane's level, permissions and scope are decided (the
 // seat's Crewlet grant, and the screen an administrator changes it on) and, on
 // a lane that takes grants, how the seat asks for the one permission it was
-// refused, or that its report names it. What the vendor calls a permission and a
-// scope is said here and not
-// by request_access, whose text every seat reads whatever it is connected to.
+// refused, or, in a turn that asks nobody, where it names that one. What the
+// vendor calls a permission and a scope is said here and not by request_access,
+// whose text every seat reads whatever it is connected to.
 func grantSentence(in Integration, name string, how asking) string {
 	lane := seataccess.Lane(in.Lane)
 	place := seataccess.GrantPlace(lane)

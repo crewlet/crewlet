@@ -583,10 +583,10 @@ func (k WriteCeilingKind) Valid() bool { return slices.Contains(WriteCeilingKind
 // seat's grant's chart and row, never the turn's node, which would keep writing
 // for a colleague a later activation shut out ([JudgeRead]'s rule).
 //
-// No ceiling is a write for its seat alone, a person's or an outsider's. Whoever woke the turn
-// steers the seat's own work ([Grant.OwnWork], ceilingLifecycleRefusal,
-// [WriteCeiling.changeRefusal]); a repository's visibility, owner, archive,
-// delete, restore or rename never is, as sharing an artifact is not.
+// No ceiling is a write for its seat alone, a person's or an outsider's. Whoever woke
+// the turn steers the seat's own work ([Grant.OwnWork], ceilingLifecycleRefusal,
+// [WriteCeiling.changeRefusal]); a repository's visibility, owner, archive, delete,
+// restore or rename never is, as sharing an artifact is not.
 type WriteCeiling struct {
 	Kind WriteCeilingKind `json:"kind"`
 	// Seat is a [WriteCeilingSeat] ceiling's colleague, by handle; "" for
@@ -693,9 +693,9 @@ func writtenForInvalid(asker Principal, f types.WrittenFor) error {
 // held to c (nil for none). The engine composes both from one bound ceiling
 // (internal/agent/builtin's writeCaller, writtenForTurn); a write whose two
 // disagreed would be decided for one requester and wake another's turns. A
-// colleague seat's carrier pairs with its ceiling, a credential's with
-// nobody's, a person's seat and an outsider with none ([WriteCeiling]); a nil carrier, an older
-// build's ([ChangeProposal.UnmarshalJSONFrom]), is held to none (ADR-0109's
+// colleague seat's carrier pairs with its ceiling, a credential's with nobody's,
+// a person's seat and an outsider with none ([WriteCeiling]); a nil carrier, an
+// older build's ([ChangeProposal.UnmarshalJSONFrom]), is held to none (ADR-0109's
 // roll). Only roster, the deciding chart (nil in a Validate), tells a person's
 // seat from a colleague's; a seat it does not place is held as a colleague's,
 // lest its write escape its ceiling, and its refusal says the chart does not

@@ -200,7 +200,7 @@ func serviceInstruments() []Instrument {
 				"company is, `record_closed` for a job that had ended, `wakes_spent` " +
 				"past the wakes a job and a turn take, `wake_too_large`, or " +
 				"`other_whom` where one of the two works for an outsider who wrote " +
-				"an email and the other doesn't; `run` " +
+				"an email and the other for somebody else; `run` " +
 				"for a wake waiting on a run other than " +
 				"by its conversation; for such a seat's other decisions " +
 				"on new work, `intake_now`, " +

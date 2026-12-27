@@ -361,20 +361,19 @@ func writerOf(ev *events.Event) string {
 }
 
 // ForSeparator joins a writer to whom it wrote for in [KeyOf]'s writer: an
-// agent writer (`seat:lead for seat:ada`), and the engine as the writer of
-// its record about an agent's earlier act made for somebody
-// (`system for seat:ada`). Every part is escaped (url.PathEscape), so none
-// holds a space and the separator is never part of one.
+// agent writer (`seat:lead for seat:ada`), and the engine where what it tells
+// of is somebody's (`system for seat:ada`). Every part is escaped
+// (url.PathEscape), so none holds a space and the separator is never part of one.
 const ForSeparator = " for "
 
 // forOf is whom an agent's write was made for, as the partition splits on it
-// ([types.NotificationWriter.WorkingFor]), and whom the engine's record about
-// an agent's earlier act carries ([FirstPartyWriter]): empty for every other
-// writer, and otherwise [WorkingForKey] of its carrier, so every constituent of
-// one partition carries the same carrier and the turn's requester, read off the
-// first of them, is every one's. The engine's wakes for two requesters are two
-// turns as an agent's are: keyed as one, the second requester's would be worked
-// inside the first's turn, held to the first's apps.
+// ([types.NotificationWriter.WorkingFor]), and whom what the engine tells of is
+// for ([FirstPartyWriter]): empty for every other writer, and otherwise
+// [WorkingForKey] of its carrier, so every constituent of one partition carries
+// the same carrier and the turn's requester, read off the first of them, is every
+// one's. The engine's wakes for two requesters are two turns as an agent's are:
+// keyed as one, the second requester's would be worked inside the first's turn,
+// held to the first's apps.
 func forOf(w *types.NotificationWriter) string {
 	if w.Kind != iam.ActorAgent && w.Kind != iam.ActorSystem {
 		return ""

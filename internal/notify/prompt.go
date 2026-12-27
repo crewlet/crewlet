@@ -216,8 +216,8 @@ type Inbound struct {
 // apps a woken turn may use (none is worked for as a stranger), nor an agent's
 // without whom it was written for (ADR-0109). Apps are kept for a credential
 // alone, known ones, once each, in iam.Apps order; the carrier for an agent's
-// write and what the engine states for somebody, an agent's earlier act on Gitlet
-// or an outsider's email. The store refuses it elsewhere (types.WrittenFor.For).
+// write and the engine's word on what is somebody's: an item, an act on Gitlet,
+// an outsider's email. The store refuses it elsewhere (types.WrittenFor.For).
 func FirstPartyWriter(kind iam.ActorKind, actor string, apps []iam.Grant,
 	workingFor *types.WorkingFor) *types.NotificationWriter {
 
