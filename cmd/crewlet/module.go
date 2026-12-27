@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/modulesapi"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/module"
+	moduleasks "github.com/crewlet/crewlet/internal/module/asks"
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
 	"github.com/crewlet/crewlet/internal/module/storeindex"
@@ -256,6 +258,11 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	if now.Accounts {
 		section("Makes an account for each agent", []string{"It changes what the account may do as you choose for " +
 			"the agent, and turns it off or deletes it with the agent."})
+	}
+	if slices.Contains(now.Jobs, moduleasks.JobCodeHost) {
+		section("Answers for the company's code", []string{"The engine reads repositories, changes and checks through it, " +
+			"as your agents there. What it says decides whether a merge or a deployment they ask for can go ahead, " +
+			"and the merge is made through it."})
 	}
 	section("Lets agents change things with", writes)
 	section("Lets agents read with", reads)

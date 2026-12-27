@@ -36,7 +36,8 @@ type Asks struct {
 	// Box is the variables and files each agent's box gets.
 	Box []string `json:"box"`
 
-	// Events are what wakes an agent.
+	// Events are what wakes an agent. One that wakes nobody, and only tells the engine
+	// something, belongs to a job.
 	Events []Event `json:"events"`
 
 	// Tools are the requests an agent can make itself.
@@ -64,10 +65,26 @@ type Asks struct {
 	// the vendor, changes what the account may do and takes it away again.
 	Accounts bool `json:"accounts"`
 
+	// Jobs are the parts of the engine it answers for.
+	Jobs []Job `json:"jobs"`
+
 	// levels are what an agent may be given there, least first: whether an update
 	// gives a tool to more agents is read in the order they had before it.
 	levels []string
 }
+
+// Job is a part of the engine that a module answers for, whose word on it the engine takes.
+type Job string
+
+// JobCodeHost is the company's code: its repositories, changes and checks are read there,
+// a merge or a deployment is decided on what it says, and a merge is made through it.
+const JobCodeHost Job = "code_host"
+
+// AllJobs is every one.
+var AllJobs = []Job{JobCodeHost}
+
+// Valid reports whether j is one this build knows.
+func (j Job) Valid() bool { return slices.Contains(AllJobs, j) }
 
 // Secret is one credential a person hands over.
 type Secret struct {
@@ -190,8 +207,13 @@ func Of(d *module.Definition) Asks {
 	}
 	if d.Webhook != nil {
 		for _, e := range d.Webhook.Events {
-			a.Events = append(a.Events, eventOf(e))
+			if len(e.For) > 0 {
+				a.Events = append(a.Events, eventOf(e))
+			}
 		}
+	}
+	if d.Jobs.CodeHost != nil {
+		a.Jobs = append(a.Jobs, JobCodeHost)
 	}
 	for _, l := range d.Levels() {
 		a.levels = append(a.levels, l.Value)
@@ -262,13 +284,14 @@ func (a Asks) Beyond(before Asks) Asks {
 		// ANOTHER PROGRAM CAN DO WHAT THE LAST ONE COULD: send to its hosts.
 		Program:  a.Program && !before.Program,
 		Accounts: a.Accounts && !before.Accounts,
+		Jobs:     without(a.Jobs, before.Jobs, func(j Job) string { return string(j) }),
 	}
 }
 
 // None reports that nothing is asked for.
 func (a Asks) None() bool {
 	return !a.Program && !a.Accounts && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
-		len(a.Servers) == 0
+		len(a.Servers)+len(a.Jobs) == 0
 }
 
 func itself(s string) string { return s }

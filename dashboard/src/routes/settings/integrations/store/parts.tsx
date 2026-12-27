@@ -5,6 +5,7 @@ import { Callout, CodeBlock, Disclosure, InlineCode, Section } from "@crewlethq/
 import {
   CodeGlyph,
   ExternalLinkGlyph,
+  GitMergeGlyph,
   GlobeGlyph,
   KeyGlyph,
   ListChecksGlyph,
@@ -83,6 +84,18 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
           <p>
             One for each agent you turn on. It changes what an account may do as you choose here,
             and turns it off or deletes it with the agent.
+          </p>
+        </Row>
+      )}
+      {asks.jobs.includes("code_host") && (
+        <Row
+          glyph={<GitMergeGlyph size="sm" aria-hidden />}
+          title={title("Answers for your company's code")}
+        >
+          <p>
+            Crewlet reads your repositories, changes and checks through it, as your agents. What it
+            says decides whether a merge or a deployment they ask for can go ahead, and the merge is
+            made through it.
           </p>
         </Row>
       )}
