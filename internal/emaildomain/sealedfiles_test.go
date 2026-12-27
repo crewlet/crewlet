@@ -310,8 +310,7 @@ func TestReadingTheTextFetchesNoOriginal(t *testing.T) {
 // that word on no server may be the only one that has it: not one that died right after, and not
 // the rows of another that lack its record yet.
 //
-// Mutation: read the rows as they stand alone in Log.File, or have Book.keep answer before the
-// file is stored.
+// Mutation: read the rows as they stand alone in Log.File, or seal with a key of the server's.
 func TestAcceptedOpensOnEveryDataNode(t *testing.T) {
 	t.Parallel()
 	q, shared := broker(t), &bucket{Backend: memobj.New(), t: t}
