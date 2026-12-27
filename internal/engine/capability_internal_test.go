@@ -301,8 +301,7 @@ func TestATurnNamesALevelAsItsVendorDoes(t *testing.T) {
 	const role = "10101"
 	on := true
 	cfg := &config.Company{Name: "Example", Mission: "Ship it.",
-		Integrations:       config.Integrations{Jira: &config.Jira{}},
-		SeatAccessMigrated: []string{"atlassian"},
+		Integrations: config.Integrations{Jira: &config.Jira{}},
 		Roles: []config.Role{{Name: "Site Reliability Engineer", Handle: "sre", Kind: org.KindAgent,
 			Integrations: config.RoleIntegrations{Jira: &config.RoleJira{Enabled: &on, ProjectRole: role}}}}}
 	told := func() string {
@@ -335,7 +334,6 @@ func TestATurnNamesALevelAsItsVendorDoes(t *testing.T) {
 	}
 
 	cfg.Integrations = config.Integrations{SSH: &config.SSH{Enabled: true}}
-	cfg.SeatAccessMigrated = []string{"ssh"}
 	cfg.Roles[0].Integrations = config.RoleIntegrations{SSH: &config.RoleSSH{Enabled: &on,
 		Level: config.SSHLevelOperate, Hosts: []string{"db-1"}}}
 	if err := ledger.Put(ctx, seataccess.Record{Kind: integration.KindSSH, Handle: "sre",

@@ -121,7 +121,6 @@ func provisioningDoc(provisioned bool) string {
 	}
 	return `
 name: Acme
-seat_access_migrated: [atlassian, gitlab]
 providers:
   sandbox: {fake: true}
   llm:
@@ -247,7 +246,6 @@ func heldBackCompany(t *testing.T) *Company {
 	t.Helper()
 	return specCompany(t, `
 name: Acme
-seat_access_migrated: [atlassian]
 providers:
   sandbox: {fake: true}
   llm:

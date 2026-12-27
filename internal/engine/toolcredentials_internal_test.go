@@ -40,7 +40,6 @@ import (
 // as the guide does, a host setting no host here sets.
 const mixedDoc = `
 name: Acme
-seat_access_migrated: [atlassian]
 providers:
   sandbox: {fake: true}
   llm:

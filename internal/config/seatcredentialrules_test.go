@@ -131,13 +131,11 @@ roles:
 }
 
 // THE ENGINE BINDS A SEAT'S IDENTITY TO ITS OWN SEALED NAME where it
-// provisions, once the integration is migrated, and a seat that is off holds
-// no identity; before the migration the identity is the document's as written.
+// provisions, and a seat that is off holds no identity.
 func TestTheOrgModelBindsASeatsIdentityByMode(t *testing.T) {
 	t.Parallel()
 	doc := `
 name: Acme
-seat_access_migrated: [slack]
 integrations:
   slack: {app_config_token: "${SLACK_APP_CONFIG_TOKEN}"}
 roles:
@@ -155,21 +153,6 @@ roles:
 	}
 	if cto := o.AgentSeatByHandle("cto"); cto.Slack.BotToken != "" {
 		t.Errorf("an agent that is off holds a Slack identity: %+v", cto.Slack)
-	}
-
-	unmigrated := parsedDoc(t, `
-name: Acme
-integrations:
-  slack: {}
-roles:
-  - {name: SRE, handle: sre, integrations: {slack: {enabled: false, bot_token: "${SRE_BOT}", signing_secret: "${SRE_SIGN}"}}}
-`)
-	o, err = unmigrated.Organization()
-	if err != nil {
-		t.Fatalf("Organization: %v", err)
-	}
-	if got := o.AgentSeatByHandle("sre").Slack.BotToken; got != "${SRE_BOT}" {
-		t.Errorf("before the migration the identity = %q, want the document's as written", got)
 	}
 }
 

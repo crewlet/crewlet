@@ -670,15 +670,6 @@ export interface AccessSeat {
   lanes: Partial<Record<AccessLaneKey, AccessSeatLane>>;
 }
 
-/** A company-level notice on an integration's Agents tab (the shared-credential repair, D12). */
-interface AccessNotice {
-  tone: "danger" | "warning" | "info";
-  title: string;
-  body: string;
-  /** Offers the integration's own key replacement. */
-  replace_key?: boolean;
-}
-
 /** `GET /setup/integrations/{kind}/access`, and the answer to every write below. */
 export interface AccessAnswer {
   kind: string;
@@ -689,7 +680,6 @@ export interface AccessAnswer {
   syncing: boolean;
   started_at?: string;
   last_sync_at?: string;
-  notice?: AccessNotice;
   /**
    * "operator" where the Kubernetes operator writes the company document:
    * saves and Keep are refused, and actions at the vendor still run.

@@ -342,7 +342,7 @@ export function ReviewDialog({
   //
   // THE PLAN NAMES THE REVISION IT WAS DRAWN FROM, the document as it stands
   // now. One the tab has not read means the document moved since the tab read
-  // it (the access migration writes one just after a first connect), and a
+  // it, and a
   // save sent with the tab's revision would be refused as stale. So the tab
   // reads again, keeping the draft, once per newer revision, and Save waits
   // for the plan drawn from the revision read.

@@ -149,8 +149,6 @@ var named = map[string]string{
 	"dashboard/src/routes/settings/mcp-tools/fixtures.ts":                 "github",
 	"dashboard/src/routes/settings/mcp-tools/wizard/SourceStep.tsx":       "cloudflare",
 	"dashboard/src/routes/settings/mcp-tools/words.ts":                    "atlassian github",
-	"internal/accessmigrate/accessmigrate.go":                             "confluence github gitlab jira slack",
-	"internal/accessmigrate/positions.go":                                 "admob adsense appleads appstoreconnect atlassian cloudflare confluence digitalocean github gitlab googleads googleanalytics googlecloud googleplay jira metaads scaleway searchconsole slack",
 	"internal/advisor/access.go":                                          "github",
 	"internal/advisor/evidence.go":                                        "github",
 	"internal/advisor/schedules.go":                                       "confluence github gitlab jira",
