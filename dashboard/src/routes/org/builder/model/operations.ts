@@ -76,8 +76,16 @@ import {
   type Located,
   type Placement,
 } from "./draft.ts";
-import { COMPANY_FIELDS, DATADOG_ROUTE_TO } from "./document.ts";
+import { COMPANY_FIELDS } from "./document.ts";
 import { handleProblem, unitKeyProblem } from "./identity.ts";
+import {
+  seatSettingValue,
+  settingsNaming,
+  settingStands,
+  settingSubject,
+  withSeatSetting,
+  type SeatSettingChange,
+} from "./seatSettings.ts";
 
 // ---------------------------------------------------------------------------
 // Shapes
@@ -94,9 +102,11 @@ import { handleProblem, unitKeyProblem } from "./identity.ts";
  * hold a change to the company's principles, which this builder no longer
  * writes (Company › Principles does), and is discarded with the notice every
  * unreadable kept draft gets rather than replayed without it. Version 4 is the
- * one with no GitLab access level, a setting the engine refuses.
+ * one with no GitLab access level, a setting the engine refuses. Version 5 is
+ * the one whose removal says what every setting that named the seat answers
+ * instead, where version 4 knew one setting.
  */
-export const OPERATIONS_VERSION = 4;
+export const OPERATIONS_VERSION = 5;
 
 /** Who holds a seat. An absent or unrecognised `kind` is an agent seat, as the engine reads it. */
 export type SeatKind = "agent" | "human";
@@ -109,12 +119,6 @@ export interface FieldChange {
   readonly before?: unknown;
   /** The new value; omitted to remove the field. */
   readonly after?: unknown;
-}
-
-/** `integrations.datadog.route_to`: the handle an alert naming nobody wakes. */
-export interface RouteToChange {
-  readonly before?: string;
-  readonly after?: string;
 }
 
 /** A unit whose lead a move clears, and the lead it held. */
@@ -161,8 +165,8 @@ export interface Remove {
   readonly placedSeats: "remove" | "keep";
   /** The root seats placed in the removed subtree by reference, as they stood. */
   readonly placed: readonly NodeSnapshot[];
-  /** A replacement Datadog fallback, when a removed seat was it. */
-  readonly routeTo?: RouteToChange;
+  /** What each setting that named a removed seat answers instead. */
+  readonly reassigned?: readonly SeatSettingChange[];
 }
 
 /**
@@ -174,7 +178,7 @@ export interface Remove {
  * old handle. What the person asked for is the same role under a new
  * identity, so the new seat takes the old one's place and fields, and every
  * reference to the old handle the draft holds when this applies (a unit's
- * lead, a `manages` entry, the Datadog fallback) moves to the new one. One
+ * lead, a `manages` entry, an integration's setting) moves to the new one. One
  * operation rather than a removal and an addition, so one undo puts the old
  * seat back and a removal never clears the references the addition was meant
  * to take over. Every field comes along but
@@ -261,11 +265,6 @@ export interface SetScheduleEnabled {
   readonly after: boolean;
 }
 
-export interface SetDatadogRouteTo {
-  readonly type: "setDatadogRouteTo";
-  readonly change: RouteToChange;
-}
-
 export interface UpdateCompany {
   readonly type: "updateCompany";
   readonly changes: readonly FieldChange[];
@@ -349,7 +348,6 @@ export type Operation =
   | SetLead
   | SetManages
   | SetScheduleEnabled
-  | SetDatadogRouteTo
   | UpdateCompany
   | ApplyTemplate
   | Edit;
@@ -394,8 +392,15 @@ type SingleIntent =
       readonly type: "remove";
       readonly target: NodeKey;
       readonly placedSeats?: "remove" | "keep";
-      /** The replacement Datadog fallback handle, when a removed seat is it. */
-      readonly routeTo?: string;
+      /**
+       * What each setting that names a removed seat answers instead: another
+       * seat's handle, [NO_SEAT] where it takes that, or no answer at all.
+       */
+      readonly reassign?: readonly {
+        readonly holder: NodeKey;
+        readonly path: readonly string[];
+        readonly handle?: string;
+      }[];
     }
   | {
       readonly type: "replaceSeat";
@@ -427,7 +432,6 @@ type SingleIntent =
       readonly schedule: string;
       readonly enabled: boolean;
     }
-  | { readonly type: "setDatadogRouteTo"; readonly routeTo?: string }
   | { readonly type: "updateCompany"; readonly set: readonly FieldSet[] }
   | {
       readonly type: "applyTemplate";
@@ -450,7 +454,7 @@ export type RecordRefusal =
   | "forbidden_field"
   | "bad_identity"
   | "no_schedule"
-  | "no_datadog"
+  | "no_setting"
   | "not_empty"
   | "not_editable"
   | "no_change";
@@ -687,32 +691,6 @@ const refuse = (refusal: RecordRefusal, message: string): Recorded => ({
 });
 const recorded = (op: Operation): Recorded => ({ ok: true, op });
 
-/** The Datadog block that holds the fallback seat. */
-const DATADOG_BLOCK = DATADOG_ROUTE_TO.slice(0, -1);
-
-const hasBlock = (company: CompanyDocument, block: readonly string[]) =>
-  isRecord(getPath(company, block));
-
-/**
- * The company document with its Datadog fallback set or removed, never creating
- * the block and never pruning it.
- *
- * AN INTEGRATION BLOCK IS A CONNECTION, NOT A CONTAINER. `integrations.datadog`
- * exists because an operator connected the tool from Integrations, and a seat
- * edit only reaches one value inside it. So the value is written only into a
- * block that is there (recording refuses one that is not), and removing it
- * leaves the block standing, which [setPath] on the whole path would prune.
- */
-function withRouteTo(company: CompanyDocument, handle: string | undefined): CompanyDocument {
-  const current = getPath(company, DATADOG_BLOCK);
-  if (!isRecord(current)) return company;
-  return setPath(
-    company,
-    DATADOG_BLOCK,
-    setPath(current, DATADOG_ROUTE_TO.slice(DATADOG_BLOCK.length), handle),
-  ) as CompanyDocument;
-}
-
 /** The document JSON of a located node. */
 export function nodeJson(found: Located): unknown {
   return found.kind === "seat" ? found.node.data : unitJson(found.node);
@@ -757,12 +735,6 @@ function templateIdentified(roles: readonly DraftSeat[], units: readonly DraftUn
     u.roles.every((s) => declaredHandle(s.data) !== undefined) &&
     u.children.every(unit);
   return roles.every((s) => declaredHandle(s.data) !== undefined) && units.every(unit);
-}
-
-function routeToChange(draft: Draft, after: string | undefined): RouteToChange | undefined {
-  if (after === undefined) return undefined;
-  const before = getPath(draft.company, DATADOG_ROUTE_TO);
-  return { before: typeof before === "string" ? before : undefined, after };
 }
 
 /** Resolves a placement whose neighbour is no longer beside its slot to the end of the list. */
@@ -857,20 +829,28 @@ export function record(
       if (!found) return refuse("missing_target", "That node is no longer in the draft.");
       const placed = found.kind === "unit" ? placedByReference(draft, found.node) : [];
       const placedSeats = intent.placedSeats ?? "keep";
-      if (intent.routeTo !== undefined && !hasBlock(draft.company, DATADOG_BLOCK)) {
-        return refuse(
-          "no_datadog",
-          "Datadog is not connected, so there is no fallback seat to replace.",
-        );
+      const reassigned: SeatSettingChange[] = [];
+      for (const { holder, path, handle } of intent.reassign ?? []) {
+        const setting = draft.seatSettings.find((s) => jsonEqual(s.path, path));
+        if (!setting || !settingStands(draft, holder, path)) {
+          return refuse("no_setting", "The setting that named the seat is no longer there.");
+        }
+        const before = seatSettingValue(draft, holder, path);
+        reassigned.push({
+          holder,
+          path,
+          subject: settingSubject(setting),
+          ...(before !== undefined ? { before } : {}),
+          ...(handle !== undefined ? { after: handle } : {}),
+        });
       }
-      const routeTo = routeToChange(draft, intent.routeTo);
       return recorded({
         type: "remove",
         target: intent.target,
         snapshot: { key: found.node.key, json: cloneJson(nodeJson(found)) },
         placedSeats,
         placed: placed.map((s) => ({ key: s.key, json: cloneJson(s.data) })),
-        ...(routeTo ? { routeTo } : {}),
+        ...(reassigned.length > 0 ? { reassigned } : {}),
       });
     }
 
@@ -1076,23 +1056,6 @@ export function record(
       });
     }
 
-    case "setDatadogRouteTo": {
-      if (!hasBlock(draft.company, DATADOG_BLOCK)) {
-        return refuse("no_datadog", "Datadog is not connected.");
-      }
-      const current = getPath(draft.company, DATADOG_ROUTE_TO);
-      const before = typeof current === "string" ? current : undefined;
-      const after = nonEmpty(intent.routeTo);
-      if (before === after) return refuse("no_change", "The Datadog fallback is unchanged.");
-      return recorded({
-        type: "setDatadogRouteTo",
-        change: {
-          ...(before !== undefined ? { before } : {}),
-          ...(after !== undefined ? { after } : {}),
-        },
-      });
-    }
-
     case "updateCompany": {
       const changes: FieldChange[] = [];
       for (const set of intent.set) {
@@ -1197,7 +1160,15 @@ export function intentOf(op: Operation): Intent {
         type: "remove",
         target: op.target,
         placedSeats: op.placedSeats,
-        ...(op.routeTo?.after !== undefined ? { routeTo: op.routeTo.after } : {}),
+        ...(op.reassigned
+          ? {
+              reassign: op.reassigned.map(({ holder, path, after }) => ({
+                holder,
+                path,
+                ...(after !== undefined ? { handle: after } : {}),
+              })),
+            }
+          : {}),
       };
     case "replaceSeat":
       return { type: "replaceSeat", target: op.target, key: op.key, handle: op.handle };
@@ -1247,11 +1218,6 @@ export function intentOf(op: Operation): Intent {
         schedule: op.schedule,
         enabled: op.after,
       };
-    case "setDatadogRouteTo":
-      return {
-        type: "setDatadogRouteTo",
-        ...(op.change.after !== undefined ? { routeTo: op.change.after } : {}),
-      };
     case "updateCompany":
       return {
         type: "updateCompany",
@@ -1293,16 +1259,14 @@ export function evaluate(draft: Draft, op: Operation): Outcome {
     }
   };
   let goneReason: string | undefined;
-  const expectRouteTo = (change: RouteToChange | undefined) => {
-    if (!change) return;
-    if (change.after !== undefined && !hasBlock(draft.company, DATADOG_BLOCK)) {
-      goneReason = "Datadog is no longer connected.";
+  const expectSetting = (change: SeatSettingChange) => {
+    if (!settingStands(draft, change.holder, change.path)) {
+      goneReason = `${change.subject} is no longer there.`;
     }
-    const current = getPath(draft.company, DATADOG_ROUTE_TO);
     expect(
-      "Datadog fallback",
+      change.subject,
       change.before,
-      typeof current === "string" ? current : undefined,
+      seatSettingValue(draft, change.holder, change.path),
       change.after,
     );
   };
@@ -1363,7 +1327,7 @@ export function evaluate(draft: Draft, op: Operation): Outcome {
         }));
         expect("seats placed in it by reference", op.placed, placed, undefined, "placed");
       }
-      expectRouteTo(op.routeTo);
+      op.reassigned?.forEach(expectSetting);
       return finish();
     }
 
@@ -1455,12 +1419,6 @@ export function evaluate(draft: Draft, op: Operation): Outcome {
       const schedule = scheduleOf(found.node.data, op.schedule);
       if (!schedule) return gone(`The schedule ${op.schedule} is no longer there.`);
       expect(`schedule ${op.schedule}`, op.before, schedule.enabled, op.after);
-      return finish();
-    }
-
-    case "setDatadogRouteTo": {
-      if (!hasBlock(draft.company, DATADOG_BLOCK)) return gone("Datadog is no longer connected.");
-      expectRouteTo(op.change);
       return finish();
     }
 
@@ -1583,7 +1541,9 @@ export function apply(draft: Draft, op: Operation): { draft: Draft; report: Appl
       }
       const cleared: ReferenceEffect[] = [];
       next = clearReferences(next, removedHandles, removedUnits, cleared);
-      if (op.routeTo) next = { ...next, company: withRouteTo(next.company, op.routeTo.after) };
+      for (const { holder, path, after } of op.reassigned ?? []) {
+        next = withSeatSetting(next, holder, path, after);
+      }
       return { draft: next, report: { cleared, followed: [] } };
     }
 
@@ -1707,12 +1667,6 @@ export function apply(draft: Draft, op: Operation): { draft: Draft; report: Appl
       };
     }
 
-    case "setDatadogRouteTo":
-      return {
-        draft: { ...draft, company: withRouteTo(draft.company, op.change.after) },
-        report: NO_EFFECTS,
-      };
-
     case "updateCompany":
       return {
         draft: {
@@ -1728,6 +1682,7 @@ export function apply(draft: Draft, op: Operation): { draft: Draft; report: Appl
     case "applyTemplate":
       return {
         draft: {
+          ...draft,
           company: {
             ...draft.company,
             name: op.name,
@@ -1805,7 +1760,7 @@ function clearReferences(
 
 /**
  * Moves every reference to a seat's handle onto another: each unit `lead`,
- * each `manages` entry and the Datadog fallback that named the old one. A seat
+ * each `manages` entry and each setting that named the old one. A seat
  * this draft created gets here when its handle is chosen again, which nothing
  * outside the draft can name yet, and a saved seat when it is REPLACED.
  */
@@ -1820,8 +1775,8 @@ function followHandle(draft: Draft, from: string, to: string, followed: Referenc
     followed.push({ kind: "manages", holder: key, from, to });
     return { ...data, manages: data.manages.map((m) => (m === from ? to : m)) };
   });
-  if (getPath(next.company, DATADOG_ROUTE_TO) === from) {
-    next = { ...next, company: withRouteTo(next.company, to) };
+  for (const { setting, holder } of settingsNaming(next, from)) {
+    next = withSeatSetting(next, holder, setting.path, to);
   }
   return next;
 }
@@ -1870,7 +1825,6 @@ export function touchedKeys(op: Operation): NodeKey[] {
     case "move":
     case "reorder":
       return [op.target, op.to.parent, op.from.parent];
-    case "setDatadogRouteTo":
     case "updateCompany":
     case "applyTemplate":
       return [COMPANY_KEY];
@@ -1940,10 +1894,6 @@ export function describeOperation(op: Operation, before: Draft): string {
       return `Changed whom ${nameOf(op.target)} manages.`;
     case "setScheduleEnabled":
       return `${op.after ? "Enabled" : "Disabled"} schedule ${op.schedule} on ${nameOf(op.target)}.`;
-    case "setDatadogRouteTo":
-      return op.change.after === undefined
-        ? "Cleared the Datadog fallback seat."
-        : `Set the Datadog fallback seat to ${op.change.after}.`;
     case "updateCompany":
       return `Edited the company: ${op.changes.map((c) => fieldName(c.path)).join(", ")}.`;
     case "applyTemplate":

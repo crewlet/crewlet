@@ -159,9 +159,8 @@ export function reviewParts(changes: ChangeSet): {
   for (const c of changes.clearedReferences) {
     on(c.holder, pair(REFERENCE_WORD[c.kind] ?? c.kind, c.from, null));
   }
-  if (changes.datadogFallback) {
-    const { before, after } = changes.datadogFallback;
-    company(pair("Datadog fallback", before ? `@${before}` : null, after ? `@${after}` : null));
+  for (const { subject, before, after } of changes.seatSettings) {
+    company(pair(subject, before ? `@${before}` : null, after ? `@${after}` : null));
   }
 
   const follows: ConsequenceFact[] = [];

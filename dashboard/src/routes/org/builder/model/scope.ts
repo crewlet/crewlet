@@ -262,7 +262,6 @@ export function outsideScope(scope: string | null, draft: Draft, intent: Intent)
   const limit = (key: NodeKey, change: ScopedChange) => scopeLimit(scope, draft, key, change);
   switch (intent.type) {
     case "updateCompany":
-    case "setDatadogRouteTo":
     case "applyTemplate":
       return limit(COMPANY_KEY, "edit");
     case "addSeat":
