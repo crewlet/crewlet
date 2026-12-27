@@ -35,7 +35,7 @@ const {
 } = await import("./planFill.ts");
 const { approve } = await import("./session.ts");
 
-/** The step's proposal for Datadog's region, expiring `inMs` from now. */
+/** The step's proposal for Pager's region, expiring `inMs` from now. */
 function step(id = "p1", inMs = 60_000): AssistantProposalCard {
   return {
     proposal_id: id,
@@ -43,11 +43,11 @@ function step(id = "p1", inMs = 60_000): AssistantProposalCard {
     state: "proposed",
     digest: "sha256:" + "0".repeat(64),
     expires_at: new Date(Date.now() + inMs).toISOString(),
-    changes: [{ kind: "changed", field: "site", label: "Datadog site" }],
+    changes: [{ kind: "changed", field: "site", label: "Pager site" }],
   } as unknown as AssistantProposalCard;
 }
 
-function ring(kind = "datadog", field = "site") {
+function ring(kind = "pager", field = "site") {
   spotlight({
     kind,
     field,
@@ -67,7 +67,7 @@ function rung(): string | null {
 function doIt() {
   const undo = vi.fn(() => true);
   ring();
-  beginFill("datadog", "site");
+  beginFill("pager", "site");
   filled(undo);
   askedIn("t1");
   return undo;
@@ -84,7 +84,7 @@ beforeEach(() => call.mockReset());
 
 afterEach(() => {
   vi.useRealTimers();
-  stopFill("datadog");
+  stopFill("pager");
   stopRing();
   clearSpotlight();
 });
@@ -157,7 +157,7 @@ test("stopping the plan puts its fill back", () => {
   const undo = doIt();
   stopFill("jira");
   expect(undo).not.toHaveBeenCalled();
-  stopFill("datadog");
+  stopFill("pager");
   expect(undo).toHaveBeenCalledOnce();
 });
 
@@ -227,8 +227,8 @@ test("a change rings the fields its screen draws, else the section that shows it
 test("a ring by label is never taken off by a setup step's field", () => {
   ringWhenApplied(change(), ["company", "budgets"]);
   proposalMoved(change(), "applied");
-  clearSpotlight("datadog", "site");
-  clearSpotlight("datadog");
+  clearSpotlight("pager", "site");
+  clearSpotlight("pager");
   expect(named()).toEqual(["Token budget", "Window"]);
   expect(rung()).toBeNull();
 });

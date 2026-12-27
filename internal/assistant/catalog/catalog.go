@@ -364,6 +364,12 @@ type Tool struct {
 	// is prepared through its own write tool.
 	Composes bool
 
+	// Receipt, for a write whose result is no task, is what its applied card
+	// says and where it takes the person who approved it ([wire.Receipt.Open]):
+	// from the target its card named and what the act tool said it did. Nil for
+	// any other write, whose receipt names the task it is about.
+	Receipt func(target string, did any) wire.Receipt
+
 	// StepUp reports a call whose effect asks the approver to confirm who
 	// they are on top of whatever the verb's own row asks: a share to the
 	// whole company (D09). Nil asks nothing more. The approval asks the

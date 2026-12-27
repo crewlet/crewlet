@@ -142,14 +142,20 @@ func parseProcCPU(stat string) (group int, ticks uint64, err error) {
 	if err != nil {
 		return 0, 0, fmt.Errorf("pgrp %q is not a process group id", fields[groupField-stateField])
 	}
-	for f := utimeField; f <= cstimeField; f++ {
+	ticks, err = addUp(fields, utimeField, cstimeField)
+	return group, ticks, err
+}
+
+// addUp is the sum of fields first to last of a stat line's ([statFields]), each a count.
+func addUp(fields []string, first, last int) (sum uint64, _ error) {
+	for f := first; f <= last; f++ {
 		n, err := strconv.ParseUint(fields[f-stateField], 10, 64)
 		if err != nil {
-			return 0, 0, fmt.Errorf("field %d, %q, is not a tick count", f, fields[f-stateField])
+			return 0, fmt.Errorf("field %d, %q, is not a count", f, fields[f-stateField])
 		}
-		ticks += n
+		sum += n
 	}
-	return group, ticks, nil
+	return sum, nil
 }
 
 // procTable is the Linux process table as this package reads it: a listing
@@ -180,6 +186,13 @@ type procTable struct {
 	// children's, zombies and those whose record is hidden included.
 	self     int
 	children func() ([]int, error)
+	// file reads any other file of /proc/<pid>, and threadsOf names what is in its
+	// task directory. up is how long the machine has been, and space the pid
+	// namespace this process is in.
+	file      func(pid int, name string) ([]byte, error)
+	threadsOf func(pid int) ([]string, error)
+	up        func() (time.Duration, error)
+	space     func() (string, error)
 }
 
 // record reads one process's raw stat record.

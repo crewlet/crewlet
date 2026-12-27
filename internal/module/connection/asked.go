@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/host"
+	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
 )
 
@@ -208,29 +209,46 @@ func (c *Connection) no(r *ask.Refused) setup.Verdict {
 	return setup.Refused(c.Module.Title+" does not work with this.", details...)
 }
 
-// triedAs is [Connection.tried] for the form of the one agent asked about, which the
-// program says the account of.
-func (c *Connection) triedAs(all map[string]*ask.Seen, err error) (setup.Verdict, error) {
+// triedAs is [Connection.tried] for the form of an agent, of whose account the program
+// said seen and who is to have want there.
+func (c *Connection) triedAs(seen *ask.Seen, err error, want seataccess.Desired) (setup.Verdict, error) {
 	app := c.Module.Title
-	if err != nil {
+	switch {
+	case err != nil:
 		return c.untold(err)
+	case seen.Refused != nil:
+		return c.untold(seen.Refused)
+	case seen.Failed != "":
+		return c.undecided(setup.Fact{Label: "The module said", Value: unstopped(seen.Failed)}), nil
+	case !seen.There:
+		return setup.Refused(app + " has no account for this."), nil
+	case !seen.On:
+		return setup.Refused(app+" has turned this account off.", setup.Warning{Action: "Turn it on there, then test again."}), nil
 	}
-	for _, seen := range all {
-		switch {
-		case seen.Refused != nil:
-			return c.untold(seen.Refused)
-		case seen.Failed != "":
-			return c.undecided(setup.Fact{Label: "The module said", Value: unstopped(seen.Failed)}), nil
-		case !seen.There:
-			return setup.Refused(app + " has no account for this."), nil
-		case !seen.On:
-			return setup.Refused(app+" has turned this account off.", setup.Warning{Action: "Turn it on there, then test again."}), nil
-		}
-		details := []setup.Detail{setup.Fact{Label: "Signs in as", Value: cmp.Or(seen.Name, seen.ID)}}
-		if !seen.Ends.IsZero() {
-			details = append(details, setup.Expiry(seen.Ends, time.Now())...)
-		}
-		return setup.Works("Works. "+app+" accepts it.", details...), nil
+	if no, other := c.other(seataccess.Desired{Level: seen.Level, Scope: seen.Scope, Grants: grantsOf(seen.Access)}, want); other {
+		return no, nil
 	}
-	return setup.Verdict{}, fmt.Errorf("%s: nobody was asked about", c.Name)
+	details := []setup.Detail{setup.Fact{Label: "Signs in as", Value: cmp.Or(seen.Name, seen.ID)}}
+	if !seen.Ends.IsZero() {
+		details = append(details, setup.Expiry(seen.Ends, time.Now())...)
+	}
+	return setup.Works("Works. "+app+" accepts it.", details...), nil
+}
+
+// other refuses an account that may do something else at the vendor than its agent is to
+// have there.
+func (c *Connection) other(has, want seataccess.Desired) (setup.Verdict, bool) {
+	v := vendor{c}
+	var said string
+	switch {
+	case v.hasLevels() && has.Level == "":
+		said = "Its account has no level that Crewlet knows, and you chose " + v.levelNamed(want.Level) + "."
+	case v.hasLevels() && !want.SameLevel(has):
+		said = "Its account has the level " + v.levelNamed(has.Level) + ", and you chose " + v.levelNamed(want.Level) + "."
+	case c.Module.Reach() != nil && !want.SameScope(has), c.Module.Grantable() != nil && !seataccess.SameGrants(want.Grants, has.Grants):
+		said = "Its account may do something else than you chose here."
+	default:
+		return setup.Verdict{}, false
+	}
+	return setup.Refused(said, setup.Warning{Action: "Change that at " + c.Module.Title + ", or choose here what it has there."}), true
 }

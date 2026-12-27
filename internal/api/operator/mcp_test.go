@@ -51,7 +51,8 @@ func TestNewRefusesASurfaceMissingARequirement(t *testing.T) {
 		Runs: builtin.RunDeps{Desk: nowhere{}},
 		Pauses: builtin.SeatPauseDeps{Pauses: nowhere{}, Announce: nowhere{},
 			Org: nowhereChart},
-		Steer: builtin.SteerDeps{Asker: nowhere{}, Wire: nowhereWire, Runs: nowhere{}}}
+		Steer: builtin.SteerDeps{Asker: nowhere{}, Wire: nowhereWire, Runs: nowhere{}},
+		Meets: nowhere{}}
 	without := func(drop func(*operator.Options)) operator.Options {
 		opts := whole
 		drop(&opts)
@@ -82,6 +83,8 @@ func TestNewRefusesASurfaceMissingARequirement(t *testing.T) {
 			operator.ErrNoSeatControls, "Options.Steer.Wire"},
 		"no run records": {without(func(o *operator.Options) { o.Steer.Runs = nil }),
 			operator.ErrNoSeatControls, "Options.Steer.Runs"},
+		"no meets": {without(func(o *operator.Options) { o.Meets = nil }),
+			operator.ErrNoSeatControls, "Options.Meets"},
 	}
 	held := make(map[string]bool, len(rows))
 	for name, tc := range rows {
@@ -118,7 +121,7 @@ func TestNewRefusesASurfaceMissingARequirement(t *testing.T) {
 // A COMPANY THAT KEEPS NEITHER HALF HERE IS STILL SERVED ITS SEAT CONTROLS.
 //
 // Answering a parked run, pausing and resuming a seat and steering a running
-// turn read and write the fleet's own records, which every node reaches
+// turn or a meet read and write the fleet's own records, which every node reaches
 // whatever its company runs: a company on Jira and Confluence pauses a seat
 // here exactly as a native one does. So once the company is up the catalogue
 // is never empty — the surface used to answer an empty one as the route's
@@ -128,7 +131,7 @@ func TestACompanyWithNoNativeHalfIsStillServedItsSeatControls(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t, operator.Options{Halves: fixed(operator.Halves{})})
 	want := []string{builtin.AnswerExecutorTool, builtin.PauseSeatTool,
-		builtin.ResumeSeatTool, builtin.SteerTurnTool}
+		builtin.ResumeSeatTool, builtin.SteerTurnTool, builtin.SteerMeetTool}
 	slices.Sort(want)
 	got := s.Tools()
 	slices.Sort(got)

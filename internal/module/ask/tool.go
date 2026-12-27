@@ -12,12 +12,14 @@ import (
 // it for two tries at a slow vendor ([call.Timeout]).
 const toolWithin = time.Minute
 
-// ToolQuestion is an agent's call of one of the definition's tools.
+// ToolQuestion is an agent's call of one of the definition's tools: made, or planned
+// where the tool asks.
 type ToolQuestion struct {
 	Question
 	Tool string `json:"tool"`
 
-	// Args are held to the definition's list already.
+	// Args are held to the definition's list already. The reason for a call that asks
+	// is not among them: it is for whoever allows it.
 	Args  map[string]any `json:"args"`
 	Agent Agent          `json:"agent"`
 }
@@ -33,7 +35,23 @@ type ToolAnswer struct {
 
 // Tool has the program answer agent's call of t.
 func (a *Asker) Tool(ctx context.Context, agent string, t *module.Tool, args map[string]any) (*ToolAnswer, error) {
-	asked, err := a.question(ctx, DoTool, toolWithin)
+	asked, err := a.called(ctx, DoTool, toolWithin, agent, t, args)
+	if err != nil {
+		return nil, err
+	}
+	may := allowed{agents: []string{agent}, writes: t.Request.Writes, within: toolWithin}
+	answer := &ToolAnswer{}
+	if err := a.ask(ctx, DoTool, may, asked, answer); err != nil {
+		return nil, err
+	}
+	return answer, nil
+}
+
+// called is the question do about agent's call of t.
+func (a *Asker) called(
+	ctx context.Context, do Do, within time.Duration, agent string, t *module.Tool, args map[string]any,
+) (*ToolQuestion, error) {
+	asked, err := a.question(ctx, do, within)
 	if err != nil {
 		return nil, err
 	}
@@ -41,15 +59,13 @@ func (a *Asker) Tool(ctx context.Context, agent string, t *module.Tool, args map
 	if err != nil {
 		return nil, err
 	}
-	if args == nil {
-		args = map[string]any{}
+	given := map[string]any{}
+	for name, v := range args {
+		if t.Asks == nil || name != module.AskReason {
+			given[name] = v
+		}
 	}
-	may := allowed{agents: []string{agent}, writes: t.Request.Writes, within: toolWithin}
-	answer := &ToolAnswer{}
-	if err := a.ask(ctx, DoTool, may, ToolQuestion{Question: asked, Tool: t.Name, Args: args, Agent: who}, answer); err != nil {
-		return nil, err
-	}
-	return answer, nil
+	return &ToolQuestion{Question: asked, Tool: t.Name, Args: given, Agent: who}, nil
 }
 
 func (t *ToolAnswer) judge(*module.Definition) error {

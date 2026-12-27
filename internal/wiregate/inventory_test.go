@@ -247,8 +247,8 @@ var omittedInventory = map[string][]string{
 	},
 	"internal/seataccess": {
 		"BoxLine.tool", "GrantEntry.max_hours", "GrantEntry.write", "LaneAnswer.administers",
-		"LaneView.lookup_more", "Level.administers", "Level.custom", "Notice.replace_key",
-		"Observed.credential_gone", "Options.levelled", "Options.multiple", "Options.releasable", "Options.rotatable",
+		"LaneView.lookup_more", "Level.administers", "Level.custom",
+		"Observed.credential_gone", "Options.levelled", "Options.multiple", "Options.rotatable",
 		"Options.scope_live", "Options.scope_open", "Options.scope_required", "Options.scoped",
 		"Options.signed_in",
 		"PermissionSpec.administers_on_write", "PermissionSpec.write_only", "PlanAnswer.step_up",

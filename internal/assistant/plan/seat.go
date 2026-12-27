@@ -246,7 +246,7 @@ func seatSteps(in Input, name, where string) (on, invite, ready *step) {
 		if id.Status == seataccess.IdentityPreparing {
 			invite.Text = id.Said
 		} else {
-			invite.Browser = BrowserOf(invite.Outside, "")
+			invite.Browser = BrowserOf(in.Vendors, invite.Outside, "")
 		}
 		if !invite.done && id.Status != seataccess.IdentityNone && id.Status != seataccess.IdentityPreparing &&
 			id.Said != "" {

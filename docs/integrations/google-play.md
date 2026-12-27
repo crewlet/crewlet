@@ -29,7 +29,7 @@ The permissions Play Console gives, each on chosen apps or on all of them: **Adm
 3. Turn agents on from the Agents tab, each with its apps, and give each its identity ([below](#give-an-agent-its-own-identity)).
 4. Optionally, paste each app's Play Console address under **An app's Play Console address**: its package name, a space, then the address of its dashboard in Play Console. Crewlet keeps the two numbers in it (`console_apps`), the developer account's and the app's, which Play's API never returns, so Ask Crewlet can link the app's own console pages, such as its internal testing track. The developer account must be one `developer_accounts` names.
 
-Building and uploading releases stays with [Expo](expo.md) or your pipeline: Crewlet promotes, rolls out and halts the version codes they upload. It can upload a store image, an APK, a bundle or a mapping file itself, from an artifact, as an approved act.
+Building and uploading releases stays with Expo or your pipeline: Crewlet promotes, rolls out and halts the version codes they upload. It can upload a store image, an APK, a bundle or a mapping file itself, from an artifact, as an approved act.
 
 ## Give an agent its own identity
 

@@ -170,6 +170,21 @@ func chatWrites() []Tool {
 			"links": links,
 		}))
 	direct.Names = map[string]Directory{"to": DirSeat}
+	direct.Receipt = conversationReceipt("Sent to ", false)
+	handOver := chatWrite(HandOverTool, authz.ActionChatDirect, false, "send direct messages",
+		"Propose that this chat goes on with the agent, or the colleague, whose work it is: a "+
+			"direct message to them from this person, who is then taken to that conversation.",
+		object([]string{"to", "body"}, map[string]*schema{
+			"to": text("A seat's handle or name.", nameBytes),
+			"body": text("What this person wants, in their own words, then what you found that "+
+				"helps. Markdown, written as them.", chatBodyBytes),
+		}))
+	handOver.Names = map[string]Directory{"to": DirSeat}
+	handOver.Receipt = conversationReceipt("Continues with ", true)
+	handOver.Build = func(a map[string]any) (exec.Request, error) {
+		return act(string(authz.ActionChatDirect), Args{"to": []string{Args(a).String("to")},
+			"body": Args(a).String("body")})
+	}
 	return []Tool{
 		chatWrite("post_chat_message", authz.ActionChatPost, false, "post in chat rooms",
 			"Propose a message in a chat room; answer one with reply_in_chat_thread. "+chatWakes,
@@ -189,6 +204,7 @@ func chatWrites() []Tool {
 				"links":    links,
 			})),
 		direct,
+		handOver,
 		chatWrite("edit_chat_message", authz.ActionChatEdit, true, "edit chat messages",
 			"Propose new words for a chat message the person wrote. Only somebody they newly "+
 				"name is told.",
@@ -710,6 +726,53 @@ func chatDirectPreview(t Tool) proposal.Previewer {
 			Note:         wire.Plain("Everyone it goes to is told."),
 			ApproveLabel: "Approve and send", Changes: c.rows(), Request: req,
 			Audience: namedOnCard(seats, append([]string{self}, others...))}, nil
+	}
+}
+
+// chatHandOverPreview names whose chat it becomes and what they do with it now.
+// The person's own seat is nobody to hand it to.
+func chatHandOverPreview(t Tool) proposal.Previewer {
+	return func(ctx context.Context, read proposal.Read, _ time.Time, args map[string]any) (proposal.Preview, error) {
+		req, err := built(t, args)
+		if err != nil {
+			return proposal.Preview{}, err
+		}
+		a := Args(args)
+		seats, err := companyOf(ctx, read)
+		if err != nil {
+			return proposal.Preview{}, err
+		}
+		viewer, err := readGet(ctx, read, "GET /viewer", nil, nil)
+		if err != nil {
+			return proposal.Preview{}, err
+		}
+		self, to := value(viewer, "handle"), a.String("to")
+		if to == self {
+			return proposal.Preview{}, fmt.Errorf("%w: %s is this person's own seat. Name the "+
+				"agent or the colleague whose work it is", ErrInvalidArguments, seats.seatName(to))
+		}
+		name := seats.seat(to)
+		c := changes{proposal.Fact("to", "To", name)}
+		c.said(a)
+		return proposal.Preview{Title: "Continue with " + name.Text(), Target: name.Text(),
+			Note: name.Plain(" is told once this is approved.").
+				Then(seats.next(ctx, read, to, "answer", " It answers there on its next turn.")),
+			ApproveLabel: "Approve and continue there", Changes: c.rows(), Request: req,
+			Audience: namedOnCard(seats, []string{self, to})}, nil
+	}
+}
+
+// conversationReceipt is a direct message's receipt: said, then the people it
+// went to, who are what their conversation is called. Where goesOn, the person
+// is taken to it.
+func conversationReceipt(said string, goesOn bool) func(string, any) wire.Receipt {
+	return func(target string, did any) wire.Receipt {
+		id := value(did, "channel")
+		out := wire.Receipt{Summary: wire.Plain(said).Then(naming(wire.ResourceRoom, id, target))}
+		if goesOn && id != "" {
+			out.Open = recordRef(wire.ResourceRoom, id, target).Open
+		}
+		return out
 	}
 }
 

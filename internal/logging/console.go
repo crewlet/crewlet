@@ -343,6 +343,9 @@ func isErrorKey(key string) bool {
 	return key == "error" || key == "err"
 }
 
+// detailKey is the attribute that says in a sentence what the engine makes of what a line is about.
+const detailKey = "detail"
+
 // appendPadded writes s left-aligned in at least width columns.
 //
 // A name LONGER than the column is written in full rather than truncated:

@@ -1268,10 +1268,11 @@ const meetRowsSQL = "SELECT " + listColumns + ", payload FROM crewlet_events " +
 	"WHERE meet_id = ? AND meet_id <> '' AND event_time >= ? " +
 	"ORDER BY event_time ASC, event_id ASC LIMIT ?"
 
-// MaxMeetEvents bounds one meet's read: the trace's cap, twice the ~240 rows
-// the widest meet writes (its call, seven seats' start, join or decline and
-// leave, sixteen counted messages and some nine of the engine's, each with a
-// wake per recipient, its close and seven answers).
+// MaxMeetEvents bounds one meet's read: the trace's cap, twice the ~220 rows a
+// meet at each of its bounds writes (its call, seven seats' join or decline and
+// leave, sixteen counted messages, ten of people's and a message and an answer of
+// each of its eight after every one of those, some nine of the engine's, eight
+// answers and its close). A message's wakes are no rows.
 const MaxMeetEvents = MaxTraceEvents
 
 // MeetEventCount is how many rows one meet has in the window, for

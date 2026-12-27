@@ -24,7 +24,7 @@ import {
   unitIdOfKey,
   unitKey,
 } from "./keys.ts";
-import { allSeats, allUnits, handleOf, locate, unitIdOf } from "./draft.ts";
+import { allSeats, allUnits, EMPTY_DRAFT, handleOf, locate, unitIdOf } from "./draft.ts";
 import {
   buildPatch,
   fromDocument,
@@ -189,7 +189,7 @@ describe("fromDocument", () => {
   });
 
   test("a null document is the empty draft of create mode", () => {
-    expect(fromDocument(null)).toEqual({ company: {}, roles: [], units: [] });
+    expect(fromDocument(null)).toEqual(EMPTY_DRAFT);
   });
 });
 
@@ -291,13 +291,18 @@ describe("buildPatch", () => {
     expect(buildPatch({ name: "X" }, { name: "X", roles: [] })).toEqual({});
   });
 
-  test("the Datadog fallback is sent as its one value, or null when removed", () => {
-    const moved = cloneJson(base);
-    (moved.integrations as { datadog: { route_to?: string } }).datadog.route_to = "dev";
-    expect(buildPatch(base, moved)).toEqual({ integrations: { datadog: { route_to: "dev" } } });
-    const cleared = cloneJson(base);
-    delete (cleared.integrations as { datadog: { route_to?: string } }).datadog.route_to;
-    expect(buildPatch(base, cleared)).toEqual({ integrations: { datadog: { route_to: null } } });
+  test("a setting that names a seat is sent as its one value, or null when removed", () => {
+    const answered = (triage?: string) => {
+      const doc = cloneJson(base);
+      const settings = { desk_name: "Acme", ...(triage === undefined ? {} : { triage }) };
+      doc.integrations = { ...doc.integrations, desk: { settings } };
+      return doc;
+    };
+    const was = answered("sre");
+    const patched = (settings: unknown) => ({ integrations: { desk: { settings } } });
+    expect(buildPatch(was, was)).toEqual({});
+    expect(buildPatch(was, answered("dev"))).toEqual(patched({ triage: "dev" }));
+    expect(buildPatch(was, answered())).toEqual(patched({ triage: null }));
   });
 
   test("with no base, every present edited key is named", () => {

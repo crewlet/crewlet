@@ -27,7 +27,9 @@ func TestWhatIsSaidInAMeetIsInTheTranscriptOfItsRun(t *testing.T) {
 		"[heard 2] Crewlet: Keep the flag.", "[heard 2] It goes in the next release.",
 		"[heard 3 " + run + "] Keep the flag.", "[heard 3 " + run + "] It goes in the next release.",
 		"[heard 4 agent-cto] Keep the flag.", "[heard 4 agent-cto] It goes in the next release.",
-		"[heard 5 agent-ceo] put this outcome: Keep the flag.", "[heard 5 agent-ceo] It goes in the next release."}
+		"[heard 5 agent-ceo] put this outcome: Keep the flag.", "[heard 5 agent-ceo] It goes in the next release.",
+		"[heard 6 ada] Keep the flag.", "[heard 6 ada] It goes in the next release.",
+		"[heard 7 grace.hopper] Keep the flag.", "[heard 7 grace.hopper] It goes in the next release."}
 	for name, want := range map[string]struct {
 		says  string
 		heard []string

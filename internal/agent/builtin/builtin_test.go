@@ -634,6 +634,8 @@ func fullDeps(t *testing.T) builtin.Deps {
 			Files:      newFakeFiles(),
 			FileWriter: newFakeFiles().as,
 			Objects:    newFakeObjects(),
+			// AND ASK CREWLET, so its words are measured with the rest.
+			AskCrewlet: func() bool { return true },
 		},
 		Pages: builtin.PageDeps{Reader: &fakeKB{}, Writer: &fakeKB{}},
 		// AND THE ARTIFACTS, all eight of whose tools register only with

@@ -30,12 +30,14 @@ import type {
   Derived,
   DerivedSeat,
   DerivedUnit,
+  SeatSetting,
 } from "~/protocol/index.ts";
 import { plural } from "~/lib/format.ts";
 import { COMPANY_KEY, type NodeKey } from "./keys.ts";
 import { allSeats, allUnits, type Draft } from "./draft.ts";
-import { DATADOG_ROUTE_TO, type PathIndex, placeDerivation, toDocument } from "./document.ts";
-import { getPath, isRecord, jsonEqual } from "./json.ts";
+import { type PathIndex, placeDerivation, toDocument } from "./document.ts";
+import { NO_SEAT, seatSettingValue, settingSubject } from "./seatSettings.ts";
+import { isRecord, jsonEqual } from "./json.ts";
 import {
   kindOf,
   withoutMasked,
@@ -145,10 +147,15 @@ export interface ChangeSet {
     readonly holder: EntityRef;
     readonly from: string;
   }[];
-  readonly datadogFallback: {
+  /**
+   * The company's own settings that name another seat, or none, by handle. One
+   * a seat has of its own is among that seat's `edited` fields.
+   */
+  readonly seatSettings: readonly {
+    readonly subject: string;
     readonly before: string | null;
     readonly after: string | null;
-  } | null;
+  }[];
   readonly massRemoval: { readonly removed: number; readonly total: number } | null;
   readonly acknowledgements: readonly Acknowledgement[];
   /** The default audit summary line. */
@@ -392,14 +399,18 @@ export function deriveChanges(inputs: ChangeInputs): ChangeSet {
     })),
   );
 
-  const routeBefore = getPath(base.document, DATADOG_ROUTE_TO);
-  const routeAfter = getPath(next.document, DATADOG_ROUTE_TO);
-  const datadogFallback = jsonEqual(routeBefore, routeAfter)
-    ? null
-    : {
-        before: typeof routeBefore === "string" ? routeBefore : null,
-        after: typeof routeAfter === "string" ? routeAfter : null,
-      };
+  const named = (side: Indexed, setting: SeatSetting) => {
+    const handle = seatSettingValue(side.draft, COMPANY_KEY, setting.path);
+    return handle === undefined || handle === NO_SEAT ? null : handle;
+  };
+  const seatSettings = next.draft.seatSettings
+    .filter((setting) => !setting.per_seat)
+    .map((setting) => ({
+      subject: settingSubject(setting),
+      before: named(base, setting),
+      after: named(next, setting),
+    }))
+    .filter(({ before, after }) => before !== after);
 
   const baseSeatCount = baseSeats.size;
   const removedSeats = removed.filter((r) => r.kind === "seat").length;
@@ -430,7 +441,7 @@ export function deriveChanges(inputs: ChangeInputs): ChangeSet {
     credentialServers,
     uncarriedCredentials,
     clearedReferences,
-    datadogFallback,
+    seatSettings,
     massRemoval,
     acknowledgements,
     summary: auditSummary({

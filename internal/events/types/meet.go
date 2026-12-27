@@ -14,8 +14,9 @@ import (
 	"github.com/crewlet/crewlet/internal/toolname"
 )
 
-// A meet between agent seats (internal/meet): two WAKES that carry its words
-// to a seat, and the audit rows that record each change of its record.
+// A meet between agent seats (internal/meet), in which people may speak too: two
+// WAKES that carry its words to a seat, and the audit rows that record each change of
+// its record.
 //
 // Every one carries `meet_id`, the promoted column a meet's rows are found by
 // (internal/store's node/0088), and each audit row the `turn_id` and
@@ -105,10 +106,14 @@ type MeetMessage struct {
 	MeetID uuid.UUID `json:"meet_id"`
 	Seq    int       `json:"seq"`
 	// From is the key of the participant that wrote it, empty for the
-	// engine, and FromTurn the turn it wrote it in.
-	From     string `json:"from,omitempty"`
-	FromTurn string `json:"from_turn,omitempty"`
-	// To is every addressee's key, empty for everyone in the meet.
+	// engine, and FromTurn the turn it wrote it in. FromKind is set where a
+	// person wrote it, who is no participant: [iam.ActorHuman] with their seat's
+	// handle as From, or [iam.ActorOperator] with the login of one who holds none.
+	From     string        `json:"from,omitempty"`
+	FromKind iam.ActorKind `json:"from_kind,omitempty"`
+	FromTurn string        `json:"from_turn,omitempty"`
+	// To is every addressee, a participant by its key and a person who spoke in the
+	// meet by name, empty for everyone in it.
 	To []string `json:"to,omitempty"`
 	// For is the key of the participant this wake is for, one of the seat's
 	// whose inbox it is on: the seat's own, or one of its runs'. A wake that
@@ -138,7 +143,7 @@ type MeetMessage struct {
 // EventType is the "meet_message" wire type.
 func (MeetMessage) EventType() string { return MeetMessageType }
 
-// Actor is the seat that wrote the message, or the engine.
+// Actor is the seat or person that wrote the message, or the engine.
 func (e MeetMessage) Actor() string { return MeetSeatOf(e.From) }
 
 // FromRunOf reports whether a run of seat wrote it, in the seat's own place or
@@ -172,8 +177,12 @@ func (e MeetMessage) Brief() string {
 // Quoted is the message's words and the label they are fenced under, with no
 // lead: the line naming its writer and its meet is the reader's to write
 // (internal/agent/prompts' meet note). A seat's words are a colleague's, as
-// [MeetStart]'s are, through the one door both take ([ColleagueLabel]).
+// [MeetStart]'s are, through the one door both take ([ColleagueLabel]), and a person's
+// theirs ([PersonLabel]).
 func (e MeetMessage) Quoted() (lead, words string, label provenance.Label) {
+	if e.FromKind != "" {
+		return "", e.Text, PersonLabel(e.FromKind, e.From)
+	}
 	return "", e.Text, ColleagueLabel(MeetSeatOf(e.From))
 }
 
@@ -194,6 +203,15 @@ func MeetSinceSaid(seq, since int) string {
 	}
 	return fmt.Sprintf("The meet had reached message %d when you joined, and what was said after message %d is "+
 		"not here: `%s` has it.", since, seq, toolname.ReadMeet)
+}
+
+// MeetPersonSaid is what whoever reads a person's message in a meet is told of its
+// writer, name being what `speak_in_meet` addresses them by: that they are in no session
+// and may be gone, and how to ask them something while they are there.
+func MeetPersonSaid(name string) string {
+	return fmt.Sprintf("%s is a person, not a member of this meet: they read it on its page, the meet does not "+
+		"wait for them, and they may be gone by now. To ask them something, name `%s` in `to` and set "+
+		"`asks_answer`.", name, name)
 }
 
 // MeetStart is the trigger of the turn a call starts for a seat it claimed:
@@ -370,9 +388,13 @@ type MeetMessageSent struct {
 	MeetID uuid.UUID `json:"meet_id"`
 	Seq    int       `json:"seq"`
 	// Sender is the key of the participant that wrote it ([MeetMessage]),
-	// empty for the engine.
-	Sender string `json:"sender,omitempty"`
-	// To is every addressee's key, empty for everyone in the meet.
+	// empty for the engine. A person's is their seat's handle or their login, by
+	// SenderKind, and OperatorID the credential they sent it through, as
+	// [SeatPaused] names who paused one.
+	Sender     string        `json:"sender,omitempty"`
+	SenderKind iam.ActorKind `json:"sender_kind,omitempty"`
+	OperatorID string        `json:"operator_id,omitempty"`
+	// To is every addressee ([MeetMessage.To]), empty for everyone in the meet.
 	To         []string        `json:"to,omitempty"`
 	Content    string          `json:"content" untrusted:"fence"`
 	AsksAnswer bool            `json:"asks_answer"`
@@ -385,7 +407,7 @@ type MeetMessageSent struct {
 // [MeetMessageType], the wake of the same message.
 func (MeetMessageSent) EventType() string { return "meet_message_sent" }
 
-// Actor is the seat that wrote the message, or the engine.
+// Actor is the seat or person that wrote the message, or the engine.
 func (e MeetMessageSent) Actor() string { return MeetSeatOf(e.Sender) }
 
 // PhraseFor names the meet, the message's place in it, and what it did there
@@ -503,9 +525,20 @@ func meetCount(n int, one, many string) string {
 	return fmt.Sprintf("%d %s", n, many)
 }
 
+// PersonLabel is what the words a person said in a meet are, by the kind and name its
+// message gives them ([MeetMessage.FromKind]): a colleague's, written by a human seat,
+// or by one who holds none.
+func PersonLabel(kind iam.ActorKind, name string) provenance.Label {
+	writer := provenance.Author{Kind: kind}
+	if kind == iam.ActorHuman {
+		writer.Seat = name
+	}
+	return provenance.LabelForHosted("", provenance.SourceMeetMessage, []provenance.Author{writer}, true)
+}
+
 // ColleagueLabel is what a colleague seat's words in a meet are, its call's
 // title among them: a meet message by that agent, read as a colleague's. Only
-// agent seats speak in a meet and the engine hosts it
+// agent seats are members of a meet and the engine hosts it
 // ([provenance.LabelForHosted]), so words whose record names no seat are still
 // a colleague's.
 func ColleagueLabel(handle string) provenance.Label {

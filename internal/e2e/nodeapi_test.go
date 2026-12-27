@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -258,8 +259,9 @@ func wireAPI(
 			// beside its presence, as cmd/crewlet hands them.
 			NodeStatuses: backends.Fleet,
 			// EACH PERSON'S HOME BOARD, the fleet's record, as cmd/crewlet
-			// hands it.
+			// hands it, and the fleet's meets.
 			HomeBoards: backends.Fleet,
+			Meets:      meet.NewStore(backends.Fleet),
 			// THE FLEET'S TOKEN COUNTERS, which the `budgets` question
 			// and every seat's live meter read.
 			Budget: backends.Fleet,

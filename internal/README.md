@@ -160,7 +160,7 @@
 | `flock` | The one exclusive cross-process file lock (`store`, `queue/jetstream`, `hostbox`, `gitlet/cache`), plus a pin: a lock on a file description a child inherits, held while any process holds it. |
 | `nativelib` | The native-library cache a library the binary embeds is unpacked into (Turso's, the speech recognizer's), its cross-process lock and the verified archive extraction. |
 | `sockcount` | What a TCP socket's kernel holds unacknowledged and has had acknowledged, read from the connection's own descriptor (Linux and darwin). |
-| `procgroup` | Signals a child process tree as one group, ends what left it, tells whether a recorded group is still the same one, and counts what a tree uses |
+| `procgroup` | Signals a child process tree as one group, ends what left it, tells whether a recorded group is still the same one, and says what processes use |
 | `procfs` | What Linux's `/proc` says of a process: the mounts it sees, and the control groups it is in, what they hold it to and what they use. |
 | `machine` | What this node's machine is doing: its processors, memory, volumes, network and pressure, and what of them the node may and does use. |
 | `nodememory` | The memory this node's processes may hold, the least of the machine's and every cgroup limit above the process: the one reader for every bound that is a share of it. |
@@ -189,7 +189,7 @@
 | Package | What it is for |
 |---|---|
 | `api` | REST, the sockets and the dashboard, served inside the engine's process over its own store, broker and coordination plane; every request is guarded, and each surface states its authority where it mounts. |
-| `api/webhooks` | Inbound vendor webhooks (GitHub, GitLab, Jira, Confluence, Slack, Datadog, Forge) and the OAuth landings, each verified before the delivery is recorded |
+| `api/webhooks` | Inbound vendor webhooks (GitHub, GitLab, Jira, Confluence, Slack, Forge) and the OAuth landings, each verified before the delivery is recorded |
 | `redeliver` | Webhook catch-up: asks GitHub and GitLab to redeliver what failed while the edge was away, and the edge serving record behind the Slack advisory (ADR-0193) |
 | `runtoken` | The signed, self-describing per-run credential (OTLP receiver, tool bridge, Gitlet box git, artifact view ticket) that any node of a fleet can mint and verify; its key derivation also feeds the broker credentials. |
 | `recordseal` | A record's seal under the fleet's keyring (ADR-0031): the frame, `Signer`, `Verifier` and three verdicts (`Verified`, `KeyUnknown`, `Tampered`). A leaf that imports nothing of the engine, so every sealing channel can use it. |
@@ -202,6 +202,9 @@
 | `childpipe` | Hands a child process ends of pipes at descriptors past its standard three, named by what they are, and has the child find them and keep them from what it starts |
 | `walled` | Holds a process that reads what strangers wrote: the engine's binary started again behind Landlock, system call filters and a limit on its memory, which it puts up by itself. One that talks is handed its connections, and tries to get out before it reads a word. |
 | `nodestart` | What one start of a node leaves for the next, in files beside its store (the mode asked for, its engine id, that it has ever started), and the lock of the one process that keeps the node |
+| `nodelog` | The copy each node keeps of its own log, beside its store, and the reading of it by time, level and words |
+| `selfprofile` | What this process is busy with and waits for, watched for a moment, by places in the code. |
+| `stacks` | The stacks of a process's goroutines, read from the text that Go prints them as. |
 | `settingsfile` | A node's settings file on its machine: its text as the process read it, whether another file can take its place, and which other nodes go by it |
 | `mcpreview` | Decides from the fleet's MCP listings and the accepted tool definitions which tools a server changed since their levels were decided and which ask a person first (ADR-0078); one pure reading shared by every caller |
 | `toolsession` | One phase's tools served to one harness run over MCP, on a unix socket per run: the engine's end of `crewlet mcp-relay`. Transport only; the tool loop decides every call. |
@@ -252,7 +255,8 @@
 | `backup` | A restorable copy of a node's store, streams and objects, taken from inside the engine because it alone reaches all three; the manifest, written last, is the claim. |
 | `backupschedule` | A data node backing itself up with nobody asking: when the next one is due, read off its own directory, which older ones stay, and what gives way when the disk runs short. |
 | `maintenance` | The retention sweep for short-horizon tables, state-log operation ledgers, coordination removal markers, removed seats' chat read state and Home boards, and mailbox retirement; a fleet singleton, never a replicated row |
-| `slack`, `gitlab`, `github`, `jira`, `confluence`, `datadog`, `cloudflare`, `expo`, `digitalocean`, `scaleway`, `googlecloud`, `atlassian`, `aws`, `ssh` | The vendor integrations: each vendor's client, inbound parsing, prompt, seat access and atlas read. |
+| `codehost` | A company's code host in words no host owns: its repositories and changes, the one rule for how a required check stands, and the company's hosts as the engine reads and merges through them. |
+| `slack`, `gitlab`, `github`, `jira`, `confluence`, `cloudflare`, `digitalocean`, `scaleway`, `googlecloud`, `atlassian`, `aws`, `ssh` | The vendor integrations: each vendor's client, inbound parsing, prompt, seat access and atlas read. |
 | `issued` | The credentials an issuer gave out, held while each is good and dropped for every reader on its vendor's clear no. |
 | `googleauth` | Every way the engine gets a Google token: the company's Google identity by federation, impersonation by scope, the token caches and the one call path to Google. |
 | `googlegrowth` | What every Google growth product shares: a request held to its operation's resource, sent as the seat's growth identity, bound to its live target and recorded on the access log. |
@@ -265,6 +269,7 @@
 | `origin` | records where a failure left the engine's own code: a deferred stamp names the function a failure passed through. |
 | `issuereport` | The defects the engine finds in itself, as typed records; a relay files them as GitHub issues for a company that opts in. |
 | `errorcount` | Counts the lines this node logs at error, by name, over the last hour, for the Advisor to find what keeps coming back. |
+| `email/mailtext` | Reads a message's header lines, addresses and character sets, one way for every part of the engine's email. |
 | `platformmail` | Opt-in mail through an operator's hook: template-only mail, signed, queued sealed in the coordination store and retried until the hook takes or refuses it. |
 | `webpush` | Sends one encrypted message to one browser through its own push service (Web Push), and says what the service answered. |
 | `webpush/webpushtest` | TEST-ONLY: a browser that opens the messages it is sent, and a push service that keeps what it took. |
@@ -275,6 +280,7 @@
 | `panics` | The one way a contained panic is read: every `recover()` that keeps a defect from ending the process calls `Recovered`, which names the panicking function and its kind and tells the observers. |
 | `module` | The format an integration outside the engine is written in: `module.yaml`, read strictly and checked as a whole, with the small language of its templates, paths and conditions. |
 | `module/call` | Sends the requests a module's definition writes down, and those its program makes, for one connection: fills and signs each, waits and tries again as its vendor asks, and keeps what it signed with out of what comes back. |
+| `module/plan` | A module's call an administrator has to allow, before it is made: what they read of it, the digest of what they allow, and what the access log keeps. |
 | `module/ask` | Asks a module's program a question for one connection: what the program is told, what its run may do, and what its answer may say. |
 | `module/ask/asktest` | TEST-ONLY: a module's program written as Go functions, one for each question. |
 | `module/atlasread` | Reads what a connection has at its vendor for the atlas, a part at a time, by asking the module's program. |

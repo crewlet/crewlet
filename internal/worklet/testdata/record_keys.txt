@@ -28,11 +28,11 @@ delegated.Act.digest
 delegated.Act.host
 delegated.Act.kind
 delegated.Kind account_admin
-delegated.Kind ad_spend
 delegated.Kind deploy
 delegated.Kind other
 delegated.Kind pr_merge
 delegated.Kind public_post
+delegated.Kind spend
 delegated.Kind ssh_operate
 iam.Grant admin
 iam.Grant artifacts

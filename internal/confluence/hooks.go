@@ -140,8 +140,8 @@ func (c *Client) DeleteWebhook(ctx context.Context, id string) error {
 // the query.
 //
 // The token rides in the URL because the query string is the only channel
-// Cloud delivers verbatim. It is compared constant-time, as Datadog's fixed
-// header is: the strongest check a provider that cannot sign leaves. A replay
+// Cloud delivers verbatim. It is compared constant-time:
+// the strongest check a provider that cannot sign leaves. A replay
 // is indistinguishable from a fresh delivery and the holder can forge events,
 // so it is a signing key, rotated like one; the route NEVER echoes the query
 // string into a log line or an event row.

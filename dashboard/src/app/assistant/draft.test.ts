@@ -503,8 +503,8 @@ describe("a refusal said in one short line", () => {
   const line = ASSISTANT_ACTION_REPORT_LINE_MAX_BYTES;
 
   test("is the sentence itself where it fits", () => {
-    expect(said`${"Datadog"} offers ${"SRE"} no level called “${"Owner"}”.`).toBe(
-      "Datadog offers SRE no level called “Owner”.",
+    expect(said`${"Pager"} offers ${"SRE"} no level called “${"Owner"}”.`).toBe(
+      "Pager offers SRE no level called “Owner”.",
     );
     expect(said`It offers ${listing(["View", "Edit", "Admin"], orList)}.`).toBe(
       "It offers View, Edit or Admin.",

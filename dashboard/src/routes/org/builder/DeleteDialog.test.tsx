@@ -3,27 +3,44 @@
  *
  * What these protect: the counts and the cleared references come from the
  * operation the dialog will dispatch; the seats a removed unit holds only by
- * reference are the operator's choice; the Datadog fallback must be replaced
- * before the seat that is it can go; what stays at the vendors and in the
+ * reference are the operator's choice; a setting that names a removed seat must
+ * name another before it can go; what stays at the vendors and in the
  * secret store is named, and never a credential; the mailbox and memory copy
  * matches what the engine does; and a mass removal is acknowledged.
  */
 
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { AgentRow, CompanyDocument } from "~/protocol/index.ts";
+import type { AgentRow, CompanyDocument, SeatSetting } from "~/protocol/index.ts";
 import { DeleteDialog } from "./DeleteDialog.tsx";
 import { locate } from "./model/draft.ts";
 import { getPath } from "./model/json.ts";
 import type { BuilderState } from "./model/reducer.ts";
 import { builderReducer } from "./model/reducer.ts";
-import { fixtureCompany } from "./model/testkit.ts";
+import { fixtureCompany, fixtureSeatSettings, TRIAGE } from "./model/testkit.ts";
 import { toDocument } from "./model/document.ts";
 import { changeLines, renderInBuilder, type HarnessOptions } from "./viewTestkit.tsx";
 import { keyedState } from "./testState.ts";
+import { DESK } from "~/routes/settings/integrations/moduleFixtures.ts";
+import { engineAnswer, stubEngine } from "~/test/settingsScreen.tsx";
 import { pick } from "~/testing.tsx";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+/** An administrator, who holds a human seat of the company where it has one named for them. */
+const jane = {
+  login: "jane.founder",
+  grants: ["admin"],
+  handle: "jane",
+  name: "Jane Founder",
+  kind: "human",
+  owner: "jane",
+  acts: [],
+  project: "",
+} as unknown as NonNullable<HarnessOptions["viewer"]>;
 
 function open(state: BuilderState, key: string, options: HarnessOptions = {}) {
   const onClose = vi.fn();
@@ -32,8 +49,9 @@ function open(state: BuilderState, key: string, options: HarnessOptions = {}) {
 }
 
 const deleteButton = () => screen.getByRole("button", { name: "Delete" }) as HTMLButtonElement;
-/** The fixture's Datadog fallback is SRE, so a removal that takes SRE needs one. */
-const replaceFallback = (name: string) => pick(screen.getByLabelText("Datadog fallback"), name);
+/** The setting of the fixture's help desk that names SRE, so a removal that takes SRE asks. */
+const ASKED = "Desk: Who gets a ticket nobody owns";
+const reassign = (name: string) => pick(screen.getByLabelText(ASKED), name);
 
 describe("a unit", () => {
   test("counts what goes with it, lists the references it clears, and removes it on Delete", () => {
@@ -45,7 +63,7 @@ describe("a unit", () => {
       .getByRole("heading", { name: "References that are cleared" })
       .closest("section") as HTMLElement;
     expect(changeLines(cleared)).toContain("CEO · Manages: Removed: Engineering");
-    replaceFallback("CEO");
+    reassign("CEO");
     fireEvent.click(deleteButton());
     expect(view.state().log.ops[0]).toMatchObject({ type: "remove", target: "unit:engineering" });
     expect(locate(view.state().draft, "unit:engineering")).toBeUndefined();
@@ -62,7 +80,7 @@ describe("a unit", () => {
     expect(changeLines()).toContain(
       "Designer · Unit reference: Removed: PlatformStays at the top level.",
     );
-    replaceFallback("CEO");
+    reassign("CEO");
     fireEvent.click(deleteButton());
     expect(locate(view.state().draft, "seat:designer")).toBeDefined();
     expect(getPath(toDocument(view.state().draft).document, ["roles"]) !== undefined).toBe(true);
@@ -71,7 +89,7 @@ describe("a unit", () => {
     const second = open(state, "unit:platform");
     fireEvent.click(screen.getByRole("radio", { name: "Delete them too" }));
     expect(screen.getByText(/Deletes the unit Platform with 2 seats inside it./)).toBeDefined();
-    replaceFallback("CEO");
+    reassign("CEO");
     fireEvent.click(deleteButton());
     expect(locate(second.state().draft, "seat:designer")).toBeUndefined();
   });
@@ -85,69 +103,87 @@ test("an empty unit is said to hold nothing", () => {
 });
 
 describe("outside the chart", () => {
-  test("the Datadog fallback must be replaced before the seat that is it can go", () => {
+  test("a setting that names the seat must name another before it can go", () => {
     const view = open(keyedState(fixtureCompany()), "seat:sre");
     expect(deleteButton().disabled).toBe(true);
-    expect(screen.getByText("Choose the agent that takes untagged Datadog alerts.")).toBeDefined();
-    replaceFallback("Dev");
+    expect(screen.getByText("SRE has this now. Choose who takes over.")).toBeDefined();
+    reassign("Dev");
     expect(deleteButton().disabled).toBe(false);
     fireEvent.click(deleteButton());
-    expect(
-      getPath(toDocument(view.state().draft).document, ["integrations", "datadog", "route_to"]),
-    ).toBe("dev");
+    expect(getPath(toDocument(view.state().draft).document, TRIAGE)).toBe("dev");
   });
 
-  // The engine validates `route_to` only while Datadog is enabled, and reads
-  // it trimmed: a switched-off block wakes nobody and requires nothing, and a
-  // value written with a space still names its seat.
-  test("the fallback is the engine's: only while Datadog is on, and read trimmed", () => {
-    const off = fixtureCompany();
-    off.integrations = { ...off.integrations, datadog: { enabled: false, route_to: "sre" } };
-    const view = open(keyedState(off), "seat:sre");
-    expect(screen.queryByLabelText("Datadog fallback")).toBeNull();
+  // Which settings hold a handle is the engine's to say: the same word in one
+  // it did not list is not asked about.
+  test("only a setting the engine listed is asked about", () => {
+    open(keyedState(fixtureCompany(), { seatSettings: [] }), "seat:sre");
+    expect(screen.queryByLabelText(ASKED)).toBeNull();
     expect(deleteButton().disabled).toBe(false);
-    fireEvent.click(deleteButton());
-    expect(view.state().log.ops[0]).toMatchObject({ type: "remove", target: "seat:sre" });
-    cleanup();
+  });
 
-    const spaced = fixtureCompany();
-    spaced.integrations = { ...spaced.integrations, datadog: { enabled: true, route_to: " sre " } };
-    open(keyedState(spaced), "seat:sre");
-    expect(screen.getByText("Choose the agent that takes untagged Datadog alerts.")).toBeDefined();
-    expect(deleteButton().disabled).toBe(true);
+  test("a setting that takes nobody offers it, in its own words or as no answer", () => {
+    const setting = fixtureSeatSettings(fixtureCompany())[0]!;
+    const answers = (words: Partial<SeatSetting>, choice: string) => {
+      const seatSettings = [{ ...setting, ...words }];
+      const view = open(keyedState(fixtureCompany(), { seatSettings }), "seat:sre");
+      reassign(choice);
+      fireEvent.click(deleteButton());
+      cleanup();
+      return getPath(toDocument(view.state().draft).document, ["integrations", "desk"]);
+    };
+    expect(answers({ optional: true, none: "None: leave them" }, "None: leave them")).toEqual({
+      settings: { triage: "none" },
+    });
+    expect(answers({ optional: true }, "Nobody")).toEqual({});
+  });
+
+  test("a setting another seat has of its own is asked about by that seat's name", () => {
+    const doc = fixtureCompany();
+    const path = ["integrations", "desk", "settings", "escalates_to"];
+    const entry = { desk: { settings: { escalates_to: "sre" } } };
+    doc.roles![0]!.integrations = entry;
+    // The removed seat's own answer goes with it.
+    doc.units![0]!.children![0]!.roles![0]!.integrations = entry;
+    const seatSettings = [
+      { path, per_seat: true, integration: "Desk", label: "Escalates to", optional: false },
+    ];
+    const view = open(keyedState(doc, { seatSettings }), "seat:sre");
+    expect(screen.getAllByLabelText(/Escalates to/)).toHaveLength(1);
+    pick(screen.getByLabelText("Desk: Escalates to, for CEO"), "Dev");
+    fireEvent.click(deleteButton());
+    const ceo = locate(view.state().draft, "seat:ceo");
+    expect(getPath(ceo?.node.data, path)).toBe("dev");
   });
 
   // The replacements follow the removal. Choosing a seat placed in the unit by
   // its reference and then deleting the placed seats too would otherwise write
-  // a fallback naming a seat this removal deletes, which the engine refuses.
+  // a setting naming a seat this removal deletes, which the engine refuses.
   test("a replacement the removal then takes is no longer chosen", () => {
     const view = open(keyedState(fixtureCompany()), "unit:platform");
-    replaceFallback("Designer");
+    reassign("Designer");
     expect(deleteButton().disabled).toBe(false);
     fireEvent.click(screen.getByRole("radio", { name: "Delete them too" }));
-    expect((screen.getByLabelText("Datadog fallback") as HTMLSelectElement).value).toBe("");
+    expect((screen.getByLabelText(ASKED) as HTMLSelectElement).value).toBe("");
     expect(deleteButton().disabled).toBe(true);
-    replaceFallback("CEO");
+    reassign("CEO");
     fireEvent.click(deleteButton());
-    expect(
-      getPath(toDocument(view.state().draft).document, ["integrations", "datadog", "route_to"]),
-    ).toBe("ceo");
+    expect(getPath(toDocument(view.state().draft).document, TRIAGE)).toBe("ceo");
   });
 
-  // Delete stays unavailable until a fallback is chosen, so with nothing to
+  // Delete stays unavailable until a choice is made, so with nothing to
   // choose the dialog has to name the way out rather than leave a button that
   // never becomes available beside a picker with nothing in it.
-  test("with no agent seat left to take the fallback, the dialog says so instead of offering an empty choice", () => {
+  test("with no agent seat left to take over, the dialog says so instead of offering an empty choice", () => {
     const doc: CompanyDocument = {
       name: "X",
-      integrations: { datadog: { enabled: true, route_to: "only" } },
+      integrations: { desk: { settings: { triage: "only" } } },
       roles: [{ name: "Only" }, { name: "Pat", kind: "human", contact: { github_login: "pat" } }],
     };
     open(keyedState(doc), "seat:only");
-    expect(screen.queryByLabelText("Datadog fallback")).toBeNull();
+    expect(screen.queryByLabelText(ASKED)).toBeNull();
     expect(
       screen.getByText(
-        /Only is the Datadog fallback and no other agent can take over\. Add an agent first, or disconnect Datadog\./,
+        /names Only, and no other agent can take over\. Add an agent first, or disconnect Desk\./,
       ),
     ).toBeDefined();
     expect(deleteButton().disabled).toBe(true);
@@ -159,7 +195,6 @@ describe("outside the chart", () => {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
       slack: { enabled: true },
-      datadog: { enabled: true, route_to: "sre", provisioning: { site: "datadoghq.eu" } },
     };
     doc.units![0]!.roles![1] = {
       name: "Dev",
@@ -167,7 +202,6 @@ describe("outside the chart", () => {
         github: { app_slug: "acme-dev", private_key: "${DEV_GITHUB_KEY}" },
         slack: { bot_token: "${DEV_SLACK_TOKEN}" },
         gitlab: { enabled: true, access_level: 30 },
-        datadog: { enabled: true, role: "r-ro" },
         jira: { enabled: true },
       },
       mcp_env: { jira: { JIRA_API_TOKEN: "__redacted__" } },
@@ -177,7 +211,6 @@ describe("outside the chart", () => {
     const entry = screen.getByText(/the GitHub App acme-dev/);
     expect(entry.textContent).toContain("its Slack app");
     expect(entry.textContent).toContain("its GitLab service account");
-    expect(entry.textContent).toContain("its Datadog service account");
     expect(entry.textContent).toContain("its Atlassian account");
     expect(entry.textContent).toContain("DEV_GITHUB_KEY");
     expect(entry.textContent).toContain("DEV_SLACK_TOKEN");
@@ -201,7 +234,6 @@ describe("outside the chart", () => {
     doc.integrations = {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
-      datadog: { enabled: true, route_to: "sre", provisioning: { site: "datadoghq.eu" } },
     };
     // Dev holds only the unit's tracker credential; GitLab provisioning and
     // Atlassian are connected in this company all the same.
@@ -236,6 +268,50 @@ describe("outside the chart", () => {
     open(added, "new:closer");
     expect(screen.getByText(/Deletes the agent seat Closer./)).toBeDefined();
     expect(screen.queryByText(/These stay until you decommission them/)).toBeNull();
+  });
+
+  // AT AN INSTALLED MODULE an account a person made is theirs to delete, and one
+  // its program made goes off with the seat. Mutation: ask for no list of
+  // modules, and neither is told apart; drop the second sentence, and nobody
+  // hears that Crewlet turns that account off.
+  test("what a seat has at installed modules is named, and which of it Crewlet turns off", async () => {
+    stubEngine((call) =>
+      call.path === "/modules"
+        ? engineAnswer(
+            {
+              modules: [
+                {
+                  ...DESK,
+                  asks: {
+                    ...DESK.asks,
+                    secrets: [{ name: "token", label: "Token", agents: true }],
+                  },
+                },
+                { ...DESK, name: "meter", title: "Meter", asks: { ...DESK.asks, accounts: true } },
+              ],
+            },
+            200,
+          )
+        : engineAnswer({}, 404),
+    );
+    const doc = fixtureCompany();
+    const installed = { version: "0.1.0", digest: "sha256:0" };
+    const company = {
+      ...doc,
+      modules: { desk: installed, meter: installed },
+      integrations: { ...doc.integrations, desk: { settings: {} }, meter: { settings: {} } },
+    } as CompanyDocument;
+    company.units![0]!.roles![1]!.integrations = {
+      desk: { enabled: true },
+      meter: { enabled: true },
+    } as never;
+    open(keyedState(company), "seat:dev", { viewer: jane });
+    expect(await screen.findByText(/^Dev: its account at Acme Desk/)).toBeDefined();
+    expect(
+      screen.getByText(
+        /^Crewlet turns off its account at Meter\. What is left there to remove is on the app's Agents tab\./,
+      ),
+    ).toBeDefined();
   });
 
   test("the mail is kept for 24 hours, and the memory for a seat with the same handle", () => {
@@ -360,18 +436,8 @@ describe("a human seat", () => {
     );
     return keyedState(doc);
   };
-  const jane = {
-    login: "jane.founder",
-    grants: ["admin"],
-    handle: "jane",
-    name: "Jane Founder",
-    kind: "human",
-    owner: "jane",
-    acts: [],
-    project: "",
-  } as unknown as NonNullable<HarnessOptions["viewer"]>;
-
   test("the reader's own seat is said to be theirs, and that its save is refused while they hold it", async () => {
+    const calls = stubEngine(() => engineAnswer({}, 404));
     open(withPeople(), "seat:jane", { viewer: jane });
     expect(
       screen.getByText(
@@ -386,6 +452,8 @@ describe("a human seat", () => {
     expect(within(callout).getByRole("link", { name: "Open People" }).getAttribute("href")).toBe(
       "#/settings/people",
     );
+    // The reader is known by now, and no module is connected: no list is asked for.
+    expect(calls).toEqual([]);
   });
 
   test("another person's seat says what holds it back, and an agent's says neither", async () => {

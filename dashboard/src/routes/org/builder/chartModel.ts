@@ -7,10 +7,10 @@
  * leads this unit" and "who does this seat report to" must have one answer,
  * or the two views of one draft disagree. So both read this module, and so do
  * the editor and the dialogs for two facts a card also shows: the seat a
- * reported handle names, and the Datadog fallback. A seat's handle and a
- * unit's key are the draft's own (`draft.handleOf`, `draft.unitIdOf`), carried
- * by every node from the moment it exists. It is pure: no React, no DOM,
- * tested in a node environment.
+ * reported handle names, and the integrations' settings that name a seat. A
+ * seat's handle and a unit's key are the draft's own (`draft.handleOf`,
+ * `draft.unitIdOf`), carried by every node from the moment it exists. It is
+ * pure: no React, no DOM, tested in a node environment.
  *
  * THE DOCUMENT GIVES THE SHAPE, THE ENGINE GIVES THE MEANING. Units, their
  * seats and their children are drawn as the draft holds them, because that is
@@ -46,7 +46,7 @@
  */
 
 import { lookOf, type AgentAvatar } from "~/lib/avatar.ts";
-import type { CompanyDocument, ConfigWarning, DerivedSeat, DerivedUnit } from "~/protocol/index.ts";
+import type { ConfigWarning, DerivedSeat, DerivedUnit } from "~/protocol/index.ts";
 import type { TreeInput } from "@crewlethq/ui";
 import { checkedDocument, type BuilderState } from "./model/reducer.ts";
 import { COMPANY_KEY, type NodeKey } from "./model/keys.ts";
@@ -61,15 +61,14 @@ import {
   type DraftSeat,
 } from "./model/draft.ts";
 import {
-  DATADOG_ROUTE_TO,
   NO_DERIVATION,
   nodeDataIn,
   pathOfSegments,
   placeDerivation,
   type CheckedDocument,
 } from "./model/document.ts";
-import { getPath } from "./model/json.ts";
 import { kindOf, type SeatKind } from "./model/operations.ts";
+import { settingsByHandle, settingSubject } from "./model/seatSettings.ts";
 import { reportingForest, type ReportingNode } from "./model/reporting.ts";
 import type { ServedLook } from "../structureLive.tsx";
 
@@ -193,8 +192,8 @@ export interface SeatView {
   readonly danglingUnitRef: string | null;
   /** The engine's sentence about `danglingUnitRef`, when the last check gave one. */
   readonly danglingNote: string | undefined;
-  /** The seat an alert that names nobody wakes (`integrations.datadog.route_to`, while enabled). */
-  readonly datadogFallback: boolean;
+  /** The integrations' settings that name this seat (`Desk: Who gets a ticket nobody owns`). */
+  readonly namedBy: readonly string[];
   /**
    * Its primary manager's name; `null` for none; `undefined` until a check
    * of the draft as it stands says (see the module doc).
@@ -266,33 +265,6 @@ export function keyOfHandle(
   return seatWithHandle(state.draft, handle)?.key;
 }
 
-/**
- * The handle of the seat an alert that names nobody wakes, or `undefined`.
- *
- * ONLY WHILE DATADOG IS ENABLED: the engine builds no Datadog parser
- * otherwise and refuses every alert at the route, and it validates
- * `route_to` only for an enabled block, so a `route_to` left in a disabled
- * block names a seat nothing will ever wake and nothing requires. The engine
- * trims what it reads (`config.Company.Validate`), and so does this, or a
- * value written with a space would name no seat here while it names one to
- * the engine.
- */
-export function datadogFallback(company: CompanyDocument): string | undefined {
-  if (!datadogEnabled(company)) return undefined;
-  const routeTo = getPath(company, DATADOG_ROUTE_TO);
-  const handle = typeof routeTo === "string" ? routeTo.trim() : "";
-  return handle === "" ? undefined : handle;
-}
-
-/**
- * Whether the company's Datadog block is switched on, which is the only time
- * the engine builds its parser and routes an alert to anybody (`enabled` is a
- * plain boolean whose absence is off, `config.Datadog.Enabled`).
- */
-export function datadogEnabled(company: CompanyDocument): boolean {
-  return getPath(company, [...DATADOG_ROUTE_TO.slice(0, -1), "enabled"]) === true;
-}
-
 /** The engine's facts about the last checked document, by node key. */
 interface Engine {
   readonly seatByKey: ReadonlyMap<NodeKey, DerivedSeat>;
@@ -330,7 +302,8 @@ export function structure(inputs: ChartInputs): Structure {
   const { draft, baseDraft } = inputs;
   const engine = engineOf(inputs);
   const nodes = new Map<NodeKey, NodeView>();
-  const routeTo = datadogFallback(draft.company);
+
+  const named = settingsByHandle(draft);
 
   const unitId = new Map<NodeKey, string>();
   for (const { unit } of allUnits(draft)) unitId.set(unit.key, unitIdOf(unit));
@@ -413,7 +386,7 @@ export function structure(inputs: ChartInputs): Structure {
       placedByRef: (placed?.unit ?? null) !== null,
       danglingUnitRef: placed?.dangling ?? null,
       danglingNote: placed?.dangling ? warningOn(seat.key, "unit")?.message : undefined,
-      datadogFallback: routeTo !== undefined && handle === routeTo,
+      namedBy: (named.get(handle) ?? []).map(({ setting }) => settingSubject(setting)),
       manager: managerName(seat.key),
       managerHandle: managerHandle(seat.key),
       parent,

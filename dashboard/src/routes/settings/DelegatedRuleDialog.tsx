@@ -613,7 +613,7 @@ function ChecksField({
         {repos.data && !repos.data.connected && (
           <p className="t-caption">The company has no GitHub connected, so type a repository.</p>
         )}
-        {unread && <p className="t-caption">{`${unread} Type a repository instead.`}</p>}
+        {unread && <p className="t-caption">{unread}</p>}
         {value.map((entry, i) => (
           <ChecksEntry
             key={i}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -532,24 +533,57 @@ func (s *session) refusedFor(handle string, out seataccess.Observed, err error) 
 	return out, refusal
 }
 
-// oneAgentEach refuses an account to every agent but one: what arrives for it
-// would wake them all, and what one does there the others would read as their
-// own. The agent the ledger has it for keeps it.
+// oneAgentEach refuses an account to every agent but one, unless the module says that
+// several may share theirs: what arrives for it would wake them all, and what one does
+// there the others would read as their own. What a person pasted is one agent's in any
+// case, or nobody could take it from one alone: the first one's by name, since a form
+// refuses it to another and nothing says who else had it first.
 func (s *session) oneAgentEach(in seataccess.ObserveInput, out seataccess.Observation, faults seataccess.SeatFaults) {
 	lane := seataccess.Lane(s.Name)
+	if !s.Module.SharedAccounts() {
+		s.eachItsOwn(in, out, faults, func(handle string) string { return out[handle][lane].AccountID }, func(rec seataccess.Record) string { return rec.Account.ID })
+	}
+	if !s.Module.Makes() {
+		pasted := func(handle string) string {
+			var all []string
+			for _, by := range s.provedBy() {
+				if v, there := s.stored(s.read, handle, "agent."+by.Name); there {
+					text, _ := v.(string)
+					all = append(all, by.Name+"\x00"+text)
+				}
+			}
+			return strings.Join(all, "\x00")
+		}
+		s.eachItsOwn(in, out, faults, pasted, func(rec seataccess.Record) string { return pasted(rec.Handle) })
+	}
+}
+
+// eachItsOwn refuses what of says an agent has to every one but the first that has it,
+// which is the one that the ledger already has with it (had).
+func (s *session) eachItsOwn(
+	in seataccess.ObserveInput, out seataccess.Observation, faults seataccess.SeatFaults,
+	of func(handle string) string, had func(seataccess.Record) string,
+) {
 	owner := map[string]string{}
 	for _, handle := range slices.Sorted(maps.Keys(in.Records)) {
 		rec := in.Records[handle]
 		if !rec.Held() || !s.On(handle) && !s.Module.Makes() {
 			continue
 		}
-		if seen, read := out[handle]; !read || seen[lane].AccountID == rec.Account.ID {
-			owner[rec.Account.ID] = handle
+		id := had(rec)
+		if _, read := out[handle]; id == "" || read && of(handle) != id {
+			continue
+		}
+		if _, taken := owner[id]; !taken {
+			owner[id] = handle
 		}
 	}
 	for _, seat := range in.Seats {
 		handle := seat.Handle
-		id := out[handle][lane].AccountID
+		if _, read := out[handle]; !read {
+			continue
+		}
+		id := of(handle)
 		if id == "" || !s.On(handle) && !s.Module.Makes() {
 			continue
 		}

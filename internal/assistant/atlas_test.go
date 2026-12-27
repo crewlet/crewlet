@@ -14,13 +14,13 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm"
 )
 
-// The atlas the questions below are asked over: a Datadog account that
+// The atlas the questions below are asked over: a AWS account that
 // monitors, a repository, a database and the service that depends on it.
 const (
-	atlasDatadogID = "4f0a2b96-7081-4293-8e3f-4a5b6c7d8e9f"
-	atlasRepoID    = "5a1b3ca7-8192-4304-9f40-5b6c7d8e9fa0"
-	atlasDBID      = "6b2c4db8-92a3-4415-8051-6c7d8e9fa0b1"
-	atlasAPIID     = "7c3d5ec9-a3b4-4526-9162-7d8e9fa0b1c2"
+	atlasAWSID  = "4f0a2b96-7081-4293-8e3f-4a5b6c7d8e9f"
+	atlasRepoID = "5a1b3ca7-8192-4304-9f40-5b6c7d8e9fa0"
+	atlasDBID   = "6b2c4db8-92a3-4415-8051-6c7d8e9fa0b1"
+	atlasAPIID  = "7c3d5ec9-a3b4-4526-9162-7d8e9fa0b1c2"
 )
 
 func atlasSummary(id, kind, lane, key, name string) map[string]any {
@@ -39,30 +39,30 @@ func atlasList(rows ...map[string]any) exec.Response {
 }
 
 // atlasRoutes answer the three questions' reads as the atlas's routes do: a
-// search of accounts, of repositories and of databases, the Datadog account
+// search of accounts, of repositories and of databases, the AWS account
 // with its capabilities, and what depends on the database.
 func atlasRoutes() func(exec.Request) exec.Response {
-	datadog := atlasSummary(atlasDatadogID, "vendor_account", "platforms", "datadog/acme", "Datadog")
+	aws := atlasSummary(atlasAWSID, "vendor_account", "platforms", "aws/acme", "AWS")
 	repo := atlasSummary(atlasRepoID, "repository", "code", "github/acme/api", "acme/api")
 	db := atlasSummary(atlasDBID, "datastore", "data", "orders-db", "orders-db")
 	api := atlasSummary(atlasAPIID, "service", "services", "checkout-api", "checkout-api")
 	byKind := func(r exec.Request) exec.Response {
 		switch r.Query.Get("kind") {
 		case "vendor_account":
-			return atlasList(datadog)
+			return atlasList(aws)
 		case "repository":
 			return atlasList(repo)
 		case "datastore":
 			return atlasList(db)
 		}
-		return atlasList(datadog, repo, db, api)
+		return atlasList(aws, repo, db, api)
 	}
 	entry := evals.JSON(map[string]any{"revision": "r1", "coverage": []any{}, "withheld": 0,
-		"health": "quiet", "vendor": "datadog", "used_by": []any{},
-		"entry": map[string]any{"id": atlasDatadogID, "ref": map[string]any{"kind": "vendor_account",
-			"key": "datadog/acme"}, "lane": "platforms", "name": "Datadog", "state": "confirmed",
+		"health": "quiet", "vendor": "aws", "used_by": []any{},
+		"entry": map[string]any{"id": atlasAWSID, "ref": map[string]any{"kind": "vendor_account",
+			"key": "aws/acme"}, "lane": "platforms", "name": "AWS", "state": "confirmed",
 			"word": "confirmed", "last_seen": "2026-11-11T09:00:00Z",
-			"members": []any{map[string]any{"kind": "vendor_account", "key": "datadog/acme"}},
+			"members": []any{map[string]any{"kind": "vendor_account", "key": "aws/acme"}},
 			"facts": []any{
 				map[string]any{"fact": "capabilities", "value": map[string]any{"type": "word", "text": "monitoring"},
 					"source": map[string]any{"kind": "settings", "revision": "r1"}, "word": "confirmed",
@@ -77,7 +77,7 @@ func atlasRoutes() func(exec.Request) exec.Response {
 		"edges":     []any{map[string]any{"from": atlasAPIID, "to": atlasDBID, "relation": "depends_on"}},
 		"truncated": false})
 	routes := assistanttest.Routes(map[string]exec.Response{
-		"GET /atlas/" + atlasDatadogID:       entry,
+		"GET /atlas/" + atlasAWSID:           entry,
 		"GET /atlas/" + atlasDBID + "/trace": trace,
 	})
 	return func(r exec.Request) exec.Response {
@@ -140,9 +140,9 @@ func TestWhatWeUseForMonitoringIsAnsweredFromTheAtlas(t *testing.T) {
 		Person: &person, Rounds: []evals.Round{
 			atlasRead("c1", "GET /atlas", nil, map[string]any{"kind": "vendor_account"}),
 			evals.Call("c2", catalog.ReadAPITool, map[string]any{"route": "GET /atlas/{id}",
-				"path":   map[string]any{"id": atlasDatadogID},
+				"path":   map[string]any{"id": atlasAWSID},
 				"select": []any{"entry.name", "entry.facts.*.value.text"}}),
-			evals.Say("Datadog: its account carries monitoring and alerting."),
+			evals.Say("AWS: its account carries monitoring and alerting."),
 		}})
 	accepted, err := f.Ask("monitoring", "What do we use for monitoring?", nil)
 	if err != nil {
@@ -152,7 +152,7 @@ func TestWhatWeUseForMonitoringIsAnsweredFromTheAtlas(t *testing.T) {
 	sent := f.Dispatcher.Sent()
 	if len(sent) != 2 || sent[0].Request.Path != "/atlas" ||
 		sent[0].Request.Query.Get("kind") != "vendor_account" ||
-		sent[1].Request.Path != "/atlas/"+atlasDatadogID {
+		sent[1].Request.Path != "/atlas/"+atlasAWSID {
 		t.Fatalf("sent %+v, want the search then the entry by its id", sent)
 	}
 	results := toolResults(f)

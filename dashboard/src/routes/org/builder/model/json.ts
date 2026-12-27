@@ -140,3 +140,18 @@ export function setPath(record: JsonRecord, path: readonly string[], value: unkn
   }
   return { ...record, [head]: next };
 }
+
+/**
+ * The JSON merge patch (RFC 7396) from one value to another, down to the keys
+ * that changed, with `null` for a removed one; `undefined` when nothing did.
+ */
+export function mergeDiff(before: unknown, after: unknown): unknown {
+  if (jsonEqual(before, after)) return undefined;
+  if (!isRecord(before) || !isRecord(after)) return after === undefined ? null : after;
+  const patch: JsonRecord = {};
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    const changed = mergeDiff(ownValue(before, key), ownValue(after, key));
+    if (changed !== undefined) defineOwn(patch, key, changed);
+  }
+  return patch;
+}

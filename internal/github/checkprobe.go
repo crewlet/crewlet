@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/atlas/collect"
 	"github.com/crewlet/crewlet/internal/check"
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -265,7 +266,7 @@ func revokeRun(ctx context.Context, as installationReader) {
 }
 
 // reporters are the agents' own apps, whose check runs count for nothing, as
-// in [Client.CommitChecks]: an agent's app may post a passing run on its head.
+// in [Client.Reports]: an agent's app may post a passing run on its head.
 func (p *Prober) reporters() Reporters {
 	var out Reporters
 	for _, seat := range p.access.seats {
@@ -380,10 +381,10 @@ func (r probeRun) checks(ctx context.Context) (check.Observation, error) {
 	}
 	failed, pending := 0, 0
 	for _, run := range runs {
-		switch run.state() {
-		case CheckFailed:
+		switch run.result() {
+		case codehost.Failed:
 			failed++
-		case CheckPending:
+		case codehost.Pending:
 			pending++
 		}
 	}

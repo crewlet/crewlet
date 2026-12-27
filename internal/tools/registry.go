@@ -453,7 +453,7 @@ func (r *Registry) RegisterMCP(reg mcp.Registration) error {
 	})
 }
 
-// AsksBeforeEveryCall files a builtin as one whose every call waits for a
+// AsksBeforeEveryCall files an engine tool as one whose every call waits for a
 // person's answer, which no configuration can lower ([Entry.ApprovalFixed]).
 func AsksBeforeEveryCall(e *Entry) { e.NeedsApproval, e.ApprovalFixed = true, true }
 

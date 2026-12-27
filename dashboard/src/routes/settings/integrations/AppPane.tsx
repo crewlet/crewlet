@@ -20,9 +20,10 @@
  */
 
 import { GrowthProductSection, growthDetailsOf } from "~/components/growth/GrowthProduct.tsx";
+import { RecentChanges } from "~/components/growth/RecentChanges.tsx";
 import { GROWTH_PRODUCTS } from "~/components/growth/words.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Button, Callout, HeadingLevelProvider, Tabs } from "@crewlethq/ui";
+import { Button, Callout, HeadingLevelProvider, Section, Tabs } from "@crewlethq/ui";
 import { RotateCwGlyph } from "@crewlethq/icons/glyphs";
 import { ObjectHeader, type Fact } from "~/app/frame/ObjectHeader.tsx";
 import { QueryState } from "~/components/common.tsx";
@@ -300,7 +301,6 @@ export function AppPane({
   // render drew every row again on each re-read of an unchanged reading.
   const accessReload = access.reload;
   const reloadAccess = useCallback(() => void accessReload({ quiet: true }), [accessReload]);
-  const replaceKey = useCallback(() => nav.replace(route.path, { edit: "key" }), [nav, route.path]);
   const { guarded, managed } = model;
   const stepFor = useMemo(() => seatStepFor(tool, { guarded, managed }), [tool, guarded, managed]);
   const data = access.data;
@@ -466,16 +466,11 @@ export function AppPane({
   const kinds = tool.entry.surfaces
     .filter((s) => tool.sections.some((x) => x.tool.key === s.key))
     .map((s) => s.key);
-  // THE SHARED-KEY NOTICE IS SAID ONCE: the access answer's, with its repair,
-  // rather than again as the loop's finding. AND AN AGENT'S OWN WAIT IS SAID
-  // ON ITS ROW, with the step's own control, so the list above the agents
-  // holds what is wrong with the integration itself.
+  // AN AGENT'S OWN WAIT IS SAID ON ITS ROW, with the step's own control, so the
+  // list above the agents holds what is wrong with the integration itself.
   // AND A GOOGLE STEP IS SAID ONCE, by the callout that links to Google.
   const issues = tool.issues.filter(
-    (i) =>
-      !i.seat &&
-      !(data?.notice && i.kind === "credential_shared") &&
-      !(googleRow && sharedGoogleIssue(i, googleRow)),
+    (i) => !i.seat && !(googleRow && sharedGoogleIssue(i, googleRow)),
   );
   const wrong = issues.length > 0 && (
     <div className="int-issues">
@@ -511,10 +506,7 @@ export function AppPane({
               label: "Agents",
               // THE AGENTS THAT ARE ON, said once the access answer has.
               ...(counts ? { count: counts.on } : {}),
-              ...(tool.issues.length > 0 ||
-              (counts?.waiting ?? 0) > 0 ||
-              waiting.length > 0 ||
-              data?.notice
+              ...(tool.issues.length > 0 || (counts?.waiting ?? 0) > 0 || waiting.length > 0
                 ? { marker: { tone: "warning" as const, label: "Needs attention" } }
                 : {}),
             },
@@ -616,7 +608,6 @@ export function AppPane({
                       readOnly={readOnly}
                       avatarOf={model.avatarOf}
                       onAnswer={access.adopt}
-                      onReplaceKey={replaceKey}
                       stepFor={stepFor}
                       setupFor={setupFor}
                       scopeNote={scopeNote}
@@ -678,6 +669,11 @@ export function AppPane({
                     />
                   )}
                   {googleRow && <GoogleRelated row={googleRow} />}
+                  {module?.asks && (
+                    <Section spacing="tight" title="Recent agent changes">
+                      <RecentChanges product={tool.entry.key} said />
+                    </Section>
+                  )}
                   <DocsLink tool={tool} />
                 </>
               )}

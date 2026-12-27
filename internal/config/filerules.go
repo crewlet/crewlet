@@ -506,7 +506,7 @@ func (c *Company) mcpServerReferences() []MCPServerReference {
 func (c *Company) validateMCPServerReferences() error {
 	// KEPT TO THE COMPANY'S OWN SERVERS, which is what the message lists:
 	// telling an operator who misspelled one of their two servers that the
-	// allowed set also holds `datadog` and `confluence` describes the engine
+	// allowed set also holds `gitlab` and `confluence` describes the engine
 	// rather than their file.
 	declared := make(map[string]struct{}, len(c.MCPServers))
 	signedIn := map[string]bool{}

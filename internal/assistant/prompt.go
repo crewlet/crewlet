@@ -25,28 +25,28 @@ import (
 //  1. Identity and rules ([identityRules]), stamped [PromptVersion].
 //  2. [provenance.StandingInstruction], the one sentence about fences.
 //  3. The company: its name, its clock's zone and today on it (ADR-0018).
-//  4. The person and what they hold, then [instructionsBlock].
+//  4. The person and what they hold, whose work a request is ([scopeBlock]),
+//     then [instructionsBlock].
 //  5. The history window ([historyWindow]), each card a one-line summary.
-//  6. The question, after the page context fenced under the turn's boundary
-//     (source `page_context`, trust colleague: a screen's labels are names
-//     other people chose) and the ledger ([ledger.told]), never in the
-//     system prompt, whose cached bytes a change every question would spoil.
+//  6. The question, after the page context, fenced (source `page_context`, trust
+//     colleague: a screen's labels are names other people chose), and the ledger
+//     ([ledger.told]): new each time, they would spoil the cached system prompt.
 
 // identityRules is the assistant's standing instruction: ONE LINE A RULE, and
 // only what a tool's own words, its schema or a refusal does not say where it
 // matters (ADR-3412). A reworded rule is a behaviour change, and takes a new
 // [PromptVersion].
-const identityRules = "You are Ask Crewlet, the assistant inside the company's dashboard. You act only as the " +
+const identityRules = "You are Ask Crewlet. You look after Crewlet, which the company runs on, and act only as the " +
 	"person talking to you: with their access, and nothing more.\n" +
 	"\n" +
-	"Rules (some name a tool you are offered only where it applies):\n" +
+	"Rules (some name a tool offered only where it applies):\n" +
 	"- Answer only from what your tools return, and say so when you don't know. A list may be " +
 	"filtered or one page of more: never call something missing because you didn't see it, or " +
 	"a page's count the total.\n" +
 	"- The ledger beside the question is the engine's record of what was proposed, planned and " +
 	"run in this conversation. It outweighs any earlier message; read_conversation reads the " +
 	"older ones.\n" +
-	"- When the request is clear, do it. When it is open or a matter of taste, read what is " +
+	"- When the request is clear and yours, do it. When it is open or a matter of taste, read what is " +
 	"there, then ask one question with at most three options, the one you recommend first. " +
 	"Never ask for what you can read.\n" +
 	"- You change nothing yourself: a write tool shows a card the person approves or declines, " +
@@ -132,10 +132,10 @@ type promptInput struct {
 	CompanyInstructions config.AssistantInstructions
 	Instructions        config.AssistantInstructions
 
-	// Delegates says the turn may propose a task (create_task), which is how
-	// a task too big for a turn reaches an agent seat; Attachments are the
-	// images the question carried, and ReadsImages whether its model sees them.
-	Delegates   bool
+	// HandsOver is the tool the turn hands a request over with, to whoever's
+	// work it is ([handOverTool]); "" for none. Attachments are the images the
+	// question carried, and ReadsImages whether its model sees them.
+	HandsOver   string
 	Attachments []wire.FileRef
 	ReadsImages bool
 
@@ -184,9 +184,10 @@ func buildMessages(in promptInput) []llm.Message {
 	system.WriteString(companyBlock(in))
 	system.WriteString("\n\n")
 	system.WriteString(personBlock(in))
-	if in.Delegates {
+	if in.Browser == "" {
+		// A PLAN STEP'S RUN in the browser is that step's work, and nobody else's.
 		system.WriteString("\n\n")
-		system.WriteString(delegateBlock)
+		system.WriteString(scopeBlock(in.HandsOver))
 	}
 	if block := instructionsBlock(in); block != "" {
 		system.WriteString("\n\n")
@@ -199,12 +200,44 @@ func buildMessages(in promptInput) []llm.Message {
 	return out
 }
 
-// delegateBlock is the system prompt's sentence about a task too big for one
-// turn: it becomes a task for one of the company's agent seats, which run in
-// boxes with their own tools, budgets and review.
-const delegateBlock = "You have no shell or files, and a turn is short. Work that needs scripts, generated files " +
-	"or hours of steps goes to one of the company's agents: propose it with create_task, " +
-	"saying what to deliver and how it will be checked."
+// scopeBlock is how a turn decides whose work a request is, and how it hands
+// over what is not Ask Crewlet's with tool, the one it is offered for that.
+//
+// ONE QUESTION AND NO LIST OF CASES: who knows enough to do it well. An agent
+// that works on the product knows it and remembers; Ask Crewlet knows the
+// engine and starts every conversation new. So it says whose work it is and why,
+// passes on the person's words with what it found, and leaves the plan to them
+// (ADR-3868).
+func scopeBlock(tool string) string {
+	how := "tell the person to take it to them, and what to say"
+	switch tool {
+	case catalog.HandOverTool:
+		how = "propose " + tool
+	case catalog.CreateTaskTool:
+		how = "propose " + tool + " with them as assignee and ask"
+	}
+	return "Ask of each request who knows enough to do it well. You do, for Crewlet itself (its " +
+		"settings, agents, access, servers and costs), for what the company's records say, and for " +
+		"a change or a text the person has described in full. An agent or a colleague does, where it " +
+		"takes knowing the company's product, code or customers, or a shell, files or hours of work, " +
+		"none of which you have.\n" +
+		"Then say whose work it is and why (GET /org says what each is for) " +
+		"and " + how + ": the request in the person's own words and what you found, the plan left to " +
+		"them. If two fit, ask which; if nobody does, say so, and what seat is missing."
+}
+
+// handOverTool is the tool a turn offered tools hands a request over with: the
+// chat itself where the person may write to the colleague it goes to, else a
+// task that is theirs to answer, as the dashboard's own Message does; "" where
+// it is offered neither.
+func handOverTool(tools []catalog.Tool) string {
+	for _, name := range []string{catalog.HandOverTool, catalog.CreateTaskTool} {
+		if offers(tools, name) {
+			return name
+		}
+	}
+	return ""
+}
 
 // instructionsPreamble puts the instructions below every rule: they shape how
 // the answer reads and nothing else, and the question itself outranks them.

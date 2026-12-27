@@ -211,7 +211,7 @@ func (s *engineStart) tellFleet(failure engineparent.Failure, log *slog.Logger) 
 			return err
 		}
 		return engine.NewFailedNode(boot, nodeID, failure.Process, coord.NodeFailure{Error: failure.Error,
-			Version: failure.Version, Tries: 1, Since: time.Now().UTC()}, nil).TellOnce(context.Background())
+			Version: failure.Version, Tries: 1, Since: time.Now().UTC()}, engine.DownNodeFiles{}).TellOnce(context.Background())
 	}
 	if err := tell(); err != nil {
 		log.Warn("node_failure_not_told", "error", err.Error(),

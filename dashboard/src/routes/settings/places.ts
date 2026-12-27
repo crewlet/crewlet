@@ -40,7 +40,7 @@ export function vendorLink(url: string, resolve: Resolve): string {
  * A field's own sentence, with its places filled in from the form.
  *
  * A description that quotes a value is only true while that value is what
- * the form holds. Datadog's tag key is the case: its help gives the example
+ * the form holds. A tag key is the case: its help gives the example
  * `"crewlet:<seat handle>"`, and somebody who changes the key to `owner` was
  * left reading an example for the key they had just replaced.
  *

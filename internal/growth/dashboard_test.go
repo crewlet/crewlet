@@ -52,13 +52,18 @@ func TestTheDashboardReadsTheGrowthWire(t *testing.T) {
 	holdObject(t, "GrowthCardChange", change)
 	holdObject(t, "GrowthCardAct", act)
 	holdObject(t, "GrowthCardMoney", money)
-	holdObject(t, "GrowthCard", growth.Card{Act: growth.ClassSpend.Act(), Product: "google_ads", Tool: "google_ads_budget",
-		Account: account, Acts: []growth.CardAct{act}, Money: &money, Findings: []string{"policy"}, Reason: "why",
-		LapsesAt: time.Unix(0, 0).UTC(), Moved: true, OtherOpenAsks: 1})
+	sent := growth.CardRequest{Method: "POST", Address: "https://api.example.com/refunds", As: "agent", Own: true,
+		Header: map[string]string{"X-Region": "eu"}, Body: "{}"}
+	holdObject(t, "GrowthCardRequest", sent)
+	holdObject(t, "GrowthCard", growth.Card{Act: growth.ClassSpend.Act(), Product: "google_ads", App: "Google Ads",
+		Tool: "google_ads_budget", Account: account, Acts: []growth.CardAct{act}, Money: &money,
+		Findings: []string{"policy"}, Reason: "why", LapsesAt: time.Unix(0, 0).UTC(), Moved: true, OtherOpenAsks: 1,
+		Sends: []growth.CardRequest{sent}})
 	// THE CARD IS READ AS SENT, so a card built with nothing in a list (no
 	// findings, an act with no fields) still sends the list, never null.
 	holdZero(t, "GrowthCard", growth.Card{})
 	holdZero(t, "GrowthCardAct", growth.CardAct{})
+	holdZero(t, "GrowthCardRequest", growth.CardRequest{})
 	limit := config.GrowthCap{Account: "1234567890", Currency: "EUR", PerChange: "50.00", Daily: "200.00"}
 	holdObject(t, "GrowthSpendAccount", limit)
 	holdObject(t, "GrowthSpend", config.GrowthSpend{Accounts: []config.GrowthCap{limit}})
