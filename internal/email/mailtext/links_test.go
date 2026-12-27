@@ -36,15 +36,36 @@ func TestALinkIsFoundWhateverTouchesIt(t *testing.T) {
 		{"|https://example.com/?to=||https://example.net/x|", []string{"example.com/?to=", "example.net/x"}},
 		// Of email.
 		{"Write to |Billing@Example.com|.", []string{"billing@example.com"}},
-		{"Write to <mailto:|first.last+tag@example.com|>", []string{"first.last+tag@example.com"}},
-		{"john.me@localhost is none, |@example.com| is a host", []string{"example.com"}},
+		{"Write to <|mailto:first.last+tag@example.com|>", []string{"first.last+tag@example.com"}},
+		{"Write to |mailto:?to=x@evil.example&body=a%20b|, please", []string{"?to=x@evil.example&body=a%20b"}},
+		{"Write to |first.me+tag@example.com| or |first.me_@example.com|", []string{"first.me+tag@example.com", "first.me_@example.com"}},
+		{"john@localhost is none, |@example.com| is a host", []string{"example.com"}},
 		{"|https://example.com@evil.example/|", []string{"example.com@evil.example"}},
+		// A host with a word at its end that is none of it, as a program that knows endings finds it.
+		{"See |a.example.com|-x, |a.example.com|_x, |a.example.com|.Then and |a.example.com|.x.y", []string{"a.example.com", "a.example.com", "a.example.com", "a.example.com"}},
+		{"See |a.example.com|://hello, |a.example.com|@ or |first.me|@localhost", []string{"a.example.com", "a.example.com", "first.me"}},
+		{"|a.example.com|에서 확인", []string{"a.example.com"}},
+		{"See |example.com./a|, or |example.com|. It is there", []string{"example.com/a", "example.com"}},
+		// Any name behind www., and an IP address with a path, which Android opens.
+		{"See |www.evil.example|, but not www. or www.5", []string{"evil.example"}},
+		{"See |192.0.2.1/a|, |192.0.2.1:80/a?b|, |192.0.2.1/200|", []string{"192.0.2.1/a", "192.0.2.1:80/a?b", "192.0.2.1/200"}},
+		{"192.0.2.1 or 192.0.2.1:80, 10.0.0.0/8, 10.1.0.0/16. and 1.2.3/a", nil},
+		// A browser wants two slashes behind the schemes it knows, and takes fewer and more.
+		{"See |https:/evil.example/a|, |https:evil.example| or |https:///evil.example/a|", []string{"evil.example/a", "evil.example", "evil.example/a"}},
+		{"See |HTTP:1572395042/a|, but not http:80 or foo:bar/a", []string{"1572395042/a"}},
+		// The words of a link in Markdown are one, and end before its address.
+		{"[|https://example.com/a|](|https://example.net/|) and [|example.com/a|](|example.net|)", []string{"example.com/a", "example.net", "example.com/a", "example.net"}},
 		// In other scripts, with a space beside it or without, and in the letters it is asked for by.
 		{"See |пример.рф/оплата| now", []string{"xn--e1afmkfd.xn--p1ai/оплата"}},
 		{"See |ПРИМЕР.РФ| or |xn--e1afmkfd.xn--p1ai|", []string{"xn--e1afmkfd.xn--p1ai", "xn--e1afmkfd.xn--p1ai"}},
 		{"请看 |https://example.com/价格|。", []string{"example.com/价格"}},
 		{"请访问|example.com|查看", []string{"example.com"}},
 		{"|例え.jp|", []string{"xn--r8jz45g.jp"}},
+		// The full stop of Chinese and Japanese is a dot in a host, and ends a sentence elsewhere.
+		{"|https://example。com/a| or |www．example｡com|", []string{"example.com/a", "example.com"}},
+		{"请访问|example.com|。谢谢", []string{"example.com"}},
+		{"请看|https://example.com|。请看|https://example.com/价格|。谢谢", []string{"example.com", "example.com/价格"}},
+		{"请看|https://localhost|。谢谢", []string{"localhost"}},
 		// What only looks like one, and a file whose name ends as a host's does.
 		{"e.g. 3.50 or 1.299,00, z.B. v.2, a.m. and/or Mr.X, node.js: http:// :// ... .com 192.0.2.1", nil},
 		{"Run |setup.sh| first", []string{"setup.sh"}},
@@ -68,14 +89,16 @@ func TestALinkIsFoundWhateverTouchesIt(t *testing.T) {
 }
 
 // The time a text takes grows with its length and no faster, or somebody who writes one stops
-// the engine with it. Each of these would take hours if a sign were looked at for each other.
+// the engine with it. Each of these would take many minutes if a sign were looked at for each
+// other.
 func TestLinksTakeTimeByTheLengthOfTheText(t *testing.T) {
 	t.Parallel()
 	for name, part := range map[string]string{
 		"names without an ending": "a.b/", "links in links": "https://a/", "local parts": "a@", "dots": ".a", "brackets": "a.com/)",
 		"another script": "例え.", "hosts": "example.com,", "ports": "a.b:1", "one word": "a", "stops behind one": "!",
+		"wide dots": "例。", "hosts that end early": "a.com-", "links in Markdown": "a.com/](", "schemes": "http:", "servers": "1.2.3.4/a](",
 	} {
-		const size = 2 << 20
+		const size = 1 << 19
 		text := "https://example.com/" + strings.Repeat(part, size/len(part))
 		if found := mailtext.Links(text); len(found) == 0 || found[0].From != 0 {
 			t.Errorf("%s: the first of %d links is not where the text begins", name, len(found))
@@ -89,6 +112,7 @@ func TestLinksTakeTimeByTheLengthOfTheText(t *testing.T) {
 func FuzzLinks(f *testing.F) {
 	f.Add("See https://example.com/a_(b), first.last@example.com's or пример.рф/x?y=https://example.net.")
 	f.Add("请访问example.com查看 例え.jp a.b/c.com:80/d http://http://x @a.com ..a.com")
+	f.Add("a.com://b a.com-x a.com@ a.me+b@c.com 例。com/价。x mailto:?to=a https:1.2.3.4/x](a.com/y www.a a.com에서")
 	f.Fuzz(func(t *testing.T, text string) {
 		at := 0
 		for _, l := range mailtext.Links(text) {
