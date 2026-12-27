@@ -48,7 +48,8 @@ Whether a satellite is also a **replica** is the `data` role's answer alone. A
 satellite that holds data applies every shared state log of the company
 (Worklet, Doclet, the identity directory, every data node's usage history, the
 artifacts, their datastores, Ask Crewlet's conversations, Chatlet, the seats'
-executor sessions and Gitlet) into its own database, as a core node does. A
+executor sessions and access history, Gitlet, the atlas, the Advisor's findings
+and the agents' emails) into its own database, as a core node does. A
 stateless one applies none and asks a data node instead. See [what a satellite
 holds](#what-a-satellite-holds) before choosing a host for either.
 
@@ -350,8 +351,9 @@ Two failures to know by sight:
 
 Worklet, Doclet, the identity directory, every data node's
 usage history, the artifacts, their datastores, Ask Crewlet's conversations,
-Chatlet, the seats' executor sessions, the agents' [emails](../concepts/email.md#what-is-kept)
-and Gitlet are [replicated state machines](replication.md). Each is one ordered log the whole
+Chatlet, the seats' executor sessions and access history, Gitlet, the atlas, the
+Advisor's findings and the agents' [emails](../concepts/email.md#what-is-kept)
+are [replicated state machines](replication.md). Each is one ordered log the whole
 fleet shares, and every **data** node applies every log into its own copy of
 the rows: it answers about each locally and can donate a snapshot of all of
 them to a data node that fell behind. No key narrows it.
