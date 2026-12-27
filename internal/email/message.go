@@ -306,6 +306,9 @@ type Message struct {
 	Return             mailtext.Address
 	Subject, MessageID string   `untrusted:"name"`
 	Refers             []string `untrusted:"name"`
+	// SPF is whether the domain it came from lists the address that brought it. Whoever
+	// brought it then reached the company from outside, at the address the world is given.
+	SPF bool
 	// Tries is how often it was tried to deliver it, and Rewrites how often its agent
 	// was asked for other words.
 	Tries, Rewrites int

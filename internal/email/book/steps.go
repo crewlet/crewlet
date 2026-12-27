@@ -34,10 +34,6 @@ const (
 	ReasonNoMail = "no_mail"
 )
 
-// pageSize is how many due rows are read at once. Those that can't go now are passed over,
-// so that they hide nothing behind them.
-const pageSize = 64
-
 // Due is what can be worked now, the longest due first. It leaves out what r says can take
 // nothing at the moment, and what a new writer sent to an agent that has enough of those;
 // never an email whose writer has waited too long, since its sentence needs neither.
@@ -48,7 +44,7 @@ func Due(v View, l Limits, r email.Ripe) ([]email.Message, error) {
 	}
 	domains := map[string]bool{}
 	for _, domain := range r.Domains {
-		domains[d.key(ColumnDomain, registered(domain))] = true
+		domains[d.key(ColumnDomain, owner(domain))] = true
 	}
 	ripe := &ripe{decision: d, Ripe: r, domains: domains, inHand: map[string]int{}, taken: map[string]bool{}}
 	var out []email.Message
@@ -326,17 +322,20 @@ func (d *decision) owed(in Row) ([]Row, error) {
 // unpromised is whether there is room for an email that nobody waits for: beside every
 // place that is held for one somebody does.
 func (d *decision) unpromised(r Row) (email.Room, error) {
-	room, err := d.toSend(r.Keys.Agent)
+	room, err := d.toSend(r.Keys.Agent, false)
 	if err != nil || r.Kind != email.KindAnswer {
 		return room, err
 	}
-	inThread, err := d.threadRoom(r.Thread, r.Party.Who)
+	inThread, err := d.threadRoom(r.Thread, r.Party.Who, promised)
 	return worst(room, inThread), err
 }
 
+// promised is whether an answer to r is to go because somebody waits for it.
+func promised(r Row) (bool, error) { return r.Holds(), nil }
+
 // threadRoom is whether one more answer may go to an outsider in his thread today, beside
-// those that somebody waits for.
-func (d *decision) threadRoom(thread uuid.UUID, who email.Who) (email.Room, error) {
+// those that were sent today and one for each row that isToGo names.
+func (d *decision) threadRoom(thread uuid.UUID, who email.Who, isToGo func(r Row) (bool, error)) (email.Room, error) {
 	if who != email.WhoOutsider {
 		return roomy, nil
 	}
@@ -346,21 +345,26 @@ func (d *decision) threadRoom(thread uuid.UUID, who email.Who) (email.Room, erro
 	}
 	held, day := 0, coord.Slot{Label: d.l.Windows[0].Label}
 	for _, r := range rows {
-		switch {
-		case r.Holds():
-			held++
-		case r.Out && d.l.today(r.Sent):
+		if r.Out && d.l.today(r.Sent) {
 			day.Used++
+			continue
+		}
+		toGo, err := isToGo(r)
+		if err != nil {
+			return email.Room{}, err
+		}
+		if toGo {
+			held++
 		}
 	}
-	return d.l.budget(LimitThread, coord.Tally{Slots: [len(period.Periods)]coord.Slot{day}}, held, aDay(answersInThread)), nil
+	return d.l.fits(LimitThread, coord.Tally{Slots: [len(period.Periods)]coord.Slot{day}}, held, aDay(answersInThread)), nil
 }
 
 // first is the first claim of r: r counts as sent, and nobody waits any longer for what it
 // answers.
 func (d *decision) first(r *Row, promises []Row) error {
 	r.Sent = d.l.Now
-	if err := d.sent(r.Keys.Agent); err != nil {
+	if err := d.sent(r.Keys.Agent, slices.ContainsFunc(promises, func(in Row) bool { return in.New })); err != nil {
 		return err
 	}
 	for _, in := range promises {
@@ -393,7 +397,7 @@ func (d *decision) sentence(in Row) error {
 	}, Sent: d.l.Now}
 	r.Keys = Keys{Agent: in.Keys.Agent, Message: d.key(ColumnMessage, r.MessageID), Address: in.Keys.Address,
 		Writer: in.Keys.Writer, Domain: in.Keys.Domain}
-	if err := d.sent(r.Keys.Agent); err != nil {
+	if err := d.sent(r.Keys.Agent, in.New); err != nil {
 		return err
 	}
 	return d.step(&r, email.StateWaiting)
@@ -570,7 +574,7 @@ func (d *decision) endWake(r *Row, o email.Outcome) error {
 	case o.State != email.StateHanded:
 		return errors.New("book: an email that came in ends a step handed or closed")
 	}
-	if r.Wakes++; !r.Holds() {
+	if !r.Holds() {
 		r.Due, r.Reason = time.Time{}, ReasonSystem
 		return d.step(r, email.StateClosed)
 	}
@@ -613,7 +617,7 @@ func (d *decision) endCheck(r *Row, by string, o email.Outcome) error {
 			return d.stopped(r, string(o.Word))
 		}
 		r.Rewrites++
-		r.Wakes, r.Due = 0, d.l.Now.Add(rewriteWait)
+		r.Told, r.Due = false, d.l.Now.Add(rewriteWait)
 		return d.step(r, email.StateRewrite)
 	case o.Word != "":
 		return errors.New("book: this is no word about an email that goes out")
@@ -675,9 +679,9 @@ func (d *decision) endTold(r *Row, o email.Outcome) error {
 		r.Due = time.Time{}
 		return d.step(r, r.State)
 	}
-	if r.Wakes++; r.Wakes == 1 {
+	if !r.Told {
 		// An email that somebody waits for ends with the sentence before that.
-		r.Due = d.l.Now.Add(longestWait)
+		r.Told, r.Due = true, d.l.Now.Add(longestWait)
 		return d.step(r, email.StateRewrite)
 	}
 	r.Reason, r.Due = ReasonNotRewritten, time.Time{}

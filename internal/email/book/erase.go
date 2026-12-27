@@ -86,8 +86,8 @@ func (d *decision) goesOn(r *Row) bool {
 
 // forget takes the numbers of an agent out of the book.
 func (d *decision) forget(agent string) error {
-	for _, name := range []string{CounterReceived, CounterReceivedNew, CounterSent, CounterFirst} {
-		c := counter{agentScope(agent), name}
+	for _, name := range []string{CounterReceived, CounterReceivedNew, CounterSent, CounterSentNew, CounterFirst} {
+		c := counter{scopeOf(agent), name}
 		counts, err := d.of(c)
 		if err != nil {
 			return err
@@ -116,24 +116,25 @@ func Used(v View, l Limits) ([]email.Used, error) {
 		return nil, err
 	}
 	var out []email.Used
-	add := func(agent, scope string, received, sent coord.Caps) error {
-		company, held, err := d.v.Held(agent)
+	add := func(agent string, received, sent coord.Caps) error {
+		all, held, err := d.v.Held(agent)
 		if err != nil {
 			return err
 		}
 		if agent == "" {
-			held = company
+			held = all
 		}
 		for _, k := range []struct {
 			name string
 			caps coord.Caps
 			held int
-		}{{CounterReceived, received, 0}, {CounterReceivedNew, halves(received), 0}, {CounterSent, sent, held}} {
-			t, err := d.tally(counter{scope, k.name})
+		}{{CounterReceived, received, 0}, {CounterReceivedNew, halves(received), 0},
+			{CounterSent, sent, held.All}, {CounterSentNew, halves(sent), held.New}} {
+			t, err := d.tally(counter{scopeOf(agent), k.name})
 			if err != nil {
 				return err
 			}
-			usage := t.Usage(scope, l.Windows)
+			usage := t.Usage(scopeOf(agent), l.Windows)
 			for _, p := range period.Periods {
 				if ceiling, capped := k.caps[p]; capped {
 					in := usage.In(p)
@@ -144,7 +145,7 @@ func Used(v View, l Limits) ([]email.Used, error) {
 		}
 		return nil
 	}
-	if err := add("", coord.OrgScope, l.Received, sent); err != nil {
+	if err := add("", l.Received, sent); err != nil {
 		return nil, err
 	}
 	for _, k := range []struct {
@@ -159,7 +160,7 @@ func Used(v View, l Limits) ([]email.Used, error) {
 	}
 	for _, agent := range l.Agents() {
 		received, sent := l.Agent(agent)
-		if err := add(agent, agentScope(agent), received, sent); err != nil {
+		if err := add(agent, received, sent); err != nil {
 			return nil, err
 		}
 	}

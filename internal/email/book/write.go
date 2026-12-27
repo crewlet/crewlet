@@ -216,13 +216,13 @@ func (w *writing) first(r Row) (email.Standing, error) {
 	scopes := []struct {
 		counter
 		most int
-	}{{counter{coord.OrgScope, CounterFirst}, firstByCompany}, {counter{agentScope(w.d.Agent), CounterFirst}, firstByAgent}}
+	}{{counter{coord.OrgScope, CounterFirst}, firstByCompany}, {counter{scopeOf(w.d.Agent), CounterFirst}, firstByAgent}}
 	for _, c := range scopes {
 		t, err := w.tally(c.counter)
 		if err != nil {
 			return email.Standing{}, err
 		}
-		if room := w.l.budget(LimitFirst, t, 0, aDay(c.most)); room.May != email.MayYes {
+		if room := w.l.fits(LimitFirst, t, 0, aDay(c.most)); room.May != email.MayYes {
 			return email.Standing{Room: room}, nil
 		}
 	}
@@ -230,12 +230,7 @@ func (w *writing) first(r Row) (email.Standing, error) {
 	if err != nil || s.State == "" {
 		return s, err
 	}
-	for _, c := range scopes {
-		if err := w.add(c.counter); err != nil {
-			return email.Standing{}, err
-		}
-	}
-	return s, nil
+	return s, w.add(CounterFirst, []string{"", w.d.Agent}, false)
 }
 
 // save puts the draft into r, a new row or the one of a draft whose agent was asked for

@@ -2,6 +2,7 @@ package booktest
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -157,6 +158,7 @@ func anEmailErasedInTheMiddle(w *world) {
 // word: what is on its way still arrives, and who waits gets the sentence. Nobody who gets
 // its handle next finds any of that.
 func anAnswerOutlivesItsAgent(w *world) {
+	w.written(w.unasked("maya", outsider("o@before.example")))
 	w.answered(w.taken(tom, "maya"))
 	sent := w.written(w.draft(w.taken(tom, "maya")))
 	w.check(sent, email.WordSend)
@@ -171,10 +173,10 @@ func anAnswerOutlivesItsAgent(w *world) {
 	if n != 4 {
 		w.Errorf("%d emails went, want the two that were answered, their answer and the draft nobody will rewrite", n)
 	}
-	nothing := func() {
+	nothing := func(but int) {
 		w.Helper()
-		if list := w.list(email.Filter{Agent: "maya"}); len(list) != 0 {
-			w.Errorf("the next Maya has %d emails", len(list))
+		if list := w.list(email.Filter{Agent: "maya"}); len(list) != but {
+			w.Errorf("the next Maya has %d emails, and wrote %d", len(list), but)
 		}
 		for _, counter := range []string{book.CounterSent, book.CounterReceived} {
 			w.seat("maya", caps{received: day(9), sent: day(9)})
@@ -183,7 +185,10 @@ func anAnswerOutlivesItsAgent(w *world) {
 			}
 		}
 	}
-	nothing()
+	nothing(0)
+	for i := range 5 {
+		w.written(w.unasked("maya", outsider(fmt.Sprintf("o@first%d.example", i)))) // as many as an agent has a day
+	}
 	for _, m := range w.due(email.Ripe{States: []email.State{email.StateAccepted, email.StateHanded}}) {
 		if m.ID != bens.ID {
 			w.Error("a wake is due for an agent that has gone")
@@ -211,7 +216,7 @@ func anAnswerOutlivesItsAgent(w *world) {
 		w.Fatalf("%d sentences, want one from Maya's address", len(said))
 	}
 	w.deliver(said[0].ID)
-	nothing()
+	nothing(5)
 	for _, id := range []uuid.UUID{waits.ID, said[0].ID} {
 		if _, found := w.find(id); found {
 			w.Error("an email at rest is kept for nobody")
