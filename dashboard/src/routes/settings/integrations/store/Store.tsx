@@ -223,6 +223,7 @@ export function Store({
       <StorePage
         offers={offersOf(model, services, listed, installed)}
         problem={problem}
+        off={shelf.data?.off === true}
         readAt={shelf.data?.read_at ?? null}
         onAgain={() => void shelf.reload()}
         onAdd={() => setAsking({ kind: "add" })}

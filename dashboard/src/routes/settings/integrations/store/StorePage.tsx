@@ -46,6 +46,7 @@ export function found(offers: readonly Offer[], words: string, category: string)
 export function StorePage({
   offers,
   problem,
+  off,
   readAt,
   onAgain,
   onAdd,
@@ -54,6 +55,8 @@ export function StorePage({
   offers: readonly Offer[];
   /** Why the store's list is missing or not the newest, or empty. */
   problem: string;
+  /** Whether this node reads no list at all, so that it offers only Crewlet's own. */
+  off: boolean;
   /** When the list shown was read, or null where there is none. */
   readAt: string | null;
   onAgain: () => void;
@@ -144,7 +147,10 @@ export function StorePage({
           description="Try other words, or another category."
         />
       )}
-      <p className="int-store-foot">Not here? {add("Add one from an address or a file")}</p>
+      <p className="int-store-foot">
+        {off ? "Only what comes with Crewlet is offered here." : "Not here?"}{" "}
+        {add("Add one from an address or a file")}
+      </p>
     </>
   );
 }
