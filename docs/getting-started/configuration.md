@@ -1449,6 +1449,7 @@ api:
                                  #   at most 168h (default 168h)
       max_idle_timeout: 720h     # 15m..720h (default 720h)
       max_step_up: 24h           # 5m..24h (default 24h)
+      max_issuer_grace: 24h      # 0s..24h (default 24h)
       issuer_second_factor: none # none (default) | admins | everyone: the
                                  #   least the company's
                                  #   sign_in.issuer_second_factor may ask
@@ -1461,6 +1462,10 @@ api:
                                        #   /auth/oidc/callback, jwks_uri
                                        #   external_url + /auth/oidc/jwks;
                                        #   the keyring holds at most 4
+      offline_access: false      # true for an issuer that gives a refresh
+                                 #   token only for this scope. The hourly
+                                 #   check then misses a sign-out there
+                                 #   whose notice was lost (default false)
     audit:
       changes: 9600h    # 2160h..24000h (default 9600h = 400 days)
       sessions: 2160h   # 168h..9600h   (default 2160h = 90 days), and never
@@ -1933,7 +1938,7 @@ What there is to install comes from a signed list, the store, which each node re
 - **An installed module needs no registry.** Every node reads the package from the object store and saves a copy in `modules/` beside its database, which is what it starts from while the object store is still coming up. A node with neither starts without its company, says so in its log (`module_not_on_this_node`) and applies the company once it has read the package.
 - **Going back works for as long as revisions are kept.** A package stays until 400 days after the settings stopped naming it. Later than that the engine fetches it from `source` again, by its digest.
 - **Only public registries**, over https. A package from anywhere else is added as a file and has no `source`: the company's nodes hold the only copies.
-- **A name** is small letters, digits and single underscores, beginning with a letter, at most 40 characters, and neither `store` nor that of an integration the engine has itself. A company names at most 100 modules.
+- **A name** is small letters, digits and single underscores, beginning with a letter, at most 40 characters, and neither `google` nor `store` nor that of an integration the engine has itself. A company names at most 100 modules.
 
 ### Connecting an installed module
 
@@ -1970,7 +1975,7 @@ roles:
 - **What the engine keeps for a connection** isn't in the settings. It is sealed under a name of its own: `MODULE_STRIPE__SIGNING_SECRET` for the company's, `MODULE_STRIPE__TOKEN__ADA` for one agent's, and `CONNECTION_STRIPE_EU__STRIPE__TOKEN__ADA` at a second connection called `stripe_eu`. Disconnecting deletes all of it. A secret the settings name stays.
 - **An app in another's place starts afresh.** The name holds the module's, so a connection you point at another `module` never hands it what was given to the first: every agent is asked again.
 - **Its events arrive at `/webhooks/<connection>`**, or at `/webhooks/<connection>/<agent>` for a module with an address per agent, and wake [whom the module's file says](../concepts/event-system.md#a-modules-event-wakes-agents). A connection taken out of the settings takes none from then on: its address answers `404` until you remove it at the app.
-- **A name under `integrations`** that is neither an integration of the engine's own nor an installed module's is refused. A second connection to one module takes a name of its own and says which `module` it is.
+- **A name under `integrations`** that is neither an integration of the engine's own nor an installed module's is refused. A second connection to one module takes a name of its own and says which `module` it is. No connection is called `google` or `store`: those are pages of the dashboard already.
 
 ## Knowledge
 
@@ -2039,6 +2044,10 @@ sign_in:
   step_up_seconds: 3600                  # 300..86400 (default 1 hour): how long a
                                          #   proof of identity authorises a sensitive
                                          #   change before it is asked again
+  issuer_grace_seconds: 14400            # 0..86400 (default 4 hours): how long a
+                                         #   session opened through the node's issuer
+                                         #   goes on past the hour it is asked in,
+                                         #   while the issuer doesn't confirm it
   issuer_second_factor: none             # none (default) | admins | everyone: who
                                          #   also gives their own second factor after
                                          #   signing in through the node's issuer.

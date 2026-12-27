@@ -25,6 +25,7 @@ const KEYS = {
   lifetime: "sign_in.session_lifetime_seconds",
   idle: "sign_in.idle_timeout_seconds",
   stepUp: "sign_in.step_up_seconds",
+  issuerGrace: "sign_in.issuer_grace_seconds",
 } as const;
 
 const characters = (n: number) => plural(n, "character");
@@ -53,6 +54,7 @@ function Policy({ answer, onApplied }: { answer: SignInPolicyAnswer; onApplied: 
   const lifetime = row(KEYS.lifetime);
   const idle = row(KEYS.idle);
   const stepUp = row(KEYS.stepUp);
+  const issuerGrace = row(KEYS.issuerGrace);
   const held = heldWords(answer);
   const limit = (
     cap: LimitRow | undefined,
@@ -92,7 +94,7 @@ function Policy({ answer, onApplied }: { answer: SignInPolicyAnswer; onApplied: 
       <Card padding="none">
         <Card.Header
           icon={<ClockGlyph size="sm" />}
-          count={[lifetime, idle, stepUp].filter(Boolean).length}
+          count={[lifetime, idle, stepUp, issuerGrace].filter(Boolean).length}
           subtitle="A shorter limit ends sessions past it at their next request. A longer one applies to people who sign in after it."
         >
           <Card.Title id="sign-in-sessions">Sessions</Card.Title>
@@ -101,6 +103,7 @@ function Policy({ answer, onApplied }: { answer: SignInPolicyAnswer; onApplied: 
           {limit(lifetime, "Longest a session lives")}
           {limit(idle, "Signed out when unused for")}
           {limit(stepUp, "A sensitive change asks again after")}
+          {limit(issuerGrace, "Single sign-on lasts unconfirmed for")}
         </SettingsTable>
       </Card>
       {held.length > 0 && (
@@ -114,7 +117,7 @@ function Policy({ answer, onApplied }: { answer: SignInPolicyAnswer; onApplied: 
       <Card padding="none">
         <Card.Header
           icon={<ServerGlyph size="sm" />}
-          count={5}
+          count={6}
           subtitle="Set in the node’s configuration file. The company’s choices stay within them."
           actions={
             <a
@@ -165,6 +168,13 @@ function Policy({ answer, onApplied }: { answer: SignInPolicyAnswer; onApplied: 
           >
             {fmtSetting(answer.limits.max_step_up_seconds)}
           </SettingsTable.Row>
+          <SettingsTable.Row
+            label={settingLabel("api.auth.limits.max_issuer_grace")}
+            settingKey="api.auth.limits.max_issuer_grace"
+            source={FROM_NODE_FILE}
+          >
+            {fmtSetting(answer.limits.max_issuer_grace_seconds)}
+          </SettingsTable.Row>
         </SettingsTable>
       </Card>
     </>
@@ -189,5 +199,6 @@ export function heldWords(answer: SignInPolicyAnswer): string[] {
   lower(KEYS.lifetime, answer.policy.session_absolute_seconds, "sessions");
   lower(KEYS.idle, answer.policy.session_idle_seconds, "an unused session");
   lower(KEYS.stepUp, answer.policy.step_up_seconds, "the step-up window");
+  lower(KEYS.issuerGrace, answer.policy.issuer_grace_seconds, "unconfirmed single sign-on");
   return out;
 }

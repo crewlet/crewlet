@@ -110,7 +110,26 @@ type LineageRow struct {
 	// IssuerSession is the blind of the issuer's session an issuer's sign-in
 	// opened this one under, which a replacement keeps, or empty.
 	IssuerSession string
+
+	// IssuerCheck is what the issuer is asked again under, which a replacement
+	// keeps, or zero for a session no issuer's sign-in opened.
+	IssuerCheck IssuerCheck
 }
+
+// IssuerCheck is one sign-in through the issuer, which it is asked about again
+// while a session of it lives (ADR-0185).
+type IssuerCheck struct {
+	// ID is what the sign-in's refresh token is filed under
+	// (internal/coord's IssuerCheck).
+	ID string `json:"id"`
+
+	// Since is when the sign-in asked the issuer: what its sessions are aged from
+	// where nothing is filed under ID.
+	Since fleettime.Proved `json:"since"`
+}
+
+// IsZero reports a session that no issuer's sign-in opened.
+func (c IssuerCheck) IsZero() bool { return c.ID == "" }
 
 // PersonRow is the holder's row.
 type PersonRow struct {

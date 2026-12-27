@@ -268,6 +268,7 @@
 | `webpush` | Sends one encrypted message to one browser through its own push service (Web Push), and says what the service answered. |
 | `webpush/webpushtest` | TEST-ONLY: a browser that opens the messages it is sent, and a push service that keeps what it took. |
 | `pushdevice` | The browsers a person is told on: who turned each on, on which proof, and when it is over with the session it was added from. |
+| `issuercheck` | The duty that asks the OpenID Connect issuer again whether each sign-in through it stands, and what a sign-in keeps for it to ask with. |
 | `pushduty` | The duty that tells people on their devices what has come to wait on them: what is news, what is held back, and how much at once. |
 | `personpush` | What waits on a person, said as their own devices are told it: one line for each thing, worded from the domains' rows. |
 | `panics` | The one way a contained panic is read: every `recover()` that keeps a defect from ending the process calls `Recovered`, which names the panicking function and its kind and tells the observers. |

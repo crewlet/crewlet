@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -86,11 +87,10 @@ func newModuleRig(t *testing.T, replace ...string) *moduleRig {
 	m.harness = newService(t, func(o *notify.Options, _ *harness) {
 		o.Parsers, o.Prompts = []notify.Parser{parser}, notify.NewPrompts(prompt)
 	})
-	for handle, a := range map[string][2]string{"backend-engineer": {"u-ana", "ana"}, "engineering-lead": {"u-lee", "lee"}} {
-		if err := m.reg.RegisterAccount("tracker", handle, []string{a[0], a[1]}, a[1]); err != nil {
-			t.Fatal(err)
-		}
-	}
+	m.reg.SetAccounts(notify.Accounts{"tracker": {
+		"backend-engineer": {IDs: []string{"u-ana", "ana"}, Name: "ana"},
+		"engineering-lead": {IDs: []string{"u-lee", "lee"}, Name: "lee"},
+	}})
 	return m
 }
 
@@ -404,43 +404,71 @@ func TestADigestKeepsWhatIsSaidAndDropsWhatIsRepeated(t *testing.T) {
 	}
 }
 
-// TestAnAccountHasSeveralIDs, all of them the agent's, until it is withdrawn.
-func TestAnAccountHasSeveralIDs(t *testing.T) {
+// WHO EACH AGENT IS AT AN APP IS SAID WHOLE, with every id an account has: what
+// was said before is gone, so accounts that change places never collide.
+//
+// Mutations: add to what was known; give an id to every agent that claims it;
+// count one that left.
+func TestTheAgentsAccountsAreSaidWhole(t *testing.T) {
 	r := registry(t)
-	if err := r.RegisterAccount("tracker", "backend-engineer", []string{"1", "ana"}, "ana"); err != nil {
-		t.Fatal(err)
-	}
-	for _, id := range []string{"1", "ana"} {
-		if party, ok := r.ByExternalID("tracker", id); !ok || party.Handle != "backend-engineer" || !r.Knows("tracker", id) {
-			t.Errorf("%q is %+v, %v", id, party, ok)
-		}
-	}
-	if _, ok := r.ByExternalID("another", "1"); ok {
-		t.Error("an account of one connection answers for another")
-	}
-	for what, err := range map[string]error{
-		"another agent's id": r.RegisterAccount("tracker", "engineering-lead", []string{"2", "1"}, "lee"),
-		"a person":           r.RegisterAccount("tracker", "dana-founder", []string{"3"}, ""),
-		"an empty id":        r.RegisterAccount("tracker", "engineering-lead", []string{""}, ""),
-		"no connection":      r.RegisterAccount("", "engineering-lead", []string{"4"}, ""),
+	for _, c := range []struct {
+		say  string
+		who  map[string]notify.Account
+		want map[string]string
+	}{
+		{"two agents, one with an old id too", map[string]notify.Account{
+			"backend-engineer": {IDs: []string{"1", "ana"}}, "engineering-lead": {IDs: []string{"2"}},
+		}, map[string]string{"1": "backend-engineer", "ana": "backend-engineer", "2": "engineering-lead"}},
+		{"their tokens were the wrong way round", map[string]notify.Account{
+			"backend-engineer": {IDs: []string{"2"}}, "engineering-lead": {IDs: []string{"1"}},
+		}, map[string]string{"1": "engineering-lead", "2": "backend-engineer"}},
+		{"both hold one id", map[string]notify.Account{
+			"backend-engineer": {IDs: []string{"1"}}, "engineering-lead": {IDs: []string{"1", "2"}},
+		}, map[string]string{"1": "backend-engineer", "2": "engineering-lead"}},
+		{"one that left had it, and a person", map[string]notify.Account{
+			"aaron": {IDs: []string{"1"}}, "dana-founder": {IDs: []string{"1"}}, "engineering-lead": {IDs: []string{"1"}},
+		}, map[string]string{"1": "engineering-lead"}},
+		{"nobody", nil, nil},
 	} {
-		if err == nil {
-			t.Errorf("%s is registered", what)
+		r.SetAccounts(notify.Accounts{"desk": c.who, "other": {"engineering-lead": {IDs: []string{"9"}}}})
+		got := map[string]string{}
+		for _, id := range []string{"1", "2", "ana", "9"} {
+			party, ok := r.ByExternalID("desk", id)
+			if r.Knows("desk", id) != ok {
+				t.Errorf("%s: %q is known: %t, and resolves: %t", c.say, id, !ok, ok)
+			}
+			if ok {
+				got[id] = party.Handle
+			}
+		}
+		if !maps.Equal(got, c.want) {
+			t.Errorf("%s: the ids are %v, want %v", c.say, got, c.want)
 		}
 	}
-	if _, ok := r.ByExternalID("tracker", "2"); ok {
-		t.Error("a refused account left one of its ids behind")
+
+	m := newModuleRig(t)
+	m.reg.SetAccounts(notify.Accounts{"tracker": {}})
+	woke, _ := m.send(t, comment(7, "u-x", "@ana look"))
+	wantWoken(t, "a comment naming the account that nobody has any more", woke)
+}
+
+// NOTHING IS ROUTED BEFORE THIS NODE READ WHO THE AGENTS ARE: it goes back to the
+// fleet, where the agent it names is passed over by nobody. That none has an
+// account is an answer, and it is routed.
+func TestADeliveryWaitsForTheAccountsToBeRead(t *testing.T) {
+	m := newModuleRig(t)
+	known := m.reg
+	m.reg = registry(t)
+	woke, result := m.send(t, comment(7, "u-x", "@ana look"))
+	wantWoken(t, "a comment before the accounts are read", woke)
+	if result.Outcome != queue.OutcomePass || result.Reason != string(notify.DeferUnreadAccounts) {
+		t.Errorf("the delivery is answered %+v, want it passed for %q", result, notify.DeferUnreadAccounts)
 	}
-	if err := r.RegisterAccount("tracker", "backend-engineer", []string{"5"}, "ana"); err != nil {
-		t.Fatal(err)
+	m.reg.SetAccounts(nil)
+	if _, result = m.send(t, comment(7, "u-x", "@ana look")); result.Outcome != queue.OutcomeAck {
+		t.Errorf("once nobody has an account the delivery is answered %+v", result)
 	}
-	if _, ok := r.ByExternalID("tracker", "1"); ok {
-		t.Error("an account's old id still answers")
-	}
-	if err := r.RegisterAccount("tracker", "backend-engineer", nil, ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := r.ByExternalID("tracker", "5"); ok {
-		t.Error("a withdrawn account still answers")
-	}
+	m.reg = known
+	woke, _ = m.send(t, comment(7, "u-x", "@ana look"))
+	wantWoken(t, "a comment once they are read", woke, "backend-engineer")
 }

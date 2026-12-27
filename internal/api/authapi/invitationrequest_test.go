@@ -492,7 +492,9 @@ func TestTheKeySetPublishesAKeyPerKeyringEntryAndTheActiveOneSigns(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = tryBuild(t, b, func(o *authapi.Options) { o.Issuer, o.Claims = rp, memory.NewFleet() })
+	_, err = tryBuild(t, b, func(o *authapi.Options) {
+		o.Issuer, o.Claims, o.Checks = rp, memory.NewFleet(), &filedChecks{}
+	})
 	if err == nil || !strings.Contains(err.Error(), "secrets.vault") {
 		t.Errorf("a ring of five was answered %v, want refused naming the Vault keyring", err)
 	}

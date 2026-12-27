@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/jsoncarry"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -220,6 +221,11 @@ type Session struct {
 	// ([Blinder.IssuerSession]): what the issuer's back-channel logout names
 	// it by (ADR-0185). Empty elsewhere, and never the `sid` itself.
 	IssuerSession string `json:"issuer_session,omitempty"`
+
+	// IssuerCheck is the sign-in the issuer is asked about again, which the
+	// session it replaces was opened by or its own; zero for a session no issuer's
+	// sign-in opened. IN THE CLEAR: a random id and an instant.
+	IssuerCheck session.IssuerCheck `json:"issuer_check,omitzero"`
 
 	// EndedReason is why a session stopped, on the CLOSE record: signed out,
 	// revoked or expired. It is what an investigation looks for, and what a

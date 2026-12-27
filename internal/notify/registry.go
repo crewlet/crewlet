@@ -56,10 +56,10 @@ type Registry struct {
 	// stale pairs without ever touching an agent identity.
 	owned map[identityKey]string
 
-	// accounts are the agents' accounts at the company's modules, and
-	// accountIDs is each of their ids: connection -> handle -> account, and
-	// connection -> id -> handle ([Registry.RegisterAccount]).
-	accounts   map[string]map[string]account
+	// accounts are the agents' accounts at the company's connections, nil until
+	// somebody said who they are, and accountIDs is each of their ids:
+	// connection -> id -> handle ([Registry.SetAccounts]).
+	accounts   Accounts
 	accountIDs map[string]map[string]string
 
 	// standing is the reading of the identity directory the last human
