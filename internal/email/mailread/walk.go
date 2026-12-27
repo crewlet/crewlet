@@ -151,9 +151,9 @@ func (w *walk) element(n *html.Node, up *look) {
 		w.gap = w.gap || b.above
 		l.x, w.along = l.x+b.margin, l.indent
 	case b.inLine():
-		w.along += b.margin
+		w.along = further(w.along, b.margin)
 	default: // a box in a line, which has lines of its own
-		along += b.margin
+		along = further(along, b.margin)
 		l.x, w.along = l.x+along, l.indent
 	}
 	seen, line := w.seen, len(w.lines)
@@ -225,6 +225,15 @@ func (w *walk) element(n *html.Node, up *look) {
 	case !b.inLine():
 		w.along = along
 	}
+}
+
+// further is how far along its line a text stands behind a margin. A line that is full goes
+// on below, so many small margins never move a text out of sight.
+func further(along, margin float64) float64 {
+	if along += margin; along >= screen && margin < screen {
+		return 0
+	}
+	return along
 }
 
 // inside writes what stands in an element, and what a style writes before and behind it.

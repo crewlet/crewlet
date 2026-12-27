@@ -57,7 +57,7 @@ const (
 
 // firstLook is how a text looks that no style says anything about.
 var firstLook = look{
-	color: black, cover: 1, ground: white, size: fontMedium, scale: 1, line: length{em: 1.2}, edge: 2 * screen, display: "block",
+	color: black, cover: 1, ground: white, size: fontMedium, scale: 1, line: length{em: 1.2}, edge: screen, display: "block",
 }
 
 // ink is what the letters are drawn with.
@@ -79,7 +79,7 @@ func (l *look) hides(along float64) SignKind {
 		return l.way
 	case l.unseen || l.list:
 		return SignNotShown
-	case x < offPage || x > 2*screen || l.y < offPage || l.y > farDown || l.fixed && (x >= screen || l.y >= screenHigh):
+	case x < offPage || x >= screen && !l.left || l.y < offPage || l.y > farDown || l.fixed && l.y >= screenHigh:
 		return SignOffPage
 	case x >= l.edge && !l.left:
 		return SignNoRoom
@@ -589,8 +589,12 @@ func pxHigh(s *sets, l *look, of property) float64 {
 // fit reads how large an element is, and whether it has room for what stands in it. gone is
 // whether nothing of it is left anyway.
 func (w *walk) fit(e *start, s *sets, l *look, b *box, gone bool) {
-	// Less than half a letter of a line, or of its beginning, says nothing to anybody.
+	// Less than half a letter of a line, or of its beginning, says nothing to anybody. A
+	// picture says little in place of one, and many a small one has words.
 	room := max(tiny, l.size/2)
+	if e.tag == "img" {
+		room = tiny
+	}
 	at := l.x + b.margin
 	if !isBlock(b.display) {
 		at += w.along

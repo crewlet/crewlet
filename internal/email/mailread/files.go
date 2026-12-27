@@ -259,8 +259,10 @@ func (r *reader) byContent(names []string, stated string, data []byte, depth int
 		return verdict{kind: KindLockedDocument, shown: "application/pkcs7-mime"}
 	case bytes.Contains(outer, []byte(cmsSigned)):
 		// A whole message can stand in its signature. In one that stands apart the sequence
-		// that would hold it ends with the number, eleven bytes long.
-		if bytes.Contains(head, []byte("\x30\x0b\x06\x09"+cmsData)) && !isNamed(names, "p7m") {
+		// that would hold it ends with the number: it is eleven bytes long, or ends with two
+		// zeros.
+		apart := bytes.Contains(head, []byte("\x30\x0b\x06\x09"+cmsData)) || bytes.Contains(head, []byte(cmsData+"\x00\x00"))
+		if apart && !isNamed(names, "p7m") {
 			return verdict{kind: KindUnknown, shown: "application/pkcs7-signature"}
 		}
 		return verdict{kind: KindMessage, shown: "application/pkcs7-mime", closed: true}

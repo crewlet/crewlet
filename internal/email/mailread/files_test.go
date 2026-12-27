@@ -167,6 +167,10 @@ func TestWhatAFileIs(t *testing.T) {
 			"a signature beside a message", "smime.p7s", "\x30\x80\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x02\xa0\x80\x30\x80\x02\x01\x01\x31\x00\x30\x0b\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x01\xa0\x82",
 			mailread.File{Kind: mailread.KindUnknown, Shown: "application/pkcs7-signature"},
 		},
+		{
+			"a signature beside a message, in the form that has no lengths", "smime.p7s", "\x30\x80\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x02\xa0\x80\x30\x80\x02\x01\x01\x31\x00\x30\x80\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x01\x00\x00\xa0\x80",
+			mailread.File{Kind: mailread.KindUnknown, Shown: "application/pkcs7-signature"},
+		},
 		{"Outlook's own archive", "winmail.dat", "\x78\x9f\x3e\x22\x00", mailread.File{Kind: mailread.KindArchive, Shown: "application/ms-tnef", Closed: true}},
 		{"an archive that is no zip", "a.rar", "Rar!\x1a\x07\x01\x00", mailread.File{Kind: mailread.KindArchive, Shown: "application/vnd.rar", Closed: true}},
 		{"a disk", "a.iso", "\x00\x00", mailread.File{Kind: mailread.KindArchive, Closed: true}},
