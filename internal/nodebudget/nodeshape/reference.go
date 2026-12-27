@@ -149,7 +149,8 @@ func writeLines(b *strings.Builder) {
 			mib(engineparent.Memory), "every one but a pod, whose engine runs alone (`crewlet engine`)"},
 		{"**Modules' programs**", "The processes that run what modules bring as programs, which share it: a program " +
 			"used less recently makes room for another", fmt.Sprintf("one part in %d of the memory, from %s to %s",
-			modulehost.MemoryParts, mib(modulehost.MemoryOf(0)), mib(modulehost.MemoryOf(1<<50))), "running modules' programs"},
+			modulehost.MemoryParts, mib(modulehost.MemoryOf(0)), mib(modulehost.MemoryOf(1<<50))), "whose company had a module with a program as " +
+			"it started, and room for this beside what it cannot do without"},
 		{"**Read lane**", "Gitlet's git processes answering reads", mib(gitproc.ReadMemory) + " a read slot",
 			"serving Gitlet"},
 		{"**Transfers**", "Gitlet's clones, fetches and pushes", "a transfer's memory for each at once",

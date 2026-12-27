@@ -9,12 +9,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/module/host"
@@ -22,7 +24,9 @@ import (
 	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/module/pack"
+	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/setup"
 )
 
@@ -49,6 +53,7 @@ type standInHost struct {
 	mu       sync.Mutex
 	prepared []host.Program
 	comes    error // what preparing one comes to
+	holds    int64
 	closed   bool
 }
 
@@ -58,6 +63,8 @@ func (s *standInHost) Prepare(_ context.Context, p host.Program) error {
 	s.prepared = append(s.prepared, p)
 	return s.comes
 }
+
+func (s *standInHost) Holds() int64 { return s.holds }
 
 func (s *standInHost) Close() {
 	s.mu.Lock()
@@ -207,6 +214,79 @@ func TestAModuleWhoseProgramCannotRunIsNotInstalled(t *testing.T) {
 		}
 		if tc.says == "" && err != nil || tc.says != "" && (!errors.Is(err, config.ErrModuleUnavailable) || !strings.Contains(err.Error(), tc.says)) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A MODULE NEVER KEEPS A NODE FROM STARTING, nor from taking a revision on: where its
+// memory holds no line for the programs beside what it cannot do without, it keeps none
+// and is no larger than it was; with the memory for it, it keeps one.
+func TestAModulesProgramNeverKeepsANodeFromStarting(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: programmedDesk}); err != nil {
+		t.Fatal(err)
+	}
+	boot := &config.Bootstrap{}
+	starts := func(e *Engine, mib int) error {
+		return e.floorsOn(boot, e.budgetNode(boot), nodememory.Memory{Bytes: int64(mib) << 20}, false)
+	}
+	node := func(mib int) *Engine {
+		return &Engine{boot: boot, profile: boot.Profile(""), cores: 2, gitMemory: func() (nodememory.Memory, error) {
+			return nodememory.Memory{Bytes: int64(mib) << 20}, nil
+		}}
+	}
+	least := sort.Search(64<<10, func(mib int) bool { return starts(node(mib), mib) == nil })
+	if least < 1<<10 || starts(node(least), least) != nil {
+		t.Fatalf("the premise: a node with no company starts from %d MiB", least)
+	}
+	for mib, keeps := range map[int]bool{least: false, least + 2<<10: true} {
+		e := node(mib)
+		e.holdCompanyWork(boot, cfg)
+		if err := starts(e, mib); err != nil || e.budgetNode(boot).Programs != keeps {
+			t.Errorf("at %d MiB, %d past the least, it keeps a line for them: %v; its start says %v", mib, mib-least,
+				e.budgetNode(boot).Programs, err)
+		}
+	}
+
+	e := node(least)
+	e.holdCompanyWork(boot, &config.Company{})
+	lines := e.budgetNode(boot).Of(int64(least)<<20, 0)
+	e.boxMemory.Store(&boxMemory{memory: int64(least) << 20, engine: lines.Kept() - lines.Boxes})
+	if err := e.boxesWanted(t.Context(), cfg); err != nil {
+		t.Errorf("a revision with the first program is refused: %v", err)
+	}
+}
+
+// WHAT PROGRAMS TAKE OF A NODE THAT KEEPS NO LINE FOR THEM IS NOT FREE for its boxes'
+// runs, though it reads as the engine's own use; on one that does, the line was never
+// the boxes'.
+func TestWhatProgramsTakeIsNotFreeForRuns(t *testing.T) {
+	t.Parallel()
+	const gib = int64(1 << 30)
+	cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: programmedDesk}); err != nil {
+		t.Fatal(err)
+	}
+	for line, want := range map[int64]int64{0: gib, gib: 0} {
+		budget := sandbox.NewBoxBudget(sandbox.BoxRoom{Memory: 8 * gib, CPU: 8000}, nil)
+		r, _ := besideRigCapped(t, 2, func(_ *routerRig, opts *sandbox.CoordinatorOptions) { opts.BoxBudget = budget })
+		r.e.epoch.current.Store(&Company{Config: cfg})
+		(&standInHost{holds: gib}).on(r.e)
+		// The engine has two of the four it keeps, and the programs their one.
+		kept := &boxMemory{engine: 4*gib + line, programs: line, room: budget.Room()}
+		own := 3 * gib
+		r.e.boxMemory.Store(kept)
+		r.e.tellRoom(machine.Reading{Memory: &machine.Memory{Available: kept.room.Memory + kept.engine - own},
+			Crewlet: &machine.Crewlet{Engine: machine.Share{Memory: &own}, Runs: &machine.Together{}}})
+		if got := budget.Others().Memory; got != want {
+			t.Errorf("with a line of %d the programs have %d of the boxes' room, want %d", line, got, want)
 		}
 	}
 }

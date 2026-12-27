@@ -115,6 +115,17 @@ func (c *Company) AttachModules(ctx context.Context, from ModuleReader) error {
 	return p.err()
 }
 
+// RunsPrograms reports whether a module of the company's brings a program, which each
+// of its nodes runs.
+func (c *Company) RunsPrograms() bool {
+	for name := range c.Modules {
+		if d, read := c.Module(name); read && d.Program != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // JudgeModules attaches the company's modules and then holds it to rules,
 // answering both: why a module could not be read, and every fault the rules
 // find beside it.

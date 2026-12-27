@@ -532,10 +532,10 @@ type Engine struct {
 	// ([Engine.executorMediaRead]).
 	keptAtText atomic.Pointer[string]
 
-	// hostRuns is the kinds of run the node's first company makes in boxes on
-	// its own host (config.Company.HostRuns), fixed for the process as
-	// the lines sized from them are ([Engine.holdHostRuns]).
-	hostRuns atomic.Pointer[[]config.HostRun]
+	// companyWork is what the node's first company has it run beside the engine,
+	// fixed for the process as the lines sized from it are
+	// ([Engine.holdCompanyWork]).
+	companyWork atomic.Pointer[companyWork]
 
 	// boxMemory is the room the node has for its boxes and what it sized it by
 	// ([Engine.limitMemory]), nil until its first company's lines are sized.

@@ -153,8 +153,12 @@
 // where the line has room for it, and ends the worker used least recently where it
 // has none, so a node with many modules keeps no more than one with two.
 //
-// NO NODE KEEPS THIS LINE SO FAR: no engine starts a host, and nothing sets
-// [Node.Programs]. What starts one decides which nodes keep it, and from when.
+// A NODE KEEPS IT WHERE ITS FIRST COMPANY HAS A MODULE WITH A PROGRAM: each may have
+// something to ask one, and most companies have none. ONE WITHOUT THE LINE RUNS THEM ALL
+// THE SAME, since a module must not keep a node from starting: a node too small for it
+// beside its floors, and one whose first program came later, until it starts again. Its
+// boxes then wait for what they take (internal/sandbox's BoxBudget counts what others
+// hold), and where the memory runs out, the kernel ends one of them before the engine.
 //
 // # The answers in flight
 //
@@ -299,8 +303,8 @@ type Node struct {
 	// Parent is whether a parent process stays beside its engine, as under
 	// `crewlet run` ([engineparent.Parent.Beside]).
 	Parent bool
-	// Programs is whether it runs modules' programs. Nothing sets it so far (the
-	// package doc's "Its modules' programs").
+	// Programs is whether its company's modules bring programs
+	// (config.Company.RunsPrograms).
 	Programs bool
 	// LiveAdvancesAtMost is the most reads of its live readings may redact at
 	// once, and LiveAdvancesAtMostBy what bounds it

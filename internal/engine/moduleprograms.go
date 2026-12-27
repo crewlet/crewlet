@@ -31,6 +31,9 @@ type programHost interface {
 	// Prepare compiles p on this node.
 	Prepare(ctx context.Context, p host.Program) error
 
+	// Holds is what its processes may take of the node's memory now.
+	Holds() int64
+
 	// Close ends what runs, and refuses what comes after.
 	Close()
 }
@@ -78,6 +81,15 @@ func (e *Engine) prepareModules(c *config.Company) {
 			}
 		})
 	}
+}
+
+// unreserved is what the programs of its company's modules may take now of a node that
+// keeps no line for them.
+func (e *Engine) unreserved(kept *boxMemory) int64 {
+	if c := e.Company(); kept.programs > 0 || e.programs == nil || c == nil || !c.Config.RunsPrograms() {
+		return 0
+	}
+	return e.programs().Holds()
 }
 
 // stopPrograms ends every program, once nothing of this node asks one any more.
