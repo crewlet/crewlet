@@ -221,6 +221,16 @@ const (
 	// to its agent with (internal/browser/control), on a surface the engine
 	// hosts: read by the hosted rule, naming the person by their seat.
 	SourceBrowserHandBack Source = "browser_hand_back"
+
+	// SourceEmail is an email somebody sent an agent, as the one text the engine made
+	// of it (internal/email). Anybody can write one, so it is read at [TrustExternal]
+	// but where its writer is proven to be one of the company's own people.
+	SourceEmail Source = "email"
+
+	// SourceEmailDraft is an email an agent wrote, with what it read for it, as the
+	// model is shown it that decides whether it may leave. An outsider's words may
+	// stand in it, so it is read at [TrustExternal].
+	SourceEmailDraft Source = "email_draft"
 )
 
 // Sources are every surface.
@@ -234,6 +244,7 @@ var Sources = []Source{
 	SourceChangeDescription, SourceChangeReview, SourceChangeComment, SourceCheckLog,
 	SourceTurnEnding, SourceServerOutput, SourceDelegatedRequest, SourceAtlas, SourceWebPage,
 	SourceBrowserPage, SourceBrowserHandBack, SourceAssistantInstructions,
+	SourceEmail, SourceEmailDraft,
 }
 
 // Valid reports whether s is one of [Sources].
@@ -242,11 +253,11 @@ func (s Source) Valid() bool { return slices.Contains(Sources, s) }
 // saidSources are the surfaces whose words a writer addressed to a conversation.
 var saidSources = []Source{
 	SourceChatThread, SourceWorkComment, SourcePageComment, SourceChangeComment, SourceChangeReview,
-	SourceArtifactComment,
+	SourceArtifactComment, SourceEmail,
 }
 
 // Said reports words a writer addressed to a conversation: a chat message, a
-// comment or a review. A document, a change note or a system's report is not.
+// comment, a review or an email. A document, a change note or a system's report is not.
 func (s Source) Said() bool { return slices.Contains(saidSources, s) }
 
 // Author is one writer of fenced text.
