@@ -88,10 +88,13 @@ func why(done []Done) error {
 	return first
 }
 
-// FailureOf is why a request got no yes, in the access log's words.
+// FailureOf is why a call or a request of it came to nothing, in the access log's words.
 func FailureOf(err error) growth.Failure {
 	no, ok := errors.AsType[*call.Error](err)
+	_, capped := errors.AsType[*Capped](err)
 	switch {
+	case capped:
+		return growth.FailureCapExceeded
 	case ok && no.Unsure:
 		return growth.FailureUnknownOutcome
 	case errors.Is(err, context.DeadlineExceeded):

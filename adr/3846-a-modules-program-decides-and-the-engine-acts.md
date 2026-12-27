@@ -8,6 +8,7 @@
   - `internal/module/ask.TestASecretIsSealedBeforeTheProgramReadsOn`
   - `internal/module/ask.TestARunThatWroteAndHasNoAnswerSaysSo`
   - `internal/module/ask.TestAPlanChangesNothing`
+  - `internal/module/plan.TestWhatACallSpendsIsHeldToTheCompanysCaps`
   - `internal/module/call.TestWhatAProgramMayNotSendStaysHere`
   - `internal/module/host.TestAStandInIsAskedAsAProgramIs`
   - `internal/engine.TestAModuleWhoseProgramCannotRunIsNotInstalled`
@@ -40,7 +41,8 @@ asked at any time, by anybody who may see the page.
 **A change that somebody has to allow is planned, not made.** The program looks, and
 answers what the call would change and the requests that change it. The engine shows
 those, and sends them itself once they are allowed (ADR-0171), so what a person read is
-what is sent.
+what is sent. The program works out what a change spends, and the engine whether the
+company's caps let it: no program is told what they are.
 
 **A run without an answer says whether something may have changed.** The engine knows,
 since each request passes it. Whoever asked looks at the app before asking again, and an

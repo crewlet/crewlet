@@ -44,6 +44,12 @@ const ASKS: ModuleAsks = {
   program: true,
   accounts: true,
   ends: true,
+  spend: {
+    label: "Billing account",
+    hint: [],
+    example: "",
+    note: "Payments may take a little more than a daily budget on a single day, and never more than thirty of them in a month.",
+  },
   jobs: ["code_host"],
 };
 

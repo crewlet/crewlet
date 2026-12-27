@@ -441,6 +441,14 @@ func (e *Engine) seatOffers(ctx context.Context, kind integration.Kind,
 					"lane", lane, "error", err.Error())
 			}
 		}
+		if spender, ok := session.(seataccess.Spender); ok {
+			var err error
+			if o.SpendAccounts, o.SpendUnlisted, err = spender.SpendAccounts(openCtx); err != nil {
+				// NO AGENT'S ACCESS DEPENDS ON IT, and an account can be typed.
+				o.SpendUnlisted, whole = spendUnlisted(company, kind, err), false
+				log.WarnContext(ctx, "spend_accounts_unread", "kind", kind, "error", err.Error())
+			}
+		}
 		o.Lane = lane
 		o.ToolServer = seataccess.ToolServerOf(company, lane)
 		if registered && !read {
@@ -462,6 +470,16 @@ func (e *Engine) seatOffers(ctx context.Context, kind integration.Kind,
 		e.offers.mu.Unlock()
 	}
 	return out
+}
+
+// spendUnlisted is why the accounts agents spend in could not be listed, in whole sentences
+// for a person: the vendor's own word where it said no, else that it did not answer.
+func spendUnlisted(company *config.Company, kind integration.Kind, err error) string {
+	if no, refused := seataccess.RefusalOf(err); refused {
+		return no.Said + ". " + no.Remedy + "."
+	}
+	d, _ := company.Connected(string(kind))
+	return d.Title + " did not list its accounts just now."
 }
 
 // SeatAccessRaises is every agent seat's lane a write from prior to next raises

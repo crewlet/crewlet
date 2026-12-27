@@ -27,6 +27,7 @@ func TestTheDashboardReadsAccessAsTheEngineWritesIt(t *testing.T) {
 	}{
 		{"AccessAnswer", reflect.TypeFor[seataccess.Answer]()},
 		{"AccessOptions", reflect.TypeFor[seataccess.Options]()},
+		{"AccessSpendAccount", reflect.TypeFor[seataccess.SpendAccount]()},
 		{"AccessLevel", reflect.TypeFor[seataccess.Level]()},
 		{"AccessPermission", reflect.TypeFor[seataccess.PermissionSpec]()},
 		{"AccessSeat", reflect.TypeFor[seataccess.SeatAnswer]()},

@@ -406,8 +406,8 @@ func sealedKiB(sealed string) int { return (kept.Quoted(sealed) + 1<<10 - 1) >> 
 type fixedTool interface {
 	BeforeHold(ctx context.Context, turn *turnctx.Turn, args map[string]any) *tools.Result
 	Digest() string
-	// Binding is a digest of what the call is bound to beyond its arguments,
-	// as the person is shown it; the resume holds the call to it.
+	// Binding is what the call is bound to beyond its arguments, as the person
+	// is shown it ([sandbox.HeldCall.Binding]); the resume holds the call to it.
 	Binding(turn *turnctx.Turn, args map[string]any) string
 	HeldWords(turn *turnctx.Turn, args map[string]any) (question, context string)
 	Approvers() string

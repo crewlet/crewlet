@@ -275,6 +275,10 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 		section("Ends what an agent signs in with", []string{"When you turn the agent off or paste another, it stops " +
 			"working everywhere. Give each agent one of its own."})
 	}
+	if now.Spend != nil {
+		section("Lets agents ask to spend money", []string{"An administrator allows each call that does, within the two caps " +
+			"you set for each account: for one change, and for a day. An account without them spends nothing."})
+	}
 	if slices.Contains(now.Jobs, moduleasks.JobCodeHost) {
 		section("Answers for the company's code", []string{"The engine reads repositories, changes and checks through it, " +
 			"as your agents there. What it says decides whether a merge or a deployment they ask for can go ahead, " +
@@ -351,10 +355,21 @@ func changeModules(ctx context.Context, client *nodeClient, name string, entry a
 			agents[a.Agent] = append(agents[a.Agent], a)
 			continue
 		}
-		if connections[a.Connection] == nil {
-			connections[a.Connection] = map[string]any{"settings": map[string]any{}}
+		connection, _ := connections[a.Connection].(map[string]any)
+		if connection == nil {
+			connection = map[string]any{}
+			connections[a.Connection] = connection
 		}
-		connections[a.Connection].(map[string]any)["settings"].(map[string]any)[a.Setting] = nil
+		if a.Setting == "" { // Its spending caps, which no setting asks for.
+			connection["spend"] = nil
+			continue
+		}
+		settings, _ := connection["settings"].(map[string]any)
+		if settings == nil {
+			settings = map[string]any{}
+			connection["settings"] = settings
+		}
+		settings[a.Setting] = nil
 	}
 	if len(connections) > 0 {
 		change["integrations"] = connections

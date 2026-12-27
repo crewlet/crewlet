@@ -1,6 +1,7 @@
 package modulesapi_test
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
 	"time"
@@ -9,11 +10,12 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/asks"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/module/storeindex"
 )
 
-// Mutation: drop `licence` from ModuleRow, or a word from ModuleCategory,
-// ModuleAsking or ModuleJob, and this is red.
+// Mutation: drop `licence` from ModuleRow, `note` from ModuleSpend, or a word from
+// ModuleCategory, ModuleAsking or ModuleJob, and this is red.
 func TestThePageReadsWhatTheRoutesSend(t *testing.T) {
 	t.Parallel()
 	was := &packages{definition: tracker(t)}
@@ -47,6 +49,20 @@ func TestThePageReadsWhatTheRoutesSend(t *testing.T) {
 	held(t, "ModulePeople", all["people"].(map[string]any))
 	held(t, "ModuleEvent", first(t, all["events"]))
 	held(t, "ModuleTool", first(t, all["tools"]))
+
+	spending, err := module.Parse([]byte(moduletest.Budgets()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(asks.Of(spending))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spends struct{ Spend map[string]any }
+	if err := json.Unmarshal(encoded, &spends); err != nil {
+		t.Fatal(err)
+	}
+	held(t, "ModuleSpend", spends.Spend)
 
 	oneOf(t, "ModuleCategory", module.Categories)
 	oneOf(t, "ModuleAsking", asks.Askings)

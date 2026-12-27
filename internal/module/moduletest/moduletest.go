@@ -46,7 +46,7 @@ agent:
     about: Give a customer their money back.
     from: operate
     args: {ticket: {about: The ticket}, note: {about: What the customer reads, optional: true}}
-    asks: {for: spend, to: "refund ticket {args.ticket}", final: true}
+    asks: {for: admin, to: "refund ticket {args.ticket}", final: true}
     post: "{company.url}/api/tickets/{args.ticket}/refunds"
     json: {note: "{args.note}"}
 `
@@ -61,6 +61,26 @@ func Moves() string {
     from: operate
     by: program
     asks: {for: admin}
+`
+}
+
+// Budgets is the desk whose program plans what a campaign may spend in a day, in an ad
+// account whose spending the company limits.
+func Budgets() string {
+	return strings.Replace(Desk, "\nhosts:", `
+program: {protocol: 1}
+spend:
+  account:
+    label: Ad account
+    hint: "The number after **act_** in the address of the desk's ads."
+    example: act_1234567890
+    shape: {pattern: "act_[0-9]{1,20}", says: act_ and a number}
+  note: Acme Desk may spend more than a daily budget on a single day.
+hosts:`, 1) + `  set_budget:
+    about: Set what a campaign may spend in a day.
+    args: {campaign: {about: Which}, amount: {about: "What a day may cost, as 60.00"}}
+    by: program
+    asks: {for: spend}
 `
 }
 
