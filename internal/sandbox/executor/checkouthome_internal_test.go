@@ -84,9 +84,9 @@ func TestACheckoutSpecReachesTheHelperInTheShapeItReads(t *testing.T) {
 	}
 }
 
-// piHomeFiles is Pi 1.6.0's home instruction file, the first of these that
-// exists in its agent directory (measured, rows hd1-hd5).
-var piHomeFiles = []string{"AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"}
+// museHomeFiles is Muse Code's home instruction file, the first of these that
+// exists in its configuration directory ([Muse.checkoutHome]).
+var museHomeFiles = []string{"AGENTS.md", "CLAUDE.md"}
 
 // candidateHome is a checkoutHome under a box home whose instruction file is
 // the first of names in agent, with the engine's note helper for this machine
@@ -154,8 +154,7 @@ func homeTree(t *testing.T, dir string) map[string]string {
 }
 
 // THE CHECKOUTS' SECTIONS GO INTO THE HOME FILE THE HARNESS READS, the first
-// of its candidates that exists, else the first, each row a measured case of
-// Pi 1.6.0's agent directory (hd1-hd5, exact names); every other candidate is
+// of its candidates that exists, else the first, by its exact name; every other candidate is
 // untouched, and the put-back leaves the home as it was: the held file's own
 // text back, or the file the run made removed. A run killed before its
 // put-back is put back by the next run's gate, which then holds the home's
@@ -169,18 +168,14 @@ func TestTheSectionsGoIntoTheHomeFileTheHarnessReads(t *testing.T) {
 		name, into string
 		home       map[string]string
 	}{
-		{"hd1 the override over AGENTS.md", "AGENTS.override.md",
-			map[string]string{"AGENTS.override.md": "OVERRIDE\n", "AGENTS.md": "AGENTS\n"}},
-		{"hd2 AGENTS.md over CLAUDE.md", "AGENTS.md", map[string]string{"AGENTS.md": "AGENTS\n", "CLAUDE.md": "CLAUDE\n"}},
-		{"hd3 CLAUDE.md alone", "CLAUDE.md", map[string]string{"CLAUDE.md": "CLAUDE\n"}},
-		{"hd4 AGENTS.MD alone", "AGENTS.MD", map[string]string{"AGENTS.MD": "UPPER\n"}},
-		{"hd5 no exact name: the first made", "AGENTS.override.md",
-			map[string]string{"agents.md": "lower\n", "Claude.md": "mixed\n", "Agents.override.md": "mixed\n"}},
+		{"AGENTS.md over CLAUDE.md", "AGENTS.md", map[string]string{"AGENTS.md": "AGENTS\n", "CLAUDE.md": "CLAUDE\n"}},
+		{"CLAUDE.md alone", "CLAUDE.md", map[string]string{"CLAUDE.md": "CLAUDE\n"}},
+		{"no exact name: the first made", "AGENTS.md", map[string]string{"agents.md": "lower\n", "Claude.md": "mixed\n"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			h, agent, work := candidateHome(t, piHomeFiles)
+			h, agent, work := candidateHome(t, museHomeFiles)
 			for name, body := range c.home {
 				if err := os.WriteFile(filepath.Join(agent, name), []byte(body), 0o600); err != nil {
 					t.Fatal(err)
@@ -237,13 +232,13 @@ func TestOneHomeFileCandidateNamesNoHeldFile(t *testing.T) {
 // A HOLD CUT SHORT NEVER REPLACES THE HOME'S FILE: where the gate is killed
 // mid-copy of the home's instruction file (a full disk ends it as surely),
 // the put-back the clear runs leaves the person's file whole and nothing
-// held, for Codex's one candidate and Pi's several alike.
+// held, for Codex's one candidate and Muse Code's two alike.
 //
 // Mutation: copy straight into the held file, or leave the part behind, and
 // a row goes red.
 func TestAHoldCutShortNeverReplacesTheHomesFile(t *testing.T) {
 	t.Parallel()
-	for name, names := range map[string][]string{"codex": {"AGENTS.md"}, "pi": piHomeFiles} {
+	for name, names := range map[string][]string{"codex": {"AGENTS.md"}, "muse": museHomeFiles} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			h, agent, work := candidateHome(t, names)
@@ -277,47 +272,33 @@ func TestAHoldCutShortNeverReplacesTheHomesFile(t *testing.T) {
 // A HELD COPY IS PUT BACK ONLY OVER A FILE THE HARNESS READS: the record
 // naming which candidate a run held is the run's to write, so one naming any
 // other file (here one beside the candidates) is a record lost, said and
-// removed, and that file is never written over; for candidates listed in the
-// spec (Pi's) and those the run's start resolved from a setting (Qwen Code's).
+// removed, and that file is never written over.
 //
-// Mutation: put the held copy back wherever the record names, and a row goes
+// Mutation: put the held copy back wherever the record names, and this goes
 // red.
 func TestAHeldCopyIsPutBackOnlyOverAFileTheHarnessReads(t *testing.T) {
 	t.Parallel()
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
-	for _, from := range []bool{false, true} {
-		t.Run(map[bool]string{false: "listed", true: "resolved"}[from], func(t *testing.T) {
-			t.Parallel()
-			h, agent, work := candidateHome(t, piHomeFiles)
-			if from {
-				h.agentsFrom = filepath.Join(work, "homes")
-				lines := strings.Join(h.agents, "\n") + "\n"
-				h.agents = nil
-				if err := os.WriteFile(h.agentsFrom, []byte(lines), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			const victim = "NOT AN INSTRUCTION FILE\n"
-			other := filepath.Join(agent, "notes.md")
-			for file, text := range map[string]string{other: victim, h.held: "HELD\n", h.held + heldLive: other + "\n"} {
-				if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			out, err := exec.Command(sh, "-c", "cd "+shellword.Quote(work)+" || exit 1\nchl=1; "+h.restore()).CombinedOutput()
-			if err != nil {
-				t.Fatalf("the put-back failed: %v\n%s", err, out)
-			}
-			if !strings.Contains(string(out), homeLeftMark+string(sandbox.HomeLeftInstructions)) {
-				t.Errorf("the put-back said %q, want the instructions left", out)
-			}
-			if got, err := os.ReadFile(other); err != nil || string(got) != victim {
-				t.Errorf("the file the record named holds %q (%v), want it as it was", got, err)
-			}
-			if _, err := os.Lstat(h.held + heldLive); err == nil {
-				t.Error("the record is left after the put-back")
-			}
-		})
+	h, agent, work := candidateHome(t, museHomeFiles)
+	const victim = "NOT AN INSTRUCTION FILE\n"
+	other := filepath.Join(agent, "notes.md")
+	for file, text := range map[string]string{other: victim, h.held: "HELD\n", h.held + heldLive: other + "\n"} {
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := exec.Command(sh, "-c", "cd "+shellword.Quote(work)+" || exit 1\nchl=1; "+h.restore()).CombinedOutput()
+	if err != nil {
+		t.Fatalf("the put-back failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), homeLeftMark+string(sandbox.HomeLeftInstructions)) {
+		t.Errorf("the put-back said %q, want the instructions left", out)
+	}
+	if got, err := os.ReadFile(other); err != nil || string(got) != victim {
+		t.Errorf("the file the record named holds %q (%v), want it as it was", got, err)
+	}
+	if _, err := os.Lstat(h.held + heldLive); err == nil {
+		t.Error("the record is left after the put-back")
 	}
 }
 
@@ -432,12 +413,11 @@ func waitingOnLock(t *testing.T, state string) bool {
 	return false
 }
 
-// CODEX'S AND PI'S CHECKOUT FORMS ARE THE ONES THEY WERE, BESIDE HERMES'S
-// GATED ONE: their launch configs carry no gate or budget, their gates hold
-// the home's instruction file, run checkout-launch on no input and write the
-// sections into that file, and their restores put it back; Hermes's carries
-// its gate and budget, peeks and asks Hermes before checkout-launch, and
-// holds, writes and puts back no home file.
+// CODEX'S AND PI'S CHECKOUT FORMS CARRY NO GATE, HERMES'S DOES: their launch
+// configs carry no gate or budget and their gates run checkout-launch on no
+// input; Hermes's carries both, and peeks and asks Hermes before
+// checkout-launch. Codex's alone holds the home's instruction file, writes the
+// sections into it and puts it back.
 //
 // Mutation: write `gated` or `budget` for every harness, run the gate's
 // command for one without it, or hold a home file Hermes has none of, and a
@@ -458,10 +438,11 @@ func TestCodexAndPiCheckoutFormsCarryNoGateBesideHermess(t *testing.T) {
 		home  checkoutHome
 		spec  checkoutSpec
 		gated bool
+		homes bool // the sections go into the home's own file
 	}{
-		"codex":  {Codex{}.checkoutHome(paths), codexCheckouts(codexProjectDocMaxBytes), false},
-		"pi":     {Pi{}.checkoutHome(paths), piCheckouts(), false},
-		"hermes": {hermesLaunchHome(paths, "m"), hermesCheckouts(paths), true},
+		"codex":  {Codex{}.checkoutHome(paths), codexCheckouts(codexProjectDocMaxBytes), false, true},
+		"pi":     {Pi{}.checkoutHome(paths), piCheckouts(), false, false},
+		"hermes": {hermesLaunchHome(paths, "m"), hermesCheckouts(paths), true, false},
 	} {
 		want := plain
 		if c.gated {
@@ -478,11 +459,14 @@ func TestCodexAndPiCheckoutFormsCarryNoGateBesideHermess(t *testing.T) {
 			"the home file held":           c.home.held != "" && strings.Contains(gate, holdHomeAt(`"$ra"`, c.home.held, c.home.box)),
 			"the sections written into it": strings.Contains(gate, `> "$ra"`),
 			"the home file put back":       c.home.held != "" && strings.Contains(restore, shellword.Quote(c.home.held)),
-			"checkout-launch on no input":  strings.Contains(gate, "-adapter checkout-launch -config "+shellword.Quote(c.home.launch)+" < /dev/null"),
 		} {
-			if held == c.gated {
+			if held != c.homes {
 				t.Errorf("%s: %s: %v", name, what, held)
 			}
+		}
+		none := strings.Contains(gate, "-adapter checkout-launch -config "+shellword.Quote(c.home.launch)+" < /dev/null")
+		if none == c.gated {
+			t.Errorf("%s: checkout-launch on no input: %v", name, none)
 		}
 		if peeks := strings.Contains(gate, "-adapter hermes-peek"); peeks != c.gated {
 			t.Errorf("%s: the gate peeks: %v", name, peeks)
