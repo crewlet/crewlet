@@ -5053,13 +5053,38 @@
             "null"
           ]
         },
+        "grants": {
+          "description": "Permissions the agent holds beside its level, where the module has any to give. The integration's Agents tab writes them.",
+          "items": {
+            "$ref": "#/$defs/SeatGrant"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "level": {
           "description": "What the agent may do there: one of the levels the module has. Absent: the module's first, which is the least.",
-          "maxLength": 40,
+          "maxLength": 200,
           "type": [
             "string",
             "number",
             "boolean",
+            "null"
+          ]
+        },
+        "scope": {
+          "description": "What the agent is narrowed to, where the module has a scope, such as the zones it may work on. Absent: what the module says an agent without one reaches.",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "type": [
+            "array",
             "null"
           ]
         },
