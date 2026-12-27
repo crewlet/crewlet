@@ -27,7 +27,8 @@
 //
 //	{"call":1,"send":{…}}                          send a request ([Request])
 //	{"call":2,"more":1}                            the next piece of call 1's answer
-//	{"call":3,"read":"cursor"}                     read the module's small state
+//	{"call":3,"read":"cursor"}                     read the module's small state, null
+//	                                               where the key holds nothing
 //	{"call":4,"write":{"key":"cursor","value":7}}  write it, null to clear a key
 //	{"close":1}                                    no more of call 1 is wanted
 //	{"log":"words","level":"warn"}                 a line for the node's log
