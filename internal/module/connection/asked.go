@@ -101,6 +101,9 @@ func (c *Connection) tried(answer *ask.CompanyAnswer, err error) (setup.Verdict,
 
 // untold is a run that came to no answer.
 func (c *Connection) untold(err error) (setup.Verdict, error) {
+	if refused, ok := errors.AsType[*ask.Refused](err); ok {
+		return c.no(refused), nil
+	}
 	run, ok := errors.AsType[*host.RunError](err)
 	if !ok {
 		return setup.Verdict{}, err

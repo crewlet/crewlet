@@ -132,16 +132,7 @@ func Sync(ctx context.Context, in SyncInput) (SyncReport, error) {
 	}
 	sess, err := in.Vendor.Open(ctx, in.Open)
 	if r, ok := RefusalOf(err); ok {
-		// THE VENDOR REFUSES THE COMPANY AS CONFIGURED (an App Store Connect
-		// agreement nobody accepted, say), which stops every seat alike and only
-		// a person can fix: one finding on the integration with the
-		// vendor's reason and remedy, no seat observed and nothing changed.
-		// Reported, not raised, because the pass ran and found exactly
-		// that; a fault (the vendor not answering) still fails the pass.
-		return SyncReport{Findings: []integration.Finding{{
-			Kind: integration.FindingIdentityFailed, Detail: r.Said, Remedy: r.Remedy,
-			ActionURL: r.ActionURL,
-		}}}, nil
+		return refusedWhole(r), nil
 	}
 	if err != nil {
 		return SyncReport{}, fmt.Errorf("seataccess: open %s: %w", kind, err)
@@ -165,6 +156,9 @@ func Sync(ctx context.Context, in SyncInput) (SyncReport, error) {
 	}
 	obs, err := sess.Observe(ctx, ObserveInput{Seats: observeSeats, Records: records, Fleet: in.Fleet})
 	unread, partial := errors.AsType[SeatFaults](err)
+	if r, ok := RefusalOf(err); ok && !partial {
+		return refusedWhole(r), nil
+	}
 	if err != nil && !partial {
 		return SyncReport{}, fmt.Errorf("seataccess: read %s back: %w", kind, err)
 	}
@@ -327,14 +321,18 @@ func (s *syncer) seat(
 	// A LEVEL OR SCOPE THE VENDOR DOES NOT OFFER is a finding, never a
 	// silent fallback: the lane is left as it is until the document names one
 	// the vendor has.
-	blocked := map[Lane]*Failure{}
+	blocked, unread := map[Lane]*Failure{}, map[Lane]bool{}
 	for _, lane := range lanes {
 		d := want[lane]
 		if !d.Enabled || s.in.Sink == nil {
 			continue
 		}
 		f, offerErr := s.offered(ctx, lane, d)
-		if offerErr != nil {
+		if _, refused := RefusalOf(offerErr); refused {
+			// A PERSON'S TO FIX, and it stops only who is on: one that is off
+			// needs nothing of what is offered.
+			f, unread[lane] = s.failureOf(Step{Verb: VerbObserve}, lane, offerErr), true
+		} else if offerErr != nil {
 			return offerErr
 		}
 		if f != nil {
@@ -352,7 +350,11 @@ func (s *syncer) seat(
 	}, func(lane Lane, w Desired, hv Observed, steps []Step) laneEffect {
 		if f := blocked[lane]; f != nil {
 			s.finish(&rec, lane, w, hv, SyncResult{At: s.now, Outcome: OutcomeFailed, Error: f})
-			s.finding(integration.FindingUnknownTier, h, lane, f)
+			kind := integration.FindingUnknownTier
+			if unread[lane] {
+				kind = integration.FindingIdentityFailed
+			}
+			s.finding(kind, h, lane, f)
 			return laneEffect{}
 		}
 		sealsShared := len(shared) > 0 && slices.ContainsFunc(steps, func(st Step) bool { return st.Op.Seals() })
@@ -1099,6 +1101,17 @@ func (s *syncer) seatFinding(kind integration.FindingKind, h string, lane Lane, 
 		Kind: kind, Subject: h, Detail: detail, Remedy: f.Remedy, ActionURL: f.ActionURL,
 		Seat: seat,
 	}
+}
+
+// refusedWhole is the report where the vendor refuses the company as configured (an App
+// Store Connect agreement nobody accepted, say), which stops every seat alike and only a
+// person can fix: one finding on the integration with the vendor's reason and remedy, and
+// nothing changed. Reported, not raised, because the pass ran and found exactly that; a
+// fault (the vendor not answering) still fails the pass.
+func refusedWhole(r *Refusal) SyncReport {
+	return SyncReport{Findings: []integration.Finding{{
+		Kind: integration.FindingIdentityFailed, Detail: r.Said, Remedy: r.Remedy, ActionURL: r.ActionURL,
+	}}}
 }
 
 // failureOf is the failure a step's error reports: the vendor's own refusal,

@@ -24,6 +24,9 @@ type AccountsQuestion struct {
 // read, never one without an account.
 type AccountsAnswer struct {
 	Agents map[string]*Seen `json:"agents"`
+
+	// Refused is why the vendor says nothing of anybody, which is the error then.
+	Refused *Refused `json:"refused,omitempty"`
 }
 
 // Seen is what the vendor has for an agent.
@@ -70,7 +73,7 @@ const (
 )
 
 // Accounts has the program read what each member has at the vendor. Each of them is
-// in the answer.
+// in the answer. A vendor that refuses all of it is a [*Refused].
 func (a *Asker) Accounts(ctx context.Context, members []Member) (map[string]*Seen, error) {
 	asked, err := a.question(ctx, DoAccounts)
 	if err != nil {
@@ -89,6 +92,9 @@ func (a *Asker) Accounts(ctx context.Context, members []Member) (map[string]*See
 	if err := a.ask(ctx, DoAccounts, may, q, &answer); err != nil {
 		return nil, err
 	}
+	if answer.Refused != nil {
+		return nil, answer.Refused
+	}
 	out := make(map[string]*Seen, len(members))
 	for _, m := range members {
 		if out[m.Handle] = answer.Agents[m.Handle]; out[m.Handle] == nil {
@@ -100,6 +106,9 @@ func (a *Asker) Accounts(ctx context.Context, members []Member) (map[string]*See
 
 // judge makes what is wrong with one agent's answer that agent's alone.
 func (s *AccountsAnswer) judge(d *module.Definition) error {
+	if s.Refused != nil {
+		return s.Refused.judge()
+	}
 	for handle, seen := range s.Agents {
 		if seen == nil {
 			continue

@@ -295,6 +295,9 @@ const (
 	maxAddress = 1000
 )
 
+// Error makes r what a question comes to where nothing of it could be answered.
+func (r *Refused) Error() string { return r.Said }
+
 // judge makes r fit to be shown.
 func (r *Refused) judge() error {
 	r.Said, r.Remedy, r.URL = said(r.Said, maxSaid), said(r.Remedy, maxSaid), link(r.URL)

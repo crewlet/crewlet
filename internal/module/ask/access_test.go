@@ -179,6 +179,26 @@ func TestWhatCanBeGivenIsWhatTheDefinitionHas(t *testing.T) {
 	}
 }
 
+// TestAProgramMayRefuseAWholeQuestion holds that what the vendor won't say of anybody is an
+// error with the program's own words, and that a silent one is the program's fault.
+func TestAProgramMayRefuseAWholeQuestion(t *testing.T) {
+	b := benchOf(t, []byte(moduletest.Robots))
+	for do, ask := range map[Do]func() error{
+		DoAccounts: func() error { _, err := b.Accounts(t.Context(), []Member{ada()}); return err },
+		DoOptions:  func() error { _, err := b.Offer(t.Context()); return err },
+	} {
+		b.program[string(do)] = says(`{"refused":{"said":"The key is\nread-only.","remedy":"Paste an owner's.","url":"http://a.example.com"}}`, nil)
+		refused, ok := errors.AsType[*Refused](ask())
+		if !ok || *refused != (Refused{Said: "The key is read-only.", Remedy: "Paste an owner's."}) {
+			t.Errorf("%s comes to %+v", do, refused)
+		}
+		b.program[string(do)] = says(`{"refused":{"said":" "}}`, nil)
+		if run := failed(t, ask()); run.Reason != host.Broke {
+			t.Errorf("%s refused without a word is %v", do, run)
+		}
+	}
+}
+
 // TestAStepsAnswerSaysWhatBecameOfTheAccount holds what a step may answer, and that what
 // was made before a refusal stands beside it.
 func TestAStepsAnswerSaysWhatBecameOfTheAccount(t *testing.T) {

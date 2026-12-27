@@ -513,6 +513,43 @@ func TestWhatBecameOfAStep(t *testing.T) {
 	}
 }
 
+// WHAT IS REFUSED TO EVERYBODY IS SAID WITH ITS REMEDY. Where nobody can be read that is
+// one finding and nothing changes, and where nobody can be given anything an agent that is
+// off is turned off all the same.
+func TestAWholeQuestionMayBeRefused(t *testing.T) {
+	t.Parallel()
+	no := &ask.Refused{Said: "The key is read-only.", Remedy: "Paste an owner's.", URL: "https://robots.example.com/key"}
+	w := newWorks(t)
+	w.sync(robotAda)
+	accounts, options := w.program["accounts"], w.program["options"]
+
+	w.program["accounts"] = func(context.Context, asktest.Question) (any, error) { return ask.AccountsAnswer{Refused: no}, nil }
+	found := w.sync(robotAdaOff)
+	if len(found) != 1 || found[0].Subject != "" || found[0].Kind != integration.FindingIdentityFailed || found[0].Detail != "The key is read-only" ||
+		found[0].Remedy != "Paste an owner's" || found[0].ActionURL != no.URL {
+		t.Errorf("a person is told %+v", found)
+	}
+	w.did("ada", "ok")
+
+	w.program["accounts"] = accounts
+	asked := 0
+	w.program["options"] = func(context.Context, asktest.Question) (any, error) {
+		asked++
+		return ask.OptionsAnswer{Refused: no}, nil
+	}
+	found = w.sync(robotAdaOff, robotBob, "Eve, integrations: {desk: {enabled: true}}")
+	w.did("bob", "failed: The key is read-only", "ada disable 1/1", "ada revoke 1/1")
+	if got := w.went("eve"); got != "failed: The key is read-only" || asked != 1 {
+		t.Errorf("the third agent's sync went %q, and what can be given was asked %d times", got, asked)
+	}
+	if len(found) != 2 || found[0].Kind != integration.FindingIdentityFailed || found[0].Remedy != "Paste an owner's" {
+		t.Errorf("a person is told %+v", found)
+	}
+	w.program["options"] = options
+	w.sync(robotAdaOff, robotBob)
+	w.did("bob", "ok", "bob create 1/2", "bob create 2/2")
+}
+
 // WHAT AN AGENT CAN BE GIVEN IS WHAT THE PROGRAM SAYS NOW, beside what the file fixes.
 func TestAProgramSaysWhatCanBeGiven(t *testing.T) {
 	t.Parallel()
@@ -631,6 +668,8 @@ func TestAProgramTestsAnAgentsForm(t *testing.T) {
 		"one off": {seen: &ask.Seen{There: true, ID: "rob-7"}, want: "refused: Acme Robots has turned this account off. | ! Turn it on there, then test again."},
 		"refused": {seen: &ask.Seen{Refused: &ask.Refused{Said: "It is a person's.", Remedy: "Paste a robot's."}},
 			want: "refused: Acme Robots does not work with this. | The module said: It is a person's | ! Paste a robot's."},
+		"none of them": {err: &ask.Refused{Said: "The key is read-only.", Remedy: "Paste an owner's."},
+			want: "refused: Acme Robots does not work with this. | The module said: The key is read-only | ! Paste an owner's."},
 		"unread":   {seen: &ask.Seen{Failed: "It answered 500."}, want: "unreachable: The Acme Robots module could not say whether this works. | The module said: It answered 500 | Stored: Nothing"},
 		"unasked":  {want: "unreachable: The Acme Robots module could not say whether this works. | The module said: the integration's program said nothing about its account | Stored: Nothing"},
 		"a broken": {err: errors.New("no such host"), want: "unreachable: The Acme Robots module could not say whether this works. | The module said: no such host | Stored: Nothing"},
@@ -642,7 +681,11 @@ func TestAProgramTestsAnAgentsForm(t *testing.T) {
 			asks := func(c *connection.Connection, sender *call.Caller, stored connection.Stored) (*ask.Asker, error) {
 				return ask.New(ask.Options{Definition: c.Module, Connection: c.Name, Program: host.Program{Module: "robots"}, Sender: sender, Stored: stored,
 					Runner: asktest.Program{"accounts": func(_ context.Context, q asktest.Question) (any, error) {
-						return ask.AccountsAnswer{Agents: map[string]*ask.Seen{"ada": seen}}, errors.Join(q.Into(&asked), fails)
+						answer := ask.AccountsAnswer{Agents: map[string]*ask.Seen{"ada": seen}}
+						if errors.As(fails, &answer.Refused) {
+							return answer, q.Into(&asked)
+						}
+						return answer, errors.Join(q.Into(&asked), fails)
 					}}})
 			}
 			of := connected(t, pasted(), "integrations: {desk: {settings: {key: \"${KEY}\"}}}\nroles: [{name: Ada}]\n")

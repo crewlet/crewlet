@@ -30,6 +30,9 @@ type OptionsAnswer struct {
 	// company is called there.
 	Where         string `json:"where,omitempty" untrusted:"name"`
 	VendorAccount string `json:"vendor_account,omitempty" untrusted:"name"`
+
+	// Refused is why the vendor won't say, which is the error then.
+	Refused *Refused `json:"refused,omitempty"`
 }
 
 // LevelOffer is one level.
@@ -92,7 +95,8 @@ type GrantOffer struct {
 	AtMostHours int `json:"at_most_hours,omitempty"`
 }
 
-// Offer has the program say what an agent can be given now.
+// Offer has the program say what an agent can be given now. A vendor that won't say is
+// a [*Refused].
 func (a *Asker) Offer(ctx context.Context) (*OptionsAnswer, error) {
 	asked, err := a.question(ctx, DoOptions)
 	if err != nil {
@@ -102,10 +106,16 @@ func (a *Asker) Offer(ctx context.Context) (*OptionsAnswer, error) {
 	if err := a.ask(ctx, DoOptions, allowed{within: shareOf(ctx, optionsWithin)}, asked, answer); err != nil {
 		return nil, err
 	}
+	if answer.Refused != nil {
+		return nil, answer.Refused
+	}
 	return answer, nil
 }
 
 func (o *OptionsAnswer) judge(d *module.Definition) error {
+	if o.Refused != nil {
+		return o.Refused.judge()
+	}
 	if len(o.Levels) > maxOf || len(o.Grants) > maxOf || len(o.GrantScope) > maxOf || !names(o.GrantScope) {
 		return fmt.Errorf("has more than %d of something, or an entry for a grant that is no name", maxOf)
 	}

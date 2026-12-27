@@ -240,8 +240,10 @@ type session struct {
 	seal   Sealer // nil for a pass that only looks
 	now    time.Time
 
-	// offered is what the program said can be given, nil until it was asked.
-	offered *ask.OptionsAnswer
+	// offered is what the program said can be given, nil until it was asked, and
+	// unoffered why it won't say.
+	offered   *ask.OptionsAnswer
+	unoffered error
 
 	// left is what an agent was found to still need, and said the vendor's
 	// words for refusing its credential: the step that waits says both.

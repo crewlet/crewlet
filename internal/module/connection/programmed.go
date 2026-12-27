@@ -201,13 +201,17 @@ func (v vendor) offersMore() bool {
 
 // offer is what the program says can be given, asked once a session.
 func (s *session) offer(ctx context.Context) (*ask.OptionsAnswer, error) {
-	if s.offered != nil {
-		return s.offered, nil
+	if s.offered != nil || s.unoffered != nil {
+		return s.offered, s.unoffered
 	}
 	if s.asker == nil {
 		return nil, s.noProgram()
 	}
 	answer, err := s.asker.Offer(ctx)
+	if refused, ok := errors.AsType[*ask.Refused](err); ok {
+		s.unoffered = s.refusal(refused) // for the next agent as well
+		return nil, s.unoffered
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", s.Module.Title, err)
 	}
@@ -418,6 +422,9 @@ func (s *session) look(
 		members = append(members, s.member(seat, want, in.Record(seat.Handle)))
 	}
 	all, err := s.asker.Accounts(ctx, members)
+	if refused, ok := errors.AsType[*ask.Refused](err); ok {
+		return s.refusal(refused)
+	}
 	if err != nil {
 		return fmt.Errorf("%s: %w", s.Module.Title, err)
 	}
