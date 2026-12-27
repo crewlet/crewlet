@@ -685,7 +685,7 @@ type BoxFile struct {
 	PathEnv string
 
 	// Rewritten is a file the completion poll keeps current for as long as
-	// the run lasts, where Content is one credential issued at use, which
+	// the run lasts, where Content holds a credential issued at use, which
 	// renews under a running box; a launch alone writes the rest.
 	Rewritten bool
 }

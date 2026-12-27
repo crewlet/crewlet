@@ -823,15 +823,14 @@ func importCompany(ctx context.Context, t importTarget, stdout io.Writer) error 
 		return err
 	}
 
-	// THE CHARTER'S FAULTS ARE SAID, NEVER REFUSED HERE. An import is how a
-	// company is restored and migrated, and a file that ran yesterday under a
-	// build without the charter's rules must import today; what an editor is
-	// refused is only a change that leaves a part at fault
-	// ([config.Company.ValidateCharterChange]). Said up front, whichever route
-	// the import takes, so the operator reads what every node will warn about.
+	// THE FAULTS A WRITE IS REFUSED FOR ONLY WHERE IT CHANGES THEM ARE SAID, NEVER
+	// REFUSED HERE ([config.Company.ValidateChange]): the charter's and people's
+	// accounts'. An import is how a company is restored and migrated, and a file
+	// that ran yesterday must import today. Said up front, whichever route the
+	// import takes, so the operator reads what every node will warn about.
 	// From the file as written, parsed and not yet validated: a redacted copy
-	// validates only once each route has restored its masks, and the charter
-	// holds no credential for a mask to stand in for.
+	// validates only once each route has restored its masks, and neither holds a
+	// credential for a mask to stand in for.
 	data, err := os.ReadFile(t.path)
 	if err != nil {
 		return fmt.Errorf("company config %s: %w", t.path, err)
@@ -840,7 +839,7 @@ func importCompany(ctx context.Context, t importTarget, stdout io.Writer) error 
 	if err != nil {
 		return fmt.Errorf("company config %s: %w", t.path, err)
 	}
-	for _, w := range written.CharterWarnings() {
+	for _, w := range written.ChangeWarnings() {
 		fmt.Fprintln(stdout, warningLine(w))
 	}
 

@@ -48,7 +48,7 @@ func Refusal(contentType string, body []byte) string {
 		// re-encoded rather than passed through. A cut one will not parse
 		// and is read as text, which the marker below explains.
 		said = compactJSON(text)
-	case looksHTML(contentType, text):
+	case IsPage(contentType, text):
 		said = titleOf(text)
 	default:
 		said = collapseSpace(text)
@@ -83,12 +83,15 @@ func looksJSON(contentType, text string) bool {
 	return strings.HasPrefix(text, "{") || strings.HasPrefix(text, "[")
 }
 
-func looksHTML(contentType, text string) bool {
+// IsPage reports an answer that is an HTML page, which is made for a browser: a
+// gateway, a proxy or a login wall answers with one in an API's place.
+func IsPage(contentType, text string) bool {
 	if strings.Contains(strings.ToLower(contentType), "html") {
 		return true
 	}
-	lower := strings.ToLower(text)
-	return strings.HasPrefix(lower, "<!doctype html") || strings.HasPrefix(lower, "<html")
+	text = strings.TrimSpace(text)
+	begins := func(with string) bool { return len(text) >= len(with) && strings.EqualFold(text[:len(with)], with) }
+	return begins("<!doctype html") || begins("<html")
 }
 
 // titleRe finds an HTML document's title, which is where every gateway,

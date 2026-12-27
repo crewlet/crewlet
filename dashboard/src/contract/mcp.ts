@@ -414,8 +414,8 @@ export interface McpApproval {
   seat: string;
   turn_id: string;
   launch_id: string;
-  /** The key of the work item the run was on, or null. */
-  item: string | null;
+  /** The work item the run was on, or null. */
+  work_item: McpApprovalItem | null;
   /** The decision the call carries out: the newest question the seat asked on
    *  that item which a person answered; null for none. */
   acting: McpApprovalActing | null;
@@ -426,6 +426,14 @@ export interface McpApproval {
   answer: string;
   answered_by: string;
   answered_at: string | null;
+}
+
+/** The work item a held call's run was on: its id in its tracker, and the key people read. */
+interface McpApprovalItem {
+  backend: string;
+  id: string;
+  key: string;
+  project: string;
 }
 
 /** The decision a held call carries out, as its approver reads it. */

@@ -29,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/mcp"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -1264,9 +1265,11 @@ func worstRow(t *testing.T) PendingRun {
 		Stop: &RunStop{By: markup(128), ByKind: plain(32), OperatorID: plain(64), Reason: markup(4 * 500),
 			Collected: true, InputTokens: math.MaxInt, OutputTokens: math.MaxInt, CacheReadTokens: math.MaxInt,
 			CacheWriteTokens: math.MaxInt, SpendGap: types.SpendUnknown},
-		// THE LONGEST TRACKER A WORK ITEM LIVES IN, `github` and `gitlab`.
-		WorkItem: &types.WorkItem{Backend: types.WorkGitHub, ID: plain(64), Key: plain(64),
-			Project: plain(64)},
+		// A CONNECTED APP'S ITEM, the widest: the longest name a connection has, and
+		// each word at its bound.
+		WorkItem: &types.WorkItem{Backend: types.WorkBackend(plain(module.MaxName)),
+			ID: plain(types.MaxAppItemBytes), Key: plain(types.MaxAppItemBytes),
+			Project: plain(types.MaxAppItemBytes)},
 		WroteKeys:       wroteKeys,
 		Answered:        handles(100),
 		AudienceHandles: handles(MaxAudienceHandles), AudienceFallback: true, Requester: plain(64),

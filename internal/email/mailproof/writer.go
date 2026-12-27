@@ -63,7 +63,7 @@ var written = regexp.MustCompile(atom + `(?:\.` + atom + `)*@(?:[0-9A-Za-z]` + l
 
 const (
 	atom  = `[0-9A-Za-z!#$%&'*+/=?^_\x60{|}~-]+`
-	label = `(?:[0-9A-Za-z-]*[0-9A-Za-z])?` // behind its first letter or digit
+	label = `(?:[0-9A-Za-z-]{0,61}[0-9A-Za-z])?` // behind its first letter or digit, 63 in all
 )
 
 // another is the first address in texts that is not the writer's, wherever it is written
@@ -77,9 +77,12 @@ func another(writer mailtext.Address, texts ...string) mailtext.Address {
 				continue
 			}
 			// A sign ahead of it may belong to it, and so may a quote or a bracket that
-			// somebody put around it.
-			bare := strings.TrimLeftFunc(word, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
-			if a, err := mailtext.ParseAddress(bare); err == nil && a.Key() != writer.Key() {
+			// somebody put around it. Where more has grown onto it than an address can
+			// hold, it is as much as one can.
+			word = word[max(strings.IndexByte(word, '@')-mailtext.MaxLocal, 0):]
+			word = strings.TrimLeftFunc(word, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+			word = written.FindString(word[:min(len(word), maxName)])
+			if a, err := mailtext.ParseAddress(word); err == nil && a.Key() != writer.Key() {
 				return a
 			}
 		}

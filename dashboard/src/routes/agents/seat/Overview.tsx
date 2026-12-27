@@ -126,7 +126,7 @@ import { WORKLET, WITHHELD_WHY, needsWords } from "~/lib/access.ts";
 import { RunQuestionNotice } from "~/components/RunQuestion.tsx";
 import { GrantRequired } from "~/app/frame/GrantRequired.tsx";
 import { ModelChain, YourAccount } from "./shared.tsx";
-import { answersAddress, detailItem, itemAddress, itemPath, turnItem } from "~/lib/work.ts";
+import { answersAddress, detailItem, itemAddress, itemPath, turnAddress } from "~/lib/work.ts";
 import { ago } from "~/lib/ago.ts";
 
 /** The window the tiles count: a week of company days, and the week before. */
@@ -386,9 +386,9 @@ function CurrentTurn({
   const turnId = turnIdOf(agent);
   const ref = call?.work_item?.key ? call.work_item : (turn?.work_item ?? null);
   const key = ref?.key ?? "";
-  // ASKED FOR BY ITS ADDRESS, shown by its key ([turnItem]): a key another
+  // ASKED FOR BY ITS ADDRESS, shown by its key ([turnAddress]): a key another
   // task claimed first would answer about the claimant.
-  const asked = ref && key ? itemAddress(turnItem(ref)) : "";
+  const asked = key ? turnAddress(ref) : "";
   const onTurn = turnId !== "" && !!agent;
   // WHICH TURN ON THE TASK, from the task's own turn list — the same reading
   // the seat's peek makes.
@@ -462,7 +462,8 @@ function CurrentTurn({
   const answered = task && answersAddress(asked, task.id, task.key) ? item.data : null;
   const title = answered?.task.title;
   // OPENED BY THE ADDRESS THE ANSWER GIVES, which is the key unless another
-  // task claimed it; until then by the address it was asked for by.
+  // task claimed it; until then by the address it was asked for by. Another
+  // tracker's item has none, and is named alone.
   const opens = answered ? itemAddress(detailItem(answered)) : asked;
   // ON A PHONE THE ROUND IS SAID BESIDE THE STEPS rather than inside one:
   // "Execute · round 7 of 25" left the row no room for Review, which wrapped
@@ -494,9 +495,13 @@ function CurrentTurn({
               title={`${ordinal ? `Turn ${ordinal} on ` : "On "}${key}${title ? ` · ${title}` : ""}`}
             >
               {ordinal ? `Turn ${ordinal} on ` : "On "}
-              <a className="work-key mono" href={href(["worklet", opens])}>
-                {key}
-              </a>
+              {opens ? (
+                <a className="work-key mono" href={href(["worklet", opens])}>
+                  {key}
+                </a>
+              ) : (
+                <span className="work-key mono">{key}</span>
+              )}
               {title && ` · ${title}`}
             </span>
           ) : undefined

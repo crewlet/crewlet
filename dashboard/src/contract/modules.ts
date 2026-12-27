@@ -7,6 +7,8 @@
  * `TestThePageReadsWhatTheRoutesSend` in `internal/api/modulesapi`.
  */
 
+import type { VendorTextPart } from "./vendortext.ts";
+
 /** Where the Integrations page lists a module (`module.Categories`). */
 export type ModuleCategory =
   | "chat"
@@ -31,6 +33,15 @@ interface ModuleSecret {
   label: string;
   /** One for each agent, and false for one of the company's. */
   agents: boolean;
+}
+
+/** The account each person of the company has at the app, which their seat then says. */
+export interface ModulePeople {
+  label: string;
+  /** How a person finds theirs. */
+  hint: VendorTextPart[];
+  /** What agents write to name a person, `{id}` the account. Empty for no way to. */
+  mention: string;
 }
 
 /** One thing that wakes agents: what happened, and what else each reads with it. */
@@ -76,6 +87,8 @@ export interface ModuleAsks {
   /** The hosts of the vendor's pages people are sent to. Nothing is sent there. */
   links: string[];
   secrets: ModuleSecret[];
+  /** What each person is asked for, null for nothing. */
+  people: ModulePeople | null;
   box: string[];
   events: ModuleEvent[];
   tools: ModuleTool[];
@@ -88,6 +101,8 @@ export interface ModuleAsks {
   program: boolean;
   /** The program makes each agent an account of its own there, changes it and takes it away. */
   accounts: boolean;
+  /** What an agent signs in with is ended there once it is turned off or gets another. */
+  ends: boolean;
 }
 
 /** One version of a module, and how the settings name it. */

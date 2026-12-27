@@ -61,7 +61,7 @@ function heldRun(over: Partial<ExecutorRow> = {}): ExecutorRow {
     started_at: "2026-11-01T11:30:00Z",
     updated_at: "2026-11-01T11:50:00Z",
     answerable_in_chat: false,
-    work_item: { backend: "worklet", id: "w-1", key: "ENG-7", project: "ENG" },
+    work_item: { backend: "native", id: "w-1", key: "ENG-7", project: "ENG" },
     held_call: {
       id: "0190f3a8-0000-7000-8000-000000000001",
       server: "tracker",
@@ -97,17 +97,24 @@ const sent = (answer: string, outcome: "pending" | "unknown" = "pending"): McpAp
 /** The row's answered line, where the answer says what it did; null while it waits. */
 const answeredLine = () => document.querySelector(".decision-answered");
 
+/** What a client answers to the read of a task. */
+type TaskRead = (params: unknown) => unknown;
+
 /**
  * A connected client read as an admin the engine lets answer a run: who may
  * answer a held call is the seat's rule (`useAnswerHold`), so a reader nobody
  * has said anything about yet is shown its answers held.
  */
-function Answering({ children }: { children: ReactNode }) {
+function Answering({ children, task = () => ({}) }: { children: ReactNode; task?: TaskRead }) {
   const store = new Store();
   store.applyHealth(healthFrame({ nodes: 1 }));
   const socket = {
-    query: async (what: string) =>
-      what === "viewer" ? { ...ADMIN_VIEWER, acts: ["answer_executor"] } : {},
+    query: async (what: string, params: unknown) =>
+      what === "viewer"
+        ? { ...ADMIN_VIEWER, acts: ["answer_executor", "update_work_item"] }
+        : what === "work_item"
+          ? task(params)
+          : {},
     focus: () => {},
   };
   return (
@@ -215,6 +222,58 @@ test("every decision row draws a filled first answer and outlined others", async
   cleanup();
   await mount(heldRun({ held_call: undefined, question: "Which region?" }));
   expect(variants()).toEqual([["primary", true]]);
+});
+
+// ANOTHER TRACKER'S ITEM IS NAMED AND OPENS NOTHING, on a held call and on a question
+// alike: Worklet may have a task of the same key. Mutation: link it by its key, and
+// this fails.
+test("a run's task is a link to it by its id, and another tracker's item is none", async () => {
+  for (const held_call of [heldRun().held_call, undefined]) {
+    await mount(heldRun({ held_call }));
+    expect(screen.getByText("ENG-7").closest("a")?.getAttribute("href")).toBe("#/worklet/w-1");
+    cleanup();
+    await mount(
+      heldRun({
+        held_call,
+        work_item: { backend: "jira", id: "10042", key: "ENG-7", project: "ENG" },
+      }),
+    );
+    expect(screen.getByText("ENG-7").closest("a")).toBeNull();
+    cleanup();
+  }
+});
+
+// A STOPPED SEAT HANDS ON A TASK, AND NEVER ANOTHER TRACKER'S ITEM, whose key may be
+// a task's here. Mutation: read the item by its key whatever its tracker, and this
+// fails.
+test("a stopped seat's task is offered to reassign, and another tracker's item not", async () => {
+  const task = vi.fn<TaskRead>(() => ({
+    task: { id: "w-1", key: "ENG-7", version: 3, assignee: "swe" },
+  }));
+  const stopped = async (backend: string) => {
+    const work_item = { backend, id: "w-1", key: "ENG-7", project: "ENG" };
+    const row = { role: "Software Engineer", handle: "swe", turns: [{ work_item }] } as never;
+    render(
+      <Answering task={task}>
+        <ToastProvider>
+          <LayerHost>
+            <ul className="decision-list">
+              <DecisionRow subject={{ kind: "seat", seat: { row, window: undefined } }} now={NOW} />
+            </ul>
+          </LayerHost>
+        </ToastProvider>
+      </Answering>,
+    );
+    await afterMicrotasks();
+  };
+  await stopped("jira");
+  expect(screen.getByText("ENG-7").closest("a")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Reassign" })).toBeNull();
+  expect(task).not.toHaveBeenCalled();
+  cleanup();
+  await stopped("native");
+  expect(screen.getByRole("button", { name: "Reassign" })).toBeTruthy();
+  expect(task.mock.calls).toEqual([[{ id: "w-1" }]]);
 });
 
 test("a run parked on a plain question is no held call", () => {

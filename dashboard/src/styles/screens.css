@@ -7223,7 +7223,7 @@ ul.md-tasks > li > input[type="checkbox"] {
   color: var(--color-text-secondary);
   text-decoration: none;
 }
-.decision-key:hover,
+a.decision-key:hover,
 .home-feed-key:hover {
   text-decoration: underline;
 }

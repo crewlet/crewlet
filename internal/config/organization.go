@@ -37,6 +37,7 @@ func (c *Company) organization() (*org.Organization, *identityIndex) {
 		Policies:       append([]string(nil), c.Policies...),
 		TokenBudget:    c.TokenBudget.Ceilings(),
 		KnowledgeScope: append([]string(nil), c.Knowledge.KnowledgeScope...),
+		PeopleApps:     c.peopleApps(),
 	}
 	for i := range c.Roles {
 		seat := c.Roles[i].Seat()

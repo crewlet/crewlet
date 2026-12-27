@@ -151,8 +151,8 @@ identity: human leads are created without one, and the only identity written is
 the optional one you type for your own seat. A human seat with no contact
 identity is legitimate. On the engine's own chat an agent mentions a person by
 the seat's handle (a lead's roster gives each human report as `@handle`); on a
-company that talks on Slack, nothing addressed to the seat there
-reaches anybody, so the configuration warns about it at the seat's `contact`,
+company that talks on Slack, or on a connected chat app, nothing addressed to
+the seat there reaches anybody, so the configuration warns about it at the seat's `contact`,
 and the review lists that warning, until an id on that workspace is added.
 
 **A contact identity is where a message goes, never what a person may do.** A
@@ -598,7 +598,7 @@ The caution waits while the panel a create leaves is on screen, which says the s
 
 A name is prose, and two seats or units may share one. Every reference names a seat by its **handle** and a unit by its **key**, and the form asks for that address beside the name. It follows the name until you type one (handle: lowercase letters, digits and hyphens; unit key: starts with a letter, may hold underscores; at most 64 characters). It is never an address a seat or unit of the saved company or the draft holds, one this draft removes included, because a new seat under a removed seat's handle would be that seat again, sessions and mailbox included. A lead's draft avoids the rest of the company's addresses too, though it holds only their unit. The address is fixed once the draft is saved.
 
-A human seat's contact identity is optional: add it later in the seat's editor; without one the person is reached through the dashboard only. An agent seat is added with a profile icon: the form suggests the first Crewlet character no agent in the draft wears yet and the next colour round the six, and you can pick another before adding.
+A human seat's contact identity is optional, and any app that asks people for their account is offered: add it later in the seat's editor; without one the person is reached through the dashboard only. An agent seat is added with a profile icon: the form suggests the first Crewlet character no agent in the draft wears yet and the next colour round the six, and you can pick another before adding.
 
 **A new human seat is vacant until somebody is put on it**, which no save does: who holds a seat is the identity directory's, not the company document's. Once the save is applied, the seat's card in **Company › Org chart** reads **Open seat** to everybody. An administrator invites somebody onto it or creates a person on it from there, its peek, its page or the **Person** section of its editor's **Profile** tab ([Putting a person in the seat](../concepts/humans-in-the-org.md#putting-a-person-in-the-seat)). That section shows who holds the seat, by name, to everybody, with **Invite**, **Add person** and **Cancel invitation** for an administrator alone. Those gestures write the identity directory at once, about the seat the running company holds, so the draft's **Apply** and **Undo** reach none of them. A seat added in the draft is filled only once saved, since the directory knows only seats a saved revision declares.
 
@@ -669,7 +669,7 @@ Shown and not changed: each schedule's cron, timezone, runner and task, and the 
 | Goal, backstory, responsibilities | |
 | Behavioral guidelines | Agent seats. |
 | Manages | Seats and units. Seats this seat manages automatically as a unit's lead are listed apart, because the engine adds them whatever the list says. |
-| Contact identities, availability | Human seats. Contact identities are optional: a seat with none is reached through the dashboard only, and the configuration warns about it at the seat's `contact`. |
+| Contact identities, availability | Human seats. A connected [module](../getting-started/configuration.md#connecting-an-installed-module) that asks people for their account has a box of its own, in its own words, and an account at a connection that is gone stays until you clear it. Contact identities are optional: a seat with none is reached through the dashboard only, and the configuration warns about it at the seat's `contact`. |
 | Providers, in order | Agent seats. An ordered chain of the company's `providers.llm` keys, tried in the order shown; each chip moves earlier or later in place. A seat with none runs on the provider keyed `default`, else the first in the company's order. A per-phase mapping is shown and edited in the configuration document. |
 | Token ceilings: daily, weekly, monthly | Agent seats. One optional box per calendar window on the company's clock: empty is no ceiling on that window, and 0 is refused rather than read as unlimited. A turn runs only while every capped window has room, and the company's own `token_budget` applies on top. The check warns about a ceiling that can never refuse anything: a week at or above seven days of the daily one, a seat at or above the company. |
 | Schedules: enabled | Agent seats. |

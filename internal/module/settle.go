@@ -127,11 +127,20 @@ func (h *held) mayLack() bool {
 	return s != nil && (s.Only != nil || s.Optional && s.Kind != SettingToggle)
 }
 
-// hasFurther reports a choice whose options have a further value of that
-// name: every one, or some of them where the spot can do without.
+// parts are the values of a credential that is several, nil for any other.
+func (h *held) parts() []Kept {
+	if h.keep == nil || h.keep.Issued == nil {
+		return nil
+	}
+	return h.keep.Issued.Parts
+}
+
+// hasFurther reports a credential with a part of that name, or a choice whose
+// options have a further value of it: every one, or some of them where the spot
+// can do without.
 func (h *held) hasFurther(name string, some bool) bool {
 	if h.setting == nil || h.setting.Kind != SettingChoice {
-		return false
+		return slices.ContainsFunc(h.parts(), func(p Kept) bool { return p.Name == name })
 	}
 	has := 0
 	for _, o := range h.setting.Options {
@@ -162,6 +171,7 @@ func (r *reader) settle(d *Definition) {
 	if d.Agent != nil {
 		values[agentHalf] = r.declare(agentHalf, &d.Agent.Party)
 	}
+	r.levelPlaces = d.levelPlaces()
 	perAgent, byFile := map[string]bool{}, map[string]bool{}
 	for _, o := range r.outgoing {
 		byFile[o.as] = true
@@ -184,8 +194,10 @@ func (r *reader) settle(d *Definition) {
 	r.settleAtlas(d)
 	r.settleIssued(values)
 	r.settleWebhook(d, values)
+	r.settlePeople(d)
 	r.settleFills(d, values)
 	r.settleAccess(d.Agent)
+	r.settleRevoke(d, values)
 	for _, h := range []half{companyHalf, agentHalf} {
 		for _, v := range values[h] {
 			switch {
@@ -270,12 +282,17 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 			v = of[name]
 		}
 	}
+	if v == nil && u.spot.shown && u.spot.half == agentHalf && scope == agentHalf.String() && slices.Contains(r.levelPlaces, name) {
+		return
+	}
 	if v == nil || isFurther && !v.hasFurther(further, u.spot.optional) {
 		u.at.fail("names {%s}, which nothing here fills%s", u.place, known(u, values))
 		return
 	}
 	v.used = true
 	switch {
+	case !isFurther && len(v.parts()) > 0:
+		u.at.fail("names {%s}, which is several values: name one, as {%s.%s}", u.place, u.place, v.parts()[0].Name)
 	case v.secret() && !u.spot.secrets:
 		u.at.fail("holds {%s}, a secret, where one may not stand: sign the request with an auth", u.place)
 	case v.secret() && u.spot.boxed && scope == companyHalf.String():
@@ -345,12 +362,18 @@ func known(u use, values map[half]map[string]*held) string {
 			if v.secret() && !u.spot.secrets {
 				continue
 			}
-			names = append(names, h.String()+"."+name)
+			own := h.String() + "." + name
+			for _, p := range v.parts() {
+				names = append(names, own+"."+p.Name)
+			}
+			if len(v.parts()) == 0 {
+				names = append(names, own)
+			}
 			if v.setting == nil || len(v.setting.Options) == 0 {
 				continue
 			}
 			for _, w := range v.setting.Options[0].With {
-				names = append(names, h.String()+"."+name+"."+w.Name)
+				names = append(names, own+"."+w.Name)
 			}
 		}
 	}
@@ -500,7 +523,7 @@ func (r *reader) settleIssued(values map[half]map[string]*held) {
 	needs := map[string][]string{} // an auth, and the values that sign it
 	for _, u := range r.uses {
 		if u.spot.auth != "" {
-			needs[u.spot.auth] = append(needs[u.spot.auth], u.place)
+			needs[u.spot.auth] = append(needs[u.spot.auth], valuePlace(u.place))
 		}
 	}
 	for h, of := range values {
@@ -534,8 +557,43 @@ func (r *reader) settleIssued(values map[half]map[string]*held) {
 	}
 }
 
+// settleRevoke holds the end of what an agent signs in with to what there is to end.
+func (r *reader) settleRevoke(d *Definition, values map[half]map[string]*held) {
+	if !d.Revokes() {
+		return
+	}
+	own := false
+	for _, a := range d.Auths {
+		if a.Name != d.Agent.Revoke.As {
+			continue
+		}
+		for _, place := range a.Places() {
+			scope, name, _ := strings.Cut(valuePlace(place), ".")
+			v := values[agentHalf][name]
+			switch {
+			case scope != agentHalf.String() || v == nil || !v.secret():
+			case v.setting == nil:
+				r.revoke.fail("goes out as %q, which signs with %s, and only what a person pasted is ended", a.Name, place)
+			default:
+				own = true
+			}
+		}
+	}
+	switch {
+	case d.Makes():
+		r.revoke.fail("is for what a person pasted, and the program makes it here: it is asked for the change revoke")
+	case !d.Agent.Revoke.Writes:
+		r.revoke.fail("only reads, and ends nothing")
+	case !own:
+		r.revoke.fail("signs with no secret of the agent's, so it can't say which one to end: name an auth with as that has it")
+	}
+	if v := values[agentHalf][RetiredField]; v != nil {
+		v.at.fail("is what the engine calls a secret that revoke still has to end: choose another name")
+	}
+}
+
 func (r *reader) settleWebhook(d *Definition, values map[half]map[string]*held) {
-	if len(r.accounts) > 0 && (!d.Looks() && (d.Agent == nil || d.Agent.Check == nil || d.Agent.Check.Account == nil)) {
+	if len(r.accounts) > 0 && !d.SaysWho() {
 		r.accounts[0].fail("names an account, and nothing says which one is an agent's: agent.check needs account")
 	}
 	if len(r.accounts) > 0 && d.SharedAccounts() {
@@ -566,7 +624,7 @@ func (r *reader) settleWebhook(d *Definition, values map[half]map[string]*held) 
 		return
 	}
 	proof := at{r: r, node: &yaml.Node{Line: r.proof.node.Line}, path: r.proof.path}
-	scope, name, _ := strings.Cut(place, ".")
+	scope, name, _ := strings.Cut(valuePlace(place), ".")
 	of := d.Webhook.Address.half()
 	v := values[of][name]
 	switch {
@@ -574,6 +632,8 @@ func (r *reader) settleWebhook(d *Definition, values map[half]map[string]*held) 
 		proof.fail("is proven with {%s}, and an address per %s with a secret of the %s's own", place, of, of)
 	case v != nil && !v.secret():
 		proof.fail("is proven with {%s}, which is no secret", place)
+	case v != nil && v.keep != nil && v.keep.Issued != nil:
+		proof.fail("is proven with {%s}, which ends and is fetched again: a webhook's secret is one that stays", place)
 	}
 }
 

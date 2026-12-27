@@ -20,8 +20,8 @@ type Envelope struct {
 
 // Check finds out who wrote message, which is as it came over SMTP, and what proves it. It
 // asks dns at most [MaxQuestions] questions, one after another, and none once ctx has
-// ended. Its only error is that of ctx, where nobody can tell for want of the rest: a yes
-// or a no that is there by then is one whatever the rest would say. All else, a broken
+// ended. Its only error is that of ctx, where that ended before anybody could tell. A yes or
+// a no that is there by then stands, since no answer could undo it. All else, a broken
 // message and a silent DNS server among it, is in the result.
 //
 // Its time grows with the length of message, which the caller holds to a limit.

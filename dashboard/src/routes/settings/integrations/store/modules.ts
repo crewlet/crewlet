@@ -15,10 +15,12 @@ import type {
   StoreAnswer,
 } from "~/contract/modules.ts";
 import type { CompanyDocument } from "~/protocol/types.ts";
+import { moduleConnections } from "~/lib/connectedApps.ts";
 import { agentRoles } from "~/lib/modelUses.ts";
 import { rest } from "~/protocol/rest.ts";
 import { useRest, type RestResult } from "~/lib/useRest.ts";
 import type { SettingChange } from "~/lib/useSettingWrite.ts";
+import { useViewer } from "~/lib/viewer.ts";
 import { href } from "~/app/router.tsx";
 
 /** The store's own segment under Integrations, which no module may be named. */
@@ -40,6 +42,18 @@ export function useInstalled(asked: boolean): RestResult<ModulesAnswer> {
     async (signal) => (await rest.get("/modules", signal)) as ModulesAnswer,
     { refetchOnFocus: true },
   );
+}
+
+/**
+ * The installed modules, for a screen that names what `company` is connected to:
+ * undefined until they are read, for a reader who may not read them and for a
+ * company with no connection to one.
+ */
+export function useConnectedModules(
+  company: CompanyDocument | null | undefined,
+): ModuleRow[] | undefined {
+  const viewer = useViewer();
+  return useInstalled(viewer.admin && moduleConnections(company).length > 0).data?.modules;
 }
 
 /** What the store offers. */

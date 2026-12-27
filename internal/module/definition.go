@@ -42,6 +42,11 @@ type Definition struct {
 
 	Company Party
 	Agent   *Agent
+
+	// People is how the vendor knows the company's people, nil for a module that
+	// has no use for it.
+	People *People
+
 	Auths   []Auth
 	Answers Answers
 	Webhook *Webhook
@@ -173,6 +178,7 @@ func (a at) definition() *Definition {
 		},
 		"company": func(v at) { v.object(v.partyKeys(&d.Company, companyHalf)) },
 		"agent":   func(v at) { d.Agent = v.agent() },
+		"people":  func(v at) { d.People = v.people() },
 		"auth": func(v at) {
 			v.named(maxAuths, func(name string, v at) { d.Auths = append(d.Auths, v.auth(name)); v.r.auths = append(v.r.auths, v) })
 		},

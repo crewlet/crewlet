@@ -44,6 +44,20 @@ func TestTheDashboardDeclaresExactlyTheHealthTheEngineReports(t *testing.T) {
 	}
 }
 
+// wireFields is typ's fields as encoding/json sends them: an untagged embedded struct is no key, its own fields are.
+// Not [reflect.VisibleFields], which goes by Go's names: a type embedded there hides a field of its own of that name.
+func wireFields(typ reflect.Type) []reflect.StructField {
+	var out []reflect.StructField
+	for field := range typ.Fields() {
+		if field.Anonymous && field.Tag.Get("json") == "" {
+			out = append(out, wireFields(field.Type)...)
+			continue
+		}
+		out = append(out, field)
+	}
+	return out
+}
+
 // heldBothWays compares one Go struct's JSON tags with one declaration's
 // members, in both directions, with a floor so a gate that read nothing off
 // either side cannot pass as agreement.
@@ -59,11 +73,9 @@ func heldBothWays(t *testing.T, declaration string, typ reflect.Type, floor int)
 	}
 
 	sent := map[string]bool{} // tag → omitted when empty
-	for _, field := range reflect.VisibleFields(typ) {
-		tag := field.Tag.Get("json")
-		name, opts, _ := strings.Cut(tag, ",")
-		// An untagged embedded struct is no key: its own fields are, which are visible here.
-		if name == "-" || !field.IsExported() || field.Anonymous && tag == "" {
+	for _, field := range wireFields(typ) {
+		name, opts, _ := strings.Cut(field.Tag.Get("json"), ",")
+		if name == "-" || !field.IsExported() {
 			continue
 		}
 		if name == "" {

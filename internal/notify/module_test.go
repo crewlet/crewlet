@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/queue"
 )
@@ -59,6 +60,12 @@ func (m *moduleRig) Allow(ctx context.Context, bucket string, limit int, window 
 // The passages of the file given as pairs are replaced.
 func newModuleRig(t *testing.T, replace ...string) *moduleRig {
 	t.Helper()
+	return newModuleRigIn(t, company(), replace...)
+}
+
+// newModuleRigIn is the rig in the company o, connected to the module.
+func newModuleRigIn(t *testing.T, o *org.Organization, replace ...string) *moduleRig {
+	t.Helper()
 	raw, err := os.ReadFile("../module/testdata/tracker.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -73,9 +80,11 @@ func newModuleRig(t *testing.T, replace ...string) *moduleRig {
 	if err != nil {
 		t.Fatal(err)
 	}
+	o.PeopleApps = map[string]org.PeopleApp{"tracker": {Title: d.Title, IgnoreCase: d.People.IgnoreCase}}
+	o.Normalize()
 	m := &moduleRig{coord: coordmemory.NewFleet()}
 	parser, prompt, err := notify.NewModule(notify.ModuleOptions{
-		Connection: "tracker", Definition: d, Follows: m, Counter: m,
+		Connection: "tracker", Definition: d, Follows: m, Counter: m, Org: o,
 		Setting: func(_ context.Context, place string) (string, bool, error) {
 			return "engineering-lead", place == "company.triage", m.setting
 		},
@@ -87,12 +96,16 @@ func newModuleRig(t *testing.T, replace ...string) *moduleRig {
 	m.harness = newService(t, func(o *notify.Options, _ *harness) {
 		o.Parsers, o.Prompts = []notify.Parser{parser}, notify.NewPrompts(prompt)
 	})
-	m.reg.SetAccounts(notify.Accounts{"tracker": {
-		"backend-engineer": {IDs: []string{"u-ana", "ana"}, Name: "ana"},
-		"engineering-lead": {IDs: []string{"u-lee", "lee"}, Name: "lee"},
-	}})
+	m.reg = notify.NewRegistry(o, nil)
+	m.reg.ReconcileHumanContacts(o, env(nil), notify.Standing{})
+	m.reg.SetAccounts(trackerAccounts)
 	return m
 }
+
+var trackerAccounts = notify.Accounts{"tracker": {
+	"backend-engineer": {IDs: []string{"u-ana", "ana"}, Name: "ana"},
+	"engineering-lead": {IDs: []string{"u-lee", "lee"}, Name: "lee"},
+}}
 
 // send hands the service one delivery and answers whom it woke.
 func (m *moduleRig) send(t *testing.T, body string) (map[string]*types.ExternalNotification, queue.Result) {

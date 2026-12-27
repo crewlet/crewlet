@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/vendortext"
 )
 
 // Asks is what one version of a module asks for.
@@ -32,6 +33,9 @@ type Asks struct {
 	Links []string `json:"links"`
 
 	Secrets []Secret `json:"secrets"`
+
+	// People is what each of the company's people is asked for, null for nothing.
+	People *People `json:"people"`
 
 	// Box is the variables and files each agent's box gets.
 	Box []string `json:"box"`
@@ -64,6 +68,10 @@ type Asks struct {
 	// the vendor, changes what the account may do and takes it away again.
 	Accounts bool `json:"accounts"`
 
+	// Ends is whether what an agent signs in with is ended at the vendor once the agent is
+	// turned off or gets another: it then works nowhere, also where a person uses it too.
+	Ends bool `json:"ends"`
+
 	// levels are what an agent may be given there, least first: whether an update
 	// gives a tool to more agents is read in the order they had before it.
 	levels []string
@@ -76,6 +84,18 @@ type Secret struct {
 	Label string `json:"label"`
 	// Agents is one for each agent, and false for one of the company's.
 	Agents bool `json:"agents"`
+}
+
+// People is the account a person has at the vendor, which their seat then says and
+// agents read.
+type People struct {
+	// Label is what the vendor calls it, and Hint how a person finds theirs.
+	Label string          `json:"label"`
+	Hint  vendortext.Text `json:"hint"`
+
+	// Mention is what agents are told to write to name a person, `{id}` being the
+	// account, and empty where they are told of no way.
+	Mention string `json:"mention"`
 }
 
 // Event is one thing that wakes agents.
@@ -187,6 +207,10 @@ func Of(d *module.Definition) Asks {
 			a.Servers = append(a.Servers, s.Name)
 		}
 		a.Accounts = d.Agent.Access != nil && d.Agent.Access.By == module.ByProgram
+		a.Ends = d.Revokes()
+	}
+	if p := d.People; p != nil {
+		a.People = &People{Label: p.Label, Hint: append(vendortext.Text{}, p.Hint...), Mention: p.Mention.String()}
 	}
 	if d.Webhook != nil {
 		for _, e := range d.Webhook.Events {
@@ -229,7 +253,7 @@ func eventOf(e module.Event) Event {
 			out.Told = append(out.Told, f.Because)
 		}
 		way, _ := json.Marshal([]any{when, f.Account.String(), f.Mention.String(), f.As.String(), f.Except.String(),
-			f.Agent.String(), f.Followers, f.Addressee, f.Otherwise}) // Words and flags always encode.
+			f.Project.String(), f.Space.String(), f.Agent.String(), f.Followers, f.Addressee, f.Otherwise}) // Words and flags always encode.
 		sum := sha256.Sum256(way)
 		out.Wakes = append(out.Wakes, hex.EncodeToString(sum[:8]))
 	}
@@ -243,8 +267,13 @@ func eventOf(e module.Event) Event {
 // an agent only towards what was agreed to, and a question at every new wording
 // teaches people to answer without reading it.
 func (a Asks) Beyond(before Asks) Asks {
+	people := a.People
+	if before.People != nil {
+		people = nil
+	}
 	// EVERY LIST IS ONE, never null: a page draws each without asking first.
 	return Asks{
+		People:  people,
 		Hosts:   without(a.Hosts, before.Hosts, itself),
 		Links:   without(a.Links, before.Links, itself),
 		Secrets: without(a.Secrets, before.Secrets, func(s Secret) string { return fmt.Sprint(s.Name, s.Agents) }),
@@ -262,12 +291,13 @@ func (a Asks) Beyond(before Asks) Asks {
 		// ANOTHER PROGRAM CAN DO WHAT THE LAST ONE COULD: send to its hosts.
 		Program:  a.Program && !before.Program,
 		Accounts: a.Accounts && !before.Accounts,
+		Ends:     a.Ends && !before.Ends,
 	}
 }
 
 // None reports that nothing is asked for.
 func (a Asks) None() bool {
-	return !a.Program && !a.Accounts && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
+	return !a.Program && !a.Accounts && !a.Ends && a.People == nil && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
 		len(a.Servers) == 0
 }
 
@@ -298,9 +328,11 @@ func newEvents(all, known []Event) []Event {
 	return out
 }
 
-// Rewording is one tool, check or event whose words an update changes.
+// Rewording is one tool, check or event whose words an update changes, or the way
+// agents name a person.
 type Rewording struct {
-	// Of is the tool's or the check's name, or what happened as the update says it.
+	// Of is the tool's or the check's name, what happened as the update says it, or
+	// what a person's account is called.
 	Of  string   `json:"of"`
 	Was []string `json:"was"`
 	Now []string `json:"now"`
@@ -322,6 +354,9 @@ func (a Asks) Reworded(before Asks) []Rewording {
 			out = append(out, Rewording{Of: c.Name, Was: before.Checks[i].words(), Now: c.words()})
 		}
 	}
+	if a.People != nil && before.People != nil && a.People.Mention != before.People.Mention {
+		out = append(out, Rewording{Of: a.People.Label, Was: before.People.words(), Now: a.People.words()})
+	}
 	for _, e := range a.Events {
 		i := slices.IndexFunc(before.Events, func(b Event) bool {
 			return slices.ContainsFunc(b.Wakes, func(w string) bool { return slices.Contains(e.Wakes, w) })
@@ -340,6 +375,11 @@ func (a Asks) Reworded(before Asks) []Rewording {
 // words are the author's words of c that somebody reads.
 func (c Check) words() []string {
 	return slices.DeleteFunc([]string{c.About, c.Said}, func(s string) bool { return s == "" })
+}
+
+// words are the author's words of p that agents read.
+func (p People) words() []string {
+	return slices.DeleteFunc([]string{p.Mention}, func(s string) bool { return s == "" })
 }
 
 func secrets(p module.Party, agents bool) []Secret {

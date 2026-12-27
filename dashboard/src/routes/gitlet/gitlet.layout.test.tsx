@@ -1189,7 +1189,7 @@ function carded(number: number, title = `Change ${number}`): CodeChangeSummary {
     source_ref: `refs/heads/feature/${"stream-".repeat(number % 3)}shell`,
     revision: 3,
     open_findings: number % 2,
-    work_item: { backend: "worklet", id: `t-${number}`, key: `ENG-${number}` },
+    work_item: { backend: "native", id: `t-${number}`, key: `ENG-${number}` },
     readiness: {
       met: 2,
       total: 3,

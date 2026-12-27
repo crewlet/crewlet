@@ -88,7 +88,7 @@ func (m Method) Why() string {
 	case MethodExactHandle:
 		return "handle matches exactly"
 	case MethodExternalID:
-		return "chat id matches exactly"
+		return "account id matches exactly"
 	case MethodExactName:
 		return "name matches exactly"
 	case MethodExactTitle:
@@ -116,6 +116,16 @@ func (m Method) Label() string {
 	return ""
 }
 
+// Account is one account a seat has elsewhere.
+type Account struct {
+	// At is where: a transport (slack, jira, confluence) or a connection's name.
+	At string
+	ID string
+
+	// Mention is how to name its owner there, empty where nothing says how.
+	Mention string
+}
+
 // Seat is one addressable party in the corpus: an agent or a human.
 type Seat struct {
 	Handle string
@@ -126,9 +136,8 @@ type Seat struct {
 	// Kind is "agent" or "human". A human is addressable and never
 	// spawned, and the difference changes how an agent may reach them.
 	Kind string
-	// External maps a transport to this seat's id there (slack, jira,
-	// confluence), for the exact-id tier.
-	External map[string]string
+	// External are the seat's accounts elsewhere, for the exact-id tier.
+	External []Account
 
 	// Withheld marks a human seat whose contact identities the identity
 	// directory withholds — its holder suspended, retired or removed. Its
@@ -199,11 +208,8 @@ func Resolve(query string, seats []Seat) []Candidate {
 		}
 	}
 	for _, e := range corpus {
-		for _, id := range e.seat.External {
-			if id != "" && id == query {
-				add(e, MethodExternalID, 1)
-				break
-			}
+		if slices.ContainsFunc(e.seat.External, func(a Account) bool { return a.ID != "" && a.ID == query }) {
+			add(e, MethodExternalID, 1)
 		}
 	}
 	for _, e := range corpus {

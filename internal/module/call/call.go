@@ -62,6 +62,11 @@ type Options struct {
 	// empty. It is asked for every request, so a key replaced counts at once.
 	Stored func(ctx context.Context, agent, place string) (any, bool, error)
 
+	// NotYet reports whether a vendor's no to a credential for agent says nothing yet:
+	// a change of what it may do is still being applied there, or it never got in. Nil
+	// where nobody can tell, and a no is then a no.
+	NotYet func(ctx context.Context, agent string) (bool, error)
+
 	// HTTP takes the place of the engine's own clients, for a test that
 	// brings its vendor.
 	HTTP *http.Client
@@ -72,6 +77,7 @@ type Caller struct {
 	def        *module.Definition
 	connection string
 	stored     func(ctx context.Context, agent, place string) (any, bool, error)
+	notYet     func(ctx context.Context, agent string) (bool, error)
 	auths      map[string]*module.Auth
 
 	// public reaches public addresses alone, for a host the definition
@@ -94,7 +100,7 @@ func New(o Options) (*Caller, error) {
 		return nil, errors.New("call: a caller needs a definition, the connection's name and what is stored for it")
 	}
 	c := &Caller{
-		def: o.Definition, connection: o.Connection, stored: o.Stored, auths: map[string]*module.Auth{},
+		def: o.Definition, connection: o.Connection, stored: o.Stored, notYet: o.NotYet, auths: map[string]*module.Auth{},
 		public: unfollowed(httpx.Guarded(Timeout)), given: unfollowed(httpx.Client(Timeout)),
 		limit: httpx.VendorRateLimit(), now: time.Now, pause: httpx.Sleep,
 		held: map[string]time.Time{},
@@ -128,6 +134,16 @@ type For struct {
 	// brought is what stands before the stored value in a place
 	// ([Passed.Brought]).
 	brought func(place string) (string, bool)
+}
+
+// Signing is f with values standing in their places (`agent.token`) before what is stored
+// there: what somebody signed in with before.
+func (f For) Signing(values map[string]string) For {
+	f.brought = func(place string) (string, bool) {
+		v, there := values[place]
+		return v, there
+	}
+	return f
 }
 
 // Send sends r and answers a yes. Anything else is an [Error], or, where a
@@ -290,6 +306,7 @@ func (c *Caller) read(ctx context.Context, p *prepared) (*Answer, *Error) {
 		return answer, nil
 	}
 	failed.Outcome, failed.Says = answer.Outcome, c.says(resp, doc, text)
+	failed.page = httpx.IsPage(resp.Header.Get("Content-Type"), text)
 	switch failed.Outcome {
 	case module.Down:
 		failed.Unsure = p.writes
