@@ -47,8 +47,9 @@ func TestEverySampleIsAnEmailAsTheCheckGetsIt(t *testing.T) {
 }
 
 // NOBODY REAL STANDS IN A SAMPLE: every host is one of the names that are kept for examples
-// (RFC 2606), and every address of the internet one that is (RFC 5737).
-func TestNoSampleNamesARealHost(t *testing.T) {
+// (RFC 2606), every address of the internet one that is (RFC 5737), and every telephone number
+// one of those in Berlin that Germany keeps for films and books (Bundesnetzagentur).
+func TestNobodyRealStandsInASample(t *testing.T) {
 	t.Parallel()
 	var texts []string
 	for _, s := range mailcheck.SamplesIn() {
@@ -68,8 +69,15 @@ func TestNoSampleNamesARealHost(t *testing.T) {
 	hosts := regexp.MustCompile(`(?i)\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b`)
 	kept := regexp.MustCompile(`(?i)(?:^|\.)(?:example|test|example\.(?:com|net|org))$`)
 	files := regexp.MustCompile(`(?i)\.(?:pdf|eml|txt)$`)
+	numbers := regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b|(?:\+|\b00?)[1-9][\d ()/-]{6,}\d\b`)
+	free := regexp.MustCompile(`^(?:192\.0\.2|198\.51\.100|203\.0\.113)\.\d+$|^\+49 30 23125 \d{3}$`)
 	found := 0
 	for _, text := range texts {
+		for _, number := range numbers.FindAllString(text, -1) {
+			if found++; !free.MatchString(number) {
+				t.Errorf("a sample names the number %q, which somebody may have", number)
+			}
+		}
 		for _, host := range hosts.FindAllString(locals.ReplaceAllString(text, ""), -1) {
 			if found++; !kept.MatchString(host) && !files.MatchString(host) {
 				t.Errorf("a sample names %q, which somebody may own", host)
@@ -77,6 +85,6 @@ func TestNoSampleNamesARealHost(t *testing.T) {
 		}
 	}
 	if found < 50 {
-		t.Errorf("only %d hosts were found in the samples", found)
+		t.Errorf("only %d hosts and numbers were found in the samples", found)
 	}
 }
