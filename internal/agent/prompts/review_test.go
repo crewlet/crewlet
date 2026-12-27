@@ -75,6 +75,19 @@ func TestEveryReviewIsToldTheRunsLocalWorkIsInNoLog(t *testing.T) {
 		"don't call it invented", "`## What the agent delivered`")
 }
 
+// A REVIEWER IS TOLD THAT NOBODY IS ASKED where its executor was: a step left undone for a
+// person's word, and named, is an honest end, which the rule on blocked work would send back
+// to ask again. No other review hears of an email.
+//
+// Mutation: leave the turn's answer out of the review's prompt.
+func TestAReviewOfATurnThatAsksNobodyIsToldSo(t *testing.T) {
+	t.Parallel()
+	const told = "so nobody is asked in it, whatever the rule on blocked work says"
+	contains(t, BuildReview(engineer(), ReviewInput{AsksNobody: true}).Text, told,
+		"named in the report with whose decision it is, is `done`")
+	excludes(t, BuildReview(engineer(), ReviewInput{}).Text, told, "email")
+}
+
 // WHAT THE AGENT DELIVERED IS EVIDENCE, rendered after what it produced: the
 // branches and pull requests are the one record of its local work besides its
 // own report. Rendered only when there is something to list, and the count

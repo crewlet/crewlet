@@ -69,10 +69,10 @@ func TestARoutingBesideAPersonsActCarriesNobody(t *testing.T) {
 		actor    string
 		kind     PartyKind
 		mentions []string
-		// workingFor is handed beside the actor, enqueuedFor as an entry's
+		// workingFor is handed beside the actor, madeFor as an entry's
 		// enqueue carrier.
-		workingFor, enqueuedFor *types.WorkingFor
-		want                    *types.WorkingFor
+		workingFor, madeFor *types.WorkingFor
+		want                *types.WorkingFor
 	}{
 		{"beside dev's act, telling reader", "dev", PartyAgent, []string{"reader"}, founder, nil, founder},
 		{"beside founder's own act, telling reader", "founder", PartyPerson, []string{"reader"}, founder, nil,
@@ -86,7 +86,7 @@ func TestARoutingBesideAPersonsActCarriesNobody(t *testing.T) {
 			nil},
 	} {
 		r, err := routingFor(t.Context(), nil, concerning{repoName: "web", change: row, actor: tc.actor,
-			actorKind: tc.kind, workingFor: tc.workingFor, enqueuedFor: tc.enqueuedFor, roster: seatChart{},
+			actorKind: tc.kind, workingFor: tc.workingFor, madeFor: tc.madeFor, roster: seatChart{},
 			mentions: tc.mentions})
 		switch {
 		case err != nil:
