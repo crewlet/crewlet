@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 	"unsafe"
@@ -36,6 +37,27 @@ func (t targets) secret() string  { return filepath.Join(t.Dir, "secret") }
 func (t targets) long() string    { return filepath.Join(t.Dir, "long") }
 func (t targets) program() string { return filepath.Join(t.Dir, "program") }
 
+// laid is what the name of every folder begins with that [lay] makes.
+const laid = "crewlet-walled-"
+
+// sweeping is done at an engine's first start alone: what is swept is of engines before it,
+// and a crowded folder takes 20 ms to look through.
+var sweeping sync.Once
+
+// sweep takes away what engines left in the folder temp that were killed in the middle of a
+// start. That takes seconds, so what has been there for an hour is nobody's any more.
+func sweep(temp string) {
+	there, _ := os.ReadDir(temp)
+	for _, e := range there {
+		if !strings.HasPrefix(e.Name(), laid) {
+			continue
+		}
+		if is, err := e.Info(); err == nil && time.Since(is.ModTime()) > time.Hour {
+			_ = os.RemoveAll(filepath.Join(temp, e.Name()))
+		}
+	}
+}
+
 // lay makes the targets, and what takes them away again.
 func lay(ctx context.Context) (t targets, clear func(), err error) {
 	var made []func()
@@ -56,7 +78,8 @@ func lay(ctx context.Context) (t targets, clear func(), err error) {
 	if err != nil {
 		return t, clear, err
 	}
-	if t.Dir, err = os.MkdirTemp(temp, "crewlet-walled-"); err != nil {
+	sweeping.Do(func() { sweep(temp) })
+	if t.Dir, err = os.MkdirTemp(temp, laid); err != nil {
 		return t, clear, err
 	}
 	made = append(made, func() { _ = os.RemoveAll(t.Dir) })

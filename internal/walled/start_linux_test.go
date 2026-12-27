@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -71,6 +72,13 @@ func init() {
 	}
 	standIns["contained"], standIns["without Landlock"] = contained, withoutLandlock
 	standIns["ends threads"], standIns["first thread"] = endsThreads, firstThread
+	standIns["lays"] = func() {
+		if _, clear, err := lay(context.Background()); err != nil {
+			fmt.Println(err)
+		} else {
+			clear()
+		}
+	}
 	standIns["strict"] = func() { _ = standard.run("strict", os.Args[2:], nil) }
 }
 
@@ -308,5 +316,37 @@ func TestAStartLeavesNothing(t *testing.T) {
 	begun(t, "many", Command{})
 	if left, err := os.ReadDir(os.Getenv("TMPDIR")); err != nil || len(left) > 0 {
 		t.Errorf("it left %v (%v)", left, err)
+	}
+}
+
+// WHAT AN ENGINE LEFT THAT WAS KILLED IN A START goes with a later one, and what another may
+// still be at stays.
+func TestWhatAKilledEngineLeft(t *testing.T) {
+	temp := t.TempDir()
+	t.Setenv("TMPDIR", temp)
+	want := map[string]bool{laid + "killed": false, laid + "at it": true, "of somebody else": true}
+	for name := range want {
+		dir := filepath.Join(temp, name)
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "secret"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		was := time.Now().Add(-2 * time.Hour)
+		if name == laid+"at it" {
+			was = time.Now().Add(-time.Minute)
+		}
+		if err := os.Chtimes(dir, was, was); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if said, err := exec.CommandContext(t.Context(), os.Args[0], "lays").CombinedOutput(); err != nil || len(said) > 0 {
+		t.Fatalf("a later engine came to %s (%v)", said, err)
+	}
+	for name, stays := range want {
+		if _, err := os.Stat(filepath.Join(temp, name)); (err == nil) != stays {
+			t.Errorf("the folder %q is still there: %t (%v)", name, !stays, err)
+		}
 	}
 }
