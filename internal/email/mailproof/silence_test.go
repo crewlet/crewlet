@@ -76,7 +76,7 @@ func TestSilenceNeverMakesAYesOrANo(t *testing.T) {
 			"PTR " + client: {"elsewhere.example.org.", "server.example.com."}}},
 		"two demands (RFC 7208 appendix A.4)": {from("ada@example.com"), letter, map[string][]string{
 			"TXT example.com":          {"v=spf1 -include:ip4._spf.%{d} -include:ptr._spf.%{d} +all"},
-			"TXT ip4._spf.example.com": {"v=spf1 -ip4:192.0.2.0/24 +all"},
+			"TXT ip4._spf.example.com": {"v=spf1 -ip4:93.184.215.0/24 +all"},
 			"TXT ptr._spf.example.com": {"v=spf1 -ptr:example.com +all"}, "PTR " + client: {"server.example.com."},
 		}},
 		"a server that says hello": {envelope(client, "mail.example.com", ""), letter, map[string][]string{"TXT mail.example.com": {"v=spf1 a -all"},

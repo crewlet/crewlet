@@ -59,9 +59,10 @@
 // that answer is missing too, such as whether the message still is the one that a key
 // signed. Silence never becomes a yes, also where a library would go on past it.
 //
-// A client address from inside a network is Unknown as well, before anything else is
-// looked at. It is not the other server's address but that of a load balancer or a proxy
-// on the way, so the mistake is on this side and no message should be lost for it.
+// A client address that is not one on the public internet ([httpx.Public]) is Unknown as
+// well, before anything else is looked at. It is not the other server's but that of a load
+// balancer or a proxy on the way, so the mistake is on this side and no message should be
+// lost for it.
 //
 // # What a stranger can make it cost
 //

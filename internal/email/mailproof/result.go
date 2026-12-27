@@ -110,9 +110,9 @@ const (
 	ReasonBrokenFrom Reason = "broken_from"
 	// ReasonSeveralWriters is a no: there is more than one address on the From line.
 	ReasonSeveralWriters Reason = "several_writers"
-	// ReasonPrivateClient is that nobody can tell: the client's address is from inside
-	// somebody's network, so what stands between it and the engine has put its own in
-	// place of the other server's.
+	// ReasonPrivateClient is that nobody can tell: the client's address is not one on the
+	// public internet, so what stands between it and the engine has put its own in place
+	// of the other server's.
 	ReasonPrivateClient Reason = "private_client"
 
 	// ReasonUnproven is a no: nothing proves anything.

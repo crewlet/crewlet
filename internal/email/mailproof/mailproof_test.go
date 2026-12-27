@@ -253,7 +253,7 @@ func TestANoticeIsProvenByTheNameOfItsServer(t *testing.T) {
 	if r := check(t, z, envelope(client, "mail.example.com", "bounce@example.net"), letter); r.Proven != mailproof.No || r.SPF.Domain != "example.net" {
 		t.Errorf("the server's name proved a message that has a return address: %+v", r)
 	}
-	for _, helo := range []string{"", "localhost", "[192.0.2.10]", "192.0.2.10", "mail.example.com evil", "mail.example.com."} {
+	for _, helo := range []string{"", "localhost", "[" + client + "]", client, "mail.example.com evil", "mail.example.com."} {
 		r := check(t, z, envelope(client, helo, ""), letter)
 		if want := (mailproof.Proof{Verdict: mailproof.VerdictNone, Aligned: mailproof.No}); r.SPF != want || r.Proven != mailproof.No {
 			t.Errorf("hello from %q: %+v", helo, r)
@@ -270,6 +270,8 @@ func TestAClientFromInsideANetworkIsNeitherProvenNorRefused(t *testing.T) {
 		"100.64.0.1", "100.127.255.255", // RFC 6598
 		"127.0.0.1", "::1", "169.254.1.1", "fe80::1", "fe80::1%eth0", "fc00::1", "fdff::1",
 		"::ffff:10.0.0.1", "::ffff:100.64.0.1", "0.0.0.0", "::", "224.0.0.1", "ff02::1", "255.255.255.255",
+		"64:ff9b::a00:5",         // 10.0.0.5 behind a translator
+		"192.0.2.1", "240.0.0.1", // for documentation, and for nothing yet
 	} {
 		for what, message := range map[string]string{"a proven message": signature{}.on(letter), "a broken one": "nonsense"} {
 			r := check(t, z, envelope(address, "mail.example.com", "ada@example.com"), message)
@@ -278,7 +280,7 @@ func TestAClientFromInsideANetworkIsNeitherProvenNorRefused(t *testing.T) {
 			}
 		}
 	}
-	for _, address := range []string{client, "::ffff:" + client, "2001:db8::1", "100.63.255.255", "100.128.0.0", "172.32.0.1", "11.0.0.1"} {
+	for _, address := range []string{client, "::ffff:" + client, "2606:4700::1", "100.63.255.255", "100.128.0.0", "172.32.0.1", "11.0.0.1"} {
 		if r := check(t, z, envelope(address, "mail.example.com", "ada@example.com"), letter); r.Proven != mailproof.Yes {
 			t.Errorf("from %s: %+v", address, r)
 		}
@@ -322,7 +324,7 @@ func TestSPFEndsAfterTenLookupsAndTwoEmptyOnes(t *testing.T) {
 // "- all" is a common slip for "-all". Read as an "all" of its own, it would let everybody
 // write for the domain.
 func TestAMistakeInAnSPFRecordOpensItToNobody(t *testing.T) {
-	const listed = "192.0.2.99"
+	const listed = "93.184.215.99"
 	for _, mistake := range []string{"- all", "~ all", "-all. all", "-all; all", "\u2013all all", "--all all", "a: all", "include: all", "ip4: all", "ip4 all", "all/24 all"} {
 		z := dns(map[string][]string{"TXT example.com": {"v=spf1 ip4:" + listed + " " + mistake}})
 		if r := check(t, z, from("ada@example.com"), letter); r.Proven != mailproof.No || r.SPF.Verdict != mailproof.VerdictPermError {
@@ -342,15 +344,15 @@ func TestOnlyWhatCanBeANameIsAskedFor(t *testing.T) {
 		"a:mail.example.com.":     "A mail.example.com.",
 		"a:_spf.example.com":      "A _spf.example.com.",
 		"a:%{h}":                  "", // the HELO is an IP address in brackets
-		"a:192.0.2.10":            "", // which a resolver would hand back without asking
+		"a:" + client:             "", // which a resolver would hand back without asking
 		"a:a..example.com":        "",
 		"a:a%_b.example.com":      "",
 		"a:\u212aelvin.example":   "", // in lower case it is an ASCII k
 		"a:a" + long + ".example": "",
 		"a:" + long + "." + long + "." + long + "." + long: "",
 	} {
-		z := dns(map[string][]string{"TXT example.com": {"v=spf1 " + spec + " -all"}, "A 192.0.2.10": {client}})
-		check(t, z, envelope(client, "[192.0.2.10]", "ada@example.com"), letter)
+		z := dns(map[string][]string{"TXT example.com": {"v=spf1 " + spec + " -all"}, "A " + client: {client}})
+		check(t, z, envelope(client, "["+client+"]", "ada@example.com"), letter)
 		if got := strings.Join(slices.DeleteFunc(slices.Clone(z.asked), func(q string) bool { return !strings.HasPrefix(q, "A ") }), " "); got != asked {
 			t.Errorf("%s asked %q, want %q", spec, got, asked)
 		}
@@ -607,7 +609,7 @@ func TestAResultTravelsAsItsNamesSay(t *testing.T) {
 		t.Errorf("written as %s, want %s, %v", text, want, err)
 	}
 	text, err = json.Marshal(from("ada@example.com"))
-	if want := `{"client":"192.0.2.10","helo":"mail.example.com","from":"ada@example.com"}`; err != nil || string(text) != want {
+	if want := `{"client":"93.184.215.14","helo":"mail.example.com","from":"ada@example.com"}`; err != nil || string(text) != want {
 		t.Errorf("written as %s, want %s, %v", text, want, err)
 	}
 }

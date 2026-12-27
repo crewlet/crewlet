@@ -26,7 +26,7 @@ import (
 )
 
 // zone is a DNS that is a map, by kind and name: `TXT example.com`, `A mail.example.com`,
-// `MX example.com`, `PTR 192.0.2.1`. It writes down what it is asked.
+// `MX example.com`, `PTR 93.184.215.14`. It writes down what it is asked.
 type zone struct {
 	records map[string][]string
 	asked   []string
@@ -206,7 +206,8 @@ func (s signature) on(message string) string {
 const letter = "From: Ada <ada@example.com>\r\nTo: maya@agents.example.net\r\nSubject: Hello\r\n" +
 	"Date: Sun, 27 Dec 2026 12:00:00 +0000\r\nMessage-ID: <1@example.com>\r\n\r\nHello Maya,\r\n\r\nhow  are you?\r\n"
 
-const client = "192.0.2.10"
+// client is on the public internet, unlike the addresses for documentation.
+const client = "93.184.215.14"
 
 func from(address string) mailproof.Envelope {
 	return envelope(client, "mail.example.com", address)

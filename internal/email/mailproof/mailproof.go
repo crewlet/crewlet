@@ -5,6 +5,7 @@ import (
 	"net/netip"
 
 	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/httpx"
 )
 
 // Envelope is what is known of a message beside the message: the connection it came over.
@@ -17,16 +18,6 @@ type Envelope struct {
 	From mailtext.Address `json:"from,omitzero"`
 }
 
-// shared is the address space that providers share out inside their networks (RFC 6598).
-// The package netip knows the other private ones.
-var shared = netip.MustParsePrefix("100.64.0.0/10")
-
-// private is whether address is from inside somebody's network, or is none.
-func private(address netip.Addr) bool {
-	address = address.Unmap()
-	return !address.IsGlobalUnicast() || address.IsPrivate() || shared.Contains(address)
-}
-
 // Check finds out who wrote message, which is as it came over SMTP, and what proves it. It
 // asks dns at most [MaxQuestions] questions, one after another. Its only error is that of
 // ctx, which ends it. All else, a broken message and a silent DNS server among it, is in
@@ -34,7 +25,7 @@ func private(address netip.Addr) bool {
 //
 // Its time grows with the length of message, which the caller holds to a limit.
 func Check(ctx context.Context, dns Resolver, envelope Envelope, message []byte) (Result, error) {
-	if private(envelope.Client) {
+	if !httpx.Public(envelope.Client) {
 		return unread(ReasonPrivateClient), nil
 	}
 	header, body, err := mailtext.ReadHeader(message)
