@@ -166,14 +166,21 @@ func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 	return resolved(answers[name], read)
 }
 
+// values are what stands in each place, worked out as a request would have it.
+func (c *Connection) values(read Lookup, agent string) module.Values {
+	return func(place string) (any, bool, error) {
+		return c.Module.Value(place, func(place string) (any, bool, error) {
+			v, ok := c.stored(read, agent, place)
+			return v, ok, nil
+		})
+	}
+}
+
 // Text is what stands in a place, worked out as a request would have it: a
 // default where nobody answered, and nothing where no answer asks for it. A list
 // is no one text.
 func (c *Connection) Text(read Lookup, agent, place string) (string, bool, error) {
-	v, ok, err := c.Module.Value(place, func(place string) (any, bool, error) {
-		v, ok := c.stored(read, agent, place)
-		return v, ok, nil
-	})
+	v, ok, err := c.values(read, agent)(place)
 	switch v := v.(type) {
 	case string:
 		return v, ok, err

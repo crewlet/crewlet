@@ -497,6 +497,7 @@ func (e *Engine) startNotifications(ctx context.Context, c *Company) error {
 		}
 	}
 
+	e.wireModuleCode(ctx, c)
 	moduleParsers, modulePrompts := e.moduleParsers(ctx, c)
 	parsers, prompts = append(parsers, moduleParsers...), append(prompts, modulePrompts...)
 	e.routeModules(moduleParsers)

@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -471,4 +472,29 @@ func TestADeliveryWaitsForTheAccountsToBeRead(t *testing.T) {
 	m.reg = known
 	woke, _ = m.send(t, comment(7, "u-x", "@ana look"))
 	wantWoken(t, "a comment once they are read", woke, "backend-engineer")
+}
+
+// AN EVENT THAT ONLY TELLS THE ENGINE SOMETHING WAKES NOBODY, and waits for nothing: who
+// the agents are there has no part in it.
+func TestAnEventForTheEngineAloneWakesNobody(t *testing.T) {
+	d, err := module.Parse([]byte(moduletest.Forge))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &moduleRig{coord: coordmemory.NewFleet()}
+	parser, _, err := notify.NewModule(notify.ModuleOptions{Connection: "forge", Definition: d, Follows: m, Counter: m,
+		Setting: func(context.Context, string) (string, bool, error) { return "", false, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const change = `"change": {"id": 41, "url": "https://forge.example.com/acme/web/changes/41"}`
+	routed, err := parser.Parse(t.Context(), types.RawWebhook{BodyRaw: []byte(`{"id": "1", "type": "merged", ` + change + `}`)}, registry(t))
+	if err != nil || len(routed) != 0 {
+		t.Errorf("a merge wakes %+v (%v)", routed, err)
+	}
+	_, err = parser.Parse(t.Context(), types.RawWebhook{
+		BodyRaw: []byte(`{"id": "2", "type": "comment", "text": "@ana look", "writer": "u-x", ` + change + `}`)}, registry(t))
+	if deferred, ok := errors.AsType[*notify.Deferral](err); !ok || deferred.Reason != notify.DeferUnreadAccounts {
+		t.Errorf("a comment before the accounts are read answers %v", err)
+	}
 }

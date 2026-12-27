@@ -128,7 +128,6 @@ var named = map[string]string{
 	"dashboard/src/routes/org/builder/schemaKeys.ts":                      "gitlab",
 	"dashboard/src/routes/settings/Access.tsx":                            "atlassian github gitlab slack",
 	"dashboard/src/routes/settings/ConfigWrites.tsx":                      "gitlab",
-	"dashboard/src/routes/settings/DelegatedRuleDialog.tsx":               "github",
 	"dashboard/src/routes/settings/SecretDialog.tsx":                      "gitlab",
 	"dashboard/src/routes/settings/integrations/Directory.tsx":            "atlassian googlecloud jira",
 	"dashboard/src/routes/settings/integrations/GooglePane.tsx":           "admob adsense googleads googleanalytics googlecloud googleplay searchconsole",

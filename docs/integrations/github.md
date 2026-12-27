@@ -962,7 +962,9 @@ issue, which would lose every reviewer.
 A link in a [Chatlet](../concepts/chatlet.md) message to a pull request on the
 company's GitHub is drawn with a preview: the repository and number, the title, the
 state (open, draft, merged or closed) and its size in lines added and removed.
-Nothing else is read: no description, no comments, nothing about its author.
+Nothing else is read: no description, no comments, nothing about its author. A
+change at [a module's code host](../guides/delegated-decisions.md#a-code-host-from-a-module)
+is previewed the same way.
 
 - **Only the company's own code.** A preview is read for
   `https://github.com/{owner}/{repo}/pull/{number}` (or a tab of that page), on

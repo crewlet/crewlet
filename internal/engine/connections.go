@@ -37,6 +37,10 @@ type connections struct {
 	// long as its connection is to the same package. A definition is read once for
 	// a package, so another value is another package's.
 	senders map[string]sender
+
+	// code is each connection whose module is one of the company's code hosts here
+	// ([Engine.wireModuleCode]).
+	code map[string]bool
 }
 
 type sender struct {

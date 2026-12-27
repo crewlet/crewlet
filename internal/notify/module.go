@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -115,28 +114,18 @@ type moduleParser struct{ ModuleOptions }
 func (p *moduleParser) Source() string { return p.Connection }
 
 // Parse reads a delivery by the module's file and names whom it wakes.
-//
-// FROM THE BYTES THAT WERE SIGNED, never from the body the edge decoded: that
-// one is no list, and its numbers have lost their digits.
 func (p *moduleParser) Parse(ctx context.Context, w types.RawWebhook, r *Registry) ([]Routed, error) {
 	hook := p.Definition.Webhook
-	d := deliver.Delivery{Body: w.BodyRaw, Header: http.Header{}, Query: map[string][]string{}}
-	for name, value := range w.Headers {
-		d.Header.Set(name, value)
-	}
-	for name, value := range w.Query {
-		d.Query.Set(name, value)
-	}
-	doc, err := d.Doc(hook.Proof)
+	doc, err := deliver.Kept(w).Doc(hook.Proof)
 	if err != nil {
 		return nil, err
 	}
 	reading, ok := deliver.Read(hook, doc)
-	if !ok {
+	if !ok || len(reading.Event.For) == 0 { // One that only tells the engine something wakes nobody.
 		return nil, nil
 	}
 
-	agents, told := r.agentsOn(p.Connection)
+	agents, told := r.AgentsOn(p.Connection)
 	if !told {
 		return nil, &Deferral{Reason: DeferUnreadAccounts, Err: fmt.Errorf(
 			"this node has not read yet who each agent is at %s", p.Connection)}

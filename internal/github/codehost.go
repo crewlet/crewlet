@@ -28,7 +28,7 @@ func NewCodeHost(lookup *SeatLookup, owners []string) *CodeHost {
 }
 
 // asHost is GitHub as the company knows it.
-var asHost = codehost.Host{Connection: Backend, Title: "GitHub", Noun: "pull request"}
+var asHost = codehost.Host{Connection: Backend, Title: "GitHub", Noun: "pull request", Tells: true}
 
 // Host is GitHub as the company knows it.
 func (h *CodeHost) Host() codehost.Host { return asHost }
@@ -108,7 +108,7 @@ func (h *CodeHost) CheckNames(ctx context.Context, r codehost.Repository, branch
 	owner, repo := parts(r)
 	names, err := h.lookup.CheckNames(ctx, owner, repo, branch)
 	if forbidden(err) {
-		return nil, &codehost.Forbidden{Remedy: "give one Checks (Read-only)", Err: err}
+		return nil, &codehost.Forbidden{Remedy: "Give one Checks (Read-only)", Err: err}
 	}
 	return names, said(err)
 }
@@ -228,7 +228,7 @@ func (h *CodeHost) Merge(ctx context.Context, agent string, change codehost.Chan
 		return "", errors.Join(codehost.ErrHeld, err)
 	case errors.Is(err, ErrMergeForbidden):
 		return "", &codehost.Forbidden{Err: err,
-			Remedy: "your app needs Contents write, and its branch's rules must let it merge"}
+			Remedy: "Give your app Contents write, and let the rules of the branch have it merge"}
 	case err != nil:
 		return "", said(err)
 	}

@@ -14,17 +14,23 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 )
 
-// eventConnections are the connections c has made whose module takes
-// deliveries, sorted. A company a node runs has every module read
-// ([NewCompanyWith]), so one that could not be is a company not run here.
-func eventConnections(c *config.Company) []*connection.Connection {
+// connectionsTo are the connections c has made to a module that is one of these,
+// sorted. A company a node runs has every module read ([NewCompanyWith]), so one
+// that could not be is a company not run here.
+func connectionsTo(c *config.Company, these func(*module.Definition) bool) []*connection.Connection {
 	var out []*connection.Connection
 	for _, name := range connection.Names(c) {
-		if conn, err := connection.Of(c, name); err == nil && conn.Made && conn.Module.Webhook != nil {
+		if conn, err := connection.Of(c, name); err == nil && conn.Made && these(conn.Module) {
 			out = append(out, conn)
 		}
 	}
 	return out
+}
+
+// eventConnections are the connections c has made whose module takes
+// deliveries, sorted.
+func eventConnections(c *config.Company) []*connection.Connection {
+	return connectionsTo(c, func(d *module.Definition) bool { return d.Webhook != nil })
 }
 
 // moduleParsers is what the company's connections contribute to the inbound
@@ -60,7 +66,8 @@ func (e *Engine) moduleParsers(ctx context.Context, c *Company) ([]notify.Parser
 }
 
 // reconcileModules routes the deliveries of c's connections and stops routing
-// those of a connection it no longer has.
+// those of a connection it no longer has, and does the same with the code hosts
+// among them.
 //
 // WHAT TO STOP IS WHAT THIS NODE STARTED, never the difference from the
 // company before: a revision refused after this ran leaves its connections
@@ -72,6 +79,7 @@ func (e *Engine) reconcileModules(ctx context.Context, c *Company) {
 	if svc == nil {
 		return
 	}
+	e.wireModuleCode(ctx, c)
 	parsers, prompts := e.moduleParsers(ctx, c)
 	for i, parser := range parsers {
 		if err := svc.Replace(parser, prompts[i]); err != nil {

@@ -436,8 +436,10 @@ func TestAnApprovedMergeMergesExactlyItsHeadAsTheSeat(t *testing.T) {
 			"its head is no longer " + pullHead},
 		{"a merge GitHub holds back", fmt.Errorf("405: %w", codehost.ErrHeld), tools.RefusalConflict,
 			"GitHub does not merge it as it stands"},
-		{"an app that may not merge", &codehost.Forbidden{Remedy: "your app needs Contents write", Err: errors.New("403")},
-			tools.RefusalForbidden, "GitHub doesn't let you, since your app needs Contents write. Nothing was merged."},
+		{"an app that may not merge", &codehost.Forbidden{Said: "No.", Remedy: "Give your app Contents write", Err: errors.New("403")},
+			tools.RefusalForbidden, `GitHub doesn't let you. It says: "No.". What helps: "Give your app Contents write". Nothing was merged.`},
+		{"an app that may not merge, without a word", &codehost.Forbidden{Err: errors.New("403")},
+			tools.RefusalForbidden, "GitHub doesn't let you. Nothing was merged."},
 		{"no answer", errors.New("connection reset"), "", "Read the pull request before asking again."},
 	} {
 		pulls.mergeErr = c.err
