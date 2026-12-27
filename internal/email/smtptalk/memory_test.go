@@ -1,6 +1,7 @@
 package smtptalk
 
 import (
+	"io"
 	"net"
 	"runtime"
 	"strings"
@@ -79,4 +80,28 @@ func TestTwoHundredTalksInTheMiddleOfAMessage(t *testing.T) {
 			})
 		})
 	}
+	t.Run("sending", func(t *testing.T) {
+		message := strings.Repeat(piece, 2)
+		hangs(t, func(conn net.Conn) {
+			delivery := letter(t)
+			delivery.Message = strings.NewReader(message)
+			if got, err := Deliver(t.Context(), conn, delivery); err != nil || got.Outcome != Later {
+				t.Errorf("Deliver gives %+v and %v, want later", got, err)
+			}
+		}, func(conn net.Conn) net.Conn {
+			d := newDialog(t, conn)
+			for _, answer := range []string{"220 hi", "250 EHLO", "250 MAIL", "250 RCPT", "354 DATA"} {
+				d.says(answer)
+				if answer != "354 DATA" {
+					if _, err := d.in.ReadString('\n'); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if _, err := io.ReadFull(d.in, make([]byte, len(piece))); err != nil {
+				t.Fatal(err)
+			}
+			return d.conn
+		})
+	})
 }

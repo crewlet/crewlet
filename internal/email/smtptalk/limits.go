@@ -13,7 +13,7 @@ const MaxMessage = 25 << 20
 const (
 	// maxLine is the longest command, its CRLF included: four times what RFC 5321
 	// section 4.5.3.1.4 asks for, and what Postfix reads (line_length_limit). It is
-	// also as much as this package reads ahead.
+	// also as much as this package reads ahead, in either half.
 	maxLine = 2048
 	// maxRecipients is how many recipients of one message the door is asked about. RFC
 	// 5321 section 4.5.3.1.8 allows no fewer, and 4.5.3.1.10 has 452 for each one more.
@@ -52,6 +52,28 @@ const (
 	lastTime = 2 * time.Second
 )
 
-// maxReply is the longest answer of a [Server], its CRLF included: RFC 5321 section
-// 4.5.3.1.5.
-const maxReply = 512
+// How long [Deliver] waits, by RFC 5321 section 4.5.3.2. The greeting, MAIL and RCPT
+// have the five minutes of commandTime. So have EHLO, STARTTLS and the handshake,
+// which the section does not name. A piece of the message has messageTime.
+const (
+	// dataTime is the time for the answer to DATA (section 4.5.3.2.4).
+	dataTime = 2 * time.Minute
+	// endTime is the time for the answer to a whole message (section 4.5.3.2.6). To give
+	// up while the other server still works on it is to have it arrive twice.
+	endTime = 10 * time.Minute
+)
+
+const (
+	// maxAnswer is how many bytes of one answer [Deliver] reads. The longest is the one
+	// to EHLO, with a line for each thing a server can do: this is room for 128 lines of
+	// 512 bytes, the longest RFC 5321 section 4.5.3.1.5 allows.
+	maxAnswer = 64 << 10
+	// maxText is how many characters of an answer a [Result] keeps: enough for a reason
+	// and the address of the page that explains it.
+	maxText = 500
+	// maxReply is the longest answer of a [Server], its CRLF included: RFC 5321 section
+	// 4.5.3.1.5.
+	maxReply = 512
+	// blockSize is how much of a message goes out at once: the most one TLS record holds.
+	blockSize = 16 << 10
+)

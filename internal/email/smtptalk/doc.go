@@ -1,9 +1,10 @@
-// Package smtptalk speaks SMTP with other mail servers: a [Server] takes messages from
-// them. It works on a connection that somebody else opened, opens nothing itself, and
-// closes it at the end.
+// Package smtptalk speaks SMTP with other mail servers: [Server] takes messages from
+// them, and [Deliver] hands them one. Each works on a connection that somebody else
+// opened, opens nothing itself, and closes it at the end.
 //
-// It decides nothing about a message, and asks a [Door] at every step. It is made for one
-// process that is kept away from everything else and holds two hundred talks beside each other:
+// It decides nothing about a message. The receiving half asks a [Door] at every step,
+// and the sending half says what the other server answered. It is made for one process
+// that is kept away from everything else and holds two hundred talks beside each other:
 // a talk shares nothing with another one, every wait for the other side has an end, and
 // what a talk holds does not grow with what the other side sends.
 //
@@ -58,7 +59,29 @@
 // be silent in, spends them by waiting and earns them by sending, so one that stumbles is
 // not cut off, and one that sends a byte a second is after three minutes.
 //
-// A talk that hangs in the middle of a message holds some 24 kB, and an encrypted one some
-// 70 kB, which has the client's half in it: measured with 200 of each on 27 December 2026
-// (linux/amd64, Go 1.27.5). What the door keeps comes on top.
+// A talk that hangs in the middle of a message holds some 24 kB, an encrypted one some 70
+// kB, which has the client's half in it, and a delivery some 40 kB: measured with 200 of
+// each on 27 December 2026 (linux/amd64, Go 1.27.5). What the door keeps comes on top.
+//
+// # What became of a message
+//
+// [Deliver] sends one message to one recipient, byte for byte, since it is signed: only
+// a dot that begins a line is doubled. Its [Result] is one of four. [Delivered] takes a
+// 250 to the end of the message, and nothing else is one. [Unsure] is what is left where
+// the talk breaks behind the last byte and before the answer (RFC 1047): the caller sends
+// the message again, and now and then it arrives twice, which is better than never.
+//
+// [Result.Step] tells a no to us from a no to an address. A server that has something
+// against the sender says so at the greeting or at MAIL, and some say it at RCPT, so
+// [Result.NoSuchAddress] wants the code of RFC 3463 that says that nobody is there.
+//
+// Encryption is taken wherever it is offered. THE CERTIFICATE IS NOT CHECKED, because
+// nothing says what to check it against: the name of a mail server comes from the DNS,
+// where whoever can sit between two servers can often write too. A server that takes back
+// its offer is talked to in the clear. Where the handshake fails the connection is lost
+// with it, and [Result.EncryptionFailed] tells the caller that a new one may do without.
+//
+// net/smtp has a client, and it is not enough: it asks for SMTPUTF8 wherever that is
+// offered, turns a bare LF into a CRLF, reads a line of any length, and does not say
+// whether a connection broke before the end of a message or behind it.
 package smtptalk
