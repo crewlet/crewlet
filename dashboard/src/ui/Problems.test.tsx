@@ -118,9 +118,7 @@ test("the domain of an address is not a config path", () => {
   render(<span data-testid="said">{marked(sentence)}</span>);
   expect(screen.getByTestId("said").querySelector("code")).toBeNull();
   expect(screen.getByText(sentence)).toBeTruthy();
-  expect(paths(`${sentence}, then set integrations.jira.url`)).toEqual([
-    "integrations.jira.url",
-  ]);
+  expect(paths(`${sentence}, then set integrations.jira.url`)).toEqual(["integrations.jira.url"]);
 });
 
 // A LINK GOES WHERE THE SENTENCE PUTS IT.

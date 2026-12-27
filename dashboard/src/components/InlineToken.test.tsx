@@ -294,10 +294,7 @@ describe("references, keys and seats", () => {
 
   test("with two code hosts a reference either could own is words", async () => {
     const el = await draw(md("PR acme/backend#14."), {
-      hosts: [
-        { kind: "github", url: "https://github.com" },
-        numbered(),
-      ],
+      hosts: [{ kind: "github", url: "https://github.com" }, numbered()],
     });
     expect(el.querySelector("a")).toBeNull();
     expect(el.querySelector("[data-vendor]")).toBeNull();

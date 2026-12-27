@@ -368,7 +368,9 @@ test("untouched dots are not submitted", async () => {
       onDone={() => {}}
     />,
   );
-  fireEvent.change(screen.getByLabelText("Instance"), { target: { value: "https://forge.example.org" } });
+  fireEvent.change(screen.getByLabelText("Instance"), {
+    target: { value: "https://forge.example.org" },
+  });
   fireEvent.click(screen.getByRole("button", { name: /Connect|Save/ }));
   await eventually(() => expect(spy).toHaveBeenCalled());
 

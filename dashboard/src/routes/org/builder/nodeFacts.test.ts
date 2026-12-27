@@ -225,9 +225,7 @@ describe("credentials", () => {
       return found.node;
     };
     expect(vendorIdentities(state, seat("seat:dev"))).toEqual(["its Atlassian account"]);
-    expect(vendorIdentities(state, seat("seat:account-executive"))).toEqual([
-      "its AWS IAM role",
-    ]);
+    expect(vendorIdentities(state, seat("seat:account-executive"))).toEqual(["its AWS IAM role"]);
     // Connected tools, a block that is off and a stale credential: no enrolment.
     expect(vendorIdentities(state, seat("seat:sre"))).toEqual([]);
 

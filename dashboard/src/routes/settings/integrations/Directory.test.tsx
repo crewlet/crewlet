@@ -122,15 +122,9 @@ const listing = {
     { ...tool("google_cloud", true), can_provision: true },
     tool("aws", true),
     tool("confluence", true),
-    ...[
-      "slack",
-      "atlassian",
-      "jira",
-      "github",
-      "digitalocean",
-      "scaleway",
-      "ssh",
-    ].map((k) => tool(k)),
+    ...["slack", "atlassian", "jira", "github", "digitalocean", "scaleway", "ssh"].map((k) =>
+      tool(k),
+    ),
   ],
   external_url: { value: "https://engine.example.com", config_path: "api.external_url" },
 } as unknown as SetupListing;
@@ -469,11 +463,21 @@ test("the home shows only what is in use, each a compact card with one action", 
   mount(ADMIN);
   const inUse = await screen.findByRole("region", { name: /^In use/ });
   const names = [...inUse.querySelectorAll(".int-tile-link")].map((a) => a.textContent);
-  expect(names).toEqual(["Chatlet", "Worklet", "Doclet", "Confluence", "Gitlet", "AWS", "Google Cloud"]);
+  expect(names).toEqual([
+    "Chatlet",
+    "Worklet",
+    "Doclet",
+    "Confluence",
+    "Gitlet",
+    "AWS",
+    "Google Cloud",
+  ]);
   for (const card of inUse.querySelectorAll(".crewlet-catalog-tile")) {
     expect(card.className).toContain("crewlet-catalog-tile--compact");
   }
-  const cloud = within(inUse).getByRole("link", { name: "Google Cloud" }).closest("li") as HTMLElement;
+  const cloud = within(inUse)
+    .getByRole("link", { name: "Google Cloud" })
+    .closest("li") as HTMLElement;
   expect(
     within(cloud).getByRole("link", { name: "Replace key Google Cloud" }).getAttribute("href"),
   ).toBe("#/company/integrations/google_cloud?edit=key");
@@ -538,7 +542,9 @@ test("an address naming a form opens it in place, and keeps it", async () => {
 test("a fix followed from the home opens its form on the app's page", async () => {
   mount(ADMIN, ROUTED);
   const inUse = await screen.findByRole("region", { name: /^In use/ });
-  const cloud = within(inUse).getByRole("link", { name: "Google Cloud" }).closest("li") as HTMLElement;
+  const cloud = within(inUse)
+    .getByRole("link", { name: "Google Cloud" })
+    .closest("li") as HTMLElement;
   location.hash = within(cloud)
     .getByRole("link", { name: /^Replace key/ })
     .getAttribute("href")!;
@@ -567,7 +573,9 @@ test("each tab of an app's page has its own address", async () => {
   mount(ADMIN, ROUTED);
   expect(await screen.findByRole("tab", { name: "Activity", selected: true })).toBeTruthy();
   fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
-  await waitFor(() => expect(location.hash).toBe("#/company/integrations/google_cloud?tab=settings"));
+  await waitFor(() =>
+    expect(location.hash).toBe("#/company/integrations/google_cloud?tab=settings"),
+  );
   expect(await screen.findByRole("tab", { name: "Settings", selected: true })).toBeTruthy();
   location.hash = "#/company/integrations/google_cloud?tab=agents";
   expect(await screen.findByRole("tab", { name: /Agents/, selected: true })).toBeTruthy();
@@ -587,7 +595,9 @@ test("Edit settings opens the form inside the Settings tab, and Cancel returns t
   expect(screen.getByRole("tab", { name: /Agents/ })).toBeTruthy();
   expect(location.hash).toBe("#/company/integrations/google_cloud?edit=settings");
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  await waitFor(() => expect(location.hash).toBe("#/company/integrations/google_cloud?tab=settings"));
+  await waitFor(() =>
+    expect(location.hash).toBe("#/company/integrations/google_cloud?tab=settings"),
+  );
   expect(screen.queryByRole("form", { name: "Google Cloud settings" })).toBeNull();
   expect(await screen.findByRole("button", { name: "Edit settings" })).toBeTruthy();
 });
@@ -632,7 +642,9 @@ test("an unfinished connection opens on its form, and its Agents tab leads with 
   location.hash = "#/company/integrations/google_cloud";
   mount(ADMIN, ROUTED, BUILT_IN, { status: 200, body: unfinished });
   expect(await screen.findByRole("form", { name: "Google Cloud settings" })).toBeTruthy();
-  await waitFor(() => expect(location.hash).toBe("#/company/integrations/google_cloud?edit=settings"));
+  await waitFor(() =>
+    expect(location.hash).toBe("#/company/integrations/google_cloud?edit=settings"),
+  );
   location.hash = "#/company/integrations/google_cloud?tab=agents";
   expect(await screen.findByText("Finish setting up Google Cloud")).toBeTruthy();
   expect(screen.queryByRole("form", { name: "Google Cloud settings" })).toBeNull();
