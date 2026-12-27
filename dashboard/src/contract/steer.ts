@@ -5,7 +5,7 @@
  * The Steer dialog holds a note at this length before it is sent, so a reader
  * is told the bound where they are typing rather than by a refusal after the
  * press. HELD AGAINST `steer.MaxNoteRunes` by
- * `internal/agent/steer.TestTheDashboardBoundsANoteAtTheEnginesCap` — a
+ * `internal/agent/steer.TestTheDashboardBoundsWhatAPersonSendsAtTheEnginesCap` — a
  * figure copied here and changed there would hold a note the engine takes, or
  * send one it refuses.
  */

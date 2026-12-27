@@ -15,6 +15,7 @@ const LOGO =
 
 const ASKS: ModuleAsks = {
   hosts: ["api.payments.example.com", "<Workspace>.a-rather-long-name-of-a-host.example.com"],
+  links: ["dash.payments.example.com"],
   secrets: [
     { name: "key", label: "Secret key", agents: false },
     { name: "token", label: "Restricted key", agents: true },
@@ -25,14 +26,21 @@ const ASKS: ModuleAsks = {
     { did: "A dispute was opened", told: ["Gather what answers it."], wakes: ["b"] },
   ],
   tools: [
-    { name: "refund_payment", about: "Give a payment back.", writes: true },
-    { name: "find_customer", about: "Look a customer up.", writes: false },
+    {
+      name: "refund_payment",
+      about: "Give a payment back.",
+      writes: true,
+      asks: "each",
+      from: "Read and refund",
+    },
+    { name: "find_customer", about: "Look a customer up.", writes: false, asks: "", from: "" },
   ],
   checks: [{ name: "payout", about: "Where a payout has got to.", said: "It is {state}." }],
   atlas: [{ name: "domains", label: "Checkout domains", as: "payments" }],
   owns: ["domain"],
   servers: ["payments-docs"],
   program: true,
+  accounts: true,
 };
 
 const listed = (

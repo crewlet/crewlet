@@ -56,8 +56,8 @@ export interface Entry {
   description: string;
   /** The app's mark, for an app this build has itself; a module brings its own logo. */
   vendor?: Vendor;
-  /** The installed module this is a connection to. */
-  module?: { name: string; category: ModuleCategory; logo: string };
+  /** The installed module this is a connection to. `asks`: it has a tool whose calls an administrator allows. */
+  module?: { name: string; category: ModuleCategory; logo: string; asks: boolean };
   /** The API rows that together are this tool. Most tools have one. */
   surfaces: Surface[];
   /**
@@ -86,9 +86,7 @@ const SURFACE_NAMES: Record<string, string> = {
   forge: "Forge relay",
   github: "GitHub",
   gitlab: "GitLab",
-  datadog: "Datadog",
   cloudflare: "Cloudflare",
-  expo: "Expo",
   digitalocean: "DigitalOcean",
   scaleway: "Scaleway",
   aws: "AWS",
@@ -154,14 +152,6 @@ export const CATALOG: Entry[] = [
     doc: "gitlab",
   },
   {
-    key: "datadog",
-    name: "Datadog",
-    description: "Alerts reach seats by tag.",
-    vendor: INTEGRATION_VENDORS.datadog,
-    surfaces: surfacesOf("datadog"),
-    doc: "datadog",
-  },
-  {
     key: "cloudflare",
     name: "Cloudflare",
     description: "Zones, cache and DNS.",
@@ -176,14 +166,6 @@ export const CATALOG: Entry[] = [
     vendor: INTEGRATION_VENDORS.scaleway,
     surfaces: surfacesOf("scaleway"),
     doc: "scaleway",
-  },
-  {
-    key: "expo",
-    name: "Expo",
-    description: "EAS builds, updates and submissions.",
-    vendor: INTEGRATION_VENDORS.expo,
-    surfaces: surfacesOf("expo"),
-    doc: "expo",
   },
   {
     key: "meta_ads",
@@ -362,6 +344,7 @@ export function moduleEntries(
         name: of,
         category: state?.category ?? module?.category ?? "other",
         logo: module?.logo ?? "",
+        asks: module?.asks.tools.some((t) => t.asks !== "") ?? false,
       },
       surfaces: [{ key, name }],
     };

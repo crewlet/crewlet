@@ -13,6 +13,8 @@ import (
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/incarnation"
+	"github.com/crewlet/crewlet/internal/machine"
+	"github.com/crewlet/crewlet/internal/nodelog"
 	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
@@ -58,8 +60,11 @@ type DownNode struct {
 	reach func(context.Context) (*fleetReached, error)
 	// starts keeps the mode that the next start is asked to run in.
 	starts nodestart.Files
-	// settings is the file its next start goes by.
+	// settings is the file its next start goes by, and nodeLog the copy it keeps of its log.
 	settings *SettingsFile
+	nodeLog  *nodelog.Log
+	// programs is what runs on its machine, for everybody who asks at once ([DownNode.Programs]).
+	programs shared[machine.Programs]
 
 	end   context.CancelFunc
 	ended chan struct{}
@@ -100,20 +105,25 @@ type fleetReached struct {
 	close    func()
 }
 
+// DownNodeFiles are the files of a node whose engine is down: the settings it goes by, and the copy it keeps
+// of its log. Either is nil where nobody will ask for it.
+type DownNodeFiles struct {
+	Settings *SettingsFile
+	Log      *nodelog.Log
+}
+
 // NewFailedNode is the node called id, configured as b, whose engine failed as failed says. The
-// fleet knew that one as follows, empty where it failed before it had a name there. settings is the file
-// it goes by, nil where nobody will ask for it.
-func NewFailedNode(b *config.Bootstrap, id, follows string, failed coord.NodeFailure, settings *SettingsFile) *DownNode {
+// fleet knew that one as follows, empty where it failed before it had a name there.
+func NewFailedNode(b *config.Bootstrap, id, follows string, failed coord.NodeFailure, files DownNodeFiles) *DownNode {
 	failed.Error = coord.FitText(failed.Error, coord.MaxAwayErrorBytes)
-	n := configuredDown(b, id, settings)
+	n := configuredDown(b, id, files)
 	n.follows, n.failed = follows, failed
 	return n
 }
 
-// NewStoppedNode is the node called id, configured as b, that by had stopped, with settings as
-// [NewFailedNode] has them.
-func NewStoppedNode(b *config.Bootstrap, id string, by engineparent.Stopped, settings *SettingsFile) *DownNode {
-	return configuredDown(b, id, settings).stoppedBy(by)
+// NewStoppedNode is the node called id, configured as b, that by had stopped.
+func NewStoppedNode(b *config.Bootstrap, id string, by engineparent.Stopped, files DownNodeFiles) *DownNode {
+	return configuredDown(b, id, files).stoppedBy(by)
 }
 
 // stoppedBy has it be a node that by had stopped, before anything else is said of it.
@@ -123,11 +133,11 @@ func (n *DownNode) stoppedBy(by engineparent.Stopped) *DownNode {
 	return n
 }
 
-func configuredDown(b *config.Bootstrap, id string, settings *SettingsFile) *DownNode {
+func configuredDown(b *config.Bootstrap, id string, files DownNodeFiles) *DownNode {
 	own := *b // a keyring kept in Vault is opened into it, which others read b beside
 	n := newDownNode(id, incarnation.New(id), "", coord.NodeFailure{}, leaseTTL(b), nodestart.Beside(b.Store.Path),
 		func(ctx context.Context) (*fleetReached, error) { return reachFleet(ctx, &own) })
-	n.profile, n.settings = b.Profile(id), settings
+	n.profile, n.settings, n.nodeLog = b.Profile(id), files.Settings, files.Log
 	return n
 }
 
@@ -505,7 +515,8 @@ func (n *DownNode) beat(ctx context.Context) error {
 func (n *DownNode) takeOrders(ctx context.Context) (err error) {
 	if n.fleet.withdraw == nil {
 		n.fleet.withdraw, err = nodeOrderDesk{node: n.id, process: n.process, wire: n.fleet.wire, held: idsHeld(nil),
-			take: n.take, settings: n.Settings, change: n.changeSettings, keep: n.keepSettings}.serve(ctx, n.fleet.orders)
+			take: n.take, settings: n.Settings, change: n.changeSettings, keep: n.keepSettings,
+			looks: nodeLooks{log: n.Log, programs: n.Programs}}.serve(ctx, n.fleet.orders)
 	}
 	return err
 }

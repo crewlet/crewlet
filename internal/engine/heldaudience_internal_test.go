@@ -23,18 +23,24 @@ import (
 // administrator holding a seat, not on the asking seat's manager, an agent
 // here, whatever label the run named; any other held call waits on the
 // people among the seat's leads and the administrators. An agent is never in
-// either, even one an administrator's list would name.
+// either, even one an administrator's list would name. A module's call that asks an
+// administrator is put first to the people its own connection names.
 //
 // Mutation: resolve a held call's label as any other question's, and the
 // manager agent is its whole audience.
 func TestAHeldCallIsPutToWhoMayApproveIt(t *testing.T) {
 	t.Parallel()
 	company := &Company{Org: audienceChart(t), Config: &config.Company{
-		Integrations: config.Integrations{SSH: &config.SSH{Approvers: []string{"ada", "qa"}}}}}
+		Integrations: config.Integrations{SSH: &config.SSH{Approvers: []string{"ada", "qa"}},
+			Connections: map[string]config.Connection{"desk_eu": {Module: "desk", Approvers: []string{"ada"}}, "desk_us": {Module: "desk"}}}}}
 	operate := sandbox.PendingRun{TurnID: "t1", AgentHandle: "swe", Audience: sandbox.AskToManager,
 		HeldCall: &sandbox.HeldCall{ID: "h1", Tool: "ssh_operate", Fixed: true, Approvers: sandbox.HeldApproversSSH}}
 	mcp := sandbox.PendingRun{TurnID: "t2", AgentHandle: "swe", Audience: sandbox.AskToManager,
 		HeldCall: &sandbox.HeldCall{ID: "h2", Server: "tracker", Tool: "tr_close_issue"}}
+	refund := func(desk string) sandbox.PendingRun {
+		return sandbox.PendingRun{TurnID: "t3", AgentHandle: "swe", Audience: sandbox.AskToManager, HeldCall: &sandbox.HeldCall{
+			ID: "h3", Server: desk, Raw: "refund", Tool: desk + "_refund", Fixed: true, Approvers: sandbox.HeldApproversAdmin}}
+	}
 	for _, c := range []struct {
 		name   string
 		run    sandbox.PendingRun
@@ -43,6 +49,8 @@ func TestAHeldCallIsPutToWhoMayApproveIt(t *testing.T) {
 	}{
 		{"an operate command", operate, []string{"founder", "cto"}, []string{"ada", "founder"}},
 		{"an MCP tool's call", mcp, []string{"ada"}, []string{"founder", "ada"}},
+		{"a module's call that names who hears first", refund("desk_eu"), []string{"founder", "ada"}, []string{"ada", "founder"}},
+		{"one that names nobody", refund("desk_us"), []string{"founder", "ada"}, []string{"founder", "ada"}},
 	} {
 		got := heldAudience(company, c.run, c.admins)
 		if got.Fallback || !slices.Equal(got.Handles, c.want) {

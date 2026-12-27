@@ -128,6 +128,7 @@ func TestAModulesPlanNamesAnAgentThatWaits(t *testing.T) {
 func TestAModulesPlanForOneAgent(t *testing.T) {
 	t.Parallel()
 	s := staffedBy(t, postedDigest, "false")
+	s.answersAt(t, func(string) string { return `{"id": "U1"}` })
 	lead := &wire.PlanSeat{Handle: "sre-lead", Name: "SRE Lead", Lane: "desk", LaneName: "Acme Desk"}
 	before := s.planOf(t, "desk", lead, plan.SeatRead{Status: seataccess.StatusOff, StatusLabel: "Off"})
 	if got, want := asRead(before), `Acme Desk: Open Settings > API in Acme Desk and create a key. = done

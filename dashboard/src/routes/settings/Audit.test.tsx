@@ -838,7 +838,7 @@ test("a node told to restart is a row about that node", async () => {
 // A CALL MADE IN CHATLET OR GITLET SAYS SO, and the filter offers both: every
 // call was "Runtime", and the filter had no Chatlet or Gitlet to pick.
 // EXPORT FOLDS INTO "MORE" ON A PHONE: beside the window's five choices, the
-// bar's menu and Ask, it was cut to a faded "Expo" at 390px. The bar hides
+// bar's menu and Ask, its label is cut short at 390px. The bar hides
 // what a screen marks `page-action-folds` at that width (frame.css), and the
 // screen publishes the same gesture to the menu. Mutation: drop the mark and
 // the button stays on the phone's one line.

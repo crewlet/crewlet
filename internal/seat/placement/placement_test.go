@@ -393,6 +393,32 @@ func TestFromMetaOfARowThatDoesNotSayDoesEverything(t *testing.T) {
 	}
 }
 
+// A peer of a later build may run a role this one has never heard of. It has still
+// said what it runs, so it is given no other: read as every role, it would be counted
+// on for the agents, the data and the git repositories it does not have.
+func TestAPeersUnknownRoleGivesItNoOther(t *testing.T) {
+	t.Parallel()
+
+	for name, roles := range map[string]any{
+		"as this build writes a list": []string{"data", "nonsense"},
+		"through JSON":                []any{"data", "nonsense"},
+		"the unknown one first":       []any{"nonsense", "data"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			back := FromMeta("newer", map[string]any{"roles": roles})
+			for _, role := range Vocabulary() {
+				if has, want := back.Roles.Has(role), role == RoleData; has != want {
+					t.Errorf("a node that lists data and a role nobody here knows has %q: %t, want %t", role, has, want)
+				}
+			}
+			if got, want := back.Roles.String(), "data,nonsense"; got != want {
+				t.Errorf("its roles are shown as %q, want what it listed: %q", got, want)
+			}
+		})
+	}
+}
+
 // A peer's bad row must not take down the reader's sweep, and there is only
 // one safe reading of one.
 func TestFromMetaOfAMalformedRowDoesEverythingToo(t *testing.T) {
@@ -403,7 +429,7 @@ func TestFromMetaOfAMalformedRowDoesEverythingToo(t *testing.T) {
 		meta map[string]any
 	}{
 		{"roles as a bare string", map[string]any{"roles": "seats"}},
-		{"an unknown role name", map[string]any{"roles": []any{"nonsense"}}},
+		{"no role name this build knows", map[string]any{"roles": []any{"nonsense"}}},
 		{"a numeric role", map[string]any{"roles": []any{7}}},
 		{"roles as a map", map[string]any{"roles": map[string]any{"seats": true}}},
 		{"labels as a number", map[string]any{"labels": 7}},

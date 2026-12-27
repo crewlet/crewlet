@@ -2,10 +2,9 @@ package host
 
 import (
 	"encoding/json"
-	"os"
-	"os/exec"
 	"strings"
 	"testing"
+	"time"
 )
 
 // WHAT NO CAP OF A RUN'S COUNTS ENDS ITS PROCESS, and not the machine: a table is
@@ -13,7 +12,9 @@ import (
 func TestAWorkerThatTakesTooMuchIsEnded(t *testing.T) {
 	for how, takes := range map[string]step{"bit by bit": pile, "a gigabyte at once": gigabyte} {
 		t.Run(how, func(t *testing.T) {
-			h := node(t)
+			// ITS MEMORY ENDS IT, never the time it computes for: a machine that is busy
+			// takes more than a run's ten seconds to fill what a worker may have.
+			h := node(t, func(l *limits) { l.own = time.Hour })
 			p := shipped("tracker", built(either('b', []step{takes}, asking)))
 			v := newVendor()
 			beside := begun(t, h, p, `"a"`, v)
@@ -48,15 +49,6 @@ func TestAProgramThatLeavesNoRoomForARun(t *testing.T) {
 	}
 	h.limits.memory = memoryCap
 	serves(t, h, "docs")
-}
-
-// A THREAD IT CANNOT HAVE IS MEMORY IT CANNOT HAVE, which the thread's stack is: whichever
-// a process is refused first, its end is told as the same.
-func TestAThreadRefusedIsMemoryRefused(t *testing.T) {
-	said, err := exec.CommandContext(t.Context(), os.Args[0], "threads").CombinedOutput()
-	if err == nil || !outOfMemory(string(said)) {
-		t.Errorf("a process that is refused a thread ended with %v and said %.300s", err, said)
-	}
 }
 
 // A COMPILE THAT TAKES TOO MUCH MEMORY ends alone. Fifteen bytes are enough for one: the

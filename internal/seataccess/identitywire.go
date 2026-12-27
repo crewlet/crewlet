@@ -224,18 +224,13 @@ type IdentityProblem struct {
 }
 
 // IdentityOf is the seat's identity at lane for the access answer, or nil
-// where the lane says nothing of one. On a lane where each seat holds an
-// account of its own (an Expo robot), the identity is that account, kept once
-// its credential is sealed ([AccountIdentity]); have is what the vendor showed.
-func IdentityOf(v Vendor, c *config.Company, seat SeatRef, lane Lane, want Desired, have Observed,
+// where the lane says nothing of one.
+func IdentityOf(v Vendor, c *config.Company, seat SeatRef, lane Lane, want Desired,
 	rec *IdentityRecord, now time.Time) *IdentityAnswer {
 
 	spec, ok := v.Catalog().Lane(lane)
 	if !ok || !spec.Identity.Declared() {
 		return nil
-	}
-	if !spec.EngineHeld {
-		rec = AccountIdentity(have)
 	}
 	is := spec.Identity
 	out := &IdentityAnswer{Offered: is.Offered(), Mode: is.ModeOf(want)}
@@ -370,24 +365,6 @@ func retiringProblem(rs []RetiringIdentity, vendor, noun string) *IdentityProble
 	return &IdentityProblem{Title: "Revoke the old " + noun + "s at " + vendor,
 		Body: words.And(names) + " are no longer used. Revoke them at " + vendor + "; Crewlet clears each once " +
 			vendor + " refuses it."}
-}
-
-// AccountIdentity is the identity record of a seat whose identity is its own
-// account at the vendor: kept while the account exists with a credential
-// sealed for it, refused where the vendor shows that credential gone.
-func AccountIdentity(have Observed) *IdentityRecord {
-	if !have.Exists || have.Credential == nil {
-		return nil
-	}
-	check := &IdentityCheck{Status: IdentityReady, ID: have.AccountID, Name: have.Account}
-	switch {
-	case have.CredentialGone:
-		check.Status, check.Said = IdentityRefused, "The vendor no longer accepts its credential."
-	case !have.Enabled:
-		check.Status, check.Said = IdentityRefused, "Its account is disabled at the vendor."
-	}
-	id := firstNonEmpty(have.AccountID, have.Account, have.Credential.Variable)
-	return &IdentityRecord{ID: id, Name: have.Account, Check: check, Since: have.Credential.MintedAt}
 }
 
 // standingSaid is the box's line for a standing identity that does not pass:

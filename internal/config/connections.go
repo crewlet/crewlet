@@ -25,8 +25,9 @@ import (
 // THE ANSWERS STAND APART FROM THE ENGINE'S KEYS, under settings, so a key the
 // engine adds one day never meets a setting some module has already.
 type Connection struct {
-	Module   string         `yaml:"module,omitempty" json:"module,omitempty" js:"maxlen=40" desc:"The installed module this connects, by its name under modules. Absent: the one of the connection's own name. A second account at the same app is a second connection with a name of its own."`
-	Settings map[string]any `yaml:"settings,omitempty" json:"settings,omitempty" secret:"true" desc:"The answers to the module's form, each under its setting's name. A secret is written as a ${NAME} the engine keeps the value under."`
+	Module    string         `yaml:"module,omitempty" json:"module,omitempty" js:"maxlen=40" desc:"The installed module this connects, by its name under modules. Absent: the one of the connection's own name. A second account at the same app is a second connection with a name of its own."`
+	Approvers []string       `yaml:"approvers,omitempty" json:"approvers,omitempty" desc:"Optional. Handles of human seats asked first about a call of a tool that asks an administrator, where the module has any. Only an administrator may allow or deny one."`
+	Settings  map[string]any `yaml:"settings,omitempty" json:"settings,omitempty" secret:"true" desc:"The answers to the module's form, each under its setting's name. A secret is written as a ${NAME} the engine keeps the value under."`
 }
 
 // RoleConnection is one agent's part in a connected module.

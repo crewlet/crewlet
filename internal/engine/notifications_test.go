@@ -210,34 +210,6 @@ integrations:
 	}
 }
 
-// AND SO DOES THE ALERTING SURFACE: an alert source with config and a route
-// but no parser has every delivery verified, stored and counted, then skipped
-// by the spine as inbound_source_unparsed.
-func TestAConfiguredAlertingSurfaceActuallyRoutes(t *testing.T) {
-	t.Parallel()
-	doc := companyDoc + `
-integrations:
-  datadog:
-    enabled: true
-    webhook_token: whsec_ZGF0YWRvZy10b2tlbi0zMi1ieXRlcy1sb25nISE=
-    route_to: ceo
-    provisioning:
-      site: datadoghq.com
-      api_key: dd-api
-      app_key: dd-app
-`
-	e := newEngine(t, engine.Options{Company: parsedCompany(t, doc)})
-	if err := e.Start(t.Context()); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	if !slices.Contains(e.RoutedSources(), "datadog") {
-		t.Fatalf("a company on Datadog routes %v", e.RoutedSources())
-	}
-	if e.WebhookSecrets().Datadog == "" {
-		t.Error("the datadog route has no token to check a delivery against")
-	}
-}
-
 // THE HOSTED CHAT SURFACE ROUTES TOO, and its per-seat apps are what the
 // inbound edge verifies with — so a company on Slack needs both halves and
 // each is silent without the other.
@@ -250,7 +222,7 @@ func TestAConfiguredHostedChatSurfaceActuallyRoutes(t *testing.T) {
     llm: zulu
     integrations:
       slack:
-        enabled: false
+        enabled: true
         bot_token: ${SLACK_CEO_TOKEN}
         signing_secret: ${SLACK_CEO_SIGNING}`, 1) + `
 integrations:
@@ -515,17 +487,6 @@ integrations:
     token: t
     webhook_secret: s
 `},
-	{source: "datadog", block: `
-integrations:
-  datadog:
-    enabled: true
-    webhook_token: EXAMPLEDATADOGTOKEN0000000
-    route_to: ceo
-    provisioning:
-      site: datadoghq.com
-      api_key: dd-api
-      app_key: dd-app
-`},
 }
 
 // EVERY INTEGRATION HAS TO SURVIVE BEING ADDED AFTER BOOT.
@@ -590,45 +551,31 @@ func TestTheFirstCompanyOnAnUnconfiguredNodeRoutesItsIntegrations(t *testing.T) 
 	}
 }
 
-// AND A ROUTING SETTING CHANGES WITHOUT A RESTART: Datadog's parser carries
-// the monitor tag key and the fallback seat, so one built once at boot would
-// go on waking the old fallback after an apply moved it, silently.
-func TestDatadogRoutingFollowsTheAppliedRevision(t *testing.T) {
+// AND A SURFACE STOPS ROUTING WITHOUT A RESTART, and routes again when it is
+// connected again: a parser built once at boot would go on waking seats after an
+// apply removed its integration, which is the gesture after a leaked secret.
+func TestRoutingFollowsTheAppliedRevision(t *testing.T) {
 	t.Parallel()
-	with := func(route string) string {
-		return companyDoc + `
+	const with = companyDoc + `
 integrations:
-  datadog:
+  github:
     enabled: true
-    webhook_token: EXAMPLEDATADOGTOKEN0000000
-    route_to: ` + route + `
-    provisioning:
-      site: datadoghq.com
-      api_key: dd-api
-      app_key: dd-app
+    token: t
+    webhook_secret: s
 `
-	}
-	e := newEngine(t, engine.Options{Company: parsedCompany(t, with("ceo"))})
+	e := newEngine(t, engine.Options{Company: parsedCompany(t, with)})
 	if err := e.Start(t.Context()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	if !slices.Contains(e.RoutedSources(), "datadog") {
-		t.Fatalf("a company on Datadog routes %v", e.RoutedSources())
-	}
-
-	// Turned off, which is the gesture after a leaked webhook token.
-	if _, _, err := e.Apply(t.Context(), parsedCompany(t, companyDoc), time.Now()); err != nil {
-		t.Fatalf("Apply without datadog: %v", err)
-	}
-	if slices.Contains(e.RoutedSources(), "datadog") {
-		t.Fatalf("a removed alert source still routes %v", e.RoutedSources())
-	}
-
-	// And back, which is what a reconnect is.
-	if _, _, err := e.Apply(t.Context(), parsedCompany(t, with("ceo")), time.Now()); err != nil {
-		t.Fatalf("Apply with datadog: %v", err)
-	}
-	if !slices.Contains(e.RoutedSources(), "datadog") {
-		t.Errorf("a reconnected alert source does not route: %v", e.RoutedSources())
+	for _, step := range []struct {
+		doc    string
+		routes bool
+	}{{companyDoc, false}, {with, true}} {
+		if _, _, err := e.Apply(t.Context(), parsedCompany(t, step.doc), time.Now()); err != nil {
+			t.Fatalf("Apply: %v", err)
+		}
+		if got := e.RoutedSources(); slices.Contains(got, "github") != step.routes {
+			t.Errorf("with GitHub connected = %v, the node routes %v", step.routes, got)
+		}
 	}
 }

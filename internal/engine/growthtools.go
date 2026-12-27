@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/admob"
 	"github.com/crewlet/crewlet/internal/adsense"
+	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/appleads"
 	"github.com/crewlet/crewlet/internal/appstoreconnect"
@@ -155,12 +156,20 @@ func (e *Engine) GrowthCards() growthCards { return growthCards{engine: e} }
 // growthCards is [mcpapi.GrowthCards] on this node.
 type growthCards struct{ engine *Engine }
 
-// Card is run's held act's card as its product reads its target now; nil for
-// a tool no product of this node lists.
+// Card is run's held act's card as its product reads its target now, or as a
+// module's tool draws it; nil for a tool that neither has.
 func (c growthCards) Card(ctx context.Context, run sandbox.PendingRun, args map[string]any) (*growth.Card, error) {
 	held := run.HeldCall
 	if held == nil {
 		return nil, nil
+	}
+	card, err := c.engine.moduleCard(ctx, run.AgentHandle, held, args)
+	if err != nil {
+		return nil, err
+	}
+	if card != nil {
+		card.LapsesAt = held.LapsesAt.Shown()
+		return card, nil
 	}
 	for _, p := range c.engine.growthProducts() {
 		if _, ok := p.Catalog().Tool(held.Tool); !ok {
@@ -171,7 +180,7 @@ func (c growthCards) Card(ctx context.Context, run sandbox.PendingRun, args map[
 		if err != nil {
 			return nil, err
 		}
-		card.LapsesAt = held.LapsesAt.Shown()
+		card.App, card.LapsesAt = advisor.SurfaceName(integration.Kind(card.Product)), held.LapsesAt.Shown()
 		return &card, nil
 	}
 	return nil, nil

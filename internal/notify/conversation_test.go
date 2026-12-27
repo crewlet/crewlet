@@ -27,12 +27,12 @@ func TestALongKeyFitsTheExecutorLog(t *testing.T) {
 			executordomain.ConversationKeyMaxBytes)
 	}
 	long := strings.Repeat("é", 400)
-	one, other := notify.Namespaced("datadog", long+"a"), notify.Namespaced("datadog", long+"b")
-	if one == other || one != notify.Namespaced("datadog", long+"a") {
+	one, other := notify.Namespaced("desk", long+"a"), notify.Namespaced("desk", long+"b")
+	if one == other || one != notify.Namespaced("desk", long+"a") {
 		t.Errorf("two long keys are %q and %q, want each its own", one, other)
 	}
 	if len(one) > notify.KeyMaxBytes || len(one) < notify.KeyMaxBytes-1 || !utf8.ValidString(one) ||
-		!strings.HasPrefix(one, "datadog:é") || !notify.Derived(one) {
+		!strings.HasPrefix(one, "desk:é") || !notify.Derived(one) {
 		t.Errorf("a long key is %d bytes: %q", len(one), one)
 	}
 	at := strings.Repeat("k", notify.KeyMaxBytes-len("jira:"))
@@ -44,8 +44,8 @@ func TestALongKeyFitsTheExecutorLog(t *testing.T) {
 	if len(digest) != 1+2*16 {
 		t.Errorf("the digest is %q, want 128 bits of it", digest)
 	}
-	forged := notify.Namespaced("datadog", strings.TrimPrefix(one, "datadog:"))
-	if short := notify.Namespaced("datadog", "x"+digest); forged == one || short == "datadog:x"+digest {
+	forged := notify.Namespaced("desk", strings.TrimPrefix(one, "desk:"))
+	if short := notify.Namespaced("desk", "x"+digest); forged == one || short == "desk:x"+digest {
 		t.Errorf("a title written as a cut key stands as %q and %q", forged, short)
 	}
 	if got := notify.Namespaced("jira", "home~2"); got != "jira:home~2" {

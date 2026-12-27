@@ -97,7 +97,7 @@ func (DelegatedRule) fieldDescriptions() map[string]string {
 			" (an agent's command on a server as its operate user), " + string(delegated.KindPRMerge) +
 			" (merging a change at the head it was asked about, " + toolname.AskToMerge + ") and " +
 			string(delegated.KindDeploy) + " (deploying a commit that holds merged changes, " +
-			toolname.AskToDeploy + "). " + string(delegated.KindAdSpend) + ", " +
+			toolname.AskToDeploy + "). " + string(delegated.KindSpend) + ", " +
 			string(delegated.KindPublicPost) + ", " + string(delegated.KindAccountAdmin) + " and " +
 			string(delegated.KindOther) + " are never delegated.",
 	}
@@ -402,8 +402,8 @@ func kindSaid(k delegated.Kind) string {
 		return "merges"
 	case delegated.KindDeploy:
 		return "deploys"
-	case delegated.KindAdSpend:
-		return "ad spend changes"
+	case delegated.KindSpend:
+		return "payments and budgets"
 	case delegated.KindPublicPost:
 		return "public posts"
 	case delegated.KindAccountAdmin:

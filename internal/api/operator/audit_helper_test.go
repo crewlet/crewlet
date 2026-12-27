@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -62,7 +63,7 @@ func fixed(h operator.Halves) func() (operator.Halves, bool) {
 
 // nowhere is the seat controls a case that is not about them is built with,
 // since [operator.New] requires them: a fleet holding no parked run, no paused
-// seat and no run record a note waits on, and one no node answers a note on.
+// seat, no meet and no run record a note waits on, and one no node answers a note on.
 // Nothing here is a fault a call could mistake for one of the case's own.
 type nowhere struct{}
 
@@ -117,6 +118,12 @@ func (nowhere) Seat(context.Context, string) (builtin.RunSeat, bool, error) {
 
 func (nowhere) File(context.Context, string, steer.Note) (builtin.RunFiled, error) {
 	return builtin.RunFiled{}, errNowhere
+}
+
+func (nowhere) Seats(context.Context, uuid.UUID) ([]string, error) { return nil, meet.ErrNoMeet }
+
+func (nowhere) Steer(context.Context, uuid.UUID, builtin.MeetSteer) (int, error) {
+	return 0, meet.ErrNoMeet
 }
 
 func (nowhere) Publish(context.Context, string, *events.Event) error { return errNowhere }
@@ -183,6 +190,9 @@ func newSurface(t *testing.T, opts operator.Options) *operator.Server {
 	}
 	if opts.Steer.Runs == nil {
 		opts.Steer.Runs = nowhere{}
+	}
+	if opts.Meets == nil {
+		opts.Meets = nowhere{}
 	}
 	s, err := operator.New(opts)
 	if err != nil {

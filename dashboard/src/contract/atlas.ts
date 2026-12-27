@@ -66,7 +66,6 @@ export type AtlasVendor =
   | "cloudflare"
   | "datadog"
   | "digitalocean"
-  | "expo"
   | "github"
   | "gitlab"
   | "gitlet"
@@ -743,7 +742,6 @@ export const ATLAS_FACT_SPECS = {
       "cloudflare",
       "datadog",
       "digitalocean",
-      "expo",
       "github",
       "gitlab",
       "gitlet",

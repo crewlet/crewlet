@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -122,17 +123,11 @@ func (e *Engine) connectionTargets(ctx context.Context, reader atlasLive, out *r
 		if err != nil || len(c.Module.Atlas.Parts) == 0 {
 			continue // [Engine.connectionChecks] says why there are none
 		}
-		live, err := reader.LiveOf(ctx, atlas.IntegrationSource(name), statelog.Freshness{Level: statelog.ReadStale})
+		entries, on, err := onAtlasOf(ctx, reader, c)
 		if err != nil {
-			return fmt.Errorf("engine: read %s's atlas claims: %w", name, err)
+			return err
 		}
-		on := connection.OnAtlas{}
-		for _, claim := range live.Claims {
-			r := claim.Subject
-			if claim.Denied || claim.Facet.Kind != atlas.FacetExists {
-				continue
-			}
-			on[r.Kind] = append(on[r.Kind], c.Module.Called(r))
+		for _, r := range entries {
 			switch {
 			case !slices.Contains(c.Module.Atlas.Owns, r.Kind):
 			case r.Kind == atlas.KindDomain:
@@ -149,17 +144,44 @@ func (e *Engine) connectionTargets(ctx context.Context, reader atlasLive, out *r
 	return nil
 }
 
+// onAtlasOf is what c's own claims say it has: the entries, and each by what the
+// vendor calls it.
+func onAtlasOf(ctx context.Context, reader atlasLive, c *connection.Connection) ([]atlas.Ref, connection.OnAtlas, error) {
+	live, err := reader.LiveOf(ctx, atlas.IntegrationSource(c.Name), statelog.Freshness{Level: statelog.ReadStale})
+	if err != nil {
+		return nil, nil, fmt.Errorf("engine: read %s's atlas claims: %w", c.Name, err)
+	}
+	var entries []atlas.Ref
+	on := connection.OnAtlas{}
+	for _, claim := range live.Claims {
+		if claim.Denied || claim.Facet.Kind != atlas.FacetExists {
+			continue
+		}
+		entries = append(entries, claim.Subject)
+		on[claim.Subject.Kind] = append(on[claim.Subject.Kind], c.Module.Called(claim.Subject))
+	}
+	return entries, on, nil
+}
+
+// OnAtlas is what this node's copy of the atlas says c has, by what the vendor calls
+// each: what a page of its module's may be one for each of.
+func (e *Engine) OnAtlas(ctx context.Context, c *connection.Connection) (connection.OnAtlas, error) {
+	reader := e.AtlasReader()
+	if reader == nil {
+		return nil, errors.New("engine: this node keeps no copy of the atlas")
+	}
+	_, on, err := onAtlasOf(ctx, reader, c)
+	return on, err
+}
+
 // atlasLive reads one voice's live claims off this node's copy of the atlas.
 type atlasLive interface {
 	LiveOf(ctx context.Context, src atlas.Source, fresh statelog.Freshness) (atlasdomain.Live, error)
 }
 
-// datadogMonitorKey is the key namespace of a Datadog monitor's entry.
-const datadogMonitorKey = string(atlas.VendorDatadog) + "/monitor/"
-
 // atlasTarget adds what one entry an integration holds binds: a GitHub
-// repository, an Expo project, a Cloudflare zone, a Datadog monitor, or a
-// host name any vendor serves the company at.
+// repository, a Cloudflare zone, or a host name any vendor
+// serves the company at.
 func atlasTarget(out *reads.AtlasValues, kind integration.Kind, r atlas.Ref) {
 	switch {
 	case r.Kind == atlas.KindHostname:
@@ -168,11 +190,7 @@ func atlasTarget(out *reads.AtlasValues, kind integration.Kind, r atlas.Ref) {
 		if _, repo, ok := strings.Cut(r.Key, "/"); ok && strings.Count(repo, "/") == 1 {
 			out.Repos = append(out.Repos, repo)
 		}
-	case kind == integration.KindExpo && r.Kind == atlas.KindService:
-		out.ExpoProjects = append(out.ExpoProjects, r.Key)
 	case kind == integration.KindCloudflare && r.Kind == atlas.KindDomain:
 		out.Zones = append(out.Zones, r.Key)
-	case kind == integration.KindDatadog && r.Kind == atlas.KindMonitor && strings.HasPrefix(r.Key, datadogMonitorKey):
-		out.Monitors = append(out.Monitors, strings.TrimPrefix(r.Key, datadogMonitorKey))
 	}
 }

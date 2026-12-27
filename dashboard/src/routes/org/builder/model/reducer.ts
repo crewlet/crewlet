@@ -38,6 +38,7 @@ import {
   type CheckedDocument,
   type IndexedDocument,
 } from "./document.ts";
+import { jsonEqual } from "./json.ts";
 import { COMPANY_KEY, type NodeKey } from "./keys.ts";
 import {
   apply,
@@ -373,7 +374,7 @@ export function builderReducer(state: BuilderState, action: BuilderAction): Buil
     }
 
     case "read": {
-      const baseDraft = fromDocument(action.document);
+      const baseDraft = fromDocument(action.document, action.derived?.seat_settings);
       const generation = state.generation + 1;
       return {
         ...INITIAL_BUILDER,
@@ -501,9 +502,9 @@ export function builderReducer(state: BuilderState, action: BuilderAction): Buil
         derived &&
         settled.baseRevision === state.base.revision
       ) {
-        return { ...next, base: { ...state.base, derived } };
+        return learnt({ ...next, base: { ...state.base, derived } }, derived);
       }
-      return next;
+      return derived ? learnt(next, derived) : next;
     }
 
     case "readerChanged":
@@ -516,7 +517,7 @@ export function builderReducer(state: BuilderState, action: BuilderAction): Buil
       // minted for the nodes this save created into every later operation,
       // and those name nothing once the revision is read back.
       const document = toDocument(state.draft).document;
-      const baseDraft = fromDocument(document);
+      const baseDraft = fromDocument(document, state.draft.seatSettings);
       return {
         ...state,
         mode: "edit",
@@ -543,7 +544,12 @@ export function builderReducer(state: BuilderState, action: BuilderAction): Buil
         revision: action.revision,
         derived: action.derived,
       };
-      const baseDraft = fromDocument(action.document);
+      // The last answer's settings until a check of the newer revision says which
+      // it has: `learnt` takes them up then, as it does the first ones.
+      const baseDraft = fromDocument(
+        action.document,
+        action.derived ? action.derived.seat_settings : state.draft.seatSettings,
+      );
       const choices = new Map<number, Choice>();
       return {
         ...state,
@@ -660,6 +666,28 @@ export function builderReducer(state: BuilderState, action: BuilderAction): Buil
       };
     }
   }
+}
+
+/**
+ * The state once the engine has said which settings may name a seat, which only
+ * a check does. AN EDIT MADE BEFORE IT SAID SO IS REPLAYED, so a seat replaced
+ * while the first check was out takes over the settings that name it; a draft
+ * that comes out different is a new one, to be checked again.
+ */
+function learnt(state: BuilderState, derived: Derived): BuilderState {
+  const seatSettings = derived.seat_settings ?? [];
+  if (jsonEqual(state.baseDraft.seatSettings, seatSettings)) return state;
+  const baseDraft = { ...state.baseDraft, seatSettings };
+  const { draft, entries, reports } = rebase(baseDraft, state.log.ops);
+  if (!entries.every((e) => e.outcome === "applies")) return state;
+  const same = jsonEqual(toDocument(draft).document, toDocument(state.draft).document);
+  return {
+    ...state,
+    baseDraft,
+    draft,
+    reports,
+    generation: same ? state.generation : state.generation + 1,
+  };
 }
 
 /**

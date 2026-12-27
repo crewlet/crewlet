@@ -1,0 +1,16 @@
+//go:build !linux
+
+package walled
+
+// StartAgain gives nothing up here, and starts nothing again: every wall is Linux's. It
+// yields the processors, and returns nil.
+func StartAgain(Keep, func(wall string) []string) error {
+	yield()
+	return nil
+}
+
+// RefuseStarts refuses nothing here.
+func RefuseStarts() error { return nil }
+
+// GiveUp gives nothing up here, and names no wall.
+func GiveUp() (string, error) { return "", nil }

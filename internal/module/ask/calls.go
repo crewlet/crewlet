@@ -69,27 +69,18 @@ func (c *calls) Send(ctx context.Context, r protocol.Request) (protocol.Response
 	if err := c.one(); err != nil {
 		return protocol.Response{}, err
 	}
-	agent, err := c.agent(r.Agent)
+	passed, err := c.passed(ctx, r)
 	if err != nil {
 		return protocol.Response{}, err
 	}
-	keeps, err := c.keeps(r.Keeps, agent)
-	if err != nil {
-		return protocol.Response{}, err
-	}
-	header, err := headers(r.Headers)
-	if err != nil {
-		return protocol.Response{}, err
-	}
-	body, err := c.body(ctx, r.Body)
+	keeps, err := c.keeps(r.Keeps, passed.Agent)
 	if err != nil {
 		return protocol.Response{}, err
 	}
 	room := &room{of: &c.held}
-	answer, err := c.asker.Sender.Pass(ctx, call.Passed{
-		Method: r.Method, URL: r.URL, As: r.As, Agent: agent, Header: header, Body: body,
-		Writing: c.writing, Room: room.hold, Brought: func(place string) (string, bool) { return c.brought.of(agent, place) },
-	})
+	passed.Writing, passed.Room = c.writing, room.hold
+	passed.Brought = func(place string) (string, bool) { return c.brought.of(passed.Agent, place) }
+	answer, err := c.asker.Sender.Pass(ctx, passed)
 	if err != nil {
 		room.leave()
 		return protocol.Response{}, c.told(ctx, err)
@@ -207,6 +198,20 @@ func (c *calls) writing() error {
 	}
 	c.wrote.Store(true)
 	return nil
+}
+
+// passed is a request as the engine sends one, but for what a run adds to it.
+func (c *calls) passed(ctx context.Context, r protocol.Request) (call.Passed, error) {
+	agent, err := c.agent(r.Agent)
+	if err != nil {
+		return call.Passed{}, err
+	}
+	header, err := headers(r.Headers)
+	if err != nil {
+		return call.Passed{}, err
+	}
+	body, err := c.body(ctx, r.Body)
+	return call.Passed{Method: r.Method, URL: r.URL, As: r.As, Agent: agent, Header: header, Body: body}, err
 }
 
 // agent is whose own credential a request is signed with where its auth takes one:

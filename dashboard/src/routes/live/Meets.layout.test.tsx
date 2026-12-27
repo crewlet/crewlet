@@ -16,6 +16,7 @@ import {
 } from "~/test/layout.tsx";
 import { laidOut } from "~/test/laidOut.ts";
 import { eventually } from "~/test/settle.ts";
+import { ADMIN_VIEWER } from "~/test/viewer.ts";
 import type { MeetAnswer, MeetMessage, MeetParticipant } from "~/protocol/index.ts";
 import { MeetScreen } from "./Meets.tsx";
 
@@ -115,7 +116,7 @@ async function draw(width: number): Promise<HTMLElement> {
   root = createRoot(host);
   flushSync(() =>
     root!.render(
-      <LayoutClient answers={{ meet: ANSWER }} org={ORG}>
+      <LayoutClient answers={{ meet: ANSWER, viewer: ADMIN_VIEWER }} org={ORG}>
         <MeetScreen id={ID} />
       </LayoutClient>,
     ),

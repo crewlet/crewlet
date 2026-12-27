@@ -244,8 +244,8 @@ type MCPEnv map[string]map[string]string
 
 // THE BLOCKS THE ENGINE READS BY NAME, the exception to this map being keyed
 // on `mcp_servers`: the MCP layer looks credentials up per declared server
-// (internal/engine/mcp.go), so a key naming no server is inert. These six
-// VENDOR blocks (GitHub App, GitLab, Datadog, the Atlassian shared block and
+// (internal/engine/mcp.go), so a key naming no server is inert. These five
+// VENDOR blocks (GitHub App, GitLab, the Atlassian shared block and
 // each product's own) are read by the engine itself whether or not a tool
 // server of that name exists.
 //
@@ -263,9 +263,8 @@ const (
 	MCPEnvJira       = "jira"
 	MCPEnvConfluence = "confluence"
 
-	MCPEnvGitHub  = "github"
-	MCPEnvGitLab  = "gitlab"
-	MCPEnvDatadog = "datadog"
+	MCPEnvGitHub = "github"
+	MCPEnvGitLab = "gitlab"
 )
 
 // EngineReadMCPEnv is every block above, sorted, for a caller that has to
@@ -276,7 +275,7 @@ const (
 // appended to it in place would corrupt the table for the whole process.
 func EngineReadMCPEnv() []string {
 	return []string{
-		MCPEnvAtlassian, MCPEnvConfluence, MCPEnvDatadog,
+		MCPEnvAtlassian, MCPEnvConfluence,
 		MCPEnvGitHub, MCPEnvGitLab, MCPEnvJira,
 	}
 }

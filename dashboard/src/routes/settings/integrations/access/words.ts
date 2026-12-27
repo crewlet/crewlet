@@ -62,8 +62,8 @@ export interface LaneWords {
   install?: string;
   /**
    * Where only a person can make the agent's credential at the vendor, and
-   * pastes it here (Expo's robots, DigitalOcean's tokens): the vendor's nouns
-   * the Set up sheet uses.
+   * pastes it here (DigitalOcean's tokens): the vendor's nouns the Set up
+   * sheet uses.
    */
   handoff?: HandoffWords;
   /**
@@ -71,11 +71,6 @@ export interface LaneWords {
    * sealed one, one of them and several: "An old token", "old tokens".
    */
   retired?: { one: string; many: string };
-  /**
-   * On a lane that lets a person keep a turned-off agent's account at the
-   * vendor (`releasable`), the control that does it: "Keep the robot at Expo".
-   */
-  release?: string;
 }
 
 /** The vendor's own words for what a person makes for an agent there, and the controls they press. */
@@ -84,40 +79,22 @@ export interface HandoffWords {
   why: string;
   /** What never to pick at the vendor, said under what to pick. */
   never: string;
-  /**
-   * Where the agent has an account of its own there, which the person makes
-   * before its token (Expo's robots). Absent where the token is the agent's
-   * whole identity (DigitalOcean's), so the sheet starts at the token.
-   */
-  account?: HandoffAccountWords;
   /** The token the person makes there and pastes here. */
   token: HandoffTokenWords;
 }
 
-/** The vendor's words for an agent's own account there. */
-export interface HandoffAccountWords {
-  /** What it is called in a sentence: "robot". */
-  noun: string;
-  /** The same, as a label: "Robot". */
-  label: string;
-  /** The control that makes one: "Add robot". */
-  add: string;
-  /** Where its role is changed, in its row's menu: "Edit robot". */
-  edit: string;
-}
-
 /** The vendor's words for the token a person makes for an agent. */
 export interface HandoffTokenWords {
-  /** The vendor's verb for making one, in the sheet's step: "Create", "Generate". */
+  /** The vendor's verb for making one, in the sheet's step: "Generate". */
   verb: string;
-  /** The control that makes it: on the account's row ("Create token"), or on the vendor's tokens page ("Generate New Token"). */
+  /** The control on the vendor's tokens page that makes it: "Generate New Token". */
   mint: string;
   /** Where the vendor renews a token in place, keeping its name and scopes, the control in its row's menu: "Regenerate Token". */
   regenerate?: string;
   /** That the vendor shows its value once, and when to copy it. */
   once: string;
-  /** Where it is made on a form of the vendor's (DigitalOcean's), that form's words. */
-  form?: HandoffFormWords;
+  /** The words of the vendor's form it is made on. */
+  form: HandoffFormWords;
 }
 
 /** The fields of a vendor's token form, and the controls of its scope picker. */
@@ -152,17 +129,6 @@ const GENERIC: LaneWords = {
 };
 
 export const LANE_WORDS: Record<string, LaneWords> = {
-  datadog: {
-    name: "Datadog",
-    access: "Role at Datadog",
-    turnOn: "Turning it on creates a Datadog service account with the chosen role and its own key.",
-    off: "Crewlet disables the service account and deletes its application key. Its monitors and dashboards keep their author, and turning it back on mints a new key.",
-    remove:
-      "Datadog never erases a user, so removing keeps the account disabled and stops Crewlet tracking it.",
-    rotate:
-      "Crewlet mints a new application key for the service account and deletes the old one. Anything still using the old key stops working.",
-    tool: "Datadog MCP server, one per agent",
-  },
   github: {
     name: "GitHub",
     access: "Permissions",
@@ -257,29 +223,6 @@ export const LANE_WORDS: Record<string, LaneWords> = {
       none: "No projects in the organization",
     },
     tool: "the Scaleway MCP server, or scw in its box",
-  },
-  expo: {
-    name: "Expo",
-    access: "Role at Expo",
-    turnOn:
-      "Turning it on asks you to add a robot for the agent at Expo with the chosen role and paste its token here. Crewlet checks the token and keeps it.",
-    off: "Crewlet deletes the agent's sealed token at once, so it loses Expo here. Then you delete its robot at Expo, and Crewlet confirms it once the old token stops working.",
-    remove: "You delete the agent's robot at Expo, so removing only stops Crewlet tracking it.",
-    rotate:
-      "You create a new token for the same robot at Expo and paste it here. Crewlet checks it is the same robot and seals it, then asks you to delete the old token.",
-    tool: "EAS CLI in its box",
-    handoff: {
-      why: "Each agent acts at Expo as its own robot, so its builds and updates are attributable to it.",
-      never: "Never choose Admin: agents never hold it.",
-      account: { noun: "robot", label: "Robot", add: "Add robot", edit: "Edit robot" },
-      token: {
-        verb: "Create",
-        mint: "Create token",
-        once: "Expo shows the token's value once, so copy it before you close that dialog.",
-      },
-    },
-    retired: { one: "An old token", many: "old tokens" },
-    release: "Keep the robot at Expo",
   },
   digitalocean: {
     name: "DigitalOcean",

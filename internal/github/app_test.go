@@ -90,7 +90,7 @@ func TestAManifestSubscribesToTheEventsTheRouterActsOn(t *testing.T) {
 		Seat: "sre-lead", Name: "Acme sre-lead",
 		DeliveryURL: "https://engine.example.com/webhooks/github/sre-lead",
 		RedirectURL: "https://engine.example.com/webhooks/github/app-callback",
-		Permissions: tierPerms("review", false),
+		Permissions: reviews(),
 	})
 	if len(m.DefaultEvents) == 0 {
 		t.Fatal("the manifest subscribes to nothing")
@@ -105,7 +105,7 @@ func TestAManifestSubscribesToTheEventsTheRouterActsOn(t *testing.T) {
 	if strings.Contains(strings.Join(m.DefaultEvents, ","), "push") {
 		t.Error("the manifest subscribes to pushes the router discards")
 	}
-	// THE TIER DECIDES THE PERMISSIONS, at creation, because an app cannot
+	// THE SEAT DECIDES THE PERMISSIONS, at creation, because an app cannot
 	// be widened later without every operator re-approving it.
 	if m.DefaultPerms["contents"] != "read" || m.DefaultPerms["pull_requests"] != "write" {
 		t.Errorf("a review app was created with %v", m.DefaultPerms)
@@ -132,15 +132,15 @@ func TestAnAppIsRegisteredAtItsSeatsPermissions(t *testing.T) {
 	if !maps.Equal(manifest.DefaultPerms, want) {
 		t.Errorf("registered %v, want %v", manifest.DefaultPerms, want)
 	}
-	// NOTHING THE SEAT DOES NOT HOLD, and everything a tier carried.
+	// NOTHING THE SEAT DOES NOT HOLD, and everything it does.
 	review := github.BuildManifest(github.ManifestOptions{
-		Seat: "s", Permissions: tierPerms("review", true),
+		Seat: "s", Permissions: reviews(),
 	})
 	if got, asks := review.DefaultPerms[github.PermissionWorkflows]; asks {
 		t.Errorf("a review app asks for workflows=%q", got)
 	}
 	if review.DefaultPerms["deployments"] != "read" {
-		t.Errorf("a migrated review seat's app does not keep Deployments read: %v", review.DefaultPerms)
+		t.Errorf("a reviewing seat's app does not hold Deployments read: %v", review.DefaultPerms)
 	}
 }
 
@@ -151,7 +151,7 @@ func TestAnAppIsRegisteredAtItsSeatsPermissions(t *testing.T) {
 func TestAnAppGitHubCannotReachIsCreatedWithNoWebhook(t *testing.T) {
 	t.Parallel()
 	off := github.BuildManifest(github.ManifestOptions{
-		Seat: "s", Permissions: tierPerms("read_only", false),
+		Seat: "s", Permissions: reads(),
 		DeliveryURL: "http://localhost:8200/webhooks/github/s", DeliveryOff: true,
 	})
 	if off.HookAttributes != nil {
@@ -165,7 +165,7 @@ func TestAnAppGitHubCannotReachIsCreatedWithNoWebhook(t *testing.T) {
 		t.Errorf("the manifest sent to GitHub still names a hook or events: %s", body)
 	}
 	on := github.BuildManifest(github.ManifestOptions{
-		Seat: "s", Permissions: tierPerms("read_only", false), DeliveryURL: "https://e.example.com/w",
+		Seat: "s", Permissions: reads(), DeliveryURL: "https://e.example.com/w",
 	})
 	if active, _ := on.HookAttributes["active"].(bool); !active {
 		t.Error("an app with a deliverable address was created inactive")
@@ -257,8 +257,8 @@ func TestTheAppAssertionIsBackdatedAndShortLived(t *testing.T) {
 	}
 }
 
-// A TOKEN IS SCOPED DOWN AT MINT TIME, which is where the tier becomes real.
-// The app may hold more than the tier asks for, because a person installed it
+// A TOKEN IS SCOPED DOWN AT MINT TIME, which is where a seat's access becomes real.
+// The app may hold more than the seat asks for, because a person installed it
 // and a person can widen it, so a read-only seat must not be able to write
 // even on an installation that could.
 func TestATokenCarriesOnlyWhatTheTierAsksFor(t *testing.T) {
@@ -280,7 +280,7 @@ func TestATokenCarriesOnlyWhatTheTierAsksFor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, err := client.MintToken(context.Background(), 11, tierPerms("read_only", false), []string{"acme/platform"})
+	token, err := client.MintToken(context.Background(), 11, reads(), []string{"acme/platform"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,7 +338,7 @@ func TestARateLimitIsToldApartFromARefusal(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, minted := app.MintToken(context.Background(), 11,
-			tierPerms("read_only", false), nil)
+			reads(), nil)
 		client, err := github.NewClient(github.ClientOptions{
 			APIBase: srv.URL, WebBase: srv.URL, Token: "secret",
 		})

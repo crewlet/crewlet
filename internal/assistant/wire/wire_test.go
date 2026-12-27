@@ -233,6 +233,9 @@ func TestACardCarriesExactlyItsKindsBody(t *testing.T) {
 			p.Receipt = &wire.Receipt{Summary: wire.Phrase{{Ref: &wire.Ref{Kind: wire.ResourceTask,
 				ID: "ENG-1", Name: "ENG-1", Open: &wire.Link{Label: "ENG-1"}}}}}
 		}),
+		"a receipt taking the person nowhere": proposal(func(p *wire.ProposalCard) {
+			p.Receipt = &wire.Receipt{Summary: wire.Plain("Applied"), Open: &wire.Link{Label: "Ada"}}
+		}),
 		"a second body": {Type: wire.CardNotice,
 			Notice: &wire.NoticeCard{Tone: wire.NoticeInfo, Text: "x"},
 			Error:  &wire.ErrorCard{}},

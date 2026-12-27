@@ -9,13 +9,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/nativelib"
 	"github.com/crewlet/crewlet/internal/version"
+	"github.com/crewlet/crewlet/internal/walled"
 )
 
 // preparation is a program being put on this node.
@@ -260,21 +260,12 @@ func (h *Host) compile(ctx context.Context, p Program, dir string) error {
 		return unloadable("", "%s", why)
 	case err != nil && !inTime:
 		return unloadable("", "it was not compiled within %s", h.limits.compiling)
-	case err != nil && outOfMemory(said.String()):
+	case err != nil && walled.OutOfMemory(said.String()):
 		return unloadable("", "compiling it takes more than the %d MiB a node has for that", h.limits.compile>>20)
 	case err != nil:
 		return unloadable(said.String(), "compiling it ended with %v", err)
 	}
 	return nil
-}
-
-// outOfMemory is whether a Go process that ended with these words did so because the
-// kernel gave it no more memory ([hold]): for its heap, or for the stack of a thread. The
-// race detector has words of its own.
-func outOfMemory(said string) bool {
-	return strings.Contains(said, "cannot allocate memory") || strings.Contains(said, "out of memory") ||
-		strings.Contains(said, "pthread_create failed") ||
-		raceBuild && strings.Contains(said, "ThreadSanitizer failed to allocate")
 }
 
 // keep is how long a program nothing starts is kept: longer than a module that is off

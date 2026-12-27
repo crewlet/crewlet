@@ -36,7 +36,8 @@
 //     lists, compared as the file wrote it. A setting may be part of a host as
 //     a closed choice, as one label of a name the definition finishes itself,
 //     or as a whole address a person gave ([reader.settleHost]), and what fills
-//     a place in an address never adds to it ([Template.Address]).
+//     a place in an address never adds to it ([Template.Address]). A [Page] is
+//     sent nothing, so its host need not be listed, and is held to the same.
 //   - ASK FOR WHAT IT DOES NOT USE. A setting, a host or an auth that nothing
 //     uses is refused, because the page that asks a person to agree lists them.
 //   - LEAN ON A VALUE THAT MAY BE ABSENT. An optional setting or argument
@@ -50,6 +51,15 @@
 //   - WAKE AN AGENT WITH ITS OWN ACT BY OVERSIGHT. An event says who acted, or
 //     that the vendor names nobody, and a definition that names accounts says
 //     which one is the agent's.
+//
+// # What it is taken at its word for
+//
+// No rule here can know what a vendor does with a request: whether it only looks
+// ([Request.Writes], for a program's tool), and whether it spends money, is read by
+// customers or manages the account, so that an administrator has to allow it
+// ([Tool.Asks]). A program says that of each call, up to what its tool's asks names.
+// Whoever installs a module is told both of every tool
+// (internal/module/asks), and again where an update changes either.
 //
 // # Strict on purpose
 //

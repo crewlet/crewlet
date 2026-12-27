@@ -25,7 +25,8 @@ import (
 // once the server admits the node again, with nobody touching it.
 //
 // Mutation: wait on the signal context alone in runEngine, or return nil after the
-// shutdown, and no engine follows; skip the shutdown, and the order row is red. The
+// shutdown, and no engine follows; skip the shutdown, and the order row is red, and the
+// copy's where the engine lets go of it before it says why it ended. The
 // drain line's choice is TestTheDrainLineSaysWhatTheLostConnectionDecides's.
 func TestANodeThatLosesItsBrokerForGoodSaysWhyAndComesBack(t *testing.T) {
 	// Not parallel, for the drain probe's reason: a whole node in a second
@@ -142,6 +143,20 @@ backup:
 		t.Errorf("the shutdown ran out of order or in part: engine_fatal, "+
 			"engine_draining, drain_complete, engine_stopped and run_failed "+
 			"logged at lines %v", order)
+	}
+
+	// AND ALL OF IT IS IN WHAT THE NODE KEEPS TO ANSWER WITH, the line that says why among it, and the next
+	// engine's start after it: whoever asks what went wrong asks the node, from anywhere.
+	kept, err := os.ReadFile(filepath.Join(dir, "crewlet.db.log"))
+	if err != nil {
+		t.Fatalf("the node keeps no copy of its log: %v", err)
+	}
+	order = logOrder(string(kept), "engine_started", "engine_fatal", "engine_draining",
+		"drain_complete", "engine_stopped", "run_failed")
+	if started := strings.Count(string(kept), `"msg":"engine_started"`); !slices.IsSorted(order) ||
+		slices.Contains(order, -1) || started != 2 {
+		t.Errorf("the node's own copy has the shutdown at lines %v and %d starts, want all of it in order and both",
+			order, started)
 	}
 
 	// AND THE START SAID WHAT ITS TIER A IS WORTH KNOWING before it built

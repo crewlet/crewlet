@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/node"
+	"github.com/crewlet/crewlet/internal/nodelog"
 	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
@@ -48,6 +49,8 @@ type toldFleet struct {
 	// seats is every seat of the company its nodes run.
 	seats   []placement.Seat
 	engines map[string]*Engine
+	// logs is what each of them logged, for a node that keeps any of it.
+	logs map[string]*nodelog.Log
 
 	mu sync.Mutex
 	// wentDown is what each node that was told to go down told whoever runs its engine, the last
@@ -97,7 +100,7 @@ func (f *toldFleet) node(t *testing.T, id, boot string, member brokerMembership)
 		starts = before.starts
 	}
 	e := &Engine{id: id, incarnation: id + ":" + boot, profile: profile, nodeWire: wire, orders: newNodeOrders(),
-		leaseTTL: awayTTL, starts: starts, hasParent: true, goesDown: func(stays *engineparent.Stopped) {
+		leaseTTL: awayTTL, starts: starts, nodeLog: f.logs[id], hasParent: true, goesDown: func(stays *engineparent.Stopped) {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			f.wentDown[id] = stays

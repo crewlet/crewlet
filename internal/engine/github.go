@@ -176,9 +176,9 @@ func (e *Engine) startGitHub(ctx context.Context, c *Company, cfg *config.GitHub
 	}
 	log.InfoContext(ctx, "github_wired", "api", api,
 		"seat_identities", registered, "participants_lookup", len(lookup.Opts.Seats) > 0)
-	e.githubPulls.wire(lookup, c.Config.GitHubOwners(func(v string) string {
+	e.codeHosts.Wire(github.NewCodeHost(lookup, c.Config.GitHubOwners(func(v string) string {
 		return strings.TrimSpace(env.Value(v))
-	}))
+	})))
 	return github.NewParser(github.ParserOptions{Participants: lookup}), nil
 }
 
@@ -199,7 +199,7 @@ func (e *Engine) reconcileGitHub(ctx context.Context, c *Company) {
 	// how an operator answers a credential leak, and must stop routing
 	// and drop it from RoutedSources.
 	if cfg == nil || !cfg.Enabled {
-		e.githubPulls.wire(nil, nil)
+		e.codeHosts.Retire(github.Backend)
 		if svc.Unregister(github.Backend) {
 			log.InfoContext(ctx, "github_retired",
 				"detail", "the revision no longer enables github; its deliveries "+
