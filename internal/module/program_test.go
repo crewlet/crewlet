@@ -244,6 +244,19 @@ func TestAProgramReachesTheDefinitionsHostsAlone(t *testing.T) {
 			t.Errorf("%s is reached before anybody gave it: %v, %v", address, reaches, err)
 		}
 	}
+	// AN ANSWER IN A HOST'S NAME IS PART OF IT and never ends it.
+	const own = "  - \"{company.own}\"\n"
+	named := mustParse(t, meter(t, own, own+"  - \"{company.team}.meter.example.com\"\n",
+		"    admin_key: {", "    team: {kind: text, label: Team, shape: {pattern: \".+\", says: a name}}\n    admin_key: {"))
+	for team, reached := range map[string]bool{"acme": true, "evil.example/x": false, "evil.example?x": false, "evil.example:443/": false} {
+		u, err := url.Parse("https://" + team + ".meter.example.com/v1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reaches, _, err := named.Reaches(u, company(named, map[string]any{"company.team": team})); reaches != reached || (err == nil) != reached {
+			t.Errorf("with the team %q a request to %s is let through: %t, %v", team, u.Host, reaches, err)
+		}
+	}
 	away := errors.New("the store is away")
 	u, _ := url.Parse("https://meter.internal:8443/api")
 	if _, _, err := d.Reaches(u, func(string) (any, bool, error) { return nil, false, away }); !errors.Is(err, away) {
