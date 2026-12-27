@@ -154,7 +154,7 @@ func (r AddressRule) settled(content []byte, by Launched, between *AddressNames)
 			out.TakenOut = append(out.TakenOut, TakenOut{Setting: place(one.path), Why: one.why})
 		}
 		out.TakenOut = out.TakenOut.sorted()
-		if out.Content, err = entriesOut(out.Content, unset, entries, place); err != nil {
+		if out.Content, err = entriesOut(out.Content, unset, entries); err != nil {
 			return out, fmt.Errorf("%s: %w", someOf(out.TakenOut.Settings()), err)
 		}
 	}
@@ -232,23 +232,27 @@ func (r AddressRule) emptied(doc map[string]any, gone []goneSetting, by Launched
 // entriesOut is content with each of settings commented out, and WITH THEM THE ENTRY THAT HOLDS NOTHING
 // ELSE, its name's line too: of one left empty a harness's own save makes what its next start can't
 // read. Its mark names each setting by its place, and the part its lines belong under where that stays.
-func entriesOut(content []byte, settings []goneSetting, entries []goneEntry, place func([]any) string) ([]byte, error) {
+func entriesOut(content []byte, settings []goneSetting, entries []goneEntry) ([]byte, error) {
 	if len(entries) == 0 {
 		return settingsOut(content, settings)
 	}
-	out := slices.Clone(settings)
+	doc, err := decodeYAML(content)
+	if err != nil {
+		return nil, err
+	}
+	out, called := withPlaces(content, settings), entryNames{}
 	for _, entry := range entries {
 		var names []string
 		for _, one := range entry.settings {
-			names = append(names, place(one.path))
+			names = append(names, called.standsAt(doc, one.path))
 			out = slices.DeleteFunc(out, func(alone goneSetting) bool { return slices.Equal(alone.path, one.path) })
 		}
 		slices.Sort(names)
 		under := ""
 		if len(entry.path) > 1 {
-			under = place(entry.path[:len(entry.path)-1])
+			under = called.standsAt(doc, entry.path[:len(entry.path)-1])
 		}
-		out = append(out, goneSetting{path: entry.path, why: whyEntry(names, under), entry: true})
+		out = append(out, goneSetting{path: entry.path, why: whyEntry(names, under)})
 	}
 	if rest, err := linesCommented(content, out); err == nil {
 		return rest, nil

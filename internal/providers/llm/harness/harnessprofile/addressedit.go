@@ -145,47 +145,90 @@ func textOf(value any) string {
 }
 
 // goneSetting is a setting to comment out: its path, and why, or, with no why, to take out
-// ([linesCommented]). An entry's why says itself what it holds and where that belongs ([whyEntry]).
+// ([linesCommented]).
 type goneSetting struct {
-	path  []any
-	why   string
-	entry bool
+	path []any
+	why  string
 }
 
-// said is what its mark says: THE PLACE IT STOOD AT, THEN WHY, since what a harness saves may come between the
-// two. By the names the file has: a number would be another's once an entry before it goes.
-func (g goneSetting) said() string {
-	if g.entry || len(g.path) == 1 {
-		return g.why
+// withPlaces is settings of content, each why with THE PLACE ITS SETTING STOOD AT before it, since what a
+// harness saves may come between a mark and that. Read before anything goes, an entry's name among it.
+func withPlaces(content []byte, settings []goneSetting) []goneSetting {
+	doc, err := decodeYAML(content)
+	if err != nil {
+		return settings // Which the edit says.
 	}
-	return standsAt(g.path) + ": " + g.why
+	out, entries := slices.Clone(settings), entryNames{}
+	for i, one := range out {
+		if len(one.path) > 1 {
+			out[i].why = entries.standsAt(doc, one.path) + ": " + one.why
+		}
+	}
+	return out
 }
 
-// standsAt is path as the file has it, a name that is no plain word in quotes. FOR THE FILE ITSELF
-// ALONE: a log has [AddressRule.placing].
-func standsAt(path []any) string {
+// standsAt is path as the file has it: BY NAMES, since a number is another's once an entry before it goes; one that
+// is no plain word is in quotes. FOR THE FILE ITSELF ALONE: a log has [AddressRule.placing].
+func (n entryNames) standsAt(value any, path []any) string {
 	var b strings.Builder
 	for _, step := range path {
-		name, isName := step.(string)
-		if !isName {
-			fmt.Fprintf(&b, "[%d]", step)
-			continue
+		switch step := step.(type) {
+		case string:
+			if b.Len() > 0 {
+				b.WriteByte('.')
+			}
+			if step == "" || strings.ContainsFunc(step, func(r rune) bool { return r != '-' && r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+				b.WriteString(strconv.Quote(step))
+			} else {
+				b.WriteString(step)
+			}
+			held, _ := value.(map[string]any)
+			value = held[step]
+		case int:
+			items, _ := value.([]any)
+			b.WriteString("[" + n.of(items, step) + "]")
+			value = nil
+			if step < len(items) {
+				value = items[step]
+			}
 		}
-		if b.Len() > 0 {
-			b.WriteByte('.')
-		}
-		if strings.ContainsFunc(name, func(r rune) bool { return r != '-' && r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) }) || name == "" {
-			name = strconv.Quote(name)
-		}
-		b.WriteString(name)
 	}
 	return b.String()
+}
+
+// entryNames is how many entries of each list have a name, each list's looked through once.
+type entryNames map[*any]map[string]int
+
+// of is the entry at of items by its own name, in quotes, or, where it has none or shares it, by its number as a
+// person counts: from 1.
+func (n entryNames) of(items []any, at int) string {
+	if at < len(items) {
+		sharing, known := n[&items[0]]
+		if !known {
+			sharing = map[string]int{}
+			for _, item := range items {
+				sharing[endpointName(nameIn(item))]++
+			}
+			n[&items[0]] = sharing
+		}
+		if name := nameIn(items[at]); name != "" && sharing[endpointName(name)] == 1 {
+			return strconv.Quote(name)
+		}
+	}
+	return fmt.Sprintf("entry %d", at+1)
+}
+
+// nameIn is the name entry gives itself, "" for none.
+func nameIn(entry any) string {
+	held, _ := entry.(map[string]any)
+	return textOf(held["name"])
 }
 
 // settingsOut is content with each of settings taken out of it, held to mean
 // what it did without them: every line of its own commented out, one within another's line once the
 // file is written in lines, and the file written anew with an empty one for what still is none.
 func settingsOut(content []byte, settings []goneSetting) ([]byte, error) {
+	settings = withPlaces(content, settings)
 	if rest, err := linesCommented(content, settings); err == nil {
 		return rest, nil
 	}
@@ -277,7 +320,7 @@ func linesCommented(content []byte, settings []goneSetting) ([]byte, error) {
 		if in := bodyOf(nodes.at(root, one.path[:len(one.path)-1])); in.Style&yaml.FlowStyle != 0 {
 			return nil, errNoLine
 		}
-		out[first] = markOf(one.said()) + string(bytes.TrimSpace(lines[first]))
+		out[first] = markOf(one.why) + string(bytes.TrimSpace(lines[first]))
 		for i := first + 1; i <= last; i++ {
 			// AT THE SETTING'S OWN DEPTH, so taking the marks away gives back what stood there; and
 			// before a comment that stands further left, which loses nothing then.
@@ -354,7 +397,7 @@ func settingsEmptied(content []byte, settings []goneSetting) ([]byte, error) {
 		}
 		in = bodyOf(in)
 		nodes.opened(whole, path)
-		note, noteErr := noteOf(one.said(), name, in.Content[at+1])
+		note, noteErr := noteOf(one.why, name, in.Content[at+1])
 		if noteErr != nil {
 			return nil, noteErr
 		}

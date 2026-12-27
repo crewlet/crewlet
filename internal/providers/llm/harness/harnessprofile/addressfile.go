@@ -453,7 +453,7 @@ func (r AddressRule) LessAddress(content []byte, by Launched, between *AddressNa
 		taken = append(taken, TakenOut{Setting: place(one.path), Why: one.why})
 	}
 	taken = taken.sorted()
-	if rest, err = entriesOut(content, out, r.emptied(doc, out, by, between), place); err != nil {
+	if rest, err = entriesOut(content, out, r.emptied(doc, out, by, between)); err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", someOf(taken.Settings()), err)
 	}
 	return rest, taken, nil

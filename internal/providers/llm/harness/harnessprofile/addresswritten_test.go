@@ -560,7 +560,7 @@ func TestAnEntryLeftWithNothingGoesWhole(t *testing.T) {
 		"turned off":         {file: "providers:\n  anthropic:\n    enabled: false\nx: 1\n", say: "of providers.anthropic.enabled: "},
 		"last, at the end":   {file: "x: 1\nproviders:\n" + mine + "  anthropic:\n    api_key: own-key-0123\n", say: under, left: []string{"mine"}},
 		"last, a part after": {file: "providers:\n" + mine + "  claude:\n    api_key: own-key-0123\nx: 1\n", say: under, left: []string{"mine"}},
-		"two of its names":   {file: "providers:\n  anthropic:\n    api_key: own-key-0123\n  claude:\n    key_env: OWN_KEY\nx: 1\n", say: "of providers.anthropic.api_key, providers["},
+		"two of its names":   {file: "providers:\n  anthropic:\n    api_key: own-key-0123\n  claude:\n    key_env: OWN_KEY\nx: 1\n", say: "of providers.anthropic.api_key, providers.claude.key_env: "},
 		"with an address":    {file: "providers:\n" + mine + "  anthropic:\n    base_url: https://own.example.com\n    api_key: own-key-0123\nx: 1\n", say: under, left: []string{"mine"}},
 		"with a word":        {file: "providers:\n  anthropic:\n    api_key: own-key-0123\n    request_timeout_seconds: 9\nx: 1\n", say: whyBeside, left: []string{"anthropic"}},
 	} {
@@ -673,27 +673,34 @@ func TestWhatAMarkSaysPutsTheSettingBack(t *testing.T) {
 }
 
 // THE MARK SAYS WHERE ITS SETTING STOOD, by the names of the file: the comment may end up beside another entry
-// once Hermes saves the file, and a number would be another's once an entry before it is gone. So one that
-// says the same of another entry's setting is no mark of this one's.
+// once Hermes saves the file, and a number would be another's once an entry before it is gone. An entry of a list is
+// called by its own name, or counted from 1 where it has none or shares it. So a mark that says the same of another
+// entry's setting is no mark of this one's.
 //
-// Mutations, each red: say no place; say the entry's number; write a name that is no plain word as it is.
+// Mutations, each red: say no place; say an entry's number though it has a name; say a name that two entries have;
+// count from 0; look for the name once settings are gone; write a name that is no plain word as it is.
 func TestAMarkSaysWhereItsSettingStood(t *testing.T) {
 	t.Parallel()
+	doc := map[string]any{"custom_providers": []any{map[string]any{"name": "mine"}, map[string]any{}, map[string]any{"name": "my\nbox: 1"},
+		map[string]any{"name": "Two one"}, map[string]any{"name": "two-one"}, "none"}}
 	for want, path := range map[string][]any{
-		"model.base_url":                  {"model", "base_url"},
-		"providers.claude-code.api_key":   {"providers", "claude-code", "api_key"},
-		"custom_providers[1].base_url":    {"custom_providers", 1, "base_url"},
-		`providers."Claude Code".api_key`: {"providers", "Claude Code", "api_key"},
-		`providers."a.b\n".api_key`:       {"providers", "a.b\n", "api_key"},
-		`providers."a\r\u2028b".api_key`:  {"providers", "a\r\u2028b", "api_key"},
-		`providers."say \"a\"".api_key`:   {"providers", `say "a"`, "api_key"},
+		"model.base_url":                             {"model", "base_url"},
+		"providers.claude-code.api_key":              {"providers", "claude-code", "api_key"},
+		`providers."Claude Code".api_key`:            {"providers", "Claude Code", "api_key"},
+		`providers."a.b\n".api_key`:                  {"providers", "a.b\n", "api_key"},
+		`providers."a\r\u2028b".api_key`:             {"providers", "a\r\u2028b", "api_key"},
+		`providers."say \"a\"".api_key`:              {"providers", `say "a"`, "api_key"},
+		`custom_providers["mine"].base_url`:          {"custom_providers", 0, "base_url"},
+		`custom_providers[entry 2].base_url`:         {"custom_providers", 1, "base_url"},
+		`custom_providers["my\nbox: 1"].base_url`:    {"custom_providers", 2, "base_url"},
+		`custom_providers[entry 4].base_url`:         {"custom_providers", 3, "base_url"},
+		`custom_providers[entry 5].base_url`:         {"custom_providers", 4, "base_url"},
+		`custom_providers[entry 6].base_url`:         {"custom_providers", 5, "base_url"},
+		`auxiliary.vision.fallback_chain[entry 1].x`: {"auxiliary", "vision", "fallback_chain", 0, "x"},
 	} {
-		if got, wantMark := (goneSetting{path: path, why: whyAddress}).said(), want+": "+whyAddress; got != wantMark {
-			t.Errorf("%v: the mark says %q, want %q", path, got, wantMark)
+		if got := (entryNames{}).standsAt(doc, path); got != want {
+			t.Errorf("%v: the mark says %q, want %q", path, got, want)
 		}
-	}
-	if got := (goneSetting{path: []any{"provider"}, why: whyOpen}).said(); got != whyOpen {
-		t.Errorf("a setting that is in no other: the mark says %q, want %q", got, whyOpen)
 	}
 
 	p, _ := Builtin("hermes")
@@ -703,14 +710,34 @@ func TestAMarkSaysWhereItsSettingStood(t *testing.T) {
 	marked := func(name string) string {
 		return "  " + name + ":\n" + word + "    " + markOf("providers."+name+".api_key: "+whyBeside) + key
 	}
-	var between AddressNames
-	file := "providers:\n" + marked("claude") + "  claude-code:\n" + word + "    " + key
-	between.Gather(p.AddressRules()[:1], [][]byte{[]byte(file)}, by)
-	ids, _ := hermesNames(between.Asks())
-	between.Answered(ids)
-	settled, err := p.AddressRules()[0].Settle([]byte(file), by, &between)
-	if want := "providers:\n" + marked("claude") + marked("claude-code"); err != nil || string(settled.Content) != want {
-		t.Errorf("one that has the line of another (%v)\n%s\nwant\n%s", err, settled.Content, want)
+	const url, launchs = "    base_url: https://own.example.com\n", "key_env: ANTHROPIC_API_KEY\n"
+	mine := func(place string) string { return url + "    " + markOf(place+".key_env: "+whyKey) + launchs }
+	for name, tc := range map[string]struct{ file, want string }{
+		"one that has the line of another": {"providers:\n" + marked("claude") + "  claude-code:\n" + word + "    " + key,
+			"providers:\n" + marked("claude") + marked("claude-code")},
+		"an entry before it goes whole": {"providers:\n  claude:\n    " + key + "  mine:\n" + url + "    " + launchs,
+			"providers:\n  " + markOf(whyEntry([]string{"providers.claude.api_key"}, "providers")) + "claude:\n  #  " + key + "  mine:\n" + mine("providers.mine")},
+		"listed, by its name": {"custom_providers:\n  - name: one\n" + word + "  - name: mine\n" + url + "    " + launchs,
+			"custom_providers:\n  - name: one\n" + word + "  - name: mine\n" + mine(`custom_providers["mine"]`)},
+		"listed, with no name": {"custom_providers:\n  - name: one\n" + word + "  - model: m\n" + url + "    " + launchs,
+			"custom_providers:\n  - name: one\n" + word + "  - model: m\n" + mine("custom_providers[entry 2]")},
+		"listed, two of one name": {"custom_providers:\n  - name: mine\n" + word + "  - name: Mine\n" + url + "    " + launchs,
+			"custom_providers:\n  - name: mine\n" + word + "  - name: Mine\n" + mine("custom_providers[entry 2]")},
+	} {
+		var between AddressNames
+		between.Gather(p.AddressRules()[:1], [][]byte{[]byte(tc.file)}, by)
+		ids, _ := hermesNames(between.Asks())
+		between.Answered(ids)
+		if settled, err := p.AddressRules()[0].Settle([]byte(tc.file), by, &between); err != nil || string(settled.Content) != tc.want {
+			t.Errorf("%s (%v)\n%s\nwant\n%s", name, err, settled.Content, tc.want)
+		}
+	}
+
+	// Its name goes as well, and is said of what goes with it.
+	named := []goneSetting{{path: []any{"custom_providers", 0, "name"}, why: whyAll}, {path: []any{"custom_providers", 0, "base_url"}, why: whyAll}}
+	rest, err := settingsOut([]byte("custom_providers:\n  - model: m\n    name: mine\n    base_url: https://own.example.com\n"), named)
+	if err != nil || !strings.Contains(string(rest), markOf(`custom_providers["mine"].base_url: `+whyAll)) {
+		t.Errorf("beside its name (%v)\n%s", err, rest)
 	}
 }
 
@@ -757,7 +784,7 @@ func TestASettingWithinBracesOfSeveralLinesIsWrittenOut(t *testing.T) {
 
 // placesAway is content with no place in the marks that say one.
 func placesAway(content string) string {
-	return regexp.MustCompile(regexp.QuoteMeta(commentMark)+"[^ ]+: ").ReplaceAllLiteralString(content, commentMark)
+	return regexp.MustCompile(regexp.QuoteMeta(commentMark)+`(?:[^ "\[]|"[^"]*"|\[(?:"[^"]*"|entry \d+)\])+: `).ReplaceAllLiteralString(content, commentMark)
 }
 
 // withMarksAway is content once a person did what each mark in it says: the mark away, and the one # of each line
@@ -859,7 +886,7 @@ func TestWhatASaveLeftEmptyGoesWithNoMark(t *testing.T) {
 		"a name alone": {"providers:\n  anthropic:\n" + mine + "x: 1\n",
 			"providers:\n  " + markOf(whyEntry(nil, "providers")) + "anthropic:\n" + mine + "x: 1\n", false},
 		"beside one that goes": {"providers:\n  anthropic: {}\n" + mine + "  claude:\n    api_key: own-key-0123\n",
-			"providers:\n" + mine + "  " + markOf(whyEntry([]string{"providers[1].api_key"}, "providers")) + "claude:\n  #  api_key: own-key-0123\n", false},
+			"providers:\n" + mine + "  " + markOf(whyEntry([]string{"providers.claude.api_key"}, "providers")) + "claude:\n  #  api_key: own-key-0123\n", false},
 	} {
 		var between AddressNames
 		between.Gather(p.AddressRules()[:1], [][]byte{[]byte(tc.file)}, by)
