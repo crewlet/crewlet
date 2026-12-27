@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/crewlet/crewlet/internal/atlas"
 )
 
 // Jobs are the parts of the engine that the app is asked by, beside what an agent does
@@ -42,6 +44,10 @@ type CodeHost struct {
 
 	// Under is whose repositories there are the company's.
 	Under []Template
+
+	// Files is that the program also hands over a repository's files, of which the atlas
+	// reads those that say what runs where (internal/deployfiles).
+	Files bool
 }
 
 // The places of a code host's addresses, beside the company's settings.
@@ -86,6 +92,7 @@ func (a at) codeHost() *CodeHost {
 				v.fail("needs {%s} and then {%s}, such as {%[1]s}#{%[2]s}", placeRepository, placeNumber)
 			}
 		},
+		"files": func(v at) { h.Files = v.flag() },
 		"under": func(v at) {
 			v.list(maxUnder, func(v at) {
 				h.Under = append(h.Under, v.template(maxLabel, spot{half: companyHalf, alone: true, many: true}))
@@ -139,6 +146,9 @@ func (r *reader) settleJobs(d *Definition) {
 			a.fail("is done as one of the agents, and the module has nothing for an agent: add agent")
 		}
 	}
+	if h := d.Jobs.CodeHost; h != nil && h.Files && !d.Atlas.claims(atlas.KindRepository) {
+		r.jobs[0].fail("has the atlas read files, and no part of atlas holds repository, which is what the files say something of")
+	}
 	for _, a := range r.told {
 		if d.Jobs.CodeHost == nil {
 			a.fail("tells of a change, and the module hosts no code: add jobs.code_host")
@@ -190,7 +200,16 @@ func (h *CodeHost) Change(address string, values Values) (path string, number in
 
 // Page is the address of the page of change number of the repository at path.
 func (h *CodeHost) Page(path string, number int, values Values) (string, error) {
-	return h.Changes.placed(func(place string) string {
+	return h.Changes.page(path, number, values)
+}
+
+// RepositoryPage is the address of that repository's own page.
+func (h *CodeHost) RepositoryPage(path string, values Values) (string, error) {
+	return h.Repositories.page(path, 0, values)
+}
+
+func (t Template) page(path string, number int, values Values) (string, error) {
+	return t.placed(func(place string) string {
 		owner, name, _ := strings.Cut(path, "/")
 		switch place {
 		case placeOwner:

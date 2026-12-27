@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -74,6 +75,17 @@ var everyQuestion = map[Do]func(ctx context.Context, b *bench) error{
 		_, _, err := b.CodeBranches(ctx, "ada", "acme/site")
 		return err
 	},
+	DoCodeCommit: func(ctx context.Context, b *bench) error {
+		return second(b.CodeCommit(ctx, "ada", "acme/site", "main"))
+	},
+	DoCodeFiles: func(ctx context.Context, b *bench) error {
+		_, _, err := b.CodeFiles(ctx, "ada", "acme/site", head, []string{"*.tf"})
+		return err
+	},
+	DoCodeFile: func(ctx context.Context, b *bench) error {
+		_, _, err := b.CodeFile(ctx, "ada", "acme/site", base, 10)
+		return err
+	},
 }
 
 // anAnswer is one to each of them.
@@ -84,6 +96,9 @@ var anAnswer = map[Do]string{
 	DoCodeMerge:        `{"commit":"` + base + `"}`,
 	DoCodeRepositories: `{"repositories":[]}`,
 	DoCodeBranches:     `{"branches":[]}`,
+	DoCodeCommit:       `{"commit":"` + head + `"}`,
+	DoCodeFiles:        `{"files":[]}`,
+	DoCodeFile:         `{"bytes":""}`,
 }
 
 // TestAQuestionAboutCodeSaysWhatItIsAbout holds each question as a program gets it, which is
@@ -96,6 +111,9 @@ func TestAQuestionAboutCodeSaysWhatItIsAbout(t *testing.T) {
 		DoCodeMerge:        `"repository":"acme/site","number":42,"head":"` + head + `","method":"squash"`,
 		DoCodeRepositories: `"agent":{"handle":"ada","name":"Ada","settings":{"token":true}}}`,
 		DoCodeBranches:     `"repository":"acme/site"`,
+		DoCodeCommit:       `"repository":"acme/site","branch":"main"`,
+		DoCodeFiles:        `"repository":"acme/site","commit":"` + head + `","names":["*.tf"]`,
+		DoCodeFile:         `"repository":"acme/site","id":"` + base + `","most":10`,
 	} {
 		t.Run(string(do), func(t *testing.T) {
 			b, asked := coding(t), ""
@@ -110,7 +128,7 @@ func TestAQuestionAboutCodeSaysWhatItIsAbout(t *testing.T) {
 			}
 		})
 	}
-	if len(everyQuestion) != 6 {
+	if len(everyQuestion) != 9 {
 		t.Errorf("%d questions are held", len(everyQuestion))
 	}
 }
@@ -154,6 +172,64 @@ func TestALongListOfPathsIsNotWhole(t *testing.T) {
 	b.answering(DoCodeChange, `{"state":"closed","at":"2026-12-26T10:00:00Z","whole":true,"paths":[`+strings.TrimSuffix(strings.Repeat(`"a",`, maxPaths+1), ",")+`]}`, nil)
 	if f, err := b.CodeChange(t.Context(), "ada", "acme/site", 42, codehost.Want{Files: true}); err != nil || f.Whole || len(f.Paths) != maxPaths {
 		t.Errorf("%d paths, whole: %v (%v)", len(f.Paths), f.Whole, err)
+	}
+}
+
+// TestAFileComesWholeOrNotAtAll holds a file to its bytes, which may be none, or to having
+// more than were asked for, whoever says so.
+func TestAFileComesWholeOrNotAtAll(t *testing.T) {
+	for said, want := range map[string]struct {
+		raw  string
+		over bool
+	}{
+		`{"bytes":"aGVsbG8="}`:         {raw: "hello"},
+		`{"bytes":""}`:                 {},
+		`{"over":true}`:                {over: true},
+		`{"bytes":"aGVsbG8gd29ybGQh"}`: {over: true},
+	} {
+		b := coding(t)
+		b.answering(DoCodeFile, said, nil)
+		if raw, over, err := b.CodeFile(t.Context(), "ada", "acme/site", base, 10); err != nil || string(raw) != want.raw || over != want.over {
+			t.Errorf("%s is %q, over: %v (%v)", said, raw, over, err)
+		}
+	}
+}
+
+// TestATreeIsReadByItsFilesIDs holds what the bytes of each file are checked by, that a size
+// the host does not say is told from none, and that a list with something missing says so.
+func TestATreeIsReadByItsFilesIDs(t *testing.T) {
+	b := coding(t)
+	b.answering(DoCodeFiles, `{"files":[{"path":"main.tf","id":"`+strings.ToUpper(base)+`","size":0},{"path":"fly.toml","id":"`+head+`"}],"over":true}`, nil)
+	files, over, err := b.CodeFiles(t.Context(), "ada", "acme/site", head, []string{"*.tf", "fly.toml"})
+	if want := []CodeFile{{Path: "main.tf", ID: base, Size: new(int64)}, {Path: "fly.toml", ID: head}}; err != nil || !over || !reflect.DeepEqual(files, want) {
+		t.Errorf("the tree is %+v, over: %v (%v)", files, over, err)
+	}
+	b.answering(DoCodeCommit, `{"commit":""}`, nil)
+	if tip, err := b.CodeCommit(t.Context(), "ada", "acme/site", "main"); err != nil || tip != "" {
+		t.Errorf("a branch without a commit is at %q (%v)", tip, err)
+	}
+}
+
+// TestWhatIsAskedAboutCodeIsCounted holds the requests of each question to being counted
+// where somebody counts, and to going out as ever where nobody does.
+func TestWhatIsAskedAboutCodeIsCounted(t *testing.T) {
+	b := coding(t)
+	b.program[string(DoCodeCommit)] = func(ctx context.Context, q asktest.Question) (any, error) {
+		for range 2 {
+			if _, err := q.Get(ctx, api+"/v1/x", "agent"); err != nil {
+				return nil, err
+			}
+		}
+		return rawJSON(anAnswer[DoCodeCommit]), nil
+	}
+	var sent atomic.Int64
+	for _, ctx := range []context.Context{Counting(t.Context(), &sent), t.Context(), Counting(t.Context(), &sent)} {
+		if err := everyQuestion[DoCodeCommit](ctx, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := sent.Load(); got != 4 {
+		t.Errorf("two questions of two requests each are counted as %d", got)
 	}
 }
 
@@ -222,6 +298,14 @@ func TestWhatIsNoAnswerAboutCodeIsRefused(t *testing.T) {
 		"a merge not made for its own":    {DoCodeMerge, `{"not_made":"tired"}`, `because it is "tired"`},
 		"a repository in a group":         {DoCodeRepositories, `{"repositories":[{"path":"acme/web/site"}]}`, `lists "acme/web/site"`},
 		"a branch without a name":         {DoCodeBranches, `{"branches":["main",""]}`, "one without a name"},
+		"a branch that is nowhere":        {DoCodeCommit, `{}`, "the branch's newest commit"},
+		"half a branch's commit":          {DoCodeCommit, `{"commit":"3f78685"}`, "the branch's newest commit"},
+		"a file without a path":           {DoCodeFiles, `{"files":[{"path":"","id":"` + base + `"}]}`, "without a path or its whole id"},
+		"a file without an id":            {DoCodeFiles, `{"files":[{"path":"a.tf","id":""}]}`, "without a path or its whole id"},
+		"half a file's id":                {DoCodeFiles, `{"files":[{"path":"a.tf","id":"3f78685"}]}`, "without a path or its whole id"},
+		"a file of fewer than no bytes":   {DoCodeFiles, `{"files":[{"path":"a.tf","id":"` + base + `","size":-1}]}`, "fewer than no bytes"},
+		"a file nothing is said of":       {DoCodeFile, `{}`, "needs a file's bytes"},
+		"a file with bytes and more":      {DoCodeFile, `{"bytes":"aGk=","over":true}`, "needs a file's bytes"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := coding(t)
@@ -260,7 +344,9 @@ func TestALongListAboutCodeIsRefusedWhole(t *testing.T) {
 		"reports":      {DoCodeChecks, `{"required":[],"reports":[` + list(`{"name":"a","result":"passed"}`, maxReports+1) + `]}`},
 		"a check":      {DoCodeChecks, `{"required":[{"name":"` + long + `"}],"reports":[]}`},
 		"repositories": {DoCodeRepositories, `{"repositories":[` + list(`{"path":"a/b"}`, maxRepositories+1) + `]}`},
+		"a stamp":      {DoCodeRepositories, `{"repositories":[{"path":"a/b","stamp":"` + long + `"}]}`},
 		"branches":     {DoCodeBranches, `{"branches":[` + list(`"a"`, maxOf+1) + `]}`},
+		"files":        {DoCodeFiles, `{"files":[` + list(`{"path":"a","id":"`+base+`"}`, maxFiles+1) + `]}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := coding(t)

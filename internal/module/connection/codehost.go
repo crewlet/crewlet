@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/module"
@@ -197,10 +197,41 @@ func (h *CodeHost) Merge(ctx context.Context, agent string, change codehost.Chan
 // Repositories are all that an agent's account covers. One that can't be asked takes
 // nothing away from what the others' have.
 func (h *CodeHost) Repositories(ctx context.Context) ([]codehost.Listed, error) {
-	able, err := h.able()
+	able, _, err := h.able()
 	if err != nil {
 		return nil, err
 	}
+	all, _, err := h.covered(ctx, able)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]codehost.Listed, len(all))
+	for i, r := range all {
+		out[i] = codehost.Listed{Path: r.Path, Branch: r.Branch, Archived: r.Archived}
+	}
+	return out, nil
+}
+
+// Covered is a repository that agents' accounts cover: whose, in the company's order. It is
+// told as the first of them has it.
+type Covered struct {
+	ask.CodeRepository
+	Agents []string
+}
+
+// Covered are all of them, each once. whole is false where one who has an account there
+// could not be asked, so that what it alone covers is not known. With nobody on there is
+// none, and that is all.
+func (h *CodeHost) Covered(ctx context.Context) (all []Covered, whole bool, err error) {
+	able, every, err := h.able()
+	if err != nil || len(able) == 0 {
+		return nil, every, err
+	}
+	all, whole, err = h.covered(ctx, able)
+	return all, whole && every, err
+}
+
+func (h *CodeHost) covered(ctx context.Context, able []string) (all []Covered, whole bool, err error) {
 	lists, errs := make([][]ask.CodeRepository, len(able)), make([]error, len(able))
 	var group errgroup.Group
 	group.SetLimit(listsAtOnce)
@@ -212,19 +243,33 @@ func (h *CodeHost) Repositories(ctx context.Context) ([]codehost.Listed, error) 
 	}
 	_ = group.Wait() // Each one's error is its own.
 	if !slices.Contains(errs, nil) {
-		return nil, h.nobody(errs)
+		return nil, false, h.nobody(errs)
 	}
-	all := map[string]codehost.Listed{}
-	for _, r := range slices.Concat(lists...) {
-		if key := strings.ToLower(r.Path); all[key].Path == "" {
-			all[key] = codehost.Listed{Path: r.Path, Branch: r.Branch, Archived: r.Archived}
+	at := map[string]int{}
+	for i, list := range lists {
+		for _, r := range list {
+			n, listed := at[strings.ToLower(r.Path)]
+			if !listed {
+				n = len(all)
+				at[strings.ToLower(r.Path)], all = n, append(all, Covered{CodeRepository: r})
+			}
+			if !slices.Contains(all[n].Agents, able[i]) {
+				all[n].Agents = append(all[n].Agents, able[i])
+			}
 		}
 	}
-	out := make([]codehost.Listed, 0, len(all))
-	for _, path := range slices.Sorted(maps.Keys(all)) {
-		out = append(out, all[path])
+	slices.SortFunc(all, func(a, b Covered) int { return strings.Compare(strings.ToLower(a.Path), strings.ToLower(b.Path)) })
+	return all, !slices.ContainsFunc(errs, func(err error) bool { return err != nil }), nil
+}
+
+// AtlasKey is what the atlas calls the repository at path: what its page's address comes
+// down to, as the address that a mirror pulls from does.
+func (h *CodeHost) AtlasKey(path string) (string, error) {
+	page, err := h.job().RepositoryPage(path, h.settings())
+	if err != nil {
+		return "", err
 	}
-	return out, nil
+	return atlas.RepositoryKeyOf(page)
 }
 
 // Branches are r's, and whether it has more.
@@ -260,27 +305,32 @@ func (h *CodeHost) CheckNames(ctx context.Context, r codehost.Repository, branch
 }
 
 // able are the agents who can be asked, in the company's order: on, and with an account
-// that this node has read.
+// that this node has read. every is false where another has all it was asked for, and its
+// account could not be read.
 //
 // NOBODY IS ASKED BEFORE THE ACCOUNTS ARE READ: an agent's approval of its own change, or
 // its report of a check on it, would count as somebody else's.
-func (h *CodeHost) able() ([]string, error) {
+func (h *CodeHost) able() (who []string, every bool, err error) {
 	agents, read := h.with.Agents()
 	if !read {
-		return nil, fmt.Errorf("%s: this node has not read yet who each agent is at %s", h.of.Name, h.of.Module.Title)
+		return nil, false, fmt.Errorf("%s: this node has not read yet who each agent is at %s", h.of.Name, h.of.Module.Title)
 	}
-	var out []string
+	every = true
 	for _, a := range agents {
-		if len(a.IDs) > 0 && h.of.On(a.Handle) {
-			out = append(out, a.Handle)
+		switch {
+		case !h.of.On(a.Handle):
+		case len(a.IDs) == 0:
+			every = every && h.of.ToFillIn(a.Handle, h.with.Read) != ""
+		default:
+			who = append(who, a.Handle)
 		}
 	}
-	return out, nil
+	return who, every, nil
 }
 
 // can is why agent can't be asked, and nil for one who can.
 func (h *CodeHost) can(agent string) error {
-	able, err := h.able()
+	able, _, err := h.able()
 	if err != nil || slices.Contains(able, agent) {
 		return err
 	}
@@ -300,7 +350,7 @@ func (h *CodeHost) as(agent string, r codehost.Repository, do func(agent string)
 		}
 		return h.told(do(agent))
 	}
-	able, err := h.able()
+	able, _, err := h.able()
 	if err != nil {
 		return err
 	}

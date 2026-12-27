@@ -275,6 +275,7 @@ func TestAWrongJobIsRefusedWithItsLine(t *testing.T) {
 		"a commit's page without it":    {changes, changes + "\n    commits: \"https://code.example.com/{owner}/{name}/commits\"", "needs {owner}, {name}, {commit} in this order"},
 		"an issue without a number":     {changes, changes + "\n    issues: \"https://code.example.com/{owner}/{name}/issues\"", "needs {owner}, {name}, {number} in this order"},
 		"a way to write it without it":  {`"{repository}#{number}"`, `"#{number}"`, "needs {repository} and then {number}, such as {repository}#{number}"},
+		"files of nothing on the atlas": {changes, changes + "\n    files: true", "no part of atlas holds repository"},
 		"an owner that is a secret":     {`"{company.org}",`, `"{company.admin_key}",`, "a secret"},
 		"a list that is not alone":      {`"{company.groups}",`, `"x-{company.groups}",`, "which may have no value, where one is needed"},
 		"nothing for an agent": {"agent:\n  settings:\n    token: {kind: secret, label: Token}\n  check: {by: program}\n", "",
@@ -292,6 +293,19 @@ func TestAWrongJobIsRefusedWithItsLine(t *testing.T) {
 				t.Errorf("the refusal is\n%v\nwant %q with its line", err, c.want)
 			}
 		})
+	}
+}
+
+// TestAHostHandsOverFilesWhereItsFileSaysSo holds the atlas's reading of a host's files to a
+// module that says its program has them.
+func TestAHostHandsOverFilesWhereItsFileSaysSo(t *testing.T) {
+	const (
+		under = "    under: [\"{company.org}\""
+		holds = "holds: [{kind: service}, {kind: domain}"
+	)
+	with := codeHostOf(t, owned, under, "    files: true\n"+under, holds, holds+", {kind: repository}")
+	if without := codeHostOf(t, owned); !with.Files || without.Files {
+		t.Errorf("one that says so hands files over: %v, and one that does not: %v", with.Files, without.Files)
 	}
 }
 
