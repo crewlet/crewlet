@@ -1,14 +1,13 @@
 package call
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,6 +15,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/es256"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/plainjson"
 )
 
 const (
@@ -47,6 +47,11 @@ type prepared struct {
 	writes  bool
 	account string
 
+	// passed says that a program wrote it, which reads the answer itself, and
+	// room is asked for that as it comes in ([Passed.Room]).
+	passed bool
+	room   func(bytes int) error
+
 	// secrets are what it carries that must not come back, and fetched the
 	// credentials in it that the engine had fetched.
 	secrets []string
@@ -67,10 +72,10 @@ func (p *prepared) secret(v string) {
 // prepare fills r and signs it.
 func (c *Caller) prepare(ctx context.Context, r *module.Request, to For) (*prepared, error) {
 	p := &prepared{
-		method: r.Method, writes: r.Writes, account: c.account(r, to), header: http.Header{},
+		method: r.Method, writes: r.Writes, account: c.account(r.As, to.Agent), header: http.Header{},
 		given: !strings.HasPrefix(r.URL.String(), "https://"),
 	}
-	values := module.Values(func(place string) (any, bool, error) { return c.value(ctx, p, to, place) })
+	values := c.values(ctx, p, to)
 	address, err := r.URL.Address(values)
 	if err != nil {
 		return nil, fmt.Errorf("the address: %w", err)
@@ -115,13 +120,10 @@ func (c *Caller) prepare(ctx context.Context, r *module.Request, to For) (*prepa
 	kind := ""
 	switch {
 	case body != nil:
-		var b bytes.Buffer
-		enc := json.NewEncoder(&b)
-		enc.SetEscapeHTML(false)
-		if err = enc.Encode(body); err != nil {
-			return nil, fmt.Errorf("the body: %w", err)
+		if p.body, err = encoded(body); err != nil {
+			return nil, err
 		}
-		p.body, kind = bytes.TrimSuffix(b.Bytes(), []byte("\n")), "application/json"
+		kind = "application/json"
 	case len(form) > 0:
 		p.body, kind = []byte(form.Encode()), "application/x-www-form-urlencoded"
 	case !r.Text.IsZero():
@@ -136,9 +138,14 @@ func (c *Caller) prepare(ctx context.Context, r *module.Request, to For) (*prepa
 			p.header.Set(name, usual)
 		}
 	}
+	return p.finish(address, query)
+}
+
+// finish writes what is the engine's own, and the address with query added to it.
+func (p *prepared) finish(address string, query url.Values) (*prepared, error) {
 	p.header.Set("User-Agent", userAgent)
 	for name, all := range p.header {
-		if strings.ContainsFunc(all[0], func(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }) {
+		if slices.ContainsFunc(all, unprintable) {
 			return nil, fmt.Errorf("the header %s: its value holds a line break or another control character", name)
 		}
 	}
@@ -147,6 +154,25 @@ func (c *Caller) prepare(ctx context.Context, r *module.Request, to For) (*prepa
 		p.address += map[bool]string{true: "&", false: "?"}[strings.Contains(address, "?")] + query.Encode()
 	}
 	return p, nil
+}
+
+// encoded is a JSON body as it is sent.
+func encoded(body any) ([]byte, error) {
+	text, err := plainjson.Marshal(body, "")
+	if err != nil {
+		return nil, fmt.Errorf("the body: %w", err)
+	}
+	return text, nil
+}
+
+// unprintable reports a value that would end its header, or that no person sees.
+func unprintable(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f })
+}
+
+// values are what stands in the places of a request for to ([Caller.value]).
+func (c *Caller) values(ctx context.Context, p *prepared, to For) module.Values {
+	return func(place string) (any, bool, error) { return c.value(ctx, p, to, place) }
 }
 
 // value is what stands in a place of a request, and marks a secret on p, which
@@ -172,7 +198,14 @@ func (c *Caller) value(ctx context.Context, p *prepared, to For, place string) (
 		}
 		return v, true, nil
 	}
-	v, ok, err := c.def.Value(place, func(place string) (any, bool, error) { return c.stored(ctx, agent, place) })
+	v, ok, err := c.def.Value(place, func(place string) (any, bool, error) {
+		if to.brought != nil {
+			if v, ok := to.brought(place); ok {
+				return v, true, nil
+			}
+		}
+		return c.stored(ctx, agent, place)
+	})
 	if s, isText := v.(string); p != nil && ok && isText && c.def.Secret(place) {
 		p.secret(s)
 	}
