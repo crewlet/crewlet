@@ -221,6 +221,12 @@ const (
 	// to its agent with (internal/browser/control), on a surface the engine
 	// hosts: read by the hosted rule, naming the person by their seat.
 	SourceBrowserHandBack Source = "browser_hand_back"
+
+	// SourceModuleFile is what an installed module's file says to do or says it
+	// read: a step at the vendor, a check's sentence. Whoever wrote the module
+	// wrote it, and an administrator agreed to install it, so it is read at
+	// [TrustExternal] naming no writer.
+	SourceModuleFile Source = "module_file"
 )
 
 // Sources are every surface.
@@ -233,7 +239,7 @@ var Sources = []Source{
 	SourceRepoFile, SourceRepoPatch, SourceRepoCommit,
 	SourceChangeDescription, SourceChangeReview, SourceChangeComment, SourceCheckLog,
 	SourceTurnEnding, SourceServerOutput, SourceDelegatedRequest, SourceAtlas, SourceWebPage,
-	SourceBrowserPage, SourceBrowserHandBack, SourceAssistantInstructions,
+	SourceBrowserPage, SourceBrowserHandBack, SourceModuleFile, SourceAssistantInstructions,
 }
 
 // Valid reports whether s is one of [Sources].

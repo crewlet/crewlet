@@ -928,7 +928,7 @@ func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[str
 		s.t.emitCard(ctx, wire.Card{Type: wire.CardPlan, Plan: &built}, nil)
 		s.t.onPlan(&built)
 	}
-	return toolloop.ToolResult{Output: "A plan card is shown to the person. " + plan.Said(built) +
+	return toolloop.ToolResult{Output: "A plan card is shown to the person. " + plan.Said(built, s.t.boundary) +
 		"\n" + plan.Next(built, s.t.asked(built)) + ran + "\nSay in a sentence or two where the " +
 		"setup stands and its next step by its title; never list, add or change its steps. Propose " +
 		"a form step's setting with do_setup_step and a seat step's change with do_plan_step, each " +
