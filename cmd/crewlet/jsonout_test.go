@@ -132,6 +132,8 @@ func jsonOutputs(t *testing.T) map[string]struct {
 			want: []string{markupText}, node: true},
 		"runDoctor": {args: []string{"doctor", "-json", node},
 			want: []string{markupText}, node: true},
+		"emailStatus": {args: []string{"email", "status", "-json", node},
+			want: []string{markupText}, node: true},
 	}
 }
 

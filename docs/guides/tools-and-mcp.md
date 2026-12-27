@@ -1060,6 +1060,7 @@ Where a module names a server its vendor runs, the engine connects each agent to
 - **It is connected to while the agent is on and has all it signs in with**, by the node that runs the agent. A credential you replace, or an agent you turn off, ends the connection that was made with it.
 - **Each request is signed as it is sent**, with that agent's credential, to the hosts the module declared and public addresses alone. An address you gave the connection yourself may be on a private network. The credential is taken out of whatever the server answers.
 - **A server that is down costs those tools and nothing else.** The engine connects again on its own, and the connection's row in **Settings → Integrations** says whom it is down for and why, as of its last sync.
+- **A module can have one for some connections only**, such as a server that the vendor runs for its own cloud and not for an installation of yours. An agent at any other connection is not connected to it, and its credential isn't sent there.
 - **A tool can go without its name.** The module's own tool keeps a name both have, and of two servers the one the file names first. A name too long for a model to call is left out. The connection's row names each, and how short the connection's own name would have to be.
 - **It is not on [the MCP & tools page](#the-mcp--tools-page)**, which holds the servers you added.
 

@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/settingsfile"
+	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/stoppedwrites"
 )
@@ -447,6 +448,8 @@ func TestAChangeIsJudgedAsARestartIs(t *testing.T) {
 		"the copies can't be compared": {queue: comparedQueue{fail: errStoreDown}, why: errStoreDown.Error()},
 		"another goes, and a copy lacks messages": {queue: comparedQueue{lacking: lack}, says: away(coord.AwayDraining),
 			why: "node-b is restarting", lacking: []string{"node-c"}},
+		"another crashed a moment ago": {queue: comparedQueue{uncompared: map[string][]string{"A": {"node-b"}},
+			settling: []shortcopy.Settling{{Member: "node-b", Starts: 1}}}, says: away(coord.AwayStarting), why: "yet of [node-b]"},
 		"another only waits":                         {says: away(coord.AwayWaiting), why: "node-b is restarting"},
 		"another waits, and this one's list stopped": {queue: comparedQueue{stopped: alone}, says: away(coord.AwayWaiting)},
 		"no lease is read":                           {unread: true, why: errStoreDown.Error()},
@@ -477,10 +480,10 @@ func TestAChangeIsJudgedAsARestartIs(t *testing.T) {
 					defer done()
 					err := ask(ctx, e)
 					more, is := errors.AsType[*HoldsMore](err)
-					if is {
-						lacking = more.Lacking
+					if !is {
+						return fmt.Sprint(err), nil
 					}
-					return fmt.Sprintf("%v (its copies may be the only ones: %t)", err, is), lacking
+					return fmt.Sprintf("%v (its copies may be the only ones, which can't be told yet of %v)", err, more.FirstStart), more.Lacking
 				}
 				restarts, lacking := of(func(ctx context.Context, e *Engine) error {
 					_, err := e.orderSelf(ctx, restart, "node-a")
