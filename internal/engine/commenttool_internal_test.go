@@ -81,6 +81,7 @@ name: Acme
     provisioning:
       slug: acme
       home_region: us-east-2
+      certificate_authority: "${CREWLET_TEST_UNSET_AWS_CA}"
   google_cloud:
     enabled: true
     provisioning:

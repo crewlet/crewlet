@@ -61,7 +61,7 @@ func TestAnAtlasSourceReportReadsNoSourcesMisses(t *testing.T) {
 	fleet := &missesRefused{innerFleet: coordmemory.NewFleet()}
 	cfg := &config.Company{Name: "acme"}
 	cfg.Integrations.AWS = &config.AWS{Enabled: true, Provisioning: &config.AWSProvisioning{
-		Slug: "acme", HomeRegion: "us-east-2", Connection: awsConnection}}
+		Slug: "acme", HomeRegion: "us-east-2", Connection: awsConnection, AtlasRead: true}}
 	e := &Engine{backends: &Backends{Fleet: fleet}}
 	e.epoch.current.Store(&Company{Config: cfg})
 	store, err := e.AtlasSourceStore()

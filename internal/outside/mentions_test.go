@@ -18,7 +18,7 @@ func TestAnAnswerThatTellsAVendorsRouteInWordsIsAMiss(t *testing.T) {
 		"Go to the Google Cloud console and enable the API.":                             {"google_cloud"},
 		"Click Create token in GitLab.":                                                  {"gitlab"},
 		"Visit https://admin.atlassian.com/o/x to see it.":                               {"atlassian"},
-		"In Scaleway, Organization Settings > API Keys holds it.":                        {"scaleway"},
+		"In Slack, Settings and administration > Manage apps holds it.":                  {"slack"},
 		"Under Settings, Users and permissions in Search Console, add the reader.":       {"search_console"},
 		"Open the Variables tab in GitHub. Then in Play Console click Internal testing.": {"github", "google_play"},
 		"Your GitHub connection is working.":                                             nil,
