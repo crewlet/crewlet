@@ -125,16 +125,17 @@ import (
 // did. A row that keeps nobody (made for nobody, a person's, or applied before
 // the column was filled) carries nobody, and the turn works for the actor.
 
-// THE ONE EXCEPTION, BESIDE NO ACTOR: the merge queue's own records about an
-// entry's enqueue, its ejection ([decideEject]) and a close of the landed
-// change's work item settled not_closed ([decideCloseSettled]), name no actor,
-// tell the enqueuer and the authors about that enqueue, so each carries whom
-// it was made for ([concerning.enqueuedFor]) where it wakes a seat. Worked for
-// the told seat's own, the turn would re-queue the change or close the item
-// its requester could not, with every app the seat holds (ADR-0109's
-// amendment). Every other engine record about no earlier act (a mergeability,
-// a broken landing) carries nobody: wake.go's writerOf hands the engine's
-// carrier on for these two ops alone.
+// THE EXCEPTIONS, BESIDE NO ACTOR, are records that name none and are about an
+// earlier act: the merge queue's own about an entry's enqueue, its ejection
+// ([decideEject]) and a close of the landed change's work item settled
+// not_closed ([decideCloseSettled]), and the home's word that a head conflicts
+// or became ready to merge ([decideMergeability]), about its push. Each carries
+// whom that act was made for ([concerning.madeFor]) where it wakes a seat.
+// Worked for the told seat's own, the turn would queue, fix or merge the change
+// as its requester could not, with every app the seat holds (ADR-0109's
+// amendment). A broken landing carries nobody: what lands ahead of its checks is
+// a person's override. wake.go's writerOf hands the engine's carrier on for
+// these three ops alone.
 
 // # Who hears what the gate does
 //
@@ -763,12 +764,13 @@ type concerning struct {
 	// ([revisionPusher], [landingPusher], the entry's); [routingFor] stamps it
 	// beside an agent's actor alone, on a routing that wakes a seat.
 	workingFor *types.WorkingFor
-	// enqueuedFor is whom an entry's enqueue was made for
-	// (code_queue.working_for), set only by the merge queue's ejection and
-	// unclosed close, which name no actor; [routingFor] stamps it beside no
+	// madeFor is whom the earlier act was made for that a record naming no actor
+	// is about: an entry's enqueue (code_queue.working_for), set by the merge
+	// queue's ejection and unclosed close, or the head's push
+	// ([revisionPusher]), set by a mergeability; [routingFor] stamps it beside no
 	// actor alone, on a routing that wakes a seat, so no other engine record
 	// carries a carrier beside no actor.
-	enqueuedFor *types.WorkingFor
+	madeFor *types.WorkingFor
 	// roster is the deciding chart: what a mention is held to and what says
 	// whether a handle is a person's. Nil only for a record that names no
 	// mention.
@@ -915,7 +917,7 @@ func routingFor(ctx context.Context, tx *sql.Tx, c concerning) (*ChangeRouting, 
 	carrier := c.workingFor
 	switch {
 	case c.actor == "":
-		carrier = c.enqueuedFor
+		carrier = c.madeFor
 	case c.actorKind != PartyAgent:
 		carrier = nil
 	}

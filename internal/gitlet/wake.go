@@ -248,12 +248,12 @@ func inboundOf(record MutationRecord, payload any, recordID string, c Concern) n
 // An agent carries whom it wrote for ([ChangeRouting.WorkingFor], ADR-0109),
 // as an engine record naming an earlier actor keeps that act's (concerns.go's
 // head, "Whom the actor acted for"); a person writes only for themselves. With
-// no actor, only the queue's records about an enqueue ([carriesAnEnqueue])
-// carry one, the engine writing for them (concerns.go's head, "The one
-// exception"); any other actorless record is the engine's alone.
+// no actor, only a record about an earlier act ([carriesAnEarlierAct]) carries
+// one, the engine writing for them (concerns.go's head, "The exceptions"); any
+// other actorless record is the engine's alone.
 func writerOf(op OpKind, r *ChangeRouting) *types.NotificationWriter {
 	switch {
-	case r.Actor == "" && carriesAnEnqueue(op):
+	case r.Actor == "" && carriesAnEarlierAct(op):
 		return notify.FirstPartyWriter(iam.ActorSystem, "", nil, r.WorkingFor)
 	case r.Actor == "":
 		return notify.FirstPartyWriter(iam.ActorSystem, "", nil, nil)
@@ -263,11 +263,13 @@ func writerOf(op OpKind, r *ChangeRouting) *types.NotificationWriter {
 	return notify.FirstPartyWriter(iam.ActorAgent, r.Actor, nil, r.WorkingFor)
 }
 
-// carriesAnEnqueue reports whether op is a merge queue record that names no
-// actor yet carries whom an entry's enqueue was made for (an ejection, a landed
-// change's item close settled): the two whose decides hand [routingFor] that
-// carrier ([concerning.enqueuedFor]).
-func carriesAnEnqueue(op OpKind) bool { return op == OpEject || op == OpCloseSettled }
+// carriesAnEarlierAct reports whether op is a record that names no actor yet
+// carries whom the act it is about was made for: an entry's enqueue (an ejection, a
+// landed change's item close settled) or the head's push (a mergeability). The
+// three whose decides hand [routingFor] that carrier ([concerning.madeFor]).
+func carriesAnEarlierAct(op OpKind) bool {
+	return op == OpEject || op == OpCloseSettled || op == OpMergeability
+}
 
 // wakeText is what a woken seat reads of what the record says about change,
 // whole, where a notice row keeps an excerpt ([MaxNoticeExcerpt]), since the

@@ -155,8 +155,9 @@
 // verb of every family is held to the apps whoever woke the turn uses (ADR-0109).
 // The ceiling is composed in ONE place for every family ([ceilingOf]): the
 // seat's own voice among a turn's senders is no stranger's, and any other sender
-// with no known requester is. A requester this node cannot compose is
-// undecidable, never a turn nobody woke. A read-only builtin is told its turn as
+// with no known requester is, but for an outsider who wrote an email, whom the
+// turn's carrier names and who bounds nothing. A requester this node cannot compose
+// is undecidable, never a turn nobody woke. A read-only builtin is told its turn as
 // a tools.TurnBound, never made seat-scoped. A seat's decision no gate bound is
 // REFUSED as undecidable, the closed end; only the offering question ([Admits],
 // [Withheld]) decides outside any turn, and says so with [OutsideAnyTurn].
@@ -169,6 +170,12 @@
 // node cannot compose refuses the call unavailable ([unattributed]), and the
 // stores refuse an agent's actor that states nothing, so a new site cannot forget
 // it. An engine write made as a seat outside any turn says so ([types.ForNobody]).
+//
+// IN A TURN THAT ASKS NOBODY, one an email started or any for an outsider
+// ([turnctx.Turn.AsksNobody]), a tool that would put a question to a person refuses
+// it at once ([nobodyAsked]), and words that ask go only where agents alone are
+// asked ([wordsAskAPerson]). A test walks the registry, so a tool that takes a
+// question and has no case there fails it.
 //
 // # One operation rule for every family
 //

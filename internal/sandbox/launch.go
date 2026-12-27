@@ -623,6 +623,21 @@ type AskBrief struct {
 	// and to act in its browser ([BrowserOutcome.Brief]). Empty where no person
 	// leads it.
 	Leads []string
+
+	// nobody says that the run's turn asks nobody ([AskBrief.forTurn]): what a
+	// browser seat's run would ask a person first it leaves undone.
+	nobody bool
+}
+
+// forTurn is a as the run of turn is told it: where that asks nobody
+// ([types.AsksNobody]), with no way to ask, which its seat's own prompt says too. THE
+// LAUNCH DECIDES IT, by what it writes on the run's row: a launcher that had to say so
+// would tell a run how to ask against its own prompt the day it forgot.
+func (a AskBrief) forTurn(turn TurnRef) AskBrief {
+	if types.AsksNobody(turn.ConversationKey, turn.WorkingFor) {
+		a.Text, a.nobody = nil, true
+	}
+	return a
 }
 
 // text is the brief written for a run listed tools, "" where the engine
@@ -2284,11 +2299,12 @@ func buildSystem(req LaunchRequest, workspace string, browserOut *BrowserOutcome
 		own = agentRunNote + "\n\n" + own
 	}
 	listed := toolsListed(req.given.MCPServers)
+	ask := req.Ask.forTurn(req.Turn)
 	parts := []string{
 		own,
 		strings.TrimSpace(EnvironmentBrief(workspace, req.given.Setup, req.given.MCPServers,
-			browserOut.Brief(listed, req.Ask.Leads))),
-		strings.TrimSpace(req.Ask.text(listed)),
+			browserOut.Brief(listed, ask))),
+		strings.TrimSpace(ask.text(listed)),
 		workLeftRunning(listed, shellLimit),
 	}
 	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), "\n\n")

@@ -637,8 +637,9 @@ func (r Relation) Said(writer string) string {
 }
 
 // Principal is somebody work is done for, as a wake's header names them: by
-// identity ([types.ActsAsKind] and ID, a seat's handle or a credential's
-// login), a seat shown by the chart's label and a credential by its login.
+// identity ([types.ActsAsKind] and ID, a seat's handle, a credential's login or
+// the email thread an outsider wrote in), a seat shown by the chart's label and a
+// credential by its login. An outsider has no Name: a thread's id names nobody.
 // The zero Principal names nobody.
 type Principal struct {
 	Kind types.ActsAsKind `json:"kind"`

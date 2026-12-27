@@ -118,6 +118,7 @@ func TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds(t *testing
 	const bo = "Bo Lindqvist (bo, human colleague)"
 	boss := steer.Principal{Kind: types.ActsAsSeat, ID: "bo", Name: bo}
 	ops := steer.Principal{Kind: types.ActsAsSeat, ID: "ops", Name: "ops"}
+	outsider := steer.Principal{Kind: types.ActsAsOutsider, ID: types.EmailConversation(uuid.New())}
 	for _, tc := range []struct {
 		name   string
 		w      steer.Wake
@@ -171,6 +172,23 @@ func TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds(t *testing
 			Relation: steer.RelationOutside, RunsFor: steer.Principal{Kind: types.ActsAsStranger},
 			Label: external}, `slack account "U0STRANGER"`,
 			[]string{"This run works for somebody outside the company and holds no app"}, nil},
+		// AN OUTSIDER'S OWN WORDS TO THE RUN THAT WORKS FOR THEM name no seat as their
+		// writer, so the heading names their account, and they are whom it works for.
+		{"the outsider the run works for", steer.Wake{Name: "Bob", Platform: "email", Account: "bob@example.com",
+			Relation: steer.RelationRequester, WritesFor: outsider, RunsFor: outsider, Label: external},
+			`email account "bob@example.com" (shown as "Bob")`,
+			[]string{"is outside the company, and is whom this turn works for.", "This run works for somebody " +
+				"outside the company who wrote an email, and holds the seat's own permissions: acting on this " +
+				"message uses only those."},
+			[]string{"wrote it for", "somebody (", outsider.ID}},
+		{"a colleague writing for the outsider the run works for", steer.Wake{By: "ops", Name: "Ops (ops)",
+			Relation: steer.RelationRequester, WritesFor: outsider, RunsFor: outsider, Label: colleague}, "Ops (ops)",
+			[]string{"Ops (ops) wrote it for whom this turn works for, under this run's permissions."},
+			[]string{"is outside the company", "is whom this turn works for", outsider.ID}},
+		{"a colleague writing for an outsider the run does not work for", steer.Wake{By: "ops", Name: "Ops (ops)",
+			Relation: steer.RelationColleague, WritesFor: outsider, RunsFor: boss, Label: colleague}, "Ops (ops)",
+			[]string{"Ops (ops) wrote it for somebody outside the company who wrote an email.",
+				"This run works for " + bo}, []string{outsider.ID}},
 		{"the seat's own run", steer.Wake{By: "ops", Relation: steer.RelationColleague,
 			RunsFor: steer.Principal{Kind: types.ActsAsNobody}, Label: colleague}, "ops",
 			[]string{"This run is the seat's own work and holds the seat's own permissions"}, nil},
