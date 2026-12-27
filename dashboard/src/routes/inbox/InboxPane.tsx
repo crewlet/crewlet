@@ -317,9 +317,10 @@ function OpenPane({
     who,
     name: rowName(row, who),
     // THE TITLE ONLY BESIDE A QUESTION THAT IS NOT IT ([titleBeside]).
-    task: item ? (
-      <TaskLink item={item} label={rowKey(row)} title={titleBeside(row, title)} />
-    ) : null,
+    task:
+      item || rowKey(row) ? (
+        <TaskLink item={item} label={rowKey(row)} title={titleBeside(row, title)} />
+      ) : null,
     address: item ? itemAddress(item) : "",
     itemKey: rowKey(row),
     byline: (sentence, note) => (
@@ -1167,7 +1168,7 @@ function UrlEvidence({ raw }: { raw: string }) {
         external
         leadingIcon={addressMark(said, "sm")}
       >
-        <InlineRef kind={said.kind ?? undefined} code={said.code}>
+        <InlineRef kind={said.app?.name} code={said.code}>
           {said.label}
         </InlineRef>
       </ButtonLink>

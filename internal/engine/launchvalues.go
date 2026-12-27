@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"sync"
 	"time"
 
 	awsint "github.com/crewlet/crewlet/internal/aws"
@@ -13,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -22,11 +22,12 @@ import (
 // launchReadBound is how long one launch waits for the credentials its box is
 // given ([sandbox.LaunchRequest.Given]), whatever number it issues: the launch
 // holds its box's share of the node's memory meanwhile. The longest bound an
-// issuer gives ONE request of its own (AWS's, over Google's and GitHub's), so a
-// vendor asked once is cut off no sooner than its own client would leave it; an
+// issuer gives ONE request of its own (AWS's and a module's, over Google's and GitHub's),
+// so a vendor asked once is cut off no sooner than its own client would leave it; an
 // issue of several requests, or one asked again, shares it. They are issued
 // side by side, so a slow one takes no other's time. One not issued by then is
-// withheld as not answered in time, and the launch goes on.
+// withheld as not answered in time, and the launch goes on. A running box's files are
+// refreshed within the same ([Engine.refreshTokenFiles]).
 const launchReadBound = awsint.ClientTimeout
 
 // launchValues is how one launch reads its seat's values: the seat's
@@ -70,27 +71,30 @@ func (v launchValues) minted() map[string]string {
 	return out
 }
 
-// withdrawn is each variable of files the seat does not have as v was read, by its
-// vendor's clear no or the company's ([issuedNow]).
-func (v launchValues) withdrawn(files map[string][]string) map[string]bool {
+// withdrawn is each issued variable of files the seat does not have as v was read, by
+// its vendor's clear no or the company's ([issuedNow]).
+func (v launchValues) withdrawn(files []issuedFile) map[string]bool {
 	out := map[string]bool{}
-	for name := range files {
-		value, answered := issuedNow(v.env, v.mint, name)
-		out[name] = answered && value == ""
+	for _, f := range files {
+		for _, name := range f.names {
+			value, answered := issuedNow(v.env, v.mint, name)
+			out[name] = answered && value == ""
+		}
 	}
 	return out
 }
 
 // issuedFilesNow is files as the box is told of them ([sandbox.Given.IssuedFiles]), each
-// kept but where no names its variable.
-func issuedFilesNow(files map[string][]string, no map[string]bool) map[string]bool {
+// kept but where no names a variable in it.
+func issuedFilesNow(files []issuedFile, no map[string]bool) map[string]bool {
 	var out map[string]bool
-	for name, paths := range files {
-		for _, p := range paths {
+	for _, f := range files {
+		gone := slices.ContainsFunc(f.names, func(name string) bool { return no[name] })
+		for _, p := range f.paths {
 			if out == nil {
 				out = map[string]bool{}
 			}
-			out[p] = !no[name]
+			out[p] = !gone
 		}
 	}
 	return out
@@ -150,13 +154,10 @@ func (e *Engine) launchMint(ctx context.Context, c, now *Company, seat *org.Role
 	bounded, cancel := context.WithTimeout(ctx, launchReadBound)
 	defer cancel()
 	env, tokens := e.seatResolver(bounded, now, holder, runTokenLife)
-	var issuing sync.WaitGroup
-	for t := tokens; t != nil; t = t.next {
-		if _, gone := withdrawn[t.name]; names[t.name] && !gone {
-			issuing.Go(func() { t.Lookup(t.name) })
-		}
-	}
-	issuing.Wait()
+	tokens.issueAll(func(name string) bool {
+		_, gone := withdrawn[name]
+		return names[name] && !gone
+	})
 	return env, &seatMint{kinds: e.mintedFor(now, seat.Handle()), token: tokens,
 		withdrawn: withdrawn, moved: moved}
 }
@@ -177,9 +178,10 @@ type launchRenewal struct {
 	// told is each whose refusal on no list has been said.
 	told map[string]bool
 
-	// files are the box's files of each issued variable ([Engine.issuedFiles]), and
-	// no each variable the last answer to was that the seat has it no longer.
-	files map[string][]string
+	// files are the box's files with an issued credential in them
+	// ([Engine.issuedFiles]), and no each variable the last answer to was that the seat
+	// has it no longer.
+	files []issuedFile
 	no    map[string]bool
 
 	// minted is each value of held its integration issued ([launchValues.minted]).
@@ -190,7 +192,7 @@ type launchRenewal struct {
 }
 
 // renewalOf is the renewal of first, nil where nothing it reads is issued.
-func (e *Engine) renewalOf(c *Company, seat *org.Role, first launchValues, files map[string][]string,
+func (e *Engine) renewalOf(c *Company, seat *org.Role, first launchValues, files []issuedFile,
 	no map[string]bool, given func(ctx context.Context, values launchValues) sandbox.Given) *launchRenewal {
 
 	if len(first.issued()) == 0 {
@@ -374,6 +376,9 @@ func launchNames(c *Company, seat *org.Role, settings *org.RoleSandbox, defaults
 	}
 	for _, d := range suppliedFiles(setup, boxDefaults) {
 		d.File.Content.Fill(env.LookupOK)
+		if d.File.Git != nil && d.File.Git.Name != nil {
+			gitIdentity(d.File.Git, env.LookupOK)
+		}
 	}
 	if settings == nil {
 		return names
@@ -518,9 +523,13 @@ func (e *Engine) launchGiven(ctx context.Context, c *Company, seat *org.Role, ag
 	}
 	given.OwnFolder = connection.BoxFolder
 	given.HomePaths, given.MCPTools = run.homePaths, boxServersListed(surface, given.MCPServers)
+	given.GitHosts = own.gitHosts
 	// AND WHAT THE RUN SIGNS IN AS, of the entry whose credentials these are.
 	given.SignInID, given.NoLogin, given.EntryVars = signIn, run.signIn.replacesLogin(), run.entryVars
-	given.Issued = slices.Collect(maps.Values(values.issued()))
+	for _, value := range values.issued() {
+		// AND EACH PART OF ONE THAT HAS SEVERAL, which is all a variable may hold of it.
+		given.Issued = append(given.Issued, redact.HandedValue(value)...)
+	}
 	given.Minted = slices.Collect(maps.Values(values.minted()))
 	files := e.issuedFiles(c, seat, boxSetup(defaults, settings))
 	no := values.withdrawn(files)

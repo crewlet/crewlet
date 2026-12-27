@@ -11,10 +11,10 @@ import (
 )
 
 // SeatGrant is one permission an agent seat holds at an integration beside
-// its level: a Cloudflare permission group on some zones or the account, for
-// a while or for good. Levels stay the defaults; a grant gives one agent one
-// permission no level holds. internal/seataccess reads it as the plan's
-// Grant, and only the live ones reach the agent's credential.
+// its level: a vendor's own permission on some projects or on all it can
+// reach, for a while or for good. Levels stay the defaults; a grant gives one
+// agent one permission no level holds. internal/seataccess reads it as the
+// plan's Grant, and only the live ones reach the agent's credential.
 //
 // WRITTEN BY THE ENGINE, never typed: the Agents tab's save fills the id, who
 // granted it and when, and holds the permission and scope to the vendor's
@@ -25,11 +25,11 @@ type SeatGrant struct {
 
 	// Permission is the vendor's own name for one permission, as its live
 	// catalogue lists it.
-	Permission string `yaml:"permission" json:"permission" js:"maxlen=200" desc:"The permission granted, as the integration's catalogue names it (a Cloudflare permission group, such as Origin Write)."`
+	Permission string `yaml:"permission" json:"permission" js:"maxlen=200" desc:"The permission granted, as the integration's catalogue names it."`
 
 	// Scope is what the permission applies to; empty is its whole reach on
 	// the company's connection.
-	Scope []string `yaml:"scope,omitempty" json:"scope,omitempty" desc:"What the permission applies to, such as Cloudflare zone names. Empty is its whole reach: every zone the company's agents reach for a zone permission, the account for an account one."`
+	Scope []string `yaml:"scope,omitempty" json:"scope,omitempty" desc:"What the permission applies to, such as project ids. Empty is its whole reach on the company's connection."`
 
 	// ExpiresAt is when the grant lapses, on the fleet's time; nil is
 	// permanent. A Lapse, so no node honours it past that instant.
@@ -50,11 +50,11 @@ type SeatGrant struct {
 
 	// Target is what the one change a grant was asked for changes, as the
 	// vendor names it (a bucket), copied from the agent's request.
-	Target string `yaml:"target,omitempty" json:"target,omitempty" js:"pattern=^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,254}$" desc:"What the change the agent asked the grant for changes, as the integration names it (a Scaleway bucket), which the engine copies from the request; absent for one a person added."`
+	Target string `yaml:"target,omitempty" json:"target,omitempty" js:"pattern=^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,254}$" desc:"What the change the agent asked the grant for changes, as the integration names it (a bucket), which the engine copies from the request; absent for one a person added."`
 }
 
 // MaxSeatGrants is how many grants one seat may hold at one integration: one
-// screen of the Agents tab, and well inside a Cloudflare token's policy size.
+// screen of the Agents tab, and well inside what a vendor takes in one policy.
 const MaxSeatGrants = 20
 
 // MaxSeatGrantReason bounds a grant's reason: a decision's rationale, which

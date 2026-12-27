@@ -145,12 +145,10 @@ import (
 	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/authz"
 	awsint "github.com/crewlet/crewlet/internal/aws"
-	"github.com/crewlet/crewlet/internal/cloudflare"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/costlimit"
-	"github.com/crewlet/crewlet/internal/digitalocean"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlab"
@@ -166,7 +164,6 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/plainjson"
 	"github.com/crewlet/crewlet/internal/provision"
-	"github.com/crewlet/crewlet/internal/scaleway"
 	"github.com/crewlet/crewlet/internal/searchconsole"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -531,8 +528,6 @@ func (s *Service) Routes(mux authz.Mux) error {
 		authz.EffectCreates, s.accessInstall)
 	// A credential a person created at the vendor, checked and sealed for one
 	// agent.
-	post("POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/credential",
-		authz.EffectRewrites, s.accessCredential)
 	// An agent's own identity at the vendor (accessidentity.go): kept, or given
 	// up for the company's. Each may seal or clear a credential.
 	post("POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/identity",
@@ -950,18 +945,6 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 	var of *ModuleState
 	inbound := inboundPath(kind)
 	switch kind {
-	case integration.KindCloudflare:
-		block := company.Integrations.Cloudflare
-		guide = cloudflare.Guide()
-		reqs = cloudflare.Requirements(block, s.resolve)
-		at := cloudflareAt()
-		at.Identity = derivedIdentity(func(handle string) string {
-			return cloudflare.TokenName(company.Name, handle)
-		})
-		at.Configured = block != nil
-		seats = credentialSeats(roster, s.resolve, at, "Cloudflare", s.passes.Serves(kind))
-		configured = block != nil
-		enabled = block != nil && block.Enabled
 	case integration.KindGitHub:
 		block := company.Integrations.GitHub
 		guide = github.Guide()
@@ -1045,31 +1028,16 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		reqs = appleads.Requirements(block, s.resolve)
 		configured = block != nil
 		enabled = block.GrowthEnabled()
-	case integration.KindDigitalOcean:
-		// No roster: no seat names its token in the document; each is on the
-		// Agents tab from the access ledger.
-		block := company.Integrations.DigitalOcean
-		guide = digitalocean.Guide()
-		reqs = digitalocean.Requirements(block, s.resolve)
-		configured = block != nil
-		enabled = block != nil && block.Enabled
-	case integration.KindScaleway:
-		// No roster, as for DigitalOcean; the key reaches the agent through the
-		// engine's own sealed names.
-		block := company.Integrations.Scaleway
-		guide = scaleway.Guide()
-		reqs = scaleway.Requirements(block, s.resolve)
-		configured = block != nil
-		enabled = block != nil && block.Enabled
 	case integration.KindAWS:
-		// No roster, as for DigitalOcean.
+		// No roster: no seat names its session in the document, which is issued
+		// at use.
 		block := company.Integrations.AWS
 		guide = awsint.Guide()
 		reqs = awsint.Requirements(block, company.Name, s.resolve)
 		configured = block != nil
 		enabled = block != nil && block.Enabled
 	case integration.KindGoogleCloud:
-		// No roster, as for DigitalOcean; the token is issued at use, never named
+		// No roster, as for AWS; the token is issued at use, never named
 		// in the document.
 		block := company.Integrations.GoogleCloud
 		guide = googlecloud.Guide()
@@ -1662,23 +1630,6 @@ func derivedIdentity(name func(handle string) string) func(*org.Role) string {
 	}
 }
 
-// cloudflareAt is a seat's Cloudflare token where the engine binds it, the
-// header Cloudflare's server reads, with the binding's prefix taken off so the
-// sealed reference resolves as the reference it is.
-func cloudflareAt() seatCredentialAt {
-	at := mcpEnvAt([]string{cloudflare.SeatEnv}, cloudflare.CredentialKeys)
-	prefix := ""
-	if b, ok := config.SeatToolBindingFor(cloudflare.Backend); ok && len(b.Keys) > 0 {
-		prefix = b.Keys[0].Prefix
-	}
-	find := at.Find
-	at.Find = func(role *org.Role) (string, string) {
-		stored, where := find(role)
-		return strings.TrimSpace(strings.TrimPrefix(stored, prefix)), where
-	}
-	return at
-}
-
 // seatCredential finds a seat's credential for one app and says where it is.
 // The roster shows the mcp_env address, never the value, which has no business
 // on this wire.
@@ -2113,6 +2064,10 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 	}
 
 	if !s.vetted(w, r, state, req.Seat, values, against) {
+		return
+	}
+	if err := s.setAside(r, state, req.Seat, values); err != nil {
+		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalidInput, map[string]string{"detail": err.Error()})
 		return
 	}
 

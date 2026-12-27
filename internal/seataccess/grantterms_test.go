@@ -6,10 +6,7 @@ import (
 	"github.com/crewlet/crewlet/internal/seataccess"
 
 	_ "github.com/crewlet/crewlet/internal/aws"
-	_ "github.com/crewlet/crewlet/internal/cloudflare"
-	_ "github.com/crewlet/crewlet/internal/digitalocean"
 	_ "github.com/crewlet/crewlet/internal/googlecloud"
-	_ "github.com/crewlet/crewlet/internal/scaleway"
 )
 
 // EVERY LANE THAT TAKES GRANTS SAYS HOW AN AGENT READS THEM: what the vendor
@@ -41,7 +38,7 @@ func TestEveryGrantLaneSaysHowAnAgentReadsItsGrants(t *testing.T) {
 			}
 		}
 	}
-	if grantLanes < 4 {
-		t.Fatalf("%d lanes take grants, want Cloudflare, Scaleway, AWS and Google Cloud at least", grantLanes)
+	if grantLanes < 2 {
+		t.Fatalf("%d lanes take grants, want AWS and Google Cloud", grantLanes)
 	}
 }

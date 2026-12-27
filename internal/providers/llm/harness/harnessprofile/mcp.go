@@ -887,20 +887,37 @@ type RecordOwner struct {
 	Equals string `yaml:"equals,omitempty"`
 }
 
-// RequestEvent is one rule a line of the record is read by — see [Requests].
+// RequestEvent is one rule a line of the record is read by — see [Requests]. One
+// that reads what the harness's own tools answered (answer, or blocks of them)
+// reads nothing else: an answer belongs to the request that asked for its call,
+// which is not always the one open.
 type RequestEvent struct {
-	Match  []Match    `yaml:"match,omitempty"`
-	Opens  bool       `yaml:"opens,omitempty"`
-	Closes bool       `yaml:"closes,omitempty"`
-	ID     Path       `yaml:"id,omitempty"`
-	Model  Path       `yaml:"model,omitempty"`
-	Text   Path       `yaml:"text,omitempty"`
-	Delta  Path       `yaml:"delta,omitempty"`
-	Call   *CallPaths `yaml:"call,omitempty"`
-	Blocks *Blocks    `yaml:"blocks,omitempty"`
-	Stop   Path       `yaml:"stop,omitempty"`
-	Usage  UsagePaths `yaml:"usage,omitempty"`
-	Tools  Path       `yaml:"tools,omitempty"`
+	Match  []Match      `yaml:"match,omitempty"`
+	Opens  bool         `yaml:"opens,omitempty"`
+	Closes bool         `yaml:"closes,omitempty"`
+	ID     Path         `yaml:"id,omitempty"`
+	Model  Path         `yaml:"model,omitempty"`
+	Text   Path         `yaml:"text,omitempty"`
+	Delta  Path         `yaml:"delta,omitempty"`
+	Call   *CallPaths   `yaml:"call,omitempty"`
+	Answer *AnswerPaths `yaml:"answer,omitempty"`
+	Blocks *Blocks      `yaml:"blocks,omitempty"`
+	Stop   Path         `yaml:"stop,omitempty"`
+	Usage  UsagePaths   `yaml:"usage,omitempty"`
+	Tools  Path         `yaml:"tools,omitempty"`
+}
+
+// ReadsAnswers reports whether the rule reads what the harness's own tools
+// answered.
+func (e RequestEvent) ReadsAnswers() bool {
+	return e.Answer != nil || (e.Blocks != nil &&
+		slices.ContainsFunc(e.Blocks.Each, func(b BlockRule) bool { return b.Answer != nil }))
+}
+
+// ReadsAnswers reports whether the record shows what the harness's own tools
+// answered.
+func (r *Requests) ReadsAnswers() bool {
+	return r != nil && slices.ContainsFunc(r.Events, RequestEvent.ReadsAnswers)
 }
 
 // ReadsRequest reports whether the rule reads anything INTO a request — as
@@ -908,7 +925,7 @@ type RequestEvent struct {
 // begins the next request in a record whose rules close them.
 func (e RequestEvent) ReadsRequest() bool {
 	return len(e.Model) > 0 || len(e.Text) > 0 || len(e.Delta) > 0 || e.Call != nil ||
-		e.Blocks != nil || len(e.Stop) > 0 || e.Usage.any()
+		(e.Blocks != nil && !e.ReadsAnswers()) || len(e.Stop) > 0 || e.Usage.any()
 }
 
 // CallPaths locate one call: the harness's id for it, the tool's name, its
@@ -930,6 +947,15 @@ type CallPaths struct {
 	NamePrefix string `yaml:"name_prefix,omitempty"`
 }
 
+// AnswerPaths locate what one of the harness's own tools answered: the id of the
+// call it answers, as the call's rule read it ([CallPaths.ID]); the answer, a
+// string or a list of content blocks; and what is true of a tool that failed.
+type AnswerPaths struct {
+	ID     Path `yaml:"id,omitempty"`
+	Text   Path `yaml:"text,omitempty"`
+	Failed Path `yaml:"failed,omitempty"`
+}
+
 // Blocks is an array of content blocks in an event, and the rules each block is
 // read by — the first whose Match holds.
 type Blocks struct {
@@ -937,13 +963,14 @@ type Blocks struct {
 	Each []BlockRule `yaml:"each,omitempty"`
 }
 
-// BlockRule reads one kind of content block: prose, or a call. An empty Match
-// holds of every block — for an array that holds one kind alone, such as the
-// list of calls Copilot records beside a response's prose.
+// BlockRule reads one kind of content block: prose, a call, or what one was
+// answered. An empty Match holds of every block — for an array that holds one
+// kind alone, such as the list of calls Copilot records beside a response's prose.
 type BlockRule struct {
-	Match []Match    `yaml:"match,omitempty"`
-	Text  Path       `yaml:"text,omitempty"`
-	Call  *CallPaths `yaml:"call,omitempty"`
+	Match  []Match      `yaml:"match,omitempty"`
+	Text   Path         `yaml:"text,omitempty"`
+	Call   *CallPaths   `yaml:"call,omitempty"`
+	Answer *AnswerPaths `yaml:"answer,omitempty"`
 }
 
 // StopValues are the engine's stop reasons a [Requests.Stops] entry may name,
@@ -975,7 +1002,7 @@ func (e RequestEvent) clone() RequestEvent {
 		Match: cloneMatches(e.Match), Opens: e.Opens, Closes: e.Closes,
 		ID: slices.Clone(e.ID), Model: slices.Clone(e.Model), Text: slices.Clone(e.Text),
 		Delta: slices.Clone(e.Delta), Stop: slices.Clone(e.Stop), Tools: slices.Clone(e.Tools),
-		Usage: e.Usage.clone(), Call: e.Call.clone(),
+		Usage: e.Usage.clone(), Call: e.Call.clone(), Answer: e.Answer.clone(),
 	}
 	if e.Blocks != nil {
 		b := Blocks{Path: slices.Clone(e.Blocks.Path)}
@@ -983,7 +1010,7 @@ func (e RequestEvent) clone() RequestEvent {
 			b.Each = make([]BlockRule, len(e.Blocks.Each))
 			for i, rule := range e.Blocks.Each {
 				b.Each[i] = BlockRule{Match: cloneMatches(rule.Match), Text: slices.Clone(rule.Text),
-					Call: rule.Call.clone()}
+					Call: rule.Call.clone(), Answer: rule.Answer.clone()}
 			}
 		}
 		out.Blocks = &b
@@ -997,6 +1024,13 @@ func (c *CallPaths) clone() *CallPaths {
 	}
 	return &CallPaths{ID: slices.Clone(c.ID), Name: slices.Clone(c.Name), Args: slices.Clone(c.Args),
 		Namespace: slices.Clone(c.Namespace), NamePrefix: c.NamePrefix}
+}
+
+func (a *AnswerPaths) clone() *AnswerPaths {
+	if a == nil {
+		return nil
+	}
+	return &AnswerPaths{ID: slices.Clone(a.ID), Text: slices.Clone(a.Text), Failed: slices.Clone(a.Failed)}
 }
 
 func (u UsagePaths) clone() UsagePaths {
@@ -1065,13 +1099,22 @@ func (p *Profile) validateRequests(add func(string, ...any)) {
 	if len(r.Events) == 0 {
 		add("requests.events is empty — give the rules a line of the record is read by")
 	}
-	opens, closes, calls, namespaced := false, false, false, false
+	opens, closes, calls, namespaced, unnamed := false, false, false, false, false
 	for i, e := range r.Events {
 		label := fmt.Sprintf("requests.events[%d]", i)
 		validateMatches(add, label+".match", e.Match)
-		if !e.Opens && !e.Closes && len(e.ID) == 0 && len(e.Tools) == 0 && !e.ReadsRequest() {
-			add("%s reads nothing — give it opens, closes, id, model, text, delta, call, blocks, "+
+		reads := e.Opens || e.Closes || len(e.ID) > 0 || len(e.Tools) > 0 || e.ReadsRequest()
+		switch {
+		case e.ReadsAnswers() && reads:
+			add("%s reads what a call was answered and something else — an answer belongs to the "+
+				"request that asked for its call, so give it a rule of its own", label)
+		case !e.ReadsAnswers() && !reads:
+			add("%s reads nothing — give it opens, closes, id, model, text, delta, call, answer, blocks, "+
 				"stop, usage or tools", label)
+		}
+		unnamed = unnamed || e.Call.unnamed() || e.Blocks.unnamed()
+		if e.Answer != nil {
+			e.Answer.validate(add, label+".answer")
 		}
 		opens = opens || e.Opens || len(e.ID) > 0
 		closes = closes || e.Closes
@@ -1108,13 +1151,20 @@ func (p *Profile) validateRequests(add func(string, ...any)) {
 				switch {
 				case len(rule.Text) > 0 && rule.Call != nil:
 					add("%s reads both text and a call — a block is one or the other", rl)
+				case rule.Answer != nil && (len(rule.Text) > 0 || rule.Call != nil):
+					add("%s reads an answer and something else — a block is one or the other", rl)
+				case rule.Answer == nil && e.ReadsAnswers():
+					add("%s reads no answer beside rules that do — read what the calls were answered "+
+						"by an event rule of its own", rl)
+				case rule.Answer != nil:
+					rule.Answer.validate(add, rl+".answer")
 				case len(rule.Text) > 0:
 					validatePath(add, rl+".text", rule.Text)
 				case rule.Call != nil:
 					calls = true
 					rule.Call.validate(add, rl+".call")
 				default:
-					add("%s reads nothing — give it text or call", rl)
+					add("%s reads nothing — give it text, call or answer", rl)
 				}
 			}
 		}
@@ -1122,6 +1172,10 @@ func (p *Profile) validateRequests(add func(string, ...any)) {
 	if !opens && !closes {
 		add("requests.events neither opens a request, names one by id, nor closes one — no " +
 			"line of the record would ever begin a request")
+	}
+	if r.ReadsAnswers() && unnamed {
+		add("requests reads what calls were answered but a call rule names no id — an answer is " +
+			"told to its call by the call's id")
 	}
 	switch {
 	case calls && strings.TrimSpace(r.HostPrefix) == "" && strings.TrimSpace(r.HostNamespace) == "":
@@ -1190,6 +1244,22 @@ func (c *CallPaths) validate(add func(string, ...any), label string) {
 	if len(c.Namespace) > 0 {
 		validatePath(add, label+".namespace", c.Namespace)
 	}
+}
+
+func (a *AnswerPaths) validate(add func(string, ...any), label string) {
+	validatePath(add, label+".id", a.ID)
+	validatePath(add, label+".text", a.Text)
+	if len(a.Failed) > 0 {
+		validatePath(add, label+".failed", a.Failed)
+	}
+}
+
+// unnamed reports whether the call rule reads no id.
+func (c *CallPaths) unnamed() bool { return c != nil && len(c.ID) == 0 }
+
+// unnamed reports whether any of the block rules reads a call and no id for it.
+func (b *Blocks) unnamed() bool {
+	return b != nil && slices.ContainsFunc(b.Each, func(rule BlockRule) bool { return rule.Call.unnamed() })
 }
 
 // namespaced reports whether the call rule reads a namespace.

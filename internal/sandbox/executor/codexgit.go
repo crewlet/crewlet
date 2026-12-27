@@ -7,16 +7,17 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // THE RUN'S GIT UNDER A PERSON'S SHELL POLICY. Git reads its settings from
-// variables, Gitlet's credential helper, the seat's identity and the commit
-// credit among them, which a policy that inherits less than everything takes
-// from the model's commands though it never named them. Those are handed back
-// through the policy's `set`. WHAT A PATTERN NAMES IS THE PERSON'S CHOICE and
-// stays out ([codexCommandPolicy.hides]), and the run says so
-// ([codexGitLostNote]); the entries git counts stay out where a pattern names
-// the parameters too, one naming those entries alone being read as aimed at a
+// variables, the credential helpers of Gitlet and of every other host it signs in
+// to, the seat's identity and the commit credit among them, which a policy that
+// inherits less than everything takes from the model's commands though it never
+// named them. Those are handed back through the policy's `set`. WHAT A PATTERN
+// NAMES IS THE PERSON'S CHOICE and stays out ([codexCommandPolicy.hides]), and the
+// run says so ([codexGitLostNote]); the entries git counts stay out where a pattern
+// names the parameters too, one naming those entries alone being read as aimed at a
 // credential's name.
 
 // codexGitNames are the variables the run's git and its workspace are reached
@@ -80,28 +81,48 @@ func codexGitHanded(p codexCommandPolicy, req sandbox.RunRequest, paths Paths) (
 }
 
 // codexGitLostNote is what the run's standing instructions say where its
-// commands are without what a push to Gitlet authenticates by, over the brief,
+// commands are without what a push to places authenticates by, over the brief,
 // which is written before anything knows the box's policy.
-const codexGitLostNote = "What your brief says about git being configured for Gitlet does not hold in this run: " +
-	"the box's Codex configuration (" + codexShellPolicyKey + ") keeps Crewlet's git settings from the commands you " +
-	"run. A push to Gitlet will not authenticate: say so in your answer instead of trying ways around it."
+func codexGitLostNote(places []words.Said) string {
+	return "What your brief says about git being configured for " + words.And(places) + " does not hold in this run: " +
+		"the box's Codex configuration (" + codexShellPolicyKey + ") keeps Crewlet's git settings from the commands you " +
+		"run. A push to " + words.Or(places) + " will not authenticate: say so in your answer instead of trying ways around it."
+}
 
-// withCodexGitLost is system with [codexGitLostNote] where a run given access
-// to Gitlet lost what a push authenticates by, and the warning the person who
-// wrote the policy hears of it by, wherever anything is lost.
+// codexGitSignsInTo is each place that req's git signs in to and that it does not
+// without lost: Gitlet, whose helper reads its file by a variable of its own, and
+// each host whose settings name theirs.
+func codexGitSignsInTo(req sandbox.RunRequest, lost []string) []words.Said {
+	parameters := slices.Contains(lost, sandbox.GitConfigParametersVar)
+	var places []words.Said
+	if req.GitOwn[sandbox.GitURLVar] != "" && (parameters || slices.Contains(lost, sandbox.GitAccessFileVar)) {
+		places = append(places, "Gitlet")
+	}
+	if parameters {
+		for _, host := range req.GitHosts {
+			places = append(places, words.Said(host))
+		}
+	}
+	return places
+}
+
+// withCodexGitLost is system with [codexGitLostNote] where a run lost what a push to
+// Gitlet or another host authenticates by, and the warning the person who wrote the
+// policy hears of it by, wherever anything is lost.
 func withCodexGitLost(ctx context.Context, req sandbox.RunRequest, lost []string, system string) string {
 	if len(lost) == 0 {
 		return system
 	}
 	log.WarnContext(ctx, "executor_codex_shell_policy_hides_git", "setting", codexShellPolicyKey,
 		"hidden", lost, "fix", "let these names through the policy's exclude, include_only or filters, and set none of them")
-	if req.GitOwn == nil || !slices.Contains(lost, sandbox.GitConfigParametersVar) && !slices.Contains(lost, sandbox.GitAccessFileVar) {
+	places := codexGitSignsInTo(req, lost)
+	if len(places) == 0 {
 		return system
 	}
 	if system == "" {
-		return codexGitLostNote
+		return codexGitLostNote(places)
 	}
-	return system + "\n\n" + codexGitLostNote
+	return system + "\n\n" + codexGitLostNote(places)
 }
 
 // logCodexGitReplaced warns, by their variables' names alone, where handed puts

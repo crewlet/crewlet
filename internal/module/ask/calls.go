@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"math"
@@ -78,11 +79,19 @@ func (c *calls) Send(ctx context.Context, r protocol.Request) (protocol.Response
 		return protocol.Response{}, err
 	}
 	room := &room{of: &c.held}
-	passed.Writing, passed.Room = c.writing, room.hold
+	passed.Writing, passed.Room = func() error { return c.writing(r.As) }, room.hold
 	passed.Brought = func(place string) (string, bool) { return c.brought.of(passed.Agent, place) }
 	answer, err := c.asker.Sender.Pass(ctx, passed)
+	if no, ok := errors.AsType[*call.Error](err); c.may.busy != nil &&
+		(ok && no.Outcome == module.Busy || err == nil && answer.Outcome == module.Busy) {
+		c.may.busy.Store(true)
+	}
 	if err != nil {
 		room.leave()
+		if no := call.Unissued(err); no != nil && (!c.may.records || !call.Early(err)) {
+			return protocol.Response{Status: no.Status, Header: no.Header, Outcome: string(no.Outcome),
+				Body: io.NopCloser(strings.NewReader(c.withholding()(no.Body)))}, nil
+		}
 		return protocol.Response{}, c.told(ctx, err)
 	}
 	if c.may.sent != nil {
@@ -190,11 +199,15 @@ func (b *brought) add(agent, place, value string) {
 	b.values[[2]string{agent, place}] = value
 }
 
-// writing is asked before a request leaves that may change something.
-func (c *calls) writing() error {
-	if !c.may.writes {
+// writing is asked before a request leaves that may change something, signed as as.
+func (c *calls) writing(as string) error {
+	switch {
+	case !c.may.writes:
 		return protocol.Refusal(fmt.Sprintf("the question %q only looks, and this request may change something. "+
 			"If it only reads, list it under program.reads in the module's definition", c.do))
+	case c.may.own && !c.asker.Sender.SignsForAgent(as):
+		return protocol.Refusal(fmt.Sprintf("the question %q changes something in the agent's own name, and %q does not "+
+			"sign with anything of the agent's", c.do, as))
 	}
 	c.wrote.Store(true)
 	return nil

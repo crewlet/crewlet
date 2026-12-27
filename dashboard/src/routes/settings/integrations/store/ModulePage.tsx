@@ -7,11 +7,11 @@ import { Button, ButtonLink, DescriptionList, Disclosure, InlineCode } from "@cr
 import type { ModuleRow, StoreModule } from "~/contract/modules.ts";
 import { ObjectHeader } from "~/app/frame/ObjectHeader.tsx";
 import { href } from "~/app/router.tsx";
+import { ModuleLogo } from "~/components/AppMark.tsx";
 import { renderMarkdown } from "~/lib/markdown.ts";
 import { fmtCivilDay } from "~/lib/format.ts";
 import type { ActivatedRevision } from "~/lib/nodeStanding.ts";
 import { newer } from "./modules.ts";
-import { ModuleLogo } from "../EntryMark.tsx";
 import { Asks, asksNothing, Managed } from "./parts.tsx";
 import { Nodes } from "./Nodes.tsx";
 

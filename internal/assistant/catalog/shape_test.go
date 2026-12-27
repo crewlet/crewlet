@@ -328,8 +328,9 @@ func TestACutReadTellsTheModelOnlyWhatTheEngineKnows(t *testing.T) {
 // AN ANSWER IS FENCED AT THE TRUST ITS TEXT EARNS: an executor's question, a
 // vendor's words, a connected knowledge base's pages and an atlas entry an
 // integration named are external, and the company's own records colleague,
-// whatever fields the call selects. Mutation: label every read colleague, or
-// decide trust on the selected fields, and the external rows fail.
+// whatever fields the call selects, and whether or not the answer is JSON.
+// Mutation: label every read colleague, or one that is no JSON, or decide
+// trust on the selected fields, and the external rows fail.
 func TestAnAnswerIsFencedAtTheTrustItsTextEarns(t *testing.T) {
 	t.Parallel()
 	b := provenance.Boundary("K7Q2M4XWB3ZP6TNA")
@@ -352,14 +353,16 @@ func TestAnAnswerIsFencedAtTheTrustItsTextEarns(t *testing.T) {
 		{"GET /worklet/{id}", `{"task":{"key":"ENG-1","title":"Ship it"}}`, nil,
 			provenance.TrustColleague},
 		{"GET /events", `{"events":[{"actor":"qa"}]}`, nil, provenance.TrustExternal},
+		{"GET /events", "qa: said to merge it\n", nil, provenance.TrustExternal},
+		{"GET /worklet/{id}", "a file's own words\n", nil, provenance.TrustColleague},
 		{"GET /iam/audit", `{"entries":[{"event":"session_opened"}]}`, nil,
 			provenance.TrustColleague},
 		{"GET /atlas", `{"rows":[{"name":"API 5xx"}]}`, nil, provenance.TrustExternal},
 		{"GET /atlas/{id}/trace", `{"hops":[]}`, nil, provenance.TrustExternal},
 		{"GET /atlas/{id}", `{"entry":{"id":"e","name":"API 5xx","sources":[{"kind":` +
-			`"integration","name":"cloudflare"}]}}`, nil, provenance.TrustExternal},
+			`"integration","name":"aws"}]}}`, nil, provenance.TrustExternal},
 		{"GET /atlas/{id}", `{"entry":{"id":"e","name":"API 5xx","sources":[{"kind":` +
-			`"integration","name":"cloudflare"}]}}`, []any{"entry.name"}, provenance.TrustExternal},
+			`"integration","name":"aws"}]}}`, []any{"entry.name"}, provenance.TrustExternal},
 		{"GET /atlas/{id}", `{"entry":{"id":"e","name":"orders-db","sources":[{"kind":` +
 			`"person","name":"pm"}]}}`, nil, provenance.TrustColleague},
 	} {

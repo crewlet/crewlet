@@ -1,7 +1,5 @@
 package seataccess
 
-import "github.com/crewlet/crewlet/internal/config"
-
 // THE ONE PLAN FUNCTION: the preview route and the sync both run [Plan], so a
 // preview cannot promise what a sync will not do (the sync feeds the vendor's
 // real answers back lane by lane, [walk]; the preview simulates each lane's
@@ -36,10 +34,6 @@ type SeatInput struct {
 	// ([StepsInput.Options]). Optional: a lane with none is drawn with what
 	// the vendor can name without it.
 	Options map[Lane]Options
-
-	// Company is the document the seat is in, which names what a person makes
-	// at the vendor for it ([StepsInput.HandIn]). Optional.
-	Company *config.Company
 }
 
 // Plan is every step the next sync takes for one seat at the vendor, by lane,
@@ -216,7 +210,7 @@ func walk(
 		for _, p := range ops {
 			got := drawSteps(v, StepsInput{
 				Seat: in.Seat, Lane: lane, Op: p.op, Want: want, Have: have,
-				Options: in.Options[lane], HandIn: handInName(v, in.Company, in.Seat, lane, want),
+				Options: in.Options[lane],
 			})
 			for j := range got {
 				got[j].Op, got[j].Index = p.op, j

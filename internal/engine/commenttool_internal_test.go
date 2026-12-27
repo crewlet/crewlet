@@ -58,7 +58,7 @@ var sweptTrackers = map[config.TrackerBackend]struct{ tracker, integration strin
 
 // sweptCompany is a company on tracker whose one agent seat, web, runs in a
 // container on claude-code, falling back where fallsBack to opencode, and is
-// managed by ana, a person, who so leads it. It is granted Cloudflare, which
+// managed by ana, a person, who so leads it. It is granted AWS, which
 // takes grants beside a level, and Google Analytics at read.
 func sweptCompany(tracker config.TrackerBackend, fallsBack bool) string {
 	on := sweptTrackers[tracker]
@@ -76,11 +76,12 @@ name: Acme
       model: claude-sonnet-5
       run_in: container
 ` + fallback + `integrations:
-` + on.integration + `  cloudflare:
+` + on.integration + `  aws:
     enabled: true
     provisioning:
-      account_id: 0123456789abcdef0123456789abcdef
-      api_token: "${CREWLET_TEST_UNSET_CLOUDFLARE_TOKEN}"
+      slug: acme
+      home_region: us-east-2
+      certificate_authority: "${CREWLET_TEST_UNSET_AWS_CA}"
   google_cloud:
     enabled: true
     provisioning:
@@ -100,7 +101,7 @@ roles:
     handle: web
     llm: ` + chain + `
     integrations:
-      cloudflare: {enabled: true}
+      aws: {enabled: true}
       google_analytics: {enabled: true, level: read, properties: ["111"]}
 `
 }
@@ -284,14 +285,14 @@ func launchSwept(t *testing.T, tracker config.TrackerBackend, box sweptBox) swep
 		t.Fatalf("equip: %v", err)
 	}
 
-	// ITS CLOUDFLARE ACCOUNT ACTIVE, as a sync records it, so its line says
-	// how a permission Cloudflare refuses is asked for.
+	// ITS AWS ACCOUNT ACTIVE, as a sync records it, so its line says
+	// how a permission AWS refuses is asked for.
 	ledger, err := e.seatAccessReads()
 	if err != nil {
 		t.Fatalf("the seat access ledger: %v", err)
 	}
-	if err := ledger.Put(t.Context(), seataccess.Record{Kind: integration.KindCloudflare, Handle: "web",
-		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneCloudflare: {
+	if err := ledger.Put(t.Context(), seataccess.Record{Kind: integration.KindAWS, Handle: "web",
+		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneAWS: {
 			Observed: seataccess.Observed{Exists: true, Enabled: true}}}}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
@@ -365,7 +366,7 @@ func lineWith(text, words string) string {
 // reads them.
 const (
 	sweptAccess     = "Your access's opening"
-	sweptGrant      = "Your access's Cloudflare line"
+	sweptGrant      = "Your access's AWS line"
 	sweptEscalation = "the escalation section"
 	sweptAsk        = "the ask section"
 	sweptBrowser    = "the browser paragraph"
@@ -414,7 +415,7 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 				"the run's standing instructions": run.job.System, "the run's brief": run.job.Brief,
 				"the run's fresh brief": run.job.FreshBrief, "the run's brief on a refused resume": run.job.RefusedBrief,
 				sweptAccess:     lineWith(access, "What you can reach with your own credentials now."),
-				sweptGrant:      lineWith(access, "- Cloudflare: "),
+				sweptGrant:      lineWith(access, "- AWS: "),
 				sweptEscalation: section(run.job.System, "## When a decision is not yours to make"),
 				sweptAsk:        section(run.job.System, "## When you need a person's answer"),
 				sweptBrowser:    lineWith(run.job.System, "can take control of your browser"),

@@ -57,6 +57,14 @@ const (
 	MaxPathBytes = 200
 )
 
+// Names are what the last part of a listed file's path can be, whatever its case, each a
+// pattern of [path.Match]: for whoever lists a tree and can leave out the files that are on
+// no list. [Classify] still decides about each of the others.
+var Names = []string{
+	"Dockerfile", "Procfile", "Gemfile", "go.mod", "package.json", "requirements*.txt",
+	"fly.toml", "Cargo.toml", "pyproject.toml", "*.tf", "*.tofu", "*.yaml", "*.yml",
+}
+
 // skippedDirs is every directory whose files describe tooling, somebody
 // else's software or a sample, never what the company runs.
 var skippedDirs = []string{

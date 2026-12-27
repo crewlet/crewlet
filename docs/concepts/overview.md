@@ -273,7 +273,7 @@ internal/
 ├── slack/ jira/          # The third-party apps: client, parser,
 │   confluence/ gitlab/   #   transport, prompt, provisioning reconcile — each
 │   github/ atlassian/    #   contributing only what is genuinely its own,
-│   scaleway/ cloudflare/ #   which is why Jira has no transport
+│   aws/ ssh/             #   which is why Jira has no transport
 ├── integration/          # The app-neutral reconcile spine: the finding
 │                         #   vocabulary every pass reports in, the cadence
 │                         #   derived from who has to act, the fleet singleton

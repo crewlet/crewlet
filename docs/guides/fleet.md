@@ -1224,7 +1224,7 @@ engine may only read its boxes' namespace.
 
 ### What a node logged
 
-Every node keeps a copy of its own log, and any node tells you what another logged, so reading it takes no account on that machine:
+Every node keeps a copy of its own log, and any node tells you what another logged, so reading it takes no account on that machine. It's the **Log** tab of the node's page (**Settings › Nodes**), and a command:
 
 ```
 crewlet fleet log node-b -level error -since 3h
@@ -1238,7 +1238,7 @@ It prints the newest lines, of the last hour where you don't say otherwise. Wher
 
 ### What runs on a node's machine
 
-[What each machine is doing](#what-each-machine-is-doing) says that one is busy. With what, any node tells you of any other, so finding out takes no account on that machine:
+[What each machine is doing](#what-each-machine-is-doing) says that one is busy. With what, any node tells you of any other, so finding out takes no account on that machine. It's the **Programs** tab of the node's page, and a command:
 
 ```
 crewlet fleet programs node-b
@@ -1253,7 +1253,7 @@ The node watches its machine for two seconds and lists the programs that take mo
 
 ### What a node's engine is busy with
 
-Where it is Crewlet itself that takes [most of a machine](#what-runs-on-a-nodes-machine), or that is slow on one with room to spare, the engine says with what, by places in its own code:
+Where it is Crewlet itself that takes [most of a machine](#what-runs-on-a-nodes-machine), or that is slow on one with room to spare, the engine says with what, by places in its own code. It's the **Engine** tab of the node's page, and a command:
 
 ```
 crewlet fleet profile node-b

@@ -175,8 +175,8 @@ test("every card is one engine tool with its surfaces", () => {
 });
 
 // EVERY SURFACE IS NAMED FOR THIS SCREEN. A surface this screen has no word
-// for falls back to its key, so a sentence would read "cloudflare" where it
-// means Cloudflare. Mutation: drop a SURFACE_NAMES entry and its card goes red.
+// for falls back to its key, so a sentence would read "google_cloud" where
+// it means Google Cloud. Mutation: drop a SURFACE_NAMES entry and its card goes red.
 test("every surface a card is made of has a name of its own", () => {
   for (const entry of CATALOG) {
     for (const surface of entry.surfaces) {

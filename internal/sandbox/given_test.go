@@ -259,8 +259,8 @@ func TestARunIsToldItsProviderWhereNobodyNamesIt(t *testing.T) {
 	t.Parallel()
 	profile, _ := harnessprofile.Builtin("hermes")
 	for name, tc := range map[string]struct {
-		named, file, env, shell, want string
-		less                          bool // The entry's address is left out.
+		named, file, env, op, shell, want string // op is the home's .op.env.
+		less                              bool   // The entry's address is left out.
 	}{
 		"by nobody":                 {want: "openrouter"},
 		"by a person":               {named: "xai", want: "xai"},
@@ -268,6 +268,7 @@ func TestARunIsToldItsProviderWhereNobodyNamesIt(t *testing.T) {
 		"by nobody, auto":           {file: "model:\n  provider: auto\n  default: m\n", want: "openrouter"},
 		"by a person, in a file":    {file: "model:\n  provider: deepseek\n  default: m\n"},
 		"by a person, in .env":      {env: "HERMES_INFERENCE_PROVIDER=xai\n"},
+		"by a person, in .op.env":   {op: "HERMES_INFERENCE_PROVIDER=custom:mine\n"},
 		"by nobody, auto in .env":   {env: "HERMES_INFERENCE_PROVIDER=auto\n", want: "openrouter"},
 		"their own address, auto":   {file: "model:\n  provider: auto\n  default: m\n  base_url: https://own.example.com\n  api_key: own\n"},
 		"an address of their own":   {file: "model: {default: m, base_url: 'https://own.example.com', api_key: own}\n"},
@@ -292,6 +293,9 @@ func TestARunIsToldItsProviderWhereNobodyNamesIt(t *testing.T) {
 		}
 		if tc.env != "" {
 			setup.Setup = append(setup.Setup, SetupStep{Name: "variables", Files: map[string]string{envRel: tc.env}})
+		}
+		if tc.op != "" {
+			setup.Setup = append(setup.Setup, SetupStep{Name: "more", Files: map[string]string{".hermes/.op.env": tc.op}})
 		}
 		req.Spec.LoginPaths = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
 		req.Spec.AddressFiles, req.Spec.Naming, req.Given = profile.AddressRules(), profile.Naming(), gives(setup)
@@ -420,6 +424,68 @@ func TestAProfilesAddressIsSetAgainForTheRun(t *testing.T) {
 		}
 		if said := logs.String(); strings.Contains(said, "sandbox_sign_in_address_held") != tc.moved || strings.Contains(said, "step.example.com") {
 			t.Errorf("%s: the log says\n%s", name, said)
+		}
+	}
+}
+
+// A RUN IS HANDED THE PROVIDER ITS ENTRY SIGNS IN TO, to state in its own settings, by what is
+// left of the entry's once the box's files and its login shell have been asked: none where
+// either sets the entry's key anew. Another key of that provider's in the login's file goes,
+// since a provider's variables have one owner.
+//
+// IT IS THE RUN'S PROVIDER where a person names none, whichever other keys they have.
+//
+// Mutations, each red: hand none; go by what the entry brings alone; hand it a key alone;
+// name it over a person's; leave auto; name none.
+func TestARunIsHandedTheProviderItsEntrySignsInTo(t *testing.T) {
+	t.Parallel()
+	profile, _ := harnessprofile.Builtin("hermes")
+	both := map[string]string{"ANTHROPIC_API_KEY": "key-1", "ANTHROPIC_BASE_URL": "https://entry.example.com"}
+	const auto = "model:\n  provider: auto\n  default: m\n"
+	for name, tc := range map[string]struct {
+		given            map[string]string
+		env, shell, file string
+		stated           bool
+		named            string
+	}{
+		"a key and its address":   {given: both, stated: true, named: "anthropic"},
+		"beside other settings":   {given: both, env: "NOTE=1\n", shell: "OTHER=1\n", stated: true, named: "anthropic"},
+		"a key alone":             {given: map[string]string{"ANTHROPIC_API_KEY": "key-1"}},
+		"beside a person's token": {given: both, env: "ANTHROPIC_TOKEN=own-token-value\n", stated: true, named: "anthropic"},
+		"auto in the settings":    {given: both, file: auto, stated: true, named: "anthropic"},
+		"beside another's key":    {given: both, env: "XAI_API_KEY=own-key-value\n", file: auto, stated: true, named: "anthropic"},
+		"a provider they name":    {given: both, file: "model:\n  provider: xai\n  default: m\n", stated: true},
+		"a person's own key":      {given: both, env: "ANTHROPIC_API_KEY=own-key-value\n"},
+		"a profile's own key":     {given: both, shell: "ANTHROPIC_API_KEY key\n"},
+	} {
+		rig := newCoordRig(t)
+		req := launchReq("t1")
+		setup := Given{Env: maps.Clone(tc.given), EntryVars: slices.Sorted(maps.Keys(tc.given))}
+		if tc.env != "" {
+			setup.Setup = []SetupStep{{Name: "variables", Files: map[string]string{envRel: tc.env}}}
+		}
+		if tc.file != "" {
+			setup.Setup = append(setup.Setup, SetupStep{Name: "settings", Files: map[string]string{".hermes/config.yaml": tc.file}})
+		}
+		req.Spec.LoginPaths = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
+		req.Spec.AddressFiles, req.Spec.Naming, req.Given = profile.AddressRules(), profile.Naming(), gives(setup)
+		shellSays(rig, tc.shell)
+		if _, err := rig.coordinator.Launch(t.Context(), rig.manager, req); err != nil {
+			t.Fatalf("%s: Launch: %v", name, err)
+		}
+		var want []harnessprofile.StatedSignIn
+		if tc.stated {
+			want = []harnessprofile.StatedSignIn{{Provider: "anthropic", Key: "ANTHROPIC_API_KEY", Address: "ANTHROPIC_BASE_URL"}}
+		}
+		run := rig.runner.Started()[0]
+		if got := run.Env["HERMES_INFERENCE_PROVIDER"]; !slices.Equal(run.Stated, want) || got != tc.named {
+			t.Errorf("%s: the run is handed %v and named %q, want %v and %q", name, run.Stated, got, want, tc.named)
+		}
+		if tc.file == auto {
+			got, err := rig.provider.Box("box-1").ReadFile(t.Context(), ".hermes/config.yaml")
+			if err != nil || !strings.Contains(string(got), "take this mark away): provider: auto") {
+				t.Errorf("%s: the settings hold\n%s (%v)\nwant auto commented out", name, got, err)
+			}
 		}
 	}
 }

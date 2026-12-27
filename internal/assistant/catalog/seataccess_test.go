@@ -17,16 +17,16 @@ import (
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
-// accessRoutes answers Cloudflare's Agents tab as the engine does: the SRE on at
+// accessRoutes answers AWS's Agents tab as the engine does: the SRE on at
 // Operate and the QA engineer off, under a strong tag, and a check
 // that plans one step per changed lane and asks for a step-up on a raise to
-// Secure.
+// Administer.
 type accessRoutes struct {
 	t    *testing.T
 	mu   sync.Mutex
 	sent []exec.Request
 	// twins adds a second agent called QA Engineer and a second level called
-	// Operate; unread answers Cloudflare's levels as not read.
+	// Operate; unread answers AWS's levels as not read.
 	twins, unread bool
 }
 
@@ -35,28 +35,28 @@ func (a *accessRoutes) read(_ context.Context, r exec.Request) (exec.Response, e
 	a.sent = append(a.sent, r)
 	a.mu.Unlock()
 	switch {
-	case r.Method == http.MethodGet && r.Path == "/setup/integrations/cloudflare/access":
-		answer := seataccess.Answer{Kind: "cloudflare", Revision: "rev-4",
-			Options: []seataccess.Options{{Lane: seataccess.LaneCloudflare, Live: true,
+	case r.Method == http.MethodGet && r.Path == "/setup/integrations/aws/access":
+		answer := seataccess.Answer{Kind: "aws", Revision: "rev-4",
+			Options: []seataccess.Options{{Lane: seataccess.LaneAWS, Live: true,
 				Levels: []seataccess.Level{{ID: "read", Name: "Read"},
 					{ID: "operate", Name: "Operate"},
-					{ID: "secure", Name: "Secure", Administers: true}}}},
+					{ID: "administer", Name: "Administer", Administers: true}}}},
 			Seats: []seataccess.SeatAnswer{
 				{Handle: "sre", Name: "SRE", Lanes: map[seataccess.Lane]seataccess.LaneAnswer{
-					seataccess.LaneCloudflare: {Desired: seataccess.Desired{Enabled: true,
+					seataccess.LaneAWS: {Desired: seataccess.Desired{Enabled: true,
 						Level: "operate"}}}},
 				{Handle: "qa", Name: "QA Engineer", Lanes: map[seataccess.Lane]seataccess.LaneAnswer{
-					seataccess.LaneCloudflare: {}}},
+					seataccess.LaneAWS: {}}},
 			}}
 		if a.twins {
 			answer.Seats = append(answer.Seats, seataccess.SeatAnswer{Handle: "qa-2",
 				Name: "QA Engineer", Lanes: map[seataccess.Lane]seataccess.LaneAnswer{
-					seataccess.LaneCloudflare: {}}})
+					seataccess.LaneAWS: {}}})
 			answer.Options[0].Levels = append(answer.Options[0].Levels,
 				seataccess.Level{ID: "operate-2", Name: "Operate"})
 		}
 		if a.unread {
-			answer.Options[0] = seataccess.Options{Lane: seataccess.LaneCloudflare}
+			answer.Options[0] = seataccess.Options{Lane: seataccess.LaneAWS}
 		}
 		raw, _ := json.Marshal(answer)
 		return exec.Response{Status: http.StatusOK, Header: http.Header{"Etag": {`"rev-4"`}},
@@ -74,10 +74,10 @@ func (a *accessRoutes) read(_ context.Context, r exec.Request) (exec.Response, e
 	if err := json.Unmarshal(r.Body, &draft); err != nil {
 		a.t.Errorf("the check's body is not a draft: %v", err)
 	}
-	plan := seataccess.PlanAnswer{Kind: "cloudflare", Revision: "rev-4"}
+	plan := seataccess.PlanAnswer{Kind: "aws", Revision: "rev-4"}
 	for handle, lanes := range draft.Seats {
 		for lane, d := range lanes {
-			raise := d.Level == "secure"
+			raise := d.Level == "administer"
 			plan.StepUp = plan.StepUp || raise
 			plan.Plans = append(plan.Plans, seataccess.SeatPlan{Handle: handle, Lane: lane,
 				StepUp: raise, Steps: []seataccess.Step{{Verb: seataccess.VerbRerole,
@@ -91,10 +91,10 @@ func (a *accessRoutes) read(_ context.Context, r exec.Request) (exec.Response, e
 
 // AN AGENT'S ACCESS IS CHANGED AS ITS AGENTS TAB CHANGES IT.
 //
-// "Give the SRE Secure on Cloudflare" names the level as Cloudflare does. The
+// "Give the SRE Administer on AWS" names the level as AWS does. The
 // change is the seat's lane as read with only the role moved, sent where the
-// tab saves (PUT /setup/integrations/cloudflare/access) under the tag it was read
-// at; the card shows the level from Operate to Secure by name, the
+// tab saves (PUT /setup/integrations/aws/access) under the tag it was read
+// at; the card shows the level from Operate to Administer by name, the
 // step the engine will take, and that it is a raise to an administration role,
 // with its step-up. Mutation: send the role's name instead of its id, or bind
 // no revision, and this fails.
@@ -102,25 +102,25 @@ func TestAnAgentsAccessIsChangedAsItsTabChangesIt(t *testing.T) {
 	t.Parallel()
 	routes := &accessRoutes{t: t}
 	p, err := mustTool(t, "set_seat_access").Preview(t.Context(), routes.read, wednesday,
-		map[string]any{"handle": "SRE", "integration": "cloudflare",
-			"access": "Secure"})
+		map[string]any{"handle": "SRE", "integration": "aws",
+			"access": "Administer"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if p.Request.Method != http.MethodPut ||
-		p.Request.Path != "/setup/integrations/cloudflare/access" {
+		p.Request.Path != "/setup/integrations/aws/access" {
 		t.Fatalf("the change is sent as %s %s", p.Request.Method, p.Request.Path)
 	}
 	var draft seataccess.Draft
 	if err := json.Unmarshal(p.Request.Body, &draft); err != nil {
 		t.Fatal(err)
 	}
-	if got := draft.Seats["sre"][seataccess.LaneCloudflare]; !got.Enabled || got.Level != "secure" {
-		t.Errorf("the draft is %+v, want the SRE on at Cloudflare's Secure", got)
+	if got := draft.Seats["sre"][seataccess.LaneAWS]; !got.Enabled || got.Level != "administer" {
+		t.Errorf("the draft is %+v, want the SRE on at AWS's Administer", got)
 	}
 	got := rows(p)
 	if row := got["level"]; row.From.Text() != "Operate" ||
-		row.To.Text() != "Secure" {
+		row.To.Text() != "Administer" {
 		t.Errorf("the role row is %+v", row)
 	}
 	if got["plan.1"].To.Text() == "" || got["raise"].To.Text() == "" {
@@ -137,10 +137,10 @@ func TestAnAgentsAccessIsChangedAsItsTabChangesIt(t *testing.T) {
 	}
 	r, err := proposal.ParseRevision(p.SourceRevision)
 	if err != nil || r.Kind != proposal.RevisionEntity ||
-		r.ID != "/setup/integrations/cloudflare/access" || r.Version != "rev-4" {
+		r.ID != "/setup/integrations/aws/access" || r.Version != "rev-4" {
 		t.Errorf("the change is bound to %q", p.SourceRevision)
 	}
-	if !p.StepUp || p.Target != "SRE on Cloudflare" {
+	if !p.StepUp || p.Target != "SRE on AWS" {
 		t.Errorf("the card is %+v", p)
 	}
 	if strings.Contains(string(p.Request.Body), "${") {
@@ -150,16 +150,16 @@ func TestAnAgentsAccessIsChangedAsItsTabChangesIt(t *testing.T) {
 
 // THE CALL NAMES ONLY WHAT THE TAB OFFERS.
 //
-// A role Cloudflare does not list is refused with the ones it does; an agent the
+// A role AWS does not list is refused with the ones it does; an agent the
 // tab does not list is refused with the ones it does; and a change that
 // changes nothing is refused rather than drawn as a card.
 func TestASeatAccessCallNamesOnlyWhatTheTabOffers(t *testing.T) {
 	t.Parallel()
 	for name, args := range map[string]map[string]any{
-		"no such role":  {"handle": "sre", "integration": "cloudflare", "access": "Root"},
-		"no such agent": {"handle": "nobody", "integration": "cloudflare", "enabled": true},
-		"no change":     {"handle": "sre", "integration": "cloudflare", "access": "operate"},
-		"no levels":     {"handle": "sre", "integration": "cloudflare", "permissions": map[string]any{"contents": "read"}},
+		"no such role":  {"handle": "sre", "integration": "aws", "access": "Root"},
+		"no such agent": {"handle": "nobody", "integration": "aws", "enabled": true},
+		"no change":     {"handle": "sre", "integration": "aws", "access": "operate"},
+		"no levels":     {"handle": "sre", "integration": "aws", "permissions": map[string]any{"contents": "read"}},
 	} {
 		routes := &accessRoutes{t: t}
 		_, err := mustTool(t, "set_seat_access").Preview(t.Context(), routes.read, wednesday,
@@ -175,7 +175,7 @@ func TestASeatAccessCallNamesOnlyWhatTheTabOffers(t *testing.T) {
 // Two agents are called QA Engineer and two levels Operate: a
 // call naming either by that name is refused, naming the handles or the ids
 // to choose by, and one naming the handle or the id goes ahead. A role list
-// Cloudflare did not answer for is refused as not read, not as a vendor with no
+// AWS did not answer for is refused as not read, not as a vendor with no
 // roles. Mutation: take the first match, and a case here changes the wrong
 // agent or role.
 func TestASharedNameIsNeverGuessedAt(t *testing.T) {
@@ -189,9 +189,9 @@ func TestASharedNameIsNeverGuessedAt(t *testing.T) {
 		args map[string]any
 		says string
 	}{
-		"two agents": {map[string]any{"handle": "QA Engineer", "integration": "cloudflare",
+		"two agents": {map[string]any{"handle": "QA Engineer", "integration": "aws",
 			"enabled": true}, "qa, qa-2"},
-		"two roles": {map[string]any{"handle": "qa", "integration": "cloudflare",
+		"two roles": {map[string]any{"handle": "qa", "integration": "aws",
 			"access": "Operate"}, `"operate" or "operate-2"`},
 	} {
 		err := preview(&accessRoutes{t: t, twins: true}, tc.args)
@@ -200,11 +200,11 @@ func TestASharedNameIsNeverGuessedAt(t *testing.T) {
 		}
 	}
 	if err := preview(&accessRoutes{t: t, twins: true}, map[string]any{"handle": "qa-2",
-		"integration": "cloudflare", "access": "operate-2"}); err != nil {
+		"integration": "aws", "access": "operate-2"}); err != nil {
 		t.Errorf("by handle and id: %v", err)
 	}
 	err := preview(&accessRoutes{t: t, unread: true}, map[string]any{"handle": "qa",
-		"integration": "cloudflare", "access": "Operate"})
+		"integration": "aws", "access": "Operate"})
 	if !errors.Is(err, catalog.ErrInvalidArguments) || !strings.Contains(err.Error(), "did not answer") {
 		t.Errorf("an unread role list: err = %v, want it refused as not read", err)
 	}

@@ -42,6 +42,15 @@ type bench struct {
 	got    []string // each request the vendor got: method, address, who signed it
 	answer http.HandlerFunc
 	cut    error // what the line says once a request is on it, where it breaks
+
+	// settling says that a change of the agents is still being applied there.
+	settling bool
+
+	// agents are those that a program which looks as them can look as.
+	agents func() ([]string, bool, error)
+
+	// given is what the company gives each agent.
+	given func(handle string) (Access, error)
 }
 
 // line is the way to the bench's vendor.
@@ -81,7 +90,7 @@ func benchOf(t *testing.T, file []byte) *bench {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &bench{program: asktest.Program{}, stored: map[string]any{
+	b := &bench{program: asktest.Program{}, given: func(string) (Access, error) { return Access{}, nil }, stored: map[string]any{
 		"company.region": "eu", "company.admin_key": "the-key-of-the-company", "company.org": "acme",
 		"agent.name of ada": "Ada", "agent.token of ada": "the-token-of-ada",
 	}}
@@ -98,12 +107,14 @@ func benchOf(t *testing.T, file []byte) *bench {
 		return v, ok, nil
 	}
 	sender, err := call.New(call.Options{Definition: d, Connection: "meter_eu", Stored: read,
-		HTTP: &http.Client{Transport: line{bench: b, to: httpxtest.InProcess(t, b).Transport}}})
+		NotYet: func(context.Context, string) (bool, error) { return b.settling, nil },
+		HTTP:   &http.Client{Transport: line{bench: b, to: httpxtest.InProcess(t, b).Transport}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	b.Asker, err = New(Options{Definition: d, Connection: "meter_eu", Program: host.Program{Module: "meter"},
-		Runner: b.program, Sender: sender, Stored: read})
+		Runner: b.program, Sender: sender, Stored: read, Agents: func() ([]string, bool, error) { return b.agents() },
+		Access: func(handle string) (Access, error) { return b.given(handle) }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,6 +271,49 @@ func TestAStoreThatIsAwayAsksNothing(t *testing.T) {
 	}
 	if _, err := b.hook(t, nil, never); !errors.Is(err, away) {
 		t.Errorf("a webhook says %v", err)
+	}
+}
+
+// TestAToolIsToldWhatItsAgentMay holds that a program hears of the agent that calls what the
+// company gives it, for a call and for a plan of one, and that neither is asked where nobody
+// can say.
+func TestAToolIsToldWhatItsAgentMay(t *testing.T) {
+	b := newBudget(t, "spend")
+	given := Access{Level: "build", Scope: []string{"p1"}, Grants: []Grant{{Permission: "dns.write"}}}
+	var asked struct {
+		Agent struct {
+			Handle, Level string
+			Settings      map[string]any
+			Scope         []string
+			Grants        []Grant
+		}
+	}
+	b.given = func(handle string) (Access, error) {
+		if handle != "ada" {
+			t.Errorf("what %q may do is asked of ada's call", handle)
+		}
+		return given, nil
+	}
+	hear := func(_ context.Context, q asktest.Question) (any, error) { return map[string]any{}, q.Into(&asked) }
+	b.program["plan"] = hear
+	if _, err := b.tool(t, "usage", hear); err != nil {
+		t.Fatal(err)
+	}
+	for _, do := range []Do{DoTool, DoPlan} {
+		if do == DoPlan {
+			asked.Agent.Level = ""
+			budget, _ := b.Definition.Tool("budget")
+			_, _ = b.Plan(t.Context(), "ada", budget, map[string]any{"most": 50.0}) // what it answers is no plan
+		}
+		a := asked.Agent
+		if a.Handle != "ada" || a.Settings["token"] != true || !reflect.DeepEqual(Access{Level: a.Level, Scope: a.Scope, Grants: a.Grants}, given) {
+			t.Errorf("%s: the program hears of %+v", do, a)
+		}
+	}
+	away := errors.New("the company is not read yet")
+	b.given = func(string) (Access, error) { return Access{}, away }
+	if _, err := b.tool(t, "usage", func(context.Context, asktest.Question) (any, error) { return nil, errors.New("asked") }); !errors.Is(err, away) {
+		t.Errorf("a call that nobody can say the reach of ends in %v", err)
 	}
 }
 
@@ -920,6 +974,11 @@ func TestAnAskerNeedsItsParts(t *testing.T) {
 		"no runner":     func(o *Options) { o.Runner = nil },
 		"no sender":     func(o *Options) { o.Sender = nil },
 		"no store":      func(o *Options) { o.Stored = nil },
+		"nobody to look as": func(o *Options) {
+			d, p := *o.Definition, *o.Definition.Program
+			p.AsAgents = true
+			d.Program, o.Definition, o.Agents = &p, &d, nil
+		},
 	} {
 		o := whole
 		if without(&o); o.Definition != nil && o.Definition.Program != nil && name == "no program" {

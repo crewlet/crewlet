@@ -3,8 +3,11 @@
 import type { ReactNode } from "react";
 import { Callout, CodeBlock, Disclosure, InlineCode, Section } from "@crewlethq/ui";
 import {
+  AtSignGlyph,
   CodeGlyph,
   ExternalLinkGlyph,
+  GitBranchGlyph,
+  GitMergeGlyph,
   GlobeGlyph,
   KeyGlyph,
   ListChecksGlyph,
@@ -44,6 +47,7 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
   const title = (words: string) =>
     also ? `Also ${words.charAt(0).toLowerCase()}${words.slice(1)}` : words;
   const told = asks.events;
+  const files = asks.jobs.includes("code_files");
   return (
     <ul className="int-asks">
       {asks.hosts.length > 0 && (
@@ -86,6 +90,29 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
           </p>
         </Row>
       )}
+      {asks.ends && (
+        <Row
+          glyph={<KeyGlyph size="sm" aria-hidden />}
+          title={title("Ends what an agent signs in with")}
+        >
+          <p>
+            When you turn the agent off or paste another, it stops working everywhere. Give each
+            agent one of its own.
+          </p>
+        </Row>
+      )}
+      {asks.jobs.includes("code_host") && (
+        <Row
+          glyph={<GitMergeGlyph size="sm" aria-hidden />}
+          title={title("Answers for your company's code")}
+        >
+          <p>
+            Crewlet reads your repositories, changes and checks through it, as your agents. What it
+            says decides whether a merge or a deployment they ask for can go ahead, and the merge is
+            made through it.
+          </p>
+        </Row>
+      )}
       {asks.servers.length > 0 && (
         <Row glyph={<ServerGlyph size="sm" aria-hidden />} title={title("Connects agents to")}>
           {asks.servers.map((name) => (
@@ -104,6 +131,19 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
           ))}
         </Row>
       )}
+      {asks.people && (
+        <Row
+          glyph={<AtSignGlyph size="sm" aria-hidden />}
+          title={title("Asks each of your people for")}
+        >
+          <p>{asks.people.label}</p>
+          {asks.people.mention && (
+            <p>
+              Your agents name them there as <InlineCode>{asks.people.mention}</InlineCode>
+            </p>
+          )}
+        </Row>
+      )}
       {asks.box.length > 0 && (
         <Row glyph={<PlugGlyph size="sm" aria-hidden />} title={title("Puts in each agent's box")}>
           {asks.box.map((name) => (
@@ -111,6 +151,19 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
               <InlineCode>{name}</InlineCode>
             </p>
           ))}
+        </Row>
+      )}
+      {asks.git.length > 0 && (
+        <Row
+          glyph={<GitBranchGlyph size="sm" aria-hidden />}
+          title={title("Signs each agent's git in to")}
+        >
+          {asks.git.map((host) => (
+            <p key={host}>
+              <InlineCode>{host}</InlineCode>
+            </p>
+          ))}
+          <p>In the agent's box, with its own credential.</p>
         </Row>
       )}
       {asks.tools.length > 0 && (
@@ -140,13 +193,14 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
           ))}
         </Row>
       )}
-      {asks.atlas.length + asks.owns.length > 0 && (
+      {(asks.atlas.length + asks.owns.length > 0 || files) && (
         <Row glyph={<MapGlyph size="sm" aria-hidden />} title={title("Adds to your atlas")}>
           {asks.atlas.map((part) => (
             <p key={part.name}>
               {part.label}, as <InlineCode>{part.as}</InlineCode>
             </p>
           ))}
+          {files && <p>What your repositories' deploy and dependency files say</p>}
           {asks.owns.length > 0 && (
             <p>
               It says which {listed(asks.owns.map((kind) => OWNED[kind] ?? kind))} are yours. A

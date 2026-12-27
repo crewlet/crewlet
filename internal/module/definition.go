@@ -42,6 +42,11 @@ type Definition struct {
 
 	Company Party
 	Agent   *Agent
+
+	// People is how the vendor knows the company's people, nil for a module that
+	// has no use for it.
+	People *People
+
 	Auths   []Auth
 	Answers Answers
 	Webhook *Webhook
@@ -52,6 +57,9 @@ type Definition struct {
 	// Pages are the vendor's own pages a person can be shown the way to. The
 	// first is the one shown where another can't be.
 	Pages []Page
+
+	// Jobs are the parts of the engine that the app is asked by.
+	Jobs Jobs
 
 	// Program is nil for a module that is its definition alone.
 	Program *Program
@@ -162,17 +170,15 @@ func (a at) definition() *Definition {
 		"category": func(v at) { d.Category = oneOf(v, Categories) },
 		"hosts": func(v at) {
 			v.list(maxHosts, func(v at) {
-				h := v.template(maxLabel*4, spot{half: companyHalf, host: true, optional: true})
-				if !h.IsZero() && !isHost(h) {
-					v.fail("must be a host alone, such as api.example.com, or one url setting")
-					return
+				if h := v.host(); !h.IsZero() {
+					d.Hosts = append(d.Hosts, h)
+					v.r.hosts = append(v.r.hosts, v)
 				}
-				d.Hosts = append(d.Hosts, h)
-				v.r.hosts = append(v.r.hosts, v)
 			})
 		},
 		"company": func(v at) { v.object(v.partyKeys(&d.Company, companyHalf)) },
 		"agent":   func(v at) { d.Agent = v.agent() },
+		"people":  func(v at) { d.People = v.people() },
 		"auth": func(v at) {
 			v.named(maxAuths, func(name string, v at) { d.Auths = append(d.Auths, v.auth(name)); v.r.auths = append(v.r.auths, v) })
 		},
@@ -189,6 +195,7 @@ func (a at) definition() *Definition {
 		"pages": func(v at) {
 			v.named(maxPages, func(name string, v at) { d.Pages = append(d.Pages, v.page(name)) })
 		},
+		"jobs": func(v at) { d.Jobs = v.jobs() },
 	}, "format", "name", "version", "title", "summary", "category")
 	return d
 }
@@ -226,6 +233,16 @@ func isVersion(s string) bool {
 		v, err := strconv.ParseUint(n, 10, 31)
 		return err != nil || strconv.FormatUint(v, 10) != n
 	})
+}
+
+// host is a host as a definition names one, and nothing where it is refused.
+func (a at) host() Template {
+	h := a.template(maxLabel*4, spot{half: companyHalf, host: true, optional: true})
+	if !h.IsZero() && !isHost(h) {
+		a.fail("must be a host alone, such as api.example.com, or one url setting")
+		return Template{}
+	}
+	return h
 }
 
 // isHost reports a host as a definition lists one: labels and dots, with a

@@ -155,7 +155,7 @@ func TestAnAgentsIdentityAnswersTheEnginesRefusals(t *testing.T) {
 	}{
 		{&setupapi.AccessRefusal{Status: http.StatusBadRequest, Reason: "not a key", Remedy: "choose the file"},
 			http.StatusBadRequest, "not a key"},
-		{setupapi.ErrNotAwaitingHandIn, http.StatusConflict, ""},
+		{setupapi.ErrAgentOff, http.StatusConflict, ""},
 		{setupapi.ErrAccessSyncInFlight, http.StatusConflict, ""},
 		{setupapi.ErrNoIdentity, http.StatusNotFound, ""},
 		{fmt.Errorf("seataccess: identity for growth: %w", context.DeadlineExceeded), http.StatusBadGateway, vendor},

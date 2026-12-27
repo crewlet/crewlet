@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/ask"
@@ -63,10 +64,23 @@ func (v vendor) changeSteps(in seataccess.StepsInput) []seataccess.Step {
 	if !v.changes(in.Op) {
 		return nil
 	}
+	return v.worded(in, seataccess.ByCrewlet)
+}
+
+// saysHow is the file's own sentences for a change, none where the engine's has to do.
+func (v vendor) saysHow(op seataccess.Op) []module.ChangeStep {
+	if v.Module.Agent == nil || v.Module.Agent.Access == nil {
+		return nil
+	}
+	return v.Module.Agent.Access.Changes[string(op)]
+}
+
+// worded is a change's steps in the file's words, or the one in the engine's.
+func (v vendor) worded(in seataccess.StepsInput, by seataccess.StepActor) []seataccess.Step {
 	verb, text := v.usual(in)
-	said := v.Module.Agent.Access.Changes[string(in.Op)]
+	said := v.saysHow(in.Op)
 	if len(said) == 0 {
-		return []seataccess.Step{{Op: in.Op, Verb: verb, By: seataccess.ByCrewlet, Text: text}}
+		return []seataccess.Step{{Op: in.Op, Verb: verb, By: by, Text: text}}
 	}
 	fill := func(place string) (string, error) {
 		switch place {
@@ -88,7 +102,7 @@ func (v vendor) changeSteps(in seataccess.StepsInput) []seataccess.Step {
 		if err != nil {
 			text = s.Say.String()
 		}
-		step := seataccess.Step{Op: in.Op, Verb: verb, By: seataccess.ByCrewlet, Text: text, Note: s.Note}
+		step := seataccess.Step{Op: in.Op, Verb: verb, By: by, Text: text, Note: s.Note}
 		if s.Verb != "" {
 			step.Verb = seataccess.StepVerb(s.Verb)
 		}
@@ -195,12 +209,6 @@ func (s *session) noProgram() error {
 	return fmt.Errorf("connection: %s: this node has nothing that runs its program", s.Name)
 }
 
-// offersMore reports whether what an agent can be given is the program's to say.
-func (v vendor) offersMore() bool {
-	m := v.Module
-	return m.ListsLevels() || m.Reach() != nil || m.Grantable() != nil || m.Makes() && len(m.Levels()) > 0
-}
-
 // offer is what the program says can be given, asked once a session.
 func (s *session) offer(ctx context.Context) (*ask.OptionsAnswer, error) {
 	if s.offered != nil || s.unoffered != nil {
@@ -214,11 +222,25 @@ func (s *session) offer(ctx context.Context) (*ask.OptionsAnswer, error) {
 		s.unoffered = s.refusal(refused) // for the next agent as well
 		return nil, s.unoffered
 	}
+	if errors.Is(err, ask.ErrNobody) {
+		answer, err = s.unseen(), nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", s.Module.Title, err)
 	}
 	s.offered = answer
 	return answer, nil
+}
+
+// unseen is what can be given where the program looks with the agents' accounts and nobody
+// is on yet. THE FIRST AGENT IS ALWAYS HERE, so a person can name what it reaches.
+func (s *session) unseen() *ask.OptionsAnswer {
+	out := &ask.OptionsAnswer{}
+	if reach := s.Module.Reach(); reach != nil {
+		out.Scope = &ask.ScopeOffer{Open: true, WhyNot: "Once an agent is on here, this lists what " + s.Module.Title + " shows it. Name the first " +
+			reach.One + " yourself."}
+	}
+	return out
 }
 
 // fromProgram adds what the program says to what the file fixes.
@@ -362,6 +384,21 @@ func credentialOf(c *seataccess.Credential) *ask.Credential {
 	return &ask.Credential{ID: c.ID, Since: c.MintedAt}
 }
 
+// wanted is what the company document gives an agent at fleet's time.
+func (c *Connection) wanted(handle string, fleet fleettime.Clock) seataccess.Desired {
+	want := c.agents()[handle].want
+	if len(want.Grants) > 0 {
+		want.Grants = seataccess.LiveGrants(want.Grants, fleet)
+	}
+	return want
+}
+
+// Access is what the agent with this handle may do there at fleet's time, as a program is
+// told it.
+func (c *Connection) Access(handle string, fleet fleettime.Clock) ask.Access {
+	return accessOf(c.wanted(handle, fleet))
+}
+
 func accessOf(d seataccess.Desired) ask.Access {
 	out := ask.Access{Level: d.Level, Scope: d.Scope}
 	for _, g := range d.Grants {
@@ -423,11 +460,7 @@ func (s *session) look(
 	}
 	members := make([]ask.Member, 0, len(seats))
 	for _, seat := range seats {
-		want := s.agents()[seat.Handle].want
-		if len(want.Grants) > 0 {
-			want.Grants = seataccess.LiveGrants(want.Grants, in.Fleet)
-		}
-		members = append(members, s.member(seat, want, in.Record(seat.Handle)))
+		members = append(members, s.member(seat, s.wanted(seat.Handle, in.Fleet), in.Record(seat.Handle)))
 	}
 	all, err := s.asker.Accounts(ctx, members)
 	if refused, ok := errors.AsType[*ask.Refused](err); ok {

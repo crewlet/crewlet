@@ -39,6 +39,9 @@ type Counted struct {
 	Unit string
 	// Key is the key the windows stand under ("token_budget").
 	Key string
+	// Default is whether a budget with no window at all is held to a default, which
+	// whoever takes the last one away then gets.
+	Default bool
 }
 
 // CountedTokens is what a token budget counts.
@@ -69,9 +72,13 @@ func (f CeilingFault) Error() string {
 			"write the ceiling under the window it should reset on",
 			string(f.Window), f.Of.Key, string(f.Window))
 	}
-	return fmt.Sprintf("must be at least 1 %s, got %d: a window is left "+
+	said := fmt.Sprintf("must be at least 1 %s, got %d: a window is left "+
 		"without a ceiling by leaving its key out, never by writing 0 — remove "+
 		"`%s.%s` for no %s ceiling", f.Of.Unit, f.Ceiling, f.Of.Key, f.Window, adjective(f.Window))
+	if f.Of.Default {
+		said += ", or for the default where no other window has one"
+	}
+	return said
 }
 
 // Unwrap is the rule broken: [ErrUnknownWindow] for a key that is no window,

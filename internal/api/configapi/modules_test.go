@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -24,6 +25,8 @@ type packages struct {
 
 func (p *packages) Definition(_ context.Context, _ string, m config.Module) (*module.Definition, error) {
 	return &module.Definition{Name: "tracker", Title: "Tracker", Version: m.Version, Tools: []module.Tool{{Name: "find"}},
+		People: &module.People{Label: "Tracker ID",
+			Shape: &module.Shape{Pattern: regexp.MustCompile(`\A(?:u-.+)\z`), Says: "begins with u-"}},
 		Company: module.Party{Settings: []module.Setting{
 			{Name: "triage", Kind: module.SettingAgent, Label: "Who triages", Optional: true}}}}, p.unread
 }
@@ -124,5 +127,44 @@ func TestADisconnectTakesItsLimitsWithIt(t *testing.T) {
 	}
 	if left := s.activeDocument(t); strings.Contains(left, "mcp_limits") || !slices.Equal(out.SeatsOff, []string{"ada"}) {
 		t.Errorf("%q were turned off and this is left:\n%s", out.SeatsOff, left)
+	}
+}
+
+// A PERSON'S ACCOUNT IS JUDGED WHERE SOMEBODY WRITES IT and refused there; one that
+// stands at fault is a warning on every other change, a disconnect of its app too, and
+// stays in the document.
+func TestAPersonsAccountIsJudgedWhereItIsWritten(t *testing.T) {
+	t.Parallel()
+	const at = "roles[0].contact.accounts.tracker"
+	doc := func(account string) string {
+		return strings.TrimSuffix(trackerDoc, "}") + `,"integrations":{"tracker":{}},"roles":[` +
+			`{"name":"Jane","kind":"human","contact":{"accounts":{"tracker":"` + account + `"}}}]}`
+	}
+	s := newSurfaceWith(t, func(o *configapi.Options) { o.Modules = &packages{} })
+	taken := func(why string, warned bool, method, body string) {
+		t.Helper()
+		res := s.do(t, method, "/config", body, summaryHeader)
+		if res.Code >= 300 {
+			t.Fatalf("%s answers %d %s", why, res.Code, res.Body)
+		}
+		if got := warnedAt(decode(t, res), at); got != warned {
+			t.Errorf("%s warns of the account: %v, want %v", why, got, warned)
+		}
+	}
+
+	taken("the first document, whose account is wrong", true, http.MethodPut, doc("jane"))
+	taken("a change of something else", true, http.MethodPatch, `{"timezone":"Europe/Berlin"}`)
+	refused := refusalOf(t, s.do(t, http.MethodPut, "/config", doc("kim"), summaryHeader), http.StatusBadRequest, "validation_error")
+	if p := problemAt(t, refused, at); !strings.Contains(p.Message, "begins with u-") {
+		t.Errorf("another wrong one is refused with %q", p.Message)
+	}
+	taken("a right one", false, http.MethodPut, doc("u-1"))
+
+	if _, err := s.service().Disconnect(t.Context(), configapi.DisconnectRequest{
+		Kind: "tracker", Summary: "disconnect the tracker", By: iam.Actor{Name: "jane", Kind: iam.ActorHuman}}); err != nil {
+		t.Fatalf("its app's disconnect is refused: %v", err)
+	}
+	if left := s.activeDocument(t); !strings.Contains(left, "u-1") {
+		t.Errorf("the account went with its app:\n%s", left)
 	}
 }

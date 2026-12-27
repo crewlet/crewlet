@@ -523,7 +523,7 @@ func copilotFlags(t *testing.T, script string) map[string]string {
 // hermesOverlayOf is a Hermes run's overlay with no server, as JSON.
 func hermesOverlayOf(t *testing.T) json.RawMessage {
 	t.Helper()
-	raw, err := hermesOverlay(nil, false)
+	raw, err := hermesOverlay(nil, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -557,7 +557,7 @@ func TestABoxsHermesMemorySettingsStand(t *testing.T) {
 			t.Errorf("the run's overlay pins %s=%s over a box's own setting", k, v)
 		}
 	}
-	overlay, _, _ := hermesInstalled(t, nil, map[string][]byte{"config.yaml": raw}, raw, false)
+	overlay, _, _ := hermesInstalled(t, nil, map[string][]byte{"config.yaml": raw}, raw, false, nil)
 	got := flatSettings(t, json.RawMessage(overlay))
 	for k, v := range want {
 		if got[k] != v {

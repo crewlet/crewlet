@@ -21,8 +21,12 @@ import (
 func begun(t *testing.T, door Door) *served {
 	t.Helper()
 	s := talking(t, mx, door)
-	s.lines("EHLO client.example", "MAIL FROM:<ann@client.example>", "RCPT TO:<maya@mx.example.com>", "DATA")
-	s.hears("220 ", "250-", "250-", "250-", "250-", "250 ", "250 ", "250 ", "354 ")
+	s.lines("EHLO client.example")
+	s.watched()
+	s.hears("220 ", "250-", "250-", "250-", "250-", "250 ")
+	s.lines("MAIL FROM:<ann@client.example>", "RCPT TO:<maya@mx.example.com>", "DATA")
+	s.watched()
+	s.hears("250 ", "250 ", "354 ")
 	return s
 }
 
@@ -52,6 +56,7 @@ func TestALineEndsInCRLF(t *testing.T) {
 		s := talking(t, mx, door)
 		s.hears("220 ")
 		s.says("EHLO client.example\r\n")
+		s.watched()
 		s.hears("250-", "250-", "250-", "250-", "250 ")
 		s.says("MAIL FROM:<a@b.example>\rRCPT TO:<c@d.example>\r\n")
 		s.hears("500 5.5.2 ")
@@ -114,6 +119,34 @@ func TestAHundredRecipients(t *testing.T) {
 	}
 }
 
+// TestARecipientIsAskedAboutOnce for each message, however often it is named and in whatever
+// case, since each question may cost the door several looks into a store. All the same each
+// naming is one of the hundred.
+func TestARecipientIsAskedAboutOnce(t *testing.T) {
+	door := &record{rcpt: func(to mailtext.Address) Answer {
+		if to.Local() == "nobody" {
+			return Answer{Code: 550, Enhanced: "5.1.1"}
+		}
+		return taken
+	}}
+	converse(t, mx, door, after(slices.Concat([]string{"C: MAIL FROM:<>", "S: 250 "},
+		slices.Repeat([]string{"C: RCPT TO:<Maya@mx.example.com>", "S: 250 ", "C: RCPT TO:<maya@MX.example.com>", "S: 250 "}, 48),
+		slices.Repeat([]string{"C: RCPT TO:<postmaster>", "S: 250 "}, 2),
+		slices.Repeat([]string{"C: RCPT TO:<nobody@mx.example.com>", "S: 550 "}, 2),
+		[]string{"C: RCPT TO:<maya@mx.example.com>", "S: 452 ", "C: DATA", "S: 354 ", "C: .", "S: 250 "},
+		[]string{"C: MAIL FROM:<>", "S: 250 ", "C: RCPT TO:<maya@mx.example.com>", "S: 250 "})...)...)
+	want := []string{
+		"connect 192.0.2.7", "mail ", "rcpt Maya@mx.example.com", "rcpt ", "rcpt nobody@mx.example.com", "rcpt nobody@mx.example.com",
+		"message", "mail ", "rcpt maya@mx.example.com",
+	}
+	if !slices.Equal(door.asked, want) {
+		t.Errorf("the door was asked %q, want %q", door.asked, want)
+	}
+	if to := door.mails[0].envelope.To; !slices.Equal(to, []mailtext.Address{address(t, "Maya@mx.example.com"), {}}) {
+		t.Errorf("the message is for %q, want each recipient once", to)
+	}
+}
+
 // TestEachMessageHasRecipientsOfItsOwn: a second one begins to count anew, and does not
 // write over the list of the first, which the door may still have.
 func TestEachMessageHasRecipientsOfItsOwn(t *testing.T) {
@@ -144,6 +177,12 @@ func TestTenMessagesAConnection(t *testing.T) {
 	if len(door.mails) != 10 {
 		t.Errorf("the door has %d messages, want 10", len(door.mails))
 	}
+	// Postfix asks with RSET whether a connection is still good, and opens a new one where it is
+	// not. Where it hears so at MAIL, it puts that message off for five minutes.
+	converse(t, mx, &record{}, after(slices.Concat(slices.Repeat(whole, 9), []string{"C: RSET", "S: 250 "}, whole,
+		[]string{"C: RSET", "S: 421 4.7.0 ", "S: END"})...)...)
+	converse(t, mx, &record{}, after(slices.Concat(slices.Repeat(whole, 9), whole[:4],
+		[]string{"C: RSET", "S: 250 ", "C: RSET", "S: 421 4.7.0 ", "S: END"})...)...)
 	refused := []string{"C: MAIL FROM:<>", "S: 550 "}
 	door = &record{mail: func(Envelope) Answer { return Answer{Code: 550} }}
 	converse(t, mx, door, after(slices.Concat(slices.Repeat(refused, 10), []string{"C: MAIL FROM:<>", "S: 421 4.7.0 ", "S: END"})...)...)
@@ -195,10 +234,11 @@ func TestTheLargestMessage(t *testing.T) {
 	t.Run("without an end", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
-			s := begun(t, &record{message: func(_ context.Context, _ Envelope, message io.Reader) Answer {
+			door := &record{message: func(_ context.Context, _ Envelope, message io.Reader) Answer {
 				_, _ = io.Copy(io.Discard, message)
 				return Answer{}
-			}})
+			}}
+			s := begun(t, door)
 			for range 2 {
 				s.says(most)
 			}
@@ -206,8 +246,8 @@ func TestTheLargestMessage(t *testing.T) {
 			s.goesOn()
 			s.says(line + line)
 			s.hears("552 5.3.4 ")
-			if err := s.ended(); !errors.Is(err, errEndless) {
-				t.Errorf("Serve says %v, want that the message had no end", err)
+			if err := s.ended(); !errors.Is(err, errEndless) || door.unheard != 1 {
+				t.Errorf("Serve says %v, and the door was told %d times that nobody heard it; want that the message had no end, and once", err, door.unheard)
 			}
 		})
 	})
@@ -229,7 +269,7 @@ func TestACommandHasFiveMinutes(t *testing.T) {
 		time.Sleep(time.Second)
 		s.hears("421 4.4.2 ")
 		_ = s.ended()
-		if want := 10*time.Minute - time.Second; s.took != want {
+		if want := lookTime + 10*time.Minute - time.Second; s.took != want {
 			t.Errorf("the talk took %v, want %v: five minutes behind the last command", s.took, want)
 		}
 	})
@@ -259,6 +299,7 @@ func TestAMessageKeepsAPace(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				door := &record{}
 				s := begun(t, door)
+				start := time.Now()
 				for range test.times {
 					time.Sleep(test.pause)
 					s.says(test.piece)
@@ -271,8 +312,8 @@ func TestAMessageKeepsAPace(t *testing.T) {
 				time.Sleep(4 * time.Minute)
 				s.hears("421 4.4.2 ")
 				_ = s.ended()
-				if s.took != test.took {
-					t.Errorf("the talk took %v, want %v", s.took, test.took)
+				if took := s.over.Sub(start); took != test.took {
+					t.Errorf("the message took %v, want %v", took, test.took)
 				}
 				if door.mails[0].err == nil || door.unheard != 1 {
 					t.Errorf("the door has %v, and was told %d times that nobody heard it; want an error, and once", door.mails[0].err, door.unheard)
@@ -280,6 +321,27 @@ func TestAMessageKeepsAPace(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestASlowDoorCostsTheClientNothing: the three minutes are for what the client takes. A door
+// that takes fourteen for a message all of which has come has no client that is too slow.
+func TestASlowDoorCostsTheClientNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		door := &record{message: func(_ context.Context, _ Envelope, message io.Reader) Answer {
+			for piece := make([]byte, 2048); ; time.Sleep(2 * time.Minute) {
+				if _, err := message.Read(piece); errors.Is(err, io.EOF) {
+					return taken
+				} else if err != nil {
+					t.Errorf("the door reads the message: %v", err)
+					return Answer{}
+				}
+			}
+		}}
+		s := begun(t, door)
+		s.lines(strings.Repeat("x", 5*2048), ".")
+		time.Sleep(15 * time.Minute)
+		s.hears("250 ")
+	})
 }
 
 // TestATalkHasThirtyMinutes, however busy it is.
@@ -336,7 +398,7 @@ func TestATalkHasThirtyMinutes(t *testing.T) {
 // that stops for a moment only.
 func TestAClientThatNeverReads(t *testing.T) {
 	for name, test := range map[string]struct{ stop, want time.Duration }{
-		"for one answer":      {time.Hour, 5 * time.Minute},
+		"for one answer":      {time.Hour, lookTime + 5*time.Minute},
 		"and the server ends": {time.Minute, time.Minute + 2*time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -345,7 +407,6 @@ func TestAClientThatNeverReads(t *testing.T) {
 				ctx, stop := context.WithTimeout(t.Context(), test.stop)
 				defer stop()
 				start := time.Now()
-				go func() { _, _ = client.Write([]byte("EHLO client.example\r\n")) }()
 				if err := mx.Serve(ctx, conn, here, &record{}); !errors.Is(err, errGone) {
 					t.Errorf("Serve says %v, want that the client is as good as gone", err)
 				}

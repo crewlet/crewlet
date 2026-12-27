@@ -2500,9 +2500,6 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 	cfg.Integrations.Jira = &config.Jira{}
 	cfg.Integrations.Confluence = &config.Confluence{}
 	cfg.Integrations.Atlassian = &config.Atlassian{OrgID: "acme"}
-	cfg.Integrations.Cloudflare = &config.Cloudflare{Enabled: true}
-	cfg.Integrations.DigitalOcean = &config.DigitalOcean{Enabled: true}
-	cfg.Integrations.Scaleway = &config.Scaleway{Enabled: true}
 	cfg.Integrations.AWS = &config.AWS{Enabled: true}
 	cfg.Integrations.GoogleCloud = &config.GoogleCloud{Enabled: true}
 	cfg.Integrations.GoogleAnalytics = &config.GoogleAnalytics{Enabled: true}
@@ -2543,16 +2540,14 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 // Its API key is a PROVISIONING credential, not a delivery-verification
 // secret, so `secret_usable` and `routes` must be null ("not applicable", which
 // the screen hides), never false, which the dashboard draws as "every delivery
-// is refused" and "routes nowhere". DigitalOcean is the same.
+// is refused" and "routes nowhere". AWS is the same.
 func TestTheAtlassianOrganizationClaimsNoIngress(t *testing.T) {
 	t.Parallel()
 	cfg := company(t)
 	cfg.Integrations.Atlassian = &config.Atlassian{
 		OrgID: "f1240761-c455-41b5-a7f5-4a64f9c6e729", APIKey: "${ATLASSIAN_API_KEY}",
 	}
-	cfg.Integrations.DigitalOcean = &config.DigitalOcean{Enabled: true, Provisioning: &config.DigitalOceanProvisioning{
-		Team: "Example Team",
-	}}
+	cfg.Integrations.AWS = &config.AWS{Enabled: true}
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		// BOTH KNOWN, so a null here is this surface's own answer rather
@@ -2563,7 +2558,7 @@ func TestTheAtlassianOrganizationClaimsNoIngress(t *testing.T) {
 	}, "integrations", nil))
 
 	rows, _ := body["integrations"].([]any)
-	for _, key := range []string{"atlassian", "digitalocean"} {
+	for _, key := range []string{"atlassian", "aws"} {
 		var org map[string]any
 		for _, row := range rows {
 			if entry, _ := row.(map[string]any); entry["key"] == key {

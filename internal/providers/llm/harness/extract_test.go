@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
@@ -59,7 +60,7 @@ func TestInputTokensCarryTheWholePromptIncludingCache(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 	prov := &Provider{profile: p, model: "sonnet", now: time.Now}
-	comp, err := prov.completion(t.Context(), "prompt", &rawResult{stdout: claudeCodeAnswer}, "")
+	comp, err := prov.completion(t.Context(), "prompt", &rawResult{Result: childrun.Result{Stdout: claudeCodeAnswer}}, "")
 	if err != nil {
 		t.Fatalf("completion: %v", err)
 	}
@@ -102,7 +103,7 @@ func TestAnInputCountThatHoldsTheCacheIsChargedOnce(t *testing.T) {
 			},
 		}
 		prov := &Provider{profile: p, model: "m", now: time.Now}
-		comp, err := prov.completion(t.Context(), "prompt", &rawResult{stdout: answer}, "")
+		comp, err := prov.completion(t.Context(), "prompt", &rawResult{Result: childrun.Result{Stdout: answer}}, "")
 		if err != nil {
 			t.Fatalf("completion: %v", err)
 		}
@@ -180,7 +181,7 @@ func TestUnreportedUsageIsMarkedRatherThanReportedAsZero(t *testing.T) {
 	}
 
 	prov := &Provider{profile: p, model: "m", now: time.Now}
-	comp, err := prov.completion(t.Context(), "a prompt of some length", &rawResult{stdout: `{"result":"hi"}`}, "")
+	comp, err := prov.completion(t.Context(), "a prompt of some length", &rawResult{Result: childrun.Result{Stdout: `{"result":"hi"}`}}, "")
 	if err != nil {
 		t.Fatalf("completion: %v", err)
 	}
@@ -212,9 +213,9 @@ func TestAFailureFlagInsideAZeroExitIsAServerFailure(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 	prov := &Provider{profile: p, model: "sonnet", harness: "claude-code", now: time.Now}
-	_, err = prov.completion(t.Context(), "prompt", &rawResult{
-		stdout: `{"is_error":true,"result":"the model refused","type":"result"}`,
-	}, "")
+	_, err = prov.completion(t.Context(), "prompt", &rawResult{Result: childrun.Result{
+		Stdout: `{"is_error":true,"result":"the model refused","type":"result"}`,
+	}}, "")
 	if err == nil {
 		t.Fatal("a harness-reported failure was returned as a completion")
 	}
@@ -297,7 +298,7 @@ func TestTheStderrTailSaysWhatItDropped(t *testing.T) {
 }
 
 // AN ANSWER PAST ITS BOUND IS REFUSED RATHER THAN PARSED. The engine ended the
-// run at maxOutput, and the completion path used to parse whatever survived
+// run at childrun.MaxOutput, and the completion path used to parse whatever survived
 // and return it — a half-written envelope, a report cut mid-sentence — with
 // nothing downstream able to tell it from a model that stopped there. It is
 // refused BEFORE the exit status, which is the engine's own SIGKILL.
@@ -307,10 +308,11 @@ func TestTheStderrTailSaysWhatItDropped(t *testing.T) {
 func TestAnAnswerPastItsBoundIsRefusedRatherThanParsed(t *testing.T) {
 	t.Parallel()
 	p := &Provider{profile: harnessprofile.Profile{}, model: "m", now: time.Now}
-	_, err := p.completion(t.Context(), "prompt", &rawResult{
-		stdout: strings.Repeat("x", 64), exitCode: -1,
-		cut: &outputCut{stream: "stdout", why: cutBound, size: maxOutput + 1},
-	}, "")
+	_, err := p.completion(t.Context(), "prompt", &rawResult{Result: childrun.Result{
+		Stdout:   strings.Repeat("x", 64),
+		ExitCode: -1,
+		Cut:      &childrun.Cut{Stream: "stdout", Why: childrun.CutBound, Size: childrun.MaxOutput + 1},
+	}}, "")
 	if err == nil {
 		t.Fatal("an answer past its bound was parsed and returned as a completion")
 	}
@@ -336,11 +338,12 @@ func TestAnAnswerPastItsBoundIsRefusedRatherThanParsed(t *testing.T) {
 func TestARunCutForItsRoomIsNotBlamedOnWhatItPrinted(t *testing.T) {
 	t.Parallel()
 	p := &Provider{profile: harnessprofile.Profile{}, model: "m", now: time.Now}
-	_, err := p.completion(t.Context(), "prompt", &rawResult{
-		stdout: "the answer", exitCode: -1,
-		cut: &outputCut{stream: "stderr", why: cutRoom, size: maxOutput + 1, dir: "/state/sub",
-			err: errors.New("no space left on device")},
-	}, "")
+	_, err := p.completion(t.Context(), "prompt", &rawResult{Result: childrun.Result{
+		Stdout:   "the answer",
+		ExitCode: -1,
+		Cut: &childrun.Cut{Stream: "stderr", Why: childrun.CutRoom, Size: childrun.MaxOutput + 1, Dir: "/state/sub",
+			Err: errors.New("no space left on device")},
+	}}, "")
 	if err == nil {
 		t.Fatal("a run cut for its room was answered")
 	}
@@ -393,7 +396,7 @@ func TestAnEmptyResultIsAChargedCompletionAndNotTheHarnessOwnTelemetry(t *testin
 	}
 
 	prov := &Provider{profile: p, model: "haiku", harness: "claude-code", key: "default", now: time.Now}
-	comp, err := prov.completion(t.Context(), "prompt", &rawResult{stdout: claudeCodeEmptyAnswer}, "")
+	comp, err := prov.completion(t.Context(), "prompt", &rawResult{Result: childrun.Result{Stdout: claudeCodeEmptyAnswer}}, "")
 	if err != nil {
 		t.Fatalf("an empty answer was reported as a failure: %v", err)
 	}
@@ -426,7 +429,7 @@ func TestADriftedProfileFailsAndNamesTheOverride(t *testing.T) {
 	}
 
 	prov := &Provider{profile: p, model: "m", harness: "codex", key: "coding", now: time.Now}
-	if _, err := prov.completion(t.Context(), "prompt", &rawResult{stdout: drifted}, ""); err == nil {
+	if _, err := prov.completion(t.Context(), "prompt", &rawResult{Result: childrun.Result{Stdout: drifted}}, ""); err == nil {
 		t.Fatal("a drifted profile produced a completion")
 	} else {
 		for _, want := range []string{"text_paths", "result", "crewlet llm doctor",
@@ -494,7 +497,7 @@ func TestAnUnrecognisedStreamIsAFailureRatherThanItsOwnLog(t *testing.T) {
 		t.Fatalf("an unrecognised stream extracted text = %q located = %v", got.text, got.located)
 	}
 	prov := &Provider{profile: p, model: "m", harness: "codex", key: "coding", now: time.Now}
-	if _, err := prov.completion(t.Context(), "prompt", &rawResult{stdout: log}, ""); err == nil {
+	if _, err := prov.completion(t.Context(), "prompt", &rawResult{Result: childrun.Result{Stdout: log}}, ""); err == nil {
 		t.Fatal("an unrecognised stream produced a completion")
 	} else if !strings.Contains(err.Error(), "text_paths") {
 		t.Errorf("the message does not name the field to change: %v", err)
@@ -511,7 +514,7 @@ func TestNoOutputAtAllIsReportedAsNoOutput(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 	prov := &Provider{profile: p, model: "haiku", harness: "claude-code", key: "default", now: time.Now}
-	_, err = prov.completion(t.Context(), "prompt", &rawResult{stdout: "  \n ", stderr: "node: bad flag"}, "")
+	_, err = prov.completion(t.Context(), "prompt", &rawResult{Result: childrun.Result{Stdout: "  \n ", Stderr: "node: bad flag"}}, "")
 	if err == nil {
 		t.Fatal("a silent harness produced a completion")
 	}
@@ -575,7 +578,7 @@ func TestASpentPlanIsRecognisedEvenWhenTheAnswerIsNotLocated(t *testing.T) {
 			if out := extract(p, tc.stdout); out.located {
 				t.Fatalf("the answer was located (%q) — this case is about one that is not", out.text)
 			}
-			_, err := prov.completion(t.Context(), "prompt", &rawResult{stdout: tc.stdout}, "")
+			_, err := prov.completion(t.Context(), "prompt", &rawResult{Result: childrun.Result{Stdout: tc.stdout}}, "")
 			if got := llm.KindOf(err); err == nil || got != tc.want {
 				t.Fatalf("kind = %v (err %v), want %v", got, err, tc.want)
 			}
@@ -611,8 +614,10 @@ func TestAMarkerThatCarriesAResetInstantSitsTheEntryOutUntilIt(t *testing.T) {
 	// literal would quietly become a reset in the past and turn this into a
 	// test that asserts nothing.
 	reset := time.Now().Add(45 * time.Minute).Unix()
-	_, err = prov.completion(t.Context(), "prompt", &rawResult{stdout: fmt.Sprintf(
-		`{"type":"result","result":"quota spent|%d"}`, reset)}, "")
+	_, err = prov.completion(t.Context(), "prompt", &rawResult{Result: childrun.Result{
+		Stdout: fmt.Sprintf(
+			`{"type":"result","result":"quota spent|%d"}`, reset),
+	}}, "")
 	if err == nil {
 		t.Fatal("a spent plan produced a completion")
 	}

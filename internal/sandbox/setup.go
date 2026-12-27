@@ -26,15 +26,14 @@ const DefaultSetupTimeout = 10 * time.Minute
 // SetupStep is one declarative provisioning unit applied to a fresh sandbox.
 //
 // A launch's steps come from company config, in order: providers.sandbox.setup,
-// then role.sandbox.setup. The engine ships none, git auth included: it gives
-// only what config cannot know, as generic run env (the LLM credentials,
-// CREWLET_AGENT_HANDLE, CREWLET_AGENT_EMAIL; tokens come from role.sandbox.env),
+// then role.sandbox.setup. The engine ships none: it gives only what config
+// cannot know, as generic run env (the LLM credentials, CREWLET_AGENT_HANDLE),
 // and commands run WITH that env, so a recipe maps it into its tool's shape.
 //
-// The exception is Gitlet, whose repositories a run is granted: the
-// `code_checkout` granting one hands the run the engine's [CodingSteps] to run
-// itself, never at launch, with [BoxGit]'s environment (ADR-0093) and the
-// run's credential in the file it names ([GitAccessStep]).
+// Git alone is the engine's to set up: at a host an integration signs it in to
+// ([Given.GitHosts]), and for Gitlet's repositories, whose [CodingSteps] a run is
+// handed as it is granted one, with [BoxGit]'s environment (ADR-0093) and its
+// credential in the file that names ([GitAccessStep]).
 type SetupStep struct {
 	// Name is a short identifier, used in logs and setup-failure errors.
 	Name string `yaml:"name" json:"name"`

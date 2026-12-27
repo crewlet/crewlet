@@ -12,8 +12,8 @@ import (
 	"github.com/crewlet/crewlet/internal/module/storeindex"
 )
 
-// Mutation: drop `licence` from ModuleRow, or a word from ModuleCategory or
-// ModuleAsking, and this is red.
+// Mutation: drop `licence` from ModuleRow, or a word from ModuleCategory,
+// ModuleAsking or ModuleJob, and this is red.
 func TestThePageReadsWhatTheRoutesSend(t *testing.T) {
 	t.Parallel()
 	was := &packages{definition: tracker(t)}
@@ -44,11 +44,13 @@ func TestThePageReadsWhatTheRoutesSend(t *testing.T) {
 	held(t, "ModuleAsks", all)
 	held(t, "ModuleAsks", version["asks"].(map[string]any))
 	held(t, "ModuleSecret", first(t, all["secrets"]))
+	held(t, "ModulePeople", all["people"].(map[string]any))
 	held(t, "ModuleEvent", first(t, all["events"]))
 	held(t, "ModuleTool", first(t, all["tools"]))
 
 	oneOf(t, "ModuleCategory", module.Categories)
 	oneOf(t, "ModuleAsking", asks.Askings)
+	oneOf(t, "ModuleJob", asks.AllJobs)
 }
 
 // oneOf compares the words the page declares with the engine's.

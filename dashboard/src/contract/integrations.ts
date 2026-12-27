@@ -237,9 +237,6 @@ export const INTEGRATION_TOOLS = {
   atlassian: ["atlassian", "confluence", "jira", "forge"],
   github: ["github"],
   gitlab: ["gitlab"],
-  cloudflare: ["cloudflare"],
-  digitalocean: ["digitalocean"],
-  scaleway: ["scaleway"],
   aws: ["aws"],
   google_cloud: ["google_cloud"],
   ssh: ["ssh"],
@@ -264,9 +261,6 @@ export const INTEGRATION_TOOL_NAMES: Record<keyof typeof INTEGRATION_TOOLS, stri
   atlassian: "Atlassian",
   github: "GitHub",
   gitlab: "GitLab",
-  cloudflare: "Cloudflare",
-  digitalocean: "DigitalOcean",
-  scaleway: "Scaleway",
   aws: "AWS",
   google_cloud: "Google Cloud",
   ssh: "SSH",
@@ -331,15 +325,40 @@ export interface IntegrationsAnswer {
 
 /**
  * The apps a link can belong to, as `link_hosts` names them
- * (`queries.LinkHostKind`).
+ * (`queries.LinkHostKind`): the ones whose addresses the dashboard knows how to
+ * read, and `module`, an app that a module connects, whose row says it.
  */
-export type LinkHostKind = "github" | "gitlab" | "jira" | "confluence";
+export type LinkHostKind = "github" | "gitlab" | "jira" | "confluence" | "module";
+
+/**
+ * One kind of page at an app that a module connects (`queries.LinkForm`).
+ *
+ * `address` has a name in braces wherever it varies, each alone between two
+ * slashes, and `shown` is how the app's people write such a page, of the same
+ * names: `{owner}` and `{name}` are one part of the path each, `{repository}`
+ * two or more, or both of those where the address has them; `{number}` is an
+ * issue's or a change's, and `{commit}` a commit's whole id.
+ */
+export interface LinkForm {
+  address: string;
+  shown: string;
+}
+
+/** An app that a module connects, as links to it are drawn (`queries.LinkApp`). */
+interface LinkApp {
+  title: string;
+  /** An SVG file, the module's author's; empty where the module's package could not be read. */
+  logo: string;
+  /** Its pages. The first one written with a sign (`#`, `!`, `@`) is where a reference with it goes. */
+  forms: LinkForm[];
+}
 
 /**
  * Where one of the company's apps lives in a browser: its kind and base
- * address, and a code host's owners. Every reader may ask for these
- * (`link_hosts`), where the `integrations` answer is an administrator's, so it
- * carries no repository, project, team, credential or health.
+ * address, a code host's owners, and what a module says of its app. Every
+ * reader may ask for these (`link_hosts`), where the `integrations` answer is
+ * an administrator's, so it carries no repository, project, team, credential
+ * or health.
  *
  * Held against what the engine sends by
  * `internal/api/queries.TestTheLinkHostsAnswerCarriesHostsAndNothingElse`.
@@ -349,13 +368,14 @@ export interface LinkHost {
   /** Scheme, host, port and path, with no trailing slash: `https://gitlab.example.com/scm`. */
   url: string;
   /**
-   * A code host's organizations or top-level groups, lower case and sorted:
-   * the owners a bare `owner/repo` in prose is read as a repository under,
-   * and the only owners a reference or an address on the host is linked
-   * under, so a host with none links none (`lib/inlineTokens.ts`). Absent on
-   * every other kind.
+   * A code host's organizations or groups, lower case and sorted: the owners
+   * a bare `owner/repo` in prose is read as a repository under, and the only
+   * owners a reference or an address on the host is linked under, so a host
+   * with none links none (`lib/codeHosts.ts`). Absent on every other kind.
    */
   owners?: string[];
+  /** The app itself, on kind `module` alone. */
+  app?: LinkApp;
 }
 
 /** The `link_hosts` answer. */

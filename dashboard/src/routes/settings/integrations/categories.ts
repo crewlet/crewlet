@@ -72,11 +72,8 @@ export const DIRECTORY: Group[] = [
     label: "Cloud and Infrastructure",
     lines: [
       { kind: "app", key: "aws" },
-      { kind: "app", key: "cloudflare" },
-      { kind: "app", key: "digitalocean" },
       { kind: "google", key: "google" },
       { kind: "app", key: "google_cloud" },
-      { kind: "app", key: "scaleway" },
       { kind: "app", key: "ssh" },
     ],
   },

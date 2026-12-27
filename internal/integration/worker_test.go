@@ -523,7 +523,7 @@ func TestNothingIsForgottenWithoutADocumentTest(t *testing.T) {
 // reshuffle when the duty moves.
 //
 // THE ORDER IS [ConvergeOrder], NOT [Kinds], and the fixture must hold a pair
-// that tells them apart: Slack, GitHub and Cloudflare sort identically under both.
+// that tells them apart: Slack, GitHub and AWS sort identically under both.
 // Atlassian before Jira is that pair, and a real dependency: Atlassian CREATES
 // the service account Jira's pass checks for. In reading order a reconnect
 // showed "Action required" and a 401 until Atlassian's pass ran.
@@ -533,7 +533,7 @@ func TestOrderIsCanonicalNotRegistrationOrder(t *testing.T) {
 		Registrations: []Registration{
 			{Reconciler: &fakeReconciler{kind: KindSlack}},
 			{Reconciler: &fakeReconciler{kind: KindJira}},
-			{Reconciler: &fakeReconciler{kind: KindCloudflare}},
+			{Reconciler: &fakeReconciler{kind: KindAWS}},
 			{Reconciler: &fakeReconciler{kind: KindAtlassian}},
 			{Reconciler: &fakeReconciler{kind: KindGitHub}},
 		},
@@ -541,7 +541,7 @@ func TestOrderIsCanonicalNotRegistrationOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	want := []Kind{KindAtlassian, KindJira, KindSlack, KindGitHub, KindCloudflare}
+	want := []Kind{KindAtlassian, KindJira, KindSlack, KindGitHub, KindAWS}
 	var order []Kind
 	for _, reg := range w.registered(nil) {
 		order = append(order, reg.kind())
@@ -896,13 +896,13 @@ func TestOnlyAnEngineRegisteredAddressIsStampedByAPass(t *testing.T) {
 	// surface with no inbound address at all.
 	store := newStore(
 		State{Kind: KindSlack, Endpoint: stale},
-		State{Kind: KindCloudflare},
+		State{Kind: KindAWS},
 	)
 	w, err := New(Options{
 		Registrations: []Registration{
 			{Reconciler: &fakeReconciler{kind: KindGitLab}},
 			{Reconciler: &fakeReconciler{kind: KindSlack}},
-			{Reconciler: &fakeReconciler{kind: KindCloudflare}},
+			{Reconciler: &fakeReconciler{kind: KindAWS}},
 		},
 		Store:    store,
 		Now:      func() time.Time { return now },
@@ -920,8 +920,8 @@ func TestOnlyAnEngineRegisteredAddressIsStampedByAPass(t *testing.T) {
 		t.Errorf("slack endpoint = %q, want %q left alone: only a person "+
 			"can move an address they typed at the third-party app", got, stale)
 	}
-	if got := store.get(t, KindCloudflare).Endpoint; got != "" {
-		t.Errorf("cloudflare endpoint = %q, want none: nothing delivers to an "+
+	if got := store.get(t, KindAWS).Endpoint; got != "" {
+		t.Errorf("aws endpoint = %q, want none: nothing delivers to an "+
 			"address for this surface, so one would be a false alarm waiting "+
 			"for the next base change", got)
 	}
@@ -1440,22 +1440,22 @@ func TestARefreshedSurfaceIgnoresItsBackoff(t *testing.T) {
 func TestARefreshWakesOnlyItsOwnSurface(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	lab := &fakeReconciler{kind: KindGitLab}
-	dog := &fakeReconciler{kind: KindCloudflare}
+	aws := &fakeReconciler{kind: KindAWS}
 	store := newStore(
 		State{Kind: KindGitLab, NextAttemptAt: now.Add(10 * time.Minute)},
-		State{Kind: KindCloudflare, NextAttemptAt: now.Add(10 * time.Minute)},
+		State{Kind: KindAWS, NextAttemptAt: now.Add(10 * time.Minute)},
 	)
 	w := at(t, now, store, nil,
-		Registration{Reconciler: lab}, Registration{Reconciler: dog})
+		Registration{Reconciler: lab}, Registration{Reconciler: aws})
 
 	w.Refresh(KindGitLab)
 	w.Tick(context.Background())
 	if lab.count() != 1 {
 		t.Errorf("the refreshed surface ran %d passes", lab.count())
 	}
-	if dog.count() != 0 {
+	if aws.count() != 0 {
 		t.Errorf("a surface nobody asked about ran %d passes, spending its "+
-			"vendor's rate limit on a click about another one", dog.count())
+			"vendor's rate limit on a click about another one", aws.count())
 	}
 }
 
@@ -1593,10 +1593,10 @@ func TestASurfaceHoldingALapseIsDueAtIt(t *testing.T) {
 		"past":     {now.Add(-time.Minute), now},
 		"no lapse": {time.Time{}, now.Add(DefaultSchedule.Settled)},
 	} {
-		r := &pacedReconciler{fakeReconciler: fakeReconciler{kind: KindCloudflare}, due: c.due}
+		r := &pacedReconciler{fakeReconciler: fakeReconciler{kind: KindAWS}, due: c.due}
 		store := newStore()
 		at(t, now, store, nil, Registration{Reconciler: r}).Tick(context.Background())
-		if row := store.get(t, KindCloudflare); !row.NextAttemptAt.Equal(c.want) {
+		if row := store.get(t, KindAWS); !row.NextAttemptAt.Equal(c.want) {
 			t.Errorf("%s: the next attempt is %s, want %s", name, row.NextAttemptAt, c.want)
 		}
 	}

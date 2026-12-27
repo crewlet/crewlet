@@ -57,10 +57,30 @@ const (
 
 	// DoChange is one step of a change to an agent's account ([Asker.Change]).
 	DoChange Do = "change"
+
+	// The company's code, each as one agent: how a change stands ([Asker.CodeChange]), the
+	// checks of a commit ([Asker.CodeChecks]), whether one commit holds another
+	// ([Asker.CodeContains]), a merge ([Asker.CodeMerge]), and what there is to choose from
+	// ([Asker.CodeRepositories], [Asker.CodeBranches]).
+	DoCodeChange       Do = "code_change"
+	DoCodeChecks       Do = "code_checks"
+	DoCodeContains     Do = "code_contains"
+	DoCodeMerge        Do = "code_merge"
+	DoCodeRepositories Do = "code_repositories"
+	DoCodeBranches     Do = "code_branches"
+
+	// A repository's files, for the atlas: where a branch is ([Asker.CodeCommit]), what a
+	// commit's tree has ([Asker.CodeFiles]) and what is in one of its files
+	// ([Asker.CodeFile]).
+	DoCodeCommit Do = "code_commit"
+	DoCodeFiles  Do = "code_files"
+	DoCodeFile   Do = "code_file"
 )
 
 // Dos is every question.
-var Dos = []Do{DoCompany, DoWebhook, DoTool, DoPlan, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange}
+var Dos = []Do{DoCompany, DoWebhook, DoTool, DoPlan, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange,
+	DoCodeChange, DoCodeChecks, DoCodeContains, DoCodeMerge, DoCodeRepositories, DoCodeBranches,
+	DoCodeCommit, DoCodeFiles, DoCodeFile}
 
 // Valid reports whether d is one this build asks.
 func (d Do) Valid() bool { return slices.Contains(Dos, d) }
@@ -90,7 +110,20 @@ type Options struct {
 	// place, both as for a definition's own ([call.Options]).
 	Sender *call.Caller
 	Stored func(ctx context.Context, agent, place string) (any, bool, error)
+
+	// Agents are those whose accounts a program can look with that sees as them
+	// ([module.Program.AsAgents]), in the company's order, and nil for any other. all is
+	// false where one more is on whose account is not known. It fails where none is yet.
+	Agents func() (handles []string, all bool, err error)
+
+	// Access is what the company gives an agent now, for a call of a tool: a program whose
+	// vendor doesn't narrow the agent has to. Nil is for a definition without such a tool or
+	// without an access.
+	Access func(handle string) (Access, error)
 }
+
+// ErrNobody is that no agent is on whose account a program could look with.
+var ErrNobody = errors.New("no agent is on there, and the module looks with the agents' own accounts")
 
 // Asker asks the program of one connection's module. It is safe for concurrent use.
 type Asker struct {
@@ -109,6 +142,13 @@ func New(o Options) (*Asker, error) {
 		return nil, errors.New("ask: an asker needs the connection's name, what runs its program, what sends its requests " +
 			"and what is stored for it")
 	}
+	if o.Definition.Program.AsAgents && o.Agents == nil {
+		return nil, errors.New("ask: the program looks as the company's agents, and nothing says who they are")
+	}
+	if o.Access == nil && o.Definition.Agent != nil && o.Definition.Agent.Access != nil &&
+		slices.ContainsFunc(o.Definition.Tools, func(t module.Tool) bool { return t.By == module.ByProgram }) {
+		return nil, errors.New("ask: the module's tools do what an agent may, and nothing says what that is")
+	}
 	return &Asker{Options: o, seed: maphash.MakeSeed(), now: time.Now}, nil
 }
 
@@ -118,8 +158,14 @@ type allowed struct {
 	// with.
 	agents []string
 
-	// writes says that it may change something at the vendor.
-	writes bool
+	// writes says that it may change something at the vendor, and own that it does so in
+	// the name of the agent it is about, never in the company's.
+	writes, own bool
+
+	// records says that the engine writes down what the run finds of an agent's account. A
+	// no that says nothing yet ([call.Early]) is no answer then, or an account that is still
+	// being set up would be taken for one that is gone.
+	records bool
 
 	// keep seals what a request brings, nil where the question keeps nothing.
 	keep Keeper
@@ -131,8 +177,10 @@ type allowed struct {
 	// within bounds the run, the time it waits for the vendor included.
 	within time.Duration
 
-	// sent counts the requests that left for the vendor, nil where nobody asks.
+	// sent counts the requests that left for the vendor, and busy is set once the vendor
+	// has asked to wait. Each is nil where nobody wants to know.
 	sent *atomic.Int64
+	busy *atomic.Bool
 }
 
 // Unfinished is a question without an answer whose run had sent something by then
@@ -281,6 +329,33 @@ func (a *Asker) agent(ctx context.Context, handle string) (Agent, error) {
 	settings, err := a.values(ctx, handle, io.Discard)
 	called, _ := name.(string)
 	return Agent{Handle: handle, Name: called, Settings: settings}, err
+}
+
+// looks is what a run may do that looks at something for the engine: with the company's
+// credentials, or with those of the agents the question then names. all is false where
+// another one's could show it more.
+func (a *Asker) looks(ctx context.Context, within time.Duration) (may allowed, as []Agent, all bool, err error) {
+	may = allowed{within: within}
+	if !a.Definition.Program.AsAgents {
+		return may, nil, true, nil
+	}
+	may.agents, all, err = a.Agents()
+	switch {
+	case err != nil:
+		return may, nil, false, err
+	case len(may.agents) == 0 && all:
+		return may, nil, false, ErrNobody
+	case len(may.agents) == 0:
+		return may, nil, false, fmt.Errorf("%s: no account of an agent that is on there could be read", a.Connection)
+	}
+	for _, handle := range may.agents {
+		agent, err := a.agent(ctx, handle)
+		if err != nil {
+			return may, nil, false, err
+		}
+		as = append(as, agent)
+	}
+	return may, as, all, nil
 }
 
 // values are agent's, or the company's where none is named. whole is written each of

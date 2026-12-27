@@ -305,10 +305,11 @@ func holdsTheRoute(t *testing.T, p *Provider, wantOpts llm.ServeOptions, wantSpe
 	host.mu.Unlock()
 	if opts.ToolTimeout != wantOpts.ToolTimeout ||
 		opts.ObservesRequests != wantOpts.ObservesRequests || opts.Concurrency != wantOpts.Concurrency ||
-		opts.CallIDMeta != wantOpts.CallIDMeta || opts.RecordsCallsLate != wantOpts.RecordsCallsLate {
+		opts.CallIDMeta != wantOpts.CallIDMeta || opts.RecordsCallsLate != wantOpts.RecordsCallsLate ||
+		opts.RecordsAnswers != wantOpts.RecordsAnswers {
 		t.Errorf("the host was told tool timeout %v, observes %v, concurrency %q, call id "+
-			"meta %q, calls recorded late %v; want %+v", opts.ToolTimeout,
-			opts.ObservesRequests, opts.Concurrency, opts.CallIDMeta, opts.RecordsCallsLate, wantOpts)
+			"meta %q, calls recorded late %v, answers recorded %v; want %+v", opts.ToolTimeout,
+			opts.ObservesRequests, opts.Concurrency, opts.CallIDMeta, opts.RecordsCallsLate, opts.RecordsAnswers, wantOpts)
 	}
 	return host
 }

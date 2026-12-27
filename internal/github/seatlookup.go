@@ -91,9 +91,7 @@ func (l *SeatLookup) Of(
 func (l *SeatLookup) read(ctx context.Context, fn func(*Client) error) error {
 	var last error
 	failed := func(err error) {
-		// A LIMIT IS KEPT over what the other apps say: the one at it may be the one
-		// that covers the repository, so nothing is known until it is over.
-		if api, ok := errors.AsType[*APIError](last); !ok || !api.RateLimited {
+		if telling(err) >= telling(last) {
 			last = err
 		}
 	}
@@ -127,6 +125,21 @@ func (l *SeatLookup) read(ctx context.Context, fn func(*Client) error) error {
 		return fmt.Errorf("%w: %w", ErrNoSeatCanRead, last)
 	}
 	return ErrNoSeatCanRead
+}
+
+// telling ranks what the apps asked answered, of which one is told. A LIMIT
+// FIRST: the app at it may be the one that covers the repository, so nothing is
+// known until it is over. Then a refusal: that app covers it, and lacks what
+// somebody can give it.
+func telling(err error) int {
+	api, answered := errors.AsType[*APIError](err)
+	switch {
+	case answered && api.RateLimited:
+		return 2
+	case answered && api.Forbidden():
+		return 1
+	}
+	return 0
 }
 
 // ErrUnknownSeat reports a handle the company's roster has no GitHub App

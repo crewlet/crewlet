@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,10 +34,13 @@ type talk struct {
 
 func (t *talk) run(ctx context.Context) error {
 	answer := t.door.Connect(ctx, t.envelope.Client).fair()
-	if answer.Code == yes {
-		answer = Answer{Code: 220, Text: t.server.Name + " ESMTP", End: answer.End}
-	} else {
+	switch {
+	case answer.Code != yes:
 		answer.End = true
+	case t.wire.early():
+		return t.hasty("the greeting")
+	default:
+		answer = Answer{Code: 220, Text: t.server.Name + " ESMTP", End: answer.End}
 	}
 	if err := t.answer(answer); err != nil {
 		return err
@@ -65,7 +69,7 @@ func (t *talk) say(code int, enhanced, text string) error {
 	return t.send(replyLine(code, enhanced, text))
 }
 
-// answer sends what the door said.
+// answer sends what the door said, or what is said in its place.
 func (t *talk) answer(a Answer) error {
 	if err := t.say(a.Code, a.Enhanced, a.Text); err != nil {
 		return err
@@ -83,6 +87,11 @@ func (t *talk) bye(enhanced, text string) error {
 		return err
 	}
 	return errors.New("smtptalk: the client was told: " + text)
+}
+
+// hasty ends the talk of a client that did not wait for what the server had to say.
+func (t *talk) hasty(what string) error {
+	return t.bye("4.5.0", "SMTP synchronization error: more came before "+what)
 }
 
 // spend counts a command that is wrong, or brings no message nearer. A client has
@@ -119,13 +128,30 @@ func (t *talk) broke(ctx context.Context, err error) error {
 	return errGone
 }
 
-// command answers one line.
+// spoken are the words of SMTP. One that has no answer of its own below is not offered.
+var spoken = []string{
+	"EHLO", "HELO", "STARTTLS", "MAIL", "RCPT", "DATA", "RSET", "NOOP", "VRFY", "QUIT", "EXPN", "HELP", "AUTH", "BDAT",
+}
+
+// awaited are the words behind which a client says nothing before it has its answer (RFC
+// 2920 section 3.1). HELO is one too, since who says it has not heard of PIPELINING.
+var awaited = []string{"EHLO", "HELO", "STARTTLS", "DATA"}
+
+// command answers one line. It ends the talk of a client that speaks something else, or that
+// does not listen: the package doc says whom that keeps out.
 func (t *talk) command(ctx context.Context, line string) error {
-	if !printable(line) {
-		return t.aside(500, "5.5.2", "A command is printable ASCII")
-	}
 	word, rest, _ := strings.Cut(line, " ")
 	word, rest = strings.ToUpper(word), strings.Trim(rest, " ")
+	switch known := slices.Contains(spoken, word); {
+	case !known && t.envelope.Helo == "":
+		return t.bye("4.5.1", "This is a mail server, say EHLO first")
+	case !printable(line):
+		return t.aside(500, "5.5.2", "A command is printable ASCII")
+	case !known:
+		return t.aside(500, "5.5.1", "This command is unknown")
+	case slices.Contains(awaited, word) && t.wire.early():
+		return t.hasty("the answer to " + word)
+	}
 	switch word {
 	case "EHLO", "HELO":
 		return t.hello(word, rest)
@@ -137,15 +163,13 @@ func (t *talk) command(ctx context.Context, line string) error {
 		return t.aside(250, "2.0.0", "OK")
 	case "VRFY":
 		return t.aside(252, "2.0.0", "Nobody is looked up here, send the message and see")
-	case "EXPN", "HELP", "AUTH", "BDAT":
-		return t.aside(502, "5.5.1", "This is not offered here")
 	case "DATA", "RSET", "STARTTLS", "QUIT":
 		if rest != "" {
-			return t.aside(501, "5.5.4", word+" stands alone")
+			return t.aside(501, "5.5.4", word+" takes no parameter")
 		}
 		return t.alone(ctx, word)
 	}
-	return t.aside(500, "5.5.1", "This command is unknown")
+	return t.aside(502, "5.5.1", "This is not offered here")
 }
 
 // alone answers a command that is one word.
@@ -156,10 +180,20 @@ func (t *talk) alone(ctx context.Context, word string) error {
 	case "STARTTLS":
 		return t.startTLS(ctx)
 	case "RSET":
+		// Postfix asks with it whether a connection can carry one more message, and opens a
+		// new one where it cannot. At MAIL it would put that message off for minutes.
+		if t.mails == maxMails && !t.open {
+			return t.enough()
+		}
 		t.reset()
 		return t.aside(250, "2.0.0", "OK")
 	}
 	return t.answer(Answer{Code: 221, Enhanced: "2.0.0", Text: "Goodbye", End: true})
+}
+
+// enough ends a talk that has begun as many messages as it may.
+func (t *talk) enough() error {
+	return t.bye("4.7.0", "Enough messages for one connection, open a new one")
 }
 
 // reset forgets the message under way. What is counted for the connection stays.
@@ -171,7 +205,7 @@ func (t *talk) reset() {
 // section 4.1.4). To say it twice brings nothing nearer.
 func (t *talk) hello(word, name string) error {
 	if name == "" || len(name) > maxHelo || strings.Contains(name, " ") {
-		return t.aside(501, "", "Say it with the name of your server")
+		return t.aside(501, "", word+" takes the name of your server, which is one word")
 	}
 	if t.envelope.Helo != "" {
 		if err := t.spend(); err != nil {
@@ -193,8 +227,7 @@ func (t *talk) hello(word, name string) error {
 }
 
 // startTLS encrypts the talk, which then begins anew: what was said in the clear may
-// have been said by somebody between the two servers (RFC 3207 section 4.2). A command
-// that came along with STARTTLS is what such a somebody sends, so it ends the talk.
+// have been said by somebody between the two servers (RFC 3207 section 4.2).
 func (t *talk) startTLS(ctx context.Context) error {
 	switch {
 	case t.server.TLS == nil:
@@ -203,15 +236,12 @@ func (t *talk) startTLS(ctx context.Context) error {
 		return t.aside(503, "5.5.1", "This connection is encrypted already")
 	case t.envelope.Helo == "":
 		return t.aside(503, "5.5.1", "Say EHLO first")
-	case t.wire.in.Buffered() > 0:
-		return t.bye("4.5.0", "Something came along with STARTTLS")
 	}
 	if err := t.say(220, "2.0.0", "Go ahead"); err != nil {
 		return err
 	}
 	conn := tls.Server(timed{t.wire.raw}, t.server.TLS)
-	t.wire.readUntil(time.Now().Add(commandTime))
-	t.wire.writeUntil(time.Now().Add(commandTime))
+	t.wire.readUntil(time.Now().Add(commandTime)) // the answer gave the writes theirs
 	if err := conn.HandshakeContext(ctx); err != nil {
 		return errNoTLS
 	}
@@ -253,7 +283,7 @@ func (t *talk) mail(ctx context.Context, rest string) error {
 	if address != "" {
 		var err error
 		if from, err = mailtext.ParseAddress(address); err != nil {
-			return t.aside(553, "5.1.7", "This return address is none that can be answered")
+			return t.aside(553, "5.1.7", "The return address is not a valid email address")
 		}
 	}
 	for _, param := range params {
@@ -262,7 +292,7 @@ func (t *talk) mail(ctx context.Context, rest string) error {
 		}
 	}
 	if t.mails++; t.mails > maxMails {
-		return t.bye("4.7.0", "Enough messages for one connection, open a new one")
+		return t.enough()
 	}
 	t.envelope.From = from
 	answer := t.door.Mail(ctx, t.envelope).fair()
@@ -308,14 +338,16 @@ func (t *talk) rcpt(ctx context.Context, rest string) error {
 	if !strings.EqualFold(address, "postmaster") {
 		var err error
 		if to, err = mailtext.ParseAddress(address); err != nil {
-			return t.aside(553, "5.1.3", "This is no address")
+			return t.aside(553, "5.1.3", "This is not a valid email address")
 		}
 	}
 	switch t.rcpts++; {
-	case t.rcpts > maxRcpt:
+	case t.rcpts > maxAnswered:
 		return t.bye("4.5.3", "Far too many recipients")
-	case t.rcpts > maxRecipients:
+	case t.rcpts > maxAsked:
 		return t.say(452, "4.5.3", "Too many recipients, send the rest in another message")
+	case slices.ContainsFunc(t.envelope.To, func(taken mailtext.Address) bool { return taken.Key() == to.Key() }):
+		return t.say(yes, "2.1.5", "This recipient is taken already")
 	}
 	answer := t.door.Rcpt(ctx, to).fair()
 	if answer.Code == yes {
@@ -326,8 +358,9 @@ func (t *talk) rcpt(ctx context.Context, rest string) error {
 
 // What the server says of a message itself, whatever the door said.
 var (
-	broken = Answer{Code: 550, Enhanced: "5.6.0", Text: "The message has a CR, an LF or a NUL that does not belong there"}
-	tooBig = Answer{Code: 552, Enhanced: "5.3.4", Text: "The message is larger than " + strconv.Itoa(MaxMessage) + " bytes"}
+	broken = Answer{Code: 550, Enhanced: "5.6.0", Text: "The message begins with a space or a tab, or has a bare CR, a bare LF or a NUL in it"}
+	tooBig = Answer{Code: 552, Enhanced: "5.3.4", Text: "The message is too large: it may have " + strconv.Itoa(MaxMessage>>20) +
+		" MB as it is sent, which is some " + strconv.Itoa(MaxMessage/78*57/1_000_000) + " MB of files"}
 )
 
 // data answers DATA.
@@ -348,7 +381,7 @@ func (t *talk) data(ctx context.Context) error {
 
 // take hands one message to the door and gives the client its answer. NOTHING IS A YES
 // BUT THE DOOR'S, to a message it was given whole. It reports whether the client heard
-// what the door said.
+// what the door said, as far as anybody can tell.
 func (t *talk) take(ctx context.Context) (heard bool, err error) {
 	asked, stop := context.WithCancel(ctx)
 	defer stop()
@@ -359,9 +392,6 @@ func (t *talk) take(ctx context.Context) (heard bool, err error) {
 	})
 	said := t.door.Message(asked, t.envelope, message).fair()
 	unwatch()
-	if left {
-		return false, errGone
-	}
 
 	answer, whole := said, message.ended
 	if err = message.skip(); errors.Is(err, errEndless) {
@@ -379,7 +409,9 @@ func (t *talk) take(ctx context.Context) (heard bool, err error) {
 		answer = notNow
 	}
 	answer.End = said.End // whatever is said, the door says whether it is the last word
-	err = t.answer(answer)
+	if err = t.answer(answer); left {
+		err = errGone // or it has closed its own side alone, and hears this
+	}
 	return answer == said && !errors.Is(err, errGone), err
 }
 
@@ -397,7 +429,7 @@ func (t *talk) received() string {
 		with = "ESMTPS"
 	}
 	return fmt.Sprintf("Received: from %s (%s)\r\n\tby %s with %s; %s\r\n",
-		from, address, t.server.Name, with, time.Now().UTC().Format("Mon, 02 Jan 2006 15:04:05 -0700"))
+		from, address, t.server.Name, with, time.Now().UTC().Format(time.RFC1123Z))
 }
 
 // literal writes an address as SMTP does (RFC 5321 section 4.1.3).

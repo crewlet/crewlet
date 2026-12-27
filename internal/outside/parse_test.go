@@ -21,8 +21,6 @@ func TestAStepsLinkOpensTheCompanysOwnPage(t *testing.T) {
 	}{
 		{"google_cloud", outside.GoogleCloudCredentialURL, outside.Values{"project": {"acme-crewlet-id"}},
 			"https://console.cloud.google.com/apis/credentials?project=acme-crewlet-id"},
-		{"digitalocean", "https://cloud.digitalocean.com/account/api/tokens/new", outside.Values{},
-			"https://cloud.digitalocean.com/account/api/tokens/new"},
 		{"gitlab", outside.GitLabLegacyToken, outside.Values{}, outside.GitLabLegacyToken},
 		{"github", "https://github.com/acme/web/settings/hooks", outside.Values{"host": {"github.com"},
 			"org": {"acme"}, "repo": {"acme/web"}}, "https://github.com/acme/web/settings/hooks"},
@@ -32,7 +30,6 @@ func TestAStepsLinkOpensTheCompanysOwnPage(t *testing.T) {
 		{"atlassian", outside.AtlassianAPIKeysURL, outside.Values{"org_id": {"abc-123"}},
 			"https://admin.atlassian.com/o/abc-123/api-keys"},
 		{"google_play", outside.PlayUsersURL, outside.Values{}, outside.PlayUsersURL},
-		{"cloudflare", outside.CloudflareAPITokensURL, outside.Values{}, outside.CloudflareAPITokensURL},
 		{"google_cloud", outside.GoogleCloudNewProjectURL, outside.Values{}, outside.GoogleCloudNewProjectURL},
 		{"github", "https://github.com/acme/web/raw/main/x", outside.Values{"host": {"github.com"},
 			"org": {"acme"}, "repo": {"acme/web"}}, "https://github.com/acme/web"},

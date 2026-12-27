@@ -25,6 +25,12 @@ type Program struct {
 	// no GET.
 	Reads []Reading
 
+	// AsAgents says that what it looks at for the atlas, for a check and for what an agent
+	// can be given it sees with the accounts of the company's agents, at a vendor where the
+	// company has none of its own.
+	// Each of those questions then says which agents are on, and is signed as any of them.
+	AsAgents bool
+
 	// SHA256 is the digest of the program's file, in lower-case hex. No definition
 	// says it: whoever reads the package it is in fills it in
 	// (internal/module/pack.Open).
@@ -41,6 +47,11 @@ type Reading struct {
 	// When is what the request has to say: `query.<name>`, `form.<name>` or
 	// `json.<path>`, each held to its values. Empty is any request there.
 	When Condition
+
+	// Body is all that the request sends, to the letter, and "" is anything: a write that
+	// its vendor refuses as it is sent proves that the credential may write, and one that
+	// says more might be done.
+	Body string
 }
 
 // By says who does what a part of a definition is for, where that is not the
@@ -71,6 +82,9 @@ type brought struct {
 
 const maxReads = 32
 
+// asAgents is whom a program can look as, in place of the company.
+const asAgents = "agents"
+
 // asks holds that the program is asked something here, until the program is known,
 // and what that may bring: nothing where it only looks, or answers an agent.
 func (a at) asks(brings ...half) { a.r.asked = append(a.r.asked, asked{at: a, brings: brings}) }
@@ -94,13 +108,20 @@ func (a at) program() *Program {
 			}
 		},
 		"reads": func(v at) { v.list(maxReads, func(v at) { p.Reads = append(p.Reads, v.reading()) }) },
+		"looks_as": func(v at) {
+			p.AsAgents = oneOf(v, []string{asAgents}) != ""
+			a.r.looksAs = v
+		},
 	}, "protocol")
 	return p
 }
 
 func (a at) reading() Reading {
 	var r Reading
-	known := keys{"when": func(v at) { r.When = v.requestTelling() }}
+	known := keys{
+		"when": func(v at) { r.When = v.requestTelling() },
+		"body": func(v at) { r.Body = v.phrase(maxValue) },
+	}
 	for _, m := range methods {
 		known[m] = func(v at) {
 			switch {
@@ -123,6 +144,9 @@ func (a at) reading() Reading {
 	if r.Method == "" {
 		a.fail("needs an address under its method, such as post: https://api.example.com/graphql")
 		return r
+	}
+	if r.Body != "" && r.When != nil {
+		a.fail("has both body, all that is sent, and when, a part of it")
 	}
 	a.r.outgoing = append(a.r.outgoing, outgoing{at: a, half: companyHalf, as: Nobody, host: hostOf(r.URL)})
 	return r
@@ -161,6 +185,16 @@ func (r *reader) settleProgram(d *Definition) {
 		r.program.fail("is asked nothing: write by: %s where it does something", ByProgram)
 		return
 	}
+	if d.Program.AsAgents {
+		switch {
+		case d.Agent == nil:
+			r.looksAs.fail("is with accounts that nobody has: the file says nothing of an agent")
+		case len(d.Atlas.Parts) == 0 && !d.Offers() && !slices.ContainsFunc(d.Checks, func(c Probe) bool { return c.By == ByProgram }):
+			r.looksAs.fail("is how it looks at things for the atlas, for a check and for what an agent can be given, and it does none of these")
+		case d.ListsLevels():
+			r.looksAs.fail("can't be agents where the program lists the levels: the first agent needs one before anybody is on. Write them in the file")
+		}
+	}
 	for _, k := range r.brought {
 		if !slices.ContainsFunc(r.asked, func(a asked) bool { return slices.Contains(a.brings, k.half) }) {
 			k.at.fail("is brought by the program, and nothing it is asked keeps a value of %s",
@@ -184,7 +218,7 @@ func (d *Definition) Writes(s Sent, values Values) bool {
 		return false
 	}
 	return d.Program == nil || !slices.ContainsFunc(d.Program.Reads, func(r Reading) bool {
-		return r.Method == s.Method && r.stands(s.URL, values) && r.When.Holds(s.doc())
+		return r.Method == s.Method && r.stands(s.URL, values) && r.When.Holds(s.doc()) && (r.Body == "" || r.Body == string(s.Body))
 	})
 }
 
@@ -236,13 +270,7 @@ func originOf(u *url.URL) origin {
 // the company gave that address, where the definition names every other one.
 func (d *Definition) Reaches(u *url.URL, values Values) (reaches, given bool, err error) {
 	for _, h := range d.Hosts {
-		_, whole := h.Only()
-		if !whole {
-			// AS A REQUEST'S ADDRESS IS FILLED, so an answer in it is part of a name and
-			// can't end one: "evil.example/x" would.
-			h = Template{parts: slices.Concat([]part{{words: "https://"}}, h.parts)}
-		}
-		address, err := h.Address(values)
+		address, whole, err := h.Base(values)
 		if _, unanswered := errors.AsType[*Missing](err); unanswered {
 			continue // nothing goes there yet
 		}

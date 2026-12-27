@@ -78,7 +78,9 @@ func TestAProofForAnotherDomainProvesNothing(t *testing.T) {
 		t.Errorf("the writer is %q, the sender %q, answers go to %q", r.Writer, r.Sender, r.ReplyTo)
 	}
 	for name, r := range map[string]mailproof.Result{
-		"SPF alone": check(t, z, from("eve@example.net"), letter), "a signature alone": check(t, z, from(""), signature{domain: "example.net"}.on(letter)),
+		"SPF alone":                       check(t, z, from("eve@example.net"), letter),
+		"a signature alone":               check(t, z, from(""), forged),
+		"SPF, and a signature that fails": check(t, z, from("eve@example.net"), strings.Replace(forged, "Hello M", "Hello, M", 1)),
 	} {
 		if r.Proven != mailproof.No || r.Reason != mailproof.ReasonOtherDomain {
 			t.Errorf("%s: %+v", name, r)
@@ -198,8 +200,12 @@ func TestASignatureHoldsOnlyOverWhatIsRead(t *testing.T) {
 		"another version":         {written("v=1", "v=2"), "", mailproof.VerdictPermError},
 		"a tag twice":             {written("s=s1;", "s=s1; d=example.com;"), "", mailproof.VerdictNeutral},
 		"a tag that is none":      {written("s=s1;", "s=s1; nonsense;"), "", mailproof.VerdictNeutral},
+		"a tag without a name":    {written("s=s1;", "s=s1; =x;"), "", mailproof.VerdictNeutral},
 		"no selector":             {written("s=s1;", ""), "", mailproof.VerdictNeutral},
-		"a letter outside ASCII":  {written("s=s1;", "s=s1; n=\u00e4;"), "", mailproof.VerdictNeutral},
+		"a letter outside ASCII":  {written("s=s1;", "s=s1; n=\u00e4;;"), "", mailproof.VerdictNeutral},
+		"a sign nobody sees":      {written("s=s1;", "s=s1; n=\x01;"), "", mailproof.VerdictNeutral},
+		"the last of them":        {written("s=s1;", "s=s1; n=\x7f;"), "", mailproof.VerdictNeutral},
+		"the one ahead of it":     {written("s=s1;", "s=s1; n=~;"), "", mailproof.VerdictPass},
 		"no domain":               {signature{domain: "localhost"}.on(letter), "", mailproof.VerdictNeutral},
 		"no key":                  {signature{}.on(letter), "-", mailproof.VerdictPermError},
 		"a key taken back":        {signature{}.on(letter), "v=DKIM1; k=ed25519; p=", mailproof.VerdictPermError},
@@ -453,6 +459,18 @@ func TestASilentReverseNameHidesNoOtherTerm(t *testing.T) {
 	}
 }
 
+// The library's words are the verdicts, so one that nobody knows here would be no result.
+func TestEachResultOfSPFIsAVerdict(t *testing.T) {
+	for record, want := range map[string]mailproof.Verdict{
+		"v=spf1 +all": mailproof.VerdictPass, "v=spf1 -all": mailproof.VerdictFail, "v=spf1 ~all": mailproof.VerdictSoftFail,
+		"v=spf1 ?all": mailproof.VerdictNeutral, "v=spf1": mailproof.VerdictNeutral, "v=spf2 +all": mailproof.VerdictNone, "v=spf1 all+": mailproof.VerdictPermError,
+	} {
+		if r := check(t, dns(map[string][]string{"TXT example.com": {record}}), from("ada@example.com"), letter); r.SPF.Verdict != want {
+			t.Errorf("%s: %q, want %q", record, r.SPF.Verdict, want)
+		}
+	}
+}
+
 // "- all" is a common slip for "-all". Read as an "all" of its own, it would let everybody
 // write for the domain.
 func TestAMistakeInAnSPFRecordOpensItToNobody(t *testing.T) {
@@ -480,6 +498,10 @@ func TestOnlyWhatCanBeANameIsAskedFor(t *testing.T) {
 		"a:" + client:             "", // which a resolver would hand back without asking
 		"a:a..example.com":        "",
 		"a:a%_b.example.com":      "",
+		"a:Az09-_aZ.example.com":  "A az09-_az.example.com.",
+		"a:a[b.example.com":       "",
+		"a:a{b.example.com":       "",
+		"a:a:b.example.com":       "",
 		"a:\u212aelvin.example":   "", // in lower case it is an ASCII k
 		"a:a" + long + ".example": "",
 		"a:" + longest:            "A " + longest + ".",
@@ -523,21 +545,30 @@ func TestAnAddressThatMayPassForTheWritersIsReported(t *testing.T) {
 		"From: \"bo\\ss@example.org\" <ada@example.com>":                            "boss@example.org", // as it is without the \\
 		"From: \"ada@example.com\u2028boss@example.org\" <ada@example.com>":         "boss@example.org", // a line's end
 		// Whatever has grown onto it, a person reads it all the same.
-		"From: \"boss@example.org's office\" <ada@example.com>":        "boss@example.org",
-		"From: \"boss@example.org/CEO\" <ada@example.com>":             "boss@example.org",
-		"From: \"boss@example.org|CEO\" <ada@example.com>":             "boss@example.org",
-		"From: \"boss@example.org&co\" <ada@example.com>":              "boss@example.org",
-		"From: \"boss@example.org_CEO\" <ada@example.com>":             "boss@example.org",
-		"From: \"boss@example.org..CEO\" <ada@example.com>":            "boss@example.org",
-		"From: \"boss@example.org.25\" <ada@example.com>":              "boss@example.org",
-		"From: \"The CEO...boss@example.org...\" <ada@example.com>":    "boss@example.org",
-		"From: \"\u00bbboss@example.org\u00ab\" <ada@example.com>":     "boss@example.org",
-		"From: \"ada@example.com|boss@example.org\" <ada@example.com>": "boss@example.org",
-		"From: \"at@boss@example.org\" <ada@example.com>":              "boss@example.org",
-		"From: \"ada@example.com's office\" <ada@example.com>":         "",
-		"From: \"(*ada@example.com*)\" <ada@example.com>":              "",
-		"From: \"ada@example.com.\" <ada@example.com>":                 "",
-		"From: \"ada@example @example.org boss@\" <ada@example.com>":   "",
+		"From: \"boss@example.org's office\" <ada@example.com>":          "boss@example.org",
+		"From: \"boss@example.org/CEO\" <ada@example.com>":               "boss@example.org",
+		"From: \"boss@example.org|CEO\" <ada@example.com>":               "boss@example.org",
+		"From: \"boss@example.org&co\" <ada@example.com>":                "boss@example.org",
+		"From: \"boss@example.org_CEO\" <ada@example.com>":               "boss@example.org",
+		"From: \"boss@example.org..CEO\" <ada@example.com>":              "boss@example.org",
+		"From: \"boss@example.org.25\" <ada@example.com>":                "boss@example.org",
+		"From: \"The CEO...boss@example.org...\" <ada@example.com>":      "boss@example.org",
+		"From: \"\u00bbboss@example.org\u00ab\" <ada@example.com>":       "boss@example.org",
+		"From: \"ada@example.com|boss@example.org\" <ada@example.com>":   "boss@example.org",
+		"From: \"at@boss@example.org\" <ada@example.com>":                "boss@example.org",
+		"From: \"the.boss@example.org\" <ada@example.com>":               "the.boss@example.org",
+		"From: \"007@example.org\" <ada@example.com>":                    "007@example.org",
+		"From: \"'ada@example.com' boss@example.org\" <ada@example.com>": "boss@example.org",
+		"From: \"'@example.org boss@example.org\" <ada@example.com>":     "boss@example.org",
+		// Also if with that it is too long for an address.
+		"From: \"CEO" + strings.Repeat("-", 62) + "boss@example.org\" <ada@example.com>": "boss@example.org",
+		"From: \"boss@example.org" + strings.Repeat("-", 60) + "CEO\" <ada@example.com>": "boss@example.org",
+		"From: \"boss@example.org" + strings.Repeat(".C", 130) + "\" <ada@example.com>":  "boss@example.org" + strings.Repeat(".c", 119),
+		// The writer's own is no other, whatever stands around it.
+		"From: \"ada@example.com's office\" <ada@example.com>":       "",
+		"From: \"(*ada@example.com*)\" <ada@example.com>":            "",
+		"From: \"ada@example.com.\" <ada@example.com>":               "",
+		"From: \"ada@example @example.org boss@\" <ada@example.com>": "",
 	} {
 		r := check(t, dns(nil), from("ada@example.com"), line+"\r\nSubject: x\r\n\r\n")
 		if r.Shown.String() != want || r.Writer.String() != "ada@example.com" {
@@ -561,6 +592,7 @@ func TestAnAddressThatMayPassForTheWritersIsReported(t *testing.T) {
 	for lines, want := range map[string]string{
 		"Reply-To: Ada@example.com":                                             "",
 		"Reply-To: ada@example.com, Eve <eve@example.net>":                      "eve@example.net",
+		"Reply-To: ada@example.com, \"eve\"@example.net":                        "eve@example.net",
 		"Reply-To: nonsense, eve@example.net <":                                 "eve@example.net",
 		"Reply-To: \"eve\"@example.net":                                         "eve@example.net",
 		"Reply-To: Ada <\"ada\"@example.com>":                                   "",
@@ -581,6 +613,8 @@ func TestAWritersNameIsShortAndHidesNothing(t *testing.T) {
 		"\"Ada\u3164\u115f\u034f\"":           "Ada",           // three more that Unicode has nobody see
 		"\"Ada\u2028Love\u2029lace\"":         "Ada Love lace", // a line's end, and a paragraph's
 		strings.Repeat("\u00e4", 200):         strings.Repeat("\u00e4", 125) + "\u2026",
+		strings.Repeat("a", 254):              strings.Repeat("a", 254), // as long as an address may be
+		strings.Repeat("a", 255):              strings.Repeat("a", 251) + "\u2026",
 	} {
 		if r := check(t, dns(nil), from(""), "From: "+name+" <ada@example.com>\r\n\r\n"); r.Name != want {
 			t.Errorf("%q is called %q, want %q", name, r.Name, want)
@@ -798,7 +832,8 @@ func TestAResultThatCheckCannotGiveIsRefused(t *testing.T) {
 			r.Reason = mailproof.ReasonOtherDomain
 		}},
 		"an unproven nobody": {unproven, func(r *mailproof.Result) {
-			*r = mailproof.Result{Proven: mailproof.No, Reason: mailproof.ReasonUnproven, Both: mailproof.No, SPF: mailproof.Proof{Verdict: mailproof.VerdictNone, Aligned: mailproof.Yes}}
+			*r = mailproof.Result{Shown: other, Sender: other, ReplyTo: other, Proven: mailproof.No, Reason: mailproof.ReasonUnproven, Both: mailproof.No,
+				SPF: mailproof.Proof{Verdict: mailproof.VerdictNone, Aligned: mailproof.Yes}}
 		}},
 		"a no without a reason":        {early, func(r *mailproof.Result) { r.Reason = "" }},
 		"a reason nobody knows":        {early, func(r *mailproof.Result) { r.Reason = "because" }},
@@ -822,9 +857,14 @@ func TestAResultTravelsAsItsNamesSay(t *testing.T) {
 		`"dmarc":{"domain":"example.com","policy":"reject","strict_dkim":true}}`; string(text) != want {
 		t.Errorf("written as\n%s, want\n%s", text, want)
 	}
-	text, err = json.Marshal(check(t, z, from(""), "nonsense"))
-	if want := `{"proven":"no","reason":"broken_header","both":"no"}`; err != nil || string(text) != want {
-		t.Errorf("written as %s, want %s, %v", text, want, err)
+	for client, want := range map[string]string{
+		client:     `{"proven":"no","reason":"broken_header","both":"no"}`,
+		"10.0.0.1": `{"proven":"unknown","reason":"private_client","both":"unknown"}`,
+	} {
+		text, err = json.Marshal(check(t, z, envelope(client, "mail.example.com", ""), "nonsense"))
+		if err != nil || string(text) != want {
+			t.Errorf("written as %s, want %s, %v", text, want, err)
+		}
 	}
 	text, err = json.Marshal(from("ada@example.com"))
 	if want := `{"client":"93.184.215.14","helo":"mail.example.com","from":"ada@example.com"}`; err != nil || string(text) != want {
@@ -832,18 +872,32 @@ func TestAResultTravelsAsItsNamesSay(t *testing.T) {
 	}
 }
 
-func TestEachClosedSetKnowsItsOwn(t *testing.T) {
-	for _, a := range mailproof.Answers {
-		if !a.Valid() || (a + "x").Valid() {
-			t.Errorf("%q", a)
+// The names travel from one process to another, and a set that lacks one of its own would
+// have a true result refused.
+func TestEachClosedSetHasItsNamesAndNoOther(t *testing.T) {
+	holds(t, mailproof.Answers, "yes no unknown")
+	holds(t, mailproof.Verdicts, "pass none neutral softfail fail policy temperror permerror")
+	holds(t, mailproof.Reasons, "broken_header no_from several_from broken_from several_writers private_client "+
+		"unproven other_domain no_dns_answer too_many_questions")
+	holds(t, mailproof.Policies, "none quarantine reject")
+	holds(t, mailproof.Lines, "cc content-disposition content-transfer-encoding content-type date in-reply-to "+
+		"message-id mime-version references reply-to sender to")
+}
+
+func holds[T interface {
+	~string
+	Valid() bool
+}](t *testing.T, set []T, names string) {
+	t.Helper()
+	if got := strings.Trim(fmt.Sprint(set), "[]"); got != names {
+		t.Errorf("the set is %q, want %q", got, names)
+	}
+	for _, name := range set {
+		if !name.Valid() || (name + "x").Valid() {
+			t.Errorf("%q", name)
 		}
 	}
-	for _, l := range mailproof.Lines {
-		if !l.Valid() || (l + "x").Valid() {
-			t.Errorf("%q", l)
-		}
-	}
-	if len(mailproof.Reasons) != 10 || len(mailproof.Lines) != 12 || mailproof.Line("").Valid() || mailproof.Reason("").Valid() || mailproof.Verdict("").Valid() || mailproof.Policy("").Valid() || mailproof.Answer("").Valid() {
-		t.Error("an empty value is one of its set, or a reason is missing")
+	if T("").Valid() {
+		t.Errorf("an empty %T is one of its set", T(""))
 	}
 }

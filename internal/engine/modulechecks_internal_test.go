@@ -119,8 +119,8 @@ atlas:
 	held := onAtlas{
 		"desk": {exists(atlas.KindDomain, "acme.example", false), exists(atlas.KindHostname, "www.other.example", false),
 			exists(atlas.KindMonitor, "desk/monitor/17", false), exists(atlas.KindDomain, "gone.example", true), named},
-		"desk_eu":    {exists(atlas.KindService, "shop", false)},
-		"cloudflare": {exists(atlas.KindDomain, "theirs.example", false)},
+		"desk_eu": {exists(atlas.KindService, "shop", false)},
+		"aws":     {exists(atlas.KindDomain, "theirs.example", false)},
 	}
 	const one, two = "  desk: {settings: {url: \"https://a.example.com\", key: k}}\n",
 		"  desk_eu: {module: desk, settings: {url: \"https://b.example.com\", key: k}}\n"

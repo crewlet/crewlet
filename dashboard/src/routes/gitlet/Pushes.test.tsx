@@ -73,7 +73,11 @@ function push(id: string, extra: Record<string, unknown> = {}) {
 }
 
 const minutesAgo = (m: number) => new Date(NOW - m * 60_000).toISOString();
-const run = (key: string) => ({ turn_id: `turn-${key}`, work_backend: "worklet", work_key: key });
+const run = (key: string, backend = "native") => ({
+  turn_id: `turn-${key}`,
+  work_backend: backend,
+  work_key: key,
+});
 const moved = (ref: string) => ({ ref: `refs/heads/${ref}`, old: A, new: B, result: "ok" });
 const created = (ref: string) => ({ ref, old: ZERO, new: C, result: "ok" });
 const CHANGE = {
@@ -124,7 +128,7 @@ const STORY = [
   push("p6", {
     at: minutesAgo(300),
     via: "engine",
-    run: run("ENG-417"),
+    run: run("ENG-417", "jira"),
     commands: [created("refs/tags/v2026.11.2")],
   }),
   push("p5", {
@@ -427,8 +431,9 @@ test("a refused push says what it offered, never zero, and that nothing was stor
   ).toBeTruthy();
 });
 
-// Mutations: link the work key, and the run chip holds two links; draw the token's id, and
-// the person's tag reads it.
+// Mutations: link the work key, and the run chip holds two links; title the key with the
+// engine's word for Worklet, and it reads "native"; draw the token's id, and the person's
+// tag reads it.
 test("a person's push names its credential, a seat's its run and turn, each how it was built", async () => {
   atTheStory();
   stubFetch((url) => pageOf(url, STORY));
@@ -441,6 +446,8 @@ test("a person's push names its credential, a seat's its run and turn, each how 
       .getAllByRole("link")
       .map((a) => a.getAttribute("href")),
   ).toEqual(["#/live/turns/turn-ENG-412"]);
+  expect(within(seat).getByText("ENG-412").title).toBe("Worklet");
+  expect(within(rowOf(feed, "v2026.11.2")).getByText("ENG-417").title).toBe("jira");
   // A TOKEN'S ID NAMES NOTHING A PERSON KNOWS: its kind is said, the id its title.
   const person = rowOf(feed, "tried").querySelector(".code-list__meta")!;
   expect(person.textContent).toBe("Personal access tokenwith git");

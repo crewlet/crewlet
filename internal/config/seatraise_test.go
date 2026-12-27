@@ -224,8 +224,8 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 	confluence := func(role string, ops []string, spaces ...string) RoleIntegrations {
 		return RoleIntegrations{Confluence: &RoleConfluence{Enabled: yes(), SpaceRole: role, Operations: ops, Spaces: spaces}}
 	}
-	cloudflare := func(level string, grants ...SeatGrant) RoleIntegrations {
-		return RoleIntegrations{Cloudflare: &RoleCloudflare{Enabled: yes(), Level: level, Grants: grants}}
+	googleCloud := func(level string, grants ...SeatGrant) RoleIntegrations {
+		return RoleIntegrations{GoogleCloud: &RoleGoogleCloud{Enabled: yes(), Level: level, Grants: grants}}
 	}
 	ssh := func(level string, hosts ...string) RoleIntegrations {
 		return RoleIntegrations{SSH: &RoleSSH{Enabled: yes(), Level: level, Hosts: hosts}}
@@ -287,13 +287,13 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 		{"confluence neither", confluence("role", nil, "ENG"), confluence("", nil), ""},
 		{"confluence another role", confluence("role", nil), confluence("other", nil), "confluence.space_role level"},
 
-		{"cloudflare raised", cloudflare("operate"), cloudflare("secure"), "cloudflare.level level"},
-		{"cloudflare its default written out", cloudflare(""), cloudflare("read"), ""},
-		{"cloudflare lowered to its default", cloudflare("operate"), cloudflare(""), ""},
-		{"cloudflare an unknown level", cloudflare("read"), cloudflare("root"), "cloudflare.level level"},
-		{"cloudflare a grant", cloudflare("read"), cloudflare("read", dns), "cloudflare.grants grant"},
-		{"cloudflare a grant taken out", cloudflare("read", dns), cloudflare("read"), ""},
-		{"cloudflare a grant widened", cloudflare("read", dns), cloudflare("read", wider), "cloudflare.grants grant"},
+		{"google_cloud raised", googleCloud("operator"), googleCloud("administer"), "google_cloud.level level"},
+		{"google_cloud its default written out", googleCloud(""), googleCloud("viewer"), ""},
+		{"google_cloud lowered to its default", googleCloud("operator"), googleCloud(""), ""},
+		{"google_cloud an unknown level", googleCloud("viewer"), googleCloud("root"), "google_cloud.level level"},
+		{"google_cloud a grant", googleCloud("viewer"), googleCloud("viewer", dns), "google_cloud.grants grant"},
+		{"google_cloud a grant taken out", googleCloud("viewer", dns), googleCloud("viewer"), ""},
+		{"google_cloud a grant widened", googleCloud("viewer", dns), googleCloud("viewer", wider), "google_cloud.grants grant"},
 
 		{"ssh a server added", ssh("read", "a"), ssh("read", "a", "b"), "ssh.hosts scope"},
 		{"ssh a server taken out", ssh("operate", "a", "b"), ssh("read", "a"), ""},

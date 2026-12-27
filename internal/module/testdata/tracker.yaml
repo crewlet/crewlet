@@ -62,6 +62,12 @@ agent:
         json: {minutes: 60}
         value: session.value
         expires: session.ends_at
+    upload:
+      secret: true
+      issued:
+        post: https://{company.workspace}.tracker.example.com/api/uploads
+        parts: {id: grant.id, key: grant.key}
+        lasts: 15m
   check:
     get: https://{company.workspace}.tracker.example.com/api/me
     account: {id: user.id, name: user.login, also: user.legacy_id}
@@ -70,9 +76,17 @@ agent:
     env: {TRACKER_TOKEN: "{agent.session}", TRACKER_CONFIG: "{box.folder}/config.json"}
     files:
       config.json: '{{"token": "{agent.session}", "user": "{agent.handle}"}}'
+    git: {host: "git.{company.region.files}.example.com", user: x-token, password: "{agent.session}", name: "{agent.nickname}", email: "{agent.handle}@bots.example.com"}
   servers:
     tracker: {url: https://mcp.tracker.example.com/v1}
     regional: {url: "https://{company.region.mcp}.example.com/v1"}
+
+people:
+  label: Tracker user ID
+  hint: Open **Profile** in the tracker and copy the ID.
+  shape: {pattern: "u-[a-z0-9]+", says: "u- and small letters or digits"}
+  ignore_case: true
+  mention: "@[{id}]"
 
 auth:
   company:
@@ -81,6 +95,15 @@ auth:
     headers: {Authorization: "Bearer {agent.session}"}
   trade:
     json: {token: "{agent.token}"}
+  upload:
+    headers: {X-Upload-Id: "{agent.upload.id}", X-Upload-Key: "{agent.upload.key}"}
+  scoped:
+    headers: {Authorization: "Bearer {jwt}"}
+    query: {proof: "{hmac}"}
+    jwt: {algorithm: HS256, key: "{company.api_key}", lasts: 10m, request: {claim: scope, without: [page, proof]}}
+    hmac: {hash: sha512, signs: "{company.workspace}:{agent.token}", secret: "{company.api_key}", value: "v2={base64}"}
+  files:
+    sigv4: {service: s3, region: "{company.region.files}", key_id: "{agent.token}@{company.workspace}", secret: "{company.api_key}", token: "{company.audit_key}"}
 
 answers:
   ok: {ok: true}
@@ -105,7 +128,7 @@ webhook:
     secret: "{company.signing_secret}"
   handshakes: {when: {type: ping}, echo: challenge}
   id: header.X-Tracker-Delivery
-  at: created_at
+  at: [comment.edited_at, created_at]
   events:
     - when: {type: comment, action: created}
       did: Somebody commented
@@ -119,19 +142,22 @@ webhook:
       title: [issue.title, "Issue {issue.number}"]
       link: issue.url
       text: comment.body
-      writer: comment.user.login
+      writer: comment.user.id
+      work: {id: issue.id, key: "{project.key}-{issue.number}", project: project.key}
       answer: {with: comment, args: {issue: issue.id}}
     - when: {type: issue, action: [opened, edited], issue.state: {not: closed}, issue.draft: {present: false}}
       did: An issue was opened or changed
       for:
         - {account: "issue.assignees[].id", except: "was.assignees[].id", because: You were assigned, waits: true}
         - {agent: "{company.triage}", because: Nobody owns it, otherwise: true}
+        - {project: project.key, because: It is in your unit's project, otherwise: true}
       by: actor.id
       about: "{project.key}#{issue.number}"
       title: issue.title
       text: issue.body
-      writer: issue.author.login
+      writer: issue.author.id
       whole: true
+      work: {id: issue.id, key: "{project.key}-{issue.number}", project: project.key}
       facts: {State: issue.state, Priority: 'issue.fields["Priority level"]'}
     - when: {type: build, build.result: failed}
       did: A build you started failed
@@ -145,6 +171,12 @@ webhook:
       for: {agent: "{company.triage}"}
       by: nobody
       about: audit.id
+    - when: {type: page}
+      did: A page changed
+      for: {space: page.space.key, because: It is in your unit's space}
+      by: actor.id
+      about: page.id
+      title: page.title
 
 tools:
   comment:
@@ -154,6 +186,7 @@ tools:
       body: {about: "The comment, in Markdown"}
       notify: {about: Whether its followers are told, kind: toggle, optional: true}
     post: https://{company.workspace}.tracker.example.com/api/issues/{args.issue}/comments
+    as: scoped
     json: {body: "{args.body}", options: {notify: "{args.notify}", source: crewlet}}
     answer: {id: comment.id, link: comment.url}
   find_issues:
@@ -163,11 +196,13 @@ tools:
       state: {about: Only issues in this state, options: [open, closed], optional: true}
     post: https://{company.workspace}.tracker.example.com/api/search
     writes: false
+    as: files
     form: {q: "{args.words}", state: "{args.state}"}
   attach:
     about: Attach a text file to an issue.
     args: {issue: {about: The issue's id}, content: {about: The file's text}}
     put: https://{company.region.files}.example.com/issues/{args.issue}
+    as: upload
     text: "{args.content}"
 
 checks:
