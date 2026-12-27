@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/api/browserapi"
+	"github.com/crewlet/crewlet/internal/api/emailapi"
 	"github.com/crewlet/crewlet/internal/api/mcpapi"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/repoconfigapi"
@@ -34,6 +35,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -134,6 +136,9 @@ type fakeRuntime struct {
 	// configs, none by default: its routes answer unavailable.
 	trusts repoconfigapi.Store
 
+	email      emailState
+	emailStops emailapi.Store
+
 	// presenceHangs makes Fleet's presence read one that never returns on
 	// its own, the way a wedged broker's key scan does: it answers only
 	// when its context ends, with the in-memory alarms and no count.
@@ -197,6 +202,19 @@ func (f *fakeRuntime) MCPChecks() queries.MCPCheckReader { return noChecks{} }
 
 // IssueReports is no reporter.
 func (f *fakeRuntime) IssueReports() queries.IssueReportReader { return nil }
+
+// Email is what a case says of the company's email: on where it says nothing.
+func (f *fakeRuntime) Email() queries.EmailReader { return f.email }
+
+// emailState answers itself.
+type emailState engine.EmailState
+
+func (s emailState) EmailState(context.Context) (engine.EmailState, error) {
+	return engine.EmailState(s), nil
+}
+
+// EmailStops is the stop of email's store, nil where a case sets none.
+func (f *fakeRuntime) EmailStops() emailapi.Store { return f.emailStops }
 
 // ExecutorTails is the tail reader a case set, none otherwise.
 func (f *fakeRuntime) ExecutorTails() queries.ExecutorTails { return f.tails }

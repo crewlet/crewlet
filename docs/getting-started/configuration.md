@@ -356,7 +356,7 @@ is for, and what turning email on asks for.
 
 | Field | Default | Meaning |
 |---|---|---|
-| `enabled` | `false` | The one switch. |
+| `enabled` | `false` | The one switch. An administrator's [stop](../concepts/email.md#stopping-it-at-once) wins over it. |
 | `domain` | none | What stands behind the @ of every agent's address, `handle@domain`. At most 189 characters, in ASCII (other letters in their `xn--` form), and no ending that many owners share, such as `co.uk`, or that is set aside for private networks and tests, such as `.internal`. |
 | `server_name` | none | The mail server's own name: the domain's MX entry names it, it greets other mail servers with it, and its certificate is for it. A name as `domain` is one, and never the domain itself. |
 | `contact` | none | Where somebody turns when an email went wrong, on the public internet: an https address, or an email address at neither `domain` nor `server_name`. At most 254 characters. |
@@ -1035,6 +1035,20 @@ stream:
                                     #   Closed findings are kept 90 days, runs
                                     #   and the machines' history 30, reports
                                     #   26 weeks
+  # email_log_max_bytes: 536870912  #   the email log, where every step of
+                                    #   every email of the company's agents is
+                                    #   recorded (64 MiB..64 GiB). It runs with
+                                    #   email off too. UNSET TAKES 512 MiB,
+                                    #   sized by the emails the agents get and
+                                    #   send rather than by the disk, and
+                                    #   scaled down as far as 64 MiB where the
+                                    #   broker is short. An email with its
+                                    #   answer is about 9 KB of it (measured),
+                                    #   so 64 MiB holds min_age's week of a
+                                    #   thousand such a day. Crossing it
+                                    #   refuses the append: other mail servers
+                                    #   are told to come again later, and what
+                                    #   waits to go out waits on
   # code_log_max_bytes: 11453246122 #   the code log's ceiling (1 GiB..1 TiB):
                                     #   the ordered stream a repository's refs,
                                     #   packs and settings move on. It runs on

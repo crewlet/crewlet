@@ -223,6 +223,7 @@ A node told to [stop or restart](#restarting-and-draining-a-node), or to stop by
 | A download: `GET /git/{repo}/-/raw`, `GET /git/{repo}/-/archive.zip` | `503`, `text/plain` | New work: a sync and a git process on the transfer lane. One begun before the drain finishes before the listener closes. |
 | A git push: `GET`/`HEAD /git/{repo}/info/refs` asking for any other service, `POST /git/{repo}/git-receive-pack`, and every other path under `/git/` but the two downloads | `503`, `text/plain` | Every request of a push is refused, its advertisement included, because the `GET` is where git prints the reason (`remote: this node is draining …`); on the `POST` it prints only `RPC failed; HTTP 503`. In git's own form, not the JSON below, which git prints as nothing. A coding box's push under `/box/git/` is refused the same. |
 | `POST /fleet/restart/{node}`, `POST /fleet/drain/{node}`, `POST /fleet/stop/{node}` and `POST /fleet/start/{node}`, `PATCH /fleet/settings/{node}` and `POST /fleet/settings/{node}/keep`, and everything under `/auth/` | Served | An order to restart, or a change of its settings, is what brings a drained node back, and it needs a sign-in and a recent proof. In a company of one node there is no other to ask. |
+| The stop of [agents' email](#agents-email), `PUT /email/stop` | Served | It writes one record and starts nothing, and what waits to go out would leave as soon as the node is back. In a company of one node there is no other to ask. Its lift is `503` like every other write. |
 | Every `/operate/*` route, writes included | Served | The operate grant's holder runs the drain itself: a backup after it is the copy to roll back to, and the stop of every box ends what the drain does not wait for ([Operating an engine](../guides/operate.md)). |
 | Every `/webhooks/*` route, whatever its method | `503` | A delivery is new work, and one of the two `GET` landings acts: the GitHub App return seals a credential and writes a config revision, and an install arrival asks the reconcile loop for a pass. The Slack OAuth landing only renders a page and is refused with the rest, since a per-route carve-out is what refusing by default avoids. |
 | Every other write: `/config`, `/secrets`, `/setup`, `/backup`, the `/worklet/*` writes, `POST /operator/mcp`, `POST /operator/act/{tool}` | `503` | Each starts work or changes the company the drain is leaving. Refusing by default keeps a later write route from slipping through. `POST /secrets/reveal` rides with them although it changes nothing (it is a `POST` so the names travel in a body), and the CLI run asking it is told to try another node, as for a write. |
@@ -307,6 +308,9 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `GET` | `/fleet/time` | An instant on the fleet's time, which a command installing a harness login on this host stamps it with. Waits up to 20 s for this node's clock to be measured. **Takes `admin`** (see [The fleet's time](#the-fleets-time)) |
 | `GET` | `/feeds/dead-letters` | Every wake feed's dead letters (records no node could read in the hour each was handed back), by feed, each entry by the id a discard names and what its feed kept of the record, never its frame; a feed that could not be listed is named with its error. **Takes `admin`** (see [The wake feeds' dead letters](#the-wake-feeds-dead-letters)) |
 | `POST` | `/feeds/dead-letters/{id}/discard` | Give one entry's wake up for good, whichever feed's subject holds it. `?confirm=` repeats the id; an id no wake feed holds is `404 no_dead_letter`. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are) |
+| `GET` | `/email/status` | Whether the company's [agents have email](../concepts/email.md), every reason why not, the stop where somebody set one, and how each server stands. **Takes `admin`** (see [Agents' email](#agents-email)) |
+| `PUT` | `/email/stop` | Stop agents' email on every server at once, whatever the settings say: `{"reason": "..."}`. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are) |
+| `DELETE` | `/email/stop` | Lift that stop, at the version `If-Match` carries, which turns nothing on. **Takes `admin`** and a recent proof |
 | `GET` | `/integrations` | Every inbound surface, how it is wired, whether a signing secret is present, and what has arrived through it (see [below](#get-integrations)) |
 | `GET` | `/link-hosts` | Where the company's own apps live in a browser: one `{kind, url}` per configured GitHub, GitLab, Jira and Confluence and per module that hosts the company's code, and on a code host its `owners`. **Everybody's**: no repository, project, team, credential or health, and each `url` is reduced to scheme, host, port and path. `owners` are the organizations or top-level groups the company works in (GitHub's `provisioning.org`, GitLab's `provisioning.group`, the owner part of every repository or project the integration and the seats name, and the first part of each group or repository a module's settings name), lower case and sorted, never the repositories. The dashboard uses it for an app's mark beside a link, to link a bare `owner/repo#14`, and to read a bare `owner/repo` as a repository only under one of the owners. A Jira or Confluence on a cloud id with no `site_url` has no browser address and adds no row |
 | `GET` | `/advisor/access` | The change that grants an agent one access it asked for (`seat=` the agent's handle, `access=` the grant's key), built from the redacted company for that agent alone ([ADR-0118](../../adr/0118-an-agent-asks-for-access-as-one-grant-a-person-previews-and-sends.md)). **Takes `admin`**. Refused in its own words for a key the catalogue does not name, a grant the agent holds, or one it has nothing to add to |
@@ -780,7 +784,7 @@ admitted you: a caller who could never make the gesture is told what they lack.
 
 | Window | Setting (default) | What asks for it |
 |---|---|---|
-| `step_up` | `sign_in.step_up_seconds` (1 hour) | Every write under `/config*` (a [dry run](#dry-runs) excepted), `/setup`'s writes, `PUT`/`DELETE /secrets/{name}`, `POST /secrets/rekey` and revealing a value (`GET /secrets/{name}?reveal=true`, `POST /secrets/reveal`), the deployment's own controls (`POST /backup`, `POST /objects/migrate`, every `POST /worklet/retention*`, `POST /fleet/restart/{node}`, `/drain`, `/stop` and `/start`, `PATCH /fleet/settings/{node}` (a check excepted), `POST /fleet/settings/{node}/keep`, both `POST /fleet/broker/remove*` and `POST /feeds/dead-letters/{id}/discard`), the three purges (`POST /worklet/items/{key}/purge`, `POST /doclet/pages/{id}/purge`, `POST /artifacts/{id}/purge`), chat's three destructions (`POST /chatlet/channels/{channel_id}/erase` and `/prune`, `PUT /chatlet/channels/{channel_id}/retention`), and every `/iam` write: `POST /iam/people`, `PATCH /iam/people/{id}`, `DELETE /iam/people/{id}`, `POST /iam/invitations`, `DELETE /iam/invitations/{id}`, `POST /iam/people/{id}/mfa/reset`, `DELETE /iam/people/{id}/issuer-link`, `POST /iam/people/{id}/password-reset`, `POST /iam/credentials`, `DELETE /iam/credentials/{id}`, ending somebody else's sessions and `POST /iam/invalidate-all`; and your own `POST /auth/totp`, `POST /auth/totp/recovery`, `POST /auth/oidc/link` and `POST /auth/push` with `turned_on` |
+| `step_up` | `sign_in.step_up_seconds` (1 hour) | Every write under `/config*` (a [dry run](#dry-runs) excepted), `/setup`'s writes, `PUT`/`DELETE /secrets/{name}`, `POST /secrets/rekey` and revealing a value (`GET /secrets/{name}?reveal=true`, `POST /secrets/reveal`), the deployment's own controls (`POST /backup`, `POST /objects/migrate`, every `POST /worklet/retention*`, `POST /fleet/restart/{node}`, `/drain`, `/stop` and `/start`, `PATCH /fleet/settings/{node}` (a check excepted), `POST /fleet/settings/{node}/keep`, both `POST /fleet/broker/remove*` and `POST /feeds/dead-letters/{id}/discard`), `PUT` and `DELETE /email/stop`, the three purges (`POST /worklet/items/{key}/purge`, `POST /doclet/pages/{id}/purge`, `POST /artifacts/{id}/purge`), chat's three destructions (`POST /chatlet/channels/{channel_id}/erase` and `/prune`, `PUT /chatlet/channels/{channel_id}/retention`), and every `/iam` write: `POST /iam/people`, `PATCH /iam/people/{id}`, `DELETE /iam/people/{id}`, `POST /iam/invitations`, `DELETE /iam/invitations/{id}`, `POST /iam/people/{id}/mfa/reset`, `DELETE /iam/people/{id}/issuer-link`, `POST /iam/people/{id}/password-reset`, `POST /iam/credentials`, `DELETE /iam/credentials/{id}`, ending somebody else's sessions and `POST /iam/invalidate-all`; and your own `POST /auth/totp`, `POST /auth/totp/recovery`, `POST /auth/oidc/link` and `POST /auth/push` with `turned_on` |
 | none | | Every read (including `GET /worklet/retention/maintenance`, `GET /worklet/retention/reanchor`, `GET /feeds/dead-letters`); ending your own sessions (`DELETE /iam/people/{id}/sessions` naming yourself; an administrator ending somebody else's asks `step_up`); changing your own password (`POST /auth/password`), whose current password (and code, if you hold a second factor) is the proof; and every work, knowledge, artifact and chat verb but the three purges and chat's three destructions: the tools, `/operator/mcp`, `/operator/act` and the rest of the human write surface |
 
 A proof that is too old is **`403 step_up_required`**, the code the sign-in
@@ -3968,7 +3972,7 @@ or not it went through:
 
 | Event type | Written for |
 |---|---|
-| `operator_acted` | Every [operator tool](#operatormcp--your-own-assistant) call that is not a proven read and not a person's own bookkeeping (`own_record_marked`, below), on **all three** transports: a dashboard button (`/operator/act`), a person's own assistant (`/operator/mcp`) and a script on the [human write surface](#the-human-write-surface) (`/worklet`, `/doclet/pages`), whose verbs with no tool behind them are recorded too. A write Ask Crewlet sent after you approved it is recorded under the transport `assistant`, its credential `assist:<grant>`, with an `assistant` reference (`conversation_id`, `turn_id`, `grant_id`, `session`, `proposal_id`) and `conversation_id` beside it as a listing field. The [operate grant's](../guides/operate.md) drain, stop of every box and limits write are recorded under the transport `operate`, actor `operate`, `tool` `drain`, `stop_boxes` or `set_limits`, with the caller's `remote` address and, for a stop, the `count` of seats stopped |
+| `operator_acted` | Every [operator tool](#operatormcp--your-own-assistant) call that is not a proven read and not a person's own bookkeeping (`own_record_marked`, below), on **all three** transports: a dashboard button (`/operator/act`), a person's own assistant (`/operator/mcp`) and a script on the [human write surface](#the-human-write-surface) (`/worklet`, `/doclet/pages`), whose verbs with no tool behind them are recorded too, as the [stop of agents' email](#agents-email) and its lift are, `tool` `email.stop` and `email.resume`. A write Ask Crewlet sent after you approved it is recorded under the transport `assistant`, its credential `assist:<grant>`, with an `assistant` reference (`conversation_id`, `turn_id`, `grant_id`, `session`, `proposal_id`) and `conversation_id` beside it as a listing field. The [operate grant's](../guides/operate.md) drain, stop of every box and limits write are recorded under the transport `operate`, actor `operate`, `tool` `drain`, `stop_boxes` or `set_limits`, with the caller's `remote` address and, for a stop, the `count` of seats stopped |
 | `own_record_marked` | Every such call to a tool that keeps only the caller's OWN bookkeeping: `mark_chat_read`, `mark_inbox`, the code inbox's marks and `set_pins`, each taking no name. Same fields as `operator_acted`, under a type the activity feed leaves out ([stored, not in the activity feed](../guides/deployment.md#what-gets-stored-and-under-which-category)): reading one's rooms is not something the company did. A write to a person's record BY NAME (`PUT /worklet/people/{handle}/inbox` and `/pins`) is `operator_acted`, whoever's record it names |
 | `backup_requested` | Every [`POST /backup`](#post-backup) and `POST /operate/v1/backup` that began copying, finished or not, with the caller's `remote` address |
 | `node_ordered` | Every [`POST /fleet/restart/{node}`, `/drain`, `/stop` and `/start`](#restarting-and-draining-a-node) whose confirmation matched, and every [change of a node's settings](#changing-a-nodes-settings) but a check or one that changes nothing, refused ones included: the node told (`ordered_node`), the `action` (`change` for its settings, with the path of each in `settings` and never a value), its `mode`, `now` and `force`, the caller's `remote` address, and the `outcome`, with its `refusal`. `unknown` is a node that gave no answer |
@@ -4036,7 +4040,9 @@ prune missing its confirmation, reason or cutoff) changed nothing and
 is not recorded, except where the write surface refused it on its own authority
 decision, on a stored row it read before any tool ran (a remark
 somebody else wrote, an item's own project): that is `refused` like a tool's
-refusal, since "you may not" is a fact an audit is read for.
+refusal, since "you may not" is a fact an audit is read for. The
+[stop of agents' email](#agents-email) and its lift are recorded at every call, a
+malformed one too.
 A gesture with no tool behind it (a purge, a page's rename, trash and restore,
 a comment take-down, a remark rewritten, and [a chat erase, prune or
 horizon](#a-chat-erase-prune-or-horizon) under its verb: `chat.erase`,
@@ -4484,6 +4490,7 @@ REST route calls, so the two surfaces cannot diverge:
 | `advisor_snapshot` | `{range}` | `GET /advisor/snapshot`: the company's stats and charts over the range. **Takes `admin`** |
 | `advisor_capacity` | `{range}` | `GET /advisor/capacity`: the hours each model entry was out on its usage limit, per company day, with the seats it held. **Takes `admin`** |
 | `issue_reports` | `{}` | `GET /diagnostics/issue-reports`: Settings › Diagnostics. **Takes `admin`**. A store that cannot be read raises rather than answering an empty list |
+| `email_status` | `{}` | `GET /email/status`: whether the company's agents have email, why not, and how each server stands. **Takes `admin`**. Status records that cannot be read raise rather than answering a company without a server. See [below](#agents-email) |
 | `engine_errors` | `{}` | `GET /diagnostics/errors`: what the live nodes logged at error in the last hour, by name. **Takes `admin`**. Status records that cannot be read raise rather than answering an empty list |
 | `changes` | `{since, until}` | `GET /diagnostics/changes`: what changed under the company in the window, newest first. **Takes `admin`**. An event log that cannot be read raises rather than answering an empty list |
 | `diagnostics_insights` | `{}` | `GET /diagnostics/insights`: Settings › Diagnostics. **Takes `admin`**. A store that cannot be read raises rather than answering an empty list |
@@ -6566,7 +6573,11 @@ The gate is written **as the caller**: the eviction's `by` (`crewlet retention s
     {"domain": "advisor", "stream": "CREWLET_ADVISOR_LOG",
      "op_id": "01a0cd85-735a-7294-9d3e-38998abd698c.evict-node-4.evict.advisor:node-4",
      "outcome": "applied",
-     "position": {"stream": "CREWLET_ADVISOR_LOG", "generation": 0, "seq": 5140}}
+     "position": {"stream": "CREWLET_ADVISOR_LOG", "generation": 0, "seq": 5140}},
+    {"domain": "email", "stream": "CREWLET_EMAIL_LOG",
+     "op_id": "01a0cd85-735a-7294-9d3e-38998abd698c.evict-node-4.evict.email:node-4",
+     "outcome": "applied",
+     "position": {"stream": "CREWLET_EMAIL_LOG", "generation": 0, "seq": 7}}
   ]
 }
 ```
@@ -9473,7 +9484,7 @@ a cluster that does not answer.
       "config_boot_revision_id": "3f1c0f0e-8a52-4d3b-9d7e-2b6f3f0c9a41",
       "config_reported_at": "2026-09-23T08:14:02.118Z",
       "in_flight": 1, "draining": false, "started_at": "2026-09-23T08:01:57Z",
-      "posture": "serve", "appliers_ready": 13, "appliers_total": 13,
+      "posture": "serve", "appliers_ready": 14, "appliers_total": 14,
       "admin": "serve",
       "alarms": [{"kind": "backup_age", "since": "2026-09-23T08:10:02Z",
                   "title": "No recent backup", "person": "…"}],
@@ -10217,6 +10228,40 @@ All of it is the header the feed kept the entry under, read without the entry's 
 | `404` | `no_dead_letter` | No wake feed's subject holds the id: never an entry, one a replay, its expiry or another discard took first, an entry on another `dlq.` subject, or one kept so recently the listing's copy has not caught up (a repeated discard finds it) |
 | `503` | `unavailable` | A feed's subject could not be listed and no other holds the id, so nothing was discarded; or the broker did not answer the drop, which may have landed. A `Retry-After` where waiting may clear it; list the dead letters before asking again |
 | `500` | `dead_letter_discard_failed` | Anything else; list the dead letters before asking again |
+
+### Agents' email
+
+```
+GET    /email/status
+PUT    /email/stop      {"reason": "Maya wrote to the wrong customer"}
+DELETE /email/stop      If-Match: "7"
+```
+
+**`GET /email/status`** answers `{enabled, on, off, stop, nodes}`, `admin`'s (`fleet.read`'s class, with no recent proof):
+
+```json
+{
+  "enabled": false,
+  "on": false,
+  "off": [
+    {"why": "version", "said": "This version of Crewlet can't run email yet."},
+    {"why": "stopped", "said": "Email is stopped.", "do": "An administrator lifts the stop with `crewlet email resume`."}
+  ],
+  "stop": {"by": "jane.founder", "by_kind": "operator", "operator_id": "pat:0190b6d2-7c4e-7a55-9c3e-2f1d5a6b7c8d",
+           "reason": "Maya wrote to the wrong customer", "at": "2026-12-27T09:00:00Z", "version": 7},
+  "nodes": [{"node": "node-a", "said": true, "carries": 0, "state": "off", "tests": []}]
+}
+```
+
+- `enabled` is the switch in the settings the answering node runs, and `on` whether there is email at this moment. `off` holds every reason why not, each with what to do where something is to be done, `why` being `no_company`, `version`, `switch`, `settings` (one for each rule of the settings a stored revision breaks), `stopped`, `stop_unread`, `held` or `hold_unread`. What the node hasn't read yet is a reason, never a yes.
+- `stop` is the stop that stands, `null` for none, with the `version` that lifts it. It is read off the coordination store at each call, where `off` is what the answering node goes by, which can be a moment behind. A stop that a later Crewlet wrote in a shape this one can't read holds all the same: its `by` and `reason` are empty then.
+- `nodes` is every live node. `said` is `false` for one that has said nothing of email: it has just started, or its Crewlet knows nothing of it. `carries` is what the Crewlet there can do with the work an email starts, 0 being nothing, and `state` how its door stands: `off`, `shut` until every test says yes, or `open`; `since` and `address`, what it sends from, are left out where there is nothing to say. Each of `tests` is `{name, answer, said}`, `answer` one of `yes`, `no` and `cant_tell`, which neither opens a door nor shuts one.
+
+**`PUT /email/stop`** [stops email](../concepts/email.md#stopping-it-at-once) for the whole company and answers `{"stop": ..., "already": false}`, the version as its `ETag`. A `reason` of at most 500 characters is required (`400 invalid_body`). Where a stop stands already it changes nothing and answers that one with `already: true`, so asking again after a lost answer does no harm. `409 conflict` says that the stop which stood was lifted at this very moment and nothing was changed: ask again. A [draining](#during-a-drain) node takes it as well.
+
+**`DELETE /email/stop`** lifts the stop `If-Match` names by its version and answers `{"lifted": ...}`: `428 bad_if_match` without it, `412 version_moved` with the stop that stands where it is a later one, and `404 not_found` where none stands. Whether there is email then is what the settings say.
+
+Both are `email.stop`, decided as a write of the settings is (`admin`, at the `step_up` window), for a person or a machine token. An agent is refused, and so is Ask Crewlet, with anybody's approval too. They answer `503 unavailable` where the coordination store, which keeps the stop, doesn't answer. Each call, a refused one included, is one `operator_acted` in the audit log, as `email.stop` or `email.resume`, without the reason.
 
 ### `GET /executors`
 

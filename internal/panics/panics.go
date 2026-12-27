@@ -52,10 +52,13 @@ const (
 	// ScopeSessionTake is the scrub of a run's session as it is taken out of
 	// its box.
 	ScopeSessionTake Scope = "session_take"
+	// ScopeEmail is one step of an agent's email, in or out, or of what a mail server
+	// does by itself.
+	ScopeEmail Scope = "email"
 )
 
 var scopes = []Scope{ScopeTurn, ScopeToolCall, ScopePrefetch, ScopeSeat, ScopeQueue,
-	ScopeCoordination, ScopeCodeHook, ScopeRelay, ScopeAPI, ScopeSessionTake}
+	ScopeCoordination, ScopeCodeHook, ScopeRelay, ScopeAPI, ScopeSessionTake, ScopeEmail}
 
 // Scopes is every scope, in a fixed order.
 func Scopes() []Scope { return slices.Clone(scopes) }

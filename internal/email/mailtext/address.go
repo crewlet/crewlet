@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/mail"
 	"strings"
+
+	"golang.org/x/net/publicsuffix"
 )
 
 // How long an address may be, by RFC 5321: its domain, and all of it in a path.
@@ -113,6 +115,16 @@ func ParseDomain(text string) (string, error) {
 		return "", fmt.Errorf("%w: its domain is not one on the internet", ErrAddress)
 	}
 	return strings.ToLower(text), nil
+}
+
+// Registered is the domain that somebody registered to have domain below it, such as
+// example.co.uk for mail.example.co.uk. It is by the list at publicsuffix.org, and domain
+// itself where that has it. domain is in lower case, as [Address.Domain] is.
+func Registered(domain string) string {
+	if own, err := publicsuffix.EffectiveTLDPlusOne(domain); err == nil {
+		return own
+	}
+	return domain
 }
 
 // Named is an address on a header line, with the name that stands beside it.

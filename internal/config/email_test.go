@@ -49,7 +49,7 @@ func emailProblems(t *testing.T, doc string) []config.Problem {
 	company := parsed(t, doc)
 	problems := config.Problems(company.Validate())
 	at := slices.IndexFunc(problems, func(p config.Problem) bool { return strings.Contains(p.Message, notYet) })
-	if !company.Email.Enabled || config.EmailRuns {
+	if !company.Email.Enabled || config.EmailRuns() {
 		if at >= 0 {
 			t.Errorf("a document that has email off is refused for having it on: %+v", problems[at])
 		}
@@ -193,9 +193,9 @@ func TestEmailOnAsksForEverythingItRunsWith(t *testing.T) {
 
 // THIS VERSION REFUSES EMAIL ITSELF, AND NOTHING ELSE OF A COMPANY THAT HAS ALL OF IT,
 // after whatever else is wrong anywhere in the company, and says so wherever somebody
-// reads about the switch: the refusal's words for a person, the setting's own, the docs
-// and the package's doc. A revision that holds it all the same (a peer of another version
-// wrote it) runs without email.
+// reads about the switch: the refusal's words for a person, the setting's own, the docs,
+// an example answer among them, and the package's doc. A revision that holds it all the
+// same (a peer of another version wrote it) runs without email.
 //
 // Mutation: turn config's emailRuns on, and what still says that email can't run is
 // named here; or judge email before another part of the company.
@@ -207,8 +207,8 @@ func TestThisVersionRefusesToTurnEmailOn(t *testing.T) {
 	oneProblem(t, emailProblems(t, emailCompany+"assistant: {model: ghost}\n"), "assistant.model", "unknown_value",
 		`"ghost" is not a configured provider`)
 	company := parsed(t, emailCompany)
-	if company.EmailOn() != config.EmailRuns {
-		t.Errorf("email is on: %t, want %t", company.EmailOn(), config.EmailRuns)
+	if company.EmailOn() != config.EmailRuns() {
+		t.Errorf("email is on: %t, want %t", company.EmailOn(), config.EmailRuns())
 	}
 	if err := company.ValidateRunnable(); err != nil {
 		t.Errorf("a stored revision with email on is not applied, which stops every seat: %v", err)
@@ -222,7 +222,8 @@ func TestThisVersionRefusesToTurnEmailOn(t *testing.T) {
 		"the refusal's words for a person": said, "the setting's description": field.Tag.Get("desc"),
 	}
 	for _, page := range []string{
-		"docs/concepts/email.md", "docs/getting-started/configuration.md", "docs/index.md", "internal/email/email.go",
+		"docs/concepts/email.md", "docs/getting-started/configuration.md", "docs/reference/api-endpoints.md", "docs/index.md",
+		"internal/email/email.go",
 	} {
 		raw, err := os.ReadFile(filepath.Join(sourcetree.Root(t), filepath.FromSlash(page)))
 		if err != nil {
@@ -231,9 +232,11 @@ func TestThisVersionRefusesToTurnEmailOn(t *testing.T) {
 		// One line, since a sentence wraps where its page does, in Go behind slashes.
 		texts[page] = strings.Join(strings.Fields(strings.ReplaceAll(string(raw), "\n//", "\n")), " ")
 	}
+	// In the middle of a line too, so without its first letter and its full stop.
+	sentence := strings.TrimSuffix(config.EmailDoesNotRun, ".")[1:]
 	for where, text := range texts {
-		if says := strings.Contains(text, "his version of Crewlet can't run email yet"); says == config.EmailRuns {
-			t.Errorf("%s says that email can't run: %t, and it can: %t", where, says, config.EmailRuns)
+		if says := strings.Contains(text, sentence); says == config.EmailRuns() {
+			t.Errorf("%s says that email can't run: %t, and it can: %t", where, says, config.EmailRuns())
 		}
 	}
 	if parsed(t, "name: Acme").EmailOn() {
