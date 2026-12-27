@@ -3,6 +3,7 @@ package connection
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/call"
+	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
 )
 
@@ -25,52 +27,158 @@ type Stored = func(ctx context.Context, agent, place string) (any, bool, error)
 // named, stored or not, by making the module's check with it. asks is for one
 // that its program makes.
 func (c *Connection) Probe(agent string, read Lookup, asks Asks) setup.Probe {
-	party, half := c.party(agent)
 	return func(ctx context.Context, check setup.Check) (setup.Verdict, error) {
 		if !slices.ContainsFunc(tested(c.checked(agent)), func(s *module.Setting) bool { return s.Name == check.Field }) {
 			return setup.Verdict{}, setup.NotCheckable(c.Name, check.Field)
 		}
-		typedIn := func(_ context.Context, agent, place string) (any, bool, error) {
-			setting, _ := c.Module.Find(place)
-			if setting == nil || !strings.HasPrefix(place, half) {
-				v, ok := c.stored(read, agent, place)
-				return v, ok, nil
-			}
-			v := check.Value(setting.Name)
-			if v == "" || setting.Kind == module.SettingSecret {
-				return v, v != "", nil
-			}
-			answer, ok := resolved(typed(setting, v), read)
-			return answer, ok, nil
-		}
-		sender, err := call.New(call.Options{Definition: c.Module, Connection: c.Name, Stored: typedIn})
-		if err != nil {
-			return setup.Verdict{}, err
-		}
-		if party.Check.Asks() {
-			asker, fault := asks(c, sender, typedIn)
-			if fault != nil {
-				return setup.Verdict{}, fault
-			}
-			if agent != "" {
-				return c.triedAs(asker.Accounts(ctx, []ask.Member{{Agent: ask.Agent{Handle: agent}, On: true}}))
-			}
-			return c.tried(asker.Company(ctx, nil))
-		}
-		answer, err := sender.Send(ctx, &party.Check.Request, call.For{Agent: agent})
-		if err != nil {
-			return c.verdict(half, err)
-		}
-		var facts []setup.Detail
-		if of := party.Check.Account; of != nil && !of.Name.IsZero() {
-			who, _ := of.Name.First(answer.Doc)
-			facts = append(facts, setup.Fact{Label: "Signs in as", Value: who})
-		}
-		if ends, ok := expiry(party.Check, answer, time.Now()); ok {
-			facts = append(facts, setup.Expiry(ends, time.Now())...)
-		}
-		return setup.Works("Works. "+c.Module.Title+" accepts it.", facts...), nil
+		return c.try(ctx, agent, check.Value, read, asks)
 	}
+}
+
+// Vet is what the vendor makes of what a person pasted for agent to sign in with,
+// asked before any of it is kept, and the setting it is about. value is each setting's,
+// pasted or stored.
+//
+// WHAT IS REFUSED IS NOT KEPT, since what is kept goes into the agent's box, whatever
+// the next sync finds out about it. It is "" where there is nothing to ask: nothing
+// pasted signs the agent in, or it still lacks a part, and has nothing of the
+// connection's in its box until that is there.
+func (c *Connection) Vet(
+	ctx context.Context, agent string, pasted map[string]string, value func(string) string, read Lookup, asks Asks,
+) (string, setup.Verdict, error) {
+	of := vendor{c}
+	field := ""
+	for _, s := range of.provedBy() {
+		if pasted[s.Name] != "" {
+			field = s.Name
+		}
+	}
+	if field == "" || len(of.forAgents().Unanswered(c.typedIn(value, read))) > 0 {
+		return "", setup.Verdict{}, nil
+	}
+	verdict, err := c.try(ctx, agent, value, read, asks)
+	return field, verdict, err
+}
+
+// typedIn is an agent's answers as value has them.
+func (c *Connection) typedIn(value func(string) string, read Lookup) map[string]any {
+	out := map[string]any{}
+	settings := vendor{c}.forAgents().Settings
+	for i := range settings {
+		s := &settings[i]
+		v := value(s.Name)
+		switch {
+		case v == "":
+		case s.Kind == module.SettingSecret:
+			out[s.Name] = v
+		default:
+			if answer, ok := resolved(typed(s, v), read); ok {
+				out[s.Name] = answer
+			}
+		}
+	}
+	return out
+}
+
+// signsInAs is who signs in with what value has for agent already, "" for nobody: another
+// agent, or the company itself. A key they only share a part of, such as an account's
+// beside a user's own, is no one's alone.
+func (c *Connection) signsInAs(agent string, value func(string) string, read Lookup) string {
+	mine := map[string]string{}
+	for _, s := range (vendor{c}).provedBy() {
+		if v := value(s.Name); v != "" {
+			mine[s.Name] = v
+		}
+	}
+	if len(mine) == 0 {
+		return ""
+	}
+	company := map[string]bool{}
+	for _, s := range c.Module.Company.Settings {
+		if v, ok := c.stored(read, "", "company."+s.Name); ok && s.Kind == module.SettingSecret {
+			text, _ := v.(string)
+			company[text] = true
+		}
+	}
+	companys := true
+	for _, v := range mine {
+		companys = companys && company[v]
+	}
+	if companys {
+		return "the company's own setup"
+	}
+	agents := c.agents()
+	for _, other := range slices.Sorted(maps.Keys(agents)) {
+		same := other != agent
+		for name, v := range mine {
+			theirs, _ := c.stored(read, other, "agent."+name)
+			same = same && theirs == v
+		}
+		if same {
+			return agents[other].name
+		}
+	}
+	return ""
+}
+
+// try makes the check of agent's form, or of the company's, with what value has.
+func (c *Connection) try(ctx context.Context, agent string, value func(string) string, read Lookup, asks Asks) (setup.Verdict, error) {
+	party, half := c.party(agent)
+	if agent != "" {
+		if who := c.signsInAs(agent, value, read); who != "" {
+			return setup.Refused("This is what "+who+" signs in to "+c.Module.Title+" with.",
+				setup.Warning{Action: "Paste what an account of its own signs in with."}), nil
+		}
+	}
+	typedIn := func(_ context.Context, agent, place string) (any, bool, error) {
+		setting, _ := c.Module.Find(place)
+		if setting == nil || !strings.HasPrefix(place, half) {
+			v, ok := c.stored(read, agent, place)
+			return v, ok, nil
+		}
+		v := value(setting.Name)
+		if v == "" || setting.Kind == module.SettingSecret {
+			return v, v != "", nil
+		}
+		answer, ok := resolved(typed(setting, v), read)
+		return answer, ok, nil
+	}
+	sender, err := call.New(call.Options{Definition: c.Module, Connection: c.Name, Stored: typedIn})
+	if err != nil {
+		return setup.Verdict{}, err
+	}
+	who := c.agents()[agent]
+	if party.Check.Asks() {
+		asker, fault := asks(c, sender, typedIn)
+		if fault != nil {
+			return setup.Verdict{}, fault
+		}
+		if agent != "" {
+			member := ask.Member{Agent: ask.Agent{Handle: agent, Name: who.name}, On: true, Access: accessOf(who.want)}
+			all, no := asker.Accounts(ctx, []ask.Member{member})
+			return c.triedAs(all[agent], no, who.want)
+		}
+		return c.tried(asker.Company(ctx, nil))
+	}
+	answer, err := sender.Send(ctx, &party.Check.Request, call.For{Agent: agent})
+	if err != nil {
+		return c.verdict(half, err)
+	}
+	if !party.Check.Level.IsZero() {
+		held, _ := c.Module.Agent.Access.Held(party.Check.Level.Values(answer.Doc))
+		if no, other := c.other(seataccess.Desired{Level: held.Value}, who.want); other {
+			return no, nil
+		}
+	}
+	var facts []setup.Detail
+	if of := party.Check.Account; of != nil && !of.Name.IsZero() {
+		name, _ := of.Name.First(answer.Doc)
+		facts = append(facts, setup.Fact{Label: "Signs in as", Value: name})
+	}
+	if ends, ok := expiry(party.Check, answer, time.Now()); ok {
+		facts = append(facts, setup.Expiry(ends, time.Now())...)
+	}
+	return setup.Works("Works. "+c.Module.Title+" accepts it.", facts...), nil
 }
 
 // verdict is what a check that was not answered with a yes says to the person

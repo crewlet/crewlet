@@ -2141,6 +2141,10 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 		return
 	}
 
+	if !s.vetted(w, r, state, req.Seat, values, against) {
+		return
+	}
+
 	// The site, where the organization knows it and the submission does not.
 	// Config refuses Jira and Confluence with neither url nor cloud_id, and the
 	// discovering pass only fills an existing block, so a blank connect would be
