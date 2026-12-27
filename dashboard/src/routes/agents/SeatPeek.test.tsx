@@ -370,6 +370,19 @@ test("the state card names the turn on the task and the round", async () => {
   expect(screen.getByText(/serving now: claude-sonnet-5/)).toBeTruthy();
 });
 
+// ANOTHER TRACKER'S ITEM HAS NO TURNS TO COUNT: asked by its key, Worklet would
+// number the turn on a task of its own. Mutation: ask by the key, and this fails.
+test("the state card counts no turns on another tracker's item", async () => {
+  const swe = structuredClone(SWE);
+  const ref = { backend: "jira", id: "10042", key: "ENG-412", project: "ENG" };
+  swe.turns![0]!.work_item = ref;
+  swe.live_calls![0]!.work_item = ref;
+  const { params } = await mount(OPERATOR, { agents: [swe] });
+  expect(screen.getByText(/Executing ENG-412/)).toBeTruthy();
+  expect(screen.getByText("round 7 of 25")).toBeTruthy();
+  expect(params["work_item_turns"]).toBeUndefined();
+});
+
 // THE CHART TO THE TURN IN TWO PRESSES: the card opens this peek, and its state
 // card watches the running turn — its Transcript, the phase it is on open. A
 // seat that is not working has no such link, and neither has one whose turn

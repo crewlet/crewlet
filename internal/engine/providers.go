@@ -90,20 +90,20 @@
 //
 // # Seat credentials issued at use
 //
-// Some integrations issue an agent's hour-long credential when a seat's value
-// names it, renewed in tool servers and token files (issued.go; ADR-0058),
-// through the [Engine.seatIssuers] registry, never a kind. Only the seat's own
-// resolution answers it ([seatToken]), so an identity stays with its agent by
-// construction. Unissuable it is waiting, a cached refusal, or absent; an
-// executor run is never refused for it (`sandbox_env_unresolved`).
+// An integration, or a connected module's vendor, may issue an agent a credential
+// for a while when a seat's value names it, renewed in tool servers and token files
+// (issued.go, moduletoken.go; ADR-0058), through the [Engine.seatIssuers] registry,
+// never a kind. Only the seat's own resolution answers it ([seatToken]). Unissuable
+// it is waiting, a cached refusal, or absent; an executor run is never refused for
+// it (`sandbox_env_unresolved`).
 //
 // # Token files in a running box
 //
-// A run outlives its token, so a setup file wholly `${VAR}` is REPLACED whole
-// on renewal ([sandbox.Sandbox.WriteFile]), by the waiter that polls the box
-// (ADR-0065) and before a kept box's job starts. It is read back, not
-// remembered. A token is RECORDED before it is written
-// ([sandbox.Coordinator.RecordHanded]) so captures are scrubbed of it.
+// A run outlives its token, so a setup file wholly `${VAR}`, or an integration's
+// with one in it, is REPLACED whole on renewal, by the waiter that polls the box
+// (ADR-0065) and before a kept box's job starts. It is read back, not remembered. A
+// token is RECORDED before it is written ([sandbox.Coordinator.RecordHanded]) so
+// captures are scrubbed of it.
 //
 // # A running executor's session, saved as it works
 //

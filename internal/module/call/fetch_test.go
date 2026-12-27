@@ -92,8 +92,9 @@ func TestACredentialsEndIsWhatTheAnswerSays(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, h := range b.fetches.held {
-			if !h.until.Equal(b.clock.Now().Add(want)) {
-				t.Errorf("a credential answered with %q is used until %s, want %s from now", expires, h.until, want)
+			until := b.clock.Now().Add(want)
+			if !h.credential.serves(until.Add(-time.Nanosecond), aRequest) || h.credential.serves(until, aRequest) {
+				t.Errorf("a credential answered with %q ends at %s, want it used for %s from now", expires, h.credential.Ends, want)
 			}
 		}
 		if len(b.fetches.held) != 1 || len(b.fetches.turns) != 0 {
@@ -141,14 +142,14 @@ func TestALateNoLeavesTheNextCredentialAlone(t *testing.T) {
 	var f fetches
 	key := fetchKey{agent: "ada", place: "agent.access"}
 	now := time.Now()
-	f.put(key, fetched{value: "new", until: now.Add(time.Hour)})
-	f.drop([]fetch{{key: key, value: "old"}})
-	if h, ok := f.get(key, now); !ok || h.value != "new" {
-		t.Errorf("a no for the last credential left %+v, %t", h, ok)
+	f.put(key, Credential{Text: "new", From: now, Ends: now.Add(time.Hour)})
+	f.drop(map[string]fetch{key.place: {key: key, text: "old"}})
+	if held, ok, err := f.get(key, now, use{needs: aRequest}); !ok || held.Text != "new" || err != nil {
+		t.Errorf("a no for the last credential left %+v, %t, %v", held, ok, err)
 	}
-	f.drop([]fetch{{key: key, value: "new"}})
-	if h, ok := f.get(key, now); ok {
-		t.Errorf("the credential refused is still held: %+v", h)
+	f.drop(map[string]fetch{key.place: {key: key, text: "new"}})
+	if held, ok, err := f.get(key, now, use{needs: aRequest}); ok {
+		t.Errorf("the credential refused is still held: %+v, %v", held, err)
 	}
 }
 

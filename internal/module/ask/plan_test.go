@@ -121,6 +121,22 @@ func TestAProgramRefusesACallBeforeAnybodyIsAsked(t *testing.T) {
 	}
 }
 
+// A CALL THAT COMES TO MORE THAN ITS TOOL ASKS FOR IS REFUSED, and the program is not at
+// fault: what a call comes to can depend on what is there. Whoever reads a refusal reads it.
+func TestACallAboveItsToolIsRefused(t *testing.T) {
+	b := newBudget(t, growth.ClassPublic)
+	p, err := b.plan(t, json.RawMessage(whole))
+	if above, ok := errors.AsType[*Above](err); !ok || p != nil || *above != (Above{Class: growth.ClassSpend, Most: growth.ClassPublic}) {
+		t.Fatalf("it says %v, %v", p, err)
+	}
+	if no, ok := errors.AsType[*Refused](err); !ok || no.Said != "This call is spend, and its tool asks an administrator for public at most." {
+		t.Errorf("it is refused with %v", no)
+	}
+	if run, ok := errors.AsType[*host.RunError](err); ok {
+		t.Errorf("it is the program's fault: %v", run)
+	}
+}
+
 // A PLAN SOMEBODY CAN ALLOW SAYS WHAT IT IS, and what can't be read, or could not be sent,
 // is no plan. The author of the program is told what is missing.
 func TestAPlanNobodyCouldAllowIsNone(t *testing.T) {
@@ -132,7 +148,6 @@ func TestAPlanNobodyCouldAllowIsNone(t *testing.T) {
 		"no class":              {map[string]any{"class": nil}, `has the class "", and a plan's is "operate", "public", "spend" or "admin"`},
 		"a class of its own":    {map[string]any{"class": "fun"}, `has the class "fun"`},
 		"one that only reads":   {map[string]any{"class": "read"}, `has the class "read"`},
-		"more than it may ask":  {map[string]any{"class": "admin"}, "the file says that budget asks for spend at most"},
 		"no word of what":       {map[string]any{"to": " . "}, "does not say what the call does"},
 		"nothing that changes":  {map[string]any{"changes": nil}, "does not say what changes"},
 		"an empty change":       {map[string]any{"changes": []any{map[string]any{}}}, "has a change that says nothing"},

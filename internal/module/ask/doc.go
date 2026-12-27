@@ -41,7 +41,9 @@
 // the program only looks and answers a [Plan]: every word they read of the change, and
 // the requests that make it, which the engine sends once they are allowed
 // (internal/module/plan). So a plan can be made again, for whoever opens the call and
-// twice after the yes, and must come out the same while nothing has changed.
+// twice after the yes, and must come out the same while nothing has changed. A call that
+// comes to more than the file has its tool ask for is refused, whoever would allow it
+// ([Above]).
 //
 // NO ANSWER SHOWS IT A SECRET of the company's, or of an agent the question is about,
 // not even where the vendor sends one back: [call.Withheld] stands in its place. So a

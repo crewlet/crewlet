@@ -507,7 +507,7 @@ test("a call held for approval is answered on the server's overview, and its tab
   expect(screen.getByRole("tab", { name: /1 waiting for approval/ })).toBeDefined();
   expect(screen.getByText("Waiting for your approval")).toBeDefined();
   expect(screen.getByText("linear_delete_issue")).toBeDefined();
-  expect(screen.getByText("ENG-12")).toBeDefined();
+  expect(screen.getByRole("link", { name: "ENG-12" }).getAttribute("href")).toBe("#/worklet/t-12");
   fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
   await afterMicrotasks();
   expect(answerHeldCall).toHaveBeenCalledWith(LINEAR_APPROVAL.id, "once");

@@ -238,22 +238,31 @@ func TestThePermissionsOfEachLevelAgree(t *testing.T) {
 // ONLY WHAT A PERSON PASTED FOR THE AGENT IS ENDED, by a request that says which.
 func TestWhatIsEndedIsTheAgentsOwn(t *testing.T) {
 	t.Parallel()
-	const revoke = "  revoke: {post: \"{company.url}/api/tokens/end\", as: ending}\n"
+	const (
+		revoke = "  revoke: {post: \"{company.url}/api/tokens/end\", as: ending}\n"
+		pasted = "    token: {kind: secret, label: Personal token}\n"
+		issued = "issued: {post: \"{company.url}/api/keys\", as: agent, lasts: 15m"
+	)
 	good := strings.Replace(moduletest.Desk, "\nauth:\n", "\n"+revoke+"auth:\n  ending: {form: {token: \"{agent.token}\"}}\n", 1)
 	if d, err := module.Parse([]byte(good)); err != nil || !d.Revokes() {
 		t.Fatalf("it is read as one that ends nothing: %v", err)
 	}
 	for name, c := range map[string]struct{ was, is, want string }{
-		"one that only reads":    {"tokens/end\", as", "tokens/end\", writes: false, as", "agent.revoke only reads, and ends nothing"},
-		"signed by the company":  {"as: ending}", "as: company}", "signs with no secret of the agent's"},
-		"signed by nobody":       {"as: ending}", "as: nobody}", "signs with no secret of the agent's"},
-		"a setting of that name": {"    token: {kind: secret, label: Personal token}\n", "    token: {kind: secret, label: Personal token}\n    retired: {kind: secret, label: Old}\n", "choose another name"},
-		"what the engine made": {"    token: {kind: secret, label: Personal token}\n",
-			"    token: {kind: secret, label: Personal token}\n  keeps:\n    hook: {secret: true, make: token}\n", "only what a person pasted is ended"},
+		"one that only reads":      {"tokens/end\", as", "tokens/end\", writes: false, as", "agent.revoke only reads, and ends nothing"},
+		"signed by the company":    {"as: ending}", "as: company}", "signs with no secret of the agent's"},
+		"signed by nobody":         {"as: ending}", "as: nobody}", "signs with no secret of the agent's"},
+		"a setting of that name":   {pasted, pasted + "    retired: {kind: secret, label: Old}\n", "choose another name"},
+		"what the engine made":     {pasted, pasted + "  keeps:\n    hook: {secret: true, make: token}\n", "only what a person pasted is ended"},
+		"what the vendor issued":   {pasted, pasted + "  keeps:\n    hook: {secret: true, " + issued + ", value: key}}\n", "only what a person pasted is ended"},
+		"a part of what it issued": {pasted, pasted + "  keeps:\n    hook: {secret: true, " + issued + ", parts: {key: key}}}\n", "only what a person pasted is ended"},
 	} {
 		file := strings.Replace(good, c.was, c.is, 1)
-		if name == "what the engine made" {
-			file = strings.Replace(file, `ending: {form: {token: "{agent.token}"}}`, `ending: {form: {token: "{agent.token}", hook: "{agent.hook}"}}`, 1)
+		if strings.Contains(c.is, "hook:") {
+			hook := "{agent.hook}"
+			if strings.Contains(c.is, "parts:") {
+				hook = "{agent.hook.key}"
+			}
+			file = strings.Replace(file, `ending: {form: {token: "{agent.token}"}}`, `ending: {form: {token: "{agent.token}", hook: "`+hook+`"}}`, 1)
 		}
 		if _, err := module.Parse([]byte(file)); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: refused with %v, want %q", name, err, c.want)
