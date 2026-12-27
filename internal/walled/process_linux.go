@@ -72,8 +72,8 @@ type Process struct {
 	cmd  *exec.Cmd
 	line *Channel // its standard input: closed at either end, it is over
 	said beginning
-	cpu  time.Duration
-	open atomic.Int64 // its channels
+	cpu  time.Duration // what the kernel ends it after, where it does
+	open atomic.Int64  // its channels
 
 	mu  sync.Mutex
 	why error // why its engine ended it, nil while it has not
@@ -109,7 +109,7 @@ func (on terms) start(ctx context.Context, c Command) (*Process, error) {
 	}
 	s := settings{memory: c.Memory, cpus: min(processors, runtime.GOMAXPROCS(0))}
 	cmd := exec.CommandContext(ctx, sandbox.SelfExe(), append([]string{c.Name}, s.args()...)...) //nolint:gosec // this binary
-	p := &Process{terms: on, cmd: cmd, line: newChannel(mine), cpu: c.CPU,
+	p := &Process{terms: on, cmd: cmd, line: newChannel(mine),
 		ending: make(chan struct{}), done: make(chan struct{})}
 	cmd.Args[0], cmd.Env, cmd.Dir = "crewlet", environment, "/"
 	cmd.Stdin, cmd.Stderr, cmd.WaitDelay = its, &p.said, on.settling
@@ -235,6 +235,7 @@ func (p *Process) limit(c Command) error {
 		if err := unix.Prlimit(pid, unix.RLIMIT_CPU, &unix.Rlimit{Cur: seconds, Max: seconds}, nil); err != nil {
 			return fmt.Errorf("holding process %d to its time of computing: %w", pid, err)
 		}
+		p.cpu = time.Duration(seconds) * time.Second //nolint:gosec // it was one a moment ago
 	}
 	var was unix.Rlimit
 	if err := unix.Prlimit(pid, unix.RLIMIT_NOFILE, nil, &was); err != nil {
@@ -304,6 +305,8 @@ func (p *Process) reap(ctx context.Context) error {
 	case strings.HasPrefix(said, "panic: "):
 		// First, since what follows can be a stranger's.
 		return &EndError{Reason: Crashed, Why: "a Go panic"}
+	case strings.Contains(said, "pthread_create failed"):
+		return &EndError{Reason: OutOfThreads}
 	case OutOfMemory(said):
 		return &EndError{Reason: OutOfRoom}
 	case strings.HasPrefix(said, "fatal error: "):

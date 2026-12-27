@@ -130,6 +130,16 @@ func init() {
 			}
 			select {}
 		},
+		// For longer than a second, which is less than the two that the kernel then gives it.
+		"compute a little": func(ctx context.Context, ch *Channel, _ *net.TCPConn) {
+			for spent := (unix.Timespec{}); spent.Nano() < 1100*time.Millisecond.Nanoseconds(); {
+				if err := unix.ClockGettime(unix.CLOCK_PROCESS_CPUTIME_ID, &spent); err != nil {
+					panic(err)
+				}
+			}
+			_ = ch.Send(ctx, note{})
+			<-ctx.Done()
+		},
 		// A stream sent back as it comes, and one that nobody asked for.
 		"mirror": func(ctx context.Context, ch *Channel, _ *net.TCPConn) {
 			back, to := io.Pipe()
@@ -420,7 +430,8 @@ func TestAProcessThatLiesIsEnded(t *testing.T) {
 	}
 }
 
-// HOW A PROCESS ENDED IS TOLD BY ITS KIND, and never with its words.
+// HOW A PROCESS ENDED IS TOLD BY ITS KIND, and never with its words. What this machine did to it
+// is not told as a fault of its job, whose email would be refused for that.
 func TestHowAProcessEnded(t *testing.T) {
 	for what, want := range map[string]EndError{
 		"panic":        {Crashed, "a Go panic"},
@@ -428,19 +439,26 @@ func TestHowAProcessEnded(t *testing.T) {
 		"leave":        {Crashed, "it left without being told to"},
 		"leave badly":  {Crashed, "exit status 3"},
 		"take memory":  {OutOfRoom, ""},
-		"take threads": {OutOfRoom, ""},
+		"take threads": {OutOfThreads, ""},
 		"compute":      {OutOfTime, ""},
 		"kill itself":  {Killed, ""},
-		"nothing":      {Killed, ""}, // by this case
+		// These two by this case.
+		"nothing":          {Killed, ""},
+		"compute a little": {Killed, ""},
 	} {
 		t.Run(what, func(t *testing.T) {
 			c := Command{}
-			if what == "compute" {
+			if strings.HasPrefix(what, "compute") {
 				c.CPU = time.Second
 			}
 			p := begun(t, "many", c)
 			ch := doing(t, p, what, nil)
-			if what == "nothing" {
+			if what == "compute a little" {
+				if err := ch.Receive(t.Context(), &note{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if want.Reason == Killed && what != "kill itself" {
 				if err := unix.Kill(p.cmd.Process.Pid, unix.SIGKILL); err != nil {
 					t.Fatal(err)
 				}

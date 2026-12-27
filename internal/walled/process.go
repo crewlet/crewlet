@@ -47,6 +47,10 @@ const (
 	Crashed Reason = "crashed"
 	// OutOfRoom is one that asked for more than [Command.Memory].
 	OutOfRoom Reason = "out_of_room"
+	// OutOfThreads is one that was refused a thread: for want of its own memory, or because
+	// this machine, the engine's user or its container has none left. The words are the
+	// same, so IT SAYS NOTHING OF THE JOB.
+	OutOfThreads Reason = "out_of_threads"
 	// OutOfTime is one that computed for longer than [Command.CPU].
 	OutOfTime Reason = "out_of_time"
 	// BrokeRules is one its engine ended for what it said.
@@ -59,7 +63,7 @@ const (
 // Valid is whether r is one of the reasons there are.
 func (r Reason) Valid() bool {
 	switch r {
-	case Crashed, OutOfRoom, OutOfTime, BrokeRules, Killed:
+	case Crashed, OutOfRoom, OutOfThreads, OutOfTime, BrokeRules, Killed:
 		return true
 	}
 	return false
@@ -77,6 +81,8 @@ func (e *EndError) Error() string {
 	switch e.Reason {
 	case OutOfRoom:
 		return "the process took more memory than it may have"
+	case OutOfThreads:
+		return "the process was refused a thread, for want of its own memory or because this machine has none left"
 	case OutOfTime:
 		return "the process computed for longer than it may"
 	case BrokeRules:
