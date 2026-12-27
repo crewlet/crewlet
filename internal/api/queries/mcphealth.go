@@ -290,11 +290,6 @@ func bindingOf(company *config.Company, server *config.MCPServer) *MCPBinding {
 	for _, k := range bound {
 		out.Keys = append(out.Keys, MCPBoundKey{Field: k.Field, Key: k.Key})
 	}
-	if company != nil {
-		for _, k := range company.HandedOrgKeys(server) {
-			out.Keys = append(out.Keys, MCPBoundKey{Field: k.Field, Key: k.Key})
-		}
-	}
 	return out
 }
 

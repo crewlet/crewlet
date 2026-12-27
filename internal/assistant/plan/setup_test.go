@@ -12,8 +12,8 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/atlassian"
+	"github.com/crewlet/crewlet/internal/cloudflare"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/digitalocean"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlab"
@@ -127,27 +127,25 @@ func TestAStepMovesOnlyWithTheSetupOrThePerson(t *testing.T) {
 // this fails.
 func TestACredentialIsAHandOffAndCarriesNoValue(t *testing.T) {
 	t.Parallel()
-	reqs := datadog.Requirements(nil, nil)
+	const secret = "cloudflare-token-not-real"
+	reqs := cloudflare.Requirements(nil, nil)
 	for i := range reqs {
-		if reqs[i].Field == "api_key" {
-			reqs[i].Present, reqs[i].Stored = true, "dd-secret-value"
+		if reqs[i].Field == "api_token" {
+			reqs[i].Present, reqs[i].Stored = true, secret
 		}
 	}
-	card := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "datadog", Requirements: reqs,
-		Prepare: datadog.Guide().Prepare}})
-	for _, id := range []string{"api_key", "app_key"} {
-		s, ok := plan.Step(card, id)
-		if !ok || s.Kind != wire.PlanHandOff || s.Value != "" || len(s.Copy) != 0 {
-			t.Errorf("%s = %+v, want a hand-off with no value", id, s)
-		}
+	card := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "cloudflare", Requirements: reqs,
+		Prepare: cloudflare.Guide().Prepare}})
+	s, ok := plan.Step(card, "api_token")
+	if !ok || s.Kind != wire.PlanHandOff || s.Value != "" || len(s.Copy) != 0 || s.State != wire.PlanDone {
+		t.Errorf("a saved token = %+v, want a hand-off that is done, with no value", s)
 	}
-	if s, _ := plan.Step(card, "api_key"); s.State != wire.PlanDone {
-		t.Errorf("a saved key is %s, want done", s.State)
+	missing := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "gitlab", Requirements: gitlab.Requirements(nil, nil),
+		Prepare: gitlab.Guide().Prepare}})
+	if url, _ := plan.Step(missing, "url"); url.Kind != wire.PlanChangeStep || url.Value != "https://gitlab.com" {
+		t.Errorf("the address = %+v, want a form step proposing the default", url)
 	}
-	if site, _ := plan.Step(card, "site"); site.Kind != wire.PlanChangeStep || site.Value != datadog.DefaultSite {
-		t.Errorf("the site = %+v, want a form step proposing the default", site)
-	}
-	if strings.Contains(plan.Said(card), "dd-secret-value") {
+	if strings.Contains(plan.Said(card), secret) {
 		t.Error("the model's words carry the credential")
 	}
 }
@@ -175,12 +173,11 @@ func TestTheLiveSetupOutranksAStoredCheck(t *testing.T) {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}
 
-	dd := datadog.Requirements(nil, nil)
-	ddPlan := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "datadog", Requirements: dd,
-		Prepare: datadog.Guide().Prepare}, State: assistantdomain.PlanState{Checks: map[string]wire.PlanCheck{
-		"api_key": {Outcome: wire.PlanCheckDone}}}})
-	if s, _ := plan.Step(ddPlan, "api_key"); s.State == wire.PlanDone {
-		t.Error("a key checked done and since removed reads done")
+	removed := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "cloudflare", Requirements: cloudflare.Requirements(nil, nil),
+		Prepare: cloudflare.Guide().Prepare}, State: assistantdomain.PlanState{Checks: map[string]wire.PlanCheck{
+		"api_token": {Outcome: wire.PlanCheckDone}}}})
+	if s, _ := plan.Step(removed, "api_token"); s.State == wire.PlanDone {
+		t.Error("a token checked done and since removed reads done")
 	}
 }
 
@@ -357,8 +354,6 @@ func TestEveryVendorStepOfAPlanOpensTheCompanysOwnPage(t *testing.T) {
 		values outside.Values
 		want   string
 	}{
-		{"datadog", datadog.Guide().Prepare, outside.Values{"site": {"us5.datadoghq.com"}},
-			"https://us5.datadoghq.com/organization-settings/api-keys"},
 		{"gitlab", gitlab.Guide().Prepare, outside.Values{}, outside.GitLabLegacyToken},
 		{"digitalocean", digitalocean.Guide().Prepare, outside.Values{},
 			"https://cloud.digitalocean.com/account/api/tokens/new"},

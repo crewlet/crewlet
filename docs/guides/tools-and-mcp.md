@@ -1369,7 +1369,7 @@ mcp_servers:
   agents, and an executor box's `sandbox.mcp.servers` entry for a server the
   seat is not granted. A server turned off is held to the same rule, since it
   keeps its grant for when it is turned back on. The blocks the engine reads by
-  their own name (`github`, `gitlab`, `datadog`, `atlassian`, `jira`,
+  their own name (`github`, `gitlab`, `atlassian`, `jira`,
   `confluence`) are the engine's as well as a server's, and are not held to it.
 - **A grant names only what the company holds**: a unit key that is no unit's,
   a handle that is no seat's or is a person's (a person runs no tools), a name
@@ -1731,7 +1731,7 @@ vendor you follow closely) can have each change accepted as it is listed, with
 
 ```yaml
 mcp_servers:
-  - name: datadog
+  - name: tickets
     transport: http
     url: https://mcp.example.com/mcp
     tools:
@@ -1925,8 +1925,7 @@ revision.
 `?dry_run=true` check) it is refused with the list of every field that names
 the server, each located where it is written; sent with `"clear": true` it
 removes the server and clears all of them. An `mcp_env` block the engine reads
-for an integration under the same name (`github`, `gitlab`, `datadog`,
-`atlassian`, `jira`, `confluence`) stays, since the integration still reads it.
+for an integration under the same name (`github`, `gitlab`, `atlassian`, `jira`, `confluence`) stays, since the integration still reads it.
 
 The values a server and its blocks read are `${VAR}` references into the
 credential store. Once it is gone some are read by nothing, and the dry run
@@ -2029,7 +2028,7 @@ Adding a server starts from the **curated catalogue**: the MCP servers this buil
 | Entry | Server | Sign-in |
 |---|---|---|
 | `github` | GitHub's remote server | the GitHub integration (each agent's own app token), or a token header |
-| `datadog` | Datadog's remote server, at your site's address | the Datadog integration, OAuth, or the `DD_API_KEY` and `DD_APPLICATION_KEY` headers |
+| `datadog` | Datadog's remote server, at your site's address | OAuth, or the `DD_API_KEY` and `DD_APPLICATION_KEY` headers. With the [Datadog module](https://github.com/crewlet/integrations/tree/main/modules/datadog) connected, each agent reads it as its own service account |
 | `rovo` | Atlassian's Rovo remote server | OAuth, or an API token an organization admin has allowed |
 | `linear` | Linear's remote server | OAuth, or an API key header |
 | `notion` | Notion's remote server | OAuth |
@@ -2158,7 +2157,7 @@ Crewlet ships as one binary, and nothing under `internal/` is importable from ou
 
 Two things they do not cover, and what to do instead:
 
-- **A new tracker, knowledge or chat backend.** What a company keeps its work, pages and messages in is an in-tree Go interface, so another one is a pull request, not a config entry. The integrations below are the engine's own, in its code. Those whose events it routes are [Slack](../integrations/slack.md), [Jira](../integrations/jira.md), [Confluence](../integrations/confluence.md), [GitLab](../integrations/gitlab.md), [GitHub](../integrations/github.md) and [Datadog](../integrations/datadog.md), plus Atlassian's own Forge relay, and every one routes end to end. [Cloudflare](../integrations/cloudflare.md), [DigitalOcean](../integrations/digitalocean.md), [Google Cloud](../integrations/google-cloud.md) and [SSH](../integrations/ssh.md) receive nothing yet: they provision each agent's credential and its tool only. A config block the engine cannot honour is refused rather than ignored, because a silently dropped integration block looks like a working one until somebody notices the messages never arrived.
+- **A new tracker, knowledge or chat backend.** What a company keeps its work, pages and messages in is an in-tree Go interface, so another one is a pull request, not a config entry. The integrations below are the engine's own, in its code. Those whose events it routes are [Slack](../integrations/slack.md), [Jira](../integrations/jira.md), [Confluence](../integrations/confluence.md), [GitLab](../integrations/gitlab.md) and [GitHub](../integrations/github.md), plus Atlassian's own Forge relay, and every one routes end to end. [Cloudflare](../integrations/cloudflare.md), [DigitalOcean](../integrations/digitalocean.md), [Google Cloud](../integrations/google-cloud.md) and [SSH](../integrations/ssh.md) receive nothing yet: they provision each agent's credential and its tool only. A config block the engine cannot honour is refused rather than ignored, because a silently dropped integration block looks like a working one until somebody notices the messages never arrived.
 - **Company-wide periodic work.** An MCP server is called by an agent; it gets no tick of its own. Schedule it as [cron work](../concepts/scheduling.md) against a seat, which gives it an agent, a turn, and the engine's at-most-once delivery across a fleet, rather than a loop that would run once per node.
 
 ---
@@ -2412,7 +2411,7 @@ A per-role instance is launched with the base server config merged with the role
 
 ### Seat credentials the engine binds
 
-For an integration the engine manages an account or credential on (Atlassian, AWS, Cloudflare, Datadog, DigitalOcean, GitHub, GitLab, Google Cloud, Scaleway, Slack), a seat's own credential is never named in `mcp_env`. The engine seals it under a name derived from the handle and binds it to every per-seat server (`shared: false`) that reads that integration's credential, whatever the server is called, for each seat on at that integration. The binding wins over any value a unit or seat wrote for the same key.
+For an integration the engine manages an account or credential on (Atlassian, AWS, Cloudflare, DigitalOcean, GitHub, GitLab, Google Cloud, Scaleway, Slack), a seat's own credential is never named in `mcp_env`. The engine seals it under a name derived from the handle and binds it to every per-seat server (`shared: false`) that reads that integration's credential, whatever the server is called, for each seat on at that integration. The binding wins over any value a unit or seat wrote for the same key.
 
 The `mcp_servers` entry says which variable or header a server reads, under `seat_credentials`:
 
@@ -2423,7 +2422,7 @@ mcp_servers:
     shared: false
     url: "https://mcp.example.com/"
     seat_credentials:
-      - kind: atlassian          # atlassian | cloudflare | datadog | digitalocean | expo | github | gitlab | google_cloud | scaleway | slack
+      - kind: atlassian          # atlassian | cloudflare | digitalocean | github | gitlab | google_cloud | scaleway | slack
         field: EMAIL             # optional: Atlassian's TOKEN or EMAIL, Scaleway's SECRET_KEY or ACCESS_KEY; empty is the credential itself
         key: X-Atlassian-User    # the variable (stdio) or header (http) the server reads
       - kind: atlassian
@@ -2436,7 +2435,6 @@ An entry that declares nothing is bound by what the engine recognises it as, by 
 
 | Server | Recognised by | Reads |
 |---|---|---|
-| Datadog's remote server | a `datadoghq.` or `ddog-gov.` host | `DD_APPLICATION_KEY` |
 | The Cloudflare API server | `mcp.cloudflare.com` | `Authorization: Bearer <seat token>` |
 | DigitalOcean's MCP router and services | `mcp.digitalocean.com` or a host under it | `Authorization: Bearer <seat token>` |
 | Google's managed Google Cloud servers | the host of each: `monitoring`, `logging`, `compute`, `container`, `run`, `sqladmin`, `storage` and `cloudresourcemanager`, each `.googleapis.com` | `Authorization: Bearer <the agent's issued access token>` |
@@ -2448,13 +2446,7 @@ An entry that declares nothing is bound by what the engine recognises it as, by 
 | `mcp-atlassian` | the package or image name | `JIRA_API_TOKEN`, `JIRA_USERNAME`, `CONFLUENCE_API_TOKEN`, `CONFLUENCE_USERNAME` |
 | `scw mcp server serve` | the `scw` command with `mcp` | `SCW_SECRET_KEY`, `SCW_ACCESS_KEY` |
 
-A recognised server that also reads one of its integration's own values, the same for every seat, is handed that too, from the integration's block, beside each seat's credential:
-
-| Server | Reads | From |
-|---|---|---|
-| Datadog's remote server | `DD_API_KEY` | `integrations.datadog.provisioning.api_key` |
-
-A value the entry writes for one of these keys (`headers`, `env`), or a seat's own block writes, is sent instead. A remote server the engine recognises is refused when a header its catalogue entry requires is sent by nothing: not its entry, not its integration, and not any agent seat it reaches (a seat without it is reported on its own instance). Datadog answers every request without `DD_API_KEY` with 401, so a shared `datadog` entry signed in with headers names both keys. An OAuth sign-in replaces the headers, and a local server is not judged, since it may read its host's own sign-in.
+A value the entry writes for one of these keys (`headers`, `env`), or a seat's own block writes, is sent instead. A remote server the engine recognises is refused when a header its catalogue entry requires is sent by nothing: neither its entry nor any agent seat it reaches (a seat without it is reported on its own instance). An OAuth sign-in replaces the headers, and a local server is not judged, since it may read its host's own sign-in.
 
 A declaration replaces the recognised keys rather than adding to them. A per-seat server named after one of these integrations that neither declares nor is recognised is reported on the integration as **tool declared but no credential binding**: it would start for every agent and act as nobody. The integration's Agents tab reports each seat's tool as live, waiting for its credential, or missing because no per-seat server reads it.
 
@@ -2505,7 +2497,7 @@ A per-role child is reconciled just *after* the apply, by the node holding its s
 
 | The variable | The server | Where it shows |
 |---|---|---|
-| Is one a [provisioning pass](../concepts/integration-reconcile.md) mints for this seat, a GitLab or Datadog account's token, a Cloudflare seat's API token, a Scaleway seat's secret key or access key, a DigitalOcean seat's token once a person pastes it, or an Atlassian account's token or address, and nothing that pass last reported stops it or leaves it unable to say | **Waiting**, not failed. It starts once the seal reaches the node: the pass that sealed it asks its node for a pass over its seats at once, and re-activates the revision so every other node's apply does the same | `mcp_server_awaiting_credential` (info), naming the variable and the minting integration; on **Settings › MCP & tools** the row counts it as *waiting*, the server reads *Waiting* where nothing else is wrong, and its page lists each waiting instance |
+| Is one a [provisioning pass](../concepts/integration-reconcile.md) mints for this seat, a GitLab account's token, a Cloudflare seat's API token, a Scaleway seat's secret key or access key, a DigitalOcean seat's token once a person pastes it, or an Atlassian account's token or address, and nothing that pass last reported stops it or leaves it unable to say | **Waiting**, not failed. It starts once the seal reaches the node: the pass that sealed it asks its node for a pass over its seats at once, and re-activates the revision so every other node's apply does the same | `mcp_server_awaiting_credential` (info), naming the variable and the minting integration; on **Settings › MCP & tools** the row counts it as *waiting*, the server reads *Waiting* where nothing else is wrong, and its page lists each waiting instance |
 | Is one such a pass mints, and its last report says it cannot until a person acts — its own credential is missing or refused, an administrator has an app or a setting to switch on, or this seat's account could not be made or was switched off by somebody else — or the integration is being disconnected | **Failed**, with the finding that pass recorded, the same one the integration's card shows. The wait would have no end until somebody acts, so it is not reported as one | `mcp_server_credential_missing` (error) when the seat's pass meets it; the row counts it as failed from the first heartbeat after the integration reports it, and as waiting again from the first after it clears |
 | Is one such a pass mints, and what that pass last reported cannot say whether it holds this seat up: a person owes one of its last pass's findings and one names something, and this node has not read those findings yet, could not read them, or the integration's [findings record](../concepts/integration-reconcile.md#what-a-surfaces-records-keep) was cut where it may have named this seat | **Failed** (held, never waiting), saying `whether the <kind> integration will mint ${…} cannot be read: ` and why. A stop the engine judged before stands. Findings not read yet are read off the heartbeat's path and judged by the next heartbeat | `mcp_server_credential_unsure`: info while the findings are only being read, warn for a read that failed or a cut record; the row counts it as failed, with the same sentence |
 | Is one nothing this engine runs mints — a secret nobody stored, a reference to a name nobody holds, or a variable set to an empty value; for a shared server, every variable is this | **Failed**, naming the variable and the remedies: seal it (`crewlet secrets set`, or for a seat's credential the integration's own `provision` command where it has one), which a running node re-activates the company for as it stores it (`POST /config/reload` for a value stored with the engine stopped), or set it in the engine's own environment and restart the engine — a running engine never reads an `export` made after it started; for an empty value, seal a value; and, where the server can run without it, list the key under the server's `optional_keys` — offered for the server's own settings, never for a seat's own credential (the identity its child acts as) nor a variable the `url` needs | `mcp_server_credential_missing` (error); the row counts it as failed, with the same sentence |

@@ -55,8 +55,8 @@ units:
 		{"a block on a human seat", `
 name: Acme
 roles:
-  - {name: Founder, handle: founder, kind: human, integrations: {datadog: {enabled: false}}}
-`, "roles[0].integrations.datadog", ErrConflict},
+  - {name: Founder, handle: founder, kind: human, integrations: {gitlab: {enabled: false}}}
+`, "roles[0].integrations.gitlab", ErrConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -75,9 +75,9 @@ func TestACompanyVariableInAServerHeaderIsAccepted(t *testing.T) {
 	_, err := ParseCompany([]byte(`
 name: Acme
 mcp_servers:
-  - {name: datadog, transport: http, url: "https://mcp.datadoghq.com/v1/mcp", shared: false, headers: {DD_API_KEY: "${DATADOG_API_KEY}"}}
+  - {name: metrics, transport: http, url: "https://mcp.example.com/", shared: false, headers: {X-Org-Key: "${METRICS_ORG_KEY}"}}
 roles:
-  - {name: SRE, handle: sre, mcp_env: {datadog: {DD_SITE: datadoghq.eu}}}
+  - {name: SRE, handle: sre, mcp_env: {metrics: {X-Region: eu}}}
 `))
 	if err != nil {
 		t.Fatalf("refused: %v", err)
@@ -92,35 +92,35 @@ func TestTheOrgModelBindsASeatsCredentialToItsTool(t *testing.T) {
 	c := parsedDoc(t, `
 name: Acme
 integrations:
-  datadog: {enabled: true, provisioning: {site: datadoghq.com}}
+  cloudflare: {enabled: true, provisioning: {account_id: 0123456789abcdef0123456789abcdef, api_token: "${CLOUDFLARE_API_TOKEN}"}}
   gitlab: {enabled: true, url: "https://gitlab.example.com", provisioning: {group: acme}}
 mcp_servers:
-  - {name: datadog, transport: http, url: "https://mcp.datadoghq.com/v1/mcp", shared: false}
+  - {name: cloudflare, transport: http, url: "https://mcp.cloudflare.com/mcp", shared: false}
   - {name: gitlab, command: gitlab-mcp, shared: false}
 roles:
   - name: SRE
     handle: sre
-    mcp_env: {datadog: {dd_application_key: "stale"}}
+    mcp_env: {cloudflare: {authorization: "stale"}}
     integrations:
-      datadog: {enabled: true, role: r-1}
+      cloudflare: {enabled: true, level: read}
       gitlab: {enabled: true, access_level: 30}
   - name: CTO
     handle: cto
     integrations:
-      datadog: {enabled: false, role: r-1}
+      cloudflare: {enabled: false, level: read}
 `)
 	o, err := c.Organization()
 	if err != nil {
 		t.Fatalf("Organization: %v", err)
 	}
 	sre := o.AgentSeatByHandle("sre")
-	if got := sre.MCPEnv["datadog"]; len(got) != 1 || got["DD_APPLICATION_KEY"] != "${DATADOG_APP_KEY_SRE}" {
-		t.Errorf("sre's datadog block = %v, want only DD_APPLICATION_KEY bound to its own key", got)
+	if got := sre.MCPEnv["cloudflare"]; len(got) != 1 || got["Authorization"] != "Bearer ${CLOUDFLARE_API_TOKEN_SRE}" {
+		t.Errorf("sre's cloudflare block = %v, want only Authorization bound to its own token", got)
 	}
 	if got := sre.MCPEnv["gitlab"]["GITLAB_PERSONAL_ACCESS_TOKEN"]; got != "${GITLAB_TOKEN_SRE}" {
 		t.Errorf("sre's gitlab variable = %q", got)
 	}
-	if _, bound := o.AgentSeatByHandle("cto").MCPEnv["datadog"]; bound {
+	if _, bound := o.AgentSeatByHandle("cto").MCPEnv["cloudflare"]; bound {
 		t.Error("a seat that is off was bound a tool")
 	}
 }
@@ -275,7 +275,7 @@ func TestALevelIsRequiredOnlyWhereTheEngineGrantsIt(t *testing.T) {
 	external := `
 name: Acme
 roles:
-  - {name: SRE, handle: sre, integrations: {datadog: {enabled: true}, gitlab: {enabled: true}}}
+  - {name: SRE, handle: sre, integrations: {github: {enabled: true}, gitlab: {enabled: true}}}
 `
 	if _, err := ParseCompany([]byte(external)); err != nil {
 		t.Fatalf("an external seat that is on with no level was refused: %v", err)
@@ -283,11 +283,11 @@ roles:
 	engine := `
 name: Acme
 integrations:
-  datadog: {enabled: true, provisioning: {site: datadoghq.com}}
+  gitlab: {enabled: true, url: "https://gitlab.example.com", provisioning: {group: acme}}
 roles:
-  - {name: SRE, handle: sre, integrations: {datadog: {enabled: true}}}
+  - {name: SRE, handle: sre, integrations: {gitlab: {enabled: true}}}
 `
-	if err := rejects(t, engine, "roles[0].integrations.datadog.role"); !errors.Is(err, ErrMissing) {
+	if err := rejects(t, engine, "roles[0].integrations.gitlab.access_level"); !errors.Is(err, ErrMissing) {
 		t.Fatalf("an engine-provisioned seat with no role: want ErrMissing, got %v", err)
 	}
 }

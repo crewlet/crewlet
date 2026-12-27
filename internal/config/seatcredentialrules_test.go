@@ -24,8 +24,8 @@ func TestASeatBlockWithoutEnabledIsRefused(t *testing.T) {
 	err := rejects(t, `
 name: Acme
 roles:
-  - {name: SRE, handle: sre, integrations: {datadog: {role: r-1}}}
-`, "roles[0].integrations.datadog.enabled")
+  - {name: SRE, handle: sre, integrations: {gitlab: {access_level: 30}}}
+`, "roles[0].integrations.gitlab.enabled")
 	if !errors.Is(err, ErrMissing) {
 		t.Fatalf("want ErrMissing, got %v", err)
 	}

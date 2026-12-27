@@ -21,7 +21,7 @@ import type { IntegrationsAnswer } from "~/contract/integrations.ts";
 import type { OrgServices } from "~/contract/services.ts";
 import type { SetupListing, SetupToolState } from "~/protocol/types.ts";
 import { withDerived } from "~/test/org.ts";
-import { datadogAnswer } from "./access/fixtures.ts";
+import { awsAnswer } from "./access/fixtures.ts";
 import { SYNC_POLL_MS } from "~/lib/seatAccess/api.ts";
 import { Integrations } from "./Directory.tsx";
 import { installWindow } from "~/testing.tsx";
@@ -41,7 +41,7 @@ class InertWebSocket {
 const expiring = "The GitLab admin token expires in 3 days.";
 
 /**
- * GitLab connected with its admin token about to lapse, Datadog connected and
+ * GitLab connected with its admin token about to lapse, AWS connected and
  * working, Confluence connected without Jira, and everything else not in use.
  */
 const answer: IntegrationsAnswer = {
@@ -63,7 +63,7 @@ const answer: IntegrationsAnswer = {
         ],
       },
     },
-    { key: "datadog", configured: true, inbound: 0, reconcile: { phase: "ready" } },
+    { key: "aws", configured: true, inbound: 0, reconcile: { phase: "ready" } },
     { key: "confluence", configured: true, inbound: 2, reconcile: { phase: "ready" } },
   ],
   tools: [
@@ -75,7 +75,7 @@ const answer: IntegrationsAnswer = {
       reason: expiring,
       surface: "gitlab",
     },
-    { key: "datadog", surfaces: ["datadog"], state: "connected", label: "Connected", reason: "" },
+    { key: "aws", surfaces: ["aws"], state: "connected", label: "Connected", reason: "" },
     {
       key: "atlassian",
       surfaces: ["confluence"],
@@ -83,22 +83,15 @@ const answer: IntegrationsAnswer = {
       label: "Connected",
       reason: "",
     },
-    ...[
-      "slack",
-      "github",
-      "cloudflare",
-      "digitalocean",
-      "scaleway",
-      "aws",
-      "google_cloud",
-      "ssh",
-    ].map((key) => ({
-      key,
-      surfaces: [key],
-      state: "not_in_use" as const,
-      label: "Not in use",
-      reason: "",
-    })),
+    ...["slack", "github", "cloudflare", "digitalocean", "scaleway", "google_cloud", "ssh"].map(
+      (key) => ({
+        key,
+        surfaces: [key],
+        state: "not_in_use" as const,
+        label: "Not in use",
+        reason: "",
+      }),
+    ),
   ],
   traffic_known: true,
   traffic_since: null,
@@ -129,7 +122,7 @@ function tool(key: string, configured = false): SetupToolState {
 const listing = {
   tools: [
     { ...tool("gitlab", true), can_provision: true },
-    tool("datadog", true),
+    tool("aws", true),
     tool("confluence", true),
     ...[
       "slack",
@@ -139,7 +132,6 @@ const listing = {
       "cloudflare",
       "digitalocean",
       "scaleway",
-      "aws",
       "google_cloud",
       "ssh",
     ].map((k) => tool(k)),
@@ -321,7 +313,6 @@ test("the directory groups by need, with Crewlet's own service first in each", a
     ["Work tracking", ["Worklet (Crewlet)", "Jira (Atlassian)"]],
     ["Docs and knowledge", ["Doclet (Crewlet)", "Confluence (Atlassian)"]],
     ["Code", ["Gitlet (Crewlet)", "GitHub", "GitLab"]],
-    ["Observability", ["Datadog"]],
     [
       "Cloud and Infrastructure",
       ["AWS", "Cloudflare", "DigitalOcean", "Google", "Google Cloud", "Scaleway", "SSH"],
@@ -457,11 +448,11 @@ test("an integration whose every product a Crewlet service holds says so and off
 // attributes are written again on each re-read.
 test("a re-read of an unchanged reading draws no row of the agents again", async () => {
   // THE SAME READING EACH TIME, as a new object: the fixture's times are relative.
-  const reading = datadogAnswer();
-  const { fetched } = mount(ADMIN, "datadog", BUILT_IN, undefined, undefined, {
+  const reading = awsAnswer();
+  const { fetched } = mount(ADMIN, "aws", BUILT_IN, undefined, undefined, {
     access: () => structuredClone(reading),
   });
-  await screen.findByRole("switch", { name: "SRE on Datadog" });
+  await screen.findByRole("switch", { name: "SRE on AWS" });
   await settled(() => fetched.length);
   const writes: MutationRecord[] = [];
   const observer = new MutationObserver((records) => writes.push(...records));
@@ -482,15 +473,7 @@ test("the home shows only what is in use, each a compact card with one action", 
   mount(ADMIN);
   const inUse = await screen.findByRole("region", { name: /^In use/ });
   const names = [...inUse.querySelectorAll(".int-tile-link")].map((a) => a.textContent);
-  expect(names).toEqual([
-    "Chatlet",
-    "Worklet",
-    "Doclet",
-    "Confluence",
-    "Gitlet",
-    "GitLab",
-    "Datadog",
-  ]);
+  expect(names).toEqual(["Chatlet", "Worklet", "Doclet", "Confluence", "Gitlet", "GitLab", "AWS"]);
   for (const card of inUse.querySelectorAll(".crewlet-catalog-tile")) {
     expect(card.className).toContain("crewlet-catalog-tile--compact");
   }
@@ -509,14 +492,14 @@ test("the home shows only what is in use, each a compact card with one action", 
 test("a service's state and an app's are drawn the same way, tile and row", async () => {
   mount(ADMIN);
   const inUse = await screen.findByRole("region", { name: /^In use/ });
-  for (const name of ["Worklet", "Datadog"]) {
+  for (const name of ["Worklet", "AWS"]) {
     const card = within(inUse).getByRole("link", { name }).closest(".crewlet-catalog-tile")!;
     const state = card.querySelector(".crewlet-catalog-tile__status")!;
     expect(state.querySelector(".crewlet-status-dot"), name).toBeTruthy();
     expect(card.querySelector(".crewlet-tag"), name).toBeNull();
   }
   expect(inUse.querySelector(".crewlet-catalog-tile__status")?.textContent?.trim()).toBe("In use");
-  for (const name of [/Worklet/, /Datadog/]) {
+  for (const name of [/Worklet/, /AWS/]) {
     const row = await line(name);
     expect(row.querySelector(".crewlet-status-dot"), String(name)).toBeTruthy();
     expect(row.querySelector(".crewlet-tag"), String(name)).toBeNull();
@@ -572,8 +555,8 @@ test("coming back to an app through the list does not reopen its form", async ()
   location.hash = "#/company/integrations/gitlab?edit=key";
   mount(ADMIN, ROUTED);
   expect(await screen.findByRole("form", { name: "Replace the GitLab key" })).toBeTruthy();
-  location.hash = (await line(/Datadog/)).getAttribute("href")!;
-  expect(await screen.findByRole("heading", { level: 2, name: "Datadog" })).toBeTruthy();
+  location.hash = (await line(/AWS/)).getAttribute("href")!;
+  expect(await screen.findByRole("heading", { level: 2, name: "AWS" })).toBeTruthy();
   location.hash = (await line(/GitLab/)).getAttribute("href")!;
   expect(await screen.findByRole("heading", { level: 2, name: "GitLab" })).toBeTruthy();
   expect(screen.getByRole("tab", { name: /Agents/, selected: true })).toBeTruthy();
@@ -692,7 +675,7 @@ const waitingAgent = {
 test("a working connection with an agent waiting lists its agents and counts the one waiting", async () => {
   location.hash = "#/company/integrations/gitlab";
   mount(ADMIN, ROUTED, BUILT_IN, { status: 200, body: waitingAgent }, undefined, {
-    access: () => datadogAnswer(),
+    access: () => awsAnswer(),
   });
   expect(await screen.findByText("1 agent can't act on GitLab yet")).toBeTruthy();
   expect(screen.getByText(/SRE Lead has a step left, on its row below/)).toBeTruthy();
@@ -768,9 +751,9 @@ test.each([
 });
 
 // THE AGENTS TAB COUNTS THE AGENTS THAT ARE ON, once the access answer has
-// said: one of Datadog's three. Mutation: count every agent and it reads 3.
+// said: one of AWS's agents. Mutation: count every agent and it reads more.
 test("the Agents tab counts the agents that are on", async () => {
-  mount(ADMIN, "datadog", BUILT_IN, undefined, undefined, { access: () => datadogAnswer() });
+  mount(ADMIN, "aws", BUILT_IN, undefined, undefined, { access: () => awsAnswer() });
   const tab = await screen.findByRole("tab", { name: /Agents/ });
   // THE TAB BAR AND ITS PANEL share one `.tab-detail` column, one shared
   // step apart, rather than standing the pane's own gap from each other.
@@ -783,7 +766,7 @@ test("the Agents tab counts the agents that are on", async () => {
 // tab carries the dot, and still counts the one agent that is on, before it.
 // Mutation: let the marker stand in for the count and the "1" goes.
 test("an Agents tab that needs attention still counts the agents that are on", async () => {
-  mount(ADMIN, "gitlab", BUILT_IN, undefined, undefined, { access: () => datadogAnswer() });
+  mount(ADMIN, "gitlab", BUILT_IN, undefined, undefined, { access: () => awsAnswer() });
   const tab = await screen.findByRole("tab", { name: /Agents/ });
   const count = await within(tab).findByText("1");
   const dot = tab.querySelector(".crewlet-tabs__marker--warning");
@@ -799,7 +782,7 @@ test("an agent's own wait is left to its row, not listed above the agents", asyn
   const waiting: IntegrationsAnswer = {
     ...answer,
     integrations: answer.integrations.map((row) =>
-      row.key === "datadog"
+      row.key === "aws"
         ? {
             ...row,
             reconcile: {
@@ -819,13 +802,13 @@ test("an agent's own wait is left to its row, not listed above the agents", asyn
         : row,
     ),
   };
-  mount(ADMIN, "datadog", BUILT_IN, undefined, undefined, {
-    access: () => datadogAnswer(),
+  mount(ADMIN, "aws", BUILT_IN, undefined, undefined, {
+    access: () => awsAnswer(),
     integrations: waiting,
   });
   const tab = await screen.findByRole("tab", { name: /Agents/ });
   await waitFor(() => expect(tab.querySelector(".crewlet-tabs__marker--warning")).not.toBeNull());
-  await screen.findByRole("table", { name: "Agents on Datadog" });
+  await screen.findByRole("table", { name: "Agents on AWS" });
   expect(document.querySelector(".int-issue")).toBeNull();
   expect(screen.queryByText(/approve SRE's role/)).toBeNull();
 });
@@ -837,7 +820,7 @@ test("a working integration's notes sit under its agents, each led by its title"
   const noted: IntegrationsAnswer = {
     ...answer,
     integrations: answer.integrations.map((row) =>
-      row.key === "datadog"
+      row.key === "aws"
         ? {
             ...row,
             reconcile: {
@@ -846,7 +829,7 @@ test("a working integration's notes sit under its agents, each led by its title"
                 {
                   kind: "coverage_partial",
                   subject: "api.external_url",
-                  title: "Datadog can't reach this engine",
+                  title: "AWS can't reach this engine",
                   detail: "`api.external_url` is `http://localhost:8200`, so no events arrive",
                   remedy: "Set `api.external_url` to a public address to receive events",
                   phase: "ready",
@@ -857,16 +840,16 @@ test("a working integration's notes sit under its agents, each led by its title"
         : row,
     ),
   };
-  mount(ADMIN, "datadog", BUILT_IN, undefined, undefined, {
-    access: () => datadogAnswer(),
+  mount(ADMIN, "aws", BUILT_IN, undefined, undefined, {
+    access: () => awsAnswer(),
     integrations: noted,
   });
   const notes = await screen.findByRole("region", { name: "Notes" });
-  const lead = within(notes).getByText("Datadog can't reach this engine.");
+  const lead = within(notes).getByText("AWS can't reach this engine.");
   expect(lead.tagName).toBe("STRONG");
   expect(within(notes).getByText("http://localhost:8200").tagName).toBe("CODE");
   expect(within(notes).getByText(/to a public address to receive events\./)).toBeTruthy();
-  const table = await screen.findByRole("table", { name: "Agents on Datadog" });
+  const table = await screen.findByRole("table", { name: "Agents on AWS" });
   expect(table.compareDocumentPosition(notes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
@@ -879,12 +862,12 @@ test("a working integration's notes sit under its agents, each led by its title"
 test("the integration is read again the moment a sync ends", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   let syncing = true;
-  const { asked, fetched } = mount(ADMIN, "datadog", BUILT_IN, undefined, undefined, {
-    access: () => ({ ...datadogAnswer(), syncing }),
+  const { asked, fetched } = mount(ADMIN, "aws", BUILT_IN, undefined, undefined, {
+    access: () => ({ ...awsAnswer(), syncing }),
   });
   const reads = () => asked.length + fetched.length;
   await settled(reads);
-  expect(screen.getByRole("table", { name: "Agents on Datadog" })).toBeTruthy();
+  expect(screen.getByRole("table", { name: "Agents on AWS" })).toBeTruthy();
   const before = asked.filter((q) => q === "integrations").length;
   syncing = false;
   await act(() => vi.advanceTimersByTimeAsync(SYNC_POLL_MS));

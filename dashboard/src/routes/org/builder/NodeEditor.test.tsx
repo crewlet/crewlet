@@ -286,7 +286,7 @@ describe("a lead's draft of one unit", () => {
     company.units![0]!.roles![1]!.integrations = {
       gitlab: { enabled: true, access_level: 30 },
       jira: { enabled: true },
-      datadog: { enabled: false },
+      aws: { enabled: false },
     };
     edit(scopedState(company, "engineering"), "seat:dev");
     tab("Integrations");

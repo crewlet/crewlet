@@ -1659,113 +1659,6 @@
         "null"
       ]
     },
-    "Datadog": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "handle_tag": {
-          "description": "Monitor tag key naming the seat an alert wakes (default crewlet).",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "provisioning": {
-          "$ref": "#/$defs/DatadogProvisioning",
-          "description": "Inputs for provisioning agent identities at Datadog."
-        },
-        "route_to": {
-          "description": "Handle of the seat an alert naming no owner wakes; required when enabled.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "webhook_name": {
-          "description": "Name of the webhook the engine keeps at Datadog; monitors name it as @webhook-<name> (default crewlet). At most 255 characters.",
-          "maxLength": 255,
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "webhook_token": {
-          "description": "Shared token compared against X-Crewlet-Token; required when enabled.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "DatadogProvisioning": {
-      "additionalProperties": false,
-      "properties": {
-        "api_key": {
-          "description": "Datadog API key; says which organization.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "app_key": {
-          "description": "Datadog application key; says which user acts.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "email_domain": {
-          "description": "Domain agent service-account addresses are built under.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "site": {
-          "description": "Datadog region hostname, e.g. datadoghq.com.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "DelegatedDecisions": {
       "additionalProperties": false,
       "properties": {
@@ -2851,10 +2744,6 @@
         "confluence": {
           "$ref": "#/$defs/Confluence",
           "description": "Confluence instance or Cloud site, org read account and webhook secret. Absent = disabled."
-        },
-        "datadog": {
-          "$ref": "#/$defs/Datadog",
-          "description": "Datadog monitor alerts delivered as inbound events. Absent = disabled."
         },
         "digitalocean": {
           "$ref": "#/$defs/DigitalOcean",
@@ -5035,33 +4924,6 @@
         "null"
       ]
     },
-    "RoleDatadog": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Whether this agent has a Datadog service account. Off disables the account and keeps it.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "role": {
-          "description": "Datadog role id (GET /api/v2/roles), managed or custom.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "RoleDigitalOcean": {
       "additionalProperties": false,
       "properties": {
@@ -5450,10 +5312,6 @@
         "confluence": {
           "$ref": "#/$defs/RoleConfluence",
           "description": "This seat's Confluence access: whether it is on, its space role and its spaces."
-        },
-        "datadog": {
-          "$ref": "#/$defs/RoleDatadog",
-          "description": "This seat's Datadog service account: whether it is on and its role."
         },
         "digitalocean": {
           "$ref": "#/$defs/RoleDigitalOcean",
@@ -6698,7 +6556,6 @@
           "enum": [
             "atlassian",
             "cloudflare",
-            "datadog",
             "digitalocean",
             "github",
             "gitlab",

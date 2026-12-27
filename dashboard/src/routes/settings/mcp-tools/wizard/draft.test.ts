@@ -264,13 +264,13 @@ describe("an edit", () => {
   });
 });
 
-/** Datadog's entry: both keys its integration sends, and a third it does not. */
-const datadog = entry({
-  id: "datadog",
-  name: "datadog",
-  title: "Datadog",
-  vendor: "datadog",
-  url: "https://mcp.datadoghq.com/v1/mcp",
+/** Pager's entry: both keys its integration sends, and a third it does not. */
+const pager = entry({
+  id: "pager",
+  name: "pager",
+  title: "Pager",
+  vendor: "pager",
+  url: "https://mcp.pager.example.com/v1/mcp",
   headers: ["DD_API_KEY", "DD_APPLICATION_KEY"].map((name) => ({
     name,
     description: "",
@@ -282,7 +282,7 @@ const datadog = entry({
   })),
   auth: ["integration", "oauth", "headers"],
   oauth_client: "dcr",
-  integration: "datadog",
+  integration: "pager",
 });
 
 describe("an integration's sign-in", () => {
@@ -290,16 +290,16 @@ describe("an integration's sign-in", () => {
   // header sign-in types every key. Mutation: leave the integration's keys
   // out of a header sign-in, and its server is saved without them.
   test("takes no row the integration sends, and a header sign-in takes every key", () => {
-    const d = fromCatalogue(datadog, emptyDraft());
+    const d = fromCatalogue(pager, emptyDraft());
     expect(d.signIn).toBe("integration");
     expect(d.headers).toEqual([]);
-    const headers = catalogueRows(datadog, "headers", d.headers);
+    const headers = catalogueRows(pager, "headers", d.headers);
     expect(headers.map((r) => [r.key, r.required])).toEqual([
       ["DD_API_KEY", true],
       ["DD_APPLICATION_KEY", true],
     ]);
     const typedRows = headers.map((r) => ({ ...r, value: `${r.key}-typed` }));
-    expect(catalogueRows(datadog, "integration", typedRows)).toEqual([]);
+    expect(catalogueRows(pager, "integration", typedRows)).toEqual([]);
   });
 
   // NO SAVE DROPS A HEADER THE INTEGRATION DOES NOT SEND: an edit of a server
@@ -308,11 +308,11 @@ describe("an integration's sign-in", () => {
   // send no rows in an integration's sign-in, and the headers are lost.
   test("writes back each stored header the integration does not send", () => {
     const saved = {
-      name: "datadog",
+      name: "pager",
       transport: "http",
-      url: "https://mcp.datadoghq.com/v1/mcp",
+      url: "https://mcp.pager.example.com/v1/mcp",
       shared: false,
-      headers: { DD_API_KEY: "${DATADOG_API_KEY}", "X-Region": "eu" },
+      headers: { DD_API_KEY: "${PAGER_API_KEY}", "X-Region": "eu" },
     };
     const state = (key: string, bound: string | null): McpValueState => ({
       key,
@@ -326,8 +326,8 @@ describe("an integration's sign-in", () => {
     });
     const d = fromServer(
       saved,
-      [state("DD_API_KEY", null), state("X-Region", null), state("DD_APPLICATION_KEY", "datadog")],
-      datadog,
+      [state("DD_API_KEY", null), state("X-Region", null), state("DD_APPLICATION_KEY", "pager")],
+      pager,
       "integration",
     );
     expect(d.headers.map((r) => [r.key, r.stored])).toEqual([
@@ -343,7 +343,7 @@ describe("an integration's sign-in", () => {
   // Mutation: send no rows in an integration's sign-in, and the value is never stored.
   test("asks for and stores a value typed for a key the integration does not send", () => {
     const d = {
-      ...fromCatalogue(datadog, emptyDraft()),
+      ...fromCatalogue(pager, emptyDraft()),
       headers: [newRow("X-Region", { required: true })],
     };
     expect(missingIn(d, "signin").row).toBeDefined();

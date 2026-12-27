@@ -25,7 +25,7 @@ import (
 // it, its shape taken from the live company and every credential a fake: three
 // agents with their own GitHub Apps at three tiers, a backend engineer and a
 // QA engineer on GitLab (one under a per-seat override), and the SRE whose
-// Datadog key was sealed into the company's own variable (the incident).
+// GitLab token was sealed into the company's own variable (the incident).
 func acme(t *testing.T) map[string]any {
 	t.Helper()
 	raw, err := os.ReadFile("testdata/acme.json")
@@ -42,36 +42,26 @@ func acme(t *testing.T) map[string]any {
 }
 
 // vendors is every vendor a migration reads, as a case scripts it: the
-// accounts each holds by the engine's naming, Datadog's roles, and which
-// vendors do not answer.
+// accounts each holds by the engine's naming, and which vendors do not answer.
 type vendors struct {
 	mu       sync.Mutex
 	accounts map[integration.Kind]seataccess.Observation
-	roles    []seataccess.Level
 	down     map[integration.Kind]bool
 	asked    []integration.Kind
 }
 
-// acmeVendors is what Acme's vendors show: the SRE's Datadog service
-// account at the Admin Role, the two GitLab service accounts, and the roles
-// Acme's Datadog organization lists.
+// acmeVendors is what Acme's vendors show: the three GitLab service accounts.
 func acmeVendors() *vendors {
 	return &vendors{
 		accounts: map[integration.Kind]seataccess.Observation{
-			integration.KindDatadog: {"sre": {seataccess.LaneDatadog: {Exists: true,
-				Enabled: true, AccountID: "dd-user-sre", Account: "crewlet-sre@agents.crewlet.invalid",
-				Level: "role-admin"}}},
 			integration.KindGitLab: {
 				"backend-engineer": {seataccess.LaneGitLab: {Exists: true, Enabled: true,
 					AccountID: "41", Account: "crewlet-backend-engineer", Level: "30"}},
 				"qa": {seataccess.LaneGitLab: {Exists: true, Enabled: true, AccountID: "42",
 					Account: "crewlet-qa", Level: "40"}},
+				"sre": {seataccess.LaneGitLab: {Exists: true, Enabled: true, AccountID: "44",
+					Account: "crewlet-sre", Level: "40"}},
 			},
-		},
-		roles: []seataccess.Level{
-			{ID: "role-ro", Name: "Datadog Read Only Role"},
-			{ID: "role-std", Name: "Datadog Standard Role"},
-			{ID: "role-admin", Name: "Datadog Admin Role", Administers: true},
 		},
 	}
 }
@@ -93,9 +83,6 @@ type session struct {
 }
 
 func (s session) Options(_ context.Context, lane seataccess.Lane) (seataccess.Options, error) {
-	if lane == seataccess.LaneDatadog {
-		return seataccess.Options{Lane: lane, Live: true, Levels: s.v.roles}, nil
-	}
 	return seataccess.Options{Lane: lane}, nil
 }
 
@@ -124,14 +111,12 @@ func plan(t *testing.T, root map[string]any, vs *vendors) accessmigrate.Migratio
 // THE ACME DOCUMENT MIGRATES AS THE DESIGN SAYS (section 8, D12, D14).
 //
 // Every agent seat gets `enabled` per integration from the old plan; the
-// company roles land in the seats in each vendor's terms (the SRE keeps the
-// Datadog Admin Role, by the id Datadog lists it under; GitLab's override
+// company roles land in the seats in each vendor's terms (GitLab's override
 // gives QA Maintainer; each GitHub tier becomes its permissions); a credential
 // under a name of the seat's own moves to the engine's name; the SRE's key,
 // which named the company's own variable, moves nowhere and is recorded for
 // the danger notice; and every account the engine made before the ledger is
-// seeded, from what its vendor shows (the SRE's Datadog service account, the
-// GitLab service accounts) or from the seat's own block (the GitHub Apps).
+// seeded, from what its vendor shows (the GitLab service accounts) or from the seat's own block (the GitHub Apps).
 func TestTheAcmeDocumentMigrates(t *testing.T) {
 	t.Parallel()
 	root := acme(t)
@@ -140,7 +125,7 @@ func TestTheAcmeDocumentMigrates(t *testing.T) {
 	}
 	m := plan(t, root, acmeVendors())
 	if !slices.Equal(m.Migrated, []integration.Kind{integration.KindGitHub,
-		integration.KindGitLab, integration.KindDatadog}) || len(m.Pending) != 0 {
+		integration.KindGitLab}) || len(m.Pending) != 0 {
 		t.Fatalf("migrated %v, pending %v; want every connected integration", m.Migrated, m.Pending)
 	}
 	want := map[string]map[seataccess.Lane]seataccess.Desired{
@@ -149,32 +134,28 @@ func TestTheAcmeDocumentMigrates(t *testing.T) {
 				"contents": "read", "issues": "read", "pull_requests": "read",
 				"checks": "read", "actions": "read", "deployments": "read"},
 				Scope: []string{"acme/backend", "acme/frontend", "acme/mobile-app"}},
-			seataccess.LaneGitLab:  {},
-			seataccess.LaneDatadog: {},
+			seataccess.LaneGitLab: {},
 		},
 		"backend-engineer": {
 			seataccess.LaneGitHub: {Enabled: true, Permissions: seataccess.Permissions{
 				"contents": "write", "issues": "write", "pull_requests": "write",
 				"checks": "write", "actions": "read", "deployments": "read", "workflows": "write"},
 				Scope: []string{"acme/backend"}},
-			seataccess.LaneGitLab:  {Enabled: true, Level: "30"},
-			seataccess.LaneDatadog: {},
+			seataccess.LaneGitLab: {Enabled: true, Level: "30"},
 		},
 		"qa": {
 			seataccess.LaneGitHub: {Enabled: true, Permissions: seataccess.Permissions{
 				"contents": "read", "issues": "write", "pull_requests": "write",
 				"checks": "read", "actions": "read", "deployments": "read"},
 				Scope: []string{"acme/backend", "acme/frontend"}},
-			seataccess.LaneGitLab:  {Enabled: true, Level: "40"},
-			seataccess.LaneDatadog: {},
+			seataccess.LaneGitLab: {Enabled: true, Level: "40"},
 		},
 		"sre": {
-			seataccess.LaneGitHub:  {},
-			seataccess.LaneGitLab:  {},
-			seataccess.LaneDatadog: {Enabled: true, Level: "role-admin"},
+			seataccess.LaneGitHub: {},
+			seataccess.LaneGitLab: {Enabled: true, Level: "40"},
 		},
 		"designer": {
-			seataccess.LaneGitHub: {}, seataccess.LaneGitLab: {}, seataccess.LaneDatadog: {},
+			seataccess.LaneGitHub: {}, seataccess.LaneGitLab: {},
 		},
 	}
 	for handle, lanes := range want {
@@ -195,17 +176,17 @@ func TestTheAcmeDocumentMigrates(t *testing.T) {
 	if !slices.Equal(m.Moves, wantMoves) {
 		t.Errorf("moves = %+v, want %+v", m.Moves, wantMoves)
 	}
-	if len(m.Notices) != 1 || m.Notices[0].Variable != "DATADOG_APP_KEY" ||
-		m.Notices[0].Kind != integration.KindDatadog ||
+	if len(m.Notices) != 1 || m.Notices[0].Variable != "GITLAB_ADMIN_TOKEN" ||
+		m.Notices[0].Kind != integration.KindGitLab ||
 		!slices.Equal(m.Notices[0].Seats, []string{"sre"}) {
-		t.Errorf("notices = %+v, want one: the SRE shared DATADOG_APP_KEY", m.Notices)
+		t.Errorf("notices = %+v, want one: the SRE shared GITLAB_ADMIN_TOKEN", m.Notices)
 	}
 	seeded := map[string]string{}
 	for _, s := range m.Seeds {
 		seeded[string(s.Kind)+"/"+s.Handle] = s.Account.ID
 	}
 	if !maps.Equal(seeded, map[string]string{
-		"datadog/sre": "dd-user-sre", "gitlab/backend-engineer": "41", "gitlab/qa": "42",
+		"gitlab/sre": "44", "gitlab/backend-engineer": "41", "gitlab/qa": "42",
 		"github/pm": "1000001", "github/backend-engineer": "1000002", "github/qa": "1000003",
 	}) {
 		t.Errorf("seeds = %v, want every account the engine made before the ledger", seeded)
@@ -223,16 +204,16 @@ func TestTheMigratedDocumentCarriesNothingRetired(t *testing.T) {
 	}
 	doc := mustJSON(t, root)
 	for _, retired := range []string{`"tier"`, `"workflows":true`, `"access_levels"`,
-		`"role":"Datadog Admin Role"`, `"BACKEND_GITLAB_PAT"`} {
+		`"BACKEND_GITLAB_PAT"`} {
 		if strings.Contains(doc, retired) {
 			t.Errorf("the migrated document still carries %s", retired)
 		}
 	}
-	if !strings.Contains(doc, `"seat_access_migrated":["datadog","github","gitlab"]`) {
-		t.Errorf("the document does not mark the three integrations it migrated")
+	if !strings.Contains(doc, `"seat_access_migrated":["github","gitlab"]`) {
+		t.Errorf("the document does not mark the two integrations it migrated")
 	}
-	if sre := mustJSON(t, seat(t, root, "sre")); strings.Contains(sre, "${DATADOG_APP_KEY}") {
-		t.Errorf("the SRE still names the company's Datadog key: %s", sre)
+	if sre := mustJSON(t, seat(t, root, "sre")); strings.Contains(sre, "${GITLAB_ADMIN_TOKEN}") {
+		t.Errorf("the SRE still names the company's GitLab key: %s", sre)
 	}
 	// THE ENGINE BINDS EACH SEAT'S OWN CREDENTIAL TO ITS TOOL SERVER (D15),
 	// so a seat's own keys for a bound server are gone, and the sandbox's
@@ -243,9 +224,6 @@ func TestTheMigratedDocumentCarriesNothingRetired(t *testing.T) {
 	}
 	if !strings.Contains(backend, `"GITHUB_TOKEN":"${GITHUB_APP_TOKEN_BACKEND_ENGINEER}"`) {
 		t.Errorf("the migration touched the backend engineer's sandbox: %s", backend)
-	}
-	if !strings.Contains(doc, `"DD_API_KEY":"${DATADOG_API_KEY}"`) {
-		t.Error("the company's own tool server lost its organization key")
 	}
 	if accessmigrate.Needed(root) {
 		t.Fatal("a migrated document still reports a migration needed")
@@ -258,41 +236,32 @@ func TestTheMigratedDocumentCarriesNothingRetired(t *testing.T) {
 	}
 }
 
-// A DATADOG THAT DOES NOT ANSWER LEAVES DATADOG, AND ONLY DATADOG, GATED.
+// A GITLAB THAT DOES NOT ANSWER LEAVES GITLAB, AND ONLY GITLAB, GATED.
 //
-// Its role cannot be looked up or its accounts read, so nothing is guessed:
-// the SRE keeps its old seat exactly as it was, the company role is not
-// removed, and Datadog is not marked, so its access pass waits. GitHub and
-// GitLab move on. A Datadog that answers but lists no such role is the same,
-// for an SRE whose account the engine has not made yet (one that exists keeps
-// the role it holds, which needs no lookup). Mutation: fall back to a default
-// role, or migrate every integration or none, and a case here fails.
+// Its accounts cannot be read, so nothing is guessed: the SRE keeps its old
+// seat exactly as it was, the company role is not removed, and GitLab is not
+// marked, so its access pass waits. GitHub moves on. Mutation: fall back to a
+// default role, or migrate every integration or none, and this fails.
 func TestAnUnansweredVendorLeavesOnlyItsIntegrationGated(t *testing.T) {
 	t.Parallel()
 	for name, vs := range map[string]*vendors{
 		"unreachable": func() *vendors {
 			v := acmeVendors()
-			v.down = map[integration.Kind]bool{integration.KindDatadog: true}
-			return v
-		}(),
-		"no such role": func() *vendors {
-			v := acmeVendors()
-			v.roles = v.roles[:2]
-			delete(v.accounts, integration.KindDatadog)
+			v.down = map[integration.Kind]bool{integration.KindGitLab: true}
 			return v
 		}(),
 	} {
 		root := acme(t)
 		before := mustJSON(t, seat(t, root, "sre")["mcp_env"])
 		m := plan(t, root, vs)
-		if m.Pending[integration.KindDatadog] == nil ||
-			slices.Contains(m.Migrated, integration.KindDatadog) {
-			t.Errorf("%s: migrated %v, pending %v; want Datadog pending", name, m.Migrated,
+		if m.Pending[integration.KindGitLab] == nil ||
+			slices.Contains(m.Migrated, integration.KindGitLab) {
+			t.Errorf("%s: migrated %v, pending %v; want GitLab pending", name, m.Migrated,
 				m.Pending)
 			continue
 		}
 		// THE REASON IS A PERSON'S TO READ: the access pass reports it.
-		if why := m.Pending[integration.KindDatadog].Error(); !strings.Contains(why, "Datadog") ||
+		if why := m.Pending[integration.KindGitLab].Error(); !strings.Contains(why, "GitLab") ||
 			strings.Contains(why, "accessmigrate") {
 			t.Errorf("%s: the reason reads %q", name, why)
 		}
@@ -301,20 +270,20 @@ func TestAnUnansweredVendorLeavesOnlyItsIntegrationGated(t *testing.T) {
 		}
 		sre := seat(t, root, "sre")
 		if after := mustJSON(t, sre["mcp_env"]); after != before {
-			t.Errorf("%s: the SRE's Datadog key moved while Datadog is gated:\n%s\n%s", name,
+			t.Errorf("%s: the SRE's GitLab key moved while GitLab is gated:\n%s\n%s", name,
 				before, after)
 		}
-		if _, written := sre["integrations"].(map[string]any)["datadog"]; written {
-			t.Errorf("%s: the SRE was given a Datadog block while Datadog is gated", name)
+		if _, written := sre["integrations"].(map[string]any)["gitlab"]; written {
+			t.Errorf("%s: the SRE was given a GitLab block while GitLab is gated", name)
 		}
 		doc := mustJSON(t, root)
-		if !strings.Contains(doc, `"role":"Datadog Admin Role"`) ||
-			!strings.Contains(doc, `"seat_access_migrated":["github","gitlab"]`) {
+		if !strings.Contains(doc, `"access_levels"`) ||
+			!strings.Contains(doc, `"seat_access_migrated":["github"]`) {
 			t.Errorf("%s: the document is %s", name, doc)
 		}
 		if got := accessmigrate.Unmigrated(root); !slices.Equal(got,
-			[]integration.Kind{integration.KindDatadog}) {
-			t.Errorf("%s: unmigrated = %v, want Datadog alone", name, got)
+			[]integration.Kind{integration.KindGitLab}) {
+			t.Errorf("%s: unmigrated = %v, want GitLab alone", name, got)
 		}
 	}
 }
@@ -359,7 +328,7 @@ func TestRunSealsAndSeedsBeforeTheGatingRevision(t *testing.T) {
 	t.Parallel()
 	root := acme(t)
 	vault := &fakeSecrets{values: map[string]string{
-		"BACKEND_GITLAB_PAT": "fake-gitlab-token", "DATADOG_APP_KEY": "fake-company-key",
+		"BACKEND_GITLAB_PAT": "fake-gitlab-token", "GITLAB_ADMIN_TOKEN": "fake-company-key",
 	}}
 	ledger := &fakeLedger{records: map[integration.Kind]map[string]seataccess.Record{}}
 	doc := &fakeDocument{root: root, revision: "rev-1", sealed: vault, ledger: ledger}
@@ -383,12 +352,12 @@ func TestRunSealsAndSeedsBeforeTheGatingRevision(t *testing.T) {
 	if vault.sealed["GITLAB_TOKEN_BACKEND_ENGINEER"] != "fake-gitlab-token" {
 		t.Error("the backend engineer's token was not re-sealed under the engine's name")
 	}
-	if _, moved := vault.sealed["DATADOG_APP_KEY_SRE"]; moved {
-		t.Error("the company's Datadog key was copied into the SRE's own variable")
+	if _, moved := vault.sealed["GITLAB_TOKEN_SRE"]; moved {
+		t.Error("the company's GitLab key was copied into the SRE's own variable")
 	}
-	sre := ledger.records[integration.KindDatadog]["sre"]
-	if sre.Account == nil || sre.Account.ID != "dd-user-sre" || sre.SharedCredential == nil ||
-		sre.SharedCredential.Variable != "DATADOG_APP_KEY" {
+	sre := ledger.records[integration.KindGitLab]["sre"]
+	if sre.Account == nil || sre.Account.ID != "44" || sre.SharedCredential == nil ||
+		sre.SharedCredential.Variable != "GITLAB_ADMIN_TOKEN" {
 		t.Errorf("the SRE's ledger record = %+v, want its account and the shared variable", sre)
 	}
 	if cred := ledger.records[integration.KindGitLab]["backend-engineer"].Credential; cred == nil ||
@@ -401,24 +370,24 @@ func TestRunSealsAndSeedsBeforeTheGatingRevision(t *testing.T) {
 	unchanged := func(context.Context, string) (time.Time, bool, error) {
 		return time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), true, nil
 	}
-	findings, err := accessmigrate.SharedFindings(t.Context(), integration.KindDatadog,
-		ledger.records[integration.KindDatadog], names, unchanged)
+	findings, err := accessmigrate.SharedFindings(t.Context(), integration.KindGitLab,
+		ledger.records[integration.KindGitLab], names, unchanged)
 	if err != nil || len(findings) != 1 ||
 		findings[0].Kind != integration.FindingCredentialShared ||
-		findings[0].Subject != "DATADOG_APP_KEY" ||
+		findings[0].Subject != "GITLAB_ADMIN_TOKEN" ||
 		strings.Contains(findings[0].Detail+findings[0].Remedy, "fake-company-key") {
-		t.Errorf("findings = %+v, %v; want one naming DATADOG_APP_KEY, never its value",
+		t.Errorf("findings = %+v, %v; want one naming GITLAB_ADMIN_TOKEN, never its value",
 			findings, err)
 	}
-	notice := accessmigrate.NoticeOf(integration.KindDatadog, findings[0])
+	notice := accessmigrate.NoticeOf(integration.KindGitLab, findings[0])
 	if notice.Tone != "danger" || !notice.ReplaceKey || !strings.Contains(notice.Body, "SRE") {
 		t.Errorf("notice = %+v", notice)
 	}
 	replaced := func(context.Context, string) (time.Time, bool, error) {
 		return time.Date(2026, 10, 30, 0, 0, 0, 0, time.UTC), true, nil
 	}
-	if after, err := accessmigrate.SharedFindings(t.Context(), integration.KindDatadog,
-		ledger.records[integration.KindDatadog], names, replaced); err != nil || len(after) != 0 {
+	if after, err := accessmigrate.SharedFindings(t.Context(), integration.KindGitLab,
+		ledger.records[integration.KindGitLab], names, replaced); err != nil || len(after) != 0 {
 		t.Errorf("after the variable was rewritten: %+v, %v; want none", after, err)
 	}
 	again, err := accessmigrate.Run(t.Context(), deps)

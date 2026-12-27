@@ -121,12 +121,9 @@ func TestTheDerivedHierarchyWithoutPaths(t *testing.T) {
 
 // A CLIENT TAKING A SEAT AWAY LEARNS WHERE ELSE IT IS NAMED: every setting that
 // holds an agent's handle, the company's and each agent's own, by the
-// connection's own name, and Datadog's fallback only while Datadog is on.
+// connection's own name.
 func TestTheDerivationSaysWhichSettingsNameASeat(t *testing.T) {
 	t.Parallel()
-	const datadog = "integrations: {datadog: {enabled: %t, route_to: ada}}\nroles: [{name: Ada}]\n"
-	fallback := []config.SeatSetting{{Path: []string{"integrations", "datadog", "route_to"},
-		Integration: "Datadog", Label: "Fallback seat", None: "None: dismiss alerts nobody owns"}}
 	owner := func(connection, title string) []config.SeatSetting {
 		return []config.SeatSetting{
 			{Path: []string{"integrations", connection, "settings", "owner"},
@@ -139,8 +136,6 @@ func TestTheDerivationSaysWhichSettingsNameASeat(t *testing.T) {
 		c    *config.Company
 		want []config.SeatSetting
 	}{
-		"datadog on":  {parsed(t, fmt.Sprintf(datadog, true)), fallback},
-		"datadog off": {parsed(t, fmt.Sprintf(datadog, false)), nil},
 		"two accounts at one module": {connected(t, twoConnections, true),
 			append(owner("stripe", "Stripe"), owner("stripe_eu", "Stripe (stripe_eu)")...)},
 		"a module nobody read": {connected(t, twoConnections, false), nil},

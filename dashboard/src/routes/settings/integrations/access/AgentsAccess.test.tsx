@@ -52,7 +52,8 @@ import {
   cloudflareGrantsAnswer,
   scalewayGrantsAnswer,
   confluenceAnswer,
-  datadogAnswer,
+  PAGER,
+  pagerAnswer,
   digitaloceanAnswer,
   digitaloceanRetiredAnswer,
   digitaloceanWaitingAnswer,
@@ -115,7 +116,7 @@ vi.mock("~/lib/seatAccess/api.ts", async (actual) => {
           plans: calls.plans ?? [
             {
               handle: "qa",
-              lane: "datadog",
+              lane: PAGER,
               ...(calls.stepUp ? { step_up: true } : {}),
               steps: [
                 {
@@ -128,7 +129,7 @@ vi.mock("~/lib/seatAccess/api.ts", async (actual) => {
                   op: "mint",
                   verb: "mint",
                   by: "crewlet",
-                  text: "Mint an application key, sealed as DATADOG_APP_KEY_QA",
+                  text: "Mint an application key, sealed as PAGER_APP_KEY_QA",
                 },
               ],
             },
@@ -142,7 +143,7 @@ vi.mock("~/lib/seatAccess/api.ts", async (actual) => {
           const { RestError } = await import("~/protocol/rest.ts");
           throw new RestError(409, { error: "revision_advanced" }, null, true);
         }
-        return datadogAnswer();
+        return pagerAnswer();
       }),
       install: vi.fn(async (kind: string, handle: string, lane: string) => {
         calls.install.push({ kind, handle, lane });
@@ -188,7 +189,7 @@ vi.mock("~/lib/seatAccess/api.ts", async (actual) => {
       act: vi.fn(
         async (kind: string, handle: string, lane: string, action: string, revision?: string) => {
           calls.act.push({ kind, handle, lane, action, ...(revision ? { revision } : {}) });
-          return { ...datadogAnswer(), revision: "rev-8" };
+          return { ...pagerAnswer(), revision: "rev-8" };
         },
       ),
     },
@@ -270,19 +271,19 @@ function draw(
 /** A lane before any sync ran: what the plan says is all there is. */
 const unsynced = ({ sync: _, ...lane }: AccessSeatLane): AccessSeatLane => lane;
 
-const details = (name: string, product = "Datadog") =>
+const details = (name: string, product = "Pager") =>
   fireEvent.click(screen.getByRole("button", { name: `Show ${name}'s ${product} details` }));
 
 test("an on seat's details are five pairs at one size, with only the actions it can take", () => {
-  draw(datadogAnswer());
+  draw(pagerAnswer());
   details("SRE");
-  const list = document.querySelector<HTMLElement>('dl[aria-label="SRE on Datadog"]')!;
+  const list = document.querySelector<HTMLElement>('dl[aria-label="SRE on Pager"]')!;
   const facts = within(list);
   expect(facts.getByText("Account")).toBeTruthy();
   expect(facts.getByText("crewlet-sre@agents.crewlet.invalid")).toBeTruthy();
-  expect(facts.getByText("Role at Datadog")).toBeTruthy();
-  expect(facts.getByText("DATADOG_APP_KEY_SRE")).toBeTruthy();
-  expect(facts.getByText("Live, Datadog MCP server, one per agent")).toBeTruthy();
+  expect(facts.getByText("Access")).toBeTruthy();
+  expect(facts.getByText("PAGER_APP_KEY_SRE")).toBeTruthy();
+  expect(facts.getByText("Live, Called by Crewlet itself")).toBeTruthy();
   expect(list.className).toContain("crewlet-description-list--uniform");
   // ONLY WHAT IT CAN DO: an on seat rotates; removing is for a seat that is off.
   expect(screen.getByRole("button", { name: "Rotate credential" })).toBeTruthy();
@@ -293,12 +294,12 @@ test("an on seat's details are five pairs at one size, with only the actions it 
 // is said above the grid. Mutation: draw a count of off agents over the table
 // and it is back.
 test("an off agent's box says what turning it on does, and nothing above the grid does", () => {
-  draw(datadogAnswer());
+  draw(pagerAnswer());
   expect(screen.queryByText(/agents? (is|are) off\./)).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Show QA's Datadog details" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show QA's Pager details" }));
   expect(
     screen.getByText(
-      "Off. Turning it on creates a Datadog service account with the chosen role and its own key.",
+      "Off. Turning it on has Crewlet make its account here.",
     ),
   ).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Rotate credential" })).toBeNull();
@@ -308,17 +309,17 @@ test("an off agent's box says what turning it on does, and nothing above the gri
 // picker with no value read as the kit's "Select an option". Mutation: draw
 // the Select for an off seat and its trigger is back in the row.
 test("an off agent's access is said in words, not as an empty picker", () => {
-  draw(datadogAnswer({ desired: { enabled: true } }));
-  expect(screen.queryByRole("combobox", { name: "QA's Datadog access" })).toBeNull();
+  draw(pagerAnswer({ desired: { enabled: true } }));
+  expect(screen.queryByRole("combobox", { name: "QA's Pager access" })).toBeNull();
   expect(screen.queryByText("Select an option")).toBeNull();
-  expect(screen.getByRole("combobox", { name: "SRE's Datadog access" }).textContent).toContain(
+  expect(screen.getByRole("combobox", { name: "SRE's Pager access" }).textContent).toContain(
     "Choose one",
   );
 });
 
 test("a change is a draft, and the review shows the engine's plan and saves against the revision read", async () => {
-  const { reload, onAnswer } = draw(datadogAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Datadog" }));
+  const { reload, onAnswer } = draw(pagerAnswer());
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Pager" }));
   expect(screen.getByText("Not saved")).toBeTruthy();
   expect(screen.getByRole("toolbar", { name: "Unsaved changes" }).textContent).toContain(
     "One change not saved",
@@ -328,7 +329,7 @@ test("a change is a draft, and the review shows the engine's plan and saves agai
     await screen.findByText("Create the service account crewlet-qa@agents.crewlet.invalid"),
   ).toBeTruthy();
   expect(calls.plan).toEqual([
-    { kind: "datadog", seats: { qa: { datadog: { enabled: true, level: "r-ro" } } } },
+    { kind: "pager", seats: { qa: { [PAGER]: { enabled: true, level: "r-ro" } } } },
   ]);
   fireEvent.click(screen.getByRole("button", { name: "Save and sync" }));
   await waitFor(() => expect(calls.save).toHaveLength(1));
@@ -349,17 +350,17 @@ test("a change is a draft, and the review shows the engine's plan and saves agai
 // no mark at all. Mutation: draw the steps as a numbered list again and the
 // list is no timeline, its nodes numbers.
 test("the review is a card per agent, its change as labels and values, then its steps unnumbered", async () => {
-  draw(datadogAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Datadog" }));
+  draw(pagerAnswer());
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Pager" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  const steps = await screen.findByRole("list", { name: "What the next sync does at Datadog" });
+  const steps = await screen.findByRole("list", { name: "What the next sync does at Pager" });
   expect(steps.className).toContain("crewlet-timeline");
   expect(steps.className).toContain("crewlet-timeline--compact");
   expect(steps.className).not.toContain("crewlet-list--numbered");
   expect([...steps.querySelectorAll(".agent-access-step")].map((step) => step.textContent)).toEqual(
     [
       "Create the service account crewlet-qa@agents.crewlet.invalid",
-      "Mint an application key, sealed as DATADOG_APP_KEY_QA",
+      "Mint an application key, sealed as PAGER_APP_KEY_QA",
     ],
   );
   const nodes = [...steps.querySelectorAll(".crewlet-timeline__node")];
@@ -369,17 +370,17 @@ test("the review is a card per agent, its change as labels and values, then its 
     expect(node.querySelector("svg")?.getAttribute("class")).toContain("crewlet-glyph");
   }
   expect(within(steps).queryByText("You")).toBeNull();
-  const review = screen.getByRole("region", { name: "QA on Datadog" });
+  const review = screen.getByRole("region", { name: "QA on Pager" });
   expect(review.className).toContain("crewlet-card");
   expect(within(review).getByRole("heading", { name: "QA" })).toBeTruthy();
   expect(within(review).getByText("@qa")).toBeTruthy();
   expect(within(review).getByText("Turned on")).toBeTruthy();
   const change = review.querySelector(".crewlet-change-list")!;
   expect(change.className).not.toContain("crewlet-change-list--inline");
-  // TURNED ON IS SAID ONCE, by the tag: no "On Datadog: Off to On" row repeats it.
+  // TURNED ON IS SAID ONCE, by the tag: no "On Pager: Off to On" row repeats it.
   expect(
     [...change.querySelectorAll(".crewlet-change-list__label")].map((l) => l.textContent),
-  ).toEqual(["Role at Datadog"]);
+  ).toEqual(["Access"]);
   expect(screen.queryByText(/the next sync will:/)).toBeNull();
 });
 
@@ -389,17 +390,17 @@ test("the review is a card per agent, its change as labels and values, then its 
 // review and the character and the hue both go.
 test("an agent's card wears its own face, and its steps its own colour", async () => {
   const faces: Record<string, AgentAvatar> = { qa: { character: "hexlet", color: "cyan" } };
-  draw(datadogAnswer(), { avatarOf: (handle) => faces[handle] ?? null });
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Datadog" }));
-  fireEvent.click(screen.getByRole("switch", { name: "PM on Datadog" }));
+  draw(pagerAnswer(), { avatarOf: (handle) => faces[handle] ?? null });
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Pager" }));
+  fireEvent.click(screen.getByRole("switch", { name: "PM on Pager" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  await screen.findAllByRole("list", { name: "What the next sync does at Datadog" });
-  const qa = screen.getByRole("region", { name: "QA on Datadog" });
+  await screen.findAllByRole("list", { name: "What the next sync does at Pager" });
+  const qa = screen.getByRole("region", { name: "QA on Pager" });
   const face = qa.querySelector(".crewlet-avatar")!;
   expect(face.className).toContain("crewlet-avatar--character");
   expect(face.className).toContain("crewlet-avatar--hue-cyan");
   expect(within(qa).getByRole("list").className).toContain("crewlet-timeline--hue-cyan");
-  const pm = screen.getByRole("region", { name: "PM on Datadog" });
+  const pm = screen.getByRole("region", { name: "PM on Pager" });
   expect(pm.querySelector(".crewlet-avatar")!.className).not.toContain("crewlet-avatar--character");
   expect(pm.querySelector(".crewlet-timeline")?.className ?? "").not.toContain(
     "crewlet-timeline--hued",
@@ -415,7 +416,7 @@ test("several agents are several cards, and the one turned off is drawn as dange
   calls.plans = [
     {
       handle: "qa",
-      lane: "datadog",
+      lane: PAGER,
       steps: [
         { op: "create", verb: "create", by: "crewlet", text: "Create the service account" },
         { op: "create", verb: "mint", by: "crewlet", text: "Mint an application key" },
@@ -423,7 +424,7 @@ test("several agents are several cards, and the one turned off is drawn as dange
     },
     {
       handle: "sre",
-      lane: "datadog",
+      lane: PAGER,
       steps: [
         { op: "level", verb: "rerole", by: "crewlet", text: "Change its role" },
         { op: "level", verb: "revoke", by: "crewlet", text: "Delete the key it replaces" },
@@ -431,7 +432,7 @@ test("several agents are several cards, and the one turned off is drawn as dange
     },
     {
       handle: "pm",
-      lane: "datadog",
+      lane: PAGER,
       steps: [
         { op: "disable", verb: "disable", by: "crewlet", text: "Disable the service account" },
         { op: "revoke", verb: "revoke", by: "crewlet", text: "Delete its application key" },
@@ -439,23 +440,23 @@ test("several agents are several cards, and the one turned off is drawn as dange
     },
   ];
   // PM is on here, so the draft turns it off; QA turns on; SRE drops a level.
-  const answer = datadogAnswer();
-  answer.seats[0]!.lanes.datadog = onLane({
-    variable: "DATADOG_APP_KEY_PM",
+  const answer = pagerAnswer();
+  answer.seats[0]!.lanes[PAGER] = onLane({
+    variable: "PAGER_APP_KEY_PM",
     desired: { enabled: true, level: "r-ro" },
   });
   draw(answer);
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Datadog" }));
-  fireEvent.click(screen.getByRole("switch", { name: "PM on Datadog" }));
-  pick(screen.getByRole("combobox", { name: "SRE's Datadog access" }), /Datadog Standard Role/);
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Pager" }));
+  fireEvent.click(screen.getByRole("switch", { name: "PM on Pager" }));
+  pick(screen.getByRole("combobox", { name: "SRE's Pager access" }), /Standard/);
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  const dialog = await screen.findByRole("dialog", { name: "Review changes to Datadog" });
-  await within(dialog).findAllByRole("list", { name: "What the next sync does at Datadog" });
+  const dialog = await screen.findByRole("dialog", { name: "Review changes to Pager" });
+  await within(dialog).findAllByRole("list", { name: "What the next sync does at Pager" });
   const cards = within(dialog).getAllByRole("region");
   expect(cards.map((c) => c.getAttribute("aria-label"))).toEqual([
-    "PM on Datadog",
-    "QA on Datadog",
-    "SRE on Datadog",
+    "PM on Pager",
+    "QA on Pager",
+    "SRE on Pager",
   ]);
   const word = (card: HTMLElement) =>
     card.querySelector(".agent-access-review-change")?.textContent;
@@ -466,7 +467,7 @@ test("several agents are several cards, and the one turned off is drawn as dange
   expect(pm.querySelector(".crewlet-change-list")).toBeNull();
   expect(pm.className).toContain("crewlet-card--rail-danger");
   expect(states(pm)).toEqual(["danger", "danger"]);
-  expect(within(pm).getByText(/Crewlet disables the service account/)).toBeTruthy();
+  expect(within(pm).getByText(/Crewlet takes away what the agent signs in with/)).toBeTruthy();
   expect(word(qa)).toBe("Turned on");
   expect(qa.className).not.toContain("crewlet-card--rail-danger");
   expect(states(qa)).toEqual(["default", "default"]);
@@ -479,11 +480,11 @@ test("several agents are several cards, and the one turned off is drawn as dange
 // screen. Mutation: render the step's text as plain text and the name is
 // prose again.
 test("a variable a step names is drawn as code", async () => {
-  draw(datadogAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Datadog" }));
+  draw(pagerAnswer());
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Pager" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  const steps = await screen.findByRole("list", { name: "What the next sync does at Datadog" });
-  expect(within(steps).getByText("DATADOG_APP_KEY_QA").tagName).toBe("CODE");
+  const steps = await screen.findByRole("list", { name: "What the next sync does at Pager" });
+  expect(within(steps).getByText("PAGER_APP_KEY_QA").tagName).toBe("CODE");
 });
 
 // THE DOCUMENT MOVED SINCE THE TAB READ IT: after a first connect, the access
@@ -494,14 +495,14 @@ test("a variable a step names is drawn as code", async () => {
 // save goes out with rev-7.
 test("a plan drawn from a newer revision reads the tab again before Save is offered", async () => {
   calls.planRevision = "rev-8";
-  const { reload, redraw } = draw(datadogAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Datadog" }));
+  const { reload, redraw } = draw(pagerAnswer());
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Pager" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   await screen.findByText("Create the service account crewlet-qa@agents.crewlet.invalid");
   await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
   const save = () => screen.getByRole("button", { name: "Save and sync" }) as HTMLButtonElement;
   expect(save().getAttribute("aria-disabled") === "true" || save().disabled).toBe(true);
-  redraw({ ...datadogAnswer(), revision: "rev-8" });
+  redraw({ ...pagerAnswer(), revision: "rev-8" });
   await waitFor(() => expect(calls.plan).toHaveLength(2));
   await waitFor(() =>
     expect(save().getAttribute("aria-disabled") === "true" || save().disabled).toBe(false),
@@ -618,17 +619,15 @@ test("rotating a DigitalOcean token opens the sheet at the paste and never calls
 });
 
 test("turning a seat off says in the review what that does at the vendor", async () => {
-  draw(datadogAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "SRE on Datadog" }));
+  draw(pagerAnswer());
+  fireEvent.click(screen.getByRole("switch", { name: "SRE on Pager" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  expect(
-    await screen.findByText(/Crewlet disables the service account and deletes its application key/),
-  ).toBeTruthy();
+  expect(await screen.findByText(/Crewlet takes away what the agent signs in with/)).toBeTruthy();
 });
 
 test("a raise to an administration role warns that saving asks to confirm who you are", async () => {
-  draw(datadogAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Datadog" }));
+  draw(pagerAnswer());
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Pager" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   // QA turns on at its default role, which the plan does not mark.
   await screen.findByText("Create the service account crewlet-qa@agents.crewlet.invalid");
@@ -637,12 +636,12 @@ test("a raise to an administration role warns that saving asks to confirm who yo
 
 test("where the engine's plan asks for a step-up, the review names who gets administration access", async () => {
   calls.stepUp = true;
-  draw(datadogAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Datadog" }));
+  draw(pagerAnswer());
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Pager" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   expect(
     await screen.findByText(
-      "QA gets administration access at Datadog. Saving asks you to confirm it is you.",
+      "QA gets administration access at Pager. Saving asks you to confirm it is you.",
     ),
   ).toBeTruthy();
 });
@@ -652,9 +651,9 @@ test("where the engine's plan asks for a step-up, the review names who gets admi
 // the save, as the tab names it. Mutation: drop the callout and the review says
 // nothing of the questions the change makes stale.
 test("the review names each agent that will review its open work after the save", async () => {
-  calls.reviews = [{ handle: "qa", open: 3, changes: ["Datadog: its role is now Read Only."] }];
-  draw(datadogAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Datadog" }));
+  calls.reviews = [{ handle: "qa", open: 3, changes: ["Pager: its role is now Read Only."] }];
+  draw(pagerAnswer());
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Pager" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   expect(
     await screen.findByText(
@@ -664,8 +663,8 @@ test("the review names each agent that will review its open work after the save"
 });
 
 test("a plan naming nobody to review says nothing of open work", async () => {
-  draw(datadogAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Datadog" }));
+  draw(pagerAnswer());
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Pager" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   await screen.findByText("Create the service account crewlet-qa@agents.crewlet.invalid");
   expect(screen.queryByText("Open work to review")).toBeNull();
@@ -676,18 +675,18 @@ test("a plan naming nobody to review says nothing of open work", async () => {
 // accessory row (11px and a rule) beneath it. Mutation: hand the table the
 // element again and the first count goes to three.
 test("only a row with something waiting draws a row under it", () => {
-  draw(datadogAnswer());
+  draw(pagerAnswer());
   expect(document.querySelectorAll(".crewlet-data-grid__subrow--accessory")).toHaveLength(0);
   cleanup();
   draw(
-    datadogAnswer({
+    pagerAnswer({
       sync: {
         at: new Date().toISOString(),
         outcome: "failed",
         steps: [],
         error: {
-          said: "Datadog refused the role change.",
-          remedy: "Give that user User Access Manage at Datadog, then retry.",
+          said: "Pager refused the role change.",
+          remedy: "Give that user User Access Manage at Pager, then retry.",
           actor: "you",
           step: "rerole",
         },
@@ -699,50 +698,50 @@ test("only a row with something waiting draws a row under it", () => {
 
 test("a vendor's refusal is said under the row with a retry", () => {
   draw(
-    datadogAnswer({
+    pagerAnswer({
       sync: {
         at: new Date().toISOString(),
         outcome: "failed",
         steps: [],
         error: {
-          said: "Datadog refused the role change with 403 Forbidden.",
-          remedy: "Give that user User Access Manage at Datadog, then retry.",
+          said: "Pager refused the role change with 403 Forbidden.",
+          remedy: "Give that user User Access Manage at Pager, then retry.",
           actor: "you",
           step: "rerole",
-          action_url: "https://app.datadoghq.com/organization-settings/users",
+          action_url: "https://pager.example.com/organization-settings/users",
         },
       },
       status: "refused",
     }),
   );
   expect(screen.getByText("Refused")).toBeTruthy();
-  expect(screen.getByText("Datadog refused the role change with 403 Forbidden.")).toBeTruthy();
-  expect(screen.getByRole("link", { name: /Open Datadog/ }).getAttribute("href")).toBe(
-    "https://app.datadoghq.com/organization-settings/users",
+  expect(screen.getByText("Pager refused the role change with 403 Forbidden.")).toBeTruthy();
+  expect(screen.getByRole("link", { name: /Open Pager/ }).getAttribute("href")).toBe(
+    "https://pager.example.com/organization-settings/users",
   );
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  expect(calls.act).toEqual([{ kind: "datadog", handle: "sre", lane: "datadog", action: "retry" }]);
+  expect(calls.act).toEqual([{ kind: "pager", handle: "sre", lane: PAGER, action: "retry" }]);
 });
 
 test("a role changed by hand offers restore or keep", () => {
-  const base = datadogAnswer().seats[2]!.lanes.datadog!;
+  const base = pagerAnswer().seats[2]!.lanes[PAGER]!;
   draw(
-    datadogAnswer({
+    pagerAnswer({
       observed: { ...base.observed, level: "r-ro", changed_by_hand_at: new Date().toISOString() },
       plan: [{ op: "level", verb: "restore", by: "crewlet", text: "Change the role", drift: true }],
     }),
   );
-  expect(screen.getByText(/Datadog shows Datadog Read Only Role/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Keep Datadog's setting" }));
+  expect(screen.getByText(/Pager shows Read Only/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Keep Pager's setting" }));
   // KEEP WRITES THE DOCUMENT, so it states the revision it read.
   expect(calls.act).toEqual([
-    { kind: "datadog", handle: "sre", lane: "datadog", action: "keep", revision: "rev-7" },
+    { kind: "pager", handle: "sre", lane: PAGER, action: "keep", revision: "rev-7" },
   ]);
 });
 
 test("a reader who may not change access gets the reading and no control", () => {
-  draw(datadogAnswer(), { held: "Admins change an agent's access." });
-  expect((screen.getByRole("switch", { name: "QA on Datadog" }) as HTMLInputElement).disabled).toBe(
+  draw(pagerAnswer(), { held: "Admins change an agent's access." });
+  expect((screen.getByRole("switch", { name: "QA on Pager" }) as HTMLInputElement).disabled).toBe(
     true,
   );
   details("SRE");
@@ -809,28 +808,28 @@ test("the permissions pencil is held for an agent that is gone and on a held tab
 });
 
 test("on an agent's own page, the table is that agent's alone", () => {
-  draw(datadogAnswer(), { only: "sre" });
-  expect(screen.getByRole("table", { name: "Access on Datadog" })).toBeTruthy();
-  expect(screen.queryByRole("switch", { name: "QA on Datadog" })).toBeNull();
-  expect(screen.getByRole("switch", { name: "SRE on Datadog" })).toBeTruthy();
+  draw(pagerAnswer(), { only: "sre" });
+  expect(screen.getByRole("table", { name: "Access on Pager" })).toBeTruthy();
+  expect(screen.queryByRole("switch", { name: "QA on Pager" })).toBeNull();
+  expect(screen.getByRole("switch", { name: "SRE on Pager" })).toBeTruthy();
 });
 
 test("an agent with an account and no tool server is said once, above the table", () => {
-  const base = datadogAnswer().seats[2]!.lanes.datadog!;
-  draw(datadogAnswer({ tool: "no_server", observed: base.observed }));
-  expect(screen.getByText("No Datadog tool for its agents")).toBeTruthy();
+  const base = pagerAnswer().seats[2]!.lanes[PAGER]!;
+  draw(pagerAnswer({ tool: "no_server", observed: base.observed }));
+  expect(screen.getByText("No Pager tool for its agents")).toBeTruthy();
 });
 
 test("where the operator writes the document, only what writes a revision is hidden", () => {
-  const base = datadogAnswer().seats[2]!.lanes.datadog!;
+  const base = pagerAnswer().seats[2]!.lanes[PAGER]!;
   draw(
-    datadogAnswer({
+    pagerAnswer({
       observed: { ...base.observed, level: "r-ro" },
       sync: {
         at: new Date().toISOString(),
         outcome: "failed",
         steps: [],
-        error: { step: "rerole", said: "Datadog refused.", remedy: "Retry.", actor: "crewlet" },
+        error: { step: "rerole", said: "Pager refused.", remedy: "Retry.", actor: "crewlet" },
       },
     }),
     { readOnly: OPERATOR_MANAGED },
@@ -854,13 +853,13 @@ test("an agent's details say when it was checked and when its access was last ap
     const now = Date.parse("2026-11-10T12:00:00Z");
     vi.setSystemTime(now);
     draw(
-      datadogAnswer({
+      pagerAnswer({
         observed_at: new Date(now - 60_000).toISOString(),
         sync: { at: new Date(now - 10 * 60_000).toISOString(), outcome: "ok", steps: [] },
       }),
     );
     details("SRE");
-    const list = document.querySelector<HTMLElement>('dl[aria-label="SRE on Datadog"]')!;
+    const list = document.querySelector<HTMLElement>('dl[aria-label="SRE on Pager"]')!;
     expect(within(list).getByText("Sync")).toBeTruthy();
     expect(list.textContent).toContain("Checked 1 minute ago, last applied 10 minutes ago");
   } finally {
@@ -881,13 +880,13 @@ test("a permission the agent's app holds past its grant is said under the row", 
 });
 
 test("a credential provided externally says so, by its variable, and offers no rotation", () => {
-  const base = datadogAnswer().seats[2]!.lanes.datadog!;
+  const base = pagerAnswer().seats[2]!.lanes[PAGER]!;
   draw(
-    datadogAnswer({
+    pagerAnswer({
       observed: {
         ...base.observed,
         credential: {
-          variable: "DATADOG_APP_KEY_SRE",
+          variable: "PAGER_APP_KEY_SRE",
           minted_at: new Date().toISOString(),
           source: "external",
         },
@@ -895,17 +894,17 @@ test("a credential provided externally says so, by its variable, and offers no r
     }),
   );
   details("SRE");
-  const list = document.querySelector<HTMLElement>('dl[aria-label="SRE on Datadog"]')!;
+  const list = document.querySelector<HTMLElement>('dl[aria-label="SRE on Pager"]')!;
   expect(within(list).getByText("Credential")).toBeTruthy();
-  expect(list.textContent).toContain("DATADOG_APP_KEY_SRE, provided externally");
+  expect(list.textContent).toContain("PAGER_APP_KEY_SRE, provided externally");
   expect(screen.queryByRole("button", { name: "Rotate credential" })).toBeNull();
 });
 
 test("an agent that left the company offers to remove its account", () => {
-  const data = datadogAnswer();
+  const data = pagerAnswer();
   data.seats.push({
     ...seat("ops", "Ops", {
-      datadog: {
+      [PAGER]: {
         ...offLane("r-ro"),
         observed: { exists: true, enabled: false },
         status: "departed",
@@ -916,25 +915,25 @@ test("an agent that left the company offers to remove its account", () => {
   draw(data);
   expect(screen.getByText("Agent left")).toBeTruthy();
   expect(screen.getByText("Ops left the company")).toBeTruthy();
-  expect(
-    (screen.getByRole("switch", { name: "Ops on Datadog" }) as HTMLInputElement).disabled,
-  ).toBe(true);
+  expect((screen.getByRole("switch", { name: "Ops on Pager" }) as HTMLInputElement).disabled).toBe(
+    true,
+  );
   fireEvent.click(screen.getByRole("button", { name: "Remove account" }));
-  expect(screen.getByRole("alertdialog", { name: "Remove Ops's Datadog account?" })).toBeTruthy();
+  expect(screen.getByRole("alertdialog", { name: "Remove Ops's Pager account?" })).toBeTruthy();
 });
 
 test("a lane managed outside Crewlet keeps its switch and says so in place of a level", () => {
-  const data = datadogAnswer();
+  const data = pagerAnswer();
   data.options = [{ ...data.options[0]!, managed: "external" }];
-  data.seats[2]!.lanes.datadog!.observed.credential = undefined;
+  data.seats[2]!.lanes[PAGER]!.observed.credential = undefined;
   draw(data);
   // THE ON AGENT SAYS SO; the two that are off hold no access to say anything of.
   expect(screen.getAllByText("Managed outside Crewlet").length).toBe(1);
   expect(screen.getAllByText("None while off").length).toBe(2);
   expect(screen.queryByRole("combobox")).toBeNull();
-  expect(screen.getByRole("switch", { name: "QA on Datadog" })).toBeTruthy();
+  expect(screen.getByRole("switch", { name: "QA on Pager" })).toBeTruthy();
   details("SRE");
-  const list = document.querySelector<HTMLElement>('dl[aria-label="SRE on Datadog"]')!;
+  const list = document.querySelector<HTMLElement>('dl[aria-label="SRE on Pager"]')!;
   expect(within(list).getByText("Provided externally")).toBeTruthy();
 });
 
@@ -1024,18 +1023,16 @@ test("Jira's product access with no project role is a choice of its own, with no
 test("an account turned off at the vendor by hand offers Turn back on and Keep off, with no plan", () => {
   // AS THE ENGINE SENDS IT: the seat stays on in the document, the account is
   // off by hand, nothing is planned and no change-by-hand time is set.
-  const base = datadogAnswer().seats[2]!.lanes.datadog!;
+  const base = pagerAnswer().seats[2]!.lanes[PAGER]!;
   draw(
-    datadogAnswer({
+    pagerAnswer({
       observed: { ...base.observed, enabled: false, disabled_by: "hand" },
       plan: [],
     }),
   );
-  expect(screen.getByText("Turned off at Datadog by somebody else")).toBeTruthy();
+  expect(screen.getByText("Turned off at Pager by somebody else")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Turn back on" }));
-  expect(calls.act).toEqual([
-    { kind: "datadog", handle: "sre", lane: "datadog", action: "restore" },
-  ]);
+  expect(calls.act).toEqual([{ kind: "pager", handle: "sre", lane: PAGER, action: "restore" }]);
   expect(screen.getByRole("button", { name: "Keep off" })).toBeTruthy();
 });
 
@@ -1043,7 +1040,7 @@ test("an account turned off at the vendor by hand offers Turn back on and Keep o
 // and saying it is done. A remedy line restating the buttons is not drawn.
 test("a wait says the one thing to do, and links where the engine says", () => {
   draw(
-    datadogAnswer({
+    pagerAnswer({
       sync: {
         at: new Date().toISOString(),
         outcome: "waiting",
@@ -1062,13 +1059,13 @@ test("a wait says the one thing to do, and links where the engine says", () => {
   expect(screen.queryByText("An organization owner approves it under Installed apps.")).toBeNull();
   expect(screen.queryByText("Approve it.")).toBeNull();
   expect(screen.getByRole("button", { name: "Done, check again" })).toBeTruthy();
-  expect(screen.getByRole("link", { name: /Open Datadog/ }).getAttribute("href")).toBe(
+  expect(screen.getByRole("link", { name: /Open Pager/ }).getAttribute("href")).toBe(
     "https://example.invalid/approve",
   );
 });
 
 test("an external lane that is on reads as managed outside Crewlet, with nothing to wait on", () => {
-  const data = datadogAnswer({ plan: [], tool: "live" });
+  const data = pagerAnswer({ plan: [], tool: "live" });
   data.options = [{ ...data.options[0]!, managed: "external" }];
   draw(data);
   expect(screen.getAllByText("Managed outside Crewlet").length).toBeGreaterThan(0);
@@ -1078,8 +1075,8 @@ test("an external lane that is on reads as managed outside Crewlet, with nothing
 
 test("a save refused as stale keeps the draft, reads again and plans again against the new revision", async () => {
   calls.stale = true;
-  const { reload, redraw } = draw(datadogAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Datadog" }));
+  const { reload, redraw } = draw(pagerAnswer());
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Pager" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   await screen.findByText("Create the service account crewlet-qa@agents.crewlet.invalid");
   fireEvent.click(screen.getByRole("button", { name: "Save and sync" }));
@@ -1088,7 +1085,7 @@ test("a save refused as stale keeps the draft, reads again and plans again again
   expect(screen.getByRole("dialog")).toBeTruthy();
   // The engine now plans from the revision the colleague's save wrote.
   calls.planRevision = "rev-8";
-  redraw({ ...datadogAnswer(), revision: "rev-8" });
+  redraw({ ...pagerAnswer(), revision: "rev-8" });
   await waitFor(() => expect(calls.plan).toHaveLength(2));
   expect(calls.plan[1]).toEqual(calls.plan[0]);
   fireEvent.click(await screen.findByRole("button", { name: "Save and sync" }));
@@ -1098,7 +1095,7 @@ test("a save refused as stale keeps the draft, reads again and plans again again
 
 test("a seat action draws the answer it returns rather than reading again", async () => {
   const { reload, onAnswer } = draw(
-    datadogAnswer({
+    pagerAnswer({
       sync: {
         at: new Date().toISOString(),
         outcome: "failed",
@@ -1114,17 +1111,15 @@ test("a seat action draws the answer it returns rather than reading again", asyn
 });
 
 test("rotating a credential says what it does at the vendor before it runs", async () => {
-  draw(datadogAnswer());
+  draw(pagerAnswer());
   details("SRE");
   fireEvent.click(screen.getByRole("button", { name: "Rotate credential" }));
-  const dialog = screen.getByRole("alertdialog", { name: "Rotate SRE's Datadog credential?" });
-  expect(within(dialog).getByText(/deletes the old one/)).toBeTruthy();
+  const dialog = screen.getByRole("alertdialog", { name: "Rotate SRE's Pager credential?" });
+  expect(within(dialog).getByText(/ends the old one/)).toBeTruthy();
   expect(calls.act).toEqual([]);
   fireEvent.click(within(dialog).getByRole("button", { name: "Rotate credential" }));
   await waitFor(() =>
-    expect(calls.act).toEqual([
-      { kind: "datadog", handle: "sre", lane: "datadog", action: "rotate" },
-    ]),
+    expect(calls.act).toEqual([{ kind: "pager", handle: "sre", lane: PAGER, action: "rotate" }]),
   );
 });
 
@@ -1159,8 +1154,8 @@ test("an install the browser would not open in a new tab is drawn as a link", as
 // a row with something to open. Mutation: back on the DataTable, there is no
 // `.crewlet-data-grid` and no head sorts.
 test("the agents are the product's data grid, sortable by agent and status", () => {
-  draw(datadogAnswer());
-  const table = screen.getByRole("table", { name: "Agents on Datadog" });
+  draw(pagerAnswer());
+  const table = screen.getByRole("table", { name: "Agents on Pager" });
   expect(
     table.closest(".crewlet-data-grid") ?? table.querySelector(".crewlet-data-grid__head"),
   ).toBeTruthy();
@@ -1171,7 +1166,7 @@ test("the agents are the product's data grid, sortable by agent and status", () 
     expect(headers.some((h) => h.includes(label))).toBe(true);
   expect(within(table).getByRole("button", { name: /Agent/ })).toBeTruthy();
   expect(within(table).getByRole("button", { name: /Status/ })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Show SRE's Datadog details" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Show SRE's Pager details" })).toBeTruthy();
 });
 
 // A DIGITALOCEAN TOKEN ACTS AS THE PERSON WHO MADE IT: the details say whose
@@ -1359,10 +1354,10 @@ test("several old credentials are counted, each with its date, on a lane with no
   expect(screen.getByText("9f3c1a…").parentElement!.textContent).toMatch(/^9f3c1a…, created /);
   expect(screen.getByText(/Delete them at neutral\./)).toBeTruthy();
   cleanup();
-  const datadog = datadogAnswer();
-  datadog.seats[2]!.lanes.datadog!.observed.retired = [{ label: "app-key-old" }];
-  draw(datadog);
-  expect(screen.getByText("An old credential still works at Datadog")).toBeTruthy();
+  const pager = pagerAnswer();
+  pager.seats[2]!.lanes[PAGER]!.observed.retired = [{ label: "app-key-old" }];
+  draw(pager);
+  expect(screen.getByText("An old credential still works at Pager")).toBeTruthy();
   expect(screen.getByText("app-key-old").parentElement!.textContent).toBe("app-key-old");
 });
 
@@ -2046,9 +2041,9 @@ test("an idle access table does not re-render as the clock ticks", async () => {
         <LayerHost>
           <Profiler id="access" onRender={() => commits++}>
             <AgentsAccess
-              kind="datadog"
-              name="Datadog"
-              data={datadogAnswer()}
+              kind="pager"
+              name="Pager"
+              data={pagerAnswer()}
               reload={() => {}}
               held={undefined}
               avatarOf={() => null}
@@ -2071,8 +2066,8 @@ test("an idle access table does not re-render as the clock ticks", async () => {
 /** The integration's page, as the frame publishes it under the assistant. */
 const INTEGRATION_PAGE: FramePage = {
   screen: "integration",
-  title: "Settings › Integrations › Datadog",
-  path: ["company", "integrations", "datadog"],
+  title: "Settings › Integrations › Pager",
+  path: ["company", "integrations", "pager"],
   params: {},
   query: {},
 };
@@ -2097,19 +2092,19 @@ function propose(values: Record<string, unknown>) {
 // no draft to tell. Mutation: declare nothing, or declare a held tab's.
 test("tells Ask Crewlet the tab's draft, the row not saved yet first, and nothing where it is held", () => {
   setFramePage(INTEGRATION_PAGE);
-  draw(datadogAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Datadog" }));
+  draw(pagerAnswer());
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Pager" }));
   const context = pageSnapshot()!.context;
   expect(context.draft?.fields.slice(0, 2).map((f) => [f.path, f.value])).toEqual([
-    ["agent_2.datadog.enabled", "On"],
-    ["agent_2.datadog.level", "Datadog Read Only Role"],
+    ["agent_2.pager.enabled", "On"],
+    ["agent_2.pager.level", "Read Only"],
   ]);
   expect(context.accepts).toContain("draft.set");
   cleanup();
-  draw(datadogAnswer(), { readOnly: OPERATOR_MANAGED });
+  draw(pagerAnswer(), { readOnly: OPERATOR_MANAGED });
   expect(pageSnapshot()!.context.draft).toBeUndefined();
   cleanup();
-  draw(datadogAnswer(), { held: "Admins change an agent's access." });
+  draw(pagerAnswer(), { held: "Admins change an agent's access." });
   expect(pageSnapshot()!.context.draft).toBeUndefined();
 });
 
@@ -2185,28 +2180,28 @@ test("an agent's own page tells Ask Crewlet every tab's draft as one", () => {
       only="sre"
     />
   );
-  const page = (datadog: AccessAnswer) => (
+  const page = (pager: AccessAnswer) => (
     <Router>
       <LayerHost>
         <AppAnnouncer />
         <AccessDraftPartsContext.Provider value={parts}>
           <Gathered />
-          {tabFor(datadog, "Datadog")}
+          {tabFor(pager, "Pager")}
           {tabFor(cloudflareAnswer(), "Cloudflare")}
         </AccessDraftPartsContext.Provider>
       </LayerHost>
     </Router>
   );
-  const { rerender } = render(page(datadogAnswer()));
+  const { rerender } = render(page(pagerAnswer()));
   // ONE AGENT, SO ONE PLACE, and each product's key its own integration's.
   const both = [
-    "agent_1.datadog.enabled",
-    "agent_1.datadog.level",
+    "agent_1.pager.enabled",
+    "agent_1.pager.level",
     "agent_1.cloudflare.enabled",
     "agent_1.cloudflare.level",
   ];
   expect(pageSnapshot()!.context.draft?.fields.map((f) => f.path)).toEqual(both);
-  rerender(page({ ...datadogAnswer(), revision: "rev-8" }));
+  rerender(page({ ...pagerAnswer(), revision: "rev-8" }));
   expect(pageSnapshot()!.context.draft?.fields.map((f) => f.path)).toEqual(both);
   expect(propose({ "agent_1.cloudflare.level": "Configure" })).toMatchObject({
     outcome: "applied",
@@ -2781,12 +2776,12 @@ test("an identity whose role is not checked reads Role not checked, never In syn
 // as the one the reader came for and moves focus to its toggle, and opens no
 // sheet. Mutation: drop the arrival, or focus nothing, and this fails.
 test("an address naming an agent opens its row, marks it and focuses it", async () => {
-  draw(datadogAnswer(), { arrive: agentArrivalOf("sre", null) });
-  const toggle = await screen.findByRole("button", { name: "Hide SRE's Datadog details" });
+  draw(pagerAnswer(), { arrive: agentArrivalOf("sre", null) });
+  const toggle = await screen.findByRole("button", { name: "Hide SRE's Pager details" });
   await waitFor(() => expect(document.activeElement).toBe(toggle));
   expect(toggle.closest('[role="row"]')?.getAttribute("aria-current")).toBe("true");
-  expect(document.querySelector('dl[aria-label="SRE on Datadog"]')).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Show QA's Datadog details" })).toBeTruthy();
+  expect(document.querySelector('dl[aria-label="SRE on Pager"]')).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Show QA's Pager details" })).toBeTruthy();
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByRole("alertdialog")).toBeNull();
 });
@@ -2805,7 +2800,7 @@ test.each([
   ["grant", cloudflareGrantsAnswer, "sre", "SRE", "Cloudflare"],
   ["permissions", githubAnswer, "qa", "QA", "GitHub"],
   ["scope", githubAnswer, "qa", "QA", "GitHub"],
-  ["rotate", () => datadogAnswer(), "sre", "SRE", "Datadog"],
+  ["rotate", () => pagerAnswer(), "sre", "SRE", "Pager"],
 ] as const)(
   "do=%s opens that sheet on the agent's row",
   async (action, answer, handle, name, product) => {
@@ -2833,8 +2828,8 @@ test.each([
 // the seat grammar, lands on the tab as it is. Mutation: open the sheet
 // whatever the row offers, or read `do=remove`, and a case fails.
 test("an action the row does not offer, a removal and an unknown agent open no sheet", async () => {
-  const offQa = datadogAnswer();
-  offQa.seats[1]!.lanes.datadog!.observed.exists = true;
+  const offQa = pagerAnswer();
+  offQa.seats[1]!.lanes[PAGER]!.observed.exists = true;
   for (const [answer, arrive, opened, over] of [
     [
       appStoreConnectIdentityAnswer("none"),
@@ -2842,10 +2837,10 @@ test("an action the row does not offer, a removal and an unknown agent open no s
       "Growth's App Store Connect",
       { held: "Saving elsewhere" },
     ],
-    [datadogAnswer(), agentArrivalOf("sre", "grant"), "SRE's Datadog", {}],
-    [datadogAnswer(), agentArrivalOf("qa", "rotate"), "QA's Datadog", {}],
-    [datadogAnswer(), agentArrivalOf("sre", "delete"), "SRE's Datadog", {}],
-    [offQa, agentArrivalOf("qa", "remove"), "QA's Datadog", {}],
+    [pagerAnswer(), agentArrivalOf("sre", "grant"), "SRE's Pager", {}],
+    [pagerAnswer(), agentArrivalOf("qa", "rotate"), "QA's Pager", {}],
+    [pagerAnswer(), agentArrivalOf("sre", "delete"), "SRE's Pager", {}],
+    [offQa, agentArrivalOf("qa", "remove"), "QA's Pager", {}],
   ] as const) {
     draw(answer, { ...over, arrive });
     expect(await screen.findByRole("button", { name: `Hide ${opened} details` })).toBeTruthy();
@@ -2858,7 +2853,7 @@ test("an action the row does not offer, a removal and an unknown agent open no s
   expect(agentArrivalOf("SRE!", "identity")).toBeNull();
   expect(agentArrivalOf("site_reliability", "identity")).toBeNull();
   expect(agentArrivalOf("a".repeat(65), null)).toBeNull();
-  draw(datadogAnswer(), { arrive: agentArrivalOf("nobody", "rotate") });
+  draw(pagerAnswer(), { arrive: agentArrivalOf("nobody", "rotate") });
   await afterMicrotasks();
   expect(screen.queryByRole("button", { name: /^Hide / })).toBeNull();
   expect(document.querySelector('[aria-current="true"]')).toBeNull();

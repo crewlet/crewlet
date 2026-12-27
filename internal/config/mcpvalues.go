@@ -396,17 +396,6 @@ func (c *Company) MCPValueKeys(server, seat string) ([]MCPValueKey, bool) {
 			keys[srv.ValueKey(b.Key)] = b.Key
 		}
 	}
-	// THE INTEGRATION'S OWN VALUES, where the entry names none of its own:
-	// the same for every agent, so the server's level reads them too.
-	orgReads := map[string][]string{}
-	for _, b := range c.HandedOrgKeys(srv) {
-		id := srv.ValueKey(b.Key)
-		bound[id] = BoundSeatKey{Kind: b.Kind, Field: b.Field, Key: b.Key, Prefix: b.Prefix}
-		orgReads[id] = envref.Names(c.orgValue(b))
-		if _, ok := keys[id]; !ok {
-			keys[id] = b.Key
-		}
-	}
 	out := make([]MCPValueKey, 0, len(keys)+1)
 	// THE OAUTH CLIENT'S SECRET, where the server signs in with one: the
 	// server's own value whichever seat asks, since a sign-in is the
@@ -426,9 +415,7 @@ func (c *Company) MCPValueKeys(server, seat string) ([]MCPValueKey, bool) {
 		}
 		if b, ok := bound[id]; ok {
 			row.BoundBy = b.Kind
-			if reads, org := orgReads[id]; org && len(row.Reads) == 0 {
-				row.Reads = reads
-			} else if seat != "" && len(row.Reads) == 0 {
+			if seat != "" && len(row.Reads) == 0 {
 				row.Reads = []string{envref.SealedName(b.Kind, b.Field, seat)}
 			}
 		}

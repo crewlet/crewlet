@@ -209,7 +209,6 @@ export type Tool =
   | "gitlab"
   | "jira"
   | "confluence"
-  | "datadog"
   | "atlassian"
   | "cloudflare"
   | "digitalocean"
@@ -231,7 +230,6 @@ export const TOOL_NAMES: Readonly<Record<Tool, string>> = {
   gitlab: "GitLab",
   jira: "Jira",
   confluence: "Confluence",
-  datadog: "Datadog",
   atlassian: "Atlassian",
   cloudflare: "Cloudflare",
   digitalocean: "DigitalOcean",
@@ -434,7 +432,7 @@ export function toolServersOf(seat: ConfigRole, home: DraftUnit | undefined): Se
 
 /**
  * The seat blocks each provisioning vendor keeps an account for, by their key
- * under `roles[].integrations` (`config.SeatAccessLanes`): GitLab's, Datadog's,
+ * under `roles[].integrations` (`config.SeatAccessLanes`): GitLab's,
  * AWS's and Google Cloud's own, and Atlassian's two products over its one
  * account. A seat is enrolled with a vendor by having one of them on. Its
  * `mcp_env` says nothing about it: the engine seals each account's credential
@@ -443,7 +441,6 @@ export function toolServersOf(seat: ConfigRole, home: DraftUnit | undefined): Se
  */
 const VENDOR_LANES = {
   gitlab: ["gitlab"],
-  datadog: ["datadog"],
   atlassian: ["jira", "confluence"],
   aws: ["aws"],
   google_cloud: ["google_cloud"],
@@ -451,7 +448,7 @@ const VENDOR_LANES = {
 
 /**
  * What exists at the vendors for a seat, by name, never by value: its own
- * GitHub App and Slack app, and the GitLab, Datadog, Atlassian, AWS and
+ * GitHub App and Slack app, and the GitLab, Atlassian, AWS and
  * Google Cloud accounts it is enrolled for. Each stays when the seat is
  * deleted or stops being an agent, until somebody decommissions it.
  *
@@ -496,12 +493,6 @@ export function vendorIdentities(state: BuilderState, seat: DraftSeat): string[]
   if (isRecord(getPath(seat.data, ["integrations", "slack"]))) out.push("its Slack app");
   if (hasGitLabProvisioning(company) && enrolled("gitlab")) {
     out.push("its GitLab service account");
-  }
-  if (
-    isRecord(getPath(company, ["integrations", "datadog", "provisioning"])) &&
-    enrolled("datadog")
-  ) {
-    out.push("its Datadog service account");
   }
   if (isConnected(company, "atlassian") && enrolled("atlassian")) out.push("its Atlassian account");
   if (isConnected(company, "aws") && enrolled("aws")) out.push("its AWS IAM role");
