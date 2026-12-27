@@ -35,7 +35,7 @@ func (noApps) Resolve(context.Context, string) (string, error) { return "", nil 
 // knows the app, and nothing arrives once the connection is gone.
 func TestAModulesFileWakesAnAgent(t *testing.T) {
 	t.Parallel()
-	const connection, secret = "tracker", "EXAMPLETRACKERSECRET0000000"
+	const connection = "tracker"
 	file, err := os.ReadFile("../module/testdata/tracker.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +43,6 @@ func TestAModulesFileWakesAnAgent(t *testing.T) {
 
 	n := startNode(t, nodeSpec{
 		packages: moduletest.Packages{moduletest.Digest: string(file)},
-		env:      map[string]string{module.SecretName(connection, "signing_secret", ""): secret},
 		company: func(doc string) string {
 			return strings.Replace(doc, "roles:\n", `modules:
   tracker: {source: ghcr.io/acme/crewlet-tracker, version: 1.4.0, digest: "`+moduletest.Digest+`"}
@@ -56,6 +55,14 @@ roles:
 	if err := n.engine.Registry().RegisterAccount(connection, "ceo", []string{"u-9"}, "ada"); err != nil {
 		t.Fatal(err)
 	}
+	// WHAT THE VENDOR SIGNS WITH the engine makes itself, once it looks after
+	// the connection.
+	var secret string
+	waitFor(t, "the engine to make the signing secret", func() bool {
+		var made bool
+		secret, made = n.engine.LookupSecret(module.SecretName(connection, "signing_secret", ""))
+		return made
+	})
 	edge, err := webhooks.New(webhooks.Options{
 		Secrets:   func() webhooks.Secrets { return webhooks.Secrets{} },
 		Publisher: n.engine.Backends().Queue, Claims: n.engine.Backends().Fleet,
