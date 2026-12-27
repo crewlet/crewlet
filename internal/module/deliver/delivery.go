@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/module"
 )
 
@@ -29,6 +30,20 @@ type Delivery struct {
 	// vendor signs, and never what the request says of itself: a caller
 	// chooses its own Host header.
 	Address string
+}
+
+// Kept is a delivery off the queue, once the edge has proven it. FROM THE BYTES THAT WERE
+// SIGNED, never from the body the edge decoded: that one is no list, and its numbers have
+// lost their digits.
+func Kept(w types.RawWebhook) Delivery {
+	d := Delivery{Body: w.BodyRaw, Header: http.Header{}, Query: url.Values{}}
+	for name, value := range w.Headers {
+		d.Header.Set(name, value)
+	}
+	for name, value := range w.Query {
+		d.Query.Set(name, value)
+	}
+	return d
 }
 
 // Doc is the delivery as a definition's paths read it, without the value that

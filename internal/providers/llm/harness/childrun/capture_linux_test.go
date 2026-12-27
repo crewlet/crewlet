@@ -1,4 +1,4 @@
-package harness
+package childrun
 
 import (
 	"fmt"
@@ -14,14 +14,14 @@ import (
 // directory it would have been made in holds nothing, and no file was ever
 // opened there.
 //
-// Mutation: ignore credential, and the capture is a file in the directory.
+// Mutation: ignore inMemory, and the capture is a file in the directory.
 func TestACredentialCaptureIsInMemory(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	hooks := &captureHooks{betweenOpens: func(path string) {
+	hooks := &Hooks{betweenOpens: func(path string) {
 		t.Errorf("a credential capture was opened by name as %s", path)
 	}}
-	c, w, err := newCapture(dir, testSetting, "stdout", true, streamSpec{kind: oneAnswer}, hooks)
+	c, w, err := newCapture(dir, testSetting, "stdout", true, Stream{Kind: OneAnswer}, hooks)
 	if err != nil {
 		t.Fatalf("newCapture: %v", err)
 	}

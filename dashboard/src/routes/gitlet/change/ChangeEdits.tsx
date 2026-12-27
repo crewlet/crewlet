@@ -9,6 +9,7 @@ import { Modal } from "~/components/Modal.tsx";
 import { WriteButton, pressable } from "~/components/WriteButton.tsx";
 import { changeLive, refName, shortOID } from "~/lib/code.ts";
 import { useAct } from "~/lib/useAct.ts";
+import { WORKLET_ITEM_BACKEND } from "~/lib/work.ts";
 import type { CodeChangeDetail, WorkItemRef } from "~/protocol/index.ts";
 import { useBranchDetail } from "../branchDetail.ts";
 
@@ -18,7 +19,7 @@ export const NO_WORK_ITEM = "none";
 /** A work item as the reader names it in the field: a Worklet item by its key, another tracker's as `<backend>:<id>`. */
 export function workItemName(work: WorkItemRef | null | undefined): string {
   if (!work) return "";
-  return work.backend === "worklet" ? work.key || work.id : `${work.backend}:${work.id}`;
+  return work.backend === WORKLET_ITEM_BACKEND ? work.key || work.id : `${work.backend}:${work.id}`;
 }
 
 /** "Convert to draft", on an open change: it stops asking to be merged until it is marked ready again. */

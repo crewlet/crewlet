@@ -4,9 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,8 +15,10 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/deliver"
+	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
@@ -90,6 +92,10 @@ type ModuleOptions struct {
 	// Counter counts across the fleet, since a loop's turns run on any node.
 	Counter coord.Counter
 
+	// Org is the company, whose units have the projects and the page spaces that an
+	// event names.
+	Org *org.Organization
+
 	// Now is the clock, time.Now where it is nil.
 	Now func() time.Time
 }
@@ -101,50 +107,78 @@ func NewModule(o ModuleOptions) (Parser, Prompt, error) {
 		return nil, nil, errors.New("notify: a module's parser needs the name of its connection")
 	case o.Definition == nil || o.Definition.Webhook == nil:
 		return nil, nil, fmt.Errorf("notify: the module of %q has no webhook, so nothing of it is parsed", o.Connection)
-	case o.Setting == nil, o.Follows == nil, o.Counter == nil:
-		return nil, nil, fmt.Errorf("notify: the parser of %q needs its settings, its follows and its counter", o.Connection)
+	case o.Setting == nil, o.Follows == nil, o.Counter == nil, o.Org == nil:
+		return nil, nil, fmt.Errorf("notify: the parser of %q needs its settings, its follows, its counter and the "+
+			"company", o.Connection)
 	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	return &moduleParser{o}, modulePrompt{source: o.Connection, events: o.Definition.Webhook.Events}, nil
+	p := &moduleParser{ModuleOptions: o}
+	if names(o.Definition.Webhook, func(a module.Audience) bool { return !a.Project.IsZero() }) {
+		p.projects = p.leads("project", org.ProjectScope)
+	}
+	if names(o.Definition.Webhook, func(a module.Audience) bool { return !a.Space.IsZero() }) {
+		p.spaces = p.leads("space", org.SpaceScope)
+	}
+	return p, modulePrompt{source: o.Connection, events: o.Definition.Webhook.Events}, nil
 }
 
-type moduleParser struct{ ModuleOptions }
+type moduleParser struct {
+	ModuleOptions
+
+	// projects and spaces are who has each in the company, nil for a module whose
+	// events name none.
+	projects, spaces func(key string) string
+}
+
+// leads is who leads the unit, or has the seat, that a project or a page space is
+// of. One that two could be meant for is nobody's: an event is no place to guess.
+func (p *moduleParser) leads(what string, scope org.Scope) func(key string) string {
+	leads, report := p.Org.LeadsBy(scope)
+	for _, unled := range report.Unled {
+		log.Warn("module_scope_has_no_lead", "source", p.Connection, what, unled.Scope, "unit", unled.Unit)
+	}
+	for _, conflict := range report.Ambiguous {
+		delete(leads, conflict.Scope)
+		log.Warn("module_scope_lead_ambiguous", "source", p.Connection, what, conflict.Scope,
+			"declared_by", conflict.DeclaredBy, "candidates", conflict.Candidates,
+			"detail", "an event there reaches none of them by it")
+	}
+	return func(key string) string { return leads[org.NormalizeScope(key)] }
+}
+
+// names reports whether an entry of any of the module's events is such a one.
+func names(hook *module.Webhook, such func(module.Audience) bool) bool {
+	return slices.ContainsFunc(hook.Events, func(e module.Event) bool { return slices.ContainsFunc(e.For, such) })
+}
 
 func (p *moduleParser) Source() string { return p.Connection }
 
 // Parse reads a delivery by the module's file and names whom it wakes.
-//
-// FROM THE BYTES THAT WERE SIGNED, never from the body the edge decoded: that
-// one is no list, and its numbers have lost their digits.
 func (p *moduleParser) Parse(ctx context.Context, w types.RawWebhook, r *Registry) ([]Routed, error) {
 	hook := p.Definition.Webhook
-	d := deliver.Delivery{Body: w.BodyRaw, Header: http.Header{}, Query: map[string][]string{}}
-	for name, value := range w.Headers {
-		d.Header.Set(name, value)
-	}
-	for name, value := range w.Query {
-		d.Query.Set(name, value)
-	}
-	doc, err := d.Doc(hook.Proof)
+	doc, err := deliver.Kept(w).Doc(hook.Proof)
 	if err != nil {
 		return nil, err
 	}
 	reading, ok := deliver.Read(hook, doc)
-	if !ok {
+	if !ok || len(reading.Event.For) == 0 { // One that only tells the engine something wakes nobody.
 		return nil, nil
 	}
 
-	agents, told := r.agentsOn(p.Connection)
+	agents, told := r.AgentsOn(p.Connection)
 	if !told {
 		return nil, &Deferral{Reason: DeferUnreadAccounts, Err: fmt.Errorf(
 			"this node has not read yet who each agent is at %s", p.Connection)}
 	}
 	var unread error
 	company := deliver.Company{
-		Agents:    agents,
-		Addressee: w.Handle,
+		Agents:      agents,
+		Account:     func(id string) string { return r.account(p.Connection, id) },
+		ProjectLead: p.projects,
+		SpaceLead:   p.spaces,
+		Addressee:   w.Handle,
 		Setting: func(place string) (string, bool) {
 			value, ok, err := p.Setting(ctx, place)
 			unread = errors.Join(unread, err)
@@ -205,9 +239,7 @@ func (p *moduleParser) followers(ctx context.Context, thread string) []deliver.F
 // remembers reports whether any of the module's events wakes those who are in
 // a conversation. For one with none, no record would ever be read.
 func remembers(hook *module.Webhook) bool {
-	return slices.ContainsFunc(hook.Events, func(e module.Event) bool {
-		return slices.ContainsFunc(e.For, func(a module.Audience) bool { return a.Followers })
-	})
+	return names(hook, func(a module.Audience) bool { return a.Followers })
 }
 
 // remember keeps who is in the conversation from here on: the agent that
@@ -272,11 +304,51 @@ const (
 	moduleLinkField    = "module_link"
 	moduleAboutField   = "module_about"
 	moduleAnswerField  = "module_answer"
+
+	moduleWorkIDField      = "module_work_id"
+	moduleWorkKeyField     = "module_work_key"
+	moduleWorkProjectField = "module_work_project"
 )
+
+// ModuleWorkItem is the item a module's event is about, by the metadata of its wake,
+// and false where it names none. It asks nothing of the company, since the
+// connection the event came by may be gone from it.
+func ModuleWorkItem(source string, metadata map[string]string) (types.WorkItem, bool) {
+	id := metadata[moduleWorkIDField]
+	return types.WorkItem{Backend: types.WorkBackend(source), ID: id,
+		Key: metadata[moduleWorkKeyField], Project: metadata[moduleWorkProjectField]}, id != ""
+}
+
+// workItem is the item an event is about as the engine's records hold one, and zero
+// where they can't hold its id.
+//
+// EACH WORD IS TAKEN AS IT IS OR NOT AT ALL: an id cut short is another item's, and so
+// is a key, which names the branch a seat works on.
+func (p *moduleParser) workItem(w deliver.WorkItem) types.WorkItem {
+	item := types.WorkItem{Backend: types.WorkBackend(p.Connection), ID: w.ID, Project: itemWord(w.Project)}
+	if itemWord(w.ID) != w.ID || !executorkeep.WorkItemWithin(item.Ref()) {
+		return types.WorkItem{}
+	}
+	if key := itemWord(w.Key); key != "" {
+		item.Key = itemWord(p.Connection + "/" + key)
+	}
+	return item
+}
+
+// itemWord is s on one line, and nothing where it is past what an item's words take
+// ([types.MaxAppItemBytes]).
+func itemWord(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if written, err := json.Marshal(s); err != nil || len(written)-len(`""`) > types.MaxAppItemBytes {
+		return ""
+	}
+	return s
+}
 
 // inbound is one agent's copy of the event.
 func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 	title := oneLine(r.Title, maxModuleTitle)
+	item := p.workItem(r.Work)
 	meta := map[string]string{
 		moduleBecauseField: wake.Because,
 		moduleWaitsField:   strconv.FormatBool(wake.Waits),
@@ -288,6 +360,10 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 		moduleAnswerField:  p.answer(r.Answer),
 		ActorField:         r.By,
 		BodyAuthorField:    r.Writer,
+
+		moduleWorkIDField:      item.ID,
+		moduleWorkKeyField:     item.Key,
+		moduleWorkProjectField: item.Project,
 	}
 	for name, value := range meta {
 		if value == "" {

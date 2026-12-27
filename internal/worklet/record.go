@@ -284,6 +284,9 @@ type ChangeSettlement struct {
 	State  string    `json:"state"`
 	At     time.Time `json:"at"`
 	Source string    `json:"source,omitempty"`
+
+	// Host is the company's connection to that host.
+	Host string `json:"host,omitempty"`
 }
 
 // DeadWait is a change (a pull request) a task waits on that nothing is moving

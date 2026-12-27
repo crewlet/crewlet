@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/httpx"
+	"github.com/crewlet/crewlet/internal/mcprelay"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/boxrun"
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
@@ -74,6 +76,8 @@ var oneShots = map[string]oneShot{
 	"copilot-nested":    {run: runCopilotNested, config: true},
 	"copilot-untrust":   {run: runCopilotUntrust, config: true},
 	"copilot-held":      {run: runCopilotHeld, config: true},
+	boxrun.Adapter:      {run: runBoxRun},
+	mcprelay.Command:    {run: runMCPRelay},
 }
 
 // oneShot is one adapter run once: its run, and whether it reads -config,

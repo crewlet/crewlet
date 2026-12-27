@@ -488,8 +488,8 @@ type Observed struct {
 	CredentialGone bool `json:"credential_gone,omitempty"`
 
 	// Retired is every credential the account still holds besides the sealed
-	// one, which a person deletes at the vendor ([OpRetire]). Nil where the
-	// vendor cannot tell.
+	// one, which a person deletes at the vendor or a step of the engine's ends there
+	// ([OpRetire]). Nil where nobody can tell.
 	Retired []Retired `json:"retired,omitempty"`
 
 	// CreatedAt is when this engine created the account.

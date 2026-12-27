@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor/duty"
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/backupschedule"
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
@@ -93,6 +94,14 @@ func (l ledgerUsage) TurnLedger(_ context.Context, q usage.SpendQuery) ([]usage.
 	return l.rows, l.err
 }
 
+// hostsOnly answers the company's code hosts and nothing else.
+type hostsOnly struct {
+	DelegatedCode
+	hosts []codehost.Host
+}
+
+func (h hostsOnly) Connected() []codehost.Host { return h.hosts }
+
 // A SOURCE THE ADVISOR CANNOT READ IS NAMED, never read as clear: a failed
 // tracker read and an alarm table not yet evaluated each say unread.
 func TestTheAdvisorNamesASourceItCouldNotRead(t *testing.T) {
@@ -103,6 +112,7 @@ func TestTheAdvisorNamesASourceItCouldNotRead(t *testing.T) {
 		Disposition: "started", Outcome: "moved", Turns: 2}}
 	read := ledgerUsage{rows: turns}
 	backup := advisor.Backup{Standing: true}
+	hosts := []codehost.Host{{Connection: "forge", Title: "Forge", Noun: "change", Tells: true}}
 	for _, c := range []struct {
 		name      string
 		work      patternsWork
@@ -128,10 +138,10 @@ func TestTheAdvisorNamesASourceItCouldNotRead(t *testing.T) {
 			func(ev *advisor.Evidence) { ev.AlarmsUnread, ev.Ledger = true, turns }},
 	} {
 		s := Sources{FleetTime: fleettime.New(nil, nil), Work: c.work, Usage: c.usage, AlarmsEvaluated: c.evaluated,
-			Alarms: func() []statelog.Alarm { return standing }}
+			Alarms: func() []statelog.Alarm { return standing }, DelegatedCode: hostsOnly{hosts: hosts}}
 		// WHAT THIS NODE NEVER READS, with no event log, advisor log, flow record or
 		// status records.
-		want := advisor.Evidence{Until: now, RunsUnread: true, FiresUnread: true, StopsUnread: true, UnlinkedUnread: true,
+		want := advisor.Evidence{Until: now, CodeHosts: hosts, RunsUnread: true, FiresUnread: true, StopsUnread: true, UnlinkedUnread: true,
 			EpisodesUnread: true, CapacityUnread: true, FlowUnread: true, StaffingUnread: true,
 			FailuresUnread: true, MarksUnread: true, OwnUnread: true, GoneUnread: true, DefectsUnread: true,
 			ErrorsUnread: true, FleetAlarmsUnread: true}

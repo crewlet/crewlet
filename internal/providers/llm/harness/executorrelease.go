@@ -76,7 +76,7 @@ func probeMeans(res *rawResult, path, key, cause string) string {
 		so = "may be refused, which this could not tell"
 	}
 	return fmt.Sprintf(" (asked of %s, the one this command finds; it said: %s), so a direct box's runs on "+
-		"providers.llm.%s %s: %s", path, lastLines(res.stderr, probeSaidLines), key, so, cause)
+		"providers.llm.%s %s: %s", path, lastLines(res.Stderr, probeSaidLines), key, so, cause)
 }
 
 // probeFailed is how a probe given limit failed, or "" for one that ended well.
@@ -87,10 +87,10 @@ func probeFailed(res *rawResult, limit time.Duration) string {
 	switch {
 	case res.timedOut:
 		return fmt.Sprintf("did not finish within %s", limit)
-	case res.unfinished() != "":
-		return "did not finish: " + res.unfinished()
-	case res.exitCode != 0:
-		return fmt.Sprintf("exited %d", res.exitCode)
+	case res.Unfinished() != "":
+		return "did not finish: " + res.Unfinished()
+	case res.ExitCode != 0:
+		return fmt.Sprintf("exited %d", res.ExitCode)
 	}
 	return ""
 }

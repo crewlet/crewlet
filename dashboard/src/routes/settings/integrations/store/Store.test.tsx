@@ -37,6 +37,7 @@ const NOTHING: ModuleAsks = {
   hosts: [],
   links: [],
   secrets: [],
+  people: null,
   box: [],
   events: [],
   tools: [],
@@ -46,12 +47,15 @@ const NOTHING: ModuleAsks = {
   servers: [],
   program: false,
   accounts: false,
+  ends: false,
+  jobs: [],
 };
 
 const ASKS: ModuleAsks = {
   hosts: ["api.stripe.com"],
   links: ["dashboard.stripe.com"],
   secrets: [{ name: "key", label: "Stripe key", agents: false }],
+  people: { label: "Stripe user ID", hint: [], mention: "@{id}" },
   box: ["STRIPE_KEY"],
   events: [{ did: "A payment failed", told: ["Find out why."], wakes: ["a1"] }],
   tools: [
@@ -70,6 +74,8 @@ const ASKS: ModuleAsks = {
   servers: ["stripe-docs"],
   program: true,
   accounts: true,
+  ends: true,
+  jobs: ["code_host"],
 };
 
 const digest = (c: string) => `sha256:${c.repeat(64)}`;
@@ -258,6 +264,8 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "dashboard.stripe.com",
     "stripe-docs",
     "Stripe key, one for the company",
+    "Stripe user ID",
+    "Your agents name them there as @{id}",
     "STRIPE_KEY",
     "Give a payment back. Makes changes. An administrator allows each call. Only from the access Read and refund up.",
     "Look a customer up.",
@@ -267,6 +275,8 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "“A payment failed” “Find out why.”",
     "Runs a program of its own",
     "Makes accounts for your agents",
+    "Ends what an agent signs in with",
+    "Answers for your company's code",
   ]) {
     expect(asked.textContent, words).toContain(words);
   }
@@ -308,7 +318,13 @@ test("an update asks only for what the installed version didn't", async () => {
     offer: {
       module: STRIPE,
       installed: OLD,
-      new: { ...NOTHING, hosts: ["files.stripe.com"], program: true, accounts: true },
+      new: {
+        ...NOTHING,
+        hosts: ["files.stripe.com"],
+        program: true,
+        accounts: true,
+        jobs: ["code_host"],
+      },
       reworded: [{ of: "find", was: ["Find a customer."], now: ["Look a customer up."] }],
       stale: [],
       needed: [],
@@ -320,6 +336,7 @@ test("an update asks only for what the installed version didn't", async () => {
   expect(asked.textContent).toContain("Also talks to");
   expect(asked.textContent).toContain("Also runs a program of its own");
   expect(asked.textContent).toContain("Also makes accounts for your agents");
+  expect(asked.textContent).toContain("Also answers for your company's code");
   expect(asked.textContent).toContain("files.stripe.com");
   expect(asked.textContent).not.toContain("api.stripe.com");
   fireEvent.click(within(asked).getByRole("button", { name: /Words that changed/ }));

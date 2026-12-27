@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/backup"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj"
@@ -57,7 +58,7 @@ func finishedBackup(t *testing.T, database string, held files) string {
 		return int64(len(body)), hex.EncodeToString(sum[:])
 	}
 	m := backup.Manifest{NodeID: "node-a", TakenAt: time.Date(2026, 12, 1, 6, 0, 0, 0, time.UTC),
-		Domains: map[string]statelog.Position{offsiteLog: {}}}
+		Domains: map[string]statelog.Position{offsiteLog: {}}, Positions: map[string]coord.NodePositions{}}
 	for i, estate := range store.Estates {
 		rel := fmt.Sprintf("store-%d.db", i)
 		size, sum := write(rel, database+string(estate))
