@@ -459,12 +459,98 @@ describe.each([
   });
 });
 
+// A CODE HOST THAT A MODULE CONNECTS IS DRAWN AS ANY OTHER, by the name and the
+// logo that its module has. The logo is somebody else's file: an image, whose
+// document runs nothing, and never a part of the page.
+//
+// Mutation: put the logo into the page and its script is in it.
+describe("a code host that a module connects", () => {
+  const forge = (logo: string): LinkHost[] => [
+    {
+      kind: "module",
+      url: "https://forge.example.com",
+      owners: ["acme"],
+      app: {
+        title: "Acme Forge",
+        logo,
+        forms: [
+          {
+            address: "https://forge.example.com/{repository}/changes/{number}",
+            shown: "{repository}!{number}",
+          },
+          {
+            address: "https://forge.example.com/{repository}/commits/{commit}",
+            shown: "{repository}@{commit}",
+          },
+          { address: "https://forge.example.com/{repository}", shown: "{repository}" },
+        ],
+      },
+    },
+  ];
+  const LOGO =
+    '<svg xmlns="http://www.w3.org/2000/svg" color="#123"><script>alert(1)</script></svg>';
+
+  test("its references, repositories and addresses carry its logo and open there", async () => {
+    const el = await draw(
+      md(
+        "acme/web!41 at b5362d2 is in acme/api, as https://forge.example.com/acme/web/changes/41/files says.",
+      ),
+      { hosts: forge(LOGO) },
+    );
+    const links = [...el.querySelectorAll("a")];
+    expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+      [
+        "Acme Forge: acme/web!41 (opens in a new tab)",
+        "https://forge.example.com/acme/web/changes/41",
+      ],
+      [
+        "Acme Forge: b5362d2 (opens in a new tab)",
+        "https://forge.example.com/acme/web/commits/b5362d2",
+      ],
+      ["Acme Forge: acme/api (opens in a new tab)", "https://forge.example.com/acme/api"],
+      [
+        "Acme Forge: acme/web!41 (opens in a new tab)",
+        "https://forge.example.com/acme/web/changes/41/files",
+      ],
+    ]);
+    for (const link of links) {
+      const image = link.querySelector<HTMLImageElement>("img")!;
+      expect(decodeURIComponent(image.src)).toBe(`data:image/svg+xml,${LOGO}`);
+      // DECORATION: the app is said in words, before the reference.
+      expect(image.alt).toBe("");
+    }
+    expect(el.querySelector("script")).toBeNull();
+  });
+
+  test("a commit alone carries the logo of the company's one code host, and opens nowhere", async () => {
+    const el = await draw(md("Fixed in commit b5362d2."), { hosts: forge(LOGO) });
+    expect(el.querySelector("img")).not.toBeNull();
+    expect(el.querySelector("a")).toBeNull();
+  });
+
+  test("without a logo its mark is a plug", async () => {
+    const el = await draw(md("See acme/web!41."), { hosts: forge("") });
+    const link = el.querySelector("a")!;
+    expect(link.querySelector("img")).toBeNull();
+    expect(link.querySelector("svg")).not.toBeNull();
+    expect(link.textContent).toContain("Acme Forge: acme/web!41");
+  });
+
+  test("somebody else's repository there opens nowhere where links are checked", async () => {
+    const el = await draw(
+      md("See stranger/x!1 and https://forge.example.com/stranger/x/changes/1.", CHECKED_WORDS),
+      { hosts: forge(LOGO) },
+    );
+    expect(el.querySelector("a")).toBeNull();
+  });
+});
+
 // A LINK IS BUILT ONLY TO THE COMPANY'S OWN OWNERS where the code host names
 // them: an owner and a name are the writer's words, and a writer that read a
 // secret could spell it into a repository's name.
 //
-// Mutation: drop the owner check in referenceTarget or describeGitHub and
-// each of these grows an anchor.
+// Mutation: drop the owner check in companysPage (`lib/codeHosts.ts`) and each
+// of these grows an anchor.
 describe("somebody else's repository", () => {
   test.each([
     ["a reference", "attacker/exfil-SECRET#1"],

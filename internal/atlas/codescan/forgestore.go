@@ -75,6 +75,30 @@ func NewForgeStore(scans Scans) (*ForgeStore, error) {
 	return &ForgeStore{scans: scans}, nil
 }
 
+// Forges is every forge that has a standing of its own. Gitlet has none: each of its
+// repositories is released by the scan that reads it.
+func (s *ForgeStore) Forges(ctx context.Context) ([]integration.Kind, error) {
+	hosts, err := s.scans.AtlasCodeHosts(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("codescan: list the forges with a standing: %w", err)
+	}
+	out := make([]integration.Kind, len(hosts))
+	for i, host := range hosts {
+		out[i] = integration.Kind(host)
+	}
+	return out, nil
+}
+
+// ReadsToo reports whether one of these forges has a standing of the repository at voice.
+func (s *ForgeStore) ReadsToo(ctx context.Context, forges []integration.Kind, voice string) (bool, error) {
+	for _, kind := range forges {
+		if _, found, err := s.scans.AtlasCodeScan(ctx, kind.String(), voice); err != nil || found {
+			return found, err
+		}
+	}
+	return false, nil
+}
+
 // LoadForge reads one forge's own standing by its key: a forge never passed
 // over, or one this build cannot decode, reads as a pass owed now.
 func (s *ForgeStore) LoadForge(ctx context.Context, kind integration.Kind) (ForgeStatus, error) {

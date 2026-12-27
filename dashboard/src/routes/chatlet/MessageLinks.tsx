@@ -18,11 +18,10 @@
  *
  * AN ADDRESS OF AN APP THE DASHBOARD KNOWS, rebuilt on a host the company
  * configured, that resolved to no record still unfurls into its mark, name and
- * what the address names
- * (`acme/backend#14`), read from its PARSED host and path, never from
- * words a writer put beside it. Every other address is the address token
- * ([AddressLink]), by the rule a chat message's words are read with (`own`):
- * a writer chooses a message's links, so none opens as written.
+ * what the address names (`acme/backend#14`), read from its PARSED host and
+ * path, never from words a writer put beside it. Every other address is the
+ * address token ([AddressLink]), by the rule a chat message's words are read
+ * with (`own`): a writer chooses a message's links, so none opens as written.
  *
  * AT MOST [MAX_UNFURLS] previews: a message carries up to eight links, and
  * eight previews would bury the words they hang from. The rest are tokens.
@@ -31,9 +30,9 @@
 import { useEffect, type ReactNode } from "react";
 
 import { ArtifactKindGlyph, LinkCard, safeHref } from "@crewlethq/ui";
-import { VendorMark } from "@crewlethq/icons";
-import { LayersGlyph } from "@crewlethq/icons/glyphs";
+import { GlobeGlyph, LayersGlyph } from "@crewlethq/icons/glyphs";
 import { ProductMark } from "@crewlethq/icons/product-mark";
+import { AppMark } from "~/components/AppMark.tsx";
 import { addressMark, AddressLink } from "~/components/InlineToken.tsx";
 import { appRoute } from "~/lib/appRoute.ts";
 import { isArtifactKind, KIND_WORDS } from "~/lib/artifacts/words.ts";
@@ -43,7 +42,7 @@ import { useQuery } from "~/lib/useQuery.ts";
 import { createWave, useWaveSlot } from "~/lib/wave.ts";
 import type { LinkHost } from "~/contract/integrations.ts";
 import { MAX_IN_FLIGHT_QUERIES } from "~/contract/wire.ts";
-import type { ChatUnfurl, ChatUnfurlKind } from "~/protocol/index.ts";
+import type { ChatUnfurl } from "~/protocol/index.ts";
 
 import { ChatFace } from "./Face.tsx";
 import { useChatPeople } from "./people.ts";
@@ -51,8 +50,15 @@ import { useChatPeople } from "./people.ts";
 /** How many of a message's links unfurl into previews. */
 export const MAX_UNFURLS = 3;
 
-/** The app a record belongs to, as its preview names it; an artifact's mark is its kind's (`meta`). */
-export function unfurlSource(kind: ChatUnfurlKind, meta = ""): { name: string; mark: ReactNode } {
+/**
+ * The app a record belongs to, as its preview names it. An artifact's mark is
+ * its kind's (`meta`), and a pull request's that of the code host its address
+ * is on, as every link's is.
+ */
+export function unfurlSource(
+  { kind, meta = "", href }: Pick<ChatUnfurl, "kind" | "meta" | "href">,
+  hosts: readonly LinkHost[],
+): { name: string; mark: ReactNode } {
   switch (kind) {
     case "task":
       return { name: "Worklet", mark: <ProductMark product="worklet" size="xs" /> };
@@ -67,8 +73,12 @@ export function unfurlSource(kind: ChatUnfurlKind, meta = ""): { name: string; m
           <LayersGlyph size="xs" />
         ),
       };
-    case "pull_request":
-      return { name: "GitHub", mark: <VendorMark vendor="github" size={12} /> };
+    case "pull_request": {
+      const app = describeLink(href, hosts)?.app;
+      // NONE until the frame has read the company's hosts, or on one that it no longer has.
+      if (!app) return { name: "Pull request", mark: <GlobeGlyph size="xs" /> };
+      return { name: app.name, mark: <AppMark app={app} size="xs" /> };
+    }
   }
 }
 
@@ -142,7 +152,7 @@ function Unfurled({ links }: { links: readonly string[] }) {
     // ONLY ONE THE DASHBOARD CAN OPEN unfurls: an address it cannot rebuild
     // on the company's host stays the address token, whole and inert, so a
     // reader sees exactly where it would have gone.
-    if (said?.vendor && said.canonical && cards < MAX_UNFURLS) {
+    if (said?.app && said.canonical && cards < MAX_UNFURLS) {
       cards += 1;
       return { kind: "app", link: address, said };
     }
@@ -165,7 +175,7 @@ function Unfurled({ links }: { links: readonly string[] }) {
               return (
                 <LinkCard
                   key={key}
-                  source={unfurlSource(unfurl.kind, unfurl.meta)}
+                  source={unfurlSource(unfurl, hosts)}
                   title={unfurl.title}
                   address={d.link}
                   {...(unfurl.code ? { code: unfurl.code } : {})}
@@ -188,7 +198,7 @@ function Unfurled({ links }: { links: readonly string[] }) {
             return (
               <LinkCard
                 key={key}
-                source={{ name: d.said.kind ?? d.said.label, mark: addressMark(d.said, "xs") }}
+                source={{ name: d.said.app?.name ?? d.said.label, mark: addressMark(d.said, "xs") }}
                 title={d.said.label}
                 address={d.link}
                 href={d.said.canonical ?? undefined}
