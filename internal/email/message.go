@@ -410,6 +410,10 @@ type Used struct {
 	Until               time.Time
 }
 
+// MessageID is the Message-ID of the email of ours with this id, without its brackets. An
+// answer names it, and that is how the answer finds the thread it belongs to.
+func MessageID(id uuid.UUID, domain string) string { return id.String() + "@" + domain }
+
 // refSigns are Crockford's 32: digits and capitals without I, L, O and U, so that a sign
 // read out on the phone is not taken for another.
 var refSigns = base32.NewEncoding("0123456789ABCDEFGHJKMNPQRSTVWXYZ").WithPadding(base32.NoPadding)
