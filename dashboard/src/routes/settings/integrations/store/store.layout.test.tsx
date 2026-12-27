@@ -15,6 +15,7 @@ const LOGO =
 
 const ASKS: ModuleAsks = {
   hosts: ["api.payments.example.com", "<Workspace>.a-rather-long-name-of-a-host.example.com"],
+  links: ["dash.payments.example.com"],
   secrets: [
     { name: "key", label: "Secret key", agents: false },
     { name: "token", label: "Restricted key", agents: true },

@@ -68,6 +68,7 @@ var writeScreens = sync.OnceValue(func() map[string]screenOf {
 		"post_chat_message":         onArg("chatlet", "id", "channel", "chatlet-activity"),
 		"reply_in_chat_thread":      onArg("chatlet", "id", "channel", "chatlet-activity"),
 		"send_direct_message":       on("chatlet-activity"),
+		HandOverTool:                on("chatlet-activity"),
 		"edit_chat_message":         onArg("chatlet", "id", "channel", "chatlet-activity"),
 		"delete_chat_message":       onArg("chatlet", "id", "channel", "chatlet-activity"),
 		"update_chat_room":          onArg("chatlet", "id", "channel", "chatlet-activity"),

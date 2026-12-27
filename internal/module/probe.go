@@ -178,15 +178,7 @@ func (a at) probeHolds() (*Request, By) {
 func (a at) probeArg(name string) ProbeArg {
 	g := ProbeArg{Name: name}
 	a.object(keys{
-		"from": func(v at) {
-			v.object(keys{
-				"setting": func(v at) { g.Setting = v.phrase(MaxName) },
-				"atlas":   func(v at) { g.Atlas = oneOf(v, atlas.Kinds) },
-			})
-			if len(v.pairs()) == 0 {
-				v.fail("needs setting, atlas or both: where what it may be is written")
-			}
-		},
+		"from":     func(v at) { v.from(&g) },
 		"shape":    func(v at) { g.Shape = v.shape() },
 		"optional": func(v at) { g.Optional = v.flag() },
 	})
@@ -197,13 +189,55 @@ func (a at) probeArg(name string) ProbeArg {
 	return g
 }
 
+// from reads where what g may be is written: the company's setting, the atlas, or
+// either.
+func (a at) from(g *ProbeArg) {
+	a.object(keys{
+		"setting": func(v at) { g.Setting = v.phrase(MaxName) },
+		"atlas":   func(v at) { g.Atlas = oneOf(v, atlas.Kinds) },
+	})
+	if len(a.pairs()) == 0 {
+		a.fail("needs setting, atlas or both: where what it may be is written")
+	}
+}
+
+// list is what an argument is one of.
+type list struct {
+	setting string
+	atlas   atlas.Kind
+}
+
+// settleFrom holds g, an argument of what, to a list the company has. lists are
+// what the arguments before it are one of.
+func (r *reader) settleFrom(d *Definition, g ProbeArg, at at, what string, lists map[string]list, values map[half]map[string]*held) {
+	// ONE NAME, ONE LIST: the values of an argument are held by its name for all
+	// the checks of a connection, and for all its pages.
+	of := list{g.Setting, g.Atlas}
+	if was, taken := lists[g.Name]; taken && was != of {
+		at.fail("is one of %s here, and one of %s in another %s: give the two different names",
+			strings.TrimSpace(of.setting+" "+string(of.atlas)), strings.TrimSpace(was.setting+" "+string(was.atlas)), what)
+	}
+	lists[g.Name] = of
+	if g.Atlas != "" && !d.Atlas.claims(g.Atlas) {
+		at.fail("is one of the %s entries on the atlas, and no part of atlas.parts holds any", g.Atlas)
+	}
+	if g.Setting == "" {
+		return
+	}
+	v := values[companyHalf][g.Setting]
+	if v == nil || v.setting == nil {
+		at.fail("is one of %q, which is none of the company's settings", g.Setting)
+		return
+	}
+	v.used = true
+	if !slices.Contains([]SettingKind{SettingText, SettingList}, v.setting.Kind) {
+		at.fail("is one of %q, a %s, and only a text and a list name what a %s may be about", g.Setting, v.setting.Kind, what)
+	}
+}
+
 // settleProbes holds each check to what is the company's own.
 func (r *reader) settleProbes(d *Definition, values map[half]map[string]*held) {
-	type list struct {
-		setting string
-		atlas   atlas.Kind
-	}
-	bound := map[string]list{} // an argument, and what it is one of
+	lists := map[string]list{}
 	for _, c := range r.probes {
 		places := c.probe.Request.Places()
 		own := false
@@ -215,29 +249,7 @@ func (r *reader) settleProbes(d *Definition, values map[half]map[string]*held) {
 				continue
 			}
 			own = own || !g.Optional
-			// ONE NAME, ONE LIST: the values of an argument are held by its
-			// name for all the checks of a connection.
-			of := list{g.Setting, g.Atlas}
-			if was, taken := bound[g.Name]; taken && was != of {
-				c.args[i].fail("is one of %s here, and one of %s in another check: give the two different names",
-					strings.TrimSpace(of.setting+" "+string(of.atlas)), strings.TrimSpace(was.setting+" "+string(was.atlas)))
-			}
-			bound[g.Name] = of
-			if g.Atlas != "" && !d.Atlas.claims(g.Atlas) {
-				c.args[i].fail("is one of the %s entries on the atlas, and no part of atlas.parts holds any", g.Atlas)
-			}
-			if g.Setting == "" {
-				continue
-			}
-			v := values[companyHalf][g.Setting]
-			if v == nil || v.setting == nil {
-				c.args[i].fail("is one of %q, which is none of the company's settings", g.Setting)
-				continue
-			}
-			v.used = true
-			if !slices.Contains([]SettingKind{SettingText, SettingList}, v.setting.Kind) {
-				c.args[i].fail("is one of %q, a %s, and only a text and a list name what a check may ask about", g.Setting, v.setting.Kind)
-			}
+			r.settleFrom(d, g, c.args[i], "check", lists, values)
 		}
 		if !own {
 			c.at.fail("asks about nothing the company named: one argument that is not optional needs from")

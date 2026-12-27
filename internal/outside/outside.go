@@ -26,6 +26,13 @@
 // path that equals a place's tail is labelled with that place's words, so a
 // declared page and a composed one read apart.
 //
+// # A module's pages
+//
+// An installed module's file names its vendor's pages ([module.Page]), and [Of]
+// makes each connection to one a [Vendor] beside this build's own. The file is
+// the vendor's table: it writes the addresses, a value is the company's, and
+// [everywhere] is refused whatever it says.
+//
 // # A leaf
 //
 // Integration packages import this one for the URL constants their setup
@@ -64,6 +71,8 @@ type Root struct {
 	// Tail reports whether a path may follow: false for a root whose pages
 	// need a query or fragment no path can carry.
 	Tail bool
+	// Deny are tails refused under this root alone, beside its vendor's.
+	Deny []string
 }
 
 // Place is a shortcut: a declared tail under a root, with the page's words.
@@ -113,8 +122,13 @@ type Param struct {
 type Vendor struct {
 	// Kind is the integration's kind ("google_play").
 	Kind string
-	// Hosts are every fixed host a root may open.
-	Hosts []string
+	// Names are what the vendor is called in prose, beside its home's label and
+	// [consoleNames].
+	Names []string
+	// Hosts are every fixed host a root may open, and HostsOf those that hold
+	// parameters ("app.{company.site}").
+	Hosts   []string
+	HostsOf []string
 	// Params are the grammar and source of each bound value.
 	Params map[string]Param
 	// Roots are the vendor's roots, its home first: a home takes nothing but
@@ -245,7 +259,7 @@ func (v Vendor) PlaceIDs() []string {
 }
 
 // placeholder matches one `{param}` of a template, compiled at first use.
-var placeholder = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\{([a-z_]+)\}`) })
+var placeholder = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\{([a-z0-9_.]+)\}`) })
 
 // ParamsOf are the parameters r's address and label take, in order, each once.
 func ParamsOf(r Root) []string {
@@ -259,13 +273,13 @@ func ParamsOf(r Root) []string {
 }
 
 // Denied reports whether path falls under one of v's deny prefixes.
-func (v Vendor) Denied(path string) bool { return v.deniedIn(splitPath(path), 0) }
+func (v Vendor) Denied(path string) bool { return deniedIn(v.Deny, splitPath(path), 0) }
 
-// deniedIn reports whether a deny prefix matches a run of segments that
+// deniedIn reports whether a prefix of deny matches a run of segments that
 // reaches at or past from, where the caller's path starts: a root's own
 // segments never deny it, and a path cannot finish a refused run they begin.
-func (v Vendor) deniedIn(segments []string, from int) bool {
-	for _, d := range v.Deny {
+func deniedIn(deny, segments []string, from int) bool {
+	for _, d := range deny {
 		prefix := strings.Split(d, "/")
 		for start := 0; start+len(prefix) <= len(segments); start++ {
 			if start+len(prefix) <= from {
@@ -338,7 +352,7 @@ func (v Vendor) Resolve(t Target, values Values) (Link, error) {
 	u, _ := url.Parse(address)
 	if place.ID == "" && tail != "" {
 		full := splitPath(strings.Trim(u.Path, "/"))
-		if v.deniedIn(full, len(full)-len(splitPath(tail))) {
+		if deniedIn(slices.Concat(v.Deny, root.Deny), full, len(full)-len(splitPath(tail))) {
 			return Link{}, fmt.Errorf("%w: %s refuses %s pages (sign-in, consent, install, download or "+
 				"leaving the site)", ErrPath, v.Kind, tail)
 		}
@@ -385,7 +399,7 @@ func (v Vendor) choose(r Root, values Values, which string) (map[string]string, 
 		if pair := v.Params[param].Pair; pair != "" {
 			i := slices.Index(values[pair], chosen[pair])
 			if i < 0 || i >= len(have) {
-				return nil, fmt.Errorf("%w: %s %s takes %s beside %s", ErrNoValue, v.Kind, r.ID, param, pair)
+				return nil, fmt.Errorf("%w: %s %s takes %s beside %s", ErrNoValue, v.Kind, r.ID, said(param), said(pair))
 			}
 			have = have[i : i+1]
 		}
@@ -398,20 +412,24 @@ func (v Vendor) choose(r Root, values Values, which string) (map[string]string, 
 			}
 			value = have[i]
 		case len(have) == 0:
-			return nil, fmt.Errorf("%w: %s %s takes %s", ErrNoValue, v.Kind, r.ID, param)
+			return nil, fmt.Errorf("%w: %s %s takes %s", ErrNoValue, v.Kind, r.ID, said(param))
 		case len(have) > 1:
-			return nil, fmt.Errorf("%w: %s %s takes one %s of %s", ErrAmbiguous, v.Kind, r.ID, param,
+			return nil, fmt.Errorf("%w: %s %s takes one %s of %s", ErrAmbiguous, v.Kind, r.ID, said(param),
 				words.Or(have))
 		default:
 			value = have[0]
 		}
 		if err := v.Params[param].check(value); err != nil {
-			return nil, fmt.Errorf("%w: %s: %w", ErrRefused, param, err)
+			return nil, fmt.Errorf("%w: %s: %w", ErrRefused, said(param), err)
 		}
 		chosen[param] = value
 	}
 	return chosen, nil
 }
+
+// said is a parameter as a reader names it: a module's `company.account` is its
+// account.
+func said(param string) string { return param[strings.LastIndexByte(param, '.')+1:] }
 
 func cmpBool(a, b bool) int {
 	switch {
@@ -438,7 +456,7 @@ func (g Param) check(value string) error {
 	return nil
 }
 
-// hostsFor are v's fixed hosts and every configured host values hold.
+// hostsFor are v's fixed hosts and every host the company's values fill.
 func (v Vendor) hostsFor(values Values) []string {
 	out := slices.Clone(v.Hosts)
 	for name, g := range v.Params {
@@ -451,8 +469,38 @@ func (v Vendor) hostsFor(values Values) []string {
 			}
 		}
 	}
+	for _, of := range v.HostsOf {
+		filled := true
+		host := placeholder().ReplaceAllStringFunc(of, func(m string) string {
+			have := values[m[1:len(m)-1]]
+			if len(have) != 1 || v.Params[m[1:len(m)-1]].check(have[0]) != nil {
+				filled = false
+				return ""
+			}
+			return inHost(have[0])
+		})
+		// A SERVER'S OWN PATH is no part of its host.
+		if host, _, _ = strings.Cut(host, "/"); filled && hostName().MatchString(host) && !slices.Contains(out, host) {
+			out = append(out, host)
+		}
+	}
 	return out
 }
+
+// inHost is a value as it stands in front of an address: a host in small letters, as
+// it is compared, and the path a server is under as it was written.
+func inHost(value string) string {
+	host, path, under := strings.Cut(value, "/")
+	if under {
+		path = "/" + path
+	}
+	return strings.ToLower(host) + path
+}
+
+// hostName is a host as an address has one, with a port where it needs one.
+var hostName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+(?::[0-9]{1,5})?$`)
+})
 
 // fill is template extended by tail, each parameter's value escaped for
 // where it stands, held to https and v's hosts. A tail may carry a declared
@@ -475,7 +523,12 @@ func (v Vendor) fill(template, tail string, values map[string]string) (string, e
 		}
 		built += tailPath
 	}
-	address := scheme + "://" + sub(host, func(s string) string { return s })
+	front := sub(host, inHost)
+	// A PART OF DOTS IS A STEP UP THE PATH, to a page nobody declared.
+	if slices.ContainsFunc(strings.Split(front+"/"+built, "/"), func(s string) bool { return s == "." || s == ".." }) {
+		return "", fmt.Errorf("%w: a part of its path is only dots", ErrRefused)
+	}
+	address := scheme + "://" + front
 	if built != "" || strings.HasSuffix(strings.SplitN(rest, "?", 2)[0], "/") {
 		address += "/" + built
 	}
@@ -517,29 +570,19 @@ func valuesOf(chosen map[string]string) Values {
 	return out
 }
 
-// Allowed reports whether address is an https address at one of kind's
-// fixed hosts.
-func Allowed(kind, address string) bool { return AllowedFor(kind, address, nil) }
-
-// AllowedFor reports whether address is an https address at one of kind's
-// hosts, or a host values configure (a self-hosted server).
-func AllowedFor(kind, address string, values Values) bool {
-	v, ok := VendorOf(kind)
-	if !ok {
-		return false
-	}
+// Allows reports whether address is an https address at one of v's hosts, or at
+// one values fill (a self-hosted server).
+func (v Vendor) Allows(address string, values Values) bool {
 	u, err := url.Parse(address)
 	return err == nil && u.Scheme == "https" && u.User == nil && slices.Contains(v.hostsFor(values), u.Host)
 }
 
-// Sites are the hosts a step at one of kind's pages may be worked on in a
+// Sites are the hosts a step at one of v's pages may be worked on in a
 // browser, at most limit: the page's own host first (one the engine built the
-// page at, [AllowedFor]), then each of the vendor's fixed hosts no parameter
-// picks one of (Datadog's sites are one company's choice, so only its own is
-// named). Nil for a kind with no pages.
-func Sites(kind, host string, limit int) []string {
-	v, ok := VendorOf(kind)
-	if !ok || host == "" || limit < 1 {
+// page at, [Vendor.Allows]), then each of v's fixed hosts no parameter picks
+// one of (Datadog's sites are one company's choice, so only its own is named).
+func (v Vendor) Sites(host string, limit int) []string {
+	if host == "" || limit < 1 {
 		return nil
 	}
 	out := []string{host}
@@ -564,29 +607,32 @@ func (v Vendor) chosen(host string) bool {
 	return false
 }
 
-// VendorOf is the vendor of integration kind.
-func VendorOf(kind string) (Vendor, bool) {
-	i := slices.IndexFunc(Vendors(), func(v Vendor) bool { return v.Kind == kind })
+// Set is vendors whose pages may be shown: [BuiltIn], or a company's ([Of]).
+type Set []Vendor
+
+// Vendor is the vendor of integration kind.
+func (s Set) Vendor(kind string) (Vendor, bool) {
+	i := slices.IndexFunc(s, func(v Vendor) bool { return v.Kind == kind })
 	if i < 0 {
 		return Vendor{}, false
 	}
-	return Vendors()[i], true
+	return s[i], true
 }
 
-// Kinds are every integration with pages, in [Vendors]' order.
-func Kinds() []string {
-	out := make([]string, 0, len(Vendors()))
-	for _, v := range Vendors() {
+// Kinds are every integration of s, in its order.
+func (s Set) Kinds() []string {
+	out := make([]string, 0, len(s))
+	for _, v := range s {
 		out = append(out, v.Kind)
 	}
 	return out
 }
 
-// RootIDs are every root id any vendor holds, each once: home, which every
-// vendor holds, then the rest sorted.
-func RootIDs() []string {
+// RootIDs are every root id of s, each once: home, which every built-in vendor
+// holds, then the rest sorted.
+func (s Set) RootIDs() []string {
 	var out []string
-	for _, v := range Vendors() {
+	for _, v := range s {
 		for _, r := range v.Roots {
 			if r.ID != "home" && !slices.Contains(out, r.ID) {
 				out = append(out, r.ID)
@@ -597,10 +643,10 @@ func RootIDs() []string {
 	return append([]string{"home"}, out...)
 }
 
-// PlaceIDs are every shortcut id any vendor holds, each once, sorted.
-func PlaceIDs() []string {
+// PlaceIDs are every shortcut id of s, each once, sorted.
+func (s Set) PlaceIDs() []string {
 	var out []string
-	for _, v := range Vendors() {
+	for _, v := range s {
 		for _, p := range v.Places {
 			if !slices.Contains(out, p.ID) {
 				out = append(out, p.ID)
@@ -620,6 +666,9 @@ func (v Vendor) Built(values Values) []Link {
 	}
 	for _, p := range v.Places {
 		r, _ := v.Root(p.Root)
+		if r.ID == v.Home().ID && p.Tail == "" {
+			continue // the home, which is there
+		}
 		if r.Which == "" {
 			if l, err := v.Resolve(Target{Place: p.ID}, values); err == nil {
 				out = append(out, l)

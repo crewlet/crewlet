@@ -35,6 +35,7 @@ afterEach(() => {
 
 const NOTHING: ModuleAsks = {
   hosts: [],
+  links: [],
   secrets: [],
   box: [],
   events: [],
@@ -49,6 +50,7 @@ const NOTHING: ModuleAsks = {
 
 const ASKS: ModuleAsks = {
   hosts: ["api.stripe.com"],
+  links: ["dashboard.stripe.com"],
   secrets: [{ name: "key", label: "Stripe key", agents: false }],
   box: ["STRIPE_KEY"],
   events: [{ did: "A payment failed", told: ["Find out why."], wakes: ["a1"] }],
@@ -247,6 +249,7 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "Install Stripe?",
     "Version 2.1.0, made by acme.",
     "api.stripe.com",
+    "dashboard.stripe.com",
     "stripe-docs",
     "Stripe key, one for the company",
     "STRIPE_KEY",

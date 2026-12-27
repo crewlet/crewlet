@@ -11,7 +11,7 @@
  * What a card also shows is read where the card reads it, so a card and the
  * dialog it opens can never name a seat two ways: a seat's handle is the one
  * its node carries (`model/draft.handleOf`), and the seat a reported handle
- * names and the Datadog fallback come from `chartModel.ts`.
+ * names and the settings that name a seat come from `chartModel.ts`.
  *
  * ONLY A CHECK OF THE DRAFT AS IT STANDS. A check still out, or one that
  * answered for an older draft, describes a company the operator has since
@@ -254,8 +254,8 @@ export const TOOL_NAMES: Readonly<Record<Tool, string>> = {
  * is present.
  *
  * PRESENCE, NOT `enabled`, which is the reading the builder's operations use
- * too (`model/operations.ts` refuses a Datadog fallback without the block and
- * never creates one). A block with `enabled` off is still the company's
+ * too (`model/seatSettings.ts` writes a setting only into a block that is there
+ * and never creates one). A block with `enabled` off is still the company's
  * settings for that tool, and a seat's field under it is what applies when the
  * tool is switched on. A field for a tool with no
  * block at all would read as a working setting and do nothing, so the editor

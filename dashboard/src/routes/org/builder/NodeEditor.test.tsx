@@ -973,7 +973,7 @@ describe("seat fields", () => {
   // THE ADVANCED FACTS ARE FIELDS NOW: the per-phase models on Model, and
   // placement and the executor box's own settings on
   // Advanced. What the builder still does not edit (the box's setup and
-  // environment, the tool credentials, the Datadog fallback) is shown with
+  // environment, the tool credentials, a setting that names it) is shown with
   // where it is edited instead.
   test("the advanced settings are fields, and what stays the document's says where it is edited", () => {
     const doc = fixtureCompany();
@@ -1003,7 +1003,8 @@ describe("seat fields", () => {
       within(section).getByText(label).closest(".crewlet-fact-list__row") as HTMLElement;
     expect(fact("Executor box setup").textContent).toContain("1 variable · up to 40 turns");
     expect(fact("Executor box setup").textContent).toContain("edited in the configuration file");
-    expect(fact("Datadog fallback").textContent).toContain("Another seat");
+    // One that names another seat is not this one's to show.
+    expect(within(section).queryByText(/Who gets a ticket/)).toBeNull();
     expect(section.innerHTML).not.toContain("__redacted__");
   });
 
@@ -1361,26 +1362,17 @@ describe("integrations", () => {
     expect(seatData(view.state(), "seat:dev").code).toEqual({ access: "full_access" });
   });
 
-  test("a seat with no chat app of its own says so, and the Datadog fallback is named on its seat", () => {
+  test("a seat with no chat app of its own says so, and a setting that names it is shown on it", () => {
     edit(keyedState(connected()), "seat:sre");
     tab("Integrations");
     expect(screen.getByText(/has no Slack app of its own/)).toBeDefined();
     tab("Advanced");
-    const fallback = () =>
-      screen.getByText("Datadog fallback").closest(".crewlet-fact-list__row")!.textContent;
-    expect(fallback()).toContain("This seat");
+    const named = screen
+      .getByText("Desk: Who gets a ticket nobody owns")
+      .closest(".crewlet-fact-list__row")!.textContent;
+    expect(named).toContain("This seat");
     // Where it is chosen, which is also where the builder asks for a new one.
-    expect(fallback()).toContain("Set it in Integrations.");
-    cleanup();
-
-    // Switched off, Datadog wakes nobody whatever its route_to names, which
-    // is how the engine and the chart read it.
-    const off = connected();
-    off.integrations = { ...off.integrations, datadog: { enabled: false, route_to: "sre" } };
-    edit(keyedState(off), "seat:sre");
-    tab("Advanced");
-    expect(fallback()).toContain("Datadog is off");
-    expect(fallback()).not.toContain("This seat");
+    expect(named).toContain("Set it in Integrations.");
   });
 
   test("no credential reaches the page: not a mask, not a reference, not the literal half of a partial one", () => {

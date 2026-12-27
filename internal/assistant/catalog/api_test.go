@@ -1087,7 +1087,8 @@ func TestTheRequestIsAnAdministratorsToRead(t *testing.T) {
 // SEAT ALONE: the route answers its call history by default, for the
 // dashboard, so the assistant's read asks for none of it unless the model
 // names history itself. A HARNESS FILE'S TEXT IS ITS OPENING, cut to what one
-// step reads. Mutation: drop any default and the bare reads carry no bound.
+// step reads. THE CHART IS WHO IS WHO, the whole of it where the model asks for
+// that. Mutation: drop any default and the bare reads carry no bound.
 func TestAGenericListReadIsOnePage(t *testing.T) {
 	t.Parallel()
 	table, err := catalog.NewRouteTable([]catalog.Route{
@@ -1096,6 +1097,7 @@ func TestAGenericListReadIsOnePage(t *testing.T) {
 		{Pattern: "GET /config", Action: authz.ActionWorkRead},
 		{Pattern: "GET /agents/{id}", Action: authz.ActionWorkRead},
 		{Pattern: "GET /agents/{id}/memory/harness/{harness}/file", Action: authz.ActionWorkRead},
+		{Pattern: "GET /org"},
 		// A WRITE TOO, since the generic tools are built as a set and the
 		// change tool needs a route to name.
 		{Pattern: "POST /worklet/items", Action: authz.ActionWorkCreate},
@@ -1118,6 +1120,9 @@ func TestAGenericListReadIsOnePage(t *testing.T) {
 		{map[string]any{"route": "GET /agents/{id}/memory/harness/{harness}/file",
 			"path":  map[string]any{"id": "qa", "harness": "codex"},
 			"query": map[string]any{"path": "AGENTS.md"}}, "parts_bytes=4096&path=AGENTS.md"},
+		{map[string]any{"route": "GET /org"}, "directory=true"},
+		{map[string]any{"route": "GET /org", "query": map[string]any{"directory": "false"}},
+			"directory=false"},
 	} {
 		req, err := read.Request(c.args)
 		if err != nil {

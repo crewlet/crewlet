@@ -716,7 +716,9 @@ describe("the review", () => {
       credentialServers: [{ ref: dev, gained: [], lost: ["tracker"] }],
       uncarriedCredentials: [],
       clearedReferences: [],
-      datadogFallback: { before: "dev", after: "sre" },
+      seatSettings: [
+        { subject: "Desk: Who gets a ticket nobody owns", before: "dev", after: "sre" },
+      ],
       massRemoval: null,
       acknowledgements: ["credential_servers"],
       summary: "",
@@ -730,7 +732,7 @@ describe("the review", () => {
       "Dev · Reports to · changed",
       "Dev · Tool credentials · removed",
       "Platform · Lead · changed",
-      "Company · Datadog fallback · changed",
+      "Company · Desk: Who gets a ticket nobody owns · changed",
     ]);
     expect(parts.follows).toEqual([]);
   });

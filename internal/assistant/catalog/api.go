@@ -68,6 +68,9 @@ var genericReadQuery = map[string]url.Values{
 	// A ROOM ANSWERS WHOLE, so fifteen of the largest fit one step where
 	// [GenericPage] of them do not.
 	"GET /chatlet/channels": {"limit": {"15"}},
+	// THE CHART IS WHO IS WHO: whole, it is about four kilobytes a seat, so a
+	// step read half of a company of eight and none of one of sixteen.
+	chartRoute: whoIsWho,
 }
 
 // harnessPartsModelReadsWhole is the most of a harness file's parts the
@@ -623,7 +626,8 @@ func (g generic) request(args Args, reading bool) (exec.Request, Route, error) {
 	if _, given := args[SelectArgument]; given && !reading {
 		return exec.Request{}, Route{}, errors.New("a change selects no fields")
 	}
-	if _, selectErr := Selection(args); selectErr != nil {
+	selected, selectErr := Selection(args)
+	if selectErr != nil {
 		return exec.Request{}, Route{}, selectErr
 	}
 	if reading {
@@ -653,6 +657,11 @@ func (g generic) request(args Args, reading bool) (exec.Request, Route, error) {
 	req, err := fill(pattern, path, query)
 	if err != nil {
 		return exec.Request{}, Route{}, err
+	}
+	if len(selected) > 0 {
+		// THE SELECTION IS WHAT THE STEP READS: the engine decodes the whole
+		// answer to take it, and holds it to a step's bound ([shapeAnswer]).
+		req.ReadLimit = exec.PreviewMaxResponseBytes
 	}
 	if route.Action == "" && route.Pattern == ActRoute {
 		// THE ACT ROUTE CARRIES A TOOL OF THE PERSON'S OWN: the viewer's
