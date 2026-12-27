@@ -1,7 +1,19 @@
-// Package mailout makes an email of what an agent wrote. [Compose] writes the finished
-// email, which the check reads and which is kept, and [Envelope] what is said about it to
-// the receiver's mail server. The package keeps nothing, logs nothing, and asks nobody
-// whether an email may go: that is its caller's to know.
+// Package mailout makes an email of what an agent wrote. [Faults] holds the words to the
+// rules that need no model. [Compose] writes the finished email, which the check reads and
+// which is kept, and [Envelope] what is said about it to the receiver's mail server. The
+// package keeps nothing, logs nothing, and asks nobody whether an email may go: that is its
+// caller's to know.
+//
+// # The fixed rules
+//
+// A password, a key or a token never leaves, and a link only where the agent has read it:
+// one that it made up leads nowhere or to somebody else, and one that it built can carry
+// what it knows to whoever owns the site. Text decides both, so they come before the check
+// and cost nothing. They are a net and no wall. A secret that somebody spelled another way
+// is one that only the check may see.
+//
+// Each fault is a sentence for the agent: where it is, what to do, and what to do if the
+// rule is wrong. The secret is not in it, since what a tool answers is kept with the run.
 //
 // # What every email says
 //
