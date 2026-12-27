@@ -14,11 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/chatlet TestALogThatIsBackIsWalkedOnce|TestWhatRowsTookSince|TestWhatWasAbandoned 1'
-          - 'brksay v1-past-stops-always'
-          - 'brksay v2-past-never-stops'
-          - 'brksay v3-a-longer-copy-did-it'
-          - 'hist 11700007'
+          - 'suite ./internal/chatlet'
+          - 'pins -'
+          - 'brksay v4-evicted-uncounted'
+          - 'gates'
+          - 'lint ./internal/statelog ./internal/chatlet'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 22fa853f8e7dd27e215f77054f577eac3e6d5ba9
+          ref: 3eead039cd3e171f7316cef4328740a935045791
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

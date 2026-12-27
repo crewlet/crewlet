@@ -711,3 +711,5 @@ BREAKS+=[
 ('v2-past-never-stops',RO,'since = min(since, seq); len(r.ended) == 0','since = min(since, seq); false',CT,R2),
 ('v3-a-longer-copy-did-it',RO,'a restore took that record, or brought these back','a restore from a longer copy brought them back',CT,R2),
 ]
+
+BREAKS+=[('v4-evicted-uncounted','internal/chatlet/fleetcopies_test.go','	said := in.Skipped.Evicted\n','	said := 0\n',CT,'^TestCopiesPutBackKeepTheRules$')]
