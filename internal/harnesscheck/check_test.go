@@ -96,6 +96,11 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 		if !run.held(standingWord) {
 			f.broke("no request held the seat's standing instructions")
 		}
+		if slices.ContainsFunc(run.asked, func(a wiretest.Asked) bool {
+			return a.Request.Holds(standingWord) && !a.Request.Holds(standingRule)
+		}) {
+			f.broke("a request held the seat's standing instructions changed: they are %q", standingRule)
+		}
 	})
 	c.fact(t, "repository", func(f *fact) {
 		if !run.held(checkoutWord) {

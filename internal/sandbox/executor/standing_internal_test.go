@@ -90,22 +90,34 @@ var standingRoutes = map[string]standingProbe{
 	// nothing of the configuration again (measured on 0.171.0): the gate runs
 	// the helper's codex-renew on the rollout, handing it this launch's text.
 	CodexName: {routeRewrite, func(t *testing.T, h Harness, req sandbox.RunRequest, session Session) {
-		// A MACHINE THE NOTE HELPER IS BUILT FOR: every Codex run needs it.
-		box := sandbox.NewFakeSandbox("box-1")
-		box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
-			if cmd == noteHelperUname {
-				return sandbox.ExecResult{Stdout: "Linux x86_64\n"}, nil
+		// WHERE ITS START DIRECTORY TAKES NO FILE OF THE RUN'S, OR CODEX CAN'T BE ASKED WHICH
+		// FILES IT READS THERE, the launch's text ends by where the repositories' instructions
+		// are ([writeCodexStart]); anywhere else a continued run is handed that text alone.
+		for asked, answer := range map[string]string{"has no codex to ask": shellword.LoginAnswer(codexGuardNoCodex), "answers nothing": ""} {
+			// A MACHINE THE NOTE HELPER IS BUILT FOR: every Codex run needs it.
+			box := sandbox.NewFakeSandbox("box-1")
+			box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+				switch {
+				case cmd == noteHelperUname:
+					return sandbox.ExecResult{Stdout: "Linux x86_64\n"}, nil
+				case cmd == shellword.Login(codexGuardCommand(req, PathsFor(box))):
+					return sandbox.ExecResult{Stdout: answer}, nil
+				}
+				return sandbox.ExecResult{}, nil
 			}
-			return sandbox.ExecResult{}, nil
-		}
-		box, p := standingWrittenIn(t, box, h, req, session)
-		if script := codexScript(req, session, p, codexRunTimes()); !strings.Contains(script,
-			"-adapter codex-renew -config "+shellword.Quote(p.CodexRenew())) {
-			t.Error("a continued run's script renews no rollout")
-		}
-		var c struct{ Instructions string }
-		if err := json.Unmarshal([]byte(standingFile(t, box, p.CodexRenew())), &c); err != nil || c.Instructions != req.System {
-			t.Errorf("the renew config holds %q (%v), want this launch's text", c.Instructions, err)
+			box, p := standingWrittenIn(t, box, h, req, session)
+			if script := codexScript(req, session, p, codexRunTimes()); !strings.Contains(script,
+				"-adapter codex-renew -config "+shellword.Quote(p.CodexRenew())) {
+				t.Error("a continued run's script renews no rollout")
+			}
+			want := req.System
+			if answer == "" {
+				want += "\n\n" + h.(Codex).checkoutHome(p).start.sentence(p.CodexRepoAgents())
+			}
+			var c struct{ Instructions string }
+			if err := json.Unmarshal([]byte(standingFile(t, box, p.CodexRenew())), &c); err != nil || c.Instructions != want {
+				t.Errorf("in a box that %s the renew config holds %q (%v), want this launch's text, %q", asked, c.Instructions, err, want)
+			}
 		}
 	}},
 	// Qwen Code rebuilds the system instruction as a session loads

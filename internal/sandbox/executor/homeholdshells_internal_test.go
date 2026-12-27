@@ -60,7 +60,7 @@ func TestAPutBackBesideAnotherRunsHoldSaysNothing(t *testing.T) {
 		s := newSharedBoxes(t, 2, person)
 		back := func(i int) (int, string) {
 			code, _, stderr := saidUnder(t, argv, "", "chl=1; "+putBackHome(s.paths[i].CopilotSettings(),
-				s.paths[i].CopilotHeldSettings(), s.paths[i].Box, sandbox.HomeLeftSettings))
+				s.paths[i].CopilotHeldSettings(), s.paths[i].Box))
 			return code, stderr
 		}
 		s.hold(0)
@@ -249,7 +249,7 @@ func TestAPutBackDecidesOnOneReadingOfTheFile(t *testing.T) {
 				if err := os.Chmod(bin+"/od", 0o700); err != nil { //nolint:gosec // a program
 					t.Fatal(err)
 				}
-				code, _, said := saidUnder(t, argv, bin, putBackHome(live, p.CopilotHeldSettings(), p.Box, sandbox.HomeLeftSettings))
+				code, _, said := saidUnder(t, argv, bin, putBackHome(live, p.CopilotHeldSettings(), p.Box))
 				if code != 0 || said != "" {
 					t.Errorf("the put-back exited %d saying %q, want it quiet", code, said)
 				}
@@ -291,7 +291,7 @@ func TestAnEditTakenBackIsSaidOnlyForADeadHolder(t *testing.T) {
 				s := newSharedBoxes(t, 2, person)
 				s.hold(0)
 				p := s.paths[c.by]
-				cmd := putBackHome(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box, sandbox.HomeLeftSettings)
+				cmd := putBackHome(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box)
 				if c.by == 1 {
 					cmd = holdHomeShell(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box)
 					if err := os.Remove(s.paths[0].CopilotHeldSettings() + heldToken); err != nil { // or it is known live by it

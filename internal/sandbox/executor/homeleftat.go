@@ -2,7 +2,6 @@ package executor
 
 import (
 	"github.com/crewlet/crewlet/internal/sandbox"
-	"github.com/crewlet/crewlet/internal/words"
 )
 
 var (
@@ -14,18 +13,10 @@ var (
 	_ homeLeaver = QwenCode{}
 )
 
-// checkoutLeft is where in the home a checkout home's put-back can leave k
-// ([homeLost]): the instruction file it holds, or the skills directory it
-// copies into.
+// checkoutLeft is where in the home a checkout home's end can leave k
+// ([homeLost]): the skills directory it copies into.
 func checkoutLeft(h checkoutHome, k sandbox.HomeLeftKind) (string, bool) {
-	switch {
-	case k == sandbox.HomeLeftInstructions && len(h.agents) > 0:
-		said := make([]words.Said, len(h.agents))
-		for i, a := range h.agents {
-			said[i] = words.Said(a) // a path, written as the box names it
-		}
-		return words.Or(said), true
-	case k == sandbox.HomeLeftSkills && h.skills != "":
+	if k == sandbox.HomeLeftSkills && h.skills != "" {
 		return h.skills, true
 	}
 	return "", false

@@ -893,7 +893,7 @@ func HoldHome(ctx context.Context, box sandbox.Sandbox, live, held string) error
 // PutBackHome puts live back from held in box as a run's end does
 // ([putBackHome]).
 func PutBackHome(ctx context.Context, box sandbox.Sandbox, live, held string) error {
-	return execOK(ctx, box, putBackHome(live, held, PathsFor(box).Box, sandbox.HomeLeftSettings), "putting back "+live)
+	return execOK(ctx, box, putBackHome(live, held, PathsFor(box).Box), "putting back "+live)
 }
 
 // AgyScript is a new Antigravity CLI conversation's whole script ([agyScript]).
