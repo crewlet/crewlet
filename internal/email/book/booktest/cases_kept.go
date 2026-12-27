@@ -49,7 +49,6 @@ func theListFindsWhatAFilterNames(w *world) {
 		"two things at once":           {email.Filter{Agent: "maya", Before: ours.At}, []uuid.UUID{first.ID}},
 		"a refusal by its signs":       {email.Filter{Ref: email.Ref(refused.ID)}, []uuid.UUID{refused.ID}},
 		"nothing":                      {email.Filter{Agent: "carl"}, nil},
-		"behind one of them":           {email.Filter{Before: second.At, BeforeID: second.ID}, []uuid.UUID{ours.ID, first.ID}},
 	} {
 		var got []uuid.UUID
 		for _, m := range w.list(tc.f) {
@@ -57,6 +56,16 @@ func theListFindsWhatAFilterNames(w *world) {
 		}
 		if !slices.Equal(got, tc.want) {
 			w.Errorf("%s: %d emails, want %d: %v", name, len(got), len(tc.want), got)
+		}
+	}
+	// A list goes on behind any of its emails, also among those of one moment: an email to
+	// several agents is several.
+	w.pass(time.Minute)
+	w.taken(tom, "maya", "ben", "carl")
+	for shown := w.list(email.Filter{}); len(shown) > 1; shown = shown[1:] {
+		next := w.list(email.Filter{Before: shown[0].At, BeforeID: shown[0].ID})
+		if len(next) != len(shown)-1 || next[0].ID != shown[1].ID {
+			w.Errorf("behind the last %d emails but one are %d", len(shown), len(next))
 		}
 	}
 	if m := w.message(second.ID); m.Late {
