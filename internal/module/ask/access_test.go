@@ -124,6 +124,24 @@ func TestOneAgentsWrongAnswerIsItsOwn(t *testing.T) {
 	}
 }
 
+// TestAnAccountHasNothingTheDefinitionHasNot holds that a scope or a grant of a definition
+// without any is that agent's failure, and never shown as what it has.
+func TestAnAccountHasNothingTheDefinitionHasNot(t *testing.T) {
+	levelled := strings.NewReplacer("    scope: {label: Projects, one: project, empty: every project}\n", "",
+		"    grants: {whole: every project it reaches, account: the whole account}\n", "").Replace(moduletest.Robots)
+	for what, said := range map[string]string{"scope": `"scope":["p1"]`, "grants": `"grants":[{"permission":"logs"}]`} {
+		b := benchOf(t, []byte(levelled))
+		b.program[string(DoAccounts)] = says(`{"agents":{"bob":{"there":true,"on":true,"id":"a",`+said+`}}}`, nil)
+		got, err := b.Accounts(t.Context(), []Member{bob()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s := got["bob"]; s.There || !strings.Contains(s.Failed, "has "+what) && !strings.Contains(s.Failed, "has a "+what) {
+			t.Errorf("an account with %s comes to %+v", said, s)
+		}
+	}
+}
+
 // TestWhatCanBeGivenIsWhatTheDefinitionHas holds an offer to its definition, since what
 // an agent may do is judged by it.
 func TestWhatCanBeGivenIsWhatTheDefinitionHas(t *testing.T) {

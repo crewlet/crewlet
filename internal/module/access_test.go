@@ -112,3 +112,39 @@ func TestLevelsThatCannotBeToldAreRefused(t *testing.T) {
 		}
 	}
 }
+
+// WHAT ONLY THE PROGRAM CAN READ BACK OR CHANGE needs the program to do so, and what it
+// does is not written down twice.
+func TestWhatAProgramDoesForAgentsHoldsTogether(t *testing.T) {
+	t.Parallel()
+	const (
+		makes = "    by: program\n    levels:\n"
+		reach = ", empty: every project"
+		looks = "  check: {by: program}\n  access:\n"
+	)
+	if _, err := module.Parse([]byte(moduletest.Robots)); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		was, is string
+		want    string
+	}{
+		"a look beside the program's own":  {"  access:\n", looks, "leave check out"},
+		"a scope nothing reads":            {makes, "    levels:\n", "has what only the program can read back"},
+		"changes to a person's account":    {"  access:\n" + makes, looks + "    levels:\n", "an account that a person makes and changes"},
+		"the vendor's word for a level":    {"label: View,", "label: View, is: viewer,", "answers with the level's own value"},
+		"a sentence for no change of its":  {"    rotates: true\n    changes:\n", "    changes:\n      rotate: [Renew it]\n", `the change "rotate", which an agent of this module never has`},
+		"a change there is not":            {"      remove:", "      enlarge:", "enlarge"},
+		"a scope that says nothing of all": {reach, "", `needs "empty", what an agent that names none reaches`},
+		"a scope that says both":           {reach, reach + ", required: true", "every agent has to name one"},
+	} {
+		if strings.Count(moduletest.Robots, c.was) != 1 {
+			t.Fatalf("%s: the definition has %q %d times", name, c.was, strings.Count(moduletest.Robots, c.was))
+		}
+		_, err := module.Parse([]byte(strings.Replace(moduletest.Robots, c.was, c.is, 1)))
+		var invalid *module.Invalid
+		if !errors.As(err, &invalid) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: refused with %v, want %q", name, err, c.want)
+		}
+	}
+}

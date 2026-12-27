@@ -163,6 +163,7 @@ func (w *works) change(ctx context.Context, q asktest.Question) (any, error) {
 		set(func(r *robot) {
 			r.Tokens = slices.DeleteFunc(r.Tokens, func(id string) bool { return id == me.Credential.ID })
 		})
+		out.Dead = []string{"token"} // the old one, whose place the new one has by now
 	case seataccess.OpLevel, seataccess.OpScope, seataccess.OpGrants:
 		set(func(r *robot) { r.Access = me.Access })
 	case seataccess.OpDisable:
@@ -408,6 +409,9 @@ func TestAProgramTakesAnAccountAway(t *testing.T) {
 			w.did("ada", "never", "ada remove 1/1")
 			if len(w.robots) != 0 {
 				t.Errorf("the vendor still has %+v", w.robots[0])
+			}
+			if rec, _ := w.ledger.Record("desk", "ada"); rec.Held() {
+				t.Errorf("the ledger still has %+v", rec.Account)
 			}
 		})
 	}
@@ -723,6 +727,9 @@ func TestAProgramReadsAnAccountAPersonMade(t *testing.T) {
 	}
 	w.sync("Ada, integrations: {desk: {enabled: true, level: build, scope: [p2]}}")
 	w.did("ada", "ok")
+	w.robots[0].On = false
+	w.sync("Ada, integrations: {desk: {enabled: true, level: build, scope: [p2]}}")
+	w.did("ada", "failed: its account is turned off at Acme Robots")
 	w.robots = nil
 	w.sync("Ada, integrations: {desk: {enabled: true, level: build, scope: [p2]}}")
 	w.did("ada", "waiting: Acme Robots no longer takes its \"Token\". Paste a new one.")
