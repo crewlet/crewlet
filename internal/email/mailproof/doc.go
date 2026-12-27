@@ -20,32 +20,43 @@
 // can have both for a domain of his own and write another one into From, so a proof
 // counts only where its domain is aligned with the writer's.
 //
-// A signature counts only where it is over the whole body, and over each From and each
-// Subject line there is. One with `l=` leaves the end of the body open. And a signature is
-// over the lowest lines of a name, so one that is put on top later changes what is read
-// and not the signature. SHA-1, an RSA key under 1,024 bits (RFC 8301) and a time that has
-// passed rule a signature out too.
+// A signature counts only where it is over the whole body (one with `l=` leaves the end of
+// it open) and over each From and each Subject line there is. It is over the lowest lines
+// of a name, so one that is put on top later changes what is read and not the signature.
+// So where it is over one of the other lines that a message has once ([Lines]), no other of
+// that name may say something else: with a new Date and Message-ID on top, an old message
+// would pass for another one as often as somebody likes. SHA-1, an RSA key under 1,024
+// bits (RFC 8301) and a time that has passed rule a signature out as well.
 //
-// Two things count although the standards say they should not: a key that is marked as a
-// test (`t=y`, RFC 6376 section 3.6.1), and a server that an SPF record lists ahead of a
-// mistake in it (RFC 7208 section 4.6). Only the domain's owner can bring about either.
+// A signature need not be over any of those other lines, and many honest ones leave some
+// out. What such a line says may be somebody else's, so [Result.Unproven] names it: where
+// an answer goes (Reply-To), or how the body is read (Content-Type), and with that which of
+// the words in it. A signature also holds on a copy that somebody sends on, to anybody and
+// as often as he likes (RFC 6376 section 8.6): a proof says who wrote a message, and not
+// to whom.
 //
-// A signature need not be over any other line. So what one of those says may be somebody
-// else's: where an answer goes (Reply-To), or how the body is to be read (Content-Type).
-// It also holds on a copy that somebody sends on, to anybody and as often as he likes
-// (section 8.6): a proof says who wrote a message, and not to whom.
+// In places more counts than the standards allow: a key that is marked as a test (`t=y`),
+// or one that may sign for no name below its domain and does (`t=s`, RFC 6376 section
+// 3.6.1), a server that an SPF record lists ahead of a mistake in it (RFC 7208 section
+// 4.6), or a DMARC record with a tag in it twice. These and their like are in the hands of
+// the domain's owner, and open his name to nobody else.
+//
+// In one place less counts than should. The DKIM library blanks what stands behind every
+// `b=` in a signature line, not in the tag b alone, so an honest one that has a `Feb=20`
+// in a copied date (`z=`) does not hold.
 //
 // # Which domains are aligned
 //
-// The same ones, always. Two others are if they are one owner's, and the writer's domain
-// has a DMARC record that does not insist on the same (`aspf`, `adkim`). Who the owner is
-// comes from a walk up the names, as RFC 9989 has it, `psd` included. Without a record
-// nothing says where an owner's part of the DNS begins, so only the same domain counts.
+// A domain is always aligned with itself. Two different ones are aligned if they are one
+// owner's and the writer's domain has a DMARC record that does not ask for the very same
+// (`aspf`, `adkim`). Who the owner is comes from a walk up the names, as RFC 9989 has it,
+// `psd` included. Without a record nothing says where an owner's part of the DNS begins, so
+// only the same domain counts.
 //
 // The list at publicsuffix.org comes before all that, which is stricter than the
 // standard. Two names that were registered apart are never one owner's, whatever a record
-// above them says. The list takes no question either, so nobody can turn a no into a
-// "nobody can tell" with a DNS server that is silent.
+// above them says. The list takes no question either, so a DNS server that is silent cannot
+// leave open whether a stranger's domain is the writer's.
 //
 // What the record asks to be done with a message that is not proven (`p`) is reported and
 // decides nothing.
@@ -55,13 +66,19 @@
 // A domain without a record is a no. A DNS server that does not answer is [Unknown],
 // because the answer may have been a yes: whoever turned such a message away for good
 // would lose honest mail each time a DNS server is down. It is the sum only where nothing
-// else proves the writer and the missing answer could have. What nobody looks at without
-// that answer is missing too, such as whether the message still is the one that a key
-// signed. Silence never becomes a yes, also where a library would go on past it.
+// else proves the writer and the missing answer could have. While a key's server is silent
+// nobody checks whether the message was changed either, so a changed one is Unknown until
+// it answers.
 //
-// A client address from inside a network is Unknown as well, before anything else is
-// looked at. It is not the other server's address but that of a load balancer or a proxy
-// on the way, so the mistake is on this side and no message should be lost for it.
+// Silence never becomes a yes or a no. Where nobody can say what the client's own name is,
+// SPF goes on to the next term (RFC 7208 section 5.5), and a server that one of those lists
+// passes. If none does it is Unknown, since `ptr` may have listed the name. So a stranger
+// with a silent reverse zone is put off, not refused, by a domain that has that term.
+//
+// A client address that is not one on the public internet ([httpx.Public]) is Unknown as
+// well, before anything else is looked at. It is not the other server's but that of a load
+// balancer or a proxy on the way, so the mistake is on this side and no message should be
+// lost for it.
 //
 // # What a stranger can make it cost
 //

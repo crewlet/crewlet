@@ -19,7 +19,7 @@ import (
 func TestOneAgentsLaneIsReadInWords(t *testing.T) {
 	t.Parallel()
 	s := newAccessSurface(t)
-	res := s.do(t, http.MethodGet, "/setup/integrations/datadog/access/seats/sre-lead/datadog", "", nil)
+	res := s.do(t, http.MethodGet, "/setup/integrations/robots/access/seats/sre-lead/robots", "", nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("GET = %d: %s", res.Code, res.Body)
 	}
@@ -27,16 +27,16 @@ func TestOneAgentsLaneIsReadInWords(t *testing.T) {
 	if err := json.Unmarshal(res.Body.Bytes(), &view); err != nil {
 		t.Fatal(err)
 	}
-	if view.Handle != "sre-lead" || view.Name != "SRE Lead" || view.Integration != "Datadog" ||
-		view.Grant != "Datadog Standard Role" || view.Status != seataccess.StatusInSync ||
+	if view.Handle != "sre-lead" || view.Name != "SRE Lead" || view.Integration != "Acme Robots" ||
+		view.Grant != "Build" || view.Status != seataccess.StatusInSync ||
 		view.StatusLabel != "In sync" || view.Holds != "No account yet" {
 		t.Fatalf("view = %+v", view)
 	}
 
 	for path, want := range map[string]httpjson.Code{
-		"/setup/integrations/datadog/access/seats/nobody/datadog": httpjson.CodeNoSuchSeat,
-		"/setup/integrations/datadog/access/seats/owner/datadog":  httpjson.CodeNoSuchSeat,
-		"/setup/integrations/datadog/access/seats/sre-lead/jira":  httpjson.CodeNoSeatAccess,
+		"/setup/integrations/robots/access/seats/nobody/robots": httpjson.CodeNoSuchSeat,
+		"/setup/integrations/robots/access/seats/owner/robots":  httpjson.CodeNoSuchSeat,
+		"/setup/integrations/robots/access/seats/sre-lead/jira": httpjson.CodeNoSeatAccess,
 	} {
 		res := s.do(t, http.MethodGet, path, "", nil)
 		if res.Code != http.StatusNotFound || decode(t, res)["error"] != string(want) {
@@ -55,16 +55,16 @@ func TestEveryAccessSeatRouteReadsItsPathTrimmed(t *testing.T) {
 	t.Parallel()
 	s := newAccessSurface(t)
 	for _, path := range []string{
-		"/setup/integrations/datadog/access/seats/sre-lead/datadog%20",
-		"/setup/integrations/%20datadog/access/seats/sre-lead/datadog",
-		"/setup/integrations/datadog/access/seats/sre-lead%0A/%09datadog",
+		"/setup/integrations/robots/access/seats/sre-lead/robots%20",
+		"/setup/integrations/%20robots/access/seats/sre-lead/robots",
+		"/setup/integrations/robots/access/seats/sre-lead%0A/%09robots",
 	} {
 		res := s.do(t, http.MethodGet, path, "", nil)
 		if res.Code != http.StatusOK {
 			t.Errorf("GET %s = %d %s, want the SRE Lead's lane", path, res.Code, res.Body)
 		}
 	}
-	res := s.do(t, http.MethodPost, "/setup/integrations/datadog%20/access/seats/%20sre-lead/datadog%20/retry%20",
+	res := s.do(t, http.MethodPost, "/setup/integrations/robots%20/access/seats/%20sre-lead/robots%20/retry%20",
 		`{}`, nil)
 	if res.Code != http.StatusOK {
 		t.Errorf("retry = %d %s, want the seat the read finds", res.Code, res.Body)

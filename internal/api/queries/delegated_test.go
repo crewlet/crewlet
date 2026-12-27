@@ -175,33 +175,33 @@ func TestTheDelegatedDecisionsScreenReadsWhatTheAnswerSends(t *testing.T) {
 	}
 }
 
-// The rule form reads its three GitHub answers as `contract/delegated.ts`
+// The rule form reads its three answers about code as `contract/delegated.ts`
 // declares them, over an answer that read and one that could not.
 //
 // Mutation: rename `default_branch` or `more` on either side, or answer an
 // unread list without saying why, and this is red.
-func TestTheRuleFormReadsWhatItsGitHubAnswersSend(t *testing.T) {
+func TestTheRuleFormReadsWhatItsAnswersAboutCodeSend(t *testing.T) {
 	t.Parallel()
 	shapes := map[string][]map[string]any{}
-	add := func(iface string, g ruleGitHub, what string, params map[string]any) map[string]any {
-		body, err := askRuleGitHub(t, g, what, params)
+	add := func(iface string, g ruleCode, what string, params map[string]any) map[string]any {
+		body, err := askRuleCode(t, g, what, params)
 		if err != nil {
 			t.Fatalf("%s %v: %v", what, params, err)
 		}
 		shapes[iface] = append(shapes[iface], body)
 		return body
 	}
-	read := add("DelegatedRepositoriesAnswer", ruleGitHub{}, "delegated_repositories", nil)
-	add("DelegatedRepositoriesAnswer", ruleGitHub{off: true}, "delegated_repositories", nil)
-	add("DelegatedRepositoriesAnswer", ruleGitHub{noApps: true}, "delegated_repositories", nil)
+	read := add("DelegatedRepositoriesAnswer", ruleCode{}, "delegated_repositories", nil)
+	add("DelegatedRepositoriesAnswer", ruleCode{off: true}, "delegated_repositories", nil)
+	add("DelegatedRepositoriesAnswer", ruleCode{noAccounts: true}, "delegated_repositories", nil)
 	shapes["DelegatedRepository"] = rowsOf(t, read["repos"])
-	add("DelegatedBranchesAnswer", ruleGitHub{}, "delegated_branches", map[string]any{"repo": "acme/api"})
-	add("DelegatedBranchesAnswer", ruleGitHub{}, "delegated_branches", map[string]any{"repo": "acme/gone"})
-	add("DelegatedChecksAnswer", ruleGitHub{}, "delegated_checks", map[string]any{"repo": "acme/api", "branch": "main"})
-	add("DelegatedChecksAnswer", ruleGitHub{}, "delegated_checks",
+	add("DelegatedBranchesAnswer", ruleCode{}, "delegated_branches", map[string]any{"repo": "acme/api"})
+	add("DelegatedBranchesAnswer", ruleCode{}, "delegated_branches", map[string]any{"repo": "acme/gone"})
+	add("DelegatedChecksAnswer", ruleCode{}, "delegated_checks", map[string]any{"repo": "acme/api", "branch": "main"})
+	add("DelegatedChecksAnswer", ruleCode{}, "delegated_checks",
 		map[string]any{"repo": "acme/locked", "branch": "main"})
 	// AN ANSWER WITH NOTHING TO OFFER SAYS WHY, except a company with no
-	// GitHub, which says it is not connected.
+	// code host, which says it is not connected.
 	for iface, rows := range shapes {
 		for _, row := range rows {
 			for _, key := range []string{"repos", "branches", "checks"} {

@@ -106,13 +106,8 @@ var companyFields = map[string]classified{
 	"Assistant":                         {exposure: exposureGuarded, why: "the Dashboard Assistant's model chain and limits, an operational setting"},
 	"Advisor":                           {exposure: exposureGuarded, why: "the Advisor's model, an operational setting"},
 	"Email":                             {exposure: exposureGuarded, why: "how the agents' mail server is set up and what must never leave by email: an administrator's setting, read through the config query"},
-	// GUARDED, as Integrations is: which integrations the engine has moved
-	// onto per-seat access is the engine's own migration state about those
-	// blocks, nothing a reader of the chart draws, and the Agents tab reads
-	// each seat's access through the setup surface.
-	"SeatAccessMigrated": {exposure: exposureGuarded, why: "the engine's migration state over the integration blocks, read by the access pass and the setup surface"},
-	"Roles":              {exposure: exposurePublic, why: "the tree itself"},
-	"Units":              {exposure: exposurePublic, why: "the tree itself"},
+	"Roles":                             {exposure: exposurePublic, why: "the tree itself"},
+	"Units":                             {exposure: exposurePublic, why: "the tree itself"},
 }
 
 // projectionOnly is every OrgProjection field no authored company field

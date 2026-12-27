@@ -19,17 +19,17 @@ func (r *reader) headerOf(h mailtext.Header) (head Header, subjects []string) {
 		subjects = append(subjects, atMost(r.words(all[len(all)-1]), maxLine))
 		r.sign(SignSecondSubject, len(all)-1, subjects[1])
 	}
-	var id string
-	if ids := r.ids(h, "Message-ID"); len(ids) > 0 {
-		id = ids[0]
-	}
 	head = Header{
-		MessageID: id, InReplyTo: r.ids(h, "In-Reply-To"), References: r.ids(h, "References"), Date: r.date(h),
-		To: r.recipients(h, "To"), Cc: r.recipients(h, "Cc"),
+		InReplyTo: r.ids(h, "In-Reply-To"), References: r.ids(h, "References"), Date: r.date(h), Subject: subjects[0],
 		AutoSubmitted: r.line(h, "Auto-Submitted"), Precedence: r.line(h, "Precedence"),
-		ListID: r.line(h, "List-Id"), ListUnsubscribe: r.line(h, "List-Unsubscribe"), Subject: subjects[0],
+		ListID: r.line(h, "List-Id"), ListUnsubscribe: r.line(h, "List-Unsubscribe"),
 	}
-	head.Cc = head.Cc[:min(len(head.Cc), MaxRecipients-len(head.To))]
+	if ids := r.ids(h, "Message-ID"); len(ids) > 0 {
+		head.MessageID = ids[0]
+	}
+	room := maxPeople
+	head.To = r.recipients(h, "To", MaxRecipients, &room)
+	head.Cc = r.recipients(h, "Cc", MaxRecipients-len(head.To), &room)
 	return head, subjects
 }
 
@@ -66,15 +66,20 @@ func (r *reader) date(h mailtext.Header) time.Time {
 	return at
 }
 
-// recipients are the addresses of the lines called name.
-func (r *reader) recipients(h mailtext.Header, name string) (list []Recipient) {
+// recipients are the first addresses of the lines called name: at most most of them, and no
+// more than room holds in JSON.
+func (r *reader) recipients(h mailtext.Header, name string, most int, room *int) (list []Recipient) {
 	for _, line := range h.All(name) {
 		named, err := mailtext.ParseAddresses(line)
 		if err != nil {
 			r.sign(SignBrokenLine, 1, name)
 		}
-		for _, n := range named[:min(len(named), MaxRecipients-len(list))] {
-			list = append(list, Recipient{Name: r.name(n.Name, maxName), Address: n.Address})
+		for _, n := range named {
+			one := Recipient{Name: r.name(n.Name, maxName), Address: n.Address}
+			if *room -= one.weight(); *room < 0 || len(list) == most {
+				return list
+			}
+			list = append(list, one)
 		}
 	}
 	return list

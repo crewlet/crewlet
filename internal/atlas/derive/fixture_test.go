@@ -33,7 +33,6 @@ func AcmeCompany() *config.Company {
 		Provisioning: &config.GitHubProvisioning{Org: "acme", Repos: []string{"acme/api", "web"}}}
 	in.GitLab = &config.GitLab{Enabled: true, URL: "https://gitlab.acme.example",
 		Provisioning: &config.GitLabProvisioning{Group: "platform", Projects: []string{"platform/infra"}}}
-	in.Datadog = &config.Datadog{Enabled: true, Provisioning: &config.DatadogProvisioning{Site: "us5.datadoghq.com"}}
 	in.Cloudflare = &config.Cloudflare{Enabled: true, Provisioning: &config.CloudflareProvisioning{
 		AccountID: "0123456789abcdef0123456789abcdef", Zones: []string{"acme.example", "Acme-Status.example."}}}
 	in.DigitalOcean = &config.DigitalOcean{Provisioning: &config.DigitalOceanProvisioning{Team: "acme"}}

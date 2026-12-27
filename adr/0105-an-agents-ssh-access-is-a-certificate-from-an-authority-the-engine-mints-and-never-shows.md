@@ -9,7 +9,6 @@
   - `internal/ssh.TestOperateIsAStepUp`
   - `internal/config.TestEverySSHProblemIsReportedAtItsPath`
   - `internal/config.TestAnSSHSeatNeedsAHost`
-  - `internal/accessmigrate.TestSSHIsBornMigrated`
 - **Tag-status:** unreleased
 
 ## The decision

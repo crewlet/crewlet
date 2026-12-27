@@ -246,15 +246,6 @@ const nodeSaysSettings NodeOp = "settings"
 
 // Settings is what node says of its own settings file.
 func (f *FleetNodes) Settings(ctx context.Context, node string) (NodeSettings, error) {
-	if node == f.e.id {
-		return f.e.ownSettings()
-	}
-	reply, err := f.passOn(ctx, node, nodeRequest{Op: nodeSaysSettings})
-	switch {
-	case err != nil:
-		return NodeSettings{}, err
-	case reply.Code != "" || reply.Settings == nil:
-		return NodeSettings{}, reply.refusal()
-	}
-	return *reply.Settings, nil
+	return saidBy(ctx, f, node, nodeRequest{Op: nodeSaysSettings}, func(r nodeReply) *NodeSettings { return r.Settings },
+		func(context.Context) (NodeSettings, error) { return f.e.ownSettings() })
 }

@@ -11,7 +11,6 @@ import (
 // company's values build that it extends by a path the tail grammar admits,
 // else the deepest built page or root it is at or under; false where it is
 // under none. A `{param}` address still holds takes the company's one value,
-// a host held to a closed set (a Datadog site) stands for the company's own,
 // and an address without a query matches a root's declared one. The page
 // answered is always a built one.
 func (v Vendor) Parse(address string, values Values) (Link, bool) {
@@ -20,10 +19,10 @@ func (v Vendor) Parse(address string, values Values) (Link, bool) {
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" {
 		return Link{}, false
 	}
-	at := segments(u.Path)
+	path := segments(u.Path)
 	pages, roots := v.Built(values), v.builtRoots(values)
 	for _, page := range pages {
-		if p, ok := v.at(u, page); ok && slices.Equal(segments(p.Path), at) && u.RawQuery == p.RawQuery {
+		if p, ok := at(u, page); ok && slices.Equal(segments(p.Path), path) && u.RawQuery == p.RawQuery {
 			return page, true
 		}
 	}
@@ -31,11 +30,11 @@ func (v Vendor) Parse(address string, values Values) (Link, bool) {
 	// the vendor admits there.
 	best, depth := Link{}, -1
 	for _, root := range roots {
-		under, ok := v.prefix(u, at, root)
+		under, ok := prefix(u, path, root)
 		if !ok || len(under) <= depth {
 			continue
 		}
-		tail := strings.Join(at[len(under):], "/")
+		tail := strings.Join(path[len(under):], "/")
 		if l, err := v.Resolve(Target{Root: root.Root, Which: root.Which, Path: tail}, values); err == nil {
 			best, depth = l, len(under)
 		}
@@ -45,7 +44,7 @@ func (v Vendor) Parse(address string, values Values) (Link, bool) {
 	}
 	// THE NEAREST PAGE: the deepest built page or root the address is under.
 	for _, page := range append(pages, roots...) {
-		if under, ok := v.prefix(u, at, page); ok && len(under) > depth {
+		if under, ok := prefix(u, path, page); ok && len(under) > depth {
 			best, depth = page, len(under)
 		}
 	}
@@ -54,22 +53,22 @@ func (v Vendor) Parse(address string, values Values) (Link, bool) {
 
 // at is page's address where it is on u's host and its query, if u has one,
 // is u's.
-func (v Vendor) at(u *url.URL, page Link) (*url.URL, bool) {
+func at(u *url.URL, page Link) (*url.URL, bool) {
 	p, err := url.Parse(page.URL)
-	if err != nil || !v.sameHost(u.Host, p.Host) || (u.RawQuery != "" && u.RawQuery != p.RawQuery) {
+	if err != nil || u.Host != p.Host || (u.RawQuery != "" && u.RawQuery != p.RawQuery) {
 		return nil, false
 	}
 	return p, true
 }
 
-// prefix is page's path segments where at starts with them.
-func (v Vendor) prefix(u *url.URL, at []string, page Link) ([]string, bool) {
-	p, ok := v.at(u, page)
+// prefix is page's path segments where path starts with them.
+func prefix(u *url.URL, path []string, page Link) ([]string, bool) {
+	p, ok := at(u, page)
 	if !ok {
 		return nil, false
 	}
 	under := segments(p.Path)
-	return under, len(under) <= len(at) && slices.Equal(under, at[:len(under)])
+	return under, len(under) <= len(path) && slices.Equal(under, path[:len(under)])
 }
 
 // builtRoots are v's roots the company's values build, one per value of a
@@ -101,20 +100,6 @@ func (v Vendor) filled(address string, values Values) string {
 		}
 		return have[0]
 	})
-}
-
-// sameHost reports whether a and b are one host of v's, or two values of a
-// parameter whose closed set of hosts names one site per value.
-func (v Vendor) sameHost(a, b string) bool {
-	if a == b {
-		return true
-	}
-	for _, g := range v.Params {
-		if slices.Contains(g.Hosts, a) && slices.Contains(g.Hosts, b) {
-			return true
-		}
-	}
-	return false
 }
 
 // segments are path's segments, none for the root.

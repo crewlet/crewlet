@@ -67,7 +67,6 @@ export const DIRECTORY: Group[] = [
       { kind: "app", key: "gitlab" },
     ],
   },
-  { key: "alerts", label: "Observability", lines: [{ kind: "app", key: "datadog" }] },
   {
     key: "cloud",
     label: "Cloud and Infrastructure",

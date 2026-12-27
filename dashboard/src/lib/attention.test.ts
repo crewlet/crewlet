@@ -37,10 +37,10 @@ const SETUP_BLOCKER = {
   actor: "owner" as const,
   source: "reconcile" as const,
   area: "integrations",
-  subject: { kind: "integration", name: "Datadog" },
-  title: "Datadog refused the credential.",
-  why: "The agents' Datadog tools are off.",
-  path: "integrations.datadog",
+  subject: { kind: "integration", name: "Pager" },
+  title: "Pager refused the credential.",
+  why: "The agents' Pager tools are off.",
+  path: "integrations.pager",
   evidence: [],
   fix: { kind: "external_step", sentence: "Replace the credential.", options: [] },
 };
@@ -52,7 +52,7 @@ type Notice = AttentionInput["notices"][number];
 const SETUP_NOTICE: Notice = {
   class: SETUP_BLOCKER.class,
   subject: SETUP_BLOCKER.subject,
-  finding: { id: "f-datadog", title: SETUP_BLOCKER.title, fix: SETUP_BLOCKER.fix.sentence },
+  finding: { id: "f-pager", title: SETUP_BLOCKER.title, fix: SETUP_BLOCKER.fix.sentence },
 };
 
 /** The engine's words for the kinds these cases raise, as a notice carries them. */
@@ -992,10 +992,10 @@ describe("an MCP server's alarms", () => {
 test("a finding that blocks the company is a condition a person decides", () => {
   const queue = attentionQueue(input({ notices: [SETUP_NOTICE] }));
   const row = queue.find((a) => a.subject === "setup");
-  expect(row?.title).toBe("Datadog refused the credential.");
+  expect(row?.title).toBe("Pager refused the credential.");
   expect(row?.detail).toBe("Replace the credential.");
   // IT OPENS THE FINDING ITSELF, on the Advisor's page.
-  expect(row?.path).toEqual(["advisor", "findings", "f-datadog"]);
+  expect(row?.path).toEqual(["advisor", "findings", "f-pager"]);
   expect(conditionsToDecide(queue)).toContainEqual(row);
 });
 

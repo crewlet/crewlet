@@ -116,6 +116,7 @@ export function GrowthDecisionCard({
  * engine's own question names the target too, and is the summary, wrapped.
  */
 function titleOf(card: GrowthCard): string {
+  if (card.does) return card.does;
   const first = card.acts[0]?.summary ?? "";
   return card.acts.length > 1 ? `${first} (${card.acts.length})` : first;
 }
@@ -150,7 +151,9 @@ function findingsOf(card: GrowthCard): ReactNode {
   if (card.findings.length === 0) return undefined;
   return (
     <>
-      {`${card.app} flagged ${card.findings.length === 1 ? "this" : "these"} when it checked the change:`}
+      {card.does
+        ? `Worth knowing, says ${card.app}'s integration:`
+        : `${card.app} flagged ${card.findings.length === 1 ? "this" : "these"} when it checked the change:`}
       <ul className="growth-decision__findings">
         {card.findings.map((finding, index) => (
           <li key={index}>{finding}</li>
@@ -161,7 +164,7 @@ function findingsOf(card: GrowthCard): ReactNode {
 }
 
 function headingOf(card: GrowthCard, state: ProposalState): string | undefined {
-  if (card.act !== "public_post" || card.acts.length === 1) return undefined;
+  if (card.acts.length === 1) return undefined;
   const n = card.acts.length;
   if (!posts(card)) return state === "applied" ? `What changed (${n})` : `What will change (${n})`;
   return state === "applied" ? `What was published (${n})` : `What will be published (${n})`;
@@ -203,10 +206,11 @@ export function growthCardRows(card: GrowthCard): ChangeListRow[] {
   ];
   const many = card.acts.length > 1;
   card.acts.forEach((act, index) => {
+    const place = many ? `${index + 1} of ${card.acts.length}` : "";
+    if (card.does) rows.push(...moduleRows(act, place, currency));
     // A PUBLIC ACT WITHOUT TEXT (a live listing's edit, a delete) is drawn as the fields it changes.
-    if (card.act === "public_post" && act.text !== undefined)
-      rows.push(publicRow(act, many ? `${index + 1} of ${card.acts.length}` : ""));
-    else rows.push(...changeRows(act, currency, card.sends.length > 0));
+    else if (card.act === "public_post" && act.text !== undefined) rows.push(publicRow(act, place));
+    else rows.push(...changeRows(act, currency));
   });
   if (card.money && currency) rows.push(moneyRow(card.money, currency, card.product));
   if (card.reason.trim()) {
@@ -272,25 +276,14 @@ function valueOf(
   );
 }
 
-/** The fields act changes. said is a call of a module's: what it says is told as it is, being no change of a value. */
-function changeRows(
-  act: GrowthCardAct,
-  currency: string | undefined,
-  said: boolean,
-): ChangeListRow[] {
+/** The fields act changes. */
+function changeRows(act: GrowthCardAct, currency: string | undefined): ChangeListRow[] {
   const target: ChangeListRow[] = act.target
     ? [{ kind: "fact", label: "Target", value: act.target, block: true }]
     : [];
   return [
     ...target,
     ...act.changes.map((change): ChangeListRow => {
-      if (said && change.before === "")
-        return {
-          kind: "fact",
-          label: change.label,
-          value: <span className="growth-decision__text">{change.after}</span>,
-          block: true,
-        };
       if (change.before === "")
         return { kind: "added", label: change.label, to: valueOf(change, "after", currency) };
       if (change.after === "")
@@ -305,26 +298,87 @@ function changeRows(
   ];
 }
 
+/**
+ * Every word a module has for one change, each in a row of its own: Allow once
+ * allows all of them. A field without a before is told as it is said, since it
+ * may be what the agent asked for rather than a value that changes.
+ */
+function moduleRows(
+  act: GrowthCardAct,
+  place: string,
+  currency: string | undefined,
+): ChangeListRow[] {
+  const rows: ChangeListRow[] = [];
+  const what = [act.target, act.summary].filter(Boolean).join(": ");
+  if (what)
+    rows.push({
+      kind: "fact",
+      label: place ? `Change ${place}` : "What changes",
+      value: what,
+      block: true,
+    });
+  for (const change of act.changes) {
+    const block = [change.before, change.after].some((v) => v.length > 60 || v.includes("\n"));
+    const side = (which: "before" | "after") => (
+      <span className="growth-decision__text">{valueOf(change, which, currency)}</span>
+    );
+    const { label } = change;
+    if (change.before === "") rows.push({ kind: "fact", label, value: side("after"), block: true });
+    else if (change.after === "")
+      rows.push({ kind: "removed", label, from: side("before"), block });
+    else rows.push({ kind: "changed", label, from: side("before"), to: side("after"), block });
+  }
+  if (act.target_excerpt || act.target_author || act.target_rating > 0)
+    rows.push({
+      kind: "fact",
+      label: "What it answers",
+      value: <Answered act={act} by={act.target_author ?? ""} />,
+      block: true,
+    });
+  if (act.text !== undefined)
+    rows.push({
+      kind: "added",
+      label: "Text",
+      to: <p className="growth-decision__text">{act.text}</p>,
+      note: lengthOf(act),
+      block: true,
+    });
+  return rows;
+}
+
+/** A text's length against the vendor's limit, where it has one. */
+function lengthOf(act: GrowthCardAct): string | undefined {
+  if (!act.text_limit) return undefined;
+  const length = [...(act.text ?? "")].length;
+  return `${length.toLocaleString()} of ${act.text_limit.toLocaleString()} characters`;
+}
+
+/** What a text answers: its stars, who wrote it and an excerpt. */
+function Answered({ act, by }: { act: GrowthCardAct; by: string }) {
+  return (
+    <>
+      <div className="growth-decision__target">
+        {/* The figure beside the stars: on a tinted row the empty ones are faint. */}
+        {act.target_rating === 0 ? null : <Rating value={act.target_rating} size="xs" showValue />}
+        <span className="growth-decision__author">{by}</span>
+      </div>
+      {act.target_excerpt ? <q className="growth-decision__excerpt">{act.target_excerpt}</q> : null}
+    </>
+  );
+}
+
 function publicRow(act: GrowthCardAct, place: string): ChangeListRow {
   const text = act.text ?? "";
-  const length = [...text].length;
   // A REPLY THAT REPLACES ONE shows the words it takes down, whole.
   const replaced = act.changes.find((change) => !change.money && change.before !== "")?.before;
   const head = {
     label: place ? `${act.summary}, ${place}` : act.summary,
     block: true,
-    note: act.text_limit
-      ? `${length.toLocaleString()} of ${act.text_limit.toLocaleString()} characters`
-      : undefined,
+    note: lengthOf(act),
   };
   const post = (
     <div className="growth-decision__post">
-      <div className="growth-decision__target">
-        {/* The figure beside the stars: on a tinted row the empty ones are faint. */}
-        {act.target_rating === 0 ? null : <Rating value={act.target_rating} size="xs" showValue />}
-        <span className="growth-decision__author">{act.target_author ?? act.target}</span>
-      </div>
-      {act.target_excerpt ? <q className="growth-decision__excerpt">{act.target_excerpt}</q> : null}
+      <Answered act={act} by={act.target_author ?? act.target} />
       <p className="growth-decision__text">{text}</p>
     </div>
   );

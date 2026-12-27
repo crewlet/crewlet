@@ -34,8 +34,7 @@ func sreAccess(level string) *config.Company {
 	on := true
 	return &config.Company{
 		Name: "Example", Mission: "Ship it.",
-		Integrations:       config.Integrations{Cloudflare: &config.Cloudflare{}},
-		SeatAccessMigrated: []string{"cloudflare"},
+		Integrations: config.Integrations{Cloudflare: &config.Cloudflare{}},
 		Roles: []config.Role{{
 			Name: "Site Reliability Engineer", Handle: "sre", Kind: org.KindAgent,
 			Integrations: config.RoleIntegrations{

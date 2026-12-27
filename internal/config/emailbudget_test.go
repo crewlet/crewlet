@@ -75,6 +75,44 @@ func TestAnEmailBudgetIsRefusedAsATokenBudgetIs(t *testing.T) {
 	}
 }
 
+// A BUDGET THAT DOESN'T SAY WHICH EMAILS IT COUNTS IS TOLD WHAT TO WRITE, wherever it
+// stands: one written as a budget of tokens is, a number or its windows, and any other
+// shape. Another name is told that no setting has it, and a null budget is one left out.
+//
+// Mutation: hand config's budget to the strict decoder as it comes.
+func TestAnEmailBudgetSaysWhichEmailsItCounts(t *testing.T) {
+	t.Parallel()
+	for place, doc := range map[string]string{
+		"email.budget":          "email: {budget: %s}",
+		"email.seat_budget":     "email: {seat_budget: %s}",
+		"roles[0].email_budget": "roles: [{name: Dev, email_budget: %s}]",
+	} {
+		refused := func(value string) []config.Problem {
+			_, err := config.ParseCompany([]byte("name: Acme\n" + fmt.Sprintf(doc, value) + "\n"))
+			return config.Problems(err)
+		}
+		for _, value := range []string{"200", "lots", "[1, 2]", "{day: 200}", "{month: }", "{sent: {day: 5}, week: 9}"} {
+			problems := refused(value)
+			oneProblem(t, problems, place, "shape", "write its ceilings under `received`, `sent` or both, "+
+				"e.g. `{received: {day: 200}, sent: {day: 1000}}`")
+			if len(problems) == 1 && problems[0].Line != 2 {
+				t.Errorf("%s: %s is refused at line %d, want 2", place, value, problems[0].Line)
+			}
+		}
+		oneProblem(t, refused("{outgoing: {day: 5}}"), place+".outgoing", "unknown_field", "Check the spelling")
+		oneProblem(t, refused("{received: day}"), place+".received", "shape", "received must be a mapping of ceilings")
+		for _, value := range []string{"", "{}", "{sent: {day: 5}}"} {
+			if problems := refused(value); len(problems) > 0 {
+				t.Errorf("%s: %q is refused: %+v", place, value, problems)
+			}
+		}
+	}
+	anchored := parsed(t, "name: Acme\nemail: {budget: &all {sent: {day: 5}}, seat_budget: *all}")
+	if got := anchored.Email.SeatBudget; got.Sent == nil || !reflect.DeepEqual(got, anchored.Email.Budget) {
+		t.Errorf("a budget named twice is read as %+v, want %+v", got, anchored.Email.Budget)
+	}
+}
+
 // EACH DIRECTION IS HELD TO THE NEAREST BUDGET THAT WRITES IT, AS A WHOLE: an agent's own
 // role, else every agent's, else the default, and the company to its own or the default.
 // `{}` is written, and holds nobody. A null is not.

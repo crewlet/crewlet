@@ -68,7 +68,6 @@ func sweptCompany(tracker config.TrackerBackend, fallsBack bool) string {
 	}
 	return `
 name: Acme
-seat_access_migrated: [cloudflare]
 ` + on.tracker + `providers:
   sandbox: {fake: true}
   llm:

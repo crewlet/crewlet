@@ -234,8 +234,8 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	}
 	for _, t := range now.Tools {
 		line := t.Name + ": " + t.About
-		if t.Asks {
-			line += " An administrator allows each call."
+		if said := t.Asks.Said(); said != "" {
+			line += " " + said
 		}
 		if t.From != "" {
 			line += " Only from the access " + t.From + " up."

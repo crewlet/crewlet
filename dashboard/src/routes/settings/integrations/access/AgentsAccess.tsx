@@ -50,7 +50,7 @@ import {
   type DataGridRowTone,
   type SelectOption,
 } from "@crewlethq/ui";
-import { KeyGlyph, PencilGlyph, PlusGlyph } from "@crewlethq/icons/glyphs";
+import { PencilGlyph, PlusGlyph } from "@crewlethq/icons/glyphs";
 import type {
   AccessAnswer,
   AccessDesired,
@@ -171,8 +171,6 @@ export interface AgentsAccessProps {
   avatarOf: (handle: string) => AgentAvatar | null;
   /** Draw this agent alone, as its own page does. */
   only?: string | undefined;
-  /** The integration's own key replacement, for the shared-credential notice. */
-  onReplaceKey?: (() => void) | undefined;
   /** The gesture a person takes at the vendor for one seat (GitHub's create and install), where there is one. */
   stepFor?: ((handle: string) => ReactNode) | undefined;
   /** An agent's own setup at the integration, where it has a form of its own (an installed module's). */
@@ -281,7 +279,6 @@ export const AgentsAccess = memo(function AgentsAccess({
   readOnly,
   avatarOf,
   only,
-  onReplaceKey,
   stepFor,
   setupFor,
   scopeNote,
@@ -985,26 +982,6 @@ export const AgentsAccess = memo(function AgentsAccess({
   return (
     <div className="agent-access" ref={box}>
       {readOnly && <p className="t-caption">{readOnly}</p>}
-      {data.notice && !only && (
-        <Callout
-          variant={data.notice.tone}
-          title={data.notice.title}
-          action={
-            data.notice.replace_key && onReplaceKey ? (
-              <Button
-                size="small"
-                variant="primary"
-                leadingIcon={<KeyGlyph size="sm" />}
-                onClick={onReplaceKey}
-              >
-                Replace key
-              </Button>
-            ) : undefined
-          }
-        >
-          {data.notice.body}
-        </Callout>
-      )}
       {withoutTool.length > 0 && (
         <Callout
           variant="warning"

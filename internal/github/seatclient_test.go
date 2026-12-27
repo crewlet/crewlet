@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/github"
 )
 
@@ -46,7 +47,7 @@ func TestClientForActsAsTheNamedSeatAlone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ClientFor: %v", err)
 	}
-	pr, err := client.PullRequest(t.Context(), "acme", "web", 41)
+	pr, err := client.Change(t.Context(), "acme", "web", 41, codehost.Want{})
 	if err != nil {
 		t.Fatalf("read through the seat's client: %v", err)
 	}
@@ -71,8 +72,8 @@ func TestClientForRefusesASeatThatCannotAct(t *testing.T) {
 		APIBase: base, WebBase: base, Org: "acme",
 		Seats: []github.SeatApp{
 			installedSeat(t, "other", 41),
-			{Handle: "fresh", Permissions: tierPerms("read_only", false)},
-			{Handle: "half", AppID: 44, Slug: "half", Permissions: tierPerms("read_only", false)},
+			{Handle: "fresh", Permissions: reads()},
+			{Handle: "half", AppID: 44, Slug: "half", Permissions: reads()},
 			off,
 		},
 	}}

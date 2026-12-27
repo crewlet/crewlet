@@ -3,6 +3,7 @@ package mailread
 import (
 	"archive/zip"
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -64,6 +65,7 @@ func (r *reader) unzip(data []byte, depth int) verdict {
 		}
 		path := r.path(f.Name[max(0, len(f.Name)-maxPath):])
 		inner := r.member(f, path, depth)
+		inner.worse(byEnding(ending(path)), "") // of one that can't be read nothing else is known
 		if inner.holds == "" {
 			inner.holds = shortName(path)
 		}
@@ -86,12 +88,9 @@ func (r *reader) unzip(data []byte, depth int) verdict {
 // member judges one file of a zip, which stands within depth others.
 func (r *reader) member(f *zip.File, path string, depth int) verdict {
 	if f.Flags&1 != 0 {
-		v := verdict{kind: KindLockedArchive}
-		v.worse(byEnding(ending(path)), "")
-		return v
+		return verdict{kind: KindLockedArchive}
 	}
 	unread := verdict{kind: KindUnknown, closed: true}
-	unread.worse(byEnding(ending(path)), "")
 	in, err := f.Open()
 	if err != nil {
 		return unread
@@ -150,9 +149,7 @@ func office(z *zip.Reader) (shown string, macros bool) {
 	for _, f := range z.File {
 		switch first, _, _ := strings.Cut(f.Name, "/"); first {
 		case "[Content_Types].xml":
-			if shown == "" {
-				shown = "application/vnd.openxmlformats"
-			}
+			shown = cmp.Or(shown, "application/vnd.openxmlformats")
 		case "word":
 			shown = microsoft + "wordprocessingml.document"
 		case "xl":

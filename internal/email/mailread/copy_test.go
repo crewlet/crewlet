@@ -38,6 +38,20 @@ func TestWhatIsQuotedStandsBehindWhatIsNew(t *testing.T) {
 			"Ja." + heading + "Von: Sam\nGesendet: Montag\nAn: Kim\nBetreff: Essen\n\nEssen?",
 		},
 		{
+			"the same in Spanish, in bold letters", "S\u00ed.\r\n\r\n*De:* Sam\r\n*Enviado el:* lunes\r\n*CC:* Lee\r\n*Asunto :* Comida\r\n\r\n\u00bfComida?",
+			"S\u00ed." + heading + "*De:* Sam\n*Enviado el:* lunes\n*CC:* Lee\n*Asunto :* Comida\n\n\u00bfComida?",
+		},
+		{
+			"quotes in a quote", "Yes.\r\n>> one\r\n> > two\r\n> three", "Yes." + heading + "> > one\n> > two\n> three",
+		},
+		{
+			"a sign that quotes nothing", "Yes.\r\n > one", "Yes.\n > one",
+		},
+		{
+			"a long paragraph before a quote", "one\r\ntwo\r\nthree\r\nfour\r\nand Sam wrote:\r\n> Lunch?",
+			"one\ntwo\nthree\nfour" + heading + "and Sam wrote:\n> Lunch?",
+		},
+		{
 			"a list that only looks so", "From: here\r\nTo: there\r\nand back", "From: here\nTo: there\nand back",
 		},
 	}
@@ -211,12 +225,13 @@ func TestWhatPassesIsShortEnough(t *testing.T) {
 	id := strings.Repeat("&", 995)
 	domain := strings.Repeat(strings.Repeat("d", 60)+".", 2) + strings.Repeat("d", 59) + ".example"
 	person := mailread.Recipient{Name: name, Address: address(t, strings.Repeat("&", 64)+"@"+domain)}
+	const people = 64 << 10 / (40*6 + 64*6 + 1 + 189) // as many of these as there is room for
 	m := mailread.Message{
 		Text: "\u27e6text\u27e7\n" + strings.Repeat("&", 39_900) + strings.Repeat("a", 100),
 		Header: mailread.Header{
 			MessageID: id, InReplyTo: []string{id, id, id, strings.Repeat("&", 420)}, References: []string{id, id, id, strings.Repeat("&", 420)},
 			Date: time.Date(2026, 12, 7, 8, 0, 0, 0, time.UTC), Subject: line, AutoSubmitted: line, Precedence: line, ListID: line,
-			ListUnsubscribe: line, To: slices.Repeat([]mailread.Recipient{person}, mailread.MaxRecipients),
+			ListUnsubscribe: line, To: slices.Repeat([]mailread.Recipient{person}, people),
 		},
 		Files: slices.Repeat([]mailread.File{{
 			Name: name, Stated: name, Shown: name, Holds: name, Size: mailread.MaxMessage, Kind: mailread.KindLockedDocument, Closed: true,
