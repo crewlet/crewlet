@@ -151,7 +151,7 @@ func speaks(ctx context.Context, t testing.TB, s *Server, name string, door smtp
 	return newDialog(mine), over
 }
 
-// says is all that a mail server hears that says some lines, one after each answer.
+// script is all that a mail server hears that says some lines, one after each answer.
 func (d *dialog) script(t testing.TB, lines ...string) []string {
 	t.Helper()
 	heard := []string{d.hears()}

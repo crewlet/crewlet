@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/email/door"
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -26,6 +27,9 @@ var (
 	standIn func()
 	left    = func() []int { return nil }
 )
+
+// What says yes and no to an email has its texts, its proofs and its readings from here.
+var _ door.Mail = (*Server)(nil)
 
 func TestMain(m *testing.M) {
 	DispatchIfWorker()

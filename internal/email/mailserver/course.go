@@ -67,13 +67,12 @@ func (c *course) asks(q talking) (smtptalk.Envelope, error) {
 	switch q.What {
 	case askedMail:
 		c.mails, c.rcpts, c.open = c.mails+1, 0, false
+		// With a new list of recipients, since the door may keep the last one.
 		c.envelope = smtptalk.Envelope{Client: c.envelope.Client, Helo: q.Helo, Encryption: q.Encryption, From: q.Address}
 	case askedRcpt:
 		c.rcpts++
 	}
-	e := c.envelope
-	e.To = slices.Clone(e.To)
-	return e, nil
+	return c.envelope, nil
 }
 
 // hears takes in what the door said to the last question, before the process has it.
