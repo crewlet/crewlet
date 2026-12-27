@@ -40,8 +40,8 @@ type AtlasPart struct {
 	Name  string
 	Label string
 
-	// Needs is what the company's credential must be allowed for it, in the
-	// vendor's words, and Optional says that a company need not allow it.
+	// Needs is what the credential must be allowed for it, in the vendor's words,
+	// and Optional says that a company need not allow it.
 	Needs    string
 	Optional bool
 

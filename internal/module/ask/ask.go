@@ -110,7 +110,15 @@ type Options struct {
 	// place, both as for a definition's own ([call.Options]).
 	Sender *call.Caller
 	Stored func(ctx context.Context, agent, place string) (any, bool, error)
+
+	// Agents are those whose accounts a program can look with that sees as them
+	// ([module.Program.AsAgents]), in the company's order, and nil for any other. all is
+	// false where one more is on whose account is not known. It fails where none is yet.
+	Agents func() (handles []string, all bool, err error)
 }
+
+// ErrNobody is that no agent is on whose account a program could look with.
+var ErrNobody = errors.New("no agent is on there, and the module looks with the agents' own accounts")
 
 // Asker asks the program of one connection's module. It is safe for concurrent use.
 type Asker struct {
@@ -128,6 +136,9 @@ func New(o Options) (*Asker, error) {
 	if o.Connection == "" || o.Runner == nil || o.Sender == nil || o.Stored == nil {
 		return nil, errors.New("ask: an asker needs the connection's name, what runs its program, what sends its requests " +
 			"and what is stored for it")
+	}
+	if o.Definition.Program.AsAgents && o.Agents == nil {
+		return nil, errors.New("ask: the program looks as the company's agents, and nothing says who they are")
 	}
 	return &Asker{Options: o, seed: maphash.MakeSeed(), now: time.Now}, nil
 }
@@ -309,6 +320,33 @@ func (a *Asker) agent(ctx context.Context, handle string) (Agent, error) {
 	settings, err := a.values(ctx, handle, io.Discard)
 	called, _ := name.(string)
 	return Agent{Handle: handle, Name: called, Settings: settings}, err
+}
+
+// looks is what a run may do that looks at something for the engine: with the company's
+// credentials, or with those of the agents the question then names. all is false where
+// another one's could show it more.
+func (a *Asker) looks(ctx context.Context, within time.Duration) (may allowed, as []Agent, all bool, err error) {
+	may = allowed{within: within}
+	if !a.Definition.Program.AsAgents {
+		return may, nil, true, nil
+	}
+	may.agents, all, err = a.Agents()
+	switch {
+	case err != nil:
+		return may, nil, false, err
+	case len(may.agents) == 0 && all:
+		return may, nil, false, ErrNobody
+	case len(may.agents) == 0:
+		return may, nil, false, fmt.Errorf("%s: no account of an agent that is on there could be read", a.Connection)
+	}
+	for _, handle := range may.agents {
+		agent, err := a.agent(ctx, handle)
+		if err != nil {
+			return may, nil, false, err
+		}
+		as = append(as, agent)
+	}
+	return may, as, all, nil
 }
 
 // values are agent's, or the company's where none is named. whole is written each of

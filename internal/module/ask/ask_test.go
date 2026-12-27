@@ -45,6 +45,9 @@ type bench struct {
 
 	// settling says that a change of the agents is still being applied there.
 	settling bool
+
+	// agents are those that a program which looks as them can look as.
+	agents func() ([]string, bool, error)
 }
 
 // line is the way to the bench's vendor.
@@ -107,7 +110,7 @@ func benchOf(t *testing.T, file []byte) *bench {
 		t.Fatal(err)
 	}
 	b.Asker, err = New(Options{Definition: d, Connection: "meter_eu", Program: host.Program{Module: "meter"},
-		Runner: b.program, Sender: sender, Stored: read})
+		Runner: b.program, Sender: sender, Stored: read, Agents: func() ([]string, bool, error) { return b.agents() }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -924,6 +927,11 @@ func TestAnAskerNeedsItsParts(t *testing.T) {
 		"no runner":     func(o *Options) { o.Runner = nil },
 		"no sender":     func(o *Options) { o.Sender = nil },
 		"no store":      func(o *Options) { o.Stored = nil },
+		"nobody to look as": func(o *Options) {
+			d, p := *o.Definition, *o.Definition.Program
+			p.AsAgents = true
+			d.Program, o.Definition, o.Agents = &p, &d, nil
+		},
 	} {
 		o := whole
 		if without(&o); o.Definition != nil && o.Definition.Program != nil && name == "no program" {
