@@ -1043,7 +1043,7 @@ func (f *trio) isSeenTo(asked []string) {
 		// a person's patience ends after some rounds too.
 		if still == 4 || round%10 == 9 {
 			moves, early := f.forces(asked, refused)
-			// WHO IS TOLD TO ASK AGAIN IN A MINUTE DOES: the first starts of the two others take four at most.
+			// WHO IS TOLD THAT A MINUTE OR TWO WILL TELL ASKS AGAIN: the first starts of the two others take four at most.
 			for again := 0; early && again < 5; again++ {
 				if f.runsFor(time.Minute); f.over() {
 					return

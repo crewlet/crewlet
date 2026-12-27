@@ -216,8 +216,8 @@ func RenderNodeRefusal(node string, err error) (FleetRefusal, bool) {
 			return refuse(status, code, detail, first+", and don't force "+node+": copies on "+words.And(more.Lacking)+
 				" lack messages that its own hold")
 		case more.Early():
-			return refuse(status, code, detail, first+", and don't force "+node+" yet: ask again in a minute, for the copies on "+
-				words.And(more.FirstStart)+" may turn out to lack messages that its own hold")
+			return refuse(status, code, detail, first+", and don't force "+node+" yet: the copies on "+
+				words.And(more.FirstStart)+" may turn out within a minute or two to lack messages that its own hold")
 		case unsure:
 			force += ", " + engine.MayLose
 		}

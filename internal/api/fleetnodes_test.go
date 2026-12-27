@@ -245,7 +245,7 @@ func TestAPersonIsToldToWaitOnlyForWhatPasses(t *testing.T) {
 	const waits, forced = "wait for it, or force node-b to go all the same", ", or force node-b to go all the same"
 	const fills = "wait until no copy lacks any: one is filled by itself, or by restarting its node where that one's stream_copy_short alarm says so"
 	const told, mayLose = "wait until that can be told", ", which may lose messages that only its copies hold"
-	const yet = `, and don't force node-b yet: ask again in a minute, for the copies on "node-c" may turn out to lack messages that its own hold`
+	const yet = `, and don't force node-b yet: the copies on "node-c" may turn out within a minute or two to lack messages that its own hold`
 	away := func(nodes ...coord.NodeAway) error { return &engine.OthersAway{Nodes: nodes} }
 	early := func(refusal error) error { return &engine.HoldsMore{Refusal: refusal, FirstStart: []string{"node-c"}} }
 	once := []shortcopy.Settling{{Member: "node-c", Starts: 1}}
