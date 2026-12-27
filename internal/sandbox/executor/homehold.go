@@ -700,7 +700,7 @@ func holdHomeWith(live, held string, terms holdTerms) string {
 			`rm -f "$k.lockn.$o"; LOCK; hwl=$hwd:$hwa; hplace; [ "$hwl" != "$hwd:$hwa" ] || [ "$t" != "$hwt" ] || break; hlfree; ` +
 			`hwn=$((hwn+1)); [ "$hwn" -lt 5 ] || { echo "crewlet: $l was not held: where it leads kept changing" >&2; exit 1; }; done; ` +
 			`printf '%s' "$t" > "$hTARGETREC" && printf '%s' "$o" > "$hTOKEN" && hmerge "$hMADE" "$kDIRS" "$k.lockn.$o" || exit 1; hbr=0; REAP; JUDGE` +
-			`if [ -z "$b" ]; then OURS; if [ -n "$r" ] && ! { KLOST; } && { [ -e "$k" ] || [ -e "$kNONE" ]; }; then RESTORE; ` +
+			`if [ -z "$b" ]; then OURS; if [ -n "$r$m" ] && ! { KLOST; } && { [ -e "$k" ] || [ -e "$kNONE" ]; }; then RESTORE; ` +
 			// The path the link again that it was ([homePut]), or no longer the one looked at: what
 			// stands there is looked at anew.
 			`if [ "$hbr" = 0 ] && { [ -n "$hwd" ] || [ -L "$t" ] || hwas "$kNONE"; }; then ` + heldDeadGone() + `; KGONE; rmdir "$k.d" 2> /dev/null; hlfree; continue; fi; else KGONE; fi; fi; ` +
@@ -715,8 +715,10 @@ func holdHomeWith(live, held string, terms holdTerms) string {
 			`{ { mkdir -p "$k.d" && { ENTRY && printf '%s\n' "$hwa"; } > "$k.lockn.$o" && touch -c -r "$k.lock" "$k.lockn.$o" && mv -f "$k.lockn.$o" "$k.d/$o"; } 2> /dev/null || ` +
 			`{ rm -f "$k.lockn.$o"; OURS; echo "crewlet: $l was not held: $k.d/$o could not be written" >&2; false; }; } && ` +
 			// ITS ENTRY COUNTS ONLY UNDER A LOCK STILL ITS OWN: before it, another take may have
-			// dropped the copy for a killed hold's, which "none" here would then pass for.
-			`{ OURS; } && ` + heldDeadGone() + ` && if [ -e "$k" ]; then hcopy "$k" "$hPART" && mv -f "$hPART" "$h"; ` +
+			// dropped the copy for a killed hold's, which "none" here would then pass for. Past it, one
+			// may have left the file to this hold, so THE HOLD BEGINS AGAIN, its own entry (m) then
+			// standing for the file as a dead run's does.
+			`{ hba=1; if hours; then hba=; else hba= hbn=$((hbn+1)); [ "$hbn" -ge 5 ] || { hlfree; continue; }; OURS; fi; } && ` + heldDeadGone() + ` && if [ -e "$k" ]; then hcopy "$k" "$hPART" && mv -f "$hPART" "$h"; ` +
 			`elif [ -e "$kNONE" ]; then cat < "$kNONE" > "$hNONE"; else echo "crewlet: $l was not held: what was held of it is gone" >&2; false; fi && ` +
 			`if [ -z "$hwd" ]; then :; elif [ -n "$b" ] || [ "$hbr" != 0 ]; then ` + linkUnderAnother + `; else ` + linkLast + `; fi && break; exit 1; done` + write + ` )`)
 }

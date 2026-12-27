@@ -2681,7 +2681,8 @@ func TestAScriptThatStoodStillLeavesTheSettingsThatCameSince(t *testing.T) {
 // and says why, the file as it is; held or refused, the file is the person's once the run has ended.
 //
 // Mutations, each red: open the file, or close it to others, before the copy is open; go on over a
-// copy given back; fail there.
+// copy given back; fail there; refuse where the lock goes once the entry stands; begin again
+// without giving back what that entry stood for.
 func TestAHoldThatStoodStillOverADeadRunsCopyLeavesThePersonsOwn(t *testing.T) {
 	t.Parallel()
 	for _, layout := range []string{"a file", "a link", "a link in a linked directory"} {
