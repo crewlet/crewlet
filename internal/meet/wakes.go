@@ -14,10 +14,11 @@ import (
 // and requester m holds, so a turn it starts continues the caller's work, is
 // charged to it and works for whom it does, whichever node sends it. Its row
 // is [MessageSent], which carries the words redacted.
-func (m Meet) Message(seq int, from, fromTurn string, to []string, text string, asksAnswer, closing bool,
-) types.MeetMessage {
+func (m Meet) Message(seq int, from, fromTurn string, to []string, text string, asksAnswer bool,
+	kind types.MeetMessageKind) types.MeetMessage {
+
 	msg := types.MeetMessage{MeetID: m.ID, Seq: seq, From: from, FromTurn: fromTurn, To: slices.Clone(to),
-		Text: text, AsksAnswer: asksAnswer, Closing: closing, Conversation: m.Conversation,
+		Text: text, AsksAnswer: asksAnswer, Kind: kind, Conversation: m.Conversation,
 		WorkItemBasis: m.Basis, WorkingFor: m.WorkingFor.Clone()}
 	if m.WorkItem != nil {
 		// A copy: the wake is published and outlives the record it was read off.

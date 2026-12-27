@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,11 +27,13 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/machine"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/search"
@@ -311,7 +314,7 @@ func TestFleetReadsTheLeaseTable(t *testing.T) {
 	// /health answers about the node that served it, so behind a load
 	// balancer a refresh tells a different story each time. The lease
 	// table is the one place that knows which node holds what.
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	claim := func(resource, owner string, meta map[string]any) {
 		t.Helper()
 		if _, _, err := backend.TryAcquire(t.Context(), resource, coord.AcquireOptions{
@@ -428,7 +431,7 @@ func (clocklessCoord) Now(context.Context, coord.Class) (time.Time, error) {
 // as a member, and the Nodes screen marks it for that reason.
 func TestFleetSaysWhatEachNodesBrokerIs(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	for id, meta := range map[string]map[string]any{
 		"node-a":   {"roles": []any{"data", "seats"}, "broker": "member"},
 		"sat-1":    {"roles": []any{"seats"}, "broker": "leaf"},
@@ -469,7 +472,7 @@ func TestFleetNamesTheSeatsNoNodeCanRun(t *testing.T) {
 	// is unclaimable — and it stays that way until somebody changes the
 	// config or starts a node that matches. A list of leases cannot say
 	// that, because the seat has no lease to appear in.
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("node-a"),
 		coord.AcquireOptions{Owner: "node-a:1", TTL: time.Minute, Meta: map[string]any{
 			"roles": []any{"seats"}, "labels": map[string]any{"zone": "eu"},
@@ -507,7 +510,7 @@ func TestFleetNamesTheRolesNobodyIsRunning(t *testing.T) {
 	// still runs turns; what it stops doing is every scheduled and
 	// background duty, with no error anywhere. That silence is the whole
 	// reason this is a field.
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("node-a"),
 		coord.AcquireOptions{Owner: "node-a:1", TTL: time.Minute, Meta: map[string]any{
 			"roles": []any{"seats"},
@@ -543,7 +546,7 @@ func TestFleetNamesTheRolesNobodyIsRunning(t *testing.T) {
 // hosting no code is told git is missing.
 func TestFleetNamesGitletOnlyWhereCodeIsHosted(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("node-a"),
 		coord.AcquireOptions{Owner: "node-a:1", TTL: time.Minute, Meta: map[string]any{
 			"roles": []any{"data", "ingress", "seats", "workers"},
@@ -589,7 +592,7 @@ func TestTheAdminWorkspacesAnswersAreAdmins(t *testing.T) {
 	cfg := company(t)
 	r := queries.NewRegistry()
 	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil),
-		Coord:   coordmemory.New(),
+		Coord:   queries.StillLeases(),
 		NodeID:  "node-a",
 		Company: companySource(t, cfg),
 	})
@@ -634,7 +637,7 @@ func TestTheAdminWorkspacesAnswersAreAdmins(t *testing.T) {
 // ErrUnavailable.
 func TestAnUnreachableLeaseTableIsUnavailableRatherThanFailed(t *testing.T) {
 	t.Parallel()
-	faulty := coordtest.NewFaulty(coordmemory.New())
+	faulty := coordtest.NewFaulty(queries.StillLeases())
 	faulty.Break(nil)
 	r := queries.NewRegistry()
 	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: faulty, NodeID: "node-a"})
@@ -654,7 +657,7 @@ func TestAnUnreachableLeaseTableIsUnavailableRatherThanFailed(t *testing.T) {
 // five seconds, and a Retry-After would send a screen round a loop.
 func TestACoordinationFailureThatIsNotAnOutageIsNotRetried(t *testing.T) {
 	t.Parallel()
-	faulty := coordtest.NewFaulty(coordmemory.New())
+	faulty := coordtest.NewFaulty(queries.StillLeases())
 	faulty.Break(errors.New("lease record: unexpected end of JSON input"))
 	r := queries.NewRegistry()
 	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: faulty})
@@ -693,7 +696,7 @@ func TestFleetCarriesEachNodesConfigState(t *testing.T) {
 	// node that STOPPED reporting is exactly the one an operator is
 	// looking for — without the timestamp its stale row is
 	// indistinguishable from one written a second ago.
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("node-a"),
 		coord.AcquireOptions{Owner: "node-a:1", TTL: time.Minute}); err != nil {
 		t.Fatal(err)
@@ -739,7 +742,7 @@ func TestAnUnreadableControlPlaneDoesNotBlankTheFleet(t *testing.T) {
 	// "which node holds what", and refusing the whole view because one of
 	// its columns is unreadable would blank the screen an operator opens
 	// when nodes are dying.
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("node-a"),
 		coord.AcquireOptions{Owner: "node-a:1", TTL: time.Minute}); err != nil {
 		t.Fatal(err)
@@ -777,7 +780,7 @@ func TestAnUnreadableLeaseTableFailsTheFleetQuery(t *testing.T) {
 
 // brokenCoord is a lease table that cannot be read.
 func brokenCoord(err error) coord.Backend {
-	faulty := coordtest.NewFaulty(coordmemory.New())
+	faulty := coordtest.NewFaulty(queries.StillLeases())
 	faulty.Break(err)
 	return faulty
 }
@@ -788,7 +791,7 @@ func TestASeatOnAnIngressOnlyNodeIsStillUnplaceable(t *testing.T) {
 	// constraints. A company whose only label-matching node is
 	// ingress-only has a seat nothing will ever claim — and a check that
 	// looked at labels alone would report it as merely unclaimed.
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("edge"),
 		coord.AcquireOptions{Owner: "edge:1", TTL: time.Minute, Meta: map[string]any{
 			"roles": []any{"ingress"}, "labels": map[string]any{"zone": "eu"},
@@ -816,7 +819,7 @@ func TestASeatOnlyAWithdrawnNodeMatchesIsUnplaceable(t *testing.T) {
 	// its presence row; its lease stays live. Every seat host stops counting
 	// it as a home, and this view must reach the same verdict, or the seat
 	// the hosts report unserved reads here as a moment rather than a fault.
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("node-a"),
 		coord.AcquireOptions{Owner: "node-a:1", TTL: time.Minute, Meta: map[string]any{
 			"roles": []any{"seats"}, "labels": map[string]any{"zone": "eu"},
@@ -846,7 +849,7 @@ func TestASeatThatIsHeldIsNotReportedUnplaceable(t *testing.T) {
 	// took it under the old one. The seat is placed — it is running right
 	// now — and reporting it as unplaceable would send somebody looking
 	// for a fault that does not exist.
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("node-a"),
 		coord.AcquireOptions{Owner: "node-a:1", TTL: time.Minute, Meta: map[string]any{
 			"roles": []any{"seats"}, "labels": map[string]any{"zone": "eu"},
@@ -878,7 +881,7 @@ func TestASeatThatIsHeldIsNotReportedUnplaceable(t *testing.T) {
 // than only from the one that served the request.
 func TestFleetCarriesEachNodesOwnLiveStatus(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	claim := func(resource, owner string, meta map[string]any) {
 		t.Helper()
 		if _, _, err := backend.TryAcquire(t.Context(), resource, coord.AcquireOptions{
@@ -956,7 +959,7 @@ func claimNode(t *testing.T, backend coord.Backend, id, owner string) {
 // fail the answer with the records, and this is red.
 func TestFleetCarriesWhatEachNodesMachineIsDoing(t *testing.T) {
 	t.Parallel()
-	backend, records := coordmemory.New(), coordmemory.NewFleet()
+	backend, records := queries.StillLeases(), coordmemory.NewFleet()
 	for _, id := range []string{"node-a", "node-b", "node-c"} {
 		claimNode(t, backend, id, id+":1")
 	}
@@ -1010,7 +1013,7 @@ func TestFleetCarriesWhatEachNodesMachineIsDoing(t *testing.T) {
 // where there is none, and this is red.
 func TestFleetCarriesWhatTheBoxesOnKubernetesUse(t *testing.T) {
 	t.Parallel()
-	backend, records := coordmemory.New(), coordmemory.NewFleet()
+	backend, records := queries.StillLeases(), coordmemory.NewFleet()
 	for _, id := range []string{"node-a", "node-b", "node-c"} {
 		claimNode(t, backend, id, id+":1")
 	}
@@ -1065,7 +1068,7 @@ func TestFleetCarriesWhatTheBoxesOnKubernetesUse(t *testing.T) {
 // a figure nobody read, and this is red.
 func TestFleetCarriesWhatEachSeatsLastRunsUsed(t *testing.T) {
 	t.Parallel()
-	backend, records := coordmemory.New(), coordmemory.NewFleet()
+	backend, records := queries.StillLeases(), coordmemory.NewFleet()
 	busy, unread, quiet, fresh := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	for _, seat := range []uuid.UUID{busy, unread, quiet, fresh} {
 		if _, _, err := backend.TryAcquire(t.Context(), coord.SeatResource(seat),
@@ -1303,6 +1306,16 @@ func TestTheIntegrationsRoomReadsWhatThisAnswerSends(t *testing.T) {
 	cfg.Integrations.Jira = &config.Jira{
 		URL: "https://jira.example.com", Token: "t", WebhookSecret: "jr",
 	}
+	// AND A CONNECTION TO A MODULE, the one row that names its module and title.
+	desk, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed +
+		"\nintegrations: {desk: {}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Modules, cfg.Integrations.Connections = desk.Modules, desk.Integrations.Connections
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Desk}); err != nil {
+		t.Fatal(err)
+	}
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		Routed:  func(context.Context) []string { return []string{"gitlab"} },
@@ -1425,6 +1438,103 @@ func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 	}
 	if got := tools["gitlab"]["label"]; got != "Credential expiring" {
 		t.Errorf("gitlab's label = %v, want the expiry named", got)
+	}
+}
+
+// A MODULE STANDS IN THE LIST BESIDE WHAT THE ENGINE HAS ITSELF: each
+// connection as a row, and each installed module as a tool, connected or not.
+// One whose package this node has not read is there by its name, and nothing is
+// said of where its deliveries go.
+func TestIntegrationsListsTheCompanysModules(t *testing.T) {
+	t.Parallel()
+	other := strings.ReplaceAll(moduletest.Digest, "1", "2")
+	cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed +
+		`  unread: {source: ghcr.io/acme/unread, version: 1.0.0, digest: "` + other + `"}` +
+		"\nintegrations: {desk_eu: {module: desk}, unread: {}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Desk}); err == nil {
+		t.Fatal("a package no node has was read")
+	}
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
+		Company:    companySource(t, cfg),
+		Routed:     func(context.Context) []string { return []string{"desk_eu"} },
+		Verifiable: func(context.Context) []string { return []string{"desk_eu"} },
+		Converges:  func(kind integration.Kind) bool { return kind == "desk_eu" },
+		Reconciles: func(context.Context) []integration.State {
+			return []integration.State{{Kind: "desk_eu", Module: "desk", Endpoint: "https://crewlet.example.com",
+				Report: integration.Report{Phase: integration.PhaseReady}, Outcome: integration.OutcomeSettled}}
+		},
+	}, "integrations", nil))
+
+	rows := map[string]map[string]any{}
+	for _, row := range rowsOf(t, body["integrations"]) {
+		rows[row["key"].(string)] = row
+	}
+	if len(rows) != 2 {
+		t.Fatalf("the rows are %v, want one for each connection and none for a module nobody connected", rows)
+	}
+	for key, want := range map[string]any{
+		"module": "desk", "title": "Acme Desk", "version": "1.0.0", "inbound_path": "/webhooks/desk_eu", "routes": true,
+		"secret_present": true, "secret_usable": true,
+	} {
+		if got := rows["desk_eu"][key]; got != want {
+			t.Errorf("the connection's %s is %v, want %v", key, got, want)
+		}
+	}
+	for key, want := range map[string]any{"module": "unread", "title": nil, "inbound_path": nil, "routes": nil} {
+		if got := rows["unread"][key]; got != want {
+			t.Errorf("the unread module's %s is %v, want %v", key, got, want)
+		}
+	}
+	tools := map[string]string{}
+	for _, tool := range rowsOf(t, body["tools"])[len(integration.Tools):] {
+		tools[tool["key"].(string)] = fmt.Sprint(tool["state"])
+	}
+	if want := map[string]string{
+		"desk": "not_in_use", "desk_eu": "connected", "unread": "connected",
+	}; !maps.Equal(tools, want) {
+		t.Errorf("the modules roll up as %v, want %v", tools, want)
+	}
+}
+
+// A MODULE'S SECRET IS SAID AS EVERY OTHER'S IS: one the document holds is
+// present once it is written there, whether or not it resolved, and one the
+// engine makes is present once the node holds it.
+func TestAModulesDeliverySecretIsSaidWhereItStands(t *testing.T) {
+	t.Parallel()
+	inDocument := strings.NewReplacer(
+		"    signing_secret: {secret: true, make: token}\n", "",
+		`secret: "{company.signing_secret}"`, `secret: "{company.key}"`).Replace(moduletest.Desk)
+	for name, c := range map[string]struct {
+		file, settings  string
+		verifiable      []string
+		present, usable any
+	}{
+		"made, and held":             {moduletest.Desk, "{}", []string{"desk"}, true, true},
+		"made, and not held":         {moduletest.Desk, "{}", []string{}, false, false},
+		"made, and nobody can say":   {moduletest.Desk, "{}", nil, nil, nil},
+		"written, and resolved":      {inDocument, `{key: "${DESK_KEY}"}`, []string{"desk"}, true, true},
+		"written, and unset":         {inDocument, `{key: "${DESK_KEY}"}`, []string{}, true, false},
+		"asked for, and not written": {inDocument, "{}", []string{}, false, false},
+		"of no use":                  {moduletest.Silent(), "{}", []string{}, nil, nil},
+	} {
+		cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed +
+			"integrations: {desk: {settings: " + c.settings + "}}\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: c.file}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		row := rowsOf(t, asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
+			Company: companySource(t, cfg), Verifiable: func(context.Context) []string { return c.verifiable },
+		}, "integrations", nil))["integrations"])[0]
+		if row["secret_present"] != c.present || row["secret_usable"] != c.usable {
+			t.Errorf("a secret %s: present %v, usable %v; want %v and %v", name,
+				row["secret_present"], row["secret_usable"], c.present, c.usable)
+		}
 	}
 }
 
@@ -2780,7 +2890,7 @@ func TestAnEnabledFalseRowIsAlwaysADeliberatePause(t *testing.T) {
 func TestTheFleetNamesTheRevisionAndNotJustTheEpoch(t *testing.T) {
 	t.Parallel()
 	pinned := time.Date(2026, 5, 4, 9, 30, 0, 0, time.UTC)
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	for _, node := range []string{"node-a", "node-b"} {
 		if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(node),
 			coord.AcquireOptions{Owner: node + ":1", TTL: time.Minute}); err != nil {
@@ -2865,7 +2975,7 @@ func TestTheFleetNamesTheRevisionAndNotJustTheEpoch(t *testing.T) {
 func TestTheFleetViewSaysWhichRevisionEachNodeServes(t *testing.T) {
 	t.Parallel()
 	pinned := time.Date(2026, 5, 4, 9, 30, 0, 0, time.UTC)
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	for _, node := range []string{"node-a", "node-b", "node-c"} {
 		if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(node),
 			coord.AcquireOptions{Owner: node + ":1", TTL: time.Minute}); err != nil {
@@ -2946,7 +3056,7 @@ func TestTheFleetViewSaysWhichRevisionEachNodeServes(t *testing.T) {
 // activated at the zero time, which is a worse answer than none.
 func TestAFleetWithNoActivationCarriesNoRecord(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("node-a"),
 		coord.AcquireOptions{Owner: "node-a:1", TTL: time.Minute}); err != nil {
 		t.Fatal(err)
@@ -2974,7 +3084,7 @@ func TestAFleetWithNoActivationCarriesNoRecord(t *testing.T) {
 // process that is simply not saying.
 func TestTheFleetSaysHowFarANodesOwnCopyHasComeUp(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	claim := func(node string, meta map[string]any) {
 		t.Helper()
 		if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(node),
@@ -3022,7 +3132,7 @@ func TestTheFleetSaysHowFarANodesOwnCopyHasComeUp(t *testing.T) {
 // Mutation: publish the field under another key, or always, and this goes red.
 func TestTheFleetReportsEachNodesAdminPosture(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	claim := func(node string, status coord.NodeStatus) {
 		t.Helper()
 		if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(node),
@@ -3074,7 +3184,7 @@ func TestTheFleetReportsEachNodesAdminPosture(t *testing.T) {
 // this goes red.
 func TestTheFleetSaysWhatIsFiringOnEachNode(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	claim := func(node string, status coord.NodeStatus) {
 		t.Helper()
 		if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(node),
@@ -3133,7 +3243,7 @@ func TestTheFleetSaysWhatIsFiringOnEachNode(t *testing.T) {
 // Mutation: show alarms only for a node that holds data, and this goes red.
 func TestTheFleetViewShowsANodeWithoutDatasAlarms(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	since := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	status := coord.NodeStatus{AlarmsEvaluated: true, Alarms: []coord.AlarmMark{
 		{Kind: string(statelog.KindObjectiveBurn), Since: since}}}
@@ -3153,6 +3263,61 @@ func TestTheFleetViewShowsANodeWithoutDatasAlarms(t *testing.T) {
 	marks, _ := row["alarms"].([]any)
 	if len(marks) != 1 || marks[0].(map[string]any)["kind"] != string(statelog.KindObjectiveBurn) {
 		t.Errorf("a seat-only node's row carries alarms %#v (row %v), want objective_burn", row["alarms"], row)
+	}
+}
+
+// awayNodes is the nodes that take no work, or why nobody can say which.
+type awayNodes struct {
+	nodes []engine.AwayNode
+	err   error
+}
+
+func (a awayNodes) Away(context.Context) ([]engine.AwayNode, error) { return a.nodes, a.err }
+
+// THE FLEET SAYS WHICH NODES ARE AWAY, each as the dashboard declares it, and that nobody
+// is, which is a list with nothing in it: a node that restarts holds no lease for a while,
+// so without this it is one that vanished. FAILING TO READ THEM FAILS THE ANSWER, or
+// a node on its way back reads as gone.
+//
+// Mutation: drop `away` where it is empty; answer a record nobody could read as an empty
+// one; rename a field on one side.
+func TestTheFleetSaysWhichNodesAreAway(t *testing.T) {
+	t.Parallel()
+	ask := func(away awayNodes) (any, error) {
+		r := queries.NewRegistry()
+		queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: queries.StillLeases(),
+			NodeID: "node-a", Company: companySource(t, company(t)), FleetNodes: away})
+		return r.Answer(everyGrant(t), "fleet", nil)
+	}
+
+	restarting := engine.AwayNode{Node: "node-b", Peer: "NrtCLpuY", Reason: coord.AwayRestart, State: coord.AwayWaiting,
+		Mode: "seal", By: "ada", ByKind: iam.ActorHuman, OperatorID: "session:0f3c", Since: pinned,
+		Waits: "node-c isn't running"}
+	stopped := engine.AwayNode{Node: "node-c", Peer: "9iReXzcw", Reason: coord.AwayStop, State: coord.AwayDraining,
+		Since: pinned, InFlight: 3}
+	failed := engine.AwayNode{Node: "node-d", Peer: "bkCGheKT", Reason: coord.AwayRestart, State: coord.AwayFailed, Since: pinned,
+		Failed: &engine.AwayFailure{Error: "no such key", Version: "v1.2.3", Tries: 2, Since: pinned, NextTry: pinned.Add(time.Minute)}}
+	for _, nodes := range [][]engine.AwayNode{{}, {restarting, stopped, failed}} {
+		said, err := ask(awayNodes{nodes: nodes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := rowsOf(t, asMap(t, said)["away"])
+		if len(rows) != len(nodes) {
+			t.Fatalf("the fleet says %v are away, want %d nodes", rows, len(nodes))
+		}
+		if len(rows) == 0 {
+			continue
+		}
+		holdShape(t, "AwayNode", rows, false)
+		holdShape(t, "AwayFailure", []map[string]any{asMap(t, rows[2]["failed"])}, true)
+		if rows[0]["node"] != "node-b" || rows[0]["waits"] != "node-c isn't running" || rows[1]["in_flight"] != 3.0 {
+			t.Errorf("the fleet says %v are away, want them as the engine says them, in its order", rows)
+		}
+	}
+
+	if said, err := ask(awayNodes{err: errors.New("the store is down")}); err == nil {
+		t.Errorf("a record nobody could read answered %v", said)
 	}
 }
 

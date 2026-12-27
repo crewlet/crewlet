@@ -62,14 +62,27 @@ func (f *FleetStore) Positions(ctx context.Context) ([]coord.NodePositions, erro
 	return out, err
 }
 
+// PositionsOf reads one node's row at its own key: one request, to the bucket's leader.
+func (f *FleetStore) PositionsOf(ctx context.Context, nodeID string) (coord.NodePositions, bool, error) {
+	key := coord.PositionKey(nodeID)
+	entry, err := f.get(ctx, f.positions, key)
+	switch {
+	case errors.Is(err, jetstream.ErrKeyNotFound):
+		return coord.NodePositions{}, false, nil
+	case err != nil:
+		return coord.NodePositions{}, false, unavailable("read a node's log positions", err)
+	}
+	row, err := positionRow(key, entry.Value(), stampOf[coord.InPositions](entry))
+	return row, err == nil, err
+}
+
 // positionRow decodes a node's row, stored at stored.
 func positionRow(key string, value []byte, stored coord.Stored[coord.InPositions]) (coord.NodePositions, error) {
 	var row coord.NodePositions
 	if err := json.Unmarshal(value, &row); err != nil {
-		return row, fmt.Errorf("coord: the positions row at %s does not "+
-			"decode: the trim takes a minimum across these rows, so a row "+
+		return row, fmt.Errorf("%w: %s: the trim takes a minimum across these rows, so a row "+
 			"skipped here raises that minimum and deletes records a node "+
-			"still needs: %w", key, err)
+			"still needs: %w", coord.ErrPositionsUnreadable, key, err)
 	}
 	row.StoredAt = stored
 	return row, nil
@@ -592,16 +605,16 @@ func (f *FleetStore) PutCaptureStamp(ctx context.Context, r coord.CaptureStampRe
 	return nil
 }
 
-// NodeRecords reads every node's position row, capture stamp record and
-// retirement in ONE pass over the three classes, filtered at the broker.
+// NodeRecords reads every node's position row, clock row, capture stamp record and
+// retirement in ONE pass over the four classes, filtered at the broker.
 //
 // A DECODE FAILURE IS RAISED, for each class's own reason ([positionRow],
 // [FleetStore.NodeRetirements]); a capture stamp record skipped here is a node
 // the media gate reads at what it says elsewhere, or not at all.
 func (f *FleetStore) NodeRecords(ctx context.Context) (coord.NodeRecords, error) {
 	var out coord.NodeRecords
-	filters := []string{coord.DocumentFilter(coord.PositionClass), coord.DocumentFilter(coord.CaptureStampClass),
-		coord.DocumentFilter(coord.RetirementClass)}
+	filters := []string{coord.DocumentFilter(coord.PositionClass), coord.DocumentFilter(coord.ClockClass),
+		coord.DocumentFilter(coord.CaptureStampClass), coord.DocumentFilter(coord.RetirementClass)}
 	err := eachEntryUnderAny(ctx, f.js, f.positions, filters, "what the register holds of each node",
 		func(kve jetstream.KeyValueEntry) error {
 			segments, ok := coord.DocumentSegments(kve.Key())
@@ -613,6 +626,10 @@ func (f *FleetStore) NodeRecords(ctx context.Context) (coord.NodeRecords, error)
 			case coord.PositionClass:
 				row, err := positionRow(key, value, stored)
 				out.Positions = append(out.Positions, row)
+				return err
+			case coord.ClockClass:
+				row, err := clockRow(key, value, stored)
+				out.Clocks = append(out.Clocks, row)
 				return err
 			case coord.CaptureStampClass:
 				var r coord.CaptureStampRecord
@@ -707,15 +724,21 @@ func (f *FleetStore) Clocks(ctx context.Context) ([]coord.NodeClock, error) {
 	var out []coord.NodeClock
 	err := f.eachPositionKey(ctx, coord.ClockClass, "the clock rows",
 		func(key string, value []byte, stored coord.Stored[coord.InPositions]) error {
-			var c coord.NodeClock
-			if err := json.Unmarshal(value, &c); err != nil {
-				return fmt.Errorf("coord: the clock row at %s does not decode: %w", key, err)
-			}
-			c.StoredAt = stored
+			c, err := clockRow(key, value, stored)
 			out = append(out, c)
-			return nil
+			return err
 		})
 	return out, err
+}
+
+// clockRow decodes the clock row at key, stored at stored.
+func clockRow(key string, value []byte, stored coord.Stored[coord.InPositions]) (coord.NodeClock, error) {
+	var c coord.NodeClock
+	if err := json.Unmarshal(value, &c); err != nil {
+		return c, fmt.Errorf("coord: the clock row at %s does not decode: %w", key, err)
+	}
+	c.StoredAt = stored
+	return c, nil
 }
 
 // eachPositionKey walks one key class of the positions register, handing fn

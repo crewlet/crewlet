@@ -293,7 +293,7 @@ func TestAClaudeSummaryAddsOnlyItsWordsToTheWalk(t *testing.T) {
 }
 
 // EVERY RECORDED CLAUDE CODE THREAD'S SUMMARY READS AS IT DID BEFORE THE WALK
-// READ ITS WORDS: each of the 47 threads under testdata/claude reads the
+// READ ITS WORDS: each of the 50 recordings under testdata/claude reads the
 // answer the line read again after the walk (#2127) gave it, pinned here when
 // #2020 removed that read: the summary of each thread that compacted, and none
 // elsewhere.
@@ -331,7 +331,7 @@ func TestEveryRecordedClaudeSummaryReadsAsBeforeTheWalk(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil || read != 47 || met != len(pinned) {
-		t.Errorf("read %d threads (%v), %d of the %d pinned; want all 47", read, err, met, len(pinned))
+	if err != nil || read != 50 || met != len(pinned) {
+		t.Errorf("read %d threads (%v), %d of the %d pinned; want all 50", read, err, met, len(pinned))
 	}
 }

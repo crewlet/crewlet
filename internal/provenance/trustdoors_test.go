@@ -118,6 +118,11 @@ var trustDoors = map[string]trustDoor{
 		"internal/assistant.TestATurnReadsAFewPagesFencedAsTheSites",
 		"internal/assistant.TestAProposalAfterOutsideTextIsTainted",
 	}},
+	// The same page, where the engine's fetch stands in for a harness's own.
+	"internal/providers/llm/harness/enginefetch.go:readPage": {vendor, []string{
+		"internal/providers/llm/harness.TestTheEnginesFetchHandsOverAPageAsItsAuthorsWords",
+		"internal/providers/llm/harness.TestAFetchedPageNeverSpeaksOutsideItsFence",
+	}},
 	// A page the person's desktop browser shows, a vendor's site (ADR-0186).
 	"internal/assistant/catalog/browser.go:buildBrowserTools": {vendor, []string{
 		"internal/assistant/catalog.TestABrowserStepNeverTakesAnAddressACredentialOrTheScope",

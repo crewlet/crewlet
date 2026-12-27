@@ -316,9 +316,8 @@ func conversationTitle(text string) string {
 }
 
 // titleInstruction is the title call's whole instruction.
-const titleInstruction = "Write a title of at most eight words for this conversation " +
-	"between a person and Ask Crewlet. Answer with the title alone: no quotes, no " +
-	"full stop, no explanation."
+const titleInstruction = "Title this conversation between a person and Ask Crewlet in at most " +
+	"eight words. Answer with the title alone, without quotes or a full stop."
 
 // traceOf is the trace a turn runs under, for its row and its done frame.
 func traceOf(ctx context.Context) string { return tracing.TraceOf(ctx).TraceID }

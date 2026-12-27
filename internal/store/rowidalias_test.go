@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/store/storetest"
 )
 
 // rowidAliases are the three names SQLite gives a table's rowid.
@@ -30,9 +31,9 @@ func TestNoColumnIsNamedForTheRowid(t *testing.T) {
 	t.Parallel()
 	for _, estate := range []store.Estate{store.EstateNode, store.EstateReplicated} {
 		columns := columnsIn(t, estate)
-		if len(columns) != len(tablesIn(t, estate)) {
+		if len(columns) != len(storetest.Tables(t, estate)) {
 			t.Fatalf("read the columns of %d of the %s estate's %d tables", len(columns),
-				estate, len(tablesIn(t, estate)))
+				estate, len(storetest.Tables(t, estate)))
 		}
 		for table, names := range columns {
 			for _, column := range names {
@@ -58,7 +59,7 @@ func columnsIn(t *testing.T, estate store.Estate) map[string][]string {
 	defer func() { _ = db.Close() }()
 	out := map[string][]string{}
 	if err := db.Read(context.Background(), func(tx *sql.Tx) error {
-		for table := range tablesIn(t, estate) {
+		for table := range storetest.Tables(t, estate) {
 			rows, err := tx.Query(`SELECT name FROM pragma_table_info(?)`, table)
 			if err != nil {
 				return err

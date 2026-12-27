@@ -90,6 +90,9 @@ type CollectMeter interface {
 	// SubagentGap counts one launch whose record says a sub-agent's answer
 	// never reached its main agent ([Result.SubagentGap]), by gap and harness.
 	SubagentGap(gap types.SubagentGap, harness string)
+	// ShortResume counts one launch whose continued session opened far smaller
+	// than it had been ([Result.ShortResume]), by harness.
+	ShortResume(harness string)
 }
 
 // countWithheld hands each of withheld to meter, where there is one: a read returns

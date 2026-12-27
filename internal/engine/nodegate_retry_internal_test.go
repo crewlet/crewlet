@@ -394,11 +394,11 @@ func TestAGateUnderAnOperationIDTheGrammarDidNotMintIsRefused(t *testing.T) {
 	}
 }
 
-// FORCE DECIDES AN UNREADABLE LEASE LISTING AS IT DECIDES A HELD LEASE: force
-// says the listing, the judgement's only input, does not decide this node, and
+// FORCE DECIDES A NODE NOBODY COULD LOOK FOR AS IT DECIDES ONE THAT IS THERE: force
+// says that where the node is, the judgement's only input, does not decide it, and
 // an absent node most wants evicting during exactly such a fault. Unforced,
-// the unreadable listing is still refused, and by name.
-func TestForceEvictsPastALeaseListingNobodyCouldRead(t *testing.T) {
+// one nobody could look for is still refused, and by name.
+func TestForceEvictsANodeNobodyCouldLookFor(t *testing.T) {
 	t.Parallel()
 	var wrote gateWrites
 	g, _ := fakeGate(&wrote, errors.New("coordination is unreachable"))
@@ -407,7 +407,7 @@ func TestForceEvictsPastALeaseListingNobodyCouldRead(t *testing.T) {
 	_, err := g.Evict(t.Context(), req)
 	var unjudged *GateUnjudged
 	if !errors.As(err, &unjudged) || unjudged.Node != req.Node {
-		t.Fatalf("an unforced eviction past an unreadable listing answered %v, "+
+		t.Fatalf("an unforced eviction of a node nobody could look for answered %v, "+
 			"want *GateUnjudged", err)
 	}
 	if got := wrote.sorted(); len(got) > 0 {
@@ -416,7 +416,7 @@ func TestForceEvictsPastALeaseListingNobodyCouldRead(t *testing.T) {
 	req.Force = true
 	res, err := g.Evict(t.Context(), req)
 	if err != nil || !res.Complete() {
-		t.Fatalf("a forced eviction past an unreadable listing: %v (%+v)", err, res)
+		t.Fatalf("a forced eviction of a node nobody could look for: %v (%+v)", err, res)
 	}
 	if got := wrote.sorted(); !slices.Equal(got, []string{"pages", "tracker"}) {
 		t.Fatalf("the forced eviction wrote %v, want both logs", got)
@@ -595,7 +595,7 @@ func TestAGateLogIsAdvisedARetryOnlyWhereOneCanFinishIt(t *testing.T) {
 			Detail: "no longer holds its first records", Cause: statelog.ErrStreamRecreated}},
 			actions: []statelog.GateAction{statelog.GateOtherNode}, detail: "no longer holds its first records"},
 		"pending a reanchor": {gate: DomainGate{Stream: "CREWLET_PAGES_LOG", Outcome: statelog.OutcomePending,
-			AfterReanchor: true}, detail: "applies it once you re-anchor that log here"},
+			AfterReanchor: true}, detail: "applies the record once you re-anchor that log here"},
 		"log full": {gate: refused(statelog.ReasonLogFull),
 			actions: []statelog.GateAction{statelog.GateSetCapacity}, detail: "raise its ceiling"},
 		"superseded": {gate: refused(statelog.ReasonSuperseded),
@@ -715,11 +715,11 @@ func (w *gateWrites) sorted() []string {
 	return slices.Sorted(slices.Values(w.logs))
 }
 
-// fakeGate is a gate over two logs that record which were written, judging an
-// eviction against a lease listing that answers nothing held — or listErr.
+// fakeGate is a gate over two logs that record which were written, on which no
+// node is there — or nobody can say, for unread.
 // The logs come back beside it, sharing the gate's own, so a case may replace
 // one's write.
-func fakeGate(wrote *gateWrites, listErr error) (*NodeGate, []gateLog) {
+func fakeGate(wrote *gateWrites, unread error) (*NodeGate, []gateLog) {
 	write := func(domain string) gateWrite {
 		return func(context.Context, iam.Principal, string, string, bool) (statelog.Result, error) {
 			wrote.add(domain)
@@ -731,7 +731,7 @@ func fakeGate(wrote *gateWrites, listErr error) (*NodeGate, []gateLog) {
 		{domain: "pages", stream: "CREWLET_PAGES_LOG", write: write("pages")},
 	}
 	return &NodeGate{
-		live:         func(context.Context) ([]statelog.Presence, error) { return nil, listErr },
+		seen:         func(context.Context, string) (statelog.NodeSeen, error) { return statelog.NodeSeen{}, unread },
 		readmissible: func(context.Context, string) error { return nil },
 		publishing:   normalMode.appends,
 		logs:         logs,
@@ -782,7 +782,7 @@ func recordingGate(t *testing.T, e *Engine, back *Backends) (*NodeGate, []gateLo
 	map[string]*recorder) {
 	t.Helper()
 	s := e.core.Load().log
-	g := &NodeGate{live: e.core.Load().gate.live, readmissible: e.core.Load().gate.readmissible,
+	g := &NodeGate{seen: e.core.Load().gate.seen, readmissible: e.core.Load().gate.readmissible,
 		publishing: e.core.Load().gate.publishing}
 	recs := map[string]*recorder{}
 	var logs []gateLog
@@ -871,7 +871,7 @@ func TestAnUnvouchedGateLogIsSentToAnotherNode(t *testing.T) {
 			{domain: "tracker", stream: "CREWLET_TRACKER_LOG", write: answer(false)},
 			{domain: "pages", stream: "CREWLET_PAGES_LOG", write: answer(true)},
 		},
-		live:       func(context.Context) ([]statelog.Presence, error) { return nil, nil },
+		seen:       func(context.Context, string) (statelog.NodeSeen, error) { return statelog.NodeSeen{}, nil },
 		publishing: normalMode.appends,
 	}
 	got, err := g.Evict(t.Context(), GateRequest{Node: "node-4", By: gateOperator,

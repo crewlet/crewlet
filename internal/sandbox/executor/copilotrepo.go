@@ -145,7 +145,9 @@ func copilotTrustUnhelped(ctx context.Context, box sandbox.Sandbox, paths Paths,
 // being an exec of its own: one whose engine died is passed as any dead holder's.
 // So is one whose engine stalled, which looks for its lock again before it writes,
 // as the helper does, and leaves the file where another has it. It writes on the
-// box's word that the lock is its own, and fails where the box can't say.
+// box's word that the lock is its own, and fails where the box can't say. What Copilot
+// saves between the last look and the write is lost: two files change places in one step
+// by the note helper's call alone, and this is the box that has no build of it.
 func copilotTrustWrite(ctx context.Context, box sandbox.Sandbox, file string, was, next []byte) (now []byte, written bool, err error) {
 	at := homeTarget(shellword.Quote(file), "crt") + `; [ -n "$crt" ] || { echo "crewlet: its links could not be followed" >&2; exit 1; }; ` +
 		`set -- "$crt` + heldShared + `"; `
@@ -268,35 +270,32 @@ func copilotStartIn(state string) string {
 }
 
 // checkoutHome is where a Copilot run keeps its checkouts'
-// instructions and skills ([checkoutHome]): the home's copilot-instructions.md,
-// the run's standing instructions first and the home's own held beside the
-// run, and the home's skills, which Copilot lists at launch, each copy named
+// instructions and skills ([checkoutHome]): the run's own instruction directory
+// ([Paths.CopilotInstructionsDir]), so the home's copilot-instructions.md is
+// never written, and the home's skills, which Copilot lists at launch, each copy named
 // `<repository>:<skill>` within the 64 characters past which 1.0.129 drops a
 // skill without a word (measured, row k2).
 func (Copilot) checkoutHome(paths Paths) checkoutHome {
 	return checkoutHome{box: paths.Box, state: paths.CopilotRepo(), helper: paths.CopilotNoteHelper(),
-		launch: paths.CopilotCheckoutLaunch(), agents: []string{paths.CopilotInstructions()},
-		held: paths.CopilotHeldInstructions(), sections: paths.CopilotRepoInstructions(),
-		skills: paths.CopilotSkills(), copied: paths.CopilotRepoSkills(), own: paths.CopilotRunInstructions()}
+		launch: paths.CopilotCheckoutLaunch(), sections: paths.CopilotRepoInstructions(),
+		skills: paths.CopilotSkills(), copied: paths.CopilotRepoSkills()}
 }
 
 // copilotInstructionDirs is the shell setting COPILOT_CUSTOM_INSTRUCTIONS_DIRS
-// for one launch attempt: the person's own value as the script found it
-// (pi, and ps whether it was set), with the attempt's directories (the
-// launch's dirs file) appended after a `,`, which keeps the person's
-// directories loading beside them (measured, row Nd). Never `=<checkout>`,
-// which loads stray `*.instructions.md` from anywhere below it (row N7).
-func copilotInstructionDirs(state string) string {
-	return fmt.Sprintf(`cd=; [ ! -f %s ] || cd=$(cat %[1]s); if [ -n "$cd" ]; then COPILOT_CUSTOM_INSTRUCTIONS_DIRS=${pi:+$pi,}$cd; `+
-		`export COPILOT_CUSTOM_INSTRUCTIONS_DIRS; elif [ -n "$ps" ]; then COPILOT_CUSTOM_INSTRUCTIONS_DIRS=$pi; `+
-		`export COPILOT_CUSTOM_INSTRUCTIONS_DIRS; else unset COPILOT_CUSTOM_INSTRUCTIONS_DIRS; fi`,
-		shellword.Quote(state+"/dirs"))
+// for one launch attempt: the person's own value as the script found it (pi),
+// then, after a `,`, which keeps the person's directories loading beside them
+// (measured, row Nd), the run's own and the attempt's (the launch's dirs
+// file). Never `=<checkout>`, which loads stray `*.instructions.md` from
+// anywhere below it (row N7).
+func copilotInstructionDirs(paths Paths) string {
+	q := shellword.Quote
+	return fmt.Sprintf(`cd=; [ ! -f %s ] || cd=$(cat %[1]s); COPILOT_CUSTOM_INSTRUCTIONS_DIRS=${pi:+$pi,}%s${cd:+,$cd}; `+
+		`export COPILOT_CUSTOM_INSTRUCTIONS_DIRS`, q(paths.CopilotRepo()+"/dirs"), q(paths.CopilotInstructionsDir()))
 }
 
 // copilotLaunchCompose is the shell composing one launch attempt's
 // instructions: copilot-launch keeping args' sets where the box holds the
-// helper (hk), n the sets there are, then the home file and the instruction
-// directories.
+// helper (hk), n the sets there are, then the instruction directories.
 func copilotLaunchCompose(paths Paths, args string) string {
 	h := Copilot{}.checkoutHome(paths)
 	q := shellword.Quote
@@ -304,8 +303,7 @@ func copilotLaunchCompose(paths Paths, args string) string {
 	fmt.Fprintf(&b, `cd "$wd" || exit 1`+"\n"+`if [ -n "$hk" ]; then n=$(%s -adapter copilot-launch -config %s %s < /dev/null) || `+
 		`{ echo 'crewlet: the run could not compose its repositories'"'"' instructions' >&2; exit 1; }; %s || n=0; fi`+"\n",
 		q(h.helper), q(h.launch), args, countHeld("n"))
-	b.WriteString(h.compose())
-	b.WriteString(copilotInstructionDirs(h.state) + "\n")
+	b.WriteString(copilotInstructionDirs(paths) + "\n")
 	b.WriteString(copilotStartIn(h.state))
 	return b.String()
 }
@@ -410,12 +408,14 @@ func copilotAttempts(paths Paths, harness string, mirrors map[string]string) str
 	if len(mirrors) > 0 {
 		line(`mapped`)
 	}
-	line(`printf '%%s\n' "$at" > %s && rm -f %s || exit 1`, q(paths.CopilotAttempt()), q(paths.CopilotArmed()))
+	line(`printf '%%s\n' "$at" > %s && rm -f %s || %s`, q(paths.CopilotAttempt()), q(paths.CopilotArmed()),
+		unstarted("which launch of Copilot's this is could not be recorded"))
 	line(`[ "$at" = 1 ] || exec < "$bf"`)
 	line(`so=$(wc -c < %s 2> /dev/null | tr -d ' '); case $so in ''|*[!0-9]*) so=0;; esac`, res)
 	watch, unwatch := overWatch(paths, copilotOver(paths), overInterrupt)
 	b.WriteString(launchWatched(harness, watch, paths))
 	b.WriteString(unwatch)
+	line(`[ ! -s %[1]s ] || cat %[1]s`, q(paths.CopilotStopped()))
 	line(`[ -z "$over" ] || printf '%%s\n' '{"type":"%s"}'`, copilotOverEvent)
 	if len(mirrors) > 0 {
 		b.WriteString(copilotMapSeen(paths))
@@ -471,5 +471,5 @@ func copilotStartLeft(paths Paths) string {
 // servers, notes or a cap).
 const copilotExtensionNotRun = "crewlet: a repository cloned during the run was not handed, since the run's " +
 	"extension did not run: Copilot loads none where the home's settings set extensions.mode to \"disabled\" or " +
-	"list user:crewlet-notes in extensions.disabledExtensions, or a policy's strictPluginOnlyCustomization locks " +
-	"extensions; Copilot's own log names an extension it failed to load"
+	"list the run's extension, user:" + copilotExtensionName + "-<12 hex>, in extensions.disabledExtensions, or a " +
+	"policy's strictPluginOnlyCustomization locks extensions; Copilot's own log names an extension it failed to load"

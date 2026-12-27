@@ -219,7 +219,7 @@ func atlasSourcesWith(code queries.CodeSource, log *atlasLog) queries.Sources {
 
 // atlasDesk is acme's sources as the coordination store holds them: its
 // servers read with one part refused, Cloudflare read whole and asked for
-// again, Datadog's last read failed, and GitHub never read.
+// again, Datadog's last read failed, and GitHub and a module's connection never read.
 type atlasDesk struct{}
 
 func (atlasDesk) AtlasSourceReport(_ context.Context, now time.Time) (collect.Report, bool, error) {
@@ -236,8 +236,18 @@ func (atlasDesk) AtlasSourceReport(_ context.Context, now time.Time) (collect.Re
 			Scopes:         []collect.Scope{{ID: "web-1", LastReadAt: read}, {ID: "web-2", Unread: 1}}},
 	}
 	asked := map[integration.Kind]collect.Request{integration.KindCloudflare: {RequestedAt: now.Add(-time.Minute), By: "ada"}}
-	return collect.Describe([]integration.Kind{integration.KindCloudflare, integration.KindDatadog,
-		integration.KindGitHub, integration.KindSSH}, standings, asked, time.Hour, now), true, nil
+	return titled(collect.Describe([]integration.Kind{integration.KindCloudflare, integration.KindDatadog,
+		integration.KindGitHub, integration.KindSSH, "meter_eu"}, standings, asked, time.Hour, now)), true, nil
+}
+
+// titled names the module's connection among r's sources, as the engine does.
+func titled(r collect.Report) collect.Report {
+	for i, s := range r.Sources {
+		if s.Kind == "meter_eu" {
+			r.Sources[i].Title = "Meter (eu)"
+		}
+	}
+	return r
 }
 
 func (atlasDesk) AskAtlasRefresh(context.Context, integration.Kind, collect.Request) error {
@@ -1046,7 +1056,8 @@ func TestTheAdvisorNamesAnAtlasEntryOnlyToAHolderOfTheAtlasApp(t *testing.T) {
 }
 
 // staleDesk is acme's sources four hours on: Cloudflare read whole ten
-// minutes ago, and Datadog not since four hours ago, on an hourly read.
+// minutes ago, and Datadog and a module's connection not since four hours ago, on an
+// hourly read.
 type staleDesk struct{ atlasDesk }
 
 func (staleDesk) AtlasSourceReport(_ context.Context, now time.Time) (collect.Report, bool, error) {
@@ -1054,15 +1065,17 @@ func (staleDesk) AtlasSourceReport(_ context.Context, now time.Time) (collect.Re
 	standings := map[integration.Kind]collect.Status{
 		integration.KindCloudflare: {LastAttemptAt: recent, Completed: true, LastCompleteAt: recent},
 		integration.KindDatadog:    {LastAttemptAt: recent, LastCompleteAt: old, LastError: "datadog: 503 from the vendor"},
+		"meter_eu":                 {LastAttemptAt: recent, LastCompleteAt: old, LastError: "no answer"},
 	}
-	return collect.Describe([]integration.Kind{integration.KindCloudflare, integration.KindDatadog,
-		integration.KindGitHub}, standings, nil, time.Hour, now), true, nil
+	return titled(collect.Describe([]integration.Kind{integration.KindCloudflare, integration.KindDatadog,
+		integration.KindGitHub, "meter_eu"}, standings, nil, time.Hour, now)), true, nil
 }
 
 // A SOURCE THAT STOPPED READING IS THE ADVISOR'S ONCE THREE READS HAVE PASSED,
 // off the standings the atlas's own sources question answers: the one not
-// read whole in four hours is listed with the ask for a read as its fix, and
-// neither the one read ten minutes ago nor the one never read is.
+// read whole in four hours is listed with the ask for a read as its fix, a module's
+// connection by the name people gave it, and neither the one read ten minutes ago nor
+// the one never read is.
 func TestTheAdvisorListsASourceThatStoppedReading(t *testing.T) {
 	t.Parallel()
 	s := advisedSources(t)
@@ -1076,8 +1089,9 @@ func TestTheAdvisorListsASourceThatStoppedReading(t *testing.T) {
 			got = append(got, f.Subject.Name+" "+f.Fix.Act.Tool+" "+f.Fix.Act.Args["integration"])
 		}
 	}
-	if !slices.Equal(got, []string{"Datadog " + builtin.AtlasRefreshTool + " datadog"}) {
-		t.Errorf("stale sources = %v, want Datadog alone with a read asked for", got)
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"Datadog " + builtin.AtlasRefreshTool + " datadog", "Meter (eu) " + builtin.AtlasRefreshTool + " meter_eu"}) {
+		t.Errorf("stale sources = %v, want Datadog and the module's connection, each with a read asked for", got)
 	}
 }
 

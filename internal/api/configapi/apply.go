@@ -379,10 +379,9 @@ type prepared struct {
 	baseFleet    bool
 	document     []byte
 	warnings     []config.Warning
-	// held are the warnings the active revision already carries, by
-	// [warningKey]: what a dry run tells apart from the ones this write
-	// introduces ([checkedWarnings]).
-	held    map[warningKey]bool
+	// held are the warnings the active revision already carries, which a dry
+	// run tells apart from the ones this write introduces.
+	held    []config.Warning
 	derived config.Derived
 	// by is the draft's party, carried rather than passed again to
 	// [Service.commit], so the author stored is the one prepare judged.
@@ -437,12 +436,18 @@ func (s *Service) prepare(ctx context.Context, d draft) (*prepared, error) {
 		return nil, err
 	}
 	active := cur.revision
+	stands := true
+	if d.expect != "" && found {
+		if stands, err = s.stillStands(ctx, d.expect, cur); err != nil {
+			return nil, err
+		}
+	}
 	switch {
 	case d.requireActive && !found:
 		return nil, ErrNoActiveRevision
 	case d.expectAbsent && found:
 		return nil, &RacedError{Current: active.ID}
-	case d.expect != "" && (!found || !matchesTag(d.expect, etagOf(active))):
+	case d.expect != "" && (!found || !stands):
 		// THE SAME RULE THE HTTP GUARD USES, because callers hand this the
 		// same strings. `/setup`'s force-disconnect passes the raw
 		// `If-Match` header straight through, and a correctly-formed
@@ -515,7 +520,11 @@ func (s *Service) prepare(ctx context.Context, d draft) (*prepared, error) {
 		return nil, err
 	}
 	derived := config.Derive(company)
-	invalid := d.rules(company, b.prior)
+	// ITS MODULES ARE READ HERE, by a dry run too, once the caller may make
+	// the change: a package that can't be had is one of the document's faults.
+	invalid := company.JudgeModules(ctx, s.modules, func(next *config.Company) error {
+		return d.rules(next, b.prior)
+	})
 	// A SIGN-IN VALUE PAST THIS NODE'S LIMITS is refused where it is written;
 	// a reload or an import is held to the limits by every node's sign-ins.
 	if d.authored {
@@ -808,6 +817,13 @@ func (s *Service) checks(p *prepared, summary string) error {
 // never unconditional. BY IS THE AUTHOR AND THE CREDENTIAL BOTH: a bare `pat:<id>`
 // is swept a week after it lapses, with the only record of whose write it was.
 func (s *Service) commit(ctx context.Context, p *prepared, summary string) (Applied, error) {
+	// THE PACKAGES BEFORE THE REVISION, so no node is ever pointed at a module
+	// whose package only this one has.
+	if s.modules != nil {
+		if err := s.modules.Keep(ctx, p.company.Modules); err != nil {
+			return Applied{}, &ValidationError{Err: err, Derived: p.derived}
+		}
+	}
 	by := p.by
 	at := s.now()
 	payload, origin, err := s.sealed(p, summary, at)
@@ -1161,55 +1177,22 @@ func (s *Service) Reload(ctx context.Context, summary string, by iam.Actor,
 	return s.commit(ctx, prepared, summary)
 }
 
-// warningKey is what one warning is, wherever it sits: its kind, the seat,
-// unit and reference it is about, and its words. NOT ITS PATH, which is a
-// list index (`units[0].roles[2]`) a write moves by adding or removing a seat
-// before it, so the same advisory about the same seat would read as new.
-type warningKey struct {
-	kind, ref, seat, unit, from, to, message string
-}
-
-func keyOf(w config.Warning) warningKey {
-	return warningKey{kind: w.Kind, ref: w.Ref, seat: w.Seat, unit: w.Unit, from: w.From,
-		to: w.To, message: w.Message}
-}
-
 // heldWarnings are the warnings the active document carries, nil when nothing
 // is active (every warning of a first write is its own).
 //
 // READ AS A WRITE'S OWN ARE ([Service.warnings]), the cross-tier ones
 // included: read off the document alone, a cross-tier warning the active
 // revision already carries would be answered as one every write introduces.
-func (s *Service) heldWarnings(prior *config.Company) map[warningKey]bool {
+func (s *Service) heldWarnings(prior *config.Company) []config.Warning {
 	if prior == nil {
 		return nil
 	}
-	held := map[warningKey]bool{}
-	for _, w := range s.warnings(prior) {
-		held[keyOf(w)] = true
-	}
-	return held
+	return s.warnings(prior)
 }
 
-// checkedWarning is one warning as a dry run answers it: the warning, and
-// whether the write introduces it rather than the active revision already
-// carrying it.
-type checkedWarning struct {
-	config.Warning
-	Introduced bool `json:"introduced"`
-}
-
-// checkedWarnings are a prepared write's warnings, each marked with whether
-// the write introduces it. A client showing the person what THIS change means
-// (the Dashboard Assistant's proposal card) shows the introduced ones: a
-// human seat that had no chat contact before the change is not news about a
-// change that added somebody else.
-func checkedWarnings(p *prepared) []checkedWarning {
-	out := make([]checkedWarning, 0, len(p.warnings))
-	for _, w := range p.warnings {
-		out = append(out, checkedWarning{Warning: w, Introduced: !p.held[keyOf(w)]})
-	}
-	return out
+// checkedWarnings are a prepared write's warnings, as its dry run answers them.
+func checkedWarnings(p *prepared) []config.CheckedWarning {
+	return config.CheckedWarnings(p.warnings, p.held)
 }
 
 // statedPrecondition is whether expect is a precondition its request stated:

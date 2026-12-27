@@ -68,6 +68,31 @@ var namePattern = regexp.MustCompile(`^` + NameGrammar + `$`)
 // provider reads it, hours later and nowhere near the name that caused it.
 func ValidName(name string) bool { return namePattern.MatchString(name) }
 
+// shellNames is every variable bash or dash keeps for itself, so that `export`
+// sets it to something else, to nothing, or ends the shell: measured on both, run
+// as sh. NOT WHAT mksh ALONE REFUSES (COLUMNS, USER_ID): ordinary names, which
+// every other image's shell hands on.
+var shellNames = map[string]bool{
+	"BASHOPTS": true, "BASHPID": true, "BASH_ALIASES": true, "BASH_ARGC": true, "BASH_ARGV": true,
+	"BASH_CMDS": true, "BASH_COMMAND": true, "BASH_LINENO": true, "BASH_SOURCE": true, "BASH_SUBSHELL": true,
+	"BASH_VERSINFO": true, "DIRSTACK": true, "EPOCHREALTIME": true, "EPOCHSECONDS": true, "EUID": true,
+	"FUNCNAME": true, "GROUPS": true, "HISTCMD": true, "LINENO": true, "OPTIND": true, "PPID": true,
+	"RANDOM": true, "SECONDS": true, "SHELLOPTS": true, "SHLVL": true, "SRANDOM": true, "UID": true, "_": true,
+}
+
+// Exported is why not every box's shell hands on a variable called name, for a person
+// to read, and "" where each does: a box's commands run in its image's sh, and what
+// one shell drops another keeps, so a name is judged by all.
+func Exported(name string) string {
+	switch {
+	case !ValidName(name):
+		return "is not a name every shell exports (letters, digits and underscores, not starting with a digit)"
+	case shellNames[name]:
+		return "is a variable bash or dash keeps for itself, so a command in some boxes would not see the value set here"
+	}
+	return ""
+}
+
 // Has reports whether a value carries at least one reference.
 //
 // "Carries a reference" means "substitution would actually change it",

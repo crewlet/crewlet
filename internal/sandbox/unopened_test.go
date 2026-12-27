@@ -14,10 +14,20 @@ import (
 // unansweredRuns is the fleet's run records with one write armed to go
 // unanswered and land nothing: the next opening of a run's log (log), or the
 // next read-decide-write of a run's record (row). Mute, every opening of a log
-// goes unanswered.
+// goes unanswered, counted by silent.
 type unansweredRuns struct {
 	fleetRuns
 	log, row, mute atomic.Bool
+	silent         atomic.Int32
+}
+
+// draining is the word of a node that drains once a mute store left three openings
+// unanswered: what else ends a launch that asks for as long as it may go on.
+func (s *unansweredRuns) draining() error {
+	if s.silent.Load() < 3 {
+		return nil
+	}
+	return errors.New("the node drains")
 }
 
 // fleetRuns names the records unansweredRuns embeds: embedded as
@@ -27,6 +37,9 @@ type fleetRuns = coord.SandboxRuns
 func (s *unansweredRuns) MutateSandboxRunPart(ctx context.Context, turnID string, part coord.RunPart,
 	decide func(coord.Record, bool) ([]byte, error)) (coord.Record, bool, error) {
 	if part == coord.RunLog && (s.mute.Load() || s.log.CompareAndSwap(true, false)) {
+		if s.mute.Load() {
+			s.silent.Add(1)
+		}
 		return coord.Record{}, false, errUnanswered
 	}
 	return s.fleetRuns.MutateSandboxRunPart(ctx, turnID, part, decide)
@@ -73,6 +86,7 @@ func sendBack(t *testing.T, arm func(*unansweredRuns) *atomic.Bool) (rig *coordR
 			arm(runs).Store(true)
 			req := launchReq(r.TurnID)
 			req.Recorded = func(launch string) { recorded = launch }
+			req.Draining = runs.draining
 			_, launchErr = rig.coordinator.Launch(ctx, rig.manager, req)
 		}}
 	})

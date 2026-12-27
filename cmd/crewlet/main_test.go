@@ -27,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -265,9 +266,9 @@ func TestRunRefusesABadConfigBeforeStartingAnything(t *testing.T) {
 	// validate makes, on the path that matters.
 	bad := strings.Replace(companyYAML, "llm: primary\n", "llm: nonexistent\n", 1)
 	var errOut bytes.Buffer
-	args := append([]string{"run"}, configPair(t, "", bad)...)
-	if err := run(args, &bytes.Buffer{}, &errOut); err == nil {
-		t.Fatal("run started on a company whose seat names no provider")
+	args := append([]string{engineparent.Command}, configPair(t, "", bad)...)
+	if err := run(args, &bytes.Buffer{}, &errOut); err == nil || !strings.Contains(err.Error(), "nonexistent") {
+		t.Fatalf("an engine on a company whose seat names no provider answered %v, want the provider named", err)
 	}
 }
 
@@ -1982,7 +1983,7 @@ func TestRunReadsTheConfigItWasGiven(t *testing.T) {
 	t.Parallel()
 	missing := filepath.Join(t.TempDir(), "not-here.yaml")
 	var out, errOut bytes.Buffer
-	err := run([]string{"run", missing}, &out, &errOut)
+	err := run([]string{"engine", missing}, &out, &errOut)
 	if err == nil {
 		t.Fatal("a missing config booted")
 	}
@@ -1996,7 +1997,7 @@ func TestRunReadsTheConfigItWasGiven(t *testing.T) {
 func TestRunRefusesTheConfigNamedTwice(t *testing.T) {
 	t.Parallel()
 	var out, errOut bytes.Buffer
-	err := run([]string{"run", "a.yaml", "-config", "b.yaml"}, &out, &errOut)
+	err := run([]string{"engine", "a.yaml", "-config", "b.yaml"}, &out, &errOut)
 	if err == nil {
 		t.Fatal("two config paths were accepted")
 	}
@@ -2036,7 +2037,7 @@ func TestAMissingDefaultNamesTheFileSittingBesideIt(t *testing.T) {
 func TestNamingBothTierBFlagsIsRefused(t *testing.T) {
 	t.Parallel()
 	var out, errOut bytes.Buffer
-	err := run([]string{"run", "-company", "a.yaml", "-import-company", "b.yaml"},
+	err := run([]string{"engine", "-company", "a.yaml", "-import-company", "b.yaml"},
 		&out, &errOut)
 	if err == nil {
 		t.Fatal("both Tier B flags were accepted")
@@ -2063,7 +2064,7 @@ func TestANamedTierBFileThatIsMissingIsRefused(t *testing.T) {
 		t.Run(flag, func(t *testing.T) {
 			t.Parallel()
 			var out, errOut bytes.Buffer
-			err := run([]string{"run", "-config", boot, flag,
+			err := run([]string{"engine", "-config", boot, flag,
 				filepath.Join(dir, "nope.yaml")}, &out, &errOut)
 			if err == nil {
 				t.Fatalf("%s named a missing file and was accepted", flag)
@@ -2242,76 +2243,30 @@ func TestEveryNilMeansTrustOptionIsWiredAtTheOneAPICall(t *testing.T) {
 	}
 }
 
-// EVERY FLAG `run` REGISTERS APPEARS IN ITS OWN USAGE SYNOPSIS: the only help
-// an operator sees on a wrong argument, and it has been short three times
-// with nothing watching it. A SOURCE ASSERTION because a missing flag parses,
-// runs and works; the only symptom is somebody not knowing it exists.
+// EVERY FLAG `run` TAKES IS IN ITS OWN USAGE SYNOPSIS: the only help an operator sees on
+// a wrong argument, and it has been short three times with nothing watching it. A flag
+// missing from it parses, runs and works; the only symptom is somebody not knowing it.
 //
-// -config is the one exclusion, and the synopsis says why: its value is the
-// leading positional, and naming it a second time is the error being reported.
+// -config is the one exclusion: its value is the leading positional, and naming it a
+// second time is the error being reported.
 func TestRunsUsageSynopsisNamesEveryFlagItRegisters(t *testing.T) {
 	t.Parallel()
-	fset := token.NewFileSet()
-	parsed, err := parser.ParseFile(fset, "main.go", nil, parser.SkipObjectResolution)
+	var printed bytes.Buffer
+	if _, err := parseNodeFlags("run", []string{"one.yaml", "two.yaml"}, &printed); err == nil {
+		t.Fatal("run took two config documents, and printed no synopsis")
+	}
+	flags, err := parseNodeFlags("run", nil, t.Output())
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	var registered []string
-	var synopsis string
-	for _, decl := range parsed.Decls {
-		fn, isFunc := decl.(*ast.FuncDecl)
-		if !isFunc || fn.Name.Name != "runEngine" || fn.Body == nil {
-			continue
+	// Word by word, since one flag's name can end another's: -company and -import-company.
+	synopsis := strings.FieldsFunc(printed.String(), func(r rune) bool { return strings.ContainsRune(" []|\n", r) })
+	flags.set.VisitAll(func(f *flag.Flag) {
+		if f.Name != "config" && !slices.Contains(synopsis, "-"+f.Name) {
+			t.Errorf("-%s is a flag of `run` and missing from its usage synopsis, so an operator who needs it "+
+				"is never told it exists:\n%s", f.Name, printed.String())
 		}
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			call, isCall := n.(*ast.CallExpr)
-			if !isCall || len(call.Args) == 0 {
-				return true
-			}
-			sel, isSel := call.Fun.(*ast.SelectorExpr)
-			if !isSel {
-				return true
-			}
-			switch sel.Sel.Name {
-			case "String", "Bool", "Int", "Duration", "Float64":
-				if name, ok := stringLiteral(call.Args[0]); ok {
-					registered = append(registered, name)
-				}
-			}
-			// The synopsis is the concatenated literal handed to the
-			// Fprintln that starts "usage: crewlet run".
-			if sel.Sel.Name == "Fprintln" && len(call.Args) == 2 {
-				if text, ok := concatLiterals(call.Args[1]); ok &&
-					strings.HasPrefix(text, "usage: crewlet run") {
-					synopsis = text
-				}
-			}
-			return true
-		})
-	}
-
-	// THE CONTROLS. A walk that found no flags, or no synopsis, passes
-	// every assertion below and protects nothing.
-	if len(registered) < 8 {
-		t.Fatalf("found %d flags on run's set (%v); the walk is not reading it",
-			len(registered), registered)
-	}
-	if synopsis == "" {
-		t.Fatal("run's usage synopsis was not found; this case is reading the " +
-			"wrong function or the string was reshaped")
-	}
-
-	for _, name := range registered {
-		if name == "config" {
-			continue
-		}
-		if !strings.Contains(synopsis, "-"+name) {
-			t.Errorf("-%s is registered by `run` and missing from its usage "+
-				"synopsis, so an operator who needs it is never told it "+
-				"exists:\n%s", name, synopsis)
-		}
-	}
+	})
 }
 
 // stringLiteral is an unquoted string literal, or false for anything else.
@@ -2322,24 +2277,6 @@ func stringLiteral(e ast.Expr) (string, bool) {
 	}
 	v, err := strconv.Unquote(lit.Value)
 	return v, err == nil
-}
-
-// concatLiterals flattens a `"a" + "b" + "c"` chain, which is how a long
-// message is written in this tree. Anything else in the chain gives up rather
-// than guessing.
-func concatLiterals(e ast.Expr) (string, bool) {
-	switch v := e.(type) {
-	case *ast.BasicLit:
-		return stringLiteral(v)
-	case *ast.BinaryExpr:
-		if v.Op != token.ADD {
-			return "", false
-		}
-		left, okL := concatLiterals(v.X)
-		right, okR := concatLiterals(v.Y)
-		return left + right, okL && okR
-	}
-	return "", false
 }
 
 // bridgeFor is [mcpbridge.New] for a keyring a case expects to be usable.

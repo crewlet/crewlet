@@ -17,10 +17,14 @@ import (
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-// A PARKED RUN OF A RETIRED STATE VERSION IS SETTLED ONLY ONCE NO LIVE NODE
-// READS IT: a node that reads it, or says nothing, may still resume it, and a
-// newer version is only ever waited for.
-func TestARetiredParkedStateIsSettledOnlyOnceNoLiveNodeReadsIt(t *testing.T) {
+// A PARKED RUN OF A RETIRED STATE VERSION IS SETTLED ONLY ONCE NO NODE READS IT:
+// a node that reads it, or says nothing, may still resume it, as may one that is
+// only away, whose build nobody can tell; and a newer version is only ever waited
+// for.
+//
+// Mutation: ask the nodes that hold their presence alone, or take what a killed
+// process's lease says for the one that starts after it.
+func TestARetiredParkedStateIsSettledOnlyOnceNoNodeReadsIt(t *testing.T) {
 	t.Parallel()
 	retired, newer := execstate.Version-1, execstate.Version+1
 	for _, tc := range []struct {
@@ -28,7 +32,9 @@ func TestARetiredParkedStateIsSettledOnlyOnceNoLiveNodeReadsIt(t *testing.T) {
 		version int
 		// nodes are the live nodes' advertised versions; -1 is a node whose
 		// lease carries no status at all.
-		nodes   []int
+		nodes []int
+		// away is what the record of the nodes away says of node-0, if anything.
+		away    coord.AwayState
 		settled bool
 	}{
 		{name: "no live node", version: retired, settled: true},
@@ -38,6 +44,10 @@ func TestARetiredParkedStateIsSettledOnlyOnceNoLiveNodeReadsIt(t *testing.T) {
 			nodes: []int{execstate.Version, retired}},
 		{name: "a node says no version", version: retired, nodes: []int{execstate.Version, 0}},
 		{name: "a node publishes no status", version: retired, nodes: []int{execstate.Version, -1}},
+		{name: "a node restarts", version: retired, away: coord.AwayGone},
+		{name: "a node is drained", version: retired, away: coord.AwayDrained},
+		{name: "a node starts after one that was killed", version: retired,
+			nodes: []int{execstate.Version}, away: coord.AwayStarting},
 		{name: "a newer version waits", version: newer, nodes: []int{execstate.Version}},
 		{name: "this build's version resumes", version: execstate.Version},
 	} {
@@ -48,7 +58,13 @@ func TestARetiredParkedStateIsSettledOnlyOnceNoLiveNodeReadsIt(t *testing.T) {
 			for i, v := range tc.nodes {
 				present(ctx, t, backend, "node-"+strconv.Itoa(i), v)
 			}
-			e := &Engine{backends: &Backends{Coord: backend}}
+			fleet := coordmem.NewFleet()
+			if tc.away != "" {
+				away := isAway("node-0", tc.away)
+				away.Boot = "node-0:2"
+				writesAway(ctx, t, fleet, away)
+			}
+			e := &Engine{backends: &Backends{Coord: backend, Fleet: fleet}}
 			got, err := e.parkedRunUnresumable(ctx, runParkedAtVersion(t, tc.version))
 			if err != nil {
 				t.Fatalf("judged with error: %v", err)

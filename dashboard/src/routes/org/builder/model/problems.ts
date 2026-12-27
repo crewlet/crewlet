@@ -18,9 +18,8 @@
  * sandbox default (`providers.*`) with a link to Settings › Models & Fleets,
  * where they are chosen (as is a seat's model for its review, delegated work
  * and routines, though that stays on its node), `integrations.*` with a link
- * to Company › Integrations (the Datadog fallback and GitLab access levels are
- * edited from seats, but a problem at the company's integration block is fixed
- * there), and any schedule problem, mapped or not, with a link to the
+ * to Company › Integrations (the Datadog fallback is edited from seats, but a
+ * problem at the company's integration block is fixed there), and any schedule problem, mapped or not, with a link to the
  * Schedules screen, because the builder toggles schedules and authors none.
  *
  * A problem with no segments but a seat handle is placed on the seat holding

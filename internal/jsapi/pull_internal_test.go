@@ -15,7 +15,7 @@ import (
 // heartbeat ends the pull: its expiry, the byte bound the next message would
 // pass, the count filled with bytes to spare, and anything else, which is the
 // pull refused, carrying its code and text. The statuses are nats-server
-// v2.15.2's, including the `404` only a no-wait pull is sent.
+// v2.15.4's, including the `404` only a no-wait pull is sent.
 //
 // Mutation: read a heartbeat as an end, or a refusal as an expiry, and its row
 // goes red.

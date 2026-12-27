@@ -177,7 +177,7 @@ func TestAReviewIsTheCompanysOwnTurn(t *testing.T) {
 		t.Error("a review is addressed, or reviews of one seat do not merge into one conversation")
 	}
 	if got := notify.Render(p, r.Inbound, nil); !strings.Contains(got, accessreview.SectionTitle) ||
-		!strings.Contains(got, "What changed since your last turn") || !strings.Contains(got, "change nothing else") {
+		!strings.Contains(got, "What changed since your last turn") || !strings.Contains(got, "Start no other work") {
 		t.Errorf("the review's task is:\n%s", got)
 	}
 }

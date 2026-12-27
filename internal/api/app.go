@@ -35,6 +35,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/inbox"
+	"github.com/crewlet/crewlet/internal/issuercheck"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/panics"
@@ -92,6 +93,12 @@ type App struct {
 	// send no push message.
 	push *pushduty.Duty
 
+	// issuerChecks is [Options.IssuerChecks].
+	issuerChecks *issuercheck.Duty
+
+	// issuerWatch is [Options.IssuerWatch].
+	issuerWatch *issuercheck.Watch
+
 	// stopDuties ends the loop of each duty this node serves ([App.serve]).
 	stopDuties []func()
 
@@ -132,12 +139,11 @@ type App struct {
 	// narrow its answers (operate.go).
 	sources queries.Sources
 
-	// operate, operateStaging and operateDrain are the operate surface's,
-	// set where Tier A serves the grant (operate.go).
+	// operate and operateStaging are the operate surface's, set where Tier A
+	// serves the grant (operate.go).
 	operate            OperateSources
 	operateStaging     string
 	operateBackupLimit int
-	operateDrain       *operateDrain
 	// objects moves the company's files to an S3 bucket (see objectsmigrate.go).
 	objects objectsMigrator
 
@@ -181,6 +187,10 @@ type App struct {
 	// fleetBroker reads and changes the fleet broker's membership. See
 	// fleetbroker.go.
 	fleetBroker FleetBrokerControl
+
+	// fleetNodes gives the fleet's nodes an administrator's orders. See
+	// fleetnodes.go.
+	fleetNodes FleetNodeControl
 
 	// deadLetters lists and discards the wake feeds' dead letters. See
 	// feeddeadletters.go. Never nil: see [Options.DeadLetters].
@@ -320,8 +330,8 @@ type guardedMounter interface {
 // Runtime, Inbox, Credentials, Sources.Company, Sources.Chart, Sources.Holders,
 // Sources.WithheldContacts, Sources.Events, Sources.NodeID, Sources.Coord, the
 // Inbound edge's Publisher, Claims, Secrets and AppFlow, Config, Secrets,
-// Setup, Retention, Code, Capacity, FleetBroker, DeadLetters, Backup, Nodes,
-// AuthEvents and Audit are REQUIRED; [New] refuses a missing one by name. The
+// Setup, Retention, Code, Capacity, FleetBroker, FleetNodes, DeadLetters, Backup,
+// Nodes, AuthEvents and Audit are REQUIRED; [New] refuses a missing one by name. The
 // engine beside the API holds each, so a nil is a wiring mistake a narrower
 // answer (a 503, an unregistered /config) would hide. What a node can lack is
 // the Gitlet BACKEND ([CodeSurface] answers per request), Worklet, an operator
@@ -591,6 +601,13 @@ type Options struct {
 	// takes of the engine ([Push]). Nil runs none.
 	Push *Push
 
+	// IssuerChecks is the duty that asks the OpenID Connect issuer again whether each
+	// sign-in through it stands. Nil runs none.
+	IssuerChecks *issuercheck.Duty
+
+	// IssuerWatch is this node's view of whether any node still asks. Nil runs none.
+	IssuerWatch *issuercheck.Watch
+
 	// Objectives is the node's service objective meter, which every
 	// committed change the socket pushes is timed into (change visibility,
 	// [stream.Objectives]). Nil records nothing; `crewlet run` always wires
@@ -603,6 +620,10 @@ type Options struct {
 	// sit-out, a host login's status and a device sign-in. The reads beside
 	// them are questions ([queries.Sources.Models]).
 	Models guardedMounter
+
+	// Modules serves /modules, normally a modulesapi.Service: the
+	// integrations the company installed, and a look at one before it is.
+	Modules guardedMounter
 
 	// Secrets serves /secrets, normally a secretsapi.Service: the fleet's
 	// credential store.
@@ -684,6 +705,10 @@ type Options struct {
 	// FleetBroker reads and changes the fleet broker's membership — see
 	// [FleetBrokerControl].
 	FleetBroker FleetBrokerControl
+
+	// FleetNodes gives the fleet's nodes an administrator's orders, and says which
+	// take no work — see [FleetNodeControl].
+	FleetNodes FleetNodeControl
 
 	// DeadLetters lists and discards the wake feeds' dead letters — see
 	// [FeedDeadLetters].
@@ -898,6 +923,10 @@ func New(opts Options) (*App, error) {
 	if sources.FleetBroker == nil {
 		sources.FleetBroker = opts.FleetBroker
 	}
+	// WHO IS AWAY, likewise, through the seam a node is told to go through.
+	if sources.FleetNodes == nil {
+		sources.FleetNodes = opts.FleetNodes
+	}
 	// ONE CLOCK PER APP. The questions read [queries.Sources.Now] while the
 	// stream service and the webhook edge read [Options.Now], so a caller
 	// that pinned the app's clock and not the sources' had its pushes and
@@ -929,9 +958,8 @@ func New(opts Options) (*App, error) {
 	// And what the fleet's answers say of this node's alarms, whether or not its
 	// heartbeat still gets out.
 	sources.AlarmMarks = opts.Runtime.AlarmMarks
-	// And which model entry and which tool server each of them is about, for the
-	// Advisor's finding of it.
-	sources.AlarmEntries = opts.Runtime.AlarmEntries
+	// And what it judges of the company.
+	sources.AlarmRuns = opts.Runtime.AlarmRuns
 	// And every seat's pause, which the advisor reads for a failure's.
 	sources.Pauses = opts.Runtime.SeatPauses()
 	// And what each agent may do, for the go-live check's review.
@@ -1147,6 +1175,7 @@ func New(opts Options) (*App, error) {
 	if a.push, err = a.pushDuty(opts.Push, sources); err != nil {
 		return nil, err
 	}
+	a.issuerChecks, a.issuerWatch = opts.IssuerChecks, opts.IssuerWatch
 	a.queries = queries.NewRegistry()
 	queries.Register(a.queries, sources)
 	a.sources = sources
@@ -1162,6 +1191,7 @@ func New(opts Options) (*App, error) {
 	a.listens = opts.OperatorListens
 	a.capacity = opts.Capacity
 	a.fleetBroker = opts.FleetBroker
+	a.fleetNodes = opts.FleetNodes
 	a.deadLetters = opts.DeadLetters
 
 	// ONE TABLE, keeping every pattern it is handed: see [routeTable].
@@ -1292,6 +1322,9 @@ func New(opts Options) (*App, error) {
 		// A MODEL'S CREDENTIAL, CHECKS AND SIGN-INS, each route on its
 		// own verb (internal/api/llmapi).
 		{"models", opts.Models, logging.Get("api.llm")},
+		// WHAT AN INTEGRATION FROM OUTSIDE ASKS FOR, before `/config`
+		// installs it (internal/api/modulesapi).
+		{"modules", opts.Modules, logging.Get("api.modules")},
 		// SETTINGS › MCP & TOOLS' OWN ROUTES: its reads, and gestures
 		// that record every call of theirs, refused ones included, as an
 		// `mcp_server_acted`, so no refused write logs a line here.
@@ -1535,16 +1568,19 @@ func (o Options) missing() error {
 		{"Inbound.Publisher", o.Inbound.Publisher == nil},
 		{"Inbound.Claims", o.Inbound.Claims == nil},
 		{"Inbound.Secrets", o.Inbound.Secrets == nil},
+		{"Inbound.SettingsAt", o.Inbound.SettingsAt == nil},
 		{"Inbound.AppFlow", o.Inbound.AppFlow == nil},
 		{"Inbound.CloudIDs", o.Inbound.CloudIDs == nil},
 		{"Config", o.Config == nil},
 		{"Secrets", o.Secrets == nil},
 		{"Setup", o.Setup == nil},
 		{"Models", o.Models == nil},
+		{"Modules", o.Modules == nil},
 		{"Retention", o.Retention == nil},
 		{"Code", o.Code == nil},
 		{"Capacity", o.Capacity == nil},
 		{"FleetBroker", o.FleetBroker == nil},
+		{"FleetNodes", o.FleetNodes == nil},
 		{"DeadLetters", o.DeadLetters == nil},
 		{"Backup", o.Backup == nil},
 		{"Objects", o.Objects == nil},
@@ -1613,6 +1649,8 @@ func (a *App) deploymentRoutes(mount func(string, authz.Effect, http.HandlerFunc
 	// The removal of a member the fleet broker's metadata group still counts,
 	// a change to the quorum every election runs on. See fleetbroker.go.
 	a.mountFleetBroker(mount)
+	// A node told to restart, to drain or to start, and its settings. See fleetnodes.go.
+	a.mountFleetNodes(mount)
 	// The wake feeds' dead letters: the listing, and an operator's discard
 	// of an entry whose wake they have decided to lose. See
 	// feeddeadletters.go.
@@ -1628,8 +1666,11 @@ func (a *App) deploymentRoutes(mount func(string, authz.Effect, http.HandlerFunc
 // is [authz.ActionFleetRead] and everything else [authz.ActionFleetOperate].
 // See [App.mountDeployment] for why the method is what picks it.
 func deploymentPolicy(pattern string) authz.Policy {
-	if strings.HasPrefix(pattern, http.MethodGet+" ") {
+	switch method, _, _ := strings.Cut(pattern, " "); method {
+	case http.MethodGet:
 		return authz.Policy{Action: authz.ActionFleetRead}
+	case http.MethodPatch: // Each answers `dry_run=true` as a check.
+		return authz.Policy{Action: authz.ActionFleetOperate}.Checked()
 	}
 	return authz.Policy{Action: authz.ActionFleetOperate}
 }
@@ -1642,13 +1683,17 @@ func deploymentPolicy(pattern string) authz.Policy {
 // cannot be wired differently here than elsewhere on this node. It needs no
 // event log or live stream: a delivery's row and live envelope both come from
 // the record it PUBLISHES, through the publish listener and every node's
-// projection. Publisher, Claims, Secrets and AppFlow are required; see
+// projection. Publisher, Claims, Secrets, SettingsAt and AppFlow are required; see
 // [Options]. Mounted on every node serving the API, each of which runs the
 // queue a delivery is republished onto.
 type Inbound struct {
 	Secrets   func() webhooks.Secrets
 	Publisher queue.Publisher
 	Claims    coord.Claims
+
+	// SettingsAt is when the settings this node runs were activated. See
+	// [webhooks.Options.SettingsAt].
+	SettingsAt func() time.Time
 
 	// Deliveries remembers the GitHub and GitLab deliveries the edge took
 	// for as long as either can redeliver one. See [webhooks.Options.Deliveries].
@@ -1679,6 +1724,9 @@ type Inbound struct {
 	// CloudIDs reads a url-named Cloud site's cloud id for the Forge route:
 	// the engine's one reader, shared with the node's passes and setup.
 	CloudIDs webhooks.CloudIDSource
+
+	// Modules answers for the company's modules. See [webhooks.Options.Modules].
+	Modules webhooks.Modules
 }
 
 // mountWebhooks registers the inbound edge.
@@ -1695,10 +1743,12 @@ func (a *App) mountWebhooks(mux httpjson.Router, in Inbound, signIns webhooks.OA
 		AppFlow:    in.AppFlow,
 		Recheck:    in.Recheck,
 		Configured: a.Configured,
+		SettingsAt: in.SettingsAt,
 		Now:        now,
 
 		SlackInstalls: in.SlackInstalls,
 		OAuthSignIns:  signIns,
+		Modules:       in.Modules,
 	})
 	if err != nil {
 		return fmt.Errorf("api: %w", err)
@@ -1824,6 +1874,12 @@ func (a *App) Start(ctx context.Context) {
 	if a.push != nil {
 		a.serve(ctx, a.push.Serve)
 	}
+	if a.issuerChecks != nil {
+		a.serve(ctx, a.issuerChecks.Serve)
+	}
+	if a.issuerWatch != nil {
+		a.serve(ctx, a.issuerWatch.Serve)
+	}
 }
 
 // serve runs a duty's loop until Stop, on every node that serves the API: its
@@ -1856,9 +1912,6 @@ func (a *App) Stop(ctx context.Context) {
 		stop()
 	}
 	a.stream.Stop()
-	if a.operateDrain != nil {
-		a.operateDrain.end()
-	}
 	if closer, ok := a.dictation.(interface{ Close() }); ok {
 		closer.Close()
 	}

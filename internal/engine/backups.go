@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/machine"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/tracing"
 )
@@ -221,6 +222,8 @@ func (e *Engine) backupStatus() *coord.BackupSchedule {
 // test restore is in of one: it says so as often as the store's close does. An upload
 // is cut at once, and at most asks the bucket to forget it.
 func (e *Engine) waitCopies(ctx context.Context) {
+	e.awaitsCopy.Store(true)
+	defer e.awaitsCopy.Store(false)
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
@@ -241,6 +244,32 @@ func (e *Engine) waitCopies(ctx context.Context) {
 					"has ended; a node killed now loses only that")
 		}
 	}
+}
+
+// goneFromLog is [backup.Options.GoneBelow] at now: first on a log that claims identity,
+// and on the usage log what the trim removed or age may have. A trim's row about another
+// stream than the copy's says nothing of either one here: first too.
+func goneFromLog(ctx context.Context, fleet coord.Fleet, stream string, at statelog.FileCursor,
+	first, last uint64, now time.Time) (uint64, error) {
+	for _, domain := range registeredDomains() {
+		if domain.Stream().Name != stream || domain.ClaimsIdentity() {
+			continue
+		}
+		floors := readFloorsOf(ctx, fleet, []string{domain.Name()})
+		row, _, err := floors.row(domain.Name())
+		if err != nil {
+			return 0, fmt.Errorf("read what the trim removed of %s: %w", stream, err)
+		}
+		if ofAnotherStream(row, at.StreamCreatedAt) {
+			return first, nil
+		}
+		gone, err := floors.removed(domain.Name(), at.StreamCreatedAt, last)
+		if err != nil {
+			return 0, err
+		}
+		return gone.GoneBelow(first, at.StoredAt, at.StreamCreatedAt, domain.Stream().MaxAge, now), nil
+	}
+	return first, nil
 }
 
 // backupOptions is the backup service as the engine alone can wire it. Logs is
@@ -280,6 +309,9 @@ func (e *Engine) backupOptions() (backup.Options, error) {
 		Keyring: records,
 		Metrics: e.metrics,
 		Logs:    registeredLogs(),
+		GoneBelow: func(ctx context.Context, stream string, at statelog.FileCursor, first, last uint64) (uint64, error) {
+			return goneFromLog(ctx, e.backends.Fleet, stream, at, first, last, time.Now())
+		},
 		// Empty on a leaf and beside an external cluster, whose streams are
 		// on their members' disks.
 		StreamDir: streamDir,

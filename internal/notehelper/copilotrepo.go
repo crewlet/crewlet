@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/crewlet/crewlet/internal/copilottrust"
 )
 
 // copilotInstructionsDir is the directory below a checkout's root a Copilot
@@ -32,12 +34,14 @@ const copilotPointer = ": its instructions arrive when you first view a file in 
 // checkouts whose launch sets it kept, and of every checkout with one, a name
 // a line; the checkout the attempt starts in, empty for the run's working
 // directory; and the mark, there only where that one's config loads, which the
-// run's script reads.
+// run's script reads, a JSON list, since a path a link leads to may hold a
+// newline: the checkout as its links lead, then the entries of Copilot's
+// config.json the run's extension takes out where that config changes
+// (copilot_servers.mjs).
 const (
 	copilotDirsFile    = "dirs"
 	copilotKeptFile    = "kept"
 	copilotSetsFile    = "sets"
-	copilotStartFile   = "start"
 	copilotTrustedFile = "trusted"
 )
 
@@ -46,7 +50,7 @@ const (
 // static budget had no room for. No checkout's name holds it.
 const copilotNotStarted = "/"
 
-// copilotSet is one checkout's launch set: its section of the home
+// copilotSet is one checkout's launch set: its section of the run's
 // instruction file and the instruction directory Copilot is pointed at, either
 // "" where it has none; start where Copilot reads both itself, as the checkout
 // it starts in, so a launch that keeps the set hands neither.
@@ -184,12 +188,12 @@ func copilotSets(handed []launched, say bool, stderr io.Writer) []copilotSet {
 // started in is no longer handed, so the first firing after a tool hands its
 // skills, which Copilot would have listed itself.
 func copilotStart(state string, handed []launched, kept map[string]bool) (bool, error) {
-	dir, trusted := "", false
+	dir, trusted, held := "", false, []string(nil)
 	at := slices.IndexFunc(handed, func(h launched) bool { return h.Start })
 	if at >= 0 {
 		h := handed[at]
 		if kept[h.Name] {
-			dir, trusted = h.Root, h.Trusted
+			dir, trusted, held = h.Root, h.Trusted, h.Own
 		} else if err := unclaim(state, h.Name); err != nil {
 			return false, err
 		}
@@ -199,11 +203,15 @@ func copilotStart(state string, handed []launched, kept map[string]bool) (bool, 
 		return false, err
 	}
 	if trusted {
-		if err := os.WriteFile(mark, nil, 0o600); err != nil {
+		raw, err := json.Marshal(append([]string{copilottrust.Entry(dir)}, held...))
+		if err != nil {
+			return false, err
+		}
+		if err = os.WriteFile(mark, raw, 0o600); err != nil {
 			return false, err
 		}
 	}
-	return dir != "", os.WriteFile(filepath.Join(state, copilotStartFile), []byte(dir), 0o600)
+	return dir != "", os.WriteFile(filepath.Join(state, startFile), []byte(dir), 0o600)
 }
 
 // unclaim takes name off state's handed checkouts, before the harness starts
@@ -309,7 +317,7 @@ func runCopilotNested(ctx context.Context, f flags, _ io.Reader, stdout, stderr 
 // copilotNestedListing is the checkouts handed as a Copilot firing lists them:
 // each one's skills ([skillsListing]), since Copilot lists no skill copied
 // after its launch (measured, row m8), then what the firing left out, within
-// one firing's bound ([listingBudget.listings], the left out first).
+// one firing's bound ([listingBudget.listings]).
 func copilotNestedListing(handed []handedCheckout, skipped []string) string {
 	skills, left := newListingBudget().listings(handed, skipped)
 	return strings.Join(appendNonEmpty(appendNonEmpty(nil, skills...), left), "\n\n")

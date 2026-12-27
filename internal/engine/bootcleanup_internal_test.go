@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
@@ -167,6 +168,69 @@ func TestAFailedBootStopsEverythingItAlreadyStarted(t *testing.T) {
 			"none: this node told the fleet it was about to publish and never "+
 			"took it back, so a capacity operation has to treat a process "+
 			"that is not running as a possible publisher", len(admissions))
+	}
+}
+
+// ONLY A BOOT THAT FAILS LEAVES ITS NODE OWED BACK. What runs a node may stop it before its engine
+// is there to be told, though it was told to restart: nobody is to wait for that one.
+//
+// Mutation: say nothing of the stop in New's failure path, or say it of every boot that fails.
+func TestABootThatIsStoppedOwesNoReturn(t *testing.T) {
+	t.Parallel()
+	for name, stopped := range map[string]bool{"it fails": false, "it is stopped": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := testBootstrap(t)
+			b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
+			brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
+			SeedStore(t, &b)
+			cfg, err := config.ParseCompany([]byte(nativeCleanupCompany))
+			if err != nil {
+				t.Fatalf("parse the company: %v", err)
+			}
+			back, err := OpenBackends(t.Context(), &b, nil)
+			if err != nil {
+				t.Fatalf("OpenBackends: %v", err)
+			}
+			t.Cleanup(func() { back.Close(context.Background()) })
+			nodeID, err := config.ResolveNodeID(&b, nil)
+			if err != nil {
+				t.Fatalf("resolve the node id: %v", err)
+			}
+			told := ordered(nodeID, "0", coord.AwayRestart)
+			told.State, told.Until = coord.AwayGone, clockHere().DeadlineIn(returnWithin)
+			if _, landed, err := back.Fleet.SetNodesAway(t.Context(), coord.NodesAway{Nodes: []coord.NodeAway{told}}); err != nil || !landed {
+				t.Fatal(landed, err)
+			}
+
+			real, ok := back.Queue.(*jetstream.Queue)
+			if !ok {
+				t.Fatalf("the stream is %T, not the JetStream backend this case needs", back.Queue)
+			}
+			borrowed := *back
+			borrowed.Queue = &servedQueue{Queue: real, served: map[string]int{}, withdrawn: map[string]int{}}
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			opts := Options{Bootstrap: &b, Company: cfg, Backends: &borrowed}
+			if stopped {
+				opts.Recovered = stop // once the node has said that it starts, and long before it has
+			}
+			if _, err := New(ctx, opts); err == nil || errors.Is(err, errRefusedAnswerer) == stopped {
+				t.Fatalf("New = %v, want a boot that ends once it has told the fleet of itself", err)
+			}
+
+			away, err := back.Fleet.NodesAway(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			entry, on := away.Of(nodeID)
+			switch {
+			case stopped && on:
+				t.Errorf("a node that was stopped as it started is on the record: %+v", entry)
+			case !stopped && (!on || entry.State != coord.AwayGone || entry.By != "ada" || !entry.Until.Equal(told.Until)):
+				t.Errorf("the record says %+v (on it: %t), want ada's restart, owed by when it was", entry, on)
+			}
+		})
 	}
 }
 

@@ -59,9 +59,8 @@ has the mechanism):
   ended (where that turn's end said it went on past the session, up to the instant
   the session was kept, with what it did after and how it ended told below, and
   where the turn was then lost; for a lost turn whose end said nothing of going
-  on, through it, the session perhaps not holding the last of what it did); a new
-  message has woken it; what it read above may be stale; skills it loaded were
-  set up anew, so its
+  on, through it, the session perhaps not holding the last of what it did); what
+  it read above may be stale; skills it loaded were set up anew, so its
   [skill guard](tool-skills.md#session-scope--why-per-phase-not-per-turn) starts
   empty.
 - **Which box it is in.** Where the base's turn left its box kept on this node,
@@ -80,8 +79,7 @@ has the mechanism):
 
 A schedule's conversation is told all three in its own words: the block is
 `## How this schedule's earlier fires ended`, and the lead
-`## A new fire of this schedule begins here`, saying the session above is the
-last fire's and the schedule firing again, not a message, woke it
+`## A new fire of this schedule begins here`
 ([Schedules](#schedules)).
 
 **No reply text.** The turn's own reply is in the session that continues it; a

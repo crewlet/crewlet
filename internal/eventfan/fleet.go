@@ -294,6 +294,9 @@ func gather[T any](ctx context.Context, f *Fleet, q Question, params any, ids []
 				delete(unheard, node)
 				return rosterErr != nil || len(unheard) > 0
 			})
+			if errors.Is(err, queue.ErrNobodyServes) {
+				err = nil // The fleet was asked, and no peer was there: each is named silent.
+			}
 			replies <- scattered{got, err}
 		}()
 	}

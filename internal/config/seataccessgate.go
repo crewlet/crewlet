@@ -14,8 +14,11 @@ import (
 // written before the migration closes the gate again: that document's seats
 // say nothing per seat, and read as off they would have every account turned
 // off.
+//
+// A CONNECTED MODULE HAS NOTHING TO MIGRATE: its agents never were anywhere but
+// in their own blocks.
 func (c *Company) SeatAccessMigratedFor(kind string) bool {
-	return c != nil && slices.Contains(c.SeatAccessMigrated, kind)
+	return c != nil && (c.connects(kind) || slices.Contains(c.SeatAccessMigrated, kind))
 }
 
 // RefuseEngineWritten is the refusal of a write, by anybody but the engine,
@@ -49,7 +52,7 @@ func pluralAre(n int) string {
 // SeatAccessConnected reports whether the company connects kind's integration
 // at all, which is the only place its seats' access means anything: Jira or
 // Confluence for atlassian, and the integration's own block for every other
-// kind.
+// kind, a connected module's among them.
 func (c *Company) SeatAccessConnected(kind string) bool {
 	if c == nil {
 		return false
@@ -81,7 +84,7 @@ func (c *Company) SeatAccessConnected(kind string) bool {
 	case "ssh":
 		return in.SSH != nil
 	}
-	return isGrowthSeat(kind) && in.growthBlock(kind) != nil
+	return c.connects(kind) || isGrowthSeat(kind) && in.growthBlock(kind) != nil
 }
 
 // SeatAccessPending reports an integration the company connects whose seats

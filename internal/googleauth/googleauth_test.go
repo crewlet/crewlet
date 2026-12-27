@@ -180,6 +180,25 @@ func TestAReadWaitsOutARateLimitAndAWriteDoesNot(t *testing.T) {
 	}
 }
 
+// A SEAT'S TOKEN WITH NO EXPIRY TO COME IS AN ANSWER NOT READ: it's handed to nobody,
+// and the next ask is Google's to answer.
+//
+// Mutation: take what Google answered whatever its expiry.
+func TestATokenWithNoExpiryToComeIsNotTaken(t *testing.T) {
+	t.Parallel()
+	f, conn := newFake(t)
+	ahead := time.Hour // of Google's clock, so that a token's hour is just over
+	issuer := &googleauth.SeatIssuer{Now: func() time.Time { return f.clock.now().Add(ahead) }}
+	got, err := issuer.Token(t.Context(), conn, seatAccount, []string{analytics}, time.Minute)
+	if got.Token != "" || !errors.Is(err, googleauth.ErrUnread) {
+		t.Errorf("Token = a token: %v, %v; want none, as an answer not read", got.Token != "", err)
+	}
+	ahead = 0
+	if _, err = issuer.Token(t.Context(), conn, seatAccount, []string{analytics}, time.Minute); err != nil {
+		t.Errorf("the next ask = %v, want a token", err)
+	}
+}
+
 // A CALLER'S OWN MISTAKE IS NOT HELD AS GOOGLE'S REFUSAL: a token asked for
 // with no scope is answered at once, Google is asked nothing, and the next
 // proper ask is minted rather than handed a held refusal.

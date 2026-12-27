@@ -3,16 +3,19 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/crewlet/crewlet/internal/assistant"
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/atlas/collect"
+	"github.com/crewlet/crewlet/internal/atlasdomain"
 	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/check/reads"
 	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -60,7 +63,31 @@ func (e *Engine) checkReadDeps() reads.Deps {
 			play = gp
 		}
 	}
-	return reads.Deps{GooglePlay: play, Atlas: e.checkAtlas}
+	return reads.Deps{GooglePlay: play, Atlas: e.checkAtlas, Connections: e.connectionChecks}
+}
+
+// connectionChecks is what each of the company's connections lets a check look
+// at, with what each has on the atlas. One this node can't use now has none, as a
+// built-in one that is not set up has none.
+func (e *Engine) connectionChecks(on map[string]connection.OnAtlas) map[string]connection.Checks {
+	out := map[string]connection.Checks{}
+	for name := range e.connectedModules() {
+		c, err := e.connection(name)
+		if err != nil {
+			log.Warn("connection_checks_unread", "connection", name, "error", err.Error())
+			continue
+		}
+		if len(c.Module.Checks) == 0 {
+			continue
+		}
+		by, err := e.moduleSender(c)
+		if err != nil {
+			log.Warn("connection_checks_unread", "connection", name, "error", err.Error())
+			continue
+		}
+		out[name] = c.Checks(by.caller, by.asker, e.LookupSecret, on[name])
+	}
+	return out
 }
 
 // checkAtlas is what this node's atlas copy holds of the company's targets,
@@ -84,7 +111,47 @@ func (e *Engine) checkAtlas(ctx context.Context) (reads.AtlasValues, error) {
 			}
 		}
 	}
-	return out, nil
+	return out, e.connectionTargets(ctx, reader, &out)
+}
+
+// connectionTargets adds what each connection's own claims say it has, and the
+// names among them that are the company's because its vendor says so.
+func (e *Engine) connectionTargets(ctx context.Context, reader atlasLive, out *reads.AtlasValues) error {
+	for name := range e.connectedModules() {
+		c, err := e.connection(name)
+		if err != nil || len(c.Module.Atlas.Parts) == 0 {
+			continue // [Engine.connectionChecks] says why there are none
+		}
+		live, err := reader.LiveOf(ctx, atlas.IntegrationSource(name), statelog.Freshness{Level: statelog.ReadStale})
+		if err != nil {
+			return fmt.Errorf("engine: read %s's atlas claims: %w", name, err)
+		}
+		on := connection.OnAtlas{}
+		for _, claim := range live.Claims {
+			r := claim.Subject
+			if claim.Denied || claim.Facet.Kind != atlas.FacetExists {
+				continue
+			}
+			on[r.Kind] = append(on[r.Kind], c.Module.Called(r))
+			switch {
+			case !slices.Contains(c.Module.Atlas.Owns, r.Kind):
+			case r.Kind == atlas.KindDomain:
+				out.Domains = append(out.Domains, r.Key)
+			case r.Kind == atlas.KindHostname:
+				out.Addresses = append(out.Addresses, r.Key)
+			}
+		}
+		if out.Connections == nil {
+			out.Connections = map[string]connection.OnAtlas{}
+		}
+		out.Connections[name] = on
+	}
+	return nil
+}
+
+// atlasLive reads one voice's live claims off this node's copy of the atlas.
+type atlasLive interface {
+	LiveOf(ctx context.Context, src atlas.Source, fresh statelog.Freshness) (atlasdomain.Live, error)
 }
 
 // datadogMonitorKey is the key namespace of a Datadog monitor's entry.

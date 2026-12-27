@@ -721,6 +721,10 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 	// says so as a condition a node past the re-anchor clears, never a
 	// fault, writing nothing. Mutation: drop the mapping in Readmissible and
 	// this fails.
+	//
+	// NO HEARTBEAT OF THIS NODE'S JUDGES THAT ROW: it counts an evicted node whose
+	// row has moved on since, and would stop applying the log until it rejoined.
+	holdHeartbeat(t, s)
 	reportIn(at.Generation+1, 1)
 	before := end()
 	_, behindErr := gate.Readmit(t.Context(), readmit)
@@ -760,6 +764,18 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 		if len(rows) != 1 || rows[0].NodeID != away || !rows[0].Back {
 			t.Fatalf("%s's evictions = %+v, want %s readmitted", r.domain.Name(), rows, away)
 		}
+	}
+
+	// A FLOOR OF A LATER GENERATION THAN ANY ON THE LOG, whose record the trim took, says the same as
+	// the row of a node that stands there. Mutation: take it for a read that failed.
+	if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: running.domain.Name(),
+		Generation: at.Generation + 1, TrimTo: 1, Floor: 1, At: time.Now().UTC(), By: "peer",
+		RemovedFrom: running.runner.StreamCreatedAt()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Readmissible(t.Context(), away); !errors.As(err, &unjudged) || !unjudged.Behind ||
+		!errors.Is(err, statelog.ErrFloorAhead) {
+		t.Fatalf("beside a floor of generation %d a readmission is %v, want it unjudged as behind", at.Generation+1, err)
 	}
 }
 

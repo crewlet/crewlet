@@ -33,7 +33,7 @@ func (vendor) BoxDefaults(c *config.Company, role *config.Role) seataccess.BoxSe
 	}
 	token := "${" + SeatVar(handle, FieldAppToken) + "}"
 	return seataccess.BoxSet{
-		Credentials: map[string]string{BoxTokenEnv: token},
-		Files:       []seataccess.BoxFile{{Path: BoxTokenFile, Ref: token, Rewritten: true}},
+		Credentials: map[string]seataccess.BoxValue{BoxTokenEnv: seataccess.BoxRef(token)},
+		Files:       []seataccess.BoxFile{{Path: BoxTokenFile, Content: seataccess.BoxContent(token), Rewritten: true}},
 	}
 }

@@ -50,8 +50,8 @@ func longestMarker() int {
 // as many again while trimmed; a claim ([claimsBound]); the early windows,
 // [earlyWindows] at 32 in each of two lists and at 16 in the list of what was
 // written at each; and the room for the edits the claims stages hand on
-// ([handedEdits]).
-func streamBound() (text, entries int) {
+// ([handedEdits]). Summed once: a node's memory lines ask at every memory.
+var streamBound = sync.OnceValues(func() (text, entries int) {
 	table := len(rules())
 	tracking := claimSources()
 	keys := keysBytes
@@ -62,7 +62,7 @@ func streamBound() (text, entries int) {
 	entries = tracking*streamWindow()*edit/15 + 2*2*16*((stageReach+8)/6+1) + claims + 2*32*earlyWindows + 16*earlyWindows +
 		edit*handedEdits()
 	return text, entries
-}
+})
 
 // claimsMost is the most bytes of claims the keys' stage holds
 // ([keyStage.admit]), and claimsCap what it reads, which a test lowers.

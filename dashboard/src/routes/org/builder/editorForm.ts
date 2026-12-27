@@ -112,8 +112,6 @@ export interface SeatForm {
   /** The seat's `code.access`: its tier on Gitlet; "" for unset (read only). */
   readonly codeAccess: string;
   readonly githubRepos: readonly string[];
-  /** The seat's own GitLab access level override; "" for the company default. */
-  readonly accessLevel: string;
   /**
    * The tracker project the seat writes in (`project`): a vendor-neutral key,
    * on the seat — and the one it owns when the seat sits at the root.
@@ -225,11 +223,7 @@ export function budgetForm(budget: unknown): BudgetForm {
 }
 
 /** A seat's form; `served` is the running seat's look, for a part its author left out. */
-export function seatForm(
-  data: ConfigRole,
-  accessLevel: string,
-  served: AgentAvatar | null | undefined,
-): SeatForm {
+export function seatForm(data: ConfigRole, served: AgentAvatar | null | undefined): SeatForm {
   const contact = isRecord(data.contact) ? data.contact : {};
   return {
     name: text(data.name),
@@ -251,7 +245,6 @@ export function seatForm(
     schedules: scheduleToggles(data),
     codeAccess: text(getPath(data, ["code", "access"])),
     githubRepos: strings(getPath(data, ["integrations", "github", "repos"])),
-    accessLevel,
     project: text(data.project),
     space: text(data.space),
     phaseModels: Object.fromEntries(
@@ -586,15 +579,7 @@ export function seatParts(
     ),
     ...textPart(["sandbox", "concurrency"], initial.concurrency, form.concurrency, line),
   ];
-  const levelChanged = form.accessLevel !== initial.accessLevel;
-  if (set.length > 0 || levelChanged) {
-    parts.push({
-      type: "updateSeat",
-      target: key,
-      set,
-      ...(levelChanged ? { accessLevel: form.accessLevel === "" ? null : form.accessLevel } : {}),
-    });
-  }
+  if (set.length > 0) parts.push({ type: "updateSeat", target: key, set });
   if (!jsonEqual(initial.manages, form.manages)) {
     parts.push({ type: "setManages", target: key, manages: [...form.manages] });
   }

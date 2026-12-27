@@ -30,10 +30,6 @@ import (
 // (CODEX-MEASURE §16.4).
 const codexChargeBytes sandbox.Charge = 4
 
-// codexCountRead reports whether release is one whose count rule this build
-// read: a SET, never a range, as each harness's is ([openCodeCountRead]).
-func codexCountRead(release string) bool { return release == codexCarryRelease }
-
 // codexCounting is one walk's account of a rollout for the count, what it rests
 // on and the meter's figure ([codexCounting.line]).
 type codexCounting struct {
@@ -369,7 +365,7 @@ var errCodexArchive = errors.New("executor: the archive holds no one Codex rollo
 // or holds no one rollout, has no figure and an unread count.
 func codexMeter(ctx context.Context, r io.Reader, release string, summary *summaryRead) (meterReading, error) {
 	var marks countMarks
-	if !codexCountRead(release) {
+	if !codexReads(release) {
 		marks = marks.with(sandbox.CountRelease)
 	}
 	var c codexCounting
@@ -463,22 +459,22 @@ var _ mainThreadHarness = Codex{}
 // readMainThread is Codex's read of ask's session in box: the archive the
 // job's script packed as the job ended ([codexCapture]), walked once for the
 // count, the estimate and the newest summary ([codexMeter]), cheapest check
-// first: a release whose rule was not read is [sandbox.CountRelease], and
-// one whose summary was not read [summaryReleaseWhy], with no read; an
+// first: a release below the floor, or none ([codexReads]), is
+// [sandbox.CountRelease], and its summary unread, with no read; an
 // archive the box holds none of is [sandbox.CountUnread].
 func (Codex) readMainThread(ctx context.Context, box sandbox.Sandbox, paths Paths,
 	ask sandbox.MainThreadAsk) sandbox.MainThreadReading {
 
 	var reading sandbox.MainThreadReading
-	counts := (ask.Count || ask.Next) && codexCountRead(ask.Release)
-	if ask.Count && !codexCountRead(ask.Release) {
+	counts := (ask.Count || ask.Next) && codexReads(ask.Release)
+	if ask.Count && !codexReads(ask.Release) {
 		reading.Count = &sandbox.ResumedCount{Mark: sandbox.CountRelease}
 	}
 	var large passBudget
 	defer large.release()
 	var summary *summaryRead
 	if ask.Summary {
-		if why := summaryReleaseWhy(ask.Release, codexCarryRelease); why != "" {
+		if why := codexSummaryWhy(ask.Release); why != "" {
 			reading.Summary = summaryUnread(why)
 		} else {
 			summary = &summaryRead{claim: newSummaryClaim(ctx, &large)}

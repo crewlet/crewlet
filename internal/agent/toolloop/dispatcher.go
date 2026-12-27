@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -239,6 +240,15 @@ type run struct {
 	ctx context.Context
 }
 
+// own is the backend's tool of that name on this run ([llm.ServeOptions.Own]).
+func (r *run) own(name string) (llm.BackendTool, bool) {
+	i := slices.IndexFunc(r.opts.Own, func(t llm.BackendTool) bool { return t.Def.Name == name })
+	if i < 0 {
+		return llm.BackendTool{}, false
+	}
+	return r.opts.Own[i], true
+}
+
 // over reports whether the run has been released.
 func (r *run) over() bool {
 	select {
@@ -265,7 +275,14 @@ type runCalls struct {
 
 var _ toolsession.Dispatcher = (*runCalls)(nil)
 
-func (v *runCalls) Offered() []toolsession.Tool { return v.d.Offered() }
+// Offered is the phase's tools and the backend's own for this run.
+func (v *runCalls) Offered() []toolsession.Tool {
+	out := v.d.Offered()
+	for _, own := range v.r.opts.Own {
+		out = append(out, toolsession.Tool{Def: own.Def, Annotations: mcp.Annotations{ReadOnly: mcp.Yes}})
+	}
+	return out
+}
 
 // Call decides and runs one call the run's harness made — see [dispatcher.call].
 func (v *runCalls) Call(in toolsession.Call) toolsession.Result { return v.d.call(v.r, in) }
@@ -410,6 +427,18 @@ func (d *dispatcher) Serve(ctx context.Context, opts llm.ServeOptions) (_ llm.Se
 	if title == "" {
 		title = d.cfg.Surface.Phase()
 	}
+	// THE PHASE'S TOOL STANDS where the backend's has its name: a company's own
+	// tool server may offer one, and two under one name are neither's.
+	opts.Own = slices.DeleteFunc(slices.Clone(opts.Own), func(own llm.BackendTool) bool {
+		d.mu.Lock()
+		taken := d.offeredLocked(own.Def.Name)
+		d.mu.Unlock()
+		if taken {
+			log.InfoContext(ctx, "backend_tool_left_out", "phase", d.cfg.Surface.Phase(), "tool", own.Def.Name,
+				"reason", "the phase offers a tool of that name")
+		}
+		return taken
+	})
 	r := &run{opts: opts, start: d.now(), released: make(chan struct{}), ctx: ctx}
 	// THE RUN'S CONTEXT for its connection, which is the run's as much as its
 	// calls are; no call runs under it — see [callContext].
@@ -511,7 +540,7 @@ func (d *dispatcher) expectLocked(t *observedTurn) {
 	t.joined = make([]bool, len(t.calls))
 	t.expect = make([]bool, len(t.calls))
 	for i, c := range t.calls {
-		t.expect[i] = c.Host && d.offeredLocked(c.Name)
+		t.expect[i] = c.Host && (d.offeredLocked(c.Name) || d.ownLocked(c.Name))
 	}
 }
 
@@ -680,6 +709,18 @@ func (d *dispatcher) offeredLocked(name string) bool {
 	return ok
 }
 
+// ownLocked reports whether the loop's current run was offered name by its
+// backend. A run before it on another backend may have been, and a call that
+// names the tool from the history never arrives.
+func (d *dispatcher) ownLocked(name string) bool {
+	r := d.currentRunLocked()
+	if r == nil {
+		return false
+	}
+	_, own := r.own(name)
+	return own
+}
+
 // call decides and runs one call r's harness made.
 //
 // The MCP request's context is not this call's, and the session does not hand
@@ -774,7 +815,14 @@ func (d *dispatcher) admit(r *run, in toolsession.Call) (*callRec, string) {
 		// order this exists to remove. So a call refused below is in the log
 		// too; that can only raise a later count, and a raised count is a
 		// fresh operation rather than a write collapsed onto another.
-		c.exec = d.cfg.Surface.Admit(c.name, c.args)
+		if own, ok := r.own(c.name); ok {
+			c.exec = func(ctx context.Context, call llm.ToolCall) (ToolResult, error) {
+				out, cause := own.Run(ctx, d.cfg.Boundary, call.Arguments)
+				return ToolResult{Output: out, Failed: cause != nil, Cause: cause}, nil
+			}
+		} else {
+			c.exec = d.cfg.Surface.Admit(c.name, c.args)
+		}
 	}
 	c.id = callIDFromMeta(in.Meta, c.run)
 	d.placeLocked(c)
@@ -846,7 +894,7 @@ func (d *dispatcher) admit(r *run, in toolsession.Call) (*callRec, string) {
 	if c.asked != "" && c.asked != c.name {
 		return refuse(mcp.RefusalNotFound, rewritten(c.asked, c.name))
 	}
-	if !d.offeredLocked(c.name) {
+	if _, own := r.own(c.name); !own && !d.offeredLocked(c.name) {
 		return refuse(mcp.RefusalNotFound, notOffered(c.name))
 	}
 	if c.argsErr != "" {

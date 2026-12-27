@@ -17,6 +17,8 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // WHO A CREDENTIAL'S NAME STANDS FOR is what a request through the credential
@@ -37,16 +39,17 @@ type standings struct {
 	live  bool
 	err   error
 	asked []string
-	// on is the fleet time each ask judged the standing on.
-	on []fleettime.Clock
+	// expires is the session's absolute deadline, none where it is zero, and
+	// vouch how far the rows are vouched for.
+	expires fleettime.Deadline
+	vouch   iamdomain.Vouch
 }
 
-func (s *standings) SessionStanding(_ context.Context, lineage string, fleet fleettime.Clock) (string, bool, error) {
+func (s *standings) SessionStanding(_ context.Context, lineage string) (iamdomain.HeldSession, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.asked = append(s.asked, lineage)
-	s.on = append(s.on, fleet)
-	return s.owner, s.live, s.err
+	return iamdomain.HeldSession{Owner: s.owner, Superseded: !s.live, ExpiresAt: s.expires, Vouch: s.vouch}, s.err
 }
 
 func lineages(t *testing.T, g *auth.Guard, s auth.SessionStandings) *auth.Lineages {
@@ -152,6 +155,34 @@ func TestATokensExchangedSessionStandsForTheToken(t *testing.T) {
 	if _, how := lineages(t, g, &standings{owner: iam.TokenLogin("gone"), live: true}).
 		Principal(t.Context(), name); how != iam.Anonymous {
 		t.Errorf("a session exchanged from an entry this node no longer holds resolved %v", how)
+	}
+}
+
+// A NAMED SESSION IS AS FRESH AS ITS COOKIE, whoever it stands for: rows past
+// the stall grace, or beside a record this node could not read, resolve nobody,
+// and answer unknown rather than over. A session exchanged from a Tier A token
+// has no table after the standing to say so. Mutation: drop either fact from
+// Lineages.session and the token's case resolves.
+func TestASessionsNameIsHeldToItsCookiesFreshness(t *testing.T) {
+	t.Parallel()
+	for vouched, tc := range map[string]struct {
+		vouch iamdomain.Vouch
+		want  iam.Resolution
+	}{
+		"at the grace":              {iamdomain.Vouch{Lag: statelog.StallGrace}, iam.Resolved},
+		"past the grace":            {iamdomain.Vouch{Lag: statelog.StallGrace + time.Second}, iam.Unknown},
+		"beside an unread record":   {iamdomain.Vouch{Deferred: true}, iam.Unknown},
+		"current, and nothing owed": {iamdomain.Vouch{}, iam.Resolved},
+	} {
+		for _, owner := range []string{sessionPerson, iam.TokenLogin("ci")} {
+			s := newSignedIn(t)
+			s.dir.identity.Lag, s.dir.identity.Deferred = tc.vouch.Lag, tc.vouch.Deferred
+			g := s.guard()
+			st := &standings{owner: owner, live: true, vouch: tc.vouch}
+			if _, how := lineages(t, g, st).Principal(t.Context(), iam.SessionName(s.lineage.String())); how != tc.want {
+				t.Errorf("%s's session on rows %s resolved %v, want %v", owner, vouched, how, tc.want)
+			}
+		}
 	}
 }
 
@@ -319,7 +350,7 @@ func TestARendersNameStandsForNobodyOnTheOrigin(t *testing.T) {
 // name as ended (ADR-0203).
 //
 // Mutation: judge the standing on the node's own clock, or at the latest, and
-// it is asked at the wrong instant.
+// the session that has a moment left is over.
 func TestASessionsStandingIsJudgedAtTheFleetsEarliest(t *testing.T) {
 	t.Parallel()
 	s := newSignedIn(t)
@@ -335,15 +366,17 @@ func TestASessionsStandingIsJudgedAtTheFleetsEarliest(t *testing.T) {
 	s.signer = signer
 	g := s.guard()
 	s.at = fleet.Add(50 * time.Minute)
-	st := &standings{owner: sessionPerson, live: true}
-	if _, how := lineages(t, g, st).Principal(t.Context(), iam.SessionName(s.lineage.String())); how != iam.Resolved {
-		t.Fatalf("a live session's name resolved %v", how)
-	}
-	if len(st.on) != 1 {
-		t.Fatalf("the standing was asked %d times, want once", len(st.on))
-	}
-	if judged := st.on[0]; fleettime.StoredDeadline(fleet.Add(time.Nanosecond)).Passed(judged) ||
-		!fleettime.StoredDeadline(fleet).Passed(judged) {
-		t.Errorf("the standing was not judged at the fleet's earliest, %s", fleet)
+	for _, tc := range []struct {
+		ends time.Time
+		want iam.Resolution
+	}{
+		{fleet.Add(time.Nanosecond), iam.Resolved},
+		{fleet, iam.Anonymous},
+	} {
+		st := &standings{owner: sessionPerson, live: true, expires: fleettime.StoredDeadline(tc.ends)}
+		if _, how := lineages(t, g, st).Principal(t.Context(), iam.SessionName(s.lineage.String())); how != tc.want {
+			t.Errorf("a session ending at %s, the fleet's earliest being %s, resolved %v, want %v",
+				tc.ends, fleet, how, tc.want)
+		}
 	}
 }

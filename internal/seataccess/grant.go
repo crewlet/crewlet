@@ -80,8 +80,8 @@ func holdsPastLead(g Grant, c fleettime.Clock) bool {
 
 // DesiredAt is [DesiredOf] as a plan reads it on c: its grants only the live
 // ones.
-func DesiredAt(role *config.Role, lane Lane, c fleettime.Clock) (Desired, bool) {
-	d, ok := DesiredOf(role, lane)
+func DesiredAt(company *config.Company, role *config.Role, lane Lane, c fleettime.Clock) (Desired, bool) {
+	d, ok := DesiredOf(company, role, lane)
 	d.Grants = LiveGrants(d.Grants, c)
 	return d, ok
 }
@@ -96,7 +96,7 @@ func NextExpiry(company *config.Company, kind integration.Kind, c fleettime.Cloc
 	found := false
 	for _, seat := range SeatsOf(company) {
 		for _, lane := range LanesOf(kind) {
-			d, ok := DesiredOf(seat.Role, lane)
+			d, ok := DesiredOf(company, seat.Role, lane)
 			if !ok || !d.Enabled {
 				continue
 			}
@@ -419,17 +419,16 @@ type GrantChange struct {
 	Added, Removed []Grant
 }
 
-// GrantLanes is every lane a registered vendor takes grants on
-// ([LaneSpec.Grants]), in reading order: what an agent may ask a grant on.
-func GrantLanes() []Lane {
+// GrantLanes is every lane that takes grants ([LaneSpec.Grants]), in reading order:
+// what an agent of c's may ask a grant on. The engine's own come first, whether c is
+// connected to them or not, then c's connections.
+func GrantLanes(c *config.Company) []Lane {
 	var out []Lane
-	for _, lane := range Lanes() {
-		v, ok := Lookup(lane.Kind())
-		if !ok {
-			continue
-		}
-		if spec, ok := v.Catalog().Lane(lane); ok && spec.Grants {
-			out = append(out, lane)
+	for _, v := range VendorsOf(c) {
+		for _, spec := range v.Catalog().Lanes {
+			if spec.Grants {
+				out = append(out, spec.Lane)
+			}
 		}
 	}
 	return out

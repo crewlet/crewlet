@@ -297,8 +297,6 @@ func TestAResumeIsAdmittedPastTheQuestionRate(t *testing.T) {
 		evals.Say("It now says Save."))
 	f := assistanttest.NewRig(t, evals.RigOptions{
 		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.ReadScreenTool)}, Rounds: rounds})
-	// A TITLED CONVERSATION asks the model for no title, which would take a round.
-	f.Store.Seed(f.Person.ID, f.Conversation, "Setup")
 	for i := range assistant.TurnBurst - 1 {
 		accepted, err := f.Ask("earlier-"+strconv.Itoa(i), "Anything new?", nil)
 		if err != nil {

@@ -44,6 +44,9 @@ type Account struct {
 	// Name is the vendor's own name for it, for a person to find it there.
 	Name string `json:"name,omitempty"`
 
+	// Also are other ids the vendor's events name it by.
+	Also []string `json:"also,omitempty"`
+
 	// CreatedAt is when the engine created it, and CreatedByPass the sync
 	// that did, for an audit to find the run.
 	CreatedAt     time.Time `json:"created_at"`
@@ -141,6 +144,11 @@ type Record struct {
 
 	// Account is the ledger row; nil where no account exists.
 	Account *Account `json:"account,omitempty"`
+
+	// Tried is when a create went out whose end nobody knows, zero where every
+	// one was answered ([Catalog.Looks]). It is written BEFORE the vendor is asked,
+	// so it stands after a node that died, and until the vendor was read again.
+	Tried time.Time `json:"tried,omitzero"`
 
 	// Credential is the seat's sealed credential for this kind; nil where
 	// nothing is sealed.

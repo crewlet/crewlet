@@ -90,6 +90,9 @@ type fakeStateLog struct {
 	// view is the case the status reports, beside the generation above.
 	view engine.ReanchorView
 
+	// within is how long the last status was given to count.
+	within time.Duration
+
 	// reanchored is the last reanchor asked for, and plan what it answers.
 	reanchored engine.ReanchorRequest
 	plan       statelog.ReanchorPlan
@@ -99,11 +102,12 @@ type fakeStateLog struct {
 	gestureErr error
 }
 
-func (f *fakeStateLog) ReanchorStatus(_ context.Context, stream string) (
+func (f *fakeStateLog) ReanchorStatusWithin(_ context.Context, stream string, within time.Duration) (
 	engine.ReanchorView, error) {
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.within = within
 	generation, err := f.generationOf(stream)
 	if err != nil {
 		return engine.ReanchorView{}, err
@@ -1567,17 +1571,122 @@ func TestARestoredReanchorThatWouldDiscardSaysSoAndDiscardsOnlyOnTheWord(t *test
 			t.Errorf("%s answered %d: %v, want the records that are gone", method, code, body)
 		}
 	}
-	if body["given_up"] != nil {
-		t.Errorf("a reanchor past nobody names %v as gone past", body["given_up"])
+	if body["given_up"] != nil || body["void_of_evicted"] != nil || body["opener_gone"] != nil {
+		t.Errorf("a reanchor past nobody names %v as gone past, %v records of evicted nodes and generation %v without its opener",
+			body["given_up"], body["void_of_evicted"], body["opener_gone"])
 	}
 
 	// WHOM THE FORCE FLAG WENT PAST is said too: it can be another than the refusal named.
-	node.plan.GivenUp = []statelog.GivenUp{{Node: "node-c", Generation: 3, Seq: 12}}
+	// So is how much evicted nodes had written in the generations it skipped.
+	node.plan.GivenUp, node.plan.VoidOfEvicted = []statelog.GivenUp{{Node: "node-c", Generation: 3, Seq: 12}}, 7
+	node.plan.OpenerGone = 2
 	_, body = call(http.MethodPost, "/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG"+
 		"&confirm=2023-11-14T22:13:20Z&force=true")
 	past, _ := body["given_up"].([]any)
 	if len(past) != 1 || past[0].(map[string]any)["node"] != "node-c" {
 		t.Errorf("a forced reanchor answers %v, want node-c named as gone past", body)
+	}
+	if body["void_of_evicted"] != float64(7) {
+		t.Errorf("a reanchor that skipped 7 records of evicted nodes answers %v", body)
+	}
+	if body["opener_gone"] != float64(2) {
+		t.Errorf("a reanchor that gave up a generation whose opening record is trimmed answers %v, want its number", body)
+	}
+}
+
+// A REANCHOR THAT OPENS THE NEXT GENERATION OVER THE OPEN ONE NAMES BOTH, and whose rows may
+// still hold what is lost by it. One that goes on in the open generation says neither.
+//
+// Mutations: leave out the holders, or what was lost; name the generation its rows came from in both; leave out who
+// is evicted there, or why it opened another where nothing was lost.
+func TestAReanchorOverAnOpenGenerationNamesItAndItsHolders(t *testing.T) {
+	t.Parallel()
+	node := &fakeStateLog{generations: map[string]uint32{"CREWLET_TRACKER_LOG": 1}}
+	a := ackApp(t, &fakeBackupRegister{}, node)
+	reanchor := func(plan statelog.ReanchorPlan) map[string]any {
+		t.Helper()
+		node.plan = plan
+		req := httptest.NewRequest(http.MethodPost, "/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG"+
+			"&confirm=2023-11-14T22:13:20Z&force=true", nil)
+		req.Header.Set("Authorization", "Bearer secret")
+		rec := httptest.NewRecorder()
+		a.ServeHTTP(rec, req)
+		var body map[string]any
+		if err := json.NewDecoder(rec.Result().Body).Decode(&body); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("the reanchor answered %d (%v)", rec.Code, err)
+		}
+		return body
+	}
+	plan := statelog.ReanchorPlan{Generation: 3, From: 2, Case: statelog.ReanchorReplaced, Opens: true,
+		Holders: []string{"node-b", "node-c"},
+		Lost:    statelog.HeldRecords{{StreamCreatedAt: time.Unix(1_700_000_000, 0).UTC(), Generation: 1, Seq: 40}},
+		Gone:    &statelog.GoneRecords{From: 3, To: 9}}
+	body := reanchor(plan)
+	lost, _ := body["lost"].([]any)
+	if gone, _ := body["gone"].(map[string]any); len(lost) != 1 ||
+		lost[0].(map[string]any)["seq"] != float64(40) || gone["to"] != float64(9) {
+		t.Errorf("it answers %v, want record 40 as lost and 3 to 9 as gone", body)
+	}
+	holders, _ := body["holders"].([]any)
+	if body["over"] != float64(2) || !slices.Equal(holders, []any{"node-b", "node-c"}) {
+		t.Errorf("it answers %v, want generation 2 and both its nodes named", body)
+	}
+	if body["holds_more"] != nil || body["evicted"] != nil {
+		t.Errorf("it answers %v, where something was lost and nobody is kept out", body)
+	}
+	if plan.HoldsMore = true; reanchor(plan)["holds_more"] != true {
+		t.Errorf("one that opened it because these rows hold more doesn't say so")
+	}
+	// WHO IS KEPT OUT of the one it goes on in is said there, never found out from an alarm.
+	plan = statelog.ReanchorPlan{Generation: 2, Case: statelog.ReanchorReplaced,
+		Evicted: []statelog.EvictedThere{{Node: "node-b", By: "node-a", Seq: 7}}}
+	body = reanchor(plan)
+	out, _ := body["evicted"].([]any)
+	if body["over"] != nil || body["holders"] != nil || len(out) != 1 ||
+		!maps.Equal(out[0].(map[string]any), map[string]any{"node": "node-b", "by": "node-a", "seq": float64(7)}) {
+		t.Errorf("one that opens nothing answers %v, want node-b named as kept out by node-a", body)
+	}
+}
+
+// A STATUS ANSWERS IN ITS TEN SECONDS and says when it didn't count to the end; only a caller
+// that asks for the whole waits for it. A record the node can't open is no blip: the answer
+// names it and what to do, and offers no retry.
+//
+// Mutations: count without a limit; drop `uncounted`; answer the record as an unreadable stream;
+// say that nothing is to be re-anchored where not even the case is known.
+func TestAReanchorStatusSaysWhatItCouldNotCount(t *testing.T) {
+	t.Parallel()
+	node := &fakeStateLog{generations: map[string]uint32{"CREWLET_TRACKER_LOG": 1}}
+	node.view.Uncounted = "the time was up"
+	a := ackApp(t, &fakeBackupRegister{}, node)
+	get := func(query string) (int, http.Header, map[string]any) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG"+query, nil)
+		req.Header.Set("Authorization", "Bearer secret")
+		rec := httptest.NewRecorder()
+		a.ServeHTTP(rec, req)
+		var body map[string]any
+		_ = json.NewDecoder(rec.Result().Body).Decode(&body)
+		return rec.Code, rec.Header(), body
+	}
+	if code, _, body := get(""); code != http.StatusOK || body["uncounted"] != "the time was up" ||
+		node.within <= 0 || node.within >= 10*time.Second {
+		t.Errorf("the status answers %d: %v after counting for %v at most, want it to say so within its ten seconds",
+			code, body, node.within)
+	} else if _, nothing := body["nothing_to_reanchor"]; nothing || body["case"] != nil {
+		t.Errorf("a status that ran out of time before it knew the case answers %v, want neither a case nor that "+
+			"nothing is to be done", body)
+	}
+	node.view.Uncounted = ""
+	if code, _, body := get("&whole=true"); code != http.StatusOK || node.within != 0 || body["uncounted"] != nil {
+		t.Errorf("whole=true answers %d: %v after counting for %v at most, want no limit", code, body, node.within)
+	}
+	node.unreadable = &statelog.Telling{Say: "the record at 7 is signed under the key \"k2\"",
+		Err: &statelog.UnopenedRecord{Seq: 7, KeyID: "k2", Err: statelog.ErrRecordUnverified}}
+	code, header, body := get("")
+	if code != http.StatusConflict || body["error"] != "reanchor_refused" || header.Get("Retry-After") != "" ||
+		!strings.Contains(fmt.Sprint(body["detail"]), `record at 7 is signed under the key "k2"`) {
+		t.Errorf("over a record it can't open the status answers %d: %v, want the record, its key and no retry", code, body)
 	}
 }
 

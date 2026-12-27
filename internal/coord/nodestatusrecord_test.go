@@ -39,7 +39,7 @@ func recorded(t *testing.T, r coord.NodeStatusRecord) coord.NodeStatusRecord {
 // wireOf is r as a peer's decoder first meets it: its own row's JSON object,
 // with every other row's object beside it as a part of its own, "mcp" and
 // "models" each a list of their rows (their name under "server" and "key", as
-// their key files it), "growth", "machine", "box_pods" and "errors".
+// their key files it), "growth", "machine", "box_pods", "errors" and "alarms".
 func wireOf(t *testing.T, r coord.NodeStatusRecord) map[string]any {
 	t.Helper()
 	rows, err := r.Rows()
@@ -65,7 +65,7 @@ func wireOf(t *testing.T, r coord.NodeStatusRecord) map[string]any {
 		case coord.NodeStatusGrowth:
 			delete(obj, "epoch")
 			out["growth"] = obj
-		case coord.NodeStatusMachine, coord.NodeStatusBoxPods, coord.NodeStatusErrors:
+		case coord.NodeStatusMachine, coord.NodeStatusBoxPods, coord.NodeStatusErrors, coord.NodeStatusAlarms:
 			delete(obj, "epoch")
 			maps.Copy(out, obj)
 		}
@@ -122,6 +122,8 @@ func decoded(t *testing.T, wire map[string]any) coord.NodeStatusRecord {
 			row(coord.NodeStatusBoxPods, "", map[string]any{key: value})
 		case "errors":
 			row(coord.NodeStatusErrors, "", map[string]any{key: value})
+		case "alarms":
+			row(coord.NodeStatusAlarms, "", map[string]any{key: value})
 		default:
 			own[key] = value
 		}
@@ -935,5 +937,18 @@ func TestAModelRowsWorkInFlightTravelsAsFarAsItsRowHolds(t *testing.T) {
 	if read := decoded(t, wire).Models[0].Running; len(read) != 1 || read[0].Subject != "engineer" ||
 		read[0].Fleet != "" || !read[0].Since.Equal(since) {
 		t.Errorf("decoded running = %+v, want engineer's pinned review alone", read)
+	}
+}
+
+// A CONNECTION'S SERVER IS TOLD FROM THE COMPANY'S OWN by its name alone, in every
+// row a node writes, since who reads one says different things of the two.
+func TestAConnectionsServerIsToldFromTheCompanysOwn(t *testing.T) {
+	t.Parallel()
+	for server, want := range map[string]string{
+		coord.ConnectionServer("desk_eu", "search"): "desk_eu", "desk_eu": "", "desk-search": "", "desk.search": "",
+	} {
+		if name, of := (coord.MCPServerStatus{Server: server}).Connection(); of != (want != "") || of && name != want {
+			t.Errorf("%q is a server of %q (%t), want %q", server, name, of, want)
+		}
 	}
 }

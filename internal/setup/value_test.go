@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -125,6 +126,49 @@ func TestAnIdentifierShapeHoldsAPasteAndRefusesAMint(t *testing.T) {
 	}
 	if value, err := setup.ShapeMetaToken.Mint(func() string { return "minted" }); err == nil || value != "" {
 		t.Errorf("a Meta token was minted: %q", value)
+	}
+}
+
+// SEVERAL VALUES ARE TYPED ONE A LINE, and the document holds them as a list:
+// an empty line is none of them, and a box emptied is an empty list, which is
+// how a list is cleared.
+func TestLinesAreHeldAsAList(t *testing.T) {
+	t.Parallel()
+	for typed, want := range map[string][]string{
+		"eu\nus": {"eu", "us"}, " eu \r\n\r\n\tus\n": {"eu", "us"}, "eu, us": {"eu, us"}, "": {}, " \n ": {},
+	} {
+		if got := setup.ShapeLines.Value(typed); !reflect.DeepEqual(got, want) {
+			t.Errorf("%q is held as %#v, want %q", typed, got, want)
+		}
+	}
+	if !setup.ShapeLines.Multiline() || setup.ShapeLines.Problem("list", "a\nb") != "" {
+		t.Error("several lines are refused where one value a line goes")
+	}
+	if one := setup.ShapeUUID.Value("a\nb"); one != "a\nb" {
+		t.Errorf("another shape is held as %#v", one)
+	}
+}
+
+// A KEY FILE OF ANY KIND IS PASTED WHOLE, and what is no key file is refused
+// without being quoted: half of one signs nothing, and shows only at the vendor.
+func TestAKeyFileIsPastedWhole(t *testing.T) {
+	t.Parallel()
+	key := sec1Key(t)
+	if problem := setup.ShapePEM.Problem("signing key", key); problem != "" {
+		t.Errorf("a whole key is refused: %s", problem)
+	}
+	flat := strings.ReplaceAll(key, "\n", "")
+	if got := setup.ShapePEM.Canonical(flat); strings.TrimSpace(got) != strings.TrimSpace(key) {
+		t.Errorf("a key pasted on one line is kept as %q", got)
+	}
+	for _, bad := range []string{"MIGTAgEAMBMG", key[:len(key)/2], "-----BEGIN PRIVATE KEY-----"} {
+		problem := setup.ShapePEM.Problem("signing key", bad)
+		if !strings.Contains(problem, "This signing key is not a key file") || strings.Contains(problem, bad) {
+			t.Errorf("%.24q says %q", bad, problem)
+		}
+	}
+	if !setup.ShapePEM.Multiline() || setup.ShapePEM.Accept() == "" {
+		t.Error("a key file is one line, or no file")
 	}
 }
 

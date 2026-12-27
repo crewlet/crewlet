@@ -149,7 +149,7 @@ expect:
     - "Email to invite: “sre@example-id.iam.gserviceaccount.com”"
     - "Apps: “com.example.app, com.example.other”"
     - "invites Site Reliability Engineer's own account, not the company reader"
-    - "Before you add anyone, read the page"
+    - "Where that identity is already there with what it needs, end the step already"
   steps:
     - {id: "seat-invite:11950798a4", state: next, run: done}
   state: completed

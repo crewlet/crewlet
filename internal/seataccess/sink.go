@@ -20,11 +20,20 @@ func SinkName(kind integration.Kind, field, handle string) string {
 	return envref.SealedName(string(kind), field, handle)
 }
 
+// SinkName is the name the kind's credential field of the seat with handle is
+// sealed under: [SinkName]'s, or one in the space of the connection.
+func (c Catalog) SinkName(field, handle string) string {
+	if c.Space != "" {
+		return c.Space.SecretName(field, handle)
+	}
+	return SinkName(c.Kind, field, handle)
+}
+
 // SinkNames is every sealed name for one seat at one kind, by field.
 func SinkNames(cat Catalog, handle string) map[string]string {
 	out := make(map[string]string, len(cat.Credentials))
 	for _, field := range cat.Credentials {
-		out[field] = SinkName(cat.Kind, field, handle)
+		out[field] = cat.SinkName(field, handle)
 	}
 	return out
 }

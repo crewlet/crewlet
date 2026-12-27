@@ -13,7 +13,6 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/plainjson"
 	"github.com/crewlet/crewlet/internal/setup"
-	"github.com/crewlet/crewlet/internal/words"
 )
 
 // verify serves POST /setup/integrations/{kind}/verify: a typed value checked
@@ -35,12 +34,8 @@ func (s *Service) verify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	company := fc.company
-	state, ok := s.stateFor(r.Context(), company, fc.roster, kind)
+	state, ok := s.asked(w, r, fc)
 	if !ok {
-		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeUnknownKind, map[string]string{
-			"detail": "this build serves no setup for " + string(kind),
-			"hint":   "one of " + words.Or(integration.Kinds),
-		})
 		return
 	}
 
@@ -138,6 +133,9 @@ func (s *Service) verify(w http.ResponseWriter, r *http.Request) {
 	}
 
 	probe := s.probes[kind]
+	if state.Module != nil {
+		probe = state.Module.of.Probe(req.Seat, s.resolve, s.asks)
+	}
 	if probe == nil {
 		// [New] refuses a probe set missing a kind, so this is unreachable
 		// short of a kind added to the switch in [Service.state] and not to

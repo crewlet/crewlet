@@ -1,0 +1,61 @@
+// Package module is the format a module is written in: what `module.yaml`
+// says, read strictly and checked as a whole.
+//
+// A module is one integration that is not part of the engine. Its definition
+// is all the engine learns of the app: what a person fills in, how a request
+// is signed, how a delivery is proven and read, whom an event wakes, and what
+// an agent's box, tool servers and tools get. This package reads the file and
+// gives its small language a meaning. It sends nothing, stores nothing and
+// knows no app by name.
+//
+// # The line between the file and a program
+//
+// The file holds what the ENGINE has to know, because it shows it, keeps it,
+// signs with it, sends it, or asks a person to agree to it. What only the
+// vendor's own logic knows is a program's. So the language has three things
+// and will not grow a fourth: text with named places ([Template]), where a
+// value stands in a message ([Path]), and whether a value is one of a list
+// ([Condition]). Each is read by a person at a glance, and none can loop,
+// compute or fail at run time in a way the file does not show.
+//
+// A brace is what marks a place, everywhere. A value an event says is a path,
+// or a template whose places are paths ([Value]); a sentence of the module's
+// own ([Event.Did], [Event.Do]) takes no place at all.
+//
+// # What a definition cannot do
+//
+// [Parse] refuses a definition that does any of these, so whoever installs a
+// module relies on the check and not on having read the file:
+//
+//   - PUT A SECRET WHERE IT IS READ BACK. A secret stands in an [Auth], a
+//     webhook's [Proof] or a [Box]. In a request's own parts, a form's words or
+//     an event it is refused.
+//   - HAND AN AGENT THE COMPANY'S. A box holds only that agent's own secrets
+//     (ADR-0102).
+//   - SEND ANYTHING ELSEWHERE. Every request names a host that [Definition.Hosts]
+//     lists, compared as the file wrote it. A setting may be part of a host as
+//     a closed choice, as one label of a name the definition finishes itself,
+//     or as a whole address a person gave ([reader.settleHost]), and what fills
+//     a place in an address never adds to it ([Template.Address]).
+//   - ASK FOR WHAT IT DOES NOT USE. A setting, a host or an auth that nothing
+//     uses is refused, because the page that asks a person to agree lists them.
+//   - LEAN ON A VALUE THAT MAY BE ABSENT. An optional setting or argument
+//     stands alone, and what it stands in is left out where it is empty, so a
+//     definition does not work for one company and fail for the next.
+//   - LOOK AT SOMEBODY ELSE'S. A check asks about at least one thing the company
+//     named in a setting, and its request uses it. It only reads.
+//   - TURN A VENDOR'S WORDS INTO AN INSTRUCTION. What an agent is told to do is
+//     the definition's own sentence. What the vendor sent is data, and what
+//     fills a place is never read as a template again.
+//   - WAKE AN AGENT WITH ITS OWN ACT BY OVERSIGHT. An event says who acted, or
+//     that the vendor names nobody, and a definition that names accounts says
+//     which one is the agent's.
+//
+// # Strict on purpose
+//
+// An unknown key, a key written twice, an empty value and an anchor are all
+// refused, and every problem is reported at once with its line. A key this
+// build does not know is never passed over: a definition written for a newer
+// engine says so in its format's number, and half a definition obeyed is worse
+// than one refused.
+package module

@@ -13,11 +13,13 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/skills"
+	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -75,6 +77,10 @@ type Company struct {
 	// [Engine] because it belongs to the seat's lease and an epoch is
 	// replaced by every apply (the seatTools field in run.go).
 	Tools *tools.Registry
+
+	// connections are the company's connections to its modules, by name, as
+	// their tools were filed on Tools ([Engine.fileModuleTools]).
+	connections map[string]*connection.Connection
 
 	// AskTool is `ask_and_wait`, the tool an executor's run asks a person
 	// through and parks on (ADR-0068): offered on that run's surface alone
@@ -328,10 +334,11 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 	}
 	// A pickup's turn carries the read of its answer, for the same reason:
 	// without it the submission checks hold the turn to nothing on its item
-	// (ADR-0122).
-	if in.Reply.Item != "" && in.PickupAnswer == nil {
-		return nil, fmt.Errorf("engine: RunnerInput.Reply names item %q for %q and no "+
-			"PickupAnswer reads it: build it with Engine.pickupAnswerFor", in.Reply.Item, handle)
+	// (ADR-0122). So does a turn a message may join, which may be a pickup's.
+	if in.PickupAnswer == nil && (in.Reply.Item != "" || in.Joined != nil) {
+		return nil, fmt.Errorf("engine: RunnerInput for %q may owe a typed answer on an item (Reply names %q, "+
+			"Joined: %t) and no PickupAnswer reads it: build it with Engine.pickupAnswerFor",
+			handle, in.Reply.Item, in.Joined != nil)
 	}
 	if in.Fleet.IsZero() {
 		return nil, fmt.Errorf("engine: RunnerInput.Fleet is unset for %q: the seat's builtins are "+
@@ -373,7 +380,9 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 		Task:         in.Task,
 		Context:      in.Context,
 		Reply:        in.Reply,
+		Joined:       in.Joined,
 		PickupAnswer: in.PickupAnswer,
+		HandOver:     in.HandOver,
 		TaskLeft:     in.TaskLeft,
 		Endings:      in.Endings,
 		// Rendered at the dispatch and frozen with the endings (capability.go).
@@ -468,10 +477,19 @@ type RunnerInput struct {
 	// before the turn starts. See [turn.Reply].
 	Reply turn.Reply
 
-	// PickupAnswer reads how the turn has left the item a work pickup
-	// handed it ([Engine.pickupAnswerFor]); required where Reply names an
-	// item, nil otherwise.
-	PickupAnswer func(ctx context.Context) (types.PickupAnswer, error)
+	// Joined reads the messages handed to the turn's run while it worked that
+	// it has not handed back ([runner.Config.Joined]): [runSteers.joinedTo]'s.
+	// Nil is a turn whose run no message joins.
+	Joined func(ctx context.Context) ([]steer.Wake, error)
+
+	// PickupAnswer reads how the turn has left the items a work pickup handed
+	// it ([Engine.pickupAnswerFor]); required where Reply names an item or
+	// Joined is set.
+	PickupAnswer func(ctx context.Context, reply turn.Reply) (types.PickupAnswer, error)
+
+	// HandOver answers whether another run of the seat can take this turn's work
+	// over ([runner.Config.HandOver]): [Engine.takeOverCheck]'s.
+	HandOver func(ctx context.Context, to string) error
 
 	// TaskLeft reads how the turn's task ended for its seat, before or after the
 	// turn's work began ([Engine.taskLeftFor]); nil for a turn on no task of the tracker.

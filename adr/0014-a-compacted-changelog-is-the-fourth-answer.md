@@ -20,7 +20,8 @@ picking one of the three wrongly. **"One writer's current value, replayed where
 it is read"** is a COMPACTED CHANGELOG: one subject per object, one writer per
 subject, on a stream retaining exactly one message per subject, replayed into
 the database of every node that reads it. Each data node's day (`usage`, its
-one writer the node the day belongs to; ADR-0020) is this answer.
+one writer the node the day belongs to, but for a day the log lost; ADR-0020) is
+this answer.
 
 It is a distinct answer, not a variant of the ordered-log one, and the
 difference is what a reader has to know:

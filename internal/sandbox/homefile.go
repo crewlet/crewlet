@@ -311,7 +311,7 @@ func (h *HomeFiles) judged(ctx context.Context, p string) (refused error, closed
 	}
 	ctx, cancel := context.WithTimeout(ctx, ControlTimeout)
 	defer cancel()
-	res, err := h.Exec(ctx, homeWritableScript, ExecOptions{Env: map[string]string{homeAskedVar: at}})
+	res, err := h.ask(ctx, homeWritableScript, map[string]string{homeAskedVar: at})
 	if err != nil {
 		return nil, false, fmt.Errorf("sandbox: box %s could not tell whether %s can be written: %w", h.ID(), p, err)
 	}
@@ -329,6 +329,17 @@ func (h *HomeFiles) judged(ctx context.Context, p string) (refused error, closed
 	}
 	return nil, false, fmt.Errorf("sandbox: box %s could not tell whether %s can be written (exit %d): %s", h.ID(), p,
 		res.ExitCode, strings.TrimSpace(res.Stderr))
+}
+
+// ask runs script, one of this file's, in the box. ONE THAT RAN OUT OF TIME IS NO
+// ANSWER, and an error saying so ([unanswered]): none of these scripts exits so by
+// itself, and read as a refusal it would give up a box whose cell hangs.
+func (h *HomeFiles) ask(ctx context.Context, script string, env map[string]string) (ExecResult, error) {
+	res, err := h.Exec(ctx, script, ExecOptions{Env: env})
+	if err == nil && res.ExitCode == exitTimedOut {
+		err = unanswered(ctx, fmt.Errorf("it did not answer: %s", strings.TrimSpace(res.Stderr)))
+	}
+	return res, err
 }
 
 // linkRefused is whether err is a refusal a link may have caused: one the
@@ -452,7 +463,7 @@ func (h *HomeFiles) resolve(ctx context.Context, p, rel string, refused error, w
 	}
 	ctx, cancel := context.WithTimeout(ctx, ControlTimeout)
 	defer cancel()
-	res, err := h.Exec(ctx, homeResolveScript, ExecOptions{Env: env})
+	res, err := h.ask(ctx, homeResolveScript, env)
 	if err != nil {
 		return homeTarget{}, fmt.Errorf("sandbox: box %s could not resolve the links of %s: %w", h.ID(), p, err)
 	}
@@ -532,6 +543,24 @@ func (h *HomeFiles) WriteFile(ctx context.Context, p string, content []byte) err
 	h.writing.Lock()
 	defer h.writing.Unlock()
 	return h.writeFile(ctx, p, content, nil)
+}
+
+// WriteWithin is [HomeFiles.WriteFile] of a file that lies in the home: one its links
+// lead out of it to is left as it is, with an [outsideHomeError]. Judged by the write
+// itself, where it would follow the link, so none put there since is followed.
+func (h *HomeFiles) WriteWithin(ctx context.Context, p string, content []byte) error {
+	h.writing.Lock()
+	defer h.writing.Unlock()
+	return h.writeFile(ctx, p, content, func(at string) (func(error), error) {
+		return nil, &outsideHomeError{at: at}
+	})
+}
+
+// outsideHomeError is a home file whose links lead out of the home, to at.
+type outsideHomeError struct{ at string }
+
+func (e *outsideHomeError) Error() string {
+	return e.at + " is outside the box's home, so the engine leaves it as it is"
 }
 
 // replace is [ReplaceHomeFile] of p, its stage recorded as every home write's
@@ -706,8 +735,8 @@ func (h *HomeFiles) ClearStaged(ctx context.Context) error {
 	at := path.Join(h.work, homeRecordsDir)
 	ctx, cancel := context.WithTimeout(ctx, ControlTimeout)
 	defer cancel()
-	res, err := h.Exec(ctx, homeClearScript, ExecOptions{Env: map[string]string{
-		homeDirVar: h.Home(), homeRecordsVar: h.spell(at), homeRecordsAt: at}})
+	res, err := h.ask(ctx, homeClearScript, map[string]string{
+		homeDirVar: h.Home(), homeRecordsVar: h.spell(at), homeRecordsAt: at})
 	if err != nil {
 		return fmt.Errorf("sandbox: box %s could not clear its staged home writes: %w", h.ID(), err)
 	}

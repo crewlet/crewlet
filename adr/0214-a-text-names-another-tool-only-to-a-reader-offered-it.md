@@ -34,6 +34,7 @@
   - `internal/api.TestABuiltinsRowReadsAsItsSeatsExecutorRunsAreToldIt`
   - `internal/api/operator.TestAnAssistantIsToldOfAnotherToolOnlyWhereItsCatalogueOffersIt`
   - `internal/sandbox/executor.TestTheSeatsMemorySectionNamesNoToolALaunchDecides`
+  - `internal/advisor/modelpass.TestARunIsToldOnlyOfToolsItHas`
 - **Cost-when-tried:** held one site at a time, it drifted: a browser run's paragraph named `comment_on_work_item` only where the run held it while the ask brief beside it named the tool to every run, and "Your access" named `request_access` "where your tools include it" to every seat of a company that registers none.
 - **Tag-status:** unreleased
 

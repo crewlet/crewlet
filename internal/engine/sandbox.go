@@ -36,6 +36,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/panics"
@@ -78,10 +79,10 @@ import (
 // fails the apply, because the alternative publishes a company whose seats
 // cannot run a single turn.
 //
-// fake is the engine's double ([fakeCell]); owner names this node's off-host
-// boxes ([fleetBoxOwner]); uses keeps what kubernetes boxes used.
+// fake is the engine's double ([fakeCell]); owner names this node's boxes
+// ([boxOwners]); uses keeps what kubernetes boxes used.
 func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelReceiver,
-	fake fakeCell, homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses,
+	fake fakeCell, homes sandbox.HomeMeter, owner boxOwners, uses sandbox.KubeUses,
 	activated time.Time) (*sandbox.Manager, error) {
 	spec := c.Providers.Sandbox
 	if spec == nil || !spec.Enabled() {
@@ -105,26 +106,23 @@ func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelRec
 		runners = fakeRunners(fake.play)
 	}
 	// BESIDE THE BOXES, under the root this revision's local cells make them in.
-	var stateDir string
-	if spec.Local != nil {
-		stateDir = spec.Local.StateDir
-	}
-	kept, err := sandbox.NewKeptFiles(stateDir)
+	kept, err := sandbox.NewKeptFiles(boxStateDir(c), owner.host.id)
 	if err != nil {
 		return nil, err
 	}
 	return sandbox.NewManager(sandbox.ManagerOptions{
-		Providers:         providers,
-		DefaultPlacement:  sandbox.Placement(spec.RunIn()),
-		Runners:           runners,
-		HostGrace:         spec.HostGrace(),
-		DefaultPauseTTL:   secondsPtr(spec.PauseTTL()),
-		DefaultMaxTurns:   spec.MaxTurns(),
-		AttributeCommits:  spec.AttributesCommits(),
-		DefaultSetup:      setupSteps(spec.Setup),
-		Telemetry:         otel,
-		KeptBoxesMaxBytes: spec.Local.KeptBoxesBudget(),
-		KeptBoxes:         kept,
+		Providers:               providers,
+		DefaultPlacement:        sandbox.Placement(spec.RunIn()),
+		Runners:                 runners,
+		HostGrace:               spec.HostGrace(),
+		DefaultPauseTTL:         secondsPtr(spec.PauseTTL()),
+		DefaultMaxTurns:         spec.MaxTurns(),
+		AttributeCommits:        spec.AttributesCommits(),
+		DefaultSetup:            setupSteps(spec.Setup),
+		Telemetry:               otel,
+		KeptBoxesMaxBytes:       spec.Local.KeptBoxesBudget(),
+		KeptBoxesOutageMaxBytes: spec.Local.KeptBoxesOutageBudget(),
+		KeptBoxes:               kept,
 	})
 }
 
@@ -224,7 +222,7 @@ func demoRun(_ context.Context, _ sandbox.RunRequest) sandbox.Result {
 // have to be told which cell it serves on every call, a block-wide mode in
 // disguise.
 func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, reached map[config.Placement]string,
-	doubles map[config.Placement]*sandbox.FakeProvider, homes sandbox.HomeMeter, owner string,
+	doubles map[config.Placement]*sandbox.FakeProvider, homes sandbox.HomeMeter, owner boxOwners,
 	uses sandbox.KubeUses, activated time.Time) (map[sandbox.Placement]sandbox.Provider, error) {
 	built := make(map[sandbox.Placement]sandbox.Provider, len(reached))
 	// WALKED IN THE CLOSED SET'S ORDER, not the map's: a map iterates
@@ -246,7 +244,7 @@ func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, r
 // activated is the instant the revision was activated ([Company.ActivatedAt]),
 // which a kubernetes home's claim records beside its setup key.
 func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, placement config.Placement,
-	double *sandbox.FakeProvider, homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses,
+	double *sandbox.FakeProvider, homes sandbox.HomeMeter, owner boxOwners, uses sandbox.KubeUses,
 	activated time.Time) (sandbox.Provider, error) {
 	if spec.Fake {
 		// The in-process double, for a deployment demonstrating the flow
@@ -261,9 +259,9 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 	}
 	switch placement {
 	case config.PlacementDirect, config.PlacementContainer:
-		return sandbox.NewLocal(localOptions(spec, env, placement, homes))
+		return sandbox.NewLocal(localOptions(spec, env, placement, homes, owner.host.id))
 	case config.PlacementKubernetes:
-		if owner == "" {
+		if owner.fleet == "" {
 			return nil, errors.New("providers.sandbox.kubernetes: this node has no name unique to its fleet " +
 				"to make boxes under, since its keyring (secrets.keys) derives none: give the keyring an " +
 				"active key, as every node's must have")
@@ -272,7 +270,7 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 		if err != nil {
 			return nil, fmt.Errorf("providers.sandbox.kubernetes: %w", err)
 		}
-		opts := kubeOptions(spec.Kubernetes, owner, spec.HostGrace())
+		opts := kubeOptions(spec.Kubernetes, owner.fleet, spec.HostGrace())
 		opts.API, opts.Uses, opts.Activated = api, uses, activated
 		boxes, err := sandbox.NewKubeBoxes(opts)
 		switch {
@@ -328,11 +326,12 @@ func kubeOptions(k *config.KubernetesSandbox, owner string, grace time.Duration)
 // environment, and the sandbox package must not be able to read the secret
 // store to do better.
 func localOptions(spec *config.SandboxProvider, env *config.Resolver, placement config.Placement,
-	homes sandbox.HomeMeter) sandbox.LocalOptions {
+	homes sandbox.HomeMeter, engine sandbox.EngineID) sandbox.LocalOptions {
 	local := spec.Local
 	return sandbox.LocalOptions{
 		Placement:  sandbox.Placement(placement),
 		StateDir:   local.StateDir,
+		Engine:     engine,
 		Image:      local.Image,
 		Runtime:    string(local.Runtime),
 		Network:    local.Network,
@@ -420,10 +419,18 @@ type runEnv struct {
 	// the harness signs in by ([newExecutorEnv]).
 	credentials map[string]string
 
-	// homePaths is each variable naming one of the integrations' box files
-	// ([seataccess.BoxFile.PathEnv]) no layer above sets, to the file's path
-	// under the box's home, which the launch joins on lowest of all.
-	homePaths map[string]string
+	// homePaths is each of the integrations' variables that names the box's own
+	// home, such as one pointing at a file of theirs
+	// ([seataccess.BoxFile.PathEnv]), and that no layer above sets: its value
+	// cut where the home stands, which the launch joins on lowest of all.
+	// homeCredentials is those of them that carry a credential, which no layer
+	// sets instead.
+	homePaths       map[string][]string
+	homeCredentials []string
+
+	// left is why an integration put nothing in the box, by its kind: what an
+	// agent still has to be given there ([seataccess.BoxFill.Left]).
+	left map[integration.Kind]string
 
 	// tools is the names of env that hand a tool in the box one of the
 	// seat's own vendor credentials ([config.Company.SeatCredentialVariables]),
@@ -587,6 +594,14 @@ func (e *Engine) runEnvironment(ctx context.Context, c *Company, seat *org.Role,
 			}
 		}
 	}
+	// GIT'S COUNTED ENTRIES CLOSE UP over one left out: with a hole in them git
+	// refuses every command, and the run goes on without that entry alone.
+	moved := sandbox.CloseGitEntries(out.env, func(name string) bool { _, declared := merged[name]; return declared })
+	for i, key := range out.tools {
+		if to, ok := moved[key]; ok {
+			out.tools[i] = to
+		}
+	}
 
 	out.setup = make([]sandbox.SetupStep, len(setup))
 	for i, step := range setup {
@@ -631,17 +646,26 @@ func (e *Engine) runEnvironment(ctx context.Context, c *Company, seat *org.Role,
 		if !d.Credential {
 			continue
 		}
-		if missing := resolver.Missing(d.Value); len(missing) > 0 {
-			if gap.hold(d.Env, missing, false, "", false) {
+		fill := d.Value.Fill(resolver.LookupOK)
+		if out.leaves(d.Kind, fill) {
+			continue
+		}
+		if len(fill.Missing) > 0 {
+			if gap.hold(d.Env, fill.Missing, false, "", false) {
 				out.keys = append(out.keys, "integrations."+string(d.Kind)+"."+d.Env)
 			}
+			continue
+		}
+		out.secrets = append(out.secrets, fill.Secrets...)
+		if len(fill.Text) > 1 {
+			out.homeCredentials = append(out.homeCredentials, d.Env)
+			out.atHome(d.Env, fill.Text)
 			continue
 		}
 		if out.credentials == nil {
 			out.credentials = map[string]string{}
 		}
-		out.credentials[d.Env] = resolver.Value(d.Value)
-		out.secrets = append(out.secrets, referencedValues(resolver, d.Value)...)
+		out.credentials[d.Env] = fill.Whole()
 	}
 
 	// THE INTEGRATIONS' BOX DEFAULTS, kept apart from the run's own: a name any
@@ -651,15 +675,23 @@ func (e *Engine) runEnvironment(ctx context.Context, c *Company, seat *org.Role,
 		if _, set := merged[d.Env]; set || d.File != nil || d.Credential {
 			continue
 		}
-		if missing := resolver.Missing(d.Value); len(missing) > 0 {
-			facts.hold(d.Env, missing, false, "", false)
+		fill := d.Value.Fill(resolver.LookupOK)
+		if out.leaves(d.Kind, fill) {
+			continue
+		}
+		if len(fill.Missing) > 0 {
+			facts.hold(d.Env, fill.Missing, false, "", false)
 			out.facted = append(out.facted, "integrations."+string(d.Kind))
+			continue
+		}
+		if len(fill.Text) > 1 {
+			out.atHome(d.Env, fill.Text)
 			continue
 		}
 		if out.defaults == nil {
 			out.defaults = map[string]string{}
 		}
-		out.defaults[d.Env] = resolver.Value(d.Value)
+		out.defaults[d.Env] = fill.Whole()
 	}
 
 	// AND THEIR FILES, written ahead of every step as one of their own, never
@@ -670,28 +702,25 @@ func (e *Engine) runEnvironment(ctx context.Context, c *Company, seat *org.Role,
 	// once its credential is issued ([Engine.refreshTokenFiles]).
 	var supplied map[string]string
 	for _, d := range suppliedFiles(setup, boxDefaults) {
-		content, unresolved := secrets.ReadContent(d.File.Ref, resolver.LookupOK)
-		if name, whole := envref.Whole(d.File.Ref); whole && content == "" {
-			unresolved = name
+		fill := d.File.Content.Fill(resolver.LookupOK)
+		if out.leaves(d.Kind, fill) {
+			continue
 		}
 		// ITS VARIABLE NAMES A FILE THE BOX HOLDS: one written here, or a
 		// rewritten one the poll writes once issued. A name a layer sets is its.
-		if _, set := merged[d.File.PathEnv]; d.File.PathEnv != "" && !set && (unresolved == "" || d.File.Rewritten) {
-			if out.homePaths == nil {
-				out.homePaths = map[string]string{}
-			}
-			out.homePaths[d.File.PathEnv] = d.File.Path
+		if _, set := merged[d.File.PathEnv]; d.File.PathEnv != "" && !set && (len(fill.Missing) == 0 || d.File.Rewritten) {
+			out.atHome(d.File.PathEnv, []string{"", "/" + d.File.Path})
 		}
-		if unresolved != "" {
-			facts.hold(d.File.Path, []string{unresolved}, false, "", false)
+		if len(fill.Missing) > 0 {
+			facts.hold(d.File.Path, fill.Missing, false, "", false)
 			out.facted = append(out.facted, "integrations."+string(d.Kind))
 			continue
 		}
 		if supplied == nil {
 			supplied = map[string]string{}
 		}
-		supplied[d.File.Path] = content
-		out.secrets = append(out.secrets, content)
+		supplied[d.File.Path] = fill.Whole()
+		out.secrets = append(out.secrets, fill.Secrets...)
 	}
 	if supplied != nil {
 		out.setup = append([]sandbox.SetupStep{{Name: integrationFilesStep, Files: supplied, Credentials: true}},
@@ -709,6 +738,36 @@ func (e *Engine) runEnvironment(ctx context.Context, c *Company, seat *org.Role,
 	states := e.mintingStates(ctx, held)
 	out.gap, out.facts = out.gap.judged(states), out.facts.judged(states)
 	return out
+}
+
+// atHome sets one of the integrations' variables that names the box's home.
+func (r *runEnv) atHome(name string, text []string) {
+	if r.homePaths == nil {
+		r.homePaths = map[string][]string{}
+	}
+	r.homePaths[name] = text
+}
+
+// leaves reports a value its integration leaves out, and keeps why where there
+// is a reason to say.
+func (r *runEnv) leaves(kind integration.Kind, fill seataccess.BoxFill) bool {
+	if fill.Left == "" {
+		return len(fill.Text) == 0 && len(fill.Missing) == 0
+	}
+	if r.left == nil {
+		r.left = map[integration.Kind]string{}
+	}
+	r.left[kind] = fill.Left
+	return true
+}
+
+// logLeft says which integrations put nothing in the box, and what each waits
+// for. NEVER A GAP: the agent's row there asks for it, and its other work goes on.
+func (r runEnv) logLeft(ctx context.Context, seat string) {
+	for _, kind := range slices.Sorted(maps.Keys(r.left)) {
+		log.InfoContext(ctx, "sandbox_integration_left_out", "seat", seat, "integration", string(kind),
+			"detail", "the run starts without what "+string(kind)+" puts in the box: "+r.left[kind])
+	}
 }
 
 // integrationFilesStep names the setup step a launch writes the integrations'
@@ -1260,6 +1319,10 @@ type resumeInput struct {
 	// tells no lead.
 	Leads sandbox.TurnLeads
 
+	// AtWork is a reopening's: the run still works, so no segment of its turn
+	// runs yet ([Engine.reopenAgentRun]).
+	AtWork bool
+
 	State   execstate.State
 	Turn    *turnctx.Turn
 	Answer  string
@@ -1451,7 +1514,8 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 	e.runSteers.openHeard(in.Run.TurnID, in.Asked, input.Resume.Asked)
 	// AND EVERY WAKE A CONTINUATION OF THE RUN'S SESSION MAY HOLD, off the same
 	// record: each one read, and each its job was served and never read.
-	input.Resume.Wakes = e.runSteers.carriedWakes(in.Run)
+	// A meet's message is told with how its meet stands by now.
+	input.Resume.Wakes = e.meetsNow(ctx, in.Run, e.runSteers.carriedWakes(in.Run))
 	r, err := company.RunnerFor(ctx, in.Turn.Handle(), e.seatRegistry(company, in.Turn.Handle()), input)
 	if err != nil {
 		return err
@@ -1698,8 +1762,14 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 // which later iterations' launcher seals briefs from ([agentLauncher.notes]).
 func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resumeInput, notes *rowSource,
 ) (input RunnerInput, tel turnTelemetry, err error) {
-	// AND EVERY WAKE ITS RUN READ: the turn answers those too (wakeitem.go).
-	resumedReply, err := e.runSteers.turnReply(in.Run)
+	// AND EVERY WAKE ITS RUN READ: the turn answers those too (wakeitem.go). A RUN
+	// STILL AT WORK is held to them as it submits ([RunnerInput.Joined]): fixed here,
+	// one it hands back later would bind it still.
+	owes := e.runSteers.turnReply
+	if in.AtWork {
+		owes = resumeReply
+	}
+	resumedReply, err := owes(in.Run)
 	if err != nil {
 		return input, tel, err
 	}
@@ -1726,10 +1796,13 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 		// citation naming any surface at all, before the loop's later
 		// checks ever ran.
 		Reply: resumedReply,
+		// AND WHAT JOINS ITS RUN, the one at work or the turn's next.
+		Joined: e.runSteers.joinedTo(in.Run.TurnID),
 		// AND THE READ OF A PICKUP'S ANSWER, from the turn's first launch,
 		// which no write of the turn precedes: its row keeps that instant
 		// across every relaunch (ADR-0122).
-		PickupAnswer: e.pickupAnswerFor(in.Run.AgentHandle, in.Run.CreatedAt, resumedReply),
+		PickupAnswer: e.pickupAnswerFor(in.Run.AgentHandle, in.Run.CreatedAt),
+		HandOver:     e.takeOverCheck(in.Run.AgentHandle, in.Run.TurnID),
 		TaskLeft:     e.taskLeftFor(in.Run.AgentHandle, in.Run.TurnID, in.Run.WorkItem, takenUpAt(in.Run), in.Run.WakeIDs),
 		Publisher:    e.backends.Queue,
 		Turn:         turnIdentity,
@@ -1743,7 +1816,7 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 		// its job's record, so this segment's relaunch waits for its brief's
 		// room no longer than that window ([agentLauncher.continuedFloor]).
 		Launcher: e.agentRunFor(company, in.Turn.Handle(), turnIdentity.Context, nil, nil,
-			nil, false, notes, &refusedIn),
+			nil, launchMessages{}, notes, &refusedIn),
 		Budget: tel.budget.budget(),
 
 		// THE SAME FENCE THE DISPATCH PATH GETS, and a parked run needs it
@@ -1821,6 +1894,9 @@ func runnerResume(in resumeInput, steered []steer.Read, seal *sandbox.CallSeal,
 		// turn has read, and arms its guard without the job's own loads,
 		// unless its harness ended its own run ([runner.Resume.HarnessEnd]).
 		HarnessEnd: in.Run.Launch.HarnessEnd,
+		// AND THE CALLS OF ITS OWN TOOLS IT WAS CUT OFF IN, as the job's final
+		// capture read them ([runner.Resume.OwnCalls]).
+		OwnCalls: in.Run.CutOffCalls(),
 		// AND THE READS THE BRIEF ITS RUN READ COUNTED WITHOUT LISTING THEM,
 		// off the job's own record by that brief: the copy of its session in
 		// its box holds them only as that count, so a relaunch carrying the
@@ -2327,9 +2403,9 @@ func resumeReply(run sandbox.PendingRun) (turn.Reply, error) {
 // EVERY FAILURE FAILS THE RUN rather than dropping the suspension: a stateless
 // row cannot be resumed, and failing with the box in hand beats a launching row
 // holding it. THREE-VALUED, since [turn.Result] stays Suspended on every path:
-// (true, nil) the poll will resume it; (false, nil) the run is settled; an error
-// where nothing is established (a failed write MAY have landed, and
-// [sandbox.Coordinator.FailRun] settles only a launching run), for deciding.
+// (true, nil) the turn comes back, its park landed or kept for the store's next
+// answer ([sandbox.ParkOwed]); (false, nil) the run is settled; an error is a
+// person's stop, which ended the run and closed the turn.
 // The turn's written, uncharged and measured state and its ask ride along
 // (execstate.State.Written, Uncharged, SoFar, Ask, AskProvenance, Interactions).
 func (e *Engine) persistSuspension(ctx context.Context, r *runner.Runner, turnID string,
@@ -2343,7 +2419,7 @@ func (e *Engine) persistSuspension(ctx context.Context, r *runner.Runner, turnID
 	}
 	suspension, ok := r.Suspended()
 	if !ok {
-		e.failSuspension(ctx, rt, turnID, "sandbox_suspension_missing",
+		e.failSuspension(ctx, rt, turnID, tel.handle, "", "sandbox_suspension_missing",
 			"the turn suspended but recorded no conversation", nil)
 		return false, nil
 	}
@@ -2365,14 +2441,14 @@ func (e *Engine) persistSuspension(ctx context.Context, r *runner.Runner, turnID
 	blob, condensed, err := execstate.EncodeWithin(suspension.State, sandbox.ExecuteStateBytes)
 	switch {
 	case errors.Is(err, execstate.ErrTooLarge):
-		e.failSuspension(ctx, rt, turnID, "sandbox_suspension_too_large",
+		e.failSuspension(ctx, rt, turnID, tel.handle, suspension.LaunchID, "sandbox_suspension_too_large",
 			"the parked turn state is past its share of the run's row: the turn's own context (its ask, its "+
 				"trigger's words, its turn-start context and how its conversation's earlier turns ended) is "+
 				"past it with every closed round folded into one count of calls per tool, which is the least "+
 				"a park keeps of them", err)
 		return false, nil
 	case err != nil:
-		e.failSuspension(ctx, rt, turnID, "sandbox_suspension_unserializable",
+		e.failSuspension(ctx, rt, turnID, tel.handle, suspension.LaunchID, "sandbox_suspension_unserializable",
 			"the parked turn state could not be serialized", err)
 		return false, nil
 	case condensed.Any():
@@ -2387,10 +2463,47 @@ func (e *Engine) persistSuspension(ctx context.Context, r *runner.Runner, turnID
 	}
 	// The iteration rides BESIDE the blob: the coordinator files each
 	// launch's own record under it and never decodes the state.
-	suspended, err := rt.pending.MarkSuspended(ctx, turnID, sandbox.Suspension{
-		State: blob, Iteration: suspension.State.Round, At: charge.ended,
+	end, cause := rt.coordinator.Park(ctx, sandbox.Park{
+		Turn: turnID, Handle: tel.handle,
+		Suspension: sandbox.Suspension{
+			Launch: suspension.LaunchID, Fence: suspension.Fence,
+			State: blob, Iteration: suspension.State.Round, At: charge.ended,
+		},
+		Late: func(ctx context.Context, end sandbox.ParkEnd, cause error) {
+			_, err := e.parked(ctx, rt, turnID, suspension.LaunchID, tel, charge, end, cause)
+			if stop, stopped := stopOf(err); stopped {
+				// THE FRAME IS GONE, whose dispatcher would have said who stopped it.
+				e.observe(ctx, tel.stamp(turnStoppedEvent(tel.handle, tel.role, tel.agentID,
+					turnID, tel.workKey, stop, tel.trace)))
+			}
+		},
 	})
-	if errors.Is(err, sandbox.ErrRunEnding) || (err == nil && !suspended) {
+	return e.parked(ctx, rt, turnID, suspension.LaunchID, tel, charge, end, cause)
+}
+
+// parked settles what a turn's park came to ([sandbox.Coordinator.Park]), in the
+// parking frame or, for one the store answered later, after it. Its answer is
+// [Engine.persistSuspension]'s. A PARK STILL OWED is a turn coming back: its
+// executor works, and this node writes the park until the store takes it. launch is
+// the job the park names.
+func (e *Engine) parked(ctx context.Context, rt *sandboxRuntime, turnID, launch string, tel turnTelemetry,
+	charge segmentCharge, end sandbox.ParkEnd, cause error,
+) (bool, error) {
+	switch end {
+	case sandbox.ParkOwed:
+		return true, nil
+	case sandbox.ParkLeft:
+		// THE SEAT MOVED UNDER THE SEGMENT: its holder found the run launching
+		// and ends it, or has, so nothing is settled here.
+		log.InfoContext(ctx, "sandbox_park_left_to_holder", "turn_id", turnID, "seat", tel.handle,
+			"detail", "the seat, or the turn's run, is another launch's by now, so the parked turn's "+
+				"run is its holder's to end")
+		return false, nil
+	case sandbox.ParkRefused:
+		e.failSuspension(ctx, rt, turnID, tel.handle, launch, "sandbox_suspension_unwritable",
+			"the parked turn state could not be written", cause)
+		return false, nil
+	case sandbox.ParkDeclined:
 		// THE RUN WAS ENDED UNDER ITS LAUNCH. Where a person's stop ended
 		// it, the turn is stopped, not a suspension that failed: the stop
 		// has already reclaimed the box and announced the run, and the turn
@@ -2404,23 +2517,10 @@ func (e *Engine) persistSuspension(ctx context.Context, r *runner.Runner, turnID
 			e.closeStoppedAtPark(ctx, tel, charge, stop)
 			return false, stop
 		}
-		// ANY OTHER ENDING decided under the launch is one the settle
-		// below finishes, as it finishes a launch no longer launching.
-		err, suspended = nil, false
-	}
-	if err != nil {
-		e.failSuspension(ctx, rt, turnID, "sandbox_suspension_unwritable",
-			"the parked turn state could not be written", err)
-		// UNKNOWN, not lost: the write may have landed, and the settle
-		// that follows it declines a row that is no longer launching.
-		return false, fmt.Errorf("engine: recording the suspension of turn %s: %w", turnID, err)
-	}
-	if !suspended {
-		// The row is not launching, so this suspension has nowhere to go:
-		// either the launch never recorded it, or its tail has already
-		// been claimed and settled by somebody else. Overwriting either
-		// one is worse than failing.
-		e.failSuspension(ctx, rt, turnID, "sandbox_suspension_not_launching",
+		// ANY OTHER ENDING decided under the launch is its own to finish, and
+		// a row gone or never recorded has nothing to settle: this suspension
+		// has nowhere to go.
+		e.failSuspension(ctx, rt, turnID, tel.handle, launch, "sandbox_suspension_not_launching",
 			"the run was no longer launching when its conversation was written", nil)
 		return false, nil
 	}
@@ -2455,19 +2555,14 @@ func (e *Engine) stoppedAtPark(ctx context.Context, rt *sandboxRuntime, turnID, 
 	return nil
 }
 
-// failSuspension settles a run whose suspension has nowhere to go, and says
-// why, in the one voice all four failure paths share.
-//
-// SETTLED, NOT MARKED. The job is already executing in its box, and writing a
-// failed status onto the record stranded that box: a record that is not
-// active is read by no recovery pass and polled by no waiter, so the box ran
-// on, holding its node's disk and memory, with nothing left to reclaim it. The
-// coordinator settles it like every other lost turn, while this node still
-// owns the seat, and the loss is announced rather than left as silence. It
-// settles only a run still launching (see [sandbox.Coordinator.FailRun]): a
-// write reported as failed can have landed, and a run it moved to running is
-// one the completion poll resumes.
-func (e *Engine) failSuspension(ctx context.Context, rt *sandboxRuntime, turnID, event, detail string,
+// failSuspension settles a run whose suspension has nowhere to go, and says why, in
+// the one voice all the failure paths share. SETTLED, NOT MARKED: the job executes in
+// its box, and no recovery pass or poll reads a record that is not active, so one
+// merely marked failed left the box running with nothing to reclaim it. The
+// coordinator settles launch, the job the turn parks on, and only while it is still
+// launching and this node owns the seat ([sandbox.Coordinator.FailRun]). Empty is a
+// turn that recorded no conversation and so names no job.
+func (e *Engine) failSuspension(ctx context.Context, rt *sandboxRuntime, turnID, handle, launch, event, detail string,
 	cause error) {
 	args := []any{"turn_id", turnID,
 		"detail", detail + "; a run still launching cannot be resumed, so its box is reclaimed and the run ended"}
@@ -2475,11 +2570,11 @@ func (e *Engine) failSuspension(ctx context.Context, rt *sandboxRuntime, turnID,
 		args = append(args, "error", cause)
 	}
 	log.ErrorContext(ctx, event, args...)
-	if err := rt.coordinator.FailRun(ctx, turnID,
+	if err := rt.coordinator.FailRun(ctx, handle, turnID, launch,
 		types.ExecutorFailureSuspensionUnrecorded, detail); err != nil {
 		log.WarnContext(ctx, "sandbox_suspension_settle_failed", "turn_id", turnID, "error", err,
-			"detail", "the run's record could not be read, so its box was not reclaimed; the "+
-				"seat's next recovery pass reaps a run left launching")
+			"detail", "the run's record could not be read and the seat is no longer this node's, so its "+
+				"box was not reclaimed here; the seat's next holder ends a run left launching")
 	}
 }
 
@@ -2642,7 +2737,7 @@ func sandboxTurnRef(ctx context.Context, t *turnctx.Turn, role string) sandbox.T
 // RESOLVED HERE, for the scoped servers, with the seat's own inherited
 // credentials, by the rule every server start passes ([resolveServer]): the
 // harness cannot expand `${VAR}`. A SERVER WHOSE VALUE DOES NOT RESOLVE IS NOT
-// OFFERED (an empty token acts as nobody); [Engine.boxServers] says it.
+// OFFERED (an empty token acts as nobody); [Engine.sayServersWithheld] says it.
 func sandboxMCP(
 	ctx context.Context, env *config.Resolver, c *Company, seat *org.Role, settings *org.RoleSandbox,
 	mint *seatMint,
@@ -2778,22 +2873,27 @@ func boxHolds(server *config.MCPServer, seat *org.Role) *serverHeld {
 
 // boxServers is the scoped MCP surface one executor's box is given
 // ([sandboxMCP]), over the same values as the run's own environment
-// ([Engine.launchValues]). Every server withheld for its credentials is said,
-// at the level its story earns, as the seat's own child's is
-// ([Engine.withheldForCredentials]): waiting for provisioning is info, and the
-// rest a warning, since the run goes ahead without the server either way.
-//
-// NOTHING RESTARTS A BOX'S SERVERS, unlike a seat's own child, and the sentence
-// says so: a server withheld from this run is offered to the first launch after
-// what it waits for arrives ([credentialMissing.arrival]).
+// ([Engine.launchValues]), and every server withheld for its credentials, for the
+// launch to say ([Engine.sayServersWithheld]).
 func (e *Engine) boxServers(
 	ctx context.Context, c *Company, seat *org.Role, settings *org.RoleSandbox, values launchValues,
-) map[string]sandbox.MCPServer {
+) (map[string]sandbox.MCPServer, []*credentialMissing) {
 	servers, withheld := sandboxMCP(ctx, values.env, c, seat, settings, values.mint)
 	// A SERVER A TOOL OF WHICH CHANGED is not the box's either (ADR-0078):
 	// the run's facts at launch, not the configuration's, so outside
 	// sandboxMCP, which decides from the revision alone.
-	servers = e.withoutChangedServers(ctx, seat.Handle(), servers)
+	return e.withoutChangedServers(ctx, seat.Handle(), servers), withheld
+}
+
+// sayServersWithheld writes a line for each of withheld, the servers seat's box
+// goes without for their credentials, at the level its story earns, as the seat's own
+// child's is ([Engine.withheldForCredentials]): waiting for provisioning is info, and
+// the rest a warning, since the run goes ahead without the server either way.
+//
+// NOTHING RESTARTS A BOX'S SERVERS, unlike a seat's own child, and the sentence
+// says so: a server withheld from this run is offered to the first launch after
+// what it waits for arrives ([credentialMissing.arrival]).
+func (e *Engine) sayServersWithheld(ctx context.Context, seat *org.Role, withheld []*credentialMissing) {
 	states := e.mintingStates(ctx, withheld)
 	for _, missing := range withheld {
 		missing = missing.judged(states)
@@ -2812,7 +2912,6 @@ func (e *Engine) boxServers(
 		log.Log(ctx, level, "sandbox_mcp_server_withheld", append(attrs,
 			"detail", "the harness is not given this server: "+missing.reason())...)
 	}
-	return servers
 }
 
 // pauseTTL reads the seat's override, distinguishing "inherit" from "never".
@@ -3121,7 +3220,7 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// box is wherever its seat runs, a seats-only node included, which
 		// holds no log of its own — with the engine's policy, secrets,
 		// minting and sealed upload beside them. See executorsession.go.
-		Sessions: executorRecordsOf(e.executorLog),
+		Sessions: executorRecordsOf(e.executorLog, e.metrics),
 		Keep:     executorKeep{engine: e},
 		// AND EVERY TURN'S TAKE OF ITS SEAT'S HARNESS MEMORY, applied through the
 		// same router. See harnessmemory.go.
@@ -3162,6 +3261,8 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// seat under, so the seat's next holder can fence this node off
 		// the run. See [sandbox.CoordinatorOptions.Lease].
 		Lease: e.launchFence,
+		// AND WHERE A BOX'S HOST IS, which a seat's new holder waits for to keep the box.
+		BoxHost: e.boxHost,
 		// AND WITH THIS NODE, whose host a direct or container box is on:
 		// only this node touches such a box, a peer holding its seat asks
 		// this one to read it, and this node tells the box's host when it
@@ -3286,7 +3387,7 @@ func (e *Engine) startSandboxWaiter(ctx context.Context) error {
 	if duty != nil {
 		opts.ClaimDuty = sandbox.DutyFunc(duty)
 		opts.DutyTTL = waiterDutyTTL(interval)
-		opts.Roster = nodeRoster{coord: e.backends.Coord}
+		opts.Roster, opts.SeatHolder = nodeRoster{e}, e.seatHolder
 	}
 	waiter, err := sandbox.NewWaiter(opts)
 	if err != nil {
@@ -3322,6 +3423,10 @@ func (e *Engine) sandboxWaiterOptions(rt *sandboxRuntime, interval time.Duration
 		// session as it works: decided from the coordinator's memory and taken
 		// on its lifetime, never the poll's ([sandbox.WaiterOptions.Save]).
 		Save: rt.coordinator.SaveRunning,
+		// AND EVERY JOB IT FOUND OVER THAT NOBODY COMES FOR has what it came to
+		// saved, whose agent may start no turn yet: the coordinator's work too
+		// ([sandbox.WaiterOptions.Keep]).
+		Keep: rt.coordinator.KeepUnclaimed,
 		// AND A HELD RUN NONE OF WHOSE REPORTS LANDS is over after its seat's
 		// check interval, read at each judgement as its answers' is (runhold.go).
 		HoldCheck: func(handle string) time.Duration { return holdCheckOf(e.Company(), handle) },
@@ -3381,9 +3486,9 @@ func (e *Engine) startsBeside(handle string) bool {
 // holdAside is the dispatcher's [Dispatcher.HoldAside], through the
 // coordinator current when the delivery arrives; with none no run holds the
 // seat, and the deferral alone stands.
-func (e *Engine) holdAside(ctx context.Context, handle string, full func() bool) bool {
+func (e *Engine) holdAside(ctx context.Context, handle, key string, full func() bool) bool {
 	rt := e.sandbox.Load()
-	return rt == nil || rt.coordinator.HoldForAside(ctx, handle, full)
+	return rt == nil || rt.coordinator.HoldForAside(ctx, handle, key, full)
 }
 
 // answerParkedRun offers a delivery to a parked executor, through the
@@ -3403,9 +3508,10 @@ func (e *Engine) answerParkedRun(ctx context.Context, handle string,
 // seat's runs holds the seat, or is owed the resume of a recorded answer — see
 // [sandbox.SeatHold] and [inbox.HoldSandbox].
 //
-// A HOLD, NOT A PARK: the mail waits on the broker with its order and its
-// delivery count intact, where a park republished it onto the inbox it had
-// just been fetched from, in a loop, for as long as the run held the seat.
+// A HOLD, NOT A PARK: the mail waits with its order and its delivery count
+// intact, on the broker or, in hand as the hold landed, on this node, where a
+// park republished it onto the inbox it had just been fetched from, in a loop,
+// for as long as the run held the seat.
 type seatHold struct{ engine *Engine }
 
 var _ sandbox.SeatHold = seatHold{}
@@ -3426,16 +3532,16 @@ func (h seatHold) Release(ctx context.Context, handle string, at queue.Attachmen
 	return h.engine.backends.Queue.ResumeTopic(ctx, subject, group, at, string(inbox.HoldSandbox))
 }
 
-// Readmit hands back the seat's mail set aside under key, freed by turn's run
+// Readmit hands back the seat's mail set aside under key, but except, freed by turn's run
 // leaving it ([queue.EventQueue.Readmit]): seat_wake_readmitted names both. With
 // no turn, whoever ended the wait says so ([Engine.handBackIntakes],
-// [Engine.handBackAsked]).
-func (h seatHold) Readmit(ctx context.Context, handle, key, turn string) (int, error) {
+// [Engine.readmitHandedBack], [Engine.handBackAsked]).
+func (h seatHold) Readmit(ctx context.Context, handle, key, turn string, except ...uuid.UUID) (int, error) {
 	subject, group, err := h.inboxOf(handle)
 	if err != nil {
 		return 0, err
 	}
-	n, err := h.engine.backends.Queue.Readmit(ctx, subject, group, key)
+	n, err := h.engine.backends.Queue.Readmit(ctx, subject, group, key, except...)
 	detail := "the run they waited on left the seat; they run at the head of its inbox"
 	if key == sandbox.AnyRunKey {
 		detail = "a run of the seat stopped working; what the seat put off is weighed again, ahead of its other mail"
@@ -3558,7 +3664,8 @@ func (e *Engine) turnGate() sandbox.TurnGate {
 // admitResume is the coordinator's [sandbox.TurnGate]: the node's own
 // admission ([node.Node.AdmitTurn]), with its refusal named as what an
 // answer's retry waits on, and then the seat's conditions the route's turn
-// would only fail on ([Engine.seatCannotRun]).
+// would only fail on ([Engine.seatCannotRun]), an answer's own among them
+// ([Engine.mayResumeAnswer]).
 //
 // The condition is what the control topic hands a refused completion back by
 // ([controlOutcome]). AN ENGINE WITH NO NODE ADMITS UNDER THE CALLER'S CONTEXT
@@ -3566,7 +3673,19 @@ func (e *Engine) turnGate() sandbox.TurnGate {
 // is built ([Engine.turnGate]): boot builds the coordinator before assigning
 // the node, so choosing then would leave every node ungated.
 func (e *Engine) admitResume(ctx context.Context, handle, conversation string, route sandbox.ResumeRoute) (context.Context, func(), error) {
-	return e.admitHolding(ctx, handle, conversation, route, nil)
+	admitted, release, err := e.admitHolding(ctx, handle, conversation, route, nil)
+	if err != nil || route != sandbox.ResumeAnswer || e.node == nil {
+		return admitted, release, err
+	}
+	// AN ANSWER'S CONDITIONS AGAIN, now that it has its turn: a retry asked them
+	// before it waited for one of the node's, which has no bound, and a pause that
+	// landed meanwhile holds back what has not started. A meet's start asks its own
+	// there ([Engine.runMeetStart]).
+	if refusal, refused := e.mayResumeAnswer(admitted, handle); refused {
+		release()
+		return nil, nil, &sandbox.TurnRefused{Refusal: refusal}
+	}
+	return admitted, release, nil
 }
 
 // admitHolding is [Engine.admitResume] for a turn that comes holding what letGo gives
@@ -3642,8 +3761,8 @@ func (e *Engine) besideFloor(c *Company, handle, turn string) int {
 // on this node ([Engine.collectedRefusal]); refused before the claim, its spend
 // landed in the next window. An ANSWER'S first call is the relaunch
 // ([Engine.budgetHold], [executorRunners]). THE PARK AND THE FAILURE PAUSE
-// ([Engine.failurePauseRefusal]) REFUSE A COMPLETION BEFORE THE CLAIM, its job
-// being already collected; a refused one is acknowledged ([controlOutcome]).
+// ([Engine.failurePauseRefusal]) REFUSE A COMPLETION BEFORE THE CLAIM, its result
+// kept meanwhile ([sandbox.WaiterOptions.Keep]); it is acknowledged ([controlOutcome]).
 func (e *Engine) seatCannotRun(ctx context.Context, handle string, route sandbox.ResumeRoute) (sandbox.Refusal, bool) {
 	// A COMPLETION ON A SEAT A PERSON STOPPED is refused nothing here: the
 	// turn it re-enters is closed as stopped at its first round by the seat's
@@ -3657,7 +3776,7 @@ func (e *Engine) seatCannotRun(ctx context.Context, handle string, route sandbox
 	c := e.Company()
 	// A COMPLETION ON A SEAT THE ENGINE PAUSED FOR A FAILURE THAT WILL
 	// REPEAT waits for the pause to lift: see [Engine.failurePauseRefusal].
-	// An answer's is refused on any pause already ([Engine.mayResumeAnswer]).
+	// An answer's gate refuses it on any pause ([Engine.admitResume]).
 	if route == sandbox.ResumeCompletion {
 		if refusal, held := e.failurePauseRefusal(handle); held {
 			return refusal, true
@@ -4340,6 +4459,11 @@ func (e *Engine) releaseSeat(ctx context.Context, seat placement.Seat) {
 	if rt == nil {
 		return
 	}
+	// THE PARKS THE STORE HAS NOT TAKEN, once more while the lease is still this
+	// node's, as one step of a stop where this is one ([seatpkg.StopStep]).
+	last, done := seatpkg.StopStep(context.WithoutCancel(ctx))
+	rt.coordinator.LastParks(last, handle)
+	done()
 	rt.coordinator.ReleaseSeat(handle)
 	// ONLY WHAT THIS NODE ATTACHED: a seat taken before the runtime came up,
 	// and handed on before its preparation reached it, has no consumer here
@@ -4405,6 +4529,12 @@ type executorRun struct {
 	// loginPaths is, by every path the harness keeps a login at in a box, the rule
 	// of the file there ([sandbox.Spec.LoginPaths]), whether or not the entry has one.
 	loginPaths map[string]harnessprofile.FileRule
+
+	// addressFiles is the harness's own ([sandbox.Spec.AddressFiles]).
+	addressFiles []harnessprofile.AddressRule
+
+	// naming is the harness's own ([sandbox.Spec.Naming]).
+	naming harnessprofile.ProviderNaming
 }
 
 // newExecutorRun is the [executorRun] of a box run on agent, the executor-chain
@@ -4426,6 +4556,8 @@ func newExecutorRun(agent *harness.Provider) executorRun {
 		webDenied: profile.EffectiveWebTools() == harnessprofile.WebToolsDenied,
 		workflows: agent.Workflows(),
 	}
+	run.addressFiles = profile.AddressRules()
+	run.naming = profile.Naming()
 	run.loginPaths = map[string]harnessprofile.FileRule{}
 	for _, rel := range profile.CredentialPaths {
 		run.loginPaths[rel] = profile.FileRule(path.Base(rel))
@@ -4451,10 +4583,10 @@ func newExecutorRun(agent *harness.Provider) executorRun {
 type executorEnv struct {
 	env map[string]string
 
-	// homePaths is the variables naming the integrations' box files, each to
-	// its path under the box's home, which the launch joins onto the box's
-	// own beneath env ([sandbox.Given.HomePaths]). Never a sign-in.
-	homePaths map[string]string
+	// homePaths is the integrations' variables that name the box's home, each
+	// cut where it stands, which the launch joins onto the box's own beneath
+	// env ([sandbox.Given.HomePaths]). Never a sign-in.
+	homePaths map[string][]string
 
 	// withheld is the seat's integration credentials kept out of env because
 	// the harness signs in by their names, which the launch says.
@@ -4498,6 +4630,13 @@ func newExecutorEnv(agent *harness.Provider, seat runEnv) executorEnv {
 		signIn:    signIn,
 	}
 	maps.Copy(out.env, credentials)
+	for _, name := range seat.homeCredentials {
+		if _, kept := out.homePaths[name]; kept {
+			delete(out.env, name) // which would be laid over it
+		} else {
+			out.withheld = append(out.withheld, name)
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(entry)) {
 		_, agents := seat.env[name]
 		if _, tools := credentials[name]; !agents && !tools {
@@ -4562,8 +4701,8 @@ func (r executorRun) fileRules() map[string]harnessprofile.FileRule {
 // integrationsOwn is what of vars, variables an integration puts in a box, the
 // box is handed: every one but a name agent's harness signs in by, since a
 // cloud toggle or a token under it would switch or replace the sign-in.
-func integrationsOwn(agent *harness.Provider, vars map[string]string) map[string]string {
-	out := make(map[string]string, len(vars))
+func integrationsOwn[V any](agent *harness.Provider, vars map[string]V) map[string]V {
+	out := make(map[string]V, len(vars))
 	for name, value := range vars {
 		if !slices.Contains(agent.CredentialEnvNames(), name) {
 			out[name] = value

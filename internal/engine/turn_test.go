@@ -135,7 +135,6 @@ type recorder struct {
 	parked    [][]*events.Event
 	paused    []string
 	holds     []inbox.Hold
-	deferred  []string
 	// sandboxHolds is every seat the dispatcher asked the sandbox
 	// coordinator to hold.
 	sandboxHolds []string
@@ -167,8 +166,7 @@ func dispatcher(t *testing.T, r *recorder) *engine.Dispatcher {
 		HoldSandbox: func(_ context.Context, handle string) {
 			r.sandboxHolds = append(r.sandboxHolds, handle)
 		},
-		NoteDeferred: func(handle string) { r.deferred = append(r.deferred, handle) },
-		Now:          func() time.Time { return clock },
+		Now: func() time.Time { return clock },
 	}
 }
 
@@ -210,19 +208,18 @@ func TestAGuardStopsTheTurnBeforeItStarts(t *testing.T) {
 		outcome queue.Outcome
 		parked  bool
 		paused  bool
-		noted   bool
 	}{
-		"not owned": {inbox.Conditions{}, queue.OutcomeDefer, false, false, true},
+		"not owned": {inbox.Conditions{}, queue.OutcomeDefer, false, false},
 		"no engine": {
-			inbox.Conditions{Owned: true}, queue.OutcomeAck, true, true, false},
+			inbox.Conditions{Owned: true}, queue.OutcomeAck, true, true},
 		// HELD AND DEFERRED, never parked: a park republishes onto the
 		// inbox the consumer is still reading, for the length of the run.
 		"sandbox": {
 			inbox.Conditions{Owned: true, TurnEngineReady: true, SeatHeldBySandbox: true},
-			queue.OutcomeDefer, false, false, true},
+			queue.OutcomeDefer, false, false},
 		"shedding": {
 			inbox.Conditions{Owned: true, TurnEngineReady: true},
-			queue.OutcomeDefer, false, false, true},
+			queue.OutcomeDefer, false, false},
 	} {
 		r := &recorder{}
 		d := dispatcher(t, r)
@@ -240,9 +237,6 @@ func TestAGuardStopsTheTurnBeforeItStarts(t *testing.T) {
 		}
 		if paused := len(r.paused) > 0; paused != tc.paused {
 			t.Errorf("%s: paused = %v, want %v", name, paused, tc.paused)
-		}
-		if noted := len(r.deferred) > 0; noted != tc.noted {
-			t.Errorf("%s: noted-deferred = %v, want %v", name, noted, tc.noted)
 		}
 	}
 }
@@ -473,11 +467,6 @@ func TestASeatThatMovedMidTurnIsDeferredToItsNewOwner(t *testing.T) {
 	if len(completions.Worked(ctx, "ceo", []string{workkey.Derive([]string{a.ID.String()})})) != 0 {
 		t.Error("a seat that moved recorded the trigger as worked, so its new " +
 			"owner will never run it")
-	}
-	// The host must hear of it, or the consumer stays attached to a seat
-	// this node no longer serves.
-	if len(r.deferred) != 1 || r.deferred[0] != "ceo" {
-		t.Errorf("deferred = %v, want the seat host told once", r.deferred)
 	}
 }
 
@@ -1092,8 +1081,8 @@ func TestTheTriggersDelegationReachesTheTurn(t *testing.T) {
 // reaches here only by racing that hold or finding it refused. A park would
 // requeue it as the next thing the consumer fetches, round and round for the
 // whole run. Instead the hold is asked for again, the delivery is deferred at
-// the head, and the seat host is told the consumer stopped, so its renew lifts
-// the quiesce and leaves the hold as the only stop. An answer to ANOTHER of the
+// the head, and the seat host's next renew lifts the quiesce and leaves the hold as
+// the only stop. An answer to ANOTHER of the
 // seat's runs waits under the hold and is offered when the run lets go.
 func TestAHeldSeatDefersUnderTheSandboxHoldAndOffersNothing(t *testing.T) {
 	t.Parallel()
@@ -1120,9 +1109,6 @@ func TestAHeldSeatDefersUnderTheSandboxHoldAndOffersNothing(t *testing.T) {
 	if !slices.Equal(r.sandboxHolds, []string{"swe"}) {
 		t.Errorf("the sandbox hold was asked for on %v, want the seat's — a delivery that "+
 			"raced a refused hold must retry it", r.sandboxHolds)
-	}
-	if !slices.Equal(r.deferred, []string{"swe"}) {
-		t.Errorf("deferral noted for %v, want the seat: an un-noted quiesce outlasts the hold", r.deferred)
 	}
 	if offered {
 		t.Error("a held seat offered its mail as an answer")

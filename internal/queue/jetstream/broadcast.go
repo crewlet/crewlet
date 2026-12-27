@@ -94,7 +94,7 @@ func (q *Queue) Listen(ctx context.Context, pattern string, h queue.ListenFunc) 
 	}
 	// FLUSHED BEFORE RETURNING, for Serve's reason: a broadcast sent right
 	// after the call would otherwise race past the interest.
-	if err := q.flush(ctx); err != nil {
+	if err := flush(ctx, q.nc); err != nil {
 		retire()
 		_ = sub.Unsubscribe()
 		return nil, fmt.Errorf("listen %s: register the subscription: %w", pattern,

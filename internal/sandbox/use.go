@@ -59,7 +59,7 @@ func machineUse(ctx context.Context, m *Manager, tally teller) (own *procgroup.U
 	cells := m.here()
 	boxes = []BoxUse{}
 	for _, l := range cells {
-		records, err := l.recordedBoxes(nil)
+		records, err := l.recordedBoxes()
 		if err != nil {
 			failed, boxes = append(failed, err), nil
 			break
@@ -70,6 +70,9 @@ func machineUse(ctx context.Context, m *Manager, tally teller) (own *procgroup.U
 			// may have gone since.
 			if err != nil || slices.ContainsFunc(boxes, func(b BoxUse) bool { return b.SandboxID == r.layout.id }) {
 				continue
+			}
+			if r.run.Build {
+				continue // No run's or check's, to be told as whose.
 			}
 			boxes = append(boxes, BoxUse{SandboxID: r.layout.id, TurnID: r.run.TurnID, Seat: r.run.Seat,
 				Check: r.run.Check, Placement: r.run.Placement, Kept: r.run.Kept, Made: made})

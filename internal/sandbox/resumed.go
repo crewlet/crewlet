@@ -27,10 +27,9 @@ const (
 	CountUnread CountMark = "unread"
 	// CountRelease is a thread from a Claude Code release the count's rules were
 	// not read in: none named, or one below internal/sandbox/executor's
-	// claudeCountFloor (2.1.310); or an OpenCode session from a release outside
-	// the set its rules were read in (internal/sandbox/executor's
-	// openCodeCountRead), or none named; or a Codex or Qwen Code session from
-	// any release but the one measured.
+	// claudeCountFloor (2.1.310); or a Codex or OpenCode session from
+	// one below the floor its box continues (codexReads, openCodeReads), or none
+	// named; or a Qwen Code session from any release but the one measured.
 	CountRelease CountMark = "release"
 	// CountPrecompact is a session holding a saved compaction Claude Code swaps
 	// in for a summary where its threshold fires

@@ -233,6 +233,7 @@ one deciding none its arrival (the reply at the floor in brackets):
 | `llm_check` | `coord.MaxModelCheckBytes`, its answer and 4 KiB | deciding (2.7 s) |
 | `mcp_oauth`, `integration_grant` | `coord.MaxOAuthGrantBytes`, 208 KiB | deciding (8.2 s) |
 | `mcp_sign_in`, `integration_sign_in` | `coord.MaxOAuthSignInBytes`, its sealed half and 8 KiB | deciding (2.2 s) |
+| `nodes_away` | `coord.MaxNodesAwayBytes`, 32 KiB | deciding (1.3 s) |
 | `atlas_wake`, `llm_device_sign_in`, `grant_request` and every other family | `coord.SmallValueBytes` | the term |
 
 Every other family is a small value: a node's positions (`node`), a trim
@@ -484,14 +485,17 @@ is rows now, each a key of its own and each held to
 | what the node's machine is doing | `machine_status.<node>` | 15,698 bytes |
 | what the boxes on Kubernetes use, on the node that counts them | `box_pods_status.<node>` | 664 bytes |
 | what the node logged at error in the last hour, at most 16 names | `error_status.<node>` | 12,904 bytes |
+| the alarms about the company's models, tool servers and nodes, as the node judges them, at most 64 | `alarm_status.<node>` | 14,220 bytes |
 
 Growth is a row of its own: two lists of 32 signals take most of the bound
 alone (35 of each would not fit). So are the machine's, which moves with every
 reading, every 15 seconds, and the errors', which moves with every line logged
 at error: the node's own row hardly ever does. The boxes on Kubernetes are a row
-beside the machine's, which has no room for them. Each width is every text at
-exactly its bound as stored, which plain text past it reaches and escaped text
-never passes. Every text is held to its bound as stored, so a byte JSON writes
+beside the machine's, which has no room for them, and the alarms one of their
+own, which no other row has room for: written where none stands too, so a reader
+tells that from a node that has judged none. Each width is every text at exactly
+its bound as stored, which plain text past it reaches and escaped text never
+passes. Every text is held to its bound as stored, so a byte JSON writes
 as six cannot pass it sixfold, and the harness's words a row names (a route, a
 window, a kind, a state) are held to `coord.MaxModelWordBytes`. An MCP row's
 unlisted tool_annotations keys are kept whole, sorted, as many as the row holds
@@ -504,9 +508,10 @@ of its live presence, so a row an earlier incarnation left, or one whose own
 row is gone, is never read. A reader lists the own rows and the classes it
 needs, never the bucket: the retry, the credential page and the Models page the
 model rows; the MCP pages the MCP rows; the atlas both, and the alarm beat both
-where each is configured; the Advisor's notices the growth rows and its rules
-the error rows; the fleet's page and the health tool the machine rows; the
-runners page and the resume alarm the own rows alone. It reads them in ONE
+where each is configured; the Advisor's notices the growth rows, its rules the
+error rows, and both the alarm rows; the fleet's page and the health tool the
+machine, box and alarm rows; the runners page and the resume alarm the own rows
+alone. It reads them in ONE
 pass, one key index read and one consumer filtered to those classes, never a
 pass per class, and counts a node whole or not at all: one with a row at a
 later epoch than its own is not counted on that read. The writer writes each
@@ -533,7 +538,7 @@ refused naming its field, a report's lists and errors cut to fit.
 | config-apply status | three revisions and a status of `coord.MaxApplyNameBytes` (64 bytes) and an error cut to 2,000, 12,460 bytes |
 | ledger | a completion's detail of `coord.MaxLedgerDetailBytes` (128), or a seen-through mark of `coord.MaxSeenMarkBytes` (128) |
 | rate, counter and token windows | a count, or three slots each a label `period.At` cut, 356 bytes |
-| claims, fires, rebases, custody | one or two instants and a node id (`coord.MaxNodeIDBytes`) |
+| claims, fires, rebases, custody | one or two instants and a node id (`coord.MaxNodeIDBytes`); in fires also the mark, an instant and at most `coord.FireMarkSchedules` (4,096) schedules of 8 bytes, 43,770 bytes |
 | channels, follows, mailboxes | seat handles (`iam.MaxLogin`), a follow reason of `coord.MaxFollowReasonBytes` (64) |
 | objects | the agreed store, `store.objects.s3`'s endpoint, bucket and prefix held to 2,048, 255 and 1,024 characters, 13,292 bytes; the collector's report, naming its store by the identity's SHA-256, each sentence cut to 1 KiB and each file's name to 512 bytes as stored, its unreadable files the longest opening of their list that fits, every count whole; the trash reaper's, at most 16 sources each named in 64 bytes, each source's error cut to 512 |
 

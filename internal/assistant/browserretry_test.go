@@ -54,9 +54,8 @@ func TestARetriedRunReadsThePageAfreshNotAnEarlierRunsWords(t *testing.T) {
 	told := requestsText(requests[asked])
 	for _, want := range []string{"This step ran in the browser once before in this conversation, " +
 		"the last run ending not done", "history, not a fact about now",
-		"Read the page first and decide from what it shows now",
-		"a reason to do the job again, never a reason to stop",
-		"never for a guess about what might happen"} {
+		"Read the page first", "again where an earlier attempt's result no longer stands",
+		"never on a guess"} {
 		if !strings.Contains(told, want) {
 			t.Errorf("the retry was not told %q:\n%s", want, told)
 		}
@@ -84,7 +83,7 @@ func TestAFirstRunIsToldNoEarlierRun(t *testing.T) {
 	switch {
 	case strings.Contains(question, "ran in the browser"):
 		t.Errorf("a first run was told of an earlier run:\n%s", question)
-	case !strings.Contains(question, "Read the page first and decide from what it shows now"):
+	case !strings.Contains(question, "Read the page first"):
 		t.Errorf("a first run was not told to decide on the page as it is:\n%s", question)
 	}
 }

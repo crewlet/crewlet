@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/origin"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -17,6 +18,15 @@ import (
 // parked: everything the run's collection needs, ready to persist.
 type Suspension struct {
 	State execstate.State
+
+	// LaunchID is the job the phase parked on ([Launched.LaunchID]): the park is
+	// written to the run's record only while it still holds that job.
+	LaunchID string
+
+	// Fence is the seat's lease the job was launched under ([Launched.Fence]). NOT
+	// ASKED FOR AGAIN AT THE PARK: a seat being released is no longer this node's to
+	// ask about while its last turn unwinds, and that turn's park is still its own.
+	Fence sandbox.Fence
 }
 
 // Suspended reports the state of the parked Execute phase, if the last one
@@ -49,7 +59,7 @@ func (r *Runner) Resume(ctx context.Context, history []ledger.Iteration) (_ turn
 	defer origin.Stamp(&err)
 	work, surface, err := r.resume(ctx, history)
 	if err == nil && !work.Suspended && r.cfg.Reply.Item != "" {
-		work.Answer = r.pickupAnswer(ctx)
+		work.Answer = r.pickupAnswer(ctx, r.cfg.Reply)
 	}
 	return work, surface, err
 }

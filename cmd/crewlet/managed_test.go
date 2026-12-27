@@ -124,7 +124,7 @@ func TestImportCompanyIsRefusedOnAManagedDeployment(t *testing.T) {
 	managed := managedBootstrap(t, dir)
 	company := companyFile(t, dir, "company.yaml", nil)
 	var out, errOut bytes.Buffer
-	err := run([]string{"run", "-config", managed, "-import-company", company}, &out, &errOut)
+	err := run([]string{"engine", "-config", managed, "-import-company", company}, &out, &errOut)
 	if err == nil {
 		t.Fatal("-import-company on a managed deployment was accepted")
 	}
@@ -168,11 +168,11 @@ func TestABootstrapSeedIsNeitherImportedNorRunOnAManagedDeployment(t *testing.T)
 		}
 		// THE DEFAULT, standing where the working directory's would.
 		*cfg.company = path
-		boot, seed, err := cfg.loadForRun(t.Context(), flags, "")
+		read, seed, err := cfg.loadForRun(t.Context(), cfg.loadTierA, flags, "", storeAt(*cfg.bootstrap))
 		if err != nil {
 			t.Fatalf("a managed node refused a -company file it ignores: %v", err)
 		}
-		return boot, seed
+		return read.boot, seed
 	}
 
 	for _, named := range []bool{false, true} {

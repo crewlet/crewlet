@@ -240,6 +240,48 @@ func TestASuccessClearsOnlyItsOwnPair(t *testing.T) {
 	}
 }
 
+// FORGETTING A PERSON'S TRIES TAKES EVERY NAME THEY WERE TYPED BY FROM ONE SOURCE,
+// AND NOTHING ELSE: the same person from another source, another person from this
+// one, and a name nobody holds owe what they owed. Mutations: leave the source out
+// of what is remembered and the other source owes nothing; remember nobody as
+// somebody and the unknown name does; let a try that found nobody, as one whose
+// lookup failed does, take over whose the pair's failures are, and Sam still waits.
+func TestForgettingAPersonsTriesForgetsNobodyElses(t *testing.T) {
+	t.Parallel()
+	th, _, sleeps := newThrottle(t)
+	const here, elsewhere = "198.51.100.9", "203.0.113.9"
+	tries := []struct {
+		at     credential.Attempt
+		person []string // whom each try turned out to be about
+		stays  bool
+	}{
+		{credential.Attempt{Source: here, Subject: "sam.lee"}, []string{"sam", "sam", "sam"}, false},
+		{credential.Attempt{Source: here, Subject: "sam@example.com"}, []string{"sam", "sam", "sam"}, false},
+		{credential.Attempt{Source: here, Subject: "s.lee"}, []string{"sam", "sam", ""}, false},
+		{credential.Attempt{Source: elsewhere, Subject: "sam.lee"}, []string{"sam", "sam", "sam"}, true},
+		{credential.Attempt{Source: here, Subject: "the.cfo"}, []string{"cfo", "cfo", "cfo"}, true},
+		{credential.Attempt{Source: here, Subject: "nobody.here"}, []string{"", "", ""}, true},
+	}
+	for _, try := range tries {
+		for _, person := range try.person {
+			ticket, err := th.Admit(t.Context(), try.at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ticket.About(person)
+			ticket.Fail()
+		}
+	}
+	th.Forget(here, "")
+	th.Forget("", "sam")
+	th.Forget(here, "sam")
+	for _, try := range tries {
+		if owed := owedBy(t, th, sleeps, try.at); (owed != 0) != try.stays {
+			t.Errorf("after Sam's tries from %s were forgotten, %+v owes %s", here, try.at, owed)
+		}
+	}
+}
+
 // owedBy admits one attempt and reports the wait it owed — served in the
 // request or named by a refusal — releasing it.
 func owedBy(t *testing.T, th *credential.Throttle, sleeps *counting,

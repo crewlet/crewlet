@@ -12,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
-	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/mcp"
 )
@@ -145,7 +144,7 @@ func TestInstanceDetailFansOutToEveryNodeHoldingAnInstance(t *testing.T) {
 func TestTheStatusCellCarriesTheOutageItsClassAndRestarts(t *testing.T) {
 	t.Parallel()
 	down := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{MCP: []coord.MCPServerStatus{
 		{Server: "docs", Shared: true, Failed: 1, Error: "would not start", ErrorClass: "dns",
 			DownSince: down, Restarts: 3},
@@ -190,7 +189,7 @@ mcp_servers:
 		t.Fatal(err)
 	}
 	surface, _ := configSurface(t, doc)
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{MCP: []coord.MCPServerStatus{
 		{Server: "search", Shared: true, Started: 1, Tools: 2},
 	}})
@@ -264,7 +263,7 @@ roles:
 		t.Fatal(err)
 	}
 	surface, _ := configSurface(t, doc)
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{MCP: []coord.MCPServerStatus{}})
 	s, _ := withHistory(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg),
 		Config: surface, MCPListings: fakeListings{}})
@@ -369,7 +368,7 @@ units:
 	valid := strings.Replace(doc, "  - {name: Ops, handle: ops, llm: main, sandbox: {mcp: {servers: [docs]}}}\n",
 		"  - {name: Ops, handle: ops, llm: main}\n", 1)
 	surface, _ := configSurface(t, valid)
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{MCP: []coord.MCPServerStatus{}})
 	s, _ := withHistory(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg),
 		Config: surface, MCPListings: fakeListings{}})
@@ -442,7 +441,7 @@ units:
 		t.Fatal(err)
 	}
 	surface, _ := configSurface(t, doc)
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{MCP: []coord.MCPServerStatus{}})
 	s, _ := withHistory(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg),
 		Config: surface, MCPListings: fakeListings{}})

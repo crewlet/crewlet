@@ -165,10 +165,7 @@ func TestALogTheCopyHasAppliedNothingOnIsAsserted(t *testing.T) {
 		t.Fatalf("the manifest names the unapplied log as %+v, want its zero position", at)
 	}
 
-	js, err := jetstream.New(nc)
-	if err != nil {
-		t.Fatal(err)
-	}
+	js := backup.SetupClient(t, nc)
 	stream, err := js.Stream(t.Context(), topics.PagesLogStream)
 	if err != nil {
 		t.Fatal(err)

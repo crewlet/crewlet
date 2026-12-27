@@ -32,19 +32,18 @@ type EvictionProbe interface {
 	// are published on, in the domain's own naming.
 	EvictionSubject(node string) Subject
 
-	// Evicts decodes one record from that subject, reporting true for an
-	// eviction, with the operator who made it, and false for a readmission.
-	Evicts(payload []byte) (by string, evicts bool, err error)
+	// Evicts decodes one record from that subject.
+	Evicts(payload []byte) (NodeGate, error)
 
 	// Generations is the log's generation record, which may carry evictions
 	// from a deleted one ([Decided.Evicted]).
 	Generations() GenerationEncoder
 
 	// SetEvictions leaves the rows holding exactly evicted on stream, in the
-	// transaction that re-anchors them: none on a log built again, since they
-	// come back from that log, whose generation record carries them, but that
-	// where it lost its beginning the one that re-anchors it is back there; and
-	// on a restored one what that record says and the log since ([Reanchor]).
+	// transaction that re-anchors them: on a log built again those its
+	// generation record carries, from that record on, and where it lost its
+	// beginning that the one that re-anchors it is back there; on a restored
+	// one what that record says and the log since ([Reanchor]).
 	SetEvictions(ctx context.Context, tx *sql.Tx, stream string, evicted []EvictionRow) error
 }
 
@@ -115,6 +114,9 @@ type standingRecord struct {
 	opID   string
 	evicts bool
 
+	// names is where the record says node stood ([PeerStands]), nil where it doesn't.
+	names *PeerStands
+
 	carried bool
 
 	// listed is one a generation record says stood, whose own gate the log doesn't hold, and
@@ -146,6 +148,11 @@ func evictions(d Domain) bool {
 // subject is the wire subject of node's evictions and readmissions.
 func (g gateReader) subject(node string) string {
 	return wireSubject(g.prefix, g.probe.EvictionSubject(node))
+}
+
+// nodeOf is the node whose evictions are on subject.
+func (g gateReader) nodeOf(subject string) string {
+	return strings.TrimPrefix(subject, g.subject("")+".")
 }
 
 // last is the last record on node's eviction subject, and found false when the
@@ -191,14 +198,13 @@ func (g gateReader) at(ctx context.Context, seq uint64) (rec standingRecord, sub
 		return standingRecord{}, "", false, fmt.Errorf("statelog: decode the envelope of the gate record "+
 			"at sequence %d of %s: %w", seq, g.stream, err)
 	}
-	by, evicts, err := g.probe.Evicts(payload)
+	gate, err := g.probe.Evicts(payload)
 	if err != nil {
 		return standingRecord{}, "", false, fmt.Errorf("statelog: decode the gate record at sequence %d "+
 			"of %s: %w", seq, g.stream, err)
 	}
-	node := strings.TrimPrefix(subject, g.subject("")+".")
-	return standingRecord{node: node, by: by, seq: seq, at: stored, gen: env.Gen, writer: env.Writer, opID: env.OpID,
-		evicts: evicts}, subject, true, nil
+	return standingRecord{node: g.nodeOf(subject), by: gate.By, seq: seq, at: stored, gen: env.Gen, writer: env.Writer, opID: env.OpID,
+		evicts: gate.Evicts, names: gate.Stands}, subject, true, nil
 }
 
 // GenerationOpeners reads, off the log, which node opened each generation of
@@ -259,18 +265,19 @@ func openersOn(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnc
 	}
 }
 
-// openedMeanwhile is the first record on the log, by neither this node nor an evicted one,
-// that opened a generation below gen and isn't one the plan already weighed: nil where none
-// is. It looks as far as the record of gen itself, which [generationIsOurs] judges, and at the
-// whole log before there is one.
+// openedMeanwhile is the records on the log, by neither this node nor an evicted one, that
+// opened a generation below gen and aren't ones the plan already weighed. It looks as far as
+// the record of gen itself, which [generationIsOurs] judges, and at the whole log before there
+// is one. On a log that wasn't built again, those that stood when it was read are the history
+// these rows share, which the plan weighed.
 //
 // WEIGHED, UNDER [ReanchorGuard.Force], is what the peers it goes past ([ReanchorInputs.goesOn])
 // had opened when the log was read. One of theirs above that, or anybody else's, is news.
 //
-// EVICTED AS THE LOG STOOD BELOW THIS NODE'S RECORD, which makes the other's generation void
-// with every gate written in it, that node's own eviction among them.
+// NOR ONE WHOSE WRITER IS GONE ([Standings.Gone]), also by an eviction this node made after a
+// refusal from here, nor one that applies nowhere, its writer evicted at it.
 func openedMeanwhile(ctx context.Context, d ReanchorDeps, spec StreamSpec, in ReanchorInputs, gen uint32,
-	guard ReanchorGuard) (*openedGeneration, error) {
+	guard ReanchorGuard) ([]openedGeneration, error) {
 
 	log := standing{VerifiedReader: d.Stream, StandingReads: d.Stream}
 	subject, _ := d.Record.GenerationSubject(gen)
@@ -278,43 +285,52 @@ func openedMeanwhile(ctx context.Context, d ReanchorDeps, spec StreamSpec, in Re
 	if err != nil {
 		return nil, fmt.Errorf("statelog: read %s's generation %d subject: %w", spec.Name, gen, err)
 	}
+	below := before
 	if !held {
-		before = math.MaxUint64
+		before, below = math.MaxUint64, 0
 	}
 	records, err := openersOn(ctx, d.Domain, spec, d.Record, log, before)
 	if err != nil {
 		return nil, err
 	}
-	evicted := d.PeerEvicted
+	dropped := map[uint32]standingRecord{}
 	if g, gated := gateReaderOf(d.Domain, spec, log); gated {
-		gates, err := g.fold(ctx, nil)
-		if err != nil {
-			return nil, err
+		gates, foldErr := g.fold(ctx, nil)
+		if foldErr != nil {
+			return nil, foldErr
 		}
 		until, _ := slices.BinarySearchFunc(gates.events, before, func(e gateEvent, seq uint64) int {
 			return cmp.Compare(e.seq, seq)
 		})
-		view := gates.replay(gates.events[:until], false)
-		evicted = func(_ context.Context, node string) (bool, error) { return view.standing[g.subject(node)].evicts, nil }
+		dropped = gates.replay(gates.events[:until], false).dropped
 	}
+	which, _, err := in.Case()
+	if err != nil {
+		return nil, err
+	}
+	var others []openedGeneration
 	for _, rec := range records {
-		weighed := guard.Force && in.goesOn() && rec.seq <= in.LastSeq && slices.Contains(in.ReanchoredPeers, rec.writer)
-		if rec.gen >= gen || rec.seq > before || rec.writer == "" || rec.writer == d.NodeID || weighed {
+		if which != ReanchorRecreated && rec.seq <= in.LastSeq {
 			continue
 		}
-		if evicted != nil {
-			out, err := evicted(ctx, rec.writer)
+		weighed := guard.Force && in.goesOn() && rec.seq <= in.LastSeq && slices.Contains(in.ReanchoredPeers, rec.writer)
+		_, nowhere := dropped[rec.gen]
+		if rec.gen >= gen || rec.seq > before || rec.writer == "" || rec.writer == d.NodeID || weighed || nowhere {
+			continue
+		}
+		if d.PeerGone != nil {
+			out, err := d.PeerGone(ctx, rec.writer, in.over(), below)
 			if err != nil {
 				return nil, fmt.Errorf("statelog: read whether %s, which opened generation %d of %s, is "+
-					"evicted: %w", rec.writer, rec.gen, spec.Name, err)
+					"gone: %w", rec.writer, rec.gen, spec.Name, err)
 			}
 			if out {
 				continue
 			}
 		}
-		return &rec, nil
+		others = append(others, rec)
 	}
-	return nil, nil
+	return others, nil
 }
 
 // openedGeneration is one generation record as the log holds it: seq is zero where its
@@ -327,25 +343,24 @@ type openedGeneration struct {
 	stored  time.Time
 }
 
-// generationAt reads the record opening generation gen of domain d, and reports false
-// for a domain that keeps none.
+// generationAt reads the record opening generation gen of domain d, with no payload where the
+// log holds none or d keeps none: which rows went through gen is then unknown.
 func generationAt(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder,
-	log GenerationLog, gen uint32) (openedGeneration, bool, error) {
+	log GenerationLog, gen uint32) (openedGeneration, error) {
 
 	subject, keeps := enc.GenerationSubject(gen)
 	if !keeps {
-		return openedGeneration{}, false, nil
+		return openedGeneration{}, nil
 	}
 	seq, held, err := log.LastSeq(ctx, wireSubject(spec.SubjectPrefix, subject))
 	if err != nil {
-		return openedGeneration{}, true, fmt.Errorf("statelog: read %s's generation %d subject: %w",
+		return openedGeneration{}, fmt.Errorf("statelog: read %s's generation %d subject: %w",
 			spec.Name, gen, err)
 	}
 	if !held {
-		return openedGeneration{}, true, nil
+		return openedGeneration{}, nil
 	}
-	rec, err := openedAt(ctx, d, spec, log, seq)
-	return rec, true, err
+	return openedAt(ctx, d, spec, log, seq)
 }
 
 // openedAt is the generation record at seq, with no payload where the log no longer holds it.
@@ -381,6 +396,9 @@ type Decided struct {
 
 	// Gates is what it says of the node gates on the log.
 	Gates DecidedGates
+
+	// Rows is every reanchor those rows stand after, its own first; nil where it doesn't say.
+	Rows []ReanchoredRows
 }
 
 // DecidedGates is what a reanchor decided about who is evicted: one field of each domain's
@@ -504,8 +522,12 @@ func WentThrough(ctx context.Context, db ReadEstate, d Domain, spec StreamSpec, 
 		return nil, err
 	}
 	through := []uint32{0}
+	readAgain, err := t.readAgain(ctx, db, upTo)
+	if err != nil {
+		return nil, err
+	}
 	for gen := upTo; gen > 0; {
-		rec, _, err := generationAt(ctx, d, spec, enc, log, gen)
+		rec, err := generationAt(ctx, d, spec, enc, log, gen)
 		if err != nil {
 			return nil, err
 		}
@@ -531,8 +553,46 @@ func WentThrough(ctx context.Context, db ReadEstate, d Domain, spec StreamSpec, 
 		}
 		gen = below
 	}
+	for _, opener := range readAgain {
+		held, err := HoldsRecord(ctx, log, opener.Seq, opener.StoredAt)
+		if err != nil {
+			return nil, err
+		}
+		if held && !slices.Contains(through, opener.Generation) {
+			through = append(through, opener.Generation)
+		}
+	}
 	slices.Sort(through)
 	return through, nil
+}
+
+// readAgain is the generations below upTo that the rows stand after a reanchor into and whose
+// record they consumed at a later one: a node whose database was replaced reads the whole history
+// in the generation it goes on into ([Followed]), and went through each of its reanchors all the
+// same.
+func (t tables) readAgain(ctx context.Context, db ReadEstate, upTo uint32) ([]Opener, error) {
+	var out []Opener
+	err := db.Read(ctx, func(tx *sql.Tx) error {
+		out = nil
+		rows, err := readReanchors(ctx, tx, t.stream)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			if r.opened >= upTo || r.openerSeq == 0 {
+				continue
+			}
+			read, err := t.consumedRecord(ctx, tx, upTo, r.openerSeq, r.openerAt)
+			if err != nil {
+				return err
+			}
+			if read {
+				out = append(out, r.openerOf())
+			}
+		}
+		return nil
+	})
+	return out, err
 }
 
 // SaidThrough is gen where the record that opened it says its rows went through generation
@@ -541,7 +601,7 @@ func WentThrough(ctx context.Context, db ReadEstate, d Domain, spec StreamSpec, 
 func SaidThrough(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log GenerationLog,
 	gen, at uint32) (uint32, error) {
 
-	rec, _, err := generationAt(ctx, d, spec, enc, log, gen)
+	rec, err := generationAt(ctx, d, spec, enc, log, gen)
 	if err != nil || rec.payload == nil {
 		return 0, err
 	}
@@ -571,9 +631,27 @@ func SaidThrough(ctx context.Context, d Domain, spec StreamSpec, enc GenerationE
 func OwnGeneration(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder,
 	log GenerationLog, gen uint32, nodeID string) (uint64, bool, error) {
 
-	rec, _, err := generationAt(ctx, d, spec, enc, log, gen)
+	rec, err := generationAt(ctx, d, spec, enc, log, gen)
 	if err != nil || rec.payload == nil {
 		return 0, false, err
 	}
 	return rec.seq, rec.writer == nodeID, nil
+}
+
+// OpenedOverOthers is whether the record that opened gen says it was opened over other rows than db's.
+// One that names no rows doesn't say so. Read BEFORE anything is asked: what the log holds past a
+// generation that is finished is dropped with it where these rows go another way.
+func OpenedOverOthers(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log GenerationLog,
+	db ReadEstate, live time.Time, gen uint32) (bool, error) {
+
+	rec, err := generationAt(ctx, d, spec, enc, log, gen)
+	if err != nil || rec.payload == nil {
+		return false, err
+	}
+	says, err := enc.GenerationDecided(rec.payload)
+	if err != nil {
+		return false, fmt.Errorf("statelog: decode over which rows %s's generation %d was opened: %w", spec.Name, gen, err)
+	}
+	cp, _, _, err := reanchoredCheckpoint(ctx, db, spec.Name)
+	return err == nil && len(says.Rows) > 0 && !says.Rows[0].Held.is(heldBy(cp, live)), err
 }

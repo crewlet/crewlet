@@ -37,6 +37,7 @@ import (
 var (
 	alice = uuid.MustParse("018f3a9c-0000-7000-8000-0000000000a1")
 	bob   = uuid.MustParse("018f3a9c-0000-7000-8000-0000000000b2")
+	carol = uuid.MustParse("018f3a9c-0000-7000-8000-0000000000c3")
 	at    = time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)
 
 	// ciRelease is a service account a case adds to the rig's directory.
@@ -224,6 +225,9 @@ type fakeDirectory struct {
 	claimsErr   error
 	claimedAt   time.Time
 
+	// alone answers [fakeDirectory.Holdings] one person to a page.
+	alone bool
+
 	// invitations is every invitation the estate holds, and invited the
 	// last query `GET /iam/invitations` asked of it.
 	invitations []iamdomain.InvitationRow
@@ -299,6 +303,31 @@ func (d *fakeDirectory) People(_ context.Context, q iamdomain.PeopleQuery) (
 	return out, nil
 }
 
+// Holdings is the whole directory in one page, or one person to a page where
+// alone is set, as a page held to its bytes comes.
+func (d *fakeDirectory) Holdings(ctx context.Context, after string) (iamdomain.HoldingPage, error) {
+	page, err := d.People(ctx, iamdomain.PeopleQuery{})
+	if err != nil {
+		return iamdomain.HoldingPage{}, err
+	}
+	var out iamdomain.HoldingPage
+	for i, row := range page.People {
+		if row.ID <= after {
+			continue
+		}
+		held := iamdomain.PersonHolding{Person: row}
+		if row.Stage == iam.StageActive {
+			held.Credentials = d.creds[row.ID]
+		}
+		out.People = append(out.People, held)
+		if d.alone && i+1 < len(page.People) {
+			out.Next = row.ID
+			break
+		}
+	}
+	return out, nil
+}
+
 func (d *fakeDirectory) Person(_ context.Context, id string) (
 	iamdomain.PersonRow, error) {
 
@@ -369,10 +398,12 @@ type fakeWriter struct {
 	calls   []string
 	created iamdomain.Creation
 	invited iamdomain.InviteMint
-	updated iamdomain.PersonUpdate
-	creds   iamdomain.CredentialSet
-	minted  iamdomain.TokenMint
-	err     error
+	updated struct {
+		OpID string
+		Name *string
+	}
+	minted iamdomain.TokenMint
+	err    error
 
 	// identity is every identity change the surface asked for.
 	identity []iamdomain.IdentityEdit
@@ -383,15 +414,15 @@ type fakeWriter struct {
 	// reasons is the reason the last call of each kind carried.
 	reasons map[string]string
 
-	// held is the credential set a SetCredentials call's Apply is run
+	// held is the credential set a credential write's rule is run
 	// against, the way the real decide runs it against the snapshot.
 	held []iamdomain.Credential
 
-	// document, when a case sets it, is the person an UpdatePerson call's
-	// Apply is run against, and what it formed afterwards.
+	// document, when a case sets it, is the person a document write's
+	// rule is run against, and what it formed afterwards.
 	document *iamdomain.Person
 
-	// rerun, when set, is a SECOND snapshot the Apply is run against
+	// rerun, when set, is a SECOND snapshot the rule is run against
 	// after the first — the real decide's round after a lost race, whose
 	// verdict is the one that lands.
 	rerun []iamdomain.Credential
@@ -411,9 +442,13 @@ type fakeWriter struct {
 
 	// collapsed names the calls the framework answers from its ledger, as
 	// a retry of an operation that had already landed: applied, with
-	// nothing this call's decide computed — a credential set's Apply is
+	// nothing this call's decide computed — a credential write's rule is
 	// never run.
 	collapsed map[string]bool
+
+	// readBack is what the domain says of a credential such a call added, nil for
+	// one that stands ([iamdomain.ErrEndedSince], [iamdomain.ErrCollapsed]).
+	readBack error
 
 	// ops is the operation id every call was asked under, by call, in
 	// order.
@@ -509,16 +544,40 @@ func fixtureBlinder() (*iamdomain.Blinder, error) {
 		iamdomain.MinBlindKeyBytes)))
 }
 
-func (w *fakeWriter) UpdatePerson(_ context.Context, in iamdomain.PersonUpdate) (
+func (w *fakeWriter) EditPerson(_ context.Context, in iamdomain.PersonEdit) (
 	statelog.Result, error) {
 
-	w.updated = in
 	w.reason("update", in.Reason)
-	w.op("update", in.OpID)
-	if w.document != nil && in.Apply != nil {
+	w.updated.Name = in.Name
+	return w.update(in.OpID, func(p iamdomain.Person) (iamdomain.Person, error) {
+		p.Grants, _ = in.Grants.On(p.Grants)
+		return p, nil
+	})
+}
+
+func (w *fakeWriter) IssuePasswordLink(_ context.Context,
+	in iamdomain.PasswordLinkIssue) (statelog.Result, error) {
+
+	w.reason("update", in.Reason)
+	result, err := w.update(in.OpID, func(p iamdomain.Person) (iamdomain.Person, error) {
+		return in.On(p, at, w.MayConfer)
+	})
+	if err == nil && result.Collapsed {
+		err = w.readBack
+	}
+	return result, err
+}
+
+// update is one record of the person's own document.
+func (w *fakeWriter) update(opID string,
+	form func(iamdomain.Person) (iamdomain.Person, error)) (statelog.Result, error) {
+
+	w.updated.OpID = opID
+	w.op("update", opID)
+	if w.document != nil {
 		// THE DECIDE'S OWN ROUND, against the document a case set: a
 		// refusal publishes nothing and comes back unwrapped.
-		formed, err := in.Apply(*w.document)
+		formed, err := form(*w.document)
 		if err != nil {
 			w.calls = append(w.calls, "update")
 			return statelog.Result{}, err
@@ -536,19 +595,44 @@ func (w *fakeWriter) SetStage(_ context.Context, _ string, _ iam.Stage,
 	return w.did("stage")
 }
 
-func (w *fakeWriter) SetCredentials(_ context.Context, in iamdomain.CredentialSet) (
+func (w *fakeWriter) RevokeCredential(_ context.Context,
+	in iamdomain.CredentialRevocation) (iamdomain.CredentialRevoked, error) {
+
+	var ended []iamdomain.EndedCredential
+	result, err := w.credentials(in.OpID,
+		func(held []iamdomain.Credential) (left []iamdomain.Credential, err error) {
+			left, ended, err = in.Of(held, at)
+			return left, err
+		})
+	if err != nil || result.Collapsed || result.Outcome == statelog.OutcomeUnknown {
+		return iamdomain.CredentialRevoked{Result: result}, err
+	}
+	return iamdomain.CredentialRevoked{Result: result, Ended: ended}, nil
+}
+
+func (w *fakeWriter) ResetSecondFactor(_ context.Context,
+	in iamdomain.SecondFactorReset) (statelog.Result, error) {
+
+	return w.credentials(in.OpID,
+		func(held []iamdomain.Credential) ([]iamdomain.Credential, error) {
+			return iamdomain.WithoutSecondFactor(held), nil
+		})
+}
+
+// credentials is one record of the person's credential set.
+func (w *fakeWriter) credentials(opID string,
+	form func([]iamdomain.Credential) ([]iamdomain.Credential, error)) (
 	statelog.Result, error) {
 
-	w.creds = in
-	w.op("credentials", in.OpID)
-	if in.Apply != nil && !w.collapsed["credentials"] {
-		held, err := in.Apply(w.held)
+	w.op("credentials", opID)
+	if !w.collapsed["credentials"] {
+		held, err := form(w.held)
 		if err != nil {
 			return statelog.Result{}, err
 		}
 		w.held = held
 		if w.rerun != nil {
-			if w.held, err = in.Apply(w.rerun); err != nil {
+			if w.held, err = form(w.rerun); err != nil {
 				return statelog.Result{}, err
 			}
 		}
@@ -562,10 +646,8 @@ func (w *fakeWriter) MintToken(_ context.Context, in iamdomain.TokenMint) (
 	w.minted = in
 	w.op("mint", in.OpID)
 	result, err := w.did("mint")
-	if err == nil && result.Collapsed {
-		// THE DOMAIN'S OWN ANSWER to a collapsed mint: what it granted is
-		// the decide's, and none of it is handed back.
-		return iamdomain.TokenMinted{Result: result}, iamdomain.ErrCollapsed
+	if err == nil && result.Collapsed && w.readBack != nil {
+		return iamdomain.TokenMinted{Result: result}, w.readBack
 	}
 	// The domain stamps the expiry from the lifetime, on the rig's clock.
 	return iamdomain.TokenMinted{Result: result, Grants: in.Grants,
@@ -683,6 +765,9 @@ func (fakeOpener) Open(_ string, field iamdomain.Field, sealed string) (string, 
 	}
 	return "opened@example.com", nil
 }
+
+// Holds is a ring of one key.
+func (fakeOpener) Holds(keyID string) bool { return keyID == "k1" }
 
 // OpenInvitation opens an invitation's address, and refuses one sealed under a
 // key this keyring does not hold — the fixture spells it `foreign`.
@@ -858,6 +943,8 @@ func (o failingOpener) Open(person string, field iamdomain.Field,
 func (failingOpener) OpenInvitation(id, sealed string) (string, error) {
 	return fakeOpener{}.OpenInvitation(id, sealed)
 }
+
+func (failingOpener) Holds(keyID string) bool { return fakeOpener{}.Holds(keyID) }
 
 // A READ THIS NODE COULD NOT PERFORM IS 503 AND NEVER AN EMPTY LIST.
 //
@@ -1667,6 +1754,29 @@ func TestTheCheckNamesACompanyWithNoAdmin(t *testing.T) {
 	}
 }
 
+// THE REPORT GOES BY THE CURSOR, NOT BY HOW MANY PEOPLE A PAGE HELD. A page ends
+// at the bytes one answer takes as well as at its row count, so one short of its
+// limit is not the last. Here each holds one person, and the finding is about
+// the last. Mutation: stop at a page shorter than MaxPageSize and bob is missed.
+func TestTheCheckReadsPastAShortPage(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.directory.alone = true
+	ids := slices.Sorted(maps.Keys(r.directory.people))
+	last := ids[len(ids)-1]
+	r.directory.creds = map[string][]iamdomain.CredentialRow{}
+	for _, id := range ids[:len(ids)-1] {
+		r.directory.creds[id] = []iamdomain.CredentialRow{{ID: "pw-" + id, PersonID: id,
+			Method: iamdomain.MethodPassword}}
+	}
+	got := r.as(administrator(), http.MethodGet, "/iam/check", nil)
+	finding := findingOf(got.body, string(iamapi.KindNoCredential))
+	if len(ids) < 2 || finding == nil || finding["person"] != last {
+		t.Errorf("the report names %v without a credential, want %s, on the last page: %v",
+			finding, last, got.body)
+	}
+}
+
 // A SERVICE ACCOUNT HOLDING ADMIN LEAVES THE COMPANY WITH NO ADMIN.
 //
 // A service account may hold admin (ADR-0033), and its live token is a way in
@@ -1857,6 +1967,11 @@ func TestTheReportIsInTheOrderItSaysItIs(t *testing.T) {
 			return row.Seat == "founder", "the seat founder is not in the org chart", nil
 		}
 	})
+	r.directory.people[carol.String()] = iamdomain.PersonRow{ID: carol.String(),
+		Kind: iam.KindPerson, Stage: iam.StageActive, Login: "carol.lee"}
+	r.directory.creds = map[string][]iamdomain.CredentialRow{carol.String(): {
+		{ID: "pw", PersonID: carol.String(), Method: iamdomain.MethodPassword,
+			SealedUnder: "k0"}}}
 	got := r.as(administrator(), http.MethodGet, "/iam/check", nil)
 	if got.status != http.StatusOK {
 		t.Fatalf("status %d (body %v)", got.status, got.body)
@@ -1872,6 +1987,7 @@ func TestTheReportIsInTheOrderItSaysItIs(t *testing.T) {
 		string(iamapi.KindNoAdminHolder) + " ",
 		string(iamapi.KindNoCredential) + " alice.admin",
 		string(iamapi.KindNoCredential) + " bob.sre",
+		string(iamapi.KindSignInKeyMissing) + " carol.lee",
 		string(iamapi.KindDanglingBinding) + " alice.admin",
 		string(iamapi.KindAdminClamped) + " alice.admin",
 	}
@@ -1959,6 +2075,78 @@ func TestALiveLinkIsAWayInAndNotAnEnrolment(t *testing.T) {
 		strings.Contains(machine, "password-reset") {
 		t.Errorf("a service account with no token reads %q, want the mint that "+
 			"repairs it", machine)
+	}
+}
+
+// WHOSE SIGN-IN THIS NODE CAN'T CHECK IS NAMED, WITH WHAT ENDS IT.
+//
+// Every password this node refuses waits for these people, so the list holds
+// everybody who could sign in and nobody else: a suspended person's, a revoked
+// one and one under a key this ring has are not there. The finding names the key
+// and the way out: the reset link and that credential's revocation, and first the
+// second factor's reset where its seed is under a lost key too.
+//
+// Mutations: report every password under a missing key and the suspended person
+// is named, whom no reset link can help; look at passwords alone and somebody
+// whose code nothing can check is not.
+func TestASignInUnderAMissingKeyIsNamedWithItsWaysOut(t *testing.T) {
+	t.Parallel()
+	under := func(method iamdomain.CredentialMethod, key string, revoked time.Time) iamdomain.CredentialRow {
+		return iamdomain.CredentialRow{ID: string(method) + "-" + key, PersonID: alice.String(),
+			Method: method, SealedUnder: key, RevokedAt: revoked}
+	}
+	const password, totp = iamdomain.MethodPassword, iamdomain.MethodTOTP
+	const link, factor = "/password-reset", "/mfa/reset"
+	revoke := "DELETE /iam/credentials/password-k0"
+	for name, tc := range map[string]struct {
+		creds []iamdomain.CredentialRow
+		stage iam.Stage
+		says  []string // in this order; none is no finding
+		not   string
+	}{
+		"a password under a key this node lacks": {
+			[]iamdomain.CredentialRow{under(password, "k0", time.Time{}), under(totp, "k1", time.Time{})},
+			iam.StageActive, []string{`"k0"`, link, revoke}, factor},
+		"a second factor alone": {
+			[]iamdomain.CredentialRow{under(password, "k1", time.Time{}), under(totp, "k0", time.Time{})},
+			iam.StageActive, []string{`"k0"`, factor}, link},
+		"both, under two keys": {
+			[]iamdomain.CredentialRow{under(totp, "k9", time.Time{}), under(password, "k0", time.Time{})},
+			iam.StageActive, []string{`"k0" and "k9"`, factor, link, revoke}, ""},
+		"under this node's key": {[]iamdomain.CredentialRow{under(password, "k1", time.Time{})},
+			iam.StageActive, nil, ""},
+		"revoked": {[]iamdomain.CredentialRow{under(password, "k0", at)}, iam.StageActive, nil, ""},
+		"suspended": {[]iamdomain.CredentialRow{under(password, "k0", time.Time{})},
+			iam.StageSuspended, nil, ""},
+	} {
+		r := newRig(t)
+		person := r.directory.people[alice.String()]
+		person.Stage = tc.stage
+		r.directory.people[alice.String()] = person
+		r.directory.creds = map[string][]iamdomain.CredentialRow{alice.String(): tc.creds}
+		got := r.as(administrator(), http.MethodGet, "/iam/check", nil)
+		finding := findingOf(got.body, string(iamapi.KindSignInKeyMissing))
+		if (finding != nil) != (tc.says != nil) {
+			t.Errorf("%s: reported %v, want named %v", name, finding, tc.says != nil)
+			continue
+		}
+		detail, _ := finding["detail"].(string)
+		rest := detail
+		for _, words := range tc.says {
+			_, after, found := strings.Cut(rest, words)
+			if !found {
+				t.Errorf("%s: the finding does not say %s in its place: %s", name, words, detail)
+				break
+			}
+			rest = after
+		}
+		if tc.not != "" && strings.Contains(detail, tc.not) {
+			t.Errorf("%s: the finding names %s, which ends nothing here: %s", name, tc.not, detail)
+		}
+		methods, _ := finding["methods"].([]any)
+		if tc.says != nil && len(methods) != strings.Count(detail, factor)+strings.Count(detail, link) {
+			t.Errorf("%s: the finding is about %v, and says %s", name, methods, detail)
+		}
 	}
 }
 
@@ -2216,6 +2404,26 @@ func TestALoginAndASeatMoveInOneRecord(t *testing.T) {
 			!strings.Contains(detail, "not cleared") {
 			t.Errorf("%s answered %q, want it told a login is never cleared",
 				name, detail)
+		}
+	}
+}
+
+// A NEW NAME REACHES THE RECORD, and an edit of the grants alone sends none: a
+// nil name leaves the one the person has. Mutation: leave the name out of the
+// edit.
+func TestANewNameReachesTheRecord(t *testing.T) {
+	t.Parallel()
+	for body, want := range map[string]string{"name": "Robert", "add_grants": ""} {
+		r := newRig(t)
+		sent := map[string]any{body: "Robert"}
+		if want == "" {
+			sent = map[string]any{body: []string{"doclet"}}
+		}
+		if got := r.as(administrator(), http.MethodPatch, "/iam/people/"+bob.String(), sent); got.status != http.StatusOK {
+			t.Fatalf("a change of %s answered %d (%v)", body, got.status, got.body)
+		}
+		if name := r.writer.updated.Name; (name != nil) != (want != "") || name != nil && *name != want {
+			t.Errorf("a change of %s sent the name %v, want %q", body, name, want)
 		}
 	}
 }

@@ -1,12 +1,14 @@
 package search
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -48,6 +50,28 @@ const ChatIndexBatch = 250
 // between a search skips every pruned hit at hydration anyway.
 const ChatPruneFollowChannels = 64
 
+// chatSlotBits is how far a document's number is shifted in its postings' slots, so
+// that one document's postings are one range of the table's key.
+const chatSlotBits = 16
+
+// ChatDocTermSlots is how many words one message's postings have room for, more
+// than the longest message can hold.
+const ChatDocTermSlots = 1 << chatSlotBits
+
+// A chatKey is a document as a search holds it: its room's number and its own in
+// one, which is all a look-up in a word's list asks.
+type chatKey int64
+
+// chatDocBits is how many bits of a key are the document's number: four billion
+// messages, hundreds of years at the declared census. The look-up's statement
+// spells it ([chatLookUpStatement]).
+const chatDocBits = 32
+
+func newChatKey(room, doc int64) chatKey { return chatKey(room<<chatDocBits | doc) }
+
+// doc is the document's number.
+func (k chatKey) doc() int64 { return int64(k) & (1<<chatDocBits - 1) }
+
 // ChatIndexer maintains the inverted list over a company's chat.
 //
 // A VANISHED row is never silent. The retention prune is followed ROOM BY ROOM,
@@ -68,14 +92,15 @@ type ChatIndexer struct {
 	db     *store.DB
 	estate store.ReplicatedReader
 
-	// pruneCursor is the last room the prune follower's rotation visited.
+	// pruneCursor is the number of the last room the prune follower's rotation
+	// visited.
 	//
 	// IN MEMORY, for [Indexer]'s reason about its own cursors: losing it
 	// costs one extra rotation over rooms that are already caught up, and a
 	// durable cursor would be a second piece of state to keep in step with
 	// an index that is itself rebuildable. UNGUARDED because
 	// [ChatIndexer.Run] is ONE loop and every sweep runs inside it.
-	pruneCursor string
+	pruneCursor int64
 
 	// rebuild is a request, from whichever goroutine noticed the estate was
 	// replaced, that the next sweep start over. A FLAG THE LOOP HONOURS
@@ -86,13 +111,17 @@ type ChatIndexer struct {
 	// so a process that stops halfway through a drop finishes it on its next
 	// start rather than resuming a walk over an index it half emptied.
 	rebuild atomic.Bool
+
+	// scan is how many of a word's postings a search reads: [maxChatPostings],
+	// or a test's.
+	scan int64
 }
 
 // NewChatIndexer builds one over this node's own store and the replicated
 // estate beside it — handed in by the runtime, like [NewIndexer]'s, because
 // nothing outside it reaches the estate through the node's own handle.
 func NewChatIndexer(db *store.DB, estate store.ReplicatedReader) *ChatIndexer {
-	return &ChatIndexer{db: db, estate: estate}
+	return &ChatIndexer{db: db, estate: estate, scan: maxChatPostings}
 }
 
 // RequestRebuild asks the index to drop everything it holds and walk the
@@ -283,7 +312,7 @@ const (
 	// one room.
 	chatHeldOldestStatement = `
 		SELECT created_at FROM chat_docs
-		 WHERE channel_id = ? ORDER BY created_at LIMIT 1`
+		 WHERE room = ? ORDER BY created_at LIMIT 1`
 
 	// chatPastWatermarkStatement and chatPastErasedStatement ask whether
 	// the transcript, or its erase markers, hold a row past a watermark —
@@ -297,51 +326,60 @@ const (
 	// chatRoomRotationStatement is the next step of the prune follower's
 	// rotation over the rooms this index holds documents for.
 	chatRoomRotationStatement = `
-		SELECT channel_id FROM chat_index_rooms
-		 WHERE channel_id > ? ORDER BY channel_id LIMIT ?`
+		SELECT room, channel_id FROM chat_index_rooms
+		 WHERE room > ? ORDER BY room LIMIT ?`
 
-	// chatHeldDocStatement is what the index holds for one message: the
-	// room and the length its statistics were counted under.
-	chatHeldDocStatement = `SELECT channel_id, length FROM chat_docs WHERE id = ?`
+	// chatHeldDocStatement is the document the index holds for one message,
+	// chatPrunedDocsStatement the oldest of a room's posted before an instant,
+	// and chatDropBatchStatement the next a rebuild drops: each as
+	// [heldChatDocs] reads them.
+	chatHeldDocStatement = `
+		SELECT doc, room, speaker, length FROM chat_docs WHERE id = ?`
+	chatPrunedDocsStatement = `
+		SELECT doc, room, speaker, length FROM chat_docs
+		 WHERE room = ? AND created_at < ? ORDER BY created_at LIMIT ?`
+	chatDropBatchStatement = `
+		SELECT doc, room, speaker, length FROM chat_docs
+		 WHERE doc > 0 ORDER BY doc LIMIT ?`
 
-	// chatDocTermsStatement is one document's terms, which a re-index or a
-	// removal subtracts from its room's term counts.
-	chatDocTermsStatement = `SELECT term FROM chat_postings WHERE doc_id = ?`
+	// chatClearPostingsStatement drops one document's postings, by its slots,
+	// and says which terms they were, which a re-index or a removal takes out
+	// of its room's counts.
+	chatClearPostingsStatement = `
+		DELETE FROM chat_postings WHERE slot >= ? AND slot < ? RETURNING term`
 
-	// chatClearPostingsStatement drops one document's postings before its
-	// replacement is written.
-	chatClearPostingsStatement = `DELETE FROM chat_postings WHERE doc_id = ?`
+	chatRemoveDocStatement = `DELETE FROM chat_docs WHERE doc = ?`
+	chatDocInsertStatement = `
+		INSERT INTO chat_docs (doc, id, room, speaker, length, created_at, newest)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`
+	chatDocRewriteStatement = `
+		UPDATE chat_docs SET room = ?, speaker = ?, length = ? WHERE doc = ?`
 
-	// chatRemoveDocStatement removes one document; its postings cascade.
-	chatRemoveDocStatement = `DELETE FROM chat_docs WHERE id = ?`
+	// chatLastDocStatement is the highest number given to a document, and when
+	// the newest message up to there was posted.
+	chatLastDocStatement = `
+		SELECT doc, newest FROM chat_docs WHERE doc > 0 ORDER BY doc DESC LIMIT 1`
 
-	// chatDocUpsertStatement writes one document.
-	chatDocUpsertStatement = `
-		INSERT INTO chat_docs (id, channel_id, author, search_shard, length, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT (id) DO UPDATE SET
-		    channel_id = excluded.channel_id,
-		    author     = excluded.author,
-		    length     = excluded.length,
-		    created_at = excluded.created_at`
+	// The number a room and a speaker are filed under, the filing of one the
+	// index has not met, and what a batch moves in each one's statistics.
+	chatRoomNumberStatement = `SELECT room FROM chat_index_rooms WHERE channel_id = ?`
+	chatFileRoomStatement   = `
+		INSERT INTO chat_index_rooms (channel_id, docs, tokens) VALUES (?, 0, 0) RETURNING room`
+	chatMoveRoomStatement = `
+		UPDATE chat_index_rooms SET docs = docs + ?, tokens = tokens + ? WHERE room = ?`
+	chatSpeakerNumberStatement = `SELECT speaker FROM chat_index_speakers WHERE handle = ?`
+	chatFileSpeakerStatement   = `
+		INSERT INTO chat_index_speakers (handle) VALUES (?) RETURNING speaker`
 
-	// chatRangeSizeStatement, chatRangeTermsStatement and
-	// chatRangeDropStatement are a prune's: what a room holds before an
-	// instant, the terms those documents carry, and their removal.
-	//
-	// THE TERMS ARE READ FROM THE DOCUMENTS, which CROSS JOIN fixes: joined
-	// plainly, the planner is free to drive on the postings and walk every
-	// term in the corpus to find the ones a room's oldest documents carry.
-	chatRangeSizeStatement = `
-		SELECT COUNT(*), COALESCE(SUM(length), 0) FROM chat_docs
-		 WHERE channel_id = ? AND created_at < ?`
-	chatRangeTermsStatement = `
-		SELECT p.term, COUNT(*)
-		  FROM chat_docs AS d CROSS JOIN chat_postings AS p
-		 WHERE d.channel_id = ? AND d.created_at < ? AND p.doc_id = d.id
-		 GROUP BY p.term`
-	chatRangeDropStatement = `
-		DELETE FROM chat_docs WHERE channel_id = ? AND created_at < ?`
+	// chatForgetRoomStatement forgets a room whose documents are all gone,
+	// chatForgetWriterStatement that a speaker wrote in a room once none of theirs
+	// is left there, and chatForgetSpeakerStatement one left in no room.
+	chatForgetRoomStatement   = `DELETE FROM chat_index_rooms WHERE room = ? AND docs <= 0`
+	chatForgetWriterStatement = `
+		DELETE FROM chat_index_writers WHERE speaker = ? AND room = ? AND docs <= 0`
+	chatForgetSpeakerStatement = `
+		DELETE FROM chat_index_speakers WHERE speaker = ?
+		   AND NOT EXISTS (SELECT 1 FROM chat_index_writers AS w WHERE w.speaker = chat_index_speakers.speaker)`
 
 	// chatWatermarkStatement and chatErasedThroughStatement read the two
 	// walks' positions, and chatStateStatement the whole row: which copy of
@@ -383,12 +421,6 @@ const (
 		UPDATE chat_index_state SET built_from = ?, updated_at = ?
 		 WHERE id = 1 AND through_rev = 0 AND erased_through = 0 AND rebuilding = 0`
 
-	// chatDropBatchStatement is the next batch of documents a rebuild drops.
-	// A WALK by design, taken from the front of the table a batch at a time:
-	// whatever order it reads in, every document it names is gone by the
-	// next one.
-	chatDropBatchStatement = `SELECT id FROM chat_docs LIMIT ?`
-
 	// chatRebuiltStatement ends a rebuild's drop, so the walk starts over.
 	chatRebuiltStatement = `
 		UPDATE chat_index_state SET rebuilding = 0, updated_at = ? WHERE id = 1`
@@ -408,6 +440,8 @@ const (
 var chatRebuiltDrops = []string{
 	`DELETE FROM chat_index_terms`,
 	`DELETE FROM chat_index_rooms`,
+	`DELETE FROM chat_index_speakers`,
+	`DELETE FROM chat_index_writers`,
 }
 
 // advance indexes the next batch of changed messages, and reports how many
@@ -430,25 +464,25 @@ func (x *ChatIndexer) advance(ctx context.Context, now time.Time) (int, error) {
 	maxVariables := x.db.Caps().MaxVariables
 	err = x.db.Tx(ctx, func(tx *sql.Tx) error {
 		// FRESH PER ATTEMPT: a transaction the store retries after a
-		// snapshot race runs this function again, and a delta carried
-		// over from the abandoned attempt would count the batch twice.
-		delta := newChatDelta()
+		// snapshot race runs this function again, and what the abandoned
+		// attempt had gathered would count the batch twice.
+		batch := newChatBatch()
 		for _, doc := range docs {
 			// A TOMBSTONE IS A DELETE HERE. The row survives in the
 			// transcript so replies still resolve, and the body is
 			// blanked — so leaving it indexed would answer a search
 			// with a message whose text the company removed.
 			if doc.deleted {
-				if removeErr := x.removeDoc(ctx, tx, doc.id, delta); removeErr != nil {
+				if removeErr := removeChatMessage(ctx, tx, doc.id, batch); removeErr != nil {
 					return removeErr
 				}
 				continue
 			}
-			if writeErr := x.writeDoc(ctx, tx, doc, delta, maxVariables); writeErr != nil {
+			if writeErr := writeChatDoc(ctx, tx, doc, batch); writeErr != nil {
 				return writeErr
 			}
 		}
-		if applyErr := delta.apply(ctx, tx, maxVariables); applyErr != nil {
+		if applyErr := batch.write(ctx, tx, maxVariables); applyErr != nil {
 			return applyErr
 		}
 		if _, execErr := tx.ExecContext(ctx, chatAdvanceWatermarkStatement,
@@ -515,118 +549,127 @@ func (x *ChatIndexer) changedSince(ctx context.Context, through int64) ([]chatDo
 	return out, reached, nil
 }
 
-// writeDoc replaces one message's document and its postings, and counts what
-// the replacement changed into its room's statistics.
+// writeChatDoc files one message's document, in place of the one the index holds for
+// it, and leaves its postings and what they count for to the batch.
 //
 // DELETE THEN INSERT rather than a merge, for the reason the knowledge indexer
 // gives: a term the edit REMOVED has to go, and a merge would leave it
-// matching for ever. The postings go in ONE STATEMENT PER CHUNK rather than one
-// per term, the shape [store.InsertRows] exists for: a row per unique term per
-// message, an ExecContext each, is the shape the drain benchmark measures as
-// the slowest.
-func (x *ChatIndexer) writeDoc(ctx context.Context, tx *sql.Tx, doc chatDoc,
-	delta *chatDelta, maxVariables int) error {
-
+// matching for ever.
+//
+// AN EDITED MESSAGE KEEPS ITS NUMBER, and so its place among the newest a search
+// reads: it was posted when it was.
+func writeChatDoc(ctx context.Context, tx *sql.Tx, doc chatDoc, batch *chatBatch) error {
 	entries, length := textindex.Analyze(doc.body)
-	terms := make([]string, len(entries))
-	for i, e := range entries {
-		terms[i] = e.Term
+	if len(entries) > ChatDocTermSlots {
+		return fmt.Errorf("search: chat message %s holds %d words, past the %d the index has room for",
+			doc.id, len(entries), ChatDocTermSlots)
 	}
-
-	held, had, err := x.heldDoc(ctx, tx, doc.id)
+	room, err := batch.rooms.number(ctx, tx, doc.channelID)
 	if err != nil {
 		return err
 	}
-	if had {
-		gone, err := x.docTerms(ctx, tx, doc.id)
-		if err != nil {
+	speaker, err := batch.speakers.number(ctx, tx, doc.author)
+	if err != nil {
+		return err
+	}
+	held, err := heldChatDocs(ctx, tx, chatHeldDocStatement, doc.id)
+	if err != nil {
+		return err
+	}
+	now := heldChatDoc{room: room, speaker: speaker, length: length}
+	if len(held) > 0 {
+		now.doc = held[0].doc
+		if err = clearChatDoc(ctx, tx, held[0], batch); err != nil {
 			return err
 		}
-		delta.drop(held.channelID, 1, held.length, gone)
-		if _, err := tx.ExecContext(ctx, chatClearPostingsStatement, doc.id); err != nil {
-			return fmt.Errorf("search: clear the postings for chat message %s: %w", doc.id, err)
+		_, err = tx.ExecContext(ctx, chatDocRewriteStatement, room, speaker, length, now.doc)
+	} else {
+		var newest int64
+		if now.doc, newest, err = batch.next(ctx, tx, doc.createdAt); err != nil {
+			return err
 		}
+		_, err = tx.ExecContext(ctx, chatDocInsertStatement, now.doc, doc.id, room, speaker,
+			length, doc.createdAt, newest)
 	}
-	if _, err := tx.ExecContext(ctx, chatDocUpsertStatement,
-		doc.id, doc.channelID, doc.author, ChatShardOf(doc.id), length,
-		doc.createdAt); err != nil {
+	if err != nil {
 		return fmt.Errorf("search: index chat message %s: %w", doc.id, err)
 	}
-	// NO CONFLICT CLAUSE: the delete above cleared this document's list, and
-	// (term, doc_id) is unique within it because a document has one entry a
-	// term — a duplicate would be the index contradicting itself.
-	if _, err := store.InsertRows(ctx, tx, maxVariables,
-		`INSERT INTO chat_postings (term, doc_id, freq, forms) VALUES`, `(?, ?, ?, ?)`, "",
-		len(entries), func(i int) []any {
-			return []any{entries[i].Term, doc.id, entries[i].Freq, entries[i].Forms}
-		}); err != nil {
-		return fmt.Errorf("search: write %d postings for chat message %s: %w",
-			len(entries), doc.id, err)
-	}
-	delta.add(doc.channelID, length, terms)
+	batch.add(now, entries)
 	return nil
 }
 
-// removeDoc drops one message's document — its postings cascade — and counts
-// what that takes out of its room's statistics. A message the index does not
-// hold is nothing to drop.
-func (x *ChatIndexer) removeDoc(ctx context.Context, tx *sql.Tx, id string,
-	delta *chatDelta) error {
-
-	held, had, err := x.heldDoc(ctx, tx, id)
-	if err != nil || !had {
-		return err
-	}
-	terms, err := x.docTerms(ctx, tx, id)
+// removeChatMessage drops one message's document. A message the index does not hold
+// is nothing to drop.
+func removeChatMessage(ctx context.Context, tx *sql.Tx, id string, batch *chatBatch) error {
+	held, err := heldChatDocs(ctx, tx, chatHeldDocStatement, id)
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, chatRemoveDocStatement, id); err != nil {
-		return fmt.Errorf("search: remove chat message %s from the index: %w", id, err)
+	return removeChatDocs(ctx, tx, held, batch)
+}
+
+// removeChatDocs drops documents and their postings, and counts them out.
+func removeChatDocs(ctx context.Context, tx *sql.Tx, docs []heldChatDoc, batch *chatBatch) error {
+	for _, held := range docs {
+		if err := clearChatDoc(ctx, tx, held, batch); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, chatRemoveDocStatement, held.doc); err != nil {
+			return fmt.Errorf("search: remove chat document %d from the index: %w", held.doc, err)
+		}
 	}
-	delta.drop(held.channelID, 1, held.length, terms)
 	return nil
 }
 
-// heldChatDoc is what the index holds for one message.
-type heldChatDoc struct {
-	channelID string
-	length    int
-}
-
-// heldDoc reads what the index holds for one message, reporting whether it is
-// indexed at all — which is what tells an edit from a first index.
-func (x *ChatIndexer) heldDoc(ctx context.Context, tx *sql.Tx, id string) (heldChatDoc, bool, error) {
-	var held heldChatDoc
-	err := tx.QueryRowContext(ctx, chatHeldDocStatement, id).Scan(&held.channelID, &held.length)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return heldChatDoc{}, false, nil
-	case err != nil:
-		return heldChatDoc{}, false, fmt.Errorf("search: read the indexed chat message %s: %w", id, err)
-	}
-	return held, true, nil
-}
-
-// docTerms reads one document's terms.
-func (x *ChatIndexer) docTerms(ctx context.Context, tx *sql.Tx, id string) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, chatDocTermsStatement, id)
+// clearChatDoc drops one document's postings, and counts it out of its room and its
+// speaker.
+func clearChatDoc(ctx context.Context, tx *sql.Tx, held heldChatDoc, batch *chatBatch) error {
+	rows, err := tx.QueryContext(ctx, chatClearPostingsStatement,
+		held.doc<<chatSlotBits, (held.doc+1)<<chatSlotBits)
 	if err != nil {
-		return nil, fmt.Errorf("search: read the terms of chat message %s: %w", id, err)
+		return fmt.Errorf("search: clear the postings of chat document %d: %w", held.doc, err)
 	}
 	defer func() { _ = rows.Close() }()
-	var terms []string
+	batch.count(held, -1)
 	for rows.Next() {
 		var term string
 		if err := rows.Scan(&term); err != nil {
-			return nil, fmt.Errorf("search: scan a term of chat message %s: %w", id, err)
+			return fmt.Errorf("search: scan a term of chat document %d: %w", held.doc, err)
 		}
-		terms = append(terms, term)
+		batch.countTerm(term, held, -1)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("search: read the terms of chat message %s: %w", id, err)
+		return fmt.Errorf("search: clear the postings of chat document %d: %w", held.doc, err)
 	}
-	return terms, nil
+	return nil
+}
+
+// heldChatDoc is a document as the index holds it: its number, and the room, the
+// speaker and the length it is counted under.
+type heldChatDoc struct {
+	doc, room, speaker int64
+	length             int
+}
+
+// heldChatDocs reads the documents a statement names.
+func heldChatDocs(ctx context.Context, tx *sql.Tx, statement string, args ...any) ([]heldChatDoc, error) {
+	rows, err := tx.QueryContext(ctx, statement, args...)
+	if err != nil {
+		return nil, fmt.Errorf("search: read the indexed chat messages: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []heldChatDoc
+	for rows.Next() {
+		var held heldChatDoc
+		if err := rows.Scan(&held.doc, &held.room, &held.speaker, &held.length); err != nil {
+			return nil, fmt.Errorf("search: scan an indexed chat message: %w", err)
+		}
+		out = append(out, held)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("search: read the indexed chat messages: %w", err)
+	}
+	return out, nil
 }
 
 // position reads one of the two walks' watermarks.
@@ -667,113 +710,137 @@ func corpusOf(docs, tokens int64) textindex.Corpus {
 	return corpus
 }
 
-// followPrunes removes the documents of messages the retention prune took, in
-// the next step of a rotation over the rooms the index holds documents for, and
-// reports how many.
+// followPrunes removes the documents of messages the retention prune took, in the next
+// step of a rotation over the rooms the index holds documents for, and reports how many.
 //
-// DERIVED RATHER THAN SUBSCRIBED: the prune is already applied when the index
-// runs, and the gap between a room's oldest document and its transcript's
-// oldest message is everything with no row, whichever record removed it. So it
+// DERIVED, NOT SUBSCRIBED: what stands between a room's oldest document and its
+// transcript's oldest message has no row, whichever record removed it, so the index
 // keeps no record of how far it has followed.
 //
-// A ROTATION, so a sweep costs [ChatPruneFollowChannels] rooms, not the
-// company's. The cursor moves only once the step has committed, so a failed
-// step is retried over the same rooms.
+// A step costs [ChatPruneFollowChannels] rooms and AT MOST [ChatIndexBatch] DOCUMENTS: a
+// shorter horizon takes months of messages at once, and dropped in one transaction they
+// would hold this node's only writer. The cursor moves only past rooms followed to their
+// end, so a step that failed or took a whole batch is followed by the same rooms.
 func (x *ChatIndexer) followPrunes(ctx context.Context) (int, error) {
 	rooms, err := x.nextRooms(ctx)
 	if err != nil {
 		return 0, err
 	}
 	if len(rooms) == 0 {
-		x.pruneCursor = ""
+		x.pruneCursor = 0
 		return 0, nil
 	}
-	held := make(map[string]int64, len(rooms))
-	for _, room := range rooms {
-		var oldest int64
-		readErr := x.db.SQL().QueryRowContext(ctx, chatHeldOldestStatement, room).Scan(&oldest)
-		switch {
-		case errors.Is(readErr, sql.ErrNoRows):
-			continue
-		case readErr != nil:
-			return 0, fmt.Errorf("search: read the oldest indexed message in "+
-				"chat room %s: %w", room, readErr)
-		}
-		held[room] = oldest
-	}
-	live := make(map[string]int64, len(held))
-	if readErr := x.estate.Read(ctx, func(tx *sql.Tx) error {
-		clear(live)
-		for room := range held {
-			var oldest int64
-			scanErr := tx.QueryRowContext(ctx, chatLiveOldestStatement, room).Scan(&oldest)
-			switch {
-			case errors.Is(scanErr, sql.ErrNoRows):
-				// THE PRUNE EMPTIED THE ROOM, and every document
-				// this index holds for it is gone from the
-				// transcript.
-			case scanErr != nil:
-				return scanErr
-			default:
-				live[room] = oldest
-			}
-		}
-		return nil
-	}); readErr != nil {
-		return 0, fmt.Errorf("search: read the oldest message each chat room "+
-			"still holds: %w", readErr)
-	}
-
-	cutoffs := map[string]int64{}
-	for room, indexedFrom := range held {
-		liveFrom, kept := live[room]
-		switch {
-		case !kept:
-			cutoffs[room] = math.MaxInt64
-		case indexedFrom < liveFrom:
-			cutoffs[room] = liveFrom
-		}
+	behind, err := x.prunedRooms(ctx, rooms)
+	if err != nil {
+		return 0, err
 	}
 	removed := 0
-	if len(cutoffs) > 0 {
+	if len(behind) > 0 {
 		maxVariables := x.db.Caps().MaxVariables
 		err = x.db.Tx(ctx, func(tx *sql.Tx) error {
-			delta := newChatDelta()
+			batch := newChatBatch()
 			removed = 0
-			for room, before := range cutoffs {
-				n, dropErr := x.dropBefore(ctx, tx, room, before, delta)
-				if dropErr != nil {
+			for _, room := range behind {
+				docs, heldErr := heldChatDocs(ctx, tx, chatPrunedDocsStatement, room.number,
+					room.from, ChatIndexBatch-removed)
+				if heldErr != nil {
+					return heldErr
+				}
+				if dropErr := removeChatDocs(ctx, tx, docs, batch); dropErr != nil {
 					return dropErr
 				}
-				removed += n
+				removed += len(docs)
 			}
-			return delta.apply(ctx, tx, maxVariables)
+			return batch.write(ctx, tx, maxVariables)
 		})
 		if err != nil {
 			return 0, fmt.Errorf("search: follow the chat retention prune: %w", err)
 		}
 	}
-	x.pruneCursor = rooms[len(rooms)-1]
-	if len(rooms) < ChatPruneFollowChannels {
+	switch {
+	case removed == ChatIndexBatch:
+	case len(rooms) < ChatPruneFollowChannels:
 		// THE ROTATION WRAPS: the next step starts again from the first
 		// room.
-		x.pruneCursor = ""
+		x.pruneCursor = 0
+	default:
+		x.pruneCursor = rooms[len(rooms)-1].number
 	}
 	return removed, nil
 }
 
+// chatRoom is one room the prune follower visits.
+type chatRoom struct {
+	number    int64
+	channelID string
+
+	// from is when the oldest message the room still has was posted: every
+	// document from before it is of a message that is gone.
+	from int64
+}
+
+// prunedRooms is those of rooms that hold a document older than the room's oldest
+// message, each with that message's instant.
+//
+// STRICTLY OLDER, which is the prune's own boundary: the oldest message the
+// room still has is AT the instant, and it stays indexed.
+func (x *ChatIndexer) prunedRooms(ctx context.Context, rooms []chatRoom) ([]chatRoom, error) {
+	held := make(map[int64]int64, len(rooms))
+	for _, room := range rooms {
+		var oldest int64
+		err := x.db.SQL().QueryRowContext(ctx, chatHeldOldestStatement, room.number).Scan(&oldest)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			continue
+		case err != nil:
+			return nil, fmt.Errorf("search: read the oldest indexed message in "+
+				"chat room %s: %w", room.channelID, err)
+		}
+		held[room.number] = oldest
+	}
+	var behind []chatRoom
+	err := x.estate.Read(ctx, func(tx *sql.Tx) error {
+		behind = nil
+		for _, room := range rooms {
+			indexedFrom, any := held[room.number]
+			if !any {
+				continue
+			}
+			err := tx.QueryRowContext(ctx, chatLiveOldestStatement, room.channelID).Scan(&room.from)
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+				// THE PRUNE EMPTIED THE ROOM, and every document
+				// this index holds for it is gone from the
+				// transcript.
+				room.from = math.MaxInt64
+			case err != nil:
+				return err
+			}
+			if indexedFrom < room.from {
+				behind = append(behind, room)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("search: read the oldest message each chat room "+
+			"still holds: %w", err)
+	}
+	return behind, nil
+}
+
 // nextRooms reads the next step of the prune follower's rotation.
-func (x *ChatIndexer) nextRooms(ctx context.Context) ([]string, error) {
+func (x *ChatIndexer) nextRooms(ctx context.Context) ([]chatRoom, error) {
 	rows, err := x.db.SQL().QueryContext(ctx, chatRoomRotationStatement,
 		x.pruneCursor, ChatPruneFollowChannels)
 	if err != nil {
 		return nil, fmt.Errorf("search: read the next chat rooms to follow: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	var rooms []string
+	var rooms []chatRoom
 	for rows.Next() {
-		var room string
-		if err := rows.Scan(&room); err != nil {
+		var room chatRoom
+		if err := rows.Scan(&room.number, &room.channelID); err != nil {
 			return nil, fmt.Errorf("search: scan a chat room to follow: %w", err)
 		}
 		rooms = append(rooms, room)
@@ -782,62 +849,6 @@ func (x *ChatIndexer) nextRooms(ctx context.Context) ([]string, error) {
 		return nil, fmt.Errorf("search: read the next chat rooms to follow: %w", err)
 	}
 	return rooms, nil
-}
-
-// dropBefore removes a room's documents stored strictly before an instant —
-// their postings cascade — counts what they took out of its statistics, and
-// reports how many it removed.
-//
-// STRICTLY BEFORE, which is the prune's own boundary: the oldest message the
-// room still has is AT the instant, and it stays indexed.
-func (x *ChatIndexer) dropBefore(ctx context.Context, tx *sql.Tx, room string,
-	before int64, delta *chatDelta) (int, error) {
-
-	var docs, tokens int64
-	if err := tx.QueryRowContext(ctx, chatRangeSizeStatement, room, before).
-		Scan(&docs, &tokens); err != nil {
-		return 0, fmt.Errorf("search: measure the prune in chat room %s: %w", room, err)
-	}
-	if docs == 0 {
-		return 0, nil
-	}
-	counts, err := x.rangeTerms(ctx, tx, room, before)
-	if err != nil {
-		return 0, err
-	}
-	if _, err := tx.ExecContext(ctx, chatRangeDropStatement, room, before); err != nil {
-		return 0, fmt.Errorf("search: prune the documents in chat room %s: %w", room, err)
-	}
-	delta.dropCounted(room, int(docs), int(tokens), counts)
-	return int(docs), nil
-}
-
-// rangeTerms counts, per term, the documents of one room before an instant
-// that carry it.
-func (x *ChatIndexer) rangeTerms(ctx context.Context, tx *sql.Tx, room string,
-	before int64) (map[string]int, error) {
-
-	rows, err := tx.QueryContext(ctx, chatRangeTermsStatement, room, before)
-	if err != nil {
-		return nil, fmt.Errorf("search: read the terms the prune takes from chat "+
-			"room %s: %w", room, err)
-	}
-	defer func() { _ = rows.Close() }()
-	counts := map[string]int{}
-	for rows.Next() {
-		var term string
-		var n int
-		if err := rows.Scan(&term, &n); err != nil {
-			return nil, fmt.Errorf("search: scan a term the prune takes from chat "+
-				"room %s: %w", room, err)
-		}
-		counts[term] = n
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("search: read the terms the prune takes from chat "+
-			"room %s: %w", room, err)
-	}
-	return counts, nil
 }
 
 // followErasures removes the documents of messages a compliance erase
@@ -891,13 +902,13 @@ func (x *ChatIndexer) followErasures(ctx context.Context, now time.Time) (int, e
 	}
 	maxVariables := x.db.Caps().MaxVariables
 	err = x.db.Tx(ctx, func(tx *sql.Tx) error {
-		delta := newChatDelta()
+		batch := newChatBatch()
 		for _, id := range erased {
-			if removeErr := x.removeDoc(ctx, tx, id, delta); removeErr != nil {
+			if removeErr := removeChatMessage(ctx, tx, id, batch); removeErr != nil {
 				return removeErr
 			}
 		}
-		if applyErr := delta.apply(ctx, tx, maxVariables); applyErr != nil {
+		if applyErr := batch.write(ctx, tx, maxVariables); applyErr != nil {
 			return applyErr
 		}
 		if _, execErr := tx.ExecContext(ctx, chatAdvanceErasedStatement,
@@ -917,13 +928,12 @@ func (x *ChatIndexer) followErasures(ctx context.Context, now time.Time) (int, e
 // time by the sweeps that follow ([ChatIndexer.dropStep]).
 //
 // A MARK RATHER THAN THE DROP ITSELF, because the drop is the size of the
-// index: measured on Turso at about five microseconds a posting, emptying the
-// tables in one transaction holds this node's only writer for some 3.5 s at
-// 80 000 messages, which at a year of chat at the declared census is minutes
-// — every other write this node makes, the audit log's included, queued
-// behind it. And DURABLE, because a drop that lived in memory and stopped
-// halfway would leave the walk to resume from a watermark over an index it
-// had half emptied.
+// index: measured on Turso at about twenty microseconds a posting, emptying
+// the tables in one transaction would hold this node's only writer for some
+// half an hour at a year of chat at the declared census, every other write
+// this node makes, the audit log's included, queued behind it. And DURABLE,
+// because a drop that lived in memory and stopped halfway would leave the walk
+// to resume from a watermark over an index it had half emptied.
 func (x *ChatIndexer) beginRebuild(ctx context.Context, now time.Time, reason string) error {
 	err := x.db.Tx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, chatBeginRebuildStatement, now.UTC().UnixMilli())
@@ -932,7 +942,7 @@ func (x *ChatIndexer) beginRebuild(ctx context.Context, now time.Time, reason st
 	if err != nil {
 		return fmt.Errorf("search: mark the chat index for a rebuild: %w", err)
 	}
-	x.pruneCursor = ""
+	x.pruneCursor = 0
 	log.InfoContext(ctx, "chat_index_rebuilding", "reason", reason,
 		"detail", "the chat index is being dropped and walked again because "+
 			"the replicated estate under it was replaced; "+toolname.SearchMessages+" "+
@@ -1044,22 +1054,22 @@ func (x *ChatIndexer) followInstance(ctx context.Context, now time.Time,
 // unit of work so the caller's loop comes straight back for it.
 //
 // [ChatIndexBatch] DOCUMENTS A STEP, through the removal every other deletion
-// takes ([ChatIndexer.removeDoc]), so every count moves with its document: a
+// takes ([removeChatDocs]), so every count moves with its document: a
 // search during the drop is ranked over exactly what is held, and the
 // statistics never wait at the end as one delete the size of the index. A step
-// holds the writer about as long as a walk batch (160 ms on average, 250 ms
-// worst, against 135 ms, on Turso at 80 000 messages); a whole drop costs
-// roughly the walk after it, the price of never holding the writer longer.
+// holds the writer about as long as a walk batch (345 ms of processor time
+// against 298, on Turso at 6 000 messages); a whole drop costs roughly the walk
+// after it, the price of never holding the writer longer.
 func (x *ChatIndexer) dropStep(ctx context.Context, now time.Time) (int, error) {
 	maxVariables := x.db.Caps().MaxVariables
 	dropped, done := 0, false
 	err := x.db.Tx(ctx, func(tx *sql.Tx) error {
 		dropped, done = 0, false
-		ids, err := x.dropBatch(ctx, tx)
+		docs, err := heldChatDocs(ctx, tx, chatDropBatchStatement, ChatIndexBatch)
 		if err != nil {
 			return err
 		}
-		if len(ids) == 0 {
+		if len(docs) == 0 {
 			for _, statement := range chatRebuiltDrops {
 				if _, execErr := tx.ExecContext(ctx, statement); execErr != nil {
 					return execErr
@@ -1072,14 +1082,12 @@ func (x *ChatIndexer) dropStep(ctx context.Context, now time.Time) (int, error) 
 			done = true
 			return nil
 		}
-		delta := newChatDelta()
-		for _, id := range ids {
-			if removeErr := x.removeDoc(ctx, tx, id, delta); removeErr != nil {
-				return removeErr
-			}
+		batch := newChatBatch()
+		if removeErr := removeChatDocs(ctx, tx, docs, batch); removeErr != nil {
+			return removeErr
 		}
-		dropped = len(ids)
-		return delta.apply(ctx, tx, maxVariables)
+		dropped = len(docs)
+		return batch.write(ctx, tx, maxVariables)
 	})
 	if err != nil {
 		return 0, fmt.Errorf("search: drop a batch of the chat index to rebuild it: %w", err)
@@ -1093,177 +1101,272 @@ func (x *ChatIndexer) dropStep(ctx context.Context, now time.Time) (int, error) 
 	return dropped, nil
 }
 
-// dropBatch reads the next batch of documents a rebuild drops.
-func (x *ChatIndexer) dropBatch(ctx context.Context, tx *sql.Tx) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, chatDropBatchStatement, ChatIndexBatch)
-	if err != nil {
-		return nil, fmt.Errorf("search: read the next chat documents to drop: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("search: scan a chat document to drop: %w", err)
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("search: read the next chat documents to drop: %w", err)
-	}
-	return ids, nil
-}
-
-// chatDelta is what one transaction's writes change in the per-room
-// statistics, applied once at its end.
+// chatBatch is what one transaction's writes come to: its postings, and what its
+// documents change in the statistics, written once at its end ([chatBatch.write]).
 //
-// ACCUMULATED rather than written per document, because a batch touches the
+// GATHERED rather than written per document, because a batch touches the
 // same few rooms and the same common terms over and over: a write per document
-// would update one room's row two hundred and fifty times in one transaction.
-type chatDelta struct {
-	rooms map[string]*chatRoomDelta
-	terms map[chatTermKey]int
+// would update one room's row two hundred and fifty times in one transaction, and
+// come back to a common word's page as often.
+type chatBatch struct {
+	rooms, speakers chatNames
+
+	// docs and tokens are the change in how many documents each room has and how many
+	// tokens those hold, writers what changes of each speaker in each room, and terms
+	// of each term.
+	docs, tokens map[int64]int
+	writers      map[chatWriterKey]chatMove
+	terms        map[chatTermKey]chatMove
+
+	postings []chatPosting
+
+	// last is the highest number given to a document and newest when the
+	// newest message up to there was posted, once met says they were read.
+	last, newest int64
+	met          bool
 }
 
-// chatRoomDelta is one room's change in documents and tokens.
-type chatRoomDelta struct{ docs, tokens int }
+// chatWriterKey is one speaker in one room.
+type chatWriterKey struct{ speaker, room int64 }
 
 // chatTermKey is one term in one room.
-type chatTermKey struct{ term, room string }
-
-func newChatDelta() *chatDelta {
-	return &chatDelta{rooms: map[string]*chatRoomDelta{}, terms: map[chatTermKey]int{}}
+type chatTermKey struct {
+	term string
+	room int64
 }
 
-func (d *chatDelta) room(id string) *chatRoomDelta {
-	r := d.rooms[id]
-	if r == nil {
-		r = &chatRoomDelta{}
-		d.rooms[id] = r
+// chatMove is what a batch changes of one speaker, or one term, in one room: the change in
+// how many of its documents are theirs, or hold it, and the lowest and the highest number
+// of those it files, zero with none.
+type chatMove struct {
+	docs        int
+	first, last int64
+}
+
+// with is the move with a document counted in, or out.
+func (m chatMove) with(by int, doc int64) chatMove {
+	m.docs += by
+	if by > 0 {
+		m.first, m.last = min(cmp.Or(m.first, doc), doc), max(m.last, doc)
 	}
-	return r
+	return m
 }
 
-// add counts one document into a room, carrying each of terms once.
-func (d *chatDelta) add(room string, tokens int, terms []string) {
-	r := d.room(room)
-	r.docs++
-	r.tokens += tokens
-	for _, term := range terms {
-		d.terms[chatTermKey{term, room}]++
+// moves is whether anything changes: a document filed anew may widen the ends of a count it
+// leaves as it was.
+func (m chatMove) moves() bool { return m.docs != 0 || m.last != 0 }
+
+// chatPosting is one term of one document, on its way into the index at its slot.
+type chatPosting struct {
+	textindex.Entry
+	of   heldChatDoc
+	slot int64
+}
+
+// chatNames is the rooms or the speakers a batch meets: the number each is filed under.
+type chatNames struct {
+	what, find, file string
+	numbers          map[string]int64
+}
+
+func newChatBatch() *chatBatch {
+	return &chatBatch{
+		rooms:    chatNames{"room", chatRoomNumberStatement, chatFileRoomStatement, map[string]int64{}},
+		speakers: chatNames{"speaker", chatSpeakerNumberStatement, chatFileSpeakerStatement, map[string]int64{}},
+		docs:     map[int64]int{},
+		tokens:   map[int64]int{},
+		writers:  map[chatWriterKey]chatMove{},
+		terms:    map[chatTermKey]chatMove{},
 	}
 }
 
-// drop counts documents out of a room, carrying each of terms once.
-func (d *chatDelta) drop(room string, docs, tokens int, terms []string) {
-	r := d.room(room)
-	r.docs -= docs
-	r.tokens -= tokens
-	for _, term := range terms {
-		d.terms[chatTermKey{term, room}]--
+// number is the number a name is filed under, which it is given the first time the
+// index meets it.
+func (n *chatNames) number(ctx context.Context, tx *sql.Tx, name string) (int64, error) {
+	if number, met := n.numbers[name]; met {
+		return number, nil
+	}
+	var number int64
+	err := tx.QueryRowContext(ctx, n.find, name).Scan(&number)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = tx.QueryRowContext(ctx, n.file, name).Scan(&number)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("search: number the chat %s %q: %w", n.what, name, err)
+	}
+	n.numbers[name] = number
+	return number, nil
+}
+
+// next is the number the next document is given, and when the newest message up to
+// it was posted.
+func (b *chatBatch) next(ctx context.Context, tx *sql.Tx, createdAt int64) (doc, newest int64, err error) {
+	if !b.met {
+		err := tx.QueryRowContext(ctx, chatLastDocStatement).Scan(&b.last, &b.newest)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return 0, 0, fmt.Errorf("search: read the last number given to a chat message: %w", err)
+		}
+		b.met = true
+	}
+	b.last, b.newest = b.last+1, max(b.newest, createdAt)
+	return b.last, b.newest, nil
+}
+
+// count counts one document in, or out, of its room and its speaker there.
+func (b *chatBatch) count(doc heldChatDoc, by int) {
+	b.docs[doc.room] += by
+	b.tokens[doc.room] += by * doc.length
+	writer := chatWriterKey{doc.speaker, doc.room}
+	b.writers[writer] = b.writers[writer].with(by, doc.doc)
+}
+
+// add counts one document in, with the terms it holds, and takes its postings.
+func (b *chatBatch) add(doc heldChatDoc, entries []textindex.Entry) {
+	b.count(doc, 1)
+	for place, entry := range entries {
+		b.countTerm(entry.Term, doc, 1)
+		b.postings = append(b.postings, chatPosting{entry, doc, doc.doc<<chatSlotBits | int64(place)})
 	}
 }
 
-// dropCounted counts many documents out of a room, their terms already counted
-// per term.
-func (d *chatDelta) dropCounted(room string, docs, tokens int, terms map[string]int) {
-	r := d.room(room)
-	r.docs -= docs
-	r.tokens -= tokens
-	for term, n := range terms {
-		d.terms[chatTermKey{term, room}] -= n
-	}
+// countTerm counts one document in, or out, of those of its room that hold a term.
+func (b *chatBatch) countTerm(term string, doc heldChatDoc, by int) {
+	key := chatTermKey{term, doc.room}
+	b.terms[key] = b.terms[key].with(by, doc.doc)
 }
 
-// apply writes the accumulated change, and deletes every count it took to
-// nothing.
+// write files the batch's postings and what it changed in the statistics, and
+// forgets every room, speaker and term its documents are all gone from.
 //
-// AN UPSERT THAT ADDS, one statement per chunk: a room or a term seen for the
-// first time is inserted at the delta, and one already counted moves by it. A
-// count that reaches zero is DELETED rather than kept, because a term nobody
-// says any more is otherwise a row per room per token ever typed — an id, a
-// hash, a pasted log line — for the life of the deployment, and a room with no
-// documents is one the prune follower's rotation would visit for nothing.
-func (d *chatDelta) apply(ctx context.Context, tx *sql.Tx, maxVariables int) error {
-	type roomRow struct {
-		id           string
-		docs, tokens int
-	}
-	var rooms []roomRow
-	var shrunkRooms []string
-	for id, r := range d.rooms {
-		if r.docs == 0 && r.tokens == 0 {
-			continue
+// FORGOTTEN rather than kept at nothing, because a term nobody says any more is
+// otherwise a row per room per token ever typed, an id, a hash, a pasted log line,
+// for the life of the deployment; a room with no documents is one the prune
+// follower's rotation would visit for nothing, and a speaker with none a handle
+// kept past every message it wrote.
+//
+// THE POSTINGS IN THE ORDER OF THE INDEX they are read through, so that a batch
+// comes to each of its pages once.
+func (b *chatBatch) write(ctx context.Context, tx *sql.Tx, maxVariables int) error {
+	for room, docs := range b.docs {
+		_, err := tx.ExecContext(ctx, chatMoveRoomStatement, docs, b.tokens[room], room)
+		if err == nil && docs < 0 {
+			_, err = tx.ExecContext(ctx, chatForgetRoomStatement, room)
 		}
-		rooms = append(rooms, roomRow{id, r.docs, r.tokens})
-		if r.docs < 0 {
-			shrunkRooms = append(shrunkRooms, id)
+		if err != nil {
+			return fmt.Errorf("search: adjust the statistics of chat room %d: %w", room, err)
 		}
 	}
+	if err := b.writeWriters(ctx, tx, maxVariables); err != nil {
+		return err
+	}
+	if err := b.writeTerms(ctx, tx, maxVariables); err != nil {
+		return err
+	}
+	slices.SortFunc(b.postings, func(a, c chatPosting) int {
+		return cmp.Or(strings.Compare(a.Term, c.Term), cmp.Compare(a.of.room, c.of.room),
+			cmp.Compare(a.of.doc, c.of.doc))
+	})
 	if _, err := store.InsertRows(ctx, tx, maxVariables,
-		`INSERT INTO chat_index_rooms (channel_id, docs, tokens) VALUES`, `(?, ?, ?)`,
-		`ON CONFLICT (channel_id) DO UPDATE SET
-		     docs   = chat_index_rooms.docs + excluded.docs,
-		     tokens = chat_index_rooms.tokens + excluded.tokens`,
-		len(rooms), func(i int) []any {
-			return []any{rooms[i].id, rooms[i].docs, rooms[i].tokens}
+		`INSERT INTO chat_postings (slot, term, room, doc, speaker, line) VALUES`, `(?, ?, ?, ?, ?, ?)`, "",
+		len(b.postings), func(i int) []any {
+			p := b.postings[i]
+			return []any{p.slot, p.Term, p.of.room, p.of.doc, p.of.speaker, fmt.Sprintf("%d %d %d %s",
+				p.Freq, p.of.length, newChatKey(p.of.room, p.of.doc), p.Forms)}
 		}); err != nil {
-		return fmt.Errorf("search: adjust the statistics of %d chat rooms: %w", len(rooms), err)
+		return fmt.Errorf("search: write %d chat postings: %w", len(b.postings), err)
 	}
-	for chunk := range slices.Chunk(shrunkRooms, max(1, maxVariables)) {
-		if _, err := tx.ExecContext(ctx, chatEmptiedRoomsStatement(len(chunk)),
-			anys(chunk)...); err != nil {
-			return fmt.Errorf("search: forget the chat rooms left with no documents: %w", err)
-		}
-	}
+	return nil
+}
 
-	type termRow struct {
-		key  chatTermKey
-		docs int
+// chatCountMoves is what filing a move does to the count it finds in a table, by the rest of
+// its key beside the room: an UPSERT THAT ADDS, so that what a room has not held before is
+// inserted at the change. A REMOVAL LEAVES THE ENDS where they were: the document that is
+// now the last would be a walk for each. One too far out has a search look where nothing is,
+// or pass by what others said since, and so read a list too long for it less far back, which
+// its answer says.
+func chatCountMoves(table, key string) string {
+	return `ON CONFLICT (` + key + `, room) DO UPDATE SET docs = ` + table + `.docs + excluded.docs,
+			first = MIN(` + table + `.first, excluded.first),
+			last = MAX(` + table + `.last, excluded.last)`
+}
+
+// writeWriters moves how many of each room's documents each speaker wrote, and between
+// which numbers they are.
+func (b *chatBatch) writeWriters(ctx context.Context, tx *sql.Tx, maxVariables int) error {
+	var moved []chatWriterKey
+	for key, move := range b.writers {
+		if move.moves() {
+			moved = append(moved, key)
+		}
 	}
-	var terms []termRow
-	shrunkTerms := map[string][]string{}
-	for key, n := range d.terms {
-		if n == 0 {
+	slices.SortFunc(moved, func(a, c chatWriterKey) int {
+		return cmp.Or(cmp.Compare(a.speaker, c.speaker), cmp.Compare(a.room, c.room))
+	})
+	if _, err := store.InsertRows(ctx, tx, maxVariables,
+		`INSERT INTO chat_index_writers (speaker, room, docs, first, last) VALUES`, `(?, ?, ?, ?, ?)`,
+		chatCountMoves("chat_index_writers", "speaker"),
+		len(moved), func(i int) []any {
+			move := b.writers[moved[i]]
+			return []any{moved[i].speaker, moved[i].room, move.docs, cmp.Or(move.first, math.MaxInt64), move.last}
+		}); err != nil {
+		return fmt.Errorf("search: adjust %d chat speakers' counts: %w", len(moved), err)
+	}
+	for _, key := range moved {
+		if b.writers[key].docs >= 0 {
 			continue
 		}
-		terms = append(terms, termRow{key, n})
-		if n < 0 {
-			shrunkTerms[key.room] = append(shrunkTerms[key.room], key.term)
+		_, err := tx.ExecContext(ctx, chatForgetWriterStatement, key.speaker, key.room)
+		if err == nil {
+			_, err = tx.ExecContext(ctx, chatForgetSpeakerStatement, key.speaker)
+		}
+		if err != nil {
+			return fmt.Errorf("search: forget what chat speaker %d no longer has in room %d: %w",
+				key.speaker, key.room, err)
 		}
 	}
-	if _, err := store.InsertRows(ctx, tx, maxVariables,
-		`INSERT INTO chat_index_terms (term, channel_id, docs) VALUES`, `(?, ?, ?)`,
-		`ON CONFLICT (term, channel_id) DO UPDATE SET
-		     docs = chat_index_terms.docs + excluded.docs`,
-		len(terms), func(i int) []any {
-			return []any{terms[i].key.term, terms[i].key.room, terms[i].docs}
-		}); err != nil {
-		return fmt.Errorf("search: adjust %d chat term counts: %w", len(terms), err)
+	return nil
+}
+
+// writeTerms moves how many of each room's documents hold each term, and between which
+// numbers they are.
+func (b *chatBatch) writeTerms(ctx context.Context, tx *sql.Tx, maxVariables int) error {
+	var moved []chatTermKey
+	fewer := map[int64][]string{}
+	for key, move := range b.terms {
+		if move.moves() {
+			moved = append(moved, key)
+		}
+		if move.docs < 0 {
+			fewer[key.room] = append(fewer[key.room], key.term)
+		}
 	}
-	for room, gone := range shrunkTerms {
-		for chunk := range slices.Chunk(gone, max(1, maxVariables-1)) {
-			if _, err := tx.ExecContext(ctx, chatEmptiedTermsStatement(len(chunk)),
-				append([]any{room}, anys(chunk)...)...); err != nil {
-				return fmt.Errorf("search: forget the terms chat room %s no longer "+
-					"carries: %w", room, err)
+	slices.SortFunc(moved, func(a, c chatTermKey) int {
+		return cmp.Or(strings.Compare(a.term, c.term), cmp.Compare(a.room, c.room))
+	})
+	if _, err := store.InsertRows(ctx, tx, maxVariables,
+		`INSERT INTO chat_index_terms (term, room, docs, first, last) VALUES`, `(?, ?, ?, ?, ?)`,
+		chatCountMoves("chat_index_terms", "term"),
+		len(moved), func(i int) []any {
+			move := b.terms[moved[i]]
+			return []any{moved[i].term, moved[i].room, move.docs, cmp.Or(move.first, math.MaxInt64), move.last}
+		}); err != nil {
+		return fmt.Errorf("search: adjust %d chat term counts: %w", len(moved), err)
+	}
+	for room, terms := range fewer {
+		for some := range slices.Chunk(terms, max(1, maxVariables-1)) {
+			if _, err := tx.ExecContext(ctx, chatForgetTermsStatement(len(some)),
+				append([]any{room}, anys(some)...)...); err != nil {
+				return fmt.Errorf("search: forget the terms chat room %d no longer says: %w", room, err)
 			}
 		}
 	}
 	return nil
 }
 
-// chatEmptiedRoomsStatement deletes the rooms of a list whose documents are all
-// gone.
-func chatEmptiedRoomsStatement(n int) string {
-	return `DELETE FROM chat_index_rooms WHERE channel_id IN (` + binds(n) + `) AND docs <= 0`
-}
-
-// chatEmptiedTermsStatement deletes the terms of a list one room's documents
-// no longer carry.
-func chatEmptiedTermsStatement(n int) string {
-	return `DELETE FROM chat_index_terms WHERE channel_id = ? AND term IN (` +
-		binds(n) + `) AND docs <= 0`
+// chatForgetTermsStatement forgets those of n terms that no document of one room
+// holds any more.
+func chatForgetTermsStatement(n int) string {
+	return `DELETE FROM chat_index_terms WHERE room = ? AND term IN (` + binds(n) + `) AND docs <= 0`
 }
 
 // anys is a list of strings as statement arguments.

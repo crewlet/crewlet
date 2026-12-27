@@ -14,6 +14,8 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -164,6 +166,32 @@ func TestAFaultIsTheNodesOwn(t *testing.T) {
 		if text := rec.Body.String(); strings.Contains(text, "/var/lib") {
 			t.Errorf("%s carried its error's own text: %s", name, text)
 		}
+	}
+}
+
+// A WRITE NOBODY CAN CONFIRM IS NEITHER A REFUSAL NOR A FAULT: `503` with `outcome:
+// unknown` and the operation the retry is sent under, for one artifact and for one of
+// a bulk move's. Mutations: leave it to the fault's `500`; say of the item that it was
+// not moved.
+func TestAWriteNobodyCanConfirmNamesItsOperation(t *testing.T) {
+	t.Parallel()
+	unknown := fmt.Errorf("artifactsdomain: publish: %w (artifacts.publish, asked of data-a)",
+		estate.ErrOutcomeUnknown)
+	rec := httptest.NewRecorder()
+	writeFailed(rec, httptest.NewRequest(http.MethodPost, "/artifacts/a", nil), "op-1", "publish", unknown)
+	var body map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if rec.Code != http.StatusServiceUnavailable || body["outcome"] != "unknown" || body["op_id"] != "op-1" ||
+		rec.Header().Get("Retry-After") == "" {
+		t.Errorf("answered %d %v, Retry-After %q", rec.Code, body, rec.Header().Get("Retry-After"))
+	}
+	if text := rec.Body.String(); strings.Contains(text, "data-a") {
+		t.Errorf("carried its error's own text: %s", text)
+	}
+	code, says := moveOutcome(unknown)
+	if code != string(httpjson.CodeUnavailable) || !strings.Contains(says, "is unknown") ||
+		!strings.Contains(says, "same key") {
+		t.Errorf("a bulk move's item says %s, %q", code, says)
 	}
 }
 

@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts/mediatype"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/atlasdomain"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/doclet"
@@ -44,8 +45,8 @@ import (
 // repeat is not safe for ([opOnceWrite]) is reported at the first node that
 // did not answer, and is read back before it is written again. One carrying
 // its caller's operation id ([opIdempotentWrite]) is reported only once no
-// other data node ran it either; retry it under that SAME id, since a fresh
-// one is a second write.
+// other data node made it either, a refusal of theirs included; retry it under
+// that SAME id, since a fresh one is a second write.
 var ErrOutcomeUnknown = errors.New("estate: the write was sent to a data node " +
 	"that did not answer, so whether it landed is unknown")
 
@@ -176,6 +177,7 @@ var sentinels = []sentinel{
 	{"statelog.ErrDonorConnectionClosed", statelog.ErrDonorConnectionClosed},
 	{"statelog.ErrEstateNotRestored", statelog.ErrEstateNotRestored},
 	{"statelog.ErrExists", statelog.ErrExists},
+	{"statelog.ErrFloorAhead", statelog.ErrFloorAhead},
 	{"statelog.ErrForeignPosition", statelog.ErrForeignPosition},
 	{"statelog.ErrGenerationPassed", statelog.ErrGenerationPassed},
 	{"statelog.ErrJoinerFault", statelog.ErrJoinerFault},
@@ -189,6 +191,7 @@ var sentinels = []sentinel{
 	{"statelog.ErrRecordUnverified", statelog.ErrRecordUnverified},
 	{"statelog.ErrStartUnproven", statelog.ErrStartUnproven},
 	{"statelog.ErrStopped", statelog.ErrStopped},
+	{"statelog.ErrStoreUnreadable", statelog.ErrStoreUnreadable},
 	{"statelog.ErrStreamRecreated", statelog.ErrStreamRecreated},
 	{"statelog.ErrUnavailable", statelog.ErrUnavailable},
 	{"recordseal.ErrUnsigned", recordseal.ErrUnsigned},
@@ -196,26 +199,37 @@ var sentinels = []sentinel{
 	{"statelog.ErrWrongStream", statelog.ErrWrongStream},
 
 	// The identity directory's, read through a data node ([opIdentityBinding],
-	// [opSeatHolders], [opRequester]), and the identity vocabulary's and the
-	// session's, in which a person verb's questions are answered
-	// ([iam.Holders], [session.ResolveSeat]).
+	// [opHeldSeats], [opRequester], [opServiceAccount]), and the identity
+	// vocabulary's and the session's, in which a person verb's questions are
+	// answered ([iam.Holders], [session.ResolveSeat]).
 	{"iamdomain.ErrAssistRefused", iamdomain.ErrAssistRefused},
 	{"iamdomain.ErrClaimed", iamdomain.ErrClaimed},
 	{"iamdomain.ErrCollapsed", iamdomain.ErrCollapsed},
+	{"iamdomain.ErrEndedSince", iamdomain.ErrEndedSince},
+	{"iamdomain.ErrFactorHeld", iamdomain.ErrFactorHeld},
+	{"iamdomain.ErrFactorSpent", iamdomain.ErrFactorSpent},
 	{"iamdomain.ErrInvalid", iamdomain.ErrInvalid},
 	{"iamdomain.ErrInvalidLogin", iamdomain.ErrInvalidLogin},
 	{"iamdomain.ErrInvalidToken", iamdomain.ErrInvalidToken},
+	{"iamdomain.ErrNoAuthenticator", iamdomain.ErrNoAuthenticator},
 	{"iamdomain.ErrNoBlindKey", iamdomain.ErrNoBlindKey},
 	{"iamdomain.ErrNoCompany", iamdomain.ErrNoCompany},
 	{"iamdomain.ErrNoInvitation", iamdomain.ErrNoInvitation},
+	{"iamdomain.ErrNoPassword", iamdomain.ErrNoPassword},
 	{"iamdomain.ErrNotCurrent", iamdomain.ErrNotCurrent},
 	{"iamdomain.ErrNotEnrollable", iamdomain.ErrNotEnrollable},
 	{"iamdomain.ErrNotFindable", iamdomain.ErrNotFindable},
 	{"iamdomain.ErrNotFound", iamdomain.ErrNotFound},
 	{"iamdomain.ErrNotLinked", iamdomain.ErrNotLinked},
 	{"iamdomain.ErrOperationReused", iamdomain.ErrOperationReused},
+	{"iamdomain.ErrOwnCopyNeeded", iamdomain.ErrOwnCopyNeeded},
+	{"iamdomain.ErrPasswordMoved", iamdomain.ErrPasswordMoved},
 	{"iamdomain.ErrPeopleLimit", iamdomain.ErrPeopleLimit},
+	{"iamdomain.ErrProofNeeded", iamdomain.ErrProofNeeded},
+	{"iamdomain.ErrProofOver", iamdomain.ErrProofOver},
+	{"iamdomain.ErrProofUnstated", iamdomain.ErrProofUnstated},
 	{"iamdomain.ErrRefused", iamdomain.ErrRefused},
+	{"iamdomain.ErrRowUnreadable", iamdomain.ErrRowUnreadable},
 	{"iamdomain.ErrSeatRequired", iamdomain.ErrSeatRequired},
 	{"iamdomain.ErrSessionEnded", iamdomain.ErrSessionEnded},
 	{"iamdomain.ErrTokenRefused", iamdomain.ErrTokenRefused},
@@ -225,6 +239,7 @@ var sentinels = []sentinel{
 	{"iam.ErrNoHolder", iam.ErrNoHolder},
 	{"iam.ErrUnresolved", iam.ErrUnresolved},
 
+	{"session.ErrIssuerUnasked", session.ErrIssuerUnasked},
 	{"session.ErrMalformed", session.ErrMalformed},
 	{"session.ErrNoCompany", session.ErrNoCompany},
 	{"session.ErrNoKeyring", session.ErrNoKeyring},
@@ -250,6 +265,7 @@ var sentinels = []sentinel{
 	{"artifactsdomain.ErrFolderNotFound", artifactsdomain.ErrFolderNotFound},
 	{"artifactsdomain.ErrLabelTaken", artifactsdomain.ErrLabelTaken},
 	{"artifactsdomain.ErrLabelsFull", artifactsdomain.ErrLabelsFull},
+	{"artifactsdomain.ErrModuleNotKept", artifactsdomain.ErrModuleNotKept},
 	{"artifactsdomain.ErrNotFound", artifactsdomain.ErrNotFound},
 	{"artifactsdomain.ErrNotInTrash", artifactsdomain.ErrNotInTrash},
 	{"artifactsdomain.ErrNotTheAuthor", artifactsdomain.ErrNotTheAuthor},
@@ -288,6 +304,7 @@ var sentinels = []sentinel{
 	// took and one named already each mean a different next step for the
 	// engine, so each crosses as itself.
 	{"executordomain.ErrBoxArchiveNamed", executordomain.ErrBoxArchiveNamed},
+	{"executordomain.ErrBoxArchivePassed", executordomain.ErrBoxArchivePassed},
 	{"executordomain.ErrBoxArchiveTaken", executordomain.ErrBoxArchiveTaken},
 	{"executordomain.ErrCarryGone", executordomain.ErrCarryGone},
 	{"executordomain.ErrConflict", executordomain.ErrConflict},
@@ -304,6 +321,7 @@ var sentinels = []sentinel{
 	{"executordomain.ErrSeatRemoved", executordomain.ErrSeatRemoved},
 	{"executordomain.ErrStaleCapture", executordomain.ErrStaleCapture},
 	{"executordomain.ErrTurnEnded", executordomain.ErrTurnEnded},
+	{"executordomain.ErrUnanswered", executordomain.ErrUnanswered},
 	{"executordomain.ErrUnknownFormat", executordomain.ErrUnknownFormat},
 	{"executordomain.ErrUnreadable", executordomain.ErrUnreadable},
 	{"executordomain.ErrUploadStale", executordomain.ErrUploadStale},
@@ -397,12 +415,16 @@ var typedKinds = []typedKind{
 	{"statelog.Refused", reflect.TypeFor[*statelog.Refused]()},
 	{"statelog.Telling", reflect.TypeFor[*statelog.Telling]()},
 	{"statelog.Unavailable", reflect.TypeFor[*statelog.Unavailable]()},
+	{"statelog.UnopenedRecord", reflect.TypeFor[*statelog.UnopenedRecord]()},
 
+	{"iamdomain.ErrNotResettable", reflect.TypeFor[*iamdomain.ErrNotResettable]()},
 	{"iamdomain.ErrTaken", reflect.TypeFor[*iamdomain.ErrTaken]()},
 	{"iamdomain.ErrUnknownVersion", reflect.TypeFor[iamdomain.ErrUnknownVersion]()},
 	{"iamdomain.InvitationRedeemed", reflect.TypeFor[*iamdomain.InvitationRedeemed]()},
 	{"iamdomain.NotReadBack", reflect.TypeFor[*iamdomain.NotReadBack]()},
 	{"iamdomain.Refusal", reflect.TypeFor[*iamdomain.Refusal]()},
+
+	{"authz.Refused", reflect.TypeFor[*authz.Refused]()},
 
 	{"iam.LookRefused", reflect.TypeFor[*iam.LookRefused]()},
 

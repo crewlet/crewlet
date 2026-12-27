@@ -54,14 +54,14 @@ func TestOnlyTheOrganizationLeadsTheConnectForm(t *testing.T) {
 // the screen shows it to whoever is reading that warning and nobody else.
 func TestTheOrgTokenIsAskableWithoutLeadingTheForm(t *testing.T) {
 	t.Parallel()
-	reqs := byField(github.Requirements(nil, nil))
-
+	all := github.Requirements(nil, nil)
+	reqs := byField(all)
 	token, listed := reqs["token"]
 	if !listed {
 		t.Fatal("the form offers no organization token, so the finding that " +
 			"names one sends an operator to a field this screen cannot set")
 	}
-	if token.Required {
+	if token.Needed(all) {
 		t.Error("the organization token is required, so a company hooking each " +
 			"agent's own app cannot connect without a credential it never uses")
 	}
@@ -150,8 +150,8 @@ func TestNarrowingTheFormDoesNotNarrowTheConfig(t *testing.T) {
 
 // THE ORGANIZATION-WIDE ANSWER REQUIRES THE TOKEN, AND ONLY THAT ANSWER.
 //
-// Neither Required nor optional says this. Required blocked a connect that
-// needed nothing; optional let the API store a choice it could not carry out
+// Asked of everybody, it blocked a connect that needed nothing; optional, it
+// let the API store a choice it could not carry out
 // — a company one apply later demanding an organization hook with nothing to
 // register it with.
 func TestTheOrgWideAnswerRequiresTheToken(t *testing.T) {
@@ -159,14 +159,14 @@ func TestTheOrgWideAnswerRequiresTheToken(t *testing.T) {
 	reqs := github.Requirements(nil, nil)
 	token := byField(reqs)["token"]
 
-	if token.RequiredWhen == nil {
+	if token.AskedWhen == nil || !token.Required {
 		t.Fatal("the organization token is gated on nothing, so it is either " +
 			"demanded of every connect or never demanded at all")
 	}
-	if token.RequiredWhen.Field != "provisioning.org_webhook" ||
-		token.RequiredWhen.Equals != string(config.ContainerWebhookRequire) {
+	if token.AskedWhen.Field != "provisioning.org_webhook" ||
+		!slices.Equal(token.AskedWhen.In, []string{string(config.ContainerWebhookRequire)}) {
 		t.Errorf("the token is gated on %+v, want the organization-wide "+
-			"coverage answer", token.RequiredWhen)
+			"coverage answer", token.AskedWhen)
 	}
 	// AND THE GATE IS SHUT ON THE DEFAULT ANSWER, which is the whole point:
 	// a company taking the recommendation is asked for no credential.

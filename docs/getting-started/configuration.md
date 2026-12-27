@@ -63,7 +63,8 @@ notification_coalesce_max_batch: 20     # optional — events collected into one
                                         #   partitioned by conversation, 1..100 (default 20). It
                                         #   bounds a digest as a consequence — a digest cannot exceed
                                         #   a drain — and it bounds the drain, which has to fit the
-                                        #   ack budget alongside a whole turn. A drain spanning
+                                        #   ack budget alongside a whole turn. A drain also ends
+                                        #   at 8 MiB, whatever this is set to. A drain spanning
                                         #   several conversations shares the cap between them, so
                                         #   raise it for seats that routinely serve several busy
                                         #   threads at once.
@@ -124,7 +125,7 @@ turn_engine:                            # optional — executor/reviewer turn co
                                         #   where role.sandbox.max_turns / providers.sandbox.
                                         #   default_max_turns sets a cap: the run is its
                                         #   harness's loop)
-  executor_min_budget_tokens: 66300     # refuse an executor launch, and park the seat, below
+  executor_min_budget_tokens: 55000     # refuse an executor launch, and park the seat, below
                                         #   this remaining budget with the launch's brief
                                         #   beside it (0 = no floor for a launch whose
                                         #   session's context is unknown). A seat's or the
@@ -478,7 +479,8 @@ providers:
       # kept_boxes_max_bytes: 34359738368  # 32 GiB, 0 or 5 GiB..16 TiB: the most the boxes this
                                         #   node keeps for their conversations' next turns
                                         #   and its parked runs' boxes hold together;
-                                        #   0 keeps none (code-sandbox.md)
+                                        #   0 keeps none; set, an outage never passes it,
+                                        #   unset, one may (code-sandbox.md)
       # image: ""                       # required where a run is placed in a container; a
                                         #   company hosting code runs its checks in it
       # runtime: auto                   # auto | docker | podman
@@ -629,7 +631,10 @@ stream:
                                     #   set no `jetstream { limits {
                                     #   duplicate_window } }` below 15 minutes,
                                     #   the dead letters' window, which fails
-                                    #   the boot naming it too — see
+                                    #   the boot naming it too — and set
+                                    #   `default_max_consumers: -1` there, or a
+                                    #   stream holds 1,000 consumers, too few
+                                    #   past some 250 agents at work — see
                                     #   Deployment. A file's bytes cross in
                                     #   messages of 128 KiB, which a server's
                                     #   default already carries
@@ -1094,7 +1099,9 @@ stream:
                                     #   nothing to resume from
   #   rejoin_window: 30m            #   the budget for a node to become a
                                     #   complete replica (5m..24h) — what a join
-                                    #   is measured against and reported on, and
+                                    #   is measured against and reported on, what
+                                    #   a node may take to start before the others
+                                    #   raise `node_failing`, and
                                     #   what a fleet's data nodes size their
                                     #   startup probe by, since a join at boot
                                     #   runs inside the recovery. A setting
@@ -1442,6 +1449,7 @@ api:
                                  #   at most 168h (default 168h)
       max_idle_timeout: 720h     # 15m..720h (default 720h)
       max_step_up: 24h           # 5m..24h (default 24h)
+      max_issuer_grace: 24h      # 0s..24h (default 24h)
       issuer_second_factor: none # none (default) | admins | everyone: the
                                  #   least the company's
                                  #   sign_in.issuer_second_factor may ask
@@ -1454,6 +1462,10 @@ api:
                                        #   /auth/oidc/callback, jwks_uri
                                        #   external_url + /auth/oidc/jwks;
                                        #   the keyring holds at most 4
+      offline_access: false      # true for an issuer that gives a refresh
+                                 #   token only for this scope. The hourly
+                                 #   check then misses a sign-out there
+                                 #   whose notice was lost (default false)
     audit:
       changes: 9600h    # 2160h..24000h (default 9600h = 400 days)
       sessions: 2160h   # 168h..9600h   (default 2160h = 90 days), and never
@@ -1549,6 +1561,11 @@ dictation:                # optional: voice dictation, on with no setup. See
   session_seconds: 300    # the longest dictation, by time and audio (1..3600)
   idle_seconds: 15        # ends one that sends no audio (1..300)
 
+modules:                  # optional: the list of integrations to offer
+  store: ghcr.io/crewlet/integrations/store   # the default. Your own copy of
+                          #   the signed list, or none to offer none; an
+                          #   installed module never needs it
+
 operate:                  # optional: the operate grant, for whatever runs this
                           #   engine. See the Operate guide
   credential_sha256: "${CREWLET_OPERATE_CREDENTIAL_SHA256}"
@@ -1579,7 +1596,7 @@ platform_mail:            # optional: the mail hook an invitation's link is
 
 **`operate` lets whatever runs this engine operate it with one credential and no admin token.** The credential opens the [`/operate/` routes](../guides/operate.md) and nothing else; Tier A holds only its SHA-256, so this file opens nothing. A credential under the `api.auth.tokens` length floor is never admitted, even where its digest is set, and the routes answer only the blocks `allowed_sources` lists. `crewlet validate` refuses a digest that is not 64 lowercase hex characters, a digest of any `api.auth.tokens` value, a digest without `allowed_sources` and `backup_dir` (or either without the digest), a source that is a bare address or every address, a relative `backup_dir`, and a `backup_limit` past 100.
 
-**The sign-in policy is the company's; `api.auth.limits` bounds it on this node.** Second factor, shortest password, session lifetime, idle limit and step-up window are Tier B (`sign_in`, see [Sign-in](#sign-in)), changed from Settings › Sign-in policy without a restart. An administrator reads them, this node's limits and what it enforces through the [`sign_in_policy`](../reference/api-endpoints.md#queries) question. Changing a limit is an edit to this file and a restart.
+**The sign-in policy is the company's; `api.auth.limits` bounds it on this node.** Second factor, shortest password, session lifetime, idle limit and step-up window are Tier B (`sign_in`, see [Sign-in](#sign-in)), changed from Settings › Sign-in policy without a restart. An administrator reads them, this node's limits and what it enforces through the [`sign_in_policy`](../reference/api-endpoints.md#queries) question. Changing a limit is [a change of this node's settings](../guides/node-settings.md#changing-a-setting), which restarts the node.
 
 **`crewlet validate` prints warnings as well as refusals.** The exit code turns on refusals alone, so CI gates on what cannot run and still prints what an operator should read. A warning is a valid configuration with a consequence: a declined fsync's window, a trim that never advances until somebody acknowledges a backup, a `stream.cluster.peers` entry left out of the member count (this node's own route or a repeat), an `ingress` node that binds no port, a `gitlet` block on a node that serves no git, a unit keyed on a name somebody will rename, a company with no human seat (it can admit nobody). Given both files it also prints warnings neither raises alone (a company hosting code on a fleet's default object store; a Gitlet node whose cache budget cannot hold a repository at its size limit); a configuration write answers them too. See [Warnings across the two tiers](../concepts/configuration.md#warnings-across-the-two-tiers).
 Most deployments never run `validate` (an image, chart or operator renders the document and starts the node), so `crewlet run` logs every Tier A warning at every start, one `config_advisory` line at `WARN` each, into the log file when there is one, judged with that run's flags folded in (see [`crewlet run`](../reference/cli.md#every-start-says-what-its-tier-a-is-worth-knowing)). Every node logs a company's advisories once per epoch it applies; a company seeded with `-company` gets no other report (see [What an applied company is worth knowing](../concepts/configuration.md#what-an-applied-company-is-worth-knowing)).
@@ -1769,7 +1786,7 @@ units:
 | `mcp_env` | dict | no | Per-agent MCP server credentials, keyed by server name: env vars for `stdio` servers, HTTP headers for `http` servers (e.g. `atlassian.JIRA_USERNAME` / `atlassian.JIRA_API_TOKEN`, `confluence.CONFLUENCE_USERNAME` / `confluence.CONFLUENCE_API_TOKEN`, `slack.SLACK_MCP_XOXB_TOKEN`, `github.Authorization: "Bearer …"`). Per-agent tool credentials only; scope a server via its own filter (`JIRA_PROJECTS_FILTER` / `CONFLUENCE_SPACES_FILTER`). The unit's project / space identity is `project` and `space` (below). **Every key must name a declared [`mcp_servers`](#mcp-servers) entry**: credentials are looked up per *server*, so a block keyed on an undeclared name is never read and looks configured while the server starts with none. Six names are the exception and need no server, because the engine reads those blocks itself: `github`, `gitlab`, `datadog`, and Atlassian's `atlassian`, `jira` and `confluence` |
 | `code.access` | string | no | **Agent seats only.** How much of a repository this seat may do on [Gitlet](../concepts/gitlet.md): `read_only` (default when unset), `review` or `full_access`, spelled exactly (no hyphen, capital or space). It caps what the chart grants the seat ([who may read and push](../concepts/gitlet.md#who-may-read-and-push)). A human seat carrying it is refused by an [admission rule](../concepts/configuration.md#what-a-stored-revision-is-held-to): a person acts as their own identity on Gitlet, so a tier would cap nothing; what keeps a person off the company's code is the Gitlet permission (`gitlet`). On an agent seat of a company hosting no code of its own (`code.backend` is not `gitlet`) it caps nothing, and `crewlet validate` **warns**, never fails, at the seat's `code.access`. What a seat may do on GitHub is its own app's `permissions`, below |
 | `health_tools` | bool | no | **Agent seats only.** Offer this seat the two [health tools](../guides/fleet.md#the-health-tools), `fleet_health` and `code_status` (the administrator's reads of the deployment's health), and wake it each time an alarm fires or clears on a node ([alarm wakes](../concepts/event-system.md#alarm-wakes)). `false` (default) offers neither and wakes it for none: the authority table refuses the seat both tools and leaves them off its surfaces. Setting or clearing it **takes `admin`**, even inside a team the writer leads, because a lead who could set it would read the fleet's health through that seat's trail. It never widens what the seat may read of a repository: `code_status` holds it to its own repository grant. A human seat carrying it is refused by an [admission rule](../concepts/configuration.md#what-a-stored-revision-is-held-to): a person reads health through their own permissions |
-| `mcp_limits` | dict | no | **Agent seats, and units.** Narrows the MCP servers granted to this seat, or to every agent seat beneath the unit at any depth, keyed by server name: `enabled: false` turns a server off for them (grant and values stay; `true` is refused), and `tools` holds a tool, by the server's own name, at `approve` (each call waits for a person) or `blocked` (never offered). It never widens: a seat is held to the strictest of its own block, every enclosing unit's and the server's entry. A unit's lead writes it for their own teams; lifting or loosening a limit is an administrator's. See [Narrowing a server for a team](../guides/tools-and-mcp.md#narrowing-a-server-for-a-team) |
+| `mcp_limits` | dict | no | **Agent seats, and units.** Narrows the MCP servers granted to this seat, or to every agent seat beneath the unit at any depth, keyed by server name, or by a [connected module's](#connecting-an-installed-module) connection for its tools: `enabled: false` turns a server off for them (grant and values stay; `true` is refused), and `tools` holds a tool, by the server's own name, at `approve` (each call waits for a person) or `blocked` (never offered). It never widens: a seat is held to the strictest of its own block, every enclosing unit's and the server's entry. A unit's lead writes it for their own teams; lifting or loosening a limit is an administrator's. See [Narrowing a server for a team](../guides/tools-and-mcp.md#narrowing-a-server-for-a-team) |
 | `integrations.github` | dict | no | This seat's own [GitHub App](../integrations/github.md#one-github-app-per-agent), one per agent (an app has one bot identity). A person writes three fields: `enabled` (required; off by default for a new seat), `permissions` (GitHub's own: `contents`, `issues`, `pull_requests`, `checks`, `actions`, `deployments` and `workflows`, each `read` or `write`; one left out is No access, see [Access in GitHub's own terms](../integrations/github.md#access-in-githubs-own-terms)) and `repos` (`owner/name` repositories it works in; empty means every repository the installation covers). `app_id`, `app_slug`, `installation_id`, `private_key` and `webhook_secret` are **written by the engine** when the app is created and installed, the last two as `${VAR}`s pointing at the [secret store](../concepts/secret-store.md) (see [What lands where](../integrations/github.md#what-lands-where)) |
 | `integrations.slack` | dict | no | This seat's own Slack app: `enabled`, and for an app created by hand its `bot_token` and `signing_secret` as whole `${VAR}`s. With an app configuration token on the company block the engine creates the app and seals both under names derived from the handle, so a block of only `enabled: true` is the ordinary one; the seat speaks in its unit's `channel` |
 | `project` | string | no | **Authored on a unit or root-level role** (→ `org.Unit.Project` / `org.Role.Project`). The team's tracker project as identity: an item naming nobody in the org chart routes to the unit lead, it is the project the team files work under, and on Worklet it is what an item filed with no `unit` belongs to, whoever filed it (see [Worklet](../guides/worklet.md#which-team-an-item-belongs-to)). **Vendor-neutral**: names a Worklet or Jira project, whichever [`tracker.backend`](#tracker) the company runs, so switching backends does not rewrite the org chart. **Not** an MCP credential, and it does **not** scope knowledge reads. Keys are an upper-case letter plus 1–9 upper-case letters or digits (`ENG`, `PROD`), the shape every backend accepts |
@@ -1897,6 +1914,89 @@ integrations:
 - **`google_play`**: Google Play, reached through engine tools as each agent seat's own Google growth identity, like `google_analytics`; it needs `google_cloud` on with its `provisioning` block, and holds no secret. `apps` (optional) lists the package names agents may be given; `developer_accounts` (optional) names the developer accounts whose users and permissions may be asked about; `reports_buckets` (optional) names each account's monthly reports bucket, read by the company reader; `console_apps` (optional) maps each package name to its Play Console `<developer account>/<app>` IDs, so Ask Crewlet can link the app's console pages; `approvers` (optional) routes held acts first. Each seat's access is `roles[].integrations.google_play`, with `enabled`, `level` (`read`, the default, `operate` or `administer`) and `apps` (at least one when enabled). See [Google Play](../integrations/google-play.md).
 - **`transports`**: outbound delivery transports (e.g. `email`). The GitLab transport is derived from its section above; this list adds others. Jira and Confluence are inbound-only: an agent's writes go through its own MCP tools under its own credential, never the engine. Slack's transport is per seat, derived from each role's own app credentials, so it is not listed here either.
 
+## Modules
+
+`modules` lists the integrations the company installed beside the engine's own. Each has a name, which is what the company connects it by, and says which package that is:
+
+```yaml
+modules:
+  stripe:
+    source: ghcr.io/acme/crewlet-stripe   # where it was published; absent for one added as a file
+    version: 2.1.0                         # as its author numbers it
+    digest: "sha256:9f2c…"                 # the package's SHA-256, which is what runs
+```
+
+Two ways write an entry for you, each after showing what the module asks for:
+
+- **In the dashboard**, an administrator opens **Company › Integrations › Add integration**, picks a module from the store and confirms. **Add one from an address or a file**, below the list, is for a module the store doesn't have. The module's page shows its README, what it may do and which nodes have it, and is where it is updated or removed. An update asks again only for something the module can newly do or reach.
+- **On the command line**, [`crewlet module add`](../reference/cli.md#crewlet-module-add).
+
+What there is to install comes from a signed list, the store, which each node reads from a container registry when somebody opens it and keeps for an hour. The list names every package by its digest, so a changed list or package is refused. [`modules.store`](#tier-a) in a node's own configuration names a copy of the list, or `none`.
+
+- **The digest decides.** The engine fetches the package with that digest and refuses any other bytes, wherever they come from. The package has to say the version you write.
+- **A change that names a module fetches its package**, checks it and has the company keep it in its [object store](../concepts/object-store.md), and only then takes effect. A package that can't be fetched, isn't the one the digest names or can't be kept refuses the change at `modules.<name>`, saying why, and nothing changes.
+- **An installed module needs no registry.** Every node reads the package from the object store and saves a copy in `modules/` beside its database, which is what it starts from while the object store is still coming up. A node with neither starts without its company, says so in its log (`module_not_on_this_node`) and applies the company once it has read the package.
+- **Going back works for as long as revisions are kept.** A package stays until 400 days after the settings stopped naming it. Later than that the engine fetches it from `source` again, by its digest.
+- **Only public registries**, over https. A package from anywhere else is added as a file and has no `source`: the company's nodes hold the only copies.
+- **A name** is small letters, digits and single underscores, beginning with a letter, at most 40 characters, and neither `google` nor `store` nor that of an integration the engine has itself. A company names at most 100 modules.
+
+### A module's program
+
+What a module's file can't say, a program in its package can do, such as a tool that takes several requests, each resting on the last. Before you install one you are told that it brings a program.
+
+- **It runs on your nodes, shut in.** Each node compiles it once and runs it in a process of its own when there is something to ask it. It has no network, no files and none of your secrets there ([ADR-3795](https://github.com/crewlet/crewlet/blob/main/adr/3795-a-modules-program-runs-in-a-process-of-its-own-over-two-pipes.md)).
+- **The engine sends its requests**, to the module's hosts alone, and signs them itself. A secret one of them brings back is sealed before the program reads the answer, and no answer shows it a secret of the company or of an agent it is asked about.
+- **It can set up the app's webhook**, so that nobody pastes an address or a secret there. It is kept in line with your public address, and taken away when you disconnect.
+- **It can say what is at its vendor**: what goes on the [atlas](../concepts/atlas.md#what-a-modules-program-reads), and what a plan or a watch [checks](../concepts/checks.md#an-installed-modules-checks). For these it can only read.
+- **One that can't run refuses the install** at `modules.<name>`, saying why, and nothing changes.
+- **One that fails is said where it was asked**: on the connection's row in **Settings → Integrations**, in the form's **Test**, or to the agent whose tool it answers. The node's log says it too (`module_program_failed`), and at debug what the program wrote.
+- **A node keeps memory for them** from its next start on ([Modules' programs](../reference/memory.md#every-line)). Until then, and on a node too small for that, they run in what its boxes leave (`node_program_memory_unreserved`).
+
+### Connecting an installed module
+
+In the dashboard, an administrator presses **Set up** on the module's page and answers its form. Once connected, the integration's **Settings** tab says what is left to do at the app: the module's own steps, the address its events arrive at, and any secret the engine made for you to paste there, shown when you press **Show**. That takes a recent sign-in and is logged. A module whose [program](#a-modules-program) sets up its webhook leaves you no address or secret to paste. **Connect another** makes a second connection, for a second account at the same app, under a name you choose.
+
+The integration's **Agents** tab, and each agent's **Access** page, turn agents on. Where the module asks something of each agent, **Set up** on the agent's row opens a form of its own, and saving it turns the agent on. The row then says who the agent signs in as, and what is left for it at the app.
+
+The company's settings hold the same: a module is connected under `integrations`, beside the engine's own, with the answers to its form:
+
+```yaml
+integrations:
+  stripe:
+    settings:
+      account: acme
+      secret_key: "${STRIPE_SECRET_KEY}"   # a secret: write the name it is kept under
+  stripe_eu:                               # a second account at the same app
+    module: stripe
+    settings: {account: acme-eu, secret_key: "${STRIPE_EU_SECRET_KEY}"}
+
+roles:
+  - name: Billing
+    integrations:
+      stripe:
+        enabled: true
+        level: refund                      # what the agent may do there, for a module with levels
+        scope: [eu]                        # what it is narrowed to, for a module with a scope
+        settings: {nickname: billing-bot}
+```
+
+- **The module says what it asks**: which settings there are, what each may hold and which of them is a secret. A change with an answer that doesn't fit, or to a question the module doesn't ask, is refused at that setting. One that is only missing is a warning, since some apps show their key only once they have the connection's address.
+- **An agent is off until its part says `enabled: true`.** The `settings` there answer what the module asks about each agent. Turning an agent on, or changing one of its answers, takes an administrator, as for every integration.
+- **`level` is what the agent may do there**, for a module that has levels. They stand in the module's file, least first, and an agent whose `level` you leave out has the first. You give the account that level at the app, unless the module makes the accounts. The engine reads back which one it holds, and says on the agent's row when that is more or less than you chose, or none it knows. A higher level takes an administrator, and one that administers the account at the app asks them to sign in again. A unit's lead may lower it. Where the module's program lists the app's own levels, the engine can't order them, so every change of level takes an administrator.
+- **`scope` is what the agent is narrowed to**, for a module that has one, such as the projects it may work on. The module says what an agent without one reaches, or that each has to name one. A wider scope takes an administrator.
+- **`grants` are single permissions beside the level**, for a module that has any to give. Add one on the **Agents** tab, for some hours or for good, or let the agent ask for it with [`request_access`](../guides/tools-and-mcp.md).
+- **A module's program can make the agents' accounts.** Turning an agent on then has the engine make its account at the app and seal what it signs in with, and nobody pastes anything. The engine holds the account to the settings from then on: it undoes a change made by hand at the app, renews a credential that is about to end, and turns the account off with the agent. One of an agent that is off or left is deleted when you choose **Remove account**. The change's steps, in the module's own words, are in the review before you save.
+- **An agent's own secret is never in the settings.** You paste it on the agent's own form, where no program makes it. The engine signs in with it, shows which account that is, and tells you when the app stops taking it. Every agent needs an account of its own, and turning an agent off deletes the secret you pasted.
+- **Texts go in quotes** where YAML would read something else: an account number is a text.
+- **What an agent's own tools in its box need**, such as a token in a variable or a settings file, the module's file names and the launch puts there ([An agent's own integration credentials](../concepts/code-sandbox.md#an-agents-own-integration-credentials)).
+- **A secret is masked wherever the settings are shown.** On a node that couldn't read the module's package every answer is, because only the package says which of them is a secret.
+- **The engine looks after the connection** as it does for its own integrations: it signs in on the [reconcile loop's](../concepts/integration-reconcile.md) cadence, and says in **Settings → Integrations** what is missing, refused or about to expire. A secret the app needs and nobody has, such as the one its events are signed with, the engine makes once and never replaces.
+- **What the engine keeps for a connection** isn't in the settings. It is sealed under a name of its own: `MODULE_STRIPE__SIGNING_SECRET` for the company's, `MODULE_STRIPE__TOKEN__ADA` for one agent's, and `CONNECTION_STRIPE_EU__STRIPE__TOKEN__ADA` at a second connection called `stripe_eu`. Disconnecting deletes all of it. A secret the settings name stays.
+- **An app in another's place starts afresh.** The name holds the module's, so a connection you point at another `module` never hands it what was given to the first: every agent is asked again.
+- **Its events arrive at `/webhooks/<connection>`**, or at `/webhooks/<connection>/<agent>` for a module with an address per agent, and wake [whom the module's file says](../concepts/event-system.md#a-modules-event-wakes-agents). A connection taken out of the settings takes none from then on: its address answers `404` until you remove it at the app.
+- **Its tools are the agents' that are on**, each named `<connection>_<tool>`: see [A connected module's tools](../guides/tools-and-mcp.md#a-connected-modules-tools). So are those of [the app's own MCP servers](../guides/tools-and-mcp.md#an-apps-own-mcp-servers), where the module names some.
+- **A name under `integrations`** that is neither an integration of the engine's own nor an installed module's is refused. A second connection to one module takes a name of its own and says which `module` it is. No connection is called `google` or `store`: those are pages of the dashboard already.
+
 ## Knowledge
 
 ```yaml
@@ -1964,6 +2064,10 @@ sign_in:
   step_up_seconds: 3600                  # 300..86400 (default 1 hour): how long a
                                          #   proof of identity authorises a sensitive
                                          #   change before it is asked again
+  issuer_grace_seconds: 14400            # 0..86400 (default 4 hours): how long a
+                                         #   session opened through the node's issuer
+                                         #   goes on past the hour it is asked in,
+                                         #   while the issuer doesn't confirm it
   issuer_second_factor: none             # none (default) | admins | everyone: who
                                          #   also gives their own second factor after
                                          #   signing in through the node's issuer.

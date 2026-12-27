@@ -1,6 +1,7 @@
 package statelog_test
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -242,27 +244,62 @@ func TestASequenceThatHoldsNoneIsAnError(t *testing.T) {
 
 // A REANCHOR STOPPED BY A RECORD THE BROKER LOST SAYS WHAT WORKS: asked again, the walk
 // stops there every time, on the operator's word too, so "check the broker and re-run" is
-// for one that could not be read. Once the generation is open, giving the rows up leaves
-// it to be abandoned.
+// for one that could not be read.
 //
 // Mutation: say the same of both.
 func TestALostRecordsRemedyIsNotToAskAgain(t *testing.T) {
 	t.Parallel()
-	const again, evict = "Check the broker and re-run", "crewlet retention evict"
+	const again = "Check the broker and re-run"
 	lost := fmt.Errorf("walk: %w", &statelog.MissingRecord{Stream: probeStream, Seq: 4})
-	for _, opened := range []bool{false, true} {
-		if got := statelog.WalkRemedy(errors.New("no answer"), opened); got != again {
-			t.Errorf("a record nobody could read is answered %q, want %q", got, again)
+	if got := statelog.WalkRemedy(errors.New("no answer")); got != again {
+		t.Errorf("a record nobody could read is answered %q, want %q", got, again)
+	}
+	got := statelog.WalkRemedy(lost)
+	for _, want := range []string{probeStream + " holds no record at 4", "with the discard flag too",
+		"let a stream member that still holds it lead", statelog.MoveAside} {
+		if !strings.Contains(got, want) {
+			t.Errorf("a lost record is answered %q, want it to say %q", got, want)
 		}
-		got := statelog.WalkRemedy(lost, opened)
-		for _, want := range []string{probeStream + " holds no record at 4", "with the discard flag too",
-			"let a stream member that still holds it lead", statelog.MoveAside} {
-			if !strings.Contains(got, want) {
-				t.Errorf("a lost record is answered %q, want it to say %q", got, want)
-			}
-		}
-		if strings.Contains(got, again) || strings.Contains(got, evict) != opened {
-			t.Errorf("a lost record with the generation opened=%v is answered %q, want the eviction named only then", opened, got)
+	}
+	if strings.Contains(got, again) {
+		t.Errorf("a lost record is answered %q, which only asks again", got)
+	}
+}
+
+// oneRecord is a log that holds framed at every sequence.
+type oneRecord struct{ framed []byte }
+
+func (o oneRecord) At(context.Context, uint64) (string, []byte, time.Time, bool, error) {
+	return "probe.object.c", o.framed, time.Unix(1700000000, 0).UTC(), true, nil
+}
+
+// A RECORD THIS NODE CAN'T OPEN IS NAMED WITH ITS KEY, which is what the operator has to add;
+// one this fleet never signed sends nobody after a key. Asking again helps neither.
+//
+// Mutation: say of either that the broker is to be checked.
+func TestARecordThatCannotBeOpenedIsNamedWithItsKey(t *testing.T) {
+	t.Parallel()
+	signer, err := recordseal.NewSigner(probeDomain{}.Name(), recordseal.OneKey("k-new", "material-this-node-lacks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		framed   []byte
+		is       error
+		names    bool // the key it was signed under
+		says     string
+		neverSay string
+	}{
+		"signed under a key it lacks": {framed: signer.Seal([]byte("{}")), is: statelog.ErrRecordUnverified,
+			names: true, says: "`secrets.keys`", neverSay: "Check the broker"},
+		"signed by nobody": {framed: []byte("{}"), is: statelog.ErrRecordTampered,
+			says: "isn't signed by this fleet", neverSay: "secrets.keys"},
+	} {
+		_, _, _, _, err := statelog.VerifiedLog{Log: oneRecord{tc.framed}, Verifier: testVerifier(t, probeDomain{})}.At(t.Context(), 7)
+		got := statelog.WalkRemedy(fmt.Errorf("walk: %w", err))
+		if !errors.Is(err, tc.is) || !strings.Contains(got, "record at 7") || !strings.Contains(got, tc.says) ||
+			strings.Contains(got, tc.neverSay) || strings.Contains(got, "k-new") != tc.names {
+			t.Errorf("%s: %v is answered %q, want the record at 7 and %q", name, err, got, tc.says)
 		}
 	}
 }

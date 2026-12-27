@@ -182,13 +182,20 @@ func integrationChanges(old, now Snapshot, v voice) []Change {
 	for _, lane := range lanes {
 		was, had := before[lane]
 		is, has := after[lane]
-		vendor := seataccess.LaneName(seataccess.Lane(lane))
+		vendor := now.name(lane)
+		if !has {
+			vendor = old.name(lane)
+		}
 		base := Change{Vendor: vendor, Lane: lane}
 		switch {
 		case has && is.On && (!had || !was.On):
 			c := base
 			c.Kind, c.To = ChangeIntegrationOn, is.LevelName
-			c.Line = vendor + ": " + v.have + " " + v.your + " own account" + grantedAt(is) + "."
+			account := " " + v.your + " own account"
+			if is.Shared {
+				account = " access through the company's account"
+			}
+			c.Line = vendor + ": " + v.have + account + grantedAt(is) + "."
 			out = append(out, c)
 			continue
 		case had && was.On && (!has || !is.On):

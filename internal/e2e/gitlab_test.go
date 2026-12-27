@@ -256,8 +256,8 @@ func TestAFailedPipelineReachesTheSeatThatBrokeIt(t *testing.T) {
 
 	got := box.settled(t, 1)
 	if body := got[0].Body; !strings.Contains(body, "has FAILED") ||
-		!strings.Contains(body, "deliberately") {
-		t.Fatalf("the trigger does not explain the exception:\n%s", body)
+		!strings.Contains(body, "You triggered it") {
+		t.Fatalf("the trigger does not say why the seat's own act woke it:\n%s", body)
 	}
 	onlyWakes(t, n, "ceo", 1)
 }

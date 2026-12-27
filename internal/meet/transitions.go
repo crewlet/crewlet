@@ -11,7 +11,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/named"
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
@@ -118,9 +117,9 @@ func title(summary string) (string, error) {
 // Join puts the participant key names in the meet, in the run launchID and
 // turnID name, with its row: a called seat at its launch (a started turn's
 // launch may not be known yet, so launchID may be empty), a joined one moving
-// to another run on the work, or one that declined or left coming back. A run
-// participant joins only in its own run, never started. A participant already
-// in it in that run is [ErrNoChange].
+// to another run on the work, or one that declined or left coming back, which is
+// done with nothing until it says so again. A run participant joins only in its own
+// run, never started. A participant already in it in that run is [ErrNoChange].
 func (m Meet) Join(key string, how How, launchID, turnID string, at time.Time) (Meet, types.MeetJoined, error) {
 	if !how.Valid() {
 		return Meet{}, types.MeetJoined{}, fmt.Errorf("meet: no way of joining %q", how)
@@ -141,7 +140,7 @@ func (m Meet) Join(key string, how How, launchID, turnID string, at time.Time) (
 		return Meet{}, types.MeetJoined{}, ErrNoChange
 	}
 	if p.State != StateJoined {
-		p.Since, p.Waiting = m.Seq, nil
+		p.Since, p.Done, p.Unread, p.Waiting = m.Seq, 0, 0, nil
 	}
 	p.State, p.How, p.LaunchID, p.TurnID, p.Reason, p.ClaimedBy, p.At = StateJoined, how, launchID, turnID, "",
 		nil, at.UTC()
@@ -193,27 +192,34 @@ func (m Meet) Leave(key string, why Reason, at time.Time) (Meet, types.MeetLeft,
 	return m, types.MeetLeft{MeetID: m.ID, Seat: p.Seat, Run: p.Run, Reason: string(why)}, nil
 }
 
-// Send numbers one message, answering the new seq: from a joined participant,
-// by its key, or the engine's own word where from is empty (only it may be
-// closing). A participant's message counts against the budget
-// ([ErrBudgetSpent] once it is spent) and marks what it spoke; asksAnswer
-// marks each addressee asked (to holds keys), every other participant still
-// in it where to is empty. The caller builds the row with [MessageSent].
-func (m Meet) Send(from string, to []string, asksAnswer, closing bool, at time.Time) (Meet, int, error) {
+// Send numbers one message of kind, answering the new seq: from a joined
+// participant, by its key, or the engine's own word where from is empty. A
+// participant's message marks what it spoke and counts against the budget
+// ([ErrBudgetSpent] once it is spent), but for the meet's first outcome, so that
+// one can always be put. Its addressees are to's keys, every other participant
+// still in it where to is empty: it is sent to each joined one, whose wait it ends
+// ([Participant.Unread]), and marks each it asks: all of them where asksAnswer or an
+// outcome does, and the standing outcome's writer whatever it says ([Meet.IsDone]).
+// The caller builds the row with [MessageSent].
+func (m Meet) Send(from string, to []string, asksAnswer bool, kind types.MeetMessageKind, at time.Time,
+) (Meet, int, error) {
+
 	if !m.Open() {
 		return Meet{}, 0, ErrClosed
 	}
 	sender := -1
 	if from != "" {
-		sender = m.indexOf(from)
-		switch {
-		case sender < 0 || m.Participants[sender].State != StateJoined:
+		if sender = m.indexOf(from); sender < 0 || m.Participants[sender].State != StateJoined {
 			return Meet{}, 0, ErrNotParticipant
-		case closing:
-			return Meet{}, 0, errors.New("meet: only the engine's word closes a meet")
-		case m.Used >= m.Budget:
-			return Meet{}, 0, ErrBudgetSpent
 		}
+	}
+	if err := m.takes(from, to, kind); err != nil {
+		return Meet{}, 0, err
+	}
+	puts := kind == types.MeetKindOutcome
+	counts := sender >= 0 && (!puts || m.Outcome != nil)
+	if counts && m.Used >= m.Budget {
+		return Meet{}, 0, ErrBudgetSpent
 	}
 	for _, key := range to {
 		if key == from {
@@ -223,36 +229,75 @@ func (m Meet) Send(from string, to []string, asksAnswer, closing bool, at time.T
 			return Meet{}, 0, fmt.Errorf("%w: %q", ErrNotParticipant, key)
 		}
 	}
+	at = at.UTC()
 	m.Participants = slices.Clone(m.Participants)
 	m.Seq++
-	if sender >= 0 {
+	if counts {
 		m.Used++
+	}
+	if sender >= 0 {
 		m.Participants[sender].Spoke = m.Seq
 	}
-	if asksAnswer {
-		for i, p := range m.Participants {
-			addressed := slices.Contains(to, p.Key()) || (len(to) == 0 && p.Key() != from && p.State.in())
-			if addressed {
-				m.Participants[i].Asked = m.Seq
-			}
+	for i, p := range m.Participants {
+		if !slices.Contains(to, p.Key()) && (len(to) > 0 || p.Key() == from || !p.State.in()) {
+			continue
+		}
+		if asksAnswer || puts || sender >= 0 && m.Outcome != nil && m.Outcome.By == p.Key() {
+			m.Participants[i].Asked = m.Seq
+		}
+		if p.State == StateJoined {
+			m.Participants[i].Unread = m.Seq
 		}
 	}
-	m.LastAt = at.UTC()
+	switch kind {
+	case types.MeetKindOutcome:
+		m.Outcome, m.Participants[sender].Done = &Outcome{Seq: m.Seq, By: from, At: at}, m.Seq
+	case types.MeetKindMissing:
+		m.Participants[sender].Done = 0
+	}
+	m.LastAt = at
 	return m, m.Seq, nil
+}
+
+// takes refuses a message of kind, from from (empty for the engine) to to, that m
+// has no place for: a close is the engine's alone, an outcome and what is missing in
+// one a participant's, to everybody; and an outcome is put while another stands by
+// its own writer alone, unless that one is out of the meet.
+func (m Meet) takes(from string, to []string, kind types.MeetMessageKind) error {
+	switch {
+	case !kind.Valid():
+		return fmt.Errorf("meet: no kind of message %q", kind)
+	case kind == types.MeetKindClosing && from != "":
+		return errors.New("meet: only the engine's word closes a meet")
+	case kind != types.MeetKindOutcome && kind != types.MeetKindMissing:
+		return nil
+	case from == "" || len(to) > 0:
+		return errors.New("meet: an outcome, or what is missing in one, is a participant's to say to everyone in " +
+			"the meet")
+	case m.Outcome == nil && kind == types.MeetKindMissing:
+		return ErrNoOutcome
+	case m.Outcome == nil || kind == types.MeetKindMissing || m.Outcome.By == from:
+		return nil
+	}
+	if p, _ := m.Participant(m.Outcome.By); p.State.in() {
+		return ErrOutcomeStands
+	}
+	return nil
 }
 
 // MessageSent is the row of message seq, said by from (a key, empty for the
 // engine) to to (keys, empty for everyone): its words redacted, as every meet row's are
 // before it is published. The caller adds the turn that wrote it.
-func MessageSent(id uuid.UUID, seq int, from string, to []string, text string, asksAnswer, closing bool,
-) types.MeetMessageSent {
+func MessageSent(id uuid.UUID, seq int, from string, to []string, text string, asksAnswer bool,
+	kind types.MeetMessageKind) types.MeetMessageSent {
+
 	return types.MeetMessageSent{MeetID: id, Seq: seq, Sender: from, To: slices.Clone(to),
-		Content: redact.Secrets(text), AsksAnswer: asksAnswer, Closing: closing}
+		Content: redact.Secrets(text), AsksAnswer: asksAnswer, Kind: kind}
 }
 
 // Close closes the meet, by the participant whose key is by or by the engine
-// where by is empty, with its row; the caller adds the outcome, redacted, and the turn. Every wait
-// on it ends. A meet closed already is [ErrNoChange].
+// where by is empty, with its row; the caller adds the turn. Every wait on it
+// ends. A meet closed already is [ErrNoChange].
 func (m Meet) Close(by string, why CloseReason, at time.Time) (Meet, types.MeetClosed, error) {
 	if !why.Valid() {
 		return Meet{}, types.MeetClosed{}, fmt.Errorf("meet: no reason %q to close for", why)
@@ -269,55 +314,17 @@ func (m Meet) Close(by string, why CloseReason, at time.Time) (Meet, types.MeetC
 		m.Participants[i].Waiting = nil
 	}
 	m.ClosedAt, m.ClosedBy, m.CloseReason = at, by, why
-	return m, types.MeetClosed{MeetID: m.ID, ClosedBy: by, CloseReason: string(why), MessageCount: m.Seq,
-		DurationMS: at.Sub(m.OpenedAt).Milliseconds()}, nil
+	return m, m.ClosedRow(), nil
 }
 
-// Answer records seat's word on the closed meet's outcome, with its row; the
-// caller adds an objection's reason, redacted, and the turn. The outcome is
-// the seat's to answer, once, so a run participant's key is [ErrRunAnswers].
-func (m Meet) Answer(seat string, v Verdict, at time.Time) (Meet, types.MeetConfirmed, error) {
-	if !v.Valid() {
-		return Meet{}, types.MeetConfirmed{}, fmt.Errorf("meet: no verdict %q", v)
+// ClosedRow is the row of the closed meet's close, off its record.
+func (m Meet) ClosedRow() types.MeetClosed {
+	row := types.MeetClosed{MeetID: m.ID, ClosedBy: m.ClosedBy, CloseReason: string(m.CloseReason),
+		Without: m.NotDone(), MessageCount: m.Seq, DurationMS: m.ClosedAt.Sub(m.OpenedAt).Milliseconds()}
+	if m.Outcome != nil {
+		row.OutcomeSeq = m.Outcome.Seq
 	}
-	if m.Open() {
-		return Meet{}, types.MeetConfirmed{}, ErrNotClosed
-	}
-	if i := m.indexOf(seat); i < 0 {
-		return Meet{}, types.MeetConfirmed{}, ErrNotParticipant
-	} else if m.Participants[i].Run != "" {
-		return Meet{}, types.MeetConfirmed{}, ErrRunAnswers
-	}
-	if slices.ContainsFunc(m.Confirmations, func(c Confirmation) bool { return c.Seat == seat }) {
-		return Meet{}, types.MeetConfirmed{}, ErrAlreadyConfirmed
-	}
-	m.Confirmations = append(slices.Clone(m.Confirmations), Confirmation{Seat: seat, Verdict: v, At: at.UTC()})
-	return m, types.MeetConfirmed{MeetID: m.ID, Seat: seat, Verdict: string(v)}, nil
-}
-
-// PostOutcome records that seat posted the closed meet's outcome on on, with
-// its row. The post is the closer's, or the caller's where the engine closed
-// the meet. The first place stands, until the outcome is posted on the work
-// the meet is about, where it belongs: a post that changes neither, or that is
-// another seat's, is [ErrNoChange].
-func (m Meet) PostOutcome(seat string, on named.Ref) (Meet, types.MeetOutcomePosted, error) {
-	if !on.Valid() {
-		return Meet{}, types.MeetOutcomePosted{}, fmt.Errorf("meet: %q %q is no place an outcome is posted on: "+
-			"name a kind of internal/named, its id and its words", on.Kind, on.ID)
-	}
-	if m.Open() {
-		return Meet{}, types.MeetOutcomePosted{}, ErrNotClosed
-	}
-	poster := m.Caller.Seat
-	if m.ClosedBy != "" {
-		poster = types.MeetSeatOf(m.ClosedBy)
-	}
-	place := Ref{Kind: on.Kind, ID: on.ID}
-	if seat != poster || (m.OutcomePosted != nil && (place != m.Work || place == *m.OutcomePosted)) {
-		return Meet{}, types.MeetOutcomePosted{}, ErrNoChange
-	}
-	m.OutcomePosted = &place
-	return m, types.MeetOutcomePosted{MeetID: m.ID, Seat: seat, On: on}, nil
+	return row
 }
 
 // with is m with participant i replaced by p, the participants copied first.

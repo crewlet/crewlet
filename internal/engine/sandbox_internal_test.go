@@ -485,7 +485,7 @@ func TestEveryConfiguredPlacementCanBeBuilt(t *testing.T) {
 	for _, placement := range config.Placements {
 		// NO RESOLVER: this asks whether each backend can be CONSTRUCTED,
 		// and the catalogue holds no reference to resolve.
-		provider, err := buildSandboxProvider(spec, nil, placement, nil, nil, "node-1", nil, time.Time{})
+		provider, err := buildSandboxProvider(spec, nil, placement, nil, nil, boxOwners{fleet: "node-1"}, nil, time.Time{})
 		if err != nil {
 			t.Errorf("run_in %q is accepted by the config and cannot be "+
 				"built: %v", placement, err)
@@ -514,7 +514,7 @@ func TestTheRuntimesDeclaredEnvironmentIsResolvedAtTheEdge(t *testing.T) {
 			"AWS_ROLE_ARN":  "${REGISTRY_ROLE}",
 			"AWS_PROFILE":   "registry-pull",
 		},
-	}}, env, config.PlacementContainer, nil).RuntimeEnv
+	}}, env, config.PlacementContainer, nil, nil).RuntimeEnv
 	want := map[string]string{
 		"SSH_AUTH_SOCK": "/run/user/1000/ssh-agent.sock",
 		"AWS_ROLE_ARN":  "arn:aws:iam::123456789012:role/pull",
@@ -559,10 +559,10 @@ roles:
 			t.Fatalf("the fixture does not parse: %v", err)
 		}
 		spec := c.Providers.Sandbox
-		if got := localOptions(spec, nil, config.PlacementDirect, nil).HostGrace; got != tc.local {
+		if got := localOptions(spec, nil, config.PlacementDirect, nil, nil).HostGrace; got != tc.local {
 			t.Errorf("%q hands the reaper %v, want %v", tc.line, got, tc.local)
 		}
-		manager, err := buildSandbox(c, nil, nil, newFakeCell(nil), nil, "node-1", nil, time.Time{})
+		manager, err := buildSandbox(c, nil, nil, newFakeCell(nil), nil, boxOwners{fleet: "node-1"}, nil, time.Time{})
 		if err != nil || manager == nil {
 			t.Fatalf("buildSandbox = %v, %v", manager, err)
 		}
@@ -593,7 +593,7 @@ func TestTheDoubleAnswersEveryPlacement(t *testing.T) {
 	spec := &config.SandboxProvider{Fake: true}
 	doubles := newFakeCell(nil).boxes
 	for _, placement := range config.Placements {
-		provider, err := buildSandboxProvider(spec, nil, placement, doubles[placement], nil, "node-1", nil, time.Time{})
+		provider, err := buildSandboxProvider(spec, nil, placement, doubles[placement], nil, boxOwners{fleet: "node-1"}, nil, time.Time{})
 		if err != nil {
 			t.Fatalf("the double cannot serve %q: %v", placement, err)
 		}
@@ -653,7 +653,7 @@ func TestAnUnrecordableSuspensionReclaimsTheRunsBox(t *testing.T) {
 		t.Fatalf("AttachSandbox: %v", err)
 	}
 
-	e.failSuspension(t.Context(), e.sandbox.Load(), "t1", "sandbox_suspension_missing",
+	e.failSuspension(t.Context(), e.sandbox.Load(), "t1", "swe", "", "sandbox_suspension_missing",
 		"the turn suspended but recorded no conversation", nil)
 
 	if got, found, err := store.Get(t.Context(), "t1"); err != nil || found {
@@ -747,6 +747,7 @@ type chargeRig struct {
 	fleet       *memory.Fleet
 	coordinator *sandbox.Coordinator
 	completion  types.ExecutorFinished
+	now         time.Time
 }
 
 // chargeAgent is the seat the rig's run belongs to, and the id its counter is
@@ -771,7 +772,7 @@ func (m *movedSeat) Resume(context.Context, sandbox.ResumeRequest) error {
 	if m.fails > 0 {
 		m.fails--
 		return fmt.Errorf("%w: the seat moved between the publish and the receive",
-			sandbox.ErrResumeUnavailable)
+			sandbox.ErrResumeElsewhere)
 	}
 	return nil
 }
@@ -791,13 +792,18 @@ func newChargeRig(t *testing.T, tokens, orgCap, seatCap int, resume sandbox.Resu
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
+	rig := &chargeRig{fleet: fleet, now: time.Now().UTC()}
+	clock := func() time.Time { return rig.now }
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
-		Fleet:    sandboxtest.Fleet(nil),
+		Fleet:    sandboxtest.Fleet(clock),
+		Now:      clock,
 		Pushes:   noPushes{},
 		Answers:  testAnswers(),
 		Audience: noAudience{},
 		Queue:    discardQueue{}, Pending: store, Manager: manager, Resume: resume,
 		Account: accountant(fleet, dayCap(orgCap), dayCap(seatCap)),
+		// Never fires: each case delivers its own retries.
+		After: func(time.Duration, func()) func() bool { return func() bool { return true } },
 	})
 	if err != nil {
 		t.Fatalf("NewCoordinator: %v", err)
@@ -818,8 +824,9 @@ func newChargeRig(t *testing.T, tokens, orgCap, seatCap int, resume sandbox.Resu
 	}, sandbox.Fence{}); err != nil {
 		t.Fatalf("AttachSandbox: %v", err)
 	}
-	if suspended, err := store.MarkSuspended(ctx, "t1", sandbox.Suspension{State: json.RawMessage(
-		`{"version":4,"iteration":1}`)}); err != nil || !suspended {
+	if suspended, err := store.MarkSuspended(ctx, "t1", sandbox.Suspension{Launch: sandboxtest.JobOf(t, store, "t1"),
+		State: json.RawMessage(
+			`{"version":4,"iteration":1}`)}); err != nil || !suspended {
 		t.Fatalf("MarkSuspended = %v, %v", suspended, err)
 	}
 	runner.Finish(sandbox.Result{Success: true, Text: "done", InputTokens: tokens})
@@ -828,17 +835,19 @@ func newChargeRig(t *testing.T, tokens, orgCap, seatCap int, resume sandbox.Resu
 		t.Fatalf("Get = %v, %v", found, err)
 	}
 
-	return &chargeRig{
-		fleet: fleet, coordinator: coordinator,
-		completion: types.ExecutorFinished{
-			TurnID: "t1", LaunchID: run.LaunchID, AgentHandle: "swe", Agent: chargeAgent,
-			RoleName: "SWE", SandboxID: box.ID(), Harness: "claude-code",
-		},
+	rig.coordinator = coordinator
+	rig.completion = types.ExecutorFinished{
+		TurnID: "t1", LaunchID: run.LaunchID, AgentHandle: "swe", Agent: chargeAgent,
+		RoleName: "SWE", SandboxID: box.ID(), Harness: "claude-code",
 	}
+	return rig
 }
 
+// deliver hands the coordinator the run's completion once more, past whatever
+// wait its last failed resume left.
 func (r *chargeRig) deliver(t *testing.T) error {
 	t.Helper()
+	r.now = r.now.Add(time.Hour)
 	return r.coordinator.OnCompleted(t.Context(), r.completion, events.New(r.completion, events.TraceContext{}))
 }
 
@@ -1086,22 +1095,41 @@ func TestAResumedRunCarriesEveryFieldTheLoopGatesOn(t *testing.T) {
 // asked. What gives way in a parked state is its closed rounds
 // (execstate.EncodeWithin), down to one count of calls per tool for the lot,
 // and what is left past [sandbox.ExecuteStateBytes] is the turn's own context —
-// here an ask of three MiB, a trigger's own words — which no resume can do
-// without and no row can carry. So the run is ended as
-// a suspension nothing recorded, and the park answers that nothing can resume
-// it, with no error: nothing was sent that may have landed.
+// here an ask of three MiB — which no resume can do without and no row can carry.
+// So the run is ended as a suspension nothing recorded, and the park answers that
+// nothing can resume it, with no error: nothing was sent that may have landed.
 //
 // Mutation: encode the state whole (execstate.Encode), and the store's own
 // refusal reads as a write that may have landed; skip both refusals, and three
-// MiB of state land on a row whose share of it is two.
+// MiB of state land on a row whose share of it is two. Name no job to the
+// ending, and it ends the launch the turn made since.
 func TestAParkPastItsShareOfTheRowIsRefusedByName(t *testing.T) {
+	t.Parallel()
+	for name, relaunched := range map[string]bool{"its own launch": false, "the turn launched again since": true} {
+		t.Run(name, func(t *testing.T) { refusesAParkPastItsShare(t, relaunched) })
+	}
+}
+
+func refusesAParkPastItsShare(t *testing.T, relaunched bool) {
+	t.Helper()
 	t.Parallel()
 	e, _ := starting(t, refusingModels(t))
 	rigRuns(t, e, nil)
+	// THE ROW THE LAUNCH WOULD HAVE OPENED, which the stub opens none of.
+	opened, err := e.sandbox.Load().pending.BeginLaunch(t.Context(), sandbox.PendingRun{
+		TurnID: "run-code", AgentHandle: "swe", Role: "SWE",
+	}, sandbox.Fence{})
+	if err != nil {
+		t.Fatalf("BeginLaunch: %v", err)
+	}
+	job := opened.LaunchID
+	if relaunched {
+		job = "the job before"
+	}
 	company := e.Company()
 	seat := company.Org.AgentSeatByHandle("swe")
 	r, err := company.RunnerFor(t.Context(), "swe", nil, RunnerInput{Fleet: fleettime.New(nil, nil),
-		Reply: turn.NoReply(), Launcher: launcherStub{}, Sessions: e.sessions,
+		Reply: turn.NoReply(), Launcher: launcherStub{job: job}, Sessions: e.sessions,
 		Turn: runner.Turn{RunID: "run-code", Context: &turnctx.Turn{RunID: "run-code", Seat: seat,
 			Org: company.Org}},
 	})
@@ -1114,12 +1142,6 @@ func TestAParkPastItsShareOfTheRowIsRefusedByName(t *testing.T) {
 		t.Fatalf("turn.Run = %+v, %v; the turn did not park", res, err)
 	}
 	pending := e.sandbox.Load().pending
-	// THE ROW THE LAUNCH WOULD HAVE OPENED, which the stub opened none of.
-	if _, err := pending.BeginLaunch(t.Context(), sandbox.PendingRun{
-		TurnID: "run-code", AgentHandle: "swe", Role: "SWE",
-	}, sandbox.Fence{}); err != nil {
-		t.Fatalf("BeginLaunch: %v", err)
-	}
 	resumable, err := e.persistSuspension(t.Context(), r, "run-code", turnTelemetry{
 		written: &turnctx.Written{}, ask: strings.Repeat("a", 3<<20),
 	}, segmentCharge{})
@@ -1129,6 +1151,13 @@ func TestAParkPastItsShareOfTheRowIsRefusedByName(t *testing.T) {
 	row, found, err := pending.Get(t.Context(), "run-code")
 	if err != nil {
 		t.Fatalf("Get: %v", err)
+	}
+	if relaunched {
+		if !found || row.Status != sandbox.StatusLaunching || row.Ending != nil {
+			t.Errorf("the job before's refused park left the new launch found=%v, %s, ending %+v; want it launching",
+				found, row.Status, row.Ending)
+		}
+		return
 	}
 	if found && (row.Status == sandbox.StatusRunning || len(row.ExecuteState) > 0) {
 		t.Errorf("the refused park left the run %s with %d bytes of state", row.Status, len(row.ExecuteState))
@@ -1344,15 +1373,16 @@ func TestTheEnginesCoordinatorCountsAResumeAnotherBuildCanMakeOnlyOnceNoneIsLive
 }
 
 // THE ENGINE'S COORDINATOR BOUNDS A RESUME A REPLY KIND KEEPS FROM THIS BUILD
-// BY THE LIVE NODES' BUILDS, never by the parked state's version: resumable
-// elsewhere while a live node runs another build (or does not say which, its
-// heartbeat naming no build or carrying no status), not once every live node
-// runs this build. A fleet that cannot be read is an error (the package doc's
-// "A resume another node or build can make").
+// BY THE OTHER NODES' BUILDS, never by the parked state's version: resumable
+// elsewhere while a node runs another build (or does not say which, its
+// heartbeat naming no build or carrying no status, or being only away), not
+// once every one runs this build. A fleet that cannot be read is an error (the
+// package doc's "A resume another node or build can make").
 //
 // Mutation: bound the reply's failure by the parked state's version again, or
 // read a node that does not say its build, or says nothing at all, as this
-// build's, or answer an unread fleet as nobody, and a row goes red.
+// build's, or count this node itself, or answer an unread fleet as nobody, and
+// a row goes red.
 func TestTheEnginesCoordinatorCountsAReplyNoBuildLiveReads(t *testing.T) {
 	t.Parallel()
 	live := t.Context()
@@ -1362,22 +1392,29 @@ func TestTheEnginesCoordinatorCountsAReplyNoBuildLiveReads(t *testing.T) {
 		t.Fatalf("the premise: reply %q is one another build may read, got %v", unread.Reply, err)
 	}
 	for name, tc := range map[string]struct {
-		builds    []string
-		silent    bool
-		down      bool
-		elsewhere bool
+		builds []string
+		silent bool
+		// away is a node on the record of the nodes away, drained.
+		away             string
+		down, unrecorded bool
+		elsewhere        bool
 	}{
 		"two builds live":                         {builds: []string{version.String(), "v9.9.9"}, elsewhere: true},
 		"a node that does not say its build":      {builds: []string{version.String(), ""}, elsewhere: true},
 		"a node that says nothing at all":         {builds: []string{version.String()}, silent: true, elsewhere: true},
 		"one build fleet-wide":                    {builds: []string{version.String(), version.String()}},
 		"no other node live":                      {},
+		"a node that is only away":                {builds: []string{version.String()}, away: "node-away", elsewhere: true},
+		"this node, as it drains":                 {builds: []string{version.String()}, away: "node-self"},
 		"a fleet that cannot be read, two builds": {builds: []string{"v9.9.9"}, down: true},
+		"nodes away that cannot be read":          {builds: []string{"v9.9.9"}, unrecorded: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			backend := coordtest.NewFaulty(memory.New())
-			presentOnBuild(live, t, backend, "node-self", version.String())
+			if tc.away != "node-self" { // One that drains has given its presence up.
+				presentOnBuild(live, t, backend, "node-self", version.String())
+			}
 			for i, build := range tc.builds {
 				presentOnBuild(live, t, backend, "node-"+strconv.Itoa(i), build)
 			}
@@ -1389,10 +1426,16 @@ func TestTheEnginesCoordinatorCountsAReplyNoBuildLiveReads(t *testing.T) {
 			if tc.down {
 				backend.Break(nil)
 			}
-			e := &Engine{backends: &Backends{Queue: queuememory.New(), Coord: backend},
-				answers: testAnswers(), testNode: "node-self"}
+			backends := &Backends{Queue: queuememory.New(), Coord: backend}
+			switch {
+			case tc.unrecorded:
+				backends.Fleet = noRecord{recordsAway(live, t)}
+			case tc.away != "":
+				backends.Fleet = recordsAway(live, t, isAway(tc.away, coord.AwayDrained))
+			}
+			e := &Engine{backends: backends, answers: testAnswers(), testNode: "node-self"}
 			got, err := e.coordinatorOptions(nil, nil).ResumableElsewhere(live, unread)
-			if tc.down {
+			if tc.down || tc.unrecorded {
 				if err == nil {
 					t.Fatalf("an unread fleet answered %v with no error; want the read's failure, "+
 						"which counts nothing", got)
@@ -1540,7 +1583,7 @@ func TestADeliveryAsTheSeatsControlTopicIsAttachedWaitsForItsRecovery(t *testing
 		t.Fatalf("BeginLaunch: %v", openErr)
 	}
 	if suspended, err := rt.pending.MarkSuspended(live, "t1", sandbox.Suspension{
-		State: json.RawMessage(`{"version":4,"iteration":1}`), Iteration: 1}); err != nil || !suspended {
+		Launch: sandboxtest.JobOf(t, rt.pending, "t1"), State: json.RawMessage(`{"version":4,"iteration":1}`), Iteration: 1}); err != nil || !suspended {
 		t.Fatalf("MarkSuspended = %v, %v", suspended, err)
 	}
 	finished := types.ExecutorFinished{Agent: agent.String(), AgentHandle: seat.Handle(), RoleName: seat.Name,

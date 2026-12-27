@@ -6114,11 +6114,54 @@ func (c *claims[O]) any(start, end int) bool {
 // names reports whether a token or a password's key and separator takes any
 // of text[start:end]: what a line of a key's body may not hold
 // ([wrapping.bodyLine]), where a password's value may still be the body's
-// short last line, redacted with it.
+// short last line, redacted with it. A key's own checksum read as a password
+// names nothing ([claims.checksum]).
 func (c *claims[O]) names(start, end int) bool {
 	c.load()
 	c.asked(start, end)
-	return c.covers(start, end, false)
+	return c.covers(start, end, false) && !c.checksum(start, end)
+}
+
+// checksum reports whether all that names any of text[start:end] is one
+// password's key and separator that are an OpenPGP key's own: the end of its
+// body's last line, and the `=` its checksum opens with below. About one key in
+// 30,000 ends so (`…mPwd`), and the two lines read as naming a password parted
+// its body from its END, which published it. The claim stands where no block
+// takes the lines, so the rule then replaces the checksum as a value.
+func (c *claims[O]) checksum(start, end int) bool {
+	found := false
+	for _, l := range c.lists {
+		if n := c.spansBefore(l, end); c.spansReaching(l, max(start, 0), n) < n {
+			return false
+		}
+		n := c.keysBefore(l, end)
+		for j := c.wordsReaching(l, start, n, true); j < n; j++ {
+			w := l.word(j)
+			if !c.takes(&w, start, end, false) {
+				continue
+			}
+			if p := c.password(&w); found || !checksumClaim(c.text, p[0], p[1]) {
+				return false
+			}
+			found = true
+		}
+	}
+	return found
+}
+
+// checksumClaim reports whether a password's key at key, its separator ending
+// at sep, is laid out as the end of an OpenPGP body's last line and the `=` of
+// the checksum below it ([claims.checksum]): the `=` on a later line than the
+// key, opening a run that is a checksum.
+func checksumClaim(text string, key, sep int) bool {
+	if sep <= key || sep > len(text) {
+		return false
+	}
+	end := sep
+	for end < len(text) && end-sep < 5 && inBase64(text[end]) {
+		end++
+	}
+	return armourChecksum(text[sep-1:end]) && segmentStart(text, sep-1) > key
 }
 
 // glued reports whether text[start:end], a run of base64, is written straight

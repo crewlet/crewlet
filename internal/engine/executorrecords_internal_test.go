@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
 // recordingLog is the executor log's writes answering one scripted result, and
@@ -196,5 +197,41 @@ func TestTheLogsAnswerIsReadAsWhatTheSandboxDoesNext(t *testing.T) {
 				t.Errorf("an unsettled answer says %q, not the log's outcome %q", err, tc.result.Outcome)
 			}
 		})
+	}
+}
+
+// AN END THE LOG REFUSES OUTRIGHT IS COUNTED, once for the one refusal, since no
+// retry follows it: `records_malformed` fires on the count. An end taken, one
+// already made and one still unsettled count nothing.
+//
+// Mutation: drop the count, or count every error, and this goes red.
+func TestARefusedEndIsCountedAsMalformed(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		err  error
+		want uint64
+	}{
+		"refused":      {executordomain.ErrInvalid, 1},
+		"already made": {executordomain.ErrTurnEnded, 0},
+		"unanswered":   {errors.New("no data node answered"), 0},
+		"taken":        {nil, 0},
+	} {
+		recorder, err := metrics.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		records := executorRecordsOf(&recordingLog{result: statelog.Result{Outcome: statelog.OutcomeApplied},
+			err: c.err}, recorder)
+		_, _ = records.End(t.Context(), sandbox.EndRecord{Handle: "swe", Turn: "t1"})
+		var got uint64
+		for _, s := range recorder.Read() {
+			if s.Name == metrics.StatelogRecordsMalformed && s.Attrs["operation"] == "end" &&
+				s.Attrs["domain"] == "executor" {
+				got += s.Total
+			}
+		}
+		if got != c.want {
+			t.Errorf("%s: counted %v malformed, want %v", name, got, c.want)
+		}
 	}
 }

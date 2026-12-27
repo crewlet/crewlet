@@ -379,7 +379,7 @@ type Hooks interface {
 	//
 	// The one transition into admission nothing else announces: the acquire
 	// hook runs while the seat refuses every turn, and the next renew is a
-	// heartbeat away and no admission EDGE (see OnAdmission). This is it.
+	// heartbeat away. This is it.
 	//
 	// Called once per acquisition, after OnAcquire returned nil, under the
 	// seat's lock. It cannot fail the acquisition; a failure is its own to
@@ -400,18 +400,17 @@ type Hooks interface {
 	// expected one, so both land in the same place.
 	OnRelease(ctx context.Context, seat placement.Seat, lease coord.Lease, reason ReleaseReason) error
 
-	// OnAdmission reports that ownership of a HELD seat became unprovable,
-	// or provable again. Only for seats this node keeps — a seat it loses
-	// goes through OnRelease instead.
+	// OnAdmission stops the consumer of a HELD seat (admitted false) or has it
+	// read again (true). A seat this node loses goes through OnRelease instead.
 	//
-	// The lease grace and the consumer are two clocks. A store blip stops
-	// MayStart admitting within one heartbeat while the seat is kept
-	// (shedding would tear a healthy company down), refusing every delivery.
-	// Without a signal on the way back up, a delivery during the blip leaves
-	// the attachment stopped for good.
+	// The lease grace and the consumer are two clocks: a store blip stops
+	// MayStart admitting within one heartbeat while the seat is kept.
 	//
-	// Fires only on the EDGE. Errors are logged and swallowed: this runs
-	// inside the heartbeat, which keeps every OTHER seat alive.
+	// FALSE ON THE EDGE, once per stretch of unproven ownership; TRUE BEHIND
+	// EVERY SUCCESSFUL RENEW of a seat this node keeps, so where the consumer
+	// already reads it must cost next to nothing, and no request
+	// ([Host.admissionProven] says why). Errors are logged and swallowed: this
+	// runs inside the heartbeat, which keeps every OTHER seat alive.
 	OnAdmission(ctx context.Context, seat placement.Seat, admitted bool) error
 }
 

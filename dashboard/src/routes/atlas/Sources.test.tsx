@@ -107,6 +107,13 @@ describe("a source's standing", () => {
     expect(span(90)).toBe("1m 30s");
   });
 
+  test("calls a connection to an installed module what people call it", async () => {
+    mountSources(
+      sourcesAnswer({ sources: [sourceStanding("desk_eu", { title: "Acme Desk (desk_eu)" })] }),
+    );
+    expect(await card("Acme Desk (desk_eu)")).toBeTruthy();
+  });
+
   test("holds Refresh now inside the engine's floor and while an ask waits", () => {
     expect(refreshBlocked(sourceStanding("cloudflare"), NOW)).toBeUndefined();
     expect(

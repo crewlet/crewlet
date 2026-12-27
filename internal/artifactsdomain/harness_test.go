@@ -164,7 +164,7 @@ func newNode(t *testing.T, log *js.DomainLog, db store.ReplicatedHandle, nodeID 
 	}
 	publisher, err := statelog.NewPublisher(statelog.Deps{
 		Domain: d, Spec: spec, Log: log,
-		Standings: log, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
+		Standings: log, Peers: statelogtest.NoPeers, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
 		Rows: rows, Fence: fence, Signer: signer,
 		Gates: artifactsdomain.NewGates(db.Reader()), Waiter: waiter, Voids: waiter,
 		Identity: waiter, NodeID: nodeID, Admission: reserve,

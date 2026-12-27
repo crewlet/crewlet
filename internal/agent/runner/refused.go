@@ -43,15 +43,20 @@ func (r Refused) Reseed() string {
 	case executorkeep.LossContextExhausted:
 		why = "that session no longer fits its model's context"
 	}
-	out := "## A run before you on this task could not start its work\n\n" +
-		"It continued an earlier session of this conversation, and " + why + ", so it did nothing. " +
-		"You are in a new session: what earlier turns did reaches you " +
-		"through this brief, not a transcript.\n\n"
-	if r.BoxKept {
-		out += "If a working tree is in front of you, read `git status`, `git diff` and `git log` " +
-			"before anything else.\n\n"
+	return unstarted("It continued an earlier session of this conversation, and "+why+", so it did nothing. You "+
+		"are in a new session", r.BoxKept)
+}
+
+// unstarted is what a fresh run is told of the one before it, which did no
+// work: why, and that what earlier turns did is in its brief; and to look at
+// the working tree first where that run's box was kept.
+func unstarted(why string, boxKept bool) string {
+	out := "## A run before you on this task could not start its work\n\n" + why +
+		": what earlier turns did reaches you through this brief."
+	if boxKept {
+		out += " If a working tree is in front of you, read `git status`, `git diff` and `git log` first."
 	}
-	return out + "Do the task as it asks."
+	return out
 }
 
 // A refused round continues no session: the session is what was refused. Its

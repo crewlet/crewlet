@@ -278,11 +278,15 @@ func launchClaudeMemory(t *testing.T, r *Runner, box sandbox.Sandbox, mem *sandb
 	if err != nil {
 		t.Fatalf("lastStated: %v", err)
 	}
-	cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, stated)
+	req := sandbox.RunRequest{Memory: mem, MemorySetup: sandbox.MemorySetup{Made: true}}
+	if raw, err := os.ReadFile(paths.memoryLaunchRecord()); err == nil {
+		req.MemorySetup = sandbox.MemorySetup{From: memoryLaunchDigest(raw)} // A LATER JOB OF THE BOX
+	}
+	cleared, err := r.clearMemory(ctx, box, paths, req, stated)
 	if err != nil {
 		t.Fatalf("clearMemory: %v", err)
 	}
-	digest, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, cleared)
+	digest, err := r.restoreMemory(ctx, box, paths, req, cleared)
 	if err != nil {
 		t.Fatalf("restoreMemory: %v", err)
 	}

@@ -8,9 +8,14 @@ package executor
 // login shell sources can move it.
 func (p Paths) ClaudeConfigDir() string { return p.Home + "/.claude" }
 
+// ClaudeRunConfig is the directory of the box's own a Claude Code run keeps its
+// state in where [Paths.ClaudeConfigDir] is a link out of the box's home, kept
+// from run to run ([claudeHome]).
+func (p Paths) ClaudeRunConfig() string { return p.WorkDir() + "/claude-home" }
+
 // ClaudeState is the home's own `.claude.json`, where Claude Code keeps its
 // state, user and local MCP servers among it, when CLAUDE_CONFIG_DIR is unset;
-// the run's [Paths.ClaudeConfigDir] links its own copy there ([claudeStateLink]).
+// the run's configuration directory links its `.claude.json` there ([claudeHome]).
 func (p Paths) ClaudeState() string { return p.Home + "/.claude.json" }
 
 // ClaudeNotesSystem is where a Claude Code run wired to its turn's notes has
@@ -40,8 +45,10 @@ func (p Paths) ClaudeSettings() string { return p.WorkDir() + "/claude-settings.
 func (p Paths) ClaudeMarks() string { return p.WorkDir() + "/claude-marks" }
 
 // ClaudeDebugLog is the harness's warnings and errors, kept for the requests it
-// lost alone ([claudeLostLine]), read and removed as the run ends.
-func (p Paths) ClaudeDebugLog() string { return p.WorkDir() + "/claude-debug.log" }
+// lost alone ([claudeLostLine]), read and removed as the run ends. AMONG THE HOME'S
+// TEMPORARY FILES, which no archive of the home takes along: a run killed outright leaves
+// it, and it may hold a server's own words.
+func (p Paths) ClaudeDebugLog() string { return p.Home + "/.tmp/crewlet-claude-debug.log" }
 
 // ClaudeNoProxy is the NO_PROXY and no_proxy entries of the settings files a
 // Claude Code run loads, comma-joined, which its script merges into its own
@@ -100,16 +107,12 @@ func (p Paths) ClaudeRepo() string { return p.WorkDir() + "/claude-repo" }
 // was killed first.
 func (p Paths) ClaudeRepoSkills() string { return p.WorkDir() + "/claude-repo-skills" }
 
-// ClaudeHomeInstructions is the home's own `.claude/CLAUDE.md`, held in the
-// work directory while the run's, the home's with its checkouts' after it,
-// stands in its place ([ClaudeCode.checkoutHome], [ClaudeCode.homeRestore],
-// [putBackHome]).
-func (p Paths) ClaudeHomeInstructions() string { return p.WorkDir() + "/claude-home-CLAUDE.md" }
-
-// ClaudeRepoInstructions is where checkout-launch writes the instructions of
-// a run's checkouts ([ClaudeCode.checkoutHome]), which the gate then writes after
-// the home's own into `.claude/CLAUDE.md` through a link as the home keeps it.
-func (p Paths) ClaudeRepoInstructions() string { return p.WorkDir() + "/claude-repo-CLAUDE.md" }
+// ClaudeInstructions is the directory below which checkout-launch writes a run's
+// checkouts' instructions ([ClaudeCode.checkoutHome]): a CLAUDE.md in each directory
+// handed with `--add-dir`. THE RUN'S OWN, THOSE HOLDING THAT ONE FILE: Claude Code takes
+// rules, skills, agents and commands from such a directory too (measured), so it is
+// removed whole before every run.
+func (p Paths) ClaudeInstructions() string { return p.WorkDir() + "/claude-instructions" }
 
 // ClaudeNoteHelper is where a Claude Code run's launch writes the note helper
 // its checkout gate and checkouts' hook run ([ClaudeCode.checkoutHome]).
@@ -123,6 +126,15 @@ func (p Paths) ClaudeCheckoutLaunch() string { return p.WorkDir() + "/claude-che
 // Code run's checkouts' hook ([writeClaudeCheckouts]), named with
 // `--plugin-dir` where the run's script starts it ([claudeCheckoutsGate]).
 func (p Paths) ClaudeCheckoutsPlugin() string { return p.WorkDir() + "/claude-checkouts" }
+
+// ClaudeStartPlugin is the DIRECTORY of the plugin that holds the checkout a run
+// started in to its trusted config ([writeClaudeStart]).
+func (p Paths) ClaudeStartPlugin() string { return p.WorkDir() + "/claude-start" }
+
+// ClaudeTrustAdded records what a run's start put into Claude Code's own files, the folder
+// it trusted and the marketplaces it listed, for the script's end, or the clear after a run
+// that was killed, to take out ([claudeDistrust]).
+func (p Paths) ClaudeTrustAdded() string { return p.WorkDir() + "/claude-trust-added.json" }
 
 // ClaudeSettingsGuarded is the guarded copy of a run's settings, handed to a
 // run with a bridge in place of every run's and

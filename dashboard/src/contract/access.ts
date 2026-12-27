@@ -232,6 +232,12 @@ export interface AccessOptions {
   scope_open?: boolean;
   /** Whether a seat that is on must name at least one entry: an empty scope reaches nothing. */
   scope_required?: boolean;
+  /** What an installed module calls its scope: its entries, a single one, and what none reaches. */
+  scope_words?: { label: string; one: string; empty?: string };
+  /** Whether an agent has a level here at all, whatever `levels` lists now. */
+  levelled?: boolean;
+  /** Crewlet only signs in as an account a person made there, and makes, turns off and removes none. */
+  signed_in?: boolean;
   /** Whether a person can ask Crewlet to rotate a seat's credential on this lane. */
   rotatable?: boolean;
   /** Where a person takes this lane's steps at the vendor, for a step that names no page of its own. */
@@ -310,6 +316,8 @@ interface AccessCredential {
   variable: string;
   /** Further variables the same credential seals (an Atlassian account address, a Slack signing secret). */
   others?: string[];
+  /** The vendor's own id for it, where a later change deletes it by that. */
+  id?: string;
   /** When it was sealed. Absent for an issued credential, which each node issues for itself. */
   minted_at?: string;
   /** Who the pass that sealed it ran for, as the engine names actors. */
@@ -686,6 +694,8 @@ interface AccessNotice {
 /** `GET /setup/integrations/{kind}/access`, and the answer to every write below. */
 export interface AccessAnswer {
   kind: string;
+  /** What it is called, for a sentence: an installed module's own title. */
+  name: string;
   /** The company document's entity tag; a save sends it back as If-Match. */
   revision: string;
   syncing: boolean;

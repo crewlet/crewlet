@@ -159,7 +159,7 @@ describe("adding", () => {
 });
 
 describe("removing", () => {
-  test("a seat's removal clears the lead and manages entries that named it, and its access level, each reported", () => {
+  test("a seat's removal clears the lead and manages entries that named it, each reported", () => {
     const draft = fixture();
     const {
       op,
@@ -174,12 +174,8 @@ describe("removing", () => {
 
     const dev = run(draft, { type: "remove", target: "seat:dev" });
     expect(seat(dev.draft, "seat:vp-engineering").manages).toBeUndefined();
-    expect(
-      getPath(doc(dev.draft), ["integrations", "gitlab", "provisioning", "access_levels", "dev"]),
-    ).toBeUndefined();
     expect(dev.report.cleared).toEqual([
       { kind: "manages", holder: "seat:vp-engineering", from: "dev" },
-      { kind: "gitlab_access_level", holder: COMPANY_KEY, from: "dev" },
     ]);
   });
 
@@ -193,7 +189,6 @@ describe("removing", () => {
       expect.arrayContaining([
         { kind: "manages", holder: "seat:ceo", from: "engineering" },
         { kind: "unit", holder: "seat:designer", from: "platform" },
-        { kind: "gitlab_access_level", holder: COMPANY_KEY, from: "sre" },
       ]),
     );
 
@@ -279,24 +274,15 @@ describe("renaming", () => {
     expect(report.followed).toEqual([]);
   });
 
-  test("a created seat's rename leaves its handle and its access level where they are", () => {
+  test("a created seat's rename leaves its handle where it is", () => {
     const added = run(fixture(), {
       type: "addSeat",
       key: "new:q",
       placement: { parent: COMPANY_KEY, after: null },
       data: { name: "QA", handle: "qa" },
     }).draft;
-    const withLevel = run(added, {
-      type: "updateSeat",
-      target: "new:q",
-      set: [],
-      accessLevel: "developer",
-    }).draft;
-    const renamed = run(withLevel, { type: "renameSeat", target: "new:q", name: "Quality" }).draft;
+    const renamed = run(added, { type: "renameSeat", target: "new:q", name: "Quality" }).draft;
     expect(seat(renamed, "new:q")).toMatchObject({ name: "Quality", handle: "qa" });
-    expect(
-      getPath(doc(renamed), ["integrations", "gitlab", "provisioning", "access_levels", "qa"]),
-    ).toBe("developer");
   });
 
   test("an unchanged name records nothing", () => {
@@ -409,9 +395,6 @@ describe("replacing a saved seat", () => {
     expect(locate(next, "new:d")).toMatchObject({ parent: "unit:engineering", index: 1 });
     expect(seat(next, "new:d")).toEqual({ ...seat(draft, "seat:dev"), handle: "developer" });
     expect(seat(next, "seat:vp-engineering").manages).toEqual(["developer"]);
-    expect(getPath(doc(next), ["integrations", "gitlab", "provisioning", "access_levels"])).toEqual(
-      { developer: "developer", sre: "maintainer" },
-    );
     expect(report).toEqual({
       cleared: [],
       followed: [{ kind: "manages", holder: "seat:vp-engineering", from: "dev", to: "developer" }],
@@ -632,7 +615,6 @@ describe("editing", () => {
         { path: ["backstory"], after: "Joined early" },
         { path: ["code", "access"], after: "review" },
       ],
-      accessLevels: [],
     });
   });
 
@@ -696,54 +678,21 @@ describe("editing", () => {
     },
   );
 
-  test("a created seat may choose its handle, moving its access level off the old one", () => {
+  test("a created seat may choose its handle", () => {
     const added = run(fixture(), {
       type: "addSeat",
       key: "new:q",
       placement: { parent: COMPANY_KEY, after: null },
       data: { name: "QA", handle: "qa" },
     }).draft;
-    const leveled = run(added, {
-      type: "updateSeat",
-      target: "new:q",
-      set: [],
-      accessLevel: "developer",
-    }).draft;
-    const { draft } = run(leveled, {
+    const { op, draft } = run(added, {
       type: "updateSeat",
       target: "new:q",
       set: [{ path: ["handle"], value: "quality" }],
-      accessLevel: "maintainer",
     });
-    const levels = getPath(doc(draft), ["integrations", "gitlab", "provisioning", "access_levels"]);
-    expect(levels).toMatchObject({ quality: "maintainer" });
-    expect(levels).not.toHaveProperty("qa");
-  });
-
-  test("a created seat that only chooses a new handle keeps its access level under it", () => {
-    const added = run(fixture(), {
-      type: "addSeat",
-      key: "new:q",
-      placement: { parent: COMPANY_KEY, after: null },
-      data: { name: "QA", handle: "qa" },
-    }).draft;
-    const leveled = run(added, {
-      type: "updateSeat",
-      target: "new:q",
-      set: [],
-      accessLevel: "developer",
-    }).draft;
-    const intent: Intent = {
-      type: "updateSeat",
-      target: "new:q",
-      set: [{ path: ["handle"], value: "quality" }],
-    };
-    const { op, draft } = run(leveled, intent);
-    const levels = getPath(doc(draft), ["integrations", "gitlab", "provisioning", "access_levels"]);
-    expect(levels).toMatchObject({ quality: "developer" });
-    expect(levels).not.toHaveProperty("qa");
+    expect(seat(draft, "new:q").handle).toBe("quality");
     // Recording it again from its intent says the same thing.
-    expect(recordOk(leveled, intentOf(op))).toEqual(op);
+    expect(recordOk(added, intentOf(op))).toEqual(op);
   });
 
   test("the company's name, the lead and the reports are edited through their own operations", () => {
@@ -809,55 +758,23 @@ describe("editing", () => {
 });
 
 describe("integration blocks", () => {
-  const levels = (draft: Draft) =>
-    getPath(doc(draft), ["integrations", "gitlab", "provisioning", "access_levels"]);
-
-  test("an access level or a Datadog fallback is never written into a block that is not connected", () => {
+  test("a Datadog fallback is never written into a block that is not connected", () => {
     const base = fixtureCompany();
-    delete (base.integrations as Record<string, unknown>).gitlab;
     delete (base.integrations as Record<string, unknown>).datadog;
     const draft = fixture(base);
-    expect(
-      record(draft, { type: "updateSeat", target: "seat:dev", set: [], accessLevel: "developer" }),
-    ).toMatchObject({ refusal: "no_gitlab" });
     expect(record(draft, { type: "remove", target: "seat:sre", routeTo: "dev" })).toMatchObject({
       refusal: "no_datadog",
     });
   });
 
-  test("removing the last access level or the fallback leaves the connected block standing", () => {
+  test("removing the fallback leaves the connected block standing", () => {
     const base: CompanyDocument = {
       name: "X",
-      integrations: {
-        gitlab: { provisioning: { access_levels: { solo: "developer" } } },
-        datadog: { route_to: "solo" },
-      },
+      integrations: { datadog: { route_to: "solo" } },
       roles: [{ name: "Solo" }],
     };
-    const removed = run(fixture(base), { type: "remove", target: "seat:solo" }).draft;
-    expect(doc(removed).integrations).toEqual({
-      gitlab: { provisioning: {} },
-      datadog: { route_to: "solo" },
-    });
     const cleared = run(fixture(base), { type: "setDatadogRouteTo" }).draft;
-    expect(doc(cleared).integrations).toMatchObject({ datadog: {} });
-    expect(levels(cleared)).toEqual({ solo: "developer" });
-  });
-
-  test("an access level recorded before GitLab was disconnected upstream is gone, not written back", () => {
-    const draft = fixture();
-    const op = recordOk(draft, {
-      type: "updateSeat",
-      target: "seat:account-executive",
-      set: [],
-      accessLevel: "developer",
-    });
-    const base = fixtureCompany();
-    delete (base.integrations as Record<string, unknown>).gitlab;
-    expect(evaluate(fixture(base), op)).toEqual({
-      kind: "gone",
-      reason: "GitLab provisioning is no longer connected.",
-    });
+    expect(doc(cleared).integrations).toEqual({ datadog: {} });
   });
 });
 
@@ -988,7 +905,7 @@ describe("an operation as data", () => {
         to: { parent: "unit:sales", after: null },
         clearLeads: ["unit:engineering"],
       },
-      { type: "updateSeat", target: "seat:dev", set: [{ path: ["goal"] }], accessLevel: null },
+      { type: "updateSeat", target: "seat:dev", set: [{ path: ["goal"] }] },
       {
         type: "setScheduleEnabled",
         target: "unit:engineering",
@@ -1010,7 +927,6 @@ describe("an operation as data", () => {
         type: "updateSeat",
         target: "seat:dev",
         changes: [{ path: ["name"], after: "X" }],
-        accessLevels: [],
       }),
     ).not.toBeNull();
     expect(
@@ -1018,7 +934,6 @@ describe("an operation as data", () => {
         type: "updateSeat",
         target: "seat:dev",
         changes: [{ path: ["handle"], after: "x" }],
-        accessLevels: [],
       }),
     ).not.toBeNull();
     expect(
@@ -1026,7 +941,6 @@ describe("an operation as data", () => {
         type: "updateSeat",
         target: "new:a",
         changes: [{ path: ["handle"], after: "x" }],
-        accessLevels: [],
       }),
     ).toBeNull();
     expect(

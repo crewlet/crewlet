@@ -151,7 +151,7 @@ export function fixtureDerived(doc: CompanyDocument, overrides: DerivedOverrides
  * A small company exercising what the operations touch: root seats (one
  * placed in a unit by reference), nested units, a lead, `manages` naming a
  * seat and a unit, schedules, a unit's tool credentials, a key this build does
- * not model, and the two integration entries keyed by handle. Every seat
+ * not model, and the Datadog fallback, which names a handle. Every seat
  * declares its handle and every unit its key, and every reference names them,
  * as in every document the engine stores.
  */
@@ -163,7 +163,7 @@ export function fixtureCompany(): CompanyDocument {
     future_setting: { kept: true },
     integrations: {
       datadog: { enabled: true, route_to: "sre" },
-      gitlab: { provisioning: { access_levels: { dev: "developer", sre: "maintainer" } } },
+      gitlab: { provisioning: { group: "acme" } },
     },
     roles: [
       { name: "CEO", handle: "ceo", goal: "Lead", manages: ["engineering", "designer"] },

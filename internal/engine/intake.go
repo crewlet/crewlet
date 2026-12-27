@@ -364,10 +364,11 @@ func (e *Engine) askIntake(ctx context.Context, handle string, in prompts.Intake
 	if err != nil {
 		return intakeVerdict{}, err
 	}
+	boundary := provenance.NewBoundary()
 	answer, reason, err := decide(llm.WithSeat(ctx, handle), deps, closedDecision[string]{
 		seat: handle, tool: prompts.IntakeTool, says: "Submit what the seat decides.",
 		answers: intakeAnswers(in), system: in.Contract(),
-		user: prompts.BuildIntake(provenance.NewBoundary(), in),
+		user: prompts.BuildIntake(boundary, in), boundary: boundary,
 	})
 	if err != nil {
 		return intakeVerdict{}, fmt.Errorf("engine: the seat's intake: %w", err)

@@ -166,7 +166,10 @@ func TestAListingWhoseLeaderReadAMemberDropsIsAskedAgain(t *testing.T) {
 
 // A LISTING THE BROKER BEGINS PAST ITS CLIENT'S OWN BOUND FINISHES, and one it
 // never begins fails naming the time it was given: the broker reads the bucket
-// before it makes the listing's consumer, and the collector sets no deadline.
+// before it makes the listing's consumer, and the collector sets no deadline. And it
+// gives that consumer up, which the broker may be at still.
+//
+// Mutation: fail alone, and nothing asks for its removal.
 func TestAListingIsGivenWhatItsBeginningTakes(t *testing.T) {
 	t.Parallel()
 	const bound = time.Second
@@ -190,6 +193,7 @@ func TestAListingIsGivenWhatItsBeginningTakes(t *testing.T) {
 			natsobj.SetBeginPace(b, 4*bound)
 			natsobj.SetWriteTerm(b, bound)
 			held := jsapitest.Hold(t, srv, jsapitest.ConsumerCreate(natsobj.Stream))
+			removals := jsapitest.Hold(t, srv, jsapitest.ConsumerDelete(natsobj.Stream))
 			answered := make(chan error, 1)
 			go func() {
 				if c.late == 0 {
@@ -222,6 +226,15 @@ func TestAListingIsGivenWhatItsBeginningTakes(t *testing.T) {
 			case c.late == 0 && (!errors.Is(err, context.DeadlineExceeded) ||
 				!strings.Contains(err.Error(), given)):
 				t.Fatalf("a listing the broker never began = %v, want its deadline %s", err, given)
+			}
+			if c.late == 0 {
+				begin, err := held.Next(deadline(t))
+				if err == nil {
+					err = removals.GivenUp(deadline(t), begin)
+				}
+				if err != nil {
+					t.Errorf("the listing the broker never began is over: %v", err)
+				}
 			}
 		})
 	}

@@ -48,6 +48,9 @@ type linkedHome struct {
 	state   string
 	// also is more files there of nobody's session, below the home.
 	also []string
+	// never is what the harness writes beside its state, below the home, which a
+	// run may not leave there.
+	never []string
 	// plant writes a file only a program can make, below the linked home at
 	// home, and answers its path.
 	plant func(t *testing.T, home string) string
@@ -65,8 +68,17 @@ type linkedHome struct {
 // linkedHomes is, for every registered runner by name, its [linkedHome].
 var linkedHomes = map[string]linkedHome{
 	executor.ClaudeCodeName: {
-		// `.claude` itself: TestAClaudeRunStartsOnlyWhereItsDirectoryLiesInTheHome.
-		dirs: []string{".claude/projects", ".claude/file-history", ".claude/skills"},
+		box: func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
+			runner, b := creditBoxes[executor.ClaudeCodeName](t)
+			writeBoxStandIn(t, b, executor.PathsFor(b).BinDir()+"/claude", "#!/bin/sh\n"+
+				"case \"$1\" in --version) echo '2.1.310 (Claude Code)'; exit 0;; esac\n"+
+				"cd \"$CLAUDE_CONFIG_DIR\" && mkdir -p backups && echo '{\"numStartups\":1}' > .claude.json && "+
+				"cp .claude.json backups/.claude.json.backup.1\n"+scenarioRun)
+			return runner, b
+		},
+		dirs:  []string{".claude"},
+		files: map[string]string{".claude/settings.json": "{\n  \"theme\": \"dark\"\n}\n"},
+		never: []string{".claude/.claude.json", ".claude/backups"},
 		session: func(id string) map[string]string {
 			project := executor.ClaudeProjectDir
 			if id == plantedPerson {
@@ -368,6 +380,15 @@ func linkedHomeOutlivesARun(t *testing.T, name string, home linkedHome) {
 	}
 	stood := plantLinked(t, b.Home(), id, home)
 	outside, carried := linkedOutside(b.Home()), id(plantedCarried)
+	stands := func(after string) {
+		t.Helper()
+		stillStands(t, stood, after)
+		for _, name := range home.never {
+			if _, err := os.Lstat(filepath.Join(outside, name)); !os.IsNotExist(err) {
+				t.Errorf("after %s, %s stands in the linked directory (%v)", after, name, err)
+			}
+		}
+	}
 	launches := []string{"a fresh run", "a run restoring its session", "a run restoring its session over the copy held"}
 	for i, launch := range launches {
 		req := sandbox.RunRequest{Brief: "go"}
@@ -386,7 +407,7 @@ func linkedHomeOutlivesARun(t *testing.T, name string, home linkedHome) {
 		if i > 0 && (fell != (home.fallsBack != "") || !strings.Contains(own, home.fallsBack)) {
 			t.Errorf("%s did not restore it, so it shows nothing of a restore:\n%s", launch, said)
 		}
-		stillStands(t, stood, launch)
+		stands(launch)
 		if i == 0 {
 			continue
 		}
@@ -406,12 +427,12 @@ func linkedHomeOutlivesARun(t *testing.T, name string, home linkedHome) {
 	}
 	if !home.noSkills {
 		runToEnd(t, runner, b, handedASkill())
-		stillStands(t, stood, "a run handed a skill")
+		stands("a run handed a skill")
 	}
 	if _, err := runner.ClearArtifacts(t.Context(), b); err != nil {
 		t.Fatalf("ClearArtifacts: %v", err)
 	}
-	stillStands(t, stood, "the clear")
+	stands("the clear")
 }
 
 // plantLinked moves the directories home names out of the box, leaves a link to

@@ -38,7 +38,7 @@ twenty in full.
 | `create_work_item` | File one. `project` defaults to the seat's own unit's, and is required when the unit owns none. `status` says where it starts (default `todo`). With no `assignee` it goes to the project's default assignee, else to triage for the lead, and the answer's `assignee` says which. Work filed for yourself wakes nobody, the lead included. `ask` (with an optional `decision`) files it as a question to that person, in one record: the way to reach the lead when the work waits on their decision |
 | `update_work_item` | Move it — status, assignee (with an optional `reason` the new assignee reads), priority, labels, links, one checklist change — with an optional `if_match` that refuses on a concurrent edit. `verified` is the assignee's typed answer to a check the item asks it to make: an outcome (`passed`, `failed` or `unknown`) and one line of evidence |
 | `comment_on_work_item` | Post to the thread. Mentions wake the seats they name; the turn's own key makes a re-run turn post once. `ask` puts a question to somebody and `decision` structures it as options; `answers` with `choice` answers one |
-| `request_access` | Ask a person for one more kind of access from a closed list, or for one permission at an integration beside the agent's level (a Cloudflare permission group, for some hours or for good), as a decision on the work item that needs it; the person previews the exact change and applies it, or declines. |
+| `request_access` | Ask a person for one more kind of access from a closed list, or for one permission at an integration beside the agent's level (a Cloudflare permission group, or one that an installed module gives, for some hours or for good), as a decision on the work item that needs it; the person previews the exact change and applies it, or declines. |
 | `merge_work_item` | Fold a duplicate into the item that survives — linked, its subtasks re-parented, and closed as `cancelled` |
 | `move_work_item` | Move a top-level item and its subtasks to another project, re-keyed there with the old keys still resolving — the project lead's, as a re-route is |
 | `watch_work_item` | Set an item you hold in progress aside while the engine reads an outside check for it (a vendor probe, or a page on one of the company's own hosts) every few minutes with no turn of yours, and be handed it back once when the result changes, passes or fails, or at `until`. `stop` ends a watch: the item's assignee, its project's lead or an administrator |
@@ -392,7 +392,7 @@ holds.
 | `send_dm` | Say something privately to one colleague or a few, opening the conversation if it is not open. Never the place for an answer asked for in the open |
 | `read_channel` | Read a room, newest first, or one thread in it, oldest first. The rest of the room is not handed to a seat at turn start, so it reads it here when its answer depends on what was said before |
 | `list_channels` | The rooms this seat is in, most recently active first, with what each is for and the last thing said in it |
-| `search_messages` | Find a message by what it **says**, ranked across every room this seat may read, at most forty to an answer, twenty unless asked; an answer from an index still being built says so rather than reading as nothing said. `read_channel` is the other half: one room, in order, from a point you name |
+| `search_messages` | Find a message by what it **says**, ranked across every room this seat may read, at most forty to an answer, twenty unless asked; an answer from an index still being built, or one that [left older messages unread](../concepts/chatlet.md#search), says so rather than reading as nothing said. `read_channel` is the other half: one room, in order, from a point you name |
 | `react_to_message` | Put one emoji on a message (`message_id`), or take yours back |
 | `join_channel` / `leave_channel` | Move this seat's own membership, and nobody else's. A private room cannot be joined this way, and a unit's own room can be neither joined nor left: its membership is the org chart's, and either gesture would be undone by the next apply |
 
@@ -551,9 +551,9 @@ beside `ask_and_wait`, for a run to hand back a message it was given while it
 worked that asks for work beyond its task
 ([Code Sandbox](../concepts/code-sandbox.md#notes-to-a-running-run)). It takes
 `messages`, 1 to 32 ids, each as stated under the message's heading, and hands
-them back all or nothing: each runs as its writer's own turn, which may start only
-once the run leaves the seat, or is taken by another run of the seat whose work it
-is part of, and the run owes it no answer. A message filed for an earlier
+them back all or nothing: each runs as its writer's own turn as soon as
+the seat has room, unless it is about the work of one of the seat's runs, which it
+then waits for, and the run owes it no answer. A message filed for an earlier
 job of the run, one never served to it, one with no turn of its own left to
 run, a meet's message (answered in the meet, or left with `leave_meet`) and any
 once the run is ending are refused, each named; a note states no id.
@@ -587,12 +587,15 @@ up to four minutes for the hold it finds, or one taken meanwhile, to end.
 **Nor is `trust_repository_config`,** offered on an executor's run's surface
 beside `ask_and_wait` where a harness of its seat's executor chain loads a
 repository's own config only at a digest the seat trusted: Antigravity CLI
-(hooks, servers, agents, plugins, rules, skills) and GitHub Copilot CLI (hooks,
-`.mcp.json` servers, settings, `.copilot/skills`). It records the seat's trust in
+(hooks, servers, agents, plugins, rules, skills), GitHub Copilot CLI (hooks,
+`.mcp.json` servers, settings, `.copilot/skills`) and Claude Code (hooks,
+`.mcp.json` servers, settings, skills, commands, agents, output styles,
+workflows). It records the seat's trust in
 one digest of a repository's config for one `harness`: `repo` (a Gitlet name
 the run checked out, kept by the repository's id, or a remote URL of another
 host; a URL of the company's own Gitlet is refused with the name to pass
-instead), the `digest` and `roots` (each config directory with its file and
+instead), the `digest` and `roots` (each config directory, or folder of
+plugins Claude Code's settings add from the checkout, with its file and
 byte counts), `reason`, and optionally `commit` and `branch`. The box's note
 helper prints all but `reason` as one JSON object, run in the checkout as
 `-adapter repo-config -harness <harness>`: a Gitlet clone named by its name,
@@ -839,9 +842,10 @@ relation to it, and writes the caller's own record alone.
 ### The deployment's health
 
 Two read-only tools, `fleet_health` and `code_status`, read the deployment as
-an administrator does: every live node with the alarms its own table has
-firing and [what its machine is doing](fleet.md#what-each-machine-is-doing), and
-the Gitlet nodes' caches and hottest repositories. One list on both
+an administrator does: every live node with the alarms firing on it and
+[what its machine is doing](fleet.md#what-each-machine-is-doing), the nodes that
+take no work and why, the models, tool servers and nodes an alarm is about, and the
+Gitlet nodes' caches and hottest repositories. One list on both
 surfaces: a person's assistant holds them on the `admin` permission, and an
 agent seat is offered them only where its role carries the grant
 (`health_tools: true`); every other seat's surfaces leave them out. Neither
@@ -850,8 +854,11 @@ sets a threshold; the alarm table says what is wrong.
 - `fleet_health` answers a page of nodes at a time by id (`limit` 1 to 100, 25
   by default; `next` back as `cursor`). `firing` narrows it to nodes with an
   alarm firing, counting the nodes that cannot say as `unevaluated`; `node`
-  reads one node, with every figure of its machine. What the boxes on Kubernetes
-  use together is on every page of a listing.
+  reads one node, with every figure of its machine. The alarms about one model, tool
+  server or node (`alarms`), the nodes that take no work (`away`) and what the boxes
+  on Kubernetes use together are on every page of a listing. What a node's engine
+  failed at is that server's own output, and reaches a model
+  [fenced as somebody else's words](../concepts/agent-runtime.md#text-somebody-else-wrote).
 - `code_status` pages its Gitlet nodes the same way, the hot list on the first
   page alone; `node` reads one Gitlet node. A page asks only the Gitlet nodes it
   lists, so cost and wait do not grow with the fleet; the fleet's first page
@@ -891,17 +898,18 @@ Two more are an agent's alone, and record in the atlas
 | `atlas_dispute` | `atlas_entry`, `reason` (`gone`, `wrong_value` with `fact` and for a fact that holds several a `value`, or `wrong_link` with `relation` and `to`), and `seen_in` | That the entry, fact or relation is not as the atlas holds it. Nothing is removed |
 
 `seen_in` is required on both: the name of a tool the agent called in the same
-turn. The engine refuses a record whose values that call's answer does not
-show, and sets trust from that tool: a read of a server or of a vendor through
-the agent's own credential makes it likely, a repository file likely as
-declared in code, anything else unconfirmed and hidden until a person confirms
-it. The answer says which (`evidence`, `shown_as`), how many claims were
-`recorded`, and how many the atlas `already_known`. An agent cannot record a
-purpose, environment, importance, owner or dependency, and a value shaped like
-a credential is refused. A turn records at most 20 times and an agent at most
-200 a day; past either the call is refused as `quota_exceeded`. Neither tool is
-offered to a person, and both are refused in a turn woken by somebody without
-`atlas`. `atlas.agent_records: false` turns both off for the company.
+turn, its own or the one its harness shows it under. The engine refuses a
+record whose values that call's answer does not show, and sets trust from that
+tool: a read of a server or of a vendor through the agent's own credential
+makes it likely, a repository file likely as declared in code, anything else
+unconfirmed and hidden until a person confirms it. The answer says which
+(`evidence`, `shown_as`), how many claims were `recorded`, and how many the
+atlas `already_known`. An agent cannot record a purpose, environment,
+importance, owner or dependency, and a value shaped like a credential is
+refused. A turn records at most 20 times and an agent at most 200 a day; past
+either the call is refused as `quota_exceeded`. Neither tool is offered to a
+person, and both are refused in a turn woken by somebody without `atlas`.
+`atlas.agent_records: false` turns both off for the company.
 
 **An agent reads an internal address only within its own reach.** A private IP
 address or private-network host name is shown to an agent only on an entry its
@@ -1011,7 +1019,7 @@ server's own page:
 | `source` | Where the tool came from |
 |---|---|
 | `builtin` | Shipped by the engine, the [meet](../concepts/meets.md) tools too |
-| `mcp:<server>` | Discovered on an MCP server. `<server>` is the **bare** template name, never the per-role instance: two seats' children of one template are the same integration |
+| `mcp:<server>` | Discovered on an MCP server. `<server>` is the **bare** template name, never the per-role instance: two seats' children of one template are the same integration. A [connected module's](#a-connected-modules-tools) tools are filed the same way, under the connection's name |
 
 Those two are the whole grammar. A server that fails to start shows as a server
 with no tools, and as a row of its own: every node re-publishes its MCP servers
@@ -1026,6 +1034,30 @@ record carries each reason bounded, and the whole text is the node's
 `mcp_server_failed` log line, or `server_exited` for one that
 [went down after starting](#a-server-that-dies-or-will-not-start)). Clicking a
 server opens its own page: see [The MCP & tools page](#the-mcp--tools-page).
+
+### A connected module's tools
+
+A [module](../getting-started/configuration.md#connecting-an-installed-module) can bring tools of its own, written down in its `module.yaml`. No server runs for them: each call is one request, which the engine fills in, signs and sends itself, or a question to the [program](../getting-started/configuration.md#a-modules-program) the module brings, which has the engine send as many as it takes. It can also name [MCP servers the app's vendor runs](#an-apps-own-mcp-servers).
+
+- **Its name is `<connection>_<tool>`**: `find` of the connection `stripe` is `stripe_find`, and a second connection to the same app has `stripe_eu_find`. A connection whose name leaves a tool no room, or gives it the name another connection's tool has, is refused as it is made. A tool that would take a built-in's name is left out, and the connection's row in **Settings → Integrations** names it.
+- **An agent has them where it is turned on** at the connection, all of them. [`mcp_limits`](#setting-each-tools-level) takes the connection's name as it takes a server's, and the module's own name for a tool.
+- **Each call goes out as the module's file says**: with the agent's own sign-in, or with the company's where the tool or the whole module has none for an agent.
+- **What comes back is somebody else's words**, so it stands in a [fence](../concepts/agent-runtime.md). Where the file names the parts of the answer that matter, the agent reads those alone. An answer over 64 KiB is refused, and the agent is told how to ask for less.
+- **A write that got no answer may have been done.** The agent is told so, and told to look before it asks again. The engine never sends one twice. A program that ends without an answer after it asked for a change is one too.
+- **A missing or refused key is a person's to fix.** The agent is told which one and where it is filled in, and to pass that on.
+- **A call is held to what the module says now.** An agent turned off, or a module updated, while a run is going has its next call refused and nothing sent.
+
+#### An app's own MCP servers
+
+Where a module names a server its vendor runs, the engine connects each agent to it over HTTP, as that agent. You add nothing under `mcp_servers`, and the engine starts no program for it.
+
+- **Its tools stand beside the module's own**, under the connection: named `<connection>_<tool>`, had by the agents that are turned on there, and held back by the same `mcp_limits`. Whether one only reads is the server's own word, and one it says nothing about counts as a write.
+- **Its writing tools run without asking anybody.** What they can do is set by the agent's own account at the app. To hold one tool back, for one agent or for a unit, set it to `approve` or `blocked` in [`mcp_limits`](#setting-each-tools-level). A tool whose definition changes waits for no review.
+- **It is connected to while the agent is on and has all it signs in with**, by the node that runs the agent. A credential you replace, or an agent you turn off, ends the connection that was made with it.
+- **Each request is signed as it is sent**, with that agent's credential, to the hosts the module declared and public addresses alone. An address you gave the connection yourself may be on a private network. The credential is taken out of whatever the server answers.
+- **A server that is down costs those tools and nothing else.** The engine connects again on its own, and the connection's row in **Settings → Integrations** says whom it is down for and why, as of its last sync.
+- **A tool can go without its name.** The module's own tool keeps a name both have, and of two servers the one the file names first. A name too long for a model to call is left out. The connection's row names each, and how short the connection's own name would have to be.
+- **It is not on [the MCP & tools page](#the-mcp--tools-page)**, which holds the servers you added.
 
 ### What every server lists
 
@@ -2063,7 +2095,7 @@ The **Tools** screen shows the strongest thing a tool's hints positively assert,
 
 ### A call is held to the schema its tool advertises
 
-Every call to one of the engine's own tools is checked against the JSON schema that tool hands the model, before the tool runs, whoever makes it (a seat's executor run over the tool bridge, a phase on the engine's host, an operator's assistant over `/operator/mcp`, or the work API). Every finding is named in one pass by its path and the shape the tool reads there ([ADR-0059](../../adr/0059-a-tools-contract-is-its-validators-and-every-fault-comes-back-at-once.md)). A third-party MCP server holds its own schema and is not checked here.
+Every call to one of the engine's own tools, or to a connected module's, is checked against the JSON schema that tool hands the model, before the tool runs, whoever makes it (a seat's executor run over the tool bridge, a phase on the engine's host, an operator's assistant over `/operator/mcp`, or the work API). Every finding is named in one pass by its path and the shape the tool reads there ([ADR-0059](../../adr/0059-a-tools-contract-is-its-validators-and-every-fault-comes-back-at-once.md)). A third-party MCP server holds its own schema and is not checked here.
 
 - **A value the tool would misread is refused before anything runs.** That covers:
   - a string or a number where `true` or `false` belongs;
@@ -2220,7 +2252,7 @@ A failure the engine records about a server carries a **class** beside its sente
 
 | Class | What happened |
 |---|---|
-| `blocked_address` | An address a remote party named is one the engine does not dial: private, loopback or cloud metadata |
+| `blocked_address` | An address a remote party named is one the engine does not dial: on a private network, this host or a cloud's inside. A server of your own serves its sign-in at its own address, which the engine follows wherever it is, or is given a header to sign in with instead |
 | `dns` | The host did not resolve |
 | `unreachable` | Nothing answered: a refused or timed out connection, a gateway answering 5xx for a server behind it, or a handshake past `startup_timeout_seconds` |
 | `tls` | The server's certificate is expired, self-signed or names another host |
@@ -2262,7 +2294,7 @@ Each kind raises one [alarm](../reference/alarms.md) listing every server it sta
 
 The outage is measured from the instance that went down first, across its retries, so a server whose last serving instance goes down moves from `mcp_server_partial` to `mcp_server_failing` at once; the wait is measured likewise across the passes that hold the instance back.
 
-Each alarm reaches you as every alarm does: the `crewlet.alarm.active` gauge, an `alarm_raised` and an `alarm_cleared` log line per server (named as `entry`), and the health count. [`GET /mcp-servers`](../reference/api-endpoints.md#get-mcp-servers) carries the standing ones in `alarms`, each server with the one gesture that fixes it: [another try](#restarting-a-server-now) of what is down (`retry`), the integration minting the agent's credential, the server's `tool_prefix`, the answer to the waiting calls (`approve`, each call in `approvals`), or the review of its changed tools (`review`, each change in `changes`). An administrator's Inbox lists each under **Needs you**, linked to the server's page.
+Each alarm reaches you as every alarm does: the `crewlet.alarm.active` gauge, an `alarm_raised` and an `alarm_cleared` log line per server (named as `entry`), the health count, and [`GET /fleet`](../reference/api-endpoints.md#get-fleet), which lists it once for the fleet, under the server's name. [`GET /mcp-servers`](../reference/api-endpoints.md#get-mcp-servers) carries the standing ones in `alarms`, each server with the one gesture that fixes it: [another try](#restarting-a-server-now) of what is down (`retry`), the integration minting the agent's credential, the server's `tool_prefix`, the answer to the waiting calls (`approve`, each call in `approvals`), or the review of its changed tools (`review`, each change in `changes`). An administrator's Inbox lists each under **Needs you**, linked to the server's page.
 
 ### Testing a server
 

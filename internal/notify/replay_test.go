@@ -432,6 +432,35 @@ func TestAStartReturnsWhileItsReplayRunsAndAStopEndsIt(t *testing.T) {
 	})
 }
 
+// A STOPPED SERVICE TAKES NO MORE OF THE GROUP'S DELIVERIES, though the queue it is
+// on runs on: the next one waits for a peer, rather than be routed by a node whose
+// parts are stopping.
+//
+// Mutation: leave the subscription to the queue's own stop, and the delivery is
+// handled.
+func TestAStoppedServiceLeavesTheNextDeliveryToAPeer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newService(t, nil)
+		h.parser.out = []notify.Routed{to(notify.Recipient{Handle: "engineering-lead"}, "please look")}
+		start(t, h.svc)
+		if err := h.svc.Stop(context.Background()); err != nil {
+			t.Fatalf("Stop: %v", err)
+		}
+		if err := h.q.Publish(t.Context(), topics.NotificationsInbound, delivery("tracker")); err != nil {
+			t.Fatalf("Publish: %v", err)
+		}
+		synctest.Wait()
+		h.quiet(t, inbox("engineering-lead"))
+		left, err := h.q.Backlog(t.Context(), topics.NotificationsInbound, notify.InboundGroup, 2)
+		if err != nil {
+			t.Fatalf("Backlog: %v", err)
+		}
+		if len(left) != 1 {
+			t.Errorf("the group holds %d deliveries for a peer, want the 1 published after the stop", len(left))
+		}
+	})
+}
+
 // A RUNNING NODE REPLAYS A COPY KEPT AFTER IT STARTED.
 //
 // A node of the newer build already running reads every copy kept after its
@@ -532,6 +561,64 @@ func TestARunningReplayHoldsBackWhatItsBuildCannotRead(t *testing.T) {
 				"ones", len(left))
 		}
 	})
+}
+
+// waitingParser passes every delivery for reason until this node has read what
+// it takes, and then finds nobody in it.
+type waitingParser struct {
+	reason notify.DeferReason
+	read   *atomic.Bool
+}
+
+func (waitingParser) Source() string { return "desk" }
+
+func (p waitingParser) Parse(context.Context, types.RawWebhook, *notify.Registry) ([]notify.Routed, error) {
+	if !p.read.Load() {
+		return nil, notify.Defer(p.reason, errors.New("not read yet"))
+	}
+	return nil, nil
+}
+
+// A COPY THAT WAITS ON WHAT THIS NODE READS AS IT RUNS IS DELIVERED ONCE IT HAS
+// READ IT, with no restart: its settings and who its agents are, unlike its
+// build.
+//
+// Mutation: hold back every passed copy, and an app's first events wait in the
+// dead letters for the node's next start.
+func TestARunningReplayTriesAgainWhatItMayReadLater(t *testing.T) {
+	for _, reason := range []notify.DeferReason{
+		notify.DeferNewerSettings, notify.DeferUnreadSetting, notify.DeferUnreadAccounts,
+	} {
+		t.Run(string(reason), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var read atomic.Bool
+				h := newService(t, func(o *notify.Options, _ *harness) {
+					o.Parsers = []notify.Parser{waitingParser{reason, &read}}
+					o.Behind = func(time.Time) bool { return !read.Load() }
+				})
+				start(t, h.svc)
+				ev := events.New(types.RawWebhook{Body: map[string]any{"id": "1"}, Headers: map[string]string{},
+					SettingsAt: time.Now()}, events.NewTrace())
+				ev.Source = "desk"
+				if reason == notify.DeferNewerSettings {
+					ev.Source = "connected_since"
+				}
+				staged(t, h, "an app's delivery", ev)
+				time.Sleep(notify.ReplayPoll + time.Second)
+				synctest.Wait()
+				if left := inboundLetters(t, h.q, notify.UnhandledSubject()); len(left) != 1 {
+					t.Fatalf("a node that has not read it yet left %d copies, want it kept", len(left))
+				}
+
+				read.Store(true)
+				time.Sleep(notify.ReplayRetry + notify.ReplayPoll)
+				synctest.Wait()
+				if left := inboundLetters(t, h.q, notify.UnhandledSubject()); len(left) != 0 {
+					t.Errorf("a node that has read it left %d copies, want none", len(left))
+				}
+			})
+		})
+	}
 }
 
 // refusingWakes is a queue whose wakes the broker does not take while refusing

@@ -601,7 +601,7 @@ func ResolveSeat(ctx context.Context, ledger SeatRecords, c *config.Company, lan
 	var want Desired
 	for _, seat := range SeatsOf(c) {
 		if seat.Handle == handle {
-			want, _ = DesiredOf(seat.Role, lane)
+			want, _ = DesiredOf(c, seat.Role, lane)
 		}
 	}
 	if spec.Identity.ModeOf(want) == IdentityCompany {

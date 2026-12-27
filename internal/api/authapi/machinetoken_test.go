@@ -142,6 +142,23 @@ func (c *credentialCounter) SetPassword(context.Context, iamdomain.PasswordSet) 
 	return applied(statelog.Position{}), nil
 }
 
+func (c *credentialCounter) EnrolAuthenticator(ctx context.Context, _ iamdomain.AuthenticatorEnrolment) (
+	statelog.Result, error) {
+
+	return c.SetCredentials(ctx, iamdomain.CredentialSet{})
+}
+
+func (c *credentialCounter) ReplaceRecoveryCodes(ctx context.Context, _ iamdomain.RecoveryCodes) (
+	statelog.Result, error) {
+
+	return c.SetCredentials(ctx, iamdomain.CredentialSet{})
+}
+
+func (c *credentialCounter) ChangeOwnPassword(ctx context.Context, _ iamdomain.OwnPassword) (iamdomain.Ended, error) {
+	result, err := c.SetCredentials(ctx, iamdomain.CredentialSet{})
+	return iamdomain.Ended{Result: result}, err
+}
+
 func (c *credentialCounter) count() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()

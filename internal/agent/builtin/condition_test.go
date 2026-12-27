@@ -387,11 +387,13 @@ func TestOnlyAConditionAnOperatorClearsWaitsForTheOperator(t *testing.T) {
 
 // sandboxClassSides is every coding sandbox class's side, true for the node's:
 // a box or runtime that did not answer, a setup download failing on the far
-// side and a configuration the deployment cannot start are no mail's doing.
+// side, a configuration the deployment cannot start and a settings file its setup put
+// in the box are no mail's doing.
 var sandboxClassSides = map[sandbox.Why]bool{
 	sandbox.WhyProviderUnavailable: true,
 	sandbox.WhySetupUnavailable:    true,
 	sandbox.WhyConfiguration:       true,
+	sandbox.WhySignInAddress:       true,
 }
 
 // worksKinds is every kind outside a coding sandbox's classes that is the

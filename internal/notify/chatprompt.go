@@ -262,11 +262,10 @@ func (p ChatPrompt) Build(n Inbound, parties Parties) string {
 		b.WriteString("\n**Thread:** " + anchor + " (existing thread)")
 	default:
 		b.WriteString("\n**Thread:** " + anchor +
-			" (top-level message — reply as a thread)")
+			" (top-level: reply as a thread)")
 	}
 	if ts := meta[MessageIDField]; ts != "" {
-		b.WriteString("\n**Message id:** " + ts + " — for acting on this" +
-			" message itself (reacting to it) rather than replying.")
+		b.WriteString("\n**Message id:** " + ts + " (for reacting to it)")
 	}
 	if meta[ReplayedField] != "" {
 		// A message re-read over the backend's API across a reconnect
@@ -274,9 +273,8 @@ func (p ChatPrompt) Build(n Inbound, parties Parties) string {
 		// should do about it — somebody may have answered already —
 		// and the parser stamping the fact is worth nothing if the
 		// trigger never says it.
-		b.WriteString("\n**Note:** this message was re-read after a connection" +
-			" gap rather than delivered live, so the conversation may have" +
-			" moved on since. Check the thread before replying.")
+		b.WriteString("\n**Note:** this message was re-read after a connection gap: check the thread" +
+			" before replying, since the conversation may have moved on.")
 	}
 	if p.MentionHint != nil {
 		if hint := p.MentionHint(meta); hint != "" {
@@ -327,25 +325,18 @@ func (p ChatPrompt) triage(marker string) string {
 	if collectives == "" {
 		collectives = "`@channel` / `@here`"
 	}
-	return "\n## Triage — decide BEFORE replying" +
-		"\nRead whom the message asks to act — the verb, not just the names" +
-		" in it." +
-		"\n- **You:** it names you — " + marker + ", or your role in plain" +
-		" text as the one to act → answer." +
-		"\n- **A group you belong to:** " + collectives + `, "everyone",` +
-		` "team", or a role group such as "engineers" → answer only with a` +
-		" specific contribution of your own." +
-		"\n- **Someone else, or nobody:** an FYI, an announcement, your role" +
-		" or team named only as its subject → silence beats noise: stay" +
-		" silent unless you hold information that changes the outcome."
+	return "\n## Triage: decide BEFORE replying" +
+		"\nWhom does the message ask to act?" +
+		"\n- **You** (" + marker + ", or your role): answer." +
+		"\n- **A group you belong to** (" + collectives + `, "everyone", "team" or a role group): answer` +
+		" only with a specific contribution of your own." +
+		"\n- **Somebody else, or nobody:** stay silent unless you hold information that changes the outcome."
 }
 
 // threadBlock marks a thread reply, identical on every backend.
 //
-// IT DOES NOT SEND THE AGENT TO READ THE THREAD: the thread is in the system
-// prompt under `## The thread so far`, a DIFFERENT heading from this
-// section's (which lands in the user message), because two sections with one
-// name saying different things make a model read whichever it saw last.
+// IT DOES NOT SEND THE AGENT TO READ THE THREAD, which is in the system prompt
+// under `## The thread so far`.
 //
 // What stays is the one fact the model cannot work out: which thread messages
 // are its own, so a seat does not answer itself. Holding up its end of a
@@ -357,7 +348,5 @@ func threadBlock(self string) string {
 	if reference == "" {
 		reference = "your own account"
 	}
-	return "\n## Thread context" +
-		"\nThis message is a reply in a thread. Messages from " + reference +
-		" in this thread are YOUR previous replies."
+	return "\nThis message is a reply in a thread, where messages from " + reference + " are YOUR previous replies."
 }

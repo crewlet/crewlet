@@ -9,14 +9,16 @@ import (
 	"sync"
 )
 
-// stepCap ends a run at its Nth model response (-step-cap), counted over every
-// turn of the run: the adapter counts the responses ([stepCap.step]), and the
-// cap writes its marker (-cap-marker) and then asks the harness to interrupt
-// the turn, so the run's collection tells the helper's cap from any other
-// interrupt. A turn a note opens after the cap fired is interrupted as it
-// starts ([stepCap.begin]). PER RUN, never per turn: the engine holds the
-// run's whole count to the same cap, so a cap a note restarted would fail an
-// honest run. Codex has no cap of its own (CODEX-MEASURE §17.1).
+// stepCap ends a run that goes on past its Nth model response (-step-cap),
+// counted over every turn of the run: the adapter counts the responses
+// ([stepCap.step]), and the cap writes its marker (-cap-marker) and then asks
+// the harness to interrupt the turn, so the run's collection tells the helper's
+// cap from any other interrupt. THE NTH MAY BE THE ANSWER, which an interrupt
+// would lose, so it fires only on a sign that the turn goes on: a tool the
+// response called, or an item or response after it. A turn a note opens past
+// the cap is interrupted as it starts ([stepCap.begin]). PER RUN, never per
+// turn: the engine holds the run's whole count to the same cap. Codex has no cap
+// of its own (CODEX-MEASURE §17.1).
 type stepCap struct {
 	n      int
 	marker string
@@ -31,12 +33,23 @@ func newStepCap(n int, marker string) *stepCap {
 	return &stepCap{n: n, marker: marker, fire: make(chan string, 1)}
 }
 
-// step counts one model response of turn, never blocking: the adapter calls
-// it from the harness's reader. The run's count goes on across its turns.
-func (c *stepCap) step(turn string) {
+// step counts one model response of turn, called whether it called a tool, never
+// blocking: the adapter calls it from the harness's reader. The run's count goes
+// on across its turns.
+func (c *stepCap) step(turn string, called bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.count++
+	if called || c.count > c.n {
+		c.fireLocked(turn)
+	}
+}
+
+// item is an item turn started, never blocking: one after the run's cap-th
+// response is work past it.
+func (c *stepCap) item(turn string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.fireLocked(turn)
 }
 
@@ -61,7 +74,7 @@ func (c *stepCap) fireLocked(turn string) {
 	}
 }
 
-// unfire lets turn's cap fire again at its next response: the interrupt
+// unfire lets turn's cap fire again at its next item or response: the interrupt
 // failed, and the cap is a bound, so it is asked again.
 func (c *stepCap) unfire(turn string) {
 	c.mu.Lock()

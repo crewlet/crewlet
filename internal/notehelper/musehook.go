@@ -104,9 +104,10 @@ func museHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 	default:
 		return exitDone
 	}
+	left := hookLeft(f.limit, newMuseStepCount(f.pointer, f.children).made)
 	answer, token := "", ""
-	if cfg.Endpoint != "" {
-		if answer, token, err = take(took, cfg, boundary); err != nil {
+	if cfg.Endpoint != "" && (boundary != boundaryFinish || !stepsSpent(took, left)) {
+		if answer, token, err = ask.take(took, cfg, boundary); err != nil {
 			logger.Printf("no note was taken: %v", err)
 		}
 	}
@@ -117,12 +118,9 @@ func museHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 			museAnswerBytes)
 		return exitDone
 	case answer != "":
-		// THE ANSWER FIRST, then its token: a token on the record stands for an
-		// answer written whole.
-		if _, err := io.WriteString(stdout, answer); err != nil {
+		if !(takenNote{answer: answer, token: token}).write(stdout, stderr) {
 			return exitDone
 		}
-		_, _ = io.WriteString(stderr, token+"\n")
 		if in.Event == "Stop" {
 			ask.given(ctx, f, readSaid(f.say), stderr)
 		}
@@ -133,9 +131,14 @@ func museHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 	// TELLS IS FALSE: Muse starts a run of its own once a sub-agent's result
 	// arrives after its last ended (measured), but not while its agent rests in
 	// this hook, so the engine says it.
-	word, said := ask.ask(ctx, f, stderr, "muse-hook", newMuseWatch(f.pointer).look,
-		hookLeft(f.limit, newMuseStepCount(f.pointer, f.children).made))
-	if word.Do == "say" && writeBlock(stdout, "block", word.Say, museAnswerBytes) {
+	word, said := ask.ask(ctx, f, cfg, stderr, "muse-hook", newMuseWatch(f.pointer).look, left)
+	switch {
+	case word.Do == doNote && len(word.note.answer) > museAnswerBytes:
+		logger.Printf("the take's answer is %d bytes, past the %d Muse Code reads of a hook", len(word.note.answer),
+			museAnswerBytes)
+	case word.Do == doNote && word.note.write(stdout, stderr):
+		ask.given(ctx, f, said, stderr)
+	case word.Do == "say" && writeBlock(stdout, "block", word.Say, museAnswerBytes):
 		ask.handed(ctx, f, word, said, stderr)
 	}
 	return exitDone

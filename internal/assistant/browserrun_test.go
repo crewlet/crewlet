@@ -99,7 +99,7 @@ func TestABrowserStepIsDoneOnlyOnAnEndTheEngineValidated(t *testing.T) {
 	if next := stepOf(plan, "issuer_id"); next.State != wire.PlanNext {
 		t.Errorf("after the key step the plan's next step is %s, want the issuer ID next", next.State)
 	}
-	if answer, _ := lastToolAnswer(f, "a1"); !strings.Contains(answer.Content, "is ready for the plan's step") {
+	if answer, _ := lastToolAnswer(f, "a1"); !strings.Contains(answer.Content, "for the plan's step “") {
 		t.Errorf("the model was not told the file is held for the next step:\n%s", answer.Content)
 	}
 
@@ -187,7 +187,7 @@ func TestTheDesktopHintChangesTheWordsAndNeverOffersABrowserTool(t *testing.T) {
 	if !strings.Contains(unchosen, "has not started the plan yet") ||
 		!strings.Contains(unchosen, "“"+wire.PlanLabelAuto+"”") ||
 		!strings.Contains(unchosen, "their choice of one starts it") ||
-		!strings.Contains(unchosen, "make that move with "+catalog.PlanMoveTool) ||
+		!strings.Contains(unchosen, "call "+catalog.PlanMoveTool+" first") ||
 		strings.Contains(unchosen, "Proceed") {
 		t.Errorf("a desktop question before the plan was started was told:\n%s", unchosen)
 	}

@@ -267,11 +267,11 @@ export function writeFailed(err: RestError): WriteFailed {
  * one sentence every surface taking a key says it in (`opkey.Reused`).
  *
  * NOT THE REQUEST GUARD'S OR THE TRANSPORT'S OWN CODES. Where one of those
- * carries a `detail` (a node draining or still starting, a request from
- * another site, a reader the credential is not), it is written for whoever
- * built the request and names headers, routes and settings, so the
- * dashboard's sentence for the code stands. A code missing here keeps that
- * sentence: it says less, and never a developer's words.
+ * carries a `detail` (a node draining, still starting or without a running
+ * engine, a request from another site, a reader the credential is not), it is
+ * written for whoever built the request and names headers, routes and
+ * settings, so the dashboard's sentence for the code stands. A code missing
+ * here keeps that sentence: it says less, and never a developer's words.
  */
 const WORDED_FOR_A_PERSON: ReadonlySet<ActErrorCode> = new Set<ActErrorCode>([
   "invalid",
@@ -305,7 +305,9 @@ const WORDED_FOR_A_PERSON: ReadonlySet<ActErrorCode> = new Set<ActErrorCode>([
  * opposite. Every other code whose sentence asks for a wait is one the
  * engine always answers with a `Retry-After`: `draining`
  * (internal/api/drain.go), `starting` (internal/api/boot.go) and
- * `no_active_revision` (httpjson's `NoActiveRevision`).
+ * `no_active_revision` (httpjson's `NoActiveRevision`). `engine_failed` and
+ * `engine_stopped` (internal/api/standin.go) have one too, and their sentences
+ * ask for no wait.
  */
 const WAITLESS_WHERE_STUCK: ReadonlySet<ActErrorCode> = new Set<ActErrorCode>([
   "unavailable",

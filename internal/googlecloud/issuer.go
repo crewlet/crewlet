@@ -3,6 +3,7 @@ package googlecloud
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -54,7 +55,7 @@ func TokenRefusal(err error) (string, bool) {
 	switch {
 	case !ok:
 		return googleauth.Sentence(err), false
-	case api.Status == http.StatusBadRequest && strings.Contains(strings.ToLower(api.Message), "disabled"):
+	case accountDisabled(api):
 		return "Google says the agent's service account is disabled: turn the agent back on from the " +
 			"Google Cloud Agents tab", false
 	case StillGranting(err):
@@ -62,4 +63,39 @@ func TokenRefusal(err error) (string, bool) {
 			"account is missing, or the account is gone; Retry the agent on the Google Cloud Agents tab", false
 	}
 	return "Google refused the agent's token: " + api.Answer(), false
+}
+
+// accountDisabled is Google's answer to a token of an account somebody disabled.
+func accountDisabled(api *googleauth.APIError) bool {
+	return api.Status == http.StatusBadRequest && strings.Contains(strings.ToLower(api.Message), "disabled")
+}
+
+// Withdrawn reports whether err is Google's clear no to a seat's token, by its
+// status and code: from the mint, or from the provisioner's own before it, that
+// the caller may not act as the account, or that the account is gone or disabled
+// (https://cloud.google.com/iam/docs/permission-error-messages,
+// https://cloud.google.com/iam/docs/service-accounts-disable-enable); from the
+// federation, that its provider is gone or disabled, or takes this engine no
+// longer (RFC 8693, section 2.2.2, and RFC 6749, section 5.2, have the codes).
+//
+// NOT ON THE LIST, so no no: an API switched off in the project, which is a 403
+// for another reason, and a sign-in the federation could not check (invalid_grant),
+// which a clock or its own fetch of a key can be at fault for.
+func Withdrawn(err error) bool {
+	api, ok := errors.AsType[*googleauth.APIError](err)
+	if !ok {
+		return false
+	}
+	if st, ok := errors.AsType[*googleauth.StageError](err); ok && st.Stage == googleauth.StageFederation {
+		return (api.Status == http.StatusBadRequest || api.Status == http.StatusUnauthorized) &&
+			(api.Code == "invalid_target" || api.Code == "unauthorized_client")
+	}
+	switch api.Status {
+	case http.StatusForbidden:
+		return api.Code == "PERMISSION_DENIED" &&
+			(len(api.Reasons) == 0 || slices.Contains(api.Reasons, "IAM_PERMISSION_DENIED"))
+	case http.StatusNotFound:
+		return api.Code == "NOT_FOUND"
+	}
+	return accountDisabled(api)
 }

@@ -134,9 +134,16 @@ func leafClientAt(t testing.TB, addr, name string) jetstream.JetStream {
 // between its choosing and its binding.
 func leafMember(t testing.TB) int {
 	t.Helper()
+	return leafMemberAt(t, "")
+}
+
+// leafMemberAt is [leafMember] for a member that tells its leaves to dial
+// advertise, a link a case put in front of its listener.
+func leafMemberAt(t testing.TB, advertise string) int {
+	t.Helper()
 	// A MEMBER THAT SERVES LEAVES PERSISTS, or it is refused.
 	member, err := js.StartServer(t.Context(), js.Config{ServerName: "member",
-		LeafHost: "127.0.0.1", LeafPort: js.AnyPort, StoreDir: brokertest.TempDir(t),
+		LeafHost: "127.0.0.1", LeafPort: js.AnyPort, LeafAdvertise: advertise, StoreDir: brokertest.TempDir(t),
 		StoreMaxBytes: brokertest.StoreMaxBytes, FleetAuth: leafFleetAuth()})
 	if err != nil {
 		t.Fatalf("start a member serving leaves: %v", err)

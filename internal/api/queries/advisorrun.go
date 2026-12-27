@@ -456,7 +456,7 @@ func (s Sources) advisorNotices(ctx context.Context, _ Params) (any, error) {
 // hides none: a finding stands until a run that did read its source closes it.
 func (s Sources) platformNotices(ctx context.Context) (out AdvisorNotices, whole bool) {
 	now := s.clock()
-	fleet, fleetKnown := s.noticedAlarms(ctx)
+	alarms, alarmsKnown := s.noticedAlarms(ctx)
 	held, heldKnown := s.heldConversations(ctx)
 	out.Unread = []string{}
 	var listed []notice.Listed
@@ -474,7 +474,7 @@ func (s Sources) platformNotices(ctx context.Context) (out AdvisorNotices, whole
 		log.WarnContext(ctx, "advisor_findings_unread", "error", err.Error())
 		out.Unread = append(out.Unread, UnreadFindings)
 	}
-	if !fleetKnown && !slices.Contains(out.Unread, advisor.UnreadFleetAlarms) {
+	if !alarmsKnown && !slices.Contains(out.Unread, advisor.UnreadFleetAlarms) {
 		out.Unread = append(out.Unread, advisor.UnreadFleetAlarms)
 	}
 	if !heldKnown {
@@ -492,8 +492,8 @@ func (s Sources) platformNotices(ctx context.Context) (out AdvisorNotices, whole
 	if !redirectsKnown {
 		out.Unread = append(out.Unread, UnreadOAuthGrants)
 	}
-	out.Notices = notice.WithFindings(notice.Read(findings, fleet, held, vendors, redirects, now), listed)
-	return out, err == nil && fleetKnown && heldKnown && vendorsKnown && redirectsKnown
+	out.Notices = notice.WithFindings(notice.Read(findings, alarms, held, vendors, redirects, now), listed)
+	return out, err == nil && alarmsKnown && heldKnown && vendorsKnown && redirectsKnown
 }
 
 // noticeable is every live finding a notice may be raised for: open, and

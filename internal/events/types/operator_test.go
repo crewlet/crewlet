@@ -64,6 +64,25 @@ func TestARuntimeAuditRecordIsItsAuthors(t *testing.T) {
 		actor:   "jane-founder",
 		summary: "jane-founder asked for the damaged repository copies to be repaired: refused (nothing_damaged)",
 	}, {
+		name: "a node told to restart",
+		payload: NewNodeOrdered(NodeOrdered{ActorName: "jane-founder", ActorKind: "human",
+			OperatorID: "session:0f3c", Ordered: "node-b", Action: "restart", Outcome: AuditApplied}),
+		actor:   "jane-founder",
+		summary: "jane-founder told node-b to restart",
+	}, {
+		name: "a node told to restart at once in a mode, whatever the fleet does",
+		payload: NewNodeOrdered(NodeOrdered{ActorName: "jane-founder", ActorKind: "human",
+			OperatorID: "session:0f3c", Ordered: "node-b", Action: "restart", Mode: "seal", Now: true, Force: true,
+			Outcome: AuditUnknown}),
+		actor:   "jane-founder",
+		summary: "jane-founder told node-b to restart in seal mode without waiting for its work, forced: unknown",
+	}, {
+		name: "a drain that was refused",
+		payload: NewNodeOrdered(NodeOrdered{ActorName: "token:ops", ActorKind: "operator",
+			OperatorID: "token:ops", Ordered: "node-b", Action: "drain", Outcome: AuditRefused, Refusal: "nodes_away"}),
+		actor:   "token:ops",
+		summary: "token:ops told node-b to drain: refused (nodes_away)",
+	}, {
 		name: "a credential set on a model, named and never valued",
 		payload: NewModelActed(ModelActed{ActorName: "jane-founder", ActorKind: "human",
 			OperatorID: "session:0f3c", Action: ModelCredential, ProviderKey: "sonnet",
@@ -228,6 +247,9 @@ func TestOnlyARefusedOrFailedCallIsMarkedFailed(t *testing.T) {
 		}
 		if got := NewCodeRepairRequested(CodeRepairRequested{Outcome: o}).Failed; got != want {
 			t.Errorf("a repair of the damaged copies that was %s is failed=%v, want %v", o, got, want)
+		}
+		if got := NewNodeOrdered(NodeOrdered{Outcome: o}).Failed; got != want {
+			t.Errorf("an order to a node that was %s is failed=%v, want %v", o, got, want)
 		}
 		if got := NewRepoConfigTrustActed(RepoConfigTrustActed{Outcome: o}).Failed; got != want {
 			t.Errorf("a repository config trust that was %s is failed=%v, want %v", o, got, want)

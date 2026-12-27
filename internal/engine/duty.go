@@ -234,6 +234,22 @@ func (e *Engine) releaseDuty(ctx context.Context, name string) (bool, error) {
 	return released, nil
 }
 
+// dutyHolder names the node that holds the fleet duty name now, by the store's
+// word ([coord.Lease.Preferred] is a held lease's node), and "" for none. Nil on
+// a node with no coordination store, which shares its duties with nobody.
+func (e *Engine) dutyHolder(name string) func(context.Context) (string, error) {
+	if e.backends == nil || e.backends.Coord == nil {
+		return nil
+	}
+	return func(ctx context.Context) (string, error) {
+		lease, err := e.backends.Coord.Get(ctx, coord.WorkerResource(name))
+		if err != nil || lease == nil {
+			return "", err
+		}
+		return lease.Preferred, nil
+	}
+}
+
 // workerGiveBack is the give-back of the fleet duty [Engine.workerDuty] claims
 // under name, for a holder that DECLINES it while still up ([dutyDecline]),
 // reporting whether this node held it and gave it back. Given back rather

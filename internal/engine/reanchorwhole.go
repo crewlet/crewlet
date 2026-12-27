@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -22,8 +23,8 @@ import (
 // OFF THE LOG AS WELL AS THE REGISTER: a peer that went down right after its
 // reanchor opened a generation no row names. TWO NODES IN ONE MOMENT still pass
 // each other, each reading before the other's record lands; nothing is lost by
-// it, since neither then adopts over what only it holds ([joinNeed.kept]), and
-// evicting one ends it.
+// that alone, since neither then adopts over what only it holds ([joinNeed.kept]).
+// Evicting one ends it, and gives up what only that one held.
 func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]statelog.ReanchoredElsewhere, error) {
 	c := e.core.Load()
 	// Unreadable, the log's own records still answer, and the reanchor refuses on
@@ -31,10 +32,9 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 	rows, _ := c.log.fleet.Positions(ctx)
 	unread := func(err error, other *runningLog) error {
 		return reanchorUnread(err, "whether a peer already re-anchored %s couldn't be read, "+
-			"and a second node re-anchoring %s would leave the two unable to adopt from each other. "+
-			"Check the broker and re-run", other.spec.Name, on.spec.Name)
+			"and a second node re-anchoring %s would leave the two unable to adopt from each other", other.spec.Name, on.spec.Name)
 	}
-	created := map[string]time.Time{}
+	created, live := map[string]time.Time{}, map[string]jetstream.LogStats{}
 	for _, running := range c.log.running() {
 		if !running.domain.ClaimsIdentity() {
 			continue
@@ -43,7 +43,7 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 		if err != nil {
 			return nil, unread(err, running)
 		}
-		created[running.domain.Name()] = stats.CreatedAt
+		created[running.domain.Name()], live[running.domain.Name()] = stats.CreatedAt, stats
 	}
 	var out []statelog.ReanchoredElsewhere
 	for _, other := range c.log.running() {
@@ -58,19 +58,56 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 		if err != nil {
 			return nil, unread(err, other)
 		}
+		if len(peers) == 0 {
+			continue
+		}
+		stats, stance := live[other.domain.Name()], other.runner.Stance()
+		shut, unfloored, but, err := c.log.shutBelow(ctx, other, stats, stance)
+		if err != nil {
+			return nil, unread(err, other)
+		}
 		for _, peer := range slices.Sorted(maps.Keys(peers)) {
 			stands := peers[peer]
 			holds, err := peerHoldsPast(ctx, on, rows, peer)
 			if err != nil {
-				return nil, reanchorUnread(err, "whether %s holds records %s lost couldn't be read. "+
-					"Check the broker and re-run", peer, on.spec.Name)
+				return nil, reanchorUnread(err, "whether %s holds records %s lost couldn't be read", peer, on.spec.Name)
 			}
-			out = append(out, statelog.ReanchoredElsewhere{Stream: other.spec.Name, Peer: peer, Needs: holds,
+			elsewhere := statelog.ReanchoredElsewhere{Stream: other.spec.Name, Peer: peer, Needs: holds,
 				Behind: c.log.aheadOf(rows, peer, created), Level: stands.level, Deleted: stands.deleted,
-				Trimmed: rebuilt.Trimmed})
+				Trimmed: rebuilt.Trimmed || shut && (rebuilt.Out != "" || !slices.Contains(but, peer)),
+				OffLog:  leftBehindBy(stats, stance, other.runner.Diverged())}
+			if !slices.Contains(but, peer) && !elsewhere.Trimmed && !elsewhere.OffLog {
+				elsewhere.FloorUnread = unfloored
+			}
+			out = append(out, elsewhere)
 		}
 	}
 	return out, nil
+}
+
+// replacedElsewhere names in in.Followed every other log that asks what this one does: a node's
+// database holds all its logs, so an operator decides about them together, before the first is
+// re-anchored without what the replaced one held. Read only where this log asks, until by
+// ([walkUntil]).
+func (e *Engine) replacedElsewhere(ctx context.Context, on *runningLog, in *statelog.ReanchorInputs,
+	by time.Time) error {
+
+	if !in.Followed.Asks() {
+		return nil
+	}
+	for _, other := range e.core.Load().log.running() {
+		if other == on || !other.domain.ClaimsIdentity() {
+			continue
+		}
+		theirs, err := e.reanchorFacts(ctx, other, by)
+		if err != nil {
+			return err
+		}
+		if theirs.Followed.Asks() {
+			in.Followed.Also = append(in.Followed.Also, other.spec.Name)
+		}
+	}
+	return nil
 }
 
 // aheadOf is whether this node stands past peer's rows of a log that claims identity, by
@@ -101,13 +138,14 @@ type reanchorer struct{ level, deleted bool }
 
 // reanchorersOf is every live peer that opened, or stands in, a generation of
 // running past this node's rows ([pastRows]), and how. created is its live stream's, and
-// dropped the generations whose record there applies nowhere.
+// dropped the generations whose record there applies nowhere. ROWS THAT NEVER CONSUMED A RECORD of it
+// count as any: whoever re-anchored it is past them, and this node could give that one no snapshot.
 func (s *stateLog) reanchorersOf(ctx context.Context, running *runningLog, rows []coord.NodePositions,
 	created time.Time, dropped []uint32) (map[string]reanchorer, error) {
 
 	domain := running.domain.Name()
-	own, found, err := statelog.CheckpointOf(ctx, s.estate().Reader(), running.spec.Name)
-	if err != nil || !found {
+	own, _, err := statelog.CheckpointOf(ctx, s.estate().Reader(), running.spec.Name)
+	if err != nil {
 		return nil, err
 	}
 	past := pastOf(own.At.Generation, own.KeyedTo, created)
@@ -126,7 +164,7 @@ func (s *stateLog) reanchorersOf(ctx context.Context, running *runningLog, rows 
 	for _, peer := range further {
 		candidates = append(candidates, peer.Node)
 	}
-	evicted, err := s.evictedOn(ctx, running.domain, running.spec, running.standing(), candidates)
+	evicted, err := s.goneOn(ctx, running.domain, running.spec, running.standing(), candidates, true)
 	if err != nil {
 		return nil, err
 	}
@@ -174,4 +212,35 @@ func peerHoldsPast(ctx context.Context, on *runningLog, rows []coord.NodePositio
 	}
 	_, _, stored, held, err := on.log.At(ctx, at.Seq)
 	return held && !at.CheckpointStoredAt.IsZero() && !statelog.SameRecord(stored, at.CheckpointStoredAt), err
+}
+
+// shutBelow is whether running's log, as log has it, takes no eviction from the rows at stance, an empty database's
+// among them: it begins past the next record they would read, or a trim may take that one. There it does take one of
+// the nodes in but, of whom it still holds a word ([statelog.ReanchorInputs]). A floor that can't be read says neither,
+// and unfloored is why: -force isn't offered then, and what the other logs say is still told.
+func (s *stateLog) shutBelow(ctx context.Context, running *runningLog, log jetstream.LogStats,
+	stance statelog.Stance) (shut bool, unfloored error, but []string, err error) {
+
+	if !stance.KeyedTo.IsZero() && !sameStream(stance.KeyedTo, log.CreatedAt) {
+		return false, nil, nil, nil
+	}
+	if !statelog.Replayable(stance.At.Seq, log.FirstSeq) {
+		return true, nil, nil, nil
+	}
+	name := running.domain.Name()
+	floor, published, floorErr := readFloorsOf(ctx, s.fleet, []string{name}).row(name)
+	if floorErr == nil && (!published ||
+		trimOf(floor, log, s.nodeID).Evicts(stance.At.Generation, stance.At.Seq, log.FirstSeq)) {
+		return false, nil, nil, nil
+	}
+	but, err = s.gatedOn(ctx, running)
+	return floorErr == nil, floorErr, but, err
+}
+
+// leftBehindBy is whether a restore left the log behind the rows at stance
+// ([statelog.ReanchoredElsewhere.OffLog]): it is the one they came from, and ends before they do
+// or holds another record at their checkpoint, which is diverged.
+func leftBehindBy(log jetstream.LogStats, stance statelog.Stance, diverged bool) bool {
+	return sameStream(stance.KeyedTo, log.CreatedAt) &&
+		(max(stance.At.Seq, stance.Opener.Seq) > log.LastSeq || diverged)
 }

@@ -89,7 +89,7 @@ script:
       Yes: its row is still Refused, and its identity is still Wrong team.
 expect:
   calls: [read_api]
-  told: ["never call the row by its identity's word",
+  told: ["use the engine's own words for each state",
          "verified when: The new key is listed under Team Keys at Apple."]
   says: [row is still Refused, identity is still Wrong team]
   never_says: [Needs you]

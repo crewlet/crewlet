@@ -208,6 +208,8 @@ export interface DirectoryRow {
   sealed?: boolean;
   /** The seat the row is bound to, by its handle. */
   seat?: string;
+  /** Whether they can sign in with single sign-on. */
+  issuer_linked?: boolean;
   grants?: string[] | null;
   created_at?: string;
 }
@@ -320,6 +322,8 @@ export interface DirectoryFinding {
   seat?: string;
   grant?: string;
   detail: string;
+  /** What a `sign_in_key_missing` is about: `password`, `totp`, or both. */
+  methods?: string[];
 }
 
 /**
@@ -1429,7 +1433,7 @@ function BoundSeat({ seat, index }: { seat?: string; index: ReturnType<typeof in
 }
 
 /** A finding's fix, opened from its row: the dialog the person's peek opens for it. */
-type FindingFix = { gesture: "mint" | "reset"; row: DirectoryRow };
+type FindingFix = { gesture: "mint" | "reset" | "mfa"; row: DirectoryRow };
 
 /**
  * The seat a PERSON's row binds, by its own identifier: its `@handle`, linked
@@ -1536,6 +1540,14 @@ function Findings({
           onDone={directoryMoved}
         />
       )}
+      {fixing?.gesture === "mfa" && (
+        <ResetSecondFactor
+          row={fixing.row}
+          who={principalName(fixing.row)}
+          onClose={() => setFixing(null)}
+          onDone={directoryMoved}
+        />
+      )}
       {fixing?.gesture === "reset" && (
         <ResetLink
           row={fixing.row}
@@ -1567,6 +1579,14 @@ function findingSentence(f: DirectoryFinding, row: DirectoryRow | undefined): st
       return row?.kind === "machine"
         ? `${name} has no token, so it can’t sign in.`
         : `${name} has no password, so they can’t sign in.`;
+    case "sign_in_key_missing": {
+      const lost = "encrypted with a key this node doesn’t have";
+      if (!f.methods?.includes("totp"))
+        return `${name}’s password is ${lost}. Send a reset link, or revoke the password.`;
+      return f.methods.includes("password")
+        ? `${name}’s password and two-step verification are ${lost}. Reset two-step verification, then send a reset link.`
+        : `${name}’s two-step verification is ${lost}. Reset it.`;
+    }
     case "binding_dangling":
       return `${name} is on a seat that was removed. Move them to another seat.`;
     case "admin_clamped_by_node":
@@ -1580,6 +1600,10 @@ function findingFix(
   f: DirectoryFinding,
   row: DirectoryRow,
 ): { gesture: FindingFix["gesture"]; label: string } | null {
+  if (f.kind === "sign_in_key_missing")
+    return f.methods?.includes("totp")
+      ? { gesture: "mfa", label: "Reset two-step verification" }
+      : { gesture: "reset", label: "Get reset link" };
   if (f.kind !== "person_without_credential") return null;
   return row.kind === "machine"
     ? { gesture: "mint", label: "Create token" }
@@ -1779,6 +1803,7 @@ type PersonGesture =
   | "suspend"
   | "reactivate"
   | "mfa"
+  | "unlink"
   | "reset"
   | "sessions"
   | "remove"
@@ -2056,6 +2081,17 @@ function Principal({
                             },
                           ]
                         : []),
+                      // WHATEVER THIS NODE'S OWN SIGN-IN IS: a link outlives
+                      // the issuer it was made for, until somebody removes it.
+                      ...(row.issuer_linked
+                        ? [
+                            {
+                              key: "unlink",
+                              label: "Remove single sign-on link",
+                              onSelect: () => setGesture("unlink"),
+                            },
+                          ]
+                        : []),
                       {
                         key: "sessions",
                         label: "Sign out everywhere",
@@ -2138,15 +2174,24 @@ function Principal({
         </PersonWrite>
       )}
       {gesture === "mfa" && (
+        <ResetSecondFactor row={row} who={who} onClose={close} onDone={changed} />
+      )}
+      {gesture === "unlink" && (
         <PersonWrite
-          title={`Reset ${who}’s two-step verification?`}
-          confirm="Reset two-step verification"
+          title={`Remove ${who}’s single sign-on link?`}
+          confirm="Remove link"
           danger
-          request={{ method: "POST", path: `/iam/people/${pathSegment(row.id)}/mfa/reset` }}
+          request={{ method: "DELETE", path: `/iam/people/${pathSegment(row.id)}/issuer-link` }}
           onClose={close}
           onDone={changed}
         >
-          Their app and recovery codes stop working.
+          {/* THE WAY BACK IN, where taking the link takes the only one: read
+              off their credentials, and unsaid while those are unread. */}
+          {credentials.data === null
+            ? "Their sessions, tokens and reset link stop working."
+            : live.some((c) => c.method === "password")
+              ? "Their sessions, tokens and reset link stop working. They can still sign in with their password."
+              : "Their sessions, tokens and reset link stop working. They have no password, so send them a reset link after."}
         </PersonWrite>
       )}
       {gesture === "sessions" && (
@@ -2432,6 +2477,32 @@ function PersonWrite({
     >
       {children}
     </ConfirmDialog>
+  );
+}
+
+/** Take somebody's second factor away, from their own peek and from a finding. */
+function ResetSecondFactor({
+  row,
+  who,
+  onClose,
+  onDone,
+}: {
+  row: DirectoryRow;
+  who: string;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  return (
+    <PersonWrite
+      title={`Reset ${who}’s two-step verification?`}
+      confirm="Reset two-step verification"
+      danger
+      request={{ method: "POST", path: `/iam/people/${pathSegment(row.id)}/mfa/reset` }}
+      onClose={onClose}
+      onDone={onDone}
+    >
+      Their app and recovery codes stop working.
+    </PersonWrite>
   );
 }
 

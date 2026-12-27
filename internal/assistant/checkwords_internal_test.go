@@ -7,6 +7,8 @@ import (
 	"unicode"
 
 	"github.com/crewlet/crewlet/internal/check"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 // stubReader answers every route with one body.
@@ -131,6 +133,36 @@ func TestAPlansCheckIsSaidInWordsBuiltFromItsFields(t *testing.T) {
 			Field: field[1]}
 		if got := probed.Reading(spec); got != want {
 			t.Errorf("%v reads %q, want %q", field, got, want)
+		}
+	}
+}
+
+// A CONNECTION TO A MODULE IS A NAME THE ENGINE KNOWS, said as the company calls
+// it, and one the company does not have is quoted like any word of the model's.
+func TestAChecksWordsNameTheCompanysConnections(t *testing.T) {
+	t.Parallel()
+	c, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed +
+		"integrations:\n  desk_eu: {module: desk}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Desk}); err != nil {
+		t.Fatal(err)
+	}
+	words := planWords{seat: func(string) string { return "SRE" }, company: c,
+		probes: check.Probes{{Integration: "desk_eu", Name: "ticket", Fields: []string{"state"}}}}
+	for name, called := range map[string]string{"desk_eu": "Acme Desk (desk_eu)", "desk": "“desk”"} {
+		row := check.Spec{Kind: check.KindEngineRead, Field: "/status",
+			Route: "GET /setup/integrations/{kind}/access/seats/{handle}/{lane}",
+			Path:  map[string]string{"kind": name, "handle": "sre", "lane": name}}
+		if got, want := words.Reading(row), "SRE's "+called+" row"; got != want {
+			t.Errorf("a row at %s reads %q, want %q", name, got, want)
+		}
+		// A field its check declares goes by its word, and any other quoted.
+		field := map[string]string{"desk_eu": "state", "desk": "“state”"}[name]
+		probe := check.Spec{Kind: check.KindVendorProbe, Integration: name, Probe: "ticket", Field: "state"}
+		if got, want := words.Reading(probe), called+"'s "+field; got != want {
+			t.Errorf("a probe of %s reads %q, want %q", name, got, want)
 		}
 	}
 }

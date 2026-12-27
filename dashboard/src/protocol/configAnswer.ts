@@ -85,18 +85,7 @@ export type ConfigRefusal =
       /** The revision the engine holds instead, where it named one. */
       readonly currentRevisionId: string | null;
     }
-  /**
-   * `503 draining`: the drain gate refused it BEFORE the handler ran, so
-   * nothing was stored. One of the two 5xx that are certain.
-   */
-  | { readonly kind: "draining"; readonly detail: string }
-  /**
-   * `503 starting`: the node had not started serving, and its listener
-   * refused the write before anything read it, so nothing was stored. The
-   * other certain 5xx — and the opposite remedy to a drain's: this node is
-   * about to serve, so the same write sent again in a moment is right.
-   */
-  | { readonly kind: "starting"; readonly detail: string }
+  | ConfigNotServing
   /**
    * A `503` that stored nothing, for a condition of the node that waiting
    * clears (it carried a `Retry-After`): who holds the human seats a write
@@ -157,6 +146,31 @@ export function isUnsealedRefusal(refusal: {
     (refusal.code === "unsealed_revision" || refusal.code === "unsealed_fleet_revision")
   );
 }
+
+/**
+ * A `503` of a node that serves no write now, refused BEFORE anything read the
+ * request, so nothing was stored: the 5xx that are certain. The kind is the
+ * code, and each has a remedy of its own:
+ *
+ *  - `draining`: it is going away. Another node takes the same write;
+ *  - `starting`: it is about to serve. The same write sent again in a moment
+ *    is right;
+ *  - `engine_failed`: its engine can't run, and is started again by itself;
+ *  - `engine_stopped`: somebody stopped it, and has to start it again.
+ */
+export interface ConfigNotServing {
+  readonly kind: "draining" | "starting" | "engine_failed" | "engine_stopped";
+  readonly detail: string;
+}
+
+const NOT_SERVING: ReadonlySet<string> = new Set<ConfigNotServing["kind"]>([
+  "draining",
+  "starting",
+  "engine_failed",
+  "engine_stopped",
+]);
+
+const isNotServing = (code: string): code is ConfigNotServing["kind"] => NOT_SERVING.has(code);
 
 /**
  * An answer that does not say whether a write landed: never answered, or a
@@ -225,6 +239,26 @@ export function unsettledSentence(refusal: ConfigUnsettled): string {
   const detail = refusal.detail.trim();
   if (detail === "") return `The engine failed with status ${refusal.status}.`;
   return `The engine failed: ${/[.!?]$/.test(detail) ? detail : `${detail}.`}`;
+}
+
+/**
+ * What a write a node refused while it serves none says: that nothing was
+ * stored, and why. The `detail` of one whose engine is down is left out: it tells
+ * whoever built the request how to read the reason, or to start it, which no
+ * session can.
+ */
+export function notServingSentence(refusal: ConfigNotServing): string {
+  const because = refusal.detail ? `: ${refusal.detail}` : ".";
+  switch (refusal.kind) {
+    case "draining":
+      return `This node is draining and stored nothing${because}`;
+    case "starting":
+      return `This node is still starting and stored nothing${because}`;
+    case "engine_failed":
+      return "This node’s engine can’t run, so nothing was stored. It is started again by itself.";
+    case "engine_stopped":
+      return "This node was stopped, so nothing was stored. It stays so until somebody starts it.";
+  }
 }
 
 /**
@@ -428,13 +462,10 @@ export function classifyConfigRefusal(answer: ConfigAnswer): ConfigRefusal {
     };
   }
   const detail = said;
-  // THE TWO CERTAIN 5xx, each refused before the handler ran: a draining
-  // node's gate, and a starting node's listener, which answers every route
-  // `503 starting` until the node hands it its own surface. Read as
-  // unreachable, a save that met a restarting node was settled as one that
-  // might have landed, for a write nothing ever read.
-  if (answer.status === 503 && code === "draining") return { kind: "draining", detail };
-  if (answer.status === 503 && code === "starting") return { kind: "starting", detail };
+  // THE CERTAIN 5xx ([ConfigNotServing]). Read as unreachable, a save that met
+  // a restarting node was settled as one that might have landed, for a write
+  // nothing ever read.
+  if (answer.status === 503 && isNotServing(code)) return { kind: code, detail };
   if (answer.status >= 500) {
     // A WRITE THAT STORED ITS REVISION and got no answer to its activation
     // says which revision, and on which node: what a screen needs to tell a
@@ -514,6 +545,10 @@ export function refusedSentence(entry: Record<string, unknown>): string {
     // units you lead") would be false of a seat in the lead's own team.
     case "widens":
       return `${subject}: ${value} would lift or loosen a limit on an MCP server, which a lead may only narrow, so changing it ${grant}.`;
+    // AN AGENT'S ACCESS RAISED AT AN INTEGRATION: the engine says what would be
+    // raised there in words (`detail`), since only it knows a vendor's levels.
+    case "raises":
+      return `${subject}: ${text(entry.detail) || `${value} would be raised`}. Turning an integration on for an agent, or raising what it may do there, ${grant}, on the integration's Agents tab.`;
     case "self":
       return `${subject}'s own lead and place decide who may change it, so changing them ${grant}.`;
     // A REFERENCE AT THE ROOT names a root seat or nothing at all: the engine

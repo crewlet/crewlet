@@ -108,6 +108,10 @@ type Backends struct {
 	// verdict ([jetstream.Queue.ProveDataPath]), which a hold of the KV
 	// lease store waits on (ADR-0173). Nil on backends a caller lent.
 	carrier func() func() error
+	// dataWrites and leaseWrites have a client's acknowledged writes prove the link they
+	// crossed ([jetstream.Queue.DataWrites], [jetstream.Queue.LeaseWrites]).
+	dataWrites  func(natsjs.JetStream) jetstream.DataWriter
+	leaseWrites func(natsjs.JetStream) jetstream.LeaseWriter
 
 	// api is the JetStream API this node's broker is addressed in.
 	api jsapi.API
@@ -205,7 +209,7 @@ func (b *Backends) Conn() *nats.Conn { return b.conn }
 // depends on the one before:
 //
 //  1. QUEUE: consumers release unacked messages instead of leaving a peer
-//     to wait out the ack timeout (untested: only the fleet suite could).
+//     to wait out the ack timeout.
 //  2. The LEASE and COORDINATION connections, after the queue and the lease
 //     store's gate view: a node that released its broker while holding
 //     leases looks alive and its seats stay unclaimable for a full TTL.
@@ -254,7 +258,7 @@ func (b *Backends) Close(ctx context.Context) {
 // connection reads as closed, its owner's close included, with no handler
 // coming ([jetstream.Queue.LostDuring]).
 func (b *Backends) abandon(ctx context.Context, err error) error {
-	err = lostDuring(b.Queue, err)
+	err = refusedDuring(ctx, b.Queue, lostDuring(b.Queue, err))
 	b.Close(ctx)
 	return err
 }
@@ -408,6 +412,7 @@ func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, o
 		return nil, err
 	}
 	nodeID := cfg.ServerName
+	cfg.Process = queue.Resolve(opts...).Process
 	// THE SAME RESOLVED ID NAMES WHAT THIS NODE PUBLISHES. Every event
 	// leaves carrying it as its origin (queue.WithNode), because the event
 	// store is written inline on the publishing node and a reader holding
@@ -439,9 +444,10 @@ func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, o
 	if err != nil {
 		return nil, out.abandon(ctx, fmt.Errorf("engine: lease connection: %w", err))
 	}
-	if err = attachCoordination(ctx, b, out, js, leases); err != nil {
+	if err = attachCoordination(ctx, b, out, out.dataWrites(js), out.leaseWrites(leases)); err != nil {
 		return nil, out.abandon(ctx, err)
 	}
+	clearLeftConsumers(ctx, out.Coord, js, nodeID)
 	if err = openObjects(ctx, b, out, js, rec); err != nil {
 		return nil, out.abandon(ctx, err)
 	}
@@ -454,6 +460,16 @@ func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, o
 // ([OpenFleetStore]) both start from — two readings would be two brokers that
 // disagree about a setting, the server's name above all.
 func streamConfig(ctx context.Context, b *config.Bootstrap) (jetstream.Config, error) {
+	cfg, err := brokerOf(b)
+	if err == nil {
+		cfg.StoreMaxBytes = brokerLimit(ctx, b)
+	}
+	return cfg, err
+}
+
+// brokerOf is [streamConfig] less the member's store limit, whose reading measures the
+// node's disk: all that a guest of the fleet's broker takes ([jetstream.OpenGuest]).
+func brokerOf(b *config.Bootstrap) (jetstream.Config, error) {
 	// THROUGH THE RESOLVER, never the raw field. `node.id` is only one of
 	// the three places a node's name comes from — the file, then
 	// CREWLET_NODE_ID, then the default — and the raw field is empty for
@@ -489,7 +505,6 @@ func streamConfig(ctx context.Context, b *config.Bootstrap) (jetstream.Config, e
 	cfg := jetstream.Config{
 		URL:              b.Stream.URL,
 		StoreDir:         b.Stream.StoreDir,
-		StoreMaxBytes:    brokerLimit(ctx, b),
 		ClusterName:      b.Stream.Cluster.Name,
 		ClusterURLs:      b.Stream.Cluster.Peers,
 		ClusterPort:      b.Stream.Cluster.Port,
@@ -805,7 +820,7 @@ func openStream(ctx context.Context, b *config.Bootstrap, cfg jetstream.Config,
 		// owns this connection, so Close must not close it a second time
 		// underneath the client that is still shutting down.
 		out := &Backends{Queue: q, link: meterOf(q), window: q.LinkWindow(),
-			carrier: q.ProveDataPath}
+			carrier: q.ProveDataPath, dataWrites: q.DataWrites, leaseWrites: q.LeaseWrites}
 		if err := dialLeases(ctx, q, out); err != nil {
 			return nil, nil, err
 		}
@@ -826,7 +841,7 @@ func openStream(ctx context.Context, b *config.Bootstrap, cfg jetstream.Config,
 	q.OnFeedRestart(countFeedRestarts(rec))
 	out := &Backends{Queue: q, stopServer: server.Shutdown, broker: server,
 		death: server.Death(), link: meterOf(q), window: q.LinkWindow(),
-		carrier: q.ProveDataPath}
+		carrier: q.ProveDataPath, dataWrites: q.DataWrites, leaseWrites: q.LeaseWrites}
 	// WATCHED, through the queue: the fleet store and every lease read ride
 	// it, so NATS closing it for good is the node's loss exactly
 	// as the queue's own connection closing is, and the queue reports both
@@ -916,7 +931,7 @@ func countFeedRestarts(rec *metrics.Recorder) func(jetstream.FeedRestart) {
 // (an executor row's owner_epoch), so a single node mints from the persistent
 // counter a fleet does (coord/kv.Epochs).
 func attachCoordination(ctx context.Context, b *config.Bootstrap, out *Backends,
-	js, leases natsjs.JetStream) error {
+	js jetstream.DataWriter, leases jetstream.LeaseWriter) error {
 	// ONE CEILING OVER THE WHOLE BRING-UP, because this is where the
 	// sequence actually is: every replicated bucket of both coordination
 	// stores, across two calls, each of which would otherwise discover a
@@ -1074,7 +1089,11 @@ func floorSeatEpochs(ctx context.Context, epochs *kv.Epochs, fleet coord.Fleet, 
 	// node's own clock, as [Engine.FleetTime]'s is until one does; and reading
 	// the epochs judges no hold.
 	unmeasured := func() fleettime.Clock { return fleettime.New(time.Now, nil) }
-	floors, err := sandbox.NewCoordStore(fleet, unmeasured).OwnerEpochs(ctx)
+	// AN ELECTION IS WAITED OUT, in the bring-up's one ceiling: the listing itself gives
+	// one up at its own bound, and a node that ended on it met the next one it brought
+	// about by starting again.
+	floors, err := jsprovision.ThroughElection(ctx, "sandbox runs",
+		sandbox.NewCoordStore(fleet, unmeasured).OwnerEpochs)
 	if err != nil {
 		return fmt.Errorf("engine: coordination: list the sandbox runs to floor each "+
 			"seat's fencing epoch above them (the sandbox runs bucket, %s, must be "+

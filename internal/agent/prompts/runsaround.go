@@ -108,25 +108,26 @@ type RunsMeet struct{ Offered, Colleagues bool }
 
 // RunsAround is the section of a launch's brief listing the runs in flight
 // around it, one line each in `list_runs`'s form, under b, with one line on
-// when to use the tools, a meet with the runs meet reaches among them: "" for
-// none, so a run alone is told nothing.
+// when to use the tools, a meet with the runs meet reaches among them, and that
+// one of the seat's own can take this run's work over: "" for none, so a run
+// alone is told nothing.
 func RunsAround(runs []RunAround, b provenance.Boundary, meet RunsMeet) string {
 	if len(runs) == 0 {
 		return ""
 	}
 	var w strings.Builder
 	w.WriteString(runsAroundHeader + "\n")
-	w.WriteString("Other runs are working while this one does: your seat's, and other seats' on the same work, " +
-		"or on a work item or conversation that this run or the other filed or wrote. " +
-		"Before you start, check whether one works on the " +
-		"same work item, branch or conversation as you: then call `" + toolname.ListRuns + "` to see where it " +
-		"stands, or `" + toolname.WaitForRun + "` to park until it finishes rather than duplicate or collide " +
-		"with its work. " +
-		"A run on unrelated work is unrelated: leave it be.")
+	w.WriteString("Before you start, check whether one of these works on the same work item, branch or " +
+		"conversation as you. `" + toolname.ListRuns + "` says where it stands, and `" + toolname.WaitForRun +
+		"` parks you until it finishes, rather than duplicate or collide with its work. Leave the others be.")
 	w.WriteString(meetAround(runs, meet))
+	if slices.ContainsFunc(runs, func(r RunAround) bool { return r.OwnSeat }) {
+		w.WriteString(" A run of your own seat can take over what this run was asked: `" + toolname.SubmitWork +
+			"` with `handed_over` gives it to that run and ends this one.")
+	}
 	if slices.ContainsFunc(runs, func(r RunAround) bool { return r.Whole() && !r.SameRequester }) {
-		w.WriteString(" You are shown your own seat's runs whole, whoever asked for each: what of one to pass on " +
-			"to whom is yours to judge.")
+		w.WriteString(" Your own seat's are shown whole, whoever asked for each: what to pass on to whom is yours " +
+			"to judge.")
 	}
 	w.WriteString("\n")
 	for _, r := range runs {
@@ -147,18 +148,19 @@ func meetAround(runs []RunAround, meet RunsMeet) string {
 	}
 	own := slices.ContainsFunc(runs, func(r RunAround) bool { return r.OwnSeat })
 	other := meet.Colleagues && slices.ContainsFunc(runs, func(r RunAround) bool { return !r.OwnSeat })
-	call, talk := "`"+toolname.CallMeet+"`", ", where both of you talk without ending your turns."
+	var with string
 	switch {
 	case own && other:
-		return " To work something out with one of these runs, meet it: " + call + " with its seat's handle, " +
-			"or with its turn id in `runs` for your own seat's" + talk
+		with = "its seat's handle, or its turn id in `runs` for your own seat's"
 	case other:
-		return " To work something out with one of these runs, meet it: " + call + " with its seat's handle" + talk
+		with = "its seat's handle"
 	case own:
-		return " To work something out with one of your own seat's runs, meet it: " + call +
-			" with its turn id in `runs`" + talk
+		with = "its turn id in `runs`"
+	default:
+		return ""
 	}
-	return ""
+	return " To work something out with one, meet it live, neither of you ending your turn: `" +
+		toolname.CallMeet + "` with " + with + "."
 }
 
 // RunLine is one run as [RunsAround] lists it, under b: its turn and seat,

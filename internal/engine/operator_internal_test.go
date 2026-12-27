@@ -51,8 +51,8 @@ func (peerRooms) Readable(_ context.Context, viewer string,
 
 func (peerRooms) At() statelog.Position { return statelog.Position{} }
 
-func (peerRooms) SearchMessages(_ context.Context, q search.ChatQuery) ([]search.ChatHit, error) {
-	return []search.ChatHit{{ChannelID: q.Channels[0], Snippet: q.Text}}, nil
+func (peerRooms) SearchMessages(_ context.Context, q search.ChatQuery) (search.ChatFound, error) {
+	return search.ChatFound{Hits: []search.ChatHit{{ChannelID: q.Channels[0], Snippet: q.Text}}}, nil
 }
 
 func (peerRooms) Ready(context.Context) (bool, error) { return true, nil }

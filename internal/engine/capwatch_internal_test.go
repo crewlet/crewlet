@@ -23,10 +23,20 @@ func TestACappedRunIsWatchedFromTheMomentItsTurnParks(t *testing.T) {
 	t.Parallel()
 	e, _ := starting(t, refusingModels(t))
 	rig := rigRuns(t, e, nil)
+	// THE ROW THE LAUNCH WOULD HAVE OPENED, capped at 3, which the stub opens
+	// none of.
+	rt := e.sandbox.Load()
+	opened, err := rt.pending.BeginLaunch(t.Context(), sandbox.PendingRun{
+		TurnID: "run-code", AgentHandle: "swe", Role: "SWE", Harness: "claude-code", LaunchNode: e.id,
+		Launch: sandbox.LaunchRecord{TurnCap: 3},
+	}, sandbox.Fence{})
+	if err != nil {
+		t.Fatalf("BeginLaunch: %v", err)
+	}
 	company := e.Company()
 	seat := company.Org.AgentSeatByHandle("swe")
 	r, err := company.RunnerFor(t.Context(), "swe", nil, RunnerInput{Fleet: fleettime.New(nil, nil),
-		Reply: turn.NoReply(), Launcher: launcherStub{}, Sessions: e.sessions,
+		Reply: turn.NoReply(), Launcher: launcherStub{job: opened.LaunchID}, Sessions: e.sessions,
 		Turn: runner.Turn{RunID: "run-code", Context: &turnctx.Turn{RunID: "run-code", Seat: seat,
 			Org: company.Org}},
 	})
@@ -38,7 +48,6 @@ func TestACappedRunIsWatchedFromTheMomentItsTurnParks(t *testing.T) {
 	if err != nil || !res.Suspended {
 		t.Fatalf("turn.Run = %+v, %v; the turn did not park", res, err)
 	}
-	rt := e.sandbox.Load()
 	waiter, err := sandbox.NewWaiter(e.sandboxWaiterOptions(rt, time.Hour))
 	if err != nil {
 		t.Fatalf("NewWaiter: %v", err)
@@ -46,8 +55,7 @@ func TestACappedRunIsWatchedFromTheMomentItsTurnParks(t *testing.T) {
 	if !e.sandboxWaiter.CompareAndSwap(nil, waiter) {
 		t.Fatal("the premise: the engine already runs a waiter of its own")
 	}
-	// THE ROW AND THE BOX THE LAUNCH WOULD HAVE OPENED, capped at 3, which the
-	// stub opened none of.
+	// AND THE BOX IT WOULD HAVE STARTED.
 	provider, err := rt.coordinator.Manager().Provider(sandbox.Direct)
 	if err != nil {
 		t.Fatalf("Provider: %v", err)
@@ -55,12 +63,6 @@ func TestACappedRunIsWatchedFromTheMomentItsTurnParks(t *testing.T) {
 	box, err := provider.Create(t.Context(), sandbox.Spec{})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
-	}
-	if _, err := rt.pending.BeginLaunch(t.Context(), sandbox.PendingRun{
-		TurnID: "run-code", AgentHandle: "swe", Role: "SWE", Harness: "claude-code", LaunchNode: e.id,
-		Launch: sandbox.LaunchRecord{TurnCap: 3},
-	}, sandbox.Fence{}); err != nil {
-		t.Fatalf("BeginLaunch: %v", err)
 	}
 	if err := rt.pending.AttachSandbox(t.Context(), "run-code", sandbox.BoxRef{
 		SandboxID: box.ID(), CommandID: "cmd-1", Harness: "claude-code",

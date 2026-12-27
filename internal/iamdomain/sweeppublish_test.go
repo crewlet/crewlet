@@ -603,10 +603,11 @@ func plantInvite(t *testing.T, db store.ReplicatedHandle, id string, redeemed, e
 func (r *writeRig) openSession(person string, expires time.Time) string {
 	r.t.Helper()
 	lineage := uuid.Must(uuid.NewV7()).String()
+	proof := r.proved(person)
 	if err := r.during(func() error {
 		_, err := r.writer.OpenSession(r.t.Context(), iamdomain.SessionStart{
 			Lineage: lineage, Person: person, AbsoluteExpiresAt: fleettime.StoredDeadline(expires),
-			OpID: "session:" + lineage,
+			OpID: "session:" + lineage, Proof: proof,
 		})
 		return err
 	}); err != nil {

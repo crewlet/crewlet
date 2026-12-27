@@ -4,7 +4,7 @@
 - **Authority:** `internal/httpx`
 - **Enforced-by:**
   - `internal/httpx.TestNoClientSitsOnTheProcessGlobalPool`
-  - `internal/queue/topics.TestNoPackageBuildsASubjectByHand`
+  - `internal/brokergate.TestNoPackageBuildsASubjectByHand`
   - `internal/schedule.TestOnlyOneClockReadsTheWallTime`
   - `internal/queue/jetstream.TestOnlyOnePlaceWritesARunningStreamsConfiguration`
   - `internal/agent/runner.TestTheReviewSchemaOffersExactlyWhatTheDecoderAccepts`

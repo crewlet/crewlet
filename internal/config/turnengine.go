@@ -43,7 +43,7 @@ type TurnEngine struct {
 	//
 	// A POINTER, because the store decodes a revision onto the defaults and
 	// an encoder drops a zero int: an explicit 0 would come back the default.
-	ExecutorMinBudgetTokens *int `yaml:"executor_min_budget_tokens,omitempty" json:"executor_min_budget_tokens,omitempty" js:"min=0" desc:"Fixed part of an executor launch's budget floor, counted beside the launch's brief: below the two, the launch is refused and the seat parked (default 66300; 0 = no floor for a launch whose session context is unknown)."`
+	ExecutorMinBudgetTokens *int `yaml:"executor_min_budget_tokens,omitempty" json:"executor_min_budget_tokens,omitempty" js:"min=0" desc:"Fixed part of an executor launch's budget floor, counted beside the launch's brief: below the two, the launch is refused and the seat parked (default 55000; 0 = no floor for a launch whose session context is unknown)."`
 
 	// ConversationSession is how a seat's executor sessions are kept and
 	// continued across a conversation's turns. It is nested here rather
@@ -60,14 +60,14 @@ const (
 	// cover the FIRST REQUEST of a run, which the launch cannot shrink: the
 	// harness's own prompt and tools, the seat's bridged tools and standing
 	// instructions. For a minimal seat beside a colleague, offered the meet
-	// tools, that is at most about 65.2k tokens (o200k), on Muse Code; the
-	// meet tools, then a2a_ask's removal, moved the floor from 65000, keeping
-	// its headroom (ADR-0066's amendments). A floor below one such request refuses nothing it was meant
-	// to. It holds no brief: a brief's size is known only once the launch has
-	// it, and the launch counts it beside this (internal/engine's launchFloor),
-	// so no default here could be right for a one-line ask and a round's
-	// hundred calls alike.
-	defaultExecutorMinBudgetTokens = 66300
+	// tools, that is at most about 54k tokens (o200k), on Muse Code, and the
+	// floor keeps the headroom its first measure had (ADR-0066's amendments).
+	// A floor below one such request refuses nothing it was meant to. It holds
+	// no brief: a brief's size is known only once the launch has it, and the
+	// launch counts it beside this (internal/engine's launchFloor), so no
+	// default here could be right for a one-line ask and a round's hundred
+	// calls alike.
+	defaultExecutorMinBudgetTokens = 55000
 )
 
 // DefaultTurnEngine is the turn engine's shipped defaults.

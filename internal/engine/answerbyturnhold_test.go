@@ -65,7 +65,7 @@ func newBusySeat(t *testing.T, resume func(*busySeat) sandbox.Resumer) *busySeat
 	ledger := ledgerstore.NewMemoryCompletions()
 	d := &engine.Dispatcher{
 		Ledgered: func(kind string) bool { return kind == notificationType },
-		Turn:     s.ordinary.run, Completions: ledger, NoteDeferred: func(string) {},
+		Turn:     s.ordinary.run, Completions: ledger,
 	}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
 		Fleet:    sandboxtest.Fleet(nil),
@@ -125,7 +125,7 @@ func (s *busySeat) launch(t *testing.T, turnID string) {
 		t.Fatalf("Launch %s: %v", turnID, err)
 	}
 	if _, err := s.store.MarkSuspended(ctx, turnID,
-		sandbox.Suspension{State: []byte(`{"messages":[]}`)}); err != nil {
+		sandbox.Suspension{Launch: sandboxtest.JobOf(t, s.store, turnID), State: []byte(`{"messages":[]}`)}); err != nil {
 		t.Fatalf("MarkSuspended %s: %v", turnID, err)
 	}
 }
@@ -370,10 +370,12 @@ func (r *relaunchingResumer) Resume(ctx context.Context, req sandbox.ResumeReque
 	if r.before != nil {
 		r.before()
 	}
-	if _, err := r.coordinator.Launch(ctx, r.manager, r.launch(req.Run.TurnID)); err != nil {
+	launched, err := r.coordinator.Launch(ctx, r.manager, r.launch(req.Run.TurnID))
+	if err != nil {
 		return err
 	}
-	_, err := r.store.MarkSuspended(ctx, req.Run.TurnID, sandbox.Suspension{State: []byte(`{"messages":[]}`)})
+	_, err = r.store.MarkSuspended(ctx, req.Run.TurnID, sandbox.Suspension{
+		Launch: launched.LaunchID, State: []byte(`{"messages":[]}`)})
 	return err
 }
 

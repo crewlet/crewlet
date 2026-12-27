@@ -37,6 +37,10 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
+	"github.com/crewlet/crewlet/internal/module/ask"
+	"github.com/crewlet/crewlet/internal/module/call"
+	"github.com/crewlet/crewlet/internal/module/connection"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -134,7 +138,10 @@ func (v *vault) Set(_ context.Context, name, value string, by secrets.Author,
 		return v.fail
 	}
 	if v.values == nil {
-		v.values, v.authors = map[string]string{}, map[string]secrets.Author{}
+		v.values = map[string]string{}
+	}
+	if v.authors == nil {
+		v.authors = map[string]secrets.Author{}
 	}
 	if winner, ok := v.replaced[name]; ok {
 		value = winner
@@ -296,6 +303,9 @@ func newConfigSurface(t *testing.T, writers ...string) configFixture {
 			return nil, nil
 		},
 		CompanyWriters: writers, Node: thisNode,
+		Modules: moduletest.Packages{moduletest.Digest: moduletest.Desk, postedDigest: posted, companysOnlyDigest: companysOnly,
+			robotsDigest: moduletest.Robots, levelledDigest: levelled,
+			programmedDigest: programmed, registeredDigest: registered},
 		Now: func() time.Time { return pinned },
 	})
 	if err != nil {
@@ -342,6 +352,11 @@ func newService(t *testing.T, opts setupapi.Options) *setupapi.Service {
 	}
 	if opts.Probes == nil {
 		opts.Probes = inertProbes()
+	}
+	if opts.Asks == nil {
+		opts.Asks = func(*connection.Connection, *call.Caller, connection.Stored) (*ask.Asker, error) {
+			return nil, errors.New("the fixture runs no module's program")
+		}
 	}
 	if opts.Drawers == nil {
 		opts.Drawers = map[integration.Kind]setup.Drawer{integration.KindGoogleCloud: googlecloud.Draw}
@@ -414,6 +429,7 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 			SSHTests:       coordmemory.NewFleet(),
 			SSH:            &fakeSSHAccess{},
 			FleetTime:      fleettime.New(nil, nil),
+			Asks:           noAsker,
 		}
 	}
 	if _, err := setupapi.New(complete()); err != nil {
@@ -436,6 +452,7 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 		"SSHTests":       func(o *setupapi.Options) { o.SSHTests = nil },
 		"SSH":            func(o *setupapi.Options) { o.SSH = nil },
 		"FleetTime":      func(o *setupapi.Options) { o.FleetTime = fleettime.Clock{} },
+		"Asks":           func(o *setupapi.Options) { o.Asks = nil },
 	} {
 		opts := complete()
 		strip(&opts)
@@ -570,10 +587,14 @@ func (s *surface) seed(t *testing.T) {
 }
 
 // seedDocument stores one document and activates it, sealed as every writer
-// stores one, over whatever the fleet's pointer named.
+// stores one, over whatever the fleet's pointer named. No module is read for it,
+// as none is for the file a node is started from.
 func (s *surface) seedDocument(t *testing.T, document string) {
 	t.Helper()
-	cfg, err := config.ParseCompany([]byte(document))
+	cfg, err := config.ParseCompanyDocument([]byte(document))
+	if err == nil {
+		err = cfg.WithoutUnread(cfg.Validate())
+	}
 	if err != nil {
 		t.Fatalf("parse the fixture: %v", err)
 	}
@@ -2961,20 +2982,20 @@ func TestAGatedFieldFollowsTheAnswerThatRevealsIt(t *testing.T) {
 				at[req.Field] = i
 			}
 			for i, req := range tc.reqs {
-				if req.RequiredWhen == nil {
+				if req.AskedWhen == nil {
 					continue
 				}
-				gate, declared := at[req.RequiredWhen.Field]
+				gate, declared := at[req.AskedWhen.Field]
 				if !declared {
 					t.Errorf("%s.%s is gated on %q, which this app declares "+
 						"nowhere — so the gate is shut for ever and the field "+
-						"can never appear", tc.kind, req.Field, req.RequiredWhen.Field)
+						"can never appear", tc.kind, req.Field, req.AskedWhen.Field)
 					continue
 				}
 				if gate > i {
 					t.Errorf("%s.%s is gated on %q and is declared above it, "+
 						"so it appears where the reader has already been",
-						tc.kind, req.Field, req.RequiredWhen.Field)
+						tc.kind, req.Field, req.AskedWhen.Field)
 				}
 			}
 		})

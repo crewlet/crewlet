@@ -146,7 +146,7 @@ func (s Sources) atlasFindings(ctx context.Context, answer advisor.Answer, now t
 	ev.Interval = time.Duration(report.RefreshIntervalSeconds) * time.Second
 	for _, source := range report.Sources {
 		ev.Sources = append(ev.Sources, advisor.AtlasSource{Kind: string(source.Kind),
-			Name: advisor.SurfaceName(source.Kind), LastCompleteAt: source.LastCompleteAt})
+			Name: cmp.Or(source.Title, advisor.SurfaceName(source.Kind)), LastCompleteAt: source.LastCompleteAt})
 	}
 	return advisor.WithAtlas(answer, ev)
 }
@@ -395,7 +395,7 @@ func (s Sources) ownBackups(ctx context.Context) (advisor.OwnBackups, error) {
 				Due: tests.Since, NoRoom: tests.Owed == string(backupschedule.SkipNoRoom)})
 		}
 		if n.backups.Kept > 0 {
-			out.Beside++
+			out.Beside = append(out.Beside, n.id)
 		}
 		if copies := n.backups.Copies; copies != nil {
 			elsewhere = true
@@ -405,12 +405,12 @@ func (s Sources) ownBackups(ctx context.Context) (advisor.OwnBackups, error) {
 		}
 	}
 	if elsewhere {
-		out.Beside = 0
+		out.Beside = nil
 	}
 	return out, nil
 }
 
-// goneNodes is whom the fleet still counts that is not there, as the engine reads it.
+// goneNodes is the data nodes that are not there, as the engine reads them.
 func (s Sources) goneNodes(ctx context.Context) ([]advisor.GoneNode, error) {
 	if s.GoneNodes == nil {
 		return nil, errors.New("queries: this node can't tell which nodes the fleet still counts are gone")

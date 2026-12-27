@@ -178,6 +178,13 @@ type Harness interface {
 	// (internal/api/mcpbridge, "A call longer than its harness waits").
 	MCPCallCeiling() time.Duration
 
+	// NamesTool reports whether name is how the harness shows its model tool, as
+	// the MCP server the run names server lists it: what the bridge reads a tool the
+	// run names in a call by ([sandbox.ToolNamer]). Every harness states it, where it
+	// states how it names tools (toolnames.go); a name it cut to a length of its own
+	// is none, since what the cut leaves does not say whose it was.
+	NamesTool(name, server, tool string) bool
+
 	// ResidentPeak is the most memory the harness's process tree holds in its
 	// box, by the session its run resumes, as measured on its release, or a
 	// stand-in naming why it was not measured (residentpeak.go).
@@ -378,6 +385,26 @@ type enforcerReporter interface {
 	unheld() string
 }
 
+// repliesAsked is a decoder whose harness asks again for a reply that was cut
+// short, in a stream that does not say whether it was started over or continued.
+type repliesAsked interface {
+	askedReplies() askedReplies
+}
+
+// askedReplies is what an answer is joined of: what an earlier prompt's reply
+// left of it, and the words of each request for the last one, in order.
+type askedReplies struct {
+	before string
+	parts  []string
+}
+
+// replyRecorder is a harness whose session record tells the two apart: askedAgain
+// is which of streamed the answer is made of, or an error where the record does
+// not show it, and then the answer stays joined.
+type replyRecorder interface {
+	askedAgain(ctx context.Context, box sandbox.Sandbox, session string, streamed []string) ([]string, error)
+}
+
 // limitReporter is a decoder that keeps its run's last limit report line
 // ([sandbox.Result.Limits]): Claude Code's `rate_limit_event`.
 type limitReporter interface {
@@ -408,8 +435,10 @@ type windowReporter interface {
 // collection says at warning) rather than a run that left nothing to read.
 type contextRead struct {
 	measure sandbox.RequestMeasure
-	why     string
-	failed  bool
+	// first is the run's first request's figure ([sandbox.Result.FirstRequest]).
+	first  int64
+	why    string
+	failed bool
 }
 
 // runSpend is what one run spent, as its harness stated it: the prompt not served
@@ -429,6 +458,12 @@ func (s runSpend) on(result sandbox.Result) sandbox.Result {
 	result.OutputTokens = s.output
 	result.CostUSD = s.costUSD
 	return result
+}
+
+// covers reports whether s holds at least o's tokens of every kind, so that o is
+// a part of what s counts.
+func (s runSpend) covers(o runSpend) bool {
+	return s.input >= o.input && s.cacheRead >= o.cacheRead && s.cacheWrite >= o.cacheWrite && s.output >= o.output
 }
 
 // less is result with what base stated taken off: a continued run's own spend
@@ -554,6 +589,9 @@ var _ sandbox.CallCeilinged = (*Runner)(nil)
 // Runner says whether its script asks what to do with work still running.
 var _ sandbox.HoldAsker = (*Runner)(nil)
 
+// Runner says how its harness shows its model a tool.
+var _ sandbox.ToolNamer = (*Runner)(nil)
+
 // New wraps a harness in the shared plumbing.
 func New(harness Harness) *Runner {
 	return &Runner{harness: harness, failureBound: sandbox.MaxFailureBytes, lineBound: maxLineBytes, now: time.Now,
@@ -584,6 +622,12 @@ func (r *Runner) CallIDMeta() string { return callIDKeys()[r.harness.Name()] }
 // whatever its box's settings say, zero for no such ceiling
 // ([Harness.MCPCallCeiling], [sandbox.CallCeilinged]).
 func (r *Runner) MCPCallCeiling() time.Duration { return r.harness.MCPCallCeiling() }
+
+// NamesTool reports whether name is how this runner's harness shows its model tool
+// of server ([Harness.NamesTool], [sandbox.ToolNamer]).
+func (r *Runner) NamesTool(name, server, tool string) bool {
+	return r.harness.NamesTool(name, server, tool)
+}
 
 // callIDKeys is the `_meta` key of each harness this build drives
 // ([Names]), read off its built-in profile once: every launch asks.
@@ -967,11 +1011,6 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	if err != nil {
 		return sandbox.RunHandle{}, err
 	}
-	// AND WHAT ITS SCRIPT WILL HOLD OF THE HOME JUDGED NOW, WriteConfig having
-	// written what names it, while a refusal still fails the launch.
-	if err = r.homeHoldable(ctx, box, req, paths); err != nil {
-		return sandbox.RunHandle{}, err
-	}
 	if err = writeRelayWirings(ctx, box, paths, req); err != nil {
 		return sandbox.RunHandle{}, err
 	}
@@ -990,7 +1029,7 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	}
 	out := r.harness.Output(paths)
 	inner := withBoxBin("sh "+shellword.Quote(paths.HarnessScript()), paths)
-	script, err := wrapperScript(inner, out, r.movedPins(setup.placing, paths, r.harness.Pins(ctx, req, paths)), paths, hooks, directHosts(req), req.Env)
+	script, err := wrapperScript(inner, out, r.movedPins(setup.placing, paths, r.harness.Pins(ctx, req, paths)), paths, hooks, directHosts(req), req.Env, req.Held)
 	if err != nil {
 		return sandbox.RunHandle{}, err
 	}
@@ -1039,6 +1078,13 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	if err = box.WriteFile(ctx, paths.Launch(), []byte(script)); err != nil {
 		return sandbox.RunHandle{}, fmt.Errorf("executor: writing the run's script: %w", err)
 	}
+	// NOTHING OF THE JOB HAS RUN until here, whatever failed above ([sandbox.RunRequest.Begin]).
+	if req.Begin != nil {
+		if err = req.Begin(ctx); err != nil {
+			return sandbox.RunHandle{}, err
+		}
+	}
+	// NOT [shellword.Login]: the job's output is the run's own stream, read whole.
 	pid, err := box.StartBackground(ctx, "sh -lc "+shellword.Quote(". "+shellword.Quote(paths.Launch())),
 		sandbox.ExecOptions{Env: req.Env})
 	if err != nil {
@@ -1419,7 +1465,7 @@ func jobClaim(paths Paths) string {
 // assignment can carry ([envfile.FormatAssignment]) refuses the run before its
 // job starts.
 func wrapperScript(inner string, out Output, pins []Pinned, paths Paths, hooks string,
-	direct []string, env map[string]string) (string, error) {
+	direct []string, env, held map[string]string) (string, error) {
 	stdin := "/dev/null"
 	if out.BriefOnStdin {
 		stdin = shellword.Quote(paths.Brief())
@@ -1432,7 +1478,7 @@ func wrapperScript(inner string, out Output, pins []Pinned, paths Paths, hooks s
 	// THE JOB'S CLAIM FIRST, so a start whose failure put the run's home back
 	// first never runs its harness ([Runner.putBackUnstarted]).
 	b.WriteString(jobClaim(paths) + " || exit 1; ")
-	b.WriteString(switches + boxExports(env))
+	b.WriteString(switches + boxExports(env, held))
 	// AFTER THE PROFILE, BEFORE THE HARNESS, for the reason the unset is: an
 	// entry exported around the shell would be replaced by a profile that
 	// sets the count.
@@ -1656,6 +1702,8 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		told string
 		// storeBehind is [decodedStream.storeBehind].
 		storeBehind bool
+		// replies is [decodedStream.replies].
+		replies askedReplies
 		// stepsUnknown is a count that could not tell the agents' steps
 		// ([errGrokUnmarked]).
 		stepsUnknown bool
@@ -1686,6 +1734,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		unheld, inFlight = streamed.unheld, streamed.inFlight
 		undecided, last, lost = streamed.undecided, streamed.last, streamed.lost
 		noneAnswered, told, storeBehind = streamed.noneAnswered, streamed.told, streamed.storeBehind
+		replies = streamed.replies
 		if n, s := streamed.unheard, streamed.unheardSpent; n > 0 {
 			log.InfoContext(ctx, "harness_spend_unheard", "harness", r.harness.Name(), "requests", n, "input_tokens", s.input,
 				"output_tokens", s.output, "cache_read_tokens", s.cacheRead, "cache_write_tokens", s.cacheWrite)
@@ -1702,9 +1751,8 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// they began ([sandbox.RunHandle.InPasses]): what is read past here counts
 	// the passes' requests too, and may be written as it is read.
 	turn, turnUnheld := sandbox.RequestCount{Requests: requests, InFlight: inFlight, Undecided: undecided}, unheld
-	// A HARNESS COUNTED OFF SEVERAL RECORDS OR COUNTERS ([countedBeside]) is held
-	// to its cap by the largest, its stream's count of the records it carries
-	// among them; a record that changed while it was read, or that the box
+	// A HARNESS COUNTED OFF MORE THAN ITS STREAM ([countedBeside]) is held to its
+	// cap by them all; a record that changed while it was read, or that the box
 	// refused, counts nothing and is withheld.
 	// ITS SPEND IS THE RECORD'S where the record states one ([chargedSpend]).
 	doubted := 0
@@ -1717,6 +1765,15 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		if got.unread != "" {
 			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
 				Reason: got.unread})
+		}
+		if got.unmarked > 0 {
+			log.InfoContext(ctx, "harness_requests_unmarked", "harness", r.harness.Name(), "requests", got.unmarked,
+				"detail", "the run's record does not say whether these requests were agents' steps, so they were "+
+					"charged and not counted as steps")
+		}
+		answered := requests
+		if got.spent != nil {
+			answered = max(answered, got.spent.requests)
 		}
 		var charge spendGap
 		spent, charge = chargedSpend(spent, requests, got.spent)
@@ -1732,7 +1789,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			if err != nil {
 				return sandbox.Result{}, err
 			}
-			spent, requests, gap, gapWhy = markTotal(spent, requests, total.answered(got.spent), gap, gapWhy)
+			spent, gap, gapWhy = markTotal(spent, answered, total.answered(got.spent), gap, gapWhy)
 		}
 	}
 	// AND ONE WHOSE SESSION STORE DOES ([storeCounted]), asked as its live count
@@ -1866,7 +1923,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// result is final: set above, it would be dropped wherever the result file
 	// replaces the stream's result, as Claude Code's does.
 	if out.Events {
-		result.LastRequest = r.lastRequest(ctx, request)
+		result.LastRequest, result.FirstRequest = r.lastRequest(ctx, request), request.first
 		// And the window the run reported, here for the same reason: the
 		// collected record states it, and nothing decides by it.
 		result.ReportedWindow = window
@@ -1908,6 +1965,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		}
 		result.SessionID, rec.id = minted, minted
 	}
+	result = r.saidOnce(ctx, box, result, replies)
 	result.Continued, result.HarnessVersion = rec.continued, releaseOf(rec.release)
 	result.FellBack = sandbox.BoundFellBack(rec.why)
 	if result.FellBack != "" {
@@ -2607,6 +2665,39 @@ func (r *Runner) decodeLines(stream io.Reader, events *eventReading, whole func(
 	return *events.account, nil
 }
 
+// saidOnce is result with its answer less what its harness started over
+// ([replyRecorder]), which the transcript's last line says: its entries were
+// shown as the run went, so none is taken back. A record that does not show it
+// takes nothing out.
+func (r *Runner) saidOnce(ctx context.Context, box sandbox.Sandbox, result sandbox.Result,
+	replies askedReplies) sandbox.Result {
+
+	recorder, ok := r.harness.(replyRecorder)
+	if !ok || len(replies.parts) < 2 || result.Text == "" {
+		return result
+	}
+	kept, err := recorder.askedAgain(ctx, box, result.SessionID, replies.parts)
+	if err != nil {
+		log.WarnContext(ctx, "harness_reply_asked_again_unread", "harness", r.harness.Name(), "replies", len(replies.parts),
+			"error", err, "detail", "the answer keeps every part of a reply its harness asked for again, so it may "+
+				"say some of it twice")
+		return result
+	}
+	if len(kept) == len(replies.parts) {
+		return result
+	}
+	result.Text = strings.TrimSpace(replies.before + strings.Join(kept, ""))
+	result.DeliveredRefs = deliveredRefs(result.Text)
+	result.Transcript = strings.TrimSpace(result.Transcript + "\n" + replyAgainNote())
+	return result
+}
+
+// replyAgainNote says that the answer leaves out a reply the transcript shows.
+func replyAgainNote() string {
+	return activityline.Words(activityline.TagNote, "the model's reply was cut short, at its length limit or by a "+
+		"broken stream, and asked for again: the answer holds the later reply, not the one before it")
+}
+
 // checkpoint is a live reading's event stream as its collection goes on from
 // it ([sandbox.RunHandle.Reading]): its decoding, and the file it read as the
 // reading's last open found it.
@@ -2707,6 +2798,8 @@ type decodedStream struct {
 	unheard      int
 	unheardSpent runSpend
 	storeBehind  bool
+	// replies is what the answer is joined of ([repliesAsked]).
+	replies askedReplies
 }
 
 // streamLast is where an event stream's last line, as `tail -n 1` would copy

@@ -50,6 +50,7 @@ import { openWhatIsPressed } from "./app/pressed.ts";
 import { Router } from "./app/router.tsx";
 import { ClientContext } from "./lib/store-hooks.ts";
 import { bootTheme } from "./lib/prefs.ts";
+import { returnFromIssuer } from "./lib/issuerReturn.ts";
 import { currentReader } from "./lib/reader.ts";
 import { sessionMoved, takeSession } from "./lib/session.ts";
 import { forgetRetiredKeys } from "./lib/storage.ts";
@@ -78,6 +79,10 @@ trackFocusModality();
 // A key no module reads any more leaves the reader's profile here, once per
 // boot — see `lib/storage.ts`.
 forgetRetiredKeys(() => localStorage);
+
+// BACK FROM SINGLE SIGN-ON, the address is where the person was going, before
+// the router reads it (`lib/issuerReturn.ts`).
+returnFromIssuer();
 
 // EVERY REQUEST NAMES WHO THIS TAB IS READ BY, and one the engine says was
 // made for somebody else hands the tab to whoever holds the browser now —

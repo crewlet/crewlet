@@ -117,7 +117,7 @@ func (w *syncWorld) pasteFor(handle, value string) (seataccess.HandedIn, error) 
 	if r, ok := records[handle]; ok {
 		rec = &r
 	}
-	want, _ := seataccess.DesiredOf(role, seataccess.LaneExpo)
+	want, _ := seataccess.DesiredOf(nil, role, seataccess.LaneExpo)
 	handed, err := sess.(seataccess.HandsIn).CheckHandIn(context.Background(), seataccess.HandInInput{
 		Seat: seataccess.SeatRef{Handle: handle, Name: role.Name}, Lane: seataccess.LaneExpo, Want: want,
 		Record: rec, Records: records, Value: value,
@@ -517,7 +517,7 @@ func TestAnOnExpoAgentsBoxHoldsItsLiveTokenWithNoLine(t *testing.T) {
 	}
 	defaults := seataccess.BoxDefaults(w.company, "qa")
 	if len(defaults) != 1 || !defaults[0].Credential || defaults[0].Env != "EXPO_TOKEN" ||
-		defaults[0].Value != "${"+sealedQA+"}" {
+		defaults[0].Value.String() != "${"+sealedQA+"}" {
 		t.Fatalf("defaults = %+v, want the live token as EXPO_TOKEN alone", defaults)
 	}
 	off := false

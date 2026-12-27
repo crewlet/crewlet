@@ -361,6 +361,9 @@ func TestAnUnmeasuredContinuationIsHeldToItsBrief(t *testing.T) {
 	brief := harness.EstimateTokens(longBrief)
 	static := new(config.TurnEngine).ExecutorFloor()
 	need := static + brief
+	// A DAY'S ROOM FOR THE STATIC FLOOR and the fresh brief beside it, and none
+	// for the copy's long brief beside it.
+	short := static + brief/2
 	notKept := runner.SessionBasis{}
 	inPlace := func() *runner.Continuation { return &runner.Continuation{SessionID: "s-1", Brief: longBrief} }
 
@@ -379,9 +382,7 @@ func TestAnUnmeasuredContinuationIsHeldToItsBrief(t *testing.T) {
 	})
 	t.Run("past the smallest ceiling, not continued", func(t *testing.T) {
 		t.Parallel()
-		// A DAY OF 70000: room for the static floor and the fresh brief beside
-		// it, and none for the copy's long brief beside it.
-		k := newKeptLaunch(t, 40000, 70000, 0)
+		k := newKeptLaunch(t, 40000, short, 0)
 		k.claimed(t)
 		decided, err := k.relaunch(t, notKept, inPlace())
 		if err != nil {
@@ -397,7 +398,7 @@ func TestAnUnmeasuredContinuationIsHeldToItsBrief(t *testing.T) {
 	t.Run("the line says what the floor is made of", func(t *testing.T) {
 		t.Parallel()
 		why := launchFloor{static: static}.continuing(0, brief).fits(
-			budgetBasis{seat: coord.Caps{period.Day: 70000}}.room(nil))
+			budgetBasis{seat: coord.Caps{period.Day: short}}.room(nil))
 		if !strings.Contains(why, "nothing measured its context") || strings.Contains(why, "last request") ||
 			!strings.Contains(why, fmt.Sprintf("about %d", brief)) {
 			t.Errorf("an unmeasured session past the smallest ceiling is not continued because %q, want it "+
@@ -470,14 +471,10 @@ func TestAFreshFloorPastTheRoomIsHeldAtTheStaticFloorOrTheRoomBelowIt(t *testing
 	t.Parallel()
 	brief := harness.EstimateTokens(longBrief)
 	static := new(config.TurnEngine).ExecutorFloor()
-	// A COMPANY DAY OF 70000, THE SMALLEST CEILING: at the static floor or
-	// above it, as config holds every ceiling, and below the static floor with
-	// the brief beside it.
-	const ceiling = 70_000
-	if static > ceiling || static+brief <= ceiling {
-		t.Fatalf("the static floor %d with a brief of %d beside it is not past the %d ceiling, or the static "+
-			"floor alone is: the case is not the one it means", static, brief, ceiling)
-	}
+	// THE COMPANY'S DAY IS THE SMALLEST CEILING: above the static floor, as
+	// config holds every ceiling, and below the static floor with the brief
+	// beside it.
+	ceiling := static + brief/2
 	for name, tc := range map[string]struct {
 		// own is what the launch's own turn charged through its meter before
 		// the launch, and others what other seats spent in the company's
@@ -494,8 +491,8 @@ func TestAFreshFloorPastTheRoomIsHeldAtTheStaticFloorOrTheRoomBelowIt(t *testing
 		"a token short of the static floor": {others: ceiling - static + 1, held: static},
 		"the static floor left after its own turn and other seats spent": {own: 1_000,
 			others: ceiling - static - 1_000, held: static, launches: true},
-		"a room its own turn left below the static floor": {own: 6_000, held: ceiling - 6_000, launches: true},
-		"a token past its own turn's spend there":         {own: 6_000, others: 1, held: ceiling - 6_000},
+		"a room its own turn left below the static floor": {own: brief, held: ceiling - brief, launches: true},
+		"a token past its own turn's spend there":         {own: brief, others: 1, held: ceiling - brief},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -615,7 +612,7 @@ func TestAHeldLaunchSaysItIsHeld(t *testing.T) {
 
 	brief := harness.EstimateTokens(longBrief)
 	static := new(config.TurnEngine).ExecutorFloor()
-	const ceiling = 70_000
+	ceiling := static + brief/2
 	_, l, jobs := floorRig(t, ceiling, 0, nil)
 	l.turn.RunID = "held-launch-says-so"
 	req := launchRequest(l, nil)
@@ -651,7 +648,7 @@ func TestAHeldLaunchSaysItIsHeld(t *testing.T) {
 	// A KEPT SESSION WHOSE OWN FLOOR FITS THE ROOM, above the static floor the
 	// fresh one is held at: the launch is held to the session's floor, and the
 	// line names that one.
-	const sessionContext = 67_000
+	sessionContext := static + brief/4
 	sessionFloor := sessionContext + harness.EstimateTokens("carry on")
 	if sessionFloor <= static || sessionFloor > ceiling {
 		t.Fatalf("a session floor of %d is not between the static floor %d and the %d ceiling: the case is not "+
@@ -662,7 +659,7 @@ func TestAHeldLaunchSaysItIsHeld(t *testing.T) {
 	got, floor := l.continuedFloor(t.Context(), runner.AgentRunRequest{Brief: longBrief,
 		Session: &runner.SessionContinuation{Brief: "carry on", Replaced: "carry on",
 			Basis: runner.SessionBasis{LaunchSeq: 1, CaptureSeq: 1, SessionID: "s-1",
-				Harness: executor.ClaudeCodeName, ContextTokens: sessionContext}}}, member, true)
+				Harness: executor.ClaudeCodeName, ContextTokens: int64(sessionContext)}}}, member, true)
 	if got.Session == nil || floor.tokens() != sessionFloor {
 		t.Fatalf("the launch offers the kept session %v and is held to %d, want it offered and the launch held "+
 			"to its floor, %d", got.Session != nil, floor.tokens(), sessionFloor)
@@ -1208,7 +1205,9 @@ func TestAWaitOutlastsEveryRefusalButItsFloors(t *testing.T) {
 func TestADeliveryAnyOfWhoseEventsWaitedIsHeld(t *testing.T) {
 	t.Parallel()
 	static := new(config.TurnEngine).ExecutorFloor()
-	const ceiling, brief = 70_000, 4_000
+	// Its floor with the brief fits the day, so only the wait holds it lower.
+	const brief = 4_000
+	ceiling := static + brief + 1_000
 	e, l, _ := busyFloorRig(t, ceiling)
 	id, ok := l.company.Org.AgentIDFor(l.seat)
 	if !ok {

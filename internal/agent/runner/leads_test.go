@@ -227,7 +227,7 @@ func TestOnlyTheLeadsTheJobsBriefToldAreToldAgain(t *testing.T) {
 	if !strings.Contains(section, "the second answer") || strings.Contains(brief, "the first answer") {
 		t.Errorf("the copy is not told again only the lead its job's brief told:\n%s", brief)
 	}
-	if !strings.Contains(section, "may not show the message below") {
+	if !strings.Contains(section, "the message below is ONE message, sent once") {
 		t.Errorf("the one lead is not counted as one:\n%s", section)
 	}
 }
@@ -319,7 +319,7 @@ func TestALeadACopyCouldNotReadIsHandedOnByItsNumber(t *testing.T) {
 				carry.name, told.ToldUnread, told.Told, again.Continue.Fresh.ToldUnread)
 		}
 		if section := leadsSection(again.Continue.Brief); !strings.Contains(section,
-			"(+3 earlier such messages, which are not kept to tell again.)") {
+			"(+3 earlier messages, not kept to tell again.)") {
 			t.Errorf("%s: the cut-off copy is not told the leads it cannot be told are not kept:\n%s", carry.name,
 				again.Continue.Brief)
 		}
@@ -500,21 +500,21 @@ func TestALeadOfAnotherSessionIsToldInWordsTrueOfAnySession(t *testing.T) {
 		t.Fatalf("the copy that may be a summary is not told the task and the review it never marked:\n%s", brief)
 	}
 	for _, says := range []string{"through turn `t-before`",
-		"Where the session above began as the one your earlier turns left, in full or in a summary:",
-		"A review of this turn's work sent it back.",
-		"Every call your earlier rounds of this turn made that succeeded ALREADY RAN, whether or not the " +
-			"session above shows it:"} {
+		"Where the session above began as the one those turns left:",
+		"carry on from what its earlier rounds did, whether or not the session above shows it",
+		"Every call of your earlier rounds that succeeded ALREADY RAN, whether or not the session above " +
+			"shows it:"} {
 		if !strings.Contains(section, says) {
 			t.Errorf("the leads of another session are not told %q:\n%s", says, section)
 		}
 	}
-	for _, never := range []string{"The session above began as", "the same session", "in this session above"} {
+	for _, never := range []string{"The session above began as", "the same session", "earlier rounds above"} {
 		if strings.Contains(brief, never) {
 			t.Errorf("a lead its session may never have held is told %q, true only of the session its brief "+
 				"went to:\n%s", never, brief)
 		}
 	}
-	if !strings.Contains(section, "**It was cut off when it was kept,**") {
+	if !strings.Contains(section, "\n- It was cut off when it was kept:") {
 		t.Errorf("the task told again does not say the session it began after was cut off when kept:\n%s",
 			section)
 	}
@@ -583,7 +583,7 @@ func TestAnAnswerToldInsideATaskIsHandedOnTold(t *testing.T) {
 			r.Base = baseTurn
 		})
 	section := leadsSection(again.Continue.Brief)
-	nested := strings.Index(section, "### Earlier answers that carried this work on")
+	nested := strings.Index(section, "### Earlier messages that carried this work on")
 	if n := strings.Count(again.Continue.Brief, "use the release branch"); n != 1 || nested < 0 ||
 		strings.Index(section, "use the release branch") < nested {
 		t.Fatalf("the answer is not told once, inside the task:\n%s", section)
@@ -727,8 +727,8 @@ func TestAnAnswerPastAPageIsCutAndSaidWhenToldAgain(t *testing.T) {
 	cut.Answer.Cut = 3 << 10
 	brief := relaunchedInBox(t, inBoxCarryNamed(t, "a replaced sign-in"), sandbox.HarnessEndCutOff, nil,
 		func(r *runner.Resume) { r.Leads = []runner.ResumeLead{toldLead(cut)} }).Continue.Brief
-	if section := leadsSection(brief); !strings.Contains(section, "Their answer is cut here: 3 KiB more of it is not "+
-		"kept to tell again.") || !strings.Contains(section, "`"+toolname.AskAndWait+"`") {
+	if section := leadsSection(brief); !strings.Contains(section, "The last 3 KiB of their answer is not kept to "+
+		"tell again") || !strings.Contains(section, "`"+toolname.AskAndWait+"`") {
 		t.Errorf("the cut answer told again does not say it is cut:\n%s", section)
 	}
 }
@@ -748,7 +748,7 @@ func TestALeadThatDoesNotOpenIsSaid(t *testing.T) {
 			r.Leads = []runner.ResumeLead{toldLead(unread), toldLead(earlierAnswer("job-1", "use main"))}
 		})
 	section := leadsSection(again.Continue.Brief)
-	if !strings.Contains(section, prompts.LeadUnread) || !strings.Contains(section, "the 2 messages below") ||
+	if !strings.Contains(section, prompts.LeadUnread) || !strings.Contains(section, "The 2 messages below") ||
 		strings.Contains(section, "key this node") {
 		t.Errorf("a lead that did not open is not said, as one, in the engine's words alone:\n%s", section)
 	}

@@ -13,11 +13,12 @@ import (
 // THE DASHBOARD DECLARES EXACTLY THE HEALTH THE ENGINE REPORTS.
 //
 // `EngineHealth` (`contract/health.ts`) is the dashboard's type for
-// [api.Health], with `HealthAlarms`, `HealthObjects` and `ConfigAttempt` for the
-// nested structs. BOTH WAYS: every JSON tag is a member of the interface and
-// every member is a tag. A field the engine OMITS when empty is optional in the
-// interface: a required member the wire can leave out promises a missing value.
-// Read off the struct by reflection, so a new field is covered when it compiles.
+// [api.Health], with `HealthAlarms`, `HealthObjects`, `HealthIssuerChecks`, `ConfigAttempt`, `EngineFailed`
+// and `EngineStopped` for the nested structs. BOTH WAYS: every JSON tag is a member
+// of the interface and every member is a tag. A field the engine OMITS when
+// empty is optional in the interface: a required member the wire can leave out
+// promises a missing value. Read off the struct by reflection, so a new field
+// is covered when it compiles.
 func TestTheDashboardDeclaresExactlyTheHealthTheEngineReports(t *testing.T) {
 	t.Parallel()
 	// The envelope, and the one struct it nests that the contract declares
@@ -31,7 +32,10 @@ func TestTheDashboardDeclaresExactlyTheHealthTheEngineReports(t *testing.T) {
 		{"EngineHealth", reflect.TypeFor[api.Health](), 10},
 		{"HealthAlarms", reflect.TypeFor[api.HealthAlarms](), 2},
 		{"HealthObjects", reflect.TypeFor[api.HealthObjects](), 1},
+		{"HealthIssuerChecks", reflect.TypeFor[api.HealthIssuerChecks](), 4},
 		{"ConfigAttempt", reflect.TypeFor[api.ConfigAttempt](), 3},
+		{"EngineFailed", reflect.TypeFor[api.EngineFailed](), 3},
+		{"EngineStopped", reflect.TypeFor[api.EngineStopped](), 1},
 	} {
 		t.Run(pair.declaration, func(t *testing.T) {
 			t.Parallel()
@@ -55,18 +59,20 @@ func heldBothWays(t *testing.T, declaration string, typ reflect.Type, floor int)
 	}
 
 	sent := map[string]bool{} // tag → omitted when empty
-	for i := range typ.NumField() {
-		field := typ.Field(i)
+	for _, field := range reflect.VisibleFields(typ) {
 		tag := field.Tag.Get("json")
 		name, opts, _ := strings.Cut(tag, ",")
-		if name == "-" || !field.IsExported() {
+		// An untagged embedded struct is no key: its own fields are, which are visible here.
+		if name == "-" || !field.IsExported() || field.Anonymous && tag == "" {
 			continue
 		}
 		if name == "" {
 			t.Fatalf("%s.%s has no json name, so the wire key is the Go "+
 				"field name and nothing on the client can be held to it", typ, field.Name)
 		}
-		sent[name] = slices.Contains(strings.Split(opts, ","), "omitempty")
+		sent[name] = slices.ContainsFunc(strings.Split(opts, ","), func(opt string) bool {
+			return opt == "omitempty" || opt == "omitzero"
+		})
 	}
 	// A FLOOR, not a count: a gate that read nothing off either side must
 	// not pass as agreement.

@@ -37,9 +37,9 @@ func (r Reader) Valid() bool {
 // ONE HOME, because a declaration the engine owns that a screen keeps beside
 // its own code is one a reader of that screen edits without knowing a Go gate
 // holds it — and moves without knowing the move is invisible to the gate but
-// not to the next person who greps for it. `contract_test.go` holds the
-// directory both ways: every row is declared there, and everything the
-// directory exports is a row.
+// not to the next person who greps for it. `internal/wiregate`'s
+// contract_test.go holds the directory both ways: every row is declared there,
+// and everything the directory exports is a row.
 const ContractDir = "contract"
 
 // Entry is one row of the contract: a declaration the dashboard makes because
@@ -139,6 +139,7 @@ var contract = []Entry{
 	// alarms.ts
 	{"NOTICE_AFTER_MINUTES", ReadScalar, "internal/statelog.TestTheDashboardSaysTheAlarmsOwnSpans"},
 	{"CLOSES_AFTER_MINUTES", ReadScalar, "internal/statelog.TestTheDashboardSaysTheAlarmsOwnSpans"},
+	{"NODE_GONE_ALARM", ReadScalar, "internal/statelog.TestTheDashboardKnowsTheAlarmOfANodeThatIsGone"},
 
 	// engineErrors.ts
 	{"EngineErrorsAnswer", ReadInterface, "internal/api/queries.TestAFindingsPageReadsWhatTheErrorsAnswerSends"},
@@ -184,7 +185,7 @@ var contract = []Entry{
 	{"MEET_REASONS", ReadLiteral, "internal/meet.TestTheDashboardKnowsEveryMeetCode"},
 	{"MEET_CLOSE_REASONS", ReadLiteral, "internal/meet.TestTheDashboardKnowsEveryMeetCode"},
 	{"MEET_PARTICIPANT_STATES", ReadLiteral, "internal/meet.TestTheDashboardKnowsEveryMeetCode"},
-	{"MEET_VERDICTS", ReadLiteral, "internal/meet.TestTheDashboardKnowsEveryMeetCode"},
+	{"MEET_MESSAGE_KINDS", ReadLiteral, "internal/meet.TestTheDashboardKnowsEveryMeetCode"},
 
 	// named.ts
 	{"NAMED_REF_KINDS", ReadLiteral, "internal/api/queries.TestTheDashboardNamesWhatTheEngineNames"},
@@ -366,6 +367,21 @@ var contract = []Entry{
 	{"MODEL_CREDENTIAL_BUDGET_SECONDS", ReadScalar, "internal/api/llmapi.TestTheModelsScreenWaitsAsLongAsTheEngineWorks"},
 	{"MODEL_RETRY_BUDGET_SECONDS", ReadScalar, "internal/api/llmapi.TestTheModelsScreenWaitsAsLongAsTheEngineWorks"},
 
+	// modules.ts
+	{"ModuleCategory", ReadUnion, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"ModuleSecret", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"ModuleEvent", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"ModuleTool", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"ModuleAsks", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"ModuleRow", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"ModulesAnswer", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"ModuleRewording", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"ModuleAnswer", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"ModuleOffer", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"StoreVersion", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"StoreModule", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"StoreAnswer", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+
 	// config.ts
 	{"ENTITY_KINDS", ReadLiteral, "internal/api/configapi.TestEntityKindsMatchTheClient"},
 	{"BUDGET_WINDOWS", ReadLiteral, "internal/config.TestTheBudgetEditorOffersExactlyTheEnginesWindows"},
@@ -470,6 +486,9 @@ var contract = []Entry{
 	{"SetupCaution", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 	{"SetupRequirement", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 	{"SetupToolState", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
+	{"SetupModule", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
+	{"SetupKept", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
+	{"SetupSeatModule", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 	{"SetupSeatState", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 	{"SetupSSHServers", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 	{"SetupSSHServer", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
@@ -592,6 +611,10 @@ var contract = []Entry{
 	{"SeatHolder", ReadInterface, "internal/api/iamapi.TestTheSeatSurfacesReadWhatTheSeatListingSends"},
 	{"SeatInvitation", ReadInterface,
 		"internal/api/iamapi.TestTheSeatSurfacesReadWhatTheSeatListingSends"},
+	{"AuthConfig", ReadInterface, "internal/api/authapi.TestTheSignInPageReadsWhatTheEngineOffers"},
+	{"IssuerStarted", ReadInterface, "internal/api/authapi.TestTheSignInPageReadsWhatTheEngineOffers"},
+	{"ISSUER_RETURNS", ReadLiteral,
+		"internal/api/authapi.TestTheDashboardKnowsEveryWayBackFromTheIssuer"},
 	{"ResetView", ReadInterface, "internal/api/authapi.TestTheResetScreenReadsWhatTheResetViewSends"},
 	{"INVITE_SECRET_HEADER", ReadScalar,
 		"internal/api/authapi.TestTheDashboardSendsALinksSecretInTheHeaderItsViewReads"},
@@ -695,7 +718,10 @@ var contract = []Entry{
 	{"EngineHealth", ReadInterface, "internal/api.TestTheDashboardDeclaresExactlyTheHealthTheEngineReports"},
 	{"HealthAlarms", ReadInterface, "internal/api.TestTheDashboardDeclaresExactlyTheHealthTheEngineReports"},
 	{"HealthObjects", ReadInterface, "internal/api.TestTheDashboardDeclaresExactlyTheHealthTheEngineReports"},
+	{"HealthIssuerChecks", ReadInterface, "internal/api.TestTheDashboardDeclaresExactlyTheHealthTheEngineReports"},
 	{"ConfigAttempt", ReadInterface, "internal/api.TestTheDashboardDeclaresExactlyTheHealthTheEngineReports"},
+	{"EngineFailed", ReadInterface, "internal/api.TestTheDashboardDeclaresExactlyTheHealthTheEngineReports"},
+	{"EngineStopped", ReadInterface, "internal/api.TestTheDashboardDeclaresExactlyTheHealthTheEngineReports"},
 
 	// wire.ts
 	{"PushKind", ReadUnion, "internal/api/stream.TestTheDashboardKnowsExactlyThePushKindsTheEngineSends"},
@@ -1059,12 +1085,35 @@ var contract = []Entry{
 	{"BROKER_KINDS", ReadLiteral, "internal/api.TestTheDashboardKnowsEveryBrokerKind"},
 	{"BROKER_FINDING_KINDS", ReadLiteral, "internal/api.TestTheDashboardKnowsEveryBrokerFinding"},
 	{"BROKER_REMOVE_TIMEOUT_MS", ReadScalar, "internal/api.TestTheDashboardWaitsPastABrokerRemoval"},
+	{"NODE_OPS", ReadLiteral, "internal/api.TestTheDashboardKnowsWhatANodeCanBeTold"},
+	{"NODE_MODES", ReadLiteral, "internal/api.TestTheDashboardKnowsWhatANodeCanBeTold"},
+	{"NODE_ORDER_TIMEOUT_MS", ReadScalar, "internal/api.TestTheDashboardWaitsPastAnOrderToANode"},
+	{"AWAY_REASONS", ReadLiteral, "internal/api.TestTheDashboardKnowsWhatANodeAwayIsDoing"},
+	{"AWAY_STATES", ReadLiteral, "internal/api.TestTheDashboardKnowsWhatANodeAwayIsDoing"},
+	{"AwayFailure", ReadInterface, "internal/api/queries.TestTheFleetSaysWhichNodesAreAway"},
+	{"AwayNode", ReadInterface, "internal/api/queries.TestTheFleetSaysWhichNodesAreAway"},
 	{"OBJECTS_STATES", ReadLiteral, "internal/api.TestTheDashboardKnowsEveryObjectsState"},
 	{"OBJECT_FINDINGS", ReadLiteral, "internal/api.TestTheDashboardKnowsEveryObjectFinding"},
 	{"OBJECT_COLLECT_INTERVAL_SECONDS", ReadScalar, "internal/api.TestTheDashboardStatesTheCollectorsCadence"},
 	{"OBJECT_AUDIT_INTERVAL_SECONDS", ReadScalar, "internal/api.TestTheDashboardStatesTheCollectorsCadence"},
 	{"MACHINE_HOLDINGS", ReadLiteral, "internal/api.TestTheDashboardKnowsEverythingAVolumeHolds"},
 	{"MACHINE_WINDOWS", ReadLiteral, "internal/api.TestTheDashboardAsksForEveryWindowOfAHistory"},
+
+	// nodeSettings.ts
+	{"SETTING_CLASSES", ReadLiteral, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"SETTING_TYPES", ReadLiteral, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"SETTING_SOURCES", ReadLiteral, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"SETTINGS_CHANGE_STATES", ReadLiteral, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"SETTINGS_TRIERS", ReadLiteral, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"SETTINGS_TRIAL_MS", ReadScalar, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"NodeSetting", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"NodeSettingInForce", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"NodeSettingsRefusal", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"NodeSettingsChange", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"NodeSettings", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"NodeSettingsChanged", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"NodeSettingMove", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"NodeSettingsByHand", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
 
 	// links.ts
 	{"PAGE_ADDRESS_PREFIX", ReadScalar, "internal/doclet.TestTheDashboardAddressesAPageTheWayTheBacklinksReadIt"},
@@ -1410,10 +1459,10 @@ func Contract() []Entry { return slices.Clone(contract) }
 // registered refuses a declaration the contract does not carry, or carries
 // under another reader.
 //
-// THIS IS THE DIRECTION `contract_test.go` CANNOT WALK: a gate holding a
-// declaration nobody registered would be a comparison no table knows about,
-// and the table would stop describing what the engine checks. Refused at the
-// read, the gate fails the first time it runs.
+// THIS IS THE DIRECTION `internal/wiregate`'s contract_test.go CANNOT WALK: a
+// gate holding a declaration nobody registered would be a comparison no table
+// knows about, and the table would stop describing what the engine checks.
+// Refused at the read, the gate fails the first time it runs.
 func registered(name string, reader Reader) error {
 	i := slices.IndexFunc(contract, func(e Entry) bool { return e.Name == name })
 	switch {

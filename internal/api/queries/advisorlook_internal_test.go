@@ -58,6 +58,7 @@ func TestALookStartsFromTheErrorsAndWhatChangedBefore(t *testing.T) {
 		{[]advisor.Lookable{waste}, nil},
 		{[]advisor.Lookable{alarm(advisor.SubjectAlarm), waste}, []string{"fleet"}},
 		{[]advisor.Lookable{lookable(advisor.ClassEngineError, lookedAt)}, []string{"fleet"}},
+		{[]advisor.Lookable{alarm(advisor.SubjectNode)}, []string{"fleet"}},
 		{[]advisor.Lookable{alarm(advisor.SubjectToolServer)}, []string{"mcp_servers_status"}},
 		{[]advisor.Lookable{alarm(advisor.SubjectModel)}, []string{"llm_entries"}},
 		{[]advisor.Lookable{alarm(advisor.SubjectModel), alarm(advisor.SubjectToolServer), alarm(advisor.SubjectAlarm)},

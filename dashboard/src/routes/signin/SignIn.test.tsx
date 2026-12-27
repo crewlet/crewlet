@@ -346,6 +346,7 @@ describe("signing in with a password", () => {
     const sent = engine({
       "GET /health": CLAIMED,
       "GET /auth/session": NOBODY,
+      "GET /auth/config": { status: 200, body: { issuer_sign_in: false } },
       "POST /auth/login": [{ status: 401, body: { error: "second_factor_required" } }, SIGNED_IN],
     });
     const logins = () => sent.filter((s) => s.method === "POST" && s.path === "/auth/login");
@@ -639,6 +640,21 @@ describe("a tab whose session ended somewhere else", () => {
     await answered();
     expect(screen.queryByText("You were signed out") !== null).toBe(told);
   });
+});
+
+// A SIGN-OUT THAT LEFT THE SESSION RUNNING IS SAID WHERE IT LANDS, with what
+// ends it, and a plain sign-in says nothing of the kind. Mutation: drop the
+// callout, or draw it whatever the address says.
+test.each([
+  ["#/login?after=still-open", true],
+  ["#/login", false],
+])("%s says whether the session is still open: %s", async (at, told) => {
+  location.hash = at;
+  engine({ "GET /health": CLAIMED, "GET /auth/session": NOBODY });
+  await mount();
+  await answered();
+  expect(screen.queryByText("Signed out in this browser") !== null).toBe(told);
+  expect(screen.queryByText(/Sign in again and use Sign out everywhere/) !== null).toBe(told);
 });
 
 describe("a browser that is already signed in", () => {

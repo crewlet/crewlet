@@ -216,8 +216,8 @@ func TestAnAntigravityModelIsToldWhereAToolsSchemaIsRead(t *testing.T) {
 }
 
 // A SPENT DAILY QUOTA SITS THE ENTRY OUT; A PER-MINUTE LIMIT DOES NOT. agy
-// ends a run whose project spent its day at once, exit 3, its QuotaFailure
-// naming a quota id per day; a per-minute 429 it retries itself, and one
+// ends a run whose project spent its day with exit 3, its QuotaFailure naming a
+// quota id per day (one it still asks for is ended by its log: spentlog_internal_test.go); a per-minute 429 it retries itself, and one
 // still refused after nine requests fails the run alone, exit 3 as well, or
 // exit 0 where an operator's --print-timeout ended the retries (all measured
 // on 1.5.30).

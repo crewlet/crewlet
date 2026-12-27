@@ -256,6 +256,12 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 			if !held && (res.Success || !strings.Contains(res.Error, "its steps were not counted")) {
 				t.Errorf("success %v (%q); want its cap not held", res.Success, res.Error)
 			}
+			// THE FAILURE SAYS WHY, and never that the run took too many steps.
+			said := map[sandbox.WithheldReason]string{sandbox.WithheldRefused: "could not be read where the run left it",
+				sandbox.WithheldChanged: "changed while it was counted"}[reason]
+			if !held && (res.TurnCapExceeded || !strings.Contains(res.Error, said)) {
+				t.Errorf("past its cap %v, saying %q; want it to say its record %s", res.TurnCapExceeded, res.Error, said)
+			}
 			if held && (!res.Success || strings.Contains(res.Error, "steps were not counted")) {
 				t.Errorf("success %v (%q); want its cap held, its store having counted its steps", res.Success, res.Error)
 			}

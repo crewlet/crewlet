@@ -133,12 +133,12 @@ func stageRestoredBroker(t *testing.T) divergedBroker {
 //
 // A stopped server can still be writing: nats-server's consumer-state flusher
 // writes o.dat.tmp and renames it over o.dat outside the store's lock, and
-// Stop waits for it at most 100 ms (filestore.go, consumerFileStore.writeState,
-// waitOnFlusher), so a flush can outlive WaitForShutdown and os.CopyFS finds a
-// listed o.dat.tmp renamed away. A temporary is never state (the rename
-// publishes the write), and o.dat is copied whole from before or after the
-// flush. An operator's copy never meets this: an exited process ends its
-// flusher.
+// Stop waits for it at most 100 ms (filestore.go, consumerFileStore's
+// writeStateLocked, waitOnFlusher), so a flush can outlive WaitForShutdown and
+// os.CopyFS finds a listed o.dat.tmp renamed away. A temporary is never state
+// (the rename publishes the write), and o.dat is copied whole from before or
+// after the flush. An operator's copy never meets this: an exited process ends
+// its flusher.
 func copyStoppedBroker(t *testing.T, dst, src string) {
 	t.Helper()
 	err := filepath.WalkDir(src, func(path string, entry fs.DirEntry, err error) error {

@@ -145,6 +145,21 @@
 // RaiseOOMScoreAsBox), but a cgroup that ends every process at once ends the
 // engine with it, so the line keeps it from being needed.
 //
+// # Its modules' programs
+//
+// A module's program runs in a process of its own beside the engine, started from
+// the engine's binary (internal/module/host). The line is what all of those
+// processes hold at once, each with its runs, and a compile: the host admits a run
+// where the line has room for it, and ends the worker used least recently where it
+// has none, so a node with many modules keeps no more than one with two.
+//
+// A NODE KEEPS IT WHERE ITS FIRST COMPANY HAS A MODULE WITH A PROGRAM: each may have
+// something to ask one, and most companies have none. ONE WITHOUT THE LINE RUNS THEM ALL
+// THE SAME, since a module must not keep a node from starting: a node too small for it
+// beside its floors, and one whose first program came later, until it starts again. Its
+// boxes then wait for what they take (internal/sandbox's BoxBudget counts what others
+// hold), and where the memory runs out, the kernel ends one of them before the engine.
+//
 // # The answers in flight
 //
 // Every payload answer the node builds for a peer, and every collection of a
@@ -158,9 +173,11 @@ package nodebudget
 
 import (
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
+	modulehost "github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -201,6 +218,12 @@ type Lines struct {
 	// anonymous memory lies; its file pages are the engine's own binary's page
 	// cache. Zero on a node hosting no boxes.
 	Rebuild int64
+	// Parent is the process the engine runs below ([engineparent.Memory]),
+	// outside the runtime. Zero for an engine on its own.
+	Parent int64
+	// Programs is the processes that run its modules' programs
+	// ([modulehost.MemoryOf]), outside the runtime. Zero on a node that runs none.
+	Programs int64
 	// ReadingBudget is the most bytes the readings of its runs hold at once,
 	// inside Runtime: the readings' floor and a typical reading for each of
 	// Readings past its one, of what is past the floors ([Node.WithSets]);
@@ -277,6 +300,12 @@ type Node struct {
 	// Runs are the kinds of run its company makes in boxes on the node's own
 	// host (config.Company.HostRuns).
 	Runs []config.HostRun
+	// Parent is whether a parent process stays beside its engine, as under
+	// `crewlet run` ([engineparent.Parent.Beside]).
+	Parent bool
+	// Programs is whether its company's modules bring programs
+	// (config.Company.RunsPrograms).
+	Programs bool
 	// LiveAdvancesAtMost is the most reads of its live readings may redact at
 	// once, and LiveAdvancesAtMostBy what bounds it
 	// (executor.LiveAdvancesAtMost); [Node.WithSets] keeps as many as its
@@ -564,6 +593,12 @@ func (n Node) at(memory int64, readSlots, advances, restores int) Lines {
 	if n.Work.Boxes {
 		l.Rebuild = executorkeep.StoreRoomMemoryBytes
 	}
+	if n.Parent {
+		l.Parent = engineparent.Memory
+	}
+	if n.Programs {
+		l.Programs = modulehost.MemoryOf(memory)
+	}
 	l.Boxes = n.boxes(memory, l.Kept(), readSlots)
 	return l
 }
@@ -574,13 +609,16 @@ const AnswersLine = queue.AnswerBudgetBytes * 10 / 9
 // Kept is what the node keeps beside Gitlet before sizing its lanes and its
 // background budget: every line.
 func (l Lines) Kept() int64 {
-	return l.Runtime + l.Answers + l.PageCache + l.ReadLane + l.Serving + l.Rebuild + l.Boxes
+	return l.Runtime + l.Answers + l.PageCache + l.ReadLane + l.Serving + l.Rebuild + l.Parent + l.Programs + l.Boxes
 }
 
 // Outside is what of the lines the node holds outside the Go runtime: the
-// page cache, the read lane, the stores' rebuilds and the boxes' harness runs,
-// which the limit takes out beside git's transfers and background budget.
-func (l Lines) Outside() int64 { return l.PageCache + l.ReadLane + l.Rebuild + l.Boxes }
+// page cache, the read lane, the stores' rebuilds, the engine's parent process,
+// its modules' programs and the boxes' harness runs, which the limit takes out
+// beside git's transfers and background budget.
+func (l Lines) Outside() int64 {
+	return l.PageCache + l.ReadLane + l.Rebuild + l.Parent + l.Programs + l.Boxes
+}
 
 // Limit is the Go runtime's memory limit on a node of memory bytes of which
 // outside is held outside the runtime: nine tenths of what that leaves, or

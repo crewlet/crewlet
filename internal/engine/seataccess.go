@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -140,19 +141,20 @@ type seatSync struct {
 
 // syncSeatAccess runs the sync for kind and flushes its sink, so what it
 // sealed or cleared reaches this node's snapshot and every seat waiting on it.
-// [integration.ErrNotConfigured] is an integration with no registered vendor,
-// no company document, one the company does not connect, or one the vendor
-// says it does not provision. One whose credentials are handed in from outside
-// Crewlet (D4b) is one advisory finding ([seataccess.ExternalFinding]).
+// [integration.ErrNotConfigured] is an integration with no vendor
+// ([seataccess.VendorOf]), no company document, one the company does not
+// connect, or one the vendor says it does not provision. One whose credentials
+// are handed in from outside Crewlet (D4b) is one advisory finding
+// ([seataccess.ExternalFinding]).
 func (e *Engine) syncSeatAccess(
 	ctx context.Context, kind integration.Kind, in seatSync,
 ) (seataccess.SyncReport, error) {
-	vendor, ok := seataccess.Lookup(kind)
-	if !ok {
-		return seataccess.SyncReport{}, integration.ErrNotConfigured
-	}
 	company := e.Company()
 	if company == nil {
+		return seataccess.SyncReport{}, integration.ErrNotConfigured
+	}
+	vendor, ok := seataccess.VendorOf(company.Config, kind)
+	if !ok {
 		return seataccess.SyncReport{}, integration.ErrNotConfigured
 	}
 	// EXTERNAL MODE IS BOUND, NEVER MANAGED (D4b): where the engine lacks the
@@ -171,7 +173,7 @@ func (e *Engine) syncSeatAccess(
 	if in.reads == nil {
 		// A SYNC NO PASS STARTED (a change on the Agents tab) offers what
 		// this node's product last read, as the access routes do.
-		in.reads = e.seatReads(ctx, kind)
+		in.reads = e.seatReads(ctx, kind, company.Config)
 	}
 	report, err := seataccess.Sync(ctx, seataccess.SyncInput{
 		Vendor: vendor,
@@ -302,9 +304,12 @@ var errSeatCredentialOwned = errors.New("only the access sync writes an agent's 
 // nil sink stays nil: a dry run is a nil sink, and a guard around nothing would
 // read as permission to write.
 func (e *Engine) seatCredentialGuard(kind integration.Kind, sink provision.TokenSink) provision.TokenSink {
-	vendor, ok := seataccess.Lookup(kind)
 	company := e.Company()
-	if sink == nil || !ok || company == nil {
+	if sink == nil || company == nil {
+		return sink
+	}
+	vendor, ok := seataccess.VendorOf(company.Config, kind)
+	if !ok {
 		return sink
 	}
 	owned := map[string]string{}
@@ -329,6 +334,19 @@ func (s *guardedSink) Record(ctx context.Context, name, value string) error {
 		return err
 	}
 	return s.TokenSink.Record(ctx, name, value)
+}
+
+// Create is a connected module's ([connection.Sealer]), on the sink a pass is
+// handed.
+func (s *guardedSink) Create(ctx context.Context, name, value string) (bool, error) {
+	if err := s.refuse(name); err != nil {
+		return false, err
+	}
+	sealer, ok := s.TokenSink.(connection.Sealer)
+	if !ok {
+		return false, fmt.Errorf("engine: %T cannot keep what a module makes", s.TokenSink)
+	}
+	return sealer.Create(ctx, name, value)
 }
 
 // Forget implements [provision.TokenSink].
@@ -448,8 +466,11 @@ func accountsLeft(ctx context.Context, ledger seataccess.Ledger, kind integratio
 // every pass that mints a seat's credential, so the name a sync seals and the
 // name a seat's server waits for are one derivation.
 func (e *Engine) seatAccessPlan(c *Company, kind integration.Kind) (*provision.Plan, error) {
-	vendor, ok := seataccess.Lookup(kind)
-	if !ok || c == nil || c.Config == nil {
+	if c == nil {
+		return nil, integration.ErrNotConfigured
+	}
+	vendor, ok := seataccess.VendorOf(c.Config, kind)
+	if !ok || c.Config == nil {
 		return nil, integration.ErrNotConfigured
 	}
 	cat := vendor.Catalog()

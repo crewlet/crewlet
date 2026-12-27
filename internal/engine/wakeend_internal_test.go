@@ -71,7 +71,7 @@ func endDispatcher(r *routerRig, ran *[][]string) *Dispatcher {
 		Conditions: func(string) inbox.Conditions {
 			return inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true, SandboxAwaitsAnswer: true}
 		},
-		Ledgered: inbox.Ledgered, Completions: r.ledger, Now: time.Now, NoteDeferred: func(string) {},
+		Ledgered: inbox.Ledgered, Completions: r.ledger, Now: time.Now,
 		StaleWakes: r.e.dropStaleWakes, Beside: r.e.beside, SetAside: r.e.setAside, HoldAside: r.e.holdAside,
 		Turn: func(_ context.Context, req Request) (turn.Result, error) {
 			*ran = append(*ran, wakeIDsOf(req.Events))
@@ -422,7 +422,8 @@ func (r *routerRig) startRunOn(t *testing.T, turn, item string, with ...func(*sa
 		t.Fatal(err)
 	}
 	if ok, err := r.store.MarkSuspended(ctx, turn,
-		sandbox.Suspension{State: json.RawMessage(`{"version":4}`), Iteration: 1}); err != nil || !ok {
+		sandbox.Suspension{Launch: sandboxtest.JobOf(t, r.store, turn),
+			State: json.RawMessage(`{"version":4}`), Iteration: 1}); err != nil || !ok {
 		t.Fatalf("MarkSuspended = %v, %v", ok, err)
 	}
 }

@@ -29,13 +29,13 @@ runs in a Kubernetes cluster may serve the `kubernetes` cell
 (`providers.sandbox.kubernetes`): each box is a pod the engine starts in the
 namespace the block names, through the API server of the cluster it runs in,
 with client-go and the service account of the engine's own pod. The engine
-creates, reads, watches and deletes pods, execs into them, creates their
-Secrets and lists their metrics; it never patches or updates a pod.
+creates, reads, watches and deletes pods, execs into them and lists their
+metrics; it never patches or updates a pod.
 
 **A box pod runs the plain box image and the engine drives it over exec.**
 The pod's one container sleeps out the pod's deadline; nothing of Crewlet runs
 in it. Every command, read and write is one `pods/exec` of the same argv, a
-`/bin/sh` frame that reads its script from the first line of stdin, the rest
+`/bin/sh` frame that reads its script from the start of stdin, the rest
 of stdin a write's bytes, so no command, path or credential reaches the API
 server's URL or its audit log. Reads and writes use only `sh`, `cat`, `dd`,
 `wc`, `stat`, `mv`, `mkdir`, `rm` and `/proc`. A read names the file it opened
@@ -52,16 +52,15 @@ orphaned. When a job started is recorded in the box's state directory, by
 which pause, a keep and the job's kill tell its processes from the box's
 others (`internal/sandbox`'s `sweep.go`).
 
-**The run's secrets ride the box's Secret, never the pod's spec or an exec.**
-The run's environment is the per-box Secret, owned by the pod so it goes with
-it, mounted as a file each exec's script sources. A command's own environment
-rides its script on stdin.
+**The run's environment rides each command's stdin, never the pod's spec, an
+exec's URL or a Secret.** Each exec's script exports it before the command, as
+in the `container` cell, so a box reached again brings none of its own.
 
 **A box ends at its hard limit, when its node ends it, or when its node has
 left the fleet.** The hard bounds are `activeDeadlineSeconds`, from the
 block's `max_run_seconds`, and the quota. The box meter
 ([ADR-0197](0197-the-fleet-counts-every-kubernetes-box-once.md)) ends a box
-whose node has been absent from the fleet's roster for the host grace and four
+whose node has run no engine for the host grace and four
 polls, paused or not. A pod that ended for any reason is a box that is gone,
 and the engine deletes it when it sees it, once it has counted the box to its
 end, so a box pod carries no finalizer. Pause stops the box's job inside its

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -117,16 +119,17 @@ type holdSpy struct {
 	log      []string
 	aside    map[string]int
 	readmits []string
+	except   []uuid.UUID // what the last readmit left waiting
 }
 
 // Readmit records key readmitted on handle's inbox and hands back what the case
 // set aside under it ([holdSpy.setAside]).
-func (h *holdSpy) Readmit(_ context.Context, handle, key, _ string) (int, error) {
+func (h *holdSpy) Readmit(_ context.Context, handle, key, _ string, except ...uuid.UUID) (int, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	n := h.aside[handle+"/"+key]
 	delete(h.aside, handle+"/"+key)
-	h.readmits = append(h.readmits, handle+"/"+key)
+	h.readmits, h.except = append(h.readmits, handle+"/"+key), except
 	return n, nil
 }
 
@@ -328,7 +331,7 @@ func TestAnAnswerIsNeverTheAnswerToTheNextQuestion(t *testing.T) {
 			return
 		}
 		if ok, err := rig.pending.MarkSuspended(ctx, "t1", Suspension{
-			State: json.RawMessage(`{"version":4,"iteration":2}`),
+			Launch: heldJob(ctx, t, rig.pending, "t1"), State: json.RawMessage(`{"version":4,"iteration":2}`),
 		}); err != nil || !ok {
 			t.Errorf("MarkSuspended = %v, %v", ok, err)
 		}

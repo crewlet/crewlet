@@ -215,6 +215,7 @@ type controlGate struct {
 	statelog.Envelope
 	Node    string
 	Readmit bool
+	By      string `json:"by"`
 }
 
 // encodeControlGate is the control domain's own eviction record.
@@ -230,7 +231,7 @@ func encodeControlGate(node string, readmit bool) ([]byte, error) {
 			OpID:    op, Gen: 1, Writer: "control",
 			Scope: statelog.ScopeSet{Paths: []string{controlGateKind}},
 		},
-		Node: node, Readmit: readmit,
+		Node: node, Readmit: readmit, By: "control",
 	})
 }
 
@@ -333,12 +334,12 @@ func (controlDomain) EvictionSubject(node string) statelog.Subject {
 	return statelog.Subject{Kind: controlGateKind, ID: node}
 }
 
-func (controlDomain) Evicts(payload []byte) (string, bool, error) {
+func (controlDomain) Evicts(payload []byte) (statelog.NodeGate, error) {
 	var gate controlGate
 	if err := json.Unmarshal(payload, &gate); err != nil {
-		return "", false, err
+		return statelog.NodeGate{}, err
 	}
-	return "control", !gate.Readmit, nil
+	return statelog.NodeGate{By: "control", Evicts: !gate.Readmit}, nil
 }
 
 // Generations and SetEvictions are the half a reanchor asks for.

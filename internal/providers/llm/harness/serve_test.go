@@ -209,9 +209,14 @@ func TestAServedRunsServerGoesWithARunCutShort(t *testing.T) {
 // and a server that never prints its password is waited on for ever.
 func TestAServedRunsServerFailingIsAFailureThatSaysSo(t *testing.T) {
 	t.Parallel()
+	// ONLY THE CASES THE START'S LIMIT ENDS SET ONE, with room for the server to start and be
+	// polled: both are race-built processes, and a loaded runner took over 2 s to get a server
+	// up. The rest end on what the server does, so no limit of theirs may come first.
+	const limit = 10 * time.Second
 	for name, tc := range map[string]struct {
 		serve   fakeServe
 		markers []any
+		limit   time.Duration
 		kind    llm.ErrorKind
 		want    []string
 		input   int
@@ -221,11 +226,11 @@ func TestAServedRunsServerFailingIsAFailureThatSaysSo(t *testing.T) {
 			want: []string{"server exited 9 before it was up", "the port is taken"},
 		},
 		"one that is never up": {
-			serve: fakeServe{NeverUp: true}, kind: llm.KindTimeout,
+			serve: fakeServe{NeverUp: true}, limit: limit, kind: llm.KindTimeout,
 			want: []string{"server was not up within", "mcp.serve.ready"},
 		},
 		"one whose tools never connect": {
-			serve: fakeServe{ConnectDelayMS: 60_000}, kind: llm.KindTimeout,
+			serve: fakeServe{ConnectDelayMS: 60_000}, limit: limit, kind: llm.KindTimeout,
 			want: []string{"server was not up within", "its poll last said: it did not list the crewlet server as started"},
 		},
 		"one that goes down mid-run": {
@@ -248,7 +253,9 @@ func TestAServedRunsServerFailingIsAFailureThatSaysSo(t *testing.T) {
 				},
 				Serve: tc.serve,
 			}, func(c *Config) {
-				c.Timeout = 2 * time.Second
+				if tc.limit > 0 {
+					c.Timeout = tc.limit
+				}
 				if tc.markers != nil {
 					c.Overrides["failure_markers"] = tc.markers
 				}

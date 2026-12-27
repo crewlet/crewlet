@@ -122,6 +122,10 @@ type invocation struct {
 	// [harnessprofile.Profile.FailureMarkers].
 	failOn []string
 
+	// spent, where set, has the run's log followed, and the run ended at the
+	// first line of it that says the plan is spent.
+	spent *spentLog
+
 	// hooks and janitor are the provider's: the capture's seams, and where a
 	// capture something still holds at the end goes.
 	hooks   *captureHooks
@@ -172,6 +176,10 @@ type rawResult struct {
 	// failureMarker is the stderr line that carried one of
 	// [invocation.failOn], which stopped the run; "" for none.
 	failureMarker string
+
+	// spentLine is the line of the harness's log that said its plan is spent, by
+	// which the run was ended; "" for none, and for a run that ended by itself.
+	spentLine string
 
 	// record is the harness's record's own reports of how the run ended, one
 	// a line, where its profile reads one there ([recordEvents]); "" otherwise.
@@ -296,6 +304,8 @@ func run(ctx context.Context, in invocation) (*rawResult, error) {
 			cancel(&failureMarkerError{line: line})
 		})
 	}
+	line, endLog := in.spent.follow(func() { cancel(errPlanSpent) })
+	defer endLog()
 	out := streamSpec{kind: oneAnswer, onLine: in.onLine}
 	if in.readToEnd {
 		out.kind, out.keep = readToEnd, maxOutput
@@ -381,6 +391,9 @@ func run(ctx context.Context, in invocation) (*rawResult, error) {
 		// on its own a moment before was not stopped, whatever followed.
 		stopped: !waited && errors.Is(cause, errHostStopped),
 		grace:   in.grace,
+	}
+	if !waited && errors.Is(cause, errPlanSpent) {
+		res.spentLine = *line.Load()
 	}
 	// THE END: the harness's group gone and every holder of its output let
 	// go, or the grace out — and at the grace, what still holds a stream is

@@ -352,11 +352,9 @@ func promptAskedDecision(b *strings.Builder, meta map[string]string, d decision.
 	b.WriteString("**Question:** " + d.Question + "\n")
 	switch d.Role {
 	case decision.RoleApprover:
-		b.WriteString("**You are asked as:** approver — your answer IS the " +
-			"decision.\n")
+		b.WriteString("**You are asked as:** approver: your answer IS the decision.\n")
 	case decision.RoleContributor:
-		b.WriteString("**You are asked as:** contributor — your answer is an " +
-			"input to a decision somebody else makes.\n")
+		b.WriteString("**You are asked as:** contributor: somebody else decides, with your answer.\n")
 	}
 	b.WriteString("**Options:**\n")
 	for _, option := range d.Options {
@@ -399,13 +397,10 @@ func promptAskedDecision(b *strings.Builder, meta map[string]string, d decision.
 		Item: metaAddress(meta), Answers: meta[MetaCommentID],
 		Choice: choice, Body: "<why, in a sentence or two>",
 	}
-	b.WriteString("\nAnswer with ONE call to `" + CommentOnWorkTool + "`, " +
-		"naming the option you choose by its id in `choice` (one of " +
-		words.Or(d.OptionIDs()) + "):\n\n" +
+	b.WriteString("\nAnswer with ONE call to `" + CommentOnWorkTool + "`, which wakes the asker, with the option " +
+		"you choose in `choice` (" + words.Or(d.OptionIDs()) + "):\n\n" +
 		"```json\n" + jsonText(call) + "\n```\n\n" +
-		"If none of the options is right, answer without `choice` and say in " +
-		"`body` what you would do instead — that is an answer too. The asker " +
-		"is woken with whatever you send, so send it once.\n")
+		"If none is right, leave `choice` out and say in `body` what you would do instead.\n")
 }
 
 // answeringCall is the literal arguments of the call that answers an ask, in
@@ -417,9 +412,8 @@ type answeringCall struct {
 	Body    string `json:"body"`
 }
 
-// promptAnsweredDecision is the choice block the asker reads. It says what
-// happens next: the escalation guidance ended the asker's turn blocked on this
-// branch, and this wake is what it was waiting for.
+// promptAnsweredDecision is the choice block the asker reads. It says to carry
+// on: the asker's turn ended blocked on this answer.
 func promptAnsweredDecision(b *strings.Builder, meta map[string]string) {
 	var option decision.Option
 	chose := meta[MetaChoice] != "" &&
@@ -437,18 +431,15 @@ func promptAnsweredDecision(b *strings.Builder, meta map[string]string) {
 	if chose {
 		b.WriteString("**They chose:** " + option.Label + " (`" + option.ID + "`)\n")
 	} else {
-		b.WriteString("**They answered in prose** rather than choosing one of " +
-			"your options — read the comment above for what they would do " +
+		b.WriteString("**They chose none of your options:** the comment above says what they would do " +
 			"instead.\n")
 	}
 	if informs {
 		b.WriteString("**You said you would report the outcome in** " +
-			inform.Channel + " on " + string(inform.Surface) + " — post it " +
-			"there in this turn. The turn is not finished until you have: " +
-			"the person who answered was told you would.\n")
+			inform.Channel + " on " + string(inform.Surface) + ": post it there in this turn, as the " +
+			"person who answered was told you would.\n")
 	}
-	b.WriteString("\nCarry on from this answer: it unblocks the branch you " +
-		"stopped on when you asked.\n")
+	b.WriteString("\nCarry on from this answer with what you stopped on when you asked.\n")
 }
 
 // headerField is one of a task's fields the header shows on every wake about it,
@@ -502,8 +493,7 @@ func promptHeader(b *strings.Builder, n notify.Inbound, parties notify.Parties) 
 	if meta[MetaLate] == "true" {
 		// A repair arrives hours after the change; unmarked, it sends the
 		// reader through the thread for what just moved.
-		b.WriteString("\n**Note:** this notice is a repair — the change " +
-			"itself happened earlier and the wake for it did not reach you.")
+		b.WriteString("\n**Note:** this happened earlier, and the notice of it did not reach you then.")
 	}
 	b.WriteString("\n")
 }
@@ -701,7 +691,7 @@ func changedText(fields map[string]Delta, omitted int) string {
 			orDash(delta.To) + "\n")
 	}
 	if omitted > 0 {
-		fmt.Fprintf(&b, "- and %d more field(s) this card had no room for\n", omitted)
+		fmt.Fprintf(&b, "- and %d more field(s), not shown\n", omitted)
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
@@ -732,9 +722,8 @@ func promptCollision(b *strings.Builder, meta map[string]string) {
 		return
 	}
 	key, id := meta[MetaTaskKey], meta[MetaTaskID]
-	b.WriteString("\n**Key:** " + key + " — another task claimed this key " +
-		"first, so **" + key + "** opens THAT task. This one is reached only " +
-		"by its id, **" + id + "**: use the id in every call about it.")
+	b.WriteString("\n**Key:** " + key + " opens ANOTHER task, which claimed it first. Use this one's id, **" + id +
+		"**, in every call about it.")
 }
 
 // promptContext is the recon pointer.
@@ -749,10 +738,8 @@ func promptContext(b *strings.Builder, meta map[string]string) {
 		// trash, so the tool answers `not_found` with no restore.
 		return
 	}
-	b.WriteString("\n## Get full context" +
-		"\nRead **" + key + "** with `" + GetWorkItemTool + "` before " +
-		"deciding anything: this notice carries what changed, not the task " +
-		"and its comment thread.\n")
+	b.WriteString("\nThis says what changed, not the task: read **" + key + "** with `" + GetWorkItemTool +
+		"` before deciding anything.\n")
 	if url := meta["url"]; url != "" {
 		b.WriteString("Link: " + url + "\n")
 	}
@@ -768,18 +755,12 @@ func promptWhyYou(b *strings.Builder, project string) {
 		where = "the **" + project + "** project"
 	}
 	b.WriteString("\n## Why you received this" +
-		"\nYou lead the team that owns " + where + ", and the task names" +
-		" nobody here — no assignee on your team, no watcher, no mention. You" +
-		" are its owner by FALLBACK, not because the work is yours, and nobody" +
-		" else is following it." +
-		"\n\nDecide one of:" +
-		"\n- **Delegate** — set the assignee to the right teammate with `" +
-		UpdateWorkItemTool + "`; later changes route to them." +
-		"\n- **Take it yourself** — only if the work clearly falls to you:" +
-		" assign it to yourself." +
-		"\n- **Escalate** — if it is out of scope or you cannot tell whose it" +
-		" is, hand it to your own manager: mention them with `" +
-		CommentOnWorkTool + "` and `asks: true`, or reassign it to them.\n")
+		"\nYou lead the team that owns " + where + ", and the task names nobody on it: nobody else is" +
+		" following it. Decide one of:" +
+		"\n- **Delegate:** assign it to the right teammate with `" + UpdateWorkItemTool + "`." +
+		"\n- **Take it yourself**, only if the work clearly falls to you: assign it to yourself." +
+		"\n- **Escalate**, if it is out of scope or you can't tell whose it is: reassign it to your own manager," +
+		" or mention them with `" + CommentOnWorkTool + "` and `asks: true`.\n")
 }
 
 // promptHandling is the mechanics block: tracker conventions a model would not
@@ -791,20 +772,13 @@ func promptHandling(b *strings.Builder, meta map[string]string, reason Reason) {
 	if ChangeKind(meta[MetaChangeKind]) == ChangePurged {
 		// Not a removal's instruction: a removed task is in the trash and
 		// `restore_task` returns it; a purged one is gone from every data node.
-		b.WriteString("\n## How to handle this" +
-			"\nThe task, its comments, its history and its turn records were" +
-			" destroyed on every node, and nothing restores them. Stop any" +
-			" in-flight work on it. If anybody on your team had progress worth" +
-			" keeping, it now exists only where they wrote it down." +
-			"\n\nYou are hearing this because you lead the project it was" +
-			" filed in. No action is required of you beyond knowing.\n")
+		b.WriteString("\nNothing restores it. Stop any work on it still under way: nothing else is needed of" +
+			" you, who lead the project it was filed in.\n")
 		return
 	}
 	if ChangeKind(meta[MetaChangeKind]) == ChangeRemoved {
-		b.WriteString("\n## How to handle this" +
-			"\nThe task no longer exists — stop any in-flight work on it. If" +
-			" you had progress worth keeping, record it where your team tracks" +
-			" such things; otherwise no action is needed.\n")
+		b.WriteString("\nStop any work on it still under way, and record progress worth keeping where your team" +
+			" tracks such things. Nothing else is needed.\n")
 		return
 	}
 	if isFallback(reason) {
@@ -815,16 +789,12 @@ func promptHandling(b *strings.Builder, meta map[string]string, reason Reason) {
 	if reason == ReasonFlow {
 		// Not the task frame's steps, which are for taking the task on: a
 		// lead told about a colleague's item decides what moves it.
-		b.WriteString("\n## How to handle this" +
-			"\nNobody is moving this task. Read it with `" + GetWorkItemTool +
-			"`, then do what moves it: ask its assignee on the task with `" +
-			CommentOnWorkTool + "`, reassign it or change its dates with `" +
-			UpdateWorkItemTool + "`, or clear what holds it. If it is moving" +
-			" after all, stay silent: no action is needed.\n")
+		b.WriteString("\nDo what moves it: ask its assignee on the task with `" + CommentOnWorkTool +
+			"`, reassign it or change its dates with `" + UpdateWorkItemTool + "`, or clear what holds it." +
+			" If it is moving after all, stay silent.\n")
 		return
 	}
 
-	b.WriteString("\n## How to handle this")
 	if !reason.Addressed() {
 		// Staying out is for a wake nobody waits on: on an addressed one the
 		// delivery check refuses a silent end and sends it back for a second round.
@@ -835,18 +805,16 @@ func promptHandling(b *strings.Builder, meta map[string]string, reason Reason) {
 	// TAKING THE TASK ON, not acting on the wake: a seat answering a
 	// question on a colleague's task acts on it too, and must not come
 	// away holding the assignee field.
-	b.WriteString("\n- If you take the task on, move it to an active status" +
-		" with `" + UpdateWorkItemTool + "`, make sure the assignee names" +
-		" you, and post ONE summary with `" + CommentOnWorkTool + "` when" +
-		" you are done. Other people read this surface: no running" +
-		" commentary, acknowledgements or agreement-only comments.")
+	b.WriteString("\n- If you take the task on, assign it to yourself and move it to an active status with `" +
+		UpdateWorkItemTool + "`, and post ONE summary with `" + CommentOnWorkTool + "` when you are done: people" +
+		" read this, so no running commentary or acknowledgements.")
 	if holdsTask(reason) {
 		// The decline gesture, for the task's holder only: the decoder refuses a
 		// silent end and the executor's contract names the owner, so only the
 		// tracker's part is said. Other reasons are about a colleague's task,
 		// which reassigning would hand away.
-		b.WriteString("\n- If the work is not yours, reassign it to the" +
-			" right teammate — your manager if you cannot tell.")
+		b.WriteString("\n- If the work is not yours, reassign it to the right teammate, or to your manager if" +
+			" you can't tell.")
 	}
 	b.WriteString("\n")
 }

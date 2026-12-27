@@ -40,3 +40,11 @@ func (n *Node) OnBusyRefusalForTest(hook func(handle string)) {
 // MailboxTurnForTest marks ctx as a mailbox delivery's, which [Node.AdmitTurn]
 // admits on the mailbox's terms: waiting for room rather than refused.
 func MailboxTurnForTest(ctx context.Context) context.Context { return mailboxTurn(ctx) }
+
+// OnSlotFreedForTest runs hook as the turn admitted under ctx has given its slot
+// back, before its release goes on.
+func OnSlotFreedForTest(ctx context.Context, hook func()) {
+	held := ctx.Value(admissionKey{}).(*admission)
+	free := held.free
+	held.free = func() { free(); hook() }
+}

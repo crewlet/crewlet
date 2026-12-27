@@ -271,6 +271,11 @@ type Runner struct {
 	// Passes are the third-party apps this build can provision, keyed by kind.
 	passes map[integration.Kind]Pass
 
+	// connections finds the pass of a connection to an installed module,
+	// which the company's document adds under a running engine. Nil finds
+	// none.
+	connections func(integration.Kind) (Pass, bool)
+
 	// Duty claims the fleet lease for one kind. Nil is a single node with
 	// nothing to be a singleton among, which still gets the in-process
 	// guard below.
@@ -302,13 +307,57 @@ func NewRunner(passes []Pass, duty func(integration.Kind) Duty, now func() time.
 	}
 }
 
+// WithConnections has the runner serve the company's connections to installed
+// modules too, each found as it is asked for.
+func (r *Runner) WithConnections(find func(integration.Kind) (Pass, bool)) *Runner {
+	r.connections = find
+	return r
+}
+
+// pass is what converges kind: this build's own, or a connection's.
+func (r *Runner) pass(kind integration.Kind) (Pass, bool) {
+	if pass, ok := r.passes[kind]; ok || r.connections == nil {
+		return pass, ok
+	}
+	return r.connections(kind)
+}
+
+// Module is the installed module kind is a connection to, "" for a surface this
+// build has itself. Every row about the connection carries it
+// ([integration.State.Module]).
+func (r *Runner) Module(kind integration.Kind) string {
+	if r == nil {
+		return ""
+	}
+	if pass, served := r.pass(kind); served {
+		if of, ok := pass.(interface{ Module() string }); ok {
+			return of.Module()
+		}
+	}
+	return ""
+}
+
+// Ingress is who keeps the address kind's events arrive at current. A module says
+// that of itself, and nothing where it can't be read now.
+func (r *Runner) Ingress(kind integration.Kind) integration.Ingress {
+	if r == nil {
+		return kind.Ingress()
+	}
+	if pass, served := r.pass(kind); served {
+		if of, ok := pass.(interface{ Ingress() integration.Ingress }); ok {
+			return of.Ingress()
+		}
+	}
+	return kind.Ingress()
+}
+
 // Serves reports whether this build can provision a third-party app from the
 // API.
 func (r *Runner) Serves(kind integration.Kind) bool {
 	if r == nil {
 		return false
 	}
-	_, ok := r.passes[kind]
+	_, ok := r.pass(kind)
 	return ok
 }
 
@@ -318,7 +367,7 @@ func (r *Runner) Needs(kind integration.Kind) *Requirement {
 	if r == nil {
 		return nil
 	}
-	pass, ok := r.passes[kind]
+	pass, ok := r.pass(kind)
 	if !ok {
 		return nil
 	}
@@ -338,7 +387,7 @@ func (r *Runner) Needs(kind integration.Kind) *Requirement {
 // BLOCKING, deliberately. What bounds it is [PassDeadline], carried by ctx,
 // rather than anything here.
 func (r *Runner) Execute(ctx context.Context, kind integration.Kind, in PassInput, id string) (*Run, error) {
-	pass, ok := r.passes[kind]
+	pass, ok := r.pass(kind)
 	if !ok {
 		return nil, ErrNoPass
 	}

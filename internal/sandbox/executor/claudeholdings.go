@@ -50,9 +50,9 @@ import (
 // trailer is not checked: the store authenticated every chunk under it.
 
 // THE GATE: the resuming release ([sandbox.HoldingsAsk.Resumer]) is one
-// [claudeResumeRead] names, a set and never a range, and every chained
-// record's writer is at or past [holdingsWriterFloor] ([writerBelowFloor]). It
-// reads the release, never the box's settings: a managed settings file can
+// [claudeResumeRead] names, every record is of the form its model knows
+// ([threadLine.UnknownForm]), and every chained record's writer is at or past
+// [holdingsWriterFloor]. It never reads the box's settings: a managed file can
 // switch either resume switch back on ([claudeResumeSwitches]), the precompact
 // one read by the model ([threadChain], THE LARGE FILE), the interrupted
 // turn's the caller's question (the amendment's WHAT THE GATE CANNOT CLOSE), as
@@ -242,9 +242,7 @@ func (ClaudeCode) holdingsFloor() string { return holdingsWriterFloor }
 
 // checkHoldings holds ask, and the session archive names, to what a reading
 // answers, before anything is opened: a session whose id names a thread
-// ([claudeMainThread]); a resumer [claudeResumeRead] names, never one at or
-// after a floor, since a release outside the set the model was read from may
-// load, relink, walk or drop records otherwise; and 1 to
+// ([claudeMainThread]); a resumer [claudeResumeRead] names; and 1 to
 // [sandbox.MaxBridgeCalls] calls, at least one asked, each asked call's id one
 // the log keeps ([sandbox.ValidCallID]) and carried by no other call of the
 // ask: the session files both calls' records under that one id, so no record
@@ -254,10 +252,8 @@ func (ClaudeCode) checkHoldings(archive sandbox.SessionArchive, ask sandbox.Hold
 		return &holdingsError{why: "the session's id names no Claude Code thread"}
 	}
 	if !claudeResumeRead(ask.Resumer) {
-		return &holdingsError{why: fmt.Sprintf("Claude Code %.64q continues the session, and a reading "+
-			"reads only for the releases whose resume its model of the resume was read from (threadChain): a "+
-			"release joins them once its shipped resume is re-read against that model and a census of archives "+
-			"it wrote and resumed holds to it (claudeResumeRead, internal/sandbox/executor)", ask.Resumer)}
+		return &holdingsError{why: fmt.Sprintf("Claude Code %.64q continues the session, and a reading reads for "+
+			"%s and later, the oldest whose resume its model was read from", ask.Resumer, holdingsWriterFloor)}
 	}
 	if len(ask.Calls) == 0 || len(ask.Calls) > sandbox.MaxBridgeCalls {
 		return &holdingsError{why: fmt.Sprintf("the ask names %d calls, and a reading answers 1 to %d: "+
@@ -607,7 +603,7 @@ func (w *holdingsWalk) mainThread(ctx context.Context, member io.Reader) error {
 				cause: err}
 		}
 		if why, unknown := chain.Unknown(); unknown {
-			return unplaced(fmt.Sprintf("line %d of the session's main thread", line.N), why)
+			return unplaced(fmt.Sprintf("line %d of the session's main thread", line.N), chain, why)
 		}
 		restart := w.restarts.See(line.Head)
 		if err = line.ReplacedResults(w.replaced); err != nil {
@@ -660,10 +656,15 @@ func writerBelowFloor(line threadLine) (string, error) {
 }
 
 // unplaced is no reading of a main thread where Claude Code's resume's model
-// cannot place it, for why ([threadChain.Unknown]), what words where.
-func unplaced(where string, why chainWhy) error {
+// cannot place it, for why ([threadChain.Unknown]), what words where: counted
+// apart where a name outside the form is why.
+func unplaced(where string, chain *threadChain, why chainWhy) error {
+	outcome := sandbox.HoldingsCannotTell
+	if why == whyForm {
+		outcome = sandbox.HoldingsUnknownForm
+	}
 	return &holdingsError{why: fmt.Sprintf("%s holds a shape the model of Claude Code's resume cannot place "+
-		"(%s), so what its resume hands its model is unknown", where, why)}
+		"(%s), so what its resume hands its model is unknown", where, chain.unplaced(why)), outcome: outcome, reason: why}
 }
 
 // idsFold files what line, a user or assistant record of the main thread whose
@@ -748,7 +749,7 @@ func (w *holdingsWalk) mainEnd(ctx context.Context, chain *threadChain, pairing 
 		return err
 	}
 	if why, unknown := chain.Unknown(); unknown {
-		return unplaced("the session's main thread", why)
+		return unplaced("the session's main thread", chain, why)
 	}
 	var (
 		asks  []*pairAsk
@@ -798,7 +799,7 @@ func (w *holdingsWalk) mainEnd(ctx context.Context, chain *threadChain, pairing 
 			!w.batched && !w.splitResults && !folded(chain, legIDs[i]) && leg.resultLine > w.lastRestart
 	}
 	for key, notice := range w.notices {
-		notice.live = chain.Handed(chainHandle(notice.record)) == handedYes && notice.line > w.lastRestart
+		notice.live = chain.Sent(chainHandle(notice.record)) == handedYes && notice.line > w.lastRestart
 		w.notices[key] = notice
 	}
 	return nil
@@ -1188,7 +1189,7 @@ func (w *holdingsWalk) subagentEnd(ctx context.Context, agent string, a *subagen
 // retraction filter, and the tails' two orders hand the same records.
 func wholeOf(a *subagentFacts, chain *threadChain, pairing *holdingsPairing) {
 	if why, unknown := chain.Unknown(); unknown {
-		a.notWhole(fmt.Sprintf("the model of its own load cannot place it (%s)", why), nil)
+		a.notWhole(fmt.Sprintf("the model of its own load cannot place it (%s)", chain.unplaced(why)), nil)
 		return
 	}
 	// WHERE ITS LOAD FINDS NO CONVERSATION, the leaf is none: every record of

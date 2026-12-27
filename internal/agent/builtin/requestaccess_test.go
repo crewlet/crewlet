@@ -120,8 +120,11 @@ func TestAnAccessRequestNobodyCouldGrantIsRefused(t *testing.T) {
 }
 
 // THE TOOL OFFERS EVERY GITHUB PERMISSION A SEAT CAN HOLD, and says the access
-// is the Crewlet grant an administrator sets, so an agent never improvises a
-// path at the vendor for a gap the catalogue names.
+// is set in Crewlet, so an agent never improvises a path at the vendor for a gap
+// the catalogue names; a call for one it doesn't offer is refused naming the
+// screen an administrator sets it on.
+//
+// Mutation: drop the vendor sentence, or a key from the enum, and this goes red.
 func TestRequestAccessOffersWhatASeatCanHoldAndWhereItIsSet(t *testing.T) {
 	t.Parallel()
 	reg := workRegistry(t, accessDeps(newFakeTracker()))
@@ -129,14 +132,22 @@ func TestRequestAccessOffersWhatASeatCanHoldAndWhereItIsSet(t *testing.T) {
 	if !ok {
 		t.Fatal("request_access is not registered")
 	}
-	desc := entry.Tool.Description()
-	for _, want := range []string{"`" + string(advisor.GitHubAccessKey("workflows", "write")) + "`",
-		"`" + string(advisor.GitHubAccessKey("deployments", "read")) + "`",
-		"your Crewlet grant, which an administrator sets in Crewlet, never at the vendor",
-		"Settings, Integrations, then the integration's Agents tab"} {
-		if !strings.Contains(desc, want) {
-			t.Errorf("the description lacks %q:\n%s", want, desc)
+	if desc := entry.Tool.Description(); !strings.Contains(desc, "Your access is set in Crewlet, so never ask "+
+		"anyone to change your credential at the vendor") {
+		t.Errorf("the description does not say where access is set:\n%s", desc)
+	}
+	access := entry.Tool.Parameters()["properties"].(map[string]any)["access"].(map[string]any)
+	offered, _ := access["enum"].([]any)
+	for _, key := range []advisor.AccessKey{advisor.AccessHealth, advisor.GitHubAccessKey("workflows", "write"),
+		advisor.GitHubAccessKey("deployments", "read")} {
+		if !slices.Contains(offered, any(string(key))) {
+			t.Errorf("`access` does not offer %s: %v", key, offered)
 		}
+	}
+	got := callWork(t, reg, builtin.RequestAccessTool, map[string]any{"item": "ENG-1", "ask": "ana",
+		"access": "root", "why": "the deploy is refused"})
+	if !got.Failed || !strings.Contains(got.Output, "Settings, Integrations, then the integration's Agents tab") {
+		t.Errorf("an access no one can be asked for answered %q, want the screen it is set on", got.Output)
 	}
 }
 

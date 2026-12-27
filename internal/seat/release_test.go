@@ -558,6 +558,26 @@ func TestOneStuckSeatDoesNotStrandTheOthers(t *testing.T) {
 	wantStrings(t, h.Unproven(), []string{"eng"}, "unproven")
 }
 
+// THE SEATS A STOP KEEPS ARE SERVED ON, and every other is given back beside them.
+//
+// Mutation: release them all, or none while one is kept.
+func TestTheSeatsAReleaseOfAllKeepsAreServedOn(t *testing.T) {
+	t.Parallel()
+	f := newFleet(t)
+	h := f.newHost("node-a", Config{})
+	h.renewNodePresence(f.ctx)
+	h.Sweep(f.ctx)
+	wantInt(t, len(h.Held()), 3, "seats held")
+
+	h.ReleaseAll(f.ctx, ReasonDrain, "eng", "a seat of no company")
+	wantHeld(t, h, "eng")
+	if _, ok := h.MayStart("eng"); !ok {
+		t.Error("the seat that is kept can start nothing")
+	}
+	h.ReleaseAll(f.ctx, ReasonDrain)
+	wantHeld(t, h)
+}
+
 func TestAShedThatCannotBeProvenIsNotReportedAsRoomMade(t *testing.T) {
 	t.Parallel()
 	// An unproven teardown keeps the lease, so the seat did not move.

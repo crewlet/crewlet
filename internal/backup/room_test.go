@@ -215,10 +215,7 @@ func TestAScheduledBackupLeavesANewBoxItsRoom(t *testing.T) {
 func TestAStreamIsWeighedAsItsLastSnapshotShrank(t *testing.T) {
 	t.Parallel()
 	nc := embeddedNATS(t)
-	js, err := jetstream.New(nc)
-	if err != nil {
-		t.Fatal(err)
-	}
+	js := backup.SetupClient(t, nc)
 	for _, name := range []string{"CREWLET_AGENT", "CREWLET_GONE"} {
 		if _, err := js.CreateStream(t.Context(), jetstream.StreamConfig{Name: name,
 			Subjects: []string{name}, Storage: jetstream.FileStorage}); err != nil {

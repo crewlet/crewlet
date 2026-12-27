@@ -765,6 +765,28 @@ func TestAStepIsHandedItsOpsEarlierResults(t *testing.T) {
 	}
 }
 
+// THE CREDENTIAL AN OP REPLACES STAYS TOLD to its later steps, though the record has the
+// new one by then: a step that deletes the old one would else delete the new one.
+func TestAStepIsHandedTheCredentialItsOpBeganWith(t *testing.T) {
+	t.Parallel()
+	h := newHarness()
+	on := company(&config.RoleDatadog{Enabled: yes(), Role: "a"})
+	h.sync(t, on, nil)
+	rec := h.record(t)
+	rec.Credential.ID = "key-1"
+	if err := h.ledger.Put(t.Context(), rec); err != nil {
+		t.Fatal(err)
+	}
+	h.v.StepsPerOp = map[seataccess.Op]int{seataccess.OpRotate: 2}
+	h.sync(t, on, map[string]seataccess.Ask{"sre": {Rotate: true}})
+	if want := []string{"", "key-1", "key-1"}; !slices.Equal(h.v.Credentials, want) {
+		t.Errorf("the create's step and the rotation's two were told %q, want %q", h.v.Credentials, want)
+	}
+	if now := h.record(t).Credential; now == nil || now.ID == "key-1" {
+		t.Errorf("the record has %+v after the rotation, want the new one", now)
+	}
+}
+
 // faultingVendor reads every seat but one, which it names as a seat fault.
 type faultingVendor struct {
 	*seataccesstest.Vendor
@@ -886,7 +908,7 @@ func TestASettlingGrantHoldsTheToolNotTheSync(t *testing.T) {
 		lane.Settling.Reason != why || !lane.Settling.Until.Equal(fleetAt(at).DeadlineIn(10*time.Minute)) {
 		t.Fatalf("lane = %+v, want an OK sync whose grant is settling", lane)
 	}
-	want, _ := seataccess.DesiredOf(&c.Roles[0], dd)
+	want, _ := seataccess.DesiredOf(c, &c.Roles[0], dd)
 	for name, tc := range map[string]struct {
 		now    time.Time
 		tool   seataccess.ToolState

@@ -77,7 +77,7 @@ func (e *Engine) reopenAgentRun(ctx context.Context, run sandbox.PendingRun) {
 	ctx = parkedRunContext(ctx, run)
 
 	input, _, err := e.parkedTurnRunner(ctx, company, resumeInput{
-		Company: company, Run: run, State: state,
+		Company: company, Run: run, State: state, AtWork: true,
 		Turn: resumedTurn(run, seat, company.Org, e.rowHolds(run)),
 	}, nil)
 	if err != nil {

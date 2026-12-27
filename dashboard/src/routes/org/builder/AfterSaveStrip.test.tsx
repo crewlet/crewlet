@@ -63,6 +63,7 @@ const fleet = (nodes: FleetAnswer["nodes"], target: number, revision = "r-saved"
   duties: [],
   unplaceable: [],
   unmanned_roles: [],
+  away: [],
   this_node: nodes[0]?.id ?? "",
   target_epoch: target,
   activation: target === 0 ? null : { epoch: target, revision_id: revision, at: "", summary: "" },

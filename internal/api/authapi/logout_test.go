@@ -165,6 +165,10 @@ func TestASignOutEndsOnlyASessionStillLive(t *testing.T) {
 		name:   "on a node that cannot read its rows",
 		rows:   func(id *session.Identity) { id.Lag = statelog.StallGrace + time.Second },
 		closes: true,
+	}, {
+		name:   "that no node asks the issuer about",
+		rows:   func(id *session.Identity) { id.Unasked = true },
+		closes: true, announces: true,
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

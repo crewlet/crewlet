@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -95,6 +96,25 @@ func TestThePagesStateTheVolumeArithmeticTheEngineSizesBy(t *testing.T) {
 				"clamps, so nothing is scaled from about %d GiB free (%d in S3)",
 				page, phrase, count, shareWords, s3Words, fullAsk, withBucket, inS3)
 		}
+	}
+}
+
+// THE ACCOUNT'S LIST OF THE LOGS IS THE REGISTER'S. An operator scopes an
+// external broker's credential from that sentence, and a log is added or retired
+// far from the page: both ways, so neither leaves the list behind.
+func TestTheGuidesListOfAnAccountsLogsIsTheRegisters(t *testing.T) {
+	t.Parallel()
+	const page = "docs/guides/deployment.md"
+	lead := fmt.Sprintf("the %s state-log domain streams (", numberWord(t, len(registeredDomains())))
+	_, rest, found := strings.Cut(foldedPage(t, page), lead)
+	list, _, closed := strings.Cut(rest, ")")
+	if !found || !closed {
+		t.Fatalf("%s does not list %q", page, lead)
+	}
+	listed := strings.Split(strings.ReplaceAll(list, "`", ""), ", ")
+	slices.Sort(listed)
+	if want := slices.Sorted(slices.Values(registeredLogs())); !slices.Equal(listed, want) {
+		t.Errorf("%s lists the logs a node creates as\n%v\nand this build registers\n%v", page, listed, want)
 	}
 }
 

@@ -23,7 +23,14 @@
  * line, on the Atlassian page), a service (`worklet`, `doclet`, `chat`,
  * `gitlet`), or `google`, the connection every Google product shares; an
  * app's tab and form are its query (`address.ts`).
- * The bare address shows what the company has active.
+ * The bare address shows what the company has active, and `store` everything
+ * it can add (`store/Store.tsx`).
+ *
+ * # The list is the company's own
+ *
+ * An Admin's list holds what is connected or in use and the modules installed;
+ * the rest is in the store, behind Add integration. A reader without Admin
+ * can't be told what is connected, so theirs holds everything Crewlet serves.
  *
  * # Who reads it
  *
@@ -56,8 +63,8 @@ import {
 } from "@crewlethq/ui";
 import { ObjectHeader } from "~/app/frame/ObjectHeader.tsx";
 import { VendorMark } from "@crewlethq/icons";
-import { ChevronLeftGlyph, KeyGlyph } from "@crewlethq/icons/glyphs";
-import { href } from "~/app/router.tsx";
+import { ChevronLeftGlyph, KeyGlyph, PlusGlyph } from "@crewlethq/icons/glyphs";
+import { href, useRoute } from "~/app/router.tsx";
 import { useFillScreen } from "~/app/fill.tsx";
 import { PHONE_BREAKPOINT } from "~/app/layout.ts";
 import { usePageLabels } from "~/app/Shell.tsx";
@@ -75,15 +82,22 @@ import {
   toolFor,
   type BuiltInService,
   type Model,
+  type Tool,
 } from "./model.ts";
+import { NewConnection } from "./Another.tsx";
 import { AppPane } from "./AppPane.tsx";
 import { SHOWN, entryOf, type Group, type Line } from "./categories.ts";
-import { Landing } from "./Landing.tsx";
+import { active, Landing } from "./Landing.tsx";
 import { ServicePane } from "./ServicePane.tsx";
 import { ServiceDot, ServiceMark, useDisconnect } from "./parts.tsx";
 import { GOOGLE } from "./address.ts";
 import { googlePlace } from "./google.ts";
 import { GooglePane, googleWords } from "./GooglePane.tsx";
+import { MODULE_CATEGORIES } from "./store/categories.ts";
+import { STORE, storeHref } from "./store/modules.ts";
+import { EntryMark, ModuleLogo } from "./EntryMark.tsx";
+import { Store } from "./store/Store.tsx";
+import type { ModuleRow } from "~/contract/modules.ts";
 
 /** Which line a route segment selects: Atlassian and its relay select Jira's. */
 function selects(line: Line, kind: string | undefined): boolean {
@@ -153,7 +167,7 @@ export function directoryGroups(
         key: line.key,
         href: itemHref,
         selected,
-        mark: <VendorMark vendor={app.vendor} size="md" />,
+        mark: <EntryMark entry={app} size="md" />,
         label: line.kind === "product" ? line.name : app.name,
         ...(line.kind === "product" ? { hint: app.name } : {}),
         ...(words ? { status: <StatusDot tone={words.tone}>{words.label}</StatusDot> } : {}),
@@ -162,7 +176,81 @@ export function directoryGroups(
   }));
 }
 
-export function Integrations({ kind }: { kind?: string }) {
+/** The groups of an Admin's list: each line in use, and a group with one left. */
+export function groupsInUse(
+  shown: readonly Group[],
+  model: Model,
+  services: readonly BuiltInService[],
+): Group[] {
+  return shown
+    .map((group) => ({
+      ...group,
+      lines: group.lines.filter((line) =>
+        line.kind === "google"
+          ? googleWords(googlePlace(model)) !== null
+          : active(line, model, services),
+      ),
+    }))
+    .filter((group) => group.lines.length > 0);
+}
+
+/**
+ * `groups` with the modules installed, last under their category: each
+ * connection to one, and one nobody has connected at the store's page of it.
+ */
+export function withModules(
+  groups: readonly DirectoryGroup[],
+  modules: readonly ModuleRow[],
+  tools: readonly Tool[],
+  { kind, module }: { kind: string | undefined; module: string | undefined },
+): DirectoryGroup[] {
+  const known = new Set(MODULE_CATEGORIES.map((c) => c.key));
+  const connected = tools.filter((t) => t.entry.module && t.configured);
+  const all = [
+    ...connected.map((t) => ({
+      category: t.entry.module!.category,
+      item: {
+        key: `module:${t.entry.key}`,
+        href: href(["company", "integrations", t.entry.key]),
+        selected: t.entry.key === kind,
+        mark: <EntryMark entry={t.entry} size="md" />,
+        label: t.entry.name,
+        status: (
+          <StatusDot tone={BUCKET_WORDS[t.bucket].tone}>{BUCKET_WORDS[t.bucket].label}</StatusDot>
+        ),
+      },
+    })),
+    ...modules
+      .filter((m) => !connected.some((t) => t.entry.module!.name === m.name))
+      .map((m) => ({
+        category: m.category,
+        item: {
+          key: `module:${m.name}`,
+          href: storeHref(m.name),
+          selected: m.name === module || m.name === kind,
+          mark: <ModuleLogo logo={m.logo} size={16} />,
+          label: m.title,
+          status: <StatusDot tone="neutral">Not set up</StatusDot>,
+        },
+      })),
+  ];
+  return MODULE_CATEGORIES.flatMap(({ key, heading }) => {
+    const items = all
+      .filter((x) => (known.has(x.category) ? x.category : "other") === key)
+      .map((x) => x.item);
+    const group = groups.find((g) => g.key === key);
+    if (!group && items.length === 0) return [];
+    return [{ key, label: group?.label ?? heading, items: [...(group?.items ?? []), ...items] }];
+  });
+}
+
+export function Integrations({
+  kind,
+  module,
+}: {
+  kind?: string | undefined;
+  module?: string | undefined;
+}) {
   const viewer = useViewer();
   const phone = useMediaMatch(`(width < ${PHONE_BREAKPOINT}px)`);
   // THE LIST AND THE PANE EACH SCROLL ON THEIR OWN, so the screen takes the
@@ -173,14 +261,18 @@ export function Integrations({ kind }: { kind?: string }) {
   if (viewer.failed !== null)
     return <QueryState error={viewer.failed} refusal={viewer.failedRefusal} loading={false} />;
   if (viewer.loading) return <Skeleton variant="text" rows={6} label="Checking your access" />;
-  return viewer.admin ? <AdminPage kind={kind} /> : <Directory kind={kind} model={null} />;
+  return viewer.admin ? (
+    <AdminPage kind={kind} module={module} />
+  ) : (
+    <Directory kind={kind} module={module} model={null} />
+  );
 }
 
 /**
  * An Admin's page: the model the directory's states and the apps' panes read.
  * A reader without Admin never builds one.
  */
-function AdminPage({ kind }: { kind?: string | undefined }) {
+function AdminPage({ kind, module }: { kind?: string | undefined; module?: string | undefined }) {
   const model = useIntegrations();
   if (model.loading) return <Skeleton variant="text" rows={8} label="Loading integrations" />;
   return (
@@ -192,14 +284,27 @@ function AdminPage({ kind }: { kind?: string | undefined }) {
         </Callout>
       )}
       <QueryState error={model.error} refusal={model.refusal} loading={false}>
-        <Directory kind={kind} model={model} />
+        <Directory kind={kind} module={module} model={model} />
       </QueryState>
     </>
   );
 }
 
-function Directory({ kind, model }: { kind?: string | undefined; model: Model | null }) {
+function Directory({
+  kind,
+  module,
+  model,
+}: {
+  kind?: string | undefined;
+  /** The module the store's address names. */
+  module?: string | undefined;
+  model: Model | null;
+}) {
   const services = useBuiltIns();
+  const installed = model?.modules.data?.modules;
+  const store = kind === STORE;
+  // A CONNECTION NOBODY HAS MADE YET, named by its address with the module it is to.
+  const ofModule = useRoute().query.get("module");
   const service = services.find((s) => s.key === kind);
   const tool = model ? toolFor(model, kind) : undefined;
   const entry = CATALOG.find((e) => e.key === kind || e.surfaces.some((s) => s.key === kind));
@@ -208,20 +313,40 @@ function Directory({ kind, model }: { kind?: string | undefined; model: Model | 
   );
   // THE CRUMB NAMES WHAT THE PAGE IS ABOUT, not the segment.
   const google = kind === GOOGLE;
-  const crumb = google ? "Google" : (service?.name ?? product?.name ?? entry?.name);
-  usePageLabels(useMemo(() => (kind && crumb ? { [kind]: crumb } : {}), [kind, crumb]));
+  const crumb = google
+    ? "Google"
+    : store
+      ? "Store"
+      : (service?.name ?? product?.name ?? entry?.name ?? tool?.entry.name);
+  const title = installed?.find((m) => m.name === module)?.title;
+  usePageLabels(
+    useMemo(
+      () => ({
+        ...(kind && crumb ? { [kind]: crumb } : {}),
+        ...(module && title ? { [`store/${module}`]: title } : {}),
+      }),
+      [kind, crumb, module, title],
+    ),
+  );
   const { disconnect, node } = useDisconnect(model);
 
   // THE SCREEN'S WIDTH, the question the kit's one-pane rule answers.
   const onePane = useScreenBelow(PHONE_BREAKPOINT);
-  const groups = useMemo(
-    () => directoryGroups(SHOWN, { kind, model, services }),
-    [kind, model, services],
-  );
+  const groups = useMemo(() => {
+    if (!model) return directoryGroups(SHOWN, { kind, model, services });
+    const inUse = directoryGroups(groupsInUse(SHOWN, model, services), { kind, model, services });
+    return withModules(inUse, installed ?? [], model.tools, { kind, module });
+  }, [kind, model, services, installed, module]);
 
   let pane: ReactNode;
   const cloud = model?.byKey.get("google_cloud");
-  if (service) {
+  if (store) {
+    pane = model ? (
+      <Store name={module} model={model} services={services} modules={model.modules} />
+    ) : (
+      <AdminNote />
+    );
+  } else if (service) {
     pane = <ServicePane key={service.key} service={service} model={model} />;
   } else if (google && model && cloud) {
     pane = <GooglePane model={model} onDisconnect={() => disconnect(cloud)} />;
@@ -236,6 +361,8 @@ function Directory({ kind, model }: { kind?: string | undefined; model: Model | 
         onDisconnect={() => disconnect(tool)}
       />
     );
+  } else if (kind && model && ofModule) {
+    pane = <NewConnection key={kind} name={kind} module={ofModule} model={model} />;
   } else if (entry) {
     pane = <HeldPane key={entry.key} entry={entry} />;
   } else if (kind) {
@@ -244,7 +371,23 @@ function Directory({ kind, model }: { kind?: string | undefined; model: Model | 
     pane = <Landing model={model} services={services} note={<AdminNote />} />;
   }
 
-  const list = <DirectoryList label="Integrations" groups={groups} />;
+  const list = (
+    <>
+      {model && (
+        <ButtonLink
+          className="int-add"
+          block
+          variant={store && !module ? "accent" : "secondary"}
+          leadingIcon={<PlusGlyph size="sm" />}
+          href={storeHref()}
+          {...(store && !module ? { "aria-current": "page" as const } : {})}
+        >
+          Add integration
+        </ButtonLink>
+      )}
+      <DirectoryList label="Integrations" groups={groups} />
+    </>
+  );
   // ON ONE PANE THE BARE ADDRESS IS THE LANDING, then the directory: the list
   // alone left what waits on the reader in a pane a phone never draws.
   const landingFirst = onePane && !kind;
@@ -262,9 +405,9 @@ function Directory({ kind, model }: { kind?: string | undefined; model: Model | 
               className="int-back"
               size="small"
               variant="ghost"
-              href={href(["company", "integrations"])}
+              href={module ? storeHref() : href(["company", "integrations"])}
             >
-              <ChevronLeftGlyph size="sm" aria-hidden /> All integrations
+              <ChevronLeftGlyph size="sm" aria-hidden /> {module ? "Store" : "All integrations"}
             </ButtonLink>
           )}
           {pane}

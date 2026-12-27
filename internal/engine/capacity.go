@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
@@ -606,19 +607,19 @@ func (e *Engine) blockRequest(ctx context.Context, op coord.MaintenanceOperation
 // record is written and the admissions can be read against it (the handshake's
 // order is [Engine.admissionsClear]'s).
 //
-// A RUNNING PUBLISHER CLOSES IT ([Engine.judgeAdmissions]): left open, the
-// window would take every node booting in service out of service while the
+// A NODE THAT RUNS OR COMES BACK CLOSES IT ([Engine.judgeAdmissions]): left open,
+// the window would take every node booting in service out of service while the
 // fleet kept writing beneath it. It closes at the revision it opened at, which
-// sends nothing, and the verb is refused; an unreadable presence or admission
-// closes it too. A STOPPED ONE KEEPS IT OPEN at `opened`, the case the window
-// exists to get past, until the node's restart into maintenance mode or an
-// exclusion retires the claim. A close that does not land leaves the window
-// standing, and the refusal says how to close it.
+// sends nothing, and the verb is refused; what can't be read closes it too. ONE
+// THAT ENDED KEEPS IT OPEN at `opened`, the case the window exists to get past,
+// until the node's restart into maintenance mode or an exclusion retires the
+// claim. A close that does not land leaves the window standing, and the refusal
+// says how to close it.
 func (e *Engine) keepOpen(ctx context.Context, op coord.MaintenanceOperation) (
 	coord.MaintenanceOperation, error) {
 
 	standing, err := e.judgeAdmissions(ctx, op)
-	if err == nil && len(standing.running) == 0 {
+	if err == nil && len(standing.running) == 0 && len(standing.returning) == 0 {
 		return op, nil
 	}
 	if closeErr := e.backends.Fleet.CloseMaintenance(ctx, op.Stream,
@@ -636,7 +637,8 @@ func (e *Engine) keepOpen(ctx context.Context, op coord.MaintenanceOperation) (
 			op.Stream, op.Stream, op.OperationID)
 	}
 	log.InfoContext(ctx, "capacity_operation_closed", "stream", op.Stream,
-		"operation", op.OperationID, "running", standing.running, "err", err,
+		"operation", op.OperationID, "running", standing.running,
+		"returning", standing.returning, "err", err,
 		"detail", "a node holding an admission may be publishing, so the window "+
 			"was closed again before anything was sent")
 	if err != nil {
@@ -644,37 +646,47 @@ func (e *Engine) keepOpen(ctx context.Context, op coord.MaintenanceOperation) (
 			"the nodes holding an admission are running, so no window was opened "+
 			"on %s and nothing was sent. Run this again in a moment", op.Stream)
 	}
-	return coord.MaintenanceOperation{}, refused("%s, so no window was opened on "+
-		"%s and nothing was sent. Restart %s with `-mode maintenance`, then run "+
-		"this again", runningAdmissions(standing.running), op.Stream,
-		eachOrIt(standing.running))
+	var said []string // Each a sentence of its own.
+	next := "Run this again once " + oneOr(standing.returning, "it has", "they have") + " started"
+	if len(standing.running) > 0 {
+		said = append(said, runningAdmissions(standing.running))
+		next = fmt.Sprintf("Restart %s with `-mode maintenance`, then run this again",
+			words.And(standing.running))
+	}
+	if len(standing.returning) > 0 {
+		said = append(said, returningAdmissions(standing.returning))
+	}
+	return coord.MaintenanceOperation{}, refused("%s. So no window was opened on "+
+		"%s and nothing was sent. %s", strings.Join(said, ". "), op.Stream, next)
 }
 
-// admissionStanding is what the fleet's presence says of the processes the
-// admissions a window has not excluded name ([Engine.judgeAdmissions]).
+// admissionStanding is where the nodes are whose admissions a window has not
+// excluded ([Engine.judgeAdmissions]).
 type admissionStanding struct {
-	// running is every node whose admission names the process that holds
-	// the node's presence: a process that is running, and may be
-	// publishing.
+	// running is every node whose admission names a process that runs, and
+	// so may be publishing.
 	running []string
-	// silent is every node whose admission names a process nobody can see
-	// running (nobody holds the node's presence): stopped without giving it
-	// back, or still starting. Only a restart of the node or an operator's
-	// word can retire it.
+	// returning is every node that is coming back to work, or that has: the
+	// process that runs there next says whether it publishes, once it has
+	// started.
+	returning []string
+	// silent is every node whose admission names a process that ended without
+	// giving it back. Only a restart of the node or an operator's word can
+	// retire it.
 	silent []string
 }
 
-// judgeAdmissions reads the admissions a window has not excluded against who
-// holds each node's presence now ([Engine.presenceHolders]), the evidence
-// [Engine.supersede] reads at boot.
+// judgeAdmissions reads the admissions a window has not excluded against where
+// each node is now ([Engine.whereAll]).
 //
-// AN ADMISSION WHOSE NODE ANOTHER PROCESS NOW HOLDS IS WITHDRAWN HERE, on the
-// incarnation it names so a newer claim is never touched: a node restarted
-// inside its crashed process's lease TTL saw the old process still present at
-// boot and left its claim, and nothing else would come back for it.
+// IT WITHDRAWS NONE. An admission and a presence that name two processes don't say
+// which is the later: one that was killed and started again at once has admitted
+// itself while its presence still names the process before, and taking that
+// admission away would send a request while it publishes. The node's own later
+// process withdraws what the one before it left ([Engine.supersede]).
 //
-// UNREADABLE IS AN ERROR: an unread admission may be a publisher's, and an
-// unread presence makes every process look stopped.
+// UNREADABLE IS AN ERROR: an unread admission may be a publisher's, and unread, the
+// presences and the record of the nodes away make every process look stopped.
 func (e *Engine) judgeAdmissions(ctx context.Context, op coord.MaintenanceOperation) (
 	admissionStanding, error) {
 
@@ -682,34 +694,26 @@ func (e *Engine) judgeAdmissions(ctx context.Context, op coord.MaintenanceOperat
 	if err != nil {
 		return admissionStanding{}, fmt.Errorf("read the admissions: %w", err)
 	}
-	owners, err := e.presenceHolders(ctx)
+	where, err := e.whereAll(ctx)
 	if err != nil {
-		return admissionStanding{}, fmt.Errorf("read which process holds each "+
-			"node's presence: %w", err)
+		return admissionStanding{}, fmt.Errorf("read which nodes are running: %w", err)
 	}
-	byNode := make(map[string]coord.Admission, len(admissions))
+	process := make(map[string]string, len(admissions))
 	for _, a := range admissions {
-		byNode[a.NodeID] = a
+		process[a.NodeID] = a.Incarnation
 	}
 	var out admissionStanding
 	for _, node := range statelog.AdmissionBlocks(admissions, op.Waived()) {
-		held, owner := byNode[node], owners[node]
-		switch {
-		case owner == held.Incarnation:
+		switch at := where.nodes[node]; {
+		case at.comesBack():
+			out.returning = append(out.returning, node)
+		case at.lives(process[node]):
 			out.running = append(out.running, node)
-		case owner == "":
-			out.silent = append(out.silent, node)
+		case at.held != nil:
+			// ANOTHER PROCESS OF IT IS AT WORK, and about to withdraw this one's.
+			out.returning = append(out.returning, node)
 		default:
-			if err := e.backends.Fleet.ForgetAdmission(ctx, node, held.Incarnation); err != nil {
-				return admissionStanding{}, fmt.Errorf("withdraw the admission "+
-					"%s's earlier process left: %w", node, err)
-			}
-			log.InfoContext(ctx, "admission_superseded", "node", node,
-				"previous", held.Incarnation, "present", owner,
-				"stream", op.Stream, "operation", op.OperationID,
-				"detail", "another process of this node holds its presence, so "+
-					"the process its admission named is gone, and the window "+
-					"withdrew the admission")
+			out.silent = append(out.silent, node)
 		}
 	}
 	return out, nil
@@ -734,7 +738,7 @@ func (e *Engine) admissionsClear(ctx context.Context, op coord.MaintenanceOperat
 			"nothing was sent: one nobody can read may be a publisher's. Run this "+
 			"again in a moment")
 	}
-	if len(standing.running) == 0 && len(standing.silent) == 0 {
+	if len(standing.running) == 0 && len(standing.returning) == 0 && len(standing.silent) == 0 {
 		return nil
 	}
 	var said []string
@@ -743,15 +747,20 @@ func (e *Engine) admissionsClear(ctx context.Context, op coord.MaintenanceOperat
 			"with `-mode maintenance`", runningAdmissions(standing.running),
 			itOrThey(standing.running), eachOrIt(standing.running)))
 	}
+	if len(standing.returning) > 0 {
+		said = append(said, fmt.Sprintf("%s, so whether %s may be publishing shows once "+
+			"%s started: run this again then", returningAdmissions(standing.returning),
+			itOrThey(standing.returning), oneOr(standing.returning, "it has", "they have")))
+	}
 	if len(standing.silent) > 0 {
 		exclude := "<node-id>"
 		if len(standing.silent) == 1 {
 			exclude = standing.silent[0]
 		}
-		said = append(said, fmt.Sprintf("%s and no process of %s is running: "+
+		said = append(said, fmt.Sprintf("%s and the process that made it has ended: "+
 			"restart %s with `-mode maintenance`, or if %s gone for good, record "+
 			"that with `crewlet retention maintenance exclude -stream %s -node %s "+
-			"-confirm %s`", holdAdmission(standing.silent), itOrThem(standing.silent),
+			"-confirm %s`", holdAdmission(standing.silent),
 			eachOrIt(standing.silent), oneIsOrItIs(standing.silent), op.Stream,
 			exclude, exclude))
 	}
@@ -771,6 +780,13 @@ func runningAdmissions(nodes []string) string {
 	return words.And(nodes) + " are running and hold an admission"
 }
 
+func returningAdmissions(nodes []string) string {
+	if len(nodes) == 1 {
+		return words.And(nodes) + " holds an admission and is restarting, or has just restarted"
+	}
+	return words.And(nodes) + " hold an admission and are restarting, or have just restarted"
+}
+
 func holdAdmission(nodes []string) string {
 	if len(nodes) == 1 {
 		return words.And(nodes) + " holds an admission"
@@ -783,13 +799,6 @@ func itOrThey(nodes []string) string {
 		return "it"
 	}
 	return "they"
-}
-
-func itOrThem(nodes []string) string {
-	if len(nodes) == 1 {
-		return "it"
-	}
-	return "them"
 }
 
 func eachOrIt(nodes []string) string {
@@ -850,8 +859,8 @@ func (e *Engine) apply(ctx context.Context, resized capacityLog,
 	// request; the seal retires it and checks the ceiling again.
 	return recorded, refused("%s's ceiling reads back as %d bytes, not the %d "+
 		"this window asked for, and its request may still land, so nothing more "+
-		"is sent from here. Restart every node with `crewlet run -mode seal`, "+
-		"then run `crewlet retention set-capacity %s %d -confirm %d` again: the "+
+		"is sent from here. Restart every node with `crewlet fleet restart <node> "+
+		"-mode seal`, then run `crewlet retention set-capacity %s %d -confirm %d` again: the "+
 		"seal checks the ceiling again", op.Stream, stats.MaxBytes,
 		op.TargetMaxBytes, op.Stream, op.TargetMaxBytes, op.TargetMaxBytes)
 }
@@ -1176,7 +1185,7 @@ func (e *ConfirmMismatchError) Tell() string {
 // process will run under its id again, so no capacity window counts it while
 // it runs nothing ([fleetNow.running]) and writes no row ([coord.NodeRetirement]).
 //
-// JUDGED BEFORE IT IS WRITTEN, as an eviction is: a running node
+// JUDGED BEFORE IT IS WRITTEN, as an eviction is: a node that runs or comes back
 // ([Engine.runningNow]) is refused, this one included; a fleet nobody could
 // read retires nothing. Its author is on the record and the log.
 func (e *Engine) RetireNode(ctx context.Context, node string, by iam.Actor) (coord.NodeRetirement, error) {
@@ -1193,6 +1202,10 @@ func (e *Engine) RetireNode(ctx context.Context, node string, by iam.Actor) (coo
 	case err != nil:
 		return coord.NodeRetirement{}, stopped(err, "couldn't read which nodes are running, so %s "+
 			"was not retired: ask again in a moment", node)
+	case now.away(node) != nil:
+		return coord.NodeRetirement{}, refused("%s %s, and a node that is only away still runs or "+
+			"comes back, so it was not retired. Retire a node once it has stopped for good", node,
+			awayAs(*now.away(node)))
 	case now.heardOnly(node):
 		return coord.NodeRetirement{}, refused("%s was not retired: %s", node,
 			heardOnly([]string{node}, "a retirement"))
@@ -1256,7 +1269,7 @@ func (e *Engine) recountRecorded(ctx context.Context) {
 // ([Engine.admissionsClear]). A node need not be a participant to be excluded.
 // BY is recorded against the node ([coord.MaintenanceOperation.ExcludedBy]).
 // JUDGED BEFORE IT IS WRITTEN, as a retirement is: the assertion is false of a
-// running node ([Engine.runningNow]), which is refused.
+// node that runs or comes back ([Engine.runningNow]), which is refused.
 func (e *Engine) ExcludeParticipant(ctx context.Context, stream, node string,
 	by iam.Actor) (coord.MaintenanceOperation, error) {
 
@@ -1289,6 +1302,11 @@ func (e *Engine) ExcludeParticipant(ctx context.Context, stream, node string,
 	case err != nil:
 		return op, stopped(err, "couldn't read which nodes are running, so %s was not excluded: "+
 			"ask again in a moment", node)
+	case now.away(node) != nil:
+		return op, refused("%s %s, and a node that is only away still runs or comes back, so it was "+
+			"not excluded: an exclusion asserts its process is stopped. Have it start in the "+
+			"window's mode instead (`crewlet retention maintenance status -stream %s` says which)",
+			node, awayAs(*now.away(node)), stream)
 	case now.heardOnly(node):
 		return op, refused("%s was not excluded: %s", node, heardOnly([]string{node}, "an exclusion"))
 	case now.running(node):
@@ -1320,7 +1338,7 @@ func (e *Engine) ExcludeParticipant(ctx context.Context, stream, node string,
 		return op, refused("%s is the last participant of the capacity operation on %s, which has "+
 			"sent a request, so it was not excluded: the seal then needs its restart, or your word that "+
 			"no process will run under it again, which a retirement records for the whole fleet and "+
-			"withdraws if it runs. Restart it with `crewlet run -mode seal`; if it never will, retire "+
+			"withdraws if it runs. Restart it with `-mode seal`; if it never will, retire "+
 			"it with `crewlet retention maintenance retire -node %s -confirm %s`", node, stream, node, node)
 	}
 	out.WriteIncarnations = maps.Clone(op.WriteIncarnations)
@@ -1488,12 +1506,13 @@ func (e *Engine) reread(ctx context.Context, stream string) (
 // capacityParticipants is who must acknowledge, read when the window opens and
 // before every request ([Engine.recordRequest]): EVERY NODE THE FLEET HAS A
 // POSITION FOR but one whose retirement stands ([coord.NodeRetirement]), union
-// every live node whose PROCESS could hold an outstanding request, union this
-// node. NOT the retention counted set, since an evicted node can still run
-// one. A live node takes part if it holds the estate ([capacityHolders]) or
-// its broker is a member, which queues requests whatever its roles
-// ([capacityMembers]); one whose presence does not say counts as a member. A
-// leaf holding no data runs no JetStream.
+// every live node whose PROCESS could hold an outstanding request ([takesPart]),
+// union this node. NOT the retention counted set, since an evicted node can still
+// run one.
+//
+// ONE THAT IS ONLY AWAY IS AMONG THEM by the row it wrote while it held presence,
+// or by its broker, whether or not it runs now. Its entry says neither what it holds
+// nor whether its broker is a member, and one with neither has nothing to answer for.
 func (e *Engine) capacityParticipants(ctx context.Context) (capacityFleet, error) {
 	now, err := e.fleetNow(ctx)
 	if err != nil {
@@ -1501,11 +1520,10 @@ func (e *Engine) capacityParticipants(ctx context.Context) (capacityFleet, error
 	}
 	seen := map[string]bool{}
 	fleet := capacityFleet{now: now}
-	for _, id := range capacityHolders(now.held) {
-		seen[id] = true
-	}
-	for _, id := range capacityMembers(now.held) {
-		seen[id] = true
+	for id, at := range now.where.nodes {
+		if at.held != nil && takesPart(*at.held) {
+			seen[id] = true
+		}
 	}
 	for id := range now.rows {
 		switch {
@@ -1529,6 +1547,21 @@ func (e *Engine) capacityParticipants(ctx context.Context) (capacityFleet, error
 	return fleet, nil
 }
 
+// takesPart reports whether the node that holds presence could hold a request, as
+// its presence says: it publishes the estate's records, as every data node does
+// whatever its company keeps, or its broker is a member, which queues requests
+// whatever its roles. One this build can't read counts as either: a publisher
+// nobody counted is what the set exists to prevent. A leaf holding no data runs no
+// JetStream.
+func takesPart(presence coord.Lease) bool {
+	profile, ok := placement.FromLease(presence)
+	if !ok {
+		return false
+	}
+	return profile.HoldsData() || profile.Broker == placement.BrokerMember ||
+		profile.Broker == placement.BrokerUnknown
+}
+
 // capacityFleet is who takes part in a capacity window as the fleet stands,
 // and the fleet it was read from.
 type capacityFleet struct {
@@ -1537,66 +1570,58 @@ type capacityFleet struct {
 }
 
 // fleetNow is the fleet as a window judges it, read afresh: when each node's
-// position row was stored, each node's retirement, who holds presence, and
+// position row was stored, each node's retirement, where each node is, and
 // whose broker the metadata group hears: voters by raft peer id, and members
 // by the node id a voter names.
 type fleetNow struct {
 	rows        map[string]coord.Stored[coord.InPositions]
 	retirements map[string]coord.NodeRetirement
-	live        map[string]bool
-	held        []coord.Lease
-	voters      map[string]bool
-	members     map[string]bool
+	// self is the node that read it, which runs whether or not its presence
+	// has landed.
+	self    string
+	where   fleetWhere
+	voters  map[string]bool
+	members map[string]bool
 }
 
-// fleetNow reads the fleet as a window judges it. This node is live, whether
-// or not its presence has landed.
+// fleetNow reads the fleet as a window judges it. WHO RUNS IS READ LAST, so a node
+// that starts meanwhile is seen.
 func (e *Engine) fleetNow(ctx context.Context) (fleetNow, error) {
-	now := fleetNow{rows: map[string]coord.Stored[coord.InPositions]{}, retirements: map[string]coord.NodeRetirement{},
-		live: map[string]bool{e.id: true}, voters: map[string]bool{}, members: map[string]bool{}}
 	rows, err := e.backends.Fleet.Positions(ctx)
 	if err != nil {
-		return now, fmt.Errorf("engine: read the fleet's positions to establish "+
+		return fleetNow{}, fmt.Errorf("engine: read the fleet's positions to establish "+
 			"who must acknowledge: %w", err)
-	}
-	for _, row := range rows {
-		now.rows[row.NodeID] = row.StoredAt
 	}
 	retirements, err := e.backends.Fleet.NodeRetirements(ctx)
 	if err != nil {
-		return now, fmt.Errorf("engine: read the retired nodes to establish who "+
+		return fleetNow{}, fmt.Errorf("engine: read the retired nodes to establish who "+
 			"must acknowledge: %w", err)
 	}
+	now, err := e.runningNow(ctx)
+	if err != nil {
+		return now, err
+	}
+	now.rows = make(map[string]coord.Stored[coord.InPositions], len(rows))
+	for _, row := range rows {
+		now.rows[row.NodeID] = row.StoredAt
+	}
+	now.retirements = make(map[string]coord.NodeRetirement, len(retirements))
 	for _, r := range retirements {
 		now.retirements[r.NodeID] = r
 	}
-	return now, e.readRunning(ctx, &now)
-}
-
-// readRunning reads into now who is running: who holds presence, and whose
-// broker the metadata group hears ([Engine.brokerVoters]).
-func (e *Engine) readRunning(ctx context.Context, now *fleetNow) error {
-	if e.backends.Coord != nil {
-		var err error
-		if now.held, err = e.backends.Coord.ListLive(ctx, coord.ClassNode); err != nil {
-			return fmt.Errorf("engine: list the live nodes: %w", err)
-		}
-		for _, lease := range now.held {
-			if id, ok := coord.ClassNode.Name(lease.Resource); ok {
-				now.live[id] = true
-			}
-		}
-	}
-	return e.brokerVoters(ctx, now)
+	return now, nil
 }
 
 // runningNow reads who is running as a window judges it ([fleetNow.running]):
-// this node, one holding presence, or one whose broker the metadata group
-// hears. What an exclusion or a retirement asserts is false of each.
+// where each node is, and whose broker the metadata group hears. What an
+// exclusion or a retirement asserts is false of each.
 func (e *Engine) runningNow(ctx context.Context) (fleetNow, error) {
-	now := fleetNow{live: map[string]bool{e.id: true}, voters: map[string]bool{},
-		members: map[string]bool{}}
-	return now, e.readRunning(ctx, &now)
+	now := fleetNow{self: e.id, voters: map[string]bool{}, members: map[string]bool{}}
+	var err error
+	if now.where, err = e.whereAll(ctx); err != nil {
+		return now, err
+	}
+	return now, e.brokerVoters(ctx, &now)
 }
 
 // brokerOfflineWithin is how long the fleet's broker may go on hearing a member
@@ -1618,10 +1643,25 @@ func heardOnly(nodes []string, gesture string) string {
 		oneOr(nodes, "it", "them"), int(brokerOfflineWithin.Minutes()))
 }
 
+// away is id's entry among the nodes away where that has the last word on it, and nil
+// where none does. This node knows of itself that it runs.
+func (f fleetNow) away(id string) *coord.NodeAway {
+	if id == f.self {
+		return nil
+	}
+	return f.where.nodes[id].entry()
+}
+
+// seen reports whether id is live or away: one that runs, or comes back.
+func (f fleetNow) seen(id string) bool {
+	_, on := f.where.nodes[id]
+	return on || id == f.self
+}
+
 // heardOnly reports whether id is running only because the fleet's broker
-// hears it: no presence, its voter not offline.
+// hears it: neither live nor away, its voter not offline.
 func (f fleetNow) heardOnly(id string) bool {
-	return !f.live[id] && f.voters[jetstream.PeerIDOf(id)]
+	return !f.seen(id) && f.voters[raftpeer.IDOf(id)]
 }
 
 // brokerVoters reads into now every voter of the fleet's metadata group that is
@@ -1637,13 +1677,7 @@ func (e *Engine) brokerVoters(ctx context.Context, now *fleetNow) error {
 	if e.backends.broker == nil || e.profile.Broker == placement.BrokerClient {
 		return nil
 	}
-	live := map[string]presentNode{e.id: {profile: e.profile, owner: e.incarnation}}
-	for _, lease := range now.held {
-		if profile, ok := placement.FromLease(lease); ok && profile.ID != e.id {
-			live[profile.ID] = presentNode{profile: profile, owner: lease.Owner}
-		}
-	}
-	group, _, why, solo := (&FleetBroker{e: e}).readGroup(ctx, live)
+	group, _, why, solo := (&FleetBroker{e: e}).readGroup(ctx, e.presentNodes(now.where))
 	switch {
 	case solo:
 		return nil
@@ -1662,10 +1696,10 @@ func (e *Engine) brokerVoters(ctx context.Context, now *fleetNow) error {
 	return nil
 }
 
-// running reports whether a process under id is running as f was read: it
-// holds presence, or its broker is a voter the metadata group hears.
+// running reports whether a process under id is running as f was read, or is on its
+// way back: it is live or away, or its broker is a voter the metadata group hears.
 func (f fleetNow) running(id string) bool {
-	return f.live[id] || f.voters[jetstream.PeerIDOf(id)]
+	return f.seen(id) || f.voters[raftpeer.IDOf(id)]
 }
 
 // retiredStands reports whether id's retirement stands: it isn't running and
@@ -1766,12 +1800,21 @@ func recordedPast(next, widened coord.MaintenanceOperation) string {
 }
 
 // baselineMissing is the refusal of a request the participants missing have no
-// restart into a maintenance mode recorded for, naming every one: those the
-// fleet's broker only hears ([fleetNow.heardOnly]) to ask about again, never to
-// restart, and the rest to restart or exclude.
+// restart into a maintenance mode recorded for, naming every one: those that are on
+// their way back, and those the fleet's broker only hears ([fleetNow.heardOnly]), to
+// ask about again, never to restart; and the rest to restart or exclude.
 func baselineMissing(stream string, missing []string, fleet fleetNow) string {
-	heard := slices.DeleteFunc(slices.Clone(missing), func(n string) bool { return !fleet.heardOnly(n) })
-	rest := slices.DeleteFunc(slices.Clone(missing), fleet.heardOnly)
+	var coming, heard, rest []string
+	for _, node := range missing {
+		switch {
+		case fleet.where.nodes[node].comesBack():
+			coming = append(coming, node)
+		case fleet.heardOnly(node):
+			heard = append(heard, node)
+		default:
+			rest = append(rest, node)
+		}
+	}
 	said := fmt.Sprintf("no restart into a maintenance mode is recorded for %s, so the window can't "+
 		"record which process is running there before its request leaves, and it sends nothing until "+
 		"it can for every node", words.And(missing))
@@ -1784,6 +1827,10 @@ func baselineMissing(stream string, missing []string, fleet fleetNow) string {
 			"its log why it wasn't recorded), or if %s gone for good, record that with `crewlet "+
 			"retention maintenance exclude -stream %s -node %s -confirm %s`", words.And(rest),
 			oneIsOrItIs(rest), stream, exclude, exclude)
+	}
+	if len(coming) > 0 {
+		said += fmt.Sprintf(". %s %s restarting: run this again once %s started", words.And(coming),
+			isOrAre(coming), oneOr(coming, "it has", "they have"))
 	}
 	if len(heard) > 0 {
 		said += ". " + heardOnly(heard, "an exclusion")
@@ -1801,45 +1848,6 @@ func oneOr(nodes []string, one, more string) string {
 		return one
 	}
 	return more
-}
-
-// capacityHolders is every live node holding the replicated estate (every data
-// node holds it whole), as its presence says: the publishers of its records.
-//
-// PRESENCE AND THE POSITIONS REGISTER BETWEEN THEM, since neither alone sees
-// every publisher: a drain gives presence up while its state log still runs
-// (the register's rows, [Engine.capacityParticipants], cover it), and a node
-// not yet heartbeating a position is on presence alone. Presence whose roles
-// this build cannot read counts as every role: an uncounted publisher is what
-// this set exists to prevent. A data node publishes whatever its company
-// keeps, since the core runs every registered log on it from boot
-// ([Engine.startCore]), so [placement.NodeProfile.HoldsData] is the whole test.
-func capacityHolders(held []coord.Lease) []string {
-	out := make([]string, 0, len(held))
-	for _, lease := range held {
-		if profile, ok := placement.FromLease(lease); ok && profile.HoldsData() {
-			out = append(out, profile.ID)
-		}
-	}
-	return out
-}
-
-// capacityMembers is every live node whose broker is a member of the fleet's,
-// or does not say — see [Engine.capacityParticipants] for why a node that does
-// not say is counted.
-func capacityMembers(held []coord.Lease) []string {
-	var out []string
-	for _, lease := range held {
-		profile, ok := placement.FromLease(lease)
-		if !ok {
-			continue
-		}
-		switch profile.Broker {
-		case placement.BrokerMember, placement.BrokerUnknown:
-			out = append(out, profile.ID)
-		}
-	}
-	return out
 }
 
 // capacityIncarnations is each participant's identity as a request is about to

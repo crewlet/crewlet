@@ -63,7 +63,7 @@
   - `internal/engine.TestAProbeThatContinuesNoKeptCaptureAnswersItsJobsCopysMeasure`
   - `internal/engine.TestARelaunchIsHeldToTheContextOfTheCaptureItContinues`
   - `internal/engine.TestAMinimalSeatsBridgedToolsStayUnderBudget`
-- **Measured:** a run's first request before its brief, for a minimal seat (76 bridged tools and its standing instructions), measured with each runner against a stub in o200k tokens, is 48.0k on Claude Code 2.1.310 (its own prompt and tools 15.6k, the bridged tools 30.2k) and 59.2k there with tool search off, 34-46k on the other runners that send the bridge up front, Hermes Agent 0.23.3 among them, at most 64.1k on Muse Code 1.4.25, and 11-16k where a harness defers every server's tools (Grok Build, Copilot on newer models, and Antigravity CLI 1.5.30 at 12.0k: its own prompt and tools 9.7k, the bridged tools named alone 0.3k; it is listed no `_meta`, since `antigravity/alwaysLoad` drops its largest tools unseen past an eager budget), and with a seat's browser (ADR-0181) at most 51k on the runners that send the bridge up front, 12.5k on Antigravity CLI and 63.3k on Claude Code with tool search off, Muse Code withholding it, which set the launch floor's fixed part at 65000 tokens, 66300 since a seat with a colleague is offered the meet tools (the amendment below); a launch's brief is counted beside it, an estimate of a token for every four bytes, since its length is the launch's alone. A continued session's next request exceeds its last request's input by p50 1,371, p99 15,899 and at most 107,203 tokens of Claude Code's own estimate (subagent cut points of real sessions), so the floor reads that estimate: with an 8,000-token brief, at a 200,000-token window it newly drops 1.9% of subagent and 2.9% of main-thread continuations, and 5 and 2 of them at 1,000,000
+- **Measured:** a run's first request before its brief, for a minimal seat (76 bridged tools and its standing instructions), measured with each runner against a stub in o200k tokens, is 48.0k on Claude Code 2.1.310 (its own prompt and tools 15.6k, the bridged tools 30.2k) and 59.2k there with tool search off, 34-46k on the other runners that send the bridge up front, Hermes Agent 0.23.3 among them, at most 64.1k on Muse Code 1.4.25, and 11-16k where a harness defers every server's tools (Grok Build, Copilot on newer models, and Antigravity CLI 1.5.30 at 12.0k: its own prompt and tools 9.7k, the bridged tools named alone 0.3k; it is listed no `_meta`, since `antigravity/alwaysLoad` drops its largest tools unseen past an eager budget), and with a seat's browser (ADR-0181) at most 51k on the runners that send the bridge up front, 12.5k on Antigravity CLI and 63.3k on Claude Code with tool search off, Muse Code withholding it, which set the launch floor's fixed part at 65000 tokens, 55000 since the tools' own text was cut (the last amendment below); a launch's brief is counted beside it, an estimate of a token for every four bytes, since its length is the launch's alone. A continued session's next request exceeds its last request's input by p50 1,371, p99 15,899 and at most 107,203 tokens of Claude Code's own estimate (subagent cut points of real sessions), so the floor reads that estimate: with an 8,000-token brief, at a 200,000-token window it newly drops 1.9% of subagent and 2.9% of main-thread continuations, and 5 and 2 of them at 1,000,000
 - **Cost-when-tried:** the executor ran on the engine host as a text phase, its CLI's own shell and editor denied, and code work went through a `run_sandbox` tool that started a second coding agent in a box: two agents and two prompts for one task, a brief the first wrote for the second, the first's whole conversation serialized onto the run's row and re-entered with the second's findings spliced in as a tool reply, and three round caps between them (`max_tool_rounds`, `execute_max_tool_rounds_ceiling` and the box's `max_turns`)
 - **Tag-status:** unreleased
 
@@ -399,3 +399,17 @@ limit, the 143,080 bytes at which Muse Code's request reaches it, leaves that
 room: 1,103 tokens over 65.2k. `TestAMinimalSeatsBridgedToolsStayUnderBudget`
 holds the seat to 143,000 bytes, 4,661 over the list. The floor was computed,
 not measured again.
+
+## Amendment: the tools' shorter text lowers the floor to 55000
+
+[ADR-3412](3412-a-tools-own-words-say-what-its-reader-cannot-see.md) bounds what a tool says of
+itself, and the minimal seat beside a colleague is now offered 81 tools of
+90,800 bytes, measured, 44,162 fewer than the list the first requests above
+were measured with. By those measures its first request is about 54.0k tokens
+on Muse Code, and about 53.9k on Claude Code with a browser and its tool search
+off. Held to the same headroom, 858 tokens over that request and 4,457 bytes
+over the list, the floor is 55000, the least hundred whose list limit, the
+95,295 bytes at which Muse Code's request reaches it, leaves that room: 1,045
+tokens and 4,495 bytes. The seat's standing instructions are shorter too, which
+these figures leave out, so the room is larger than they say. The floor was
+computed, not measured again.

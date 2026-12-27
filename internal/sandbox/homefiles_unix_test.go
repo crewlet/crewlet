@@ -87,7 +87,7 @@ func TestAKilledHomeWriteIsClearedByTheNextLaunchOverItsKeptHome(t *testing.T) {
 		t.Fatalf("WriteFile: %v", err)
 	}
 	stage := sandboxtest.KilledHomeWrite(t, box, target, "new")
-	facts, err := homes.KeepBox(t.Context(), box.ID(), nil)
+	facts, err := homes.KeepBox(t.Context(), box.ID(), nil, nil)
 	if err != nil {
 		t.Fatalf("KeepBox: %v", err)
 	}
@@ -95,7 +95,7 @@ func TestAKilledHomeWriteIsClearedByTheNextLaunchOverItsKeptHome(t *testing.T) {
 		Placement: sandbox.Kubernetes, SetupKey: facts.SetupKey}); err != nil {
 		t.Fatalf("Keep: %v", err)
 	}
-	if lost, err := homes.KeptRecords().Take(t.Context(), box.ID(), "t1", "t2"); err != nil || lost != "" {
+	if lost, err := homes.KeptRecords().Take(t.Context(), sandbox.KeptBox{Box: box.ID(), Turn: "t1"}, "t2", ""); err != nil || lost != "" {
 		t.Fatalf("Take = %q, %v; want it won", lost, err)
 	}
 	records, err := homes.KeptRecords().List(t.Context())

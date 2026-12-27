@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 
@@ -19,9 +20,9 @@ import (
 //
 // AN AUTHORIZATION AND ACCOUNTING RECORD, NEVER A TRANSPORT, so it holds no
 // words but its title (Summary, short, redacted where meet writes it): every
-// message, the outcome and an objection's reason ride the events and the
-// sessions that read them. Shared because its seats are on different nodes,
-// and the node holding each decides from it whether a message reaches its run.
+// message, the outcome among them, rides the events and the sessions that read
+// them. Shared because its seats are on different nodes, and the node holding
+// each decides from it whether a message reaches its run.
 type Meet struct {
 	ID uuid.UUID `json:"id"`
 
@@ -51,10 +52,14 @@ type Meet struct {
 	Budget int `json:"budget"`
 	Used   int `json:"used"`
 
-	ClosedBy      string             `json:"closed_by,omitempty"`
-	CloseReason   string             `json:"close_reason,omitempty"`
-	OutcomePosted *MeetRef           `json:"outcome_posted,omitempty"`
-	Confirmations []MeetConfirmation `json:"confirmations,omitempty"`
+	ClosedBy    string `json:"closed_by,omitempty"`
+	CloseReason string `json:"close_reason,omitempty"`
+	// Outcome is the outcome standing in it, nil while nobody has put one.
+	Outcome       *MeetOutcome `json:"outcome,omitempty"`
+	OutcomePosted *MeetRef     `json:"outcome_posted,omitempty"`
+	// Unsent is every word of the engine's numbered in the meet and not yet
+	// sent to everybody it is for, oldest first.
+	Unsent []MeetWord `json:"unsent,omitempty"`
 
 	OpenedAt time.Time `json:"opened_at"`
 	LastAt   time.Time `json:"last_at"`
@@ -92,6 +97,11 @@ type MeetParticipant struct {
 	Since     int        `json:"since,omitempty"`
 	Spoke     int        `json:"spoke,omitempty"`
 	Asked     int        `json:"asked,omitempty"`
+	// Done is the number the meet had reached as it last said it was done.
+	Done int `json:"done,omitempty"`
+	// Unread is the number of the last message said to it, until its run is known
+	// to have been handed all that was.
+	Unread int `json:"unread,omitempty"`
 	// Waiting is its run's wait on the meet.
 	Waiting *MeetWaiting `json:"waiting,omitempty"`
 	At      time.Time    `json:"at"`
@@ -110,21 +120,46 @@ type MeetWaiting struct {
 	Until time.Time `json:"until,omitzero"`
 }
 
-// MeetConfirmation is one participant's word on a closed meet's outcome.
-type MeetConfirmation struct {
-	Seat    string    `json:"seat"`
-	Verdict string    `json:"verdict"`
-	At      time.Time `json:"at"`
+// MeetOutcome is the outcome standing in a meet: the number of the message that
+// says it, its writer by its PLACE in [Meet.Participants], as a [MeetWord] names
+// one, and when.
+type MeetOutcome struct {
+	Seq int       `json:"seq"`
+	By  int       `json:"by"`
+	At  time.Time `json:"at"`
+}
+
+// MeetWord is a word of the engine's still to be sent: what it says as a code,
+// never its text, which is read off the record. A participant is named by its
+// PLACE in [Meet.Participants], which no write changes.
+type MeetWord struct {
+	Seq    int    `json:"seq"`
+	Kind   string `json:"kind"`
+	About  int    `json:"about,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	// To holds bit i for the participant at place i still to be told.
+	To uint16 `json:"to,omitempty"`
+	// Recorded is whether its audit rows are published.
+	Recorded bool      `json:"recorded,omitempty"`
+	At       time.Time `json:"at"`
 }
 
 // Open reports whether the meet still carries messages.
 func (m Meet) Open() bool { return m.ClosedAt.IsZero() }
+
+// Unsettled reports whether the meet is open, or owes somebody a word.
+func (m Meet) Unsettled() bool { return m.Open() || len(m.Unsent) > 0 }
 
 // Clone is m with nothing shared with it and every instant in UTC: what a
 // store hands out, so a caller changing what it read changes nothing stored.
 func (m Meet) Clone() Meet {
 	m.WorkItem = slices.Clone(m.WorkItem)
 	m.WorkingFor = slices.Clone(m.WorkingFor)
+	if m.Outcome != nil {
+		outcome := *m.Outcome
+		outcome.At = outcome.At.UTC()
+		m.Outcome = &outcome
+	}
 	if m.OutcomePosted != nil {
 		posted := *m.OutcomePosted
 		m.OutcomePosted = &posted
@@ -143,9 +178,9 @@ func (m Meet) Clone() Meet {
 			p.Waiting = &waiting
 		}
 	}
-	m.Confirmations = slices.Clone(m.Confirmations)
-	for i := range m.Confirmations {
-		m.Confirmations[i].At = m.Confirmations[i].At.UTC()
+	m.Unsent = slices.Clone(m.Unsent)
+	for i := range m.Unsent {
+		m.Unsent[i].At = m.Unsent[i].At.UTC()
 	}
 	m.OpenedAt, m.LastAt, m.ClosedAt = m.OpenedAt.UTC(), m.LastAt.UTC(), utcOrZero(m.ClosedAt)
 	return m
@@ -172,14 +207,25 @@ const MaxMeetParticipants = 8
 const MaxMeetSummaryBytes = 200 * 6
 
 // MaxMeetCodeBytes is the most a code a meet holds takes: a state, a way of
-// joining, a reason, a verdict, a close reason, a basis or a ref's kind, each
-// a word internal/meet, internal/events/types or internal/named defines, the
-// longest fifteen bytes.
+// joining, a reason, a close reason, a basis or a ref's kind, each a word
+// internal/meet, internal/events/types or internal/named defines, the longest
+// fifteen bytes.
 const MaxMeetCodeBytes = 32
 
 // MaxMeetIDBytes is the most an identifier a meet holds takes: a turn's, a
 // launch's or a job's, each a UUID or an engine-minted key of one.
-const MaxMeetIDBytes = 128
+const MaxMeetIDBytes = 64
+
+// MaxMeetUnsent is the most words a meet holds unsent: one that each participant is
+// out and the close, nine, fit it whatever else is owed. For room internal/meet
+// lets go a word that a run goes on in a fresh session, then one a newer word
+// says again.
+const MaxMeetUnsent = 10
+
+// MaxMeetSeq is the most a message's number takes: ten digits, where no meet comes
+// near four, its members having a budget of sixteen. Each participant holds five such
+// numbers, and the widest record must fit its key's class.
+const MaxMeetSeq = math.MaxInt32
 
 // MaxMeetRunBytes is the most a run participant's turn id takes: a UUID's 36,
 // as the engine mints every turn id. Held apart from [MaxMeetIDBytes] since
@@ -215,9 +261,21 @@ func (m Meet) Check() error {
 	case len(m.Participants) > MaxMeetParticipants:
 		return fmt.Errorf("%w: a meet of %d participants, past the %d it holds", ErrValueTooLarge,
 			len(m.Participants), MaxMeetParticipants)
-	case len(m.Confirmations) > MaxMeetParticipants:
-		return fmt.Errorf("%w: a meet of %d confirmations, past the %d it holds", ErrValueTooLarge,
-			len(m.Confirmations), MaxMeetParticipants)
+	case len(m.Unsent) > MaxMeetUnsent:
+		return fmt.Errorf("%w: a meet of %d words unsent, past the %d it holds", ErrValueTooLarge,
+			len(m.Unsent), MaxMeetUnsent)
+	}
+	if err := holdSeq("a meet", "last message", m.Seq); err != nil {
+		return err
+	}
+	if o := m.Outcome; o != nil {
+		if o.By < 0 || o.By >= len(m.Participants) {
+			return fmt.Errorf("%w: a meet's outcome is by place %d, past its %d participants", ErrValueTooLarge, o.By,
+				len(m.Participants))
+		}
+		if err := holdSeq("a meet", "outcome", o.Seq); err != nil {
+			return err
+		}
 	}
 	var posted MeetRef
 	if m.OutcomePosted != nil {
@@ -233,7 +291,7 @@ func (m Meet) Check() error {
 		{"caller's seat", m.Caller.Seat, iam.MaxLogin}, {"caller's turn", m.Caller.TurnID, MaxMeetIDBytes},
 		{"caller's launch", m.Caller.LaunchID, MaxMeetIDBytes},
 		{"close reason", m.CloseReason, MaxMeetCodeBytes}, {"closer", m.ClosedBy, MaxMeetKeyBytes},
-		{"outcome's kind", posted.Kind, MaxMeetCodeBytes}, {"outcome's id", posted.ID, MaxMeetRefBytes},
+		{"post's kind", posted.Kind, MaxMeetCodeBytes}, {"post's id", posted.ID, MaxMeetRefBytes},
 	}
 	for _, f := range fields {
 		if err := holdField("a meet", f.field, f.value, f.max); err != nil {
@@ -259,20 +317,28 @@ func (m Meet) Check() error {
 		}
 		seen[key] = true
 	}
-	confirmed := map[string]bool{}
-	for _, c := range m.Confirmations {
-		if err := holdField("a meet's confirmation", "seat", c.Seat, iam.MaxLogin); err != nil {
+	for _, w := range m.Unsent {
+		if err := w.check(len(m.Participants)); err != nil {
 			return err
 		}
-		if err := holdField("a meet's confirmation", "verdict", c.Verdict, MaxMeetCodeBytes); err != nil {
-			return err
-		}
-		if confirmed[c.Seat] {
-			return fmt.Errorf("coord: a meet holds the seat %q's word twice", c.Seat)
-		}
-		confirmed[c.Seat] = true
 	}
 	return nil
+}
+
+// check refuses a word that names a place past the meet's participants, or has
+// a code past its bound as stored.
+func (w MeetWord) check(participants int) error {
+	if w.About < 0 || w.About >= participants || w.To>>participants != 0 {
+		return fmt.Errorf("%w: word %d of a meet names a place past its %d participants", ErrValueTooLarge, w.Seq,
+			participants)
+	}
+	if err := holdSeq("a meet's word", "number", w.Seq); err != nil {
+		return err
+	}
+	if err := holdField("a meet's word", "kind", w.Kind, MaxMeetCodeBytes); err != nil {
+		return err
+	}
+	return holdField("a meet's word", "reason", w.Reason, MaxMeetCodeBytes)
 }
 
 // check refuses a participant with a field past its bound as stored.
@@ -298,6 +364,27 @@ func (p MeetParticipant) check() error {
 			return err
 		}
 	}
+	for _, f := range []struct {
+		field string
+		seq   int
+	}{
+		{"last message as it joined", p.Since}, {"last message spoken", p.Spoke},
+		{"last message asking it", p.Asked}, {"last message it was done at", p.Done},
+		{"last message unread", p.Unread},
+	} {
+		if err := holdSeq("a meet's participant", f.field, f.seq); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// holdSeq refuses a number no message of a meet has ([MaxMeetSeq]); zero is none.
+func holdSeq(record, field string, seq int) error {
+	if seq < 0 || seq > MaxMeetSeq {
+		return fmt.Errorf("%w: %s's %s is number %d, where a meet numbers its messages from 1 to %d",
+			ErrValueTooLarge, record, field, seq, MaxMeetSeq)
+	}
 	return nil
 }
 
@@ -309,7 +396,7 @@ func (p MeetParticipant) check() error {
 // meets that refuse every message. Every write is a compare-and-swap on the
 // record's revision. NO AGE: a bucket TTL cannot tell an open record from a
 // closed one, so the idle close and the purge are decisions
-// ([Meets.OpenMeets], [Meets.PurgeMeets]), never a broker's clock.
+// ([Meets.UnsettledMeets], [Meets.PurgeMeets]), never a broker's clock.
 type Meets interface {
 	// CreateMeet records a new meet, IGNORING an id that already exists and
 	// answering false: the id is minted per call, so a collision is a retried
@@ -328,13 +415,17 @@ type Meets interface {
 	// is false and no error, apply never called.
 	UpdateMeet(ctx context.Context, id uuid.UUID, apply func(Meet) (Meet, error)) (Meet, bool, error)
 
-	// OpenMeets returns every meet still open, by id: the idle close's read,
-	// and a seat's open meets.
+	// OpenMeets returns every meet still open, by id: a seat's open meets.
 	OpenMeets(ctx context.Context) ([]Meet, error)
+
+	// UnsettledMeets returns every meet open or owing somebody a word
+	// ([Meet.Unsettled]), by id: the sweep's read, one walk of the records as
+	// OpenMeets is.
+	UnsettledMeets(ctx context.Context) ([]Meet, error)
 
 	// AllMeets returns every meet this store still holds, open and closed, by
 	// id: a read surface's. Apart from OpenMeets because the rules are
-	// opposite: the idle close must see only open meets, while a read surface
+	// opposite: a seat's hold must see only open meets, while a read surface
 	// must see both, or the history kept until the purge is shown by nothing.
 	AllMeets(ctx context.Context) ([]Meet, error)
 

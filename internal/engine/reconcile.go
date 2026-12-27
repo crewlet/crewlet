@@ -842,7 +842,10 @@ func (r *Reconciler) applyRevision(ctx context.Context, target coord.Activation)
 	// revision that turns Gitlet on must say it serves none, not that the
 	// company hosts no code ([Engine.CodeUnserved]).
 	r.noteTargetCode(target.Epoch, cfg.CodeBackendFor() == config.CodeGitlet)
-	if invalid := cfg.ValidateRunnable(); invalid != nil {
+	// ITS MODULES ARE READ FIRST, from this node's own folder, else the
+	// company's object store: a revision whose module can't be read is refused
+	// like any other this node can't run, and tried again on the next tick.
+	if invalid := cfg.JudgeModules(ctx, r.engine.modules, (*config.Company).ValidateRunnable); invalid != nil {
 		return configplane.StatusError, store.Revision{}, nil,
 			fmt.Errorf("engine: revision %s is not a runnable company; activate a "+
 				"corrected revision: %w", target.RevisionID, invalid)

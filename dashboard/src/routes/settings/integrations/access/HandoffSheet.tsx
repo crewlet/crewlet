@@ -65,7 +65,7 @@ export interface HandoffSheetProps {
 }
 
 export function HandoffSheet(props: HandoffSheetProps) {
-  const words = laneWords(props.lane.key).handoff;
+  const words = laneWords(props.lane).handoff;
   if (!words) return null;
   return props.handoff.step === "rerole" && words.account ? (
     <RoleFix {...props} account={words.account} />

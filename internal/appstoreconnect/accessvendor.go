@@ -158,7 +158,7 @@ func (s *accessSession) Observe(_ context.Context, in seataccess.ObserveInput) (
 	out := seataccess.Observation{}
 	for _, handle := range in.Handles() {
 		var observed seataccess.Observed
-		if d, ok := seataccess.DesiredOf(roles[handle], seataccess.LaneAppStoreConnect); ok && d.Enabled {
+		if d, ok := seataccess.DesiredOf(s.company, roles[handle], seataccess.LaneAppStoreConnect); ok && d.Enabled {
 			observed = seataccess.Observed{Exists: true, Enabled: true, Account: "crewlet/" + handle,
 				AccountID: "crewlet/" + handle, Level: d.Level, Scope: d.Scope}
 		}

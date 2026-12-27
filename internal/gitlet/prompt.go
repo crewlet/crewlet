@@ -121,10 +121,8 @@ func (Prompt) Build(n notify.Inbound, parties notify.Parties) string {
 		b.WriteString("\n**What they wrote:**\n" + n.Body + "\n")
 	}
 	ref := meta[MetaChangeRef]
-	b.WriteString("\n## Get full context\nRead the change with `" + toolname.CodeGetChange + "` (`change: " + ref +
-		"`) before you act: this wake says what happened, not what the change is — its `summary`, its " +
-		"`merge_readiness`, and with `files` and `diff` what it changes.\n")
-	b.WriteString("\n## How to handle this\n" + wakeHandling(reason) + "\n")
+	b.WriteString("\nThis says what happened, not what the change is: read it with `" + toolname.CodeGetChange +
+		"` (`change: " + ref + "`) before you act.\n\n" + wakeHandling(reason) + "\n")
 	return b.String()
 }
 
@@ -186,39 +184,31 @@ func wakeOpener(reason Reason, meta map[string]string) string {
 func wakeHandling(reason Reason) string {
 	switch reason {
 	case ReasonReviewRequested, ReasonReReview:
-		return "Review it with `" + toolname.CodeReviewChange + "`, on the revision you read: approve, comment, or " +
-			"request changes, each finding placed on the lines it is about — a blocker only for what " +
-			"must not merge."
+		return "Review it with `" + toolname.CodeReviewChange + "`, on the revision you read, with each finding on the " +
+			"lines it is about: a blocker only for what must not merge."
 	case ReasonChangesRequested, ReasonConflicted:
 		return "Fix it on the change's source branch, which makes its next revision, then answer each " +
-			"finding with `" + toolname.CodeResolveFinding + "` and say what you did with `" +
-			toolname.CodeCommentOnChange + "`. " +
-			"Disagree in a comment rather than by pushing past it."
+			"finding with `" + toolname.CodeResolveFinding + "` and say what you did, or where you disagree, with `" +
+			toolname.CodeCommentOnChange + "`."
 	case ReasonChecksFailed:
-		return "Fix it on the change's source branch, which makes its next revision and runs its checks again. A check its infrastructure ended " +
-			"(errored) runs again with `" + toolname.CodeRerunChecks + "`; one the code failed runs again only once the " +
-			"code changes."
+		return "Fix it on the change's source branch: its next revision runs the checks again. Run a check that errored, " +
+			"rather than failed, again with `" + toolname.CodeRerunChecks + "`."
 	case ReasonTargetBroken:
-		return "Get the branch green again, whichever way is faster: revert the change with `" + toolname.CodeRevertChange + "` — one write that " +
-			"opens \"Revert <repo>!<n>\" into the same target, and with `merge` also merges it as its gate " +
-			"allows — or open a change that fixes it forward. Say which on the change with " +
-			"`" + toolname.CodeCommentOnChange + "`, so the others it woke do not do it twice."
+		return "Get the branch green again, whichever way is faster: revert the change with `" +
+			toolname.CodeRevertChange + "`, or open one that fixes it. Say which on the change with `" +
+			toolname.CodeCommentOnChange + "`, so the others it woke don't do it too."
 	case ReasonDequeued:
-		return "Read why with `" + toolname.CodeGetChange + "`: its `merge_readiness` names what no longer holds. Fix that " +
-			"on the change, then queue it again with `" + toolname.CodeMergeChange + "` from the head you read " +
-			"(`expected_head`) — or, where it is not yours to queue, say on it with `" + toolname.CodeCommentOnChange + "` " +
-			"that it is ready to queue again."
+		return "Its `merge_readiness` names what no longer holds. Fix that, then queue it again with `" +
+			toolname.CodeMergeChange + "` from the head you read (`expected_head`), or, where it is not yours to " +
+			"queue, say on it with `" + toolname.CodeCommentOnChange + "` that it is ready."
 	case ReasonMention, ReasonThread, ReasonFindingReplied:
-		return "Answer on the change with `" + toolname.CodeCommentOnChange + "`, in the thread you are answering, " +
-			"so the answer sits beside the question."
+		return "Answer on the change with `" + toolname.CodeCommentOnChange + "`, in the thread you are answering."
 	case ReasonReadyToMerge:
 		// The wake reaches whoever may merge it, else the owning unit's lead
 		// (M5-D26), so it offers the merge and a way to hand it on.
-		return "You hear it because you may merge it, or — where none of its authors may — because you " +
-			"lead the unit that owns the repository. Merge it with `" + toolname.CodeMergeChange + "` from the head you " +
-			"read (`expected_head`): on a target whose gate requires a check that puts it in the queue, " +
-			"which merges it once its checks pass. Where the gate does not let you merge it, or it is " +
-			"better somebody else's to merge, say who should on the change with `" + toolname.CodeCommentOnChange + "`."
+		return "Merge it with `" + toolname.CodeMergeChange + "` from the head you read (`expected_head`), which may " +
+			"queue it until its checks pass. Where you may not, or it is better somebody else's to merge, say who " +
+			"should on the change with `" + toolname.CodeCommentOnChange + "`."
 	case ReasonLeadFallback:
 		return "Ask somebody who may review it with `" + toolname.CodeRequestReview + "`, or review it " +
 			"yourself with `" + toolname.CodeReviewChange + "`."

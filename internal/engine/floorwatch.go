@@ -54,10 +54,10 @@ func newFloorWatch(floors func(ctx context.Context, domains []string) publishedF
 
 // observe takes one look at every domain's floor at now. A read that failed
 // because the beat's own ctx ended starts no clock and clears none: it says
-// nothing about coordination.
-func (w *floorWatch) observe(ctx context.Context, now time.Time, subjects []floorSubject) {
+// nothing about coordination. It answers what it read, and false for no look.
+func (w *floorWatch) observe(ctx context.Context, now time.Time, subjects []floorSubject) (publishedFloors, bool) {
 	if w == nil || w.floors == nil {
-		return
+		return publishedFloors{}, false
 	}
 	domains := make([]string, 0, len(subjects))
 	for _, s := range subjects {
@@ -65,7 +65,7 @@ func (w *floorWatch) observe(ctx context.Context, now time.Time, subjects []floo
 	}
 	read := w.floors(ctx, domains)
 	if read.unread() != nil && ctx.Err() != nil {
-		return
+		return publishedFloors{}, false
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -94,6 +94,7 @@ func (w *floorWatch) observe(ctx context.Context, now time.Time, subjects []floo
 		}
 	}
 	w.at = now
+	return read, true
 }
 
 // unread is the latest observation of one domain's floor: how long it has been

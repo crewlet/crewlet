@@ -281,7 +281,14 @@ const GOOGLE_CLOUD_OPTIONS: AccessOptions = {
 };
 
 const laneOf = (options: AccessOptions): Lane =>
-  lanesOf({ kind: options.lane, revision: "", syncing: false, options: [options], seats: [] })[0]!;
+  lanesOf({
+    kind: options.lane,
+    name: "",
+    revision: "",
+    syncing: false,
+    options: [options],
+    seats: [],
+  })[0]!;
 
 /** Confluence on a site without space roles: space permissions by operation, a set per seat. */
 const CONFLUENCE_OPTIONS: AccessOptions = {
@@ -378,6 +385,7 @@ export const seat = (handle: string, name: string, lanes: AccessSeat["lanes"]): 
 export function datadogAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
   return {
     kind: "datadog",
+    name: "Datadog",
     revision: "rev-7",
     syncing: false,
     last_sync_at: ago(4 * MIN),
@@ -415,6 +423,7 @@ const REVIEW = {
 export function githubAnswer(): AccessAnswer {
   return {
     kind: "github",
+    name: "GitHub",
     revision: "rev-7",
     syncing: false,
     options: [GITHUB_OPTIONS],
@@ -442,6 +451,7 @@ export function githubAnswer(): AccessAnswer {
 export function gitlabAnswer(): AccessAnswer {
   return {
     kind: "gitlab",
+    name: "GitLab",
     revision: "rev-7",
     syncing: false,
     options: [GITLAB_OPTIONS],
@@ -472,6 +482,7 @@ export function gitlabAnswer(): AccessAnswer {
 export function appStoreConnectAnswer(): AccessAnswer {
   return {
     kind: "app_store_connect",
+    name: "App Store Connect",
     revision: "rev-7",
     syncing: false,
     options: [
@@ -721,6 +732,7 @@ export function appStoreConnectIdentityAnswer(status: AscIdentityStatus): Access
 export function appleAdsAnswer(): AccessAnswer {
   return {
     kind: "apple_ads",
+    name: "Apple Ads",
     revision: "rev-7",
     syncing: false,
     options: [{ lane: "apple_ads", live: false, levels: [{ id: "read", name: "View" }] }],
@@ -983,6 +995,7 @@ export function metaAdsIdentityAnswer(
           };
   return {
     kind: "meta_ads",
+    name: "Meta Ads Manager",
     revision: "rev-7",
     syncing: false,
     options: [
@@ -1029,6 +1042,7 @@ export function confluenceAnswer(): AccessAnswer {
   const held = "create:page read:space";
   return {
     kind: "atlassian",
+    name: "Atlassian",
     revision: "rev-7",
     syncing: false,
     options: [CONFLUENCE_OPTIONS],
@@ -1055,6 +1069,7 @@ export function confluenceAnswer(): AccessAnswer {
 export function jiraAnswer(): AccessAnswer {
   return {
     kind: "atlassian",
+    name: "Atlassian",
     revision: "rev-7",
     syncing: false,
     options: [JIRA_OPTIONS],
@@ -1076,6 +1091,7 @@ export function jiraAnswer(): AccessAnswer {
 export function cloudflareAnswer(): AccessAnswer {
   return {
     kind: "cloudflare",
+    name: "Cloudflare",
     revision: "rev-7",
     syncing: false,
     last_sync_at: ago(4 * MIN),
@@ -1219,6 +1235,7 @@ const expoBox = (handle: string): AccessBox => ({
 export function expoAnswer(qa?: Partial<AccessSeatLane>): AccessAnswer {
   return {
     kind: "expo",
+    name: "Expo",
     revision: "rev-7",
     syncing: false,
     last_sync_at: ago(4 * MIN),
@@ -1363,6 +1380,7 @@ export const neutralBox = (handle: string): AccessBox => ({
 export function neutralAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
   return {
     kind: "neutral",
+    name: "neutral",
     revision: "rev-7",
     syncing: false,
     last_sync_at: ago(4 * MIN),
@@ -1407,6 +1425,7 @@ const DO_OWNER = "Alex on acme";
 export function digitaloceanAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
   return {
     kind: "digitalocean",
+    name: "DigitalOcean",
     revision: "rev-7",
     syncing: false,
     last_sync_at: ago(4 * MIN),
@@ -1505,6 +1524,7 @@ const scalewayBox = (handle: string): AccessBox => ({
 export function scalewayAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
   return {
     kind: "scaleway",
+    name: "Scaleway",
     revision: "rev-7",
     syncing: false,
     last_sync_at: ago(4 * MIN),
@@ -1566,6 +1586,7 @@ const awsBox = (handle: string): AccessBox => ({
 export function awsAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
   return {
     kind: "aws",
+    name: "AWS",
     revision: "rev-3",
     syncing: false,
     last_sync_at: ago(4 * MIN),
@@ -1622,6 +1643,7 @@ export function googleCloudAnswer(
 ): AccessAnswer {
   return {
     kind: "google_cloud",
+    name: "Google Cloud",
     revision: "rev-7",
     syncing: false,
     last_sync_at: ago(4 * MIN),
@@ -1675,6 +1697,7 @@ export function googleAnalyticsAnswer(
   }
   return {
     kind: "google_analytics",
+    name: "Google Analytics",
     revision: "rev-3",
     syncing: false,
     options: [

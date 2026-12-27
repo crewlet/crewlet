@@ -267,7 +267,8 @@ func Lost(loss Loss, instead Instead, detail string) *NotContinued {
 
 // Validate refuses a verdict the engine could not mean: a loss or an instead
 // outside its bound, an older place before (1, 1) or beside a fresh session, or
-// a turn id outside its bound. The detail is cut, not refused ([NotContinued.Fit]).
+// a turn id outside its bound. The detail is cut, not refused ([NotContinued.Fit]);
+// an ending holds it to its bound beside this ([Ending.Held]).
 //
 // A LOSS OR AN INSTEAD THIS BUILD DOES NOT NAME IS NOT REFUSED: a newer build
 // sends it, and a node of this build relays one a newer node stamped, so a
@@ -304,15 +305,6 @@ func (n NotContinued) Validate() error {
 func (n NotContinued) Fit() NotContinued {
 	n.Detail = Excerpt(n.Detail, UnkeptReasonMaxBytes)
 	return n
-}
-
-// Within reports whether every field is inside its bound, a loss or an
-// instead a newer build names included: what a reader holds a record to.
-func (n NotContinued) Within() bool {
-	return n.Loss.Within() && n.Instead.Within() &&
-		len(n.LostTurn) <= TurnIDMaxBytes && len(n.OlderTurn) <= TurnIDMaxBytes &&
-		(n.Older == nil || (n.Older.LaunchSeq > 0 && n.Older.CaptureSeq > 0)) &&
-		len(n.Detail) <= UnkeptReasonMaxBytes
 }
 
 // Sentence is the verdict in the engine's words, the one wording every

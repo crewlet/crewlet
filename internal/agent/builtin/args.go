@@ -435,6 +435,10 @@ var sandboxConditions = map[sandbox.Why]conditionSaid{
 	sandbox.WhyConfiguration: {clause: "the coding sandbox isn't set up for this",
 		person: "The coding sandbox isn't set up for this. An administrator needs " +
 			"to fix its setup.", stuck: true},
+	sandbox.WhySignInAddress: {clause: "a settings file in the coding sandbox may name " +
+		"another address for its model's sign-in",
+		person: "A settings file in the coding sandbox may name another address for its " +
+			"model's sign-in. An administrator needs to fix its setup.", stuck: true},
 	sandbox.WhySetupUnavailable: {clause: "a download the coding sandbox's setup " +
 		"makes failed for now",
 		person: "A download the coding sandbox's setup makes failed for now. " +
@@ -574,6 +578,17 @@ func nodeFailure(ctx context.Context, tool string, err error, stopped, fact stri
 	return faulted(ctx, tool, err, sentence(stopped+": "+faultSaid+".", fact))
 }
 
+// nodeWriteFailure is [nodeFailure] for a write to the estate, whose fact says what is
+// true and safe where nobody knows whether it landed: one a data node was sent and
+// never answered ([estate.ErrOutcomeUnknown]) is unknown, not this node's fault.
+func nodeWriteFailure(ctx context.Context, tool string, err error, stopped, fact string) tools.Result {
+	if errors.Is(err, estate.ErrOutcomeUnknown) {
+		return tools.Result{Output: sentence(tool+": "+Unanswered+".", fact), Failed: true,
+			Cause: UnknownCause("", err)}
+	}
+	return nodeFailure(ctx, tool, err, stopped, fact)
+}
+
 // sentence joins the clauses of a failure's sentence that are present, one
 // space apart.
 func sentence(clauses ...string) string {
@@ -677,6 +692,13 @@ func UnknownCause(opID string, err error) error {
 		return &UnknownOutcome{OpID: opID, Err: err}
 	}
 	return err
+}
+
+// mayHaveLanded reports a write some data node was sent and never answered, a push to
+// a Gitlet node included, whose silence its router says of the nodes ([estate.ErrUnserved]).
+func mayHaveLanded(err error) bool {
+	var unserved *estate.ErrUnserved
+	return errors.Is(err, estate.ErrOutcomeUnknown) || errors.As(err, &unserved) && unserved.Silent()
 }
 
 // Unanswered is how a write the estate's router sent and never heard back

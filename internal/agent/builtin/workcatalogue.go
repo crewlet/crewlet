@@ -3,7 +3,6 @@ package builtin
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -37,24 +36,13 @@ type CatalogueReader interface {
 
 type getWorkCatalogue struct{ deps WorkDeps }
 
-var (
-	_ tools.SeatCallable   = (*getWorkCatalogue)(nil)
-	_ tools.DescribedAmong = (*getWorkCatalogue)(nil)
-)
+var _ tools.SeatCallable = (*getWorkCatalogue)(nil)
 
 func (t *getWorkCatalogue) Name() string { return worklet.GetWorkCatalogueTool }
 
-// Description is [getWorkCatalogue.DescriptionAmong] for a reader offered
-// nothing beside it.
-func (t *getWorkCatalogue) Description() string { return t.DescriptionAmong(nil) }
-
-// DescriptionAmong is the tool for a reader offered the tools named in offered:
-// the create that refuses an undeclared type named where the reader holds it,
-// which a surface serving the reads alone does not (ADR-0214).
-func (t *getWorkCatalogue) DescriptionAmong(offered []string) string {
-	return "The task types this company declares and the custom fields a task " +
-		"may carry. Work is filed only under a type declared here, so read this before inventing " +
-		"one" + ifOffered(offered, worklet.CreateWorkItemTool, ": "+worklet.CreateWorkItemTool+" refuses any other") + "."
+func (t *getWorkCatalogue) Description() string {
+	return "The task types and custom fields this company declares. Work is filed only under a type " +
+		"listed here."
 }
 
 func (t *getWorkCatalogue) Parameters() map[string]any {
@@ -62,9 +50,8 @@ func (t *getWorkCatalogue) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"archived": map[string]any{
-				"type": "boolean",
-				"description": "True also lists retired types and fields. " +
-					"Default false — no new work is filed under either.",
+				"type":        "boolean",
+				"description": "List retired ones too.",
 			},
 		},
 	}
@@ -114,20 +101,11 @@ func (t *writeWorkCatalogue) Description() string { return t.DescriptionAmong(ni
 // the read whose answer it sends back named where the reader holds it
 // (ADR-0214).
 func (t *writeWorkCatalogue) DescriptionAmong(offered []string) string {
-	read := "the catalogue as it stands"
-	if slices.Contains(offered, worklet.GetWorkCatalogueTool) {
-		read = worklet.GetWorkCatalogueTool
-	}
-	return "Declare the company's task types or its custom fields. Each list " +
-		"REPLACES the one it names, and each declaration in it is WHOLE — a " +
-		"key you leave out is cleared, `config` and its options included — so " +
-		"read " + read + " and send back what it gave you with your " +
-		"change in it (for `types`, its `declared_types`, the company's own), " +
-		"never a field composed from scratch. The two lists are " +
-		"separate writes: sending only `types` leaves the fields alone, and " +
-		"the reverse. The built-in types (task, bug, epic, story, spike, " +
-		"chore, milestone) are always available; carry one here only to " +
-		"rename it or to archive it."
+	return "Declare the company's task types or custom fields. A list you send replaces the whole one, " +
+		"and a key left out of a declaration is cleared, so send back what you read" +
+		ifOffered(offered, worklet.GetWorkCatalogueTool, " with "+worklet.GetWorkCatalogueTool+
+			" (`declared_types` for `types`)") + ", changed. The built-in types are always there; send " +
+		"one only to rename or archive it."
 }
 
 func (t *writeWorkCatalogue) Parameters() map[string]any {
@@ -136,29 +114,27 @@ func (t *writeWorkCatalogue) Parameters() map[string]any {
 		"properties": map[string]any{
 			"types": map[string]any{
 				"type":        "array",
-				"description": "Replaces the declared task types.",
+				"description": "Replaces the declared types.",
 				"items": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
-						"slug":        map[string]any{"type": "string", "description": "Lower-case; what a task's `type` holds."},
+						"slug":        map[string]any{"type": "string", "description": "Lower-case."},
 						"name":        map[string]any{"type": "string"},
 						"plural":      map[string]any{"type": "string"},
 						"icon":        map[string]any{"type": "string"},
 						"description": map[string]any{"type": "string"},
 						"archived": map[string]any{
-							"type": "boolean",
-							"description": "True takes no new work and leaves " +
-								"the tasks already filed under it alone.",
+							"type":        "boolean",
+							"description": "Takes no new work.",
 						},
 					},
 					"required": []string{"slug", "name"},
 				},
 			},
 			"fields": map[string]any{
-				"type": "array",
-				"description": "Replaces the workspace's custom-field declarations. " +
-					"A project declares its own beside these.",
-				"items": fieldDeclarationSchema(),
+				"type":        "array",
+				"description": "Replaces the workspace's custom fields; a project adds its own.",
+				"items":       fieldDeclarationSchema(),
 			},
 		},
 	}
@@ -448,12 +424,10 @@ func fieldDeclarationSchema() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"id": map[string]any{
-				"type": "string",
-				"description": "Stable for the life of the field — values are " +
-					"keyed by it. Omit on a NEW field and one is minted; send " +
-					"the existing id to edit one.",
+				"type":        "string",
+				"description": "Omit on a new field.",
 			},
-			"slug":        map[string]any{"type": "string", "description": "Lower-case; what `f.<slug>` resolves."},
+			"slug":        map[string]any{"type": "string", "description": "Lower-case."},
 			"name":        map[string]any{"type": "string"},
 			"description": map[string]any{"type": "string"},
 			"type": map[string]any{
@@ -461,18 +435,15 @@ func fieldDeclarationSchema() map[string]any {
 				"enum": toAny(fieldTypeNames()),
 			},
 			"applies_to": map[string]any{
-				"type": "array",
-				"description": "The type slugs that carry this field. Empty " +
-					"means every type. A task of a type it does not apply to " +
-					"cannot hold a value for it, and cannot be required to.",
-				"items": map[string]any{"type": "string"},
+				"type":        "array",
+				"description": "Type slugs; empty means every type.",
+				"items":       map[string]any{"type": "string"},
 			},
 			"required":             map[string]any{"type": "boolean"},
 			"required_in_subtasks": map[string]any{"type": "boolean"},
 			"archived": map[string]any{
-				"type": "boolean",
-				"description": "ONE-WAY. Its values leave the value table; " +
-					"restoring means a new field with a new id.",
+				"type":        "boolean",
+				"description": "One-way: restoring one means a new field.",
 			},
 			"pinned":           map[string]any{"type": "boolean"},
 			"hide_from_agents": map[string]any{"type": "boolean"},
@@ -489,21 +460,17 @@ func fieldDeclarationSchema() map[string]any {
 // computes neither), so no read hands one back.
 func fieldConfigSchema() map[string]any {
 	return map[string]any{
-		"type": "object",
-		"description": "The field's own settings, exactly as the catalogue " +
-			"returns them. Each key belongs to particular field TYPES and is " +
-			"refused by name on any other. WHOLE, like the declaration around " +
-			"it: a key left out is cleared.",
+		"type":        "object",
+		"description": "The settings of its type; a key left out is cleared.",
 		"properties": map[string]any{
 			"options": map[string]any{
-				"type": "array",
-				"description": "dropdown, labels and relationship only. A value " +
-					"stores the option's ID, so renaming one keeps every task " +
-					"that chose it.",
+				"type":        "array",
+				"description": "dropdown, labels, relationship.",
 				"items": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
-						"id":       map[string]any{"type": "string", "description": "Omit on a new option and one is minted."},
+						"id": map[string]any{"type": "string", "description": "Omit on a " +
+							"new one."},
 						"slug":     map[string]any{"type": "string"},
 						"name":     map[string]any{"type": "string"},
 						"color":    map[string]any{"type": "string"},
@@ -513,49 +480,34 @@ func fieldConfigSchema() map[string]any {
 				},
 			},
 			"unit": map[string]any{
-				"type": "string",
-				"description": fmt.Sprintf("number, progress and rollup only. "+
-					"Rendered inline beside every value on every row, as "+
-					"\"8 h\", so at most %d bytes.", worklet.MaxUnit),
+				"type":        "string",
+				"description": fmt.Sprintf("number, progress, rollup: shown after the value, at most %d bytes.", worklet.MaxUnit),
 			},
 			"precision": map[string]any{
 				"type": "integer",
-				"description": fmt.Sprintf("number, progress and rollup only: "+
-					"how many decimal places a value may carry, 0 to %d. "+
-					"Default 0, which is whole numbers only. A value carrying "+
-					"more is REFUSED naming the rule, never rounded.",
+				"description": fmt.Sprintf("number, progress, rollup: decimal places, 0 to %d; 0 by default.",
 					worklet.MaxPrecision),
 			},
 			"min": map[string]any{
-				"type": "number",
-				"description": "number, progress and rollup only: the smallest " +
-					"a value may be. Leave it out for no floor — 0 is a floor.",
+				"type":        "number",
+				"description": "number, progress, rollup.",
 			},
 			"max": map[string]any{
-				"type": "number",
-				"description": "number, progress and rollup only: the largest a " +
-					"value may be. A minimum above its maximum is refused.",
+				"type":        "number",
+				"description": "number, progress, rollup.",
 			},
 			"time": map[string]any{
-				"type": "boolean",
-				"description": "date only. True holds a time of day as well as " +
-					"a day, and a bare date is then refused rather than given " +
-					"an invented midnight. False truncates a timestamp to its " +
-					"date and says so in the result's warnings.",
+				"type":        "boolean",
+				"description": "date: holds a time of day too.",
 			},
 			"progress": map[string]any{
-				"type": "string",
-				"enum": toAny(worklet.ProgressModes),
-				"description": "progress only. `manual` is a number somebody " +
-					"writes; `auto` is refused, because this build computes no " +
-					"automatic progress and the bar would show whatever was " +
-					"last typed into it.",
+				"type":        "string",
+				"enum":        toAny(worklet.ProgressModes),
+				"description": "progress: `manual`; `auto` is refused.",
 			},
 			"multi": map[string]any{
-				"type": "boolean",
-				"description": "dropdown only as a declaration — labels, people " +
-					"and relationship already hold several. True lets one task " +
-					"carry more than one value, each its own filterable row.",
+				"type":        "boolean",
+				"description": "dropdown: may hold several.",
 			},
 		},
 	}

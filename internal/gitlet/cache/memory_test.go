@@ -1052,14 +1052,16 @@ func holdsFrom(t *testing.T, needed int64, transfers, cores int, engine func(int
 func fixed(n int64) func(int64) int64 { return func(int64) int64 { return n } }
 
 // gitletNode is what the memory lines of a Gitlet node of cores are computed
-// from as the engine computes them (nodeshape.Node): every role with seats,
-// every one but seats without, its objects on backend.
+// from as the engine computes them (nodeshape.Node) below `crewlet run`: every
+// role with seats, every one but seats without, its objects on backend.
 func gitletNode(seats bool, cores int, backend config.ObjectBackend) nodebudget.Node {
 	boot := &config.Bootstrap{}
 	if boot.Store.Objects.Backend = backend; !seats {
 		boot.Node.Roles = []string{"data", "ingress", "workers", "gitlet"}
 	}
-	return nodeshape.Node(boot.Profile(""), boot, cores)
+	n := nodeshape.Node(boot.Profile(""), boot, cores)
+	n.Parent = true
+	return n
 }
 
 // gitletKeeps is what a Gitlet node of cores keeps beside Gitlet of a node of
@@ -1410,9 +1412,9 @@ func TestTheReferenceDividesAGitletNodesMemoryAsItsPoolAndCacheDo(t *testing.T) 
 			largest = fmt.Sprintf("refused at boot, %s MiB short", mib(kept+cache.MaintenanceFloor()-memory))
 			ceiling = "none"
 		}
-		says(fmt.Sprintf("%s %s | %s | %s | %s | %s | %d | %s | %s | %s | %s |\n", row, mib(lines.Runtime),
-			mib(lines.Answers), mib(lines.PageCache), mib(lines.Rebuild), mib(lines.ReadLane), transfers, ceiling,
-			mib(serving), mib(background), largest))
+		says(fmt.Sprintf("%s %s | %s | %s | %s | %s | %s | %d | %s | %s | %s | %s |\n", row, mib(lines.Runtime),
+			mib(lines.Answers), mib(lines.PageCache), mib(lines.Rebuild), mib(lines.Parent), mib(lines.ReadLane),
+			transfers, ceiling, mib(serving), mib(background), largest))
 		// THE ROW'S LANES ARE THE DEFAULT'S: an unset gitlet.max_processes
 		// runs every core the row names where its memory holds them.
 		if got := defaultReads(t, seats, cores, memory); got != cores {

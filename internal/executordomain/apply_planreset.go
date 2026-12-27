@@ -92,7 +92,7 @@ func conversationHeld(ctx context.Context, tx *sql.Tx, handle, conversationKey s
 // package's rule 2): its last row went since the decide, and the reset with it.
 func applyPlansReset(ctx context.Context, tx *sql.Tx, c applyContext, p PlansReset) (int, error) {
 	if !present(p.Handle) || !present(p.ConversationKey) {
-		return 0, nil
+		return c.refused(p.Handle, p.Turn, "it names no seat, or no conversation")
 	}
 	switch held, err := conversationHeld(ctx, tx, p.Handle, p.ConversationKey); {
 	case err != nil:

@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -38,10 +39,7 @@ var trackerLogStream = worklet.Domain{}.Stream().Name
 // trackerLog creates the tracker's log on nc's broker.
 func trackerLog(t *testing.T, nc *nats.Conn) jetstream.Stream {
 	t.Helper()
-	js, err := jetstream.New(nc)
-	if err != nil {
-		t.Fatal(err)
-	}
+	js := backup.SetupClient(t, nc)
 	stream, err := js.CreateOrUpdateStream(t.Context(), jetstream.StreamConfig{
 		Name: trackerLogStream, Subjects: worklet.Domain{}.Stream().Subjects,
 		Storage: jetstream.FileStorage,
@@ -84,11 +82,8 @@ func appendRecord(t *testing.T, nc *nats.Conn, body []byte) uint64 {
 // case seals itself, under another key or none — and answers its sequence.
 func appendFrame(t *testing.T, nc *nats.Conn, framed []byte) uint64 {
 	t.Helper()
-	js, err := jetstream.New(nc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ack, err := js.Publish(t.Context(), "crewlet.tracker.log.test", framed)
+	js := backup.SetupClient(t, nc)
+	ack, err := js.Publish(brokertest.LargeWrite(t), "crewlet.tracker.log.test", framed)
 	if err != nil {
 		t.Fatalf("append to the tracker's log: %v", err)
 	}
@@ -785,10 +780,7 @@ func TestABackupRefusesACopyKeyedToAnotherInstanceOfTheLog(t *testing.T) {
 // stream"; crewlet/crewlet#734).
 func restoredTrackerLog(t *testing.T, nc *nats.Conn, original time.Time) jetstream.Stream {
 	t.Helper()
-	js, err := jetstream.New(nc)
-	if err != nil {
-		t.Fatal(err)
-	}
+	js := backup.SetupClient(t, nc)
 	stream, err := js.CreateStream(t.Context(), jetstream.StreamConfig{
 		Name: trackerLogStream, Subjects: worklet.Domain{}.Stream().Subjects,
 		Storage:  jetstream.FileStorage,

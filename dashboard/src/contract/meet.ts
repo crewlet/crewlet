@@ -37,11 +37,15 @@ export const MEET_PARTICIPANT_STATES = ["called", "joined", "declined", "left"] 
 
 /** Why a meet closed. */
 export const MEET_CLOSE_REASONS = {
-  outcome: "Closed with an outcome.",
-  budget: "Its messages ran out before an outcome.",
+  outcome: "Everyone in it was done with its outcome.",
+  budget: "Its messages ran out.",
   idle: "Nobody spoke in it for too long.",
   everyone_left: "Everyone left.",
 } as const satisfies Record<string, string>;
 
-/** A seat's answer to a meet's outcome. */
-export const MEET_VERDICTS = ["confirm", "object"] as const;
+/** What a message does toward a meet's end, as the tag beside its words says it. */
+export const MEET_MESSAGE_KINDS = {
+  outcome: "outcome",
+  missing: "still missing",
+  closing: "closing",
+} as const satisfies Record<string, string>;

@@ -274,11 +274,11 @@ to). Two seats sharing only a *name* are fine: the example above is refused
 because neither seat declares a `handle`, so both derive the same one.
 
 `warnings` are references that resolve to nothing: a unit `lead` (a seat
-handle), a root seat's `unit` (a unit key), a `manages` entry (either), or a
-GitLab access level naming no seat. The engine runs a company with one (live
-configuration assembles an organization in pieces), so a warning never fails
-validation, but one surviving in a finished document is a misspelling nothing
-else will report. `kind` is `dangling_reference`, `ref` says which kind of
+handle), a root seat's `unit` (a unit key) or a `manages` entry (either). The
+engine runs a company with one (live configuration assembles an organization
+in pieces), so a warning never fails validation, but one surviving in a
+finished document is a misspelling nothing else will report. `kind` is
+`dangling_reference`, `ref` says which kind of
 reference, `from` and `to` are what holds it and what it names, and `path`,
 `segments`, `seat` and `unit` locate it as they do a problem. Both lists are
 always arrays, empty rather than absent.

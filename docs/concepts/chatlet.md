@@ -268,10 +268,16 @@ those rooms' own statistics, so how often a word is said in a room you cannot
 read never moves your ranking. An answer says how many rooms it searched, and one
 from an index still being built says so rather than reading as nothing said.
 
-**A common word is looked for in the newest 5,000 messages that say it**, out of
-the rooms that seat may read: a year of chat is millions of messages, and a common
-word is in hundreds of thousands of them. An older message is found by a rarer
-word it says.
+**A common word is looked for in the newest messages that say it, up to 100,000 of
+them**, out of the rooms searched: a year of chat is millions of messages, and the
+commonest words are said in hundreds of thousands. A search of more than three such
+words shares what three would read, the rarest reaching furthest back. One of more than
+24 words is answered by its 24 rarest, and by the next rarest while fewer than 40 messages
+are found, so a pasted paragraph takes about as long as a phrase of common words. An
+older message is still found by any rarer word of the search it says, and is then
+weighed for the common ones too. Where a message left unread could have been among
+the best, the answer names the words and the instant up to which one may be missing.
+One room, one speaker or a rarer word reaches further back.
 
 Every data node keeps the index beside its copy of the rooms. A node with no data
 keeps neither: a seat's `search_messages` there is answered by a data node, as is

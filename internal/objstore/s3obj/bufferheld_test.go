@@ -45,7 +45,7 @@ func heldWithin(t *testing.T, load heldLoads, figure int64) {
 	high, miss, most := bufferHeld(t, load, figure)
 	t.Logf("the transfers held %d KiB, %d KiB more unseen at most, of %d KiB (%d parts at once)", high>>10,
 		miss>>10, figure>>10, most)
-	if most <= s3obj.PartsInFlight {
+	if most < heldPartsTogether {
 		t.Fatalf("the puts had %d parts at the bucket at once: the case ran nothing at once", most)
 	}
 	// WHAT A GC STEP HIDES IS LOGGED, NOT ADDED: a figure exactly right would
@@ -83,8 +83,9 @@ func TestTheNodesServedDownloadsHoldAtMostTheirShare(t *testing.T) {
 // for one it does not fill, heldSmall puts of heldSmallBytes whose bodies say
 // it, more than one part's worth, and heldTiny of one byte, whose requests
 // are all they hold.
-// heldBucketLatency holds every request, so they overlap. The stand-in bucket
-// keeps every byte, so no more than that.
+// heldPartsTogether parts, more than one upload's, are at the bucket before it
+// answers any, and heldBucketLatency then holds every request, so they overlap.
+// The stand-in bucket keeps every byte, so no more than that.
 const (
 	heldLarge        = s3obj.FirstPartsAtOnce + 2
 	heldLargeParts   = s3obj.PartsInFlight
@@ -98,6 +99,9 @@ const (
 	// waiter, its channel and its list element, in their size classes.
 	heldWaitingBytes  = 256
 	heldBucketLatency = 2 * time.Second
+	heldPartsTogether = s3obj.PartsInFlight + 1
+	// heldLargeName is how the large uploads' names begin.
+	heldLargeName = "large-"
 )
 
 // heldURL is the stand-in bucket the child measuring the load reaches.
@@ -123,6 +127,10 @@ func bufferHeld(t *testing.T, load heldLoads, figure int64) (high, miss, most in
 	// part of what a request holds.
 	srv := s3fake.StartTLS(t, "files")
 	srv.Latency = heldBucketLatency
+	if load.puts {
+		// THE LOAD'S UPLOADS ALONE: what the downloads read is stored before it.
+		srv.PartsTogether, srv.PartsTogetherOf = heldPartsTogether, heldLargeName
+	}
 	// ONE REQUEST FROM THIS PROCESS orders the latency's write before the
 	// bucket's reads of it: the race detector sees no order through a child.
 	if resp, err := srv.Client().Head(srv.URL + "/" + srv.Bucket()); err != nil {
@@ -159,7 +167,7 @@ func heldLoad(t *testing.T, load heldLoads) {
 	var puts []func() error
 	if load.puts {
 		for i := range heldLarge {
-			name := fmt.Sprintf("large-%d", i)
+			name := fmt.Sprint(heldLargeName, i)
 			body := io.LimitReader(heldtest.Body{}, heldLargeParts*s3obj.PartBytes)
 			puts = append(puts, func() error { return b.Put(t.Context(), name, body, objstore.PutMeta{}) })
 		}

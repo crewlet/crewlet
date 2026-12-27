@@ -18,6 +18,8 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -88,18 +90,26 @@ func (f *fakeAlarms) live() []*fakeAlarm {
 	return out
 }
 
-// parkRig is an engine over the in-memory queue and fleet, a dispatcher wired
-// with the budget stage, and a turn that records that it ran.
+// parkQueue is a queue that also says what stops a seat's inbox, as every
+// backend does.
+type parkQueue interface {
+	queue.EventQueue
+	Quiescing(topic, group string) bool
+	PauseHolds(topic, group string) []string
+}
+
+// parkRig is an engine over a queue, the in-memory one but where a case opens
+// another, and the in-memory fleet, a dispatcher wired with the budget stage, and
+// a turn that records that it ran.
 type parkRig struct {
 	e      *Engine
-	q      *memory.Queue
+	q      parkQueue
 	fleet  *coordmem.Fleet
 	alarms *fakeAlarms
 
-	mu    sync.Mutex
-	now   time.Time
-	ran   int
-	noted int
+	mu  sync.Mutex
+	now time.Time
+	ran int
 	// handed counts deliveries the dispatcher was handed.
 	handed int
 	// worked is every trigger a turn was run on, in the order the turns
@@ -128,10 +138,9 @@ func (r *parkRig) clock() time.Time {
 	return r.now
 }
 
-func (r *parkRig) deferralsNoted() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.noted
+// stopped reports whether a deferral has stopped the Lead's inbox.
+func (r *parkRig) stopped() bool {
+	return r.q.Quiescing(topics.AgentInbox(seatOf("lead")), topics.AgentInboxGroup(seatOf("lead")))
 }
 
 func (r *parkRig) runs() int {
@@ -169,7 +178,12 @@ func newParkRig(t *testing.T, dayCeiling string) *parkRig {
 // newFlooredParkRig is [newParkRig] under an executor floor.
 func newFlooredParkRig(t *testing.T, dayCeiling, floor string) *parkRig {
 	t.Helper()
-	q := memory.New()
+	return newParkRigOver(t, memory.New(), dayCeiling, floor)
+}
+
+// newParkRigOver is [newFlooredParkRig] over q, which it starts and stops.
+func newParkRigOver(t *testing.T, q parkQueue, dayCeiling, floor string) *parkRig {
+	t.Helper()
 	if err := q.Start(t.Context()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -190,11 +204,6 @@ func newFlooredParkRig(t *testing.T, dayCeiling, floor string) *parkRig {
 		// AND WHAT A DELIVERY THE SEAT IS DONE WITH LEAVES OF ITS WAIT, as a
 		// node's dispatcher is wired ([Engine.buildDispatcher]).
 		Gone: r.e.budgetDeliveryGone,
-		NoteDeferred: func(string) {
-			r.mu.Lock()
-			r.noted++
-			r.mu.Unlock()
-		},
 		Turn: func(ctx context.Context, req Request) (turn.Result, error) {
 			r.mu.Lock()
 			r.ran++
@@ -300,8 +309,8 @@ func (r *parkRig) holds() []string {
 	return r.q.PauseHolds(topics.AgentInbox(seatOf("lead")), topics.AgentInboxGroup(seatOf("lead")))
 }
 
-// renew does what the seat host's next successful renew does for a noted
-// deferral: it resumes the attachment the deferral quiesced.
+// renew does what every successful renew of the seat host does
+// ([node.Node.OnAdmission]): it resumes the attachment a deferral quiesced.
 func (r *parkRig) renew(t *testing.T) {
 	t.Helper()
 	if _, err := r.q.Unquiesce(t.Context(), topics.AgentInbox(seatOf("lead")), topics.AgentInboxGroup(seatOf("lead"))); err != nil {
@@ -328,9 +337,8 @@ func TestASpentSeatIsParkedUntilItsWindowTurnsOver(t *testing.T) {
 	if !slices.Contains(r.holds(), pauseReasonBudget) {
 		t.Fatalf("holds = %v, want the budget hold on the Lead's inbox", r.holds())
 	}
-	if n := r.deferralsNoted(); n != 1 {
-		t.Errorf("the deferral was noted %d times, want once — unnoted, nothing "+
-			"resumes the attachment it quiesced", n)
+	if !r.stopped() {
+		t.Error("the park did not stop the inbox: its delivery was not deferred")
 	}
 	alarms := r.alarms.live()
 	if len(alarms) != 1 || alarms[0].wait != berlinMidnight.Sub(parkedAt) {
@@ -356,6 +364,87 @@ func TestASpentSeatIsParkedUntilItsWindowTurnsOver(t *testing.T) {
 	if h := r.holds(); slices.Contains(h, pauseReasonBudget) {
 		t.Errorf("the budget hold outlived the window it waited on: %v", h)
 	}
+}
+
+// A PARK SPENDS NOTHING OF THE MAIL ITS DRAIN HAD IN HAND, on both backends. The
+// park holds the inbox AND defers its delivery, and the rest of the drain waits
+// for the hold to lift: handed back instead, it would be dead-lettered by a park
+// that meets it on its last delivery.
+//
+// Mutation: hand the rest back under a hold where the inbox is quiesced too, and
+// each has one delivery fewer on JetStream.
+func TestAParkSpendsNoDeliveryOfTheMailBehindIt(t *testing.T) {
+	t.Parallel()
+	const attempts = 5
+	for name, open := range map[string]func(t *testing.T) parkQueue{
+		"memory_twin": func(*testing.T) parkQueue {
+			return memory.New(memory.WithMaxRedeliveries(attempts - 1))
+		},
+		"embedded_jetstream": func(t *testing.T) parkQueue {
+			srv, err := jetstream.StartServer(t.Context(), jetstream.Config{
+				StoreDir: brokertest.TempDir(t), StoreMaxBytes: brokertest.StoreMaxBytes,
+				MaxDeliver: attempts, FetchWait: 25 * time.Millisecond,
+			})
+			if err != nil {
+				t.Fatalf("StartServer: %v", err)
+			}
+			t.Cleanup(srv.Shutdown)
+			q, err := srv.Client(t.Context())
+			if err != nil {
+				t.Fatalf("Client: %v", err)
+			}
+			return q
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newParkRigOver(t, open(t), "100", "0")
+			r.spend(t, 100)
+			// THREE CONVERSATIONS IN ONE DRAIN: published while no node has the
+			// seat, and once the loop let go of has ended, whose last pull would
+			// take one and spend a delivery of it.
+			r.release(t)
+			waitFor(t, "the released inbox's loop to end", func() bool { return len(loopsOf(r.q)) == 0 })
+			for range 3 {
+				r.deliver(t)
+			}
+			r.retake(t)
+			waitFor(t, "the first delivery to park the seat", func() bool {
+				return r.stopped() && slices.Contains(r.holds(), pauseReasonBudget) &&
+					len(r.alarms.live()) == 1 &&
+					!slices.ContainsFunc(loopsOf(r.q), func(l jetstream.Loop) bool { return !l.Parked })
+			})
+			r.renew(t)
+
+			r.mu.Lock()
+			r.now = berlinMidnight.Add(time.Second)
+			handed := r.handed
+			r.mu.Unlock()
+			if handed != 1 {
+				t.Fatalf("%d deliveries reached the dispatcher, want the one that parked the seat", handed)
+			}
+			r.alarms.live()[0].fire()
+			waitFor(t, "every delivery to be worked", func() bool { return r.runs() == 3 })
+
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			left := slices.Sorted(slices.Values(r.left))
+			if want := []int{attempts - 2, attempts - 1, attempts - 1}; !slices.Equal(left, want) {
+				t.Errorf("the turns had %v deliveries left, want %v: the park spends its own "+
+					"delivery and no other", left, want)
+			}
+		})
+	}
+}
+
+// loopsOf is q's consume loops that have not ended, each parked once it has done
+// with what it had in hand as its inbox was stopped. The in-memory queue has none:
+// it has done as its handler returns.
+func loopsOf(q parkQueue) []jetstream.Loop {
+	if js, ok := q.(*jetstream.Queue); ok {
+		return js.Loops()
+	}
+	return nil
 }
 
 // A PARK IS THE GATE'S REFUSAL, AND THE COUNTER RECORDS IT.
@@ -559,7 +648,7 @@ func TestANodesDispatcherDropsTheWaitOfADeliveryThatIsGoneAndNoOther(t *testing.
 	r := newParkRig(t, "100")
 	// THE NODE'S OWN WIRING, every hook the case does not hand it the
 	// engine's, as a node's is built.
-	d := r.e.buildDispatcher(Options{Dispatch: &Dispatcher{NoteDeferred: func(string) {}}}, r.e.backends)
+	d := r.e.buildDispatcher(Options{Dispatch: &Dispatcher{}}, r.e.backends)
 	seat := seatOf("lead")
 	day := sandbox.BudgetWindow{Period: period.Day, Label: "2026-09-22"}
 	gone := []*events.Event{{ID: uuid.New(), Type: "task_assigned"}, {ID: uuid.New(), Type: "task_assigned"}}

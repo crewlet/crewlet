@@ -82,6 +82,7 @@ import {
 } from "~/lib/alarms.ts";
 import { authorLabel } from "~/lib/attribution.ts";
 import { TAKE_BACKUP } from "~/lib/backups.ts";
+import { isStopped } from "~/lib/nodeAway.ts";
 import { bindingTerm, TERM_WORDS } from "~/lib/retention.ts";
 import { SNAPSHOT_DONORS_REQUIRED } from "~/contract/retention.ts";
 import { andList } from "~/lib/words.ts";
@@ -102,6 +103,7 @@ import type {
   RetentionSnapshot,
   RetentionTerm,
 } from "~/protocol/index.ts";
+import { AwayTag } from "./AwayTag.tsx";
 import { finishable, GateDialog } from "./GateDialog.tsx";
 import type { GateGesture } from "./GateDialog.tsx";
 import { ago } from "~/lib/ago.ts";
@@ -478,6 +480,11 @@ export function RetentionPanels({
       {data.register_readable === false && (
         <Callout variant="warning">Couldn’t list nodes, so some may be missing below.</Callout>
       )}
+      {data.presence_readable === false && (
+        <Callout variant="warning">
+          Couldn’t tell which nodes still run, so none is marked live below.
+        </Callout>
+      )}
 
       {domains
         .filter((d) => d.evictions_unreadable)
@@ -519,15 +526,30 @@ export function RetentionPanels({
                       agrees about. */}
                   <TableKeyCell value={n.node_id} href={href(["settings", "nodes", n.node_id])} />
                   {n.node_id === thisNode && <Tag variant="brand">this one</Tag>}
-                  {n.counted && !n.live && <Tag variant="warning">counted · not live</Tag>}
-                  {/* A LIVE NODE'S EVICTION IS REFUSED unless forced, and the
-                      button alone read as though it would simply work. Said
-                      with the node's other states, under the Node head: in
-                      the action column it was a fact under no header. */}
-                  {gateAction(n, gestures).evict && n.live && (
-                    <Tag variant="neutral" title="Still running. Eviction needs force.">
-                      live
-                    </Tag>
+                  {n.counted && !n.live && !n.away && data.presence_readable && (
+                    <Tag variant="warning">counted · not live</Tag>
+                  )}
+                  {/* THE EVICTION OF ONE THAT IS LIVE, OR AWAY AND NOT STOPPED, IS
+                      REFUSED unless forced, and the button alone read as though
+                      it would simply work. Said with the node's other states,
+                      under the Node head: in the action column it was a fact
+                      under no header. */}
+                  {n.away ? (
+                    <AwayTag
+                      away={n.away}
+                      title={
+                        gateAction(n, gestures).evict && !isStopped(n.away)
+                          ? "It still runs, or comes back. Eviction needs force."
+                          : undefined
+                      }
+                    />
+                  ) : (
+                    gateAction(n, gestures).evict &&
+                    n.live && (
+                      <Tag variant="neutral" title="Still running. Eviction needs force.">
+                        live
+                      </Tag>
+                    )
                   )}
                   {n.evicted && <Tombstone evicted={n.evicted} now={now} />}
                 </span>

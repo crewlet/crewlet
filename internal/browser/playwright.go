@@ -8,13 +8,13 @@ package browser
 // the lock and the build to the tree the suite installs from it.
 const (
 	// PlaywrightMCPRelease is the @playwright/mcp release the lock pins.
-	PlaywrightMCPRelease = "0.0.86"
+	PlaywrightMCPRelease = "0.0.88"
 	// PlaywrightCoreRelease is the release of playwright and playwright-core
 	// that @playwright/mcp pins exactly.
-	PlaywrightCoreRelease = "1.66.0-alpha-2026-11-18"
+	PlaywrightCoreRelease = "1.67.0-alpha-2026-12-17"
 	// ExpectedChromiumRevision is the Chromium build playwright-core expects,
 	// by the revision its chromium-<revision> directory is named for.
-	ExpectedChromiumRevision = "1255"
+	ExpectedChromiumRevision = "1259"
 	// ExpectedChromiumVersion is that build's Chromium version.
-	ExpectedChromiumVersion = "159.0.8154.6"
+	ExpectedChromiumVersion = "160.0.8195.19"
 )

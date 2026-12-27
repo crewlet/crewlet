@@ -27,11 +27,10 @@ const claudeHookContext = " hook additional context:"
 // finish, a system reminder in a user message. Each opens with the event's name
 // and [claudeHookContext], so the instruction names that heading as the carrier.
 const ClaudeCodeSteerInstruction = steerInstructionHead +
-	"Claude Code adds it to the conversation as context of its own, between your " +
-	"steps: once the tool calls of a step have returned, headed \"" +
-	claudeEventToolBatch + claudeHookContext + "\" — a system message, or on some " +
-	"models a system reminder at the end of the last tool result — and as you are " +
-	"about to finish, headed \"" + claudeEventFinish + claudeHookContext + "\". " +
+	"Claude Code adds each between your steps, as a system message or, on some models, a system reminder " +
+	"at the end of the last tool result: headed \"" + claudeEventToolBatch + claudeHookContext +
+	"\" after a step's tool calls, and \"" + claudeEventFinish + claudeHookContext +
+	"\" as you are about to finish. " +
 	steerInstructionTail
 
 // ClaudeHookTimeout is how long Claude Code waits on one of the run's hooks

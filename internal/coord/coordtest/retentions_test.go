@@ -83,6 +83,25 @@ func TestTheRetentionsOutlastWhatTheyCover(t *testing.T) {
 			"lapses", coord.MaxSpendClaimTTL, outlives)
 	}
 
+	// A notice's mark outlives every sign-in it may end, on any leader's clock:
+	// one whose session an issuer's logout is still being finished for, and one
+	// begun as the notice came. Shorter, that sign-in opens once the mark lapsed.
+	if outlives := coord.NoticeFollowUp + coord.SignInUnderWay +
+		2*objstore.AssumedClockSkew; coord.NoticeMarkRetention < outlives {
+		t.Errorf("coord.NoticeMarkRetention %v is shorter than a follow-up, a sign-in and "+
+			"the bucket's clock's room (%v), so a sign-in a notice ended can open after its "+
+			"mark lapses", coord.NoticeMarkRetention, outlives)
+	}
+
+	// An issuer check outlives the longest grace its session goes on for, on any
+	// leader's clock. Shorter, the session reads as one never kept and ends early.
+	if outlives := coord.IssuerCheckEvery + coord.MaxIssuerGrace +
+		2*objstore.AssumedClockSkew; coord.IssuerCheckRetention < outlives {
+		t.Errorf("coord.IssuerCheckRetention %v is shorter than an hour's check, the longest grace and "+
+			"the bucket's clock's room (%v), so a session inside its grace can lose its check",
+			coord.IssuerCheckRetention, outlives)
+	}
+
 	// A rebase is inherited while it lies within the state log's mint
 	// horizon of the attempt reading it, and the bucket's age counts from
 	// the write, which is no earlier than the instant recorded. A bucket

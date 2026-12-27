@@ -18,7 +18,7 @@
  */
 
 /** The hint an Admin reads under the cards while no app is connected. */
-export const CONNECT_HINT = "Apps you connect from the list will show here too.";
+export const CONNECT_HINT = "Apps you add and connect will show here too.";
 
 /** One item in use, as the home counts it. */
 export type InUse = "service" | "app" | "product";

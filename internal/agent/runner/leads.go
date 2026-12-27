@@ -417,8 +417,7 @@ func answerAgain(kind sandbox.LeadKind, a sandbox.LeadAnswer, result *sandbox.He
 func calledAgain(a sandbox.LeadAnswer, heading string, b provenance.Boundary) string {
 	told := heading + "\n" + provenance.Neutralise(b, a.Returned)
 	if a.ReturnedCut > 0 {
-		told += "\n\nThis account is cut here: " + kept.SizeUp(a.ReturnedCut) + " more of it is not kept to " +
-			"tell again."
+		told += "\n\nThe last " + kept.SizeUp(a.ReturnedCut) + " of this is not kept to tell again."
 	}
 	return told
 }
@@ -470,8 +469,7 @@ func answerItself(kind sandbox.LeadKind, a sandbox.LeadAnswer, result *sandbox.H
 	case a.Refused != nil:
 		refused := RefusedReply{Messages: a.Refused.Messages, Bytes: a.Refused.Bytes, MaxBytes: a.Refused.MaxBytes}
 		w.WriteString("### A reply too large to reach this work" + at.named + "\n" + askedAgain(a, b) +
-			answererAgain(a.By, b) + " replied, but " + refused.said() + ", so the engine did not take it as the " +
-			"answer, and the run was given none of it.")
+			answererAgain(a.By, b) + refused.said())
 		return w.String()
 	case a.Withdrawn:
 		w.WriteString("### A question this work's seat withdrew" + at.named + "\n" + askedAgain(a, b) +
@@ -486,9 +484,8 @@ func answerItself(kind sandbox.LeadKind, a sandbox.LeadAnswer, result *sandbox.H
 		}
 	}
 	if a.Cut > 0 {
-		w.WriteString("\n\nTheir answer is cut here: " + kept.SizeUp(a.Cut) + " more of it is not kept to tell " +
-			"again. If you need the rest and the session above does not show it, ask them again with `" +
-			toolname.AskAndWait + "`.")
+		w.WriteString("\n\nThe last " + kept.SizeUp(a.Cut) + " of their answer is not kept to tell again: if you " +
+			"need it and the session above does not show it, ask them again with `" + toolname.AskAndWait + "`.")
 	}
 	return w.String()
 }
@@ -742,7 +739,7 @@ func earlierAnswers(leads []ResumeLead, current int, listed []ledger.Iteration, 
 
 	var (
 		out      answersTold
-		rendered []prompts.EarlierLead
+		rendered []string
 	)
 	for _, told := range leads {
 		lead := told.Lead
@@ -750,33 +747,16 @@ func earlierAnswers(leads []ResumeLead, current int, listed []ledger.Iteration, 
 			continue
 		}
 		named := prompts.AnswerRound(lead.Round, current)
-		kind := earlierKind(lead.Kind)
 		if lead.Unread != "" || lead.Answer == nil {
-			rendered = append(rendered, prompts.EarlierLead{Text: prompts.EarlierUnread(kind, named), Kind: kind})
+			rendered = append(rendered, prompts.EarlierUnread(named))
 			continue
 		}
 		out.held = append(out.held, toldOf(lead)...)
 		at := answerAt{named: named, round: lead.Round, done: doneFor(listed, lead.Round)}
-		rendered = append(rendered, prompts.EarlierLead{Text: answerAgain(lead.Kind, *lead.Answer, told.Result, at,
-			b), Kind: kind})
+		rendered = append(rendered, answerAgain(lead.Kind, *lead.Answer, told.Result, at, b))
 	}
 	out.section = prompts.EarlierAnswers(rendered, cut, fresh)
 	return out
-}
-
-// earlierKind is what a lead of kind told among the earlier ones was, for the
-// section's intro ([prompts.EarlierAnswers]): the engine's account of the run
-// a wait was for or of the calls the run parked on, never a person's answer.
-func earlierKind(kind sandbox.LeadKind) prompts.EarlierKind {
-	switch kind {
-	case sandbox.LeadKindWaited:
-		return prompts.EarlierWait
-	case sandbox.LeadKindCalled:
-		return prompts.EarlierCalls
-	case sandbox.LeadKindMeet:
-		return prompts.EarlierMeet
-	}
-	return prompts.EarlierAnswer
 }
 
 // toldOf is the calls lead, an answer lead opened here, tells what became of,

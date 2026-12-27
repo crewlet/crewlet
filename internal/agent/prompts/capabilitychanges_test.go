@@ -11,8 +11,8 @@ func TestTheAccessChangesAreToldBeforeTheTask(t *testing.T) {
 	t.Parallel()
 	changes := "## What changed since your last turn\n- Cloudflare: your Crewlet grant now sets your level to Secure (was Operate)."
 	m := BuildPhaseUserMessage(UserMessage{TaskDescription: "Purge the cache.",
-		Endings: endingsHeader + "\n\n### Turn t-1", CapabilityChanges: changes})
-	endings, told, task := strings.Index(m.Text, endingsHeader), strings.Index(m.Text, changes),
+		Endings: turnWords.header + "\n\n### Turn t-1", CapabilityChanges: changes})
+	endings, told, task := strings.Index(m.Text, turnWords.header), strings.Index(m.Text, changes),
 		strings.Index(m.Text, taskHeader)
 	if endings < 0 || told < endings || task < told {
 		t.Fatalf("order is wrong (endings %d, changes %d, task %d):\n%s", endings, told, task, m.Text)

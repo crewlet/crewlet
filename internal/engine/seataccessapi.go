@@ -41,6 +41,12 @@ const optionsDeadline = 10 * time.Second
 // revision the save wrote before it gives the work to the reconcile loop.
 const appliedWait = 30 * time.Second
 
+// heldRetry is how often a save's sync asks for an integration another sync
+// holds. The reconcile loop sweeps every integration as the save's revision
+// applies, so most saves meet it, and the tab reads as syncing, hiding what the
+// loop found, until this sync has had its turn. A second is the tab's own poll.
+const heldRetry = time.Second
+
 // SecretRows is when the fleet's store last wrote a value, by name, never the
 // value: how the D12 danger notice learns a shared credential was replaced.
 type SecretRows interface {
@@ -142,7 +148,7 @@ func (a *SeatAccessAPI) InstallLink(ctx context.Context, q setupapi.AccessQuery,
 func (a *SeatAccessAPI) HandIn(ctx context.Context, q setupapi.AccessQuery, handle string,
 	lane seataccess.Lane, value string, by iam.Actor) (seataccess.HandedIn, error) {
 
-	vendor, ok := seataccess.Lookup(q.Kind)
+	vendor, ok := seataccess.VendorOf(q.Company, q.Kind)
 	if !ok {
 		return seataccess.HandedIn{}, setupapi.ErrNoHandIn
 	}
@@ -156,7 +162,7 @@ func (a *SeatAccessAPI) HandIn(ctx context.Context, q setupapi.AccessQuery, hand
 	if seat == nil {
 		return seataccess.HandedIn{}, fmt.Errorf("%w: %s", setupapi.ErrNoSuchAccessSeat, handle)
 	}
-	want, _ := seataccess.DesiredOf(seat.Role, lane)
+	want, _ := seataccess.DesiredOf(q.Company, seat.Role, lane)
 	if !want.Enabled {
 		return seataccess.HandedIn{}, fmt.Errorf("%w: %s", setupapi.ErrNotAwaitingHandIn, handle)
 	}
@@ -193,9 +199,9 @@ func (a *SeatAccessAPI) HandIn(ctx context.Context, q setupapi.AccessQuery, hand
 			Reason: refusal.Said, Remedy: refusal.Remedy}
 	}
 	if err != nil {
-		name := seataccess.KindName(q.Kind)
 		return seataccess.HandedIn{}, &setupapi.AccessRefusal{Status: http.StatusBadGateway,
-			Reason: name + " did not answer, so the token was not checked. Nothing was stored.",
+			Reason: seataccess.KindNameIn(q.Company, q.Kind) + " did not answer, so the token was not " +
+				"checked. Nothing was stored.",
 			Remedy: "Try again in a moment"}
 	}
 	asks := map[string]seataccess.Ask{handle: {HandIn: value, Rotate: handed.Rotate, Lane: lane}}
@@ -244,7 +250,8 @@ func (a *SeatAccessAPI) Plan(ctx context.Context, q setupapi.AccessQuery,
 func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 	draft *seataccess.Draft) (seataccess.Answer, seataccess.PlanAnswer, error) {
 
-	answer := seataccess.Answer{Kind: q.Kind, Revision: q.Revision, Seats: []seataccess.SeatAnswer{}}
+	answer := seataccess.Answer{Kind: q.Kind, Name: seataccess.KindNameIn(q.Company, q.Kind),
+		Revision: q.Revision, Seats: []seataccess.SeatAnswer{}}
 	plan := seataccess.PlanAnswer{Kind: q.Kind, Revision: q.Revision, Plans: []seataccess.SeatPlan{}}
 	ledger, err := a.engine.SeatAccessLedger()
 	if err != nil {
@@ -257,7 +264,7 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 	if err != nil {
 		return answer, plan, err
 	}
-	vendor, registered := seataccess.Lookup(q.Kind)
+	vendor, registered := seataccess.VendorOf(q.Company, q.Kind)
 	provisioned := q.Company.SeatCredentialMode(string(q.Kind), a.managed()) ==
 		config.SeatCredentialEngine
 	answer.Options = a.engine.seatOffers(ctx, q.Kind, q.Company, q.Roster, q.Revision,
@@ -285,7 +292,7 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 		rec, held := records[seat.Handle]
 		want := map[seataccess.Lane]seataccess.Desired{}
 		for _, lane := range lanes {
-			want[lane], _ = seataccess.DesiredOf(seat.Role, lane)
+			want[lane], _ = seataccess.DesiredOf(q.Company, seat.Role, lane)
 		}
 		sa, err := a.seatAnswer(q, vendor, planned, seat.SeatRef, want, rec, held, offers, fleet)
 		if err != nil {
@@ -464,6 +471,7 @@ func seatInput(c *config.Company, ref seataccess.SeatRef, want map[seataccess.La
 func liveOffer(base, live seataccess.Options) seataccess.Options {
 	live.Rotatable, live.Releasable = base.Rotatable, base.Releasable
 	live.Scoped, live.ScopeRequired = base.Scoped, base.ScopeRequired
+	live.ScopeWords, live.Levelled, live.SignedIn = base.ScopeWords, base.Levelled, base.SignedIn
 	live.ScopeLive = base.Scoped
 	return live
 }
@@ -496,17 +504,17 @@ func (e *Engine) seatOffers(ctx context.Context, kind integration.Kind,
 			return cached.options
 		}
 	}
-	vendor, registered := seataccess.Lookup(kind)
+	vendor, registered := seataccess.VendorOf(company, kind)
 	provisioned := company.SeatCredentialMode(string(kind), managed) ==
 		config.SeatCredentialEngine
-	base := seataccess.UnreadOffers(kind, !provisioned)
+	base := seataccess.UnreadOffers(company, kind, !provisioned)
 	whole := !provisioned
 	var session seataccess.Session
 	openCtx, cancel := context.WithTimeout(ctx, optionsDeadline)
 	defer cancel()
 	open := e.offerInput(company, roster)
 	if registered && provisioned {
-		open.Reads = e.seatReads(openCtx, kind)
+		open.Reads = e.seatReads(openCtx, kind, company)
 		var err error
 		if session, err = vendor.Open(openCtx, open); err != nil {
 			session = nil
@@ -575,7 +583,7 @@ func (e *Engine) SeatAccessRaises(ctx context.Context, prior *config.Company,
 	return seataccess.RaisesBetween(prior, next, e.companyManaged, func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
 		roster, err := company.Organization()
 		if err != nil {
-			return seataccess.UnreadOffers(kind,
+			return seataccess.UnreadOffers(company, kind,
 				company.SeatCredentialMode(string(kind), e.companyManaged) !=
 					config.SeatCredentialEngine)
 		}
@@ -740,8 +748,8 @@ func (a *SeatAccessAPI) syncNow(ctx context.Context, kind integration.Kind, by i
 	return nil
 }
 
-// syncAfterApply waits for this node to run the saved revision, then syncs,
-// waiting out another's sync once. It reports whether the sync ran, which is
+// syncAfterApply waits for this node to run the saved revision, then syncs, as
+// soon as no other sync holds the integration ([heldRetry]). It reports whether the sync ran, which is
 // when a follow-up is owed; a sync left to the reconcile loop gets the loop's
 // own pass.
 func (a *SeatAccessAPI) syncAfterApply(ctx context.Context, req setupapi.AccessSync) bool {
@@ -750,7 +758,9 @@ func (a *SeatAccessAPI) syncAfterApply(ctx context.Context, req setupapi.AccessS
 			"revision", req.Revision, "detail", err.Error())
 		return false
 	}
-	for attempt := 0; attempt < 2; attempt++ {
+	// NO SYNC HOLDS IT LONGER than a pass may run, so one still held then is
+	// held by others in turn, each of which reads the saved revision.
+	for waited := time.Duration(0); waited <= setup.PassDeadline; waited += heldRetry {
 		passCtx, cancel := context.WithTimeout(ctx, setup.PassDeadline)
 		report, err := a.engine.SyncSeatAccess(passCtx, req.Kind, req.By, nil, req.Handles)
 		cancel()
@@ -759,7 +769,7 @@ func (a *SeatAccessAPI) syncAfterApply(ctx context.Context, req setupapi.AccessS
 			select {
 			case <-ctx.Done():
 				return false
-			case <-time.After(setup.RecordDeadline):
+			case <-time.After(heldRetry):
 			}
 			continue
 		case errors.Is(err, integration.ErrNotConfigured):
@@ -805,31 +815,38 @@ func (a *SeatAccessAPI) waitApplied(ctx context.Context, kind integration.Kind) 
 	}
 }
 
-// settingsOf is every agent seat's setting on kind's lanes.
-func settingsOf(c *config.Company, kind integration.Kind) map[string]map[seataccess.Lane]seataccess.Desired {
-	out := map[string]map[seataccess.Lane]seataccess.Desired{}
+// seatSettings is what the document says of one agent at an integration: its
+// setting on each lane, and its answers at a connected module.
+type seatSettings struct {
+	lanes   map[seataccess.Lane]seataccess.Desired
+	answers map[string]any
+}
+
+// settingsOf is every agent seat's settings at kind.
+func settingsOf(c *config.Company, kind integration.Kind) map[string]seatSettings {
+	out := map[string]seatSettings{}
 	for _, seat := range seataccess.SeatsOf(c) {
 		lanes := map[seataccess.Lane]seataccess.Desired{}
 		for _, lane := range seataccess.LanesOf(kind) {
-			d, _ := seataccess.DesiredOf(seat.Role, lane)
+			d, _ := seataccess.DesiredOf(c, seat.Role, lane)
 			lanes[lane] = d.Normalized()
 		}
-		out[seat.Handle] = lanes
+		out[seat.Handle] = seatSettings{lanes, seat.Role.Integrations.Connections[string(kind)].Settings}
 	}
 	return out
 }
 
-func equalSettings(a, b map[string]map[seataccess.Lane]seataccess.Desired) bool {
+func equalSettings(a, b map[string]seatSettings) bool {
 	if len(a) != len(b) {
 		return false
 	}
-	for handle, lanes := range a {
+	for handle, held := range a {
 		other, ok := b[handle]
-		if !ok || len(other) != len(lanes) {
+		if !ok || len(other.lanes) != len(held.lanes) || !reflect.DeepEqual(other.answers, held.answers) {
 			return false
 		}
-		for lane, d := range lanes {
-			o := other[lane]
+		for lane, d := range held.lanes {
+			o := other.lanes[lane]
 			if d.Enabled != o.Enabled || !d.SameAccess(o) {
 				return false
 			}

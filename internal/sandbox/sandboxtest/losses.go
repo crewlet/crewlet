@@ -1,6 +1,8 @@
 package sandboxtest
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -57,6 +59,19 @@ func testALossIsRecordedOnlyOnTheJobItWasJudgedOn(t *testing.T, s sandbox.Pendin
 		got.Lost.Cause != sandbox.LossEngineRestarted {
 		t.Errorf("a second verdict moved the first to %+v", got.Lost)
 	}
+	// BUT FOR ITS NODE GONE FOR GOOD, which took the box the first one left: the cause is that from
+	// then on, whatever is judged later, and the instant the first one's still.
+	for _, later := range []sandbox.LossCause{sandbox.LossLaunchNodeGone, sandbox.LossEngineRestarted,
+		sandbox.LossNodeStopped, sandbox.LossBoxGone} {
+		loss := sandbox.JobLoss{Cause: later, Node: "node-a", At: at.Add(time.Hour)}
+		if marked, err := s.MarkLost(ctx, "t-lost", launch, loss); err != nil || !marked {
+			t.Errorf("%s after the first verdict: marked=%v err=%v; want a verdict on the row", later, marked, err)
+		}
+		if got := mustGet(t, s, "t-lost"); got.Lost == nil || !got.Lost.At.Equal(at) ||
+			got.Lost.Cause != sandbox.LossLaunchNodeGone {
+			t.Errorf("after %s the row records %+v, want its node gone, lost at %v", later, got.Lost, at)
+		}
+	}
 
 	// A RELAUNCH is a job nothing has judged.
 	next := run("t-lost")
@@ -77,6 +92,102 @@ func testALossIsRecordedOnlyOnTheJobItWasJudgedOn(t *testing.T, s sandbox.Pendin
 	// Nor does a run with no record.
 	if marked, err := s.MarkLost(ctx, "t-none", "l", lost); err != nil || marked {
 		t.Errorf("a verdict on no run: marked=%v err=%v; want refused", marked, err)
+	}
+}
+
+// keepUnderClaim has a collection claim turnID's job, keep its result, and give its claim back, under
+// the context it is given: a write staged under another holds that one's ([overtake]).
+func keepUnderClaim(ctx context.Context, t *testing.T, s sandbox.PendingStore, turnID string) {
+	t.Helper()
+	row := mustGetIn(ctx, t, s, turnID)
+	claimed, won, err := s.ClaimForResume(ctx, turnID, sandbox.CompletionTail(row.LaunchID),
+		sandbox.Fence{Owner: row.Owner, Epoch: row.OwnerEpoch})
+	if err != nil || !won {
+		t.Fatalf("claim %s: won=%v err=%v", turnID, won, err)
+	}
+	kept, err := s.KeepOutcome(ctx, claimed, sandbox.KeptOutcome{Launch: claimed.LaunchID})
+	if err != nil || !kept {
+		t.Fatalf("KeepOutcome %s = %v, %v", turnID, kept, err)
+	}
+	released, err := s.ReleaseClaim(ctx, turnID, releaseOf(claimed))
+	if err != nil || !released {
+		t.Fatalf("release %s: released=%v err=%v", turnID, released, err)
+	}
+}
+
+// A JOB WHOSE RESULT IS KEPT IS NOT LOST, whatever became of its box or its node: its turn waits, and
+// goes on with the result. The verdict is refused by a name of its own, so whoever reached it can say
+// that the job is over all the same. An earlier job's result says nothing of this one, and a job that
+// was lost before it was read is lost still, with its node now.
+func testAJobWhoseResultIsKeptIsNotLost(t *testing.T, s sandbox.PendingStore) {
+	ctx := t.Context()
+	gone := sandbox.JobLoss{Cause: sandbox.LossLaunchNodeGone, Node: "node-a", At: base.Add(time.Hour)}
+	launched := func(turnID string) string {
+		t.Helper()
+		job := run(turnID)
+		job.LaunchNode = "node-a"
+		return mustLaunched(t, s, job)
+	}
+
+	launch := launched("t-read")
+	keepUnderClaim(ctx, t, s, "t-read")
+	if marked, err := s.MarkLost(ctx, "t-read", launch, gone); marked || !errors.Is(err, sandbox.ErrOutcomeKept) {
+		t.Errorf("a verdict on a job whose result is kept: marked=%v err=%v; want it refused as kept", marked, err)
+	}
+	if got := mustGet(t, s, "t-read"); got.Lost != nil || got.Status != sandbox.StatusRunning {
+		t.Errorf("the refused verdict left the run %q, lost %+v", got.Status, got.Lost)
+	}
+
+	launched("t-unread")
+	keepUnderClaim(ctx, t, s, "t-unread")
+	launch = launched("t-unread")
+	if marked, err := s.MarkLost(ctx, "t-unread", launch, gone); err != nil || !marked {
+		t.Errorf("a verdict on a job beside an earlier one's result: marked=%v err=%v; want it recorded", marked, err)
+	}
+
+	launch = launched("t-cut")
+	cut := sandbox.JobLoss{Cause: sandbox.LossNodeStopped, Node: "node-a", At: base}
+	if marked, err := s.MarkLost(ctx, "t-cut", launch, cut); err != nil || !marked {
+		t.Fatalf("the first verdict: marked=%v err=%v", marked, err)
+	}
+	keepUnderClaim(ctx, t, s, "t-cut")
+	if marked, err := s.MarkLost(ctx, "t-cut", launch, gone); err != nil || !marked {
+		t.Errorf("the node of a job cut before it was read, gone: marked=%v err=%v; want it recorded", marked, err)
+	}
+	if got := mustGet(t, s, "t-cut"); got.Lost == nil || got.Lost.Cause != sandbox.LossLaunchNodeGone {
+		t.Errorf("the row records %+v, want the job lost with its node", got.Lost)
+	}
+}
+
+// lossStagedCases are the cases of a verdict whose subject is a write another party lands under it
+// ([overtakingRuns]).
+var lossStagedCases = []struct {
+	name string
+	fn   func(*testing.T, *overtakingRuns, sandbox.PendingStore)
+}{
+	{"AResultKeptUnderAVerdictStands", testAResultKeptUnderAVerdictStands},
+}
+
+// A RESULT KEPT UNDER A VERDICT STANDS: nothing was kept as the verdict was reached, and before it is
+// written a collection claims the job, keeps what it read and gives its claim back. The verdict loses
+// that race, and is reached again on what is kept by then.
+//
+// Mutation: ask once what is kept, before the decision that writes.
+func testAResultKeptUnderAVerdictStands(t *testing.T, runs *overtakingRuns, s sandbox.PendingStore) {
+	job := run("t-overtaken")
+	job.LaunchNode = "node-a"
+	launch := mustLaunched(t, s, job)
+	runs.arm(func(ctx context.Context, turnID string) error {
+		keepUnderClaim(ctx, t, s, turnID)
+		return nil
+	})
+	marked, err := s.MarkLost(t.Context(), "t-overtaken", launch,
+		sandbox.JobLoss{Cause: sandbox.LossLaunchNodeGone, Node: "node-a", At: base})
+	if marked || !errors.Is(err, sandbox.ErrOutcomeKept) {
+		t.Errorf("a verdict overtaken by the job's read: marked=%v err=%v; want it refused as kept", marked, err)
+	}
+	if got := mustGet(t, s, "t-overtaken"); got.Lost != nil {
+		t.Errorf("the job that was read is lost: %+v", *got.Lost)
 	}
 }
 

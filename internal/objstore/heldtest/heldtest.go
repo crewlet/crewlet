@@ -16,6 +16,14 @@
 // down, under by less than one, where every mutation the figures' cases name
 // adds more.
 //
+// ONE PROCESSOR FOR THE CHILD, every one for the parent: Go's collector looks
+// whether an object is marked and marks it in two steps (runtime.greyobject,
+// Go 1.27.5), so two mark workers that reach one live buffer at once both count
+// it, and the live heap reads a whole part too high. It can go once Go counts
+// an object once (TestALiveBufferIsCountedOnce). With one processor
+// runtime.GC does not return while another goroutine goes on allocating
+// (golang/go#83574), so a child calls it only with nothing else running.
+//
 // THE SERVED LOAD IS ONE FOR EVERY BACKEND ([Serving]): a download for each
 // of the node's served reads (objstore.ServedReads), each to a client reading
 // slowly, served as the artifact origin streams a file it gzips, in the
@@ -85,7 +93,9 @@ func Measure(t *testing.T, env []string, figure int64) (high, miss int64) {
 	}
 	cmd := exec.CommandContext(t.Context(), self, "-test.run=^"+t.Name()+"$", "-test.count=1", "-test.v",
 		"-test.timeout="+childTimeout.String())
-	cmd.Env = append(append(os.Environ(), env...), childEnv+"=1",
+	// ONE PROCESSOR, because Go 1.27.5 counts a live buffer twice where two mark
+	// workers reach it at once (the package doc says when this can go).
+	cmd.Env = append(append(os.Environ(), env...), childEnv+"=1", "GOMAXPROCS=1",
 		"GODEBUG="+strings.TrimPrefix(os.Getenv("GODEBUG")+",gcstoptheworld=1,gctrace=1", ","))
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -174,6 +184,9 @@ func Load(t *testing.T, work []func() error, end func()) {
 		if !strings.Contains(os.Getenv("GODEBUG"), want) {
 			t.Fatalf("the child measures only under GODEBUG naming %s, which its env does not", want)
 		}
+	}
+	if n := runtime.GOMAXPROCS(0); n != 1 {
+		t.Fatalf("the child measures only with GOMAXPROCS=1, and it has %d", n)
 	}
 	errs := make(chan error, len(work))
 	start := make(chan struct{})

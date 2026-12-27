@@ -39,10 +39,8 @@ var _ tools.SeatCallable = (*shareArtifact)(nil)
 func (t *shareArtifact) Name() string { return ShareArtifactTool }
 
 func (t *shareArtifact) Description() string {
-	return "Share an artifact in this Crewlet company with a colleague (their seat " +
-		"handle), a team (`unit:<key>`) or, for a person only, the whole company " +
-		"(`company`), at one role: viewer, commenter, contributor or editor. Sharing is " +
-		"the owner's. Sharing again with a new role changes the role."
+	return "Share an artifact you own with a colleague or a team; a person may share one with the whole " +
+		"company. Sharing again with a new role changes the role."
 }
 
 func (t *shareArtifact) Parameters() map[string]any {
@@ -56,13 +54,13 @@ func (t *shareArtifact) Parameters() map[string]any {
 			"artifact": artifactParam(),
 			"to": map[string]any{
 				"type": "string",
-				"description": "A seat handle (e.g. `ana`), `unit:<key>` for a team and " +
-					"everybody below it, or `company`.",
+				"description": "A seat's handle, `unit:<key>` for a team and everybody below it, or " +
+					"`company`.",
 			},
 			"role": map[string]any{
 				"type": "string", "enum": roles,
-				"description": "viewer reads; commenter remarks; contributor also adds " +
-					"to the data collections that take contributions; editor publishes.",
+				"description": "A commenter remarks, a contributor also adds to the data collections that " +
+					"take contributions, and an editor publishes.",
 			},
 		},
 		"required": []any{"artifact", "to", "role"},
@@ -126,9 +124,7 @@ var _ tools.SeatCallable = (*unshareArtifact)(nil)
 func (t *unshareArtifact) Name() string { return UnshareArtifactTool }
 
 func (t *unshareArtifact) Description() string {
-	return "Withdraw a share of an artifact in this Crewlet company: from a seat, a " +
-		"team (`unit:<key>`) or the whole company (`company`). The audience loses access " +
-		"on its next request. Withdrawing is the owner's."
+	return "Withdraw a share of an artifact you own: its audience loses access on its next request."
 }
 
 func (t *unshareArtifact) Parameters() map[string]any {
@@ -138,7 +134,7 @@ func (t *unshareArtifact) Parameters() map[string]any {
 			"artifact": artifactParam(),
 			"from": map[string]any{
 				"type":        "string",
-				"description": "The audience a share names: a seat handle, `unit:<key>` or `company`.",
+				"description": "The audience the share names: a handle, `unit:<key>` or `company`.",
 			},
 		},
 		"required": []any{"artifact", "from"},
@@ -251,10 +247,9 @@ var _ tools.SeatCallable = (*uploadArtifactAsset)(nil)
 func (t *uploadArtifactAsset) Name() string { return UploadArtifactAssetTool }
 
 func (t *uploadArtifactAsset) Description() string {
-	return "Add a file to an artifact's asset store in this Crewlet company (an image, " +
-		"a data file, a font) without publishing a new version. The artifact must " +
-		"declare the `assets` capability. The answer's `reference` is the path a page " +
-		"at the version's root uses for it (a page in a folder climbs to the root with `../`)."
+	return "Add a file, such as an image, to an artifact's asset store without publishing a version. The " +
+		"artifact must declare the `assets` capability. The answer's `reference` is the file's path from " +
+		"the version's root."
 }
 
 func (t *uploadArtifactAsset) Parameters() map[string]any {
@@ -264,19 +259,19 @@ func (t *uploadArtifactAsset) Parameters() map[string]any {
 			"artifact": artifactParam(),
 			"name": map[string]any{
 				"type":        "string",
-				"description": "The asset's name with its extension, e.g. `logo.png`.",
+				"description": "With its extension, such as `logo.png`.",
 			},
 			"content": map[string]any{
 				"type":        "string",
-				"description": "The asset's bytes inline, at most 1 MiB decoded.",
+				"description": "Its bytes inline, at most 1 MiB decoded.",
 			},
 			"encoding": map[string]any{
 				"type": "string", "enum": []any{"text", "base64"},
-				"description": "How `content` is written: `text` (the default) or `base64`.",
+				"description": "`text` by default.",
 			},
 			"from_sandbox": map[string]any{
 				"type":        "string",
-				"description": "A file written in this turn's box, " + boxPathRule + ".",
+				"description": "A file in this turn's box, " + boxPathRule + ".",
 			},
 			"from_project_file": map[string]any{
 				"type": "object",
@@ -284,7 +279,6 @@ func (t *uploadArtifactAsset) Parameters() map[string]any {
 					"project": map[string]any{"type": "string"},
 					"path":    map[string]any{"type": "string"},
 				},
-				"description": "A project's file to copy in.",
 			},
 		},
 		"required": []any{"artifact", "name"},

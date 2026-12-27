@@ -48,6 +48,9 @@ type TokenRow struct {
 	// decoded — packed: what a token's mint position is compared against.
 	Applied uint64
 
+	// AppliedOn is when the log Applied is a position on was created.
+	AppliedOn time.Time
+
 	// Lag is how far behind the log this node is, and Deferred whether it
 	// holds a record it could not decode whose scope covers the owner.
 	// FACTS, NOT A VERDICT: the threshold is the caller's to supply.

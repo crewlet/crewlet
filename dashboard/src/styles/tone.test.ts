@@ -61,13 +61,8 @@ const ACCENT: Site[] = [
   },
   {
     file: "routes/settings/Fleet.tsx",
-    line: `{n.id === data?.this_node && <Tag variant="brand">this one</Tag>}`,
-    why: "The same fact, as a row of the fleet table.",
-  },
-  {
-    file: "routes/settings/Fleet.tsx",
     line: `{here && <Tag variant="brand">this one</Tag>}`,
-    why: "The same fact again, in the node's own rail.",
+    why: "The same fact, wherever a node is named with its tags: its row of the fleet table, its page and its rail.",
   },
   {
     file: "routes/settings/Retention.tsx",

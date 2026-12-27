@@ -1,0 +1,124 @@
+/**
+ * One module before it is set up: what it says about itself, its version and
+ * who made it, and the way to install, update or remove it.
+ */
+
+import { Button, ButtonLink, DescriptionList, Disclosure, InlineCode } from "@crewlethq/ui";
+import type { ModuleRow, StoreModule } from "~/contract/modules.ts";
+import { ObjectHeader } from "~/app/frame/ObjectHeader.tsx";
+import { href } from "~/app/router.tsx";
+import { renderMarkdown } from "~/lib/markdown.ts";
+import { fmtCivilDay } from "~/lib/format.ts";
+import type { ActivatedRevision } from "~/lib/nodeStanding.ts";
+import { newer } from "./modules.ts";
+import { ModuleLogo } from "../EntryMark.tsx";
+import { Asks, asksNothing, Managed } from "./parts.tsx";
+import { Nodes } from "./Nodes.tsx";
+
+export function ModulePage({
+  installed,
+  offered,
+  looking,
+  held,
+  managedBy,
+  saved,
+  onInstall,
+  onRemove,
+}: {
+  installed: ModuleRow | undefined;
+  offered: StoreModule | undefined;
+  /** A look of its package is under way. */
+  looking: boolean;
+  /** Why this reader can't change the settings now, or null. */
+  held: string | null;
+  /** Who manages the settings instead, or null. */
+  managedBy: readonly string[] | null;
+  /** The install made on this page, until it is left. */
+  saved: ActivatedRevision | null;
+  onInstall: () => void;
+  onRemove: () => void;
+}) {
+  const shown = (installed ?? offered)!;
+  const newest = offered?.newest ?? null;
+  const update = installed && newest && newer(newest.version, installed.version) ? newest : null;
+  const version = installed ?? newest;
+  const listed = offered && newest && newest.digest === version?.digest ? newest : null;
+  const tooNew = !installed && offered && !newest;
+  const next = installed ? update : newest;
+  const facts: [string, React.ReactNode][] = [];
+  if (version) {
+    facts.push([
+      "Version",
+      listed
+        ? `${version.version}, from ${fmtCivilDay(listed.published.slice(0, 10))}`
+        : version.version,
+    ]);
+  }
+  if (offered) facts.push(["Made by", offered.publisher]);
+  if (shown.licence) facts.push(["Licence", shown.licence]);
+  if (version) {
+    facts.push(["Package", version.source ? <InlineCode>{version.source}</InlineCode> : "A file"]);
+  }
+  return (
+    <>
+      <ObjectHeader
+        kind="Integration"
+        icon="plug"
+        mark={<ModuleLogo logo={shown.logo} size={36} />}
+        title={shown.title}
+        description={shown.summary}
+        actions={
+          managedBy ? undefined : (
+            <>
+              {next && (
+                <Button
+                  variant={installed ? "secondary" : "primary"}
+                  loading={looking}
+                  {...(held ? { disabled: true, disabledReason: held } : {})}
+                  onClick={onInstall}
+                >
+                  {installed ? `Update to ${next.version}` : "Install"}
+                </Button>
+              )}
+              {installed && installed.connections.length === 0 && (
+                <ButtonLink
+                  variant={next ? "secondary" : "primary"}
+                  href={href(["company", "integrations", installed.name], { edit: "settings" })}
+                >
+                  Set up
+                </ButtonLink>
+              )}
+              {installed && (
+                <Button
+                  variant="ghost"
+                  {...(held ? { disabled: true, disabledReason: held } : {})}
+                  onClick={onRemove}
+                >
+                  Remove
+                </Button>
+              )}
+            </>
+          )
+        }
+      />
+      {tooNew && <p>Every version of it needs a newer Crewlet than this one.</p>}
+      {managedBy && next && (
+        <Managed
+          by={managedBy}
+          module={{ name: shown.name, ...next }}
+          update={installed !== undefined}
+        />
+      )}
+      {saved && <Nodes write={saved} />}
+      <div className="int-module">
+        <div className="prose md">{renderMarkdown(shown.readme, { headingsFrom: 3 })}</div>
+        <DescriptionList className="int-module-facts" items={facts} />
+      </div>
+      {version && !asksNothing(version.asks) && (
+        <Disclosure title="What it may do">
+          <Asks asks={version.asks} />
+        </Disclosure>
+      )}
+    </>
+  );
+}

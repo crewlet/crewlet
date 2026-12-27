@@ -89,7 +89,7 @@ func testAClaimForAnotherLaunchIsRefused(t *testing.T, s sandbox.PendingStore) {
 	mustLaunched(t, s, run("t1"))
 	stale := completionOf(t, s, "t1")
 	mustBeginLaunch(t, s, run("t1"))
-	if suspended, err := s.MarkSuspended(t.Context(), "t1", suspension()); err != nil || !suspended {
+	if suspended, err := s.MarkSuspended(t.Context(), "t1", suspension(t, s, "t1")); err != nil || !suspended {
 		t.Fatalf("mark suspended: suspended=%v err=%v", suspended, err)
 	}
 

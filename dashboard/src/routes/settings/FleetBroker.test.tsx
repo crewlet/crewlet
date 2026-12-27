@@ -17,6 +17,7 @@ import { toastText } from "~/testing.tsx";
 import { engineFile } from "~/test/engineFiles.ts";
 import type { FleetBrokerAnswer } from "~/protocol/index.ts";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
+import type { AwayNode } from "~/contract/fleet.ts";
 
 const golden = engineFile<FleetBrokerAnswer>("internal/api/testdata/fleet_broker_answer.json");
 function answer(): FleetBrokerAnswer {
@@ -79,7 +80,14 @@ describe("broker membership", () => {
     // node-c is counted by the group and no live node is it: the member an
     // operator is looking for, so it must have a row of its own.
     const rows = brokerRows(answer());
-    expect(rows.map((r) => r.node)).toEqual(["node-a", "node-b", "node-c", "old-1", "sat-eu-1"]);
+    expect(rows.map((r) => r.node)).toEqual([
+      "node-a",
+      "node-b",
+      "node-c",
+      "node-d",
+      "old-1",
+      "sat-eu-1",
+    ]);
     // EACH ROW IS KEYED BY THE PEER ID the group counts it by.
     expect(rows.find((r) => r.node === "node-c")!.peer).toBe(peerOf("node-c"));
     const gone = rows.find((r) => r.node === "node-c")!;
@@ -91,7 +99,7 @@ describe("broker membership", () => {
 
   // THE HEAD COUNTS WHAT THE TABLE SHOWS: counting the group's voters said 0
   // over a table listing the one node that advertises a broker. Mutation:
-  // count the voters and this reads 3.
+  // count the voters and this reads 4.
   test("the card's count is its rows, voters and advertising nodes alike", () => {
     const { container } = panel(answer());
     expect(container.querySelector(".crewlet-card__header .crewlet-count")?.textContent).toBe(
@@ -102,7 +110,7 @@ describe("broker membership", () => {
   test("the group line says whose view it is and who leads — or that nobody does", () => {
     const a = answer();
     expect(groupSummary(a.group!, a.group_from)).toBe(
-      "Metadata group of acme, as node-a reports it: 3 voters, led by node-a",
+      "Metadata group of acme, as node-a reports it: 4 voters, led by node-a",
     );
     expect(groupSummary({ ...a.group!, leader: undefined }, a.group_from)).toBe(
       "Metadata group of acme: no leader. Electing one, or quorum lost.",
@@ -116,6 +124,37 @@ describe("broker membership", () => {
     expect(screen.getByText("no live node")).toBeTruthy();
     expect(screen.getByText("unknown")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Remove from the group" })).toBeTruthy();
+  });
+
+  // A NODE THAT RESTARTS IS A VOTER NO LIVE NODE IS, and no member to remove: its
+  // broker comes back. Named by the node that says so, whatever the answering member
+  // has heard, and by its bare reason where a newer node gives one of its own.
+  // Mutations: read a voter's node off its name alone; say that no live node is it;
+  // say an overdue one restarts, or that a stopped one is nobody's.
+  test("a voter whose node is away says what the node is doing", () => {
+    const said = (a: FleetBrokerAnswer) => {
+      const { container, unmount } = panel(a);
+      const row = [...container.querySelectorAll("tr, [role=row]")].find((r) =>
+        r.textContent?.includes(peerOf("node-d")),
+      );
+      const text = row?.textContent ?? "";
+      unmount();
+      return text;
+    };
+    expect(said(answer())).toContain("restarting");
+    expect(said(nameless(answer(), "node-d"))).toMatch(/node-d.*restarting/);
+    const [away] = answer().away;
+    const of = (over: Partial<AwayNode>) => ({ ...answer(), away: [{ ...away!, ...over }] });
+    expect(said(of({ reason: "stop" }))).toContain("stopping");
+    expect(said(of({ reason: "drain", state: "drained" }))).toContain("drained");
+    expect(said(of({ reason: "drain", state: "draining" }))).toContain("draining");
+    expect(said(of({ reason: "moving" }))).toContain("moving");
+    // ONE THAT WAS TO BE BACK BY NOW is no node on its way back, and one that somebody stopped is
+    // as it is, whether or not anything still answers for it.
+    expect(said(of({ overdue: true }))).toContain("no live node");
+    for (const overdue of [false, true]) {
+      expect(said(of({ reason: "stop", state: "stopped", overdue }))).toContain("stopped");
+    }
   });
 
   test("an unread group is said to be unread, never drawn as an empty one", () => {
@@ -168,7 +207,7 @@ describe("broker membership", () => {
   });
 
   test("an external cluster's fleet is told whose membership it is", () => {
-    panel({ node: "node-a", kind: "client", external: true, nodes: [], findings: [] });
+    panel({ node: "node-a", kind: "client", external: true, nodes: [], away: [], findings: [] });
     expect(screen.getByText("An external NATS cluster")).toBeTruthy();
     expect(screen.queryByText("Advertises")).toBeNull();
   });
@@ -179,7 +218,14 @@ describe("broker membership", () => {
     // a name the answer does not carry.
     const a = nameless(answer(), "node-b", "node-c");
     const rows = brokerRows(a);
-    expect(rows.map((r) => r.node)).toEqual(["", "node-a", "node-b", "old-1", "sat-eu-1"]);
+    expect(rows.map((r) => r.node)).toEqual([
+      "",
+      "node-a",
+      "node-b",
+      "node-d",
+      "old-1",
+      "sat-eu-1",
+    ]);
     expect(rows[0]!.peer).toBe(peerOf("node-c"));
     expect(voterState(rows.find((r) => r.node === "node-b")!.voter)).toBe("current");
   });
@@ -251,6 +297,33 @@ describe("broker membership", () => {
     fireEvent.click(remove);
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]!.searchParams.get("force")).toBe("true");
+  });
+
+  // A NODE THAT RESTARTS WHILE ITS REMOVAL IS TYPED was dead when the button was
+  // pressed, and is on its way back when it is sent.
+  // Mutations: ask for force by the live nodes alone, or for one that somebody stopped, which
+  // the engine removes as it is.
+  test("a member on its way back is removed only as a forced decision", () => {
+    const { rerender } = panel(answer());
+    fireEvent.click(screen.getByRole("button", { name: "Remove from the group" }));
+    const asksForce = (over?: Partial<AwayNode>) => {
+      const a = answer();
+      if (over) {
+        a.away.push({ ...a.away[0]!, node: "node-c", peer: peerOf("node-c"), ...over });
+      }
+      rerender(
+        <ToastProvider>
+          <Router>
+            <BrokerMembership answer={a} />
+          </Router>
+        </ToastProvider>,
+      );
+      return screen.queryByText("Remove it although it is running") !== null;
+    };
+    expect(asksForce()).toBe(false);
+    expect(asksForce({ state: "starting" })).toBe(true);
+    expect(asksForce({ reason: "stop", state: "draining" })).toBe(true);
+    expect(asksForce({ reason: "stop", state: "stopped" })).toBe(false);
   });
 
   test("a voter whose node now runs as a leaf is removed without force", async () => {

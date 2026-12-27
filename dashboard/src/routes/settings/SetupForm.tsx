@@ -97,8 +97,8 @@ import {
 } from "~/lib/desktop/handoff.ts";
 import { Spotlit } from "~/components/Spotlit.tsx";
 import { SETUP_ASSISTANT_HELP, setupDraftFields } from "./setupDraft.ts";
-import { linkSegment } from "~/lib/segment.ts";
 import { VendorWords } from "~/ui/VendorWords.tsx";
+import { fillTemplate, placesIn, settledBy, vendorLink } from "./places.ts";
 import { LiveBlock, useMintFirst } from "./LiveBlock.tsx";
 import { NeedsFirst, SetupStepsAside, SetupStepsSheet } from "./SetupSteps.tsx";
 import { RedirectStep } from "./RedirectStep.tsx";
@@ -158,64 +158,6 @@ export function fieldsFor(reqs: SetupRequirement[]): SetupRequirement[] {
   // survives. An app that declares no connect fields is one whose every
   // field is part of connecting, and this is then the list unchanged.
   return [...reqs.filter((r) => r.connect), ...reqs.filter((r) => !r.connect)];
-}
-
-/**
- * A vendor link with its `{field}` placeholders filled in, or empty when one
- * of them has no answer yet.
- *
- * EMPTY MEANS NO LINK. Atlassian's API keys live at a per-organization
- * address, so until somebody has typed the organization id there is no page
- * to open — and a link to the console's front door sends them somewhere they
- * then have to navigate out of, which is worse than no link at all.
- */
-export function vendorLink(
-  url: string,
-  values: Record<string, string>,
-  key: (f: string) => string,
-  read?: (f: string) => string,
-): string {
-  if (!url) return "";
-  let resolved = url;
-  for (const match of url.matchAll(/\{([a-z_]+)\}/g)) {
-    const field = match[1] ?? "";
-    const typed = (values[key(field)] ?? "").trim();
-    // A REFERENCE IS NOT AN ADDRESS. A box holding `${ATLASSIAN_ORG_ID}`
-    // names the organization rather than being it, so the path takes what
-    // the engine currently reads for it. WHAT IS TYPED WINS otherwise, so
-    // the link follows the box as somebody fills it in.
-    const value = isWholeReference(typed) ? (read?.(field) ?? "").trim() : typed;
-    // A VALUE THAT CANNOT BE ONE SEGMENT (dots alone) links nowhere, as an empty one does.
-    const segment = linkSegment(value);
-    if (segment === null) return "";
-    resolved = resolved.replace(`{${field}}`, segment);
-  }
-  return resolved;
-}
-
-/**
- * A field's own sentence, with `{other_field}` filled in from the form.
- *
- * A description that quotes a value is only true while that value is what
- * the form holds. Datadog's tag key is the case: its help gives the example
- * `"crewlet:<seat handle>"`, and somebody who changes the key to `owner` was
- * left reading an example for the key they had just replaced.
- *
- * SEPARATE FROM [vendorLink] although both read `{field}`, because they want
- * OPPOSITE things from an unanswered one: a link with a hole in its path
- * goes nowhere and is dropped entirely, while a sentence is still worth
- * reading. So `resolve` falls back to the field's DEFAULT, which is what
- * the engine uses for a blank optional field and makes the filled-in
- * sentence true rather than merely nonempty. Only a template naming a field
- * with neither is left visibly unresolved, which is an authoring mistake and
- * should look like one.
- */
-export function fillTemplate(text: string, resolve: (field: string) => string): string {
-  if (!text) return text;
-  return text.replace(/\{([a-z_]+)\}/g, (whole, field: string) => {
-    const value = resolve(field).trim();
-    return value === "" ? whole : value;
-  });
 }
 
 /**
@@ -290,13 +232,13 @@ export function valueKind(
 }
 
 /**
- * The kit's input for one requirement: [valueKind], except that a credential
- * spanning lines (a PEM key, `multiline`) is a box that keeps them. A password
- * input strips every line break from a paste, which is how a pasted .p8 key
- * reached the engine as one line and was refused.
+ * The kit's input for one requirement: [valueKind], except that a value
+ * spanning lines (a PEM key, a list, `multiline`) is a box that keeps them. A
+ * password input strips every line break from a paste, which is how a pasted
+ * .p8 key reached the engine as one line and was refused.
  */
 export function fieldKind(r: SetupRequirement): ValueFieldKind {
-  if (r.kind === "secret" && r.multiline) return "secret-multiline";
+  if (r.multiline) return r.kind === "secret" ? "secret-multiline" : "multiline";
   return valueKind(r.kind as Exclude<SetupRequirementKind, "consent" | "redirect">);
 }
 
@@ -341,14 +283,14 @@ export function publicView(r: SetupRequirement): SetupRequirement["public"] {
 export type Answered = (field: string) => string;
 
 /**
- * Whether a gated requirement's condition is met right now.
+ * Whether a requirement is asked for, as the form's answers now stand.
  *
- * A FIELD REQUIRED BY AN ANSWER, not in general. GitHub's organization token
- * is the pair it exists for: choose "every repository in the organization"
- * and it is the one thing standing between that answer and its being true;
- * choose the other and it is a credential the company never uses. Stated
- * statically, `required` blocked a connect that needed nothing and optional
- * let a choice be stored that could not be carried out.
+ * A FIELD ASKED UNDER AN ANSWER, not in general. GitHub's organization token
+ * is one: choose "every repository in the organization" and it is the one
+ * thing standing between that answer and its being true; choose the other and
+ * it is a credential the company never uses. Always asked, it blocked a
+ * connect that needed nothing, and optional it let a choice be stored that
+ * could not be carried out.
  *
  * READ FROM THE FORM, never from what is stored. The gating field is being
  * answered in this same dialog, so the stored value is the one being
@@ -367,8 +309,7 @@ export type Answered = (field: string) => string;
  * holds, which is the only way this question has an answer at all.
  */
 export function gateOpen(r: SetupRequirement, answered: Answered): boolean {
-  if (!r.required_when) return true;
-  return answered(r.required_when.field) === r.required_when.equals;
+  return !r.asked_when || r.asked_when.in.includes(answered(r.asked_when.field));
 }
 
 /** Whether a kind is a step at the vendor, holding no value (`setup.Kind.AtVendor`). */
@@ -379,9 +320,7 @@ export function atVendor(kind: SetupRequirementKind): boolean {
 /** Whether a requirement must be answered, given what the form now holds. */
 export function neededField(r: SetupRequirement, answered: Answered): boolean {
   // A STEP AT THE VENDOR IS NO ANSWER a save waits for: a sign-in, an address.
-  if (atVendor(r.kind)) return false;
-  if (!r.required_when) return r.required;
-  return gateOpen(r, answered);
+  return r.required && !atVendor(r.kind) && gateOpen(r, answered);
 }
 
 /**
@@ -548,6 +487,14 @@ function seatOf(section: SetupSection): SetupSeatState | undefined {
   return (section.tool.seats ?? []).find((s) => s.handle === section.seat);
 }
 
+/**
+ * Whether a credential is held that its box says nothing of but that: a literal
+ * the engine never sends, or one kept for an agent alone, which takes no name.
+ */
+function onlyHeld(r: SetupRequirement): boolean {
+  return r.kind === "secret" && r.present && (!r.value || r.sealed_only === true);
+}
+
 /** A section's requirements in a tool state a write answered, [] without one. */
 function requirementsOf(
   section: SetupSection,
@@ -578,6 +525,7 @@ export function SetupForm({
   stepsOpen,
   onStepsOpen,
   rotate,
+  ofModule,
   onClose,
   onDone,
 }: {
@@ -611,6 +559,11 @@ export function SetupForm({
    * the toast says the credentials were rotated.
    */
   rotate?: string;
+  /**
+   * The installed module the connection being made is to, where its name is not
+   * the module's: until it is made, the engine is told which on every request.
+   */
+  ofModule?: string;
   onClose: () => void;
   /**
    * The write landed. A returned promise is the wait for the page's readings
@@ -642,7 +595,18 @@ export function SetupForm({
   // arrives with no sections at all, and an empty list called itself
   // unconfigured. The dialog then said "Connect X" with a Connect button
   // over a connected integration.
-  const connecting = sections.length > 0 && sections.every((section) => !section.tool.configured);
+  //
+  // ONE AGENT'S OWN FORM AT A MODULE is a form of its own, about that agent
+  // alone: what it says and asks is the agent's, and saving it turns the
+  // agent on.
+  const alone = sections.length === 1 && seatOf(sections[0]!)?.module ? sections[0]! : undefined;
+  const agent = alone && seatOf(alone);
+  const connecting = agent
+    ? !agent.enrolled
+    : sections.length > 0 && sections.every((section) => !section.tool.configured);
+
+  // WHOSE THE FORM IS, in its heading and in what a save says.
+  const called = alone ? `${alone.name} on ${title}` : title;
 
   // What each section OWNS, before a shared value is folded into the first
   // section that asks for it.
@@ -703,7 +667,7 @@ export function SetupForm({
   // tool is one thing to the person filling the form in, whatever the config
   // calls its blocks, so its surfaces run together with no headings and one
   // fold at the end.
-  const perSeat = sections.some((section) => section.seat !== undefined);
+  const perSeat = !alone && sections.some((section) => section.seat !== undefined);
   // NOBODY IS COMING TO DO THIS FOR YOU, said once, at the top.
   //
   // Where an app's seats are mandatory (each agent acts as itself there, so
@@ -719,24 +683,29 @@ export function SetupForm({
   // their own summary, and a per-seat app repeats one summary per agent.
   const intros = useMemo(() => {
     const seen = new Set<string>();
-    return sections
+    return (alone ? [] : sections)
       .map((section) => section.tool.summary ?? "")
       .filter((text) => text !== "" && !seen.has(text) && seen.add(text));
-  }, [sections]);
+  }, [sections, alone]);
   // THE ONE RISK EACH TOOL'S CREDENTIAL CARRIES, said above the first field
   // rather than under the field it is about, where it was one more sentence
   // in a paragraph nobody finished.
-  const cautions = useMemo(() => cautionsOf(sections), [sections]);
+  const cautions = useMemo(() => (alone ? [] : cautionsOf(sections)), [sections, alone]);
   // WHAT TO DO AT THE APP FIRST, from the one surface that says it: the
   // steps are the tool's, and a per-seat app repeats them per agent.
   const steps = useMemo(
-    () => sections.find((section) => (section.tool.prepare ?? []).length > 0)?.tool.prepare ?? [],
-    [sections],
+    () =>
+      agent
+        ? (agent.module?.steps ?? [])
+        : (sections.find((section) => (section.tool.prepare ?? []).length > 0)?.tool.prepare ?? []),
+    [sections, agent],
   );
   // OPEN UNTIL THE FORM IS FINISHED, put away once it is: the steps are the
   // work of connecting, half set up included, and noise to someone changing
   // a setting later. A person's own choice wins.
-  const unfinished = connecting || sections.some((section) => !section.tool.form_complete);
+  const unfinished =
+    connecting ||
+    (agent ? !agent.satisfied : sections.some((section) => !section.tool.form_complete));
   const [ownChoice, setOwnChoice] = useState<boolean | null>(null);
   const chosen = onStepsOpen ? (stepsOpen ?? null) : ownChoice;
   const chooseSteps = onStepsOpen ?? setOwnChoice;
@@ -765,7 +734,9 @@ export function SetupForm({
     const initial: Record<string, string> = {};
     for (const section of sections) {
       for (const r of ownBy.get(sectionKey(section)) ?? []) {
-        seed(initial, section, r, section.tool.configured);
+        // AN AGENT'S HIDDEN SWITCH opens on, whatever it is now, since saving
+        // its form is what turns it on.
+        seed(initial, section, r, alone ? !r.hidden : section.tool.configured);
       }
     }
     return initial;
@@ -779,12 +750,15 @@ export function SetupForm({
   // Per section, because a gate names a field WITHIN its own surface and the
   // value map is keyed by section — two tools may both have a `token`.
   const answeredIn = useCallback(
-    (section: SetupSection, reqs: SetupRequirement[]): Answered =>
-      (field: string) => {
+    (section: SetupSection, reqs: SetupRequirement[]): Answered => {
+      // A FIELD NOT ASKED FOR HAS NO ANSWER, whatever its box still holds, so a
+      // gate behind a shut gate is shut (as `setup.Requirement.Asked` has it).
+      const answered: Answered = (field) => {
         const r = reqs.find((other) => other.field === field);
-        if (!r) return "";
-        return values[valueKey(section, r)] ?? "";
-      },
+        return r && gateOpen(r, answered) ? (values[valueKey(section, r)] ?? "") : "";
+      };
+      return answered;
+    },
     [values],
   );
   // WHAT A LIVE BLOCK IS DRAWN FROM, as typed: the engine redraws it from these.
@@ -824,8 +798,14 @@ export function SetupForm({
   // scroll and no way to see how many were left. Folded, the dialog opens as
   // the roster it actually is: every agent named, each saying whether it is
   // done, and one of them expanded to work in.
-  const seatGroups = useMemo(() => grouped.filter((g) => g.section.seat !== undefined), [grouped]);
-  const plainGroups = useMemo(() => grouped.filter((g) => g.section.seat === undefined), [grouped]);
+  const seatGroups = useMemo(
+    () => (perSeat ? grouped.filter((g) => g.section.seat) : []),
+    [grouped, perSeat],
+  );
+  const plainGroups = useMemo(
+    () => (perSeat ? grouped.filter((g) => !g.section.seat) : grouped),
+    [grouped, perSeat],
+  );
   // THE SHARED FOLD IS FOR THE COMPANY'S FIELDS ALONE. A seat's optional
   // fields go inside that seat's own block: gathered at the foot of the
   // dialog they lost the one thing that said whose they were, and a
@@ -858,12 +838,12 @@ export function SetupForm({
     {
       const key = valueKey(section, r);
       if (r.kind === "toggle") {
-        // ON FOR AN APP NOBODY HAS CONFIGURED, because connecting something
-        // and leaving it switched off is not what anybody means by
-        // connecting it. A configured one opens on ITS OWN STATE, so a
-        // paused integration no longer opens showing On and re-enables
-        // itself on the next Save.
-        initial[key] = configured && r.value === "false" ? "false" : "true";
+        // A configured app opens on ITS OWN STATE, so a paused integration
+        // no longer opens showing On and re-enables itself on the next Save.
+        // ONE NOBODY HAS CONFIGURED opens on what the engine declares: on
+        // for the app itself, since nobody connects one to leave it off, and
+        // off for what a person has to choose (agents reading AWS's IAM).
+        initial[key] = (configured ? r.value : r.default) === "false" ? "false" : "true";
         return;
       }
       // WHAT THIS COMPANY ALREADY ANSWERED, so the form is an edit of a
@@ -878,7 +858,7 @@ export function SetupForm({
       // field pointing at the sealed store opens naming the entry it reads.
       // Only a hand-written LITERAL arrives with no value, and that is what
       // the dots are for. See [HELD].
-      if (r.kind === "secret" && !r.value && r.present) {
+      if (onlyHeld(r)) {
         // NOTHING IN THE BOX. That a credential is held is shown by the
         // placeholder — see [HELD] for what seeding the dots as the value
         // cost.
@@ -1008,7 +988,7 @@ export function SetupForm({
   // `setValues` typing uses. Submitting stays the person's.
   useAssistantDraft<Readonly<Record<string, string>>>({
     kind: "client",
-    scope: `${title} settings (not saved)`,
+    scope: `${called} settings (not saved)`,
     help: SETUP_ASSISTANT_HELP,
     value: values,
     fields: setupDraftFields(
@@ -1120,7 +1100,7 @@ export function SetupForm({
         const key = valueKey(section, r);
         if (!drawn.has(key) || !holdsSave(r, answered)) continue;
         if ((values[key] ?? "").trim() !== "" || r.present) continue;
-        out[key] = r.required_when ? "Needed by the answer above." : NEEDED;
+        out[key] = r.asked_when ? "Needed by the answer above." : NEEDED;
       }
     }
     return out;
@@ -1276,13 +1256,15 @@ export function SetupForm({
         // one request per agent, so a banner reporting the third one's
         // refusal over ten closed blocks names nothing a reader can act on.
         refused.current = section;
-        const answer = (await rest.post(
+        const saved = await rest.request(
+          "POST",
           `/setup/integrations/${pathSegment(section.tool.key)}/inputs`,
           {
-            ...body,
-            ...(section.seat ? { seat: section.seat } : {}),
+            query: { module: ofModule },
+            body: { ...body, ...(section.seat ? { seat: section.seat } : {}) },
           },
-        )) as Submitted;
+        );
+        const answer = saved.body as Submitted;
         rotated = rotated || answer.reloaded === true;
         if (answer.forge_held) held.push(answer.forge_held);
         answers.push({ section, state: answer.state });
@@ -1316,6 +1298,7 @@ export function SetupForm({
       // CONNECTED ONCE NOTHING IS LEFT AT THE APP: a first save that mints a key
       // and draws its block is progress, and a save that finishes is a connect.
       const finished =
+        !alone &&
         !sections.every((section) => section.tool.satisfied) &&
         answers.every(({ state }) => state?.satisfied === true);
       const connected = next === null && (connecting || finished);
@@ -1327,8 +1310,12 @@ export function SetupForm({
         rotated
           ? `${title} credentials rotated and republished`
           : connected
-            ? `${title} connected`
-            : `${title} settings saved`,
+            ? alone
+              ? `${called} is set up`
+              : `${title} connected`
+            : alone
+              ? `Settings saved for ${called}`
+              : `${title} settings saved`,
       );
       // A SAVE THAT LEAVES THE FORGE RELAY REFUSING says so while the form is
       // still in view, naming the field, and stays until dismissed: every
@@ -1438,6 +1425,7 @@ export function SetupForm({
           beside ? (
             <SetupStepsAside
               steps={steps}
+              fill={stepFill}
               resolveUrl={stepUrl}
               open={chosen ?? unfinished}
               onOpenChange={chooseSteps}
@@ -1451,11 +1439,17 @@ export function SetupForm({
             <h3 id={headingId} className="int-setup-title">
               {rotate !== undefined && !connecting
                 ? `Replace the ${title} key`
-                : connecting
-                  ? `Connect ${title}`
-                  : `${title} settings`}
+                : agent
+                  ? agent.enrolled && agent.satisfied
+                    ? called
+                    : `Set up ${called}`
+                  : connecting
+                    ? `Connect ${title}`
+                    : `${title} settings`}
             </h3>
-            {steps.length > 0 && narrow && <SetupStepsSheet steps={steps} resolveUrl={stepUrl} />}
+            {steps.length > 0 && narrow && (
+              <SetupStepsSheet steps={steps} fill={stepFill} resolveUrl={stepUrl} />
+            )}
           </div>
           {/* ONE FORM OVER THE WHOLE TOOL.
           Atlassian is Jira and Confluence, and it rendered as two blocks
@@ -1661,7 +1655,7 @@ export function SetupForm({
             never again, and it competes with the fields for the same
             attention; the sentence that says what to do is short enough to
             skim past. */}
-            {shown.some((r) => r.kind === "secret") && (
+            {shown.some((r) => r.kind === "secret" && !r.sealed_only) && (
               <p className="int-form-note">
                 <span>
                   Tip: keep credentials in{" "}
@@ -1701,7 +1695,15 @@ export function SetupForm({
           Cancel
         </Button>
         <Button variant="primary" type="submit" disabled={busy}>
-          {busy ? (connecting ? "Connecting" : "Saving") : connecting ? "Connect" : "Save"}
+          {busy
+            ? connecting && !alone
+              ? "Connecting"
+              : "Saving"
+            : connecting
+              ? alone
+                ? "Save and turn on"
+                : "Connect"
+              : "Save"}
         </Button>
       </div>
     </form>
@@ -1753,28 +1755,50 @@ export function SetupForm({
     return "";
   }
 
+  /** What a place in a section's words is filled with: what the box holds, else the field's default. */
+  function placed(section: SetupSection, field: string, settled?: string): string {
+    const held = values[refKey(section, field)] || defaultOf(section, field);
+    return settled === undefined ? held : settledBy(siblingOf(section, field), held, settled);
+  }
+
   /**
-   * A vendor link's address in a section, once each `{field}` has a value,
-   * typed or what a `${VAR}` reads as (never the reference's name); "" until then.
+   * What a place in an address is filled with. WHAT IS TYPED WINS, so the link
+   * follows the box. But a reference is not an address: `${ATLASSIAN_ORG_ID}`
+   * names the organization rather than being it, so the path takes what the
+   * engine reads for it.
    */
+  function addressed(section: SetupSection, field: string, settled?: string): string {
+    if (settled !== undefined) return placed(section, field, settled);
+    const typed = (values[refKey(section, field)] ?? "").trim();
+    return isWholeReference(typed) ? (siblingOf(section, field)?.resolved_value ?? "") : typed;
+  }
+
+  /** A vendor link's address in a section, once each place has a value; "" until then. */
   function urlIn(section: SetupSection, url: string): string {
-    return vendorLink(
-      url,
-      values,
-      (field) => refKey(section, field),
-      (field) => siblingOf(section, field)?.resolved_value ?? "",
+    return vendorLink(url, (field, settled) => addressed(section, field, settled));
+  }
+
+  /** The section whose answers a Setup step's words are about: whichever asks the field they name. */
+  function stepSection(text: string): SetupSection | undefined {
+    const [field] = placesIn(text);
+    if (field === undefined) return sections[0];
+    return sections.find((section) =>
+      (ownBy.get(sectionKey(section)) ?? []).some((x) => x.field === field),
     );
   }
 
-  /** A Setup step's link, its `{field}`s read from whichever section of the form asks them. */
   function stepUrl(url: string): string {
-    const field = /\{([a-z_]+)\}/.exec(url)?.[1];
-    const owner = field
-      ? sections.find((section) =>
-          (ownBy.get(sectionKey(section)) ?? []).some((x) => x.field === field),
-        )
-      : sections[0];
+    const owner = stepSection(url);
     return owner ? urlIn(owner, url) : "";
+  }
+
+  function stepFill(text: string): string {
+    const owner = stepSection(text);
+    if (!owner) return text;
+    return fillTemplate(
+      text,
+      (field, settled) => addressed(owner, field, settled) || defaultOf(owner, field),
+    );
   }
 
   /** A section's fields in order. */
@@ -1792,11 +1816,8 @@ export function SetupForm({
 
   function renderField(section: SetupSection, r: SetupRequirement) {
     const key = valueKey(section, r);
-    // WHAT THIS FORM CURRENTLY HOLDS, falling back to the field's own
-    // default, which is what the engine reads when it is left blank. See
-    // [fillTemplate].
     const fill = (text: string) =>
-      fillTemplate(text, (field) => values[refKey(section, field)] || defaultOf(section, field));
+      fillTemplate(text, (field, settled) => placed(section, field, settled));
     const shown = publicView(r);
     const help = <FieldHelp r={r} fill={fill} resolveUrl={(url) => urlIn(section, url)} />;
     return (
@@ -1841,8 +1862,8 @@ export function SetupForm({
               // THE DOTS THAT SAY A CREDENTIAL IS HELD, and only that: a
               // placeholder is not a value, so any keystroke produces
               // exactly what was typed. See [HELD].
-              placeholder={r.kind === "secret" && !r.value && r.present ? HELD : undefined}
-              references={secretNames}
+              placeholder={onlyHeld(r) ? HELD : r.example}
+              references={r.sealed_only ? [] : secretNames}
               onReferencesNeeded={refreshSecrets}
               // THE ENGINE'S GRAMMAR decides what reads as a sealed entry's name.
               isReference={isWholeReference}
@@ -1868,7 +1889,7 @@ export function SetupForm({
               // news: it was not on screen a moment ago, and it is now the one
               // thing standing between the answer above it and its working.
               // Required is the unmarked default everywhere else.
-              markRequired={r.required_when !== undefined}
+              markRequired={r.required && r.asked_when !== undefined}
               error={withProblems(fieldErrors[key])}
               choices={
                 r.kind === "toggle"
@@ -2023,15 +2044,20 @@ export function SetupForm({
     }
     setVerdicts((was) => ({ ...was, [key]: "checking" }));
     try {
-      const answer = (await rest.post(
+      const checked = await rest.request(
+        "POST",
         `/setup/integrations/${pathSegment(section.tool.key)}/verify`,
         {
-          field: r.field,
-          value,
-          ...(section.seat ? { seat: section.seat } : {}),
-          ...(Object.keys(typed).length > 0 ? { values: typed } : {}),
+          query: { module: ofModule },
+          body: {
+            field: r.field,
+            value,
+            ...(section.seat ? { seat: section.seat } : {}),
+            ...(Object.keys(typed).length > 0 ? { values: typed } : {}),
+          },
         },
-      )) as SetupVerdict;
+      );
+      const answer = checked.body as SetupVerdict;
       setVerdicts((was) => ({ ...was, [key]: answer }));
     } catch (err) {
       // THE CHECK DID NOT RUN, which is not the app refusing the key: a

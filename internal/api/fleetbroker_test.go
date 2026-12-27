@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 )
 
 // fakeFleetBroker is the broker-membership seam: a view it lists, the
@@ -138,7 +139,7 @@ func TestABrokerRemovalConfirmsAndNamesEachRefusal(t *testing.T) {
 
 	// A VOTER NOBODY CAN NAME is removed by the peer id the listing shows,
 	// confirmed the same way, and reaches the engine by that id alone.
-	peer := jetstream.PeerIDOf("node-e")
+	peer := raftpeer.IDOf("node-e")
 	if status, body := removeBroker(t, a, "/fleet/broker/remove-peer/"+peer); status != http.StatusBadRequest ||
 		body["error"] != "confirm_required" {
 		t.Fatalf("an unconfirmed removal by peer id answered %d %v", status, body)
@@ -189,15 +190,15 @@ func TestABrokerRemovalConfirmsAndNamesEachRefusal(t *testing.T) {
 // THE BROKER ANSWER'S JSON SHAPE, committed, is what the command line's and
 // the dashboard's own suites read as their fixture: the engine's [BrokerView]
 // marshalled as the route answers it — a dead member the group still counts,
-// with the peer id a removal of it names, and a node that does not say what
-// its broker is (`unknown`, never an empty cell). The peer ids are the ones
-// [jetstream.PeerIDOf] gives the names, as a real group's are, so a client
-// that forgets a voter's name — as a member that restarted after it died does
-// — still holds the id its removal takes. What each fleet ROW says about its
-// broker is held by the fleet question's own suite.
+// with the peer id a removal of it names, one that is away and no dead member,
+// and a node that does not say what its broker is (`unknown`, never an empty
+// cell). The peer ids are the ones [raftpeer.IDOf] gives the names, as a
+// real group's are, so a client that forgets a voter's name — as a member that
+// restarted after it died does — still holds the id its removal takes. What
+// each fleet ROW says about its broker is held by the fleet question's own suite.
 func TestTheBrokerAnswerFixtureIsTheEnginesOwn(t *testing.T) {
 	t.Parallel()
-	peer := jetstream.PeerIDOf
+	peer := raftpeer.IDOf
 	view := engine.BrokerView{
 		Node: "node-a", Kind: "member", Client: "127.0.0.1:41234",
 		Nodes: []engine.BrokerNode{
@@ -212,6 +213,7 @@ func TestTheBrokerAnswerFixtureIsTheEnginesOwn(t *testing.T) {
 			{Name: "node-a", Peer: peer("node-a"), Self: true, Leader: true, Current: true},
 			{Name: "node-b", Peer: peer("node-b"), Current: true, Active: 412000000},
 			{Name: "node-c", Peer: peer("node-c"), Offline: true, Active: 5400000000000},
+			{Name: "node-d", Peer: peer("node-d"), Offline: true, Active: 42000000000},
 		}},
 		GroupFrom: "node-a",
 		Findings: []engine.BrokerFinding{
@@ -220,6 +222,8 @@ func TestTheBrokerAnswerFixtureIsTheEnginesOwn(t *testing.T) {
 			{Kind: engine.BrokerUnknownKind, Node: "old-1", Detail: "its presence does " +
 				"not say what its broker is"},
 		},
+		Away: []engine.AwayNode{{Node: "node-d", Peer: peer("node-d"), Reason: coord.AwayRestart,
+			State: coord.AwayGone, By: "ada", ByKind: iam.ActorHuman, OperatorID: "session:0f3c", Since: clock}},
 	}
 	got, err := json.MarshalIndent(view, "", "  ")
 	if err != nil {
@@ -243,7 +247,7 @@ func TestTheBrokerAnswerFixtureIsTheEnginesOwn(t *testing.T) {
 	}
 }
 
-// brokerGolden is GET /fleet/broker's answer for a fleet with a dead member and
-// a node advertising no broker kind this build knows, committed, and read by
+// brokerGolden is GET /fleet/broker's answer for a fleet with a dead member, one
+// that restarts and a node advertising no broker kind this build knows, committed, and read by
 // the command line's and the dashboard's own suites as their fixture.
 const brokerGolden = "testdata/fleet_broker_answer.json"

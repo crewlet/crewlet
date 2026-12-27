@@ -16,6 +16,9 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/module/modulekeep"
+	"github.com/crewlet/crewlet/internal/module/registry"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 	"github.com/crewlet/crewlet/internal/objstore/references"
@@ -70,7 +73,12 @@ type objectStore struct {
 
 // startObjects builds this node's object store over the backend its Tier A
 // named, which [OpenBackends] opened and agreed with the fleet.
-func (e *Engine) startObjects() error {
+//
+// THE MODULES' PACKAGES ARE BUILT HERE because the store is where the company
+// keeps them; an engine with none reads its own folder and the registry.
+func (e *Engine) startObjects(storePath string) error {
+	e.modules = &modulekeep.Packages{Dir: modulekeep.Dir(storePath), Registry: registry.New(), Log: log}
+	e.programs = sync.OnceValue(newProgramHost)
 	if e.backends == nil || e.backends.Objects == nil {
 		return nil
 	}
@@ -82,6 +90,9 @@ func (e *Engine) startObjects() error {
 		store.LimitRoom(&storageRoom{records: e.backends.Fleet, now: time.Now, clock: e.FleetTime()})
 	}
 	e.objects = &objectStore{store: store}
+	if e.router != nil {
+		e.modules.Rows, e.modules.Objects = e.router.Artifacts(), store
+	}
 	return nil
 }
 
@@ -657,16 +668,24 @@ func (e *Engine) objectsReading(now time.Time, out *statelog.Reading) {
 	}
 }
 
-// backgroundBarriers is the barrier records a day the object store's collector
-// puts on the domain's log, whatever the company's seats do:
-// [collect.PinsPerDay] on the log of a domain a declared table names
-// ([references.All]) and on no other. ONE collector runs in the fleet, so it is
-// the count, never a count per node.
+// backgroundBarriers is the barrier records a day the engine puts on the domain's
+// log of its own accord, whatever the company's seats do:
+//
+//   - the object store's collector, [collect.PinsPerDay] on the log of a domain a
+//     declared table names ([references.All]). ONE collector runs in the fleet, so
+//     it is the count, never a count per node;
+//   - on the identity log, the checks of ONE data node behind it all day
+//     ([statelog.EndChecksPerDay], [estate.Backend.Beyond]). Several behind at once
+//     all day are what the alarm is for.
 func (e *Engine) backgroundBarriers(domain string) int {
-	if e.objects == nil || !pinnedDomains()[domain] {
-		return 0
+	n := 0
+	if e.objects != nil && pinnedDomains()[domain] {
+		n += collect.PinsPerDay
 	}
-	return collect.PinsPerDay
+	if domain == (iamdomain.Domain{}).Name() {
+		n += statelog.EndChecksPerDay
+	}
+	return n
 }
 
 // pinnedDomains is every domain a declared table names — the domains whose
@@ -729,6 +748,9 @@ func (e *Engine) Objects() *objstore.Store {
 	}
 	return e.objects.store
 }
+
+// Modules is the packages of the company's modules, as this node reaches them.
+func (e *Engine) Modules() *modulekeep.Packages { return e.modules }
 
 // DirectUploadStatus is what health reports as `objects.direct_upload`:
 // "available" where the object store can hand a client a presigned put,

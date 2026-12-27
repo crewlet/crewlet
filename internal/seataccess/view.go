@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/words"
@@ -87,6 +88,10 @@ type LaneView struct {
 
 // ViewQuery is what [ViewOf] words beside the answer.
 type ViewQuery struct {
+	// Company is the document the answer is of, whose connections say what they
+	// grant. Without it only the engine's own integrations are known.
+	Company *config.Company
+
 	// Requests are the store's open requests, oldest first
 	// ([CoordRequests.Open]); the view keeps the seat's own, in that order.
 	Requests []GrantRequest
@@ -125,7 +130,7 @@ func rowOf(answer Answer, handle string, lane Lane) (LaneView, Options, LaneAnsw
 			seat = s
 		}
 	}
-	if seat == nil || !lane.Valid() {
+	if seat == nil || !slices.Contains(LanesOf(answer.Kind), lane) {
 		return LaneView{}, Options{}, LaneAnswer{}, false
 	}
 	var offer Options
@@ -135,7 +140,7 @@ func rowOf(answer Answer, handle string, lane Lane) (LaneView, Options, LaneAnsw
 		}
 	}
 	la := seat.Lanes[lane]
-	title := LaneName(lane)
+	title := answer.LaneName(lane)
 	want, have := la.Desired, la.Observed
 	out := LaneView{Kind: answer.Kind, Lane: lane, Integration: title, Handle: seat.Handle,
 		Name:   SeatRef{Handle: seat.Handle, Name: seat.Name}.Label(),

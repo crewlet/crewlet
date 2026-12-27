@@ -684,13 +684,15 @@ type Plan struct {
 // Placeable are the seats some live node placing seats may run, by handle.
 func (p Plan) Placeable() []Seat { return p.seats }
 
-// elsewhere reports whether a node other than this one may start the seat: it may run it, takes
-// seats, and has not lately failed it.
-func (p Plan) elsewhere(seat uuid.UUID) bool {
-	return slices.ContainsFunc(p.homes[p.handles[seat]], func(i int) bool {
-		n := p.Nodes[i]
-		return n.ID != p.me && !n.Closed && n.failures(seat) == 0
-	})
+// Elsewhere reports whether a node other than this one may run the seat, and whether one of those
+// would start it now: it takes seats, and has not lately failed this one.
+func (p Plan) Elsewhere(seat uuid.UUID) (may, starts bool) {
+	for _, i := range p.homes[p.handles[seat]] {
+		if n := p.Nodes[i]; n.ID != p.me {
+			may, starts = true, starts || !n.Closed && n.failures(seat) == 0
+		}
+	}
+	return may, starts
 }
 
 // Compute reads a company's seats against the live nodes.

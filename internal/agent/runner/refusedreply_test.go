@@ -9,13 +9,13 @@ import (
 )
 
 // A RUN TOLD ITS REPLY WAS TOO LARGE IS GIVEN NONE OF IT (ADR-0114). The
-// refusal reaches the run as an answer would (its session's next prompt or
-// a fresh brief), in the engine's words quoting nothing: the reply's message
-// count and both figures (the reply's rounded up, so a byte over reads over),
-// that it got none of it, to `ask_and_wait` again saying why if it still needs
-// it, else to carry on and say the reply never reached it. Never a wordless
-// answer or "with this answer incorporated"; its question reads back defused.
-// The reviewer sees only calls, so the stated why marks a follow-up.
+// refusal reaches the run as an answer would (its session's next prompt or a
+// fresh brief), in the engine's words quoting nothing: the reply's message count
+// and both figures (the reply's rounded up, so a byte over reads over), that it
+// got none of it, to `ask_and_wait` again saying why if it still needs it (the
+// reviewer sees only calls), else to carry on and say the reply never reached
+// it. Never a wordless answer, or a heading saying the question was answered;
+// its question reads back defused.
 //
 // Mutation: hand the refusal over as a wordless answer, and the run reads
 // "answered:" and nothing; drop the figures or the count, and it cannot say
@@ -32,16 +32,15 @@ func TestARunToldItsReplyWasTooLargeIsGivenNoneOfIt(t *testing.T) {
 	} {
 		got := read(refused)
 		for _, want := range []string{
-			"3 messages", "513 KiB as the engine records an answer", "past the 512 KiB",
-			"given none of it", "ask again with `ask_and_wait`", "say in the question that the reply to",
-			"too large to reach you",
-			"a file in your checkout", "a link", "say in your final reply",
+			"3 messages", "513 KiB as recorded", "past the 512 KiB", "none of it was handed over",
+			"ask again with `ask_and_wait`, saying the reply was too large to reach you",
+			"a file committed to your branch", "a link", "say in your final reply that it never reached you",
 		} {
 			if !strings.Contains(got, want) {
 				t.Errorf("%s: the run is not told %q:\n%s", name, want, got)
 			}
 		}
-		for _, wrong := range []string{"answered:", "with this answer incorporated"} {
+		for _, wrong := range []string{"answered:", "was answered"} {
 			if strings.Contains(got, wrong) {
 				t.Errorf("%s: the run is told %q, as if it had an answer:\n%s", name, wrong, got)
 			}

@@ -74,7 +74,7 @@ func TestABriefTellsTheSessionItDoesNotContinue(t *testing.T) {
 				Summary: handed("t-new", true)},
 			tools: true,
 			says: []string{lostHeader + "\n" + freshTooLarge.Sentence(), "Rerun the failing migration test.",
-				"of turn `t-new`'s session at 2026-11-24T10:12:03Z", "`" + toolname.ReadSession + "`, turn_id `t-new`"},
+				"of turn `t-new`'s session at 2026-11-24T10:12:03Z", "`" + toolname.ReadSession + "` with turn_id `t-new`"},
 		},
 		"a newer session lost, the older one continued, its summary newer": {
 			basis: head(older(lost(executorkeep.LossTooLarge, executorkeep.InsteadOlder, "t-new"), "t-head"),
@@ -93,14 +93,14 @@ func TestABriefTellsTheSessionItDoesNotContinue(t *testing.T) {
 		},
 		"a summary that could not be read": {
 			basis: runner.SessionBasis{NotContinued: freshTooLarge, SummaryUnread: true},
-			says:  []string{lostHeader, "could not be read for this brief"},
+			says:  []string{lostHeader, "Its newest summary could not be read here"},
 			never: []string{"read_session"},
 		},
 		"this turn's own, kept": {
 			basis: runner.SessionBasis{KeptTurn: "t-1",
 				NotContinued: lost(executorkeep.LossKeepFailed, executorkeep.InsteadFresh, "")},
 			tools: true,
-			says:  []string{"No summary its harness wrote of it was kept", "this turn's earlier launches", "turn_id `t-1`"},
+			says:  []string{"No summary of it was kept", "this turn's earlier launches", "turn_id `t-1`"},
 		},
 		"a schedule's fire": {
 			basis: runner.SessionBasis{KeptTurn: "t-1",
@@ -113,7 +113,7 @@ func TestABriefTellsTheSessionItDoesNotContinue(t *testing.T) {
 			basis: runner.SessionBasis{KeptTurn: "t-new", NotContinued: freshTooLarge,
 				Summary: handed("t-new", true)},
 			says:  []string{lostHeader, "Rerun the failing migration test."},
-			never: []string{"Read the session itself", "reads it under turn_id"},
+			never: []string{"reads the session itself", "reads the rest"},
 		},
 		"nothing lost, nothing kept": {basis: runner.SessionBasis{}, tools: true, silent: true},
 	} {
@@ -230,7 +230,7 @@ func TestAReseedTellsTheSessionItDoesNotContinueBeforeItsCalls(t *testing.T) {
 			Summary: handed("t-1", true)}, losses: 1,
 			says: []string{notKept.Sentence(), "Rerun the failing migration test.", "turn_id `t-1`"}},
 		{name: "lost a second time", basis: runner.SessionBasis{KeptTurn: "t-1"}, losses: 2,
-			says: []string{"This turn's earlier launches worked in a session", "turn_id `t-1`"}},
+			says: []string{"This turn's earlier launches worked in another session", "turn_id `t-1`"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			relauncher := &probingLauncher{basis: tc.basis}

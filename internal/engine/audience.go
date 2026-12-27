@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -13,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/colleague"
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/authz/orgchart"
-	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -202,17 +200,13 @@ func leadChain(o *org.Organization, seat *org.Role) []string {
 }
 
 // askBrief is the standing instruction that tells an executor run how to get
-// a person's answer, and whom it can name when it asks. It gives TWO WAYS: a
-// question the run can go on without is asked with the seat's own tools and
-// answered in its next turn, and only one the work cannot proceed without parks
-// the run through `ask_and_wait` (ADR-0068); a run told only of the park holds
-// its box on every question, and told of neither it guesses. It asks for
-// OPTIONS as the tool's options, never prose a person cannot answer with one
-// press. The roster and manager are handles, so a `to` copying either resolves
-// through [exactTiers] rather than falling back. Written for the tools the run
-// is listed ([askWithoutWaiting]). Beside it go the PEOPLE who lead the seat,
-// to whom a browser seat's brief sends its run: the manager this text names
-// may be an agent.
+// a person's answer, and whom it can name when it asks. It gives TWO WAYS
+// ([askWays]): a run told only of the park holds its box on every question, and
+// told of neither it guesses. What a park takes is its tool's to say
+// ([builtin.AskAndWait]). The roster and manager are handles, so a `to` copying
+// either resolves through [exactTiers] rather than falling back. Beside it go
+// the PEOPLE who lead the seat, to whom a browser seat's brief sends its run:
+// the manager this text names may be an agent.
 func askBrief(o *org.Organization, seat *org.Role) sandbox.AskBrief {
 	var roster, leads []string
 	manager := ""
@@ -229,54 +223,30 @@ func askBrief(o *org.Organization, seat *org.Role) sandbox.AskBrief {
 			manager = m.Handle()
 		}
 	}
-	parked := []string{
-		"### If you cannot go on without the answer",
-		"You CANNOT pause to ask interactively, so park this run rather than guess:",
-		"1. Commit and push your work in progress.",
-		"2. Call `" + builtin.AskAndWaitTool + "` with a specific, self-contained `question` " +
-			"in one sentence, the `context` the person needs in Markdown (what you found, " +
-			"what is at stake, links to what you cite), `to` (`" + sandbox.AskToRequester +
-			"` for a clarification of what was asked, `" + sandbox.AskToTeam + "` for a " +
-			"design or technical decision, `" + sandbox.AskToManager + "`, or a teammate's " +
-			"handle) and the `branch` exactly as you pushed it.",
-		fmt.Sprintf("   When the person has to CHOOSE, give %d to %d `options` (each an `id`, "+
-			"a short `label` and a `detail` on what choosing it means), the one you "+
-			"`recommended`, your `rationale`, and the `role` they answer in. Never write "+
-			"the options into the question or the context: a person answers options with "+
-			"one press, and prose with a reply they have to compose.",
-			decision.MinOptions, decision.MaxOptions),
-		"3. End your turn as soon as it is recorded, without calling `" + runner.SubmitWorkTool +
-			"`. When they answer, this session continues where you stopped, with their " +
-			"answer as your next prompt — on this machine, or on a fresh one from that " +
-			"branch if this one is gone by then. Only where the session cannot be continued " +
-			"does a fresh run start from that branch with your question and their answer.",
-	}
+	var named []string
 	if len(roster) > 0 {
-		parked = append(parked, "Teammates you can name: "+strings.Join(roster, ", ")+".")
+		named = append(named, "Teammates you can name: "+strings.Join(roster, ", ")+".")
 	}
 	if manager != "" {
-		parked = append(parked, "Your manager: "+manager+".")
+		named = append(named, "Your manager: "+manager+".")
 	}
 	return sandbox.AskBrief{Leads: leads, Text: func(tools []string) string {
-		return strings.Join(append([]string{
-			"## When you need a person's answer",
-			"### If you can go on without it",
-			askWithoutWaiting(tools),
-		}, parked...), "\n")
+		return strings.Join(append([]string{"## When you need a person's answer", askWays(tools)}, named...), "\n")
 	}}
 }
 
-// askWithoutWaiting is how a run asks a question it can go on without: with the
-// comment tool where tools, the run's, hold it, which a run of a company on
-// another tracker or none does not, and in a message. It names no place to
-// send one: a turn a schedule woke was asked nowhere.
-func askWithoutWaiting(tools []string) string {
-	with := "send whoever owes the answer a message"
+// askWays is the two ways a run gets a person's answer: with the comment tool
+// where tools, the run's, hold it, which a run of a company on another tracker
+// or none does not, or a message, answered in its next turn; and the park, for
+// an answer the work cannot proceed without (ADR-0068). It names no place to
+// send a message: a turn a schedule woke was asked nowhere.
+func askWays(tools []string) string {
+	with := "a message"
 	if slices.Contains(tools, builtin.CommentOnWorkTool) {
-		with = "`" + builtin.CommentOnWorkTool + "` with `ask` naming whoever owes the answer puts " +
-			"the question on the work item, or send them a message"
+		with = "`" + builtin.CommentOnWorkTool + "`'s `ask` or a message"
 	}
-	return "Ask with your tools and keep working: " + with + ". Then finish your turn as usual with `" +
-		runner.SubmitWorkTool + "`, saying what is waiting on whom. Their answer wakes a new turn of " +
-		"yours; do not wait for it here."
+	return "Nobody is at the terminal to answer you. If you can go on without the answer, ask whoever owes it " +
+		"with " + with + ", and finish as usual, saying in `" + runner.SubmitWorkTool + "` what waits on whom: " +
+		"their answer wakes a new turn. If you can't, don't guess: park this run with `" + builtin.AskAndWaitTool +
+		"`, and end your turn without `" + runner.SubmitWorkTool + "`."
 }

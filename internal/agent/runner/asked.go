@@ -126,10 +126,9 @@ func (a Asked) resultText(i int) string {
 	}
 	switch {
 	case c == nil:
-		return "What it returned is no longer on the run's record, so check its effect before you make it again."
+		return "What it returned is no longer on record: check its effect before making it again."
 	case c.Unfinished:
-		return "Its outcome is not known: its turn stopped waiting for it before its result was recorded, so " +
-			"what it did may have taken effect. Check whether it did before you make it again."
+		return "Its outcome is unknown, and it may have taken effect: check before making it again."
 	case c.Failed:
 		return "It returned a failure:\n\n" + c.Result
 	}
@@ -138,16 +137,15 @@ func (a Asked) resultText(i int) string {
 
 // calledAccount is the account of every call the run parked on, unfenced, who
 // ("You", "It" or "A run of this work") being the run that made them and whose
-// ("your" or "its") its turn: that each was answered still running and the
-// turn ended to wait, and what it returned ([Asked.resultText]). A caller
+// ("your" or "its") its turn: that the turn ended to wait for each, that it
+// ran once, and what it returned ([Asked.resultText]). A caller
 // neutralises it whole under its fence token.
 func (a Asked) calledAccount(who, whose string) string {
 	told := make([]string, len(a.Called))
 	for i, c := range a.Called {
-		told[i] = who + " called `" + c.Tool + "`, was told the call was still running, longer than the " +
-			"harness waits for one call, and ended " + whose + " turn to wait for it. "
+		told[i] = who + " called `" + c.Tool + "` and ended " + whose + " turn to wait for it. "
 		if i >= len(a.returned) || a.returned[i] == nil || !a.returned[i].Unfinished {
-			told[i] += "It ran once, so do not make it again for this. "
+			told[i] += "It ran once: don't make it again for this. "
 		}
 		told[i] += a.resultText(i)
 	}
@@ -174,16 +172,6 @@ func (a Asked) calledHeading(one, several, oneUnknown, severalUnknown string) st
 	return several
 }
 
-// with is what the run carries on with of its parked calls, as a brief's
-// closing line says it: what they returned, or this account where one's
-// outcome is not known.
-func (a Asked) with() string {
-	if a.unknown() {
-		return "with this in mind"
-	}
-	return "with what they returned"
-}
-
 // calledToo is the parked calls told after an answer that was not theirs, ""
 // where there are none or the answer was theirs: a person's answer, a wait's
 // account or a held call's outcome carries the run on, and each call it
@@ -195,22 +183,24 @@ func (a Asked) calledToo(b provenance.Boundary, heading, who, whose string) stri
 	return "\n\n" + heading + "\n\n" + a.called(b, who, whose)
 }
 
-// withdrawnTail is what a run whose question or call its seat withdrew is told
-// to do next: carry on under its access as it stands, which its next brief
-// states, and ask again where it still needs to.
-const withdrawnTail = "Carry on with the task from where you stopped, under your access as it " +
-	"stands now, and finish it as the task asks. If you still need a person's answer or " +
-	"approval, ask again in words that fit your access now."
+// carryOn is what a run continued in its own session is told to do next. The
+// session holds the task, and what it waited for is told just above.
+const carryOn = "Carry on with the task from where you stopped."
 
-// happened is what every fresh run carrying an asking run's work on is told of
-// what that run did through the seat's tools, as [Lost.Reseed] and
-// [Rotated.Reseed] tell it: it happened, so check before redoing it. Said in
-// every branch of [Asked.Reseed], before [Asked.freshMachine].
+// withdrawnTail is what a run whose question or call its seat withdrew is told
+// beside that: to work under its access as it stands, which its next brief
+// states, and to ask again where it still needs to.
+const withdrawnTail = " Work under your access as it stands now: if you still need a person's answer or " +
+	"approval, ask again in words that fit it."
+
+// happened is what every run carrying another's work on is told of what that
+// run did through the seat's tools: it happened, so check before redoing it.
+// Said in every branch of [Asked.Reseed], and by [Lost] and [Rotated].
 //
 // The list of the round's calls (internal/agent/prompts' CalledBefore) cannot
 // say this alone: it omits work outside the seat's tools (commits, pushes,
 // shell) and calls the record kept only in a tally or past the read cap.
-const happened = "What it did through your tools before it stopped did happen: check before doing any of it again."
+const happened = "What it did through your tools did happen: check before doing any of it again."
 
 // withdrew is the seat's own reason, as the run reads it, under fence token b.
 func (a Asked) withdrew(b provenance.Boundary) string {
@@ -239,34 +229,29 @@ type RefusedReply struct {
 	Bytes, MaxBytes int
 }
 
-// said is the refused reply as the run is told it: how many messages, and
-// both figures — the reply's ROUNDED UP ([kept.SizeUp]), so a reply past the
-// bound never reads as within it, beside the bound in [kept.Size]'s units.
+// said is the refused reply as the run is told it, after who replied: how many
+// messages, and both figures — the reply's ROUNDED UP ([kept.SizeUp]), so a
+// reply past the bound never reads as within it, beside the bound in
+// [kept.Size]'s units — and that none of it was handed over.
 func (r RefusedReply) said() string {
-	return "the reply — " + words.Count(max(r.Messages, 1), "message", "messages") + ", " +
-		kept.SizeUp(r.Bytes) + " as the engine records an answer — is past the " +
-		kept.Size(r.MaxBytes) + " an answer to a run can carry"
+	return " replied with " + words.Count(max(r.Messages, 1), "message", "messages") + ", " +
+		kept.SizeUp(r.Bytes) + " as recorded. That is past the " + kept.Size(r.MaxBytes) +
+		" an answer can carry, so none of it was handed over."
 }
 
 // recorded is why the reply's figure is so far past what its words came to,
 // which the run needs to ask for what will fit: the engine records a reply at
 // about 3.4 times its length in plain text and up to about 20 times in markup
 // (internal/sandbox's MaxAnswerBytes, ADR-0114).
-const recorded = "A reply is recorded at about three and a half times its length, and up to twenty " +
-	"times where it is mostly markup, so one that fits is far shorter than that."
+const recorded = " A reply is recorded at three to twenty times its length, so one that fits is far shorter."
 
-// askAgain is what the run is to do with a refused reply, by whose question
-// (`your`, a run carried on in its own session, or `its`, a fresh run carrying
-// another's work on): ask again for less or another way to get it, saying why
-// in the question, or carry on and say the reply never reached it.
-func (r RefusedReply) askAgain(whose string) string {
-	return "If you still need it, ask again with `" + toolname.AskAndWait + "`: say in the question " +
-		"that the reply to " + whose + " question was too large to reach you, and ask for what you " +
-		"need in a much shorter form, or for another way to get it to you — a file in your checkout, " +
-		"committed to your branch; a path you can read; or a link. Otherwise carry on with the task " +
-		"without it, and say in your final reply that the reply to " + whose + " question was too " +
-		"large to reach you."
-}
+// askAgain is what the run is to do with a refused reply: ask again for less or
+// another way to get it, saying why in the question, or carry on and say the
+// reply never reached it.
+const askAgain = "If you still need it, ask again with `" + toolname.AskAndWait + "`, saying the reply was too " +
+	"large to reach you: for a much shorter one, or for another way to get it to you, such as a file committed " +
+	"to your branch, a path you can read or a link. Otherwise carry on without it, and say in your final reply " +
+	"that it never reached you."
 
 // answered is the answer as the run reads it, under the fence token b of the
 // turn that carries the run on.
@@ -317,13 +302,11 @@ func (a Asked) answerContinuation(b provenance.Boundary) string {
 		return a.meetContinuation(b)
 	}
 	if a.Waited != nil {
-		return "## The run you waited for has left its seat\n\n" + a.waited(b, "You") + "\n\n" +
-			"Carry on with the task from where you stopped, with this in mind, and finish it as the task asks."
+		return "## The run you waited for has left its seat\n\n" + a.waited(b, "You") + "\n\n" + carryOn
 	}
 	if a.CallsReturned {
 		return a.calledHeading("## Your call returned", "## Your calls returned", "## The call you waited for",
-			"## The calls you waited for") + "\n\n" + a.called(b, "You", "your") + "\n\n" +
-			"Carry on with the task from where you stopped, " + a.with() + ", and finish it as the task asks."
+			"## The calls you waited for") + "\n\n" + a.called(b, "You", "your") + "\n\n" + carryOn
 	}
 	if a.Held != nil {
 		return a.heldContinuation(b)
@@ -334,7 +317,7 @@ func (a Asked) answerContinuation(b provenance.Boundary) string {
 		if a.Question != "" {
 			w.WriteString("You stopped to ask: " + a.asked(b) + "\n\n")
 		}
-		w.WriteString(a.withdrew(b) + "\n\n" + withdrawnTail)
+		w.WriteString(a.withdrew(b) + "\n\n" + carryOn + withdrawnTail)
 		return w.String()
 	}
 	var w strings.Builder
@@ -342,9 +325,7 @@ func (a Asked) answerContinuation(b provenance.Boundary) string {
 	if a.Question != "" {
 		w.WriteString("You stopped to ask: " + a.asked(b) + "\n\n")
 	}
-	w.WriteString(a.answered(b) + "\n\n")
-	w.WriteString("Carry on with the task from where you stopped, with this answer " +
-		"incorporated, and finish it as the task asks.")
+	w.WriteString(a.answered(b) + "\n\n" + carryOn)
 	return w.String()
 }
 
@@ -373,14 +354,14 @@ func (a Asked) answerReseed(b provenance.Boundary) string {
 	}
 	if a.Waited != nil {
 		return "## A run before you on this task waited for another run, which has left its seat\n\n" +
-			a.waited(b, "It") + "\n\n" + happened + "\n\n" + a.freshMachine("with this in mind")
+			a.waited(b, "It") + "\n\n" + happened + "\n\n" + a.workLeft()
 	}
 	if a.CallsReturned {
 		return a.calledHeading("## A run before you on this task waited for a call of its own, which returned",
 			"## A run before you on this task waited for calls of its own, which returned",
 			"## A run before you on this task waited for a call of its own",
 			"## A run before you on this task waited for calls of its own") + "\n\n" +
-			a.called(b, "It", "its") + "\n\n" + happened + "\n\n" + a.freshMachine(a.with())
+			a.called(b, "It", "its") + "\n\n" + happened + "\n\n" + a.workLeft()
 	}
 	if a.Held != nil {
 		return a.heldReseed(b)
@@ -392,8 +373,7 @@ func (a Asked) answerReseed(b provenance.Boundary) string {
 			w.WriteString("It stopped to ask: " + a.asked(b) + "\n\n")
 		}
 		w.WriteString(a.withdrew(b) + "\n\n")
-		w.WriteString(happened + "\n\n")
-		w.WriteString(a.freshMachine("under your access as it stands now"))
+		w.WriteString(happened + "\n\n" + a.workLeft() + withdrawnTail)
 		return w.String()
 	}
 	var w strings.Builder
@@ -402,8 +382,7 @@ func (a Asked) answerReseed(b provenance.Boundary) string {
 		w.WriteString("It stopped to ask: " + a.asked(b) + "\n\n")
 	}
 	w.WriteString(a.answered(b) + "\n\n")
-	w.WriteString(happened + "\n\n")
-	w.WriteString(a.freshMachine("with this answer incorporated"))
+	w.WriteString(happened + "\n\n" + a.workLeft())
 	return w.String()
 }
 
@@ -418,9 +397,7 @@ func (a Asked) refusedContinuation(b provenance.Boundary) string {
 	if a.Question != "" {
 		w.WriteString("You stopped to ask: " + a.asked(b) + "\n\n")
 	}
-	w.WriteString(a.answerer(b) + " replied, but " + a.Refused.said() + ", so the engine did not take " +
-		"it as your answer, and you were given none of it. " + recorded + "\n\n")
-	w.WriteString(a.Refused.askAgain("your"))
+	w.WriteString(a.answerer(b) + a.Refused.said() + recorded + "\n\n" + askAgain)
 	return w.String()
 }
 
@@ -434,33 +411,30 @@ func (a Asked) refusedReseed(b provenance.Boundary) string {
 	if a.Question != "" {
 		w.WriteString("It stopped to ask: " + a.asked(b) + "\n\n")
 	}
-	w.WriteString("The person it asked replied, but " + a.Refused.said() + ", so the engine did " +
-		"not take it as the answer, and that run and you were given none of it. " + recorded + "\n\n")
-	w.WriteString(happened + "\n\n")
-	w.WriteString(a.freshMachine("as it asks") + "\n\n")
-	w.WriteString(a.Refused.askAgain("its"))
+	w.WriteString("The person it asked" + a.Refused.said() + recorded + "\n\n" + askAgain + "\n\n")
+	w.WriteString(happened + "\n\n" + a.workLeft())
 	return w.String()
 }
 
-// freshMachine is where a fresh run carrying the work on finds it, and what it
-// is to finish the task with (with: "with this answer incorporated").
-func (a Asked) freshMachine(with string) string {
-	switch {
-	case !a.BoxKept && a.Branch != "":
-		return "Its box has since been reclaimed, so its working tree and its memory " +
-			"of the task are gone: you are on a FRESH machine. Check out the existing branch `" +
-			a.Branch + "` it pushed, re-read the code there, and finish the task " + with + "."
-	case !a.BoxKept:
-		return "Its box has since been reclaimed, so its working tree and its memory " +
-			"of the task are gone: you are on a FRESH machine. Check out the work-in-progress " +
-			"branch it pushed earlier, re-read the code there, and finish the task " + with + "."
-	case a.Branch != "":
-		return "Its work in progress is on the git branch `" + a.Branch + "`. If the " +
-			"working tree in front of you is not that branch's, check it out first and re-read " +
-			"the code there; then finish the task " + with + "."
+// workLeft is [workLeft] for the asking run's box and the branch it pushed.
+func (a Asked) workLeft() string { return workLeft(a.BoxKept, a.Branch) }
+
+// workLeft is where a run carrying another's work on in a session of its own
+// finds that work: on the branch the other pushed (branch, "" where none is
+// known), or in its box where that was kept (boxKept). WHERE TO LOOK EITHER
+// WAY, never a working tree promised: whether this run is in the kept box is
+// known only at its launch, which this is written before.
+func workLeft(boxKept bool, branch string) string {
+	pushed := "check out any work-in-progress branch it pushed"
+	if branch != "" {
+		pushed = "check out the branch `" + branch + "` it pushed"
 	}
-	return "Finish the task " + with + ", starting from whatever work in progress it left in " +
-		"the repository."
+	if !boxKept {
+		return "Its box is gone, with anything it had not pushed: you are on a FRESH machine, so " + pushed +
+			" and re-read the code there. Then finish the task."
+	}
+	return "If its working tree is in front of you, read `git status`, `git diff` and `git log` first; if not, " +
+		pushed + " and re-read the code there. Then finish the task."
 }
 
 // waited is the account of how the run a wait was for left its seat, under

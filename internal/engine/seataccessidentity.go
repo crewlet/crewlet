@@ -21,7 +21,7 @@ import (
 func (a *SeatAccessAPI) Identity(ctx context.Context, q setupapi.AccessQuery, handle string,
 	lane seataccess.Lane, ask seataccess.IdentityAsk, by iam.Actor) (seataccess.IdentityCheck, error) {
 
-	vendor, ok := seataccess.Lookup(q.Kind)
+	vendor, ok := seataccess.VendorOf(q.Company, q.Kind)
 	if !ok {
 		return seataccess.IdentityCheck{}, setupapi.ErrNoIdentity
 	}
@@ -38,7 +38,7 @@ func (a *SeatAccessAPI) Identity(ctx context.Context, q setupapi.AccessQuery, ha
 	if seat == nil {
 		return seataccess.IdentityCheck{}, fmt.Errorf("%w: %s", setupapi.ErrNoSuchAccessSeat, handle)
 	}
-	if want, _ := seataccess.DesiredOf(seat.Role, lane); ask.Keep && !want.Enabled {
+	if want, _ := seataccess.DesiredOf(q.Company, seat.Role, lane); ask.Keep && !want.Enabled {
 		return seataccess.IdentityCheck{}, fmt.Errorf("%w: %s", setupapi.ErrNotAwaitingHandIn, handle)
 	}
 	// THE SYNC READS THE COMPANY THIS NODE RUNS, so a revision the route just

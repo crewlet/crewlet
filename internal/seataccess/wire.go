@@ -157,6 +157,9 @@ type Answer struct {
 	Kind     integration.Kind `json:"kind"`
 	Revision string           `json:"revision"`
 
+	// Name is what the integration is called ([KindNameIn]).
+	Name string `json:"name"`
+
 	// Syncing is a sync in flight for this kind, started at StartedAt.
 	Syncing   bool      `json:"syncing"`
 	StartedAt time.Time `json:"started_at,omitzero"`
@@ -175,6 +178,14 @@ type Answer struct {
 	Options []Options `json:"options"`
 
 	Seats []SeatAnswer `json:"seats"`
+}
+
+// LaneName is what lane is called: a connection's is the answer's own.
+func (a Answer) LaneName(lane Lane) string {
+	if lane.Valid() {
+		return LaneName(lane)
+	}
+	return a.Name
 }
 
 // ManagedByOperator is [Answer.ManagedBy] for a document the operator

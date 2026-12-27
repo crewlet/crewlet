@@ -1153,9 +1153,7 @@ func TestEveryCapturesOutcomeLandsWithinItsLife(t *testing.T) {
 			from, asked := f.store.when("asked begun %d", 1)
 			to, made := f.store.when("made %s %d", CaptureLanded, 1)
 			close(release)
-			if err := <-collected; err == nil {
-				t.Error("the refused resume was acknowledged")
-			}
+			spentByAFailedResume(t, <-collected)
 			rig.awaitKeeps()
 			if !asked {
 				t.Fatal("the premise: the collection never reserved its capture's place")

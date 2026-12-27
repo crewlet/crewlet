@@ -281,7 +281,7 @@ Full reference: [CLI](docs/reference/cli.md) ·
 
 ## Contributing
 
-Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers dev setup, conventions and the checks CI runs:
+Issues are welcome. We don't accept external pull requests for now. [CONTRIBUTING.md](CONTRIBUTING.md) covers dev setup, conventions and the checks CI runs:
 
 ```bash
 make build    # go build ./...

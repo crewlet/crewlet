@@ -5,16 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
-	"github.com/nats-io/nuid"
 
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -107,7 +106,6 @@ type feed struct {
 	h       queue.StreamHandler
 	gap     func(context.Context)
 	timing  watchTiming
-	prefix  string
 
 	// ctx is the subscription's own, handed to every call; cancel ends it,
 	// which stops the supervisor.
@@ -116,9 +114,9 @@ type feed struct {
 	// wake tells the supervisor a loss was reported. Capacity one, so a
 	// report is never lost and its sender never blocks.
 	wake chan struct{}
-	// ended is closed once the supervisor has returned and the last
-	// consumption it started has delivered for the last time
-	// ([Queue.StreamSubscriptions]).
+	// ended is closed once the supervisor has returned, the last consumption
+	// it started has delivered for the last time and its consumer is given up
+	// ([Queue.StreamSubscriptions], [Queue.endFeeds]).
 	ended   chan struct{}
 	stopped atomic.Bool
 	stop    sync.Once
@@ -158,8 +156,7 @@ func (q *Queue) newFeed(stream, pattern string, h queue.StreamHandler, opts queu
 	life, cancel := context.WithCancel(context.Background())
 	return &feed{
 		q: q, stream: stream, pattern: pattern, h: h, gap: opts.Gap,
-		timing: q.feeding(), prefix: "feed_" + nuid.Next() + "_",
-		ctx: life, cancel: cancel,
+		timing: q.feeding(), ctx: life, cancel: cancel,
 		wake: make(chan struct{}, 1), ended: make(chan struct{}),
 	}
 }
@@ -168,11 +165,11 @@ func (q *Queue) newFeed(stream, pattern string, h queue.StreamHandler, opts queu
 // (DeliverNew), since replaying history on every refresh would be unusable and
 // the durable half is a query; a later one from start, the sequence after the
 // last delivered, so a lost consumer loses nothing the stream holds.
-// Acknowledging nothing, so a dashboard never holds a message; reaped by the
-// broker once nothing pulls ([ephemeralInactive]).
+// Acknowledging nothing, so a dashboard never holds a message.
 func (f *feed) config(name string, start uint64) jetstream.ConsumerConfig {
 	cfg := jetstream.ConsumerConfig{
 		Name:              name,
+		Description:       f.q.whose("live feed of " + f.pattern),
 		FilterSubject:     f.pattern,
 		DeliverPolicy:     jetstream.DeliverNewPolicy,
 		AckPolicy:         jetstream.AckNonePolicy,
@@ -184,10 +181,10 @@ func (f *feed) config(name string, start uint64) jetstream.ConsumerConfig {
 	return cfg
 }
 
-// begin creates generation gen's consumer under ctx and starts its pull. NAMED
-// per generation, so a create asked again while unanswered finds the first's
-// consumer, not a second (#2482); a failed begin changes no feed state, so a
-// retry asks the identical create, the broker refusing a changed start for good.
+// begin creates generation gen's consumer under ctx and starts its pull. A
+// failed begin changes no feed state, so the next begins where it would have,
+// and gives up what it made. One that serves gives up its predecessor's
+// consumer: a create the broker answered says a leader is there to hear it.
 //
 // THE GAP IS DECIDED BY THE CREATE ITSELF. Asked to start at a sequence the
 // stream no longer holds, the broker starts the consumer at the stream's first
@@ -197,7 +194,6 @@ func (f *feed) config(name string, start uint64) jetstream.ConsumerConfig {
 // removed it. The first delivered sequence could not say it: a filtered
 // consumer skips the sequences of every other subject.
 func (f *feed) begin(ctx context.Context, gen uint64) error {
-	name := f.prefix + strconv.FormatUint(gen, 10)
 	f.mu.Lock()
 	start, resume, born := uint64(0), f.resume, f.born
 	if gen > 1 {
@@ -210,10 +206,14 @@ func (f *feed) begin(ctx context.Context, gen uint64) error {
 			return err
 		}
 	}
-	cons, err := f.create(ctx, name, start)
+	cons, err := f.create(ctx, start)
 	if err != nil {
 		return err
 	}
+	// spent is the consumer that serves nobody once this returns, given up
+	// after mu, below, is let go.
+	spent := cons.CachedInfo().Name
+	defer func() { f.q.discard(f.stream, spent) }()
 	now, err := f.streamBorn(ctx)
 	if err != nil {
 		return err
@@ -224,26 +224,22 @@ func (f *feed) begin(ctx context.Context, gen uint64) error {
 	// create): a replacement before the create is read after it, and one
 	// between the create and the read took the consumer with the old stream
 	// and is read too; one after the read is a loss the next create checks.
-	// Otherwise the consumer is placed again at the end of the stream read,
-	// under a name no earlier create used, since the broker would refuse
-	// this one's start changed. Generation 1 begins at the end anyway, so
-	// only a later one has missed events.
+	// Otherwise another is made at the end of the stream read. Generation 1
+	// begins at the end anyway, so only a later one has missed events.
 	replaced := false
 	for !now.Equal(born) {
 		replaced = replaced || gen > 1
-		if err = f.drop(ctx, name); err != nil {
+		var atEnd jetstream.Consumer
+		if atEnd, err = f.create(ctx, 0); err != nil {
 			return err
 		}
-		name = f.prefix + strconv.FormatUint(gen, 10) + "_new"
-		if cons, err = f.create(ctx, name, 0); err != nil {
-			return err
-		}
-		born = now
+		f.q.discard(f.stream, spent)
+		cons, born, spent = atEnd, now, atEnd.CachedInfo().Name
 		if now, err = f.streamBorn(ctx); err != nil {
 			return err
 		}
 	}
-	from := cons.CachedInfo().Delivered.Stream
+	name, from := cons.CachedInfo().Name, cons.CachedInfo().Delivered.Stream
 	var owed FeedGap
 	switch {
 	case replaced:
@@ -278,35 +274,24 @@ func (f *feed) begin(ctx context.Context, gen uint64) error {
 	if owed != "" {
 		f.gapPending = owed
 	}
+	spent = f.name
 	f.gen, f.live, f.name, f.delivered, f.resume, f.born = gen, true, name, 0, from, born
 	f.consume, f.consumed = cc, cc.Closed()
 	return nil
 }
 
-// create asks for consumer name, beginning at stream sequence start (zero: the
-// stream's end).
-func (f *feed) create(ctx context.Context, name string, start uint64) (jetstream.Consumer, error) {
-	f.q.noteConsumerProposal()
-	var cons jetstream.Consumer
-	err := f.q.provisioning().Write(ctx, func(ctx context.Context) error {
-		var createErr error
-		cons, createErr = f.q.js.CreateOrUpdateConsumer(ctx, f.stream, f.config(name, start))
-		return createErr
-	}, func(int) { f.q.noteConsumerProposal() })
+// create makes a consumer for the feed ([jsprovision.MakeOwn]), beginning at
+// stream sequence start (zero: the stream's end).
+func (f *feed) create(ctx context.Context, start uint64) (jetstream.Consumer, error) {
+	cons, err := jsprovision.MakeOwn(ctx, f.q.provisioning(), func(ctx context.Context, id string) (jetstream.Consumer, error) {
+		f.q.noteConsumerProposal()
+		return f.q.js.CreateConsumer(ctx, f.stream, f.config(f.q.ownConsumer("feed", id), start))
+	}, func(id string, _ jetstream.Consumer) { f.q.discard(f.stream, f.q.ownConsumer("feed", id)) })
 	if err != nil {
-		return nil, fmt.Errorf("create stream consumer %s on %s: %w", name, f.pattern, f.q.brokerFailed(ctx, err))
+		return nil, fmt.Errorf("create a stream consumer on %s: %w%s", f.pattern, f.q.brokerFailed(ctx, err),
+			jsprovision.ConsumerLimitCause(f.stream, err))
 	}
 	return cons, nil
-}
-
-// drop deletes consumer name, one already gone (with a replaced stream) being
-// the answer wanted.
-func (f *feed) drop(ctx context.Context, name string) error {
-	err := f.q.deleteConsumer(ctx, f.stream, name)
-	if err != nil && !errors.Is(err, jetstream.ErrConsumerNotFound) {
-		return fmt.Errorf("delete stream consumer %s on %s: %w", name, f.pattern, f.q.brokerFailed(ctx, err))
-	}
-	return nil
 }
 
 // streamBorn is the stream's identity, ADR-0083's one reading of it
@@ -418,12 +403,12 @@ func (f *feed) loseLocked(gen uint64, err error, closed bool, why FeedRestart) {
 }
 
 // supervise replaces a lost consumer until the feed is unsubscribed or its
-// connection closes for good, then ends the last pull. A pull that ends with
+// connection closes for good, then ends the last one. A pull that ends with
 // nobody having stopped it is a loss too: the client stops pulling on a
 // consumer the broker deleted.
 func (f *feed) supervise() {
 	defer close(f.ended)
-	defer f.endPull()
+	defer f.end()
 	for {
 		f.mu.Lock()
 		gen, consumed := f.gen, f.consumed
@@ -444,16 +429,19 @@ func (f *feed) supervise() {
 	}
 }
 
-// endPull stops the current pull and waits for its last delivery.
-func (f *feed) endPull() {
+// end stops the current pull, waits for its last delivery and only then gives
+// up its consumer, which a pull still standing would report as lost; or a lost
+// one that nothing replaced.
+func (f *feed) end() {
 	f.mu.Lock()
-	cc := f.consume
+	cc, name := f.consume, f.name
 	f.consume, f.consumed = nil, nil
 	f.mu.Unlock()
 	if cc != nil {
 		cc.Stop()
 		<-cc.Closed()
 	}
+	f.q.discard(f.stream, name)
 }
 
 // replace begins a generation in place of one that stopped serving, asking at
@@ -522,7 +510,7 @@ func (f *feed) replace() bool {
 
 // unsubscribe ends the feed: no delivery or Gap is handed over after it, but
 // one already being handed over finishes. Takes no lock, so a handler may call
-// it; the supervisor stops the pull.
+// it; the supervisor stops the pull and gives up its consumer.
 func (f *feed) unsubscribe(context.Context) error {
 	f.stop.Do(func() {
 		f.stopped.Store(true)

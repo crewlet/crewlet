@@ -52,9 +52,11 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"log/slog"
 	"maps"
 	"slices"
@@ -167,8 +169,9 @@ type Config struct {
 
 	// SeatAdmitted runs when a seat this node holds STARTS ADMITTING TURNS:
 	// once its acquisition is established (mailbox attached, [seat.Host.MayStart]
-	// yes), and again whenever a renew re-proves ownership after a stretch in
-	// which it could not (the edge [Node.OnAdmission] resumes the consumer on).
+	// yes), and again whenever a renew resumes a mailbox that had stopped: its
+	// ownership could not be proven, or a delivery was deferred
+	// ([Node.OnAdmission]).
 	// Nil does nothing. It tells what was refused for want of an admitting seat
 	// (the engine's: a recorded answer's resume) that the refusal has lifted,
 	// and never fails anything. Handed THE WHOLE SEAT, as every seat hook is:
@@ -206,6 +209,11 @@ type Config struct {
 	// nothing; neither fails the claim or the release.
 	SeatPlaced   func(ctx context.Context, seat placement.Seat, lease coord.Lease)
 	SeatReleased func(ctx context.Context, seat placement.Seat, lease coord.Lease, reason seat.ReleaseReason)
+
+	// Keeps is the seats a drain goes on holding once the node's turns are over, by handle, each
+	// with how much work it is held for, for as long as there are any: every other is released
+	// as soon as they are named, and so is one that is named no more. Nil keeps none.
+	Keeps func(ctx context.Context) iter.Seq[map[string]int]
 
 	// BatchOptions tunes inbox coalescing. Nil uses the defaults.
 	BatchOptions *queue.BatchOptions
@@ -281,14 +289,17 @@ type Node struct {
 	// for a queue without one.
 	acksLost <-chan struct{}
 
-	// cut is closed by a drain cut short because the turns'
-	// acknowledgements can no longer land, and ends every turn running then
-	// or started after. See [Node.Drain]. Never closed otherwise — a drain
-	// that can wait, waits. A channel rather than a context held here,
-	// because what it carries is one node-lifetime fact and not a request's
-	// scope: each turn's own context stays the delivery's, threaded in.
+	// cut is closed by a drain that stops waiting for the turns, and ends
+	// every turn running then or started after. See [Node.Drain]. Never
+	// closed otherwise — a drain that can wait, waits. A channel rather than
+	// a context held here, because what it carries is one node-lifetime fact
+	// and not a request's scope: each turn's own context stays the
+	// delivery's, threaded in.
 	cut     chan struct{}
 	cutOnce sync.Once
+
+	// kept is how much work a drain still holds seats for ([Config.Keeps]).
+	kept atomic.Int64
 
 	// attached records which seats this node currently consumes, so a
 	// release detaches exactly what an acquire attached. Guarded because
@@ -474,14 +485,14 @@ const drainLogInterval = 10 * time.Second
 // handed back, the ones it cut while being taken included.
 //  1. Stop claiming, give up presence ([Node.BeginDrain]); cut seats being taken.
 //  2. Quiesce held seats: no NEW work, renewals continue so turns finish.
-//  3. Once no handler or turn runs ([Node.waitInFlight]), release the seats
-//     (mailbox intact, lease given back); then wait for each cut seat's
-//     give-back ([seat.Host.AwaitCut]), which no release reaches.
+//  3. Once no handler or turn runs ([Node.waitInFlight]), release the seats (mailbox
+//     intact, lease given back), each that [Config.Keeps] names once it doesn't; then
+//     wait for each cut seat's give-back ([seat.Host.AwaitCut]), which no release reaches.
 //
-// Step 3 waits INDEFINITELY, bounded only by ctx: a turn parked mid-LLM-round
-// makes progress a timer cannot see; the hard deadline is the supervisor's.
-// NOTHING REVERSES A DRAIN: [Node.ResumeClaiming] has no production caller and
-// the engine's Drain is a shutdown.
+// Step 3 waits INDEFINITELY, bounded only by ctx: a turn parked mid-LLM-round makes
+// progress a timer cannot see. One it stops waiting for is CUT: left running, it would
+// work beside the next holder of its seat, which runs it again. NOTHING REVERSES A
+// DRAIN: [Node.ResumeClaiming] has no production caller.
 func (n *Node) Drain(ctx context.Context) {
 	// THE STOP THIS DRAIN IS PART OF, free of ctx's cancellation. A caller's
 	// deadline bounds the WAIT ALONE: presence and seat give-backs run on the
@@ -549,20 +560,37 @@ func (n *Node) Drain(ctx context.Context) {
 			}
 			break
 		}
-		if err != nil {
-			n.log.Warn("drain_wait_failed", "error", err)
+		if err == nil && remaining == 0 {
 			break
 		}
-		if remaining == 0 {
-			break
-		}
-		if ctx.Err() != nil {
-			n.log.Warn("drain_abandoned", "in_flight", remaining, "error", ctx.Err())
+		if err != nil || ctx.Err() != nil {
+			n.log.Warn("drain_abandoned", "in_flight", remaining,
+				"error", cmp.Or(context.Cause(ctx), err),
+				"detail", "the turns still running are cancelled, and whichever node "+
+					"takes each seat runs its turn again")
+			n.cutOnce.Do(func() { close(n.cut) })
+			// THEIR ACKS STILL LAND, so each cut turn is given one interval to end
+			// and hand its delivery back: unsettled, it reaches the seat's next
+			// holder only once its ack window has run out.
+			if left, _ := n.waitInFlight(stop); left > 0 {
+				n.log.Warn("drain_cut_turns_unsettled", "in_flight", left)
+			}
 			break
 		}
 		n.log.Info("drain_in_progress", "in_flight", remaining)
 	}
 
+	if n.cfg.Keeps != nil && !n.acksGone() {
+		for kept := range n.cfg.Keeps(ctx) {
+			work := 0
+			for _, pieces := range kept {
+				work += pieces
+			}
+			n.kept.Store(int64(work))
+			n.host.ReleaseAll(stop, seat.ReasonDrain, slices.Collect(maps.Keys(kept))...)
+		}
+		n.kept.Store(0)
+	}
 	n.host.ReleaseAll(stop, seat.ReasonDrain)
 	// BOUNDED BY ctx, as the wait for turns is: a cut hook that reads its
 	// context returns at once, and its give-back is a step of the stop's
@@ -577,6 +605,13 @@ func (n *Node) Drain(ctx context.Context) {
 				"returns, before this node's seat host stops")
 	}
 	n.log.Info("drain_complete", "still_held", len(n.host.Held())+giving)
+}
+
+// Unfinished is how much work this node has running: whichever is more of the two
+// counts a drain waits for ([Node.waitInFlight]), since most turns are on both, and
+// what it holds seats for after that ([Config.Keeps]).
+func (n *Node) Unfinished() int {
+	return max(n.cfg.Queue.InFlightCount(), n.turns.inFlight()) + int(n.kept.Load())
 }
 
 // waitInFlight waits up to one [drainLogInterval] for this node's work to end,
@@ -684,7 +719,6 @@ func (n *Node) OnEstablished(ctx context.Context, s placement.Seat, lease coord.
 func (n *Node) runTurn(ctx context.Context, handle string, evs []*events.Event) queue.Result {
 	ctx, release, err := n.AdmitTurn(mailboxTurn(ctx), handle, notify.ConversationIdentityOfAll(evs))
 	if err != nil {
-		n.host.NoteDeliveryDeferred(handle)
 		cause := queue.DeferDraining
 		if errors.Is(err, ErrSeatNotOwned) {
 			cause = queue.DeferSeatMoved
@@ -730,34 +764,47 @@ func (n *Node) OnRelease(ctx context.Context, s placement.Seat, lease coord.Leas
 	return nil
 }
 
-// OnAdmission quiesces or resumes a seat's mailbox as ownership becomes
-// uncertain and then certain again.
+// OnAdmission quiesces a seat's mailbox as its ownership becomes uncertain, and
+// resumes a quiesced one behind every renew that proves it.
 //
 // This is the half that makes a store blip survivable. A node that cannot
 // prove ownership stops taking NEW work but keeps the seat; when a renew
 // succeeds again the consumer must be told to resume, or the seat stays
-// owned, attached, and permanently deaf.
+// owned, attached, and permanently deaf. A deferral quiesces it too, on its own
+// ([queue.OutcomeDefer]), and nothing but the queue knows when, so the resume
+// asks the queue. A mailbox that reads already is one local look: no request,
+// no line, and no [Config.SeatAdmitted].
 func (n *Node) OnAdmission(ctx context.Context, s placement.Seat, admitted bool) error {
 	handle := s.Handle
 	inbox, group := topics.AgentInbox(s.ID), topics.AgentInboxGroup(s.ID)
 	if inbox == "" {
 		return nil
 	}
-	var err error
+	var (
+		changed bool
+		err     error
+	)
 	if admitted {
-		_, err = n.cfg.Queue.Unquiesce(ctx, inbox, group)
+		changed, err = n.cfg.Queue.Unquiesce(ctx, inbox, group)
 	} else {
-		_, err = n.cfg.Queue.Quiesce(ctx, inbox, group)
+		changed, err = n.cfg.Queue.Quiesce(ctx, inbox, group)
 	}
 	// Same reading as OnRelease: a queue that is not live delivers nothing,
 	// so an admission change against one has already taken effect.
 	if err != nil && !errors.Is(err, queue.ErrNotLive) {
 		return fmt.Errorf("node: set admission for %q: %w", handle, err)
 	}
-	n.log.Debug("seat_admission", "handle", handle, "admitted", admitted)
+	if !changed {
+		return nil
+	}
+	if !admitted {
+		n.log.Debug("seat_inbox_stopped", "handle", handle)
+		return nil
+	}
+	n.log.Info("seat_inbox_resumed", "handle", handle)
 	// THE SAME EDGE AS AN ESTABLISHMENT, for whatever was refused while
 	// ownership could not be proven — see [Config.SeatAdmitted].
-	if admitted && n.cfg.SeatAdmitted != nil {
+	if n.cfg.SeatAdmitted != nil {
 		n.cfg.SeatAdmitted(ctx, s)
 	}
 	return nil

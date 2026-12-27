@@ -157,7 +157,7 @@ func TestAStandingIdentityIsKeptExactlyWhileItPasses(t *testing.T) {
 	if got.Kept() || got.Status() != seataccess.IdentityNone || got.Attempt == nil {
 		t.Fatalf("not added: %+v", got)
 	}
-	want, _ := seataccess.DesiredOf(&c.Roles[0], standingLane)
+	want, _ := seataccess.DesiredOf(c, &c.Roles[0], standingLane)
 	answer := seataccess.IdentityOf(v, c, seataccess.SeatRef{Handle: "growth", Name: "Growth"}, standingLane, want,
 		seataccess.Observed{}, got, time.Now())
 	if answer.Holds != seataccess.HoldsOwn || !strings.Contains(answer.Said, "Google Play refuses its calls") ||
@@ -210,7 +210,7 @@ func TestAStandingIdentityIsReadAlikeNamedAsItIsAndDroppedWhereItReached(t *test
 	if !got.Kept() || got.Status() != seataccess.IdentityReady {
 		t.Fatalf("a dry run did not read the added identity: %+v", got)
 	}
-	want, _ := seataccess.DesiredOf(&c.Roles[0], standingLane)
+	want, _ := seataccess.DesiredOf(c, &c.Roles[0], standingLane)
 	answer := seataccess.IdentityOf(v, c, seataccess.SeatRef{Handle: "growth"}, standingLane, want,
 		seataccess.Observed{}, got, time.Now())
 	if answer.Guide == nil || answer.Guide.Name != standingEmail || answer.Guide.Steps[0].Copy.Value != standingEmail {
@@ -235,7 +235,7 @@ func TestAGettingReadyIdentityIsThePersonsOnceGoogleCanFindIt(t *testing.T) {
 	t.Parallel()
 	v := &standingVendor{}
 	c := playCompany(true)
-	want, _ := seataccess.DesiredOf(&c.Roles[0], standingLane)
+	want, _ := seataccess.DesiredOf(c, &c.Roles[0], standingLane)
 	made := time.Date(2026, 11, 25, 6, 0, 0, 0, time.UTC)
 	rec := &seataccess.IdentityRecord{Attempt: &seataccess.IdentityCheck{Status: seataccess.IdentityPreparing,
 		ReadyAt: made.Add(2 * time.Minute), Said: "Google Play can find it in about a minute.",

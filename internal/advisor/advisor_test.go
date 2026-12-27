@@ -302,12 +302,7 @@ func TestFindingsOfOneClassSayTheSameAboutEverySubject(t *testing.T) {
 	t.Parallel()
 	// Two schedules whose eight fires moved nothing (one of them PM's), and
 	// SRE's other two frequent ones left to be said as frequent.
-	var fires []advisor.ScheduleFire
-	for _, s := range []advisor.ScheduleFire{{Seat: "sre", Name: "health-check"}, {Seat: "pm", Name: "standup"}} {
-		for range 8 {
-			fires = append(fires, s)
-		}
-	}
+	fires := []advisor.ScheduleFire{{Seat: "sre", Name: "health-check", Runs: 8}, {Seat: "pm", Name: "standup", Runs: 8}}
 	oom := types.ExecutorErrorOutOfMemory
 	ev := advisor.Evidence{Fires: fires, Runs: []advisor.EndedRun{
 		{Seat: "app", Kind: oom, MemoryBytes: 2 << 30}, {Seat: "app", Kind: oom, MemoryBytes: 2 << 30},
@@ -429,14 +424,10 @@ func TestTheAdvisorImportsNoWritePath(t *testing.T) {
 func TestAScheduleWhoseFiresRarelyMoveWorkIsTheOwnersCost(t *testing.T) {
 	t.Parallel()
 	c := liveShape(t)
-	fires := func(name string, n, moved int) []advisor.ScheduleFire {
-		var out []advisor.ScheduleFire
-		for i := range n {
-			out = append(out, advisor.ScheduleFire{Seat: "sre", Name: name, Moved: i < moved})
-		}
-		return out
+	fires := func(name string, n, moved int) advisor.ScheduleFire {
+		return advisor.ScheduleFire{Seat: "sre", Name: name, Runs: n, Moved: moved}
 	}
-	ev := advisor.Evidence{Fires: append(fires("health-check", 12, 1), fires("post-release", 8, 2)...)}
+	ev := advisor.Evidence{Fires: []advisor.ScheduleFire{fires("health-check", 12, 1), fires("post-release", 8, 2)}}
 	answer := advisor.ReadWithEvidence(advisor.Inputs{Company: c, Revision: "r1"}, ev)
 	of := func(class advisor.Class, schedule string) *advisor.Finding {
 		for i, f := range answer.Findings {

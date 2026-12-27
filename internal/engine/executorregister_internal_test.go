@@ -56,9 +56,10 @@ func (f *fakeExecutor) AgedBoxArchives(_ context.Context, before time.Time,
 }
 
 func (f *fakeExecutor) ReleaseBoxArchive(_ context.Context, _ executordomain.Call, handle, conversationKey,
-	turn string, object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result, error) {
+	turn, holder string, object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result, error) {
 
-	f.boxReleases = append(f.boxReleases, handle+"/"+turn+"/"+object.String()+"/"+conversationKey+"/"+string(reason))
+	f.boxReleases = append(f.boxReleases, handle+"/"+turn+"/"+object.String()+"/"+holder+"/"+conversationKey+"/"+
+		string(reason))
 	return statelog.Result{Outcome: statelog.OutcomeApplied}, nil
 }
 
@@ -178,19 +179,20 @@ func TestTheExecutorSourceNeverEndsOrAgesOutALiveRun(t *testing.T) {
 // A SEALED BOX PAST THE AGE A BOX IS CONTINUED IN IS RELEASED BY THE REAPER:
 // nominated after the lost ends and before what is past the retention, read
 // at sandbox.KeptBoxMaxAge before the log's clock, and released
-// as aged naming its object, so a newer box of the turn is never taken off.
+// as aged naming its object and the turn holding it, so neither a newer box of the
+// turn nor one a later turn took since is taken off.
 // No next turn restores it: a restore refuses one that old.
 //
 // Mutation: drop the listing, judge it at the retention, or release it naming
-// no object, and this goes red.
+// no object or no holder, and this goes red.
 func TestAnAgedSealedBoxIsReleasedByTheReaper(t *testing.T) {
 	t.Parallel()
-	lost, sealed, idle := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	lost, sealed, idle, holder := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	object := objstore.Key(uuid.Must(uuid.NewV7()))
 	fake := &fakeExecutor{
 		unended: []executordomain.Expiry{{Handle: "ana", Turn: lost, ConversationKey: "chat:a"}},
 		aged: []executorkeep.BoxArchiveRow{{Handle: "ana", Turn: sealed, ConversationKey: "owner/repo#7",
-			Object: objstore.Object{Key: object}}},
+			Object: objstore.Object{Key: object}, TakenBy: holder}},
 		expired: []executordomain.Expiry{{Handle: "ana", Turn: idle, ConversationKey: "chat:b"}},
 	}
 	src := sourceOver(fake)
@@ -198,7 +200,7 @@ func TestAnAgedSealedBoxIsReleasedByTheReaper(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TrashedBefore: %v", err)
 	}
-	box := boxItem + "ana/" + sealed + "/" + object.String() + "/owner/repo#7"
+	box := boxItem + "ana/" + sealed + "/" + object.String() + "/" + holder + "/owner/repo#7"
 	want := []string{lostItem + "ana/" + lost + "/chat:a", box, "ana/" + idle + "/chat:b"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("the source nominates %v, want %v", got, want)
@@ -210,7 +212,7 @@ func TestAnAgedSealedBoxIsReleasedByTheReaper(t *testing.T) {
 	if err := src.PurgeTrashed(t.Context(), box, executorClock, "op-1"); err != nil {
 		t.Fatalf("PurgeTrashed: %v", err)
 	}
-	if want := []string{"ana/" + sealed + "/" + object.String() + "/owner/repo#7/aged"}; !slices.Equal(
+	if want := []string{"ana/" + sealed + "/" + object.String() + "/" + holder + "/owner/repo#7/aged"}; !slices.Equal(
 		fake.boxReleases, want) {
 		t.Errorf("the reaper released %v, want %v", fake.boxReleases, want)
 	}

@@ -3,7 +3,7 @@
 - **Status:** accepted
 - **Authority:** `internal/browser`
 - **Enforced-by:**
-  - `internal/browser.TestNoGoFileButTheRendersClientNamesADevToolsMethod`
+  - `internal/devtoolsgate.TestNoGoFileButTheRendersClientNamesADevToolsMethod`
   - Go's internal-package rule, which makes an import of `internal/artifactrender/internal/cdp` from outside `internal/artifactrender` a compile error
 - **Measured:** on 2026-11-18 the walk read 7,885 Go files of the module, 4,512 of them tests, besides the client's 31, and the string literals of 484 packages of other modules that the module's builds and tests link, against the 909 commands and events the newest pin's protocol describes and the 897 the floor's does, and found none outside the client
 - **Tag-status:** unreleased
@@ -44,6 +44,6 @@ whole names the pins describe.
 ## What this does not decide
 
 What a browser runs that is not Go: the walk reads Go text alone, and a name
-built at run time passes it, as `internal/browser`'s doc says. How the render
+built at run time passes it, as `internal/devtoolsgate`'s doc says. How the render
 drives its browser, and what of a page reaches a model, are
 `internal/artifactrender`'s.

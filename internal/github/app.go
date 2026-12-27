@@ -698,7 +698,7 @@ func (c *AppClient) mint(
 		return nil, err
 	}
 	if strings.TrimSpace(out.Token) == "" {
-		return nil, errors.New("github: the token endpoint returned no token")
+		return nil, fmt.Errorf("github: the token endpoint returned no token: %w", ErrUnread)
 	}
 	return out, nil
 }
@@ -814,7 +814,7 @@ func (c *AppClient) exchange(ctx context.Context, bearer, method, path string, b
 	// for why an endpoint does not get to choose this process's memory
 	// ceiling.
 	if err := json.NewDecoder(io.LimitReader(res.Body, httpx.MaxResponseBody)).Decode(out); err != nil {
-		return nil, fmt.Errorf("github: decode %s %s: %w", method, path, err)
+		return nil, fmt.Errorf("github: decode %s %s: %w: %w", method, path, ErrUnread, err)
 	}
 	return res.Header, nil
 }

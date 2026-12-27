@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/mergepatch"
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
@@ -152,27 +153,33 @@ func (g generic) preview(ctx context.Context, read proposal.Read, _ time.Time,
 	}
 
 	var warnings []string
+	var answer any
 	if route.DryRun {
-		found, checkErr := checked(ctx, read, req, revision)
+		said, checkErr := checkAnswer(ctx, read, req, revision)
 		if checkErr != nil {
 			return proposal.Preview{}, checkErr
 		}
-		warnings = found
+		warnings = checkWarnings(said)
+		if answer, err = cards.Decode(said); err != nil {
+			return proposal.Preview{}, fmt.Errorf("%w: %s answered its check with no JSON: %w",
+				ErrPreviewRead, route.Pattern, err)
+		}
 	}
 
 	var after any
 	switch req.Method {
 	case http.MethodDelete:
 	case http.MethodPatch:
-		after = mergePatch(clone(before), changed)
+		after = mergepatch.Apply(clone(before), changed)
 	default:
 		after = changed
 	}
 	l := newLabeller(before, after)
 	record, _ := body.(map[string]any)
-	said := describe(route, req.Method, creates, before, after, subject{body: record,
-		query: req.Query, named: g.named(ctx, read, route, req.Method, address)},
-		removals, address, l)
+	about := subject{body: record, query: req.Query, checked: answer, addressed: addressValue(address),
+		named: g.named(ctx, read, route, req.Method, address)}
+	said := describe(route, req.Method, creates, before, after, about, removals, address, l)
+	res, _ := resourceOf(route)
 	d := differ{l: l}
 	if len(removals) > 0 {
 		// THE REMOVALS LEAD THE ROWS as one line, beside the warning the
@@ -200,7 +207,11 @@ func (g generic) preview(ctx context.Context, read proposal.Read, _ time.Time,
 			d.queried(req.Query)
 		}
 	default:
-		d.diff("", before, after)
+		if res.Rows != nil {
+			d.c = append(d.c, res.Rows(about)...)
+		} else {
+			d.diff("", before, after)
+		}
 		// WHAT IS THERE NOW ALREADY HOLDS IT: a diff of the representation
 		// read finds nothing to move, so the change is already so.
 		if len(d.c) == 0 {
@@ -268,7 +279,8 @@ func checked(ctx context.Context, read proposal.Read, req exec.Request,
 
 // checkAnswer is [checked]'s request and the admitted check's whole answer,
 // for a preview that draws more of the check than its warnings (the plan an
-// agent's access change would take, set_seat_access).
+// agent's access change would take, set_seat_access; what the change of a node's
+// settings moves there).
 func checkAnswer(ctx context.Context, read proposal.Read, req exec.Request,
 	revision string) ([]byte, error) {
 
@@ -429,28 +441,6 @@ func apiRevision(ctx context.Context, read proposal.Read, r proposal.Revision) (
 	record, _ := doc.(map[string]any)
 	return proposal.Revision{Kind: r.Kind, ID: r.ID,
 		Version: field + "=" + strings.TrimSpace(cards.Text(record[field]))}.String(), nil
-}
-
-// mergePatch is RFC 7396 over decoded JSON: what the API's own PATCH does
-// with a body (internal/api/configapi's merge), so the after the card shows is
-// the document the route will store.
-func mergePatch(target, patch any) any {
-	object, ok := patch.(map[string]any)
-	if !ok {
-		return patch
-	}
-	into, ok := target.(map[string]any)
-	if !ok {
-		into = map[string]any{}
-	}
-	for key, value := range object {
-		if value == nil {
-			delete(into, key)
-			continue
-		}
-		into[key] = mergePatch(into[key], value)
-	}
-	return into
 }
 
 // clone is a deep copy of decoded JSON, so a merge never rewrites the

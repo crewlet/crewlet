@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // FindingKind is one thing the directory report can say.
@@ -44,6 +45,13 @@ const (
 	// cause.
 	KindNoCredential FindingKind = "person_without_credential"
 
+	// KindSignInKeyMissing is somebody active whose live password or second
+	// factor is sealed under a key this node's keyring lacks, so it can't check
+	// what they present. A PASSWORD'S IS EVERYBODY'S BUSINESS: while there is
+	// one, every wrong password on this node is answered that it may not have
+	// been checked. The methods say which, the detail what ends it.
+	KindSignInKeyMissing FindingKind = "sign_in_key_missing"
+
 	// KindDanglingBinding is somebody bound to a seat the company this node
 	// runs does not hold as a human seat: removed, turned into an agent
 	// seat, or — on a node that has not applied the revision yet — a hire.
@@ -67,15 +75,16 @@ const (
 	KindAdminClamped FindingKind = "admin_clamped_by_node"
 )
 
-// FindingKinds are the four, in the order the report is SORTED in: what ends a
+// FindingKinds are the five, in the order the report is SORTED in: what ends a
 // company's ability to administer itself first, then somebody who cannot get
-// in, a binding the chart lost, and an admin this node clamps away. The report
-// sorts by it, stably — so within a kind the
+// in, somebody this node can't check, a binding the chart lost, and an admin this
+// node clamps away. The report sorts by it, stably — so within a kind the
 // directory's own order holds — which is what makes the order this says true:
 // it was declared "the order the report renders them" and read by nothing,
 // while findings came out person by person.
 var FindingKinds = []FindingKind{
-	KindNoAdminHolder, KindNoCredential, KindDanglingBinding, KindAdminClamped,
+	KindNoAdminHolder, KindNoCredential, KindSignInKeyMissing, KindDanglingBinding,
+	KindAdminClamped,
 }
 
 // Finding is one row of the report.
@@ -86,6 +95,10 @@ type Finding struct {
 	Seat   string      `json:"seat,omitempty"`
 	Grant  iam.Grant   `json:"grant,omitempty"`
 	Detail string      `json:"detail"`
+
+	// Methods is what [KindSignInKeyMissing] is about: the password, the second
+	// factor, or both.
+	Methods []iamdomain.CredentialMethod `json:"methods,omitempty"`
 }
 
 // Bindings is what the report asks about one person's seat binding: whether it
@@ -118,21 +131,16 @@ func (s *Service) GetCheck(w http.ResponseWriter, r *http.Request) {
 	var position string
 	after := ""
 	for {
-		page, err := s.directory.People(r.Context(), iamdomain.PeopleQuery{
-			After: after, Limit: iamdomain.MaxPageSize,
-		})
+		page, err := s.directory.Holdings(r.Context(), after)
 		if err != nil {
 			s.unavailable(w, r, "walk the directory", err)
 			return
 		}
 		position = page.At.String()
-		for _, row := range page.People {
-			// ONLY AN ACTIVE ROW'S WAYS IN ARE ASKED ABOUT — by both
-			// questions — so nobody else's credentials are read.
-			var held ways
-			if row.Stage == iam.StageActive {
-				held = s.waysIn(r, row)
-			}
+		for _, person := range page.People {
+			// NOBODY ELSE'S THAN AN ACTIVE PERSON'S are read, and neither
+			// question asks about them.
+			row, held := person.Person, s.waysIn(person.Credentials)
 			found, checked := s.findingsFor(r, row, held)
 			findings = append(findings, found...)
 			if !checked {
@@ -201,6 +209,9 @@ func (s *Service) findingsFor(r *http.Request, row iamdomain.PersonRow,
 			Detail: detail,
 		})
 	}
+	if len(held.uncheckable) > 0 {
+		out = append(out, keyMissing(row, held.uncheckable))
+	}
 	bindingChecked = true
 	if row.Seat != "" && s.bindings != nil {
 		dangling, detail, err := s.bindings(r.Context(), row)
@@ -232,6 +243,50 @@ func (s *Service) findingsFor(r *http.Request, row iamdomain.PersonRow,
 	return out, bindingChecked
 }
 
+// keyMissing is the finding about what of somebody's this node can't check.
+//
+// THE SECOND FACTOR FIRST where it is one of them: a new password alone leaves them
+// asked for a code nothing can check, and its reset ends every link issued before.
+func keyMissing(row iamdomain.PersonRow, held []iamdomain.CredentialRow) Finding {
+	out := Finding{Kind: KindSignInKeyMissing, Person: row.ID, Login: row.Login}
+	var keys []string
+	password := ""
+	for _, c := range held {
+		if !slices.Contains(out.Methods, c.Method) {
+			out.Methods = append(out.Methods, c.Method)
+		}
+		if !slices.Contains(keys, c.SealedUnder) {
+			keys = append(keys, c.SealedUnder)
+		}
+		if c.Method == iamdomain.MethodPassword {
+			password = c.ID
+		}
+	}
+	slices.Sort(out.Methods)
+	slices.Sort(keys)
+	factor := slices.Contains(out.Methods, iamdomain.MethodTOTP)
+	what, reset, link := "password", "", "send them a password reset link (POST /iam/people/"+
+		row.ID+"/password-reset)"
+	if factor {
+		what, reset = "two-step verification", "reset their two-step verification (POST "+
+			"/iam/people/"+row.ID+"/mfa/reset)"
+	}
+	way := reset
+	switch {
+	case factor && password != "":
+		what, way = "password and two-step verification", reset+", then "+link
+	case password != "":
+		way = link
+	}
+	out.Detail = "This node can't check their " + what + ": this node's keyring doesn't " +
+		"have key " + words.And(keys) + ". Add the key back, or " + way + "."
+	if password != "" {
+		out.Detail += " If they won't be back, revoke the password (DELETE " +
+			"/iam/credentials/" + password + "?person=" + row.ID + ")."
+	}
+	return out
+}
+
 // ways is what somebody can prove themselves with, as the report's two
 // questions about it ask.
 type ways struct {
@@ -246,25 +301,17 @@ type ways struct {
 	// unspent, is one nobody can administer yet — and the finding's own
 	// sentence says "enrolled".
 	enrolled bool
+
+	// uncheckable is the live passwords and second factors sealed under a key
+	// this node lacks. ENROLLED ALL THE SAME: another node may have the key.
+	uncheckable []iamdomain.CredentialRow
 }
 
-// waysIn reads one row's credentials once, for both of the report's questions.
+// waysIn is what one person's credentials say to both of the report's questions.
 //
 // A SERVICE ACCOUNT holds no password at all, so a token is a way in like any
 // other, and the question is never "does this row hold a password".
-//
-// AN UNREADABLE ANSWER IS BOTH, which is the direction that does not raise a
-// false alarm: reporting somebody as credential-less because a read failed
-// would send an administrator to issue a link to a person who is perfectly able
-// to sign in, and reporting nobody able to administer the company over a read
-// is the loudest finding there is.
-func (s *Service) waysIn(r *http.Request, row iamdomain.PersonRow) ways {
-	held, err := s.directory.Credentials(r.Context(), row.ID)
-	if err != nil {
-		log.WarnContext(r.Context(), "api_iam_check_credentials_unreadable",
-			"person", row.ID, "error", err)
-		return ways{live: true, enrolled: true}
-	}
+func (s *Service) waysIn(held []iamdomain.CredentialRow) ways {
 	var out ways
 	for _, c := range held {
 		if c.Revoked(s.fleet) {
@@ -273,6 +320,9 @@ func (s *Service) waysIn(r *http.Request, row iamdomain.PersonRow) ways {
 		out.live = true
 		if c.Method != iamdomain.MethodReset {
 			out.enrolled = true
+		}
+		if c.SealedUnder != "" && !s.opener.Holds(c.SealedUnder) {
+			out.uncheckable = append(out.uncheckable, c)
 		}
 	}
 	return out

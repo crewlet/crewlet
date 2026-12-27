@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/queue/topics"
+	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
 // everyLogPrefix is every state log's subject prefix, held to the package's own
@@ -39,7 +40,7 @@ func everyLogPrefix() []string {
 // list the day its constants are, or this fails naming it.
 func TestEveryLogPrefixIsEveryStateLog(t *testing.T) {
 	t.Parallel()
-	values := constStrings(t, ".")
+	values := sourcetree.StringConstants(t, ".")
 	declared := map[string]bool{}
 	for name, wildcard := range values {
 		base, ok := strings.CutSuffix(name, "Wildcard")

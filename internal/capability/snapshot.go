@@ -53,9 +53,9 @@ type Words struct {
 // declares. A level the vendor lists live is named by its id unless the
 // caller hands in what a sync recorded ([RecordedWords]) or an offer read now
 // ([OfferedWords]).
-func WordsOf(kind integration.Kind, lane seataccess.Lane) Words {
+func WordsOf(c *config.Company, kind integration.Kind, lane seataccess.Lane) Words {
 	var w Words
-	w.Levels, _ = seataccess.KnownLevels(kind, lane)
+	w.Levels, _ = seataccess.KnownLevels(c, kind, lane)
 	if v, ok := seataccess.Lookup(kind); ok {
 		if spec, ok := v.Catalog().Lane(lane); ok {
 			w.Permissions = spec.Permissions
@@ -67,8 +67,8 @@ func WordsOf(kind integration.Kind, lane seataccess.Lane) Words {
 // RecordedWords is lane's words with the vendor's own names its last writing
 // sync recorded for the seat's grant ([seataccess.LaneRecord.Words]) ahead of
 // the ones this build fixes: what a turn is told, with no vendor asked.
-func RecordedWords(kind integration.Kind, lane seataccess.Lane, rec *seataccess.GrantWords) Words {
-	w := WordsOf(kind, lane)
+func RecordedWords(c *config.Company, kind integration.Kind, lane seataccess.Lane, rec *seataccess.GrantWords) Words {
+	w := WordsOf(c, kind, lane)
 	if rec != nil {
 		w.Levels = append(slices.Clone(rec.Levels), w.Levels...)
 		w.ScopeNames = maps.Clone(rec.ScopeNames)
@@ -78,8 +78,8 @@ func RecordedWords(kind integration.Kind, lane seataccess.Lane, rec *seataccess.
 
 // OfferedWords is lane's words as an offer read from its vendor names them,
 // ahead of the ones this build fixes.
-func OfferedWords(kind integration.Kind, offer seataccess.Options) Words {
-	w := WordsOf(kind, offer.Lane)
+func OfferedWords(c *config.Company, kind integration.Kind, offer seataccess.Options) Words {
+	w := WordsOf(c, kind, offer.Lane)
 	w.Levels = append(slices.Clone(offer.Levels), w.Levels...)
 	w.ScopeNames = maps.Clone(offer.ScopeNames)
 	if len(offer.Permissions) > 0 {
@@ -172,6 +172,10 @@ type Integration struct {
 	// on is an account still being made, or one turned off at the vendor.
 	On bool `json:"on"`
 
+	// Shared is whether the seat acts there through the company's connection,
+	// with no account of its own.
+	Shared bool `json:"shared"`
+
 	Level     string `json:"level,omitempty"`
 	LevelName string `json:"level_name,omitempty"`
 	LevelNote string `json:"level_note,omitempty"`
@@ -205,6 +209,10 @@ type Integration struct {
 	// Commands is, for SSH, the read commands each host in Scope admits, as
 	// the seat types them ([sshint.ReadCommands]).
 	Commands []HostCommands `json:"commands,omitempty"`
+
+	// GrantTerms is how the seat reads what a connected module grants beside a
+	// level, nil where it grants nothing. The engine knows its own integrations'.
+	GrantTerms *seataccess.GrantTerms `json:"grant_terms,omitempty"`
 
 	// Grants is each permission the seat's credential holds beside its
 	// level, as the last sync read it back, in the vendor's own name with
@@ -246,6 +254,10 @@ type Snapshot struct {
 	Setup        []SetupStep   `json:"setup"`
 	Boxes        []Box         `json:"boxes"`
 
+	// Names is what each connected module among the lanes here is called. The
+	// engine's own integrations are called what they always are.
+	Names map[string]string `json:"names,omitempty"`
+
 	// MCPMore, PoliciesMore and SetupMore are how many entries past the
 	// shown ones each list holds, and the digests are of each whole list,
 	// set only where it is folded. Compact is how far the snapshot was
@@ -269,19 +281,25 @@ func Take(in Input) Snapshot {
 		return s
 	}
 	role := roleOf(c, in.Handle)
-	for _, lane := range seataccess.Lanes() {
+	for _, lane := range seataccess.LanesIn(c) {
 		kind := lane.Kind()
 		if !laneConnected(c, lane) || c.SeatAccessPending(string(kind)) {
 			continue
 		}
-		want, present := seataccess.DesiredOf(role, lane)
+		if !lane.Valid() {
+			if s.Names == nil {
+				s.Names = map[string]string{}
+			}
+			s.Names[string(lane)] = seataccess.LaneNameIn(c, lane)
+		}
+		want, present := seataccess.DesiredOf(c, role, lane)
 		if !present || !want.Enabled {
 			s.NotGranted = append(s.NotGranted, string(lane))
 			continue
 		}
 		words, ok := in.Words[lane]
 		if !ok {
-			words = WordsOf(kind, lane)
+			words = WordsOf(c, kind, lane)
 		}
 		s.Integrations = append(s.Integrations,
 			integrationOf(c, in.Handle, lane, want, in.Observed[lane], words))
@@ -327,6 +345,13 @@ func integrationOf(c *config.Company, handle string, lane seataccess.Lane, want 
 		Kind: string(lane.Kind()), Lane: string(lane), On: have.Exists && have.Enabled,
 		Level: want.Level, Scope: want.Scope,
 		Tool: string(seataccess.ToolStateOf(c, handle, lane, want, have)),
+	}
+	if v, ok := seataccess.VendorOf(c, lane.Kind()); ok {
+		spec, _ := v.Catalog().Lane(lane)
+		out.Shared = spec.EngineHeld
+		if spec.Grants && !lane.Valid() {
+			out.GrantTerms = &spec.GrantTerms
+		}
 	}
 	out.LevelName, out.LevelNote = levelWords(want.Level, words.Levels)
 	if len(words.Permissions) > 0 {
@@ -610,19 +635,25 @@ func (s Snapshot) JSON() []byte {
 // coarsest level ([Snapshot.at]), so a shortened snapshot digests as a whole
 // one does, with the fields [Diff] never compares cleared. The vendor's names
 // for levels, permissions and scope entries, a level's note, an SSH host's
-// read commands, what the GitHub App holds and the integrations not granted
-// are said beside the access and are never a change: one moving tells no
-// change, asks for no review and leaves a pending one as it was measured
-// ([Snapshot.JSON] keeps them, for the turn to say).
+// read commands, what the GitHub App holds, whose account it is, a module's
+// name and the integrations not granted are said beside the access and are
+// never a change: one moving tells no change, asks for no review and leaves a
+// pending one as it was measured ([Snapshot.JSON] keeps them, for the turn to
+// say).
 func (s Snapshot) Digest() string {
 	access := s.at(2)
 	access.NotGranted = []string{}
 	for i := range access.Integrations {
 		in := &access.Integrations[i]
 		in.LevelName, in.LevelNote, in.PermissionNames, in.ScopeLabels = "", "", nil, nil
-		in.Commands, in.AppHolds = nil, nil
+		in.Commands, in.AppHolds, in.Shared = nil, nil, false
 	}
 	return digestOf(access.JSON())
+}
+
+// name is what a lane is called.
+func (s Snapshot) name(lane string) string {
+	return nameOr(s.Names[lane], seataccess.LaneName(seataccess.Lane(lane)))
 }
 
 // Parse reads a snapshot written by [Snapshot.JSON], as a told record holds it.

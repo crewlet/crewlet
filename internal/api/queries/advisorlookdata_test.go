@@ -9,7 +9,6 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor/modelpass"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/coord"
-	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
@@ -52,7 +51,7 @@ func TestALookIsHandedWhatItReads(t *testing.T) {
 func TestALookMayNameTheServersItIsAbout(t *testing.T) {
 	t.Parallel()
 	surface, _ := configSurface(t, companyDoc)
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	for _, node := range []string{"data-1", "data-2"} {
 		presentWith(t, backend, node, coord.NodeStatus{})
 	}

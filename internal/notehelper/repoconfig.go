@@ -35,7 +35,7 @@ type repoConfigArgs struct {
 // repoConfigRoot is one config root the digest covers files under, with how
 // many and their bytes, as the tool takes each of its roots.
 type repoConfigRoot struct {
-	Path  string `json:"path"`
+	Path  string `json:"path" untrusted:"name"`
 	Files int    `json:"files"`
 	Bytes int64  `json:"bytes"`
 }
@@ -93,7 +93,8 @@ func repoConfigOf(dir string, h repoconfig.Harness, gitlet string) (repoConfigAr
 	if err != nil {
 		return repoConfigArgs{}, fmt.Errorf("the checkout at %s: %w", top, err)
 	}
-	files, err := repoconfig.Walk(checkoutFiles(top), h)
+	plugins := pluginsOf(top, h).roots
+	files, err := repoconfig.Walk(checkoutFiles(top), h, plugins...)
 	if err != nil {
 		return repoConfigArgs{}, fmt.Errorf("the checkout at %s: %w", top, err)
 	}
@@ -101,20 +102,21 @@ func repoConfigOf(dir string, h repoconfig.Harness, gitlet string) (repoConfigAr
 		return repoConfigArgs{}, fmt.Errorf("the checkout at %s holds nothing under %s, so none of its %s "+
 			"config loads and there is nothing to trust", top, words.Or(repoconfig.Roots(h)), h)
 	}
-	digest, err := repoconfig.Digest(h, files)
+	digest, err := repoconfig.Digest(h, files, plugins...)
 	if err != nil {
 		return repoConfigArgs{}, fmt.Errorf("the checkout at %s: %w", top, err)
 	}
 	commit, branch := headOf(gitDir)
-	return repoConfigArgs{Repo: repo, Harness: h, Digest: digest, Roots: rootsOf(h, files), Commit: commit,
+	return repoConfigArgs{Repo: repo, Harness: h, Digest: digest, Roots: rootsOf(h, files, plugins), Commit: commit,
 		Branch: branch}, nil
 }
 
-// rootsOf counts files by the root of h's each lies under, in
-// [repoconfig.Roots]' order, a root holding none left out.
-func rootsOf(h repoconfig.Harness, files []repoconfig.File) []repoConfigRoot {
+// rootsOf counts files by the root of h's, or the folder of plugins, each lies
+// under, in [repoconfig.AllRoots]' order, a root holding none left out.
+func rootsOf(h repoconfig.Harness, files []repoconfig.File, plugins []string) []repoConfigRoot {
 	var out []repoConfigRoot
-	for _, root := range repoconfig.Roots(h) {
+	roots, _ := repoconfig.AllRoots(h, plugins...) // the digest took them
+	for _, root := range roots {
 		r := repoConfigRoot{Path: root}
 		for _, f := range files {
 			if f.Path == root || strings.HasPrefix(f.Path, root+"/") {

@@ -99,10 +99,12 @@ var inlinePath = []hop{
 	{from: "Queue.attach", param: "loop", to: "run", at: place{decl: "Queue.attach"}, goroutine: true},
 	{from: "attachment.run", param: "loop", at: place{decl: "attachment.run"}},
 
-	// Each fetch hands what it takes to its take on the goroutine that fetched.
-	{from: "attachment.fetch", param: "take", at: place{decl: "attachment.fetch"}},
+	// Each fetch hands what it takes to its take on the goroutine that fetched,
+	// in the one read they share.
+	{from: "attachment.fetch", param: "take", to: "readFrom", at: place{decl: "attachment.fetch"}},
 	{from: "attachment.fetchLane", param: "take", to: "readNow", at: place{decl: "attachment.fetchLane"}},
-	{from: "attachment.readNow", param: "take", at: place{decl: "attachment.readNow"}},
+	{from: "attachment.readNow", param: "take", to: "readFrom", at: place{decl: "attachment.readNow"}},
+	{from: "attachment.readFrom", param: "take", at: place{decl: "attachment.readFrom"}},
 	{from: "attachment.readmittedOne", param: "take", at: place{decl: "attachment.readmittedOne"}},
 }
 

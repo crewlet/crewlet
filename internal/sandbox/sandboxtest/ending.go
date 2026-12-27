@@ -73,14 +73,15 @@ func testAFinishedRunIsNotRecreatedByALateWrite(t *testing.T, s sandbox.PendingS
 		"AttachSandbox": func() error {
 			return s.AttachSandbox(ctx, "t1", sandbox.BoxRef{SandboxID: "box-1"}, sandbox.Fence{})
 		},
-		"MarkBoxPaused": func() error { return s.MarkBoxPaused(ctx, "t1", base) },
+		"MarkBoxPaused": func() error { return s.MarkBoxPaused(ctx, "t1", launch, base) },
 		"ReleaseBox":    func() error { return s.ReleaseBox(ctx, "t1") },
 		"MarkRoomWait":  func() error { return s.MarkRoomWait(ctx, "t1", base) },
 		"MarkAwaiting": func() error {
 			return s.MarkAwaiting(ctx, "t1", sandbox.Clarification{AskedAt: time.Now().UTC()})
 		},
 		"MarkSuspended": func() error {
-			_, err := s.MarkSuspended(ctx, "t1", suspension())
+			_, err := s.MarkSuspended(ctx, "t1", sandbox.Suspension{Launch: launch,
+				State: json.RawMessage(suspendedState)})
 			return err
 		},
 		"ClaimOwnership": func() error {
@@ -296,7 +297,8 @@ func testADecidedRunTakesNoOtherWrite(t *testing.T, s sandbox.PendingStore) {
 		// two — and its turn reports itself stopped rather than as a
 		// suspension that failed.
 		"MarkSuspended": func() error {
-			_, err := s.MarkSuspended(ctx, "t1", suspension())
+			_, err := s.MarkSuspended(ctx, "t1", sandbox.Suspension{Launch: launch,
+				State: json.RawMessage(suspendedState), Iteration: parkedIteration})
 			return err
 		},
 	}
@@ -414,7 +416,7 @@ func testABoxDoneWithIsRecordedOnceAsAStepOfItsEnding(t *testing.T, s sandbox.Pe
 	ctx := t.Context()
 	mark := func(turn, ending string) bool {
 		t.Helper()
-		marked, err := s.MarkBoxDone(ctx, turn, ending)
+		marked, err := s.MarkBoxDone(ctx, turn, ending, "node-a")
 		if err != nil {
 			t.Fatalf("MarkBoxDone(%s) = %v", turn, err)
 		}
@@ -428,8 +430,8 @@ func testABoxDoneWithIsRecordedOnceAsAStepOfItsEnding(t *testing.T, s sandbox.Pe
 	if mark("t1", "another-ending") || mustGet(t, s, "t1").BoxDone {
 		t.Error("another ending's mark was recorded")
 	}
-	if !mark("t1", ending) || !mustGet(t, s, "t1").BoxDone {
-		t.Fatal("the ending's mark was not recorded")
+	if !mark("t1", ending) || !mustGet(t, s, "t1").BoxDone || mustGet(t, s, "t1").BoxKeptOn != "node-a" {
+		t.Fatal("the ending's mark was not recorded with the node that keeps the box")
 	}
 	if mark("t1", ending) {
 		t.Error("the mark was recorded twice")
@@ -446,6 +448,60 @@ func testABoxDoneWithIsRecordedOnceAsAStepOfItsEnding(t *testing.T, s sandbox.Pe
 	}
 	if mark("t-gone", ending) {
 		t.Error("a run that is gone was recorded")
+	}
+}
+
+// WHO KEEPS A RUN'S BOX IS ITS HOST'S TO SAY, for the ending decided and until the box is done with:
+// each time as of then on the store's clock, and by the process that says so now.
+func testABoxsKeeperIsItsHostsProcess(t *testing.T, s sandbox.PendingStore) {
+	ctx := t.Context()
+	says := func(turn, ending, node, boot string) bool {
+		t.Helper()
+		marked, err := s.MarkBoxKeeper(ctx, turn, ending, node, boot)
+		if err != nil {
+			t.Fatalf("MarkBoxKeeper(%s) = %v", turn, err)
+		}
+		return marked
+	}
+	launched := run("t1")
+	launched.LaunchNode = "node-a"
+	mustLaunched(t, s, launched)
+	if says("t1", "", "node-a", "node-a:1") {
+		t.Error("a live run's box was given a keeper, with no ending to keep it")
+	}
+	ending := decide(t, s, "t1", everyJob(sandbox.Fence{}, sandbox.Active)).Ending.ID
+	if says("t1", "another-ending", "node-a", "node-a:1") {
+		t.Error("another ending's keeper was recorded")
+	}
+	if says("t1", ending, "node-b", "node-b:1") {
+		t.Error("a node the box is not on was recorded as its keeper")
+	}
+	if !says("t1", ending, "node-a", "node-a:1") {
+		t.Fatal("the host's process was not recorded")
+	}
+	first := mustGet(t, s, "t1").BoxKeeper
+	if first == nil || first.Boot != "node-a:1" || first.At.IsZero() {
+		t.Fatalf("the row's keeper is %+v, want node-a:1 as of a time", first)
+	}
+	says("t1", ending, "node-a", "node-a:2")
+	if next := mustGet(t, s, "t1").BoxKeeper; next.Boot != "node-a:2" || next.At.Before(first.At) {
+		t.Errorf("said again, the row's keeper is %+v after %+v, want node-a:2 as of no earlier", next, first)
+	}
+	held := mustGet(t, s, "t1").BoxKeeper.At
+	if _, ok, err := s.OweEnd(ctx, "t1", json.RawMessage(`{"outcome":"done"}`), sandbox.EndFacts{}); err != nil || !ok {
+		t.Fatalf("OweEnd = %v, %v", ok, err)
+	}
+	if now := mustGet(t, s, "t1").BoxKeeper.At; !now.Shown().Equal(held.Shown()) {
+		t.Errorf("another write of the row dated its keeper %v, want %v", now, held)
+	}
+	if marked, err := s.MarkBoxDone(ctx, "t1", ending, ""); err != nil || !marked {
+		t.Fatalf("MarkBoxDone = %v, %v", marked, err)
+	}
+	if says("t1", ending, "node-a", "node-a:3") || mustGet(t, s, "t1").BoxKeeper.Boot != "node-a:2" {
+		t.Error("a box done with was given a keeper")
+	}
+	if says("t-gone", ending, "node-a", "node-a:1") {
+		t.Error("a run that is gone was given a keeper")
 	}
 }
 
@@ -525,7 +581,7 @@ func testAReleaseCountsAFailedResumeOntoTheJob(t *testing.T, s sandbox.PendingSt
 	mustLaunched(t, s, run("t1"))
 	for i, at := range []time.Time{base, base.Add(20 * time.Minute)} {
 		release := releaseOf(mustClaim(t, s, "t1"))
-		release.Collected, release.ResumeFailedAt = true, at
+		release.Collected, release.ResumeFailedAt, release.ResumeBackedOff = true, at, true
 		if released, err := s.ReleaseClaim(ctx, "t1", release); err != nil || !released {
 			t.Fatalf("release t1 failed resume %d = %v, %v", i+1, released, err)
 		}
@@ -535,16 +591,27 @@ func testAReleaseCountsAFailedResumeOntoTheJob(t *testing.T, s sandbox.PendingSt
 		t.Fatalf("the job counts %d failed resumes since %v, want 2 since %v",
 			got.Launch.ResumeFailures, got.Launch.ResumeFailingSince, base)
 	}
+	// A FAILURE OF THE NODE'S waits before the next attempt and is not dated.
+	uncounted := releaseOf(mustClaim(t, s, "t1"))
+	uncounted.Collected, uncounted.ResumeBackedOff = true, true
+	if released, err := s.ReleaseClaim(ctx, "t1", uncounted); err != nil || !released {
+		t.Fatalf("release t1 backed off = %v, %v", released, err)
+	}
+	if got := mustGet(t, s, "t1"); got.Launch.ResumeBackoffs != 3 || got.Launch.ResumeFailures != 2 {
+		t.Fatalf("the job counts %d waits and %d failures, want 3 and 2", got.Launch.ResumeBackoffs,
+			got.Launch.ResumeFailures)
+	}
 	held := releaseOf(mustClaim(t, s, "t1"))
 	held.Collected, held.Hold = true, &sandbox.Refusal{Condition: "provider", Until: fleetAt(base).DeadlineIn(time.Hour)}
 	if released, err := s.ReleaseClaim(ctx, "t1", held); err != nil || !released {
 		t.Fatalf("release t1 held = %v, %v", released, err)
 	}
-	if got := mustGet(t, s, "t1"); got.Launch.ResumeFailures != 2 {
-		t.Fatalf("a held resume moved the failed count to %d, want 2", got.Launch.ResumeFailures)
+	if got := mustGet(t, s, "t1"); got.Launch.ResumeFailures != 2 || got.Launch.ResumeBackoffs != 3 {
+		t.Fatalf("a held resume moved the counts to %d failures and %d waits, want 2 and 3",
+			got.Launch.ResumeFailures, got.Launch.ResumeBackoffs)
 	}
 	mustLaunched(t, s, run("t1"))
-	if got := mustGet(t, s, "t1"); got.Launch.ResumeFailures != 0 ||
+	if got := mustGet(t, s, "t1"); got.Launch.ResumeFailures != 0 || got.Launch.ResumeBackoffs != 0 ||
 		!got.Launch.ResumeFailingSince.IsZero() {
 		t.Fatal("a relaunch's job inherited the failed resumes of the job before it")
 	}

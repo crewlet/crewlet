@@ -540,7 +540,7 @@ func TestAFailedLaunchsEndingReportsTheNotesItsWriteHeld(t *testing.T) {
 // waiting and nothing its job ran with. Reported again, one note would read
 // `delivered` and then `expired`.
 //
-// Mutation: read the job's start off the row's command (briefNeverRan), or
+// Mutation: read the job's start off the row's command (BriefNeverRan), or
 // clear it with the box, and the ending hands over the brief's note.
 func TestAParkedRunsEndingNeverExpiresTheNotesItsJobsBriefCarried(t *testing.T) {
 	t.Parallel()

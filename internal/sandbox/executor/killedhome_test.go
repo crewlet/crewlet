@@ -85,8 +85,8 @@ func TestAKilledRunsEntriesLeaveTheHomeAtAnotherHarnesssStart(t *testing.T) {
 		_, box := standInBox(t, executor.NewMuse(), map[string]string{"muse": museLoadsStandIn})
 		p := executor.PathsFor(box)
 		const own = `{"schema_version":1,"mcpServers":{"home":{"command":"home-server"}}}`
-		plantFile(t, p.MuseHeldSettings(), own)
-		plantFile(t, p.MuseSettings(), `{"schema_version":1,"mcpServers":{"home":{"command":"home-server"},`+
+		plantFile(t, p.MuseSettings(), own)
+		executor.KilledHold(t, p, p.MuseSettings(), p.MuseHeldSettings(), `{"schema_version":1,"mcpServers":{"home":{"command":"home-server"},`+
 			`"crewlet-0ld000":{"type":"http","url":"http://e/mcp/`+token+`"}}}`)
 		next(t, box)
 		if got := boxFile(t, box, p.MuseSettings()); got != own {

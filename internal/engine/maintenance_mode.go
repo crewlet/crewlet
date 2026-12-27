@@ -20,8 +20,8 @@ import (
 // byte ceiling can change with nothing publishing: the exclusion is structural,
 // not observed (package doc, "Maintenance mode"). This file owns the two boot
 // halves: a normal-mode node admits itself, then re-reads the operation and
-// refuses if one is open ([Engine.admit]); a maintenance-mode node retires its
-// previous process's stale admission ([Engine.supersede]) and acknowledges
+// refuses if one is open ([Engine.admit]); a maintenance-mode node retires the
+// admission of a process before it that ended ([Engine.supersede]) and acknowledges
 // ([Engine.acknowledge]). It keeps its presence lease, and withholds seats
 // ([Engine.seatsAdmitted]), writers ([Engine.writers]), the object collector
 // ([Engine.startNativeCollector]) and every appending read
@@ -62,7 +62,12 @@ func NotPublishing(gesture string, mode statelog.MaintenanceMode) error {
 // ([Engine.supersede]) and acknowledges ([Engine.acknowledge]). The boot's one
 // call, so no maintenance boot can skip the retirement.
 func (e *Engine) handshake(ctx context.Context, streams []string) error {
-	e.supersede(ctx)
+	// A boot in service reads nothing for a rare key: a data node's own admission
+	// replaces it, and a node without data looks once it has booted.
+	e.leftAdmission = !e.profile.HoldsData()
+	if !e.Mode().Publishes() {
+		e.leftAdmission = e.supersede(ctx)
+	}
 	if err := e.admit(ctx, streams); err != nil {
 		return err
 	}
@@ -70,81 +75,72 @@ func (e *Engine) handshake(ctx context.Context, streams []string) error {
 	return nil
 }
 
-// supersede withdraws the admission this node's id holds under another
-// incarnation once that process holds no presence lease ([Engine.presenceHolders]):
-// a crash never ran [Engine.withdraw], and an admission has no age. A new
-// incarnation alone is no proof, since a duplicate process under a live node's
-// id boots the same way; one that crashed within its lease TTL is left for the
-// window to retire ([Engine.judgeAdmissions]). Maintenance modes only, the
-// boot a window needs it gone by: in service a data node's admission replaces
-// the key ([Engine.admit]), and a node without data blocks nobody until then.
-// The withdrawal is conditional on the incarnation read, never a newer claim.
-// A failure, or an unreadable presence, is logged and the boot goes on: the
-// claim stands in the window's way by name, and refusing would cost the window
-// a participant.
-func (e *Engine) supersede(ctx context.Context) {
-	if e.backends == nil || e.backends.Fleet == nil || e.Mode().Publishes() {
-		return
+// supersede withdraws the admission that another process of this node left: a
+// crash never ran [Engine.withdraw], and an admission has no age. Only once neither
+// the node's presence nor the record of the nodes away says that this process runs
+// ([whereabouts.lives]). It reports whether one may be left.
+//
+// ONLY A LATER PROCESS OF THE SAME NODE DOES THIS: nobody else can tell which of
+// the two is the later ([Engine.judgeAdmissions]). Being later is no proof that the
+// one before ended, since a second process under a live node's id boots the same
+// way, so what a boot leaves is looked at again ([Engine.goOnSuperseding]).
+// Conditional on the process read, never a newer claim. One that can't be read or
+// withdrawn stands in a window's way by name: refusing the boot would cost a participant.
+func (e *Engine) supersede(ctx context.Context) (left bool) {
+	if e.backends == nil || e.backends.Fleet == nil {
+		return false
 	}
 	held, found, err := heldAdmission(ctx, e.backends.Fleet, e.id)
 	if err == nil && (!found || held.Incarnation == e.incarnation) {
-		return
+		return false
 	}
-	var owners map[string]string
+	var at whereabouts
 	if err == nil {
-		owners, err = e.presenceHolders(ctx)
+		at, err = e.whereIs(ctx, e.id)
 	}
-	if err == nil && owners[e.id] == held.Incarnation {
+	if err == nil && at.lives(held.Incarnation) {
 		log.WarnContext(ctx, "admission_not_superseded", "node", e.id,
 			"previous", held.Incarnation, "mode", e.Mode(),
-			"detail", "the process this node's admission names still holds the "+
-				"node's presence, so it may still be running and publishing; "+
-				"the admission stays until a capacity window sees this process "+
-				"hold the presence in its place, or an operator excludes the "+
-				"node")
-		return
+			"detail", "the process this node's admission names may still be running "+
+				"and publishing, so the admission stays and a capacity window sends "+
+				"nothing; this process looks again, and withdraws it once that one is gone")
+		return true
 	}
 	if err == nil {
 		err = e.backends.Fleet.ForgetAdmission(ctx, e.id, held.Incarnation)
 	}
 	if err != nil {
-		log.WarnContext(ctx, "admission_not_superseded", "node", e.id,
-			"previous", held.Incarnation, "err", err,
-			"detail", "an admission a previous process of this node left may "+
-				"still stand, and a capacity window sees it as a possible "+
-				"publisher until this node restarts again or an operator "+
-				"excludes it")
-		return
+		if ctx.Err() == nil {
+			log.WarnContext(ctx, "admission_not_superseded", "node", e.id,
+				"previous", held.Incarnation, "err", err,
+				"detail", "an admission a previous process of this node left may "+
+					"still stand, and a capacity window sends nothing while it does; "+
+					"this process looks again")
+		}
+		return true
 	}
 	log.InfoContext(ctx, "admission_superseded", "node", e.id,
 		"previous", held.Incarnation, "admitted_at", held.At, "mode", e.Mode(),
-		"detail", "a previous process of this node stopped without withdrawing "+
-			"its admission and no longer holds the node's presence; this "+
-			"process withdraws it, so it no longer stands in a capacity "+
-			"window's way")
+		"detail", "a previous process of this node ended without withdrawing "+
+			"its admission; this process withdraws it, so it no longer stands in "+
+			"a capacity window's way")
+	return false
 }
 
-// presenceHolders maps each node's id to the incarnation holding its presence
-// lease now (the seat host takes it under [Engine.incarnation]); an absent node
-// holds none. It is the evidence an admission is judged by, since a running
-// process renews its presence in every mode. Unreadable is an error, never an
-// empty fleet, which would read as every admission's process gone. With no
-// lease store (a test engine with a fleet register alone) nobody is present.
-func (e *Engine) presenceHolders(ctx context.Context) (map[string]string, error) {
-	owners := map[string]string{}
-	if e.backends.Coord == nil {
-		return owners, nil
+// goOnSuperseding looks again for the admission that this node's boot may have left,
+// until none is. As often as a lease is renewed: that of a process that crashed stands
+// for the rest of its term.
+func (e *Engine) goOnSuperseding(ctx context.Context) {
+	if e.leftAdmission {
+		e.superseding = startRetry(ctx, e.LeaseTTL()/3, e.supersede)
 	}
-	held, err := e.backends.Coord.ListLive(ctx, coord.ClassNode)
-	if err != nil {
-		return nil, err
+}
+
+// stopSuperseding ends that.
+func (e *Engine) stopSuperseding() {
+	if e.superseding != nil {
+		e.superseding.stop()
 	}
-	for _, lease := range held {
-		if node, ok := coord.NodeID(lease.Resource); ok {
-			owners[node] = lease.Owner
-		}
-	}
-	return owners, nil
 }
 
 // heldAdmission is the admission a node holds, or none. Unreadable is an

@@ -48,6 +48,7 @@ import type {
   OrgProjection,
   ExecutorEntry,
 } from "~/protocol/index.ts";
+import type { ModuleRow } from "~/contract/modules.ts";
 import { wholeReferenceName } from "~/lib/references.ts";
 import { activityOf, type SeatBadge } from "~/lib/seats.ts";
 import { lookOf, type AgentAvatar } from "~/lib/avatar.ts";
@@ -253,10 +254,10 @@ export const TOOL_NAMES: Readonly<Record<Tool, string>> = {
  * is present.
  *
  * PRESENCE, NOT `enabled`, which is the reading the builder's operations use
- * too (`model/operations.ts` refuses a GitLab access level or a Datadog
- * fallback without the block and never creates one). A block with `enabled`
- * off is still the company's settings for that tool, and a seat's field under
- * it is what applies when the tool is switched on. A field for a tool with no
+ * too (`model/operations.ts` refuses a Datadog fallback without the block and
+ * never creates one). A block with `enabled` off is still the company's
+ * settings for that tool, and a seat's field under it is what applies when the
+ * tool is switched on. A field for a tool with no
  * block at all would read as a working setting and do nothing, so the editor
  * says the tool is not connected instead of offering it.
  */
@@ -295,28 +296,33 @@ export function readsCodeAccess(company: CompanyDocument): boolean {
   return getPath(company, ["code", "backend"]) === "gitlet";
 }
 
-/** Whether GitLab provisioning is connected: the block per-seat access levels live in. */
+/** Whether GitLab provisioning is connected: what makes each agent's account. */
 export function hasGitLabProvisioning(company: CompanyDocument): boolean {
   return isRecord(getPath(company, ["integrations", "gitlab", "provisioning"]));
 }
 
-/** The company-wide GitLab access level a seat without its own override receives. */
-export function defaultGitLabAccessLevel(company: CompanyDocument): string {
-  const level = getPath(company, ["integrations", "gitlab", "provisioning", "access_level"]);
-  return typeof level === "string" && level !== "" ? level : "developer";
-}
+/** GitLab's own roles, by the number a seat's `access_level` holds (`config.GitLabRoles`). */
+export const GITLAB_ROLES: Readonly<Record<number, string>> = {
+  10: "Guest",
+  15: "Planner",
+  20: "Reporter",
+  30: "Developer",
+  40: "Maintainer",
+  50: "Owner",
+};
 
-/** The seat's own GitLab access level override, when it has one. */
-export function gitLabAccessLevel(company: CompanyDocument, handle: string | undefined): string {
-  if (handle === undefined) return "";
-  const level = getPath(company, [
-    "integrations",
-    "gitlab",
-    "provisioning",
-    "access_levels",
-    handle,
-  ]);
-  return typeof level === "string" ? level : "";
+/**
+ * What an agent may do at GitLab, from its own `integrations.gitlab`. There is
+ * no company default: an agent that is not on has no access, whatever role its
+ * block keeps for when it is turned on.
+ */
+export function gitLabAccess(data: ConfigRole): string {
+  const block = getPath(data, ["integrations", "gitlab"]);
+  if (!isRecord(block) || block.enabled !== true) return "No access";
+  const { access_level: level, member_role_id: custom } = block;
+  if (typeof level === "number" && level !== 0) return GITLAB_ROLES[level] ?? `Role ${level}`;
+  if (typeof custom === "number" && custom !== 0) return `Custom role ${custom}`;
+  return "On, with no role chosen";
 }
 
 // ---------------------------------------------------------------------------
@@ -511,6 +517,48 @@ export function vendorIdentities(state: BuilderState, seat: DraftSeat): string[]
     out.push("its Google Cloud service account");
   }
   return out;
+}
+
+/** What a seat has at the installed modules it is on at. */
+export interface ModuleAccounts {
+  /** What a person made there, and so only a person deletes. */
+  left: string[];
+  /** Where a program made the account and turns it off with the seat. */
+  turnedOff: string[];
+}
+
+/**
+ * A seat's accounts at installed modules, the built-in apps' being
+ * [vendorIdentities]'s. `installed` is undefined where the list of modules was
+ * not read, and an account is then named with nothing claimed: a module whose
+ * agents use the company's own credential gives them none.
+ */
+export function moduleAccounts(
+  state: BuilderState,
+  seat: DraftSeat,
+  installed: readonly Pick<ModuleRow, "name" | "title" | "asks">[] | undefined,
+): ModuleAccounts {
+  const out: ModuleAccounts = { left: [], turnedOff: [] };
+  for (const { name, module } of moduleConnections(state.draft.company)) {
+    if (getPath(seat.data, ["integrations", name, "enabled"]) !== true) continue;
+    const row = installed?.find((m) => m.name === module);
+    const where = row ? (name === module ? row.title : `${row.title} (${name})`) : name;
+    if (!row) out.left.push(`its account at ${where}, if it has one`);
+    else if (row.asks.accounts) out.turnedOff.push(where);
+    else if (row.asks.secrets.some((s) => s.agents)) out.left.push(`its account at ${where}`);
+  }
+  return out;
+}
+
+/** The company's connections to installed modules, each naming its own or bearing its name. */
+export function moduleConnections(company: CompanyDocument): { name: string; module: string }[] {
+  const modules = getPath(company, ["modules"]);
+  if (!isRecord(modules)) return [];
+  return Object.entries(company.integrations ?? {}).flatMap(([name, block]) => {
+    const named = getPath(block, ["module"]);
+    const module = typeof named === "string" && named !== "" ? named : name;
+    return Object.hasOwn(modules, module) ? [{ name, module }] : [];
+  });
 }
 
 // ---------------------------------------------------------------------------

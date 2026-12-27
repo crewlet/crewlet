@@ -28,8 +28,8 @@ var datadogOffer = seataccess.Options{Lane: seataccess.LaneDatadog, Live: true,
 // lane, and a case here fails.
 func TestAStepUpFailsClosedOnAnUnreadOffer(t *testing.T) {
 	t.Parallel()
-	unread := seataccess.UnreadOffers(integration.KindDatadog, false)[seataccess.LaneDatadog]
-	external := seataccess.UnreadOffers(integration.KindDatadog, true)[seataccess.LaneDatadog]
+	unread := seataccess.UnreadOffers(nil, integration.KindDatadog, false)[seataccess.LaneDatadog]
+	external := seataccess.UnreadOffers(nil, integration.KindDatadog, true)[seataccess.LaneDatadog]
 	on := func(level string) seataccess.Desired {
 		return seataccess.Desired{Enabled: true, Level: level}
 	}
@@ -99,6 +99,34 @@ func TestAWriteRaisesOnlyWhereASeatMovesUp(t *testing.T) {
 	if got := seataccess.RaisesBetween(admin, datadogSeats("role-admin", true), false, offers); len(got) != 0 ||
 		reads != 0 {
 		t.Errorf("an unchanged seat = %+v after %d vendor reads, want none and none", got, reads)
+	}
+}
+
+// LOWERING IS NEVER A RAISE, even to a role that administers and even where no
+// offer could be read, so a unit's lead may always lower an agent.
+// Mutation: judge a lowered level by the vendor's offer alone, and both fail.
+func TestLoweringAnAgentIsNoRaiseWhateverTheOffer(t *testing.T) {
+	t.Parallel()
+	at := func(level int) *config.Company {
+		on := true
+		return &config.Company{
+			Integrations: config.Integrations{GitLab: &config.GitLab{Enabled: true,
+				Provisioning: &config.GitLabProvisioning{Group: "acme"}}},
+			Roles: []config.Role{{Name: "SRE", Handle: "sre", Integrations: config.RoleIntegrations{
+				GitLab: &config.RoleGitLab{Enabled: &on, AccessLevel: level}}}},
+		}
+	}
+	unread := func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
+		return seataccess.UnreadOffers(nil, kind, false)
+	}
+	for _, to := range []int{config.GitLabRoleMaintainer, config.GitLabRoleReporter} {
+		if got := seataccess.RaisesBetween(at(config.GitLabRoleOwner), at(to), false, unread); len(got) != 0 {
+			t.Errorf("Owner to %d = %+v, want no raise", to, got)
+		}
+	}
+	if got := seataccess.RaisesBetween(at(config.GitLabRoleReporter), at(config.GitLabRoleMaintainer),
+		false, unread); len(got) != 1 {
+		t.Errorf("Reporter to Maintainer = %+v, want one raise", got)
 	}
 }
 

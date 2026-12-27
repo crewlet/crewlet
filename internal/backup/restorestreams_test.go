@@ -109,22 +109,13 @@ func (b soloBroker) stop() {
 // appends, and answers the broker's acknowledgement.
 func publishOp(ctx context.Context, t *testing.T, conn *nats.Conn, id string) *jetstream.PubAck {
 	t.Helper()
-	ack, err := client(t, conn).PublishMsg(ctx, &nats.Msg{
+	ack, err := backup.SetupClient(t, conn).PublishMsg(ctx, &nats.Msg{
 		Subject: "crewlet.probe.log.a", Data: []byte("operation " + id),
 	}, jetstream.WithMsgID(id))
 	if err != nil {
 		t.Fatalf("publish operation %s: %v", id, err)
 	}
 	return ack
-}
-
-func client(t *testing.T, conn *nats.Conn) jetstream.JetStream {
-	t.Helper()
-	js, err := jsapi.Embedded().Client(conn)
-	if err != nil {
-		t.Fatalf("jetstream: %v", err)
-	}
-	return js
 }
 
 // source is what the restore has to bring back: a log of a thousand records
@@ -137,7 +128,7 @@ func client(t *testing.T, conn *nats.Conn) jetstream.JetStream {
 func source(t *testing.T, conn *nats.Conn) uint64 {
 	t.Helper()
 	ctx := t.Context()
-	js := client(t, conn)
+	js := backup.SetupClient(t, conn)
 	if _, err := js.CreateStream(ctx, jetstream.StreamConfig{
 		Name:       logStream,
 		Subjects:   []string{"crewlet.probe.log.>"},
@@ -222,7 +213,7 @@ func backUp(t *testing.T, conn *nats.Conn) (string, backup.Manifest) {
 
 func snapshotted(ctx context.Context, t *testing.T, conn *nats.Conn, name string) *jetstream.StreamInfo {
 	t.Helper()
-	s, err := client(t, conn).Stream(ctx, name)
+	s, err := backup.SetupClient(t, conn).Stream(ctx, name)
 	if err != nil {
 		t.Fatalf("read %s: %v", name, err)
 	}
@@ -275,7 +266,7 @@ func TestARestoredStreamHoldsWhatWasSnapshotted(t *testing.T) {
 			"%v — every node restored from this backup would refuse its own log as recreated",
 			restoredAt, original)
 	}
-	sameRecords(ctx, t, client(t, src), client(t, dst), before.State.LastSeq)
+	sameRecords(ctx, t, backup.SetupClient(t, src), backup.SetupClient(t, dst), before.State.LastSeq)
 
 	// THE DUPLICATE WINDOW IS REBUILT AT THE RESTORE: an operation the
 	// restored log holds, repeated before its broker has started again,
@@ -318,7 +309,7 @@ func TestARestoredStreamHoldsWhatWasSnapshotted(t *testing.T) {
 			"the snapshotted one at %v", again, err, original)
 	}
 
-	reader, err := client(t, dst).Consumer(ctx, logStream, "reader")
+	reader, err := backup.SetupClient(t, dst).Consumer(ctx, logStream, "reader")
 	if err != nil {
 		t.Fatalf("the restored log has no reader: %v", err)
 	}
@@ -327,7 +318,7 @@ func TestARestoredStreamHoldsWhatWasSnapshotted(t *testing.T) {
 			"mailbox would deliver what it had already handed over", got, consumed)
 	}
 
-	kv, err := client(t, dst).KeyValue(ctx, probeBucket)
+	kv, err := backup.SetupClient(t, dst).KeyValue(ctx, probeBucket)
 	if err != nil {
 		t.Fatalf("the restored broker has no bucket: %v", err)
 	}
@@ -438,7 +429,7 @@ func TestARestoreRefusesWhatItCannotRestoreWhole(t *testing.T) {
 			t.Fatalf("a restore of a snapshot changed since it was verified = %v, want "+
 				"ErrUnverified naming %s", err, logStream)
 		}
-		if _, err := client(t, dst).Stream(ctx, logStream); !errors.Is(err, jetstream.ErrStreamNotFound) {
+		if _, err := backup.SetupClient(t, dst).Stream(ctx, logStream); !errors.Is(err, jetstream.ErrStreamNotFound) {
 			t.Fatalf("the broker kept the changed snapshot's stream: %v", err)
 		}
 	})

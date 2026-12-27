@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // A note on a run's record, as this node opens it. Every case here is about what
@@ -64,7 +65,8 @@ func workingRunOn(t *testing.T, store sandbox.PendingStore, runs *runSteers, tur
 		t.Fatalf("BeginLaunch: %v", err)
 	}
 	suspended, err := store.MarkSuspended(t.Context(), turnID,
-		sandbox.Suspension{State: json.RawMessage(`{"version":4}`), Iteration: 1})
+		sandbox.Suspension{Launch: sandboxtest.JobOf(t, store, turnID),
+			State: json.RawMessage(`{"version":4}`), Iteration: 1})
 	if err != nil || !suspended {
 		t.Fatalf("MarkSuspended = %v, %v", suspended, err)
 	}

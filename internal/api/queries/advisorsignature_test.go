@@ -12,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
-	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/issuereport"
@@ -143,7 +142,7 @@ func TestAnErrorThatComesBackMovesTheAdvisorsSignature(t *testing.T) {
 		for _, name := range names {
 			errs = append(errs, coord.NodeError{Name: name, Lines: lines, Recurring: recurring})
 		}
-		backend := coordmemory.New()
+		backend := queries.StillLeases()
 		logOn(t, backend, "node-a", quietAlarms, errs...)
 		return sign(backend)
 	}
@@ -157,12 +156,12 @@ func TestAnErrorThatComesBackMovesTheAdvisorsSignature(t *testing.T) {
 	if signed(7, true, "aa", "bb") != signed(7, true, "bb", "aa") {
 		t.Error("the same errors in another order are signed as others")
 	}
-	silent := coordmemory.New()
+	silent := queries.StillLeases()
 	presentWith(t, silent, "node-a", quietAlarms)
 	if sign(silent) == quiet {
 		t.Error("a node that has not said what it logged is signed as one that logged nothing")
 	}
-	s := errorSources(coordmemory.New())
+	s := errorSources(queries.StillLeases())
 	s.Config, s.NodeStatuses = surface, unreadableRecords{}
 	if sig, err := s.AdvisorSignature(t.Context()); err == nil {
 		t.Errorf("a fleet that could not be read signed %q", sig)
@@ -183,10 +182,10 @@ func TestAnAlarmThatStaysMovesTheAdvisorsSignature(t *testing.T) {
 	surface, _ := configSurface(t, companyDoc)
 	since := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	const low = string(statelog.KindVolumeLow)
-	var entries []statelog.EntryRun
+	var runs coord.AlarmRuns
 	signed := func(status *coord.NodeStatus, logged ...string) duty.Signature {
 		t.Helper()
-		backend := coordmemory.New()
+		backend := queries.StillLeases()
 		var meta map[string]any
 		if status != nil {
 			status.AlarmsEvaluated = true
@@ -205,18 +204,22 @@ func TestAnAlarmThatStaysMovesTheAdvisorsSignature(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := errorSources(backend)
-		s.Config, s.AlarmEntries = surface, func() ([]statelog.EntryRun, bool) { return entries, true }
+		s.Config, s.AlarmRuns = surface, func() *coord.AlarmRuns { return &runs }
 		sig, err := s.AdvisorSignature(t.Context())
 		if err != nil {
 			t.Fatalf("signature: %v", err)
 		}
 		return sig
 	}
+	about := func(kind statelog.Kind, name string, stands, settled bool) duty.Signature {
+		t.Helper()
+		runs.Runs = []coord.AlarmRun{{Kind: string(kind), Entry: name, Since: since, Stands: stands, Settled: settled}}
+		defer func() { runs.Runs = nil }()
+		return signed(&coord.NodeStatus{})
+	}
 	server := func(name string, stands, settled bool) duty.Signature {
 		t.Helper()
-		entries = []statelog.EntryRun{{Kind: statelog.KindMCPServerFailing, Entry: name, Stands: stands, Settled: settled}}
-		defer func() { entries = nil }()
-		return signed(&coord.NodeStatus{})
+		return about(statelog.KindMCPServerFailing, name, stands, settled)
 	}
 	marked := func(kind string, at time.Time, settled bool) *coord.NodeStatus {
 		return &coord.NodeStatus{Alarms: []coord.AlarmMark{{Kind: kind, Since: at, Settled: settled}}}
@@ -235,7 +238,7 @@ func TestAnAlarmThatStaysMovesTheAdvisorsSignature(t *testing.T) {
 		"one raised at another time":        {signed(marked(low, since.Add(time.Hour), true)), stays},
 		"one that has just cleared":         {signed(cleared(true)), stays},
 		"one that is over":                  {signed(cleared(false)), quiet},
-		"a model's":                         {signed(marked(string(statelog.KindLLMLimit), since, true)), quiet},
+		"a spent plan":                      {about(statelog.KindLLMLimit, "claude", true, true), quiet},
 		"an error it explains":              {signed(marked(low, since, true), "backup_failed"), stays},
 		"an error it explained till lately": {signed(cleared(false), "backup_failed"), quiet},
 		"a tool server's that may not stay": {server("linear", true, false), quiet},

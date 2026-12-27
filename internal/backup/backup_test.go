@@ -81,10 +81,7 @@ func natsBroker(t *testing.T, domain string) (*server.Server, *nats.Conn) {
 // seedStream creates a stream and publishes messages into it.
 func seedStream(t *testing.T, nc *nats.Conn, name, subject string, messages int) {
 	t.Helper()
-	js, err := jetstream.New(nc)
-	if err != nil {
-		t.Fatalf("jetstream: %v", err)
-	}
+	js := backup.SetupClient(t, nc)
 	if _, err := js.CreateOrUpdateStream(t.Context(), jetstream.StreamConfig{
 		Name:     name,
 		Subjects: []string{subject},
@@ -102,10 +99,7 @@ func seedStream(t *testing.T, nc *nats.Conn, name, subject string, messages int)
 // seedBucket creates a coordination-shaped KV bucket with a value in it.
 func seedBucket(t *testing.T, nc *nats.Conn, bucket, key, value string) {
 	t.Helper()
-	js, err := jetstream.New(nc)
-	if err != nil {
-		t.Fatalf("jetstream: %v", err)
-	}
+	js := backup.SetupClient(t, nc)
 	kv, err := js.CreateOrUpdateKeyValue(t.Context(), jetstream.KeyValueConfig{Bucket: bucket})
 	if err != nil {
 		t.Fatalf("create bucket %s: %v", bucket, err)

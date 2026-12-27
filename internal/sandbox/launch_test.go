@@ -371,7 +371,7 @@ func TestARunIsToldWhatEachServerInItsBoxIsFor(t *testing.T) {
 	}
 	system := started[0].System
 	lines := strings.Split(system, "\n")
-	named := slices.Index(lines, "You also have these MCP tool servers connected: crewlet, handbook, jira, linear.")
+	named := slices.Index(lines, "MCP servers connected: crewlet, handbook, jira, linear.")
 	said := slices.Index(lines, "`jira`: Tracks the team's issues and sprints")
 	switch {
 	case named < 0:
@@ -516,23 +516,36 @@ func TestARunIsToldHowToAskAPersonForTheToolsItIsListed(t *testing.T) {
 // them, and a run whose box never asks reads no word of a tool it lacks
 // (ADR-0214).
 //
+// It says what its harness does to a shell left running ([ShellLimiter]), which
+// the job's opening is told too.
+//
 // Mutation: write it for the request's servers alone, or whatever the run is
-// listed, and this goes red.
+// listed, or leave the harness's limit out of either, and this goes red.
 func TestARunIsToldOfTheWorkItLeavesRunningOnlyWhereItIsListedTheChoice(t *testing.T) {
 	t.Parallel()
-	const section = "\n\n## Work still running when you finish\nBefore you end your turn with sub-agents or " +
-		"shells still running, say what becomes of them with `finish_run`: end the run, which stops them, " +
-		"or keep it open for them. Say nothing, and sub-agents are waited for and shells are stopped."
+	const section = "\n\n## Work still running when you finish\nWhere sub-agents or shells still run as you end " +
+		"your turn, say with `finish_run` whether they are stopped or waited for. Unsaid, sub-agents are waited " +
+		"for and shells are stopped."
 	const ask = "## When you need a person's answer\nAsk in a message."
-	for name, listed := range map[string][]string{
-		"a run listed the choice": {"submit_work", "finish_run"},
-		"a run listed no choice":  {"submit_work"},
+	const limit = "This harness stops a shell after 10 minutes."
+	for name, tc := range map[string]struct {
+		listed []string
+		limit  string
+	}{
+		"a run listed the choice":              {[]string{"submit_work", "finish_run"}, ""},
+		"a run listed no choice":               {[]string{"submit_work"}, limit},
+		"a run whose harness bounds its shell": {[]string{"submit_work", "finish_run"}, limit},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			listed := tc.listed
 			rig := newWaiterRig(t)
+			rig.runner.Limit = tc.limit
 			req := launchReq("t1")
 			req.Opened = func(job OpenedJob) (Opening, error) {
+				if job.ShellLimit != tc.limit {
+					t.Errorf("the job's opening is told the limit %q, want its runner's %q", job.ShellLimit, tc.limit)
+				}
 				return Opening{Servers: map[string]MCPServer{"crewlet": {Name: "crewlet", Transport: TransportHTTP,
 					URL: "https://engine.example.com/mcp/" + job.LaunchID, AlwaysLoaded: true, Tools: listed}}}, nil
 			}
@@ -547,6 +560,9 @@ func TestARunIsToldOfTheWorkItLeavesRunningOnlyWhereItIsListedTheChoice(t *testi
 			want := "\n\n" + ask
 			if slices.Contains(listed, "finish_run") {
 				want += section
+				if tc.limit != "" {
+					want += " " + tc.limit
+				}
 			}
 			if !strings.HasSuffix(started[0].System, want) {
 				t.Errorf("the run's standing instructions end\n%s\nwant them to end%s", started[0].System, want)

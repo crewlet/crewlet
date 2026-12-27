@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/auth"
@@ -186,8 +185,9 @@ type operatePeople interface {
 
 // operateNode is the node's half of the operate writes.
 type operateNode interface {
-	// Drain is the engine's graceful stop's first half, one way.
-	Drain(ctx context.Context)
+	// DrainAtOnce begins the engine's graceful stop's first half for by and answers
+	// at once. One way, and asked again it changes nothing.
+	DrainAtOnce(ctx context.Context, by iam.Actor)
 	// StopHeldRuns ends every running box of the seats this node holds.
 	StopHeldRuns(ctx context.Context, stop sandbox.RunStop) engine.RunsStopped
 }
@@ -213,32 +213,6 @@ func (s OperateSources) missing() []string {
 	return names
 }
 
-// operateDrain runs the drain an operate request began, once, on a context the
-// App ends at Stop.
-type operateDrain struct {
-	once sync.Once
-	ctx  context.Context
-	stop context.CancelFunc
-	done sync.WaitGroup
-}
-
-// begin starts the drain unless one was already begun here.
-func (d *operateDrain) begin(node operateNode) {
-	d.once.Do(func() {
-		d.done.Add(1)
-		go func() {
-			defer d.done.Done()
-			node.Drain(d.ctx)
-		}()
-	})
-}
-
-// end cancels a drain begun here and waits for it to return.
-func (d *operateDrain) end() {
-	d.stop()
-	d.done.Wait()
-}
-
 // mountOperate mounts the operate surface under [auth.OperatePrefix], or
 // nothing where Tier A sets no grant: an unserved surface answers what an
 // unknown path answers.
@@ -249,8 +223,6 @@ func (a *App) mountOperate(mux httpjson.Router, grant config.Operate, sources Op
 	a.operate = sources
 	a.operateStaging = grant.StagingDir()
 	a.operateBackupLimit = grant.Backups()
-	ctx, stop := context.WithCancel(context.Background())
-	a.operateDrain = &operateDrain{ctx: ctx, stop: stop}
 
 	inner := http.NewServeMux()
 	inner.HandleFunc("GET "+operateCapabilitiesPath, func(w http.ResponseWriter, _ *http.Request) {
@@ -530,11 +502,13 @@ type OperateDrain struct {
 
 // serveOperateDrain begins this node's drain and answers at once: the drain
 // finishes the turns running here and hands the seats back, and /ready and
-// GET /operate/v1/health say how far it has got. One way, as SIGTERM's is.
+// GET /operate/v1/health say how far it has got. One way, as SIGTERM's is, and as
+// SIGTERM's NEVER REFUSED for what the rest of the fleet is doing: what asks here
+// runs the node, and stops it next.
 func (a *App) serveOperateDrain(w http.ResponseWriter, r *http.Request) {
 	log.InfoContext(r.Context(), "operate_drain_asked", "by", operateActor.Name, logging.Remote(auth.ClientOf(r)),
 		"draining", a.runtime.ShuttingDown())
-	a.operateDrain.begin(a.operate.Node)
+	a.operate.Node.DrainAtOnce(r.Context(), operateActor)
 	a.auditOperate(r, "drain", types.AuditApplied, 0)
 	writeJSON(w, http.StatusAccepted, OperateDrain{Draining: true})
 }

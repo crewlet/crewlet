@@ -5,25 +5,28 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sync"
+	"net/url"
 	"time"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
+	"github.com/aws/smithy-go"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/issued"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
 // Issuer issues each agent's session at use and keeps it, process-wide,
-// until it runs short of what a caller asks. Nothing it holds is sealed.
+// until it runs short of what a caller asks or AWS withdraws it ([Withdrawn]).
+// Nothing it holds is sealed.
 type Issuer struct {
 	// HTTP reaches AWS; nil is the engine's transport. A test hands one that
 	// reaches a fake.
 	HTTP *http.Client
 
-	mu   sync.Mutex
-	held map[string]awssdk.Credentials
+	held issued.Cache[string, awssdk.Credentials]
 	// now is the clock; nil is the wall clock.
 	now func() time.Time
 }
@@ -32,6 +35,48 @@ type Issuer struct {
 // role just created, still propagating through IAM. A wait clears it; a role
 // that stays refused is the access sync's to report.
 var ErrSettling = errors.New("aws: the agent's role is not assumable yet")
+
+// ErrUnread is an answer of AWS's that could not be read: cut off on its way, or a
+// page of something between.
+var ErrUnread = errors.New("the answer could not be read")
+
+// Withdrawn reports whether err is AWS's clear no to a seat's session, by its status
+// and code: STS not letting the broker assume the seat's role, or one that is gone
+// (https://docs.aws.amazon.com/IAM/latest/UserGuide/troubleshoot_roles.html), or Roles
+// Anywhere refusing the company's certificate, or knowing its anchor or profile no longer
+// (https://docs.aws.amazon.com/rolesanywhere/latest/APIReference/API_GetProfile.html has
+// both codes). AWS doesn't say how CreateSession answers a wrong clock: were it by the
+// first code, a run would go without its session of fifteen minutes until that is right.
+//
+// A role still settling ([ErrSettling]) is refused in the same words, but one that
+// gave out a session is past that, and where none did nothing is taken away.
+func Withdrawn(err error) bool {
+	var api *APIError
+	if errors.As(err, &api) {
+		return api.Status == http.StatusForbidden && api.Code == "AccessDeniedException" ||
+			api.Status == http.StatusNotFound && api.Code == "ResourceNotFoundException"
+	}
+	return Status(err) == http.StatusForbidden && (hasCode(err, "AccessDenied") || hasCode(err, "AccessDeniedException"))
+}
+
+// Passes reports a failure a wait clears: AWS not reached, an answer that could
+// not be read, a throttle under any of its names and statuses, or a server's
+// fault.
+func Passes(err error) bool {
+	var api *APIError
+	if errors.As(err, &api) {
+		return api.transient() || api.Status == http.StatusRequestTimeout
+	}
+	var unreached *url.Error
+	var unread *smithy.DeserializationError
+	if errors.Is(err, ErrUnread) || errors.As(err, &unreached) || errors.As(err, &unread) {
+		return true
+	}
+	status := Status(err)
+	return status == http.StatusTooManyRequests || status == http.StatusRequestTimeout ||
+		status >= http.StatusInternalServerError ||
+		retry.IsErrorThrottles(retry.DefaultThrottles).IsErrorThrottle(err) == awssdk.TrueTernary
+}
 
 // SeatVariable is the variable an agent's session is issued under, and the
 // one its box's credentials file holds.
@@ -74,10 +119,8 @@ func (i *Issuer) session(ctx context.Context, client *Client, handle string, lif
 	if i.now != nil {
 		now = i.now
 	}
-	i.mu.Lock()
-	held, ok := i.held[key]
-	i.mu.Unlock()
-	if ok && held.Expires.After(now().Add(life)) {
+	at := now()
+	if held, ok := i.held.Held(key, at, at.Add(life)); ok {
 		return held, nil
 	}
 	if life >= time.Duration(SeatSeconds)*time.Second {
@@ -85,18 +128,23 @@ func (i *Issuer) session(ctx context.Context, client *Client, handle string, lif
 			time.Duration(SeatSeconds)*time.Second, life)
 	}
 	role := conn.resolve("arn:{partition}:iam::{account}:role"+seatPath) + conn.Company.SeatRoleName(slug)
+	ask := i.held.Ask(key)
+	defer ask.End()
 	creds, _, err := client.SeatSession(ctx, slug, role, SeatSeconds)
+	if err == nil && !creds.Expires.After(at) {
+		err = fmt.Errorf("aws: assume %s: answered a session with no expiry to come: %w", slug, ErrUnread)
+	}
 	if hasCode(err, "AccessDenied") {
-		return awssdk.Credentials{}, fmt.Errorf("%w: %w", ErrSettling, err)
+		err = fmt.Errorf("%w: %w", ErrSettling, err)
 	}
 	if err != nil {
+		if Withdrawn(err) {
+			i.held.Withdraw(key, err)
+		}
 		return awssdk.Credentials{}, err
 	}
-	i.mu.Lock()
-	if i.held == nil {
-		i.held = map[string]awssdk.Credentials{}
+	if err = ask.Answered(creds, creds.Expires); err != nil {
+		return awssdk.Credentials{}, err
 	}
-	i.held[key] = creds
-	i.mu.Unlock()
 	return creds, nil
 }

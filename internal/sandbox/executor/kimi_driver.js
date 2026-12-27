@@ -402,6 +402,7 @@ process.exit(process.exitCode)
 
 async function run() {
   const brief = fs.readFileSync(0, "utf8")
+  addSections()
   const address = await start()
   if (typeof address === "string") return fail(address)
   api = address
@@ -434,6 +435,7 @@ async function run() {
   if (asked) return 143
 
   await subscribe()
+  if (asked) return 143
   skipRecords()
   if (settings.turnCap > 0) setInterval(readRecords, recordPollMs).unref()
   const briefID = briefPrefix + randomUUID()
@@ -722,6 +724,27 @@ async function refuse() {
   return refusal(typeof refused === "string" ? refused : await hookBlock(refused))
 }
 
+// addSections adds the checkouts' instructions to the run's own profile, behind
+// its standing instructions, before Kimi reads it. The profile is read first:
+// one that is gone ends the run, never made again without its head.
+function addSections() {
+  let text = ""
+  try {
+    text = fs.readFileSync(settings.sections, "utf8")
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error
+  }
+  if (text.trim() === "") return
+  const profile = fs.readFileSync(settings.profileFile, "utf8")
+  fs.writeFileSync(settings.profileFile, profile + "\n" + literal(text))
+}
+
+// literal is text as a profile's body holds it for the model to read it
+// unchanged (harnessprofile, EscapeKimi).
+function literal(text) {
+  return text.split("${").join("$${role_additional}{")
+}
+
 // start starts the server and reads its line, or says what it never printed.
 async function start() {
   server = spawn(settings.kimi || "kimi", ["web", "--port", "0", "--json"], { stdio: ["ignore", "pipe", "inherit"] })
@@ -907,15 +930,21 @@ async function subscribe() {
           life.abort()
         }
       }
-      ws.onclose = () => {
+      // OVER ONCE, at whichever comes first: Node 22 says only `error` of a
+      // connection never made, where 24 and 26 say `close` after it (measured).
+      const over = () => {
         if (socket !== ws) return
         socket = null
         resolve(false)
         if (!life.signal.aborted && !ending && tries++ < 5) setTimeout(() => quietly(open()), backoffFirstMs * tries)
       }
-      ws.onerror = () => {}
+      ws.onclose = over
+      ws.onerror = over
     })
-  if (!(await open())) process.stderr.write("crewlet: the session's events could not be subscribed, so the live view stays empty\n")
+  // THE RUN'S WORK WAITS FOR THE LIVE VIEW NO LONGER THAN FOR ANY REQUEST, and
+  // an asked end not at all.
+  const opened = await Promise.race([open(), sleep(callBoundMs, life.signal).then(() => false)])
+  if (!opened && !asked) process.stderr.write("crewlet: the session's events could not be subscribed, so the live view stays empty\n")
 }
 
 // agentRecords is every agent's record of the session, the main agent's first.

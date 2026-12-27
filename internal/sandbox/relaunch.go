@@ -11,13 +11,12 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/origin"
-	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // RunRelaunch is a job reserved on a claim ([PendingStore.ReserveLaunch]). The
-// row stays the claim it is while the job's box is waited for and made, so
-// whoever finds it given up gives it back as they would any claim; an older
-// build does too, reading no mark.
+// row stays the claim it is until the job is about to start, so whoever finds it
+// given up gives it back as they would any claim; an older build does too, reading
+// no mark.
 type RunRelaunch struct {
 	// Launch is the job's name.
 	Launch string `json:"launch"`
@@ -26,6 +25,11 @@ type RunRelaunch struct {
 	// ([PendingRun.Continues]): what a person answered is then its brief's to
 	// tell, which no job heard before this one starts.
 	Continues bool `json:"continues,omitempty"`
+
+	// Box is the box of an earlier job the launch began to prepare for this one
+	// ([PendingStore.MarkRelaunchBox]), "" for none: what that job left there is
+	// being cleared, so no other job continues in it.
+	Box string `json:"box,omitempty"`
 }
 
 // ErrLaunchWithdrawn refuses a reserved job its claim no longer names: the claim
@@ -44,8 +48,24 @@ func (r PendingRun) launching() bool { return r.Status == StatusLaunching || r.r
 // job: the relaunch that tells it was reserved and not opened.
 func (r PendingRun) answerUnheard() bool { return r.relaunching() && r.Relaunch.Continues }
 
-// withdraw takes a reserved job off the row, with the wait it was in.
+// claimedRound reports whether the run is a claim of its job's completion: no
+// parked answer drove it, nor the end of a wait.
+func (r PendingRun) claimedRound() bool {
+	return r.Status == StatusResumed && !claimedWaitOver(r) && (r.Answer == nil || !r.Answer.parked())
+}
+
+// withdraw takes a reserved job off the row, with the wait it was in and the box
+// the row names where that job's launch had begun to prepare it ([RunRelaunch.Box]).
 func (r *PendingRun) withdraw() {
+	if r.Relaunch != nil && r.Relaunch.Box != "" && r.Relaunch.Box == r.SandboxID {
+		r.boxReclaimed()
+	}
+	r.relaunched()
+}
+
+// relaunched takes the reserved job off the row, its box left as it is named: the
+// job is opened in it, and a box named anew would be dated anew ([PendingRun.nameBox]).
+func (r *PendingRun) relaunched() {
 	if r.Relaunch != nil {
 		r.Relaunch, r.RoomWaitSince = nil, time.Time{}
 	}
@@ -126,6 +146,29 @@ func (s *CoordStore) ReserveLaunch(ctx context.Context, run PendingRun, fence Fe
 	return held, true, nil
 }
 
+// MarkRelaunchBox records on a claim that its reserved job's launch begins to
+// prepare box, one an earlier job ran in. See the contract on [PendingStore].
+func (s *CoordStore) MarkRelaunchBox(ctx context.Context, turnID, launch, box string, fence Fence) (err error) {
+	defer origin.Stamp(&err)
+	withdrawn := true
+	_, _, err = s.mutateFenced(ctx, turnID, fence, func(run *PendingRun) bool {
+		if withdrawn = !run.relaunching() || run.Relaunch.Launch != launch; withdrawn {
+			return false
+		}
+		next := *run.Relaunch
+		next.Box = box
+		run.Relaunch = &next
+		return true
+	})
+	if err == nil && withdrawn {
+		err = ErrLaunchWithdrawn
+	}
+	if err != nil {
+		return fmt.Errorf("sandbox: record the box run %s's launch prepares: %w", turnID, err)
+	}
+	return nil
+}
+
 // untake has the answer, or the end of a wait, that the row's claim took be the
 // run's again, for the next claim to tell. Never one its agent took while held,
 // which no claim gave it and none takes back (ADR-0213).
@@ -165,59 +208,4 @@ func (s *CoordStore) WithdrawLaunch(ctx context.Context, turnID string, w Withdr
 		return false, fmt.Errorf("sandbox: withdraw run %s's launch: %w", turnID, err)
 	}
 	return withdrew, nil
-}
-
-// KeptOutcome is a collected job's result as its box was read, and whether the
-// read ended the job ([Coordinator.boxResult]): what a retry collects once the
-// box is gone.
-type KeptOutcome struct {
-	Launch string `json:"launch"`
-	Ended  bool   `json:"ended,omitempty"`
-	Result Result `json:"result"`
-}
-
-// outcomeOf is result as a retry needs it, fitted and redacted as its record is
-// ([fitText]) since it is stored, less the transcript and the session, which the
-// first read published and kept.
-func outcomeOf(launch string, result Result, ended bool) KeptOutcome {
-	result = fitText(result)
-	result.Event, result.Limits = redact.Secrets(result.Event), redact.Secrets(result.Limits)
-	result.Transcript, result.Captured = "", nil
-	return KeptOutcome{Launch: launch, Ended: ended, Result: result}
-}
-
-// KeepOutcome keeps a collected job's result beside its row. See the contract on
-// [PendingStore].
-func (s *CoordStore) KeepOutcome(ctx context.Context, run PendingRun, kept KeptOutcome) error {
-	raw, err := json.Marshal(kept)
-	switch {
-	case err != nil:
-		return fmt.Errorf("sandbox: encode run %s's result: %w", run.TurnID, err)
-	case len(raw) > RowBytes:
-		return fmt.Errorf("sandbox: run %s's result is %d bytes, past the %d the store holds", run.TurnID,
-			len(raw), RowBytes)
-	}
-	_, _, err = s.runs.MutateSandboxRunPart(ctx, run.TurnID, coord.RunResult,
-		func(coord.Record, bool) ([]byte, error) { return raw, nil })
-	if err != nil {
-		return fmt.Errorf("sandbox: keep run %s's result: %w", run.TurnID, err)
-	}
-	return nil
-}
-
-// Outcome reads the result kept of run's job. See the contract on
-// [PendingStore].
-func (s *CoordStore) Outcome(ctx context.Context, run PendingRun) (KeptOutcome, bool, error) {
-	record, found, err := s.runs.SandboxRunPart(ctx, run.TurnID, coord.RunResult)
-	switch {
-	case err != nil:
-		return KeptOutcome{}, false, fmt.Errorf("sandbox: read run %s's kept result: %w", run.TurnID, err)
-	case !found:
-		return KeptOutcome{}, false, nil
-	}
-	var kept KeptOutcome
-	if err := json.Unmarshal(record.Value, &kept); err != nil {
-		return KeptOutcome{}, false, fmt.Errorf("sandbox: decode run %s's kept result: %w", run.TurnID, err)
-	}
-	return kept, kept.Launch == run.LaunchID, nil
 }

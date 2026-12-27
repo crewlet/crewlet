@@ -17,14 +17,15 @@ import (
 // inside a character and is caught.
 
 // chatTrigger is a chat notification body as internal/notify renders one: the
-// message, then the engine's own sections INSIDE the body.
-const chatTrigger = "Ana (@ana) in #eng — \"can you post the deploy summary? 🚀\"\n" +
-	"\n## Triage — decide BEFORE replying\n" +
-	"1. Is this addressed to you? If not, `no_action`.\n" +
-	"2. Answer in the thread — never a new top-level post.\n" +
-	"\n## Thread context\n" +
-	"- Ana: we shipped v2.3 this morning\n" +
-	"- Bo: café rollout finished — naïve cache warmed ✅\n"
+// message, a heading of its own in it, then the engine's own section INSIDE the
+// body.
+const chatTrigger = "Ana (@ana) in #eng — \"can you post the deploy summary? 🚀\n" +
+	"## Shipped\n" +
+	"- v2.3, this morning\n" +
+	"- café rollout finished — naïve cache warmed ✅\"\n" +
+	"\n## Triage: decide BEFORE replying\n" +
+	"Whom does the message ask to act?\n" +
+	"- **You** (`@lead`, or your role): answer.\n"
 
 // prTrigger is a code-host trigger whose description is a markdown document
 // with a top-level title of its own.
@@ -116,10 +117,10 @@ func richExecutorInput() ExecutorInput {
 			"read_file", "comment_on_work_item",
 			// The code tools, so the read and write guidance they gate renders.
 			"code_resolve", "code_read", "code_diff", "code_compare", "code_landed_in", "code_log", "code_blame",
-			"code_get_change", "code_search", "code_commit_files", "code_create_repo", "code_merge_change",
+			"code_get_change", "code_search", "code_commit_files", "code_create_repo",
 		},
-		// Every meet tool, call_meet among them, so the meet contract renders whole.
-		OfferedTools:  append(MeetTools(), toolname.CallMeet),
+		// call_meet, so the meet contract renders.
+		OfferedTools:  []string{toolname.CallMeet},
 		ThreadContext: "- Ana: ## not a heading of ours\n- Bo: ok",
 		OpenAsks:      "To Ana Lind (ana), 1 open:\n- ACME-12 \"Ship it\": \"Merge now?\"",
 		Systems:       "- orders-db (datastore, on/ssh/db-1/postgres/5432): confirmed; runs_on db-1",
@@ -162,7 +163,7 @@ func richUserMessage() UserMessage {
 	return UserMessage{
 		TaskDescription: chatTrigger,
 		PriorWork:       iterationLedger,
-		Endings: endingsHeader + "\n\n### Turn t-1, which ended 2026-10-01T09:00:00Z\nIt completed.\n" +
+		Endings: turnWords.header + "\n\n### Turn t-1, which ended 2026-10-01T09:00:00Z\nIt completed.\n" +
 			"What its reviewer said landed:\n\"## Done ✅\"",
 		CapabilityChanges: "## What changed since your last turn\nYour access changed.\n" +
 			"- Cloudflare: your Crewlet grant now sets your level to Secure (was Operate).",

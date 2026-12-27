@@ -111,15 +111,21 @@ func (r *routerRig) inBoxes(t *testing.T, limit int, says map[string]boxSays,
 	return listed, fakes
 }
 
-// checkFailed publishes to swe's inbox a check that failed on commit, in
-// conversation.
-func (r *routerRig) checkFailed(t *testing.T, commit, conversation string) *events.Event {
-	t.Helper()
+// failedOn is a check that failed on commit, in conversation, for swe.
+func failedOn(commit, conversation string) *events.Event {
 	ev := events.New(types.ExternalNotification{NotificationSource: "github", SourceEventType: "workflow_run.failed",
 		Sender: "swe", Addressed: true, Writer: &types.NotificationWriter{Kind: iam.ActorAgent, Seat: "swe"},
 		Happened: notify.HappeningAt(commit, "A workflow run you triggered has FAILED.",
 			types.NotificationFact{Label: "Workflow", Value: "ci"})}, events.TraceContext{})
 	ev.Payload = map[string]any{notify.ConversationField: conversation, notify.PartitionField: conversation}
+	return ev
+}
+
+// checkFailed publishes to swe's inbox a check that failed on commit, in
+// conversation.
+func (r *routerRig) checkFailed(t *testing.T, commit, conversation string) *events.Event {
+	t.Helper()
+	ev := failedOn(commit, conversation)
 	if err := r.q.Publish(t.Context(), r.subject, ev); err != nil {
 		t.Fatal(err)
 	}

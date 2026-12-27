@@ -11,13 +11,12 @@
  *   refuses a Datadog block whose `route_to` names no agent seat, and
  *   nowhere else in the builder could fix that refusal. So the dialog asks
  *   for the replacement and writes it with the removal.
- * - A removed seat's GitLab access level is removed with it: the entry is
- *   keyed by handle, and left behind it would grant its level to the next
- *   seat the engine gives that handle.
  * - What exists for the seat at the vendors (a GitHub App, a Slack app, the
- *   GitLab, Datadog or Atlassian account it is enrolled for) and the secret
- *   store entries it references stay until someone decommissions them, and
- *   the dialog lists them by name (`vendorIdentities`).
+ *   GitLab, Datadog or Atlassian account it is enrolled for, an account a
+ *   person made for an installed module) and the secret store entries it
+ *   references stay until someone decommissions them, and the dialog lists
+ *   them by name (`vendorIdentities`, `moduleAccounts`). An account a module's
+ *   own program made is turned off with the seat, which it says apart.
  * - The seat's mailbox is retired 24 hours after the engine applies the
  *   removal, its executor is ended then, and its memory is kept and
  *   reattaches to a seat added later under the same handle
@@ -40,7 +39,8 @@
  */
 
 import { useState, type ReactNode } from "react";
-import { plural } from "~/lib/format.ts";
+import type { ModuleRow } from "~/contract/modules.ts";
+import { listed, plural } from "~/lib/format.ts";
 import { ConfigField, type FieldChoice } from "~/components/ConfigField.tsx";
 import { useAgents, useExecutors } from "~/lib/store-hooks.ts";
 import { useViewer } from "~/lib/viewer.ts";
@@ -67,7 +67,13 @@ import { COMPANY_KEY, isMintedKey, type NodeKey } from "./model/keys.ts";
 import { kindOf, type Intent, type ReferenceEffect } from "./model/operations.ts";
 import { recordIntent, type BuilderState } from "./model/reducer.ts";
 import { datadogFallback } from "./chartModel.ts";
-import { isWorking, referenceNames, vendorIdentities } from "./nodeFacts.ts";
+import {
+  isWorking,
+  moduleAccounts,
+  moduleConnections,
+  referenceNames,
+  vendorIdentities,
+} from "./nodeFacts.ts";
 import { massRemoval, newlyStranded, removedSeats, removedUnits, simulate } from "./preflight.ts";
 import { TrashGlyph } from "@crewlethq/icons/glyphs";
 import {
@@ -84,6 +90,7 @@ import {
   type ConsequenceItem,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { useInstalled } from "~/routes/settings/integrations/store/modules.ts";
 import { useServedLook } from "../structureLive.tsx";
 import { ChoiceFace } from "~/ui/SeatAvatar.tsx";
 import { lookOf } from "~/lib/avatar.ts";
@@ -97,6 +104,8 @@ export function DeleteDialog({ nodeKey, onClose }: { nodeKey: NodeKey; onClose: 
   const rows = useAgents();
   const executors = useExecutors();
   const { state } = api;
+  const installed = useInstalled(viewer.admin && moduleConnections(state.draft.company).length > 0)
+    .data?.modules;
   const [placedSeats, setPlacedSeats] = useState<PlacedChoice>("keep");
   const [routeTo, setRouteTo] = useState("");
   const [acknowledged, setAcknowledged] = useState(false);
@@ -151,7 +160,6 @@ export function DeleteDialog({ nodeKey, onClose }: { nodeKey: NodeKey; onClose: 
     ...(fallbackSeat && replacement !== "" ? { routeTo: replacement } : {}),
   };
   const preview = simulate(state, intent);
-  const op = preview.ok && preview.op.type === "remove" ? preview.op : null;
   const after = preview.ok ? preview.after : state.draft;
   const units = preview.ok ? removedUnits(state.draft, after).filter((u) => u.key !== nodeKey) : [];
   const seats = preview.ok ? removedSeats(state.draft, after) : [];
@@ -265,13 +273,11 @@ export function DeleteDialog({ nodeKey, onClose }: { nodeKey: NodeKey; onClose: 
         </EditorSection>
       )}
 
-      <ClearedReferences
-        state={state}
-        cleared={cleared.filter((c) => c.kind !== "gitlab_access_level")}
-      />
+      <ClearedReferences state={state} cleared={cleared} />
 
       <OutsideTheChart
         state={state}
+        installed={installed}
         agents={agents}
         fallbackSeat={fallbackSeat}
         replacements={replacements.map((c) => ({
@@ -289,7 +295,6 @@ export function DeleteDialog({ nodeKey, onClose }: { nodeKey: NodeKey; onClose: 
         }))}
         routeTo={replacement}
         onRouteTo={setRouteTo}
-        accessLevels={op?.accessLevels ?? []}
       />
 
       <StrandedNotes stranded={stranded} />
@@ -383,32 +388,34 @@ function ClearedReferences({
 
 function OutsideTheChart({
   state,
+  installed,
   agents,
   fallbackSeat,
   replacements,
   routeTo,
   onRouteTo,
-  accessLevels,
 }: {
   state: BuilderState;
+  installed: readonly ModuleRow[] | undefined;
   agents: readonly DraftSeat[];
   fallbackSeat: DraftSeat | undefined;
   replacements: FieldChoice[];
   routeTo: string;
   onRouteTo: (handle: string) => void;
-  accessLevels: readonly { handle: string; before?: string }[];
 }) {
   // A seat this draft created was never saved: nothing exists for it at a
   // vendor, no entry was written for it, and it has no mailbox.
   const saved = agents.filter((seat) => !isMintedKey(seat.key));
+  const atModules = saved.map((seat) => moduleAccounts(state, seat, installed));
   const identities = saved
-    .map((seat) => ({
+    .map((seat, i) => ({
       key: seat.key,
       name: seat.data.name,
-      made: vendorIdentities(state, seat),
+      made: [...vendorIdentities(state, seat), ...atModules[i]!.left],
       references: referenceNames(seat.data),
     }))
     .filter((entry) => entry.made.length > 0 || entry.references.length > 0);
+  const turnedOff = [...new Set(atModules.flatMap((at) => at.turnedOff))];
   const parts: ReactNode[] = [];
 
   if (fallbackSeat) {
@@ -443,12 +450,7 @@ function OutsideTheChart({
       ),
     );
   }
-  const facts: ConsequenceFact[] = accessLevels.map((level) => ({
-    kind: "fact",
-    key: `gitlab-${level.handle}`,
-    tone: "danger",
-    text: `${level.handle}’s GitLab access level${level.before ? ` (${level.before})` : ""} is removed.`,
-  }));
+  const facts: ConsequenceFact[] = [];
   if (identities.length > 0) {
     facts.push(
       {
@@ -486,6 +488,21 @@ function OutsideTheChart({
         ),
       })),
     );
+  }
+  if (turnedOff.length > 0) {
+    facts.push({
+      kind: "fact",
+      key: "turned-off",
+      tone: "info",
+      text: (
+        <>
+          Crewlet turns off {saved.length === 1 ? "its" : "their"}{" "}
+          {turnedOff.length === 1 ? "account" : "accounts"} at {listed(turnedOff)}. What is left
+          there to remove is on {turnedOff.length === 1 ? "the" : "each"} app&apos;s Agents tab.{" "}
+          <ScreenLink to="integrations">Open Integrations</ScreenLink>
+        </>
+      ),
+    });
   }
   if (saved.length > 0) {
     facts.push({

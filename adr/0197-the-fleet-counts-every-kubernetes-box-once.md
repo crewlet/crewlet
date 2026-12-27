@@ -102,14 +102,15 @@ only while counts failed is not counted. A pod removed by another party
 between two passes loses at most the time since the last pass. Only the node
 that made a box pod deletes it once it ends, so **the meter deletes an ended
 pod no node removed**: ten minutes after it ended, by its UID, once its
-figures are filed, with its Secret. A node that left, or one whose name
-changed, then holds none of the meter's room.
+figures are filed. A node that left, or one whose name changed, then holds none
+of the meter's room.
 **The meter also ends a running box whose node left the fleet.** Each pass
-asks the fleet's roster about every node of its own fleet that owns a box pod
-not yet ended (the pod's `crewlet.ai/box-owner` annotation, `<fleet>/<node>`),
-once a node; a box whose node has been absent for the host grace and four
-polls, by the API server's clock, is counted to its end and deleted by its UID,
-its peaks kept for its seat. A node the roster cannot answer for is not judged,
+asks, once a node, how long each node of its own fleet that owns a box pod not
+yet ended (the pod's `crewlet.ai/box-owner` annotation, `<fleet>/<node>`) has run
+no engine; a box whose node has been silent for the host grace and four polls, by
+the fleet's one count of it
+([ADR-0065](0065-a-local-box-is-driven-by-the-node-that-launched-it.md)), is
+counted to its end and deleted by its UID, its peaks kept for its seat. A node nobody can answer for is not judged,
 and another fleet's box never is.
 **So no box pod carries a finalizer**, and the block's `finalizers` setting is
 removed: a deleted box pod goes at once and frees its room in the quota.

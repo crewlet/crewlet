@@ -318,18 +318,20 @@ var _ tools.SeatCallable = (*codeOpenChange)(nil)
 func (t *codeOpenChange) Name() string { return CodeOpenChangeTool }
 
 func (t *codeOpenChange) Description() string {
-	return "Open a change: a branch proposed into another — the default branch unless `target` names one — " +
-		"carrying the turn's work item unless `work_item` names another, and asking `reviewers` once it is open."
+	return "Open a change: propose a branch into another, the default branch unless `target` names one, carrying " +
+		"the turn's work item unless `work_item` names another. `reviewers` are asked once it is open."
 }
 
 // workItemParam is the change writes' `work_item`: a Worklet key or id (the id
 // where the row read carries `key_collision`, whose key opens the task that
 // claimed it first: workaddress.go's itemRef), any tracker's identity, or none.
 func workItemParam() map[string]any {
-	return map[string]any{"type": "string",
-		"description": "Its key (ENG-42) or id — its id where you read it with `key_collision` — " +
-			"`<backend>:<id>`, or `" + noWorkItem + "`."}
+	return map[string]any{"type": "string", "description": changeItemRef + ", or `" + noWorkItem + "`."}
 }
+
+// changeItemRef is how a change names a work item, which may be another
+// tracker's.
+const changeItemRef = "Its key (ENG-42), its id where its row says `key_collision`, or `<backend>:<id>`"
 
 func (t *codeOpenChange) Parameters() map[string]any {
 	return t.deps.ops.param(map[string]any{
@@ -584,15 +586,19 @@ func (t *codeUpdateChange) Parameters() map[string]any {
 	})
 }
 
-// changeRepoParam, changeParam and expectedVersionParam are the arguments a
-// write of an existing change names it by, each a fresh map for every schema
-// it is put in.
+// changeRepoParam, changeParam, expectedHeadParam and expectedVersionParam are
+// the arguments a write of an existing change names it by, each a fresh map for
+// every schema it is put in.
 func changeRepoParam() map[string]any {
 	return map[string]any{"type": "string", "description": "Not needed where `change` names it."}
 }
 
 func changeParam() map[string]any {
 	return map[string]any{"type": "string", "description": "Its number on `repo`, or its reference (web!42)."}
+}
+
+func expectedHeadParam() map[string]any {
+	return map[string]any{"type": "string", "description": "The change's head, as you read it."}
 }
 
 func expectedVersionParam() map[string]any {

@@ -13,8 +13,9 @@ import (
 
 // answersOnTheHost holds the harness to the calls the engine makes of it beside
 // a seat's boxes: a plain one on each route its profile hands a system prompt
-// by, then the doctor's own probes, in which it calls the one tool it is given
-// over the relay and offers no shell of its own.
+// by, the model reading that prompt as it is written, then the doctor's own
+// probes, in which it calls the one tool it is given over the relay and offers
+// no shell of its own.
 func (f *fact) answersOnTheHost(t *testing.T) {
 	t.Helper()
 	for route, agent := range map[string]bool{"added to its own": true, "in place of its own": false} {
@@ -29,6 +30,8 @@ func (f *fact) answersOnTheHost(t *testing.T) {
 			f.broke("a plain call's answer reads %.300q, and its model's last words were %q", said.Content, hostAnswer)
 		case !call.held(standingWord):
 			f.broke("no request of a plain call held its system prompt, %s", route)
+		case call.heldChanged():
+			f.broke("a request of a plain call held its system prompt, %s, changed: it is %q", route, standingRule)
 		}
 	}
 	diagnosis := f.check.provider.Diagnose(t.Context(), harness.DiagnoseOptions{Smoke: true})

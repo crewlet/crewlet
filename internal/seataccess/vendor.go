@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -20,9 +21,11 @@ import (
 //
 // Each vendor package implements it and registers it from its own init
 // ([Register]), so the engine's setup pass and the access routes reach every
-// vendor through [Lookup] and no vendor is named in either.
+// vendor through [VendorOf] and no vendor is named in either. A connected
+// module's is made from its definition ([RegisterConnected]).
 type Vendor interface {
-	// Kind is the integration whose accounts this manages: one of [Kinds].
+	// Kind is the integration whose accounts this manages: one of [Kinds], or
+	// the name of a connection.
 	Kind() integration.Kind
 
 	// Catalog is the static half of what this vendor offers per seat.
@@ -61,7 +64,10 @@ type OpenInput struct {
 	// Sink seals a COMPANY value the session itself must keep current
 	// before it can act: Slack's app-configuration token, whose refresh
 	// token is single use, so a rotation is sealed before it is used. A
-	// seat's credentials never go through it (the sync seals [Minted]).
+	// seat's credentials never go through it (the sync seals [Minted]), save
+	// for what the engine makes for an agent of a connected module: a second
+	// one would break the vendor's page a person pasted the first into, so
+	// the session makes it only where the store holds none.
 	// Nil on a preview, where the session rotates nothing.
 	Sink provision.TokenSink
 
@@ -128,6 +134,10 @@ type Session interface {
 	// vendor shows the person already did it.
 	Apply(ctx context.Context, in ApplyInput) (StepResult, error)
 }
+
+// Reporter is a [Session] that found something no seat's record holds, such as a
+// credential that ends soon. The sync says it beside its own findings.
+type Reporter interface{ Findings() []integration.Finding }
 
 // ObserveInput is the seats a session reads back.
 type ObserveInput struct {
@@ -207,6 +217,10 @@ type ApplyInput struct {
 	// retire after it ([Minted.CredentialID]). Empty for an op's first step.
 	Prior []StepResult
 
+	// Credential is the seat's as this op began, nil for none. Record has the new
+	// one from the step that made it, and only this still says which one it replaces.
+	Credential *Credential
+
 	// HandIn is the credential a person pasted for this seat ([Ask.HandIn]),
 	// empty where none was. Never logged.
 	HandIn string `json:"-"`
@@ -260,14 +274,23 @@ type HandedIn struct {
 // StepResult is what one step did.
 type StepResult struct {
 	// AccountID and Account are set by a step that created the account: the
-	// vendor's identifier, which the ledger records, and its own name for it.
+	// vendor's identifier, which the ledger records, its own name for it, and the
+	// other ids its events name it by.
 	AccountID string
 	Account   string
+	Also      []string
 
 	// Minted are credentials the step created, which the sync seals under
 	// the seat's engine-owned names. A value that cannot be sealed is revoked
 	// through its Revoke, for every vendor.
 	Minted []Minted
+
+	// Kept are the credential fields the step sealed itself under the seat's
+	// engine-owned names, as its [Session] does whose vendor's answer is read by
+	// somebody no credential may reach. The sync records them and seals nothing.
+	// CredentialID is the vendor's for what was made ([Credential.ID]).
+	Kept         []string
+	CredentialID string
 
 	// Revoked are the fields whose sealed values this step made dead (an off
 	// that revoked the token, a rotate's old key), which the sync clears from
@@ -383,12 +406,27 @@ type Catalog struct {
 	// credential itself first: `APP_KEY` for Datadog; `TOKEN` and `EMAIL`
 	// for Atlassian; `BOT_TOKEN` and `SIGNING_SECRET` for Slack; `APP_KEY`
 	// and `APP_WEBHOOK_SECRET` for GitHub. Each is sealed under
-	// [SinkName](Kind, field, handle). Empty only where every lane's
-	// credential is issued at use ([LaneSpec.Issued]).
+	// [Catalog.SinkName]. Empty only where every lane's credential is issued
+	// at use ([LaneSpec.Issued]).
 	Credentials []string
+
+	// Space is where a connection to a module has them sealed. Its owner chose
+	// its name, which could be any kind's, so it is empty for a kind of the
+	// engine's own.
+	Space module.Space
 
 	// Lanes are the lanes this kind grants, each with what it offers.
 	Lanes []LaneSpec
+
+	// Looks is a kind whose create may go out and never be answered, and whose
+	// session finds what became of it by a mark on the account and not by its
+	// name. The ledger then says that one was tried ([Record.Tried]).
+	Looks bool
+
+	// SignedIn is a kind whose account for a seat is whoever its credential
+	// signs in as. A person may paste another account's at any time, so the
+	// ledger's account follows what the vendor answers.
+	SignedIn bool
 }
 
 // isCredential reports whether field is the sealed credential itself, the
@@ -406,6 +444,23 @@ func (c Catalog) Lane(lane Lane) (LaneSpec, bool) {
 		}
 	}
 	return LaneSpec{}, false
+}
+
+// fixed is o with what the catalog says of its lane whatever the vendor answers.
+func (c Catalog) fixed(o Options) Options {
+	if spec, ok := c.Lane(o.Lane); ok {
+		o.Scoped, o.ScopeRequired, o.ScopeWords = spec.Scoped, spec.ScopeRequired, spec.ScopeWords
+		o.Levelled, o.SignedIn = spec.Levels, c.SignedIn
+	}
+	return o
+}
+
+// ScopeWords are a scope's own words: what its entries are, a single one of them, and
+// what an agent that names none reaches.
+type ScopeWords struct {
+	Label string `json:"label"`
+	One   string `json:"one"`
+	Empty string `json:"empty,omitempty"`
 }
 
 // LaneSpec is what one lane offers, statically.
@@ -432,6 +487,10 @@ type LaneSpec struct {
 	// the sync and the document's rules refuse it alike
 	// (config.SeatScopeRequired restates it, held equal by a test).
 	ScopeRequired bool
+
+	// ScopeWords is what a connected module calls its scope; nil for the engine's own
+	// lanes, whose words a surface has.
+	ScopeWords *ScopeWords
 
 	// CreatedBy and EnabledBy are who makes the account and who turns it
 	// back on: [ByYou] for a GitHub App's creation and a Slack install.
@@ -505,9 +564,7 @@ func ReadOptions(ctx context.Context, v Vendor, sess Session, in OpenInput, lane
 		return Options{}, err
 	}
 	opts.Lane = lane
-	if spec, ok := v.Catalog().Lane(lane); ok {
-		opts.Scoped, opts.ScopeRequired = spec.Scoped, spec.ScopeRequired
-	}
+	opts = v.Catalog().fixed(opts)
 	opts = WithReach(opts, v, in.Config, in.Org)
 	opts.ReadAt = time.Now().UTC()
 	if g, ok := sess.(Granter); ok {
@@ -519,7 +576,7 @@ func ReadOptions(ctx context.Context, v Vendor, sess Session, in OpenInput, lane
 		if opts.Grants == nil {
 			opts.Grants = []GrantEntry{}
 		}
-		terms := GrantTermsOf(lane)
+		terms := GrantTermsOf(in.Config, lane)
 		opts.GrantWhole, opts.GrantAccount = terms.Whole, terms.Account
 	}
 	return opts, nil
@@ -606,13 +663,13 @@ type BoxSet struct {
 	// Env is each setting and its value: a literal, or a `${VAR}` reference
 	// the launch resolves. Never a secret, since a setting is not scrubbed
 	// from the run's output.
-	Env map[string]string
+	Env map[string]BoxValue
 
-	// Credentials is each variable set to one of the seat's own credentials,
-	// as the whole `${VAR}` reference of its sealed or issued name, resolved
-	// through the seat's own resolution, scrubbed from the run's output and
-	// never the harness's sign-in.
-	Credentials map[string]string
+	// Credentials is each variable that holds one of the seat's own
+	// credentials, by the `${VAR}` reference of its sealed or issued name,
+	// resolved through the seat's own resolution, scrubbed from the run's
+	// output and never the harness's sign-in.
+	Credentials map[string]BoxValue
 
 	// Files are written into the box at launch, beside the files a person's
 	// setup steps write and never into its environment, which holds at most a
@@ -621,14 +678,14 @@ type BoxSet struct {
 }
 
 // BoxFile is one file a vendor puts in a seat's box: at Path, relative to the
-// box's home, holding the whole `${VAR}` reference Ref, resolved at launch
-// through the seat's own resolution, so a credential issued at use is issued
-// there, or Ref itself where it is literal text and no reference. Its value
-// is scrubbed from the run's output as a credential's is. A reference is a
-// credential file and literal text a setting ([BoxSet]).
+// box's home, holding Content, filled at launch through the seat's own
+// resolution, so a credential issued at use is issued there. What it is filled
+// with is scrubbed from the run's output as a credential's is. One that carries
+// a secret is a credential file and any other a setting ([BoxSet]). It names no
+// home: a file is written, renewed and compared as it is.
 type BoxFile struct {
-	Path string
-	Ref  string
+	Path    string
+	Content BoxValue
 
 	// PathEnv is the variable the launch sets to this file's absolute path in
 	// the box, joined onto that box's own home, for a CLI pointed at the file
@@ -636,7 +693,7 @@ type BoxFile struct {
 	PathEnv string
 
 	// Rewritten is a file the completion poll keeps current for as long as
-	// the run lasts, where Ref names a credential issued at use, which
+	// the run lasts, where Content is one credential issued at use, which
 	// renews under a running box; a launch alone writes the rest.
 	Rewritten bool
 }
@@ -720,6 +777,12 @@ type Options struct {
 
 	// ScopeRequired is [LaneSpec.ScopeRequired].
 	ScopeRequired bool `json:"scope_required,omitempty"`
+
+	// ScopeWords is [LaneSpec.ScopeWords], Levelled [LaneSpec.Levels] whatever Levels
+	// holds, and SignedIn [Catalog.SignedIn].
+	ScopeWords *ScopeWords `json:"scope_words,omitempty"`
+	Levelled   bool        `json:"levelled,omitempty"`
+	SignedIn   bool        `json:"signed_in,omitempty"`
 
 	// ToolServer is the mcp_servers entry a per-seat tool server for the lane
 	// is started from ([ToolServerOf]), so a remedy can name it; empty where

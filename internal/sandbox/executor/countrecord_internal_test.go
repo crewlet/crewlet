@@ -23,7 +23,7 @@ func TestACollectedRequestRecordStandsForOneVersionOfItsFile(t *testing.T) {
 	var record strings.Builder
 	for i := range requests {
 		fmt.Fprintf(&record, `{"uuid":"t%[1]d","type":"system","subtype":"ui_telemetry","systemPayload":`+
-			`{"uiEvent":{"event.name":"qwen-code.api_response","response_id":"c%[1]d"}}}`+"\n", i)
+			`{"uiEvent":{"event.name":"qwen-code.api_response","response_id":"c%[1]d","subagent_task_name":"look"}}}`+"\n", i)
 	}
 	for _, c := range []struct {
 		name    string

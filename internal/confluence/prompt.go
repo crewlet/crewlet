@@ -161,7 +161,6 @@ func subscribed(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 	if n.Body != "" {
 		b.WriteString("\n**What changed:**\n" + n.Body + "\n")
 	}
-	b.WriteString("\nYou follow it because you edited it or were mentioned on it.\n")
 	handlePageNews(b)
 }
 
@@ -175,19 +174,16 @@ func spaceActivity(b *strings.Builder, n notify.Inbound, parties notify.Parties)
 	// THE ROUTING REASON IS WORTH STATING, because it is unusual: this is
 	// not a page the seat subscribed to, and nobody was named on it. A
 	// lead who is not told that reads every edit as a request.
-	b.WriteString("\nYou received this as the lead of the team that owns the" +
-		" space: nobody was named on the page and no seat has worked on it, so" +
-		" it routes to you by default.\n")
+	b.WriteString("\nIt comes to you because you lead the team that owns the space, and nobody else follows" +
+		" the page.\n")
 	handlePageNews(b)
 	// THE DELEGATION SENTENCE IS LOAD-BEARING, not encouragement. Nothing
 	// else subscribes a seat to a page it has not touched, so a lead who
 	// answers by hand keeps receiving every later event on that page —
 	// and a lead who mentions the right teammate stops, because the
 	// mention subscribes them. Saying so is what makes the loop close.
-	b.WriteString("\nIf this page belongs to a teammate, **@mention them in a" +
-		" comment** rather than answering it yourself: the mention subscribes" +
-		" them, so the next change reaches them instead of you. Editing the" +
-		" page subscribes YOU.\n")
+	b.WriteString("\nIf the page belongs to a teammate, **@mention them in a comment** rather than answering it" +
+		" yourself: the next change then reaches them instead of you. Editing the page subscribes YOU.\n")
 }
 
 // handlePageNews is what a page change asks of a seat nobody named.
@@ -198,10 +194,8 @@ func spaceActivity(b *strings.Builder, n notify.Inbound, parties notify.Parties)
 // comments. Shared by the subscriber and the lead, who differ only in why
 // they were told.
 func handlePageNews(b *strings.Builder) {
-	b.WriteString("\n## How to handle this" +
-		"\n**Staying silent is the ordinary outcome.** Documentation changing" +
-		" is not a request: act only if it bears on work in flight, and do not" +
-		" comment to acknowledge it.\n")
+	b.WriteString("\n**Staying silent is the ordinary outcome:** a page changing is not a request. Act only if" +
+		" it bears on work in flight, and don't comment to acknowledge it.\n")
 }
 
 // header is the identifying block both openers share.
@@ -221,9 +215,8 @@ func getFullContext(b *strings.Builder, meta map[string]string) {
 	if id == "" {
 		return
 	}
-	b.WriteString("\n## Get full context" +
-		"\nThe text above is an EXTRACT: fetch page `" + id + "` with your" +
-		" Confluence tools before acting on it.\n")
+	b.WriteString("\nThe text above is an EXTRACT: fetch page `" + id + "` with your Confluence tools before" +
+		" acting on it.\n")
 	if url := meta["url"]; url != "" {
 		b.WriteString("Link: " + url + "\n")
 	}

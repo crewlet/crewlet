@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -129,15 +130,20 @@ type APIError struct {
 	Status int
 	Detail string
 
+	// Message is the answer's own `message`, "" for an answer that is not
+	// GitHub's JSON: a proxy's page, or one cut off.
+	Message string
+
 	// RateLimited is GitHub refusing for its rate limit rather than for the
-	// request: a 429, or a 403 carrying a sign GitHub documents for one,
-	// `x-ratelimit-remaining: 0` (its primary limit) or a `retry-after` (a
-	// secondary one). Read off the headers, never the message, for the
-	// reason above. A wait clears it, where a 403 that refuses the
-	// credential waits on a person, so a caller deciding which a refusal is
-	// reads this beside the status.
+	// request: a 429, or a 403 carrying a sign GitHub documents for one:
+	// `x-ratelimit-remaining: 0` (its primary limit), a `retry-after` (a
+	// secondary one), or, for a secondary one that carries neither, a message
+	// that says so, the only sign it then has. A wait clears it, where a 403
+	// that refuses the credential waits on a person, so a caller deciding
+	// which a refusal is reads this beside the status.
 	RateLimited bool
-	// RetryAfter is the wait a rate-limited refusal named, zero for none.
+	// RetryAfter is the wait a rate-limited refusal named, or the minute
+	// GitHub asks for where a secondary limit names none; zero for none.
 	RetryAfter time.Duration
 }
 
@@ -177,14 +183,33 @@ func (e *APIError) PlanLacks() bool {
 // apiRefusal is the [APIError] a status of 400 or more reads as.
 func apiRefusal(method, path string, res *http.Response) *APIError {
 	out := &APIError{
-		Method: method, Path: path, Status: res.StatusCode,
-		Detail: httpx.ReadRefusal(res), RateLimited: rateLimited(res),
+		Method: method, Path: path, Status: res.StatusCode, Detail: httpx.ReadRefusal(res),
 	}
-	if out.RateLimited {
+	var said struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal([]byte(out.Detail), &said) == nil {
+		out.Message = said.Message
+	}
+	secondary := res.StatusCode == http.StatusForbidden &&
+		strings.Contains(strings.ToLower(out.Message), "secondary rate limit")
+	if out.RateLimited = rateLimited(res) || secondary; out.RateLimited {
 		out.RetryAfter = retryAfter(res.Header, time.Now())
+	}
+	if secondary && out.RetryAfter == 0 {
+		out.RetryAfter = secondaryWait
 	}
 	return out
 }
+
+// secondaryWait is the least GitHub asks a caller to wait at a secondary limit
+// that names no wait
+// (https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api).
+const secondaryWait = time.Minute
+
+// ErrUnread is an answer that is not one GitHub gives: cut off on its way, or a
+// page of something between. It says nothing of what was asked.
+var ErrUnread = errors.New("the answer could not be read")
 
 // retryAfter is the wait GitHub named: its `retry-after`, or the rest of the
 // primary window `x-ratelimit-reset` (a Unix time) closes; zero for neither.
@@ -202,8 +227,8 @@ func retryAfter(h http.Header, now time.Time) time.Duration {
 	return max(time.Unix(reset, 0).Sub(now), 0)
 }
 
-// rateLimited reports whether res is GitHub refusing for its rate limit
-// ([APIError.RateLimited]).
+// rateLimited reports whether res's status and headers are GitHub refusing for
+// its rate limit ([APIError.RateLimited]).
 func rateLimited(res *http.Response) bool {
 	switch res.StatusCode {
 	case http.StatusTooManyRequests:
@@ -262,7 +287,7 @@ func (c *Client) exchange(ctx context.Context, method, path string, params url.V
 		return resp.Header, nil
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, httpx.MaxResponseBody)).Decode(out); err != nil {
-		return nil, fmt.Errorf("github: decode %s: %w", path, err)
+		return nil, fmt.Errorf("github: decode %s: %w: %w", path, ErrUnread, err)
 	}
 	return resp.Header, nil
 }
