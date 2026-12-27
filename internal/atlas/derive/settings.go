@@ -210,16 +210,10 @@ func (b *builder) account(where string, vendor atlas.Vendor, name, id, label str
 	return r, true
 }
 
-// connection claims the account a connection to an installed module is. One whose
-// settings name no account goes by the connection's own name where the module's
-// already stands for another, so a second connection is a second account.
+// connection claims the account a connection to an installed module is.
 func (b *builder) connection(of connected) {
 	a := of.account
-	where, name := "integrations."+of.name, a.Name
-	if name == "" && of.name != of.module {
-		name = of.name
-	}
-	b.account(where, a.Vendor, name, a.Name, a.Title, true, a.Does...)
+	b.account("integrations."+of.name, a.Vendor, a.Called, a.Name, a.Title, true, a.Does...)
 }
 
 // VendorTitles is how people call each vendor the engine does not know, by its

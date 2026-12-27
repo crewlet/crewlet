@@ -26,6 +26,10 @@ type AtlasQuestion struct {
 type AtlasAnswer struct {
 	Entries []AtlasEntry `json:"entries"`
 
+	// Over stands in place of the entries where there are more than that many, and
+	// more than the program reads. It is an [*Over].
+	Over int `json:"over,omitempty"`
+
 	// Refused says that the vendor does not let the company's credential read the
 	// part.
 	Refused *Refused `json:"refused,omitempty"`
@@ -33,6 +37,12 @@ type AtlasAnswer struct {
 	// Calls is how many requests the program sent for it.
 	Calls int `json:"-"`
 }
+
+// Over is a part with more entries than its program reads. NONE OF THEM IS TOLD: a
+// listing cut short would retire what it did not reach.
+type Over struct{ Than int }
+
+func (o *Over) Error() string { return fmt.Sprintf("there are more than %d", o.Than) }
 
 // AtlasEntry is what the program says of one entry. The atlas's own vocabulary holds
 // every word of it as it is recorded ([collect.Builder]), and so it is here as it was
@@ -78,6 +88,9 @@ func (a *Asker) Atlas(ctx context.Context, p *module.AtlasPart) (*AtlasAnswer, e
 	if answer.Refused != nil {
 		return nil, answer.Refused
 	}
+	if answer.Over > 0 {
+		return nil, &Over{Than: answer.Over}
+	}
 	answer.Calls = int(sent.Load())
 	return answer, nil
 }
@@ -85,6 +98,12 @@ func (a *Asker) Atlas(ctx context.Context, p *module.AtlasPart) (*AtlasAnswer, e
 func (a *AtlasAnswer) judge(*module.Definition) error {
 	if a.Refused != nil {
 		return a.Refused.judge()
+	}
+	if a.Over < 0 || a.Over > 0 && a.Entries != nil {
+		return fmt.Errorf("is over %d, which stands in place of the entries and is how many the program reads", a.Over)
+	}
+	if a.Over > 0 {
+		return nil
 	}
 	if a.Entries == nil {
 		// NOTHING AT ALL IS NO EMPTY PART: it would retire all the part ever held.

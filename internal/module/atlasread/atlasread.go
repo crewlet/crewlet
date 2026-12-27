@@ -38,7 +38,8 @@ type source struct {
 func (s *source) Kind() integration.Kind { return integration.Kind(s.of.Name) }
 
 // Collect asks for each part. One that fails is left as it was, as one the vendor
-// refuses is, and the others count; where every part fails nothing was read.
+// refuses and one that is too long are, and the others count; where every part fails
+// nothing was read.
 func (s *source) Collect(ctx context.Context, in collect.Input) (collect.Read, error) {
 	b := collect.NewBuilder(s.Kind(), in.Now)
 	parts := s.of.Module.Atlas.Parts
@@ -53,8 +54,11 @@ func (s *source) Collect(ctx context.Context, in collect.Input) (collect.Read, e
 			// THE FILE'S WORDS, NEVER THE PROGRAM'S, which an agent may read here:
 			// what the program said is for the log.
 			left := collect.Unread{Part: p.Label, Detail: p.Needs, Optional: p.Optional,
-				Holds: func(c atlas.Claim) bool { return s.of.Module.Atlas.PartOf(c) == p }}
-			if _, refused := errors.AsType[*ask.Refused](err); !refused {
+				Holds: func(c atlas.Claim) bool { return s.of.Module.Atlas.Holds(p, c) }}
+			if over, ok := errors.AsType[*ask.Over](err); ok {
+				left.Detail, left.Optional = fmt.Sprintf("There are more than %d, which is more than one read takes. None of them is read, "+
+					"and what is on the atlas already stays.", over.Than), false
+			} else if _, refused := errors.AsType[*ask.Refused](err); !refused {
 				failed = append(failed, fmt.Errorf("%s: %w", p.Label, err))
 				left.Detail, left.Optional = "The module's program gave no answer. It is asked again at the next read.", false
 			}
@@ -63,11 +67,15 @@ func (s *source) Collect(ctx context.Context, in collect.Input) (collect.Read, e
 			continue
 		}
 		b.Calls(answer.Calls)
+		found := false
 		for n, e := range answer.Entries {
 			if e.At == "" {
 				e.At = fmt.Sprintf("entries[%d]", n)
 			}
-			s.tell(b, p, e)
+			found = s.tell(b, p, e) || found
+		}
+		if found {
+			s.does(b, p)
 		}
 	}
 	if len(failed) == len(parts) {
@@ -76,42 +84,60 @@ func (s *source) Collect(ctx context.Context, in collect.Input) (collect.Read, e
 	return b.Read(), nil
 }
 
-// tell puts what e says before the builder.
-func (s *source) tell(b *collect.Builder, p *module.AtlasPart, e ask.AtlasEntry) {
-	where := p.Name + ": " + e.At
-	subject, ok := b.Names(where, e.Kind, e.Key)
+// does says of the connection's account what the vendor does for the company, now that
+// p has something there.
+func (s *source) does(b *collect.Builder, p *module.AtlasPart) {
+	if len(p.Does) == 0 {
+		return
+	}
+	account, ok := b.Names(p.Name, atlas.KindAccount, s.of.AtlasAccount().Key())
 	if !ok {
 		return
 	}
+	for _, does := range p.Does {
+		b.Says(p.Name, account, atlas.FactCapability, string(does))
+	}
+}
+
+// tell puts what e says before the builder, and reports whether p has something there.
+func (s *source) tell(b *collect.Builder, p *module.AtlasPart, e ask.AtlasEntry) (found bool) {
+	where := p.Name + ": " + e.At
+	subject, ok := b.Names(where, e.Kind, e.Key)
+	if !ok {
+		return false
+	}
 	if err := s.of.Module.Tells(subject); err != nil {
 		b.Withhold(where, err)
-		return
+		return false
 	}
-	holds := func(relation atlas.Relation, to atlas.Ref) bool {
-		facet := atlas.Facet{Relation: relation, Target: atlas.Target{Entry: to}}
-		if s.of.Module.Atlas.PartOf(atlas.Claim{Subject: subject, Facet: facet}) == p {
+	holds := func(facet atlas.Facet, value string) bool {
+		if s.of.Module.Atlas.Holds(p, atlas.Claim{Subject: subject, Facet: facet, Value: atlas.Value{Text: value}}) {
 			return true
 		}
 		// ELSE A REFUSAL OF THIS PART WOULD NOT KEEP IT, and one of another would.
 		b.Withhold(where, fmt.Errorf("holds has no such claim about a %s in this part", e.Kind))
 		return false
 	}
-	if (!e.Named || len(e.Says) > 0) && !holds("", atlas.Ref{}) {
-		return
+	if (!e.Named || len(e.Says) > 0) && !holds(atlas.Facet{}, "") {
+		return false
 	}
 	if !e.Named {
-		b.Ref(where, e.Kind, e.Key)
+		_, there := b.Ref(where, e.Kind, e.Key)
+		found = there && e.Kind != atlas.KindAccount // which every connection has
 	}
 	for _, f := range slices.Sorted(maps.Keys(e.Says)) {
 		fact, raw := atlas.Fact(f), e.Says[f]
 		if fact.Spec().Type == atlas.TypeLabel {
 			raw = collect.PlainLabel(raw)
 		}
-		b.Says(where, subject, fact, raw)
+		if fact != atlas.FactCapability || holds(atlas.Facet{Fact: fact}, raw) {
+			b.Says(where, subject, fact, raw)
+		}
 	}
 	for _, r := range e.Relates {
-		if to, ok := b.Names(where, r.To.Kind, r.To.Key); ok && holds(r.As, to) {
+		if to, ok := b.Names(where, r.To.Kind, r.To.Key); ok && holds(atlas.Facet{Relation: r.As, Target: atlas.Target{Entry: to}}, "") {
 			b.Relates(where, subject, r.As, to)
 		}
 	}
+	return found
 }
