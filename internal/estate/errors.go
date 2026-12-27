@@ -21,6 +21,9 @@ import (
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -349,6 +352,17 @@ var sentinels = []sentinel{
 	{"advisordomain.ErrInvalid", advisordomain.ErrInvalid},
 	{"advisordomain.ErrNotFound", advisordomain.ErrNotFound},
 	{"advisordomain.ErrStaleVersion", advisordomain.ErrStaleVersion},
+
+	// The email log's ([Emails]): a step that is somebody else's or over, and
+	// an address that stands for nobody, are answers that a caller acts on.
+	{"email.ErrLost", email.ErrLost},
+	{"email.ErrNobody", email.ErrNobody},
+	{"book.ErrNoFilter", book.ErrNoFilter},
+	{"emaildomain.ErrConflict", emaildomain.ErrConflict},
+	{"emaildomain.ErrInvalid", emaildomain.ErrInvalid},
+	{"emaildomain.ErrUnreadable", emaildomain.ErrUnreadable},
+	{"emaildomain.ErrUnsure", emaildomain.ErrUnsure},
+
 	// The session bounds the executor log refuses a capture past live in
 	// executorkeep, since the sandbox that takes a session stops at them too;
 	// so does a harness file's format refusing to split a copy, which the
