@@ -23,6 +23,10 @@ const firstPassWithin = 15 * time.Minute
 // began is not an hour old after it.
 const sleptFor = 10 * time.Minute
 
+// lookWithin bounds one look, or one that hangs would read as a sleep, and the node would
+// judge nobody. Its requests are each bounded, not how many a listing makes.
+const lookWithin = sleptFor / 2
+
 // answersFrom is how old the last pass is when a node starts to read whom the issuer has
 // confirmed since: half of the hour, so it knows before the first session is judged.
 const answersFrom = coord.IssuerCheckEvery / 2
@@ -109,7 +113,9 @@ func (w *Watch) Serve(ctx context.Context) {
 // Step is one tick: a look at the last pass, and the open connections decided again
 // where it is older than the hour and the grace.
 func (w *Watch) Step(ctx context.Context) error {
-	err := w.look(ctx)
+	looking, done := context.WithTimeout(ctx, lookWithin)
+	err := w.look(looking)
+	done()
 	left := w.o.Grace() + coord.IssuerCheckEvery
 	w.mu.Lock()
 	late := w.late(left)

@@ -127,6 +127,9 @@ type rig struct {
 	listErr       error
 	noWritesUntil time.Time
 
+	// hangs is whether reading the last pass waits for its caller to give up.
+	hangs bool
+
 	// rechecks is how often a watch had the open connections decided again.
 	rechecks int
 }

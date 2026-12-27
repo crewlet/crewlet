@@ -195,6 +195,28 @@ func TestANodeThatSleptWaitsForTheFirstPass(t *testing.T) {
 	})
 }
 
+// A STORE THAT HANGS KEEPS NOBODY FROM JUDGING: a look ends at its bound, and is no sleep.
+// Mutation: look for as long as the caller lasts.
+func TestALookThatHangsIsNoSleep(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		r.signIn("jane", "rt")
+		jane := r.sessions["jane"].Check
+		w := r.watch()
+		r.watchFor(r.duty, 2*time.Hour, w)
+		r.hangs = true
+		for began := time.Now(); time.Since(began) < r.grace+2*time.Hour; {
+			if err := w.Step(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("a look at a store that hangs came back %v", err)
+			}
+		}
+		if !w.Unknown(jane) {
+			t.Error("the node judges nobody while its store hangs")
+		}
+	})
+}
+
 // A CLOCK SET BACK IS A START TOO, or the node would judge nobody until it had caught up
 // with the instant it began at. Mutation: count a long pause alone.
 func TestANodeWhoseClockIsSetBackStillJudges(t *testing.T) {
@@ -458,6 +480,10 @@ func failingEnd(context.Context, iamdomain.IssuerCheckedSession, Why) error {
 }
 
 func (r *rig) IssuerPass(ctx context.Context) (coord.IssuerPass, bool, error) {
+	if r.hangs {
+		<-ctx.Done()
+		return coord.IssuerPass{}, false, ctx.Err()
+	}
 	if r.readErr != nil {
 		return coord.IssuerPass{}, false, r.readErr
 	}
