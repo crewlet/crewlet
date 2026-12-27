@@ -43,6 +43,7 @@ const ASKS: ModuleAsks = {
   program: true,
   accounts: true,
   ends: true,
+  jobs: ["code_host"],
 };
 
 const listed = (
