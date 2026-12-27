@@ -189,7 +189,7 @@ const homeTaken = `hours() { [ -z "${hln-}" ] || [ "$(cat "$k.lock" 2> /dev/null
 	`haway() { hours || return 1; hkept "$1"; [ -L "$1" ] || [ ! -d "$1" ] || rm -f "$hqk"; [ -z "$haw" ] || { printf '%s\n%s\n' "$1" "$hqk" > "$haw"; } 2> /dev/null || ` +
 	`{ rm -f "$haw"; [ -s "$hqk" ] || rm -f "$hqk"; echo "crewlet: $1 is left as it stands: $haw could not be written" >&2; return 1; }; ` +
 	`[ -z "${2-}" ] || echo "crewlet: $2. What stood there is $hqk, and it is $3" >&2; ` +
-	`if mv -f "$1" "$hqk" 2> /dev/null; then if hours; then [ -z "${2-}" ] || { [ -z "$haw" ] || rm -f "$haw"; hztake "$hqk"; }; return 0; fi; hgive "$1"; ` +
+	`if mv -f "$1" "$hqk" 2> /dev/null; then if hours; then [ -z "${2-}" ] || { hztake "$hqk"; [ -z "$haw" ] || rm -f "$haw"; }; return 0; fi; hgive "$1"; ` +
 	`else [ -s "$hqk" ] || rm -f "$hqk"; [ -z "$haw" ] || rm -f "$haw"; fi; [ -z "${2-}" ] || hhas "$hqk" || echo "crewlet: $1 is left as it stands" >&2; return 1; }; ` +
 	`hdrop() { if [ -d "$hqk" ] && [ ! -L "$hqk" ] && ! rmdir "$hqk" 2> /dev/null; then hname "$1"; else rm -f "$hqk" "${haw:-$hqk}"; fi; return 0; }; `
 
@@ -198,7 +198,7 @@ const homeTaken = `hours() { [ -z "${hln-}" ] || [ "$(cat "$k.lock" 2> /dev/null
 // whose link this put-back makes again by its record: the one moved goes unsaid. So does a settings file
 // nobody changed (hzspare).
 const movedLeft = `hwo=; if [ -f "$haw" ] && [ ! -L "$haw" ]; then hqk=; { IFS= read -r hwo; IFS= read -r hqk; } < "$haw" || :; ` +
-	`case $hqk in "$hwo` + heldAside + `"*) if hhas "$hwo" && [ -f "$hqk" ] && [ ! -L "$hqk" ] && [ ! -s "$hqk" ] || { hwas "$crn" && hleads "$hqk"; } || hzspare "$hqk"; then rm -f "$hqk"; ` +
+	`case $hqk in "$hwo` + heldAside + `"*) if hhas "$hwo" && [ -f "$hqk" ] && [ ! -L "$hqk" ] && [ ! -s "$hqk" ] || { hwas "$crn" && hleads "$hqk"; } || hzspare "$hqk"; then rm -f "$hqk" "$hqk.new"; ` +
 	`elif hhas "$hqk"; then echo "crewlet: what stood at $hwo as a put-back was cut short is $hqk" >&2; hztake "$hqk"; fi;; esac; rm -f "$haw"; fi; `
 
 // homeMade is the shell functions for those records: `hmerge FROM TO STAGE` gives FROM's directory

@@ -360,6 +360,97 @@ func TestAFileSetAsideHoldsNothingOfTheRuns(t *testing.T) {
 	}
 }
 
+// WHEREVER IT IS SET ASIDE SHORT, by a kill or a disk that fills up, a whole file holds what somebody
+// wrote, and once the home was looked at again what is set aside holds that and nothing of the run's,
+// or is said to.
+//
+// Mutations, each red: write the file set aside where it stands; forget it was moved before that.
+func TestAFileSetAsideIsWholeWhereverThatIsCutShort(t *testing.T) {
+	t.Parallel()
+	starts := func(t *testing.T, argv []string) (h *placedHome, back string) {
+		h, launch, back := launchedHome(t, argv, "a link")
+		h.launches(launch)
+		h.savedOver(h.live, "own\nmine\n"+runsLine)
+		h.do(os.RemoveAll(filepath.Dir(h.target)))
+		return h, back
+	}
+	stands := func(h *placedHome, when, said string) {
+		h.t.Helper()
+		found := false
+		for text := range h.kept() {
+			found = found || strings.Contains(text, "own\nmine\n")
+		}
+		if !found && !strings.Contains(readAt(h.live), "own\nmine\n") {
+			h.t.Errorf("%s: no file holds what was written: the path reads %q, set aside is %q; said %q", when, readAt(h.live), h.kept(), said)
+		}
+	}
+	over := func(h *placedHome, back, when, said string) {
+		h.t.Helper()
+		h.do(os.RemoveAll(h.live + heldShared + ".lock"))
+		_, last := h.runs("che=1 chl=1; " + back)
+		stands(h, when+", looked at again", said+last)
+		for text, at := range h.kept() {
+			if strings.Contains(text, runsLine) && !strings.Contains(said+last, at+" may still hold what the run's launch wrote") {
+				h.t.Errorf("%s: %s reads %q; said %q", when, at, text, said+last)
+			}
+		}
+	}
+	for _, argv := range [][]string{{"dash"}, {"bash"}, {"busybox", "sh"}, {"mksh"}} {
+		t.Run("killed/"+argv[0], func(t *testing.T) {
+			t.Parallel()
+			h, back := starts(t, argv)
+			for _, step := range h.steps(back) {
+				h.do(os.RemoveAll(h.root))
+				h.do(os.Rename(step.tree, h.root))
+				stands(h, "killed as it started "+step.program, step.said)
+				over(h, back, "killed as it started "+step.program, step.said)
+			}
+		})
+		t.Run("full/"+argv[0], func(t *testing.T) {
+			t.Parallel()
+			for n, writes := 1, 1; n <= writes; n++ {
+				h, back := starts(t, argv)
+				_, said, started := h.onceFull(back, n)
+				writes = started
+				stands(h, fmt.Sprintf("full from write %d on", n), said)
+				over(h, back, fmt.Sprintf("full from write %d on", n), said)
+			}
+		})
+	}
+}
+
+// WHAT WAS SAVED OVER ONE LINK OUTLASTS THE FILE'S MOVE OVER ANOTHER, the run that came by the first
+// over by then: the file that stays at the second holds it.
+//
+// Mutation, red: begin the hold there without what was saved over the first.
+func TestAChangeSavedOverOneLinkOutlastsTheFilesMoveOverAnother(t *testing.T) {
+	t.Parallel()
+	for name, moved := range movedOver {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				h := newLinkedRuns(t, argv, [3]string{"one", "two"})
+				h.starts(0)
+				h.starts(1)
+				h.savedOver(h.run(1).live, readAt(h.run(1).live)+"by two\n")
+				said := h.must(h.run(1).putBack())
+				now, after := moved("own\n", readAt(h.end))
+				putAt(t, h.end, now)
+				h.do(os.Rename(h.end, h.run(0).live))
+				said += h.must(h.run(0).putBack())
+				lines := strings.SplitAfter(after+"by two\n", "\n")
+				got := strings.SplitAfter(readAt(h.run(0).live), "\n")
+				if slices.Sort(lines); !slices.Equal(slices.Sorted(slices.Values(got)), lines) {
+					t.Errorf("the path reads %q, want the lines of %q; said %q", readAt(h.run(0).live), lines, said)
+				}
+				if beside, _ := filepath.Glob(h.run(0).live + ".*"); len(beside) != 0 {
+					t.Errorf("still there: %q", beside)
+				}
+			})
+		})
+	}
+}
+
 // WHERE THE PATH LEADS ELSEWHERE BY NOW, a link between it and the file being a plain file, the file
 // has the person's own again and the end names the other, as long as something of the run's is in it. The
 // file moved there is no deletion.
