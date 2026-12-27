@@ -375,7 +375,7 @@ func TestTheHalfThePagesSetIsHalfTheMutationLogCreatedBesideIt(t *testing.T) {
 
 	// ONE SHARE, UNDER THE CAP: the printed rule is the half on every volume
 	// the table prints to a hundredth, not a thousandth: the share moves by
-	// under one percent between 50 and 472 GiB free, since the flat asks stay
+	// under one percent between 50 and 474 GiB free, since the flat asks stay
 	// while the mutation log's grows, and rounding UP to the printed whole
 	// percent covers it (held below).
 	for _, row := range fitTable(t) {

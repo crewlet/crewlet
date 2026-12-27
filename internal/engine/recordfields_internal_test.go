@@ -134,6 +134,10 @@ var fieldsRead = map[string][]string{
 		"RecordEnvelope.Op viewed_key: op=viewed_key",
 		"Revise.MeasuredAt: (revise) mutation.measured_at",
 	},
+	"email": {
+		"Generation.Gates: (generation) mutation.gates gate",
+		"Generation.Rows: (generation) mutation.rows gate",
+	},
 	"executor": {
 		"BoxArchive.Held: (box_archive) mutation.held",
 		"BoxArchive.MemoryLaunch: (box_archive) mutation.memory_launch",

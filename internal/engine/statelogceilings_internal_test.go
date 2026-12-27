@@ -887,13 +887,13 @@ func sizeAndProvision(t *testing.T, q *jetstream.Queue, stream config.Stream, fr
 // budget, the fixed defaults beside the ones scaled to their floors.
 //
 // THE HOST IS THE SMALLEST THE LOGS' FLOORS FIT, the figure the deployment
-// guide states: 10.42 GiB, whose broker grants three quarters of it. A log
+// guide states: 10.50 GiB, whose broker grants three quarters of it. A log
 // added later moves this figure, and the guide's, with it.
 func TestTheStateLogsFitTheBrokerTheyBootOn(t *testing.T) {
 	t.Parallel()
-	// 10.42 GiB, in hundredths so the arithmetic stays in integers: the
+	// 10.50 GiB, in hundredths so the arithmetic stays in integers: the
 	// first hundredth of a gibibyte whose three quarters hold the logs.
-	free := 1042 * gib / 100
+	free := 1050 * gib / 100
 	brokerCap := free / 4 * 3
 	q := brokerWithHeadroom(t, brokerCap)
 	if err := sizeAndProvision(t, q, config.Stream{}, free); err != nil {
