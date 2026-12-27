@@ -217,26 +217,33 @@ func (s *Server) run(ctx context.Context, do order, email io.Reader, conn *net.T
 	return how, fmt.Errorf("mailserver: %s: %w", do.Job, err)
 }
 
-func (s *Server) start(ctx context.Context, do order, email io.Reader, conn *net.TCPConn, hear talk) error {
+func (s *Server) start(ctx context.Context, do order, email io.Reader, conn *net.TCPConn, hear talk) (err error) {
+	has := false // the process its order, and the email whole
+	defer func() {
+		if err != nil && !has {
+			// NOBODY LOOKS AT AN EMAIL BEFORE IT IS THERE WHOLE, so it did not end this process.
+			err = fmt.Errorf("%w: %w", errNotStarted, err)
+		}
+	}()
 	may := s.limits[do.Job]
 	p, err := walled.Start(ctx, walled.Command{Name: s.command, Memory: may.memory, CPU: may.cpu})
 	if err != nil {
-		return fmt.Errorf("%w: %w", errNotStarted, err)
+		return err
 	}
 	defer func() { _ = p.Close() }()
 	ch, err := p.Open(ctx, conn)
 	if err != nil {
-		return fmt.Errorf("%w: %w", errNotStarted, err)
+		return err
 	}
 	defer func() { _ = ch.Close() }()
 	if err = ch.Send(ctx, do); err == nil && email != nil {
 		err = give(ctx, ch, email)
 	}
-	if err != nil {
-		// NOBODY LOOKS AT AN EMAIL BEFORE IT IS THERE WHOLE, so it did not end this process.
-		return fmt.Errorf("%w: %w", errNotStarted, heard(ctx, ch, err))
+	if err == nil {
+		has = true
+		err = hear(ctx, ch)
 	}
-	return heard(ctx, ch, hear(ctx, ch))
+	return heard(ctx, ch, err)
 }
 
 // heard is err, or how the process ended where err is only that it takes nothing in any more.
