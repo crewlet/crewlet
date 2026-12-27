@@ -326,7 +326,7 @@ func (t *talk) rcpt(ctx context.Context, rest string) error {
 
 // What the server says of a message itself, whatever the door said.
 var (
-	broken = Answer{Code: 550, Enhanced: "5.6.0", Text: "The message has a CR, an LF or a NUL that does not belong there"}
+	broken = Answer{Code: 550, Enhanced: "5.6.0", Text: "The message begins with a space or a tab, or has a bare CR, a bare LF or a NUL in it"}
 	tooBig = Answer{Code: 552, Enhanced: "5.3.4", Text: "The message is larger than " + strconv.Itoa(MaxMessage) + " bytes"}
 )
 

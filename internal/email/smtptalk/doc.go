@@ -43,9 +43,10 @@
 // that came along with it ends the talk.
 //
 // A message has one line on top that this server wrote, Received (RFC 5321 section 4.4).
-// Everything under it is the stranger's. Whoever wants to stop a message that goes round
-// in circles counts those lines with mailtext, the one reader of header lines; RFC 5321
-// section 6.3 names 100 as the number.
+// Everything under it is the stranger's, so a message that begins with a space or a tab,
+// which would go on with that line, is refused as one with a bare LF is. Whoever wants to
+// stop a message that goes round in circles counts those lines with mailtext, the one
+// reader of header lines; RFC 5321 section 6.3 names 100 as the number.
 //
 // # What a stranger may cost
 //
