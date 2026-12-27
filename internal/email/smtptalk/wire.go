@@ -104,6 +104,14 @@ func (w *wire) command() ([]byte, error) {
 	return line, nil
 }
 
+// early reports whether the other side has said more already. It looks for it on the
+// connection too: what was read ahead ends where a stranger can reckon that it will.
+func (w *wire) early() bool {
+	w.readUntil(time.Now().Add(lookTime))
+	_, err := w.in.Peek(1)
+	return err == nil
+}
+
 // watch calls gone if the other side leaves, until it is stopped, which it has to be
 // before anything else reads. It reads ahead and takes nothing: a client may send its
 // next command before it has its answer (RFC 2920), and then the watch is over. An end

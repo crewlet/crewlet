@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 )
 
 // inUse is what this process holds.
@@ -24,6 +25,7 @@ func TestTwoHundredTalksInTheMiddleOfAMessage(t *testing.T) {
 	const talks = 200
 	piece := strings.Repeat(strings.Repeat("x", 998)+"\r\n", 120)
 	hangs := func(t *testing.T, begin func(conn net.Conn), until func(conn net.Conn) net.Conn) {
+		t.Helper()
 		done := make(chan struct{}, talks)
 		others := make([]net.Conn, talks)
 		before := inUse()
@@ -49,34 +51,36 @@ func TestTwoHundredTalksInTheMiddleOfAMessage(t *testing.T) {
 	}
 	for name, encrypted := range map[string]bool{"receiving": false, "receiving, encrypted": true} {
 		t.Run(name, func(t *testing.T) {
-			server := &Server{Name: "mx.example.com"}
-			if encrypted {
-				server.TLS, _ = withKeyElsewhere(t)
-			}
-			hangs(t, func(conn net.Conn) {
-				if err := server.Serve(t.Context(), conn, here, discards{}); err == nil {
-					t.Error("Serve says that all went well")
-				}
-			}, func(conn net.Conn) net.Conn {
-				d := newDialog(t, conn)
-				d.hears("220 ")
+			synctest.Test(t, func(t *testing.T) {
+				server := &Server{Name: "mx.example.com"}
 				if encrypted {
-					d.says("EHLO client.example")
-					d.hears("250-", "250-", "250-", "250-", "250-", "250 ")
-					d.says("STARTTLS")
-					d.hears("220 ")
-					d = d.encrypts()
+					server.TLS, _ = withKeyElsewhere(t)
 				}
-				d.says("HELO client.example")
-				d.hears("250 ")
-				d.says("MAIL FROM:<>")
-				d.hears("250 ")
-				d.says("RCPT TO:<maya@mx.example.com>")
-				d.hears("250 ")
-				d.says("DATA")
-				d.hears("354 ")
-				d.says(piece) // a pipe holds nothing, so all of it was read when this returns
-				return d.conn
+				hangs(t, func(conn net.Conn) {
+					if err := server.Serve(t.Context(), conn, here, discards{}); err == nil {
+						t.Error("Serve says that all went well")
+					}
+				}, func(conn net.Conn) net.Conn {
+					d := newDialog(t, conn)
+					d.hears("220 ")
+					if encrypted {
+						d.says("EHLO client.example")
+						d.hears("250-", "250-", "250-", "250-", "250-", "250 ")
+						d.says("STARTTLS")
+						d.hears("220 ")
+						d = d.encrypts()
+					}
+					d.says("HELO client.example")
+					d.hears("250 ")
+					d.says("MAIL FROM:<>")
+					d.hears("250 ")
+					d.says("RCPT TO:<maya@mx.example.com>")
+					d.hears("250 ")
+					d.says("DATA")
+					d.hears("354 ")
+					d.says(piece) // a pipe holds nothing, so all of it was read when this returns
+					return d.conn
+				})
 			})
 		})
 	}

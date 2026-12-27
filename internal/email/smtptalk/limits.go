@@ -50,6 +50,10 @@ const (
 	// second, and three times what a client waits for its last answer (RFC 5321 section
 	// 4.5.3.2.6).
 	talkTime = 30 * time.Minute
+	// lookTime is how long a client that has to wait for its answer is watched before it has
+	// it. What was sent in one go with the command has come by now or is right behind it, so
+	// this is for a busy machine, which may take some milliseconds to get to look.
+	lookTime = 10 * time.Millisecond
 	// lastTime is how long a talk that is over waits for its last word to be read: a
 	// round trip to anywhere, and one packet that had to be sent again.
 	lastTime = 2 * time.Second

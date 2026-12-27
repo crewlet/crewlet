@@ -21,8 +21,12 @@ import (
 func begun(t *testing.T, door Door) *served {
 	t.Helper()
 	s := talking(t, mx, door)
-	s.lines("EHLO client.example", "MAIL FROM:<ann@client.example>", "RCPT TO:<maya@mx.example.com>", "DATA")
-	s.hears("220 ", "250-", "250-", "250-", "250-", "250 ", "250 ", "250 ", "354 ")
+	s.lines("EHLO client.example")
+	s.watched()
+	s.hears("220 ", "250-", "250-", "250-", "250-", "250 ")
+	s.lines("MAIL FROM:<ann@client.example>", "RCPT TO:<maya@mx.example.com>", "DATA")
+	s.watched()
+	s.hears("250 ", "250 ", "354 ")
 	return s
 }
 
@@ -52,6 +56,7 @@ func TestALineEndsInCRLF(t *testing.T) {
 		s := talking(t, mx, door)
 		s.hears("220 ")
 		s.says("EHLO client.example\r\n")
+		s.watched()
 		s.hears("250-", "250-", "250-", "250-", "250 ")
 		s.says("MAIL FROM:<a@b.example>\rRCPT TO:<c@d.example>\r\n")
 		s.hears("500 5.5.2 ")
@@ -293,6 +298,7 @@ func TestAMessageKeepsAPace(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				door := &record{}
 				s := begun(t, door)
+				start := time.Now()
 				for range test.times {
 					time.Sleep(test.pause)
 					s.says(test.piece)
@@ -305,8 +311,8 @@ func TestAMessageKeepsAPace(t *testing.T) {
 				time.Sleep(4 * time.Minute)
 				s.hears("421 4.4.2 ")
 				_ = s.ended()
-				if s.took != test.took {
-					t.Errorf("the talk took %v, want %v", s.took, test.took)
+				if took := s.over.Sub(start); took != test.took {
+					t.Errorf("the message took %v, want %v", took, test.took)
 				}
 				if door.mails[0].err == nil || door.unheard != 1 {
 					t.Errorf("the door has %v, and was told %d times that nobody heard it; want an error, and once", door.mails[0].err, door.unheard)

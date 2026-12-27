@@ -221,6 +221,7 @@ func TestNothingComesAlongWithSTARTTLS(t *testing.T) {
 				door := &record{}
 				s := talking(t, server(t), door)
 				s.lines("EHLO client.example")
+				s.watched()
 				s.hears("220 ", "250-", "250-", "250-", "250-", "250-STARTTLS", "250 ")
 				s.says("STARTTLS\r\n" + along)
 				s.hears("421 4.5.0 ")
@@ -235,8 +236,12 @@ func TestNothingComesAlongWithSTARTTLS(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			door := &record{}
 			s := talking(t, server(t), door)
-			s.lines("EHLO client.example", "STARTTLS")
-			s.hears("220 ", "250-", "250-", "250-", "250-", "250-STARTTLS", "250 ", "220 ")
+			s.lines("EHLO client.example")
+			s.watched()
+			s.hears("220 ", "250-", "250-", "250-", "250-", "250-STARTTLS", "250 ")
+			s.lines("STARTTLS")
+			s.watched()
+			s.hears("220 ")
 			s.says(injected)
 			if err := s.ended(); !errors.Is(err, errNoTLS) {
 				t.Errorf("Serve says %v, want that no encryption was agreed on", err)
@@ -358,7 +363,10 @@ func TestAHandshakeEnds(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				config, _ := withKeyElsewhere(t)
 				s := talking(t, &Server{Name: "mx.example.com", TLS: config}, &record{})
-				s.lines("EHLO client.example", "STARTTLS")
+				s.lines("EHLO client.example")
+				s.watched()
+				s.lines("STARTTLS")
+				s.watched()
 				s.hears("220 ", "250-", "250-", "250-", "250-", "250-", "250 ", "220 ")
 				s.says("\x16\x03\x01") // the first bytes of a handshake
 				time.Sleep(time.Minute)
@@ -369,6 +377,7 @@ func TestAHandshakeEnds(t *testing.T) {
 					want = 5 * time.Minute
 					time.Sleep(4 * time.Minute)
 				}
+				want += 2 * lookTime // in which the client was watched
 				if err := s.ended(); !errors.Is(err, errNoTLS) || s.took != want {
 					t.Errorf("the talk took %v and ended with %v, want %v and that no encryption was agreed on", s.took, err, want)
 				}

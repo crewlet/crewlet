@@ -120,13 +120,30 @@ func (t *talk) broke(ctx context.Context, err error) error {
 	return errGone
 }
 
-// command answers one line.
+// spoken are the words of SMTP. One that has no answer of its own below is not offered.
+var spoken = []string{
+	"EHLO", "HELO", "STARTTLS", "MAIL", "RCPT", "DATA", "RSET", "NOOP", "VRFY", "QUIT", "EXPN", "HELP", "AUTH", "BDAT",
+}
+
+// awaited are the words behind which a client says nothing before it has its answer (RFC
+// 2920 section 3.1). HELO is one too, since who says it has not heard of PIPELINING.
+var awaited = []string{"EHLO", "HELO", "STARTTLS", "DATA"}
+
+// command answers one line. It ends the talk of a client that speaks something else, or that
+// does not listen: the package doc says whom that keeps out.
 func (t *talk) command(ctx context.Context, line string) error {
-	if !printable(line) {
-		return t.aside(500, "5.5.2", "A command is printable ASCII")
-	}
 	word, rest, _ := strings.Cut(line, " ")
 	word, rest = strings.ToUpper(word), strings.Trim(rest, " ")
+	switch known := slices.Contains(spoken, word); {
+	case !known && t.envelope.Helo == "":
+		return t.bye("4.5.1", "This is a mail server, say EHLO first")
+	case !printable(line):
+		return t.aside(500, "5.5.2", "A command is printable ASCII")
+	case !known:
+		return t.aside(500, "5.5.1", "This command is unknown")
+	case slices.Contains(awaited, word) && t.wire.early():
+		return t.bye("4.5.0", "SMTP synchronization error: more came before "+word+" was answered")
+	}
 	switch word {
 	case "EHLO", "HELO":
 		return t.hello(word, rest)
@@ -138,15 +155,13 @@ func (t *talk) command(ctx context.Context, line string) error {
 		return t.aside(250, "2.0.0", "OK")
 	case "VRFY":
 		return t.aside(252, "2.0.0", "Nobody is looked up here, send the message and see")
-	case "EXPN", "HELP", "AUTH", "BDAT":
-		return t.aside(502, "5.5.1", "This is not offered here")
 	case "DATA", "RSET", "STARTTLS", "QUIT":
 		if rest != "" {
 			return t.aside(501, "5.5.4", word+" stands alone")
 		}
 		return t.alone(ctx, word)
 	}
-	return t.aside(500, "5.5.1", "This command is unknown")
+	return t.aside(502, "5.5.1", "This is not offered here")
 }
 
 // alone answers a command that is one word.
@@ -204,8 +219,7 @@ func (t *talk) hello(word, name string) error {
 }
 
 // startTLS encrypts the talk, which then begins anew: what was said in the clear may
-// have been said by somebody between the two servers (RFC 3207 section 4.2). A command
-// that came along with STARTTLS is what such a somebody sends, so it ends the talk.
+// have been said by somebody between the two servers (RFC 3207 section 4.2).
 func (t *talk) startTLS(ctx context.Context) error {
 	switch {
 	case t.server.TLS == nil:
@@ -214,8 +228,6 @@ func (t *talk) startTLS(ctx context.Context) error {
 		return t.aside(503, "5.5.1", "This connection is encrypted already")
 	case t.envelope.Helo == "":
 		return t.aside(503, "5.5.1", "Say EHLO first")
-	case t.wire.in.Buffered() > 0:
-		return t.bye("4.5.0", "Something came along with STARTTLS")
 	}
 	if err := t.say(220, "2.0.0", "Go ahead"); err != nil {
 		return err

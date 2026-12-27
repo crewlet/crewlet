@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -82,8 +81,10 @@ func TestAStoppingServerSaysSo(t *testing.T) {
 				return Answer{}
 			}}
 			s := talking(t, mx, door)
+			s.lines("EHLO client.example")
+			s.watched()
 			// What the client sent ahead is not answered any more.
-			s.lines("EHLO client.example", "MAIL FROM:<>", "NOOP", "NOOP")
+			s.lines("MAIL FROM:<>", "NOOP", "NOOP")
 			<-asked
 			s.hears("220 ", "250-", "250-", "250-", "250-", "250 ")
 			s.stop()
@@ -243,24 +244,17 @@ func TestTheDoorHearsThatNobodyHeardIt(t *testing.T) {
 				return answer
 			}
 			s := begun(t, door)
-			s.lines(".", "MAIL FROM:<bo@client.example>", "RCPT TO:<maya@mx.example.com>", "DATA", "second", ".", "QUIT")
-			time.Sleep(2 * time.Minute)
-			s.hears("250 ", "250 ", "250 ", "354 ", "250 ", "221 ")
+			s.lines(".", "MAIL FROM:<bo@client.example>", "RCPT TO:<maya@mx.example.com>", "DATA")
+			time.Sleep(time.Minute)
+			s.watched()
+			s.hears("250 ", "250 ", "250 ", "354 ")
+			s.lines("second", ".", "QUIT")
+			time.Sleep(time.Minute)
+			s.hears("250 ", "221 ")
 			_ = s.ended()
 			if len(door.mails) != 2 || door.unheard != 0 {
 				t.Errorf("the door has %d messages, unheard %d; want two, all heard", len(door.mails), door.unheard)
 			}
 		})
 	})
-}
-
-// TestAClientThatHasSaidAllStillListens: one that sends its QUIT along, and then says that
-// nothing more comes, is not gone. It has its answers.
-func TestAClientThatHasSaidAllStillListens(t *testing.T) {
-	conn := &input{Reader: strings.NewReader("HELO client.example\r\nMAIL FROM:<>\r\nRCPT TO:<maya@mx.example.com>\r\nDATA\r\n.\r\nQUIT\r\n")}
-	door := &record{}
-	err := mx.Serve(t.Context(), conn, here, door)
-	if heard := conn.heard.String(); err != nil || door.unheard != 0 || !strings.Contains(heard, "\r\n250 2.0.0 Taken\r\n221 ") {
-		t.Errorf("the client heard %q, and Serve says %v; want both answers behind the message", heard, err)
-	}
 }

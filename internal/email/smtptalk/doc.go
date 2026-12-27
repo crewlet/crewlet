@@ -48,6 +48,17 @@
 // stop a message that goes round in circles counts those lines with mailtext, the one
 // reader of header lines; RFC 5321 section 6.3 names 100 as the number.
 //
+// # Who does not speak SMTP
+//
+// Many a web server sends a request to an address that a stranger names, with words of the
+// stranger's in it, and such words can be a whole talk. The message would come from that
+// server, which SPF lets speak for its domains. So a talk ends at a first line that is no
+// command of SMTP, as Postfix ends it at those of HTTP (smtpd_forbidden_commands). It also
+// ends where more comes behind EHLO, HELO, STARTTLS or DATA before that has its answer, as
+// with Postfix and Exim (smtpd_forbid_unauth_pipelining, smtp_enforce_sync): a talk that was
+// written down beforehand waits for none. That is watched for a moment only, so what a slow
+// network brings later is not noticed.
+//
 // # What a stranger may cost
 //
 // Every limit stands in limits.go with its reason. A client over one hears a 421 or a
