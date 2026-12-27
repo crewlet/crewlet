@@ -1,6 +1,7 @@
 package book
 
 import (
+	"bytes"
 	"errors"
 	"slices"
 	"time"
@@ -21,7 +22,7 @@ func Picks(v View, f email.Filter, r Row) bool {
 		(f.Ref == "" || r.Keys.Ref == f.Ref) &&
 		(f.Address.IsZero() || r.Keys.Address == keyOf(v, ColumnAddress, f.Address.Key())) &&
 		(len(f.States) == 0 || slices.Contains(f.States, r.State)) &&
-		(f.Before.IsZero() || r.At.Before(f.Before))
+		(f.Before.IsZero() || r.At.Before(f.Before) || r.At.Equal(f.Before) && bytes.Compare(r.ID[:], f.BeforeID[:]) < 0)
 }
 
 // namesNothing is whether f leaves no row out. It asks each field what [Picks] asks it: a list

@@ -112,7 +112,7 @@ func TestALostKeyOfTheCompanysEmailsIsNotMadeAnew(t *testing.T) {
 			t.Fatalf("delete %s: %v, %v", name, removed, err)
 		}
 		e.emailKeysHeld.Store(nil)
-		if _, err := b.List(t.Context(), email.Filter{}); !errors.Is(err, errEmailKeyDeleted) {
+		if _, _, err := b.List(t.Context(), email.Filter{}); !errors.Is(err, errEmailKeyDeleted) {
 			t.Errorf("without %s the emails are read: %v", name, err)
 		}
 		if _, err := store.Get(t.Context(), name); !errors.Is(err, secrets.ErrNotFound) {
@@ -121,7 +121,7 @@ func TestALostKeyOfTheCompanysEmailsIsNotMadeAnew(t *testing.T) {
 		if err := fleet.PutSecret(t.Context(), record); err != nil {
 			t.Fatalf("put %s back: %v", name, err)
 		}
-		if listed, err := b.List(t.Context(), email.Filter{}); err != nil || len(listed) != 1 || listed[0].Party.Seat != "person-1" {
+		if listed, _, err := b.List(t.Context(), email.Filter{}); err != nil || len(listed) != 1 || listed[0].Party.Seat != "person-1" {
 			t.Errorf("with %s back: %d emails, %v", name, len(listed), err)
 		}
 	}

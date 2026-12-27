@@ -415,7 +415,7 @@ func TestAServerThatCannotReadARecordAnswersNothing(t *testing.T) {
 		"End":      func() error { return n.End(t.Context(), id, "a", email.Outcome{State: email.StateHanded}) },
 		"Body":     func() error { _, err := n.Body(t.Context(), id); return err },
 		"Original": func() error { _, err := n.Original(t.Context(), id); return err },
-		"List":     func() error { _, err := n.List(t.Context(), email.Filter{}); return err },
+		"List":     func() error { _, _, err := n.List(t.Context(), email.Filter{}); return err },
 		"Used":     func() error { _, err := n.Used(t.Context()); return err },
 		"Delete":   func() error { _, err := n.Delete(t.Context(), email.Filter{Agent: "maya"}); return err },
 	}
@@ -461,7 +461,7 @@ func TestAnEmailNobodyCanVouchForIsNotTaken(t *testing.T) {
 	if s, err := n.Write(t.Context(), draft); err != nil || s.ID != draft.ID || s.State != email.StateChecking {
 		t.Errorf("the same call again: %+v, %v", s, err)
 	}
-	if sent, err := n.List(t.Context(), email.Filter{States: []email.State{email.StateChecking}}); err != nil || len(sent) != 1 {
+	if sent, _, err := n.List(t.Context(), email.Filter{States: []email.State{email.StateChecking}}); err != nil || len(sent) != 1 {
 		t.Errorf("%d answers wait for their check, %v; want the one", len(sent), err)
 	}
 }

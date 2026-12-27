@@ -3,6 +3,7 @@ package emaildomain_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -464,6 +465,57 @@ func TestALateRecordBringsNoErasedEmailBack(t *testing.T) {
 	}
 }
 
+// EVERY EMAIL IS ON ONE PAGE OF A LIST, whatever its writer put into it. A page ends where the
+// next email would not fit into one answer between two nodes, and the next one begins behind
+// its last email: also in the middle of an email to several agents, which is several of one
+// moment. An ampersand is six bytes there, and whoever writes chooses a thousand of them.
+//
+// Mutation: hold a page to ListMost alone, page by Before without BeforeID, or say that there
+// are no more where a page ends early.
+func TestEveryEmailIsOnOnePageOfAList(t *testing.T) {
+	t.Parallel()
+	n, _ := open(t)
+	const emails, agents = 40, 3
+	if err := n.Decide(t.Context(), nil, func(v book.View, _ book.Limits) (book.Change, error) {
+		var c book.Change
+		for i := range emails * agents {
+			r := letter(t, v.Key)
+			r.At = monday.Add(time.Duration(i/agents) * time.Minute)
+			r.Subject, r.Party.Name = strings.Repeat("&", 255), strings.Repeat("&", 255)
+			c.Rows = append(c.Rows, r)
+		}
+		return c, nil
+	}); err != nil {
+		t.Fatalf("write the emails: %v", err)
+	}
+	const most = 64 << 10
+	ctx := statelog.WithAnswerBytes(t.Context(), most)
+	for name, f := range map[string]email.Filter{"all": {}, "of one address": {Address: address(t, theirAddress)},
+		"of two states": {States: []email.State{email.StateHeld, email.StateAccepted}}} {
+		seen, pages := map[uuid.UUID]bool{}, 0
+		for more := true; more && pages < emails*agents; pages++ {
+			shown, others, err := n.List(ctx, f)
+			if err != nil || len(shown) == 0 {
+				t.Fatalf("%s, page %d: %d emails, %v", name, pages, len(shown), err)
+			}
+			if answer, err := json.Marshal(shown); err != nil || len(answer) > most+len(shown)+1 { // its commas and brackets
+				t.Errorf("%s: a page of %d bytes, %v", name, len(answer), err)
+			}
+			for _, m := range shown {
+				if seen[m.ID] {
+					t.Errorf("%s: one email is on two pages", name)
+				}
+				seen[m.ID] = true
+			}
+			last := shown[len(shown)-1]
+			f.Before, f.BeforeID, more = last.At, last.ID, others
+		}
+		if len(seen) != emails*agents || pages < 2 {
+			t.Errorf("%s: %d of %d emails on %d pages", name, len(seen), emails*agents, pages)
+		}
+	}
+}
+
 // A LIST SHOWS NO MORE THAN ITS MOST, and a deletion takes as many records as it needs, each
 // small enough for the log. One that finds nothing writes nothing, however often it is
 // asked: what a removed agent leaves is deleted by a pass that comes again and again.
@@ -491,9 +543,9 @@ func TestADeletionTakesAsManyRecordsAsItNeeds(t *testing.T) {
 	}
 	for name, f := range map[string]email.Filter{"the newest": {}, "the largest": {Largest: true},
 		"of one address": {Address: address(t, theirAddress)}, "of one state": {States: []email.State{email.StateClosed}}} {
-		shown, err := n.List(t.Context(), f)
-		if err != nil || len(shown) != emaildomain.ListMost {
-			t.Errorf("%s: %d emails, %v; want %d of %d", name, len(shown), err, emaildomain.ListMost, more)
+		shown, others, err := n.List(t.Context(), f)
+		if err != nil || len(shown) != emaildomain.ListMost || !others {
+			t.Errorf("%s: %d emails, and others %v, %v; want %d of %d", name, len(shown), others, err, emaildomain.ListMost, more)
 		} else if newest := monday.Add((more - 1) * time.Minute); !f.Largest && !shown[0].At.Equal(newest) {
 			t.Errorf("%s begin with the one of %s, want the newest", name, shown[0].At)
 		}

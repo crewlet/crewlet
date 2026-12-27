@@ -49,6 +49,7 @@ func theListFindsWhatAFilterNames(w *world) {
 		"two things at once":           {email.Filter{Agent: "maya", Before: ours.At}, []uuid.UUID{first.ID}},
 		"a refusal by its signs":       {email.Filter{Ref: email.Ref(refused.ID)}, []uuid.UUID{refused.ID}},
 		"nothing":                      {email.Filter{Agent: "carl"}, nil},
+		"behind one of them":           {email.Filter{Before: second.At, BeforeID: second.ID}, []uuid.UUID{ours.ID, first.ID}},
 	} {
 		var got []uuid.UUID
 		for _, m := range w.list(tc.f) {

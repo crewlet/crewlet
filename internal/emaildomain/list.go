@@ -8,12 +8,13 @@ import (
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 const (
-	// ListMost is the most emails one list shows: a screen of them many times over, and with
-	// every word at its longest half of what one answer between two nodes may have
-	// ([statelog.AnswerBytes]). The next ones are those before the last of them.
+	// ListMost is the most emails one list shows: a screen of them many times over. Where their
+	// words are long it shows fewer, as many as one answer between two nodes may hold
+	// ([statelog.RowsOf]).
 	ListMost = 500
 
 	// deleteMost is the most emails one record deletes. Of an agent that has gone, those
@@ -22,18 +23,23 @@ const (
 	deleteMost = 200
 )
 
-// List is the emails that f names, the newest first or the largest, [ListMost] at most.
-func (b *Book) List(ctx context.Context, f email.Filter) ([]email.Message, error) {
-	var messages []email.Message
-	err := b.judge(ctx, func(v *view, l book.Limits) error {
-		rows, unread := v.named(f, ListMost)
-		messages = make([]email.Message, len(rows))
-		for i, r := range rows {
-			messages[i] = book.Show(l, r)
+// List is the emails that f names, the newest first or the largest, [ListMost] at most, and
+// whether there are more behind the last of them. The next ones begin there
+// ([email.Filter.BeforeID]).
+func (b *Book) List(ctx context.Context, f email.Filter) (shown []email.Message, more bool, err error) {
+	err = b.judge(ctx, func(v *view, l book.Limits) error {
+		rows, unread := v.named(f, ListMost+1)
+		held := statelog.RowsOf(ctx)
+		for _, r := range rows {
+			m := book.Show(l, r)
+			if more = len(shown) == ListMost || !held.TakeEncoded(m); more {
+				break
+			}
+			shown = append(shown, m)
 		}
 		return unread
 	})
-	return messages, err
+	return shown, more, err
 }
 
 // Delete deletes the emails that f names and says how many went, a record for each
@@ -71,7 +77,7 @@ func (b *Book) Delete(ctx context.Context, f email.Filter) (int, error) {
 // fewest others ([book.Where]) and holds the rows there to the rest of the filter.
 const (
 	restOfFilter = ` AND (? = '' OR id = ?) AND (? = '' OR thread = ?) AND (? = '' OR ref = ?)
-		AND (? = '' OR address_key = ?) AND (? = '' OR agent_key = ?) AND at < ?
+		AND (? = '' OR address_key = ?) AND (? = '' OR agent_key = ?) AND at <= ? AND (at < ? OR id < ?)
 		AND (? = '[]' OR state IN (SELECT value FROM json_each(?)))`
 	newestFirst  = ` ORDER BY at DESC, id DESC LIMIT ?`
 	largestFirst = ` ORDER BY size DESC, at DESC, id DESC LIMIT ?`
@@ -100,7 +106,7 @@ func (v *view) named(f email.Filter, most int) ([]book.Row, error) {
 		for _, term := range []string{idText(f.ID), idText(f.Thread), f.Ref, address, f.Agent} {
 			lead = append(lead, term, term)
 		}
-		return append(lead, before, states, states, most)
+		return append(lead, before, before, idText(f.BeforeID), states, states, most)
 	}
 	switch {
 	case f.Largest && (column == "" || column == book.ColumnAgent):

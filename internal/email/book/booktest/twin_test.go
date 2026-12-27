@@ -74,7 +74,7 @@ func (n *noted) note(by book.Verb, call func(ctx context.Context) (uuid.UUID, er
 	defer n.mu.Unlock()
 	ctx := context.Background()
 	at, err := call(ctx)
-	list, _ := n.List(ctx, email.Filter{})
+	list, _, _ := n.List(ctx, email.Filter{})
 	now := map[uuid.UUID]email.State{}
 	for _, m := range list {
 		now[m.ID] = m.State
@@ -145,7 +145,7 @@ func (n *noted) End(_ context.Context, id uuid.UUID, by string, o email.Outcome)
 // Delete deletes the emails of an agent that has gone one agent at a time, and what goes on
 // without it has taken a step as well.
 func (n *noted) Delete(ctx context.Context, f email.Filter) (deleted int, err error) {
-	had, _ := n.List(ctx, email.Filter{Agent: f.Agent})
+	had, _, _ := n.List(ctx, email.Filter{Agent: f.Agent})
 	n.note(book.VerbDelete, func(ctx context.Context) (uuid.UUID, error) {
 		deleted, err = n.Book.Delete(ctx, f)
 		return uuid.Nil, err

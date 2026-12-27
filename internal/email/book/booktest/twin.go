@@ -260,7 +260,7 @@ func (b *twin) Body(_ context.Context, id uuid.UUID) (email.Body, error) {
 	return b.bodies[id], nil
 }
 
-func (b *twin) List(_ context.Context, f email.Filter) ([]email.Message, error) {
+func (b *twin) List(_ context.Context, f email.Filter) (shown []email.Message, more bool, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	l := b.limits()
@@ -271,11 +271,11 @@ func (b *twin) List(_ context.Context, f email.Filter) ([]email.Message, error) 
 		}
 		return newest(a, b)
 	})
-	messages := make([]email.Message, len(rows))
+	shown = make([]email.Message, len(rows))
 	for i, r := range rows {
-		messages[i] = book.Show(l, r)
+		shown[i] = book.Show(l, r)
 	}
-	return messages, nil
+	return shown, false, nil
 }
 
 // named is the rows that f names, in any order.
