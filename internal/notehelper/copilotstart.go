@@ -1,14 +1,16 @@
 package main
 
 import (
-	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -357,10 +359,20 @@ func readTrusts(path string) ([]byte, error) {
 	return raw, nil
 }
 
-// trustsStaged opens the name of the file a start writes the trusted folders'
-// next content to, beside them. It holds the login too, so the next start
-// removes one a start cut short left.
-const trustsStaged = ".crewlet-trusts-"
+// trustsStaged opens the name of the file the trusted folders' next content is staged
+// in, beside them. ONCE THE TWO CHANGED PLACES IT HOLDS WHAT IT DISPLACED, which may be
+// a sign-in saved that instant, so its name says what it should hold: the digest of the
+// text the start read, then of the one it staged ([trustsDigest]). By that
+// [sweepTrusts] tells a leftover from somebody's save. One still being written is named
+// trustsWriting, and the run's extension names its own by its process
+// (copilot_servers.mjs).
+const (
+	trustsStaged  = ".crewlet-trusts-"
+	trustsWriting = trustsStaged + "new-"
+)
+
+// trustsNamed is a staged file's name, with the two digests it says.
+var trustsNamed = regexp.MustCompile(`^` + regexp.QuoteMeta(trustsStaged) + `(` + noTrusts + `|[0-9a-f]{16})-([0-9a-f]{16})-`)
 
 // trustsTries is how often a start sets the folders of a file that changed
 // meanwhile: a write in the instant it takes to stage the next content, five
@@ -373,9 +385,8 @@ const trustsTries = 5
 // THE FILE IS THE LOGIN'S TOO: it is replaced whole, in its own mode, where its
 // links lead, by a rename no cut leaves half done, and one another program
 // wrote meanwhile, a sign-in refreshed, is read again rather than written over.
-// WHAT COPILOT WRITES BETWEEN THAT READING AND THE RENAME IS STILL LOST: it takes
-// no lock, so the gap is kept small, never closed. Crewlet's own writers take one
-// ([editTrusts]).
+// Copilot takes no lock, so what it saves is told by what the rename displaced
+// ([replaceUnchanged]); Crewlet's own writers take one ([editTrusts]).
 func (rc *launchRepoConfig) setTrusts(ctx context.Context, r copilottrust.Run,
 	replace func(file string, was, next []byte) (bool, error), stderr io.Writer) (copilottrust.Decision, error) {
 	var none copilottrust.Decision
@@ -386,26 +397,14 @@ func (rc *launchRepoConfig) setTrusts(ctx context.Context, r copilottrust.Run,
 	if err != nil {
 		return none, err
 	}
-	dir := filepath.Dir(file)
 	if missing {
-		if err = os.MkdirAll(dir, 0o700); err != nil {
+		if err = os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 			return none, err
-		}
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return none, err
-	}
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), trustsStaged) && e.Type().IsRegular() {
-			if err = os.Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return none, err
-			}
 		}
 	}
 	r.Shared = !inHome(rc.Trusts.Home, file)
 	var d copilottrust.Decision
-	if err = editTrusts(ctx, file, rc.Trusts.Lock, rc.startEdit(file, r, &d), replace); err != nil {
+	if err = editTrusts(ctx, file, rc.Trusts.Lock, rc.startEdit(file, r, &d), replace, stderr); err != nil {
 		return none, err
 	}
 	return d, nil
@@ -439,13 +438,16 @@ func (rc *launchRepoConfig) startEdit(file string, r copilottrust.Run, d *copilo
 // another program wrote it meanwhile, [trustsTries] times at most. EACH TRY HOLDS
 // THE FILE'S LOCK from its read to its rename (lock, the shell that takes it), so
 // no other start or end of a run writes between them: an entry one run took out
-// would come back, and one it added would go.
+// would come back, and one it added would go. What a run cut short left beside the
+// file is settled first, under the same lock ([sweepTrusts]).
 func editTrusts(ctx context.Context, file, lock string, next func(raw []byte) ([]byte, bool, error),
-	replace func(file string, was, next []byte) (bool, error)) error {
+	replace func(file string, was, next []byte) (bool, error), stderr io.Writer) error {
+	sweep := func() error { return sweepTrusts(file, stderr) }
 	for range trustsTries {
-		if done, err := tryTrusts(ctx, file, lock, next, replace); err != nil || done {
+		if done, err := tryTrusts(ctx, file, lock, sweep, next, replace); err != nil || done {
 			return err
 		}
+		sweep = func() error { return nil } // said once
 	}
 	return fmt.Errorf("%s changed each of the %d times its folders were set: another program, or another run's "+
 		"start, keeps writing it", file, trustsTries)
@@ -453,13 +455,16 @@ func editTrusts(ctx context.Context, file, lock string, next func(raw []byte) ([
 
 // tryTrusts is one try of [editTrusts], false where the file has to be read again:
 // it changed, or the lock was broken as this run stalled, so another may be writing.
-func tryTrusts(ctx context.Context, file, lock string, next func(raw []byte) ([]byte, bool, error),
+func tryTrusts(ctx context.Context, file, lock string, sweep func() error, next func(raw []byte) ([]byte, bool, error),
 	replace func(file string, was, next []byte) (bool, error)) (bool, error) {
 	held, err := takeSharedLock(ctx, lock, 0, file+copyShared)
 	if err != nil {
 		return false, fmt.Errorf("the lock of %s was not taken: %w", file, err)
 	}
 	defer held.release()
+	if err = sweep(); err != nil {
+		return false, err
+	}
 	raw, err := readTrusts(file)
 	if err != nil {
 		return false, err
@@ -542,7 +547,7 @@ func untrust(ctx context.Context, record, lock string, stderr io.Writer) error {
 				eerr = fmt.Errorf("%s %w", file, eerr)
 			}
 			return next, changed, eerr
-		}, replaceUnchanged)
+		}, replaceUnchanged, stderr)
 	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -550,10 +555,20 @@ func untrust(ctx context.Context, record, lock string, stderr io.Writer) error {
 	return os.Remove(record)
 }
 
+// swapTrusts has two files change places ([exchangeNames]); a test stands in for it to
+// save, or to be cut short, between two steps.
+var swapTrusts = exchangeNames
+
 // replaceUnchanged puts next in the place of file, in file's mode, where it
-// still holds was; false, the file as it is, where it does not. A FILE WHOSE MODE
-// GRANTS NO WRITE IS REFUSED, as the engine's own write of a home file is: the
-// person made it read-only, though its directory would let the rename through.
+// still holds was (nil for no file); false, the file as it is, where it does not. A
+// FILE WHOSE MODE GRANTS NO WRITE IS REFUSED, as the engine's own write of a home file
+// is: the person made it read-only, though its directory would let the rename through.
+//
+// WHAT IT DISPLACED DECIDES, not the last look before: the two files change places in
+// one step, so config.json is never missing, and what came out is compared with was.
+// Anything else was saved in between and goes back ([putBackSaved]). Two saves are not
+// seen: one written into the open file rather than renamed over it, and, on a
+// filesystem that knows no exchange, one between the last look and the rename.
 func replaceUnchanged(file string, was, next []byte) (bool, error) {
 	mode := os.FileMode(0o600)
 	if info, err := os.Stat(file); err == nil {
@@ -563,21 +578,159 @@ func replaceUnchanged(file string, was, next []byte) (bool, error) {
 		return false, fmt.Errorf("%s is read-only, its mode granting no write, so its trusted folders were not set: "+
 			"make it writable (chmod u+w), or point a link at a writable copy", file)
 	}
-	staged, err := stageBeside(file, trustsStaged+"*", next, mode)
+	read, put := trustsDigest(was), trustsDigest(next)
+	staged, err := stageTrusts(file, read, put, next, mode)
 	if err != nil {
 		return false, fmt.Errorf("writing %s: %w", file, err)
 	}
-	now, err := readTrusts(file)
-	if err == nil && bytes.Equal(now, was) {
+	now, err := trustsDigestAt(file)
+	switch {
+	case err != nil || now != read:
+		return false, errors.Join(err, dropStaged(staged))
+	case was == nil:
+		if err = landEntry(staged, file); err == nil {
+			return true, nil
+		}
+		if errors.Is(err, os.ErrExist) || errors.Is(err, os.ErrNotExist) {
+			err = nil // saved meanwhile, or another start took the staged file for a leftover
+		}
+		return false, errors.Join(err, dropStaged(staged))
+	}
+	switch err = swapTrusts(staged, file); {
+	case noSuchRename(err):
 		if err = os.Rename(staged, file); err == nil {
 			return true, nil
 		}
+		fallthrough
+	case err != nil:
 		if errors.Is(err, os.ErrNotExist) {
-			return false, nil // another start took the staged file for a leftover
+			err = nil // the file was removed meanwhile, or another start took the staged one
 		}
+		return false, errors.Join(err, dropStaged(staged))
 	}
-	_ = os.Remove(staged)
-	return false, err
+	displaced, err := trustsDigestAt(staged)
+	switch {
+	case err == nil && displaced == noTrusts:
+		return false, nil // another start broke the lock and settled it ([sweepTrusts])
+	case err == nil && displaced == read:
+		return true, dropStaged(staged)
+	}
+	return false, putBackSaved(staged, file, put)
+}
+
+// putBackSaved puts the save staged holds back in the place of file, whose content,
+// put, displaced it. A SAVE LATER STILL COMES OUT IN ITS PLACE, and goes back the same
+// way: whatever is displaced last is the newest. A staged file that is gone was settled
+// by another start, which broke the lock ([sweepTrusts]).
+func putBackSaved(staged, file, put string) error {
+	for range trustsTries {
+		saved, _ := trustsDigestAt(staged) // "" for one that doesn't read, which goes back all the same
+		if saved == noTrusts {
+			return nil
+		}
+		if err := swapTrusts(staged, file); err != nil {
+			return fmt.Errorf("%s holds a newer %s, which could not be put back: %w", staged, file, err)
+		}
+		if out, err := trustsDigestAt(staged); err == nil && out == put {
+			return dropStaged(staged)
+		}
+		put = saved
+	}
+	return fmt.Errorf("%s was saved each of the %d times a newer one was put back: the newest is %s", file, trustsTries, staged)
+}
+
+// sweepTrusts settles what runs cut short left beside file, under its lock, since a
+// live one's staged file may hold the only copy of a save: a file still being written,
+// the extension's, and one holding what its name says ([trustsStaged]) go. ANYTHING
+// ELSE IS A SAVE IT DISPLACED: it goes back where file still reads as that run wrote it.
+// Where it doesn't, nothing tells which of the two is newer, so it stays, and is said.
+func sweepTrusts(file string, stderr io.Writer) error {
+	entries, err := os.ReadDir(filepath.Dir(file))
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), trustsStaged) || !e.Type().IsRegular() {
+			continue
+		}
+		staged := filepath.Join(filepath.Dir(file), e.Name())
+		named := trustsNamed.FindStringSubmatch(e.Name())
+		holds, err := trustsDigestAt(staged)
+		if err != nil {
+			return err
+		}
+		if named == nil || holds == noTrusts || slices.Contains(named[1:], holds) {
+			if err = dropStaged(staged); err != nil {
+				return err
+			}
+			continue
+		}
+		now, err := trustsDigestAt(file)
+		if err != nil {
+			return err
+		}
+		if now == named[2] {
+			if err = putBackSaved(staged, file, now); err != nil {
+				return err
+			}
+			continue
+		}
+		fmt.Fprintf(stderr, "notehelper: %s holds a save of %s from the moment a run that was cut short set its folders, and "+
+			"the file changed since: the newer of the two belongs in its place, the other can go\n", staged, file)
+	}
+	return nil
+}
+
+// stageTrusts writes next, on disk, to a file beside file, in mode, and names it by
+// read and put once it is whole ([trustsStaged]).
+func stageTrusts(file, read, put string, next []byte, mode os.FileMode) (string, error) {
+	writing, err := stageBeside(file, trustsWriting+"*", next, mode)
+	if err != nil {
+		return "", err
+	}
+	staged := filepath.Join(filepath.Dir(file), trustsStaged+read+"-"+put+"-"+
+		strings.TrimPrefix(filepath.Base(writing), trustsWriting))
+	if err = os.Rename(writing, staged); err != nil {
+		return "", errors.Join(err, dropStaged(writing))
+	}
+	return staged, nil
+}
+
+// dropStaged removes a staged file, there or not.
+func dropStaged(staged string) error {
+	if err := os.Remove(staged); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// noTrusts is [trustsDigest] no file.
+const noTrusts = "none"
+
+// trustsDigest is the opening of the SHA-256 of a config.json's text, [noTrusts] for nil.
+func trustsDigest(text []byte) string {
+	if text == nil {
+		return noTrusts
+	}
+	sum := sha256.Sum256(text)
+	return hex.EncodeToString(sum[:8])
+}
+
+// trustsDigestAt is [trustsDigest] the file at path, however long it is.
+func trustsDigestAt(path string) (string, error) {
+	file, err := openRegular(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return noTrusts, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = file.Close() }()
+	sum := sha256.New()
+	if _, err = io.Copy(sum, file); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(sum.Sum(nil)[:8]), nil
 }
 
 // native is spec as the checkout s names is handed: its instructions as any
