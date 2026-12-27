@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { Callout, CodeBlock, Disclosure, InlineCode, Section } from "@crewlethq/ui";
 import {
   CodeGlyph,
+  ExternalLinkGlyph,
   GlobeGlyph,
   KeyGlyph,
   ListChecksGlyph,
@@ -11,6 +12,7 @@ import {
   MessageSquareGlyph,
   PlugGlyph,
   ServerGlyph,
+  UsersGlyph,
   WrenchGlyph,
 } from "@crewlethq/icons/glyphs";
 import type { ModuleAnswer, ModuleAsks, ModuleOffer, ModuleRewording } from "~/contract/modules.ts";
@@ -53,11 +55,34 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
           ))}
         </Row>
       )}
+      {asks.links.length > 0 && (
+        <Row
+          glyph={<ExternalLinkGlyph size="sm" aria-hidden />}
+          title={title("Links you to pages at")}
+        >
+          {asks.links.map((host) => (
+            <p key={host}>
+              <InlineCode>{host}</InlineCode>
+            </p>
+          ))}
+        </Row>
+      )}
       {asks.program && (
         <Row glyph={<CodeGlyph size="sm" aria-hidden />} title={title("Runs a program of its own")}>
           <p>
             On your machines, where it sees no files and none of your secrets. It reaches nothing
             but the hosts this integration talks to.
+          </p>
+        </Row>
+      )}
+      {asks.accounts && (
+        <Row
+          glyph={<UsersGlyph size="sm" aria-hidden />}
+          title={title("Makes accounts for your agents")}
+        >
+          <p>
+            One for each agent you turn on. It changes what an account may do as you choose here,
+            and turns it off or deletes it with the agent.
           </p>
         </Row>
       )}

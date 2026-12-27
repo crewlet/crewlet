@@ -62,6 +62,7 @@ type reader struct {
 	fills    []fill
 	answers  []answered
 	probes   []probing
+	pages    []paging
 
 	// root is the whole file, and account the atlas's name for the connection's.
 	root    at

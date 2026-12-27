@@ -264,6 +264,7 @@
 | `origin` | records where a failure left the engine's own code: a deferred stamp names the function a failure passed through. |
 | `issuereport` | The defects the engine finds in itself, as typed records; a relay files them as GitHub issues for a company that opts in. |
 | `errorcount` | Counts the lines this node logs at error, by name, over the last hour, for the Advisor to find what keeps coming back. |
+| `email/mailtext` | Reads a message's header lines, addresses and character sets, one way for every part of the engine's email. |
 | `platformmail` | Opt-in mail through an operator's hook: template-only mail, signed, queued sealed in the coordination store and retried until the hook takes or refuses it. |
 | `webpush` | Sends one encrypted message to one browser through its own push service (Web Push), and says what the service answered. |
 | `webpush/webpushtest` | TEST-ONLY: a browser that opens the messages it is sent, and a push service that keeps what it took. |

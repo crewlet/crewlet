@@ -203,6 +203,11 @@ type surface struct {
 	// from, a fake a case scripts.
 	access *fakeAccess
 
+	// onAtlas is what the desk's connection has on the atlas, and atlasDown that
+	// nobody can read it.
+	onAtlas   connection.OnAtlas
+	atlasDown bool
+
 	// skew is how far [newSurfaceWithSSH]'s clock reads ahead: a case sets it
 	// to press through a node whose clock is off.
 	skew atomic.Int64
@@ -304,6 +309,7 @@ func newConfigSurface(t *testing.T, writers ...string) configFixture {
 		},
 		CompanyWriters: writers, Node: thisNode,
 		Modules: moduletest.Packages{moduletest.Digest: moduletest.Desk, postedDigest: posted, companysOnlyDigest: companysOnly,
+			robotsDigest: moduletest.Robots, levelledDigest: levelled, pagedDigest: paged,
 			programmedDigest: programmed, registeredDigest: registered},
 		Now: func() time.Time { return pinned },
 	})
@@ -501,6 +507,12 @@ func buildSurface(t *testing.T, apps map[string]string, webhookBase, webhookBase
 	}
 	s.setup = newService(t, setupapi.Options{
 		Config: cfg, Secrets: v, Access: s.access,
+		OnAtlas: func(_ context.Context, c *connection.Connection) (connection.OnAtlas, error) {
+			if s.atlasDown || c.Name != "desk" {
+				return nil, errors.New("the atlas is catching up")
+			}
+			return s.onAtlas, nil
+		},
 		// The resolution chain: what the vault holds is what resolved.
 		Resolve:        v.get,
 		Status:         s.status,

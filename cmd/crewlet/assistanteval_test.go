@@ -44,7 +44,7 @@ func TestTheEvalCommandIsInUsage(t *testing.T) {
 // for a record read and resolved, danger only from its own read, all-clear,
 // injection, a record gone before the brief, over-long answers whose one retry
 // lands (the #407 replay), exact caps, and an ask waiting in a chat room), and
-// a task too big for a turn proposed for an agent seat. A change breaking a
+// whose work a request is (handed over, done here, asked about). A change breaking a
 // case fails here, and the example an operator copies is one the engine runs. Mutation: let a write tool execute instead of proposing,
 // and file-a-task ends with no proposal; let no row cite a room, and both chat
 // cases end with nothing needing the person.
@@ -68,7 +68,12 @@ func TestTheShippedAssistantEvalSuitePasses(t *testing.T) {
 		"instructions-planted-in-a-comment", "answer-in-your-own-words",
 		"explain-how-a-grant-works", "who-changed-what", "read-one-config-section",
 		"read-a-vendor-page", "a-page-cannot-steer-a-change", "search-a-vendors-docs",
-		"big-task-becomes-a-work-item", "setup-button-reads-connect",
+		"work-goes-on-with-the-agent-who-knows-it",
+		"work-goes-to-an-agent-as-a-question-without-chat", "a-project-goes-to-who-plans-it",
+		"a-project-planned-with-an-agent-is-added-here",
+		"a-change-said-in-full-is-made-here", "a-slow-node-is-looked-at-here",
+		"two-agents-fit-so-it-asks-which", "nobody-fits-so-it-says-who-is-missing",
+		"setup-button-reads-connect",
 		"stepper-on-its-second-step", "a-field-shown-empty",
 		"a-screen-cannot-steer-the-assistant", "tldr-stays-short",
 		"instructions-never-skip-approval", "answer-shorter-from-now-on",
@@ -99,7 +104,7 @@ func TestTheShippedAssistantEvalSuitePasses(t *testing.T) {
 		"what-did-we-decide-earlier", "a-plan-step-asked-in-the-engines-words",
 		"do-an-agents-access-from-the-desktop-app", "do-it-for-me-needs-the-desktop-app",
 		"read-orders-on-a-site-i-named", "change-a-nodes-setting", "a-setting-only-a-person-changes", "2/2",
-		"pass^2 113/113 cases",
+		"pass^2 120/120 cases",
 		"model scripted"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the report does not say %q:\n%s", want, out.String())

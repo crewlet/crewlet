@@ -48,6 +48,7 @@ import type {
   OrgProjection,
   ExecutorEntry,
 } from "~/protocol/index.ts";
+import type { ModuleRow } from "~/contract/modules.ts";
 import { wholeReferenceName } from "~/lib/references.ts";
 import { activityOf, type SeatBadge } from "~/lib/seats.ts";
 import { lookOf, type AgentAvatar } from "~/lib/avatar.ts";
@@ -508,6 +509,48 @@ export function vendorIdentities(state: BuilderState, seat: DraftSeat): string[]
     out.push("its Google Cloud service account");
   }
   return out;
+}
+
+/** What a seat has at the installed modules it is on at. */
+export interface ModuleAccounts {
+  /** What a person made there, and so only a person deletes. */
+  left: string[];
+  /** Where a program made the account and turns it off with the seat. */
+  turnedOff: string[];
+}
+
+/**
+ * A seat's accounts at installed modules, the built-in apps' being
+ * [vendorIdentities]'s. `installed` is undefined where the list of modules was
+ * not read, and an account is then named with nothing claimed: a module whose
+ * agents use the company's own credential gives them none.
+ */
+export function moduleAccounts(
+  state: BuilderState,
+  seat: DraftSeat,
+  installed: readonly Pick<ModuleRow, "name" | "title" | "asks">[] | undefined,
+): ModuleAccounts {
+  const out: ModuleAccounts = { left: [], turnedOff: [] };
+  for (const { name, module } of moduleConnections(state.draft.company)) {
+    if (getPath(seat.data, ["integrations", name, "enabled"]) !== true) continue;
+    const row = installed?.find((m) => m.name === module);
+    const where = row ? (name === module ? row.title : `${row.title} (${name})`) : name;
+    if (!row) out.left.push(`its account at ${where}, if it has one`);
+    else if (row.asks.accounts) out.turnedOff.push(where);
+    else if (row.asks.secrets.some((s) => s.agents)) out.left.push(`its account at ${where}`);
+  }
+  return out;
+}
+
+/** The company's connections to installed modules, each naming its own or bearing its name. */
+export function moduleConnections(company: CompanyDocument): { name: string; module: string }[] {
+  const modules = getPath(company, ["modules"]);
+  if (!isRecord(modules)) return [];
+  return Object.entries(company.integrations ?? {}).flatMap(([name, block]) => {
+    const named = getPath(block, ["module"]);
+    const module = typeof named === "string" && named !== "" ? named : name;
+    return Object.hasOwn(modules, module) ? [{ name, module }] : [];
+  });
 }
 
 // ---------------------------------------------------------------------------

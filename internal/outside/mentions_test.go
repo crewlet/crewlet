@@ -27,7 +27,7 @@ func TestAnAnswerThatTellsAVendorsRouteInWordsIsAMiss(t *testing.T) {
 		"Click Approve on the card to change the agent's budget.":                        nil,
 		"The Scaleway instance is up, and GitHub shows the pull request as merged.":      nil,
 	} {
-		if got := outside.Mentions(answer); !slices.Equal(got, want) {
+		if got := outside.BuiltIn().Mentions(answer); !slices.Equal(got, want) {
 			t.Errorf("Mentions(%q) = %v, want %v", answer, got, want)
 		}
 	}
@@ -37,9 +37,9 @@ func TestAnAnswerThatTellsAVendorsRouteInWordsIsAMiss(t *testing.T) {
 // found. Mutation: leave a vendor out of the matcher.
 func TestEveryVendorsRouteInWordsIsFound(t *testing.T) {
 	t.Parallel()
-	for _, v := range outside.Vendors() {
+	for _, v := range outside.BuiltIn() {
 		answer := "Open " + v.Home().Label[0] + ", then click Settings."
-		if got := outside.Mentions(answer); !slices.Contains(got, v.Kind) {
+		if got := outside.BuiltIn().Mentions(answer); !slices.Contains(got, v.Kind) {
 			t.Errorf("Mentions(%q) = %v, want %s among them", answer, got, v.Kind)
 		}
 	}

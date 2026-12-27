@@ -82,8 +82,9 @@ type Request struct {
 	// ReadLimit is how much of the answer a read keeps: zero for a step's
 	// own read ([MaxResponseBytes]), and [PreviewMaxResponseBytes] for one
 	// the engine decodes and hands on in part: what a write's preview diffs
-	// against, the setup a plan is built from. Never more than that,
-	// whatever a caller asks.
+	// against, the setup a plan is built from, the directory a name is
+	// resolved in, the fields a read selects. Never more than that, whatever
+	// a caller asks.
 	ReadLimit int
 	// Spend is what a route that calls a model on the turn's behalf (a web
 	// search) records and charges that call under: the turn's attribution

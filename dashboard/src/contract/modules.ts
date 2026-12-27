@@ -67,6 +67,8 @@ interface ModuleAtlasPart {
 /** What a version of a module asks of the company that installs it. */
 export interface ModuleAsks {
   hosts: string[];
+  /** The hosts of the vendor's pages people are sent to. Nothing is sent there. */
+  links: string[];
   secrets: ModuleSecret[];
   box: string[];
   events: ModuleEvent[];
@@ -78,6 +80,8 @@ export interface ModuleAsks {
   servers: string[];
   /** It brings a program, which runs on the company's nodes and sends to its hosts. */
   program: boolean;
+  /** The program makes each agent an account of its own there, changes it and takes it away. */
+  accounts: boolean;
 }
 
 /** One version of a module, and how the settings name it. */

@@ -168,7 +168,7 @@ func TestASeatGoalWithNoLevelAsksForIt(t *testing.T) {
 func guides() []plan.Input {
 	nothing := func(string) (string, bool) { return "", false }
 	in := func(kind string, g setup.Guide, reqs []setup.Requirement) plan.Input {
-		return plan.Input{Setup: plan.Setup{Kind: kind, Requirements: reqs, Prepare: g.Prepare},
+		return plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: kind, Requirements: reqs, Prepare: g.Prepare},
 			Values: outside.Values{}, Open: wire.Link{Label: "Setup", Screen: "integration-setup",
 				Href: "#/company/integrations/" + kind + "?edit=settings"},
 			Page: wire.Link{Label: "Integration", Screen: "integration", Href: "#/company/integrations/" + kind}}
@@ -266,7 +266,7 @@ func TestNoStepTheEngineSeesIsThePersonsWord(t *testing.T) {
 // granted by a level that narrows nobody, read as read.
 func datadogSeat(read plan.SeatRead) plan.Input {
 	read.Levelled, read.Integration = true, "Datadog"
-	return plan.Input{Setup: plan.Setup{Kind: "datadog", Requirements: datadog.Requirements(nil,
+	return plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "datadog", Requirements: datadog.Requirements(nil,
 		func(string) (string, bool) { return "", false }), Prepare: datadog.Guide().Prepare},
 		Values: outside.Values{},
 		Seat: &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "datadog", LaneName: "Datadog",
@@ -278,7 +278,7 @@ func datadogSeat(read plan.SeatRead) plan.Input {
 // no level and no entries, read as read.
 func slackSeat(read plan.SeatRead) plan.Input {
 	read.Integration = "Slack"
-	return plan.Input{Setup: plan.Setup{Kind: "slack", Prepare: slack.Guide().Prepare},
+	return plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "slack", Prepare: slack.Guide().Prepare},
 		Values:   outside.Values{},
 		Seat:     &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "slack", LaneName: "Slack"},
 		SeatRead: read}

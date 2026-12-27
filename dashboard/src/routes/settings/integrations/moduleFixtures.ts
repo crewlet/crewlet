@@ -23,6 +23,7 @@ export const DESK: ModuleRow = {
   digest: `sha256:${"a".repeat(64)}`,
   asks: {
     hosts: [],
+    links: [],
     secrets: [],
     box: [],
     events: [],
@@ -32,6 +33,7 @@ export const DESK: ModuleRow = {
     owns: [],
     servers: [],
     program: false,
+    accounts: false,
   },
   connections: [],
   logo: "",

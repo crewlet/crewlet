@@ -110,7 +110,7 @@ func (f *fakeAccess) Answer(_ context.Context, q setupapi.AccessQuery) (seatacce
 	if f.answerErr != nil {
 		return seataccess.Answer{}, f.answerErr
 	}
-	answer := seataccess.Answer{Kind: q.Kind, Revision: q.Revision, Options: f.options}
+	answer := seataccess.Answer{Kind: q.Kind, Name: seataccess.KindNameIn(q.Company, q.Kind), Revision: q.Revision, Options: f.options}
 	if f.ghost != "" {
 		answer.Seats = append(answer.Seats, seataccess.SeatAnswer{Handle: f.ghost,
 			Name: f.ghost, Lanes: map[seataccess.Lane]seataccess.LaneAnswer{}})

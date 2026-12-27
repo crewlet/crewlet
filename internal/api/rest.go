@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"net/url"
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
@@ -420,7 +421,7 @@ func (a *App) mountReads(mux httpjson.Router) {
 	// trail is not open to as its status alone, exactly as the push hands
 	// it to them.
 	for _, route := range a.overviewRoutes() {
-		mux.Handle(route.pattern, a.serveFrom(route.kind, route.build))
+		mux.Handle(route.pattern, a.serveFrom(route.kind, route.build, route.narrow))
 	}
 }
 
@@ -429,17 +430,23 @@ type overviewRoute struct {
 	pattern string
 	kind    stream.Kind
 	build   func(stream.Audience) any
+	// narrow, where a read takes a query, is its answer as the query asks for
+	// it: the answer already shaped for its reader, so it only takes away.
+	narrow func(q url.Values, answer any) any
 }
 
 // overviewRoutes are the four reads served from the stream service rather than
 // the registry, in mount order.
 func (a *App) overviewRoutes() []overviewRoute {
 	return []overviewRoute{
-		{"GET /agents", stream.KindAgents, func(stream.Audience) any { return a.stream.Roster() }},
-		{"GET /org", stream.KindOrg, func(stream.Audience) any { return a.stream.Org() }},
-		{"GET /tools", stream.KindTools, func(stream.Audience) any { return a.stream.Tools() }},
-		{"GET /stream/snapshot", stream.KindSnapshot,
-			func(audience stream.Audience) any { return a.stream.Snapshot(audience) }},
+		{pattern: "GET /agents", kind: stream.KindAgents,
+			build: func(stream.Audience) any { return a.stream.Roster() }},
+		{pattern: "GET /org", kind: stream.KindOrg,
+			build: func(stream.Audience) any { return a.stream.Org() }, narrow: directoryOf},
+		{pattern: "GET /tools", kind: stream.KindTools,
+			build: func(stream.Audience) any { return a.stream.Tools() }},
+		{pattern: "GET /stream/snapshot", kind: stream.KindSnapshot,
+			build: func(audience stream.Audience) any { return a.stream.Snapshot(audience) }},
 	}
 }
 
@@ -468,7 +475,9 @@ func (a *App) serveNamed(what string, path map[string]string) http.HandlerFunc {
 //
 // A PRINCIPAL ACTING THROUGH THE ASSISTANT reads them as its person does
 // (ADR-0052's parity), shaped for the same audience, with no credential.
-func (a *App) serveFrom(kind stream.Kind, build func(stream.Audience) any) http.HandlerFunc {
+func (a *App) serveFrom(kind stream.Kind, build func(stream.Audience) any,
+	narrow func(url.Values, any) any) http.HandlerFunc {
+
 	return func(w http.ResponseWriter, r *http.Request) {
 		principal, ok := auth.Caller(w, r)
 		if !ok {
@@ -483,6 +492,9 @@ func (a *App) serveFrom(kind stream.Kind, build func(stream.Audience) any) http.
 			// too, worded by the table's one mapping.
 			authz.EnvelopeRefusal(w, r, authz.Policy{}, refusal.Decision)
 			return
+		}
+		if narrow != nil {
+			out = narrow(r.URL.Query(), out)
 		}
 		writeJSON(w, http.StatusOK, out)
 	}

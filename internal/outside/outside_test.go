@@ -22,7 +22,7 @@ import (
 // ungrammared parameter or a shortcut on a missing root.
 func TestEveryRootAndShortcutIsAClosedAddress(t *testing.T) {
 	t.Parallel()
-	for _, v := range outside.Vendors() {
+	for _, v := range outside.BuiltIn() {
 		if !slices.ContainsFunc(integration.Tools, func(tool integration.Tool) bool {
 			return tool.Key == v.Kind || slices.ContainsFunc(tool.Surfaces, func(s integration.ToolSurface) bool {
 				return s.Key == v.Kind
@@ -86,7 +86,7 @@ func company() *config.Company {
 
 func vendor(t *testing.T, kind string) outside.Vendor {
 	t.Helper()
-	v, ok := outside.VendorOf(kind)
+	v, ok := outside.BuiltIn().Vendor(kind)
 	if !ok {
 		t.Fatalf("no vendor %s", kind)
 	}
@@ -202,7 +202,7 @@ func TestAPathCannotLeaveTheCompanysRoot(t *testing.T) {
 // a caller could reach, or pass `?` through the path.
 func TestAModelNeverSuppliesAQuery(t *testing.T) {
 	t.Parallel()
-	for _, v := range outside.Vendors() {
+	for _, v := range outside.BuiltIn() {
 		for _, r := range v.Roots {
 			_, query, ok := strings.Cut(r.URL, "?")
 			if !ok {
@@ -232,7 +232,7 @@ func TestAModelNeverSuppliesAQuery(t *testing.T) {
 func TestEveryVendorRefusesItsSignInAndDownloadPaths(t *testing.T) {
 	t.Parallel()
 	values := map[string]outside.Values{}
-	for _, v := range outside.Vendors() {
+	for _, v := range outside.BuiltIn() {
 		values[v.Kind] = v.Values(company(), nil)
 	}
 	values["github"]["app"] = []string{"acme-release"}
@@ -252,7 +252,7 @@ func TestEveryVendorRefusesItsSignInAndDownloadPaths(t *testing.T) {
 		"cloudflare":   {"sign-up", "login", "oauth"},
 		"datadog":      {"account/login", "oauth2", "logout"},
 	}
-	for _, v := range outside.Vendors() {
+	for _, v := range outside.BuiltIn() {
 		for _, d := range want[v.Kind] {
 			if !slices.Contains(v.Deny, d) {
 				t.Errorf("%s does not refuse %s", v.Kind, d)
@@ -278,7 +278,7 @@ func TestEveryVendorRefusesItsSignInAndDownloadPaths(t *testing.T) {
 	}
 }
 
-// AN ADDRESS OFF THE VENDOR'S HOSTS IS NEVER BUILT, nor [outside.Allowed], and
+// AN ADDRESS OFF THE VENDOR'S HOSTS IS NEVER BUILT, nor [outside.Vendor.Allows], and
 // a configured host is allowed for that company alone. Mutation: drop the host
 // check from the build or from Allowed.
 func TestAnAddressOffTheVendorsHostsIsRefused(t *testing.T) {
@@ -299,13 +299,13 @@ func TestAnAddressOffTheVendorsHostsIsRefused(t *testing.T) {
 		"https://play.google.com:8443/console":  false,
 		"https://console.cloud.google.com/":     false,
 	} {
-		if got := outside.Allowed("google_play", address); got != want {
+		if got := vendor(t, "google_play").Allows(address, nil); got != want {
 			t.Errorf("Allowed(google_play, %s) = %v, want %v", address, got, want)
 		}
 	}
 	own := outside.Values{"host": {"gitlab.acme.example"}}
-	if !outside.AllowedFor("gitlab", "https://gitlab.acme.example/", own) ||
-		outside.Allowed("gitlab", "https://gitlab.acme.example/") {
+	if !vendor(t, "gitlab").Allows("https://gitlab.acme.example/", own) ||
+		vendor(t, "gitlab").Allows("https://gitlab.acme.example/", nil) {
 		t.Error("a configured host is not allowed for its company alone")
 	}
 }
@@ -444,7 +444,7 @@ func TestADocsPageEveryIntegrationLinksIsAShortcut(t *testing.T) {
 
 // vendorAt is the vendor whose fixed hosts hold host.
 func vendorAt(host string) (outside.Vendor, bool) {
-	for _, v := range outside.Vendors() {
+	for _, v := range outside.BuiltIn() {
 		if slices.Contains(v.Hosts, host) {
 			return v, true
 		}

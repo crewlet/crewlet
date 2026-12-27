@@ -37,7 +37,7 @@ func play() plan.Input {
 			Role:  setup.IdentityRole{ID: "VIEW", Name: "View app information"},
 			Where: googleplay.Guide().Prepare[2].Text, Level: "company", State: "unknown"}}
 	reqs = slices.Insert(reqs, 1, reader)
-	return plan.Input{
+	return plan.Input{Vendors: outside.BuiltIn(),
 		ID:     uuid.New(),
 		Setup:  plan.Setup{Kind: "google_play", Requirements: reqs, Prepare: guide.Prepare},
 		Values: outside.Values{},
@@ -133,7 +133,7 @@ func TestACredentialIsAHandOffAndCarriesNoValue(t *testing.T) {
 			reqs[i].Present, reqs[i].Stored = true, "dd-secret-value"
 		}
 	}
-	card := plan.Build(plan.Input{Setup: plan.Setup{Kind: "datadog", Requirements: reqs,
+	card := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "datadog", Requirements: reqs,
 		Prepare: datadog.Guide().Prepare}})
 	for _, id := range []string{"api_key", "app_key"} {
 		s, ok := plan.Step(card, id)
@@ -176,7 +176,7 @@ func TestTheLiveSetupOutranksAStoredCheck(t *testing.T) {
 	}
 
 	dd := datadog.Requirements(nil, nil)
-	ddPlan := plan.Build(plan.Input{Setup: plan.Setup{Kind: "datadog", Requirements: dd,
+	ddPlan := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "datadog", Requirements: dd,
 		Prepare: datadog.Guide().Prepare}, State: assistantdomain.PlanState{Checks: map[string]wire.PlanCheck{
 		"api_key": {Outcome: wire.PlanCheckDone}}}})
 	if s, _ := plan.Step(ddPlan, "api_key"); s.State == wire.PlanDone {
@@ -246,7 +246,7 @@ func githubPlan(t *testing.T, org string, seats []plan.Seat, waiting ...string) 
 func githubPlanOf(t *testing.T, block *config.GitHub, seats []plan.Seat, waiting ...string) wire.PlanCard {
 	t.Helper()
 	reqs := github.Requirements(block, func(string) (string, bool) { return "s", true })
-	return plan.Build(plan.Input{
+	return plan.Build(plan.Input{Vendors: outside.BuiltIn(),
 		ID: uuid.New(),
 		Setup: answered(t, plan.Setup{Kind: "github", Configured: true, Requirements: reqs,
 			Prepare: github.Guide().Prepare, Satisfied: len(setup.Outstanding(reqs)) == 0,
@@ -304,7 +304,7 @@ func TestAPlanAsksForWhatAnAnswerNeedsWhileItStands(t *testing.T) {
 	}
 
 	gated := func(site string) string {
-		return states(plan.Build(plan.Input{ID: uuid.New(), Setup: answered(t, plan.Setup{Kind: "gitlab", Requirements: []setup.Requirement{
+		return states(plan.Build(plan.Input{Vendors: outside.BuiltIn(), ID: uuid.New(), Setup: answered(t, plan.Setup{Kind: "gitlab", Requirements: []setup.Requirement{
 			{Field: "site", Label: "Site", Kind: setup.KindChoice, Required: true, Present: true, Stored: site},
 			{Field: "address", Label: "Address", Kind: setup.KindURL, Required: true, Connect: true,
 				AskedWhen: &setup.Gate{Field: "site", In: []string{"own"}}},
@@ -366,7 +366,7 @@ func TestEveryVendorStepOfAPlanOpensTheCompanysOwnPage(t *testing.T) {
 			"https://admin.atlassian.com/o/abc-123/api-keys"},
 	}
 	for _, c := range cases {
-		in := plan.Input{Setup: plan.Setup{Kind: c.kind, Prepare: c.guide}, Values: c.values}
+		in := plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: c.kind, Prepare: c.guide}, Values: c.values}
 		var pages []string
 		for _, s := range plan.Build(in).Steps {
 			if s.Kind != wire.PlanOutside {

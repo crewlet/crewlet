@@ -74,10 +74,10 @@ const trackerDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 func offeredTracker() modulesapi.Offer {
 	a := moduleasks.Asks{Hosts: []string{"api.example.com"}, Secrets: []moduleasks.Secret{{Name: "key", Label: "API key"}, {Name: "token", Label: "Token", Agents: true}},
 		Box: []string{"TRACKER_TOKEN"}, Events: []moduleasks.Event{{Did: "Somebody commented", Told: []string{"Answer the comment."}, Wakes: []string{"a"}}}, Servers: []string{"tracker"},
-		Program: true,
-		Tools:   []moduleasks.Tool{{Name: "comment", About: "Comment on an issue.", Writes: true}, {Name: "find", About: "Search."}},
-		Checks:  []moduleasks.Check{{Name: "issue_state", About: "The state of an issue."}},
-		Atlas:   []moduleasks.AtlasPart{{Name: "sites", Label: "Sites", As: "acme"}}, Owns: []string{"domain"}}
+		Program: true, Accounts: true,
+		Tools:  []moduleasks.Tool{{Name: "comment", About: "Comment on an issue.", Writes: true}, {Name: "find", About: "Search."}},
+		Checks: []moduleasks.Check{{Name: "issue_state", About: "The state of an issue."}},
+		Atlas:  []moduleasks.AtlasPart{{Name: "sites", Label: "Sites", As: "acme"}}, Owns: []string{"domain"}}
 	return modulesapi.Offer{New: a, Module: modulesapi.Module{Name: "tracker", Title: "Acme Tracker", Summary: "Tracks.",
 		Version: "1.4.0", Source: "ghcr.io/acme/tracker", Digest: trackerDigest, Asks: a}}
 }
@@ -94,7 +94,7 @@ func TestAModuleIsInstalledOnlyOnAYes(t *testing.T) {
 		for _, want := range []string{"api.example.com", "API key, the company's", "Token, each agent's own", "TRACKER_TOKEN",
 			"comment: Comment on an issue.", "find: Search.", "issue_state: The state of an issue.", "Sites, as acme",
 			"the company's own", "domain", "Answer the comment.",
-			"Runs a program of its own on your nodes", trackerDigest, "Install Acme Tracker as tracker?"} {
+			"Runs a program of its own on your nodes", "Makes an account for each agent", trackerDigest, "Install Acme Tracker as tracker?"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("it never shows %q:\n%s", want, out)
 			}
