@@ -17,9 +17,10 @@
 // Each route is mounted through [authz.Router]: the listings and a pass's
 // record are `setup.read`, and every route that changes the company is
 // `setup.connect`, which asks a recent proof — both admin's (ADR-0033). A route
-// that SEALS a credential asks `secrets.write` on top — a submission carrying a secret field, a
-// provisioning pass (which is handed a sink that mints and seals), and a
-// GitHub App (whose private key is sealed on the return) — because this
+// that SEALS a credential asks `secrets.write` on top — a submission carrying a
+// secret field, a provisioning pass (which is handed a sink that mints and
+// seals), a GitHub App (whose private key is sealed on the return), and a
+// person's trip to an app (whose way back seals what they bring) — because this
 // surface performs no write of its own: the credential goes through the store
 // /secrets serves, and a caller who could not write it there must not be
 // able to write it here. The pattern cannot see whether a submission carries
