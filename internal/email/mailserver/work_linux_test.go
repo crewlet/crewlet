@@ -138,6 +138,17 @@ func TestAReadingBehindTheWalls(t *testing.T) {
 	}
 }
 
+// THE LONGEST EMAIL THAT IS TAKEN IS READ TOO, or its sender would hear that it is too long for
+// the line that this side put on top of it (internal/email/smtptalk).
+func TestTheLongestEmailIsRead(t *testing.T) {
+	ours, theirs := "Received: \r\n", "Subject: Hello\r\n\r\n\r\n"
+	ours = strings.Replace(ours, " ", " "+strings.Repeat("x", 999-len(ours)), 1)
+	theirs = strings.TrimSuffix(theirs, "\r\n") + strings.Repeat("x", smtptalk.MaxMessage-len(theirs)) + "\r\n"
+	if m, err := opened(t, Options{}).Read(t.Context(), fileOf(t, ours+theirs)); err != nil || m.Broken != "" || m.Header.Subject != "Hello" {
+		t.Errorf("one of %d bytes and a line of %d on top is broken by %q (%v)", len(theirs), len(ours), m.Broken, err)
+	}
+}
+
 // certified is what a mail server encrypts with.
 func certified(t testing.TB) func(net.Conn) net.Conn {
 	t.Helper()
