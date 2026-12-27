@@ -25,6 +25,9 @@ type Options struct {
 	// Names answers the DNS questions of a proof, held to what [Names] says of names and of
 	// errors. Nil is [Names] itself.
 	Names mailproof.Resolver
+	// Name is the host name by which this server answers whoever connects
+	// (`email.server_name`), as the company's settings have it now. [Server.Serve] needs it.
+	Name func() string
 	// Folder is where the texts of emails lie on their way in, which has to be on a disk: the
 	// one of the engine's store. [Server.Keep] needs it.
 	Folder string
@@ -63,6 +66,7 @@ var limits = map[Job]limit{
 	JobProof:   {memory: 512 << 20, cpu: 10 * time.Second},
 	JobReading: {memory: 512 << 20, cpu: 10 * time.Second},
 	JobDeliver: {memory: 256 << 20, cpu: 10 * time.Second},
+	JobTalk:    {memory: 256 << 20},
 }
 
 // ErrClosed is a server that was closed.
@@ -78,7 +82,9 @@ type Server struct {
 	places  chan struct{} // holds one for each email that is worked on
 	resting atomic.Int64  // the bytes of the ones whose proofs wait for the DNS
 	lines   lines
+	name    func() string // [Options].Name
 	texts   texts
+	talker  talker
 
 	mu     sync.Mutex
 	closed bool
@@ -94,7 +100,7 @@ func New(o Options) *Server {
 		asked = names{o.Names}
 	}
 	return &Server{names: asked, metrics: o.Metrics, command: WorkerCommand, limits: limits,
-		places: make(chan struct{}, atOnce), calls: map[int]context.CancelCauseFunc{},
+		places: make(chan struct{}, atOnce), calls: map[int]context.CancelCauseFunc{}, name: o.Name,
 		texts: texts{folder: o.Folder, most: mostTexts, each: textsOfNetwork, free: staysFree}}
 }
 
@@ -110,6 +116,7 @@ func (s *Server) Close() error {
 	}
 	s.mu.Unlock()
 	s.ended.Wait()
+	s.talker.close()
 	s.lines.rest()
 	return nil
 }

@@ -48,6 +48,8 @@ func work(ctx context.Context, ch *walled.Channel, conn *net.TCPConn) {
 		read(ctx, ch, do)
 	case JobDeliver:
 		deliver(ctx, ch, conn, do.Visit)
+	case JobTalk:
+		talks(ctx, ch, conn, do.Caller)
 	}
 }
 
