@@ -1,17 +1,8 @@
 # ADR-0146: DigitalOcean is read for the atlas under a token a person pastes for Atlas alone, proven read-only before every read
 
 - **Status:** accepted
-- **Authority:** `internal/digitalocean`
-- **Enforced-by:**
-  - `internal/digitalocean.TestTheAtlasReadsTheTeamsResources`
-  - `internal/digitalocean.TestTheDigitalOceanReadAndTheSettingsNameOneTeam`
-  - `internal/digitalocean.TestATokenThatCanWriteReadsNothing`
-  - `internal/digitalocean.TestAnAgentsTokenIsNeverTheAtlass`
-  - `internal/digitalocean.TestAScopeTheTokenLacksIsAFindingAndRetiresNothing`
-  - `internal/digitalocean.TestNoCredentialShapeReachesTheAtlasFromDigitalOcean`
-  - `internal/digitalocean.TestAListingThatFailsFailsTheDigitalOceanRead`
-  - `internal/digitalocean.TestADigitalOceanWithNoAtlasTokenIsNotConfigured`
-  - `internal/digitalocean.TestTheConnectFormTestsTheAtlasToken`
+- **Authority:** `internal/atlas/collect`
+- **Enforced-by:** nothing
 - **Cost-when-tried:** not tried. Every source before this one read under a credential the company had already given the engine. DigitalOcean's company half holds no credential at all: every token is one agent's.
 - **Tag-status:** unreleased
 

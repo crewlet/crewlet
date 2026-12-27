@@ -1,0 +1,166 @@
+book.Shut domain
+book.Shut writer
+email.Kind answer
+email.Kind automatic
+email.Kind colleague
+email.Kind first
+email.Kind mail
+email.Kind returned
+email.Kind sentence
+email.State accepted
+email.State answered
+email.State checked
+email.State checking
+email.State closed
+email.State delivered
+email.State dropped
+email.State handed
+email.State held
+email.State refused
+email.State rewrite
+email.State stopped
+email.State undelivered
+email.State unsure
+email.State waiting
+email.Who outsider
+email.Who person
+email.Who system
+email.Word attack
+email.Word fine
+email.Word rewrite_advertising
+email.Word rewrite_decision
+email.Word rewrite_internal
+email.Word rewrite_named
+email.Word rewrite_private
+email.Word rewrite_secret
+email.Word rewrite_unsourced
+email.Word send
+email.Word spam
+email.Word stop
+emaildomain.Block.address_key
+emaildomain.Block.why
+emaildomain.Change.blocks
+emaildomain.Change.counts
+emaildomain.Change.gone
+emaildomain.Change.rows
+emaildomain.Change.steps
+emaildomain.Count.counter
+emaildomain.Count.label
+emaildomain.Count.period
+emaildomain.Count.scope
+emaildomain.Count.used
+emaildomain.Envelope.gen
+emaildomain.Envelope.needs
+emaildomain.Envelope.op
+emaildomain.Envelope.op_id
+emaildomain.Envelope.subject
+emaildomain.Envelope.writer
+emaildomain.Eviction.evicted_at
+emaildomain.Eviction.evicted_by
+emaildomain.Eviction.node_id
+emaildomain.Eviction.readmitted
+emaildomain.Eviction.stands
+emaildomain.Generation.by
+emaildomain.Generation.from
+emaildomain.Generation.generation
+emaildomain.Generation.given_up
+emaildomain.Generation.prev_highest
+emaildomain.Generation.stream_created_at
+emaildomain.Record.actor
+emaildomain.Record.actor_kind
+emaildomain.Record.mutation
+emaildomain.Record.operator_id
+emaildomain.Row.address_key
+emaildomain.Row.agent
+emaildomain.Row.also
+emaildomain.Row.answers
+emaildomain.Row.at
+emaildomain.Row.domain_key
+emaildomain.Row.kind
+emaildomain.Row.message_key
+emaildomain.Row.new
+emaildomain.Row.object
+emaildomain.Row.object_hash
+emaildomain.Row.object_size
+emaildomain.Row.out
+emaildomain.Row.ref
+emaildomain.Row.return_key
+emaildomain.Row.same_key
+emaildomain.Row.sealed
+emaildomain.Row.size
+emaildomain.Row.spf
+emaildomain.Row.thread
+emaildomain.Row.who
+emaildomain.Row.word_key
+emaildomain.Row.writer_key
+emaildomain.Step.agent_key
+emaildomain.Step.answer_by
+emaildomain.Step.asked_at
+emaildomain.Step.claimed_by
+emaildomain.Step.claims
+emaildomain.Step.copies
+emaildomain.Step.counted_at
+emaildomain.Step.due_at
+emaildomain.Step.handed_at
+emaildomain.Step.id
+emaildomain.Step.leaving
+emaildomain.Step.reason
+emaildomain.Step.rewrites
+emaildomain.Step.sent_at
+emaildomain.Step.shuts
+emaildomain.Step.silent
+emaildomain.Step.state
+emaildomain.Step.told
+emaildomain.Step.tries
+emaildomain.Step.word
+emaildomain.Subject.i
+emaildomain.Subject.k
+iam.ActorKind agent
+iam.ActorKind human
+iam.ActorKind operator
+iam.ActorKind system
+kind barrier
+kind book
+kind eviction
+kind generation
+kind trimmed
+op barrier
+op change
+op eviction
+op generation
+op trimmed
+statelog.CarriedEviction.at
+statelog.CarriedEviction.by
+statelog.CarriedEviction.lost
+statelog.CarriedEviction.node
+statelog.CarriedEviction.older
+statelog.DecidedGates.back
+statelog.DecidedGates.evicted
+statelog.DecidedGates.since
+statelog.DecidedGates.through
+statelog.GivenUp.generation
+statelog.GivenUp.node
+statelog.GivenUp.seq
+statelog.GivenUp.stored_at
+statelog.HeldRecord.generation
+statelog.HeldRecord.seq
+statelog.HeldRecord.stored_at
+statelog.HeldRecord.stream_created_at
+statelog.MissedRecords.from
+statelog.MissedRecords.held
+statelog.MissedRecords.may
+statelog.MissedRecords.to
+statelog.PeerStands.generation
+statelog.PeerStands.opener_seq
+statelog.PeerStands.opener_stored_at
+statelog.PeerStands.seq
+statelog.PeerStands.stored_at
+statelog.PeerStands.stream_created_at
+statelog.ReanchoredRows.from
+statelog.ReanchoredRows.held
+statelog.ReanchoredRows.lacked
+statelog.ReanchoredRows.missed
+statelog.ReanchoredRows.opened
+statelog.ReanchoredRows.restored
+statelog.ReanchoredRows.seq
+statelog.ReanchoredRows.stored_at

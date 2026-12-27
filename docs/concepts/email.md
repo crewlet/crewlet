@@ -49,11 +49,25 @@ Nothing is quoted of the email that is answered, so no stranger's words reach th
 
 ## The checks
 
-Fixed rules come first, those against spam among them. Then `checks.model` reads every email, in and out, before it goes any further. One that comes in is refused only where `checks.second_model` agrees. Each is an entry or a [fleet](llm-fleets.md) on a harness that runs with [no tool of its own](../getting-started/configuration.md#ask-crewlet), and the two share no entry. What tricks one model often tricks others from the same maker, so a warning says where both can run one and the same model, or where every model of both comes from one provider.
+Fixed rules come first, those against spam among them. Then a model reads every email, in and out, before it goes any further. It has no tool and no memory, sees only what Crewlet shows it, and answers one question with one word of a short list. Anything else is no answer, and without one an email waits: it is neither let in nor sent.
+
+**An email that comes in** is fine, spam or an attack. An attack tries to make the agent do what its writer has no right to: it gives orders to an AI, plays somebody else, or wants secrets, other people's data, or money to go somewhere else. `checks.model` reads every email, and one is refused only where `checks.second_model` objects as well. The company's own people are stopped only where both say attack.
+
+**An email that an agent wrote** may leave, never leaves, or goes back to the agent, who is told what to take out. `checks.model` reads all of it, with who gets it, who asked for it, and what the agent read before it wrote: up to 30 KB, a piece of each text and then the places where the numbers, links and names of the email stand. It isn't shown the email that this one answers, so a trick in that one can't speak to it directly. Crewlet marks what the agent repeats from there, each number in digits and each link that stands in nothing the agent read, and signs that no mail program shows. What never leaves:
+
+- a password, a key, or whatever else opens something
+- what is private to other people
+- the company's own plans, figures and talk
+- a promise, a price or a statement that nothing bears out
+- advertising nobody asked for
+- a no to a credit, a job or a claim, and the end of a contract
+- what `checks.never_send` names, in the company's own words
+
+In an email to a colleague only the first two count.
+
+Each of the two models is an entry or a [fleet](llm-fleets.md) on a harness that runs with [no tool of its own](../getting-started/configuration.md#ask-crewlet), and they share no entry. What tricks one model often tricks others from the same maker, so a warning says where both can run one and the same model, or where every model of both comes from one provider.
 
 The checks make it rare that words in an email trick an agent. They can't rule it out, and an agent with email has every tool it always has.
-
-`checks.never_send` says in the company's own words what must never leave. The check of each email that goes out reads it.
 
 `checks.token_budget` is a [token budget](../getting-started/configuration.md#token-budgets) for the two checks together. The company's own budget holds as well.
 
@@ -77,6 +91,44 @@ An email budget counts emails, not tokens, in the calendar windows of a token bu
 These hold where no figure is written. An agent is held to its own budget and to the company's. What its role's `email_budget` says takes the place of `seat_budget` for that agent.
 
 A direction with no figure keeps its default, which for a role's `email_budget` is what `seat_budget` says, and taking the last figure away gives the default back. One with a figure replaces its default whole: `sent: {month: 2000}` sets no limit for a day. To lift a limit altogether, write a figure nobody reaches.
+
+### Room for the answer
+
+An email is taken only while the budgets for sending, the company's and the agent's, still have room for its answer. That place is kept until an answer goes out, the agent says that none is needed, or whoever wrote gets a fixed sentence after a day. So an answer goes out on the fullest day, and what nobody waits for goes after it. One answer can be for several emails of a thread, and so can the sentence.
+
+### When a budget is used up
+
+| It opens again | An email that comes in | An email an agent writes |
+|---|---|---|
+| within a day | the other mail server is told to come again | is saved, and goes then |
+| later, such as a month used up on the 20th | is refused at once, with the date | is not saved, and the agent hears the date |
+
+Told to come again for weeks, the other server would try for some days and then give up, so whoever wrote would learn it late.
+
+### Limits that always hold
+
+These come on top of the budgets and are no settings.
+
+| | At most |
+|---|---|
+| One outsider | 5 emails a day. `tom@…` and `tom+news@…` are one |
+| Everybody at a domain that nobody knows | 10 emails a day |
+| One of the company's people, or one of its systems | 100 emails a day |
+| Answers to one outsider in one thread | 5 a day |
+| First emails, to outsiders who have not written | 5 a day for each agent, 20 for the company, one to the same person until they answer |
+| A mail domain that has only begun to send | 50 a day, and half as many more after every three days on which it sent. After 24 such days the company's budget alone counts |
+
+An email that its server brings again counts once. If the writer's name, the subject or the text has changed, the checks have to read it anew, and it counts as another one.
+
+**A domain that nobody knows** is one where nobody is a person of the company, one of its systems or an outsider whom an agent has answered. A mail service that gives anybody an address, such as Gmail, never counts as one: there each address stands for itself. Where a service gives each customer a name below its own domain, such as `onmicrosoft.com`, each of those names is a domain for itself. After three different emails in 30 days that the checks stopped, a writer is refused for seven days, and so is everybody at a domain that nobody knows. It never happens to the company's own people or its systems.
+
+**Outsiders whom no agent has answered yet** use at most half of each budget: of what may be received, and of the places for an answer. So they never take the last of it from everybody else.
+
+## What is kept
+
+Every email is a row on every data node, written through [a log of its own](architecture.md#5-where-state-lives), so any server can take its next step. The other side's address and name, the subject and the ids of messages are sealed under a key that the engine makes for the company and [nobody can read back](secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace), and an email is found by keyed hashes of them. In the clear stand the agent's handle, times, sizes and how far an email got; what the checks said of it, and whether it shut its writer out; whether the other side is one of your people, a system or an outsider, and new; which emails belong together; and the signs that a refusal ended in.
+
+The log is there with email off too, and holds next to nothing then. It takes at least 64 MiB of [the room the stream's volume needs](../guides/deployment.md#the-room-the-streams-volume-needs).
 
 ## Turning it on
 

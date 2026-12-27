@@ -873,7 +873,7 @@ func TestARunWhoseOwnGatewaysPlatformsCannotBeReadIsRefused(t *testing.T) {
 		script func(Paths) string
 	}{
 		"the names": {moved: "gateway/platform_registry.py",
-			script: func(p Paths) string { return hermesInstallOverlay(p, p.HermesOverlay(), nil, nil) }},
+			script: func(p Paths) string { return hermesInstallOverlay(p, p.HermesOverlay(), "", nil, nil) }},
 		"what is left": {moved: "gateway/config.py",
 			script: func(Paths) string { return hermesQuiet }},
 	} {
@@ -930,7 +930,7 @@ func TestAToolsetOffInTheLinkedHermesHomeIsOffInEveryRun(t *testing.T) {
 			out, err := ownGatewayAsked(t, map[string]string{"config.yaml": tc.linked}, map[string]string{"config.yaml": tc.copied}, nil, nil,
 				func(p Paths) string {
 					putAt(t, p.HermesOverlayStaged(), tc.run)
-					install := hermesInstallOverlay(p, p.HermesOverlayStaged(), nil, nil)
+					install := hermesInstallOverlay(p, p.HermesOverlayStaged(), "", nil, nil)
 					if tc.machine != "" {
 						install = `d=$(dirname "$(command -v hermes)")/etc-hermes; mkdir -p "$d"; printf %s ` + shellword.Quote(tc.machine) +
 							` > "$d/config.yaml"` + "\n" + install
@@ -1029,7 +1029,7 @@ func TestAToolsetASaveDroppedStaysOff(t *testing.T) {
 				if tc.machine != "" {
 					script = `d=$(dirname "$(command -v hermes)")/etc-hermes; mkdir -p "$d"; printf %s ` + q(tc.machine) + ` > "$d/config.yaml"` + "\n"
 				}
-				launch := "unc=; cp " + staged + ".run " + staged + "\n" + hermesInstallOverlay(p, p.HermesOverlayStaged(), nil, nil)
+				launch := "unc=; cp " + staged + ".run " + staged + "\n" + hermesInstallOverlay(p, p.HermesOverlayStaged(), "", nil, nil)
 				script += launch
 				for _, saves := range tc.then {
 					script += "printf %s " + q(saves) + " > " + config + "\n" + launch
@@ -1081,7 +1081,7 @@ func TestAToolsetStaysOffWhereHermesMovedAReader(t *testing.T) {
 				map[string]string{"config.yaml": `{"agent": {"disabled_toolsets": ["tts"]}}`}, moved, nil, func(p Paths) string {
 					q := shellword.Quote
 					staged := q(p.HermesOverlayStaged())
-					launch := "printf '{}' > " + staged + "\n" + hermesInstallOverlay(p, p.HermesOverlayStaged(), nil, nil)
+					launch := "printf '{}' > " + staged + "\n" + hermesInstallOverlay(p, p.HermesOverlayStaged(), "", nil, nil)
 					return launch + "printf '{}' > " + q(p.HermesHome()+"/config.yaml") + "\n" + launch + "printf 'OVERLAY '; cat " + q(p.HermesOverlay())
 				})
 			_, written, _ := strings.Cut(out, "OVERLAY ")

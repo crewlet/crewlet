@@ -1168,7 +1168,7 @@ function UrlEvidence({ raw }: { raw: string }) {
         external
         leadingIcon={addressMark(said, "sm")}
       >
-        <InlineRef kind={said.kind ?? undefined} code={said.code}>
+        <InlineRef kind={said.app?.name} code={said.code}>
           {said.label}
         </InlineRef>
       </ButtonLink>

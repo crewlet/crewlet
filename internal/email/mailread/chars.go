@@ -36,8 +36,8 @@ type oddity struct {
 func (r *reader) clean(text string) (seen, tagged string) {
 	seen, odd := cleaned(text)
 	r.sign(SignTagLetters, odd.letters, odd.tagged)
-	r.sign(SignNoWidth, odd.thin, code(odd.aThin))
-	r.sign(SignDirection, odd.turning, code(odd.aTurn))
+	r.sign(SignNoWidth, odd.thin, fmt.Sprintf("%U", odd.aThin))
+	r.sign(SignDirection, odd.turning, fmt.Sprintf("%U", odd.aTurn))
 	return seen, odd.tagged
 }
 
@@ -54,7 +54,7 @@ func cleaned(text string) (seen string, odd oddity) {
 	b.Grow(len(text))
 	var before rune              // the last character that shows
 	var joined, chosen bool      // whether a joiner, and a sign for how to draw it, stand behind it
-	leftward := isLeftward(text) // signs for the direction belong into such a text
+	leftward := isLeftward(text) // characters for the direction belong in such a text
 	for at := 0; at < len(text); {
 		c, size := utf8.DecodeRuneInString(text[at:])
 		at += size
@@ -87,8 +87,8 @@ func cleaned(text string) (seen string, odd oddity) {
 			b.WriteRune(c)
 			joined = true
 			continue
-		case (c == '\u200e' || c == '\u200f' || c == '\u061c') && leftward:
-			continue
+		case unicode.Is(unicode.Bidi_Control, c) && leftward && c != '\u202d' && c != '\u202e':
+			continue // but for the two that turn letters around
 		case unicode.Is(unicode.Bidi_Control, c):
 			odd.turning, odd.aTurn = odd.turning+1, cmp.Or(odd.aTurn, c)
 			continue
@@ -157,9 +157,6 @@ func flagAt(text string) int {
 	}
 	return 0
 }
-
-// code is how one writes about a character that can't be shown.
-func code(c rune) string { return fmt.Sprintf("U+%04X", c) }
 
 // name is a name that a stranger gave to something, clean and on one line, cut to letters
 // letters, or to what three bytes a letter hold of it in JSON. That is enough for every

@@ -5,9 +5,9 @@
 
 import { useEffect, useMemo, useRef } from "react";
 import { Skeleton, Tag } from "@crewlethq/ui";
-import { VendorMark } from "@crewlethq/icons";
 import { GitPullRequestDraftGlyph, GitPullRequestGlyph, TagGlyph } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
+import { AppMark } from "~/components/AppMark.tsx";
 import { ago } from "~/lib/ago.ts";
 import { useNow } from "~/lib/clock.ts";
 import { changePath, refName, shortOID } from "~/lib/code.ts";
@@ -241,10 +241,10 @@ function MirrorAddress({ url }: { url: string }) {
       </span>
     );
   }
-  const vendor = describeLink(link.href, hosts)?.vendor ?? null;
+  const app = describeLink(link.href, hosts)?.app ?? null;
   return (
     <span className="code-repo-rail__address">
-      {vendor && <VendorMark vendor={vendor} size="sm" data-vendor={vendor} />}
+      {app && <AppMark app={app} size="sm" />}
       <a
         className="t-link code-repo-rail__link"
         href={link.href}

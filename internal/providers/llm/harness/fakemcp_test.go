@@ -201,7 +201,7 @@ func runFakeMCPHarness() {
 		os.Exit(0)
 	}
 	prompt, _ := io.ReadAll(os.Stdin)
-	os.Exit(playFake(script, prompt, os.Stdout, connectOrExit(script, config)))
+	os.Exit(playFake(context.Background(), script, prompt, os.Stdout, connectOrExit(script, config)))
 }
 
 // connectOrExit connects to the server the configuration names, or nil for a
@@ -220,7 +220,7 @@ func connectOrExit(script fakeScript, config string) *sdk.ClientSession {
 
 // playFake plays the script against the server cs connects to — none for nil —
 // printing the record on stdout, and returns the exit status.
-func playFake(script fakeScript, prompt []byte, stdout io.Writer, cs *sdk.ClientSession) int {
+func playFake(ctx context.Context, script fakeScript, prompt []byte, stdout io.Writer, cs *sdk.ClientSession) int {
 	if script.PromptTo != "" {
 		_ = os.WriteFile(script.PromptTo, prompt, 0o600)
 	}
@@ -250,7 +250,7 @@ func playFake(script fakeScript, prompt []byte, stdout io.Writer, cs *sdk.Client
 	tools := []string{"WebFetch", "WebSearch"}
 	if cs != nil {
 		defer cs.Close()
-		listed, err := cs.ListTools(context.Background(), nil)
+		listed, err := cs.ListTools(ctx, nil)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "fake: list:", err)
 			return 72
@@ -325,7 +325,7 @@ func playFake(script fakeScript, prompt []byte, stdout io.Writer, cs *sdk.Client
 				continue
 			}
 			raw, _ := json.Marshal(orEmpty(c.Args))
-			res, err := cs.CallTool(context.Background(), &sdk.CallToolParams{
+			res, err := cs.CallTool(ctx, &sdk.CallToolParams{
 				Name: c.Name, Arguments: json.RawMessage(raw),
 				Meta: sdk.Meta{"claudecode/toolUseId": ids[j]},
 			})
@@ -405,7 +405,7 @@ func runFakeServer(script fakeScript) {
 	if err != nil {
 		os.Exit(73)
 	}
-	code := playFake(script, prompt, f, cs)
+	code := playFake(context.Background(), script, prompt, f, cs)
 	_ = f.Close()
 	writeWhole(fakeDoneFile, []byte(strconv.Itoa(code)))
 	park(false)

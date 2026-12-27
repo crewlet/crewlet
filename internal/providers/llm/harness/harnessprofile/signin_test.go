@@ -2,6 +2,7 @@ package harnessprofile
 
 import (
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -56,6 +57,21 @@ func TestASignInOrLimitFieldTheEngineCannotUseIsRefused(t *testing.T) {
 			overrides: map[string]any{"sign_in_routes": []any{map[string]any{"id": "a", "address": []any{"A_URL"},
 				"signs": []any{"A_KEY"}, "named_by_launch": true}}},
 			want: "sign_in_routes[0] named_by_launch needs",
+		},
+		"a route named after one there isn't": {
+			overrides: map[string]any{"provider_named_by": "A_PROVIDER", "sign_in_routes": []any{map[string]any{"id": "a", "address": []any{"A_URL"},
+				"signs": []any{"A_KEY"}, "named_by_launch": true, "named_after": []any{"b"}}}},
+			want: `sign_in_routes[0] named_after "b" needs`,
+		},
+		"a route stated in settings that several calls share": {
+			overrides: map[string]any{"sign_in_routes": []any{map[string]any{"id": "a", "address": []any{"A_URL"},
+				"signs": []any{"A_KEY"}, "stated_by": "A_KEY"}}},
+			want: "sign_in_routes[0] stated_by needs a home_daemon",
+		},
+		"a route stated by a key that isn't its own": {
+			overrides: map[string]any{"sign_in_routes": []any{map[string]any{"id": "a", "address": []any{"A_URL"},
+				"signs": []any{"A_KEY"}, "stated_by": "B_KEY"}}},
+			want: "sign_in_routes[0] stated_by needs an address, and is one of the route's signs",
 		},
 		"a provider named on a harness of one": {
 			overrides: map[string]any{"provider_named_by": "model"},
@@ -350,7 +366,8 @@ func TestARecordEventNeedsARecordToBeLookedForIn(t *testing.T) {
 // address, and nowhere else.
 //
 // Mutations, each red: name it over a person's; name it without an address, or a key; pass
-// over a login's; take auto for a name; name another route; pass over a file's variable, its
+// over a login's; take auto for a name; name another route, or one the harness picks after
+// another the launch has a key of; pass over a file's variable, its
 // provider or its address of the model; take the entry's own address, or one of a
 // fallback's or an alias's, for a person's word.
 func TestALaunchNamesTheProviderWhereNobodyDoes(t *testing.T) {
@@ -379,6 +396,13 @@ func TestALaunchNamesTheProviderWhereNobodyDoes(t *testing.T) {
 		variable, provider := p.Naming().Of(tc.by)
 		if named := variable == "HERMES_INFERENCE_PROVIDER" && provider == "openrouter"; named != tc.names || !named && variable+provider != "" {
 			t.Errorf("%s: %q set to %q, want it named %v", name, variable, provider, tc.names)
+		}
+	}
+	// ANOTHER PROVIDER, where the harness would pick it among the launch's keys.
+	for other, names := range map[string]bool{"DEEPSEEK_API_KEY": true, "OPENROUTER_API_KEY": false, "OPENAI_API_KEY": false, "ZAI_API_KEY": false} {
+		_, provider := p.Naming().Of(Launched{Env: env("ANTHROPIC_BASE_URL", at), Keys: []string{"ANTHROPIC_API_KEY", other}})
+		if named := provider == "anthropic"; named != names {
+			t.Errorf("beside %s the run's provider is %q, want anthropic named: %v", other, provider, names)
 		}
 	}
 	by := Launched{Env: env("OPENROUTER_API_KEY", "k", "OPENROUTER_BASE_URL", at)}
@@ -429,7 +453,7 @@ func TestASettingThatLeavesTheProviderToTheHarnessGoes(t *testing.T) {
 		content, want string
 		names         string
 	}{
-		{rules[0], "model:\n  provider: auto # any\n  default: m\n", "model:\n  " + markOf(whyOpen) + "provider: auto # any\n  default: m\n", "model.provider"},
+		{rules[0], "model:\n  provider: auto # any\n  default: m\n", "model:\n  " + markOf("model.provider: "+whyOpen) + "provider: auto # any\n  default: m\n", "model.provider"},
 		{rules[0], "provider: AUTO\nmodel: m\n", markOf(whyOpen) + "provider: AUTO\nmodel: m\n", "provider"},
 		{rules[0], "HERMES_INFERENCE_PROVIDER: auto\n", markOf(whyOpen) + "HERMES_INFERENCE_PROVIDER: auto\n", "HERMES_INFERENCE_PROVIDER"},
 		{rules[2], "X=1\nHERMES_INFERENCE_PROVIDER=auto\n", "X=1\n" + markOf(whyOpen) + "HERMES_INFERENCE_PROVIDER=auto\n", "HERMES_INFERENCE_PROVIDER"},
@@ -441,4 +465,40 @@ func TestASettingThatLeavesTheProviderToTheHarnessGoes(t *testing.T) {
 			t.Errorf("%q taken out, %v, leaving\n%s\nwant %q, leaving\n%s", names, err, rest, tc.names, tc.want)
 		}
 	}
+}
+
+// A PROVIDER IS STATED IN A RUN'S SETTINGS BY THE KEY AND THE ADDRESS THE LAUNCH BRINGS IT,
+// each by its variable: none where it brings one of the two, another key of that provider's
+// beside it, or a provider's no profile states.
+//
+// Mutations, each red: ask no address; pass over a login's; state it beside another key of
+// the provider's; state a route with no key to state it by.
+func TestALaunchStatesTheProviderItBringsAKeyAndAnAddressOf(t *testing.T) {
+	t.Parallel()
+	p, _ := Builtin("hermes")
+	const at = "https://entry.example.com"
+	other := anotherKeyOf(&p, "anthropic")
+	stated := []StatedSignIn{{Provider: "anthropic", Key: "ANTHROPIC_API_KEY", Address: "ANTHROPIC_BASE_URL"}}
+	for name, tc := range map[string]struct {
+		by   Launched
+		want []StatedSignIn
+	}{
+		"both":       {Launched{Keys: []string{"ANTHROPIC_API_KEY"}, Env: map[string]string{"ANTHROPIC_API_KEY": "k", "ANTHROPIC_BASE_URL": at}}, stated},
+		"a login's":  {Launched{Keys: []string{"ANTHROPIC_API_KEY"}, Login: map[string]string{"ANTHROPIC_BASE_URL": digestOf(at)}}, stated},
+		"no address": {Launched{Keys: []string{"ANTHROPIC_API_KEY"}, Env: map[string]string{"ANTHROPIC_API_KEY": "k"}}, nil},
+		"no key":     {Launched{Env: map[string]string{"ANTHROPIC_BASE_URL": at}}, nil},
+		"another key of the provider's": {Launched{Keys: []string{"ANTHROPIC_API_KEY", other},
+			Env: map[string]string{"ANTHROPIC_API_KEY": "k", other: "o", "ANTHROPIC_BASE_URL": at}}, nil},
+		"another provider": {Launched{Keys: []string{"DEEPSEEK_API_KEY"}, Env: map[string]string{"DEEPSEEK_API_KEY": "k", "DEEPSEEK_BASE_URL": at}}, nil},
+	} {
+		if got := p.AddressRules()[0].Stated(tc.by); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: states %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// anotherKeyOf is a key of the provider id that isn't the one a launch states it by.
+func anotherKeyOf(p *Profile, id string) string {
+	route := p.AddressRules()[0].Routes[id]
+	return route.Signs[slices.IndexFunc(route.Signs, func(key string) bool { return key != route.StatedBy })]
 }

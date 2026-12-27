@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/inbox"
 	"github.com/crewlet/crewlet/internal/jsprovision"
@@ -460,6 +461,10 @@ type applyHooks struct {
 	// inboxMoved while this node's copy is out of service. It must not block.
 	chatApplied func([]chatlet.Applied)
 
+	// emailMoves is what the email applier tells of every commit, for whoever waits on
+	// this node's copy of the book of emails ([Engine.EmailBook]).
+	emailMoves *emaildomain.Moves
+
 	// replaced is what the state log calls once its replicated estate was
 	// replaced under a running node ([stateLog.estateReplaced]), for what is
 	// derived from those rows by a forward-only walk: the chat index and the
@@ -478,6 +483,7 @@ func (e *Engine) applyHooks() applyHooks {
 		artifactsMoved:    e.artifactsMoved,
 		artifactDataMoved: e.artifactDataMoved,
 		chatApplied:       e.chatApplied,
+		emailMoves:        &e.emailMoves,
 		replaced:          e.estateReplaced,
 	}
 }

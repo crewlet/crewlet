@@ -80,10 +80,32 @@ type AddressPart struct {
 	// ([AddressRule.Settle]). ONLY WHERE EVERY RELEASE IS KNOWN TO USE ONE WRITTEN THERE.
 	WriteAddress []string `yaml:"write_address,omitempty"`
 
-	// KeyNeedsAddress is each provider for which the part's own mapping has a key of its own
-	// used only with an address beside it: where a person set such a key and no address,
-	// the provider's usual one is written in ([AddressNames.Homes]).
+	// KeyNeedsAddress is each provider for which a key of a person's own there, beside no
+	// address, is given the provider's usual one ([AddressNames.Homes]) by a launch that brings
+	// another of that provider's: EACH KEY STANDS BESIDE ITS OWN ADDRESS. Only one the harness
+	// calls in the same way with its usual address written out.
 	KeyNeedsAddress []string `yaml:"key_needs_address,omitempty"`
+
+	// KeyNeverAlone is each provider for which such a key is commented out instead: the harness
+	// states no usual address for it, picks one by something else, or calls another way once
+	// one is written out.
+	KeyNeverAlone []string `yaml:"key_never_alone,omitempty"`
+
+	// ChainNeedsAddress and ChainNeverAlone are the same two for an entry of a list within the part,
+	// a helper's own fallbacks, WHICH THE HARNESS MAY CALL IN ANOTHER WAY than the helper itself.
+	// Neither set, the part's hold for those too.
+	ChainNeedsAddress []string `yaml:"chain_needs_address,omitempty"`
+	ChainNeverAlone   []string `yaml:"chain_never_alone,omitempty"`
+
+	// KeyUnsure is each key setting that some of the part's entries read and some pass over: AN
+	// ENTRY'S NAME DOESN'T TELL WHETHER THE HARNESS READS IT THERE, so such a key is given no
+	// address and is commented out. Each mapping in the part is an entry then.
+	KeyUnsure []string `yaml:"key_unsure,omitempty"`
+
+	// WithAddress is each setting of an endpoint there that says how its address is called: what
+	// goes with each request, how it is encoded, which certificate is trusted. IT GOES WITH THAT
+	// ADDRESS, and where the run's own settings give the entry one ([AddressRule.Stated]).
+	WithAddress []string `yaml:"with_address,omitempty"`
 
 	// ProviderKey is each setting there that names a variable the harness takes for one more
 	// key of the provider the part names, whatever address it calls that one at.
@@ -431,7 +453,7 @@ func (r AddressRule) LessAddress(content []byte, by Launched, between *AddressNa
 		taken = append(taken, TakenOut{Setting: place(one.path), Why: one.why})
 	}
 	taken = taken.sorted()
-	if rest, err = settingsOut(content, out); err != nil {
+	if rest, err = entriesOut(content, out, r.emptied(doc, out, by, between)); err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", someOf(taken.Settings()), err)
 	}
 	return rest, taken, nil
@@ -672,6 +694,9 @@ func (r AddressRule) keeps(address string, p *addressPlace, signed []string, sta
 	if p.entries == EntriesVendor && p.usesOwnKey(by, between) {
 		return true // Its vendor's key signs nothing beside one of its own.
 	}
+	if r.ownNamed(p, by, between) {
+		return true
+	}
 	if !every(signed, func(key string) bool { return r.isHome(address, key, by, between) }) {
 		return false
 	}
@@ -708,6 +733,18 @@ func (r AddressRule) keeps(address string, p *addressPlace, signed []string, sta
 		}
 	}
 	return !slices.ContainsFunc(providers, func(name string) bool { return !r.keepsBeside(address, name, atHost, by, between) })
+}
+
+// ownNamed reports whether p is an endpoint of a person's own that has a name of a provider the
+// launch states ([AddressRule.Stated]), with a key of its own that holds a value: listed among the
+// person's own, where the name chooses nothing but it. THE HARNESS CALLS IT WITH THAT KEY ALONE,
+// whoever names it, so it is no address of the provider's. One with no key is held to the provider's.
+func (r AddressRule) ownNamed(p *addressPlace, by Launched, between *AddressNames) bool {
+	if p.entries != EntriesEndpoint || len(p.path) == 0 || len(p.named) > 0 || !p.signsItself(HoldsText, by, between) {
+		return false
+	}
+	_, listed := p.path[len(p.path)-1].(int)
+	return listed && slices.ContainsFunc(p.endpoint, func(name string) bool { return r.statedAs(name, by, between) })
 }
 
 // allNamed is what every provider a file names says of an address that may stay beside one
@@ -1032,14 +1069,37 @@ func (p *Profile) addressFileFaults(add func(format string, args ...any)) {
 						"MAJOR.MINOR.PATCH or never, by a provider's id in small letters", i, part.Part, since, provider)
 				}
 			}
-			if len(part.KeyNeedsAddress) > 0 && (part.Part == "" || part.Entries != "" || len(part.Key) == 0) {
-				add("address_files[%d] part %q has key_needs_address: set it on a part of its own that names its provider "+
-					"and has a key", i, part.Part)
+			if len(part.KeyNeedsAddress)+len(part.KeyNeverAlone) > 0 && (part.Part == "" || part.Entries != "" || !part.KeySigns) {
+				add("address_files[%d] part %q has key_needs_address or key_never_alone: set it on a part of its own that "+
+					"names its provider and has key_signs", i, part.Part)
+			}
+			if len(part.ChainNeedsAddress)+len(part.ChainNeverAlone) > 0 && len(part.KeyNeedsAddress)+len(part.KeyNeverAlone) == 0 {
+				add("address_files[%d] part %q has chain_needs_address or chain_never_alone: set it beside key_needs_address or "+
+					"key_never_alone", i, part.Part)
+			}
+			for _, lists := range []struct {
+				name         string
+				needs, never []string
+			}{{"key", part.KeyNeedsAddress, part.KeyNeverAlone}, {"chain", part.ChainNeedsAddress, part.ChainNeverAlone}} {
+				if both := slices.IndexFunc(lists.never, func(id string) bool { return slices.Contains(lists.needs, id) }); both >= 0 {
+					add("address_files[%d] part %q names %q under %s_needs_address and %[4]s_never_alone: leave it under one", i, part.Part,
+						lists.never[both], lists.name)
+				}
 			}
 			if len(part.ProviderKey) > 0 && (part.Part == "" || part.Entries != "" || slices.ContainsFunc(part.ProviderKey,
 				func(name string) bool { return !slices.Contains(f.KeyVariable, name) })) {
 				add("address_files[%d] part %q has provider_key: set it on a part of its own that names its provider, "+
 					"each name one of key_variable", i, part.Part)
+			}
+			if len(part.KeyUnsure) > 0 && (len(part.KeyNeedsAddress)+len(part.KeyNeverAlone) == 0 ||
+				slices.ContainsFunc(part.KeyUnsure, func(name string) bool {
+					return slices.Contains(part.Key, name) || !slices.Contains(f.KeyVariable, name)
+				})) {
+				add("address_files[%d] part %q has key_unsure: set it beside key_needs_address or key_never_alone, each name one of "+
+					"key_variable and none of key", i, part.Part)
+			}
+			if len(part.WithAddress) > 0 && part.Entries != EntriesEndpoint {
+				add("address_files[%d] part %q has with_address: set it on a part whose entries are %s", i, part.Part, EntriesEndpoint)
 			}
 			if len(part.WriteAddress) > 0 && (part.Part == "" || part.AsTop || part.Entries.byHost()) {
 				add("address_files[%d] part %q has write_address: set it on a part of its own whose entries name their "+

@@ -117,8 +117,8 @@ func ID(w *module.Webhook, d module.Doc) string {
 }
 
 // instant reads a moment, zero for one that is not there or is none.
-func instant(p module.Path, d module.Doc) time.Time {
-	text, _ := p.First(d)
+func instant(v module.Value, d module.Doc) time.Time {
+	text, _ := v.Read(d)
 	at, _ := module.Moment(text)
 	return at
 }

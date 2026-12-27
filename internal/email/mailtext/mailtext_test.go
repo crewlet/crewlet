@@ -151,6 +151,25 @@ func TestTwoSpellingsOfOneAddressShareAKey(t *testing.T) {
 	}
 }
 
+// Whoever has a domain has every name below it, and nobody has an ending that many share.
+func TestTheRegisteredDomainIsItsOwners(t *testing.T) {
+	for domain, want := range map[string]string{
+		"example.com":                 "example.com",
+		"a.mail.example.com":          "example.com",
+		"mail.example.co.uk":          "example.co.uk",
+		"co.uk":                       "co.uk",
+		"shop.somebody.github.io":     "somebody.github.io",
+		"nobody.knows.this-ending":    "knows.this-ending",
+		"agents.xn--80ak6aa92e.com":   "xn--80ak6aa92e.com",
+		"somebody.xn--55qx5d.cn":      "somebody.xn--55qx5d.cn",
+		"mail.somebody.xn--55qx5d.cn": "somebody.xn--55qx5d.cn",
+	} {
+		if got := mailtext.Registered(domain); got != want {
+			t.Errorf("%s is registered as %s, want %s", domain, got, want)
+		}
+	}
+}
+
 func TestAnAddressSurvivesBeingHandedOn(t *testing.T) {
 	type envelope struct{ From, None mailtext.Address }
 	a, err := mailtext.ParseAddress("Ada@example.com")
@@ -222,6 +241,18 @@ func TestFreeTextIsReadAsAPersonSeesIt(t *testing.T) {
 		if got := mailtext.Words(line); got != want {
 			t.Errorf("%q was read as %q, want %q", line, got, want)
 		}
+	}
+}
+
+// TestANameKeepsTheSignThatEndsIt holds that a NUL in an encoded word is there for whoever
+// has to know what other programs make of a file's name, and gone from what a person reads.
+func TestANameKeepsTheSignThatEndsIt(t *testing.T) {
+	const line = "=?utf-8?q?invoice.js=00.txt?="
+	if got := mailtext.Decoded(line); got != "invoice.js\x00.txt" {
+		t.Errorf("Decoded gives %q", got)
+	}
+	if got := mailtext.Words(line); got != "invoice.js .txt" {
+		t.Errorf("Words gives %q", got)
 	}
 }
 

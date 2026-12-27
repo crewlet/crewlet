@@ -187,6 +187,18 @@ func TestOnlyWhatTheVendorSignedIsProven(t *testing.T) {
 	}
 }
 
+// TestAHashNobodyKnowsProvesNothing holds that an empty signature is not taken for a
+// hash that this build can't make.
+func TestAHashNobodyKnowsProvesNothing(t *testing.T) {
+	t.Parallel()
+	p := proof(t, "    kind: hmac\n    header: X-Tracker-Signature\n    hash: sha256\n    value: \"{hex}\"\n    signs: \"{body}\"\n")
+	p.Hash = "md5"
+	d := deliver.Delivery{Header: headers("X-Tracker-Signature", ""), Body: []byte("{}")}
+	if err := deliver.Verify(p, d, "secret", time.Now()); err == nil || !strings.Contains(err.Error(), "no hash called") {
+		t.Errorf("it said %v", err)
+	}
+}
+
 // TestAnOldDeliveryIsWorthless holds the window on both sides, and that each
 // way a vendor writes its time is read as the same instant.
 func TestAnOldDeliveryIsWorthless(t *testing.T) {

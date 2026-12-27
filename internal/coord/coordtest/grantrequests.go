@@ -41,7 +41,7 @@ var grantRequestCases = []fleetCase{
 	{name: "a request never asked is no request, and nothing else lists as one", fn: func(h *fleetHarness) {
 		// THE CLASS IS LOAD-BEARING: a seat access record listed as a
 		// request would be granted from a record nobody asked.
-		h.putSeatAccess("scaleway", "sre", `{}`)
+		h.putSeatAccess("aws", "sre", `{}`)
 		h.putGrantRequest("abcdefghij", `{}`)
 		if _, found, err := h.f.GrantRequest(h.ctx, "zzzzzzzzzz"); err != nil || found {
 			h.t.Fatalf("an unknown id read as found=%v, err=%v", found, err)

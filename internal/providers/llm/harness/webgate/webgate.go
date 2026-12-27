@@ -190,6 +190,9 @@ func (g *Gate) URL() string {
 	return (&url.URL{Scheme: "http", User: url.UserPassword(user, g.secret), Host: g.ln.Addr().String()}).String()
 }
 
+// Addr is where the proxy listens, on this machine's loopback.
+func (g *Gate) Addr() string { return g.ln.Addr().String() }
+
 // Close ends the gate: its port, every connection through it, and with them its
 // credential. It returns once nothing it started is running.
 func (g *Gate) Close() {

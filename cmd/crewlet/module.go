@@ -284,6 +284,9 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	for _, p := range now.Atlas {
 		parts = append(parts, p.Label+", as "+p.As)
 	}
+	if slices.Contains(now.Jobs, moduleasks.JobCodeFiles) {
+		parts = append(parts, "What the deploy and dependency files of your repositories say, which the engine reads through it")
+	}
 	section("Adds to the company's atlas", parts)
 	section("Says which of these there are the company's own", now.Owns)
 	for _, e := range now.Events {

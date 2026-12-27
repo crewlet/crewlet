@@ -52,7 +52,7 @@ func TestAConnectionStandsBesideTheEnginesOwn(t *testing.T) {
 	if got, want := seataccess.LanesIn(c), append(seataccess.Lanes(), desk, deskEU); !slices.Equal(got, want) {
 		t.Errorf("its agents have the lanes %q, want %q", got, want)
 	}
-	for lane, want := range map[seataccess.Lane]string{desk: "Acme Desk", deskEU: "Acme Desk (desk_eu)", seataccess.LaneDigitalOcean: "DigitalOcean"} {
+	for lane, want := range map[seataccess.Lane]string{desk: "Acme Desk", deskEU: "Acme Desk (desk_eu)", seataccess.LaneSlack: "Slack"} {
 		if got := seataccess.LaneNameIn(c, lane); got != want {
 			t.Errorf("%s is called %q, want %q", lane, got, want)
 		}
@@ -135,10 +135,10 @@ func TestAnAgentsToolsAtAConnectionAreTheEngines(t *testing.T) {
 	t.Parallel()
 	c := atDesk(t)
 	on, there := seataccess.Desired{Enabled: true}, seataccess.Observed{Exists: true, Enabled: true}
-	if got := seataccess.ToolStateOf(c, "sre", desk, on, there); got != seataccess.ToolBuiltin {
+	if got := seataccess.ToolStateOf(c, desk, on, there); got != seataccess.ToolBuiltin {
 		t.Errorf("on, its tools are %s", got)
 	}
-	if got := seataccess.ToolStateOf(c, "sre", desk, seataccess.Desired{}, there); got != seataccess.ToolOff {
+	if got := seataccess.ToolStateOf(c, desk, seataccess.Desired{}, there); got != seataccess.ToolOff {
 		t.Errorf("off, its tools are %s", got)
 	}
 }

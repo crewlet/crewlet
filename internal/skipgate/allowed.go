@@ -216,6 +216,13 @@ var allowed = []Allowance{
 	},
 	{
 		Package: "internal/e2e",
+		Test:    "TestARunInAClosedBoxReachesItsModelAlone",
+		When:    Environment,
+		Why: "Needs a usable docker or podman. It is the only case that runs a harness in a real closed box; " +
+			"internal/providers/llm/harness plays the box, and internal/sandbox its runtime.",
+	},
+	{
+		Package: "internal/e2e",
 		Test:    "TestABrowserSeatsBoxRunsItsBrowserInAContainer",
 		When:    Environment,
 		Why: "Needs a usable docker or podman on a Linux host, whose newest Chromium pin is a build a " +
