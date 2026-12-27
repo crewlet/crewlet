@@ -250,7 +250,7 @@ function draw(
         <AppAnnouncer />
         <AgentsAccess
           kind={answer.kind}
-          name={laneWords({ key: answer.options[0]!.lane }).name || answer.name}
+          name={answer.name}
           data={answer}
           reload={reload}
           onAnswer={onAnswer}
@@ -2281,7 +2281,9 @@ test("Add grant drafts one permission from the live catalogue with its projects,
   fireEvent.click(screen.getByRole("button", { name: "Add grant" }));
   const dialog = screen.getByRole("dialog", { name: "Add a grant for SRE" });
   fireEvent.click(within(dialog).getByRole("button", { name: "SRE's new Acme Robots permission" }));
-  const dns = screen.getAllByRole("option").find((o) => o.textContent?.startsWith("members.write"))!;
+  const dns = screen
+    .getAllByRole("option")
+    .find((o) => o.textContent?.startsWith("members.write"))!;
   expect(dns.getAttribute("aria-disabled")).toBe("true");
   expect(dns.textContent).toContain("The admin key does not hold members.write");
   fireEvent.mouseDown(

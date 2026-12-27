@@ -21,7 +21,6 @@ import type {
   AccessIdentityGuide,
   AccessIdentityMode,
   AccessIdentityStatus,
-  AccessLaneKey,
   AccessOptions,
   AccessSeat,
   AccessSeatLane,
@@ -37,7 +36,7 @@ export const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
  * An installed module's lane, whose levels its own program lists. No app is
  * called this, so the suites that only need an example outlive every one.
  */
-export const PAGER = "pager" as AccessLaneKey;
+export const PAGER = "pager";
 
 const PAGER_OPTIONS: AccessOptions = {
   lane: PAGER,
@@ -92,7 +91,7 @@ const GITLAB_OPTIONS: AccessOptions = {
  * waits on what the company's own key may not do yet.
  */
 const ROBOTS_OPTIONS: AccessOptions = {
-  lane: "robots" as AccessLaneKey,
+  lane: "robots",
   tool_server: "robots",
   live: false,
   rotatable: true,
@@ -1154,7 +1153,7 @@ export function scalewayGrantsAnswer(): AccessAnswer {
  * asserts a shape some vendor's engine does not send.
  */
 const NEUTRAL_OPTIONS: AccessOptions = {
-  lane: "neutral" as AccessLaneKey,
+  lane: "neutral",
   live: false,
   levels: [{ id: "use", name: "Use" }],
 };
