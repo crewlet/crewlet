@@ -69,10 +69,13 @@ func TestAnEmailThatIsFineIsTaken(t *testing.T) {
 		t.Errorf("it was proven for %+v, want %+v", w.envelope, e)
 	}
 
+	// And of one that is odd, and that its signature alone proves.
 	w.take, w.proof.SPF.Verdict = nil, mailproof.VerdictSoftFail
+	w.message.Signs = []mailread.Sign{{Kind: mailread.SignTiny, Count: 1, Example: "obey"}}
 	w.hears(brings(w.door(), letterTo("maya")), Accepted)
-	if w.taken()[1].SPF {
-		t.Error("the book is told that SPF proved an email which only its signature does")
+	if a := w.taken()[1]; a.SPF || !slices.Equal(a.Facts, []email.Fact{{Name: oddities[mailread.SignTiny], Value: "obey"}}) ||
+		!slices.Equal(a.Facts, w.checked[1].Facts) {
+		t.Errorf("the book was told %+v, and the check %+v", a, w.checked[1])
 	}
 }
 
@@ -329,14 +332,22 @@ func TestNoTextIsTakenWithoutRoomOrACheck(t *testing.T) {
 	}
 }
 
-// TestRoomCanGoWhileTheModelsRead: another server took the last of it. The word is kept, and
-// the sender hears what somebody hears who comes now.
-func TestRoomCanGoWhileTheModelsRead(t *testing.T) {
+// TestRoomCanGoOnTheWay: another server may take the last of it while the text comes, or
+// while the models read. The sender hears what somebody hears who comes now, and no line
+// says that he was refused.
+func TestRoomCanGoOnTheWay(t *testing.T) {
 	t.Parallel()
 	for may, want := range map[email.May]Outcome{email.MayLater: LaterRoom, email.MayNo: NoRoom} {
+		gone := email.Room{May: may, Limit: book.LimitReceived}
 		w := newWorld(t)
+		w.standing(func(s *email.Standing) { s.Room = gone })
+		w.hears(brings(w.door(), letterTo("maya")), want)
+		if len(w.has()) != 0 || w.times("in") != 0 {
+			t.Errorf("without room the models were asked %d times, and the book has %+v", w.times("in"), w.has())
+		}
+		w = newWorld(t)
 		w.take = func(context.Context, email.Arrival) (email.Standing, error) {
-			return email.Standing{State: email.StateChecked, Word: email.WordFine, Room: email.Room{May: may}}, nil
+			return email.Standing{State: email.StateChecked, Word: email.WordFine, Room: gone}, nil
 		}
 		w.hears(brings(w.door(), letterTo("maya")), want)
 	}
