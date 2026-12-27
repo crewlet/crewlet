@@ -161,6 +161,13 @@ var publishedRoutes = []string{
 	// client metadata document a vendor reads its client id from.
 	"GET /webhooks/mcp-oauth",
 	"GET /webhooks/mcp-oauth/client-metadata.json",
+	// THE COMPANY'S MODULES, whose vendors call them as the ones above are
+	// called, each delivery proven by the module's file. A GET only tries
+	// the address.
+	"POST /webhooks/{connection}",
+	"POST /webhooks/{connection}/{agent}",
+	"GET /webhooks/{connection}",
+	"GET /webhooks/{connection}/{agent}",
 	"POST " + auth.OTLPPrefix + "{token}/v1/{signal}",
 	mcpbridge.PathPrefix + "{token}",
 	mcpbridge.ServerPattern,
@@ -295,7 +302,7 @@ func TestEachListenerSendsHSTSByItsOwnAddress(t *testing.T) {
 				want bool
 			}{
 				{"api.port", a, "/nope", tc.adminHSTS},
-				{"the public listener", a.Public(), "/webhooks/nope", tc.pubHSTS},
+				{"the public listener", a.Public(), "/webhooks/nope/no/route", tc.pubHSTS},
 			} {
 				got := sendTo(t, side.h, http.MethodGet, side.path).
 					Header().Get("Strict-Transport-Security")
@@ -339,9 +346,9 @@ func TestThePublicListenerIsNoOracleForAnOperatorToken(t *testing.T) {
 func TestOnlyTheAPIPortSaysWhichListenerIsRight(t *testing.T) {
 	t.Parallel()
 	a := listenerApp(t, true, false)
-	unmounted := sendTo(t, a.Public(), http.MethodGet, "/webhooks/nope")
+	unmounted := sendTo(t, a.Public(), http.MethodGet, "/webhooks/nope/no/route")
 	if !absent(t, unmounted) {
-		t.Fatalf("GET /webhooks/nope answered %d on the public listener, want the mux's 404",
+		t.Fatalf("GET /webhooks/nope/no/route answered %d on the public listener, want the mux's 404",
 			unmounted.Code)
 	}
 	for _, path := range []string{"/dashboard", "/config", "/nope"} {
@@ -350,7 +357,7 @@ func TestOnlyTheAPIPortSaysWhichListenerIsRight(t *testing.T) {
 			t.Errorf("GET %s on the public listener: %d %v, want the mux's own %d %v",
 				path, rec.Code, rec.Header(), unmounted.Code, unmounted.Header())
 		}
-		got := strings.ReplaceAll(rec.Body.String(), path, "/webhooks/nope")
+		got := strings.ReplaceAll(rec.Body.String(), path, "/webhooks/nope/no/route")
 		if got != unmounted.Body.String() {
 			t.Errorf("GET %s on the public listener answered\n  %s\nnot the mux's own\n  %s",
 				path, rec.Body.String(), unmounted.Body.String())

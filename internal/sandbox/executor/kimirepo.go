@@ -34,24 +34,24 @@ func kimiCheckouts(paths Paths) checkoutSpec {
 var kimiFiringLimit = 96 << 10
 
 // checkoutHome is where a Kimi run keeps its checkouts' instructions and
-// skills ([checkoutHome]): KIMI_CODE_HOME/AGENTS.md, which Kimi loads ahead of
-// a project's, the home's own held beside the run, and KIMI_CODE_HOME/skills,
-// the first user skill root, each skill copied as `<repository>:<skill>`.
+// skills ([checkoutHome]): its sections, which the driver adds to the run's own
+// profile ([kimiSettings.Sections]), and KIMI_CODE_HOME/skills, the first user
+// skill root, each skill copied as `<repository>:<skill>`.
 func (Kimi) checkoutHome(paths Paths) checkoutHome {
 	return checkoutHome{box: paths.Box, state: paths.KimiCheckouts(), helper: paths.KimiNoteHelper(), launch: paths.KimiCheckoutLaunch(),
-		agents: []string{paths.KimiHomeAgents()}, held: paths.KimiHomeInstructions(),
 		sections: paths.KimiCheckoutSections(), skills: paths.KimiSkills(), copied: paths.KimiCheckoutSkillsCopied()}
 }
 
 var _ homeKeeper = Kimi{}
 
 // homeRestore puts the home's own mcp.json back over the run's
-// ([kimiPutBackMCP]) and its AGENTS.md, removing the checkouts' copies
-// ([checkoutHome.restore]), each whatever came of the other
+// ([kimiPutBackMCP]), removing the checkouts' copies
+// ([checkoutHome.restore]) and its profile outside the home ([kimiLeasedProfile]),
+// each whatever came of the others
 // ([everyStep]), run by the script as it exits and by the clear before every
 // run, whichever harness it runs.
 func (k Kimi) homeRestore(p Paths) string {
-	return everyStep(kimiPutBackMCP(p), k.checkoutHome(p).restore())
+	return everyStep(kimiPutBackMCP(p), k.checkoutHome(p).restore(), kimiLeasedProfile(p).release())
 }
 
 // kimiNestedTimeout bounds one kimi-nested firing: Codex's nested bound

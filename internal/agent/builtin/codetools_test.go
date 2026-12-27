@@ -478,15 +478,20 @@ func asUnboundToken() context.Context {
 // THE CODE TOOLS ARE ONE LIST: a seat's registry and the operator catalogue
 // both take [builtin.CodeTools], so they hold the same code tools in the same
 // order with byte-identical descriptions and schemas, but for the writes'
-// `op_id`, which only the operator surface offers. A company hosting no code
+// `op_id` and the arguments an agent is always refused, which only the operator
+// surface offers. A company hosting no code
 // gets none, nor does a surface wiring Gitlet without the requesters or the
 // chart, which would read for whoever messaged a seat whatever the seat may.
 //
 // Mutation: OperatorTools omitting codeCandidates, or building a list of its
 // own with one schema edited; CodeTools serving over Gitlet alone; the
-// writes' op_id offered to a seat → red.
+// writes' op_id, or a mirror, offered to a seat → red.
 func TestTheCodeToolsAreOneList(t *testing.T) {
 	t.Parallel()
+	peoples := map[string][]string{
+		builtin.CodeUpdateRepoTool:  {"mirror_from", "mirror_to"},
+		builtin.CodeMergeChangeTool: {"override_reason"},
+	}
 	host := newGitletHost()
 	reg := codeRegistry(t, writeDeps(host, &codeWrites{}))
 	operator := operatorCode(t, host, nil)
@@ -510,9 +515,16 @@ func TestTheCodeToolsAreOneList(t *testing.T) {
 			t.Errorf("%s offers op_id to a seat: %v, and to the operator: %v — want the operator's writes alone",
 				name, seatOffers, offered)
 		}
+		for _, arg := range peoples[name] {
+			_, seatOffers := propertiesOf(entry.Tool)[arg]
+			if _, offered := props[arg]; seatOffers || !offered {
+				t.Errorf("%s offers %s to a seat: %v, and to the operator: %v — want the operator alone",
+					name, arg, seatOffers, offered)
+			}
+		}
 		without := map[string]any{}
 		for key, value := range props {
-			if key != "op_id" {
+			if key != "op_id" && !slices.Contains(peoples[name], key) {
 				without[key] = value
 			}
 		}
@@ -1913,79 +1925,61 @@ func codeFenced(t *testing.T, tool string, args map[string]any, answer func(b pr
 
 // ---- the catalogue, the guidance and the docs --------------------------- //
 
-// codeCatalogueBudget is the most bytes the forty code tools'
-// definitions may add to a run's tool list ([listedBytes]): a full_access
-// seat's (the one tier offered every write, CodeWritesWithheld, but the
-// person-only code_report_check, code_purge_unreachable and code_import_repo)
-// and the operator catalogue's. Other tiers are held by
-// [codeReviewCatalogueBudget] and [codeReadsCatalogueBudget].
+// The most bytes the code tools' definitions may add to a run's tool list, as
+// a harness is served it ([listedBytes]): a full_access seat's (every read and
+// every write but a person's alone), a review seat's (the reads and the
+// writes of a change's conversation, the most below full_access) and the
+// reads', which every seat of a company hosting code carries every round.
 //
-// 57 500 is ~6% over 54 223, measured on the larger form a harness's prompt
-// once carried (indented, HTML-escaped), so it holds for compact tools/list
-// JSON (42 235 at last measure). Headroom admits a sentence, not a tool: a
-// tool added raises this deliberately, with its measured cost (the executor
-// prompt's rule).
-const codeCatalogueBudget = 57_500
-
-// codeReadsCatalogueBudget is the most bytes the thirteen code reads'
-// definitions may add to a run's tool list: what every seat of a company
-// hosting code carries every round, whatever its tier.
-//
-// 22 100 is ~6% over 20 878, measured on the same larger form as
-// [codeCatalogueBudget] (18 165 as served at last measure); a read added
-// raises it as a tool raises that.
-const codeReadsCatalogueBudget = 22_100
-
-// codeReviewCatalogueBudget is the most bytes a review seat's code tools may
-// add to a run's tool list: the thirteen reads and the four conversation
-// writes its tier reaches (CodeWritesWithheld), the most below full_access,
-// since a read_only seat carries only the comment of the four.
-//
-// 23 800 is ~6% over 22 443 measured as the session serves them, the rule
-// [codeCatalogueBudget] states.
-const codeReviewCatalogueBudget = 23_800
+// Each is ~6% over what it measured when it was set: room for a sentence, not
+// a tool. A tool added raises its budgets deliberately, with its measured
+// cost (the executor prompt's rule).
+const (
+	codeCatalogueBudget       = 37_000
+	codeReviewCatalogueBudget = 18_600
+	codeReadsCatalogueBudget  = 14_050
+)
 
 // THE CODE TOOLS' CATALOGUE STAYS UNDER ITS BUDGET: every listed tool's name,
 // description, schema and hints reach the model's context and are paid again
-// on every request. A seat of a company hosting code gets the reads every
-// run, a review seat four conversation writes beside them, full_access
-// twenty-four. Each
-// set is measured as a client receives it through a real MCP session (what a
-// harness is handed, not what was registered) and held to a budget, so a
-// description edit is a decision rather than drift, as the executor prompt's
-// budgets make a sentence one (internal/agent/prompts budget_test.go).
+// on every request. Each set is measured as a client receives it through a
+// real MCP session (what a harness is handed, not what was registered) and
+// held to a budget, so a description edit is a decision rather than drift, as
+// the executor prompt's budgets make a sentence one (internal/agent/prompts
+// budget_test.go).
 func TestTheCodeToolsCatalogueStaysUnderBudget(t *testing.T) {
 	t.Parallel()
+	every := func() []tools.Callable { return builtin.CodeTools(writeDeps(newGitletHost(), &codeWrites{})) }
 	for _, c := range []struct {
-		what        string
-		got, budget int
+		what    string
+		offered []tools.Callable
+		budget  int
 	}{
-		{"the thirteen code reads (every seat's)",
-			listedBytes(t, builtin.CodeTools(withSearch(codeDeps(newGitletHost()), &codeSearches{}))),
-			codeReadsCatalogueBudget},
-		{"a review seat's thirteen reads and four conversation writes",
-			listedBytes(t, offeredAt(gitlet.TierReview, builtin.CodeTools(withSearch(writeDeps(newGitletHost(),
-				&codeWrites{}), &codeSearches{})))), codeReviewCatalogueBudget},
-		{"all forty code tools (a full_access seat's and the operator's)",
-			listedBytes(t, builtin.CodeTools(writeDeps(newGitletHost(), &codeWrites{}))), codeCatalogueBudget},
+		{"the code reads (every seat's)",
+			builtin.CodeTools(withSearch(codeDeps(newGitletHost()), &codeSearches{})), codeReadsCatalogueBudget},
+		{"a review seat's code tools", offeredAt(gitlet.TierReview, every()), codeReviewCatalogueBudget},
+		{"a full_access seat's code tools", offeredAt(gitlet.TierFullAccess, every()), codeCatalogueBudget},
 	} {
-		tokens := harness.EstimateTokens(strings.Repeat(" ", c.got))
-		if c.got > c.budget {
-			t.Errorf("%s add %d bytes (~%d tokens) to every run's tool list, past their budget of %d", c.what,
-				c.got, tokens, c.budget)
+		got := listedBytes(t, c.offered)
+		tokens := harness.EstimateTokens(strings.Repeat(" ", got))
+		if got > c.budget {
+			t.Errorf("%s, %d of them, add %d bytes (~%d tokens) to every run's tool list, past their budget of %d",
+				c.what, len(c.offered), got, tokens, c.budget)
 			continue
 		}
-		t.Logf("%s add %d bytes (~%d tokens) to every run's tool list (budget %d, headroom %d)", c.what, c.got,
-			tokens, c.budget, c.budget-c.got)
+		t.Logf("%s, %d of them, add %d bytes (~%d tokens) to every run's tool list (budget %d, headroom %d)",
+			c.what, len(c.offered), got, tokens, c.budget, c.budget-got)
 	}
 }
 
 // offeredAt is the tools of every that a seat at tier is offered: every one
-// but the code writes its tier withholds (CodeWritesWithheld).
+// but a person's alone and the code writes its tier withholds
+// (CodeWritesWithheld).
 func offeredAt(tier gitlet.Tier, every []tools.Callable) []tools.Callable {
 	withheld := builtin.CodeWritesWithheld(tier)
 	return slices.DeleteFunc(every, func(tool tools.Callable) bool {
-		return slices.Contains(withheld, tool.Name())
+		human, _ := authz.HumanOnlyOf(authz.Action(tool.Name()))
+		return human || slices.Contains(withheld, tool.Name())
 	})
 }
 
@@ -2050,11 +2044,12 @@ func (listedOnly) Call(toolsession.Call) toolsession.Result {
 // prompts cannot import this package to check for itself.
 func TestTheCodeGuidanceNamesTheCodeTools(t *testing.T) {
 	t.Parallel()
-	if len(prompts.CodeHistoryTools()) == 0 {
-		t.Fatal("the guidance names no tool, so this certifies nothing")
+	reads := append(builtin.CodeToolNames(), builtin.CodeSearchTool)
+	if !slices.Contains(prompts.CodeReadTools(), builtin.CodeSearchTool) {
+		t.Error("the executor's code guidance names the search and is not gated on it")
 	}
-	for _, name := range prompts.CodeHistoryTools() {
-		if !slices.Contains(builtin.CodeToolNames(), name) {
+	for _, name := range prompts.CodeReadTools() {
+		if !slices.Contains(reads, name) {
 			t.Errorf("the executor's code guidance is gated on %s, which is no code tool", name)
 		}
 	}

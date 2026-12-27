@@ -29,8 +29,8 @@ import (
 // SealedCount is how many of the values this estate opens are sealed under
 // each keyring key — what a rotation has to move before the old key goes.
 type SealedCount struct {
-	// People counts every person's name, address and second-factor seed, by
-	// the key each is sealed under.
+	// People counts every person's name, address, password digest and
+	// second-factor seed, by the key each is sealed under.
 	People map[string]int `json:"people,omitempty"`
 
 	// Invitations counts the addresses of invitations nobody has redeemed
@@ -48,9 +48,17 @@ func (c SealedCount) InvitationsOutside(active string) int {
 	return secrets.KeyCounts(c.Invitations).Outside(active)
 }
 
+// sealedMethods are the credentials whose verifier is sealed, and as which of
+// the person's values: a rotation moves each of them ([Sealer.reseal]).
+var sealedMethods = map[CredentialMethod]Field{
+	MethodPassword: FieldPassword, MethodTOTP: FieldTOTP,
+}
+
 // The statements [Reader.SealedKeys] counts by: full scans, since no index
 // narrows "every row holding a sealed value".
 const (
+	sealedCredentialsStatement = `
+		SELECT verifier FROM iam_credentials WHERE method IN (?, ?)`
 	sealedPeopleStatement = `
 		SELECT name_sealed FROM iam_people
 		WHERE length(name_sealed) > 0
@@ -75,14 +83,15 @@ func (r *Reader) SealedKeys(ctx context.Context, fleet fleettime.Clock) (SealedC
 			into      map[string]int
 		}{
 			{"names and addresses", sealedPeopleStatement, out.People},
-			{"second factors", `
-				SELECT verifier FROM iam_credentials WHERE method = 'totp'`,
-				out.People},
+			{"passwords and second factors", sealedCredentialsStatement, out.People},
 			{"invitations", sealedInvitationsStatement, out.Invitations},
 		} {
 			var args []any
-			if q.what == "invitations" {
+			switch q.sql {
+			case sealedInvitationsStatement:
 				args = append(args, openBound(fleet))
+			case sealedCredentialsStatement:
+				args = append(args, string(MethodPassword), string(MethodTOTP))
 			}
 			if err := secrets.CountKeys(ctx, tx, q.sql, q.into, args...); err != nil {
 				return fmt.Errorf("iamdomain: count the sealed %s: %w", q.what, err)
@@ -167,17 +176,22 @@ const (
 		WHERE length(email_sealed) > 0`
 )
 
-// sealedOutside is every person holding a value — a name, an address, a
-// second factor's seed — sealed under a key other than active, in id order.
+// sealedOutside is every person holding a value (a name, an address, a
+// password's digest, a second factor's seed) sealed under a key other than
+// active, in id order.
 func (r *Reader) sealedOutside(ctx context.Context, active string) ([]string, error) {
 	stale := map[string]bool{}
 	err := r.withTx(ctx, func(tx *sql.Tx) error {
-		for _, query := range []string{
-			sealedNamesStatement,
-			sealedAddressesStatement,
-			`SELECT person_id, verifier FROM iam_credentials WHERE method = 'totp'`,
+		for _, query := range []struct {
+			sql  string
+			args []any
+		}{
+			{sealedNamesStatement, nil},
+			{sealedAddressesStatement, nil},
+			{`SELECT person_id, verifier FROM iam_credentials WHERE method IN (?, ?)`,
+				[]any{string(MethodPassword), string(MethodTOTP)}},
 		} {
-			rows, err := tx.QueryContext(ctx, query)
+			rows, err := tx.QueryContext(ctx, query.sql, query.args...)
 			if err != nil {
 				return fmt.Errorf("iamdomain: find the values sealed under an "+
 					"old key: %w", err)
@@ -248,15 +262,16 @@ func (s *Sealer) reseal(personID string, p Person) (Person, int, error) {
 	}
 	credentials := slices.Clone(p.Credentials)
 	for i, c := range credentials {
-		if c.Method != MethodTOTP {
+		field, sealed := sealedMethods[c.Method]
+		if !sealed {
 			continue
 		}
 		if credentials[i].Verifier, err = move(c.Verifier,
 			func(v string) (string, error) {
-				return s.OpenCredential(personID, c.ID, FieldTOTP, v)
+				return s.OpenCredential(personID, c.ID, field, v)
 			},
 			func(v string) (string, error) {
-				return s.SealCredential(personID, c.ID, FieldTOTP, v)
+				return s.SealCredential(personID, c.ID, field, v)
 			},
 		); err != nil {
 			return p, 0, err

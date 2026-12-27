@@ -240,6 +240,13 @@ func (f *listingsHeld) WatchSeatPauses(ctx context.Context) (<-chan coord.SeatPa
 	return f.wrappedFleet.WatchSeatPauses(ctx)
 }
 
+func (f *listingsHeld) WatchSeatAccess(ctx context.Context) (<-chan coord.SeatAccessUpdate, error) {
+	if err := f.hold(ctx); err != nil {
+		return nil, err
+	}
+	return f.wrappedFleet.WatchSeatAccess(ctx)
+}
+
 // ForgetBackupPoint lists the register because it walks the owner's backup
 // points under their key class to purge them, SeatAccessRecords and
 // AllSeatAccessRecords because they read an integration's ledger and the

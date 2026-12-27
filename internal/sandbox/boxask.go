@@ -141,6 +141,14 @@ const (
 	// BoxArchiveBusy is an ask the keeper did not seal for: one asked seal
 	// waits already, or this one's wait ran out before its seal was named.
 	BoxArchiveBusy BoxArchiveCode = "busy"
+	// BoxArchiveReturning is an ask whose wait ran out while the box was given back
+	// ([Coordinator.settleAsked]) or, after that, sealed: the asker asks again while its
+	// turn may still wait for a held box ([HeldWait]).
+	BoxArchiveReturning BoxArchiveCode = "returning"
+	// BoxArchiveLater is an ask that met an outage: the coordination store, the executor
+	// log or the object store did not answer the keeper. The box is where it was, so the
+	// asker's message waits rather than start in a new one.
+	BoxArchiveLater BoxArchiveCode = "later"
 	// BoxArchiveRefused is an ask the keeper may not carry out: the asker does
 	// not hold the seat, the base turn's row does not name this node's box,
 	// or the request is not one this build reads. Nothing was sealed.
@@ -155,7 +163,7 @@ const (
 
 // BoxArchiveCodes are the answers this build gives.
 var BoxArchiveCodes = []BoxArchiveCode{BoxArchiveSealed, BoxArchiveUnsealed, BoxArchiveBusy,
-	BoxArchiveRefused, BoxArchiveWithdrawn, BoxArchiveRestarted}
+	BoxArchiveReturning, BoxArchiveLater, BoxArchiveRefused, BoxArchiveWithdrawn, BoxArchiveRestarted}
 
 // Valid reports whether this build knows the answer.
 func (c BoxArchiveCode) Valid() bool { return slices.Contains(BoxArchiveCodes, c) }
@@ -191,9 +199,14 @@ type ArchiveAsk struct {
 	// ([BoxArchiveRequest.AnswerBy]).
 	AnswerBy time.Time
 	// Holds is nil where the asker holds the request's seat now, read where
-	// the seat lease is agreed; the engine's, which resolves the seat.
+	// the seat lease is agreed, [ErrAskerNotHolder] where it does not, and any
+	// other error where that could not be read; the engine's, which resolves the
+	// seat.
 	Holds func(ctx context.Context) error
 }
+
+// ErrAskerNotHolder is an asker that does not hold the seat it asks for.
+var ErrAskerNotHolder = errors.New("sandbox: another process holds the seat's lease, or none does")
 
 // sealAsker is one ask waiting on a seal ([sealJob.askers]).
 type sealAsker struct {
@@ -203,8 +216,9 @@ type sealAsker struct {
 
 // sealOutcome is how one seal ended ([Coordinator.sealKept]): the reason its
 // box is deleted with ("" forgets it), why it was not sealed, the object
-// named, whether the box is left kept as it was, nobody waiting for it, and
-// whether the seal was stopped before its name, the box left as it was.
+// named, whether the box is left kept as it was, nobody waiting for it or err
+// saying what did not answer, and whether the seal was stopped before its name,
+// the box left as it was.
 type sealOutcome struct {
 	loss    executorkeep.BoxLoss
 	err     error
@@ -223,7 +237,8 @@ const asksWaiting = 1
 // ask.Request.BaseTurn, answering by ask.AnswerBy or when ctx ends (the
 // keeper withdrawing). Only a waiting box the base turn's row says this node
 // keeps, for that conversation and seat, is sealed, and only while the asker
-// holds the seat.
+// holds the seat. A box a failed launch took is given back first, within the
+// same time ([Coordinator.settleAsked]).
 func (c *Coordinator) SealAsked(ctx context.Context, ask ArchiveAsk) BoxArchiveReply {
 	req := ask.Request
 	reply := BoxArchiveReply{Version: BoxArchiveWireVersion, Request: req.ID}
@@ -235,12 +250,52 @@ func (c *Coordinator) SealAsked(ctx context.Context, ask ArchiveAsk) BoxArchiveR
 		reply.Code, reply.Detail = BoxArchiveRefused, detail
 		return reply
 	}
+	later := func(err error) BoxArchiveReply {
+		if reply.Code, reply.Detail = BoxArchiveLater, err.Error(); ctx.Err() != nil {
+			reply.Code, reply.Detail = BoxArchiveWithdrawn, "this node stopped answering asks"
+		}
+		return reply
+	}
 	m := c.mgr()
 	store := hostRecordsIn(m)
 	if store == nil {
 		return c.namedOr(ctx, reply, req, "this node keeps no box")
 	}
 	r, found, err := recordOf(ctx, store, req.BaseTurn)
+	overdue := BoxArchiveBusy
+	if err == nil && found && r.Handle == req.Handle && r.unsettled() {
+		switch why, unread := c.askLicensed(ctx, ask, r); {
+		case unread != nil:
+			return later(unread)
+		case why != "":
+			return refused(why)
+		}
+		overdue = BoxArchiveReturning
+		within, stop := context.WithDeadline(ctx, ask.AnswerBy)
+		err = c.settleAsked(within, m, store, r, req.Turn)
+		stop()
+		switch {
+		case ctx.Err() != nil:
+			reply.Code, reply.Detail = BoxArchiveWithdrawn, "this node stopped answering asks while the box was given back"
+			return reply
+		case err != nil:
+			reply.Code, reply.Detail = overdue, "the ask's wait ran out before a failed launch had given the box back"
+			return reply
+		}
+		r, found, err = recordOf(ctx, store, req.BaseTurn)
+	}
+	if err == nil && found && r.Handle == req.Handle && r.naming() {
+		// SEALED ALREADY, its name not answered: what the log says of it now is the answer.
+		within, stop := context.WithDeadline(ctx, ask.AnswerBy)
+		err = c.settleName(within, m, r)
+		stop()
+		if err != nil {
+			return later(fmt.Errorf("the box is sealed, and the log has not said that it names it: %w", err))
+		}
+		if r, found, err = recordOf(ctx, store, req.BaseTurn); err == nil && found && r.naming() {
+			return later(errNameOpen)
+		}
+	}
 	switch {
 	case err != nil:
 		return unsealed(executorkeep.BoxFailed, "the node's kept boxes could not be read: "+err.Error())
@@ -259,12 +314,19 @@ func (c *Coordinator) SealAsked(ctx context.Context, ask ArchiveAsk) BoxArchiveR
 			named.Loss = r.Gone
 		}
 		return named
+	case r.newer():
+		return unsealed(executorkeep.BoxFailed, "a later build wrote the box's record")
+	case r.Handed != "":
+		return unsealed(executorkeep.BoxFailed, "the box was not scrubbed since a launch last took it")
 	}
 	keeper := keeperIn(m, r.Placement)
 	if why := c.sealOff(ctx, keeper); why != "" {
 		return unsealed(executorkeep.BoxArchiveOff, why)
 	}
-	if why := c.askLicensed(ctx, ask, r); why != "" {
+	switch why, unread := c.askLicensed(ctx, ask, r); {
+	case unread != nil:
+		return later(unread)
+	case why != "":
 		return refused(why)
 	}
 	job, asker, busy := c.askSeal(ctx, m, r, ask)
@@ -278,7 +340,7 @@ func (c *Coordinator) SealAsked(ctx context.Context, ask ArchiveAsk) BoxArchiveR
 	case <-job.done:
 	case <-due.C:
 		c.leaveSeal(job, asker)
-		reply.Code, reply.Detail = BoxArchiveBusy, "the ask's wait ran out before its box was sealed"
+		reply.Code, reply.Detail = overdue, "the ask's wait ran out before its box was sealed"
 		return reply
 	case <-ctx.Done():
 		c.leaveSeal(job, asker)
@@ -294,6 +356,8 @@ func (c *Coordinator) SealAsked(ctx context.Context, ask ArchiveAsk) BoxArchiveR
 	case out.stopped:
 		reply.Code, reply.Detail = BoxArchiveWithdrawn, "this node stopped sealing before the box was named"
 		return reply
+	case out.left && out.err != nil:
+		return later(out.err)
 	case out.left:
 		return refused("the asker no longer held the seat, or waited no longer, when the box was sealed")
 	case out.object.Key != (objstore.Key{}):
@@ -308,7 +372,8 @@ func (c *Coordinator) SealAsked(ctx context.Context, ask ArchiveAsk) BoxArchiveR
 }
 
 // namedOr answers an ask whose box this node no longer keeps: sealed where the
-// log names one for the base turn (an eviction sealed it first), else gone.
+// log names one for the base turn (an eviction sealed it first), else gone, or
+// later where the log does not say.
 func (c *Coordinator) namedOr(ctx context.Context, reply BoxArchiveReply, req BoxArchiveRequest,
 	why string) BoxArchiveReply {
 
@@ -318,6 +383,10 @@ func (c *Coordinator) namedOr(ctx context.Context, reply BoxArchiveReply, req Bo
 			reply.Code, reply.Object, reply.Size = BoxArchiveSealed, row.Object.Key.String(), row.Object.Size
 			return reply
 		}
+		if err != nil && !errors.Is(err, ErrNoBoxArchive) {
+			reply.Code, reply.Detail = BoxArchiveLater, why+", and whether it is sealed could not be read: "+err.Error()
+			return reply
+		}
 	}
 	reply.Code, reply.Loss, reply.Detail = BoxArchiveUnsealed, executorkeep.BoxGone, why
 	return reply
@@ -325,29 +394,32 @@ func (c *Coordinator) namedOr(ctx context.Context, reply BoxArchiveReply, req Bo
 
 // askLicensed is why the ask may not seal r, "" where it may: the base turn's
 // row names a session, this conversation, and this node as its box's keeper,
-// and the asker holds the seat.
-func (c *Coordinator) askLicensed(ctx context.Context, ask ArchiveAsk, r KeptBox) string {
+// and the asker holds the seat. unread is why that could not be told.
+func (c *Coordinator) askLicensed(ctx context.Context, ask ArchiveAsk, r KeptBox) (why string, unread error) {
 	req := ask.Request
 	if c.restore == nil {
-		return "this node reads no session row to license the seal by"
+		return "this node reads no session row to license the seal by", nil
 	}
 	row, err := c.restore.Session(ctx, r.Handle, r.Turn)
 	switch {
 	case errors.Is(err, ErrTurnRowNotFound):
-		return "the base turn's row is gone"
+		return "the base turn's row is gone", nil
 	case err != nil:
-		return "the base turn's row could not be read: " + err.Error()
+		return "", fmt.Errorf("the base turn's row could not be read: %w", err)
 	case !row.HasObject():
-		return "the base turn's row names no session"
+		return "the base turn's row names no session", nil
 	case row.ConversationKey != req.ConversationKey:
-		return "the base turn served another conversation"
+		return "the base turn served another conversation", nil
 	case row.KeptOn != c.node:
-		return "the base turn's row does not name this node as its box's keeper"
+		return "the base turn's row does not name this node as its box's keeper", nil
 	}
-	if err := ask.Holds(ctx); err != nil {
-		return "the asker does not hold the seat: " + err.Error()
+	switch err = ask.Holds(ctx); {
+	case errors.Is(err, ErrAskerNotHolder):
+		return "the asker does not hold the seat: " + err.Error(), nil
+	case err != nil:
+		return "", fmt.Errorf("whether the asker holds the seat could not be read: %w", err)
 	}
-	return ""
+	return "", nil
 }
 
 // askSeal joins ask to the seal of r's box, queuing one where none is: why it
@@ -376,10 +448,7 @@ func (c *Coordinator) askSeal(ctx context.Context, m *Manager, r KeptBox, ask Ar
 		job.askers = map[*sealAsker]struct{}{}
 	}
 	job.askers[asker] = struct{}{}
-	select {
-	case c.kept.sealWake <- struct{}{}:
-	default:
-	}
+	c.wakeSealer()
 	log.InfoContext(ctx, "sandbox_kept_seal_asked", "sandbox_id", r.Box, "turn_id", r.Turn,
 		"asking_turn", ask.Request.Turn, "asker", ask.Request.From, "bytes", r.Bytes,
 		"detail", "the box is sealed ahead of the node's evictions for its conversation's next turn")
@@ -406,7 +475,9 @@ func (c *Coordinator) leaveSeal(job *sealJob, asker *sealAsker) {
 // and its keeper only at its turn's end (internal/executordomain), and the
 // name's apply checks the row still names a session of that conversation; the
 // record taken meanwhile is fenced by committing ([Coordinator.stopSealing]).
-func (c *Coordinator) sealWanted(ctx context.Context, job *sealJob) bool {
+// unread is a waiting asker's lease that could not be read, none of them known to
+// hold it.
+func (c *Coordinator) sealWanted(ctx context.Context, job *sealJob) (wanted bool, unread error) {
 	c.kept.mu.Lock()
 	evicted := job.evicted
 	askers := make([]*sealAsker, 0, len(job.askers))
@@ -415,11 +486,20 @@ func (c *Coordinator) sealWanted(ctx context.Context, job *sealJob) bool {
 	}
 	c.kept.mu.Unlock()
 	if evicted {
-		return true
+		return true, nil
 	}
-	return slices.ContainsFunc(askers, func(a *sealAsker) bool {
-		return time.Now().Before(a.by) && a.holds(ctx) == nil
-	})
+	for _, a := range askers {
+		if !time.Now().Before(a.by) {
+			continue
+		}
+		switch err := a.holds(ctx); {
+		case err == nil:
+			return true, nil
+		case !errors.Is(err, ErrAskerNotHolder):
+			unread = err
+		}
+	}
+	return false, unread
 }
 
 // errText is err's words, "" for none.

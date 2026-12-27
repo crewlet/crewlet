@@ -108,9 +108,8 @@ var _ tools.SeatCallable = (*codePurgeUnreachable)(nil)
 func (t *codePurgeUnreachable) Name() string { return CodePurgeUnreachableTool }
 
 func (t *codePurgeUnreachable) Description() string {
-	return "Purge a repository's unreachable objects — what no branch or tag reaches, such as a secret " +
-		"force-pushed away — on its maintainer, with no grace. A person's alone; a request is answered once " +
-		"recorded, and asked again it is the same request."
+	return "Purge what no branch or tag of a repository reaches, such as a secret force-pushed away, with no " +
+		"grace. A person's alone. The request is answered once recorded."
 }
 
 func (t *codePurgeUnreachable) Parameters() map[string]any {

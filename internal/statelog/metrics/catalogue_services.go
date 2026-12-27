@@ -194,7 +194,8 @@ func serviceInstruments() []Instrument {
 				"failed on a commit the run's box made); `lead` for a message a lead of " +
 				"the seat put to it about none of its runs' work; `intake_same_work` " +
 				"for one of a conversation the seat gave the run, which a seat set to " +
-				"`sandbox.concurrency: auto` may do with new work; what kept any " +
+				"`sandbox.concurrency: auto` may do with new work; `handed_over` for " +
+				"one another of the seat's runs gave the run as it ended; what kept any " +
 				"from the run: `paused` while the seat or its " +
 				"company is, `record_closed` for a job that had ended, `wakes_spent` " +
 				"past the wakes a job and a turn take, or `wake_too_large`; `run` " +
@@ -207,9 +208,10 @@ func serviceInstruments() []Instrument {
 				"because it came back once let start, and " +
 				"`intake_spent` for work left waiting unasked past sixteen " +
 				"decisions beside the same runs; `room` for a wake waiting for " +
-				"room on the node and `quota` for one waiting for room in the " +
-				"quota of its box's namespace, where the seat may have no run " +
-				"at all; or `none`. `wakes_spent` climbing " +
+				"room on the node, `quota` for one waiting for room in the " +
+				"quota of its box's namespace and `sealed` for one whose " +
+				"conversation's sealed box could not be restored yet, where the " +
+				"seat may have no run at all; or `none`. `wakes_spent` climbing " +
 				"is a seat whose runs are written to faster than they read, and " +
 				"`intake_failed` climbing one whose `intake` chain is failing. The " +
 				"`seat_wake_left_queued`, `seat_wake_aside` and `seat_intake_decided` " +
@@ -237,14 +239,18 @@ func serviceInstruments() []Instrument {
 				"tools (docs/concepts/meets.md), by `tool` (the meet tool called; " +
 				"a speak's wait counts as a wait): `started`, or `not_started` " +
 				"when a needed colleague could not join; `sent`; a wait's end: " +
-				"`heard`, `other_mail`, `no_message_yet` or `parked`; `left`, " +
-				"`closed`, `answered`, `read`; `failed` when a store or the " +
+				"`heard`, `other_mail`, `no_message_yet` or `parked`; `left`; " +
+				"`put` for an outcome, `done` and `missing` for the answers to one, " +
+				"`closed` for a close on whoever was not done; `unread` for one of " +
+				"these held up because something said to its caller had not reached " +
+				"it; `read`; `failed` when a store or the " +
 				"publish failed; or `refused_` and the reason (`unknown_meet`, " +
-				"`not_in_meet`, `left`, `closed`, `not_closed`, `answered`, " +
-				"`budget`, `everyone_waits`, `meets_full`, `caller_done`, " +
-				"`invalid`). `not_started` climbing is seats " +
+				"`not_in_meet`, `left`, `closed`, `no_outcome`, `outcome_stands`, " +
+				"`budget`, `everyone_waits`, `awaited`, `meets_full`, " +
+				"`caller_done`, `invalid`). `not_started` climbing is seats " +
 				"calling colleagues who are busy, paused or choosing to stay out; " +
-				"`refused_budget` meets " +
+				"`closed` against `put`, meets closed before everyone in them was " +
+				"done; `refused_budget`, meets " +
 				"talking past their 16 messages. The `seat_meet_*` lines name the meet.",
 		},
 
@@ -453,16 +459,15 @@ func serviceInstruments() []Instrument {
 				"`sandbox_kept_take_failed`), `archive_missing` (its sealed home could " +
 				"not be read back whole), " +
 				"`too_large` (it sealed past 1,280 MiB), `archive_off` (kept on " +
-				"another node, and the object store is not s3), `restore_busy` " +
-				"(sealed, and the node's restores stayed busy past the launch's " +
-				"wait), or kept on another node, asked to seal it, and " +
-				"`archive_slow` (no answer within the launch's wait), " +
-				"`keeper_busy`, `keeper_refused`, `keeper_withdrawn` or " +
-				"`keeper_gone` (no process of that node took the ask), " +
+				"another node, and the object store is not s3), or kept on another node, asked to seal it, and " +
+				"`keeper_refused` or `keeper_gone` (no engine runs on that " +
+				"node and none is starting), " +
 				"`setup_unknown` (its last launch's listing of what its setup left " +
-				"in its harness's shared memory is unknown), or " +
+				"in its harness's shared memory is unknown), " +
 				"`claim_unreachable` (a kubernetes home whose claim no pod could " +
-				"mount within the take's wait). Mostly " +
+				"mount within the take's wait), `unstartable` (three launches in " +
+				"a row failed in it), or `unanswered` (what holds it did not answer for 15 minutes, for a turn " +
+				"whose messages cannot wait: a meet's start, or a turn that resumed). Mostly " +
 				"`evicted` is a node whose `kept_boxes_max_bytes`, or a namespace " +
 				"whose claim quota, is too small for its conversations.",
 		},
@@ -489,11 +494,14 @@ func serviceInstruments() []Instrument {
 		{
 			Name: ExecutorBoxArchiveWait, Kind: KindHistogram, Unit: UnitMilliseconds,
 			Attributes: []string{"answer"},
-			Shows: "How long a conversation's next turn launched on this node " +
-				"waited for the node keeping its last turn's box to seal it to " +
-				"move here, by `answer`: `sealed` (restored next), `unsealed` (no " +
-				"box to move, its reason counted on `crewlet.executor.next_turn.box`), " +
-				"`busy`, `refused`, `withdrawn` (the keeper draining or restarting), " +
+			Shows: "How long a conversation's next turn launched on this node, " +
+				"or the check before one while its message waits, waited for the " +
+				"node keeping its last turn's box to seal it to move here, by " +
+				"`answer`: `sealed` (restored next), `unsealed` (no box to move, " +
+				"its reason counted on `crewlet.executor.next_turn.box`), " +
+				"`busy`, `returning` (a failed launch was still giving the box back as " +
+				"the turn's wait ran out), `later` (the coordination store, the log or " +
+				"the object store did not answer the keeper, so the message waits), `refused`, `withdrawn` (the keeper draining or restarting), " +
 				"`none` (no answer within the six minutes a launch waits), " +
 				"`unserved` (no process of that node serves the ask: gone, or an " +
 				"older build) or `unsent`. Near six minutes is a keeper sealing at " +
@@ -549,6 +557,36 @@ func serviceInstruments() []Instrument {
 				"rising fault is read beside the launch's " +
 				"`executor_session_not_continued` and the capture's " +
 				"`executor_session_not_kept` lines, which name it.",
+		},
+		{
+			Name: ExecutorSessionHoldings, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"harness", "outcome", "reason"},
+			Shows: "Readings of the session of a run cut off, made for the run that " +
+				"continues it: which of the calls past its last save point the " +
+				"session holds, so that only the others are told again. By the " +
+				"`harness` that wrote it and `outcome`: `held`, every call it was " +
+				"asked about; `part`, some or none; and, where every call is told " +
+				"again, `unknown_form`, a kind of record or a field this build does " +
+				"not know; `cannot_tell`, a shape its harness's resume is not known " +
+				"to send one way, which `reason` names; `unread`, any other reason. Each logs " +
+				"`executor_session_holdings_read` or `executor_session_holdings_unread`, " +
+				"which names why. `unknown_form` rising for one harness is a release " +
+				"that writes something new.",
+		},
+		{
+			Name: ExecutorResumeShort, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"harness"},
+			Shows: "Runs that continued a session and whose first request held under " +
+				"three quarters of the tokens the session's last request had " +
+				"carried, with no compaction between, for Claude Code alone. An " +
+				"alarm, never a proof: it sees only a loss of more than a quarter " +
+				"of a session, so a note, a message or a tool's answer left out " +
+				"never shows here unless it alone is that much, as one large call " +
+				"with no result can be, and a model that drops its earlier " +
+				"thinking, or counts the same words otherwise, can raise it with " +
+				"nothing lost. " +
+				"Rising with a new release is a resume to look at: each logs " +
+				"`sandbox_resume_short` with the release and both sizes.",
 		},
 		{
 			Name: ExecutorSpendGaps, Kind: KindCounter, Unit: UnitCount,
@@ -778,8 +816,8 @@ func serviceInstruments() []Instrument {
 			Shows: "Ids of signed requests this node holds to refuse a replay, by " +
 				"`channel` (`estate`, `code.search`, `code.repair`, `mcp.check`, `live.relay`, " +
 				"`seat.steer`, `mcpbridge.open`, `mcpbridge.frame`, " +
-				"`assistant.replay`, `assistant.stop`, `fleet.broker`, " +
-				"`browser.view`, `browser.input`, `sandbox.box_read`, " +
+				"`assistant.replay`, `assistant.stop`, `fleet.broker`, `fleet.node`, " +
+				"`browser.view`, `browser.input`, `sandbox.box_read`, `sandbox.box_read_held`, " +
 				"`sandbox.box_archive`, `meet.claim`). Each costs " +
 				"about 20 bytes until its window ends, and there is no cap, so " +
 				"the count is the channel's request rate times its window: a " +

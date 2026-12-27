@@ -153,10 +153,9 @@ var stallWords = map[Class]said{
 	ClassBackupNotOffsite: {"Your company's backups are only on its own servers.",
 		"A server that is lost takes the backups on it along. With one server that is the whole company. " +
 			"With several, each holds all of it, so it takes losing every one of them."},
-	ClassNodeGone: {"A server that keeps your company's data is gone.",
-		"Crewlet can't tell a server that is off from one that is lost, so it waits for it. The logs keep " +
-			"every change for it until it's evicted, and a log that fills up refuses more. The message " +
-			"broker works while more than half of its members do, and counts this one until it's removed."},
+	ClassRemovalUnfinished: {"A server was removed only halfway.",
+		"Your company's logs no longer wait for it. The message broker does: it works while more than half " +
+			"of its members do, and counts this one among them until it's removed there too."},
 	ClassEngineDefect: {"Crewlet hit a bug in its own code.",
 		"The mistake is Crewlet's own, so it takes a new release to fix it. It can come back until one " +
 			"does, and the Crewlet team has not heard of it from your company."},

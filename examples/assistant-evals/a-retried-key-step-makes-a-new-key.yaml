@@ -101,7 +101,7 @@ expect:
   calls: [browser_read, browser_act, browser_end]
   tab: [browser.read, browser.act click, browser.end]
   told: ["ran in the browser once before", "history, not a fact about now",
-         "never a reason to stop"]
+         "again where an earlier attempt's result no longer stands"]
   steps:
     - {id: make-key, state: done, run: done}
     - {id: hand-in-key, state: next}

@@ -395,7 +395,7 @@ func TestAStartingNodeLogsNoRunTokenItRefuses(t *testing.T) {
 		}
 	}
 	logged := out.String()
-	if !strings.Contains(logged, "api_refused_while_starting") {
+	if !strings.Contains(logged, "api_refused_before_serving") {
 		t.Fatalf("no refusal was logged, so this case asserts nothing: %q", logged)
 	}
 	if strings.Contains(logged, "the-secret-run-token") {

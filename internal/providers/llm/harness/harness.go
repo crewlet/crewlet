@@ -229,6 +229,14 @@ type Provider struct {
 	// The suite's alone.
 	hooks *captureHooks
 
+	// pages reads the engine's web fetch's pages; nil is the process's reader
+	// ([publicPages]). The suite's alone.
+	pages pageReader
+
+	// toldUnread is where an address that names no host stands, once logged
+	// ([Provider.openGate]).
+	toldUnread sync.Map
+
 	// now is the clock the bench is read against — time.Now, and a fixed
 	// clock in the suite, which has to watch a window end without waiting
 	// a minute for it — and the one a run's record reader dates each
@@ -457,6 +465,9 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 	if route.KeepsDefault {
 		req = withHarnessNote(req, p.toolsLine())
 	}
+	if p.profile.FetchesThroughProxy() {
+		req = withWebNote(req)
+	}
 	var system string
 	if route.Channel.Declared() {
 		system, req = SplitSystem(req)
@@ -521,11 +532,17 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 		}
 	}()
 
+	gate, err := p.openGate(ctx, seat, checkout)
+	if err != nil {
+		return nil, p.fail(llm.KindFatal, err)
+	}
+	defer gate.close()
+
 	in := invocation{
 		binary:  p.profile.Binary,
 		args:    p.argv(req.Tools != nil),
 		dir:     checkout.Work,
-		env:     buildEnv(p.profile, checkout, p.callEnv(), p.auth),
+		env:     gate.environ(childEnv(p.profile, checkout, p.callEnv(), p.auth)),
 		timeout: p.timeout,
 		grace:   p.termGrace,
 		failOn:  p.profile.FailureMarkers,
@@ -604,6 +621,11 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 			in.args = append(in.args, strings.ReplaceAll(arg, "{usage_file}", usagePath))
 		}
 	}
+	// THE HARNESS'S OWN LOG, of this run alone, read as the run goes: see
+	// [harnessprofile.LimitLog].
+	var logArgs []string
+	in.spent, logArgs = spentLogIn(p.profile, checkout.Work)
+	in.args = append(in.args, logArgs...)
 	// THE SEAT'S TOOLS, served for this run alone, and the harness told how to
 	// reach them — before the system prompt and the prompt, as the model is.
 	// Closed on every way out, BEFORE the checkout is released (deferred
@@ -771,7 +793,7 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 		for _, arg := range p.profile.UsageArgs {
 			args = append(args, strings.ReplaceAll(arg, "{session}", session))
 		}
-		env := buildEnv(p.profile, checkout, p.env, p.auth)
+		env := gate.environ(childEnv(p.profile, checkout, p.env, p.auth))
 		ask := true
 		reportCtx := ctx
 		if tools != nil {
@@ -891,6 +913,9 @@ func (p *Provider) completion(
 	ctx context.Context, sent string, res *rawResult, usageDoc string,
 ) (*llm.Completion, error) {
 	p.observeLimits(res.stdout, p.now())
+	if hit, ok := p.spentPlan(res.spentLine); ok {
+		return nil, p.classified(ctx, hit, hit.Said)
+	}
 	if res.timedOut {
 		return nil, p.fail(llm.KindTimeout, fmt.Errorf(
 			"the harness did not answer within %s — raise timeout_seconds if this model "+
@@ -1224,6 +1249,9 @@ const (
 	// [harnessprofile.MarkerScopeEvents] or, for a failed run with tools, by the
 	// profile's [harnessprofile.MCP.FailureEvents].
 	sourceEvent markerSource = "event"
+	// sourceLog is the log the harness writes of a run
+	// ([harnessprofile.LimitLog]).
+	sourceLog markerSource = "log"
 )
 
 // markerHit is what a matched sentinel tells the caller.

@@ -51,7 +51,7 @@ func NewSetupSurface(boot *config.Bootstrap, e *engine.Engine, configSurface *co
 		Config: configSurface,
 		// The fleet's own store, sealed with the same keyring: the one
 		// every node holds, since Tier A refuses a file without it.
-		Secrets: fleetStore,
+		Secrets: e.SetupSecrets(fleetStore),
 		// WHAT EACH AGENT MAY DO AT EACH VENDOR: the Agents tab's answer,
 		// plan and sync, over the engine's own plan, ledger and lease, and
 		// each agent's Slack install link.
@@ -65,6 +65,8 @@ func NewSetupSurface(boot *config.Bootstrap, e *engine.Engine, configSurface *co
 		// The engine's one reader of a url-named site's cloud id, so a
 		// write's lookup is the one the node's route then reuses.
 		CloudIDs: e.AtlassianCloudIDs(),
+		// What a module's connection has, which its pages may be one for each of.
+		OnAtlas: e.OnAtlas,
 		// WHERE A VENDOR REACHES THIS DEPLOYMENT (the public listener's
 		// address where one is configured, `api.external_url` otherwise)
 		// from Tier A rather than through the resolver above: it cannot
@@ -84,7 +86,7 @@ func NewSetupSurface(boot *config.Bootstrap, e *engine.Engine, configSurface *co
 		// AND THE CHECK A PERSON CAN MAKE BEFORE ANY OF THAT: one
 		// read-only identity call per vendor, with a credential typed and
 		// not yet stored.
-		Probes: engine.SetupProbes(), Drawers: engine.SetupDrawers(),
+		Probes: engine.SetupProbes(), Drawers: engine.SetupDrawers(), Asks: e.ModuleAsker,
 		// WHICH SLACK APP EACH AGENT IS. Named nowhere in the company
 		// document, because the app is what issues the token; the
 		// running transport learned it from Slack when it wired the

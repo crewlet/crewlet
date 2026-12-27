@@ -53,6 +53,7 @@ var dutyTTLs = map[string]struct {
 	"companyKeyHoldTTL":         {companyKeyHoldTTL, true},
 	"advisorDutyTTL":            {advisorDutyTTL, true},
 	"pushDutyTTL":               {pushDutyTTL, true},
+	"issuerCheckDutyTTL":        {issuerCheckDutyTTL, true},
 	"schedule.DutyTTL(tick)":    {schedule.DutyTTL(schedule.MaxTick), true},
 	"waiterDutyTTL(interval)":   {waiterDutyTTL(coord.MaxDutyTTL / dutyTTLTicks), false},
 }

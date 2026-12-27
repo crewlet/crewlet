@@ -567,7 +567,7 @@ func TestTheClaudeScriptNamesATranscriptWrittenAsItsHarnessExits(t *testing.T) {
 	// naming can have named the transcript.
 	for name, body := range map[string]string{
 		"claude": `if [ "$1" = --version ]; then echo "2.1.330 (Claude Code)"; exit 0; fi
-n=0; while [ ! -e ` + p.ClaudeAgentRecords() + ` ] && [ "$n" -lt 100 ]; do /bin/sleep 0.1; n=$((n+1)); done
+n=0; while [ ! -e ` + p.ClaudeAgentRecords() + ` ]; do [ "$n" -lt 600 ] || exit 9; /bin/sleep 0.1; n=$((n+1)); done
 mkdir -p ` + filepath.Dir(transcript) + `; echo '{"type":"assistant","message":{"id":"msg_1"}}' > ` + transcript,
 		"sleep": `[ "$1" = ` + spawnedRecordsPoll + ` ] && exec /bin/sleep 5; exec /bin/sleep "$@"`,
 	} {

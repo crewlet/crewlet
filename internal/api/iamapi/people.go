@@ -372,27 +372,9 @@ type patchBody struct {
 	Reason string `json:"reason"`
 }
 
-// grantsOn is what the body makes of the grants somebody holds, and whether
-// it touches them at all.
-func (b patchBody) grantsOn(held []iam.Grant) ([]iam.Grant, bool) {
-	if b.Grants != nil {
-		return *b.Grants, true
-	}
-	if len(b.AddGrants) == 0 && len(b.RemoveGrants) == 0 {
-		return held, false
-	}
-	out := make([]iam.Grant, 0, len(held)+len(b.AddGrants))
-	for _, g := range held {
-		if !slices.Contains(b.RemoveGrants, g) {
-			out = append(out, g)
-		}
-	}
-	for _, g := range b.AddGrants {
-		if !slices.Contains(out, g) {
-			out = append(out, g)
-		}
-	}
-	return out, true
+// grantsEdit is the change to somebody's grants the body asks for.
+func (b patchBody) grantsEdit() iamdomain.GrantsEdit {
+	return iamdomain.GrantsEdit{Set: b.Grants, Add: b.AddGrants, Remove: b.RemoveGrants}
 }
 
 // trim takes the whitespace off the two values the directory looks up as
@@ -454,6 +436,12 @@ func (b patchBody) refusal() string {
 	return ""
 }
 
+// needsOwnCopy reports an edit with a step no other node makes: a stage beyond
+// suspended and active.
+func (b patchBody) needsOwnCopy() bool {
+	return b.Stage != nil && *b.Stage != iam.StageSuspended && *b.Stage != iam.StageActive
+}
+
 // PatchPerson is `PATCH /iam/people/{id}`.
 //
 // One PATCH is up to three records. LOGIN and SEAT are the directory's (two
@@ -507,8 +495,15 @@ func (s *Service) PatchPerson(w http.ResponseWriter, r *http.Request) {
 	// THE ANSWER'S OPERATION IS THE KEY a retry sends back; every record
 	// below is published under op.id, a step of it bound to this request.
 	opID := op.key
+	if s.elsewhere(r.Context()) && in.needsOwnCopy() {
+		// WHOLE, BEFORE THE FIRST RECORD: a change of seat beside it would
+		// land through another node and the stage not.
+		s.answerWrite(w, r, opID, statelog.Result{}, iamdomain.ErrOwnCopyNeeded,
+			map[string]any{"id": id})
+		return
+	}
 	reason := reasonOr(in.Reason, byCaller(r.Context(), "changed"))
-	after, touchesGrants := in.grantsOn(held.Grants)
+	after, touchesGrants := in.grantsEdit().On(held.Grants)
 	if touchesGrants {
 		// THE RECORD'S OWN CONFERRAL RULE, asked before anything lands:
 		// it reads nothing, so a grant the caller may not confer is
@@ -560,10 +555,14 @@ func (s *Service) PatchPerson(w http.ResponseWriter, r *http.Request) {
 	}
 	edit := iamdomain.IdentityEdit{PersonID: id,
 		OpID: statelog.StepOpID(op.id, "identity"), Reason: reason}
-	if in.Login != nil && *in.Login != held.Login {
+	// ONE THE DIRECTORY SHOWS ALREADY IS SENT TOO while this server's own copy is out:
+	// it may be this edit's own, its answer lost, and only the step's answer says how far
+	// the own rows must get before they may say whose the login and the seat are.
+	away := s.elsewhere(r.Context())
+	if in.Login != nil && (away || *in.Login != held.Login) {
 		edit.Login = in.Login
 	}
-	if in.Seat != nil && *in.Seat != held.Seat {
+	if in.Seat != nil && (away || *in.Seat != held.Seat) {
 		edit.Seat = in.Seat
 	}
 	if edit.Login != nil || edit.Seat != nil {
@@ -598,19 +597,8 @@ func (s *Service) PatchPerson(w http.ResponseWriter, r *http.Request) {
 		s.answerWritten(w, r, id, opID, done)
 		return
 	}
-	updated, err := writer.UpdatePerson(r.Context(), iamdomain.PersonUpdate{
-		PersonID: id,
-		// THE NAME GOES TO THE WRITER rather than through Apply: it is
-		// sealed once, before the decide, and a decide may run again —
-		// sealed inside Apply it would be sealed afresh on every run.
-		Name: in.Name,
-		// A CHANGE TO THE GRANTS IS APPLIED TO THE SNAPSHOT'S, never to
-		// the row read above: another administrator's edit may have landed
-		// in between, and this one changes only what it names.
-		Apply: func(p iamdomain.Person) (iamdomain.Person, error) {
-			p.Grants, _ = in.grantsOn(p.Grants)
-			return p, nil
-		},
+	updated, err := writer.EditPerson(r.Context(), iamdomain.PersonEdit{
+		PersonID: id, Name: in.Name, Grants: in.grantsEdit(),
 		OpID: op.id, Reason: reason,
 	})
 	extra := map[string]any{"id": id}
@@ -671,20 +659,8 @@ func (s *Service) PostMFAReset(w http.ResponseWriter, r *http.Request) {
 	}
 	opID := op.key
 	const reason = "two-step verification was reset"
-	cleared, err := writer.SetCredentials(r.Context(), iamdomain.CredentialSet{
-		PersonID: id,
-		Apply: func(held []iamdomain.Credential) ([]iamdomain.Credential, error) {
-			out := held[:0:0]
-			for _, c := range held {
-				if c.Method == iamdomain.MethodTOTP ||
-					c.Method == iamdomain.MethodRecovery {
-					continue
-				}
-				out = append(out, c)
-			}
-			return out, nil
-		},
-		OpID: op.id, Reason: reason,
+	cleared, err := writer.ResetSecondFactor(r.Context(), iamdomain.SecondFactorReset{
+		PersonID: id, OpID: op.id, Reason: reason,
 	})
 	if err != nil || !landed(cleared) {
 		s.answerWrite(w, r, opID, cleared, err, map[string]any{"id": id})

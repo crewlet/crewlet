@@ -2,6 +2,8 @@ package coord
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -53,21 +55,26 @@ type DomainPosition struct {
 	// placed this node's checkpoint, while its rows have not consumed it: every copy of
 	// the log holds the record at that checkpoint, and only this node's history holds
 	// this one. Zero for none. [DomainPosition.Judged] is how a peer reads them.
-	OpenerSeq      uint64    `json:"opener_seq,omitempty"`
+	OpenerSeq      uint64    `json:"opener_seq,omitempty"` //wiregate:absent-is-zero rows that no reanchor opened
 	OpenerStoredAt time.Time `json:"opener_stored_at,omitzero"`
+
+	// Stood is the newest generation of this log that the node's rows ever stood in, which the row
+	// carries on where the database under it is replaced ([StoodIn]). Zero is none known: a row from
+	// before the node stood in one, or an older build's.
+	Stood StoodIn `json:"stood,omitzero"`
 
 	// Snapshot is the newest VERIFIED snapshot this node holds, and its
 	// generation travels with it: a snapshot from before a reanchor is not
 	// a donor for a node that needs one after it, and a bare sequence
 	// could not say so.
-	SnapshotSeq        uint64    `json:"snapshot_seq,omitempty"`
-	SnapshotGeneration uint32    `json:"snapshot_generation,omitempty"`
+	SnapshotSeq        uint64    `json:"snapshot_seq,omitempty"`        //wiregate:absent-is-zero a node that offers no snapshot
+	SnapshotGeneration uint32    `json:"snapshot_generation,omitempty"` //wiregate:absent-is-zero read beside snapshot_seq alone
 	SnapshotAt         time.Time `json:"snapshot_at,omitzero"`
 
 	// Deferred is how many records this node has retained rather than
 	// applied. Zero on a healthy node, and the number an operator reads
 	// beside AppliedThrough to tell a lagging node from a stalled one.
-	Deferred int `json:"deferred,omitempty"`
+	Deferred int `json:"deferred,omitempty"` //wiregate:absent-is-zero nothing deferred
 
 	// LogDiverged reports that the log holds, at this node's checkpoint,
 	// another record than the one it consumed: a broker restored from an
@@ -76,7 +83,7 @@ type DomainPosition struct {
 	// position is where a lagging node's is), and every other node on that
 	// log refuses its own writes while this says so, as for a peer past the
 	// log's end, until the operator picks the history the fleet keeps.
-	LogDiverged bool `json:"log_diverged,omitempty"`
+	LogDiverged bool `json:"log_diverged,omitempty"` //wiregate:absent-is-false a node on the log it reads
 }
 
 // Judged is the position by the record that says whether the log holds this node's
@@ -87,6 +94,41 @@ func (p DomainPosition) Judged() DomainPosition {
 		p.Seq, p.CheckpointStoredAt = p.OpenerSeq, p.OpenerStoredAt
 	}
 	return p
+}
+
+// StoodIn is the furthest that a node ever read a log: the newest record that its rows consumed, and the
+// generation they stood in. NOT the record that opened it: a restore can take that one alone, and what was read
+// after it was then lost unasked.
+//
+// BY MORE THAN ITS NUMBERS, which another log has too, and which a restore can give out twice on one.
+// StreamCreatedAt is that log's, apart from the row's own, which changes with the database. A reanchor asks with
+// it before it drops what this node had read, in an evicted peer's generation or with a database replaced since:
+// the eviction gave up what only that peer had. IT NAMES AN EARLIER LOG until the node stands in a generation of
+// the one built in its place, so that a database lost in between is asked about too.
+type StoodIn struct {
+	StreamCreatedAt time.Time
+	Generation      uint32
+	Seq             uint64
+	StoredAt        time.Time
+}
+
+// MarshalJSON writes s as a row stores it: the generation, the sequence, and both instants to the microsecond that two
+// readings of one are compared at. NUMBERS WITHOUT NAMES, since every log's take room in a node's widest row: named, or
+// with the instants written out, they cost the reads that fit in [sandbox.MediaReadersRoom] their spare second.
+func (s StoodIn) MarshalJSON() ([]byte, error) {
+	return json.Marshal([...]any{s.Generation, s.Seq, s.StreamCreatedAt.UnixMicro(), s.StoredAt.UnixMicro()})
+}
+
+// UnmarshalJSON reads what [StoodIn.MarshalJSON] wrote.
+func (s *StoodIn) UnmarshalJSON(raw []byte) error {
+	var out StoodIn
+	var created, stored int64
+	if err := json.Unmarshal(raw, &[...]any{&out.Generation, &out.Seq, &created, &stored}); err != nil {
+		return err
+	}
+	out.StreamCreatedAt, out.StoredAt = time.UnixMicro(created).UTC(), time.UnixMicro(stored).UTC()
+	*s = out
+	return nil
 }
 
 // NodePositions is one node's row in the register: every domain it runs, and
@@ -119,8 +161,22 @@ type NodePositions struct {
 	// measure's error bound reads (internal/engine, fleetclock.go). The
 	// previous write's, since a write learns its own only once stored, and
 	// the two cross the same link to the same leader a beat apart. Zero is a
-	// row with no earlier write timed, or one an older build wrote.
-	AckWithin time.Duration `json:"ack_within,omitempty"`
+	// row with no earlier write timed, one an older build wrote, or one that a
+	// restore put back, whose offset measures no clock.
+	AckWithin time.Duration `json:"ack_within,omitempty"` //wiregate:absent-is-zero no write of its was timed
+
+	// KeptSince and KeptTo are the run of rows this one goes on with: the
+	// store's stamps of the first and of the last of them, copied off the row
+	// before this one as its node read it back ([NodePositions.Kept]). A
+	// register that takes no writes keeps every row as it was, so no node's
+	// silence shows in it but beside another's that went on. Zero begins a run.
+	KeptSince Stored[InPositions] `json:"kept_since,omitzero"`
+	KeptTo    Stored[InPositions] `json:"kept_to,omitzero"`
+
+	// LastRan is when an engine last ran on the node, on a row written before the start of the one
+	// there was over, copied off the row before ([NodePositions.Ran]): a node that fails each start
+	// goes on writing rows and runs none. Zero is one that ran as it wrote the row.
+	LastRan Stored[InPositions] `json:"last_ran,omitzero"`
 
 	// Domains is this node's position on each log it runs, keyed by the
 	// log's domain name.
@@ -130,13 +186,38 @@ type NodePositions struct {
 	// positions came from, the node's one artefact of the replicated estate.
 	// On the row, not each domain: a snapshot is ONE file covering every
 	// domain, and N copies of its size could disagree.
-	SnapshotBytes int64 `json:"snapshot_bytes,omitempty"`
+	SnapshotBytes int64 `json:"snapshot_bytes,omitempty"` //wiregate:absent-is-zero a node that offers no snapshot
 
 	// SnapshotSkip is why this node holds no current snapshot, in its own
 	// loop's words, empty when it holds one: the operator's answer to "why can
 	// this node not donate" after a failed join, which an absent snapshot
 	// position cannot give (a full disk, a lag, a loop not yet run).
 	SnapshotSkip string `json:"snapshot_skip,omitempty"`
+}
+
+// Kept is since when p's node has kept its row, as it was read back: since its run
+// of rows began, or since this one where the last before it is older than within, or
+// later than it (the store's clock was set back in between), or nobody said. Each stamp is the store's, so a node that was suspended, or that
+// restarted in between, is judged as any other.
+func (p NodePositions) Kept(within time.Duration) Stored[InPositions] {
+	if p.KeptTo.IsZero() || p.StoredAt.Before(p.KeptTo) || p.StoredAt.Since(p.KeptTo) > within {
+		return p.StoredAt
+	}
+	return p.KeptSince
+}
+
+// Ran is when an engine last ran on p's node, as it was read back.
+func (p NodePositions) Ran() Stored[InPositions] { return lastRan(p.LastRan, p.StoredAt) }
+
+// lastRan is what a row stored at stored says of when its node last ran, said on it. THE EARLIER OF
+// THE TWO: the store's clock may have been set back in between, and a node that fails its starts
+// would count as having just run until it had caught up. The first row of a node that never ran is
+// where its count begins.
+func lastRan(said, stored Stored[InPositions]) Stored[InPositions] {
+	if !said.IsZero() && said.Before(stored) {
+		return said
+	}
+	return stored
 }
 
 // PositionRegister is the fleet's record of where every node stands.
@@ -150,6 +231,7 @@ type NodePositions struct {
 // ([statelog.PermitReadmission]), so a removal verb would invite wiring it into
 // the eviction. The register is bounded by the node ids a deployment has ever
 // configured: each node replaces its own row, so only a retired id leaves one.
+// A restore alone writes others' rows, before any node runs on what it restored.
 type PositionRegister interface {
 	// PutPositions writes this node's row, replacing it wholesale. Last writer
 	// wins, correctly: only the node writes its row, so a compare-and-set
@@ -157,11 +239,21 @@ type PositionRegister interface {
 	PutPositions(ctx context.Context, p NodePositions) error
 
 	// Positions reads every node's row, each with the instant the store took
-	// it ([NodePositions.StoredAt]). The whole register, because every caller
-	// wants it (the trim's minimum, the fleet view, a donor search); per-node
+	// it ([NodePositions.StoredAt]). The whole register, because most callers
+	// want it (the trim's minimum, the fleet view, a donor search); per-node
 	// reads would be N round trips for one answer.
 	Positions(ctx context.Context) ([]NodePositions, error)
+
+	// PositionsOf reads one node's row, false where the register has none: what a write
+	// that names one node asks, which may not wait on a listing. A row that doesn't decode
+	// matches [ErrPositionsUnreadable], here and in Positions; a silent store, [ErrUnavailable].
+	PositionsOf(ctx context.Context, nodeID string) (NodePositions, bool, error)
 }
+
+// ErrPositionsUnreadable is a node's row that the register holds and this build can't decode. A FAULT
+// OF THE ROW, NEVER OF THE STORE: asking again answers the same, and only its own node's next write,
+// which replaces it whole, ends it.
+var ErrPositionsUnreadable = errors.New("coord: the positions row does not decode")
 
 // MaxEngineVersionBytes bounds the engine version a row names: a release's
 // tag or a pseudo-version (internal/version), a few dozen bytes.

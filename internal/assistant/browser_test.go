@@ -96,9 +96,6 @@ func browserRigWith(t *testing.T, extra []string, rounds ...evals.Round) (*assis
 		Rounds: append([]evals.Round{evals.Call("p1", catalog.StartSetupPlanTool,
 			map[string]any{"integration": "app_store_connect"}), evals.Say("First, generate a key.")},
 			rounds...)})
-	// A TITLED CONVERSATION asks the model for no title, which would take a
-	// round of the script from whichever turn runs beside it.
-	f.Store.Seed(f.Person.ID, f.Conversation, "Connect App Store Connect")
 	accepted, err := f.Ask("plan", "Help me connect App Store Connect", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -206,7 +203,7 @@ func TestBrowserToolsAreOfferedOnlyOnATurnBoundToAPlanStepsScope(t *testing.T) {
 // WORKED IN THE BROWSER. The plan step carries the sites the engine built from
 // its page and internal/outside's hosts; the request names a card, a step and
 // a scope and nothing else; a step taken in Crewlet is refused before anything
-// is recorded. Mutation: take the sites from anywhere but outside.Sites, or
+// is recorded. Mutation: take the sites from anywhere but outside.Vendor.Sites, or
 // bind a hand-off step, and this fails.
 func TestABrowserStepsSitesComeOnlyFromTheVendorsAllowlist(t *testing.T) {
 	t.Parallel()
@@ -222,7 +219,8 @@ func TestABrowserStepsSitesComeOnlyFromTheVendorsAllowlist(t *testing.T) {
 		t.Fatal(err)
 	}
 	step := stepOf(plan, "guide-generate-a-team-api-key")
-	want := outside.Sites("app_store_connect", "appstoreconnect.apple.com", wire.BrowserMaxSites)
+	asc, _ := outside.BuiltIn().Vendor("app_store_connect")
+	want := asc.Sites("appstoreconnect.apple.com", wire.BrowserMaxSites)
 	switch {
 	case step.Browser == nil:
 		t.Fatalf("the step at the vendor carries no browser binding: %+v", step)
@@ -390,7 +388,7 @@ func TestADownloadedFileReachesTheTurnByNameAndNeverItsBytes(t *testing.T) {
 		Downloads: []string{"AuthKey_DEF456.p8"}}, nil)
 	answer, _ := lastToolAnswer(f, "b1")
 	at := strings.Index(answer.Content, "“Private key” field")
-	saved := strings.Index(answer.Content, "saved to the person's Downloads folder")
+	saved := strings.Index(answer.Content, "is in the person's Downloads folder")
 	fence := strings.LastIndex(answer.Content, "source="+string(provenance.SourceBrowserPage))
 	switch {
 	case at < 0 || !strings.Contains(answer.Content[at:], "AuthKey_ABC123.p8"):
@@ -592,7 +590,7 @@ func TestAStepTheAppDeniesIsToldAsAHandOffCue(t *testing.T) {
 	resumeBrowser(t, f, accepted.TurnID, wire.ProposalFailed, &wire.BrowserReport{Code: wire.BrowserDenied}, nil)
 	answer, _ := lastToolAnswer(f, "b1")
 	for _, want := range []string{"would have left the allowed sites", catalog.BrowserHandoffTool,
-		"Do not take it again", "saying why", "no address taken from the page's text"} {
+		"Don't take it again", "saying why", "no address the page wrote"} {
 		if !strings.Contains(answer.Content, want) {
 			t.Errorf("a denied step was told %q, want %q in it", answer.Content, want)
 		}

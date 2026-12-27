@@ -114,7 +114,7 @@ func (w *syncWorld) paste(handle, value string) (seataccess.HandedIn, error) {
 		rec = &r
 	}
 	lane := seataccess.LaneDigitalOcean
-	want, _ := seataccess.DesiredOf(role, lane)
+	want, _ := seataccess.DesiredOf(nil, role, lane)
 	handed, err := sess.(seataccess.HandsIn).CheckHandIn(context.Background(), seataccess.HandInInput{
 		Seat: seataccess.SeatRef{Handle: handle, Name: role.Name}, Lane: lane, Want: want,
 		Record: rec, Records: records, Value: value,

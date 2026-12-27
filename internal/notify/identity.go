@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/module/deliver"
 	"github.com/crewlet/crewlet/internal/org"
 )
 
@@ -115,6 +116,73 @@ func (r *Registry) Unregister(namespace, externalID, expected string) bool {
 	return true
 }
 
+// Account is who the vendor of a connection knows an agent as: every id its
+// account acts and is named under, and the name a mention of it holds.
+type Account struct {
+	IDs  []string
+	Name string
+}
+
+// Accounts is who each agent is at each connection of the company, by the
+// connection's name and then the agent's handle.
+type Accounts map[string]map[string]Account
+
+// SetAccounts says who every agent is at every connection, in place of all that
+// was said before.
+//
+// BESIDE [Registry.Register], which holds one id a seat and withdraws the old
+// one for the new: a vendor may give one account several (GitHub's bot has a
+// login, and an id beside it). ALL AT ONCE, so two agents whose tokens were
+// pasted the wrong way round, and then put right, never stand in each other's
+// way. An id two agents hold is the first one's by handle, on every node alike.
+func (r *Registry) SetAccounts(all Accounts) {
+	accounts, owners := make(Accounts, len(all)), make(map[string]map[string]string, len(all))
+	for connection, agents := range all {
+		accounts[connection], owners[connection] = map[string]Account{}, map[string]string{}
+		for _, handle := range slices.Sorted(maps.Keys(agents)) {
+			// One that left has its record until the sync closes it, and its
+			// token may be another's by now.
+			if party, ok := r.ByHandle(handle); !ok || party.Human {
+				continue
+			}
+			account := Account{Name: agents[handle].Name}
+			for _, id := range agents[handle].IDs {
+				if _, taken := owners[connection][id]; taken {
+					continue
+				}
+				owners[connection][id] = handle
+				account.IDs = append(account.IDs, id)
+			}
+			accounts[connection][handle] = account
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.accounts, r.accountIDs = accounts, owners
+}
+
+// agentsOn is every agent of the company as the vendor of a connection knows
+// it, in the company's order, and false until [Registry.SetAccounts] has said
+// who they are. One with no account there is among them: a module may name an
+// agent by its handle.
+func (r *Registry) agentsOn(connection string) ([]deliver.Agent, bool) {
+	r.mu.RLock()
+	accounts, told := r.accounts[connection], r.accounts != nil
+	r.mu.RUnlock()
+	if !told {
+		return nil, false
+	}
+	var out []deliver.Agent
+	for _, party := range r.parties {
+		if party.Human {
+			continue
+		}
+		account := accounts[party.Handle] // set whole and never edited
+		out = append(out, deliver.Agent{Handle: party.Handle, IDs: account.IDs, Name: account.Name})
+	}
+	return out, true
+}
+
 // ByExternalID resolves a transport-scoped external id to a party.
 //
 // Pure map lookups, no org walks: the inbound hot path, once per sender per
@@ -133,6 +201,9 @@ func (r *Registry) ByExternalID(transport, externalID string) (Party, bool) {
 	handle, ok := r.external[transport][externalID]
 	if !ok {
 		handle, ok = r.external[BotNamespace(transport)][externalID]
+	}
+	if !ok {
+		handle, ok = r.accountIDs[transport][externalID]
 	}
 	r.mu.RUnlock()
 	if !ok {
@@ -179,7 +250,10 @@ func (r *Registry) Knows(namespace, externalID string) bool {
 	if _, ok := r.external[namespace][externalID]; ok {
 		return true
 	}
-	_, ok := r.external[BotNamespace(namespace)][externalID]
+	if _, ok := r.external[BotNamespace(namespace)][externalID]; ok {
+		return true
+	}
+	_, ok := r.accountIDs[namespace][externalID]
 	return ok
 }
 

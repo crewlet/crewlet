@@ -238,7 +238,7 @@ func session(t *testing.T, company *config.Company, access googlegrowth.SeatAcce
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, _ := seataccess.DesiredOf(seataccess.SeatsOf(company)[0].Role, seataccess.LaneGooglePlay)
+	want, _ := seataccess.DesiredOf(company, seataccess.SeatsOf(company)[0].Role, seataccess.LaneGooglePlay)
 	return s.(seataccess.IdentityMaker), seataccess.IdentityInput{Seat: seataccess.SeatRef{Handle: "mobile-lead",
 		Name: "Mobile lead"}, Lane: seataccess.LaneGooglePlay, Want: want}
 }

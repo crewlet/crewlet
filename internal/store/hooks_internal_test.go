@@ -13,6 +13,8 @@ import (
 type driverHooks struct {
 	// begin runs before every BEGIN; an error refuses it.
 	begin func(ctx context.Context) error
+	// began runs after every BEGIN the driver saw, with its answer.
+	began func(err error)
 	// prepare runs before every prepare; an error is the prepare's answer.
 	prepare func(q string) error
 	// query runs before every query; an error is the query's answer.
@@ -106,6 +108,14 @@ func (c *hookedConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver
 			return nil, err
 		}
 	}
+	tx, err := c.beginTx(ctx, opts)
+	if c.hooks.began != nil {
+		c.hooks.began(err)
+	}
+	return tx, err
+}
+
+func (c *hookedConn) beginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
 	bt, ok := c.Conn.(driver.ConnBeginTx)
 	if !ok {
 		//nolint:staticcheck // SA1019: the fallback database/sql itself uses.

@@ -2,11 +2,14 @@ package executor
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
@@ -28,13 +31,61 @@ func codexCheckouts(limit int) checkoutSpec {
 }
 
 // checkoutHome is where a Codex run keeps its checkouts' instructions
-// and skills ([checkoutHome]): CODEX_HOME/AGENTS.md, the home's own held
-// beside the run ([codexRestoreHome]), and CODEX_HOME's skills, each copied as
-// `<repository>:<skill>`.
+// and skills ([checkoutHome]): a file of the run's own in its start directory
+// ([startRules]), which the run's `project_doc_fallback_filenames` names
+// ([codexStartDocs]), Codex reading instructions from its home and the start
+// directory alone (measured on 0.171.0 and 0.180.0: a name holding a `/` is
+// ignored); and CODEX_HOME's skills, each copied as `<repository>:<skill>`.
 func (Codex) checkoutHome(paths Paths) checkoutHome {
+	dir := sandbox.Workspace(paths.Home)
 	return checkoutHome{box: paths.Box, state: paths.CodexRepo(), helper: paths.CodexNoteHelper(), launch: paths.CodexCheckoutLaunch(),
-		agents: []string{paths.CodexHome() + "/AGENTS.md"}, held: paths.CodexHomeInstructions(), sections: paths.CodexRepoAgents(),
-		skills: paths.CodexSkills(), copied: paths.CodexRepoSkills()}
+		sections: paths.CodexRepoAgents(), skills: paths.CodexSkills(), copied: paths.CodexRepoSkills(),
+		start: &startRules{dir: dir, reads: []string{"AGENTS.override.md", "AGENTS.md"}, asked: paths.CodexStartAsked(),
+			lease: leased{record: paths.CodexStartLeased(), dir: dir, names: startRulesNames}, box: paths.Box}}
+}
+
+// codexStartDocs is what the run's script starts Codex with where it wrote the
+// sections in the start directory, a line each: the setting naming its file
+// there ahead of the names a person's configuration adds, and the bytes Codex
+// reads of a directory's instructions, which the script raises by the file's,
+// one bound holding every such file (read, core/src/agents_md.rs at
+// rust-v0.180.0).
+func codexStartDocs(name string, names []string, limit int) []byte {
+	quoted := []string{tomlString(name)}
+	for _, n := range names {
+		quoted = append(quoted, tomlString(n))
+	}
+	return fmt.Appendf(nil, "project_doc_fallback_filenames=[%s]\n%d\n", strings.Join(quoted, ","), limit)
+}
+
+// writeCodexStart readies the run's file in its start directory: the
+// directory asked ([startRules.look]), a name taken for the file
+// ([leased.claim]) and what Codex is started with written ([codexStartDocs]).
+// It returns what the standing instructions say in the file's place, "" where
+// the script writes it.
+func writeCodexStart(ctx context.Context, box sandbox.Sandbox, paths Paths, guarded codexGuarded) (string, error) {
+	h := Codex{}.checkoutHome(paths)
+	name, err := startRulesName()
+	if err != nil {
+		return "", err
+	}
+	if err = h.start.lease.lookOver(ctx, box); err != nil {
+		return "", err
+	}
+	taken, err := h.start.look(ctx, box, guarded.docNames, guarded.docNamesUnread)
+	if err != nil {
+		return "", err
+	}
+	if err = h.start.lease.claim(ctx, box, name); err != nil {
+		return "", err
+	}
+	if err = box.WriteFile(ctx, paths.CodexStartDocs(), codexStartDocs(name, guarded.docNames, guarded.docLimit)); err != nil {
+		return "", fmt.Errorf("executor: writing which file Codex reads the repositories' instructions from: %w", err)
+	}
+	if !taken {
+		return "", nil
+	}
+	return h.start.sentence(h.sections), nil
 }
 
 // CodexCheckoutLaunch is the run's checkout-launch config, which its launch

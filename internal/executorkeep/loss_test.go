@@ -89,19 +89,16 @@ func TestEveryDeclaredLossIsListed(t *testing.T) {
 // Refused by the writer, a newer build's end routed to a data node of this one,
 // or one this build relays off a row a newer node stamped, would never land.
 //
-// AN UNKEPT CAPTURE NAMING NO LOSS IS REFUSED BY THE WRITER AND TAKEN BY THE
-// READER: an end the applier passes over leaves its turn open.
+// AN UNKEPT CAPTURE NAMING NO LOSS IS HELD, and read as one unstated: that a
+// capture was not kept is worth saying without why.
 //
-// Mutation: hold Validate or Within to the named losses, drop the bound, or
-// refuse an end for an unkept capture naming no loss, and a case goes red.
+// Mutation: hold a verdict or an ending to the named losses, drop the bound, or
+// leave out an unkept capture naming no loss, and a case goes red.
 func TestAnUnknownLossIsAValue(t *testing.T) {
 	t.Parallel()
 	newer := NotContinued{Loss: "a_newer_loss", Instead: "a_newer_instead", Detail: "a newer build's"}
 	if newer.Loss.Valid() || !newer.Loss.Fault() {
 		t.Errorf("an unnamed loss: valid %v, fault %v; want false, true", newer.Loss.Valid(), newer.Loss.Fault())
-	}
-	if !newer.Within() {
-		t.Error("a reader refuses a verdict whose loss it does not name")
 	}
 	if !strings.Contains(newer.Sentence(), UnnamedLossWords) {
 		t.Errorf("an unnamed loss is said %q", newer.Sentence())
@@ -111,8 +108,8 @@ func TestAnUnknownLossIsAValue(t *testing.T) {
 	}
 	end := Ending{Outcome: OutcomeCompleted, NotContinued: []NotContinued{newer},
 		Unkept: &Unkept{LaunchSeq: 1, CaptureSeq: 1, Loss: newer.Loss, Reason: "a newer build's"}}
-	if err := end.Validate(); err != nil || !end.Within() {
-		t.Errorf("an end relaying a loss this build does not name: validate %v, within %v", err, end.Within())
+	if err := refused(end); err != nil {
+		t.Errorf("an end relaying a loss this build does not name leaves out %v", err)
 	}
 	for name, loss := range map[string]Loss{"no loss": "", "past its bound": Loss(strings.Repeat("l",
 		WordMaxBytes+1)), "not UTF-8": "\xff"} {
@@ -120,12 +117,8 @@ func TestAnUnknownLossIsAValue(t *testing.T) {
 			t.Errorf("a verdict naming %s was accepted", name)
 		}
 		unkept := Ending{Outcome: OutcomeCompleted, Unkept: &Unkept{LaunchSeq: 1, CaptureSeq: 1, Loss: loss}}
-		if unkept.Validate() == nil {
-			t.Errorf("a writer accepts an unkept capture naming %s", name)
-		}
-		if unkept.Within() != (loss == "") {
-			t.Errorf("a reader takes an end whose unkept capture names %s: %v, want %v", name, unkept.Within(),
-				loss == "")
+		if err := refused(unkept); (err == nil) != (loss == "") {
+			t.Errorf("an unkept capture naming %s: left out %v, want it held %v", name, err, loss == "")
 		}
 	}
 }
@@ -165,7 +158,7 @@ func TestAVerdictsSentenceNamesTheLossWhatTheRunDidAndTheTurns(t *testing.T) {
 	}
 	cut := NotContinued{Loss: LossKeepFailed, Instead: InsteadFresh,
 		Detail: strings.Repeat("é", UnkeptReasonMaxBytes)}.Fit()
-	if !cut.Within() {
+	if len(cut.Detail) > UnkeptReasonMaxBytes {
 		t.Errorf("a fitted verdict's detail is %d bytes, past its %d", len(cut.Detail), UnkeptReasonMaxBytes)
 	}
 }
@@ -184,29 +177,25 @@ func TestAnEndKeepsTheFirstAndNewestVerdict(t *testing.T) {
 	}
 	e := Ending{Outcome: OutcomeCompleted, NotContinued: append(held, NotContinued{Loss: LossTooLarge,
 		Instead: InsteadFresh})}
-	if e.Validate() == nil || e.Within() {
-		t.Error("an end with three verdicts was accepted")
-	}
-	if err := (Ending{Outcome: OutcomeCompleted, Unkept: &Unkept{LaunchSeq: 1, CaptureSeq: 1,
-		Reason: "refused"}}).Validate(); err == nil {
-		t.Error("an unkept capture naming no loss was accepted")
+	if refused(e) == nil {
+		t.Error("an end with three verdicts was held whole")
 	}
 }
 
-// EVERY LOSS AND EVERY INSTEAD IS A WORD AN ENDING TAKES: an ending refuses an
-// engine word JSON escapes ([checkWord]), so a value added to [Losses] or
-// [Insteads] that broke the rule would lose every end naming it.
+// EVERY LOSS AND EVERY INSTEAD IS A WORD AN ENDING TAKES: an ending leaves out
+// an engine word JSON escapes ([checkWord]), so a value added to [Losses] or
+// [Insteads] that broke the rule would be said by no end.
 //
 // Mutation: add a loss holding `&` to Losses, and this goes red.
 func TestEveryLossAndEveryInsteadIsAWordAnEndingTakes(t *testing.T) {
 	t.Parallel()
 	for _, loss := range Losses {
-		if err := checkWord("loss", string(loss)); err != nil || !loss.Within() {
+		if err := checkWord(string(loss)); err != nil || !loss.Within() {
 			t.Errorf("loss %q: %v, Within = %v", loss, err, loss.Within())
 		}
 	}
 	for _, instead := range Insteads {
-		if err := checkWord("instead", string(instead)); err != nil || !instead.Within() {
+		if err := checkWord(string(instead)); err != nil || !instead.Within() {
 			t.Errorf("instead %q: %v, Within = %v", instead, err, instead.Within())
 		}
 	}

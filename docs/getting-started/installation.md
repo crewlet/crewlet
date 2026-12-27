@@ -39,7 +39,7 @@ host, executable by the engine's user and on its `PATH` (or named by path with
 |---|---|---|---|
 | Anthropic's | `claude-code` (the default) | `claude` | Claude Code: `@anthropic-ai/claude-code` on npm, or the vendor's installer |
 | OpenAI's | `codex` | `codex` | Codex: `@openai/codex` on npm, or the vendor's installer |
-| Open models on any provider, a local server included | `opencode` | `opencode` | **OpenCode 2.3.2**: `@opencode/cli` on npm, the one release supported. Not 1.x's `opencode-ai`, which cannot run the engine's profile |
+| Open models on any provider, a local server included | `opencode` | `opencode` | **OpenCode 2.3.2 or newer**: `@opencode/cli` on npm. Not 1.x's `opencode-ai`, which cannot run the engine's profile |
 
 [Supported harnesses](../concepts/llm-backends.md#supported-harnesses) lists the rest.
 Only `claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` and `antigravity-cli` can run a seat's **executor** (its harness's
@@ -86,9 +86,8 @@ USER crewlet
 - A box continues a Claude Code session packed in another box only on 2.1.310
   or later.
 
-OpenCode: 2.3.2 is the one release supported, its newest. A box on an older
-release is refused at the run's start, naming its release; one on a newer
-release runs. A box continues a session, its own copy or one packed in another
+OpenCode: 2.3.2 or newer. A box on an older release is refused at the run's
+start, naming its release. A box continues a session, its own copy or one packed in another
 box, by [the release rule](../concepts/code-sandbox.md#which-release-continues-a-session):
 never one a newer release wrote. A session is counted for its launch's
 floor only as 2.3.2 writes it; a session another release wrote is held to its

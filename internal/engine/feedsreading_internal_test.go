@@ -79,7 +79,7 @@ func TestAFeedThatIsDownReachesTheAlarmReading(t *testing.T) {
 
 	// THROUGH THE RETENTION'S OWN READING, the one every alarm beat takes.
 	r := onDutysClock(&retention{feeds: n.feedsReading})
-	reading := r.reading(t.Context(), began.Add(3*time.Minute), 0, nil)
+	reading := r.reading(t.Context(), began.Add(3*time.Minute), 0, nil, nodesRead{})
 	if len(reading.FeedsDown) != 1 {
 		t.Fatalf("the reading carries %+v, want the one chat feed that is down", reading.FeedsDown)
 	}
@@ -102,7 +102,7 @@ func TestAFeedThatIsDownReachesTheAlarmReading(t *testing.T) {
 	}
 	// INSIDE THE GRACE IT IS CARRIED AND NOT RAISED: the feed may be
 	// reopening from a blip the broker has already ended.
-	if early := r.reading(t.Context(), began.Add(30*time.Second), 0, nil); fired(early) {
+	if early := r.reading(t.Context(), began.Add(30*time.Second), 0, nil, nodesRead{}); fired(early) {
 		t.Error("a feed down for half a minute raised feed_stopped")
 	}
 

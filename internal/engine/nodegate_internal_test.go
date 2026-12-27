@@ -283,21 +283,22 @@ func TestAReadmissionWritesTheInverseCommitToEveryLog(t *testing.T) {
 	}
 }
 
-// AN EVICTION IS JUDGED ONCE, BEFORE ANY LOG IS WRITTEN: a node still holding
-// its presence lease is refused on every log, and only force overrides it.
+// AN EVICTION IS JUDGED ONCE, BEFORE ANY LOG IS WRITTEN: a node that is still there,
+// at work or only drained, is refused on every log, and only force overrides it.
 // Otherwise evicting a running machine (a mistyped node id) moves its seats
 // and drops its records everywhere.
-func TestAnEvictionOfALiveNodeIsRefusedBeforeAnyLogIsWritten(t *testing.T) {
+//
+// Mutation: have the gate go by the presence leases alone.
+func TestAnEvictionOfANodeThatIsThereIsRefusedBeforeAnyLogIsWritten(t *testing.T) {
 	t.Parallel()
 	e, back, _ := trimmedTracker(t)
 	s := e.core.Load().log
 	gate := e.core.Load().gate
 	identity := identityLogs(t, s)
-	const live = "node-live"
-	if _, _, err := back.Coord.TryAcquire(t.Context(), coord.NodeResource(live),
-		coord.AcquireOptions{Owner: live, TTL: time.Minute}); err != nil {
-		t.Fatalf("hold %s's presence lease: %v", live, err)
-	}
+	holdsPresence(t, back.Coord, "node-live", "node-live:1")
+	drained := isAway("node-drained", coord.AwayDrained)
+	drained.Reason = coord.AwayDrain
+	writesAway(t.Context(), t, back.Fleet, drained)
 	ends := func() []uint64 {
 		t.Helper()
 		var out []uint64
@@ -310,21 +311,24 @@ func TestAnEvictionOfALiveNodeIsRefusedBeforeAnyLogIsWritten(t *testing.T) {
 		}
 		return out
 	}
-	before := ends()
-	opID := statelog.NewOpID(time.Now(), "evict")
-	_, err := gate.Evict(t.Context(), GateRequest{Node: live, OpID: opID, By: gateOperator})
-	var refusal *statelog.EvictionRefusal
-	if !errors.As(err, &refusal) || refusal.NodeID != live {
-		t.Fatalf("evicting a node holding a live lease answered %v, want its refusal", err)
-	}
-	if after := ends(); !slices.Equal(after, before) {
-		t.Fatalf("a refused eviction moved the logs from %v to %v", before, after)
-	}
-
-	res, err := gate.Evict(t.Context(), GateRequest{
-		Node: live, OpID: opID, By: gateOperator, Force: true})
-	if err != nil || !res.Complete() {
-		t.Fatalf("a forced eviction: %v (%+v)", err, res)
+	for node, says := range map[string]string{
+		"node-live":    "it holds a live presence lease",
+		"node-drained": "it is drained",
+	} {
+		before := ends()
+		opID := statelog.NewOpID(time.Now(), "evict")
+		_, err := gate.Evict(t.Context(), GateRequest{Node: node, OpID: opID, By: gateOperator})
+		refusal, refused := errors.AsType[*statelog.EvictionRefusal](err)
+		if !refused || refusal.NodeID != node || !strings.HasPrefix(refusal.Detail, says) {
+			t.Fatalf("evicting %s answered %v, want a refusal that says that %s", node, err, says)
+		}
+		if after := ends(); !slices.Equal(after, before) {
+			t.Fatalf("a refused eviction moved the logs from %v to %v", before, after)
+		}
+		res, err := gate.Evict(t.Context(), GateRequest{Node: node, OpID: opID, By: gateOperator, Force: true})
+		if err != nil || !res.Complete() {
+			t.Fatalf("a forced eviction of %s: %v (%+v)", node, err, res)
+		}
 	}
 }
 

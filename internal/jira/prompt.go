@@ -271,10 +271,8 @@ func getFullContext(b *strings.Builder, meta map[string]string) {
 	if key == "" {
 		return
 	}
-	b.WriteString("\n## Get full context" +
-		"\nFetch **" + key + "** with your Jira tools before deciding" +
-		" anything: this notice carries what changed, not the issue and its" +
-		" comments.\n")
+	b.WriteString("\nThis says what changed, not the issue: fetch **" + key + "** with your Jira tools before" +
+		" deciding anything.\n")
 	if url := meta["url"]; url != "" {
 		b.WriteString("Link: " + url + "\n")
 	}
@@ -294,19 +292,12 @@ func whyRouted(b *strings.Builder, project string) {
 		where = "the **" + project + "** Jira project"
 	}
 	b.WriteString("\n## Why you received this" +
-		"\nYou lead the team that owns " + where + ", and the issue names" +
-		" nobody here — no assignee on your team, no watcher, no mention. You" +
-		" are its owner by FALLBACK, not because the work is yours, and nobody" +
-		" else is following it." +
-		"\n\nDecide one of:" +
-		"\n- **Delegate** — assign the issue to the right teammate, looking" +
-		" them up on your team for their Jira account id; later updates route" +
-		" to them." +
-		"\n- **Take it yourself** — only if the work clearly falls to you:" +
-		" assign it to yourself." +
-		"\n- **Escalate** — if it is out of scope or you cannot tell whose it" +
-		" is, hand it to your own manager: mention them in a comment on the" +
-		" issue, or reassign it to them.\n")
+		"\nYou lead the team that owns " + where + ", and the issue names nobody on it: nobody else is" +
+		" following it. Decide one of:" +
+		"\n- **Delegate:** assign it to the right teammate, by the Jira account id your team lists for them." +
+		"\n- **Take it yourself**, only if the work clearly falls to you: assign it to yourself." +
+		"\n- **Escalate**, if it is out of scope or you can't tell whose it is: reassign it to your own manager," +
+		" or mention them in a comment on it.\n")
 }
 
 // handling is the platform-level mechanics block.
@@ -321,10 +312,8 @@ func handling(b *strings.Builder, meta map[string]string) {
 	if meta["event_type"] == "jira:issue_deleted" {
 		// No fetch to send them on and no work to do: the issue is gone,
 		// and the only thing worth saying is stop.
-		b.WriteString("\n## How to handle this" +
-			"\nThe issue no longer exists — stop any in-flight work on it. If" +
-			" you had progress worth keeping, record it where your team tracks" +
-			" such things; otherwise no action is needed.\n")
+		b.WriteString("\nStop any work on it still under way, and record progress worth keeping where your team" +
+			" tracks such things. Nothing else is needed.\n")
 		return
 	}
 	if meta[RoutedViaField] == ViaLeadFallback {
@@ -335,7 +324,6 @@ func handling(b *strings.Builder, meta map[string]string) {
 	}
 
 	via := meta[RoutedViaField]
-	b.WriteString("\n## How to handle this")
 	if !addressed(via) {
 		// STAYING OUT IS FOR A WAKE NOBODY IS WAITING ON — THROUGH
 		// [addressed], never a list of its own. A mentioned seat is held
@@ -350,10 +338,8 @@ func handling(b *strings.Builder, meta map[string]string) {
 	// TAKING THE ISSUE ON, not acting on the wake: a seat answering a
 	// mention on a colleague's issue acts on it too, and must not come
 	// away holding the assignee field.
-	b.WriteString("\n- If you take the issue on, move it to an active" +
-		" status, make sure the assignee field names you, and post ONE" +
-		" summary when you are done. Other people read this surface: no" +
-		" running commentary, acknowledgements or agreement-only comments.")
+	b.WriteString("\n- If you take the issue on, assign it to yourself and move it to an active status, and post" +
+		" ONE summary when you are done: people read this, so no running commentary or acknowledgements.")
 	if via == ViaAssignee {
 		// THE DECLINE GESTURE, AND ONLY FOR THE ISSUE'S HOLDER: Worklet's
 		// rule, for its reason: that an addressed wake may not end in
@@ -364,9 +350,8 @@ func handling(b *strings.Builder, meta map[string]string) {
 		// mentioned seat is asked about an issue that is ordinarily
 		// somebody else's, and telling it to reassign that hands a
 		// colleague's work away; a watcher is not being asked at all.
-		b.WriteString("\n- If the work is not yours, reassign it to the" +
-			" right teammate (look them up for their Jira account id) —" +
-			" your manager if you cannot tell.")
+		b.WriteString("\n- If the work is not yours, reassign it to the right teammate, by their Jira account" +
+			" id, or to your manager if you can't tell.")
 	}
 	b.WriteString("\n")
 }

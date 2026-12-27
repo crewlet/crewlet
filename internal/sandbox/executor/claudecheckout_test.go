@@ -17,7 +17,8 @@ import (
 
 // claudeCheckoutView is a stand-in `claude` 2.1.330 that records, in
 // $HOME/observed, what the harness would load as it starts: the home's
-// CLAUDE.md and skills, its argv, the settings it is handed and the hooks of
+// CLAUDE.md, the one of a directory it is handed (own.md, by its switch alone) and the
+// home's skills, its argv, the settings it is handed and the hooks of
 // every plugin it is started with. Where $HOME/clone-src exists it then clones
 // it to ./late and runs the PostToolUse command hook of the checkouts' plugin
 // as Claude Code runs it after a tool call: once for a subagent's call, then
@@ -28,7 +29,7 @@ case "$1" in --version) echo '2.1.330 (Claude Code)'; exit 0;; esac
 cfg=$CLAUDE_CONFIG_DIR rec=$HOME/observed settings= prev=
 mkdir -p "$rec"
 printf '%s\n' "$@" > "$rec/argv"
-for a; do case "$prev" in --settings) settings=$a;; --plugin-dir) cat "$a/hooks/hooks.json" >> "$rec/hooks" 2> /dev/null;; esac; prev=$a; done
+for a; do case "$prev" in --settings) settings=$a;; --add-dir) [ "$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD" != 1 ] || cat "$a/CLAUDE.md" > "$rec/own.md";; --plugin-dir) cat "$a/hooks/hooks.json" >> "$rec/hooks" 2> /dev/null;; esac; prev=$a; done
 cat "$settings" > "$rec/settings"
 cat "$cfg/CLAUDE.md" > "$rec/CLAUDE.md" 2> /dev/null
 ls "$cfg/skills" > "$rec/skills" 2> /dev/null
@@ -47,13 +48,13 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
 // WHAT A CHECKOUT BELOW THE START DIRECTORY BRINGS A CLAUDE CODE RUN: on a real
 // box, a checkout at ./repo with every layer a repository brings. Its
 // CLAUDE.md files and the rules Claude Code loads at start (not one scoped to
-// paths) are imported after the home's CLAUDE.md, under its root, which the
-// run puts back; its skills come as `repo:<skill>`; its settings, hooks,
+// paths) are imported, under its root, by the CLAUDE.md of a directory of the
+// run's own, the home's left as it is; its skills come as `repo:<skill>`; its settings, hooks,
 // plugins, agents, MCP servers and AGENTS.md reach neither the command line
 // nor the home. The checkouts' hook runs on settings that switch no hook,
 // hands a later clone its listing once, reading no CLAUDE.md, and claims
 // nothing in a subagent's firing. Mutation: drop the gate, copy the text,
-// hand AGENTS.md or the scoped rule, skip the restore, claim in a subagent's
+// hand AGENTS.md or the scoped rule, write the home's file, claim in a subagent's
 // firing, give the hook instructions to read, or keep the repository's hooks.
 func TestWhatACheckoutBelowTheStartDirectoryBringsAClaudeCodeRun(t *testing.T) {
 	t.Parallel()
@@ -94,13 +95,13 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsAClaudeCodeRun(t *testing.T) {
 	// Imported by absolute path, never copied: Claude Code 2.1.310 and 2.1.330
 	// then resolve a file's own `@AGENTS.md` against the checkout, as a session
 	// started there does (measured, rows ref-agents and agents).
-	want := "HOME-OWN\n\n\nfor `repo` with root " + work + "/repo\n\n@" + work + "/repo/CLAUDE.md\n@" + work +
+	want := "for `repo` with root " + work + "/repo\n\n@" + work + "/repo/CLAUDE.md\n@" + work +
 		"/repo/.claude/CLAUDE.md\n@" + work + "/repo/CLAUDE.local.md\n@" + work + "/repo/.claude/rules/style.md"
-	if got := seen("CLAUDE.md"); got != want {
-		t.Errorf("instructions: Claude Code started on a home CLAUDE.md of\n%q\nwant\n%q", got, want)
+	if got := seen("own.md"); got != want {
+		t.Errorf("instructions: Claude Code was handed a CLAUDE.md of\n%q\nwant\n%q", got, want)
 	}
-	if got := boxFile(t, box, p.ClaudeConfigDir()+"/CLAUDE.md"); got != "HOME-OWN\n" {
-		t.Errorf("instructions: the home's CLAUDE.md after the run is %q, want its own back", got)
+	if got := seen("CLAUDE.md"); got != "HOME-OWN\n" {
+		t.Errorf("instructions: Claude Code started on a home CLAUDE.md of %q, want the home's own alone", got)
 	}
 	// Skills.
 	if got := seen("skills"); got != "repo:check\n" {
@@ -112,7 +113,7 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsAClaudeCodeRun(t *testing.T) {
 	// Settings, hooks, plugins, agents and MCP servers.
 	argv, settings := seen("argv"), seen("settings")
 	for _, where := range []string{argv, settings} {
-		for _, mark := range []string{"repo-hook", "repo-plugin", "repo-mcp", "REPO-AGENT", "REPO-AGENTS", "--add-dir", work + "/repo"} {
+		for _, mark := range []string{"repo-hook", "repo-plugin", "repo-mcp", "REPO-AGENT", "REPO-AGENTS", work + "/repo"} {
 			if strings.Contains(where, mark) {
 				t.Errorf("the checkout's %q reached the harness's command line or settings:\n%s", mark, where)
 			}
@@ -215,54 +216,57 @@ func TestAClaudeCodeRunStartsItsCheckoutsHookByItsRelease(t *testing.T) {
 	})
 }
 
-// THE HOME'S CLAUDE.md COMES BACK HOWEVER THE RUN ENDS: once the gate has
-// written the checkouts' sections after the home's own, an exit before the
-// harness starts (here the NO_PROXY merge failing) and a teardown's SIGTERM
-// while the harness runs both leave `.claude/CLAUDE.md` as the home had it,
-// and no held copy behind. Under every sh a box may have.
+// A CLAUDE CODE RUN WRITES NO CLAUDE.md OF THE HOME'S: what its checkouts bring stands in
+// a directory of its own, handed only where there is something in it, so a home file the
+// run could not write is no matter, and nothing is to put back however the run ends. What
+// hands them reads the state the run's Claude Code will, whether its directory is the
+// home's or a link out of the box. Under every sh a box may have.
 //
-// Mutation: drop the EXIT trap, or the TERM trap's put-back, and a row goes red.
-func TestTheHomesClaudeMDComesBackHoweverTheRunEnds(t *testing.T) {
+// Mutations, each red: write the home's file; set the switch though the helper listed no
+// directory; hand the first alone, or its name in parts; hand them without the switch that has
+// Claude Code read them; settle the state's directory after them.
+func TestAClaudeCodeRunWritesNoCLAUDEMDOfTheHomes(t *testing.T) {
 	t.Parallel()
 	const harness = `#!/bin/sh
 case "$1" in --version) echo '2.1.330 (Claude Code)'; exit 0;; esac
-cat "$HOME/.claude/CLAUDE.md" > "$FAKE_DIR/seen"
-kill -TERM "$PPID"
-exec sleep 30
+cat "$HOME/.claude/CLAUDE.md" > "$FAKE_DIR/home"
+echo "switch $CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD" > "$FAKE_DIR/handed"
+for a; do case "$prev" in --add-dir) echo "$a" >> "$FAKE_DIR/handed"; cat "$a/CLAUDE.md" >> "$FAKE_DIR/handed";; esac; prev=$a; done
+kill -KILL "$PPID"
 `
 	forEachShell(t, func(t *testing.T, sh boxShell) {
-		for _, tc := range []struct {
-			name string
-			code int
-			// early sets the run up to exit before its harness starts.
-			early func(t *testing.T, p executor.Paths)
-		}{
-			{"an exit before the harness", 1, func(t *testing.T, p executor.Paths) {
-				settings := pinnedOf(p, p.ClaudeSettings())
-				if err := os.WriteFile(settings, []byte(`{"env":{"NO_PROXY":"`+executor.ClaudeNoProxyHolder+`"}}`), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Mkdir(settings+".np", 0o700); err != nil { // the merge cannot write its copy
-					t.Fatal(err)
-				}
-			}},
-			{"a teardown's SIGTERM", 143, nil},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
+		for name, dirs := range map[string][]string{"its checkouts bring some": {"imports", "linked/my  repo", "linked/*"}, "they bring none": nil,
+			"its directory is a link": {"imports"}} {
+			t.Run(name, func(t *testing.T) {
 				p := executor.Paths{Home: t.TempDir()}
+				if name == "its directory is a link" {
+					if err := os.Symlink(t.TempDir(), p.ClaudeConfigDir()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.WriteFile(p.ClaudeState(), []byte("{}"), 0o600); err != nil {
+					t.Fatal(err)
+				}
 				for _, dir := range []string{p.WorkDir(), p.ClaudeConfigDir(), filepath.Dir(p.ClaudeNoteHelper())} {
 					if err := os.MkdirAll(dir, 0o700); err != nil {
 						t.Fatal(err)
 					}
 				}
-				if err := os.WriteFile(p.ClaudeConfigDir()+"/CLAUDE.md", []byte("HOME-OWN\n"), 0o600); err != nil {
+				live := p.ClaudeConfigDir() + "/CLAUDE.md"
+				if err := os.WriteFile(live, []byte("HOME-OWN\n"), 0o400); err != nil {
 					t.Fatal(err)
 				}
-				writeStandIn(t, p.ClaudeNoteHelper(), "#!/bin/sh\nprintf 'for `repo`\\n' > "+
-					shellword.Quote(p.ClaudeRepoInstructions())+"\n")
-				if tc.early != nil {
-					tc.early(t, p)
+				helper, handed := "#!/bin/sh\ncat \"$CLAUDE_CONFIG_DIR/.claude.json\" > \"$FAKE_DIR/state\"\n", "switch \n"
+				if len(dirs) > 0 {
+					handed = "switch 1\n"
 				}
+				for _, name := range dirs {
+					dir := p.ClaudeInstructions() + "/" + name
+					helper += "mkdir -p " + shellword.Quote(dir) + "; echo " + shellword.Quote("from "+name) + " > " + shellword.Quote(dir+"/CLAUDE.md") +
+						"; echo " + shellword.Quote(dir) + " >> " + shellword.Quote(p.ClaudeRepo()+"/add-dirs") + "\n"
+					handed += dir + "\nfrom " + name + "\n"
+				}
+				writeStandIn(t, p.ClaudeNoteHelper(), helper)
 				dir := t.TempDir()
 				writeStandIn(t, filepath.Join(dir, "claude"), harness)
 				argv := sh.argv
@@ -271,23 +275,27 @@ exec sleep 30
 				}
 				script := scriptFor(claude(), sandbox.RunRequest{Brief: "x"}, p, "")
 				cmd := exec.Command(argv[0], append(append([]string{}, argv[1:]...), scriptFile(t, sh.prelude+script))...) //nolint:gosec // the script under test
-				cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "FAKE_DIR=" + dir, "HOME=" + p.Home}
+				cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "FAKE_DIR=" + dir, "HOME=" + p.Home, "CLAUDE_CONFIG_DIR=" + p.ClaudeConfigDir()}
 				var stderr strings.Builder
 				cmd.Stdin, cmd.Stderr = strings.NewReader("x"), &stderr
-				err := cmd.Run()
-				if code := cmd.ProcessState.ExitCode(); code != tc.code {
-					t.Fatalf("the script exited %d (%v), want %d:\n%s", code, err, tc.code, stderr.String())
+				if err := cmd.Run(); err == nil || cmd.ProcessState.ExitCode() != -1 {
+					t.Fatalf("the script was not killed (%v):\n%s", err, stderr.String())
 				}
-				if tc.early == nil {
-					if seen, _ := os.ReadFile(filepath.Join(dir, "seen")); !strings.Contains(string(seen), "for `repo`") { //nolint:gosec // the case's own dir
-						t.Fatalf("the harness started on a home CLAUDE.md of %q, without the checkouts' sections", seen)
+				read := func(path string) string {
+					raw, err := os.ReadFile(path) //nolint:gosec // the case's own
+					if err != nil && !os.IsNotExist(err) {
+						t.Fatal(err)
 					}
+					return string(raw)
 				}
-				if got, _ := os.ReadFile(p.ClaudeConfigDir() + "/CLAUDE.md"); string(got) != "HOME-OWN\n" { //nolint:gosec // the case's own dir
-					t.Errorf("the home's CLAUDE.md after the run is %q, want its own back", got)
+				if got := read(filepath.Join(dir, "handed")); got != handed {
+					t.Errorf("the harness was handed %q, want %q", got, handed)
 				}
-				if _, err := os.Stat(p.ClaudeHomeInstructions()); !os.IsNotExist(err) {
-					t.Errorf("a held copy of the home's CLAUDE.md is left behind (%v)", err)
+				if got := read(filepath.Join(dir, "state")); got != "{}" {
+					t.Errorf("the helper read the state %q, want the home's own", got)
+				}
+				if during, after := read(filepath.Join(dir, "home")), read(live); during != "HOME-OWN\n" || after != during {
+					t.Errorf("the home's CLAUDE.md was %q during the run and %q after it, want its own", during, after)
 				}
 			})
 		}
@@ -380,8 +388,8 @@ func TestABareRunWhoseBoxSwitchesHooksOffIsHandedItsCheckoutsAtLaunch(t *testing
 		t.Fatal(err)
 	}
 	seen := func(name string) string { return boxFile(t, box, box.Home()+"/observed/"+name) }
-	if got := seen("CLAUDE.md"); !strings.Contains(got, "@"+work+"/repo/CLAUDE.md") {
-		t.Errorf("the launch handed no checkout: Claude Code started on a home CLAUDE.md of\n%s", got)
+	if got := seen("own.md"); !strings.Contains(got, "@"+work+"/repo/CLAUDE.md") {
+		t.Errorf("the launch handed no checkout: the run's own directory holds a CLAUDE.md of\n%s", got)
 	}
 	if argv := seen("argv"); strings.Contains(argv, p.ClaudeCheckoutsPlugin()) {
 		t.Errorf("the checkouts' plugin started where hooks are off:\n%s", argv)

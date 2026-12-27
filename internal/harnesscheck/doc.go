@@ -11,16 +11,37 @@
 // Nothing here names a release: the check is of whichever one is on PATH.
 //
 // WHAT IS CHECKED IS WHAT EVERY RUNNER PROMISES, whatever its harness: a run
-// that is handed its repository's instructions, and those of one it clones,
+// that is handed its standing instructions as they are written, its repository's
+// and its skill, with nothing kept beside that skill, and those of one it clones,
 // reaches its shell and the seat's tools, takes a person's note, tells in its
-// transcript what a colleague said to it in a meet, is charged what it spent and is
-// held to its cap; its session, kept with every field its harness
-// wrote and carried into another box, remembered there; an account its provider
-// says is spent, read as one; and the doctor's own probes on the engine's host.
-// What one harness alone does is its runner's suite's. What a runner reads of its
-// harness's own code is held by a run that says it went without nothing: each
-// says what it did without on its error stream, a name gone from that code among
-// it.
+// transcript what a colleague said to it in a meet, is charged what it spent, says
+// where a request of its was lost, a reply broken off here once, and a sub-agent's too
+// where the harness's stream says nothing of that one ([rig.delegates]), answers in its
+// model's words once where a reply was cut short and asked for again, waits for what its
+// memory asks of a turn once it is answered, and is held to its
+// cap; its session, kept with every field its harness wrote and carried into
+// another box, remembered there, sent whole just short of the point its box says
+// it compacts at and compacted first at that point; where its session is what shows a
+// note was read, one it compacts right after the note came is read by what the next
+// request held; where its harness waits itself for a shell it left running, a held one
+// asks of it at once; an account its provider says
+// is spent, read as one; and, on the engine's host, the doctor's own probes
+// and every kind of call a phase makes, offered only the tools of its harness's
+// own that its profile states (harnessprofile.HostTools), whose web fetch reaches
+// nothing of that host, by its address, by name or by a redirect.
+// And a harness whose resume this build models (Claude Code) resumes every recorded
+// session, under every set of its flags, and its first request is held to what the
+// model answers and to what each older release sent (internal/harnesscheck/resumes);
+// a session of its own holds no name the model does not know.
+// What one harness alone does is its runner's suite's, but for four things: what a run
+// goes by of its harness's own state, Claude Code's approval of imports from outside the
+// run's directory; what Claude Code loads of a checkout it starts in, a plugin of the
+// checkout's own among it, before and after that changed; which values Hermes takes
+// for a key, of which this build has a list of its own; and how Hermes refuses a
+// session begun with a key since replaced, told from a provider that refuses the
+// request. What a runner reads of its harness's own code is
+// held by a run that says it went without nothing: each says what it did without on
+// its error stream, a name gone from that code among it.
 //
 // A HARNESS IS SET UP AS ITS VENDOR'S OWN SERVICE HAS IT where a stand-in would
 // have it do less: its tool search on, a model of its own list named. What keeps

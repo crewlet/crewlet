@@ -34,37 +34,44 @@ type Raise struct {
 
 // Offers is what each of one integration's lanes offers, for [RaisesBetween]:
 // read once per integration, and only for an integration whose seats the write
-// changes.
+// raises.
 type Offers func(kind integration.Kind) map[Lane]Options
 
 // RaisesBetween is every agent seat's lane that moving the company document
-// from prior to next raises ([AsksStepUp]): a seat new to next is compared with
-// a seat that held nothing. prior is nil for a first document. managed is
-// whether the operator writes the document, which decides GitHub's mode
-// ([config.Company.SeatCredentialMode]).
+// from prior (nil for a first one) to next raises ([AsksStepUp]); managed is
+// whether the operator writes it ([config.Company.SeatCredentialMode]).
 //
-// A KIND THE ENGINE STARTS GRANTING IS A TURN-ON FOR EVERY SEAT ON IT: where
-// prior handed credentials in from outside and next has the engine provision
-// them, a seat's setting was a binding, not a grant, so judged as it was, the
-// next sync would create the account at that level with no person asked.
-// The offer is read lazily, only for an integration the write changes.
+// A KIND THE ENGINE STARTS GRANTING IS A TURN-ON FOR EVERY SEAT ON IT: with
+// credentials handed in from outside a seat's setting granted nothing, so judged
+// as it was, the next sync would grant that level with no person asked.
+//
+// WHAT THE DOCUMENT SHOWS TO BE LOWER IS NO RAISE ([config.RaisesSeatAccess]),
+// even to a level that administers or where the offer could not be read: a
+// unit's lead lowers an agent, and may ask nobody. So the offer is read only
+// for an integration whose access the write raises.
 func RaisesBetween(prior, next *config.Company, managed bool, offers Offers) []Raise {
 	held := map[string]*config.Role{}
 	for _, seat := range SeatsOf(prior) {
 		held[seat.Handle] = seat.Role
 	}
 	var out []Raise
-	for _, kind := range Kinds() {
+	kinds := Kinds()
+	for _, name := range next.Connections() {
+		kinds = append(kinds, integration.Kind(name))
+	}
+	for _, kind := range kinds {
 		startsGranting := prior != nil &&
 			prior.SeatCredentialMode(string(kind), managed) != config.SeatCredentialEngine &&
 			next.SeatCredentialMode(string(kind), managed) == config.SeatCredentialEngine
 		var offer map[Lane]Options
 		for _, seat := range SeatsOf(next) {
 			for _, lane := range LanesOf(kind) {
-				after, _ := DesiredOf(seat.Role, lane)
-				before, _ := DesiredOf(held[seat.Handle], lane)
+				after, _ := DesiredOf(next, seat.Role, lane)
+				before, _ := DesiredOf(prior, held[seat.Handle], lane)
 				if startsGranting {
 					before = Desired{}
+				} else if !config.RaisesSeatAccess(next, held[seat.Handle], seat.Role, string(lane)) {
+					continue
 				}
 				before, after = before.Normalized(), after.Normalized()
 				if before.Enabled == after.Enabled && before.SameAccess(after) {
@@ -84,20 +91,20 @@ func RaisesBetween(prior, next *config.Company, managed bool, offers Offers) []R
 
 // UnreadOffers is every lane of kind as an offer nobody could read: no levels,
 // so none is vouched for, and the static facts its vendor's catalog holds
-// where this build registers one (GitHub's permissions, whether a lane is
+// where c has one (GitHub's permissions, whether a lane is
 // scoped and requires a scope). What [RaisesBetween]
 // judges by when no vendor is asked, failing closed.
 // external is a company whose credentials for kind are handed in from outside
 // Crewlet ([config.Company.SeatCredentialMode]).
-func UnreadOffers(kind integration.Kind, external bool) map[Lane]Options {
-	vendor, registered := Lookup(kind)
+func UnreadOffers(c *config.Company, kind integration.Kind, external bool) map[Lane]Options {
+	vendor, registered := VendorOf(c, kind)
 	out := map[Lane]Options{}
 	for _, lane := range LanesOf(kind) {
 		o := Options{Lane: lane}
 		if registered {
+			o = vendor.Catalog().fixed(o)
 			if spec, ok := vendor.Catalog().Lane(lane); ok {
 				o.Permissions = spec.Permissions
-				o.Scoped, o.ScopeRequired = spec.Scoped, spec.ScopeRequired
 			}
 		}
 		if external {

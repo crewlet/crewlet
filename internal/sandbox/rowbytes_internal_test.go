@@ -417,12 +417,15 @@ func TestTheApprovedCallStatesNoSizeOfTheOutputItDrops(t *testing.T) {
 //
 // Mutation: drop an identity rather than fold it, and the count falls short of
 // the calls; skip the second step, and a tally of many tools overruns its
-// share; keep a failure's instant, or a fold's first alone.
+// share; forget what a folded identity weighed, and it folds them all; keep a
+// failure's instant, or a fold's first alone.
 func TestIdentitiesFoldPastTheirShareAndNeverLoseACount(t *testing.T) {
 	t.Parallel()
 	var ids []ElidedCall
-	calls, failed := 0, 0
+	calls, failed, folding := 0, 0, false
 	began := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	// largest is more than any one identity below weighs.
+	const largest = 512
 	for i := range 4001 {
 		call := BridgeCall{
 			// SIXTY TOOLS, then ever more of them, each called with
@@ -434,13 +437,26 @@ func TestIdentitiesFoldPastTheirShareAndNeverLoseACount(t *testing.T) {
 			Failed: i%7 == 0 || i == 4000, StartedAt: began.Add(time.Duration(i) * time.Second),
 			Clock: rigClock,
 		}
+		listed := len(ids)
 		ids = fold(ids, identity(call))
+		// Each is an identity of its own, so a tally no longer has folded.
+		folding = folding || len(ids) <= listed
 		calls++
 		if call.Failed {
 			failed++
 		}
-		if n := tallyBytes(ids); n > MaxElidedIdentityBytes {
+		// WEIGHED AS THE LOG WRITES IT, never by the count under test.
+		n := encodedBytes(ids) - len("[]") + tallyKeyBytes
+		if n > MaxElidedIdentityBytes {
 			t.Fatalf("after %d drops the tally weighs %d, past its %d", calls, n, MaxElidedIdentityBytes)
+		}
+		// AND NO MORE THAN IT MUST: the last fold is the one that made it fit.
+		if folding && n <= MaxElidedIdentityBytes-largest {
+			t.Fatalf("after %d drops the tally weighs %d of its %d: it folded identities it had room for",
+				calls, n, MaxElidedIdentityBytes)
+		}
+		if counted := tallyBytes(ids); counted != n {
+			t.Fatalf("after %d drops the tally is counted at %d bytes and encoded in %d", calls, counted, n)
 		}
 	}
 	gotCalls, gotFailed, unnamed := 0, 0, false
@@ -472,6 +488,86 @@ func TestIdentitiesFoldPastTheirShareAndNeverLoseACount(t *testing.T) {
 	}
 }
 
+// AN IDENTITY WEIGHS WHAT ITS ENCODING DOES, whatever it holds: a tally counted
+// short overruns the log's share, and one counted long folds an identity it had
+// room for. EACH FIELD IS SET ALONE, found by reflection, so a field a later
+// change adds is counted or this fails; then EACH BYTE alone, for the ones JSON
+// escapes; then every text beside every instant and count, among them what JSON
+// refuses or writes as something else.
+//
+// Mutation: leave any one field out of [entryBytes], count a number as one
+// digit, or take an escaped byte for one.
+func TestAnIdentityWeighsWhatItsEncodingDoes(t *testing.T) {
+	t.Parallel()
+	check := func(e ElidedCall) {
+		t.Helper()
+		if got, want := entryBytes(e), encodedBytes(e); got != want {
+			raw, err := json.Marshal(e)
+			t.Errorf("counted at %d bytes and encoded in %d: %s (%v)", got, want, raw, err)
+		}
+	}
+	at := time.Date(2026, 12, 22, 9, 0, 0, 120_000_000, time.UTC)
+	for i := range reflect.TypeFor[ElidedCall]().NumField() {
+		var e ElidedCall
+		switch field := reflect.ValueOf(&e).Elem().Field(i).Addr().Interface().(type) {
+		case *string:
+			*field = "read_file"
+		case *int:
+			*field = 1234
+		case *time.Time:
+			*field = at
+		case *map[string]json.RawMessage:
+			*field = map[string]json.RawMessage{"later": json.RawMessage(`{"a": "<b>"}`)}
+		default:
+			t.Fatalf("ElidedCall.%s is a %T, which this case sets no value of: give it one",
+				reflect.TypeFor[ElidedCall]().Field(i).Name, field)
+		}
+		check(e)
+	}
+	for c := range 256 {
+		check(ElidedCall{Name: string([]byte{byte(c)})})
+	}
+	texts := []string{"", "x", strings.Repeat("a", 200), `quote " and \ slash`, "<b>&amp;</b>", "tab\tnewline\n",
+		"\x00\x1f\x7f", "caf\u00e9 \u2713", "line\u2028end", "cut \xe2\x9c", "~ !"}
+	instants := []time.Time{{}, at, at.Truncate(time.Second), at.Add(time.Nanosecond),
+		at.In(time.FixedZone("", 5400)), at.In(time.FixedZone("", 25*3600)), time.Date(9999, 12, 31, 23, 59, 59, 999_999_999, time.UTC),
+		time.Date(12000, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(-1, 1, 1, 0, 0, 0, 0, time.UTC)}
+	counts := []int{0, 1, 9, 10, 99, 100, 4001, math.MaxInt, -1, math.MinInt}
+	for i, name := range texts {
+		for j, written := range instants {
+			for k, calls := range counts {
+				check(ElidedCall{Name: name, Digest: texts[(i+j)%len(texts)], Calls: calls,
+					Failed: counts[(j+k)%len(counts)], Written: written, WrittenClock: texts[(i+k)%len(texts)]})
+			}
+		}
+	}
+}
+
+// BenchmarkFold is what one dropped call costs the tally: below its share, and
+// at it, where the call folds an identity.
+func BenchmarkFold(b *testing.B) {
+	at := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	call := func(i int) ElidedCall {
+		return identity(BridgeCall{Name: fmt.Sprintf("tool_%04d", i%60), Digest: fmt.Sprintf("%064x", i),
+			StartedAt: at.Add(time.Duration(i) * time.Second), Clock: rigClock})
+	}
+	for _, size := range []struct {
+		name  string
+		drops int
+	}{{"below its share", 100}, {"past its share", 1000}} {
+		b.Run(size.name, func(b *testing.B) {
+			var ids []ElidedCall
+			for i := range size.drops {
+				ids = fold(ids, call(i))
+			}
+			for b.Loop() {
+				fold(slices.Clone(ids), call(size.drops))
+			}
+			b.ReportMetric(float64(len(ids)), "identities")
+		})
+	}
+}
+
 // worstLeads is the leads a run's leads part keeps at their share
 // ([MaxKeptLeadBytes]), each sealed the way a launch seals one ([LeadSeal.Seal])
 // and numbered at its widest ([KeptLead.Appended]): a held call's answer at its
@@ -496,7 +592,7 @@ func worstLeads(t *testing.T, held HeldCall) []KeptLead {
 			Label: &provenance.Label{Source: provenance.Source(markup(32)), Trust: provenance.Trust(markup(32)),
 				Authors: []provenance.Author{{Kind: iam.ActorKind(markup(32)), Seat: markup(iam.MaxLogin)}}},
 			Withdrawn: true, Refused: &LeadRefused{Messages: math.MaxInt, Bytes: math.MaxInt, MaxBytes: math.MaxInt},
-			Held: &LeadHeld{Tool: markup(MaxBridgeCallNameBytes), Server: markup(128), HeldID: uuid.NewString(),
+			Held: &LeadHeld{Tool: markup(MaxBridgeCallNameBytes), HeldID: uuid.NewString(),
 				Choice: markup(32), Outcome: LeadHeldOutcome(markup(32)), Failed: true, Why: markup(1 << 10),
 				Result: held.Kept()}}})
 	if err != nil {
@@ -665,7 +761,7 @@ func worstRow(t *testing.T) PendingRun {
 	read := func() *NoteRead {
 		return &NoteRead{At: worstAt, Order: math.MaxInt, Phase: "execute", Iteration: math.MaxInt, Round: 99,
 			Boundary: "tool_batch", Launch: uuid.NewString(), Take: uuid.NewString(), Unanswered: true,
-			Restarted: true, Seen: worstAt, SeenClock: plain(maxIncarnationBytes)}
+			Restarted: true, ToldSince: math.MaxInt64, Seen: worstAt, SeenClock: plain(maxIncarnationBytes)}
 	}
 	serves := func() []HookServed {
 		out := make([]HookServed, MaxNoteServes)
@@ -749,10 +845,11 @@ func worstRow(t *testing.T) PendingRun {
 		At: worstAt, Harness: plain(32), HarnessVersion: plain(64), Entry: plain(executorkeep.EntryMaxBytes),
 		SessionID: plain(128), ArchiveFormat: 99, ArchiveSize: executorkeep.SessionKeptMaxBytes, KeptBound: true,
 		RunAfter: plain(MaxMessageIDBytes), Object: plain(256), ObjectHash: plain(64), ObjectSize: math.MaxInt64,
-		ContentKey: plain(256), Home: markup(1024), Workspace: markup(1024), Final: true, Interrupted: true,
-		Trimmed: true, SeatBudget: math.MaxInt64, Minted: worstAt, Taker: plain(maxIncarnationBytes),
+		ContentKey: plain(256), Home: markup(1024), Workspace: markup(1024), Final: true, TakerStopped: true,
+		Interrupted: true, Trimmed: true, SeatBudget: math.MaxInt64, Minted: worstAt, Taker: plain(maxIncarnationBytes),
 		TakerEpoch: math.MaxInt64, StandbyTaker: plain(maxIncarnationBytes), StandbyTakerEpoch: math.MaxInt64,
-		StandbyAt: worstAt, ResumedCount: worstCount(), CountAnchor: plain(MaxCountAnchorBytes)}
+		StandbyAt: worstAt, ResumedCount: worstCount(), CountAnchor: plain(MaxCountAnchorBytes),
+		OwnCalls: slices.Repeat([]string{plain(ownCallNameMax)}, OwnCallsMax)}
 	for i := range capture.BridgeOpen {
 		capture.BridgeOpen[i] = math.MaxInt
 	}
@@ -961,7 +1058,8 @@ func worstRow(t *testing.T) PendingRun {
 		// Seen over beside the failures, one of which marks it ([Release.SeenOver]).
 		CollectFailingSince: worstAt, CollectFailingOn: worstWindow(), SeenOver: true,
 		ResumeFailures: math.MaxInt, ResumeFailingSince: worstAt, ResumeFailingOn: worstWindow(),
-		Collected: true, CollectedAt: worstAt,
+		ResumeBackoffs: math.MaxInt,
+		Collected:      true, CollectedAt: worstAt, TookAnswer: true,
 		// THE WIDEST WINDOW A RELEASE COUNTS ONTO THE RECORD, a day's: a
 		// release writes none that is no window (BudgetWindow.Valid), and of
 		// the three periods a day spells the widest pair, written as itself.
@@ -1002,8 +1100,9 @@ func worstRow(t *testing.T) PendingRun {
 			Build: browser.ChromiumBuild(plain(32)), Sandbox: browser.ChromiumSandbox(plain(32)),
 			Node: plain(64), Helper: plain(16), Pin: plain(64)},
 		// AND WHAT THE HARNESS ESTIMATES ITS NEXT REQUEST AT, nineteen digits
-		// at each rate ([LaunchRecord.NextRequestTokens]).
-		NextRequestTokens: math.MaxInt64}
+		// at each rate ([LaunchRecord.NextRequestTokens]), and as many on how much
+		// its first one lacked ([LaunchRecord.ShortResume]).
+		NextRequestTokens: math.MaxInt64, ShortResume: math.MaxInt64}
 	// THE PARKED STATE AT ITS SHARE, whatever it holds: the park condenses a
 	// state's closed rounds to fit and refuses one still past it
 	// (internal/agent/execstate's EncodeWithin), and what no park condenses —
@@ -1035,8 +1134,8 @@ func worstRow(t *testing.T) PendingRun {
 	// THE OWED END AS ITS WRITER PUTS IT ON THE ROW ([owedEnd]): every prose
 	// field past its bound in markup, fitted to the executor log's, and every
 	// other at the log's own bound.
-	end, err := owedEnd(plain(64), executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
-		Decision: plain(executorkeep.WordMaxBytes), Delivered: true,
+	end, err := owedEnd(t.Context(), plain(64), executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
+		Decision: plain(executorkeep.WordMaxBytes), HandedTo: plain(executorkeep.TurnIDMaxBytes), Delivered: true,
 		DeliveredTo:     plain(executorkeep.WordMaxBytes),
 		DeliveredAlso:   slices.Repeat([]string{plain(executorkeep.WordMaxBytes)}, executorkeep.DeliveredMaxSurfaces-1),
 		DeliveryUnknown: true, CompletedWork: markup(1 << 20), BlockedOn: markup(1 << 20),
@@ -1139,6 +1238,8 @@ func worstRow(t *testing.T) PendingRun {
 		NotContinued: slices.Repeat([]executorkeep.NotContinued{*worstVerdict()}, executorkeep.NotContinuedMaxEntries),
 		Summary:      worstSummary(t),
 		OwedEnd:      end, EndRecorded: true, BoxDone: true,
+		BoxKeptOn: plain(64), BoxKeeper: &BoxKeeper{Node: plain(64), Boot: plain(maxIncarnationBytes),
+			At: coord.StoredOn[coord.InRuns](worstAt)},
 		FrameStop: &FrameStop{By: markup(128), ByKind: plain(32)},
 		Launch:    launch, Owner: plain(maxIncarnationBytes), OwnerEpoch: math.MaxInt64,
 		TaskDescription: keptTitle(markup(1 << 20)), Label: keptTitle(markup(1 << 20)),
@@ -1183,7 +1284,7 @@ func worstRow(t *testing.T) PendingRun {
 			Collector: &PassCollector{ID: plain(maxIncarnationBytes), Owner: plain(maxIncarnationBytes),
 				Epoch: math.MaxInt64},
 			Answer: &ReadSpend{InputTokens: math.MaxInt, OutputTokens: math.MaxInt,
-				CacheReadTokens: math.MaxInt, CacheWriteTokens: math.MaxInt, Turns: math.MaxInt},
+				CacheReadTokens: math.MaxInt, CacheWriteTokens: math.MaxInt, Turns: math.MaxInt, Gap: types.SpendUnknown},
 			Verdict: &AnswerVerdict{Success: true, Error: markup(AnswerErrorMax), ErrorKind: plain(32),
 				Report: plain(64)}},
 		// The widest labels each period spells, and the most tokens either counter holds.
@@ -1197,7 +1298,7 @@ func worstRow(t *testing.T) PendingRun {
 		// THE ROOM ITS BOX HOLDS on its node, and when its launch began waiting
 		// for it.
 		BoxRoom: BoxRoom{Memory: math.MaxInt64, CPU: math.MaxInt64}, RoomWaitSince: worstAt,
-		Relaunch: &RunRelaunch{Launch: uuid.NewString(), Continues: true},
+		Relaunch: &RunRelaunch{Launch: uuid.NewString(), Continues: true, Box: plain(128)},
 		// WHEN ITS TURN PARKED AND WHEN ITS OWNER TOOK IT OVER, which busy
 		// time counts its park from.
 		ParkedAt: worstAt, ClaimedAt: worstAt,
@@ -1436,6 +1537,11 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	withoutFrameStop.FrameStop = nil
 	if stop := whole - encoded(t, withoutFrameStop); stop == 0 || stop > frameStopRowBytes {
 		t.Errorf("who stopped the turn in its frame weighs %d, past its figure %d or none", stop, frameStopRowBytes)
+	}
+	withoutKeeper := run
+	withoutKeeper.BoxKeeper, withoutKeeper.BoxKeptOn = nil, ""
+	if keeper := whole - encoded(t, withoutKeeper); keeper == 0 || keeper > keeperRowBytes {
+		t.Errorf("who keeps the box weighs %d, past its figure %d or none", keeper, keeperRowBytes)
 	}
 	withoutHold := run
 	withoutHold.Hold = nil

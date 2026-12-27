@@ -2,6 +2,7 @@ package issuereport
 
 import (
 	"io"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,8 +28,8 @@ const (
 	FatalSyncMisuse FatalKind = "sync_misuse"
 	// FatalStackOverflow is a goroutine's stack past its limit.
 	FatalStackOverflow FatalKind = "stack_overflow"
-	// FatalNativeFault is a signal from memory the program did not own: a native
-	// library's fault, as the store driver's engine is one.
+	// FatalNativeFault is a signal raised in native code, as the store driver's
+	// engine is, or by memory the program did not own.
 	FatalNativeFault FatalKind = "native_fault"
 	// FatalDeadlock is every goroutine asleep.
 	FatalDeadlock FatalKind = "deadlock"
@@ -60,8 +61,8 @@ type crash struct {
 }
 
 // readCrash reads a crash's output, false for one no report is made of: an
-// empty file, a trace it cannot read, or a host running out of memory or
-// threads, which no maintainer can mend.
+// empty file, a trace it cannot read, a signal another process sent, or a host
+// running out of memory or threads, which no maintainer can mend.
 func readCrash(r io.Reader) (crash, bool) {
 	raw, err := io.ReadAll(io.LimitReader(r, maxCrashRead))
 	if err != nil {
@@ -81,24 +82,25 @@ type traceBlock struct {
 
 func parseCrash(text string) (crash, bool) {
 	lines := strings.Split(text, "\n")
-	first := ""
-	for _, line := range lines {
-		if strings.TrimSpace(line) != "" {
-			first = line
-			break
-		}
-	}
-	if first == "" {
+	start := slices.IndexFunc(lines, func(line string) bool { return strings.TrimSpace(line) != "" })
+	if start < 0 {
 		return crash{}, false
 	}
+	lines = lines[start:]
+	blocks := traceBlocks(lines)
+	if s, ok := signalOver(lines); ok {
+		if s.sent(runtime.GOOS) {
+			return crash{}, false
+		}
+		return s.crash(blocks), true
+	}
 	var c crash
-	switch {
+	switch first := lines[0]; {
 	case strings.HasPrefix(first, "panic: "):
 		c.kind, c.panicKind = FatalPanic, panics.KindOfMessage(strings.TrimPrefix(first, "panic: "))
 	case strings.HasPrefix(first, "[signal "):
 		c.kind = FatalNativeFault
 	}
-	blocks := traceBlocks(lines)
 	var system, crashing *traceBlock
 	for i := range blocks {
 		switch b := &blocks[i]; {
@@ -122,6 +124,54 @@ func parseCrash(text string) (crash, bool) {
 		c.frames = crashing.module
 	}
 	return c, true
+}
+
+// endingSignal is a signal that ended the process with no panic in between, as
+// the runtime prints it over the stacks.
+type endingSignal struct {
+	name string
+	// code is its si_code, which says where it came from.
+	code string
+	// native says it reached a thread running native code.
+	native bool
+}
+
+// signalOver reads the lines over the stacks: the signal's name, where its thread
+// stood with the code, and whether that was in native code. False for a crash
+// that no signal ended.
+func signalOver(lines []string) (endingSignal, bool) {
+	if len(lines) < 2 || !strings.HasPrefix(lines[1], "PC=") {
+		return endingSignal{}, false
+	}
+	_, code, ok := strings.Cut(lines[1], " sigcode=")
+	if !ok {
+		return endingSignal{}, false
+	}
+	name, _, _ := strings.Cut(lines[0], ":")
+	code, _, _ = strings.Cut(code, " ")
+	return endingSignal{name: name, code: code,
+		native: len(lines) > 2 && lines[2] == "signal arrived during cgo execution"}, true
+}
+
+// sent says that another process sent it, to be shown the stacks or to end this
+// one: a SIGQUIT always, and any other whose code is 0 (SI_USER). A native
+// library's own abort has that code on macOS too, so there one that reached
+// native code is the library's.
+func (s endingSignal) sent(goos string) bool {
+	return s.name == "SIGQUIT" || s.code == "0" && (goos != "darwin" || !s.native)
+}
+
+// crash is the signal as one, at the goroutine whose thread it reached: the first
+// printed, whatever its state, which in native code is a system call's.
+func (s endingSignal) crash(blocks []traceBlock) crash {
+	c := crash{kind: FatalOther}
+	if s.native {
+		c.kind = FatalNativeFault
+	}
+	if len(blocks) > 0 {
+		c.frames = blocks[0].module
+	}
+	return c
 }
 
 // fatalKindOf reads a fatal error's kind from the runtime frames that raised it.

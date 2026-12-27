@@ -1,12 +1,14 @@
 package builtin_test
 
 import (
+	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/assistant/assistanttest"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/chatlet"
@@ -20,11 +22,11 @@ import (
 // and its verb one an approval may carry; every other operator tool is the
 // person's own through the generic change, decided by its own verb
 // (ADR-0052). A catalogue write's tier derives from its tool's destructive
-// hint, and every argument it sends is one the tool declares, of the same
-// type, so the tool reads an approved request whole (`removes` aside: it
-// admits a removal the preview found and is never sent). Mutation: name an
-// operator tool that is not served, mark update_task not destructive, or
-// declare an argument create_work_item does not take, and this fails.
+// hint, and every argument it takes is one the tool declares, sent in the
+// tool's type, so the tool reads an approved request whole (`removes` aside: it
+// admits a removal the preview found and is never sent). Mutation: name a tool
+// that is not served, mark update_task not destructive, declare an argument
+// create_work_item does not take, or send whom a chat goes on with as one name.
 func TestEveryCuratedWriteExecutesAsAnOperatorTool(t *testing.T) {
 	t.Parallel()
 	served := map[string]map[string]any{}
@@ -84,9 +86,10 @@ func TestEveryCuratedWriteExecutesAsAnOperatorTool(t *testing.T) {
 				t.Errorf("%s takes %q, which %s does not declare", tool.Name, arg, tool.Act)
 				continue
 			}
-			if !sameType(p.(map[string]any)["type"], theirs["type"]) {
-				t.Errorf("%s takes %q as %v and %s as %v", tool.Name, arg,
-					p.(map[string]any)["type"], tool.Act, theirs["type"])
+			ours := p.(map[string]any)["type"]
+			if !sameType(ours, theirs["type"]) && !sameType(sentAs(t, tool, arg), theirs["type"]) {
+				t.Errorf("%s takes %q as %v and %s as %v", tool.Name, arg, ours, tool.Act,
+					theirs["type"])
 			}
 		}
 	}
@@ -124,6 +127,7 @@ func TestACuratedChatWriteTakesWhatTheRoomTakes(t *testing.T) {
 		{"post_chat_message", "body", "maxLength", chatlet.MaxBody},
 		{"reply_in_chat_thread", "body", "maxLength", chatlet.MaxBody},
 		{"send_direct_message", "body", "maxLength", chatlet.MaxBody},
+		{"hand_over_chat", "body", "maxLength", chatlet.MaxBody},
 		{"edit_chat_message", "body", "maxLength", chatlet.MaxBody},
 		{"post_chat_message", "links", "maxItems", chatlet.MaxLinks},
 		{"edit_chat_message", "links", "maxItems", chatlet.MaxLinks},
@@ -147,31 +151,28 @@ func TestACuratedChatWriteTakesWhatTheRoomTakes(t *testing.T) {
 // ROOM'S.
 //
 // An agent that is not woken never reads the message, so a model left to
-// guess misleads the person: the tool that posts to a room states the routing,
-// and the `@channel` cap is the catalogue's copy of the domain's, held to it
-// here. Mutation: drop the paragraph from the tool, or move
+// guess misleads the person: the tools that post to a room and answer in a
+// thread state the routing, and the `@channel` cap is the catalogue's copy of
+// the domain's, held to it here. Mutation: drop a fact from either tool, or move
 // chatlet.MaxCollectiveRecipients without the catalogue's copy, and this
 // fails.
 func TestTheAssistantSaysWhoAChatMessageWakes(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"post_chat_message"} {
+	for name, facts := range map[string][]string{
+		"post_chat_message": {"each agent it names with @handle", "@channel (up to " +
+			strconv.Itoa(chatlet.MaxCollectiveRecipients) + ")", "naming only people wakes no agent",
+			"names nobody", "follows the whole room", "one to answer: the unit's lead or the most senior",
+			"never reads it later"},
+		"reply_in_chat_thread": {"each agent it names with @handle", "names nobody",
+			"whoever started the thread", "as news, the others in it"},
+	} {
 		tool, ok := catalog.Lookup(name)
 		if !ok {
 			t.Fatalf("the catalogue has no %s", name)
 		}
-		for _, said := range []string{
-			"an agent it names with @handle",
-			"every agent in the room for a person's @channel (up to " +
-				strconv.Itoa(chatlet.MaxCollectiveRecipients) + ")",
-			"names nobody and wakes no other agent wakes one agent to answer it",
-			"one that names a person wakes no agent",
-			"most senior agent member",
-			"as news",
-			"never reads the message later",
-			"which agents it reached and which have answered",
-		} {
-			if !strings.Contains(tool.Description, said) {
-				t.Errorf("%s does not say %q:\n%s", name, said, tool.Description)
+		for _, fact := range facts {
+			if !strings.Contains(tool.Description, fact) {
+				t.Errorf("%s does not say %q:\n%s", name, fact, tool.Description)
 			}
 		}
 	}
@@ -206,6 +207,33 @@ func TestACuratedChatWriteSaysWhatALinkIs(t *testing.T) {
 					"be %s", tool, said, scheme)
 			}
 		}
+	}
+}
+
+// sentAs is the JSON type arg goes out as in the tool's own example call: what a
+// write that takes an argument in another shape than its act (one name, where
+// the act takes a list) is held to.
+func sentAs(t *testing.T, tool catalog.Tool, arg string) string {
+	t.Helper()
+	req, err := tool.Build(assistanttest.ProposalArgs[tool.Name])
+	if err != nil {
+		t.Fatalf("%s: build its example call: %v", tool.Name, err)
+	}
+	var call struct {
+		Args map[string]any `json:"args"`
+	}
+	if err := json.Unmarshal(req.Body, &call); err != nil {
+		t.Fatalf("%s: read what it sends: %v", tool.Name, err)
+	}
+	switch call.Args[arg].(type) {
+	case string:
+		return "string"
+	case []any:
+		return "array"
+	case map[string]any:
+		return "object"
+	default:
+		return ""
 	}
 }
 

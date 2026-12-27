@@ -189,8 +189,7 @@ type ScheduleRun struct {
 	FiredAt fleettime.Started
 
 	// ScheduledAt is the instant the fire was due, and FireLabel that tick
-	// as the dispatch ledger keys it (the schedule's local wall-clock
-	// minute). They differ from FiredAt on a catch-up, where the tick being
+	// as the dispatch ledger keys it (its minute, in UTC). They differ from FiredAt on a catch-up, where the tick being
 	// made up is the fact a reader is after.
 	ScheduledAt time.Time
 	FireLabel   string
@@ -213,12 +212,6 @@ type ScheduleRunsQuery struct {
 	// was handed — see [ScheduleRun.Key]. A zero BeforeAt is the newest page.
 	BeforeAt  time.Time
 	BeforeKey string
-
-	// ScopeType, ScopeID and Name narrow to ONE schedule's fires: all three,
-	// or none. A schedule's identity is the whole tuple the dispatch ledger
-	// keys a fire on, since two units can each declare a `standup` and a
-	// read keyed on the name would merge two teams' histories.
-	ScopeType, ScopeID, Name string
 
 	// Target narrows to the fires addressed to one seat.
 	Target string
@@ -277,17 +270,14 @@ func pastAnswer(what string) error {
 }
 
 // ScheduleRuns reads one page of the schedule fires every data node recorded,
-// newest first: the company's through `usage_schedule_runs_newest_idx` and one
-// schedule's through `usage_schedule_runs_schedule_idx` (replicated 0076),
-// each walked in the page's own order and stopped at the page.
+// newest first, through `usage_schedule_runs_newest_idx` (replicated 0076),
+// walked in the page's own order and stopped at the page.
 //
 // EVERY DATA NODE'S FIRES: a schedule fires on whichever node holds its duty,
 // so the company's account is the union, including a node that has left. The
-// horizon is the applier's (181 days). THE ONE READ OF A FIRE'S HISTORY: the
-// company feed, the schedules' recent runs and one schedule's history all page
-// it, so a fire reads as the same outcome on every surface ([fireOutcomeSQL]).
-//
-//fleettime:decode
+// horizon is the applier's (181 days). The company feed and the advisor page
+// it, and the schedules' history ([ScheduleHistory]) reads the same rows under
+// the same outcomes ([fireOutcomeSQL]), so a fire reads alike on every surface.
 func ScheduleRuns(ctx context.Context, estate Estate, q ScheduleRunsQuery) (
 	[]ScheduleRun, bool, error) {
 
@@ -298,29 +288,16 @@ func ScheduleRuns(ctx context.Context, estate Estate, q ScheduleRunsQuery) (
 	var out []ScheduleRun
 	var cut bool
 	err := estate.Read(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, query, args...)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = rows.Close() }()
 		out, cut = nil, false
 		held := statelog.RowsOf(ctx)
-		for rows.Next() {
-			var r ScheduleRun
-			var fired, due int64
-			if err := rows.Scan(&r.Day, &r.Node, &r.ScopeType, &r.ScopeID, &r.Name,
-				&fired, &due, &r.FireLabel, &r.Target, &r.Outcome, &r.TraceID,
-				&r.TurnID); err != nil {
-				return err
-			}
-			r.FiredAt, r.ScheduledAt = fleettime.StoredStarted(store.DecodeTime(fired)), store.DecodeTime(due)
+		return eachRun(ctx, tx, query, args, func(r ScheduleRun) bool {
 			if !held.TakeEncoded(r) {
 				cut = true
-				break
+				return false
 			}
 			out = append(out, r)
-		}
-		return rows.Err()
+			return true
+		})
 	})
 	if err != nil {
 		return nil, false, fmt.Errorf("usage: read the schedule runs: %w", err)
@@ -332,6 +309,39 @@ func ScheduleRuns(ctx context.Context, estate Estate, q ScheduleRunsQuery) (
 	return out, more, nil
 }
 
+// scheduleRunColumns is the head of every statement that reads fires, with
+// [fireOutcomeArgs] bound to it: the columns [eachRun] scans.
+const scheduleRunColumns = `
+	SELECT day, node, scope_type, scope_id, name, fired_at, scheduled_at,
+	       fire_label, target, ` + fireOutcomeSQL + `, trace_id, turn_id
+	  FROM usage_schedule_runs AS r`
+
+// eachRun hands every fire the statement answers to take, in its order, until
+// take reports false.
+//
+//fleettime:decode
+func eachRun(ctx context.Context, tx *sql.Tx, query string, args []any, take func(ScheduleRun) bool) error {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var r ScheduleRun
+		var fired, due int64
+		if err := rows.Scan(&r.Day, &r.Node, &r.ScopeType, &r.ScopeID, &r.Name,
+			&fired, &due, &r.FireLabel, &r.Target, &r.Outcome, &r.TraceID,
+			&r.TurnID); err != nil {
+			return err
+		}
+		r.FiredAt, r.ScheduledAt = fleettime.StoredStarted(store.DecodeTime(fired)), store.DecodeTime(due)
+		if !take(r) {
+			break
+		}
+	}
+	return rows.Err()
+}
+
 // scheduleRunsSQL is the statement [ScheduleRuns] pages with, and its
 // arguments: one more row than the page, to say whether there are more.
 func scheduleRunsSQL(q ScheduleRunsQuery) (string, []any, error) {
@@ -339,23 +349,7 @@ func scheduleRunsSQL(q ScheduleRunsQuery) (string, []any, error) {
 		return "", nil, fmt.Errorf("usage: a schedule-run page is at least one row, not %d", q.Limit)
 	}
 	where := "1 = 1"
-	// THE ORDER EVERY PAGE IS READ IN: newest first, then the rest of the
-	// row's identity, which is what [ScheduleRun.Key] resumes after. One
-	// schedule's page leaves out the three columns it fixes, which order
-	// nothing there, so the planner reads it off that schedule's index
-	// rather than sorting the schedule's fires; with them in, it sorted.
-	order := "fired_at DESC, node DESC, scope_type DESC, scope_id DESC, name DESC, target DESC"
 	var args []any
-	switch named := q.ScopeType != "" || q.ScopeID != "" || q.Name != ""; {
-	case named && (q.ScopeType == "" || q.ScopeID == "" || q.Name == ""):
-		return "", nil, fmt.Errorf("usage: a schedule is named by its scope type, "+
-			"scope id and name together, and this read names %q/%q/%q",
-			q.ScopeType, q.ScopeID, q.Name)
-	case named:
-		where += " AND scope_type = ? AND scope_id = ? AND name = ?"
-		args = append(args, q.ScopeType, q.ScopeID, q.Name)
-		order = "fired_at DESC, node DESC, target DESC"
-	}
 	if !q.BeforeAt.IsZero() {
 		at := store.EncodeTime(q.BeforeAt)
 		where += ` AND fired_at <= ? AND NOT (fired_at = ? AND
@@ -371,11 +365,9 @@ func scheduleRunsSQL(q ScheduleRunsQuery) (string, []any, error) {
 		where += " AND (" + fireOutcomeSQL + ") = ?"
 		args = append(append(args, fireOutcomeArgs()...), q.Outcome)
 	}
-	return `
-		SELECT day, node, scope_type, scope_id, name, fired_at, scheduled_at,
-		       fire_label, target, ` + fireOutcomeSQL + `, trace_id, turn_id
-		  FROM usage_schedule_runs AS r
-		 WHERE ` + where + `
-		 ORDER BY ` + order + `
+	// THE ORDER EVERY PAGE IS READ IN: newest first, then the rest of the
+	// row's identity, which is what [ScheduleRun.Key] resumes after.
+	return scheduleRunColumns + " WHERE " + where + `
+		 ORDER BY fired_at DESC, node DESC, scope_type DESC, scope_id DESC, name DESC, target DESC
 		 LIMIT ?`, append(append(fireOutcomeArgs(), args...), q.Limit+1), nil
 }

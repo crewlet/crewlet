@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -10,6 +11,8 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -29,11 +32,11 @@ func conditionOf(t *testing.T, conditions []statelog.ModelCondition, key string)
 // refusal on one node stands until an answer on ANY node is newer; the window
 // with the most left and the longest wait across nodes are the entry's; a
 // token's expiry is computed from when the store wrote it; and "nothing signs
-// it in" is this node's reading, and only for an entry some seat or the
-// assistant runs.
+// it in" is every node's own word, for the entries something would run there.
 //
 // Mutation: read the refusal off one node, take any node's window rather than
-// the latest, or raise "no sign-in" for an entry nothing runs, and this fails.
+// the latest, or raise "no sign-in" for a node nothing runs the entry on, and
+// this fails.
 func TestAModelsConditionIsTheFleetsStatusRecords(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC)
@@ -45,32 +48,36 @@ func TestAModelsConditionIsTheFleetsStatusRecords(t *testing.T) {
 	}}}}
 	seat := uuid.MustParse("6f1c2a3b-4d5e-5f60-8172-839405a6b7c8")
 	early, late := now.Add(-time.Hour), now.Add(-time.Minute)
-	nodes := map[string][]coord.ModelStatus{
-		"node-1": {
+	named := map[string]bool{"default": true, "recovered": true, "unsigned-run": true}
+	nodes := map[string]nodeModels{
+		"node-1": {runs: named, rows: []coord.ModelStatus{
 			{Key: "default", Resolves: true, LastAnswer: early, AnsweredAgo: time.Hour,
 				SittingOut: &coord.ModelSitOut{Until: now.Add(time.Hour), Left: time.Hour, Window: "session"},
 				Parked:     []coord.ParkedSeat{{Seat: seat, Since: late}}, ParkedFor: time.Minute},
 			{Key: "recovered", Resolves: true,
 				LastFailure: &coord.ModelFailure{Kind: "auth", At: early, Ago: time.Hour, Said: "401"}},
 			{Key: "idle"}, {Key: "unsigned-run"},
-		},
-		"node-2": {
+		}},
+		"node-2": {runs: named, rows: []coord.ModelStatus{
 			{Key: "default", Resolves: true,
 				LastFailure: &coord.ModelFailure{Kind: "auth", At: late, Ago: time.Minute, Said: "Failed to authenticate"},
 				SittingOut:  &coord.ModelSitOut{Until: now.Add(3 * time.Hour), Left: 3 * time.Hour, Window: "weekly"},
 				Parked:      []coord.ParkedSeat{{Seat: seat, Since: early}}, ParkedFor: time.Hour},
 			{Key: "recovered", Resolves: true, LastAnswer: late, AnsweredAgo: time.Minute},
-		},
+			{Key: "idle"}, {Key: "unsigned-run", Resolves: true},
+		}},
+		"node-3": {runs: named, rows: []coord.ModelStatus{{Key: "idle"}, {Key: "unsigned-run"}}},
+		"node-4": {rows: []coord.ModelStatus{{Key: "idle"}, {Key: "unsigned-run"}}},
 	}
 	stored := map[string]time.Time{"CLAUDE_CODE_OAUTH_TOKEN": now.Add(-360 * 24 * time.Hour)}
 	lifetimes := map[string]time.Duration{"default": 365 * 24 * time.Hour, "recovered": 365 * 24 * time.Hour}
-	named := map[string]bool{"default": true, "recovered": true, "unsigned-run": true}
 
-	got := modelConditions(c, nodes, "node-1", stored, named, lifetimes,
+	got := modelConditions(c, nodes, stored, lifetimes,
 		coord.StoreNowOn[coord.InNodeStatus](now.Add(time.Hour)), now)
 	def := conditionOf(t, got, "default")
-	if !def.RefusedAt.Equal(late) || def.RefusedSaid != "Failed to authenticate" {
-		t.Errorf("default's refusal = %v %q, want node-2's, newer than any answer", def.RefusedAt, def.RefusedSaid)
+	if !def.RefusedAt.Equal(late) || def.RefusedOn != "node-2" || def.RefusedSaid != "Failed to authenticate" {
+		t.Errorf("default's refusal = %v on %q %q, want node-2's, newer than any answer", def.RefusedAt,
+			def.RefusedOn, def.RefusedSaid)
 	}
 	if def.SittingOut == nil || def.SittingOut.Window != "weekly" {
 		t.Errorf("default's window = %+v, want the latest across nodes (node-2's weekly)", def.SittingOut)
@@ -85,11 +92,12 @@ func TestAModelsConditionIsTheFleetsStatusRecords(t *testing.T) {
 		t.Errorf("recovered = %+v, want no refusal (an answer on node-2 is newer) and no expiry "+
 			"(its token is read from the environment, not the store)", rec)
 	}
-	if idle := conditionOf(t, got, "idle"); idle.NoSignIn {
-		t.Error("an entry nothing runs raised no-sign-in")
-	}
-	if run := conditionOf(t, got, "unsigned-run"); !run.NoSignIn {
-		t.Error("an entry a seat runs, with nothing signing it in on this node, is not reported")
+	for key, want := range map[string][]string{"default": nil, "recovered": nil, "idle": nil,
+		"unsigned-run": {"node-1", "node-3"}} {
+		if on := conditionOf(t, got, key).NoSignInOn; !slices.Equal(on, want) {
+			t.Errorf("nothing signs %s in on %v, want %v: each node that would run it and has no "+
+				"sign-in for it", key, on, want)
+		}
 	}
 
 	// AND THE TABLE JUDGES THEM: default is refused and waits past the grace.
@@ -100,6 +108,66 @@ func TestAModelsConditionIsTheFleetsStatusRecords(t *testing.T) {
 	}
 	if !kinds[statelog.KindLLMSignInRefused] || !kinds[statelog.KindLLMLimitWaiting] || !kinds[statelog.KindLLMCredentialExpiresSoon] {
 		t.Errorf("the table raised %v, want a refusal, a wait and a token expiring within seven days", kinds)
+	}
+}
+
+// A MODEL NOTHING SIGNS IN IS JUDGED ON EVERY NODE THAT WOULD RUN IT, so every
+// data node says the same of it, one that runs no model included: where an agent
+// on it may be placed, and for Ask Crewlet and the Advisor where the API is
+// served. What each node is outlives a listing that fails, as its rows do.
+//
+// Mutations, each red: judge the judging node alone; read every node as one with
+// every role; leave the seat's placement out, or a node that is draining its
+// seats; leave the Advisor out, or look for it where the duties run; forget what
+// the nodes are once a listing fails.
+func TestAMissingSignInIsJudgedOnEveryNodeThatWouldRunTheModel(t *testing.T) {
+	t.Parallel()
+	c, seat := chainCompany(t,
+		chainMember{key: "works", agent: "claude-code", model: "opus"},
+		chainMember{key: "asked", agent: "claude-code", model: "sonnet"},
+		chainMember{key: "advises", agent: "claude-code", model: "haiku"},
+		chainMember{key: "idle", agent: "claude-code", model: "opus"})
+	seat.LLM = org.ProviderKeys{"works"}
+	seat.Placement = placement.SeatPlacement{Labels: map[string]string{"gpu": "yes"}}
+	c.Config.Assistant.Model, c.Config.Advisor.Model = "asked", "advises"
+	now := time.Date(2026, 11, 17, 9, 0, 0, 0, time.UTC)
+	node := func(id string, labels map[string]string, roles ...string) placement.NodeProfile {
+		set, err := placement.ParseRoles(roles)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return placement.NodeProfile{ID: id, Roles: set, Labels: labels}
+	}
+	gpu := map[string]string{"gpu": "yes"}
+	judge := node("judge", gpu, "data", "workers")
+	leaving := node("leaving", gpu, "seats")
+	leaving.Withdrawn = true
+	leases, fleet := &flakyLeases{Backend: coordmemory.New()}, coordmemory.NewFleet()
+	for _, n := range []placement.NodeProfile{judge, leaving, node("other", nil, "seats"),
+		node("serves", gpu, "data", "ingress")} {
+		lease, _, err := leases.TryAcquire(t.Context(), coord.NodeResource(n.ID), coord.AcquireOptions{
+			Owner: n.ID + ":1", TTL: time.Minute, Meta: n.Meta()})
+		if err != nil || lease == nil {
+			t.Fatalf("presence of %s: %v", n.ID, err)
+		}
+		if err := coordtest.PutNodeStatus(t.Context(), fleet, coord.NodeStatusRecord{Node: n.ID,
+			Epoch: lease.Epoch, At: now, Models: []coord.ModelStatus{{Key: "works"}, {Key: "asked"},
+				{Key: "advises"}, {Key: "idle"}}}); err != nil {
+			t.Fatalf("%s's record: %v", n.ID, err)
+		}
+	}
+	e := epochEngine(c)
+	e.backends, e.testNode, e.profile = &Backends{Coord: leases, Fleet: fleet}, "judge", judge
+	for _, step := range []string{"read", "not read again"} {
+		var got statelog.Reading
+		e.entriesReading(t.Context(), now, &got)
+		for key, want := range map[string][]string{"works": {"leaving"}, "asked": {"serves"},
+			"advises": {"serves"}, "idle": nil} {
+			if on := conditionOf(t, got.Models, key).NoSignInOn; !slices.Equal(on, want) {
+				t.Errorf("with the fleet %s, nothing signs %s in on %v, want %v", step, key, on, want)
+			}
+		}
+		leases.fail.Store(true)
 	}
 }
 

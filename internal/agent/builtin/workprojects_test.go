@@ -3,6 +3,7 @@ package builtin_test
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -278,9 +279,10 @@ func TestTaskActivityOffersItsKindsAndRefusesAnotherAsTheArgument(t *testing.T) 
 	entry, _ := reg.Lookup(worklet.TaskActivityTool)
 	props, _ := entry.Tool.Parameters()["properties"].(map[string]any)
 	kinds, _ := props["kinds"].(map[string]any)
-	offered, _ := kinds["description"].(string)
+	each, _ := kinds["items"].(map[string]any)
+	offered, _ := each["enum"].([]string)
 	for _, kind := range worklet.ChangeKinds {
-		if !strings.Contains(offered, "`"+string(kind)+"`") {
+		if !slices.Contains(offered, string(kind)) {
 			t.Errorf("task_activity's `kinds` does not offer %s: %q", kind, offered)
 		}
 	}

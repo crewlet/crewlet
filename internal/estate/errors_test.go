@@ -138,6 +138,48 @@ func TestARecordFromANewerBuildKeepsItsSubjectAcrossTheWire(t *testing.T) {
 	}
 }
 
+// A RECORD NOBODY HERE CAN OPEN KEEPS ITS PLACE AND ITS KEY ACROSS THE WIRE:
+// which record and which key are what a person acts on, and whether it's one
+// signed under a key the node lacks or one this fleet never signed decides what
+// they do, so the cause stays what it was, under the type and beside it.
+//
+// Mutation: drop statelog.UnopenedRecord from typedKinds and errors.As finds
+// nothing.
+func TestARecordThatDoesNotOpenKeepsItsKeyAcrossTheWire(t *testing.T) {
+	t.Parallel()
+	causes := []error{statelog.ErrRecordUnverified, statelog.ErrRecordTampered}
+	for i, cause := range causes {
+		original := fmt.Errorf("reanchor: %w",
+			&statelog.UnopenedRecord{Seq: 41, KeyID: "key-of-before", Err: cause})
+		got := throughWire(t, original)
+		var unopened *statelog.UnopenedRecord
+		if !errors.As(got, &unopened) || unopened.Seq != 41 || unopened.KeyID != "key-of-before" {
+			t.Fatalf("errors.As(*statelog.UnopenedRecord) after the wire = %+v, from %v", unopened, got)
+		}
+		for _, err := range []error{got, unopened} {
+			if !errors.Is(err, cause) || errors.Is(err, causes[1-i]) {
+				t.Errorf("%v no longer says it is %v and that alone", err, cause)
+			}
+		}
+		if got.Error() != original.Error() {
+			t.Errorf("the message became %q, want %q", got, original)
+		}
+	}
+}
+
+// A FLOOR OF A LATER GENERATION IS STILL THAT ACROSS THE WIRE: a caller tells
+// it from a floor nobody could read, and only one of the two is waited out.
+//
+// Mutation: drop statelog.ErrFloorAhead from sentinels and errors.Is is false.
+func TestAFloorOfALaterGenerationIsStillThatAcrossTheWire(t *testing.T) {
+	t.Parallel()
+	original := fmt.Errorf("floor: %w", fmt.Errorf("%w: it is at 3 and the rows are on 2", statelog.ErrFloorAhead))
+	got := throughWire(t, original)
+	if !errors.Is(got, statelog.ErrFloorAhead) || got.Error() != original.Error() {
+		t.Errorf("a later generation's floor crossed as %v, want %v and what it is", got, original)
+	}
+}
+
 // A DELETE OF ONE FILE OF A SKILL KEEPS ITS SKILL ACROSS THE WIRE: the engine
 // answers a person with the directory to delete instead, which
 // [executordomain.PartOfSkillError] carries as a field, and the refusal stays

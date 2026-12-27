@@ -313,6 +313,7 @@ test("a refused eviction offers force, and a forced gesture's finish carries it"
   // THE ENGINE'S SENTENCE, WHICH NAMES NO FLAG.
   expect(screen.getByText(String(refusal.body.hint))).toBeTruthy();
   expect(screen.queryByText(/-force/)).toBeNull();
+  expect(screen.getByText("Wait until it shows as not live, then evict again.")).toBeTruthy();
 
   fireEvent.click(screen.getByRole("checkbox", { name: "Force the eviction" }));
   const force = screen.getByRole("button", { name: "Force eviction" });
@@ -404,7 +405,7 @@ test("a gesture refused in a capacity window says it waits on the window", async
     expect(
       screen.getByText(`Wait for normal mode, then ${evict ? "evict" : "readmit"} it again.`),
     ).toBeTruthy();
-    expect(screen.queryByText(/stops showing live/)).toBeNull();
+    expect(screen.queryByText(/shows as not live/)).toBeNull();
     expect(screen.queryByText(/Wait for it to catch up/)).toBeNull();
     cleanup();
   }

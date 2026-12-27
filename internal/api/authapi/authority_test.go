@@ -29,13 +29,13 @@ type enrolmentRecorder struct {
 }
 
 func (w enrolmentRecorder) Redeem(_ context.Context, in iamdomain.Redemption) (
-	statelog.Result, error) {
+	iamdomain.Redeemed, error) {
 
 	*w.got = in
 	if w.err != nil {
-		return statelog.Result{}, w.err
+		return iamdomain.Redeemed{}, w.err
 	}
-	return applied(statelog.Position{}), nil
+	return iamdomain.Redeemed{Result: applied(statelog.Position{})}, nil
 }
 
 // A REDEMPTION NAMES ITS INVITATION. Mutation: drop the field and the

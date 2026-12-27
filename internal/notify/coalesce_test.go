@@ -132,7 +132,7 @@ func TestTheLatestConstituentRendersInFullAfterTheDigest(t *testing.T) {
 	if !found {
 		t.Fatalf("no separator between the digest and the latest event:\n%s", merged.Body)
 	}
-	for _, want := range []string{"ana", "first", "bo", "second"} {
+	for _, want := range []string{"ana", "first", "bo", "second", "Handle them as ONE piece of work, and reply at most once"} {
 		if !strings.Contains(digest, want) {
 			t.Fatalf("the digest is missing %q:\n%s", want, digest)
 		}
@@ -245,7 +245,7 @@ func TestASupersededBodyCollapsesToItsLead(t *testing.T) {
 	if strings.Contains(digest, "the whole stale description") {
 		t.Fatalf("a superseded body rendered anyway:\n%s", digest)
 	}
-	if !strings.Contains(digest, "superseded by later state") {
+	if !strings.Contains(digest, "(no message body)") {
 		t.Fatalf("the digest does not say why the line is empty:\n%s", digest)
 	}
 }
@@ -263,7 +263,7 @@ func TestARepeatedBodyFromOneSenderRendersOnce(t *testing.T) {
 		t.Fatalf("the repeated body rendered %d times:\n%s",
 			strings.Count(digest, "the full unchanged description"), digest)
 	}
-	if !strings.Contains(digest, "identical to a later update") {
+	if !strings.Contains(digest, "(the same as a later update)") {
 		t.Fatalf("the collapsed line does not say why:\n%s", digest)
 	}
 }

@@ -468,6 +468,13 @@ func TestEstablishedRefusesEachSideForItsOwnReason(t *testing.T) {
 			},
 			strict: true, want: statelog.RefuseBehind,
 		},
+		"a first sequence raised by replaced records alone": {
+			health: statelog.Health{
+				Position: at(100), TrimFloor: ptr(50), FirstSeq: ptr(900), GoneBelow: ptr(50), Lag: ptr(0),
+				LastSeq: ptr(900), Drained: true,
+			},
+			want: statelog.RefuseBehind,
+		},
 		"and a first sequence above it does raise it": {
 			health: statelog.Health{
 				Position: at(100), TrimFloor: ptr(50), FirstSeq: ptr(900), Lag: ptr(0),
@@ -522,28 +529,26 @@ func TestEstablishedRefusesEachSideForItsOwnReason(t *testing.T) {
 	}
 }
 
-// HEALTH IS NINETEEN FIELDS, DECLARED ONCE.
+// HEALTH IS TWENTY-ONE FIELDS, DECLARED ONCE.
 //
 // Copied per reader, it becomes lists that disagree, and the fields most
 // likely dropped are the NILABLE ones, which carry "unknown" rather than
 // "zero": a zero-because-unknown lag serves a bounded stale read unbounded.
-// The seventeenth, Identity, is the sentence a `wrong_stream` refusal names, a
-// read's and a report's alike; the readiness gate decides on codes and the
-// register's heartbeat carries the divergence as a flag, so neither reads it.
-// The eighteenth, KeyedTo, is read by whoever judges the floor, and by none of the
-// four: they take the floor as judged, and the heartbeat publishes the instant of its
-// own [statelog.Stance]. The nineteenth, OpenerLost, is read through AheadOfLog, as LastSeq is.
+// Some are read by none of the four: Identity is the sentence a `wrong_stream`
+// refusal names, KeyedTo and ConsumedAt are what the floor is judged by, and they
+// take it as judged. OpenerLost is read through AheadOfLog, as LastSeq is, and
+// GoneBelow in FirstSeq's place.
 func TestHealthCarriesEveryFieldItsContractsCite(t *testing.T) {
 	t.Parallel()
 	typ := reflect.TypeFor[statelog.Health]()
-	if got := typ.NumField(); got != 19 {
-		t.Fatalf("Health has %d fields, want 19 — this struct is cited from the "+
+	if got := typ.NumField(); got != 21 {
+		t.Fatalf("Health has %d fields, want 21 — this struct is cited from the "+
 			"framework's contracts, the readiness gate, the operator surface and "+
 			"the register's heartbeat, and a field added here without a reason "+
 			"is a field one of them will not know about", got)
 	}
-	// AND THE FOUR NILABLE ONES STAY NILABLE.
-	for _, name := range []string{"Lag", "FirstSeq", "TrimFloor", "LastSeq"} {
+	// AND THE FIVE NILABLE ONES STAY NILABLE.
+	for _, name := range []string{"Lag", "FirstSeq", "GoneBelow", "TrimFloor", "LastSeq"} {
 		f, ok := typ.FieldByName(name)
 		if !ok {
 			t.Fatalf("Health has no %s", name)

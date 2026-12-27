@@ -145,8 +145,9 @@ func TestTheRunningEstateIsTheDeclaredEstate(t *testing.T) {
 	if mine == nil {
 		t.Fatalf("the heartbeat published no row for %s: %+v", e.id, rows)
 	}
-	rowFields := []string{"ack_within", "at", "domains", "engine_version", "node_id",
-		"snapshot_bytes", "snapshot_skip"}
+	// last_ran is on it as this node's start is not over: nothing in the case takes its orders.
+	rowFields := []string{"ack_within", "at", "domains", "engine_version", "kept_since", "kept_to", "last_ran",
+		"node_id", "snapshot_bytes", "snapshot_skip"}
 	for _, key := range jsonKeys(t, *mine) {
 		if !slices.Contains(rowFields, key) {
 			t.Errorf("the node's row carries %q, which the listed fields do not: %v",

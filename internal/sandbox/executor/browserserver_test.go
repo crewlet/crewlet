@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/boxhelper"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // handedServer is a stdio server as a harness's configuration hands it: its
@@ -197,9 +198,9 @@ func readyBrowserServer(t *testing.T) sandbox.MCPServer {
 		if cmd != boxhelper.EnsureCommand(box.Home()) {
 			return sandbox.ExecResult{}, nil
 		}
-		return sandbox.ExecResult{Stdout: "crewlet-browser-ensure/1 ready helper=0123456789abcdef pin=0.0.86 " +
+		return sandbox.ExecResult{Stdout: shellword.LoginAnswer("crewlet-browser-ensure/1 ready helper=0123456789abcdef pin=0.0.86 " +
 			"node=22.23.5 chromium=" + browser.ExpectedChromiumVersion + " build=expected sandbox=required " +
-			"supervisor=started"}, nil
+			"supervisor=started")}, nil
 	}
 	out, err := sandbox.EnsureBrowser(t.Context(), box, sandbox.BrowserStep{Placement: sandbox.Container,
 		Browser: sandbox.BrowserLaunch{Sandbox: browser.SandboxRequired}, LaunchID: "launch-1"})

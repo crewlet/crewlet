@@ -272,13 +272,13 @@ func TestALinkHoldsEachParameterToItsGrammar(t *testing.T) {
 		screen string
 		params map[string]string
 	}{
-		"a project key as a task":   {"item", map[string]string{"id": "ENG"}},
-		"a path as a page":          {"page", map[string]string{"id": "../../settings/secrets"}},
-		"a parameter not taken":     {"home", map[string]string{"id": "x"}},
-		"a screen the table lacks":  {"secrets", nil},
-		"a turn named by a key":     {"turn", map[string]string{"id": "ENG-1"}},
-		"an integration not served": {"integration", map[string]string{"kind": "gcp"}},
-		"a path as an integration":  {"integration", map[string]string{"kind": "../../settings"}},
+		"a project key as a task":  {"item", map[string]string{"id": "ENG"}},
+		"a path as a page":         {"page", map[string]string{"id": "../../settings/secrets"}},
+		"a parameter not taken":    {"home", map[string]string{"id": "x"}},
+		"a screen the table lacks": {"secrets", nil},
+		"a turn named by a key":    {"turn", map[string]string{"id": "ENG-1"}},
+		"another page's name":      {"integration", map[string]string{"kind": "store"}},
+		"a path as an integration": {"integration", map[string]string{"kind": "../../settings"}},
 	} {
 		if _, err := cards.Link(c.screen, c.params, ""); !errors.Is(err, cards.ErrNoLink) {
 			t.Errorf("%s: Link = %v, want ErrNoLink", name, err)
@@ -295,6 +295,19 @@ func TestALinkHoldsEachParameterToItsGrammar(t *testing.T) {
 var linkSamples = map[string]string{
 	"id": "5f0c5c8e-1a2b-4c3d-8e9f-0a1b2c3d4e5f", "key": "ENG", "handle": "pm", "unit": "platform",
 	"direction": "up", "kind": "google_cloud", "action": "identity",
+	"node": "node-b", "setting": "store.max_open_conns",
+}
+
+// sampleParams are the parameters screen takes, each at its sample.
+func sampleParams(screen string) map[string]string {
+	params := map[string]string{}
+	for _, p := range cards.ScreenParams(screen) {
+		params[p] = linkSamples[p]
+	}
+	if screen == "integration-agent-form" {
+		params["kind"] = "stripe" // only a connection to a module has one
+	}
+	return params
 }
 
 // THE LINK TABLE FIXTURE is every screen the engine links to, as the engine
@@ -306,11 +319,7 @@ func TestTheLinkTableFixtureIsTheEnginesOwn(t *testing.T) {
 	t.Parallel()
 	var out []wire.Link
 	for _, screen := range cards.Screens() {
-		params := map[string]string{}
-		for _, p := range cards.ScreenParams(screen) {
-			params[p] = linkSamples[p]
-		}
-		link, err := cards.Link(screen, params, "")
+		link, err := cards.Link(screen, sampleParams(screen), "")
 		if err != nil {
 			t.Fatalf("%s: %v", screen, err)
 		}

@@ -135,7 +135,7 @@ func TestAPassReadsTheTeamsAppsAgain(t *testing.T) {
 	if r := e.AppStoreConnectReach(); len(r) != 1 || r[0].Read {
 		t.Fatalf("before any read the card holds %+v", r)
 	}
-	if reads := e.seatReads(t.Context(), integration.KindAppStoreConnect); reads == nil || team.listed() != 1 {
+	if reads := e.seatReads(t.Context(), integration.KindAppStoreConnect, nil); reads == nil || team.listed() != 1 {
 		t.Fatalf("the first read handed %v after %d lists", reads, team.listed())
 	}
 	findings, reads, err := (&appStoreConnectPass{engine: e}).run(t.Context(), setup.PassInput{})

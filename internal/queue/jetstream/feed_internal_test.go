@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -113,6 +112,7 @@ func TestAFeedWhoseResumePointTheStreamNoLongerHoldsTellsAGap(t *testing.T) {
 //
 // Mutation: drop the stream identity check, and the feed tells no gap: it hears
 // nothing (fewer) or the new stream's events from the old resume point (more).
+// Keep the consumer it replaces, and the new stream has two.
 func TestAFeedWhoseStreamWasReplacedTellsAGapAndBeginsAtItsEnd(t *testing.T) {
 	t.Parallel()
 	for name, published := range map[string]int{"fewer": 1, "more": 6} {
@@ -146,6 +146,9 @@ func TestAFeedWhoseStreamWasReplacedTellsAGapAndBeginsAtItsEnd(t *testing.T) {
 			default:
 			}
 			told.expect(t, []FeedRestart{FeedLost}, []FeedGap{FeedReplaced})
+			waitUntil(t, "the consumer made at the old resume point to be removed", func() bool {
+				return len(feedConsumers(ctx, t, q)) == 1
+			})
 		})
 	}
 }
@@ -370,20 +373,5 @@ func expectHeard(t *testing.T, heard <-chan string, want string) {
 // feedConsumers is every live feed's consumer on the events stream.
 func feedConsumers(ctx context.Context, t *testing.T, q *Queue) []string {
 	t.Helper()
-	stream, err := q.js.Stream(ctx, streamEvents)
-	if err != nil {
-		t.Fatalf("read the events stream: %v", err)
-	}
-	var out []string
-	names := stream.ConsumerNames(ctx)
-	for name := range names.Name() {
-		if strings.HasPrefix(name, "feed_") {
-			out = append(out, name)
-		}
-	}
-	if err := names.Err(); err != nil {
-		t.Fatalf("list the events stream's consumers: %v", err)
-	}
-	slices.Sort(out)
-	return out
+	return madeFor(ctx, t, q, streamEvents, "feed")
 }

@@ -24,8 +24,9 @@ import (
 // the route's contract: when a report goes out, what is asked again and how
 // soon, which answers end the run, and the record of each try the engine reads
 // when none reaches it. An adapter only says what its run is doing now
-// ([holdSource]) and acts on the word it is given: codex-hold for one turn's
-// end, hold-stdio for a plugin's whole run, by the lines [runHoldStdio] names.
+// ([holdSource]) and acts on the word it is given: codex-hold and hermes-hold
+// for one turn's end, hold-stdio for a plugin's whole run, by the lines
+// [runHoldStdio] names.
 
 // holdConfig is one adapter's way into the client: the route, read from the
 // environment and never a command line's; the record of its tries; the last
@@ -69,11 +70,14 @@ type heldWork struct {
 }
 
 // holdReport is a report as it is posted, and holdWord its answer. Tells and
-// Deaf are the runner's ([holdConfig]), set as each is sent.
+// Deaf are the runner's ([holdConfig]), set as each is sent. Untold is the ids
+// of what ended before the agent rested, where the runner keeps its harness from
+// telling it: the engine's next note names them.
 type holdReport struct {
 	Work      []heldWork `json:"work"`
 	Said      int        `json:"said"`
 	Tells     bool       `json:"tells"`
+	Untold    []string   `json:"untold,omitempty"`
 	Deaf      bool       `json:"deaf,omitempty"`
 	StepsLeft *int       `json:"steps_left,omitempty"`
 	Working   bool       `json:"working,omitempty"`
@@ -88,6 +92,12 @@ type holdWord struct {
 	// held is how much work ran in the report the engine said it over: never
 	// the engine's, and no field of the wire.
 	held int
+	// note is the note that ended the ask, where Do is [doNote]: no field of the
+	// wire either.
+	note takenNote
+	// forgot is that the engine no longer knows the run's token, read as an end:
+	// no field of the wire either.
+	forgot bool
 }
 
 // errHoldSourceGone is a run whose own source of what it runs is gone, its
@@ -106,9 +116,14 @@ type holdSource struct {
 	// with what it follows ([holdSource.now]), it never tells of a change
 	// already read, which would send the same report again.
 	changed chan struct{}
+	// over is closed once the source is gone: it cuts short the pauses a change
+	// does not.
+	over chan struct{}
 }
 
-func newHoldSource() *holdSource { return &holdSource{changed: make(chan struct{})} }
+func newHoldSource() *holdSource {
+	return &holdSource{changed: make(chan struct{}), over: make(chan struct{})}
+}
 
 // set says r is what the run is doing now, nil for nothing to ask: a change
 // only where it is not what was said last.
@@ -122,11 +137,15 @@ func (s *holdSource) set(r *holdReport) {
 	s.change()
 }
 
-// fail ends the source with err.
+// fail ends the source with err; the first end stands.
 func (s *holdSource) fail(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.gone != nil {
+		return
+	}
 	s.gone = err
+	close(s.over)
 	s.change()
 }
 
@@ -238,7 +257,7 @@ func (h *holder) hold(ctx context.Context, src *holdSource, once bool, give func
 			// asks nothing does, its results handed over.
 			return holdWord{Do: "none"}, nil
 		case word.Do == "end", unknown:
-			return holdWord{Do: "end", Why: word.Why}, nil
+			return holdWord{Do: "end", Why: word.Why, forgot: unknown}, nil
 		case word.Do == "say" && once && word.Said > r.Said:
 			word.held = len(r.Work)
 			return word, nil
@@ -250,7 +269,7 @@ func (h *holder) hold(ctx context.Context, src *holdSource, once bool, give func
 			continue
 		}
 		failed = next(failed, h.pace.backoffFirst, h.pace.backoffMost)
-		if !pause(ctx, nil, cmp.Or(after, failed)) {
+		if !pause(ctx, src.over, cmp.Or(after, failed)) {
 			return holdWord{}, ctx.Err()
 		}
 	}

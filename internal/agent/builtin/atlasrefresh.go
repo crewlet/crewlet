@@ -74,10 +74,8 @@ var _ tools.SeatCallable = (*atlasRefresh)(nil)
 func (t *atlasRefresh) Name() string { return AtlasRefreshTool }
 
 func (t *atlasRefresh) Description() string {
-	return fmt.Sprintf("Ask that one source of the atlas be read now rather than on its next scheduled "+
-		"read: the integration is read whole within a minute, and what it found is on the source's "+
-		"standing. A source read less than %d minutes ago is refused, with the time it can be asked "+
-		"from. Asking for a source that already has an ask waiting changes nothing.",
+	return fmt.Sprintf("Have one of the atlas's sources read now, within a minute, rather than on its "+
+		"schedule; its standing says what was found. A source read less than %d minutes ago is refused.",
 		int(collect.RefreshFloor/time.Minute))
 }
 
@@ -86,9 +84,8 @@ func (t *atlasRefresh) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"integration": map[string]any{
-				"type": "string",
-				"description": "The integration to read, by its name: one the company connects that " +
-					"the atlas reads, as the atlas's sources list them (`cloudflare`, `ssh`).",
+				"type":        "string",
+				"description": "One the atlas reads, by name, such as `cloudflare` or `ssh`.",
 			},
 		},
 		"required": []any{"integration"},

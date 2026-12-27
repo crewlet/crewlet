@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -59,21 +60,22 @@ var errNotKeptRecord = errors.New("not a kept box's record")
 // Every write is whole, synced and under one lock, so a take stays one
 // compare-and-swap across engine processes; a read takes no lock.
 type KeptFiles struct {
-	dir string
+	dir    string
+	engine EngineID
 	// sync makes the names in a directory durable: [hostbox.SyncRoot].
 	sync func(*os.Root) error
 }
 
 var _ NodeKeptBoxes = (*KeptFiles)(nil)
 
-// NewKeptFiles is the record of the boxes kept under [BoxRoot] of stateDir.
+// NewKeptFiles is the record of the boxes engine keeps under [BoxRoot] of stateDir.
 // Nothing is made on disk before the first keep.
-func NewKeptFiles(stateDir string) (*KeptFiles, error) {
+func NewKeptFiles(stateDir string, engine EngineID) (*KeptFiles, error) {
 	root, err := absBoxRoot(stateDir)
 	if err != nil {
 		return nil, err
 	}
-	return &KeptFiles{dir: filepath.Join(root, keptDir), sync: hostbox.SyncRoot}, nil
+	return &KeptFiles{dir: filepath.Join(root, keptDir), engine: engine, sync: hostbox.SyncRoot}, nil
 }
 
 // Began implements [NodeKeptBoxes]: the instant written beside the records as
@@ -119,6 +121,11 @@ func (k *KeptFiles) Keep(ctx context.Context, box KeptBox) error {
 	if err := checkBoxID(box.Box); err != nil {
 		return err
 	}
+	engine, err := k.engine.id()
+	if err != nil {
+		return fmt.Errorf("sandbox: recording kept box %s: %w", box.Box, err)
+	}
+	box.Engine = engine
 	made, err := k.make(ctx)
 	if err != nil {
 		return fmt.Errorf("sandbox: making the kept boxes' records %s: %w", k.dir, err)
@@ -139,7 +146,8 @@ func (k *KeptFiles) Keep(ctx context.Context, box KeptBox) error {
 // lock, so of any number of takers one wins. Where it takes nothing the record
 // says why: its own reason, else another turn's take, or not kept where a
 // release removed it. A take by's own earlier launch made is taken back.
-func (k *KeptFiles) Take(ctx context.Context, box, turn, by string) (executorkeep.BoxLoss, error) {
+func (k *KeptFiles) Take(ctx context.Context, kept KeptBox, by, handed string) (executorkeep.BoxLoss, error) {
+	box := kept.Box
 	if err := checkBoxID(box); err != nil {
 		return "", err
 	}
@@ -152,11 +160,11 @@ func (k *KeptFiles) Take(ctx context.Context, box, turn, by string) (executorkee
 			return nil
 		case err != nil:
 			return err
-		case r.Turn != turn || !r.WaitsFor(by):
+		case r.Turn != kept.Turn || !r.WaitsFor(by) || r.newer() || r.Handed != kept.Handed || r.Cut != kept.Cut:
 			lost = cmp.Or(r.Gone, executorkeep.BoxTaken)
 			return nil
 		}
-		r.TakenBy = by
+		r.TakenBy, r.Handed, r.Cut = by, handed, r.Cut+1
 		return k.write(ctx, dir, r)
 	})
 	switch {
@@ -168,30 +176,96 @@ func (k *KeptFiles) Take(ctx context.Context, box, turn, by string) (executorkee
 	return lost, nil
 }
 
+// Return writes back over read's record where it is still as read: see [KeptBoxes].
+func (k *KeptFiles) Return(ctx context.Context, read, back KeptBox) error {
+	if err := checkBoxID(read.Box); err != nil {
+		return err
+	}
+	return k.locked(ctx, func(dir *os.Root) error {
+		switch r, err := readKept(dir, read.Box); {
+		case err != nil:
+			return err
+		case !r.asRead(read):
+			return fmt.Errorf("%w: box %s", errNotTaken, read.Box)
+		}
+		return k.write(ctx, dir, back)
+	})
+}
+
+// Change rewrites the record of box, which by took: see [KeptBoxes].
+func (k *KeptFiles) Change(ctx context.Context, read KeptBox, change func(*KeptBox)) error {
+	if err := checkBoxID(read.Box); err != nil {
+		return err
+	}
+	return k.locked(ctx, func(dir *os.Root) error {
+		r, err := readKept(dir, read.Box)
+		if errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("%w: box %s", errNotTaken, read.Box)
+		}
+		if err != nil {
+			return err
+		}
+		r, landed, err := r.changedFrom(read, change)
+		if err != nil || landed {
+			return err
+		}
+		return k.write(ctx, dir, r)
+	})
+}
+
+// unreadRecords is a list short of the records of boxes, which are there and did not read.
+type unreadRecords struct {
+	boxes []string
+	err   error
+}
+
+func (u *unreadRecords) Error() string { return u.err.Error() }
+func (u *unreadRecords) Unwrap() error { return u.err }
+
+// unreadOf is err, of a list, where the record it is short of may be box's.
+func unreadOf(err error, box string) error {
+	if short, ok := errors.AsType[*unreadRecords](err); ok && !slices.Contains(short.boxes, box) {
+		return nil
+	}
+	return err
+}
+
 // List implements [KeptBoxes]. A record that cannot be read fails it, since its
-// box may be kept: no sweep reclaims on an answer short of one. A file that
+// box may be kept: no sweep reclaims on an answer short of one. The others are answered
+// with the error, or one bad file would end every launch of the node. A file that
 // holds no record names no kept box, and is left out for [KeptFiles.Tidy]:
 // failing on it would stop every eviction of this host for as long as it lay
 // there.
+//
+// ANOTHER ENGINE'S ARE LEFT OUT ([EngineID]): whether its conversation goes on is
+// in records this one cannot read, and a box nothing here names is deleted.
 func (k *KeptFiles) List(context.Context) ([]KeptBox, error) {
+	engine, err := k.engine.id()
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: reading this host's kept boxes: %w", err)
+	}
 	var out []KeptBox
-	err := k.each(func(dir *os.Root, name string) error {
+	var short unreadRecords
+	err = k.each(func(dir *os.Root, name string) error {
 		id, ok := strings.CutSuffix(name, keptExt)
 		if !ok {
 			return nil
 		}
-		r, err := readKept(dir, id)
+		r, readErr := readKept(dir, id)
 		switch {
-		case absent(err), errors.Is(err, errNotKeptRecord): // forgotten since the listing, or none
-		case err != nil:
-			return err
-		default:
+		case absent(readErr), errors.Is(readErr, errNotKeptRecord): // forgotten since the listing, or none
+		case readErr != nil:
+			short.boxes, short.err = append(short.boxes, id), errors.Join(short.err, fmt.Errorf("the record %s: %w", name, readErr))
+		case r.Engine == engine:
 			out = append(out, r)
 		}
 		return nil
 	})
+	if err == nil && short.err != nil {
+		err = &short
+	}
 	if err != nil {
-		return nil, fmt.Errorf("sandbox: reading this host's kept boxes under %s: %w", k.dir, err)
+		return out, fmt.Errorf("sandbox: reading this host's kept boxes under %s: %w", k.dir, err)
 	}
 	return out, nil
 }
@@ -376,6 +450,7 @@ func readKept(dir *os.Root, id string) (KeptBox, error) {
 // write writes r's record whole, over any of the same box, and makes it durable
 // ([KeptFiles.settle]).
 func (k *KeptFiles) write(ctx context.Context, dir *os.Root, r KeptBox) error {
+	r.Version = keptRecordVersion
 	raw, err := json.Marshal(r)
 	if err != nil {
 		return err

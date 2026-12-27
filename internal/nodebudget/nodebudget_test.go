@@ -8,9 +8,11 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
+	modulehost "github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
@@ -137,6 +139,55 @@ func TestANodeHostingBoxesKeepsOneStoreRebuildAtTheBound(t *testing.T) {
 		!strings.Contains(strings.Join(strings.Fields(string(raw)), " "), want) {
 		t.Errorf("docs/guides/deployment.md does not say %q of a rebuild's memory, its base, 64 MiB, eleven "+
 			"times its store and its main stack", want)
+	}
+}
+
+// A NODE COUNTS THE PROCESS ITS ENGINE RUNS BELOW, outside the engine's own memory,
+// and none for an engine on its own: its boxes give it up, not the engine's runtime,
+// whose limit would otherwise promise the heap what the parent holds.
+//
+// Mutations, each red: keep no line for it; keep it on an engine on its own; leave it
+// out of Outside, or of Kept.
+func TestANodeCountsTheProcessItsEngineRunsBelow(t *testing.T) {
+	t.Parallel()
+	const memory = int64(8) << 30
+	n := seatsNode(4, "claude-code")
+	alone := n.Of(memory, 0)
+	n.Parent = true
+	beside := n.Of(memory, 0)
+	if alone.Parent != 0 || beside.Parent != engineparent.Memory {
+		t.Errorf("the parent's line is %d on its own and %d beside one, want 0 and %d", alone.Parent, beside.Parent,
+			engineparent.Memory)
+	}
+	if beside.Boxes != alone.Boxes-beside.Parent || beside.Outside() != alone.Outside() || beside.Kept() != alone.Kept() {
+		t.Errorf("beside a parent the boxes keep %d of %d, with %d and then %d held outside the runtime; want the "+
+			"parent's %d to come out of the boxes'", beside.Boxes, alone.Boxes, alone.Outside(), beside.Outside(),
+			beside.Parent)
+	}
+}
+
+// A NODE THAT RUNS MODULES' PROGRAMS COUNTS THE PROCESSES THEY RUN IN, outside the
+// engine's own memory, and every other counts none: its boxes give the line up, not
+// the engine's runtime, whose limit would otherwise promise the heap what the
+// programs hold.
+//
+// Mutations, each red: keep no line for them; keep it on a node that runs none; leave
+// it out of Outside, or of Kept.
+func TestANodeCountsItsModulesPrograms(t *testing.T) {
+	t.Parallel()
+	const memory = int64(8) << 30
+	n := seatsNode(4, "claude-code")
+	without := n.Of(memory, 0)
+	n.Programs = true
+	with := n.Of(memory, 0)
+	if want := modulehost.MemoryOf(memory); without.Programs != 0 || with.Programs != want {
+		t.Errorf("the programs' line is %d on a node that runs none and %d on one that does, want 0 and %d",
+			without.Programs, with.Programs, want)
+	}
+	if with.Boxes != without.Boxes-with.Programs || with.Outside() != without.Outside() || with.Kept() != without.Kept() {
+		t.Errorf("beside programs the boxes keep %d of %d, with %d and then %d held outside the runtime; want the "+
+			"programs' %d to come out of the boxes'", with.Boxes, without.Boxes, without.Outside(), with.Outside(),
+			with.Programs)
 	}
 }
 
@@ -769,11 +820,15 @@ func TestTheReferenceStatesTheLinesANodeKeeps(t *testing.T) {
 	// left of ingress's once what people add beside seats is taken out.
 	reads := seatless.Of(memory, 0).Runtime - poolless.Of(memory, 0).Runtime
 	seatReads := reads - (with.Runtime - unread.Of(memory, 0).Runtime)
+	programs := fmt.Sprintf("one part in %d of the memory, from %s to %s", 6<<30/modulehost.MemoryOf(6<<30),
+		mib(modulehost.MemoryOf(0)), mib(modulehost.MemoryOf(memory)))
 	for term, want := range map[string]string{
 		"Executor's pools":     mib(with.Runtime) + " with seats and " + mib(seatless.Of(memory, 0).Runtime) + " without",
 		"Answers in flight":    mib(with.Answers),
 		"Stores' rebuilds":     mib(with.Rebuild),
 		"Engine's share":       mib(with.Serving),
+		"Parent process":       mib(engineparent.Memory),
+		"Modules' programs":    programs,
 		"Transcript reads":     mib(reads) + " of the line serving ingress, " + mib(seatReads) + " without",
 		"Turn's reads":         tenth(busier.Of(memory, 0).Runtime-with.Runtime) + " of the line",
 		"Further reading":      mib(readingStep()) + " of the line",

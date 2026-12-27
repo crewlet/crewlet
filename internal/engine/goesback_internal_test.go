@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat"
 )
 
@@ -23,7 +24,8 @@ import (
 // or work nobody tries again for work that goes on.
 //
 // Mutations, each red: say it of a turn that did not break; leave out the person's
-// stop; leave out [turn.Abandon]; leave out the last delivery, or judge it by the
+// stop; leave out [turn.Abandon]; leave out a wait for the box, which spends no
+// delivery; leave out the last delivery, or judge it by the
 // smallest count of the delivery instead of the turn's own messages.
 func TestAMessageGoesBackWhereTheDispatcherHandsItBack(t *testing.T) {
 	t.Parallel()
@@ -35,16 +37,17 @@ func TestAMessageGoesBackWhereTheDispatcherHandsItBack(t *testing.T) {
 		want       queue.Outcome
 		back       bool
 	}{
-		"it decided":                 {left: 7, done: 7, want: queue.OutcomeAck},
-		"a person stopped it":        {err: fmt.Errorf("runner: %w", turn.ErrStoppedByPerson), left: 7, done: 7, want: queue.OutcomeAck},
-		"it panicked":                {err: &turn.PanicError{Value: "boom"}, left: 7, done: 7, want: queue.OutcomeAck},
-		"a retry would be refused":   {err: fmt.Errorf("runner: %w", turn.ErrPermanent), left: 7, done: 7, want: queue.OutcomeAck},
-		"it had acted":               {res: turn.Result{Acted: true}, err: broke, left: 7, done: 7, want: queue.OutcomeAck},
-		"it broke":                   {err: broke, left: 7, done: 7, want: queue.OutcomeNak, back: true},
-		"its seat moved":             {err: fmt.Errorf("runner: %w", seat.ErrSeatMoved), left: 7, done: 7, want: queue.OutcomeDefer, back: true},
-		"its node drained":           {err: fmt.Errorf("runner: %w", node.ErrDraining), left: 7, done: 7, want: queue.OutcomeDefer, back: true},
-		"on its last delivery":       {err: broke, done: 7, want: queue.OutcomeNak},
-		"beside one already settled": {err: broke, left: 7, want: queue.OutcomeNak, back: true},
+		"it decided":                          {left: 7, done: 7, want: queue.OutcomeAck},
+		"a person stopped it":                 {err: fmt.Errorf("runner: %w", turn.ErrStoppedByPerson), left: 7, done: 7, want: queue.OutcomeAck},
+		"it panicked":                         {err: &turn.PanicError{Value: "boom"}, left: 7, done: 7, want: queue.OutcomeAck},
+		"a retry would be refused":            {err: fmt.Errorf("runner: %w", turn.ErrPermanent), left: 7, done: 7, want: queue.OutcomeAck},
+		"it had acted":                        {res: turn.Result{Acted: true}, err: broke, left: 7, done: 7, want: queue.OutcomeAck},
+		"it broke":                            {err: broke, left: 7, done: 7, want: queue.OutcomeNak, back: true},
+		"its seat moved":                      {err: fmt.Errorf("runner: %w", seat.ErrSeatMoved), left: 7, done: 7, want: queue.OutcomeDefer, back: true},
+		"its node drained":                    {err: fmt.Errorf("runner: %w", node.ErrDraining), left: 7, done: 7, want: queue.OutcomeDefer, back: true},
+		"on its last delivery":                {err: broke, done: 7, want: queue.OutcomeNak},
+		"beside one already settled":          {err: broke, left: 7, want: queue.OutcomeNak, back: true},
+		"its box waits, on its last delivery": {err: errSealedAway, done: 7, want: queue.OutcomeAside, back: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -57,6 +60,9 @@ func TestAMessageGoesBackWhereTheDispatcherHandsItBack(t *testing.T) {
 			d := &Dispatcher{Ledgered: inbox.Ledgered, Completions: ledgerstore.NewMemoryCompletions(),
 				Conditions: func(string) inbox.Conditions {
 					return inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true}
+				},
+				SealedWaits: func(string, string, []*events.Event, error) besideAnswer {
+					return besideAnswer{Key: sandbox.SealedKey("chat:C2"), Rule: ruleSealed}
 				},
 				Turn: func(ctx context.Context, req Request) (turn.Result, error) {
 					if len(req.Events) != 1 || req.Events[0].ID != asked.ID {

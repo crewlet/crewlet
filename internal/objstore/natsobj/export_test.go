@@ -73,6 +73,9 @@ func PieceBound(want int) int                 { return pieceBound(want) }
 // case can make them wait their turn.
 func SetWindow(b *Backend, w *jsapi.Window) { b.window = w }
 
+// OwnTerm is how long a read's consumer is waited for before b asks for another.
+func OwnTerm(b *Backend) time.Duration { return b.timing.OwnTerm }
+
 // HeldCap is how long b's transfers across a metered link may hear nothing
 // while it moves ([Backend.heldCap]).
 func HeldCap(b *Backend) time.Duration { return b.heldCap() }

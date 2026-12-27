@@ -12,13 +12,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/google/uuid"
-
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -95,15 +94,53 @@ func (e *ErrTaken) Error() string {
 // [Creation.PersonID] is [CreatedPersonID] of the operation key, so a create
 // reaching somebody who exists is [ErrOperationReused], never a rewrite.
 func (w *Writer) Create(ctx context.Context, in Creation) (Created, error) {
-	if err := w.mayAdminister(OpEnrol); err != nil {
+	sealed, link, err := w.SealCreation(ctx, in)
+	if err != nil {
 		return Created{}, err
 	}
+	done, err := w.CreateSealed(ctx, sealed)
+	return done.With(link), err
+}
+
+// SealedCreation is a create as its record is formed from it: plain values, with
+// no address, name or link secret in the clear, so another node's rows can decide
+// it ([Writer.CreateSealed]).
+type SealedCreation struct {
+	PersonID string
+	Kind     iam.Kind
+	Stage    iam.Stage
+
+	NameSealed  string
+	EmailSealed string
+	EmailBlind  string
+
+	Login  string
+	Seat   string
+	Grants []iam.Grant
+
+	// Link is the first password link's credential, nil for a service account.
+	Link *Credential
+
+	OpID   string
+	Reason string
+}
+
+// SealCreation is everything of a create that takes the company's keys and none
+// of its rows, and the link whose secret only this caller learns ([Writer.Create]
+// is it and [Writer.CreateSealed]).
+func (w *Writer) SealCreation(ctx context.Context, in Creation) (
+	SealedCreation, *PasswordLink, error) {
+
+	none := SealedCreation{}
+	if err := w.mayAdminister(OpEnrol); err != nil {
+		return none, nil, err
+	}
 	if err := in.validate(w.Fleet); err != nil {
-		return Created{}, err
+		return none, nil, err
 	}
 	// The writer's own authority reads nothing, so it is asked first.
 	if err := w.MayConfer(nil, in.Grants); err != nil {
-		return Created{}, err
+		return none, nil, err
 	}
 	// THE SEAT BEFORE THE BLIND: the blind may MINT the company's key, and a
 	// refused create must refuse with the seat's remedy, having minted nothing.
@@ -113,52 +150,99 @@ func (w *Writer) Create(ctx context.Context, in Creation) (Created, error) {
 	)
 	if in.Seat != "" {
 		if seat, err = w.humanSeat(ctx, in.Seat); err != nil {
-			return Created{}, err
+			return none, nil, err
 		}
 	}
 	blinder, blind, err := w.enrolmentBlind(ctx, in.Email)
 	if err != nil {
-		return Created{}, err
+		return none, nil, err
 	}
-	var (
-		link        *PasswordLink
-		credentials []Credential
-	)
+	sealed := SealedCreation{
+		PersonID: in.PersonID, Kind: in.Kind, Stage: in.Stage, EmailBlind: blind,
+		Login: in.Login, Seat: seat, Grants: in.Grants, OpID: in.OpID, Reason: in.Reason,
+	}
+	var link *PasswordLink
 	if in.Kind == iam.KindPerson {
 		// A person always has an address ([Creation.validate]), so its blinder
 		// derives the link.
-		if link, err = firstPasswordLink(blinder, in.PersonID,
-			in.LinkExpiresAt); err != nil {
-			return Created{}, err
+		if link, err = firstPasswordLink(blinder, in.PersonID, in.LinkExpiresAt); err != nil {
+			return none, nil, err
 		}
-		credentials = []Credential{{
+		sealed.Link = &Credential{
 			V: DocumentVersion, ID: link.Credential, Method: MethodReset,
 			Verifier:  credential.ResetVerifier(link.Credential, link.Secret),
 			ExpiresAt: link.ExpiresAt,
-		}}
-	}
-	var limit *int
-	if in.Kind == iam.KindPerson {
-		if limit, err = w.limitOfPeople(ctx); err != nil {
-			return Created{}, err
 		}
 	}
-	result, err := w.enrol(ctx, enrolment{
+	if sealed.NameSealed, sealed.EmailSealed, err = w.sealPerson(in.PersonID,
+		in.Name, in.Email); err != nil {
+		return none, nil, err
+	}
+	return sealed, link, nil
+}
+
+// CreatedSealed is what a sealed create came to.
+type CreatedSealed struct {
+	statelog.Result
+
+	// LinkExpiresAt is when the first password link stops opening, zero where
+	// there is no link to show: [Created.Link] is nil then.
+	LinkExpiresAt fleettime.Deadline
+
+	// LinkClosed is [Created.LinkClosed].
+	LinkClosed bool
+}
+
+// With is the create's answer to whoever sealed it, who alone holds link.
+func (c CreatedSealed) With(link *PasswordLink) Created {
+	created := Created{Result: c.Result, LinkClosed: c.LinkClosed}
+	if link != nil && !c.LinkExpiresAt.IsZero() {
+		shown := *link
+		shown.ExpiresAt = c.LinkExpiresAt
+		created.Link = &shown
+	}
+	return created
+}
+
+// CreateSealed decides a sealed create on the rows and publishes its record. WHAT
+// THE WRITER MAY GIVE IS ASKED AGAIN: another node may have sealed it, for a party
+// its own rows let.
+func (w *Writer) CreateSealed(ctx context.Context, in SealedCreation) (CreatedSealed, error) {
+	if err := w.mayAdminister(OpEnrol); err != nil {
+		return CreatedSealed{}, err
+	}
+	if err := w.MayConfer(nil, in.Grants); err != nil {
+		return CreatedSealed{}, err
+	}
+	var (
+		credentials []Credential
+		limit       *int
+		err         error
+	)
+	if in.Link != nil {
+		credentials = []Credential{*in.Link}
+	}
+	if in.Kind == iam.KindPerson {
+		if limit, err = w.limitOfPeople(ctx); err != nil {
+			return CreatedSealed{}, err
+		}
+	}
+	result, _, err := w.enrol(ctx, enrolment{
 		personID: in.PersonID, kind: in.Kind, stage: in.Stage,
-		name: in.Name, email: in.Email, blind: blind,
-		login: in.Login, seat: seat,
+		nameSealed: in.NameSealed, emailSealed: in.EmailSealed, blind: in.EmailBlind,
+		login: in.Login, seat: in.Seat,
 		credentials: credentials, grants: in.Grants,
 		opID: in.OpID, reason: in.Reason, peopleLimit: limit,
 	})
 	switch {
-	case err != nil || result.Outcome == statelog.OutcomeUnknown || link == nil:
+	case err != nil || result.Outcome == statelog.OutcomeUnknown || in.Link == nil:
 		// No link beside an outcome nobody can confirm: it may open no person,
 		// and the same key's retry derives it again.
-		return Created{Result: result}, err
+		return CreatedSealed{Result: result}, err
 	case result.Collapsed:
-		return w.firstLinkAs(ctx, result, in.PersonID, *link)
+		return w.firstLinkAs(ctx, result, in.PersonID, *in.Link)
 	}
-	return Created{Result: result, Link: link}, nil
+	return CreatedSealed{Result: result, LinkExpiresAt: in.Link.ExpiresAt}, nil
 }
 
 // firstPasswordLink is the first password link a created person's record
@@ -179,7 +263,7 @@ func firstPasswordLink(blinder *Blinder, personID string,
 
 // firstLinkAs reads back the first password link after the ledger answered a
 // create's retry ([statelog.Result.Collapsed]): the decide never ran, so the
-// rows are asked with the spend path's predicate ([ResetRow.Opens]):
+// rows are asked what the spend path asks ([ResetRow.Opens]), by the verifier:
 //
 //   - it opens: the link with its stored expiry;
 //   - it no longer does (spent, revoked, ended, aged out, person removed):
@@ -187,38 +271,71 @@ func firstPasswordLink(blinder *Blinder, personID string,
 //   - this node has not applied the create: [NotReadBack]. Applied with no row
 //     is the removal arm, since only a removal deletes the row.
 func (w *Writer) firstLinkAs(ctx context.Context, result statelog.Result,
-	personID string, link PasswordLink) (Created, error) {
+	personID string, link Credential) (CreatedSealed, error) {
 
+	person, counters, found, err := w.personNow(ctx, personID)
+	row := ResetOf(person, link.ID, counters)
+	switch {
+	case err != nil:
+		return CreatedSealed{Result: result}, err
+	case !found && result.Outcome != statelog.OutcomeApplied:
+		return CreatedSealed{Result: result}, &NotReadBack{Result: result}
+	case found && row.stands(w.Fleet) && row.Verifier == link.Verifier:
+		return CreatedSealed{Result: result, LinkExpiresAt: row.ExpiresAt}, nil
+	}
+	return CreatedSealed{Result: result, LinkClosed: true}, nil
+}
+
+// personNow reads a person and their counters outside a decide, false for no row.
+func (w *Writer) personNow(ctx context.Context, personID string) (Person, Counters, bool, error) {
 	var (
-		found bool
-		row   ResetRow
+		person   Person
+		counters Counters
+		found    bool
 	)
 	err := w.db.Read(ctx, func(tx *sql.Tx) error {
-		person, err := heldPerson(ctx, tx, personID)
-		switch {
+		found = false
+		var err error
+		switch person, err = heldPerson(ctx, tx, personID); {
 		case errors.Is(err, ErrNotFound):
 			return nil
 		case err != nil:
 			return err
 		}
 		found = true
-		counters, err := countersOf(ctx, tx, personID)
-		if err != nil {
-			return err
-		}
-		row = ResetOf(person, link.Credential, counters)
-		return nil
+		counters, err = countersOf(ctx, tx, personID)
+		return err
 	})
-	switch {
-	case err != nil:
-		return Created{Result: result}, err
-	case !found && result.Outcome != statelog.OutcomeApplied:
-		return Created{Result: result}, &NotReadBack{Result: result}
-	case found && row.Opens(link.Secret, w.Fleet):
-		link.ExpiresAt = row.ExpiresAt
-		return Created{Result: result, Link: &link}, nil
+	return person, counters, found, err
+}
+
+// landedAs reads back the credential a write added, after the ledger answered a repeat
+// of it ([statelog.Result.Collapsed]), by its id and its verifier, since only who holds
+// the value has both. One that stands is the write's whole answer. One that doesn't any
+// more, or is gone, is [ErrEndedSince]; what this node can't say of it, [ErrCollapsed].
+func (w *Writer) landedAs(ctx context.Context, result statelog.Result, personID string,
+	made Credential) (Credential, error) {
+
+	person, counters, _, err := w.personNow(ctx, personID)
+	if err != nil {
+		return Credential{}, fmt.Errorf("%w: %w", ErrCollapsed, err)
 	}
-	return Created{Result: result, LinkClosed: true}, nil
+	for _, c := range person.Credentials {
+		if c.ID != made.ID {
+			continue
+		}
+		if c.Method != made.Method || c.Verifier != made.Verifier {
+			return Credential{}, ErrCollapsed
+		}
+		if _, over := lapsedAt(c, w.Fleet, counters); over {
+			return Credential{}, ErrEndedSince
+		}
+		return c, nil
+	}
+	if result.Outcome != statelog.OutcomeApplied {
+		return Credential{}, ErrCollapsed // the record may not be in these rows yet
+	}
+	return Credential{}, ErrEndedSince
 }
 
 // Creation is what an administrator's create needs.
@@ -340,16 +457,16 @@ func (in Creation) validate(fleet fleettime.Clock) error {
 // invitation. Only a PERSON holds the seat against it: an older open
 // invitation on the same seat must not deadlock both. A retry answered from
 // the ledger is refused as a link already used ([Writer.enrol]).
-func (w *Writer) Redeem(ctx context.Context, in Redemption) (statelog.Result, error) {
+func (w *Writer) Redeem(ctx context.Context, in Redemption) (Redeemed, error) {
 	if err := w.mayAdminister(OpEnrol); err != nil {
-		return statelog.Result{}, err
+		return Redeemed{}, err
 	}
 	if err := in.validate(); err != nil {
-		return statelog.Result{}, err
+		return Redeemed{}, err
 	}
 	_, blind, err := w.enrolmentBlind(ctx, in.Email)
 	if err != nil {
-		return statelog.Result{}, err
+		return Redeemed{}, err
 	}
 	seat, err := w.humanSeat(ctx, in.Seat)
 	switch {
@@ -357,15 +474,15 @@ func (w *Writer) Redeem(ctx context.Context, in Redemption) (statelog.Result, er
 		// The seat was checked against a company at issue, so a node running
 		// none has not applied it yet. Never "create a company first": that is
 		// advice to an administrator.
-		return statelog.Result{}, fmt.Errorf("%w: this invitation is for "+
+		return Redeemed{}, fmt.Errorf("%w: this invitation is for "+
 			"seat %q, and this node has no company yet. Try again shortly "+
 			"(%v)", statelog.ErrUnavailable, in.Seat, err)
 	case errors.Is(err, statelog.ErrUnavailable):
-		return statelog.Result{}, err
+		return Redeemed{}, err
 	case err != nil:
 		// The link's refusal alone: wrapping the seat check's error would tell
 		// the invitee they sent a bad request.
-		return statelog.Result{}, forbidden("this invitation is for a "+
+		return Redeemed{}, forbidden("this invitation is for a "+
 			"seat that's no longer available").about("invitation %s: %v",
 			in.Invitation, err)
 	}
@@ -373,14 +490,28 @@ func (w *Writer) Redeem(ctx context.Context, in Redemption) (statelog.Result, er
 	if in.Issuer == "" {
 		credentials = []Credential{in.Password}
 	}
-	return w.enrol(ctx, enrolment{
+	sealedName, sealedEmail, err := w.sealPerson(in.PersonID, in.Name, in.Email)
+	if err != nil {
+		return Redeemed{}, err
+	}
+	result, at, err := w.enrol(ctx, enrolment{
 		personID: in.PersonID, kind: iam.KindPerson, stage: in.Stage,
-		name: in.Name, email: in.Email, blind: blind,
+		nameSealed: sealedName, emailSealed: sealedEmail, blind: blind,
 		login: in.Login, seat: seat, issuer: in.Issuer,
 		credentials: credentials, grants: in.Grants,
 		invitation: in.Invitation, invitationSecret: in.InvitationSecret,
 		opID: in.OpID, reason: in.Reason,
 	})
+	return Redeemed{Result: result, At: at}, err
+}
+
+// Redeemed is what a redemption answers.
+type Redeemed struct {
+	statelog.Result
+
+	// At is the counters its record was decided at: where an issuer's word
+	// that redeemed it stands ([SessionProof.VouchedAt]).
+	At Counters
 }
 
 // Redemption is what redeeming an invitation needs.
@@ -400,9 +531,10 @@ type Redemption struct {
 	// Login is the one the invitee chose: dotted, a person's grammar.
 	Login string
 
-	// Password is the ONE credential a redemption carries: the chosen password
-	// as an argon2id verifier ([MethodPassword]). Nothing the invitee presented
-	// could vouch for any other. Empty for a redemption through the issuer.
+	// Password is the ONE credential a redemption carries: the chosen
+	// password's digest, sealed as this person's and this credential's
+	// ([MethodPassword]). Nothing the invitee presented could vouch for any
+	// other. Empty for a redemption through the issuer.
 	Password Credential
 
 	// Issuer is the issuer link a redemption through the issuer enrols the
@@ -456,10 +588,10 @@ func (in Redemption) validate() error {
 		return fmt.Errorf("%w: a redemption through the issuer carries no "+
 			"password", ErrInvalid)
 	case in.Issuer == "" && (in.Password.Method != MethodPassword ||
-		in.Password.ID == "" || in.Password.Verifier == ""):
+		in.Password.ID == "" || !secrets.IsEnvelope(in.Password.Verifier)):
 		return fmt.Errorf("%w: a redemption carries the password the invitee "+
-			"chose, as a %s credential with an id and a verifier, and nothing "+
-			"else", ErrInvalid, MethodPassword)
+			"chose, as a %s credential with an id and a sealed digest, and "+
+			"nothing else", ErrInvalid, MethodPassword)
 	}
 	return validateEnrolment(enrolment{
 		personID: in.PersonID, kind: iam.KindPerson, stage: in.Stage,
@@ -474,7 +606,9 @@ type enrolment struct {
 	personID         string
 	kind             iam.Kind
 	stage            iam.Stage
-	name, email      string
+	name, email      string // in the clear, for [validateEnrolment] alone
+	nameSealed       string
+	emailSealed      string
 	blind            string
 	login, seat      string
 	issuer           string
@@ -513,6 +647,19 @@ func (w *Writer) enrolmentBlind(ctx context.Context, email string) (
 	return blinder, blind, nil
 }
 
+// sealPerson is a person's name and address sealed as theirs, the address empty
+// where they have none. A machine has no mailbox, but its name (`Release
+// pipeline, raised by Dana`) can name a person, and a removal erases it.
+func (w *Writer) sealPerson(personID, name, email string) (
+	sealedName, sealedEmail string, err error) {
+
+	if sealedName, err = w.sealer.Seal(personID, FieldName, name); err != nil || email == "" {
+		return sealedName, "", err
+	}
+	sealedEmail, err = w.sealer.Seal(personID, FieldEmail, email)
+	return sealedName, sealedEmail, err
+}
+
 // enrol publishes one enrolment: the decide both verbs share, and the one
 // place an [OpEnrol] record is formed.
 //
@@ -520,23 +667,10 @@ func (w *Writer) enrolmentBlind(ctx context.Context, email string) (
 // more than once, including the COUNTERS a credential is stamped with
 // ([stampIssued]): a first link is ended by any move of its person's epoch or
 // the session generation after its issue ([Credential.EndedBy]), so stamped
-// zero it would end at the first company-wide invalidation. Sealing stays
-// outside: it reads no snapshot and would draw a fresh nonce on every run.
-func (w *Writer) enrol(ctx context.Context, e enrolment) (statelog.Result, error) {
-	// SEALED ONCE, before the decide. A machine has no mailbox, but its name
-	// (`Release pipeline, raised by Dana`) can name a person, and a removal
-	// erases it.
-	sealedName, err := w.sealer.Seal(e.personID, FieldName, e.name)
-	if err != nil {
-		return statelog.Result{}, err
-	}
-	var sealedEmail string
-	if e.email != "" {
-		if sealedEmail, err = w.sealer.Seal(e.personID, FieldEmail,
-			e.email); err != nil {
-			return statelog.Result{}, err
-		}
-	}
+// zero it would end at the first company-wide invalidation. Sealing is the
+// caller's ([Writer.sealPerson]): it reads no snapshot, and inside the decide it
+// would draw a fresh nonce on every run.
+func (w *Writer) enrol(ctx context.Context, e enrolment) (statelog.Result, Counters, error) {
 	// THE SCOPE: the new person's bucket, every leaver whose tombstone the
 	// seat's bind stamps, and for a redemption its invitation's address bucket.
 	scopeOf := func(ctx context.Context, tx *sql.Tx) (_ ScopeSet, err error) {
@@ -559,6 +693,8 @@ func (w *Writer) enrol(ctx context.Context, e enrolment) (statelog.Result, error
 	// invitation's issuer for a redemption ([Writer.redeemable]), never the
 	// redeemer.
 	decidedBy, decidedVia := w.Actor, w.OperatorID
+	// THE LAST RUN'S COUNTERS, which the landed record was decided at.
+	var at Counters
 	decide := func(tx *sql.Tx) (_ []byte, err error) {
 		if err = wholeDirectory(ctx, tx); err != nil {
 			return nil, err
@@ -609,16 +745,15 @@ func (w *Writer) enrol(ctx context.Context, e enrolment) (statelog.Result, error
 				}
 			}
 		}
-		counters, err := countersOf(ctx, tx, e.personID)
-		if err != nil {
+		if at, err = countersOf(ctx, tx, e.personID); err != nil {
 			return nil, err
 		}
 		return EncodeEnrolled(Enrolled{
 			V: DocumentVersion,
 			Person: Person{
 				V: DocumentVersion, Kind: e.kind, Stage: e.stage,
-				NameSealed: sealedName, EmailSealed: sealedEmail,
-				Credentials: stampIssued(nil, e.credentials, counters),
+				NameSealed: e.nameSealed, EmailSealed: e.emailSealed,
+				Credentials: stampIssued(nil, e.credentials, at),
 				Grants:      e.grants,
 			},
 			Holds: Identifiers{EmailBlind: e.blind, Login: e.login,
@@ -635,7 +770,7 @@ func (w *Writer) enrol(ctx context.Context, e enrolment) (statelog.Result, error
 		// session for whoever holds the link, past any second factor enrolled
 		// since. This call's own ambiguous append is refused too, truly: the
 		// person is enrolled.
-		return statelog.Result{}, e.alreadyEnrolled()
+		return statelog.Result{}, Counters{}, e.alreadyEnrolled()
 	}
 	// An enrolment conferring anything is a grant change from nothing,
 	// announced by whoever decided it.
@@ -645,7 +780,7 @@ func (w *Writer) enrol(ctx context.Context, e enrolment) (statelog.Result, error
 			OperatorID: decidedVia, Version: result.Position.Packed(),
 		})
 	}
-	return result, err
+	return result, at, err
 }
 
 // createsNobodyTwice refuses a create of a person who already exists: the
@@ -796,7 +931,7 @@ func (w *Writer) redeemable(ctx context.Context, tx *sql.Tx,
 	if invitation.FirstPerson {
 		// ASKED AGAIN AT THE REDEMPTION, not only at the issue: a person
 		// enrolled meanwhile spends a first-person invitation unredeemed.
-		if err = claimedBefore(ctx, tx, InviteMint{Unclaimed: true}); err != nil {
+		if err = claimedBefore(ctx, tx, true); err != nil {
 			return "", forbidden("this invitation was for the company's first "+
 				"person, and somebody has joined").about("invitation %s", e.invitation)
 		}
@@ -885,32 +1020,44 @@ var ErrNotFindable = errors.New("missing an email or login")
 func (w *Writer) SetIdentity(ctx context.Context, in IdentityEdit) (
 	statelog.Result, error) {
 
+	placed, err := w.PlaceIdentity(ctx, in)
+	if err != nil {
+		return statelog.Result{}, err
+	}
+	return w.SetPlacedIdentity(ctx, placed)
+}
+
+// PlaceIdentity is in with its seat by the handle the organisation running here has
+// for it (in memory), refusing one that isn't a human seat of it.
+func (w *Writer) PlaceIdentity(ctx context.Context, in IdentityEdit) (IdentityEdit, error) {
+	if err := w.mayAdminister(OpIdentity); err != nil {
+		return IdentityEdit{}, err
+	}
+	if err := in.validate(); err != nil {
+		return IdentityEdit{}, err
+	}
+	if in.Seat == nil || *in.Seat == "" {
+		return in, nil
+	}
+	handle, err := w.humanSeat(ctx, *in.Seat)
+	if err != nil {
+		return IdentityEdit{}, err
+	}
+	in.Seat = &handle
+	return in, nil
+}
+
+// SetPlacedIdentity records a change [Writer.PlaceIdentity] answered, here or on
+// another node: ITS SEAT IS TAKEN AS STATED, since the organisation running here may
+// be a revision behind the one it was chosen from.
+func (w *Writer) SetPlacedIdentity(ctx context.Context, in IdentityEdit) (statelog.Result, error) {
 	if err := w.mayAdminister(OpIdentity); err != nil {
 		return statelog.Result{}, err
 	}
-	switch {
-	case in.PersonID == "" || in.OpID == "":
-		return statelog.Result{}, errors.New("iamdomain: an identity change " +
-			"needs the person and an operation id")
-	case in.Login != nil && *in.Login == "":
-		// A LOGIN IS NEVER CLEARED: a principal with none is recorded as
-		// nobody, and a `token:<id>` machine would lose its Tier A token.
-		return statelog.Result{}, fmt.Errorf("%w: a login can be "+
-			"changed but not removed", ErrInvalidLogin)
+	if err := in.validate(); err != nil {
+		return statelog.Result{}, err
 	}
-	// The seat is asked of the running organisation (in memory) before the
-	// snapshot, and recorded by its handle.
-	var seat *string
-	if in.Seat != nil {
-		handle := ""
-		if *in.Seat != "" {
-			var err error
-			if handle, err = w.humanSeat(ctx, *in.Seat); err != nil {
-				return statelog.Result{}, err
-			}
-		}
-		seat = &handle
-	}
+	seat := in.Seat
 	// THE SCOPE: the person's bucket, and the leavers of a seat it binds,
 	// whose removal tombstones the bind stamps ([reboundRemovals]).
 	scopeOf := func(ctx context.Context, tx *sql.Tx) (ScopeSet, error) {
@@ -1037,6 +1184,10 @@ type IssuerLinkEdit struct {
 	// empty to remove the one they hold.
 	Issuer string
 
+	// Began is when the person set out to link their account, whose step-up was
+	// asked for then: zero for a change asked for and made in one request.
+	Began fleettime.Started
+
 	// OpID is the record's operation id in the state log's grammar.
 	OpID   string
 	Reason string
@@ -1059,6 +1210,18 @@ type IdentityEdit struct {
 	Reason string
 }
 
+func (e IdentityEdit) validate() error {
+	switch {
+	case e.PersonID == "" || e.OpID == "":
+		return errors.New("iamdomain: an identity change needs the person and an operation id")
+	case e.Login != nil && *e.Login == "":
+		// A LOGIN IS NEVER CLEARED: a principal with none is recorded as
+		// nobody, and a `token:<id>` machine would lose its Tier A token.
+		return fmt.Errorf("%w: a login can be changed but not removed", ErrInvalidLogin)
+	}
+	return nil
+}
+
 // Revoke bumps a person's revocation epoch, ending every session they hold.
 //
 // NO GRANT IS REQUIRED: the fastest response to a stolen cookie must not need
@@ -1068,8 +1231,14 @@ type IdentityEdit struct {
 func (w *Writer) Revoke(ctx context.Context, personID, opID, reason string) (
 	statelog.Result, error) {
 
+	ended, err := w.revoke(ctx, personID, opID, reason)
+	return ended.Result, err
+}
+
+// revoke is [Writer.Revoke] with the epoch it moved the person to.
+func (w *Writer) revoke(ctx context.Context, personID, opID, reason string) (Ended, error) {
 	if personID == "" || opID == "" {
-		return statelog.Result{}, errors.New("iamdomain: a revocation needs " +
+		return Ended{}, errors.New("iamdomain: a revocation needs " +
 			"a person and an operation id")
 	}
 	// FORMED INSIDE THE DECIDE, which may rerun on a fresh snapshot, so the
@@ -1078,11 +1247,11 @@ func (w *Writer) Revoke(ctx context.Context, personID, opID, reason string) (
 	rec, err := w.record(PersonSubject(personID), OpRevoke, personID,
 		PeopleScope(personID), nil, reason)
 	if err != nil {
-		return statelog.Result{}, err
+		return Ended{}, err
 	}
+	var current uint64
 	decide := func(tx *sql.Tx) (err error) {
-		current, err := epochOf(ctx, tx, personID)
-		if err != nil {
+		if current, err = epochOf(ctx, tx, personID); err != nil {
 			return err
 		}
 		rec.Mutation, err = EncodeRevocation(Revocation{
@@ -1092,7 +1261,29 @@ func (w *Writer) Revoke(ctx context.Context, personID, opID, reason string) (
 	}
 	result, err := w.publish(ctx,
 		w.request(ctx, &rec, opID, statelog.PatternArbitrated, decide))
-	return result, err
+	ended := Ended{Result: result, Epoch: current + 1}
+	if result.Collapsed {
+		ended.Epoch = w.standsAt(ctx, current, func(tx *sql.Tx) (uint64, error) { return epochOf(ctx, tx, personID) })
+	}
+	return ended, err
+}
+
+// standsAt is the counter an end asked for again states: what read finds in these
+// rows NOW. The ledger answers a repeat before its decide ([statelog.Result.Collapsed]),
+// so decided comes from a round nothing published, or from none.
+//
+// TRUE WHICHEVER RECORD MOVED IT: what was opened below the counter is over, and
+// what was opened since is not below it. Rows that can't be read leave decided,
+// which is at most what the landed record moved to.
+func (w *Writer) standsAt(ctx context.Context, decided uint64, read func(*sql.Tx) (uint64, error)) uint64 {
+	var now uint64
+	if err := w.db.Read(ctx, func(tx *sql.Tx) (err error) {
+		now, err = read(tx)
+		return err
+	}); err != nil {
+		return decided
+	}
+	return max(now, decided)
 }
 
 // InvalidateAll ends every session in the company at once, and every machine
@@ -1109,11 +1300,17 @@ func (w *Writer) Revoke(ctx context.Context, personID, opID, reason string) (
 func (w *Writer) InvalidateAll(ctx context.Context, opID, reason string) (
 	statelog.Result, error) {
 
+	ended, err := w.invalidateAll(ctx, opID, reason)
+	return ended.Result, err
+}
+
+// invalidateAll is [Writer.InvalidateAll] with the generation it moved to.
+func (w *Writer) invalidateAll(ctx context.Context, opID, reason string) (Ended, error) {
 	if err := w.mayAdminister(OpInvalidate); err != nil {
-		return statelog.Result{}, err
+		return Ended{}, err
 	}
 	if opID == "" {
-		return statelog.Result{}, errors.New("iamdomain: invalidating every " +
+		return Ended{}, errors.New("iamdomain: invalidating every " +
 			"session needs an operation id — without one a retry of the " +
 			"gesture bumps the generation twice, which ends the sessions " +
 			"opened between the two")
@@ -1121,13 +1318,12 @@ func (w *Writer) InvalidateAll(ctx context.Context, opID, reason string) (
 	rec, err := w.record(InvalidationSubject(), OpInvalidate, "", RootScope(),
 		nil, reason)
 	if err != nil {
-		return statelog.Result{}, err
+		return Ended{}, err
 	}
-	var generation uint64
+	var current, generation uint64
 	decide := func(tx *sql.Tx) (err error) {
 		// NEVER BUMPED IS ZERO, so the first bump lands at 1.
-		current, err := generationOf(ctx, tx)
-		if err != nil {
+		if current, err = generationOf(ctx, tx); err != nil {
 			return err
 		}
 		generation = current + 1
@@ -1142,43 +1338,60 @@ func (w *Writer) InvalidateAll(ctx context.Context, opID, reason string) (
 		Generation: generation, By: w.Actor, OperatorID: w.OperatorID,
 		Reason: reason,
 	})
-	return result, err
+	ended := Ended{Result: result, Generation: generation}
+	if result.Collapsed {
+		ended.Generation = w.standsAt(ctx, current, func(tx *sql.Tx) (uint64, error) { return generationOf(ctx, tx) })
+	}
+	return ended, err
 }
 
 // SetStage moves a person between enrolment stages.
 func (w *Writer) SetStage(ctx context.Context, personID string, stage iam.Stage,
 	opID, reason string) (statelog.Result, error) {
 
+	ended, err := w.setStage(ctx, personID, stage, opID, reason)
+	return ended.Result, err
+}
+
+// setStage is [Writer.SetStage] with the epoch a stage that may not act moved
+// the person to, zero for one that may.
+func (w *Writer) setStage(ctx context.Context, personID string, stage iam.Stage,
+	opID, reason string) (Ended, error) {
+
 	if err := w.mayAdminister(OpStatus); err != nil {
-		return statelog.Result{}, err
+		return Ended{}, err
 	}
 	if !stage.Valid() {
-		return statelog.Result{}, fmt.Errorf("%w: %q isn't a stage "+
+		return Ended{}, fmt.Errorf("%w: %q isn't a stage "+
 			"this engine knows",
 			ErrInvalid, stage)
 	}
 	rec, err := w.record(PersonSubject(personID), OpStatus, personID,
 		PeopleScope(personID), nil, reason)
 	if err != nil {
-		return statelog.Result{}, err
+		return Ended{}, err
 	}
+	var current, epoch uint64
 	decide := func(tx *sql.Tx) (err error) {
 		change := StatusChange{V: DocumentVersion, Stage: stage}
 		if !stage.MayAct() {
 			// A STAGE THAT MAY NOT ACT ENDS WHAT THEY HOLD, at the next
 			// epoch — see [StatusChange.Epoch].
-			var current uint64
 			if current, err = epochOf(ctx, tx, personID); err != nil {
 				return err
 			}
 			change.Epoch = current + 1
 		}
+		epoch = change.Epoch
 		rec.Mutation, err = EncodeStatus(change)
 		return err
 	}
 	result, err := w.publish(ctx,
 		w.request(ctx, &rec, opID, statelog.PatternArbitrated, decide))
-	return result, err
+	if result.Collapsed {
+		epoch = w.standsAt(ctx, current, func(tx *sql.Tx) (uint64, error) { return epochOf(ctx, tx, personID) })
+	}
+	return Ended{Result: result, Epoch: epoch}, err
 }
 
 // Remove is the one operation here with no inverse, and it rides the DIRECTORY
@@ -1254,16 +1467,20 @@ func heldIdentifiers(ctx context.Context, tx *sql.Tx, personID string) (
 // OpenSession records one session beginning, and answers the two counters the
 // bearer minted for it has to carry.
 //
-// NO GRANT: signing in is how a person acquires authority. The epoch and the
-// generation are READ HERE, in the snapshot, never stated by the caller: a
-// bearer is over once either moves past what it carries, and a caller's value
-// from another transaction, if stale, makes every new session read as ended.
+// NO GRANT: signing in is how a person acquires authority. What was proved is
+// JUDGED HERE ([SessionProof]), in the snapshot the epoch and the generation are
+// read from, neither ever stated by the caller: a bearer is over once either
+// moves past what it carries, and a caller's value from another transaction, if
+// stale, makes every new session read as ended.
 func (w *Writer) OpenSession(ctx context.Context, in SessionStart) (
 	SessionOpened, error) {
 
 	if in.Lineage == "" || in.Person == "" || in.OpID == "" {
 		return SessionOpened{}, errors.New("iamdomain: opening a session " +
 			"needs a lineage, a person and an operation id")
+	}
+	if err := in.Proof.validate(in.Person); err != nil {
+		return SessionOpened{}, err
 	}
 	rec, err := w.record(SessionSubject(in.Lineage), OpOpen, in.Person,
 		PeopleScope(in.Person), nil, "")
@@ -1273,30 +1490,31 @@ func (w *Writer) OpenSession(ctx context.Context, in SessionStart) (
 	// THE LAST RUN'S COUNTERS, which the landed record carries.
 	var opened SessionOpened
 	decide := func(tx *sql.Tx) (err error) {
-		epoch, err := epochOf(ctx, tx, in.Person)
+		now, err := countersOf(ctx, tx, in.Person)
 		if err != nil {
 			return err
 		}
-		generation, err := generationOf(ctx, tx)
+		link, err := in.Proof.judge(ctx, tx, in.Person, now)
 		if err != nil {
 			return err
 		}
-		opened = SessionOpened{Epoch: epoch, Generation: generation}
+		opened = SessionOpened{Epoch: now.Epoch, Generation: now.Generation, IssuerLink: link}
 		rec.Mutation, err = EncodeSession(Session{
-			V: DocumentVersion, Person: in.Person, Epoch: epoch,
+			V: DocumentVersion, Person: in.Person, Epoch: now.Epoch,
 			AbsoluteExpiresAt: in.AbsoluteExpiresAt,
 			ProvedAt:          in.ProvedAt,
 			EnrolmentOnly:     in.EnrolmentOnly,
 			UserAgent:         clipUserAgent(in.UserAgent),
 			Remote:            in.Remote,
 			IssuerSession:     in.IssuerSession,
+			IssuerCheck:       in.IssuerCheck,
 		})
 		return err
 	}
 	req := w.request(ctx, &rec, in.OpID, statelog.PatternCreate, decide)
 	// The one write here that does not wait for its own row: see
 	// [SessionStart.NoWait].
-	req.NoWait = in.NoWait
+	req.NoWait, req.Session = in.NoWait, in.After
 	result, err := w.publish(ctx, req)
 	if err == nil && result.Collapsed {
 		// A collapsed answer is a copy this call cannot prove its own, so the
@@ -1341,6 +1559,11 @@ type SessionOpened struct {
 	// anything below either is over.
 	Epoch      uint64
 	Generation uint64
+
+	// IssuerLink is the blind of the issuer's account linked to the person in that
+	// snapshot, empty for none: not the bearer's, but what a notice from the issuer
+	// may name the session by.
+	IssuerLink string
 }
 
 // epochOf is one person's revocation epoch, read inside a decide. No row is
@@ -1397,6 +1620,14 @@ type SessionStart struct {
 	AbsoluteExpiresAt fleettime.Deadline
 	OpID              string
 
+	// Proof is what the holder proved, judged where the session is recorded.
+	Proof SessionProof
+
+	// After is what the rows the proof was checked on were current through, where
+	// they were another node's: the judging snapshot holds everything through it.
+	// Zero for a proof checked on this node's own.
+	After statelog.Position
+
 	// ProvedAt is when the holder proved who they are, or zero for a session
 	// opened on no proof ([Session.ProvedAt]). Stamped by the WRITER, like
 	// the absolute deadline beside it.
@@ -1414,6 +1645,10 @@ type SessionStart struct {
 	// IssuerSession is the blind of the issuer's session an issuer's sign-in
 	// opens this under ([Session.IssuerSession]), or empty.
 	IssuerSession string
+
+	// IssuerCheck is the sign-in the issuer is asked about again
+	// ([Session.IssuerCheck]), or zero.
+	IssuerCheck session.IssuerCheck
 
 	// NoWait asks for the answer the broker's acknowledgement establishes,
 	// rather than waiting for this node's applier. Correct for a SIGN-IN only
@@ -1443,6 +1678,14 @@ var ErrSessionEnded = errors.New("iamdomain: the session has already ended")
 func (w *Writer) CloseSession(ctx context.Context, lineage, person, reason,
 	opID string) (statelog.Result, error) {
 
+	return w.closeSession(ctx, lineage, person, reason, opID, nil)
+}
+
+// closeSession is [Writer.CloseSession]; absent is what a session with no row
+// here is refused with, nil to record its close all the same.
+func (w *Writer) closeSession(ctx context.Context, lineage, person, reason, opID string,
+	absent error) (statelog.Result, error) {
+
 	if lineage == "" || person == "" || opID == "" {
 		return statelog.Result{}, errors.New("iamdomain: closing a session " +
 			"needs a lineage, the person it belongs to and an operation id")
@@ -1464,7 +1707,7 @@ func (w *Writer) CloseSession(ctx context.Context, lineage, person, reason,
 			Scan(&owner, &endedAt)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
-			return nil
+			return absent
 		case err != nil:
 			return fmt.Errorf("iamdomain: read session %s's owner: %w",
 				lineage, err)
@@ -1639,16 +1882,26 @@ func (w *Writer) SetCredentials(ctx context.Context, in CredentialSet) (
 			"a caller holding the current set read it in another transaction, " +
 			"which is the pairing the write authority forbids")
 	}
+	return w.rewriteCredentials(ctx, in.PersonID, in.OpID, in.Reason, statelog.Position{},
+		func(person Person) ([]Credential, error) { return in.Apply(person.Credentials) })
+}
+
+// rewriteCredentials publishes the credentials form makes of a person as the
+// record's own snapshot holds them, a refusal of form's unwrapped. That snapshot
+// holds everything through after.
+func (w *Writer) rewriteCredentials(ctx context.Context, personID, opID, reason string,
+	after statelog.Position, form func(Person) ([]Credential, error)) (statelog.Result, error) {
+
 	var mutation []byte
 	decide := func(tx *sql.Tx) error {
-		person, err := heldPerson(ctx, tx, in.PersonID)
+		person, err := heldPerson(ctx, tx, personID)
 		if err != nil {
 			return err
 		}
-		if person.Credentials, err = in.Apply(person.Credentials); err != nil {
+		if person.Credentials, err = form(person); err != nil {
 			return err
 		}
-		counters, err := countersOf(ctx, tx, in.PersonID)
+		counters, err := countersOf(ctx, tx, personID)
 		if err != nil {
 			return err
 		}
@@ -1659,20 +1912,20 @@ func (w *Writer) SetCredentials(ctx context.Context, in CredentialSet) (
 		mutation, err = EncodePerson(person)
 		return err
 	}
-	rec, err := w.record(PersonSubject(in.PersonID), OpUpdate, in.PersonID,
-		PeopleScope(in.PersonID), nil, in.Reason)
+	rec, err := w.record(PersonSubject(personID), OpUpdate, personID,
+		PeopleScope(personID), nil, reason)
 	if err != nil {
 		return statelog.Result{}, err
 	}
-	req := w.request(ctx, &rec, in.OpID, statelog.PatternArbitrated, func(tx *sql.Tx) (err error) {
+	req := w.request(ctx, &rec, opID, statelog.PatternArbitrated, func(tx *sql.Tx) (err error) {
 		if err = decide(tx); err != nil {
 			return err
 		}
 		rec.Mutation = mutation
 		return nil
 	})
-	result, err := w.publish(ctx, req)
-	return result, err
+	req.Session = after
+	return w.publish(ctx, req)
 }
 
 // CredentialSet is what changing somebody's credentials needs.
@@ -1796,10 +2049,12 @@ func (w *Writer) MintToken(ctx context.Context, in TokenMint) (TokenMinted, erro
 	result, err := w.publish(ctx,
 		w.request(ctx, &rec, in.OpID, statelog.PatternArbitrated, decide))
 	if err == nil && result.Collapsed {
-		// A collapsed answer is a copy this call cannot prove its own, so these
-		// grants may describe nothing published; the copy that landed is a token
-		// nobody was shown, and it expires. See [ErrCollapsed].
-		return TokenMinted{Result: result}, ErrCollapsed
+		// THE FIRST ANSWER WAS LOST, and the decide that formed these grants
+		// may describe nothing published: what landed is read back.
+		c, unshown := w.landedAs(ctx, result, in.PersonID,
+			Credential{ID: in.ID, Method: MethodToken, Verifier: in.Verifier})
+		return TokenMinted{Result: result, Grants: c.Grants, ExpiresAt: c.ExpiresAt,
+			Epoch: c.Epoch, Generation: c.Generation}, unshown
 	}
 	minted.Result = result
 	return minted, err
@@ -1967,31 +2222,67 @@ func loginOf(ctx context.Context, tx *sql.Tx, personID string) (string, error) {
 func (w *Writer) Invite(ctx context.Context, in InviteMint) (
 	InviteIssued, error) {
 
-	if err := w.mayAdminister(OpInvite); err != nil {
+	sealed, secret, err := w.SealInvitation(ctx, in)
+	if err != nil {
 		return InviteIssued{}, err
+	}
+	issued, err := w.InviteSealed(ctx, sealed)
+	return issued.With(secret), err
+}
+
+// SealedInvitation is an invitation as its record is formed from it: plain
+// values, with no address or link secret in the clear, so another node's rows can
+// decide it ([Writer.InviteSealed]).
+type SealedInvitation struct {
+	ID          string
+	EmailBlind  string
+	EmailSealed string
+
+	// Verifier is the link secret's, and Minted whether the issuer brought it
+	// ([InviteMint.Link]).
+	Verifier string
+	Minted   bool
+
+	Seat      string
+	Grants    []iam.Grant
+	ExpiresAt fleettime.Deadline
+	Unclaimed bool
+
+	OpID   string
+	Reason string
+}
+
+// SealInvitation is everything of an issue that takes the company's keys and none
+// of its rows, and the link's secret, which only this caller learns.
+func (w *Writer) SealInvitation(ctx context.Context, in InviteMint) (
+	_ SealedInvitation, secret string, err error) {
+
+	none := SealedInvitation{}
+	if err = w.mayAdminister(OpInvite); err != nil {
+		return none, "", err
 	}
 	// WHAT IT CONFERS IS DECIDED HERE, ONCE, against the issuer; the
 	// redemption reads it back.
-	if err := w.MayConfer(nil, in.Grants); err != nil {
-		return InviteIssued{}, err
+	if err = w.MayConfer(nil, in.Grants); err != nil {
+		return none, "", err
 	}
 	switch {
 	case in.OpID == "":
-		return InviteIssued{}, errors.New("iamdomain: an invitation needs an " +
+		return none, "", errors.New("iamdomain: an invitation needs an " +
 			"operation key — its id is derived from it")
 	case iam.NormalizeEmail(in.Email) == "":
-		return InviteIssued{}, fmt.Errorf("%w: an invitation needs "+
+		return none, "", fmt.Errorf("%w: an invitation needs "+
 			"an email address",
 			ErrNotFindable)
 	case len(in.Email) > MaxAddress:
-		return InviteIssued{}, fmt.Errorf("%w: the email address is %d "+
+		return none, "", fmt.Errorf("%w: the email address is %d "+
 			"bytes, and the limit is %d", ErrInvalid,
 			len(in.Email), MaxAddress)
 	case in.ExpiresAt.IsZero():
-		return InviteIssued{}, fmt.Errorf("%w: an invitation "+
+		return none, "", fmt.Errorf("%w: an invitation "+
 			"needs an expiry date", ErrInvalid)
 	case in.Seat == "":
-		return InviteIssued{}, fmt.Errorf("%w: an invitation creates a person, "+
+		return none, "", fmt.Errorf("%w: an invitation creates a person, "+
 			"so it names the human seat they will hold", ErrSeatRequired)
 	}
 	// THE SEAT FIRST, before anything is published or MINTED: the blinder mints
@@ -2000,50 +2291,88 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
 	// it is asked again in the snapshot.
 	seat, err := w.humanSeat(ctx, in.Seat)
 	if err != nil {
-		return InviteIssued{}, err
+		return none, "", err
 	}
 	if w.blinds == nil || w.sealer == nil {
-		return InviteIssued{}, fmt.Errorf("iamdomain: this node can't create "+
+		return none, "", fmt.Errorf("iamdomain: this node can't create "+
 			"invitations: it has %s", w.missingKeys())
 	}
 	blinder, err := w.blinds.Blinder(ctx)
 	if err != nil {
-		return InviteIssued{}, fmt.Errorf("iamdomain: this node cannot "+
+		return none, "", fmt.Errorf("iamdomain: this node cannot "+
 			"derive the blind an invitation's address is compared by: %w", err)
 	}
 	blind, err := blinder.Email(in.Email)
 	if err != nil {
-		return InviteIssued{}, fmt.Errorf("iamdomain: blind an "+
+		return none, "", fmt.Errorf("iamdomain: blind an "+
 			"invitation's address: %w", err)
 	}
 	id, secret, verifier, err := inviteLink(blinder, in)
 	if err != nil {
-		return InviteIssued{}, err
-	}
-	limit, err := w.limitOfPeople(ctx)
-	if err != nil {
-		return InviteIssued{}, err
+		return none, "", err
 	}
 	// SEALED AS THE INVITATION'S OWN, there being no person yet: bound to its
 	// id, so it opens as nothing else ([Sealer.SealInvitation]).
 	sealed, err := w.sealer.SealInvitation(id, in.Email)
 	if err != nil {
-		return InviteIssued{}, fmt.Errorf("iamdomain: seal an "+
+		return none, "", fmt.Errorf("iamdomain: seal an "+
 			"invitation's address: %w", err)
 	}
+	return SealedInvitation{
+		ID: id, EmailBlind: blind, EmailSealed: sealed, Verifier: verifier,
+		Minted: in.Link != nil, Seat: seat, Grants: in.Grants, ExpiresAt: in.ExpiresAt,
+		Unclaimed: in.Unclaimed, OpID: in.OpID, Reason: in.Reason,
+	}, secret, nil
+}
+
+// InvitedSealed is what a sealed invitation came to: its link's secret is with
+// whoever sealed it.
+type InvitedSealed struct {
+	statelog.Result
+
+	// ID names the invitation, empty where none can be named: refused, or with an
+	// outcome nobody could confirm to the asker.
+	ID string
+
+	// ExpiresAt is the deadline the invitation keeps.
+	ExpiresAt fleettime.Deadline
+}
+
+// With is the issue's answer to whoever sealed it, who alone holds secret.
+func (i InvitedSealed) With(secret string) InviteIssued {
+	issued := InviteIssued{Result: i.Result, ID: i.ID, ExpiresAt: i.ExpiresAt}
+	if i.ID != "" {
+		issued.Secret = secret
+	}
+	return issued
+}
+
+// InviteSealed decides a sealed invitation on the rows and publishes its record,
+// and what the writer may give again, as [Writer.CreateSealed] does.
+func (w *Writer) InviteSealed(ctx context.Context, in SealedInvitation) (InvitedSealed, error) {
+	if err := w.mayAdminister(OpInvite); err != nil {
+		return InvitedSealed{}, err
+	}
+	if err := w.MayConfer(nil, in.Grants); err != nil {
+		return InvitedSealed{}, err
+	}
+	limit, err := w.limitOfPeople(ctx)
+	if err != nil {
+		return InvitedSealed{}, err
+	}
 	mutation, err := EncodeInvitation(Invitation{
-		V: DocumentVersion, ID: id, EmailBlind: blind, Sealed: sealed,
+		V: DocumentVersion, ID: in.ID, EmailBlind: in.EmailBlind, Sealed: in.EmailSealed,
 		InvitedBy: w.Actor, Grants: in.Grants,
-		Verifier: verifier, Seat: seat,
+		Verifier: in.Verifier, Seat: in.Seat,
 		ExpiresAt: in.ExpiresAt, FirstPerson: in.Unclaimed,
 	})
 	if err != nil {
-		return InviteIssued{}, err
+		return InvitedSealed{}, err
 	}
 	// THE BUCKET IS THE ADDRESS'S OWN, matching the apply: a bucket derived from
 	// an empty person id would put every outstanding invitation in one sweep.
 	scopeOf := func(context.Context, *sql.Tx) (ScopeSet, error) {
-		return BucketScope(BucketOf(blind)), nil
+		return BucketScope(BucketOf(in.EmailBlind)), nil
 	}
 	// THIS OPERATION'S OWN INVITATION FIRST: a retry is answered with the one
 	// its first attempt issued rather than refused by it. Then both tables for
@@ -2052,10 +2381,10 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
 	expires := in.ExpiresAt
 	decide := func(tx *sql.Tx) (_ []byte, err error) {
 		expires = in.ExpiresAt
-		if err = claimedBefore(ctx, tx, in); err != nil {
+		if err = claimedBefore(ctx, tx, in.Unclaimed); err != nil {
 			return nil, err
 		}
-		if err = w.issuedBefore(ctx, tx, id, blind, seat, in, &expires); err != nil {
+		if err = w.issuedBefore(ctx, tx, in, &expires); err != nil {
 			return nil, err
 		}
 		if err = wholeDirectory(ctx, tx); err != nil {
@@ -2064,16 +2393,16 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
 		if err = peopleWithin(ctx, tx, limit, "", w.Fleet); err != nil {
 			return nil, err
 		}
-		if err = taken(ctx, tx, UniqueSeat, seat, ""); err != nil {
+		if err = taken(ctx, tx, UniqueSeat, in.Seat, ""); err != nil {
 			return nil, err
 		}
-		if err = heldByInvitation(ctx, tx, UniqueSeat, seat, w.Fleet); err != nil {
+		if err = heldByInvitation(ctx, tx, UniqueSeat, in.Seat, w.Fleet); err != nil {
 			return nil, err
 		}
-		if err = taken(ctx, tx, UniqueEmail, blind, ""); err != nil {
+		if err = taken(ctx, tx, UniqueEmail, in.EmailBlind, ""); err != nil {
 			return nil, err
 		}
-		if err = heldByInvitation(ctx, tx, UniqueEmail, blind, w.Fleet); err != nil {
+		if err = heldByInvitation(ctx, tx, UniqueEmail, in.EmailBlind, w.Fleet); err != nil {
 			return nil, err
 		}
 		return mutation, nil
@@ -2083,12 +2412,11 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
 	if err == nil && result.Collapsed {
 		// Answered from the ledger, so the decide never compared this call's
 		// terms or read the kept deadline: read both back from the row.
-		if expires, err = w.issuedAs(ctx, id, blind, seat, in, result); err != nil {
-			return InviteIssued{Result: result}, err
+		if expires, err = w.issuedAs(ctx, in, result); err != nil {
+			return InvitedSealed{Result: result}, err
 		}
 	}
-	return InviteIssued{Result: result, ID: id, Secret: secret,
-		ExpiresAt: expires}, err
+	return InvitedSealed{Result: result, ID: in.ID, ExpiresAt: expires}, err
 }
 
 // issuedAs is the invitation an operation issued, read back after the ledger
@@ -2101,14 +2429,14 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
 //   - applied: the sweep collected it, which it does only to an invitation
 //     redeemed or aged out ([Writer.Sweep]), so the link admits nobody:
 //     [ErrOperationReused], never a retry that would meet the same absence.
-func (w *Writer) issuedAs(ctx context.Context, id, blind, seat string,
-	in InviteMint, result statelog.Result) (fleettime.Deadline, error) {
+func (w *Writer) issuedAs(ctx context.Context, in SealedInvitation,
+	result statelog.Result) (fleettime.Deadline, error) {
 
 	applied := result.Outcome == statelog.OutcomeApplied
 
 	expires := in.ExpiresAt
 	err := w.db.Read(ctx, func(tx *sql.Tx) error {
-		return w.issuedBefore(ctx, tx, id, blind, seat, in, &expires)
+		return w.issuedBefore(ctx, tx, in, &expires)
 	})
 	switch {
 	case errors.Is(err, errNothingToPublish):
@@ -2167,29 +2495,29 @@ var ErrOperationReused = errors.New("that Idempotency-Key was already used " +
 // this is a retry that found its own, and [ErrOperationReused] where the key
 // issued something this call is not. The TERMS are compared (address, grants,
 // seat): the same address on other terms is a different request reusing the key.
-func (w *Writer) issuedBefore(ctx context.Context, tx *sql.Tx, id, blind, seat string,
-	in InviteMint, expiresAt *fleettime.Deadline) error {
+func (w *Writer) issuedBefore(ctx context.Context, tx *sql.Tx, in SealedInvitation,
+	expiresAt *fleettime.Deadline) error {
 
 	var (
 		held              string
 		expires, redeemed int64
 		document          []byte
 	)
-	err := tx.QueryRowContext(ctx, invitationStateStatement, id).
+	err := tx.QueryRowContext(ctx, invitationStateStatement, in.ID).
 		Scan(&held, &expires, &redeemed, &document)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil
 	case err != nil:
-		return fmt.Errorf("iamdomain: read invitation %s: %w", id, err)
+		return fmt.Errorf("iamdomain: read invitation %s: %w", in.ID, err)
 	}
 	stored, err := DecodeInvitation(document)
 	if err != nil {
-		return fmt.Errorf("iamdomain: open invitation %s: %w", id, err)
+		return fmt.Errorf("iamdomain: open invitation %s: %w", in.ID, err)
 	}
 	switch {
-	case held != blind || !sameGrants(stored.Grants, in.Grants) ||
-		stored.Seat != seat || (in.Link != nil && stored.Verifier != in.Link.Verifier):
+	case held != in.EmailBlind || !sameGrants(stored.Grants, in.Grants) ||
+		stored.Seat != in.Seat || (in.Minted && stored.Verifier != in.Verifier):
 		return fmt.Errorf("%w: it sent an invitation with different "+
 			"details. Use a new key for a new invitation", ErrOperationReused)
 	case redeemed != 0:
@@ -2418,8 +2746,8 @@ const peopleHeldStatement = `SELECT
 
 // claimedBefore refuses an invitation asked only for an unclaimed company
 // ([InviteMint.Unclaimed]) where a person already holds a row.
-func claimedBefore(ctx context.Context, tx *sql.Tx, in InviteMint) error {
-	if !in.Unclaimed {
+func claimedBefore(ctx context.Context, tx *sql.Tx, unclaimed bool) error {
+	if !unclaimed {
 		return nil
 	}
 	var held bool
@@ -2525,26 +2853,31 @@ func (e *InvitationRedeemed) Error() string {
 //
 // No grant: neither caller holds one. [PasswordSet.Check] bounds it, run in the
 // record's snapshot, so a password changed since the proof, or a link spent by
-// another tab, is refused with nothing published. The new credential's id is
-// minted once, before the decide that may rerun.
+// another tab, is refused with nothing published.
 func (w *Writer) SetPassword(ctx context.Context, in PasswordSet) (
 	statelog.Result, error) {
 
+	ended, err := w.setPassword(ctx, in)
+	return ended.Result, err
+}
+
+// setPassword is [Writer.SetPassword], answering the epoch it ended their
+// sessions at too.
+func (w *Writer) setPassword(ctx context.Context, in PasswordSet) (Ended, error) {
 	switch {
 	case in.PersonID == "" || in.OpID == "":
-		return statelog.Result{}, errors.New("iamdomain: setting a password " +
+		return Ended{}, errors.New("iamdomain: setting a password " +
 			"needs a person and an operation id")
-	case in.Verifier == "":
-		return statelog.Result{}, errors.New("iamdomain: setting a password " +
-			"needs the new password's verifier — the password itself is " +
-			"never published")
+	case in.CredentialID == "":
+		return Ended{}, errors.New("iamdomain: setting a password " +
+			"needs the id of the credential its digest was sealed as")
 	}
-	id := uuid.NewString()
 	rec, err := w.record(PersonSubject(in.PersonID), OpPassword, in.PersonID,
 		PeopleScope(in.PersonID), nil, in.Reason)
 	if err != nil {
-		return statelog.Result{}, err
+		return Ended{}, err
 	}
+	var current uint64
 	decide := func(tx *sql.Tx) error {
 		person, err := heldPerson(ctx, tx, in.PersonID)
 		if err != nil {
@@ -2563,6 +2896,7 @@ func (w *Writer) SetPassword(ctx context.Context, in PasswordSet) (
 				return err
 			}
 		}
+		current = counters.Epoch
 		now := w.Now()
 		kept := make([]Credential, 0, len(person.Credentials)+1)
 		for _, c := range RevokeResetLinks(person.Credentials, now) {
@@ -2577,19 +2911,24 @@ func (w *Writer) SetPassword(ctx context.Context, in PasswordSet) (
 			kept = append(kept, c)
 		}
 		kept = append(kept, Credential{
-			V: DocumentVersion, ID: id, Method: MethodPassword,
+			V: DocumentVersion, ID: in.CredentialID, Method: MethodPassword,
 			Verifier: in.Verifier,
 		})
 		if person.Credentials, err = fitHeld(kept, w.Fleet, counters, ErrInvalid); err != nil {
 			return err
 		}
 		rec.Mutation, err = EncodePasswordChange(PasswordChange{
-			V: DocumentVersion, Person: person, Epoch: counters.Epoch + 1,
+			V: DocumentVersion, Person: person, Epoch: current + 1,
 		})
 		return err
 	}
-	return w.publish(ctx,
+	result, unwritten := w.publish(ctx,
 		w.request(ctx, &rec, in.OpID, statelog.PatternArbitrated, decide))
+	ended := Ended{Result: result, Epoch: current + 1}
+	if result.Collapsed {
+		ended.Epoch = w.standsAt(ctx, current, func(tx *sql.Tx) (uint64, error) { return epochOf(ctx, tx, in.PersonID) })
+	}
+	return ended, unwritten
 }
 
 // RevokeResetLinks answers a copy of held with every outstanding reset link
@@ -2612,8 +2951,12 @@ func RevokeResetLinks(held []Credential, now time.Time) []Credential {
 type PasswordSet struct {
 	PersonID string
 
-	// Verifier is the new password's argon2id verifier, never the password.
-	Verifier string
+	// CredentialID is the new password's credential, minted by the caller,
+	// whose seal binds the digest to it and which names it as what a session it
+	// then opens was proved by, and Verifier that sealed digest
+	// ([MethodPassword]), never the password.
+	CredentialID string
+	Verifier     string
 
 	// Check is the caller's proof, judged in the record's snapshot against the
 	// person and their [Counters], for [CredentialSet.Apply]'s reason. It may
@@ -2655,19 +2998,10 @@ func (w *Writer) UpdatePerson(ctx context.Context, in PersonUpdate) (
 	}
 	// THE NAME IS SEALED ONCE, BEFORE THE DECIDE: a rerun would draw a fresh
 	// nonce.
-	sealedName := ""
-	if in.Name != nil && len(*in.Name) > MaxName {
-		return statelog.Result{}, fmt.Errorf("%w: the name is %d bytes, "+
-			"and the limit is %d", ErrInvalid, len(*in.Name), MaxName)
-	}
+	sealedName := in.NameSealed
 	if in.Name != nil {
-		if w.sealer == nil {
-			return statelog.Result{}, fmt.Errorf("iamdomain: this node can't "+
-				"change names: it has %s", w.missingKeys())
-		}
 		var err error
-		if sealedName, err = w.sealer.Seal(in.PersonID, FieldName,
-			*in.Name); err != nil {
+		if sealedName, err = w.SealName(in.PersonID, *in.Name); err != nil {
 			return statelog.Result{}, err
 		}
 	}
@@ -2679,7 +3013,7 @@ func (w *Writer) UpdatePerson(ctx context.Context, in PersonUpdate) (
 		if err != nil {
 			return err
 		}
-		if in.Name != nil {
+		if sealedName != "" {
 			person.NameSealed = sealedName
 		}
 		updated, err := in.Apply(person)
@@ -2782,6 +3116,17 @@ func (w *Writer) MayConfer(before, after []iam.Grant) error {
 	return nil
 }
 
+// SealName is name sealed as personID's, never empty: "" is a name to set, too.
+func (w *Writer) SealName(personID, name string) (string, error) {
+	if len(name) > MaxName {
+		return "", fmt.Errorf("%w: the name is %d bytes, and the limit is %d", ErrInvalid, len(name), MaxName)
+	}
+	if w.sealer == nil {
+		return "", fmt.Errorf("iamdomain: this node can't change names: it has %s", w.missingKeys())
+	}
+	return w.sealer.Seal(personID, FieldName, name)
+}
+
 // PersonUpdate is what rewriting one person's document needs.
 type PersonUpdate struct {
 	PersonID string
@@ -2790,6 +3135,10 @@ type PersonUpdate struct {
 	// setting). Sealed once before the decide and placed on the document
 	// [PersonUpdate.Apply] is handed, which may still overwrite it.
 	Name *string
+
+	// NameSealed is a new name as another node sealed it ([Writer.SealName]), empty
+	// for none.
+	NameSealed string
 
 	// Apply forms the new document from the current one INSIDE the snapshot, a
 	// function for [CredentialSet.Apply]'s reason. It may refuse, unwrapped,

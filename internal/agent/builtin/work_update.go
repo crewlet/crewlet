@@ -50,24 +50,13 @@ func (t *updateWorkItem) Name() string { return UpdateWorkItemTool }
 func (t *updateWorkItem) Description() string { return t.DescriptionAmong(nil) }
 
 // DescriptionAmong is the tool for a reader offered the tools named in offered:
-// the withdrawal a dependency that answers a question makes, and where an atlas
-// entry's id is read, each named where the reader holds that tool, which a
-// person's assistant does not for withdraw_ask (ADR-0214).
+// the withdrawal a dependency that answers a question makes, named where the
+// reader holds that tool, which a person's assistant does not (ADR-0214).
 func (t *updateWorkItem) DescriptionAmong(offered []string) string {
-	return "Change a work item: its status, assignee, priority, title, " +
-		"description, labels, checklists, or whether you watch it; or answer, " +
-		"with `verified`, the check it asks you to make. Only the " +
-		"fields you pass are changed. An assignment can carry a `reason` the " +
-		"new assignee reads. Moving an item you keep into `in_review` names its " +
-		"`reviewer`. Say WHY you closed something with " +
-		worklet.CommentOnWorkTool + " — an item that went to `cancelled` with no " +
-		"word is one somebody has to reconstruct. Closing as a duplicate " +
-		"also names the item that survives, in `duplicate_of`." +
-		ifOffered(offered, WithdrawAskTool, " When what you add to `waiting_on` covers a question you asked a "+
-			"person on this item, withdraw that question in the same step with "+WithdrawAskTool+
-			" and `replaced_by`.") +
-		ifOffered(offered, AtlasSearchTool, " An atlas entry's id is the one "+AtlasSearchTool+" answers.") +
-		strings.TrimSuffix(" "+projectReadsSentence(offered, ", and the labels it declares with "), " ")
+	return "Change a work item, or answer with `verified` the check it asks you to make. Only the " +
+		"fields you pass change. When you close one, say why with " + worklet.CommentOnWorkTool + "." +
+		ifOffered(offered, WithdrawAskTool, " When what it now waits on covers a question you asked a "+
+			"person, withdraw that with "+WithdrawAskTool+".")
 }
 
 func (t *updateWorkItem) Parameters() map[string]any {
@@ -76,83 +65,64 @@ func (t *updateWorkItem) Parameters() map[string]any {
 		"properties": map[string]any{
 			"item": map[string]any{
 				"type":        "string",
-				"description": "The item to change. " + itemRef,
+				"description": itemRef,
 			},
-			"status":   map[string]any{"type": "string", "description": "One of " + words.Or(worklet.Statuses) + "."},
-			"assignee": map[string]any{"type": "string", "description": "A seat's handle, or \"\" to unassign."},
+			"status": map[string]any{"type": "string", "enum": spelled(worklet.Statuses)},
+			"assignee": map[string]any{"type": "string", "description": "A handle, or \"\" to " +
+				"unassign."},
 			"reviewer": reviewerParam,
 			"reason": map[string]any{
 				"type": "string",
-				"description": fmt.Sprintf("Only with `assignee` or `reviewer`: one line "+
-					"saying why the work is theirs now, at most %d "+
-					"characters. It is what the new assignee is woken with "+
-					"and what the item's history shows beside the hand-off.",
-					MaxAssignmentReason),
+				"description": fmt.Sprintf("With `assignee` or `reviewer`: why it is theirs now, in one line of at most %d "+
+					"characters.", MaxAssignmentReason),
 			},
 			"checklist": checklistSchema(),
-			"priority":  map[string]any{"type": "string", "description": "One of " + words.Or(worklet.Priorities) + "."},
+			"priority":  map[string]any{"type": "string", "enum": spelled(worklet.Priorities)},
 			"title":     map[string]any{"type": "string"},
 			"body":      map[string]any{"type": "string", "description": "Replaces the description."},
 			"labels": map[string]any{
-				"type": "array",
-				"description": "REPLACES the item's labels. Each must be a " +
-					"tag this project declares.",
-				"items": map[string]any{"type": "string"},
+				"type":        "array",
+				"description": "Replaces the item's labels; the project must declare each.",
+				"items":       map[string]any{"type": "string"},
 			},
 			"labels_create_missing": map[string]any{
-				"type": "boolean",
-				"description": "Declare any label in `labels` this project " +
-					"does not have, then write. Say true only when you MEANT " +
-					"to add a grouping.",
+				"type":        "boolean",
+				"description": "Declare the labels its project lacks.",
 			},
 			"duplicate_of": map[string]any{
 				"type": "string",
-				"description": "Closing this as a duplicate: the item that " +
-					"survives. Set the status as well — the link records WHY, " +
-					"and the status records that it is closed. " + itemRef +
-					" null or \"\" takes this item's duplicate link off.",
+				"description": "The item that survives this duplicate; set `status` too. null or \"\" takes the link off. " +
+					itemRef,
 			},
 			"watch": map[string]any{
 				"type": "boolean",
-				"description": "True to follow this item, false to stop. " +
-					"Stopping sticks: you will not be re-subscribed by being " +
-					"assigned it, though a direct @-mention still reaches you.",
+				"description": "Follow it, or stop; stopping sticks, though an @-mention still " +
+					"reaches you.",
 			},
 			"if_match": map[string]any{
 				"type": "integer",
-				"description": "The `task.version` from " + GetWorkItemTool + ". Given, the " +
-					"edit is REFUSED if anybody changed the item since you " +
-					"read it. Omitted, your fields are merged onto the " +
-					"current item — which is usually what you want.",
+				"description": "The `task.version` you read: refused if anybody changed the item " +
+					"since.",
 			},
 			"routing_unit": map[string]any{
 				"type": "string",
-				"description": "Point this item at a different team, by its " +
-					"id or its name: that team's lead hears that work routes " +
-					"to them now. The lead's of the project the item is in " +
-					"to set — filing your own work into your own team is " +
-					"what `unit` on " + worklet.CreateWorkItemTool + " does.",
+				"description": "Route it to another team, by its id or name, whose lead is told. " +
+					"The project lead's to set.",
 			},
-			"waiting_on": setArgSchema("The items this one is blocked BY. " + itemRefs +
-				" A pull request under the company's GitHub owners, by its URL, blocks it " +
-				"until it merges or closes, when you are told to update the item."),
-			"blocking":     setArgSchema("The items blocked BY this one. " + itemRefs),
-			"linked":       setArgSchema("Related items, with no blocking meaning. " + itemRefs),
-			"linked_pages": setArgSchema("Knowledge-base pages this item references, by page id."),
-			"linked_entries": setArgSchema("Entries of the company's atlas this item touches (the " +
-				"servers, services, databases, domains or accounts the work changes), each by its " +
-				"atlas id, or by its exact name or key."),
+			"waiting_on": setArgSchema("What blocks this one. " + itemRefs + " Or a pull request's URL, which blocks it until " +
+				"that merges or closes."),
+			"blocking":     setArgSchema("What this one blocks. " + itemRefs),
+			"linked":       setArgSchema("Related items. " + itemRefs),
+			"linked_pages": setArgSchema("Knowledge-base pages, by page id."),
+			"linked_entries": setArgSchema("What it touches in the company's atlas, such as a " +
+				"server or a domain, by atlas id, exact name or key."),
 			"fields": map[string]any{
-				"type": "object",
-				"description": "Custom fields, keyed by SLUG. A value is " +
-					"checked against the field's own declaration and refused " +
-					"naming the rule, never rounded or coerced to fit; null " +
-					"clears a field.",
+				"type":        "object",
+				"description": "Custom fields by slug; null clears one.",
 			},
 			"dependency_note": map[string]any{
-				"type": "string",
-				"description": "One line saying WHY, recorded on every " +
-					"dependency this call adds. Skipped on removals.",
+				"type":        "string",
+				"description": "Why, on each dependency this adds.",
 			},
 			"verified": verifiedSchema(),
 		},
@@ -168,16 +138,13 @@ func verifiedSchema() map[string]any {
 		outcomes = append(outcomes, string(o))
 	}
 	return map[string]any{
-		"type": "object",
-		"description": "Your answer to the check this item asks you to make, when it asks you " +
-			"to verify something only you can see: `outcome`, and `evidence`, one line of what " +
-			"you saw. Only the item's assignee answers.",
+		"type":        "object",
+		"description": "Your answer to the check this item asks its assignee to make.",
 		"properties": map[string]any{
 			verifiedOutcomeArg: map[string]any{"type": "string", "enum": outcomes},
 			"evidence": map[string]any{
-				"type": "string",
-				"description": fmt.Sprintf("One line, at most %d bytes: what you saw, such as "+
-					"\"the variable is set on the production environment\".", worklet.MaxEvidence),
+				"type":        "string",
+				"description": fmt.Sprintf("One line of what you saw, at most %d bytes.", worklet.MaxEvidence),
 			},
 		},
 		"required": []any{verifiedOutcomeArg},
@@ -230,14 +197,14 @@ func readVerified(args map[string]any, actor Actor, before worklet.TaskDetail,
 func setArgSchema(what string) map[string]any {
 	return map[string]any{
 		"type":        "object",
-		"description": what + " Pass {\"add\": [...], \"remove\": [...]} to change part of the set, or {\"set\": [...]} to replace it entirely. Never a bare list.",
+		"description": what + " `add` and `remove` change part of the set.",
 		"properties": map[string]any{
 			"add":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 			"remove": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 			"set": map[string]any{
 				"type":        "array",
 				"items":       map[string]any{"type": "string"},
-				"description": "REPLACES the whole set. Everything not listed is removed.",
+				"description": "Replaces the whole set.",
 			},
 		},
 	}

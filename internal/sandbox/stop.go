@@ -346,10 +346,10 @@ func (c *Coordinator) sayStopUnread(ctx context.Context, run PendingRun, unread 
 }
 
 // readStopped reads what a stopped run's job did off its box, the job ended
-// first ([Coordinator.readBox]), reporting whether there was anything to read
-// or why not yet; [stopUnread] says why nothing was read. Nothing to read for a
-// job never started, a gone box, or a failed local read. Not yet for a read
-// here that never started ([errReadUnstarted]), nor for a silent host
+// first ([Coordinator.readBox]), or takes what an earlier read of it kept,
+// reporting whether there was either or why not yet; [stopUnread] says why
+// neither. None for a job never started, a gone box, or a failed local read. Not
+// yet for a read here that never started ([errReadUnstarted]), nor for a silent host
 // ([ErrBoxHostSilent]) until the host grace of silence by this node's
 // clock ([Coordinator.hostSilence]) or a stop the host grace plus twice
 // [objstore.AssumedClockSkew] old; nor for a store's silence on the row's read
@@ -363,10 +363,23 @@ func (c *Coordinator) readStopped(ctx context.Context, run PendingRun, rowRead b
 	}
 	// READ WHERE THE BOX IS — here, or on the node whose host it is on
 	// ([Coordinator.boxResult]) — and fitted here, under the turn it closes.
-	// Its start is what a silence it finds is counted from: the whole ask
-	// went unanswered, and a stop's ask can outlast the host grace alone.
+	// A silence it finds is counted from its start, or from the host's last
+	// word in it ([HostHeard]): a stop's read can outlast the host grace alone.
 	asked := c.now()
-	result, _, err := c.boxResult(ctx, run, BoxReadStop)
+	result, _, err := c.boxResult(ctx, run, BoxReadStop, false)
+	if err != nil && !errors.Is(err, errReadUnstarted) && ctx.Err() == nil {
+		// WHAT AN EARLIER READ KEPT is all this one is for, the job over by then, so no box that
+		// can't be read is waited for. Not its turn's answer alone, past which the job worked on.
+		readCtx, readDone := c.endingRead(ctx)
+		kept, found, keptErr := c.pending.Outcome(readCtx, run)
+		readDone()
+		switch {
+		case keptErr != nil:
+			err, rowRead = storeSilent(ctx, keptErr), false
+		case found && !kept.Answer:
+			return stoppedResult(fitText(kept.Result)), true, stopUnread{}, nil
+		}
+	}
 	silent := errors.Is(err, ErrBoxHostSilent)
 	unsettled := errors.Is(err, ErrStoreSilent)
 	switch {
@@ -380,8 +393,8 @@ func (c *Coordinator) readStopped(ctx context.Context, run PendingRun, rowRead b
 		log.InfoContext(ctx, "sandbox_stop_read_waits", "turn_id", run.TurnID,
 			"sandbox_id", run.SandboxID, "node", run.LaunchNode, "waits_for", "store", "shared", true,
 			"error", err.Error(), "detail", "the coordination store did not answer this node: its read of "+
-				"the stopped run's row, or of the verdict on the served notes of a box on its own host; "+
-				"the stop is kept, with its session closed, "+
+				"the stopped run's row, or of what is kept of its job, or the verdict on the served notes of a "+
+				"box on its own host; the stop is kept, with its session closed, "+
 				"and its box asked again until the store answers, whatever the host grace says")
 		return Result{}, false, stopUnread{}, fmt.Errorf("sandbox: reading what stopped run %s had spent: %w",
 			run.TurnID, err)
@@ -391,7 +404,7 @@ func (c *Coordinator) readStopped(ctx context.Context, run PendingRun, rowRead b
 			waitsFor, detail := "host", "the node whose host the stopped run's box is on gave no account of it; "+
 				"the stop is kept, with its session closed, and its box asked again until that "+
 				"node answers, has been silent for the host grace by this node's own clock "+
-				"since this node first asked it, or the stop is the host grace and two hours "+
+				"since this node first asked it or last heard from it, or the stop is the host grace and two hours "+
 				"old by this node's clock"
 			if unsettled {
 				waitsFor, detail = "store", "the coordination store did not answer the host's read of the "+
@@ -440,8 +453,9 @@ type stopUnread struct {
 // back with err: zero where nothing counts as silence
 // ([Coordinator.readStopped]). Kept on the stop's retry series
 // ([answerRetry.silent]): busy clears it, an ask not made leaves it, a silent
-// host or a host-only store silence starts it; with no series, the silence is
-// that ask's alone. See the package doc, "Stopping a seat's running work".
+// host or a host-only store silence starts it, and a host heard while it was asked
+// ([HostHeard]) moves it there; with no series, the silence is that ask's alone.
+// See the package doc, "Stopping a seat's running work".
 func (c *Coordinator) hostSilence(run PendingRun, asked time.Time, err error) time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -459,18 +473,56 @@ func (c *Coordinator) hostSilence(run PendingRun, asked time.Time, err error) ti
 // after is s once an ask of the read named, started at asked, came back with
 // err, which is a host's silence or busyness: since when that read has heard
 // nothing, zero where nothing counts as silence ([Coordinator.hostSilence]).
+//
+// A HOST'S STORE IS NOT HEARD: its silence starts at the host's last word and no
+// later word moves it, or a host that says yes while its store says nothing would
+// never be given up.
 func (s *silence) after(read string, asked time.Time, err error) time.Time {
+	heard := LastHeard(err)
 	switch {
 	case errors.Is(err, ErrBoxHostBusy):
 		*s = silence{}
-	case errors.Is(err, ErrBoxNotAsked):
-		if s.read != read {
+	case s.read != read || s.since.IsZero():
+		if errors.Is(err, ErrBoxNotAsked) {
 			return time.Time{}
 		}
-	case s.read != read || s.since.IsZero():
+		if heard.After(asked) {
+			asked = heard
+		}
 		*s = silence{read: read, since: asked}
+	case heard.After(s.since) && !errors.Is(err, ErrStoreSilent):
+		s.since = heard
 	}
 	return s.since
+}
+
+// hostHeardError is a read that brought no account, of a host that last said at at,
+// by this node's clock, that it had the read in hand.
+type hostHeardError struct {
+	err error
+	at  time.Time
+}
+
+func (e hostHeardError) Error() string { return e.err.Error() }
+
+func (e hostHeardError) Unwrap() error { return e.err }
+
+// HostHeard is err, a [BoxReader]'s failure, of a host that last said at at, by this
+// node's clock, that it had the read in hand: a read may outlast the host grace, and
+// a host is silent only from its last word on. A zero at is a host that said nothing.
+func HostHeard(err error, at time.Time) error {
+	if err == nil || at.IsZero() {
+		return err
+	}
+	return hostHeardError{err: err, at: at}
+}
+
+// LastHeard is when err's host last said that it had the read in hand ([HostHeard]),
+// zero where it did not.
+func LastHeard(err error) time.Time {
+	var heard hostHeardError
+	errors.As(err, &heard)
+	return heard.at
 }
 
 // hostGivenUp reports whether a stopped run's host, which gave no account of
@@ -505,6 +557,8 @@ func (c *Coordinator) noteLaunchStop(decided PendingRun) {
 	}
 	c.keepLaunchStop(decided.TurnID, launchStop{handle: decided.AgentHandle, launch: decided.LaunchID,
 		stop: *decided.Stop})
+	// THE FRAME MAY HAVE ENDED, its park owed: the park's next try then asks.
+	c.parkNow(decided.TurnID)
 }
 
 // LaunchStopped TAKES the stop a person's pause decided on the turn's run while

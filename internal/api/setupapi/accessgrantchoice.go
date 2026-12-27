@@ -61,7 +61,7 @@ func (s *Service) saveRequestedGrant(ctx context.Context, req seataccess.GrantRe
 	seat, found := seatOf(current, req.Handle)
 	if !found || seat.Departed {
 		return &seataccess.GrantRefused{Reason: req.Handle + " is no longer an agent on " +
-			seataccess.LaneName(req.Lane)}
+			current.LaneName(req.Lane)}
 	}
 	before := seat.Lanes[req.Lane].Desired
 	// ONE READING OF THE FLEET'S TIME mints the grant, stamps it and judges
@@ -73,7 +73,7 @@ func (s *Service) saveRequestedGrant(ctx context.Context, req seataccess.GrantRe
 		return nil
 	}
 	if !before.Enabled {
-		return &seataccess.GrantRefused{Reason: req.Handle + " is off at " + seataccess.LaneName(req.Lane) +
+		return &seataccess.GrantRefused{Reason: req.Handle + " is off at " + current.LaneName(req.Lane) +
 			"; turn it on on the integration's Agents tab first"}
 	}
 	by := auth.AttributionOf(ctx)
@@ -89,7 +89,7 @@ func (s *Service) saveRequestedGrant(ctx context.Context, req seataccess.GrantRe
 			offer = o
 		}
 	}
-	if refusal := grantRefusal(offer, before, stamped, fleet); refusal != nil {
+	if refusal := grantRefusal(current.LaneName(req.Lane), offer, before, stamped, fleet); refusal != nil {
 		return &seataccess.GrantRefused{Reason: refusal.Detail}
 	}
 	if err = admit(seataccess.NeedsStepUp(offer, before, stamped)); err != nil {
@@ -100,7 +100,7 @@ func (s *Service) saveRequestedGrant(ctx context.Context, req seataccess.GrantRe
 	applied, err := s.config.ApplySeats(ctx, configapi.ApplySeatsRequest{
 		Seats: edits, By: by, Expect: q.Revision,
 		Summary: fmt.Sprintf("Grant %s %s on %s, as its request %s asked", req.Handle, req.Permission,
-			seataccess.LaneName(req.Lane), req.ID),
+			current.LaneName(req.Lane), req.ID),
 	})
 	if err != nil {
 		return err

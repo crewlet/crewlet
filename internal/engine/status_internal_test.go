@@ -518,11 +518,10 @@ func TestAnIndicatorSurvivesOnlyWhatIsStillWorking(t *testing.T) {
 }
 
 // AND "STILL WORKING" IS THE RUN'S ROW, NOT THE TURN'S INTENT TO SUSPEND.
-// [Engine.persistSuspension] answers three ways: a row that landed is resumed
-// by the completion poll, a row not written is a run already settled, and a
-// store that could not answer is neither (the write may have landed; the
-// settle declines a row no longer launching). An unknown counts as working,
-// as internal/coord reads an unreachable store: read as loss, a store blip
+// [Engine.persistSuspension] answers three ways: a park that landed, or that the
+// coordinator makes again until it does, is a turn coming back; one with nowhere to
+// go is a run already settled; and an error is neither. An unknown counts as
+// working, as internal/coord reads an unreachable store: read as loss, a store blip
 // takes the indicator down mid-run.
 func TestOnlyARecordedSuspensionKeepsTheIndicatorUp(t *testing.T) {
 	t.Parallel()
@@ -569,18 +568,26 @@ func TestASuspendedTurnKeepsItsIndicatorOnlyIfItsRunWasRecorded(t *testing.T) {
 			live: 0,
 		},
 		"a store that could not answer, whose write landed": {
-			// The row is open to the poll, so the settle after the
-			// error declines it and the hold stays up.
+			// The row is open to the poll, and the park made again
+			// reads back that it is.
 			pending: func(store sandbox.PendingStore) sandbox.PendingStore {
 				return unwritableRuns{PendingStore: store, landed: true}
 			},
 			live: 1,
 		},
 		"a store that could not answer, whose write was lost": {
-			// Over a row still launching the settle ends the run, and
-			// its stop takes down the hold, keyed by the run.
+			// The park is made again until the store takes it, over a
+			// job that works meanwhile.
 			pending: func(store sandbox.PendingStore) sandbox.PendingStore {
 				return unwritableRuns{PendingStore: store}
+			},
+			live: 1,
+		},
+		"a state the run's row does not take": {
+			// No retry lands it, so the run is ended, and its stop
+			// takes down the hold, keyed by the run.
+			pending: func(store sandbox.PendingStore) sandbox.PendingStore {
+				return overfullRuns{PendingStore: store}
 			},
 			live: 0,
 		},
@@ -674,6 +681,13 @@ func (u unwritableRuns) MarkSuspended(ctx context.Context, turnID string, s sand
 		}
 	}
 	return false, errors.New("the coordination store did not answer")
+}
+
+// overfullRuns is a run store that takes no suspension's state.
+type overfullRuns struct{ sandbox.PendingStore }
+
+func (overfullRuns) MarkSuspended(context.Context, string, sandbox.Suspension) (bool, error) {
+	return false, sandbox.ErrStateTooLarge
 }
 
 // endedRuns is a run store whose run is no longer launching by the time its
@@ -774,7 +788,7 @@ func TestASettledRunTakesItsIndicatorDown(t *testing.T) {
 
 	// The run is settled rather than resumed: its record is deleted, its box
 	// reclaimed, and the turn suspended into it is over.
-	if err := rt.coordinator.FailRun(t.Context(), "run-code",
+	if err := rt.coordinator.FailRun(t.Context(), "swe", "run-code", "",
 		types.ExecutorFailureSuspensionUnrecorded,
 		"the suspended conversation could not be written"); err != nil {
 		t.Fatalf("FailRun: %v", err)

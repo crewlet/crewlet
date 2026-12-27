@@ -143,19 +143,33 @@ func TestASeedThatDoesNotOpenIsNeverAMatch(t *testing.T) {
 // re-sealed.
 func sealedUnderAnotherRing(t *testing.T, person, credentialID, seed string) string {
 	t.Helper()
-	cipher, err := secrets.NewCipher(secrets.Keyring{
-		ActiveID: "k0", Keys: map[string][]byte{"k0": []byte(strings.Repeat("0", 32))},
-	})
+	return sealedUnderLostKey(person, credentialID, iamdomain.FieldTOTP, seed)
+}
+
+// lostKey is a keyring key [fixtureSealer] lacks, and ringWithLostKey the ring
+// of a node that has both.
+const lostKey = "k0"
+
+var ringWithLostKey = func() *iamdomain.Sealer {
+	cipher, err := secrets.NewCipher(secrets.Keyring{ActiveID: lostKey, Keys: map[string][]byte{
+		lostKey: []byte(strings.Repeat("0", 32)), "k1": []byte(strings.Repeat("s", 32))}})
 	if err != nil {
-		t.Fatal(err)
+		panic(err)
 	}
 	sealer, err := iamdomain.NewSealer(cipher)
 	if err != nil {
-		t.Fatal(err)
+		panic(err)
 	}
-	sealed, err := sealer.SealCredential(person, credentialID, iamdomain.FieldTOTP, seed)
+	return sealer
+}()
+
+// sealedUnderLostKey is a value sealed as one credential's under [lostKey].
+func sealedUnderLostKey(person, credentialID string, field iamdomain.Field,
+	value string) string {
+
+	sealed, err := ringWithLostKey.SealCredential(person, credentialID, field, value)
 	if err != nil {
-		t.Fatal(err)
+		panic(err)
 	}
 	return sealed
 }

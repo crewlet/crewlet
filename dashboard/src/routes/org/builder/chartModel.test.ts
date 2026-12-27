@@ -25,7 +25,6 @@ import { answered, checkedEdit, PLACED, record, run } from "./testState.ts";
 import {
   chartInputs,
   CYCLE_GROUP,
-  datadogFallback,
   keyOfHandle,
   reporting,
   structure,
@@ -247,23 +246,22 @@ describe("structure", () => {
     });
   });
 
-  test("a seat's handle, running identity and Datadog fallback come from the right place", () => {
+  test("a seat's handle, running identity and the settings that name it come from the right place", () => {
     const state = checkedEdit(fixtureCompany());
     expect(seatOf(state, seatKey("sre"))).toMatchObject({
       handle: "sre",
       saved: { handle: "sre", name: "SRE" },
       running: true,
-      datadogFallback: true,
+      namedBy: ["Desk: Who gets a ticket nobody owns"],
     });
-    expect(seatOf(state, seatKey("dev")).datadogFallback).toBe(false);
-    // Only while Datadog is enabled does the fallback wake anyone, and the
-    // engine reads the handle trimmed.
-    const disabled = fixtureCompany();
-    disabled.integrations = { datadog: { enabled: false, route_to: "sre" } };
-    expect(seatOf(checkedEdit(disabled), seatKey("sre")).datadogFallback).toBe(false);
+    expect(seatOf(state, seatKey("dev")).namedBy).toEqual([]);
+    // Only the engine says which settings hold a handle: the same answer in one
+    // it did not list is somebody's text. It reads a handle trimmed.
+    const unlisted = checkedEdit(fixtureCompany(), { ...PLACED, seatSettings: [] });
+    expect(seatOf(unlisted, seatKey("sre")).namedBy).toEqual([]);
     const spaced = fixtureCompany();
-    spaced.integrations = { datadog: { enabled: true, route_to: " sre " } };
-    expect(seatOf(checkedEdit(spaced), seatKey("sre")).datadogFallback).toBe(true);
+    spaced.integrations = { desk: { settings: { triage: " sre " } } };
+    expect(seatOf(checkedEdit(spaced), seatKey("sre")).namedBy).toHaveLength(1);
 
     // Renamed in the draft, the seat still RUNS under its saved name.
     const renamed = record(state, { type: "renameSeat", target: seatKey("dev"), name: "Builder" });
@@ -419,26 +417,6 @@ describe("reporting", () => {
 });
 
 describe("what every surface reads about a node", () => {
-  // The chart's badge, the Delete dialog and the editor all
-  // ask this one question, so none of them can call a seat the fallback while
-  // the engine routes nothing to it.
-  test("the Datadog fallback is the engine's: only while Datadog is on, and trimmed", () => {
-    expect(datadogFallback({ integrations: { datadog: { enabled: true, route_to: "sre" } } })).toBe(
-      "sre",
-    );
-    expect(
-      datadogFallback({ integrations: { datadog: { enabled: true, route_to: " sre " } } }),
-    ).toBe("sre");
-    expect(
-      datadogFallback({ integrations: { datadog: { enabled: false, route_to: "sre" } } }),
-    ).toBeUndefined();
-    expect(datadogFallback({ integrations: { datadog: { route_to: "sre" } } })).toBeUndefined();
-    expect(
-      datadogFallback({ integrations: { datadog: { enabled: true, route_to: "  " } } }),
-    ).toBeUndefined();
-    expect(datadogFallback({})).toBeUndefined();
-  });
-
   test("a reported handle is read as the seat of the draft that carries it", () => {
     const state = checkedEdit(fixtureCompany());
     expect(keyOfHandle(state, "sre")).toBe(seatKey("sre"));

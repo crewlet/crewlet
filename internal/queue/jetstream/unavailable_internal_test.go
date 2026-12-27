@@ -14,15 +14,15 @@ import (
 )
 
 // WHAT A FAILED CALL SAYS ABOUT THE BROKER, judged on a connection that is up:
-// silence is the contract's condition, a broker's own answer is not, and a
-// caller's own deadline stays the caller's. The conformance suite certifies
+// silence is the contract's condition and so is an election, a broker's own answer
+// is not, and a caller's own deadline stays the caller's. The conformance suite certifies
 // the connection-down half (runReachability) but cannot reach a broker that
 // is up and silent, so a connected client's words for that are pinned here.
 //
 // Mutation: drop jsprovision.Unanswered from brokerFailed, and the timeout,
-// no-responders and client-deadline rows fail; drop ErrNoStreamResponse, and
-// its row does; mark every error, and the broker-answer and caller-deadline
-// rows do.
+// no-responders and client-deadline rows fail; drop ErrNoStreamResponse, or
+// jsprovision.Leaderless, and its row does; mark every error, and the broker-answer
+// and caller-deadline rows do.
 func TestABrokerThatDidNotAnswerIsUnavailableAndOneThatDidIsNot(t *testing.T) {
 	t.Parallel()
 	q := openForTest(t, Config{})
@@ -43,6 +43,8 @@ func TestABrokerThatDidNotAnswerIsUnavailableAndOneThatDidIsNot(t *testing.T) {
 			context.DeadlineExceeded, true},
 		{"a reconnect buffer that filled", live, nats.ErrReconnectBufExceeded, true},
 		{"a connection the client found stale", live, nats.ErrStaleConnection, true},
+		{"a stream with no leader for as long as the call waited", live,
+			&jetstream.APIError{Code: 503, ErrorCode: 10008}, true},
 		{"a message its server holds and could not read", live, jsapi.ErrUnread, true},
 		{"a stream that does not exist", live, jetstream.ErrStreamNotFound, false},
 		{"a deadline the caller's own context set", over, context.DeadlineExceeded, false},

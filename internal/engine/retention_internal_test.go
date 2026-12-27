@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	natsjs "github.com/nats-io/nats.go/jetstream"
+
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
@@ -649,7 +651,8 @@ func agedTick(t *testing.T, log *jetstream.DomainLog, stats jetstream.LogStats, 
 	if in.AgeFloor, err = firstSince(t.Context(), log, statelog.ReplayStrict, stats, cutoff); err != nil {
 		in.AgeUnread = err.Error()
 	}
-	d, _ := decideTrim(in, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, nil)
+	d, _ := decideTrim(in, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq},
+		func(uint64) (time.Time, error) { return time.Time{}, nil })
 	return d
 }
 
@@ -745,8 +748,8 @@ func TestATickPurgesNothingWhereTheLeaderLostRecordsItMustKeep(t *testing.T) {
 // broker's answer, so its row starts the clock `trim_blocked` reads: an error alone left
 // the row as it was, and a log nobody trims any more would raise nothing.
 //
-// Mutations: go on without the instant, and the purge hides a restored log; ask it of a
-// log that claims an identity, or where nothing is removed, and each tick reads for nothing.
+// Mutations: go on without the instant, and the purge hides a restored log; ask it where
+// nothing is removed, and each tick reads for nothing.
 func TestATickThatCannotFindWhatItRemovesIsBlocked(t *testing.T) {
 	t.Parallel()
 	in := statelog.TrimInputs{CountedReadable: true, HoldsReadable: true, EachOwn: true, AgeFloor: 40, HasBackupFloor: true, BackupFloor: 90,
@@ -777,8 +780,60 @@ func TestATickThatCannotFindWhatItRemovesIsBlocked(t *testing.T) {
 	if d, _ := decideTrim(in, statelog.LogEnds{First: 40, Last: 90}, answer(errors.New("down"))); d.Blocked() || asked != nil {
 		t.Errorf("with nothing to remove it asked for %v and is blocked by %q", asked, d.BlockedBy)
 	}
-	if d, newest := decideTrim(in, ends, nil); d.To != 40 || !newest.IsZero() {
-		t.Errorf("on a log that claims an identity it removes below %d and names %s", d.To, newest)
+}
+
+// WHAT A TRIM SAYS IT REMOVED LAST is the one record right below where it leaves the log, and nothing where the broker
+// holds none there: the one before it isn't what rows that end there read, and named in its place would stop them. A log
+// that claims no identity keeps the newest there is, whichever sequence it has.
+//
+// Mutations: take the newest record below it on every log; leave a hole to block the trim.
+func TestATrimNamesTheRecordRightBelowIt(t *testing.T) {
+	t.Parallel()
+	q, err := jetstream.Open(t.Context(), jetstream.Config{ServerName: "member", StoreDir: brokertest.TempDir(t),
+		StoreMaxBytes: brokertest.StoreMaxBytes})
+	if err != nil {
+		t.Fatalf("open the broker: %v", err)
+	}
+	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(t.Context())) })
+	if err := q.EnsureDomainStream(t.Context(), jetstream.DomainStream{Name: agedStream,
+		Subjects: []string{"crewlet.aged.log.>"}, MaxBytes: 16 << 20, Duplicates: time.Minute}); err != nil {
+		t.Fatalf("create the log: %v", err)
+	}
+	log, err := q.DomainLog(t.Context(), agedStream)
+	if err != nil {
+		t.Fatalf("open the log: %v", err)
+	}
+	stored := map[uint64]time.Time{}
+	const lost = "crewlet.aged.log.lost"
+	for _, subject := range []string{"crewlet.aged.log.object", "crewlet.aged.log.object", lost, "crewlet.aged.log.object"} {
+		seq, _, err := log.Append(t.Context(), subject, "", nil, []byte("{}"))
+		if err != nil {
+			t.Fatalf("append: %v", err)
+		}
+		if _, _, stored[seq], _, err = log.At(t.Context(), seq); err != nil {
+			t.Fatalf("read the record at %d: %v", seq, err)
+		}
+	}
+	stream, err := q.JetStream().Stream(t.Context(), agedStream)
+	if err != nil {
+		t.Fatalf("open the stream: %v", err)
+	}
+	if err := stream.Purge(t.Context(), natsjs.WithPurgeSubject(lost)); err != nil {
+		t.Fatalf("lose the record at 3: %v", err)
+	}
+	for _, c := range []struct {
+		domain statelog.Domain
+		to     uint64
+		want   time.Time
+	}{
+		{worklet.Domain{}, 3, stored[2]},
+		{worklet.Domain{}, 4, time.Time{}},
+		{worklet.Domain{}, 5, stored[4]},
+		{usage.Domain{}, 4, stored[2]},
+	} {
+		if at, err := lastRemoved(t.Context(), log, c.domain, c.to); err != nil || !at.Equal(c.want) {
+			t.Errorf("a trim of %s's log up to %d names %s (%v), want %s", c.domain.Name(), c.to, at, err, c.want)
+		}
 	}
 }
 
@@ -2490,7 +2545,8 @@ func (c *countingLister) ListLive(ctx context.Context, class coord.Class) ([]coo
 // THE REPORT LISTS THE PRESENCE LEASES ONCE, and takes its counted mark from
 // that listing: the live data nodes are both who is live and who every log's
 // counted set counts. A second listing costs every tick a certified round trip
-// and can disagree with the first about who is there.
+// and can disagree with the first about who is there. One that failed is said to
+// have: a report that names no node live would have every one of them gone.
 func TestTheReportListsPresenceOnce(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
@@ -2502,8 +2558,8 @@ func TestTheReportListsPresenceOnce(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, nodeID: "node-a",
-		holders: presenceHolders{leases: lister}})
+	looks := &Engine{id: e.id, backends: &Backends{Coord: lister, Fleet: e.backends.Fleet}}
+	r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, nodeID: "node-a", where: looks.whereAll})
 	report := r.Report(t.Context())
 	if n := lister.calls.Load(); n != 1 {
 		t.Errorf("one report listed the presence leases %d times, want once", n)
@@ -2513,6 +2569,12 @@ func TestTheReportListsPresenceOnce(t *testing.T) {
 			t.Errorf("a live data node with no row is marked counted %v, live %v; want both",
 				node.Counted, node.Live)
 		}
+	}
+	lost := func(context.Context) (fleetWhere, error) { return fleetWhere{}, errStoreDown }
+	unread := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, nodeID: "node-a", where: lost})
+	if !report.PresenceReadable || unread.Report(t.Context()).PresenceReadable {
+		t.Errorf("a report says %v that it could tell who is live, and want false only of the one that couldn't",
+			report.PresenceReadable)
 	}
 }
 

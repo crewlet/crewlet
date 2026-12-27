@@ -56,6 +56,7 @@ func (r *stopRig) ask(e *bubbleEngine) stopAsk {
 			defer r.mu.Unlock()
 			r.stopped++
 		},
+		due: noteDue, take: take,
 	}
 }
 
@@ -163,8 +164,8 @@ func TestAHookHeldRunIsAskedHeldAskedAgainAndEnded(t *testing.T) {
 		if len(tries) != 2 {
 			t.Fatalf("the hook reported %d times, want 2: at rest, and once the sub-agent ended", len(tries))
 		}
-		if got := tries[0].report; !reflect.DeepEqual(got.Work, grokBoth) || got.Said != 0 || got.Working || got.Tells {
-			t.Errorf("the first report is %+v, want both pieces by Grok's ids, said 0, at rest, tells false", got)
+		if got := tries[0].report; !reflect.DeepEqual(got, holdReport{Work: grokBoth}) {
+			t.Errorf("the first report is %+v, want both pieces by Grok's ids, said 0, at rest, and nothing else", got)
 		}
 		if got, want := tries[1].report.Work, grokBoth[1:]; !reflect.DeepEqual(got, want) {
 			t.Errorf("the report after the sub-agent ended lists %+v, want %+v", got, want)

@@ -419,17 +419,15 @@ func BuildHumanColleaguesNote(s Seat) []string {
 	if !human {
 		return nil
 	}
-	note := "Seats marked (human) or **human teammate** — `kind: human` in " +
-		"`" + toolname.LookupColleague + "` — are held by people. Reach them with an " +
-		"@-mention on the team's chat or a comment where the work lives, " +
-		"never in a meet, and hand them work by assigning it in the PM " +
-		"tool. They reply asynchronously: give them the full context, " +
-		"then finish your turn — their reply wakes you."
+	note := "Seats marked (human) or **human teammate** (`kind: human` in `" + toolname.LookupColleague +
+		"`) are people. Reach them with an @-mention on the team's chat or a comment where the work " +
+		"lives, never in a meet, and hand them work by assigning it in the PM tool. They answer later: " +
+		"give them the whole context and finish your turn, and their reply wakes you."
 	if s.Chatlet {
 		// On the engine's own chat a person answers to their profile's
 		// handle and a DM is a tool of its own: said once, here.
-		note += " On the company's own chat, mention a person by the @handle " +
-			"their profile gives, or message them directly with `" + toolname.SendDM + "`."
+		note += " On the company's own chat, mention them by the @handle their profile gives, or use `" +
+			toolname.SendDM + "`."
 	}
 	return []string{"\n## Human colleagues", note}
 }
@@ -601,16 +599,9 @@ func BuildEscalationSection(availableTools []string) []string {
 	}
 	return []string{
 		"\n## When a decision is not yours to make",
-		"When your work reaches a choice above your authority, one that trades " +
-			"off something your role does not own, or one you are genuinely " +
-			"torn on, ask the person who decides with an `ask` and a " +
-			"`decision` — on the work item with `" + escalationTool + "`, or " +
-			"with `" + toolname.CreateWorkItem + "` when there is no item yet.",
-		"Ask a person EVERY question this way, a request included: offer " +
-			"the answers you expect, with the one you recommend and why.",
-		"Then END THIS TURN BLOCKED ON THAT BRANCH. Do not pick an option " +
-			"yourself and do not wait or poll: finish whatever does not depend " +
-			"on the answer, and stop. Their answer wakes you with the option " +
-			"they chose.",
+		"Ask the person who decides, with an `ask` and a `decision`, on the work item (`" + escalationTool +
+			"`, or `" + toolname.CreateWorkItem + "` where there is none): the answers you expect, the one " +
+			"you recommend and why. Every question to a person goes this way. Don't choose for them: finish " +
+			"what doesn't depend on the answer, then end the turn. Their answer wakes you.",
 	}
 }

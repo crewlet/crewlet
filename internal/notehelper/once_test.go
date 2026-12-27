@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,6 +28,52 @@ type fakeMCP struct {
 	calls  []map[string]string
 	skills []string
 	auth   []string
+}
+
+// ANOTHER TEST'S CLOSING SERVER LEAVES THE HELPER'S CONNECTIONS ALONE. Closing any
+// httptest server closes the process's default transport's idle connections, and
+// a connection idles from the moment its answer is read, a moment before the
+// caller has it: on that transport a request is cut as another test ends.
+//
+// Mutation: give either client no transport, and its second request finds the
+// connection gone.
+func TestAClosingServerLeavesTheHelpersConnections(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "ok")
+	}))
+	t.Cleanup(srv.Close)
+	to, err := newRoute(srv.URL, "the notes route")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, client := range map[string]*http.Client{"a route's": to.client, "a one-shot's": noRedirects} {
+		reuses := func() bool {
+			var reused bool
+			ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
+				GotConn: func(got httptrace.GotConnInfo) { reused = got.Reused }})
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, strings.NewReader("{}"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatalf("%s client: %v", name, err)
+			}
+			// Read to its end, which is when the connection is idle again.
+			_, err = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+			if err != nil {
+				t.Fatalf("%s client: %v", name, err)
+			}
+			return reused
+		}
+		reuses()
+		httptest.NewServer(http.NotFoundHandler()).Close()
+		if !reuses() {
+			t.Errorf("%s client lost its connection as another server closed", name)
+		}
+	}
 }
 
 func newFakeMCP(t *testing.T, answer string) *fakeMCP {

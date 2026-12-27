@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -63,13 +64,24 @@ func (r *meetRig) meetOf(t *testing.T, id uuid.UUID) meet.Meet {
 	return m
 }
 
-// closeRecord closes meet id on its record as the participant by names, with an
-// outcome, its closing word numbered and not yet sent, and answers the closed meet.
+// closedBy is m closed by the participant key names on an outcome it put, nobody else
+// having said they are done with it: the outcome and the closing word numbered, the
+// word owed to the rest.
+func closedBy(m meet.Meet, key string) (meet.Meet, error) {
+	at := time.Now().UTC()
+	next, _, err := m.SendSaid(key, nil, false, types.MeetKindOutcome, at)
+	if err != nil {
+		return meet.Meet{}, err
+	}
+	return next.CloseNow(key, at)
+}
+
+// closeRecord closes meet id on its record as by ([closedBy]), none of it sent yet, and
+// answers the closed meet.
 func (r *meetRig) closeRecord(t *testing.T, id uuid.UUID, by string) meet.Meet {
 	t.Helper()
 	closed, err := r.e.meets.Update(t.Context(), id, func(cur meet.Meet) (meet.Meet, error) {
-		next, _, err := closeWithWord(cur, by, meet.CloseOutcome, time.Now().UTC())
-		return next, err
+		return closedBy(cur, by)
 	})
 	if err != nil {
 		t.Fatalf("closing the record of %s: %v", id, err)
@@ -118,20 +130,20 @@ func TestAHeldWaitHearsTheMeetsNextMessageAtBothCallSites(t *testing.T) {
 	t.Parallel()
 	r := newMeetRig(t)
 	m := r.quietMeet(t, "swe-work")
-	hear := func(seq int, closing bool, deliver func(*events.Event)) {
+	hear := func(seq int, kind types.MeetMessageKind, deliver func(*events.Event)) {
 		t.Helper()
 		end := r.waitIn(t, "swe-work", m.ID, false)
 		r.listening(t, m.ID)
 		from, text := "lead", "and the canary?"
-		if closing {
+		if kind == types.MeetKindClosing {
 			from, text = "", "The meet closed."
 		}
-		ev := events.New(meetFor("swe", m.Message(seq, from, "", nil, text, !closing, closing)),
+		ev := events.New(meetFor("swe", m.Message(seq, from, "", nil, text, from != "", kind)),
 			tracing.TraceOf(t.Context()))
 		deliver(ev)
 		got := <-end
 		if got.err != nil || got.got.Ended != meetHeard || len(got.got.Heard) != 1 ||
-			got.got.Heard[0].Seq != seq || got.got.Heard[0].Text != text {
+			got.got.Heard[0].Seq != seq || got.got.Heard[0].Text != text || got.got.Heard[0].Kind != kind {
 			t.Fatalf("the wait for message %d answered %+v, %v; want it heard", seq, got.got, got.err)
 		}
 		if slices.Contains(r.wakesOn(t, "swe-work"), ev.ID.String()) {
@@ -144,13 +156,13 @@ func TestAHeldWaitHearsTheMeetsNextMessageAtBothCallSites(t *testing.T) {
 			t.Errorf("after message %d swe still waits on the record: %+v", seq, p.Waiting)
 		}
 	}
-	hear(2, false, func(ev *events.Event) {
+	hear(2, "", func(ev *events.Event) {
 		if res, decided := r.dispatch(t, ev, r.e.conditionsFor(nil)("swe")); !decided ||
 			res.Outcome != queue.Ack().Outcome {
 			t.Fatalf("the dispatcher answered %+v (decided %v), want it acked", res, decided)
 		}
 	})
-	hear(3, false, func(ev *events.Event) {
+	hear(3, types.MeetKindOutcome, func(ev *events.Event) {
 		listed, err := r.rt.pending.ListActiveForSeat(t.Context(), "swe")
 		if err != nil {
 			t.Fatal(err)
@@ -162,7 +174,7 @@ func TestAHeldWaitHearsTheMeetsNextMessageAtBothCallSites(t *testing.T) {
 	if got := r.row(t, "swe-work").Meets; !slices.Equal(got, []uuid.UUID{m.ID}) {
 		t.Fatalf("before the close swe-work is in %v, want the meet", got)
 	}
-	hear(4, true, func(ev *events.Event) {
+	hear(4, types.MeetKindClosing, func(ev *events.Event) {
 		if _, decided := r.dispatch(t, ev, r.e.conditionsFor(nil)("swe")); !decided {
 			t.Fatal("the closing word was left to the dispatch")
 		}
@@ -195,7 +207,7 @@ func TestAParkedRunIsCarriedOnByItsMeetsNextMessage(t *testing.T) {
 		sandbox.Clarification{AskedAt: time.Now().UTC()}); err != nil {
 		t.Fatalf("MarkAwaiting: %v", err)
 	}
-	ev := events.New(meetFor("swe", m.Message(2, "", "", nil, "The meet closed.", false, true)),
+	ev := events.New(meetFor("swe", m.Message(2, "", "", nil, "The meet closed.", false, types.MeetKindClosing)),
 		tracing.TraceOf(t.Context()))
 	if res, decided := r.dispatch(t, ev, r.e.conditionsFor(nil)("swe")); !decided ||
 		res.Outcome != queue.Ack().Outcome {
@@ -217,19 +229,19 @@ func TestAParkedRunIsCarriedOnByItsMeetsNextMessage(t *testing.T) {
 }
 
 // A HELD WAIT HEARS THE CLOSE FROM THE RECORD, which is written before the closing
-// word is sent: it answers that word as its seat is told it, and names nobody as
-// owing an answer in a meet that is over, though lead closed it with swe's question
-// open. The run is out of the meet, so the word, delivered after it, is settled and
-// does not reach the run a second time.
+// word is sent: it answers that word as its seat is told it, and nothing of how the meet
+// stands, which is over, though lead closed it with swe's question open. The run is out
+// of the meet, so the word, delivered after it, is settled and does not reach the run a
+// second time.
 //
-// Mutation: end the wait on the closed record without the word, or name who still
-// owed an answer, and this goes red.
+// Mutation: end the wait on the closed record without the word, or say how a closed meet
+// stands, and this goes red.
 func TestAHeldWaitHearsTheCloseFromTheRecord(t *testing.T) {
 	t.Parallel()
 	r := newMeetRig(t)
 	m := r.quietMeet(t, "swe-work")
 	if _, err := r.e.meets.Update(t.Context(), m.ID, func(cur meet.Meet) (meet.Meet, error) {
-		next, _, err := cur.Send("swe", nil, true, false, time.Now().UTC())
+		next, _, err := cur.Send("swe", nil, true, "", time.Now().UTC())
 		return next, err
 	}); err != nil {
 		t.Fatalf("swe's question: %v", err)
@@ -238,8 +250,9 @@ func TestAHeldWaitHearsTheCloseFromTheRecord(t *testing.T) {
 	r.listening(t, m.ID)
 	word := closingWord(r.closeRecord(t, m.ID, "lead"), "swe")
 	got := <-end
-	if got.err != nil || got.got.Ended != meetHeard || len(got.got.Heard) != 1 || len(got.got.Owed) != 0 ||
-		got.got.Heard[0].Seq != word.Seq || got.got.Heard[0].Text != word.Text || !got.got.Heard[0].Closing {
+	if got.err != nil || got.got.Ended != meetHeard || len(got.got.Heard) != 1 || got.got.Stands.Outcome != 0 ||
+		got.got.Stands.Others != nil || got.got.Heard[0].Seq != word.Seq || got.got.Heard[0].Text != word.Text ||
+		got.got.Heard[0].Kind != types.MeetKindClosing {
 		t.Fatalf("the wait answered %+v, %v; want it to hear %q", got.got, got.err, word.Text)
 	}
 	if row := r.row(t, "swe-work"); len(row.Meets) != 0 {
@@ -305,7 +318,7 @@ func TestAWaitInAMeetIsRefusedWhereNothingWouldReachIt(t *testing.T) {
 
 	now := time.Now().UTC()
 	if _, err := r.e.meets.Update(t.Context(), m.ID, func(cur meet.Meet) (meet.Meet, error) {
-		return cur.Wait("lead", "job-lead", time.Time{}, now, nil)
+		return cur.Wait("lead", "job-lead", time.Time{}, now, 0, nil)
 	}); err != nil {
 		t.Fatalf("lead parks: %v", err)
 	}

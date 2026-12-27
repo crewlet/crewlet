@@ -190,8 +190,8 @@ func (r engineRuntime) AlarmMarks() ([]coord.AlarmMark, []coord.AlarmLapse, bool
 	return r.engine.AlarmMarks()
 }
 
-// AlarmEntries is [engine.Engine.AlarmEntries].
-func (r engineRuntime) AlarmEntries() ([]statelog.EntryRun, bool) { return r.engine.AlarmEntries() }
+// AlarmRuns is [engine.Engine.AlarmRuns].
+func (r engineRuntime) AlarmRuns() *coord.AlarmRuns { return r.engine.AlarmRuns() }
 
 // MCPChecker is the engine's test of an MCP server and check of an address,
 // its refusals mapped onto the routes' ([mcpChecker]).

@@ -1,0 +1,264 @@
+package asks_test
+
+import (
+	"os"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/asks"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
+)
+
+// tracker is the made-up module that uses every part of the format, with each
+// pair of edits made to its file.
+func tracker(t *testing.T, edits ...string) asks.Asks { return of(t, "tracker", edits...) }
+
+func of(t *testing.T, name string, edits ...string) asks.Asks {
+	t.Helper()
+	file, err := os.ReadFile("../testdata/" + name + ".yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(file)
+	for i := 0; i < len(edits); i += 2 {
+		if !strings.Contains(text, edits[i]) {
+			t.Fatalf("the file has no %q", edits[i])
+		}
+		text = strings.ReplaceAll(text, edits[i], edits[i+1])
+	}
+	d, err := module.Parse([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return asks.Of(d)
+}
+
+func TestEverythingAModuleAsksForIsNamed(t *testing.T) {
+	t.Parallel()
+	got := tracker(t)
+	// WHAT AN EVENT'S WAKES STAND FOR is for the comparison alone.
+	var events []string
+	for _, e := range got.Events {
+		events = append(events, e.Did+": "+strings.Join(e.Told, "|"))
+		if len(e.Wakes) == 0 {
+			t.Errorf("%q wakes nobody", e.Did)
+		}
+	}
+	if want := []string{"Somebody commented: Answer the comment if it asks you something.|You were named|The issue is labelled with you",
+		"An issue was opened or changed: You were assigned|Nobody owns it",
+		"A build you started failed: Find out why it failed and fix it.",
+		"The workspace's settings changed: "}; !slices.Equal(events, want) {
+		t.Errorf("events\n %q\nwant\n %q", events, want)
+	}
+	got.Events = nil
+	want := asks.Asks{
+		Hosts: []string{"<Workspace>.tracker.example.com", "mcp.tracker.example.com",
+			// EUROPE'S AND AMERICA'S, and no MCP host for America, which
+			// the definition gives none.
+			"files-eu.example.com", "files.example.com", "mcp-eu.example.com"},
+		Links: []string{},
+		Secrets: []asks.Secret{{Name: "api_key", Label: "API key"},
+			{Name: "audit_key", Label: "Audit key"}, {Name: "token", Label: "Personal token", Agents: true}},
+		Box: []string{"TRACKER_TOKEN", "TRACKER_CONFIG", "config.json"},
+		Tools: []asks.Tool{{Name: "comment", About: "Comment on an issue.", Writes: true},
+			{Name: "find_issues", About: "Search issues by their words."},
+			{Name: "attach", About: "Attach a text file to an issue.", Writes: true}},
+		Checks: []asks.Check{{Name: "issue_state", About: "The state of an issue.", Said: "Issue {args.issue} is {state}."}},
+		Atlas:  []asks.AtlasPart{}, Owns: []string{},
+		Servers: []string{"tracker", "regional"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("asks for\n %+v\nwant\n %+v", got, want)
+	}
+}
+
+// trackersCheck is what the company's answers are tried with.
+const trackersCheck = `  check:
+    get: https://{company.workspace}.tracker.example.com/api/team
+    headers: {X-Region: "{company.region}"}
+    keeps: {team: team.name}
+`
+
+// WHERE PEOPLE ARE SENT IS AGREED TO, each host once and apart from where requests go,
+// and an update that sends them elsewhere asks again.
+func TestWhereAModulesPagesAreIsAskedFor(t *testing.T) {
+	t.Parallel()
+	const pages = `pages:
+  home: {label: Overview, url: "https://app.example.com/"}
+  usage: {label: Usage, url: "https://app.example.com/usage"}
+  issues: {label: Issues, url: "https://{company.workspace}.tracker.example.com/issues"}
+`
+	before, now := tracker(t), tracker(t, "\nhosts:", "\n"+pages+"hosts:")
+	if want := []string{"app.example.com", "<Workspace>.tracker.example.com"}; !slices.Equal(now.Links, want) {
+		t.Errorf("links to %q, want %q", now.Links, want)
+	}
+	if beyond := now.Beyond(before); !slices.Equal(beyond.Links, now.Links) || len(beyond.Hosts) != 0 || beyond.None() {
+		t.Errorf("newly asks for %+v", beyond)
+	}
+}
+
+// WHAT GOES ON THE ATLAS IS AGREED TO, with whose it is said to be, and so is a module
+// saying which names there are the company's: an update that does so newly asks again.
+func TestWhatAModulePutsOnTheAtlasIsAskedFor(t *testing.T) {
+	t.Parallel()
+	now := of(t, "meter")
+	projects, alerts := asks.AtlasPart{Name: "projects", Label: "Projects", As: "meter"}, asks.AtlasPart{Name: "alerts", Label: "Alerts", As: "meter"}
+	if !slices.Equal(now.Atlas, []asks.AtlasPart{projects, alerts}) || !slices.Equal(now.Owns, []string{"domain"}) {
+		t.Fatalf("asks for %+v, and says %q are the company's", now.Atlas, now.Owns)
+	}
+	for name, c := range map[string]struct {
+		edits []string // to the version before
+		atlas []asks.AtlasPart
+		owns  []string
+	}{
+		"nothing":      {nil, []asks.AtlasPart{}, []string{}},
+		"a part":       {[]string{"    alerts:\n", "    alarms:\n"}, []asks.AtlasPart{alerts}, []string{}},
+		"a label":      {[]string{"label: Alerts", "label: Alarms"}, []asks.AtlasPart{}, []string{}},
+		"whose it is":  {[]string{"atlas:\n  parts:", "atlas:\n  vendor: acme\n  parts:"}, []asks.AtlasPart{projects, alerts}, []string{}},
+		"what is ours": {[]string{"  owns: domain\n", ""}, []asks.AtlasPart{}, []string{"domain"}},
+	} {
+		got := now.Beyond(of(t, "meter", c.edits...))
+		if !slices.Equal(got.Atlas, c.atlas) || !slices.Equal(got.Owns, c.owns) || got.None() != (len(c.atlas)+len(c.owns) == 0) {
+			t.Errorf("%s: asks for %+v and %q", name, got.Atlas, got.Owns)
+		}
+	}
+}
+
+// A PROGRAM THAT MAKES ACCOUNTS FOR THE AGENTS IS AGREED TO FOR IT, and one that
+// begins to with an update is asked about anew.
+func TestAProgramThatMakesAccountsIsAgreedToForIt(t *testing.T) {
+	t.Parallel()
+	d, err := module.Parse([]byte(moduletest.Robots))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := asks.Of(d)
+	before := now
+	before.Accounts = false
+	if got := now.Beyond(before); !got.Accounts || got.None() {
+		t.Errorf("an update that begins to make them asks for %+v", got)
+	}
+	for name, was := range map[string]asks.Asks{"makes them as before": now, "no longer makes them": before} {
+		if got := was.Beyond(now); !got.None() {
+			t.Errorf("an update that %s asks for %+v", name, got)
+		}
+	}
+}
+
+// AN UPDATE IS AGREED TO FOR WHAT IT CAN NEWLY DO OR REACH, and never for how
+// it is worded, which is shown instead.
+func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
+	t.Parallel()
+	before := tracker(t)
+	for name, tc := range map[string]struct {
+		edits []string
+		// more is what the answer names, by its kind, and words what is
+		// reworded, by what it is of.
+		more, words []string
+	}{
+		"nothing":            {[]string{"version: 1.4.0", "version: 1.5.0"}, nil, nil},
+		"a host":             {[]string{"files-eu", "files-de"}, []string{"files-de.example.com"}, nil},
+		"a secret":           {[]string{"api_key", "admin_key"}, []string{"admin_key"}, nil},
+		"a secret's label":   {[]string{"label: API key", "label: Admin key"}, nil, nil},
+		"a variable":         {[]string{"TRACKER_TOKEN:", "TRACKER_KEY:"}, []string{"TRACKER_KEY"}, nil},
+		"a server":           {[]string{"    regional: {url", "    local: {url"}, []string{"local"}, nil},
+		"a tool that writes": {[]string{"    writes: false\n", ""}, []string{"find_issues"}, nil},
+		"a wider event":      {[]string{"action: [opened, edited]", "action: [opened, edited, moved]"}, []string{"An issue was opened or changed"}, nil},
+		"somebody it wakes":  {[]string{"      for: build.started_by.id\n", "      for: [build.started_by.id, build.owner.id]\n"}, []string{"A build you started failed"}, nil},
+		"nobody more":        {[]string{"        - {followers: true}\n", ""}, nil, nil},
+		"a tool's words":     {[]string{"Comment on an issue.", "Say something on an issue."}, nil, []string{"comment"}},
+		"a check":            {[]string{"  issue_state:", "  issue_status:"}, []string{"issue_status"}, nil},
+		"a check's words":    {[]string{"The state of an issue.", "What an issue has come to."}, nil, []string{"issue_state"}},
+		"a check's sentence": {[]string{"is {state}.", "stands at {state}."}, nil, []string{"issue_state"}},
+		"an event's words":   {[]string{"You were named", "You were asked"}, nil, []string{"Somebody commented"}},
+		"a program": {[]string{"\nhosts:", "\nprogram: {protocol: 1}\nhosts:", trackersCheck, "  check: {by: program}\n",
+			"    team: {label: Team}\n", ""}, []string{"a program"}, nil},
+	} {
+		after := tracker(t, tc.edits...)
+		got := after.Beyond(before)
+		var more, words []string
+		more = append(more, got.Hosts...)
+		for _, s := range got.Secrets {
+			more = append(more, s.Name)
+		}
+		more = append(append(more, got.Box...), got.Servers...)
+		for _, x := range got.Tools {
+			more = append(more, x.Name)
+		}
+		for _, c := range got.Checks {
+			more = append(more, c.Name)
+		}
+		for _, e := range got.Events {
+			more = append(more, e.Did)
+		}
+		if got.Program {
+			more = append(more, "a program")
+		}
+		if got.None() != (len(more) == 0) {
+			t.Errorf("%s: asking for %q is said to be nothing: %v", name, more, got.None())
+		}
+		for _, r := range after.Reworded(before) {
+			words = append(words, r.Of)
+		}
+		if !slices.Equal(more, tc.more) || !slices.Equal(words, tc.words) || got.None() != (len(tc.more) == 0) {
+			t.Errorf("an update with %s new asks for %q and rewords %q, want %q and %q", name, more, words, tc.more, tc.words)
+		}
+	}
+	// ANOTHER PROGRAM reaches the hosts the last one did, and asks for nothing.
+	programmed := []string{"\nhosts:", "\nprogram: {protocol: 1}\nhosts:", trackersCheck, "  check: {by: program}\n", "    team: {label: Team}\n", ""}
+	if more := tracker(t, append(programmed, "version: 1.4.0", "version: 1.5.0")...).Beyond(tracker(t, programmed...)); !more.None() {
+		t.Errorf("a program in the place of another asks for %+v", more)
+	}
+	// AND BACK: a tool that stops writing asks for nothing.
+	if more := before.Beyond(tracker(t, "    writes: false\n", "")); !more.None() {
+		t.Errorf("a tool that only reads now asks for %+v", more)
+	}
+}
+
+// A TOOL IS AGREED TO FOR WHO HAS IT AND WHO IS ASKED, and one that asks nobody any more,
+// or that agents of a lower level have now, is asked about anew.
+func TestAToolIsAgreedToForWhoIsAsked(t *testing.T) {
+	t.Parallel()
+	version := func(from, rest string, changed ...string) asks.Asks {
+		t.Helper()
+		d, err := module.Parse([]byte(strings.NewReplacer(changed...).Replace(moduletest.Robots) +
+			"\ntools:\n  refund:\n    about: Give it back.\n" + from + rest + "    post: https://api.robots.example.com/refunds\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return asks.Of(d)
+	}
+	const asked = "    asks: {for: spend, to: refund it}\n"
+	now := version("    from: build\n", asked)
+	if tool := now.Tools[0]; !tool.Asks || tool.From != "Build" || !tool.Writes {
+		t.Errorf("it asks for %+v", tool)
+	}
+	for name, c := range map[string]struct {
+		from, rest string
+		new        bool
+	}{
+		"as before":            {"    from: build\n", asked, false},
+		"asks nobody any more": {"    from: build\n", "", true},
+		"from a lower level":   {"    from: view\n", asked, true},
+		"from no level":        {"", asked, true},
+		"from a higher level":  {"    from: admin\n", asked, false},
+	} {
+		if got := version(c.from, c.rest).Beyond(now); (len(got.Tools) == 1) != c.new || got.None() == c.new {
+			t.Errorf("%s: an update asks for %+v", name, got.Tools)
+		}
+	}
+	if got := now.Beyond(version("    from: build\n", "")); !got.None() {
+		t.Errorf("one that asks from now on is asked about: %+v", got.Tools)
+	}
+	// A LEVEL ADDED BEFORE THE OTHERS moves each of them up, and not who has the tool.
+	const first = "      - {value: view, "
+	added := []string{first, "      - {value: peek, label: Peek}\n" + first}
+	for from, isNew := range map[string]bool{"build": false, "view": true, "peek": true} {
+		if got := version("    from: "+from+"\n", asked, added...).Beyond(now); (len(got.Tools) == 1) != isNew {
+			t.Errorf("from %s, with a level before the others, an update asks for %+v", from, got.Tools)
+		}
+	}
+}

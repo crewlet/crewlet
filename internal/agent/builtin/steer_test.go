@@ -400,6 +400,12 @@ func TestSteerTurnRefusesABadNote(t *testing.T) {
 	if tools.RefusalOf(res) != tools.RefusalUnavailable {
 		t.Errorf("an ask on a queue that is not live answered %s", tools.RefusalOf(res))
 	}
+	// Nor is one that nobody was there to take a note that may have landed.
+	nobody := &fleetAsker{err: fmt.Errorf("ask crewlet.seat.steer: %w", queue.ErrNobodyServes)}
+	res, _ = steerCall(t, steerTool(t, nobody, requestKey()), "run-1", "x")
+	if tools.RefusalOf(res) != tools.RefusalUnavailable || !strings.Contains(res.Output, "Nothing was sent") {
+		t.Errorf("an ask handed to nobody answered %s: %q", tools.RefusalOf(res), res.Output)
+	}
 	broken := &fleetAsker{err: errors.New("ask crewlet.seat.steer: open a reply mailbox: nats://10.0.0.7:4222 refused")}
 	res, _ = steerCall(t, steerTool(t, broken, requestKey()), "run-1", "x")
 	if tools.RefusalOf(res) != tools.RefusalInternalError || strings.Contains(res.Output, "10.0.0.7") ||

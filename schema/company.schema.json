@@ -1577,6 +1577,50 @@
         "null"
       ]
     },
+    "Connection": {
+      "additionalProperties": false,
+      "properties": {
+        "approvers": {
+          "description": "Optional. Handles of human seats asked first about a call of a tool that asks an administrator, where the module has any. Only an administrator may allow or deny one.",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "module": {
+          "description": "The installed module this connects, by its name under modules. Absent: the one of the connection's own name. A second account at the same app is a second connection with a name of its own.",
+          "maxLength": 40,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "settings": {
+          "additionalProperties": {
+            "x-crewlet-secret": true
+          },
+          "description": "The answers to the module's form, each under its setting's name. A secret is written as a ${NAME} the engine keeps the value under.",
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "ConversationSession": {
       "additionalProperties": false,
       "properties": {
@@ -1882,7 +1926,7 @@
           ]
         },
         "kinds": {
-          "description": "The kinds of request this rule delegates: ssh_operate (an agent's command on a server as its operate user), pr_merge (merging a change at the head it was asked about, ask_to_merge) and deploy (deploying a commit that holds merged changes, ask_to_deploy). ad_spend, public_post, account_admin and other are never delegated.",
+          "description": "The kinds of request this rule delegates: ssh_operate (an agent's command on a server as its operate user), pr_merge (merging a change at the head it was asked about, ask_to_merge) and deploy (deploying a commit that holds merged changes, ask_to_deploy). spend, public_post, account_admin and other are never delegated.",
           "items": {
             "type": [
               "string",
@@ -2843,7 +2887,9 @@
       ]
     },
     "Integrations": {
-      "additionalProperties": false,
+      "additionalProperties": {
+        "$ref": "#/$defs/Connection"
+      },
       "properties": {
         "admob": {
           "$ref": "#/$defs/AdMob",
@@ -3450,7 +3496,7 @@
           ]
         },
         "kept_boxes_max_bytes": {
-          "description": "Most bytes the boxes each node keeps after their turn, for their conversation's next turn, may hold on state_dir's disk together with the boxes of its runs parked on a question. Unset = 32 GiB, about eight boxes of a cold Go build (4.08 GB) or 38 of a checkout and Claude Code (0.83 GB); 0 keeps no box; otherwise 5 GiB (one Go box) to 16 TiB. The node evicts the longest idle kept box past it, or while the disk has under 5 GiB free; a parked box is never evicted.",
+          "description": "Most bytes the boxes each node keeps after their turn, for their conversation's next turn, may hold on state_dir's disk together with the boxes of its runs parked on a question. Unset = 32 GiB, about eight boxes of a cold Go build (4.08 GB) or 38 of a checkout and Claude Code (0.83 GB); 0 keeps no box; otherwise 5 GiB (one Go box) to 16 TiB. The node evicts the longest idle kept box past it, or while the disk has under 5 GiB free; a parked box is never evicted. Where sealing an evicted box meets an outage (the coordination store, the executor log or the object store does not answer), a value set here is still never passed: the longest idle box is tried again for two minutes after its seal first fails, or for one upload of six minutes, then deleted with its uncommitted work. Unset, boxes are kept past 32 GiB instead, until the disk has under 5 GiB free; so writing the default down is not the same as leaving it unset.",
           "maximum": 17592186044416,
           "minimum": 0,
           "type": [
@@ -4132,6 +4178,48 @@
           "description": "Optional. The spending caps per ad account (act_ and its digits), in its currency. An ad account without both caps refuses every spend act; reads, operate changes and pausing still work."
         }
       },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "Module": {
+      "additionalProperties": false,
+      "properties": {
+        "digest": {
+          "description": "The SHA-256 of the module's package, as sha256: and 64 hex digits. Every node runs the package with this digest and no other.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "source": {
+          "description": "The address the module was published to, without a version (ghcr.io/acme/crewlet-stripe). Absent for a module added as a file.",
+          "maxLength": 320,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "version": {
+          "description": "The module's version, as its author numbers it (2.1.0).",
+          "maxLength": 40,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "version",
+        "digest"
+      ],
       "type": [
         "object",
         "null"
@@ -4968,6 +5056,67 @@
         "null"
       ]
     },
+    "RoleConnection": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "Whether this agent uses the integration.",
+          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
+          "type": [
+            "boolean",
+            "string",
+            "null"
+          ]
+        },
+        "grants": {
+          "description": "Permissions the agent holds beside its level, where the module has any to give. The integration's Agents tab writes them.",
+          "items": {
+            "$ref": "#/$defs/SeatGrant"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "level": {
+          "description": "What the agent may do there: one of the levels the module has. Absent: the module's first, which is the least.",
+          "maxLength": 200,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "scope": {
+          "description": "What the agent is narrowed to, where the module has a scope, such as the zones it may work on. Absent: what the module says an agent without one reaches.",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "settings": {
+          "additionalProperties": {},
+          "description": "The answers to what the module asks about each agent, each under its setting's name. Never a secret: an agent's own is kept sealed, apart from the settings.",
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "RoleDatadog": {
       "additionalProperties": false,
       "properties": {
@@ -5381,7 +5530,9 @@
       ]
     },
     "RoleIntegrations": {
-      "additionalProperties": false,
+      "additionalProperties": {
+        "$ref": "#/$defs/RoleConnection"
+      },
       "properties": {
         "admob": {
           "$ref": "#/$defs/RoleAdMob",
@@ -6246,7 +6397,7 @@
           ]
         },
         "host_grace_seconds": {
-          "description": "How long a node that launched boxes may be absent or silent before its runs are recorded lost or released; also the orphan reaper's cutoff on its box root. Not a run cap. Unset = 900s.",
+          "description": "How long a node that launched boxes may be absent or silent before its runs, once another node holds their agents, are recorded lost or released, and how long a conversation waits for its box on a silent one; also the orphan reaper's cutoff on its box root. Not a run cap. Unset = 900s.",
           "minimum": 0,
           "type": [
             "number",
@@ -6529,7 +6680,7 @@
       "additionalProperties": false,
       "properties": {
         "catchup_max_seconds": {
-          "description": "Upper clamp on the missed-tick catchup window, and how late any fire may be sent (never under three ticks or 30 seconds).",
+          "description": "Upper clamp on the missed-tick catchup window, and how late any fire may be sent (never under one tick more than three ticks or 30 seconds, whichever is longer).",
           "minimum": 0,
           "type": [
             "integer",
@@ -6828,6 +6979,13 @@
             "null"
           ]
         },
+        "issuer_grace_seconds": {
+          "description": "How long a session opened through the node's OpenID Connect issuer goes on while the issuer doesn't confirm it, past the hour in which it is asked: 0 to 86400 seconds (none to 1 day). Empty is 14400 (4 hours). At most the node's api.auth.limits.max_issuer_grace.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "issuer_second_factor": {
           "description": "Who must also give their own second factor (an authenticator code) when signing in through the node's OpenID Connect issuer: none, admins (people holding admin) or everyone. Empty is none. The issuer's word about its own factors is never read. At least the node's api.auth.limits.issuer_second_factor.",
           "enum": [
@@ -7026,7 +7184,7 @@
           ]
         },
         "executor_min_budget_tokens": {
-          "description": "Fixed part of an executor launch's budget floor, counted beside the launch's brief: below the two, the launch is refused and the seat parked (default 66300; 0 = no floor for a launch whose session context is unknown).",
+          "description": "Fixed part of an executor launch's budget floor, counted beside the launch's brief: below the two, the launch is refused and the seat parked (default 55000; 0 = no floor for a launch whose session context is unknown).",
           "minimum": 0,
           "type": [
             "integer",
@@ -7328,6 +7486,16 @@
         "string",
         "number",
         "boolean",
+        "null"
+      ]
+    },
+    "modules": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Module"
+      },
+      "description": "Integrations the company installed beside the engine's own, each under the name it is connected by (small letters, digits, single underscores).",
+      "type": [
+        "object",
         "null"
       ]
     },

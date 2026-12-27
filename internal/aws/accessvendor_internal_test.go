@@ -261,10 +261,10 @@ func TestTheBoxHoldsTheProfileAndTheSessionFile(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	conf, creds := got.Files[0], got.Files[1]
-	if conf.Path != ".aws/config" || conf.Rewritten || !strings.Contains(conf.Ref, "region = eu-west-1") {
+	if conf.Path != ".aws/config" || conf.Rewritten || !strings.Contains(conf.Content.String(), "region = eu-west-1") {
 		t.Errorf("config file %+v", conf)
 	}
-	if creds.Path != BoxCredentialsPath || !creds.Rewritten || creds.Ref != "${AWS_CREDENTIALS_SRE}" {
+	if creds.Path != BoxCredentialsPath || !creds.Rewritten || creds.Content.String() != "${AWS_CREDENTIALS_SRE}" {
 		t.Errorf("credentials file %+v", creds)
 	}
 	var _ seataccess.BoxDefaulter = accessVendor{}

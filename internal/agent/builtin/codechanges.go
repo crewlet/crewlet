@@ -179,11 +179,10 @@ var _ tools.SeatCallable = (*codeListChanges)(nil)
 func (t *codeListChanges) Name() string { return CodeListChangesTool }
 
 func (t *codeListChanges) Description() string {
-	return "List changes — a branch proposed into another, named like web!42 — newest first, a page at a time, " +
-		"a live one's merge readiness in a line. Name what to list — a `repo`, a `work` item, a `state`, a " +
-		"`reviewer` or `needs` — and narrow it with the rest. A change of a repository you may not read — or, " +
-		"in a turn a colleague woke, they may not — is not listed, so a page can hold fewer than `limit`, or " +
-		"none, and still name a `next`."
+	return "List changes, newest first: a change is a branch proposed into another, named like web!42. Give a " +
+		"`repo`, `work`, `state`, `reviewer` or `needs`, and narrow it with the rest. One in a repository that " +
+		"you, or a colleague who woke this turn, may not read is left out, so a page can hold fewer than " +
+		"`limit`, or none, and still name a `next`."
 }
 
 func (t *codeListChanges) Parameters() map[string]any {
@@ -198,21 +197,18 @@ func (t *codeListChanges) Parameters() map[string]any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"repo":  map[string]any{"type": "string", "description": "Only this repository's changes."},
-			"state": map[string]any{"type": "string", "enum": states},
-			"owner": map[string]any{"type": "string", "description": "Only the changes this seat opened."},
-			"work": map[string]any{"type": "string",
-				"description": "Only the changes carrying this work item, named as a change write names it: its " +
-					"key (ENG-42) or id — its id where you read it with `key_collision` — or `<backend>:<id>`."},
-			"reviewer": map[string]any{"type": "string", "description": "Only the changes asking this seat's review."},
+			"repo":     map[string]any{"type": "string"},
+			"state":    map[string]any{"type": "string", "enum": states},
+			"owner":    map[string]any{"type": "string", "description": "The seat that opened it."},
+			"work":     map[string]any{"type": "string", "description": "The work item it carries. " + changeItemRef + "."},
+			"reviewer": map[string]any{"type": "string", "description": "A seat asked to review it."},
 			"needs": map[string]any{"type": "string", "enum": needs,
-				"description": "Only the live changes waiting on a `review` or a `fix` — yours, unless `reviewer` " +
-					"or `owner` names another — on you (`me`, both), or on any `person`."},
+				"description": "What a live change waits on: your `review`, your `fix` or either (`me`), another " +
+					"seat's where `reviewer` or `owner` names it, or any `person`."},
 			"cursor": codeCursorArg(),
 			"limit": map[string]any{
-				"type": "integer",
-				"description": fmt.Sprintf("How many changes a page reads, 1 to %d; %d by default.",
-					maxCodeChangeList, defaultCodeChangeList),
+				"type":        "integer",
+				"description": fmt.Sprintf("1 to %d, %d by default.", maxCodeChangeList, defaultCodeChangeList),
 			},
 		},
 	}
@@ -402,13 +398,9 @@ func (t *codeGetChange) Name() string { return CodeGetChangeTool }
 // carry: a change's diff, its findings and what changed since a review are
 // read here, never by a clone's history.
 func (t *codeGetChange) Description() string {
-	return "One change, a `part` at a time: `summary` (its row, description, authors, counts, revisions), " +
-		"`merge_readiness` (each precondition, whom it waits on, who clears each blocker), `files` and `diff` " +
-		"(a revision's files and a file's patch from its base, or with `since_revision` what changed since), " +
-		"`findings` (placed in the revision asked about), `reviews`, `comments`, `checks` (its head's). Its " +
-		"writers' text arrives " +
-		"fenced. A change's diff, findings and what changed since your review are read here — history in a " +
-		"sandbox is for building, not for answering questions."
+	return "Read one change, a `part` at a time. `merge_readiness` says what it waits on and who clears each " +
+		"blocker. `files` and `diff` compare a revision with its base, or with `since_revision` say what changed " +
+		"since. `checks` are its head's. Read a change here: a sandbox checkout is for building."
 }
 
 func (t *codeGetChange) Parameters() map[string]any {
@@ -419,19 +411,16 @@ func (t *codeGetChange) Parameters() map[string]any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"repo": map[string]any{"type": "string",
-				"description": "The change's repository; not needed where `change` names it."},
-			"change": map[string]any{"type": "string",
-				"description": "Its number on `repo`, or its reference (web!42)."},
-			"part": map[string]any{"type": "string", "enum": parts, "description": "What to read; summary by default."},
+			"repo":   changeRepoParam(),
+			"change": changeParam(),
+			"part":   map[string]any{"type": "string", "enum": parts, "description": "summary by default."},
 			"revision": map[string]any{"type": "integer",
-				"description": "With files, diff or findings: the revision read at; its latest by default."},
+				"description": "For files, diff or findings; the latest by default."},
 			"since_revision": map[string]any{"type": "integer",
-				"description": "With files or diff: an earlier revision, to read what changed from it to `revision`."},
-			"file": map[string]any{"type": "string", "description": "With diff: the file, as files names it."},
-			"file_b64": map[string]any{"type": "string",
-				"description": "The same file as its path's exact bytes in standard base64. Never beside `file`."},
-			"cursor": codeCursorArg(),
+				"description": "For files or diff: an earlier revision to compare from."},
+			"file":     map[string]any{"type": "string", "description": "For diff: the file, as files names it."},
+			"file_b64": codeBytesArg("file"),
+			"cursor":   codeCursorArg(),
 		},
 		"required": []string{"change"},
 	}

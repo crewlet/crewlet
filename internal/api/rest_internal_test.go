@@ -36,7 +36,7 @@ func TestAMirrorRefusesAPrincipalWhoseStageMayNotAct(t *testing.T) {
 		handler := a.serveFrom(stream.KindAgents, func(stream.Audience) any {
 			built = true
 			return stream.AgentRows{}
-		})
+		}, nil)
 		p := iam.Principal{ID: uuid.New(), Login: "jo.park", Kind: iam.KindPerson,
 			Seat: "analyst", Stage: stage, Grants: []iam.Grant{iam.GrantAdmin}}
 		req := httptest.NewRequest(http.MethodGet, "/agents", nil)

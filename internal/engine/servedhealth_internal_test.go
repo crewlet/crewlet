@@ -228,6 +228,51 @@ func TestABoundedReadIsNeverCheckedAgainstEndsNobodyCouldRefresh(t *testing.T) {
 	}
 }
 
+// A DATABASE THIS NODE CANNOT READ IS SAID TO BE THAT, on a real node whose broker
+// answers: a read, seat admission and the retention report each refuse
+// `store_unreadable`, and the reads refused reach the log's row, which
+// `read_refusals` judges. Blamed on the broker, an operator looked at the network.
+//
+// Mutation: hand the eviction row's failure on unmarked, refuse any of the three
+// with a fixed code, or leave the run off the row.
+func TestAnUnreadableDatabaseIsNotBlamedOnTheBroker(t *testing.T) {
+	t.Parallel()
+	e, _, _ := bootRejoinNode(t)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	r := quietRetention(t, e)
+	running := r.state.Domain(trackerName)
+	if err := r.state.estate().Tx(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `DROP TABLE tracker_evictions`)
+		return err
+	}); err != nil {
+		t.Fatalf("drop the evictions: %v", err)
+	}
+
+	var refusal *statelog.Refused
+	if _, err := running.reader.Read(t.Context(), statelog.Query{Level: statelog.ReadStale},
+		func(*sql.Tx) error { return nil }); !errors.As(err, &refusal) ||
+		refusal.Code != statelog.RefuseStoreUnreadable || !strings.Contains(refusal.Detail, "tracker_evictions") {
+		t.Errorf("a read = %v, want it refused %s naming the table", err, statelog.RefuseStoreUnreadable)
+	}
+	if ok, code := r.state.Established(t.Context(), false); ok || code != statelog.RefuseStoreUnreadable {
+		t.Errorf("seat admission = %v, %q; want it refused %s", ok, code, statelog.RefuseStoreUnreadable)
+	}
+	var said *statelog.DomainRefusal
+	for _, d := range r.Report(t.Context()).Domains {
+		if d.Domain == trackerName {
+			said = d.NotReady
+		}
+	}
+	if said == nil || said.Code != string(statelog.RefuseStoreUnreadable) {
+		t.Errorf("the report says the log is refused as %+v, want %s", said, statelog.RefuseStoreUnreadable)
+	}
+	var row statelog.DomainInputs
+	r.remembered(&row, running, time.Now())
+	if row.Refused.Count == 0 || row.Refused.Code != statelog.RefuseStoreUnreadable {
+		t.Errorf("the log's row holds the run %+v, want the refused read", row.Refused)
+	}
+}
+
 // A FLOOR NOBODY COULD REFRESH IS REFUSED AS UNKNOWN, NAMING ITS AGE, on a real
 // node. The published floors are held, the node's clock moves past
 // [statelog.FloorCacheStale], and the refresh in flight fails (silent

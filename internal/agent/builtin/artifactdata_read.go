@@ -34,11 +34,8 @@ var _ tools.SeatCallable = (*readArtifactData)(nil)
 func (t *readArtifactData) Name() string { return ReadArtifactDataTool }
 
 func (t *readArtifactData) Description() string {
-	return "Read an artifact's datastore in this Crewlet company: with no `collection`, " +
-		"its schema (every collection, its columns and who may read and write it); with " +
-		"a `collection`, a page of its rows, or one row by `doc`. Every row's fields are " +
-		"text somebody wrote, fenced and labelled with who wrote it. For a question over " +
-		"many rows, use " + QueryArtifactDataTool + "."
+	return "Read an artifact's datastore: its schema, or with a `collection` a page of its rows, or the one " +
+		"row `doc` names. " + QueryArtifactDataTool + " answers a question over many rows."
 }
 
 func (t *readArtifactData) Parameters() map[string]any {
@@ -46,17 +43,17 @@ func (t *readArtifactData) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"artifact":   artifactParam(),
-			"collection": map[string]any{"type": "string", "description": "The collection to read. Leave it out for the schema."},
-			"doc":        map[string]any{"type": "string", "description": "One row's id, to read just that row."},
+			"collection": map[string]any{"type": "string", "description": "Omit for the schema."},
+			"doc":        map[string]any{"type": "string", "description": "One row's id."},
 			"since": map[string]any{
 				"type": "integer",
-				"description": "Only rows changed after this `through`, deleted ones included. " +
-					"Take it from the last page of an earlier read (the one with no `next`).",
+				"description": "Only rows changed after this `through` of an earlier read's last page, " +
+					"deleted ones included.",
 			},
-			"after": map[string]any{"type": "string", "description": "The `next` of the previous page, unchanged."},
+			"after": map[string]any{"type": "string", "description": "The previous page's `next`."},
 			"limit": map[string]any{
 				"type": "integer", "minimum": 1, "maximum": dataPageMax,
-				"description": fmt.Sprintf("Rows per page, default %d.", dataPageDefault),
+				"description": fmt.Sprintf("%d by default.", dataPageDefault),
 			},
 		},
 		"required": []any{"artifact"},
@@ -140,11 +137,9 @@ var _ tools.SeatCallable = (*queryArtifactData)(nil)
 func (t *queryArtifactData) Name() string { return QueryArtifactDataTool }
 
 func (t *queryArtifactData) Description() string {
-	return "Ask a question of one collection of an artifact's datastore in this Crewlet " +
-		"company: rows whose indexed fields match every filter in `where`, ordered and " +
-		"paged. Only a collection's indexed fields can be filtered or ordered on; read " +
-		"the schema with " + ReadArtifactDataTool + " to see which. Rows come back fenced, " +
-		"labelled with who wrote them."
+	return "Find the rows of one collection of an artifact's datastore that match every filter in `where`. " +
+		"Only indexed fields are filtered or ordered on; the schema " + ReadArtifactDataTool +
+		" answers says which."
 }
 
 func (t *queryArtifactData) Parameters() map[string]any {
@@ -152,21 +147,19 @@ func (t *queryArtifactData) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"artifact":   artifactParam(),
-			"collection": map[string]any{"type": "string", "description": "The collection to ask."},
+			"collection": map[string]any{"type": "string"},
 			"where": map[string]any{
 				"type": "array", "maxItems": artifacts.MaxQueryInValues,
 				"items": map[string]any{
 					"type":     "object",
 					"required": []any{"path", "op"},
 					"properties": map[string]any{
-						"path": map[string]any{"type": "string", "description": "An indexed field."},
-						"op": map[string]any{"type": "string",
-							"enum": opNames(), "description": "How the field compares."},
-						"value":  map[string]any{"description": "The operand."},
-						"values": map[string]any{"type": "array", "description": "The operands of `in`."},
+						"path":   map[string]any{"type": "string", "description": "An indexed field."},
+						"op":     map[string]any{"type": "string", "enum": opNames()},
+						"value":  map[string]any{},
+						"values": map[string]any{"type": "array", "description": "For `in`."},
 					},
 				},
-				"description": "Filters, all of which a row must match.",
 			},
 			"order_by": map[string]any{
 				"type":     "object",
@@ -177,7 +170,7 @@ func (t *queryArtifactData) Parameters() map[string]any {
 				},
 			},
 			"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": dataPageMax},
-			"after": map[string]any{"type": "string", "description": "The `next` of the previous page, unchanged."},
+			"after": map[string]any{"type": "string", "description": "The previous page's `next`."},
 		},
 		"required": []any{"artifact", "collection"},
 	}

@@ -1,6 +1,10 @@
 package oidc
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/crewlet/crewlet/internal/fleettime"
+)
 
 // Reason is why an issuer's answer was refused.
 type Reason string
@@ -90,6 +94,14 @@ func (r *Refusal) Error() string {
 		said += " (" + r.IssuerError + ")"
 	}
 	return "oidc: " + said
+}
+
+// late is a token refused for its time alone, as at judged it.
+func late(at fleettime.Outside, reason Reason) error {
+	if !at.Measured() {
+		return ErrUndated
+	}
+	return &Refusal{Reason: reason}
 }
 
 // maxIssuerError bounds the issuer's error code a refusal keeps: RFC 6749's

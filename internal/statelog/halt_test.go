@@ -150,6 +150,13 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			h.runner.SnapshotKeptOut([]statelog.LostRows{{Stream: "CREWLET_OTHER", From: 4, To: 9}}, nil)
 			return h
 		}, "with the records 4 to 9 of CREWLET_OTHER, which no other node is known to hold and nobody has given up"},
+		// NO DATABASE AT ALL, whatever the log's rows were found to be before.
+		{statelog.StopNotOpen, func(t *testing.T) *applyHarness {
+			h := appliedThrough(t, 1)
+			passByPeer(t, h)
+			h.runner.EstateLost(errors.New("permission denied"))
+			return h
+		}, "not open, so it answers nothing from any log's copy (permission denied). This node tries to open the file again"},
 	} {
 		t.Run(string(tc.cause), func(t *testing.T) {
 			t.Parallel()
@@ -187,13 +194,18 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			// refuses with: another code on the same log is another fault.
 			explained := statelog.RefuseStalled
 			switch tc.cause {
+			case statelog.StopNotOpen:
+				explained = statelog.RefuseStoreUnreadable
 			case statelog.StopRecreated, statelog.StopDiverged, statelog.StopPassed, statelog.StopNoDonor,
 				statelog.StopNoDonorRebuilt, statelog.StopNotInstalled, statelog.StopNotAsked, statelog.StopNotOffered,
 				statelog.StopUndecided, statelog.StopUndecidedRebuilt:
 				explained = statelog.RefuseWrongStream
 			}
 			for _, code := range []statelog.ReadRefusal{statelog.RefuseStalled, statelog.RefuseWrongStream,
-				statelog.RefuseBelowFloor} {
+				statelog.RefuseBelowFloor, statelog.RefuseStoreUnreadable} {
+				if tc.cause == statelog.StopNotOpen && code == statelog.RefuseWrongStream {
+					continue // the peer's reanchor beneath it, which this alarm judges too
+				}
 				kind, named := h.runner.NamedBy(statelog.Health{}, code)
 				if named != (code == explained) || (named && kind != statelog.KindLogStopped) {
 					t.Errorf("over %s a %s refusal is named by %q (%v)", tc.cause, code, kind, named)
@@ -335,7 +347,7 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 		passByPeer(t, h)
 		quiet(t, h, "the register's generation")
 		// THE READS REFUSED MEANWHILE ARE THAT ALARM'S TO JUDGE, or an ordinary
-		// reanchor raises `read_refusals` for a day in its place.
+		// reanchor raises `read_refusals` in its place.
 		namedByLogStopped(t, h)
 		quiet(t, halted(t, h, statelog.ErrGenerationPassed), "the stop over it")
 		namedByLogStopped(t, h)

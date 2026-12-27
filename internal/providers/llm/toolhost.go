@@ -3,6 +3,8 @@ package llm
 import (
 	"context"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/provenance"
 )
 
 // ToolHost is the engine's side of a call that offers tools: the phase's live
@@ -100,6 +102,24 @@ type ServeOptions struct {
 	// stop the clock that bounds the model's own working time while the
 	// engine's tools run, and look at the harness's login while it waits.
 	OnCall func(busy bool)
+
+	// Own is tools of the backend's, which the host offers this run alone, beside
+	// the phase's: what stands in for a tool of the harness's own the backend
+	// switched off. The host decides, counts and records their calls as it does
+	// the phase's, and hands none to the phase's surface. One whose name a tool of
+	// the phase's has is left out: the phase's stands.
+	Own []BackendTool
+}
+
+// BackendTool is one tool a backend answers itself. It only reads, and reaches
+// nothing of the phase's.
+type BackendTool struct {
+	Def ToolDef
+	// Run answers one call: what the model reads, somebody else's words in it
+	// fenced under b, and why it failed, nil for a call that did what it was
+	// asked. The cause carries its class (an mcp.Refusal), which the host records
+	// for a reader that is not the model.
+	Run func(ctx context.Context, b provenance.Boundary, args map[string]any) (output string, cause error)
 }
 
 // CallConcurrency is which of one model response's calls a harness makes without

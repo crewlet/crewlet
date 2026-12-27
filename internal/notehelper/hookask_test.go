@@ -68,7 +68,7 @@ func TestAStopHookRemovesItsAsksMarkOnlyWhileItIsItsOwn(t *testing.T) {
 
 	f.askingNonce = ""
 	e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"end","why":"chosen"}`)}}
-	if word, _ := (&stopRig{}).ask(e).ask(t.Context(), f, io.Discard, "grok-hook", func(context.Context) ([]heldWork, error) {
+	if word, _ := (&stopRig{}).ask(e).ask(t.Context(), f, takeConfig{}, io.Discard, "grok-hook", func(context.Context) ([]heldWork, error) {
 		return []heldWork{}, nil
 	}, nil); word.Do != "none" || len(e.all()) != 0 {
 		t.Errorf("a hook marked with no nonce asked %d times and was told %q, want nothing asked", len(e.all()), word.Do)

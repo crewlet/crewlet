@@ -488,7 +488,7 @@ func (e *Engine) askPeersMCPCheck(ctx context.Context, ask mcpCheckAsk, peers []
 		// A SEAT'S TEST HAS ONE ANSWER, its holder's.
 		return !seatTest && len(out) < len(peers)
 	})
-	if err != nil {
+	if err != nil && !errors.Is(err, queue.ErrNobodyServes) {
 		if errors.Is(err, queue.ErrUnavailable) {
 			return out, "this node could not reach the broker to ask", nil
 		}

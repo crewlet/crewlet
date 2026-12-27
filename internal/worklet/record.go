@@ -667,6 +667,10 @@ type Eviction struct {
 	EvictedAt  time.Time `json:"evicted_at"`
 	Readmitted bool      `json:"readmitted,omitempty"`
 
+	// Stands is where the evicted node stood as this was written ([statelog.Standings.Gone]).
+	// An older build applies the record without it.
+	Stands *statelog.PeerStands `json:"stands,omitempty"`
+
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
@@ -690,6 +694,9 @@ type Generation struct {
 
 	// Gates is what it says of the node gates on its log ([statelog.Decided]).
 	Gates statelog.DecidedGates `json:"gates,omitzero"`
+
+	// Rows is every reanchor those rows stand after, this one first ([statelog.Decided]).
+	Rows []statelog.ReanchoredRows `json:"rows,omitempty"`
 }
 
 // TaskPatch is the typed patch: a nil field is unchanged.

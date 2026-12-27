@@ -271,6 +271,22 @@ var allowed = []Allowance{
 			"directory in the container; the engine's reads are proven beside it on a stand-in runtime.",
 	},
 	{
+		Package: "internal/sandbox",
+		Test:    "TestARealContainersLinkedLoginIsRefreshedWhereItLeads",
+		When:    Environment,
+		Why: "Needs a usable docker or podman. It is the only case whose setup step and job follow an absolute " +
+			"link in a container of their own, where the home has another name than on the host; the table of " +
+			"links is proven beside it on a stand-in runtime.",
+	},
+	{
+		Package: "internal/sandbox",
+		Test:    "TestARealContainersVolumeHoldsNoLogin",
+		When:    Environment,
+		Why: "Needs a usable docker or podman. It is the only case that asks a real runtime for a container's " +
+			"mounts, an image's own VOLUME among them; what the launch does with the answer is proven beside it " +
+			"on a stand-in runtime.",
+	},
+	{
 		Package: "internal/imagetest",
 		Test:    "TestABuildThatFailsSaysWhy",
 		When:    Environment,

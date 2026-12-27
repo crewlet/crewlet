@@ -94,29 +94,20 @@ func (t *AskAndWait) DescriptionAmong(offered []string) string {
 	if slices.Contains(offered, CommentOnWorkTool) {
 		instead = "goes on the work item with `" + CommentOnWorkTool + "` and `ask`"
 	}
-	ends := "Asking ends this run, whoever in it asks, once its main agent ends its turn: every sub-agent and " +
-		"shell still running is stopped, so finish or wait for any whose work is needed before you ask."
+	running := "Any sub-agent or shell still running then is stopped."
 	if slices.Contains(offered, FinishRunTool) {
-		ends = "Asking ends this run, whoever in it asks, once its main agent ends its turn, unless work still " +
-			"running holds it open, as `" + FinishRunTool + "` says. Then the question is put to them at once, " +
-			"and the run ends when that work does, or goes on with their answer if it comes first."
+		running = "Work still running then may hold the run open, as `" + FinishRunTool + "` says."
 	}
-	return "Ask a person a question you cannot go on without, and park this run " +
-		"until they answer. Use it only when the work cannot proceed without a " +
-		"person's decision or information; a question that only shapes what comes " +
-		"next " + instead + ", and " +
-		"you finish as usual. Before you call it, commit and push your work in " +
-		"progress and name the branch. Every question offers " +
-		fmt.Sprintf("%d to %d", decision.MinOptions, decision.MaxOptions) + " `options` " +
-		"the person answers with one press, the one you `recommended` and your " +
-		"`rationale`, never options written into the context: a question you would " +
-		"ask in words still has answers you expect, and the person can always answer " +
-		"in their own words instead. " + ends + " After it is recorded, " +
-		"END YOUR TURN at once: do not call " +
-		"`" + toolname.SubmitWork + "`. Their answer arrives as your next prompt in this session, " +
-		"on this machine or, if it is gone by then, on a fresh one from your branch; only " +
-		"where this session cannot be continued does a fresh run start from your branch " +
-		"with your question and their answer."
+	return "Ask a person a question you cannot go on without, and park this run until they answer. One that only " +
+		"shapes what comes next " + instead + ", and you finish as usual. First commit and push your work in " +
+		"progress. Once it is recorded, end your turn: their answer is your next prompt. " + running
+}
+
+// pushedBranchParam is the branch a run that parks has pushed its work to, which
+// is where it goes on from if its machine is gone by then.
+func pushedBranchParam() map[string]any {
+	return map[string]any{"type": "string", "description": "The branch you pushed it to, exactly: a fresh machine " +
+		"goes on from there. Leave it out only if you pushed nothing."}
 }
 
 // Parameters is the ask's schema: the question, its context and the choice.
@@ -124,30 +115,21 @@ func (t *AskAndWait) Parameters() map[string]any {
 	properties := choiceProperties()
 	properties["question"] = map[string]any{
 		"type": "string",
-		"description": fmt.Sprintf("What you need answered, in one specific, "+
-			"self-contained sentence of at most %d bytes: the title the person "+
-			"reads first. Everything else goes in `context`.", decision.MaxQuestion),
+		"description": fmt.Sprintf("One self-contained sentence of at most %d bytes: the title they read first.",
+			decision.MaxQuestion),
 	}
 	properties["context"] = map[string]any{
 		"type": "string",
-		"description": fmt.Sprintf("What the person needs to answer well, in "+
-			"Markdown: what you found, what is at stake, where your work stands. "+
-			"Link what you cite. At most %d KiB. Never list the options here: "+
-			"give them in `options`.", sandbox.MaxAskContextBytes>>10),
+		"description": fmt.Sprintf("What they need to answer well, in Markdown: what you found, what is at stake, "+
+			"where your work stands. Link what you cite, and leave the options to `options`. At most %d KiB.",
+			sandbox.MaxAskContextBytes>>10),
 	}
 	properties["to"] = map[string]any{
 		"type": "string",
-		"description": fmt.Sprintf("Who should answer: `%s` (the person who "+
-			"asked for this work, for a clarification of what they asked), `%s` "+
-			"(a design or technical decision), `%s`, or a teammate's handle as "+
-			"your standing instructions list them.", sandbox.AskToRequester,
-			sandbox.AskToTeam, sandbox.AskToManager),
+		"description": fmt.Sprintf("`%s` (who asked for this work), `%s` (a design or technical decision), `%s`, "+
+			"or a teammate's handle.", sandbox.AskToRequester, sandbox.AskToTeam, sandbox.AskToManager),
 	}
-	properties["branch"] = map[string]any{
-		"type": "string",
-		"description": "The branch you pushed your work in progress to, exactly " +
-			"as you pushed it. Leave it out only if you pushed nothing.",
-	}
+	properties["branch"] = pushedBranchParam()
 	return map[string]any{
 		"type":       "object",
 		"properties": properties,

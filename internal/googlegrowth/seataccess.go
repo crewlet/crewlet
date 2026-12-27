@@ -162,7 +162,7 @@ func (s *seatSession) Observe(_ context.Context, in seataccess.ObserveInput) (se
 	out := seataccess.Observation{}
 	for _, handle := range in.Handles() {
 		var observed seataccess.Observed
-		if d, ok := seataccess.DesiredOf(roles[handle], s.access.Lane); ok && d.Enabled {
+		if d, ok := seataccess.DesiredOf(s.company, roles[handle], s.access.Lane); ok && d.Enabled {
 			email := IdentityEmail(s.company, handle)
 			if rec := in.Record(handle); rec != nil {
 				// THE CHECK NAMED IT AS ITS RECORD KEEPS IT, past a rename of the company.

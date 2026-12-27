@@ -86,14 +86,9 @@ var _ tools.SeatCallable = (*runSchedule)(nil)
 func (t *runSchedule) Name() string { return RunScheduleTool }
 
 func (t *runSchedule) Description() string {
-	return "Run one schedule now, outside its cron: its task goes to every seat the schedule " +
-		"wakes, as one more run of the schedule's own work, recorded in its history as " +
-		"`fired_manually`, and its next scheduled run is unchanged. A schedule that is " +
-		"switched off (`enabled: false`) is refused: switch it on first. A paused seat is not " +
-		"woken, and the answer says so for each seat (`status` per run). An `unknown` outcome " +
-		"may or may not have reached a seat: the schedule's runs say which, and only a request " +
-		"that names its operation is safe to send again. Name the schedule as the schedules " +
-		"list does: its scope type, its scope and its name."
+	return "Run one schedule now, outside its cron, for every seat it wakes. Its next scheduled run is unchanged. " +
+		"One that is switched off is refused, and a paused seat is not woken: `status` says so for each run. An " +
+		"`unknown` outcome may have reached a seat, so read the schedule's runs before you send it again."
 }
 
 func (t *runSchedule) Parameters() map[string]any {
@@ -101,15 +96,13 @@ func (t *runSchedule) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"scope_type": map[string]any{
-				"type": "string",
-				"enum": []any{string(types.ScheduleScopeRole), string(types.ScheduleScopeUnit)},
-				"description": "What declares the schedule: `role` for a seat's own schedule, " +
-					"`unit` for a team's.",
+				"type":        "string",
+				"enum":        []any{string(types.ScheduleScopeRole), string(types.ScheduleScopeUnit)},
+				"description": "`role` for a seat's own schedule, `unit` for a team's.",
 			},
 			"scope": map[string]any{
-				"type": "string",
-				"description": "The seat's handle for a role schedule, or the unit's key for a " +
-					"unit schedule. The `scope_id` a schedules row carries is taken too.",
+				"type":        "string",
+				"description": "The seat's handle or the unit's key, or the row's `scope_id`.",
 			},
 			"name": map[string]any{
 				"type":        "string",

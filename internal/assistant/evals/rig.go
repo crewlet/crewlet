@@ -52,7 +52,11 @@ type Rig struct {
 
 // RigOptions vary one rig.
 type RigOptions struct {
-	Rounds  []Round
+	Rounds []Round
+	// Titles are the rounds a conversation's title is written by. They are never
+	// among Rounds, since a title is asked for in the background and would take the
+	// next turn's round; without any, a conversation keeps its first question's.
+	Titles  []Round
 	Tools   []catalog.Tool
 	Handler func(exec.Request) exec.Response
 	Budget  Budget
@@ -136,7 +140,8 @@ func Assemble(o RigOptions) (*Rig, error) {
 		r.Revoker = &Revoker{}
 		revoker = r.Revoker
 	}
-	models := Models{Provider: r.Model, Key: "assistant", Images: o.Images, Search: o.Search}
+	models := Models{Provider: r.Model, Title: NewModel(o.Titles...), Key: "assistant",
+		Images: o.Images, Search: o.Search}
 	if o.Models != nil {
 		models = *o.Models
 	}

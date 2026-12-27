@@ -144,7 +144,7 @@ func TestAParkedBoxsBytesGoWhenItsRunLeavesThePark(t *testing.T) {
 		rig.coordinator.kept.mu.Lock()
 		rig.coordinator.kept.parked = map[restingBox]int64{}
 		rig.coordinator.kept.mu.Unlock()
-		if rig.coordinator.roomFor(t.Context(), rig.coordinator.mgr(), keeper, need) {
+		if fits(t, rig.coordinator, rig.coordinator.mgr(), keeper, need) {
 			t.Fatal("a keep fit beside a parked box the node had forgotten it measured")
 		}
 		if got := provider.measures(); !slices.Equal(got, []string{box, box}) {
@@ -154,7 +154,7 @@ func TestAParkedBoxsBytesGoWhenItsRunLeavesThePark(t *testing.T) {
 		if expired, err := rig.pending.ExpirePause(t.Context(), "turn-parked"); err != nil || !expired {
 			t.Fatalf("ExpirePause = %v, %v", expired, err)
 		}
-		if !rig.coordinator.roomFor(t.Context(), rig.coordinator.mgr(), keeper, need) {
+		if !fits(t, rig.coordinator, rig.coordinator.mgr(), keeper, need) {
 			t.Error("a keep the budget holds did not fit once the parked run's pause ended")
 		}
 		rig.coordinator.kept.mu.Lock()
@@ -193,7 +193,7 @@ func TestParkedBoxesPastTheBudgetEvictEveryKeptBoxAndStayParked(t *testing.T) {
 				t.Errorf("kept box %s is %+v beside parked boxes past the budget, want it evicted", id, r)
 			}
 		}
-		if rig.coordinator.roomFor(t.Context(), rig.coordinator.mgr(), rig.coordinator.diskKeeperOf(Direct), boxUnit) {
+		if fits(t, rig.coordinator, rig.coordinator.mgr(), rig.coordinator.diskKeeperOf(Direct), boxUnit) {
 			t.Error("a box was kept while parked boxes alone pass the budget")
 		}
 	})

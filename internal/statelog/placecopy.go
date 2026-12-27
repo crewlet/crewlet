@@ -51,10 +51,10 @@ func PlaceCopy(ctx context.Context, log CheckpointLog, at DomainPosition, remove
 	case start > at.Seq && first <= at.Seq:
 		return nil, nil
 	case start > at.Seq:
-		_, lacks, err = removedUnseen(ctx, removed, Checkpoint{
+		_, lacks, err = removedUnseen(ctx, TrimWord{Of: removed}, Checkpoint{
 			At:      Position{Stream: at.Stream, Generation: at.Generation, Seq: at.Seq},
 			KeyedTo: at.StreamCreatedAt, NewestAt: at.NewestStoredAt,
-		}, last)
+		}, LogEnds{First: first, Last: last})
 		if err != nil || !lacks {
 			return nil, err
 		}
@@ -87,13 +87,15 @@ func PlaceCopy(ctx context.Context, log CheckpointLog, at DomainPosition, remove
 }
 
 // CopyDiverged reports that the log holds, at the copy's checkpoint, another record
-// than the one the copy applied there: the log was restored from before the copy and
-// written past it. False where nothing can be compared ([CheckpointDiverged]).
-func CopyDiverged(ctx context.Context, log CheckpointLog, at DomainPosition, ends LogEnds) (bool, error) {
+// than the one the copy applied there, or held one until removed took it: the log was
+// restored from before the copy and written past it. False where nothing can be compared
+// ([CheckpointDiverged]). For a log that claims an identity alone.
+func CopyDiverged(ctx context.Context, log CheckpointLog, at DomainPosition, ends LogEnds, removed RemovedOf) (bool, error) {
 	check, _, err := compareRecord(ctx, log, Checkpoint{
 		At:       Position{Stream: at.Stream, Generation: at.Generation, Seq: at.Seq},
+		KeyedTo:  at.StreamCreatedAt,
 		StoredAt: at.CheckpointStoredAt, NewestAt: at.NewestStoredAt,
-	}, ends, nil)
+	}, ends, TrimWord{Of: removed, Exact: true})
 	return check == checkpointDiverged, err
 }
 
@@ -125,7 +127,7 @@ func placeCopy(ctx context.Context, path string, domains map[string]Registered,
 			}
 			if placeErr := t.reanchorCursor(ctx, tx,
 				Checkpoint{At: place.At, KeyedTo: place.KeyedTo, StoredAt: place.Names},
-				place.From, 0, 0, now); placeErr != nil {
+				reanchorRow{from: place.From}, 0, now); placeErr != nil {
 				return placeErr
 			}
 		}

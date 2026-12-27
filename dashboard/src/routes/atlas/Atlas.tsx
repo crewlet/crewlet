@@ -144,7 +144,7 @@ export function Atlas() {
         </span>
       </PageToolbar>
       {adding && <AddEntry onClose={() => setAdding(false)} />}
-      <ActiveFilters filters={filters} />
+      <ActiveFilters filters={filters} titles={facets.data?.vendor_titles} />
       <IgnoredFilters ignored={ignored} />
       <Coverage
         facets={facets.data}
@@ -201,7 +201,7 @@ function Coverage({
   const line =
     facets.total === 0 && !narrowed
       ? ["Nothing in the atlas yet", FILLS, ...notes]
-      : [coverageLine(facets.total, facets.vendors), ...notes];
+      : [coverageLine(facets.total, facets), ...notes];
   return <PageNote>{line.join(" · ")}</PageNote>;
 }
 

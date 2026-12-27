@@ -357,18 +357,10 @@ func (t *lookupColleague) Description() string { return t.DescriptionAmong(nil) 
 // DescriptionAmong is the tool for a reader offered the tools named in offered:
 // call_meet named where the reader holds it (ADR-0214).
 func (t *lookupColleague) DescriptionAmong(offered []string) string {
-	return "Look up a colleague — AI agent or human teammate — by any " +
-		"identifier: handle, name, title (what the seat does, e.g. " +
-		"'software engineer'), Slack user ID, Jira/Confluence account ID, " +
-		"GitHub or GitLab username. Returns the canonical handle, the " +
-		"title, the seat kind (agent | human), and every known " +
-		"cross-platform identity; human results add what they own and how " +
-		"to reach them (a mention and an asynchronous reply" + ifOffered(offered, CallMeetTool, " — never "+
-		CallMeetTool+", which calls agents only") + "). Matching is " +
-		"case-insensitive and falls back to partial and fuzzy matching, so " +
-		"'ceo' finds the seat 'Agent CEO'; when more than one colleague " +
-		"matches, the candidate list is returned instead of a guess. Use " +
-		"this before " + ifOffered(offered, CallMeetTool, CallMeetTool+" or before ") + "@mentioning anyone."
+	return "Find a colleague, agent or human, by any identifier: a handle, a name, a title such as " +
+		"'software engineer', or an account on a connected platform. Returns their handle, which " +
+		"you @-mention" + ifOffered(offered, CallMeetTool, " or, for an agent, call with "+CallMeetTool) +
+		", what they do and how to reach them. More than one match returns them all."
 }
 
 func (t *lookupColleague) Parameters() map[string]any {
@@ -376,9 +368,8 @@ func (t *lookupColleague) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"query": map[string]any{
-				"type": "string",
-				"description": "Any colleague identifier: handle, name or title " +
-					"(or part of one), or an id on any connected platform",
+				"type":        "string",
+				"description": "Any identifier, or part of one.",
 			},
 		},
 		"required": []any{"query"},

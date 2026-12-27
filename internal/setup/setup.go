@@ -75,10 +75,12 @@
 package setup
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/envref"
@@ -226,6 +228,10 @@ type Choice struct {
 	Value string `json:"value"`
 	Label string `json:"label"`
 	Hint  string `json:"hint,omitempty"`
+
+	// With is what else choosing it settles, by name: words that name the
+	// field as `{field.name}` say this for it.
+	With map[string]string `json:"with,omitempty"`
 }
 
 // Requirement is one input an integration cannot work without.
@@ -249,22 +255,24 @@ type Requirement struct {
 	// a KindSecret. Empty means derive it; see [SecretNameFor].
 	SecretName string `json:"secret_name,omitempty"`
 
-	// RequiredWhen gates this requirement on another field's answer: it is
-	// neither shown nor required until that field holds that value, and
-	// once it does it is both.
+	// SealedOnly marks a credential the document never names: it is sealed
+	// under SecretName, and what uses it looks there by itself. An agent's at a
+	// connected module is one, so no line of the document can hand it to
+	// another agent, and a submission replaces it without changing the document.
+	SealedOnly bool `json:"sealed_only,omitempty"` //wiregate:absent-is-false named in the document, as every other credential is
+
+	// AskedWhen gates this requirement on another field's answer: until that
+	// field holds one of those values, the form neither shows it nor waits
+	// for it. Nil is always asked.
 	//
 	// GitHub is why: under "every repository in the organization" an
 	// organization token is required, under "wherever an agent's app is
-	// installed" it is never used, so no static [Required] is honest. Showing
-	// and requiring are ONE decision, as a separate Shown flag would let a
-	// form drift into asking a question whose answer it ignores.
-	//
-	// Nil is the ordinary requirement, answering to [Required] alone.
-	RequiredWhen *Gate `json:"required_when,omitempty"`
+	// installed" it is never used, so no [Required] alone is honest.
+	AskedWhen *Gate `json:"asked_when,omitempty"`
 
-	// Required reports whether the integration can work without this.
-	// A false one is still worth showing: it is usually the difference
-	// between working and working well.
+	// Required reports whether the integration can work without this, where
+	// it is asked ([Requirement.AskedWhen]). A false one is still worth
+	// showing: it is usually the difference between working and working well.
 	Required bool `json:"required"`
 
 	// Connect marks a requirement as one of the few that ESTABLISH the
@@ -400,6 +408,14 @@ type Requirement struct {
 	// Format describes the shape a value must have, for a kind the engine
 	// checks, in words rather than as a regular expression.
 	Format string `json:"format,omitempty"`
+
+	// Example is a value as the vendor writes one, which an empty box shows.
+	Example string `json:"example,omitempty"`
+
+	// Judge is the integration's own rule for a submitted value, where its
+	// kind and [Requirement.Shape] do not say all of it: the sentence for one
+	// it refuses, "" for one it takes ([Requirement.ValueProblem]).
+	Judge func(value string) string `json:"-"`
 
 	// Blocks names the [integration.FindingKind] that an absent value
 	// produces, empty when nothing reports it. This is the join between a
@@ -546,6 +562,24 @@ func (r Requirement) MarshalJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
+// UnmarshalJSON reads a requirement as MarshalJSON wrote it, its current value
+// back in Stored. Without it a list read off the wire holds no answer, and what
+// is asked under one answer alone ([Requirement.Asked]) goes by the default.
+func (r *Requirement) UnmarshalJSON(raw []byte) error {
+	type wire Requirement // no method of its own, so this one is not called again
+	if err := json.Unmarshal(raw, (*wire)(r)); err != nil {
+		return err
+	}
+	var current struct {
+		Value string `json:"value"`
+	}
+	if err := json.Unmarshal(raw, &current); err != nil {
+		return err
+	}
+	r.Stored = current.Value
+	return nil
+}
+
 // IsReference reports a value that is WHOLLY a `${VAR}`, and is therefore a
 // name rather than a credential.
 //
@@ -592,37 +626,46 @@ func Outstanding(reqs []Requirement) []Requirement {
 	return out
 }
 
-// Gate is "when this other field holds this value". See
-// [Requirement.RequiredWhen].
+// Gate is "when this other field holds one of these values". See
+// [Requirement.AskedWhen].
 type Gate struct {
 	// Field is another requirement's [Requirement.Field] in the same list.
 	Field string `json:"field"`
-	// Equals is the value that opens the gate.
-	Equals string `json:"equals"`
+	// In is each value that opens the gate.
+	In []string `json:"in"`
 }
 
 // Needed reports whether this requirement must be answered, given what the
 // rest of the list currently holds.
 //
-// ONE IMPLEMENTATION, because three readers ask it (the form's required
-// marker, [Outstanding] deciding whether a pass may run, and the submission
-// path deciding whether to store an answer), and a gate honoured by two is
-// broken by the third. The route's copy matters most: a form is a courtesy,
-// a route the boundary.
+// ONE IMPLEMENTATION, because four readers ask it (the form's required marker,
+// [Outstanding] deciding whether a pass may run, the submission path deciding
+// whether to store an answer, and Ask Crewlet's plan of the setup), and a gate
+// honoured by three is broken by the fourth. The route's copy matters most: a
+// form is a courtesy, a route the boundary.
 //
-// A gate naming a field not in the list is CLOSED: reading a typo as "always
-// required" would turn a vendor's mistake into every company's blocked connect.
 // A step at the vendor ([Kind.AtVendor]) never is: the pass reports whether it was taken.
 func (r Requirement) Needed(among []Requirement) bool {
-	if r.Kind.AtVendor() {
-		return false
+	return r.Required && !r.Kind.AtVendor() && r.Asked(among, nil)
+}
+
+// Asked reports whether the form asks for this requirement, where answer is
+// what each other field of the list holds, or nil for what it holds now.
+//
+// A GATE BEHIND A SHUT GATE IS SHUT, whatever its own field still holds: an
+// answer nobody is asked for any more opens nothing. So is a gate naming a
+// field not in the list: reading a typo as "always asked" would turn a vendor's
+// mistake into every company's blocked connect.
+func (r Requirement) Asked(among []Requirement, answer func(Requirement) string) bool {
+	if r.AskedWhen == nil {
+		return true
 	}
-	if r.RequiredWhen == nil {
-		return r.Required
+	if answer == nil {
+		answer = func(other Requirement) string { return cmp.Or(strings.TrimSpace(other.Stored), other.Default) }
 	}
 	for _, other := range among {
-		if other.Field == r.RequiredWhen.Field {
-			return strings.TrimSpace(other.Stored) == r.RequiredWhen.Equals
+		if other.Field == r.AskedWhen.Field {
+			return slices.Contains(r.AskedWhen.In, answer(other)) && other.Asked(among, answer)
 		}
 	}
 	return false
@@ -682,19 +725,22 @@ func (e *ErrLiteralInConfig) Error() string {
 	return fmt.Sprintf("setup: %s holds a value that is not a whole ${VAR} reference", e.Path)
 }
 
-// PointerFor decides what a secret requirement's config slot should hold.
+// PointerFor decides what a secret requirement's config slot should hold, by
+// which of four situations it is in:
 //
-// Three outcomes, and they are three different situations:
-//
-//   - the slot is empty, so it is given a `${NAME}` pointing at the derived
-//     or declared name, and that pointer is written to the config;
-//   - the slot already holds a whole `${VAR}`, so the value goes to THAT
-//     name and the config is left alone, which is what makes rotating a
-//     credential a change to the store and not to the company;
+//   - the document has no slot for it ([Requirement.SealedOnly]), so the value
+//     goes to its declared name and the config is left alone;
+//   - the slot is empty, so a `${NAME}` pointing at the derived or declared name
+//     is written to it;
+//   - the slot already holds a whole `${VAR}`, so the value goes to THAT name:
+//     rotating a credential is a change to the store and not to the company;
 //   - the slot holds anything else, which is refused.
 //
 // The name it returns is where the value must be written, never a value.
 func PointerFor(kind integration.Kind, r Requirement, current string) (name string, writePointer bool, err error) {
+	if r.SealedOnly {
+		return r.SecretName, false, nil
+	}
 	current = strings.TrimSpace(current)
 	if current == "" {
 		derived := SecretNameFor(kind, r)
@@ -755,6 +801,10 @@ func (r Requirement) ValueProblem(value string) string {
 			"answers it from its public address.", r.Noun())
 	}
 	if _, isRef := envref.Whole(value); isRef {
+		if r.SealedOnly {
+			return fmt.Sprintf("The %s is kept for this agent alone, so paste it here instead of naming a "+
+				"stored secret.", r.Noun())
+		}
 		return ""
 	}
 	switch {
@@ -769,7 +819,10 @@ func (r Requirement) ValueProblem(value string) string {
 			"an identifier and an email are each a single token, so a space in the middle is a "+
 			"value nothing answers to rather than an untidy one.", r.Noun(), value)
 	}
-	return r.Shape.Problem(r.Noun(), value)
+	if problem := r.Shape.Problem(r.Noun(), value); problem != "" || r.Judge == nil {
+		return problem
+	}
+	return r.Judge(value)
 }
 
 // Tight reports a kind whose value cannot contain whitespace anywhere.

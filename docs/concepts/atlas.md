@@ -29,6 +29,17 @@ An **entry** is one thing the company runs on. Its kind is from a closed set, an
 
 What a vendor does for the company (chat, tracking, code hosting, CI, monitoring, DNS, CDN, compute, a model API, analytics, monetization, advertising) is an account's **capabilities**, not a kind per product: "which CDN do we use" is the account with the `cdn` capability. An unknown vendor is an account with the vendor `other` and a name.
 
+A connection to an installed [module](../getting-started/configuration.md#connecting-an-installed-module) is an account too, under the module's own name as its vendor. The module's definition may say more:
+
+```yaml
+atlas:
+  vendor: acme                     # whose account it is, where that is not the module's name
+  account: "{company.workspace}"   # the vendor's name for it, from the settings; never a secret
+  does: [tracker, alerting]        # its capabilities
+```
+
+Two connections that name one account are one entry. A second connection that names none goes by its own name. Such a vendor enters the atlas only from its connection: a person or an agent picks one the engine knows.
+
 **Relations** point from the thing that relies to the thing relied on, so "what depends on X" is one walk against the arrows. Drawn at rest: `runs_on`, `depends_on`, `exposes`, `resolves_to`, `in_zone`, `fronted_by`. Shown when an entry is selected: `served_by`, `built_from`, `deployed_by`, `monitored_by`, `belongs_to`, `documented_in` (a Doclet page), `owned_by` (a seat or a unit).
 
 **Facts** are a closed list per kind, each with a value type: host name, IP address, address without credentials, port, version, region, an account's own id, branch, container image reference, short label, a word from a closed set. Facts of **meaning** (purpose, environment, importance, owner) are decided only by people and the settings; an integration or agent can only suggest them.
@@ -145,6 +156,39 @@ Each source's standing, kept on the coordination store beside the integration st
 
 **A person may ask for a read now.** The dashboard's Sources page shows each standing and offers "Refresh now" ([Sources and Refresh now](../guides/atlas.md#sources-and-refresh-now)). The ask is a record of its own on the coordination store, apart from the standing the duty rewrites, so the node a person asks on need not hold the duty. The duty reads the source on its next tick once five minutes have passed since its last read (the refresh interval's floor, so no gesture reads a vendor more often than the smallest company cadence), and drops the ask once the read is made or the source is gone. An ask inside the floor is refused where made, and an agent cannot make one.
 
+### What a module's program reads
+
+A [module](../getting-started/configuration.md#connecting-an-installed-module) with a program can say what is inside the account it connects. Its definition lists the parts, and the engine asks the program for each on the schedule of every other read:
+
+```yaml
+atlas:
+  parts:
+    projects:
+      by: program
+      label: Projects
+      needs: Read projects            # what the credential must be allowed, in the vendor's words
+      holds: [{kind: service}, {kind: domain}]
+    alerts:
+      by: program
+      label: Alerts
+      needs: Read alerts
+      optional: true                  # a credential without it is no finding
+      holds: [{kind: monitor}, {relation: monitored_by, from: service, to: monitor}]
+    jobs:
+      by: program
+      label: Jobs
+      needs: Read jobs
+      does: compute                  # said of the account while the part has an entry
+      holds: {kind: workload, under: jobs}   # only `<vendor>/jobs/…`
+  owns: domain                        # the domains it reports are the company's own
+```
+
+- **A program says only what `holds` names.** One kind, or one relation from a kind, is one part's alone, so a part that fails withdraws nothing another part found. `to` narrows a relation to what it goes to, and `under` a kind to the keys with that name after the vendor's, for a vendor that lists one kind behind several permissions. Any other relation of an entry is the part's that holds its kind.
+- **It speaks for its own vendor.** An account it gives without a key is its own connection's, whose key the engine makes from the settings. One with a key is another account there. An entry is recorded in the connection's voice, held to the same grammars, retirement and history as a built-in integration's. A name with brackets or a `>` in it, which a label can't carry, is made one: `[prod] API` is `(prod) API`.
+- **A part answers whole, every time.** The engine works out what is new and what is gone. A part that fails or is refused is a finding with the definition's words, never the program's, and keeps what it recorded before. So does one with more entries than its program reads, which answers `{"over": 20000}` in place of them: the Sources page then says that there are more than that.
+- **`does`** says what the vendor does for the company, as `atlas.does` says it of every connection. A part's is said once the part has an entry, and withdrawn when no part that does it has one left.
+- **`owns`** makes the domains or host names it reports the company's own, so a [`public_url` check](checks.md#public-url-checks) may open them. A person agrees to that when the module is installed.
+
 ### What a repository's files declare
 
 The engine reads a **closed list** of deploy and dependency files from each Gitlet repository the whole company may read, and from each GitHub and GitLab repository Gitlet does not mirror, at its default branch, and records what they declare in that repository's own voice ([ADR-0133](../../adr/0133-a-repositorys-deploy-and-dependency-files-are-read-from-a-closed-list-and-what-they-declare-is-likely.md), [ADR-0136](../../adr/0136-a-forge-repository-gitlet-does-not-mirror-has-its-files-read-through-the-forge.md)).
@@ -184,7 +228,7 @@ Each scanned repository's standing, on the coordination store, says which commit
 
 An agent records what it met while working (a server over SSH, a vendor through a tool server, a repository) with `atlas_record`, and says something the atlas holds is wrong or gone with `atlas_dispute` ([ADR-0132](../../adr/0132-an-agent-records-in-the-atlas-only-what-a-call-of-its-own-turn-showed.md)). Both are on unless the company sets `atlas.agent_records: false`.
 
-**Only what a tool call of the same turn showed.** A record names in `seen_in` a tool the agent called in that turn, and the engine reads that call's own answer: a new entry's identifier, every fact's value and the entry a relation points at must stand whole in the answer, or the call must have been an SSH call on the server the relation points at. A value the cited answer does not show is refused, so an agent cannot record a host no tool returned. A turn's answers are kept in memory for that turn alone, so an earlier turn's call cannot be cited: the agent reads again.
+**Only what a tool call of the same turn showed.** A record names in `seen_in` a tool the agent called in that turn, by its own name or as its harness shows it, and the engine reads that call's own answer: a new entry's identifier, every fact's value and the entry a relation points at must stand whole in the answer, or the call must have been an SSH call on the server the relation points at. A value the cited answer does not show is refused, so an agent cannot record a host no tool returned. A turn's answers are kept in memory for that turn alone, so an earlier turn's call cannot be cited: the agent reads again.
 
 **The record keeps which call it cited.** Each claim names its seat, the turn, what the cited call is evidence of, and the cited call's tool by name as the turn recorded it, never as the agent typed it. The answer is not copied; the claim links to the turn. A tool name outside the tool-name grammar, or shaped like a credential, is kept by no record, and the claim then names its turn alone.
 

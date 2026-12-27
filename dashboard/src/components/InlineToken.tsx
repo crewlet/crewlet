@@ -157,7 +157,7 @@ export function TokenRun({
     [text, owners, scope, rooms, refs],
   );
   const words = (part: string, at: number): ReactNode =>
-    highlight ? <Highlight key={`w${at}`} text={part} terms={highlight} /> : part;
+    highlight ? <Highlight key={`w${at}`} text={part} terms={highlight} whole /> : part;
   const out: ReactNode[] = [];
   let at = 0;
   tokens.forEach((token, i) => {

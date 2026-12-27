@@ -129,7 +129,7 @@ func TestAGestureRefusalIsToldWithoutWhatItStandsOn(t *testing.T) {
 	})
 	t.Run("an eviction nobody could judge", func(t *testing.T) {
 		clean(t, &GateUnjudged{Node: "node-4", Err: errors.New("nats: timeout")},
-			"node-4 is still running")
+			"node-4 still runs or comes back")
 	})
 	t.Run("a readmission nobody could judge", func(t *testing.T) {
 		clean(t, &ReadmissionUnjudged{Node: "node-4", Log: "tracker",
@@ -142,7 +142,7 @@ func TestAGestureRefusalIsToldWithoutWhatItStandsOn(t *testing.T) {
 		err := &ReadmissionUnjudged{Node: "node-4", Log: "tracker", Behind: true,
 			Err: &statelog.ReanchorNotApplied{Node: "node-4", Domain: "tracker",
 				Reported: 3, Runs: 2}}
-		clean(t, err, "re-anchored that log and this node hasn't applied it yet")
+		clean(t, err, "re-anchored that log, this node hasn't applied it yet and the log doesn't show it")
 		if remedy := err.Remedy(); !strings.Contains(remedy.Detail, "ask a node that has applied it") {
 			t.Errorf("the remedy %q doesn't send the operator to another node", remedy.Detail)
 		}

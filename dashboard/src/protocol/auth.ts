@@ -19,18 +19,19 @@ import {
   RESET_SECRET_HEADER,
   SESSION_READ_TIMEOUT_MS,
 } from "../contract/identity.ts";
-import type { ResetView } from "../contract/identity.ts";
+import type { AuthConfig, IssuerStarted, ResetView } from "../contract/identity.ts";
 import type { PushDevices, PushStated, PushStatement } from "../contract/push.ts";
 import { pathSegment, rest } from "./rest.ts";
 import type {
-  AuthConfig,
   InvitationView,
   PasswordChanged,
   PasswordSet,
   RecoveryCodes,
+  InvitationRedeemed,
   SecondFactorEnrolled,
   SecondFactorSeed,
   SessionAnswer,
+  SessionEnd,
   SignedIn,
 } from "./types.ts";
 
@@ -44,7 +45,8 @@ export const auth = {
   firstPerson: async (): Promise<EngineHealth["identity"]> =>
     ((await rest.get("/health")) as EngineHealth | null)?.identity,
 
-  /** The password floor and the second-factor posture — unguarded, like `/health`. */
+  /** The password floor, the second-factor posture and whether single sign-on
+   *  is offered — unguarded, like `/health`. */
   config: async (signal?: AbortSignal): Promise<AuthConfig> =>
     (await rest.get("/auth/config", signal)) as AuthConfig,
 
@@ -84,11 +86,38 @@ export const auth = {
       })
     ).body as InvitationView,
 
-  /** Redeem an invitation, which creates the person and signs them in. */
+  /** Redeem an invitation, which creates the person and signs them in, or says how they do. */
   redeemInvite: async (
     id: string,
     body: { secret: string; login: string; name: string; password: string },
-  ): Promise<SignedIn> => (await rest.post(`/auth/invite/${pathSegment(id)}`, body)) as SignedIn,
+  ): Promise<InvitationRedeemed> =>
+    (await rest.post(`/auth/invite/${pathSegment(id)}`, body)) as InvitationRedeemed,
+
+  /**
+   * Begin a sign-in through the issuer, or an invitation's redemption through
+   * it: the engine answers the issuer's address, and seals what the return is
+   * held to in a cookie. The invitation's secret goes in the body, as a
+   * redemption's does.
+   */
+  startIssuer: async (invitation?: {
+    id: string;
+    secret: string;
+    login: string;
+    name: string;
+  }): Promise<IssuerStarted> =>
+    (await rest.post("/auth/oidc/start", invitation ? { invitation } : {})) as IssuerStarted,
+
+  /**
+   * Begin linking your own account at the issuer: a step-up is asked first, and
+   * the issuer has you sign in again, so the account linked is the one you prove
+   * now.
+   */
+  linkIssuer: async (): Promise<IssuerStarted> =>
+    (await rest.post("/auth/oidc/link", {})) as IssuerStarted,
+
+  /** Complete a sign-in through the issuer the company asks a second factor of. */
+  issuerFactor: async (code: string): Promise<SignedIn> =>
+    (await rest.post("/auth/oidc/factor", { code })) as SignedIn,
 
   /** Say whose password a reset link sets, without spending it; `signal` ends the read. */
   viewReset: async (id: string, secret: string, signal?: AbortSignal): Promise<ResetView> =>
@@ -129,10 +158,11 @@ export const auth = {
 
   /**
    * Confirm who you are on a session that is already valid: the password,
-   * and the code where a second factor is held. The engine answers a fresh
-   * session cookie and ends the one it replaces.
+   * and the code where a second factor is held, or the code alone where
+   * single sign-on opened the session. The engine answers a fresh session
+   * cookie and ends the one it replaces.
    */
-  stepUp: async (body: { password: string; code?: string }): Promise<SignedIn> =>
+  stepUp: async (body: { password?: string; code?: string }): Promise<SignedIn> =>
     (await rest.post("/auth/step-up", body)) as SignedIn,
 
   /**
@@ -182,11 +212,11 @@ export const auth = {
 
   /**
    * End this browser's session. The engine clears the cookie whatever its
-   * own write did, so an answer at all means this browser holds no session.
+   * own write did, so an answer at all means this browser holds no session;
+   * what it says is whether the session itself is over.
    */
-  logout: async (): Promise<void> => {
-    await rest.post("/auth/logout", {});
-  },
+  logout: async (): Promise<SessionEnd> =>
+    ((await rest.post("/auth/logout", {})) as { session: SessionEnd }).session,
 
   /**
    * End ONE named session of yours — a laptop left signed in somewhere —

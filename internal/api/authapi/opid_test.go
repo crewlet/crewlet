@@ -156,31 +156,24 @@ func enrolApp(t *testing.T, r *signInRig) *httptest.ResponseRecorder {
 //
 // A retry of an operation that already landed is answered from the ledger
 // before this call's decide runs ([statelog.Result.Collapsed]), so what the
-// decide computed (a factor verdict, a factor or recovery codes, a bearer's
-// counters) describes a decision nothing published. Each is answered as the
-// unknown it is: 503 with the operation, no session, cookie or codes, and
-// nothing announced.
+// decide computed (a factor verdict, a bearer's counters) describes a decision
+// nothing published. Each is answered as the unknown it is: 503 with the
+// operation, no session or cookie, and nothing announced.
 //
-// Mutation: read any of these as landed and its row opens a session, shows the
-// codes or announces the factor.
+// Mutation: read either as landed and its row opens a session.
 func TestACollapsedWriteIsNeverBuiltOn(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name, write string
 		do          func(t *testing.T, r *signInRig) *httptest.ResponseRecorder
 	}{
-		{"a second factor's spend", "SetCredentials",
+		{"a second factor's spend", "SpendSecondFactor",
 			func(t *testing.T, r *signInRig) *httptest.ResponseRecorder {
 				return r.signIn(t, "jane.doe", password, appCode(t, clock))
 			}},
 		{"a session's start", "OpenSession",
 			func(t *testing.T, r *signInRig) *httptest.ResponseRecorder {
 				return r.signIn(t, "jane.doe", password, appCode(t, clock))
-			}},
-		{"an authenticator's enrolment", "SetCredentials", enrolApp},
-		{"a set of recovery codes", "SetCredentials",
-			func(_ *testing.T, r *signInRig) *httptest.ResponseRecorder {
-				return r.asPerson(http.MethodPost, "/auth/totp/recovery", "")
 			}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -207,9 +200,6 @@ func TestACollapsedWriteIsNeverBuiltOn(t *testing.T) {
 			if body["outcome"] == httpjson.OutcomeUnknown {
 				t.Error("a write that landed was answered as one whose outcome " +
 					"is unknown")
-			}
-			if _, codes := body["codes"]; codes {
-				t.Error("recovery codes nothing proves are stored were handed out")
 			}
 			for _, cookie := range rec.Result().Cookies() {
 				if cookie.MaxAge >= 0 && cookie.Value != "" {
@@ -292,7 +282,7 @@ func TestAWriteNamingARemovedPersonIsNeverA503(t *testing.T) {
 			func(t *testing.T, r *signInRig) *httptest.ResponseRecorder {
 				return r.signIn(t, "jane.doe", password, appCode(t, clock))
 			}, http.StatusUnauthorized, httpjson.CodeSignInRefused},
-		{"a sign-in's spend", "SetCredentials",
+		{"a sign-in's spend", "SpendSecondFactor",
 			func(t *testing.T, r *signInRig) *httptest.ResponseRecorder {
 				return r.signIn(t, "jane.doe", password, appCode(t, clock))
 			}, http.StatusUnauthorized, httpjson.CodeSignInRefused},

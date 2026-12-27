@@ -221,9 +221,8 @@ func promptGetContext(b *strings.Builder, meta map[string]string) {
 	if id == "" || ChangeKind(meta[MetaChangeKind]) == ChangeRemoved {
 		return
 	}
-	b.WriteString("\n## Get full context" +
-		"\nRead the page with `" + GetPageTool + "` before deciding whether anything is " +
-		"needed of you: this notice carries what changed, not the page.\n")
+	b.WriteString("\nThis says what changed, not the page: read it with `" + GetPageTool + "` before deciding " +
+		"anything.\n")
 	if url := meta["url"]; url != "" {
 		b.WriteString("Link: " + url + "\n")
 	}
@@ -240,23 +239,18 @@ func promptGetContext(b *strings.Builder, meta map[string]string) {
 // and the decoder's refusal, so it is not restated.
 func promptHandling(b *strings.Builder, meta map[string]string) {
 	if ChangeKind(meta[MetaChangeKind]) == ChangeRemoved {
-		b.WriteString("\n## How to handle this" +
-			"\nThe page no longer exists — stop relying on it. If you had work " +
-			"depending on what it said, say so where that work is tracked.\n")
+		b.WriteString("\nStop relying on it. If work of yours depended on what it said, say so where that work " +
+			"is tracked.\n")
 		return
 	}
 	if meta[RoutedViaField] == ViaMention {
-		b.WriteString("\n## How to handle this" +
-			"\nAnswer on the page with `" + CommentOnPageTool + "`, so the answer sits " +
-			"beside the question. If the answer is a change to the page, make " +
-			"it with `" + SavePageTool + "`, passing the `version` you read as " +
-			"`base_version`, and say in your comment what you changed.\n")
+		b.WriteString("\nAnswer on the page with `" + CommentOnPageTool + "`. If the answer is a change to the " +
+			"page, make it with `" + SavePageTool + "`, the `version` you read as `base_version`, and say in your " +
+			"comment what you changed.\n")
 		return
 	}
-	b.WriteString("\n## How to handle this" +
-		"\nThis is news, not a request: act only if it bears on work you have " +
-		"in hand, and then say so where that work is tracked rather than on " +
-		"the page.\n")
+	b.WriteString("\nThis is news, not a request: act only if it bears on work you have in hand, and then say so " +
+		"where that work is tracked, not on the page.\n")
 }
 
 // promptSender renders the actor as a colleague, by HANDLE — the actor on a

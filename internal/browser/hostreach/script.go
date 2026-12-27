@@ -76,7 +76,7 @@ printf '%s kernel=%s net=%s no_node\n' '` + linePrefix + `' "$crewlet_kernel" "$
 })
 
 // command is [Command]'s answer, quoted once.
-var command = sync.OnceValue(func() string { return "sh -lc " + shellword.Quote(script()) })
+var command = sync.OnceValue(func() string { return shellword.Login(script()) })
 
 // Command is the command the engine runs the box's half with: the script in
 // a login shell, as ensure runs, so it finds the node a job would.
@@ -96,9 +96,14 @@ const initNetNS = "4026531833"
 // the range kernels number every namespace but the initial one from.
 const answerNet = "4026532289"
 
-// Answer is the line a box on kernel k answers when nothing it dialed reached
-// the engine: what a double of a clean box prints.
+// Answer is the output of [Command] in a box on kernel k where nothing it dialed
+// reached the engine: what a double of a clean box prints.
 func Answer(k Kernel) string {
+	return shellword.LoginAnswer(cleanLine(k))
+}
+
+// cleanLine is that box's line.
+func cleanLine(k Kernel) string {
 	return linePrefix + " kernel=" + string(k) + " net=" + answerNet + " " + string(wordChecked) + "\n"
 }
 
@@ -119,11 +124,6 @@ const (
 	wordProxyDown    word = "proxy_down"
 	wordProxyRefused word = "proxy_refused"
 )
-
-// readBound is how much of the half's output the engine reads: the line runs
-// about 90 bytes, and at most 134 as its grammar has it, after whatever a
-// login shell prints before it.
-const readBound = 4 << 10
 
 // lineGrammar is the box's line, whole: its kernel, its network namespace,
 // then its word.
@@ -151,22 +151,14 @@ const (
 	lineOffGrammar
 )
 
-// parseLine reads the half's line from its stdout: the last non-empty line of
-// its first [readBound] bytes, which must be the grammar whole.
-func parseLine(stdout string) (boxLine, lineState) {
-	if len(stdout) > readBound {
-		stdout = stdout[:readBound]
-	}
-	var last string
-	for l := range strings.Lines(stdout) {
-		if l = strings.TrimRight(l, "\r\n"); l != "" {
-			last = l
-		}
-	}
-	if last == "" {
+// parseLine reads the half's line from what it said: its first, before what a
+// login profile prints as the shell ends, which must be the grammar whole.
+func parseLine(said string) (boxLine, lineState) {
+	line, _, _ := strings.Cut(said, "\n")
+	if line == "" {
 		return boxLine{}, lineNone
 	}
-	m := lineGrammar().FindStringSubmatch(last)
+	m := lineGrammar().FindStringSubmatch(line)
 	if m == nil {
 		return boxLine{}, lineOffGrammar
 	}

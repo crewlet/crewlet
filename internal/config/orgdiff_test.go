@@ -602,6 +602,12 @@ func TestACredentialChangeIsListedApart(t *testing.T) {
 	if !slices.Equal(ref.Credentials, []string{"email"}) {
 		t.Errorf("an address naming a variable listed %v, want email", ref.Credentials)
 	}
+	// So is one in an answer to a module's form, at the answer's own place.
+	answer := only(t, config.DiffOrg(base, edit(t, "            handle: sre\n",
+		"            handle: sre\n            integrations: {stripe: {settings: {nickname: \"${CREWLET_KEYRING}\", team: x}}}\n")))
+	if !slices.Equal(answer.Credentials, []string{"integrations.stripe.settings.nickname"}) {
+		t.Errorf("an answer naming a variable listed %v", answer.Credentials)
+	}
 	literal := only(t, config.DiffOrg(base, edit(t, "            handle: sre\n",
 		"            handle: sre\n            email: sre@example.com\n")))
 	if len(literal.Credentials) != 0 {

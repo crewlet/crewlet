@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/clientsource"
@@ -13,7 +14,7 @@ import (
 
 // tree writes a dashboard-shaped directory: each entry is a path under it and
 // the source at that path.
-func tree(t *testing.T, files map[string]string) string {
+func tree(t *testing.T, files map[string]string) *clientsource.Source {
 	t.Helper()
 	root := t.TempDir()
 	for path, source := range files {
@@ -25,7 +26,57 @@ func tree(t *testing.T, files map[string]string) string {
 			t.Fatal(err)
 		}
 	}
-	return root
+	return clientsource.At(root)
+}
+
+// A SOURCE IS READ ONCE, HOWEVER MANY READERS ASK AND HOWEVER MANY AT ONCE:
+// the table's gate asks a declaration a row, and reading the dashboard for
+// each took it minutes. So a file written after the first reader's call
+// changes no later answer, and one that does not scan fails every reader with
+// the one error; opened again, the directory answers what it holds now.
+//
+// Mutation: read the directory at each call, and the rewritten file answers.
+func TestASourceIsReadOnce(t *testing.T) {
+	t.Parallel()
+	const callers = 8
+	for _, tc := range []struct {
+		name, first, then string
+		scans             bool
+	}{
+		{"a file that scans", `const CATEGORIES = ["one"];`, `const CATEGORIES = ["two"];`, true},
+		{"a file that does not", `const CATEGORIES = ["closed`, `const CATEGORIES = ["two"];`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			src := tree(t, map[string]string{"routes/Once.tsx": tc.first})
+			read := func(from *clientsource.Source) (string, error) {
+				body, err := clientsource.Literal(from, "CATEGORIES")
+				return strings.Join(clientsource.Strings(body), " "), err
+			}
+			hold := func(when string) {
+				var wg sync.WaitGroup
+				for range callers {
+					wg.Go(func() {
+						got, err := read(src)
+						if tc.scans && (err != nil || got != "one") || !tc.scans && err == nil {
+							t.Errorf("%s: read %q, %v, want what the directory held at the first read",
+								when, got, err)
+						}
+					})
+				}
+				wg.Wait()
+			}
+			hold("asked at once")
+			path := filepath.Join(src.Dir(), "routes", "Once.tsx")
+			if err := os.WriteFile(path, []byte(tc.then), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			hold("after the file changed")
+			if got, err := read(clientsource.At(src.Dir())); err != nil || got != "two" {
+				t.Errorf("opened again: read %q, %v, want what the directory holds now", got, err)
+			}
+		})
+	}
 }
 
 // literalStrings is the strings of the one CATEGORIES literal in a tree

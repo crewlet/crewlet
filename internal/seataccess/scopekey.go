@@ -7,32 +7,14 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 )
 
-// ScopeKey is a scope entry spelled as the lane's vendor matches it: a Jira
-// project key ([config.JiraProjectKey]) or a Confluence space key
-// ([config.ConfluenceSpaceKey]) as the vendor stores it, and any other lane's
-// entry trimmed and otherwise as written.
+// ScopeKey is a scope entry spelled as the lane's vendor matches it
+// ([config.SeatScopeKey]).
 //
 // ONE SPELLING ON BOTH SIDES of every comparison: a seat's list, the
 // connection's reach ([Options.Reaches]) and what the vendor holds, so a key
 // typed in lower case is within reach and does not read as drift on every
 // pass.
-func ScopeKey(lane Lane, entry string) string {
-	switch lane {
-	case LaneJira:
-		return config.JiraProjectKey(entry)
-	case LaneConfluence:
-		return config.ConfluenceSpaceKey(entry)
-	case LaneScaleway:
-		return config.ScalewayID(entry)
-	case LaneMetaAds:
-		if id := config.MetaAdAccountID(entry); id != "" {
-			return id
-		}
-		return strings.TrimSpace(entry)
-	default:
-		return strings.TrimSpace(entry)
-	}
-}
+func ScopeKey(lane Lane, entry string) string { return config.SeatScopeKey(string(lane), entry) }
 
 // NormalizedFor is [Desired.Normalized] with each scope entry spelled as the
 // lane's vendor matches it ([ScopeKey]), which is the form the document is

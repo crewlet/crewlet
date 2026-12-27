@@ -9,8 +9,11 @@ import (
 
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/atlas"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
 // PageAction is a change a screen applies to itself when the person approves
@@ -164,23 +167,18 @@ func interactionTools() []Tool {
 	pageAction := Tool{
 		Name: "propose_page_change", Kind: KindPageAction, Tier: TierPageLocal,
 		Phrase: "change this screen",
-		Description: "Propose a change to what the person's current screen shows: a filter, " +
-			"a range, a grouping, a tab, or the draft open in an editor. Only an action the page " +
-			"context lists in accepts is valid, and its args are exactly what the page " +
-			"context's action_args declares for it: its members, its values, and its examples " +
-			"to copy the shape from. Never guess a key. For the open draft, use draft.set with args " +
-			"{\"values\": {\"<path>\": \"<value>\"}}, each path an editable field of the page " +
-			"context's draft and each value in its hint's form. A file field takes the file id " +
-			"of a file delivered or attached in this conversation, as a string; the engine " +
-			"fills in the rest of the reference. Nothing is saved: the person approves, and " +
-			"saves the draft themselves.",
+		Description: "Propose a change to what the person's screen shows: a filter, a range, a " +
+			"grouping, a tab, or the draft they have open. Take the action and its args from the " +
+			"page context (accepts, action_args), never a guess. For the draft use draft.set " +
+			"with {\"values\": {\"<path>\": \"<value>\"}}; a file field takes the id of a file " +
+			"in this conversation. The person saves it themselves.",
 		// THE PAYLOAD'S SHAPE IS THE SCREEN'S, declared in the page
 		// context's `action_args` and held there ([PageActionFor]) before
 		// this schema's own check, which only bounds it to one object
 		// naming nobody.
 		schema: object([]string{"action"}, map[string]*schema{
 			"action": text("One of the page context's accepts.", 64),
-			"args":   {kind: "object", description: "The action's arguments.", freeform: true},
+			"args":   {kind: "object", description: "As action_args declares them.", freeform: true},
 		}),
 		Build: func(a map[string]any) (exec.Request, error) {
 			id := Args(a).String("action")
@@ -199,10 +197,8 @@ func interactionTools() []Tool {
 	readScreen := Tool{
 		Name: ReadScreenTool, Kind: KindPageAction, Tier: TierPageLocal,
 		Phrase: "read this screen",
-		Description: "Read the person's screen as it is now: the same outline the page " +
-			"context's view gives, fresh. The view is the screen as the question was sent; " +
-			"call this when it may have moved since (a change you made was applied, or the " +
-			"person acted while you answered). It changes nothing and needs no approval.",
+		Description: "Read the person's screen as it is now, where it may have moved since the " +
+			"question was sent: a change you made was applied, or they acted meanwhile.",
 		schema: object(nil, map[string]*schema{}),
 		Build: func(map[string]any) (exec.Request, error) {
 			return exec.Request{Method: PageMethod, Path: PageActionPrefix + ReadScreen,
@@ -211,26 +207,28 @@ func interactionTools() []Tool {
 	}
 
 	// NO LABEL: the link's text is the engine's, from what it opens
-	// ([cards.Link], [OpenedTitle]), so it never names another place.
+	// ([cards.Link], [Opened]), so it never names another place.
 	params := map[string]*schema{
-		"screen": oneOf("The screen to open.", cards.Screens()...),
+		"screen": oneOf("", cards.Screens()...),
 	}
 	for _, name := range []string{"key", "id"} {
-		params[name] = text("The screen's "+name+", where it takes one.", nameBytes)
+		params[name] = text("Where the screen takes one.", nameBytes)
 	}
-	params["kind"] = text("The integration's key, for an integration's page: "+
-		"google_cloud, github, slack and so on.", nameBytes)
-	params["handle"] = text("The seat's handle or name, for a seat's screen and for one agent on an "+
+	params["kind"] = text("An integration's key, for its page: google_cloud, github, or the name of a "+
+		"connected module.", nameBytes)
+	params["handle"] = text("A seat's handle or name, for its screen or its row on an "+
 		"integration's Agents tab.", nameBytes)
-	params["action"] = oneOf("For integration-agent-action, the agent's sheet to open on its row.",
+	params["action"] = oneOf("For integration-agent-action: the sheet to open.",
 		cards.SeatActions()...)
-	params["unit"] = text("The unit's key or name, for a unit's screen.", nameBytes)
-	params["direction"] = oneOf("For the atlas map lit along a trace, which way it walks.",
+	params["unit"] = text("A unit's key or name, for its screen.", nameBytes)
+	params["node"] = text("A node's id, for its page, its settings or one of them.", nameBytes)
+	params["setting"] = text("For node-setting: the setting's path, store.max_open_conns.", nameBytes)
+	params["direction"] = oneOf("For the atlas map lit along a trace: which way it walks.",
 		wordsOf(atlas.Directions)...)
 	open := Tool{
 		Name: OpenInAppTool, Kind: KindNavigate, Tier: TierRead, Phrase: "open this in the app",
-		Description: "Offer the person a link to a screen or a record, which the engine builds " +
-			"and checks they may open. Never write a link yourself.",
+		Description: "Offer the person a link to a screen or a record in Crewlet, the closest " +
+			"there is to what they need.",
 		schema: object([]string{"screen"}, params),
 		Names:  map[string]Directory{"handle": DirSeat, "unit": DirUnit},
 		Routes: ProbeRoutes(),
@@ -271,10 +269,64 @@ var probes = map[string]struct {
 	"atlas-trace-on-map": {atlasEntryRoute, "id", "id"},
 }
 
-// OpenedTitle is the name of the record screen's probe answered with body: its
+// probeOf is the read that decides whether the person may open screen with
+// params, false for a screen that names no record.
+//
+// A CONNECTION TO A MODULE IS ONE: which there are is the company's own, so its
+// setup is asked, or for an agent there the agent's row, where an integration of
+// this build's own is in the table and only the agent is asked for.
+func probeOf(screen string, params map[string]string) (exec.Request, bool, error) {
+	if kind := params["kind"]; config.IsConnectionName(kind) {
+		handle, agent := params["handle"]
+		if !agent {
+			return SetupRead(kind), true, nil
+		}
+		req, err := get(AccessSeatRoute, map[string]string{"kind": kind, "handle": handle, "lane": kind}, nil)
+		return req, true, err
+	}
+	p, ok := probes[screen]
+	if !ok {
+		return exec.Request{}, false, nil
+	}
+	req, err := get(p.route, map[string]string{p.wildcard: params[p.param]}, nil)
+	return req, true, err
+}
+
+// Opened is what screen with params opens once its probe answered with body: the
+// text of the link to it, in the screen's words, and what the integration it is of
+// is called where only the answer says so. Both are "" where it names nothing.
+func Opened(screen string, params map[string]string, body []byte) (label, integration string) {
+	called := cards.Called{Record: openedTitle(screen, body)}
+	if config.IsConnectionName(params["kind"]) {
+		called = openedConnection(params, body)
+	}
+	if called == (cards.Called{}) {
+		return "", ""
+	}
+	return cards.RecordLabel(screen, params, called), called.Integration
+}
+
+// openedConnection is what a connection to a module, and the agent params name
+// there, are called by the probe's answer.
+func openedConnection(params map[string]string, body []byte) cards.Called {
+	if _, agent := params["handle"]; agent {
+		var row seataccess.LaneView
+		if json.Unmarshal(body, &row) != nil {
+			return cards.Called{}
+		}
+		return cards.Called{Record: oneLineValue(row.Name), Integration: oneLineValue(row.Integration)}
+	}
+	var s plan.Setup
+	if json.Unmarshal(body, &s) != nil {
+		return cards.Called{}
+	}
+	return cards.Called{Integration: oneLineValue(s.Name())}
+}
+
+// openedTitle is the name of the record screen's probe answered with body: its
 // title as the person's own read returned it, "" where the screen names no
 // record or the answer holds no title.
-func OpenedTitle(screen string, body []byte) string {
+func openedTitle(screen string, body []byte) string {
 	p, ok := probes[screen]
 	if !ok {
 		return ""
@@ -300,7 +352,7 @@ func OpenedTitle(screen string, body []byte) string {
 
 // ProbeRoutes are every route open_in_app may send.
 func ProbeRoutes() []string {
-	var out []string
+	out := []string{plan.SetupRoute, AccessSeatRoute}
 	for _, p := range probes {
 		if !slices.Contains(out, p.route) {
 			out = append(out, p.route)
@@ -334,13 +386,12 @@ func Open(a Args) (wire.Link, *exec.Request, error) {
 	if err != nil {
 		return wire.Link{}, nil, fmt.Errorf("%w: %w", ErrInvalidArguments, err)
 	}
-	p, ok := probes[screen]
-	if !ok {
-		return link, nil, nil
-	}
-	req, err := get(p.route, map[string]string{p.wildcard: params[p.param]}, nil)
-	if err != nil {
+	req, asked, err := probeOf(screen, params)
+	switch {
+	case err != nil:
 		return wire.Link{}, nil, err
+	case !asked:
+		return link, nil, nil
 	}
 	return link, &req, nil
 }

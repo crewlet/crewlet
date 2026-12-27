@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -53,19 +52,20 @@ func TestThePageContextIsFencedAndARemovedPageIsAbsent(t *testing.T) {
 }
 
 // THE PREFIX IS STABLE AND CARRIES THE RULES: the version, the fence rule, the
-// company's clock, who is asking and what they may propose, in that order,
-// before anything that changes per question.
+// company's clock and who is asking, in that order, before anything that changes
+// per question. The tools offered say what the person may propose, so only a
+// person who may propose nothing is told so.
 func TestThePromptOpensWithItsRulesInCacheOrder(t *testing.T) {
 	t.Parallel()
 	in := basePrompt()
-	in.Proposable = []catalog.Tool{{Name: "create_task"}}
+	in.Proposes = true
 	system := buildMessages(in)[0]
 	if system.Role != llm.RoleSystem {
 		t.Fatalf("the first message is %s", system.Role)
 	}
 	order := []string{identityRules, PromptVersion, provenance.StandingInstruction,
 		"Europe/Berlin", "Saturday 24 October 2026", "You are helping Grace (seat grace)",
-		"worklet", "create_task"}
+		"worklet"}
 	at := 0
 	for _, want := range order {
 		i := strings.Index(system.Content[at:], want)
@@ -78,9 +78,11 @@ func TestThePromptOpensWithItsRulesInCacheOrder(t *testing.T) {
 	if again != system.Content {
 		t.Error("two builds of one person's prompt differ, so no cache can hold it")
 	}
-	in.Proposable = nil
-	if strings.Contains(buildMessages(in)[0].Content, "create_task") {
-		t.Error("a write the person may not propose was named")
+	const none = "They may propose no change through you"
+	in.Proposes = false
+	if without := buildMessages(in)[0].Content; strings.Contains(system.Content, none) ||
+		!strings.Contains(without, none) {
+		t.Error("only a person with nothing to propose is told so")
 	}
 }
 

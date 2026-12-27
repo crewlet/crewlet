@@ -368,6 +368,31 @@ func TestASeatRunsOneTurnAtATime(t *testing.T) {
 	}
 }
 
+// A TURN THAT GETS THE SLOT ANOTHER GAVE BACK FINDS THAT TURN'S SEAT FREE, however
+// soon it asks: on a node of one slot, the next turn of the seat is admitted from
+// inside the release of the one before it.
+//
+// Mutation: free the slot before the seat, and it is refused with ErrSeatFull.
+func TestASlotGivenBackComesWithItsSeat(t *testing.T) {
+	t.Parallel()
+	g := gatedFleet(t, 1, idleTurn, "ceo")
+	running, release := admit(t.Context(), t, g.n, "ceo")
+	asked := false
+	node.OnSlotFreedForTest(running, func() {
+		asked = true
+		_, next, err := g.n.AdmitTurn(t.Context(), "ceo", "")
+		if err != nil {
+			t.Errorf("the seat's next turn = %v as the slot was given back, want it admitted", err)
+			return
+		}
+		next()
+	})
+	release()
+	if !asked {
+		t.Fatal("the release gave no slot back")
+	}
+}
+
 // A SEAT RUNS UP TO ITS CAP OF TURNS, ONE PER CONVERSATION (ADR-0169).
 //
 // At a cap of two, turns of two conversations run together and a second of one

@@ -413,9 +413,10 @@ func (b *watchedBody) Read(p []byte) (int, error) {
 
 // watchedAnswer is an answer the SDK reads itself: every byte of it a
 // movement, and its watch ended at its end or its first error as well as at
-// its Close — the SDK leaves a completion it failed to read unclosed (its
-// 200-error check returns the read's error before the deserializer defers the
-// close), and a watch ended only at Close would outlive its attempt.
+// its Close, since from there the bucket has nothing left to send. The SDK
+// reads past that end: its 200-error check reads the answer first, and the
+// deserializer reads it again. net/http answers such a read with the end
+// again, whatever became of the attempt's context.
 type watchedAnswer struct {
 	io.ReadCloser
 	w *watch

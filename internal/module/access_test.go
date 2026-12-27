@@ -1,0 +1,183 @@
+package module_test
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
+)
+
+const (
+	levels = `  access:
+    levels:
+      - {value: read, label: Read, note: Sees everything., is: [viewer, guest]}
+      - {value: operate, label: Operate}
+      - {value: admin, label: Admin, administers: true, is: OWNER}
+`
+	readsLevel = "    level: roles[].name\n"
+)
+
+// levelled is the desk whose agents have levels, with each pair's first text put
+// in the place of its second.
+func levelled(t *testing.T, pairs ...string) string {
+	t.Helper()
+	const account = "    account: {id: id}\n"
+	file := strings.Replace(moduletest.Desk, "agent:\n", "agent:\n"+levels, 1)
+	file = strings.Replace(file, account, account+readsLevel, 1)
+	for pair := range slices.Chunk(pairs, 2) {
+		if strings.Count(file, pair[0]) != 1 {
+			t.Fatalf("the desk does not have this once:\n%s", pair[0])
+		}
+		file = strings.Replace(file, pair[0], pair[1], 1)
+	}
+	return file
+}
+
+// AN UNSAID LEVEL IS THE LEAST and an unknown one is none: neither is ever read
+// as more than somebody chose.
+func TestALevelIsReadLeastFirst(t *testing.T) {
+	t.Parallel()
+	d, err := module.Parse([]byte(levelled(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	access := d.Agent.Access
+	for value, want := range map[string]string{"": "Read", "read": "Read", "operate": "Operate", "admin": "Admin", "owner": ""} {
+		if got, ok := access.Level(value); got.Label != want || ok != (want != "") {
+			t.Errorf("the level %q is %q (%v), want %q", value, got.Label, ok, want)
+		}
+	}
+	if admin, _ := access.Level("admin"); !admin.Administers {
+		t.Error("the level that administers does not say so")
+	}
+	if operate, _ := access.Level("operate"); operate.Administers {
+		t.Error("a level that does not administer says that it does")
+	}
+	if _, ok := (*module.Access)(nil).Level(""); ok {
+		t.Error("a module with no levels has one")
+	}
+}
+
+// AN ACCOUNT HAS THE MOST OF WHAT ITS VENDOR NAMES, and no level where it names
+// none the module knows: read as the least, one with an unknown role would look
+// lower than it may be.
+func TestAnAccountHoldsTheMostItsVendorNames(t *testing.T) {
+	t.Parallel()
+	d, err := module.Parse([]byte(levelled(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		said []string
+		want string
+	}{
+		{[]string{"guest"}, "read"},
+		{[]string{"operate", "viewer"}, "operate"},
+		{[]string{"OWNER", "viewer"}, "admin"},
+		{[]string{"owner"}, ""},
+		{[]string{"read"}, ""},
+		{nil, ""},
+	} {
+		if got, ok := d.Agent.Access.Held(c.said); got.Value != c.want || ok != (c.want != "") {
+			t.Errorf("an account called %q holds %q (%v), want %q", c.said, got.Value, ok, c.want)
+		}
+	}
+}
+
+// LEVELS THE ENGINE COULD NOT TELL APART, or could not read back from the
+// vendor, are refused with the line they stand in.
+func TestLevelsThatCannotBeToldAreRefused(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		replace []string
+		want    string
+	}{
+		"nothing reads them":       {[]string{readsLevel, ""}, "nothing says which one an account holds"},
+		"a reading of none":        {[]string{levels, ""}, "the agent has none: write them under access"},
+		"no level at all":          {[]string{levels, "  access: {}\n"}, "says nothing an agent may do there"},
+		"two of one value":         {[]string{"value: operate", "value: read"}, `is "read", which a level before it is`},
+		"two the vendor names one": {[]string{"is: OWNER", "is: guest"}, `what the vendor calls "guest", as a level before it is`},
+		"one named as another":     {[]string{"is: OWNER", "is: operate"}, `what the vendor calls "operate", as a level before it is`},
+		"a value that is no name":  {[]string{"value: operate", "value: Can operate"}, "must be small letters, digits and single underscores"},
+		"a level with no label":    {[]string{"value: operate, label: Operate", "value: operate"}, `needs "label"`},
+		"a company that has one":   {[]string{"    keeps: {team: team.name}\n", "    keeps: {team: team.name}\n    level: team.plan\n"}, "level"},
+	} {
+		_, err := module.Parse([]byte(levelled(t, c.replace...)))
+		var invalid *module.Invalid
+		if !errors.As(err, &invalid) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: refused with %v, want %q", name, err, c.want)
+		}
+	}
+}
+
+// WHAT ONLY THE PROGRAM CAN READ BACK OR CHANGE needs the program to do so, and what it
+// does is not written down twice.
+func TestWhatAProgramDoesForAgentsHoldsTogether(t *testing.T) {
+	t.Parallel()
+	const (
+		makes = "    by: program\n    levels:\n"
+		reach = ", empty: every project"
+		looks = "  check: {by: program}\n  access:\n"
+	)
+	if _, err := module.Parse([]byte(moduletest.Robots)); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		was, is string
+		want    string
+	}{
+		"a look beside the program's own":  {"  access:\n", looks, "leave check out"},
+		"whose account a person's is":      {"  access:\n" + makes, "  check: {by: program, account: {id: id, shared: true}}\n  access:\n    levels:\n", "account.id is the program's to say"},
+		"a scope nothing reads":            {makes, "    levels:\n", "has what only the program can read back"},
+		"changes to a person's account":    {"  access:\n" + makes, looks + "    levels:\n", "an account that a person makes and changes"},
+		"the vendor's word for a level":    {"label: View,", "label: View, is: viewer,", "answers with the level's own value"},
+		"a sentence for no change of its":  {"    rotates: true\n    changes:\n", "    changes:\n      rotate: [Renew it]\n", `the change "rotate", which an agent of this module never has`},
+		"a change there is not":            {"      remove:", "      enlarge:", "enlarge"},
+		"a scope that says nothing of all": {reach, "", `needs "empty", what an agent that names none reaches`},
+		"a scope that says both":           {reach, reach + ", required: true", "every agent has to name one"},
+		"what an agent leaves behind":      {"\nagent:\n", "\nagent:\n  leaves: It stays there.\n", "say it as a note of access.changes"},
+		"a refusal in more than a line":    {"refusal: 403 and", "refusal: |\n        403\n        and", "must be one line"},
+		"a permission's name at length":    {"permission: a ", "permission: a " + strings.Repeat("very ", 40), "160"},
+	} {
+		if strings.Count(moduletest.Robots, c.was) != 1 {
+			t.Fatalf("%s: the definition has %q %d times", name, c.was, strings.Count(moduletest.Robots, c.was))
+		}
+		_, err := module.Parse([]byte(strings.Replace(moduletest.Robots, c.was, c.is, 1)))
+		var invalid *module.Invalid
+		if !errors.As(err, &invalid) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: refused with %v, want %q", name, err, c.want)
+		}
+	}
+}
+
+// SEVERAL AGENTS MAY SHARE AN ACCOUNT, whoever looks at it, unless an event has to name one
+// of them by it.
+func TestWhenAgentsMayShareAnAccount(t *testing.T) {
+	t.Parallel()
+	const own = "    account: {id: id}\n"
+	byProgram := strings.NewReplacer("hosts:", "program: {protocol: 1}\nhosts:",
+		"    get: \"{company.url}/api/me\"\n"+own, "    by: program\n    account: {shared: true}\n").Replace(moduletest.Desk)
+	for name, definition := range map[string]string{
+		"the file looks":    strings.Replace(moduletest.Desk, own, "    account: {id: id, shared: true}\n", 1),
+		"the program looks": byProgram,
+	} {
+		d, err := module.Parse([]byte(definition))
+		if err != nil || !d.SharedAccounts() {
+			t.Errorf("%s: it is read as shared: %t, %v", name, err == nil && d.SharedAccounts(), err)
+		}
+		if _, err := module.Parse([]byte(strings.Replace(definition, "      by: nobody\n", "      by: author.id\n", 1))); err == nil ||
+			!strings.Contains(err.Error(), "several agents may share one") {
+			t.Errorf("%s, and an event names one: %v", name, err)
+		}
+	}
+	if d, err := module.Parse([]byte(moduletest.Desk)); err != nil || d.SharedAccounts() {
+		t.Errorf("unsaid, an account is shared: %v", err)
+	}
+	if _, err := module.Parse([]byte(strings.Replace(moduletest.Desk, own, "    account: {shared: true}\n", 1))); err == nil ||
+		!strings.Contains(err.Error(), `needs "id"`) {
+		t.Errorf("an account without an id, where the file looks: %v", err)
+	}
+}

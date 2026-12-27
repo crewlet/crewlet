@@ -13,6 +13,7 @@
 
 import { describe, expect, test } from "vitest";
 import type { CompanyDocument } from "~/protocol/index.ts";
+import { getPath } from "./json.ts";
 import { COMPANY_KEY } from "./keys.ts";
 import { allSeats, locate } from "./draft.ts";
 import { buildPatch, toDocument } from "./document.ts";
@@ -31,7 +32,7 @@ import {
   type BuilderAction,
   type BuilderState,
 } from "./reducer.ts";
-import { countingKeys, fixtureCompany, fixtureDerived } from "./testkit.ts";
+import { countingKeys, fixtureCompany, fixtureDerived, TRIAGE } from "./testkit.ts";
 
 /** mulberry32: a seeded PRNG, so a failing property names the run that found it. */
 function prng(seed: number): () => number {
@@ -164,7 +165,9 @@ describe("loading the base", () => {
       }),
     );
     expect(described.base.derived).toBe(derived);
-    expect(described.draft).toBe(loaded.draft);
+    expect(described.draft.roles).toBe(loaded.draft.roles);
+    expect(described.draft.units).toBe(loaded.draft.units);
+    expect(described.draft.seatSettings).toEqual(derived.seat_settings);
     expect(described.check.problems.byNode.get("seat:ceo")?.[0]?.message).toBe("bad goal");
     expect(described.generation).toBe(loaded.generation);
     expect(described.rekeyed.size).toBe(0);
@@ -177,8 +180,8 @@ describe("loading the base", () => {
     });
     expect(removed.refusal).toBeNull();
     expect(removed.log.ops[0]).toMatchObject({
+      type: "remove",
       target: "seat:sre",
-      accessLevels: [{ handle: "sre", before: "maintainer" }],
     });
   });
 
@@ -524,6 +527,31 @@ describe("keeping the log", () => {
     const declined = run(edited, checked(edited, { status: "guarded", code: "step_up_required" }));
     expect(declined.keep).toBe(true);
     expect(declined.check.outcome).toEqual({ status: "guarded", code: "step_up_required" });
+  });
+
+  // Only a check says which settings name a seat, and an edit can be made
+  // before the first one answers.
+  test("an edit made before the engine said which settings name a seat follows them once it does", () => {
+    const early = run(loadedEdit(), {
+      type: "record",
+      intent: { type: "replaceSeat", target: "seat:sre", key: "new:s", handle: "reliability" },
+    });
+    const triage = (state: BuilderState) => getPath(toDocument(state.draft).document, TRIAGE);
+    expect(triage(early)).toBe("sre");
+    const answer = (state: BuilderState) =>
+      checked(state, {
+        status: "clean",
+        warnings: [],
+        derived: fixtureDerived(toDocument(state.draft).document),
+      });
+    const told = run(early, answer(early));
+    expect(triage(told)).toBe("reliability");
+    // What that check judged is no longer the draft, so it is checked again,
+    // once: the next answer says nothing new.
+    expect(told.generation).toBe(early.generation + 1);
+    expect(run(told, answer(told)).generation).toBe(told.generation);
+    // Undone, the setting names the seat that is back.
+    expect(triage(run(told, { type: "undo" }))).toBe("sre");
   });
 
   test("a save makes the draft the base, keyed by the derivation the write answered with", () => {

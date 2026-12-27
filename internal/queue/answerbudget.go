@@ -209,6 +209,14 @@ func Replying(ctx context.Context) (context.Context, func()) {
 	return context.WithValue(ctx, replyKey{}, h), h.done
 }
 
+// AfterReply has f run once the reply of the answer running under ctx is written
+// to the transport or dropped ([Replying]). False, f not kept, where ctx is no
+// answer's or its reply is out already.
+func AfterReply(ctx context.Context, f func()) bool {
+	h, ok := ctx.Value(replyKey{}).(*replyHold)
+	return ok && h.after(f)
+}
+
 // take marks the answer holding, false where it already does.
 func (h *replyHold) take() bool {
 	h.mu.Lock()

@@ -105,10 +105,10 @@ can translate is handed back the same way, still counted as `feed_unreadable`.
 
 The broker caps no redelivery of a domain feed's consumer (`MaxDeliver: -1`, so
 a budget never drops a wake silently), and a deferral cannot circle for ever:
-pinned nats-server v2.15.2 keeps a delayed NAK in the consumer's pending set
-(`server/consumer.go:3297-3313`), stops delivering new messages once that set
-reaches `MaxAckPending` (`5019-5022`), and gives a consumer that sets none 1000
-(`604`, `697-705`) — so a thousand records no node will read would stall every
+pinned nats-server v2.15.4 keeps a delayed NAK in the consumer's pending set
+(`server/consumer.go`, `processNak`), stops delivering new messages once that set
+reaches `MaxAckPending` (`getNextMsg`), and gives a consumer that sets none 1000
+(`setConsumerConfigDefaults`) — so a thousand records no node will read would stall every
 new wake of the domain. The feed therefore bounds it: a record handed back for
 an hour from its stored instant is DEAD-LETTERED — kept in `CREWLET_DLQ` on
 `dlq.changefeed.<source>.<group>.<digest>` as a self-contained entry, its

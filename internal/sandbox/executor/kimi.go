@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -35,20 +36,20 @@ const KimiName = "kimi-code"
 type Kimi struct{}
 
 var (
-	_ Harness           = Kimi{}
-	_ sessionMinter     = Kimi{}
-	_ inboxDelivery     = Kimi{}
-	_ recordConfirmer   = Kimi{}
-	_ threadHarness     = Kimi{}
-	_ mainThreadHarness = Kimi{}
-	_ artifactHolder    = Kimi{}
-	_ artifactDirHolder = Kimi{}
-	_ inPlaceGate       = Kimi{}
-	_ notesOffExplainer = Kimi{}
-	_ carrier           = Kimi{}
-	_ saver             = Kimi{}
-	_ resumer           = Kimi{}
-	_ sessionJudge      = Kimi{}
+	_ Harness               = Kimi{}
+	_ sessionMinter         = Kimi{}
+	_ inboxDelivery         = Kimi{}
+	_ recordConfirmer       = Kimi{}
+	_ threadHarness         = Kimi{}
+	_ mainThreadHarness     = Kimi{}
+	_ artifactHolder        = Kimi{}
+	_ homeArtifactDirHolder = Kimi{}
+	_ inPlaceGate           = Kimi{}
+	_ notesOffExplainer     = Kimi{}
+	_ carrier               = Kimi{}
+	_ saver                 = Kimi{}
+	_ resumer               = Kimi{}
+	_ sessionJudge          = Kimi{}
 )
 
 // NewKimi returns the runner.
@@ -64,6 +65,12 @@ func (Kimi) Name() string { return KimiName }
 // `toolTimeoutMs` of 1,050,000 was cut at 300.1 seconds, then sent again, its
 // tool run again, and its model read "fetch failed" (measured on 2.7.2).
 func (Kimi) MCPCallCeiling() time.Duration { return kimiMCPCallCeiling }
+
+// NamesTool is `mcp__<server>__<tool>` (measured on 2.7.2), cut past 64 characters;
+// whether it writes a `-` of either as `_` was not measured, so both are read.
+func (Kimi) NamesTool(name, server, tool string) bool {
+	return name == mcpToolName(server, tool) || name == mcpToolName(underscored(server), underscored(tool))
+}
 
 // ResidentPeak is measured on 2.7.2 (residentpeak.go): MiB at
 // one turn, then resuming 16, 64, 128 and 256 MiB of session.
@@ -114,7 +121,7 @@ func (Kimi) Script(req sandbox.RunRequest, session Session, paths Paths, configP
 // ([kimiSessionGate], [Paths.SessionRecord]); the checkouts below the start
 // directory handed theirs ([Kimi.checkoutHome]); the driver run under the end
 // protocol ([launchHarness]), its brief on stdin; the server it started ended
-// where it outlived it, and the home's own mcp.json, AGENTS.md and skills put
+// where it outlived it, and the home's own mcp.json and skills put
 // back ([Kimi.homeRestore]); the run's own usage added to the stream
 // ([kimiUsage]); and its session packed ([kimiCapture]), exiting with the
 // driver's status.
@@ -122,7 +129,7 @@ func kimiScript(req sandbox.RunRequest, session Session, paths Paths, settings s
 	q := shellword.Quote
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	// THE HOME'S OWN mcp.json AND AGENTS.md BACK, the checkouts' copies removed
+	// THE HOME'S OWN mcp.json BACK, the checkouts' copies removed
 	// and what a firing left out said, however the script exits, a release it
 	// refuses included ([checkoutHome.ended]); a run killed outright leaves
 	// them to the next run's clear ([homeKeeper]).
@@ -425,7 +432,13 @@ func (Kimi) Parse(stdout []byte) sandbox.Result { return decodeAll(&kimiEvents{}
 // servers by name with the file they are written in, which its guard holds
 // them to (kimi_driver.js).
 type kimiSettings struct {
-	Profile   string   `json:"profile"`
+	Profile string `json:"profile"`
+	// ProfileFile is that profile, and Sections the checkouts' instructions as
+	// checkout-launch writes them ([Paths.KimiCheckoutSections]), which the
+	// driver adds to it before Kimi starts.
+	ProfileFile string `json:"profileFile"`
+	Sections    string `json:"sections"`
+
 	Model     string   `json:"model,omitempty"`
 	Thinking  string   `json:"thinking,omitempty"`
 	Notes     string   `json:"notes,omitempty"`
@@ -456,8 +469,16 @@ type kimiSettings struct {
 
 // kimiProfileDir is the directory under the home's agents a run's profile is
 // written in, which Kimi's discovery walks (measured on 2.7.2) and the clear
-// removes whole ([Kimi.artifacts]).
+// removes whole where it lies in the box's home ([Kimi.homeArtifactDirs]).
 const kimiProfileDir = "crewlet"
+
+// kimiLeasedProfile is a run's profile where the home's agents are not known to lie in
+// the box's home: a file of its own beside a person's, named by its random digits. Kimi
+// offers it to no other run over the directory, nor starts it as a subagent there, and
+// a run whose file goes once its session is bound goes on whole (measured on 2.7.2).
+func kimiLeasedProfile(p Paths) leased {
+	return leased{record: p.KimiProfileLeased(), dir: p.KimiAgents(), names: "crewlet-run-" + strings.Repeat("[0-9a-f]", 12) + ".md"}
+}
 
 // kimiProfileName is a new run's agent profile name: `crewlet-` and 12 random
 // hex digits. A NAME OF THE RUN'S OWN, since a repository's
@@ -498,9 +519,25 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if req.Steer.Set() {
 		system = withNoteInstruction(system, k.NoteInstruction())
 	}
-	profile := paths.KimiAgents() + "/" + kimiProfileDir + "/" + name + ".md"
-	if err = box.WriteFile(ctx, profile, []byte(kimiProfile(name, system, req.WebDenied,
-		req.Limits.MaxTurns <= 0))); err != nil {
+	agents := paths.KimiAgents()
+	sides, err := homeSides(ctx, box, paths.Home, map[string]string{agents: agents})
+	if err != nil {
+		return "", err
+	}
+	profile := []byte(kimiProfile(name, system, req.WebDenied, req.Limits.MaxTurns <= 0))
+	file := agents + "/" + kimiProfileDir + "/" + name + ".md"
+	if sides[agents] == homeInside {
+		err = box.WriteFile(ctx, file, profile)
+	} else {
+		own := kimiLeasedProfile(paths)
+		if err = own.lookOver(ctx, box); err != nil {
+			return "", err
+		}
+		leased := "crewlet-run-" + strings.TrimPrefix(name, "crewlet-") + ".md"
+		file = agents + "/" + leased
+		err = own.write(ctx, box, leased, profile)
+	}
+	if err != nil {
 		return "", fmt.Errorf("executor: writing the Kimi run's agent profile: %w", err)
 	}
 	merged, err := kimiMCPOver(home, req.MCPServers)
@@ -519,7 +556,7 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if err := box.WriteFile(ctx, paths.HoldClient(), holdClient); err != nil {
 		return "", fmt.Errorf("executor: writing the Kimi run's hold client: %w", err)
 	}
-	settings := kimiSettings{Profile: name, Thinking: req.Effort, Report: paths.SessionReport(),
+	settings := kimiSettings{Profile: name, ProfileFile: file, Sections: paths.KimiCheckoutSections(), Thinking: req.Effort, Report: paths.SessionReport(),
 		Staging: paths.sessionReportStaging(), ServerPid: paths.KimiServerPid(),
 		Servers: slices.Sorted(maps.Keys(req.MCPServers)), MCPConfig: paths.KimiMCPConfig(), WebDenied: req.WebDenied,
 		TurnCap:       max(req.Limits.MaxTurns, 0),
@@ -577,7 +614,7 @@ var _ homeLeaver = Kimi{}
 // run's once Kimi has stopped, by its script or the next run's clear
 // ([putBackHome]).
 func kimiPutBackMCP(p Paths) string {
-	return putBackHome(p.KimiMCPConfig(), p.KimiHomeMCPConfig(), p.Box, sandbox.HomeLeftSettings)
+	return putBackHome(p.KimiMCPConfig(), p.KimiHomeMCPConfig(), p.Box)
 }
 
 // homeLeft places what a Kimi Code clear can leave: the home's `mcp.json`.
@@ -638,10 +675,9 @@ var kimiGoalTools = []string{"CreateGoal", "GetGoal", "SetGoalBudget", "UpdateGo
 // kimiProfile is a run's agent profile: its name, the allowlist
 // ([kimiDefaultTools] and every MCP server's tools, the run's, the home's and
 // the repository's alike, as a person's session offers them), and the body
-// `${base_prompt}` then the run's standing instructions, so they are APPENDED to
-// Kimi's own prompt. Kimi renders its template variables across the whole body
-// with no escape, the engine's text included: a `${cwd}` in a seat's prompt
-// reaches the model as the run's directory (the kimi-code profile's note). A
+// `${base_prompt}` then the run's standing instructions, word for word
+// ([harnessprofile.EscapeKimi]), so they are APPENDED to Kimi's own prompt; the
+// driver adds the checkouts' sections behind them ([kimiSettings.Sections]). A
 // web-denied run's allowlist leaves out [kimiWebTools], an uncapped run's
 // (goalDenied) [kimiGoalTools].
 func kimiProfile(name, system string, webDenied, goalDenied bool) string {
@@ -657,7 +693,7 @@ func kimiProfile(name, system string, webDenied, goalDenied bool) string {
 	b.WriteString("  - " + kimiYAMLString(kimiMCPTools) + "\n")
 	b.WriteString("---\n${base_prompt}\n")
 	if system = strings.TrimSpace(system); system != "" {
-		b.WriteString("\n" + system + "\n")
+		b.WriteString("\n" + harnessprofile.EscapeKimi.Write(system) + "\n")
 	}
 	return b.String()
 }
@@ -810,12 +846,13 @@ func kimiMCP(s sandbox.MCPServer) map[string]any {
 func (Kimi) artifactFiles(p Paths) []string {
 	return append(launchedArtifacts(p), p.KimiDriver(), p.HoldClient(), p.KimiSettings(), p.KimiServerPid(), p.KimiSettingsFresh(),
 		p.KimiMCPConfigFresh(), p.KimiLinesBefore(), p.KimiAgentRecords(), p.KimiAgentRecords()+".next",
-		p.KimiCheckoutLaunch(), p.KimiNoteHelper(), p.KimiCheckoutSections())
+		p.KimiCheckoutLaunch(), p.KimiNoteHelper(), p.KimiCheckoutSections(), p.KimiProfileLeased())
 }
 
-// artifactDirs is the directory a Kimi run leaves in its box of its own: its
-// agent profile's, which a later run must not find among its subagents.
-func (Kimi) artifactDirs(p Paths) []string {
+// homeArtifactDirs is the directory of a Kimi run's agent profile, which a later run
+// must not find among its subagents. One outside the home is another box's too, and
+// the run's profile there goes by its record ([kimiLeasedProfile]).
+func (Kimi) homeArtifactDirs(p Paths) []string {
 	return []string{p.KimiAgents() + "/" + kimiProfileDir}
 }
 

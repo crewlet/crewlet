@@ -85,9 +85,7 @@ func recorded(t *testing.T, l *Local, id string, run boxRun) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(layout.records(), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	madeBy(t, l, layout)
 	if err := recordRun(layout, run); err != nil {
 		t.Fatal(err)
 	}
@@ -464,7 +462,7 @@ func TestAKeptBoxSaysItsRunIsOver(t *testing.T) {
 		}
 	}
 	says("at work,", "t1", false)
-	if _, err := local.KeepBox(t.Context(), box.ID(), nil); err != nil {
+	if _, err := local.KeepBox(t.Context(), box.ID(), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	says("kept,", "t1", true)

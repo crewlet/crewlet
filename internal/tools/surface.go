@@ -369,6 +369,19 @@ func (s *Surface) DigestOf(name string, raw map[string]any) string {
 	return turnctx.ArgsDigest(s.ArgsOf(name, raw).Map())
 }
 
+// Cites is the arguments of a call to name that name tools its caller called
+// ([Citing]), nil for none and for a name the universe does not hold.
+func (s *Surface) Cites(name string) []string {
+	e, ok := s.universe.Lookup(name)
+	if !ok {
+		return nil
+	}
+	if c, cites := declaring[Citing](e.Tool); cites {
+		return c.Cites()
+	}
+	return nil
+}
+
 // AsksFirst reports whether a call to name may wait for a person's answer
 // before it runs — its entry is at Needs approval ([Entry.NeedsApproval]), or
 // its definition can be held for a change nobody accepted yet
@@ -496,7 +509,6 @@ func (s *Surface) execute(ctx context.Context, name string, args toolargs.Args,
 		span.SetAttributes(attribute.String("crewlet.tool_server", server))
 	}
 
-	_, fromMCP := e.FromMCP()
 	target := TargetOf(e.Tool, args.Map())
 	// THROUGH [Invoke], which holds a first-party call to the schema its
 	// tool advertises (ADR-0059): a value the tool would misread is refused
@@ -510,7 +522,7 @@ func (s *Surface) execute(ctx context.Context, name string, args toolargs.Args,
 	// own credential still acts as them.
 	res, refusedByContract, err := Invoke(turnctx.WithPrincipal(ctx, turn), Invocation{
 		Name: name, Tool: e.Tool, Args: args, AsSeat: true, Turn: turn,
-		ThirdParty: fromMCP, Where: s.Phase(), Counter: s.counter,
+		ThirdParty: e.thirdParty(), Where: s.Phase(), Counter: s.counter,
 	})
 	if err != nil {
 		tracing.Fail(span, err)

@@ -58,7 +58,7 @@ func limitOn(e queries.ModelEntry, window string) (queries.ModelLimit, bool) {
 func TestAReaderAnHourOffItsWriterIsNeverEarlyOnStaleOrTurnover(t *testing.T) {
 	t.Parallel()
 	for _, skew := range []time.Duration{time.Hour, -time.Hour} {
-		backend := coordmemory.New()
+		backend := queries.StillLeases()
 		stamped := pinned
 		clockedFleet(backend, &stamped)
 		writer, full, in := pinned.Add(skew), 1.0, 10*time.Minute
@@ -117,7 +117,7 @@ func TestAReaderAnHourOffItsWriterIsNeverEarlyOnStaleOrTurnover(t *testing.T) {
 // Mutation: pick the newest across nodes by Seen, and this is red.
 func TestTheNewestWindowAcrossNodesIsTheYoungerByAge(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	stamped := pinned
 	clockedFleet(backend, &stamped)
 	ahead, behind := pinned.Add(time.Hour), pinned.Add(-time.Hour)
@@ -160,7 +160,7 @@ func TestARefusalAndAnAnswerOnTwoNodesAreOrderedByAgeOnBothPages(t *testing.T) {
 		{"a younger answer on a writer an hour behind", -time.Hour, 2 * time.Minute, false},
 		{"an answer of the refusal's age", time.Hour, 5 * time.Minute, true},
 	} {
-		backend := coordmemory.New()
+		backend := queries.StillLeases()
 		stamped := pinned
 		clockedFleet(backend, &stamped)
 		writer := pinned.Add(c.skew)
@@ -197,7 +197,7 @@ func TestARefusalAndAnAnswerOnTwoNodesAreOrderedByAgeOnBothPages(t *testing.T) {
 // red.
 func TestARefusalStandsOverALaterFailureOfAnotherKindOnBothPages(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	stamped := pinned
 	clockedFleet(backend, &stamped)
 	presentNodeAsWritten(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
@@ -231,7 +231,7 @@ func TestARefusalStandsOverALaterFailureOfAnotherKindOnBothPages(t *testing.T) {
 // Mutation: pick the newest home by At, and this is red.
 func TestASeatJobsNewestHomeIsTheYoungestByAge(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	stamped := pinned
 	clockedFleet(backend, &stamped)
 	ahead, behind := pinned.Add(time.Hour), pinned.Add(-time.Hour)
@@ -266,7 +266,7 @@ func TestASeatJobsNewestHomeIsTheYoungestByAge(t *testing.T) {
 func TestAMembersWorkInFlightDatesItsLastServeByItsAge(t *testing.T) {
 	t.Parallel()
 	for _, skew := range []time.Duration{time.Hour, -time.Hour} {
-		backend := coordmemory.New()
+		backend := queries.StillLeases()
 		stamped := pinned
 		clockedFleet(backend, &stamped)
 		writer := pinned.Add(skew)
@@ -294,7 +294,7 @@ func TestAMembersWorkInFlightDatesItsLastServeByItsAge(t *testing.T) {
 // reading limiting, and this is red.
 func TestARowWithNoSpansGoesStaleLateAndNeverTurnsOver(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	stamped := pinned
 	clockedFleet(backend, &stamped)
 	presentNodeAsWritten(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{

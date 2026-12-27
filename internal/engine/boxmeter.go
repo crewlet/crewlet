@@ -81,7 +81,7 @@ func (e *Engine) stopBoxMeter() {
 func (e *Engine) meterBoxes(ctx context.Context, claim schedule.DutyFunc) bool {
 	var roster sandbox.NodeRoster
 	if e.backends != nil && e.backends.Coord != nil {
-		roster = nodeRoster{coord: e.backends.Coord}
+		roster = nodeRoster{e}
 	}
 	pods, failed := meterManager(ctx, e.sandboxManager(), claim, roster)
 	e.sayBoxPods(pods)

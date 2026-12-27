@@ -85,6 +85,21 @@ func TestTheDashboardSaysTheAlarmsOwnSpans(t *testing.T) {
 	}
 }
 
+// THE DASHBOARD SAYS HOW A NODE IS REMOVED BESIDE THE ONE ALARM THAT MAY ASK FOR IT, which it
+// knows by its kind.
+//
+// Mutation: rename the kind on one side.
+func TestTheDashboardKnowsTheAlarmOfANodeThatIsGone(t *testing.T) {
+	t.Parallel()
+	const name = "NODE_GONE_ALARM"
+	if client, err := clientsource.Scalar(clientsource.Tree(t), name); err != nil {
+		t.Fatal(err)
+	} else if statelog.Kind(client) != statelog.KindNodeGone {
+		t.Errorf("%s is %q in dashboard/src/contract/alarms.ts and %q in the engine, whose kind it is",
+			name, client, statelog.KindNodeGone)
+	}
+}
+
 // stringsOf is a named-string enum's values as plain strings.
 func stringsOf[T ~string](values []T) []string {
 	out := make([]string, 0, len(values))

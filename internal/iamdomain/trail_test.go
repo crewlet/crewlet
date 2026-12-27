@@ -175,13 +175,14 @@ func TestAGestureAPersonMakesThroughTheNodeIsTheirsOnTheTrail(t *testing.T) {
 	theirs := uuid.Must(uuid.NewV7()).String()
 	sarah.Via = iam.SessionName(theirs)
 	nodes := uuid.Must(uuid.NewV7()).String()
+	proof := rig.proved(id)
 	for _, open := range []struct {
 		by      *iamdomain.Writer
 		lineage string
 	}{{node.For(sarah), theirs}, {node, nodes}} {
 		if _, err := open.by.OpenSession(t.Context(), iamdomain.SessionStart{
 			Lineage: open.lineage, Person: id, AbsoluteExpiresAt: fleettime.StoredDeadline(expires),
-			OpID: "session:" + open.lineage,
+			OpID: "session:" + open.lineage, Proof: proof,
 		}); err != nil {
 			t.Fatalf("open a session: %v", err)
 		}

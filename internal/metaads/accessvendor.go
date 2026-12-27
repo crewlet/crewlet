@@ -256,7 +256,7 @@ func (s *accessSession) Observe(_ context.Context, in seataccess.ObserveInput) (
 	out := seataccess.Observation{}
 	for _, handle := range in.Handles() {
 		var observed seataccess.Observed
-		if d, ok := seataccess.DesiredOf(roles[handle], seataccess.LaneMetaAds); ok && d.Enabled {
+		if d, ok := seataccess.DesiredOf(s.company, roles[handle], seataccess.LaneMetaAds); ok && d.Enabled {
 			account, id := "crewlet/"+handle, "crewlet/"+handle
 			if rec := in.Record(handle); rec != nil {
 				if ir := rec.Lanes[seataccess.LaneMetaAds].Identity; ir.Kept() {

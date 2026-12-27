@@ -214,6 +214,8 @@ func TestAnAddressIsHTTPSOrPrivate(t *testing.T) {
 		// Shared address space (RFC 6598): no public network routes it, and a
 		// tailnet addresses its machines in it. httpx.Public decides, as for a dial.
 		"http://100.64.1.1/mcp",
+		// A cloud's inside, though a registry calls it public.
+		"http://166.8.0.10/mcp",
 		"http://github-mcp:8080/mcp",
 		"http://github-mcp.tools.svc.cluster.local:8080/mcp",
 		"http://dev.localhost:3000/mcp",

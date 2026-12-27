@@ -52,15 +52,18 @@ export interface AdvisorFix {
   sentence: string;
   unchanged?: string;
   options: AdvisorOption[];
-  /** The document path an `open_setting` fix opens, or an external step's integration. */
+  /**
+   * The document path an `open_setting` fix opens, an external step's integration, or which
+   * of a node's settings an `open_page` fix is.
+   */
   setting?: string;
   /** Where an `external_step` is taken, where one was named. */
   url?: string;
   /** The dashboard page an `open_page` fix is taken on (`ADVISOR_PAGES`). */
   page?: AdvisorPage | (string & {});
   /**
-   * What that page opens on: an item's key, a seat's handle. On a bug the engine
-   * found in itself, the fingerprint its record is under (`issue_reports`).
+   * What that page opens on: an item's key, a seat's handle, a node's id. On a bug the
+   * engine found in itself, the fingerprint its record is under (`issue_reports`).
    */
   target?: string;
   /** The question an `ask_crewlet` fix asks Ask Crewlet. */
@@ -100,6 +103,7 @@ export interface AdvisorSubject {
     | "alarm"
     | "model"
     | "tool_server"
+    | "node"
     | "atlas"
     | (string & {});
   seat?: string;
@@ -146,17 +150,23 @@ export interface AdvisorFinding {
 export interface AdvisorNotice {
   /** The class of the finding whose fix ends it, or the engine's own for a condition no finding carries. */
   class: string;
-  /** The finding's subject; an alarm's is `{ kind: "alarm", name }`, naming its kind. */
+  /**
+   * The finding's subject. An alarm's is the model, the tool server or the node it is about,
+   * or `{ kind: "alarm", name }`, naming its kind, where it is about the nodes it stands on.
+   */
   subject: AdvisorSubject;
   /** When the condition began, where the engine can say. */
   since?: string;
-  /** The nodes an alarm stands on. */
+  /** The nodes an alarm stands on, absent for one about a model, a tool server or a node. */
   nodes?: string[];
   /** How a held conversation failed: `context_exhausted`, `out_of_memory` or `request_refused`. */
   cause?: string;
-  /** The alarm kind that raised a finding's notice, for a reader without the finding. */
+  /** The alarm's kind, on an alarm's notice and on that of a finding an alarm raised. */
   alarm?: string;
-  /** The engine's words for a company owner; absent on a finding's notice, which carries its own. */
+  /**
+   * The engine's words for a company owner, naming the model, the tool server or the node
+   * where the alarm is about one; absent on a finding's notice, which carries its own.
+   */
   title?: string;
   person?: string;
   /** An `oauth_redirect_moved` notice's new URI and the clients still registered without it. */

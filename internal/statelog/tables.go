@@ -319,8 +319,35 @@ func (t tables) setDerivation(ctx context.Context, tx *sql.Tx, v int) error {
 // part-way through an abandoned generation keeps voiding it after a restart. Nor does it
 // write the derivation: it re-derives no rows, so a created row takes zero,
 // "unknown" ([tables.derivation]).
-func (t tables) reanchorCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint,
-	from, keeps uint32, staleAfter uint64, now time.Time) error {
+func (t tables) reanchorCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint, row reanchorRow, keeps uint32,
+	now time.Time) error {
+
+	if err := t.placeCursor(ctx, tx, cp, now); err != nil {
+		return err
+	}
+	row.opened, row.openerSeq, row.openerAt = cp.At.Generation, cp.Opener.Seq, cp.Opener.StoredAt
+	return t.writeReanchor(ctx, tx, row, keeps)
+}
+
+// followCursor writes the checkpoint cp of rows that go on into a generation already open, and
+// rows as every reanchor they stand after from here on ([Followed]).
+func (t tables) followCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint, rows []reanchorRow, now time.Time) error {
+	if err := t.placeCursor(ctx, tx, cp, now); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM statelog_reanchored WHERE stream = ?`, t.stream); err != nil {
+		return fmt.Errorf("statelog: drop the reanchors %s's rows stood after: %w", t.stream, err)
+	}
+	for _, row := range slices.Backward(rows) {
+		if err := t.writeReanchor(ctx, tx, row, row.opened-1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// placeCursor writes the checkpoint cp over whatever stands there.
+func (t tables) placeCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint, now time.Time) error {
 
 	p := cp.At
 	// A CREATED ROW STARTS WITH NO APPLIED FIELD (no row means nothing
@@ -344,8 +371,7 @@ func (t tables) reanchorCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint,
 	if err != nil {
 		return fmt.Errorf("statelog: write the reanchored cursor at %s: %w", p, err)
 	}
-	return t.writeReanchor(ctx, tx, reanchorRow{opened: p.Generation, from: from, staleAfter: staleAfter,
-		openerSeq: cp.Opener.Seq, openerAt: cp.Opener.StoredAt}, keeps)
+	return nil
 }
 
 // advanceAnchor records that this node consumed a record at p on subject,

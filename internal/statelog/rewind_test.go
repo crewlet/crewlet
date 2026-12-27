@@ -95,7 +95,7 @@ func TestALogBelowTheFleetsRowsIsNamedByWhoeverRefusesOverIt(t *testing.T) {
 // member that has not caught up answered the read alone. Another code is another
 // fault, and so is a read refused beside a peer's rows, which refuse none.
 //
-// Mutation: ask the runner, and `read_refusals` stands for a day over it.
+// Mutation: ask the runner, and `read_refusals` stands over it too.
 func TestAReadRefusedPastTheLogsEndIsNamedBeforeTheRunnerIsTold(t *testing.T) {
 	t.Parallel()
 	h, _ := clockedThrough(t, 3)

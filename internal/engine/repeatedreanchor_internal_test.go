@@ -28,6 +28,17 @@ type endsHere struct{}
 
 func (endsHere) Reanchored(statelog.Checkpoint) error { return nil }
 
+// addsAProject writes a new project on e.
+func addsAProject(t *testing.T, e *Engine, key string) {
+	t.Helper()
+	at := time.Now().UTC()
+	mustApply(t, e, "the project "+key, func() (worklet.WriteResult, error) {
+		return e.native.Load().writer.WriteDocument(t.Context(), "op-project-"+key, worklet.ProjectSubject(key), "",
+			worklet.Project{V: worklet.DocumentVersion, Key: key, Name: "Project " + key, CreatedAt: at, UpdatedAt: at},
+			worklet.ChangeProjectCreated, nil)
+	})
+}
+
 // addsATask writes a new task on e.
 func addsATask(t *testing.T, e *Engine, id, project, title string) {
 	t.Helper()
@@ -74,7 +85,7 @@ func reanchorsAndEnds(t *testing.T, node *config.Bootstrap, cfg *config.Company,
 			Domain: running.domain, Spec: running.spec, Stream: reanchorStreamOf(running), Record: record,
 			Consumer: running.consumer, Runner: endsHere{}, Evicted: running.evicted, DB: s.estate(),
 			By: reanchorOperator.Name, ByKind: reanchorOperator.Kind, OperatorID: reanchorOperator.OperatorID,
-			NodeID: node.Node.ID, PeerEvicted: running.evictedPeer(s), Evictions: running.evictionsOf(s),
+			NodeID: node.Node.ID, PeerGone: running.gonePeer(s), Evictions: running.evictionsOf(s),
 			Readers: func(ctx context.Context) (statelog.LogReaders, error) { return e.readersOf(ctx, running) },
 		}, in, statelog.ReanchorGuard{Confirm: statelog.ConfirmationOf(in.StreamCreatedAt), Discard: true}); err != nil {
 			t.Fatalf("re-anchor %s: %v", running.spec.Name, err)
@@ -98,12 +109,7 @@ func thirdNodesCopy(t *testing.T, d divergedBroker) (config.Bootstrap, string) {
 	SeedStore(t, &c)
 	e, back := bootNode(t, &c, d.cfg)
 	waitUntil(t, 20*time.Second, "C to admit seats", hydrated(t, e))
-	at := time.Now().UTC()
-	mustApply(t, e, "C's project", func() (worklet.WriteResult, error) {
-		return e.native.Load().writer.WriteDocument(t.Context(), "op-c-project", worklet.ProjectSubject("NEW"), "",
-			worklet.Project{V: worklet.DocumentVersion, Key: "NEW", Name: "New", CreatedAt: at, UpdatedAt: at},
-			worklet.ChangeProjectCreated, nil)
-	})
+	addsAProject(t, e, "NEW")
 	addsATask(t, e, "t-c", "NEW", "on C before the other reanchor")
 	stopNode(e, back)
 	copied := filepath.Join(brokertest.TempDir(t), "copy-of-new")
@@ -355,10 +361,11 @@ func TestAReanchorRefusesOverAnotherNodesOfALogBuiltAgain(t *testing.T) {
 // B STANDS AT 2 OF THE LOG THAT WAS DELETED, A at 1 of the one built after, and neither
 // number says anything of the other. B publishes no floor over the new log. A goes on
 // beside B's row. B, its rows moved aside, takes A's and goes on with them, nobody
-// restarted. And with A gone the refusal's other way out keeps B's own rows: B evicts A
-// over the ones it took, gets its own back and re-anchors.
+// restarted. And with A gone the refusal's other way out keeps B's own rows: B gets them back,
+// evicts A from there and re-anchors. An eviction it made over A's rows isn't enough.
 //
-// Mutations: count a row, whatever stream it is of; let the trim of a node keyed to the deleted
+// Mutations: weigh the open generation by the number B's rows have on the deleted log; count a row,
+// whatever stream it is of; let the trim of a node keyed to the deleted
 // stream publish.
 func TestARowOfTheDeletedLogStopsNobodyOnTheNewOne(t *testing.T) {
 	t.Parallel()
@@ -429,10 +436,32 @@ func TestARowOfTheDeletedLogStopsNobodyOnTheNewOne(t *testing.T) {
 	movesRows(t, file, file+".taken")
 	movesRows(t, file+".aside", file)
 	eb, _ = bootNode(t, &d.b, d.cfg)
-	findsItsTrackerElsewhere(t, eb)
-	reanchorWhatItIsAheadOn(t, eb)
+	stream := findsItsTrackerElsewhere(t, eb).spec.Name
+	// THAT EVICTION IS OF THE GENERATION A OPENED, which this re-anchor gives up along with it.
+	if view, err := eb.ReanchorStatus(t.Context(), stream); err != nil || !strings.Contains(view.Splitting, d.a.Node.ID) {
+		t.Fatalf("over an eviction B's re-anchor makes void, ReanchorStatus = %+v (%v), want A named", view, err)
+	}
+	res, err = eb.NodeGate().Evict(t.Context(), GateRequest{Node: d.a.Node.ID, OpID: statelog.NewOpID(time.Now(), "evict-a-again"),
+		By: gateOperator, Force: true})
+	if err != nil || !res.Complete() {
+		t.Fatalf("B's eviction of A from its own rows = %+v (%v), want every log to hold it", res, err)
+	}
+	// B WENT ON IN A'S GENERATION FOR A WHILE, and its rows of the deleted log, whatever number they carry,
+	// don't show that they hold all A's did when it opened that one. So B is asked, and loses nothing the
+	// new log holds.
+	view, err := eb.ReanchorStatus(t.Context(), stream)
+	if err != nil {
+		t.Fatalf("ReanchorStatus: %v", err)
+	}
+	_, err = eb.Reanchor(t.Context(), ReanchorRequest{Stream: stream, Confirm: statelog.ConfirmationOf(view.CreatedAt),
+		Discard: true, By: reanchorOperator})
+	if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), "force flag") ||
+		!strings.Contains(err.Error(), `"`+d.a.Node.ID+`" stood in that generation`) {
+		t.Fatalf("over the rows A's generation was opened over B's re-anchor = %v, want it asked, A named", err)
+	}
+	reanchorsWhatItIsAheadOn(t, eb, true)
 	servesItsRows(t, eb, "B, over its own rows again")
-	holdsExactly(t, eb, onlyOnB)
+	holdsExactly(t, eb, onlyOnB, "t-a", "t-a-later")
 }
 
 // BOTH STAND ON THE LOGS THAT WERE DELETED, B a generation further, and neither has been on

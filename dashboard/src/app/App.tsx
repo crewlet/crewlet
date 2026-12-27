@@ -163,6 +163,7 @@ const Audit = lazyScreen("settings", (m) => m.Audit);
 const DelegatedDecisions = lazyScreen("settings", (m) => m.DelegatedDecisions);
 const RepoConfigs = lazyScreen("settings", (m) => m.RepoConfigs);
 const Fleet = lazyScreen("settings", (m) => m.Fleet);
+const NodeSettingsScreen = lazyScreen("settings", (m) => m.NodeSettingsScreen);
 const ConfigScreen = lazyScreen("settings", (m) => m.ConfigScreen);
 const Backups = lazyScreen("settings", (m) => m.Backups);
 const FileStoragePage = lazyScreen("settings", (m) => m.FileStoragePage);
@@ -309,7 +310,7 @@ export function screenFor(route: Resolved): ReactNode {
     case "integrations":
       // ONE PAGE FOR EVERY SELECTION, never keyed on it: the directory holds
       // its place and its readings while the detail beside it changes.
-      return <Integrations kind={route.kind} />;
+      return <Integrations kind={route.kind} module={route.module} />;
     case "atlas":
       return <Atlas />;
     case "atlas-changes":
@@ -356,6 +357,8 @@ export function screenFor(route: Resolved): ReactNode {
       return <SignInPolicy />;
     case "nodes":
       return <Fleet key={route.node ?? ""} node={route.node} />;
+    case "node-settings":
+      return <NodeSettingsScreen key={route.node} id={route.node} />;
     case "config":
       return (
         <ConfigScreen

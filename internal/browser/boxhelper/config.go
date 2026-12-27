@@ -129,7 +129,8 @@ const viewportWidth, viewportHeight = 1280, 800
 var playwrightDisabled = []string{
 	"AvoidUnnecessaryBeforeUnloadCheckSync", "DestroyProfileOnBrowserClose", "HttpsUpgrades",
 	"HttpsFirstBalancedModeAutoEnable", "LensOverlay", "MediaRouter", "PaintHolding",
-	"ThirdPartyStoragePartitioning", "AvoidCorsURLLoaderRestartOnRedirect", "TcpPortRandomizationWin",
+	"SuppressFullscreenFromUnfocusedView", "ThirdPartyStoragePartitioning",
+	"AvoidCorsURLLoaderRestartOnRedirect", "TcpPortRandomizationWin",
 	"OptimizationHints", "NetworkTimeServiceQuerying", "AimEnabled", "PreconnectToSearch",
 	"msForceBrowserSignIn", "msEdgeUpdateLaunchServicesPreferredVersion",
 }

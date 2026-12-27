@@ -14,17 +14,20 @@ import (
 
 // EACH MODEL'S AND EACH TOOL SERVER'S ALARM RUNS ON ITS OWN: one goes on standing, or has
 // only just cleared, whatever another of its kind does, and an alarm about the server it
-// stands on is none of theirs. A run is kept across a restart with its first raise, and says
-// nothing until the restarted node has looked.
+// stands on is none of theirs. A run is kept across a restart with its first raise, told to
+// the second, and says nothing until the restarted node has looked. The longest-standing
+// comes first.
 //
 // Mutations, each red: settle every entry with the first; go on with a run past the window,
 // or with one that never settled; drop one the evaluation could not judge; name an alarm
-// with no entry; answer for the last evaluation before the first of this process.
+// with no entry; answer for the last evaluation before the first of this process; date a
+// run that has cleared from its clear; tell an instant to the nanosecond; order by name.
 func TestEachEntrysAlarmRunsOnItsOwn(t *testing.T) {
 	t.Parallel()
 	const down, short, low = statelog.KindMCPServerFailing, statelog.KindLLMLimitWaiting, statelog.KindVolumeLow
 	const settle, window = statelog.SettledAfter, statelog.RelapseWindow
-	t0 := time.Date(2030, 1, 7, 9, 0, 0, 0, time.UTC)
+	second := time.Date(2030, 1, 7, 9, 0, 0, 0, time.UTC)
+	t0 := second.Add(900 * time.Millisecond)
 	up := func(kind statelog.Kind, names ...string) statelog.Alarm {
 		a := statelog.Alarm{Kind: kind, Detail: "up"}
 		for _, n := range names {
@@ -32,8 +35,10 @@ func TestEachEntrysAlarmRunsOnItsOwn(t *testing.T) {
 		}
 		return a
 	}
-	run := func(kind statelog.Kind, name string, stands, settled bool) statelog.EntryRun {
-		return statelog.EntryRun{Kind: kind, Entry: name, Stands: stands, Settled: settled}
+	// Each is since its own run's first raise, whatever another of its kind began at.
+	first := map[string]time.Duration{"linear": 0, "github": 5 * time.Minute, "claude": 5 * time.Minute}
+	run := func(kind statelog.Kind, name string, stands, settled bool) coord.AlarmRun {
+		return coord.AlarmRun{Kind: string(kind), Entry: name, Since: second.Add(first[name]), Stands: stands, Settled: settled}
 	}
 	db := storetest.OpenNode(t, filepath.Join(t.TempDir(), "node.db"), store.Options{})
 	clock := t0
@@ -48,38 +53,71 @@ func TestEachEntrysAlarmRunsOnItsOwn(t *testing.T) {
 		restart  bool
 		alarms   []statelog.Alarm
 		unjudged []statelog.AlarmRef
-		want     []statelog.EntryRun
+		want     []coord.AlarmRun
 	}{
-		{at: 0, alarms: []statelog.Alarm{up(down, "linear"), up(low)}, want: []statelog.EntryRun{run(down, "linear", true, false)}},
+		{at: 0, alarms: []statelog.Alarm{up(down, "linear"), up(low)}, want: []coord.AlarmRun{run(down, "linear", true, false)}},
 		{at: 5 * time.Minute, alarms: []statelog.Alarm{up(down, "linear", "github"), up(short, "claude")},
-			want: []statelog.EntryRun{run(short, "claude", true, false), run(down, "github", true, false),
-				run(down, "linear", true, false)}},
+			want: []coord.AlarmRun{run(down, "linear", true, false), run(short, "claude", true, false),
+				run(down, "github", true, false)}},
 		{at: settle, alarms: []statelog.Alarm{up(down, "linear", "github"), up(short, "claude")},
-			want: []statelog.EntryRun{run(short, "claude", true, false), run(down, "github", true, false),
-				run(down, "linear", true, true)}},
+			want: []coord.AlarmRun{run(down, "linear", true, true), run(short, "claude", true, false),
+				run(down, "github", true, false)}},
 		// claude's is over before it settled, and linear's only just.
 		{at: settle + time.Minute, alarms: []statelog.Alarm{up(down, "github")},
-			want: []statelog.EntryRun{run(down, "github", true, false), run(down, "linear", false, true)}},
+			want: []coord.AlarmRun{run(down, "github", true, false), run(down, "linear", false, true)}},
 		{at: settle + 6*time.Minute, restart: true, alarms: []statelog.Alarm{up(down, "github")},
-			want: []statelog.EntryRun{run(down, "github", true, true), run(down, "linear", false, true)}},
+			want: []coord.AlarmRun{run(down, "github", true, true), run(down, "linear", false, true)}},
 		{at: settle + 7*time.Minute, unjudged: []statelog.AlarmRef{{Kind: down, Entry: "github"}},
-			want: []statelog.EntryRun{run(down, "github", true, true), run(down, "linear", false, true)}},
+			want: []coord.AlarmRun{run(down, "github", true, true), run(down, "linear", false, true)}},
 		{at: settle + time.Minute + window, alarms: []statelog.Alarm{up(down, "github")},
-			want: []statelog.EntryRun{run(down, "github", true, true)}},
+			want: []coord.AlarmRun{run(down, "github", true, true)}},
 	} {
 		clock = t0.Add(s.at)
 		if s.restart {
 			tracker = start()
 		}
 		if s.at == 0 || s.restart {
-			if got, said := tracker.EntryRuns(); said || len(got) != 0 {
-				t.Errorf("%s in, before it has looked, the node says %+v (%t)", s.at, got, said)
+			if got := tracker.Runs(); got != nil {
+				t.Errorf("%s in, before it has looked, the node says %+v", s.at, got)
 			}
 		}
 		tracker.Observe(t.Context(), s.alarms, s.unjudged...)
-		if got, said := tracker.EntryRuns(); !said || !slices.Equal(got, s.want) {
-			t.Errorf("%s in: %+v (%t), want %+v", s.at, got, said, s.want)
+		if got := tracker.Runs(); got == nil || !slices.Equal(got.Runs, s.want) || got.More != 0 {
+			t.Errorf("%s in: %+v, want %+v", s.at, got, s.want)
 		}
+	}
+}
+
+// A NODE'S HEARTBEAT SAYS WHAT STANDS ON THE NODE, and nothing of the company's models and
+// tool servers: every data node judges each of those alike, so one a node said of itself
+// would be read as that node's fault, once for each of them. Its own health card still
+// counts them, and a heartbeat's instant is told to the second as a run's is.
+//
+// Mutations, each red: say a model's alarm on the heartbeat, or one that has just cleared;
+// leave the kinds out of the health card; tell an instant to the nanosecond.
+func TestAHeartbeatSaysWhatStandsOnTheNodeAlone(t *testing.T) {
+	t.Parallel()
+	const down, short, low = statelog.KindMCPServerFailing, statelog.KindLLMLimitWaiting, statelog.KindVolumeLow
+	second := time.Date(2030, 1, 7, 9, 0, 0, 0, time.UTC)
+	clock := second.Add(900 * time.Millisecond)
+	tracker := statelog.NewTracker(nil, func() time.Time { return clock })
+	about := func(kind statelog.Kind, name string) statelog.Alarm {
+		return statelog.Alarm{Kind: kind, Detail: "up", Entries: []statelog.AlarmEntry{{Key: name, Detail: "up"}}}
+	}
+	tracker.Observe(t.Context(), []statelog.Alarm{about(down, "linear"), {Kind: low, Detail: "low"}, about(short, "claude")})
+	if marks, lapsed, _ := tracker.Marks(); !slices.Equal(marks, []coord.AlarmMark{{Kind: string(low), Since: second}}) ||
+		len(lapsed) != 0 {
+		t.Errorf("with a disk, a model and a tool server amiss the heartbeat says %v and %v, want the disk since %v alone",
+			marks, lapsed, second)
+	}
+	if standing, _ := tracker.Standing(); len(standing) != 3 {
+		t.Errorf("the node's own health card counts %v, want all three", standing)
+	}
+	clock = clock.Add(statelog.SettledAfter)
+	tracker.Observe(t.Context(), nil)
+	if marks, lapsed, _ := tracker.Marks(); len(marks) != 0 ||
+		!slices.Equal(lapsed, []coord.AlarmLapse{{Kind: string(low), Settled: true}}) {
+		t.Errorf("once all three have cleared the heartbeat says %v and %v, want the disk alone just cleared", marks, lapsed)
 	}
 }
 
@@ -242,9 +280,9 @@ func TestARestartDoesNotReRaiseAStandingAlarm(t *testing.T) {
 		if len(again.said) != 0 {
 			t.Fatalf("the boot handed on %v before reading the listings, want nothing", names(again.said))
 		}
-		marks, _, _ := again.tracker.Marks()
-		if len(marks) != 1 || marks[0].Kind != string(statelog.KindMCPToolsChanged) || !marks[0].Since.Equal(t0) {
-			t.Fatalf("the marks are %+v, want the change standing since %v", marks, t0)
+		if got := again.tracker.Runs(); got == nil || len(got.Runs) != 1 || got.Runs[0].Entry != "datadog" ||
+			!got.Runs[0].Stands || !got.Runs[0].Since.Equal(t0) {
+			t.Fatalf("it says %+v, want datadog's change standing since %v", got, t0)
 		}
 		observe(t, again, []statelog.Alarm{changed("datadog")})
 		if len(again.said) != 0 {

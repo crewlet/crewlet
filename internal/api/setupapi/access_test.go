@@ -109,7 +109,7 @@ func (f *fakeAccess) Answer(_ context.Context, q setupapi.AccessQuery) (seatacce
 	if f.answerErr != nil {
 		return seataccess.Answer{}, f.answerErr
 	}
-	answer := seataccess.Answer{Kind: q.Kind, Revision: q.Revision, Options: f.options}
+	answer := seataccess.Answer{Kind: q.Kind, Name: seataccess.KindNameIn(q.Company, q.Kind), Revision: q.Revision, Options: f.options}
 	if f.ghost != "" {
 		answer.Seats = append(answer.Seats, seataccess.SeatAnswer{Handle: f.ghost,
 			Name: f.ghost, Lanes: map[seataccess.Lane]seataccess.LaneAnswer{}})
@@ -588,7 +588,7 @@ func (s *surface) activeCompany(t *testing.T) *config.Company {
 
 // desiredOf is a seat's lane as the document holds it.
 func desiredOf(r *config.Role, lane seataccess.Lane) seataccess.Desired {
-	d, _ := seataccess.DesiredOf(r, lane)
+	d, _ := seataccess.DesiredOf(nil, r, lane)
 	return d
 }
 

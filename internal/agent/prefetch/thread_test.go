@@ -340,7 +340,7 @@ func TestTheBlockSaysWhatItIs(t *testing.T) {
 	blocks := fetch(t, prefetch.Sources{Threads: &threads{
 		messages: []notify.Message{said("U1", "hello")},
 	}}, threadRequest(t))
-	for _, want := range []string{"oldest first", "woke", "**you**"} {
+	for _, want := range []string{"oldest first", "woke", "**you** are your own earlier replies: don't answer or repeat them"} {
 		if !strings.Contains(blocks.ThreadContext, want) {
 			t.Errorf("the preamble does not mention %q:\n%s", want, blocks.ThreadContext)
 		}
@@ -497,12 +497,12 @@ func (panickingThreads) ReadThread(context.Context, string, notify.Thread) (noti
 //
 // A chat backend pages a thread from the OLDEST end, so a read bounded before
 // the end of a long thread is missing the NEWEST messages — the one that woke
-// the turn included. The ordinary preamble tells the model those newest
-// messages are what woke it, and on this path that sentence is guaranteed
-// false: a seat believing it answers whichever message it happens to hold and
-// reports the work delivered, which is the exact failure this block exists to
-// stop. So the preamble changes, and what replaces it carries the instruction
-// that IS right here — go and read the rest.
+// the turn included. The ordinary preamble says this is the thread as it stood
+// when the turn started, and on this path that is guaranteed false: a seat
+// believing it answers whichever message it happens to hold and reports the
+// work delivered, which is the exact failure this block exists to stop. So the
+// preamble changes, and what replaces it carries the instruction that IS right
+// here — go and read the rest.
 func TestAReadThatStoppedShortNeverClaimsTheNewestIsHere(t *testing.T) {
 	t.Parallel()
 	blocks := fetch(t, prefetch.Sources{Threads: &threads{
@@ -511,14 +511,14 @@ func TestAReadThatStoppedShortNeverClaimsTheNewestIsHere(t *testing.T) {
 		stoppedShort: true,
 	}}, threadRequest(t))
 
-	if strings.Contains(blocks.ThreadContext, "newest messages are what woke") {
+	if strings.Contains(blocks.ThreadContext, "as it stood when the turn started") {
 		t.Fatalf("a truncated thread still claims its newest message woke the turn:\n%s",
 			blocks.ThreadContext)
 	}
 	for _, want := range []string{
 		"IT STOPS SHORT",
 		"are NOT below",
-		"the rest of the thread with your chat tools",
+		"Read the rest with your chat tools",
 		// Everything the backend dropped is still counted: a seat told
 		// nothing is missing does not go and look.
 		"900 earlier message(s)",
@@ -534,7 +534,7 @@ func TestAReadThatStoppedShortNeverClaimsTheNewestIsHere(t *testing.T) {
 	whole := fetch(t, prefetch.Sources{Threads: &threads{
 		messages: []notify.Message{said("U1", "the root question"), said("U2", "and then")},
 	}}, threadRequest(t))
-	if !strings.Contains(whole.ThreadContext, "newest messages are what woke") {
+	if !strings.Contains(whole.ThreadContext, "as it stood when the turn started") {
 		t.Fatalf("a complete thread lost the preamble's newest-message claim:\n%s",
 			whole.ThreadContext)
 	}

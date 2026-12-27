@@ -21,7 +21,7 @@ import { installDesktop, removeDesktop, routeFile } from "~/test/desktopApp.ts";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { LayerHost } from "@crewlethq/ui";
 import { PencilGlyph, PlusGlyph } from "@crewlethq/icons/glyphs";
-import { AppAnnouncer } from "~/app/announcer.tsx";
+import { ANNOUNCER_LABEL, AppAnnouncer } from "~/app/announcer.tsx";
 import {
   applyPageAction,
   pageSnapshot,
@@ -249,7 +249,7 @@ function draw(
         <AppAnnouncer />
         <AgentsAccess
           kind={answer.kind}
-          name={laneWords(answer.options[0]!.lane).name}
+          name={laneWords({ key: answer.options[0]!.lane }).name}
           data={answer}
           reload={reload}
           onAnswer={onAnswer}
@@ -336,6 +336,10 @@ test("a change is a draft, and the review shows the engine's plan and saves agai
   // THE SAVE'S ANSWER IS THE TAB AS IT NOW STANDS, drawn rather than read again.
   await waitFor(() => expect(onAnswer).toHaveBeenCalledTimes(1));
   expect(reload).not.toHaveBeenCalled();
+  // Nor is a screen reader told that what was saved was discarded.
+  expect(screen.getByRole("status", { name: ANNOUNCER_LABEL }).textContent).toBe(
+    "No unsaved changes",
+  );
 });
 
 // THE REVIEW IS ONE CARD PER AGENT: the change as labels and values in one
@@ -966,6 +970,7 @@ test("Slack's waiting install opens a freshly minted link in a new tab", async (
   const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
   draw({
     kind: "slack",
+    name: "Slack",
     revision: "rev-7",
     syncing: false,
     options: [{ lane: "slack", live: false }],
@@ -1154,6 +1159,7 @@ test("an install the browser would not open in a new tab is drawn as a link", as
   const open = vi.spyOn(window, "open").mockReturnValue(null);
   draw({
     kind: "slack",
+    name: "Slack",
     revision: "rev-7",
     syncing: false,
     options: [{ lane: "slack", live: false }],
@@ -1904,15 +1910,13 @@ test("an agent's details name the settings Crewlet puts in its box, and only tho
 test("an agent's details read an issued token, the engine's wait and the files Crewlet sets", () => {
   draw(neutralAnswer({ tool: "waiting", tool_reason: "the vendor is still applying the grant" }));
   expect(screen.queryByText("Needs you")).toBeNull();
-  details("SRE", "the vendor");
-  const facts = within(document.querySelector<HTMLElement>('dl[aria-label="SRE on the vendor"]')!);
+  details("SRE", "neutral");
+  const facts = within(document.querySelector<HTMLElement>('dl[aria-label="SRE on neutral"]')!);
   expect(facts.getByText("VENDOR_TOKEN_SRE").parentElement!.textContent).toBe(
     "VENDOR_TOKEN_SRE, issued at use",
   );
   expect(
-    facts.getByText(
-      "Waiting: the vendor is still applying the grant, Its tool server, one per agent",
-    ),
+    facts.getByText("Waiting: the vendor is still applying the grant, Called by Crewlet itself"),
   ).toBeTruthy();
   expect(facts.getByText("VENDOR_TOKEN_FILE and .config/crewlet/token")).toBeTruthy();
 });
@@ -2741,7 +2745,9 @@ test("the setup step that turns agents on names this tab's own controls", async 
       .filter((n) => n !== "Agents");
     draw(answer);
     const headers = screen.getAllByRole("columnheader").map((h) => h.textContent?.trim());
-    fireEvent.click(screen.getByRole("switch", { name: `SRE on ${laneWords(kind).name}` }));
+    fireEvent.click(
+      screen.getByRole("switch", { name: `SRE on ${laneWords({ key: kind }).name}` }),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
     await screen.findByRole("button", { name: "Save and sync" });
     for (const name of marked) {
@@ -2777,7 +2783,9 @@ test("the Google Analytics chooser lists the reader's properties by account and 
     }),
   ).toBeTruthy();
   expect(within(dialog).getByText("398765432")).toBeTruthy();
-  expect(within(dialog).getByText(laneWords("google_analytics").scope!.listed!)).toBeTruthy();
+  expect(
+    within(dialog).getByText(laneWords({ key: "google_analytics" }).scope!.listed!),
+  ).toBeTruthy();
   fireEvent.click(within(dialog).getByRole("button", { name: "Choose all" }));
   expect(within(dialog).getByText("3 of 3 chosen")).toBeTruthy();
 });
@@ -2811,7 +2819,7 @@ test("with no property listed the chooser says why and takes only a property ID"
   const button = within(dialog).getByRole("button", { name: "Add" });
   fireEvent.change(add, { target: { value: "Field Notes" } });
   expect(button.getAttribute("aria-disabled")).toBe("true");
-  expect(dialog.textContent).toContain(laneWords("google_analytics").scope!.typedHint!);
+  expect(dialog.textContent).toContain(laneWords({ key: "google_analytics" }).scope!.typedHint!);
   fireEvent.change(add, { target: { value: "412345670" } });
   fireEvent.click(button);
   expect(

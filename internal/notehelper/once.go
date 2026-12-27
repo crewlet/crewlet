@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
@@ -36,7 +37,13 @@ var oneShots = map[string]oneShot{
 	"checkout-launch":   {run: runCheckoutLaunch, config: true},
 	"codex-nested":      {run: runCodexNested, config: true},
 	"claude-nested":     {run: runClaudeNested, config: true},
+	"claude-sign-in":    {run: runClaudeSignIn, config: true},
+	"claude-change":     {run: runClaudeConfigChange, config: true},
+	"claude-distrust":   {run: runClaudeDistrust, config: true},
+	"claude-plugins":    {run: runClaudePlugins, config: true},
+	"claude-init":       {run: runClaudeInit},
 	"claude-memory":     {run: runClaudeMemory, config: true},
+	"claude-hook":       {run: runClaudeHook, config: true},
 	"qwen-nested":       {run: runQwenNested, config: true},
 	"codex-bridge":      {run: runCodexBridge, config: true},
 	"grok-nested":       {run: runGrokNested, config: true},
@@ -57,6 +64,7 @@ var oneShots = map[string]oneShot{
 	"codex-sign-in":     {run: runCodexSignIn, config: true},
 	"codex-hold":        {run: runCodexHold},
 	"codex-alive":       {run: runCodexAlive},
+	"hermes-hold":       {run: runHermesHold},
 	"hold-stdio":        {run: runHoldStdio},
 	"hook-beat":         {run: runHookBeat},
 	"agy-save":          {run: runAgySave},
@@ -65,6 +73,7 @@ var oneShots = map[string]oneShot{
 	"copilot-launch":    {run: runCopilotLaunch, config: true},
 	"copilot-nested":    {run: runCopilotNested, config: true},
 	"copilot-untrust":   {run: runCopilotUntrust, config: true},
+	"copilot-held":      {run: runCopilotHeld, config: true},
 }
 
 // oneShot is one adapter run once: its run, and whether it reads -config,
@@ -104,6 +113,7 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 	set.IntVar(&f.said, "said", 0, "")
 	set.IntVar(&f.limit, "limit", 0, "")
 	set.IntVar(&f.turns, "turns", 0, "")
+	set.StringVar(&f.state, "state", "", "")
 	set.BoolVar(&f.working, "working", false, "")
 	set.BoolVar(&f.tells, "tells", false, "")
 	set.BoolVar(&f.deaf, "deaf", false, "")
@@ -153,7 +163,8 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 }
 
 // takeConfig is what a one-shot run reads from the file -config names: the
-// bridge's MCP endpoint and headers, the tool a take calls, the skill route,
+// bridge's MCP endpoint and headers, the tool a take calls, the notes route a
+// held finish asks whether a note waits ([stopAsk.watchNotes]), the skill route,
 // and, for a harness whose skill load is a read of the skill's file (Grok
 // Build's), the directory the run's skills are written in. A file, since a
 // hook's environment may be scrubbed, and one never on a command line, which
@@ -162,6 +173,7 @@ type takeConfig struct {
 	Endpoint  string            `json:"endpoint,omitempty"`
 	Headers   map[string]string `json:"headers,omitempty"`
 	Tool      string            `json:"tool,omitempty"`
+	Notes     string            `json:"notes,omitempty"`
 	Skills    string            `json:"skills,omitempty"`
 	SkillsDir string            `json:"skillsDir,omitempty"`
 }
@@ -202,19 +214,24 @@ const maxTake = 1 << 20
 // token, and the token; both empty for none. Every error leaves nothing
 // handed over: a take the harness never received is told again.
 func take(ctx context.Context, cfg takeConfig, boundary string) (answer, token string, err error) {
-	if cfg.Endpoint == "" || cfg.Tool == "" {
-		return "", "", nil
-	}
-	client := mcpClient{endpoint: cfg.Endpoint, headers: cfg.Headers}
-	if err = client.open(ctx); err != nil {
-		return "", "", err
-	}
-	defer client.close(ctx)
-	text, err := client.call(ctx, cfg.Tool, map[string]string{"event": boundary, "agent": ""})
+	text, err := takeText(ctx, cfg, boundary)
 	if err != nil || text == "" {
 		return "", "", err
 	}
 	return splitTake(text)
+}
+
+// takeText is [take]'s answer as the bridge wrote it.
+func takeText(ctx context.Context, cfg takeConfig, boundary string) (string, error) {
+	if cfg.Endpoint == "" || cfg.Tool == "" {
+		return "", nil
+	}
+	client := mcpClient{endpoint: cfg.Endpoint, headers: cfg.Headers}
+	if err := client.open(ctx); err != nil {
+		return "", err
+	}
+	defer client.close(ctx)
+	return client.call(ctx, cfg.Tool, map[string]string{"event": boundary, "agent": ""})
 }
 
 // splitTake is text, a take's answer, without [takeField], and that field's
@@ -272,12 +289,18 @@ func reportLoad(ctx context.Context, cfg takeConfig, skill string) error {
 	return nil
 }
 
-// noRedirects is every one-shot request's client: the bridge never
-// redirects, and a redirect followed would carry the token in its path or
-// headers to wherever it pointed.
-var noRedirects = &http.Client{
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-}
+// noRedirects is every request's client: the bridge never redirects, and a
+// redirect followed would carry the token in its path or headers to wherever it
+// pointed, so a 3xx is a failure.
+//
+// ON [httpx]'S TRANSPORT, never the process's default, whose idle connections
+// anything beside it may close as a request takes one up. No timeout: every
+// request's context bounds it.
+var noRedirects = func() *http.Client {
+	c := httpx.Client(0)
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return c
+}()
 
 // scrubURL is err with secret, an address holding the run's token, named as
 // name instead.

@@ -48,7 +48,7 @@ func TestAnOnSeatsBoxHoldsEveryCredentialItsToolReads(t *testing.T) {
 	on, off := true, false
 	c := expoCompany(&on, false)
 	got := laneCredentials(c, twoKeys, &c.Roles[0], LaneExpo)
-	want := map[string]string{"CLI_SECRET_KEY": "${EXPO_SECRET_KEY_QA}", "CLI_ACCESS_KEY": "${EXPO_ACCESS_KEY_QA}"}
+	want := map[string]BoxValue{"CLI_SECRET_KEY": BoxRef("${EXPO_SECRET_KEY_QA}"), "CLI_ACCESS_KEY": BoxRef("${EXPO_ACCESS_KEY_QA}")}
 	if !maps.Equal(got, want) {
 		t.Fatalf("credentials = %v, want %v", got, want)
 	}
@@ -72,8 +72,8 @@ func TestAnOnSeatsBoxHoldsEveryCredentialItsToolReads(t *testing.T) {
 // credentials a CLI beside its tool reads, and files the engine writes for it.
 type defaulter struct {
 	cat   Catalog
-	vars  map[string]string
-	creds map[string]string
+	vars  map[string]BoxValue
+	creds map[string]BoxValue
 	files []BoxFile
 }
 
@@ -93,19 +93,19 @@ func (d defaulter) BoxDefaults(*config.Company, *config.Role) BoxSet {
 func TestBoxDefaultsReachOnlyASeatWithItsLaneOn(t *testing.T) {
 	t.Parallel()
 	on, off := true, false
-	cli := defaulter{cat: twoKeys, vars: map[string]string{"CLI_ZONE": "fr-par-1", "CLI_ORG": "${ORG_ID}"},
-		creds: map[string]string{"GIT_TOKEN": "${EXPO_GIT_TOKEN_QA}"}}
+	cli := defaulter{cat: twoKeys, vars: map[string]BoxValue{"CLI_ZONE": BoxRef("fr-par-1"), "CLI_ORG": BoxRef("${ORG_ID}")},
+		creds: map[string]BoxValue{"GIT_TOKEN": BoxRef("${EXPO_GIT_TOKEN_QA}")}}
 	server := defaulter{cat: Catalog{Kind: integration.KindDatadog, Credentials: []string{"APP_KEY"},
-		Lanes: []LaneSpec{{Lane: LaneDatadog}}}, vars: map[string]string{"NEVER": "x"}}
+		Lanes: []LaneSpec{{Lane: LaneDatadog}}}, vars: map[string]BoxValue{"NEVER": BoxRef("x")}}
 	vendors := []Vendor{cli, server}
 
 	got := boxDefaults(expoCompany(&on, false), "qa", vendors)
 	want := []BoxDefault{
-		{Kind: integration.KindExpo, Env: "CLI_ACCESS_KEY", Value: "${EXPO_ACCESS_KEY_QA}", Credential: true},
-		{Kind: integration.KindExpo, Env: "CLI_SECRET_KEY", Value: "${EXPO_SECRET_KEY_QA}", Credential: true},
-		{Kind: integration.KindExpo, Env: "GIT_TOKEN", Value: "${EXPO_GIT_TOKEN_QA}", Credential: true},
-		{Kind: integration.KindExpo, Env: "CLI_ORG", Value: "${ORG_ID}"},
-		{Kind: integration.KindExpo, Env: "CLI_ZONE", Value: "fr-par-1"},
+		{Kind: integration.KindExpo, Env: "CLI_ACCESS_KEY", Value: BoxRef("${EXPO_ACCESS_KEY_QA}"), Credential: true},
+		{Kind: integration.KindExpo, Env: "CLI_SECRET_KEY", Value: BoxRef("${EXPO_SECRET_KEY_QA}"), Credential: true},
+		{Kind: integration.KindExpo, Env: "GIT_TOKEN", Value: BoxRef("${EXPO_GIT_TOKEN_QA}"), Credential: true},
+		{Kind: integration.KindExpo, Env: "CLI_ORG", Value: BoxRef("${ORG_ID}")},
+		{Kind: integration.KindExpo, Env: "CLI_ZONE", Value: BoxRef("fr-par-1")},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("defaults = %v, want %v", got, want)
@@ -129,10 +129,10 @@ func TestBoxDefaultsReachOnlyASeatWithItsLaneOn(t *testing.T) {
 func TestABoxListsItsToolsCredentialsThenTheRestWhileOn(t *testing.T) {
 	t.Parallel()
 	on, off := true, false
-	cli := defaulter{cat: twoKeys, vars: map[string]string{"CLI_ZONE": "fr-par-1", "CLI_ORG": "${ORG_ID}"},
-		creds: map[string]string{"GIT_TOKEN": "${EXPO_GIT_TOKEN_QA}"}}
+	cli := defaulter{cat: twoKeys, vars: map[string]BoxValue{"CLI_ZONE": BoxRef("fr-par-1"), "CLI_ORG": BoxRef("${ORG_ID}")},
+		creds: map[string]BoxValue{"GIT_TOKEN": BoxRef("${EXPO_GIT_TOKEN_QA}")}}
 	c := expoCompany(&on, false)
-	got := boxOf(c, cli, LaneExpo, &c.Roles[0])
+	got := boxOf(vendorDefaults(c, &c.Roles[0], cli), laneCredentials(c, cli.cat, &c.Roles[0], LaneExpo))
 	want := []BoxLine{
 		{Name: "CLI_ACCESS_KEY", Value: "${EXPO_ACCESS_KEY_QA}", Tool: true},
 		{Name: "CLI_SECRET_KEY", Value: "${EXPO_SECRET_KEY_QA}", Tool: true},
@@ -144,12 +144,12 @@ func TestABoxListsItsToolsCredentialsThenTheRestWhileOn(t *testing.T) {
 		t.Fatalf("box = %+v, want %v", got, want)
 	}
 	offCompany := expoCompany(&off, false)
-	if got := boxOf(offCompany, cli, LaneExpo, &offCompany.Roles[0]); got != nil {
+	if got := boxOf(vendorDefaults(offCompany, &offCompany.Roles[0], cli), laneCredentials(offCompany, cli.cat, &offCompany.Roles[0], LaneExpo)); got != nil {
 		t.Errorf("a seat with the lane off: box = %+v, want none", got)
 	}
 	server := defaulter{cat: Catalog{Kind: integration.KindDatadog, Credentials: []string{"APP_KEY"},
 		Lanes: []LaneSpec{{Lane: LaneDatadog}}}}
-	if got := boxOf(c, server, LaneDatadog, &c.Roles[0]); got != nil {
+	if got := boxOf(vendorDefaults(c, &c.Roles[0], server), laneCredentials(c, server.cat, &c.Roles[0], LaneDatadog)); got != nil {
 		t.Errorf("a lane whose tool is a server has a box %+v", got)
 	}
 }
@@ -167,11 +167,11 @@ func TestABoxListsTheEnginesFilesWhileOn(t *testing.T) {
 			Integrations: config.RoleIntegrations{Datadog: &config.RoleDatadog{Enabled: enabled, Role: "a"}}}}}
 	}
 	cli := defaulter{cat: issuedOnly, files: []BoxFile{
-		{Path: ".config/crewlet/token", Ref: "${DATADOG_ACCESS_TOKEN_QA}", Rewritten: true},
-		{Path: ".config/crewlet/a-setting", Ref: "${DATADOG_SITE}"},
+		{Path: ".config/crewlet/token", Content: BoxContent("${DATADOG_ACCESS_TOKEN_QA}"), Rewritten: true},
+		{Path: ".config/crewlet/a-setting", Content: BoxContent("${DATADOG_SITE}")},
 	}}
 	onCompany := company(&on)
-	got := boxOf(onCompany, cli, LaneDatadog, &onCompany.Roles[0])
+	got := boxOf(vendorDefaults(onCompany, &onCompany.Roles[0], cli), laneCredentials(onCompany, cli.cat, &onCompany.Roles[0], LaneDatadog))
 	want := []BoxFileLine{
 		{Path: ".config/crewlet/a-setting", Value: "${DATADOG_SITE}"},
 		{Path: ".config/crewlet/token", Value: "${DATADOG_ACCESS_TOKEN_QA}", Rewritten: true},
@@ -187,7 +187,7 @@ func TestABoxListsTheEnginesFilesWhileOn(t *testing.T) {
 		t.Errorf("a box of files alone is sent as %s", wire)
 	}
 	offCompany := company(&off)
-	if got := boxOf(offCompany, cli, LaneDatadog, &offCompany.Roles[0]); got != nil {
+	if got := boxOf(vendorDefaults(offCompany, &offCompany.Roles[0], cli), laneCredentials(offCompany, cli.cat, &offCompany.Roles[0], LaneDatadog)); got != nil {
 		t.Errorf("a seat with the lane off: box = %+v, want none", got)
 	}
 	defaults := boxDefaults(onCompany, "qa", []Vendor{cli})
@@ -208,13 +208,13 @@ func TestABoxListsTheVariableNamingAFilesPath(t *testing.T) {
 	on := true
 	c := &config.Company{Roles: []config.Role{{Name: "QA", Handle: "qa",
 		Integrations: config.RoleIntegrations{Datadog: &config.RoleDatadog{Enabled: &on, Role: "a"}}}}}
-	settings := map[string]string{"CLI_ZONE": "fr-par-1", "CLI_SHADOWED": "a setting"}
+	settings := map[string]BoxValue{"CLI_ZONE": BoxRef("fr-par-1"), "CLI_SHADOWED": BoxRef("a setting")}
 	cli := defaulter{cat: issuedOnly, vars: settings, files: []BoxFile{
-		{Path: ".config/crewlet/token", Ref: "${DATADOG_ACCESS_TOKEN_QA}", PathEnv: "CLI_TOKEN_FILE", Rewritten: true},
-		{Path: ".config/crewlet/other", Ref: "${DATADOG_SITE}", PathEnv: "CLI_SHADOWED"},
-		{Path: ".config/crewlet/config", Ref: "[default]\nregion = fr-par\n"},
+		{Path: ".config/crewlet/token", Content: BoxContent("${DATADOG_ACCESS_TOKEN_QA}"), PathEnv: "CLI_TOKEN_FILE", Rewritten: true},
+		{Path: ".config/crewlet/other", Content: BoxContent("${DATADOG_SITE}"), PathEnv: "CLI_SHADOWED"},
+		{Path: ".config/crewlet/config", Content: BoxContent("[default]\nregion = fr-par\n")},
 	}}
-	got := boxOf(c, cli, LaneDatadog, &c.Roles[0])
+	got := boxOf(vendorDefaults(c, &c.Roles[0], cli), laneCredentials(c, cli.cat, &c.Roles[0], LaneDatadog))
 	want := []BoxLine{
 		{Name: "CLI_SHADOWED", Value: "a setting"},
 		{Name: "CLI_TOKEN_FILE", Value: "~/.config/crewlet/token"},
@@ -237,12 +237,12 @@ func TestABoxListsTheVariableNamingAFilesPath(t *testing.T) {
 // that reads a box variable on, and the seat on the other lane goes without.
 func TestBoxDefaultsReachASeatWithAnyOfItsVendorsLanesOn(t *testing.T) {
 	t.Parallel()
-	file := BoxFile{Path: ".config/crewlet/token", Ref: "${ATLASSIAN_TOKEN_QA}", Rewritten: true}
+	file := BoxFile{Path: ".config/crewlet/token", Content: BoxContent("${ATLASSIAN_TOKEN_QA}"), Rewritten: true}
 	twoLanes := defaulter{cat: Catalog{Kind: integration.KindAtlassian, Credentials: []string{"TOKEN", "EMAIL"},
 		Lanes: []LaneSpec{
 			{Lane: LaneJira, BoxEnv: []BoxVar{{Field: "TOKEN", Env: "CLI_TOKEN"}}},
 			{Lane: LaneConfluence},
-		}}, vars: map[string]string{"CLI_SITE": "acme"}, files: []BoxFile{file}}
+		}}, vars: map[string]BoxValue{"CLI_SITE": BoxRef("acme")}, files: []BoxFile{file}}
 	on, off := true, false
 	company := func(jira, confluence *bool) *config.Company {
 		return &config.Company{Roles: []config.Role{{Name: "QA", Handle: "qa",
@@ -256,7 +256,7 @@ func TestBoxDefaultsReachASeatWithAnyOfItsVendorsLanesOn(t *testing.T) {
 		"both on":                                     company(&on, &on),
 	} {
 		got := boxDefaults(c, "qa", []Vendor{twoLanes})
-		if len(got) != 2 || got[0].Env != "CLI_SITE" || got[0].Value != "acme" ||
+		if len(got) != 2 || got[0].Env != "CLI_SITE" || got[0].Value != BoxRef("acme") ||
 			got[1].File == nil || *got[1].File != file {
 			t.Errorf("%s: defaults = %+v, want the setting and the file", name, got)
 		}

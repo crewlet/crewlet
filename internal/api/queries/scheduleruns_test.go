@@ -31,18 +31,18 @@ func scheduleHistory(t *testing.T) *store.DB {
 	}
 	fires := standup("node-a", "2026-08-23")
 	fires.Fires = []usage.Fire{
-		{At: fleettime.StoredStarted(fireAt(7)), ScheduledAt: fireAt(6), FireLabel: "20260823T0600",
+		{At: fleettime.StoredStarted(fireAt(7)), ScheduledAt: fireAt(6), FireLabel: "20260823T0600Z",
 			Outcome: "skipped_catchup"},
-		{At: fleettime.StoredStarted(fireAt(8)), ScheduledAt: fireAt(8), FireLabel: "20260823T0800", Target: "ceo",
+		{At: fleettime.StoredStarted(fireAt(8)), ScheduledAt: fireAt(8), FireLabel: "20260823T0800Z", Target: "ceo",
 			Outcome: "fired", TraceID: "trace-8"},
-		{At: fleettime.StoredStarted(fireAt(9)), ScheduledAt: fireAt(9), FireLabel: "20260823T0900", Target: "ceo",
+		{At: fleettime.StoredStarted(fireAt(9)), ScheduledAt: fireAt(9), FireLabel: "20260823T0900Z", Target: "ceo",
 			Outcome: "fired", TraceID: "trace-9"},
 	}
 	applyUsage(t, db, fires, 1)
 	unit := usage.Record{RecordEnvelope: usage.RecordEnvelope{Writer: "node-a",
 		Subject: usage.Subject{Kind: usage.KindSchedule, Node: "node-a", Day: "2026-08-23",
 			ScopeType: "unit", ScopeID: "platform", Schedule: "standup"}},
-		Fires: []usage.Fire{{At: fleettime.StoredStarted(fireAt(9)), ScheduledAt: fireAt(9), FireLabel: "20260823T0900",
+		Fires: []usage.Fire{{At: fleettime.StoredStarted(fireAt(9)), ScheduledAt: fireAt(9), FireLabel: "20260823T0900Z",
 			Target: "eng", Outcome: "fired", TraceID: "trace-unit"}}}
 	applyUsage(t, db, unit, 2)
 	setAside := standup("node-b", "2026-08-24")
@@ -89,10 +89,10 @@ func TestTheSchedulesRecentRunsSayWhatBecameOfEachFire(t *testing.T) {
 		t.Fatalf("%d recent runs, want every schedule's four fires: %v", len(runs), runs)
 	}
 	for key, want := range map[string]string{
-		"trace-8":       "skipped_superseded",
-		"trace-9":       "fired",
-		"trace-unit":    "fired",
-		"20260823T0600": "skipped_catchup",
+		"trace-8":        "skipped_superseded",
+		"trace-9":        "fired",
+		"trace-unit":     "fired",
+		"20260823T0600Z": "skipped_catchup",
 	} {
 		if got := runs[key]["outcome"]; got != want {
 			t.Errorf("the fire %s reads %v, want %s", key, got, want)
@@ -100,7 +100,7 @@ func TestTheSchedulesRecentRunsSayWhatBecameOfEachFire(t *testing.T) {
 	}
 	// AND THE TICK EACH STANDS FOR, which on the catch-up skip is not when
 	// it was recorded.
-	skip := runs["20260823T0600"]
+	skip := runs["20260823T0600Z"]
 	if skip["scheduled_at"] != fireAt(6).Format(time.RFC3339Nano) ||
 		skip["fired_at"] != fireAt(7).Format(time.RFC3339Nano) {
 		t.Errorf("the catch-up skip reads due %v, recorded %v; want %s and %s",
@@ -136,7 +136,7 @@ func TestOneSchedulesRunsSayWhatBecameOfEachFire(t *testing.T) {
 	if got := runs["trace-9"]["outcome"]; got != "fired" {
 		t.Errorf("the fire that ran reads %v, want fired", got)
 	}
-	if got := runs["trace-9"]["fire_label"]; got != "20260823T0900" {
+	if got := runs["trace-9"]["fire_label"]; got != "20260823T0900Z" {
 		t.Errorf("the fire that ran is labelled %v, want its tick 20260823T0900", got)
 	}
 	if body["truncated"] != false {
@@ -164,7 +164,7 @@ func TestOneSchedulesHistorySaysWhenItWasCut(t *testing.T) {
 			for i := range c.fires {
 				at := fireAt(0).Add(time.Duration(i) * time.Minute)
 				r.Fires = append(r.Fires, usage.Fire{At: fleettime.StoredStarted(at), ScheduledAt: at,
-					FireLabel: at.Format("20060102T1504"), Target: "ceo", Outcome: "fired",
+					FireLabel: at.Format("20060102T1504Z"), Target: "ceo", Outcome: "fired",
 					TraceID: fmt.Sprintf("trace-%d", i)})
 			}
 			applyUsage(t, db, r, 1)
@@ -177,6 +177,51 @@ func TestOneSchedulesHistorySaysWhenItWasCut(t *testing.T) {
 				t.Errorf("%d fires read truncated=%v, want %v", c.fires, body["truncated"], c.cut)
 			}
 		})
+	}
+}
+
+// FIRES A SCHEDULE MISSED IN A ROW ARE ONE ROW OF BOTH ANSWERS, which says how
+// many and since when; one alone reads as any fire, with neither. Mutation: drop
+// the count from the row, and fifty misses read as one.
+func TestMissesInARowAreOneRowOfBothAnswers(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	r := usage.Record{RecordEnvelope: usage.RecordEnvelope{Writer: "node-a",
+		Subject: usage.Subject{Kind: usage.KindSchedule, Node: "node-a", Day: "2026-08-23",
+			ScopeType: "role", ScopeID: "ceo", Schedule: "heartbeat"}}}
+	add := func(minute int, outcome, trace string) {
+		due := fireAt(6).Add(time.Duration(minute) * time.Minute)
+		r.Fires = append(r.Fires, usage.Fire{ScheduledAt: due, FireLabel: due.Format("20060102T1504Z"),
+			At: fleettime.StoredStarted(fireAt(9).Add(time.Duration(minute) * time.Second)), Outcome: outcome, TraceID: trace})
+	}
+	add(0, "skipped_catchup", "")
+	add(1, "fired", "trace-ran")
+	const misses = 2 * queries.MaxScheduleRuns
+	for i := range misses {
+		add(2+i, "skipped_catchup", "")
+	}
+	applyUsage(t, db, r, 1)
+	src := queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, company(t)),
+		Usage: usage.Reader{Estate: db.Replicated()}}
+	for name, page := range map[string]any{
+		"schedules": asMap(t, answer(t, src, "schedules", nil))["recent_runs"],
+		"schedule_runs": asMap(t, answer(t, src, "schedule_runs",
+			map[string]any{"scope_type": "role", "scope_id": "ceo", "name": "heartbeat"}))["runs"],
+	} {
+		got := rows(t, page)
+		if len(got) != 3 {
+			t.Fatalf("%s: %d rows, want the misses, the run and the miss before it: %v", name, len(got), got)
+		}
+		last := fireAt(6).Add((misses + 1) * time.Minute)
+		if got[0]["count"] != float64(misses) || got[0]["since"] != fireAt(6).Add(2*time.Minute).Format(time.RFC3339Nano) ||
+			got[0]["scheduled_at"] != last.Format(time.RFC3339Nano) {
+			t.Errorf("%s: the misses read %v, want %d from 06:02 to %s", name, got[0], misses, last.Format("15:04"))
+		}
+		for _, alone := range got[1:] {
+			if alone["count"] != nil || alone["since"] != nil {
+				t.Errorf("%s: a fire of its own reads %v, want no count and no since", name, alone)
+			}
+		}
 	}
 }
 

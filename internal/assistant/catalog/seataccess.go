@@ -39,52 +39,51 @@ const (
 	accessWriteRoute = "PUT /setup/integrations/{kind}/access"
 )
 
-// laneTitle is a lane's vendor by its own name, for the card, or "" for a
-// value off the wire that is no lane.
-func laneTitle(lane seataccess.Lane) string {
-	if !lane.Valid() {
-		return ""
+// accessLane is the lane an access call names: one of this build's own, or the
+// one of a connection to a module, by the connection's name. Whether the company
+// has that connection is the Agents tab's to answer ([seatAccessPreview]).
+func accessLane(a Args) (seataccess.Lane, error) {
+	named := a.String("integration")
+	lane := seataccess.Lane(integrationKey(named))
+	if !lane.Valid() && !config.IsConnectionName(string(lane)) {
+		return "", fmt.Errorf("%w: no integration %q has agents' access; it is one of %s, or a connected module's name",
+			ErrInvalidArguments, named, words.Or(laneKeys()))
 	}
-	return seataccess.LaneName(lane)
+	return lane, nil
+}
+
+// laneKeys are this build's own lanes, as a call names them.
+func laneKeys() []string {
+	out := make([]string, 0, len(seataccess.Lanes()))
+	for _, lane := range seataccess.Lanes() {
+		out = append(out, string(lane))
+	}
+	return out
 }
 
 // seatAccessWrite is set_seat_access.
 func seatAccessWrite() Tool {
 	act := authz.ActionSetupAccessWrite
-	lanes := make([]string, 0, len(seataccess.Lanes()))
-	for _, lane := range seataccess.Lanes() {
-		lanes = append(lanes, string(lane))
-	}
 	permissions := map[string]*schema{}
 	for _, key := range config.GitHubPermissionKeys() {
-		permissions[key] = oneOf("none, read or write.", "none", "read", "write")
+		permissions[key] = oneOf("", "none", "read", "write")
 	}
 	return Tool{
 		Name: "set_seat_access", Act: string(act), Kind: KindWrite,
 		Phrase: "change an agent's access to an integration",
 		Description: "Propose turning an agent on or off at one integration, or changing " +
-			"what it may do there, in the vendor's own terms: its role (access, by the " +
-			"vendor's id or exact name, such as Datadog Standard Role, Developer or " +
-			"Viewers), its GitHub permissions, and its scope (the repositories, " +
-			"projects, spaces or channels it is narrowed to). Give only what changes; " +
-			"everything else stays as it is. Read the agent's access there first, with " +
-			"read_api on " + AccessSeatRoute + ". The person sees what the engine will do at the " +
-			"vendor and approves it before anything is saved. The engine names and " +
-			"seals the agent's credential itself, so never name a variable, a key or a " +
-			"token. Use this for any change to an agent's access at an integration, " +
-			"never propose_api_change on the company document.",
+			"what it may do there, in the vendor's own terms. Read its access first (" +
+			AccessSeatRoute + ") and give only what changes. The engine makes and seals " +
+			"the agent's credential itself, so never name one.",
 		schema: object([]string{"handle", "integration"}, map[string]*schema{
-			"handle": text("The agent's handle or name.", nameBytes),
-			"integration": oneOf("The integration. Jira and Confluence are set "+
-				"separately, on the agent's one Atlassian account.", lanes...),
-			"enabled": flag("true turns the agent on there; false turns it off, which " +
-				"disables its account at the vendor and keeps it."),
-			"access": text("The role or level, by the vendor's id or its exact name. "+
-				"Not for GitHub (use permissions) or Slack (it has none).", nameBytes),
+			"handle":      text("The agent's handle or name.", nameBytes),
+			"integration": integrationArg("a connected module's name"),
+			"enabled":     flag("false disables its account at the vendor and keeps it."),
+			"access": text("Its role or level, by the vendor's id or exact name. Not for GitHub "+
+				"(permissions), nor for Slack or a module without levels (none).", nameBytes),
 			"permissions": object(nil, permissions),
-			"scope": names("Every repository, project, space or channel the agent is "+
-				"narrowed to, replacing the list; an empty list is the vendor's default "+
-				"reach.", 100),
+			"scope": names("The whole list of repositories, projects, spaces or channels it is "+
+				"narrowed to; empty is the vendor's default reach.", 100),
 		}),
 		Names:  map[string]Directory{"handle": DirSeat},
 		Routes: []string{accessWriteRoute},
@@ -93,10 +92,9 @@ func seatAccessWrite() Tool {
 		// agent's access at a vendor is admin's, as connecting one is.
 		Apps: adminOnly,
 		Build: func(a map[string]any) (exec.Request, error) {
-			lane := seataccess.Lane(Args(a).String("integration"))
-			if !lane.Valid() {
-				return exec.Request{}, fmt.Errorf("%w: no integration %q", ErrInvalidArguments,
-					lane)
+			lane, err := accessLane(a)
+			if err != nil {
+				return exec.Request{}, err
 			}
 			// THE BODY IS THE SEAT'S LANE AS READ, with the call's change
 			// over it, which only the preview has.
@@ -104,11 +102,10 @@ func seatAccessWrite() Tool {
 		},
 		Preview: seatAccessPreview,
 		Label: func(a map[string]any) string {
-			args := Args(a)
-			title := laneTitle(seataccess.Lane(args.String("integration")))
-			if handle := args.String("handle"); handle != "" && len(handle) <= nameBytes &&
-				title != "" {
-				return "Preparing a change to " + handle + "'s " + title + " access"
+			lane, err := accessLane(a)
+			if handle := Args(a).String("handle"); handle != "" && len(handle) <= nameBytes &&
+				err == nil {
+				return "Preparing a change to " + handle + "'s " + seataccess.LaneName(lane) + " access"
 			}
 			return "Preparing a change to an agent's access"
 		},
@@ -123,11 +120,10 @@ func seatAccessPreview(ctx context.Context, read proposal.Read, _ time.Time,
 	a map[string]any) (proposal.Preview, error) {
 
 	args := Args(a)
-	lane := seataccess.Lane(args.String("integration"))
-	if !lane.Valid() {
-		return proposal.Preview{}, fmt.Errorf("%w: no integration %q", ErrInvalidArguments, lane)
+	lane, err := accessLane(args)
+	if err != nil {
+		return proposal.Preview{}, err
 	}
-	title := laneTitle(lane)
 	path := map[string]string{"kind": string(lane.Kind())}
 	readReq, err := get(accessReadRoute, path, nil)
 	if err != nil {
@@ -147,6 +143,7 @@ func seatAccessPreview(ctx context.Context, read proposal.Read, _ time.Time,
 	if err = redecode(rep.doc, &answer); err != nil {
 		return proposal.Preview{}, fmt.Errorf("%w: %s: %w", ErrPreviewRead, readReq.Path, err)
 	}
+	title := answer.LaneName(lane)
 	seat, err := accessSeat(answer, args.String("handle"), title)
 	if err != nil {
 		return proposal.Preview{}, err
@@ -321,6 +318,9 @@ func accessAfter(a map[string]any, before seataccess.Desired, offer seataccess.O
 // carries it (a custom GitLab role may share a built-in one's name).
 func accessLevel(offer seataccess.Options, named, title string) (string, error) {
 	switch {
+	case !offer.Lane.Valid() && !offer.Levelled:
+		return "", fmt.Errorf("%w: %s has no roles to choose from: an agent is on or off there",
+			ErrInvalidArguments, title)
 	case offer.Lane == seataccess.LaneGitHub || offer.Lane == seataccess.LaneSlack:
 		return "", fmt.Errorf("%w: %s has no roles to choose from; GitHub takes "+
 			"permissions, and Slack's scopes are set in each app", ErrInvalidArguments, title)

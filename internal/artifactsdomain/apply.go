@@ -415,6 +415,8 @@ func (a *Applier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record,
 		rows, err = a.applyBrand(ctx, tx, c)
 	case KindComment:
 		rows, err = a.applyComment(ctx, tx, c)
+	case KindModule:
+		rows, err = a.applyModule(ctx, tx, c)
 	default:
 		// A KIND THIS BUILD DOES NOT KNOW REACHES HERE ONLY WHEN THE RECORD
 		// NAMES NO FIELD FOR IT, which is a writer publishing a kind it never

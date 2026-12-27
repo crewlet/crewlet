@@ -411,6 +411,7 @@ func (e *Engine) seatPass(ctx context.Context, s *seatChildren, retryNow bool) b
 		specs, outcomes = seatSpecs(c, seat, env,
 			&seatMint{kinds: e.mintedFor(c, s.handle), token: token})
 		outcomes = e.withheldForCredentials(ctx, outcomes)
+		specs = append(specs, e.moduleServers(ctx, c, seat)...)
 		// THE SEAT'S ID rides every outcome: the heartbeat names a failing
 		// instance by it, as a lease names its seat.
 		id, _ = c.Org.AgentIDFor(seat)
@@ -531,8 +532,11 @@ func retireUndeclared(ctx context.Context, s *seatChildren, specs []mcp.Spec, he
 				"detail", turnedOffDetail)
 			continue
 		}
-		log.InfoContext(ctx, "mcp_server_retired", "server", name, "seat", s.handle,
-			"detail", "the seat is no longer granted this per-role server, or the revision no longer declares it")
+		detail := "the seat is no longer granted this per-role server, or the revision no longer declares it"
+		if _, ofModule := connectionServed(mcp.ServerName(name)); ofModule {
+			detail = "the agent is turned off at the connection it is a server of, or isn't set up there any more"
+		}
+		log.InfoContext(ctx, "mcp_server_retired", "server", name, "seat", s.handle, "detail", detail)
 	}
 }
 
@@ -616,6 +620,9 @@ func seatSurface(ctx context.Context, c *Company, s *seatChildren) *tools.Regist
 				"tool", registration.Tool.Name(), "error", err)
 		}
 	}
+	// A server of a connection the seat was just turned off at runs until the
+	// pass after this.
+	takeOffModules(reg, c, seat)
 	limitSurface(reg, seat)
 	return reg
 }

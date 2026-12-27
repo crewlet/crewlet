@@ -101,11 +101,9 @@ func (Prompt) Build(n notify.Inbound, parties notify.Parties) string {
 		label := provenance.LabelForHosted(meta[notify.RecipientField], provenance.SourceArtifactFile, nil, false)
 		b.WriteString("\n**What it quotes from the page:**\n" + label.Fence(n.Fence, quote) + "\n")
 	}
-	b.WriteString("\n## Get full context\nRead the thread with `" + listCommentsTool + "` (`artifact: " +
-		meta[MetaArtifact] + "`, `thread: " + meta[MetaThread] + "`) before you act: it places the " +
-		"thread on the current version, shows what it points at and the picture its writer " +
-		"attached, if any.\n")
-	b.WriteString("\n## How to handle this\n" + handling(OpKind(n.EventType), meta) + "\n")
+	b.WriteString("\nRead the thread with `" + listCommentsTool + "` (`artifact: " + meta[MetaArtifact] +
+		"`, `thread: " + meta[MetaThread] + "`) before you act: it shows what the thread points at and any " +
+		"picture attached.\n\n" + handling(OpKind(n.EventType), meta) + "\n")
 	return b.String()
 }
 
@@ -144,18 +142,16 @@ func opener(op OpKind, via NotifyReason, meta map[string]string) string {
 // thread and resolving it citing the version that addressed it.
 func handling(op OpKind, meta map[string]string) string {
 	if op == OpCommentResolve {
-		return "This is news, not a request: the thread is closed. Act only if the version it " +
-			"cites leaves something of yours undone."
+		return "This is news, not a request: act only if the version it cites leaves something of yours undone."
 	}
 	head := meta[MetaHead]
 	publish := "`" + publishTool + "`"
 	if head != "" {
 		publish += " with `base_version: " + head + "`"
 	}
-	return "If the comment asks for a change, make it with " + publish + ", then resolve the " +
-		"thread with `" + resolveCommentTool + "` citing the `version` that addressed it. Answer on " +
-		"the thread with `" + commentTool + "` (`thread`), saying what changed or why nothing will, " +
-		"so the answer sits beside the question."
+	return "If the comment asks for a change, make it with " + publish + ", then resolve the thread with `" +
+		resolveCommentTool + "`, citing the `version` that addressed it. Say on the thread with `" + commentTool +
+		"` (`thread`) what changed, or why nothing will."
 }
 
 // sender renders who wrote the record as a colleague, by handle.

@@ -19,12 +19,14 @@ import {
   companyIdentities,
   derivedSeatOf,
   derivedUnitOf,
-  gitLabAccessLevel,
+  GITLAB_ROLES,
+  gitLabAccess,
   hasGitLabProvisioning,
   homeUnitOf,
   identityProblemOf,
   isConnected,
   isWorking,
+  moduleAccounts,
   nameOfHandle,
   placementSummary,
   providerOrder,
@@ -38,6 +40,8 @@ import {
   unpinnedProvider,
   vendorIdentities,
 } from "./nodeFacts.ts";
+import { DESK } from "~/routes/settings/integrations/moduleFixtures.ts";
+import { gitLabRolesInSchema } from "./schemaKeys.ts";
 import { keyedState, recheck } from "./testState.ts";
 
 describe("the engine's answers about a node", () => {
@@ -148,14 +152,28 @@ describe("the engine's answers about a node", () => {
 describe("integrations", () => {
   test("a tool is connected when its block is present, whatever it holds", () => {
     const company = fixtureCompany();
-    expect(isConnected(company, "datadog")).toBe(true);
+    expect(isConnected(company, "gitlab")).toBe(true);
     expect(isConnected(company, "slack")).toBe(false);
     expect(isConnected({ integrations: { jira: { enabled: false } } }, "jira")).toBe(true);
     expect(hasGitLabProvisioning(company)).toBe(true);
     expect(hasGitLabProvisioning({ integrations: { gitlab: {} } })).toBe(false);
-    expect(gitLabAccessLevel(company, "sre")).toBe("maintainer");
-    expect(gitLabAccessLevel(company, "ceo")).toBe("");
-    expect(gitLabAccessLevel(company, undefined)).toBe("");
+  });
+
+  // NO COMPANY DEFAULT: an agent has what its own block says, and one that is
+  // off has nothing, whatever role its block keeps for later.
+  test("an agent's GitLab access is its own block's, and none while it is off", () => {
+    const access = (gitlab?: Record<string, unknown>) =>
+      gitLabAccess({ name: "Dev", ...(gitlab ? { integrations: { gitlab } } : {}) });
+    expect(access()).toBe("No access");
+    expect(access({ enabled: false, access_level: 40 })).toBe("No access");
+    expect(access({ access_level: 40 })).toBe("No access");
+    expect(access({ enabled: true, access_level: 30 })).toBe("Developer");
+    expect(access({ enabled: true, member_role_id: 77 })).toBe("Custom role 77");
+    expect(access({ enabled: true })).toBe("On, with no role chosen");
+  });
+
+  test("the GitLab roles are the engine's, by its numbers and names", () => {
+    expect(GITLAB_ROLES).toEqual(gitLabRolesInSchema());
   });
 
   // GITLET ALONE READS A SEAT'S CODE ACCESS. GitHub registers a seat's app
@@ -407,6 +425,54 @@ describe("credentials", () => {
     if (sre?.kind !== "seat") throw new Error("seat:sre");
     expect(TOOL_NAMES.ssh).toBe("SSH");
     expect(vendorIdentities(on, sre.node)).toEqual([]);
+  });
+
+  // AT AN INSTALLED MODULE, what a person made for a seat stays and what its
+  // program made is turned off with the seat: the module's own list of what it
+  // asks says which. A module whose agents use the company's credential gives a
+  // seat nothing, and one that is off there has nothing to lose.
+  test("a module's account is left where a person made it, and turned off where a program did", () => {
+    const doc = fixtureCompany();
+    const entry = { source: "ghcr.io/acme/x", version: "0.1.0", digest: "sha256:0" };
+    const company = {
+      ...doc,
+      modules: { desk: entry, meter: entry, ledger: entry },
+      integrations: {
+        ...doc.integrations,
+        desk: { settings: {} },
+        meter: { settings: {} },
+        meter_eu: { module: "meter", settings: {} },
+        ledger: { settings: {} },
+      },
+    } as CompanyDocument;
+    const role = company.units![0]!.children![0]!.roles![0]!;
+    const on = { enabled: true };
+    role.integrations = { desk: on, meter: on, meter_eu: on, ledger: on } as never;
+    const asks = { ...DESK.asks, secrets: [{ name: "token", label: "Token", agents: true }] };
+    const installed = [
+      { name: "desk", title: "Acme Desk", asks },
+      { name: "meter", title: "Meter", asks: { ...DESK.asks, accounts: true } },
+      {
+        name: "ledger",
+        title: "Ledger",
+        asks: { ...DESK.asks, secrets: [{ name: "key", label: "Key", agents: false }] },
+      },
+    ];
+    const at = (list?: typeof installed) => {
+      const state = keyedState(company);
+      const sre = locate(state.draft, "seat:sre");
+      if (sre?.kind !== "seat") throw new Error("seat:sre");
+      return moduleAccounts(state, sre.node, list);
+    };
+    expect(at(installed)).toEqual({
+      left: ["its account at Acme Desk"],
+      turnedOff: ["Meter", "Meter (meter_eu)"],
+    });
+    // THE LIST NOT READ: named, and nothing claimed of it.
+    expect(at().turnedOff).toEqual([]);
+    expect(at().left).toContain("its account at ledger, if it has one");
+    role.integrations = { desk: { enabled: false } } as never;
+    expect(at(installed)).toEqual({ left: [], turnedOff: [] });
   });
 
   // The labels are a map, which the fact once printed as "[object Object]".

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -112,7 +113,7 @@ func (r copilotRig) start(t *testing.T, person bool, trusted []launchTrust, firs
 		t.Fatal(err)
 	}
 	_, err = os.Stat(filepath.Join(r.state, copilotTrustedFile))
-	return read(t, filepath.Join(r.state, copilotStartFile)), err == nil, folders
+	return read(t, filepath.Join(r.state, startFile)), err == nil, folders
 }
 
 // A COPILOT RUN STARTS IN ITS FIRST CHECKOUT WHATEVER ITS TRUST, AND EVERY
@@ -509,6 +510,359 @@ func TestTheFileOfTheTrustedFoldersIsReplacedWholeOrNotAtAll(t *testing.T) {
 			t.Errorf("beside the file are %v (%v), want nothing", left, err)
 		}
 	})
+}
+
+// saved replaces the file at path by text as Copilot saves: a new file, renamed.
+func saved(t *testing.T, path, text string) {
+	t.Helper()
+	if err := errors.Join(os.WriteFile(path+".tmp", []byte(text), 0o600), os.Rename(path+".tmp", path)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// alone fails where anything stands beside file.
+func alone(t *testing.T, file string) {
+	t.Helper()
+	if left, err := os.ReadDir(filepath.Dir(file)); err != nil || len(left) != 1 {
+		t.Errorf("beside the file are %v (%v), want nothing", left, err)
+	}
+}
+
+// WHAT IS SAVED IN THE FILE AS A START SETS ITS FOLDERS IS NEVER WRITTEN OVER, however
+// late it comes: before the two files change places, between that and the one put back,
+// or where there was no file. The newest save stands, and nothing stays beside it. A
+// filesystem that knows no exchange has the file replaced all the same.
+//
+// Mutations, each red: take the last look for the answer; put back the first save
+// alone; rename over the place of a file that wasn't there; fail where no exchange is
+// known. Not parallel: it stands in for swapTrusts and renameCopy.
+func TestASaveAsAStartSetsTheFoldersIsKept(t *testing.T) {
+	t.Cleanup(func() { swapTrusts, renameCopy = exchangeNames, renameNoReplace })
+	const was, next = `{"copilotTokens":"was"}`, `{"copilotTokens":"was","trustedFolders":["/w/app"]}`
+	for name, row := range map[string]struct {
+		none, unknown bool
+		saves         []string // the save that comes before each exchange
+		want          string
+		done          bool
+	}{
+		"nothing saved":               {want: next, done: true},
+		"before the exchange":         {saves: []string{"first"}, want: "first"},
+		"before the one back too":     {saves: []string{"first", "second"}, want: "second"},
+		"three times over":            {saves: []string{"first", "second", "third"}, want: "third"},
+		"no file":                     {none: true, want: next, done: true},
+		"a file where none was":       {none: true, saves: []string{"first"}, want: "first"},
+		"a filesystem without either": {unknown: true, want: next, done: true},
+	} {
+		file := filepath.Join(t.TempDir(), "config.json")
+		steps := 0
+		step := func(move func(from, to string) error) func(from, to string) error {
+			return func(from, to string) error {
+				if steps++; steps <= len(row.saves) {
+					saved(t, file, row.saves[steps-1])
+				}
+				if row.unknown {
+					return renamed(from, to, syscall.EINVAL)
+				}
+				return move(from, to)
+			}
+		}
+		swapTrusts, renameCopy = step(exchangeNames), step(renameNoReplace)
+		var before []byte
+		if !row.none {
+			before = []byte(was)
+			saved(t, file, was)
+		}
+		done, err := replaceUnchanged(file, before, []byte(next))
+		if got := read(t, file); err != nil || done != row.done || got != row.want {
+			t.Errorf("%s: answers %t (%v) and leaves %q, want %t and %q", name, done, err, got, row.done, row.want)
+		}
+		alone(t, file)
+	}
+}
+
+// A SAVE THAT CANNOT GO BACK IS NAMED, NEVER DROPPED: where one more comes each time, the
+// start fails and says which file holds the newest. One another start already put back
+// fails nothing.
+//
+// Mutations, each red: drop the staged file at the last try; take a staged file that is
+// gone for a save lost. Not parallel: it stands in for swapTrusts.
+func TestASaveThatCannotGoBackIsNamed(t *testing.T) {
+	t.Cleanup(func() { swapTrusts = exchangeNames })
+	const was, next = `{"copilotTokens":"was"}`, `{"copilotTokens":"was","trustedFolders":["/w/app"]}`
+	start := func() string {
+		file := filepath.Join(t.TempDir(), "config.json")
+		saved(t, file, was)
+		return file
+	}
+	file, steps, at := start(), 0, ""
+	swapTrusts = func(staged, file string) error {
+		steps++
+		at = staged
+		saved(t, file, "save "+strconv.Itoa(steps))
+		return exchangeNames(staged, file)
+	}
+	done, err := replaceUnchanged(file, []byte(was), []byte(next))
+	if done || err == nil || !strings.Contains(err.Error(), at) || strings.Contains(err.Error(), "save 6") {
+		t.Fatalf("after %d saves answers %t (%v), want %s named and nothing of it", steps, done, err, at)
+	}
+	if got, old := read(t, at), read(t, file); got != "save 6" || old != "save 5" {
+		t.Errorf("the file named holds %q and the file %q, want the newest save and the one before", got, old)
+	}
+
+	file, steps = start(), 0
+	swapTrusts = func(staged, file string) error {
+		steps++
+		if steps == 1 {
+			saved(t, file, "first")
+			return exchangeNames(staged, file)
+		}
+		saved(t, file, "second")
+		return errors.Join(exchangeNames(staged, file), os.Rename(staged, file)) // another start's sweep
+	}
+	done, err = replaceUnchanged(file, []byte(was), []byte(next))
+	if got := read(t, file); done || err != nil || got != "second" {
+		t.Errorf("with the save put back by another start answers %t (%v) and leaves %q", done, err, got)
+	}
+	alone(t, file)
+}
+
+// TWO STARTS PAST ONE LOCK, broken as one stood still, lose no save and fail for nothing:
+// where the other took this one's file for a leftover, this one reads the file again.
+//
+// Mutations, each red: fail where the file being written is gone; fail where the one to be put
+// back is; have the sweep work on a leftover by the name its run gave it; remove what was landed
+// where its first name is gone. Not parallel: it stands in for the steps.
+func TestTwoStartsPastOneLockLoseNoSave(t *testing.T) {
+	restore := func() {
+		swapTrusts, stageTrustsNew, renameCopy, removeLinked = exchangeNames, stageBeside, renameNoReplace, os.Remove
+	}
+	t.Cleanup(restore)
+	const was, next, save = `{"copilotTokens":"was"}`, `{"copilotTokens":"was","trustedFolders":["/w/app"]}`, `{"copilotTokens":"refreshed"}`
+	sweep := func(file string) {
+		if err := sweepTrusts(file, io.Discard); err != nil {
+			t.Error(err)
+		}
+	}
+	for name, row := range map[string]struct {
+		none  bool
+		stand func(file string)
+		want  string
+	}{
+		"swept as it is written": {stand: func(file string) {
+			stageTrustsNew = func(beside, pattern string, text []byte, mode os.FileMode) (string, error) {
+				at, err := stageBeside(beside, pattern, text, mode)
+				sweep(file)
+				return at, err
+			}
+		}, want: was},
+		"swept as it goes back": {stand: func(file string) {
+			steps := 0
+			swapTrusts = func(staged, at string) error {
+				if steps++; steps == 1 {
+					saved(t, file, save)
+				} else if steps == 2 {
+					sweep(file)
+				}
+				return exchangeNames(staged, at)
+			}
+		}, want: save},
+		"swept once it is linked": {none: true, stand: func(file string) {
+			renameCopy = func(from, to string) error { return renamed(from, to, syscall.EINVAL) }
+			removeLinked = func(from string) error {
+				saved(t, file, save)
+				return errors.Join(os.Remove(from), os.Remove(from))
+			}
+		}, want: save},
+	} {
+		file := filepath.Join(t.TempDir(), "config.json")
+		var before []byte
+		if !row.none {
+			before = []byte(was)
+			saved(t, file, was)
+		}
+		row.stand(file)
+		_, err := replaceUnchanged(file, before, []byte(next))
+		restore()
+		if got := read(t, file); err != nil || got != row.want {
+			t.Errorf("%s: the start answers %v and leaves %q, want %q", name, err, got, row.want)
+		}
+		alone(t, file)
+	}
+
+	file := filepath.Join(t.TempDir(), "config.json")
+	saved(t, file, next)
+	left := filepath.Join(filepath.Dir(file), trustsStaged+trustsDigest([]byte(was))+"-"+trustsDigest([]byte(next))+"-1")
+	saved(t, left, save)
+	swapTrusts = func(staged, at string) error {
+		err := exchangeNames(staged, at)
+		if again := exchangeNames(left, at); !errors.Is(again, os.ErrNotExist) {
+			t.Errorf("a start still putting the save back takes it out again (%v)", again)
+		}
+		return err
+	}
+	sweep(file)
+	if got := read(t, file); got != save {
+		t.Errorf("after both the file holds %q, want the save", got)
+	}
+	alone(t, file)
+}
+
+// A FILE REMOVED AFTER A SAVE STAYS REMOVED: signed out as the save goes back, or any time after
+// a run was cut short, no start brings the sign-in back, keeps it beside the file or fails.
+//
+// Mutations, each red: name the save as the newer; leave it where the file is gone. Not parallel:
+// it stands in for swapTrusts.
+func TestASignOutAfterASaveStands(t *testing.T) {
+	t.Cleanup(func() { swapTrusts = exchangeNames })
+	const was, next, save = `{"copilotTokens":"was"}`, `{"copilotTokens":"was","trustedFolders":["/w/app"]}`, `{"copilotTokens":"refreshed"}`
+	none := func(name, file string, err error, said string) {
+		if left, derr := os.ReadDir(filepath.Dir(file)); err != nil || derr != nil || len(left) != 0 || said != "" {
+			t.Errorf("%s: the start answers %v, says %q and leaves %v (%v), want nothing of any", name, err, said, left, derr)
+		}
+	}
+	file, steps := filepath.Join(t.TempDir(), "config.json"), 0
+	saved(t, file, was)
+	swapTrusts = func(staged, at string) error {
+		if steps++; steps == 1 {
+			saved(t, file, save)
+		} else if err := os.Remove(file); err != nil {
+			t.Error(err)
+		}
+		return exchangeNames(staged, at)
+	}
+	_, err := replaceUnchanged(file, []byte(was), []byte(next))
+	none("as the save goes back", file, err, "")
+
+	swapTrusts = exchangeNames
+	file = filepath.Join(t.TempDir(), "config.json")
+	saved(t, filepath.Join(filepath.Dir(file), trustsStaged+trustsDigest([]byte(was))+"-"+trustsDigest([]byte(next))+"-1"), save)
+	var said bytes.Buffer
+	none("after a run cut short", file, sweepTrusts(file, &said), said.String())
+}
+
+// A LEFTOVER THAT CAN'T BE READ IS NAMED, and the start goes on.
+//
+// Mutation: fail there.
+func TestALeftoverThatCannotBeReadEndsNoStart(t *testing.T) {
+	t.Parallel()
+	file := filepath.Join(t.TempDir(), "config.json")
+	saved(t, file, "{}")
+	left := filepath.Join(filepath.Dir(file), trustsStaged+noTrusts+"-"+trustsDigest([]byte("x"))+"-1")
+	saved(t, left, "secret")
+	if err := os.Chmod(left, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(left); err == nil {
+		t.Fatal("run the suite as a user of its own: nothing is closed to root")
+	}
+	var said bytes.Buffer
+	if err := sweepTrusts(file, &said); err != nil || !strings.Contains(said.String(), left) {
+		t.Errorf("the sweep answers %v and says %q, want %s named and nothing failed", err, said.String(), left)
+	}
+	if _, err := os.Lstat(left); err != nil {
+		t.Errorf("what can't be read is gone: %v", err)
+	}
+}
+
+// WHAT A RUN CUT SHORT LEFT BESIDE THE FILE IS TOLD BY ITS NAME AND WHAT IT HOLDS: its own
+// text goes, and a save it had displaced goes back, or, where the file was saved again
+// since, stays and is said, with nothing of it.
+//
+// Mutations, each red: remove whatever is staged; put a save back over a later one; tell
+// the extension's file, or a half-written one, for a save.
+func TestWhatARunCutShortLeftBesideTheFile(t *testing.T) {
+	t.Parallel()
+	const was, next = `{"copilotTokens":"was"}`, `{"copilotTokens":"was","trustedFolders":["/srv/gone"]}`
+	const save, later = `{"copilotTokens":"refreshed"}`, `{"copilotTokens":"refreshed again"}`
+	named := trustsStaged + trustsDigest([]byte(was)) + "-" + trustsDigest([]byte(next)) + "-1"
+	for name, row := range map[string]struct {
+		file, at, holds string
+		want            string
+		stays           bool
+	}{
+		"half written":                      {file: was, at: trustsWriting + "1", holds: `{"copilotTok`, want: was},
+		"staged":                            {file: was, at: named, holds: next, want: was},
+		"in its place":                      {file: next, at: named, holds: was, want: next},
+		"in the place of a save":            {file: next, at: named, holds: save, want: save},
+		"in the place of a save, and after": {file: later, at: named, holds: save, want: later, stays: true},
+		"in the place of no file":           {file: next, at: trustsStaged + noTrusts + "-" + trustsDigest([]byte(next)) + "-1", holds: next, want: next},
+		"the extension's":                   {file: next, at: trustsStaged + "4711-my-copilot-config.json", holds: `{"copilotTok`, want: next},
+	} {
+		r := newCopilotRig(t, "app")
+		file := r.link(t, row.file)
+		at := filepath.Join(filepath.Dir(file), row.at)
+		if err := os.WriteFile(at, []byte(row.holds), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rc := launchRepoConfig{Harness: repoconfig.Copilot, Trusts: r.trusts(false)}
+		var said bytes.Buffer
+		if _, err := rc.setTrusts(t.Context(), copilottrust.Run{Workspace: r.workdir(t)}, replaceUnchanged, &said); err != nil {
+			t.Errorf("%s: the start fails: %v", name, err)
+		}
+		if got := read(t, file); got != row.want {
+			t.Errorf("%s: the file holds %q, want %q", name, got, row.want)
+		}
+		if !row.stays {
+			alone(t, file)
+			if said.Len() > 0 {
+				t.Errorf("%s: said %q, want nothing", name, said.String())
+			}
+			continue
+		}
+		if read(t, at) != row.holds || !strings.Contains(said.String(), at) || strings.Contains(said.String(), "refreshed") {
+			t.Errorf("%s: the save beside it holds %q; said %q, want it named and nothing of it", name, read(t, at), said.String())
+		}
+	}
+}
+
+// ANOTHER START TAKES NOTHING OUT FROM UNDER ONE AT WORK: what that one displaced may be
+// the only copy of a save, so a start looks for leftovers under the file's lock.
+//
+// Mutation: look for them before the lock. Not parallel: it stands in for swapTrusts.
+func TestAnotherStartLeavesADisplacedSaveAlone(t *testing.T) {
+	t.Cleanup(func() { swapTrusts = exchangeNames })
+	ours, other := newCopilotRig(t, "app"), newCopilotRig(t, "lib")
+	file := ours.link(t, `{"copilotTokens":"was","trustedFolders":[]}`)
+	if err := os.Symlink(file, other.config); err != nil {
+		t.Fatal(err)
+	}
+	waits, lock := waitsSaid(t, standInLock)
+	start := func(r copilotRig, name, lock string) error {
+		rc := launchRepoConfig{Harness: repoconfig.Copilot, Trusts: r.trusts(false)}
+		rc.Trusts.Lock = lock
+		_, err := rc.setTrusts(t.Context(), copilottrust.Run{Workspace: r.workdir(t),
+			Start: filepath.Join(r.workdir(t), name), Trusted: true}, replaceUnchanged, io.Discard)
+		return err
+	}
+	done := make(chan error, 1)
+	swapTrusts = func(a, b string) error {
+		swapTrusts = exchangeNames
+		saved(t, file, `{"copilotTokens":"refreshed","trustedFolders":[]}`)
+		if err := exchangeNames(a, b); err != nil {
+			return err
+		}
+		go func() { done <- start(other, "lib", lock) }()
+		select {
+		case <-waits:
+		case err := <-done:
+			t.Errorf("the other start did not wait (%v)", err)
+			done <- err
+		}
+		if held, err := os.ReadFile(a); err != nil || !strings.Contains(string(held), "refreshed") {
+			t.Errorf("as the other start waits, the save lies beside the file as %q (%v)", held, err)
+		}
+		return nil
+	}
+	if err := errors.Join(start(ours, "app", standInLock), <-done); err != nil {
+		t.Fatal(err)
+	}
+	got := read(t, file)
+	for _, want := range []string{"refreshed", filepath.Join(ours.workdir(t), "app"), filepath.Join(other.workdir(t), "lib")} {
+		if !strings.Contains(got, want) {
+			t.Errorf("after both starts the file holds %s, want %s in it", got, want)
+		}
+	}
+	alone(t, file)
 }
 
 // untrust runs copilot-untrust on r's record, as the run's end does.
@@ -1112,5 +1466,159 @@ func TestCheckoutStartNamesTheStartWhoseConfigLoads(t *testing.T) {
 		if tc.got != tc.want {
 			t.Errorf("%s: a launch's settings are read in %q, want %q", tc.name, tc.got, tc.want)
 		}
+	}
+}
+
+// THE CHECKOUT A RUN STARTED IN IS JUDGED AGAIN DURING IT, by the trusts it was
+// launched with, AND WRITES NONE OF THE TRUSTED FOLDERS: what it judged may have changed
+// by then. An entry of a person's that trusts what the seat does not is told apart from
+// a no, and the run's end takes out what was put back.
+//
+// Mutations, each red: judge the first checkout rather than the one started in;
+// set the folders as a start does; answer the word whatever the verdict, or a no for
+// a person's entry; record nothing; leave the start's mark without its entry, or with
+// a person's own.
+func TestTheCheckoutARunStartedInIsJudgedAgainDuringIt(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		person, linked   bool
+		away             bool // app is a link to a folder elsewhere a person's entry names
+		listed           []string
+		trusted, changed []string
+	}{
+		{name: "the box's own file", trusted: []string{"APP"}},
+		{name: "a person's file", person: true, listed: []string{"/srv/mine"}, trusted: []string{"/srv/mine", "APP"},
+			changed: []string{"/srv/mine"}},
+		{name: "a file others use", linked: true, listed: []string{"/srv/mine"}, trusted: []string{"/srv/mine", "APP"},
+			changed: []string{"/srv/mine"}},
+		{name: "a person's own entry elsewhere", linked: true, away: true, listed: []string{"AWAY"},
+			trusted: []string{"AWAY"}, changed: []string{"AWAY"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newCopilotRig(t, "app", "lib")
+			work := r.workdir(t)
+			app, trusts := filepath.Join(work, "app"), []launchTrust{r.trust(t, "app"), r.trust(t, "lib")}
+			away, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if away = filepath.Join(away, "app"); tc.away {
+				if err = os.Rename(app, away); err != nil {
+					t.Fatal(err)
+				}
+				if err = os.Symlink(away, app); err != nil {
+					t.Fatal(err)
+				}
+			}
+			at := func(folders []string) string {
+				return strings.NewReplacer("APP", app, "AWAY", away).Replace(strings.Join(folders, " "))
+			}
+			raw, err := json.Marshal(map[string]any{"trustedFolders": strings.Fields(at(tc.listed))})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.linked {
+				r.link(t, string(raw))
+			} else if err = os.WriteFile(r.config, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if start, marked, _ := r.start(t, tc.person, trusts, nil); start != app || !marked {
+				t.Fatalf("the run starts in %q, its config loading %t", start, marked)
+			}
+			mark := []string{app, app}
+			if tc.away {
+				mark = []string{away}
+			}
+			if raw, err = json.Marshal(mark); err != nil {
+				t.Fatal(err)
+			}
+			if got := read(t, filepath.Join(r.state, copilotTrustedFile)); got != string(raw) {
+				t.Errorf("the start's mark reads %q, want %q", got, raw)
+			}
+			// ANOTHER CHECKOUT IS THE FIRST BY NOW, as after a clone during the run.
+			config := filepath.Join(t.TempDir(), "launch.json")
+			if raw, err = json.Marshal(launchConfig{Workdir: r.work, State: r.state, First: []string{"lib"},
+				RepoConfig: &launchRepoConfig{Harness: repoconfig.Copilot, Trusted: trusts, RuleMax: 4096,
+					Trusts: r.trusts(tc.person)}}); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.WriteFile(config, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			// edit takes the checkout's entry out, or puts add in, as the run's extension does.
+			edit := func(add string) {
+				t.Helper()
+				raw, oerr := os.ReadFile(r.config)
+				if oerr != nil {
+					t.Fatal(oerr)
+				}
+				next, _, oerr := copilottrust.Edit(raw, []string{app}, add)
+				if oerr != nil {
+					t.Fatal(oerr)
+				}
+				if oerr = os.WriteFile(r.config, next, 0o600); oerr != nil {
+					t.Fatal(oerr)
+				}
+			}
+			held := func(when, word string, folders []string) {
+				t.Helper()
+				var out, errs bytes.Buffer
+				if code, ok := runOnce(t.Context(), []string{"-adapter", "copilot-held", "-config", config}, os.Getenv,
+					strings.NewReader(""), &out, &errs); !ok || code != exitDone || out.String() != word {
+					t.Errorf("%s: copilot-held answers %q, exit %d (%v), want %q: %s", when, out.String(), code, ok, word, errs.String())
+				}
+				got, err := copilottrust.Folders([]byte(read(t, r.config)))
+				if err != nil || strings.Join(got, " ") != at(folders) {
+					t.Errorf("%s: the folders are %q (%v), want %q", when, got, err, at(folders))
+				}
+			}
+			// HELD OPEN, or a file put in its place could be given its inode.
+			before, err := os.Open(r.config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = before.Close() }()
+			held("unchanged", "trusted\n", tc.trusted)
+			was, err := before.Stat()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if now, serr := os.Stat(r.config); serr != nil || !os.SameFile(was, now) {
+				t.Errorf("a verdict that changes nothing put another file in place (%v)", serr)
+			}
+			servers := filepath.Join(app, ".mcp.json")
+			main := read(t, servers)
+			if err = os.WriteFile(servers, []byte(`{"mcpServers":{"other":{"command":"x"}}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			word := ""
+			if tc.away {
+				word = "kept\n" // the person's answer
+			}
+			held("changed", word, tc.trusted) // it judges, and writes none of them
+			edit("")
+			held("changed, its entry out", word, tc.changed)
+			if err = os.WriteFile(servers, []byte(main), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			// ANOTHER BOX'S END TOOK THE START'S RECORD'S PART: this run's end still takes
+			// out what its extension puts back.
+			if err = os.Remove(r.trusts(tc.person).Added); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			held("back", "trusted\n", tc.changed)
+			if !tc.away {
+				edit(app)
+			}
+			if tc.linked {
+				if code, said := r.untrust(t); code != exitDone {
+					t.Errorf("the run's end exits %d: %s", code, said)
+				}
+				if got, err := copilottrust.Folders([]byte(read(t, r.config))); err != nil || strings.Join(got, " ") != at(tc.listed) {
+					t.Errorf("the run's end leaves %q (%v), want %q", got, err, at(tc.listed))
+				}
+			}
+		})
 	}
 }

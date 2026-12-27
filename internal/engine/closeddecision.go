@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/mcp"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/chain"
 	"github.com/crewlet/crewlet/internal/toolsession"
@@ -53,11 +54,13 @@ type decisionDeps struct {
 
 // closedDecision is one question: the seat it is asked for, the tool its answer
 // is submitted by, what that tool's description says, the answers it takes in
-// the order it offers them, and the two messages the model is handed.
+// the order it offers them, the two messages the model is handed, and the token
+// their fences carry.
 type closedDecision[D ~string] struct {
 	seat, tool, says string
 	answers          []D
 	system, user     string
+	boundary         provenance.Boundary
 }
 
 // decide asks q on d and answers what was submitted, with its reason, within
@@ -70,6 +73,7 @@ func decide[D ~string](ctx context.Context, d decisionDeps, q closedDecision[D])
 	_, err := toolloop.Run(ctx, toolloop.Config{
 		Provider: d.provider, ProviderKey: d.key, Surface: surf, Host: d.host,
 		ServerTitle: q.seat, MaxRounds: decisionRounds, OwnPrompt: true,
+		Boundary: q.boundary,
 		Messages: []llm.Message{{Role: llm.RoleSystem, Content: q.system},
 			{Role: llm.RoleUser, Content: q.user}},
 		TerminateAfter: []string{q.tool}, Fence: d.fence, Now: d.now,

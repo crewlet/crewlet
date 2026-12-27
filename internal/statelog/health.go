@@ -1,6 +1,7 @@
 package statelog
 
 import (
+	"cmp"
 	"fmt"
 	"time"
 )
@@ -214,6 +215,13 @@ type Health struct {
 	// meanwhile a strict applier clamped past the hole faults, as `stalled`.
 	FirstSeq *uint64
 
+	// GoneBelow is the sequence below which records these rows lack may be gone from
+	// the log: FirstSeq, but on a log that keeps one record a subject, whose start a
+	// replaced record raises too ([Removed.GoneBelow]). NIL is FirstSeq. ConsumedAt is the
+	// broker's instant of the record at the checkpoint, which age is judged by there.
+	GoneBelow  *uint64
+	ConsumedAt time.Time
+
 	// TrimFloor is the register's published floor for this domain as last
 	// read, and NIL when it could not be. AUTHORITATIVE where FirstSeq is
 	// advisory.
@@ -404,7 +412,7 @@ func (h Health) Established(strict bool) (bool, ReadRefusal) {
 		switch {
 		case h.FirstSeq == nil:
 			return false, RefuseBrokerUnreachable
-		case !Replayable(h.Position.Seq, *h.FirstSeq):
+		case !Replayable(h.Position.Seq, *cmp.Or(h.GoneBelow, h.FirstSeq)):
 			return false, RefuseBelowFloor
 		case h.AheadOfLog() || h.StreamRecreated || h.LogDiverged:
 			return false, RefuseWrongStream

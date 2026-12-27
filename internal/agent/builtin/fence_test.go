@@ -13,10 +13,12 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/chatlet"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -349,6 +351,32 @@ func TestEveryUntrustedReadIsFenced(t *testing.T) {
 			t.Errorf("list_followups answered %d fences, want 1", len(seen))
 		}
 		assertEnvelope(t, answer, provenance.TrustExternal, 0)
+	})
+
+	t.Run("fleet_health", func(t *testing.T) {
+		t.Parallel()
+		turn, b := readerTurn(t)
+		now := fleettime.New(nil, nil)
+		_, chart := healthChart(t)
+		deps := healthFleet(heldBackend(), chart)
+		deps.Away = awayRecord{nodes: []coord.NodeAway{failedNode("node-c", attack(b, "no such key"), time.Now(), now)}}
+		tool := healthTools(deps, chart)[builtin.FleetHealthTool].(tools.SeatCallable)
+		for name, args := range map[string]map[string]any{"a listing": nil, "one node": {"node": "node-c"}} {
+			got, err := tool.CallForTurn(asAdmin(), turn, args)
+			if err != nil || got.Failed {
+				t.Fatalf("%s: %v %s", name, err, got.Output)
+			}
+			seen, answer := fencesIn(t, b, got.Output)
+			assertFences(t, seen, []wantFence{{"source=server_output trust=external authors=unknown", "no such key"}})
+			if len(seen) != 1 {
+				t.Errorf("%s answered %d fences, want 1", name, len(seen))
+			}
+			assertEnvelope(t, answer, provenance.TrustExternal, 0)
+			// AND THE TURN IS SAID TO HAVE READ FROM OUTSIDE, as any server's output is.
+			if len(got.Read) != 1 || !got.Read[0].Outside() {
+				t.Errorf("%s says its turn read %+v, want nobody it can name", name, got.Read)
+			}
+		}
 	})
 
 	t.Run("read_session", func(t *testing.T) {

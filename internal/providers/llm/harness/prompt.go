@@ -82,17 +82,15 @@ func SplitSystem(req llm.Request) (string, llm.Request) {
 // the engine's text, so part of the vendor-cached prefix, and whether it is needed is a
 // fact about this PROVIDER (a fallback chain can move a call to a harness that replaces
 // its prompt; auxiliary passes never touch a seat's prompt).
-const harnessNote = "You are running inside a command-line coding tool as one seat of a " +
-	"Crewlet company, and Crewlet — not a person at a terminal — reads everything you " +
-	"write. The tool's own instructions describe the program you run in, not your role: " +
-	"who you are and what you do are the instructions that follow, and they win wherever " +
-	"the two disagree."
+const harnessNote = "You run inside a command-line coding tool as one seat of a Crewlet company: " +
+	"Crewlet, not a person at a terminal, reads everything you write. The tool's own instructions " +
+	"describe the program. The ones that follow are your role, and win where the two disagree."
 
 // harnessToolsNote follows [harnessNote] on a call that offers tools, which a
 // vendor's prompt describes as its OWN: a model told to prefer its editor and
 // its shell reaches for tools this backend denies instead of the seat's.
-const harnessToolsNote = " Act through Crewlet's tools, the `crewlet` MCP server's — " +
-	"never through the coding tool's own file, shell or task tools."
+const harnessToolsNote = " Act only through the `crewlet` MCP server's tools, never the coding tool's own " +
+	"file, shell or task tools."
 
 // withHarnessNote opens the request's system prompt with [harnessNote], for a
 // call whose harness keeps its own system prompt in force; on a call with
@@ -118,6 +116,28 @@ func withHarnessNote(req llm.Request, toolsLine string) llm.Request {
 		messages := append([]llm.Message(nil), req.Messages...)
 		messages[i].Content = note + "\n\n" + strings.TrimSpace(msg.Content)
 		req.Messages = messages
+		return req
+	}
+	return req
+}
+
+// webNote says what a refused fetch means, on a call whose fetch the engine's
+// proxy holds. The proxy's own words do not reach the model: a harness shows a
+// tunnel it was refused as its own error (measured on Claude Code, Qwen Code and
+// Muse Code), which reads like one worth another try.
+const webNote = "Your web fetch reaches public addresses only. Where it reports that a proxy refused, another " +
+	"try is refused too."
+
+// withWebNote closes the request's system prompt with [webNote], on whichever
+// channel it travels. A request with no system prompt gets nothing, as in
+// [withHarnessNote].
+func withWebNote(req llm.Request) llm.Request {
+	for i, msg := range req.Messages {
+		if msg.Role != llm.RoleSystem || strings.TrimSpace(msg.Content) == "" {
+			continue
+		}
+		req.Messages = slices.Clone(req.Messages)
+		req.Messages[i].Content = strings.TrimSpace(msg.Content) + "\n\n" + webNote
 		return req
 	}
 	return req
@@ -322,6 +342,10 @@ const promptFileName = "crewlet-prompt.txt"
 // other two and for the same reason: it is written by the harness rather than by
 // this package, so it is one more thing a call must not leave behind.
 const usageFileName = "crewlet-usage.json"
+
+// limitLogName is where the log a [harnessprofile.LimitLog] names lands, of this
+// run alone, as the call's directory is.
+const limitLogName = "crewlet-harness.log"
 
 // promptArgs renders a file-mode profile's prompt argv, writing the text to a
 // private file in the per-call working directory.

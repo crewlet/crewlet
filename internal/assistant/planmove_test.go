@@ -524,11 +524,11 @@ func TestARunAfterAContradictedRunLooksForWhy(t *testing.T) {
 	t.Parallel()
 	f, _, second, _ := incidentRig(t, []evals.Round{evals.Say("The check still reads it missing.")})
 	told := requestsText(f.Model.Requests()[second])
-	if !strings.Contains(told, "looks again to find out why") ||
+	if !strings.Contains(told, "find out why before you end it") ||
 		!strings.Contains(told, "naming the one thing that blocks it") {
 		t.Errorf("the run after a contradicted run was not told to look for why:\n%s", told)
 	}
-	if first := requestsText(f.Model.Requests()[2]); strings.Contains(first, "looks again to find out why") {
+	if first := requestsText(f.Model.Requests()[2]); strings.Contains(first, "find out why before you end it") {
 		t.Errorf("the first run was told to look again:\n%s", first)
 	}
 }

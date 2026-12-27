@@ -16,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -146,7 +147,7 @@ type Binder interface {
 	// InApp is the screen in Crewlet open names, which the person may open.
 	InApp(ctx context.Context, open map[string]any) (*wire.Link, error)
 	// Setup is the setup page of an integration the person may set up.
-	Setup(ctx context.Context, integration string) (*wire.Link, error)
+	Setup(ctx context.Context, named string) (integration string, page *wire.Link, err error)
 	// Bound reports whether value is one integration's company holds: an
 	// address of one of its pages.
 	Bound(ctx context.Context, integration, value string) bool
@@ -174,6 +175,8 @@ type Goal struct {
 	// Taint is the surface whose words the turn had read, "" for none.
 	Taint  provenance.Source
 	Binder Binder
+	// Vendors are the vendors whose pages a step may open.
+	Vendors outside.Set
 	// Retired are the step ids an earlier revision dropped ([Retired]),
 	// which a revision never names again.
 	Retired []string
@@ -498,7 +501,7 @@ func bind(ctx context.Context, g Goal, s GoalStep) (wire.PlanStep, []string) {
 			faults = append(faults, err.Error())
 		} else {
 			out.Outside, out.Where = page, page.Label[0]
-			out.Browser = BrowserOf(page, "")
+			out.Browser = BrowserOf(g.Vendors, page, "")
 		}
 		kind, _ := s.Open["integration"].(string)
 		for _, c := range s.Copy {
@@ -522,11 +525,11 @@ func bind(ctx context.Context, g Goal, s GoalStep) (wire.PlanStep, []string) {
 		}
 		out.Open = link
 	case wire.PlanSetup:
-		link, err := g.Binder.Setup(ctx, s.Integration)
+		kind, link, err := g.Binder.Setup(ctx, s.Integration)
 		if err != nil {
 			faults = append(faults, "integration: "+err.Error())
 		}
-		out.Open, out.Integration = link, s.Integration
+		out.Open, out.Integration = link, kind
 	case wire.PlanCheckStep:
 		if len(s.Check) == 0 {
 			faults = append(faults, "check: name the check")

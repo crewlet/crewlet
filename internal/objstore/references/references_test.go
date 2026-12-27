@@ -258,6 +258,8 @@ var standings = map[string]standing{
 		"an artifact's live asset, a file somebody added to it"},
 	"artifact_brand_files": {objstore.Required,
 		"the adopted brand's stylesheet, logos and faces, which a version that pinned it serves"},
+	"module_packages": {objstore.Required,
+		"a module's package, which the company's settings pin and its registry may no longer hold"},
 	"assistant_files": {objstore.Required,
 		"an image a person attached to a question or a file a run delivered to them, which nothing builds again"},
 	"executor_sessions": {objstore.Required,

@@ -1,0 +1,424 @@
+package ask
+
+import (
+	"context"
+	"encoding/json"
+	jsonv2 "encoding/json/v2"
+	"errors"
+	"fmt"
+	"hash/maphash"
+	"io"
+	"math"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/call"
+	"github.com/crewlet/crewlet/internal/module/host"
+	"github.com/crewlet/crewlet/internal/module/host/protocol"
+	"github.com/crewlet/crewlet/internal/redact"
+)
+
+var log = logging.Get("module.ask")
+
+// Do is what a program is asked.
+type Do string
+
+// The questions.
+const (
+	// DoCompany is whether what the company gave works ([Asker.Company]).
+	DoCompany Do = "company"
+
+	// DoWebhook is that the vendor sends its events here, or no longer
+	// ([Asker.KeepWebhook], [Asker.RemoveWebhook]).
+	DoWebhook Do = "webhook"
+
+	// DoTool is an agent's call of a tool ([Asker.Tool]).
+	DoTool Do = "tool"
+
+	// DoCheck is one reading for a plan or a watch ([Asker.Check]), and DoHolds
+	// whether the credential may make it ([Asker.Holds]).
+	DoCheck Do = "check"
+	DoHolds Do = "check_holds"
+
+	// DoAtlas is one part of what the company has at the vendor ([Asker.Atlas]).
+	DoAtlas Do = "atlas"
+
+	// DoOptions is what an agent can be given now ([Asker.Offer]).
+	DoOptions Do = "options"
+
+	// DoAccounts is what each agent has at the vendor ([Asker.Accounts]).
+	DoAccounts Do = "accounts"
+
+	// DoChange is one step of a change to an agent's account ([Asker.Change]).
+	DoChange Do = "change"
+)
+
+// Dos is every question.
+var Dos = []Do{DoCompany, DoWebhook, DoTool, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange}
+
+// Valid reports whether d is one this build asks.
+func (d Do) Valid() bool { return slices.Contains(Dos, d) }
+
+// Runner runs a program: a [host.Host], or a test's own.
+type Runner interface {
+	Run(ctx context.Context, p host.Program, question json.RawMessage, calls protocol.Calls) (json.RawMessage, error)
+}
+
+// Keeper seals a value the program brought, under the definition's name for it:
+// agent's own, or the company's where agent is empty. The value is there for good once
+// it returns. One question calls it for one value at a time.
+type Keeper func(ctx context.Context, agent, name, value string) error
+
+// Options are what an [Asker] is made of.
+type Options struct {
+	Definition *module.Definition
+
+	// Connection is the key under `integrations` the questions are about.
+	Connection string
+
+	// Program is the module's, as Runner takes it.
+	Program host.Program
+	Runner  Runner
+
+	// Sender sends the program's requests, and Stored gives what stands in a
+	// place, both as for a definition's own ([call.Options]).
+	Sender *call.Caller
+	Stored func(ctx context.Context, agent, place string) (any, bool, error)
+}
+
+// Asker asks the program of one connection's module. It is safe for concurrent use.
+type Asker struct {
+	Options
+	state state
+	seed  maphash.Seed // of [Question].with
+	now   func() time.Time
+}
+
+// New makes an asker.
+func New(o Options) (*Asker, error) {
+	if o.Definition == nil || o.Definition.Program == nil {
+		return nil, errors.New("ask: the module has no program")
+	}
+	if o.Connection == "" || o.Runner == nil || o.Sender == nil || o.Stored == nil {
+		return nil, errors.New("ask: an asker needs the connection's name, what runs its program, what sends its requests " +
+			"and what is stored for it")
+	}
+	return &Asker{Options: o, seed: maphash.MakeSeed(), now: time.Now}, nil
+}
+
+// allowed is what a question lets its run do.
+type allowed struct {
+	// agents are those the question is about, whose own credentials it may sign
+	// with.
+	agents []string
+
+	// writes says that it may change something at the vendor.
+	writes bool
+
+	// keep seals what a request brings, nil where the question keeps nothing.
+	keep Keeper
+
+	// tells is the place of the secret a request's body may hold, so that the vendor
+	// has it, and empty where there is none to tell.
+	tells string
+
+	// within bounds the run, the time it waits for the vendor included.
+	within time.Duration
+
+	// sent counts the requests that left for the vendor, nil where nobody asks.
+	sent *atomic.Int64
+}
+
+// Unfinished is a question without an answer whose run had sent something by then
+// that may have changed the vendor.
+type Unfinished struct{ Err error }
+
+func (u *Unfinished) Error() string { return u.Err.Error() + " (a change may have been made by then)" }
+
+// Unwrap is why there is no answer.
+func (u *Unfinished) Unwrap() error { return u.Err }
+
+// answers is what a question is answered with. judge holds it to the definition and
+// makes its words fit to be shown; its error says what is wrong with the answer.
+type answers interface {
+	judge(d *module.Definition) error
+}
+
+// asks is a question whole: a struct with a [Question] in it.
+type asks interface{ base() Question }
+
+func (q Question) base() Question { return q }
+
+// ask has the program answer question, and reads that into answer.
+func (a *Asker) ask(ctx context.Context, do Do, may allowed, question asks, answer answers) error {
+	asked, err := json.Marshal(question)
+	if err != nil {
+		return fmt.Errorf("ask: %s: %w", do, err)
+	}
+	known, err := a.known(ctx, may.agents)
+	if err != nil {
+		return err
+	}
+	calls := &calls{asker: a, do: do, may: may, with: question.base().with, known: known}
+	if err := a.run(ctx, do, calls, asked, answer); err != nil {
+		if calls.wrote.Load() {
+			return &Unfinished{Err: err}
+		}
+		return err
+	}
+	return nil
+}
+
+func (a *Asker) run(ctx context.Context, do Do, calls *calls, asked json.RawMessage, answer answers) error {
+	bounded, cancel := context.WithTimeout(ctx, calls.may.within)
+	defer cancel()
+	said, err := a.Runner.Run(bounded, a.Program, asked, calls)
+	switch {
+	case err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded):
+		return a.fault(host.TooSlow, "it had no answer to %q after %s", do, calls.may.within)
+	case err != nil:
+		return a.heard(ctx, do, err)
+	}
+	if err := jsonv2.Unmarshal(said, answer, jsonv2.RejectUnknownMembers(true)); err != nil {
+		return a.fault(host.Broke, "its answer to %q is not in the shape of one: %v", do, err)
+	}
+	if err := answer.judge(a.Definition); err != nil {
+		return a.fault(host.Broke, "its answer to %q %v", do, err)
+	}
+	return nil
+}
+
+// heard is why a run came to nothing, in words that may be shown. What the program
+// wrote to its standard error is for the log alone, and all its words there are at
+// debug ([logging]).
+func (a *Asker) heard(ctx context.Context, do Do, err error) error {
+	run, ok := errors.AsType[*host.RunError](err)
+	if !ok {
+		return err
+	}
+	log.WarnContext(ctx, "module_program_failed", "connection", a.Connection, "do", do, "reason", run.Reason,
+		"hint", "its own words are in this node's log at debug, as module_program_failed_why")
+	log.DebugContext(ctx, "module_program_failed_why", "connection", a.Connection, "do", do, "why", run.Why, "said", run.Said)
+	return a.fault(run.Reason, "%s", Said(run.Why))
+}
+
+// Said is a program's sentence as it may be shown: one line, without what nobody sees,
+// and cut where it goes on for ever.
+func Said(s string) string { return said(s, maxSaid) }
+
+// fault is a run that came to nothing in a way only its asker sees.
+func (a *Asker) fault(r host.Reason, format string, args ...any) error {
+	return &host.RunError{Module: a.Program.Module, Reason: r, Why: fmt.Sprintf(format, args...)}
+}
+
+// Question is what every question says beside what it asks.
+type Question struct {
+	Do Do `json:"do"`
+
+	// Now is the engine's clock, in UTC, and Until when it waits for the answer no
+	// longer.
+	Now   time.Time `json:"now"`
+	Until time.Time `json:"until"`
+
+	Module     Module `json:"module"`
+	Connection string `json:"connection"`
+
+	// Company is what the company answered, and what is kept for it.
+	Company Values `json:"company"`
+
+	// with stands for all of Company as it is, each secret by its own text, and for
+	// nothing outside of this process.
+	with uint64
+}
+
+// Module is which one is asked.
+type Module struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+// Agent is one the question is about.
+type Agent struct {
+	Handle string `json:"handle"`
+	Name   string `json:"name"`
+
+	// Settings are what this agent answered, and what is kept for it.
+	Settings Values `json:"settings"`
+}
+
+// Values are a form's answers and the values kept beside them, by name and each in
+// its own type: a text, true or false, or a list of texts. What has no value is left
+// out. A SECRET IS true WHERE THERE IS ONE. A choice's further values stand beside it
+// under its name and their own (`region.site`).
+type Values map[string]any
+
+// question is do's, before what it asks is added. within is how long it may take.
+func (a *Asker) question(ctx context.Context, do Do, within time.Duration) (Question, error) {
+	var with maphash.Hash
+	with.SetSeed(a.seed)
+	company, err := a.values(ctx, "", &with)
+	now := a.now().UTC()
+	until := now.Add(within)
+	if ends, bounded := ctx.Deadline(); bounded && ends.Before(until) {
+		until = ends.UTC()
+	}
+	return Question{Do: do, Now: now, Until: until, Module: Module{Name: a.Definition.Name, Version: a.Definition.Version},
+		Connection: a.Connection, Company: company, with: with.Sum64()}, err
+}
+
+// agent is what a question says of the agent with this handle.
+func (a *Asker) agent(ctx context.Context, handle string) (Agent, error) {
+	name, _, err := a.Stored(ctx, handle, "agent.name")
+	if err != nil {
+		return Agent{}, err
+	}
+	settings, err := a.values(ctx, handle, io.Discard)
+	called, _ := name.(string)
+	return Agent{Handle: handle, Name: called, Settings: settings}, err
+}
+
+// values are agent's, or the company's where none is named. whole is written each of
+// them as it is, a secret's own text too.
+func (a *Asker) values(ctx context.Context, agent string, whole io.Writer) (Values, error) {
+	party, half := &a.Definition.Company, "company."
+	if agent != "" {
+		if a.Definition.Agent == nil {
+			return Values{}, nil
+		}
+		party, half = &a.Definition.Agent.Party, "agent."
+	}
+	out := Values{}
+	put := func(name string, secret bool) error {
+		v, ok, err := a.Definition.Value(half+name, func(place string) (any, bool, error) { return a.Stored(ctx, agent, place) })
+		if err != nil || !ok || v == nil {
+			return err
+		}
+		fmt.Fprintf(whole, "%s=%#v\n", name, v)
+		if secret {
+			v = true
+		}
+		out[name] = v
+		return nil
+	}
+	for _, s := range party.Settings {
+		if err := put(s.Name, s.Kind == module.SettingSecret); err != nil {
+			return nil, fmt.Errorf("%s: %s: %w", a.Connection, half+s.Name, err)
+		}
+		for _, further := range s.Further() {
+			if err := put(s.Name+"."+further, false); err != nil {
+				return nil, fmt.Errorf("%s: %s: %w", a.Connection, half+s.Name, err)
+			}
+		}
+	}
+	for _, k := range party.Keeps {
+		if k.Issued != nil {
+			continue // fetched when a request needs it, and kept nowhere
+		}
+		if err := put(k.Name, k.Secret); err != nil {
+			return nil, fmt.Errorf("%s: %s: %w", a.Connection, half+k.Name, err)
+		}
+	}
+	return out, nil
+}
+
+// shortest is the fewest characters of a secret that is looked for in an answer. What a
+// vendor issues is far longer, and a shorter one would be found in half of all texts.
+const shortest = 8
+
+// known finds the company's secrets and these agents' in a text. One that is issued is
+// in none but the answer that brings it, which no program reads.
+func (a *Asker) known(ctx context.Context, agents []string) (*redact.Known, error) {
+	var values []string
+	add := func(agent, half string, party *module.Party) error {
+		var places []string
+		for _, s := range party.Settings {
+			if s.Kind == module.SettingSecret {
+				places = append(places, half+s.Name)
+			}
+		}
+		for _, k := range party.Keeps {
+			if k.Secret && k.Issued == nil {
+				places = append(places, half+k.Name)
+			}
+		}
+		for _, place := range places {
+			v, _, err := a.Stored(ctx, agent, place)
+			if err != nil {
+				return fmt.Errorf("%s: %s: %w", a.Connection, place, err)
+			}
+			if text, _ := v.(string); len(text) >= shortest {
+				values = append(values, text)
+			}
+		}
+		return nil
+	}
+	if err := add("", "company.", &a.Definition.Company); err != nil {
+		return nil, err
+	}
+	if of := a.Definition.Agent; of != nil {
+		for _, agent := range agents {
+			if err := add(agent, "agent.", &of.Party); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return redact.NewKnown(values, math.MaxInt), nil
+}
+
+// Refused is what a program answers where the vendor won't, or not before a person
+// does something about it.
+type Refused struct {
+	// Said is what is wrong, a sentence.
+	Said string `json:"said" untrusted:"fence"`
+
+	// Remedy is what to do about it, and URL where.
+	Remedy string `json:"remedy,omitempty" untrusted:"fence"`
+	URL    string `json:"url,omitempty" untrusted:"name"`
+}
+
+// The lengths a program's words are cut to: a sentence or two for a card, and an
+// address.
+const (
+	maxSaid    = 600
+	maxAddress = 1000
+)
+
+// Error makes r what a question comes to where nothing of it could be answered.
+func (r *Refused) Error() string { return r.Said }
+
+// judge makes r fit to be shown.
+func (r *Refused) judge() error {
+	r.Said, r.Remedy, r.URL = said(r.Said, maxSaid), said(r.Remedy, maxSaid), link(r.URL)
+	if r.Said == "" {
+		return errors.New("refuses without a word about why")
+	}
+	return nil
+}
+
+// said is a program's sentence as it may be shown: one line, without what nobody
+// sees, and at most this many characters.
+func said(s string, most int) string {
+	s = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if module.Unseen(r) {
+			return ' '
+		}
+		return r
+	}, s)), " ")
+	if runes := []rune(s); len(runes) > most {
+		return strings.TrimSpace(string(runes[:most-1])) + "…"
+	}
+	return s
+}
+
+// link is an address a program gave, and empty for one that a page would not open as
+// an ordinary link.
+func link(s string) string {
+	if !strings.HasPrefix(s, "https://") || len(s) > maxAddress || strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || module.Unseen(r) }) {
+		return ""
+	}
+	return s
+}

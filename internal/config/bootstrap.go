@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/envref"
@@ -69,6 +71,9 @@ type Bootstrap struct {
 
 	// Dictation is this node's voice dictation (dictation.go).
 	Dictation Dictation `yaml:"dictation,omitempty" json:"dictation,omitzero"`
+
+	// Modules is where this node looks for modules to offer (modulestore.go).
+	Modules NodeModules `yaml:"modules,omitempty" json:"modules,omitzero"`
 
 	// Operate is the operate grant (operate.go).
 	Operate Operate `yaml:"operate,omitempty" json:"operate,omitzero"`
@@ -319,6 +324,7 @@ func (b *Bootstrap) Validate() error {
 	p.wrap(b.Artifacts.validate(field("artifacts")))
 	p.wrap(b.Backup.validate(field("backup"), b.Store, b.Stream.TrackerRetention, b.Operate))
 	p.wrap(b.Dictation.validate(field("dictation")))
+	p.wrap(b.Modules.validate(field("modules")))
 	p.wrap(b.Operate.validate(field("operate")))
 	p.wrap(b.Operate.validateAgainst(field("operate"), b.API.Auth.Tokens, b.API.Auth.Founder))
 	p.wrap(b.PlatformMail.validate(field("platform_mail"), b.API.ExternalURL))
@@ -784,15 +790,23 @@ func carriesCredential(raw string) bool {
 // A SCHEME IS ONLY WHAT RFC 3986 CALLS ONE, not whatever precedes the first `://`:
 // keeping that prefix of `ops:pa://ss@node-b:6222` would quote `ops:pa`.
 func withoutUserinfo(raw string) string {
+	scheme, _, rest := cutUserinfo(raw)
+	return scheme + rest
+}
+
+// cutUserinfo is a fleet URL in its three parts: the scheme with its `://`, what it signs in with, and the
+// rest, the `@` between those two gone.
+func cutUserinfo(raw string) (scheme, userinfo, rest string) {
 	entry := strings.TrimSpace(raw)
 	at := strings.LastIndex(entry, "@")
 	if at < 0 {
-		return entry
+		return "", "", entry
 	}
-	if scheme := strings.Index(entry, "://"); scheme > 0 && scheme < at && isURLScheme(entry[:scheme]) {
-		return entry[:scheme+len("://")] + entry[at+1:]
+	if end := strings.Index(entry, "://"); end > 0 && end < at && isURLScheme(entry[:end]) {
+		end += len("://")
+		return entry[:end], entry[end:at], entry[at+1:]
 	}
-	return entry[at+1:]
+	return "", entry[:at], entry[at+1:]
 }
 
 // isURLScheme reports whether s is a URL scheme as RFC 3986 §3.1 spells one:
@@ -947,7 +961,7 @@ type Node struct {
 	// Subtracting a role subtracts it from THIS node, never the company: a fleet
 	// with no workers node runs no scheduler or retention sweep. No single node's
 	// config shows that, so the engine checks live node presence at runtime.
-	Roles []string `yaml:"roles,omitempty" json:"roles,omitempty" desc:"What this node does: data, gitlet, ingress, seats, workers. Omit for all five. A node without data keeps no durable state and needs store.scratch; it joins an embedded fleet as a leaf, through stream.leaf.urls, and runs neither ingress nor workers. gitlet needs ingress."`
+	Roles []string `yaml:"roles,omitempty" json:"roles,omitempty" js:"enum=data|gitlet|ingress|seats|workers" desc:"What this node does: data, gitlet, ingress, seats, workers. Omit for all five. A node without data keeps no durable state and needs store.scratch; it joins an embedded fleet as a leaf, through stream.leaf.urls, and runs neither ingress nor workers. gitlet needs ingress."`
 
 	// Labels are free-form facts about where this process runs (zone: eu),
 	// matched exactly by a seat's role.placement selector.
@@ -971,6 +985,11 @@ type Node struct {
 
 	// Boxes is the most of this node's machine its agents' runs are given at once.
 	Boxes NodeBoxes `yaml:"boxes,omitempty" json:"boxes,omitzero" desc:"The most cores and memory the agents' runs in this node's direct and container boxes are given at once, for a machine that runs something else too. Omit it to give them what the engine leaves."`
+
+	// ManagedBy names the tool that writes this file, for the engine to leave the file to it: a change made here
+	// would be written over, and whoever asks for one is told to make it there. IT KEEPS NOBODY OUT, being
+	// what whoever may edit the file says of it.
+	ManagedBy string `yaml:"managed_by,omitempty" json:"managed_by,omitempty" js:"maxlen=64" desc:"The tool that writes this file, such as ansible, where one does. The engine then changes nothing in the file, since the tool would write over it, and says to make the change there. At most 64 characters, all of them printable."`
 }
 
 // nodeRoleNames is the vocabulary for the error message and the schema,
@@ -983,6 +1002,11 @@ var nodeRoleNames = []string{
 	string(placement.RoleWorkers),
 }
 
+// maxManagedBy bounds [Node.ManagedBy], a name in a sentence, in characters. Its js tag says the number again.
+const maxManagedBy = 64
+
+func unprintable(r rune) bool { return !unicode.IsPrint(r) }
+
 func (n *Node) validate(path Path) error {
 	var p problems
 
@@ -991,8 +1015,8 @@ func (n *Node) validate(path Path) error {
 	if n.MaxConcurrent < 0 {
 		p.add(at(path, "max_concurrent"), ErrOutOfRange,
 			"must be 0 (the engine default) or a positive number of turns, "+
-				"got %d: there is no \"unbounded\"; write a large number for "+
-				"effectively no limit", n.MaxConcurrent)
+				"got %d: there is no \"unbounded\", since the node keeps "+
+				"memory for each turn", n.MaxConcurrent)
 	}
 
 	p.wrap(n.Boxes.validate(at(path, "boxes")))
@@ -1019,6 +1043,11 @@ func (n *Node) validate(path Path) error {
 	if _, err := placement.ParseRoles(n.Roles); err != nil {
 		p.add(at(path, "roles"), ErrUnknownValue, "%s (want %s)",
 			err, words.Or(nodeRoleNames))
+	}
+
+	if utf8.RuneCountInString(n.ManagedBy) > maxManagedBy || strings.ContainsFunc(n.ManagedBy, unprintable) {
+		p.add(at(path, "managed_by"), ErrUnknownValue, "%q is a tool's name: at most %d characters, all of them "+
+			"printable, as it is said to whoever asks for a change of this file", n.ManagedBy, maxManagedBy)
 	}
 
 	// THE KEY GRAMMAR IS THE PLACEMENT VOCABULARY'S: a key accepted here and
@@ -1496,9 +1525,10 @@ type TrackerRetention struct {
 	SnapshotIntervalRaw string `yaml:"snapshot_interval,omitempty" json:"snapshot_interval,omitempty" desc:"How stale a node's newest snapshot may be before it takes another (default 24h, 1h..7d)."`
 
 	// RejoinWindow is the operator's budget for a node to become a complete
-	// replica, what a join is measured against. A SETTING because it is a property
-	// of the operator's disks and network, which differ more than twice over.
-	RejoinWindowRaw string `yaml:"rejoin_window,omitempty" json:"rejoin_window,omitempty" desc:"Budget for a node to become a complete replica (default 30m, 5m..24h)."`
+	// replica, what a join is measured against, and past which one that is still
+	// starting raises an alarm. A SETTING because it is a property of the
+	// operator's disks and network, which differ more than twice over.
+	RejoinWindowRaw string `yaml:"rejoin_window,omitempty" json:"rejoin_window,omitempty" desc:"Budget for a node to become a complete replica (default 30m, 5m..24h). The alarm node_failing names a node that takes longer to start."`
 }
 
 // BackupFloor is whose word the trim takes for what is backed up.

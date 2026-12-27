@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
@@ -56,6 +57,10 @@ type Company struct {
 	// configured separately under MCPServers; the two are deliberately
 	// different blocks because they are different directions.
 	Integrations Integrations `yaml:"integrations,omitempty" json:"integrations"`
+
+	// Modules are the integrations the company installed, each under the name
+	// it is connected by. See [Module].
+	Modules map[string]Module `yaml:"modules,omitempty" json:"modules,omitempty" desc:"Integrations the company installed beside the engine's own, each under the name it is connected by (small letters, digits, single underscores)."`
 
 	// Tracker is which work tracker this company runs.
 	Tracker Tracker `yaml:"tracker,omitempty" json:"tracker,omitempty"`
@@ -190,6 +195,10 @@ type Company struct {
 	// engine's migration onto per-seat access, one integration at a time;
 	// the access pass for an integration not listed acts on no seat.
 	SeatAccessMigrated []string `yaml:"seat_access_migrated,omitempty" json:"seat_access_migrated,omitempty" desc:"Integrations whose agent seats state their access per seat. Written by the engine's migration."`
+
+	// attached are the definitions [Company.AttachModules] read. No part of
+	// the document: each process reads its own.
+	attached map[string]attachedModule
 }
 
 // coalesceWindowMax bounds the inbox linger. See the field's own comment:
@@ -331,11 +340,11 @@ func (c *Company) validateAdmission(o *org.Organization) error {
 		c.validateLLMKeys(), c.validateLLMFleets(), c.validateLLMCredentials(), c.validateLLMModels(), c.validateSetupFileHomes(),
 		c.validateWorkflowCaps(),
 		c.validateBrowserSeats(),
-		c.validateRunOptionalKeys(), c.validateReservedSandboxEnv(), c.validateUnitRooms(),
+		c.validateRunOptionalKeys(), c.validateReservedSandboxEnv(), c.validateBoxEnvNames(), c.validateUnitRooms(),
 		c.validateFileRules(), c.validateMCPNames(), c.validateAssistant(), c.validateAdvisor(), c.validateSeatAccess(),
 		c.validateMCPRegistry(), c.validateMCPAccess(o), c.validateMCPRequiredKeys(o), c.validateBoxToolLevels(),
 		c.validateMCPLimits(o), c.Code.validateAdmission(field("code")), c.validateSSHApprovers(),
-		c.validateDelegatedDecisions(o), c.validateGrowth(), c.validatePublicHosts())
+		c.validateDelegatedDecisions(o), c.validateGrowth(), c.validatePublicHosts(), c.validateModuleNames(), c.validateConnections(o))
 }
 
 // validateUnitIDs requires an id on every authored unit, at any depth. See
@@ -516,10 +525,10 @@ func (c *Company) validateRunnable(o *org.Organization) error {
 	p.wrap(c.Artifacts.validate(field("artifacts")))
 	p.wrap(c.Diagnostics.Insights.validate(field("diagnostics.insights")))
 
-	// A SEAT MAY NOT BE CALLED WHAT "NOBODY" IS CALLED. Datadog's fallback
-	// takes a seat handle or DatadogIgnore, so a seat of that name would be
-	// silenced by its own name; only here is it caught, as the parser sees the
-	// two as one string.
+	// A SEAT MAY NOT BE CALLED WHAT "NOBODY" IS CALLED. An integration's setting
+	// takes a seat handle or module.NoAgent, so a seat of that name would be
+	// silenced by its own name; only here is it caught, as whoever reads the
+	// setting sees the two as one string.
 	//
 	// AND THE FALLBACK MUST NAME SOMEBODY WHO CAN BE WOKEN. `route_to` is the
 	// only routing floor, and it fails silently on a handle no seat has (one
@@ -536,12 +545,12 @@ func (c *Company) validateRunnable(o *org.Organization) error {
 	routed := false
 	for role, path := range c.EachRole() {
 		seat := role.Seat()
-		if seat.Handle() == DatadogIgnore {
+		if seat.Handle() == module.NoAgent {
 			p.add(at(path, "handle"), ErrUnknownValue,
-				"a seat cannot be called %q: it is what integrations.datadog.route_to "+
-					"means by nobody, so a seat of that name would be silenced by "+
+				"a seat cannot be called %q: it is what an integration's settings "+
+					"mean by nobody, so a seat of that name would be silenced by "+
 					"its own handle. %q derives that handle from its name",
-				DatadogIgnore, role.Name)
+				module.NoAgent, role.Name)
 		}
 		if !seat.IsAgent() {
 			continue
@@ -616,6 +625,7 @@ func (c *Company) validateRunnable(o *org.Organization) error {
 	p.wrap(c.TurnEngine.validate(field("turn_engine")))
 	p.wrap(c.Scheduling.validate(field("scheduling")))
 	p.wrap(c.Integrations.validate(field("integrations")))
+	p.wrap(c.validateModules())
 	p.wrap(c.validateKnowledgeBackend())
 	p.wrap(c.Code.validate(field("code"), o))
 	p.wrap(c.validateChat())

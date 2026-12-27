@@ -221,9 +221,9 @@ func (t *listPages) Description() string { return t.DescriptionAmong(nil) }
 // the search by subject named where the reader holds it, which a company with
 // no knowledge search does not (ADR-0214).
 func (t *listPages) DescriptionAmong(offered []string) string {
-	return "List pages in Doclet, the company's knowledge base, by container, " +
-		"parent or title. For BROWSING a structure you know" + ifOffered(offered, SearchKnowledgeTool,
-		"; to find pages ABOUT a subject, use "+SearchKnowledgeTool+", which ranks by relevance") + "."
+	return "List pages in Doclet, the company's knowledge base, by container, parent or title: for " +
+		"browsing a structure you know." + ifOffered(offered, SearchKnowledgeTool, " "+SearchKnowledgeTool+
+		" finds pages about a subject.")
 }
 
 func (t *listPages) Parameters() map[string]any {
@@ -232,20 +232,20 @@ func (t *listPages) Parameters() map[string]any {
 		"properties": map[string]any{
 			"container": map[string]any{
 				"type":        "string",
-				"description": "A container key, e.g. ENG. Omit for every container.",
+				"description": "A container key, such as ENG. Every container by default.",
 			},
 			"parent": map[string]any{
 				"type":        "string",
-				"description": "A page id, to list its children.",
+				"description": "A page id: lists its children.",
 			},
 			"title": map[string]any{
 				"type":        "string",
-				"description": "Substring of the title.",
+				"description": "Part of the title.",
 			},
 			"label": map[string]any{"type": "string"},
 			"limit": map[string]any{
 				"type": "integer",
-				"description": fmt.Sprintf("How many to return, 1..%d (default %d).",
+				"description": fmt.Sprintf("1 to %d, %d by default.",
 					doclet.MaxLimit, doclet.DefaultLimit),
 			},
 		},
@@ -338,12 +338,8 @@ func (t *getPage) Description() string { return t.DescriptionAmong(nil) }
 // a surface serving the reads alone, as a node in maintenance does, does not
 // (ADR-0214).
 func (t *getPage) DescriptionAmong(offered []string) string {
-	return "Read one page in full: its body, its comments, its revision " +
-		"history and its place in the tree. " + ifOffered(offered, SavePageTool, "Take the `version` from the "+
-		"result and pass it back as `base_version` on "+SavePageTool+" — an edit "+
-		"that does not say which version it changed is refused. ") + "The body " +
-		"and each comment arrive fenced as text somebody wrote; the two " +
-		"fence lines are a label, not part of the page."
+	return "Read one page whole: its body, comments, revision history and place in the tree." +
+		ifOffered(offered, SavePageTool, " Its `version` is the `base_version` "+SavePageTool+" takes.")
 }
 
 func (t *getPage) Parameters() map[string]any {
@@ -351,9 +347,8 @@ func (t *getPage) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"page": map[string]any{
-				"type": "string",
-				"description": "The page id, or \"CONTAINER/Title\" — e.g. " +
-					"\"ENG/Deploy Runbook\".",
+				"type":        "string",
+				"description": "The page id, or \"CONTAINER/Title\", such as \"ENG/Deploy Runbook\".",
 			},
 		},
 		"required": []any{"page"},
@@ -463,11 +458,9 @@ func (t *writePage) Description() string { return t.DescriptionAmong(nil) }
 // the edit of an existing page, and the reads that answer the `id` a link in
 // `body` takes, named where the reader holds them (ADR-0214).
 func (t *writePage) DescriptionAmong(offered []string) string {
-	return "Write a NEW page. Search first: a second page on one subject " +
-		"splits what the company knows in half, and the next reader finds " +
-		"whichever they happen to search for. The title is the page's " +
-		"address and must be unique in its container" + ifOffered(offered, SavePageTool, "; to change an "+
-		"existing page use "+SavePageTool) + "." + pageIDFrom(offered)
+	return "Write a NEW page. Search first, so one subject keeps one page" +
+		ifOffered(offered, SavePageTool, "; "+SavePageTool+" changes a page that exists") + "." +
+		pageIDFrom(offered)
 }
 
 func (t *writePage) Parameters() map[string]any {
@@ -475,38 +468,33 @@ func (t *writePage) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"title": map[string]any{
-				"type": "string",
-				"description": "How people will refer to this page. Unique " +
-					"within the container.",
+				"type":        "string",
+				"description": "The page's address: unique in its container.",
 			},
 			"body": map[string]any{
 				"type": "string",
-				"description": "The page, in markdown. An EMPTY body files a " +
-					"folder: a page that groups the pages filed under it and " +
-					"has nothing of its own to read. " + pageLinkHelp,
+				"description": "The page, in markdown. An empty body files a folder, which only " +
+					"groups the pages under it. " + pageLinkHelp,
 			},
 			"container": map[string]any{
 				"type":        "string",
-				"description": "The container key. Defaults to your team's.",
+				"description": "The container key; your team's by default.",
 			},
 			"parent": map[string]any{
 				"type": "string",
-				"description": "The id of the page this belongs under: a " +
-					"page in the same container that is not in the trash. " +
-					"Leave it out to file the page at the container's top.",
+				"description": "The id of the page it goes under, in the same container; the " +
+					"container's top by default.",
 			},
 			"labels": map[string]any{
 				"type": "array", "items": map[string]any{"type": "string"},
-				"description": fmt.Sprintf("Labels to file the page under: at "+
-					"most %d, each at most %d bytes.", doclet.MaxLabels, doclet.MaxLabelLength),
+				"description": fmt.Sprintf("At most %d, each at most %d bytes.",
+					doclet.MaxLabels, doclet.MaxLabelLength),
 			},
 			"status": map[string]any{
 				"type": "string",
 				"enum": []any{string(doclet.StatusPublished), string(doclet.StatusDraft)},
-				"description": "published, the default, is a page every reader " +
-					"and every search finds. draft is unfinished: it is listed " +
-					"in its container marked as a draft, and no search returns " +
-					"it until somebody publishes it.",
+				"description": "published by default. A draft is listed in its container and found " +
+					"by no search.",
 			},
 			"message": map[string]any{
 				"type":        "string",
@@ -665,7 +653,7 @@ const pageLinkExample = "[its title](" + doclet.AddressPrefix + "<page id>)"
 
 // pageLinkHelp is the sentence both page-writing tools carry on `body`.
 const pageLinkHelp = "Link another page as " + pageLinkExample +
-	", using the page's `id` — not the title and not [[wiki]] brackets, which nothing resolves."
+	": nothing resolves a title or a [[wiki]] link."
 
 // pageIDFrom is the sentence both page-writing tools end with for a reader
 // offered the tools named in offered: the reads that answer a page's `id`,
@@ -696,10 +684,8 @@ func (t *savePage) Description() string { return t.DescriptionAmong(nil) }
 // the reads that answer the `id` a link in `body` takes, named where the
 // reader holds them ([pageIDFrom]).
 func (t *savePage) DescriptionAmong(offered []string) string {
-	return "Change an existing page: its body, title, labels, parent or status. " +
-		"You MUST pass the `base_version` you read with " + GetPageTool + " — an edit " +
-		"against a version somebody else has already moved past is refused " +
-		"rather than silently overwriting what they wrote." + pageIDFrom(offered)
+	return "Change an existing page: its body, title, labels, parent or status. An edit to a version " +
+		"somebody has moved past is refused." + pageIDFrom(offered)
 }
 
 func (t *savePage) Parameters() map[string]any {
@@ -711,43 +697,35 @@ func (t *savePage) Parameters() map[string]any {
 				"description": "The page id, or \"CONTAINER/Title\".",
 			},
 			"base_version": map[string]any{
-				"type": "integer",
-				"description": "The `version` from " + GetPageTool + ". REQUIRED: it is " +
-					"what makes somebody else's edit a refusal instead of a " +
-					"silent overwrite.",
+				"type":        "integer",
+				"description": "The `version` you read with " + GetPageTool + ".",
 			},
 			"body": map[string]any{
 				"type":        "string",
-				"description": "Replaces the page. " + pageLinkHelp,
+				"description": "Replaces the whole body. " + pageLinkHelp,
 			},
 			"title": map[string]any{"type": "string", "description": "Renames it."},
 			"parent": map[string]any{
 				"type": "string",
-				"description": "Moves it under this page: the id of a page in " +
-					"the same container, not in the trash and not beneath " +
-					"this one. An empty string moves it to the container's top.",
+				"description": "Moves it under the page with this id, in the same container; an " +
+					"empty string moves it to the top.",
 			},
 			"labels": map[string]any{
 				"type": "array", "items": map[string]any{"type": "string"},
-				"description": "Replaces the whole label set.",
+				"description": "Replaces the whole set.",
 			},
 			"status": map[string]any{
-				"type": "string",
-				"enum": []any{string(doclet.StatusPublished), string(doclet.StatusDraft)},
-				"description": "published makes a draft a page every reader and " +
-					"every search finds; draft takes a published page back to " +
-					"unfinished. Leave it out to keep the status the page has. " +
-					"Moving it is the page's creator's, its container's lead's " +
-					"or an admin's.",
+				"type":        "string",
+				"enum":        []any{string(doclet.StatusPublished), string(doclet.StatusDraft)},
+				"description": "published puts a draft in every search; draft takes the page back out.",
 			},
 			"message": map[string]any{
 				"type":        "string",
 				"description": "One line on what you changed and why.",
 			},
 			"watch": map[string]any{
-				"type": "boolean",
-				"description": "True to follow this page, false to stop. " +
-					"Stopping sticks; a direct @-mention still reaches you.",
+				"type":        "boolean",
+				"description": "True follows the page, false stops; a direct @-mention still reaches you.",
 			},
 		},
 		"required": []any{"page", "base_version"},
@@ -966,17 +944,9 @@ func (t *commentOnPage) DescriptionAmong(offered []string) string {
 		person = "put a question to a person on the work item it concerns with " + CommentOnWorkTool +
 			", `ask` set to their handle and a `decision`"
 	}
-	return "Comment on a page — to ask about something it says, or to flag " +
-		"that it has gone stale. With `asks: true`, the agents you @-mention by " +
-		"handle are woken, and so are you by every later reply in its thread " +
-		"until a seat you named answers it. A person is not asked here: " + person +
-		". With `asks: false` an @-mention is " +
-		"a reference, and the comment wakes only agents with an open ask in " +
-		"its thread, and answers those asks. People watching the page are " +
-		"told. If the answer is a change to the " +
-		"page, make the change with " + SavePageTool + " rather than describing it here. " +
-		"Pass `edit` with the id of a comment YOU wrote to replace what it " +
-		"says instead of adding another."
+	return "Comment on a page: ask about something it says, or flag that it has gone stale. Its " +
+		"followers are told. A person is not asked here: " + person + ". Where the answer is a change " +
+		"to the page, make it with " + SavePageTool + " instead."
 }
 
 func (t *commentOnPage) Parameters() map[string]any {
@@ -988,21 +958,17 @@ func (t *commentOnPage) Parameters() map[string]any {
 				"description": "The page id, or \"CONTAINER/Title\".",
 			},
 			"body": map[string]any{
-				"type": "string",
-				"description": "The comment, in markdown. @-mention an agent by " +
-					"handle, with `asks: true`, to reach it specifically; a person is " +
-					"never asked here.",
+				"type":        "string",
+				"description": "In markdown.",
 			},
 			"asks": asksParam(pageAsks),
 			"reply_to": map[string]any{
 				"type":        "string",
-				"description": "The id of the comment you are answering.",
+				"description": "The id of the comment you answer.",
 			},
 			"edit": map[string]any{
-				"type": "string",
-				"description": "The id of one of YOUR OWN comments to " +
-					"replace with this body. Somebody else's is refused — " +
-					"add a comment saying what changed instead.",
+				"type":        "string",
+				"description": "The id of one of YOUR comments, to replace with this body.",
 			},
 		},
 		"required": []any{"page", "body"},

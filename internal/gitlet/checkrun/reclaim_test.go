@@ -3,6 +3,7 @@ package checkrun_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -340,6 +341,31 @@ func TestAKillTheRuntimeRefusesIsNoReclaimAndIsTriedAgain(t *testing.T) {
 
 	refusing.Store(false)
 	f.reclaimedOnce(r, &w, logged, box)
+}
+
+// A BOX WHOSE KILL ENDED IT AND LEFT FILES IS RECLAIMED: its record is gone with
+// what was deleted, so no walk would find it to try again, and none says that one
+// will.
+//
+// Mutation: settle the reclaim by the kill's bare answer, and it is logged failed,
+// red.
+func TestABoxWhoseKillLeftFilesIsReclaimed(t *testing.T) {
+	t.Parallel()
+	f := newFleet(t)
+	f.container.KillFunc = func(context.Context, string) error {
+		return fmt.Errorf("%w: permission denied", sandbox.ErrBoxFilesLeft)
+	}
+	swept := f.queue(oidOf("1"), def("unit", time.Minute))
+	box := f.leftBox(f.recordOf(swept))
+	f.claim(swept, "git-a", gitlet.PlacementContainer, box.ID(), time.Now().UTC())
+	f.lose(swept)
+	o := f.options("git-a", 1, &order{nodes: []string{"git-a"}})
+	logged := logging(&o)
+	f.runner(o)
+	awaitLog(t, logged, "code_check_box_reclaimed")
+	if n := logged.count("code_check_box_reclaim_failed"); n != 0 {
+		t.Errorf("a box that ended with files left was logged as a failed reclaim %d times", n)
+	}
 }
 
 // A BOX ITS RUN COULD NOT CLOSE IS RECLAIMED ONCE ITS ATTEMPT HAS ENDED: a

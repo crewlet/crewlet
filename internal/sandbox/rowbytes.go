@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -71,7 +72,7 @@ const (
 	// The conversation's read ([PendingRun.Base]) is at [ConversationBaseMaxBytes].
 	ExtraRowBytes = 256<<10 - wakeRowBytes - wroteRowBytes - parkedRowBytes - mediaRowBytes -
 		browserHoldRowBytes - memoryRowBytes - holdRowBytes - homeLeftRowBytes - meetsRowBytes - frameStopRowBytes -
-		stepsRowBytes - passesRowBytes
+		stepsRowBytes - passesRowBytes - keeperRowBytes
 
 	// stepsRowBytes is the figure of the round's failed and repeated steps
 	// ([PendingRun.RoundSteps]), moved out of the room a later build adds keys
@@ -110,6 +111,12 @@ const (
 	// bytes at most with the fields' names (TestTheWholeRowFitsItsBudget
 	// weighs it).
 	frameStopRowBytes = 1 << 10
+
+	// keeperRowBytes is the figure of who keeps the box and where it is kept
+	// ([PendingRun.BoxKeeper], [PendingRun.BoxKeptOn]), moved out of the room a
+	// later build adds keys in: two node names, an incarnation at its bound and a
+	// store stamp (TestTheWholeRowFitsItsBudget weighs them).
+	keeperRowBytes = 1 << 10
 
 	// holdRowBytes is the figure of the job's hold ([PendingRun.Hold]), moved
 	// out of the room a later build adds keys in: three lists of [MaxHeldWork]
@@ -536,10 +543,21 @@ func RowReadBudget(store PendingStore, reason time.Duration) time.Duration {
 	return reason + store.RowReadCrossing()
 }
 
+// LossBudget is [RowBudget] for the verdict that a job was lost
+// ([PendingStore.MarkLost]), which rests on a read of the result kept beside the
+// row as well.
+func LossBudget(store PendingStore, reason time.Duration) time.Duration {
+	return RowBudget(store, reason) + store.RowReadCrossing()
+}
+
 // ErrStateTooLarge is a parked turn's state past its share of the row
 // ([ExecuteStateBytes]), refused by [PendingStore.MarkSuspended] rather than by
 // the store: a row that big would refuse every write after it.
 var ErrStateTooLarge = errors.New("sandbox: the parked turn's state is past its share of the run's row")
+
+// ErrRunUnencodable is a change of a run whose record cannot be written as JSON.
+// The same change fails the same way each time, so it is never the store's silence.
+var ErrRunUnencodable = errors.New("sandbox: the run's record cannot be written as JSON")
 
 // ErrAnswerTooLarge is a reply past its share of the row ([MaxAnswerBytes]) as
 // the answer it would be recorded as — its seal and its deliveries — or as the
@@ -1021,9 +1039,50 @@ func tallyBytes(ids []ElidedCall) int {
 	return n
 }
 
-// entryBytes is what one identity weighs in the log.
+// entryBytes is what one identity weighs in the log: the length of its
+// encoding, COUNTED rather than encoded, since a fold weighs the whole tally for
+// every call the log drops. What an identity this build wrote never holds is
+// weighed by encoding it: a key it does not know, an instant JSON refuses or one
+// outside UTC. TestAnIdentityWeighsWhatItsEncodingDoes holds the two together.
 func entryBytes(e ElidedCall) int {
-	raw, err := json.Marshal(e)
+	if year := e.Written.Year(); len(e.Extra) > 0 || e.Written.Location() != time.UTC || year < 0 || year > 9999 {
+		return encodedBytes(e)
+	}
+	var buf [len(time.RFC3339Nano)]byte
+	digits := func(n int) int { return len(strconv.AppendInt(buf[:0], int64(n), 10)) }
+	n := len(`{"calls":}`) + digits(e.Calls)
+	if e.Name != "" {
+		n += len(`"name":,`) + quotedBytes(e.Name)
+	}
+	if e.Digest != "" {
+		n += len(`"digest":,`) + quotedBytes(e.Digest)
+	}
+	if e.Failed != 0 {
+		n += len(`"failed":,`) + digits(e.Failed)
+	}
+	if !e.Written.IsZero() {
+		n += len(`"written":"",`) + len(e.Written.AppendFormat(buf[:0], time.RFC3339Nano))
+	}
+	if e.WrittenClock != "" {
+		n += len(`"written_clock":,`) + quotedBytes(e.WrittenClock)
+	}
+	return n
+}
+
+// quotedBytes is what text weighs as a JSON string: its bytes and two quotes,
+// or its encoding where it holds a byte JSON may write as more than one.
+func quotedBytes(text string) int {
+	for i := range len(text) {
+		if c := text[i]; c < ' ' || c > '~' || c == '"' || c == '\\' || c == '<' || c == '>' || c == '&' {
+			return encodedBytes(text)
+		}
+	}
+	return len(text) + 2
+}
+
+// encodedBytes is the length of v's encoding, none where it has none.
+func encodedBytes(v any) int {
+	raw, err := json.Marshal(v)
 	if err != nil {
 		return 0
 	}

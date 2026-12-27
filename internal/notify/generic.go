@@ -99,8 +99,7 @@ func (Generic) Build(n Inbound, _ Parties) string {
 // stay silent buys a corrective round and nothing else. What a seat does when
 // it declines a direct ask is the executor's contract, stated once there.
 const evaluationBlock = `
-## Evaluate Before Acting
-Act only if this asks something of you — read the verb, not just whether your name appears — or changes work you have in hand. Otherwise stay silent.
+Act only if this asks something of you, or changes work you have in hand. Otherwise stay silent.
 `
 
 // EvaluationBlock is that guidance, for a third-party app's prompt that

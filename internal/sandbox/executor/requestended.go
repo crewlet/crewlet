@@ -22,6 +22,11 @@ import (
 // answer when the run ended. No decoder is handed it ([recordMarks.take]).
 const unansweredMark = `{"type":"crewlet.request_unanswered"}`
 
+// noneSentMark is the line that says the run's own plugin was loaded in its harness
+// and saw no turn begin and no model request sent, for a harness whose stream ends
+// alike where it refused the session and where its provider refused the request.
+const noneSentMark = `{"type":"crewlet.no_request_sent"}`
+
 // A REPLY ITS HARNESS DROPS FOR A NEWER MESSAGE, a note steered into the run or
 // a sub-agent's mail, is the same as the run goes on: Kimi Code breaks the
 // request off, and Codex does, or waits a whole reply out and throws it away, and

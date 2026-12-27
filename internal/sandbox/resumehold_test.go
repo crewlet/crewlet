@@ -483,10 +483,7 @@ func TestAReadBackJobsBoxSleepsUntilItIsCollectedAgain(t *testing.T) {
 			rig.coordinator.countRun("swe", StatusRunning)
 			rig.runner.Finish(Result{Success: true, Text: "fixed the flake"})
 			rig.resumer.failWith(errors.New("the model provider did not answer"))
-			payload, ev := rig.completion("t1")
-			if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err == nil {
-				t.Fatal("the premise: the resume failed and handed its claim back")
-			}
+			spentByAFailedResume(t, rig.deliver(t))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -30,18 +30,13 @@ func decisionSchema() map[string]any {
 	properties := choiceProperties()
 	properties["question"] = map[string]any{
 		"type": "string",
-		"description": fmt.Sprintf("What is being decided, in one "+
-			"sentence of at most %d bytes. The context goes in `body`.",
+		"description": fmt.Sprintf("One sentence, at most %d bytes; the context goes in `body`.",
 			decision.MaxQuestion),
 	}
 	properties["inform"] = map[string]any{
 		"type": "object",
-		"description": "The chat channel you will report the outcome in " +
-			"once it is decided: a surface you can post on — `chat` is " +
-			"the company's own — and a channel a team in the org chart " +
-			"declares. The person answering is told you will post it " +
-			"there, and your turn woken by their answer is not finished " +
-			"until you have.",
+		"description": "A chat channel a team declares, where you will post the outcome. You owe " +
+			"that post once it is decided.",
 		"properties": map[string]any{
 			"surface": map[string]any{
 				"type": "string",
@@ -53,12 +48,8 @@ func decisionSchema() map[string]any {
 	}
 	return map[string]any{
 		"type": "object",
-		"description": "The question as a choice: the options, the one you " +
-			"recommend and why, and what you looked at. Only with `ask`, and " +
-			"REQUIRED of an agent whose `ask` names a person: every question an " +
-			"agent puts to a person offers options they answer with one press, " +
-			"and they can still answer in their own words. The person answers " +
-			"by naming an option in `choice`, and you are woken with their choice.",
+		"description": "The question as options to pick from, with `ask`. Required when an agent " +
+			"asks a person.",
 		"properties": properties,
 		// Not `recommended`: a person asking may have no view, and the
 		// validator requires an agent's.
@@ -75,20 +66,16 @@ func choiceProperties() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"id": map[string]any{
-				"type": "string",
-				"description": "A short slug the answer names in `choice`: 1 " +
-					"to 32 of a-z, 0-9, `_` and `-`.",
+				"type":        "string",
+				"description": "1 to 32 of a-z, 0-9, `_` and `-`.",
 			},
 			"label": map[string]any{
-				"type": "string",
-				"description": fmt.Sprintf("The option as a button would "+
-					"say it, at most %d bytes.", decision.MaxOptionLabel),
+				"type":        "string",
+				"description": fmt.Sprintf("As a button says it, at most %d bytes.", decision.MaxOptionLabel),
 			},
 			"detail": map[string]any{
-				"type": "string",
-				"description": fmt.Sprintf("What choosing it means — its "+
-					"cost, its risk, what happens next. At most %d bytes.",
-					decision.MaxOptionDetail),
+				"type":        "string",
+				"description": fmt.Sprintf("Its cost, its risk, what happens next; at most %d bytes.", decision.MaxOptionDetail),
 			},
 		},
 		"required": []any{"id", "label"},
@@ -106,16 +93,13 @@ func choiceProperties() map[string]any {
 			},
 			"ref": map[string]any{
 				"type": "string",
-				"description": "A work item, a page's id or CONTAINER/Title, " +
-					"a turn, run or artifact id, or an https:// URL (an artifact's " +
-					"`url` from a tool's answer is read as the artifact). For a work item: " +
-					itemRef,
+				"description": "A page's id or CONTAINER/Title, a turn, run or artifact id, an https:// URL, or a work item. " +
+					"For a work item: " + itemRef,
 			},
 			"label": map[string]any{
 				"type": "string",
-				"description": "What it is, as a link would say it. A work " +
-					"item's link says its key first, so its label is what " +
-					"follows the key (\"sitemap fix\", not \"GP-20 sitemap fix\").",
+				"description": "The link's words. A work item's key is shown before them, so " +
+					"leave it out.",
 			},
 		},
 		"required": []any{"kind", "ref"},
@@ -123,35 +107,28 @@ func choiceProperties() map[string]any {
 	return map[string]any{
 		"options": map[string]any{
 			"type": "array",
-			"description": fmt.Sprintf("%d to %d concrete answers the person "+
-				"can give with one press. For a question you would ask in "+
-				"words, offer the answers you expect; \"Something else\" is "+
-				"always theirs to answer in words.", decision.MinOptions,
-				decision.MaxOptions),
+			"description": fmt.Sprintf("%d to %d. They can always answer in words, so offer no \"other\".",
+				decision.MinOptions, decision.MaxOptions),
 			"items": option,
 		},
 		"recommended": map[string]any{
-			"type": "string",
-			"description": "The id of the option you would choose. Required of an " +
-				"agent: the person sees it marked Recommended and accepts it with " +
-				"one press.",
+			"type":        "string",
+			"description": "An option's id. Required of an agent.",
 		},
 		"rationale": map[string]any{
-			"type": "string",
-			"description": fmt.Sprintf("Why you recommend it, in a sentence "+
-				"or two, at most %d bytes. Required of an agent.", decision.MaxRationale),
+			"type":        "string",
+			"description": fmt.Sprintf("Why you recommend it, at most %d bytes. Required of an agent.", decision.MaxRationale),
 		},
 		"evidence": map[string]any{
-			"type": "array",
-			"description": fmt.Sprintf("What you looked at, at most %d. A "+
-				"work item or page must exist.", decision.MaxEvidence),
-			"items": evidence,
+			"type":        "array",
+			"description": fmt.Sprintf("What you looked at, at most %d.", decision.MaxEvidence),
+			"items":       evidence,
 		},
 		"role": map[string]any{
 			"type": "string",
 			"enum": []any{string(decision.RoleApprover), string(decision.RoleContributor)},
-			"description": "`approver` when their answer IS the decision; " +
-				"`contributor` when it is an input to one somebody else makes.",
+			"description": "`approver` when their answer is the decision, `contributor` when it " +
+				"is an input to one.",
 		},
 	}
 }

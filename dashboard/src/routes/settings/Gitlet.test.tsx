@@ -61,6 +61,7 @@ const fleet = (nodes: FleetNode[]): FleetAnswer =>
     duties: [],
     unplaceable: [],
     unmanned_roles: [],
+    away: [],
     this_node: "a",
     target_epoch: 1,
   }) as FleetAnswer;

@@ -16,10 +16,12 @@ import type {
   AtlasHealth,
   AtlasKind,
   AtlasLane,
+  AtlasRead,
   AtlasRelation,
   AtlasSignalKind,
   AtlasSourceKind,
   AtlasState,
+  AtlasSummary,
   AtlasUseChannel,
   AtlasVendor,
   AtlasWord,
@@ -179,6 +181,23 @@ export const VENDORS: Readonly<Record<AtlasVendor, { name: string; mark?: MarkVe
   xai: { name: "xAI" },
   other: { name: "Other" },
 };
+
+/** A vendor as an answer names it: one the engine knows, or an installed module's word. */
+export type VendorWord = NonNullable<AtlasSummary["vendor"]>;
+
+/**
+ * A vendor's name and mark. One the kit does not know is an installed module's:
+ * called by its title in the answer that names it, and by its own word where that
+ * answer has none, as after the module is gone.
+ */
+export function vendorFace(
+  vendor: string,
+  titles?: AtlasRead["vendor_titles"],
+): { name: string; mark?: MarkVendor } {
+  if (Object.hasOwn(VENDORS, vendor)) return VENDORS[vendor as AtlasVendor];
+  const word = vendor.replaceAll("_", " ");
+  return { name: titles?.[vendor] ?? word.charAt(0).toUpperCase() + word.slice(1) };
+}
 
 /** What a source of the atlas is called: its vendor's name, and the servers by what they are. */
 export function sourceName(kind: string): string {

@@ -170,6 +170,7 @@ func (l *conversationLog) End(_ context.Context, e EndRecord) (LogAnswer, error)
 	}
 	ending := e.Ending
 	row.Ending, row.Ended, row.EndedAt, row.EndedSeq = &ending, true, time.Now().UTC(), l.nextLocked()
+	row.KeptOn = ending.KeptOn
 	l.rows[e.Turn], l.tombs[e.Turn] = row, true
 	// A session the end spends goes off every ended row naming it, and a turn whose
 	// own went absorbs nothing. Only a turn that landed a capture absorbs, and never
@@ -595,6 +596,7 @@ func TestARelaunchOnAnotherNodeAfterASiblingEndedContinuesTheFrozenBase(t *testi
 			Resume: resumer, Audience: &audienceSpy{},
 			Lease: leased(Fence{Owner: "node-b:1", Epoch: 2}), Node: "node-b",
 			Sessions: logbook, Keep: keep, Restore: logbook, SpoolDir: t.TempDir(),
+			After: rig.retries.after,
 		})
 		if err != nil {
 			t.Fatalf("NewCoordinator: %v", err)
@@ -640,9 +642,7 @@ func TestARelaunchOnAnotherNodeAfterASiblingEndedContinuesTheFrozenBase(t *testi
 			Captured: &session.Archive})
 		resumer.failWith(errors.New("held for the case to read the row"))
 		payload, ev := rig.completion("t2")
-		if err := nodeB.OnCompleted(ctx, payload, ev); err == nil {
-			t.Fatal("the refused resume was acknowledged")
-		}
+		spentByAFailedResume(t, nodeB.OnCompleted(ctx, payload, ev))
 		nodeB.keeping.Wait()
 		captures := logbook.capturesOf("t2")
 		if len(captures) != 1 || captures[0].ReadThrough != read.ReadThrough ||

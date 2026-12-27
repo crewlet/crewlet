@@ -481,10 +481,10 @@ const goneWithin = time.Minute
 func (b *Box) Stop(t testing.TB) {
 	t.Helper()
 	s, ok := b.supervisor(t)
-	if !ok || !b.supervising(s.PID) {
+	if !ok || !b.supervising(t, s.PID) {
 		return
 	}
-	if err := procgroup.Terminate(s.PID); err != nil && b.supervising(s.PID) {
+	if err := procgroup.Terminate(s.PID); err != nil && b.supervising(t, s.PID) {
 		t.Errorf("stopping the box's supervisor: %v", err)
 	}
 	if !procgrouptest.AwaitGone(t, s.PID, goneWithin) {
@@ -566,13 +566,19 @@ func (b *Box) Browsers(t testing.TB) []int {
 	return pids
 }
 
-// supervising is whether pid runs the helper's supervise on this box's launch.
-func (b *Box) supervising(pid int) bool {
+// supervising is whether pid runs the helper's supervise on this box's launch,
+// failing the case where that could not be told.
+func (b *Box) supervising(t testing.TB, pid int) bool {
+	t.Helper()
 	if pid <= 0 {
 		return false
 	}
 	args, err := commandLine(pid)
+	if errors.Is(err, errNoCommandLine) {
+		return false
+	}
 	if err != nil {
+		t.Errorf("reading whether the box's supervisor runs: %v", err)
 		return false
 	}
 	return strings.HasSuffix(strings.Join(args, " "),

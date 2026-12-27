@@ -1,0 +1,176 @@
+/**
+ * The modules a company installed and what the store offers, as `/modules`
+ * answers them: `GET /modules`, `GET /modules/store`, and an offer, which
+ * `POST /modules/look` and `POST /modules` answer alike.
+ *
+ * EXACTLY WHAT THE ENGINE SENDS, held in both directions by
+ * `TestThePageReadsWhatTheRoutesSend` in `internal/api/modulesapi`.
+ */
+
+/** Where the Integrations page lists a module (`module.Categories`). */
+export type ModuleCategory =
+  | "chat"
+  | "work"
+  | "docs"
+  | "code"
+  | "alerts"
+  | "cloud"
+  | "mobile"
+  | "design"
+  | "support"
+  | "sales"
+  | "payments"
+  | "analytics"
+  | "advertising"
+  | "ad_revenue"
+  | "other";
+
+/** One credential a person hands over. */
+interface ModuleSecret {
+  name: string;
+  label: string;
+  /** One for each agent, and false for one of the company's. */
+  agents: boolean;
+}
+
+/** One thing that wakes agents: what happened, and what else each reads with it. */
+interface ModuleEvent {
+  did: string;
+  told: string[];
+  /** Tells two versions of an event apart. Never shown. */
+  wakes: string[];
+}
+
+/** One tool an agent gets. */
+interface ModuleTool {
+  name: string;
+  about: string;
+  writes: boolean;
+  /** Whether an administrator allows each call first. */
+  asks: boolean;
+  /** What a person calls the least level that has it, empty where every agent does. */
+  from: string;
+}
+
+/** One thing a plan's step or an agent's watch may look at. */
+interface ModuleCheck {
+  name: string;
+  about: string;
+  /** The sentence a reading is told in, empty for the engine's own. */
+  said: string;
+}
+
+/** One listing a module puts on the company's atlas. */
+interface ModuleAtlasPart {
+  name: string;
+  label: string;
+  /** The vendor whose the entries are said to be, by its word on the atlas. */
+  as: string;
+}
+
+/** What a version of a module asks of the company that installs it. */
+export interface ModuleAsks {
+  hosts: string[];
+  /** The hosts of the vendor's pages people are sent to. Nothing is sent there. */
+  links: string[];
+  secrets: ModuleSecret[];
+  box: string[];
+  events: ModuleEvent[];
+  tools: ModuleTool[];
+  checks: ModuleCheck[];
+  atlas: ModuleAtlasPart[];
+  /** The kinds of name on the atlas it says are the company's own. */
+  owns: string[];
+  servers: string[];
+  /** It brings a program, which runs on the company's nodes and sends to its hosts. */
+  program: boolean;
+  /** The program makes each agent an account of its own there, changes it and takes it away. */
+  accounts: boolean;
+}
+
+/** One version of a module, and how the settings name it. */
+export interface ModuleRow {
+  name: string;
+  title: string;
+  summary: string;
+  category: ModuleCategory;
+  /** Empty for one added as a file. */
+  source: string;
+  version: string;
+  digest: string;
+  asks: ModuleAsks;
+  /** What it is connected as. It can't be removed while it has one. */
+  connections: string[];
+  /** An SVG file, its author's: shown as an image, never put into the page. */
+  logo: string;
+  /** Markdown. */
+  readme: string;
+  licence: string;
+}
+
+export interface ModulesAnswer {
+  modules: ModuleRow[];
+}
+
+/** A tool, a check or an event whose words an update changes. */
+export interface ModuleRewording {
+  of: string;
+  was: string[];
+  now: string[];
+}
+
+/** A module that was looked up or handed over, and what installing it would ask for. */
+export interface ModuleOffer {
+  module: ModuleRow;
+  /** The version installed under the same name. */
+  installed: ModuleRow | null;
+  /** What it asks for that `installed` does not; everything where none is. */
+  new: ModuleAsks;
+  reworded: ModuleRewording[];
+  /** Answers to its form this version doesn't take, which leave with the change. */
+  stale: ModuleAnswer[];
+  /** What it is the first to need. It doesn't work until somebody fills them in. */
+  needed: ModuleAnswer[];
+}
+
+/** One answer to a module's form, given for a connection to it. */
+export interface ModuleAnswer {
+  connection: string;
+  /** The handle of the agent whose answer it is, empty for the company's own. */
+  agent: string;
+  setting: string;
+  label: string;
+}
+
+/** One version in the store's list. */
+interface StoreVersion {
+  version: string;
+  source: string;
+  digest: string;
+  published: string;
+  format: number;
+  asks: ModuleAsks;
+}
+
+/** One module in the store's list. */
+export interface StoreModule {
+  name: string;
+  title: string;
+  summary: string;
+  category: ModuleCategory;
+  publisher: string;
+  logo: string;
+  readme: string;
+  licence: string;
+  /** The newest version this engine runs, null where every one needs a newer engine. */
+  newest: StoreVersion | null;
+}
+
+export interface StoreAnswer {
+  /** The node reads no list. */
+  off: boolean;
+  /** Why there is no list, or why the one shown is not the newest. */
+  problem: string;
+  read_at: string | null;
+  modules: StoreModule[];
+}

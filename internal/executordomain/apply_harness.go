@@ -20,8 +20,8 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// log is the component logger. The applier holds nothing (rule 1); a line
-// it writes changes no row, so every node still writes the same ones.
+// log is the component logger, the writer's: an apply says what it found through
+// [applyContext.malformed], since the store may run its body twice.
 var log = logging.Get("executordomain")
 
 // THE HARNESS CASE (package doc, "A seat's harness files"): a record names
@@ -148,23 +148,12 @@ func applyHarness(ctx context.Context, tx *sql.Tx, c applyContext, payload any) 
 		return 0, fmt.Errorf("executordomain: the %s record at %s carries a %T", c.record.Op, c.position, payload)
 	}
 	if err := harnessRefused(c, p); err != nil {
-		// NEVER SILENT: its writer refuses such a record too, so one on the log came
-		// from a build that holds others, and the rows of the two part here.
-		log.WarnContext(ctx, "executor_harness_record_skipped",
-			"position", c.position.String(), "op", string(c.record.Op), "subject", c.record.Subject.String(),
-			"why", err.Error(), "detail", "the record writes no rows; find the writer that recorded it at this position")
-		return 0, nil
+		return c.refused(p.Handle, "", err.Error())
 	}
 	if len(c.record.Actor) > executorkeep.ActorMaxBytes {
-		// NEVER SILENT: the writer refuses such an actor, so a record carrying
-		// one came from a build or a writer that broke that rule, and its rows
-		// would break the read answer's bound ([HarnessSetMaxBytes]).
-		log.WarnContext(ctx, "executor_harness_record_skipped",
-			"position", c.position.String(), "op", string(c.record.Op), "handle", p.Handle,
-			"harness", p.Harness, "actor_bytes", len(c.record.Actor), "cap", executorkeep.ActorMaxBytes,
-			"detail", "the record names an actor longer than the cap and writes no rows; "+
-				"find the writer that recorded it at this position")
-		return 0, nil
+		// ITS ROWS WOULD BREAK THE READ ANSWER'S BOUND ([HarnessSetMaxBytes]).
+		return c.refused(p.Handle, "", fmt.Sprintf("the harness files' actor is %d bytes and the maximum is %d",
+			len(c.record.Actor), executorkeep.ActorMaxBytes))
 	}
 	removal, err := readRemoval(ctx, tx, p.Handle)
 	if err != nil {
@@ -178,12 +167,8 @@ func applyHarness(ctx context.Context, tx *sql.Tx, c applyContext, payload any) 
 		return 0, err
 	}
 	if unknown != "" {
-		// AS LOUD AS THE TWO ABOVE: the whole record goes with it, the run's other notes too.
-		log.WarnContext(ctx, "executor_harness_record_skipped",
-			"position", c.position.String(), "op", string(c.record.Op), "handle", p.Handle,
-			"harness", p.Harness, "turn", unknown, "detail", "the record names a turn the seat's files say nothing "+
-				"of and writes no rows; find the writer that recorded it at this position")
-		return 0, nil
+		// THE WHOLE RECORD GOES WITH IT, the run's other notes too.
+		return c.refused(p.Handle, unknown, "the harness files name this turn, and the seat's say nothing of it")
 	}
 	w := harnessApply{ctx: ctx, tx: tx, c: c, p: p, unnamed: map[string]bool{}}
 	for _, path := range p.Remove {

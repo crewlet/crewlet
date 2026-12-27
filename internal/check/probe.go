@@ -36,6 +36,8 @@ type ProbeParam struct {
 	Bound bool
 	// Pattern holds an unbound parameter's value.
 	Pattern *regexp.Regexp
+	// Says is the pattern in words, where its declaration has them.
+	Says string
 	// Optional is a parameter a target may leave out.
 	Optional bool
 }

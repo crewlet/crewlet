@@ -469,7 +469,7 @@ func TestATurnsEndNamesTheSessionsItSpentAndHow(t *testing.T) {
 // AN ID NO SESSION HAS NEVER COSTS A TURN ITS END: a row that names one, as another
 // build's may, has its end on the log all the same, without that id and with the rest.
 //
-// Mutation: record the end as the row has it, and the log refuses it whole.
+// Mutation: drop NameableSessions from Ending.Fitted, and the log names both ids.
 func TestAnOddSessionIDLeavesTheTurnItsEnd(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {

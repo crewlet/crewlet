@@ -90,7 +90,7 @@ func TestEveryBuiltInHarnessHasAProductName(t *testing.T) {
 // [config.Company.ProviderReferences] reports for a seat that writes its
 // executor as a scalar `llm` and every satellite flat, the shape the page
 // writes: each job's field, and exactly the seat jobs.
-func seatJobFields(t *testing.T, tree string) {
+func seatJobFields(t *testing.T, tree *clientsource.Source) {
 	t.Helper()
 	body, err := clientsource.Literal(tree, "SEAT_JOB_FIELDS")
 	if err != nil {

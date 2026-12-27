@@ -20,6 +20,13 @@
   - `internal/estate.TestARequesterCrossesAsOneSeatsAnswer`
   - `internal/estate.TestTheRequesterReadCarriesGrantsAndNothingElse`
   - `internal/estate.TestARetiredIdentityQuestionIsLeftUnserved`
+  - `internal/estate.TestAServiceAccountCrossesWithItsAppsAndNothingElse`
+  - `internal/estate.TestAServiceAccountIsAskedOfANodeThatCanVouch`
+  - `internal/engine.TestAServiceAccountsAppsAreReadThroughAnotherNode`
+  - `internal/engine.TestATurnsCredentialIsPlacedWhileTheOwnCopyIsOut`
+  - `internal/estate.TestASeatsHolderIsAskedOfANodeThatCanVouch`
+  - `internal/engine.TestATurnsPersonIsNeverReadBehindTheOwnCopy`
+  - `internal/iamdomain.TestASeatsHolderIsVouchedForOnlyWhereNothingRetainedCoversThem`
   - `internal/iamdomain.TestTheRequesterIsTheSeatHolderWithTheirGrants`
   - `internal/agent/turnctx.TestASeatHoldsEveryAppAndNeverAdmin`
   - `internal/agent/builtin.TestATokensWorkUsesTheAppsItHolds`
@@ -165,10 +172,12 @@
 - A seat's decision with nothing bound is refused as undecidable, the closed end as `CeilingKind`'s zero is: only a path that skipped the gate reaches the authority unbound, and reading it as a turn nobody woke would grant every app in silence. Every call a turn makes passes a gate, which binds it, and a caller deciding a seat's call outside any turn on purpose says so (`builtin.OutsideAnyTurn`): the offering question asked before any call (`builtin.Admits`, and `builtin.Withheld` through it) does.
 - A builtin called outside a turn (the operator's surface, the HTTP write surface, the Dashboard Assistant acting as the person, ADR-0050) is decided for its caller alone, as before: a principal acting through their own credential is no deputy.
 
-**The person's grants are read per call, from one seat's row.**
+**The requester's permissions are read per call, from one row.**
 - `identity.requester` answers one seat's holder with the person's grants, read in one snapshot on a data node, and nothing else of the person: never a credential, a verifier or a sealed field.
 - It costs the seeks the seat's holder cost, plus one decode of one document (Measured), and does not grow with the people the company has hired or removed.
-- It is never cached across calls: an administrator's revocation applies at the turn's next call.
+- `identity.service_account` answers the service account a login names with the apps it uses, never that it holds admin, and nobody for a person's login.
+- A node that holds no data, or whose own identity copy is out of service, asks another one. A data node that can't vouch for its rows, or is behind the asking node's own, leaves either question to the next, so nobody a node knew as suspended is active again there.
+- Neither is cached across calls: an administrator's revocation applies at the turn's next call.
 
 **A node that cannot read the requester refuses,** with a sentence that says to try again.
 - A node that does not know the read leaves it unserved, and an asker no node answers treats it as unknown.
@@ -605,14 +614,13 @@ and the artifacts' comments keep none, handing the carrier on to the turn they w
 reads it. A follow-up's
 apply writes no row for one. So a faulty node's carrier widens nothing.
 
-**A run takes as its requester's only what its own pin carries.** Every path that hands one turn's words or answer to another
-holds both to one pin (`types.SamePin`, spelled as the partition key spells it): a wake joining a busy
-seat's run is told as the requester's only under the run's pin, and a write for the requester under
-another as its writer's, never a lead's either (`engine.pinApart`); a reply answers a
+**A run takes as its requester's only what its own pin carries.** Every path that reads one turn's words or answer as another's
+requester's holds both to one pin (`types.SamePin`, spelled as the partition key spells it): a wake
+joining a busy seat's run is told as the requester's only under the run's pin, and a write for the
+requester under another as its writer's, never a lead's either (`engine.pinApart`); a reply answers a
 parked run only written under its pin (`sandbox.Reply`); and two runs share a requester only under
-one pin (`sandbox.SameRequester`), so no run's message passes to a run under another pin, and no run waits
-on another seat's such run. A person's own message carries no carrier, and at most what they hold
-now, so it joins as before.
+one pin (`sandbox.SameRequester`), so no run waits on another seat's run under another. A person's own
+message carries no carrier, and at most what they hold now, so it joins as before.
 
 The widest carrier, a seat at `iam.MaxLogin` pinned to every grant, is 166 bytes, within Gitlet's
 `MaxCarrierBytes`. Every domain whose records keep a
@@ -628,7 +636,7 @@ duplicate, the safe direction).
 
 ## Amendment: a meet's call carries the requester in place of an ask
 
-A colleague is reached only in a meet ([ADR-0216](0216-agents-meet-live.md)): the call carries whom the calling turn works for, its pin included (`types.WorkingFor` on the meet's messages), and the turn a call starts works for them. There is no answer to carry it back: the caller hears its colleagues in the meet, in its own turn.
+A colleague is reached only in a meet ([ADR-0216](0216-agents-meet-live.md)): the call carries whom the calling turn works for, its pin included (`types.WorkingFor` on the meet's messages), and the turn a call starts works for them. A run the colleague already has on that work joins as it is, whomever it works for and under whichever pin, as a message about its work joins it (the next amendment): it keeps its own ceiling, and the meet's words give it no other. There is no answer to carry it back: the caller hears its colleagues in the meet, in its own turn.
 
 ## Amendment: a run reads every message about its work
 

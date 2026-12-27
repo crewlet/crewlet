@@ -19,30 +19,21 @@ const (
 	movedPercent         = 10
 )
 
-// ScheduleFire is one fire in the window whose turn could be read: the
-// schedule by its seat's handle or its unit's id and its name, and whether the
-// turn moved any work (wrote more than comments).
+// ScheduleFire is one schedule's fires in the window whose turns could be read:
+// the schedule by its seat's handle or its unit's id and its name, how many there
+// were, and how many of their turns moved any work (wrote more than comments).
 type ScheduleFire struct {
 	Seat, Unit, Name string
-	Moved            bool
+	Runs, Moved      int
 }
-
-// fireTally is one schedule's fires in the window and how many moved work.
-type fireTally struct{ fires, moved int }
 
 // scheduleKey names a schedule as a fire and a place do.
 type scheduleKey struct{ seat, unit, name string }
 
-func talliesOf(fires []ScheduleFire) map[scheduleKey]fireTally {
-	out := map[scheduleKey]fireTally{}
+func firesByKey(fires []ScheduleFire) map[scheduleKey]ScheduleFire {
+	out := map[scheduleKey]ScheduleFire{}
 	for _, f := range fires {
-		k := scheduleKey{f.Seat, f.Unit, f.Name}
-		t := out[k]
-		t.fires++
-		if f.Moved {
-			t.moved++
-		}
-		out[k] = t
+		out[scheduleKey{f.Seat, f.Unit, f.Name}] = f
 	}
 	return out
 }
@@ -131,10 +122,10 @@ func scheduleEvidence(c *config.Company, ev Evidence, found []Finding) []Finding
 	if ev.unread(sourceFires) {
 		return found
 	}
-	tallies, unseen := talliesOf(ev.Fires), unseenWriters(c)
+	fires, unseen := firesByKey(ev.Fires), unseenWriters(c)
 	unproductive := map[scheduleKey]bool{}
-	for k, t := range tallies {
-		if t.fires < minUnproductiveFires || t.moved*100 > movedPercent*t.fires {
+	for k, f := range fires {
+		if f.Runs < minUnproductiveFires || f.Moved*100 > movedPercent*f.Runs {
 			continue
 		}
 		p, ok := placeOfSchedule(c, k)
@@ -142,7 +133,7 @@ func scheduleEvidence(c *config.Company, ev Evidence, found []Finding) []Finding
 			continue
 		}
 		unproductive[k] = true
-		found = append(found, unproductiveFinding(c, p, t))
+		found = append(found, unproductiveFinding(c, p, f))
 	}
 	out := found[:0]
 	for _, f := range found {
@@ -150,11 +141,11 @@ func scheduleEvidence(c *config.Company, ev Evidence, found []Finding) []Finding
 			if unproductive[keyOf(f.Subject)] {
 				continue
 			}
-			// THE WEEK'S TALLY IS EVIDENCE, never words, so every frequent
+			// THE WEEK'S COUNT IS EVIDENCE, never words, so every frequent
 			// schedule's finding says the same.
-			if t, ok := tallies[keyOf(f.Subject)]; ok && seenSchedule(c, keyOf(f.Subject), unseen) {
-				f.Evidence = append(f.Evidence, Fact{Key: "fires", Value: int64(t.fires)},
-					Fact{Key: "moved", Value: int64(t.moved)})
+			if week, ok := fires[keyOf(f.Subject)]; ok && seenSchedule(c, keyOf(f.Subject), unseen) {
+				f.Evidence = append(f.Evidence, Fact{Key: "fires", Value: int64(week.Runs)},
+					Fact{Key: "moved", Value: int64(week.Moved)})
 			}
 		}
 		out = append(out, f)
@@ -164,8 +155,8 @@ func scheduleEvidence(c *config.Company, ev Evidence, found []Finding) []Finding
 
 // unproductiveFinding is the owner's cost for one schedule, with
 // schedule.frequent's fix: run it once a day, or remove it. Its words are every
-// such schedule's; its name and the week's tally are its Item.
-func unproductiveFinding(c *config.Company, p place, t fireTally) Finding {
+// such schedule's; its name and the week's count are its Item.
+func unproductiveFinding(c *config.Company, p place, week ScheduleFire) Finding {
 	s, _ := p.theSchedule()
 	return Finding{
 		Class: ClassScheduleUnproductive, Severity: SeverityCosts, Actor: ActorOwner,
@@ -174,8 +165,8 @@ func unproductiveFinding(c *config.Company, p place, t fireTally) Finding {
 		Why: "Its runs are paid for and buy almost nothing. A run moves work when it changes a work " +
 			"item, a page or code; comments alone do not. A check that waits for something to " +
 			"happen is better as a work item dated for when to look.",
-		Item:     fmt.Sprintf("%s (%s in %d runs)", s.Name, changedSaid(t.moved), t.fires),
-		Evidence: []Fact{{Key: "fires", Value: int64(t.fires)}, {Key: "moved", Value: int64(t.moved)}},
+		Item:     fmt.Sprintf("%s (%s in %d runs)", s.Name, changedSaid(week.Moved), week.Runs),
+		Evidence: []Fact{{Key: "fires", Value: int64(week.Runs)}, {Key: "moved", Value: int64(week.Moved)}},
 		Fix:      scheduleFix(c, p, config.Warning{}),
 	}
 }

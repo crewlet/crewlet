@@ -13,7 +13,7 @@ import (
 // ([qwenNestedContext]).
 func runQwenNested(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer,
 	_ func(string) string) int {
-	return runHookNested(ctx, f, stdin, stdout, stderr, "PostToolUse", qwenNestedContext)
+	return runHookNested(ctx, f, stdin, stdout, stderr, "PostToolUse", hookRender{handed: qwenNestedContext})
 }
 
 // qwenNestedContext is the checkouts handed in Qwen Code's own shape: each
@@ -21,7 +21,7 @@ func runQwenNested(ctx context.Context, f flags, stdin io.Reader, stdout, stderr
 // ---` to `--- End of Context from: <path> ---` (measured on 0.28.4), its path
 // absolute; then each one's skills listed ([skillsListing]), then what the
 // firing left out ([skippedListing]), the listings within one bound
-// ([listingBudget.listings], the left out first).
+// ([listingBudget.listings]).
 func qwenNestedContext(handed []handedCheckout, skipped []string) string {
 	var blocks []string
 	skills, left := newListingBudget().listings(handed, skipped)

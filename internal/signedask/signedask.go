@@ -30,6 +30,10 @@
 //     unsigned, anybody on the broker could change the quorum every election
 //     runs on, past the grant, the step-up and the live-member refusal the
 //     operator's route puts in front of it;
+//   - an ORDER TO A NODE (internal/engine, `fleet.node`): the node gives its
+//     seats back and restarts, on the asking node's word that an admin told it
+//     to — so unsigned, anybody on the broker could take any node out of the
+//     fleet, past the grant, the step-up and the rule on which may go;
 //   - a NOTE TO A RUNNING TURN (internal/agent/steer): the running node offers
 //     a person's note to the turn AS THAT PERSON, on the asking node's word
 //     that they may steer it — so unsigned, anybody on the broker could put
@@ -38,7 +42,8 @@
 //     (internal/sandbox, `sandbox.box_read`): the host reads a box no other
 //     node can reach and pauses it, as the collection it is part of does —
 //     so unsigned, anybody on the broker could have a run's box read back
-//     and paused;
+//     and paused; and the check that the host still has it in hand
+//     (`sandbox.box_read_held`), whose forged no would have an asker give up;
 //   - an ASK TO SEAL A KEPT BOX asked of the node keeping it (internal/sandbox,
 //     `sandbox.box_archive`): the keeper seals the box to the object store and
 //     deletes it from its disk, so unsigned, anybody on the broker could have

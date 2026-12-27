@@ -93,7 +93,7 @@ func TestWhatAJobDetachedEndsWithIt(t *testing.T) {
 			}
 		}},
 		{"the box is kept", staying, func(t *testing.T, local *Local, box Sandbox, _ string) {
-			if _, err := local.KeepBox(t.Context(), box.ID(), nil); err != nil {
+			if _, err := local.KeepBox(t.Context(), box.ID(), nil, nil); err != nil {
 				t.Fatalf("KeepBox: %v", err)
 			}
 		}},
@@ -462,7 +462,7 @@ func TestWhatAJobDetachedFromAKilledSupervisorEndsWithTheBox(t *testing.T) {
 	t.Parallel()
 	for name, end := range map[string]func(*Local, Sandbox) error{
 		"kept": func(local *Local, box Sandbox) error {
-			_, err := local.KeepBox(context.Background(), box.ID(), nil)
+			_, err := local.KeepBox(context.Background(), box.ID(), nil, nil)
 			return err
 		},
 		"released":  func(_ *Local, box Sandbox) error { return box.Close(context.Background()) },
@@ -578,7 +578,7 @@ func TestARunCannotNameAnotherBoxsMark(t *testing.T) {
 func TestADirectCellThatCanEndEverythingSaysNoMore(t *testing.T) {
 	t.Parallel()
 	state := t.TempDir()
-	if got, want := ProbeDirect(state).Detail, "box root "+BoxRoot(state)+" writable"; got != want {
+	if got, want := ProbeDirect(state, nil).Detail, "box root "+BoxRoot(state)+" writable"; got != want {
 		t.Fatalf("the probe says %q, want %q", got, want)
 	}
 }

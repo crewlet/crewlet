@@ -7,15 +7,16 @@
 // The dashboard acts with the session cookie of whoever signed in to it, and
 // anything that runs script on its origin acts with that session: the cookie
 // is HttpOnly, so a script cannot read it, but every request it makes carries
-// it. And the engine serves three kinds of HTML: the dashboard shell, the
-// GitHub App landing page and the Slack OAuth landing page. The two landing
-// pages are unauthenticated and render values an arriving browser supplies.
-// While one listener serves everything they share the dashboard's origin; with
-// a public listener (`api.public`) they are served on that socket instead,
-// under an address — and possibly a scheme — of its own, and get the same
-// headers there, [HSTS] decided by that address. A Content-Security-Policy is
-// per response, so a policy on the shell alone would leave exactly those two
-// pages as the way in.
+// it. And the engine serves other HTML than the dashboard shell: the pages
+// somebody lands on from GitHub, Slack or an MCP server's sign-in, which are
+// unauthenticated and render values an arriving browser supplies, and the page
+// of a node that doesn't serve the dashboard. While one listener serves
+// everything they share the dashboard's origin; with a public listener
+// (`api.public`) the landings are served on that socket instead, under an
+// address — and possibly a scheme — of its own, and get the same headers
+// there, [HSTS] decided by that address. A Content-Security-Policy is per
+// response, so a policy on the shell alone would leave exactly those pages as
+// the way in.
 //
 // # One helper, set before the status
 //
@@ -234,6 +235,10 @@ func MustForTemplate(page *template.Template, views ...any) string {
 	}
 	return policy
 }
+
+// AskingItsNode is policy, of [ForTemplate], for a page whose script asks the node it came from:
+// it may ask that one, and nobody else.
+func AskingItsNode(policy string) string { return policy + "; connect-src 'self'" }
 
 // Hash is the CSP source expression for one inline block's content.
 func Hash(content string) string {

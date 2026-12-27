@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/nodelog"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -31,6 +32,7 @@ var lookReads = slices.Concat([]modelpass.Question{
 	{Name: "llm_check", Params: "{key: a model's key}", About: "what the last check of one model found, step by step", Words: "a model's last check"},
 	{Name: "machine_histories", Params: "{}", About: "which servers have a history of their machine, a server that is gone included", Words: "the servers' machines"},
 	{Name: "machine_history", Params: "{node, window: " + words.Or(advisordomain.MachineWindows) + ", until: RFC 3339}", About: "what one server's machine did over the window: processor, memory, disk and network", Words: "a server's machine"},
+	{Name: "node_log", Params: "{node, since, until: RFC 3339, level: " + words.Or(nodelog.Levels) + ", q: words each line holds, limit}", About: "what one server logged in the window, the last hour by default: how many lines have each name, and of the newest when each was logged, what it failed with and what the engine makes of that", Words: "a server's log"},
 	{Name: "config_entities", Params: "{kind: " + words.Or(configapi.EntityKinds()) + ", id}", About: "one kind of the company's configuration: the ids it has, or the one named as it is set", Words: "the company's configuration"},
 	{Name: "config_diff", Params: "{revision_id}", About: "how one revision of the company's configuration differs from the active one", Words: "a change to the company's configuration"},
 }, advisorReads)
@@ -63,7 +65,8 @@ var lookStates = []struct {
 	read string
 }{
 	{func(f advisor.Lookable) bool {
-		return f.Subject.Kind == advisor.SubjectAlarm || f.Class == advisor.ClassEngineError || f.Class == advisor.ClassNodeGone
+		return f.Subject.Kind == advisor.SubjectAlarm || f.Subject.Kind == advisor.SubjectNode ||
+			f.Class == advisor.ClassEngineError
 	}, "fleet"},
 	{func(f advisor.Lookable) bool { return f.Subject.Kind == advisor.SubjectToolServer }, "mcp_servers_status"},
 	{func(f advisor.Lookable) bool { return f.Subject.Kind == advisor.SubjectModel }, "llm_entries"},

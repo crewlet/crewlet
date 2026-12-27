@@ -16,8 +16,8 @@ import (
 // Code 1.4.25 reads a server from: the start directory's, and each directory's
 // above it up to the repository's root, the start directory alone outside a
 // repository (as [museGuard] names them).
-const museProjectFiles = `gd=$(pwd -P); gr=$(git rev-parse --show-toplevel 2> /dev/null)
-while :; do [ ! -f "$gd/.mcp.json" ] || printf '%s\n' "$gd/.mcp.json"; case "$gr" in ''|"$gd") break ;; esac; [ "$gd" != / ] || break; gd=$(dirname "$gd"); done`
+const museProjectFiles = dirUp + `gd=$(pwd -P); gr=$(git rev-parse --show-toplevel 2> /dev/null)
+while :; do [ ! -f "$gd/.mcp.json" ] || printf '%s\n' "$gd/.mcp.json"; case "$gr" in ''|"$gd") break ;; esac; [ "$gd" != / ] || break; dirup "$gd"; gd=$dru; done`
 
 // museServersHeld refuses a run where a repository's `.mcp.json` declares a
 // server under one of names, the run's servers' names for its sessions: Muse

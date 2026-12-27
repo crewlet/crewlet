@@ -89,18 +89,18 @@ func held(before seataccess.Desired, id string) bool {
 	return false
 }
 
-// grantRefusal is why a lane's grants cannot be saved as the vendor's
+// grantRefusal is why the grants of a lane, called name, cannot be saved as the vendor's
 // catalogue offers them now, judged on fleet, or nil ([seataccess.CheckGrants]).
 // A catalogue that was not read cannot vouch for a grant, so one added on it
 // is refused rather than saved on a guess.
-func grantRefusal(o seataccess.Options, before, after seataccess.Desired,
+func grantRefusal(name string, o seataccess.Options, before, after seataccess.Desired,
 	fleet fleettime.Clock) *seataccess.OfferRefusal {
 	if seataccess.SameStoredGrants(before.Grants, after.Grants) {
 		return nil
 	}
 	if o.Grants == nil && len(seataccess.AddedGrants(before.Grants, after.Grants)) > 0 {
 		return &seataccess.OfferRefusal{Field: seataccess.FieldGrants,
-			Detail: seataccess.LaneName(o.Lane) + "'s catalogue of permissions could not be read just now, " +
+			Detail: name + "'s catalogue of permissions could not be read just now, " +
 				"so no grant can be added until it answers"}
 	}
 	if err := seataccess.CheckGrants(o, before, after, fleet); err != nil {

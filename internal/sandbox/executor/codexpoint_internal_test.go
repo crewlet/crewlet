@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"cmp"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -96,6 +97,7 @@ func TestACodexPointIsTheBoxsOwnWord(t *testing.T) {
 	for _, tc := range []struct {
 		name, config, models string
 		release, version     string
+		writer               string
 		tokens               int64
 		anchor               string
 		mark                 sandbox.PointMark
@@ -149,10 +151,19 @@ func TestACodexPointIsTheBoxsOwnWord(t *testing.T) {
 			mark: sandbox.PointUnread, why: "catalogue did not read"},
 		{name: "one past what is read", config: config("limited", ""),
 			models: codexPointCatalogue + strings.Repeat(" ", pointAnswerBytes), mark: sandbox.PointUnread, why: "it is past"},
-		{name: "a release not measured", config: config("limited", ""), release: "0.999.0",
-			mark: sandbox.PointRelease, why: `"0.999.0"`},
-		{name: "one the box says", config: config("limited", ""), version: "codex-cli 0.999.0",
-			mark: sandbox.PointRelease, why: `"0.999.0"`},
+		{name: "a newer release", config: config("limited", ""), release: "0.999.0", tokens: 400_000, anchor: "3000"},
+		{name: "a newer one the box says", config: config("limited", ""), version: "codex-cli 0.999.0",
+			tokens: 400_000, anchor: "3000"},
+		{name: "a release below the floor", config: config("limited", ""), release: "0.170.0",
+			mark: sandbox.PointRelease, why: "0.170.0, older than"},
+		{name: "one the box says is", config: config("limited", ""), version: "codex-cli 0.170.0",
+			mark: sandbox.PointRelease, why: "0.170.0, older than"},
+		{name: "one that is no release", config: config("limited", ""), release: "nightly",
+			mark: sandbox.PointRelease, why: "named no release"},
+		{name: "a session a newer release wrote", config: config("limited", ""), writer: "0.999.0",
+			mark: sandbox.PointPair, why: "0.999.0"},
+		{name: "one no release is named for", config: config("limited", ""), writer: "none",
+			mark: sandbox.PointPair, why: "named no release"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -168,6 +179,9 @@ func TestACodexPointIsTheBoxsOwnWord(t *testing.T) {
 			if tc.version != "" {
 				ask.Release = ""
 			}
+			if tc.writer != "" {
+				ask.Writer = tc.writer
+			}
 			point, err := NewCodex().ReadBoxPoint(t.Context(), box, ask)
 			if err != nil {
 				t.Fatalf("ReadBoxPoint: %v", err)
@@ -176,8 +190,9 @@ func TestACodexPointIsTheBoxsOwnWord(t *testing.T) {
 				point.Charge != codexChargeBytes {
 				t.Fatalf("the point reads %+v, want %d tokens on anchor %q, mark %q", point, tc.tokens, tc.anchor, tc.mark)
 			}
-			if tc.mark == "" && point.Release != codexCarryRelease {
-				t.Errorf("the point is of release %q, want the box's %s", point.Release, codexCarryRelease)
+			ran := cmp.Or(tc.release, strings.TrimPrefix(tc.version, "codex-cli "), codexCarryRelease)
+			if tc.mark == "" && point.Release != ran {
+				t.Errorf("the point is of release %q, want the box's %s", point.Release, ran)
 			}
 			if !strings.Contains(point.Why, tc.why) || strings.Contains(point.Why, secret) {
 				t.Errorf("the mark says %q, want it to say %q and quote nothing of the configuration", point.Why, tc.why)

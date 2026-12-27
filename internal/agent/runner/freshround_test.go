@@ -33,11 +33,10 @@ const (
 	owedHeading = "## Reads an earlier message counted but did not list"
 	// earlierSubmissionLine is what follows a listed successful submission.
 	earlierSubmissionLine = "A `" + toolname.SubmitWork + "` among them does NOT stand as this work's" +
-		" submission: the work was carried on after it."
+		" submission: call it yourself when your work is done."
 	// happenedLine is what every fresh run carrying a round on is told of
 	// what the run before it did through the seat's tools.
-	happenedLine = "What it did through your tools before it stopped did happen: check before doing any of " +
-		"it again."
+	happenedLine = "What it did through your tools did happen: check before doing any of it again."
 )
 
 // readOf is the n'th read of a round: a `slack_history` of its own channel, the
@@ -225,7 +224,7 @@ func TestAFreshRunCarryingAnAnsweredRoundIsToldEveryCallOfIt(t *testing.T) {
 // Mutation: drop the sentence from any one form, and its row goes red.
 func TestEveryAskedFreshRunIsToldWhatTheRunBeforeItDidHappened(t *testing.T) {
 	t.Parallel()
-	const reclaimed = "Its box has since been reclaimed"
+	const reclaimed = "Its box is gone, with anything it had not pushed"
 	held := func(choice string) *runner.HeldCall {
 		return &runner.HeldCall{Tool: "ssh_operate", Server: "ssh", Choice: choice}
 	}
@@ -303,7 +302,7 @@ func TestAFreshRunIsToldWhatTheBudgetsLeaveOutOfTheRound(t *testing.T) {
 			brief)
 	}
 	for _, want := range []string{"(+3 further read call(s) omitted)", "a write", "a refused post",
-		"channel_not_found", "(+30 further calls the runs before you made", "slack_post ×30"} {
+		"channel_not_found", "(+30 more calls, counted only in the tally below", "slack_post ×30"} {
 		if !strings.Contains(brief, want) {
 			t.Errorf("the fresh run is not told %q:\n%s", want, brief)
 		}
@@ -422,8 +421,8 @@ func TestAnOwedReadTheLogDroppedIsCounted(t *testing.T) {
 		r.HarnessEnd, r.Owed = sandbox.HarnessEndOwnRun, []int{99, 150, 160}
 	})
 	brief := again.Continue.Brief
-	for _, want := range []string{owedHeading, readLine(99), "(+2 further such reads, which the record no longer " +
-		"keeps one by one", "slack_history ×99"} {
+	for _, want := range []string{owedHeading, readLine(99), "(+2 more such reads, counted only in the tally below",
+		"slack_history ×99"} {
 		if !strings.Contains(brief, want) {
 			t.Errorf("the copy is not told %q:\n%s", want, brief)
 		}

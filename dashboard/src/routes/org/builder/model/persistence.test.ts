@@ -31,7 +31,7 @@ import {
   type KeptDraft,
 } from "./persistence.ts";
 import { templateIntent } from "./templates.ts";
-import { countingKeys, fixtureCompany } from "./testkit.ts";
+import { countingKeys, fixtureCompany, fixtureSeatSettings, TRIAGE } from "./testkit.ts";
 
 class MemoryStorage implements DraftStorage {
   readonly items = new Map<string, string>();
@@ -65,7 +65,7 @@ class RefusingStorage implements DraftStorage {
  */
 function everyOperation(): Operation[] {
   const doc = fixtureCompany();
-  let draft: Draft = fromDocument(doc);
+  let draft: Draft = fromDocument(doc, fixtureSeatSettings(doc));
   const ops: Operation[] = [];
   const intents: Intent[] = [
     {
@@ -93,13 +93,11 @@ function everyOperation(): Operation[] {
       type: "updateSeat",
       target: "seat:sre",
       set: [{ path: ["goal"], value: "Automate" }],
-      accessLevel: "developer",
     },
     { type: "updateUnit", target: "unit:platform", set: [{ path: ["purpose"], value: "Run it" }] },
     { type: "setLead", target: "unit:sales", lead: "account-executive" },
     { type: "setManages", target: "seat:ceo", manages: ["engineering"] },
     { type: "setScheduleEnabled", target: "unit:engineering", schedule: "standup", enabled: false },
-    { type: "setDatadogRouteTo", routeTo: "dev" },
     { type: "updateCompany", set: [{ path: ["name"], value: "Acme Labs" }] },
     {
       type: "edit",
@@ -109,8 +107,13 @@ function everyOperation(): Operation[] {
         { type: "updateSeat", target: "seat:sre", set: [{ path: ["goal"], value: "Automate it" }] },
       ],
     },
+    {
+      type: "remove",
+      target: "seat:sre",
+      reassign: [{ holder: "company", path: TRIAGE, handle: "dev" }],
+    },
     { type: "remove", target: "unit:sales" },
-    { type: "replaceSeat", target: "seat:sre", key: "new:s2", handle: "reliability" },
+    { type: "replaceSeat", target: "seat:dev", key: "new:s2", handle: "developer" },
   ];
   for (const intent of intents) {
     const result = record(draft, intent);
@@ -145,7 +148,7 @@ describe("isOperation", () => {
   test("accepts every operation type this build records, after a trip through JSON", () => {
     const ops = [...everyOperation(), templateOperation()];
     const types = new Set(ops.map((op) => op.type));
-    expect(types.size).toBe(17);
+    expect(types.size).toBe(16);
     for (const op of ops) expect(isOperation(JSON.parse(JSON.stringify(op))), op.type).toBe(true);
   });
 
@@ -209,7 +212,6 @@ describe("keeping and restoring", () => {
               type: "updateSeat",
               target: "seat:dev",
               changes: [{ path: ["name"], after: "X" }],
-              accessLevels: [],
             },
           ],
         }),

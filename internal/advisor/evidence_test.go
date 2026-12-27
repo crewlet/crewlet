@@ -369,14 +369,14 @@ func TestASilentServerHidesNoOtherAndClosesNothing(t *testing.T) {
 	in := advisor.Inputs{Company: company(t, stallShape), Revision: "r1", Integrations: []integration.State{}}
 	loud := advisor.Evidence{Until: monday,
 		Own: advisor.OwnBackups{Unproven: []advisor.UnprovenBackups{{Node: "data-1", Failed: 2}},
-			Uncopied: []advisor.UncopiedBackups{{Node: "data-1", Since: monday.Add(-48 * time.Hour)}}, Beside: 2},
+			Uncopied: []advisor.UncopiedBackups{{Node: "data-1", Since: monday.Add(-48 * time.Hour)}}, Beside: []string{"data-1", "data-2"}},
 		Errors: []advisor.EngineError{{Name: "backup_failed", Lines: 9, Nodes: 1}},
-		Gone:   []advisor.GoneNode{{Node: "data-9", Silent: 26 * time.Hour, Logs: 14}}}
+		Gone:   []advisor.GoneNode{{Node: "data-9", Silent: 26 * time.Hour, Member: true}}}
 	waits := []advisor.Class{advisor.ClassBackupNotOffsite, advisor.ClassBackupUncopied, advisor.ClassBackupUnproven,
 		advisor.ClassEngineError}
 	var stored []advisor.Stored
 	for _, f := range advisor.ReadWithEvidence(in, loud).Findings {
-		if slices.Contains(waits, f.Class) || f.Class == advisor.ClassNodeGone {
+		if slices.Contains(waits, f.Class) || f.Class == advisor.ClassRemovalUnfinished {
 			stored = append(stored, storedAs(t, observed(f), advisor.StateOpen))
 		}
 	}
@@ -402,8 +402,8 @@ func TestASilentServerHidesNoOtherAndClosesNothing(t *testing.T) {
 	if !hasClass(a, advisor.ClassEngineError) {
 		t.Error("while one server is silent the error another keeps logging is not found")
 	}
-	if got := closed(a); !slices.Equal(got, []advisor.Class{advisor.ClassNodeGone}) {
-		t.Errorf("while one server is silent the run closes %q, want the gone server's alone", got)
+	if got := closed(a); !slices.Equal(got, []advisor.Class{advisor.ClassRemovalUnfinished}) {
+		t.Errorf("while one server is silent the run closes %q, want the removed server's alone", got)
 	}
 	for _, class := range waits {
 		if !slices.ContainsFunc(a.Silent, func(s advisor.Silence) bool {
@@ -499,14 +499,15 @@ func TestASeatPausedForAFailureIsOneFindingPerKind(t *testing.T) {
 		{Handle: "app", Name: "App", Failure: "sandbox_configuration"},
 		{Handle: "pm", Name: "PM", Failure: "models_refused"},
 		{Handle: "qa", Name: "QA", Failure: "a_later_kind"},
+		{Handle: "dev", Name: "Dev", Failure: "sign_in_address"},
 	}}
 	found := advisor.Detect(ev, kindOf)
 	byClass := map[advisor.Class]advisor.Finding{}
 	for _, f := range found {
 		byClass[f.Class] = f
 	}
-	if len(found) != 2 {
-		t.Fatalf("raised %+v, want one finding for the sandbox and one for the models", found)
+	if len(found) != 3 {
+		t.Fatalf("raised %+v, want one finding for the sandbox, one for the models and one for the address", found)
 	}
 	box := byClass[advisor.ClassSandboxUnstartable]
 	if box.Severity != advisor.SeverityBlocks || box.Actor != advisor.ActorOwner ||
@@ -518,6 +519,11 @@ func TestASeatPausedForAFailureIsOneFindingPerKind(t *testing.T) {
 	if models.Subject.Seat != "pm" || !slices.Equal(models.Names, []string{"PM"}) ||
 		models.Fix.Kind != advisor.FixExternalStep || !strings.Contains(models.Fix.Sentence, "Settings, Models") {
 		t.Errorf("the models finding = %+v, want PM's, its credentials replaced under Settings", models)
+	}
+	address := byClass[advisor.ClassSignInAddress]
+	if address.Subject.Seat != "dev" || address.Fix.Kind != advisor.FixOpenSetting ||
+		address.Fix.Setting != "providers.llm" || !strings.Contains(address.Fix.Sentence, "setup step") {
+		t.Errorf("the address finding = %+v, want Dev's, with the entry and the setup step as its ways out", address)
 	}
 	// ITS WORDS ARE THE KIND'S, whoever it holds: the agents are its Names.
 	for _, f := range found {

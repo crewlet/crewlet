@@ -6,7 +6,9 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -21,7 +23,26 @@ import (
 var registry = struct {
 	sync.RWMutex
 	vendors map[integration.Kind]Vendor
+
+	// connected answers for the connections of a company, which no package
+	// can register: which a company has is in its document.
+	connected Connected
 }{vendors: map[integration.Kind]Vendor{}}
+
+// Connected is the vendor of one of c's connections to an installed module, and
+// false for a name that is none.
+type Connected func(c *config.Company, name string) (Vendor, bool)
+
+// RegisterConnected says who answers for a company's connections, once, from
+// that package's init.
+func RegisterConnected(of Connected) {
+	registry.Lock()
+	defer registry.Unlock()
+	if registry.connected != nil {
+		panic("seataccess: two packages answer for a company's connections")
+	}
+	registry.connected = of
+}
 
 // Register adds a vendor. Called from the vendor package's init.
 //
@@ -91,7 +112,35 @@ func catalogProblem(kind integration.Kind, cat Catalog) string {
 	return ""
 }
 
-// Lookup returns the vendor registered for kind.
+// VendorOf is what manages the accounts of c's agents at kind: the vendor this
+// build registers, or for a connection of c's what its module's definition says.
+func VendorOf(c *config.Company, kind integration.Kind) (Vendor, bool) {
+	if v, ok := Lookup(kind); ok {
+		return v, true
+	}
+	registry.RLock()
+	of := registry.connected
+	registry.RUnlock()
+	if of == nil || c == nil {
+		return nil, false
+	}
+	return of(c, string(kind))
+}
+
+// VendorsOf is every vendor an agent of c's may have an account at: those this
+// build registers, in [Kinds] order, then each of c's connections by name.
+func VendorsOf(c *config.Company) []Vendor {
+	out := Registered()
+	for _, name := range c.Connections() {
+		if v, ok := VendorOf(c, integration.Kind(name)); ok {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// Lookup returns the vendor registered for kind. A company's connections are
+// among none of them ([VendorOf]).
 func Lookup(kind integration.Kind) (Vendor, bool) {
 	registry.RLock()
 	defer registry.RUnlock()
@@ -108,11 +157,20 @@ type FixedLevels interface {
 	FixedLevels(lane Lane) []Level
 }
 
-// KnownLevels is lane's levels as kind's vendor fixes them, least access
-// first, and false for a vendor that lists every level live or is not
-// registered.
-func KnownLevels(kind integration.Kind, lane Lane) ([]Level, bool) {
-	v, ok := Lookup(kind)
+// ModuleLevels are the levels the file of an installed module gives its agents, least
+// access first, and none where they are on or off and no more.
+func ModuleLevels(d *module.Definition) []Level {
+	var out []Level
+	for _, l := range d.Levels() {
+		out = append(out, Level{ID: l.Value, Name: l.Label, Note: l.Note, Administers: l.Administers})
+	}
+	return out
+}
+
+// KnownLevels is lane's levels as c's vendor of kind fixes them, least access
+// first, and false for a vendor that lists every level live, or for none.
+func KnownLevels(c *config.Company, kind integration.Kind, lane Lane) ([]Level, bool) {
+	v, ok := VendorOf(c, kind)
 	if !ok {
 		return nil, false
 	}
@@ -120,7 +178,11 @@ func KnownLevels(kind integration.Kind, lane Lane) ([]Level, bool) {
 	if !ok {
 		return nil, false
 	}
-	return fixed.FixedLevels(lane), true
+	levels := fixed.FixedLevels(lane)
+	if spec, _ := v.Catalog().Lane(lane); len(levels) == 0 && spec.LiveLevels {
+		return nil, false
+	}
+	return levels, true
 }
 
 // Registered is every registered vendor, in [Kinds] order.

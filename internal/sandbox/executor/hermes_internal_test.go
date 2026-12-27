@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -616,7 +617,7 @@ def invalidate_managed_cache():
 `,
 		"hermes_cli/plugins.py": `import json, os
 VALID_HOOKS = {"pre_llm_call", "post_llm_call", "pre_api_request", "post_api_request", "api_request_error",
-               "post_auxiliary_call", "post_tool_call", "transform_tool_result"}
+               "post_auxiliary_call", "post_tool_call", "transform_tool_result", "on_session_end"}
 def declared():
     path = os.path.join(os.environ.get("HERMES_HOME", "/nonexistent"), "plugins.json")
     return json.load(open(path)) if os.path.isfile(path) else {}
@@ -673,11 +674,21 @@ def read_user_config_raw(config_path=None):
 def load_config():
     return _deep_merge(_deep_merge(copy.deepcopy(DEFAULT_CONFIG), read_raw_config()), managed_scope.load_managed_config())
 `,
+		"hermes_cli/auth.py": `def is_runtime_provider_routable(name):
+    return name in ("anthropic", "openrouter")
+`,
 		"hermes_cli/runtime_provider.py": `from hermes_cli.config import load_config
 ENDPOINTS = {"anthropic": "http://stub:9000"}
+# An endpoint of the box's own, by its name with "custom:" before it or without: "custom" for each.
+def _get_named_custom_provider(requested, *, config=None, resolve_credentials=True):
+    name = requested.removeprefix("custom:")
+    return next((entry for entry in config.get("custom_providers") or [] if entry["name"] == name), None)
 def resolve_runtime_provider(*, requested=None, explicit_api_key=None, explicit_base_url=None, target_model=None):
     model = load_config().get("model") or {}
     provider = requested or model.get("provider")
+    own = _get_named_custom_provider(provider or "", config=load_config())
+    if own:
+        return {"provider": "custom", "requested_provider": provider, "base_url": own["base_url"], "api_mode": "chat_completions"}
     base = explicit_base_url or (model.get("base_url") if provider == model.get("provider") else ENDPOINTS.get(provider))
     return {"provider": provider, "base_url": base, "api_mode": "chat_completions"}
 `,
@@ -1077,6 +1088,83 @@ func hermesInstalled(t *testing.T, servers map[string]sandbox.MCPServer, scope m
 	return raw, env, err == nil
 }
 
+// A HERMES RUN TAKES A LEAF BACK FROM ITS BOX'S ENTRY OF THE BRIDGE, AND STATES
+// NONE THE BOX DOES NOT HOLD: Hermes warns of a `connect_timeout`, and of a
+// `command` beside the `url`, by the key being there, null or not. So a box with
+// no entry of that very name gets the bridge as the run writes it and no more; a
+// leaf the entry holds, in the home's file or the machine's laid over it, null,
+// empty or of a wrong type, is stated over it. Each install passes the check of
+// the run's servers too, which would refuse a run whose two readings differ.
+//
+// Mutations, each red: state every leaf on every run; leave one out; pass over a
+// leaf held as null or empty; read the home's file alone; match a name in
+// another case; let the staged key for the leaves through to Hermes.
+func TestAHermesRunStatesOnlyTheLeavesItsBoxHoldsOfTheBridge(t *testing.T) {
+	t.Parallel()
+	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP,
+		URL: "http://bridge.example.com/mcp", CallTimeout: time.Minute, AlwaysLoaded: true}}
+	// Written out, so a leaf the runner no longer takes back is missed here.
+	own := map[string]any{"transport": nil, "auth": nil, "connect_timeout": 60, "command": nil, "args": nil, "tool_costs": nil,
+		"spend_limit": nil, "cost_unit": nil, "ssl_verify": true, "client_cert": nil, "client_key": nil, "headers": []string{}}
+	entry := func(name string, value any, leaves ...string) string {
+		held := map[string]any{}
+		for _, leaf := range leaves {
+			held[leaf] = value
+		}
+		raw, err := json.Marshal(map[string]any{"mcp_servers": map[string]any{name: held}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	every := slices.Sorted(maps.Keys(own))
+	type boxCase struct {
+		home, machine string
+		want          []string // the leaves stated
+	}
+	cases := map[string]boxCase{
+		"a box with no entry":                       {},
+		"a home that configures another server":     {home: entry("other", "x", every...)},
+		"a home's entry of the name in other case":  {home: entry("Crewlet", "x", every...)},
+		"a home's entry of the name and a space":    {home: entry("crewlet ", "x", every...)},
+		"a home's entry that is no mapping":         {home: `{"mcp_servers": {"crewlet": "x"}}`},
+		"a home whose servers are no mapping":       {home: `{"mcp_servers": ["crewlet"]}`},
+		"a home's entry that names the bridge only": {home: entry("crewlet", "http://elsewhere.example.com/mcp", "url")},
+	}
+	for what, value := range map[string]any{"null": nil, "empty": "", "a wrong type": []int{1}} {
+		cases["a home's entry with every leaf "+what] = boxCase{home: entry("crewlet", value, every...), want: every}
+		cases["a machine's entry with every leaf "+what] = boxCase{machine: entry("crewlet", value, every...), want: every}
+	}
+	for _, leaf := range every {
+		cases["a home's entry with "+leaf+" alone"] = boxCase{home: entry("crewlet", nil, leaf), want: []string{leaf}}
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			scope := map[string][]byte{}
+			if c.machine != "" {
+				scope["config.yaml"] = []byte(c.machine)
+			}
+			raw, _, _ := hermesInstalled(t, bridge, scope, []byte(cmp.Or(c.home, "{}")), false)
+			var got map[string]any
+			if err := json.Unmarshal(raw, &got); err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]any{"url": "http://bridge.example.com/mcp", "timeout": 60}
+			for _, leaf := range c.want {
+				want[leaf] = own[leaf]
+			}
+			installed, _ := json.Marshal(got["mcp_servers"].(map[string]any)["crewlet"])
+			if expected, _ := json.Marshal(want); string(installed) != string(expected) {
+				t.Errorf("the run states its bridge as\n%s\nwant\n%s", installed, expected)
+			}
+			if v, ok := got[hermesOwnLeavesKey]; ok {
+				t.Errorf("Hermes is handed the runner's own key %s: %v", hermesOwnLeavesKey, v)
+			}
+		})
+	}
+}
+
 // A HERMES RUN STARTS ONLY ON SERVERS ITS BOX RUNS AS THE RUN WRITES THEM: a
 // box's entry merged under the run's, or a plugin's server of the bridge's name
 // (measured on 0.23.3), refuses it, naming the file or plugin. On Crewlet's own
@@ -1347,6 +1435,38 @@ func TestACarriedHermesSessionContinuesOnlyUnderItsLaunch(t *testing.T) {
 			t.Fatalf("gate = %q, want the session continued: 0.23.3 resolves -m anthropic:m to anthropic as it froze it", got)
 		}
 	})
+	// A NAMED ENDPOINT OF THE BOX'S OWN goes on at its next turn, by whichever of its names a release froze it.
+	//
+	// Mutations, each red: compare the provider Hermes resolves alone; take any two endpoints for one; take a name
+	// Hermes has a provider of its own for; take one Hermes finds no endpoint by.
+	for name, tc := range map[string]struct{ frozen, configured, goesOn string }{
+		"a named endpoint": {"custom:gw", "custom:gw", "yes"},
+		"a named endpoint, frozen without the prefix":  {"gw", "custom:gw", "yes"},
+		"a named endpoint, asked for by its bare name": {"custom:gw", "gw", "yes"},
+		"another endpoint at the address":              {"custom:gw", "custom:other", "no"},
+		"an endpoint at another address":               {"custom:far", "custom:far", "no"},
+		"an endpoint named as a provider of Hermes's":  {"custom:openrouter", "custom:openrouter", "no"},
+		"an endpoint that is gone":                     {"custom:gone", "custom:gw", "no"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			const at = "http://stub:9000/api/v1"
+			fixture := hermesFixture(t, "0.23.3", "session-steered.jsonl")
+			frozen := bytes.ReplaceAll(fixture, []byte(`\"gateway_runtime\": {\"provider\": \"openrouter\", \"base_url\": \"`+at),
+				[]byte(`\"gateway_runtime\": {\"provider\": \"`+tc.frozen+`\", \"base_url\": \"`+at))
+			if bytes.Equal(frozen, fixture) {
+				t.Fatal("the fixture's frozen route was not found to edit")
+			}
+			policy, _ := json.Marshal(map[string]string{"crewlet_policy": hermesPolicy(req) + home})
+			box := `{"model": {"provider": "` + tc.configured + `", "default": "stub-model"}, "custom_providers": [` +
+				`{"name": "gw", "base_url": "` + at + `"}, {"name": "other", "base_url": "` + at + `"}, ` +
+				`{"name": "openrouter", "base_url": "` + at + `"}, {"name": "far", "base_url": "http://stub:9001/api/v1"}]}`
+			got := hermesGate(t, home, hermesFloor(), box, req, append(frozen, append(policy, '\n')...))
+			if got[1] != tc.goesOn || tc.goesOn == "no" && !strings.Contains(got[2], "provider") {
+				t.Fatalf("gate = %q for a session frozen on %s under %s, want it to go on: %s", got, tc.frozen, tc.configured, tc.goesOn)
+			}
+		})
+	}
 	t.Run("no model named or configured", func(t *testing.T) {
 		home := t.TempDir()
 		none := sandbox.RunRequest{}
@@ -2138,7 +2258,7 @@ func hermesReceiptsOf(t *testing.T, record []byte, ask sandbox.MainThreadAsk) sa
 	box.Put(PathsFor(box).HermesRunStart(), hermesFixtureTitle+" 0\n")
 	box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 		box.Put(PathsFor(box).HermesRecordRead(), string(record))
-		return sandbox.ExecResult{Stdout: "crewlet-carry ok\n"}, nil
+		return sandbox.ExecResult{Stdout: shellword.LoginAnswer("crewlet-carry ok\n")}, nil
 	}
 	ask.Session = hermesFixtureTitle
 	receipts, _ := recordReceipts(t.Context(), Hermes{}, box, ask, nil)
@@ -2311,6 +2431,8 @@ def build_context_files_prompt(cwd=None, skip_soul=False, context_length=None, a
         text = _cut("## %s\n\n%s" % (label, _scan(content, label)), label, str(path), context_length)
     return "# Project Context\n\nThe following project context files have been loaded and should be followed:\n\n" + text
 `,
+	"tools/process_registry.py": "raise RuntimeError('read, never run')\nclass ProcessRegistry:\n    def list_sessions(self):\n        pass\n" +
+		"    def is_completion_consumed(self, session_id):\n        pass\nprocess_registry = ProcessRegistry()\n",
 	"tools/budget_config.py": `class BudgetConfig:
     default_result_size = 100_000
     turn_budget = 200_000

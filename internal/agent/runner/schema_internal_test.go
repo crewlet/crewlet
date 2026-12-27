@@ -47,7 +47,7 @@ func TestEachSubmissionRuleLivesOnItsField(t *testing.T) {
 			t.Errorf("submit_work's description restates %q, which is a field's or the header's", rule)
 		}
 	}
-	for _, rule := range []string{"self_iterate", "BEEN TOLD", "notes", "tool log"} {
+	for _, rule := range []string{"self_iterate", "not told", "notes", "What the agent did"} {
 		if strings.Contains(submitReviewDescription, rule) {
 			t.Errorf("submit_review's description restates %q, which is a field's or the header's", rule)
 		}
@@ -65,14 +65,11 @@ func TestEachSubmissionRuleLivesOnItsField(t *testing.T) {
 	}
 	// And the one copy each is where it must be.
 	for _, want := range []struct{ got, phrase string }{
-		{field(workSchema, "outcome"), "Declining something you were asked"},
-		{field(workSchema, "outcome"), "report it as delivered"},
+		{field(workSchema, "outcome"), "Declining, asking a colleague or reacting is `delivered`"},
 		{field(workSchema, "outcome"), "you changed nothing outside the engine"},
-		{field(workSchema, "outcome"), "a read changes nothing"},
-		{field(workSchema, "outcome"), "a call the engine cannot tell from a write counts as a change"},
-		{field(workSchema, "deliveries"), "checks them against its own record"},
+		{field(workSchema, "deliveries"), "Checked against the record of your calls"},
 		{field(reviewSchema, "notes"), "Required on self_iterate"},
-		{field(reviewSchema, "completed_work"), "ALREADY landed"},
+		{field(reviewSchema, "completed_work"), "already landed"},
 		{field(reviewSchema, "decision"), "self_iterate"},
 	} {
 		if !strings.Contains(want.got, want.phrase) {

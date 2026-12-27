@@ -274,7 +274,7 @@ func containerRigOn(t *testing.T, run string) containerRig {
 	name := ContainerPrefix + "box1"
 	writeExecutable(t, runtime, "#!/bin/sh\necho \"$*\" >> "+shellword.Quote(calls)+"\n"+
 		"case \"$1\" in\n"+
-		"exec) shift; while [ $# -gt 0 ]; do case \"$1\" in -w|--env-file) shift 2;; *) break;; esac; done; "+
+		"exec) shift; while [ $# -gt 0 ]; do case \"$1\" in -w) shift 2;; -i) shift;; *) break;; esac; done; "+
 		"shift; "+run+";;\n"+
 		"ps) printf '%s\\trunning\\n' "+shellword.Quote(name)+";;\n"+
 		"esac\n")

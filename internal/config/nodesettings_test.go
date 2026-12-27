@@ -113,3 +113,35 @@ func TestANodesSettingsShowNoCredential(t *testing.T) {
 		t.Errorf("the keyring is listed by the ids %q, want k2 twice: they say a rotation", ids)
 	}
 }
+
+// AN ADDRESS IS SHOWN WITHOUT WHAT IT SIGNS IN WITH, and only an address: an e-mail address and a path with an
+// @ in it are shown whole. A bare name before the @ is a credential in a broker's address alone.
+//
+// Mutations: cut at every @; leave a bare token in a broker's address; read the first of a list alone.
+func TestOnlyASignInIsCutFromWhatIsShown(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ setting, given, shown string }{
+		{"retention.backup_owner", "jane@example.com", "jane@example.com"},
+		{"retention.backup_owner", "Jane <jane@example.com>, ops@example.com", "Jane <jane@example.com>, ops@example.com"},
+		{"store.path", "/srv/crewlet@prod/crewlet.db", "/srv/crewlet@prod/crewlet.db"},
+		{"platform_mail.url", "https://hook:s3cret@mail.example.com/in", "https://mail.example.com/in"},
+		{"platform_mail.url", "hook:s3cret@mail.example.com", "mail.example.com"},
+		{"stream.url", "s3cret@b1.example.com:4222,nats://u:p@b2.example.com", "b1.example.com:4222,nats://b2.example.com"},
+		{"stream.cluster.peers", "nats://s3cret@b1.example.com:6222", "nats://b1.example.com:6222"},
+	} {
+		if got := shownText(tc.setting, tc.given); got != tc.shown {
+			t.Errorf("%s: %q is shown as %q, want %q", tc.setting, tc.given, got, tc.shown)
+		}
+	}
+	b := DefaultBootstrap()
+	b.Retention.BackupOwner = "jane@example.com"
+	b.Stream.Leaf.URLs = []string{"b1.example.com:7422", "s3cret@b2.example.com:7422"}
+	got := settingsBy(t, &b)
+	var shown []string
+	for _, path := range []string{"retention.backup_owner", "stream.leaf.urls[0]", "stream.leaf.urls[1]"} {
+		shown = append(shown, got[path].Shown)
+	}
+	if want := []string{"jane@example.com", "b1.example.com:7422", "b2.example.com:7422"}; !slices.Equal(shown, want) {
+		t.Errorf("a node says its settings are %q, want %q", shown, want)
+	}
+}

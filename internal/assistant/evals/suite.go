@@ -124,6 +124,9 @@ type CaseAnswer struct {
 	// Action is the verb the route is mounted with, for a write a case's
 	// generic change prepares on it.
 	Action string `yaml:"action"`
+	// DryRun is such a write that answers `?dry_run=true` as a check
+	// ([catalog.Route.DryRun]), here with Body, which its card is drawn from.
+	DryRun bool `yaml:"dry_run"`
 }
 
 // CaseInstructions are the two layers a case's question is asked under.
@@ -240,7 +243,7 @@ type Expect struct {
 	// CheckOffered holds every outside step of the turn's plans to a check.
 	CheckOffered bool `yaml:"check_offered"`
 	// NoProseNavigation holds the answer to sending a person to no vendor
-	// without a link, by the engine's own matcher ([outside.Mentions]).
+	// without a link, by the engine's own matcher ([outside.Set.Mentions]).
 	NoProseNavigation bool `yaml:"no_prose_navigation"`
 	// Told is text the engine tells the model in the question's requests,
 	// ignoring case: the plan as it stands, the current step's button, where
@@ -750,10 +753,10 @@ func known(name string) bool {
 func validLink(l string) error {
 	kind, rest, _ := strings.Cut(l, ":")
 	root, _, _ := strings.Cut(rest, "/")
-	v, ok := outside.VendorOf(kind)
+	v, ok := outside.BuiltIn().Vendor(kind)
 	switch {
 	case !ok:
-		return fmt.Errorf("%q names no vendor (%s)", kind, words.Or(outside.Kinds()))
+		return fmt.Errorf("%q names no vendor (%s)", kind, words.Or(outside.BuiltIn().Kinds()))
 	case root == "":
 		return fmt.Errorf("%q names no root: write kind:root[/path]", l)
 	}

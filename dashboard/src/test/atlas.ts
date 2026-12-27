@@ -90,7 +90,7 @@ export function idFor(name: string): string {
 export function summary(
   kind: AtlasKind,
   name: string,
-  over: Partial<AtlasSummary> & { vendor?: AtlasVendor } = {},
+  over: Partial<AtlasSummary> = {},
 ): AtlasSummary {
   return {
     // AN ID IS ITS KIND AND KEY, as the engine derives it: two accounts both
@@ -122,6 +122,8 @@ export function read(over: Partial<AtlasRead> = {}): AtlasRead {
       { source: "integrations", complete: true },
     ],
     withheld: 0,
+    vendor_titles: {},
+    source_titles: {},
     ...over,
   };
 }

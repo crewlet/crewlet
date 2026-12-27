@@ -44,6 +44,7 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	queuememory "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -92,7 +93,7 @@ func runSuite(m *testing.M) int {
 	}
 	defer dashboard.Stop(context.Background())
 	embeddedDashboard = embedded{app: dashboard, crawl: crawl(dashboard)}
-	return m.Run()
+	return sandboxtest.WithBoxRoot(m.Run)
 }
 
 // fakeRuntime is the engine's answers, fixed.
@@ -175,7 +176,12 @@ func (f *fakeRuntime) AlarmsEvaluated() bool          { return f.alarms != nil }
 func (f *fakeRuntime) AlarmMarks() ([]coord.AlarmMark, []coord.AlarmLapse, bool) {
 	return nil, nil, f.alarms != nil
 }
-func (f *fakeRuntime) AlarmEntries() ([]statelog.EntryRun, bool) { return nil, f.alarms != nil }
+func (f *fakeRuntime) AlarmRuns() *coord.AlarmRuns {
+	if f.alarms == nil {
+		return nil
+	}
+	return &coord.AlarmRuns{}
+}
 
 // MCPChecker is the checker a case set, else one that finds every server
 // serving: what a test does is held by mcpapi's own suite and the engine's.
@@ -504,6 +510,9 @@ func withRequired(opts api.Options) api.Options {
 	if opts.Inbound.Secrets == nil {
 		opts.Inbound.Secrets = func() webhooks.Secrets { return webhooks.Secrets{} }
 	}
+	if opts.Inbound.SettingsAt == nil {
+		opts.Inbound.SettingsAt = func() time.Time { return time.Time{} }
+	}
 	if opts.Inbound.AppFlow == nil {
 		opts.Inbound.AppFlow = noAppFlow{}
 	}
@@ -522,6 +531,9 @@ func withRequired(opts api.Options) api.Options {
 	if opts.Models == nil {
 		opts.Models = noRoutes{}
 	}
+	if opts.Modules == nil {
+		opts.Modules = noRoutes{}
+	}
 	if opts.Retention == nil {
 		opts.Retention = fleet
 	}
@@ -530,6 +542,9 @@ func withRequired(opts api.Options) api.Options {
 	}
 	if opts.FleetBroker == nil {
 		opts.FleetBroker = &fakeFleetBroker{}
+	}
+	if opts.FleetNodes == nil {
+		opts.FleetNodes = &fakeFleetNodes{}
 	}
 	if opts.DeadLetters == nil {
 		// FEEDS HOLDING NO DEAD LETTER: a listing of empty feeds, and every
@@ -596,8 +611,8 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 	for _, field := range []string{
 		"Runtime", "Sources.Company", "Sources.Events", "Sources.NodeID",
 		"Sources.Chart", "Sources.Holders", "Sources.WithheldContacts", "Sources.Coord",
-		"Inbound.Publisher", "Inbound.Claims", "Inbound.Secrets", "Inbound.AppFlow", "Inbound.CloudIDs",
-		"Config", "Secrets", "Setup", "Models", "Retention", "Capacity", "FleetBroker", "Backup",
+		"Inbound.Publisher", "Inbound.Claims", "Inbound.Secrets", "Inbound.SettingsAt", "Inbound.AppFlow", "Inbound.CloudIDs",
+		"Config", "Secrets", "Setup", "Models", "Modules", "Retention", "Capacity", "FleetBroker", "FleetNodes", "Backup",
 		"AuthEvents", "Inbox", "Credentials", "ChatLive", "Nodes", "Code", "Audit",
 	} {
 		if !strings.Contains(err.Error(), "Options."+field) {

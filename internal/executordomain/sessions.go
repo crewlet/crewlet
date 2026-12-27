@@ -519,7 +519,7 @@ func (s *SessionStore) PutBox(ctx context.Context, handle, turn string, archive 
 // object gone, bytes not the ones stored, or a seal that does not open under
 // the row's own seat, turn and key are [ErrUnreadable] (wrapping
 // objstore.ErrNotFound where the object is gone), at the call or at the Read
-// that reaches the fault.
+// that reaches the fault; a store none of the object came from, [ErrUnanswered].
 func (s *SessionStore) OpenBox(ctx context.Context, row executorkeep.BoxArchiveRow) (io.ReadCloser, error) {
 	fail := func(err error) error {
 		if errors.Is(err, objstore.ErrNotFound) || errors.Is(err, objstore.ErrCorrupt) ||
@@ -686,20 +686,42 @@ func wholeSession(session Session, text io.Closer, frames *bufio.Reader) (io.Rea
 
 // openSealed opens one sealed object of a session under aad, budgeted for the
 // span bytes that stream while it is open
-// ([objstore.Store.OpenSpanning]), each failure read through fail.
+// ([objstore.Store.OpenSpanning]), each failure read through fail, and one before the
+// object's first byte came, but for an answer that it is not there or not itself, as
+// [ErrUnanswered] besides.
 func (s *SessionStore) openSealed(ctx context.Context, object objstore.Object, span int64, aad []byte,
 	fail func(error) error) (io.ReadCloser, error) {
 
-	body, err := s.objects.OpenSpanning(ctx, object, span)
-	if err != nil {
-		return nil, fail(err)
+	body := &arrivingBody{}
+	told := func(err error) error {
+		if err = fail(err); !body.came && !errors.Is(err, ErrUnreadable) {
+			err = fmt.Errorf("%w: %w", ErrUnanswered, err)
+		}
+		return err
+	}
+	var err error
+	if body.ReadCloser, err = s.objects.OpenSpanning(ctx, object, span); err != nil {
+		return nil, told(err)
 	}
 	plain, err := s.sealer.Open(body, aad)
 	if err != nil {
 		_ = body.Close()
-		return nil, fail(err)
+		return nil, told(err)
 	}
-	return &openSession{fail: fail, plain: plain, body: body}, nil
+	return &openSession{fail: told, plain: plain, body: body}, nil
+}
+
+// arrivingBody is a sealed object's bytes as the store gives them, came once one has: BELOW
+// THE SEAL, whose reader hands out nothing until a whole chunk has come.
+type arrivingBody struct {
+	io.ReadCloser
+	came bool
+}
+
+func (b *arrivingBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.came = b.came || n > 0
+	return n, err
 }
 
 // unreadable is a failure to read a session's object, in this package's words

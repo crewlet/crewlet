@@ -87,47 +87,63 @@ func (s answerShape) weight() int64 {
 // depend on which node answered it. At most [statelog.AnswerBytes]; a smaller
 // bound needs its reason at the declaration.
 func (o op[A, R]) rowsTo(bytes int) op[A, R] {
+	o.spec.answersRows(bytes)
+	return o
+}
+
+func (s *opSpec) answersRows(bytes int) {
 	if bytes <= 0 || bytes > statelog.AnswerBytes {
 		panic(fmt.Sprintf("estate: %s reads its rows to %d bytes, outside (0, %d]",
-			o.spec.name, bytes, statelog.AnswerBytes))
+			s.name, bytes, statelog.AnswerBytes))
 	}
-	return o.answers(answerShape{kind: answerRows, bytes: bytes})
+	s.answers(answerShape{kind: answerRows, bytes: bytes})
 }
 
 // ownBound declares a page its domain cuts at bytes by a filler of its own
 // ([answerOwnBound]).
 func (o op[A, R]) ownBound(bytes int) op[A, R] {
+	o.spec.answersOwnBound(bytes)
+	return o
+}
+
+func (s *opSpec) answersOwnBound(bytes int) {
 	if bytes <= 0 || bytes > statelog.AnswerBytes {
 		panic(fmt.Sprintf("estate: %s is cut at %d bytes, outside (0, %d]",
-			o.spec.name, bytes, statelog.AnswerBytes))
+			s.name, bytes, statelog.AnswerBytes))
 	}
-	return o.answers(answerShape{kind: answerOwnBound, bytes: bytes})
+	s.answers(answerShape{kind: answerOwnBound, bytes: bytes})
 }
 
 // oneAnswer declares a read answering one bounded value ([answerOne]).
-func (o op[A, R]) oneAnswer() op[A, R] { return o.answers(answerShape{kind: answerOne}) }
+func (o op[A, R]) oneAnswer() op[A, R] {
+	o.spec.answers(answerShape{kind: answerOne})
+	return o
+}
 
 // perAsked declares a read answering one small entry per key the request
 // names ([answerPerAsked]).
-func (o op[A, R]) perAsked() op[A, R] { return o.answers(answerShape{kind: answerPerAsked}) }
+func (o op[A, R]) perAsked() op[A, R] {
+	o.spec.answers(answerShape{kind: answerPerAsked})
+	return o
+}
 
 // cappedAt declares a read answering at most rows records of at most
 // rowBytes each ([answerCapped]); the sweep holds their product to
 // [statelog.AnswerBytes].
 func (o op[A, R]) cappedAt(rows, rowBytes int) op[A, R] {
-	return o.answers(answerShape{kind: answerCapped, rows: rows, bytes: rowBytes})
+	o.spec.answers(answerShape{kind: answerCapped, rows: rows, bytes: rowBytes})
+	return o
 }
 
 // answers sets a READ's shape once: a write's is [answerOne] by its class.
-func (o op[A, R]) answers(shape answerShape) op[A, R] {
+func (s *opSpec) answers(shape answerShape) {
 	switch {
-	case o.spec.class != opRead:
-		panic(fmt.Sprintf("estate: %s is a write, and a write answers what it wrote", o.spec.name))
-	case o.spec.answer.kind != "":
-		panic(fmt.Sprintf("estate: %s declares its answer twice", o.spec.name))
+	case s.class != opRead:
+		panic(fmt.Sprintf("estate: %s is a write, and a write answers what it wrote", s.name))
+	case s.answer.kind != "":
+		panic(fmt.Sprintf("estate: %s declares its answer twice", s.name))
 	}
-	o.spec.answer = shape
-	return o
+	s.answer = shape
 }
 
 // reading is ctx carrying the bound a read answering rows declared, to the

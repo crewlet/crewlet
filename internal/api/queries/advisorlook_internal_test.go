@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/nodelog"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -58,6 +59,7 @@ func TestALookStartsFromTheErrorsAndWhatChangedBefore(t *testing.T) {
 		{[]advisor.Lookable{waste}, nil},
 		{[]advisor.Lookable{alarm(advisor.SubjectAlarm), waste}, []string{"fleet"}},
 		{[]advisor.Lookable{lookable(advisor.ClassEngineError, lookedAt)}, []string{"fleet"}},
+		{[]advisor.Lookable{alarm(advisor.SubjectNode)}, []string{"fleet"}},
 		{[]advisor.Lookable{alarm(advisor.SubjectToolServer)}, []string{"mcp_servers_status"}},
 		{[]advisor.Lookable{alarm(advisor.SubjectModel)}, []string{"llm_entries"}},
 		{[]advisor.Lookable{alarm(advisor.SubjectModel), alarm(advisor.SubjectToolServer), alarm(advisor.SubjectAlarm)},
@@ -226,6 +228,40 @@ func detailOf(t *testing.T, l lookLog) AdvisorFindingDetail {
 		t.Fatalf("answered a %T", got)
 	}
 	return detail
+}
+
+// askedLogs is every node's log, which keeps what was asked of it.
+type askedLogs struct{ of []nodelog.Query }
+
+func (l *askedLogs) NodeLog(_ context.Context, _ string, q nodelog.Query) (nodelog.Answer, error) {
+	l.of = append(l.of, q)
+	return nodelog.Answer{}, nil
+}
+
+// NOR DOES A SERVER'S LOG NAME ANYBODY TO IT: its question is for each line's sentences alone, so the
+// node that logged them leaves out the rest, which says who did something. A person who asks the same
+// is told all of it.
+//
+// Mutations: ask for the whole of a line, whoever reads it; keep it from a person; give it to whoever isn't known.
+func TestTheAdvisorAsksForTheSentencesOfALog(t *testing.T) {
+	t.Parallel()
+	logs := &askedLogs{}
+	s := Sources{NodeLogs: logs}
+	params := map[string]any{"node": "data-0", "q": "disk"}
+	asks := advisorAsks{ask: func(ctx context.Context, _ string, p Params) (any, error) { return s.nodeLog(ctx, p) }}
+	if _, err := asks.Answer(t.Context(), "node_log", params); err != nil {
+		t.Fatal(err)
+	}
+	person := iam.WithPrincipal(t.Context(), iam.Principal{Kind: iam.KindPerson, Grants: []iam.Grant{iam.GrantAdmin}})
+	if _, err := s.nodeLog(person, FromMap(params)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.nodeLog(t.Context(), FromMap(params)); err != nil {
+		t.Fatal(err)
+	}
+	if want := []nodelog.Query{{Words: "disk", Sentences: true}, {Words: "disk"}, {Words: "disk", Sentences: true}}; !slices.Equal(logs.of, want) {
+		t.Errorf("the Advisor, a person and then nobody known asked %+v, want %+v", logs.of, want)
+	}
 }
 
 // A FINDING SAYS WHAT ITS LOOK FOUND, AND ITS PRESSES START FROM IT: a question to Ask Crewlet

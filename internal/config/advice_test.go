@@ -207,6 +207,8 @@ func everyRule(t *testing.T) []config.Warning {
 			"units:\n  - name: Sales\n    id: sales\n    lead: phantom\n    roles:\n      - name: Rep\n",
 	}
 	out := everyClass(t).Warnings()
+	// A module connected with an answer left out.
+	out = append(out, connected(t, "integrations: {stripe: {}}\n", true).Warnings()...)
 	for _, doc := range docs {
 		c, err := config.ParseCompany([]byte(doc))
 		if err != nil {
@@ -220,7 +222,8 @@ func everyRule(t *testing.T) []config.Warning {
 	prior := parsed(t, "name: Acme\n")
 	out = append(out, config.ClockMoves(parsed(t, "name: Acme\ntimezone: Europe/Berlin\n"), prior)...)
 	out = append(out, config.SignInWeakens(parsed(t, "name: Acme\nsign_in:\n  require_second_factor: false\n"+
-		"  session_lifetime_seconds: 1209600\n  idle_timeout_seconds: 86400\n  step_up_seconds: 7200\n"), prior)...)
+		"  session_lifetime_seconds: 1209600\n  idle_timeout_seconds: 86400\n  step_up_seconds: 7200\n"+
+		"  issuer_grace_seconds: 86400\n"), prior)...)
 	out = append(out, config.SignInWeakens(prior, parsed(t, "name: Acme\nsign_in:\n  min_password_length: 16\n"))...)
 	out = append(out, config.SignInWeakens(prior,
 		parsed(t, "name: Acme\nsign_in:\n  issuer_second_factor: admins\n"))...)

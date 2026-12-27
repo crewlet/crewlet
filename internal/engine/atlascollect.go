@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/atlas"
@@ -13,6 +15,8 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/atlasread"
+	"github.com/crewlet/crewlet/internal/seataccess"
 	sshint "github.com/crewlet/crewlet/internal/ssh"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -61,6 +65,7 @@ func (e *Engine) startAtlasCollect(ctx context.Context) {
 	}
 	worker, err := collect.New(collect.Options{
 		Sources: e.atlasSources(),
+		More:    e.connectionSources,
 		Store:   store,
 		Log:     duty,
 		// Each forge's repositories Gitlet does not mirror (ADR-0136),
@@ -105,6 +110,28 @@ func (e *Engine) startAtlasCollect(ctx context.Context) {
 // this node's runner onto the access log.
 func (e *Engine) atlasSources() []collect.Source {
 	return append(collect.Registered(), sshint.NewAtlasSource(e.sshRun()))
+}
+
+// connectionSources is what the program of each connection's module reads for the
+// atlas now.
+func (e *Engine) connectionSources() []collect.Source {
+	var out []collect.Source
+	for _, name := range slices.Sorted(maps.Keys(e.connectedModules())) {
+		c, err := e.connection(name)
+		if err == nil && len(c.Module.Atlas.Parts) == 0 {
+			continue
+		}
+		var by sender
+		if err == nil {
+			by, err = e.moduleSender(c)
+		}
+		if err != nil {
+			log.Warn("connection_atlas_unread", "connection", name, "error", err.Error())
+			continue
+		}
+		out = append(out, atlasread.Source(c, by.asker))
+	}
+	return out
 }
 
 // atlasForges reads the files of the repositories a forge hosts and Gitlet
@@ -172,12 +199,18 @@ func (e *Engine) AtlasSourceReport(ctx context.Context, now time.Time) (collect.
 		return collect.Report{}, false, err
 	}
 	var kinds []integration.Kind
-	for _, src := range e.atlasSources() {
+	for _, src := range slices.Concat(e.atlasSources(), e.connectionSources()) {
 		if collect.Connected(src, company.Config) {
 			kinds = append(kinds, src.Kind())
 		}
 	}
-	return collect.Describe(kinds, standings, asked, company.Config.Atlas.RefreshInterval(), now), true, nil
+	report := collect.Describe(kinds, standings, asked, company.Config.Atlas.RefreshInterval(), now)
+	for i, s := range report.Sources {
+		if config.IsConnectionName(string(s.Kind)) {
+			report.Sources[i].Title = seataccess.KindNameIn(company.Config, s.Kind)
+		}
+	}
+	return report, true, nil
 }
 
 // AskAtlasRefresh records a person's ask that a source be read now, for the

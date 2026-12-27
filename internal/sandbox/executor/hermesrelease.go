@@ -95,15 +95,20 @@ fi
 // ([hermesOwnHome]). That makes the link of a home in the box anew each time, so
 // for a moment there is none: no read of the release runs beside a live run.
 func (Hermes) releaseShell(paths Paths) string {
-	q := shellword.Quote
-	return hermesStopGateway(paths, hermesGatewayStop) + "( umask 077; mkdir -p " + q(paths.WorkDir()) + " )\n" +
-		"if [ -d " + q(paths.HermesRunHome()) + " ] && [ ! -L " + q(paths.HermesRunHome()) + " ]; then HERMES_HOME=" +
-		q(paths.HermesRunHome()) + "; export HERMES_HOME; else\n" + hermesOwnHome(paths) + "fi\n" +
-		hermesReleaseRead(paths) + `if [ -z "$v" ]; then
+	return hermesInRunHome(paths) + hermesReleaseRead(paths) + `if [ -z "$v" ]; then
   ` + hermesReleaseWhy + `  printf '%s\n' "$hvw" >&2; exit 1
 fi
 printf '%s\n' "$v"
 `
+}
+
+// hermesInRunHome is the part of [Hermes.releaseShell] that settles the home, for any
+// other question of a box's Hermes with no run beside it.
+func hermesInRunHome(paths Paths) string {
+	q := shellword.Quote
+	return hermesStopGateway(paths, hermesGatewayStop) + "( umask 077; mkdir -p " + q(paths.WorkDir()) + " )\n" +
+		"if [ -d " + q(paths.HermesRunHome()) + " ] && [ ! -L " + q(paths.HermesRunHome()) + " ]; then HERMES_HOME=" +
+		q(paths.HermesRunHome()) + "; export HERMES_HOME; else\n" + hermesOwnHome(paths) + "fi\n"
 }
 
 // releaseWait is every read's wait, and a first start's in the box's home.

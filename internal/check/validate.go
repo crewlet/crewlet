@@ -1,6 +1,7 @@
 package check
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -193,7 +194,8 @@ func (s Spec) checkProbe(b Bounds) []error {
 		case param.Bound && !slices.Contains(b.Values[p.Integration][param.Name], value):
 			fault(ErrNotBound, "target.%s %q is not one the company holds", param.Name, value)
 		case !param.Bound && !param.Pattern.MatchString(value):
-			fault(ErrInvalid, "target.%s %q does not match %s", param.Name, value, param.Pattern)
+			fault(ErrInvalid, "target.%s %q does not match %s", param.Name, value,
+				cmp.Or(param.Says, param.Pattern.String()))
 		case redact.Secrets(value) != value:
 			fault(ErrInvalid, "target.%s is shaped like a credential", param.Name)
 		}

@@ -147,6 +147,15 @@ func (m *seatMint) took(name string) bool {
 	return gone
 }
 
+// issuedAs reports whether value is what an integration issued under name in this read.
+func (m *seatMint) issuedAs(name, value string) bool {
+	if m == nil {
+		return false
+	}
+	issued, ok := m.token.link(name).issued()
+	return ok && issued.Token == value
+}
+
 // kind is the integration that mints or issues name for the seat, if any.
 func (m *seatMint) kind(name string) (integration.Kind, bool) {
 	if m == nil {

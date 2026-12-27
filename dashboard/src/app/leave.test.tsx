@@ -165,6 +165,99 @@ test("a link is held and undone, and leave follows it", () => {
   }
 });
 
+// THE ANSWER CAN COME BEFORE THE UNDO: the question is drawn as the move is held,
+// and the page is on the entry it went to until the undo arrives. An agreed Back
+// that is counted from there goes two entries back, and an agreed link nowhere.
+// Mutation: make the agreed move at once, whatever is still being undone.
+test.each([
+  ["from inside the question", true],
+  ["before the undo has arrived", false],
+])("a move agreed to %s is made once it is undone", (_, atOnce) => {
+  const view = mount(null);
+  act(() => nav!.to(["company", "org", "roster"]));
+  act(() => nav!.to(["live", "executors"]));
+  const probe = holdAll();
+  view.rerender((to, leave) => {
+    probe.guard(to, leave);
+    if (atOnce) leave();
+    return true;
+  });
+  /** Runs `move` up to its question, and agrees there. */
+  const agreed = (move: () => void) => {
+    const asked = probe.asked.length;
+    act(move);
+    for (let i = 0; i < 10 && probe.asked.length === asked; i++) {
+      act(() => {
+        vi.advanceTimersToNextTimer();
+      });
+    }
+    if (!atOnce) act(() => probe.leave());
+  };
+
+  agreed(() => history.back());
+  expect(probe.asked).toEqual(["#/company/org/roster"]);
+  settleOn("#/company/org/roster");
+
+  agreed(() => {
+    location.hash = "#/company/integrations";
+  });
+  expect(probe.asked).toEqual(["#/company/org/roster", "#/company/integrations"]);
+  settleOn("#/company/integrations");
+
+  // AND THE NEXT MOVE IS ASKED ABOUT AGAIN: one agreement makes one move.
+  act(() => history.back());
+  traverse();
+  expect(probe.asked.at(-1)).toBe("#/company/org/roster");
+  expect(probe.asked).toHaveLength(3);
+});
+
+// BACK PRESSED AGAIN BEFORE THE FIRST IS UNDONE: the undo then lands one entry
+// short. jsdom never lets a move overtake one that is queued, so this case keeps
+// the undo back until the second press has arrived.
+// Mutation: ignore every move until the page is where the undo was to take it.
+test("a second Back that comes before the undo is undone with the first", () => {
+  const view = mount(null);
+  act(() => nav!.to(["company", "org", "roster"]));
+  act(() => nav!.to(["live", "executors"]));
+  const probe = holdAll();
+  view.rerender(probe.guard);
+  const undos: number[] = [];
+  const go = vi.spyOn(history, "go").mockImplementation((step = 0) => {
+    undos.push(step);
+  });
+  act(() => history.back());
+  traverse();
+  act(() => history.back());
+  traverse();
+  expect(location.hash).toBe("#/company/org");
+  expect(undos).toEqual([1]);
+  go.mockRestore();
+  act(() => history.go(undos[0]));
+  settleOn("#/live/executors");
+  expect(probe.asked).toEqual(["#/company/org/roster"]);
+  act(() => probe.leave());
+  settleOn("#/company/org/roster");
+});
+
+// A SCREEN MAY NOTE WHERE ITS READER IS at any moment, which gives the router a
+// new address for the entry it stands on.
+// Mutation: call the move undone only at the address the entry had.
+test("a place noted before the undo does not keep later moves from being asked about", () => {
+  const view = mount(null);
+  act(() => nav!.to(["company", "org", "roster"]));
+  act(() => nav!.to(["live", "executors"]));
+  const probe = holdAll();
+  view.rerender((to, leave) => {
+    nav!.note({ at: "3" });
+    return probe.guard(to, leave);
+  });
+  act(() => history.back());
+  settleOn("#/live/executors");
+  act(() => history.back());
+  settleOn("#/live/executors");
+  expect(probe.asked).toHaveLength(2);
+});
+
 test("a guard that lets a move go is not in its way, and no guard holds nothing", () => {
   const asked: string[] = [];
   const view = mount((to) => {
@@ -178,6 +271,19 @@ test("a guard that lets a move go is not in its way, and no guard holds nothing"
   act(() => history.back());
   settleOn("#/company/org");
   expect(asked).toEqual(["#/company/org/roster"]);
+});
+
+// TWO ENTRIES OF ONE ADDRESS, as a link to the page it is on makes them: a
+// browser fires one event for the move between them, where any other has two.
+// Mutation: leave the undo standing that a move nobody held had no use for.
+test("a move between two entries of one address is followed, and so is the next", () => {
+  mount(null);
+  act(() => nav!.to(["company", "org", "roster"]));
+  act(() => nav!.to(["company", "org", "roster"]));
+  act(() => history.back());
+  settleOn("#/company/org/roster");
+  act(() => history.back());
+  settleOn("#/company/org");
 });
 
 // An editor's question is asked over the builder's: the guard that began to

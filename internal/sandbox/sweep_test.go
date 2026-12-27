@@ -190,13 +190,15 @@ func TestEveryBoxScriptOfTheSandboxHoldsItsNumbersInAShellOf32BitIntegers(t *tes
 		"a write beyond a home":  writingBy(beyondWalk, "/srv/f", "/srv/.s", 5, true),
 		"a stream beyond a home": landingBy(beyondWalk, "/srv/f", "/srv/.s", 5, true),
 		"a read beyond a home":   openBy(beyondWalk, "/srv/f", kubeSought),
+		"a command's frame":      frameAll,
+		"a frame with an input":  frameLines,
 	}
 	for which, script := range scripts {
 		for _, unheld := range boxscripttest.Unheld(script) {
 			t.Errorf("%s %s", which, unheld)
 		}
 	}
-	read := map[string]bool{"kube_box.go": true, "kube_kept.go": true, "sweep.go": true}
+	read := map[string]bool{"execframe.go": true, "kube_box.go": true, "kube_kept.go": true, "sweep.go": true}
 	files, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)

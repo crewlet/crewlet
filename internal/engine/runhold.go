@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,8 +24,9 @@ const holdNamed = 20
 // the row's hold moved by the box's report ([sandbox.RunHold.Next]) and, where
 // the agent is to be asked or told, the words for it, what it named drawn
 // under boundary. A run the row no longer has working is told to end; a
-// person's question asked while it is held is put to them.
-func (e *Engine) runHold(turnID, job, handle string, boundary provenance.Boundary,
+// person's question asked while it is held is put to them. shellLimit is what its
+// harness does to a shell left running ([sandbox.ShellLimiter]).
+func (e *Engine) runHold(turnID, job, handle, shellLimit string, boundary provenance.Boundary,
 ) func(context.Context, sandbox.HoldReport) (mcpbridge.HoldWord, error) {
 	return func(ctx context.Context, report sandbox.HoldReport) (mcpbridge.HoldWord, error) {
 		rt := e.sandbox.Load()
@@ -65,11 +67,14 @@ func (e *Engine) runHold(turnID, job, handle string, boundary provenance.Boundar
 		}
 		switch answer.Do {
 		case sandbox.HoldSay:
-			say := holdMessage(answer, report.Work, held, handle, boundary)
+			say := holdMessage(answer, report.Work, held, handle, shellLimit, boundary)
 			if answer.Why == sandbox.WhyAnswered {
 				if say, err = e.heldAnswerSay(ctx, rt, turnID, boundary); err != nil {
 					return mcpbridge.HoldWord{}, err
 				}
+			}
+			if len(answer.Untold) > 0 {
+				say = holdFinished(answer.Untold) + "\n" + say
 			}
 			word.Said, word.Say = answer.Said, say
 		case sandbox.HoldStop:
@@ -112,10 +117,17 @@ func holdCheckOf(c *Company, handle string) time.Duration {
 	return c.Config.Providers.Sandbox.HoldCheck()
 }
 
+// holdFinished tells an agent of work of its own that ended, whether during its
+// turn or since.
+func holdFinished(ids []string) string {
+	return "Work you started has finished: " + strings.Join(ids, ", ") + ". Read the result and go on with it."
+}
+
 // holdMessage is what the main agent is asked or told about the work it left
 // running. The names are its own words, a command line or a description, so
-// they are drawn fenced as a run's are, under boundary.
-func holdMessage(a sandbox.HoldAnswer, work []sandbox.HeldWork, held time.Duration, handle string,
+// they are drawn fenced as a run's are, under boundary. With a shell among it
+// the agent is told shellLimit, its harness's own bound on one.
+func holdMessage(a sandbox.HoldAnswer, work []sandbox.HeldWork, held time.Duration, handle, shellLimit string,
 	boundary provenance.Boundary) string {
 
 	const tool = "`" + builtin.FinishRunTool + "`"
@@ -128,6 +140,7 @@ func holdMessage(a sandbox.HoldAnswer, work []sandbox.HeldWork, held time.Durati
 			case sandbox.WorkSubagent:
 				kind = "sub-agent"
 			case sandbox.WorkShell:
+				// Hermes's plugin reads "<id> (shell)" as one that still runs (_TELLS_OF_AN_END).
 				kind = "shell"
 			}
 			list = append(list, strings.TrimSuffix(fmt.Sprintf("- %s (%s): %s", w.ID, kind, w.Name), ": "))
@@ -136,6 +149,9 @@ func holdMessage(a sandbox.HoldAnswer, work []sandbox.HeldWork, held time.Durati
 			list = append(list, fmt.Sprintf("- and %d more", more))
 		}
 		b.WriteString(provenance.Executor(handle).Fence(boundary, strings.Join(list, "\n")) + "\n")
+		if shellLimit != "" && slices.ContainsFunc(work, func(w sandbox.HeldWork) bool { return w.Kind == sandbox.WorkShell }) {
+			b.WriteString(shellLimit + "\n")
+		}
 	}
 	choose := func() {
 		b.WriteString("Call " + tool + " with your choice, then end your turn:\n" +
@@ -148,7 +164,7 @@ func holdMessage(a sandbox.HoldAnswer, work []sandbox.HeldWork, held time.Durati
 	}
 	switch a.Why {
 	case sandbox.WhyFinished:
-		b.WriteString("Finished since you ended your turn: " + strings.Join(a.Named, ", ") + ". Read the result and go on with it.\n")
+		b.WriteString(holdFinished(a.Named) + "\n")
 		if len(work) > 0 {
 			b.WriteString("Still running:\n")
 			still()

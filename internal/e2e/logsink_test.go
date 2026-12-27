@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/mcprelay"
 	"github.com/crewlet/crewlet/internal/notehelper/helperbuild"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/solo"
 )
 
@@ -77,7 +78,7 @@ func TestMain(m *testing.M) {
 	// here ([boxStandIns]).
 	os.Exit(helperbuild.WithHelpers(func() int {
 		defer removeBoxStandIns()
-		return solo.Run(m)
+		return sandboxtest.WithBoxRoot(func() int { return solo.Run(m) })
 	}))
 }
 

@@ -127,68 +127,60 @@ func TestASkillOfHermessOwnTheRunChangedIsNamed(t *testing.T) {
 	}
 }
 
-// A FILE THE LAUNCH RESTORED IS THE RUN'S ONLY WHERE THE RUN CHANGED IT, in
-// what reads as Hermes's own too: a skill's file with no SKILL.md beside it, or
-// a skill of a name a later Hermes ships. Named untouched, it would hold the
-// seat's removals at every take of every box, and a seat could delete nothing.
-// One the run did change is named, as no take carries it.
+// A FILE THE LAUNCH RESTORED IS THE SEAT'S in what reads as Hermes's own too: a
+// skill's file with no SKILL.md beside it, or a skill of a name a later Hermes
+// ships. Untouched, it is not named, which would hold the seat's removals at
+// every take of every box; changed, it is taken, with what the run added to the
+// skill, and nothing of it is named.
 //
-// Mutations, each red: read no restored file as the launch's; name an unchanged
-// one; pass over a changed one.
-func TestARestoredFileAmongHermessOwnIsNamedOnlyOnceChanged(t *testing.T) {
+// Mutations, each red: read a restored file as Hermes's; pass over a changed
+// one; name what the run added.
+func TestARestoredFileAmongHermessOwnIsTheSeats(t *testing.T) {
 	t.Parallel()
 	const page, script, shipped = "skills/deploy/SKILL.md", "skills/deploy/run.sh", "skills/beta/SKILL.md"
 	alone := map[string]string{script: "echo 1\n"}
 	whole := map[string]string{page: hermesSkill("deploy"), script: "echo 1\n"}
 	named := map[string]string{shipped: hermesSkill("beta")}
 	for name, c := range map[string]struct {
-		stored  map[string]string
-		run     map[string]string // by path, "" to delete it
-		removed []string
-		want    []string
+		stored         map[string]string
+		run            map[string]string // by path, "" to delete it
+		taken, removed []string
 	}{
 		"a file with no page beside it":           {stored: alone},
-		"a file with no page beside it, edited":   {stored: alone, run: map[string]string{script: "a note\n"}, want: []string{script}},
+		"a file with no page beside it, edited":   {stored: alone, run: map[string]string{script: "a note\n"}, taken: []string{script}},
 		"a page deleted alone":                    {stored: whole, run: map[string]string{page: ""}, removed: []string{page}},
+		"a page deleted, its text moved beside":   {stored: whole, run: map[string]string{page: "", "skills/deploy/old.md": "a note\n"}, taken: []string{"skills/deploy/old.md"}, removed: []string{page}},
 		"a skill of a name Hermes ships":          {stored: named},
-		"a skill of a name Hermes ships, edited":  {stored: named, run: map[string]string{shipped: hermesSkill("beta") + "a note\n"}, want: []string{shipped}},
-		"a skill of a name Hermes ships, grown":   {stored: named, run: map[string]string{"skills/beta/notes.md": "a note\n"}, want: []string{"skills/beta"}},
+		"a skill of a name Hermes ships, edited":  {stored: named, run: map[string]string{shipped: hermesSkill("beta") + "a note\n"}, taken: []string{shipped}},
+		"a skill of a name Hermes ships, grown":   {stored: named, run: map[string]string{"skills/beta/notes.md": "a note\n"}, taken: []string{"skills/beta/notes.md"}},
 		"a skill of a name Hermes ships, deleted": {stored: named, run: map[string]string{shipped: ""}, removed: []string{shipped}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r, box, home := hermesMemoryBox(t)
-			set := &sandbox.HarnessMemory{}
-			for _, p := range slices.Sorted(maps.Keys(c.stored)) {
-				set.Files = append(set.Files, sandbox.HarnessMemoryFile{Path: p, Content: c.stored[p]})
-			}
-			launchMemory(t, r, box, set, sandbox.MemorySetup{Made: true})
+			launchMemory(t, r, box, harnessSet(c.stored), sandbox.MemorySetup{Made: true})
 			for rel, content := range hermesOwnFiles("alpha") {
 				put(t, home, "skills/apps/alpha/"+rel, content)
 			}
 			put(t, home, "skills/.bundled_manifest", "alpha:"+alphaBundled+"\nbeta:"+betaBundled+"\n")
-			for p, content := range c.run {
-				if content != "" {
-					put(t, home, p, content)
-				} else if err := os.Remove(filepath.Join(home, p)); err != nil {
-					t.Fatal(err)
-				}
-			}
+			runWrites(t, home, c.run)
 			take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := keysOf(leftByPath(take)); !slices.Equal(got, c.want) || take.LeftOut.HoldRemovals() != (len(c.want) > 0) {
-				t.Errorf("the take names %+v, want %v", take.LeftOut.Files, c.want)
+			if !take.LeftOut.Empty() {
+				t.Errorf("the take names %+v, want nothing", take.LeftOut.Files)
 			}
-			changes := changesByPath(take)
-			if got := keysOf(changes); !slices.Equal(got, c.removed) {
-				t.Errorf("the take changes %v, want %v removed", got, c.removed)
-			}
-			for p, change := range changes {
-				if !change.Removed() {
-					t.Errorf("%s came back as %+v, want a removal", p, change)
+			var taken, removed []string
+			for p, change := range changesByPath(take) {
+				if change.Removed() {
+					removed = append(removed, p)
+				} else {
+					taken = append(taken, p)
 				}
+			}
+			if !slices.Equal(taken, c.taken) || !slices.Equal(removed, c.removed) {
+				t.Errorf("the take brings %v and removes %v, want %v and %v", taken, removed, c.taken, c.removed)
 			}
 		})
 	}

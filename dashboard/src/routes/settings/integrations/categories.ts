@@ -15,13 +15,15 @@ import { CATALOG, type Entry } from "./entries.ts";
 
 /**
  * One line of the directory: a built-in service, an app, one product of an
- * app, or Google, the one connection the Google products share.
+ * app, Google, the one connection the Google products
+ * share, or a connection to an installed module.
  */
 export type Line =
   | { kind: "service"; key: BuiltInService["key"] }
   | { kind: "app"; key: string }
   | { kind: "product"; key: string; name: string; app: string }
-  | { kind: "google"; key: "google" };
+  | { kind: "google"; key: "google" }
+  | { kind: "module"; key: string; entry: Entry };
 
 /** One group of the directory: what a company does with the apps under it. */
 export interface Group {
@@ -115,9 +117,17 @@ export const DIRECTORY: Group[] = [
   },
 ];
 
+/** The lines of the entries that are connections to installed modules, which no table here names. */
+export function moduleLines(entries: readonly Entry[]): Line[] {
+  return entries
+    .filter((e) => e.module)
+    .map((entry) => ({ kind: "module", key: entry.key, entry }));
+}
+
 /** The catalogue entry an app line or a product line stands for. */
 export function entryOf(line: Line, catalog: readonly Entry[] = CATALOG): Entry | undefined {
   if (line.kind === "service" || line.kind === "google") return undefined;
+  if (line.kind === "module") return line.entry;
   return catalog.find((e) => e.key === (line.kind === "product" ? line.app : line.key));
 }
 

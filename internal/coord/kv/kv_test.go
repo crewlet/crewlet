@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -1007,6 +1008,26 @@ func TestABucketReplicatedBelowThisNodesConfigIsRefused(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal does not mention %q: %v", want, err)
 		}
+	}
+
+	// ONE LOWERED FOR A REFILL OPENS: it goes back to the count its stream names.
+	names := jsOf(nc).StreamNames(t.Context())
+	for name := range names.Name() {
+		s, err := jsOf(nc).Stream(t.Context(), name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		cfg := s.CachedInfo().Config
+		cfg.Metadata = map[string]string{jsprovision.RefillCopies: "3"}
+		if _, err := jsOf(nc).UpdateStream(t.Context(), cfg); err != nil {
+			t.Fatalf("mark %s: %v", name, err)
+		}
+	}
+	if err := names.Err(); err != nil {
+		t.Fatalf("list the buckets: %v", err)
+	}
+	if _, err := Open(context.Background(), jsOf(nc), jsOf(nc), Config{TTL: 45 * time.Second, BucketPrefix: prefix, Replicas: 3, Reach: InProcess}); err != nil {
+		t.Errorf("buckets that go back to 3 replicas were refused: %v", err)
 	}
 
 	// AND A BUCKET AT OR ABOVE THE CONFIG STILL OPENS, so a single-replica

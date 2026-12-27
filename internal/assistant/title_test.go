@@ -3,6 +3,7 @@ package assistant_test
 import (
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/assistant"
@@ -54,11 +55,43 @@ func TestAConversationIsNamedByItsFirstQuestionAtOnce(t *testing.T) {
 	}
 }
 
+// A CONVERSATION IS NAMED BY ITS MODEL ONCE A FIRST ANSWER IS GIVEN, in the
+// background: the title is asked for beside the turns and is none of their rounds.
+func TestTheModelNamesAnAnsweredConversation(t *testing.T) {
+	t.Parallel()
+	asked := make(chan struct{})
+	f := assistanttest.NewRig(t, evals.RigOptions{Rounds: []evals.Round{evals.Say("Hi."), evals.Say("Not a title.")},
+		Titles: []evals.Round{{Text: "\"A greeting\"\n", Streamed: asked}}})
+	accepted, err := f.Ask("first", "hello there", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(accepted.TurnID, 0)
+	select {
+	case <-asked:
+	case <-time.After(10 * time.Second): //fixedwait:liveness
+		t.Fatal("no title was asked for")
+	}
+	// CLOSING WAITS for the title in flight to be recorded.
+	if err := f.Svc.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	c, err := f.Store.Conversation(t.Context(), f.Person.ID, f.Conversation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Title != "A greeting" {
+		t.Errorf("title = %q, want the model's, on one line and unquoted", c.Title)
+	}
+	if n := len(f.Model.Requests()); n != 1 {
+		t.Errorf("the turn's model was asked %d times for one turn", n)
+	}
+}
+
 // The first question's title is redacted and bounded like the model's.
 func TestAQuestionTitleIsRedactedAndBounded(t *testing.T) {
 	t.Parallel()
-	f := assistanttest.NewRig(t, evals.RigOptions{Rounds: []evals.Round{evals.Say("Done."),
-		evals.Say("Rotating the key")}})
+	f := assistanttest.NewRig(t, evals.RigOptions{Rounds: []evals.Round{evals.Say("Done.")}})
 	f.Model.Gate = make(chan struct{})
 	question := "rotate the key sk-ant-api03-" + strings.Repeat("A", 40) +
 		" and then explain to me in great detail every single step that the rotation takes"

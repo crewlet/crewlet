@@ -98,7 +98,7 @@ func Stamped(t *testing.T, new Factory) error {
 		NodeID:     SuiteWriter,
 		Generation: func() uint32 { return SuiteGeneration },
 		// Read back through the verifier: the log holds signed frames.
-		Standings: log, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
+		Standings: log, Peers: NoPeers, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
 		// Under test is what the decision writes, not the log's room.
 		Admission: admissionFor(t, c),
 	}

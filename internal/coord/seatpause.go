@@ -140,6 +140,12 @@ type SeatPauseUpdate struct {
 	// marker.
 	Seat uuid.UUID
 
+	// Version is the store's version of the change: the record's own for a
+	// pause, the removal's for a lift, zero on the marker. A later change to
+	// a seat has a higher one than every change before it, so a holder of a
+	// record it wrote itself can tell an older change from a newer.
+	Version uint64
+
 	// Current marks the end of the records that existed when the watch
 	// started; every update after it is a change. It is the only way a
 	// watch can say "no seat is paused": an empty stream says nothing.

@@ -74,8 +74,8 @@ func testTheRoundsStepsRideTheParkAndTheResumeAndLeaveWithTheRound(t *testing.T,
 
 	third := mustLaunched(t, s, carried)
 	mustClaim(t, s, turn)
-	if ok, err := s.MarkResumeBegun(ctx, turn, second, sandbox.Fence{}, sandbox.ResumeCollects,
-		steps(second, "of a job it left")); err != nil || ok {
+	if ok, err := s.MarkResumeBegun(ctx, turn, second, sandbox.Fence{},
+		sandbox.ResumeBegun{Carry: sandbox.ResumeCollects, Steps: steps(second, "of a job it left")}); err != nil || ok {
 		t.Errorf("steps of a job the claim does not hold = %v, %v; want nothing written", ok, err)
 	}
 	holds("claimed,", first)
@@ -85,8 +85,8 @@ func testTheRoundsStepsRideTheParkAndTheResumeAndLeaveWithTheRound(t *testing.T,
 		carry  sandbox.ResumeCarry
 		handed *sandbox.RoundSteps
 	}{{sandbox.ResumeCollects, both}, {sandbox.ResumeCarriesOn, nil}} {
-		if ok, err := s.MarkResumeBegun(ctx, turn, third, sandbox.Fence{}, resumed.carry, resumed.handed); err != nil ||
-			!ok {
+		if ok, err := s.MarkResumeBegun(ctx, turn, third, sandbox.Fence{},
+			sandbox.ResumeBegun{Carry: resumed.carry, Steps: resumed.handed}); err != nil || !ok {
 			t.Fatalf("MarkResumeBegun(%s) = %v, %v; want it written", resumed.carry, ok, err)
 		}
 		holds("resumed,", both)

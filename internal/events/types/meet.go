@@ -2,6 +2,7 @@ package types
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -10,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/named"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // A meet between agent seats (internal/meet): two WAKES that carry its words
@@ -18,8 +20,8 @@ import (
 // Every one carries `meet_id`, the promoted column a meet's rows are found by
 // (internal/store's node/0088), and each audit row the `turn_id` and
 // `work_key` of the turn that wrote it where a turn did. A row's codes (a
-// reason, a way of joining, a verdict) are strings holding internal/meet's
-// values, because meet imports this package and never the reverse. A row's
+// reason, a way of joining) are strings holding internal/meet's values,
+// because meet imports this package and never the reverse. A row's
 // words are redacted before it is published; only a wake carries them as
 // written, to the seat they are for. The delegation depth, chain and parent
 // turn ride the envelope, as every handoff's do.
@@ -43,8 +45,56 @@ func init() {
 	events.Register[MeetLeft]()
 	events.Register[MeetMessageSent]()
 	events.Register[MeetClosed]()
-	events.Register[MeetConfirmed]()
+	events.Register[MeetDone]()
 	events.Register[MeetOutcomePosted]()
+}
+
+// MeetMessageKind is what a message is in its meet, beside what it says: empty
+// for one that only says it. The meet acts on the others (internal/meet's
+// Meet.Send).
+type MeetMessageKind string
+
+// The kinds of message a meet acts on.
+const (
+	// MeetKindOutcome puts the meet's outcome to everyone in it, who say
+	// whether they are done with it.
+	MeetKindOutcome MeetMessageKind = "outcome"
+	// MeetKindMissing says its writer is not done with the outcome, and what
+	// is missing.
+	MeetKindMissing MeetMessageKind = "missing"
+	// MeetKindClosing is the engine's word that the meet is closed, its last.
+	MeetKindClosing MeetMessageKind = "closing"
+)
+
+// MeetMessageKinds is every kind this build knows but a plain message's.
+var MeetMessageKinds = []MeetMessageKind{MeetKindOutcome, MeetKindMissing, MeetKindClosing}
+
+// Valid reports a kind this build knows, a plain message's included.
+func (k MeetMessageKind) Valid() bool { return k == "" || slices.Contains(MeetMessageKinds, k) }
+
+// MeetAwaits is an outcome its meet waits for one member's word on: the number of
+// the message that says it, and whether that member wrote it. The zero value is a
+// member the meet waits for nothing from.
+type MeetAwaits struct {
+	Seq int  `json:"seq"`
+	Own bool `json:"own"`
+}
+
+// Said tells that member so, "" for the zero value. IT ASKS THE MEMBER ABOUT
+// ITSELF, never whether it agrees: what only it knows is what it still has to say,
+// to get or to finish.
+func (a MeetAwaits) Said() string {
+	switch {
+	case a.Seq == 0:
+		return ""
+	case a.Own:
+		return fmt.Sprintf("Your outcome in message %d stands, and the meet waits for you to weigh what was said "+
+			"since: answer it, put another with `%s`, or say that yours stands with `%s`.", a.Seq, toolname.CloseMeet,
+			toolname.AnswerMeetOutcome)
+	}
+	return fmt.Sprintf("The meet closes once everyone in it is done with the outcome in message %d, and waits for "+
+		"you: say whether you have said and got all you needed, or what is missing, with `%s`.", a.Seq,
+		toolname.AnswerMeetOutcome)
 }
 
 // MeetMessage is the wake one message of a meet puts on one seat's inbox, one
@@ -66,9 +116,16 @@ type MeetMessage struct {
 	For  string `json:"for,omitempty"`
 	Text string `json:"text" untrusted:"fence"`
 	// AsksAnswer is whether the writer asks an answer of the addressees.
-	AsksAnswer bool `json:"asks_answer"`
-	// Closing marks the engine's message that closes the meet.
-	Closing bool `json:"closing"`
+	AsksAnswer bool            `json:"asks_answer"`
+	Kind       MeetMessageKind `json:"kind,omitempty"`
+	// Since is the number the meet had reached as the reader joined it
+	// (internal/meet's Participant.Since), on the message its start brings it
+	// in with, and 0 on every other. Nothing is sent to a seat still called, so
+	// what was said between the two is the reader's to read ([MeetSinceSaid]).
+	Since int `json:"since"`
+	// Awaits is the outcome the meet waited for the reader's word on as this was
+	// sent (internal/meet's Meet.Awaits), this message's own where it says one.
+	Awaits MeetAwaits `json:"awaits,omitzero"`
 	// Conversation, the item with its basis and WorkingFor are what a turn
 	// the message starts continues, is charged to and works for: the
 	// caller's, off the meet's record.
@@ -83,6 +140,13 @@ func (MeetMessage) EventType() string { return MeetMessageType }
 
 // Actor is the seat that wrote the message, or the engine.
 func (e MeetMessage) Actor() string { return MeetSeatOf(e.From) }
+
+// FromRunOf reports whether a run of seat wrote it, in the seat's own place or
+// by its own key. Nobody is handed their own words, so to a reader of seat the
+// writer is ANOTHER RUN OF ITS SEAT, neither a colleague nor an outsider.
+func (e MeetMessage) FromRunOf(seat string) bool {
+	return e.From != "" && MeetSeatOf(e.From) == seat
+}
 
 // TriggerOrigin names the meet the message was said in.
 func (e MeetMessage) TriggerOrigin() TriggerOrigin {
@@ -121,9 +185,20 @@ func MeetSeatOf(key string) string {
 	return seat
 }
 
+// MeetSinceSaid tells the reader of message seq that its meet had reached
+// message since as it joined, and where what was said between is: "" where
+// nothing was.
+func MeetSinceSaid(seq, since int) string {
+	if since <= seq {
+		return ""
+	}
+	return fmt.Sprintf("The meet had reached message %d when you joined, and what was said after message %d is "+
+		"not here: `%s` has it.", since, seq, toolname.ReadMeet)
+}
+
 // MeetStart is the trigger of the turn a call starts for a seat it claimed:
-// the meet, the claim it honours, its title and its first message (seq 1). A
-// later message at or below that seq is never sent to the seat it started.
+// the meet, the claim it honours, its title and its first message (seq 1),
+// whose Since and Awaits the seat's holder sets as the seat joins.
 type MeetStart struct {
 	MeetID  uuid.UUID   `json:"meet_id"`
 	ClaimID uuid.UUID   `json:"claim_id"`
@@ -166,11 +241,17 @@ func (e MeetStart) FencedBrief(b provenance.Boundary) string {
 }
 
 // Quoted is the call as its parts: the engine's line naming who called the
-// seat to which meet, the caller's words (title, then first message), and
-// the label they are fenced under.
+// seat to which meet, how far the meet had got by then ([MeetSinceSaid]) and
+// the outcome it waits for the seat's word on ([MeetAwaits]); the caller's words
+// (title, then first message); and the label they are fenced under.
 func (e MeetStart) Quoted() (lead, words string, label provenance.Label) {
-	lead = fmt.Sprintf("%s called you into meet %s. Its title and first message, in %s's words:",
-		e.Caller, e.MeetID, e.Caller)
+	lead = fmt.Sprintf("%s called you into meet %s.", e.Caller, e.MeetID)
+	for _, said := range []string{MeetSinceSaid(e.Message.Seq, e.Message.Since), e.Message.Awaits.Said()} {
+		if said != "" {
+			lead += " " + said
+		}
+	}
+	lead += fmt.Sprintf(" Its title and first message, in %s's words:", e.Caller)
 	return lead, e.Summary + "\n\n" + e.Message.Text, ColleagueLabel(e.Caller)
 }
 
@@ -292,12 +373,12 @@ type MeetMessageSent struct {
 	// empty for the engine.
 	Sender string `json:"sender,omitempty"`
 	// To is every addressee's key, empty for everyone in the meet.
-	To         []string `json:"to,omitempty"`
-	Content    string   `json:"content" untrusted:"fence"`
-	AsksAnswer bool     `json:"asks_answer"`
-	Closing    bool     `json:"closing"`
-	TurnID     string   `json:"turn_id"`
-	WorkKey    string   `json:"work_key,omitempty"`
+	To         []string        `json:"to,omitempty"`
+	Content    string          `json:"content" untrusted:"fence"`
+	AsksAnswer bool            `json:"asks_answer"`
+	Kind       MeetMessageKind `json:"kind,omitempty"`
+	TurnID     string          `json:"turn_id"`
+	WorkKey    string          `json:"work_key,omitempty"`
 }
 
 // EventType is the "meet_message_sent" wire type, apart from
@@ -307,25 +388,38 @@ func (MeetMessageSent) EventType() string { return "meet_message_sent" }
 // Actor is the seat that wrote the message, or the engine.
 func (e MeetMessageSent) Actor() string { return MeetSeatOf(e.Sender) }
 
-// PhraseFor names the meet and the message's place in it.
+// PhraseFor names the meet, the message's place in it, and what it did there
+// where it put the outcome or said what is missing.
 func (e MeetMessageSent) PhraseFor(string) named.Line {
-	return leadLine(e.Sender, named.Words("said in meet ").Name(named.MeetRef(e.MeetID.String())).
+	did := "said in meet "
+	switch e.Kind {
+	case MeetKindOutcome:
+		did = "put the outcome of meet "
+	case MeetKindMissing:
+		did = "said what is missing in meet "
+	}
+	return leadLine(e.Sender, named.Words(did).Name(named.MeetRef(e.MeetID.String())).
 		Words(fmt.Sprintf(" (message %d)", e.Seq)))
 }
 
-// MeetClosed records a meet closing: who closed it, why, the outcome redacted,
-// how many messages it carried and how long it was open.
+// MeetClosed records a meet closing: who closed it, why, on which outcome and
+// without whom, how many messages it carried and how long it was open. The
+// outcome's words are its message's ([MeetKindOutcome]).
 type MeetClosed struct {
 	MeetID uuid.UUID `json:"meet_id"`
-	// ClosedBy is the key of the participant that closed it ([MeetMessage]),
-	// empty for the engine.
-	ClosedBy     string `json:"closed_by,omitempty"`
-	CloseReason  string `json:"close_reason"`
-	Outcome      string `json:"outcome,omitempty" untrusted:"fence"`
-	MessageCount int    `json:"message_count"`
-	DurationMS   int64  `json:"duration_ms"`
-	TurnID       string `json:"turn_id"`
-	WorkKey      string `json:"work_key,omitempty"`
+	// ClosedBy is the key of the participant that closed it without the rest
+	// ([MeetMessage]), empty for the engine.
+	ClosedBy    string `json:"closed_by,omitempty"`
+	CloseReason string `json:"close_reason"`
+	// OutcomeSeq is the number of the message that says the outcome it closed on,
+	// 0 for none, and Without the key of everyone still in it by then that was not
+	// done with that outcome.
+	OutcomeSeq   int      `json:"outcome_seq"`
+	Without      []string `json:"without,omitempty"`
+	MessageCount int      `json:"message_count"`
+	DurationMS   int64    `json:"duration_ms"`
+	TurnID       string   `json:"turn_id"`
+	WorkKey      string   `json:"work_key,omitempty"`
 }
 
 // EventType is the "meet_closed" wire type.
@@ -344,30 +438,32 @@ func (e MeetClosed) PhraseFor(string) named.Line {
 		Words(" (" + e.CloseReason + ", " + meetCount(e.MessageCount, "message", "messages") + ")")
 }
 
-// MeetConfirmed records a participant's word on a closed meet's outcome: it
-// confirms, or objects with a reason, redacted.
-type MeetConfirmed struct {
-	MeetID  uuid.UUID `json:"meet_id"`
-	Seat    string    `json:"seat"`
-	Verdict string    `json:"verdict"`
-	Reason  string    `json:"reason,omitempty" untrusted:"fence"`
-	TurnID  string    `json:"turn_id"`
-	WorkKey string    `json:"work_key,omitempty"`
+// MeetDone records a seat, or run (Run, as on [MeetJoined]), done with the
+// outcome standing in a meet, which message OutcomeSeq says. One that is not
+// says what is missing in a message of its own ([MeetKindMissing]).
+type MeetDone struct {
+	MeetID     uuid.UUID `json:"meet_id"`
+	Seat       string    `json:"seat"`
+	Run        string    `json:"run,omitempty"`
+	OutcomeSeq int       `json:"outcome_seq"`
+	TurnID     string    `json:"turn_id"`
+	WorkKey    string    `json:"work_key,omitempty"`
 }
 
-// EventType is the "meet_confirmed" wire type.
-func (MeetConfirmed) EventType() string { return "meet_confirmed" }
+// EventType is the "meet_done" wire type.
+func (MeetDone) EventType() string { return "meet_done" }
 
-// Actor is the seat that gave its word.
-func (e MeetConfirmed) Actor() string { return e.Seat }
+// Actor is the seat that is done.
+func (e MeetDone) Actor() string { return e.Seat }
 
-// PhraseFor names the meet and the verdict.
-func (e MeetConfirmed) PhraseFor(string) named.Line {
-	return leadLine(e.Seat, named.Words("answered the outcome of meet ").Name(named.MeetRef(e.MeetID.String())).
-		Words(" ("+e.Verdict+")"))
+// PhraseFor names the meet and the message its outcome is.
+func (e MeetDone) PhraseFor(string) named.Line {
+	return leadLine(meetKeyOf(e.Seat, e.Run), named.Words("is done with the outcome of meet ").
+		Name(named.MeetRef(e.MeetID.String())).
+		Words(fmt.Sprintf(" (message %d)", e.OutcomeSeq)))
 }
 
-// MeetOutcomePosted records where a closed meet's outcome was posted: the
+// MeetOutcomePosted records where a meet's outcome was posted: the
 // object the seat whose post it is wrote on, citing the meet, as a line names
 // it.
 type MeetOutcomePosted struct {

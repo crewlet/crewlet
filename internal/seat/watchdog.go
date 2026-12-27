@@ -3,7 +3,9 @@ package seat
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
+	"runtime"
 	"slices"
 	"sync"
 	"time"
@@ -89,12 +91,20 @@ type Stall struct {
 	Duty string
 	// Lag is how far past its last beat that duty is.
 	Lag time.Duration
-	// Threshold is the deadline it blew — the seat lease TTL.
+	// Threshold is the deadline it blew: the seat lease TTL, or a stop's limit.
 	Threshold time.Duration
+	// Stopping reports that the duty is the node's own stop ([NewStopWatchdog]).
+	Stopping bool
 	// Cause is the duty's own reason when it DECLARED it can never turn
 	// again ([Watchdog.Fail]) rather than stopped beating: nil for a wedge,
 	// whose Lag is the evidence, and set for a declaration, which has none.
 	Cause error
+	// StoodStill reports that the lag is the whole process's and not the duty's:
+	// less what the watchdog's own polls came late by, it is inside the
+	// threshold. A paused container or a starved machine, where nothing hangs.
+	StoodStill bool
+	// Stacks is every goroutine's stack, for [Watchdog.OnWedge] alone.
+	Stacks []byte
 }
 
 // Watchdog ends the process when a watched duty stops turning past the seat
@@ -116,12 +126,22 @@ type Watchdog struct {
 	beat  time.Duration
 	clock func() time.Time
 
+	// stopping is whether it watches the node's own stop ([NewStopWatchdog]).
+	stopping bool
+
 	// onStall is the injection seam. Unexported because the default really
 	// does exit and no caller outside this package may weaken that.
 	onStall func(Stall)
+	// onWedge is [Watchdog.OnWedge]'s.
+	onWedge func(Stall)
+
+	// polled is the last poll, and late what every poll so far came late by, in
+	// sum: only [Watchdog.check] reads or writes either.
+	polled time.Time
+	late   time.Duration
 
 	mu      sync.Mutex
-	pulses  []namedPulse
+	pulses  []*namedPulse
 	started bool
 	fired   bool
 	cancel  context.CancelFunc
@@ -131,6 +151,10 @@ type Watchdog struct {
 type namedPulse struct {
 	name  string
 	pulse Pulse
+	// beat is the last beat [Watchdog.check] saw, and lateAt [Watchdog.late] as
+	// of the poll before the one that saw it.
+	beat   time.Time
+	lateAt time.Duration
 }
 
 // NewWatchdog builds a watchdog at leaseTTL, which must be the TTL the seats
@@ -144,6 +168,20 @@ func NewWatchdog(leaseTTL time.Duration) *Watchdog {
 	return newWatchdog(leaseTTL, nil, nil)
 }
 
+// NewStopWatchdog builds a watchdog over the node's own stop, once nothing is left of it that
+// may take as long as it takes. A step that hangs then would leave the node neither up nor
+// down, and where the stop was ordered from another node nobody is beside the process to kill
+// it.
+//
+// limit is what all that is left may take, and the pulse watched turns only while something
+// that nothing can cut goes on. The one [NewWatchdog] builds is disarmed by then
+// ([Watchdog.Stop]).
+func NewStopWatchdog(limit time.Duration) *Watchdog {
+	w := newWatchdog(limit, nil, nil)
+	w.stopping = true
+	return w
+}
+
 // newWatchdog is the constructor with the two seams tests need: a tight
 // threshold and an on-stall that does not end the test binary. Unexported so
 // that the public surface cannot express either.
@@ -154,9 +192,6 @@ func newWatchdog(threshold time.Duration, clock func() time.Time, onStall func(S
 	if clock == nil {
 		clock = time.Now
 	}
-	if onStall == nil {
-		onStall = hardExit
-	}
 	poll := WatchdogPollInterval
 	if scaled := threshold / WatchdogBeatsPerThreshold; scaled < poll {
 		poll = scaled
@@ -164,14 +199,27 @@ func newWatchdog(threshold time.Duration, clock func() time.Time, onStall func(S
 	if poll <= 0 {
 		poll = time.Millisecond
 	}
-	return &Watchdog{
+	w := &Watchdog{
 		threshold: threshold,
 		poll:      poll,
 		beat:      beatCeiling(threshold),
 		clock:     clock,
 		onStall:   onStall,
 	}
+	if onStall == nil {
+		w.onStall = w.hardExit
+	}
+	return w
 }
+
+// OnWedge has leave called as the process ends for a duty that hangs, with every
+// goroutine's stack: what is kept for the next process, since nothing else outlives
+// this one. Call before [Watchdog.Start]. It runs beside the last words and inside
+// their term ([sayLast]), so what it waits on delays no exit and may cut it short.
+//
+// NOT FOR A DECLARATION, whose cause is the broker's, nor where the whole process
+// stood still ([Stall.StoodStill]).
+func (w *Watchdog) OnWedge(leave func(Stall)) { w.onWedge = leave }
 
 // Watch registers a duty. Call before [Watchdog.Start]; registering later is
 // allowed and takes effect on the next poll.
@@ -185,7 +233,7 @@ func (w *Watchdog) Watch(name string, p Pulse) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.pulses = append(w.pulses, namedPulse{name: name, pulse: p})
+	w.pulses = append(w.pulses, &namedPulse{name: name, pulse: p})
 }
 
 // Threshold is the lag at which the watchdog exits — the seat lease TTL.
@@ -200,6 +248,7 @@ func (w *Watchdog) Start(ctx context.Context) {
 		return
 	}
 	w.started = true
+	w.polled = w.clock()
 	loopCtx, cancel := context.WithCancel(ctx)
 	w.cancel = cancel
 	done := make(chan struct{})
@@ -211,7 +260,7 @@ func (w *Watchdog) Start(ctx context.Context) {
 		w.watch(loopCtx)
 	}()
 	watchLog.Info("watchdog_started", "threshold_seconds", w.threshold.Seconds(),
-		"poll_seconds", w.poll.Seconds())
+		"poll_seconds", w.poll.Seconds(), "stopping", w.stopping)
 }
 
 // Stop disarms the watchdog and waits for its goroutine.
@@ -220,9 +269,9 @@ func (w *Watchdog) Start(ctx context.Context) {
 // not incidental: teardown is the one part of the process that legitimately
 // blocks for a long time — reaping MCP subprocesses, joining goroutines,
 // tearing sandboxes down — and exiting through the middle of it abandons the
-// seat release that makes a drain graceful. A shutdown that hangs is a
-// SIGKILL away; a shutdown that exits without releasing costs every peer a
-// full TTL of dark seats.
+// seat release that makes a drain graceful: a shutdown that exits without
+// releasing costs every peer a full TTL of dark seats. One that hangs once
+// its waits are over is another watchdog's ([NewStopWatchdog]).
 func (w *Watchdog) Stop() {
 	w.mu.Lock()
 	if !w.started {
@@ -240,7 +289,7 @@ func (w *Watchdog) Stop() {
 	if done != nil {
 		<-done
 	}
-	watchLog.Info("watchdog_stopped")
+	watchLog.Info("watchdog_stopped", "stopping", w.stopping)
 }
 
 // Fail ends the process now, for a duty that has DECLARED it can never turn
@@ -321,9 +370,13 @@ func (w *Watchdog) watch(ctx context.Context) {
 // check runs one poll, reporting whether watching should continue.
 //
 // It is the whole decision, factored out so a test can drive it against a
-// clock it controls rather than against a sleep.
+// clock it controls rather than against a sleep. One goroutine calls it, the
+// watchdog's own loop: what it counts between polls ([Watchdog.countLate]) has
+// no lock.
 func (w *Watchdog) check() bool {
-	name, lag, anyLive := w.worst(w.clock())
+	now := w.clock()
+	w.countLate(now)
+	stalled, lag, anyLive := w.worst(now)
 	if !anyLive {
 		// Every watched duty stopped on purpose. From here a STOPPED duty
 		// and a WEDGED one look identical — the beat simply stops
@@ -351,8 +404,32 @@ func (w *Watchdog) check() bool {
 	w.fired = true
 	w.mu.Unlock()
 
-	w.onStall(Stall{Duty: name, Lag: lag, Threshold: w.threshold})
+	// ONE POLL OF GRACE, the measure's own grain: a duty that hangs is found up to
+	// a poll past the threshold, and must not pass for a process that stood still.
+	own := lag - (w.late - stalled.lateAt)
+	w.onStall(Stall{Duty: stalled.name, Lag: lag, Threshold: w.threshold, Stopping: w.stopping,
+		StoodStill: own <= w.threshold-w.poll})
 	return false
+}
+
+// countLate adds what this poll came late by, and marks where the count stood for
+// each duty that has beaten since the last one. SIGNED, so the ticker's jitter
+// cancels out over many polls instead of adding up. A beat's own poll counts whole,
+// since how much of its lateness came after the beat is not known.
+func (w *Watchdog) countLate(now time.Time) {
+	before := w.late
+	if !w.polled.IsZero() {
+		w.late += now.Sub(w.polled) - w.poll
+	}
+	w.polled = now
+	w.mu.Lock()
+	pulses := slices.Clone(w.pulses)
+	w.mu.Unlock()
+	for _, p := range pulses {
+		if last, _ := p.pulse.Beat(); !last.Equal(p.beat) {
+			p.beat, p.lateAt = last, before
+		}
+	}
 }
 
 // worst finds the live duty that is furthest behind.
@@ -360,7 +437,7 @@ func (w *Watchdog) check() bool {
 // A live duty with no beat at all reads as lag zero rather than as lag
 // forever: it has been registered but has not run yet, and firing on that
 // would kill a process for starting up.
-func (w *Watchdog) worst(now time.Time) (name string, lag time.Duration, anyLive bool) {
+func (w *Watchdog) worst(now time.Time) (stalled *namedPulse, lag time.Duration, anyLive bool) {
 	w.mu.Lock()
 	pulses := slices.Clone(w.pulses)
 	w.mu.Unlock()
@@ -375,10 +452,10 @@ func (w *Watchdog) worst(now time.Time) (name string, lag time.Duration, anyLive
 			continue
 		}
 		if d := now.Sub(last); d > lag {
-			name, lag = p.name, d
+			stalled, lag = p, d
 		}
 	}
-	return name, lag, anyLive
+	return stalled, lag, anyLive
 }
 
 // hardExit leaves, now, without unwinding.
@@ -388,12 +465,63 @@ func (w *Watchdog) worst(now time.Time) (name string, lag time.Duration, anyLive
 // that waits on it hangs. Go's os.Exit already runs no deferred function,
 // which is exactly the crudeness this wants.
 //
-// The line goes straight to stderr rather than through the logger for the
+// What it says goes straight to stderr rather than through the logger for the
 // same reason: a configured handler may batch, format, or ship lines
 // somewhere, and that is more machinery than a wedged process has earned.
-func hardExit(s Stall) {
-	fmt.Fprintln(os.Stderr, exitNotice(s))
+func (w *Watchdog) hardExit(s Stall) {
+	sayLast(os.Stderr, s, w.onWedge, lastWordsTerm)
 	os.Exit(s.exitCode())
+}
+
+// lastWordsTerm is how long a process that ends itself takes to say why. What reads its stderr
+// may be what hangs, and the end is not to wait on it; a reader that reads takes the megabyte or
+// so of some thousand stacks in well under this.
+const lastWordsTerm = 5 * time.Second
+
+// sayLast writes to to why the process ends and, of one that hangs, what every goroutine was
+// doing, since nothing else outlives it to say where, and hands the same stacks to wedged
+// ([Watchdog.OnWedge]; nil is none). Beside each other, since either may be what hangs, and
+// term at most.
+func sayLast(to io.Writer, s Stall, wedged func(Stall), term time.Duration) {
+	stacks := sync.OnceValue(everyStack)
+	var words sync.WaitGroup
+	words.Go(func() {
+		_, _ = fmt.Fprintln(to, exitNotice(s))
+		if s.Cause == nil {
+			_, _ = fmt.Fprintf(to, "What every goroutine was doing:\n\n%s\n", stacks())
+		}
+	})
+	if wedged != nil && s.Cause == nil && !s.StoodStill {
+		words.Go(func() {
+			left := s
+			left.Stacks = stacks()
+			wedged(left)
+		})
+	}
+	said := make(chan struct{})
+	go func() {
+		defer close(said)
+		words.Wait()
+	}()
+	late := time.NewTimer(term)
+	defer late.Stop()
+	select {
+	case <-said:
+	case <-late.C:
+	}
+}
+
+// maxStacks bounds what is read of the stacks: some hundred thousand goroutines'.
+const maxStacks = 64 << 20
+
+// everyStack is every goroutine's stack.
+func everyStack() []byte {
+	for size := 1 << 20; ; size *= 2 {
+		buf := make([]byte, size)
+		if n := runtime.Stack(buf, true); n < size || size >= maxStacks {
+			return buf[:n]
+		}
+	}
 }
 
 // exitCode is the code a node ending for s leaves with: [FailExitCode] for a
@@ -406,7 +534,8 @@ func (s Stall) exitCode() int {
 }
 
 // exitNotice is the one line a node that ends itself leaves on stderr: what
-// stopped, why that ends the process, and the code it ends with.
+// stopped, why that ends the process, and the code it ends with ([sayLast]
+// follows it with the stacks of one that hangs).
 //
 // A stall names BOTH durations, each as what it is: how long the duty went
 // without a beat ([Stall.Lag], the whole time since its last one) and the
@@ -419,6 +548,11 @@ func exitNotice(s Stall) string {
 		return fmt.Sprintf("crewlet: %s declared it cannot go on: %v; exiting so "+
 			"this node is restarted rather than left serving on it (code %d)",
 			s.Duty, s.Cause, s.exitCode())
+	}
+	if s.Stopping {
+		return fmt.Sprintf("crewlet: %s hangs: it isn't over %.0fs after it had nothing "+
+			"left to wait for, past the %.0fs it may take; ending the process (code %d)",
+			s.Duty, s.Lag.Seconds(), s.Threshold.Seconds(), s.exitCode())
 	}
 	return fmt.Sprintf("crewlet: %s stalled for %.1fs, past the %.1fs seat lease "+
 		"TTL; exiting so peers can take over cleanly (code %d)",

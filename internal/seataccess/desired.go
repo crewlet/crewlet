@@ -2,6 +2,7 @@ package seataccess
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -63,7 +64,10 @@ func (s Seat) OnAt(kind integration.Kind) bool {
 // DesiredOf is what role's block for lane asks for, and whether the block is
 // there at all. An absent block is off (D9), and so is a block whose
 // `enabled` is unset; the document's rules refuse the second on submit.
-func DesiredOf(role *config.Role, lane Lane) (Desired, bool) {
+//
+// c is the document role stands in, whose installed modules say what their own
+// levels are: an unsaid level is the lane's first, on every lane that has any.
+func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) {
 	if role == nil {
 		return Desired{}, false
 	}
@@ -152,6 +156,13 @@ func DesiredOf(role *config.Role, lane Lane) (Desired, bool) {
 			d.Permissions = Permissions(b.Permissions)
 		}
 	default:
+		if part, ok := in.Connections[string(lane)]; ok {
+			d = Desired{Enabled: config.SeatAccessOn(part.Enabled), Level: strings.TrimSpace(part.Level), Scope: part.Scope, Grants: part.Grants}
+			if of, read := c.Connected(string(lane)); read && d.Level == "" && len(of.Levels()) > 0 {
+				d.Level = of.Levels()[0].Value
+			}
+			return d.NormalizedFor(lane), true
+		}
 		// A growth product's seat block, read through config's one shape.
 		a, ok := role.GrowthSeatAccess(string(lane))
 		if !ok {
@@ -258,6 +269,17 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 			in.GitHub.Permissions = map[string]config.GitHubAccess(d.Permissions)
 		}
 	default:
+		if !lane.Valid() {
+			// A connection's own answers are its form's to write.
+			parts := maps.Clone(in.Connections)
+			if parts == nil {
+				parts = map[string]config.RoleConnection{}
+			}
+			part := parts[string(lane)]
+			part.Enabled, part.Level, part.Scope, part.Grants = &on, d.Level, d.Scope, d.Grants
+			parts[string(lane)], in.Connections = part, parts
+			return nil
+		}
 		// A DRAFT THAT NAMES NO IDENTITY KEEPS THE ONE WRITTEN: the identity is
 		// set by its own route ([IdentityAsk]), and a level edit must not
 		// quietly put a seat back on the company's.

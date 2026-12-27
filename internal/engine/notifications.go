@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -61,7 +62,8 @@ type notifications struct {
 	rebuilding sync.Mutex
 
 	// directory is the identity directory the registry reads: on a data node
-	// this node's own rows ([Engine.startCore]); on a node without `data` a data
+	// this node's own rows, or another's while its copy is out of service
+	// ([seatDirectory]); on a node without `data` a data
 	// node's rows through the estate router ([routedIdentity],
 	// [Engine.startRoutedDirectory]), with the chart and this node's Tier A
 	// tokens applied on the asking side; nil only under `crewlet validate` and
@@ -71,16 +73,25 @@ type notifications struct {
 	// directoryAt is the identity applier's committed position and readAt its
 	// value at the last reading, so the periodic net can tell "nothing applied
 	// since" from "rows moved with no committed hook" (an adoption). NIL ON A
-	// NODE WITHOUT `data`, which runs no applier, so the net reads every tick
-	// there. directoryFailed makes the net retry a failed reading whatever the
+	// NODE WITHOUT `data`, which runs no applier, and ZERO WHILE ANOTHER NODE'S
+	// ROWS ARE READ ([PeopleRows.ownAt]), so the net reads every tick there. directoryFailed makes the net retry a failed reading whatever the
 	// position. All three are guarded by [notifications.rebuilding].
 	directoryAt     func() statelog.Position
 	readAt          statelog.Position
 	directoryFailed bool
 
+	// accounts is who each agent is at the apps the company connected, nil
+	// until the ledger was read ([Engine.watchModuleAccounts]). Guarded by
+	// [notifications.rebuilding].
+	accounts notify.Accounts
+
 	admits notify.Admitter
 
 	service *notify.Service
+
+	// modules are the connections whose deliveries this node routes, by name
+	// ([Engine.reconcileModules]).
+	modules map[string]bool
 
 	// slack is the vendor chat surface.
 	slack *slack.Transport
@@ -355,6 +366,11 @@ func (e *Engine) rebuildPartiesLocked(c *Company, standing notify.Standing) {
 	if hosted != nil {
 		hosted.Reregister(reg)
 	}
+	// And who each agent is at the apps the company connected, for the same
+	// reason: a fact of the ledger, not of this revision.
+	if e.notify.accounts != nil {
+		reg.SetAccounts(e.notify.accounts)
+	}
 
 	e.notify.mu.Lock()
 	e.notify.registry, e.notify.registryFor = reg, c
@@ -481,6 +497,10 @@ func (e *Engine) startNotifications(ctx context.Context, c *Company) error {
 		}
 	}
 
+	moduleParsers, modulePrompts := e.moduleParsers(ctx, c)
+	parsers, prompts = append(parsers, moduleParsers...), append(prompts, modulePrompts...)
+	e.routeModules(moduleParsers)
+
 	// And the engine's own chat's working indicator, which no transport
 	// carries ([Engine.applyChatStatus]).
 	e.applyChatStatus(ctx, c)
@@ -541,6 +561,7 @@ func (e *Engine) inboundService(c *Company, parsers []notify.Parser,
 		// Every source this build's producers write, run here or not, so a
 		// first-party delivery from any other (a newer build's) passes to a peer.
 		FirstParty:  declaredInboundSources(),
+		Behind:      e.behindSettings,
 		DeadLetters: letters,
 	})
 }
@@ -650,15 +671,15 @@ func (e *Engine) WebhookSecrets() webhooks.Secrets {
 // [Engine.RoutedSources], which answers whether a verified delivery would
 // reach a seat. Nil when there is no company yet ("cannot say").
 func (e *Engine) VerifiableSources() []string {
-	if e.Company() == nil {
+	company := e.Company()
+	if company == nil {
 		return nil
 	}
-	sources := e.WebhookSecrets().Verifiable()
-	if sources == nil {
-		// A real empty answer: collapsing it into nil would report the most
-		// alarming state as unknown.
-		return []string{}
-	}
+	// NEVER NIL from here: collapsing a real empty answer into it would report
+	// the most alarming state as unknown.
+	sources := append([]string{}, e.WebhookSecrets().Verifiable()...)
+	sources = append(sources, e.verifiableConnections(company)...)
+	slices.Sort(sources)
 	return sources
 }
 
@@ -731,7 +752,7 @@ func (e *Engine) admits() bool {
 //
 // A deferral returns the delivery to the broker AND quiesces the attachment.
 // A seat's mailbox is resumed by its own lease admission
-// (seat.Host.noteAdmission); the ingress topic has no lease, so without this
+// (seat.Host.admissionProven); the ingress topic has no lease, so without this
 // a node that shed one webhook would read nothing for the life of the process.
 // A CONVERGENCE, not an edge: the refusal runs on the delivery path and the
 // posture on the reconcile loop, so an edge could fire before the last

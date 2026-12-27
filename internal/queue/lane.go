@@ -11,14 +11,14 @@ import (
 // background work, which a FIFO inbox drained from its head cannot promise. A
 // laned topic ([HasLane]) is two mailboxes under ONE subscription: a
 // [Prioritize]d event is written to the lane ([SubjectFor]), every drain takes
-// the lane first and again before each partition ([JoinLane]), and
+// the lane first and again before each partition ([Dispatch.Join]), and
 // [OrderForDispatch] dispatches its partition first. Every call naming the
 // topic (EnsureSubscription, Quiesce, PauseTopic, Detach, ...) acts on both, so
 // a paused, parked or handed-off seat holds its lane too. The mark rides the
 // event, never the call, so a requeue returns to its lane.
 
-// A drain fills from the topic's head up to [BatchOptions.EffectiveMaxBatch]
-// after the lane: a same-partition topic event in that window joins the
+// A drain fills from the topic's head after the lane, up to its count and its
+// bytes ([Filling]): a same-partition topic event in that window joins the
 // person's turn, one deeper is delivered later as its own partition (a chat
 // message already answered is dropped as worked by the completion ledger's
 // chat key). Reaching past the window would take mail outside the consumer's
@@ -27,16 +27,38 @@ import (
 // A DRAIN READS EACH MAILBOX AS THE BROKER ANSWERS, never on its own clock: an
 // event the lane counts ([Waiting]'s Priority) before a partition ends is in the
 // next partition or an earlier one, and what the topic counts when the drain
-// reads it, up to the cap, is in the drain. One stored and not yet counted
-// (Waiting may trail a Publish) is taken by the first read that counts it: no
-// reader can order its own Publish against another node's boundary. So a
-// person's message the lane had not counted when the first drain began may run
-// alone, the follow-up it would have joined already dispatched.
+// reads it is in the drain, as far as there is room.
+//
+// BUT FOR WANT OF ROOM: a lane event that does not fit its conversation's waiting
+// turn runs after it, and one behind lane mail that waits for room waits too
+// ([Dispatch.Join]).
+
+// AND BUT FOR MAIL THE CONSUMER KEEPS, taken in hand and not run: readmitted, held, or in
+// a drain a read cut off. NOTHING OVERTAKES IT WITHIN ITS CONVERSATION: before every
+// partition, what is kept of the conversations the drain holds goes in with them
+// ([Dispatch.Gather]), and what has no room is kept behind it, for as many turns as that
+// takes. So a person waits for their own older mail, and one who wrote later than it for
+// the turns of it that a person waits on ([Partition.Hurried]). Background mail that is
+// kept and nobody waits on waits for a gap in the lane, as it would at the broker.
+
+// THE CONSUMER KEEPS NO MORE OF THE LANE THAN TWO DRAINS TAKE: past a drain's worth the
+// lane is not read until some of it has run, and a person of another conversation whose
+// message is behind that in the lane waits so long. What a Readmit hands back comes on
+// top, up to [MaxAside].
+
+// MAIL AT THE BROKER HAS NO SUCH PLACE, handed back there or never read. A read the broker
+// REFUSES ends the collecting and not the drain, for a refusal may last and would hold the
+// person up too, so a turn can run on part of its conversation's mail.
+
+// AN EVENT STORED AND NOT YET COUNTED (Waiting may trail a Publish) is taken by the
+// first read that counts it: no reader can order its own Publish against another
+// node's boundary. So a person's message the lane had not counted when the first
+// drain began may run alone, the follow-up it would have joined already dispatched.
 
 // A READ THE BROKER DOES NOT ANSWER ENDS THE DRAIN with nothing more
-// dispatched: what it held waits for the next drain, which reads the lane
-// first, its deliveries unspent. So no partition runs past a lane read that
-// failed, and a person's turn never misses the read that would join its tail.
+// dispatched: what it held is kept for the next, its deliveries unspent. So no
+// partition runs past a lane read that failed, and a person's turn never misses the
+// read that would join its tail.
 
 // PriorityField is the envelope bag key that marks an event for its topic's
 // priority lane. See [Prioritize].

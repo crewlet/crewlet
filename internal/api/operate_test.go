@@ -57,22 +57,19 @@ func operateBootstrap(t *testing.T) *config.Bootstrap {
 // fakeOperateNode records the operate writes a node is asked for.
 type fakeOperateNode struct {
 	mu      sync.Mutex
-	drains  int
-	drained chan struct{}
+	drains  []iam.Actor
 	stops   []sandbox.RunStop
 	stopped engine.RunsStopped
 }
 
 func newFakeOperateNode() *fakeOperateNode {
-	return &fakeOperateNode{drained: make(chan struct{}, 8),
-		stopped: engine.RunsStopped{Seats: []string{"ceo"}, Failed: []string{}}}
+	return &fakeOperateNode{stopped: engine.RunsStopped{Seats: []string{"ceo"}, Failed: []string{}}}
 }
 
-func (f *fakeOperateNode) Drain(context.Context) {
+func (f *fakeOperateNode) DrainAtOnce(_ context.Context, by iam.Actor) {
 	f.mu.Lock()
-	f.drains++
-	f.mu.Unlock()
-	f.drained <- struct{}{}
+	defer f.mu.Unlock()
+	f.drains = append(f.drains, by)
 }
 
 func (f *fakeOperateNode) StopHeldRuns(_ context.Context, stop sandbox.RunStop) engine.RunsStopped {
@@ -86,7 +83,7 @@ func (f *fakeOperateNode) StopHeldRuns(_ context.Context, stop sandbox.RunStop) 
 func (f *fakeOperateNode) touched() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.drains > 0 || len(f.stops) > 0
+	return len(f.drains) > 0 || len(f.stops) > 0
 }
 
 // fakeOperatePeople is a directory page and count a case states, or the
@@ -507,9 +504,12 @@ func TestOperateIsServedWhileTheNodeDrains(t *testing.T) {
 	}
 }
 
-// A DRAIN IS BEGUN ONCE AND ANSWERED AT ONCE: asked twice, the node drains
-// once, and each answer says it is draining.
-func TestAnOperateDrainBeginsOnce(t *testing.T) {
+// A DRAIN IS ANSWERED AT ONCE AND IS THE OPERATE GRANT'S: the node says of itself who
+// had it drain, and asked twice the answer is the same. That it drains once is the
+// engine's own ([engine.Engine.DrainAtOnce]).
+//
+// Mutation: hand the node no actor.
+func TestAnOperateDrainIsItsOwn(t *testing.T) {
 	t.Parallel()
 	w := newOperateWorld(t, api.Options{})
 	for range 2 {
@@ -517,16 +517,15 @@ func TestAnOperateDrainBeginsOnce(t *testing.T) {
 			t.Fatalf("drain answered %d: %s", got.status, got.body)
 		}
 	}
-	select {
-	case <-w.node.drained:
-	case <-t.Context().Done():
-		t.Fatal("the node was never told to drain")
-	}
-	w.app.Stop(context.Background())
 	w.node.mu.Lock()
 	defer w.node.mu.Unlock()
-	if w.node.drains != 1 {
-		t.Errorf("the node was told to drain %d times, want once", w.node.drains)
+	if len(w.node.drains) != 2 {
+		t.Fatalf("the node was asked to drain %d times, want what was asked", len(w.node.drains))
+	}
+	for _, by := range w.node.drains {
+		if by.Name != "operate" || by.Kind != iam.ActorOperator {
+			t.Errorf("the node drains for %+v, want the operate actor", by)
+		}
 	}
 }
 

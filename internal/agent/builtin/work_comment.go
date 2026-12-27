@@ -42,70 +42,45 @@ func (t *commentOnWorkItem) Description() string {
 // commentToolDescription is the comment tool's contract as a model reads it,
 // the wake rule included: another agent's comment wakes a colleague only when it
 // names them ([worklet.CandidateFor]). A constant so a test can hold the words.
-const commentToolDescription = "Post a comment on a work item. Everyone " +
-	"following the item finds it in their inbox, but your comment wakes a " +
-	"colleague to act on it only when it asks them: an @-mention with " +
-	"`asks: true`, a question put to them with `ask`, or a reply (`reply_to`) " +
-	"in a thread where they asked or were asked something still open. An " +
-	"@-mention with `asks: false` is a reference and wakes nobody, and a " +
-	"comment that asks nothing wakes nobody, not even the item's assignee or " +
-	"its reporter: it waits until they next open the item. So name whoever " +
-	"you need to act, and say what you need from them. Post ONE " +
-	"substantive comment when you have something to say: running commentary " +
-	"is noise on a surface other people read, and an acknowledgement that " +
-	"asks nothing needs no comment at all. `ask` puts a question to somebody, " +
-	"and `decision` offers it as options with the one you recommend, which " +
-	"every question an agent puts to a person carries; `answers` with `choice` " +
-	"answers one."
+const commentToolDescription = "Comment on a work item. It wakes a colleague only when it asks them " +
+	"something: an @-mention with `asks: true`, an `ask`, or a reply in a thread with a question still " +
+	"open. Any other comment waits until somebody opens the item, so skip running commentary and thanks."
 
 func (t *commentOnWorkItem) Parameters() map[string]any {
-	return t.deps.ops.param(map[string]any{
+	return t.deps.ops.param(t.deps.ops.forPeople(map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"item": map[string]any{
 				"type":        "string",
-				"description": "The item to comment on. " + itemRef,
+				"description": itemRef,
 			},
 			"body": map[string]any{
-				"type": "string",
-				"description": "The comment, in markdown. @-mention a " +
-					"colleague by handle, with `asks: true`, to wake them to act on it.",
+				"type":        "string",
+				"description": "Markdown; @-mention by handle.",
 			},
 			"asks": asksParam(workAsks),
 			"ask": map[string]any{
 				"type": "string",
-				"description": "A colleague's handle: this comment is a " +
-					"QUESTION they owe an answer to. They are woken asking " +
-					"for one and start following the item. It does not hand " +
-					"the item over, and it does not stop anybody closing it. " +
-					"An agent always asks a person with a `decision`.",
+				"description": "The handle of whoever owes an answer to this. An agent asking a " +
+					"person gives a `decision` too.",
 			},
 			"decision": decisionSchema(),
 			"answers": map[string]any{
 				"type": "string",
-				"description": "The comment id of the question this answers, " +
-					"which closes it. Omitted, it is inferred when exactly " +
-					"one open question on the item is addressed to you.",
+				"description": "The comment id of the question this answers, which closes it; " +
+					"inferred when only one is open to you.",
 			},
 			"choice": map[string]any{
-				"type": "string",
-				"description": "When the question you answer carries a " +
-					"decision: the id of the option you choose. The comment " +
-					"then opens with the option's label (`Chose “…”`), and " +
-					"`body` is optional: why, which follows it. Leave it out " +
-					"to answer in prose when none of the options is right.",
+				"type":        "string",
+				"description": "The id of the option you choose; `body` is then optional.",
 			},
-			"later": laterSchema(),
 			"reply_to": map[string]any{
-				"type": "string",
-				"description": "The id of the comment you are replying to. " +
-					"This threads the conversation and wakes everybody " +
-					"already in that thread; it does not close a question — " +
-					"`answers` is what does.",
+				"type":        "string",
+				"description": "The comment you reply to. It closes no question; `answers` does.",
 			},
 		},
 		"required": []any{"item"},
-	})
+	}, map[string]any{"later": laterSchema()}))
 }
 
 func (t *commentOnWorkItem) Call(ctx context.Context, args map[string]any) (tools.Result, error) {

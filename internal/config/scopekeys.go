@@ -29,3 +29,23 @@ func ConfluenceSpaceKey(key string) string {
 	}
 	return org.NormalizeScope(key)
 }
+
+// SeatScopeKey is one entry of a seat's scope at lane spelled as the lane's
+// vendor matches it: a Jira project or Confluence space key as the vendor
+// stores it, a Scaleway id and a Meta ad account id as their APIs write them,
+// and any other lane's entry trimmed and otherwise as written.
+func SeatScopeKey(lane, entry string) string {
+	switch lane {
+	case "jira":
+		return JiraProjectKey(entry)
+	case "confluence":
+		return ConfluenceSpaceKey(entry)
+	case "scaleway":
+		return ScalewayID(entry)
+	case "meta_ads":
+		if id := MetaAdAccountID(entry); id != "" {
+			return id
+		}
+	}
+	return strings.TrimSpace(entry)
+}

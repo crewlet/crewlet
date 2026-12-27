@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -100,6 +101,41 @@ func TestABoxGoneFromWhereItRanIsALoss(t *testing.T) {
 	}
 	if got := rig.get("t1"); got.Lost == nil || got.Lost.Cause != LossBoxGone {
 		t.Fatalf("the row records %+v; want the box's loss", got.Lost)
+	}
+}
+
+// A BOX IN A RUNTIME ITS NODE DOES NOT RUN NOW IS LOST TO ITS RUN, whose round is
+// carried on, once the give-up window has passed. Where it lies is said, once.
+//
+// Mutations, each red: give it up as unreachable; say nothing; say it at every poll.
+func TestABoxInARuntimeOutOfReachIsALossThatIsSaid(t *testing.T) {
+	logs := captureLogs(t)
+	rig := newWaiterRig(t)
+	rig.launch("t1")
+	rig.provider.AttachFunc = func(context.Context, string) error {
+		return fmt.Errorf("%w: its files stay in /srv/boxes/b1", errRuntimeElsewhere)
+	}
+	for range MinConnectFailures {
+		rig.tick()
+	}
+	if got := rig.get("t1"); got.Lost != nil {
+		t.Fatalf("a box out of reach for less than the give-up window was judged lost: %+v", *got.Lost)
+	}
+	rig.now = rig.now.Add(ConnectGiveUp)
+	rig.tick()
+	if got := rig.get("t1"); got.Lost == nil || got.Lost.Cause != LossBoxGone {
+		t.Fatalf("the row records %+v; want the box's loss", got.Lost)
+	}
+	rig.now = rig.now.Add(ConnectGiveUp)
+	rig.tick()
+	var said []string
+	for line := range strings.Lines(logs.String()) {
+		if strings.Contains(line, "msg=sandbox_run_box_out_of_reach") {
+			said = append(said, line)
+		}
+	}
+	if len(said) != 1 || !strings.Contains(said[0], "/srv/boxes/b1") || !strings.Contains(said[0], "goes on in a new box") {
+		t.Errorf("it is said as %q, want one line that names the box's files and the new box", said)
 	}
 }
 
@@ -371,7 +407,7 @@ func TestALossCauseThisBuildDoesNotKnowIsCarriedOnInGeneralTerms(t *testing.T) {
 	t.Parallel()
 	general := LossCause("").Why()
 	for _, cause := range []LossCause{LossEngineRestarted, LossBoxGone, LossLaunchNodeGone,
-		LossLaunchNodeStoreSilent, LossBoxOutOfMemory} {
+		LossLaunchNodeStoreSilent, LossBoxOutOfMemory, LossNodeStopped} {
 		if !cause.Valid() || cause.Why() == general {
 			t.Errorf("cause %q: Valid %v, why %q; want a cause this build knows, said in words of its own",
 				cause, cause.Valid(), cause.Why())

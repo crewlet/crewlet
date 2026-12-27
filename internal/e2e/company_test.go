@@ -296,6 +296,8 @@ type nodeSpec struct {
 	doc func(model *scriptedModel) string
 	// company amends the golden company document, or doc's.
 	company func(doc string) string
+	// packages are the packages of the modules the document installs.
+	packages config.ModuleReader
 	// boot amends the operator's half of the configuration, for the cases
 	// that need it — the sign-in a person's browser uses ([withSignIn]), or
 	// the paths, the coordination and the object store a restored node runs
@@ -342,7 +344,10 @@ func startNode(t *testing.T, spec nodeSpec) *node {
 	if spec.company != nil {
 		doc = spec.company(doc)
 	}
-	cfg, err := config.ParseCompany([]byte(doc))
+	cfg, err := config.ParseCompanyDocument([]byte(doc))
+	if err == nil {
+		err = cfg.JudgeModules(t.Context(), spec.packages, (*config.Company).Validate)
+	}
 	if err != nil {
 		t.Fatalf("company config: %v", err)
 	}
@@ -621,6 +626,7 @@ func newScriptedModelIn(t *testing.T, stateDir string) *scriptedModel {
 	m := &scriptedModel{stateDir: stateDir}
 	m.listen(t, m.serve)
 	m.installShim(t)
+	t.Cleanup(func() { endBoxes(t, filepath.Join(m.stateDir, "boxes")) })
 	return m
 }
 

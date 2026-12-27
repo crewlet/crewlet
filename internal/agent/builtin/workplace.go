@@ -52,14 +52,9 @@ func (t *placeWorkItem) Description() string { return t.DescriptionAmong(nil) }
 // DescriptionAmong is the tool for a reader offered the tools named in offered:
 // the move to another project named where the reader holds it (ADR-0214).
 func (t *placeWorkItem) DescriptionAmong(offered []string) string {
-	return "Place a work item on its project's board: drop it `before` or " +
-		"`after` another item of the same project, and optionally into " +
-		"another lane with `status` — both in one call. Name the neighbour, " +
-		"never a position; the engine places it between that item and the " +
-		"one beside it as the board stands when the drop lands. `if_match` " +
-		"is the item's `version` as you read it, and a drop of an item " +
-		"somebody changed since is refused." + ifOffered(offered, worklet.MoveWorkItemTool, " To move an item "+
-		"to another project, use "+worklet.MoveWorkItemTool+".")
+	return "Place a work item on its project's board, `before` or `after` another item, and into another " +
+		"lane with `status`." + ifOffered(offered, worklet.MoveWorkItemTool, " To move it to another "+
+		"project, use "+worklet.MoveWorkItemTool+".")
 }
 
 func (t *placeWorkItem) Parameters() map[string]any {
@@ -68,33 +63,24 @@ func (t *placeWorkItem) Parameters() map[string]any {
 		"properties": map[string]any{
 			"item": map[string]any{
 				"type":        "string",
-				"description": "The item to place. " + itemRef,
+				"description": itemRef,
 			},
 			"before": map[string]any{
-				"type": "string",
-				"description": "The item it now sits directly above. Name " +
-					"this or `after`, never both. " + itemRef,
+				"type":        "string",
+				"description": "The item it now sits above; this or `after`. " + itemRef,
 			},
 			"after": map[string]any{
-				"type": "string",
-				"description": "The item it now sits directly below. Name " +
-					"this or `before`, never both. " + itemRef,
+				"type":        "string",
+				"description": "The item it now sits below; this or `before`. " + itemRef,
 			},
 			"status": map[string]any{
-				"type": "string",
-				"description": "The lane it was dropped into — one of " +
-					words.Or(worklet.Statuses) + ". Send the lane it was dropped into " +
-					"even when it is the item's own: that writes nothing on " +
-					"the item. Omitted keeps its own. Given with neither " +
-					"neighbour, it is a drop into an empty lane: the status " +
-					"changes and its place in the order does not.",
+				"type": "string", "enum": spelled(worklet.Statuses),
+				"description": "The lane it was dropped into, even its own.",
 			},
 			"if_match": map[string]any{
 				"type": "integer",
-				"description": "The item's `version` from " + GetWorkItemTool + " or the " +
-					"board. The drop is refused if anybody changed the item " +
-					"since. A placement itself never changes it, so dragging " +
-					"the same card twice does not need a re-read.",
+				"description": "The item's `version` you read: refused if anybody changed it " +
+					"since.",
 			},
 		},
 		"required": []any{"item", "if_match"},

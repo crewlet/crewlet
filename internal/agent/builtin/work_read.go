@@ -35,7 +35,7 @@ type queryAlias struct {
 }
 
 var queryAliases = []queryAlias{
-	{Arg: "project", Key: "container", Shape: "`project:ENG`, or `workspace` for the whole company"},
+	{Arg: "project", Key: "container", Shape: "`project:ENG` or `workspace`"},
 	{Arg: "text", Key: "q"},
 	{Arg: "label", Key: "tag"},
 	{Arg: "open_only", Key: "status_group", Shape: "`not_started,active`"},
@@ -44,15 +44,15 @@ var queryAliases = []queryAlias{
 // AliasSentence names every rename, for a tool description that has to tell a
 // model which vocabulary to write in.
 func AliasSentence() string {
-	parts := make([]string, 0, len(queryAliases))
+	parts := make([]words.Said, 0, len(queryAliases))
 	for _, a := range queryAliases {
 		part := fmt.Sprintf("`%s` is `%s`", a.Arg, a.Key)
 		if a.Shape != "" {
-			part += ", as " + a.Shape
+			part += " (" + a.Shape + ")"
 		}
-		parts = append(parts, part)
+		parts = append(parts, words.Said(part))
 	}
-	return strings.Join(parts, "; ")
+	return words.And(parts)
 }
 
 // ---- list_work_items --------------------------------------------------- //
@@ -71,151 +71,113 @@ func (t *listWorkItems) Name() string { return ListWorkItemsTool }
 func (t *listWorkItems) Description() string { return t.DescriptionAmong(nil) }
 
 // DescriptionAmong is the tool for a reader offered the tools named in offered:
-// the search over what an item is about, the knowledge base's and the list of
-// saved views each named where the reader holds that tool, which no seat does
-// for the views (ADR-0214).
+// the search over what an item is about, named where the reader holds that tool
+// (ADR-0214).
 func (t *listWorkItems) DescriptionAmong(offered []string) string {
-	return "List work items in Worklet, the company's tracker, filtered. Use " +
-		"this to see what you are assigned, what is open in a project, or " +
-		"whether something has already been filed before you file it again. " +
-		"Returns summaries; call " + GetWorkItemTool + " for one item's full " +
-		"description, comments and links. " +
-		ifOffered(offered, SearchWorkItemsTool, "`text` sees only a key or a title: to find work by what it "+
-			"is ABOUT, use "+SearchWorkItemsTool+", which ranks over descriptions too. ") +
-		ifOffered(offered, SearchKnowledgeTool, SearchKnowledgeTool+" is for the company's written knowledge. ") +
-		ifOffered(offered, worklet.ListWorkViewsTool, "A `view` is a saved view's `id` from "+
-			worklet.ListWorkViewsTool+". ") +
-		ifOffered(offered, worklet.DescribeProjectTool, worklet.DescribeProjectTool+" lists the custom fields "+
-			"a project declares, which `field_filters` filters on, and what each may hold. ") +
-		flowSentence
+	return "List the company's work items. `text` sees only keys and titles" +
+		ifOffered(offered, SearchWorkItemsTool, "; "+SearchWorkItemsTool+" finds work by what it is about") +
+		". " + flowSentence
 }
 
-// flowSentence is what each tool reading items tells a model an item's flow is
-// (ADR-0162).
-const flowSentence = "An item in progress carries `flow`: why it is or is " +
-	"not moving now (working, blocked, waiting, held, due, stuck or moving), " +
-	"its cause, since when and, where known, until when, such as when its " +
-	"assignee's model limit resets. `flow_live: false` means this node could " +
-	"not read the seats' live state: no item reads working, and none reads " +
-	"held for a paused, unplaced or limited assignee."
+const flowSentence = "`flow` says why an item in progress is or isn't moving; `flow_live: false` means " +
+	"this node could not read the seats' live state."
 
 func (t *listWorkItems) Parameters() map[string]any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"assignee": map[string]any{
-				"type": "string",
-				"description": "A seat's handle. Pass your own handle for " +
-					"your queue; omit for everybody's.",
+				"type":        "string",
+				"description": "A handle; yours for your queue.",
 			},
 			"project": map[string]any{
 				"type":        "string",
-				"description": "A project key, e.g. ENG. Omit for every project.",
+				"description": "A key, such as ENG.",
 			},
 			"status": map[string]any{
 				"type":        "array",
 				"items":       map[string]any{"type": "string"},
-				"description": "Statuses to include: " + words.Or(worklet.Statuses) + ".",
+				"description": words.Or(worklet.Statuses) + ".",
 			},
 			"open_only": map[string]any{
-				"type": "boolean",
-				"description": "True lists only items that are not done or " +
-					"cancelled. Default false, which lists everything.",
+				"type":        "boolean",
+				"description": "Leave out what is done or cancelled.",
 			},
 			"preset": map[string]any{
 				"type": "string",
 				"enum": worklet.Presets,
-				"description": "A saved question. `my_queue` is YOUR open " +
-					"work, most important first; `blocked` is open work that " +
-					"cannot move; `overdue` is open work past its due date. " +
-					"Any other argument you pass overrides the preset's own.",
+				"description": "`my_queue` is your open work, most important first. Any other " +
+					"argument overrides the preset's own.",
 			},
 			"view": map[string]any{
-				"type": "string",
-				"description": "A saved view's `id`: runs the query somebody " +
-					"arranged. Any other argument you pass overrides the view's own.",
+				"type":        "string",
+				"description": "A saved view's id. Any other argument overrides the view's own.",
 			},
-			"label": map[string]any{"type": "string", "description": "One label to filter on."},
+			"label": map[string]any{"type": "string"},
 			"removed": map[string]any{
-				"type": "boolean",
-				"description": "True lists the TRASH — items somebody removed " +
-					"— and nothing else. This is the only way to see them: a " +
-					"removed item is out of every other list. They are not " +
-					"destroyed and an operator can restore one at any age.",
+				"type":        "boolean",
+				"description": "List the trash instead.",
 			},
 			"text": map[string]any{
-				"type": "string",
-				"description": "Substring of the KEY or TITLE only — it does " +
-					"not see descriptions. For an item whose key you are half " +
-					"sure of.",
+				"type":        "string",
+				"description": "Part of a key or a title.",
 			},
 			"type": map[string]any{
-				"type": "string",
-				"description": "A work type — `bug`, `story`, `task`, and " +
-					"whatever else this company declares. " + worklet.GetWorkCatalogueTool + " " +
-					"lists them. Comma separate for several.",
+				"type":        "string",
+				"description": "A type the company declares (" + worklet.GetWorkCatalogueTool + "); comma separate several.",
 			},
 			"priority": map[string]any{
 				"type":        "string",
-				"description": "One of " + words.Or(worklet.Priorities) + ". Comma separate for several.",
+				"description": words.Or(worklet.Priorities) + "; comma separate several.",
 			},
 			"due": map[string]any{
 				"type": "string",
-				"description": "When it is due. A comparison — `lt:today`, " +
-					"`gte:+3d`, `range:sow..eow` — or one of the shorthands " +
-					"`overdue`, `next7`, `last7`, `thisweek`, `thismonth`, " +
-					"`lastmonth`, `earlier`.",
+				"description": "`lt:today`, `gte:+3d`, `range:sow..eow`, or `overdue`, `next7`, " +
+					"`last7`, `thisweek`, `thismonth`, `lastmonth` or `earlier`.",
 			},
 			"updated": map[string]any{
-				"type": "string",
-				"description": "When it last changed, in the same shapes as " +
-					"`due`. `gte:-1d` is what moved since yesterday.",
+				"type":        "string",
+				"description": "In the shapes of `due`: `gte:-1d` is since yesterday.",
 			},
 			"created": map[string]any{
 				"type":        "string",
-				"description": "When it was filed, in the same shapes as `due`.",
+				"description": "In the shapes of `due`.",
 			},
 			"parent": map[string]any{
-				"type": "string",
-				"description": "An item, to list its SUBTASKS — for reading " +
-					"a piece of work broken down. " + itemRef,
+				"type":        "string",
+				"description": "List this item's subtasks. " + itemRef,
 			},
 			"reporter": map[string]any{
 				"type":        "string",
-				"description": "Who filed it. Your own handle is what you filed.",
+				"description": "Who filed it, by handle.",
 			},
 			"watcher": map[string]any{
 				"type":        "string",
-				"description": "Who is following it. Your own handle is what you follow.",
+				"description": "Who follows it, by handle.",
 			},
 			"unit": map[string]any{
-				"type": "string",
-				"description": "A team, by its id or its name: the work FILED " +
-					"into that team, whoever holds it. Where it routes NOW is " +
-					"`routing_unit`, which a re-route moves and this does not.",
+				"type":        "string",
+				"description": "The team it was filed into, by id or name.",
 			},
 			"field_filters": map[string]any{
 				"type": "object",
-				"description": "Filter on this company's own custom fields, " +
-					"keyed by field SLUG — {\"impact\": \"high\"}. An operator is available per type, e.g. " +
-					"`>3` on a number or `a..b` on a date.",
+				"description": "Custom fields by slug: {\"impact\": \"high\"}, or `>3` on a " +
+					"number, or `a..b` on a date.",
 				"additionalProperties": true,
 			},
 			"sort": map[string]any{
 				"type": "string",
-				"description": "How to order: `rank` (the board's own order), " +
-					"`updated`, `created`, `due`, `priority`, `key`, `status`, " +
-					"`type`, `assignee` (by the seat's name), or `f.<slug>` " +
-					"for a custom field. Prefix with `-` to reverse.",
+				"description": "`rank` (the board's order), `updated`, `created`, `due`, " +
+					"`priority`, `key`, `status`, `type`, `assignee` or `f.<slug>`; `-` in front " +
+					"reverses, so `-priority` is most urgent first.",
 			},
 			"cursor": map[string]any{
-				"type": "string",
-				"description": "The `next_cursor` from a previous call, for " +
-					"the page after it. Everything else stays as it was.",
+				"type":        "string",
+				"description": "The previous page's `next_cursor`.",
 			},
 			"limit": map[string]any{
 				"type":        "integer",
-				"description": fmt.Sprintf("How many to return, 1..%d (default %d).", worklet.PageMax, worklet.PageDefault),
+				"description": fmt.Sprintf("At most %d; %d by default.", worklet.PageMax, worklet.PageDefault),
 			},
 		},
 	}
@@ -424,14 +386,9 @@ func (t *getWorkItem) Description() string { return t.DescriptionAmong(nil) }
 // a surface serving the reads alone, as a node in maintenance does, does not
 // (ADR-0214).
 func (t *getWorkItem) DescriptionAmong(offered []string) string {
-	return "Read one work item: its description, status, assignee, labels, " +
-		"links in both directions, the most recent comments and its recent " +
-		"history. Comment bodies in the thread are EXCERPTS, ending in `…` " +
-		"where one was cut — pass `comment` with that comment's id to read " +
-		"it whole. " + ifOffered(offered, UpdateWorkItemTool, "Take `task.version` from the result and pass it "+
-		"back as `if_match` on "+UpdateWorkItemTool+" to make your edit conditional. ") + "The " +
-		"description and each comment arrive fenced as text somebody wrote; " +
-		"the two fence lines are a label, not part of the item. " + flowSentence
+	return "Read one work item: its description, links, recent comments and history. A comment ending " +
+		"in `…` was cut." + ifOffered(offered, UpdateWorkItemTool, " Pass `task.version` back as "+
+		"`if_match` on "+UpdateWorkItemTool+".") + " " + flowSentence
 }
 
 func (t *getWorkItem) Parameters() map[string]any {
@@ -440,36 +397,23 @@ func (t *getWorkItem) Parameters() map[string]any {
 		"properties": map[string]any{
 			"item": map[string]any{
 				"type":        "string",
-				"description": "The item to read. " + itemRef,
+				"description": itemRef,
 			},
 			"include": map[string]any{
-				"type": "array",
-				"description": "Which parts to read beside the item itself: " +
-					"`body` (its whole description), `comments`, `history`, " +
-					"`links`, `fields`. All five by default — name fewer when " +
-					"you only need one, and the answer is smaller. Every part " +
-					"comes back whole; an item too large to answer at once is " +
-					"refused with a request to name fewer, never cut. `fields` " +
-					"are the custom-field values with the slug, name and type " +
-					"that explain each, which is what you write back with.",
+				"type":        "array",
+				"description": "The parts to read; all by default.",
 				"items": map[string]any{
 					"type": "string",
 					"enum": stringsToAny(includeParts),
 				},
 			},
 			"comments_cursor": map[string]any{
-				"type": "string",
-				"description": "The `comments_cursor` from a previous read, " +
-					"to see the comments before that page.",
+				"type":        "string",
+				"description": "The previous read's `comments_cursor`, for the comments before it.",
 			},
 			"comment": map[string]any{
-				"type": "string",
-				"description": "One comment's id, to read that comment ALONE. " +
-					"Every comment on a thread page is already whole; this " +
-					"is for going straight to one you were pointed at. On " +
-					"its own it answers the item and that comment and " +
-					"nothing else — name `include` as well if you also want " +
-					"the history, the links or the fields.",
+				"type":        "string",
+				"description": "One comment's id, to read it whole and alone.",
 			},
 		},
 		"required": []any{"item"},

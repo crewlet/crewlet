@@ -251,19 +251,19 @@ func TestEveryOpenCodeSeedSendsNoBackgroundSummary(t *testing.T) {
 	}
 }
 
-// THE SEED OFFERS THE WEB TOOLS AND NOTHING ELSE. OpenCode's permissions are an
+// THE SEED OFFERS THE WEB SEARCH AND NOTHING ELSE. OpenCode's permissions are an
 // ordered list in which the last matching rule wins and whatever no rule denies
 // is allowed, so the policy is an allowlist only while it opens by denying
-// every action and then allows exactly webfetch and websearch: an allow for
-// anything else reopens a tool, and a deny-list in place of the first rule
+// every action and then allows exactly websearch: an allow for anything else
+// reopens a tool, the webfetch whose place the engine's takes among them, and a deny-list in place of the first rule
 // lets through every tool a release adds. The seed also turns off the
 // built-in `opencode.tool.skill` plugin, whose `skill` tool 2.3.2 offers
 // whatever the policy says, and `opencode.tools`, which adds OpenCode's own
 // session tools and a system-prompt sentence telling the model to call one
-// through `execute`. Measured on 2.3.2, this seed offers those two alone.
+// through `execute`. Measured on 2.3.2, this seed offers what it allows alone.
 //
 // Mutation: drop either plugin from the seed, and this goes red.
-func TestOpenCodesSeedOffersTheWebToolsAndNothingElse(t *testing.T) {
+func TestOpenCodesSeedOffersTheWebSearchAndNothingElse(t *testing.T) {
 	t.Parallel()
 	p := openCode(t)
 	var content string
@@ -300,7 +300,7 @@ func TestOpenCodesSeedOffersTheWebToolsAndNothingElse(t *testing.T) {
 		allowed = append(allowed, rule.Action)
 	}
 	slices.Sort(allowed)
-	if want := []string{"webfetch", "websearch"}; !slices.Equal(allowed, want) {
+	if want := []string{"websearch"}; !slices.Equal(allowed, want) {
 		t.Errorf("the seed allows %q, want exactly %q", allowed, want)
 	}
 	denial := ""

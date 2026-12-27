@@ -242,13 +242,12 @@ func TestTheLostWordsClaimNoEnd(t *testing.T) {
 	}
 }
 
-// THE REFUSAL CLOSES WITH THE WORDS THE BRIEF PROMISES: every call refused
-// while a person holds the browser ends with browser.OtherWorkWords then
-// browser.GoOnWords, which a run with a browser is told in its brief, so
-// what it was promised is what it reads.
+// THE REFUSAL SAYS WHAT TO DO MEANWHILE: every call refused while a person holds
+// the browser ends with browser.OtherWorkWords then browser.GoOnWords, the only
+// place a run is told either.
 //
 // Mutation: write the refusal's last sentence as a literal of other words.
-func TestTheRefusalClosesWithTheWordsTheBriefPromises(t *testing.T) {
+func TestTheRefusalSaysWhatToDoMeanwhile(t *testing.T) {
 	t.Parallel()
 	refusal := refusalWords(provenance.NewBoundary(), "jane", time.Date(2026, 12, 3, 9, 30, 0, 0, time.UTC))
 	if want := "UTC. " + browser.OtherWorkWords + " " + browser.GoOnWords; !strings.HasSuffix(refusal, want) {

@@ -11,8 +11,10 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
 
 // A WRITE FENCE'S FLOOR READ THAT A MEMBER DROPS IS ASKED AGAIN.
@@ -126,6 +128,78 @@ func TestAStreamInfoAMemberDropsIsAskedAgain(t *testing.T) {
 			t.Errorf("the broker held %d stream infos, want the 1 the clock's read "+
 				"had dropped", n)
 		}
+	})
+}
+
+// A MEMBER'S OWN COPY IS NOT THE LEADER'S ANSWER, AND IS ASKED PAST: while a
+// stream's group elects, a member asked its info answers at once from what it holds
+// itself, by its own clock. The certified listing's key index, the lease gate's
+// barrier, every lease decision's clock and what the waiting harness memory takes
+// each ask again, and answer as the leader does.
+//
+// Mutations: end the read on that answer, and every case fails; take it
+// ([leaderInfo]), and the barrier, the clock and the size are that member's.
+func TestAMembersOwnCopyIsAskedPast(t *testing.T) {
+	t.Parallel()
+	once := func(t *testing.T, held *jsapitest.Held) {
+		t.Helper()
+		if n := held.Count(); n != 1 {
+			t.Errorf("a member answered %d stream infos from its own copy, want 1", n)
+		}
+	}
+	t.Run("the_key_index", func(t *testing.T) {
+		t.Parallel()
+		ns, nc := embeddedServer(t)
+		f := openFleetForTest(t, nc, fmt.Sprintf("f%d", bucketSeq.Add(1)))
+		putBudget(t.Context(), t, f.meets, "org", 1)
+		held := jsapitest.OwnCopyFirst(t, ns, jsapitest.StreamInfo(bucketStream(f.meets)))
+
+		names, err := keysUnder(context.Background(), f.js, f.meets, jetstream.AllKeys)
+		if err != nil || len(names) != 1 || names[0] != encodeKey("org") {
+			t.Errorf("the index named %q (%v), want [%s]", names, err, encodeKey("org"))
+		}
+		once(t, held)
+	})
+	t.Run("the_gate_barrier", func(t *testing.T) {
+		t.Parallel()
+		ns, nc := embeddedServer(t)
+		s := openStore(t, nc, time.Minute)
+		t.Cleanup(s.Close)
+		claimUngated(t.Context(), t, s, coord.ClassSeat.Resource("ada"), "node-a/1", time.Minute)
+		held := jsapitest.OwnCopyFirst(t, ns, jsapitest.StreamInfo(s.leases.stream))
+
+		last, at, err := s.streamPoint(context.Background(), s.leases)
+		if err != nil || last == 0 || at.Equal(jsapitest.OwnClock) {
+			t.Errorf("the gate's barrier = (%d, %v, %v), want the held lease's by its leader's clock", last, at, err)
+		}
+		once(t, held)
+	})
+	t.Run("the_store_clock", func(t *testing.T) {
+		t.Parallel()
+		ns, nc := embeddedServer(t)
+		s := openStore(t, nc, time.Minute)
+		t.Cleanup(s.Close)
+		held := jsapitest.OwnCopyFirst(t, ns, jsapitest.StreamInfo(s.leases.stream))
+
+		if at, err := s.storeNow(context.Background(), s.js, s.leases); err != nil || at.Equal(jsapitest.OwnClock) {
+			t.Errorf("the store clock = (%v, %v), want the leader's", at, err)
+		}
+		once(t, held)
+	})
+	t.Run("what_waits", func(t *testing.T) {
+		t.Parallel()
+		ns, nc := embeddedServer(t)
+		f := openFleetForTest(t, nc, fmt.Sprintf("f%d", bucketSeq.Add(1)))
+		p := coordtest.WidestHarnessPending()
+		if created, err := f.CreateHarnessPending(brokertest.LargeWrite(t), p); err != nil || !created {
+			t.Fatalf("file a capture = (%v, %v), want filed", created, err)
+		}
+		held := jsapitest.OwnCopyFirst(t, ns, jsapitest.StreamInfo(bucketStream(f.harnessPending.found)))
+
+		if size, err := f.HarnessPendingBytes(context.Background()); err != nil || size < int64(len(p.Body)) {
+			t.Errorf("what waits takes %d bytes (%v), want the %d of the one filed at least", size, err, len(p.Body))
+		}
+		once(t, held)
 	})
 }
 

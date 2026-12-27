@@ -164,10 +164,12 @@ func (s *readAgain) Get(ctx context.Context, turn string) (sandbox.PendingRun, b
 	return s.PendingStore.Get(ctx, turn)
 }
 
-// intakesAsked is each intake put to model, in order.
+// intakesAsked is each intake of a call put to model, in order, known by how its contract
+// opens: read off the contract, or a test that wants none asked would pass once it is reworded.
 func intakesAsked(model *llmtest.Script) []llm.Request {
+	opening, _, _ := strings.Cut(prompts.Intake{Meet: &prompts.IntakeMeet{}}.Contract(), ".")
 	return slices.DeleteFunc(model.Seen(), func(req llm.Request) bool {
-		return !strings.HasPrefix(req.Messages[0].Content, "You decide for one seat")
+		return !strings.HasPrefix(req.Messages[0].Content, opening+".")
 	})
 }
 
@@ -946,7 +948,7 @@ func TestASeatThatSaidItJoinsIsNotAskedAgain(t *testing.T) {
 	if v := r.e.meetRoom(t.Context(), m, r.e.conditionsFor(nil)("swe"), "swe"); v.act != meetStart {
 		t.Errorf("a later message of the meet was decided %+v, want its turn started", v)
 	}
-	start := m.Start(uuid.New(), "swe", m.Message(1, "lead", "lead-turn", nil, "Can we ship on Friday?", false, false))
+	start := m.Start(uuid.New(), "swe", m.Message(1, "lead", "lead-turn", nil, "Can we ship on Friday?", false, ""))
 	r.e.takeMeetStart(t.Context(), r.rt, "swe", events.New(start, tracing.TraceOf(t.Context())), start)
 	if p := r.participant(t, m.ID, "swe"); p.How != meet.HowStarted {
 		t.Errorf("swe's lapsed start left it %s %s %s, want joined in a started turn", p.State, p.How, p.Reason)

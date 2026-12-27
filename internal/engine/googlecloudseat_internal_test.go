@@ -94,7 +94,7 @@ func TestAGoogleCloudSeatThroughIssuingBoxAndTool(t *testing.T) {
 		!strings.HasPrefix(run.setup[0].Files[googlecloud.TokenFile], "ya29.seat-") {
 		t.Fatalf("setup = %+v, want the gcloud token file first", run.setup)
 	}
-	if run.homePaths[googlecloud.TokenFileEnv] != googlecloud.TokenFile ||
+	if strings.Join(run.homePaths[googlecloud.TokenFileEnv], "~") != "~/"+googlecloud.TokenFile ||
 		run.defaults[googlecloud.ProjectEnv] != "acme-web" {
 		t.Errorf("home paths %v, defaults %v: want gcloud pointed at its file and the seat's project",
 			run.homePaths, run.defaults)

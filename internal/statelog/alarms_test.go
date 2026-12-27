@@ -56,8 +56,9 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 		},
 		"reads refused for something other than lag": {
 			statelog.KindReadRefusals,
-			statelog.Reading{RefusalsSince: time.Minute},
-			"refused",
+			statelog.Reading{Refused: statelog.RefusedRun{Level: statelog.ReadLinearizable,
+				Code: statelog.RefuseStoreUnreadable, Count: 3, First: reportAt, Last: reportAt.Add(time.Minute)}},
+			"3 `linearizable` reads of this log have been refused since",
 		},
 		"a barrier spending a quarter of the read budget": {
 			statelog.KindBarrierSlow,
@@ -125,6 +126,11 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.KindRecordsGated,
 			statelog.Reading{RecordsGated: 1},
 			"apply gate",
+		},
+		"a malformed record": {
+			statelog.KindRecordsMalformed,
+			statelog.Reading{RecordsMalformed: 1},
+			"malformed record",
 		},
 		"a change record no build can read": {
 			statelog.KindFeedUnreadable,
@@ -205,6 +211,55 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.KindRunHoldTurnedAway,
 			statelog.Reading{HoldsTurnedAway: 2, HoldsTurnedAwaySeat: "swe", HoldsTurnedAwayFor: 150 * time.Minute},
 			"2 run(s) held open have had every report turned away for a whole check interval, swe's none taken for",
+		},
+		"a conversation waiting past the threshold for its box": {
+			statelog.KindSealedBoxWaits,
+			statelog.Reading{SealedBoxWaits: 2, SealedBoxSeat: "swe", SealedBoxFor: 25 * time.Minute,
+				SealedBoxWhy: "the object store gave none of the sealed box"},
+			"2 conversation(s) of this node's agents wait for their box, swe's for 25m, past 10m; " +
+				"what was found last: the object store gave none of the sealed box",
+		},
+		"kept boxes waiting past the threshold for their seal": {
+			statelog.KindSealedBoxWaits,
+			statelog.Reading{SealsPutOff: 3, SealsPutOffSeat: "swe", SealsPutOffFor: 25 * time.Minute,
+				SealsPutOffWhy: "its home could not be stored"},
+			"3 box(es) of this node wait to be sealed to make room, the oldest swe's, for 25m, past 10m; " +
+				"what failed last: its home could not be stored",
+		},
+		"sign-ins the issuer refuses to confirm": {
+			statelog.KindIssuerUnconfirmed,
+			statelog.Reading{IssuerSignIns: 5, IssuerUnanswered: 2, IssuerRefusal: "invalid_client"},
+			"the issuer hasn't confirmed 2 of 5 sign-in(s) for over an hour; it last refused with invalid_client",
+		},
+		"sign-ins no node asks the issuer about": {
+			statelog.KindIssuerUnconfirmed,
+			statelog.Reading{IssuerWaiting: 2},
+			"no node has got through the sign-ins for over an hour, and 2 went unconfirmed as long, so their " +
+				"sessions will be answered 503",
+		},
+		"sign-ins no node asks about while the store takes no write": {
+			statelog.KindIssuerUnconfirmed,
+			statelog.Reading{IssuerSignIns: 5, IssuerUnanswered: 4, IssuerWaiting: 5, IssuerUnkept: 1},
+			"no node has got through the sign-ins for over an hour, and 5 went unconfirmed as long, so their " +
+				"sessions will be answered 503; the coordination store takes no write of 1 answer(s) of the issuer's, and nobody else " +
+				"is asked about until it does; the issuer hasn't confirmed 4 of 5 sign-in(s) for over an hour",
+		},
+		"answers of the issuer's that the store doesn't take": {
+			statelog.KindIssuerUnconfirmed,
+			statelog.Reading{IssuerSignIns: 5, IssuerUnanswered: 4, IssuerUnkept: 1},
+			"the issuer hasn't confirmed 4 of 5 sign-in(s) for over an hour; the coordination store takes no " +
+				"write of 1 answer(s) of the issuer's, and nobody else is asked about until it does",
+		},
+		"sign-ins the issuer gave no refresh token with": {
+			statelog.KindIssuerUnconfirmed,
+			statelog.Reading{IssuerSignIns: 3, IssuerUnasked: 3},
+			"3 of 3 sign-in(s) can't be asked about, since the issuer gave no refresh token, it could not be " +
+				"kept or they are another issuer's: set `api.auth.oidc.offline_access: true` if the issuer gives one only then",
+		},
+		"sign-ins with no refresh token though offline access is asked": {
+			statelog.KindIssuerUnconfirmed,
+			statelog.Reading{IssuerSignIns: 3, IssuerUnasked: 1, IssuerOffline: true},
+			"another issuer's: `api.auth.oidc.offline_access` is on, so let the issuer give this client one",
 		},
 		"capped runs' counts past the readings' budget": {
 			statelog.KindReadingCountsOver,
@@ -365,6 +420,19 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"holds fewer messages of 2 stream(s) than another member's: KV_crewlet_leases lacks 69 " +
 				"that node-b holds, for 7m",
 		},
+		"a short copy the node can't refill": {
+			statelog.KindStreamCopyShort,
+			statelog.Reading{ShortCopies: 1, ShortCopyStream: "KV_crewlet_leases", ShortCopyMissing: 69,
+				ShortCopyMember: "node-b", ShortCopyWhole: []string{"node-b", "node-d"}, ShortCopyFor: 7 * time.Minute,
+				ShortCopyRefill: "not refilled: member node-c is away"},
+			`lacks 69 that node-b holds, for 7m; held whole by "node-b" and "node-d"; not refilled: member node-c is away`,
+		},
+		"a short copy whose stream takes no writes until a member is back": {
+			statelog.KindStreamCopyShort,
+			statelog.Reading{ShortCopies: 1, ShortCopyStream: "KV_crewlet_leases", ShortCopyMissing: 69,
+				ShortCopyMember: "node-b", ShortCopyFor: 7 * time.Minute, ShortCopyHalt: ` while "node-c" can't be reached: start it`},
+			`stream KV_crewlet_leases takes no writes while "node-c" can't be reached: start it; this node's broker holds fewer`,
+		},
 		"a stream of one copy this node's broker no longer writes": {
 			statelog.KindStreamWritesStopped,
 			statelog.Reading{StoppedWrites: 3, StoppedWritesStream: "KV_crewlet_leases", StoppedWritesCopies: 1},
@@ -374,7 +442,8 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 		"a copy of a stream this node's broker no longer writes": {
 			statelog.KindStreamWritesStopped,
 			statelog.Reading{StoppedWrites: 1, StoppedWritesStream: "KV_crewlet_leases", StoppedWritesCopies: 3},
-			"its copy of stream KV_crewlet_leases, one of 3: the stream goes on while most copies are written",
+			"its copy of stream KV_crewlet_leases, one of 3: the stream goes on while most copies are written; " +
+				"it writes again only once this node is restarted, with its volume well",
 		},
 		"a consumer's position this node's broker no longer writes": {
 			statelog.KindStreamWritesStopped,
@@ -382,7 +451,13 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"its copy of where consumer c of stream S stands",
 		},
 		"a broker whose list of streams is no longer written": {
-			statelog.KindStreamWritesStopped, statelog.Reading{StoppedWrites: 1}, "its copy of the list of streams",
+			statelog.KindStreamWritesStopped, statelog.Reading{StoppedWrites: 1, StoppedWritesKept: `"node-c"'s broker gave no answer`},
+			`its copy of the list of streams, and refuses nearly every request about streams and consumers for the whole fleet: ` +
+				`turns stand still on every node, and no short copy is refilled. It can't step aside: "node-c"'s broker gave no answer`,
+		},
+		"a broker that stepped aside": {
+			statelog.KindStreamWritesStopped, statelog.Reading{StoppedWrites: 1, StoppedWritesAll: true, StoppedWritesAside: true},
+			"switched its streams off: the fleet goes on without it, with one copy fewer",
 		},
 		"a broker that switched its streams off": {
 			statelog.KindStreamWritesStopped, statelog.Reading{StoppedWrites: 1, StoppedWritesAll: true},
@@ -2229,6 +2304,14 @@ func TestTheBoxAlarmsAreDecidedAtTheirLine(t *testing.T) {
 			BoxQuotaHeldFor: statelog.BoxRoomHeldAlarm}, false},
 		{statelog.KindBoxQuotaHeld, statelog.Reading{BoxQuotaHeld: 1, BoxQuotaHeldSeat: "swe",
 			BoxQuotaHeldFor: statelog.BoxRoomHeldAlarm + time.Nanosecond}, true},
+		{statelog.KindSealedBoxWaits, statelog.Reading{SealedBoxWaits: 1, SealedBoxSeat: "swe",
+			SealedBoxFor: statelog.SealedBoxAlarm}, false},
+		{statelog.KindSealedBoxWaits, statelog.Reading{SealedBoxWaits: 1, SealedBoxSeat: "swe",
+			SealedBoxFor: statelog.SealedBoxAlarm + time.Nanosecond}, true},
+		{statelog.KindSealedBoxWaits, statelog.Reading{SealsPutOff: 1, SealsPutOffSeat: "swe",
+			SealsPutOffFor: statelog.SealedBoxAlarm}, false},
+		{statelog.KindSealedBoxWaits, statelog.Reading{SealsPutOff: 1, SealsPutOffSeat: "swe",
+			SealsPutOffFor: statelog.SealedBoxAlarm + time.Nanosecond}, true},
 		{statelog.KindReadingCountsOver, statelog.Reading{ReadingCounts: 2, ReadingCountsHeld: 100,
 			ReadingBudget: 100}, false},
 		{statelog.KindReadingCountsOver, statelog.Reading{ReadingCounts: 2, ReadingCountsHeld: 101,

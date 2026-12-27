@@ -1,7 +1,7 @@
 // The hold client a run's own node script asks the engine through how the run
 // ends where its main agent leaves work running, one copy for each such script
-// (opencode_over.js, kimi_driver.js, qwen_helper.mjs, pi_hold.mjs), written beside it in the box
-// (holdclient.go). It runs the note helper's hold client (`-adapter
+// (opencode_over.js, kimi_driver.js, qwen_helper.mjs, pi_hold.mjs,
+// copilot_hold.mjs), written beside it in the box (holdclient.go). It runs the note helper's hold client (`-adapter
 // hold-stdio`, whose lines internal/notehelper's holdstdio.go gives) for as
 // long as the run goes on, and starts it again where it exits: a box that
 // never starts one reports nothing, and the engine ends it as silent.

@@ -58,7 +58,7 @@ func TestAPiRunIsHeadlessAndTrustsItsWorkingDirectory(t *testing.T) {
 		Brief: "BRIEF TEXT", Skills: []sandbox.Skill{{Name: "deploy", Description: "d", Body: "b"}}}
 	script := piScript(req, Session{ID: "s-1"}, paths, paths.PiExtension(), time.Second)
 	for _, want := range []string{
-		`pi --mode json -p --approve --model 'anthropic/claude-sonnet-4-5' --thinking 'high' -e '/home/user/.pi/crewlet/extension.mjs' --skill '/home/user/.pi/crewlet/skills' --skill '/home/user/.pi/crewlet/checkout-skills' "$@"`,
+		`pi --mode json -p --approve --model 'anthropic/claude-sonnet-4-5' --thinking 'high' -e '/home/user/.crewlet/pi/extension.mjs' --skill '/home/user/.crewlet/pi/skills' --skill '/home/user/.crewlet/pi/checkout-skills' "$@"`,
 		`set -- "$@" --session "$f"`, `f='/home/user/.pi/sessions/s-1.jsonl'`,
 		`printf '%s\n' '{"type":"crewlet.extension"}'`,
 	} {
@@ -1086,6 +1086,38 @@ func TestAPiBinOutsideTheHomeOutlivesTheClear(t *testing.T) {
 				t.Errorf("the agent directory's bin after the clear: %v, want it gone: %v", err, c.gone)
 			}
 		})
+	}
+}
+
+// A PI RUN'S OWN FILES OUTLIVE ANOTHER BOX'S CLEAR: with `~/.pi` one directory
+// for two boxes, what the first one's running pi still reads (a skill, the note
+// helper, a checkout's state) stands after the second one's clear, whose own
+// box's clear removes it.
+//
+// Mutation, red: keep the run's directory under `~/.pi`.
+func TestAPiRunsFilesOutliveAnotherBoxsClear(t *testing.T) {
+	t.Parallel()
+	shared, first, second := t.TempDir(), storesBox(t), storesBox(t)
+	for _, box := range []sandbox.Sandbox{first, second} {
+		link(t, shared, filepath.Dir(PathsFor(box).PiAgentDir()))
+	}
+	p := PathsFor(first)
+	files := []string{p.PiExtension(), p.PiSkills() + "/crewlet:deploy/SKILL.md", p.PiNoteHelper(), p.PiCheckouts() + "/nested.json"}
+	for _, f := range files {
+		put(t, filepath.Dir(f), filepath.Base(f), "the first run's\n")
+	}
+	for _, c := range []struct {
+		clears sandbox.Sandbox
+		stands bool
+	}{{second, true}, {first, false}} {
+		if _, err := NewPi().ClearArtifacts(t.Context(), c.clears); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range files {
+			if _, err := os.Lstat(f); (err == nil) != c.stands {
+				t.Errorf("%s after a clear: %v, want it to stand: %v", f, err, c.stands)
+			}
+		}
 	}
 }
 

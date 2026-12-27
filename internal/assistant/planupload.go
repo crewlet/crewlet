@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/assistant/cards"
+	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
@@ -56,8 +57,7 @@ func (s *Service) seatIdentity(ctx context.Context, read exec.Grant, kind, handl
 // [Service.seatIdentity] reads them.
 func (s *Service) seatIdentityOf(ctx context.Context, read exec.Grant, kind, handle string) (string,
 	*seataccess.IdentityAnswer) {
-	resp, err := s.dispatcher.Do(ctx, read, exec.Request{Method: http.MethodGet,
-		Path: "/setup/integrations/" + kind + "/access"})
+	resp, err := s.dispatcher.Do(ctx, read, catalog.AccessRead(kind))
 	if err != nil || resp.Status != http.StatusOK {
 		return "", nil
 	}
@@ -76,8 +76,7 @@ func (s *Service) seatIdentityOf(ctx context.Context, read exec.Grant, kind, han
 // setupFileField is the field of kind's setup form that takes a file the
 // person hands over (a secret with a file type), "" for none.
 func (s *Service) setupFileField(ctx context.Context, read exec.Grant, kind string) string {
-	resp, err := s.dispatcher.Do(ctx, read, exec.Request{Method: http.MethodGet,
-		Path: "/setup/integrations/" + kind})
+	resp, err := s.dispatcher.Do(ctx, read, catalog.SetupRead(kind))
 	if err != nil || resp.Status != http.StatusOK {
 		return ""
 	}
@@ -224,8 +223,8 @@ func (s *Service) planNow(ctx context.Context, read exec.Grant, t assistantdomai
 	if asked.desktop {
 		where = " The person asks from the Crewlet desktop app."
 	}
-	return "The plan on the card now, as it stands (it replaces the plan's earlier states in " +
-		"this conversation): " + plan.Said(card) + next + where + heldSaid(card, asked.held), &card
+	return "The plan on the card as it stands now, which replaces its earlier states in this " +
+		"conversation: " + plan.Said(card) + next + where + heldSaid(card, asked.held), &card
 }
 
 // heldSaid is where the files card's steps downloaded are now, as the

@@ -1,0 +1,207 @@
+package module
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/crewlet/crewlet/internal/growth"
+)
+
+// Tool is one thing an agent can do at the app itself: a request the engine sends
+// as the agent, or what the module's program makes of several. The engine holds it
+// to the agent's rights and records it, as it does for every tool.
+type Tool struct {
+	Name  string
+	About string
+	Args  []Arg
+
+	// By is [ByProgram] where the program answers a call. Request then says no
+	// more than whether that may change something.
+	By      By
+	Request Request
+
+	// Answer is what the agent reads of the answer. Empty is all of it.
+	Answer []Kept
+
+	// From is the least level that has it, and empty where every agent does.
+	From string
+
+	// Asks is there where an administrator allows each call before it is made.
+	Asks *Asking
+}
+
+// Asking is what an administrator is asked before a call of a tool is made.
+type Asking struct {
+	// For is why somebody has to be asked: what the tool does is public, costs money,
+	// or changes who may do what.
+	For growth.Class
+
+	// To is what a call does, as the question has it after "May ops": "refund charge
+	// ch_12".
+	To Template
+
+	// Final is that nobody can undo it.
+	Final bool
+}
+
+// Asks is every reason a tool may ask for.
+var Asks = []growth.Class{growth.ClassPublic, growth.ClassSpend, growth.ClassAdmin}
+
+// AskReason is the argument that the engine adds to a tool which asks: why, in the
+// agent's words, for the administrator.
+const AskReason = "reason"
+
+// Arg is one thing the agent says.
+type Arg struct {
+	Name     string
+	About    string
+	Kind     ArgKind
+	Options  []string
+	Optional bool
+}
+
+// ArgKind is what sort of value an argument is.
+type ArgKind string
+
+// What an argument can be.
+const (
+	ArgText   ArgKind = "text"
+	ArgNumber ArgKind = "number"
+	ArgToggle ArgKind = "toggle"
+	ArgList   ArgKind = "list"
+)
+
+// ArgKinds is every kind.
+var ArgKinds = []ArgKind{ArgText, ArgNumber, ArgToggle, ArgList}
+
+// Valid reports whether k is a kind this build knows.
+func (k ArgKind) Valid() bool { return slices.Contains(ArgKinds, k) }
+
+// The most characters a tool may have as an agent calls it ([ToolName]), and
+// that name and its connection's together: a harness lists the tool as
+// `mcp__<connection>__<connection>_<tool>`, or as the engine's own beside
+// `mcp__crewlet__`, and no model takes 64. The bounds are the harnesses' own
+// (package harnessprofile), and a test in internal/config holds them to those.
+const (
+	maxToolCalled = 49
+	maxToolListed = 56
+)
+
+// MaxConnectionName is the most characters the name of a connection may have
+// whose module has a tool of that name.
+func MaxConnectionName(tool string) int {
+	return min(maxToolCalled-len(ToolName("", tool)), (maxToolListed-len(ToolName("", tool)))/2)
+}
+
+// ToolName is what an agent calls a connection's tool.
+func ToolName(connection, tool string) string { return connection + "_" + tool }
+
+// Tool is the definition's tool of that name.
+func (d *Definition) Tool(name string) (*Tool, bool) {
+	i := slices.IndexFunc(d.Tools, func(t Tool) bool { return t.Name == name })
+	if i < 0 {
+		return nil, false
+	}
+	return &d.Tools[i], true
+}
+
+const (
+	maxTools     = 64
+	maxToolAbout = 800
+	maxArgAbout  = 300
+	maxAsked     = 200
+)
+
+func (a at) tool(name string) Tool {
+	t := &Tool{Name: name}
+	s := spot{half: agentHalf, args: func(name string) *Arg {
+		if i := slices.IndexFunc(t.Args, func(g Arg) bool { return g.Name == name }); i >= 0 {
+			return &t.Args[i]
+		}
+		return nil
+	}}
+	known := a.requestKeys(&t.Request, s)
+	known["about"] = func(v at) { t.About = v.paragraph(maxToolAbout) }
+	known["args"] = func(v at) {
+		v.named(maxFields, func(name string, v at) { t.Args = append(t.Args, v.arg(name)) })
+	}
+	known["answer"] = func(v at) {
+		v.named(maxFields, func(name string, v at) { t.Answer = append(t.Answer, Kept{Name: name, From: v.pathInto()}) })
+	}
+	known["by"] = func(v at) { t.By = oneOf(v, Bys) }
+	known["from"] = func(v at) { t.From = v.phrase(MaxName) }
+	known["asks"] = func(v at) { t.Asks = v.asking(spot{args: s.args}) }
+	a.object(known, "about")
+	if t.Asks != nil {
+		a.askingTool(t)
+	}
+	if t.By == ByProgram {
+		a.programTool(t)
+	} else {
+		a.request(&t.Request, agentHalf)
+	}
+	return *t
+}
+
+// programTool holds a tool the program answers to what the engine still has to
+// know of it.
+func (a at) programTool(t *Tool) {
+	r := t.Request
+	switch {
+	case r.written():
+		a.fail("has a request of its own, and the program that does it makes its own")
+	case t.Answer != nil:
+		a.fail("picks parts of an answer, and what the agent reads is the program's to say")
+	case r.writes == nil:
+		a.fail("needs writes: true or false. The engine can't read off a program whether it changes something")
+	default:
+		t.Request.Writes = *r.writes
+	}
+	a.asks()
+}
+
+// asking reads what an administrator is asked.
+func (a at) asking(s spot) *Asking {
+	q := &Asking{}
+	a.object(keys{
+		"for": func(v at) { q.For = oneOf(v, Asks) },
+		"to": func(v at) {
+			q.To = v.template(maxAsked, s)
+			if text := v.node.Value; strings.HasSuffix(text, ".") || strings.HasSuffix(text, "?") {
+				v.fail("ends in %q, and it is the middle of a question", text[len(text)-1:])
+			}
+		},
+		"final": func(v at) { q.Final = v.flag() },
+	}, "for", "to")
+	return q
+}
+
+// askingTool holds a tool that asks to what the engine does with it.
+func (a at) askingTool(t *Tool) {
+	r := t.Request
+	switch {
+	case t.By == ByProgram:
+		a.fail("asks, which only a tool with a request of its own can: the engine shows an administrator exactly what is sent")
+	case r.writes != nil:
+		a.fail("says writes beside asks, and what asks changes something")
+	case r.Method == "GET" || r.Method == "HEAD":
+		a.fail("asks before a %s, which changes nothing", r.Method)
+	}
+	if slices.ContainsFunc(t.Args, func(g Arg) bool { return g.Name == AskReason }) {
+		a.fail("has an argument called %s, which the engine adds to a tool that asks: the administrator reads it", AskReason)
+	}
+}
+
+func (a at) arg(name string) Arg {
+	g := Arg{Name: name, Kind: ArgText}
+	a.object(keys{
+		"about":    func(v at) { g.About = v.phrase(maxArgAbout) },
+		"kind":     func(v at) { g.Kind = oneOf(v, ArgKinds) },
+		"options":  func(v at) { v.list(maxOptions, func(v at) { g.Options = append(g.Options, v.phrase(maxLabel)) }) },
+		"optional": func(v at) { g.Optional = v.flag() },
+	}, "about")
+	if g.Options != nil && g.Kind != ArgText {
+		a.fail("has options, which only a text has")
+	}
+	return g
+}

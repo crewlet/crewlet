@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/atlassianhost"
 	"github.com/crewlet/crewlet/internal/envref"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/whsec"
 	"github.com/crewlet/crewlet/internal/words"
@@ -67,6 +68,10 @@ type Integrations struct {
 	// default, not "never": a surface never read back would be reported healthy
 	// for ever. Below [MinCheckInterval] is refused, not clamped.
 	CheckIntervalSeconds int `yaml:"check_interval_seconds,omitempty" json:"check_interval_seconds,omitempty" desc:"How often a converged integration is read back, in seconds. 0 takes the default of 600; the floor is 60."`
+
+	// Connections are the installed modules connected, each under a name of
+	// its own beside the engine's integrations. See [Connection].
+	Connections map[string]Connection `yaml:",inline" json:"-"`
 }
 
 // MinCheckInterval is the floor under [Integrations.CheckIntervalSeconds].
@@ -1297,7 +1302,7 @@ func forgeProductName(product string) string {
 //
 // It lives here rather than in internal/datadog because config validation
 // needs it and this package imports nothing from the engine.
-const DatadogIgnore = "none"
+const DatadogIgnore = module.NoAgent
 
 // Atlassian is the organization one service account per agent is created in.
 //
@@ -1400,6 +1405,17 @@ type Datadog struct {
 	// verified, counted and dropped, which is the worst state an alerting
 	// integration can be in: it looks exactly like coverage.
 	RouteTo string `yaml:"route_to,omitempty" json:"route_to,omitempty" desc:"Handle of the seat an alert naming no owner wakes; required when enabled."`
+}
+
+// seatSettings is every setting of the engine's own integrations that holds an
+// agent's handle: Datadog's fallback, while Datadog is on, which is when it is
+// held to the roster.
+func (i Integrations) seatSettings() []SeatSetting {
+	if i.Datadog == nil || !i.Datadog.Enabled {
+		return nil
+	}
+	return []SeatSetting{{Path: []string{"integrations", "datadog", "route_to"},
+		Integration: "Datadog", Label: "Fallback seat", None: "None: dismiss alerts nobody owns"}}
 }
 
 // DatadogSites is every Datadog region a company may name.

@@ -1,6 +1,10 @@
 package engine
 
-import "context"
+import (
+	"context"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
 
 // followCompany brings everything derived from a company up to the one now
 // published, and reports the steps it ran, in order. A boot and a config apply
@@ -45,6 +49,8 @@ func (e *Engine) followCompany(ctx context.Context, c *Company) []string {
 	// startup timeout and every step below would wait on a vendor's
 	// handshake. See seatservers.go.
 	e.reconcileSeatServers(ctx)
+	// Nor for the programs of its modules, which some of those tools ask.
+	e.prepareModules(c.Config) //nolint:contextcheck // they are compiled on the node's lifetime, past this apply
 	steps = append(steps, "seat_tools")
 	// The steps that write a store, before any mail is released
 	// ([Engine.followWrites]).
@@ -79,6 +85,9 @@ func (e *Engine) followCompany(ctx context.Context, c *Company) []string {
 			e.readmitResumes(waitProvider)
 		}
 		e.readmitResumes(waitBudget)
+		// A resume that keeps failing may have been failing on the company just
+		// replaced: tried now, not at the end of its wait.
+		e.readmitResumes(sandbox.ResumeFailing)
 		// Mail waiting by the choice of a seat that no longer decides what it
 		// takes on (intake.go).
 		e.releaseIntakes(ctx)

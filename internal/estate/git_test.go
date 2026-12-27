@@ -212,7 +212,7 @@ func (f *fleet) gitletNodes(t *testing.T, names []string, idle ...string) map[st
 			half.node = &fakeGit{name: name}
 			halves[name] = half.node
 		}
-		stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{
+		stop, err := Serve(t.Context(), silencer{t: t, q: f.start(t), node: node}, ServerOptions{
 			Held:        signedasktest.Uncounted,
 			Incarnation: bootOf(name), Local: node, Git: half, Seams: node.seams(), Envelopes: fleetEnvelopes,
 		})
@@ -1027,59 +1027,61 @@ func TestAGitletNodeThatIsSyncingSendsTheAskerToTheRunnerUp(t *testing.T) {
 // the data placement — the git placement never told, red.
 func TestOnlyTheEffectiveHomeIsAskedToFill(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t)
-	holders := []string{"git-a", "git-b", "git-c", "git-d"}
-	halves := f.gitletNodes(t, holders)
-	repo := repoID(11)
-	order := rendezvous.Order(repo, holders)
-	for _, n := range order[:3] {
-		halves[n].set(func(g *fakeGit) { g.unready = gitlet.UnreadySyncing })
-	}
-	if a, err := f.client.Code().GitRead(t.Context(), treeOf(repo)); err != nil || a.Rev != order[3] {
-		t.Fatalf("a read three nodes could not answer = (%s, %v), want the fourth's answer", a.Rev, err)
-	}
-	for i, n := range order {
-		reads := halves[n].reads()
-		if len(reads) != 1 || reads[0].Home != (i == 0) {
-			t.Errorf("%s, %d in the order, was asked %+v, want one read stamped home exactly where it is "+
-				"the walk's first", n, i, reads)
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t)
+		holders := []string{"git-a", "git-b", "git-c", "git-d"}
+		halves := f.gitletNodes(t, holders)
+		repo := repoID(11)
+		order := rendezvous.Order(repo, holders)
+		for _, n := range order[:3] {
+			halves[n].set(func(g *fakeGit) { g.unready = gitlet.UnreadySyncing })
 		}
-	}
-
-	// THE HOME GOES SILENT, the rest holding no copy: that walk asks them
-	// unstamped and none fills; the next asks the runner-up first, stamped.
-	f.nodes[order[0]].set(func(n *fakeNode) { n.silent = true })
-	for _, n := range order[1:] {
-		halves[n].set(func(g *fakeGit) { g.unready, g.held = "", map[string]bool{} })
-	}
-	var unserved *ErrUnserved
-	if _, err := f.client.Code().GitRead(t.Context(), treeOf(repo)); !errors.As(err, &unserved) {
-		t.Fatalf("a read whose home is silent and whose other nodes hold no copy = %v, want it unserved", err)
-	}
-	// THE GIT PLACEMENT IS TOLD, so it lists again rather than wait out the
-	// silent node's heartbeat.
-	f.git.mu.Lock()
-	told := slices.Contains(f.git.unanswered, order[0])
-	f.git.mu.Unlock()
-	if !told {
-		t.Errorf("the git placement was not told its silent home %s went unanswered", order[0])
-	}
-	if a, err := f.client.Code().GitRead(t.Context(), treeOf(repo)); err != nil || a.Rev != order[1] {
-		t.Fatalf("the next read, its home asked last = (%s, %v), want the runner-up %s to fill and answer",
-			a.Rev, err, order[1])
-	}
-	reads := halves[order[1]].reads()
-	if last := reads[len(reads)-1]; !last.Home {
-		t.Errorf("the runner-up, first once the silent home is asked last, was asked %+v, want it stamped "+
-			"home", last)
-	}
-	for _, n := range order[2:] {
-		for _, q := range halves[n].reads()[1:] {
-			if q.Home {
-				t.Errorf("%s, behind the runner-up, was asked to fill: %+v", n, q)
+		if a, err := f.client.Code().GitRead(t.Context(), treeOf(repo)); err != nil || a.Rev != order[3] {
+			t.Fatalf("a read three nodes could not answer = (%s, %v), want the fourth's answer", a.Rev, err)
+		}
+		for i, n := range order {
+			reads := halves[n].reads()
+			if len(reads) != 1 || reads[0].Home != (i == 0) {
+				t.Errorf("%s, %d in the order, was asked %+v, want one read stamped home exactly where it is "+
+					"the walk's first", n, i, reads)
 			}
 		}
-	}
+
+		// THE HOME GOES SILENT, the rest holding no copy: that walk asks them
+		// unstamped and none fills; the next asks the runner-up first, stamped.
+		f.nodes[order[0]].set(func(n *fakeNode) { n.silent = true })
+		for _, n := range order[1:] {
+			halves[n].set(func(g *fakeGit) { g.unready, g.held = "", map[string]bool{} })
+		}
+		var unserved *ErrUnserved
+		if _, err := f.client.Code().GitRead(t.Context(), treeOf(repo)); !errors.As(err, &unserved) {
+			t.Fatalf("a read whose home is silent and whose other nodes hold no copy = %v, want it unserved", err)
+		}
+		// THE GIT PLACEMENT IS TOLD, so it lists again rather than wait out the
+		// silent node's heartbeat.
+		f.git.mu.Lock()
+		told := slices.Contains(f.git.unanswered, order[0])
+		f.git.mu.Unlock()
+		if !told {
+			t.Errorf("the git placement was not told its silent home %s went unanswered", order[0])
+		}
+		if a, err := f.client.Code().GitRead(t.Context(), treeOf(repo)); err != nil || a.Rev != order[1] {
+			t.Fatalf("the next read, its home asked last = (%s, %v), want the runner-up %s to fill and answer",
+				a.Rev, err, order[1])
+		}
+		reads := halves[order[1]].reads()
+		if last := reads[len(reads)-1]; !last.Home {
+			t.Errorf("the runner-up, first once the silent home is asked last, was asked %+v, want it stamped "+
+				"home", last)
+		}
+		for _, n := range order[2:] {
+			for _, q := range halves[n].reads()[1:] {
+				if q.Home {
+					t.Errorf("%s, behind the runner-up, was asked to fill: %+v", n, q)
+				}
+			}
+		}
+	})
 }
 
 // seatTreeOf is a seat's read of repo's root at a commit, which a node behind
@@ -1855,41 +1857,94 @@ func TestAnEngineWriteThatRanNothingMovesOnWithTheSameWrite(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			f := newFleet(t)
-			halves := f.gitletNodes(t, holders)
-			repo := repoID(31)
-			order := rendezvous.Order(repo, holders)
-			tc.fail(f, halves[order[0]], f.nodes[order[0]])
+			inBubble(t, func(t *testing.T) {
+				f := newFleet(t)
+				halves := f.gitletNodes(t, holders)
+				repo := repoID(31)
+				order := rendezvous.Order(repo, holders)
+				tc.fail(f, halves[order[0]], f.nodes[order[0]])
 
-			w := writeOf(repo)
-			res, err := f.client.Code().GitWrite(t.Context(), w)
-			if err != nil || res.Commit != order[1] || res.PushID != gitlet.WritePushID(w.OpID) {
-				t.Fatalf("a write whose home %s = (%+v, %v), want the runner-up %s's answer under the write's own "+
-					"push", tc.name, res, err, order[1])
-			}
-			asked := halves[order[1]].writes()
-			if len(asked) != 1 {
-				t.Fatalf("the runner-up was asked %d writes, want the one its home ran nothing of", len(asked))
-			}
-			sent := w
-			sent.Home = tc.stamped
-			if !reflect.DeepEqual(asked[0].w, sent) {
-				t.Errorf("the runner-up was asked %+v, want the very write its home was asked — the same operation, "+
-					"the same push — stamped home %t: %+v", asked[0].w, tc.stamped, sent)
-			}
-			if got := halves[order[2]].writes(); len(got) != 0 {
-				t.Errorf("the third node was asked %d writes, want none: the runner-up answered", len(got))
-			}
+				w := writeOf(repo)
+				res, err := f.client.Code().GitWrite(t.Context(), w)
+				if err != nil || res.Commit != order[1] || res.PushID != gitlet.WritePushID(w.OpID) {
+					t.Fatalf("a write whose home %s = (%+v, %v), want the runner-up %s's answer under the write's own "+
+						"push", tc.name, res, err, order[1])
+				}
+				asked := halves[order[1]].writes()
+				if len(asked) != 1 {
+					t.Fatalf("the runner-up was asked %d writes, want the one its home ran nothing of", len(asked))
+				}
+				sent := w
+				sent.Home = tc.stamped
+				if !reflect.DeepEqual(asked[0].w, sent) {
+					t.Errorf("the runner-up was asked %+v, want the very write its home was asked — the same operation, "+
+						"the same push — stamped home %t: %+v", asked[0].w, tc.stamped, sent)
+				}
+				if got := halves[order[2]].writes(); len(got) != 0 {
+					t.Errorf("the third node was asked %d writes, want none: the runner-up answered", len(got))
+				}
 
-			tc.mend(f, halves[order[0]], f.nodes[order[0]])
-			want := order[0]
-			if tc.demoted {
-				want = order[1]
-			}
-			if next, err := f.client.Code().GitWrite(t.Context(), writeOf(repo)); err != nil || next.Commit != want {
-				t.Errorf("the next write, its home having %s = (%+v, %v), want it built by %s", tc.name, next, err,
-					want)
-			}
+				tc.mend(f, halves[order[0]], f.nodes[order[0]])
+				want := order[0]
+				if tc.demoted {
+					want = order[1]
+				}
+				if next, err := f.client.Code().GitWrite(t.Context(), writeOf(repo)); err != nil || next.Commit != want {
+					t.Errorf("the next write, its home having %s = (%+v, %v), want it built by %s", tc.name, next, err,
+						want)
+				}
+			})
+		})
+	}
+}
+
+// A GITLET NODE'S OWN FAILURE ANSWERS FOR NO NODE THAT WAS SENT THE WRITE AND SAID
+// NOTHING, in process as over the wire: the next node is asked, and where none is
+// left nobody knows. After a home that ran nothing it is the answer.
+//
+// Mutation: take this node's own failure as the answer whatever went before.
+func TestThisNodesGitFailureAfterASilentHomeIsNoAnswer(t *testing.T) {
+	t.Parallel()
+	failed := errors.New("the landing failed")
+	stopping := fmt.Errorf("%w: stopping", gitlet.ErrNotServing)
+	for name, tc := range map[string]struct {
+		holders int
+		home    error // nil for a home that says nothing
+		want    func(order []string, res gitlet.EngineWriteResult, err error) bool
+	}{
+		"a third node": {holders: 3, want: func(order []string, res gitlet.EngineWriteResult, err error) bool {
+			return err == nil && res.Commit == order[2]
+		}},
+		"no third node": {holders: 2, want: func(_ []string, _ gitlet.EngineWriteResult, err error) bool {
+			var unserved *ErrUnserved
+			return errors.As(err, &unserved) && unserved.Silent() && !errors.Is(err, failed)
+		}},
+		"a home that ran nothing": {holders: 3, home: stopping,
+			want: func(_ []string, _ gitlet.EngineWriteResult, err error) bool { return errors.Is(err, failed) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				f := newFleet(t)
+				holders := []string{"git-a", "git-b", "git-c"}[:tc.holders]
+				halves := f.gitletNodes(t, holders)
+				repo := repoID(32)
+				order := rendezvous.Order(repo, holders)
+				if tc.home != nil {
+					halves[order[0]].set(func(g *fakeGit) { g.ranNothing = tc.home })
+				} else {
+					f.nodes[order[0]].set(func(n *fakeNode) { n.silent = true })
+				}
+				halves[order[1]].set(func(g *fakeGit) { g.ranNothing = failed })
+				own := f.gitRouter(t, order[1], gitHalf{node: halves[order[1]]})
+				res, err := own.Code().GitWrite(t.Context(), writeOf(repo))
+				if !tc.want(order, res, err) {
+					t.Errorf("the write = (%+v, %v), asked in the order %v", res, err, order)
+				}
+				if asked := len(halves[order[1]].writes()); asked != 1 {
+					t.Errorf("this node was asked %d writes, want one", asked)
+				}
+			})
 		})
 	}
 }
@@ -2044,7 +2099,7 @@ func TestAnEngineWritesAttemptFollowsItsKind(t *testing.T) {
 				kind, got, want)
 		}
 		w := gitlet.EngineWrite{Kind: kind, RepoID: uuid.Must(uuid.NewV7()).String()}
-		x, err := exchangesOf(opCodeGitWrite.spec, opCodeGitWrite, nil, w, nil, w.RepoID)
+		x, err := exchangesOf(opCodeGitWrite.spec, nil, w, nil, w.RepoID)
 		if err != nil {
 			t.Fatal(err)
 		}
