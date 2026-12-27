@@ -25,6 +25,7 @@ const (
 	waitAt     = 128 // what it waits for
 	eventAt    = 256 // what came of it
 	digitAt    = 512
+	statAt     = 640
 	heardAt    = 64 << 10 // the last line it read
 	heardBytes = 64 << 10
 	dataAt     = 128 << 10
@@ -35,7 +36,7 @@ const (
 	left   = 0 // lines still to hear
 	at     = 1
 	got    = 2 // bytes of the last line heard
-	callee = 7 // the function that only calls itself, after six imports and _start
+	callee = 9 // the function that only calls itself, after eight imports and _start
 )
 
 // The functions it imports, by number.
@@ -46,6 +47,8 @@ const (
 	procExit
 	clockTime
 	randomGet
+	statOf
+	setFlags
 )
 
 const page = 64 << 10
@@ -81,6 +84,8 @@ var (
 	drop        = []byte{0x1a}
 	unreachable = []byte{0x00}
 	add         = []byte{0x6a}
+	divide      = []byte{0x6e}
+	remain      = []byte{0x70}
 	sub         = []byte{0x6b}
 	equal       = []byte{0x46}
 	differ      = []byte{0x47}
@@ -207,6 +212,23 @@ func watch(ms int64) step {
 	}
 }
 
+// tell logs the number that instructions leave, in two digits.
+func tell(parts ...[]byte) step {
+	return func(a *assembly) []byte {
+		digit := func(at64 int64, does []byte) []byte {
+			return join(number(at64), get(at), number(10), does, number('0'), add, store8)
+		}
+		return join(join(parts...), set(at), digit(digitAt, divide), digit(digitAt+1, remain),
+			writing(1, `{"log":"`)(a), write(1, digitAt, number(2)), writing(1, "\"}\n")(a))
+	}
+}
+
+// reading tries to read, and leaves how that went.
+func reading() []byte {
+	return join(put(vectorAt, heardAt), put(vectorAt+4, heardBytes),
+		number(0), number(vectorAt), number(1), number(countAt), call(fdRead))
+}
+
 // module is a WebAssembly module made of sections.
 func module(sections ...[]byte) []byte {
 	return append([]byte("\x00asm\x01\x00\x00\x00"), join(sections...)...)
@@ -250,11 +272,12 @@ func built(steps ...step) []byte {
 			signature([]byte{i32, i32}, 1), signature(nil, 0))),
 		section(2, list(
 			imported(wasi, "fd_write", 0), imported(wasi, "fd_read", 0), imported(wasi, "poll_oneoff", 0),
-			imported(wasi, "proc_exit", 1), imported(wasi, "clock_time_get", 2), imported(wasi, "random_get", 3))),
+			imported(wasi, "proc_exit", 1), imported(wasi, "clock_time_get", 2), imported(wasi, "random_get", 3),
+			imported(wasi, "fd_fdstat_get", 3), imported(wasi, "fd_fdstat_set_flags", 3))),
 		section(3, list(u(4), u(4))),
 		section(4, list([]byte{0x70, 0, 0})),
 		section(5, list(join([]byte{0}, u(pages)))),
-		section(7, list(exported("_start", 0, 6), exported("memory", 2, 0))),
+		section(7, list(exported("_start", 0, 8), exported("memory", 2, 0))),
 		section(10, list(function(3, body), function(0, call(callee)))),
 		section(11, list(join([]byte{0}, number(dataAt), end, name(string(a.data))))))
 }

@@ -39,6 +39,10 @@
 // is free again once its result has come, or, where that said `more`, once the rest
 // has been read or closed. Up to [MaxOpen] are open at once.
 //
+// A program can also wait for a result and a time of its own together. Its input is
+// made not to block as WASI has it (fd_fdstat_set_flags), and poll_oneoff then waits
+// for whichever comes first. Go's runtime does both by itself.
+//
 // A result holds what was asked for, or a sentence in one of two words:
 //
 //   - `refused`: the engine did not do it, and asking again changes nothing.
@@ -79,7 +83,7 @@
 // past [MaxLine], or an answer while a call of its own has no result yet. The last
 // is a request whose outcome nobody would look at, so it is refused and not dropped.
 //
-// Reading while nothing is owed ends it too, since nothing would ever come.
+// Waiting for a result alone while none is owed ends it too, since none would ever come.
 //
 // # Versions
 //
