@@ -51,8 +51,7 @@ type Asks struct {
 	// Tools are the requests an agent can make itself.
 	Tools []Tool `json:"tools"`
 
-	// Checks are what a plan's step or an agent's watch may look at with the
-	// company's credentials.
+	// Checks are what a plan's step or an agent's watch may look at.
 	Checks []Check `json:"checks"`
 
 	// Atlas is what its program puts on the company's atlas, and Owns the kinds

@@ -75,7 +75,7 @@ const (
 // Accounts has the program read what each member has at the vendor. Each of them is
 // in the answer. A vendor that refuses all of it is a [*Refused].
 func (a *Asker) Accounts(ctx context.Context, members []Member) (map[string]*Seen, error) {
-	may := allowed{within: shareOf(ctx, accountsWithin)}
+	may := allowed{records: true, within: shareOf(ctx, accountsWithin)}
 	asked, err := a.question(ctx, DoAccounts, may.within)
 	if err != nil {
 		return nil, err

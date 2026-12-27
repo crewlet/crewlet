@@ -128,7 +128,7 @@ webhook:
     secret: "{company.signing_secret}"
   handshakes: {when: {type: ping}, echo: challenge}
   id: header.X-Tracker-Delivery
-  at: created_at
+  at: [comment.edited_at, created_at]
   events:
     - when: {type: comment, action: created}
       did: Somebody commented

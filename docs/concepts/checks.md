@@ -48,7 +48,7 @@ Each built-in probe is declared in its integration's package and runs on that in
 
 ### An installed module's checks
 
-A module's definition can write checks down, and each connection to it has them as `vendor_probe`s under the connection's name (`desk_eu.queue`). They are held to every rule on this page: a check only reads, with the company's own credentials, and goes the moment the connection does.
+A module's definition can write checks down, and each connection to it has them as `vendor_probe`s under the connection's name (`desk_eu.queue`). They are held to every rule on this page: a check only reads, with the company's own credentials, and goes the moment the connection does. Where the module's program [looks as the agents](atlas.md#what-a-modules-program-reads), a check it makes reads with the accounts of those that are on there.
 
 ```yaml
 checks:
@@ -69,7 +69,7 @@ checks:
 - **Arguments.** Each is one of the company's own values (`from`), or a text of a `shape`. At least one that is not optional is the company's own, and the request uses every one.
 - **`said`** is the reading in a sentence. It takes only a status, an id, a version, a number or a time. Where a field holds anything else, or nothing, the engine's own sentence stands alone.
 - **`pending`** is an answer about something not settled yet, in the conditions the rest of the definition uses.
-- **`holds`** is a request the vendor says yes to where the credential may make the check. Without it the check is offered where `company.check` passes.
+- **`holds`** is a request the vendor says yes to where the credential may make the check. Without it the check is offered where `company.check` passes. A program that looks as the agents answers it itself, for the checks it makes and for no other.
 - Something the vendor doesn't have is a reading with no value, so `absent` passes.
 
 An argument can also be one of what the connection has [on the atlas](atlas.md#what-a-modules-program-reads): `from: {atlas: service}` takes the services the vendor reported, by the name the vendor gives them. With a setting beside it, it is one of either.

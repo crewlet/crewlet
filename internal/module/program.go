@@ -25,6 +25,11 @@ type Program struct {
 	// no GET.
 	Reads []Reading
 
+	// AsAgents says that what it looks at for the atlas and for a check it sees with the
+	// accounts of the company's agents, at a vendor where the company has none of its own.
+	// Each of those questions then says which agents are on, and is signed as any of them.
+	AsAgents bool
+
 	// SHA256 is the digest of the program's file, in lower-case hex. No definition
 	// says it: whoever reads the package it is in fills it in
 	// (internal/module/pack.Open).
@@ -76,6 +81,9 @@ type brought struct {
 
 const maxReads = 32
 
+// asAgents is whom a program can look as, in place of the company.
+const asAgents = "agents"
+
 // asks holds that the program is asked something here, until the program is known,
 // and what that may bring: nothing where it only looks, or answers an agent.
 func (a at) asks(brings ...half) { a.r.asked = append(a.r.asked, asked{at: a, brings: brings}) }
@@ -99,6 +107,10 @@ func (a at) program() *Program {
 			}
 		},
 		"reads": func(v at) { v.list(maxReads, func(v at) { p.Reads = append(p.Reads, v.reading()) }) },
+		"looks_as": func(v at) {
+			p.AsAgents = oneOf(v, []string{asAgents}) != ""
+			a.r.looksAs = v
+		},
 	}, "protocol")
 	return p
 }
@@ -171,6 +183,14 @@ func (r *reader) settleProgram(d *Definition) {
 	if len(r.asked) == 0 {
 		r.program.fail("is asked nothing: write by: %s where it does something", ByProgram)
 		return
+	}
+	if d.Program.AsAgents {
+		switch {
+		case d.Agent == nil:
+			r.looksAs.fail("is with accounts that nobody has: the file says nothing of an agent")
+		case len(d.Atlas.Parts) == 0 && !slices.ContainsFunc(d.Checks, func(c Probe) bool { return c.By == ByProgram }):
+			r.looksAs.fail("is how it looks at things for the atlas and for a check, and it does neither")
+		}
 	}
 	for _, k := range r.brought {
 		if !slices.ContainsFunc(r.asked, func(a asked) bool { return slices.Contains(a.brings, k.half) }) {

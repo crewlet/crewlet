@@ -145,7 +145,7 @@ func (b *boxEnd) run(ctx context.Context, job *jobMessage) endMessage {
 	if err != nil {
 		return endMessage{NotStarted: "opening its ways out of the box: " + err.Error()}
 	}
-	lines, copied := b.lines(ctx), b.copies(context.WithoutCancel(ctx), job.Copies)
+	lines, copied, given := b.lines(ctx), b.copies(context.WithoutCancel(ctx), job.Copies), b.puts(ctx, job.Puts)
 	res, err := childrun.Run(ctx, childrun.Spec{
 		Binary: job.Binary, Args: job.Args, Dir: job.Dir, Stdin: stdinOf(job),
 		// THE RUN'S LAST: of two values of one name os/exec gives a child the
@@ -160,6 +160,7 @@ func (b *boxEnd) run(ctx context.Context, job *jobMessage) endMessage {
 	// The engine has read every line and every file before it hears of the end.
 	lines.end()
 	copied()
+	given()
 	if err != nil {
 		return endMessage{NotStarted: err.Error()}
 	}
@@ -169,7 +170,7 @@ func (b *boxEnd) run(ctx context.Context, job *jobMessage) endMessage {
 }
 
 // handBack sends what the child left, a stopped one's too, and answers why the
-// directory to keep is not among it. A part that cannot be sent is a link that is
+// directory to keep is lost. A part that cannot be sent is a link that is
 // gone, which the word of the end meets as well.
 func (b *boxEnd) handBack(ctx context.Context, job *jobMessage, res *childrun.Result) (unkept string) {
 	_ = b.send(ctx, pathOutput+"stdout", strings.NewReader(res.Stdout))
@@ -178,7 +179,7 @@ func (b *boxEnd) handBack(ctx context.Context, job *jobMessage, res *childrun.Re
 		return ""
 	}
 	kept, err := Pack(job.Keep, job.KeepBytes)
-	if err == nil {
+	if err == nil && kept != nil {
 		err = b.send(ctx, pathKept, bytes.NewReader(kept))
 	}
 	if err != nil {

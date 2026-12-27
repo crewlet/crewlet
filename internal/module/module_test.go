@@ -125,7 +125,7 @@ func TestADefinitionSaysWhatItsFileSays(t *testing.T) {
 		t.Errorf("a scoped token and its hash take %q, want %q", scoped.Places(), want)
 	}
 
-	if len(d.Answers.Waits) != 1 || d.Answers.Waits[0] != "X-Reset" {
+	if w := d.Answers.Waits; len(w) != 1 || w[0].Header != "X-Reset" || len(w[0].When) != 0 {
 		t.Errorf("the vendor's waits are %+v", d.Answers.Waits)
 	}
 
