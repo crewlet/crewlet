@@ -611,7 +611,7 @@ func TestAnEntryLeftWithNothingGoesWhole(t *testing.T) {
 // and all else in the file reads as before, now and at the next launch.
 //
 // Mutations, each red: leave an empty line of the setting below a mark that names none; write what it was without
-// its quotes, or the later lines of a text of several with no # of their own.
+// its quotes, or the later lines of a text of several with no # of their own; write a line break of a name as one.
 func TestWhatAMarkSaysPutsTheSettingBack(t *testing.T) {
 	t.Parallel()
 	p, _ := Builtin("hermes")
@@ -638,6 +638,9 @@ func TestWhatAMarkSaysPutsTheSettingBack(t *testing.T) {
 		"an address that is shared":          "base: &b\n  base_url: https://own.example.com\nmodel:\n  provider: anthropic\n  <<: *b\n" + others,
 		"a key that is shared":               "base: &b {request_timeout_seconds: 9, api_key: \"own: key\"}\nproviders:\n  claude: *b\n" + others,
 		"a list that is shared":              "base: &b\n  request_timeout_seconds: 9\n  extra_headers:\n    - X-Team: \"01\"\n    - b\nproviders:\n  claude:\n    api_key: k\n    <<: *b\n" + others,
+		"a line break in an entry's name":    "providers:\n  \"my\\nbox: 1 # 2\":\n    base_url: https://mine.example.com\n    request_timeout_seconds: 9\n    key_env: ANTHROPIC_API_KEY\n" + others,
+		"one in a name within one line":      "providers: {\"my\\nbox\": {base_url: 'https://mine.example.com', request_timeout_seconds: 9, key_env: ANTHROPIC_API_KEY}}\n" + others,
+		"one in a shared one's name":         "base: &b {base_url: 'https://mine.example.com', key_env: ANTHROPIC_API_KEY}\nproviders:\n  \"my\\r\\L\\nbox\": *b\n" + others,
 		"an entry in its own lines":          "providers:\n  mine:\n    base_url: https://mine.example.com\n    key_env: OWN_KEY\n  claude:\n    base_url: https://own.example.com\n    api_key: \"0123\"\n" + others,
 		"an entry within one line":           "providers: {mine: {base_url: 'https://mine.example.com', key_env: OWN_KEY}, claude: {base_url: 'https://own.example.com', api_key: \"0123\"}}\n" + others,
 		"an entry, all in one line":          `{providers: {mine: {base_url: 'https://mine.example.com', key_env: OWN_KEY}, claude: {api_key: "0: 1"}}` + inOne,
@@ -682,6 +685,8 @@ func TestAMarkSaysWhereItsSettingStood(t *testing.T) {
 		"custom_providers[1].base_url":    {"custom_providers", 1, "base_url"},
 		`providers."Claude Code".api_key`: {"providers", "Claude Code", "api_key"},
 		`providers."a.b\n".api_key`:       {"providers", "a.b\n", "api_key"},
+		`providers."a\r\u2028b".api_key`:  {"providers", "a\r\u2028b", "api_key"},
+		`providers."say \"a\"".api_key`:   {"providers", `say "a"`, "api_key"},
 	} {
 		if got, wantMark := (goneSetting{path: path, why: whyAddress}).said(), want+": "+whyAddress; got != wantMark {
 			t.Errorf("%v: the mark says %q, want %q", path, got, wantMark)
