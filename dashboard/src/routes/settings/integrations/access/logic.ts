@@ -705,7 +705,7 @@ export function boxTool(saved: AccessSeatLane): AccessBoxLine[] {
 export function boxSettings(saved: AccessSeatLane): string | null {
   const names = [
     ...(saved.box?.env ?? []).filter((l) => !l.tool).map((l) => l.name),
-    ...(saved.box?.files ?? []).map((f) => f.path),
+    ...(saved.box?.files ?? []).map((f) => (f.git ? `git's sign-in to ${f.git}` : f.path)),
   ];
   return names.length > 0 ? andList(names) : null;
 }

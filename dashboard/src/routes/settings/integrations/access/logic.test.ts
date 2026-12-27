@@ -661,6 +661,16 @@ test("the settings Crewlet puts in a box name its files after its variables", ()
   expect(boxSettings({ ...sre, box: { env: [], files: sre.box!.files } })).toBe(
     ".config/crewlet/token",
   );
+  // A FILE GIT SIGNS IN WITH is said by the host it is for: its path tells nobody anything.
+  const git = {
+    path: ".crewlet/apps/git-sign-in/forge",
+    value: "",
+    rewritten: true,
+    git: "git.example.com",
+  };
+  expect(boxSettings({ ...sre, box: { env: [], files: [git] } })).toBe(
+    "git's sign-in to git.example.com",
+  );
 });
 
 // A LANE WHOSE CLI MUST COME WITH THE BOX IMAGE says so beside what Crewlet
