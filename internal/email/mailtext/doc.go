@@ -25,7 +25,8 @@
 // SMTPUTF8, so no honest server sends one, and each of them is a way to make one
 // address look like another. The domain is kept in lower case. The name keeps its
 // case, which some servers mind when they are written to; [Address.Key] is what two
-// spellings of one address have in common, and what the engine counts by.
+// spellings of one address have in common, and what the engine counts by. [Registered] is
+// the domain whose owner has the names below it too.
 //
 // # Character sets
 //
