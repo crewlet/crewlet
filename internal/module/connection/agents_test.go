@@ -919,6 +919,20 @@ func TestAnAgentsLevelIsWhatItsAccountHas(t *testing.T) {
 	}
 }
 
+// A LEVEL AN UPDATE TOOK OUT OF THE MODULE IS NO LEVEL, and the agent waits for
+// another to be chosen.
+func TestALevelTheModuleHasNoMore(t *testing.T) {
+	t.Parallel()
+	s := newStaff(t)
+	s.definition = deskLevels(t)
+	s.user("pat-1", "U1", `, "roles": ["agent"]`)
+	s.seal(adasToken, "pat-1")
+	s.sync("Ada, integrations: {desk: {enabled: true, level: triage}}")
+	if got := s.is("ada"); !strings.Contains(got, `does not offer the access "triage" any more`) {
+		t.Errorf("Ada is %q", got)
+	}
+}
+
 // A CREDENTIAL THE VENDOR REFUSES SAYS NOTHING OF THE LEVEL: the person is asked
 // for a new one, and not to change a level nobody read.
 func TestARefusedCredentialSaysNoLevel(t *testing.T) {
