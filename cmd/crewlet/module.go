@@ -245,6 +245,10 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 		section("Runs a program of its own on your nodes", []string{"It sees no files and none of your secrets there, " +
 			"and reaches nothing but the hosts this integration sends requests to."})
 	}
+	if now.Accounts {
+		section("Makes an account for each agent", []string{"It changes what the account may do as you choose for " +
+			"the agent, and turns it off or deletes it with the agent."})
+	}
 	section("Lets agents change things with", writes)
 	section("Lets agents read with", reads)
 	for _, c := range now.Checks {

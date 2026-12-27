@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/asks"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 // tracker is the made-up module that uses every part of the format, with each
@@ -103,6 +104,27 @@ func TestWhatAModulePutsOnTheAtlasIsAskedFor(t *testing.T) {
 		got := now.Beyond(of(t, "meter", c.edits...))
 		if !slices.Equal(got.Atlas, c.atlas) || !slices.Equal(got.Owns, c.owns) || got.None() != (len(c.atlas)+len(c.owns) == 0) {
 			t.Errorf("%s: asks for %+v and %q", name, got.Atlas, got.Owns)
+		}
+	}
+}
+
+// A PROGRAM THAT MAKES ACCOUNTS FOR THE AGENTS IS AGREED TO FOR IT, and one that
+// begins to with an update is asked about anew.
+func TestAProgramThatMakesAccountsIsAgreedToForIt(t *testing.T) {
+	t.Parallel()
+	d, err := module.Parse([]byte(moduletest.Robots))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := asks.Of(d)
+	before := now
+	before.Accounts = false
+	if got := now.Beyond(before); !got.Accounts || got.None() {
+		t.Errorf("an update that begins to make them asks for %+v", got)
+	}
+	for name, was := range map[string]asks.Asks{"makes them as before": now, "no longer makes them": before} {
+		if got := was.Beyond(now); !got.None() {
+			t.Errorf("an update that %s asks for %+v", name, got)
 		}
 	}
 }
