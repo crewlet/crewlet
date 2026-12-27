@@ -12,8 +12,8 @@ import (
 	"github.com/crewlet/crewlet/internal/module/storeindex"
 )
 
-// Mutation: drop `licence` from ModuleRow, or a category from ModuleCategory,
-// and this is red.
+// Mutation: drop `licence` from ModuleRow, or a word from ModuleCategory or
+// ModuleAsking, and this is red.
 func TestThePageReadsWhatTheRoutesSend(t *testing.T) {
 	t.Parallel()
 	was := &packages{definition: tracker(t)}
@@ -47,17 +47,24 @@ func TestThePageReadsWhatTheRoutesSend(t *testing.T) {
 	held(t, "ModuleEvent", first(t, all["events"]))
 	held(t, "ModuleTool", first(t, all["tools"]))
 
-	got, err := clientsource.Union(clientsource.Tree(t), "ModuleCategory")
+	oneOf(t, "ModuleCategory", module.Categories)
+	oneOf(t, "ModuleAsking", asks.Askings)
+}
+
+// oneOf compares the words the page declares with the engine's.
+func oneOf[T ~string](t *testing.T, declared string, words []T) {
+	t.Helper()
+	got, err := clientsource.Union(clientsource.Tree(t), declared)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var want []string
-	for _, c := range module.Categories {
-		want = append(want, string(c))
+	for _, w := range words {
+		want = append(want, string(w))
 	}
 	slices.Sort(got)
 	if slices.Sort(want); !slices.Equal(got, want) {
-		t.Errorf("the page has the categories %v, the engine %v", got, want)
+		t.Errorf("the page has %v for %s, the engine %v", got, declared, want)
 	}
 }
 

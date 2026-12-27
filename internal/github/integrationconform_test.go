@@ -269,18 +269,18 @@ func bearerOf(r *http.Request) string {
 // convergedSeatApps is the roster engine.Engine.githubSeatApps reads out of
 // the company document, already handle-sorted the way SeatsFrom leaves it.
 //
-// Two seats on different tiers, because [github.Shortfall] compares what the
-// installation holds against what the TIER asks for: one seat would let a
+// Two seats with different permissions, because [github.Shortfall] compares what the
+// installation holds against what the SEAT asks for: one seat would let a
 // fixture that answered every installation with one permission map pass while
-// the tier was ignored entirely.
+// the seat was ignored entirely.
 func convergedSeatApps(pem string) []github.SeatApp {
 	return github.SeatsFrom([]github.SeatApp{
 		{
-			Handle: "eng-lead", Name: "Engineering Lead", Permissions: tierPerms("full_access", false),
+			Handle: "eng-lead", Name: "Engineering Lead", Permissions: writes(),
 			AppID: 11, Slug: "acme-eng-lead", InstallationID: 101, Key: pem,
 		},
 		{
-			Handle: "sre-lead", Name: "SRE Lead", Permissions: tierPerms("review", false),
+			Handle: "sre-lead", Name: "SRE Lead", Permissions: reviews(),
 			AppID: 12, Slug: "acme-sre-lead", InstallationID: 102, Key: pem,
 		},
 	})
@@ -368,13 +368,13 @@ func newConvergedWorld(
 		installations: map[string]string{},
 	}
 	for _, seat := range seats {
-		// EXACTLY WHAT THE TIER ASKS FOR: less is a Shortfall finding,
+		// EXACTLY WHAT THE SEAT ASKS FOR: less is a Shortfall finding,
 		// and anything in github.Denied is an Excess one. Built from
 		// Tier.Permissions so a tier that gains a permission does not
 		// leave this fixture quietly reporting a shortfall for ever.
 		perms, permErr := json.Marshal(seat.Permissions.Token())
 		if permErr != nil {
-			tb.Fatalf("marshalling %s's tier permissions: %v", seat.Handle, permErr)
+			tb.Fatalf("marshalling %s's permissions: %v", seat.Handle, permErr)
 		}
 		world.installations["/app/installations/"+strconv.FormatInt(seat.InstallationID, 10)] =
 			fmt.Sprintf(`{"id":%d,"account":{"login":%q,"type":"Organization"},`+
@@ -534,7 +534,7 @@ type outstandingWorld struct {
 
 	// installations is the body GET /app/installations answers the
 	// discovery walk with: one installation, on the right account, holding
-	// less than the seat's tier asks for.
+	// less than the seat asks for.
 	installations []byte
 }
 
@@ -615,12 +615,12 @@ func (w *outstandingWorld) serve(rw http.ResponseWriter, r *http.Request) {
 func outstandingSeatApps(pem string) []github.SeatApp {
 	return github.SeatsFrom([]github.SeatApp{
 		{
-			Handle: "eng-lead", Name: "Engineering Lead", Permissions: tierPerms("review", false),
+			Handle: "eng-lead", Name: "Engineering Lead", Permissions: reviews(),
 			AppID: 11, Slug: "acme-eng-lead", Key: pem,
 		},
-		{Handle: "ops-lead", Name: "Ops Lead", Permissions: tierPerms("read_only", false)},
+		{Handle: "ops-lead", Name: "Ops Lead", Permissions: reads()},
 		{
-			Handle: "qa-lead", Name: "QA Lead", Permissions: tierPerms("read_only", false),
+			Handle: "qa-lead", Name: "QA Lead", Permissions: reads(),
 			AppID: 13, Slug: "acme-qa-lead", InstallationID: 103, Key: pem,
 		},
 	})
@@ -1271,7 +1271,7 @@ func TestACancellationBetweenSeatsStopsTheWalk(t *testing.T) {
 		APIBase: server.URL, WebBase: server.URL, Org: convergedOrgName,
 		Seats: []github.SeatApp{
 			{Handle: "a-gone", AppID: 11, Slug: "acme-a", InstallationID: 101,
-				Key: pem, Permissions: tierPerms("read_only", false)},
+				Key: pem, Permissions: reads()},
 			// NO APP: this seat concludes without a request, which is
 			// what the loop-top check exists for.
 			{Handle: "z-no-app"},
@@ -1320,7 +1320,7 @@ func TestAReadGitHubRefusedIsStillNotAFinding(t *testing.T) {
 		APIBase: server.URL, WebBase: server.URL, Org: convergedOrgName,
 		Seats: []github.SeatApp{{
 			Handle: "sre-lead", AppID: 12, Slug: "acme-sre-lead",
-			InstallationID: 102, Key: pem, Permissions: tierPerms("review", false),
+			InstallationID: 102, Key: pem, Permissions: reviews(),
 		}},
 		Record: func(_ context.Context, handle string, id int64) error {
 			t.Errorf("a read GitHub refused recorded installation %d for %s", id, handle)

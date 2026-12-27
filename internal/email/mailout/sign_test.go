@@ -35,6 +35,10 @@ var signingKey = sync.OnceValue(func() crypto.Signer {
 	return key
 })
 
+// The server that the company's domain lists, and another one. Both are public addresses, since
+// mailproof judges no other.
+const listed, unlisted = "93.184.216.10", "93.184.216.99"
+
 // published is the DNS of a company that has entered what it was told to.
 func published(t testing.TB) *zone {
 	t.Helper()
@@ -48,7 +52,7 @@ func published(t testing.TB) *zone {
 	}
 	return &zone{records: map[string][]string{
 		"TXT " + selector + "._domainkey.agents.example.com": {record},
-		"TXT agents.example.com":                             {"v=spf1 ip4:192.0.2.10 -all"},
+		"TXT agents.example.com":                             {"v=spf1 ip4:" + listed + " -all"},
 		"TXT _dmarc.agents.example.com":                      {"v=DMARC1; p=reject"},
 	}}
 }
@@ -101,12 +105,12 @@ func TestOurOwnProofAcceptsWhatWeSign(t *testing.T) {
 		if !bytes.HasSuffix(signed, message) {
 			t.Errorf("%s: signing changed the email", name)
 		}
-		result := proof(t, "192.0.2.10", signed)
+		result := proof(t, listed, signed)
 		if result.Proven != mailproof.Yes || result.Both != mailproof.Yes || result.Domain != "agents.example.com" {
 			t.Errorf("%s: %+v", name, result)
 		}
 		// From an address that the domain doesn't list, the signature alone proves it.
-		if result = proof(t, "192.0.2.99", signed); result.Proven != mailproof.Yes || result.Both != mailproof.No {
+		if result = proof(t, unlisted, signed); result.Proven != mailproof.Yes || result.Both != mailproof.No {
 			t.Errorf("%s from another address: %+v", name, result)
 		}
 	}
@@ -168,7 +172,7 @@ func TestASignatureOutlivesTheWay(t *testing.T) {
 		if !strings.Contains(changed, "\r\n\r\n") {
 			changed = strings.ReplaceAll(changed, "\x00", " ") + "\r\n\r\n" + body
 		}
-		if verdict := proof(t, "192.0.2.99", []byte(changed)).Signatures[0].Verdict; verdict != mailproof.VerdictPass {
+		if verdict := proof(t, unlisted, []byte(changed)).Signatures[0].Verdict; verdict != mailproof.VerdictPass {
 			t.Errorf("%s the signature is %q:\n%s", what, verdict, changed)
 		}
 	}
@@ -184,7 +188,7 @@ func TestASignatureEndsAfterTwoDays(t *testing.T) {
 		0: mailproof.VerdictPass, 47 * time.Hour: mailproof.VerdictPass, 49 * time.Hour: mailproof.VerdictPermError,
 	} {
 		signed := sign(t, message, now.Add(-age))
-		if verdict := proof(t, "192.0.2.99", signed).Signatures[0].Verdict; verdict != want {
+		if verdict := proof(t, unlisted, signed).Signatures[0].Verdict; verdict != want {
 			t.Errorf("a signature %s old is %q, want %q", age, verdict, want)
 		}
 		if !bytes.Equal(signed, sign(t, message, now.Add(-age))) {

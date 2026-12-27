@@ -149,7 +149,6 @@ var publishedRoutes = []string{
 	"POST /webhooks/github/{handle}",
 	"POST /webhooks/gitlab",
 	"POST /webhooks/jira",
-	"POST /webhooks/datadog",
 	"POST /webhooks/confluence",
 	"POST /webhooks/confluence/{event}",
 	"POST /webhooks/slack/{handle}",

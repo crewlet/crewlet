@@ -37,6 +37,12 @@
 //     package and what the company gave stays as it is. It saves a program from asking
 //     twice, and may be empty at any time.
 //
+// A CHANGE THAT AN ADMINISTRATOR ALLOWS IS PLANNED, NOT MADE. For a tool that asks one,
+// the program only looks and answers a [Plan]: every word they read of the change, and
+// the requests that make it, which the engine sends once they are allowed
+// (internal/module/plan). So a plan can be made again, for whoever opens the call and
+// twice after the yes, and must come out the same while nothing has changed.
+//
 // NO ANSWER SHOWS IT A SECRET of the company's, or of an agent the question is about,
 // not even where the vendor sends one back: [call.Withheld] stands in its place. So a
 // program sees that a webhook still carries the secret of today, and never which that

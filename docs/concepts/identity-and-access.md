@@ -438,19 +438,21 @@ everybody did:
   in the company;
 - **the deployment**: backups, retention, the fleet's controls and the
   broker's membership;
-- **the company-wide trail**: every event, turn and phase, the `event` push
-  and `/iam/audit`;
+- **the company-wide trail**: every event, turn, phase and meet, the `event`
+  push and `/iam/audit`;
 - **the purges** and **chat's destructions** (erasing messages, pruning a
   room, setting its horizon), and the **admin path** of every relation rule:
   an administrator reaches a departed person's inbox, any project's policy and
   anybody's saved view.
 
 **A lead reads their own agents' trail.** One seat's threads, turns, phases,
-live bodies and executor sessions (the session each turn's harness kept, the whole record of what the run read, called and
+[meets](meets.md), live bodies and executor sessions (the session each turn's harness kept, the whole record of what the run read, called and
 wrote) are its **lead's** to read as well as an administrator's, since a lead
 steers, pauses and answers for their agents. It is `audit.seat.read`, decided
-per seat and limited to questions about **one seat** (its turns and phases,
-the executor it launched, and that executor's sessions). An
+per seat and limited to questions about **one seat** (its turns, phases and
+meets, the executor it launched, and that executor's sessions). One meet is the
+trail of every seat that called it or was called, each of which reads all of it,
+so the lead of any of them does too. An
 executor session holds **more** than the live output showed (a tool call's
 subject, whole only within 8 KiB, and a failed result's first line): its
 transcript holds every call's whole input, each result's text to an entry's
@@ -2314,7 +2316,7 @@ subtree:
 | A **grant** a seat's role carries (`health_tools`) set or cleared, on a seat edited or added | never: it takes `admin`. The grant hands a seat the administrator's view of the deployment ([The health tools](../guides/fleet.md#the-health-tools)); a lead who could give one to a seat in their team would read that view through the seat's trail |
 | A seat's **`email_budget`** set, cleared or changed, on a seat edited or added | never: it takes `admin`, as every setting of [agents' email](email.md) does |
 | An **MCP limit** (`mcp_limits`) lifted or loosened for any agent seat, as the seat is held to its own block and every enclosing unit's | never: it takes `admin`. A lead only narrows servers an administrator granted their teams ([Narrowing a server for a team](../guides/tools-and-mcp.md#narrowing-a-server-for-a-team)): turning a server off for a team or holding a tool at `approve` or `blocked` is an ordinary field, while lifting an `enabled: false`, loosening a tool, or moving a seat out from under a unit's limits hands back what a limit held, which is a grant. Each such seat is named in the refusal (`why: widens`) |
-| An agent's **access at an integration** (`integrations.<name>`) turned on or raised | never: it takes `admin`, as on the integration's Agents tab. Raised is a higher level, a wider scope (another project, or the list emptied where an empty one means every project), another permission or grant, and any change that can't be shown to be lower, such as another Datadog or Jira role; a block raised while it is off counts too. Turning an integration off, removing its block and lowering it are the lead's. An agent added with an integration on is a raise, and so is one put under another handle, which is a new agent. Each is named in the refusal (`why: raises`) |
+| An agent's **access at an integration** (`integrations.<name>`) turned on or raised | never: it takes `admin`, as on the integration's Agents tab. Raised is a higher level, a wider scope (another project, or the list emptied where an empty one means every project), another permission or grant, and any change that can't be shown to be lower, such as another Jira role; a block raised while it is off counts too. Turning an integration off, removing its block and lowering it are the lead's. An agent added with an integration on is a raise, and so is one put under another handle, which is a new agent. Each is named in the refusal (`why: raises`) |
 | A **setting**, anything outside `roles:` and `units:` | never: it takes `admin` |
 | **Nothing**, a write whose document is the one it replaces | never: storing it still makes a new revision and re-activates it on every node, rebuilding every seat's tools, providers and MCP children, which is `POST /config/reload`'s gesture and takes `admin`. Its dry run is answered for one seat or unit of theirs sent back to its own address, since a check stores nothing |
 

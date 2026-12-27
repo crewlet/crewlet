@@ -231,17 +231,15 @@ describe("credentials", () => {
     doc.integrations = {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
-      datadog: { route_to: "sre", provisioning: { site: "datadoghq.eu" } },
       cloudflare: { enabled: true, account_id: "acct", api_token: "${CLOUDFLARE_API_TOKEN}" },
     };
     doc.units![0]!.roles![1]!.integrations = {
       confluence: { enabled: true },
-      datadog: { enabled: true, role: "r-ro" },
       cloudflare: { enabled: true, level: "operate" },
     };
     doc.units![1]!.roles![0]!.integrations = { gitlab: { enabled: true, access_level: 30 } };
     // The engine refuses a seat key in mcp_env, so it names no account.
-    doc.units![0]!.children![0]!.roles![0]!.mcp_env = { datadog: { DD_APP_KEY: "${SRE_DD}" } };
+    doc.units![0]!.children![0]!.roles![0]!.mcp_env = { jira: { JIRA_API_TOKEN: "${SRE_JIRA}" } };
     doc.units![0]!.children![0]!.roles![0]!.integrations = { jira: { enabled: false } };
     const state = keyedState(doc);
     const seat = (key: string) => {
@@ -249,10 +247,7 @@ describe("credentials", () => {
       if (found?.kind !== "seat") throw new Error(key);
       return found.node;
     };
-    expect(vendorIdentities(state, seat("seat:dev"))).toEqual([
-      "its Datadog service account",
-      "its Atlassian account",
-    ]);
+    expect(vendorIdentities(state, seat("seat:dev"))).toEqual(["its Atlassian account"]);
     expect(vendorIdentities(state, seat("seat:account-executive"))).toEqual([
       "its GitLab service account",
     ]);
@@ -352,7 +347,7 @@ describe("credentials", () => {
   // A GOOGLE CLOUD SERVICE ACCOUNT OUTLIVES ITS SEAT: the engine disables it
   // when the seat goes and deletes it only when somebody removes it, so a seat
   // enrolled at Google Cloud names it. One not enrolled names nothing, by the
-  // rule GitLab's and Datadog's accounts follow.
+  // rule GitLab's accounts follow.
   test("a Google Cloud seat names its service account to decommission", () => {
     const doc = fixtureCompany();
     doc.integrations = {

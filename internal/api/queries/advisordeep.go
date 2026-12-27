@@ -78,9 +78,10 @@ func (r advisorAsks) Answer(ctx context.Context, name string, params map[string]
 }
 
 // handedOver is answer as the Advisor's model is given it: without who signed a model or a
-// tool server in, the account it is signed in to, a sign-in under way, or what an agent's
-// held call would send. The engine's own tools and each agent's go too: no tool server is
-// told by them, and a large company's alone are past what one read takes.
+// tool server in, the account it is signed in to, a sign-in under way, what an agent's
+// held call would send, or who a program on a server runs as. The engine's own tools and
+// each agent's go too: no tool server is told by them, and a large company's alone are
+// past what one read takes.
 func handedOver(answer any) any {
 	switch a := answer.(type) {
 	case MCPStatusAnswer:
@@ -107,6 +108,12 @@ func handedOver(answer any) any {
 		return a
 	case ModelCheck:
 		a.By = ""
+		return a
+	case NodePrograms:
+		a.Programs.Programs = slices.Clone(a.Programs.Programs)
+		for i := range a.Programs.Programs {
+			a.Programs.Programs[i].User = ""
+		}
 		return a
 	}
 	return answer

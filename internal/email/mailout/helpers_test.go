@@ -8,6 +8,7 @@ import (
 	"mime/quotedprintable"
 	"net"
 	"net/mail"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -155,11 +156,11 @@ func (z *zone) LookupMX(_ context.Context, name string) ([]*net.MX, error) {
 	return all, err
 }
 
-func (z *zone) LookupIPAddr(_ context.Context, host string) ([]net.IPAddr, error) {
-	records, err := z.ask("A", host)
-	var all []net.IPAddr
+func (z *zone) LookupNetIP(_ context.Context, network, host string) ([]netip.Addr, error) {
+	records, err := z.ask(map[string]string{"ip4": "A", "ip6": "AAAA"}[network], host)
+	var all []netip.Addr
 	for _, r := range records {
-		all = append(all, net.IPAddr{IP: net.ParseIP(r)})
+		all = append(all, netip.MustParseAddr(r))
 	}
 	return all, err
 }

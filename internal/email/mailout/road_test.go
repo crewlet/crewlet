@@ -295,28 +295,40 @@ func TestOnlyPublicAddressesAreDialled(t *testing.T) {
 	}
 }
 
-// halves is a resolver that never hears about IPv6, and says so beside what it did hear.
-type halves struct{ *zone }
-
-func (z halves) LookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, error) {
-	records, _ := z.zone.LookupIPAddr(ctx, host)
-	return records, &net.DNSError{Err: "i/o timeout", IsTimeout: true, IsTemporary: true}
+// THE DNS IS ASKED FOR ADDRESSES OF IPV4 ALONE, which is what the sending domain's own entries
+// speak for. A server that never answers the question for the others holds up no email.
+func TestTheDNSIsAskedForIPv4Alone(t *testing.T) {
+	t.Parallel()
+	w := world(t, map[string]peer{first: {}})
+	w.zone.silent = map[string]bool{"AAAA mx1.customer.example": true}
+	if result, _, err := w.try("tom@customer.example", nil); err != nil || result.Outcome != smtptalk.Delivered {
+		t.Errorf("the result is %+v, %v", result, err)
+	}
+	if want := []string{"MX customer.example.", "A mx1.customer.example."}; !slices.Equal(w.zone.asked, want) {
+		t.Errorf("the DNS was asked %q, want %q", w.zone.asked, want)
+	}
 }
 
-// A DNS SERVER THAT NEVER ANSWERS THE QUESTION FOR IPV6 holds up no email, since the engine
-// sends over IPv4 alone. Where it said nothing of IPv4 either, nobody knows.
-func TestHalfAnAnswerWithAnIPv4AddressIsEnough(t *testing.T) {
+// partly is a resolver that left names out of an answer because they are none, and says so
+// beside the rest, as Go's own does.
+type partly struct{ *zone }
+
+func (p partly) LookupMX(ctx context.Context, name string) ([]*net.MX, error) {
+	records, _ := p.zone.LookupMX(ctx, name)
+	return records, &net.DNSError{Err: "DNS response contained records which contain invalid names"}
+}
+
+// A MISTAKE IN ONE ENTRY OF A DOMAIN'S DNS does not hide the others. Where nothing else is
+// left, nobody knows.
+func TestWhatTheDNSSaysBesideAMistakeCounts(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct {
-		addresses []string
-		want      smtptalk.Outcome
-	}{{[]string{first}, smtptalk.Delivered}, {[]string{"2606:4700::1"}, smtptalk.Later}, {nil, smtptalk.Later}} {
+	for records, want := range map[string]smtptalk.Outcome{"10 mx1.customer.example.": smtptalk.Delivered, "": smtptalk.Later} {
 		w := world(t, map[string]peer{first: {}})
-		w.zone.records["A mx1.customer.example"], w.zone.records["A mx2.customer.example"] = c.addresses, nil
-		road := mailout.Road{Names: halves{w.zone}, Carrier: carrier{}, Dial: w.dial}
+		w.zone.records["MX customer.example"] = slices.DeleteFunc([]string{records}, func(r string) bool { return r == "" })
+		road := mailout.Road{Names: partly{w.zone}, Carrier: carrier{}, Dial: w.dial}
 		result, err := road.Try(t.Context(), envelope("tom@customer.example"), []byte(signedText), func(context.Context) error { return nil })
-		if err != nil || result.Outcome != c.want {
-			t.Errorf("with the addresses %q the result is %+v, %v", c.addresses, result, err)
+		if err != nil || result.Outcome != want {
+			t.Errorf("with the record %q the result is %+v, %v, want %q", records, result, err, want)
 		}
 	}
 }
@@ -613,7 +625,7 @@ func TestAnEmailGoesTheWholeWay(t *testing.T) {
 	if arrived != string(signed) {
 		t.Errorf("what arrived is not what left:\n%s", arrived)
 	}
-	if result := proof(t, "192.0.2.10", []byte(arrived)); result.Both != "yes" {
+	if result := proof(t, listed, []byte(arrived)); result.Both != "yes" {
 		t.Errorf("the receiver finds %+v", result)
 	}
 }

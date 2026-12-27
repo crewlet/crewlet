@@ -17,10 +17,13 @@ type Card struct {
 	Product string `json:"product"`
 	App     string `json:"app"`
 	Tool    string `json:"tool"`
+	// Does is the whole call in one line, for a module's tool, whose acts may each do
+	// something else. A growth product has none: its acts are alike.
+	Does string `json:"does"`
 	// Account is the vendor account the act changes.
 	Account Account `json:"account"`
-	// Acts are the changes, one for spend and admin, 1 to 10 for public,
-	// allowed or denied whole.
+	// Acts are the changes, one for spend and admin, 1 to 10 for public and for a
+	// module's tool, allowed or denied whole.
 	Acts []CardAct `json:"acts"`
 	// Money is the spend guard's figures, nil for an act that spends nothing.
 	Money *CardMoney `json:"money"`
@@ -56,14 +59,14 @@ type CardRequest struct {
 type CardAct struct {
 	// Target names what the act changes, as its vendor names it.
 	Target string `json:"target"`
-	// Summary is the change in one line.
+	// Summary is the change in one line, empty where a module's Does says it.
 	Summary string `json:"summary"`
 	// Changes are the target's changed fields, before and after.
 	Changes []CardChange `json:"changes"`
 	// Danger marks an act that cannot be undone (a delete, a revoke), which
 	// the card asks to be confirmed.
 	Danger bool `json:"danger"`
-	// Text is what is published, in full, never cut; TextLimit is the
+	// Text is what somebody will read, in full, never cut; TextLimit is the
 	// vendor's limit in characters, 0 for none.
 	Text      string `json:"text,omitempty"`
 	TextLimit int    `json:"text_limit"`

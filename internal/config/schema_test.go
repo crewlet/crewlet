@@ -59,7 +59,7 @@ func TestTheSchemaSpellsItsTextAsWritten(t *testing.T) {
 	t.Parallel()
 	for tier, says := range map[Tier][]string{
 		TierBootstrap: {"token:<id>", "<dir of path>", "stream.replicas > 1"},
-		TierCompany:   {"@webhook-<name>", "name -> value"},
+		TierCompany:   {"<handle>@<domain>", "name -> value"},
 	} {
 		data, err := Schema(tier)
 		if err != nil {

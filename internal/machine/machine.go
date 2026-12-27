@@ -46,6 +46,15 @@
 // memory, since a run that finds none dies; and the processors on average, since
 // one that finds them busy is only slower.
 //
+// # What runs on it
+//
+// With what the machine is busy is asked of it ([ReadPrograms], ADR-3876), and is
+// in no [Reading]: it takes two listings of every process, and what a process calls
+// itself is no label of a gauge. The processes are watched for a moment and told as
+// programs, each by whose it is. BY ITS NAME, NEVER ITS COMMAND, whose arguments can
+// hold a secret. And WHAT ISN'T SHOWN IS SAID ([Unseen]): a list without the program
+// that fills the machine would send whoever reads it to look elsewhere.
+//
 // # What is kept of it
 //
 // A reading is gone with the next one. What a machine did is kept summed up by the

@@ -118,8 +118,8 @@ test("the domain of an address is not a config path", () => {
   render(<span data-testid="said">{marked(sentence)}</span>);
   expect(screen.getByTestId("said").querySelector("code")).toBeNull();
   expect(screen.getByText(sentence)).toBeTruthy();
-  expect(paths(`${sentence}, then set integrations.datadog.route_to`)).toEqual([
-    "integrations.datadog.route_to",
+  expect(paths(`${sentence}, then set integrations.gitlab.url`)).toEqual([
+    "integrations.gitlab.url",
   ]);
 });
 

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"net"
-	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -169,13 +168,11 @@ func (r *Road) hosts(ctx context.Context, domain string) ([]string, smtptalk.Res
 	return hosts, noWay
 }
 
-// addresses are the public IPv4 addresses of host, and whether the DNS said all that it has.
-// Some DNS servers never answer the question for IPv6, so what there is of IPv4 counts also
-// beside an error.
+// addresses are the public IPv4 addresses of host, and whether the DNS said what it has. It
+// is not asked for those of IPv6, so a server that never answers that holds up no email.
 func (r *Road) addresses(ctx context.Context, host string) (public []string, answered bool) {
-	all, err := r.Names.LookupIPAddr(ctx, host+".")
-	for _, one := range all {
-		address, _ := netip.AddrFromSlice(one.IP)
+	all, err := r.Names.LookupNetIP(ctx, "ip4", host+".")
+	for _, address := range all {
 		if address = address.Unmap(); address.Is4() && httpx.Public(address) {
 			public = append(public, address.String())
 		}
@@ -188,7 +185,7 @@ func (r *Road) addresses(ctx context.Context, host string) (public []string, ans
 // that were left out.
 func settled(records int, err error) bool {
 	var said *net.DNSError
-	return err == nil || errors.As(err, &said) && (said.IsNotFound || records > 0 && !said.Temporary())
+	return err == nil || errors.As(err, &said) && !said.Temporary() && (said.IsNotFound || records > 0)
 }
 
 // errNoTCP is a [Road.Dial] whose connection can't be handed to another process.

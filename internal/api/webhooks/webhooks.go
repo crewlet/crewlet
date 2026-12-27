@@ -19,7 +19,7 @@
 // and the delivery waits at the provider until somebody sets the secret. A
 // signature that does not MATCH is the other case entirely and stays 401.
 //
-// Datadog and Confluence Cloud sign nothing, so a shared token IS the
+// Confluence Cloud signs nothing, so a shared token IS the
 // authentication there and [secrets.CheckSharedToken] gives it a length floor;
 // the other providers verify a signature over the body, except Forge, whose
 // Atlassian-signed token must name the app AND the company's own Cloud site for
@@ -291,7 +291,6 @@ func (r *Receiver) Routes(mux httpjson.Router) {
 	handle("POST /webhooks/github/{handle}", r.github)
 	handle("POST /webhooks/gitlab", r.gitlab)
 	handle("POST /webhooks/jira", r.jira)
-	handle("POST /webhooks/datadog", r.datadog)
 	handle("POST /webhooks/confluence", r.confluence)
 	// The Cloud form, one path per event. Registered after the bare one
 	// so a reader sees the pair together; the mux matches on the pattern,
@@ -345,7 +344,7 @@ func signed(verify func(body []byte, secret, signature string) bool) scheme {
 }
 
 // sharedToken is the scheme for a provider that signs nothing, where the
-// token IS the authentication — Datadog and Confluence Cloud.
+// token IS the authentication — Confluence Cloud.
 //
 //nolint:gochecknoglobals // a value, not state
 var sharedToken = scheme{verify: verifyToken, usable: secrets.CheckSharedToken}
@@ -666,7 +665,7 @@ const bodyKeyPrefix = "body:"
 // providerKey is the provider's own id for a delivery, or "" when it sent none.
 //
 // NOT the dedupe key whenever that is a hash of the body ([bodyKey]): the
-// Forge relay, Datadog and an Atlassian build without the identifier header
+// Forge relay and an Atlassian build without the identifier header
 // send no id, and this edge claims a hash of the bytes instead. Tagged as the
 // provider's id, that hash drew under "Provider id" on the deliveries panel as
 // though the provider had minted it, beside a dash that exists precisely to
@@ -696,8 +695,8 @@ var sensitiveHeaders = map[string]bool{
 	"authorization": true, "cookie": true, "proxy-authorization": true,
 	"x-gitlab-token": true,
 	// `x-crewlet-token` is this engine's OWN version of the same mistake.
-	// Datadog and Confluence Cloud have no signature to send, so both
-	// routes authenticate on a shared token carried in this header and
+	// Confluence Cloud has no signature to send, so its route
+	// authenticates on a shared token carried in this header and
 	// compared for EQUALITY: every accepted delivery therefore arrives
 	// carrying the secret itself, not a value derived from it. Copied
 	// through, it is written into the event the receiver publishes, kept

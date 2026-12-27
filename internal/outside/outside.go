@@ -89,13 +89,9 @@ type Place struct {
 	Label []string
 }
 
-// Param is the grammar a parameter's value is held to: a pattern, or a
-// closed set where the value names a host.
+// Param is the grammar a parameter's value is held to.
 type Param struct {
 	Pattern *regexp.Regexp
-	// Hosts, where set, is the closed set the value is one of, and the
-	// parameter fills an address's host.
-	Hosts []string
 	// Host marks a parameter whose value, held to Pattern, is a host the
 	// company configured (a self-hosted server); it fills an address's host
 	// and joins the vendor's hosts for that company.
@@ -141,7 +137,7 @@ type Vendor struct {
 	Deny []string
 	// Values are the company's values of each parameter, read from c, each
 	// passed through deref (a `${VAR}` resolved where the caller can). A nil
-	// c answers only the defaults, such as Datadog's default site.
+	// c answers only the defaults, such as GitHub's own host.
 	Values func(c *config.Company, deref func(string) string) Values
 }
 
@@ -444,10 +440,6 @@ func cmpBool(a, b bool) int {
 // check holds value to the parameter's grammar.
 func (g Param) check(value string) error {
 	switch {
-	case len(g.Hosts) > 0:
-		if !slices.Contains(g.Hosts, value) {
-			return fmt.Errorf("%q is not one of %s", value, words.Or(g.Hosts))
-		}
 	case g.Pattern == nil:
 		return errors.New("the parameter declares no grammar")
 	case !g.Pattern.MatchString(value):
@@ -579,8 +571,7 @@ func (v Vendor) Allows(address string, values Values) bool {
 
 // Sites are the hosts a step at one of v's pages may be worked on in a
 // browser, at most limit: the page's own host first (one the engine built the
-// page at, [Vendor.Allows]), then each of v's fixed hosts no parameter picks
-// one of (Datadog's sites are one company's choice, so only its own is named).
+// page at, [Vendor.Allows]), then each of v's fixed hosts.
 func (v Vendor) Sites(host string, limit int) []string {
 	if host == "" || limit < 1 {
 		return nil
@@ -590,21 +581,11 @@ func (v Vendor) Sites(host string, limit int) []string {
 		if len(out) == limit {
 			break
 		}
-		if !slices.Contains(out, h) && !v.chosen(h) {
+		if !slices.Contains(out, h) {
 			out = append(out, h)
 		}
 	}
 	return out
-}
-
-// chosen reports whether host is one of a set a parameter picks from.
-func (v Vendor) chosen(host string) bool {
-	for _, g := range v.Params {
-		if slices.Contains(g.Hosts, host) {
-			return true
-		}
-	}
-	return false
 }
 
 // Set is vendors whose pages may be shown: [BuiltIn], or a company's ([Of]).
@@ -699,7 +680,7 @@ func merged(defaults, values Values) Values {
 }
 
 // Merged is defaults with the company's own values over them, as a home
-// that takes a default (Datadog's site) is built.
+// that takes a default (GitHub's host) is built.
 func Merged(defaults, values Values) Values { return merged(defaults, values) }
 
 // AtlasValue is the value of param that the atlas entry keyed key holds: what

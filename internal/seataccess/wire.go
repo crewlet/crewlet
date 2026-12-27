@@ -140,18 +140,6 @@ type SeatAnswer struct {
 	Lanes map[Lane]LaneAnswer `json:"lanes"`
 }
 
-// Notice is a company-level notice on one integration's Agents tab, such as
-// the migration's danger notice that a company credential may hold a seat's
-// value (D12).
-type Notice struct {
-	Tone  string `json:"tone"`
-	Title string `json:"title"`
-	Body  string `json:"body"`
-
-	// ReplaceKey opens the integration's own key replacement.
-	ReplaceKey bool `json:"replace_key,omitempty"`
-}
-
 // Answer is the access route's GET.
 type Answer struct {
 	Kind     integration.Kind `json:"kind"`
@@ -166,8 +154,6 @@ type Answer struct {
 
 	// LastSyncAt is when the last sync for this kind finished.
 	LastSyncAt time.Time `json:"last_sync_at,omitzero"`
-
-	Notice *Notice `json:"notice,omitempty"`
 
 	// ManagedBy is [ManagedByOperator] where the company document is the
 	// operator's to write: the tab is read-only, and a change is made on

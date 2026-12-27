@@ -202,9 +202,9 @@ func TestACheckAnswersItsCallerAsTheGuardDoes(t *testing.T) {
 			return r.WithContext(iam.WithUnresolved(r.Context(), errors.New("the store timed out")))
 		}, http.StatusServiceUnavailable, string(httpjson.CodeIdentityUnavailable)},
 	} {
-		req := httptest.NewRequest(http.MethodGet, "/setup/integrations/datadog/requirements/api_key/check", nil)
-		req.SetPathValue("kind", "datadog")
-		req.SetPathValue("field", "api_key")
+		req := httptest.NewRequest(http.MethodGet, "/setup/integrations/gitlab/requirements/admin_token/check", nil)
+		req.SetPathValue("kind", "gitlab")
+		req.SetPathValue("field", "admin_token")
 		rec := httptest.NewRecorder()
 		s.setup.RequirementCheck(rec, c.ctx(req))
 		if got := decode(t, rec); rec.Code != c.status || got["error"] != c.code {

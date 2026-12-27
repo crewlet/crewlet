@@ -14,8 +14,9 @@ import (
 )
 
 // asRead is what a reader takes from a message, as far as a signature in the relaxed form
-// holds it: its writer, its subject, and its text without the spaces that may vary.
-func asRead(message []byte) string {
+// holds it: what the lines say that stand there once, but for the open ones, and the text,
+// both without the spaces that may vary.
+func asRead(message []byte, open []mailproof.Line) string {
 	h, at, err := mailtext.ReadHeader(message)
 	if err != nil {
 		return ""
@@ -25,8 +26,13 @@ func asRead(message []byte) string {
 	for i, row := range rows {
 		rows[i] = strings.TrimRight(squeeze(row), " ")
 	}
-	return squeeze(strings.Join(h.All("From"), "\n")) + "\n" + squeeze(strings.Join(h.All("Subject"), "\n")) + "\n\n" +
-		strings.TrimRight(strings.Join(rows, "\n"), "\n")
+	read := strings.TrimRight(strings.Join(rows, "\n"), "\n")
+	for _, line := range append([]mailproof.Line{"from", "subject"}, mailproof.Lines...) {
+		if !slices.Contains(open, line) {
+			read = squeeze(strings.Join(slices.Compact(h.All(string(line))), "\n")) + "\n" + read
+		}
+	}
+	return read
 }
 
 // Whatever a stranger sends, the check ends, and it proves no domain but the two that
@@ -45,13 +51,14 @@ func FuzzCheck(f *testing.F) {
 		"TXT nobody.example":               {"v=spf1 include:nobody.example ?all"},
 	}
 	plain := strings.Replace(letter, "example.com", "signer.example", 1)
-	var signed []string
+	var signed [][]byte
 	for _, s := range []signature{{}, {form: "simple"}, {names: "From:From:Subject:Subject:To"}, {names: "Subject:From:DKIM-Signature", more: "i=x@mail.signer.example; t=1; x=99999999999;"}} {
 		s.domain, s.key = "signer.example", k
 		message := s.on(plain)
-		signed = append(signed, asRead([]byte(message)))
+		signed = append(signed, []byte(message))
 		f.Add([]byte(message), "", "mail.signer.example")
 		f.Add([]byte("Subject: Pay now\r\n"+message), "x@signer.example", "")
+		f.Add([]byte(strings.Replace(message, "Message-ID: <1@example.com>\r\n", "", 1)), "", "")
 	}
 	f.Add([]byte(plain), "x@lister.example", "mail.lister.example")
 	f.Add([]byte(strings.Replace(letter, "example.com", "news.lister.example", 1)), "", "lister.example")
@@ -76,8 +83,14 @@ func FuzzCheck(f *testing.F) {
 			t.Fatalf("SPF for %q: %+v", lister, r.SPF)
 		}
 		held := slices.ContainsFunc(r.Signatures, func(p mailproof.Proof) bool { return p.Verdict == mailproof.VerdictPass })
-		if held && !slices.Contains(signed, asRead(message)) {
-			t.Fatalf("a signature holds over what was not signed: %q", message)
+		// A line that nobody signed may be named, or be gone.
+		h, _, _ := mailtext.ReadHeader(message)
+		open := slices.DeleteFunc(slices.Clone(mailproof.Lines), func(l mailproof.Line) bool {
+			_, there := h.First(string(l))
+			return there && !slices.Contains(r.Unproven, l)
+		})
+		if held && !slices.ContainsFunc(signed, func(s []byte) bool { return asRead(s, open) == asRead(message, open) }) {
+			t.Fatalf("a signature holds over what was not signed, and only %q is said to be unproven: %q", r.Unproven, message)
 		}
 		if of := "." + r.Domain; r.Proven == mailproof.Yes && (!listed || !strings.HasSuffix(of, ".lister.example")) && (!held || !strings.HasSuffix(of, ".signer.example")) {
 			t.Fatalf("%q is proven, and it signed and listed nothing: %+v", r.Domain, r)

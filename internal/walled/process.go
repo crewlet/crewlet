@@ -51,7 +51,7 @@ const (
 	// BrokeRules is one its engine ended for what it said.
 	BrokeRules Reason = "broke-rules"
 	// Killed is one that somebody else ended, as the kernel does where a machine has no
-	// memory left.
+	// memory left. Whoever took a process over can have it end like that too.
 	Killed Reason = "killed"
 )
 

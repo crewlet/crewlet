@@ -34,13 +34,15 @@ func (e *Engine) tearDownSlack(ctx context.Context, removeSeats bool, by iam.Act
 		return fmt.Errorf("%w: this node has no active company revision",
 			integration.ErrDisconnectUnavailable)
 	}
-	for seat := range company.Org.AllRoles() {
-		if seat.Slack.IsZero() {
+	// Off the document, not the org model: an agent that is off keeps its app,
+	// and its block, but carries no Slack identity there.
+	for role := range company.Config.EachRole() {
+		if role.Integrations.Slack == nil {
 			continue
 		}
 		// Every step is "remove this if it is there", so a failure goes
 		// back to the loop to retry and seats already cleared stay so.
-		if err := e.clearSlackSeat(ctx, seat.Handle(), by); err != nil {
+		if err := e.clearSlackSeat(ctx, role.IdentityKey(), by); err != nil {
 			return err
 		}
 	}

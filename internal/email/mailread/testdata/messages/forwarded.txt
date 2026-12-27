@@ -1,5 +1,5 @@
 ⟦subject⟧ Is this one real?
-⟦file 1, 726 bytes, a message, which stands below⟧ Your parcel.eml (message/rfc822)
+⟦file 1, 724 bytes, a message, which stands below⟧ Your parcel.eml (message/rfc822)
 ⟦file 2, 22 bytes, a script, not read, in the message in file 1⟧ label.pdf.vbs (application/octet-stream)
 
 ⟦text⟧
@@ -32,7 +32,7 @@ please pay the customs fee at https://www.parcels.example.com/pay ⟦link 1: htt
     {
       "name": "Your parcel.eml",
       "stated": "message/rfc822",
-      "size": 726,
+      "size": 724,
       "kind": "message"
     },
     {
