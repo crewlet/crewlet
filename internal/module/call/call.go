@@ -130,6 +130,16 @@ type For struct {
 	brought func(place string) (string, bool)
 }
 
+// Signing is f with values standing in their places (`agent.token`) before what is stored
+// there: what somebody signed in with before.
+func (f For) Signing(values map[string]string) For {
+	f.brought = func(place string) (string, bool) {
+		v, there := values[place]
+		return v, there
+	}
+	return f
+}
+
 // Send sends r and answers a yes. Anything else is an [Error], or, where a
 // value the request needs is not there, a [module.Missing] and nothing sent.
 func (c *Caller) Send(ctx context.Context, r *module.Request, to For) (*Answer, error) {

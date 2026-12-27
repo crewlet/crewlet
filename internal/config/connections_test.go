@@ -797,7 +797,8 @@ func TestAConnectionsNameIsNoOtherPages(t *testing.T) {
 	t.Parallel()
 	c := connected(t, "", true)
 	for name, want := range map[string]bool{"stripe": true, "stripe_eu": true, "slack": false, "google_cloud": false,
-		"check_interval_seconds": false, "google": false, "store": false, "stripe-eu": false, "Stripe": false, "../secrets": false, "": false} {
+		"check_interval_seconds": false, "google": false, "store": false, "stripe-eu": false, "Stripe": false, "../secrets": false, "": false,
+		"work": false, "native": false, "work_eu": true} {
 		if got := config.IsConnectionName(name); got != want {
 			t.Errorf("%q is a connection's name: %v, want %v", name, got, want)
 		}
@@ -824,6 +825,30 @@ func TestACompanyHasAHundredConnectionsAtMost(t *testing.T) {
 	}
 	if err := c.ValidateRunnable(); err != nil {
 		t.Errorf("a node refuses to run what a newer build let in: %v", err)
+	}
+}
+
+// WHAT AN AGENT SIGNED IN WITH BEFORE IS NOBODY'S. It works until its vendor has ended it, and
+// is kept for that alone.
+func TestWhatWaitsToBeEndedIsHandedToNobody(t *testing.T) {
+	t.Parallel()
+	const old = "MODULE_STRIPE__RETIRED__ADA"
+	for ends, faults := range map[bool][2][]string{true: {{"roles[0]"}, {"roles[1]"}}, false: {nil, nil}} {
+		d := stripeDefinition()
+		if ends {
+			d.Agent.Revoke = &module.Request{Method: "POST"}
+		}
+		for role, want := range faults {
+			c := withModules(t, stripe+twoConnections)
+			if err := c.AttachModules(t.Context(), packages{stripeDigest: d}); err != nil {
+				t.Fatal(err)
+			}
+			c.Roles[role].Sandbox = &config.RoleSandbox{Env: map[string]string{"OLD": "${" + old + "}"}}
+			err := c.Validate()
+			if got := moduleFaults(err); !slices.Equal(got, want) || want != nil && !strings.Contains(err.Error(), old) {
+				t.Errorf("a module that ends one: %v. In the box of %s the company is refused at %q: %v", ends, c.Roles[role].Name, got, err)
+			}
+		}
 	}
 }
 

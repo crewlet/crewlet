@@ -249,6 +249,13 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 		}
 	}
 	section("Holds these secrets", secrets)
+	if p := now.People; p != nil {
+		people := []string{p.Label}
+		if p.Mention != "" {
+			people = append(people, "Agents name them there as "+p.Mention)
+		}
+		section("Asks each of your people for", people)
+	}
 	section("Puts in each agent's box", now.Box)
 	section("Connects agents to its own tool servers", now.Servers)
 	if now.Program {
@@ -258,6 +265,10 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	if now.Accounts {
 		section("Makes an account for each agent", []string{"It changes what the account may do as you choose for " +
 			"the agent, and turns it off or deletes it with the agent."})
+	}
+	if now.Ends {
+		section("Ends what an agent signs in with", []string{"When you turn the agent off or paste another, it stops " +
+			"working everywhere. Give each agent one of its own."})
 	}
 	if slices.Contains(now.Jobs, moduleasks.JobCodeHost) {
 		section("Answers for the company's code", []string{"The engine reads repositories, changes and checks through it, " +

@@ -104,6 +104,7 @@ const CHANGED_SEAT: SeatForm = {
     github_login: "dev",
     gitlab_username: "dev",
   },
+  accounts: { desk: "d-1" },
   availability: "Weekdays",
   avatar: { character: "octlet", color: "blue" },
   llm: ["fast", "smart"],

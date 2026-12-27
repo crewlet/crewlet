@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { Callout, CodeBlock, Disclosure, InlineCode, Section } from "@crewlethq/ui";
 import {
+  AtSignGlyph,
   CodeGlyph,
   ExternalLinkGlyph,
   GitMergeGlyph,
@@ -87,6 +88,17 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
           </p>
         </Row>
       )}
+      {asks.ends && (
+        <Row
+          glyph={<KeyGlyph size="sm" aria-hidden />}
+          title={title("Ends what an agent signs in with")}
+        >
+          <p>
+            When you turn the agent off or paste another, it stops working everywhere. Give each
+            agent one of its own.
+          </p>
+        </Row>
+      )}
       {asks.jobs.includes("code_host") && (
         <Row
           glyph={<GitMergeGlyph size="sm" aria-hidden />}
@@ -115,6 +127,19 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
               {s.label}, {s.agents ? "one for each agent" : "one for the company"}
             </p>
           ))}
+        </Row>
+      )}
+      {asks.people && (
+        <Row
+          glyph={<AtSignGlyph size="sm" aria-hidden />}
+          title={title("Asks each of your people for")}
+        >
+          <p>{asks.people.label}</p>
+          {asks.people.mention && (
+            <p>
+              Your agents name them there as <InlineCode>{asks.people.mention}</InlineCode>
+            </p>
+          )}
         </Row>
       )}
       {asks.box.length > 0 && (

@@ -20,9 +20,10 @@ import (
 // namespace holds the rest: people's ids and an agent's account where there
 // is no bot (GitLab username, Jira account id), never an address a message is
 // written with. Kept apart because different owners write them on different
-// schedules, each withdrawing only what it wrote. DERIVED rather than a
-// per-backend table, which silently misses the backend nobody added.
-const botSuffix = "_bot"
+// schedules, each withdrawing only what it wrote. DERIVED, since a per-backend
+// table misses the backend nobody added. TWO UNDERSCORES, as no connection's
+// name has ([module.IsName]), or `<x>_bot`'s people would be known at `<x>`.
+const botSuffix = "__bot"
 
 // BotNamespace is the companion namespace for a transport's own agents.
 func BotNamespace(transport string) string { return transport + botSuffix }
@@ -38,7 +39,8 @@ func BotNamespace(transport string) string { return transport + botSuffix }
 // identity, and the last would quietly take the other's mail. Refusing names
 // both seats in a boot log line.
 func (r *Registry) Register(namespace, externalID, handle string) error {
-	namespace, externalID = strings.TrimSpace(namespace), strings.TrimSpace(externalID)
+	namespace = strings.TrimSpace(namespace)
+	externalID = r.account(namespace, strings.TrimSpace(externalID))
 	if namespace == "" {
 		return fmt.Errorf("notify: cannot register %q under an empty namespace", externalID)
 	}
@@ -104,6 +106,7 @@ func (r *Registry) Unregister(namespace, externalID, expected string) bool {
 	if namespace == "" || externalID == "" || expected == "" {
 		return false
 	}
+	externalID = r.account(namespace, externalID)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.external[namespace][externalID] != expected {
@@ -147,6 +150,7 @@ func (r *Registry) SetAccounts(all Accounts) {
 			}
 			account := Account{Name: agents[handle].Name}
 			for _, id := range agents[handle].IDs {
+				id = r.account(connection, id)
 				if _, taken := owners[connection][id]; taken {
 					continue
 				}
@@ -157,8 +161,20 @@ func (r *Registry) SetAccounts(all Accounts) {
 		}
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.accounts, r.accountIDs = accounts, owners
+	var claimed []Conflict
+	for _, connection := range slices.Sorted(maps.Keys(owners)) {
+		for _, id := range slices.Sorted(maps.Keys(owners[connection])) {
+			if person, ok := r.external[connection][id]; ok {
+				claimed = append(claimed, Conflict{Namespace: connection, ExternalID: id, Wanted: person,
+					HeldBy: owners[connection][id]})
+			}
+		}
+	}
+	r.mu.Unlock()
+	for _, c := range claimed {
+		c.log()
+	}
 }
 
 // AgentsOn is every agent of the company as the vendor of a connection knows
@@ -183,12 +199,20 @@ func (r *Registry) AgentsOn(connection string) ([]deliver.Agent, bool) {
 	return out, true
 }
 
+// account is the one spelling an id has in this registry: two that differ in case
+// are one account where the app's module says so ([org.PeopleApp]).
+func (r *Registry) account(namespace, externalID string) string {
+	return r.apps[namespace].Fold(externalID)
+}
+
 // ByExternalID resolves a transport-scoped external id to a party.
 //
 // Pure map lookups, no org walks: the inbound hot path, once per sender per
 // changelog line. Consults the transport's namespace, then its bot companion
 // ([botSuffix]). On a namespace [NewRegistry] was handed as holding seat
 // handles (an engine surface's id IS the handle) it is [Registry.ByHandle].
+// At a connection AN AGENT'S ACCOUNT COMES FIRST: the engine signed in as it, and
+// a person's is what somebody wrote down.
 // A miss is ORDINARY: most senders in a shared channel are outside parties.
 func (r *Registry) ByExternalID(transport, externalID string) (Party, bool) {
 	if transport == "" || externalID == "" {
@@ -197,13 +221,14 @@ func (r *Registry) ByExternalID(transport, externalID string) (Party, bool) {
 	if r.handles[transport] {
 		return r.ByHandle(externalID)
 	}
+	externalID = r.account(transport, externalID)
 	r.mu.RLock()
-	handle, ok := r.external[transport][externalID]
+	handle, ok := r.accountIDs[transport][externalID]
 	if !ok {
-		handle, ok = r.external[BotNamespace(transport)][externalID]
+		handle, ok = r.external[transport][externalID]
 	}
 	if !ok {
-		handle, ok = r.accountIDs[transport][externalID]
+		handle, ok = r.external[BotNamespace(transport)][externalID]
 	}
 	r.mu.RUnlock()
 	if !ok {
@@ -245,6 +270,7 @@ func (r *Registry) Knows(namespace, externalID string) bool {
 		_, ok := r.ByHandle(externalID)
 		return ok
 	}
+	externalID = r.account(namespace, externalID)
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if _, ok := r.external[namespace][externalID]; ok {
@@ -287,6 +313,11 @@ type Conflict struct {
 	// the registry already has it mapped to.
 	Wanted string
 	HeldBy string
+}
+
+func (c Conflict) log() {
+	log.Warn("human_contact_id_conflict", "transport", c.Namespace,
+		"handle", c.Wanted, "already_held_by", c.HeldBy)
 }
 
 // Reconciliation is what one [Registry.ReconcileHumanContacts] pass did.
@@ -437,8 +468,7 @@ func (r *Registry) ReconcileHumanContacts(o *org.Organization, lookup org.EnvLoo
 			"conflicts", len(rec.Conflicts), "shared", len(rec.Shared))
 	}
 	for _, c := range rec.Conflicts {
-		log.Warn("human_contact_id_conflict", "transport", c.Namespace,
-			"handle", c.Wanted, "already_held_by", c.HeldBy)
+		c.log()
 	}
 	for _, shared := range rec.Shared {
 		log.Warn("human_contact_id_shared", "transport", shared.Namespace,

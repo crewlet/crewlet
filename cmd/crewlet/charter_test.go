@@ -93,13 +93,15 @@ func TestACompanyFileWithAFaultyCharterImportsWithWarnings(t *testing.T) {
 	}
 }
 
-// THE IMPORT SAYS WHAT EVERY NODE WILL WARN ABOUT, before it says it imported.
-func TestAnImportNamesTheCharterFaults(t *testing.T) {
+// THE IMPORT SAYS WHAT EVERY NODE WILL WARN ABOUT, before it says it imported: the
+// charter's faults and those of people's accounts, which only an edit is refused for.
+func TestAnImportNamesTheFaultsAnEditIsRefusedFor(t *testing.T) {
 	t.Parallel()
 	dir := brokertest.TempDir(t)
 	cfg := bootstrapForStore(t, dir)
 	file := filepath.Join(dir, "company.yaml")
-	doc := cliCompanyDoc + "mission: \"" + strings.Repeat("m", config.MaxMissionChars+1) + "\"\n"
+	doc := cliCompanyDoc + "  - {name: Jane, kind: human, contact: {accounts: {desk: u-1}}}\n" +
+		"mission: \"" + strings.Repeat("m", config.MaxMissionChars+1) + "\"\n"
 	if err := os.WriteFile(file, []byte(doc), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -107,9 +109,10 @@ func TestAnImportNamesTheCharterFaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("import: %v (%s)", err, errs)
 	}
-	if !strings.Contains(out, "warning") || !strings.Contains(out, "mission") ||
-		!strings.Contains(out, "imported") {
-		t.Errorf("the import said %q, want a warning naming the mission and the import", out)
+	for _, said := range []string{"warning", "mission", "roles[1].contact.accounts.desk", "imported"} {
+		if !strings.Contains(out, said) {
+			t.Errorf("the import said %q, which does not name %s", out, said)
+		}
 	}
 }
 

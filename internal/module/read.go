@@ -68,6 +68,9 @@ type reader struct {
 	root    at
 	account at
 
+	// levelPlaces are what an agent's words may name of its level.
+	levelPlaces []string
+
 	// accountKeys is what the file says of an agent's account, by key, and the whole of it.
 	accountKeys map[string]at
 
@@ -82,6 +85,9 @@ type reader struct {
 	addressed []at
 	proof     at
 
+	// people is where the file says how the vendor knows a person.
+	people at
+
 	// jobs are the engine's that the app does, told the events that say something to one,
 	// and timeless those of them that don't say when.
 	jobs     []at
@@ -91,10 +97,11 @@ type reader struct {
 	// access and level are the agent's levels, and where its check reads one.
 	access, level at
 
-	// levelWords are where the levels say what the vendor calls them, and leaves
-	// what an agent turned off leaves behind.
+	// levelWords are where the levels say what the vendor calls them, leaves what an
+	// agent turned off leaves behind, and revoke how what it signs in with is ended.
 	levelWords []at
 	leaves     at
+	revoke     at
 
 	// program is where the file has one, asked each place that asks it
 	// something, and brought each value it brings.
