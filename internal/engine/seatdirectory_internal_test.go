@@ -274,23 +274,17 @@ func TestWhetherTheCompanyHasAnotherDataNodeIsRead(t *testing.T) {
 		}
 	}
 	// THE SAME NODE, ITS COPY OUT AND NEVER JUDGED YET.
-	booting := &Engine{id: e.id, backends: e.backends, dataView: e.dataView}
-	booting.core.Store(e.core.Load())
-	lacking := reading(func(d *domainVerdict) { d.deferred = true }, iamdomain.Domain{}.Name())
-	var verdict copyVerdict
-	booting.local = localWith(booting, time.Now, func(context.Context, *core) copyVerdict { return verdict })
-	var err error
-	if booting.router, err = booting.newRouter(silentAsker{}, e.id, routerEnvelopes(t)); err != nil {
-		t.Fatal(err)
-	}
 	reads := func(when string, want bool) {
 		t.Helper()
 		for state, found := range map[string]copyVerdict{"is out": wrongOn(iamdomain.Domain{}.Name()),
-			"lacks a record": lacking} {
-			verdict = found
-			booting.local.mu.Lock()
-			booting.local.slot = verdictSlot{}
-			booting.local.mu.Unlock()
+			"lacks a record": reading(func(d *domainVerdict) { d.deferred = true }, iamdomain.Domain{}.Name())} {
+			booting := &Engine{id: e.id, backends: e.backends, dataView: e.dataView}
+			booting.core.Store(e.core.Load())
+			booting.local = localWith(booting, time.Now, func(context.Context, *core) copyVerdict { return found })
+			var err error
+			if booting.router, err = booting.newRouter(silentAsker{}, e.id, routerEnvelopes(t)); err != nil {
+				t.Fatal(err)
+			}
 			dir, at := booting.seatDirectory()
 			if _, err := dir.SeatHolders(t.Context()); (err == nil) != want {
 				t.Errorf("%s: reading the copy that %s answers %v, want it read = %v", when, state, err, want)

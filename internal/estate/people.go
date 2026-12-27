@@ -48,6 +48,10 @@ var _ PeopleReader = (*iamdomain.Reader)(nil)
 type PeopleHalf struct {
 	Reader PeopleReader
 	Fleet  fleettime.Clock
+
+	// Lacks is whether these rows lack a record this node's build can't read, though
+	// their copy is in service ([opHeldSeats]).
+	Lacks bool
 }
 
 // heldRows is one people read's answer and what the rows held.
@@ -177,6 +181,12 @@ var (
 	// silent node as briefly as a caller's check.
 	opHeldSeats = definePeople("identity.held_seats",
 		func(ctx context.Context, p PeopleHalf, _ struct{}) ([]iamdomain.SeatHolder, error) {
+			// ROWS THAT LACK A RECORD REFUSE THIS READ ALONE, the asking node's own
+			// and any other's: that record may be a suspension.
+			if p.Lacks {
+				return nil, &statelog.Refused{Code: statelog.RefuseDeferred, Level: statelog.ReadStale,
+					Detail: "this node holds a record of the accounts that its version can't read"}
+			}
 			return p.Reader.SeatHoldersHeld(ctx)
 		}).rowsTo(statelog.AnswerBytes).checksACaller().decidesWhoMayAct()
 

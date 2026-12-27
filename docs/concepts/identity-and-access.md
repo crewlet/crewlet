@@ -1860,13 +1860,13 @@ to. The first verdict that finds the copy sound again ends it.
 - **Who a chat message comes from is read from a healthy node too** while this
   node's copy is out: as it goes out, every thirty seconds, and as it comes back.
   A copy that holds a record its version can't read counts as out here from the
-  start. With no node answering, the last reading stands, and a node started
-  meanwhile matches no message to a person until one answers; one whose copy has
-  stopped moving goes by its own rows for the minute and a half it may take to
-  find that out. This node's own rows are read again once they stand as far as
-  that reading. Where the company has no other data node, not even one that is
-  down, the copy is read all along, and the log says so once as that begins
-  (`party_directory_own_rows`) and once as it ends
+  start, this node's and any other's. With no node answering, the last reading
+  stands, and a node started meanwhile matches no message to a person until one
+  answers; one whose copy has stopped moving goes by its own rows for the minute
+  and a half it may take to find that out. This node's own rows are read again
+  once they stand as far as that reading. Where the company has no other data
+  node, not even one that is down, the copy is read all along, and the log says
+  so once as that begins (`party_directory_own_rows`) and once as it ends
   (`party_directory_own_rows_ended`).
 
 - **Taking somebody's access away is written by another data node too**: signing

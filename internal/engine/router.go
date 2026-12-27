@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/gitlet"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -294,6 +295,7 @@ func (l *localEstate) For(ctx context.Context, domain string) (estate.Backend, b
 	}
 	b := l.e.estateBackend(c, l.e.native.Load())
 	b.Answers = func(context.Context) bool { return v.answers(domain) }
+	b.People.Lacks = v.domains[iamdomain.Domain{}.Name()].deferred
 	return b, true
 }
 

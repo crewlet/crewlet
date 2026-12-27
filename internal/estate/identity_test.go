@@ -125,6 +125,17 @@ func (s seats) SeatHoldersHeld(ctx context.Context) ([]iamdomain.SeatHolder, err
 	return s.from.SeatHolders(ctx)
 }
 
+// countedSeats is [seats] counting how often who holds them was read.
+type countedSeats struct {
+	seats
+	read atomic.Int64
+}
+
+func (s *countedSeats) SeatHoldersHeld(ctx context.Context) ([]iamdomain.SeatHolder, error) {
+	s.read.Add(1)
+	return s.seats.SeatHoldersHeld(ctx)
+}
+
 func (d directory) SeatHolders(context.Context) ([]iamdomain.SeatHolder, error) {
 	if d.err != nil {
 		return nil, d.err
@@ -493,6 +504,45 @@ func TestSeatHoldersCrossWhole(t *testing.T) {
 		want, _ := directory{}.SeatHolders(t.Context())
 		if !reflect.DeepEqual(holders, want) {
 			t.Fatalf("seat holders = %+v, want %+v", holders, want)
+		}
+	})
+}
+
+// WHO HOLDS EACH SEAT COMES FROM NO ROWS THAT LACK A RECORD, the asking node's own
+// or another's, and every other people read still comes from them, right after too.
+// With no whole rows to ask there is no answer. Mutations: answer it from such rows;
+// answer it from the asking node's own; take the node for one out of service.
+func TestSeatHoldersComeFromNoRowsThatLackARecord(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a", "data-b")
+		held := func(name string) *countedSeats {
+			return &countedSeats{seats: seats{peopleRows: &peopleRows{name: name, through: peopleAt(50)}}}
+		}
+		own, a, b := held("data-self"), held("data-a"), held("data-b")
+		self := &fakeNode{name: "data-self", units: chartOf("self"), people: own, peopleLack: true}
+		f.nodes["data-a"].set(func(n *fakeNode) { n.people, n.peopleLack = a, true })
+		f.nodes["data-b"].set(func(n *fakeNode) { n.people = b })
+		r := f.router(t, "data-self", self)
+		if holders, err := r.AnyPeople(nil).SeatHolders(t.Context()); err != nil || len(holders) == 0 {
+			t.Errorf("with one node's rows whole: %+v, %v", holders, err)
+		}
+		if own.read.Load()+a.read.Load() != 0 || b.read.Load() != 1 {
+			t.Errorf("read from the own rows %d times, from another node's that lack a record %d, from the whole ones %d",
+				own.read.Load(), a.read.Load(), b.read.Load())
+		}
+		f.nodes["data-b"].set(func(n *fakeNode) { n.peopleLack = true })
+		var refused *statelog.Refused
+		if holders, err := r.AnyPeople(nil).SeatHolders(t.Context()); !errors.As(err, &refused) ||
+			refused.Code != statelog.RefuseDeferred || holders != nil {
+			t.Errorf("with nobody's rows whole: %+v, %v, want the refusal", holders, err)
+		}
+		// ANOTHER READ RIGHT AFTER IT: the node is passed over for nothing else.
+		self.set(func(n *fakeNode) { n.outOfService = true })
+		f.nodes["data-b"].set(func(n *fakeNode) { n.outOfService = true })
+		page, err := r.AnyPeople(nil).People(t.Context(), iamdomain.PeopleQuery{Limit: 1})
+		if err != nil || len(page.People) != 1 || page.People[0].Login != "data-a" {
+			t.Errorf("another people read, asked of a node that refused who holds the seats: %+v, %v", page, err)
 		}
 	})
 }

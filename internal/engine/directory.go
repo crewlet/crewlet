@@ -53,7 +53,8 @@ type seatDirectory struct {
 //
 // A COPY THAT HOLDS A RECORD THIS BUILD CAN'T READ IS OUT HERE FROM THE FIRST LOOK,
 // not once that record is as old as [statelog.DeferralGrace]: a restart begins that
-// time again and forgets what was shown, and the record may be a suspension.
+// time again and forgets what was shown, and the record may be a suspension. No other
+// node answers from such a copy either ([estate.PeopleHalf.Lacks]).
 func (e *Engine) seatDirectory() (*seatDirectory, func() statelog.Position) {
 	identity := iamdomain.Domain{}.Name()
 	lacks := func(ctx context.Context) bool { return e.local != nil && e.local.lacksARecord(ctx, identity) }
