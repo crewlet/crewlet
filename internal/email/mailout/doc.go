@@ -1,8 +1,9 @@
 // Package mailout makes an email of what an agent wrote. [Faults] holds the words to the
 // rules that need no model. [Compose] writes the finished email, which the check reads and
-// which is kept, and [Envelope] what is said about it to the receiver's mail server. The
-// package keeps nothing, logs nothing, and asks nobody whether an email may go: that is its
-// caller's to know.
+// which is kept, and [Envelope] what is said about it to the receiver's mail server. [Sign]
+// signs it, at each try anew, with a key that [NewKey] made, and [Selector] and [KeyRecord]
+// are the DNS entry that goes with the key. The package keeps nothing, logs nothing, and
+// asks nobody whether an email may go: that is its caller's to know.
 //
 // # The fixed rules
 //
@@ -48,4 +49,18 @@
 //
 // The engine's own fixed sentence is an automatic reply and says so (RFC 3834), and has no
 // return address, so two machines that answer each other stop at the first answer.
+//
+// # The signature
+//
+// DKIM (RFC 6376) with RSA of 2048 bits, relaxed in the header and in the body. The lines
+// that a reader is shown, or that say how the text is to be read, are named once more than
+// they stand there. One that is added on the way then breaks the signature (section 8.15).
+// It ends after two days, since it holds on a copy that anybody sends on to anybody.
+//
+// A key goes by a name that is made of it. So a company whose key was lost has an entry
+// missing in its DNS, which is easy to see, and not one that is wrong.
+//
+// The code is the package's own. go-msgauth, which mailproof checks with, takes the time of
+// a signature from its own clock, and writes the names of the signed lines as one long word
+// that a server on the way may break. The tests hold it to that library.
 package mailout

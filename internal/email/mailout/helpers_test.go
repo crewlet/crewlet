@@ -2,11 +2,15 @@ package mailout_test
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"mime"
 	"mime/quotedprintable"
+	"net"
 	"net/mail"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -109,4 +113,55 @@ func read(t testing.TB, message []byte) (mail.Header, string) {
 		t.Errorf("read the text: %v", err)
 	}
 	return m.Header, strings.ReplaceAll(string(text), "\r\n", "\n")
+}
+
+// zone is a DNS that is a map, by kind and name: `TXT example.com`, `A mail.example.com`,
+// `MX example.com`. It writes down what it is asked.
+type zone struct {
+	records map[string][]string
+	silent  map[string]bool // the questions that nobody answers
+
+	mu    sync.Mutex
+	asked []string
+}
+
+func (z *zone) ask(kind, name string) ([]string, error) {
+	question := kind + " " + strings.TrimSuffix(name, ".")
+	z.mu.Lock()
+	z.asked = append(z.asked, kind+" "+name)
+	z.mu.Unlock()
+	if z.silent[question] {
+		return nil, &net.DNSError{Err: "i/o timeout", IsTimeout: true, IsTemporary: true}
+	}
+	if records := z.records[question]; len(records) > 0 {
+		return records, nil
+	}
+	return nil, &net.DNSError{Err: "no such host", IsNotFound: true}
+}
+
+func (z *zone) LookupTXT(_ context.Context, name string) ([]string, error) { return z.ask("TXT", name) }
+
+func (z *zone) LookupAddr(_ context.Context, addr string) ([]string, error) {
+	return z.ask("PTR", addr)
+}
+
+// LookupMX has a record as `10 mx.example.com.`.
+func (z *zone) LookupMX(_ context.Context, name string) ([]*net.MX, error) {
+	records, err := z.ask("MX", name)
+	var all []*net.MX
+	for _, r := range records {
+		pref, host, _ := strings.Cut(r, " ")
+		n, _ := strconv.ParseUint(pref, 10, 16)
+		all = append(all, &net.MX{Host: host, Pref: uint16(n)})
+	}
+	return all, err
+}
+
+func (z *zone) LookupIPAddr(_ context.Context, host string) ([]net.IPAddr, error) {
+	records, err := z.ask("A", host)
+	var all []net.IPAddr
+	for _, r := range records {
+		all = append(all, net.IPAddr{IP: net.ParseIP(r)})
+	}
+	return all, err
 }
