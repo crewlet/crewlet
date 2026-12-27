@@ -221,15 +221,22 @@ func (t *arriving) context() error {
 		return nil
 	}
 	writer, address := t.key(ColumnWriter, writer(t.a.Writer)), t.key(ColumnAddress, t.a.Writer.Address.Key())
-	refers := t.a.Refers[max(0, len(t.a.Refers)-maxNamed):]
+	// Whoever names an email of somebody else's has seen it, and is no part of it: only the
+	// writer's own are found, and those that went to him. A LOOK TAKES NO LONGER THE MORE HE
+	// SENT, so an id counts once, and all of them together find so many and no more.
+	refers, seen, left := t.a.Refers[max(0, len(t.a.Refers)-maxNamed):], map[string]bool{}, maxNamedRows
 	for _, id := range slices.Backward(refers) {
-		rows, err := t.pick(Pick{Column: ColumnMessage, Key: t.key(ColumnMessage, id)})
+		if seen[id] || left == 0 {
+			continue
+		}
+		seen[id] = true
+		rows, err := t.pick(Pick{Column: ColumnMessage, Key: t.messageKey(t.a.Writer, id), Most: left})
 		if err != nil {
 			return err
 		}
+		left -= len(rows)
 		for _, r := range rows {
-			// Whoever names an email of somebody else's has seen it, and is no part of it.
-			t.isOurs = t.isOurs || r.Out && !r.Sent.IsZero() && r.Keys.Writer == writer
+			t.isOurs = t.isOurs || r.Out && !r.Sent.IsZero()
 			if r.Keys.Address == address && r.Party.Who == t.a.Writer.Who && r.Party.Seat == t.a.Writer.Seat {
 				t.named = append(t.named, r)
 			}
@@ -558,7 +565,7 @@ func (t *arriving) keep(r *Row, to email.State, copied bool) error {
 		r.Thread = t.named[i].Thread
 	}
 	if t.a.MessageID != "" && to != email.StateHeld { // where nobody goes on, since no agent is shown it
-		r.Keys.Message = t.key(ColumnMessage, t.a.MessageID)
+		r.Keys.Message = t.messageKey(t.a.Writer, t.a.MessageID)
 	}
 	if copied {
 		return t.step(r, to)

@@ -154,4 +154,8 @@ const (
 	// program names the email it answers last. It is as many as are read of one line
 	// (internal/email/mailread).
 	maxNamed = 50
+	// maxNamedRows is how many rows are read for all of those ids together. An email has one
+	// for each agent it was written to, and a hundred is as many as one may have (RFC 5321
+	// section 4.5.3.1.8).
+	maxNamedRows = 100
 )

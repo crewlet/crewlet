@@ -397,7 +397,7 @@ func (d *decision) sentence(in Row) error {
 		Party: in.Party, Subject: in.Subject, MessageID: email.MessageID(sentenceID(in.ID), d.l.Domain),
 		Refers: answering(in), At: d.l.Now, Due: d.l.Now,
 	}, Sent: d.l.Now}
-	r.Keys = Keys{Agent: in.Keys.Agent, Message: d.key(ColumnMessage, r.MessageID), Address: in.Keys.Address,
+	r.Keys = Keys{Agent: in.Keys.Agent, Message: d.messageKey(in.Party, r.MessageID), Address: in.Keys.Address,
 		Writer: in.Keys.Writer, Domain: in.Keys.Domain}
 	if err := d.sent(r.Keys.Agent, in.New); err != nil {
 		return err

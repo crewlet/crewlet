@@ -168,6 +168,13 @@ func (d *decision) key(c Column, text string) string { return keyOf(d.v, c, text
 // nobody who sees two columns sees that they hold the same.
 func keyOf(v View, c Column, text string) string { return v.Key(string(c) + ":" + text) }
 
+// messageKey is what an email to or from p is found by when p names its Message-ID. THE OTHER
+// SIDE IS PART OF IT: whoever writes chooses the Message-ID, so without that he could leave a
+// thousand emails under the one of somebody else's, and each look for that one would read them.
+func (d *decision) messageKey(p email.Party, id string) string {
+	return d.key(ColumnMessage, writer(p)+"\x00"+id)
+}
+
 // untagged is an address in lower case and without its plus tag, behind which its owner
 // may write anything.
 func untagged(a mailtext.Address) string { return iam.NormalizeEmail(a.Key()) }

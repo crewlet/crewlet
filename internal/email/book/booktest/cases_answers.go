@@ -443,8 +443,12 @@ func anEmailGoesToWhomItWasWritten(w *world) {
 	if m := w.message(first); m.State != email.StateRewrite || m.Party.Address != german.Address {
 		w.Errorf("the draft is %q now, to somebody else: %v", m.State, m.Party.Address != german.Address)
 	}
-	if got := w.written(to(german, "Our prices")); got != first {
+	anew := to(german, "Our prices")
+	if got := w.written(anew); got != first {
 		w.Error("the only first email there may be is written anew, and it is another one")
+	}
+	if s := w.write(anew); s.ID != first || s.State != email.StateChecking || s.Reason != "" {
+		w.Errorf("the same call again: %s", words(s))
 	}
 
 	ada := person("ada")

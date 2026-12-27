@@ -100,8 +100,8 @@ type Keys struct {
 	Agent string
 	// Same is the email whoever it was written to, and Word what the check was asked.
 	Same, Word string
-	// Message is the Message-ID that an answer may name, and Return the address that a
-	// notice of failure comes back to.
+	// Message is the Message-ID that an answer of the other side's may name, and Return the
+	// address that a notice of failure comes back to.
 	Message, Return string
 	// Address is the other side's address as it is, for whoever lists or erases.
 	Address string

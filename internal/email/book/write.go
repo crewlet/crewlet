@@ -88,8 +88,13 @@ func (w *writing) made() (Row, bool, error) {
 	if r, found, err := w.row(w.d.ID); err != nil || found {
 		return r, found, err
 	}
-	rows, err := w.pick(Pick{Column: ColumnMessage, Key: w.key(ColumnMessage, email.MessageID(w.d.ID, w.l.Domain))})
-	i := slices.IndexFunc(rows, func(r Row) bool { return r.Out })
+	id := email.MessageID(w.d.ID, w.l.Domain)
+	p := Pick{Column: ColumnMessage, Key: w.messageKey(w.d.To, id)}
+	if w.d.Answers != uuid.Nil { // the draft does not say to whom it goes
+		p = Pick{Column: ColumnAnswers, Key: idKey(w.d.Answers)}
+	}
+	rows, err := w.pick(p)
+	i := slices.IndexFunc(rows, func(r Row) bool { return r.Out && r.MessageID == id })
 	if err != nil || i < 0 {
 		return Row{}, false, err
 	}
@@ -265,7 +270,7 @@ func (w *writing) save(r Row) (email.Standing, error) {
 	// Whoever composed the email put its Message-ID into it, and knew only the id of the
 	// call and not into which row it goes. With another one here no answer finds its thread.
 	r.MessageID = email.MessageID(w.d.ID, w.l.Domain)
-	r.Keys.Message = w.key(ColumnMessage, r.MessageID)
+	r.Keys.Message = w.messageKey(r.Party, r.MessageID)
 	if err := w.file(&r, size); err != nil {
 		return email.Standing{}, err
 	}
