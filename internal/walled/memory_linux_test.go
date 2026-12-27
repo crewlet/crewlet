@@ -26,6 +26,29 @@ func threads() {
 	}
 }
 
+// THE KERNEL'S REFUSAL HAS SEVERAL WORDS, by what a Go process was at when it came. No other
+// fault of one is told as it, a job's own of the same kind least of all.
+func TestWhatAProcessSaysThatIsRefusedMemory(t *testing.T) {
+	for said, want := range map[string]bool{
+		"runtime: out of memory: cannot allocate 67108864-byte block (331776000 in use)\nfatal error: out of memory\n": true,
+		"fatal error: runtime: cannot allocate memory\n":                                                               true,
+		"runtime/cgo: pthread_create failed: Resource temporarily unavailable\nSIGABRT: abort\nPC=0x7b":                true,
+		// The collector's own, as Go 1.27.5 said it.
+		"SIGSEGV: segmentation violation\nPC=0x437adc m=5 sigcode=1 addr=0x0\n\n" +
+			"goroutine 0 gp=0x3b54e15860 m=5 mp=0x3b54ea1808 [idle]:\nruntime.(*spanQueue).tryDrain(0x740a00000400?, 0x740a1a7bdb20?, 0x1855b000?)\n": true,
+
+		"SIGSEGV: segmentation violation\nPC=0x7f1 m=0 sigcode=1 addr=0x0\nsignal arrived during cgo execution\n": false,
+		"panic: runtime error: invalid memory address or nil pointer dereference\n" +
+			"[signal SIGSEGV: segmentation violation code=0x1 addr=0x0 pc=0x4a]\n\ngoroutine 7 [running]:\n": false,
+		"fatal error: all goroutines are asleep - deadlock!\n": false,
+		"": false,
+	} {
+		if OutOfMemory(said) != want {
+			t.Errorf("%q is told as a want of memory: %t, want %t", said, !want, want)
+		}
+	}
+}
+
 // A THREAD IT CANNOT HAVE IS MEMORY IT CANNOT HAVE, which the thread's stack is: whichever
 // a process is refused first, its end is told as the same.
 func TestAThreadRefusedIsMemoryRefused(t *testing.T) {
