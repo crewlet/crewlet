@@ -148,7 +148,7 @@ func (b *Bridge) ShadowedTools(name string) []ShadowedTool {
 	var out []ShadowedTool
 	for _, t := range s.tools {
 		if winner, live := b.tools[t.Name()]; live && winner != t {
-			out = append(out, ShadowedTool{Name: t.Name(), By: ServerName(winner.Instance())})
+			out = append(out, ShadowedTool{Name: t.Name(), By: winner.Server()})
 		}
 	}
 	slices.SortFunc(out, func(a, b ShadowedTool) int {
