@@ -44,6 +44,7 @@ var programmedDesk = strings.NewReplacer(
 	"    team: {label: Team}\n", "",
 ).Replace(moduletest.Desk) + `  tidy:
     about: Close what nobody answers.
+    args: {days: {about: How long nobody answered, kind: number}}
     by: program
     writes: true
 `
@@ -72,6 +73,13 @@ func (s *standInHost) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closed = true
+}
+
+// did is what it was told to compile, and whether it was ended.
+func (s *standInHost) did() ([]host.Program, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.prepared), s.closed
 }
 
 // on puts the stand-in in the place of e's own.
@@ -108,12 +116,13 @@ roles: [{name: Ada, integrations: {desk: {enabled: true}}}]
 			return map[string]any{"found": []map[string]string{{"kind": "coverage_partial", "title": "Old tickets", "said": "Three wait"}}}, nil
 		},
 		"tool": func(ctx context.Context, q asktest.Question) (any, error) {
+			var asked struct{ Args json.RawMessage }
 			seen, err := q.Calls.Read(ctx, "seen")
-			if err != nil {
+			if err = errors.Join(err, q.Into(&asked)); err != nil {
 				return nil, err
 			}
 			_, err = q.Send(ctx, protocol.Request{Method: "DELETE", URL: vendor.URL + "/api/tickets", As: "agent"})
-			return map[string]any{"output": seen}, err
+			return map[string]any{"output": map[string]any{"seen": seen, "asked": asked.Args}}, err
 		},
 	}}).on(e)
 	runs(t, e, settings, programmedDesk)
@@ -134,8 +143,9 @@ roles: [{name: Ada, integrations: {desk: {enabled: true}}}]
 		t.Errorf("the card says %+v, %v", findings, err)
 	}
 	_, call := uses(t, e, "ada")
-	if res := call("desk_tidy", `{}`); res.Failed || !strings.Contains(res.Output, `{\"tickets\":3}`) {
-		t.Errorf("the tool answers %+v, and not what the look had seen", res)
+	if res := call("desk_tidy", `{"days": 30}`); res.Failed || !strings.Contains(res.Output, `\"seen\":{\"tickets\":3}`) ||
+		!strings.Contains(res.Output, `\"asked\":{\"days\":30}`) {
+		t.Errorf("the tool answers %+v, and neither what the look had seen nor what it was asked", res)
 	}
 	if want := []string{"GET /api/tickets sk-1", "GET /api/me Bearer pat-ada", "DELETE /api/tickets Bearer pat-ada"}; !slices.Equal(sent, want) {
 		t.Errorf("the desk was sent %q, want %q", sent, want)
@@ -413,4 +423,74 @@ func TestAModulesProgramIsReadyBeforeItIsAsked(t *testing.T) {
 		t.Errorf("it is named %s, protocol %d", s.prepared[0].SHA256, s.prepared[0].Protocol)
 	}
 	(&Engine{}).stopPrograms() // one a failed boot left without a host
+}
+
+// WHAT A NODE KEEPS FOR ITS COMPANY'S PROGRAMS REFUSES THAT COMPANY NOTHING. It is told
+// apart as the node is sized, beside what its runs take, so a later revision and a move
+// of the files are judged without it, as a node that has no room for it starts.
+func TestWhatANodeKeepsForProgramsRefusesNothing(t *testing.T) {
+	t.Parallel()
+	boot, cfg := testBootstrap(t), parseCompany(t, boxCompanyDoc("direct", ""))
+	e := &Engine{boot: &boot, profile: boot.Profile("node-a"), cores: 4, gitCores: 2}
+	e.companyWork.Store(&companyWork{runs: cfg.HostRuns(), programs: true})
+	n := e.budgetNode(&boot)
+	run, _ := n.BoxFloor()
+	if !n.Programs || run == 0 {
+		t.Fatalf("a node whose company makes runs on it and brings programs is sized for %+v", n)
+	}
+	lines, git, err := e.linesOn(&boot, n, nodememory.Memory{Bytes: 64 << 30}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.limitMemory(&boot, git); err != nil {
+		t.Fatal(err)
+	}
+	kept := *e.boxMemory.Load()
+	if lines.Programs == 0 || kept.programs != lines.Programs {
+		t.Fatalf("of a line of %d for them the node says %d", lines.Programs, kept.programs)
+	}
+
+	// Each on the least memory it does with where no line is kept for them.
+	revised := kept
+	revised.memory = kept.engine - kept.programs + run
+	e.boxMemory.Store(&revised)
+	if err := e.boxesWanted(t.Context(), cfg); err != nil {
+		t.Errorf("a revision is refused for it: %v", err)
+	}
+	nats := config.StoreObjects{Backend: config.ObjectBackendNATS}
+	without := e.migrationBudget(nats)
+	without.Programs = false
+	e.boxMemory.Store(&boxMemory{memory: nodeFloor(t, without), programs: kept.programs})
+	if err := e.objectsFit(nats); err != nil {
+		t.Errorf("a move of the files is refused for it: %v", err)
+	}
+}
+
+// AN ENGINE COMPILES THE PROGRAMS OF THE COMPANY IT TAKES ON, before anything asks one,
+// and none of them outlives it.
+func TestAnEngineReadiesItsCompanysProgramsAndEndsThem(t *testing.T) {
+	t.Parallel()
+	s, r := &standInHost{}, newDrainRig(t)
+	r.programs = func() programHost { return s }
+	e := r.start(t)
+	cfg, err := config.ParseCompanyDocument([]byte(companyWithoutSandboxDoc + moduletest.Installed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: programmedDesk}); err != nil {
+		t.Fatal(err)
+	}
+	next, err := NewCompanyWith(cfg, e.resolver())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.followCompany(t.Context(), next)
+	e.preparing.Wait()
+	if prepared, closed := s.did(); len(prepared) != 1 || prepared[0].Module != "desk" || closed {
+		t.Errorf("it compiled %+v as it took the company on, and ended them: %v", prepared, closed)
+	}
+	e.Stop(context.WithoutCancel(t.Context()))
+	if _, closed := s.did(); !closed {
+		t.Error("it stopped, and its programs run on")
+	}
 }
