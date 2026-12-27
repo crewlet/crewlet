@@ -206,6 +206,10 @@ const PART_OF: Readonly<Record<string, { screen: readonly string[]; why: string 
     screen: ["routes/gitlet/change/ChangePage.tsx"],
     why: "a finding written on picked lines and each finding's reply box, fields of the change page's one draft",
   },
+  "routes/settings/NodeSettingEditor.tsx": {
+    screen: ["routes/settings/NodeSettings.tsx"],
+    why: "one setting's panel, whose change joins those of the node's settings page, which declares them",
+  },
   // MODAL, AND STILL THE TAB'S: every change made in these dialogs lands in
   // the Agents tab's draft and outlives the dialog, until the tab's Review.
   "routes/settings/integrations/access/Dialogs.tsx": {

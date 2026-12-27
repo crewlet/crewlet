@@ -75,7 +75,7 @@ func (r *hostRig) launchIn(turnID string, cell Placement, node string) PendingRu
 // waiter is node's waiter. Given a roster, it holds the launch-node watch on
 // every pass, as the one node of the fleet that judges gone launch nodes, and
 // every seat.
-func (r *hostRig) waiter(node string, roster NodeRoster) *Waiter {
+func (r *hostRig) waiter(node string, silences NodeRoster) *Waiter {
 	r.t.Helper()
 	opts := WaiterOptions{
 		Fleet: fleetOf(func() time.Time { return r.now }),
@@ -83,8 +83,11 @@ func (r *hostRig) waiter(node string, roster NodeRoster) *Waiter {
 		Now:      func() time.Time { return r.now },
 		Readings: nodeReadings(r.t, r.managers),
 	}
-	if roster != nil {
-		opts.Roster, opts.SeatHolder = roster, seatsHeldBy(node+":1")
+	if fleet, ok := silences.(*roster); ok {
+		fleet.now = opts.Now
+	}
+	if silences != nil {
+		opts.Roster, opts.SeatHolder = silences, seatsHeldBy(node+":1")
 		opts.ClaimDuty, opts.DutyTTL = holding, time.Minute
 	}
 	w, err := NewWaiter(opts)
@@ -225,19 +228,32 @@ func TestAWaiterTakesTheRosterAndTheLaunchNodeWatchTogether(t *testing.T) {
 // ---------------------------------------------------------------------
 
 // roster is the fleet's presence as a case sets it, counting the questions it
-// is asked.
+// is asked. A node is silent from the first question that finds it gone, by the
+// clock of the rig whose waiter asks.
 type roster struct {
 	mu      sync.Mutex
 	present map[string]bool
+	missed  map[string]time.Time
+	now     func() time.Time
 	err     error
 	asked   int
 }
 
-func (r *roster) Present(_ context.Context, node string) (bool, error) {
+func (r *roster) Silent(_ context.Context, node string) (time.Duration, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.asked++
-	return r.present[node], r.err
+	if r.err != nil || r.present[node] {
+		delete(r.missed, node)
+		return 0, r.err
+	}
+	if r.missed == nil {
+		r.missed = map[string]time.Time{}
+	}
+	if _, missed := r.missed[node]; !missed {
+		r.missed[node] = r.now()
+	}
+	return r.now().Sub(r.missed[node]), nil //fixedwait:stated the rig's own clock
 }
 
 func (r *roster) questions() int {
@@ -428,11 +444,11 @@ func TestAJobLostBeforeItsNodeWentHasLostItsBoxWithIt(t *testing.T) {
 	}
 }
 
-// A NODE BACK WITHIN THE HOST GRACE KEEPS ITS RUNS, and its absence is
-// measured afresh the next time it goes: a restart is no departure.
+// A NODE BACK WITHIN THE HOST GRACE KEEPS ITS RUNS, and is asked about afresh the
+// next time it goes: a restart is no departure.
 //
-// Mutation: keep the first absence's instant across a return, and the second
-// absence is judged gone at once.
+// Mutation: go by an instant of the waiter's own that it keeps across a return, and
+// the second absence is judged gone at once.
 func TestALaunchNodeBackWithinTheHostGraceKeepsItsRuns(t *testing.T) {
 	t.Parallel()
 	rig := newHostRig(t)
@@ -454,83 +470,6 @@ func TestALaunchNodeBackWithinTheHostGraceKeepsItsRuns(t *testing.T) {
 		t.Errorf("a node that came back within the host grace had its run judged gone at %v",
 			lostAt(got))
 	}
-}
-
-// AN ABSENCE IS TIMED WITHIN ONE STINT OF THE LAUNCH-NODE WATCH. This waiter
-// saw node-a without its presence, then lost the watch; a peer held it while
-// node-a came back; and when the watch came back here, the host grace later,
-// node-a happened to be away again — a second restart. Timed from the first
-// sighting, that one pass judged a live node gone and ended its runs. A verdict
-// needs an absence this waiter watched whole, so the clock starts again with
-// the stint: whether the watch was lost or its claim could not be confirmed.
-//
-// Mutation: keep the absences across a lost watch, or across a claim that
-// failed, and the node is judged gone on the first pass back.
-func TestAnAbsenceIsTimedWithinOneStintOfTheLaunchNodeWatch(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		lose func(watch *watchStint)
-	}{
-		{"the watch was lost", func(w *watchStint) { w.set(false, nil) }},
-		{"its claim failed", func(w *watchStint) { w.set(false, errors.New("coordination store unreachable")) }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			rig := newHostRig(t)
-			rig.launchIn("t-stint", Direct, "node-a")
-			fleet := &roster{}
-			fleet.set("node-a", false)
-			watch := &watchStint{holds: true}
-			w, err := NewWaiter(WaiterOptions{
-				Fleet: fleetOf(func() time.Time { return rig.now }),
-				Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
-				Node: "node-b", Roster: fleet, SeatHolder: seatsHeldBy("node-b:1"), ClaimDuty: watch.claim, DutyTTL: time.Minute,
-				Now: func() time.Time { return rig.now },
-			})
-			if err != nil {
-				t.Fatalf("NewWaiter: %v", err)
-			}
-
-			tickOnce(t, w)
-			tc.lose(watch)
-			tickOnce(t, w)
-			rig.now = rig.now.Add(DefaultHostGrace + time.Second)
-			watch.set(true, nil)
-			tickOnce(t, w)
-			if got := rig.get("t-stint"); got.Lost != nil || len(rig.announced()) != 0 {
-				t.Fatalf("a node found away on the first pass back on the watch was judged gone at %v",
-					lostAt(got))
-			}
-
-			// AND WATCHED WHOLE WITHIN THE STINT, the verdict still comes.
-			rig.now = rig.now.Add(DefaultHostGrace)
-			tickOnce(t, w)
-			if got := rig.get("t-stint"); got.Lost == nil {
-				t.Fatal("a node away for the host grace within one stint was not judged gone")
-			}
-		})
-	}
-}
-
-// watchStint is the launch-node watch as a case holds it: whether this node
-// holds it now, or why it cannot say.
-type watchStint struct {
-	mu    sync.Mutex
-	holds bool
-	err   error
-}
-
-func (w *watchStint) claim(context.Context) (bool, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.holds, w.err
-}
-
-func (w *watchStint) set(holds bool, err error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.holds, w.err = holds, err
 }
 
 // A NODE WITHOUT THE LAUNCH-NODE WATCH STILL DRIVES ITS OWN BOXES, and judges no
@@ -667,10 +606,10 @@ type heldEnd struct {
 	err error
 }
 
-func (r *heldRoster) Present(ctx context.Context, _ string) (bool, error) {
+func (r *heldRoster) Silent(ctx context.Context, _ string) (time.Duration, error) {
 	<-ctx.Done()
 	r.ended <- heldEnd{at: time.Now(), err: ctx.Err()}
-	return false, ctx.Err()
+	return 0, ctx.Err()
 }
 
 // A RUN PARKED ON A QUESTION ON A GONE NODE WAITS WITHOUT ITS BOX: its answer

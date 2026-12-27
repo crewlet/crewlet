@@ -118,7 +118,7 @@ func (Kimi) homeLoads(paths Paths) homeLoads {
 }
 
 func (Muse) homeLoads(paths Paths) homeLoads {
-	return loadsOf(paths, museCheckouts(paths, true), paths.MuseConfig(), paths.Home+"/.local/share/muse")
+	return loadsOf(paths, museCheckouts(paths, false, true, true), paths.MuseConfig(), paths.Home+"/.local/share/muse")
 }
 
 // homeLoads of Hermes Agent: its checkouts' are read by its own code

@@ -170,6 +170,11 @@ func (s *Service) activeCompany(ctx context.Context) (*config.Company, store.Rev
 	if err != nil {
 		return nil, store.Revision{}, err
 	}
+	// ITS MODULES WITH IT, for what they alone say: which of a connection's
+	// answers are secrets, and what the engine reads for one without the
+	// document naming it. One this node can't read says neither, so its
+	// answers stay masked.
+	_ = company.AttachModules(ctx, s.modules)
 	return company, cur.revision, nil
 }
 

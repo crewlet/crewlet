@@ -16,6 +16,10 @@ import (
 // waits for good, so that only the script ends it. Where $HOME/blinds is, what the start
 // judged is gone by then; where $HOME/gone is, the note helper; where $HOME/breaks is, that
 // one fails when it is asked for the init event; and where $HOME/mute is, there is none.
+//
+// Nor is there one where $HOME/breaks is: a look that began before the helper was swapped may
+// still be reading, and would find the event and call the start good. The start hook's line,
+// written after the swap, has the script ask the helper that fails.
 const claudePluginsView = `#!/bin/sh
 case "$1" in --version) echo '2.1.358 (Claude Code)'; exit 0;; esac
 cat > /dev/null
@@ -24,7 +28,7 @@ cat > /dev/null
 [ ! -f "$HOME/breaks" ] || { h=$(find "$HOME/.crewlet" -name claude-notehelper); cp -p "$h" "$h.real"
 printf '%s\n' '#!/bin/sh' 'case "$*" in *claude-init*) exit 1;; esac' 'exec "$0.real" "$@"' > "$h.next"; chmod 700 "$h.next"; mv "$h.next" "$h"; }
 printf '%s\n' '{"type":"system","subtype":"hook_started","hook_event":"SessionStart"}'
-[ -f "$HOME/mute" ] || printf '{"type":"system","subtype":"init","cwd":"/w","session_id":"s","tools":["Bash"],"mcp_servers":[],"model":"m","plugins":%s}\n' "$(cat "$HOME/plugins")"
+[ -f "$HOME/mute" ] || [ -f "$HOME/breaks" ] || printf '{"type":"system","subtype":"init","cwd":"/w","session_id":"s","tools":["Bash"],"mcp_servers":[],"model":"m","plugins":%s}\n' "$(cat "$HOME/plugins")"
 while [ -f "$HOME/waits" ]; do sleep 1; done
 echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
 `

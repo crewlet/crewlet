@@ -21,10 +21,13 @@ const (
 	FromDefault     SettingFrom = "default"
 )
 
-// Valid reports whether f is one of this build's.
-func (f SettingFrom) Valid() bool {
-	return slices.Contains([]SettingFrom{FromFile, FromFlag, FromEnvironment, FromDefault}, f)
+// SettingSources is everything a setting can come from.
+func SettingSources() []SettingFrom {
+	return []SettingFrom{FromFile, FromFlag, FromEnvironment, FromDefault}
 }
+
+// Valid reports whether f is one of this build's.
+func (f SettingFrom) Valid() bool { return slices.Contains(SettingSources(), f) }
 
 // SettingInForce is one setting a node runs with.
 type SettingInForce struct {

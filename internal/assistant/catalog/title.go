@@ -76,8 +76,9 @@ func RequestTitle(pattern string, path map[string]string) string {
 		noun = cards.Humanise(segments[last-1]) + " " + lowerFirst(noun)
 	}
 	// WHAT A PERSON CALLS IT, where the path says it wrong: a
-	// `/config/roles/{id}` is a seat ([resources]).
-	if r, ok := resourceAt(template); ok {
+	// `/config/roles/{id}` is a seat ([resources]). A family that gives no
+	// noun of its own, as a restart's, is named by its path.
+	if r, ok := resourceAt(template); ok && r.Noun != "" {
 		noun = capitalised(r.Noun)
 	}
 	if len(values) == 0 {

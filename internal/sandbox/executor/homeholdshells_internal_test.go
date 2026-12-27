@@ -60,7 +60,7 @@ func TestAPutBackBesideAnotherRunsHoldSaysNothing(t *testing.T) {
 		s := newSharedBoxes(t, 2, person)
 		back := func(i int) (int, string) {
 			code, _, stderr := saidUnder(t, argv, "", "chl=1; "+putBackHome(s.paths[i].CopilotSettings(),
-				s.paths[i].CopilotHeldSettings(), s.paths[i].Box, sandbox.HomeLeftSettings))
+				s.paths[i].CopilotHeldSettings(), s.paths[i].Box))
 			return code, stderr
 		}
 		s.hold(0)
@@ -249,7 +249,7 @@ func TestAPutBackDecidesOnOneReadingOfTheFile(t *testing.T) {
 				if err := os.Chmod(bin+"/od", 0o700); err != nil { //nolint:gosec // a program
 					t.Fatal(err)
 				}
-				code, _, said := saidUnder(t, argv, bin, putBackHome(live, p.CopilotHeldSettings(), p.Box, sandbox.HomeLeftSettings))
+				code, _, said := saidUnder(t, argv, bin, putBackHome(live, p.CopilotHeldSettings(), p.Box))
 				if code != 0 || said != "" {
 					t.Errorf("the put-back exited %d saying %q, want it quiet", code, said)
 				}
@@ -291,7 +291,7 @@ func TestAnEditTakenBackIsSaidOnlyForADeadHolder(t *testing.T) {
 				s := newSharedBoxes(t, 2, person)
 				s.hold(0)
 				p := s.paths[c.by]
-				cmd := putBackHome(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box, sandbox.HomeLeftSettings)
+				cmd := putBackHome(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box)
 				if c.by == 1 {
 					cmd = holdHomeShell(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box)
 					if err := os.Remove(s.paths[0].CopilotHeldSettings() + heldToken); err != nil { // or it is known live by it
@@ -320,16 +320,26 @@ func TestAnEditTakenBackIsSaidOnlyForADeadHolder(t *testing.T) {
 	})
 }
 
+// noRoom begins a script no file of which may grow past a block (512 bytes, bash's 1024): a longer
+// one is cut short there, its write failing (EFBIG, signal 25 ignored), as on a disk that is full.
+const noRoom = "trap '' 25; ulimit -f 1; "
+
+// beginningOf is whether got is a beginning of whole, and not all of it.
+func beginningOf(got, whole string) bool {
+	return got != "" && len(got) < len(whole) && strings.HasPrefix(whole, got)
+}
+
 // THE PERSON'S OWN HOME FILE STAYS HELD WHERE IT COULD NOT GO BACK, UNDER EVERY SHELL
-// A BOX MAY RUN: a launch that fails as it gives it back for a dead run, the file
-// emptied for it by then, leaves the shared copy whole, and the next launch gives
+// A BOX MAY RUN: a launch that fails as it gives it back for a dead run, its
+// beginning in the file by then, leaves the shared copy whole, and the next launch gives
 // that back and holds it, never what stands in the file.
 //
 // Mutation: remove the dead run's entry before the person's own is back.
 func TestAPersonsFileThatCouldNotGoBackStaysHeld(t *testing.T) {
 	t.Parallel()
 	underEveryShell(t, func(t *testing.T, argv []string) {
-		const person, run = `{"theme":"dark"}`, `{"run":1}`
+		const run = `{"run":1}`
+		person := `{"theme":"dark"` + strings.Repeat(" ", 4<<10) + "}"
 		s := newSharedBoxes(t, 2, person)
 		s.hold(0)
 		if err := os.Remove(s.paths[0].CopilotHeldSettings() + heldToken); err != nil { // or it is known live by it
@@ -338,10 +348,9 @@ func TestAPersonsFileThatCouldNotGoBackStaysHeld(t *testing.T) {
 		putAt(t, s.target, run)
 		aged(t, s.entries()[0], 2*heldLapseSeconds*time.Second)
 		p := s.paths[1]
-		code, _, said := saidUnder(t, argv, "", `cat() { case $1 in *`+heldShared+`) return 1;; esac; command cat "$@"; }; `+
-			holdHomeShell(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box))
-		if code == 0 || !strings.Contains(said, "was not put back") || readAt(s.target) != "" {
-			t.Fatalf("the premise: the hold ended %d saying %q, the file reading %q", code, said, readAt(s.target))
+		code, _, said := saidUnder(t, argv, "", noRoom+holdHomeShell(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box))
+		if code == 0 || !strings.Contains(said, "was not put back") || !beginningOf(readAt(s.target), person) {
+			t.Fatalf("the premise: the hold ended %d saying %q, the file reading %.40q", code, said, readAt(s.target))
 		}
 		if kept := readAt(s.target + heldShared); kept != person || len(s.entries()) != 1 {
 			t.Errorf("past it the shared copy reads %q beside %d entries, want the person's own and the dead run's entry",

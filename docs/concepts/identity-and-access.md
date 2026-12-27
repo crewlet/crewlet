@@ -1895,9 +1895,9 @@ to. The first verdict that finds the copy sound again ends it.
   too**, for sessions, tokens and what agents do for that person.
 - **A name, a login and a seat are changed the same way.** This node seals the name
   and checks the seat against the org chart it runs; the other decides whether the
-  login or the seat is free. Until this node's own rows hold a changed login or
-  seat, they answer nothing about that person: with no other node to ask, their
-  requests are `503`.
+  login or the seat is free. Once this node has confirmed a changed login or seat,
+  its own rows answer nothing about that person until they hold the change: with no
+  other node to ask, their requests are `503`.
 - **A password link for somebody is issued the same way.** This node makes the link
   and shows it; the other gets only a hash of its secret, and decides on its own
   rows whether you hold everything the person does.

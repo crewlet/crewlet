@@ -576,7 +576,7 @@ func TestASilentHostsCompletionIsAskedOnTheSchedule(t *testing.T) {
 			rig.onNode(t, "node-b", asks, nil)
 			rig.launchedBy("t1", "node-a")
 			rig.runner.Finish(Result{Success: true})
-			fleet := &roster{}
+			fleet := &roster{now: func() time.Time { return rig.now }}
 			fleet.set("node-a", tc.back)
 			waiter := func(node string) *Waiter {
 				w, err := NewWaiter(WaiterOptions{Fleet: fleetOf(func() time.Time { return rig.now }),

@@ -32,7 +32,7 @@ func TestARecordThatLoadsSlowerThanAPullIsApplied(t *testing.T) {
 		}
 	})
 	n := newWiredNode(t, q, "node-a")
-	jsapitest.SlowLoads(t, srv.NATS(), jsapitest.ConsumerNext(n.spec.Name), nats.Token(externaltest.Token))
+	jsapitest.SlowLoads(t, srv.NATS(), jsapitest.ConsumerNext(n.spec.Name), nil, nats.Token(externaltest.Token))
 	n.start()
 	for _, id := range []string{"a", "b"} {
 		if _, err := n.write(t.Context(), statelog.Subject{Kind: "object", ID: id}, statelog.Position{}); err != nil {

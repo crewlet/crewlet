@@ -45,8 +45,8 @@ type mailbox interface {
 	// now, ended by the broker's answer ([puller.ask]).
 	take(ctx context.Context, n, maxBytes int, wait time.Duration) ([]mail, pullEnd, error)
 	// asked is how many requests the reader has sent; emptiedAfter reports
-	// whether the broker answered one sent after the asked-th with nothing
-	// left to deliver, on time or late ([puller.emptiedAfter]).
+	// whether the broker answered one sent after the asked-th with its word that
+	// no mail was due, on time or late ([puller.emptiedAfter]).
 	asked() uint64
 	emptiedAfter(asked uint64) bool
 	// emptySince is when the newest request was sent that the broker answered

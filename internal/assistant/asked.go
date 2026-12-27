@@ -38,10 +38,12 @@ func askedToOpen(question string, names []string, setup bool) bool {
 }
 
 // plainWords is s lowercased with every run of characters other than letters,
-// digits and hyphens one space, so "Google_Cloud's" reads "google cloud s".
+// digits, hyphens and underscores one space, so "Google Cloud's" reads "google
+// cloud s". AN IDENTIFIER IS ONE WORD: "raise store.max_open_conns" asks to
+// open nothing.
 func plainWords(s string) string {
 	return strings.Join(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-'
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_'
 	}), " ")
 }
 

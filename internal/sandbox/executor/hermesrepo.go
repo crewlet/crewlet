@@ -45,7 +45,7 @@ const hermesGateWait = 60 * time.Second
 // ([hermesSystemMaxBytes]), after the run's own text.
 func hermesCheckouts(paths Paths) checkoutSpec {
 	return checkoutSpec{Limit: checkoutUnlimited, Gated: true,
-		Budget: &checkoutBudget{Form: "hermes", Own: paths.System(), Bytes: hermesSystemMaxBytes}}
+		Budget: &checkoutBudget{Form: "hermes", Own: []string{paths.System()}, Bytes: hermesSystemMaxBytes}}
 }
 
 // checkoutHome is where a Hermes run keeps its checkouts' instructions

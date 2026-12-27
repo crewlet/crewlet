@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -20,9 +21,11 @@ import (
 //
 // Each vendor package implements it and registers it from its own init
 // ([Register]), so the engine's setup pass and the access routes reach every
-// vendor through [Lookup] and no vendor is named in either.
+// vendor through [VendorOf] and no vendor is named in either. A connected
+// module's is made from its definition ([RegisterConnected]).
 type Vendor interface {
-	// Kind is the integration whose accounts this manages: one of [Kinds].
+	// Kind is the integration whose accounts this manages: one of [Kinds], or
+	// the name of a connection.
 	Kind() integration.Kind
 
 	// Catalog is the static half of what this vendor offers per seat.
@@ -61,7 +64,10 @@ type OpenInput struct {
 	// Sink seals a COMPANY value the session itself must keep current
 	// before it can act: Slack's app-configuration token, whose refresh
 	// token is single use, so a rotation is sealed before it is used. A
-	// seat's credentials never go through it (the sync seals [Minted]).
+	// seat's credentials never go through it (the sync seals [Minted]), save
+	// for what the engine makes for an agent of a connected module: a second
+	// one would break the vendor's page a person pasted the first into, so
+	// the session makes it only where the store holds none.
 	// Nil on a preview, where the session rotates nothing.
 	Sink provision.TokenSink
 
@@ -128,6 +134,10 @@ type Session interface {
 	// vendor shows the person already did it.
 	Apply(ctx context.Context, in ApplyInput) (StepResult, error)
 }
+
+// Reporter is a [Session] that found something no seat's record holds, such as a
+// credential that ends soon. The sync says it beside its own findings.
+type Reporter interface{ Findings() []integration.Finding }
 
 // ObserveInput is the seats a session reads back.
 type ObserveInput struct {
@@ -383,12 +393,22 @@ type Catalog struct {
 	// credential itself first: `APP_KEY` for Datadog; `TOKEN` and `EMAIL`
 	// for Atlassian; `BOT_TOKEN` and `SIGNING_SECRET` for Slack; `APP_KEY`
 	// and `APP_WEBHOOK_SECRET` for GitHub. Each is sealed under
-	// [SinkName](Kind, field, handle). Empty only where every lane's
-	// credential is issued at use ([LaneSpec.Issued]).
+	// [Catalog.SinkName]. Empty only where every lane's credential is issued
+	// at use ([LaneSpec.Issued]).
 	Credentials []string
+
+	// Space is where a connection to a module has them sealed. Its owner chose
+	// its name, which could be any kind's, so it is empty for a kind of the
+	// engine's own.
+	Space module.Space
 
 	// Lanes are the lanes this kind grants, each with what it offers.
 	Lanes []LaneSpec
+
+	// SignedIn is a kind whose account for a seat is whoever its credential
+	// signs in as. A person may paste another account's at any time, so the
+	// ledger's account follows what the vendor answers.
+	SignedIn bool
 }
 
 // isCredential reports whether field is the sealed credential itself, the

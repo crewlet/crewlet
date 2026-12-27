@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -82,6 +83,10 @@ type notifications struct {
 	admits notify.Admitter
 
 	service *notify.Service
+
+	// modules are the connections whose deliveries this node routes, by name
+	// ([Engine.reconcileModules]).
+	modules map[string]bool
 
 	// slack is the vendor chat surface.
 	slack *slack.Transport
@@ -482,6 +487,10 @@ func (e *Engine) startNotifications(ctx context.Context, c *Company) error {
 		}
 	}
 
+	moduleParsers, modulePrompts := e.moduleParsers(ctx, c)
+	parsers, prompts = append(parsers, moduleParsers...), append(prompts, modulePrompts...)
+	e.routeModules(moduleParsers)
+
 	// And the engine's own chat's working indicator, which no transport
 	// carries ([Engine.applyChatStatus]).
 	e.applyChatStatus(ctx, c)
@@ -542,6 +551,7 @@ func (e *Engine) inboundService(c *Company, parsers []notify.Parser,
 		// Every source this build's producers write, run here or not, so a
 		// first-party delivery from any other (a newer build's) passes to a peer.
 		FirstParty:  declaredInboundSources(),
+		Behind:      e.behindSettings,
 		DeadLetters: letters,
 	})
 }
@@ -651,15 +661,15 @@ func (e *Engine) WebhookSecrets() webhooks.Secrets {
 // [Engine.RoutedSources], which answers whether a verified delivery would
 // reach a seat. Nil when there is no company yet ("cannot say").
 func (e *Engine) VerifiableSources() []string {
-	if e.Company() == nil {
+	company := e.Company()
+	if company == nil {
 		return nil
 	}
-	sources := e.WebhookSecrets().Verifiable()
-	if sources == nil {
-		// A real empty answer: collapsing it into nil would report the most
-		// alarming state as unknown.
-		return []string{}
-	}
+	// NEVER NIL from here: collapsing a real empty answer into it would report
+	// the most alarming state as unknown.
+	sources := append([]string{}, e.WebhookSecrets().Verifiable()...)
+	sources = append(sources, e.verifiableConnections(company)...)
+	slices.Sort(sources)
 	return sources
 }
 

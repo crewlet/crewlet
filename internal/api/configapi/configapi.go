@@ -203,6 +203,9 @@ type Service struct {
 	// withheld refuses a use of a feature whatever runs the engine
 	// withholds; nil withholds none ([Options.Withheld]).
 	withheld Withheld
+	// modules reads and keeps the packages of the modules a document names
+	// ([Options.Modules]).
+	modules Modules
 	// node is this node's id ([Options.Node]), which an unknown outcome and a
 	// lost race name as the one node holding the revision they stored.
 	node string
@@ -262,6 +265,12 @@ type AgentSeatLimit func(ctx context.Context) (limit int, set bool, err error)
 // where it is withheld, any other error where this node cannot say, which
 // refuses the write rather than lets it past (ADR-0209).
 type Withheld func(f coord.Feature) error
+
+// Modules is the packages of the modules a company document names.
+type Modules interface {
+	config.ModuleReader
+	Keep(ctx context.Context, modules map[string]config.Module) error
+}
 
 // Options wire the service.
 type Options struct {
@@ -332,6 +341,11 @@ type Options struct {
 	// AgentSeatLimit reads the most agent seats a written document may
 	// declare, set through the operate grant. Nil sets none.
 	AgentSeatLimit AgentSeatLimit
+
+	// Modules reads the definitions of the modules a written document names,
+	// and keeps their packages for the company before a revision that names
+	// them is activated. Nil reads none, so a document naming one is refused.
+	Modules Modules
 
 	// Withheld refuses a write that takes up a feature whatever runs the
 	// engine withholds ([Withheld]). Nil withholds none.
@@ -427,6 +441,7 @@ func New(opts Options) (*Service, error) {
 		signInLimits:   opts.SignInLimits,
 		agentSeatLimit: opts.AgentSeatLimit,
 		withheld:       opts.Withheld,
+		modules:        opts.Modules,
 		node:           opts.Node, raises: opts.Raises, secrets: opts.Secrets, grants: opts.Grants,
 	}
 	if s.raises == nil {

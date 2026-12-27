@@ -510,6 +510,9 @@ func withRequired(opts api.Options) api.Options {
 	if opts.Inbound.Secrets == nil {
 		opts.Inbound.Secrets = func() webhooks.Secrets { return webhooks.Secrets{} }
 	}
+	if opts.Inbound.SettingsAt == nil {
+		opts.Inbound.SettingsAt = func() time.Time { return time.Time{} }
+	}
 	if opts.Inbound.AppFlow == nil {
 		opts.Inbound.AppFlow = noAppFlow{}
 	}
@@ -527,6 +530,9 @@ func withRequired(opts api.Options) api.Options {
 	}
 	if opts.Models == nil {
 		opts.Models = noRoutes{}
+	}
+	if opts.Modules == nil {
+		opts.Modules = noRoutes{}
 	}
 	if opts.Retention == nil {
 		opts.Retention = fleet
@@ -605,8 +611,8 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 	for _, field := range []string{
 		"Runtime", "Sources.Company", "Sources.Events", "Sources.NodeID",
 		"Sources.Chart", "Sources.Holders", "Sources.WithheldContacts", "Sources.Coord",
-		"Inbound.Publisher", "Inbound.Claims", "Inbound.Secrets", "Inbound.AppFlow", "Inbound.CloudIDs",
-		"Config", "Secrets", "Setup", "Models", "Retention", "Capacity", "FleetBroker", "FleetNodes", "Backup",
+		"Inbound.Publisher", "Inbound.Claims", "Inbound.Secrets", "Inbound.SettingsAt", "Inbound.AppFlow", "Inbound.CloudIDs",
+		"Config", "Secrets", "Setup", "Models", "Modules", "Retention", "Capacity", "FleetBroker", "FleetNodes", "Backup",
 		"AuthEvents", "Inbox", "Credentials", "ChatLive", "Nodes", "Code", "Audit",
 	} {
 		if !strings.Contains(err.Error(), "Options."+field) {

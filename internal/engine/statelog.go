@@ -229,6 +229,9 @@ type stateLog struct {
 	nodeID string
 	db     *store.DB
 	fleet  coord.Fleet
+	// starting is whether this node's start may yet fail ([Engine.starting]), which its row
+	// says. Nil is no.
+	starting func() bool
 
 	// floorMemos is each domain's published floor as a READ is served it,
 	// refreshed off the read's path (servedhealth.go).
@@ -674,10 +677,11 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 		mode:   e.Mode(),
 		ring:   ring,
 		nodeID: nodeID, db: e.backends.Store, fleet: e.backends.Fleet,
-		epoch:   e.applyEpoch,
-		metrics: e.metrics,
-		witness: e.stateLogWitness(),
-		skills:  skillDetector{}, applyHooks: e.applyHooks(),
+		starting: e.starting,
+		epoch:    e.applyEpoch,
+		metrics:  e.metrics,
+		witness:  e.stateLogWitness(),
+		skills:   skillDetector{}, applyHooks: e.applyHooks(),
 		ceilings: ceilings, volume: streamVolume(boot), floor: BrokerFloorFor(boot),
 		clustered: host.Clustered(),
 		run:       runCtx, stop: cancel,
@@ -4376,6 +4380,12 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	// The run of rows this one goes on with, a process before this one's included. Off a
 	// register that couldn't be read it begins another.
 	row.KeptSince, row.KeptTo = before.Kept(keptRowGap), before.StoredAt
+	// A START THAT MAY YET FAIL IS NO ENGINE THAT RUNS, or a node that fails each would never be
+	// silent (silence.go). Off a register that couldn't be read it begins to count: given up later,
+	// never sooner.
+	if s.starting != nil && s.starting() {
+		row.LastRan = before.Ran()
+	}
 	unpublished := s.fleet.PutPositions(ctx, row)
 	switch {
 	case unpublished == nil:
