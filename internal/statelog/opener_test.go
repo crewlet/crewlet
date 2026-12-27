@@ -694,6 +694,14 @@ func TestARepeatedReanchorsTransitionKeepsTheCheckpoint(t *testing.T) {
 		f, in := stage(t)
 		in.LastSeq = 4
 		in.Unheld = &statelog.TailRecord{Seq: 3, Kind: "edit", Subject: "object.c", Writer: "node-c", OpID: "op-lost"}
+		const readmit = "node-c, which wrote that record, is evicted"
+		if err := in.Discarding(); err == nil || strings.Contains(err.Error(), readmit) {
+			t.Errorf("Discarding = %v, want it asked, and no word of an eviction", err)
+		}
+		in.GonePeers = []string{"node-c"}
+		if err := in.Discarding(); err == nil || !strings.Contains(err.Error(), readmit) {
+			t.Errorf("Discarding = %v, want its evicted writer readmitted first", err)
+		}
 		guard := confirmed()
 		guard.Discard = true
 		plan, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, guard)

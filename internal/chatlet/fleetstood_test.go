@@ -309,11 +309,12 @@ func TestAnEvictedPeersRowsComeBackAsTheAnswerSays(t *testing.T) {
 // Mutations: ask for the discard flag though it stood there; go on over it for one that was only behind.
 func TestWhatANodeReadInAGenerationWithoutItsOpenerIsKept(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct{ own, passedBy, older bool }{
-		"what the peer had kept":        {},
-		"what the node wrote itself":    {own: true},
-		"a node that never stood there": {passedBy: true},
-		"an older build's row":          {older: true},
+	for name, tc := range map[string]struct{ own, passedBy, older, silent bool }{
+		"what the peer had kept":                  {},
+		"what the node wrote itself":              {own: true},
+		"a node that never stood there":           {passedBy: true, silent: true},
+		"one whose rows the trim put off the log": {passedBy: true},
+		"an older build's row":                    {older: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -344,13 +345,17 @@ func TestWhatANodeReadInAGenerationWithoutItsOpenerIsKept(t *testing.T) {
 			if !tc.passedBy {
 				a.sync()
 			}
-			w.floorSilent = tc.passedBy // where it says what stood at 2, these rows are off the log
+			w.floorSilent = tc.silent
 			w.trimmedTo(3)
 			w.nodes = []*fleetNode{a}
 			a.replaced(kept)
 			a.takes("b", false)
 			if tc.passedBy {
-				a.staysOutUnasked(`2 records by "b" that this node's rows don't`, "discard flag") // the log says that much
+				says := `2 records by "b" that this node's rows don't` // the log says that much
+				if !tc.silent {
+					says = "from 1 to 2 are gone"
+				}
+				a.staysOutUnasked(says, "discard flag")
 				if plan, err := a.reanchorsAs(false, false, true); err != nil || plan.ReadBefore != nil {
 					w.fails("a is told that it had read up to %v (%v), which nothing says", plan.ReadBefore, err)
 				}

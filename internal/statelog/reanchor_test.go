@@ -670,6 +670,53 @@ func TestADomainClaimingNoIdentityIsNotHeldToTheFleetGuards(t *testing.T) {
 	}
 }
 
+// WHAT KEEPS THE RECORDS A REANCHOR WOULD DISCARD IS SAID ONLY WHERE IT CAN HAPPEN. A node that starts without its rows
+// reads a log that still begins at its first record, and stands empty over any other until somebody gives a snapshot.
+// The writer's rows hold what it wrote, and nobody takes them while it stands evicted, so its readmission comes first.
+//
+// Mutations: promise the replay of every log; name no evicted writer, or one that isn't.
+func TestTheWayThatKeepsWhatAReanchorDiscardsIsOneThatWorks(t *testing.T) {
+	t.Parallel()
+	const replays, given = "replays the log", "the log starts at 40 and can't be replayed"
+	readmit := "start it FIRST, wait a minute, so that this node has seen it, and readmit it (`crewlet retention readmit node-c"
+	newest := &statelog.TailRecord{Seq: 45, Kind: "edit", Subject: "object.c", Writer: "node-c", OpID: "op-lost"}
+	restored := func(in *statelog.ReanchorInputs) { in.LastSeq, in.Position, in.Unheld = 50, 60, newest }
+	below := func(in *statelog.ReanchorInputs) {
+		in.LastSeq, in.Position = 50, 60
+		in.Followed = &statelog.Followed{Off: true, Generation: 2, Lacks: 41, Cursor: 50}
+		in.Skipped = statelog.SkippedRecords{Newest: newest, Records: 1, Writers: []string{"node-c"}}
+	}
+	for name, tc := range map[string]struct {
+		of      func(*statelog.ReanchorInputs)
+		first   uint64
+		evicted []string
+	}{
+		"a restored log from its first record":   {of: restored, first: 1},
+		"one that a trim shortened":              {of: restored, first: 40},
+		"what its evicted writer still holds":    {of: restored, first: 40, evicted: []string{"node-c"}},
+		"what another evicted node didn't write": {of: restored, first: 1, evicted: []string{"node-d"}},
+		"what the open generation's rows read":   {of: below, first: 1},
+		"the same, once a trim shortened it":     {of: below, first: 40},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			in := reanchorInputs()
+			in.KeyedTo, in.FirstSeq, in.GonePeers = in.StreamCreatedAt, tc.first, tc.evicted
+			tc.of(&in)
+			err := in.Discarding()
+			if err == nil || !strings.Contains(err.Error(), "discard flag") {
+				t.Fatalf("Discarding = %v, want it to ask", err)
+			}
+			if said := err.Error(); strings.Contains(said, replays) != (tc.first == 1) || strings.Contains(said, given) != (tc.first > 1) {
+				t.Errorf("over a log from %d the refusal says %q, want a replay offered only from the first record", tc.first, said)
+			}
+			if said := err.Error(); strings.Contains(said, readmit) != slices.Equal(tc.evicted, []string{"node-c"}) {
+				t.Errorf("with %v evicted the refusal says %q, want the writer readmitted first, and only that one", tc.evicted, said)
+			}
+		})
+	}
+}
+
 // ROWS THAT END RIGHT BELOW THE LOG ARE PROMISED NOTHING ABOUT THE RECORD THEY END AT, which only the trim's row can
 // tell, though there's nothing to re-anchor. Those the log still holds, and those that end further down, are told as before.
 //

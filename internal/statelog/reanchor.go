@@ -1273,7 +1273,7 @@ func (in ReanchorInputs) discarding() error {
 			in.Stream, in.Followed.Unsure, in.Followed.Generation, putBack, in.Followed.Generation)
 	case in.Skipped.Newest == nil:
 	case in.Followed.undecided(), in.Followed != nil && in.Followed.Off && in.Skipped.Newest.Seq <= in.Followed.Cursor:
-		return in.Skipped.unnamed(in.Followed.dropping(in.Stream, in.Skipped))
+		return in.Skipped.unnamed(in.Followed.dropping(in, in.Skipped))
 	default:
 		return in.Skipped.unnamed(in.skipping())
 	}
@@ -1298,8 +1298,8 @@ func (in ReanchorInputs) discarding() error {
 			"node, and what they wrote is lost to whoever it was acknowledged to. Keep them instead "+
 			"by not re-anchoring this node: replace its rows with those of a node in that generation "+
 			"(stop it, "+MoveAside+" and start it again), which gives up what only this node's rows "+
-			"hold. Or keep this node's rows: re-run with the discard flag.%s", in.Stream,
-			*in.Unheld, in.Unheld.StoredAt.UTC().Format(time.RFC3339Nano), in.writesOn())
+			"hold.%s Or keep this node's rows: re-run with the discard flag.%s", in.Stream,
+			*in.Unheld, in.Unheld.StoredAt.UTC().Format(time.RFC3339Nano), in.readmitFirst(), in.writesOn())
 	}
 	lost := ""
 	if gone != nil {
@@ -1318,13 +1318,34 @@ func (in ReanchorInputs) discarding() error {
 		"what they wrote is lost to whoever it was acknowledged to. Keep them "+
 		"instead by not re-anchoring this node: replace its rows with a peer's "+
 		"that followed the log (stop it, "+MoveAside+" and "+
-		"start it again: it replays the log or adopts a snapshot), which gives "+
-		"up what only this node's rows hold. If this node's database was replaced by an older copy, "+
+		"start it again: %s), which gives "+
+		"up what only this node's rows hold.%s If this node's database was replaced by an older copy, "+
 		"put the replaced one back instead, or this node's newest backup, which can hold them. "+
 		"Or discard them: re-run with the "+
 		"discard flag. %s%s%s", in.Stream, *in.Unheld,
-		in.Unheld.StoredAt.UTC().Format(time.RFC3339Nano), in.LastSeq,
+		in.Unheld.StoredAt.UTC().Format(time.RFC3339Nano), in.LastSeq, in.startedEmpty(), in.readmitFirst(),
 		unheldCaveat(*in.Unheld), in.writesOn(), lost)
+}
+
+// startedEmpty is where a node that starts without its rows takes others from. NEVER THE LOG where a trim took its
+// beginning: with nobody to give a snapshot such a node stands empty.
+func (in ReanchorInputs) startedEmpty() string {
+	if in.FirstSeq <= 1 {
+		return "it replays the log or adopts a snapshot"
+	}
+	return fmt.Sprintf("it adopts a snapshot. That takes a node that has one to give, since the log starts at %d and can't "+
+		"be replayed", in.FirstSeq)
+}
+
+// readmitFirst is what comes before that where the node that wrote [ReanchorInputs.Unheld] stands evicted: its rows
+// hold it, and nobody takes the snapshot of an evicted one. Empty for any other.
+func (in ReanchorInputs) readmitFirst() string {
+	node := in.Unheld.Writer
+	if node == "" || !slices.Contains(in.GonePeers, node) {
+		return ""
+	}
+	return fmt.Sprintf(" %s, which wrote that record, is evicted, and no node takes the snapshot of an evicted one. So if "+
+		"its database still exists, start it FIRST, %s.", node, thenReadmit(node))
 }
 
 // unsure is whether these rows go on over a generation of which it isn't known that none came after it

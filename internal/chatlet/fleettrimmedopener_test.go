@@ -1,6 +1,7 @@
 package chatlet_test
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -415,8 +416,17 @@ func TestAPeerThatDiedUnevictedCostsNothingTheLogHolds(t *testing.T) {
 // Mutation: name the records alone.
 func TestASkippedGenerationWithoutItsOpenerCostsMoreThanItsRecords(t *testing.T) {
 	t.Parallel()
-	w := newFleetWorld(t, "a", "b")
-	a, b := w.nodes[0], w.nodes[1]
+	_, a, _ := skippedBelowATrim(t, true)
+	a.staysOutUnasked(`2 records by "b" that this node's rows don't`, "THAT GIVES UP MORE THAN THOSE RECORDS",
+		"the one that opened generation 1", "discard flag")
+}
+
+// skippedBelowATrim is a, whose rows end at 2 on a room of the log's first history. The log came back from a copy at 1, b
+// re-anchored it and wrote two rooms, and a trim took all up to b's record at 2. b is down, and a evicted it. With silent
+// the trim's row doesn't say what stood at 2.
+func skippedBelowATrim(t *testing.T, silent bool) (w *fleetWorld, a, b *fleetNode) {
+	w = newFleetWorld(t, "a", "b")
+	a, b = w.nodes[0], w.nodes[1]
 	a.opensRoom(1)
 	a.opensRoom(5)
 	a.sync()
@@ -428,14 +438,53 @@ func TestASkippedGenerationWithoutItsOpenerCostsMoreThanItsRecords(t *testing.T)
 	b.opensRoom(3)
 	b.opensRoom(4)
 	b.sync()
-	w.floorSilent = true // where it says what stood at 2, a's rows are off the log
+	w.floorSilent = silent
 	w.trimmedTo(3)
 	w.nodes = []*fleetNode{a}
 	a.build()
 	a.sync()
 	a.takes("b", false)
-	a.staysOutUnasked(`2 records by "b" that this node's rows don't`, "THAT GIVES UP MORE THAN THOSE RECORDS",
-		"the one that opened generation 1", "discard flag")
+	return w, a, b
+}
+
+// WHERE THE TRIM'S ROW SAYS WHAT STOOD THERE, the same rows are off the log and asked as such: what is gone is named, and
+// the way that keeps b's rooms is one that works here, since the log can't be replayed and b stands evicted. Following it
+// brings them, and the flag goes on without them in a generation of its own.
+//
+// Mutations: promise a replay; leave out that b has to be readmitted.
+func TestRowsATrimPutOffTheLogAreToldTheWayBack(t *testing.T) {
+	t.Parallel()
+	for name, back := range map[string]bool{"b comes back": true, "b is gone": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, b := skippedBelowATrim(t, false)
+			a.build() // started again with b evicted, it isn't told that a peer passed it, but of the record at 2
+			a.sync()
+			if err := a.runner.Stopped(); !errors.Is(err, statelog.ErrLogDiverged) || a.stands().seq != 2 {
+				w.fails("a stands at %d (%v), want it stopped at 2", a.stands().seq, err)
+			}
+			a.staysOutUnasked("from 1 to 2 are gone", "the log starts at 3 and can't be replayed", "start it FIRST",
+				"crewlet retention readmit b", "discard flag")
+			if back {
+				w.nodes = append(w.nodes, b)
+				b.build()
+				b.sync()
+				a.refusedGate("b", statelog.ReasonWrongStream) // a minute later it has seen b
+				a.sync()
+				a.takes("b", true)
+				a.adoptsFrom("b")
+				a.hasRooms("room-1", "room-3", "room-4")
+				return
+			}
+			plan, err := a.reanchorsAs(false, false, true)
+			if err != nil || plan.Generation != 2 {
+				w.fails("told to discard them a goes on in generation %d (%v), want 2", plan.Generation, err)
+			}
+			a.sync()
+			a.hasRooms("room-1", "room-5")
+			a.runs()
+		})
+	}
 }
 
 // ROWS OF A CUT LINE CAN EVICT NOBODY, though their number is one the log still holds: what they write is refused. So
