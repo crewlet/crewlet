@@ -270,7 +270,7 @@ func addAtlasPreview(t Tool) proposal.Previewer {
 		if err != nil {
 			return proposal.Preview{}, fmt.Errorf("%w: key: %w", ErrInvalidArguments, err)
 		}
-		if src, named := ref.EngineNamed(); named {
+		if src, named := ref.AddedAt(); named {
 			where := "the company's settings"
 			if src.Kind == atlas.SourceRecords {
 				where = "Gitlet"

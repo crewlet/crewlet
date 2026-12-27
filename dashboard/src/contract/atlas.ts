@@ -56,7 +56,8 @@ export type AtlasRelation =
  *  everything around it. */
 export type AtlasFamily = "calls" | "runs_on" | "around";
 
-/** Who provides an account, a model or a resource (`atlas.Vendor`). */
+/** Who provides an account, a model or a resource, of those the engine knows
+ *  (`atlas.Vendors`). */
 export type AtlasVendor =
   | "aws"
   | "anthropic"
@@ -77,6 +78,10 @@ export type AtlasVendor =
   | "slack"
   | "xai"
   | "other";
+
+/** A vendor as an answer names it (`atlas.Vendor`): one the engine knows, or
+ *  the word an installed module goes by, named in `AtlasRead.vendor_titles`. */
+type AtlasVendorWord = AtlasVendor | (string & {});
 
 /** One thing the atlas says about an entry (`atlas.Fact`). */
 export type AtlasFact =
@@ -252,6 +257,8 @@ export interface AtlasRead {
   revision: string;
   coverage: AtlasCoverage[];
   withheld: number;
+  /** What people call each vendor that is an installed module's, by its word. */
+  vendor_titles: Readonly<Record<string, string>>;
 }
 
 /** Who answers for an entry (`atlas.Owner`): a seat by its handle or a unit
@@ -276,7 +283,7 @@ export interface AtlasSummary {
   name: string;
   /** The entry's canonical key, the card's second line. */
   key: string;
-  vendor?: AtlasVendor;
+  vendor?: AtlasVendorWord;
   /** The owner a person or the engine's records name, never a suggestion. */
   owner?: AtlasOwner;
   /** The one line a person gave it: somebody's words, drawn as plain text. */
@@ -316,7 +323,7 @@ interface AtlasMapGroup {
   /** `<lane>/<vendor>`, or the lane alone for entries no vendor names. */
   key: string;
   lane: AtlasLane;
-  vendor?: AtlasVendor;
+  vendor?: AtlasVendorWord;
   count: number;
   closed: boolean;
 }
@@ -479,7 +486,7 @@ interface AtlasLink {
 export interface AtlasEntryAnswer extends AtlasRead {
   entry: AtlasEntry;
   health: AtlasHealth;
-  vendor?: AtlasVendor;
+  vendor?: AtlasVendorWord;
   used_by: AtlasLink[];
 }
 
@@ -504,7 +511,7 @@ export interface AtlasTraceAnswer extends AtlasRead {
 export interface AtlasFacetsAnswer extends AtlasRead {
   kinds: Partial<Record<AtlasKind, number>>;
   lanes: Partial<Record<AtlasLane, number>>;
-  vendors: Partial<Record<AtlasVendor, number>>;
+  vendors: Partial<Record<AtlasVendorWord, number>>;
   words: Partial<Record<AtlasWord, number>>;
   health: Partial<Record<AtlasHealth, number>>;
   total: number;

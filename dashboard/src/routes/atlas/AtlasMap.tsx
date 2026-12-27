@@ -52,7 +52,7 @@ import {
   KINDS,
   LANES,
   MAP_ROWS,
-  VENDORS,
+  vendorFace,
   entries,
   openTasks,
   reliedOn,
@@ -172,7 +172,7 @@ function loadsOf(
     for (const node of inLane) groups.set(groupOf(node), (groups.get(groupOf(node)) ?? 0) + 1);
     const label = (key: string) => {
       const vendor = inLane.find((node) => groupOf(node) === key)?.vendor;
-      return vendor ? VENDORS[vendor].name : NO_VENDOR;
+      return vendor ? vendorFace(vendor, answer.vendor_titles).name : NO_VENDOR;
     };
     return {
       id,
@@ -370,12 +370,12 @@ export function AtlasMap({
         ? answer.groups.map((group) => ({
             id: group.key,
             lane: group.lane,
-            label: group.vendor ? VENDORS[group.vendor].name : NO_VENDOR,
+            label: group.vendor ? vendorFace(group.vendor, answer.vendor_titles).name : NO_VENDOR,
             // A LEAD ONLY WHERE THERE IS A MARK: an element drawing nothing
             // took the card's cell and left it a blank box (No vendor, and
             // vendors the kit has no mark for); with none, the card draws its
             // own open-me glyph there.
-            ...(group.vendor && VENDORS[group.vendor].mark
+            ...(group.vendor && vendorFace(group.vendor).mark
               ? { lead: <VendorLead vendor={group.vendor} /> }
               : {}),
           }))
@@ -449,7 +449,13 @@ export function AtlasMap({
               engaged && !narrow
                 ? (id) => {
                     const one = byId.get(id);
-                    return one ? <HoverCard entry={one} open={work?.get(id) ?? 0} /> : null;
+                    return one ? (
+                      <HoverCard
+                        entry={one}
+                        open={work?.get(id) ?? 0}
+                        titles={answer.vendor_titles}
+                      />
+                    ) : null;
                   }
                 : undefined
             }
@@ -504,7 +510,15 @@ export function AtlasMap({
  * it is, how it is, and how many open tasks name it, which an entry that is
  * not quiet has no notch left to say.
  */
-function HoverCard({ entry, open }: { entry: AtlasSummary; open: number }) {
+function HoverCard({
+  entry,
+  open,
+  titles,
+}: {
+  entry: AtlasSummary;
+  open: number;
+  titles: AtlasMapAnswer["vendor_titles"];
+}) {
   return (
     <div className="atlas-hover">
       <EntryDisc entry={entry} size="md" />
@@ -513,7 +527,7 @@ function HoverCard({ entry, open }: { entry: AtlasSummary; open: number }) {
           {entry.name}
         </Text>
         <Text variant="caption" tone="secondary">
-          {[KINDS[entry.kind].word, entry.vendor ? VENDORS[entry.vendor].name : null]
+          {[KINDS[entry.kind].word, entry.vendor ? vendorFace(entry.vendor, titles).name : null]
             .filter(Boolean)
             .join(" · ")}
         </Text>
@@ -567,7 +581,7 @@ function Collapsed({ answer }: { answer: AtlasMapAnswer }) {
       <NoticeList
         notices={closed.map((group) => ({
           key: group.key,
-          title: `${group.vendor ? VENDORS[group.vendor].name : NO_VENDOR} in ${LANES[group.lane].label} (${group.count.toLocaleString()})`,
+          title: `${group.vendor ? vendorFace(group.vendor, answer.vendor_titles).name : NO_VENDOR} in ${LANES[group.lane].label} (${group.count.toLocaleString()})`,
           action: (
             <Link
               href={href(["company", "atlas"], {

@@ -405,14 +405,14 @@ func TestAnEntryTheEngineNamesIsDeclaredWhereItIsNamed(t *testing.T) {
 
 // A CERTIFICATE IS KEYED BY ITS VENDOR'S OWN IDENTIFIER, so two sources that
 // meet the same certificate at one vendor name one entry, and a key that
-// names no vendor, or a vendor the engine does not know, is refused.
+// names no vendor is refused.
 func TestACertificateIsKeyedByItsVendorsIdentifier(t *testing.T) {
 	t.Parallel()
 	r, err := atlas.NewRef(atlas.KindCertificate, "cloudflare/3822ff90-ea29-44df-9e55-21300bb9419b")
 	if err != nil || r.Key != "cloudflare/3822ff90-ea29-44df-9e55-21300bb9419b" {
 		t.Fatalf("a certificate under its vendor: %v, %v", r, err)
 	}
-	for _, key := range []string{"3822ff90-ea29-44df-9e55-21300bb9419b", "nobody/3822ff90", "cloudflare/", "cloudflare"} {
+	for _, key := range []string{"3822ff90-ea29-44df-9e55-21300bb9419b", "Nobody/3822ff90", "cloudflare/", "cloudflare"} {
 		if _, err := atlas.NewRef(atlas.KindCertificate, key); !errors.Is(err, atlas.ErrInvalid) {
 			t.Errorf("certificate key %q: %v, want ErrInvalid", key, err)
 		}
@@ -473,5 +473,49 @@ func TestAnIntegrationDeniesOnlyTheEntryItself(t *testing.T) {
 	}
 	if _, err := atlas.Dispute(exists, cloudflare, now); err == nil {
 		t.Error("an integration disputed an entry")
+	}
+}
+
+// A CONNECTION'S VENDOR IS JUDGED BY ITS FORM, so that every node keeps the same
+// log whatever it has installed, and a person or an agent still picks from the
+// engine's own: the entry of any other vendor comes from the connection.
+func TestAVendorTheEngineDoesNotKnowIsAConnectionsAlone(t *testing.T) {
+	t.Parallel()
+	for word, want := range map[string][3]bool{ // valid, known, connectable
+		"cloudflare": {true, true, true},
+		"acme_desk":  {true, false, true},
+		"other":      {true, true, false},
+		"gitlet":     {true, true, false},
+		"mcp":        {true, false, false},
+		"Acme":       {}, "acme__desk": {}, "acme-desk": {}, "": {}, "9desk": {}, "acme_": {},
+		strings.Repeat("a", 41): {},
+	} {
+		v := atlas.Vendor(word)
+		if got := [3]bool{v.Valid(), v.Known(), v.Connectable()}; got != want {
+			t.Errorf("%q is valid, known, connectable: %v, want %v", word, got, want)
+		}
+	}
+	at := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
+	desk := atlas.MustRef(atlas.KindAccount, "acme_desk/nimbus")
+	for src, may := range map[atlas.Source]bool{
+		atlas.IntegrationSource("acme_desk"):    true,
+		atlas.SettingsSource("r1"):              true,
+		{Kind: atlas.SourcePerson, Name: "ada"}: false,
+		atlas.CodeSource("shop"):                false,
+	} {
+		_, err := atlas.Says(desk, atlas.FactVendor, "acme_desk", src, at)
+		if (err == nil) != may || err != nil && !errors.Is(err, atlas.ErrInvalid) {
+			t.Errorf("%s says a vendor the engine does not know: %v, want it taken: %v", src.Kind, err, may)
+		}
+	}
+	for key, elsewhere := range map[string]bool{"acme_desk/nimbus": true, "aws/1234": false, "gitlet": true} {
+		r := atlas.MustRef(atlas.KindAccount, key)
+		if _, got := r.AddedAt(); got != elsewhere {
+			t.Errorf("%s enters the atlas from elsewhere: %v, want %v", key, got, elsewhere)
+		}
+	}
+	// WHAT A CONNECTION LEFT BEHIND may still be purged by hand.
+	if _, named := desk.EngineNamed(); named {
+		t.Error("an account of a module that is gone can't be purged")
 	}
 }

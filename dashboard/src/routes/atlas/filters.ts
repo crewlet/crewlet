@@ -8,14 +8,8 @@ import { useCallback, useEffect, useMemo } from "react";
 import { refToken } from "~/app/frame/objects.ts";
 import { usePeek } from "~/app/frame/peekAddress.ts";
 import { useNavigator, useParam, useRoute } from "~/app/router.tsx";
-import type {
-  AtlasHealth,
-  AtlasKind,
-  AtlasLane,
-  AtlasVendor,
-  AtlasWord,
-} from "~/contract/atlas.ts";
-import { HEALTH, KINDS, LANES, VENDORS, WORDS } from "./words.ts";
+import type { AtlasHealth, AtlasKind, AtlasLane, AtlasWord } from "~/contract/atlas.ts";
+import { HEALTH, KINDS, LANES, WORDS, type VendorWord } from "./words.ts";
 
 /**
  * How often an open atlas screen asks again: thirty seconds, the cadence of a
@@ -32,7 +26,7 @@ export interface AtlasFilters {
   q: string;
   kind: AtlasKind | "";
   lane: AtlasLane | "";
-  vendor: AtlasVendor | "";
+  vendor: VendorWord;
   confidence: AtlasWord | "";
   health: AtlasHealth | "";
   /** The unconfirmed entries are taken in, which a read leaves out unless asked. */
@@ -97,12 +91,20 @@ export function parseFilters(query: URLSearchParams): {
     ignored.push({ key, value });
     return "";
   };
+  // A VENDOR IS JUDGED BY ITS FORM, as the engine judges it: an installed
+  // module's is no member of a list this build holds.
+  const vendorWord = () => {
+    const value = query.get("vendor") ?? "";
+    if (value === "" || /^[a-z][a-z0-9]*(_[a-z0-9]+)*$/.test(value)) return value;
+    ignored.push({ key: "vendor", value });
+    return "";
+  };
   return {
     filters: {
       q: query.get("q") ?? "",
       kind: closed("kind", KINDS),
       lane: closed("lane", LANES),
-      vendor: closed("vendor", VENDORS),
+      vendor: vendorWord(),
       confidence: closed("confidence", WORDS),
       health: closed("health", HEALTH),
       unconfirmed: query.get("unconfirmed") === "true",
