@@ -119,12 +119,12 @@ type pdfLink struct {
 // The flags of a note that nobody sees (table 165).
 const pdfUnseen = 1<<1 | 1<<5
 
-// readLinks reads which parts of a page are links.
+// readLinks reads which parts of a page open something: links, and the buttons of a form.
 func (p *pdfPage) readLinks(notes []any) {
 	f := p.f
 	for _, v := range notes {
 		note, _ := v.(pdfDict)
-		if f.name(note["Subtype"]) != "Link" {
+		if note["A"] == nil && note["AA"] == nil {
 			continue
 		}
 		if !f.r.spend(2_500) { // the names of hosts are dear
@@ -203,7 +203,12 @@ func (f *pdfFile) words(v any) string {
 
 // opens is where a note leads: to an address, to a file, or to a script.
 func (f *pdfFile) opens(note pdfDict) target {
-	act := f.dict(note["A"])
+	act, clicks := f.dict(note["A"]), f.dict(note["AA"])
+	for _, when := range []pdfName{"U", "D"} { // when the mouse goes up on a button, or down
+		if act == nil {
+			act = f.dict(clicks[when])
+		}
+	}
 	switch f.name(act["S"]) {
 	case "URI":
 		return targetOf(originOf(f.words(f.dict(f.dict(f.trailer["Root"])["URI"])["Base"])), f.words(act["URI"]))

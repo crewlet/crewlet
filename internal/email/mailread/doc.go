@@ -167,9 +167,11 @@
 // PASSED OVER, beside what holds for a page, are in an office file a picture or a box over a
 // text, what stands behind all slides and the text on it, the looks of a table by its style, of
 // a cell by a condition, shades of a color of the theme, and the styles of drawings in the form
-// of before 2010; in a PDF letters that are drawn as lines, and boxes that are no upright
-// rectangles. What stands in a file and no program shows on a page is not in the copy at all:
-// its properties, names that it uses inside, its scripts.
+// of before 2010; in a PDF letters that are drawn as lines, boxes that are no upright
+// rectangles, masks and the ways to mix colors, and layers that a rule switches; and in all of
+// them a font that draws a letter as another one, or as nothing. What stands in a file and no
+// program shows on a page is not in the copy at all: its properties, names that it uses inside,
+// its scripts.
 //
 // There is a reader here since there is none to take that could stay. Chrome's own can be had as
 // WebAssembly. It adds 7 MB to the engine, takes 0.6 seconds and 200 MB to start, which is for
