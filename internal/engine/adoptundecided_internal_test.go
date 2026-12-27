@@ -823,11 +823,7 @@ func TestADatabaseMovedAsideOwesEveryUsageDay(t *testing.T) {
 	stop(e, back)
 
 	restoreBroker(t, copied, &b)
-	for _, file := range []string{"", "-wal", "-shm"} {
-		if err := os.Remove(store.ReplicatedPath(b.Store.Path, "") + file); err != nil && !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("move the database aside: %v", err)
-		}
-	}
+	losesItsRows(t, &b)
 	e, _ = bootNode(t, &b, cfg)
 	if anew := copyAnswered(t, e); anew == "" || anew == first {
 		t.Errorf("the new file is named %q and the old one was %q, want a name of its own", anew, first)

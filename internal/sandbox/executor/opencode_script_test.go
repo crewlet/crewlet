@@ -290,7 +290,7 @@ type scriptRun struct {
 	alive *os.File
 }
 
-// signalsDeliverable gives every script this file starts the default action
+// signalsDeliverable gives every script started after it the default action
 // for SIGHUP and SIGINT, however the test binary was started: a signal ignored
 // at start stays ignored across exec, and a non-interactive sh may not trap one
 // (POSIX; dash, bash and busybox ash comply), so under nohup or as a background

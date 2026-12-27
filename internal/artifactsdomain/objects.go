@@ -12,7 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// THE THREE TABLES WHOSE ROWS KEEP OBJECTS ALIVE, collected in
+// THE FOUR TABLES WHOSE ROWS KEEP OBJECTS ALIVE, collected in
 // internal/objstore/references, which the collector, its audit and the backup
 // build their statements from. A table missing from that list destroys data:
 // its objects read as unreferenced and are collected a day after they land.
@@ -168,11 +168,11 @@ func recordForReferences(payload []byte) (MutationRecord, bool, error) {
 }
 
 // mayWriteObjects reports whether a record this build cannot read may write a
-// row of any of the three tables, from what every build reads of it: its kind
+// row of any of the four tables, from what every build reads of it: its kind
 // and the scope its WRITER stated as all its apply may write. An unknown kind
 // may, since this build cannot place what it names. A known kind may not only
 // when every scope path is a source address's hold, a person's own state or
-// the framework's: none of the three tables has a row under those; any other
+// the framework's: none of the four tables has a row under those; any other
 // path (the domain, an artifact, an asset, the brand, or one this build cannot
 // interpret) may.
 func mayWriteObjects(env RecordEnvelope) bool {

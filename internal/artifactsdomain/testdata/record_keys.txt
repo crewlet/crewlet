@@ -154,6 +154,7 @@ artifactsdomain.MarkGesture.unread
 artifactsdomain.MarkGesture.unsnooze
 artifactsdomain.MarkSnooze.record_id
 artifactsdomain.MarkSnooze.until
+artifactsdomain.ModuleKeepPayload.object
 artifactsdomain.MovePayload.authority
 artifactsdomain.MovePayload.from
 artifactsdomain.MovePayload.to
@@ -278,6 +279,7 @@ op comment_resolve
 op create
 op eviction
 op generation
+op keep
 op link_work_item
 op opened
 op patch
@@ -286,6 +288,7 @@ op publish
 op purge
 op purge_begin
 op read_elevated
+op release
 op remove
 op rename
 op restore

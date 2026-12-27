@@ -396,7 +396,8 @@ func TestASkillsHoldDropsARunThatLapsedSinceTheLook(t *testing.T) {
 // Mutations, each red: leave no entry behind, at the look or at the hold.
 func TestAPersonsSkillThatCouldNotGoBackStaysHeld(t *testing.T) {
 	t.Parallel()
-	const name, own = "crewlet:deploy", "a person's own\n"
+	const name = "crewlet:deploy"
+	own := strings.Repeat("a person's own\n", 300)
 	for _, by := range []string{"a look", "a launch"} {
 		t.Run(by, func(t *testing.T) {
 			t.Parallel()
@@ -411,9 +412,9 @@ func TestAPersonsSkillThatCouldNotGoBackStaysHeld(t *testing.T) {
 				script = stagedHold(t, boxes[1], p, name, "release\n")
 			}
 			res, err := sourced(t.Context(), boxes[1], p,
-				`cat() { case $1 in *`+heldShared+`) return 1;; esac; command cat "$@"; }; `+script)
-			if err != nil || !strings.Contains(res.Stderr, "was not put back") || readAt(file) == own {
-				t.Fatalf("the premise: the file reads %q past a failed put-back (%v), which said %q", readAt(file), err, res.Stderr)
+				noRoom+script)
+			if err != nil || !strings.Contains(res.Stderr, "was not put back") || !beginningOf(readAt(file), own) {
+				t.Fatalf("the premise: the file reads %.40q past a failed put-back (%v), which said %q", readAt(file), err, res.Stderr)
 			}
 			release := func() {
 				t.Helper()
@@ -425,7 +426,7 @@ func TestAPersonsSkillThatCouldNotGoBackStaysHeld(t *testing.T) {
 			writeMuseSkill(t, boxes[1], p, name, "release\n")
 			release()
 			if got := readAt(file); got != own {
-				t.Errorf("once the next run ended the skill reads %q, want the person's own", got)
+				t.Errorf("once the next run ended the skill reads %.40q, want the person's own", got)
 			}
 		})
 	}
