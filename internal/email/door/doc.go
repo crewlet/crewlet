@@ -49,8 +49,8 @@
 //  17. reply: did a program write it, for somebody who is away? It is taken then, and no
 //     agent reads it. A listed system is not asked this, nor question 20.
 //  18. known: does the book have it, with an answer? Its sender hears that again. A yes is for
-//     the email, however it comes the next time. A no is for what was asked: one that a
-//     stranger altered on its way has nobody turned away who brings the email itself.
+//     the email. A no is for what was asked: one that a stranger altered on its way has nobody
+//     turned away who brings the email itself.
 //  19. shut out: has the check stopped several of its writer's?
 //  20. bulk: is it a newsletter, mass mail or an automatic notice, and no answer to an email
 //     of the company's own?
@@ -90,8 +90,9 @@
 // SPF proves who brings an email, and a signature only who wrote it. THAT ONE HOLDS ON EVERY
 // COPY, and anybody can send one on, to whomever he likes and whenever. So where a signature
 // alone proves the writer, the book is told so and counts such emails apart from what his own
-// server brings. The check is told what speaks for a copy (facts.go). And one whose Message-ID
-// is not signed is known by its date and its text, or it would be new under each ID.
+// server brings. The check is told what speaks for a copy (facts.go). And the book knows such an
+// email by its text, and by its Message-ID and date only as far as those are signed, or it would
+// be a new one with each other ID or date.
 //
 // # One message, one set of rules
 //

@@ -256,6 +256,50 @@ func TestTheSameWordsEachDayAreAnEmailEachDay(t *testing.T) {
 	})
 }
 
+// TestWhatNobodySignedMakesNoNewEmail: whoever has an email that its writer signed can send it on
+// again and again, each time with another ID or date where the signature is not over that. It is
+// one email all the same, and one a day where the signature is over neither. What the writer's
+// own server brings is as he wrote it.
+func TestWhatNobodySignedMakesNoNewEmail(t *testing.T) {
+	const id, date = mailproof.LineMessageID, mailproof.LineDate
+	for _, c := range []struct {
+		what      string
+		open      []mailproof.Line
+		id, date  bool // which of them is another one each time
+		want      Outcome
+		wantLater Outcome // a day later
+	}{
+		{"another ID", []mailproof.Line{id}, true, false, Again, Again},
+		{"another date", []mailproof.Line{date}, false, true, Again, Again},
+		{"another ID and date", []mailproof.Line{date, id}, true, true, Again, Accepted},
+		{"another ID and date of the writer's", nil, true, true, Accepted, Accepted},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t)
+				w.proof.Unproven = c.open
+				start, d := time.Now(), w.door()
+				w.message.Header.Date = start
+				brought := 0
+				comes := func(want Outcome) {
+					t.Helper()
+					if brought++; c.id {
+						w.message.Header.MessageID = fmt.Sprintf("%d@customer.example", brought)
+					}
+					if c.date {
+						w.message.Header.Date = start.Add(time.Duration(brought) * time.Second)
+					}
+					w.hears(brings(d, letterTo("maya")), want)
+				}
+				comes(Accepted)
+				comes(c.want)
+				time.Sleep(24 * time.Hour)
+				comes(c.wantLater)
+			})
+		})
+	}
+}
+
 // TestARefusalOfTheCheckEndsInItsRef: spam and an attack hear the same, with what finds the
 // email again. So does the email when it is brought again, and no model is asked for that.
 func TestARefusalOfTheCheckEndsInItsRef(t *testing.T) {

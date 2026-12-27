@@ -68,12 +68,17 @@ func (t *Talk) read(ctx context.Context, file *os.File, a *email.Arrival) (mailr
 	}
 	a.To = inOrder(t.to, m.Header)
 	a.MessageID, a.Date, a.Refers, a.Subject, a.Copy = m.Header.MessageID, m.Header.Date, refers(m.Header), m.Header.Subject, m.Text
+	ofItsDay(a)
+	return m, v
+}
+
+// ofItsDay has an email without an ID and a date be one of the day on which it comes. Some devices
+// write neither, and the same words each day: whoever should hear of them again would hear of the
+// first one alone.
+func ofItsDay(a *email.Arrival) {
 	if a.MessageID == "" && a.Date.IsZero() {
-		// Some devices write neither, and the same words each day. That is a new email each day,
-		// or whoever should hear of them again hears of the first one alone.
 		a.Date = time.Now().UTC().Truncate(24 * time.Hour)
 	}
-	return m, v
 }
 
 // refuse is v, and keeps a line of the email where v is a no. The no is the rule's, and
@@ -219,12 +224,16 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		return d.take(ctx, a, Automatic)
 	}
 	a.Facts = facts(proof, t.helo, m, own)
+	// Whoever sends a signed email on could give it another ID or date each time, where it is not
+	// signed, and it would be a new email each time. So it is not known by that. An answer still
+	// names the ID, as the last of those that it goes on from.
 	if a.MessageID != "" && slices.Contains(proof.Unproven, mailproof.LineMessageID) {
-		// Whoever sends a signed email on could give it another ID each time, and it would be a
-		// new email each time. So it is known by its date and text. An answer still names the ID, as
-		// the last of those that it goes on from.
 		a.Refers, a.MessageID = append(a.Refers, a.MessageID), ""
 	}
+	if slices.Contains(proof.Unproven, mailproof.LineDate) {
+		a.Date = time.Time{}
+	}
+	ofItsDay(&a)
 	if a.Original, a.Size, err = whole(file); err != nil {
 		return d.failed(ctx, LaterServer, err)
 	}
