@@ -24,7 +24,6 @@ import (
 //   - Every name is asked for with a dot at its end, so that no search domain of this
 //     machine's is tried, whose catch-all entry would answer for the whole internet.
 //   - Only names on the internet are asked for ([inside]). Any other is not found.
-//   - A DNS server that says nothing is given up after two seconds, and the next one asked.
 //
 // The hosts file of this machine comes before the DNS for an address, and for the names of
 // one. No error holds the name that was asked for, since a stranger may have chosen it.
