@@ -51,7 +51,9 @@ func TestWhatIsOverIsFoundWithoutAKey(t *testing.T) {
 
 	first := n.accepted(t, 1)
 	now = now.Add(time.Hour)
-	draft, err := n.Write(t.Context(), answer(first))
+	d := answer(first)
+	draftSize := d.Body.Size()
+	draft, err := n.Write(t.Context(), d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,8 +92,10 @@ func TestWhatIsOverIsFoundWithoutAKey(t *testing.T) {
 	over("those before the stopped one", monday.Add(time.Minute), 9, emaildomain.Unreached)
 	over("one of several states", end, 1, []email.State{email.StateStopped, email.StateAccepted}, draft.ID)
 	agents("with three emails", "maya")
-	if used, ofNew, err := log.Space(t.Context()); err != nil || used <= ofNew || ofNew != stranger.Size+int64(len(stranger.Copy)) {
-		t.Errorf("their files take %d bytes, %d of strangers, %v", used, ofNew, err)
+	size := func(a email.Arrival) int64 { return a.Size + int64(len(a.Copy)) }
+	if s, err := log.Space(t.Context()); err != nil || s.All <= s.New || s.New != size(stranger) ||
+		s.Largest != max(size(arrival(t, 1)), size(stranger), draftSize) || s.LargestOf != "maya" {
+		t.Errorf("of their files it says %+v, %v", s, err)
 	}
 
 	if _, err := n.Delete(t.Context(), email.Filter{Before: end.Add(time.Hour)}); err != nil {
@@ -99,8 +103,8 @@ func TestWhatIsOverIsFoundWithoutAKey(t *testing.T) {
 	}
 	over("after everything was erased", end, 9, nil)
 	agents("with its numbers alone", "maya")
-	if used, ofNew, err := log.Space(t.Context()); err != nil || used != 0 || ofNew != 0 {
-		t.Errorf("no files take %d bytes, %d of strangers, %v", used, ofNew, err)
+	if s, err := log.Space(t.Context()); err != nil || s != (emaildomain.Space{}) {
+		t.Errorf("of no files it says %+v, %v", s, err)
 	}
 	if _, err := n.Delete(t.Context(), email.Filter{Agent: "maya"}); err != nil {
 		t.Fatal(err)
