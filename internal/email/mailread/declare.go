@@ -188,8 +188,8 @@ func (s *styles) declare(name string, ts []token) (sets []declaration) {
 	bare := s.old && !strings.HasPrefix(name, "inset") && !strings.Contains(name, "inline") && !strings.Contains(name, "block")
 	size := func(ts []token, words string) (value, bool) {
 		if len(ts) == 1 && ts[0].kind == tokenName {
-			word := lowered(ts[0].text)
-			return value{word: word}, isAmong(word, words)
+			one := lowered(ts[0].text)
+			return value{word: one}, isAmong(one, words)
 		}
 		l, ok := lengthOf(ts, bare)
 		return value{x: l, share: l.share != 0 || ts[0].text == "%"}, ok
@@ -370,7 +370,7 @@ func (s *styles) learn(css string) {
 		}
 		value := []token{}
 		for from = c.at; ; from = c.at {
-			if t := c.next(); t.kind == tokenEnd || t.kind == ';' || t.kind == '}' {
+			if end := c.next().kind; end == tokenEnd || end == ';' || end == '}' {
 				break
 			}
 			c.at = from
@@ -553,7 +553,7 @@ func fontOf(ts []token) (size length, line value, ok bool) {
 		}
 		said[of] = true
 		if parts = parts[1:]; word == "oblique" && len(parts) > 0 { // and by how much
-			if _, ok := angleOf(parts[0]); ok {
+			if _, isAngle := angleOf(parts[0]); isAngle {
 				parts = parts[1:]
 			}
 		}
@@ -573,7 +573,7 @@ func fontOf(ts []token) (size length, line value, ok bool) {
 		}
 		rest = rest[end:]
 	}
-	for _, family := range splitAt(rest, ',') {
+	for _, family := range inCommas(rest) {
 		names := namesIn(family)
 		if len(names) == 0 || len(names) == 1 && isWide(names[0]) || slices.Contains(names, "?") && (len(family) > 1 || family[0].kind != tokenString) {
 			return size, line, false
@@ -633,12 +633,12 @@ func pictureOf(part []token) (colors []color, ok bool) {
 		return nil, false
 	}
 	colored := false // whether a color stood right before, so that a number may say where it mixes with the next
-	for i, stop := range splitAt(part[1:len(part)-1], ',') {
+	for i, stop := range inCommas(part[1 : len(part)-1]) {
 		if stop = trimmed(stop); len(stop) == 0 {
 			return nil, false
 		}
 		if t.text == "-webkit-gradient" && stop[0].kind == tokenFunction { // whose colors stand in others: from(red)
-			inside := splitAt(stop[1:len(stop)-1], ',')
+			inside := inCommas(stop[1 : len(stop)-1])
 			stop = trimmed(inside[len(inside)-1])
 		}
 		c, isColor := color{}, false
@@ -665,7 +665,7 @@ func pictureOf(part []token) (colors []color, ok bool) {
 
 // picturesOf reads the pictures behind a text, one over the other.
 func picturesOf(ts []token) (colors []color, ok bool) {
-	for _, part := range splitAt(ts, ',') {
+	for _, part := range inCommas(ts) {
 		if part = trimmed(part); len(part) == 1 && part[0].is("none") {
 			continue
 		}
@@ -688,7 +688,7 @@ const places = " h v c l hv vh hc ch vc cv cc hl lv ll lc cl hlv hvl vlh vhl hlc
 // groundOf reads the line for all that is behind a text: a color and pictures, each nothing
 // where it is not named, and whether the text is cut out of them.
 func groundOf(ts []token) (ground, picture []color, clip string, ok bool) {
-	layers := splitAt(ts, ',')
+	layers := inCommas(ts)
 	ground, clip = []color{{}}, "border-box"
 	for i, layer := range layers {
 		// How often each kind of thing is named, where the picture stands, and how large it is.
@@ -745,7 +745,7 @@ func clipOf(ts []token, bare bool) (gone float64, ok bool) {
 	if ts[0].kind != tokenFunction || ts[0].text != "rect" || blockEnd(ts, 0) != len(ts) {
 		return 0, false
 	}
-	sides := splitAt(ts[1:len(ts)-1], ',')
+	sides := inCommas(ts[1 : len(ts)-1])
 	if len(sides) == 1 {
 		sides = inBlanks(sides[0])
 	}
@@ -804,16 +804,16 @@ func clipPathOf(ts []token) (gone float64, ok bool) {
 		return oneIf(len(drawn) == 1 && !strings.ContainsAny(drawn[0].text, "LlHhVvCcSsQqTtAa")), len(drawn) == 1 && drawn[0].kind == tokenString
 	case "polygon":
 		var x, y []float64
-		points := splitAt(inside, ',')
+		points := inCommas(inside)
 		if len(points) > 1 && isAmong(wordIn(points[0]), " nonzero evenodd ") {
 			points = points[1:]
 		}
 		for _, point := range points {
-			n, ok := lengthsOf(point)
-			if !ok || len(n) != 2 {
+			at, both := lengthsOf(point)
+			if !both || len(at) != 2 {
 				return 0, false
 			}
-			x, y = append(x, n[0]), append(y, n[1])
+			x, y = append(x, at[0]), append(y, at[1])
 		}
 		return oneIf(slices.Max(x)-slices.Min(x) <= tiny || slices.Max(y)-slices.Min(y) <= tiny), true
 	}
@@ -869,7 +869,7 @@ func transformOf(ts []token) (v value, ok bool) {
 		if part[0].kind != tokenFunction || part[len(part)-1].kind != ')' {
 			return v, false
 		}
-		args := splitAt(part[1:len(part)-1], ',')
+		args := inCommas(part[1 : len(part)-1])
 		for i := range args {
 			args[i] = trimmed(args[i])
 		}

@@ -321,7 +321,7 @@ func colorIn(function string, value []token) (color, bool) {
 	if !hue && function != "rgb" && function != "rgba" {
 		return color{}, false
 	}
-	parts := splitAt(value, ',')
+	parts := inCommas(value)
 	old := len(parts) > 1
 	if !old {
 		var ok bool
@@ -420,11 +420,11 @@ func blockEnd(value []token, at int) int {
 	return at
 }
 
-// splitAt splits a value at the tokens of a kind that stand in no brackets.
-func splitAt(value []token, kind tokenKind) (parts [][]token) {
+// inCommas are the parts of a value between commas that stand in no brackets.
+func inCommas(value []token) (parts [][]token) {
 	from := 0
 	for i := 0; i < len(value); {
-		if value[i].kind == kind {
+		if value[i].kind == ',' {
 			parts, from = append(parts, value[from:i]), i+1
 			i++
 			continue

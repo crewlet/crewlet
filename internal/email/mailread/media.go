@@ -42,8 +42,8 @@ func condition(css, joints string, depth int, one func(name, inside string) answ
 		s.skip(t)
 		inside := strings.TrimSuffix(css[from:s.at], ")")
 		if t.kind == '(' {
-			if holds, ok := condition(inside, " and or ", depth+1, one); ok {
-				return holds, true
+			if all, isOne := condition(inside, " and or ", depth+1, one); isOne {
+				return all, true
 			}
 		}
 		return one(t.text, inside), true
@@ -262,7 +262,8 @@ func ranged(ts []token) answer {
 // inUnit is the number that a value comes to in a unit.
 func inUnit(value []token, unit string) (n float64, ok bool) {
 	if unit == "px" {
-		size, ok := lengthOf(value, false)
+		var size length
+		size, ok = lengthOf(value, false)
 		return size.in(fontMedium, screen), ok
 	}
 	over, under, both := cutAt(value, '/')
