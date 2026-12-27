@@ -338,5 +338,6 @@ func (c *calls) Write(_ context.Context, key string, value json.RawMessage) erro
 // Log takes a line of the program's, whose words are its own at any level: the
 // node's log has them where it is asked for everything.
 func (c *calls) Log(ctx context.Context, level slog.Level, line string) {
-	log.DebugContext(ctx, "module_program_said", "connection", c.asker.Connection, "do", c.do, "level", level.String(), "line", line)
+	log.DebugContext(ctx, "module_program_said", "connection", c.asker.Connection, "do", c.do,
+		"program_level", level.String(), "line", line)
 }

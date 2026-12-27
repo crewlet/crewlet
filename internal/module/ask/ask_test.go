@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptrace"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
 	"github.com/crewlet/crewlet/internal/module/call"
@@ -426,6 +428,34 @@ func TestARunThatWroteAndHasNoAnswerSaysSo(t *testing.T) {
 	})
 	if _, ok := errors.AsType[*Unfinished](err); !ok || failed(t, err).Reason != host.Broke {
 		t.Errorf("an answer the engine can't read says %v", err)
+	}
+}
+
+// TestAProgramsWordsAreInTheLogAtDebugAlone holds that a run which came to nothing is
+// never silent on its node, and that the lines somebody may collect off it have none of
+// the program's words.
+func TestAProgramsWordsAreInTheLogAtDebugAlone(t *testing.T) {
+	var logs strings.Builder
+	logging.Configure(slog.LevelDebug, logging.FormatJSON, &logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+	_, err := newBench(t).tool(t, "usage", func(ctx context.Context, q asktest.Question) (any, error) {
+		q.Calls.Log(ctx, slog.LevelError, "its-words in a line")
+		return nil, &host.RunError{Module: "meter", Reason: host.Crashed, Why: "its-words of why", Said: "its-words of a panic"}
+	})
+	failed(t, err)
+	var told []string
+	for line := range strings.Lines(logs.String()) {
+		var l struct{ Level, Msg string }
+		if err := json.Unmarshal([]byte(line), &l); err != nil {
+			t.Fatal(err)
+		}
+		told = append(told, l.Level+" "+l.Msg)
+		if words := strings.Contains(line, "its-words"); words != (l.Level == "DEBUG") {
+			t.Errorf("the program's words are in it: %v\n%s", words, line)
+		}
+	}
+	if got := strings.Join(told, ", "); got != "DEBUG module_program_said, WARN module_program_failed, DEBUG module_program_failed_why" {
+		t.Errorf("the log says %s", got)
 	}
 }
 

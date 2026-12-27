@@ -151,16 +151,16 @@ func (a *Asker) run(ctx context.Context, do Do, calls *calls, asked json.RawMess
 }
 
 // heard is why a run came to nothing, in words that may be shown. What the program
-// wrote to its standard error is for the log alone.
+// wrote to its standard error is for the log alone, and all its words there are at
+// debug ([logging]).
 func (a *Asker) heard(ctx context.Context, do Do, err error) error {
 	run, ok := errors.AsType[*host.RunError](err)
 	if !ok {
 		return err
 	}
-	if run.Said != "" {
-		log.WarnContext(ctx, "module_program_failed", "connection", a.Connection, "do", do,
-			"reason", run.Reason, "why", run.Why, "said", run.Said)
-	}
+	log.WarnContext(ctx, "module_program_failed", "connection", a.Connection, "do", do, "reason", run.Reason,
+		"hint", "its own words are in this node's log at debug, as module_program_failed_why")
+	log.DebugContext(ctx, "module_program_failed_why", "connection", a.Connection, "do", do, "why", run.Why, "said", run.Said)
 	return a.fault(run.Reason, "%s", Said(run.Why))
 }
 
