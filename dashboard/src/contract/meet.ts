@@ -49,3 +49,11 @@ export const MEET_MESSAGE_KINDS = {
   missing: "still missing",
   closing: "closing",
 } as const satisfies Record<string, string>;
+
+/**
+ * The longest message a person sends everyone in a meet, in characters (Unicode code
+ * points). HELD AGAINST `steer.MaxWakeRunes` by
+ * `internal/agent/steer.TestTheDashboardBoundsWhatAPersonSendsAtTheEnginesCap`, for the
+ * reason `contract/steer.ts` gives.
+ */
+export const MEET_MESSAGE_MAX_RUNES = 1000;

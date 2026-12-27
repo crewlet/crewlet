@@ -9,7 +9,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/digitalocean"
-	_ "github.com/crewlet/crewlet/internal/expo"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/googlecloud"
@@ -124,27 +123,27 @@ func TestRecognisedKeysAreTheVendorsCredentialKeys(t *testing.T) {
 }
 
 // AN ON SEAT'S OWN BOX IS ITS TOOL WITH NO LINE IN THE DOCUMENT: Crewlet sets
-// EXPO_TOKEN there to the seat's own token, so the tool is live once the token
-// is sealed and waiting before, whatever the seat's sandbox settings say. A
-// company that hands its agents' Expo credentials in from outside Crewlet has
-// no token the engine sets, so it has no box tool. Mutation: go back to reading
+// doctl's DIGITALOCEAN_ACCESS_TOKEN there to the seat's own token, so the tool is
+// live once the token is sealed and waiting before, whatever the seat's sandbox
+// settings say. A company that hands its agents' DigitalOcean credentials in from
+// outside Crewlet has no token the engine sets, so it has no box tool. Mutation: go back to reading
 // the seat's sandbox env, and the seats with none read no_server.
 func TestAnOnSeatsBoxIsItsToolWithNoLine(t *testing.T) {
 	t.Parallel()
 	company := func(provisioned bool, sandbox *config.RoleSandbox) *config.Company {
 		c := &config.Company{
-			Integrations: config.Integrations{Expo: &config.Expo{Enabled: true}},
+			Integrations: config.Integrations{DigitalOcean: &config.DigitalOcean{Enabled: true}},
 			Roles:        []config.Role{{Name: "QA", Handle: "qa", Sandbox: sandbox}},
 		}
 		if provisioned {
-			c.Integrations.Expo.Provisioning = &config.ExpoProvisioning{AccountName: "acme"}
+			c.Integrations.DigitalOcean.Provisioning = &config.DigitalOceanProvisioning{Team: "acme"}
 		}
 		enabled := true
-		c.Roles[0].Integrations.Expo = &config.RoleExpo{Enabled: &enabled, Level: "viewer"}
+		c.Roles[0].Integrations.DigitalOcean = &config.RoleDigitalOcean{Enabled: &enabled, Level: "read"}
 		return c
 	}
-	live := seataccess.Observed{Exists: true, Enabled: true, Level: "viewer",
-		Credential: &seataccess.Credential{Variable: "EXPO_TOKEN_QA"}}
+	live := seataccess.Observed{Exists: true, Enabled: true, Level: "read",
+		Credential: &seataccess.Credential{Variable: "DIGITALOCEAN_TOKEN_QA"}}
 	waiting := live
 	waiting.Credential = nil
 	for _, tc := range []struct {
@@ -156,10 +155,10 @@ func TestAnOnSeatsBoxIsItsToolWithNoLine(t *testing.T) {
 		{"no box settings", company(true, nil), live, seataccess.ToolLive},
 		{"not sealed yet", company(true, nil), waiting, seataccess.ToolWaiting},
 		{"a line pointing elsewhere, which is ignored", company(true, &config.RoleSandbox{
-			Env: map[string]string{"EXPO_TOKEN": "${SHARED_EXPO}"}}), live, seataccess.ToolLive},
+			Env: map[string]string{"DIGITALOCEAN_ACCESS_TOKEN": "${SHARED_DO}"}}), live, seataccess.ToolLive},
 		{"handed in from outside Crewlet", company(false, nil), live, seataccess.ToolNoServer},
 	} {
-		got := seataccess.ToolStateOf(tc.c, "qa", seataccess.LaneExpo, on("viewer"), tc.have)
+		got := seataccess.ToolStateOf(tc.c, "qa", seataccess.LaneDigitalOcean, on("read"), tc.have)
 		if got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
@@ -174,7 +173,7 @@ func TestAnOnSeatsBoxIsItsToolWithNoLine(t *testing.T) {
 
 // EVERY LANE A SERVER READS NAMES THAT SERVER'S ENTRY: the company's own where
 // it declares one (an enabled one first), else the catalogue's conventional
-// name; Expo, whose hosted server reads no seat credential, names none.
+// name; SSH, which the engine's own tools reach, names none.
 func TestEveryLaneAServerReadsNamesItsEntry(t *testing.T) {
 	t.Parallel()
 	for lane, want := range map[seataccess.Lane]string{
@@ -182,7 +181,7 @@ func TestEveryLaneAServerReadsNamesItsEntry(t *testing.T) {
 		seataccess.LaneCloudflare: "cloudflare", seataccess.LaneGitLab: "gitlab",
 		seataccess.LaneSlack: "slack",
 		seataccess.LaneJira:  "atlassian", seataccess.LaneConfluence: "atlassian",
-		seataccess.LaneScaleway: "scaleway", seataccess.LaneExpo: "", seataccess.LaneGoogleCloud: "google-cloud-monitoring",
+		seataccess.LaneScaleway: "scaleway", seataccess.LaneSSH: "", seataccess.LaneGoogleCloud: "google-cloud-monitoring",
 	} {
 		if got := seataccess.ToolServerOf(&config.Company{}, lane); got != want {
 			t.Errorf("%s: %q, want %q", lane, got, want)

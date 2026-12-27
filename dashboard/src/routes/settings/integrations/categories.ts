@@ -85,7 +85,6 @@ export const DIRECTORY: Group[] = [
     key: "mobile",
     label: "Mobile apps",
     lines: [
-      { kind: "app", key: "expo" },
       { kind: "app", key: "app_store_connect" },
       { kind: "app", key: "google_play" },
     ],

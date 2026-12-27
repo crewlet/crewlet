@@ -636,11 +636,11 @@ func annotationsFor(name string) tools.Annotations {
 		// idempotent. Closed-world: it changes only whether a seat works.
 		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.Yes,
 			Idempotent: mcp.Yes, OpenWorld: mcp.No}
-	case SteerTurnTool:
-		// A WRITE SOMEBODY ELSE ACTS ON: the note changes what a running turn does
-		// next. Not destructive, and not idempotent: a second call is a second
-		// note. The box collapses a retry of one request, which is the engine's
-		// protection, not the tool's shape.
+	case SteerTurnTool, SteerMeetTool:
+		// A WRITE SOMEBODY ELSE ACTS ON: the words change what a running turn, or
+		// each agent in a meet, does next. Not destructive, and not idempotent: a
+		// second call is a second message. A retry of one request is the same one,
+		// which is the engine's protection, not the tool's shape.
 		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.Yes}
 	case ResumeSeatTool:
 		// Not destructive: the held mail is delivered, nothing is lost.

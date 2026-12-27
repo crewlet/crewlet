@@ -1026,7 +1026,7 @@ func TestARacedCreateIsRefusedAsStale(t *testing.T) {
 func TestARefusalNoChangeMendsIsNotPromisedOne(t *testing.T) {
 	t.Parallel()
 	spent, _ := json.Marshal(map[string]any{"error": "notes_spent",
-		"message": "The turn has taken as many notes as a turn takes, so nothing was sent."})
+		"message": "The turn or meet has taken as many messages from people as one takes, so nothing was sent."})
 	f := approvaltest.NewFleet()
 	f.API.AnswerNext(exec.Response{Status: http.StatusConflict, Body: spent})
 	ada := approvaltest.Person(approvaltest.Noon.Add(time.Hour))

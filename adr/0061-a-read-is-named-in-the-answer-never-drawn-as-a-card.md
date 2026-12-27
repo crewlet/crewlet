@@ -28,7 +28,7 @@
   - the dashboard's `outsideCard.test.tsx`
   - `internal/assistant.TestAPlaceWithADefaultReadsTheCompanysValue`
   - `internal/outside.TestADatadogPageOpensOnlyAtTheCompanysSite`
-  - `internal/assistant.TestAnExpoProjectsBuildsAreTheAtlasEntrysOwn`
+  - `internal/assistant.TestARepositoryTheAtlasHoldsOpensAsItsEntrySpellsIt`
   - for the second amendment, `internal/outside.TestAPathCannotLeaveTheCompanysRoot`
   - `internal/outside.TestEveryVendorRefusesItsSignInAndDownloadPaths`
   - `internal/outside.TestADocsPageEveryIntegrationLinksIsAShortcut`
@@ -265,17 +265,17 @@ still writes no address, and nothing it wrote is opened.
 
 - **A closed set.** Each integration's places are declared once
   (`internal/outside`): the vendor's home, then the places people work in
-  (Play Console's app list, the Google Cloud console's API library, an Expo
-  project's builds, Datadog's monitors), each with its words in the
+  (Play Console's app list, the Google Cloud console's API library, a GitHub
+  repository's settings, Datadog's monitors), each with its words in the
   vendor's own terms and its address. The integrations' setup steps link
   the same constants. The model names an integration and a place from this
   set (`open_outside`), never an address.
 - **Only the company's values.** A place that takes a value (a developer
   account, a project, a zone, a site) is built from the company's settings,
   read as the person through `GET /setup/integrations/{kind}/places`, an
-  administrator's read that answers values and never an address; an Expo
-  project's builds only for a project whose build pipeline the person's
-  atlas search answers under the configured account, spelled as that entry
+  administrator's read that answers values and never an address; a
+  repository the settings do not name only where the person's atlas search
+  answers it under the configured organization, spelled as that entry
   spells it. The model may say which of those values it means, and that
   word is only matched against them, never written into an address. A
   vendor's default (Datadog's site) builds its home alone. Every value is

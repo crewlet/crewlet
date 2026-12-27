@@ -31,8 +31,8 @@ func TestAStepsLinkOpensTheCompanysOwnPage(t *testing.T) {
 			"https://console.cloud.google.com/iam-admin/workload-identity-pools/x?project=acme-crewlet-id"},
 		{"datadog", outside.DatadogAPIKeysURL, outside.Values{"site": {"us5.datadoghq.com"}},
 			"https://us5.datadoghq.com/organization-settings/api-keys"},
-		{"expo", outside.ExpoAccessTokensURL, outside.Values{"account_name": {"acme"}},
-			"https://expo.dev/accounts/acme/settings/access-tokens"},
+		{"atlassian", outside.AtlassianAPIKeysURL, outside.Values{"org_id": {"abc-123"}},
+			"https://admin.atlassian.com/o/abc-123/api-keys"},
 		{"google_play", outside.PlayUsersURL, outside.Values{}, outside.PlayUsersURL},
 		{"cloudflare", outside.CloudflareAPITokensURL, outside.Values{}, outside.CloudflareAPITokensURL},
 		{"google_cloud", outside.GoogleCloudNewProjectURL, outside.Values{}, outside.GoogleCloudNewProjectURL},
@@ -55,20 +55,20 @@ func TestAStepsLinkOpensTheCompanysOwnPage(t *testing.T) {
 // by suffix, and this fails.
 func TestAnAddressNeverOpensWhatTheCompanyDoesNotHold(t *testing.T) {
 	t.Parallel()
-	expo, _ := outside.BuiltIn().Vendor("expo")
-	acme := outside.Values{"account_name": {"acme"}}
-	if got, ok := expo.Parse("https://expo.dev/accounts/evil/settings/access-tokens", acme); !ok ||
-		got.URL != outside.ExpoDashboardURL {
-		t.Errorf("another account's page = %q, %v, want the vendor's home", got.URL, ok)
+	atlassian, _ := outside.BuiltIn().Vendor("atlassian")
+	acme := outside.Values{"org_id": {"abc-123"}}
+	if got, ok := atlassian.Parse("https://admin.atlassian.com/o/evil/api-keys", acme); !ok ||
+		got.URL != outside.AtlassianAdminURL {
+		t.Errorf("another organization's page = %q, %v, want the vendor's home", got.URL, ok)
 	}
 	for _, address := range []string{
-		"https://expo.dev.evil.example/accounts/acme/settings/access-tokens",
-		"http://expo.dev/accounts/acme/settings/access-tokens",
-		"https://expo.dev/accounts/acme/settings/access-tokens#top",
-		"https://user@expo.dev/accounts/acme",
-		"https://expo.dev/?next=https://evil.example",
+		"https://admin.atlassian.com.evil.example/o/abc-123/api-keys",
+		"http://admin.atlassian.com/o/abc-123/api-keys",
+		"https://admin.atlassian.com/o/abc-123/api-keys#top",
+		"https://user@admin.atlassian.com/o/abc-123",
+		"https://admin.atlassian.com/?next=https://evil.example",
 	} {
-		if got, ok := expo.Parse(address, acme); ok {
+		if got, ok := atlassian.Parse(address, acme); ok {
 			t.Errorf("%s opened %q, want nothing", address, got.URL)
 		}
 	}

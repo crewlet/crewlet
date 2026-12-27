@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/toolname"
 )
@@ -223,18 +224,14 @@ func wakeStanding(w steer.Wake, b provenance.Boundary, writer string) []string {
 		said = append(said, "It is the engine's own record: nobody in the company wrote it.")
 	case steer.RelationOwnRun:
 		said = append(said, writer+" is this same agent in a session of its own, and not whom this turn works for.")
-	case steer.RelationRequester:
-		if carried {
-			said = append(said, writer+" wrote it for whom this turn works for, under this run's permissions.")
-		} else {
-			said = append(said, writer+" is whom this turn works for.")
+	default:
+		of := w.Relation.Said(writer)
+		if w.Relation == steer.RelationRequester && carried {
+			of = writer + " wrote it for whom this turn works for, under this run's permissions."
 		}
-	case steer.RelationLead:
-		said = append(said, writer+" leads this seat, and is not whom this turn works for.")
-	case steer.RelationColleague:
-		said = append(said, writer+" is a colleague, and not whom this turn works for.")
-	case steer.RelationOutside:
-		said = append(said, writer+" is outside the company.")
+		if of != "" {
+			said = append(said, of)
+		}
 	}
 	switch wrote := writesFor(w.WritesFor, b); {
 	case w.OtherPin:
@@ -340,9 +337,9 @@ func quotedName(b provenance.Boundary, name string) string {
 	return cmp.Or(provenance.Quoted(b, name, wakeNameMax), "unnamed")
 }
 
-// MeetWeigh is what a model is to make of another member's message in a meet, a
-// colleague's or another run's of its own seat: the meet is where they settle a
-// question about shared work, so a message there may ask something of this turn.
+// MeetWeigh is what a model is to make of a message in a meet it did not write, a
+// colleague's, a person's or another run's of its own seat: the meet is where they settle
+// a question about shared work, so a message there may ask something of this turn.
 const MeetWeigh = "It may ask something of you: weigh it against your task and whom you work for."
 
 // MeetEngineSaid is what a model is to make of the engine's message in a meet
@@ -360,6 +357,9 @@ func meetMessage(w steer.Wake, b provenance.Boundary, writer string) string {
 	said := wakeStanding(w, b, writer)
 	told := meetTold{writer: writer, engine: w.Relation == steer.RelationEngine, meet: w.Meet, seq: w.Seq,
 		kind: w.MeetKind, asks: w.OwesAnswer, since: w.MeetSince, awaits: w.MeetAwaits, now: w.MeetNow}
+	if w.ByKind == iam.ActorHuman || w.ByKind == iam.ActorOperator {
+		told.person = w.By
+	}
 	line := told.said(b)
 	if w.Cut > 0 {
 		line += " " + strconv.Itoa(w.Cut) + " more characters of it are in the meet."
@@ -389,16 +389,20 @@ func MeetBrief(msg types.MeetMessage, b provenance.Boundary) string {
 	_, words, label := msg.Quoted()
 	told := meetTold{writer: writer, engine: engine, meet: msg.MeetID.String(), seq: msg.Seq, kind: msg.Kind,
 		asks: msg.AsksAnswer, since: msg.Since, awaits: msg.Awaits}
+	if msg.FromKind != "" {
+		told.person = msg.From
+	}
 	return told.said(b) + " " + told.weigh() + "\n\n" +
 		provenance.Fence(b, label.Source, label.Trust, label.Authors, words)
 }
 
 // meetTold is a meet's message as the lines over its words tell of it: who said it,
-// as its reader knows them, and the rest as [types.MeetMessage] and [steer.Wake]
-// hold it.
+// as its reader knows them, person where that is one, by the name the meet addresses
+// them by, and the rest as [types.MeetMessage] and [steer.Wake] hold it.
 type meetTold struct {
 	writer string
 	engine bool
+	person string
 	meet   string
 	seq    int
 	kind   types.MeetMessageKind
@@ -409,10 +413,11 @@ type meetTold struct {
 }
 
 // said is the line a meet's message is told under: who said it, in which meet,
-// its place in the meet's one order and what it is there, and, for a member's, whether
-// it asks for an answer ([meetTold.asked]) and that what the turn says back goes with
-// speak_in_meet, or that nobody there waits for it any more ([meetOver]). An outcome
-// asks for the reader's word on it, which [meetTold.weigh] says.
+// its place in the meet's one order and what it is there, and, for a member's or a
+// person's, whether it asks for an answer ([meetTold.asked]) and that what the turn says
+// back goes with speak_in_meet, or that nobody there waits for it any more ([meetOver]).
+// Of a person, that they are one ([types.MeetPersonSaid]). An outcome asks for the
+// reader's word on it, which [meetTold.weigh] says.
 func (m meetTold) said(b provenance.Boundary) string {
 	meet, at := "meet "+wakeName(b, m.meet, "unnamed"), ", message "+strconv.Itoa(m.seq)+"."
 	line := m.writer + " said this in " + meet + at
@@ -426,6 +431,8 @@ func (m meetTold) said(b provenance.Boundary) string {
 	case m.engine:
 	case m.now != steer.MeetOpen:
 		line += m.asked() + meetOver(m.now)
+	case m.person != "":
+		line += meetAnswerBy + " " + types.MeetPersonSaid(wakeName(b, m.person, "unnamed"))
 	case m.kind != types.MeetKindOutcome:
 		line += m.asked() + meetAnswerBy
 	}
@@ -433,12 +440,12 @@ func (m meetTold) said(b provenance.Boundary) string {
 }
 
 // asked is whether a member's message asks its reader for an answer, or did where its
-// meet is told of later. An outcome and what is missing in one ask by what they are, so
-// neither is said to ask for nothing.
+// meet is told of later. An outcome and what is missing in one ask by what they are, and
+// a person marks no message as asking, so none of these is said to ask for nothing.
 func (m meetTold) asked() string {
 	open := m.now == steer.MeetOpen
 	switch {
-	case m.kind == types.MeetKindOutcome, m.kind == types.MeetKindMissing:
+	case m.kind == types.MeetKindOutcome, m.kind == types.MeetKindMissing, m.person != "":
 		return ""
 	case m.asks && open:
 		return " It asks you for an answer."
@@ -450,8 +457,8 @@ func (m meetTold) asked() string {
 	return " It asked for no answer."
 }
 
-// meetAnswerBy is how a turn says anything back to another member's message in a
-// meet: in the meet, where every member reads it, never on the work.
+// meetAnswerBy is how a turn says anything back to a message in a meet: in the meet,
+// where everyone in it and a person at its page read it, never on the work.
 const meetAnswerBy = " Anything you say back goes in the meet, with `" + toolname.SpeakInMeet + "`."
 
 // meetOver is what is said of an answer to a member's message whose meet stands at

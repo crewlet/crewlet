@@ -85,7 +85,6 @@ var desiredKeys = map[seataccess.Lane][]string{
 	seataccess.LaneGitHub:          {"enabled", "permissions", "repos"},
 	seataccess.LaneSlack:           {"enabled"},
 	seataccess.LaneCloudflare:      {"enabled", "level"},
-	seataccess.LaneExpo:            {"enabled", "level"},
 	seataccess.LaneDigitalOcean:    {"enabled", "level"},
 	seataccess.LaneScaleway:        {"enabled", "level", "projects"},
 	seataccess.LaneGoogleCloud:     {"enabled", "level", "projects"},

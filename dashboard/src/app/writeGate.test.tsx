@@ -27,6 +27,7 @@ import * as answers from "~/components/answers.tsx";
 import * as writes from "~/components/writes.tsx";
 import * as seatControls from "~/components/seatControls.tsx";
 import * as harnessMemoryDelete from "~/routes/agents/seat/HarnessMemoryDelete.tsx";
+import * as sayInMeet from "~/routes/live/SayInMeet.tsx";
 import { AppAnnouncer } from "~/app/announcer.tsx";
 import { Router } from "~/app/router.tsx";
 import type { ActionTool } from "~/protocol/act.ts";
@@ -126,6 +127,10 @@ const WRITE_MODULES: Readonly<Record<string, { why: string; suite: string | null
     why:
       "the Delete on each file and keyed entry of a seat's Memory section, and the dialog " +
       "it opens, rendered below",
+    suite: null,
+  },
+  "routes/live/SayInMeet.tsx": {
+    why: "the message a person sends everyone in a meet, under its conversation, rendered below",
     suite: null,
   },
   "components/Composer.tsx": {
@@ -657,6 +662,19 @@ const HARNESS_MEMORY_DELETE: Readonly<Record<string, Fixture>> = {
   },
 };
 
+/** How the control of `routes/live/SayInMeet.tsx` is mounted. */
+const SAY_IN_MEET: Readonly<Record<string, Fixture>> = {
+  SayInMeet: {
+    props: { meet: { id: "6f1d2c3b-0a9e-4c8d-9b7a-1e2f3a4b5c6d", status: "open" } },
+    name: /^Send$/,
+    tool: "steer_meet",
+    fill: () =>
+      fireEvent.change(screen.getByLabelText("Message everyone in the meet"), {
+        target: { value: "Ship it first." },
+      }),
+  },
+};
+
 /** The modules whose controls are rendered below, each with a fixture for every control it exports. */
 const RENDERED: readonly {
   path: string;
@@ -671,6 +689,7 @@ const RENDERED: readonly {
     module: harnessMemoryDelete,
     fixtures: HARNESS_MEMORY_DELETE,
   },
+  { path: "routes/live/SayInMeet.tsx", module: sayInMeet, fixtures: SAY_IN_MEET },
 ];
 
 /** The controls a module exports: its components, by their capitalised names. */

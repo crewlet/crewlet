@@ -88,7 +88,6 @@ const SURFACE_NAMES: Record<string, string> = {
   gitlab: "GitLab",
   datadog: "Datadog",
   cloudflare: "Cloudflare",
-  expo: "Expo",
   digitalocean: "DigitalOcean",
   scaleway: "Scaleway",
   aws: "AWS",
@@ -176,14 +175,6 @@ export const CATALOG: Entry[] = [
     vendor: INTEGRATION_VENDORS.scaleway,
     surfaces: surfacesOf("scaleway"),
     doc: "scaleway",
-  },
-  {
-    key: "expo",
-    name: "Expo",
-    description: "EAS builds, updates and submissions.",
-    vendor: INTEGRATION_VENDORS.expo,
-    surfaces: surfacesOf("expo"),
-    doc: "expo",
   },
   {
     key: "meta_ads",

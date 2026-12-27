@@ -297,8 +297,8 @@ export const AgentsAccess = memo(function AgentsAccess({
   const [scoping, setScoping] = useState<{ seat: AccessSeat; lane: Lane } | null>(null);
   const [rotating, setRotating] = useState<{ seat: AccessSeat; lane: Lane } | null>(null);
   const [granting, setGranting] = useState<{ seat: AccessSeat; lane: Lane } | null>(null);
-  // THE HANDOFF IS HELD AS IT WAS OPENED, so the sheet keeps its robot and
-  // role while the answer behind it moves on to In sync.
+  // THE HANDOFF IS HELD AS IT WAS OPENED, so the sheet keeps its name and
+  // level while the answer behind it moves on to In sync.
   const [handing, setHanding] = useState<{
     seat: AccessSeat;
     lane: Lane;
@@ -310,23 +310,16 @@ export const AgentsAccess = memo(function AgentsAccess({
     seat: AccessSeat;
     lane: Lane;
     identity: AccessIdentity;
-    back: boolean;
     /** A file a plan step downloaded for this agent's sheet, held until it is saved. */
     handed: { held: HandedFile; file: File } | null;
   } | null>(null);
   /**
    * Open the agent's identity sheet; one its plan step's button opened takes
-   * the file that step holds for it, and a replacement's never does.
+   * the file that step holds for it.
    */
-  const identify = (
-    seat: AccessSeat,
-    lane: Lane,
-    identity: AccessIdentity,
-    back: boolean,
-    takes = false,
-  ) => {
+  const identify = (seat: AccessSeat, lane: Lane, identity: AccessIdentity, takes = false) => {
     const held = takes ? heldFile(kind, identitySlot(seat.handle, lane.key)) : null;
-    setIdentifying({ seat, lane, identity, back, handed: null });
+    setIdentifying({ seat, lane, identity, handed: null });
     if (!held) return;
     // THE FILE'S TEXT IS THE APP'S (`file.get` after a reload): the sheet takes
     // it once it answers, as if the person had chosen it.
@@ -580,12 +573,8 @@ export const AgentsAccess = memo(function AgentsAccess({
     !scopeUnavailable(lane, want.scope);
   const grantsShown = ({ seat, lane, want }: AccessRow) =>
     lane.grants !== undefined && !offRow(seat, want);
-  // ONE CONTROL FOR ONE ACTION: where the box offers Replace identity, the
-  // details offer no rotate beside it.
   const detailActions = (row: AccessRow) =>
-    availableActions(row.lane, row.saved, held !== undefined, data.syncing).filter(
-      (a) => !(a === "rotate" && identityOf(row)?.offered),
-    );
+    availableActions(row.lane, row.saved, held !== undefined, data.syncing);
   const offers = (row: AccessRow): ReadonlySet<SeatLinkAction> => {
     const out = new Set<SeatLinkAction>();
     const identity = identityOf(row);
@@ -614,13 +603,8 @@ export const AgentsAccess = memo(function AgentsAccess({
     return `${row.seat.name}'s ${SHEET_WORDS[action]} could not be opened. ${asSentence(reason)}`;
   };
   const onAction = (row: AccessRow, a: SeatAction) => {
-    const identity = identityOf(row);
-    // A NEW CREDENTIAL A PERSON MAKES AT THE VENDOR opens its sheet at the
-    // hand-in; every other lane rotates by itself.
-    if (a === "rotate" && identity?.offered && identity.guide) {
-      identify(row.seat, row.lane, identity, true);
-      return;
-    }
+    // A NEW TOKEN A PERSON MAKES AT THE VENDOR opens its sheet at the paste;
+    // every other lane rotates by itself.
     const handoff = a === "rotate" ? rotateHandoffOf(row.lane, row.saved) : undefined;
     if (handoff) setHanding({ seat: row.seat, lane: row.lane, handoff });
     else if (a === "rotate") setRotating({ seat: row.seat, lane: row.lane });
@@ -631,7 +615,7 @@ export const AgentsAccess = memo(function AgentsAccess({
     const { seat, lane } = row;
     if (linked) linkedSheet.current = true;
     const identity = identityOf(row);
-    if (action === "identity" && identity) identify(seat, lane, identity, false, linked);
+    if (action === "identity" && identity) identify(seat, lane, identity, linked);
     else if (action === "grant") setGranting({ seat, lane });
     else if (action === "permissions") setEditing({ seat, lane });
     else if (action === "scope") setScoping({ seat, lane });
@@ -1255,7 +1239,6 @@ export const AgentsAccess = memo(function AgentsAccess({
             adopt(access);
             return verdict;
           }}
-          onCheck={() => void act(handing.seat, handing.lane, "done")}
           refusal={refusalParts}
         />
       )}
@@ -1264,7 +1247,6 @@ export const AgentsAccess = memo(function AgentsAccess({
           seat={identifying.seat}
           identity={identifying.identity}
           guide={identifying.identity.guide}
-          startAtBack={identifying.back}
           handed={
             identifying.handed ? { file: identifying.handed.file, from: "your browser" } : undefined
           }
@@ -1332,10 +1314,10 @@ function laneMessage({
   pending: Pending;
   /** An install link the browser would not open in a new tab, drawn as a link instead. */
   link: string | undefined;
-  onAct: (action: "retry" | "keep" | "restore" | "done" | "release") => void;
+  onAct: (action: "retry" | "keep" | "restore" | "done") => void;
   onInstall: () => void;
   onRemove: () => void;
-  /** Opens the Set up sheet, where only a person can make the seat's account at the vendor. */
+  /** Opens the Set up sheet, where only a person can make the seat's token at the vendor. */
   onHandoff: (handoff: Handoff) => void;
 }): ReactNode {
   if (syncing && saved.plan.length > 0) return null;
@@ -1344,7 +1326,7 @@ function laneMessage({
   const o = saved.observed;
   const signsIn = lane.signed_in;
   const press = (
-    action: "retry" | "keep" | "restore" | "done" | "release",
+    action: "retry" | "keep" | "restore" | "done",
     label: ReactNode,
     quiet = false,
   ) => (
@@ -1526,17 +1508,8 @@ function laneMessage({
     const todo = error?.said || waiting?.text;
     if (!todo) return null;
     const install = laneWords(lane).install;
-    // KEEPING THE ACCOUNT AT THE VENDOR IS THE PERSON'S CHOICE on the wait to
-    // delete it there, where the lane allows it; Crewlet records it rather
-    // than waits on.
-    const release =
-      error?.step === "remove" && lane.releasable
-        ? (laneWords(lane).release ?? `Keep the account at ${lane.name}`)
-        : undefined;
     // A HANDOFF IS ONE BUTTON THAT OPENS ITS SHEET, which holds the vendor's
-    // page, the account to make and the paste; nothing to check again here.
-    // AN IDENTITY THE AGENT'S BOX SETS UP is waited on there, by its sheet.
-    if (saved.identity?.offered && handoffOf(lane, saved)) return null;
+    // page, the token to make and the paste; nothing to check again here.
     const handoff = busy ? undefined : handoffOf(lane, saved);
     const control = handoff ? (
       <HandoffButton handoff={handoff} onOpen={() => onHandoff(handoff)} />
@@ -1568,7 +1541,6 @@ function laneMessage({
                 </Button>
               ) : null)}
             {!busy && !control && press("done", "Done, check again", true)}
-            {!busy && release && press("release", release, true)}
           </span>
         }
       >
@@ -1583,7 +1555,6 @@ function laneMessage({
 /** What the Set up sheet opens on, as the button that opens it. */
 function handoffLabel(handoff: Handoff): string {
   if (handoff.step === "create") return "Set up";
-  if (handoff.step === "rerole") return "Fix the role";
   return handoff.renew ? "Paste a new token" : "Paste its token";
 }
 
@@ -1697,7 +1668,7 @@ function Details({
                       </span>
                     ) : providedExternally(lane, o) ? (
                       "Provided externally"
-                    ) : saved?.identity && !saved.hand_in ? (
+                    ) : saved?.identity ? (
                       // AN ENGINE-HELD LANE seals nothing per agent but its own identity's
                       // credential, and an own-only lane with none kept has nothing at all.
                       saved.identity.holds === "company" ? (
