@@ -3557,6 +3557,7 @@ Both take `state`, which the engine sealed under the fleet's keyring for one per
 
 Either answers a page where it goes no further:
 
+- `200`, on the way back alone: the address has no `state` at all. Some apps hand it on from one of their pages and not from another, and send people here after a later change as well. The page says that there is nothing to take over, and to press **Done, check again** on the agent's row. It asks for no session, uses nothing up and doesn't say whether there is such a connection.
 - `400`: a state that is forged, over, used, somebody else's or another connection's. All get the same words, to begin again in Crewlet, and the program is asked nothing.
 - `401`, and what the guard refuses a person's session with: sign in as whoever pressed the button, then reload.
 - `403`: they may no longer connect agents. How recently they proved who they are isn't asked again.

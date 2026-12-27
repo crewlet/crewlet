@@ -29,6 +29,11 @@
 // recently they proved who they are: a state is made only for somebody who just had, and lasts
 // for less than most take to make an app twice.
 //
+// WHOEVER COMES BACK WITHOUT ANY STATE HAS DONE NOTHING WRONG. An app may hand one on from some of
+// its pages and not from others, and send people here after every later change of theirs. There is
+// nothing to take over then, so a plain page says how to have the agent's row look again. Anybody
+// may read it: it asks for no session, and doesn't say whether there is such a connection.
+//
 // # What is spent, and when
 //
 // THE STATE IS USED UP BEFORE THE PROGRAM IS ASKED, and only once everything else is in order:

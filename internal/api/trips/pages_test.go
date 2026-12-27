@@ -270,7 +270,7 @@ func TestAnyOtherStateBeginsAgain(t *testing.T) {
 	t.Parallel()
 	ada, bob := person("ada.admin"), person("bob.admin")
 	for name, brings := range map[string]func(s *stage, state string) *httptest.ResponseRecorder{
-		"nothing":         func(s *stage, _ string) *httptest.ResponseRecorder { return s.lands(ada, "") },
+		"an empty one":    func(s *stage, _ string) *httptest.ResponseRecorder { return s.lands(ada, "") },
 		"words":           func(s *stage, _ string) *httptest.ResponseRecorder { return s.lands(ada, "a+b") },
 		"noise":           func(s *stage, _ string) *httptest.ResponseRecorder { return s.lands(ada, "YWJj") },
 		"part of it":      func(s *stage, state string) *httptest.ResponseRecorder { return s.lands(ada, state[:len(state)-4]) },
@@ -383,6 +383,46 @@ func TestPagesWithoutWhatTheyJudgeByAreRefused(t *testing.T) {
 		if pages, err := trips.New(o); err == nil || pages != nil {
 			t.Errorf("pages without %s are made", name)
 		}
+	}
+}
+
+// WHOEVER COMES BACK WITHOUT ANY STATE HAS DONE NOTHING WRONG, and may be anybody: signed in or
+// not, for a connection or for none, they read the same. Nobody is asked anything, no state is
+// used up, and the log has no warning of them. Nobody leaves without a state, though.
+func TestAnArrivalWithoutAStateIsNoMistake(t *testing.T) {
+	var logs bytes.Buffer
+	logging.Configure(slog.LevelDebug, logging.FormatJSON, &logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+	s, ada := newStage(t), person("ada.admin")
+	state := s.begins(s.pages, ada, create)
+	s.says[authz.ActionSetupConnect] = authz.Decision{Reason: authz.ReasonNoGrant}
+	arrives := func(who context.Context, path string) *httptest.ResponseRecorder {
+		return s.answers(httptest.NewRequest(http.MethodGet, path+"?installation_id=81&setup_action=install&code="+code, nil).WithContext(who))
+	}
+	const agents = base + "/dashboard#/company/integrations/robots?tab=agents"
+	var first string
+	for name, who := range map[string]context.Context{
+		"somebody signed in":           as(ada),
+		"nobody":                       iam.WithAnonymous(t.Context()),
+		"whoever this node can't tell": iam.WithUnresolved(t.Context(), errors.New("the directory is away")),
+	} {
+		rec := arrives(who, "/trips/robots")
+		s.page(rec, http.StatusOK, state, "You are back from the app", "nothing to take over", `press "Done, check again"`, `<a href="`+agents+`">`)
+		if first = cmp.Or(first, rec.Body.String()); rec.Body.String() != first {
+			t.Errorf("%s reads something else:\n%s", name, rec.Body)
+		}
+		if elsewhere := arrives(who, "/trips/nowhere").Body.String(); elsewhere != strings.ReplaceAll(first, "robots", "nowhere") {
+			t.Errorf("%s is told that there is no such connection:\n%s", name, elsewhere)
+		}
+	}
+	s.page(arrives(as(ada), "/trips/a%22%2Fb"), http.StatusOK, state, `/company/integrations/a%22%2Fb?tab=agents">`)
+	if s.landed(0, "without a state"); len(s.asked) != 0 || logs.Len() != 0 {
+		t.Errorf("the company is asked about %v, and the log has %s", s.asked, &logs)
+	}
+	s.page(arrives(as(ada), "/trips/robots/go"), http.StatusBadRequest, state, "Begin again in Crewlet")
+	delete(s.says, authz.ActionSetupConnect)
+	if rec := s.lands(ada, state); rec.Code != http.StatusSeeOther {
+		t.Errorf("whoever has one lands on %d after that", rec.Code)
 	}
 }
 

@@ -123,6 +123,10 @@ func (p *Pages) Go(w http.ResponseWriter, r *http.Request) {
 
 // Land takes somebody back from the app: GET /trips/{connection}.
 func (p *Pages) Land(w http.ResponseWriter, r *http.Request) {
+	if !r.URL.Query().Has("state") {
+		p.nothing(w, r)
+		return
+	}
 	t, ok := p.admit(w, r)
 	if !ok {
 		return
@@ -225,6 +229,19 @@ func (p *Pages) admit(w http.ResponseWriter, r *http.Request) (traveller, bool) 
 // deleteIt is said wherever somebody may have made an app that Crewlet heard nothing of.
 const deleteIt = "If you just made an app there and the agent's row doesn't show it in a minute, delete it there."
 
+// nothing answers whoever comes back without any state, which is no mistake of theirs. Anybody
+// may read it, so it doesn't say whether there is such a connection.
+func (p *Pages) nothing(w http.ResponseWriter, r *http.Request) {
+	show(w, r, http.StatusOK, view{
+		Title: "You are back from the app",
+		Says: []string{
+			"There is nothing to take over on this page.",
+			`If an agent's row in Crewlet still waits for you, press "Done, check again" on it.`,
+		},
+		Button: "Open Crewlet", To: p.agents(r.PathValue("connection")),
+	})
+}
+
 // again answers whoever brings a state that is no good. ONE ANSWER, whatever is wrong with it:
 // which it was is for the log.
 func (p *Pages) again(w http.ResponseWriter, r *http.Request, why string) {
@@ -274,7 +291,12 @@ func (p *Pages) dashboard(path string) string {
 	return p.Base + auth.PathDashboard + path
 }
 
-// row is the agent's on the page of the connection.
+// agents is where the agents stand on the page of the connection, whether or not there is one.
+func (p *Pages) agents(connection string) string {
+	return p.dashboard("/company/integrations/" + url.PathEscape(connection) + "?tab=agents")
+}
+
+// row is the agent's there.
 func (p *Pages) row(t Trip) string {
-	return p.dashboard("/company/integrations/" + url.PathEscape(t.Connection) + "?tab=agents&seat=" + url.QueryEscape(t.Agent))
+	return p.agents(t.Connection) + "&seat=" + url.QueryEscape(t.Agent)
 }
