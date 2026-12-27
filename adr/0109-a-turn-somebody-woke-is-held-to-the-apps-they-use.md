@@ -136,6 +136,14 @@
   - `internal/agent/prompts.TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds`
   - `internal/engine.TestEveryWakeAboutARunsWorkJoinsItWhoeverWroteIt`
   - `internal/engine.TestAnOutsidersWordsNeverChangeWhoTheEngineSaysWroteThem`
+  - `internal/events/types.TestAnOutsiderIsNamedByTheirThreadAlone`
+  - `internal/events/types.TestWhomATurnActsAsIsReadCarrierFirst`
+  - `internal/authz.TestAnOutsiderBoundsNothingOfWhatTheAgentHolds`
+  - `internal/agent/builtin.TestAnOutsidersTurnHoldsEveryAppOfItsAgent`
+  - `internal/agent/builtin.TestNoFamilyOfToolsHoldsAnOutsidersTurnBack`
+  - `internal/agent/builtin.TestWhatAnOutsidersTurnWritesIsTheirs`
+  - `internal/engine.TestTheOutsiderRidesEveryHandOn`
+  - `internal/agent/builtin.TestNobodyIsAskedInATurnAnEmailStarted`
 - **Measured:** `iamdomain.BenchmarkRequester`: one seat's requester, its holder and the holder's grants, is about 75 µs a question at people=100 and at people=10000 alike (beside as many removal tombstones), against about 64 µs for the seat's holder alone before. The document's decode adds about a fifth to the seeks, which still dominate. So the grants are read from the document the row already carries, and no column holds them apart.
 - **Cost-when-tried:** the ceiling before this gave every person every app (`internal/engine/requesters.go`: "holding every app and never admin … and never the grants"). A person the company kept off Worklet, Doclet, Chatlet or authoring artifacts could message any agent and have it use the app for them. ADR-0034's "writes for them only what they could write" was false for the authoring app. Worklet, Doclet and Chatlet tools were never decided for the requester at all.
 - **Tag-status:** unreleased
@@ -157,6 +165,7 @@
   - A `token:` login resolves from that node's own Tier A and nothing else, and any other login from the identity directory and nothing else. A login it cannot place holds none, as a stranger does: one its Tier A does not declare, a service account removed, suspended or bound to a seat. So does a write that carries no apps, which an older build wrote. A credential acting as a person is that person.
   - Nobody is asked anything for a credential: a question its turn's executor puts to "the requester" goes to the seat's lead chain, as one in a turn nobody woke does.
 - **A human seat nobody holds in the directory** holds none: a permission is a person's (ADR-0033), and a seat the chart alone speaks for has no person. To have agents act for somebody, an administrator creates them on their seat with the apps they use. The create lands them active, and they need never sign in.
+- **An outsider who wrote an email** is none of the company's people, and bounds nothing: [the last amendment](#amendment-a-turn-may-work-for-an-outsider-who-wrote-an-email).
 - **Somebody the company does not know** holds none, as they open no artifact.
 - **A turn nobody woke** is bounded by nothing beyond the seat's own authority.
 
@@ -636,7 +645,7 @@ duplicate, the safe direction).
 
 ## Amendment: a meet's call carries the requester in place of an ask
 
-A colleague is reached only in a meet ([ADR-0216](0216-agents-meet-live.md)): the call carries whom the calling turn works for, its pin included (`types.WorkingFor` on the meet's messages), and the turn a call starts works for them. A run the colleague already has on that work joins as it is, whomever it works for and under whichever pin, as a message about its work joins it (the next amendment): it keeps its own ceiling, and the meet's words give it no other. There is no answer to carry it back: the caller hears its colleagues in the meet, in its own turn.
+A colleague is reached only in a meet ([ADR-0216](0216-agents-meet-live.md)): the call carries whom the calling turn works for, its pin included (`types.WorkingFor` on the meet's messages), and the turn a call starts works for them. A run the colleague already has on that work joins as it is, whomever it works for and under whichever pin, as a message about its work joins it (the next amendment), but for an outsider's ([ADR-3065](3065-every-message-about-a-running-runs-work-joins-it.md)): it keeps its own ceiling, and the meet's words give it no other. There is no answer to carry it back: the caller hears its colleagues in the meet, in its own turn.
 
 ## Amendment: a run reads every message about its work
 
@@ -649,3 +658,40 @@ relation to the run and whose permissions the run holds, beside the words and fr
 message never changes whom the turn works for. What a writer asks for with authority of their own is
 handed back, and runs as a turn worked for them. A turn nobody woke is joined the same way, and keeps
 the seat's own permissions.
+
+## Amendment: a turn may work for an outsider who wrote an email
+
+Whoever writes an agent an email and is none of the company's people is a requester of a kind of their
+own (`types.WorkingForOutsider`, `authz.CeilingOutsider`): neither a principal the company knows nor
+the stranger of a chat surface, for whom an agent uses no app. Their email has passed the company's
+fixed rules and its checks before it wakes anybody
+([ADR-9999](9999-agents-email-runs-inside-the-engine-and-no-person-stands-in-between.md)), and the
+agent that answers is the company's normal one. So **an outsider bounds nothing**: the turn is decided
+as one nobody woke, by the one predicate that says which kinds bound nothing
+(`authz.Ceiling.Unbounded`). It is wider than the turn of a colleague's email, which that colleague's
+apps still hold: they are known by what they may use, and an outsider only by having written.
+
+**They ride every hand-on, as a person does.** What the turn asks, writes, schedules and hands to a
+meet works for the same outsider, and so does each turn that wakes. Read as nobody, as their bound is,
+the work would become the agent's own at the first hand-on, and nothing after it could tell whom an
+answer may go to.
+
+**The carrier names the email's thread and nothing of theirs** (`types.OutsiderOf`,
+`email:<thread>` in its login): neither an address nor a name. It is copied onto records and rows that
+deleting the email never reaches. A login kept in a field the carrier had needs no field of its own
+either, so a build that does not know the kind reads a stranger's, who holds nothing, rather than keep
+the record back. One of the kind that names no thread is a stranger's as well.
+
+**Nobody is asked anything in it.** Every question to a person is refused at once, with the reason, in
+all work for an outsider and in every turn an email started, whoever wrote that
+(`types.AsksNobody`): nothing an email says may have the company's people answer, and a parked run
+would hold its machine for somebody outside. What is handed to a person as work, an item or a review,
+is no question and stays allowed.
+
+**An outsider's work shares a run with nobody else's** ([ADR-3065](3065-every-message-about-a-running-runs-work-joins-it.md)):
+what a run does, records and hands on is the one's it works for, so an outsider's words in a colleague's
+run would be done in the colleague's name.
+
+The obvious alternatives are the two kinds there were. **Working for them as a stranger** gives the
+agent no app, so it could answer from what it knows and do nothing it is asked. **Working for nobody**
+loses whose work it is. An agent of few tools for email was refused with email itself (ADR-9999).
