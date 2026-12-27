@@ -65,9 +65,9 @@ func (m moduleTools) Plan(ctx context.Context, p *plan.Plan, t *module.Tool, to 
 		return err
 	}
 	if t.By != module.ByProgram {
-		drawn, err := by.caller.Draw(ctx, &t.Request, to)
-		if err != nil {
-			return err
+		drawn, unfit := by.caller.Draw(ctx, &t.Request, to)
+		if unfit != nil {
+			return unfit
 		}
 		p.Account.Name = c.AtlasAccount().Name
 		p.Sends = []plan.Send{{Drawn: *drawn, Reads: t.Answer, Whole: len(t.Answer) == 0,
