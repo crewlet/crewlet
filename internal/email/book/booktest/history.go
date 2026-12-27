@@ -452,9 +452,13 @@ func (h *history) wasTaken(l *letter, first string, s email.Standing) {
 			h.breaks("email %d is accepted, and the models said %q", l.n, l.word)
 		}
 		for id, k := range h.taken {
-			if k.letter == l && s.State == email.StateAccepted && !k.gone && h.there(id) {
+			if k.letter.arrival.MessageID != l.arrival.MessageID || k.gone || !h.there(id) {
+				continue
+			}
+			if s.State == email.StateAccepted {
 				h.breaks("two agents are to answer email %d", l.n)
 			}
+			return // held for another agent as well, or under another name, and one sentence is for both
 		}
 		h.taken[s.ID] = &taken{letter: l, agent: h.message(s.ID).Agent, woken: s.State == email.StateHeld}
 	}

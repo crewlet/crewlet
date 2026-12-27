@@ -289,36 +289,47 @@ func (l Limits) again(room email.Room) time.Time {
 	return earlier(room.Until, l.Now.Add(longestWait))
 }
 
-// promises are the emails that somebody still waits for and that r answers, the one it was
-// written to first ([decision.owed]).
+// promises are the emails that somebody still waits for and that r is an answer to, the one it
+// was written to first.
 func (d *decision) promises(r Row) ([]Row, error) {
-	in, found, err := d.row(r.Answers)
-	if err != nil || !found {
-		return nil, err
-	}
-	return d.owed(in, r.At)
+	rows, err := d.waiting(r.Thread)
+	return front(slices.DeleteFunc(rows, func(in Row) bool { return !isFor(r, in) }), r.Answers), err
 }
 
-// owed are the emails that an answer to in of a moment is one to, as long as somebody waits
-// for it: in itself, which comes first, and the earlier ones of its thread that its agent had
-// by then. One that came later wakes the agent by itself, and so does one that it was woken
-// with only after it wrote.
-func (d *decision) owed(in Row, by time.Time) ([]Row, error) {
-	rows, err := d.pick(Pick{Column: ColumnThread, Key: idKey(in.Thread),
-		States: []email.State{email.StateAccepted, email.StateHanded}})
+// isFor is whether r is an answer to in. That was settled when its words were written, and no
+// clock is asked again.
+func isFor(r, in Row) bool { return r.Answers == in.ID || slices.Contains(r.Also, in.ID) }
+
+// waiting are the emails of a thread that somebody waits for an answer to.
+func (d *decision) waiting(thread uuid.UUID) ([]Row, error) {
+	rows, err := d.pick(Pick{Column: ColumnThread, Key: idKey(thread), States: []email.State{email.StateAccepted, email.StateHanded}})
+	return slices.DeleteFunc(rows, func(r Row) bool { return !r.Holds() }), err
+}
+
+// front is rows with the one that has this id, if there is one, before all others.
+func front(rows []Row, id uuid.UUID) []Row {
+	if i := slices.IndexFunc(rows, func(r Row) bool { return r.ID == id }); i > 0 {
+		rows[0], rows[i] = rows[i], rows[0]
+	}
+	return rows
+}
+
+// owed are the emails that whoever answers in now, or says that it needs no answer, speaks of,
+// as long as somebody waits for it: in itself, which comes first, and the earlier ones of its
+// thread that its agent has, by the book or because its run was given them. One that came later
+// wakes the agent by itself, and so does one that it was not woken with.
+func (d *decision) owed(in Row, given ...uuid.UUID) ([]Row, error) {
+	rows, err := d.waiting(in.Thread)
 	if err != nil {
 		return nil, err
 	}
 	rows = slices.DeleteFunc(rows, func(o Row) bool {
-		// What a clock that ran ahead wrote came before anything that a right one has written.
-		before := func(t, moment time.Time) bool { return !t.After(moment) || d.l.ahead(t) && !d.l.ahead(moment) }
-		had := o.State == email.StateHanded && before(o.At, in.At) && before(o.Handed, by)
-		return !o.Holds() || o.ID != in.ID && !had
+		has := o.State == email.StateHanded || slices.Contains(given, o.ID)
+		// What a clock that ran ahead wrote came before anything that comes now.
+		isEarlier := !o.At.After(in.At) || d.l.ahead(o.At)
+		return o.ID != in.ID && (!has || !isEarlier)
 	})
-	if i := slices.IndexFunc(rows, func(o Row) bool { return o.ID == in.ID }); i > 0 {
-		rows[0], rows[i] = rows[i], rows[0]
-	}
-	return rows, nil
+	return front(rows, in.ID), nil
 }
 
 // unpromised is whether there is room for an email that nobody waits for: beside every
@@ -480,24 +491,9 @@ func (d *decision) drafts(in Row) ([]Row, error) {
 	if err != nil {
 		return nil, err
 	}
-	var drafts []Row
-	for _, r := range rows {
-		if !r.Sent.IsZero() {
-			continue
-		}
-		isFor := r.Answers == in.ID
-		if !isFor && r.State != email.StateRewrite {
-			promises, err := d.promises(r)
-			if err != nil {
-				return nil, err
-			}
-			isFor = holds(promises, in)
-		}
-		if isFor {
-			drafts = append(drafts, r)
-		}
-	}
-	return drafts, nil
+	return slices.DeleteFunc(rows, func(r Row) bool {
+		return !r.Sent.IsZero() || !isFor(r, in) || r.State == email.StateRewrite && r.Answers != in.ID
+	}), nil
 }
 
 // underWay is whether another answer for an email than the one with the id but may still go,

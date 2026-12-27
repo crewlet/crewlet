@@ -128,16 +128,45 @@ func (w *writing) answer() (email.Standing, error) {
 		return email.Standing{}, err
 	}
 	if i := slices.IndexFunc(rows, func(r Row) bool { return r.State == email.StateRewrite }); i >= 0 {
-		return w.save(rows[i])
+		return w.saveAnswer(in, rows[i])
 	}
 	if i := slices.IndexFunc(rows, standsThere); i >= 0 && !w.d.Another {
 		s := stands(rows[i])
 		s.Reason = ReasonStands
 		return s, nil
 	}
-	return w.save(Row{Message: email.Message{ID: w.d.ID, Thread: in.Thread, Answers: in.ID, Kind: email.KindAnswer,
+	return w.saveAnswer(in, Row{Message: email.Message{ID: w.d.ID, Thread: in.Thread, Answers: in.ID, Kind: email.KindAnswer,
 		Party: in.Party, Subject: in.Subject, Refers: answering(in)},
 		Keys: Keys{Address: in.Keys.Address, Writer: in.Keys.Writer, Domain: in.Keys.Domain}})
+}
+
+// saveAnswer saves r, an answer to in and to the earlier emails of the thread that its agent
+// has. It notes that the agent has them, also where the word that it was woken has not come
+// yet: that may take longer than the agent does to answer.
+func (w *writing) saveAnswer(in, r Row) (email.Standing, error) {
+	owed, err := w.owed(in, w.d.Given...)
+	if err != nil {
+		return email.Standing{}, err
+	}
+	r.Also = nil
+	for _, o := range owed {
+		if o.ID != in.ID {
+			r.Also = append(r.Also, o.ID)
+		}
+	}
+	s, err := w.save(r)
+	if err != nil || s.State == "" {
+		return s, err
+	}
+	for _, o := range owed {
+		if o.State != email.StateAccepted {
+			continue
+		}
+		if err = w.handed(&o); err != nil {
+			return email.Standing{}, err
+		}
+	}
+	return s, nil
 }
 
 // answerable is whether an agent may answer in: it has it, it is not another's to answer,
@@ -269,9 +298,6 @@ func (w *writing) save(r Row) (email.Standing, error) {
 	if err := w.file(&r, size); err != nil {
 		return email.Standing{}, err
 	}
-	if err := w.has(r); err != nil {
-		return email.Standing{}, err
-	}
 	r.Word, r.Asked, r.Silent, r.Reason, r.By, r.Claims, r.Due = "", time.Time{}, 0, "", "", 0, w.l.Now
 	if err := w.step(&r, email.StateChecking); err != nil {
 		return email.Standing{}, err
@@ -330,24 +356,6 @@ func (w *writing) isToGo(but uuid.UUID) func(r Row) (bool, error) {
 	}
 }
 
-// has notes that the agent has what its run was given, also where the word that it was
-// woken has not come yet: that may take longer than the agent does to answer.
-func (w *writing) has(r Row) error {
-	for _, id := range slices.Concat([]uuid.UUID{r.Answers}, w.d.Given) {
-		in, found, err := w.row(id)
-		if err != nil {
-			return err
-		}
-		if !found || in.State != email.StateAccepted || !in.Holds() || in.Thread != r.Thread || in.Keys.Agent != r.Keys.Agent {
-			continue
-		}
-		if err := w.handed(&in); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // bodySize is what the file of an email that goes out takes.
 func bodySize(b email.Body) int64 {
 	n := len(b.Text) + len(b.Order) + len(b.Bytes)
@@ -379,7 +387,7 @@ func Close(v View, l Limits, id uuid.UUID, noMail bool) (Change, error) {
 	if noMail {
 		d.block = append(d.block, Block{Address: d.key(ColumnAddress, untagged(r.Party.Address)), Why: ReasonNoMail})
 	}
-	owed, err := d.owed(r, d.l.Now)
+	owed, err := d.owed(r)
 	if err != nil {
 		return Change{}, err
 	}
