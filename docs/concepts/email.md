@@ -10,6 +10,9 @@ email:
   domain: agents.example.com
   server_name: mx.agents.example.com
   contact: https://example.com/contact
+  footer: |
+    Example Ltd., 1 Main Street, Springfield
+    https://example.com/privacy
   postmaster: maya
   checks:
     model: fleet:strong
@@ -92,6 +95,22 @@ The checks make it rare that words in an email trick an agent. They can't rule i
 
 `checks.token_budget` is a [token budget](../getting-started/configuration.md#token-budgets) for the two checks together. The company's own budget holds as well.
 
+## What every email says
+
+An agent's email is plain text. Its first line is Crewlet's own, whatever the agent wrote: `I am an AI agent of Example Ltd.`, with the company's `name`. People have a right to know that, in the European Union by law.
+
+Below the agent's words stands `footer`, the company's details: what the law asks of a business letter in many countries, such as the registered name, the address and the register number, and a link to the privacy notice. Without a `footer` nothing stands there.
+
+Crewlet quotes nothing of the email that is answered.
+
+## How an email leaves
+
+Two fixed rules come before the check, since text alone decides them. No password, key or token leaves: one is known by its shape, because it stands before the @ of an address, or because Crewlet keeps it in its [secret store](secret-store.md). And a link leaves only where the agent has read it, letter for letter: one it made up leads nowhere or to somebody else, and one it built could carry what it knows. What touches a link counts as a part of it, since some mail programs open it so. A link that opens something for whoever has it, as one with `?token=` in it, is left to the check. The agent is told what to change.
+
+Every email is signed (DKIM), by which a receiver takes it for the company's own. Crewlet makes the key once for all its servers, as soon as `domain` is written and whatever the switch says, and keeps it among [its own keys](secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace). The domain publishes the key's other half in a DNS entry whose name is made of the key, such as `crewlet-1a2b3c4d._domainkey.agents.example.com`. A signature holds for two days.
+
+Then it goes straight to the mail server that the receiver's domain names, over IPv4 and [only to a public address](https://github.com/crewlet/crewlet/blob/main/adr/0072-a-url-a-remote-party-names-is-dialled-only-through-the-public-address-guard.md), encrypted where that server can. Each server sends one email at a time to one receiving domain.
+
 ## Email budgets
 
 An email budget counts emails, not tokens, in the calendar windows of a token budget. An email that comes in counts once it has passed the spam rules: what those refuse uses up nobody's share, and one that only the checks refuse has counted. One that goes out counts once, however often its delivery is tried.
@@ -138,6 +157,25 @@ An email that its server brings again counts once. If the writer's name, the sub
 **A signature holds on every copy**, and anybody can send one on. So an email that DKIM alone proves counts only against others like it. Nobody can use up a writer's day with old emails, or have a whole domain refused, as long as SPF proves what the writer's own mail server brings.
 
 **Outsiders whom no agent has answered yet** use at most half of each budget: of what may be received, and of the places for an answer. So they never take the last of it from everybody else.
+
+## What opens an email
+
+The engine opens no email itself. It starts its own binary again for that ([`crewlet email-worker`](../reference/cli.md)): one process finds out who wrote an email and what proves it, another what it says, and one more hands an agent's email to the other mail server. Every email gets new ones, so no two strangers meet in one.
+
+Such a process holds no key, no password and nothing of the engine's environment. Before it reads a word it gives up all files, new connections and starting programs, and it doesn't run where one of them still works. The engine asks the DNS for it, opens the connection a delivery goes over, and believes nothing it says that could not be so. A fault in the code that reads emails is then one in a process that reaches nothing.
+
+It takes Linux 5.13 or newer with Landlock switched on, and no right that a container doesn't have. On any other machine, macOS among them, no email is opened.
+
+| | At most |
+|---|---|
+| Emails worked on at the same time | 2 |
+| Memory to open an email | 512 MiB |
+| Memory to deliver one | 256 MiB |
+| Processor time for either | 10 seconds |
+
+A process takes some 20 MiB more to start. The heaviest known email takes 320 MiB in all, and a delivery 40. An email whose proof waits for a DNS server isn't worked on meanwhile, so somebody whose DNS servers say nothing holds up nobody else's.
+
+An email that brings its process down, or needs more than that, is refused, since it would do the same each time. A process that the machine can't start, or kills, is no fault of the email's, so its sender is asked to come again later.
 
 ## What is kept
 

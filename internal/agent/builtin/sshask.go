@@ -112,6 +112,9 @@ func (t *askToOperate) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	if turn == nil || turn.Seat == nil || turn.Org == nil {
 		return notInATurn(t.Name()), nil
 	}
+	if refusal := nobodyAsked(t.Name(), turn); refusal != nil {
+		return *refusal, nil
+	}
 	handle, refusal := seatTurn(t.Name(), turn)
 	if refusal != nil {
 		return *refusal, nil

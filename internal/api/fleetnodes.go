@@ -180,6 +180,22 @@ func (a *App) auditNodeOrder(r *http.Request, by iam.Actor, record types.NodeOrd
 	apiOperator.Audit(r.Context(), a.audit, types.NewNodeOrdered(record))
 }
 
+// beforeThat names the nodes that somebody has to start or restart before waiting for the copies of
+// another is any use.
+func beforeThat(needs *engine.BrokerNeedsNode) string {
+	var first []words.Said
+	if len(needs.Off) > 0 {
+		first = append(first, words.Said("start "+words.And(needs.Off)))
+	}
+	if again := slices.Concat(needs.Stopped, needs.Unlisted, needs.Aside); len(again) > 0 {
+		first = append(first, words.Said("restart "+words.And(again)))
+	}
+	if len(first) == 0 {
+		return ""
+	}
+	return words.And(first) + " first, then "
+}
+
 // RenderNodeRefusal renders err if it is one of the refusals of an order for node, reporting false for
 // anything else, which the route answers `500 node_order_failed`.
 //
@@ -198,14 +214,18 @@ func RenderNodeRefusal(node string, err error) (FleetRefusal, bool) {
 	}
 	// WHAT FORCING GETS PAST says so in `actions`, as a gate's refusal does
 	// ([statelog.GateAction]): each surface offers it in its own way. The hint names the node that is
-	// forced, which may not be the one to see to. NEVER WHERE OTHER COPIES LACK WHAT THE NODE'S OWN
-	// HOLD, though it is taken: they may be the only ones.
+	// forced, which may not be the one to see to. NEVER WHERE OTHER COPIES ARE KNOWN TO LACK WHAT THE NODE'S
+	// OWN HOLD ([engine.HoldsMore.Sure]), nor where that may turn out in a minute ([engine.HoldsMore.Early]),
+	// though it is taken: they may be the only ones.
 	more, unsure := errors.AsType[*engine.HoldsMore](err)
 	forceable := func(status int, code httpjson.Code, detail, first, force string) (FleetRefusal, bool) {
 		switch {
-		case unsure && len(more.Lacking) > 0:
+		case more.Sure():
 			return refuse(status, code, detail, first+", and don't force "+node+": copies on "+words.And(more.Lacking)+
 				" lack messages that its own hold")
+		case more.Early():
+			return refuse(status, code, detail, first+", and don't force "+node+" yet: the copies on "+
+				words.And(more.FirstStart)+" may turn out within a minute or two to lack messages that its own hold")
 		case unsure:
 			force += ", " + engine.MayLose
 		}
@@ -234,9 +254,18 @@ func RenderNodeRefusal(node string, err error) (FleetRefusal, bool) {
 	case errors.As(err, &away):
 		return forceable(http.StatusConflict, httpjson.CodeNodesAway, away.Why(), endsAway(away.Nodes), allTheSame)
 	case errors.As(err, &needs) && len(needs.Short) > 0:
-		return refuse(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(),
-			"wait until no copy lacks any: one is filled by itself, or by restarting its node where that one's "+
-				"stream_copy_short alarm says so")
+		const filled = "wait until no copy lacks any: one is filled by itself, or by restarting its node where that one's " +
+			"stream_copy_short alarm says so"
+		if unsure && more.Likely {
+			return forceable(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(), filled, allTheSame)
+		}
+		return refuse(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(), filled)
+	case errors.As(err, &needs) && len(needs.Settling) > 0:
+		first := beforeThat(needs) + "wait until that can be told"
+		if keep := needs.KeepStarting(); len(keep) > 0 {
+			first += ", look at why " + words.And(keep) + " didn't stay up"
+		}
+		return forceable(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(), first, allTheSame)
 	case errors.As(err, &needs) && needs.TooFew(): // for a stop, which waiting brings no nearer
 		return forceable(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(),
 			"have the broker keep three copies on three members", doWithout)

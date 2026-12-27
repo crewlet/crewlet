@@ -613,8 +613,8 @@ test-gitproc: git ## build the pinned gits and run gitproc's own suite on them (
 # internal/module/host's, whose worker runs a module's program there with neither
 # of its Linux walls, compiled for a Mac's processor, and says that they are
 # missing, with internal/walled's, which starts no process there that cannot do
-# without them. On Linux `make test` runs them with the rest, so `check` does not
-# depend on it.
+# without them, and internal/email/mailserver's, which opens no email there. On
+# Linux `make test` runs them with the rest, so `check` does not depend on it.
 CAPTURE_CASES := ^(TestAPinIsHeldWhileAChildHoldsItsDescription|TestAProbeLeavesNoLockBehind|TestAPinRefusedByAnotherDescriptionIsAnError|TestNothingWrittenAfterTheEndIsRead|TestAPinLastsWhileAnyHolderHoldsTheDescription|TestAFileThatShrankUnderTheReaderIsRefused|TestACaptureOnAFilesystemWithoutPerDescriptionLocksIsRefused|TestAHeldCaptureIsEmptiedAtTheEnd|TestAnEscapedWriterCannotGrowItsCaptureAfterTheEnd|TestACapturePathReplacedBeforeItsReopenIsNamedAsSuch|TestACredentialCaptureIsInMemory|TestWhatWasReadPastTheBoundIsGivenBackAndRoomKeptAhead|TestARecordPastTheBoundIsReadWholeAndGivenBack|TestTheEndWaitsForTheHarnesssGroup)$$
 
 # WHAT A DIRECT JOB DETACHED, on macOS, where it rests on a call Apple does not
@@ -645,7 +645,7 @@ test-capture: ## run the cases that are macOS's own: flock's pins, the harness c
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(SUPERVISOR_CASES)' ./internal/sandbox/
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(REBUILD_CASES)' ./internal/sandbox/executor/
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(RENAME_CASES)' ./internal/notehelper/
-	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json ./internal/module/host/ ./internal/walled/
+	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json ./internal/module/host/ ./internal/walled/ ./internal/email/mailserver/
 
 # THE REAL DICTATION RECOGNIZER on a fixture WAV: the pinned library and model
 # (internal/speech's known-answer test, build tag speechmodel), fetched into

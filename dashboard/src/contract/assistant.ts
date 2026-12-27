@@ -234,7 +234,10 @@ export type AssistantTaintSource =
   | "web_page"
   | "browser_page"
   | "browser_hand_back"
-  | "assistant_instructions";
+  | "module_file"
+  | "assistant_instructions"
+  | "email"
+  | "email_draft";
 
 /** One row of a proposal's change list, in the before and after grammar. */
 type AssistantChangeKind = "fact" | "changed" | "added" | "removed" | "text";
@@ -889,6 +892,8 @@ interface AssistantPlanChange {
 export interface AssistantPlanStep {
   id: string;
   title: string;
+  /** Whether an installed integration's file words the title, rather than the engine. */
+  authored?: boolean;
   where: string;
   kind: AssistantPlanStepKind;
   state: AssistantPlanStepState;
@@ -1042,6 +1047,8 @@ interface AssistantPlanCheck {
   outcome: AssistantPlanCheckOutcome;
   said: string;
   at: string;
+  /** Whether an installed integration's file words part of `said`. */
+  authored?: boolean;
 }
 
 export interface AssistantOpenInAppCard {

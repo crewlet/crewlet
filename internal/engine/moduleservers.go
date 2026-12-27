@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
@@ -56,6 +57,9 @@ func (e *Engine) moduleServers(ctx context.Context, c *Company, seat *org.Role) 
 		for i := range agent.Servers {
 			server := &agent.Servers[i]
 			to, err := by.caller.Server(ctx, server, seat.Handle())
+			if errors.Is(err, call.ErrNotServed) {
+				continue
+			}
 			if err != nil {
 				report := log.ErrorContext
 				if _, missing := errors.AsType[*module.Missing](err); missing {

@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/settingsfile"
+	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -396,11 +397,14 @@ func TestANodeGoesBackFromAChangeThatNobodyKeeps(t *testing.T) {
 
 // A NODE THAT GOES BACK DOESN'T GO PAST A COPY THAT IS KNOWN TO LACK WHAT ITS OWN HOLD, however long another node stays away:
 // nobody was asked whether that may be lost. Where no look can tell, it goes once it has waited as long as it does since the
-// last one that could, and says what that may lose. NOT PARALLEL, for the process's log.
+// last one that could, and says what that may lose. ONE THAT CRASHED A MOMENT AGO it waits for too, whatever it did before,
+// since that may still turn out to lack some, BUT FOR FOUR MINUTES MORE AT MOST: two others may crash in turn. NOT PARALLEL,
+// for the process's log.
 //
-// Mutations: go past a copy that is found to lack messages as the time is up; wait for good for one that can't be compared;
-// count the time from before the last look that found one lacking; don't say whose copy holds the node; say nothing of what
-// may be lost, or say it where every copy was compared.
+// Mutations: go past a copy that is found to lack messages as the time is up, or past one that just crashed, or did so for
+// the second time in a row; wait for good for those that crash in turn, or begin the time anew for them, or go after one such
+// wait; wait for good for one that can't be compared; count the time from before the last look that found one lacking; don't
+// say whose copy holds the node, or how long at most; say nothing of what may be lost, or say it where every copy was compared.
 func TestANodeThatGoesBackKeepsWhatItsCopiesAloneHold(t *testing.T) {
 	const never, pause, lacked = -time.Second, 5 * time.Second, 3 * time.Minute
 	lacks, untold := map[string][]string{"A": {"node-c"}}, map[string][]string{"A": {"node-c"}}
@@ -409,6 +413,11 @@ func TestANodeThatGoesBackKeepsWhatItsCopiesAloneHold(t *testing.T) {
 		// then is what the copies are found as once after has passed, nil for what they were.
 		then  *comparedQueue
 		after time.Duration
+		// crashed is when node-c came back from a crash, inTurn with node-b. Nothing can be told of their copies before told,
+		// or at all.
+		crashed []time.Duration
+		inTurn  bool
+		told    time.Duration
 		// goes is when the node does, and loses whether that may lose anything.
 		goes  time.Duration
 		loses bool
@@ -422,6 +431,13 @@ func TestANodeThatGoesBackKeepsWhatItsCopiesAloneHold(t *testing.T) {
 		"a copy lacked messages, and isn't told of any more": {queue: comparedQueue{lacking: lacks},
 			then: &comparedQueue{uncompared: untold}, after: lacked, goes: lacked + returnWithin, loses: true},
 		"a copy lacks messages first as the time is up": {then: &comparedQueue{lacking: lacks}, after: returnWithin - time.Second, goes: never},
+		"another crashed as the time is nearly up":      {crashed: []time.Duration{returnWithin - time.Minute}, goes: returnWithin + time.Minute, loses: true},
+		"another crashed twice within five minutes": {crashed: []time.Duration{returnWithin - 5*time.Minute, returnWithin - 30*time.Second},
+			told: returnWithin + 45*time.Second, goes: returnWithin + 45*time.Second},
+		"another crashed twice, and isn't told of": {crashed: []time.Duration{returnWithin - 5*time.Minute, returnWithin - 30*time.Second},
+			goes: returnWithin + 90*time.Second, loses: true},
+		"two others crash in turn": {inTurn: true, crashed: []time.Duration{returnWithin - 3*time.Minute, returnWithin - 90*time.Second, returnWithin, returnWithin + 90*time.Second,
+			returnWithin + 3*time.Minute, returnWithin + 270*time.Second, returnWithin + 6*time.Minute}, goes: returnWithin + 4*time.Minute, loses: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			logs := captureLogs(t)
@@ -441,6 +457,21 @@ func TestANodeThatGoesBackKeepsWhatItsCopiesAloneHold(t *testing.T) {
 				queue.during = func() {
 					if tc.then != nil && time.Since(began) >= tc.after {
 						queue.lacking, queue.uncompared = tc.then.lacking, tc.then.uncompared
+					}
+					for i, at := range tc.crashed {
+						if up := time.Since(began) - at; up >= 0 {
+							queue.uncompared, queue.settling = untold, nil
+							is := shortcopy.Settling{Member: "node-c", Starts: i + 1}
+							if tc.inTurn {
+								is = shortcopy.Settling{Member: []string{"node-c", "node-b"}[i%2], Starts: i/2 + 1}
+							}
+							if up < shortcopy.SettlesWithin() {
+								queue.settling = []shortcopy.Settling{is}
+							}
+						}
+					}
+					if tc.told > 0 && time.Since(began) >= tc.told {
+						queue.uncompared, queue.settling = nil, nil
 					}
 				}
 				e.backends.Queue = &queue
@@ -470,9 +501,13 @@ func TestANodeThatGoesBackKeepsWhatItsCopiesAloneHold(t *testing.T) {
 						said = append(said, detail)
 					case "settings_change_not_taken_back":
 						waitsForCopy = waitsForCopy || strings.Contains(detail, `"node-c"`)
+						if len(tc.crashed) > 0 && strings.Contains(detail, `"node-c"`) && !strings.Contains(detail, "or 2 minutes after the last start there, 14 minutes in all at most") {
+							t.Errorf("it says %q, and not until when it waits at most", detail)
+						}
 					}
 				}
-				if short := len(tc.queue.lacking) > 0 || tc.then != nil && len(tc.then.lacking) > 0; waitsForCopy != short {
+				short := len(tc.queue.lacking) > 0 || tc.then != nil && len(tc.then.lacking) > 0 || len(tc.crashed) > 0
+				if waitsForCopy != short {
 					t.Errorf("it says that it waits for the copy on node-c: %v", waitsForCopy)
 				}
 				if len(said) > 1 || (len(said) == 1) != (tc.goes != never) || len(said) == 1 && strings.Contains(said[0], MayLose) != tc.loses {
@@ -480,6 +515,44 @@ func TestANodeThatGoesBackKeepsWhatItsCopiesAloneHold(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// WHAT KEEPS A NODE FROM GOING BACK IS SAID ONCE: for how long another has been up, whose copies aren't told of yet, is no
+// news. NOT PARALLEL, for the process's log.
+//
+// Mutation: say it anew at each try.
+func TestANodeThatGoesBackSaysOnceWhatItWaitsFor(t *testing.T) {
+	logs := captureLogs(t)
+	synctest.Test(t, func(t *testing.T) {
+		f, group := newToldFleet(), groupOf("node-a", "node-b", "node-c")
+		group.Peers[0].Self = true
+		e := f.started(t, "node-a", &fakeMember{group: group})
+		f.started(t, "node-b", nil)
+		f.started(t, "node-c", nil)
+		e.orders.pause = func() time.Duration { return 5 * time.Second }
+		onTrial(t, e, "api.port")
+		queue := comparedQueue{EventQueue: e.backends.Queue, heard: heardFrom(group), uncompared: map[string][]string{"A": {"node-c"}},
+			settling: []shortcopy.Settling{{Member: "node-c", Up: time.Second, Starts: 1}}}
+		queue.during = func() { queue.settling[0].Up += 5 * time.Second }
+		e.backends.Queue = &queue
+		ctx, cancel := context.WithCancel(t.Context())
+		go e.GoBack(ctx)
+		time.Sleep(time.Minute)
+		cancel()
+		synctest.Wait()
+		if e.orders.down.is() {
+			t.Error("it goes")
+		}
+	})
+	var said []any
+	for _, line := range logs.records(t) {
+		if line["msg"] == "settings_change_not_taken_back" {
+			said = append(said, line["detail"])
+		}
+	}
+	if len(said) != 1 {
+		t.Errorf("it says %d times what it waits for: %q", len(said), said)
 	}
 }
 

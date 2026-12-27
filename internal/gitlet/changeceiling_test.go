@@ -190,9 +190,9 @@ func TestAChangeWriteIsDecidedAgainForWhoeverWokeTheTurn(t *testing.T) {
 // ceiling makes right, a stranger's or one on a person's own write, is refused
 // everywhere; a ceiling with no carrier (an older sender's) is decided by its ceiling.
 //
-// Mutations: skip the agreement or the chart's half of a decide, admit a stranger's
-// carrier or a credential with no ceiling, refuse a ceiling with no carrier or an
-// unplaced seat as an agent's, or admit an asker-set payload carrier: each red.
+// Mutations, each red: skip the agreement or the chart's half of a decide, admit a
+// stranger's carrier or a credential with no ceiling, refuse a ceiling with no carrier
+// or an unplaced seat as an agent's, hold an outsider's to a ceiling or to the chart.
 func TestACodeWriteWhoseCarrierAndCeilingDisagreeIsRefused(t *testing.T) {
 	t.Parallel()
 	n := newNode(t)
@@ -210,6 +210,7 @@ func TestACodeWriteWhoseCarrierAndCeilingDisagreeIsRefused(t *testing.T) {
 	credential := types.ForTurn(&types.WorkingFor{Kind: types.WorkingForCredential, Login: "token:ci",
 		Apps: []iam.Grant{iam.GrantGitlet}})
 	stranger := types.ForTurn(&types.WorkingFor{Kind: types.WorkingForStranger})
+	outsider := types.ForTurn(types.OutsiderOf(uuid.New()))
 	// older is the carrier a build before the carrier sends: no member at all.
 	var older types.WrittenFor
 	const (
@@ -242,9 +243,12 @@ func TestACodeWriteWhoseCarrierAndCeilingDisagreeIsRefused(t *testing.T) {
 		{"a seat this node's chart does not place, with no ceiling", cto, nil, forSeat("ghost"), refused,
 			"this node's chart does not place seat ghost"},
 		{"a person's seat under that seat's ceiling", cto, seat("founder"), forSeat("founder"), refused, ""},
+		{"an outsider under nobody's ceiling", cto, nobody, outsider, refused, "bounds nothing"},
+		{"an outsider under a colleague's", cto, seat("reader"), outsider, refused, "bounds nothing"},
 		{"a stranger", cto, nil, stranger, refusedAlone, ""},
 		{"a person's write carrying one", ada, nil, forSeat("founder"), refusedAlone, ""},
 		{"a person's seat with no ceiling", cto, nil, forSeat("founder"), made, ""},
+		{"an outsider with no ceiling", cto, nil, outsider, made, ""},
 		{"a colleague under its own ceiling", cto, seat("reader"), forSeat("reader"), made, ""},
 		{"a credential under nobody's ceiling, the seat's own work", dev, nobody, credential, made, ""},
 		{"nobody", cto, nil, types.ForTurn(nil), made, ""},
@@ -392,18 +396,18 @@ func TestACodeWriteWhoseCarrierAndCeilingDisagreeIsRefused(t *testing.T) {
 	}
 }
 
-// WHOM A CODE WRITE IS MADE FOR IS A SEAT OR A CREDENTIAL, WELL FORMED (ADR-0109): a
-// seat by its handle, any grants its turn held as a seat's expanded grants, each once;
-// a credential acting as no seat by its coloned machine login and the apps its turn was
-// held to, none twice and at least one (naming none, it is a stranger's to every
-// reader); never the zero kind. Anything else is refused naming the member. A kind or
-// app this build does not know is a newer build's: Validate and EngineWrite.WrittenForOn
-// answer it as unknown, never ErrInvalidProposal or ErrInvalid, so the walk asks a node
-// that knows it (internal/estate's TestAnInProcessCommitterAnswersAStoredCarriersUnknownAppAsAnotherBuild).
+// WHOM A CODE WRITE IS MADE FOR IS A SEAT, A CREDENTIAL OR AN OUTSIDER, WELL FORMED
+// (ADR-0109): a seat by its handle, any grants its turn held as a seat's expanded grants,
+// each once; a credential acting as no seat by its coloned machine login and the apps its
+// turn was held to, none twice and at least one (naming none, it is a stranger's to every
+// reader); an outsider by the email thread they wrote in and nothing beside it; never the
+// zero kind. Anything else is refused naming the member. A kind or app this build does not
+// know is a newer build's: Validate and EngineWrite.WrittenForOn answer it as unknown, never
+// ErrInvalidProposal or ErrInvalid, so the walk asks a node that knows it.
 //
-// Mutations: admit admin as an app or the zero kind, refuse an unknown value as
-// malformed, or drop or wrap (refusedCarrier) the rule's check of one: each red;
-// admit a seat's grants unexpanded, twice or on a credential, likewise.
+// Mutations: admit admin as an app, an outsider of no thread or the zero kind, refuse an
+// unknown value as malformed, or drop or wrap (refusedCarrier) the rule's check of one:
+// each red; admit a seat's grants unexpanded, twice or on a credential, likewise.
 func TestWhomACodeWriteIsMadeForIsWellFormed(t *testing.T) {
 	t.Parallel()
 	nobody := &gitlet.WriteCeiling{Kind: gitlet.WriteCeilingNobody}
@@ -452,6 +456,16 @@ func TestWhomACodeWriteIsMadeForIsWellFormed(t *testing.T) {
 			"ledger"), "", true},
 		{"a credential naming an app twice", nobody, credential("token:ci", iam.GrantGitlet, iam.GrantGitlet),
 			"named twice", false},
+		{"an outsider", nil, *types.OutsiderOf(uuid.New()), "", false},
+		{"an outsider of no thread", nil, types.WorkingFor{Kind: types.WorkingForOutsider}, "written_for.login",
+			false},
+		{"an outsider named by their address", nil, types.WorkingFor{Kind: types.WorkingForOutsider,
+			Login: "email:bob@example.com"}, "written_for.login", false},
+		{"an outsider naming an app", nil, types.WorkingFor{Kind: types.WorkingForOutsider,
+			Login: types.EmailConversation(uuid.New()), Apps: []iam.Grant{iam.GrantGitlet}},
+			"names their email thread alone", false},
+		{"an outsider pinned to grants", nil, types.WorkingFor{Kind: types.WorkingForOutsider,
+			Login: types.EmailConversation(uuid.New()), Grants: &every}, "written_for.grants", false},
 		{"a kind this build does not know", nil, types.WorkingFor{Kind: "colleague", Seat: "reader"}, "", true},
 		{"the zero kind, which names none", nil, types.WorkingFor{Seat: "reader"}, "written_for.kind", false},
 	} {

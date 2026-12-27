@@ -459,16 +459,21 @@ func TestACallsCeilingIsReadAsTheGateBoundIt(t *testing.T) {
 // ceiling its turn composes to from identity alone: a turn an unknown sender
 // woke is a stranger's; one nobody woke, and one its own act woke, the seat's
 // own; a person's and a credential's carrying apps a requester's; a
-// credential's carrying none a stranger's, as the gate composes each.
+// credential's carrying none a stranger's; one an outsider's email started, or
+// handed on for them, the outsider's, as the gate composes each.
 //
-// Mutation: read a turn an unknown sender woke as nobody's, or a credential's
-// carrying no apps as a requester's, and this goes red.
+// Mutation: read a turn an unknown sender woke as nobody's, a credential's
+// carrying no apps as a requester's, or an outsider's as the seat's own, and this
+// goes red.
 func TestATurnsCeilingKindTellsAStrangersTurnFromTheSeatsOwn(t *testing.T) {
 	t.Parallel()
 	stranger := opsBotTurn("")
 	stranger.Senders = []types.CanonicalIdentity{{ExternalID: "U0STRANGER", Platform: "slack"}}
 	own := opsBotTurn("")
 	own.Senders = []types.CanonicalIdentity{{Handle: "ops-bot"}}
+	wrote, handed := opsBotTurn(""), opsBotTurn("lena")
+	wrote.Senders = []types.CanonicalIdentity{{ExternalID: "bob@example.com", Platform: types.EmailSource}}
+	wrote.WorkingFor, handed.WorkingFor = types.OutsiderOf(outsidersThread), types.OutsiderOf(outsidersThread)
 	for name, tc := range map[string]struct {
 		turn *turnctx.Turn
 		want authz.CeilingKind
@@ -479,10 +484,59 @@ func TestATurnsCeilingKindTellsAStrangersTurnFromTheSeatsOwn(t *testing.T) {
 		"a person's":                   {opsBotTurn("lena"), authz.CeilingRequester},
 		"a credential's carrying apps": {tokenTurn("token:ci", iam.GrantWorklet), authz.CeilingRequester},
 		"a credential's carrying none": {tokenTurn("token:ci"), authz.CeilingStranger},
+		"an outsider's email's":        {wrote, authz.CeilingOutsider},
+		"one handed on for them":       {handed, authz.CeilingOutsider},
 		"no turn":                      {nil, authz.CeilingNone},
 	} {
 		if got := TurnCeilingKind(tc.turn, "ops-bot"); got != tc.want {
 			t.Errorf("%s turn records ceiling %q, want %q", name, got, tc.want)
 		}
+	}
+}
+
+// AN OUTSIDER'S TURN HOLDS EVERY APP OF ITS AGENT: in a turn that an email of somebody
+// outside started, and in one a colleague handed on for them, each verb the gate decides
+// is answered as in a turn nobody woke, and nobody's apps are read for them. The walk is
+// every row the gate decides that names an app, so a new verb is held the day it is
+// written.
+//
+// Mutation: compose the outsider as a stranger, and every app's verb is refused.
+func TestAnOutsidersTurnHoldsEveryAppOfItsAgent(t *testing.T) {
+	t.Parallel()
+	authorize := Decide(authz.NoChart{}, fleettime.New(nil, nil))
+	asked := &atomic.Int64{}
+	people := countedRequesters{of: map[string]iam.Principal{"lena": lena}, asked: asked}
+	wrote, handed := opsBotTurn(""), opsBotTurn("lena")
+	wrote.Senders = []types.CanonicalIdentity{{ExternalID: "bob@example.com", Platform: types.EmailSource}}
+	wrote.WorkingFor, handed.WorkingFor = types.OutsiderOf(outsidersThread), types.OutsiderOf(outsidersThread)
+	ran := map[iam.Grant]int{}
+	for _, a := range gateDecided() {
+		tool := gate(rowTool{name: string(a), authorize: authorize, ran: &atomic.Int64{}}, authorize, people)
+		run := func(turn *turnctx.Turn) mcp.Result {
+			res, refused, err := tools.Invoke(t.Context(), tools.Invocation{Name: string(a), Tool: tool,
+				Args: tools.ArgsOf(tool, false, map[string]any{}), AsSeat: true, Turn: turn})
+			if err != nil || refused {
+				t.Fatalf("%s: the invocation itself failed (%v, refused %v)", a, err, refused)
+			}
+			return res
+		}
+		own := run(opsBotTurn(""))
+		if app, _ := authz.AppOf(a); !own.Failed {
+			ran[app]++
+		}
+		for name, turn := range map[string]*turnctx.Turn{"their email started": wrote, "a colleague handed on": handed} {
+			if got := run(turn); got.Failed != own.Failed || got.Output != own.Output {
+				t.Errorf("%s in a turn %s answered %+v, and %+v in the agent's own", a, name, got, own)
+			}
+		}
+	}
+	for _, app := range iam.Apps {
+		// THE ARTIFACTS AND CHAT VERBS decide a stored row inside the tool.
+		if ran[app] == 0 && app != iam.GrantArtifacts {
+			t.Errorf("no verb of %s ran, so the walk holds nothing of it", app)
+		}
+	}
+	if n := asked.Load(); n != 0 {
+		t.Errorf("the directory was asked %d times for somebody who is not in it", n)
 	}
 }

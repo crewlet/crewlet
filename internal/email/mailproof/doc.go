@@ -37,9 +37,10 @@
 //
 // In places more counts than the standards allow: a key that is marked as a test (`t=y`),
 // or one that may sign for no name below its domain and does (`t=s`, RFC 6376 section
-// 3.6.1), a server that an SPF record lists ahead of a mistake in it (RFC 7208 section
-// 4.6), or a DMARC record with a tag in it twice. These and their like are in the hands of
-// the domain's owner, and open his name to nobody else.
+// 3.6.1), a server that an SPF record lists ahead of a mistake in it (RFC 7208 section 4.6)
+// or behind more than two names that have no address (section 4.6.4), or a DMARC record with
+// a tag in it twice. These and their like are in the hands of the domain's owner, and open his
+// name to nobody else.
 //
 // In one place less counts than should. The DKIM library blanks what stands behind every
 // `b=` in a signature line, not in the tag b alone (its issue 77). So an honest one does not

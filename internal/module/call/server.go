@@ -34,12 +34,21 @@ type Server struct {
 	from    [sha256.Size]byte
 }
 
+// ErrNotServed says that agents have a server only under another answer than the
+// connection's, so none of theirs reaches it.
+var ErrNotServed = errors.New("the module has this server for other connections")
+
 // Server is agent's way to s. It fails with a [module.Missing] where the agent
 // or the company has not filled in what s needs, or where the address is one
-// that an answer of theirs has none of.
+// that an answer of theirs has none of, and with [ErrNotServed].
 func (c *Caller) Server(ctx context.Context, s *module.Server, agent string) (Server, error) {
 	out := Server{caller: c, of: s, agent: agent}
 	values := module.Values(func(place string) (any, bool, error) { return c.value(ctx, nil, For{Agent: agent}, place) })
+	if served, err := c.def.Served(s, values); err != nil {
+		return Server{}, fmt.Errorf("%s: whether it has %s: %w", c.connection, s.Name, err)
+	} else if !served {
+		return Server{}, ErrNotServed
+	}
 	address, err := s.URL.Address(values)
 	if err != nil {
 		return Server{}, fmt.Errorf("%s: the address of %s: %w", c.connection, s.Name, err)

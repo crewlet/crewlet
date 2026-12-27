@@ -88,14 +88,13 @@ type NotificationWriter struct {
 	// WorkingFor is whom an AGENT'S write was made for (ADR-0109): whoever the
 	// turn that wrote it worked for, as its record carries it
 	// (MutationRecord.WorkingFor, Gitlet's ChangeRouting.WorkingFor), else nil.
-	// ONE EXCEPTION carries it for the ENGINE's writer: its record about an
-	// agent's earlier act made for somebody (the merge queue's ejection of an
-	// entry) carries whom the enqueue was made for (ADR-0109's amendment;
-	// internal/gitlet's writerOf). Nil for a person's, a credential's and every
-	// other engine record. The woken turn works for them, never for the writing
-	// seat (which holds every app) nor the seat the engine's record wakes; the
-	// partition splits on it (notify.KeyOf). An older notify parser cannot read
-	// the record carrying it, so it defers the wake to a newer node
+	// THE ENGINE'S WRITER carries it where what it tells of is somebody's: an
+	// item, as its pickup reads it (internal/worklet's toldFor), an earlier act
+	// made for somebody (internal/gitlet's writerOf), an outsider's email. Nil
+	// for a person's and a credential's. The woken turn works for them, never for
+	// the writing seat (which holds every app) nor the seat the engine's record
+	// wakes; the partition splits on it (notify.KeyOf). An older notify parser
+	// cannot read the record carrying it, so it defers the wake to a newer node
 	// (internal/notify's Deferral).
 	WorkingFor *WorkingFor `json:"working_for,omitempty"`
 }
