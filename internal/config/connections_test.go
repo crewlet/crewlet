@@ -103,7 +103,8 @@ func TestAConnectionReadsTheSameInBothEncodings(t *testing.T) {
 }
 
 // EVERY WRONG ANSWER IS NAMED AT ITS PLACE, and a name that is neither an
-// integration of the engine's nor an installed module's.
+// integration of the engine's nor an installed module's. One that says where its
+// value is kept is not wrong: the value is judged when it is read.
 func TestAConnectionIsHeldToItsModulesForm(t *testing.T) {
 	t.Parallel()
 	c := connected(t, `integrations:
@@ -112,6 +113,9 @@ func TestAConnectionIsHeldToItsModulesForm(t *testing.T) {
   gone: {module: linear}
   stripe:
     settings: {account: 12, regions: [eu, 7], owner: carol, acount: x}
+  stripe_eu:
+    module: stripe
+    settings: {account: "${STRIPE_EU}", owner: "${STRIPE_EU_OWNER}"}
 roles:
   - name: Ada
     integrations:
