@@ -184,6 +184,7 @@ func (r *reader) settle(d *Definition) {
 	r.settleAtlas(d)
 	r.settleIssued(values)
 	r.settleWebhook(d, values)
+	r.settlePeople(d)
 	r.settleFills(d, values)
 	r.settleAccess(d.Agent)
 	for _, h := range []half{companyHalf, agentHalf} {

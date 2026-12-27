@@ -1367,10 +1367,7 @@ func projectLeads(o *org.Organization) map[string]string {
 	if o == nil {
 		return nil
 	}
-	leads, report := o.LeadsBy(org.Scope{
-		OfUnit: func(u *org.Unit) string { return u.Project },
-		OfRole: func(r *org.Role) string { return r.Project },
-	})
+	leads, report := o.LeadsBy(org.ProjectScope)
 	for _, unled := range report.Unled {
 		// LOUD: an item naming nobody there routes to nobody, which looks like an
 		// item nobody filed.
@@ -1389,10 +1386,7 @@ func containerLeads(o *org.Organization) doclet.Leads {
 	if o == nil {
 		return nil
 	}
-	leads, report := o.LeadsBy(org.Scope{
-		OfUnit: func(u *org.Unit) string { return u.Space },
-		OfRole: func(r *org.Role) string { return r.Space },
-	})
+	leads, report := o.LeadsBy(org.SpaceScope)
 	for _, unled := range report.Unled {
 		log.Warn("pages_container_has_no_lead", "unit", unled.Unit, "container", unled.Scope)
 	}

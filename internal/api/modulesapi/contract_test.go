@@ -44,6 +44,7 @@ func TestThePageReadsWhatTheRoutesSend(t *testing.T) {
 	held(t, "ModuleAsks", all)
 	held(t, "ModuleAsks", version["asks"].(map[string]any))
 	held(t, "ModuleSecret", first(t, all["secrets"]))
+	held(t, "ModulePeople", all["people"].(map[string]any))
 	held(t, "ModuleEvent", first(t, all["events"]))
 	held(t, "ModuleTool", first(t, all["tools"]))
 

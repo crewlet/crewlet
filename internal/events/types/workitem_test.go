@@ -38,16 +38,26 @@ func TestAWorkItemRefIsBackendQualified(t *testing.T) {
 // A BACKEND OR A BASIS THIS BUILD DOES NOT KNOW IS A VALUE, not a panic and
 // not a failed decode.
 //
-// A newer node can name an item in a tracker this build has never heard of,
-// and a rolling upgrade puts that event in front of this build's readers. The
-// event has to decode, re-publish unchanged, and answer "not valid" to a
-// reader that asks — which is what lets a screen render it as an unknown
-// source instead of dropping the turn.
+// A connected app is a tracker by the name of its connection, which may be gone
+// since, and a newer node can name a rule this build has never heard of. The event
+// has to decode, re-publish unchanged, and answer "not valid" to a reader that asks
+// of a word that could name none — which is what lets a screen render it as an
+// unknown source instead of dropping the turn.
 func TestAnUnknownWorkBackendIsAValueNotAPanic(t *testing.T) {
 	t.Parallel()
-	for _, known := range []WorkBackend{WorkWorklet, WorkJira, WorkGitHub, WorkGitLab} {
-		if !known.Valid() {
-			t.Errorf("%q is not valid", known)
+	for _, own := range []WorkBackend{WorkWorklet, WorkJira, WorkGitHub, WorkGitLab} {
+		if !own.Valid() || !own.BuiltIn() {
+			t.Errorf("%q is no tracker of the engine's own", own)
+		}
+	}
+	for _, app := range []WorkBackend{"desk", "desk_eu", "a1"} {
+		if !app.Valid() || app.BuiltIn() {
+			t.Errorf("%q is no connected app", app)
+		}
+	}
+	for _, none := range []WorkBackend{"Desk", "1desk", "_desk", "my desk", "desk:7", "dësk"} {
+		if none.Valid() || none.BuiltIn() {
+			t.Errorf("%q could name a tracker", none)
 		}
 	}
 	for _, known := range []WorkItemBasis{BasisTrigger, BasisCalledBy, BasisResume, BasisSoleWrite} {
@@ -71,9 +81,8 @@ func TestAnUnknownWorkBackendIsAValueNotAPanic(t *testing.T) {
 	if !ok {
 		t.Fatalf("the event decoded as %T, not a turn start", ev.Data)
 	}
-	if started.WorkItem == nil || started.WorkItem.Backend != "linear" || started.WorkItem.Backend.Valid() {
-		t.Errorf("the item arrived as %+v, want backend \"linear\", carried and not valid",
-			started.WorkItem)
+	if started.WorkItem == nil || started.WorkItem.Backend != "linear" {
+		t.Errorf("the item arrived as %+v, want backend \"linear\", carried", started.WorkItem)
 	}
 	if started.WorkItemBasis != "telepathy" || started.WorkItemBasis.Valid() {
 		t.Errorf("the basis arrived as %q, want \"telepathy\", carried and not valid",

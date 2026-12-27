@@ -40,11 +40,24 @@ type Event struct {
 	Writer Value
 	Whole  bool
 
+	// Work is the item it is about: the turn it wakes is charged to that. Zero for
+	// an event about none.
+	Work WorkItem
+
 	Facts []Fact
 
 	// Answer is the module's tool that answers here, its arguments filled
 	// from the delivery.
 	Answer *Answer
+}
+
+// WorkItem is where an event says which ticket, issue or task it is about.
+type WorkItem struct {
+	// ID is what the vendor's own events call it, whatever it is renamed or moved
+	// to, Key what people call it and Project what the project it is in is called.
+	ID      Value
+	Key     Value
+	Project Value
 }
 
 // Audience is one way an event names agents.
@@ -63,6 +76,12 @@ type Audience struct {
 	// repeats the whole list when one is added: the accounts, or the text as
 	// it was.
 	Except Path
+
+	// Project is where the message names the project it is about, and Space the page
+	// space. Each names the lead of the unit, or the seat, that has it in the
+	// company, and nobody where two could be meant.
+	Project Value
+	Space   Value
 
 	// Followers are the agents named in this conversation before, assigned
 	// to it, or that acted in it. The engine remembers them.
@@ -128,6 +147,7 @@ func (a at) event() Event {
 		"text":        func(v at) { e.Text = v.value() },
 		"writer":      func(v at) { e.Writer = v.value() },
 		"whole":       func(v at) { e.Whole = v.flag() },
+		"work":        func(v at) { e.Work = v.work() },
 		"facts": func(v at) {
 			pairs := v.pairs()
 			if len(pairs) > maxFacts {
@@ -149,6 +169,16 @@ func (a at) event() Event {
 		a.fail("begins with an entry that counts only after another")
 	}
 	return e
+}
+
+func (a at) work() WorkItem {
+	var w WorkItem
+	a.object(keys{
+		"id":      func(v at) { w.ID = v.value() },
+		"key":     func(v at) { w.Key = v.value() },
+		"project": func(v at) { w.Project = v.value() },
+	}, "id")
+	return w
 }
 
 // actor reads who acted: a value, or the word for a vendor that names nobody.
@@ -184,6 +214,8 @@ func (a at) audience() Audience {
 		"mention":   func(v at) { u.Mention = v.value() },
 		"as":        func(v at) { u.As = v.template(maxLabel, spot{half: companyHalf, own: []string{"account", "handle"}}) },
 		"except":    func(v at) { u.Except = v.pathInto() },
+		"project":   func(v at) { u.Project = v.value() },
+		"space":     func(v at) { u.Space = v.value() },
 		"followers": func(v at) { u.Followers = v.flag() },
 		"addressee": func(v at) { u.Addressee = v.flag(); a.r.addressed = append(a.r.addressed, v) },
 		"agent":     func(v at) { u.Agent = v.template(maxLabel, spot{half: companyHalf, agentName: true, alone: true}) },
@@ -192,7 +224,8 @@ func (a at) audience() Audience {
 		"otherwise": func(v at) { u.Otherwise = v.flag() },
 	})
 	ways := 0
-	for _, has := range []bool{!u.Account.IsZero(), !u.Mention.IsZero(), u.Followers, u.Addressee, !u.Agent.IsZero()} {
+	for _, has := range []bool{!u.Account.IsZero(), !u.Mention.IsZero(), !u.Project.IsZero(), !u.Space.IsZero(),
+		u.Followers, u.Addressee, !u.Agent.IsZero()} {
 		if has {
 			ways++
 		}
@@ -203,7 +236,7 @@ func (a at) audience() Audience {
 	}
 	switch {
 	case ways != 1:
-		a.fail("names agents in one way: account, mention, followers, addressee or agent")
+		a.fail("names agents in one way: account, mention, project, space, followers, addressee or agent")
 	case u.Mention.IsZero() != u.As.IsZero():
 		a.fail("needs both mention, a text, and as, how a mention is written in it")
 	case !u.As.IsZero() && !byAccount && !slices.Contains(u.As.Places(), "handle"):

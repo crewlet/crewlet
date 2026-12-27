@@ -38,8 +38,9 @@
 //     or as a whole address a person gave ([reader.settleHost]), and what fills
 //     a place in an address never adds to it ([Template.Address]). A [Page] is
 //     sent nothing, so its host need not be listed, and is held to the same.
-//   - ASK FOR WHAT IT DOES NOT USE. A setting, a host or an auth that nothing
-//     uses is refused, because the page that asks a person to agree lists them.
+//   - ASK FOR WHAT IT DOES NOT USE. A setting, a host, an auth or a person's
+//     account that nothing uses is refused, because the page that asks a person
+//     to agree lists them.
 //   - LEAN ON A VALUE THAT MAY BE ABSENT. An optional setting or argument
 //     stands alone, and what it stands in is left out where it is empty, so a
 //     definition does not work for one company and fail for the next.
@@ -60,6 +61,15 @@
 // ([Tool.Asks]). A program says that of each call, up to what its tool's asks names.
 // Whoever installs a module is told both of every tool
 // (internal/module/asks), and again where an update changes either.
+//
+// # Who is who is the company's to say
+//
+// A definition says how its vendor knows an agent ([Check].Account) and a person
+// ([People]), and where an event names a project or a page space
+// ([Audience.Project]). Whose each one is stands in the company: an account with
+// the seat of whoever has it, a project with the unit that works in it. So an
+// event reaches a unit's lead, and what a colleague wrote is known as theirs, by
+// a file that names neither.
 //
 // # Strict on purpose
 //
