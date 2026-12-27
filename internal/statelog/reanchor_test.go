@@ -423,13 +423,14 @@ func TestTheNextGenerationIsPastEveryOneThatCounts(t *testing.T) {
 	}
 }
 
-// A LOG THAT STARTS PAST THE NEXT RECORD IS NOT SAID TO HOLD WHAT THE ROWS ARE MISSING: a
-// node away while it was trimmed has nothing to re-anchor either, and is told why.
+// A LOG THAT STARTS PAST THE NEXT RECORD IS NOT SAID TO HOLD WHAT THE ROWS ARE MISSING: a node
+// away while it was trimmed is told which records are gone, and what goes on without them.
 //
 // Mutation: promise it to every node, or to none.
 func TestTheRefusalPromisesNoRecordTheLogMayHaveRemoved(t *testing.T) {
 	t.Parallel()
-	const all, some = "It still holds every record the rows are missing", "It may no longer hold every record the rows are missing"
+	const all = "nothing to re-anchor"
+	some := fmt.Sprintf("records %d to %[1]d are gone from it", reanchorInputs().Position+1)
 	in := reanchorInputs()
 	in.KeyedTo = reanchorCreated.Truncate(time.Microsecond)
 	in.LastSeq = in.Position + 50
@@ -443,7 +444,7 @@ func TestTheRefusalPromisesNoRecordTheLogMayHaveRemoved(t *testing.T) {
 		in.FirstSeq = tc.first
 		_, err := statelog.PermitReanchor(in, confirmed())
 		said, _ := statelog.Tell(err)
-		if !strings.Contains(said, "nothing to re-anchor") || !strings.Contains(said, tc.says) || strings.Contains(said, tc.not) {
+		if !strings.Contains(said, tc.says) || strings.Contains(said, tc.not) {
 			t.Errorf("%s: the refusal says %q, want %q and not %q", name, said, tc.says, tc.not)
 		}
 	}

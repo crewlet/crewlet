@@ -1319,7 +1319,7 @@ func TestANodePastItsOwnReanchorIsAskedWhatThatHolds(t *testing.T) {
 			if !errors.Is(err, statelog.ErrReanchorRefused) {
 				w.fails("under the force flag alone a re-anchors (%v), and drops %d rooms unsaid", err, len(ops))
 			}
-			a.says(err.Error(), `records by "a"`, "discard flag")
+			a.says(err.Error(), `records by "a"`, "had read this log up to", "discard flag")
 			if plan, err := a.reanchorsAs(true, false, true); err != nil || plan.Discarded == nil || plan.Generation != 2 {
 				w.fails("on the word a's reanchor into %d gives up %v (%v), want the newest of them", plan.Generation, plan.Discarded, err)
 			}

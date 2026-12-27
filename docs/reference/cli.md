@@ -2826,9 +2826,9 @@ The five cases are where the log is followed **from**:
   its [database was replaced](../guides/retention.md#after-this-nodes-database-was-replaced)
   by an older copy or an empty one, or its rows had read
   [just what an evicted peer's had](../guides/retention.md#going-on-in-an-evicted-peers-generation)
-  when that one opened it. Where the rows end up as every node's there, the verb opens
-  no new generation: it follows the log in the open one, from where the log and the
-  rows still agree. Where they hold more, it opens the next one over that. Where the
+  when that one opened it, or this node had stood there itself. Where the rows end
+  up as every node's there, the verb opens no new generation: it follows the log in
+  the open one, from where the log and the rows still agree. Where they hold more, it opens the next one over that. Where the
   replaced database held records that the log and these rows both lack, it names
   them and every other log that asks the same, and refuses unless you pass
   `-force`, which opens the next generation. In an evicted peer's generation, it
@@ -2848,6 +2848,14 @@ The five cases are where the log is followed **from**:
   What other nodes wrote in the generations it skips is void, so the verb
   names the newest such record and refuses unless you pass `-discard`. After a
   *restored* reanchor the case is *restored* again.
+
+On every log but the usage log, the verb also refuses unless you pass
+`-discard` where this node's database
+[was replaced](../guides/retention.md#after-this-nodes-database-was-replaced) and
+had read records that neither the log nor the rows it has now hold. It names the
+newest, and the evicted nodes whose rows may hold the same.
+It asks the same where a restore brought back records that a trim had taken before
+these rows could read them.
 
 A same-stream log that reaches the checkpoint, holding there the record the
 checkpoint names and the record of this node's last reanchor, and continues in

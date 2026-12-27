@@ -498,6 +498,8 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	gone := func(ctx context.Context, nodes ...string) (map[string]bool, error) {
 		return c.log.goneOn(ctx, running.domain, running.spec, running.standing(), nodes, false)
 	}
+	own, ownErr := ownRow(ctx, c.log.fleet, rows, readErr, self)
+	stood := own.Domains[domain].Stood
 	in.Followed, err = statelog.FollowOf(ctx, running.domain, running.spec, enc, running.standing(),
 		c.log.estate().Reader(), in, statelog.FollowFacts{OnLog: onLog,
 			Wrote:   func(gen uint32) bool { return stamps.Of(gen, self) },
@@ -512,11 +514,15 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 				}
 				return seen
 			},
+			Stood: stood, Unread: ownErr != nil,
 			Evictions: running.evictionsOf(c.log),
 			Gone: func(ctx context.Context, node string) (bool, error) {
 				out, goneErr := gone(ctx, node)
 				return out[node], goneErr
 			}})
+	if err == nil {
+		in.ReadBefore, err = statelog.ReadBefore(ctx, c.log.estate().Reader(), running.log, in, stood)
+	}
 	if err == nil && in.Followed != nil {
 		// NOTHING UP TO THERE BECOMES VOID, so an eviction this node wrote once that generation
 		// had readmitted it counts as it does for everybody. What is past it does where these
@@ -604,6 +610,10 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		// record says so and no row of a peer's does. One of a deleted log numbers nothing here.
 		in.PassedAt = max(in.PassedAt, floor.Generation)
 	}
+	for _, row := range append(slices.Clip(rows), own) {
+		at := row.Domains[domain]
+		in.PassedAt = max(in.PassedAt, statelog.NumberUsed(at.StreamCreatedAt, at.Generation, at.Stood, in.StreamCreatedAt))
+	}
 	for gen, writer := range openers {
 		if evicted[writer] {
 			in.Abandon(gen)
@@ -620,6 +630,21 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 			"through couldn't be read, and a node of one it leaves out would wait for a decision made here", stream)
 	}
 	return in, nil
+}
+
+// ownRow is node's last row in the register, of rows where those could be read: one of another node's that this
+// build can't decode doesn't hide what node's own says.
+func ownRow(ctx context.Context, fleet coord.PositionRegister, rows []coord.NodePositions, unread error,
+	node string) (coord.NodePositions, error) {
+
+	if unread != nil {
+		row, _, err := fleet.PositionsOf(ctx, node)
+		return row, err
+	}
+	if i := slices.IndexFunc(rows, func(row coord.NodePositions) bool { return row.NodeID == node }); i >= 0 {
+		return rows[i], nil
+	}
+	return coord.NodePositions{}, nil
 }
 
 // standingPeers is where the register has every peer of self's in domain that counts.
@@ -790,6 +815,11 @@ func (e *Engine) restoredTail(ctx context.Context, running *runningLog, in *stat
 	// decided names none, since the transition refuses it in its own words.
 	which, _, _ := in.Case()
 	stream := running.spec.Name
+	if in.Regained, in.Relost, err = statelog.Regained(ctx, running.domain, running.spec, c.log.estate().Reader(),
+		running.standing(), *in); err != nil {
+		return reanchorUnread(err, "what %s holds again that this node's rows went on without couldn't be read, "+
+			"so what a reanchor would lose is unknown", stream)
+	}
 	if which != statelog.ReanchorRestored && which != statelog.ReanchorRepeated {
 		if in.Skipped, err = statelog.SkippedBy(ctx, running.domain, running.spec, enc, running.standing(), *in,
 			running.gonePeer(c.log)); err != nil {
@@ -829,8 +859,8 @@ func (e *Engine) restoredTail(ctx context.Context, running *runningLog, in *stat
 	if in.Unheld == nil || in.FirstSeq <= 1 {
 		return nil
 	}
-	if in.HoldsNone, err = statelog.HoldsNone(ctx, running.domain, running.spec, c.log.estate().Reader(),
-		running.standing(), in.Generation, in.FirstSeq, bound); err != nil {
+	if in.LackedBelow, err = statelog.LackedBelow(ctx, running.domain, running.spec, enc, c.log.estate().Reader(),
+		running.standing(), *in, bound); err != nil {
 		return reanchorUnread(err, "how much of what %s holds this node's rows lack couldn't be read, and what a trim "+
 			"took of that is lost too", stream)
 	}
@@ -999,6 +1029,9 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 		view.Discards, view.Gone, view.Discarding = in.Unheld, in.Gone(), toldOrError(discarding)
 		if in.Skipped.Newest != nil {
 			view.Discards = in.Skipped.Newest
+		}
+		if view.Discards == nil {
+			view.Discards = in.Regained.Newest
 		}
 	}
 	if left == countedPart {

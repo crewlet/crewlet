@@ -926,6 +926,8 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Gone       *statelog.GoneRecords `json:"gone"`
 		GivenUp    []statelog.GivenUp    `json:"given_up"`
 		Evicted    int                   `json:"void_of_evicted"`
+		NewestVoid *statelog.TailRecord  `json:"newest_void"`
+		ReadBefore *statelog.HeldRecord  `json:"read_before"`
 		Then       uint32                `json:"then"`
 		Over       uint32                `json:"over"`
 		Holders    []string              `json:"holders"`
@@ -951,6 +953,9 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		from = fmt.Sprintf("from this node's own checkpoint, after sequence %d, "+
 			"with every record of the generation the evicted node abandoned void",
 			answer.Cursor)
+	case answer.Case == statelog.ReanchorPassed:
+		from = fmt.Sprintf("from its first surviving record, after sequence %d, over the rows this node has",
+			answer.Cursor)
 	case answer.Case == statelog.ReanchorRepeated:
 		from = fmt.Sprintf("from this node's own checkpoint again, after sequence %d",
 			answer.Cursor)
@@ -974,7 +979,7 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		fmt.Fprintf(stdout, "The records that landed there and that no node of that generation applies are given up, "+
 			"as you accepted; the newest was %s.\n", *answer.Discarded)
 	case answer.Case == statelog.ReanchorRecreated, answer.Case == statelog.ReanchorAbandoned,
-		answer.Case == statelog.ReanchorReplaced:
+		answer.Case == statelog.ReanchorPassed, answer.Case == statelog.ReanchorReplaced:
 		fmt.Fprintf(stdout, "The records in the generations it skips are applied on no node, as you "+
 			"accepted; the newest was %s.\n", *answer.Discarded)
 	default:
@@ -991,9 +996,17 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		fmt.Fprintf(stdout, "A trim had removed the record that opened generation %d, so nothing says which rows it was "+
 			"opened with. %s\n", answer.OpenerGone, lost)
 	}
-	if answer.Evicted > 0 {
-		fmt.Fprintf(stdout, "It also skips %s by evicted nodes, which evicting them gave up.\n",
-			words.Count(answer.Evicted, "record", "records"))
+	if answer.NewestVoid != nil {
+		skips := "records"
+		if answer.Evicted > 0 {
+			skips = words.Count(answer.Evicted, "record", "records")
+		}
+		fmt.Fprintf(stdout, "It also skips %s by evicted nodes, which evicting them gave up; the newest was %s.\n",
+			skips, *answer.NewestVoid)
+	}
+	if answer.ReadBefore != nil {
+		fmt.Fprintf(stdout, "This node had read up to %s before its database was replaced. Its rows don't "+
+			"hold that now, and what they lack of it is given up, as you accepted.\n", *answer.ReadBefore)
 	}
 	for _, out := range answer.KeptOut {
 		fmt.Fprintf(stdout, "%s evicted %s in that generation, at sequence %d, and that stands now. To take it back, "+
@@ -1080,6 +1093,13 @@ func reanchorCaseText(c statelog.ReanchorCase, cursor uint64, ownCopy bool) stri
 			"CHECKPOINT, after sequence %d, in the generation after the evicted "+
 			"node's; every record written in the generation it abandoned is void "+
 			"here. %s Every other node adopts a snapshot from this one.", cursor, common)
+	}
+	if c == statelog.ReanchorPassed {
+		return fmt.Sprintf("A TRIM WENT PAST THIS NODE'S ROWS: this log is the stream they are keyed to, and it begins "+
+			"after the next record they would read, as after an older backup was put back. A node whose rows hold more gives "+
+			"this one its snapshot. Where none is left, the log is followed from its FIRST SURVIVING RECORD, after sequence "+
+			"%d, over the rows this node has, and what lay between is gone for good. %s Every other node adopts a snapshot "+
+			"from this one.", cursor, common)
 	}
 	if c == statelog.ReanchorRepeated {
 		return fmt.Sprintf("This log was RESTORED TO BEFORE THIS NODE'S LAST REANCHOR OF IT, "+

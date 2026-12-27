@@ -186,8 +186,15 @@ type fleetCopies struct {
 	openers []fleetOpenedOver
 	copies  []*fleetNode
 	filled  []bool
+	taken   []fleetKept // by copy
+	from    *fleetKept  // the copy these rows were put back from, until they go on
 	aside   *fleetNode
 	begins  map[int]uint64
+	read    map[string]map[string]bool   // by node, what a database it had once held
+	stood   map[string][]fleetOpenedOver // by node, the generations a database it had stood in
+	before  map[string]*fleetBefore      // by node, what it had read by the row that outlives its database
+	unread  bool                         // the register often can't be read
+	blind   bool                         // and couldn't at the last verb
 	found   []string
 
 	// apart is whether the rows that a verb is asked over went through a generation record that a restore
@@ -205,11 +212,33 @@ type fleetSpot struct {
 	gen         uint32
 }
 
-// fleetOpenedOver is a generation record, the rooms of the rows it was opened over, and what had been given up as it
-// was, by it or before.
 type fleetOpenedOver struct {
 	fleetSpot
-	rooms, given map[string]bool
+	rooms map[string]bool
+}
+
+// fleetKept is what was given up as a copy was taken, and how many generation records there were. ROWS AND LOG PUT BACK
+// TO ONE EARLIER POINT ARE AT THAT POINT AGAIN, so what was given up by then still is, with nobody asked anew. That holds
+// only where the log now ends before every record that was opened since over rows which had the room back.
+type fleetKept struct {
+	given   map[string]bool
+	openers int
+}
+
+// goneThen is whether the copy these rows were put back from says that name was given up already.
+func (p *fleetCopies) goneThen(name string) bool {
+	if p.from == nil || !p.from.given[name] {
+		return false
+	}
+	back := false
+	for _, o := range p.openers[p.from.openers:] {
+		if o.rooms[name] {
+			if back = true; p.on(o.fleetSpot) {
+				return false
+			}
+		}
+	}
+	return back
 }
 
 func (p *fleetCopies) finds(format string, args ...any) {
@@ -251,9 +280,32 @@ func (p *fleetCopies) writes(n *fleetNode) {
 	}
 }
 
+// stands keeps in which generations of the log n stood.
+func (p *fleetCopies) stands(n *fleetNode) {
+	if at := n.stands(); at.live {
+		for _, o := range p.openers {
+			if o.gen == at.gen && at.seq >= o.seq && p.on(o.fleetSpot) {
+				p.stood[n.id] = append(p.stood[n.id], o)
+			}
+		}
+	}
+}
+
+// part is whether n stood in a generation from gen on that the log still shows, and can know that it did.
+func (p *fleetCopies) part(n *fleetNode, gen uint32) bool {
+	return slices.ContainsFunc(p.stood[n.id], func(o fleetOpenedOver) bool {
+		return o.gen == gen && p.on(o.fleetSpot) && (!p.w.older || o.by == n.id)
+	})
+}
+
+func (p *fleetCopies) up(id string) bool {
+	return slices.ContainsFunc(p.w.nodes, func(m *fleetNode) bool { return m.id == id })
+}
+
 // missing is what n has to hold and doesn't: what is on the log, and what the rows held that a generation
-// record was opened over, on the log or gone from it by a trim. NOT a tail a restore took after everybody
-// who held it was gone, which nothing shows any more.
+// record was opened over, on the log or gone from it by a trim. NOT what a peer that is gone went on with in a
+// generation n never stood in: evicting it gave that up. NOT a tail a restore took after everybody who held it
+// was gone, which nothing shows any more.
 func (p *fleetCopies) missing(n *fleetNode) (out map[string]string) {
 	out = map[string]string{}
 	has := p.holds(n)
@@ -264,13 +316,11 @@ func (p *fleetCopies) missing(n *fleetNode) (out map[string]string) {
 		if p.on(spot) {
 			if out[name] = onTheLog; spot.seq < p.w.log.first {
 				out[name] = trimmedOff
-			} else if n.began.created.Equal(spot.created) && spot.seq <= n.began.seq {
-				out[name] = beforeThem
 			}
 			continue
 		}
 		for _, o := range p.openers {
-			if !o.rooms[name] || !p.on(o.fleetSpot) {
+			if !o.rooms[name] || !p.on(o.fleetSpot) || o.by != n.id && !p.up(o.by) && !p.part(n, o.gen) {
 				continue
 			}
 			if o.seq < p.w.log.first {
@@ -288,7 +338,6 @@ const (
 	onTheLog    = "is on the log"
 	trimmedOff  = "a trim took from it"
 	overTrimmed = "was held as a record that a trim took opened its generation"
-	beforeThem  = "is on the log again, before the first record these rows read"
 )
 
 // forNothing is whether n, whose rows held had before it went on, gave up the room at spot though the log
@@ -315,17 +364,6 @@ func (p *fleetCopies) forNothing(n *fleetNode, had map[string]bool, name string)
 	return false
 }
 
-// goneThere is whether name had been given up in the newest generation that the log still holds. A later one whose rows
-// had it back is off the log then, by a restore, and nothing on the log says that it was ever opened.
-func (p *fleetCopies) goneThere(name string) bool {
-	for _, o := range slices.Backward(p.openers) {
-		if p.on(o.fleetSpot) {
-			return o.given[name]
-		}
-	}
-	return false
-}
-
 // judges holds n to the rules once it goes on, from rows that held had. asked is whether its operator gave
 // a flag, and named whether the answer says that something of this kind is given up.
 func (p *fleetCopies) judges(n *fleetNode, had map[string]bool, asked bool, named map[string]bool) {
@@ -338,15 +376,7 @@ func (p *fleetCopies) judges(n *fleetNode, had map[string]bool, asked bool, name
 	missing := p.missing(n)
 	for name, why := range missing {
 		p.given[name] = true
-		if why == beforeThem {
-			// NOT ASKED ABOUT YET: rows that began past a trim say nowhere where, so once a restore brought back
-			// what it had taken nobody sees that they lack it. The rest of #3505 records it, and drops
-			// this. It also passes a loss that WAS asked about and that the answer doesn't name (#3606), which stays.
-			continue
-		}
-		if !asked && p.goneThere(name) {
-			// NOT ASKED ABOUT YET either. The rest of #3505 keeps how far a node read apart from its database, and
-			// drops this too.
+		if !asked && p.goneThen(name) {
 			continue
 		}
 		if !asked {
@@ -357,9 +387,7 @@ func (p *fleetCopies) judges(n *fleetNode, had map[string]bool, asked bool, name
 			p.finds("UNNAMED: %s goes on without %s, which %s, and its answer doesn't say so", n.id, name, why)
 		}
 	}
-	if i := len(p.openers) - 1; i >= 0 && p.openers[i].given == nil {
-		p.openers[i].given = maps.Clone(p.given)
-	}
+	p.from = nil
 	p.voids(n, asked)
 	p.sameNumber(n)
 }
@@ -419,6 +447,9 @@ func (p *fleetCopies) verb(n *fleetNode, force, discard bool) (statelog.Reanchor
 	w := p.w
 	w.log.forget()
 	before, landed := p.holds(n), len(w.log.recs)
+	w.unread = p.unread && p.r.Intn(4) == 0
+	p.blind = w.unread
+	defer func() { w.unread = false }()
 	p.begins[landed] = w.log.first
 	if len(w.nodes) > 1 && p.r.Intn(3) == 0 {
 		w.log.before = func() {
@@ -435,6 +466,9 @@ func (p *fleetCopies) verb(n *fleetNode, force, discard bool) (statelog.Reanchor
 	plan, err := n.reanchorsAs(force, false, discard)
 	w.log.before, w.log.after, w.log.answers = nil, nil, 0
 	p.opened(landed, map[string]map[string]bool{n.id: before})
+	if err == nil {
+		p.from = nil // by a verb, which asks
+	}
 	n.sync()
 	return plan, err
 }
@@ -450,7 +484,7 @@ func (p *fleetCopies) opened(landed int, held map[string]map[string]bool) {
 			env, err := chatlet.Domain{}.Envelope(body)
 			p.w.must(err)
 			p.openers = append(p.openers, fleetOpenedOver{fleetSpot{p.w.log.created, rec.at, uint64(landed + i + 1),
-				env.Writer, uint32(gen)}, held[env.Writer], nil})
+				env.Writer, uint32(gen)}, held[env.Writer]})
 		}
 	}
 }
@@ -460,10 +494,11 @@ func (p *fleetCopies) goesOn(n *fleetNode) {
 	if n.up() {
 		return
 	}
-	had, beside := p.holds(n), p.running(n)
+	had, beside, own := p.holds(n), p.running(n), p.owes(n)
 	p.apart = p.passedLost(n)
 	if _, err := p.verb(n, false, false); err == nil {
 		p.passes(n, had, beside, 0)
+		p.settles(n, own, false, false)
 		p.judges(n, had, false, nil)
 		p.repeats(n)
 		return
@@ -492,12 +527,10 @@ func (p *fleetCopies) goesOn(n *fleetNode) {
 			}
 			p.passes(n, had, beside, ends)
 			trimmed := plan.Gone != nil || len(plan.Lost) > 0 || plan.OpenerGone > 0
+			p.settles(n, own, true, trimmed || plan.ReadBefore != nil)
 			p.judges(n, had, true, map[string]bool{onTheLog: plan.Discarded != nil || plan.VoidOfEvicted > 0,
 				trimmedOff: trimmed, overTrimmed: trimmed})
 			p.repeats(n)
-			if len(had) == 0 || plan.Cursor+1 == p.w.log.first {
-				n.began = fleetSpot{created: p.w.log.created, seq: plan.Cursor}
-			}
 			if len(had) == 0 && !p.back && p.r.Intn(2) == 0 {
 				p.bringsBack(n)
 			}
@@ -578,6 +611,7 @@ func (p *fleetCopies) takes(m *fleetNode) {
 		if m.beat(true, map[string]bool{m.id: true, o.id: true}); !m.up() {
 			continue
 		}
+		delete(p.before, m.id)
 		has := p.holds(m)
 		for name := range had {
 			if _, told := p.told[name]; told && !has[name] && !p.given[name] {
@@ -629,7 +663,8 @@ func (p *fleetCopies) within(some, all map[string]bool) bool {
 	return true
 }
 
-// leaves is one node gone for good and evicted by the other, which gives up what only its rows held.
+// leaves is one node gone for good and evicted by the other, which gives up what only that one had: NOT
+// what this node had read, and lost with a database, where the log holds it and its row says it stood there.
 func (p *fleetCopies) leaves() { p.leavesAt(p.r.Intn(len(p.w.nodes))) }
 
 func (p *fleetCopies) leavesAt(i int) {
@@ -644,7 +679,7 @@ func (p *fleetCopies) leavesAt(i int) {
 	n.sync()
 	has := p.holds(n)
 	for name := range p.told {
-		p.given[name] = p.given[name] || !has[name]
+		p.given[name] = p.given[name] || !has[name] && (w.older || !p.read[n.id][name] || !p.on(p.told[name]))
 	}
 }
 
@@ -669,11 +704,19 @@ func (p *fleetCopies) diesAt(i int) {
 }
 
 func (p *fleetCopies) replaces(n *fleetNode) {
+	if p.read[n.id] == nil {
+		p.read[n.id] = map[string]bool{}
+	}
+	maps.Copy(p.read[n.id], p.holds(n))
+	p.stands(n)
+	p.reads(n)
 	if i := p.r.Intn(len(p.copies) + 1); i < len(p.copies) && p.filled[i] {
 		p.w.say("  copy %d is put back", i)
 		n.replaced(p.copies[i])
+		p.from = &p.taken[i]
 	} else {
 		n.replaced(nil)
+		p.from = nil
 	}
 	p.judges(n, nil, false, nil)
 }
@@ -692,16 +735,81 @@ func (p *fleetCopies) bringsBack(n *fleetNode) {
 			p.w.say("  copy %d is put back after all", i)
 		}
 		n.replaced(kept)
+		if p.from = nil; kept != nil {
+			p.from = &p.taken[i]
+		}
 		p.judges(n, nil, false, nil)
 		p.goesOn(n)
 	}
 }
 
-func (p *fleetCopies) keeps(n *fleetNode) {
-	i := p.r.Intn(len(p.copies))
+// fleetBefore is the furthest that a database of a node had read before it was replaced, and what it held then.
+type fleetBefore struct {
+	cp    statelog.Checkpoint
+	rooms map[string]bool
+}
+
+// reads keeps what n's database holds as it is replaced, unless one before it had read further.
+func (p *fleetCopies) reads(n *fleetNode) {
+	cp, found := n.checkpoint(p.t.Context())
+	if was := p.before[n.id]; found && cp.At.Seq > 0 && (was == nil || !p.asFar(was.cp, cp)) {
+		p.before[n.id] = &fleetBefore{cp, p.holds(n)}
+	}
+}
+
+// asFar is whether rows at a had read no less than rows at b. An earlier log's give way only to a generation of
+// a later one.
+func (p *fleetCopies) asFar(a, b statelog.Checkpoint) bool {
+	switch {
+	case !sameLog(a.KeyedTo, b.KeyedTo) && a.KeyedTo.After(b.KeyedTo): //fixedwait:stated instants of the model's clock
+		return a.At.Generation > 0
+	case !sameLog(a.KeyedTo, b.KeyedTo):
+		return b.At.Generation == 0
+	case a.At.Generation != b.At.Generation:
+		return a.At.Generation > b.At.Generation
+	}
+	return !b.StoredAt.After(a.StoredAt) //fixedwait:stated instants of the model's clock
+}
+
+// owes is what n had read with a database replaced since that neither its rows nor the log hold now.
+func (p *fleetCopies) owes(n *fleetNode) (rooms []string) {
+	was := p.before[n.id]
+	if was == nil || p.w.older {
+		return nil
+	}
+	if cp, found := n.checkpoint(p.t.Context()); found && p.asFar(cp, was.cp) {
+		return nil
+	}
+	has := p.holds(n)
+	for name := range was.rooms {
+		if spot, told := p.told[name]; told && !has[name] && !p.given[name] && !p.on(spot) {
+			rooms = append(rooms, name)
+		}
+	}
+	return rooms
+}
+
+// settles is n gone on without rooms, which its own replaced database had read.
+func (p *fleetCopies) settles(n *fleetNode, rooms []string, asked, named bool) {
+	delete(p.before, n.id)
+	has := p.holds(n)
+	for _, name := range rooms {
+		switch p.given[name] = !has[name]; {
+		case has[name]:
+		case !asked:
+			p.finds("LOST: %s goes on without %s, which its replaced database had read, with nobody asked", n.id, name)
+		case !named && !p.blind:
+			p.finds("UNNAMED: %s goes on without %s, which its replaced database had read, and its answer doesn't say so", n.id, name)
+		}
+	}
+}
+
+func (p *fleetCopies) keeps(n *fleetNode) { p.keepsAs(n, p.r.Intn(len(p.copies))) }
+
+func (p *fleetCopies) keepsAs(n *fleetNode, i int) {
 	p.copies[i].adopts(n)
 	delete(p.w.register, p.copies[i].id)
-	p.filled[i] = true
+	p.filled[i], p.taken[i] = true, fleetKept{maps.Clone(p.given), len(p.openers)}
 	p.w.say("  copy %d is taken of %s, at %+v", i, n.id, n.stands())
 }
 
@@ -824,13 +932,55 @@ func (p *fleetCopies) alone() {
 	p.replaces(n)
 }
 
+// parts is a generation one node opens and both stand in, or one only passes by, and then that node gone for
+// good, before or after the other's database is replaced.
+func (p *fleetCopies) parts() {
+	w, r := p.w, p.r
+	some := func(most int) {
+		for range r.Intn(most) {
+			p.writes(w.nodes[r.Intn(len(w.nodes))])
+		}
+		for _, m := range w.nodes {
+			m.sync()
+		}
+	}
+	some(4)
+	p.keeps(w.nodes[1])
+	some(4)
+	if r.Intn(2) == 0 {
+		p.restores()
+	} else {
+		w.deleted()
+		clear(p.begins)
+	}
+	w.nodes[0].sync()
+	p.goesOn(w.nodes[0])
+	some(4)
+	if r.Intn(4) > 0 {
+		p.takes(w.nodes[1])
+	}
+	some(4)
+	if r.Intn(2) == 0 {
+		p.trims()
+	}
+	b := w.nodes[1]
+	if r.Intn(4) > 0 {
+		p.replaces(b)
+	}
+	p.leavesAt(0)
+	if r.Intn(4) == 0 {
+		p.replaces(b)
+	}
+}
+
 func newFleetCopies(t *testing.T, seed int64, names ...string) *fleetCopies {
 	p := &fleetCopies{t: t, w: newFleetWorld(t, names...), r: rand.New(rand.NewSource(seed)), next: 100,
-		told: map[string]fleetSpot{}, given: map[string]bool{}, voided: map[string]fleetSpot{}, begins: map[int]uint64{}}
+		told: map[string]fleetSpot{}, given: map[string]bool{}, voided: map[string]fleetSpot{}, begins: map[int]uint64{},
+		read: map[string]map[string]bool{}, stood: map[string][]fleetOpenedOver{}, before: map[string]*fleetBefore{}}
 	for range 3 {
 		p.copies = append(p.copies, p.side())
 	}
-	p.aside, p.filled = p.side(), make([]bool, len(p.copies))
+	p.aside, p.filled, p.taken = p.side(), make([]bool, len(p.copies)), make([]fleetKept, len(p.copies))
 	p.w.runs = map[string]bool{}
 	for _, n := range p.w.nodes {
 		p.w.runs[n.id] = true
@@ -839,8 +989,9 @@ func newFleetCopies(t *testing.T, seed int64, names ...string) *fleetCopies {
 }
 
 // fleetCopiesLive is one such history, of two nodes from pair on. In one that is alone, one of them soon loses
-// its database once a trim took the record that opened its generation.
-func fleetCopiesLive(t *testing.T, seed int64, pair, alone bool) {
+// its database once a trim took the record that opened its generation. In one that parts, one of the two soon
+// leaves the other with a database put back, on a register that a verb may fail to read or an older build wrote.
+func fleetCopiesLive(t *testing.T, seed int64, pair, alone, parts bool) {
 	names := []string{"a"}
 	if pair {
 		names = append(names, "b")
@@ -850,6 +1001,10 @@ func fleetCopiesLive(t *testing.T, seed int64, pair, alone bool) {
 	deletes := r.Intn(2) == 0
 	if alone {
 		p.alone()
+	}
+	if parts {
+		w.older, p.unread = r.Intn(4) == 0, r.Intn(2) == 0
+		p.parts()
 	}
 	for range 10 + r.Intn(16) {
 		n := w.nodes[r.Intn(len(w.nodes))]
@@ -912,14 +1067,21 @@ func fleetCopiesLive(t *testing.T, seed int64, pair, alone bool) {
 func TestCopiesPutBackKeepTheRules(t *testing.T) {
 	t.Parallel()
 	for name, seed := range map[string]int64{
-		"an empty database on a trimmed log":              7000014,
-		"an older copy below a trimmed log":               7000128,
-		"the same after another restore":                  7000410,
-		"one node, a deletion":                            7000001,
-		"two nodes, one leaves":                           8000001,
-		"two nodes, the broker stops answering meanwhile": 8000003,
-		"a flag for what the log could have given back":   7000116,
-		"the same beside another node":                    8000020,
+		"an empty database on a trimmed log":               7000014,
+		"an older copy below a trimmed log":                7000128,
+		"the same after another restore":                   7000410,
+		"one node, a deletion":                             7000001,
+		"two nodes, one leaves":                            8000001,
+		"two nodes, the broker stops answering meanwhile":  8000003,
+		"a flag for what the log could have given back":    7000116,
+		"the same beside another node":                     8000020,
+		"the peer whose generation it stood in is gone":    9000001,
+		"rows and log back to before a room came back":     10070175,
+		"a second trim took again what a restore gave":     10070067,
+		"the same after a deletion":                        10090111,
+		"a generation's number was given out twice":        10090179,
+		"a room only an old copy holds, trimmed since":     10090106,
+		"a trim took the record of a generation gone past": 10150304,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -928,50 +1090,49 @@ func TestCopiesPutBackKeepTheRules(t *testing.T) {
 	}
 }
 
-// THE JUDGE GOES BACK WITH THE LOG only as far as that one goes. b's operator gave a room up, a copy brought it back in
-// the next generation, and the database is lost again. Where the log was restored to before that generation's record,
-// it holds only the one without the room. Where that record is left, the loss is a new one.
+// ROWS AND LOG PUT BACK TO ONE EARLIER POINT LOSE NOTHING NEW: what b's operator had given up as the copy was taken is
+// given up there. While the log still holds the generation in which the room was back, the same copy is asked about, and
+// a copy from before anything was given up excuses nothing at all.
 //
-// Mutations: excuse what was given up before whatever the log holds; excuse what never was.
-func TestTheJudgeGoesBackWithTheLog(t *testing.T) {
+// Mutations: excuse whichever copy is put back; excuse it on a log that goes on past the record.
+func TestTheJudgeGoesBackWithTheRowsAndTheLog(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct {
-		restored bool
-		want     int
-	}{"the record is left": {false, 1}, "a restore took it": {true, 0}} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			p := newFleetCopies(t, 1, "b")
-			w, b := p.w, p.w.nodes[0]
-			goes := func(force bool) {
-				t.Helper()
-				if _, err := p.verb(b, force, false); err != nil {
-					w.fails("b can't go on: %v", err)
-				}
-			}
-			p.writes(b)
-			p.writes(b)
-			w.again(1)
-			goes(false) // over rows that alone hold the second room
-			kept := b.copied()
-			b.replaced(nil)
-			goes(true) // without it
-			p.judges(b, nil, true, nil)
-			b.sync()
-			p.writes(b) // so that it was seen there
-			before := len(w.log.recs)
-			b.replaced(kept)
-			goes(false) // with it again
-			p.judges(b, nil, false, nil)
-			if tc.restored {
-				w.restored(before)
-			}
-			b.replaced(nil)
-			goes(!tc.restored)
-			if p.judges(b, nil, false, nil); len(p.found) != tc.want {
-				w.fails("the judge finds %q, want %d", p.found, tc.want)
-			}
-		})
+	p := newFleetCopies(t, 1, "b")
+	w, b, forced := p.w, p.w.nodes[0], func() {
+		t.Helper()
+		_, err := p.verb(p.w.nodes[0], true, false)
+		if p.judges(p.w.nodes[0], nil, true, map[string]bool{trimmedOff: true, overTrimmed: true}); err != nil {
+			p.w.fails("b with the force flag stays out: %v", err)
+		}
+	}
+	p.writes(b)
+	p.writes(b)
+	const whole, without = 1, 0
+	p.keepsAs(b, whole)
+	w.trimmedTo(2)
+	b.replaced(nil)
+	forced() // without the first room
+	p.keepsAs(b, without)
+	before := len(w.log.recs)
+	b.replaced(p.copies[whole])
+	forced() // with it again
+	b.replaced(p.copies[without])
+	p.from = &p.taken[without]
+	if p.judges(b, nil, false, nil); p.goneThen("room-101") || b.up() {
+		w.fails("b goes on with nobody asked, though the log holds the generation where the room was back")
+	}
+	if _, err := p.verb(b, false, false); err == nil {
+		w.fails("b goes on without the room and no flag")
+	}
+	w.restored(before)
+	b.build()
+	b.sync()
+	if p.from = &p.taken[whole]; p.goneThen("room-101") {
+		w.fails("a copy from before the loss excuses it")
+	}
+	p.from = &p.taken[without]
+	if p.judges(b, nil, false, nil); len(p.found) > 0 || !b.up() {
+		w.fails("the judge finds %q with b up %v, want nothing", p.found, b.up())
 	}
 }
 

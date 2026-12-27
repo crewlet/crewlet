@@ -53,7 +53,7 @@ func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in R
 		says, err = d.stood(ctx, gates, in, plan)
 		// ALONE PAST A LOG NOBODY CAN PUT IN ORDER, as on one built again: a restore can take
 		// the record by which this node counted, and leave the eviction it answered.
-		says.Back = guard.Force && in.goesOn() && in.offLog() && !gates.whole
+		says.Back = guard.Force && in.goesOn() && (in.offLog() || plan.Case == ReanchorPassed) && !gates.whole
 	}
 	if err != nil {
 		return says, false, err

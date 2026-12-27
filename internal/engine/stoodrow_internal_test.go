@@ -2,6 +2,7 @@ package engine
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,7 +15,7 @@ import (
 // written over the last one before that was read.
 //
 // Mutations: say what the rows say alone; write the row where the last one couldn't be read; read every node's
-// for it.
+// for it; ask without the row.
 func TestANodesRowSaysWhereItStoodAfterItsDatabaseWasReplaced(t *testing.T) {
 	t.Parallel()
 	d := stageRestoredBroker(t)
@@ -68,7 +69,7 @@ func TestANodesRowSaysWhereItStoodAfterItsDatabaseWasReplaced(t *testing.T) {
 	}
 	says("once its own can be read,")
 
-	// AN EARLIER LOG'S PLACE OUTLIVES THE BEATS ON THIS ONE.
+	// AN EARLIER LOG'S PLACE OUTLIVES THE BEATS ON THIS ONE, and the verb asks about it.
 	earlier := coord.StoodIn{StreamCreatedAt: row().Domains[tracker].StreamCreatedAt.Add(-time.Hour), Seq: 1_000_000,
 		StoredAt: before}
 	s.publishing.Lock()
@@ -77,6 +78,10 @@ func TestANodesRowSaysWhereItStoodAfterItsDatabaseWasReplaced(t *testing.T) {
 	s.publishPositions(t.Context())
 	if got := row().Domains[tracker].Stood; got.Seq != earlier.Seq || got.Generation != 0 {
 		t.Errorf("A's row says it stood in %+v, want the earlier log's %+v", got, earlier)
+	}
+	view, err := e.ReanchorStatus(t.Context(), worklet.Domain{}.Stream().Name)
+	if err != nil || !strings.Contains(view.Discarding, "had read the log that this one was built in place of up to record 1000000") {
+		t.Errorf("a reanchor asks about %q (%v), want what the replaced database had read", view.Discarding, err)
 	}
 	stopNode(e, back)
 }
