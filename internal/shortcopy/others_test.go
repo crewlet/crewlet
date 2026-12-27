@@ -88,7 +88,9 @@ func justStarted(t *testing.T, takes time.Duration, mine func(after time.Duratio
 			}
 			w.mu.Lock()
 			for member, said := range says(time.Since(began)) {
-				r.processes[idOf(member)] = processOf(idOf(member))
+				is := r.runs[idOf(member)]
+				is.process = processOf(idOf(member))
+				r.runs[idOf(member)] = is
 				r.healths[idOf(member)] = health{list: slices.Contains(unlisted, member)}
 				if said.off {
 					r.hearsOff(idOf(member), "", nil, time.Now())
@@ -160,8 +162,10 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 		// It lacked as many, and asked is this member's copy as the others were asked.
 		before fullness
 		lacked lack
-		asked  streamCopy
-		short  string
+		// crashed is whether c came back after a crash.
+		crashed bool
+		asked   streamCopy
+		short   string
 
 		compared bool
 		lacks    []string
@@ -219,6 +223,14 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 				}
 				return map[string]report{"b": said(b), "c": said(c)}
 			}, within: 3 * time.Second},
+		"one that lacked some, seen whole once after a crash before no look can tell": {before: copyLacking, crashed: true,
+			says: func(after time.Duration) map[string]report {
+				b, c := held("b", 200, 1, 200), held("c", 200, 1, 200)
+				if after == 0 {
+					b, c = short("b"), whole("c")
+				}
+				return map[string]report{"b": said(b), "c": said(c)}
+			}, lacks: []string{"c"}, within: 3 * time.Second},
 		"one filled again, of a stream that is always written": {before: copyLacking, lacked: lack{69, 266, 266}, asked: whole("a"),
 			mine: func(time.Duration) streamCopy { return held("a", 290, 1, 290) },
 			says: always(said(held("b", 278, 1, 278)), said(held("c", 278, 1, 278)))},
@@ -226,6 +238,10 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 		"one that lacks fewer than are written meanwhile": {before: copyLacking, lacked: lack{5, 266, 266}, asked: whole("a"),
 			mine: func(time.Duration) streamCopy { return held("a", 278, 1, 286) },
 			says: always(said(held("b", 278, 1, 278)), said(held("c", 273, 6, 278))), lacks: []string{"c"}, within: 3 * time.Second},
+		// Five were dropped here meanwhile, as many as it lacks.
+		"one that lacked some, and seems to lack only what was written since": {before: copyLacking, lacked: lack{5, 266, 266}, asked: whole("a"),
+			mine: func(time.Duration) streamCopy { return held("a", 281, 1, 286) },
+			says: always(said(held("b", 281, 1, 286)), said(held("c", 273, 6, 278))), lacks: []string{"c"}, within: 3 * time.Second},
 		"one that was whole, and no look can tell now": {before: copyWhole,
 			says: always(said(whole("b")), said(held("c", 200, 1, 200)))},
 		"one that lacked what this one lacked too": {before: copyLacking, short: "b",
@@ -354,6 +370,7 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 				w, began := answering(t, tc.mine, tc.says, tc.unlisted...), time.Now()
 				w.record.weighed(pair{"S", idOf("c")}, tc.before, tc.lacked)
 				w.record.before = map[string]streamCopy{"S": tc.asked}
+				w.record.runs[idOf("c")] = run{crashed: tc.crashed}
 				if tc.short != "" {
 					w.record.differs[pair{"S", idOf(tc.short)}] = difference{missing: 1, since: time.Now().Add(-lookEvery), last: time.Now()}
 				}

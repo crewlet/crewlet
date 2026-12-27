@@ -1784,7 +1784,8 @@ func TestANodeAsksByWhatItGoesFor(t *testing.T) {
 // messages: where another's lacks what its own holds it says what that would cost, whatever it waits for, and
 // where they couldn't be compared that it may cost it.
 //
-// Mutations: offer it alike whatever the copies are; or say it only where the copy is what it waits for.
+// Mutations: offer it alike whatever the copies are; or say it only where the copy is what it waits for; or say
+// at each asking how long the other has been up.
 func TestAWaitingNodeSaysWhatNotWaitingCosts(t *testing.T) {
 	const atOnce = "it goes once that is over, or at once when it is told not to wait"
 	const costs = "it goes once that is over. Until no copy lacks what its own hold, it is not to be told to go without " +
@@ -1795,11 +1796,27 @@ func TestAWaitingNodeSaysWhatNotWaitingCosts(t *testing.T) {
 		away  bool
 		hint  string
 	}{
-		"for another node":                                  {away: true, hint: atOnce},
-		"for a copy":                                        {queue: comparedQueue{lacking: lack}, hint: costs},
-		"for another node, beside a copy":                   {queue: comparedQueue{lacking: lack}, away: true, hint: costs},
-		"for another node, and one can't be compared":       {queue: comparedQueue{uncompared: map[string][]string{"T": {"node-c"}}}, away: true, hint: atOnce + ", " + MayLose},
-		"for an answer, where none could be compared":       {queue: comparedQueue{fail: errStoreDown}, hint: atOnce + ", " + MayLose},
+		"for another node":                            {away: true, hint: atOnce},
+		"for a copy":                                  {queue: comparedQueue{lacking: lack}, hint: costs},
+		"for another node, beside a copy":             {queue: comparedQueue{lacking: lack}, away: true, hint: costs},
+		"for another node, and one can't be compared": {queue: comparedQueue{uncompared: map[string][]string{"T": {"node-c"}}}, away: true, hint: atOnce + ", " + MayLose},
+		"for an answer, where none could be compared": {queue: comparedQueue{fail: errStoreDown}, hint: atOnce + ", " + MayLose},
+		"for half a minute, until it is told whether one is whole": {queue: comparedQueue{uncompared: map[string][]string{"T": {"node-c"}},
+			settling: []shortcopy.Settling{{Member: "node-c", Up: time.Second, Starts: 1}}}, hint: "it goes once that is over"},
+		"for one that keeps crashing": {queue: comparedQueue{uncompared: map[string][]string{"T": {"node-c"}},
+			settling: []shortcopy.Settling{{Member: "node-c", Up: time.Second, Starts: 2}}}, hint: atOnce + ", " + MayLose},
+		"for that one and one that crashed once": {queue: comparedQueue{uncompared: map[string][]string{"T": {"node-b", "node-c"}},
+			settling: []shortcopy.Settling{{Member: "node-b", Up: time.Second, Starts: 1}, {Member: "node-c", Up: time.Second, Starts: 2}}}, hint: "it goes once that is over"},
+		"for a copy of a mailbox, on a first start": {queue: comparedQueue{lacking: lack, likely: []string{"T"}, uncompared: map[string][]string{"U": {"node-c"}},
+			settling: []shortcopy.Settling{{Member: "node-c", Up: time.Second, Starts: 1}}}, hint: "it goes once that is over"},
+		"for a copy of a mailbox, on a second one": {queue: comparedQueue{lacking: lack, likely: []string{"T"}, uncompared: map[string][]string{"U": {"node-c"}},
+			settling: []shortcopy.Settling{{Member: "node-c", Up: time.Second, Starts: 2}}}, hint: atOnce + ", " + MayLose},
+		"for another node, beside a first start": {queue: comparedQueue{uncompared: map[string][]string{"T": {"node-c"}},
+			settling: []shortcopy.Settling{{Member: "node-c", Up: time.Second, Starts: 1}}}, away: true, hint: "it goes once that is over"},
+		"for a copy, beside a first start": {queue: comparedQueue{lacking: lack, uncompared: map[string][]string{"U": {"node-c"}},
+			settling: []shortcopy.Settling{{Member: "node-c", Up: time.Second, Starts: 1}}}, hint: costs},
+		"for a copy of a mailbox":                           {queue: comparedQueue{lacking: lack, likely: []string{"T"}}, hint: atOnce + ", " + MayLose},
+		"for one of a mailbox and one of a log":             {queue: comparedQueue{lacking: map[string][]string{"T": {"node-c"}, "U": {"node-c"}}, likely: []string{"T"}}, hint: costs},
 		"for a restart of one that writes its list no more": {queue: comparedQueue{unlisted: []string{"node-c"}}, hint: atOnce},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1812,6 +1829,11 @@ func TestAWaitingNodeSaysWhatNotWaitingCosts(t *testing.T) {
 				f.started(t, "node-c", nil)
 				mustTake(t, e, restart)
 				tc.queue.EventQueue, tc.queue.heard = e.backends.Queue, heardFrom(group)
+				tc.queue.during = func() {
+					for i := range tc.queue.settling {
+						tc.queue.settling[i].Up += time.Second // Which is no news.
+					}
+				}
 				e.backends.Queue = &tc.queue
 				if tc.away {
 					b.away.put(ordered("node-b", "1", coord.AwayRestart))

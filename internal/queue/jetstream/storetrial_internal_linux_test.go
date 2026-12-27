@@ -182,7 +182,7 @@ func TestAnUnwritableStoreSaysWhoGoesOn(t *testing.T) {
 	t.Parallel()
 	alone := t.TempDir()
 	if err := os.WriteFile(filepath.Join(alone, "stream-blocks.json"),
-		[]byte(`{"MAIL":{"members":{"another":{"copy":"lacking"}}}}`), 0o600); err != nil {
+		[]byte(`{"copies":{"MAIL":{"members":{"another":{"copy":"lacking"}}}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for name, c := range map[string]struct {

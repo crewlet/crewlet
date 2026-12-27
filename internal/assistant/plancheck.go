@@ -184,7 +184,12 @@ func (s *Service) runCheck(ctx context.Context, read exec.Grant, step wire.PlanS
 	case outcome == "":
 		outcome = wire.PlanCheckUnchecked
 	}
-	return wire.PlanCheck{Outcome: outcome, Said: result.Said, At: s.now().UTC().Format(time.RFC3339)}, nil
+	// A PROBE A MODULE DECLARES SAYS ITS READING IN ITS FILE'S WORDS.
+	company, _ := s.company()
+	_, authored := company.Connected(spec.Integration)
+	authored = authored && spec.Kind == check.KindVendorProbe
+	return wire.PlanCheck{Outcome: outcome, Said: result.Said, Authored: authored,
+		At: s.now().UTC().Format(time.RFC3339)}, nil
 }
 
 // checkWordMax bounds one value or name a check's words carry: a status, a

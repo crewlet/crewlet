@@ -37,7 +37,7 @@ func TestABoxsRunIsCarriedByTheHelper(t *testing.T) {
 	// This binary, as the helper, with the arguments that it is started with.
 	helper := "#!/bin/sh\nNOTEHELPER_TEST_ARGS=\"[\\\"$1\\\",\\\"$2\\\"]\"\nexport NOTEHELPER_TEST_ARGS\nexec '" + os.Args[0] + "'\n"
 	at := filepath.Join(t.TempDir(), "helper")
-	out, err := boxrun.Run(t.Context(), func(ctx context.Context, _ []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	box, err := boxrun.Open(t.Context(), func(ctx context.Context, _ []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		argv := boxrun.Command(at)
 		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 		cmd.Stdout, cmd.Stderr = stdout, stderr
@@ -50,16 +50,20 @@ func TestABoxsRunIsCarriedByTheHelper(t *testing.T) {
 		}
 		go func() { _, _ = io.Copy(in, stdin) }()
 		return cmd.Wait()
-	}, func(string) ([]byte, error) { return []byte(helper), nil }, boxrun.Job{Child: childrun.Spec{
-		Binary: "/bin/sh", Args: []string{"-c", "cat; echo $SAID"}, Env: []string{"SAID=in the box"}, Dir: t.TempDir(),
-		Stdin: strings.NewReader("on stdin, "), Grace: time.Second,
-	}})
+	}, func(string) ([]byte, error) { return []byte(helper), nil }, nil)
 	if open {
 		if err == nil || !strings.Contains(err.Error(), "network") {
-			t.Fatalf("a box with a network was given its run: %+v, %v", out, err)
+			t.Fatalf("a box with a network is there for a run: %v", err)
 		}
 		return
 	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := box.Run(t.Context(), boxrun.Job{Child: childrun.Spec{
+		Binary: "/bin/sh", Args: []string{"-c", "cat; echo $SAID"}, Env: []string{"SAID=in the box"}, Dir: t.TempDir(),
+		Stdin: strings.NewReader("on stdin, "), Grace: time.Second,
+	}})
 	if err != nil || out.Stdout != "on stdin, in the box\n" {
 		t.Fatalf("the run came back as %+v, %v", out, err)
 	}
