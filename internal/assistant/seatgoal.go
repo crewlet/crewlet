@@ -136,12 +136,11 @@ func (s *Service) agents() seataccess.Answer {
 // that fails leaves the row unread, so no seat step reads done on it.
 func (s *Service) readSeat(ctx context.Context, read exec.Grant, kind string, seat wire.PlanSeat) plan.SeatRead {
 	lane := seataccess.Lane(seat.Lane)
-	out := plan.SeatRead{Integration: cmp.Or(seat.LaneName, seataccess.LaneName(lane))}
 	answer, err := s.accessAnswer(ctx, read, kind)
 	if err != nil {
-		return out
+		return plan.SeatRead{}
 	}
-	out.Integration = cmp.Or(answer.LaneName(lane), out.Integration)
+	out := plan.SeatRead{Integration: answer.LaneName(lane)}
 	for _, o := range answer.Options {
 		if o.Lane != lane {
 			continue

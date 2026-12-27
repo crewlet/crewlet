@@ -231,7 +231,7 @@ func (w planWords) Reading(spec check.Spec) string {
 		if name == "" {
 			name = nameWord(row["handle"])
 		}
-		named := name + "'s " + w.lane(row["lane"]) + " row"
+		named := name + "'s " + w.integration(row["lane"]) + " row"
 		if spec.Field == statusField {
 			return named
 		}
@@ -258,7 +258,7 @@ func (w planWords) Reading(spec check.Spec) string {
 func (w planWords) Value(spec check.Spec, v string) string {
 	if row, onRow := rowOf(spec); onRow && spec.Field == statusField {
 		if st := seataccess.LaneStatus(v); st.Valid() {
-			return st.Label(w.lane(row["lane"]))
+			return st.Label(w.integration(row["lane"]))
 		}
 	}
 	return quotedWord(v)
@@ -291,31 +291,15 @@ func rowOf(spec check.Spec) (map[string]string, bool) {
 // statusField is an agent's row's own status, as the access route answers it.
 const statusField = "/status"
 
-// lane is a lane in the lane catalog by its vendor's own name, one of a
-// connection to a module by what that is called, and any other quoted.
-func (w planWords) lane(lane string) string {
-	if l := seataccess.Lane(lane); l.Valid() || w.connected(lane) {
-		return seataccess.LaneNameIn(w.company, l)
+// integration is an integration, or its lane, by its vendor's own name where the
+// engine knows it, one that is a connection to a module by what that is called, and
+// any other quoted.
+func (w planWords) integration(named string) string {
+	kind := integration.Kind(named)
+	if _, connected := w.company.Connected(named); !connected && !kind.Valid() {
+		return quotedWord(named)
 	}
-	return quotedWord(lane)
-}
-
-// integration is an integration the engine knows by its vendor's name, or its
-// kind in words, a connection to a module likewise, and any other quoted.
-func (w planWords) integration(kind string) string {
-	if seataccess.Lane(kind).Valid() || !integration.Kind(kind).Valid() {
-		return w.lane(kind)
-	}
-	return cards.Humanise(kind)
-}
-
-// connected reports whether name is a connection of the company's to a module.
-func (w planWords) connected(name string) bool {
-	if w.company == nil {
-		return false
-	}
-	_, ok := w.company.Connected(name)
-	return ok
+	return seataccess.KindNameIn(w.company, kind)
 }
 
 // fieldWords is a JSON pointer as words where known holds every key it names

@@ -77,13 +77,13 @@ func helped(form []setup.Requirement) []setup.Requirement {
 }
 
 // filled is text with each place filled by what form holds there: a box's answer
-// or its default, or what else the choice made in it stands for. A LINK WITH A
-// PLACE IN IT is left out, since only the form opens it once it is whole.
+// or its default, or what else the choice made in it stands for. ITS LINKS ARE THE
+// FORM'S TO OPEN: a plan shows the words alone, so nobody follows one from here.
 func filled(text vendortext.Text, form []setup.Requirement) vendortext.Text {
-	return module.Words(text, func(place string, link bool) (string, bool) {
+	return module.Words(text, func(place string, _ bool) (string, bool) {
 		field, further, _ := strings.Cut(place, ".")
 		i := slices.IndexFunc(form, func(r setup.Requirement) bool { return r.Field == field })
-		if link || i < 0 {
+		if i < 0 {
 			return "", false
 		}
 		r, held := form[i], ""
