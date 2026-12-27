@@ -45,9 +45,13 @@ func (t *ModuleTool) Approvers() string { return sandbox.HeldApproversAdmin }
 // Act is the decision a call is asked as.
 func (t *ModuleTool) Act() delegated.Kind { return t.def.Asks.For.Act() }
 
-// Binding, Subject and HeldWords are read in [ModuleTool.PrepareHold].
+// Binding is empty: what a call is held to comes from [ModuleTool.PrepareHold].
 func (t *ModuleTool) Binding(*turnctx.Turn, map[string]any) string { return "" }
+
+// Subject is empty, as [ModuleTool.Binding] is.
 func (t *ModuleTool) Subject(*turnctx.Turn, map[string]any) string { return "" }
+
+// HeldWords are empty, as [ModuleTool.Binding] is.
 func (t *ModuleTool) HeldWords(*turnctx.Turn, map[string]any) (string, string) {
 	return "", ""
 }
