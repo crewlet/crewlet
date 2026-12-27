@@ -45,6 +45,9 @@ export const FILL: Record<string, string> = {
   "{scope_id}": "ceo",
   "{name}": "standup",
   "{kind}": "github",
+  // A CONNECTION TO A MODULE is addressed by its key under `integrations`, which
+  // no table of the dashboard's knows.
+  "{connection}": "stripe_eu",
   "{tool}": "search_work_items",
   "{node}": "node-1",
   "{domain}": "tracker",
