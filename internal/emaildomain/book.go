@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -62,43 +63,61 @@ func NewBook(o Options) (*Book, error) {
 // decision is one of internal/email/book's that changes something.
 type decision func(v book.View, l book.Limits) (book.Change, error)
 
+// settle is [Book.decide] for the engine's own calls, made again on rows that hold the
+// whole log where it comes to nothing.
+//
+// NOBODY ARBITRATES A DECISION THAT WRITES NOTHING. This node's rows may lack the very
+// record it is about, and a delivery whose end finds no claim is made a second time.
+func (b *Book) settle(ctx context.Context, what string, body *File, make decision) error {
+	wrote, err := b.decide(ctx, what, body, make)
+	if wrote || err != nil && !errors.Is(err, email.ErrLost) {
+		return err
+	}
+	if err := b.catchUp(ctx); err != nil {
+		return err
+	}
+	_, err = b.decide(ctx, what, body, make)
+	return err
+}
+
 // decide makes one decision and writes what it changes, body being what its call brought
-// to be kept. Without an error the change is on the log, and every node will hold it.
+// to be kept. wrote is whether it changed anything: that is then on the log, and every node
+// will hold it, unless the error is an [ErrUnsure].
 //
 // THE BODY IS STORED BEFORE THE RECORD THAT NAMES IT, and only once a decision asks for
 // it: most calls bring one that nothing is kept of. So the decision is made once without,
 // which writes nothing, and again when the file is safe.
-func (b *Book) decide(ctx context.Context, what string, body *File, make decision) error {
+func (b *Book) decide(ctx context.Context, what string, body *File, make decision) (wrote bool, err error) {
 	keys, err := b.keys(ctx)
 	if err != nil {
-		return fmt.Errorf("emaildomain: get the company's keys for email: %w", err)
+		return false, fmt.Errorf("emaildomain: get the company's keys for email: %w", err)
 	}
-	err = b.write(ctx, what, keys, nil, make)
+	wrote, err = b.write(ctx, what, keys, nil, make)
 	if !errors.Is(err, errNeedsFile) {
-		return err
+		return wrote, err
 	}
 	if body == nil {
-		return fmt.Errorf("emaildomain: %s keeps a body, and its call brings none", what)
+		return false, fmt.Errorf("emaildomain: %s keeps a body, and its call brings none", what)
 	}
 	object, err := b.files.Keep(ctx, *body)
 	if err != nil {
-		return fmt.Errorf("emaildomain: store what an email says: %w", err)
+		return false, fmt.Errorf("emaildomain: store what an email says: %w", err)
 	}
 	return b.write(ctx, what, keys, &object, make)
 }
 
 // write decides on this node's rows and publishes the change where they were read. Whoever
 // comes second at the broker decides again, on rows that hold the first.
-func (b *Book) write(ctx context.Context, what string, keys *Keys, file *objstore.Object, make decision) error {
+func (b *Book) write(ctx context.Context, what string, keys *Keys, file *objstore.Object, make decision) (wrote bool, err error) {
 	select {
 	case b.turn <- struct{}{}:
 		defer func() { <-b.turn }()
 	case <-ctx.Done():
-		return ctx.Err()
+		return false, ctx.Err()
 	}
 	limits, err := b.limits(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	// A FRESH ID FOR EACH DECISION. A call that is made again finds its own first one in
 	// the rows, which is what the book's states are for, and not in the ledger.
@@ -109,6 +128,10 @@ func (b *Book) write(ctx context.Context, what string, keys *Keys, file *objstor
 	res, err := publish(ctx, b.publisher, statelog.Request{
 		Subject: subject.framework(), Scope: subject.scope(), OpID: opID, Pattern: statelog.PatternArbitrated,
 		Decide: func(tx *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
+			wrote = false
+			if err := vouched(ctx, tx, opID); err != nil {
+				return statelog.Decision{}, err
+			}
 			v := newView(ctx, tx, keys)
 			decided, err := make(v, limits)
 			if err != nil && decided.Empty() {
@@ -119,16 +142,29 @@ func (b *Book) write(ctx context.Context, what string, keys *Keys, file *objstor
 			if err != nil || change.empty() {
 				return statelog.Decision{}, err
 			}
+			wrote = true
 			return stamped(stamp, subject, OpChange, opID, change)
 		},
 	})
-	if err != nil {
+	switch {
+	case err != nil:
+		return false, err
+	case res.Outcome == statelog.OutcomeUnknown:
+		return wrote, fmt.Errorf("%w: %s", ErrUnsure, what)
+	}
+	return wrote, besides
+}
+
+// vouched refuses a decision on a node that holds a record it can't read. The publisher
+// refuses to write one there, but asks after the decision, and one that comes to nothing
+// would be believed.
+func vouched(ctx context.Context, tx *sql.Tx, opID string) error {
+	held, holds, err := statelog.DeferredIn(ctx, tx, Domain{}, DomainScope())
+	if err != nil || !holds {
 		return err
 	}
-	if res.Outcome == statelog.OutcomeUnknown {
-		return fmt.Errorf("%w: %s", ErrUnsure, what)
-	}
-	return besides
+	return &statelog.Unavailable{Reason: statelog.ReasonDeferred, Position: held.Position, OpID: opID,
+		Detail: fmt.Sprintf("this node holds %s, so its rows may lack an email, a count or a deletion", held.Told())}
 }
 
 // stamped encodes one record inside the snapshot's own transaction.

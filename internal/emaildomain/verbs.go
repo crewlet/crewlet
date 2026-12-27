@@ -24,7 +24,7 @@ import (
 // Look is how an email that is coming stands, before any model is asked. It writes
 // nothing.
 func (b *Book) Look(ctx context.Context, a email.Arrival) (standing email.Standing, err error) {
-	err = b.read(ctx, statelog.ReadStale, func(v *view, l book.Limits) (err error) {
+	err = b.judge(ctx, func(v *view, l book.Limits) (err error) {
 		standing, err = book.Look(v, l, a)
 		return err
 	})
@@ -33,16 +33,24 @@ func (b *Book) Look(ctx context.Context, a email.Arrival) (standing email.Standi
 
 // Take decides what becomes of an email that came in. Its original is read once, and only
 // where the email is kept.
-func (b *Book) Take(ctx context.Context, a email.Arrival) (standing email.Standing, err error) {
+//
+// WHAT COMES TO NOTHING IS NOT ASKED AGAIN OF THE WHOLE LOG, as every other verb does: that
+// costs a record, and strangers bring as many emails as they like. None is harmed by it,
+// since no row that is a moment behind says that an email was accepted which was not.
+func (b *Book) Take(ctx context.Context, a email.Arrival) (email.Standing, error) {
 	body := File{Body: email.Body{Text: a.Copy}, Size: a.Size}
 	if a.Original != nil {
 		body.Original = &exactly{from: a.Original, left: a.Size}
 	}
-	err = b.decide(ctx, "take", &body, func(v book.View, l book.Limits) (change book.Change, err error) {
+	var standing email.Standing
+	if _, err := b.decide(ctx, "take", &body, func(v book.View, l book.Limits) (change book.Change, err error) {
 		change, standing, err = book.Take(v, l, a)
 		return change, err
-	})
-	return standing, err
+	}); err != nil {
+		// NOTHING OF A DECISION THAT IS NOT WRITTEN, which says that the email was accepted.
+		return email.Standing{}, err
+	}
+	return standing, nil
 }
 
 // exactly reads an original of a stated size, and fails where it is shorter or longer: what
@@ -64,9 +72,15 @@ func (e *exactly) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// Returned is the email of ours that has this return address, or [email.ErrNobody].
+// noticeLag is how many records this node's rows may lack when they are asked whose return
+// address this is. An email of ours has four more before its last bytes leave (its check is
+// claimed and ended, its delivery claimed and announced), so no notice about it is faster.
+const noticeLag = 3
+
+// Returned is the email of ours that has this return address, or [email.ErrNobody]. It
+// costs no record, since any stranger's server can ask.
 func (b *Book) Returned(ctx context.Context, to mailtext.Address) (id uuid.UUID, err error) {
-	err = b.certain(ctx, func(v *view, _ book.Limits) (err error) {
+	err = b.certain(ctx, statelog.Query{Level: statelog.ReadStale, MaxLagSeq: noticeLag}, func(v *view) (err error) {
 		id, err = book.Returned(v, to)
 		return err
 	})
@@ -76,12 +90,15 @@ func (b *Book) Returned(ctx context.Context, to mailtext.Address) (id uuid.UUID,
 // ---- an email that goes out --------------------------------------------- //
 
 // Write decides what becomes of an email an agent wrote.
-func (b *Book) Write(ctx context.Context, d email.Draft) (standing email.Standing, err error) {
-	err = b.decide(ctx, "write", &File{Body: d.Body}, func(v book.View, l book.Limits) (change book.Change, err error) {
+func (b *Book) Write(ctx context.Context, d email.Draft) (email.Standing, error) {
+	var standing email.Standing
+	if err := b.settle(ctx, "write", &File{Body: d.Body}, func(v book.View, l book.Limits) (change book.Change, err error) {
 		change, standing, err = book.Write(v, l, d)
 		return change, err
-	})
-	return standing, err
+	}); err != nil {
+		return email.Standing{}, err
+	}
+	return standing, nil
 }
 
 // awaitAgain is how often a wait looks although nothing moved. A commit ends every wait at
@@ -98,7 +115,7 @@ func (b *Book) Await(ctx context.Context, id uuid.UUID) (standing email.Standing
 		// BEFORE THE ROWS ARE READ, or a commit in between is missed.
 		moved := b.moves.Next()
 		var said bool
-		if err := b.certain(ctx, func(v *view, _ book.Limits) error {
+		if err := b.certain(ctx, wholeLog, func(v *view) error {
 			row, err := v.email(id)
 			if err != nil {
 				return err
@@ -119,7 +136,7 @@ func (b *Book) Await(ctx context.Context, id uuid.UUID) (standing email.Standing
 
 // Close ends the promise to answer an email.
 func (b *Book) Close(ctx context.Context, id uuid.UUID, noMail bool) error {
-	return b.decide(ctx, "close", nil, func(v book.View, l book.Limits) (book.Change, error) {
+	return b.settle(ctx, "close", nil, func(v book.View, l book.Limits) (book.Change, error) {
 		return book.Close(v, l, id, noMail)
 	})
 }
@@ -128,7 +145,7 @@ func (b *Book) Close(ctx context.Context, id uuid.UUID, noMail bool) error {
 
 // Due is what can be worked now, the longest due first.
 func (b *Book) Due(ctx context.Context, r email.Ripe) (due []email.Message, err error) {
-	err = b.read(ctx, statelog.ReadStale, func(v *view, l book.Limits) (err error) {
+	err = b.judge(ctx, func(v *view, l book.Limits) (err error) {
 		due, err = book.Due(v, l, r)
 		return err
 	})
@@ -136,24 +153,30 @@ func (b *Book) Due(ctx context.Context, r email.Ripe) (due []email.Message, err 
 }
 
 // Claim takes the next step of an email for by, which names this one claim and no other.
-func (b *Book) Claim(ctx context.Context, id uuid.UUID, by string) (m email.Message, err error) {
-	err = b.decide(ctx, "claim", nil, func(v book.View, l book.Limits) (change book.Change, err error) {
-		change, m, err = book.Claim(v, l, id, by)
+//
+// ONE THAT IS LOST IS NOT ASKED AGAIN OF THE WHOLE LOG: every server but one loses each
+// email, and one that lost for want of a record finds the email due when it looks next.
+func (b *Book) Claim(ctx context.Context, id uuid.UUID, by string) (email.Message, error) {
+	var claimed email.Message
+	if _, err := b.decide(ctx, "claim", nil, func(v book.View, l book.Limits) (change book.Change, err error) {
+		change, claimed, err = book.Claim(v, l, id, by)
 		return change, err
-	})
-	return m, err
+	}); err != nil {
+		return email.Message{}, err
+	}
+	return claimed, nil
 }
 
 // Ahead asks whether the last bytes of a delivery may go. Without a nil error they may not.
 func (b *Book) Ahead(ctx context.Context, id uuid.UUID, by string) error {
-	return b.decide(ctx, "ahead", nil, func(v book.View, l book.Limits) (book.Change, error) {
+	return b.settle(ctx, "ahead", nil, func(v book.View, l book.Limits) (book.Change, error) {
 		return book.Ahead(v, l, id, by)
 	})
 }
 
 // End says how a step ended.
 func (b *Book) End(ctx context.Context, id uuid.UUID, by string, o email.Outcome) error {
-	return b.decide(ctx, "end", nil, func(v book.View, l book.Limits) (book.Change, error) {
+	return b.settle(ctx, "end", nil, func(v book.View, l book.Limits) (book.Change, error) {
 		return book.End(v, l, id, by, o)
 	})
 }
@@ -183,7 +206,7 @@ func (b *Book) Original(ctx context.Context, id uuid.UUID) (io.ReadCloser, error
 
 // fileOf is the file of an email, the zero object where it has none.
 func (b *Book) fileOf(ctx context.Context, id uuid.UUID) (o objstore.Object, err error) {
-	err = b.certain(ctx, func(v *view, _ book.Limits) error {
+	err = b.certain(ctx, wholeLog, func(v *view) error {
 		rows, err := v.stored(selectRows+at(book.ColumnID), id.String())
 		switch {
 		case err != nil:
@@ -202,40 +225,60 @@ func (b *Book) fileOf(ctx context.Context, id uuid.UUID) (o objstore.Object, err
 
 // Used is how much of each limit is used up.
 func (b *Book) Used(ctx context.Context) (used []email.Used, err error) {
-	err = b.read(ctx, statelog.ReadStale, func(v *view, l book.Limits) (err error) {
+	err = b.judge(ctx, func(v *view, l book.Limits) (err error) {
 		used, err = book.Used(v, l)
 		return err
 	})
 	return used, err
 }
 
+// How fresh the rows of an answer are. At wholeLog they hold every record that was there
+// when it was asked, which costs one more.
+var (
+	asItStands = statelog.Query{Level: statelog.ReadStale}
+	wholeLog   = statelog.Query{Level: statelog.ReadLinearizable}
+)
+
 // read runs fn over this node's rows in one transaction. A node that holds a record it
 // can't read answers nothing: its rows may lack an email, a count or a deletion.
-func (b *Book) read(ctx context.Context, level statelog.ReadLevel, fn func(v *view, l book.Limits) error) error {
+func (b *Book) read(ctx context.Context, fresh statelog.Query, fn func(v *view) error) error {
 	keys, err := b.keys(ctx)
 	if err != nil {
 		return fmt.Errorf("emaildomain: get the company's keys for email: %w", err)
 	}
+	fresh.Scope = DomainScope()
+	_, err = b.log.Read(ctx, fresh, func(tx *sql.Tx) error { return fn(newView(ctx, tx, keys)) })
+	return err
+}
+
+// judge is [Book.read] for an answer that depends on the limits, over the rows as they
+// stand. What an email says does not, so it is read where nobody can say what they are.
+func (b *Book) judge(ctx context.Context, fn func(v *view, l book.Limits) error) error {
 	limits, err := b.limits(ctx)
 	if err != nil {
 		return err
 	}
-	_, err = b.log.Read(ctx, statelog.Query{Level: level, Scope: DomainScope()}, func(tx *sql.Tx) error {
-		return fn(newView(ctx, tx, keys), limits)
-	})
-	return err
+	return b.read(ctx, asItStands, func(v *view) error { return fn(v, limits) })
 }
 
 // certain is [Book.read] for a question whose answer may be that there is no such email.
 // This node's rows may be a moment behind the record of one that another node just took,
 // and "no such email" drops a wake, or tells a mail server that an address stands for
-// nobody. So where they hold none, they are read again once they hold the whole log.
-func (b *Book) certain(ctx context.Context, fn func(v *view, l book.Limits) error) error {
-	err := b.read(ctx, statelog.ReadStale, fn)
+// nobody. So where they hold none, they are asked again once they are as fresh as that.
+func (b *Book) certain(ctx context.Context, fresh statelog.Query, fn func(v *view) error) error {
+	err := b.read(ctx, asItStands, fn)
 	if !errors.Is(err, email.ErrLost) && !errors.Is(err, email.ErrNobody) {
 		return err
 	}
-	return b.read(ctx, statelog.ReadLinearizable, fn)
+	return b.read(ctx, fresh, fn)
+}
+
+// catchUp waits until this node's rows hold the whole log.
+func (b *Book) catchUp(ctx context.Context) error {
+	whole := wholeLog
+	whole.Scope = DomainScope()
+	_, err := b.log.Read(ctx, whole, func(*sql.Tx) error { return nil })
+	return err
 }
 
 // email is one row by its id, or [email.ErrLost].

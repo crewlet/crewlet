@@ -56,10 +56,13 @@
 //
 // # A node that is behind
 //
-// A question whose answer may be "no such email" is asked again of rows that hold the whole
-// log before that is said ([Book.Body], [Book.Await], [Book.Returned]): it drops a wake, or
-// tells a stranger's server that an address stands for nobody. Everything else is read as
-// it stands here, since whatever comes of it is decided again when it is written.
+// The broker arbitrates what is written. "No such email" and "nothing to do" are written
+// nowhere, and this node's rows may be a moment behind the record that says otherwise: a
+// wake would be thrown away, or an email that arrived sent once more. So before either is
+// said, the question is asked again of rows that hold the whole log. That costs one record.
+// What is asked all the time is answered without one: what strangers ask, an email that
+// comes ([Book.Look], [Book.Take]) and whose return address one is ([Book.Returned]); and a
+// claim, which every server but one loses ([Book.Claim]).
 //
 // A node that holds a record it can't read, from a newer build, answers nothing and
 // decides nothing: its rows may lack an email, a count or a deletion.

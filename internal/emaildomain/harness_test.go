@@ -8,6 +8,7 @@ import (
 	"io"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -138,11 +139,19 @@ func broker(t testing.TB) *js.Queue {
 // share with others.
 type node struct {
 	*emaildomain.Book
+	// lag is how many records the node says its rows lack.
+	lag atomic.Uint64
+	// barriers is how often it asked for rows that hold the whole log, and barrier runs
+	// each time, before it waits for them.
+	barriers atomic.Int64
+	barrier  atomic.Pointer[func()]
+	*held
 	t         testing.TB
 	estate    store.ReplicatedHandle
 	log       *js.DomainLog
 	publisher *statelog.Publisher
 	runner    *statelog.Runner
+	signer    *recordseal.Signer
 	verifier  *recordseal.Verifier
 	// stop ends the node's applier, so that its rows stand still.
 	stop func()
@@ -179,8 +188,9 @@ func newNode(t testing.TB, q *js.Queue, id string, files emaildomain.Files, limi
 	verifier, err := recordseal.NewVerifier(d.Name(), ring)
 	must("NewVerifier", err)
 	moves := &emaildomain.Moves{}
+	n := &node{t: t, estate: estate, log: log, signer: signer, verifier: verifier, held: &held{DomainConsumer: consumer}}
 	runner, err := statelog.NewRunner(statelog.RunnerDeps{
-		Domain: d, Spec: spec, Verifier: verifier, Applier: emaildomain.NewApplier(moves), Fetch: consumer,
+		Domain: d, Spec: spec, Verifier: verifier, Applier: emaildomain.NewApplier(moves), Fetch: n.held,
 		Log: log, Node: db, DB: estate, Checkpoint: statelog.Position{Stream: spec.Name},
 		StreamCreatedAt: stats.CreatedAt.UTC(), NodeID: id,
 	})
@@ -207,15 +217,26 @@ func newNode(t testing.TB, q *js.Queue, id string, files emaildomain.Files, limi
 		Waiter:  runner, Voids: runner, Identity: runner, Admission: reserve, NodeID: id, Generation: gen,
 	})
 	must("NewPublisher", err)
-	index, err := statelog.NewReadIndex(d, spec, log, log.Members, signer, reserve, emaildomain.EncodeBarrier, gen, nil)
+	index, err := statelog.NewReadIndex(d, spec, log, log.Members, signer, reserve,
+		func(env statelog.Envelope) ([]byte, error) {
+			n.barriers.Add(1)
+			if run := n.barrier.Load(); run != nil {
+				(*run)()
+			}
+			return emaildomain.EncodeBarrier(env)
+		}, gen, nil)
 	must("NewReadIndex", err)
 	reader, err := statelog.NewReader(statelog.ReaderDeps{
 		Domain: d, Spec: spec, Mode: statelog.ModeNormal, DB: estate, Index: index, Waiter: runner,
 		Health: func() (statelog.Health, error) {
-			at, behind, first, floor := runner.Reached(), uint64(0), uint64(1), uint64(0)
-			return statelog.Health{Position: at, AppliedThrough: at.Seq, Drained: true,
+			at, behind, first, floor := runner.Reached(), n.lag.Load(), uint64(1), uint64(0)
+			h := statelog.Health{Position: at, AppliedThrough: at.Seq, Drained: true,
 				Floor: statelog.Floor{State: statelog.FloorOK, ReadAt: time.Now()},
-				Lag:   &behind, FirstSeq: &first, TrimFloor: &floor}, nil
+				Lag:   &behind, FirstSeq: &first, TrimFloor: &floor}
+			if held, holds := runner.Deferred(); holds {
+				h.Deferred, h.DeferredFrom, h.AppliedThrough = 1, held.Position.Seq, held.Position.Seq-1
+			}
+			return h, nil
 		},
 		Drain: func() float64 { return 2000 },
 	})
@@ -227,7 +248,7 @@ func newNode(t testing.TB, q *js.Queue, id string, files emaildomain.Files, limi
 		Limits: func(context.Context) (book.Limits, error) { return limits(), nil },
 	})
 	must("NewBook", err)
-	n := &node{Book: b, t: t, estate: estate, log: log, publisher: publisher, runner: runner, verifier: verifier}
+	n.Book, n.publisher, n.runner = b, publisher, runner
 	n.start(consumer)
 	return n
 }
@@ -246,6 +267,58 @@ func (n *node) start(consumer *js.DomainConsumer) {
 		consumer.Close()
 	})
 	n.t.Cleanup(n.stop)
+}
+
+// held is a node's end of the log, which a case can shut: what is written meanwhile reaches
+// the node's rows once it is open again.
+type held struct {
+	*js.DomainConsumer
+	mu   sync.Mutex
+	shut chan struct{}
+}
+
+// Fetch waits until the log is open.
+func (h *held) Fetch(ctx context.Context, messages, bytes int, wait time.Duration) ([]statelog.Message, error) {
+	for {
+		h.mu.Lock()
+		shut := h.shut
+		h.mu.Unlock()
+		if shut == nil {
+			got, err := h.DomainConsumer.Fetch(ctx, messages, bytes, wait)
+			h.mu.Lock()
+			shut = h.shut
+			h.mu.Unlock()
+			if shut == nil || err != nil {
+				return got, err
+			}
+			// FETCHED WHILE IT WAS SHUT: handed over once it is open.
+			select {
+			case <-shut:
+				return got, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		select {
+		case <-shut:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// hold shuts the node's end of the log, and what it returns opens it again.
+func (h *held) hold() (open func()) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	shut := make(chan struct{})
+	h.shut = shut
+	return sync.OnceFunc(func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.shut = nil
+		close(shut)
+	})
 }
 
 // read runs fn over the node's rows as they stand.

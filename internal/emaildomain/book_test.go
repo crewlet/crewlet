@@ -79,7 +79,7 @@ func letter(t testing.TB, key func(string) string) book.Row {
 			Subject: "Invoice 4711", MessageID: "msg-1@customer.example", Refers: []string{"msg-0@customer.example"},
 			Tries: 1, Rewrites: 2, At: monday, Due: monday.Add(time.Minute), AnswerBy: monday.Add(24 * time.Hour)},
 		Keys: book.Keys{Agent: "maya", Same: key("same/" + id.String()), Word: key("word"), Message: key("msg-1"),
-			Return: key("return/" + id.String()), Address: key("address/" + theirAddress), Writer: key("writer/" + theirAddress),
+			Return: key("return/" + id.String()), Address: key("address:" + theirAddress), Writer: key("writer/" + theirAddress),
 			Domain: key("domain/customer.example"), Ref: email.Ref(id)},
 		Word: email.WordFine, Asked: monday, Silent: 1, Counted: monday, Sent: monday.Add(time.Second), Size: 4096,
 		New: true, SPF: true, Shuts: book.ShutsWriter, Handed: monday.Add(2 * time.Second), Wakes: 3,
@@ -173,23 +173,33 @@ func (n *node) table(t testing.TB, name string) string {
 	return strings.Join(lines, "\n")
 }
 
-// records are the bodies of the records on the log, in order.
-func (n *node) records(t testing.TB) []emaildomain.Record {
+// payloads are the records on the log as they were published, in order.
+func (n *node) payloads(t testing.TB) [][]byte {
 	t.Helper()
 	end, err := n.log.End(t.Context())
 	if err != nil {
 		t.Fatalf("read the log's end: %v", err)
 	}
-	var out []emaildomain.Record
+	var out [][]byte
 	for seq := uint64(1); seq <= end; seq++ {
 		_, framed, _, ok, err := n.log.At(t.Context(), seq)
 		if err != nil || !ok {
 			t.Fatalf("read record %d: %v (there: %v)", seq, err, ok)
 		}
 		body, _ := n.verifier.Open(framed)
-		record, err := emaildomain.Decode(body)
+		out = append(out, body)
+	}
+	return out
+}
+
+// records are the same, decoded.
+func (n *node) records(t testing.TB) []emaildomain.Record {
+	t.Helper()
+	var out []emaildomain.Record
+	for i, payload := range n.payloads(t) {
+		record, err := emaildomain.Decode(payload)
 		if err != nil {
-			t.Fatalf("decode record %d: %v", seq, err)
+			t.Fatalf("decode record %d: %v", i+1, err)
 		}
 		out = append(out, record)
 	}
@@ -425,20 +435,54 @@ func TestALateRecordBringsNoErasedEmailBack(t *testing.T) {
 	}
 }
 
-// "NO SUCH EMAIL" IS SAID BY ROWS THAT HOLD THE WHOLE LOG. The agent that is woken for an
-// email may work on a server whose rows are a moment behind, and a wake whose email is
-// gone is thrown away.
+// A LIST SHOWS NO MORE THAN ITS MOST, and a deletion takes as many records as it needs, each
+// small enough for the log. One that finds nothing writes nothing, however often it is
+// asked: what a removed agent leaves is deleted by a pass that comes again and again.
 //
-// Mutation: answer from the first read alone in Book.certain.
-func TestNoSuchEmailIsSaidOnlyByRowsThatHoldTheWholeLog(t *testing.T) {
+// Mutation: end Book.Delete after its first record, or write a count that did not move in
+// view.change.
+func TestADeletionTakesAsManyRecordsAsItNeeds(t *testing.T) {
 	t.Parallel()
-	a, b := pair(t)
-	row := a.keep(t)
-	// NOT WAITED FOR: b may or may not have applied it when it is asked.
-	if body, err := b.Body(t.Context(), row.ID); err != nil || body.Text != "Dear Maya" {
-		t.Errorf("the other server answered %+v, %v", body, err)
+	n, _ := open(t)
+	const more = emaildomain.ListMost + 20
+	for from := 0; from < more; from += 52 {
+		if err := n.Decide(t.Context(), nil, func(v book.View, _ book.Limits) (book.Change, error) {
+			c := book.Change{Counts: []book.Count{{Scope: "agent:maya", Counter: book.CounterSent, Period: period.Day,
+				Label: "2031-04-07", Used: int64(from)}}}
+			for i := range 52 {
+				r := letter(t, v.Key)
+				r.At, r.Due, r.AnswerBy = monday.Add(time.Duration(from+i)*time.Minute), time.Time{}, time.Time{}
+				r.State, r.Size = email.StateClosed, int64(1+(from+i)%7)
+				c.Rows = append(c.Rows, r)
+			}
+			return c, nil
+		}); err != nil {
+			t.Fatalf("write emails: %v", err)
+		}
 	}
-	if _, err := b.Body(t.Context(), uuid.New()); !errors.Is(err, email.ErrLost) {
-		t.Errorf("an email that never was: %v", err)
+	for name, f := range map[string]email.Filter{"the newest": {}, "the largest": {Largest: true},
+		"of one address": {Address: address(t, theirAddress)}, "of one state": {States: []email.State{email.StateClosed}}} {
+		shown, err := n.List(t.Context(), f)
+		if err != nil || len(shown) != emaildomain.ListMost {
+			t.Errorf("%s: %d emails, %v; want %d of %d", name, len(shown), err, emaildomain.ListMost, more)
+		} else if newest := monday.Add((more - 1) * time.Minute); !f.Largest && !shown[0].At.Equal(newest) {
+			t.Errorf("%s begin with the one of %s, want the newest", name, shown[0].At)
+		}
+	}
+	before := len(n.payloads(t))
+	if count, err := n.Delete(t.Context(), email.Filter{Address: address(t, theirAddress), Before: monday.Add(more * time.Minute)}); err != nil || count != more {
+		t.Fatalf("%d emails went, %v; want %d", count, err, more)
+	}
+	if got := len(n.payloads(t)) - before; got != 1+3 {
+		t.Errorf("a deletion of %d emails is %d records, want one that asks for the whole log and three", more, got)
+	}
+	for i, want := range []int{2, 1, 1} {
+		before = len(n.payloads(t))
+		if count, err := n.Delete(t.Context(), email.Filter{Agent: "maya"}); err != nil || count != 0 {
+			t.Fatalf("an agent that has gone and left nothing: %d, %v", count, err)
+		}
+		if got := len(n.payloads(t)) - before; got != want {
+			t.Errorf("time %d: %d records, want %d: its numbers go once", i, got, want)
+		}
 	}
 }

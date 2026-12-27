@@ -1,0 +1,389 @@
+package emaildomain_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/emaildomain"
+	"github.com/crewlet/crewlet/internal/period"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// Several mail servers of one company, and one that dies or is of another version.
+
+// arrival is an email from one of the company's people to maya, which both models found
+// fine, and i tells it from every other.
+func arrival(t testing.TB, i int) email.Arrival {
+	seat := fmt.Sprintf("person-%d", i)
+	text := fmt.Sprintf("Text %d", i)
+	return email.Arrival{Case: email.Case{Writer: email.Party{Who: email.WhoPerson, Seat: seat, Name: seat,
+		Address: address(t, seat+"@example.com"), Proof: "dkim"}, Copy: text}, With: "prompt 1", SPF: true,
+		Kind: email.KindMail, Subject: "Subject", MessageID: fmt.Sprintf("%d@mail.example", i), Date: monday,
+		To: []email.Target{{Agent: "maya"}}, Original: strings.NewReader(text), Size: int64(len(text)),
+		Word: email.WordFine, Looks: []email.Look{{Entry: "a", Word: email.WordFine}}}
+}
+
+// answer is maya's answer to an email.
+func answer(in uuid.UUID) email.Draft {
+	return email.Draft{ID: uuid.New(), Answers: in, Began: monday, Agent: "maya", Body: email.Body{Text: "Dear Jane"}}
+}
+
+// accepted takes an email, and wants it to be the agent's.
+func (n *node) accepted(t testing.TB, i int) uuid.UUID {
+	t.Helper()
+	s, err := n.Take(t.Context(), arrival(t, i))
+	if err != nil || s.State != email.StateAccepted {
+		t.Fatalf("take an email: %+v, %v", s, err)
+	}
+	return s.ID
+}
+
+// TWO SERVERS NEVER PASS ONE CEILING. Each takes emails as fast as it can under a budget of
+// ten a day, and ten are taken by both together: neither can use up a place that the
+// other's rows don't show yet.
+//
+// Mutation: publish with statelog.PatternAdditive.
+func TestTwoServersNeverPassOneCeiling(t *testing.T) {
+	t.Parallel()
+	const ceiling, each = 10, 12
+	limits := func() book.Limits {
+		l := atMonday()
+		l.Received = coord.Caps{period.Day: ceiling}
+		return l
+	}
+	q, files := broker(t), &memFiles{}
+	servers := []*node{newNode(t, q, "node-a", files, limits), newNode(t, q, "node-b", files, limits)}
+	var taken, later atomic.Int32
+	var wg sync.WaitGroup
+	for s, n := range servers {
+		for i := range each {
+			wg.Go(func() {
+				standing, err := n.Take(t.Context(), arrival(t, s*each+i))
+				switch {
+				case err != nil:
+					t.Errorf("take an email: %v", err)
+				case standing.State == email.StateAccepted:
+					taken.Add(1)
+				case standing.Room.Limit == book.LimitReceived:
+					later.Add(1)
+				default:
+					t.Errorf("an email stands %+v", standing)
+				}
+			})
+		}
+	}
+	wg.Wait()
+	if taken.Load() != ceiling || later.Load() != 2*each-ceiling {
+		t.Errorf("%d emails were taken and %d have to come again, want %d and %d", taken.Load(), later.Load(), ceiling, 2*each-ceiling)
+	}
+	for i, n := range servers {
+		n.caughtUp(t)
+		used, err := n.Used(t.Context())
+		if err != nil {
+			t.Fatalf("Used: %v", err)
+		}
+		if u := used[0]; u.Counter != book.CounterReceived || u.Used != ceiling {
+			t.Errorf("server %d counts %+v, want %d received", i, u, ceiling)
+		}
+	}
+}
+
+// ONE SERVER WINS A CLAIM. Both see the same email due and reach for it at once: one gets
+// it, and only that one can end the step. To lose costs no record, since every server but
+// one loses each email.
+//
+// Mutation: publish with statelog.PatternAdditive, or settle in Book.Claim.
+func TestOneServerWinsAClaim(t *testing.T) {
+	t.Parallel()
+	a, b := pair(t)
+	for i := range 10 {
+		s, err := a.Write(t.Context(), answer(a.accepted(t, i)))
+		if err != nil || s.State != email.StateChecking {
+			t.Fatalf("write an answer: %+v, %v", s, err)
+		}
+		b.caughtUp(t)
+		before := len(a.payloads(t))
+		errs := make([]error, 2)
+		var wg sync.WaitGroup
+		for j, n := range []*node{a, b} {
+			wg.Go(func() { _, errs[j] = n.Claim(t.Context(), s.ID, fmt.Sprintf("server %d", j)) })
+		}
+		wg.Wait()
+		if got := len(a.payloads(t)) - before; got != 1 {
+			t.Errorf("a claim that two servers reached for is %d records, want the winner's alone", got)
+		}
+		winner := 0
+		if errs[0] != nil {
+			winner = 1
+		}
+		if errs[winner] != nil || !errors.Is(errs[1-winner], email.ErrLost) {
+			t.Fatalf("two servers claimed one email: %v and %v, want that one of them lost", errs[0], errs[1])
+		}
+		done := email.Outcome{Word: email.WordSend}
+		if err := []*node{a, b}[1-winner].End(t.Context(), s.ID, fmt.Sprintf("server %d", 1-winner), done); !errors.Is(err, email.ErrLost) {
+			t.Errorf("the one that lost ended the step: %v", err)
+		}
+		// Told on the other server than the one that claimed it: a claim is a name, no place.
+		if err := []*node{a, b}[1-winner].End(t.Context(), s.ID, fmt.Sprintf("server %d", winner), done); err != nil {
+			t.Errorf("the winner's end: %v", err)
+		}
+	}
+}
+
+// WHOEVER WAITS FOR THE CHECK HEARS IT FROM ANY SERVER. The agent that wrote an email waits
+// on one server and the check runs on another; and a wait ends with whoever waits, and for
+// an email that is gone.
+//
+// Mutation: tell nobody of a commit in Applier.Committed.
+func TestAWaitHearsTheWordOfAnotherServer(t *testing.T) {
+	t.Parallel()
+	a, b := pair(t)
+	first, err := a.Write(t.Context(), answer(a.accepted(t, 1)))
+	if err != nil {
+		t.Fatalf("write an answer: %v", err)
+	}
+	type heard struct {
+		email.Standing
+		err error
+	}
+	hears := func(ctx context.Context, id uuid.UUID) <-chan heard {
+		out := make(chan heard, 1)
+		go func() { s, err := a.Await(ctx, id); out <- heard{s, err} }()
+		return out
+	}
+	waits := hears(t.Context(), first.ID)
+	if _, err := b.Claim(t.Context(), first.ID, "b"); err != nil {
+		t.Fatalf("claim it on the other server: %v", err)
+	}
+	select {
+	case h := <-waits:
+		t.Fatalf("a claim is no word, and the wait ended with %+v", h)
+	default:
+	}
+	if err := b.End(t.Context(), first.ID, "b", email.Outcome{Word: email.WordRewriteSecret}); err != nil {
+		t.Fatalf("end the check: %v", err)
+	}
+	if h := <-waits; h.err != nil || h.State != email.StateRewrite || h.Word != email.WordRewriteSecret {
+		t.Errorf("the wait heard %+v", h)
+	}
+
+	second, err := a.Write(t.Context(), answer(a.accepted(t, 2)))
+	if err != nil {
+		t.Fatalf("write an answer: %v", err)
+	}
+	ctx, leave := context.WithCancel(t.Context())
+	left := hears(ctx, second.ID)
+	leave()
+	if h := <-left; !errors.Is(h.err, context.Canceled) {
+		t.Errorf("a wait whose caller left: %+v", h)
+	}
+	erased := hears(t.Context(), second.ID)
+	if n, err := b.Delete(t.Context(), email.Filter{ID: second.ID}); err != nil || n != 1 {
+		t.Fatalf("erase it on the other server: %d, %v", n, err)
+	}
+	if h := <-erased; !errors.Is(h.err, email.ErrLost) {
+		t.Errorf("a wait for an erased email: %+v", h)
+	}
+}
+
+// "NO SUCH EMAIL" IS SAID BY ROWS THAT HOLD THE WHOLE LOG, and so is "nothing to do". The
+// agent that is woken for an email may work on a server whose rows are a moment behind, and
+// a wake whose email is gone is thrown away; and a delivery that arrived may find no claim
+// of it there, and goes out a second time.
+//
+// Mutation: answer from the first read alone in Book.certain, or from the first decision
+// alone in Book.settle; or leave catchUp out of Book.Delete.
+func TestNoSuchEmailIsSaidOnlyByRowsThatHoldTheWholeLog(t *testing.T) {
+	t.Parallel()
+	a, b := pair(t)
+	emails, sends := 0, email.Outcome{Word: email.WordSend}
+	// Each case has the other server do something of which b's rows know nothing, and then
+	// asks b.
+	written := func(t *testing.T, in uuid.UUID) uuid.UUID {
+		t.Helper()
+		s, err := a.Write(t.Context(), answer(in))
+		if err != nil || s.State != email.StateChecking {
+			t.Fatalf("write an answer: %+v, %v", s, err)
+		}
+		return s.ID
+	}
+	steps := func(t *testing.T, errs ...error) {
+		t.Helper()
+		if err := errors.Join(errs...); err != nil {
+			t.Fatalf("a step on the other server: %v", err)
+		}
+	}
+	claims := func(t *testing.T, id uuid.UUID, by string) error {
+		_, err := a.Claim(t.Context(), id, by)
+		return err
+	}
+	for name, ask := range map[string]func(t *testing.T, in uuid.UUID, behind func()) error{
+		"Body": func(t *testing.T, _ uuid.UUID, behind func()) error {
+			behind()
+			body, err := b.Body(t.Context(), a.accepted(t, 101))
+			if err == nil && body.Text != "Text 101" {
+				err = fmt.Errorf("it says %q", body.Text)
+			}
+			return err
+		},
+		"Write": func(t *testing.T, _ uuid.UUID, behind func()) error {
+			behind()
+			s, err := b.Write(t.Context(), answer(a.accepted(t, 102)))
+			if err == nil && s.State != email.StateChecking {
+				err = fmt.Errorf("the answer stands %+v", s)
+			}
+			return err
+		},
+		"Await": func(t *testing.T, in uuid.UUID, behind func()) error {
+			behind()
+			id := written(t, in)
+			steps(t, claims(t, id, "check"), a.End(t.Context(), id, "check", sends))
+			s, err := b.Await(t.Context(), id)
+			if err == nil && s.Word != email.WordSend {
+				err = fmt.Errorf("it heard %+v", s)
+			}
+			return err
+		},
+		"Close": func(t *testing.T, _ uuid.UUID, behind func()) error {
+			behind()
+			return b.Close(t.Context(), a.accepted(t, 103), false)
+		},
+		"Ahead": func(t *testing.T, in uuid.UUID, behind func()) error {
+			id := written(t, in)
+			steps(t, claims(t, id, "check"), a.End(t.Context(), id, "check", sends))
+			behind()
+			steps(t, claims(t, id, "try"))
+			return b.Ahead(t.Context(), id, "try")
+		},
+		"End": func(t *testing.T, in uuid.UUID, behind func()) error {
+			id := written(t, in)
+			steps(t, claims(t, id, "check"), a.End(t.Context(), id, "check", sends))
+			behind()
+			steps(t, claims(t, id, "try"), a.Ahead(t.Context(), id, "try"))
+			return b.End(t.Context(), id, "try", email.Outcome{State: email.StateDelivered})
+		},
+		"Delete": func(t *testing.T, _ uuid.UUID, behind func()) error {
+			behind()
+			gone := a.accepted(t, 104)
+			n, err := b.Delete(t.Context(), email.Filter{Address: arrival(t, 104).Writer.Address})
+			a.caughtUp(t)
+			if _, lost := a.Body(t.Context(), gone); err == nil && (n != 1 || !errors.Is(lost, email.ErrLost)) {
+				err = fmt.Errorf("%d went, and of the email itself the other server says: %v", n, lost)
+			}
+			return err
+		},
+	} {
+		emails++
+		in := a.accepted(t, emails)
+		b.caughtUp(t)
+		b.barriers.Store(0)
+		behind := func() { open := b.hold(); b.barrier.Store(&open) }
+		if err := ask(t, in, behind); err != nil {
+			t.Errorf("%s about what this server's rows lack: %v", name, err)
+		}
+		if got := b.barriers.Load(); got != 1 {
+			t.Errorf("%s asked for the whole log %d times, want once", name, got)
+		}
+		(*b.barrier.Load())()
+	}
+	if _, err := b.Body(t.Context(), uuid.New()); !errors.Is(err, email.ErrLost) {
+		t.Errorf("an email that never was: %v", err)
+	}
+}
+
+// WHAT STRANGERS ASK COSTS NO RECORD. Whoever connects can name return addresses that
+// nobody has, and send emails that a rule refuses, as many as he likes: a log that each of
+// them wrote to would be full in a day. A server that is too far behind to say that there
+// is no such address says so, and one that comes later hears it.
+//
+// Mutation: ask wholeLog in Book.Returned, or settle in Book.Take.
+func TestWhatStrangersAskCostsNoRecord(t *testing.T) {
+	t.Parallel()
+	n, _ := open(t)
+	spam := func(i int) email.Arrival {
+		a := arrival(t, i)
+		a.Word, a.Looks, a.Rule = "", nil, "rule"
+		return a
+	}
+	for i := range 3 {
+		if s, err := n.Take(t.Context(), spam(1)); err != nil || s.State != email.StateRefused {
+			t.Fatalf("a refused email, time %d: %+v, %v", i, s, err)
+		}
+	}
+	nobody := address(t, "engine.nobody@agents.example.com")
+	for range 3 {
+		if _, err := n.Returned(t.Context(), nobody); !errors.Is(err, email.ErrNobody) {
+			t.Errorf("a return address nobody has: %v", err)
+		}
+	}
+	if got := len(n.payloads(t)); got != 1 {
+		t.Errorf("the log holds %d records, want the one of the refused email", got)
+	}
+	n.lag.Store(100)
+	if _, err := n.Returned(t.Context(), nobody); err == nil || errors.Is(err, email.ErrNobody) {
+		t.Errorf("rows that lack a hundred records say that nobody has it: %v", err)
+	}
+}
+
+// A SERVER THAT CAN'T READ A RECORD ANSWERS NOTHING, for as long as it holds it. The record
+// of a newer version may be an email, a count or a deletion, so what these rows say of any
+// email may be wrong, and a decision made on them would be on the log for good.
+//
+// Mutation: ask with Set in Book.read, or decide without vouched.
+func TestAServerThatCannotReadARecordAnswersNothing(t *testing.T) {
+	t.Parallel()
+	n, _ := open(t)
+	id := n.accepted(t, 1)
+	body, err := json.Marshal(emaildomain.Change{Gone: []string{id.String()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := emaildomain.Encode(emaildomain.Record{Envelope: emaildomain.Envelope{Needs: []string{"Change.Later"},
+		OpID: "newer", Subject: emaildomain.BookSubject(), Op: emaildomain.OpChange, Writer: "node-newer"}, Mutation: body})
+	if err != nil {
+		t.Fatalf("encode a newer version's record: %v", err)
+	}
+	if _, _, err := n.log.Append(t.Context(), emaildomain.BookSubject().Wire(), "newer", nil, n.signer.Seal(payload)); err != nil {
+		t.Fatalf("append it: %v", err)
+	}
+	n.caughtUp(t)
+	calls := map[string]func() error{
+		"Look":     func() error { _, err := n.Look(t.Context(), arrival(t, 2)); return err },
+		"Take":     func() error { _, err := n.Take(t.Context(), arrival(t, 2)); return err },
+		"Returned": func() error { _, err := n.Returned(t.Context(), address(t, "engine.x@agents.example.com")); return err },
+		"Write":    func() error { _, err := n.Write(t.Context(), answer(id)); return err },
+		"Await":    func() error { _, err := n.Await(t.Context(), id); return err },
+		"Close":    func() error { return n.Close(t.Context(), id, false) },
+		"Due":      func() error { _, err := n.Due(t.Context(), email.Ripe{States: email.States, Most: 1}); return err },
+		"Claim":    func() error { _, err := n.Claim(t.Context(), id, "a"); return err },
+		"Ahead":    func() error { return n.Ahead(t.Context(), id, "a") },
+		"End":      func() error { return n.End(t.Context(), id, "a", email.Outcome{State: email.StateHanded}) },
+		"Body":     func() error { _, err := n.Body(t.Context(), id); return err },
+		"Original": func() error { _, err := n.Original(t.Context(), id); return err },
+		"List":     func() error { _, err := n.List(t.Context(), email.Filter{}); return err },
+		"Used":     func() error { _, err := n.Used(t.Context()); return err },
+		"Delete":   func() error { _, err := n.Delete(t.Context(), email.Filter{Agent: "maya"}); return err },
+	}
+	for name, call := range calls {
+		err := call()
+		var refused *statelog.Refused
+		if err == nil || errors.Is(err, email.ErrLost) || errors.Is(err, email.ErrNobody) ||
+			!errors.As(err, &refused) && !errors.Is(err, statelog.ErrUnavailable) {
+			t.Errorf("%s answered %v, want that this server can't say", name, err)
+		}
+	}
+	if got := len(n.payloads(t)); got != 2 {
+		t.Errorf("the log holds %d records, want the two from before", got)
+	}
+}

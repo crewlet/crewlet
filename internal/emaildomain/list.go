@@ -8,7 +8,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 const (
@@ -24,7 +23,7 @@ const (
 
 // List is the emails that f names, the newest first or the largest, [ListMost] at most.
 func (b *Book) List(ctx context.Context, f email.Filter) (messages []email.Message, err error) {
-	err = b.read(ctx, statelog.ReadStale, func(v *view, l book.Limits) error {
+	err = b.judge(ctx, func(v *view, l book.Limits) error {
 		rows, err := v.named(f, ListMost)
 		messages = make([]email.Message, len(rows))
 		for i, r := range rows {
@@ -38,11 +37,17 @@ func (b *Book) List(ctx context.Context, f email.Filter) (messages []email.Messa
 // Delete deletes the emails that f names and says how many went, a record for each
 // [deleteMost] of them. One that fails leaves those before it deleted, and what is left is
 // what the next call finds.
+//
+// ON ROWS THAT HOLD THE WHOLE LOG: whoever is told that an address was erased is told of
+// the email too that another server took a moment ago.
 func (b *Book) Delete(ctx context.Context, f email.Filter) (int, error) {
+	if err := b.catchUp(ctx); err != nil {
+		return 0, err
+	}
 	gone := 0
 	for {
 		var named, dropped int
-		if err := b.decide(ctx, "delete", nil, func(v book.View, l book.Limits) (book.Change, error) {
+		wrote, err := b.decide(ctx, "delete", nil, func(v book.View, l book.Limits) (book.Change, error) {
 			rows, err := v.(*view).named(f, deleteMost)
 			if err != nil {
 				return book.Change{}, err
@@ -50,11 +55,11 @@ func (b *Book) Delete(ctx context.Context, f email.Filter) (int, error) {
 			change, err := book.Delete(v, l, f, rows)
 			named, dropped = len(rows), len(change.Gone)
 			return change, err
-		}); err != nil {
+		})
+		if err != nil {
 			return gone, err
 		}
-		gone += dropped
-		if named < deleteMost {
+		if gone += dropped; !wrote || named < deleteMost {
 			return gone, nil
 		}
 	}
