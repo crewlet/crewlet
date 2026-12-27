@@ -1134,12 +1134,43 @@ func (r *retention) apply(ctx context.Context, stream *jetstream.DomainLog, doma
 	if !removes(decision, ends) {
 		return ends.First, nil
 	}
-	if err := stream.Purge(ctx, decision.To); err != nil {
-		return 0, fmt.Errorf("purge below %d: %w", decision.To, err)
+	held, err := r.heldSince(ctx, domain, generation, ends, shared)
+	if err != nil {
+		return 0, err
+	}
+	held.To = min(held.To, decision.To)
+	if !removes(held, ends) {
+		return ends.First, nil
+	}
+	if err = stream.Purge(ctx, held.To); err != nil {
+		return 0, fmt.Errorf("purge below %d: %w", held.To, err)
 	}
 	log.InfoContext(ctx, "retention_trimmed", "domain", domain.Name(),
-		"trim_to", decision.To, "was", ends.First, "generation", generation)
-	return decision.To, nil
+		"trim_to", held.To, "was", ends.First, "generation", generation)
+	return held.To, nil
+}
+
+// heldSince is what the holds alone permit once the floor is published. A HOLDER PUTS ITS HOLD AND THEN READS THE FLOOR,
+// so of the two one always sees the other: a hold put after this tick listed them is found here, and one put later than
+// that finds the floor ([stateLog.stillUsable]).
+func (r *retention) heldSince(ctx context.Context, domain statelog.Domain, generation uint32, ends statelog.LogEnds,
+	shared fleetInputs) (statelog.TrimDecision, error) {
+
+	holds, err := r.fleet.Holds(ctx)
+	if err != nil {
+		return statelog.TrimDecision{}, fmt.Errorf("read the trim holds again before the purge: %w", err)
+	}
+	silent := map[string]time.Duration{}
+	for _, was := range shared.holds {
+		for _, now := range holds {
+			if now.Owner == was.Owner && now.Revision == was.Revision {
+				silent[was.Owner] = shared.silent[was.Owner] // one renewed since is no crashed holder's
+			}
+		}
+	}
+	return statelog.TrimInputs{Generation: generation, HoldsReadable: true, HoldStale: statelog.TrimHoldStale,
+		EachOwn: !domain.ClaimsIdentity(), LogEnd: ends.Last,
+		Holds: holdsFor(holds, silent, domain.Stream().Name)}.Held(), nil
 }
 
 // nextFloor is the [coord.TrimFloor.Floor] a tick publishes, and the generation it

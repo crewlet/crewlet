@@ -1705,6 +1705,59 @@ func TestAHoldPinsTheTrimWhateverTheDutysClockReads(t *testing.T) {
 	}
 }
 
+// A HOLD PUT WHILE A TICK DECIDES STILL PINS: the holds are listed again once the floor is published, and the purge goes
+// no further than those allow. One that a crashed holder left stays read past.
+func TestAHoldPutWhileATrimDecidesStillPins(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		holdAt uint64 // zero for none
+		listed bool   // the tick's own listing had it, past the bound
+		first  uint64 // where the log begins afterwards
+	}{
+		"none":                {first: 4},
+		"put since":           {holdAt: 1, first: 1},
+		"put since, midway":   {holdAt: 2, first: 2},
+		"a crashed holder's":  {holdAt: 1, listed: true, first: 4},
+		"one past the trim's": {holdAt: 9, first: 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			e, _ := aRunningNode(t)
+			r := quietRetention(t, e)
+			running := e.core.Load().log.Domain(worklet.Domain{}.Name())
+			for range 4 {
+				waitingTask(t, e, worklet.StatusInProgress)
+			}
+			stats, err := running.log.Stats(ctx)
+			if err != nil || stats.FirstSeq != 1 || stats.LastSeq < 5 {
+				t.Fatalf("the log holds %d to %d (%v), want at least five records", stats.FirstSeq, stats.LastSeq, err)
+			}
+			stream, generation := running.spec.Name, running.runner.Committed().Generation
+			var shared fleetInputs
+			if c.holdAt > 0 {
+				if err = r.fleet.PutHold(ctx, coord.TrimHold{Owner: "node-holder/join", Reason: "a join",
+					Streams: map[string]coord.Position{stream: {Stream: stream, Generation: generation, Seq: c.holdAt}}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.listed {
+				if shared.holds, err = r.fleet.Holds(ctx); err != nil {
+					t.Fatal(err)
+				}
+				shared.silent = map[string]time.Duration{"node-holder/join": statelog.TrimHoldStale + time.Second}
+			}
+			first, err := r.apply(ctx, running.log, running.domain, generation, statelog.TrimDecision{To: 4},
+				statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, stats.CreatedAt, trimEdge{}, shared)
+			after, statErr := running.log.Stats(ctx)
+			if err != nil || statErr != nil || first != c.first || after.FirstSeq != c.first {
+				t.Fatalf("it answers that the log begins at %d (%v) and it begins at %d (%v), want %d",
+					first, err, after.FirstSeq, statErr, c.first)
+			}
+		})
+	}
+}
+
 // A HOLD NOBODY RENEWS IS IGNORED ONCE THE DUTY WATCHED IT PAST THE BOUND: one
 // write listed at two ticks more than the bound apart, on the duty's own
 // watch, is a crashed holder, and pinning on it would stop the trim for good.

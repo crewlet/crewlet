@@ -382,6 +382,9 @@ func (in TrimInputs) countedUnknown(unknown string) string {
 	return why + ", so " + unknown
 }
 
+// Held is what the holds alone permit removing, as [Trim] decides over every term.
+func (in TrimInputs) Held() TrimDecision { return Trim([]Term{in.minHold()}) }
+
 // minHold is the lowest live pin. A hold watched unrenewed past HoldStale is
 // read past, and the detail names it, as the one sign of a crashed holder.
 func (in TrimInputs) minHold() Term {

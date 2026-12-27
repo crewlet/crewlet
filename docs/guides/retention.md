@@ -155,7 +155,8 @@ position an earlier run left stands for it, or nothing if it never ran. A node
 the whole transfer (the trim reads past a pin it has watched go a minute
 unrenewed, at its second look at it), and kept after the install until its
 published position counts that tail. A backup's pin is renewed the same way
-while the copy runs.
+while the copy runs. The trim lists the pins again once it has published its
+floor, right before it removes anything, so one put while it decided still holds.
 
 **The estate's logs are trimmed by one node**: the holder of the trim duty,
 `worker:retention`. Only a data node may claim it, since the trim reads the
