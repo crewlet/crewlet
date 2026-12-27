@@ -232,6 +232,9 @@ func worst(t testing.TB, length int) map[string]func() []byte {
 		"a zip of nothing but beginnings": func() []byte {
 			return withFile("a.zip", bytes.Repeat([]byte("PK\x03\x04"), length*2/3/4))
 		},
+		"zips in a zip, of nothing but beginnings": func() []byte {
+			return withFile("a.zip", bomb(t, min(9_000, length/2_000), "%d.zip", strings.Repeat("PK\x03\x04", 10_008), 1))
+		},
 		"a zip bomb": func() []byte {
 			return withFile("a.zip", bomb(t, length/2_900, "%d.html", "<html>", 1<<20))
 		},

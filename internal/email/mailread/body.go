@@ -272,12 +272,7 @@ func (r *reader) file(p *part, in int, shown bool) {
 			names = append(names, name)
 		}
 	}
-	f := File{Stated: r.name(p.kind, maxName), In: in}
-	for i, name := range names { // the one that says the worst of it
-		if i == 0 || rank(byEnding(ending(name))) > rank(byEnding(ending(f.Name))) {
-			f.Name = shortName(name)
-		}
-	}
+	f := File{Name: shortName(worstOf(names)), Stated: r.name(p.kind, maxName), In: in}
 	number := len(r.files) + 1
 	if p.inner != nil {
 		f.Kind, f.Size = KindMessage, p.size

@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"hash/crc32"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 
@@ -84,6 +86,24 @@ func TestWhatAFileIs(t *testing.T) {
 			mailread.File{Kind: mailread.KindScript, Shown: "text/html"},
 		},
 		{"a page with a page in an address", "a.html", `<iframe src="data:text&sol;html,x">`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
+		{"a page with an event whose value stands far behind it", "a.html", `<img src=x onerror` + strings.Repeat(" ", 40) + `="x()">`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
+		{"a page with a drawing in a frame", "a.html", `<iframe src="data:image/svg+xml;base64,PHN2Zz4=">`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
+		{"a page with a drawing as an object", "a.html", `<object data="data: image/svg+xml,x">`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
+		{"a page with a drawing as a picture", "a.html", `<img src="data:image/svg+xml;base64,PHN2Zz4="> data: the xml, data/xml`, mailread.File{Kind: mailread.KindDocument, Shown: "text/html"}},
+		{"a page with XML in an address", "a.html", `<embed src="data:text/xml;base64,PHg+">`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
+		{
+			"a page in a page in a page", "a.html", `<iframe srcdoc="<iframe srcdoc='&amp;lt;script&amp;gt;'>">`,
+			mailread.File{Kind: mailread.KindScript, Shown: "text/html"},
+		},
+		{
+			"pages deeper in one another than anybody writes", "a.html", `<iframe srcdoc="&` + strings.Repeat("amp;", 9) + `lt;">`,
+			mailread.File{Kind: mailread.KindScript, Shown: "text/html"},
+		},
+		{
+			"a page in a page, and addresses with several parts", "a.html", `<iframe srcdoc="&lt;p>x"></iframe><a href="?a=1&amp;b=2&c=3">`,
+			mailread.File{Kind: mailread.KindDocument, Shown: "text/html"},
+		},
+		{"a page in UTF-16 that does not say so, with a script", "a.html", "<\x00s\x00c\x00r\x00i\x00p\x00t\x00>\x00", mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{"a page with signs that begin nothing", "a.html", `<p>&#; &#x; &#xz; &lt;b> &amp; on = javascript`, mailread.File{Kind: mailread.KindDocument, Shown: "text/html"}},
 		{"a page with an event that is new", "a.html", `<p onsomethingnew='x()'>`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{"a drawing that declares a script", "a.svg", `<!DOCTYPE svg [<!ENTITY x "&#60;script>x&#60;/script>">]><svg>&x;</svg>`, mailread.File{Kind: mailread.KindScript, Shown: "image/svg+xml"}},
@@ -93,6 +113,19 @@ func TestWhatAFileIs(t *testing.T) {
 		{"a drawing by its content", "a.xml", "<?xml?><svg onload=x>", mailread.File{Kind: mailread.KindScript, Shown: "image/svg+xml"}},
 		{"a page in XML", "a.xml", `<?xml?><h:html xmlns:h="http://www.w3.org/1999/xhtml"><h:script>`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{"other XML", "a.xml", `<?xml?><note onload="x"/>`, mailread.File{Kind: mailread.KindText, Shown: "text/plain"}},
+		{
+			"a drawing far behind the beginning", "a.xml", `<?xml?><!-- ` + strings.Repeat("x", 2_000) + ` --><svg xmlns="http://www.w3.org/2000/svg" onload="x">`,
+			mailread.File{Kind: mailread.KindScript, Shown: "text/xml"},
+		},
+		{
+			"an element of a page alone", "a.xml", `<x xmlns="http://www.w3.org/1999/&#120;html"><script>`,
+			mailread.File{Kind: mailread.KindScript, Shown: "text/xml"},
+		},
+		{
+			"XML that declares how it names its elements", "a.xml", `<!DOCTYPE x [<!ENTITY a "http://www.w3.org/"><!ENTITY b "1999/xhtml">]><x xmlns="&a;&b;"><script>`,
+			mailread.File{Kind: mailread.KindScript, Shown: "text/xml"},
+		},
+		{"XML that names a drawing without a script", "a.xml", `<?xml?><office xmlns:svg="http://www.w3.org/2000/svg"/>`, mailread.File{Kind: mailread.KindText, Shown: "text/plain"}},
 		{"a PDF", "a.pdf", "%PDF-1.7\n%%EOF", mailread.File{Kind: mailread.KindDocument, Shown: "application/pdf"}},
 		{"a PDF behind other bytes", "a.txt", "x\r\n%PDF-1.7", mailread.File{Kind: mailread.KindDocument, Shown: "application/pdf"}},
 		{"a locked PDF", "a.pdf", "%PDF-1.7\ntrailer<</Encrypt 1 0 R>>", mailread.File{Kind: mailread.KindLockedDocument, Shown: "application/pdf"}},
@@ -122,9 +155,26 @@ func TestWhatAFileIs(t *testing.T) {
 			"an installer", "a.txt", oleOf("x") + "\x84\x10\x0c\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00\x46",
 			mailread.File{Kind: mailread.KindProgram, Shown: "application/x-msi"},
 		},
+		{
+			"an old letter with macros whose name is written small", "a.doc", oleOf("worddocument", "_vba_project"),
+			mailread.File{Kind: mailread.KindMacros, Shown: "application/msword"},
+		},
+		{
+			"a message in its signature", "smime.p7m", "\x30\x80\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x02\xa0\x80\x30\x80\x02\x01\x01\x31\x00\x30\x80\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x01\xa0\x80\x24\x80",
+			mailread.File{Kind: mailread.KindMessage, Shown: "application/pkcs7-mime", Closed: true},
+		},
+		{
+			"a signature beside a message", "smime.p7s", "\x30\x80\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x02\xa0\x80\x30\x80\x02\x01\x01\x31\x00\x30\x0b\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x01\xa0\x82",
+			mailread.File{Kind: mailread.KindUnknown, Shown: "application/pkcs7-signature"},
+		},
 		{"Outlook's own archive", "winmail.dat", "\x78\x9f\x3e\x22\x00", mailread.File{Kind: mailread.KindArchive, Shown: "application/ms-tnef", Closed: true}},
 		{"an archive that is no zip", "a.rar", "Rar!\x1a\x07\x01\x00", mailread.File{Kind: mailread.KindArchive, Shown: "application/vnd.rar", Closed: true}},
 		{"a disk", "a.iso", "\x00\x00", mailread.File{Kind: mailread.KindArchive, Closed: true}},
+		{
+			"a disk that begins with a text", "a.txt", strings.Repeat("hello ", 0x8001/6) + "hel" + "CD001",
+			mailread.File{Kind: mailread.KindArchive, Shown: "application/x-iso9660-image", Closed: true},
+		},
+		{"an archive that begins with a text", "a.rar", strings.Repeat("hello ", 1_000) + "Rar!\x1a\x07", mailread.File{Kind: mailread.KindArchive, Shown: "text/plain", Closed: true}},
 		{"a sound", "a.mp3", "ID3\x03\x00", mailread.File{Kind: mailread.KindUnknown, Shown: "audio/mpeg"}},
 		{"bytes that say nothing", "a", "\x00\x01\x02", mailread.File{Kind: mailread.KindUnknown}},
 
@@ -228,6 +278,120 @@ func TestWhatAFileIs(t *testing.T) {
 	}
 }
 
+// TestEveryBeginningIsKnown holds each type that is told by its first bytes, by a real
+// beginning of such a file. A file has no name here that says anything.
+func TestEveryBeginningIsKnown(t *testing.T) {
+	t.Parallel()
+	at := func(place int, bytes string) string { return strings.Repeat("\x00", place) + bytes }
+	for _, c := range []struct {
+		data, shown string
+		kind        mailread.Kind
+		closed      bool
+	}{
+		{"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR", "image/png", mailread.KindPicture, false},
+		{"\xff\xd8\xff\xe0\x00\x10JFIF", "image/jpeg", mailread.KindPicture, false},
+		{"GIF89a\x01\x00\x01\x00", "image/gif", mailread.KindPicture, false},
+		{"RIFF\x24\x00\x00\x00WEBPVP8 ", "image/webp", mailread.KindPicture, false},
+		{"II*\x00\x08\x00\x00\x00", "image/tiff", mailread.KindPicture, false},
+		{"MM\x00*\x00\x00\x00\x08", "image/tiff", mailread.KindPicture, false},
+		{"\x00\x00\x01\x00\x01\x00", "image/vnd.microsoft.icon", mailread.KindPicture, false},
+		{"BM\x36\x00\x00\x00", "image/bmp", mailread.KindPicture, false},
+		{"8BPS\x00\x01", "image/vnd.adobe.photoshop", mailread.KindPicture, false},
+		{"\xd7\xcd\xc6\x9a\x00\x00", "image/wmf", mailread.KindPicture, false},
+		{"\x01\x00\x00\x00" + at(36, " EMF"), "image/emf", mailread.KindPicture, false},
+		{"\x00\x00\x00\x18ftypheic", "image/heic", mailread.KindPicture, false},
+		{"\x00\x00\x00\x18ftypmif1", "image/heif", mailread.KindPicture, false},
+		{"\x00\x00\x00\x18ftypavif", "image/avif", mailread.KindPicture, false},
+		{"MZ\x90\x00\x03", "application/vnd.microsoft.portable-executable", mailread.KindProgram, false},
+		{"\x7fELF\x02\x01", "application/x-elf", mailread.KindProgram, false},
+		{"\xfe\xed\xfa\xce\x00", "application/x-mach-binary", mailread.KindProgram, false},
+		{"\xfe\xed\xfa\xcf\x01", "application/x-mach-binary", mailread.KindProgram, false},
+		{"\xce\xfa\xed\xfe\x07", "application/x-mach-binary", mailread.KindProgram, false},
+		{"\xcf\xfa\xed\xfe\x07", "application/x-mach-binary", mailread.KindProgram, false},
+		{"\xca\xfe\xba\xbe\x00\x00\x00\x34", "application/java-vm", mailread.KindProgram, false},
+		{"dex\n035\x00", "application/vnd.android.dex", mailread.KindProgram, false},
+		{"\x00asm\x01\x00\x00\x00", "application/wasm", mailread.KindProgram, false},
+		{"L\x00\x00\x00\x01\x14\x02\x00\x00\x00", "application/x-ms-shortcut", mailread.KindProgram, false},
+		{"ITSF\x03\x00\x00\x00", "application/vnd.ms-htmlhelp", mailread.KindProgram, false},
+		{"!<arch>\ndebian-binary   \x00", "application/x-archive", mailread.KindProgram, false},
+		{"\xed\xab\xee\xdb\x03\x00", "application/x-rpm", mailread.KindProgram, false},
+		{"xar!\x00\x1c", "application/x-xar", mailread.KindProgram, false},
+		{"\x1f\x8b\x08\x00", "application/gzip", mailread.KindArchive, true},
+		{"BZh91AY&SY\x00", "application/x-bzip2", mailread.KindArchive, true},
+		{"\xfd7zXZ\x00\x00", "application/x-xz", mailread.KindArchive, true},
+		{"\x28\xb5\x2f\xfd\x04", "application/zstd", mailread.KindArchive, true},
+		{"7z\xbc\xaf\x27\x1c\x00", "application/x-7z-compressed", mailread.KindArchive, true},
+		{"Rar!\x1a\x07\x00", "application/vnd.rar", mailread.KindArchive, true},
+		{"MSCF\x00\x00\x00\x00", "application/vnd.ms-cab-compressed", mailread.KindArchive, true},
+		{at(257, "ustar\x0000"), "application/x-tar", mailread.KindArchive, true},
+		{"\x21\x00-lh5-\x00", "application/x-lzh-compressed", mailread.KindArchive, true},
+		{"\x60\xea\x28\x00", "application/x-arj", mailread.KindArchive, true},
+		{"\x00\x00\x00\x00\x00\x00\x00**ACE**", "application/x-ace-compressed", mailread.KindArchive, true},
+		{at(0x8001, "CD001\x01"), "application/x-iso9660-image", mailread.KindArchive, true},
+		{"vhdxfile\x00", "application/x-vhdx", mailread.KindArchive, true},
+		{"\x78\x9f\x3e\x22\x01\x00", "application/ms-tnef", mailread.KindArchive, true},
+		{"\xe4\x52\x5c\x7b\x8c\xd8\xa7\x4d\xae\xb1\x53\x78\xd0\x29\x96\xd3" + at(32, "\x2a"), "application/msonenote", mailread.KindDocument, true},
+		{"\x00\x01\x00\x00Standard Jet DB\x00", "application/vnd.ms-access", mailread.KindMacros, false},
+		{"\x00\x01\x00\x00Standard ACE DB\x00", "application/vnd.ms-access", mailread.KindMacros, false},
+		{"SQLite format 3\x00\x10", "application/vnd.sqlite3", mailread.KindUnknown, false},
+		{"ID3\x03\x00", "audio/mpeg", mailread.KindUnknown, false},
+		{"\xff\xfb\x90\x00", "audio/mpeg", mailread.KindUnknown, false},
+		{"#!AMR\n\x00", "audio/amr", mailread.KindUnknown, false},
+		{"OggS\x00\x02", "audio/ogg", mailread.KindUnknown, false},
+		{"fLaC\x00\x00", "audio/flac", mailread.KindUnknown, false},
+		{"RIFF\x24\x00\x00\x00WAVEfmt ", "audio/wav", mailread.KindUnknown, false},
+		{"RIFF\x24\x00\x00\x00AVI LIST", "video/x-msvideo", mailread.KindUnknown, false},
+		{"\x00\x00\x00\x18ftypisom", "video/mp4", mailread.KindUnknown, false},
+		{"\x1a\x45\xdf\xa3\x01\x00", "video/webm", mailread.KindUnknown, false},
+		{"\x30\x80\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x03\xa0\x80", "application/pkcs7-mime", mailread.KindLockedDocument, false},
+		{"-----BEGIN PGP MESSAGE-----\r\n\r\nhQEM", "application/pgp-encrypted", mailread.KindLockedDocument, false},
+		{`{\rtf1\ansi hello}`, "application/rtf", mailread.KindDocument, false},
+		{"%!PS-Adobe-3.0\n", "application/postscript", mailread.KindDocument, false},
+		{"MIME-Version: 1.0\r\n\r\nQWN0aXZlTWltZQAAAfAEAAAA", "text/plain", mailread.KindMacros, false},
+	} {
+		f, _ := readFile(t, "a", c.data)
+		if f.Shown != c.shown || f.Kind != c.kind || f.Closed != c.closed {
+			t.Errorf("%q is %+v, and not a file of the type %s and the kind %s", c.data[:min(len(c.data), 20)], f, c.shown, c.kind)
+		}
+	}
+}
+
+// The file name endings that Gmail and Outlook refuse, as they published them on 27 December
+// 2026 (support.google.com/mail/answer/6590, and "Blocked attachments in Outlook" of
+// support.microsoft.com).
+const (
+	refusedByGmail = "ade adp apk appx appxbundle bat cab chm cmd com cpl diagcab diagcfg diagpkg dll dmg ex ex_ exe hta img ins " +
+		"iso isp jar jnlp js jse lib lnk mde mjs msc msi msix msixbundle msp mst nsh pif ps1 scr sct shb sys vb vbe vbs vhd vxd " +
+		"wsc wsf wsh xll"
+	refusedByOutlook = "ade adp apk app appcontent-ms application appref-ms appx asp aspx asx bas bat bgi cab cdxml cer chm cmd cnt " +
+		"com cpl crt csh der diagcab exe fxp gadget grp hlp hpj hta htc img inf ins iso isp its jar jnlp js jse ksh library-ms " +
+		"lnk mad maf mag mam maq mar mas mat mau mav maw mcf mda mdb mde mdt mdw mdz msc mht mhtml msh msh1 msh2 mshxml msh1xml " +
+		"msh2xml msi msp mst msu ops osd pcd pif pl plg prf prg printerexport ps1 ps1xml ps2 ps2xml psc1 psc2 psd1 psdm1 pssc pst " +
+		"py pyc pyo pyw pyz pyzw reg scf scr sct search-ms settingcontent-ms shb shs theme tmp udl url vb vbe vbp vbs vhd vhdx " +
+		"vsmacros vsw webpnp website ws wsb wsc wsf wsh xbap xll xnk"
+)
+
+// TestWhatOthersRefuseIsKnownByItsName holds that a file is a program, a script or one with
+// macros where its name has an ending that another service refuses, and that each one passed
+// over is so on purpose.
+func TestWhatOthersRefuseIsKnownByItsName(t *testing.T) {
+	t.Parallel()
+	const starting = "app appcontent-ms desktop command run so dylib deb rpm pkg webloc applescript scpt bash zsh sh msix appimage class"
+	passed := strings.Fields("asp aspx asx cer crt der mht mhtml pst tmp")
+	for _, end := range strings.Fields(refusedByGmail + " " + refusedByOutlook + " " + starting) {
+		f, _ := readFile(t, "a."+end, "\x00\x01\x02")
+		switch {
+		case slices.Contains(passed, end):
+			if f.Kind == mailread.KindProgram || f.Kind == mailread.KindScript || f.Kind == mailread.KindMacros {
+				t.Errorf("%s is said to be passed over, and is %s", end, f.Kind)
+			}
+		case f.Kind == mailread.KindArchive && f.Closed: // which is judged by what is in it, and nothing can be read of this
+		case f.Kind != mailread.KindProgram && f.Kind != mailread.KindScript && f.Kind != mailread.KindMacros:
+			t.Errorf("a.%s is %s", end, f.Kind)
+		}
+	}
+}
+
 // TestAZipWithAPasswordSaysWhatItHides holds that the names in a locked zip still count.
 func TestAZipWithAPasswordSaysWhatItHides(t *testing.T) {
 	t.Parallel()
@@ -271,6 +435,39 @@ func TestAZipIsJudgedByBothItsLists(t *testing.T) {
 			f, _ := readFile(t, "a.zip", string(data))
 			if f.Kind != mailread.KindProgram || f.Holds != evil || f.Closed != (method == 99) {
 				t.Errorf("%s, by the method %d, it is %+v", name, method, f)
+			}
+		}
+	}
+}
+
+// TestAFileInAZipIsJudgedByEachOfItsNames holds that a file counts by the worst name that a
+// program may give it: the one up to a NUL, and the one in UTF-8 that stands beside the first.
+func TestAFileInAZipIsJudgedByEachOfItsNames(t *testing.T) {
+	t.Parallel()
+	const name = "invoice.txt"
+	unicode := binary.LittleEndian.AppendUint32([]byte{1}, crc32.ChecksumIEEE([]byte(name)))
+	unicode = append(unicode, "invoice.js"...)
+	field := binary.LittleEndian.AppendUint16([]byte{0x01, 0x00, 0x02, 0x00, 'x', 'y', 0x75, 0x70}, uint16(len(unicode)))
+	field = append(field, unicode...)
+	for what, h := range map[string]zip.FileHeader{
+		"a name with a NUL":            {Name: "invoice.js\x00.txt"},
+		"a name in UTF-8 beside it":    {Name: name, Extra: field},
+		"a folder that is a file, too": {Name: "invoice/", Extra: field},
+	} {
+		var b bytes.Buffer
+		z := zip.NewWriter(&b)
+		if _, err := z.CreateRaw(&h); err != nil {
+			t.Fatal(err)
+		}
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
+		// In both lists, in the one before the files alone, and in the directory alone.
+		data := b.Bytes()
+		for _, half := range [][]byte{data, bytes.Replace(data, []byte("PK\x01\x02"), []byte("PK\x01\x03"), 1), bytes.Replace(data, []byte("PK\x03\x04"), []byte("PK\x03\x05"), 1)} {
+			f, _ := readFile(t, "a.zip", string(append([]byte("PK\x05\x06"), half...)))
+			if f.Kind != mailread.KindScript || f.Holds != "invoice.js" {
+				t.Errorf("a zip with %s is %+v", what, f)
 			}
 		}
 	}
@@ -336,7 +533,16 @@ func TestTheCopyHasTheTextOfFiles(t *testing.T) {
 func TestTheTypeThatIsStatedCounts(t *testing.T) {
 	t.Parallel()
 	for stated, want := range map[string]mailread.Kind{
-		"application/x-msdownload": mailread.KindProgram, "Text/JavaScript; charset=utf-8": mailread.KindScript, "text/csv": mailread.KindText,
+		"application/java-archive": mailread.KindProgram, "application/vnd.android.package-archive": mailread.KindProgram,
+		"application/vnd.debian.binary-package": mailread.KindProgram, "application/vnd.microsoft.portable-executable": mailread.KindProgram,
+		"application/x-dosexec": mailread.KindProgram, "application/x-ms-installer": mailread.KindProgram,
+		"application/x-ms-shortcut": mailread.KindProgram, "application/x-msdos-program": mailread.KindProgram,
+		"application/x-msdownload": mailread.KindProgram, "application/x-msi": mailread.KindProgram,
+		"application/hta": mailread.KindScript, "application/javascript": mailread.KindScript, "application/x-bat": mailread.KindScript,
+		"application/x-javascript": mailread.KindScript, "application/x-powershell": mailread.KindScript, "application/x-sh": mailread.KindScript,
+		"application/x-shellscript": mailread.KindScript, "Text/JavaScript; charset=utf-8": mailread.KindScript, "text/vbscript": mailread.KindScript,
+		"text/x-python": mailread.KindScript, "text/x-shellscript": mailread.KindScript,
+		"image/svg+xml": mailread.KindPicture, "application/xhtml+xml": mailread.KindDocument, "text/csv": mailread.KindText,
 	} {
 		m := mailread.Read([]byte("Content-Type: " + stated + "\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\na=20=20 \t\r\nb"))
 		if len(m.Files) != 1 || m.Files[0].Kind != want || m.Files[0].Size != len("a  \r\nb") {
@@ -400,6 +606,8 @@ func TestTheNameOfAFileIsTheWorstItHas(t *testing.T) {
 		},
 		{"one in words of a header", "Content-Type: image/x; name=\"=?utf-8?q?gr=C3=BCn.txt?=\"", "gr\u00fcn.txt", mailread.KindText},
 		{"one with its set", "Content-Disposition: attachment; filename*=iso-8859-1'de'gr%FCn.txt", "gr\u00fcn.txt", mailread.KindText},
+		{"one that ends for some programs at a NUL", "Content-Disposition: attachment; filename*=utf-8''a.js%00.txt", "a.js", mailread.KindScript},
+		{"the same in words of a header", "Content-Type: image/x; name=\"=?utf-8?q?a.js=00.txt?=\"", "a.js", mailread.KindScript},
 		{
 			"one in pieces, out of order", "Content-Disposition: attachment; filename*1=\"b.t\"; filename*0*=utf-8''%61; filename*2=xt",
 			"ab.txt", mailread.KindText,
@@ -462,6 +670,38 @@ func TestNestedMessages(t *testing.T) {
 				t.Errorf("has the header %+v", m.Header)
 			}
 		})
+	}
+}
+
+// TestAMessageThatIsRunIsNone holds that what says it is a message, and is named as something
+// that a computer runs, is judged by that name: header lines can be the first of a script.
+func TestAMessageThatIsRunIsNone(t *testing.T) {
+	t.Parallel()
+	const script = "a: WScript.Echo(1)\r\n\r\nWScript.Echo(2)"
+	for name, part := range map[string]string{
+		"as it is":           "Content-Type: message/rfc822; name=a.js\r\n\r\n" + script,
+		"encoded":            "Content-Type: message/rfc822; name=a.js\r\nContent-Transfer-Encoding: base64\r\n\r\n" + encoded([]byte(script)),
+		"with half of CRLF":  "Content-Type: message/rfc822; name=a.js\r\nContent-Transfer-Encoding: base64\r\n\r\n" + encoded([]byte(script+"\rx")),
+		"as a file with eml": "Content-Type: a/b; name=a.eml\r\nContent-Disposition: attachment; filename=a.js\r\nContent-Transfer-Encoding: base64\r\n\r\n" + encoded([]byte(script)),
+	} {
+		m := mailread.Read([]byte("Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n" + part + "\r\n--b--\r\n"))
+		if len(m.Files) != 1 || m.Files[0].Kind != mailread.KindScript || m.Files[0].Name != "a.js" || m.Validate() != nil {
+			t.Errorf("%s it is %+v: %v", name, m.Files, m.Validate())
+		}
+	}
+}
+
+// TestAnEmptyMessageHasNoSize holds that a message without a line, in another one, has no
+// bytes, and not less than none.
+func TestAnEmptyMessageHasNoSize(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"mixed; boundary=b\r\n\r\n--b\r\nContent-Type: message/rfc822\r\n", "digest; boundary=b\r\n\r\n--b\r\n"} {
+		for _, line := range []string{"", "\r\n"} {
+			m := mailread.Read([]byte("Content-Type: multipart/" + kind + line + "--b--\r\n"))
+			if err := m.Validate(); err != nil || len(m.Files) != 1 || m.Files[0].Size != 0 {
+				t.Errorf("%q is %+v: %v", kind+line, m.Files, err)
+			}
+		}
 	}
 }
 

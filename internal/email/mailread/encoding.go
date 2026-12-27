@@ -82,6 +82,15 @@ func (ps params) pieces(name string) bool {
 	return slices.ContainsFunc(ps, func(p param) bool { return strings.HasPrefix(p.name, name+"*") })
 }
 
+// readings are the names that programs may make of one: all of it, or what stands before a
+// NUL in it.
+func readings(name string) []string {
+	if before, _, ok := strings.Cut(name, "\x00"); ok {
+		return []string{name, before}
+	}
+	return []string{name}
+}
+
 // names is each way that a file's name is given behind name, decoded. Two programs may
 // go by two of them, so none is passed over.
 func (ps params) names(name string) (names []string) {
@@ -119,10 +128,10 @@ func (ps params) names(name string) (names []string) {
 		whole = append(whole, value...)
 	}
 	if len(whole) > 0 {
-		names = append(names, mailtext.Decode(set, whole))
+		names = append(names, readings(mailtext.Decode(set, whole))...)
 	}
 	for _, value := range ps.all(name) {
-		names = append(names, mailtext.Words(value))
+		names = append(names, readings(mailtext.Decoded(value))...)
 	}
 	return names
 }

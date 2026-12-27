@@ -33,6 +33,10 @@ func (p *part) multipart() bool { return strings.HasPrefix(p.kind, "multipart/")
 // isMessage is whether the part says that it is a message.
 func (p *part) isMessage() bool { return p.kind == "message/rfc822" || p.kind == "message/global" }
 
+// starts is whether a computer goes by the name of the part to run it, whatever it is said to
+// be: the header lines of a message can be the first lines of a script.
+func (p *part) starts() bool { return byEnding(ending(worstOf(p.names))) != "" }
+
 // stream is a run of lines with parts in it: a message, or one that was sent encoded in
 // another. It is read once from its beginning to its end, whatever stands in it.
 type stream struct {
@@ -85,12 +89,12 @@ func (s *stream) part(levels int, kind string) (p *part, level int, last bool) {
 	switch from := s.at; {
 	case p.multipart():
 		level, last = s.multipart(p, levels)
-	case p.isMessage() && !p.encoded():
+	case p.isMessage() && !p.encoded() && !p.starts():
 		p.inner, level, last = s.part(levels+1, "text/plain")
-		p.size = s.end - from
+		p.size = max(0, s.end-from) // the line end before its end is also the one behind its beginning
 	default:
 		p.raw, level, last = s.next()
-		if p.isMessage() || isNamed(p.names, "eml") {
+		if (p.isMessage() || isNamed(p.names, "eml")) && !p.starts() {
 			s.r.unpackMessage(p, levels)
 		}
 	}
@@ -227,7 +231,9 @@ func (r *reader) unpackMessage(p *part, levels int) {
 		r.fail(BrokenTooLong)
 		return
 	}
-	text = bytes.ReplaceAll(bytes.ReplaceAll(text, crlf, crlf[1:]), crlf[1:], crlf)
+	if bytes.Count(text, crlf[1:]) != bytes.Count(text, crlf) {
+		text = bytes.ReplaceAll(bytes.ReplaceAll(text, crlf, crlf[1:]), crlf[1:], crlf)
+	}
 	if h, _, err := mailtext.ReadHeader(text); err != nil || len(h) == 0 {
 		return
 	}
