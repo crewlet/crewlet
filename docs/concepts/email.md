@@ -57,7 +57,12 @@ The checks never turn away an email to `postmaster` or `abuse`, nor does the las
 
 An automatic reply wakes no agent. Neither does the notice of a mail server that an agent's email did not arrive. Such a notice needs no proof, since each email an agent sends has a return address of its own that nobody can guess.
 
-One mail server takes 200 connections at once, 10 of them from one network (256 addresses of IPv4, a /64 of IPv6), and 30 new ones a minute from it. It checks 12 emails at once, two of one network. A writer no agent has answered yet never gets the last free place.
+One mail server takes 200 connections at once. A network (256 addresses of IPv4, a /64 of IPv6) has at most 10 of them, and opens 30 at once and then one every two seconds. A /48 of IPv6, which one customer can have whole, counts as two networks.
+
+The server checks 12 emails at once, two of one network. A writer no agent has answered yet never gets the last free place. Until it is proven who wrote, the network stands for the writer:
+
+- Four places are kept for networks from which one of your people or systems, or a writer an agent has answered, has written since the server started.
+- A network whose emails hold a place and get no further, as where their DNS server is silent, has one for ten seconds in a minute.
 
 What is only odd turns nobody away. The checks are told of it: hidden text, a link that opens another site than it names, a domain that looks like yours, a mail server without a proper name.
 

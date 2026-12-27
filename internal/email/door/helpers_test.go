@@ -482,13 +482,11 @@ func fill(c *crowd, client netip.Addr) {
 	}
 }
 
-// fillBut has other networks than the client's take all but so many places.
+// fillBut has known networks, none of them the client's, take all but so many places.
 func fillBut(c *crowd, client netip.Addr, free int) {
-	for i := byte(0); ; i++ {
-		if c.most-c.holds() <= free {
-			return
-		}
+	for i := byte(0); c.most-c.holds() > free; i++ {
 		if other := networkOf(netip.AddrFrom4([4]byte{94, 1, i, 1})); other != networkOf(client) {
+			c.know(other)
 			c.enter(other)
 		}
 	}

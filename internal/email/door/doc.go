@@ -28,9 +28,10 @@
 //
 //  5. address: does it stand for somebody here? The fifth that does not ends the talk.
 //  6. alone: is it held to the same rules as the recipient before it (see below)?
-//  7. models: can both be asked?
-//  8. places: is one free at the check?
-//  9. room: can the book be read, and does it have room for an email, whoever writes it?
+//  7. places: is one free at the check?
+//  8. models: can both be asked?
+//  9. room: can the book be read, and does it have room for an email, whoever writes it? The
+//     answer to these two holds for ten seconds for all who name the same recipient.
 //
 // Behind the last byte, from which the clock runs:
 //
@@ -103,4 +104,9 @@
 // writer has, who is shut out. Here is only what one server can hold itself, in memory: its
 // connections, and its places at the check. They are counted by network, since whoever has
 // one address of a block has them all.
+//
+// UNTIL AN EMAIL IS PROVEN ITS NETWORK STANDS FOR WHOEVER WROTE IT. So a few places are kept for
+// the networks from which somebody known has written since this server began. And a network
+// pays for the time in which its emails held a place and no model was asked: a stranger
+// chooses the DNS servers that a proof waits for, and none of those emails counts in the book.
 package door

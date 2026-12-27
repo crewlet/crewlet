@@ -50,8 +50,8 @@ var steps = []step{
 	{"still open", func(w *world, _ *Door, _ *visit) { nowIs(w, nil, errOff) }, Closed, "now"},
 	{"address", func(_ *world, _ *Door, v *visit) { v.to = []string{"nobody@" + domain} }, NoSuchAddress, "target"},
 	{"alone", func(*world, *Door, *visit) {}, Alone, "target"},
+	{"places", func(_ *world, d *Door, v *visit) { fill(d.places, v.client) }, LaterPlace, "target"},
 	{"models", func(w *world, _ *Door, _ *visit) { w.ready = func() error { return errSilent } }, LaterChecks, "ready"},
-	{"places", func(_ *world, d *Door, v *visit) { fill(d.places, v.client) }, LaterPlace, "ready"},
 	{"room", func(w *world, _ *Door, _ *visit) {
 		w.look = func(email.Arrival) (email.Standing, error) { return email.Standing{}, errSilent }
 	}, LaterBook, "look"},

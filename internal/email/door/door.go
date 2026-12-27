@@ -94,6 +94,7 @@ type Door struct {
 	connections, places *crowd
 	pace                *costlimit.Limiter // of new connections, by network
 	lines               *costlimit.Limiter // of the log, by outcome
+	rooms               rooms
 	checks              checks
 }
 
@@ -105,10 +106,10 @@ func New(o Options) *Door {
 	}
 	return &Door{
 		asks:        o,
-		connections: newCrowd(maxConnections, maxOfNetwork),
-		places:      newCrowd(maxPlaces, placesOfNetwork),
-		pace:        newPace(newPerMinute),
-		lines:       newPace(1),
+		connections: newCrowd(maxConnections, maxOfNetwork, 0),
+		places:      newCrowd(maxPlaces, placesOfNetwork, keptPlaces),
+		pace:        newPace(newOfNetwork, wideShare),
+		lines:       newPace(1, 1),
 	}
 }
 

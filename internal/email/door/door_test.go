@@ -335,27 +335,29 @@ func TestANoIsForWhatWasAsked(t *testing.T) {
 // good answer beside the error. The sender hears "later" each time: the email is neither
 // taken nor turned away for something that nobody could tell. The next time it gets in.
 func TestNoErrorLeadsToAccepted(t *testing.T) {
-	t.Parallel()
-	honest := newWorld(t)
-	honest.hears(brings(honest.door(), letterTo("maya")), Accepted)
-	want := []string{
-		"now", "now", "target", "ready", "look", "keep", "read", "prove", "own", "writer", "ready", "look", "in", "now", "take",
-	}
-	if !slices.Equal(honest.asked, want) {
-		t.Fatalf("an honest email is asked\n%v, want\n%v", honest.asked, want)
-	}
-	for i, question := range want {
-		w := newWorld(t)
-		w.at, w.trouble = i+1, silence
-		d := w.door()
-		if said := brings(d, letterTo("maya")); said.Code < 400 || said.Code >= 500 || w.refused() {
-			t.Errorf("without an answer to question %d, %s, the client hears %d %s, and the book has %+v",
-				i+1, question, said.Code, said.Text, w.has())
+	synctest.Test(t, func(t *testing.T) {
+		honest := newWorld(t)
+		honest.hears(brings(honest.door(), letterTo("maya")), Accepted)
+		want := []string{
+			"now", "now", "target", "ready", "look", "keep", "read", "prove", "own", "writer", "ready", "look", "in", "now", "take",
 		}
-		if said := brings(d, letterTo("maya")); said.Code != yes {
-			t.Errorf("after no answer to question %d, %s, the client hears %d %s", i+1, question, said.Code, said.Text)
+		if !slices.Equal(honest.asked, want) {
+			t.Fatalf("an honest email is asked\n%v, want\n%v", honest.asked, want)
 		}
-	}
+		for i, question := range want {
+			w := newWorld(t)
+			w.at, w.trouble = i+1, silence
+			d := w.door()
+			if said := brings(d, letterTo("maya")); said.Code < 400 || said.Code >= 500 || w.refused() {
+				t.Errorf("without an answer to question %d, %s, the client hears %d %s, and the book has %+v",
+					i+1, question, said.Code, said.Text, w.has())
+			}
+			time.Sleep(time.Minute) // no server comes again before that
+			if said := brings(d, letterTo("maya")); said.Code != yes {
+				t.Errorf("after no answer to question %d, %s, the client hears %d %s", i+1, question, said.Code, said.Text)
+			}
+		}
+	})
 }
 
 // TestCantTellIsLater holds the answers that are none, and are no error either. None of them
@@ -630,6 +632,61 @@ func TestConnectionsHaveTheirLimits(t *testing.T) {
 		connects(Open, 2, 1).End()
 		time.Sleep(2 * time.Second)
 		connects(Open, 1, 1).End()
+
+		// Somebody has a /48 of IPv6, and comes from another /64 of it each time.
+		most := func(stays bool) (opened int) {
+			for i := range 100 {
+				talk := d.Talk()
+				if talk.Connect(t.Context(), netip.MustParseAddr(fmt.Sprintf("2606:4700:0:%x::1", i))).Code == yes {
+					opened++
+				}
+				if stays {
+					defer talk.End()
+				} else {
+					talk.End()
+				}
+			}
+			return opened
+		}
+		if n := most(true); n != 20 {
+			t.Errorf("one customer has %d connections at once", n)
+		}
+		time.Sleep(time.Hour)
+		if n := most(false); n != 60 {
+			t.Errorf("one customer opened %d connections in a moment", n)
+		}
+	})
+}
+
+// TestNamingAnAgentAgainCostsNothing: a client can name a hundred recipients for each of ten
+// messages, and need not send one. The book and the models are asked once for each agent, and
+// again when that is a while ago.
+func TestNamingAnAgentAgainCostsNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		d := w.door()
+		names := func() {
+			talk := d.Talk()
+			defer talk.End()
+			talk.Connect(t.Context(), tom)
+			for range 10 {
+				talk.Mail(t.Context(), smtptalk.Envelope{Client: tom, From: address("tom@customer.example")})
+				for i := range 99 {
+					said := talk.Rcpt(t.Context(), address([]string{"maya", "ben", "kim"}[i%3]+"@"+domain))
+					if said.Code != yes {
+						t.Fatalf("recipient %d hears %d %s", i+1, said.Code, said.Text)
+					}
+				}
+			}
+		}
+		for minute := range 2 {
+			names()
+			names()
+			if w.times("ready") != 3*(minute+1) || w.times("look") != 3*(minute+1) {
+				t.Errorf("in minute %d the models were asked %d times and the book %d", minute+1, w.times("ready"), w.times("look"))
+			}
+			time.Sleep(time.Minute)
+		}
 	})
 }
 
@@ -905,7 +962,7 @@ func TestAWordThatIsKeptAsksNobody(t *testing.T) {
 }
 
 // TestANewWriterNeverHasTheLastPlace: it is kept for somebody an agent has answered, and
-// one whose word is there already needs none.
+// one whose word is there already needs none. Nor does he make his network a known one.
 func TestANewWriterNeverHasTheLastPlace(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -928,6 +985,9 @@ func TestANewWriterNeverHasTheLastPlace(t *testing.T) {
 		w.standing(func(s *email.Standing) { s.New = c.new })
 		fillBut(d.places, tom, c.free)
 		w.hears(brings(d, letterTo("maya")), c.heard)
+		if d.places.known[networkOf(tom).near] == c.new {
+			t.Errorf("%s: whether his network is known behind it: %v", c.what, c.new)
+		}
 	}
 }
 

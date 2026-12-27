@@ -144,6 +144,7 @@ func (t *Talk) message(ctx context.Context, text io.Reader) verdict {
 		return verdict{Outcome: LaterPlace}
 	}
 	defer place.leave()
+	defer place.pay()
 	if t.isNotice() {
 		return t.notice(ctx, file)
 	}
@@ -253,7 +254,11 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 			return tooLate(ctx)
 		}
 	}
-	return d.take(ctx, a, Accepted)
+	v := d.take(ctx, a, Accepted)
+	if v.Outcome == Accepted && !a.New {
+		d.places.know(t.network)
+	}
+	return v
 }
 
 // whole is all of a file from its first byte, wherever it was read to.
@@ -333,7 +338,7 @@ func (d *Door) ask(ctx context.Context, a email.Arrival, place *place) (email.Wo
 		defer place.leave()
 		d.check(ctx, print, k, a)
 	})
-	if !began {
+	if place.asked = began; !began {
 		place.leave()
 	}
 	if k == nil {

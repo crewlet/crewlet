@@ -6,13 +6,16 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 )
 
@@ -338,13 +341,13 @@ func TestSlowTextsTakeNoPlace(t *testing.T) {
 	})
 }
 
-// TestTwelveAreCheckedAtOnce, two of them from one network. The next hears "later", and so
-// does whoever would send a text now.
+// TestTwelveAreCheckedAtOnce, two of them from one network, and eight at most of networks that
+// nobody known has written from. The next hears "later", and so does whoever would send a text
+// now. A network is known once somebody has written from there who is no stranger.
 func TestTwelveAreCheckedAtOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
 		w.person = email.Party{Who: email.WhoPerson, Address: w.proof.Writer, Seat: "tom"} // who may write many a day
-		w.takes(10*time.Second, email.WordFine)
 		d := w.door()
 		// Each has a text of its own, or they would share a check.
 		from := func(network, text byte) visit {
@@ -352,22 +355,81 @@ func TestTwelveAreCheckedAtOnce(t *testing.T) {
 			v.client, v.text = netip.AddrFrom4([4]byte{94, 1, network, 1}), strings.NewReader(fmt.Sprint("text ", text))
 			return v
 		}
+		for network := range byte(3) {
+			w.hears(brings(d, from(4+network, 100+network)), Accepted) // so they are known
+		}
+		w.takes(10*time.Second, email.WordFine)
 		var waiting []<-chan answered
 		for i := range byte(12) {
+			if i == 8 {
+				w.hears(brings(d, from(200, 200)), LaterPlace) // a ninth stranger
+			}
 			waiting = append(waiting, comes(d, from(i/2, i)))
 			synctest.Wait()
 			if i%2 == 1 {
 				w.hears(brings(d, from(i/2, 200)), LaterPlace) // a third of its network
 			}
 		}
-		if w.times("keep") != 12 || w.times("in") != 12 {
-			t.Errorf("%d texts were taken and %d checked", w.times("keep"), w.times("in"))
+		if w.times("keep") != 3+12 || w.times("in") != 3+12 {
+			t.Errorf("%d texts were taken and %d checked", w.times("keep")-3, w.times("in")-3)
 		}
-		w.hears(brings(d, from(200, 200)), LaterPlace)
+		w.hears(brings(d, from(6, 200)), LaterPlace)
 		for _, heard := range waiting {
 			w.hears((<-heard).Answer, Accepted)
 		}
-		w.hears(brings(d, from(0, 200)), Accepted)
+		w.hears(brings(d, from(200, 200)), Accepted)
+	})
+}
+
+// slowDNS is a mail server that has to ask a DNS server which never answers about all who come
+// from 94.1.0.0/16, for as long as it waits for one.
+type slowDNS struct{ *world }
+
+func (s slowDNS) Prove(ctx context.Context, e mailproof.Envelope, file *os.File) (mailproof.Result, error) {
+	if !netip.MustParsePrefix("94.1.0.0/16").Contains(e.Client) {
+		return s.world.Prove(ctx, e, file)
+	}
+	time.Sleep(10 * time.Second) //fixedwait:simulated the ten seconds that a proof waits for the DNS
+	return proofs("eve@evil.example", mailproof.Unknown, mailproof.Unknown, mailproof.ReasonNoAnswer), nil
+}
+
+// TestASilentDNSServerKeepsNobodyOut: six networks bring one email after the other whose DNS
+// server never answers, which costs them nothing in the book. They get in the way of others who
+// are strangers too now and then, and never in the way of a network that is known.
+func TestASilentDNSServerKeepsNobodyOut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		d := w.door()
+		d.asks.Mail = slowDNS{w}
+		ctx, stop := context.WithCancel(t.Context())
+		var attack sync.WaitGroup
+		for i := range byte(18) { // three connections of each
+			attack.Go(func() {
+				for n := 0; ctx.Err() == nil; n++ {
+					v := letterTo("maya")
+					v.client, v.text = netip.AddrFrom4([4]byte{94, 1, i % 6, i}), strings.NewReader(fmt.Sprint(i, n))
+					brings(d, v)
+					time.Sleep(6 * time.Second) // so that the pace of connections lets it
+				}
+			})
+		}
+		known, stranger := networkOf(tom), networkOf(netip.MustParseAddr("93.184.200.1"))
+		d.places.know(known)
+		rooms := map[network]int{}
+		const tries = 600
+		for range tries {
+			time.Sleep(3 * time.Second)
+			for _, n := range []network{known, stranger} {
+				if d.places.room(n) {
+					rooms[n]++
+				}
+			}
+		}
+		stop()
+		attack.Wait()
+		if rooms[known] != tries || rooms[stranger] < tries*3/4 {
+			t.Errorf("of %d tries the known network had room at %d, and a stranger at %d", tries, rooms[known], rooms[stranger])
+		}
 	})
 }
 

@@ -21,7 +21,7 @@ import (
 type Talk struct {
 	door    *Door
 	client  netip.Addr
-	network netip.Prefix
+	network network
 	place   *place // among the connections, and nil outside of the talk
 	wrong   int    // how many addresses that aren't there it named
 
@@ -108,7 +108,7 @@ func (t *Talk) connect(ctx context.Context, client netip.Addr) verdict {
 		return verdict{Outcome: PrivateClient}
 	}
 	t.client, t.network = client.Unmap(), networkOf(client)
-	if d.pace.Take(t.network.String(), "", 1) != nil {
+	if d.pace.Take(t.network.wide.String(), t.network.near.String(), 1) != nil {
 		return verdict{Outcome: NetworkBusy}
 	}
 	var full bool
@@ -176,23 +176,33 @@ func (t *Talk) recipient(ctx context.Context, to mailtext.Address) (email.Target
 	if len(t.to) > 0 && !areHeldAlike(t.to[0].target, target) {
 		return none, verdict{Outcome: Alone}
 	}
+	if !d.places.room(t.network) {
+		return none, verdict{Outcome: LaterPlace}
+	}
+	return target, d.rooms.of(target, func() verdict { return d.roomOf(ctx, to, target) })
+}
+
+// roomOf asks whether an email to somebody could be answered now: whether the models can be asked
+// about it, and the book has room for it. It asks for all who name that one in the next seconds,
+// so it goes on where the one that asked has left.
+func (d *Door) roomOf(ctx context.Context, to mailtext.Address, target email.Target) verdict {
+	ctx, stop := soon(context.WithoutCancel(ctx))
+	defer stop()
 	probe := email.Arrival{To: []email.Target{target}, Kind: email.KindReturned}
 	if target.Returned == uuid.Nil { // of what comes to a return address no model reads a word
+		var err error
 		if probe.With, err = d.asks.Checks.Ready(ctx); err != nil {
-			return none, d.failed(ctx, LaterChecks, err)
+			return d.failed(ctx, LaterChecks, err)
 		}
 		// Nobody knows who writes yet. So this asks for somebody of the company's own, whom the
 		// fewest limits hold of all who are owed an answer: where they have no room, nobody has.
 		probe.Kind, probe.Writer = email.KindMail, email.Party{Who: email.WhoPerson, Address: to}
 	}
-	if !d.places.room(t.network) {
-		return none, verdict{Outcome: LaterPlace}
-	}
 	standing, err := d.asks.Book.Look(ctx, probe)
 	if err != nil {
-		return none, d.failed(ctx, LaterBook, err)
+		return d.failed(ctx, LaterBook, err)
 	}
-	return target, roomFor(standing)
+	return roomFor(standing)
 }
 
 // areHeldAlike is whether the same rules hold for what is written to both. A return address
