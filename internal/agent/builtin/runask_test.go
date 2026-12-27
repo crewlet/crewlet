@@ -239,7 +239,7 @@ func TestEveryFaultOfARunsAskIsNamedAtOnce(t *testing.T) {
 	for name, args := range map[string]map[string]any{
 		"an inform": func() map[string]any {
 			a := askArgs()
-			a["inform"] = map[string]any{"surface": "slack", "channel": "eng"}
+			a["inform"] = map[string]any{"channel": "eng"}
 			return a
 		}(),
 		"a misspelled key": func() map[string]any {

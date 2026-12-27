@@ -10,17 +10,17 @@ import (
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-// AN INFORMED ANSWER OWES ITS ASKER'S CHAT SURFACE, AND NOBODY ELSE'S TURN.
+// AN INFORMED ANSWER OWES ITS ASKER'S CHAT, AND NOBODY ELSE'S TURN.
 //
 // The asker promised to report the outcome in a channel: its `answered` wake
-// names that surface in [notify.Inbound.Owes], which the turn engine holds the
+// names that chat in [notify.Inbound.Owes], which the turn engine holds the
 // turn open on. A thread participant on the same item owes nothing (the promise
 // was the asker's), nor does an answer to a decision that asked for no inform.
 func TestAnInformedAnswerOwesItsAskerAndNobodyElse(t *testing.T) {
 	t.Parallel()
 	answers := "c-ask"
 	asked := decisionFixture()
-	asked.Inform = &decision.Inform{Surface: decision.InformSlack, Channel: "releases"}
+	asked.Inform = &decision.Inform{Surface: "slack", Channel: "releases"}
 	answer := worklet.Comment{
 		ID: "c-ans", Task: "t-1", Author: "ana", AuthorKind: worklet.AuthorHuman,
 		Body: choseWords("hold", "the audit first"), Answers: &answers, Choice: "hold",
@@ -40,10 +40,10 @@ func TestAnInformedAnswerOwesItsAskerAndNobodyElse(t *testing.T) {
 		t.Fatalf("the asker was routed under %q, so the case asserts nothing",
 			asker.Metadata[worklet.MetaVia])
 	}
-	if asker.Owes != string(decision.InformSlack) {
+	if asker.Owes != "slack" {
 		t.Errorf("the asker's wake owes %q, want %q — the answer would close on "+
 			"a tracker comment and the promised post would never be made",
-			asker.Owes, decision.InformSlack)
+			asker.Owes, "slack")
 	}
 	if participant.Metadata[worklet.MetaVia] == "" {
 		t.Fatal("the thread participant was not routed, so the case asserts nothing")
@@ -61,13 +61,18 @@ func TestAnInformedAnswerOwesItsAskerAndNobodyElse(t *testing.T) {
 	}
 }
 
-// A WAKE THAT OWES A SURFACE IS ITS OWN PARTITION OF THE CONVERSATION.
+// A WAKE THAT OWES A CHAT IS ITS OWN PARTITION OF THE CONVERSATION.
 //
 // A coalesced partition is one turn and a turn owes one surface, so merging two
-// answers that promise different surfaces loses one promise. The partition key
-// cuts by the surface owed while the conversation identity stays the task's
+// answers promised on different chats loses one promise. The partition key cuts
+// by the chat owed while the conversation identity stays the task's
 // (`task:<id>`, never its key: see [worklet.Prompt.ConversationIdentity]), so
 // every wake about the task continues one conversation.
+//
+// The chat is known by its name's shape: a connection's owes as `slack` does,
+// and what is no name owes nothing and never comes into the key.
+//
+// Mutation: judge the name by a list of chats, and a connection's owes nothing.
 func TestAnOwedWakeIsItsOwnPartitionOfTheTask(t *testing.T) {
 	t.Parallel()
 	meta := func(via worklet.Reason, inform string) map[string]string {
@@ -80,12 +85,13 @@ func TestAnOwedWakeIsItsOwnPartitionOfTheTask(t *testing.T) {
 	}
 	slack := meta(worklet.ReasonAnswered, `{"surface":"slack","channel":"releases"}`)
 	chat := meta(worklet.ReasonAnswered, `{"surface":"chat","channel":"eng"}`)
+	connection := meta(worklet.ReasonAnswered, `{"surface":"team_talk","channel":"eng"}`)
 	plain := meta(worklet.ReasonAnswered, "")
 	watcher := meta(worklet.ReasonWatcher, `{"surface":"slack","channel":"releases"}`)
 
 	keys := map[string]string{}
 	for name, m := range map[string]map[string]string{
-		"slack": slack, "chat": chat, "plain": plain,
+		"slack": slack, "chat": chat, "a connection": connection, "plain": plain,
 	} {
 		key := (worklet.Prompt{}).PartitionKey(m, "")
 		if other, clash := keys[key]; clash {
@@ -105,8 +111,14 @@ func TestAnOwedWakeIsItsOwnPartitionOfTheTask(t *testing.T) {
 		t.Errorf("a watcher's copy partitions as %q, apart from the task's own %q",
 			got, want)
 	}
-	if got := worklet.Owes(meta(worklet.ReasonAnswered, `{"surface":"teams","channel":"x"}`)); got != "" {
-		t.Errorf("an inform naming a surface this build does not know owes %q", got)
+	if got := worklet.Owes(connection); got != "team_talk" {
+		t.Errorf("an inform on a connection's chat owes %q, want the connection", got)
+	}
+	for _, none := range []string{"", "#owes:slack", "Team Talk"} {
+		raw := `{"surface":"` + none + `","channel":"x"}`
+		if got := worklet.Owes(meta(worklet.ReasonAnswered, raw)); got != "" {
+			t.Errorf("an inform on %q, which is no chat's name, owes %q", none, got)
+		}
 	}
 }
 
@@ -120,7 +132,7 @@ func TestOnlyAnAgentAskerMayPromiseToInform(t *testing.T) {
 	r := newRoundTrip(t)
 	assign(t, r, "decide", "ana")
 	informed := decisionFixture()
-	informed.Inform = &decision.Inform{Surface: decision.InformSlack, Channel: "releases"}
+	informed.Inform = &decision.Inform{Surface: "slack", Channel: "releases"}
 	for _, kind := range []worklet.AuthorKind{worklet.AuthorOperator, worklet.AuthorHuman} {
 		_, err := r.writer.UpdateTask(t.Context(), "op-"+string(kind), "decide", "ENG",
 			worklet.NoIfMatch, worklet.TaskPatch{Comment: &worklet.Comment{

@@ -51,12 +51,12 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -103,8 +103,8 @@ const (
 	// use still carries whole.
 	MaxEvidenceRef = 2048
 
-	// MaxInformChannel is Slack's own channel-name ceiling, the longer of the
-	// two chat surfaces' (Chatlet's is 64).
+	// MaxInformChannel is the longest channel name of a chat the engine
+	// speaks: Slack's own ceiling, where Chatlet's is 64.
 	MaxInformChannel = 80
 )
 
@@ -218,40 +218,21 @@ type Evidence struct {
 //
 // A PROMISE THE ENGINE KEEPS, and only where a turn can be held to it: the
 // tracker accepts one only on an agent seat's ask, and the asker's `answered`
-// wake then owes that surface (internal/worklet). Here it is only a value: a
-// surface is one of the chat surfaces (the two vendor integrations, or the
-// engine's own chat) and a channel is a name.
+// wake then owes that chat (internal/worklet).
 type Inform struct {
-	Surface InformSurface `json:"surface"`
-	Channel string        `json:"channel"`
-}
-
-// InformSurface is a chat surface an asker may report a decision in.
-type InformSurface string
-
-const (
-	// InformSlack is Slack.
-	InformSlack InformSurface = "slack"
-	// InformChat is the engine's own chat (`chat.backend: chatlet`).
+	// Surface is the company's chat, under the name its posting tools report
+	// a delivery to: any other is a promise no tool could discharge. The
+	// ENGINE writes it, since a company is on one chat, and the asker names
+	// the channel alone.
 	//
-	// ITS VALUE IS CHATLET'S FEED SOURCE, `chat`, and has to be: an inform
-	// is kept by OWING the surface ([worklet.Owes]), the asker's answered
-	// turn held until a tool that DELIVERS there has run, and Chatlet's
-	// posting tools declare their delivery as that source. Any other
-	// spelling is a promise no tool could ever discharge. This package
-	// cannot import the chat domain, so a test where both are visible holds
-	// the two equal.
-	InformChat InformSurface = "chat"
-)
+	// Held to a name's SHAPE ([module.IsName]) and never to a list: the chat
+	// may be a connection, which the company names, and a record outlives the
+	// revision that had it.
+	Surface string `json:"surface"`
 
-// InformSurfaces is every chat surface this build knows, in the order a
-// refusal lists them.
-func InformSurfaces() []InformSurface {
-	return []InformSurface{InformSlack, InformChat}
+	// Channel is the channel as the chart spells it.
+	Channel string `json:"channel"`
 }
-
-// Valid reports whether s is a chat surface this build knows.
-func (s InformSurface) Valid() bool { return slices.Contains(InformSurfaces(), s) }
 
 // Option is the option with this id, or false.
 func (d Decision) Option(id string) (Option, bool) {
@@ -397,9 +378,9 @@ func (d Decision) shapeFaults(prefix string) []error {
 			prefix, d.Role, RoleApprover, RoleContributor))
 	}
 	if d.Inform != nil {
-		if !d.Inform.Surface.Valid() {
-			note(invalid("%sinform.surface is %q and must be one of "+
-				"%s", prefix, d.Inform.Surface, words.Or(InformSurfaces())))
+		if !module.IsName(d.Inform.Surface) {
+			note(invalid("%sinform.surface is %q, which is no chat's name: "+
+				"the engine writes the chat the company is on", prefix, d.Inform.Surface))
 		}
 		note(CheckText(prefix+"inform.channel", d.Inform.Channel,
 			MaxInformChannel, true))

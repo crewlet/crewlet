@@ -200,7 +200,7 @@ import type {
   READ_RULES,
 } from "../contract/artifactsworkspace.ts";
 import { PRESENCE_ACTIVITIES, PRESENCE_ROOMS } from "../contract/presence.ts";
-import type { InformSurface, WorkViewShape } from "../contract/work.ts";
+import type { WorkViewShape } from "../contract/work.ts";
 import type { AssistantInstructions } from "../contract/instructions.ts";
 import type {
   RetentionGenerationState,
@@ -6798,8 +6798,10 @@ export interface WorkDecision {
   /** `approver`: the answer IS the decision. `contributor`: it is an input
    *  to a decision somebody else makes. */
   role: "approver" | "contributor";
-  /** Where the asker will report what was decided. */
-  inform?: { surface: InformSurface; channel: string };
+  /** Where the asker will report what was decided: a channel of the company's
+   *  chat, `surface` being that chat's own name (`chat`, a vendor's, or a
+   *  connection's), which the engine writes. */
+  inform?: { surface: string; channel: string };
 }
 
 export interface WorkDecisionOption {
