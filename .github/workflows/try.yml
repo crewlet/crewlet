@@ -14,11 +14,14 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'brkset zm-regained-goes-on zw-newest-alone p-skips-uncounted'
-          - 'brkset w-model-excuses-without-a-record zr-opener-is-sent-away zy-parted-is-forgotten f-more-parted-unsaid'
-          - 'brkset zw-shared-too zm-by-the-sequence-alone zm-counts-a-generation-record'
+          - 'brkset zm-regained-alone'
+          - 'brk zm-regained-alone 10160000-10160040'
+          - 'brk zm-regained-alone 10160040-10160080'
+          - 'brk zm-regained-alone 10160080-10160120'
+          - 'brk zm-regained-alone 10160120-10160160'
           - 'brk w-model-never-excuses-a-copy 10150304'
-          - 'look ./internal/engine TestTheMediaGatesReads|TestANodesRowSaysWhereItStood|TestANodeLeftBehindEvictsAPeerThatTrimmed|TestANodeWhoseStarts|TestASilen'
+          - 'look ./internal/engine TestANodeLeftBehindEvictsAPeerThatTrimmed 90'
+          - 'look ./internal/statelog TestAStoredPlaceNamesTheBrokersOwnInstants 20'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 814a300b7afd2a4928201da315e67bcc2da4df1f
+          ref: c4e4ab086e470306e8de4a84f7995f70842731ba
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
