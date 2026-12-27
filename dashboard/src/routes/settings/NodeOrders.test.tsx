@@ -695,6 +695,26 @@ describe("a node that takes no work", () => {
     }
   });
 
+  // WHAT ONLY IT HOLDS CAN BE LOST WITH ITS START, which nobody but a person has it do: they are told as they stop it,
+  // where it stands stopped, and once more before they start it.
+  //
+  // Mutations: leave it out of either dialog's answer, of the note, or of what a start is asked with.
+  test("says what its next start can cost, as it is stopped and before it is started", async () => {
+    const warning = "it no longer writes its copies of 2 streams, and they may be the last whole ones";
+    const said = "It no longer writes its copies of 2 streams, and they may be the last whole ones.";
+    const stopped = away({ reason: "stop", state: "stopped", in_flight: 0, warning });
+    engine([202, stopped]);
+    mount(<Fleet node="core-1" />, () => Promise.resolve(fleet([node("core-1")], [])));
+    await give(await open("Stop"), "Stop");
+    expect(toastText()).toContain(said);
+
+    cleanup();
+    mount(<Fleet node="core-1" />, () => Promise.resolve(fleet([node("core-2")], [stopped])));
+    expect(await screen.findByText(said)).toBeDefined();
+    const dialog = await open("Start");
+    expect(within(dialog).getByText(said)).toBeDefined();
+  });
+
   // IT MAY RUN AGAIN BY THE TIME SOMEBODY SAYS SO, and this screen is behind: a node that runs is
   // what they asked for. In the mode they chose it doesn't run, and what would do that is said.
   //
