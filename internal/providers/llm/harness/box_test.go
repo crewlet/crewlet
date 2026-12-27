@@ -337,7 +337,7 @@ func TestWhatABoxSignsInWithIsNotRepeated(t *testing.T) {
 func TestABoxThatWentIsSaid(t *testing.T) {
 	t.Parallel()
 	files := &boxFiles{kept: []byte("not opened by a case")}
-	outcome, failed := &boxrun.Outcome{Result: childrun.Result{ExitCode: -1,
+	outcome, failed := &boxrun.Outcome{Unkept: "its box was lost: its command ended", Result: childrun.Result{ExitCode: -1,
 		WaitErr: errors.New("its box was lost: its command ended")}}, error(nil)
 	b := inBox(t, fakeClaude(t, fakeScript{}, nil), files,
 		func(context.Context, boxrun.Exec, boxrun.Job) (*boxrun.Outcome, error) { return outcome, failed })
@@ -348,6 +348,13 @@ func TestABoxThatWentIsSaid(t *testing.T) {
 	}
 	if files.kept != nil || !slices.Equal(files.lost, []string{"its box was lost: its command ended"}) {
 		t.Errorf("its files are %q, lost for %q", files.kept, files.lost)
+	}
+
+	// A harness that failed there left nothing, which is not lost.
+	files.kept, files.lost = []byte("not opened by a case"), nil
+	outcome = &boxrun.Outcome{Result: childrun.Result{ExitCode: 1, WaitErr: errors.New("exit status 1")}}
+	if _, err = b.Complete(t.Context(), phase(newTestHost(t))); err == nil || files.kept != nil || !slices.Equal(files.lost, []string{""}) {
+		t.Errorf("a harness that failed as %v left %q, lost for %q", err, files.kept, files.lost)
 	}
 
 	files.kept, files.lost = []byte("not opened by a case"), nil

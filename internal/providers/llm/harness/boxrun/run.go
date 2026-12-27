@@ -287,6 +287,9 @@ func (e *engineEnd) outcome(lost bool, exec error, said string) (*Outcome, error
 	out := &Outcome{}
 	if lost {
 		out.Result = childrun.Result{ExitCode: -1, Grace: e.job.Child.Grace, WaitErr: fmt.Errorf("its box was lost: %w", exec)}
+		if e.job.Keep != "" {
+			out.Unkept = out.WaitErr.Error()
+		}
 	} else {
 		out.Result = e.end.result(e.job.Child.Grace)
 		out.Stdout, out.Stderr = string(e.stdout), string(e.stderr)

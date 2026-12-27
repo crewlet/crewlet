@@ -431,6 +431,7 @@ func TestABoxThatDiesIsSaid(t *testing.T) {
 	died := errors.New("exit status 137")
 	for name, asks := range map[string]bool{"before it was given its run": false, "with its run": true} {
 		t.Run(name, func(t *testing.T) {
+			child := childOf(t, "echo")
 			out, err := Run(t.Context(), boxOf(func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) error {
 				if asks {
 					if _, err := newBoxEnd(stdin, stdout).job(ctx, ""); err != nil {
@@ -439,12 +440,14 @@ func TestABoxThatDiesIsSaid(t *testing.T) {
 				}
 				_, _ = io.WriteString(stderr, strings.Repeat("x", maxSaid)+"\nout of memory\n")
 				return died
-			}), aHelper, Job{Child: childOf(t, "echo")})
+			}), aHelper, Job{Child: child, Keep: child.Dir, KeepBytes: 1 << 20})
 			if asks {
 				if err != nil {
 					t.Fatalf("a run that may have been under way is no run: %v", err)
 				}
-				err = out.WaitErr
+				if err = out.WaitErr; err == nil || out.Kept != nil || out.Unkept != err.Error() {
+					t.Errorf("what it held came back as %q, lost for %q", out.Kept, out.Unkept)
+				}
 			}
 			if !errors.Is(err, died) || !strings.Contains(err.Error(), "out of memory") {
 				t.Errorf("it is said as %v", err)
@@ -933,6 +936,22 @@ func TestTooMuchIsNotKept(t *testing.T) {
 	}
 	if archive, err := Pack(child.Dir, 4<<20); err != nil || int64(len(archive)) > maxPacked(4<<20) {
 		t.Errorf("what fits was not packed: %d bytes, %v", len(archive), err)
+	}
+}
+
+// A DIRECTORY LEFT EMPTY IS NOTHING KEPT, so that nobody is told of files where there are
+// none, and what is laid out from nothing is a directory. A child that failed left it no
+// less.
+//
+// Mutations: send the archive of nothing; ask for an archive in every tree.
+func TestAnEmptyDirectoryIsNothingKept(t *testing.T) {
+	child, work := childOf(t, "fail"), filepath.Join(t.TempDir(), "work")
+	out, err := Run(t.Context(), aBox(""), aHelper, Job{Child: child, Trees: []Tree{{Dir: work}}, Keep: work, KeepBytes: 1 << 20})
+	if err != nil || out.ExitCode != 3 || out.Kept != nil || out.Unkept != "" {
+		t.Errorf("it ended as %+v, %v", out, err)
+	}
+	if info, err := os.Stat(work); err != nil || !info.IsDir() {
+		t.Errorf("the directory is %v, %v", info, err)
 	}
 }
 

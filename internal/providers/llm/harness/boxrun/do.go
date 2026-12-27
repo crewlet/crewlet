@@ -170,7 +170,7 @@ func (b *boxEnd) run(ctx context.Context, job *jobMessage) endMessage {
 }
 
 // handBack sends what the child left, a stopped one's too, and answers why the
-// directory to keep is not among it. A part that cannot be sent is a link that is
+// directory to keep is lost. A part that cannot be sent is a link that is
 // gone, which the word of the end meets as well.
 func (b *boxEnd) handBack(ctx context.Context, job *jobMessage, res *childrun.Result) (unkept string) {
 	_ = b.send(ctx, pathOutput+"stdout", strings.NewReader(res.Stdout))
@@ -179,7 +179,7 @@ func (b *boxEnd) handBack(ctx context.Context, job *jobMessage, res *childrun.Re
 		return ""
 	}
 	kept, err := Pack(job.Keep, job.KeepBytes)
-	if err == nil {
+	if err == nil && kept != nil {
 		err = b.send(ctx, pathKept, bytes.NewReader(kept))
 	}
 	if err != nil {

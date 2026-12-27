@@ -86,7 +86,8 @@ type Job struct {
 	KeepBytes int64
 }
 
-// Tree is an archive, of [Pack]'s or [Outcome.Kept], and where it is laid out.
+// Tree is an archive, of [Pack]'s or [Outcome.Kept], and where it is laid out: nil is an
+// empty directory.
 type Tree struct {
 	Dir     string
 	Archive []byte
@@ -106,7 +107,8 @@ type Address struct {
 type Outcome struct {
 	childrun.Result
 
-	// Kept is the archive of [Job.Keep], and Unkept why there is none.
+	// Kept is the archive of [Job.Keep], nil where it holds nothing or is lost, and Unkept
+	// why it is lost.
 	Kept   []byte
 	Unkept string
 }
