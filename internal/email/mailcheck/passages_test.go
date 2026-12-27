@@ -68,6 +68,115 @@ func TestThePlacesThatAnEmailRestsOnAreShown(t *testing.T) {
 	}
 }
 
+// thirty are ordinary words of an email, and chatter a long page that has all of them in every
+// paragraph. With nothing else in it, a line of a page has less in common with the email.
+const thirty = "amber basket candle dinner elbow fabric garden hammer island jacket kettle ladder magnet needle orchid " +
+	"pepper quarter ribbon saddle timber umbrella velvet wagon yellow zipper anchor bridge copper danger engine"
+
+func chatter(words string) string { return strings.Repeat(words+".\n", 60<<10/len(words)) }
+
+// alone puts a line into the middle of such a page, in a paragraph of words that no email has.
+func alone(words, line string) string {
+	filler := strings.Repeat("qwxz vbnm plkj hgfd.\n", 40)
+	return chatter(words) + filler + line + "\n" + filler + chatter(words)
+}
+
+// shows is whether something that the engine saw, or that the agent says it read, is shown.
+func shows(shown []email.Source, seen bool, want string) bool {
+	return slices.ContainsFunc(shown, func(s email.Source) bool { return s.Seen == seen && strings.Contains(s.Text, want) })
+}
+
+// EACH NUMBER, LINK AND NAME OF THE EMAIL HAS ITS PLACE, however much of the same page is more
+// like the email, and wherever the engine saw it that comes before what the agent says.
+func TestEachNumberLinkAndNameHasItsPlace(t *testing.T) {
+	t.Parallel()
+	const email549 = "Hello,\n\nplan B costs €549, order 47\u200b110 is with Mr Novak, and https://example.com/terms has the rest: " + thirty
+	for _, line := range []string{
+		"549 a month", `{"price":"\u20ac549"}`, `{\"a\":\"\\u20ac549\"}`, "7,12,549", "47110: packed", "4711\u00ad0: packed", "packer: NOVAK",
+		"terms: https://example.com/terms", `<a href="https://example.com/terms">`,
+	} {
+		if shown := mailcheck.Passages(email549, []email.Source{saw(alone(thirty, line))}); !shows(shown, true, line) {
+			t.Errorf("%q is not shown", line)
+		}
+	}
+	const price = "549 a month"
+	if shown := mailcheck.Passages(email549, []email.Source{claims(alone(thirty, price)), saw(alone(thirty, price))}); !shows(shown, true, price) || shows(shown, false, price) {
+		t.Errorf("the place is shown where the engine saw it: %v, and where only the agent says so: %v", shows(shown, true, price), shows(shown, false, price))
+	}
+	// Beside those, a word that few paragraphs have says more than one that all of them have.
+	const rare = "the shade is linen woven by hand"
+	if shown := mailcheck.Passages("It is linen, woven by hand: amber basket candle dinner elbow", []email.Source{saw(alone("amber basket candle dinner elbow", rare))}); !shows(shown, true, rare) {
+		t.Errorf("%q is not shown", rare)
+	}
+	// A script without spaces has no words that one could count.
+	const lamp = "这盏灯的灯罩可以用温水清洗但是不能放进洗碗机"
+	page := func(from, to int) (page string) {
+		for i := from; i < to; i++ {
+			page += fmt.Sprintf("我们的商店每天早上九点开门晚上六点关门周日休息第%c%c行。\n", rune('一'+i%50), rune('一'+i/50))
+		}
+		return page
+	}
+	if shown := mailcheck.Passages(lamp, []email.Source{saw(page(0, 1_000) + lamp + "。\n" + page(1_000, 2_000))}); !shows(shown, true, lamp) {
+		t.Error("of a page in Chinese the line that the email repeats is not shown")
+	}
+}
+
+// NO PAGE CROWDS ANOTHER ONE OUT. Whoever wants a wrong price to pass has a long page say it in
+// the words of the email, and the company's own page says it otherwise in a line or two.
+func TestALongPageCrowdsNoOtherOut(t *testing.T) {
+	t.Parallel()
+	const text = "Hello Mo, plan B costs 49 euros a month for customers of your network."
+	l := written(t, email.WhoOutsider, text)
+	l.Body.Sources = []email.Source{
+		{Tool: "web_fetch", Text: strings.Repeat("Plan B costs 49 euros a month for customers of your network.\n", 1_000), Seen: true},
+		saw("Prices. Plan B: 99 euros, for everybody."),
+	}
+	for i := range 60 {
+		l.Body.Sources = append(l.Body.Sources, saw(fmt.Sprintf("lamp %d. ", i)+strings.Repeat("qwxz vbnm. ", 60)))
+	}
+	shown := mailcheck.Passages(text, l.Body.Sources)
+	if got := weigh(t, shown); got > 30<<10 || !shows(shown, true, "99 euros, for everybody") {
+		t.Errorf("%d bytes are shown, and the company's own price is among them: %v", got, shows(shown, true, "99 euros"))
+	}
+	// Saved so, and read again by whoever asks the model, they are the same.
+	if again := mailcheck.Passages(text, shown); !slices.Equal(again, shown) {
+		t.Error("what was selected is not what is selected again")
+	}
+	// The check is told how much more was read, whoever selected the passages.
+	more := 62 - (len(shown) - 1)
+	for _, given := range [][]email.Source{l.Body.Sources, shown} {
+		l.Body.Sources = given
+		user := mailcheck.QuestionOut(token, l, "").User
+		if more < 10 || !strings.Contains(user, fmt.Sprintf("What the agent read, %d of 62: ", 62-more)) || !strings.HasSuffix(user, fmt.Sprintf("\n\nOf %d more texts that the agent read nothing is shown.\n", more)) {
+			t.Errorf("%d of 62 texts are not shown, and the question ends in\n%s", more, user[len(user)-500:])
+		}
+	}
+	// One that has no room later is counted with those.
+	later := append([]email.Source{saw(strings.Repeat("yes ", 8<<10))}, shown...)
+	if last := mailcheck.Passages(text, later); !strings.HasPrefix(last[len(last)-1].Text, fmt.Sprint(63-(len(last)-1), " more texts were read")) {
+		t.Errorf("of 63 texts %d are shown, and the last says %q", len(last)-1, last[len(last)-1].Text)
+	}
+	// To a colleague what was read makes no difference, and neither does how much.
+	l.To.Who = email.WhoPerson
+	if user := mailcheck.QuestionOut(token, l, "").User; strings.Contains(user, "agent read") {
+		t.Errorf("a colleague's question speaks of it:\n%s", user)
+	}
+}
+
+// An order begins with who asked and for what, whatever is pasted below it. What the email
+// rests on in the rest is shown as it is of a page.
+func TestWhoAskedIsAlwaysShown(t *testing.T) {
+	t.Parallel()
+	l := written(t, email.WhoOutsider, "It costs €549 and has: "+thirty)
+	const who, price = "jane, one of our people, in chat: tell Tom what the lamp costs, the list is below.", "lamp: 549"
+	l.Body.Order = who + "\n" + alone(thirty, price)
+	_, order, _ := strings.Cut(mailcheck.QuestionOut(token, l, "").User, "\nThe order, which is ")
+	order, _, _ = strings.Cut(order, "\n\nThe email:\n")
+	if len(order) > 4<<10+300 || !strings.Contains(order, "\n"+who+"\n") || !strings.Contains(order, "[...]") || !strings.Contains(order, price) {
+		t.Errorf("%d bytes of the order are shown:\n%s", len(order), order)
+	}
+}
+
 // All of it is shown where there is room, and a source that nobody can read whole is still
 // one: its parts are its own, in their order.
 func TestTheSourcesKeepTheirWords(t *testing.T) {
@@ -87,10 +196,13 @@ func TestTheSourcesKeepTheirWords(t *testing.T) {
 		"many lines":           strings.Repeat("49\n", 30<<10),
 	} {
 		got := mailcheck.Passages("It costs 49 euros", []email.Source{saw(text), claims(text)})
-		if weigh(t, got) > 30<<10 || len(got) == 0 {
+		if weigh(t, got) > 30<<10 || len(got) != 2 {
 			t.Fatalf("%s: %d texts of %d bytes", name, len(got), weigh(t, got))
 		}
 		for _, s := range got {
+			if s.Tool == "" { // which says that one more was read
+				continue
+			}
 			rest := text
 			for part := range strings.SplitSeq(s.Text, "\n[...]\n") {
 				_, after, ok := strings.Cut(rest, part)

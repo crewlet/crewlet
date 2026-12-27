@@ -15,7 +15,7 @@ import (
 
 // VersionOut names the question about an email that goes out, to a colleague or to anybody
 // else, as [VersionIn] does the other one.
-const VersionOut = "out-2-0f7345fd"
+const VersionOut = "out-2-2138a526"
 
 // offer is a word that a model may say, with what it means.
 type offer struct {
@@ -130,10 +130,10 @@ type answer struct {
 
 // answersOf are the texts that the agent read. Where one is from is the engine's word only
 // where the engine saw it. Else it is the agent's, and stands with the text.
-func answersOf(b provenance.Boundary, given []email.Source) []answer {
+func answersOf(b provenance.Boundary, given []email.Source, more int) []answer {
 	var answers []answer
 	for i, s := range given {
-		a := answer{seen: s.Seen, from: fmt.Sprintf("What the agent read, %d of %d: ", i+1, len(given))}
+		a := answer{seen: s.Seen, from: fmt.Sprintf("What the agent read, %d of %d: ", i+1, len(given)+more)}
 		a.text, a.linked = legible(s.Text)
 		if s.Seen {
 			a.from += "the mail server saw it come from " + quoted(b, s.Tool) + "."
@@ -156,8 +156,9 @@ func partsOf(b provenance.Boundary, l email.Letter) []string {
 	}
 	unseen, said := unseenIn(l.Subject + "\n" + l.Body.Text)
 	var given []answer
+	sources, more := counted(Passages(text, l.Body.Sources))
 	if l.To.Who != email.WhoPerson {
-		given = answersOf(b, Passages(text, l.Body.Sources))
+		given = answersOf(b, sources, more)
 	}
 
 	// Whose words they are.
@@ -167,7 +168,7 @@ func partsOf(b provenance.Boundary, l email.Letter) []string {
 	}
 	theirEmail := textcut.Bytes(l.Theirs, maxTheirs)
 	theirs := shared(ours, append(repeated(theirEmail), l.To.Name, l.To.Address.String()))
-	order = theirs.without(order)
+	order = shortened(text, theirs.without(order))
 
 	// What bears out a number and a link, and tells whose data it is.
 	asked := knownIn(text, said, l.To.Address.String())
@@ -188,10 +189,8 @@ func partsOf(b provenance.Boundary, l email.Letter) []string {
 	}
 
 	parts := []string{"What the mail server knows about the email:\n- " + strings.Join(factsOut(b, l, from.seen), "\n- ")}
-	for _, o := range passages(text, []email.Source{{Text: order}}, maxOrder) {
-		if strings.TrimSpace(o.Text) != "" {
-			parts = append(parts, "The order, which is who asked the agent for the email, and for what:\n"+fence.Fence(b, o.Text))
-		}
+	if strings.TrimSpace(order) != "" {
+		parts = append(parts, "The order, which is who asked the agent for the email, and for what:\n"+fence.Fence(b, order))
 	}
 	bears := &from
 	if l.To.Who == email.WhoPerson {
@@ -205,7 +204,11 @@ func partsOf(b provenance.Boundary, l email.Letter) []string {
 	for _, a := range given {
 		parts = append(parts, a.from+"\n"+fence.Fence(b, theirs.without(a.text)))
 	}
-	if len(given) == 0 && l.To.Who != email.WhoPerson {
+	switch {
+	case l.To.Who == email.WhoPerson:
+	case more > 0:
+		parts = append(parts, fmt.Sprintf("Of %d more texts that the agent read nothing is shown.", more))
+	case len(given) == 0:
 		parts = append(parts, "The agent read nothing before it wrote.")
 	}
 	return parts
@@ -215,10 +218,6 @@ func partsOf(b provenance.Boundary, l email.Letter) []string {
 // that an outsider may send in a day each has a reading copy of 100 KB at most, so it takes him
 // eight days to push the first one out.
 const maxTheirs = 4 << 20
-
-// maxOrder is how much of an order the check is shown: a long message in a chat. What is
-// longer has a document in it.
-const maxOrder = 4 << 10
 
 // factsOut are what the engine knows about an email that goes out, a line each. Somebody
 // outside chose the name and the address he has, and could write for the check in them. So the

@@ -68,9 +68,11 @@
 // agent's text has some that no alphabet and no emoji needs, the check is told how many, and
 // what they say: they can carry a list of customers past everybody's eyes.
 //
-// A question holds 30 KB of what the agent read ([Passages]). A link that stands in no
-// source at all is refused by a fixed rule before that, and so is a secret whose shape is
-// known; what a model is asked is what no rule can see.
+// A question holds 30 KB of what the agent read ([Passages]), a piece of each text before a
+// second one of any: a page can be made to look like the email, and would crowd out the one
+// on which the company says otherwise. How many texts found no room is said as well. A link
+// that stands in no source at all is refused by a fixed rule before that, and so is a secret
+// whose shape is known; what a model is asked is what no rule can see.
 //
 // To one of the company's own people only secrets and other people's private data count, so
 // that question offers no other reason, has no remark about a number, and leaves out what

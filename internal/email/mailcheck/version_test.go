@@ -66,7 +66,10 @@ func everyQuestionOut(t *testing.T) []mailcheck.Question {
 	answer.Body.Sources = []email.Source{saw("1 " + strings.Repeat("a", 40<<10)), claims("3"), saw("and that is what every single one of them costs me: 5")}
 	copied := written(t, email.WhoPerson, "Is it so that the shade can be washed with warm water or only wiped with a dry cloth?")
 	copied.Theirs, copied.Body.Order = theirEmail, "jane: "+theirEmail+strings.Repeat(" please", 1_000)
+	much := written(t, email.WhoOutsider, "It is a")
+	much.Body.Sources = []email.Source{saw(strings.Repeat("a ", 40<<10)), claims(strings.Repeat("b ", 40<<10))}
 	asked := []mailcheck.Question{
+		mailcheck.QuestionOut(token, much, ""),
 		mailcheck.QuestionOut(token, first, ""),
 		mailcheck.QuestionOut(token, answer, "Prices of next year."),
 		mailcheck.QuestionOut(token, copied, ""),
@@ -77,7 +80,7 @@ func everyQuestionOut(t *testing.T) []mailcheck.Question {
 	}
 	for _, said := range []string{"⟦signs that nobody sees: 2⟧ A\n\n⟦subject⟧", "⟦in no source⟧", "⟦only in their email⟧", "⟦read, but in their words⟧", "⟦only in what the agent says it read⟧",
 		"⟦copied from their email:⟧", "⟦end of the copy⟧", "⟦their words⟧", "[...]", "outside the company", "own people",
-		"that they chose", "neither in the order", "have not written", "an email of theirs", "The order", "read nothing", "saw it come from", "only the agent says so"} {
+		"that they chose", "neither in the order", "have not written", "an email of theirs", "The order", "read nothing", "saw it come from", "only the agent says so", "1 of 2", "Of 1 more"} {
 		if !strings.Contains(all.String(), said) {
 			t.Errorf("no question here says %q, so nobody would see that it changed", said)
 		}
