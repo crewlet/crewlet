@@ -1,0 +1,144 @@
+package ask
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/module"
+)
+
+// accountsWithin bounds reading every agent's account.
+const accountsWithin = 90 * time.Second
+
+// AccountsQuestion asks what each of these agents has at the vendor. They are every
+// agent with an account, those that left the company included, and every one that is
+// to have one.
+type AccountsQuestion struct {
+	Question
+	Agents []Member `json:"agents"`
+}
+
+// AccountsAnswer is each agent's, by its handle. One that is left out is one nobody
+// read, never one without an account.
+type AccountsAnswer struct {
+	Agents map[string]*Seen `json:"agents"`
+}
+
+// Seen is what the vendor has for an agent.
+type Seen struct {
+	// There says that it has an account, and On that this can be used.
+	There bool `json:"there"`
+	On    bool `json:"on,omitempty"`
+
+	// ID, Name and Also are who it is.
+	ID   string   `json:"id,omitempty"`
+	Name string   `json:"name,omitempty"`
+	Also []string `json:"also,omitempty"`
+
+	Access
+
+	// Credential is one of [Good] and [Gone], and empty where the vendor can't tell.
+	Credential string `json:"credential,omitempty"`
+
+	// Ends is when what it signs in with stops working.
+	Ends time.Time `json:"ends,omitzero"`
+
+	// Retired are the credentials the account still has besides the one in use.
+	Retired []Retired `json:"retired,omitempty"`
+
+	// Refused is why the vendor won't say, which a person can do something about,
+	// and Failed what went wrong otherwise.
+	Refused *Refused `json:"refused,omitempty"`
+	Failed  string   `json:"failed,omitempty" untrusted:"fence"`
+}
+
+// Retired is one credential that is no longer in use.
+type Retired struct {
+	Label string    `json:"label" untrusted:"name"`
+	Since time.Time `json:"since,omitzero"`
+}
+
+// What a [Seen.Credential] says.
+const (
+	// Good is a credential the vendor shows.
+	Good = "good"
+
+	// Gone is a vendor that shows none, whatever the engine keeps.
+	Gone = "gone"
+)
+
+// Accounts has the program read what each member has at the vendor. Each of them is
+// in the answer.
+func (a *Asker) Accounts(ctx context.Context, members []Member) (map[string]*Seen, error) {
+	asked, err := a.question(ctx, DoAccounts)
+	if err != nil {
+		return nil, err
+	}
+	q := AccountsQuestion{Question: asked, Agents: make([]Member, 0, len(members))}
+	may := allowed{within: shareOf(ctx, accountsWithin)}
+	for _, m := range members {
+		m, err := a.member(ctx, m)
+		if err != nil {
+			return nil, err
+		}
+		q.Agents, may.agents = append(q.Agents, m), append(may.agents, m.Handle)
+	}
+	var answer AccountsAnswer
+	if err := a.ask(ctx, DoAccounts, may, q, &answer); err != nil {
+		return nil, err
+	}
+	out := make(map[string]*Seen, len(members))
+	for _, m := range members {
+		if out[m.Handle] = answer.Agents[m.Handle]; out[m.Handle] == nil {
+			out[m.Handle] = &Seen{Failed: "the integration's program said nothing about its account"}
+		}
+	}
+	return out, nil
+}
+
+// judge makes what is wrong with one agent's answer that agent's alone.
+func (s *AccountsAnswer) judge(d *module.Definition) error {
+	for handle, seen := range s.Agents {
+		if seen == nil {
+			continue
+		}
+		if err := seen.judge(d); err != nil {
+			s.Agents[handle] = &Seen{Failed: "the integration's program answered with an account that " + err.Error()}
+		}
+	}
+	return nil
+}
+
+func (s *Seen) judge(d *module.Definition) error {
+	switch {
+	case s.Refused != nil:
+		if err := s.Refused.judge(); err != nil {
+			return err
+		}
+		*s = Seen{Refused: s.Refused}
+		return nil
+	case s.Failed != "":
+		*s = Seen{Failed: said(s.Failed, maxSaid)}
+		return nil
+	case !s.There:
+		*s = Seen{}
+		return nil
+	case !isWord(s.ID):
+		return errors.New("has no id")
+	case len(s.Also) > maxAlso || !names(s.Also):
+		return fmt.Errorf("has more than %d other ids, or one that is none", maxAlso)
+	case s.Credential != "" && s.Credential != Good && s.Credential != Gone:
+		return fmt.Errorf("says its credential is %q, which is neither %s nor %s", said(s.Credential, maxTitle), Good, Gone)
+	case len(s.Retired) > maxFound:
+		return fmt.Errorf("has more than %d credentials it no longer uses", maxFound)
+	}
+	s.Name = said(s.Name, maxFact)
+	for i := range s.Retired {
+		if s.Retired[i].Label = said(s.Retired[i].Label, maxFact); s.Retired[i].Label == "" {
+			return errors.New("has a credential it no longer uses without a label")
+		}
+	}
+	return s.Access.judge(d)
+}
