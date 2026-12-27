@@ -123,11 +123,13 @@ func TestAPurgeBetweenTwoReadsHidesNoRestore(t *testing.T) {
 
 // ROWS THAT END RIGHT BELOW WHERE A TRIM LEFT THE LOG are held to the one record it removed
 // there, for equality: another history's stops them, and their own never does, however the
-// broker's clock went between the two. Rows that end anywhere else ask nobody, so a store
-// that is down keeps none of them from starting.
+// broker's clock went between the two. A LOG THAT BEGINS WITH ANOTHER RECORD than that trim
+// left was restored since, and the row says nothing of it. Rows that end anywhere else ask
+// nobody, so a store that is down keeps none of them from starting.
 //
 // Mutations: compare by the newest instant; take a silent row, or one about another sequence,
-// for another record; ask where the log holds the record, or begins further on.
+// for another record; go by a row that names another first record; ask where the log holds the
+// record, or begins further on.
 func TestRowsRightBelowTheTrimAreHeldToTheRecordItRemoved(t *testing.T) {
 	t.Parallel()
 	base := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
@@ -143,11 +145,13 @@ func TestRowsRightBelowTheTrimAreHeldToTheRecordItRemoved(t *testing.T) {
 		another bool
 		asked   int
 	}{
-		"another record stood there":           {log: from(10), gone: statelog.Removed{Below: 10, LastAt: at(25)}, another: true, asked: 1},
-		"another, by a clock that went back":   {log: from(10), gone: statelog.Removed{Below: 10, LastAt: at(5)}, another: true, asked: 1},
-		"their own did, to the microsecond":    {log: from(10), gone: statelog.Removed{Below: 10, LastAt: at(8).Add(700)}, asked: 1},
+		"another record stood there":           {log: from(10), gone: statelog.Removed{Below: 10, LastAt: at(25), LeftAt: at(30)}, another: true, asked: 1},
+		"another, by a clock that went back":   {log: from(10), gone: statelog.Removed{Below: 10, LastAt: at(5), LeftAt: at(30)}, another: true, asked: 1},
+		"their own did, to the microsecond":    {log: from(10), gone: statelog.Removed{Below: 10, LastAt: at(8).Add(700), LeftAt: at(30)}, asked: 1},
 		"the row says nothing of it":           {log: from(10), gone: statelog.Removed{Below: 10}, asked: 1},
-		"the row is about another sequence":    {log: from(10), gone: statelog.Removed{Below: 12, LastAt: at(25)}, asked: 1},
+		"the row is about another sequence":    {log: from(10), gone: statelog.Removed{Below: 12, LastAt: at(25), LeftAt: at(30)}, asked: 1},
+		"the log begins with another record":   {log: from(10), gone: statelog.Removed{Below: 10, LastAt: at(25), LeftAt: at(29)}, asked: 1},
+		"nobody says which it began with":      {log: from(10), gone: statelog.Removed{Below: 10, LastAt: at(25)}, asked: 1},
 		"the store could not be reached":       {log: from(10), err: unread, asked: 1},
 		"the log begins further on, unreached": {log: from(12), err: unread},
 		"the log holds their record, unreached": {
@@ -198,7 +202,7 @@ func TestAPurgeBetweenTwoReadsHidesNoOtherRecord(t *testing.T) {
 		9: at(5), 10: at(6), 14: at(8)}}}
 	var gone statelog.Removed
 	log.purge = func() {
-		gone, log.first = statelog.Removed{Below: 10, LastAt: at(5)}, 10
+		gone, log.first = statelog.Removed{Below: 10, LastAt: at(5), LeftAt: at(6)}, 10
 		delete(log.stored, 9)
 	}
 	held, another, err := statelog.CheckpointDiverged(t.Context(), log, statelog.Checkpoint{
