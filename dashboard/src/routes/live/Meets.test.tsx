@@ -14,8 +14,10 @@ import type { ReactElement } from "react";
 import { MeetScreen, Meets } from "./Meets.tsx";
 import { Router } from "~/app/router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
+import { ViewerProvider } from "~/lib/viewer.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import type { MeetAnswer, MeetMessage, MeetRow, MeetsAnswer } from "~/protocol/index.ts";
+import { FRAME_ANSWERS } from "~/test/viewer.ts";
 
 class InertWebSocket {
   static CONNECTING = 0;
@@ -112,11 +114,13 @@ function mount(
     asked.push({ what, params });
     if (what === "meet" && answers.meet) return Promise.resolve(answers.meet());
     if (what === "meets" && answers.meets) return Promise.resolve(answers.meets());
-    return Promise.resolve({});
+    return Promise.resolve(FRAME_ANSWERS[what] ?? {});
   };
   render(
     <ClientContext.Provider value={{ store, socket }}>
-      <Router>{node}</Router>
+      <ViewerProvider>
+        <Router>{node}</Router>
+      </ViewerProvider>
     </ClientContext.Provider>,
   );
   return store;
@@ -416,6 +420,39 @@ test("a message says what it is in the meet", async () => {
     [...li.querySelectorAll(".crewlet-tag")].map((tag) => tag.textContent),
   );
   expect(tags).toEqual([["outcome"], ["still missing"], ["closing"], ["adjourned"], []]);
+});
+
+// A PERSON WHO SPOKE IS TOLD FROM THE AGENTS, who are in the meet and the person is not.
+// Mutation: drop the tag, or draw it on every message, and one reads as the other.
+test("a person's message says a person wrote it", async () => {
+  mount({
+    meet: () =>
+      answer({
+        messages: [
+          { ...message(1, "Use staging."), from: "ada", from_kind: "human", turn_id: "" },
+          { ...message(2, "Which one?"), to: ["ada"], asks_answer: true },
+          { ...message(3, "Either."), from: "grace.hopper", from_kind: "operator", turn_id: "" },
+        ],
+      }),
+  });
+  expect(await screen.findByText("Either.")).toBeTruthy();
+  const tags = [...document.querySelectorAll("[data-seq]")].map((li) =>
+    [...li.querySelectorAll(".crewlet-tag")].map((tag) => tag.textContent),
+  );
+  expect(tags).toEqual([["person"], ["asks an answer"], ["person"]]);
+});
+
+// A PERSON SPEAKS IN A MEET FROM ITS PAGE WHILE IT IS OPEN, before anybody has said
+// anything too, and in one that is over there is nothing to write to.
+// Mutation: draw the box on a meet that is over, or only once it has messages.
+test("an open meet's page has a box to message everyone in it, and a closed one's has none", async () => {
+  mount({ meet: () => answer() });
+  expect(await screen.findByLabelText("Message everyone in the meet")).toBeTruthy();
+  cleanup();
+
+  mount({ meet: () => answer({ meet: meet(closedBy("pm")), messages: [message(1, "Friday?")] }) });
+  expect(await screen.findByText("Friday?")).toBeTruthy();
+  expect(screen.queryByLabelText("Message everyone in the meet")).toBeNull();
 });
 
 // WHERE THE OUTCOME WAS POSTED IS SAID ONCE IT WAS, by the words the engine

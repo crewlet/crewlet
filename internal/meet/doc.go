@@ -49,7 +49,8 @@
 // with every named seat called, then [Meet.Join], [Meet.Decline],
 // [Meet.Leave], [Meet.SayDone], [Meet.Close] and [Meet.PostOutcome].
 // [Meet.Send] returns the new seq, and the caller builds the message's row
-// with [MessageSent], which carries the words the record never holds. So a
+// with [MessageSent], which carries the words the record never holds; so does
+// [Meet.Steer], with [Meet.PersonMessageSent]. So a
 // writer cannot change the record without the row that says so, nor publish a
 // row for a change that did not land. The usage, but for the changes whose word
 // is owed (below), is: run the transition inside
@@ -122,6 +123,27 @@
 // turn id, not a launch's, keys it, because a run resumed in its own session is
 // relaunched.
 //
+// # A person speaks in it and is never in it
+//
+// Somebody reading the meet on its page may say something to everyone in it
+// ([Meet.Steer]): a message in its one order, which ends every wait and asks again
+// whoever was done with the outcome. THEY ARE NO PARTICIPANT, because a person leaves
+// without a word: the meet waits for them neither to join, to speak, to be done nor to
+// post, so it closes as it would without them and needs no time limit to.
+//
+//   - WHAT IT KEEPS OF THEM ([Person]) is the name a member answers them by, the number
+//     of their last message and the request that sent it, so that request sent again is
+//     the same message. It has room for [coord.MaxMeetPeople], and lets go first whoever
+//     spoke longest ago.
+//   - A MEMBER MAY ASK THEM SOMETHING AND WAIT FOR IT where nobody else could speak, for
+//     at most [AnswerWait] from its message ([Meet.Wait]). Past that the wait is refused as
+//     any that nobody would end: whoever has not answered ([Meet.Unanswered]) may be gone,
+//     so the members go on, and what is still open goes in the outcome and on the work.
+//   - THEIR MESSAGES ARE COUNTED APART ([MaxSteers]) and take nothing off the members'
+//     budget: each adds one message for every member in the meet, to answer it with.
+//   - ONE THAT COMES AS THE MEET CLOSES is refused ([ErrClosed]), the record's order
+//     deciding, so nobody is told their words were sent to a meet that had ended.
+//
 // # Waiting
 //
 // A seat's wait in a meet is its place on the record ([Meet.Wait], [Waiting]),
@@ -132,7 +154,7 @@
 // the last message said to each until its run is known to have been handed it
 // ([Participant.Unread]), so the wait of whoever spoke is decided by what the others
 // are about to hear. Below two seats in it ([Meet.Seated]) nobody is left to answer
-// anybody, and the engine closes it.
+// anybody, and the engine closes it, whoever else speaks in it.
 //
 // # The numbers
 //
@@ -142,6 +164,8 @@
 //     the work, where people see it. The send that reaches it is delivered; the
 //     engine then closes the meet (reason budget) and tells [Meet.Poster] to write
 //     the outcome where the work lives.
+//   - [MaxSteers], ten messages from people, as many as notes one turn takes; and
+//     [AnswerWait], four minutes for a person's answer, which is one wait call.
 //   - [MaxColleagues], seven seats and runs beside the caller: every message is a
 //     prompt in each recipient's session, eight seats is a seat's own most
 //     runs around it (sandbox.MaxRunsAround), and at seven each speaking once

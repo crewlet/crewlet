@@ -134,9 +134,13 @@ type MeetMessage struct {
 	Seq int    `json:"seq"`
 	At  string `json:"at"`
 	// From is the key of the participant that wrote it (as ClosedBy), empty
-	// for the engine's own word.
-	From string `json:"from"`
-	// To is the keys it was addressed to, empty for everyone in the meet.
+	// for the engine's own word. Where a person wrote it, whom no participant is,
+	// FromKind says so, `human` with their seat's handle and `operator` with the
+	// login of one who holds none.
+	From     string `json:"from"`
+	FromKind string `json:"from_kind,omitempty"`
+	// To is whom it was addressed to, by key or a person's name, empty for everyone
+	// in the meet.
 	To    []string `json:"to"`
 	Words string   `json:"words" untrusted:"fence"`
 	// Kind is what the message does toward the meet's end, empty for one that only
@@ -229,7 +233,7 @@ func (a *MeetAnswer) add(rec store.EventRecord) error {
 			return err
 		}
 		a.Messages = append(a.Messages, MeetMessage{
-			Seq: e.Seq, At: at, From: e.Sender, To: nonNil(e.To), Words: e.Content,
+			Seq: e.Seq, At: at, From: e.Sender, FromKind: string(e.SenderKind), To: nonNil(e.To), Words: e.Content,
 			Kind: string(e.Kind), AsksAnswer: e.AsksAnswer, EventID: rec.ID, TurnID: e.TurnID,
 		})
 	case types.MeetOutcomePosted{}.EventType():

@@ -16,6 +16,7 @@ import (
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/named"
 	"github.com/crewlet/crewlet/internal/store"
@@ -73,13 +74,13 @@ func publish(t *testing.T, log *store.EventLog, id string, at time.Time, e inter
 // Its rows are split across data nodes whose clocks are not its order: the
 // meet numbers every message (`seq`). The record says who was called, where
 // each stands and who is done with the outcome, a run of the caller's seat by
-// its turn id and in its own right; the rows say what was said, the outcome and
-// what is missing among it, which the record keeps no words of.
+// its turn id and in its own right; the rows say what was said, which the record
+// keeps no words of, and which message a person sent, whom no participant is.
 //
 // Mutation: read the rows from the asker's store alone, order the messages by
-// time, drop what a message is in its meet, leave out who is done or which
-// message the outcome is, drop a run's turn id, or give a run its seat's word, and
-// a case fails.
+// time, drop what a message is in its meet, leave out who is done or which message the
+// outcome is, drop a run's turn id, give a run its seat's word, or serve a person's
+// message as a participant's, and a case fails.
 func TestAMeetIsReadWholeAcrossTheFleetInItsOwnOrder(t *testing.T) {
 	t.Parallel()
 	fleet, a, b := twoNodes(t)
@@ -110,8 +111,10 @@ func TestAMeetIsReadWholeAcrossTheFleetInItsOwnOrder(t *testing.T) {
 		Sender: "lead/turn-lead-2", Content: "monday is a freeze", Kind: types.MeetKindMissing, TurnID: "turn-lead-2"})
 	publish(t, b, "done", at.Add(8*time.Minute), types.MeetDone{MeetID: m.ID, Seat: "eng", OutcomeSeq: 5,
 		TurnID: "turn-eng"})
+	publish(t, a, "steered", at.Add(9*time.Minute), types.MeetMessageSent{MeetID: m.ID, Seq: 7, Sender: "ada",
+		SenderKind: iam.ActorHuman, Content: "the freeze is lifted"})
 	publish(t, b, "closed", at.Add(10*time.Minute), types.MeetClosed{MeetID: m.ID, ClosedBy: "lead",
-		CloseReason: string(meet.CloseOutcome), OutcomeSeq: 5, Without: []string{"lead/turn-lead-2"}, MessageCount: 6})
+		CloseReason: string(meet.CloseOutcome), OutcomeSeq: 5, Without: []string{"lead/turn-lead-2"}, MessageCount: 7})
 	publish(t, a, "elsewhere", at.Add(2*time.Minute), types.MeetMessageSent{MeetID: other, Seq: 1,
 		Sender: "pm", Content: "another meet"})
 
@@ -122,18 +125,25 @@ func TestAMeetIsReadWholeAcrossTheFleetInItsOwnOrder(t *testing.T) {
 		t.Errorf("coverage %+v (cut %v), want both nodes, complete and uncut", got.Coverage, got.Cut)
 	}
 	var seqs []int
-	var from, kinds []string
+	var from, people, kinds []string
 	for _, msg := range got.Messages {
 		seqs, from, kinds = append(seqs, msg.Seq), append(from, msg.From), append(kinds, msg.Kind)
+		if msg.FromKind != "" {
+			people = append(people, msg.FromKind+" "+msg.From)
+		}
 		if msg.To == nil {
 			t.Errorf("message %d's to is null, which the wire declares a list", msg.Seq)
 		}
 	}
-	if !slices.Equal(seqs, []int{1, 2, 3, 4, 5, 6}) ||
-		!slices.Equal(from, []string{"lead", "eng", "", "lead/turn-lead-2", "lead", "lead/turn-lead-2"}) {
-		t.Fatalf("messages %v from %v, want 1 to 6 from lead, eng, the engine, lead's run, lead and its run", seqs, from)
+	if !slices.Equal(seqs, []int{1, 2, 3, 4, 5, 6, 7}) ||
+		!slices.Equal(from, []string{"lead", "eng", "", "lead/turn-lead-2", "lead", "lead/turn-lead-2", "ada"}) {
+		t.Fatalf("messages %v from %v, want 1 to 7 from lead, eng, the engine, lead's run, lead, its run and ada",
+			seqs, from)
 	}
-	if !slices.Equal(kinds, []string{"", "", "", "", "outcome", "missing"}) ||
+	if !slices.Equal(people, []string{"human ada"}) {
+		t.Errorf("the messages people sent are %v, want ada's alone", people)
+	}
+	if !slices.Equal(kinds, []string{"", "", "", "", "outcome", "missing", ""}) ||
 		got.Messages[4].Words != "ship monday, rollback first" {
 		t.Errorf("the messages are %q, the fifth saying %q; want lead's outcome fifth, then what is missing", kinds,
 			got.Messages[4].Words)

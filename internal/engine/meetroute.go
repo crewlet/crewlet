@@ -875,9 +875,10 @@ func meetAddressees(m meet.Meet, from string, to []string) meetAddressed {
 // for its word on, under the id the meet, seq and key derive, so a retried delivery is
 // the same delivery: a partition of its own, decided alone, on the meet's conversation.
 // A participant's message is one hop past by, its writer's seat, as a meet's start is
-// past its caller, so a turn it starts is held to the depth cap; the engine's word
-// carries no hop and starts no turn. It answers who may not have been handed it, by key,
-// with why: a wake whose publish got no answer may be there.
+// past its caller, so a turn it starts is held to the depth cap, and so is a person's
+// ([meetWriter.Person]); the engine's word carries no hop and starts no turn. It
+// answers who may not have been handed it, by key, with why: a wake whose publish got
+// no answer may be there.
 func (e *Engine) deliverMeet(ctx context.Context, m meet.Meet, msg types.MeetMessage, by meetWriter,
 	to []string) ([]string, error) {
 
@@ -903,7 +904,7 @@ func (e *Engine) deliverMeet(ctx context.Context, m meet.Meet, msg types.MeetMes
 		msg.For, msg.Awaits = key, m.Awaits(key)
 		ev := events.New(msg, tracing.TraceOf(ctx))
 		ev.ID = meetDeliveryID(m, msg.Seq, key)
-		ev.Source = types.MeetSeatOf(msg.From)
+		ev.Source = by.source()
 		ev.DelegationDepth, ev.DelegationChain, ev.ParentTurnID = by.Depth, slices.Clone(by.Chain), msg.FromTurn
 		if by.Seat != "" {
 			ev.DelegationDepth, ev.DelegationChain = by.Depth+1, chainWith(by.Chain, by.Seat)
@@ -933,14 +934,15 @@ const (
 )
 
 // errNobodyToTell is a message its run did not get whose writer cannot be told
-// so: the engine's own word, which has none, or any in a meet that is over, where
-// nothing more is said.
+// so: the engine's own word, which has none, any in a meet that is over, where
+// nothing more is said, or that of a person the meet's record names no more.
 var errNobodyToTell = errors.New("engine: nobody can be told that a meet's message was not delivered")
 
 // tellNotDelivered tells msg's writer that the participant key names did not
-// get it, and why: the engine's word through the meet, to them alone. An error is nobody
-// told: [errNobodyToTell], or a record that did not answer. A word that was
-// numbered and not published is in the meet, where they read it.
+// get it, and why: the engine's word through the meet, to them alone, which a person
+// reads on its page. An error is nobody told: [errNobodyToTell], or a record that did
+// not answer. A word that was numbered and not published is in the meet, where they
+// read it.
 func (e *Engine) tellNotDelivered(ctx context.Context, msg *types.MeetMessage, key, why string) error {
 	switch {
 	case msg.From == "":
@@ -961,7 +963,7 @@ func (e *Engine) tellNotDelivered(ctx context.Context, msg *types.MeetMessage, k
 	sent, err := e.sendMeet(ctx, meetWriter{}, m, types.MeetMessage{To: []string{msg.From}, Text: text})
 	switch {
 	case err == nil, errors.Is(err, meet.ErrNoMeet):
-	case errors.Is(err, meet.ErrClosed):
+	case errors.Is(err, meet.ErrClosed), errors.Is(err, meet.ErrNotParticipant):
 		return errNobodyToTell
 	case sent.Seq > 0:
 		log.WarnContext(ctx, "meet_word_unpublished", "meet", msg.MeetID.String(), "seq", sent.Seq,
