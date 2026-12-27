@@ -412,6 +412,7 @@ integrations:
       team: acme
   gitlab:
     enabled: true
+    url: https://gitlab.acme.example
     provisioning:
       admin_token: "${GITLAB_ADMIN}"
       group: acme

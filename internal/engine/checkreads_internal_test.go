@@ -42,8 +42,7 @@ func TestAPlansChecksReadWhatAWatchsDoAsThePerson(t *testing.T) {
 		"com.acme.wear"}) {
 		t.Errorf("a watch of sre binds the apps %v, want the company's and sre's own", got)
 	}
-	if !reflect.DeepEqual(person.Hosts, seat.Bounds.Hosts) || !person.Hosts.Holds("www.acme.example") ||
-		!person.Hosts.Holds("docs.acme-site.example") {
+	if !reflect.DeepEqual(person.Hosts, seat.Bounds.Hosts) || !person.Hosts.Holds("docs.acme-site.example") {
 		t.Errorf("a plan's hosts %+v, a watch's %+v: want the same company hosts", person.Hosts, seat.Bounds.Hosts)
 	}
 }

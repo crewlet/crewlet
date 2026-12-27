@@ -101,7 +101,7 @@ roles:
     handle: web
     llm: ` + chain + `
     integrations:
-      scaleway: {enabled: true}
+      scaleway: {enabled: true, projects: [22222222-2222-4222-8222-222222222222]}
       google_analytics: {enabled: true, level: read, properties: ["111"]}
 `
 }
