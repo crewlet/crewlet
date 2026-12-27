@@ -38,7 +38,7 @@ type MailState string
 
 // The states of a door.
 const (
-	// MailOff: email isn't on, or the node is no mail server, or is going.
+	// MailOff: email isn't on, or the node is no mail server, or it drains.
 	MailOff MailState = "off"
 	// MailShut: its tests haven't all said yes, or one that must hold said no since.
 	MailShut MailState = "shut"
