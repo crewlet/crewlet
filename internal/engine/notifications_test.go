@@ -222,7 +222,7 @@ func TestAConfiguredHostedChatSurfaceActuallyRoutes(t *testing.T) {
     llm: zulu
     integrations:
       slack:
-        enabled: false
+        enabled: true
         bot_token: ${SLACK_CEO_TOKEN}
         signing_secret: ${SLACK_CEO_SIGNING}`, 1) + `
 integrations:

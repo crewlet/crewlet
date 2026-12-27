@@ -208,11 +208,6 @@ type Engine struct {
 	// ([Engine.UsePostures]); atomic, like grantSaver.
 	postures atomic.Pointer[worklet.Postures]
 
-	// seatAccessPending is why the migration onto per-seat access left each
-	// integration (by integration.Kind) unmigrated on its last attempt, for
-	// the access pass's finding ([Engine.MigrateSeatAccess]).
-	seatAccessPending sync.Map
-
 	// offers is each integration's per-seat offer, read live from its vendor
 	// and reused per revision ([Engine.seatOffers]).
 	offers offerCache

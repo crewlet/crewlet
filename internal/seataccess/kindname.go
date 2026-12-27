@@ -2,7 +2,6 @@ package seataccess
 
 import (
 	"cmp"
-	"strings"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -39,23 +38,4 @@ func LaneNameIn(c *config.Company, lane Lane) string {
 		return LaneName(lane)
 	}
 	return KindNameIn(c, integration.Kind(lane))
-}
-
-// UnmigratedFinding is what the access pass reports for an integration the
-// company connects whose seats the migration onto per-seat access has not
-// moved yet: which integration, that its access migration has not finished,
-// and why where the migration said why (a vendor that did not answer, a role
-// it does not list). Its agents' accounts are left exactly as they are.
-func UnmigratedFinding(kind integration.Kind, reason string) integration.Finding {
-	name := KindName(kind)
-	detail := name + "'s access migration has not finished, so its agents' accounts " +
-		"are left exactly as they are"
-	if reason = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(reason), ".")); reason != "" {
-		detail += ": " + reason
-	}
-	return integration.Finding{
-		Kind: integration.FindingIdentityMissing, Subject: string(kind), Detail: detail,
-		Remedy: "The migration is tried again every minute. Where it names a vendor that " +
-			"did not answer or a role it does not list, settle that at " + name,
-	}
 }

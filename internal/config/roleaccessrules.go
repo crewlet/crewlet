@@ -148,8 +148,8 @@ func (c *Company) connected(lane string) bool {
 // ONLY WHERE THE ENGINE PROVISIONS THE KIND ([Company.documentMode]). An
 // agent whose account or token was made outside Crewlet (D4b) holds whatever
 // access it was given there; the engine binds its credential and grants
-// nothing, so a level would be a setting nothing reads, and requiring one left
-// a migrated company with external seats failing its own admission.
+// nothing, so a level would be a setting nothing reads, and requiring one would
+// refuse a company whose seats are external.
 func (c *Company) levelRequired(kind string) bool {
 	return c.documentMode(kind) == SeatCredentialEngine
 }
@@ -301,8 +301,7 @@ func (c *Company) checkGitHubAccess(p *problems, path Path, b *RoleGitHub) {
 
 // EngineWrittenChanges is every engine-written field next changes from prior,
 // as a document path: a GitHub App's `app_id`, `app_slug` and
-// `installation_id`, which only the engine writes after GitHub has answered,
-// and `seat_access_migrated`, which only the engine's migration writes.
+// `installation_id`, which only the engine writes after GitHub has answered.
 //
 // A WRITE RULE, NOT A DOCUMENT RULE: the document cannot say who wrote it, so
 // the write path refuses a change here from any writer but the engine's own.
@@ -315,9 +314,6 @@ func EngineWrittenChanges(prior, next *Company) []string {
 		return nil
 	}
 	var out []string
-	if !sameSet(prior.SeatAccessMigrated, next.SeatAccessMigrated) {
-		out = append(out, field("seat_access_migrated").String())
-	}
 	before := map[string]*RoleGitHub{}
 	for role := range prior.EachRole() {
 		if handle := role.IdentityKey(); handle != "" {
@@ -344,12 +340,4 @@ func EngineWrittenChanges(prior, next *Company) []string {
 		}
 	}
 	return out
-}
-
-// sameSet reports whether a and b hold the same entries, in any order.
-func sameSet(a, b []string) bool {
-	a, b = slices.Clone(a), slices.Clone(b)
-	slices.Sort(a)
-	slices.Sort(b)
-	return slices.Equal(slices.Compact(a), slices.Compact(b))
 }

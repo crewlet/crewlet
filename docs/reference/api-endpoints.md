@@ -3466,9 +3466,9 @@ Fields of an `options` entry:
 
 `observed.retired` lists the credentials an account still holds besides the sealed one (`label`, what the vendor shows of each, and `since`, when it was created as near as Crewlet knows), where the vendor can tell: while it is non-empty on a lane that is on, every pass plans the `retire` op, a person's step to delete them at the vendor.
 
-Where the operator writes the company document (`api.auth.company_writers`), the answer carries `"managed_by": "operator"` and the tab is read-only: a save and `keep` are refused `403 config_managed`, naming the Seat object as the place to change the agent's access. A seat the document no longer has whose account the engine still records is listed with `"departed": true`, and only `remove` applies to it. `notice` carries a company-level warning, such as the one the migration raises when an agent's credential was kept in a variable something else also names (a company setting, a unit's shared credentials or another agent): the integration's own [`credential_shared`](../concepts/integration-reconcile.md#what-a-pass-reports) finding, drawn on the tab until the variable is written again.
+Where the operator writes the company document (`api.auth.company_writers`), the answer carries `"managed_by": "operator"` and the tab is read-only: a save and `keep` are refused `403 config_managed`, naming the Seat object as the place to change the agent's access. A seat the document no longer has whose account the engine still records is listed with `"departed": true`, and only `remove` applies to it.
 
-A lane has a `plan` only where the sync takes steps on it: an integration the engine provisions, once its migration onto per-seat access has finished. On a lane managed outside Crewlet, and on an integration still waiting on its migration, `plan` is empty and a draft's plan lists no steps.
+A lane has a `plan` only where the sync takes steps on it: an integration the engine provisions. On a lane managed outside Crewlet, `plan` is empty and a draft's plan lists no steps.
 
 **`POST /setup/integrations/{kind}/access/plan`** takes a draft and answers what saving it would do at the vendor, writing nothing. It is the plan the sync takes its steps from:
 
@@ -3536,18 +3536,6 @@ Every action but `keep` is carried by a sync, and one asked while a sync of the 
 - **Sealing:** a value that passes is sealed by the agent's own sync under the name the engine derives for it, the agent is read back with it, and the answer is `{"verdict": <the shape a check answers in>, "access": <the Agents
   tab>}`, see [Checking a credential before it is stored](#checking-a-credential-before-it-is-stored). The value is never echoed, logged or recorded: the audit line names the seat, the lane, the account and its id, and what the vendor shows of the credential (DigitalOcean's expected token name).
 - **Other refusals:** an agent that is not on at the integration is `409 invalid_input`, a kind that takes no pasted credential is `404 no_seat_access`, and a sync in flight is `409 pass_in_flight`.
-
-#### Moving a company onto per-seat access
-
-A document written before per-seat access named a `${VAR}` to say an agent was on at a vendor, and set one role for the whole company (`provisioning.role`, `access_level`, a GitHub `tier`). On first start the engine migrates it, one integration at a time, in one revision attributed to `seat access migration`: each agent seat states `enabled` per integration, judged on the credentials it named itself and the ones its unit's `mcp_env` shares with it, as the earlier engine read them.
-
-- An agent whose account exists keeps the role or level the vendor shows for it; only an agent with no account yet takes the company's role, in the vendor's own terms.
-- A Jira or Confluence agent with no role of its own keeps product access only (no project or space role).
-- A credential is never sealed over one the agent already holds under its own name, and GitHub's installation tokens, which the engine issues at use, are never moved.
-- A credential that named a variable something else also names (a company setting, a unit's shared credentials or another agent) is never moved: the agent gets a new one from its next sync, and the Agents tab warns that the shared credential must be replaced until it is.
-- A unit's shared key for a tool server the engine now binds itself is removed from the unit.
-
-The document lists the integrations it has moved in `seat_access_migrated`, and the access sync for an integration acts on no agent until it is listed. An integration whose vendor does not answer stays unlisted, with its seats exactly as they were, and the engine tries again every minute. Its access pass reports an `identity_missing` finding that names the integration, says its access migration has not finished, and gives the reason in the migration's own words (that the vendor did not answer); the log's `seat_access_migration_pending` line carries the full cause. An integration the company does not connect is not waiting on the migration and reports nothing, and neither does one whose own setup still waits on a person (its pass reports a missing credential or a step to take): that finding is what it reports instead. Reverting to a revision written before the migration closes the gate again, and the next attempt migrates that document.
 
 ### A seat's trusted repository configs
 

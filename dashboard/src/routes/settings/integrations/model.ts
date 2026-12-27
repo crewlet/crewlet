@@ -590,7 +590,6 @@ const KIND_WORDS: Record<string, string> = {
   identity_failed: "An agent's account could not be made",
   grant_pending: "A permission is waiting on approval",
   grant_short: "An agent has less access than it needs",
-  credential_shared: "Agents share one key",
 };
 
 /**

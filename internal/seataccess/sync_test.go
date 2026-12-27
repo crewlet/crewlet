@@ -347,55 +347,6 @@ func TestASharedSinkStillLetsTheSeatBeTurnedOff(t *testing.T) {
 	}
 }
 
-// WHILE A COMPANY CREDENTIAL MAY STILL HOLD THE AGENT'S VALUE (D12), nothing
-// that would stop that value working is taken: the step waits on a person,
-// until the credential is written after the migration found it. Absent the
-// store's answer, the hold stays.
-//
-// Mutation: drop the hold, and turning the agent off cuts the company
-// setting off with it.
-func TestSyncHoldsWhatWouldRetireASharedCredentialUntilItIsReplaced(t *testing.T) {
-	t.Parallel()
-	h := newHarness()
-	h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "a"}), nil)
-	rec := h.record(t)
-	rec.SharedCredential = &seataccess.SharedCredential{Variable: "ROBOTS_APP_KEY", RaisedAt: at}
-	if err := h.ledger.Put(t.Context(), rec); err != nil {
-		t.Fatal(err)
-	}
-	off := company(&config.RoleConnection{Enabled: no(), Level: "a"})
-	syncWith := func(written seataccess.Written) {
-		t.Helper()
-		if _, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
-			Fleet:  fleettime.New(func() time.Time { return at }, nil),
-			Vendor: h.v, Open: seataccess.OpenInput{Config: off}, Ledger: h.ledger, Sink: h.sink,
-			Now: func() time.Time { return at }, Written: written,
-		}); err != nil {
-			t.Fatalf("Sync: %v", err)
-		}
-	}
-
-	for name, written := range map[string]seataccess.Written{
-		"no answer": nil,
-		"not since": func(context.Context, string) (time.Time, bool, error) { return at.Add(-time.Hour), true, nil },
-	} {
-		syncWith(written)
-		if acct := h.v.Account("sre"); acct == nil || !acct.Enabled[robots] {
-			t.Fatalf("%s: the account was turned off while the company credential may hold its key", name)
-		}
-		got := h.record(t).Lanes[robots].Sync
-		if got.Outcome != seataccess.OutcomeWaiting || got.Error == nil ||
-			got.Error.Actor != seataccess.ByYou || !strings.Contains(got.Error.Remedy, "ROBOTS_APP_KEY") {
-			t.Fatalf("%s: sync = %+v, want a person's step naming the credential to replace", name, got)
-		}
-	}
-
-	syncWith(func(context.Context, string) (time.Time, bool, error) { return at.Add(time.Hour), true, nil })
-	if acct := h.v.Account("sre"); acct == nil || acct.Enabled[robots] {
-		t.Fatalf("account = %+v, want it turned off once the credential was replaced", acct)
-	}
-}
-
 // AN ACCOUNT THE VENDOR SHOWS ON IS RECORDED ACTIVE (D3): turned back on by
 // hand after this engine turned it off, a later off made by hand is a
 // person's, left as it is, never credited to the engine and undone.
@@ -671,29 +622,6 @@ func TestSyncTakesNothingAwayWithoutALedgerRow(t *testing.T) {
 	}
 	if acct := h.v.Account("sre"); acct == nil || !acct.Enabled[robots] {
 		t.Fatalf("account = %+v, want it untouched", acct)
-	}
-}
-
-// AN UNMIGRATED INTEGRATION IS LEFT ALONE: its document reads every seat as
-// off, so a sync makes no vendor call at all, not even opening a session, and
-// says why.
-func TestAnUnmigratedIntegrationGetsNoVendorCall(t *testing.T) {
-	t.Parallel()
-	h := newHarness()
-	h.v.Seed("sre", "a", nil, robots)
-	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
-		Fleet:  fleettime.New(nil, nil),
-		Vendor: h.v, Open: seataccess.OpenInput{Config: company(nil)}, Ledger: h.ledger, Sink: h.sink,
-		Unmigrated: true,
-	})
-	if err != nil {
-		t.Fatalf("Sync: %v", err)
-	}
-	if h.v.Opened != 0 || len(h.v.Applied) != 0 {
-		t.Fatalf("opened %d sessions and applied %v, want none", h.v.Opened, h.v.Applied)
-	}
-	if len(report.Findings) != 1 || !strings.Contains(report.Findings[0].Detail, "migration") {
-		t.Fatalf("findings = %+v, want one saying the migration has not finished", report.Findings)
 	}
 }
 

@@ -72,8 +72,8 @@ func TestClientForRefusesASeatThatCannotAct(t *testing.T) {
 		APIBase: base, WebBase: base, Org: "acme",
 		Seats: []github.SeatApp{
 			installedSeat(t, "other", 41),
-			{Handle: "fresh", Permissions: tierPerms("read_only", false)},
-			{Handle: "half", AppID: 44, Slug: "half", Permissions: tierPerms("read_only", false)},
+			{Handle: "fresh", Permissions: reads()},
+			{Handle: "half", AppID: 44, Slug: "half", Permissions: reads()},
 			off,
 		},
 	}}

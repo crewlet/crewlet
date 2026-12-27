@@ -46,7 +46,7 @@ func installedSeat(t *testing.T, handle string, id int64) github.SeatApp {
 	t.Helper()
 	_, pem := testKey(t)
 	return github.SeatApp{
-		Handle: handle, Name: handle, Permissions: tierPerms("read_only", false),
+		Handle: handle, Name: handle, Permissions: reads(),
 		AppID: id, Slug: handle, InstallationID: id, Key: pem,
 	}
 }
@@ -110,8 +110,8 @@ func TestALookupSkipsSeatsThatCannotRead(t *testing.T) {
 		Seats: []github.SeatApp{
 			// No app at all, then created and installed nowhere, then
 			// one that works.
-			{Handle: "fresh", Permissions: tierPerms("read_only", false)},
-			{Handle: "half", AppID: 41, Slug: "half", Permissions: tierPerms("read_only", false)},
+			{Handle: "fresh", Permissions: reads()},
+			{Handle: "half", AppID: 41, Slug: "half", Permissions: reads()},
 			installed,
 		},
 	}}
@@ -161,7 +161,7 @@ func TestALookupWithNoInstalledAppRefusesRatherThanAnsweringEmpty(t *testing.T) 
 	t.Parallel()
 	lookup := &github.SeatLookup{Opts: github.SeatAppOptions{
 		APIBase: "https://api.github.example", Org: "acme",
-		Seats: []github.SeatApp{{Handle: "fresh", Permissions: tierPerms("read_only", false)}},
+		Seats: []github.SeatApp{{Handle: "fresh", Permissions: reads()}},
 	}}
 
 	people, err := lookup.Of(t.Context(), "acme", "api", "issue", 16)
