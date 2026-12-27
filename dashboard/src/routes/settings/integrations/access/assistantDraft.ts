@@ -72,7 +72,7 @@ import {
   ASSISTANT_PAGE_DRAFT_HINT_MAX_RUNES,
   ASSISTANT_PAGE_DRAFT_LABEL_MAX_RUNES,
 } from "~/contract/assistant.ts";
-import type { AccessSeat, GitHubAccess } from "~/contract/access.ts";
+import type { AccessSeat, PermissionLevel } from "~/contract/access.ts";
 import {
   DraftRefusal,
   latestWrite,
@@ -112,7 +112,7 @@ import {
   withoutGrant,
   type Lane,
 } from "./logic.ts";
-import { GITHUB_ACCESS_NAMES, laneWords } from "./words.ts";
+import { PERMISSION_LEVEL_NAMES, laneWords } from "./words.ts";
 
 /** One field of an integration's access draft. */
 type Field = DraftFieldSpec<AccessDraft>;
@@ -353,7 +353,7 @@ function levelsField(seat: AccessSeat, lane: Lane, path: string): Field {
   };
 }
 
-/** One GitHub permission, as the permissions dialog sets it: No access, Read-only or Read and write. */
+/** One permission, as the permissions dialog sets it: No access, Read-only or Read and write. */
 function permissionField(
   seat: AccessSeat,
   lane: Lane,
@@ -361,21 +361,21 @@ function permissionField(
   perm: NonNullable<Lane["permissions"]>[number],
 ): Field {
   // WRITE ONLY IS GITHUB'S RULE (Workflows): the dialog offers no Read-only.
-  const allowed: readonly ("none" | GitHubAccess)[] = perm.write_only
+  const allowed: readonly ("none" | PermissionLevel)[] = perm.write_only
     ? ["none", "write"]
     : ["none", "read", "write"];
-  const words = orList(allowed.map((access) => GITHUB_ACCESS_NAMES[access]));
+  const words = orList(allowed.map((access) => PERMISSION_LEVEL_NAMES[access]));
   return {
     path: `${path}.permission.${segment(perm.key)}`,
     label: named(seat, (name) => `${name}'s ${perm.name} permission`),
     hint: words,
-    read: (d) => GITHUB_ACCESS_NAMES[wantOf(d, seat, lane.key).permissions?.[perm.key] ?? "none"],
+    read: (d) => PERMISSION_LEVEL_NAMES[wantOf(d, seat, lane.key).permissions?.[perm.key] ?? "none"],
     write: (d, value) => {
       if (!wantOf(d, seat, lane.key).enabled) {
         return refuse(offWords(seat, lane, `${perm.name} permission`));
       }
       const found = pick(
-        allowed.map((access) => ({ names: [GITHUB_ACCESS_NAMES[access]], value: access })),
+        allowed.map((access) => ({ names: [PERMISSION_LEVEL_NAMES[access]], value: access })),
         typedText(value),
       );
       return typeof found === "object"

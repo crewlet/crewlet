@@ -518,7 +518,7 @@ type RoleGitHub struct {
 	// terms, each read or write; a permission left out is No access. The
 	// app is registered at these (least privilege, D5), so a raise past
 	// them waits for an owner to accept it at GitHub.
-	Permissions map[string]GitHubAccess `yaml:"permissions,omitempty" json:"permissions,omitempty" desc:"GitHub App permissions (contents, issues, pull_requests, checks, actions, deployments, workflows), each read or write; absent is No access."`
+	Permissions map[string]PermissionLevel `yaml:"permissions,omitempty" json:"permissions,omitempty" desc:"GitHub App permissions (contents, issues, pull_requests, checks, actions, deployments, workflows), each read or write; absent is No access."`
 
 	// Repos are the repositories this seat works in, as owner/name. Empty
 	// means every repository the installation covers, which is what the

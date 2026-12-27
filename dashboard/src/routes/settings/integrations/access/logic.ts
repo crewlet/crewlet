@@ -20,19 +20,19 @@ import type {
   AccessSeat,
   AccessSeatLane,
   AccessStep,
-  GitHubAccess,
+  PermissionLevel,
 } from "~/contract/access.ts";
 import { inTime, plural } from "~/lib/format.ts";
 import { andList } from "~/lib/words.ts";
 import { grantEntry, grantReach } from "~/lib/grants.ts";
 import { integrationDocHref } from "../docs.ts";
 import type { AccessDraft } from "~/lib/seatAccess/api.ts";
-import { GITHUB_ACCESS_NAMES, laneWords, ofModule, type LaneWords } from "./words.ts";
+import { PERMISSION_LEVEL_NAMES, laneWords, ofModule, type LaneWords } from "./words.ts";
 import { ago } from "~/lib/ago.ts";
 
 type Tone = "success" | "neutral" | "warning" | "danger" | "info";
 
-export type Permissions = Record<string, GitHubAccess>;
+export type Permissions = Record<string, PermissionLevel>;
 
 /**
  * One lane as the tab draws it: what the engine offers on it, keyed and named
@@ -84,7 +84,7 @@ export function levelsHeading(lane: Lane): string {
 const sameScope = (a: string[] | undefined, b: string[] | undefined) =>
   [...(a ?? [])].sort().join("\n") === [...(b ?? [])].sort().join("\n");
 
-const order = (a: GitHubAccess | undefined) => (a === "write" ? 2 : a === "read" ? 1 : 0);
+const order = (a: PermissionLevel | undefined) => (a === "write" ? 2 : a === "read" ? 1 : 0);
 
 export function samePermissions(
   lane: Lane,
@@ -237,13 +237,13 @@ export function withLevel(
   return drafted(draft, seat, lane, productOnly(lane, level) ? { level, scope: [] } : { level });
 }
 
-/** The permissions dialog: one GitHub permission at one access, No access dropping it. */
+/** The permissions dialog: one permission at one level, No access dropping it. */
 export function withPermission(
   draft: AccessDraft,
   seat: AccessSeat,
   lane: Lane,
   key: string,
-  access: "none" | GitHubAccess,
+  access: "none" | PermissionLevel,
 ): AccessDraft {
   const permissions = { ...(wantOf(draft, seat, lane.key).permissions ?? {}) };
   if (access === "none") delete permissions[key];
@@ -409,11 +409,11 @@ export function productOnlyNote(lane: Lane, want: AccessDesired): string | null 
   return emptyLevel(lane)?.note ?? null;
 }
 
-/** "Contents: Read and write, Issues: Read-only", for the permissions held, in GitHub's words. */
+/** "Contents: Read and write, Issues: Read-only", for the permissions held, by the vendor's names. */
 export function permissionWords(lane: Lane, p: Permissions | undefined): string {
   const held = (lane.permissions ?? []).filter((x) => p?.[x.key]);
   if (held.length === 0) return "No permissions";
-  return held.map((x) => `${x.name}: ${GITHUB_ACCESS_NAMES[p?.[x.key] ?? "none"]}`).join(", ");
+  return held.map((x) => `${x.name}: ${PERMISSION_LEVEL_NAMES[p?.[x.key] ?? "none"]}`).join(", ");
 }
 
 /** "5 permissions", for a table cell. */
@@ -650,14 +650,14 @@ export function clockValue(saved: AccessSeatLane, now: number): string {
 }
 
 /**
- * What a seat's GitHub App holds past the agent's grant, or null: tokens are
+ * What a seat's app holds past the agent's grant, or null: tokens are
  * narrowed to the grant, so a permission the app holds and the grant lacks is
  * one the agent does not use, and widening the grant is the change to make.
  */
 export function ceilingNote(lane: Lane, want: AccessDesired, o: AccessObserved): string | null {
   if (!lane.permissions || !want.enabled || !o.ceiling) return null;
   const unused: string[] = [];
-  const narrower = new Map<string, { held: GitHubAccess; uses: GitHubAccess; names: string[] }>();
+  const narrower = new Map<string, { held: PermissionLevel; uses: PermissionLevel; names: string[] }>();
   for (const p of lane.permissions) {
     const held = o.ceiling[p.key];
     const uses = want.permissions?.[p.key];
@@ -678,7 +678,7 @@ export function ceilingNote(lane: Lane, want: AccessDesired, o: AccessObserved):
   for (const { held, uses, names } of narrower.values()) {
     const them = names.length === 1 ? "" : "them ";
     lines.push(
-      `The app also holds ${andList(names)} ${GITHUB_ACCESS_NAMES[held]}; this agent uses ${them}${GITHUB_ACCESS_NAMES[uses]}.`,
+      `The app also holds ${andList(names)} ${PERMISSION_LEVEL_NAMES[held]}; this agent uses ${them}${PERMISSION_LEVEL_NAMES[uses]}.`,
     );
   }
   return lines.length > 0 ? lines.join(" ") : null;
@@ -733,7 +733,7 @@ export function statusRank(status: Status): number {
   return STATUS_ORDER[status.tone] ?? 5;
 }
 
-/** Whether `to` holds any permission wider than `from`, GitHub's order. */
+/** Whether `to` holds any permission wider than `from`. */
 export function widensPermissions(
   lane: Lane,
   from: Permissions | undefined,

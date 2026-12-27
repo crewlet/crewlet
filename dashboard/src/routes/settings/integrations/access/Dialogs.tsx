@@ -72,7 +72,7 @@ import type {
   AccessPlanAnswer,
   AccessSeat,
   AccessStep,
-  GitHubAccess,
+  PermissionLevel,
 } from "~/contract/access.ts";
 import type { AgentAvatar } from "~/lib/avatar.ts";
 import { handleLabel } from "~/lib/seats.ts";
@@ -102,7 +102,7 @@ import {
   takesTyped,
   type Lane,
 } from "./logic.ts";
-import { GITHUB_ACCESS_NAMES, laneWords } from "./words.ts";
+import { PERMISSION_LEVEL_NAMES, laneWords } from "./words.ts";
 
 /**
  * What changes on one agent's lane, as labels and values. Turning the lane on
@@ -118,7 +118,7 @@ function rows(lane: Lane, from: AccessDesired, to: AccessDesired): ChangeListRow
       out.push({ kind: "fact", label: access, value: levelName(lane, to.level) });
     for (const perm of lane.permissions ?? []) {
       const held = to.permissions?.[perm.key];
-      if (held) out.push({ kind: "fact", label: perm.name, value: GITHUB_ACCESS_NAMES[held] });
+      if (held) out.push({ kind: "fact", label: perm.name, value: PERMISSION_LEVEL_NAMES[held] });
     }
     if (scopeApplies(lane, to))
       out.push({
@@ -144,8 +144,8 @@ function rows(lane: Lane, from: AccessDesired, to: AccessDesired): ChangeListRow
       out.push({
         kind: "changed",
         label: perm.name,
-        from: GITHUB_ACCESS_NAMES[a],
-        to: GITHUB_ACCESS_NAMES[b],
+        from: PERMISSION_LEVEL_NAMES[a],
+        to: PERMISSION_LEVEL_NAMES[b],
       });
   }
   if (scopeApplies(lane, to) && scopeWords(lane, from.scope) !== scopeWords(lane, to.scope)) {
@@ -608,7 +608,7 @@ export function PermissionsDialog({
   seat: AccessSeat;
   lane: Lane;
   want: AccessDesired;
-  onChange: (key: string, access: "none" | GitHubAccess) => void;
+  onChange: (key: string, access: "none" | PermissionLevel) => void;
   onClose: () => void;
 }) {
   return (
@@ -635,11 +635,11 @@ export function PermissionsDialog({
             semantics="radio"
             label={`${seat.name}'s ${perm.name} permission`}
             value={want.permissions?.[perm.key] ?? "none"}
-            onValueChange={(v) => onChange(perm.key, v as "none" | GitHubAccess)}
+            onValueChange={(v) => onChange(perm.key, v as "none" | PermissionLevel)}
             options={(perm.write_only
               ? (["none", "write"] as const)
               : (["none", "read", "write"] as const)
-            ).map((v) => ({ value: v, label: GITHUB_ACCESS_NAMES[v] }))}
+            ).map((v) => ({ value: v, label: PERMISSION_LEVEL_NAMES[v] }))}
           />,
         ])}
       />

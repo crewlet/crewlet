@@ -45,8 +45,8 @@ func company() *config.Company {
 			Name: "Site Reliability Engineer", Handle: "sre", Kind: org.KindAgent,
 			Integrations: config.RoleIntegrations{
 				GitHub: &config.RoleGitHub{Enabled: on(), Repos: []string{"acme/web", "acme/api"},
-					Permissions: map[string]config.GitHubAccess{
-						"contents": config.GitHubWrite, "checks": config.GitHubRead, "statuses": config.GitHubRead,
+					Permissions: map[string]config.PermissionLevel{
+						"contents": config.PermissionWrite, "checks": config.PermissionRead, "statuses": config.PermissionRead,
 					}},
 				AWS: &config.RoleAWS{Enabled: on(), Level: "operate"},
 			},
@@ -61,7 +61,7 @@ func input(c *config.Company) capability.Input {
 		Company: c, Handle: "sre",
 		Observed: map[seataccess.Lane]seataccess.Observed{
 			seataccess.LaneGitHub: {Exists: true, Enabled: true,
-				Ceiling: seataccess.Permissions{"contents": config.GitHubWrite, "checks": config.GitHubRead}},
+				Ceiling: seataccess.Permissions{"contents": config.PermissionWrite, "checks": config.PermissionRead}},
 			seataccess.LaneAWS: {Exists: true, Enabled: true,
 				Credential: &seataccess.Credential{Variable: "AWS_SEAT_SRE", MintedAt: time.Unix(1, 0)}},
 		},
@@ -123,8 +123,8 @@ func TestAPermissionOnlyTheAppHoldsIsTheGrantsToAdd(t *testing.T) {
 	delete(c.Roles[0].Integrations.GitHub.Permissions, "checks")
 	in := input(c)
 	gh := in.Observed[seataccess.LaneGitHub]
-	gh.Ceiling = seataccess.Permissions{"contents": config.GitHubWrite, "checks": config.GitHubRead,
-		"statuses": config.GitHubRead, "workflows": config.GitHubWrite}
+	gh.Ceiling = seataccess.Permissions{"contents": config.PermissionWrite, "checks": config.PermissionRead,
+		"statuses": config.PermissionRead, "workflows": config.PermissionWrite}
 	in.Observed[seataccess.LaneGitHub] = gh
 	held := capability.Take(in)
 	if got := held.Integrations[1].AppHolds; !maps.Equal(got, map[string]string{"checks": "read", "workflows": "write"}) {
@@ -136,7 +136,7 @@ func TestAPermissionOnlyTheAppHoldsIsTheGrantsToAdd(t *testing.T) {
 			"Workflows (the app already holds it at Read and write, so nothing at GitHub waits).") {
 		t.Errorf("Your access does not say what the app holds, at its level:\n%s", text)
 	}
-	gh.Ceiling = seataccess.Permissions{"contents": config.GitHubWrite, "statuses": config.GitHubRead}
+	gh.Ceiling = seataccess.Permissions{"contents": config.PermissionWrite, "statuses": config.PermissionRead}
 	in.Observed[seataccess.LaneGitHub] = gh
 	notHeld := capability.Take(in)
 	if string(held.JSON()) == string(notHeld.JSON()) {
@@ -159,8 +159,8 @@ func TestAnOlderBaselineIsNoChangeFromWhatTheAppHolds(t *testing.T) {
 	t.Parallel()
 	in := input(company())
 	gh := in.Observed[seataccess.LaneGitHub]
-	gh.Ceiling = seataccess.Permissions{"contents": config.GitHubWrite, "checks": config.GitHubRead,
-		"workflows": config.GitHubWrite}
+	gh.Ceiling = seataccess.Permissions{"contents": config.PermissionWrite, "checks": config.PermissionRead,
+		"workflows": config.PermissionWrite}
 	in.Observed[seataccess.LaneGitHub] = gh
 	now := capability.Take(in)
 	if now.V != capability.Version || now.V < 3 {
@@ -407,15 +407,15 @@ func everyKind() (before, after capability.Snapshot) {
 	c.Roles[0].Integrations.AWS.Enabled = nil
 	c.Roles[0].Integrations.GoogleCloud = &config.RoleGoogleCloud{Enabled: on(), Level: "viewer"}
 	c.Roles[0].Integrations.GitHub.Repos = []string{"acme/api", "acme/docs"}
-	c.Roles[0].Integrations.GitHub.Permissions["contents"] = config.GitHubRead
+	c.Roles[0].Integrations.GitHub.Permissions["contents"] = config.PermissionRead
 	delete(c.Roles[0].Integrations.GitHub.Permissions, "checks")
-	c.Roles[0].Integrations.GitHub.Permissions["workflows"] = config.GitHubWrite
+	c.Roles[0].Integrations.GitHub.Permissions["workflows"] = config.PermissionWrite
 	c.Policies = []string{"Only the SRE operates production.", "Deploys need a person's approval."}
 	c.Providers.Sandbox = &config.SandboxProvider{Setup: []config.SandboxSetupStep{{Name: "sre-tools"}}}
 	in := input(c)
 	gh := in.Observed[seataccess.LaneGitHub]
-	gh.Ceiling = seataccess.Permissions{"contents": config.GitHubWrite, "checks": config.GitHubRead,
-		"statuses": config.GitHubRead}
+	gh.Ceiling = seataccess.Permissions{"contents": config.PermissionWrite, "checks": config.PermissionRead,
+		"statuses": config.PermissionRead}
 	in.Observed[seataccess.LaneGitHub] = gh
 	in.Observed[seataccess.LaneGoogleCloud] = seataccess.Observed{Exists: true, Enabled: true}
 	in.Tools = []capability.ToolServer{{Server: "sentry", Approve: []string{"list_issues", "resolve_issue"}},

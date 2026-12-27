@@ -188,7 +188,7 @@ func permissionWords(in Integration) []string {
 		}
 	}
 	slices.Sort(keys)
-	pending := map[string]config.GitHubAccess{}
+	pending := map[string]config.PermissionLevel{}
 	for _, entry := range pendingOf(in.Pending) {
 		key, access := pendingEntry(entry)
 		pending[key] = access
@@ -196,7 +196,7 @@ func permissionWords(in Integration) []string {
 	var held, requested, none []string
 	for _, key := range keys {
 		name := nameOr(in.PermissionNames[key], key)
-		access := config.GitHubAccess(in.Permissions[key])
+		access := config.PermissionLevel(in.Permissions[key])
 		if access != "" {
 			held = append(held, name+" "+access.Label())
 		}
@@ -227,12 +227,12 @@ func permissionWords(in Integration) []string {
 // where the seat's app already holds it: nothing up to the level the app
 // holds, and an organization owner past it. Empty where the app holds none.
 func appHoldsWords(in Integration, key string) string {
-	switch held := config.GitHubAccess(in.AppHolds[key]); held {
-	case config.GitHubWrite:
+	switch held := config.PermissionLevel(in.AppHolds[key]); held {
+	case config.PermissionWrite:
 		return " (the app already holds it at " + held.Label() + ", so nothing at GitHub waits)"
-	case config.GitHubRead:
+	case config.PermissionRead:
 		return " (the app already holds it at " + held.Label() + ", so that waits on nothing at " +
-			"GitHub; " + config.GitHubWrite.Label() + " waits on an organization owner accepting it there)"
+			"GitHub; " + config.PermissionWrite.Label() + " waits on an organization owner accepting it there)"
 	}
 	return ""
 }

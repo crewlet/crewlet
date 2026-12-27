@@ -36,7 +36,7 @@ const (
 	// RaiseScope is a wider reach: another entry, or the list emptied where an
 	// empty one is everything.
 	RaiseScope OrgRaiseKind = "scope"
-	// RaisePermission is a GitHub App permission added or raised to write.
+	// RaisePermission is one of an app's permissions added or raised to write.
 	RaisePermission OrgRaiseKind = "permission"
 	// RaiseGrant is a grant beside the level, added or altered.
 	RaiseGrant OrgRaiseKind = "grant"
@@ -270,8 +270,8 @@ func raisedField(was, is *Role, lane, name string, then, now reflect.Value) (Org
 		return RaiseScope, scopeRaised(lane, name, held, scope)
 	}
 	switch now := now.Interface().(type) {
-	case map[string]GitHubAccess:
-		held, _ := then.Interface().(map[string]GitHubAccess)
+	case map[string]PermissionLevel:
+		held, _ := then.Interface().(map[string]PermissionLevel)
 		for permission, access := range now {
 			if access.Rank() > held[permission].Rank() {
 				return RaisePermission, true

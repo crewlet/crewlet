@@ -300,7 +300,7 @@ func laneChanges(base Change, was, is Integration, v voice) []Change {
 	arrived := map[string]bool{}
 	for _, entry := range minus(wasPending, isPending) {
 		key, access := pendingEntry(entry)
-		arrived[key] = config.GitHubAccess(is.Permissions[key]).Rank() >= access.Rank()
+		arrived[key] = config.PermissionLevel(is.Permissions[key]).Rank() >= access.Rank()
 	}
 	// A PERMISSION HELD BACK AT GITHUB moved for the app's sake, not the
 	// grant's, so its line does not credit the grant.
@@ -311,7 +311,7 @@ func laneChanges(base Change, was, is Integration, v voice) []Change {
 	}
 	keys := slices.Sorted(maps.Keys(unionKeys(was.Permissions, is.Permissions)))
 	for _, key := range keys {
-		from, to := config.GitHubAccess(was.Permissions[key]), config.GitHubAccess(is.Permissions[key])
+		from, to := config.PermissionLevel(was.Permissions[key]), config.PermissionLevel(is.Permissions[key])
 		if from == to || arrived[key] {
 			continue
 		}
@@ -562,9 +562,9 @@ func pendingOf(pending string) []string {
 	return sortedSet(out)
 }
 
-func pendingEntry(entry string) (string, config.GitHubAccess) {
+func pendingEntry(entry string) (string, config.PermissionLevel) {
 	key, access, _ := strings.Cut(entry, ":")
-	return key, config.GitHubAccess(access)
+	return key, config.PermissionLevel(access)
 }
 
 // scopeList is entries by their ids, each with its label where it has one.

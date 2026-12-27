@@ -210,7 +210,7 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 		in.GitHub.Enabled, in.GitHub.Repos = &on, d.Scope
 		in.GitHub.Permissions = nil
 		if len(d.Permissions) > 0 {
-			in.GitHub.Permissions = map[string]config.GitHubAccess(d.Permissions)
+			in.GitHub.Permissions = map[string]config.PermissionLevel(d.Permissions)
 		}
 	default:
 		if !lane.Valid() {

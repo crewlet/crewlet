@@ -430,7 +430,8 @@ type LaneSpec struct {
 	// than taken from its fixed set.
 	LiveLevels bool
 
-	// Permissions is GitHub's permission set; nil elsewhere.
+	// Permissions are the ones a seat holds each of at no access, read or write, in
+	// the vendor's order, on a lane that has no levels; nil elsewhere.
 	Permissions []PermissionSpec
 
 	// Scoped is whether the lane narrows by scope.
@@ -636,18 +637,18 @@ type BoxFile struct {
 	Git *GitHost
 }
 
-// PermissionSpec is one permission a GitHub App can hold.
+// PermissionSpec is one permission a seat can hold.
 type PermissionSpec struct {
-	// Key is GitHub's key (`contents`), Name its label (`Contents`).
+	// Key is the vendor's key (`contents`), Name its label (`Contents`).
 	Key  string `json:"key"`
 	Name string `json:"name"`
 
-	// WriteOnly is Workflows, which GitHub grants as write or nothing.
+	// WriteOnly is one the vendor grants as write or nothing (GitHub's Workflows).
 	WriteOnly bool `json:"write_only,omitempty"`
 
 	// AdministersOnWrite marks a permission whose write is an
-	// administration grant for the step-up rule (D10): Contents and
-	// Workflows.
+	// administration grant for the step-up rule (D10): GitHub's Contents
+	// and Workflows.
 	AdministersOnWrite bool `json:"administers_on_write,omitempty"`
 }
 
@@ -661,7 +662,7 @@ type Options struct {
 	// Live is whether Levels were read from the vendor just now.
 	Live bool `json:"live"`
 
-	// Permissions is GitHub's permission set.
+	// Permissions is [LaneSpec.Permissions].
 	Permissions []PermissionSpec `json:"permissions,omitempty"`
 
 	// Scope is every entry the company's connection reaches, which a seat's
