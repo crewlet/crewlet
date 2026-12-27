@@ -1,0 +1,58 @@
+package executor
+
+import (
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A FILE SAVED JUST AS A PUT-BACK HAS WRITTEN IT KEEPS ITS MODE AND ITS TIME, one written where it
+// stood and one made where the file system takes no hard link: what the put-back gives it past
+// that is the copy's. Behind its last look, before the two programs that give them, it is past help.
+//
+// Mutation, red: give them without looking again.
+func TestASaveOverAFileJustPutBackKeepsItsModeAndTime(t *testing.T) {
+	t.Parallel()
+	const saved, pastHelp = "saved just now\n", 2
+	for name, gone := range map[string]bool{"written": false, "made": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				met, lost := 0, []int{}
+				for n, steps := 1, 1; n <= steps; n++ {
+					h := newPlacedHome(t, argv, "a file")
+					back := h.putBack(true)
+					if gone {
+						h.do(os.Remove(h.live))
+						back = noHardLinks + back
+					}
+					putAt(t, h.root+"/own", h.own)
+					h.aged()
+					var codes [2]int
+					var said [2]string
+					codes, said, steps = whileAt(t, h.argv, n, back, "if [ -s "+h.live+" ] && cmp -s "+h.live+" "+h.root+"/own; then echo '"+
+						strings.TrimSpace(saved)+"' > "+h.live+".new && chmod 640 "+h.live+".new && mv -f "+h.live+".new "+h.live+"; fi", false)
+					if n > steps {
+						break
+					}
+					if codes[0] != 0 {
+						t.Fatalf("saved as program %d of %d started, the put-back exited %d saying %q", n, steps, codes[0], said[0])
+					}
+					if readAt(h.live) != saved {
+						continue
+					}
+					met++
+					is, err := os.Stat(h.live)
+					h.do(err)
+					if is.Mode().Perm() != 0o640 || time.Since(is.ModTime()) > 30*time.Second {
+						lost = append(lost, n)
+					}
+				}
+				if met == 0 || len(lost) > pastHelp {
+					t.Errorf("%d saves stood, and those at programs %v have the old mode or time, want that at %d at most", met, lost, pastHelp)
+				}
+			})
+		})
+	}
+}
