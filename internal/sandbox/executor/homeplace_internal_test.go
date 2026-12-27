@@ -1084,7 +1084,7 @@ func TestAHoldWithNoRecordLeftIsGivenBackOnceItsLeaseLapsed(t *testing.T) {
 }
 
 // homePrograms are the programs a hold and a put-back start.
-var homePrograms = strings.Fields("cat chmod cp ln mkdir mv od readlink rm rmdir stat touch tr uname")
+var homePrograms = strings.Fields("cat chmod cksum cp ln ls mkdir mv od readlink rm rmdir stat touch tr uname")
 
 // numberedPrograms begins a script in which each program named takes the first number n nobody has,
 // by a file of that name in at, and runs body before it goes on as itself, name, body meeting no
@@ -2933,7 +2933,7 @@ func TestALinkComesBackThoughARunFoundNoFileThere(t *testing.T) {
 
 // A LINK THAT COMES AS A FILE IS GIVEN BACK IS NOT WRITTEN THROUGH, behind whatever program of the
 // put-back, whether the run's own end, the box's next clear, a look or another run's hold gives it
-// back, or as a link leading nowhere is held: the file it leads to keeps its text and its mode, and
+// back, or as a link leading nowhere is held: the file it leads to keeps its text, its mode and its time, and
 // the link stands once that run has ended, or the person's own is back and it is said where it led.
 //
 // Mutations, each red: ask for no link before the write; before the mode is narrowed; before it is
@@ -2951,6 +2951,8 @@ func TestALinkPutThereWithinAPutBackIsNotWrittenThrough(t *testing.T) {
 		"a file, a look":                         {"a file", "look", false},
 		"a file, a hold":                         {"a file", "hold", false},
 		"a link, the clear":                      {"a link", "clear", false},
+		"a file gone, no hard links":             {"a file", "clear", false},
+		"a file with its mode alone changed":     {"a file", "clear", false},
 		"no file, the clear":                     {"no file", "clear", false},
 		"a link leading nowhere, the run's end":  {"a link leading nowhere", "end", false},
 		"a link leading nowhere, the clear":      {"a link leading nowhere", "clear", false},
@@ -2975,14 +2977,25 @@ func TestALinkPutThereWithinAPutBackIsNotWrittenThrough(t *testing.T) {
 					h.points(at, h.theirs+"/gone.json")
 				}
 				h.do(os.Chmod(theirs, 0o640)) //nolint:gosec // a mode no put-back would give it
+				links := ""
+				switch name {
+				case "a file gone, no hard links":
+					h.do(os.Remove(at))
+					links = noHardLinks
+				case "a file with its mode alone changed":
+					h.do(os.WriteFile(at, []byte(h.own), 0o604)) //nolint:gosec // as above
+				}
 				h.aged()
+				h.do(os.Chtimes(theirs, time.Time{}, time.Unix(1e9, 0))) // no time a put-back would give it
 				cmd := h.putBack(c.by == "clear")
 				if c.by != "end" && c.by != "clear" {
 					cmd = h.overDead(c.by)
 				}
 				// No text is copied through a link at the path: a hold killed then would have it for the person's.
 				copied := h.root + "/copied"
-				cmd = `cp() { [ ! -L "$1" ] || echo "$1" > ` + copied + `; command cp "$@"; }; ` + cmd
+				cmd = `cp() { [ ! -L "$1" ] || echo "$1" > ` + copied + `; command cp "$@"; }; ` + links + cmd
+				was, err := os.Stat(theirs)
+				h.do(err)
 				codes, said, started := whileProgram(t, h.argv, n, cmd, "rm -f "+at+" && ln -s "+theirs+" "+at, false, true)
 				if steps = started; n > steps {
 					break
@@ -2996,8 +3009,8 @@ func TestALinkPutThereWithinAPutBackIsNotWrittenThrough(t *testing.T) {
 				}
 				is, err := os.Stat(theirs)
 				h.do(err)
-				if got := readAt(theirs); got != placedTheirs || is.Mode().Perm() != 0o640 {
-					t.Fatalf("put there behind program %d of %d, exited %v: the file it leads to reads %q with mode %o", n, steps, codes, got, is.Mode().Perm())
+				if got := readAt(theirs); got != placedTheirs || is.Mode().Perm() != 0o640 || !is.ModTime().Equal(was.ModTime()) {
+					t.Fatalf("put there behind program %d of %d, exited %v: the file it leads to reads %q with mode %o, its time kept: %t", n, steps, codes, got, is.Mode().Perm(), is.ModTime().Equal(was.ModTime()))
 				}
 				if to, _ := os.Readlink(at); to == theirs && (codes[0] == 0 || strings.Contains(said[0], stopped)) {
 					continue
