@@ -113,7 +113,14 @@ export function EntryHead({
 }) {
   const { entry } = answer;
   const facts: Fact[] = [
-    ...(answer.vendor ? [{ label: "Vendor", value: <VendorName vendor={answer.vendor} /> }] : []),
+    ...(answer.vendor
+      ? [
+          {
+            label: "Vendor",
+            value: <VendorName vendor={answer.vendor} titles={answer.vendor_titles} />,
+          },
+        ]
+      : []),
     ...(size === "page" ? [{ label: "Lane", value: LANES[entry.lane].label }] : []),
     { label: "Last seen", value: relTime(entry.last_seen, now) },
     { label: "Sources", value: entry.sources.length.toLocaleString() },

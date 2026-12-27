@@ -118,6 +118,45 @@ func (p *parent) signal(s syscall.Signal) {
 	}
 }
 
+// rests waits until the process pid does nothing: every thread of it sleeps, and none has
+// run since the look before. It returns at once where there is no /proc to read that from.
+func (p *parent) rests(pid int) {
+	p.t.Helper()
+	ctx, cancel := context.WithTimeout(p.t.Context(), within)
+	defer cancel()
+	for was := ""; ; {
+		now, err := asleep(pid)
+		if err != nil {
+			p.t.Fatalf("reading the threads of %d: %v; stderr:\n%s", pid, err, p.said())
+		}
+		if runtime.GOOS != "linux" || now != "" && now == was {
+			return
+		}
+		if was = now; ctx.Err() != nil {
+			p.t.Fatalf("%d is still at work", pid)
+		}
+		time.Sleep(time.Millisecond) //fixedwait:liveness
+	}
+}
+
+// asleep is how often each thread of pid was switched out, "" where one doesn't sleep.
+func asleep(pid int) (string, error) {
+	threads, err := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/status", pid))
+	var switches strings.Builder
+	for _, thread := range threads {
+		raw, err := os.ReadFile(thread)
+		if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ESRCH) {
+			return "", err
+		}
+		_, counts, _ := strings.Cut(string(raw), "voluntary_ctxt_switches")
+		if !strings.Contains(string(raw), "State:\tS") {
+			return "", nil
+		}
+		switches.WriteString(thread + counts)
+	}
+	return switches.String(), err
+}
+
 // due ends the parent's wait before the next engine, the one it is in or its next.
 func (p *parent) due() {
 	p.t.Helper()
@@ -672,7 +711,8 @@ func TestAProcessTheEngineLeavesHoldsNoPipeOfItsParents(t *testing.T) {
 
 // WHOEVER ASKS A NODE FOR ITS GOROUTINES GETS THE ENGINE'S. SIGQUIT is how one looks
 // into a node that hangs, by the process id they know, and the parent has nothing to
-// show.
+// show. The engine is asked at rest: the Go runtime crashes as it prints where the signal
+// meets the race detector's own code, which a test binary runs.
 //
 // Mutation: leave SIGQUIT to the runtime, which prints the parent's own.
 func TestAskedForItsGoroutinesANodeShowsTheEngines(t *testing.T) {
@@ -680,6 +720,7 @@ func TestAskedForItsGoroutinesANodeShowsTheEngines(t *testing.T) {
 	var pid, ppid int
 	p := run(t, "stuck")
 	p.line("up %d below %d", &pid, &ppid)
+	p.rests(pid)
 	p.signal(syscall.SIGQUIT)
 	p.endedWith(2) // the Go runtime's own, once it has printed them
 	if dump := p.said(); !strings.Contains(dump, "(*engine).stuck") || strings.Contains(dump, "engineparent.(*node)") {

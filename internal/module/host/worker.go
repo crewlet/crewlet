@@ -258,6 +258,10 @@ type input struct {
 	cancel context.CancelFunc
 	over   <-chan struct{}
 
+	// atOnce is whether a read is told at once that nothing has come. It is the
+	// program's own to say, and its thread's alone.
+	atOnce bool
+
 	mu   sync.Mutex
 	got  []byte
 	had  uint64        // how many frames of it there were
@@ -276,13 +280,19 @@ func (i *input) add(p []byte) {
 	}
 }
 
-// Read gives the program what has come, and waits where nothing has. A run that is
-// over reads the end.
+// Read gives the program what has come. Where nothing has, it waits, or says so where
+// the program asked for that. A run that is over reads the end.
 func (i *input) Read(p []byte) (int, error) {
-	if len(p) == 0 {
+	switch {
+	case len(p) == 0:
 		return 0, nil
-	}
-	if !i.wait(waitingForever, nil) {
+	case i.atOnce:
+		// Told to the engine as a wait all the same: one that reads until something
+		// comes would else be sent nothing.
+		if !i.wait(waitingBriefly, past) {
+			return 0, syscall.EAGAIN
+		}
+	case !i.wait(waitingForever, nil):
 		return 0, io.EOF
 	}
 	i.mu.Lock()
@@ -291,6 +301,13 @@ func (i *input) Read(p []byte) (int, error) {
 	i.got = i.got[n:]
 	return n, nil
 }
+
+// past is the time of a wait that is over as it begins.
+var past = func() <-chan time.Time {
+	c := make(chan time.Time)
+	close(c)
+	return c
+}()
 
 // aDay is what a program that polls for input alone waits, in effect: the runtime
 // hands on no end as some three weeks.

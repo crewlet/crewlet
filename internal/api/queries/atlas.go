@@ -58,6 +58,10 @@ type AtlasRead struct {
 	Revision string            `json:"revision"`
 	Coverage []gather.Coverage `json:"coverage"`
 	Withheld int               `json:"withheld"`
+
+	// VendorTitles names each vendor the dashboard has no name for: an
+	// installed module's, by its title.
+	VendorTitles map[atlas.Vendor]string `json:"vendor_titles"`
 }
 
 // AtlasEntriesAnswer is one page of the atlas as a list.
@@ -203,7 +207,8 @@ func (s Sources) atlasView(ctx context.Context, what string) (atlas.View, AtlasR
 		return atlas.View{}, AtlasRead{}, fmt.Errorf("%w: this node runs no company yet, so there is no "+
 			"atlas to read", ErrUnavailable)
 	}
-	read := AtlasRead{Revision: answer.Revision, Coverage: answer.Coverage, Withheld: len(answer.Withheld)}
+	read := AtlasRead{Revision: answer.Revision, Coverage: answer.Coverage, Withheld: len(answer.Withheld),
+		VendorTitles: answer.VendorTitles}
 	return atlas.For(answer.View, atlas.Reader{Admin: principal.Can(iam.GrantAdmin)}), read, nil
 }
 

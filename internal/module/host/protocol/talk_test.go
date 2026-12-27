@@ -329,7 +329,6 @@ func TestWhatBreaksTheProtocol(t *testing.T) {
 		{"a number used twice", []string{`{"call":1,` + send + `}`, `{"call":1,"read":"a"}`}, `used call number 1 again`},
 		{"more of nothing", []string{`{"call":1,"more":7}`}, `more of call 7, which has no more to give`},
 		{"more before the first", []string{`{"call":1,` + send + `}`, `{"call":2,"more":1}`}, `more of call 1, which has no more to give`},
-		{"closing nothing", []string{`{"close":7}`}, `closed call 7, which is no open request`},
 		{"closing a read", []string{`{"call":1,"read":"a"}`, `{"close":1}`}, `closed call 1, which is no open request`},
 		{"closing twice", []string{`{"call":1,` + send + `}`, `{"close":1}`, `{"close":1}`}, `closed call 1, which is no open request`},
 		{"answering too early", []string{`{"call":1,` + send + `}`, `{"answer":1}`}, `the results of 1 of its calls unread`},
@@ -440,6 +439,47 @@ func TestAPieceOnItsWayIsTheLast(t *testing.T) {
 		t.Errorf("the piece on its way came as %.40s … %s", line, line[max(0, len(line)-20):])
 	}
 	<-closed
+}
+
+// Nor has a program to wait for it: a piece says nothing of what was done.
+func TestAProgramAnswersWithAPieceOnItsWay(t *testing.T) {
+	reads := make(chan struct{})
+	p := asked(t, &engine{send: func(ctx context.Context, _ protocol.Request) (protocol.Response, error) {
+		slow := readerFunc(func([]byte) (int, error) { close(reads); <-ctx.Done(); return 0, ctx.Err() })
+		return protocol.Response{Status: 200, Body: io.NopCloser(io.MultiReader(
+			strings.NewReader(strings.Repeat("a", protocol.PieceBytes+1)), slow))}, nil
+	}})
+	p.writes(`{"call":1,"send":{"method":"GET","url":"https://api.example.com/"}}`)
+	p.line()
+	p.writes(`{"call":2,"more":1}`)
+	<-reads
+	if answer, err := p.answers(`{"answer":1}`); err != nil || string(answer) != "1" {
+		t.Errorf("the answer is %s, %v", answer, err)
+	}
+}
+
+// A PROGRAM MAY GIVE UP WHAT IS OVER. It does so when a time of its own is up, and
+// cannot know that the end of the answer is on its way to it by then.
+func TestGivingUpCrossesTheEndOfAnAnswer(t *testing.T) {
+	p := asked(t, &engine{send: func(context.Context, protocol.Request) (protocol.Response, error) {
+		return protocol.Response{Status: 200, Body: text(strings.Repeat("a", protocol.PieceBytes+1))}, nil
+	}})
+	p.writes(`{"call":1,"send":{"method":"GET","url":"https://api.example.com/"}}`)
+	p.line()
+	p.writes(`{"call":2,"more":1}`)
+	start := p.talk.Say(1)
+	for len(start) == 0 {
+		<-p.ready
+		start = p.talk.Say(1)
+	}
+	p.writes(`{"close":1}`)
+	if got := string(start) + p.line(); got != `{"result":2,"body":"a"}` {
+		t.Errorf("the last piece came as %.80s", got)
+	}
+	p.writes(`{"close":1}`)
+	if answer, err := p.answers(`{"answer":1}`); err != nil || string(answer) != "1" {
+		t.Errorf("the answer is %s, %v", answer, err)
+	}
 }
 
 type readerFunc func([]byte) (int, error)
