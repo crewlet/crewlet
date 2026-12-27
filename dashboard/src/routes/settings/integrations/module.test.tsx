@@ -154,7 +154,7 @@ test("another account asks for a name, then the same form under it", async () =>
 test("disconnecting one of two accounts asks for that one, and names what it leaves", async () => {
   const calls = await open(`${PAGE}_eu`, ["desk", "desk_eu"]);
   fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
-  const asked = await screen.findByRole("dialog");
+  const asked = await screen.findByRole("alertdialog");
   expect(asked.textContent).toContain("Disconnect Acme Desk (desk_eu)");
   // NOTHING IS PROMISED THAT CREWLET DOES NOT DO: it made no webhook there.
   expect(asked.textContent).not.toContain("webhooks are removed");
