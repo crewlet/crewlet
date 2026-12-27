@@ -17,7 +17,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 	return map[string]bool{
 		"accessdomain": true, "activityline": true, "accessmigrate": true, "accessreview": true, "adr": true, "agentaccess": true, "alarmwake": true,
 		"advisor": true, "advisordomain": true, "duty": true, "modelpass": true, "modulekeep": true, "modulesapi": true, "api": true, "atlas": true, "atlasdomain": true, "derive": true, "dictation": true, "gather": true, "codescan": true, "collecttest": true, "deployfiles": true,
-		"argval": true, "toolargs": true, "toolschema": true, "toolschematest": true, "artifactdata": true, "artifactdataapi": true, "artifacts": true, "asks": true,
+		"argval": true, "toolargs": true, "toolschema": true, "toolschematest": true, "artifactdata": true, "artifactdataapi": true, "artifacts": true, "asks": true, "storeindex": true,
 		"artifactrender": true, "artifactsapi": true, "artifactsdomain": true, "artifactserve": true,
 		"artifactspike": true, "artifactupload": true,
 		"approval": true, "approvaltest": true, "assistant": true, "assistantapi": true, "assistantdomain": true,
@@ -39,7 +39,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"externaltest": true, "fixedwait": true, "fleet": true, "fleetsecrets": true, "fleettime": true, "flock": true,
 		"foldername": true, "github": true, "gitlab": true, "gitproc": true, "gitref": true, "gittest": true, "admob": true, "adsense": true, "googleads": true, "googleanalytics": true, "googleplay": true, "googleauth": true, "googlecloud": true, "googlegrowth": true, "growth": true, "holderask": true, "home": true, "homecache": true, "host": true, "hostbox": true, "hostreach": true,
 		"heldtest": true, "helperbuild": true, "helpersource": true, "hostboxtest": true, "httpjson": true, "httprelay": true, "httpx": true, "httpxtest": true, "iam": true,
-		"iamapi": true, "iamdomain": true, "imagetest": true, "inbox": true, "incarnation": true, "insights": true, "integration": true, "notice": true, "issued": true, "issuereport": true, "jobsupervisor": true,
+		"iamapi": true, "iamdomain": true, "imagetest": true, "inbox": true, "incarnation": true, "insights": true, "integration": true, "notice": true, "issued": true, "issuercheck": true, "issuereport": true, "jobsupervisor": true,
 		"integrationtest": true, "jetstream": true, "jetstreamtest": true,
 		"jira": true, "jsapi": true, "jsapitest": true, "jsinflight": true, "jsoncarry": true, "jsonform": true, "jsonscan": true, "jsonwhole": true,
 		"jsprovision": true, "jwks": true, "kept": true, "keyset": true,

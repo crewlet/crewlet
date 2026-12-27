@@ -72,10 +72,11 @@ subcommand below is served by it.
 | `crewlet config activate <UUID>` | Make a stored revision what this node boots on, published to the fleet at its next start only while the fleet still runs the revision this node knew. Activating the fleet's own revision mints a new epoch, which is how a rotated secret takes effect. A running fleet: `POST /config/revisions/<UUID>/revert` or `POST /config/reload` |
 | `crewlet config rekey [-dry-run]` | Re-encrypt the config document this node boots on under the active key (master-key rotation) |
 | `crewlet module list` | The [modules](#crewlet-module) this company installed: name, version, title and where each came from |
-| `crewlet module add <address[:version]\|file> [-name NAME] [-yes]` | Show what a module asks for and, on a yes, install it or change it to that version |
+| `crewlet module add <name\|address[:version]\|file> [-name NAME] [-yes]` | Show what a module asks for and, on a yes, install it or change it to that version |
 | `crewlet module remove <name> [-yes]` | Remove an installed module |
 | `crewlet module pack <dir> [-o FILE]` | Write a module's folder as one package file |
 | `crewlet module push <dir\|file> <address>` | Publish a module to a container registry, under its own version |
+| `crewlet module store <dir> [address]` | Check a store's folder, or sign the list of its modules and publish it |
 | `crewlet secrets keygen [-key-id ID]` | Generate a fresh encryption-keyring key and the `crewlet.yaml` snippet to install it |
 | `crewlet secrets set <NAME>...` | Store one encrypted secret, or several as one write, in the [secret store](../concepts/secret-store.md); the engine resolves `${NAME}` from it ahead of the environment and a running node re-activates the revision that reads it. `admin` through a node |
 | `crewlet secrets list` | List stored secret names and metadata (never values). `admin` through a node |
@@ -1038,12 +1039,13 @@ Prints what the company installed. Takes `config.read`.
 ### `crewlet module add`
 
 ```
-crewlet module add ghcr.io/acme/crewlet-stripe [-name NAME] [-yes]
+crewlet module add stripe [-name NAME] [-yes]
+crewlet module add ghcr.io/acme/crewlet-stripe
 crewlet module add ghcr.io/acme/crewlet-stripe:2.1.0
 crewlet module add ./stripe-2.1.0.tar.gz
 ```
 
-The node fetches the package from its public registry, or takes the file, and the command prints **what the module asks for**: the hosts it sends requests to, the secrets it holds, what it puts in each agent's box, its tools, what wakes agents, and what they are told. Then it asks, and on a yes changes [`modules`](../getting-started/configuration.md#modules) in the company's settings, which takes `config.write`. Without a version it takes the highest one that is three plain numbers.
+One word names a module of the [store](../getting-started/configuration.md#modules). The node fetches the package from its public registry, or takes the file, and the command prints **what the module asks for**: the hosts it sends requests to, the secrets it holds, what it puts in each agent's box, its tools, what wakes agents, and what they are told. Then it asks, and on a yes changes [`modules`](../getting-started/configuration.md#modules) in the company's settings, which takes `config.write`. An address without a version takes the highest one that is three plain numbers.
 
 - Over an installed version it prints what is new and which words changed, and asks only where the update can do or reach something new, comes from another address, removes an answer the new version no longer takes, or needs one nobody gave. The answers it removes leave the settings in the same change.
 - `-name` installs it under a name of your own, so one module can be installed twice.
@@ -1073,6 +1075,26 @@ CREWLET_REGISTRY_USER=acme CREWLET_REGISTRY_TOKEN=... crewlet module push DIR gh
 ```
 
 Publishes a folder or a packed file to a container registry, as the version `module.yaml` says. Publishing the same package again changes nothing, and a version that is already there with other bytes is refused: give the module a new version. Make the repository public at the registry, since a company's nodes read it without a sign-in.
+
+### `crewlet module store`
+
+```
+crewlet module store DIR
+CREWLET_STORE_SIGNING_KEY="$(cat store.pem)" crewlet module store DIR ghcr.io/acme/store
+```
+
+For whoever publishes a store, the signed list of modules a node [offers](../getting-started/configuration.md#modules). `DIR` holds one file for each module, `NAME.yaml`:
+
+```yaml
+publisher: Acme
+source: ghcr.io/acme/crewlet-stripe
+versions:
+  2.1.0:
+    published: 2026-12-14
+    digest: "sha256:9f2c…"     # as crewlet module push prints it
+```
+
+The command fetches every version named, checks it as the engine will, and reads its title, logo, README, licence and what it asks for out of the package. Without an address it stops there, so a pull request can be checked without the key. With one it signs the list and publishes it, in place of the one before. The key is an Ed25519 private key as `openssl genpkey -algorithm ed25519` writes it. An engine takes a list only from a key it ships.
 
 ---
 

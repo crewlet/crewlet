@@ -35,6 +35,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/inbox"
+	"github.com/crewlet/crewlet/internal/issuercheck"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/panics"
@@ -91,6 +92,9 @@ type App struct {
 	// push tells people what is new on their devices, nil on a node that can
 	// send no push message.
 	push *pushduty.Duty
+
+	// issuerChecks is [Options.IssuerChecks].
+	issuerChecks *issuercheck.Duty
 
 	// stopDuties ends the loop of each duty this node serves ([App.serve]).
 	stopDuties []func()
@@ -593,6 +597,10 @@ type Options struct {
 	// Push is what the duty that tells people what is new on their devices
 	// takes of the engine ([Push]). Nil runs none.
 	Push *Push
+
+	// IssuerChecks is the duty that asks the OpenID Connect issuer again whether each
+	// sign-in through it stands. Nil runs none.
+	IssuerChecks *issuercheck.Duty
 
 	// Objectives is the node's service objective meter, which every
 	// committed change the socket pushes is timed into (change visibility,
@@ -1161,6 +1169,7 @@ func New(opts Options) (*App, error) {
 	if a.push, err = a.pushDuty(opts.Push, sources); err != nil {
 		return nil, err
 	}
+	a.issuerChecks = opts.IssuerChecks
 	a.queries = queries.NewRegistry()
 	queries.Register(a.queries, sources)
 	a.sources = sources
@@ -1858,6 +1867,9 @@ func (a *App) Start(ctx context.Context) {
 	}
 	if a.push != nil {
 		a.serve(ctx, a.push.Serve)
+	}
+	if a.issuerChecks != nil {
+		a.serve(ctx, a.issuerChecks.Serve)
 	}
 }
 

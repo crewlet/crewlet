@@ -72,6 +72,9 @@ type Bootstrap struct {
 	// Dictation is this node's voice dictation (dictation.go).
 	Dictation Dictation `yaml:"dictation,omitempty" json:"dictation,omitzero"`
 
+	// Modules is where this node looks for modules to offer (modulestore.go).
+	Modules NodeModules `yaml:"modules,omitempty" json:"modules,omitzero"`
+
 	// Operate is the operate grant (operate.go).
 	Operate Operate `yaml:"operate,omitempty" json:"operate,omitzero"`
 
@@ -321,6 +324,7 @@ func (b *Bootstrap) Validate() error {
 	p.wrap(b.Artifacts.validate(field("artifacts")))
 	p.wrap(b.Backup.validate(field("backup"), b.Store, b.Stream.TrackerRetention, b.Operate))
 	p.wrap(b.Dictation.validate(field("dictation")))
+	p.wrap(b.Modules.validate(field("modules")))
 	p.wrap(b.Operate.validate(field("operate")))
 	p.wrap(b.Operate.validateAgainst(field("operate"), b.API.Auth.Tokens, b.API.Auth.Founder))
 	p.wrap(b.PlatformMail.validate(field("platform_mail"), b.API.ExternalURL))
