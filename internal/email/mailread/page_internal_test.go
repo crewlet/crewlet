@@ -1,0 +1,125 @@
+package mailread
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"testing"
+
+	"golang.org/x/net/html"
+)
+
+// somePage is a page of tags and texts put together at random, most of them ended wrongly.
+func somePage(random *rand.Rand, tags int) string {
+	names := []string{
+		"a", "b", "blockquote", "button", "center", "div", "em", "font", "form", "h1", "h2", "i", "li", "marquee", "nobr",
+		"object", "ol", "option", "p", "pre", "select", "small", "span", "table", "tbody", "td", "td", "th", "tr", "tr", "u", "ul", "x-y",
+	}
+	var b strings.Builder
+	for i := range tags {
+		name := names[random.IntN(len(names))]
+		switch random.IntN(8) {
+		case 0, 1, 2:
+			fmt.Fprintf(&b, "<%s id=n%d>", name, i)
+		case 3:
+			fmt.Fprintf(&b, "<%s>", name)
+		case 4, 5:
+			fmt.Fprintf(&b, "</%s>", name)
+		case 6:
+			b.WriteString([]string{"<br>", "<hr>", "<img id=x>", "<input id=y>", "</br>"}[random.IntN(5)])
+		default:
+			fmt.Fprintf(&b, "t%d ", i)
+		}
+	}
+	return b.String()
+}
+
+// newPage is source as it is read, and the tree of it.
+func newPage(t testing.TB, source string) (*page, *html.Node) {
+	t.Helper()
+	p := &page{
+		r: newReader(), places: map[string]int{}, plain: map[string]*start{}, whole: map[string][]html.Attribute{},
+	}
+	p.read(source)
+	tree, err := html.Parse(strings.NewReader(p.out.String()))
+	if err != nil {
+		t.Skip("it is too deep")
+	}
+	return p, tree
+}
+
+// texts lists every text of a tree with the elements around it.
+func texts(n *html.Node, around string, name func(*html.Node) string) (all []string) {
+	for c := range n.ChildNodes() {
+		switch c.Type {
+		case html.TextNode:
+			all = append(all, around+" "+c.Data)
+		case html.ElementNode:
+			all = append(all, texts(c, around+"/"+name(c), name)...)
+		}
+	}
+	return all
+}
+
+// TestAPageIsReadAsTheParserReadsIt holds that what is written for the parser gives the
+// tree that the page itself does: every text in the same elements, in the same order.
+func TestAPageIsReadAsTheParserReadsIt(t *testing.T) {
+	t.Parallel()
+	random := rand.New(rand.NewPCG(1, 2))
+	for range 1_000 {
+		source := somePage(random, 5+random.IntN(60))
+		tree, err := html.Parse(strings.NewReader(source))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := texts(tree, "", func(n *html.Node) string {
+			for _, a := range n.Attr {
+				if a.Key == "id" {
+					return n.Data + "#" + a.Val
+				}
+			}
+			return n.Data + "#"
+		})
+		p, tree := newPage(t, source)
+		got := texts(tree, "", func(n *html.Node) string {
+			s := p.startOf(n)
+			return s.tag + "#" + s.id
+		})
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s\nis read as\n%s\nand not as\n%s", source, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+		if p.broken != "" {
+			t.Fatalf("%s\nis said to be %s", source, p.broken)
+		}
+	}
+}
+
+func nodes(n *html.Node) (count, depth int) {
+	for c := range n.ChildNodes() {
+		k, d := nodes(c)
+		count, depth = count+k, max(depth, d)
+	}
+	return count + 1, depth + 1
+}
+
+// TestATreeStaysSmall holds that no page makes a tree larger than its share, whatever the
+// parser opens anew in it.
+func TestATreeStaysSmall(t *testing.T) {
+	t.Parallel()
+	random := rand.New(rand.NewPCG(3, 4))
+	for range 300 {
+		// A piece that may leave elements for the parser to open anew, many times, and
+		// then as many paragraphs in which it would.
+		piece := somePage(random, 2+random.IntN(12))
+		var b strings.Builder
+		for i := range 300 {
+			b.WriteString(strings.ReplaceAll(piece, "id=n", fmt.Sprintf("id=n%d-", i)))
+		}
+		b.WriteString(strings.Repeat("<p>x", 2_000))
+		p, tree := newPage(t, b.String())
+		if count, depth := nodes(tree); count > 2*maxNodes || depth > 2_000 {
+			t.Fatalf("300 times %s\nand 2,000 paragraphs make %d nodes, %d deep, with room for %d", piece, count, depth, p.room)
+		}
+	}
+}

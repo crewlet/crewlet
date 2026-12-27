@@ -1,0 +1,126 @@
+package mailread
+
+import (
+	"net/mail"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/kept"
+)
+
+// headerOf reads the header lines of the message that the engine needs. subjects are the
+// first Subject and, where there are several, the last: some programs show the one, some
+// the other.
+func (r *reader) headerOf(h mailtext.Header) (head Header, subjects []string) {
+	subjects = []string{r.line(h, "Subject")}
+	if all := h.All("Subject"); len(all) > 1 {
+		subjects = append(subjects, atMost(r.words(all[len(all)-1]), maxLine))
+		r.sign(SignSecondSubject, len(all)-1, subjects[1])
+	}
+	var id string
+	if ids := r.ids(h, "Message-ID"); len(ids) > 0 {
+		id = ids[0]
+	}
+	head = Header{
+		MessageID: id, InReplyTo: r.ids(h, "In-Reply-To"), References: r.ids(h, "References"), Date: r.date(h),
+		To: r.recipients(h, "To"), Cc: r.recipients(h, "Cc"),
+		AutoSubmitted: r.line(h, "Auto-Submitted"), Precedence: r.line(h, "Precedence"),
+		ListID: r.line(h, "List-Id"), ListUnsubscribe: r.line(h, "List-Unsubscribe"), Subject: subjects[0],
+	}
+	head.Cc = head.Cc[:min(len(head.Cc), MaxRecipients-len(head.To))]
+	return head, subjects
+}
+
+// words is free text of a header line, as a person sees it.
+func (r *reader) words(line string) string { return r.path(mailtext.Words(line)) }
+
+// line is the first line called name, as far as a line goes.
+func (r *reader) line(h mailtext.Header, name string) string {
+	value, _ := h.First(name)
+	return atMost(r.words(value), maxLine)
+}
+
+// atMost is as much of text as length bytes hold without cutting a character.
+func atMost(text string, length int) string {
+	if len(text) <= length {
+		return text
+	}
+	return strings.ToValidUTF8(text[:length], "")
+}
+
+// date is when the writer says the message was sent.
+func (r *reader) date(h mailtext.Header) time.Time {
+	line, _ := h.First("Date")
+	if line == "" {
+		return time.Time{}
+	}
+	at, err := mail.ParseDate(line)
+	// A year of five digits, which an hour before the end of 9999 has in another zone,
+	// can't be written as JSON.
+	if at = at.UTC(); err != nil || at.Year() < 1 || at.Year() > 9999 {
+		r.sign(SignBrokenLine, 1, "Date")
+		return time.Time{}
+	}
+	return at
+}
+
+// recipients are the addresses of the lines called name.
+func (r *reader) recipients(h mailtext.Header, name string) (list []Recipient) {
+	for _, line := range h.All(name) {
+		named, err := mailtext.ParseAddresses(line)
+		if err != nil {
+			r.sign(SignBrokenLine, 1, name)
+		}
+		for _, n := range named[:min(len(named), MaxRecipients-len(list))] {
+			list = append(list, Recipient{Name: r.name(n.Name, maxName), Address: n.Address})
+		}
+	}
+	return list
+}
+
+// ids are the message IDs in the lines called name. Of too many the first stays, which
+// began the thread, and the last ones, which the message answers.
+func (r *reader) ids(h mailtext.Header, name string) (ids []string) {
+	for _, line := range h.All(name) {
+		if !strings.Contains(line, "<") {
+			// Some programs forget the brackets. In-Reply-To once held phrases too.
+			if line = strings.TrimSpace(line); isID(line) && strings.Contains(line, "@") {
+				ids = append(ids, line)
+			}
+			continue
+		}
+		for line != "" {
+			var id string
+			_, line, _ = strings.Cut(line, "<")
+			id, line, _ = strings.Cut(line, ">")
+			if isID(id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	if len(ids) > MaxIDs {
+		ids = slices.Concat(ids[:1], ids[len(ids)-MaxIDs+1:])
+	}
+	for weigh(ids) > maxIDs {
+		ids = slices.Delete(ids, 1, 2)
+	}
+	return ids
+}
+
+// weigh is what ids come to in JSON.
+func weigh(ids []string) (n int) {
+	for _, id := range ids {
+		n += kept.Len(id)
+	}
+	return n
+}
+
+// isID is whether id can stand between the brackets of a message ID on a header line that
+// the engine writes.
+func isID(id string) bool {
+	return id != "" && len(id) <= maxID && !strings.ContainsFunc(id, func(c rune) bool {
+		return c <= ' ' || c > '~' || c == '<' || c == '>'
+	})
+}

@@ -1,0 +1,290 @@
+package mailread_test
+
+import (
+	"archive/zip"
+	"bytes"
+	"compress/flate"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"hash/crc32"
+	"io"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/email/mailread"
+)
+
+// fill is text as often as length bytes hold it.
+func fill(text string, length int) string { return strings.Repeat(text, max(0, length)/len(text)) }
+
+// letterOf is a message of length bytes with one part of this type. body gets how many
+// bytes are left for it.
+func letterOf(length int, kind string, body func(length int) string) []byte {
+	head := "Subject: worst\r\nContent-Type: " + kind + "\r\n\r\n"
+	return []byte(head + body(length-len(head)))
+}
+
+// encoded is data in base64, on lines as mail programs write them.
+func encoded(data []byte) string {
+	text := base64.StdEncoding.EncodeToString(data)
+	var b strings.Builder
+	for len(text) > 76 {
+		b.WriteString(text[:76] + "\r\n")
+		text = text[76:]
+	}
+	return b.String() + text + "\r\n"
+}
+
+// withFile is a message with one file.
+func withFile(name string, data []byte) []byte {
+	return []byte("Subject: a file\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\r\nSee the file.\r\n--b\r\n" +
+		"Content-Type: application/octet-stream; name=\"" + name + "\"\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+		encoded(data) + "--b--\r\n")
+}
+
+// zipOf is a zip with these files.
+func zipOf(t testing.TB, files map[string]string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		w, err := z.Create(name)
+		if err == nil {
+			_, err = io.WriteString(w, files[name])
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// bomb is a zip whose files, count of them, are each size bytes of zeros behind head.
+func bomb(t testing.TB, count int, name, head string, size int) []byte {
+	t.Helper()
+	var packed bytes.Buffer
+	w, err := flate.NewWriter(&packed, flate.BestCompression)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := crc32.NewIEEE()
+	zeros := make([]byte, 1<<16)
+	out := io.MultiWriter(w, sum)
+	_, err = io.WriteString(out, head)
+	for left := size; left > 0 && err == nil; left -= len(zeros) {
+		_, err = out.Write(zeros[:min(left, len(zeros))])
+	}
+	if err := errors.Join(err, w.Close()); err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	for i := range count {
+		raw, err := z.CreateRaw(&zip.FileHeader{
+			Name: fmt.Sprintf(name, i), Method: zip.Deflate, CRC32: sum.Sum32(),
+			CompressedSize64: uint64(packed.Len()), UncompressedSize64: uint64(size + len(head)),
+		})
+		if err == nil {
+			_, err = raw.Write(packed.Bytes())
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// worst are the messages of at most length bytes that take the most work, each of one kind.
+func worst(t testing.TB, length int) map[string]func() []byte {
+	letter := func(kind string, body func(length int) string) func() []byte {
+		return func() []byte { return letterOf(length, kind, body) }
+	}
+	page := func(source func(length int) string) func() []byte { return letter("text/html; charset=utf-8", source) }
+	parts := func(body func(length int) string) func() []byte { return letter("multipart/mixed; boundary=b", body) }
+	return map[string]func() []byte{
+		"one line":                 letter("text/plain", func(n int) string { return strings.Repeat("a", n) }),
+		"one line in an old set":   letter("text/plain; charset=windows-1252", func(n int) string { return strings.Repeat("\x80", n) }),
+		"letters without width":    letter("text/plain; charset=utf-8", func(n int) string { return fill("a\u200b\U000e0041", n) }),
+		"quotes":                   letter("text/plain", func(n int) string { return fill("From: a\r\n> b\r\n", n) }),
+		"quote signs":              letter("text/plain", func(n int) string { return strings.Repeat(">", n) }),
+		"hosts":                    letter("text/plain; charset=utf-8", func(n int) string { return fill("p\u0430y.com ", n) }),
+		"signs that are no base64": letter("text/plain\r\nContent-Transfer-Encoding: base64", func(n int) string { return fill("!A", n) }),
+		"nothing but =":            letter("text/plain\r\nContent-Transfer-Encoding: quoted-printable", func(n int) string { return fill("= ", n) }),
+		"empty parts":              parts(func(n int) string { return fill("--b\r\n\r\n", n) }),
+		"empty files":              parts(func(n int) string { return fill("--b\r\nContent-Type: a/b\r\n\r\n", n) }),
+		"header lines":             parts(func(n int) string { return fill("--b\r\n"+strings.Repeat("a:\r\n", 20_000)+"\r\n", n) }),
+		"boundaries of a hundred levels": func() []byte {
+			var b strings.Builder
+			for i := range mailread.MaxLevels {
+				fmt.Fprintf(&b, "Content-Type: multipart/mixed; boundary=%d\r\n\r\n--%d\r\n", 1000+i, 1000+i)
+			}
+			return []byte(b.String() + "\r\n" + fill("--1\r\n", length-b.Len()-2))
+		},
+		"messages in messages, encoded": func() []byte {
+			text := []byte(fill("a", length/2))
+			for range 3 {
+				text = append([]byte("Content-Type: message/rfc822\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n"), text...)
+			}
+			return text
+		},
+		"pages that say other things": letter("multipart/alternative; boundary=b", func(n int) string {
+			return fill("--b\r\nContent-Type: text/html\r\n\r\n"+strings.Repeat("<p>some word", 4_000)+"\r\n", n)
+		}),
+		"texts": parts(func(n int) string {
+			one := "--b\r\nContent-Type: text/csv; name=a.csv\r\n\r\n" + strings.Repeat("a,b,c\r\n", n/7/mailread.MaxFiles-20) + "\r\n"
+			return strings.Repeat(one, mailread.MaxFiles)
+		}),
+		"open paragraphs": page(func(n int) string { return fill("<p>x", n) }),
+		"open letters":    page(func(n int) string { return fill("<b>x", n) }),
+		"open letters, each another": page(func(n int) string {
+			var b strings.Builder
+			for i := 0; b.Len() < n-40; i++ {
+				fmt.Fprintf(&b, "<b id=%d>", i)
+			}
+			return b.String()
+		}),
+		"letters opened anew": page(func(n int) string {
+			var b strings.Builder
+			for i := range 450 {
+				fmt.Fprintf(&b, "<b id=%d>", i)
+			}
+			return "<p>" + b.String() + fill("<p>x", n-b.Len()-3)
+		}),
+		"letters opened anew by a small page": page(func(int) string {
+			var b strings.Builder
+			for i := range 450 {
+				fmt.Fprintf(&b, "<b id=%d>", i)
+			}
+			return "<p>" + b.String() + strings.Repeat("<p>x", 8_000)
+		}),
+		"letters that seem ended": page(func(int) string {
+			var b strings.Builder
+			for i := range 450 {
+				fmt.Fprintf(&b, "<b id=%d>%s</b>%s", i, strings.Repeat("<p><div></p>", 10), strings.Repeat("</div>", 10))
+			}
+			return b.String() + strings.Repeat("<p>x", 8_000)
+		}),
+		"end tags of nothing": page(func(n int) string { return strings.Repeat("<div>", 480) + fill("</p>", n-5*480) }),
+		"tables in tables":    page(func(n int) string { return fill("<table><tr><td>x", n) }),
+		"text between cells":  page(func(n int) string { return "<table>" + fill("<tr>x<td>y", n-7) }),
+		"attributes": page(func(n int) string {
+			return "<p " + fill("a ", n-4) + ">"
+		}),
+		"classes of a reopened element": page(func(n int) string {
+			var b strings.Builder
+			for i := range min(200_000, n/16) {
+				fmt.Fprintf(&b, "c%d ", i)
+			}
+			return "<p><b class='" + b.String() + "'>" + strings.Repeat("<p>x", 30_000)
+		}),
+		"style of a reopened element": page(func(n int) string {
+			return "<p><b style='" + fill("color:red;", min(1_000_000, n/2)) + "'>" + strings.Repeat("<p>x", 30_000)
+		}),
+		"address of a reopened link": page(func(n int) string {
+			return "<p><a href='http://example.com/" + strings.Repeat("a", min(1_000_000, n/2)) + "'>" + strings.Repeat("<p>x", 30_000)
+		}),
+		"links": page(func(n int) string {
+			var b strings.Builder
+			for i := 0; b.Len() < n-60; i++ {
+				fmt.Fprintf(&b, "<a href=http://\u00fc%d.example.com/>a.com</a>", i)
+			}
+			return b.String()
+		}),
+		"rules for each element": page(func(n int) string {
+			return "<style>" + strings.Repeat("*{color:red}", 10_000) + "</style>" + fill("<p>x", n-130_000)
+		}),
+		"rules for elements in elements": page(func(int) string {
+			return "<style>" + strings.Repeat("a "+strings.Repeat("div ", 14)+"p{color:red}", 5_000) + "</style>" +
+				strings.Repeat("<div>", 400) + strings.Repeat("<p>x", 40_000)
+		}),
+		"a style sheet": page(func(n int) string { return "<style>" + fill(".a{color:red}", n-7) }),
+		"braces":        page(func(n int) string { return "<style>" + fill("@media screen{", n-7) }),
+		"comments":      page(func(n int) string { return fill("<!--", n) }),
+		"pictures":      page(func(n int) string { return fill("<img>", n) }),
+		"a picture in the page": page(func(n int) string {
+			return "<img src='data:image/png;base64," + strings.Repeat("A", n-40) + "'>"
+		}),
+		"hidden words": page(func(n int) string { return fill("<i hidden>x</i>", n) }),
+		"lines":        page(func(n int) string { return "<pre>" + fill("x\r\n", n-5) }),
+		"a zip of nothing but beginnings": func() []byte {
+			return withFile("a.zip", bytes.Repeat([]byte("PK\x03\x04"), length*2/3/4))
+		},
+		"a zip bomb": func() []byte {
+			return withFile("a.zip", bomb(t, length/2_900, "%d.html", "<html>", 1<<20))
+		},
+		"a zip with too many files": func() []byte { return withFile("a.zip", bomb(t, length/440, "%d", "", 1)) },
+		"a zip with a long page": func() []byte {
+			return withFile("a.zip", zipOf(t, map[string]string{"a.html": fill("&amp; on\t<p>", 2*length-1<<20)}))
+		},
+		"a long page as a file": func() []byte { return withFile("a.html", []byte(fill("&amp; on\t<p>", length*2/3))) },
+	}
+}
+
+// TestWorstMessages holds that every message is read, whatever stands in it: with work that
+// grows with its length and no faster, or the test would not end. A megabyte of each is
+// enough to tell, and the race detector takes ten times as long as the engine.
+func TestWorstMessages(t *testing.T) {
+	t.Parallel()
+	const length = mailread.MaxMessage / 25
+	for name, build := range worst(t, length) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			message := build()
+			if len(message) > length {
+				t.Fatalf("the message has %d bytes", len(message))
+			}
+			if err := mailread.Read(message).Validate(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+// TestAMillionOfOneThing holds what comes of the three messages that everybody thinks of
+// first, in full length.
+func TestAMillionOfOneThing(t *testing.T) {
+	t.Parallel()
+	t.Run("signs in a line", func(t *testing.T) {
+		t.Parallel()
+		m := mailread.Read(letterOf(mailread.MaxMessage, "text/plain", func(n int) string { return strings.Repeat("a", n) }))
+		if !strings.HasSuffix(m.Text, "a\n\n\u27e6cut, about 25 MB more\u27e7") || m.Validate() != nil {
+			t.Errorf("it ends with %q", m.Text[len(m.Text)-100:])
+		}
+	})
+	t.Run("empty parts", func(t *testing.T) {
+		t.Parallel()
+		m := mailread.Read([]byte("Content-Type: multipart/mixed; boundary=b\r\n\r\n" + strings.Repeat("--b\r\n\r\n", 1_000_000) + "--b--\r\n"))
+		if m.Broken != mailread.BrokenTooManyParts {
+			t.Errorf("it is broken by %q", m.Broken)
+		}
+	})
+	t.Run("open tags", func(t *testing.T) {
+		t.Parallel()
+		m := readPage(t, "<p>before"+strings.Repeat("<b>", 1_000_000)+"behind")
+		if !strings.Contains(m.Text, "before") || !strings.Contains(m.Text, "\u27e6cut, ") {
+			t.Errorf("it reads as %q", m.Text)
+		}
+	})
+}
+
+// BenchmarkWorstMessages is where the package doc has its numbers from.
+func BenchmarkWorstMessages(b *testing.B) {
+	for name, build := range worst(b, mailread.MaxMessage) {
+		b.Run(strings.ReplaceAll(name, " ", "-"), func(b *testing.B) {
+			message := build()
+			b.ReportAllocs()
+			for b.Loop() {
+				mailread.Read(message)
+			}
+		})
+	}
+}
