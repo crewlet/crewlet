@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/proposal/approval"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -178,7 +179,8 @@ func (s *Service) rowFacts(ctx context.Context, read exec.Grant, st wire.PlanSte
 	}
 	row, onRow := rowOf(spec)
 	lane := seataccess.Lane(row["lane"])
-	if !onRow || !lane.Valid() || !keyLike(row["kind"]) || !keyLike(row["handle"]) {
+	if !onRow || !slices.Contains(seataccess.LanesOf(integration.Kind(row["kind"])), lane) ||
+		!keyLike(row["kind"]) || !keyLike(row["handle"]) {
 		return ""
 	}
 	got := s.readSeat(ctx, read, row["kind"], wire.PlanSeat{Handle: row["handle"], Lane: string(lane)})

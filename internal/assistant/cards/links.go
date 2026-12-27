@@ -39,9 +39,9 @@ type screen struct {
 	// title, where set, is the link's text from its parameters when nothing
 	// names it: an integration's page by the integration's name.
 	title func(params map[string]string) string
-	// named, where set, is the link's text once the record its address names
-	// is read, called name ([RecordLabel]); unset, the record's name alone.
-	named func(params map[string]string, name string) string
+	// named, where set, is the link's text once what its address names is
+	// read ([RecordLabel]); unset, the record's name alone.
+	named func(params map[string]string, called Called) string
 	// setup marks a place where what it names is connected or set up, which
 	// a request to connect it asks to be taken to.
 	setup bool
@@ -82,25 +82,30 @@ var links = sync.OnceValue(func() map[string]screen {
 		// AN INTEGRATION'S PAGE, its setup form and each tab, by the page's own
 		// keys (routes/settings/integrations/address.ts).
 		"integration": {address: "#/company/integrations/{kind}", app: iam.GrantAdmin,
-			title: integrationTitle("")},
+			title: unread(ofIntegration("")), named: ofIntegration("")},
 		"integration-setup": {address: "#/company/integrations/{kind}", query: "edit=settings",
-			app: iam.GrantAdmin, setup: true, title: integrationTitle(" setup")},
+			app: iam.GrantAdmin, setup: true, title: unread(ofIntegration(" setup")), named: ofIntegration(" setup")},
 		"integration-agents": {address: "#/company/integrations/{kind}", query: "tab=agents",
-			app: iam.GrantAdmin, title: integrationTitle("'s agents")},
+			app: iam.GrantAdmin, title: unread(ofIntegration("'s agents")), named: ofIntegration("'s agents")},
 		"integration-activity": {address: "#/company/integrations/{kind}", query: "tab=activity",
-			app: iam.GrantAdmin, title: integrationTitle("'s activity")},
+			app: iam.GrantAdmin, title: unread(ofIntegration("'s activity")), named: ofIntegration("'s activity")},
 		"integration-settings": {address: "#/company/integrations/{kind}", query: "tab=settings",
-			app: iam.GrantAdmin, title: integrationTitle("'s settings")},
+			app: iam.GrantAdmin, title: unread(ofIntegration("'s settings")), named: ofIntegration("'s settings")},
 		// ONE AGENT ON THE AGENTS TAB: its row opened (`seat=`), and one of the
 		// row's own actions opened on it (`do=`, [SeatActions]). Each names the
 		// seat by its read ([RecordLabel]), which also holds the handle to a seat
 		// the company has.
 		"integration-agent": {address: "#/company/integrations/{kind}",
 			query: "tab=agents&seat={handle}", app: iam.GrantAdmin,
-			title: unnamedAgent(agentOn), named: agentOn},
+			title: unread(agentOn), named: agentOn},
 		ScreenAgentAction: {address: "#/company/integrations/{kind}",
 			query: "tab=agents&seat={handle}&do={action}", app: iam.GrantAdmin,
-			title: unnamedAgent(agentAction), named: agentAction},
+			title: unread(agentAction), named: agentAction},
+		// WHAT A MODULE ASKS OF ONE AGENT, on a form of its own there
+		// (`edit=agent`); no other integration has one.
+		"integration-agent-form": {address: "#/company/integrations/{connection}",
+			query: "tab=agents&seat={handle}&edit=agent", app: iam.GrantAdmin, setup: true,
+			title: unread(agentForm), named: agentForm},
 		// THE GOOGLE PAGE: the connection, reader and sign-in client every Google
 		// product shares, and a switch per product.
 		"google":           {address: "#/company/integrations/google", app: iam.GrantAdmin, label: "Google"},
@@ -170,20 +175,29 @@ func pattern(compiled func() *regexp.Regexp) func() paramGrammar {
 	return func() paramGrammar { return compiled() }
 }
 
-// integrationKeys holds `{kind}` to the integrations this build serves, by the
-// key their page is addressed by (integration.Tools), so a link never opens a
-// page saying no such integration exists.
+// integrationKeys holds `{kind}` to what an integration's page is addressed by:
+// the key of one this build serves (integration.Tools), or a name a connection
+// to an installed module may have ([config.IsConnectionName]). Whether the
+// company made one under it is asked before its link is shown.
 type integrationKeys struct{}
 
 func (integrationKeys) MatchString(v string) bool { return integrationName(v) != "" }
 
 func (integrationKeys) String() string {
-	keys := make([]string, 0, len(integration.Tools))
+	keys := make([]string, 0, len(integration.Tools)+1)
 	for _, t := range integration.Tools {
 		keys = append(keys, t.Key)
 	}
-	return "one of " + words.Or(keys)
+	return "one of " + words.Or(append(keys, "the name of a connected module"))
 }
+
+// connectionNames holds `{connection}` to a name a connection to an installed
+// module may have.
+type connectionNames struct{}
+
+func (connectionNames) MatchString(v string) bool { return config.IsConnectionName(v) }
+
+func (connectionNames) String() string { return "the name of a connected module" }
 
 // seatHandles holds `{handle}` to a seat handle's one definition
 // ([iam.ValidSeatHandle]), which the dashboard reads `seat=` by too.
@@ -212,34 +226,56 @@ func (settingPaths) MatchString(v string) bool {
 
 func (settingPaths) String() string { return "a setting's path, as GET /fleet/settings lists it" }
 
-// integrationTitle names an integration's link by its name and what of it the
-// link opens ("Google Cloud setup").
-func integrationTitle(what string) func(map[string]string) string {
-	return func(p map[string]string) string { return integrationName(p["kind"]) + what }
+// Called is what a link's address names, as the person's own read of it
+// answered.
+type Called struct {
+	// Record is the record's name: an agent's, a page's title.
+	Record string
+
+	// Integration is what a connection to a module is called, and empty where
+	// the address names an integration of this build's own.
+	Integration string
 }
 
-// unnamedAgent is an agent's link before its seat is read: "the agent" in the
-// place's words, since a handle names nothing a person knows.
-func unnamedAgent(named func(map[string]string, string) string) func(map[string]string) string {
-	return func(p map[string]string) string { return named(p, "the agent") }
+// integration is what c calls the integration p names.
+func (c Called) integration(p map[string]string) string {
+	if c.Integration != "" {
+		return c.Integration
+	}
+	return integrationName(p["kind"])
+}
+
+// unread is a link's text before what its address names is read: "the agent" for
+// a seat, since a handle names nothing a person knows.
+func unread(named func(map[string]string, Called) string) func(map[string]string) string {
+	return func(p map[string]string) string { return named(p, Called{Record: "the agent"}) }
+}
+
+// ofIntegration names an integration's link by its name and what of it the link
+// opens ("Google Cloud setup").
+func ofIntegration(what string) func(map[string]string, Called) string {
+	return func(p map[string]string, c Called) string { return c.integration(p) + what }
 }
 
 // agentOn names an agent's row on an integration's Agents tab ("Ada on GitHub").
-func agentOn(p map[string]string, agent string) string {
-	return agent + " on " + integrationName(p["kind"])
+func agentOn(p map[string]string, c Called) string { return c.Record + " on " + c.integration(p) }
+
+// agentForm names the form of what a module asks of one agent.
+func agentForm(p map[string]string, c Called) string {
+	return c.Record + "'s " + c.integration(p) + " setup"
 }
 
 // agentAction names the sheet one of an agent's row actions opens.
-func agentAction(p map[string]string, agent string) string {
+func agentAction(p map[string]string, c Called) string {
 	i := slices.IndexFunc(seatActions, func(a seatAction) bool { return a.key == p["action"] })
 	if i < 0 {
-		return agentOn(p, agent)
+		return agentOn(p, c)
 	}
-	return seatActions[i].place(agent, integrationName(p["kind"]))
+	return seatActions[i].place(c.Record, c.integration(p))
 }
 
 // onTheMap names an atlas entry on the map.
-func onTheMap(_ map[string]string, entry string) string { return entry + " on the map" }
+func onTheMap(_ map[string]string, c Called) string { return c.Record + " on the map" }
 
 // seatAction is one action of an agent's row on an integration's Agents tab a
 // link may open, by the tab's own key, and the sheet it opens in words.
@@ -276,14 +312,17 @@ func (seatActionKeys) MatchString(v string) bool { return slices.Contains(SeatAc
 
 func (seatActionKeys) String() string { return "one of " + words.Or(SeatActions()) }
 
-// integrationName is the name of the integration whose page key is key, ""
-// for none.
+// integrationName is what the integration whose page key is key is called while
+// only that is known: one of this build's own by its name, and a connection to a
+// module by the name its owner gave it. "" for what can be neither.
 func integrationName(key string) string {
-	i := slices.IndexFunc(integration.Tools, func(t integration.Tool) bool { return t.Key == key })
-	if i < 0 {
-		return ""
+	if i := slices.IndexFunc(integration.Tools, func(t integration.Tool) bool { return t.Key == key }); i >= 0 {
+		return integration.Tools[i].Name
 	}
-	return integration.Tools[i].Name
+	if config.IsConnectionName(key) {
+		return key
+	}
+	return ""
 }
 
 // placeholders are every placeholder the link table writes, built at first use.
@@ -298,9 +337,11 @@ var placeholders = sync.OnceValue(func() map[string]placeholder {
 		// entry, down to what it depends on.
 		"{direction}": {"direction", pattern(lazyGrammar(`^(?:up|down)$`))},
 		"{kind}":      {"kind", func() paramGrammar { return integrationKeys{} }},
-		"{action}":    {"action", func() paramGrammar { return seatActionKeys{} }},
-		"{node}":      {"node", func() paramGrammar { return nodeIDs{} }},
-		"{setting}":   {"setting", func() paramGrammar { return settingPaths{} }},
+		// The same parameter, where only a connection to a module will do.
+		"{connection}": {"kind", func() paramGrammar { return connectionNames{} }},
+		"{action}":     {"action", func() paramGrammar { return seatActionKeys{} }},
+		"{node}":       {"node", func() paramGrammar { return nodeIDs{} }},
+		"{setting}":    {"setting", func() paramGrammar { return settingPaths{} }},
 	}
 })
 
@@ -399,8 +440,9 @@ func Names(name string, params map[string]string) (names []string, setup bool) {
 	}
 	for _, p := range slices.Sorted(maps.Keys(params)) {
 		names = append(names, params[p])
-		if n := integrationName(params[p]); p == "kind" && n != "" {
-			names = append(names, n)
+		if p == "kind" {
+			// A KEY IS ONE WORD, and a person writes it as several.
+			names = append(names, integrationName(params[p]), strings.ReplaceAll(params[p], "_", " "))
 		}
 	}
 	return names, s.setup
@@ -483,14 +525,14 @@ func Link(name string, params map[string]string, label string) (wire.Link, error
 	return wire.Link{Label: label, Screen: name, Href: href}, nil
 }
 
-// RecordLabel is the text of a link to screen with params once the record its
-// address names is read, called name: the place in the screen's words ("Ada
-// on GitHub"), or the record's name where the screen says no more.
-func RecordLabel(screen string, params map[string]string, name string) string {
+// RecordLabel is the text of a link to screen with params once what its address
+// names is read: the place in the screen's words ("Ada on GitHub"), or the
+// record's name where the screen says no more.
+func RecordLabel(screen string, params map[string]string, called Called) string {
 	if s, ok := links()[screen]; ok && s.named != nil {
-		return s.named(params, name)
+		return s.named(params, called)
 	}
-	return name
+	return called.Record
 }
 
 // ScreenOf is the record screen a dashboard address opens and the parameters

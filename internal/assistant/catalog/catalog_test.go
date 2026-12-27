@@ -309,9 +309,9 @@ func TestAnOpenInAppCardNamesOnlyWhatItOpens(t *testing.T) {
 		link.Href != "#/company/integrations/google_cloud?edit=settings" {
 		t.Errorf("an integration's link = %+v, probe %+v, %v", link, probe, err)
 	}
-	if _, _, err := catalog.Open(catalog.Args{"screen": "integration", "kind": "gcp"}); !errors.Is(err,
+	if _, _, err := catalog.Open(catalog.Args{"screen": "integration", "kind": "../secrets"}); !errors.Is(err,
 		catalog.ErrInvalidArguments) {
-		t.Errorf("a link to an integration this build lacks = %v", err)
+		t.Errorf("a link to what no integration is called = %v", err)
 	}
 	for screen, c := range map[string]struct {
 		answer, want string
@@ -323,8 +323,49 @@ func TestAnOpenInAppCardNamesOnlyWhatItOpens(t *testing.T) {
 		"budgets": {`{"title":"Somebody else's words"}`, ""},
 		"project": {`{"key":"ENG"}`, ""},
 	} {
-		if got := catalog.OpenedTitle(screen, []byte(c.answer)); got != c.want {
+		if got, _ := catalog.Opened(screen, nil, []byte(c.answer)); got != c.want {
 			t.Errorf("%s answered %s is named %q, want %q", screen, c.answer, got, c.want)
+		}
+	}
+}
+
+// A LINK TO A CONNECTION ASKS THE COMPANY FOR IT: an integration of this build's
+// own always has its page, and which connections to modules there are is the
+// company's own. So the setup is read before the link is offered, or the agent's
+// row where one is named, and the link then says what the connection is called.
+// Mutation: offer the link unasked, ask for the agent alone, or name it by the
+// connection's bare name, and this fails.
+func TestALinkToAConnectionAsksTheCompanyForIt(t *testing.T) {
+	t.Parallel()
+	const (
+		setup, row = "/setup/integrations/stripe_eu", "/setup/integrations/stripe_eu/access/seats/ada/stripe_eu"
+		installed  = `{"key":"stripe_eu","module":{"name":"stripe","title":"Stripe"}}`
+		seat       = `{"kind":"stripe_eu","lane":"stripe_eu","integration":"Stripe (stripe_eu)","handle":"ada","name":"Ada"}`
+	)
+	at := catalog.Args{"kind": "stripe_eu"}
+	ada := catalog.Args{"kind": "stripe_eu", "handle": "ada"}
+	for screen, c := range map[string]struct {
+		args                 catalog.Args
+		path, answer, called string
+	}{
+		"integration":            {at, setup, installed, "Stripe (stripe_eu)"},
+		"integration-setup":      {at, setup, installed, "Stripe (stripe_eu) setup"},
+		"integration-agents":     {at, setup, installed, "Stripe (stripe_eu)'s agents"},
+		"integration-agent":      {ada, row, seat, "Ada on Stripe (stripe_eu)"},
+		"integration-agent-form": {ada, row, seat, "Ada's Stripe (stripe_eu) setup"},
+	} {
+		args := maps.Clone(c.args)
+		args["screen"] = screen
+		link, probe, err := catalog.Open(args)
+		if err != nil || probe == nil || probe.Path != c.path {
+			t.Errorf("%s = %+v, asks %+v (%v), want %s asked", screen, link, probe, err, c.path)
+			continue
+		}
+		if got, of := catalog.Opened(screen, catalog.LinkParams(args), []byte(c.answer)); got != c.called || of != "Stripe (stripe_eu)" {
+			t.Errorf("%s once read is called %q, of %q, want %q", screen, got, of, c.called)
+		}
+		if got, of := catalog.Opened(screen, catalog.LinkParams(args), []byte(`{}`)); got+of != "" {
+			t.Errorf("%s is called %q, of %q, by an answer that names nothing", screen, got, of)
 		}
 	}
 }

@@ -3,6 +3,7 @@ package catalog_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/datadog"
+	"github.com/crewlet/crewlet/internal/setup"
 )
 
 // A STEP IS PROPOSED IN THE PLAN ITS CARD DRAWS: with Datadog's sign-in said
@@ -39,6 +41,29 @@ func TestAStepIsProposedInThePlanItsCardDraws(t *testing.T) {
 	signedIn.Stopped = true
 	if err := preview(signedIn); !errors.Is(err, catalog.ErrInvalidArguments) {
 		t.Errorf("a step of a stopped plan: %v, want it refused", err)
+	}
+}
+
+// A MODULE'S STEP IS PROPOSED UNDER WHAT THE MODULE IS CALLED, and saved where the
+// connection's form is: the one step of a module that asks nothing says which module
+// the connection is of.
+func TestAModulesStepIsProposedByItsName(t *testing.T) {
+	t.Parallel()
+	setting := setup.Requirement{Field: "connection.module", Label: "Module", Kind: setup.KindText, Hidden: true, Connect: true,
+		Default: "stripe", ConfigPath: "integrations.stripe.module"}
+	read := resource("/setup/integrations/stripe", `"rev-9"`, plan.Setup{Kind: "stripe",
+		Module: &plan.Module{Name: "stripe", Title: "Stripe"}, Requirements: []setup.Requirement{setting}})
+	p, err := mustTool(t, catalog.DoSetupStepTool).Preview(plan.WithState(t.Context(), assistantdomain.PlanState{}), read, wednesday,
+		map[string]any{"integration": "Stripe", "step": "connection.module"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Request.Method != http.MethodPost || p.Request.Path != "/setup/integrations/stripe/settings" ||
+		!strings.Contains(string(p.Request.Body), `"connection.module":"stripe"`) {
+		t.Errorf("it is saved by %s %s: %s", p.Request.Method, p.Request.Path, p.Request.Body)
+	}
+	if !strings.Contains(p.Target, "Stripe") {
+		t.Errorf("the card is for %q", p.Target)
 	}
 }
 

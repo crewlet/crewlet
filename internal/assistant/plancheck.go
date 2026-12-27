@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/check"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -201,13 +202,17 @@ const checkWordMax = 60
 type planWords struct {
 	// seat is a handle's seat name, "" for none the company has.
 	seat func(handle string) string
+	// company is the one that runs, which its modules' names are read from;
+	// nil where none does.
+	company *config.Company
 	// probes are the declared vendor probes, whose fields a probe's check
 	// says in words.
 	probes check.Probes
 }
 
 func (s *Service) planWords(probes check.Probes) planWords {
-	return planWords{probes: probes, seat: func(handle string) string {
+	running, _ := s.company()
+	return planWords{probes: probes, company: running, seat: func(handle string) string {
 		if _, o := s.company(); o != nil {
 			if seat := o.SeatByHandle(handle); seat != nil {
 				return seat.Name
@@ -226,7 +231,7 @@ func (w planWords) Reading(spec check.Spec) string {
 		if name == "" {
 			name = nameWord(row["handle"])
 		}
-		named := name + "'s " + laneWords(row["lane"]) + " row"
+		named := name + "'s " + w.lane(row["lane"]) + " row"
 		if spec.Field == statusField {
 			return named
 		}
@@ -245,7 +250,7 @@ func (w planWords) Reading(spec check.Spec) string {
 			declared[f] = true
 		}
 	}
-	return integrationWords(spec.Integration) + "'s " + fieldWords(spec.Field, declared)
+	return w.integration(spec.Integration) + "'s " + fieldWords(spec.Field, declared)
 }
 
 // Value is v as the card says it: an agent's row status in the Agents tab's
@@ -253,7 +258,7 @@ func (w planWords) Reading(spec check.Spec) string {
 func (w planWords) Value(spec check.Spec, v string) string {
 	if row, onRow := rowOf(spec); onRow && spec.Field == statusField {
 		if st := seataccess.LaneStatus(v); st.Valid() {
-			return st.Label(laneWords(row["lane"]))
+			return st.Label(w.lane(row["lane"]))
 		}
 	}
 	return quotedWord(v)
@@ -286,25 +291,31 @@ func rowOf(spec check.Spec) (map[string]string, bool) {
 // statusField is an agent's row's own status, as the access route answers it.
 const statusField = "/status"
 
-// laneWords is a lane in the lane catalog by its vendor's own name, and any
-// other quoted.
-func laneWords(lane string) string {
-	if l := seataccess.Lane(lane); l.Valid() {
-		return seataccess.LaneName(l)
+// lane is a lane in the lane catalog by its vendor's own name, one of a
+// connection to a module by what that is called, and any other quoted.
+func (w planWords) lane(lane string) string {
+	if l := seataccess.Lane(lane); l.Valid() || w.connected(lane) {
+		return seataccess.LaneNameIn(w.company, l)
 	}
 	return quotedWord(lane)
 }
 
-// integrationWords is an integration the engine knows by its vendor's name,
-// or its kind in words, and any other quoted.
-func integrationWords(kind string) string {
-	switch {
-	case seataccess.Lane(kind).Valid():
-		return seataccess.LaneName(seataccess.Lane(kind))
-	case integration.Kind(kind).Valid():
-		return cards.Humanise(kind)
+// integration is an integration the engine knows by its vendor's name, or its
+// kind in words, a connection to a module likewise, and any other quoted.
+func (w planWords) integration(kind string) string {
+	if seataccess.Lane(kind).Valid() || !integration.Kind(kind).Valid() {
+		return w.lane(kind)
 	}
-	return quotedWord(kind)
+	return cards.Humanise(kind)
+}
+
+// connected reports whether name is a connection of the company's to a module.
+func (w planWords) connected(name string) bool {
+	if w.company == nil {
+		return false
+	}
+	_, ok := w.company.Connected(name)
+	return ok
 }
 
 // fieldWords is a JSON pointer as words where known holds every key it names

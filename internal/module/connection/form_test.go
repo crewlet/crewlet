@@ -86,7 +86,9 @@ func TestTheFormAsksWhatTheModuleDoes(t *testing.T) {
 	if r := form["plan"]; r.Default != "team" || !reflect.DeepEqual(r.Choices, want) {
 		t.Errorf("the plan offers %+v, %q unless one is chosen", r.Choices, r.Default)
 	}
-	if r := form[connection.ModuleField]; !r.Hidden || r.Default != "desk" || r.Present || r.ConfigPath != "integrations.desk.module" {
+	// IT MAKES THE CONNECTION: a module that asks nothing has no other box to do it.
+	if r := form[connection.ModuleField]; !r.Hidden || !r.Connect || r.Default != "desk" || r.Present ||
+		r.ConfigPath != "integrations.desk.module" {
 		t.Errorf("which module it is, is asked as %+v", r)
 	}
 }
