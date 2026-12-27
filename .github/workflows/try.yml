@@ -14,10 +14,16 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/engine ^(TestEveryVerbAnswersANodeLeftBehindBelowTheFloor|TestANodeLeftBehindEvictsAPeerThatTrimmed)$ 2'
-          - 'brkset zw-the-case-asks-itself zv-unplaced-unsaid'
-          - 'brkset zv-back-again-unsaid zv-named-below-the-log'
-          - 'brkset x-below-elsewhere-unsaid zo-own-snapshot-refused'
+          - 'brkset zv-every-one-is y-stood-goes-back q-from-the-newer-ones-record w-own-unfinished-is-done zw-sure-unsaid'
+          - 'brkset zm-void-for-ever zm-regained-goes-on zv-no-word-read z-stood-is-unfinished w-model-excuses-any-copy'
+          - 'brkset r-plan-counts-no-evicted zh-parted-past-its-restore zw-may-is-held zm-dropped-is-regained zr-most-goes-on'
+          - 'brkset y-stood-where-passed p-back-uncommitted w-peers-unfinished-is-done zw-maybe-unsaid zm-both-kinds-joined'
+          - 'brkset zm-asks-again zv-others-unsaid y-newest-void-unnamed q-any-reanchor zo-unnamed-goes'
+          - 'brkset zh-parted-from-the-start zw-maybe-for-certain zm-gave-up-unnamed-over zv-unread-floor-asked-anyway'
+          - 'brkset p-own-record-goes-on f-any-node-never zw-unnamed zm-cut-later-stays'
+          - 'brkset zv-force-past-both y-stood-empties q-gone-from-where-they-end z-opened-over-nothing'
+          - 'brkset zm-void-past-its-record zm-gave-up-unnamed zv-unread-floor-names-it z-stood-is-unseen'
+          - 'brkset zf-peer-by-first-record zh-parted-by-another-generation zw-shared-missed-too zm-better-copy-voids'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +32,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 230f2009f8725f3647c2eb51890080a8ed0459ee
+          ref: af036d99f0b46c66859352b6e1eff129ccae0172
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
