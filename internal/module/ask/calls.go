@@ -224,7 +224,7 @@ func (c *calls) passed(ctx context.Context, r protocol.Request) (call.Passed, er
 		return call.Passed{}, err
 	}
 	body, err := c.body(ctx, r.Body)
-	return call.Passed{Method: r.Method, URL: r.URL, As: r.As, Agent: agent, Header: header, Body: body}, err
+	return call.Passed{Method: r.Method, URL: r.URL, As: r.As, Agent: agent, Header: header, Body: body, Quiet: c.may.quiet}, err
 }
 
 // agent is whose own credential a request is signed with where its auth takes one:
@@ -322,7 +322,7 @@ func (c *calls) told(ctx context.Context, err error) error {
 		return protocol.Refusal(missing.Error() + " yet, and the request can't be signed without it")
 	}
 	if ctx.Err() == nil {
-		log.WarnContext(ctx, "module_program_call_failed", "connection", c.asker.Connection, "do", c.do, "error", err)
+		log.WarnContext(ctx, "module_program_call_failed", "connection", c.asker.Connection, "do", c.do, "error", c.may.quiet(err.Error()))
 	}
 	return err
 }
@@ -423,5 +423,5 @@ func (c *calls) Write(_ context.Context, key string, value json.RawMessage) erro
 // node's log has them where it is asked for everything.
 func (c *calls) Log(ctx context.Context, level slog.Level, line string) {
 	log.DebugContext(ctx, "module_program_said", "connection", c.asker.Connection, "do", c.do,
-		"program_level", level.String(), "line", line)
+		"program_level", level.String(), "line", c.may.quiet(line))
 }

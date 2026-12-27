@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/module"
@@ -40,6 +39,10 @@ type Passed struct {
 	// Room is asked, as an answer comes in, whether that much of it may be held,
 	// and its error ends the reading. The next try's answer begins at nothing.
 	Room func(bytes int) error
+
+	// Quiet is the address as it may be logged and told, nil where that is all of it but
+	// the query.
+	Quiet func(address string) string
 }
 
 // Unsent is a request of a program's that is not sent and never will be as it is.
@@ -88,8 +91,7 @@ func (c *Caller) pass(ctx context.Context, r Passed, passed bool) (*Answer, erro
 			return nil, err
 		}
 	}
-	shown, _, _ := strings.Cut(u.String(), "?")
-	o := outgoing{method: r.Method, shown: shown, account: c.account(r.As, r.Agent), writes: writes}
+	o := outgoing{method: r.Method, shown: shown(u, r.Quiet), account: c.account(r.As, r.Agent), writes: writes}
 	return c.send(ctx, o, func() (*prepared, error) { return c.countersign(ctx, r, u, given, o, passed) })
 }
 
@@ -189,7 +191,7 @@ func (c *Caller) countersign(ctx context.Context, r Passed, u *url.URL, given bo
 	to := *u // which the next try begins with again
 	p := &prepared{
 		method: r.Method, to: &to, given: given, writes: o.writes, account: o.account,
-		header: r.Header.Clone(), body: r.Body, room: r.Room, passed: passed,
+		header: r.Header.Clone(), body: r.Body, room: r.Room, passed: passed, quiet: r.Quiet,
 	}
 	if p.header == nil {
 		p.header = http.Header{}
