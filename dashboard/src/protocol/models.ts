@@ -102,10 +102,13 @@ export interface ModelUsage {
   total_tokens: number;
 }
 
+/** A check of agents' email, by the setting that names its model (`email.checks`). */
+export type EmailCheckName = "check" | "second_check";
+
 /**
- * One place that runs on a model: a seat's job, Ask Crewlet's chat, or the
- * Advisor's findings. `position` 0 is the place that runs on it; a later
- * position is a fallback.
+ * One place that runs on a model: a seat's job, Ask Crewlet's chat, the
+ * Advisor's findings, or a check of email. `position` 0 is the place that runs
+ * on it; a later position is a fallback.
  */
 export interface ModelUse {
   seat?: string;
@@ -113,6 +116,8 @@ export interface ModelUse {
   assistant?: "chat";
   /** The Advisor explains its findings with the model (`advisor.model`). */
   advisor?: "findings";
+  /** The check of email that names the model, whether or not email is on. */
+  email?: EmailCheckName;
   position: number;
   written?: boolean;
   source?: "seat" | "executor" | "default-entry" | "first-entry" | "fleet";
@@ -360,12 +365,15 @@ export interface HostLoginAnswer {
   shares_login_with: string[];
 }
 
-/** One written reference to a model, by identity: a seat's job, Ask Crewlet's chat, or the Advisor's findings (`configapi.RemovalAt`). */
+/** One written reference to a model, by identity: a seat's job, a helper's work, or a fleet's list (`configapi.RemovalAt`). */
 export interface ModelReferenceAt {
   seat?: string;
   job?: ModelJob;
   assistant?: "chat";
   advisor?: "findings";
+  email?: EmailCheckName;
+  /** The fleet, by key, whose members name the model. */
+  fleet?: string;
 }
 
 /** A dependant the remove refusal names: where it is, the field, and the whole chain written there. */

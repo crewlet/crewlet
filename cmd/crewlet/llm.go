@@ -487,17 +487,18 @@ func doctorEntries(company *config.Company, keys []string, resolver *config.Reso
 			return built.Diagnose(ctx, opts)
 		}
 		out = append(out, entry)
-		if slices.Contains(company.HelperKeys(), key) {
-			out = append(out, helperEntry(company, key, resolver))
+		if helpers := company.HelpersOn(key); len(helpers) > 0 {
+			out = append(out, helperEntry(company, key, helpers, resolver))
 		}
 	}
 	return out
 }
 
-// helperEntry is the run a helper makes of the entry key, which doctor probes
+// helperEntry is the run that helpers make of the entry key, which doctor probes
 // apart from the entry's own: its shell, file and web probes must all be
 // refused, since a helper's run has no tool but the engine's.
-func helperEntry(company *config.Company, key string, resolver *config.Resolver) doctorEntry {
+func helperEntry(company *config.Company, key string, helpers []config.HelperModel,
+	resolver *config.Resolver) doctorEntry {
 	entry := doctorEntry{key: key}
 	built, err := engine.BuildHelper(company, key, resolver, nil)
 	if err != nil {
@@ -509,17 +510,24 @@ func helperEntry(company *config.Company, key string, resolver *config.Resolver)
 			!errors.Is(err, harness.ErrLoggedOut) {
 			return bundleFailure{key: key, err: err}
 		}
-		return helperDiagnosis{built.Diagnose(ctx, harness.DiagnoseOptions{Smoke: smoke})}
+		return helperDiagnosis{built.Diagnose(ctx, harness.DiagnoseOptions{Smoke: smoke}), helpers}
 	}
 	return entry
 }
 
 // helperDiagnosis is a helper's run's report, headed so it reads apart from
 // the entry's own.
-type helperDiagnosis struct{ diagnosis }
+type helperDiagnosis struct {
+	diagnosis
+	helpers []config.HelperModel
+}
 
 func (h helperDiagnosis) Render(w io.Writer) {
-	fmt.Fprintln(w, "as a helper runs it (Ask Crewlet), with no tool of its own:")
+	who := make([]string, len(h.helpers))
+	for i, helper := range h.helpers {
+		who[i] = helper.Name
+	}
+	fmt.Fprintf(w, "as a helper runs it (%s), with no tool of its own:\n", strings.Join(who, ", "))
 	h.diagnosis.Render(w)
 }
 

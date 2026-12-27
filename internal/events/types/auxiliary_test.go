@@ -2,7 +2,11 @@ package types
 
 import (
 	"encoding/json"
+	"slices"
+	"strings"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
 // AN AUXILIARY RECORD CARRIES NO `failed` KEY, and its type is not a failure.
@@ -31,14 +35,20 @@ func TestAnAuxiliaryRecordCarriesNoFailureMark(t *testing.T) {
 	}
 }
 
-// EVERY PURPOSE AND STAGE THIS BUILD PUBLISHES IS ONE IT KNOWS, and an unknown
-// one off the wire is a value rather than a match.
+// EVERY PURPOSE AND STAGE THIS BUILD PUBLISHES IS ONE IT KNOWS, every purpose there is a
+// name for is published, since the ledger refuses the spend of one that is not, and an
+// unknown one off the wire is a value rather than a match.
+//
+// Mutation: leave one out of auxPurposes.
 func TestAuxiliaryPurposesAndStagesAreClosedSets(t *testing.T) {
 	t.Parallel()
 	for _, p := range AuxPurposes() {
 		if !p.Valid() {
 			t.Errorf("purpose %q is published and not valid", p)
 		}
+	}
+	if named := namedPurposes(t); !slices.Equal(named, slices.Sorted(slices.Values(AuxPurposes()))) {
+		t.Errorf("the purposes there is a name for are %q, and this build publishes %q", named, AuxPurposes())
 	}
 	for _, s := range AuxStages {
 		if !s.Valid() {
@@ -87,4 +97,17 @@ func TestAnAuxiliarySummaryNamesTheSpendAndWhoItWasFor(t *testing.T) {
 			}
 		})
 	}
+}
+
+// namedPurposes is every purpose this package has a constant for, sorted.
+func namedPurposes(t *testing.T) []AuxPurpose {
+	t.Helper()
+	var out []AuxPurpose
+	for name, text := range sourcetree.StringConstants(t, ".") {
+		if strings.HasPrefix(name, "Aux") && !strings.HasPrefix(name, "AuxStage") {
+			out = append(out, AuxPurpose(text))
+		}
+	}
+	slices.Sort(out)
+	return out
 }
