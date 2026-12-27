@@ -53,8 +53,9 @@ type Join func(ctx context.Context) (system *nats.Conn, leave func(), err error)
 
 // BeforeStart empties the copies known to be short, for a member called self whose server
 // starts right after: the stream's leader then fills them (the package doc has the rule).
-// Where a copy stays as it is, the alarm says why. It fails no start.
-func BeforeStart(ctx context.Context, storeDir, self string, join Join) {
+// Where a copy stays as it is, the alarm says why. It fails no start, and answers whether the
+// store's last run ended with a clean stop, which that server tells the others ([Begun]).
+func BeforeStart(ctx context.Context, storeDir, self string, join Join) (clean bool) {
 	log := logging.Get("shortcopy")
 	unread := func(err error) {
 		if err != nil {
@@ -80,7 +81,10 @@ func BeforeStart(ctx context.Context, storeDir, self string, join Join) {
 	}
 	stopped, err := readList(storeDir)
 	unread(err)
-	for stream, was := range stopped {
+	if clean = endedCleanly(storeDir, stopped); stopped == nil {
+		stopped = &stopList{}
+	}
+	for stream, was := range stopped.Copies {
 		k, isKnown := short[stream]
 		if was.lost {
 			log.Warn("stream_files_missing", "stream", stream,
@@ -104,10 +108,11 @@ func BeforeStart(ctx context.Context, storeDir, self string, join Join) {
 		unnoted(writeKnown(storeDir, short))
 	}
 	if len(short) == 0 {
-		return
+		return clean
 	}
 	left := fill(storeDir, idOf(self), short, kept, ask(ctx, idOf(self), short, join), time.Now())
 	unnoted(writeKnown(storeDir, left))
+	return clean
 }
 
 // found is what asking the others said of one short copy.
@@ -330,19 +335,19 @@ func letLogGo(storeDir string, self peerID, olds []*aside, leader streamCopy) er
 }
 
 // answers is what every member that answered one look said, by member, off the ones whose
-// servers switched their streams off, healths what they write, and names those of all the
-// looks and the notes.
+// servers switched their streams off, settling those that started after a crash less than settledFor
+// ago ([record.proves]), healths what they write, and names those of all the looks and the notes.
 type answers struct {
-	copies  map[peerID]map[string]streamCopy
-	logs    map[peerID]map[string]raftLog
-	off     map[peerID]bool
-	healths map[peerID]health
-	names   names
+	copies        map[peerID]map[string]streamCopy
+	logs          map[peerID]map[string]raftLog
+	off, settling map[peerID]bool
+	healths       map[peerID]health
+	names         names
 }
 
 func noAnswers(known names) answers {
 	return answers{copies: map[peerID]map[string]streamCopy{}, logs: map[peerID]map[string]raftLog{}, off: map[peerID]bool{},
-		healths: map[peerID]health{}, names: known}
+		settling: map[peerID]bool{}, healths: map[peerID]health{}, names: known}
 }
 
 // raftLog is how far a member's log of a raft group goes, as its server tells.
@@ -463,8 +468,10 @@ func (a answers) take(m *nats.Msg) {
 	}
 	var from struct {
 		Server struct {
-			Name string `json:"name"`
-			ID   string `json:"id"`
+			Name     string            `json:"name"`
+			ID       string            `json:"id"`
+			Metadata map[string]string `json:"metadata"`
+			Time     time.Time         `json:"time"`
 		} `json:"server"`
 		Data json.RawMessage `json:"data"`
 	}
@@ -492,6 +499,9 @@ func (a answers) take(m *nats.Msg) {
 		if a.off[member] = info.Disabled; !info.Disabled {
 			a.copies[member] = held
 		}
+		now := time.Now()
+		is := runOf(from.Server.Metadata, from.Server.Time, now)
+		a.settling[member] = is.crashed && now.Sub(is.began) < settledFor || is.crashed && is.began.IsZero()
 	}
 }
 
@@ -567,13 +577,15 @@ func (k known) judge(self peerID, before, now answers) found {
 		f.why = "the stream's leader has only just been elected"
 	case leader.countsOut(k.Group, self):
 		f.gone = true
+	case now.settling[leader.member]:
+		f.why = now.names.member(leader.member) + ", which leads the stream, has been up for less than two minutes after a stop that wasn't clean"
 	case leader.lowered || leader.moving || len(leader.members) != leader.copies:
 		f.why = "a member is leaving or joining the stream's group"
 	default:
 		f.why = k.behind(self, leader, was.last, head, now)
 	}
 	for _, m := range leader.members {
-		n := noted{Name: now.names[m], Copy: copies[m].fullness(leader, copyUnseen)}
+		n := noted{Name: now.names[m], Copy: copies[m].fullness(judge(copies[m], leader), copyUnseen)}
 		if n.Copy == copyLacking {
 			n.Lack = lackOf(judge(copies[m], leader), leader)
 		}
@@ -591,8 +603,8 @@ func (k known) behind(self peerID, leader streamCopy, last uint64, head raftLog,
 	copies, full := now.of(k.Stream), map[peerID]fullness{}
 	for member, m := range k.Members {
 		full[member] = m.Copy
-		if c := copies[member]; c.writes == writingStopped || judge(c, k.mine(self)).missing > 0 {
-			full[member] = c.fullness(k.mine(self), m.Copy) // It lacks what even this copy held, or stands still.
+		if c, v := copies[member], judge(copies[member], k.mine(self)); c.writes == writingStopped || v.missing > 0 {
+			full[member] = c.fullness(v, m.Copy) // It lacks what even this copy held, or stands still.
 		}
 	}
 	others := slices.DeleteFunc(slices.Clone(leader.members), func(m peerID) bool { return m == self || m == leader.member })

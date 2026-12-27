@@ -719,7 +719,16 @@ members a restart is refused:
 - **while another member's copy of a stream lacks messages** that the node's own
   copy holds, since [a restart now could lose them](deployment.md#a-member-whose-copy-is-short).
   The member with that copy fills it by itself, and its `stream_copy_short` alarm
-  says how far that is;
+  says how far that is. One found short after a crash holds the others until it has
+  stayed whole for half a minute, once it is filled or by itself, however long that takes.
+  A mailbox's copy that stays short is looked at once a minute, so add that minute;
+- **while another member has just started after a crash**, and it can't be told yet
+  whether its copies are whole: its broker may still drop messages for some seconds. They
+  count once they have stayed whole for half a minute, so ask again a minute later. Nobody
+  waits for that longer than two minutes after such a start. Each start counts anew. Where
+  one comes within ten minutes of the last, the refusal says how many there were in a row and
+  offers to force, unless another member is on its first. A clean stop ends this only where
+  the copies were shown to be whole by then;
 - **while another member is about to go as well, or has [stepped
   aside](deployment.md#when-it-is-the-list-of-streams)**, and too few would be left. The
   members ask each other last of all, so of two nodes told at the same moment only as
@@ -778,10 +787,12 @@ Two kinds of pair do wait for each other, both while a node no longer writes the
   node is back, and the refusal says where forcing may lose messages.
 
 `-force` has the node you name go all the same. A refusal says what to do first, and
-offers forcing except where another member's copy lacks messages that this node's holds:
-no other node may have them. Where not every copy could be compared, it says that forcing
-may lose messages that only this node's copies hold. A stop by the machine itself (`SIGTERM`) is never held
-up ([ADR-3395](https://github.com/crewlet/crewlet/blob/main/adr/3395-a-node-restarts-when-the-fleet-can-spare-it.md)).
+offers forcing except where another member's copy is known to lack messages that this
+node's holds, since no other node may have them, or where a member has just crashed for the
+first time in ten minutes: whatever the refusal is for, a minute tells whether its copies do. Where not
+every copy could be compared, or [only a mailbox's seem to lack
+some](deployment.md#a-member-whose-copy-is-short), it says that forcing may lose messages
+that only this node's copies hold. A stop by the machine itself (`SIGTERM`) is never held up ([ADR-3395](https://github.com/crewlet/crewlet/blob/main/adr/3395-a-node-restarts-when-the-fleet-can-spare-it.md)).
 
 **A drain waits for the turns it runs**, however long they take. `-now` ends them
 where they are, and whichever node takes each seat runs its turn again, so what a
