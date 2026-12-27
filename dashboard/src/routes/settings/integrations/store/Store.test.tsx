@@ -47,6 +47,7 @@ const NOTHING: ModuleAsks = {
   servers: [],
   program: false,
   accounts: false,
+  ends: false,
 };
 
 const ASKS: ModuleAsks = {
@@ -72,6 +73,7 @@ const ASKS: ModuleAsks = {
   servers: ["stripe-docs"],
   program: true,
   accounts: true,
+  ends: true,
 };
 
 const digest = (c: string) => `sha256:${c.repeat(64)}`;
@@ -271,6 +273,7 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "“A payment failed” “Find out why.”",
     "Runs a program of its own",
     "Makes accounts for your agents",
+    "Ends what an agent signs in with",
   ]) {
     expect(asked.textContent, words).toContain(words);
   }

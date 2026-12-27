@@ -106,20 +106,9 @@ func (s Sources) resolvers() (func(string) (string, bool), func(string) string) 
 	}
 }
 
-// companyGitHub is [githubHost] for the company this node runs now.
-func (s Sources) companyGitHub() (string, []string, bool) {
-	company := s.company()
-	if company == nil {
-		return "", nil, false
-	}
-	lookup, expand := s.resolvers()
-	return githubHost(company, lookup, expand)
-}
-
 // githubHost is the GitHub configuration's web base and the owners it names
-// (its organization, and the owner of every repository a seat works in): the
-// one reading of which code on GitHub is the company's, for the link hosts a
-// reader links references by and for the pull requests a chat link previews.
+// (its organization, and the owner of every repository a seat works in), for the
+// link hosts a reader links references by.
 func githubHost(company *config.Company, lookup func(string) (string, bool),
 	expand func(string) string) (string, []string, bool) {
 

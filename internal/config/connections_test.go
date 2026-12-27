@@ -828,6 +828,30 @@ func TestACompanyHasAHundredConnectionsAtMost(t *testing.T) {
 	}
 }
 
+// WHAT AN AGENT SIGNED IN WITH BEFORE IS NOBODY'S. It works until its vendor has ended it, and
+// is kept for that alone.
+func TestWhatWaitsToBeEndedIsHandedToNobody(t *testing.T) {
+	t.Parallel()
+	const old = "MODULE_STRIPE__RETIRED__ADA"
+	for ends, faults := range map[bool][2][]string{true: {{"roles[0]"}, {"roles[1]"}}, false: {nil, nil}} {
+		d := stripeDefinition()
+		if ends {
+			d.Agent.Revoke = &module.Request{Method: "POST"}
+		}
+		for role, want := range faults {
+			c := withModules(t, stripe+twoConnections)
+			if err := c.AttachModules(t.Context(), packages{stripeDigest: d}); err != nil {
+				t.Fatal(err)
+			}
+			c.Roles[role].Sandbox = &config.RoleSandbox{Env: map[string]string{"OLD": "${" + old + "}"}}
+			err := c.Validate()
+			if got := moduleFaults(err); !slices.Equal(got, want) || want != nil && !strings.Contains(err.Error(), old) {
+				t.Errorf("a module that ends one: %v. In the box of %s the company is refused at %q: %v", ends, c.Roles[role].Name, got, err)
+			}
+		}
+	}
+}
+
 // WHAT AN AGENT SIGNS IN WITH AT A MODULE IS ITS OWN, as at every integration of
 // the engine's: nothing hands it to another agent, and the access page answers
 // for the module as for them.
@@ -873,13 +897,11 @@ roles:
 	}
 
 	for _, kind := range []string{"stripe", "stripe_eu"} {
-		if !c.SeatAccessConnected(kind) || !c.SeatAccessMigratedFor(kind) || c.SeatAccessPending(kind) ||
-			c.SeatCredentialMode(kind, true) != config.SeatCredentialEngine {
-			t.Errorf("%s is connected %v, migrated %v, pending %v and %s", kind, c.SeatAccessConnected(kind),
-				c.SeatAccessMigratedFor(kind), c.SeatAccessPending(kind), c.SeatCredentialMode(kind, true))
+		if !c.SeatAccessConnected(kind) || c.SeatCredentialMode(kind, true) != config.SeatCredentialEngine {
+			t.Errorf("%s is connected %v and %s", kind, c.SeatAccessConnected(kind), c.SeatCredentialMode(kind, true))
 		}
 	}
-	if c.SeatAccessConnected("stripe_us") || c.SeatAccessMigratedFor("stripe_us") {
+	if c.SeatAccessConnected("stripe_us") {
 		t.Error("a connection nobody made is one")
 	}
 }

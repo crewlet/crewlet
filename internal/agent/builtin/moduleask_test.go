@@ -389,7 +389,11 @@ func moving(t *testing.T, said func(*ask.Plan)) (*oneConnection, *deskLedger, *b
 			p.Sends = append(p.Sends, plan.Send{Does: "move ticket " + ticket, Reads: []module.Kept{{Name: "move", From: id}},
 				Drawn: modulecall.Drawn{Method: "PUT", Address: "https://desk.example.com/api/tickets/" + ticket, As: "company"},
 				Now: func(ctx context.Context) (*modulecall.Answer, error) {
-					o.leases = append(o.leases, "send "+ticket)
+					sent := "send " + ticket
+					if _, ends := ctx.Deadline(); !ends {
+						sent += " with no end to it"
+					}
+					o.leases = append(o.leases, sent)
 					return o.make(ctx)
 				}})
 		}

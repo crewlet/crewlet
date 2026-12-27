@@ -129,9 +129,18 @@ func (c *Company) agentReads(handle string) map[string]string {
 			for _, read := range (form{Party: &d.Agent.Party, space: c.space(name), agent: handle}).keptReads() {
 				out[read.Name] = name
 			}
+			if d.Revokes() {
+				out[c.retired(name, handle)] = name
+			}
 		}
 	}
 	return out
+}
+
+// retired is the name that what the agent with handle signed in with before at a
+// connection is sealed under, until its vendor has ended it.
+func (c *Company) retired(connection, handle string) string {
+	return c.space(connection).SecretName(module.RetiredField, handle)
 }
 
 // space is where the connection's own values are sealed.

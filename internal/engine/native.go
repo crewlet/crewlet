@@ -1544,7 +1544,7 @@ func (e *Engine) workDeps(c *Company) builtin.WorkDeps {
 		// captured chart would refuse a colleague who joined and admit one who left.
 		FleetSeat: e.FleetSeat,
 		Grants:    e.GrantDesk(),
-		ChangeRef: e.ChangeRef,
+		ChangeRef: e.codeHosts.ChangeRef,
 		Seats:     e.seatCorpus,
 		Units:     liveUnits{engine: e},
 		DefaultProject: func(handle string) string {

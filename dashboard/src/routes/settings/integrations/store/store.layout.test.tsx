@@ -42,6 +42,7 @@ const ASKS: ModuleAsks = {
   servers: ["payments-docs"],
   program: true,
   accounts: true,
+  ends: true,
 };
 
 const listed = (

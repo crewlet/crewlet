@@ -483,9 +483,8 @@ test("a variable a step names is drawn as code", async () => {
   expect(within(steps).getByText("PAGER_APP_KEY_QA").tagName).toBe("CODE");
 });
 
-// THE DOCUMENT MOVED SINCE THE TAB READ IT: after a first connect, the access
-// migration writes a revision of its own, and a save sent with the tab's older
-// one was refused as stale. The plan names the revision it was drawn from, so
+// THE DOCUMENT MOVED SINCE THE TAB READ IT, by a colleague's save or a lapsed
+// grant's removal, and a save sent with the tab's older one is refused as stale. The plan names the revision it was drawn from, so
 // the tab reads again before Save is offered, keeping the draft, and saves
 // against the revision it then read. Mutation: drop the comparison and the
 // save goes out with rev-7.

@@ -18,7 +18,6 @@ import (
 // DigitalOcean and keeps a line of its own.
 const boxLinesDoc = `
 name: Acme
-seat_access_migrated: [digitalocean]
 providers:
   llm:
     zulu:
@@ -98,7 +97,6 @@ func TestALineAnIntegrationsCredentialReplacesIsSaid(t *testing.T) {
 // to by DIGITALOCEAN_ACCESS_TOKEN, the name doctl reads the agent's token by.
 const withheldDoc = `
 name: Acme
-seat_access_migrated: [digitalocean]
 providers:
   sandbox: {fake: true}
   llm:

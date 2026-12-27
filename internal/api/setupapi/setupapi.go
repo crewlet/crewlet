@@ -1911,8 +1911,8 @@ func githubSeats(company *config.Company, roster *org.Organization,
 		app := role.GitHub
 		state := SeatState{
 			Handle: seat.Handle(), Name: role.Name,
-			// Turned on is the opt-in, as the access sync reads it: the seat
-			// access migration writes an off block on every seat.
+			// Turned on is the opt-in, as the access sync reads it: a
+			// block may say off.
 			Enrolled: app != nil && app.Enabled,
 			// No requirements, deliberately: the engine writes the app id, slug
 			// and key from GitHub's answer, so a field would be a box nobody
@@ -2113,6 +2113,10 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 	}
 
 	if !s.vetted(w, r, state, req.Seat, values, against) {
+		return
+	}
+	if err := s.setAside(r, state, req.Seat, values); err != nil {
+		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalidInput, map[string]string{"detail": err.Error()})
 		return
 	}
 

@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/accessmigrate"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -225,7 +224,6 @@ func TestAnExternalIntegrationIsNeverSyncedAtTheVendor(t *testing.T) {
 	t.Parallel()
 	company := specCompany(t, `
 name: Acme
-seat_access_migrated: [github]
 providers:
   sandbox: {fake: true}
   llm:
@@ -265,80 +263,5 @@ roles:
 	// says nothing.
 	if _, err := managed.syncSeatAccess(t.Context(), integration.KindCloudflare, seatSync{}); !errors.Is(err, integration.ErrNotConfigured) {
 		t.Fatalf("an unconnected integration's sync = %v, want it not configured", err)
-	}
-}
-
-// ONLY A CONNECTED INTEGRATION WAITS ON THE MIGRATION, AND IT SAYS WHY.
-//
-// The company connects Jira (so Atlassian) and not Cloudflare. Cloudflare's pass,
-// not configured, reports no migration. Atlassian's pass names Atlassian and
-// says its access migration has not finished, with the reason the last attempt
-// left; once an attempt moves it, the reason is forgotten. Mutation: gate on
-// the marker alone, or drop the reason, and a case here fails.
-func TestOnlyAConnectedIntegrationReportsTheUnfinishedMigration(t *testing.T) {
-	t.Parallel()
-	e, c := sealingEngine(t, "https://jira.example.com")
-	e.epoch.current.Store(c)
-	waiting := func(r seataccess.SyncReport) []string {
-		var said []string
-		for _, f := range r.Findings {
-			if strings.Contains(f.Detail, "access migration has not finished") {
-				said = append(said, f.Detail)
-			}
-		}
-		return said
-	}
-
-	report, err := e.syncSeatAccess(t.Context(), integration.KindCloudflare, seatSync{})
-	if err != nil && !errors.Is(err, integration.ErrNotConfigured) {
-		t.Fatalf("an unconnected integration's sync = %v", err)
-	}
-	if said := waiting(report); len(said) != 0 {
-		t.Errorf("Cloudflare, which the company does not connect, reports %q", said)
-	}
-
-	why := "Atlassian did not answer when its agents' accounts were read: 503 Service Unavailable"
-	e.rememberSeatAccessPending(accessmigrate.Result{
-		Pending: map[integration.Kind]error{integration.KindAtlassian: errors.New(why)}})
-	report, err = e.syncSeatAccess(t.Context(), integration.KindAtlassian, seatSync{})
-	if said := waiting(report); err != nil || len(said) != 1 ||
-		!strings.HasPrefix(said[0], "Atlassian's access migration") || !strings.Contains(said[0], why) {
-		t.Fatalf("Atlassian's pass said %q, %v; want its unfinished migration with the reason", said, err)
-	}
-
-	e.rememberSeatAccessPending(accessmigrate.Result{
-		Migrated: []integration.Kind{integration.KindAtlassian}})
-	if got := e.seatAccessPendingReason(integration.KindAtlassian); got != "" {
-		t.Errorf("a moved integration still waits on %q", got)
-	}
-}
-
-// A CONNECTION STILL WAITING ON ITS SETUP REPORTS ITS NEXT STEP, NOT A
-// MIGRATION: Atlassian, connected and unmigrated, whose own pass says a key is
-// missing, reports that finding alone; once its pass asks nothing of a person,
-// the unfinished migration is reported again. Mutation: drop the gate, or gate
-// on every finding, and a case fails.
-func TestASetupStillWaitingReportsItsStepAndNoMigration(t *testing.T) {
-	t.Parallel()
-	e, c := sealingEngine(t, "https://jira.example.com")
-	e.epoch.current.Store(c)
-	pass := func(found ...integration.Finding) []integration.Finding {
-		got, err := e.withSeatAccess(t.Context(), integration.KindAtlassian, setup.PassInput{},
-			func(context.Context, setup.PassInput) ([]integration.Finding, error) { return found, nil })
-		if err != nil {
-			t.Fatalf("withSeatAccess = %v", err)
-		}
-		return got
-	}
-	step := integration.Finding{Kind: integration.FindingCredentialMissing, Detail: "Add the key"}
-	if got := pass(step); len(got) != 1 || got[0].Detail != "Add the key" {
-		t.Errorf("a setup waiting on a key reported %+v, want its step alone", got)
-	}
-	agent := integration.Finding{Kind: integration.FindingApprovalRequired, Seat: true, Detail: "Accept"}
-	got := pass(agent)
-	if !slices.ContainsFunc(got, func(f integration.Finding) bool {
-		return strings.Contains(f.Detail, "access migration has not finished")
-	}) {
-		t.Errorf("an agent's own wait hid the unfinished migration: %+v", got)
 	}
 }

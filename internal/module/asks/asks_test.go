@@ -240,6 +240,26 @@ func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
 	}
 }
 
+// A MODULE THAT ENDS WHAT A PERSON PASTED IS AGREED TO FOR IT, since a token that also
+// works somewhere else stops there too.
+func TestAModuleThatEndsTokensIsAgreedToForIt(t *testing.T) {
+	t.Parallel()
+	d, err := module.Parse([]byte(strings.Replace(moduletest.Desk, "\nauth:\n",
+		"\n  revoke: {post: \"{company.url}/api/tokens/end\", as: ending}\nauth:\n  ending: {form: {token: \"{agent.token}\"}}\n", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := asks.Of(d)
+	before := now
+	before.Ends = false
+	if got := now.Beyond(before); !got.Ends || got.None() {
+		t.Errorf("an update that begins to end them asks for %+v", got)
+	}
+	if got := before.Beyond(now); !got.None() {
+		t.Errorf("an update that no longer does asks for %+v", got)
+	}
+}
+
 // A TOOL IS AGREED TO FOR WHO HAS IT AND WHO IS ASKED, and one that asks nobody any more,
 // or that agents of a lower level have now, is asked about anew.
 func TestAToolIsAgreedToForWhoIsAsked(t *testing.T) {

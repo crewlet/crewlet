@@ -15,7 +15,7 @@ import "sync"
 // cmd/crewlet's TestTheHookPaysLittleForTheEnginesInit holds init to a budget.
 var goPackages = sync.OnceValue(func() map[string]bool {
 	return map[string]bool{
-		"accessdomain": true, "activityline": true, "accessmigrate": true, "accessreview": true, "adr": true, "agentaccess": true, "alarmwake": true,
+		"accessdomain": true, "activityline": true, "accessreview": true, "adr": true, "agentaccess": true, "alarmwake": true,
 		"advisor": true, "advisordomain": true, "duty": true, "modelpass": true, "modulekeep": true, "modulesapi": true, "api": true, "atlas": true, "atlasdomain": true, "derive": true, "dictation": true, "gather": true, "codescan": true, "collecttest": true, "deployfiles": true,
 		"argval": true, "toolargs": true, "toolschema": true, "toolschematest": true, "artifactdata": true, "artifactdataapi": true, "artifacts": true, "asks": true, "storeindex": true,
 		"artifactrender": true, "artifactsapi": true, "artifactsdomain": true, "artifactserve": true,
@@ -27,7 +27,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"authevents": true, "authz": true, "auxspend": true, "backoff": true,
 		"backup": true, "backupschedule": true, "boxhelper": true, "boxhelpertest": true, "boxhome": true, "brandformat": true, "brokergate": true, "brokerleave": true, "brokerleavetest": true, "brokertest": true, "browser": true, "browserapi": true, "builtin": true, "cache": true, "cachetest": true, "chain": true, "changefeed": true, "childpipe": true,
 		"canon": true, "canvasformat": true, "catalogue": true, "caveat": true, "caveattest": true, "cdp": true, "chatlet": true, "check": true, "checkrun": true, "chromiumtest": true, "commentanchor": true, "edits": true,
-		"harness": true, "harnesscheck": true, "resumes": true, "clientsource": true, "clocktest": true, "cloudflare": true, "commentgate": true,
+		"harness": true, "harnesscheck": true, "resumes": true, "clientsource": true, "clocktest": true, "cloudflare": true, "codehost": true, "commentgate": true,
 		"harnessprofile": true, "executor": true, "coalesce": true, "gitlet": true, "gitletcluster": true, "gitletfault": true, "codeindex": true, "codesearch": true, "gitlettest": true, "colleague": true, "collect": true,
 		"compact": true, "config": true, "configapi": true, "configplane": true, "crewlet": true,
 		"confluence": true, "control": true, "coord": true, "copilottrust": true,
@@ -64,10 +64,10 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"redact": true, "registry": true, "repoconfigapi": true, "research": true, "redacttest": true, "references": true, "reference": true, "regexlit": true, "regexlittest": true, "repoconfig": true, "rendezvous": true, "replicated": true, "routing": true, "runner": true, "runanswer": true, "runstep": true, "runtoken": true,
 		"s3fake": true, "s3obj": true, "sandbox": true, "scaleway": true, "sandboxtest": true, "boxscripttest": true, "scenario": true, "searchconsole": true,
 		"schedule": true, "scheduletest": true, "screen": true, "search": true, "seat": true,
-		"seam": true, "seataccess": true, "seataccesstest": true, "seatname": true, "secrets": true, "secretsapi": true, "session": true, "settingsfile": true, "setup": true, "plan": true,
+		"seam": true, "seataccess": true, "seataccesstest": true, "seatname": true, "secrets": true, "secretsapi": true, "selfprofile": true, "session": true, "settingsfile": true, "setup": true, "plan": true,
 		"setupapi": true, "setuptest": true, "shellword": true, "shellwordtest": true, "signedask": true, "signedasktest": true, "shortcopy": true, "sigv4": true, "skillname": true, "skills": true,
 		"skillsync": true, "slack": true, "ssh": true, "sshdtest": true, "slideformat": true, "solo": true, "sockcount": true,
-		"sourcetree": true, "speech": true, "spendguard": true, "spendguardtest": true, "sqlledger": true,
+		"sourcetree": true, "speech": true, "spendguard": true, "spendguardtest": true, "sqlledger": true, "stacks": true,
 		"standintest": true, "statelog": true, "statelogtest": true, "static": true, "steer": true, "stoppedwrites": true,
 		"steersourcetest": true, "store": true, "storegate": true, "storetest": true, "stream": true, "structured": true,
 		"svgsafe": true, "testbinary": true, "textcut": true, "textindex": true, "tokens": true,

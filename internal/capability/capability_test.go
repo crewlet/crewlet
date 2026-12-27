@@ -42,7 +42,6 @@ func company() *config.Company {
 		Integrations: config.Integrations{
 			GitHub: &config.GitHub{}, Cloudflare: &config.Cloudflare{}, DigitalOcean: &config.DigitalOcean{},
 		},
-		SeatAccessMigrated: []string{"github", "cloudflare", "digitalocean"},
 		Roles: []config.Role{{
 			Name: "Site Reliability Engineer", Handle: "sre", Kind: org.KindAgent,
 			Integrations: config.RoleIntegrations{
@@ -183,20 +182,13 @@ func TestAnOlderBaselineIsNoChangeFromWhatTheAppHolds(t *testing.T) {
 	}
 }
 
-// THE SECTION IS ABSENT FOR A COMPANY THAT CONNECTS NO INTEGRATION, and a
-// company still moving an integration onto per-seat access says nothing of it.
+// THE SECTION IS ABSENT FOR A COMPANY THAT CONNECTS NO INTEGRATION.
 func TestYourAccessIsAbsentWithNoIntegration(t *testing.T) {
 	t.Parallel()
 	c := company()
 	c.Integrations = config.Integrations{}
 	if got := capability.YourAccess(capability.Take(input(c)), nil); got != "" {
 		t.Errorf("Your access = %q, want none", got)
-	}
-	c = company()
-	c.SeatAccessMigrated = []string{"github"}
-	s := capability.Take(input(c))
-	if len(s.Integrations) != 1 || len(s.NotGranted) != 0 {
-		t.Errorf("snapshot = %+v, want only github: the others are not per seat yet", s)
 	}
 }
 
@@ -483,7 +475,6 @@ func sshCompany() *config.Company {
 		{ID: "api-1", Address: "api-1.example.com", Containers: true},
 		{ID: "db-1", Address: "db-1.example.com", ReadAllowlist: []string{"/usr/bin/psql --version"}},
 	}}
-	c.SeatAccessMigrated = append(c.SeatAccessMigrated, "ssh")
 	c.Roles[0].Integrations.SSH = &config.RoleSSH{Enabled: on(), Hosts: []string{"api-1"}}
 	return c
 }

@@ -68,6 +68,10 @@ type Asks struct {
 	// the vendor, changes what the account may do and takes it away again.
 	Accounts bool `json:"accounts"`
 
+	// Ends is whether what an agent signs in with is ended at the vendor once the agent is
+	// turned off or gets another: it then works nowhere, also where a person uses it too.
+	Ends bool `json:"ends"`
+
 	// levels are what an agent may be given there, least first: whether an update
 	// gives a tool to more agents is read in the order they had before it.
 	levels []string
@@ -203,6 +207,7 @@ func Of(d *module.Definition) Asks {
 			a.Servers = append(a.Servers, s.Name)
 		}
 		a.Accounts = d.Agent.Access != nil && d.Agent.Access.By == module.ByProgram
+		a.Ends = d.Revokes()
 	}
 	if p := d.People; p != nil {
 		a.People = &People{Label: p.Label, Hint: append(vendortext.Text{}, p.Hint...), Mention: p.Mention.String()}
@@ -286,12 +291,13 @@ func (a Asks) Beyond(before Asks) Asks {
 		// ANOTHER PROGRAM CAN DO WHAT THE LAST ONE COULD: send to its hosts.
 		Program:  a.Program && !before.Program,
 		Accounts: a.Accounts && !before.Accounts,
+		Ends:     a.Ends && !before.Ends,
 	}
 }
 
 // None reports that nothing is asked for.
 func (a Asks) None() bool {
-	return !a.Program && !a.Accounts && a.People == nil && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
+	return !a.Program && !a.Accounts && !a.Ends && a.People == nil && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
 		len(a.Servers) == 0
 }
 

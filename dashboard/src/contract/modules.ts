@@ -101,6 +101,8 @@ export interface ModuleAsks {
   program: boolean;
   /** The program makes each agent an account of its own there, changes it and takes it away. */
   accounts: boolean;
+  /** What an agent signs in with is ended there once it is turned off or gets another. */
+  ends: boolean;
 }
 
 /** One version of a module, and how the settings name it. */

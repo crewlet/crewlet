@@ -303,6 +303,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `GET` | `/fleet/history/{node}` | What one node's machine did over `window=` `hour`, `day` (the default), `week` or `month`, ending at `until=` or where its history ends, in at most `points=` steps (30 to 400, 180 by default). `404 machine_history` where nothing is kept of the node. **Takes `admin`** (see [What each node's machine did](#what-each-nodes-machine-did)) |
 | `GET` | `/fleet/log/{node}` | What one node logged from `since=` until `until=`, the last hour by default: how many lines have each name, and the newest `limit=` of those at least at `level=` that hold every word of `q=`. **Takes `admin`** (see [What a node logged](#what-a-node-logged)) |
 | `GET` | `/fleet/programs/{node}` | What runs on one node's machine and how much of it each program takes, watched for two seconds. **Takes `admin`** (see [What runs on a node's machine](#what-runs-on-a-nodes-machine)) |
+| `GET` | `/fleet/profile/{node}` | What one node's engine is busy with and what it waits for, by places in Crewlet's code, watched for five seconds. **Takes `admin`** (see [What a node's engine is busy with](#what-a-nodes-engine-is-busy-with)) |
 | `GET` | `/fleet/time` | An instant on the fleet's time, which a command installing a harness login on this host stamps it with. Waits up to 20 s for this node's clock to be measured. **Takes `admin`** (see [The fleet's time](#the-fleets-time)) |
 | `GET` | `/feeds/dead-letters` | Every wake feed's dead letters (records no node could read in the hour each was handed back), by feed, each entry by the id a discard names and what its feed kept of the record, never its frame; a feed that could not be listed is named with its error. **Takes `admin`** (see [The wake feeds' dead letters](#the-wake-feeds-dead-letters)) |
 | `POST` | `/feeds/dead-letters/{id}/discard` | Give one entry's wake up for good, whichever feed's subject holds it. `?confirm=` repeats the id; an id no wake feed holds is `404 no_dead_letter`. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are) |
@@ -1972,7 +1973,7 @@ What the company installed is [`modules`](../getting-started/configuration.md#mo
 | `POST` | `/modules/look` | `config.write` | The body is `{"name": "stripe"}`, a module of the store, or `{"address": "ghcr.io/acme/crewlet-stripe:2.1.0"}`, and beside either `"as"`, the name to install it under, if not its own. The node fetches the package from its public registry and answers an offer. An address without a version is the highest one that is three plain numbers |
 | `POST` | `/modules` | `config.write` | The body is the package file, at most 32 MiB, and `?as=` the name to install it under, if not its own. The node checks the file, has the company keep it, and answers an offer |
 
-A module is `{name, title, summary, category, source, version, digest, asks, connections}`, `source` empty for one added as a file and `connections` the names it is connected under. It can't be removed while it has one. `asks` is what it asks of the company, every member always present: `hosts` it sends requests to; `links`, the hosts of [its vendor's pages](../concepts/assistant.md#an-installed-modules-pages) people are sent to; `secrets` as `{name, label, agents}`, `agents` true where each agent has its own; `people`, the account each person's seat then says, as `{label, hint, mention}`, `hint` a [vendor text](#vendor-text) and `mention` what agents write to name a person, or null where it asks for none; `box`, the names of the variables and files it puts in an agent's box; `events` as `{did, told, wakes}`, what wakes agents and every sentence they are told with it (`wakes` stands for the deliveries it takes and whom each wakes, to compare two versions by); `tools` as `{name, about, writes, asks, from}`, `asks` which calls an administrator allows first (`""` none, `some` those its program says, `each`) and `from` the label of the least level that has the tool, empty where every agent does; `checks` as `{name, about, said}`, what a [check](../concepts/checks.md#an-installed-modules-checks) may look at with the company's credentials; `atlas` as `{name, label, as}`, each listing its program puts on the [atlas](../concepts/atlas.md#what-a-modules-program-reads) and the vendor's word its entries go under; `owns`, the kinds of name among them it says are the company's own; `servers`, the vendor tool servers it connects agents to; `program`, whether it brings [one](../getting-started/configuration.md#a-modules-program); and `accounts`, whether that program makes each agent an account of its own.
+A module is `{name, title, summary, category, source, version, digest, asks, connections}`, `source` empty for one added as a file and `connections` the names it is connected under. It can't be removed while it has one. `asks` is what it asks of the company, every member always present: `hosts` it sends requests to; `links`, the hosts of [its vendor's pages](../concepts/assistant.md#an-installed-modules-pages) people are sent to; `secrets` as `{name, label, agents}`, `agents` true where each agent has its own; `people`, the account each person's seat then says, as `{label, hint, mention}`, `hint` a [vendor text](#vendor-text) and `mention` what agents write to name a person, or null where it asks for none; `box`, the names of the variables and files it puts in an agent's box; `events` as `{did, told, wakes}`, what wakes agents and every sentence they are told with it (`wakes` stands for the deliveries it takes and whom each wakes, to compare two versions by); `tools` as `{name, about, writes, asks, from}`, `asks` which calls an administrator allows first (`""` none, `some` those its program says, `each`) and `from` the label of the least level that has the tool, empty where every agent does; `checks` as `{name, about, said}`, what a [check](../concepts/checks.md#an-installed-modules-checks) may look at with the company's credentials; `atlas` as `{name, label, as}`, each listing its program puts on the [atlas](../concepts/atlas.md#what-a-modules-program-reads) and the vendor's word its entries go under; `owns`, the kinds of name among them it says are the company's own; `servers`, the vendor tool servers it connects agents to; `program`, whether it brings [one](../getting-started/configuration.md#a-modules-program); `accounts`, whether that program makes each agent an account of its own; and `ends`, whether what a person pasted for an agent is ended at the vendor once the agent is turned off or gets another.
 
 An offer is `{module, installed, new, reworded, stale, needed}`: `installed` is the version installed under the same name, or null, and `new` is what `module` asks for that `installed` does not: something it can newly do or reach, or a tool that read before and writes now. Changed words are not in it but in `reworded`, as `{of, was, now}`. `stale` and `needed` are answers to the module's form, each `{connection, agent, setting, label}` with `agent` the handle of the agent whose answer it is, or empty for the company's: a `stale` one is not taken by this version and has to leave the settings in the same change, and a `needed` one is missing, so the module does not work until somebody fills it in. To install it, write `source` (none for a file), `version` and `digest` under `modules.<name>`.
 
@@ -2900,7 +2901,7 @@ A connection to a [module](../getting-started/configuration.md#modules) the comp
 - **`enrolled`** says the agent is on. **`detail`** is what is left to fill in for one that is, and `agents_waiting` lists it until nothing is.
 - **`sealed_only`** marks an agent's own secret. The document never names it: it is sealed under its `secret_name`, and a `${VAR}` in its place is refused. A save of nothing else changes no setting, so it works where [the operator writes the document](#each-agents-access-to-an-integration) too.
 - **What an agent signs in with is checked before it is saved**, as [`verify`](#checking-a-credential-before-it-is-stored) checks it. One the app refuses, one of an account with another level, scope or extra permission than the agent has here, and one that another agent or the company signs in with is `400 invalid_input` at its `field`; an app that gives no answer is `502 invalid_input`. Nothing is stored either way.
-- **A save for an agent turns it on**, unless it sends `"connection.enabled": "false"`. The engine then signs in as the agent at once, and [the agent's access](#each-agents-access-to-an-integration) says who it is at the app, or why the app refuses it. An agent that is turned off has its secrets deleted.
+- **A save for an agent turns it on**, unless it sends `"connection.enabled": "false"`. The engine then signs in as the agent at once, and [the agent's access](#each-agents-access-to-an-integration) says who it is at the app, or why the app refuses it. An agent that is turned off has its secrets deleted. Where the module can end one at the app, the engine does so then, and when another takes its place: until the app has answered it is kept as `MODULE_STRIPE__RETIRED__SRE`, which no agent's box reads.
 - **`module`** holds the agent's own `steps`, `announce` and `kept`.
 
 [`verify`](#checking-a-credential-before-it-is-stored) with a `seat` signs in as that agent, and its fact `Signs in as` names the account.
@@ -3465,9 +3466,9 @@ Fields of an `options` entry:
 
 `observed.retired` lists the credentials an account still holds besides the sealed one (`label`, what the vendor shows of each, and `since`, when it was created as near as Crewlet knows), where the vendor can tell: while it is non-empty on a lane that is on, every pass plans the `retire` op, a person's step to delete them at the vendor.
 
-Where the operator writes the company document (`api.auth.company_writers`), the answer carries `"managed_by": "operator"` and the tab is read-only: a save and `keep` are refused `403 config_managed`, naming the Seat object as the place to change the agent's access. A seat the document no longer has whose account the engine still records is listed with `"departed": true`, and only `remove` applies to it. `notice` carries a company-level warning, such as the one the migration raises when an agent's credential was kept in a variable something else also names (a company setting, a unit's shared credentials or another agent): the integration's own [`credential_shared`](../concepts/integration-reconcile.md#what-a-pass-reports) finding, drawn on the tab until the variable is written again.
+Where the operator writes the company document (`api.auth.company_writers`), the answer carries `"managed_by": "operator"` and the tab is read-only: a save and `keep` are refused `403 config_managed`, naming the Seat object as the place to change the agent's access. A seat the document no longer has whose account the engine still records is listed with `"departed": true`, and only `remove` applies to it.
 
-A lane has a `plan` only where the sync takes steps on it: an integration the engine provisions, once its migration onto per-seat access has finished. On a lane managed outside Crewlet, and on an integration still waiting on its migration, `plan` is empty and a draft's plan lists no steps.
+A lane has a `plan` only where the sync takes steps on it: an integration the engine provisions. On a lane managed outside Crewlet, `plan` is empty and a draft's plan lists no steps.
 
 **`POST /setup/integrations/{kind}/access/plan`** takes a draft and answers what saving it would do at the vendor, writing nothing. It is the plan the sync takes its steps from:
 
@@ -3535,18 +3536,6 @@ Every action but `keep` is carried by a sync, and one asked while a sync of the 
 - **Sealing:** a value that passes is sealed by the agent's own sync under the name the engine derives for it, the agent is read back with it, and the answer is `{"verdict": <the shape a check answers in>, "access": <the Agents
   tab>}`, see [Checking a credential before it is stored](#checking-a-credential-before-it-is-stored). The value is never echoed, logged or recorded: the audit line names the seat, the lane, the account and its id, and what the vendor shows of the credential (DigitalOcean's expected token name).
 - **Other refusals:** an agent that is not on at the integration is `409 invalid_input`, a kind that takes no pasted credential is `404 no_seat_access`, and a sync in flight is `409 pass_in_flight`.
-
-#### Moving a company onto per-seat access
-
-A document written before per-seat access named a `${VAR}` to say an agent was on at a vendor, and set one role for the whole company (`provisioning.role`, `access_level`, a GitHub `tier`). On first start the engine migrates it, one integration at a time, in one revision attributed to `seat access migration`: each agent seat states `enabled` per integration, judged on the credentials it named itself and the ones its unit's `mcp_env` shares with it, as the earlier engine read them.
-
-- An agent whose account exists keeps the role or level the vendor shows for it; only an agent with no account yet takes the company's role, in the vendor's own terms.
-- A Jira or Confluence agent with no role of its own keeps product access only (no project or space role).
-- A credential is never sealed over one the agent already holds under its own name, and GitHub's installation tokens, which the engine issues at use, are never moved.
-- A credential that named a variable something else also names (a company setting, a unit's shared credentials or another agent) is never moved: the agent gets a new one from its next sync, and the Agents tab warns that the shared credential must be replaced until it is.
-- A unit's shared key for a tool server the engine now binds itself is removed from the unit.
-
-The document lists the integrations it has moved in `seat_access_migrated`, and the access sync for an integration acts on no agent until it is listed. An integration whose vendor does not answer stays unlisted, with its seats exactly as they were, and the engine tries again every minute. Its access pass reports an `identity_missing` finding that names the integration, says its access migration has not finished, and gives the reason in the migration's own words (that the vendor did not answer); the log's `seat_access_migration_pending` line carries the full cause. An integration the company does not connect is not waiting on the migration and reports nothing, and neither does one whose own setup still waits on a person (its pass reports a missing credential or a step to take): that finding is what it reports instead. Reverting to a revision written before the migration closes the gate again, and the next attempt migrates that document.
 
 ### A seat's trusted repository configs
 
@@ -4483,6 +4472,7 @@ REST route calls, so the two surfaces cannot diverge:
 | `machine_history` | `{node, window, until, points}` | `GET /fleet/history/{node}`: what one node's machine did over a window. **Takes `admin`**. See [below](#what-each-nodes-machine-did) |
 | `node_log` | `{node, level, since, until, q, limit}` | `GET /fleet/log/{node}`: what one node logged in a window. **Takes `admin`**. See [below](#what-a-node-logged) |
 | `node_programs` | `{node}` | `GET /fleet/programs/{node}`: what runs on one node's machine, and how much of it each program takes. **Takes `admin`**. See [below](#what-runs-on-a-nodes-machine) |
+| `node_profile` | `{node}` | `GET /fleet/profile/{node}`: what one node's engine is busy with and what it waits for, by places in Crewlet's code. **Takes `admin`**. See [below](#what-a-nodes-engine-is-busy-with) |
 | `delegated_decisions` | `{day}` | `GET /delegated-decisions`: the rules, the limits, a day's digest, the week's spot-checks and flagged denials. **Takes `admin`, or a person a rule names in `escalate_to`** |
 | `delegated_repositories` | `{}` | `GET /delegated-decisions/repositories`: the company's GitHub repositories a rule's required checks can name. **Takes `admin`** |
 | `delegated_branches` | `{repo}` | `GET /delegated-decisions/branches`: one repository's branches. **Takes `admin`** |
@@ -4599,7 +4589,7 @@ REST route calls, so the two surfaces cannot diverge:
 | `chat_reach` | `{channel_id, body, reply_to, read_level, …}` | `GET /chatlet/channels/{channel_id}/reach`. `{channel_id, thread_root, reach, mentions, collective, quiet}`: whom the caller's draft would reach, by the post's own routing run dry |
 | `chat_links` | `{channel_id, cursor, limit, read_level, …}` | `GET /chatlet/channels/{channel_id}/links`. `{channel_id, links, next_cursor}`: every link the room's messages carried, newest first, each `{url, message_id, thread_root, author, author_kind, at, channel_seq}` |
 | `chat_message` | `{channel_id, message_id, read_level, …}` | `GET /chatlet/channels/{channel_id}/messages/{message_id}`. `{channel_name, channel_kind, view, root, before}`: one message, with its thread's root and the two replies before it when it is a reply |
-| `chat_unfurls` | `{urls}` | The socket only. `{unfurls}`: the previews of one message's links (at most 8), each `{url, kind, href, code, title, status, tone, owner, meta}`. A link is previewed only when it is one of this dashboard's own addresses (the origin of `api.external_url` and a task's, a page's or an artifact's route) and the caller may open its record: each record is asked of its own screen's question (`work_item`, `page`, `artifact`) as the caller, and `href` is built from the record, never taken from the message. A github.com pull request under an owner the GitHub configuration names is previewed with its repository and number (`code`), title, state and size (`meta`), read through the company's GitHub wiring ([pull request previews](../integrations/github.md#pull-request-previews-in-chat)). Every other link is absent and drawn by the link rules |
+| `chat_unfurls` | `{urls}` | The socket only. `{unfurls}`: the previews of one message's links (at most 8), each `{url, kind, href, code, title, status, tone, owner, meta}`. A link is previewed only when it is one of this dashboard's own addresses (the origin of `api.external_url` and a task's, a page's or an artifact's route) and the caller may open its record: each record is asked of its own screen's question (`work_item`, `page`, `artifact`) as the caller, and `href` is built from the record, never taken from the message. A pull request on the company's GitHub, under an owner its configuration names, is previewed with its repository and number (`code`), title, state and size (`meta`), read through the company's GitHub wiring ([pull request previews](../integrations/github.md#pull-request-previews-in-chat)). Every other link is absent and drawn by the link rules |
 | `chat_search` | `{q, channel_id, author, limit, read_level, …}` | `GET /chatlet/search`. `{hits, searched, building, cut, note, read_level, position}`: each hit its `message_id`, `channel_id`, the room's `channel_name` (none for a direct conversation) and `channel_kind`, as a mention carries them, `thread_root` (empty for a room post), `author` and `author_kind` (`system` for the engine's own line, which no seat said whatever name it is stored under), `snippet` — the message around the words that matched, cut by the index and marked where it was — `matched`, those words as the message writes them, `at` and `score`. `searched` is how many rooms the search ran over, which tells "nothing matched" from "nothing was looked at"; `building` (with a `note` saying it in words) says the answering node's index had not caught up with its transcript — a message, an edit or an erasure past what it has indexed, a rebuild under way, or an index built from a copy of the estate that has since been replaced, measured on both sides of the search and `true` too when the node could not tell — so the hits may be drawn from part of it. `cut`, `{words, since}`, says what the search left unread, in the `note` too: words said in more messages than one search reads, and the instant up to which a message may be missing for it ([a common word](../concepts/chatlet.md#search)); it is absent where none left unread could be among the hits. The visible set is resolved by the data node that answers, from the caller's seat: every public and unit room, joined or not, and the private rooms and conversations the caller is in; a `channel_id` the caller may not read narrows to nothing rather than being refused. `q` takes at most 400 bytes and is refused past that, never cut. `limit` is 20 when absent and 40 at most — a larger one is answered with 40, the most one answer holds — and there is no next page, so a full page may have more matches behind it. Unregistered on a node with no chat index |
 | `chat_room_names` | `{read_level, …}` | `GET /chatlet/room-names`. `{rooms, truncated}` plus the read's `read_level`, `complete` and `position`: every named room the caller may read, each its `id`, `name`, `kind` and `archived`: every public and unit room, joined or not, and the private rooms the caller is in. The live rooms come in name order, then the archived ones, the most recently archived first, at most 1000 (`chatlet.MaxRoomNames`, the most live rooms a company holds), and `truncated` says rooms were left out. What a reader draws a room named in prose by: a room's name may be spelled as a colour (`#e2e`) or an issue's number (`#2026`) |
 | `chat_rooms` | `{read_level, …}` | `GET /chatlet/rooms`. `{rooms, truncated, unreadable}` plus the read's `read_level`, `complete` and `position`: every named room the caller may read, joined or not, the archived ones included, in `chat_room_names`' set and order and at its bound. Each is the whole `channel`, its `members` (how many seats are in it), `member` (the caller is one) and `last_at` (when somebody last said something there, absent for a room nobody has spoken in; a room event is not activity). What a person browses to find a room to join |
@@ -9834,6 +9824,58 @@ GET /fleet/programs/{node}
 | `read_bytes_per_second`, `written_bytes_per_second` | Off the machine's disks and to them: left out where the system doesn't tell the node's user, as it doesn't of another user's |
 
 **Takes `admin`.** The question is `node_programs`, so the [socket's query channel](#ws-wsstream) answers it too. A figure that wasn't measured is left out. Where the node can't be asked or can't read its machine, the answer is refused as [its log's](#what-a-node-logged) is.
+
+### What a node's engine is busy with
+
+```
+GET /fleet/profile/{node}
+```
+
+[What one node's engine is busy with](../guides/fleet.md#what-a-nodes-engine-is-busy-with) and what it waits for, whichever node is asked: the engine watches itself for five seconds and then answers, everybody who asked meanwhile with the same. `crewlet fleet profile` is a client.
+
+```json
+{
+  "node": "node-b", "at": "2026-04-01T09:00:05.021Z", "seconds": 5,
+  "cores": 1.42, "cores_allowed": 4,
+  "busy": [
+    {"cores": 0.81, "path": ["tracker.(*Applier).run", "store.(*Tx).Exec"], "in": "database/sql.(*Tx).ExecContext"},
+    {"cores": 0.06, "of": "net/http", "path": ["(*conn).serve", "(*conn).readRequest"]}
+  ],
+  "elsewhere_cores": 0.35, "collecting_cores": 0.2,
+  "waited_to_run": {"half_ms": 0.004, "p99_ms": 1.2},
+  "locks": {"waited_seconds": 6.1, "held": [{"waited_seconds": 5.9, "path": ["meet.(*Room).say"], "in": "sync.(*Mutex).Unlock"}]},
+  "goroutines": {
+    "count": 1904, "states": {"select": 1610, "chan receive": 240, "sync.Mutex.Lock": 14},
+    "waiting": [{"count": 14, "state": "sync.Mutex.Lock", "longest_minutes": 3, "path": ["meet.(*Room).say"], "in": "sync.(*Mutex).Lock"}]
+  },
+  "memory": {
+    "total_bytes": 734003200, "live_bytes": 310378496, "collects_at_bytes": 620756992,
+    "collections": 4, "allocated_bytes_per_second": 104857600,
+    "holding": [{"bytes": 88080384, "path": ["search.(*Index).load"], "in": "bytes.growSlice"}]
+  }
+}
+```
+
+**A place in the code** is what `busy`, `held`, `waiting` and `holding` list, the most first:
+
+| Of a place | What it is |
+|---|---|
+| `path` | The functions that led there, each called by the one before. They are Crewlet's own wherever one of those is among them, with the package under `internal/` that each is in. Of more than six the first and the last five are told, with `…` between them |
+| `of` | The package that the functions are in where none is Crewlet's: one that Crewlet is built with, or Go's own |
+| `in` | The first function of somebody else's that the last of `path` called, left out where it called none |
+
+| Field | What it is |
+|---|---|
+| `at`, `seconds` | Until when the engine was watched, and for how long |
+| `cores`, `cores_allowed` | How many processors it kept busy, and how many it may at once |
+| `busy` | The 12 places that took most of them |
+| `elsewhere_cores`, `collecting_cores` | What all other places took, and what went into collecting garbage: with `busy` they make up `cores` |
+| `waited_to_run` | How long work that was ready waited for a processor: half of it `half_ms` at most, and 99 of a hundred `p99_ms`. Left out where none did |
+| `locks` | How long goroutines waited for the locks that were let go meanwhile, all together, and the 4 places that let go of those waited for longest. For a lock that nobody let go of, `waiting` has who waits |
+| `goroutines` | How many there were at the end and in which `states`, by the Go runtime's words. `waiting` is 12 places where they waited: first where another one keeps them waiting (for a lock, or to take what they send) or a call out of Go has lasted a minute, then where most do. `longest_minutes` counts whole ones |
+| `memory` | What the engine holds of the machine's, what of that was in use when it last collected garbage, at how much it does so again, and `limit_bytes`, all it may take, left out where there is no limit. `holding` is the 8 places where most of what is in use was made. What the store's own engine holds is in none of these |
+
+**Takes `admin`.** It holds names of functions, counts and sizes alone, never a value. The question is `node_profile`, so the [socket's query channel](#ws-wsstream) answers it too. It is refused as [the node's log](#what-a-node-logged) is, and with `404` and `reason: "no_engine"` where the node's engine isn't running. An engine that something else is profiling refuses with `node_unread`, since Go takes one profile at a time.
 
 ### Restarting and draining a node
 

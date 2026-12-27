@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/nodelog"
+	"github.com/crewlet/crewlet/internal/selfprofile"
 )
 
 // loggedAt is when the node of [keepsLog] logged what it did.
@@ -145,6 +146,53 @@ func TestWhatRunsOnANodeIsReadFromAnyOther(t *testing.T) {
 			})
 		})
 	}
+}
+
+// WHAT AN ENGINE IS BUSY WITH IT SAYS ITSELF, whoever is asked, and once for everybody who asks meanwhile. What stands in
+// for one that is down says that there is none: a look at itself would be taken for the engine's.
+//
+// Mutations: answer with the asked node's own; take another one while one is being taken; answer for an engine that is down.
+func TestWhatAnEngineIsBusyWithIsReadFromAnyOther(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
+		b, a := f.started(t, "node-b", nil), f.started(t, "node-a", nil)
+		// The one that each is taking, which isn't of this process: Go takes a real one in its own time, and one at a time.
+		// Once they are over whoever asks this process has it take a real one, so a wrong answer ends the test.
+		for e, cores := range map[*Engine]float64{a: 1.5, b: 0.5} {
+			go func() {
+				_, _ = e.profiling.get(t.Context(), func(context.Context) (selfprofile.Profile, error) {
+					time.Sleep(time.Second)
+					return selfprofile.Profile{Cores: cores}, nil
+				})
+			}()
+		}
+		synctest.Wait()
+		before, _ := f.says(t, "node-a")
+		if got, err := b.FleetNodes().Profile(t.Context(), "node-a"); err != nil || got.Cores != 1.5 {
+			t.Fatalf("node-b is told %+v (%v) of node-a", got, err)
+		}
+		if after, _ := f.says(t, "node-a"); !reflect.DeepEqual(after, before) {
+			t.Errorf("asking has the record say %+v, and it said %+v", after, before)
+		}
+		if got, err := b.FleetNodes().Profile(t.Context(), "node-z"); !errors.Is(err, ErrNodeNotRunning) {
+			t.Errorf("a node that nothing answers for is busy with %+v (%v)", got, err)
+		}
+	})
+}
+
+// Mutation: have what stands in for an engine watch itself.
+func TestAnEngineThatIsDownIsBusyWithNothing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
+		b := f.started(t, "node-b", nil)
+		into(f).stopped(t, "stand-in").Start(t.Context())
+		synctest.Wait()
+		if got, err := b.FleetNodes().Profile(t.Context(), "node-a"); !errors.Is(err, ErrNoEngine) {
+			t.Errorf("a node whose engine is down is busy with %+v (%v)", got, err)
+		}
+	})
 }
 
 // WHAT TAKES A WHILE TO SAY IS MADE ONCE for everybody who asks meanwhile, goes on where whoever asked first has gone, and is
