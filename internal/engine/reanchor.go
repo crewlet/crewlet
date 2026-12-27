@@ -1030,6 +1030,11 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 			"`crewlet retention reanchor -stream %s` reads all of it before it asks for a confirmation", stream, stream)
 		return view, nil
 	}
+	if in.ClaimsIdentity { // BEFORE ANY REFUSAL IS WORDED, as for the verb: one says what isn't known of the other logs
+		if in.Elsewhere, err = e.reanchoredElsewhere(ctx, running); err != nil {
+			return ReanchorView{}, fmt.Errorf("engine: read who re-anchored the other logs: %w", err)
+		}
+	}
 	if view.Case, view.Cursor, err = in.Case(); err != nil {
 		view.Refusal = toldOrError(in.Refused(err))
 	}
@@ -1049,11 +1054,6 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 	}
 	if lacking := in.Lacking(); lacking != nil {
 		view.Lacking = toldOrError(lacking)
-	}
-	if in.ClaimsIdentity {
-		if in.Elsewhere, err = e.reanchoredElsewhere(ctx, running); err != nil {
-			return ReanchorView{}, fmt.Errorf("engine: read who re-anchored the other logs: %w", err)
-		}
 	}
 	if splitting := in.Splitting(); splitting != nil {
 		view.Splitting = toldOrError(splitting)

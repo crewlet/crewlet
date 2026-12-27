@@ -254,6 +254,21 @@ func TestALogThatThisNodeNeverReadCountsOnceAPeerReanchoredIt(t *testing.T) {
 				"it's the pages'", unread, view, err)
 		}
 	}
+	// BOTH AT ONCE, as the verb says it: the other log's floor is named in the refusal, not in the split alone.
+	appendReadmission(t, tracker, "op-5", "node-b")
+	stands(1)()
+	if err := e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-d", At: time.Now().UTC(),
+		Domains: map[string]coord.DomainPosition{tracker.domain.Name(): {Generation: 1, Seq: 1, AppliedThrough: 1,
+			StreamCreatedAt: stats.CreatedAt}}}); err != nil {
+		t.Fatalf("publish node-d's row: %v", err)
+	}
+	cantRead(tracker.domain.Name())()
+	view, err := e.ReanchorStatus(t.Context(), pages.spec.Name)
+	if err != nil || !strings.Contains(view.Refusal, `"node-c" has re-anchored it past this node`) ||
+		!strings.Contains(view.Refusal, removeIt) {
+		t.Errorf("with the tracker's floor unread the refusal over the pages' log says %+v (%v), want that floor named", view,
+			err)
+	}
 }
 
 // floorsUnreadAtTimes is a fleet whose floor of the domain that unread names doesn't decode.
