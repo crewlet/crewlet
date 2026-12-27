@@ -122,6 +122,7 @@ func TestATripLeadsWhereItsDefinitionSays(t *testing.T) {
 	for name, c := range map[string]struct{ said, open, send string }{
 		"a page":                       {`{"open":"` + console + `/approve?state=` + tripState + `"}`, console + "/approve?state=" + tripState, ""},
 		"a host it sends requests to":  {`{"open":"` + robots + `/oauth?state=` + tripState + `#/apps"}`, robots + "/oauth?state=" + tripState + "#/apps", ""},
+		"a path as it was read here":   {`{"open":"` + console + `/an app?state=` + tripState + `"}`, console + "/an%20app?state=" + tripState, ""},
 		"a form whose address has it":  {sends(console+"/apps/new?state="+tripState, `"manifest":"{}"`), "", console + "/apps/new?state=" + tripState},
 		"a form with it among another": {sends(console+"/apps/new", `"manifest":"{\"back\":\"https://a.example?state=`+tripState+`\"}"`), "", console + "/apps/new"},
 	} {
