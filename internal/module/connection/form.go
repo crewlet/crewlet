@@ -355,13 +355,13 @@ func (c *Connection) Ingress() integration.Ingress {
 	return integration.IngressOperator
 }
 
-// Pasted is the same path where a person gives it to the vendor, and "" where the
-// module's program does.
-func (c *Connection) Pasted(agent string) string {
+// Pasted is the company's path where a person gives it to the vendor, and "" where the
+// module's program does. An agent's own is always a person's to give.
+func (c *Connection) Pasted() string {
 	if c.Registers() {
 		return ""
 	}
-	return c.Inbound(agent)
+	return c.Inbound("")
 }
 
 func steps(id string, texts []vendortext.Text, wording func(vendortext.Text) vendortext.Text) []setup.Step {
