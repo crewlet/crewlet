@@ -1,6 +1,8 @@
 package homesettings
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"testing"
@@ -45,6 +47,12 @@ func TestAnyChangeReadsBackAsMeant(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, err := Back(one(string(h), string(h), string(n)), Run{Form: form})
+			if len(n) < len(h) && bytes.HasPrefix(h, n) {
+				if !errors.Is(err, ErrCut) && !errors.Is(err, ErrEmpty) {
+					t.Fatalf("seed %d, %s: a beginning of the text says %v, want that it was cut", seed, form, err)
+				}
+				continue // as a save cut short leaves it
+			}
 			if err != nil {
 				t.Fatalf("seed %d, %s: %v", seed, form, err)
 			}

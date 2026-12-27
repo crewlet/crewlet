@@ -37,7 +37,9 @@ func (e entry) equal(o entry) bool { return e.set == o.set && (!e.set || same(e.
 // merging is one [Back] at work on a run's file.
 type merging struct {
 	Run
-	dropped []string
+	dropped, outdone []string
+	// servers is the run's own servers, as launched and as the home then had them.
+	servers [][2]any
 }
 
 // merged is the home's settings h with what changed from l to n, but for the
@@ -47,6 +49,15 @@ func (r Run) merged(h, f, l, n map[string]any) (map[string]any, []string) {
 	m := &merging{Run: r}
 	h, spelled := r.asLaid(h, l)
 	f, _ = r.asLaid(f, l)
+	if r.Servers != "" {
+		had, _ := at(f, r.Servers).table()
+		launched, _ := at(l, r.Servers).table()
+		for name, server := range launched {
+			if !at(had, name).equal(entry{server, true}) {
+				m.servers = append(m.servers, [2]any{server, had[name]})
+			}
+		}
+	}
 	out, _ := m.merge(nil, entry{h, true}, entry{f, true}, entry{l, true}, entry{n, true}).value.(map[string]any)
 	for _, s := range spelled {
 		s.back(h, out)
@@ -91,10 +102,13 @@ func (r *merging) merge(path []string, h, f, l, n entry) entry {
 		switch {
 		case !n.set:
 			return r.back(path, h)
-		case leads(n.value, l.value, f.value):
+		case r.leads(n.value, h.value), runs(n.value, l.value, f.value):
 			return r.home(path, h)
 		}
 		return n
+	case r.Servers != "" && len(path) > 1 && path[len(path)-2] == r.Servers && n.set && r.leads(n.value, h.value):
+		// ONE OF THE RUN'S UNDER ANOTHER NAME, or in a profile, leads into the run all the same.
+		return r.home(path, h)
 	case named(r.Appended) && ours:
 		if e, ok := r.withoutText(path, h, f, l, n); ok {
 			return e
@@ -133,16 +147,27 @@ func (e entry) isTable() bool {
 	return ok
 }
 
-// leads reports whether n, a server where the run's l stood, still leads into the
-// run: it has its address or its command, or any longer text of its own, as a
-// header's token is, which f, what the home had there, does not.
-func leads(n, l, f any) bool {
-	had := texts(f)
-	for key, text := range texts(l) {
-		if had[key] == text || text == "" {
-			continue
-		}
-		if len(text) >= blanked || key == "url" || key == "command" {
+// leads reports whether n, a server at a name where the home had h, still leads into the run: it has
+// the address of one of the run's servers, whatever that one's name, or a longer text of its own, as a
+// header's token is, which neither the home's of that name nor h has. A COMMAND LINE SAYS NOTHING but
+// where it names a directory of the run's: `npx` is nobody's, and somebody may add a server the
+// company runs too.
+func (r *merging) leads(n, h any) bool {
+	own := slices.Collect(maps.Values(texts(h)))
+	for _, server := range r.servers {
+		had := texts(server[1])
+		for key, text := range texts(server[0]) {
+			field, _, _ := strings.Cut(key, "\x00")
+			switch {
+			case had[key] == text, text == "", slices.Contains(own, text):
+				continue
+			case field == "command" || field == "args":
+				if !r.within(text) {
+					continue
+				}
+			case field == "omit_tools_from", field == "type", field != "url" && len(text) < blanked:
+				continue
+			}
 			for _, now := range texts(n) {
 				if now == text {
 					return true
@@ -151,6 +176,44 @@ func leads(n, l, f any) bool {
 		}
 	}
 	return false
+}
+
+// runs reports whether n is started as l is, by the same command with the same arguments,
+// where the home's own f was not.
+func runs(n, l, f any) bool {
+	line := func(v any) []any {
+		t, _ := v.(map[string]any)
+		args, _ := list(at(t, "args"))
+		return append([]any{t["command"]}, args...)
+	}
+	of := line(l)
+	return of[0] != nil && same(line(n), of) && !same(line(f), of)
+}
+
+// both is the entry at path as two texts have it, a and b, each a change of the home's own h
+// or h itself: b's where both changed it, named. A server is one entry here too.
+func (r *merging) both(path []string, h, a, b entry) entry {
+	switch {
+	case b.equal(h), b.equal(a):
+		return a
+	case a.equal(h):
+		return b
+	}
+	ht, hok := h.table()
+	at1, aok := a.value.(map[string]any)
+	bt, bok := b.value.(map[string]any)
+	if !hok || !aok || !bok || r.Servers != "" && len(path) == 2 && path[0] == r.Servers {
+		r.outdone = append(r.outdone, strings.Join(path, "."))
+		return b
+	}
+	out := map[string]any{}
+	keys := slices.AppendSeq(slices.AppendSeq(slices.Collect(maps.Keys(ht)), maps.Keys(at1)), maps.Keys(bt))
+	for _, key := range slices.Compact(slices.Sorted(slices.Values(keys))) {
+		if e := r.both(append(slices.Clone(path), key), at(ht, key), at(at1, key), at(bt, key)); e.set {
+			out[key] = e.value
+		}
+	}
+	return entry{out, true}
 }
 
 // texts is every text in v by its path in it.

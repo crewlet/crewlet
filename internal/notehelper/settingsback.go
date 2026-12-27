@@ -18,17 +18,28 @@ import (
 // What settings-back answers beside [exitDone], the held copy standing as it is: the
 // executor's script holds the same numbers (homeSettings.settle).
 const (
-	exitSettingsOut  = 10 // the copy is to be what -out holds
-	exitSettingsGone = 11 // it is to be none
+	exitSettingsOut   = 10 // the copy is to be what -out holds
+	exitSettingsGone  = 11 // it is to be none
+	exitSettingsStood = 12 // it stands, the file saying nothing for sure, which is said
 )
 
 // The records of a held settings file beside its copy at -base, which the executor's script
 // writes (homeSettings.settle): settingsRan, a directory, what the last run's launch left there,
-// and settingsRuns, the homes of the runs that held it, a line each.
+// in it settingsFirst, the copy as that launch left it, or settingsNoFirst, that there was none,
+// once a look has changed it, settingsLast, the file as that look read it, and by settingsOver a
+// directory for each file saved over a link to it: its text, its path, and what the last launch
+// through that link wrote; and settingsRuns, the homes of the runs that held it, a line each.
 const (
-	settingsRan  = ".ran"
-	settingsRuns = ".runs"
+	settingsRan     = ".ran"
+	settingsFirst   = "first"
+	settingsNoFirst = "nofirst"
+	settingsLast    = "last"
+	settingsOver    = "over."
+	settingsRuns    = ".runs"
 )
+
+// settingsRemark is what a look says of a file, named before it, somebody wrote a comment into.
+const settingsRemark = " had a comment written into it during the run, which is not kept: only changes to its settings are"
 
 // settingsKept opens the end of the name of a file that doesn't read, kept beside it,
 // eight digits of its content's SHA-256 after it: one file for one content.
@@ -55,10 +66,11 @@ func runSettingsBack(_ context.Context, f flags, _ io.Reader, _, stderr io.Write
 }
 
 // ranTexts is the record of a run's launch: the file as it wrote it, the home's own it wrote it
-// over, and whether that write was over.
+// over, whether that write was over, the copy as it was before a look since changed it, and the
+// file as that look read it.
 type ranTexts struct {
-	there, whole   bool
-	launched, from homesettings.Text
+	there, whole, looked        bool
+	launched, from, first, last homesettings.Text
 }
 
 func readRan(dir string) (r ranTexts, err error) {
@@ -73,7 +85,15 @@ func readRan(dir string) (r ranTexts, err error) {
 	if r.launched, err = settingsText(filepath.Join(dir, "launched")); err != nil {
 		return r, err
 	}
-	r.from, err = settingsText(filepath.Join(dir, "from"))
+	if r.from, err = settingsText(filepath.Join(dir, "from")); err != nil {
+		return r, err
+	}
+	_, nerr := os.Stat(filepath.Join(dir, settingsNoFirst))
+	var lastErr error
+	r.last, lastErr = settingsText(filepath.Join(dir, settingsLast))
+	r.first, err = settingsText(filepath.Join(dir, settingsFirst))
+	err = errors.Join(err, lastErr)
+	r.looked = nerr == nil || r.first.Exists
 	return r, err
 }
 
@@ -98,7 +118,11 @@ func settingsBack(f flags) (code int, said []string, err error) {
 	if err == nil && !none.Exists {
 		home, err = settingsText(f.kept)
 	}
-	now, nowErr := settingsText(f.now)
+	var now homesettings.Text
+	var nowErr error
+	if f.now != "" { // the file tells nothing where it is not named
+		now, nowErr = settingsText(f.now)
+	}
 	ran, ranErr := readRan(f.base + settingsRan)
 	if err = errors.Join(err, nowErr, ranErr); err != nil {
 		return exitError, nil, err
@@ -107,33 +131,82 @@ func settingsBack(f flags) (code int, said []string, err error) {
 		// NO LAUNCH HAS WRITTEN THE FILE: whatever stands there is the person's.
 		ran.launched, ran.from, ran.whole = home, home, true
 	}
-	texts := homesettings.Texts{Home: home, From: ran.from, Launched: ran.launched, Now: now}
-	back, err := homesettings.Back(texts, run)
-	unread := errors.Is(err, homesettings.ErrUnread)
+	// EVERY LOOK STARTS AT THE COPY THE LAUNCH LEFT, not at what an earlier look made of it: a save that
+	// takes a change back would read as the launch's own text, and the change stay.
+	copied := home
+	if ran.looked {
+		home = ran.first
+	}
+	overs, err := readOvers(f.base + settingsRan)
+	if err != nil {
+		return exitError, nil, err
+	}
+	stood := exitDone // or exitSettingsStood, where a text told nothing for sure
+	var changes []homesettings.Change
+	if f.now != "" {
+		texts := homesettings.Texts{Home: home, From: ran.from, Launched: ran.launched, Now: now}
+		change, why, changeErr := settingsChange(run, texts, f.file, f.say, ran.whole)
+		if changeErr != nil {
+			return exitError, nil, changeErr
+		}
+		if why != "" {
+			// WHAT AN EARLIER LOOK TOOK UP STAYS, where this one finds nothing to go by.
+			said, stood = append(said, why), exitSettingsStood
+			if texts.Now = copied; ran.last.Exists {
+				texts.Now = ran.last
+			}
+			if change, changeErr = run.Changed(texts); changeErr != nil {
+				change = homesettings.Change{}
+			}
+		}
+		changes = append(changes, change)
+	}
+	for _, over := range overs {
+		over.texts.Home = home
+		change, why, changeErr := settingsChange(run, over.texts, over.path, over.path, true)
+		if changeErr != nil {
+			return exitError, nil, changeErr
+		}
+		if why != "" {
+			said, stood = append(said, why), exitSettingsStood
+		}
+		changes = append(changes, change)
+	}
+	back, err := run.Apply(home, changes...)
 	switch {
-	case err != nil && !unread:
+	case errors.Is(err, homesettings.ErrUnread):
+		return exitSettingsStood, append(said, f.say+" does not read as it was before the run, so nothing changed since is put into it"), nil
+	case err != nil:
 		return exitError, nil, err
 	case len(none.Bytes) > 0:
 		// THE PATH WAS A LINK LEADING NOWHERE, and is one again: a file in its place would hide
 		// what it leads to once that is back.
 		if back.Exists {
-			said = append(said, keptBeside(f, run, texts, fmt.Sprintf("%s was a link to %s before the run, where there was nothing, and is one again", f.say, none.Bytes)))
+			said = append(said, keptBeside(f.file, run, homesettings.Texts{Home: home, Launched: ran.launched, Now: now},
+				fmt.Sprintf("%s was a link to %s before the run, where there was nothing, and is one again", f.say, none.Bytes)))
+		} else if back.RemarksLost {
+			said = append(said, f.say+settingsRemark)
 		}
-		return exitDone, said, nil
-	case !ran.whole:
-		// SAVED BY SOMEBODY AS A RUN WAS WRITING IT, before or over which text can't be told.
-		return exitDone, []string{keptBeside(f, run, texts, f.say+" was changed as a run that was cut short wrote it, and is given back as it was before that")}, nil
-	case unread:
-		return exitDone, []string{keptBeside(f, run, texts, f.say+" no longer reads as settings after the run, and is given back as it was before it")}, nil
+		return stood, said, nil
 	}
 	if len(back.Dropped) > 0 {
 		said = append(said, fmt.Sprintf("%s was changed during the run where the run had its own entries, and there it is as it was before the run: %s",
 			f.say, entriesNamed(back.Dropped)))
 	}
+	if len(back.Outdone) > 0 {
+		said = append(said, fmt.Sprintf("%s was changed during the run both where the link at %s leads and in a file saved over that link, whose own counts: %s",
+			f.say, overs[len(overs)-1].path, entriesNamed(back.Outdone)))
+	}
+	if back.RemarksLost {
+		said = append(said, f.say+settingsRemark)
+	}
 	switch {
-	case back.Exists == home.Exists && bytes.Equal(back.Bytes, home.Bytes):
-		return exitDone, said, nil
+	case back.Exists == copied.Exists && bytes.Equal(back.Bytes, copied.Bytes):
+		return stood, said, nil
 	case !back.Exists:
+		if home.Exists && len(overs) > 0 {
+			said = append(said, f.say+" was deleted during the run, and stays so")
+		}
 		return exitSettingsGone, said, nil
 	}
 	if back.CommentsLost {
@@ -143,6 +216,65 @@ func settingsBack(f flags) (code int, said []string, err error) {
 		return exitError, nil, err
 	}
 	return exitSettingsOut, said, nil
+}
+
+// settingsChange is what the text t.Now, of the file at path called say, tells of the home's own,
+// or that it tells nothing for sure, and why; whole is whether the launch it is held to wrote its own to
+// the end.
+func settingsChange(run homesettings.Run, t homesettings.Texts, path, say string, whole bool) (homesettings.Change, string, error) {
+	change, err := run.Changed(t)
+	none := homesettings.Change{}
+	switch {
+	case errors.Is(err, homesettings.ErrEmpty):
+		return none, say + " was left empty, as a save cut short leaves it, and is given back as it was before that", nil
+	case err == nil && (whole || !t.Now.Exists):
+		return change, "", nil
+	case err == nil, errors.Is(err, homesettings.ErrUnread) && !whole:
+		// SAVED BY SOMEBODY AS A RUN WAS WRITING IT, before or over which text can't be told.
+		return none, keptBeside(path, run, t, say+" was changed as a run that was cut short wrote it, and is given back as it was before that"), nil
+	case errors.Is(err, homesettings.ErrCut):
+		return none, keptBeside(path, run, t, say+" was cut short as it was saved, and is given back as it was before that"), nil
+	case errors.Is(err, homesettings.ErrUnread):
+		return none, keptBeside(path, run, t, say+" no longer reads as settings after the run, and is given back as it was before it"), nil
+	}
+	return none, "", err
+}
+
+// overText is a file saved over the link at path, the texts it is held to in the record beside it.
+type overText struct {
+	path  string
+	texts homesettings.Texts
+}
+
+// readOvers is every such file dir, a [settingsRan], has a record of.
+func readOvers(dir string) ([]overText, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var overs []overText
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), settingsOver) {
+			continue
+		}
+		var o overText
+		at := filepath.Join(dir, e.Name())
+		path, err := os.ReadFile(filepath.Join(at, "path")) //nolint:gosec // the run's own script names it
+		o.path = strings.TrimSuffix(string(path), "\n")
+		for name, into := range map[string]*homesettings.Text{"text": &o.texts.Now, "launched": &o.texts.Launched, "from": &o.texts.From} {
+			var readErr error
+			*into, readErr = settingsText(filepath.Join(at, name))
+			err = errors.Join(err, readErr)
+		}
+		if err != nil {
+			return nil, err
+		}
+		overs = append(overs, o)
+	}
+	return overs, nil
 }
 
 // entriesNamed is the entries at paths for a person to read, a name's odd characters escaped.
@@ -155,15 +287,15 @@ func entriesNamed(paths []string) string {
 	return strings.Join(named, ", ")
 }
 
-// keptBeside keeps the file as it stands beside it, without what is a run's
+// keptBeside keeps the file at path as it stands beside it, without what is a run's
 // ([homesettings.Kept]), and is what to say of it, why first.
-func keptBeside(f flags, run homesettings.Run, t homesettings.Texts, why string) string {
+func keptBeside(path string, run homesettings.Run, t homesettings.Texts, why string) string {
 	text, ok := homesettings.Kept(t.Home, t.Now, t.Launched, run)
 	if !ok {
 		return why + ". What stood there is not kept, since the run's own entries could not be taken out of it for sure"
 	}
 	sum := sha256.Sum256(text)
-	at := f.file + settingsKept + hex.EncodeToString(sum[:4])
+	at := path + settingsKept + hex.EncodeToString(sum[:4])
 	file, err := os.OpenFile(at, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // the run's own script names it
 	if errors.Is(err, os.ErrExist) {
 		// KEPT BEFORE, or begun by a put-back that was killed over it: finished then.

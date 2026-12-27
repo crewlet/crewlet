@@ -2,8 +2,11 @@ package executor
 
 import (
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -11,13 +14,37 @@ import (
 // runsLine is what a launch adds to the settings, which [linesHelper] takes out again.
 const runsLine = "run\n"
 
-// linesHelper stands in for the note helper: a settings file is its lines, the run's among them.
+// linesHelper stands in for the note helper: a settings file is its lines, the run's among them, and
+// the copy as the launch left it is what each look starts at. A line of its own is kept where every text
+// has it, the file's and one saved over a link to it, and one somebody added where any has. With no
+// record of a launch, the copy is what the file held.
 const linesHelper = `#!/bin/sh
-while [ $# -gt 0 ]; do case $1 in -now) n=$2;; -out) o=$2;; -kept) k=$2;; -none) x=$2;; -base) l=$2.ran/launched;; esac; shift; done
-: > "$o"
-while IFS= read -r line; do
-  if { [ ! -e "$x" ] && grep -qxF -- "$line" "$k"; } || ! grep -qxF -- "$line" "$l"; then printf '%s\n' "$line" >> "$o"; fi 2> /dev/null
-done < "$n"
+umask 077
+while [ $# -gt 0 ]; do case $1 in -now) n=$2;; -out) o=$2;; -kept) k=$2;; -none) x=$2;; -base) r=$2.ran;; esac; shift; done
+l=$r/launched b=$k; [ ! -e "$x" ] || b=
+if [ -e "$r/first" ]; then b=$r/first; elif [ -e "$r/nofirst" ]; then b=; fi
+[ -d "$r" ] || l=${b:-/dev/null}
+if [ -n "$n" ] && [ ! -s "$n" ] && [ -n "$b" ]; then echo "crewlet: it was left empty" >&2; exit 12; fi
+tells() { # TEXT LAUNCHED: the lines of TEXT that are no launch's, and the copy's that LAUNCHED did not know
+  while IFS= read -r line; do
+    if { [ -n "$b" ] && grep -qxF -- "$line" "$b"; } || ! grep -qxF -- "$line" "$2"; then printf '%s\n' "$line"; fi 2> /dev/null
+  done < "$1"
+  [ -z "$b" ] || while IFS= read -r line; do
+    grep -qxF -- "$line" "$1" || grep -qsxF -- "$line" "$2" || printf '%s\n' "$line"
+  done < "$b"
+}
+if [ -n "$n" ]; then tells "$n" "$l"; elif [ -n "$b" ]; then cat "$b"; fi > "$o"
+for v in "$r"/over.*; do
+  [ -d "$v" ] || continue
+  tells "$v/text" "$v/launched" > "$o.2"
+  { while IFS= read -r line; do
+      if [ -z "$b" ] || ! grep -qxF -- "$line" "$b" || grep -qxF -- "$line" "$o.2"; then printf '%s\n' "$line"; fi
+    done < "$o"
+    while IFS= read -r line; do
+      { [ -n "$b" ] && grep -qxF -- "$line" "$b"; } || grep -qxF -- "$line" "$o" || printf '%s\n' "$line"
+    done < "$o.2"
+  } > "$o.3" 2> /dev/null; mv -f "$o.3" "$o"; rm -f "$o.2"
+done
 [ ! -s "$o" ] || [ ! -e "$x" ] && [ "$(cat "$o")" = "$(cat "$k" 2> /dev/null)" ] || exit 10
 rm -f "$o"
 `
@@ -52,6 +79,30 @@ func (h *placedHome) launches(launch string) {
 	h.t.Helper()
 	if code, said := h.runs(launch); code != 0 || readAt(h.target) != h.own+runsLine {
 		h.t.Fatalf("the launch exited %d saying %q, the file reading %q", code, said, readAt(h.target))
+	}
+}
+
+// startsAnew returns what puts the home back as it stands now, its holds fresh: a case that runs a script
+// once for each program it starts launches once.
+func (h *placedHome) startsAnew() func() {
+	h.t.Helper()
+	now := h.t.TempDir() + "/now"
+	cp := func(from, to string) {
+		h.t.Helper()
+		if out, err := exec.CommandContext(h.t.Context(), "cp", "-a", from, to).CombinedOutput(); err != nil { //nolint:gosec // the test's own directories
+			h.t.Fatalf("cp: %v, %s", err, out)
+		}
+	}
+	cp(h.root, now)
+	return func() {
+		h.t.Helper()
+		h.do(os.RemoveAll(h.root))
+		cp(now, h.root)
+		held, err := filepath.Glob(h.holds + heldShared + ".d/*")
+		h.do(err)
+		for _, entry := range held {
+			h.do(os.Chtimes(entry, time.Now(), time.Now()))
+		}
 	}
 }
 
@@ -104,8 +155,8 @@ func TestAChangeIsTakenUpWhereverAPutBackIsKilled(t *testing.T) {
 }
 
 // A LAUNCH KILLED AS IT WRITES THE SETTINGS IS NOBODY'S CHANGE, at whatever step: the person's own
-// comes back byte for byte, nothing kept beside it. So it does where the file then held what another
-// run's launch had written, which that launch's record no longer says.
+// comes back byte for byte, nothing kept beside it and nothing said. So it does where the file then held
+// what another run's launch had written, which that launch's record no longer says.
 //
 // Mutations, each red: write the file before its record; take the beginning of what the launch
 // wrote, or what stood there before it, for somebody's text; leave a record that was never moved
@@ -140,8 +191,8 @@ func TestALaunchKilledAsItWritesTheSettingsIsNobodysChange(t *testing.T) {
 				h.do(os.Rename(step.tree, h.root))
 				code, said := h.runs("che=1 chl=1; " + back)
 				h.do(os.RemoveAll(h.holds + heldShared + ".lock"))
-				if h.isBack(false, "", said); code != 0 || t.Failed() {
-					t.Fatalf("killed as it started %s, the put-back exited %d saying %q", step.program, code, said)
+				if h.isBack(false, "", said); code != 0 || said != "" || t.Failed() {
+					t.Fatalf("killed as it started %s, the put-back exited %d saying %q, want nothing said", step.program, code, said)
 				}
 			}
 		})
@@ -171,46 +222,152 @@ func TestADeadRunsLaunchIsForgottenByTheNextHold(t *testing.T) {
 }
 
 // A SAVE WITHIN A LAUNCH OR A PUT-BACK STAYS, at whatever program it comes, beside what was changed
-// before it. Between the last look at the file and the write behind it, it is past help.
+// before it or in place of it, an earlier look having taken that up. Between the last look at the file
+// and the write behind it, it is past help.
 //
-// Mutation, red: write without looking whether the file still reads as it did.
+// Mutations, each red: write without looking whether the file still reads as it did; have a look start
+// at the copy an earlier one changed; take a file left empty for one all of whose lines were removed.
 func TestASaveWithinALaunchOrItsEndStays(t *testing.T) {
 	t.Parallel()
 	const pastHelp = 1
-	for _, within := range []string{"the launch", "the end"} {
-		for _, shell := range []string{"dash", "mksh"} {
-			t.Run(within+", "+shell, func(t *testing.T) {
-				t.Parallel()
-				lost, met := []int{}, 0
-				for n, steps := 1, 1; n <= steps; n++ {
-					h, launch, back := launchedHome(t, []string{shell}, "a file")
-					want, cmd := "own\nlate\n", launch
-					if within == "the end" {
-						h.launches(launch)
-						putAt(t, h.target, "own\nmine\nrun\n")
-						want, cmd = "own\nmine\nlate\n", back
-					}
-					var codes [2]int
-					var said [2]string
-					at := shellword.Quote(h.live)
-					codes, said, steps = whileAt(t, h.argv, n, cmd, "{ grep -v '^run$' "+at+"; echo late; ! grep '^run$' "+at+"; } > "+at+".new; mv -f "+at+".new "+at, false)
-					if n > steps {
-						break
-					}
-					met++
-					code, heard := h.runs(back)
-					if codes[0] != 0 || code != 0 {
-						t.Fatalf("saved as program %d of %d started, it exited %d saying %q, and the put-back past it %d saying %q", n, steps, codes[0], said[0], code, heard)
-					}
-					if got := readAt(h.target); got != want {
-						lost = append(lost, n)
-						t.Logf("saved as program %d of %d started, the file ends as %q", n, steps, strings.TrimSpace(got))
-					}
-				}
-				if met == 0 || len(lost) > pastHelp {
-					t.Errorf("of %d saves those at programs %v are not there as made, want that of %d of them at most", met, lost, pastHelp)
-				}
-			})
-		}
+	shells := [][]string{{"dash"}, {"mksh"}} // by turns: a step is the same in both
+	// The run's line is in what is saved as long as it is in the file.
+	saves := func(lines ...string) string {
+		return "{ printf '" + strings.Join(lines, "\\n") + "\\n'; ! grep '^run$' AT; } > AT.new; mv -f AT.new AT"
 	}
+	const adds = "{ grep -v '^run$' AT; echo late; ! grep '^run$' AT; } > AT.new; mv -f AT.new AT"
+	for within, c := range map[string]struct {
+		before string // what stands there as the end begins, "-" for the launch itself
+		save   string // the shell saving AT
+		want   string
+	}{
+		"the launch":                           {"-", adds, "own\nlate\n"},
+		"the end":                              {"own\nmine\nrun\n", adds, "own\nmine\nlate\n"},
+		"the end, taking an added line back":   {"own\nmine\nrun\n", saves("own"), "own\n"},
+		"the end, putting a removed line back": {"mine\nrun\n", saves("own", "mine"), "own\nmine\n"},
+		"the end, putting a changed line back": {"other\nrun\n", saves("own"), "own\n"},
+		"the end, writing what was left empty": {"", saves("own", "mine"), "own\nmine\n"},
+		"the end, making a deleted file anew":  {"gone", saves("own", "mine"), "own\nmine\n"},
+		"the end, making it as it was before":  {"gone", saves("own"), "own\n"},
+	} {
+		t.Run(within, func(t *testing.T) {
+			t.Parallel()
+			h, launch, back := launchedHome(t, shells[0], "a file")
+			cmd := launch
+			if c.before != "-" {
+				h.launches(launch)
+				if cmd = back; c.before == "gone" {
+					h.do(os.Remove(h.target))
+				} else {
+					putAt(t, h.target, c.before)
+				}
+			}
+			anew := h.startsAnew()
+			lost, met := []int{}, 0
+			for n, steps := 1, 1; n <= steps; n++ {
+				anew()
+				h.argv = shells[n%len(shells)]
+				var codes [2]int
+				var said [2]string
+				at := shellword.Quote(h.live)
+				codes, said, steps = whileAt(t, h.argv, n, cmd, strings.ReplaceAll(c.save, "AT", at), false)
+				if n > steps {
+					break
+				}
+				met++
+				code, heard := h.runs(back)
+				if codes[0] != 0 || code != 0 {
+					t.Fatalf("saved as program %d of %d started, it exited %d saying %q, and the put-back past it %d saying %q", n, steps, codes[0], said[0], code, heard)
+				}
+				if got := readAt(h.target); got != c.want {
+					lost = append(lost, n)
+					t.Logf("saved as program %d of %d started, the file ends as %q", n, steps, strings.TrimSpace(got))
+				}
+			}
+			if met == 0 || len(lost) > pastHelp {
+				t.Errorf("of %d saves those at programs %v are not there as made, want that of %d of them at most", met, lost, pastHelp)
+			}
+		})
+	}
+}
+
+// A SAVE AFTER A PUT-BACK THAT WAS KILLED COUNTS, whatever that one had taken up already, and wherever it
+// was killed: it takes a change back that the first had found, with another run holding the file in between
+// or not.
+//
+// Mutation: have a look start at the copy an earlier one changed.
+func TestASaveAfterAKilledPutBackCounts(t *testing.T) {
+	t.Parallel()
+	for _, between := range []bool{false, true} {
+		t.Run(map[bool]string{false: "the next end", true: "another run first"}[between], func(t *testing.T) {
+			t.Parallel()
+			h, launch, back := launchedHome(t, []string{"dash"}, "a file")
+			h.launches(launch)
+			putAt(t, h.target, "mine\nown\nrun\n")
+			finished := map[string]bool{}
+			for _, step := range h.steps(back) {
+				h.do(os.RemoveAll(h.root))
+				h.do(os.Rename(step.tree, h.root))
+				left := h.asLeft()
+				if finished[left] {
+					continue
+				}
+				finished[left] = true
+				h.do(os.RemoveAll(h.holds + heldShared + ".lock"))
+				ends := "che=1 chl=1; " + back
+				if between {
+					if entries, _ := os.ReadDir(h.holds + heldShared + ".d"); len(entries) != 0 {
+						h.do(os.RemoveAll(h.held + heldToken))
+						lapse(t, h.holds+heldShared+".d/*")
+					}
+					next := h.settingsOf("next", h.root+"/next-held")
+					p := Paths{Home: h.root + "/next", Box: "next"}
+					code, said := h.runs(holdHomeShell(next.live, next.held, next.box, next.settle()))
+					putAt(t, p.LaunchedSettings(), "mine\nown\n"+runsLine)
+					if code == 0 {
+						code, said = h.runs(launchedStands(next, p) + "ownhome")
+					}
+					if got := readAt(h.target); code != 0 || got != "mine\nown\n"+runsLine {
+						t.Fatalf("killed as it started %s, the next launch ended %d saying %q, the file reading %q", step.program, code, said, got)
+					}
+					ends = next.putBack()
+				}
+				save := "own\n"
+				if strings.HasSuffix(readAt(h.target), runsLine) {
+					save += runsLine
+				}
+				putAt(t, h.target, save)
+				if code, said := h.runs(ends); code != 0 || readAt(h.target) != "own\n" {
+					t.Fatalf("killed as it started %s and saved again, the next end exited %d saying %q, the file reading %q", step.program, code, said, readAt(h.target))
+				}
+			}
+		})
+	}
+}
+
+// A LAUNCH KILLED AS IT DROPS AN EARLIER RUN'S RECORD LEAVES NONE OF ITS OWN BEHIND, however much of that
+// record is gone by then.
+//
+// Mutation, red: remove the earlier record where it stands.
+func TestALaunchKilledWithinARecordsRemovalLeavesNothingBehind(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		h, launch, back := launchedHome(t, argv, "a file")
+		wrote := Paths{Home: h.root + "/box", Box: "box"}.LaunchedSettings()
+		putAt(t, wrote, h.own+"earlier\n")
+		if code, said := h.runs(launch); code != 0 {
+			t.Fatalf("the earlier launch exited %d saying %q", code, said)
+		}
+		putAt(t, wrote, h.own+runsLine)
+		// A removal of a whole record goes no further than its first file, and the launch with it.
+		const cuts = `rm() { for rmd in "$@"; do if [ -f "$rmd/launched" ] && [ -f "$rmd/whole" ]; then command rm -f "$rmd/launched"; exit 9; fi; done; command rm "$@"; }; `
+		if code, said := h.runs(cuts + launch); code == 0 {
+			t.Fatalf("the premise: the launch removed no record; it said %q", said)
+		}
+		h.do(os.RemoveAll(h.holds + heldShared + ".lock"))
+		if code, said := h.runs("che=1 chl=1; " + back); code != 0 || said != "" {
+			t.Errorf("the put-back exited %d saying %q, want nothing said", code, said)
+		}
+		h.backAsItWas()
+	})
 }

@@ -14,12 +14,15 @@ import (
 // beside it, and no answer says a value.
 //
 // Mutations, each red: answer exitDone for a changed file; take a record that was never finished
-// for a whole one; say nothing of a file kept.
+// for a whole one; say nothing of a file kept; start a look at the copy an earlier one changed;
+// leave what was saved over a link, or where it leads, out of account; say nothing where both changed one entry.
 func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 	const none = "-" // no file, no record
 	for name, tc := range map[string]struct {
 		home, from, launched, now string // DIR in each is the case's own directory
 		cut                       bool   // the launch was killed as it wrote the file
+		first                     string // the copy as the launch left it, an earlier look having changed it since
+		over                      string // the file as saved over a link to it
 		link                      string // where the path led as a link leading nowhere
 		code                      int
 		out                       string
@@ -45,6 +48,34 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 			code: exitDone, out: none, said: "mcp_servers.crewlet", kept: none},
 		"a change the comments have no place beside": {home: "t = {a = 1} # c\n", from: "t = {a = 1} # c\n", launched: "[t]\na = 1\n", now: "[t]\na = 2\n",
 			code: exitSettingsOut, out: "[t]\n  a = 2\n", said: "but not its comments", kept: none},
+		"a change taken back": {home: "a = 2\n", first: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "a = 1\nb = 1\n# laid anew\n",
+			code: exitSettingsOut, out: "a = 1\n", said: "had a comment written into it", kept: none},
+		"a key added, then removed": {home: "a = 1\nc = 3\n", first: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "a = 5\nb = 1\n",
+			code: exitSettingsOut, out: "a = 5\n", kept: none},
+		"a file made, then as launched": {home: "a = 2\n", first: none, from: none, launched: "b = 1\n", now: "b = 1\n# laid anew\n",
+			code: exitSettingsGone, out: none, said: "had a comment written into it", kept: none},
+		"the same found again": {home: "a = 2\n", first: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "a = 2\nb = 1\n",
+			code: exitDone, out: none, kept: none},
+		"left empty": {home: "a = 2\n", first: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "",
+			code: exitSettingsStood, out: none, said: "was left empty", kept: none},
+		"cut within a line": {home: "a = 100\n", from: "a = 100\n", launched: "a = 100\n", now: "a = 1",
+			code: exitSettingsStood, out: none, said: "was cut short", kept: "a = 1"},
+		"saved over a link": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "a = 1\nb = 1\n", over: "a = 2\nb = 1\n",
+			code: exitSettingsOut, out: "a = 2\n", kept: none},
+		"saved over a link and at its end": {home: "a = 1\nc = 1\n", from: "a = 1\nc = 1\n", launched: "a = 1\nc = 1\nb = 1\n", now: "a = 2\nc = 1\nb = 1\n", over: "a = 1\nc = 2\nb = 1\n",
+			code: exitSettingsOut, out: "a = 2\nc = 2\n", kept: none},
+		"one entry in both": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "a = 2\nb = 1\n", over: "a = 3\nb = 1\n",
+			code: exitSettingsOut, out: "a = 3\n", said: "whose own counts: a", kept: none},
+		"the same in both": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "a = 2\nb = 1\n", over: "a = 2\nb = 1\n",
+			code: exitSettingsOut, out: "a = 2\n", kept: none},
+		"removed in one, changed in the other": {home: "a = 1\nc = 1\n", from: "a = 1\nc = 1\n", launched: "a = 1\nc = 1\n", now: "c = 1\n", over: "a = 1\nc = 2\n",
+			code: exitSettingsOut, out: "c = 2\n", kept: none},
+		"deleted at its end, saved over a link": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: none, over: "a = 2\nb = 1\n",
+			code: exitSettingsOut, out: "a = 2\n", kept: none},
+		"deleted at its end, nothing over the link": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: none, over: "a = 1\nb = 1\n",
+			code: exitSettingsGone, out: none, said: "was deleted", kept: none},
+		"left empty over a link": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "a = 2\nb = 1\n", over: "\n",
+			code: exitSettingsOut, out: "a = 2\n", said: "/path.toml was left empty", kept: none},
 		"trust for the home of a run before it": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\n", now: "a = 1\n[projects.\"DIR/earlier/x\"]\ntrust_level = \"trusted\"\n",
 			code: exitDone, out: none, kept: none},
 		"trust for the run's home through a link": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\n", now: "a = 1\n[projects.\"DIR/link/x\"]\ntrust_level = \"trusted\"\n",
@@ -54,9 +85,9 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 		"no launch wrote it": {home: "a = 1\nb = 1\n", from: none, launched: none, now: "a = 2\n",
 			code: exitSettingsOut, out: "a = 2\n", kept: none},
 		"it does not read": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = \"twelve-bytes-and-more\"\n", now: "a = 5\nb = \"twelve-bytes-and-more\"\nc = \n",
-			code: exitDone, out: none, said: "no longer reads", kept: "a = 5\nb = \"*********************\"\nc = \n"},
+			code: exitSettingsStood, out: none, said: "no longer reads", kept: "a = 5\nb = \"*********************\"\nc = \n"},
 		"changed as the launch was cut short": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "a = 7\n", cut: true,
-			code: exitDone, out: none, said: "cut short", kept: "a = 7\n"},
+			code: exitSettingsStood, out: none, said: "cut short", kept: "a = 7\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -73,6 +104,19 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 			}
 			if tc.home == none {
 				writeSettings(t, base+".none", tc.link)
+			}
+			if tc.over != "" {
+				at := base + settingsRan + "/" + settingsOver + "1"
+				for name, text := range map[string]string{"path": dir + "/path.toml\n", "text": tc.over, "launched": tc.launched, "from": tc.from} {
+					writeSettings(t, at+"/"+name, text)
+				}
+			}
+			switch tc.first {
+			case "":
+			case none:
+				writeSettings(t, base+settingsRan+"/"+settingsNoFirst, "")
+			default:
+				writeSettings(t, base+settingsRan+"/"+settingsFirst, tc.first)
 			}
 			if tc.launched != none && !tc.cut {
 				writeSettings(t, base+settingsRan+"/whole", "")
@@ -108,6 +152,11 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 					t.Errorf("it said %q, want it to name %s", said, at)
 				}
 			}
+			for _, at := range append(kept, base+".out") {
+				if info, err := os.Stat(at); err == nil && info.Mode().Perm() != 0o600 {
+					t.Errorf("%s is %v, want it closed to others until its reader opens it", at, info.Mode().Perm())
+				}
+			}
 		})
 	}
 }
@@ -137,7 +186,7 @@ func TestAKeptSettingsFileCutShortIsFinished(t *testing.T) {
 		t.Helper()
 		var stderr bytes.Buffer
 		if code, once := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", dir, "-base", base, "-kept", base,
-			"-none", base + ".none", "-now", base + ".now", "-file", file, "-say", "it", "-out", base + ".out"}, nil, nil, nil, &stderr); !once || code != exitDone {
+			"-none", base + ".none", "-now", base + ".now", "-file", file, "-say", "it", "-out", base + ".out"}, nil, nil, nil, &stderr); !once || code != exitSettingsStood {
 			t.Fatalf("settings-back = %d (%v): %s", code, once, stderr.String())
 		}
 	}

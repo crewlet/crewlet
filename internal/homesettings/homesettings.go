@@ -31,6 +31,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // Form is how a settings file is written.
@@ -85,73 +86,166 @@ type Run struct {
 type Texts struct{ Home, From, Launched, Now Text }
 
 // Result is what [Back] answers: the file as it is to stand, whether the
-// comments of the text it was made from are lost, and the entries somebody
-// changed whose change is not kept, by path.
+// comments of the text it was made from are lost, whether one written since is
+// (RemarksLost: only values are taken up), the entries somebody changed
+// whose change is not kept, by path, and those changed in two texts, where the
+// later one's counts ([Run.Apply]).
 type Result struct {
 	Text
-	CommentsLost bool
-	Dropped      []string
+	CommentsLost     bool
+	RemarksLost      bool
+	Dropped, Outdone []string
 }
 
-// ErrUnread is the file as it stands, or the home's own, not reading as its form.
-var ErrUnread = errors.New("does not read")
+// What a text says nothing by, for the caller to give home back whole.
+var (
+	// ErrUnread is the file as it stands, or the home's own, not reading as its form.
+	ErrUnread = errors.New("does not read")
+	// ErrEmpty is a file left with nothing in it but white space, where the home's own
+	// has more: a save opens the file so, and one cut short there leaves it so. Somebody who
+	// wants no settings leaves `{}`, a comment or no file.
+	ErrEmpty = errors.New("was left empty")
+	// ErrCut is a file that is a beginning of what the launch wrote: it may still read, `300`
+	// as `30`, or without its last tables. Somebody who took those out finds it kept, and named.
+	ErrCut = errors.New("was cut short")
+)
 
 // Back is the settings file without what is the run's: the home's own, with what
 // changed in now since the launch, but for what is the run's.
 //
 // Home comes back byte for byte where nothing else changed, whether or not it
 // reads. A file deleted since stays deleted. One that doesn't read any more, or a
-// change beside a home that doesn't, is [ErrUnread], for the caller to give home
-// back whole.
+// change beside a home that doesn't, is [ErrUnread], and one a save left unfinished
+// [ErrEmpty] or [ErrCut].
 func Back(t Texts, run Run) (Result, error) {
-	if !run.Form.Valid() {
-		return Result{}, fmt.Errorf("homesettings: no form %q", run.Form)
-	}
-	if t.Now.equal(t.Launched) || t.Now.equal(t.Home) {
-		return Result{Text: t.Home}, nil
-	}
-	if !t.Now.Exists {
-		return Result{}, nil
-	}
-	n, err := run.Form.values(t.Now.Bytes)
+	c, err := run.Changed(t)
 	if err != nil {
-		return Result{}, fmt.Errorf("%w: %w", ErrUnread, err)
+		return Result{}, err
 	}
-	l, err := run.Form.values(t.Launched.Bytes)
+	return run.Apply(t.Home, c)
+}
+
+// Change is what one text says of the home's own: nothing (want nil), that the file is
+// deleted, or what it is to hold, with the entries whose change is not kept.
+type Change struct {
+	deleted bool
+	want    map[string]any
+	now     Text
+	dropped []string
+	remarks []string // the comments written since
+}
+
+// Changed is what t.Now says of t.Home.
+func (r Run) Changed(t Texts) (Change, error) {
+	if !r.Form.Valid() {
+		return Change{}, fmt.Errorf("homesettings: no form %q", r.Form)
+	}
+	switch {
+	case t.Now.equal(t.Launched), t.Now.equal(t.Home):
+		return Change{}, nil
+	case !t.Now.Exists:
+		return Change{deleted: true}, nil
+	case t.Now.blank() && t.Home.Exists && !t.Home.blank():
+		return Change{}, ErrEmpty
+	}
+	cut := !t.Now.blank() && bytes.HasPrefix(t.Launched.Bytes, t.Now.Bytes)
+	n, err := r.Form.values(t.Now.Bytes)
+	if err != nil && !cut {
+		return Change{}, fmt.Errorf("%w: %w", ErrUnread, err)
+	}
 	if err != nil {
-		return Result{}, fmt.Errorf("homesettings: the file as launched: %w", err)
+		return Change{}, ErrCut
 	}
-	if t.Launched.Exists && same(n, l) {
-		return Result{Text: t.Home}, nil
-	}
-	h, err := run.Form.values(t.Home.Bytes)
+	l, err := r.Form.values(t.Launched.Bytes)
 	if err != nil {
-		return Result{}, fmt.Errorf("the home's own %w: %w", ErrUnread, err)
+		return Change{}, fmt.Errorf("homesettings: the file as launched: %w", err)
 	}
-	f, err := run.Form.values(t.From.Bytes)
-	if err != nil {
-		return Result{}, fmt.Errorf("homesettings: the home's own as launched: %w", err)
-	}
-	want, dropped := run.merged(h, f, l, n)
-	if same(want, h) {
-		return Result{Text: t.Home, Dropped: dropped}, nil
-	}
-	home := t.Home
-	if !home.Exists {
-		if len(want) == 0 {
-			return Result{Dropped: dropped}, nil
+	var remarks []string
+	for _, c := range r.Form.comments(t.Now.Bytes) {
+		if !bytes.Contains(t.Launched.Bytes, []byte(c)) {
+			remarks = append(remarks, c)
 		}
-		// SOMEBODY'S OWN COMMENTS are the only ones, where the home had no file.
-		home = t.Now
 	}
-	edit := editJSON
-	if run.Form == TOML {
-		edit = editTOML
+	switch {
+	case t.Launched.Exists && same(n, l): // its last line end alone may be gone
+		return Change{remarks: remarks}, nil
+	case cut:
+		return Change{}, ErrCut
 	}
-	back, err := run.Form.written(home.Bytes, want, edit)
-	back.Dropped = dropped
+	h, err := r.Form.values(t.Home.Bytes)
+	if err != nil {
+		return Change{}, fmt.Errorf("the home's own %w: %w", ErrUnread, err)
+	}
+	f, err := r.Form.values(t.From.Bytes)
+	if err != nil {
+		return Change{}, fmt.Errorf("homesettings: the home's own as launched: %w", err)
+	}
+	want, dropped := r.merged(h, f, l, n)
+	if same(want, h) {
+		want = nil
+	}
+	return Change{want: want, now: t.Now, dropped: dropped, remarks: remarks}, nil
+}
+
+// Apply is home with changes, each of which [Run.Changed] told of that same home: an entry
+// one of them changed is as that one has it, and one that two changed as the later has it, named
+// ([Result.Outdone]). A deletion counts only where no other text says anything.
+func (r Run) Apply(home Text, changes ...Change) (Result, error) {
+	back, err := r.apply(home, changes)
+	for _, c := range changes {
+		back.RemarksLost = back.RemarksLost || slices.ContainsFunc(c.remarks, func(c string) bool { return !bytes.Contains(back.Bytes, []byte(c)) })
+	}
 	return back, err
 }
+
+func (r Run) apply(home Text, changes []Change) (Result, error) {
+	var back Result
+	var want map[string]any
+	deleted := false
+	m := &merging{Run: r}
+	h, err := r.Form.values(home.Bytes)
+	for _, c := range changes {
+		back.Dropped = append(back.Dropped, c.dropped...)
+		deleted = deleted || c.deleted
+		switch {
+		case c.want == nil:
+			continue
+		case err != nil:
+			return Result{}, fmt.Errorf("the home's own %w: %w", ErrUnread, err)
+		case want == nil:
+			want = c.want
+		default:
+			want, _ = m.both(nil, entry{h, true}, entry{want, true}, entry{c.want, true}).value.(map[string]any)
+		}
+		if !home.Exists {
+			// SOMEBODY'S OWN COMMENTS are the only ones, where the home had no file.
+			back.Text = c.now
+		}
+	}
+	back.Outdone = m.outdone
+	switch {
+	case want == nil && deleted:
+		return back, nil
+	case want == nil || same(want, h):
+		back.Text = home
+		return back, nil
+	case home.Exists:
+		back.Text = home
+	case len(want) == 0:
+		back.Text = Text{}
+		return back, nil
+	}
+	edit := editJSON
+	if r.Form == TOML {
+		edit = editTOML
+	}
+	written, err := r.Form.written(back.Bytes, want, edit)
+	back.Text, back.CommentsLost = written.Text, written.CommentsLost
+	return back, err
+}
+
+// blank reports a text of nothing but white space, or none.
+func (t Text) blank() bool { return len(bytes.TrimSpace(t.Bytes)) == 0 }
 
 func (t Text) equal(o Text) bool { return t.Exists == o.Exists && bytes.Equal(t.Bytes, o.Bytes) }
 
@@ -174,7 +268,7 @@ func (f Form) written(text []byte, want map[string]any, edit func([]byte, map[st
 	if got, err := f.values(encoded); err != nil || !same(got, want) {
 		return Result{}, fmt.Errorf("homesettings: the settings do not read back as they were encoded (%w)", err)
 	}
-	return Result{Text: Text{Bytes: encoded, Exists: true}, CommentsLost: f.commented(text)}, nil
+	return Result{Text: Text{Bytes: encoded, Exists: true}, CommentsLost: len(f.comments(text)) > 0}, nil
 }
 
 // values reads text, an empty one as holding nothing.
@@ -185,10 +279,10 @@ func (f Form) values(text []byte) (map[string]any, error) {
 	return tomlValues(text)
 }
 
-// commented reports whether text holds a comment, or can't be told not to.
-func (f Form) commented(text []byte) bool {
+// comments is the comments text holds, one a scan can't place among them.
+func (f Form) comments(text []byte) []string {
 	if f != TOML {
-		return jsonCommented(text)
+		return jsonComments(text)
 	}
-	return tomlCommented(text)
+	return tomlComments(text)
 }

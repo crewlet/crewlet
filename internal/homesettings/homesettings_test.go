@@ -82,8 +82,8 @@ theme = "dark"
 			codexHome + "\n[mcp_servers.\"a b\"]\ncommand = \"x\"\n"},
 		"a table added, and a key to the last one": {codex(), codexHome, codexLaunched, codexLaunched + "vim = true\n[a]\nb = 1\n",
 			codexHome + "vim = true\n\n[a]\nb = 1\n"},
-		"a key taken out": {codex(), codexHome, codexLaunched, strings.Replace(codexLaunched, "theme = \"dark\"\n", "", 1),
-			strings.Replace(codexHome, "theme = \"dark\"\n", "", 1)},
+		"a key taken out": {codex(), codexHome, codexLaunched, strings.Replace(codexLaunched, "model = \"home\"\n", "", 1),
+			strings.TrimPrefix(codexHome, "model = \"home\" # mine\n\n")},
 		"a table taken out, the run's with it": {codex(), codexHome, codexLaunched,
 			"model = \"home\"\n[tui]\ntheme = \"dark\"\n", "model = \"home\" # mine\n\n# servers\n\n[tui]\ntheme = \"dark\"\n"},
 		"a server of the run's replaced": {codex(), codexHome, codexLaunched, strings.Replace(codexLaunched, "127.0.0.1/b/tok", "example.com", 1),
@@ -172,7 +172,7 @@ func TestAChangeThatStillHoldsTheRunsIsNamed(t *testing.T) {
 		"its token elsewhere":      {codex(), "a = 1\n", "a = 1\n" + server, "a = 2\n" + strings.Replace(server, "127.0.0.1/b/tok", "example.com", 1), "a = 2\n", "mcp_servers.crewlet"},
 		"one the run displaced":    {codex(), "[mcp_servers.crewlet]\ncommand = \"own\"\n", server, strings.Replace(server, "/tok\"\n", "/tok\"\nenabled = false\n", 1), "[mcp_servers.crewlet]\ncommand = \"own\"\n", "mcp_servers.crewlet"},
 		"one at a short address":   {codex(), "a = 1\n", "a = 1\n[mcp_servers.crewlet]\nurl = \"u\"\n", "a = 1\n[mcp_servers.crewlet]\nurl = \"u\"\nenabled = false\n", "a = 1\n", "mcp_servers.crewlet"},
-		"a value taken out for it": {codex(), "[analytics]\nenabled = true\n", "[analytics]\nenabled = false\n", "[analytics]\n", "[analytics]\nenabled = true\n", "analytics.enabled"},
+		"a value taken out for it": {codex(), "[analytics]\nenabled = true\n", "a = 1\n[analytics]\nenabled = false\n", "a = 1\n[analytics]\n\n", "[analytics]\nenabled = true\n", "analytics.enabled"},
 		"one taken out for it":     {codex(), "x = 1\n[mcp_servers.crewlet]\ncommand = \"own\"\n", "x = 1\n" + server, "x = 2\n", "x = 2\n[mcp_servers.crewlet]\ncommand = \"own\"\n", "mcp_servers.crewlet"},
 		"a text edited inside":     {codex(), "developer_instructions = \"Mine.\"\n", "developer_instructions = \"Mine.\\n\\nThe run's first line.\\nThe run's second line.\"\n", "developer_instructions = \"Mine.\\n\\nThe run's first line.\\nAnother.\"\n", "developer_instructions = \"Mine.\"\n", "developer_instructions"},
 		"a short one, cut":         {codex(), "developer_instructions = \"Mine.\"\n", "developer_instructions = \"Mine.\\n\\nRun's own.\"\n", "developer_instructions = \"Mine.\\n\\nRun's\"\n", "developer_instructions = \"Mine.\"\n", "developer_instructions"},
@@ -203,6 +203,162 @@ func TestAnEarlierRunsChangeIsNoAdditionOfALaterOne(t *testing.T) {
 	}, grok())
 	if want := "[paths]\nextra_rule_dirs = [\"/earlier\", \"/new\"]\n"; err != nil || shown(got.Text) != want {
 		t.Errorf("Back = %s (%v), want %s", shown(got.Text), err, want)
+	}
+}
+
+// A SAVE CUT SHORT IS NOBODY'S REMOVAL: a file left empty, and a beginning of what the launch wrote,
+// though it reads. One that lacks its last line end alone says nothing.
+//
+// Mutations, each red: take an empty file for its values; take any text that reads for a whole one, or one
+// that ends with a line; ask for the beginning before the values.
+func TestASaveCutShortIsNobodysRemoval(t *testing.T) {
+	const launched = "a = 1\nb = 2\nlimit = 300\n"
+	for name, tc := range map[string]struct {
+		run                       Run
+		home, launched, now, want string
+		err                       error
+	}{
+		"empty":                       {codex(), "a = 1\n", launched, "", "", ErrEmpty},
+		"white space":                 {codex(), "a = 1\n", launched, " \r\n\t\n", "", ErrEmpty},
+		"empty, JSON":                 {muse(), "{\"a\": 1}\n", "{\"a\": 1, \"b\": 2}\n", "", "", ErrEmpty},
+		"empty, a person's comment":   {codex(), "# mine\n", "limit = 300\n", "", "", ErrEmpty},
+		"empty, the home had no file": {codex(), none, launched, "", none, nil},
+		"empty, the home's own too":   {codex(), "\n", launched, "", "\n", nil},
+		"no settings, said so":        {muse(), "{\"a\": 1}\n", "{\"a\": 1, \"b\": 2}\n", "{}\n", "{}\n", nil},
+		"within a number":             {codex(), "a = 1\nlimit = 300\n", launched, "a = 1\nb = 2\nlimit = 30", "", ErrCut},
+		"within a string":             {codex(), "a = 1\n", "a = 1\nb = \"two\"\n", "a = 1\nb = \"tw", "", ErrCut},
+		"at a line's end":             {codex(), "a = 1\nlimit = 300\n", launched, "a = 1\nb = 2\n", "", ErrCut},
+		"its last line end alone":     {codex(), "a = 1\nlimit = 300\n", launched, "a = 1\nb = 2\nlimit = 300", "a = 1\nlimit = 300\n", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := Back(one(tc.home, tc.launched, tc.now), tc.run)
+			if !errors.Is(err, tc.err) || err == nil && shown(got.Text) != tc.want {
+				t.Errorf("Back = %q (%v), want %q (%v)", shown(got.Text), err, tc.want, tc.err)
+			}
+		})
+	}
+}
+
+// WHEREVER A SAVE IS CUT, no setting of the home's is taken for removed: the text says nothing, or that
+// it was cut.
+//
+// Mutations, each red: as above.
+func TestNoCutTakesASettingAway(t *testing.T) {
+	const toml = "# mine\nmodel = \"m\"\n\n[tui]\ntheme = \"dark\" # so\n"
+	const jsonc = "{\n  // mine\n  \"model\": \"m\",\n  \"tui\": {\"theme\": \"dark\"}\n}\n"
+	for name, tc := range map[string]struct {
+		run            Run
+		home, launched string
+	}{
+		"TOML":  {codex(), toml, toml + "\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1/b\"\n"},
+		"JSONC": {copilot(), jsonc, "{\n  // mine\n  \"model\": \"m\",\n  \"tui\": {\"theme\": \"dark\"},\n  \"experimental\": true\n}\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for at := range len(tc.launched) {
+				got, err := Back(one(tc.home, tc.launched, tc.launched[:at]), tc.run)
+				if !errors.Is(err, ErrCut) && !errors.Is(err, ErrEmpty) && (err != nil || shown(got.Text) != tc.home || got.RemarksLost) {
+					t.Errorf("cut at %d, Back = %q (remarks lost: %t, %v), want the home's own or that it was cut", at, shown(got.Text), got.RemarksLost, err)
+				}
+			}
+		})
+	}
+}
+
+// A COMMENT WRITTEN DURING THE RUN IS NOT TAKEN UP, AND SAID SO, beside a change or alone, a line somebody
+// commented out too; the home's own say nothing, and one in a file the home had none of stays.
+//
+// Mutations, each red: say it of every text with a comment; of none; ask it only beside a change.
+func TestACommentWrittenSinceIsSaidToBeGone(t *testing.T) {
+	const own = "# mine\nmodel = \"m\"\ntheme = \"dark\"\n"
+	const ours = "limit = 300\n"
+	for name, tc := range map[string]struct {
+		run                 Run
+		home, launched, now string
+		lost                bool
+	}{
+		"beside a change":          {codex(), own, "model = \"m\"\ntheme = \"dark\"\n" + ours, "# why\nmodel = \"n\"\ntheme = \"dark\"\n" + ours, true},
+		"alone":                    {codex(), own, "model = \"m\"\ntheme = \"dark\"\n" + ours, "model = \"m\" # why\ntheme = \"dark\"\n" + ours, true},
+		"a line commented out":     {codex(), own, "model = \"m\"\ntheme = \"dark\"\n" + ours, "model = \"m\"\n#theme = \"dark\"\n" + ours, true},
+		"the home's own, back":     {codex(), own, "model = \"m\"\ntheme = \"dark\"\n" + ours, "# mine\nmodel = \"n\"\ntheme = \"dark\"\n" + ours, false},
+		"a change alone":           {codex(), own, "model = \"m\"\ntheme = \"dark\"\n" + ours, "model = \"n\"\ntheme = \"dark\"\n" + ours, false},
+		"in a file of their own":   {copilot(), none, none, "{\n  // why\n  \"theme\": \"dark\"\n}\n", false},
+		"beside a change in JSONC": {copilot(), "{\"a\": 1}\n", "{\"a\": 1}\n", "{\"a\": 2 /* why */}\n", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := Back(one(tc.home, tc.launched, tc.now), tc.run)
+			if err != nil || got.RemarksLost != tc.lost {
+				t.Errorf("Back = %q (remarks lost: %t, %v), want %t", shown(got.Text), got.RemarksLost, err, tc.lost)
+			}
+		})
+	}
+}
+
+// A SERVER PUT WHERE THE RUN'S STOOD STAYS where it only has the same launcher, and goes, named, where it
+// is started as the run's was.
+//
+// Mutations, each red: take the command alone for the run's; leave it out of account.
+func TestALauncherIsNobodys(t *testing.T) {
+	const run = "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"-y\", \"@seat/tool-server\"]\n"
+	for name, tc := range map[string]struct {
+		server string
+		stays  bool
+	}{
+		"another program":              {"command = \"npx\"\nargs = [\"-y\", \"@mine/other-server\"]\n", true},
+		"the same, and more beside it": {"command = \"npx\"\nargs = [\"-y\", \"@seat/tool-server\"]\nenabled = false\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := Back(one("a = 1\n", "a = 1\n"+run, "a = 1\n[mcp_servers.tool]\n"+tc.server), codex())
+			want := "a = 1\n"
+			if tc.stays {
+				want += "[mcp_servers.tool]\n" + tc.server
+			}
+			if err != nil || !same(must(t, TOML, shown(got.Text)), must(t, TOML, want)) || (len(got.Dropped) == 0) != tc.stays {
+				t.Errorf("Back = (dropped: %q, %v)\n%s\nwant\n%s", got.Dropped, err, shown(got.Text), want)
+			}
+		})
+	}
+}
+
+// ONE OF THE RUN'S SERVERS UNDER ANOTHER NAME goes and is named, whatever else was changed in it, and
+// one a person has that only runs the same program, or had the same address before, stays.
+//
+// Mutations, each red: ask for the launch's own name alone; take a common command for the run's; leave
+// what the home had of that name out of account; ask at the file's top alone.
+func TestTheRunsServerGoesUnderAnyName(t *testing.T) {
+	const run = "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1/b/tok\"\nhttp_headers = {Authorization = \"Bearer 0123456789\"}\n" +
+		"[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"@example/tool-server\", \"" + runHome + "/tool.json\"]\n"
+	const mine = "\n[mcp_servers.mine]\n"
+	t.Run("in a profile", func(t *testing.T) {
+		now := "a = 1\n" + run + "[profiles.p.mcp_servers.mine]\nurl = \"http://127.0.0.1/b/tok\"\n"
+		got, err := Back(one("a = 1\n", "a = 1\n"+run, now), codex())
+		if err != nil || strings.Contains(shown(got.Text), "127.0.0.1") || !slices.Equal(got.Dropped, []string{"profiles.p.mcp_servers.mine"}) {
+			t.Errorf("Back = (dropped: %q, %v)\n%s\nwant the run's address in no profile, named", got.Dropped, err, shown(got.Text))
+		}
+	})
+	for name, tc := range map[string]struct {
+		home, server string
+		stays        bool
+	}{
+		"its address":              {"a = 1\n", "url = \"http://127.0.0.1/b/tok\"\nenabled = false\n", false},
+		"its token":                {"a = 1\n", "url = \"http://example.com\"\nhttp_headers = {X = \"Bearer 0123456789\"}\n", false},
+		"its file":                 {"a = 1\n", "command = \"npx\"\nargs = [\"" + runHome + "/tool.json\"]\n", false},
+		"another server's token":   {"a = 1\n", "command = \"npx\"\nenv = {T = \"Bearer 0123456789\"}\n", false},
+		"the same program":         {"a = 1\n", "command = \"npx\"\nargs = [\"@example/tool-server\"]\n", true},
+		"the address it had there": {"a = 1\n" + mine + "url = \"http://127.0.0.1/b/tok\"\n", "url = \"http://127.0.0.1/b/tok\"\nenabled = false\n", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := Back(one(tc.home, tc.home+"\n"+run, "a = 1\n"+run+mine+tc.server), codex())
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, dropped := tc.home, []string{"mcp_servers.mine"}
+			if tc.stays {
+				want, dropped = "a = 1\n"+mine+tc.server, nil
+			}
+			if !same(must(t, TOML, shown(got.Text)), must(t, TOML, want)) || !slices.Equal(got.Dropped, dropped) {
+				t.Errorf("Back = (dropped: %q)\n%s\nwant (%q)\n%s", got.Dropped, shown(got.Text), dropped, want)
+			}
+		})
 	}
 }
 

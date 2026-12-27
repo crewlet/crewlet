@@ -33,11 +33,11 @@ type jsonMember struct {
 
 // jsonScan reads a JSON text, comments and last commas among it where loose.
 type jsonScan struct {
-	text      string
-	at        int
-	loose     bool
-	commented bool
-	depth     int
+	text     string
+	at       int
+	loose    bool
+	comments []string
+	depth    int
 }
 
 // scanJSON is text's object, nil for a text that holds nothing.
@@ -75,9 +75,9 @@ func jsonValues(text []byte, loose bool) (map[string]any, error) {
 	return root.value.(map[string]any), nil
 }
 
-func jsonCommented(text []byte) bool {
+func jsonComments(text []byte) []string {
 	_, s, _ := scanJSON(text, true)
-	return s.commented
+	return s.comments
 }
 
 // fault names the line and column alone: the file may hold a token.
@@ -94,18 +94,15 @@ func (s *jsonScan) space() error {
 		case strings.IndexByte(" \t\r\n", rest[0]) >= 0:
 			s.at++
 		case s.loose && strings.HasPrefix(rest, "//"):
-			s.commented = true
-			if i := strings.IndexByte(rest, '\n'); i >= 0 {
-				s.at += i
-			} else {
-				s.at = len(s.text)
-			}
+			comment, _, _ := strings.Cut(rest, "\n")
+			s.comments = append(s.comments, strings.TrimSpace(comment))
+			s.at += len(comment)
 		case s.loose && strings.HasPrefix(rest, "/*"):
-			s.commented = true
 			i := strings.Index(rest[2:], "*/")
 			if i < 0 {
 				return s.fault("a comment that does not end")
 			}
+			s.comments = append(s.comments, rest[:i+4])
 			s.at += i + 4
 		default:
 			return nil
@@ -355,7 +352,7 @@ func (e *jsonEdit) object(n *jsonNode, want map[string]any, depth int) (string, 
 			value, ok := "", false
 			if m.node.object && isTable {
 				value, ok = e.object(m.node, table, depth+1)
-			} else if !jsonCommented([]byte(`{"v":` + e.text[m.node.start:m.node.end] + `}`)) {
+			} else if len(jsonComments([]byte(`{"v":`+e.text[m.node.start:m.node.end]+`}`))) == 0 {
 				var err error
 				value, err = jsonText(wants.value, indent, e.unit)
 				ok = err == nil

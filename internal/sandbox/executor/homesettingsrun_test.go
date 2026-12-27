@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -202,14 +204,15 @@ type settingsChange func(h settingsHarness, tree map[string]any, ours string)
 // the person's own with stays done to it, or with nothing done.
 type settingsCase struct {
 	in        func(h settingsHarness) bool // the harnesses it is for, nil for every one
+	each      bool                         // what it shows differs with the harness, so each has it
 	displaced bool                         // the person has a server the run's takes the place of
 	edit      settingsChange
 	stays     settingsChange
-	cut       bool // the file loses its last third
-	gone      bool // the file is deleted, and stays so
-	noHelper  bool // the box's note helper is gone by the end
-	kept      bool // what stood there is kept beside the file
-	said      bool // the end says it, naming the file
+	left      func(raw string) string // what a save cut short leaves of the file, in place
+	gone      bool                    // the file is deleted, and stays so
+	noHelper  bool                    // the box's note helper is gone by the end
+	kept      bool                    // what stood there is kept beside the file
+	said      bool                    // the end says it, naming the file
 }
 
 func hasServers(h settingsHarness) bool { return h.servers != "" }
@@ -221,37 +224,56 @@ func both(in func(settingsHarness) bool, change settingsChange) settingsCase {
 	return settingsCase{in: in, edit: change, stays: change}
 }
 
+// onEach is c for each harness it is for.
+func onEach(c settingsCase) settingsCase {
+	c.each = true
+	return c
+}
+
+// numberInTOML is where a number of more than one digit stands.
+var numberInTOML = regexp.MustCompile(` = [1-9][0-9]`)
+
 var settingsCases = map[string]settingsCase{
-	"nothing":            {},
-	"the same laid anew": {edit: func(settingsHarness, map[string]any, string) {}},
-	"a value changed":    both(nil, func(_ settingsHarness, m map[string]any, _ string) { m["model"] = "new-value" }),
+	"nothing":            {each: true},
+	"the same laid anew": {each: true, edit: func(settingsHarness, map[string]any, string) {}},
+	"a value changed":    onEach(both(nil, func(_ settingsHarness, m map[string]any, _ string) { m["model"] = "new-value" })),
 	"a key added":        both(nil, func(_ settingsHarness, m map[string]any, _ string) { m["added"] = "a" }),
 	"a key removed":      both(nil, func(_ settingsHarness, m map[string]any, _ string) { delete(m, "spare") }),
 	"a server added": both(hasServers, func(h settingsHarness, m map[string]any, _ string) {
 		h.server(m, "extra")["command"] = "extra-mcp"
 	}),
-	"the file deleted":   {gone: true, said: true},
-	"the file cut short": {cut: true, kept: true, said: true},
+	"the file deleted":              {gone: true, said: true},
+	"the file cut short":            {left: func(raw string) string { return raw[:len(raw)-len(raw)/3] }, kept: true, said: true},
+	"the file left empty":           {left: func(string) string { return "" }, said: true},
+	"the file left with a line end": {left: func(string) string { return "\n" }, said: true},
+	"the file cut within a number": {in: func(h settingsHarness) bool { return h.toml }, kept: true, said: true,
+		left: func(raw string) string { return raw[:numberInTOML.FindStringIndex(raw)[1]-1] }},
 	"a value changed, the helper gone": {noHelper: true, said: true,
 		edit: func(_ settingsHarness, m map[string]any, _ string) { m["model"] = "new-value" }},
-	"the run's server edited": {in: hasServers, said: true,
+	"the run's server edited": {in: hasServers, each: true, said: true,
 		edit: func(h settingsHarness, m map[string]any, ours string) { h.server(m, ours)["note"] = "edited" }},
-	"the run's server removed": {in: hasServers, edit: settingsHarness.remove},
+	"the run's server under another name too": {in: hasServers, each: true, said: true,
+		edit: func(h settingsHarness, m map[string]any, ours string) {
+			mine := h.server(m, "mine")
+			maps.Copy(mine, h.server(m, ours))
+			mine["note"] = "mine"
+		}},
+	"the run's server removed": {in: hasServers, each: true, edit: settingsHarness.remove},
 	"the run's server removed, the person's displaced": {in: displaces, displaced: true, said: true,
 		edit: settingsHarness.remove},
-	"the run's server replaced":              both(hasServers, settingsHarness.replace),
+	"the run's server replaced":              onEach(both(hasServers, settingsHarness.replace)),
 	"nothing, the person's server displaced": {in: displaces, displaced: true},
 	"the run's server edited, the person's displaced": {in: displaces, displaced: true, said: true,
 		edit: func(h settingsHarness, m map[string]any, ours string) { h.server(m, ours)["note"] = "edited" }},
 	"the run's server replaced, the person's displaced": {in: displaces, displaced: true,
 		edit: settingsHarness.replace, stays: settingsHarness.replace},
-	"a switch the run brought set otherwise": both(func(h settingsHarness) bool { return h.brings != nil },
+	"a switch the run brought set otherwise": onEach(both(func(h settingsHarness) bool { return h.brings != nil },
 		func(h settingsHarness, m map[string]any, _ string) {
 			table, name := tableAt(m, h.brings)
 			was, _ := table[name].(bool)
 			table[name] = !was && h.brings[0] == "analytics"
-		}),
-	"text beside the run's": {in: func(h settingsHarness) bool { return h.appends != nil },
+		})),
+	"text beside the run's": {in: func(h settingsHarness) bool { return h.appends != nil }, each: true,
 		edit: func(h settingsHarness, m map[string]any, _ string) {
 			table, name := tableAt(m, h.appends)
 			table[name] = fmt.Sprint(table[name]) + "\n\nAdded."
@@ -260,18 +282,18 @@ var settingsCases = map[string]settingsCase{
 			table, name := tableAt(m, h.appends)
 			table[name] = "Mine.\n\nAdded."
 		}},
-	"text edited inside the run's": {in: func(h settingsHarness) bool { return h.appends != nil }, said: true,
+	"text edited inside the run's": {in: func(h settingsHarness) bool { return h.appends != nil }, each: true, said: true,
 		edit: func(h settingsHarness, m map[string]any, _ string) {
 			table, name := tableAt(m, h.appends)
 			table[name] = strings.Replace(fmt.Sprint(table[name]), "SEAT", "SEAT, edited", 1)
 		}},
-	"a list the run added to": both(func(h settingsHarness) bool { return h.lists != nil },
+	"a list the run added to": onEach(both(func(h settingsHarness) bool { return h.lists != nil },
 		func(h settingsHarness, m map[string]any, _ string) {
 			table, name := tableAt(m, h.lists)
 			list, _ := table[name].([]any)
 			table[name] = append(list, "/srv/added")
-		}),
-	"trust for a path of the run": {edit: func(_ settingsHarness, m map[string]any, _ string) {
+		})),
+	"trust for a path of the run": {each: true, edit: func(_ settingsHarness, m map[string]any, _ string) {
 		m["trustedFolders"] = []any{"RUNHOME/workspace/x"}
 	}},
 	"trust for another path": both(nil, func(_ settingsHarness, m map[string]any, _ string) {
@@ -292,8 +314,8 @@ func (h settingsHarness) remove(tree map[string]any, name string) {
 	delete(all, name)
 }
 
-// apply makes c's change to file as a program does that saves by a rename, and answers the text
-// it left and the name of the run's server in it.
+// apply makes c's change to file as a program does that saves by a rename, or in place where the save
+// is cut short, and answers the text it left and the name of the run's server in it.
 func (h settingsHarness) apply(t *testing.T, c settingsCase, file, runHome string) (left, ours string) {
 	t.Helper()
 	raw := hostFile(t, file)
@@ -308,8 +330,12 @@ func (h settingsHarness) apply(t *testing.T, c settingsCase, file, runHome strin
 			t.Fatal(err)
 		}
 		return "", ""
-	case c.cut:
-		next = raw[:len(raw)-len(raw)/3]
+	case c.left != nil:
+		next = c.left(raw)
+		if err = os.WriteFile(real, []byte(next), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return next, ""
 	case c.edit != nil:
 		tree := h.tree(raw)
 		if tree == nil {
@@ -400,15 +426,16 @@ func killRun(t *testing.T, box sandbox.Sandbox) {
 	}
 }
 
-// WHAT IS CHANGED IN A SETTINGS FILE WHILE A RUN HOLDS IT IS THERE AFTER THE RUN, AND NOTHING OF
-// THE RUN'S IS, for every harness, however the run ends and on whichever side of a kill the change
-// came. Where nobody changed it the person's bytes come back as they were. A server the run brought
-// is one entry: it goes though it was edited, and the end says so; what somebody put in the place of
-// it stays where it displaced the person's own. The harness starts on all the person has there.
+// WHAT IS CHANGED IN A SETTINGS FILE WHILE A RUN HOLDS IT IS THERE AFTER THE RUN, AND NOTHING OF THE
+// RUN'S IS, however the run ends and on whichever side of a kill the change came; unchanged, the
+// person's bytes are back. The run's server goes though it was edited, which is said, and what somebody
+// put in its place stays. A save cut short is nobody's removal of the rest.
+// What the shared script and note helper alone decide is shown on one file in TOML and one in JSON,
+// after a kill on the latter.
 //
-// Mutations, each red: give the held copy back always; take a deleted file for one to be made
-// again; keep the run's edited server; bring the displaced one back over a replacement; keep trust
-// for a path of the run; say nothing.
+// Mutations, each red: give the held copy back always; make a deleted file again; take an empty file,
+// or a number cut short, for the person's; keep the run's edited server, or one under another name;
+// bring the displaced one back over a replacement; keep trust for a path of the run; say nothing.
 func TestAChangeToASettingsFileDuringARunStays(t *testing.T) {
 	// Not parallel itself, for the engine's log, which its cases share.
 	var logs settingsLog
@@ -416,10 +443,18 @@ func TestAChangeToASettingsFileDuringARunStays(t *testing.T) {
 	t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })
 	for name, h := range settingsHarnesses {
 		for title, c := range settingsCases {
-			if c.in != nil && !c.in(h) {
+			if c.in != nil && !c.in(h) || !c.each && name != "codex" && name != "kimi-code" {
 				continue
 			}
-			for _, end := range []string{"ends", "changed, then killed", "killed, then changed"} {
+			ends := []string{"ends", "changed, then killed", "killed, then changed"}
+			switch {
+			case title == "a value changed":
+			case name == "kimi-code":
+				ends = ends[:2]
+			default:
+				ends = ends[:1]
+			}
+			for _, end := range ends {
 				t.Run(name+"/"+title+"/"+end, func(t *testing.T) {
 					t.Parallel()
 					runner, box := h.box(t)
@@ -511,10 +546,11 @@ func (l *settingsLog) of(box sandbox.Sandbox) (lines []string) {
 // EACH OF TWO RUNS ON ONE SETTINGS FILE TAKES OUT ITS OWN ENTRIES ALONE, and what somebody changed
 // there stays: made between the two launches, while both work or between their ends, whichever ends
 // first, and with that one killed. The server of the run that ended first goes with the last one too,
-// which never wrote it.
+// which never wrote it. The order is the shared script's, so one harness has every one of them.
 //
 // Mutations, each red: start the second run from the shared copy; take the file as one's own
-// launch left it for the other's; give the file back while the other run lives.
+// launch left it for the other's; give the file back while the other run lives; keep the copy as it was
+// before the first launch past the second's.
 func TestAChangeToASettingsFileTwoRunsHoldStays(t *testing.T) {
 	t.Parallel()
 	for name, h := range settingsHarnesses {
@@ -526,6 +562,9 @@ func TestAChangeToASettingsFileTwoRunsHoldStays(t *testing.T) {
 			for _, when := range []string{"between the launches", "both at work", "between the ends"} {
 				for _, first := range []int{0, 1} {
 					for _, killed := range []bool{false, true} {
+						if name != "kimi-code" && (title != "a value changed" || when != "both at work" || first != 0) {
+							continue
+						}
 						t.Run(fmt.Sprintf("%s/%s, %s/run %d ends first, killed %t", name, title, when, first+1, killed), func(t *testing.T) {
 							t.Parallel()
 							target := filepath.Join(t.TempDir(), "dotfiles", "settings")

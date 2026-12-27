@@ -50,12 +50,12 @@ type tomlValue struct {
 	lines, commented bool
 }
 
-// tomlScan is a TOML text's statements, in order, and whether it holds a comment.
+// tomlScan is a TOML text's statements, in order, and its comments.
 type tomlScan struct {
 	text       string
 	at         int
 	statements []tomlStatement
-	commented  bool
+	comments   []string
 }
 
 var errTOMLScan = fmt.Errorf("a form this scanner does not read")
@@ -126,11 +126,10 @@ func (s *tomlScan) space() {
 func (s *tomlScan) lineOver() bool {
 	rest := s.text[s.at:]
 	if strings.HasPrefix(rest, "#") {
-		s.commented = true
-		if i := strings.IndexByte(rest, '\n'); i >= 0 {
-			s.at += i + 1
-		} else {
-			s.at = len(s.text)
+		comment, _, ended := strings.Cut(rest, "\n")
+		s.comments = append(s.comments, strings.TrimSpace(comment))
+		if s.at += len(comment); ended {
+			s.at++
 		}
 		return true
 	}
@@ -261,12 +260,18 @@ func (s *tomlScan) value() (tomlValue, error) {
 	return v, errTOMLScan
 }
 
-func tomlCommented(text []byte) bool {
+func tomlComments(text []byte) []string {
 	s, err := scanTOML(text)
-	if err != nil {
-		return bytes.IndexByte(text, '#') >= 0
+	if err == nil {
+		return s.comments
 	}
-	return s.commented || slices.ContainsFunc(s.statements, func(st tomlStatement) bool { return st.value.commented })
+	var all []string
+	for line := range strings.Lines(string(text)) {
+		if i := strings.IndexByte(line, '#'); i >= 0 {
+			all = append(all, strings.TrimSpace(line[i:]))
+		}
+	}
+	return all
 }
 
 // tomlEdit is a TOML text being changed.

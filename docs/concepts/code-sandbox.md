@@ -657,15 +657,18 @@ A runner that writes into a file of the box home (Copilot's `settings.json`, Cod
 
 **A change made to a settings file while a run holds it is kept**, by you or by the run's agent, whether before the run ended or after it was killed. The put-back compares, entry by entry, what the launch wrote with what stands there: what still reads as the launch wrote it was the run's and goes, your own coming back where you had one; what reads otherwise was set by somebody and stays. An entry of yours that is removed stays removed, and a file deleted stays deleted, which is said. The change is edited into your own text, so its comments and layout stay; where it has no place there, the file is written anew without the comments, and that is said. Where nothing changed, your file comes back byte for byte.
 
-Five things don't stay:
+Six things don't stay:
 
-- **A server of the run's that was edited but still has the run's address, command or token**: it goes, or your own of that name comes back.
+- **A server that leads into the run**, under its own name, another or in a profile: one with the address or a token of a server of the run's, or, under that server's name, its whole command line. It goes, or your own of that name comes back. A server that only runs the same program is yours.
 - **The removal of an entry of the run's that stood in place of yours**: yours comes back.
 - **A text the run added its own words to** (Codex's `developer_instructions`, Muse Code's `run.system_prompt_append`), edited inside those words: your own comes back whole. What was written before or after them stays.
 - **Trust for a folder of the run's**, or for one above it.
 - **What the harness saves for the run by itself**: Copilot's `experimental`, Muse Code's approval of the run's plugin.
+- **A comment written during the run**, or a line commented out: only values are taken up. That is said.
 
-The first three are said, naming the file and the entry, never its value: on the run's error stream, or in the engine's log (`executor_home_hold_said`) where the next launch does the put-back. **A file that no longer reads as settings** is given back as it was before the run; what stood there is kept beside it as `<file>.crewlet-kept-<8 hex digits>`, for you alone to read and without what was the run's, or only said where that can't be taken out for sure. So is a file somebody saved as a launch cut short was writing it, and one saved where the path was a link leading nowhere, which is made again. The box's note helper does the comparing: where it is missing or fails, your file comes back as it was before the run, and that is said.
+The first three are said too, naming the file and the entry, never its value: on the run's error stream, or in the engine's log (`executor_home_hold_said`) where the next launch does the put-back. **A file that no longer reads as settings**, or is only the beginning of what the launch wrote, as a save cut short leaves it, is given back as it was before the run; what stood there is kept beside it as `<file>.crewlet-kept-<8 hex digits>`, for you alone to read and without what was the run's, or only said where that can't be taken out for sure. One left empty is given back too, and only said: to have no settings, delete the file, or leave `{}` or a comment in it. So is a file somebody saved as a launch cut short was writing it, and one saved where the path was a link leading nowhere, which is made again. The box's note helper does the comparing: where it is missing or fails, your file comes back as it was before the run, and that is said.
+
+Only the last launch's text is compared, so an editor that still shows the file as an earlier run had it, and saves that, puts the earlier run's entries there as yours. Load the file again before you save it.
 
 **The other home files a run holds are its [skills](#skills-in-a-directory-of-the-homes)**, whose changed text is set aside. In a box with no program for a SHA-256 a skill's edit goes with it, and the put-back says so only where it can tell: the run was killed, and the file changed after its last sign of life (its hold's last touch, below).
 
