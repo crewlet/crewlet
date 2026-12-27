@@ -1471,6 +1471,10 @@ mcp_servers:
   written on a server a box lists is refused at that box's entry. The seat
   still reaches the tools over the bridge, each at its level. A stored revision
   breaking the rule runs, its boxes given no such server, and warns.
+- **A command an agent runs in its box is no server's tool**, so it has no level
+  here. To have a person allow one first, name it in the settings Claude Code
+  reads there
+  ([What the harness itself asks](../concepts/code-sandbox.md#what-the-harness-itself-asks)).
 - **A change of level restarts nothing**, nor does a change to `tool_prefix` or
   `tool_annotations`: the engine files the tools again from the listing it last
   answered, and instances run on. A call Always allow answers is made on the
