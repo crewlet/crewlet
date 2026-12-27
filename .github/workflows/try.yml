@@ -14,15 +14,13 @@ jobs:
       fail-fast: false
       matrix:
         what:
+          - 'say ./internal/engine TestANodeAsks|TestANodeGoesBack|TestANodesSnapshotCosts|TestALogWrittenOnPast|TestANodeWithNothingRead|TestABackupsDatabasePutBack 1'
+          - 'say ./internal/engine TestARestore 1'
+          - 'suite ./internal/statelog'
+          - 'suite ./internal/api ./cmd/crewlet ./internal/assistant/catalog ./internal/store ./internal/gitlet/gitlettest'
+          - 'lint ./internal/engine ./internal/statelog ./internal/api ./cmd/crewlet'
           - 'gates'
-          - 'cases'
-          - 'suite ./internal/statelog ./internal/store ./internal/chatlet/...'
-          - 'lint ./internal/statelog ./internal/chatlet'
-          - 'lint ./internal/engine'
-          - 'pins - v41-row-stays-ended v47-ended-one-limits v73-abandoned-unasked v7-missed-uncut'
-          - 'pins v51-undecided-hides v59-parted-unheeded v62-place-on-the-log-uncounted v63-restored-unasked'
-          - 'brkset v41-row-stays-ended v47-ended-one-limits v51-undecided-hides v59-parted-unheeded v62-place-on-the-log-uncounted v63-restored-unasked v68-followed-unjudged'
-          - 'say ./internal/engine Reanchor|ReplacedDatabase|RestoredStart 1'
+          - 'suite ./internal/engine'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: b11fafafc850726c292be6b75f2af72970f5b99b
+          ref: 960b42a4c1b56c8daa3f1913111972d460540e60
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
