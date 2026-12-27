@@ -97,6 +97,15 @@ func (h *Hosts) Retire(connection string) {
 // Any reports whether the company has a code host.
 func (h *Hosts) Any() bool { return len(h.all()) > 0 }
 
+// Connected are the company's, by the names of their connections.
+func (h *Hosts) Connected() []Host {
+	out := []Host{}
+	for _, s := range h.all() {
+		out = append(out, s.Host())
+	}
+	return out
+}
+
 // all is every one, by the name of its connection.
 func (h *Hosts) all() []Service {
 	h.mu.Lock()

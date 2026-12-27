@@ -205,14 +205,14 @@ func (c *Caller) send(ctx context.Context, o outgoing, prepare func() (*prepared
 // account is who the vendor sees asking: an auth, and the agent it signs for
 // where it signs with an agent's own.
 func (c *Caller) account(as, agent string) string {
-	if c.signsForAgent(as) {
+	if c.SignsForAgent(as) {
 		return as + " " + agent
 	}
 	return as
 }
 
-// signsForAgent reports whether an auth signs with an agent's own.
-func (c *Caller) signsForAgent(as string) bool {
+// SignsForAgent reports whether an auth signs with an agent's own.
+func (c *Caller) SignsForAgent(as string) bool {
 	a := c.auths[as]
 	return a != nil && slices.ContainsFunc(a.Places(), func(place string) bool { return strings.HasPrefix(place, "agent.") })
 }

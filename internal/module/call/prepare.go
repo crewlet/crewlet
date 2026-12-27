@@ -91,7 +91,7 @@ func (c *Caller) Draw(ctx context.Context, r *module.Request, to For) (*Drawn, e
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", c.connection, err)
 	}
-	d := &Drawn{Method: p.method, Address: p.address, As: r.As, Own: c.signsForAgent(r.As),
+	d := &Drawn{Method: p.method, Address: p.address, As: r.As, Own: c.SignsForAgent(r.As),
 		Header: map[string]string{}, Body: string(p.body)}
 	for _, f := range r.Headers {
 		if v := p.header.Get(f.Name); v != "" {

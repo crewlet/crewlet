@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -148,9 +149,9 @@ func upTo(word string) []string {
 
 func hello(t testing.TB) Delivery { return letter(t, "Subject: x", "", "Hello.") }
 
-// TestADelivery says each command, waits for each answer and sends the message as it
-// was given, with nothing changed but the dots.
-func TestADelivery(t *testing.T) {
+// TestNothingIsChangedButTheDots: each command is said, each answer waited for, and the
+// message goes out as it was given, but for a second dot where one begins a line.
+func TestNothingIsChangedButTheDots(t *testing.T) {
 	d := letter(t, "Subject: x", "", ".", "..", ".a", "a.", "", ".")
 	got := respond(t, d, slices.Concat(upTo("DATA"), []string{
 		"S: 354 Go on",
@@ -167,6 +168,19 @@ func TestADelivery(t *testing.T) {
 	script[len(script)-1] = "C: MAIL FROM:<>"
 	if got = respond(t, d, append(script, "S: 550 5.7.1 No bounces", "C: QUIT")...); got.Outcome != Refused {
 		t.Errorf("Deliver gives %+v, want a no", got)
+	}
+}
+
+// TestTheMessageIsReadOnlyOnceItIsWanted: until the other server has said 354, whoever has the
+// message may keep it back.
+func TestTheMessageIsReadOnlyOnceItIsWanted(t *testing.T) {
+	for _, word := range []string{"EHLO", "MAIL", "RCPT", "DATA"} {
+		read := false
+		d := hello(t)
+		d.Message = stopping(func() { read = true })
+		if got := respond(t, d, append(upTo(word), "S: 454 4.7.0 Later", "C: QUIT")...); got.Outcome != Later || read {
+			t.Errorf("behind a no to %s Deliver gives %+v, and the message was read: %v", word, got, read)
+		}
 	}
 }
 
@@ -341,6 +355,37 @@ func TestHELOForAServerWithoutEHLO(t *testing.T) {
 	}
 }
 
+// TestANoFromAServerThatClosesBehindIt, as one does that has us on a list: it is a no with its
+// words, at every step. Without them the caller would try for days and could not say why. Only
+// 500 and 502 to EHLO say no more than that the word is unknown (RFC 5321 section 4.2.4).
+func TestANoFromAServerThatClosesBehindIt(t *testing.T) {
+	for _, at := range []struct {
+		step         Step
+		script       []string
+		last, answer string
+	}{
+		{StepGreeting, nil, "QUIT", "554 5.7.1"},
+		{StepHello, upTo("EHLO"), "HELO crewlet.example", "550 5.7.1"},
+		{StepHello, upTo("EHLO"), "HELO crewlet.example", "501 5.5.2"}, // our name is none
+		{StepMail, upTo("MAIL"), "QUIT", "550 5.7.1"},
+		{StepRcpt, upTo("RCPT"), "QUIT", "550 5.7.1"},
+		{StepData, upTo("DATA"), "QUIT", "550 5.7.1"},
+		{StepMessage, upTo("."), "QUIT", "550 5.7.1"},
+	} {
+		got := respond(t, hello(t), append(at.script, "S: "+at.answer+" See client.example/why", "S: END", "C: "+at.last)...)
+		want := Result{Outcome: Refused, Step: at.step, Enhanced: at.answer[4:], Text: "See client.example/why"}
+		if want.Code, _ = strconv.Atoi(at.answer[:3]); got != want {
+			t.Errorf("Deliver gives %+v behind %q, want %+v", got, at.answer, want)
+		}
+	}
+	for _, unknown := range []string{"500 What", "502 No"} {
+		got := respond(t, hello(t), append(upTo("EHLO"), "S: "+unknown, "S: END", "C: HELO crewlet.example")...)
+		if want := (Result{Outcome: Later, Step: StepHello}); got != want {
+			t.Errorf("Deliver gives %+v behind %q, want %+v", got, unknown, want)
+		}
+	}
+}
+
 // TestAnAnswerHasAnyShape a server may give it, and one that is too much is no answer.
 func TestAnAnswerHasAnyShape(t *testing.T) {
 	long := strings.Repeat("x", 10_000)
@@ -406,7 +451,7 @@ func TestAnAnswerHasAnyShape(t *testing.T) {
 }
 
 // TestAServerThatStopsReading holds a delivery for the time that what it does not take may
-// wait, and no longer. Whether it had the end of the message, nobody knows.
+// wait, and no longer. An end that it did not take was not sent, so nobody has the message.
 func TestAServerThatStopsReading(t *testing.T) {
 	answers := []string{"250 EHLO", "250 MAIL", "250 RCPT", "354 DATA", "", "250 Taken"}
 	for name, test := range map[string]struct {
@@ -416,7 +461,7 @@ func TestAServerThatStopsReading(t *testing.T) {
 	}{
 		"at the first command":      {0, Result{Outcome: Later, Step: StepHello}, 5 * time.Minute},
 		"in the message":            {4, Result{Outcome: Later, Step: StepMessage}, 3 * time.Minute},
-		"at the end of the message": {5, Result{Outcome: Unsure, Step: StepMessage}, 3 * time.Minute},
+		"at the end of the message": {5, Result{Outcome: Later, Step: StepMessage}, 3 * time.Minute},
 		"behind its last answer":    {6, Result{Outcome: Delivered, Step: StepMessage, Code: 250, Text: "Taken"}, 2 * time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -491,6 +536,47 @@ func TestAMessageStopsWithTheContext(t *testing.T) {
 		}
 		if heard := server.heard.Len(); heard > 100*len(line) {
 			t.Errorf("the other server has %d bytes, want none that were read behind the end of the context", heard)
+		}
+	})
+}
+
+// stopsAt is a connection that calls while a word is written to it.
+type stopsAt struct {
+	net.Conn
+	word string
+	call func()
+}
+
+func (s stopsAt) Write(data []byte) (int, error) {
+	if strings.Contains(string(data), s.word) {
+		s.call()
+	}
+	return s.Conn.Write(data)
+}
+
+// TestTheEndIsNotSentBehindTheContext: one that ends while the last piece goes out leaves the
+// message without an end, so that it reached nobody and is not unsure.
+func TestTheEndIsNotSentBehindTheContext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conn, near := net.Pipe()
+		ctx, stop := context.WithCancel(t.Context())
+		done := make(chan Result, 1)
+		go func() {
+			got, err := Deliver(ctx, stopsAt{Conn: near, word: "Hello.", call: stop}, hello(t))
+			if err != nil {
+				t.Errorf("Deliver: %v", err)
+			}
+			done <- got
+		}()
+		d := newDialog(t, conn)
+		d.says("220 hi")
+		for _, answer := range []string{"250 EHLO", "250 MAIL", "250 RCPT", "354 DATA"} {
+			d.hears("")
+			d.says(answer)
+		}
+		said, _ := io.ReadAll(d.in)
+		if got := <-done; got != (Result{Outcome: Later, Step: StepMessage}) || !strings.HasSuffix(string(said), "Hello.\r\n") {
+			t.Errorf("Deliver gives %+v, and the other server has %q; want later, and no end", got, said)
 		}
 	})
 }
@@ -590,9 +676,9 @@ func TestNothingIsSmuggledOutEither(t *testing.T) {
 	}
 }
 
-// TestNoSuchAddress is what makes a caller write there never again, so it takes a code
-// that says so, at a step that is about the recipient.
-func TestNoSuchAddress(t *testing.T) {
+// TestOnlyACodeThatSaysSoMakesAnAddressGone, at a step that is about the recipient, since a
+// caller never writes there again.
+func TestOnlyACodeThatSaysSoMakesAnAddressGone(t *testing.T) {
 	for _, test := range []struct {
 		result Result
 		want   bool

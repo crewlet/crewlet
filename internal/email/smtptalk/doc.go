@@ -13,11 +13,12 @@
 // NOTHING IS "250" BEFORE THE DOOR SAID SO. With its answer to the last byte a server
 // takes the message over (RFC 5321 section 4.2.5), and the other one forgets it. So an
 // [Answer] that is none becomes "try again later", and so does a yes to a message that
-// was not read to its end. The [Door] is told where the client did not hear what it said:
-// the client left while the door thought, the answer could not be sent, or something was
-// wrong with the message and the server said so itself. It is not told where the answer
-// went out and the connection broke behind it, because then nobody knows; a message that
-// comes a second time can be told by its Message-ID.
+// was not read to its end. The [Door] is told where the client seems not to have heard what
+// it said: the client had closed its side, the answer could not be sent, or something was
+// wrong with the message and the server said so itself. It is not told where nobody can
+// know: the answer went out and the connection broke behind it, or the client had sent its
+// next command along with the message (RFC 2920 section 3.1) and left. A message that comes
+// a second time can be told by its Message-ID.
 //
 // # Where a message ends
 //
@@ -39,29 +40,46 @@
 // forbids a server that the whole world writes to. SMTPUTF8 is not offered, since
 // mailtext reads no such address, and neither are CHUNKING, AUTH and EXPN; the answer to
 // VRFY is 252. Nothing is relayed unless the door takes the recipient. Behind STARTTLS
-// nothing counts that was said in the clear, except towards the limits, and a command
-// that came along with it ends the talk.
+// nothing counts that was said in the clear, except towards the limits.
 //
 // A message has one line on top that this server wrote, Received (RFC 5321 section 4.4).
-// Everything under it is the stranger's. Whoever wants to stop a message that goes round
-// in circles counts those lines with mailtext, the one reader of header lines; RFC 5321
-// section 6.3 names 100 as the number.
+// Everything under it is the stranger's, so a message that begins with a space or a tab,
+// which would go on with that line, is refused as one with a bare LF is. Whoever wants to
+// stop a message that goes round in circles counts those lines with mailtext, the one
+// reader of header lines; RFC 5321 section 6.3 names 100 as the number.
+//
+// # Who does not listen
+//
+// Many a web server sends a request to an address that a stranger names, with words of the
+// stranger's in it, and such words can be a whole talk. The message would come from that
+// server, which SPF lets speak for its domains. But whoever has written a talk down waits
+// for nobody. So a talk ends where the client says something before the greeting, or behind
+// EHLO, HELO, STARTTLS or DATA before that has its answer. An honest one does not: Postfix
+// refuses it by itself since 3.9 (smtpd_forbid_unauth_pipelining), and only a server that
+// offers PIPECONNECT, as Exim does, lets a client begin early. It is watched for a moment
+// each time, and what a slow network brings later is not noticed. What comes along with
+// STARTTLS may also have been put there by somebody between the two servers (CVE-2011-0411).
+//
+// A client that waits for the greeting alone, as one of FTP does, says a word of its own
+// first. A first line that is no command of SMTP ends the talk too, as those of HTTP do with
+// Postfix (smtpd_forbidden_commands).
 //
 // # What a stranger may cost
 //
 // Every limit stands in limits.go with its reason. A client over one hears a 421 or a
-// 452, or a 552 where its message is too large. It hears nothing only where nothing can
-// be said, which is in the middle of a handshake, and where it does not take its answers.
-// A server that stops says 421 where it waits for a client, and 451 to a client that
-// waits for the door.
+// 452, or a 552 where its message is too large and a 501 where its name is too long. It
+// hears nothing only where nothing can be said, which is in the middle of a handshake, and
+// where it does not take its answers. A server that stops says 421 where it waits for a
+// client, and 451 to a client that waits for the door.
 //
 // The pace of a message is Postfix's (smtpd_min_data_rate). A client has three minutes to
 // be silent in, spends them by waiting and earns them by sending, so one that stumbles is
 // not cut off, and one that sends a byte a second is after three minutes.
 //
-// A talk that hangs in the middle of a message holds some 24 kB, an encrypted one some 70
-// kB, which has the client's half in it, and a delivery some 40 kB: measured with 200 of
-// each on 27 December 2026 (linux/amd64, Go 1.27.5). What the door keeps comes on top.
+// A talk that hangs in the middle of a message holds some 24 kB, an encrypted one some 65
+// kB, or 120 where the client's TLS hello was the longest that Go takes, and a delivery
+// some 40 kB: measured with 200 of each on 27 December 2026 (linux/amd64, Go 1.27.5). What
+// the door keeps comes on top.
 //
 // # What became of a message
 //
@@ -77,9 +95,12 @@
 //
 // Encryption is taken wherever it is offered. THE CERTIFICATE IS NOT CHECKED, because
 // nothing says what to check it against: the name of a mail server comes from the DNS,
-// where whoever can sit between two servers can often write too. A server that takes back
-// its offer is talked to in the clear. Where the handshake fails the connection is lost
-// with it, and [Result.EncryptionFailed] tells the caller that a new one may do without.
+// where whoever can sit between two servers can often write too. Neither is an old version
+// or cipher refused where the server knows no other, as with Postfix (smtp_tls_protocols),
+// since the message would go in the clear instead (RFC 9325 section 5.2). A server that
+// takes back its offer is talked to in the clear. Where the handshake fails the connection
+// is lost with it, and [Result.EncryptionFailed] tells the caller that a new one may do
+// without.
 //
 // [Greet] says hello and leaves, which shows whether other servers can be reached at all.
 //

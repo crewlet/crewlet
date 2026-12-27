@@ -76,7 +76,8 @@ const (
 	StepEncrypt Step = "encrypt"
 	// StepMail is MAIL FROM. A no here is about us, or about the return address.
 	StepMail Step = "mail"
-	// StepRcpt is RCPT TO. A no here is about the recipient.
+	// StepRcpt is RCPT TO. A no here is about the recipient, or a late one about us:
+	// [Result.NoSuchAddress] tells the two apart.
 	StepRcpt Step = "rcpt"
 	// StepData is DATA. A no here is mostly a late one to an earlier step.
 	StepData Step = "data"
@@ -240,9 +241,12 @@ func (c *client) deliver(ctx context.Context, d Delivery) error {
 	} else if err != nil {
 		return err
 	}
+	if !c.say(".", messageTime) {
+		return nil // the end did not go out whole, so nobody has the message
+	}
 	// From here on the other server may have the message, whatever goes wrong.
 	c.result.Outcome = Unsure
-	if !c.say(".", messageTime) || !c.hear(endTime) {
+	if !c.hear(endTime) {
 		return nil
 	}
 	switch {
@@ -277,26 +281,50 @@ func (c *client) ask(step Step, line string, class int, most time.Duration) bool
 // greet hears the greeting and says hello.
 func (c *client) greet() bool { return c.ask(StepGreeting, "", 2, commandTime) && c.hello() }
 
-// hello says EHLO, and HELO to a server that does not know it (RFC 5321 section 3.2).
+// hello says EHLO, and HELO to a server that says no to it, since an old one has no EHLO
+// (RFC 5321 section 3.2). Where nothing answers that, the no was meant for us, and stands. A
+// 500 and a 502 do not: they say that there is no such command (section 4.2.4), and no more.
 func (c *client) hello() bool {
-	return c.ask(StepHello, "EHLO "+c.name, 2, commandTime) ||
-		c.result.Code/100 == 5 && c.ask(StepHello, "HELO "+c.name, 2, commandTime)
+	if c.ask(StepHello, "EHLO "+c.name, 2, commandTime) {
+		return true
+	}
+	no := c.result
+	if no.Outcome != Refused {
+		return false
+	}
+	taken := c.ask(StepHello, "HELO "+c.name, 2, commandTime)
+	if c.result.Code == 0 && no.Code != 500 && no.Code != 502 {
+		c.result = no
+	}
+	return taken
 }
 
-// encrypt goes on over TLS, or in the clear where the other server takes back its
-// offer. THE CERTIFICATE IS NOT CHECKED: nothing here says which name it should have,
-// and the alternative to a wrong one is no encryption at all (RFC 7435). So it keeps
-// out who listens between the two servers, and not who can change what passes there.
+// insecure is the TLS of a talk that would go on in the clear without it, which is worse
+// than anything here (RFC 7435, RFC 9325 section 5.2). THE CERTIFICATE IS NOT CHECKED, since
+// nothing says which name it should have. And a server that knows no better than an old
+// version or cipher gets that one. So this keeps out who listens between the two servers,
+// and not who can change what passes there.
+func insecure() *tls.Config {
+	config := &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS10}
+	for _, suite := range slices.Concat(tls.CipherSuites(), tls.InsecureCipherSuites()) {
+		config.CipherSuites = append(config.CipherSuites, suite.ID)
+	}
+	return config
+}
+
+// encrypt goes on over TLS ([insecure]), or in the clear where the other server takes back
+// its offer.
 func (c *client) encrypt(ctx context.Context) bool {
 	if c.ask(StepEncrypt, "STARTTLS", 2, commandTime) {
 		c.begin(StepEncrypt)
-		conn := tls.Client(timed{c.wire.raw}, &tls.Config{InsecureSkipVerify: true})
+		conn := tls.Client(timed{c.wire.raw}, insecure())
 		c.wire.readUntil(time.Now().Add(commandTime))
 		c.wire.writeUntil(time.Now().Add(commandTime))
 		if conn.HandshakeContext(ctx) == nil {
 			c.wire.encrypt(conn)
 			c.result.Encrypted = true
-			if c.hello() {
+			// The server offered this in its answer to EHLO, so it knows the word.
+			if c.ask(StepHello, "EHLO "+c.name, 2, commandTime) {
 				return true
 			}
 		}
@@ -339,7 +367,7 @@ func (c *client) send(ctx context.Context, message io.Reader) error {
 			}
 			last = char
 		}
-		if errors.Is(readErr, io.EOF) {
+		if readErr == io.EOF { // itself: an error with one in it is a stream that broke off
 			break
 		}
 		if readErr != nil {

@@ -5,9 +5,11 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
@@ -69,6 +71,25 @@ func TestTheTwoHalves(t *testing.T) {
 				t.Errorf("the envelope is %+v, want what the delivery says", envelope)
 			}
 		})
+	}
+}
+
+// TestAStreamThatBreaksOffIsNoWholeMessage, also where its error has an [io.EOF] in it, as that
+// of a lost connection may: a Read that has come to its end returns io.EOF itself.
+func TestAStreamThatBreaksOffIsNoWholeMessage(t *testing.T) {
+	broke := fmt.Errorf("the connection is lost: %w", io.EOF)
+	client, conn := loopback(t)
+	door := &record{}
+	done := make(chan error, 1)
+	go func() { done <- mx.Serve(t.Context(), conn, here, door) }()
+	delivery := hello(t)
+	delivery.Message = io.MultiReader(strings.NewReader("Subject: x\r\n\r\nhalf\r\n"), iotest.ErrReader(broke))
+	if got, err := Deliver(t.Context(), client, delivery); !errors.Is(err, broke) || got != (Result{}) {
+		t.Errorf("Deliver gives %+v and %v, want nothing and %v", got, err, broke)
+	}
+	<-done
+	if len(door.mails) != 1 || door.mails[0].err == nil {
+		t.Errorf("the other server has %+v, want a message without an end", door.mails)
 	}
 }
 

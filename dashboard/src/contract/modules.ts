@@ -55,6 +55,9 @@ interface ModuleEvent {
 /** Which of a tool's calls an administrator allows first (`asks.Askings`): none, those its program says, or each. */
 type ModuleAsking = "" | "some" | "each";
 
+/** A part of the engine a module answers for (`asks.AllJobs`): `code_host` is the company's code. */
+type ModuleJob = "code_host";
+
 /** One tool an agent gets. */
 interface ModuleTool {
   name: string;
@@ -103,6 +106,8 @@ export interface ModuleAsks {
   accounts: boolean;
   /** What an agent signs in with is ended there once it is turned off or gets another. */
   ends: boolean;
+  /** What the engine takes its word on. */
+  jobs: ModuleJob[];
 }
 
 /** One version of a module, and how the settings name it. */

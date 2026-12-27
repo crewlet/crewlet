@@ -16,10 +16,18 @@ import (
 // gitHub is the company's code host.
 var gitHub = codehost.Host{Connection: "github", Title: "GitHub", Noun: "pull request"}
 
-// ruleCode is the company's GitHub, which reads acme/api whole and refuses
-// acme/locked's checks; any other repository no agent's account covers. off is a
-// company without one, and noAccounts one whose agents have no account there.
+// ruleCode is the company's GitHub, which reads acme/api whole and refuses acme/locked's
+// checks, and all of acme/shut and acme/hidden in words of its own; any other repository no
+// agent's account covers. off is a company without one, and noAccounts one whose agents have
+// no account there.
 type ruleCode struct{ off, noAccounts bool }
+
+func (g ruleCode) Connected() []codehost.Host {
+	if g.off {
+		return nil
+	}
+	return []codehost.Host{gitHub}
+}
 
 func (g ruleCode) Repositories(context.Context) []codehost.Listing {
 	switch {
@@ -46,12 +54,18 @@ func (g ruleCode) Branches(_ context.Context, r codehost.Repository) ([]string, 
 	if r.Path == "acme/api" || r.Path == "acme/locked" {
 		return []string{"main", "release"}, true, nil
 	}
+	if r.Path == "acme/hidden" {
+		return nil, false, &codehost.Forbidden{Said: "There is no such project", Err: errors.New("404")}
+	}
+	if r.Path == "acme/shut" {
+		return nil, false, &codehost.Forbidden{Said: "This account sees no such repository", Remedy: "Give it access there", Err: errors.New("404")}
+	}
 	return nil, false, codehost.ErrUnreached
 }
 
 func (g ruleCode) CheckNames(_ context.Context, r codehost.Repository, _ string) ([]string, error) {
 	if r.Path == "acme/locked" {
-		return nil, &codehost.Forbidden{Remedy: "give one Checks (Read-only)", Err: errors.New("403")}
+		return nil, &codehost.Forbidden{Remedy: "Give one Checks (Read-only)", Err: errors.New("403")}
 	}
 	return []string{"lint", "test"}, nil
 }
@@ -79,8 +93,11 @@ func TestTheRuleFormSaysWhyAListCouldNotBeRead(t *testing.T) {
 		want       string
 	}{
 		{"not covered", "delegated_branches", map[string]any{"repo": "acme/gone"}, "at GitHub: give an agent's account access there"},
+		{"not covered, in groups", "delegated_branches", map[string]any{"repo": "acme/platform/api"}, "No agent could read acme/platform/api's branches at GitHub"},
+		{"without a remedy", "delegated_branches", map[string]any{"repo": "acme/hidden"}, "There is no such project. Give an agent's account access there, or type the name."},
 		{"not the company's", "delegated_branches", map[string]any{"repo": "other/api"}, "not one the company names at its code host"},
-		{"no Checks", "delegated_checks", map[string]any{"repo": "acme/locked", "branch": "main"}, "No agent may read the checks on acme/locked's main at GitHub: give one Checks (Read-only), or type the name."},
+		{"no Checks", "delegated_checks", map[string]any{"repo": "acme/locked", "branch": "main"}, "No agent may read the checks on acme/locked's main at GitHub. Give one Checks (Read-only), or type the name."},
+		{"in the host's words", "delegated_branches", map[string]any{"repo": "acme/shut"}, "No agent may read acme/shut's branches at GitHub: This account sees no such repository. Give it access there, or type the name."},
 	} {
 		body, err := askRuleCode(t, ruleCode{}, tc.what, tc.params)
 		if err != nil {
@@ -123,8 +140,8 @@ func TestAHostThatDoesNotAnswerLeavesTheOthersToPickFrom(t *testing.T) {
 	}
 }
 
-// A REPOSITORY IS OWNER/NAME AND A BRANCH A BRANCH NAME, refused as the
-// parameter it is, before a code host is asked.
+// A REPOSITORY IS OWNER/NAME, or has groups between the two, AND A BRANCH A BRANCH
+// NAME, refused as the parameter it is, before a code host is asked.
 func TestTheRuleFormsQuestionsRefuseBadParameters(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -133,7 +150,8 @@ func TestTheRuleFormsQuestionsRefuseBadParameters(t *testing.T) {
 	}{
 		{"delegated_branches", nil},
 		{"delegated_branches", map[string]any{"repo": "api"}},
-		{"delegated_branches", map[string]any{"repo": "acme/api/main"}},
+		{"delegated_branches", map[string]any{"repo": "acme//api"}},
+		{"delegated_branches", map[string]any{"repo": "acme/api/"}},
 		{"delegated_checks", map[string]any{"repo": "acme/api"}},
 		{"delegated_checks", map[string]any{"repo": "acme/api", "branch": "bad..name"}},
 	} {

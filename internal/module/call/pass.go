@@ -104,7 +104,7 @@ func (c *Caller) Show(ctx context.Context, r Passed) (*Drawn, error) {
 			return nil, err
 		}
 	}
-	d := &Drawn{Method: r.Method, Address: u.String(), As: r.As, Own: c.signsForAgent(r.As), Header: map[string]string{}, Body: legible(r.Body)}
+	d := &Drawn{Method: r.Method, Address: u.String(), As: r.As, Own: c.SignsForAgent(r.As), Header: map[string]string{}, Body: legible(r.Body)}
 	for name := range r.Header {
 		d.Header[name] = r.Header.Get(name)
 	}
@@ -127,7 +127,7 @@ func (c *Caller) judge(ctx context.Context, r Passed) (u *url.URL, given bool, e
 	case a == nil && r.As != module.Nobody:
 		return nil, false, unsent("the request goes out as %q, and may go out as %s", r.As,
 			words.Or(append(slices.Sorted(maps.Keys(c.auths)), module.Nobody)))
-	case r.Agent == "" && c.signsForAgent(r.As):
+	case r.Agent == "" && c.SignsForAgent(r.As):
 		return nil, false, unsent("the request goes out as %q, which signs with an agent's own, and names no agent", r.As)
 	case a != nil && len(a.Form)+len(a.JSON) > 0 && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		return nil, false, unsent("the request goes out as %q, which adds to a body, and a %s has none", r.As, r.Method)
