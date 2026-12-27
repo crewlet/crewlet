@@ -133,22 +133,30 @@ func TestNothingComesAlongWithTheGoAhead(t *testing.T) {
 }
 
 // TestANoBehindTheHandshakeIsNoFailureToEncrypt, and neither is a caller without time: a
-// new connection in the clear would have the same end.
+// new connection in the clear would have the same end, and show the message to everybody on
+// the way. Nothing is asked with HELO, since a server that offers STARTTLS knows EHLO.
 func TestANoBehindTheHandshakeIsNoFailureToEncrypt(t *testing.T) {
-	t.Run("a no", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			d, _, done := encrypting(t, "220 Go ahead")
-			d.hears("EHLO ")
-			d.says("550 5.7.1 No")
-			d.hears("HELO ")
-			d.says("550 5.7.1 No")
-			d.hears("QUIT")
-			_ = d.conn.Close()
-			if got, want := <-done, (Result{Outcome: Refused, Step: StepHello, Code: 550, Enhanced: "5.7.1", Text: "No", Encrypted: true}); got != want {
-				t.Errorf("Deliver gives %+v, want %+v", got, want)
-			}
-		})
-	})
+	for no, want := range map[string]Result{
+		"550 5.7.1 No": {Outcome: Refused, Step: StepHello, Code: 550, Enhanced: "5.7.1", Text: "No", Encrypted: true},
+		"500 What":     {Outcome: Refused, Step: StepHello, Code: 500, Text: "What", Encrypted: true},
+	} {
+		for name, stays := range map[string]bool{no: true, no + ", and the end": false} {
+			t.Run(name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					d, _, done := encrypting(t, "220 Go ahead")
+					d.hears("EHLO ")
+					d.says(no)
+					if stays {
+						d.hears("QUIT")
+					}
+					_ = d.conn.Close()
+					if got := <-done; got != want {
+						t.Errorf("Deliver gives %+v, want %+v", got, want)
+					}
+				})
+			})
+		}
+	}
 	t.Run("no more time", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			d, stop, done := encrypting(t, "220 Go ahead")

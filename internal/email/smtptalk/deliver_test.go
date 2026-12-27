@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -323,6 +324,37 @@ func TestHELOForAServerWithoutEHLO(t *testing.T) {
 		}, rest, []string{"S: 250 OK", "C: QUIT"})...)
 		if got.Outcome != Delivered {
 			t.Errorf("Deliver gives %+v behind %q to EHLO, want it delivered", got, no)
+		}
+	}
+}
+
+// TestANoFromAServerThatClosesBehindIt, as one does that has us on a list: it is a no with its
+// words, at every step. Without them the caller would try for days and could not say why. Only
+// 500 and 502 to EHLO say no more than that the word is unknown (RFC 5321 section 4.2.4).
+func TestANoFromAServerThatClosesBehindIt(t *testing.T) {
+	for _, at := range []struct {
+		step         Step
+		script       []string
+		last, answer string
+	}{
+		{StepGreeting, nil, "QUIT", "554 5.7.1"},
+		{StepHello, upTo("EHLO"), "HELO crewlet.example", "550 5.7.1"},
+		{StepHello, upTo("EHLO"), "HELO crewlet.example", "501 5.5.2"}, // our name is none
+		{StepMail, upTo("MAIL"), "QUIT", "550 5.7.1"},
+		{StepRcpt, upTo("RCPT"), "QUIT", "550 5.7.1"},
+		{StepData, upTo("DATA"), "QUIT", "550 5.7.1"},
+		{StepMessage, upTo("."), "QUIT", "550 5.7.1"},
+	} {
+		got := respond(t, hello(t), append(at.script, "S: "+at.answer+" See client.example/why", "S: END", "C: "+at.last)...)
+		want := Result{Outcome: Refused, Step: at.step, Enhanced: at.answer[4:], Text: "See client.example/why"}
+		if want.Code, _ = strconv.Atoi(at.answer[:3]); got != want {
+			t.Errorf("Deliver gives %+v behind %q, want %+v", got, at.answer, want)
+		}
+	}
+	for _, unknown := range []string{"500 What", "502 No"} {
+		got := respond(t, hello(t), append(upTo("EHLO"), "S: "+unknown, "S: END", "C: HELO crewlet.example")...)
+		if want := (Result{Outcome: Later, Step: StepHello}); got != want {
+			t.Errorf("Deliver gives %+v behind %q, want %+v", got, unknown, want)
 		}
 	}
 }

@@ -219,10 +219,22 @@ func (c *client) ask(step Step, line string, class int, most time.Duration) bool
 	return c.result.Code/100 == class
 }
 
-// hello says EHLO, and HELO to a server that does not know it (RFC 5321 section 3.2).
+// hello says EHLO, and HELO to a server that says no to it, since an old one has no EHLO
+// (RFC 5321 section 3.2). Where nothing answers that, the no was meant for us, and stands. A
+// 500 and a 502 do not: they say that there is no such command (section 4.2.4), and no more.
 func (c *client) hello() bool {
-	return c.ask(StepHello, "EHLO "+c.name, 2, commandTime) ||
-		c.result.Code/100 == 5 && c.ask(StepHello, "HELO "+c.name, 2, commandTime)
+	if c.ask(StepHello, "EHLO "+c.name, 2, commandTime) {
+		return true
+	}
+	no := c.result
+	if no.Outcome != Refused {
+		return false
+	}
+	taken := c.ask(StepHello, "HELO "+c.name, 2, commandTime)
+	if c.result.Code == 0 && no.Code != 500 && no.Code != 502 {
+		c.result = no
+	}
+	return taken
 }
 
 // unverified is the TLS of a talk that would go on in the clear without it. THE
@@ -242,7 +254,8 @@ func (c *client) encrypt(ctx context.Context) bool {
 		if conn.HandshakeContext(ctx) == nil {
 			c.wire.encrypt(conn)
 			c.result.Encrypted = true
-			if c.hello() {
+			// The server offered this in its answer to EHLO, so it knows the word.
+			if c.ask(StepHello, "EHLO "+c.name, 2, commandTime) {
 				return true
 			}
 		}
