@@ -182,6 +182,13 @@ type turn struct {
 	// browser_use_tab is offered again.
 	opening  string
 	declined bool
+	// box is the turn's side of its runs' boxes, nil for a turn that needs none, and own
+	// the calls that its harness made of its own tools there, by their ids, as the steps
+	// that [turn.onProgress] draws of them (box.go). ownTools are those tools' names,
+	// across the turn's segments.
+	box      *turnBox
+	own      map[string]*ownStep
+	ownTools []string
 	// moves is plan_move offered on the turn's first segment ([reachOf]);
 	// the plan's wording names it only as far as the turn's reach, which
 	// narrows once the turn reads outside text itself.
@@ -626,6 +633,7 @@ func (t *turn) onProgress(res toolloop.Result) {
 	for _, r := range commits {
 		t.recordReply(t.ctx, r.id, r.drawn, outside)
 	}
+	t.ownSteps(res)
 }
 
 // replyLocked is the message of round: the round being written, or a new
@@ -1051,6 +1059,8 @@ type parked struct {
 	// use, and Declined that the person said no to a site in this turn.
 	Opening  string `json:"opening,omitempty"`
 	Declined bool   `json:"declined,omitempty"`
+	// OwnTools are the harness's own tools that the loop holds calls of ([ownCut]).
+	OwnTools []string `json:"own_tools,omitempty"`
 }
 
 // parkedTail is how many frames a segment tells after its park record has
@@ -1071,7 +1081,7 @@ func (t *turn) park(ctx context.Context, res *toolloop.Result) error {
 		Planned: t.planned,
 		Browser: t.browser, BrowserCalls: t.browserCalls, DesktopOpen: t.desktopOpen,
 		Origin: t.origin, Opening: t.opening, Declined: t.declined, DesktopUseTab: t.desktopUseTab,
-		DesktopTabs: t.desktopTabs, Tabs: t.tabs}
+		DesktopTabs: t.desktopTabs, Tabs: t.tabs, OwnTools: t.ownTools}
 	if t.anchor != uuid.Nil {
 		keep.Anchor, keep.Anchored = t.anchor.String(), string(t.anchored)
 	}
@@ -1081,6 +1091,10 @@ func (t *turn) park(ctx context.Context, res *toolloop.Result) error {
 	slices.Sort(keep.Apps)
 	t.mu.Unlock()
 	raw, err := json.Marshal(keep)
+	if err == nil && len(raw) > ParkedMaxBytes {
+		keep.Messages = ownCut(keep.Messages, keep.OwnTools)
+		raw, err = json.Marshal(keep)
+	}
 	if err != nil {
 		return fmt.Errorf("encode the parked loop: %w", err)
 	}

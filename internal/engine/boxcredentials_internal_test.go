@@ -232,9 +232,9 @@ func TestAGitHubAppTokenNeverSignsCopilotIn(t *testing.T) {
 	}
 }
 
-// TWO ACCOUNTS AT ONE APP AND ONE VARIABLE for them in the box: said once at the
-// agent, on the account that has not got it, and to nobody who has only one.
-// Mutation: name the account that has it, or say it of every agent.
+// TWO ACCOUNTS AT ONE APP AND ONE VARIABLE for them in the box, or one host for git to
+// sign in to: said once at the agent, on the account that has not got it, and to nobody
+// who has only one. Mutation: name the account that has it, or say it of every agent.
 func TestTwoAccountsForOneBoxSettingAreSaidAtTheAgent(t *testing.T) {
 	t.Parallel()
 	cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed + `integrations:
@@ -247,13 +247,19 @@ roles:
 	if err != nil {
 		t.Fatal(err)
 	}
-	boxed := strings.Replace(moduletest.Desk, "\nauth:\n", "\n  box: {env: {DESK_TOKEN: \"{agent.token}\"}}\nauth:\n", 1)
-	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: boxed}); err != nil {
-		t.Fatal(err)
-	}
-	warnings := BoxCredentialWarnings(cfg)
-	if len(warnings) != 1 || warnings[0].Item != "DESK_TOKEN" ||
-		warnings[0].Path != "roles[0].integrations.desk_eu" {
-		t.Errorf("warnings = %+v, want DESK_TOKEN said once, at the QA's second account", warnings)
+	for box, want := range map[string]struct{ item, says string }{
+		`env: {DESK_TOKEN: "{agent.token}"}`: {"DESK_TOKEN", "both set DESK_TOKEN in the box of qa"},
+		`git: {host: git.example.com, user: x, password: "{agent.token}"}`: {"git.example.com",
+			"both sign git in to git.example.com in the box of qa"},
+	} {
+		boxed := strings.Replace(moduletest.Desk, "\nauth:\n", "\n  box: {"+box+"}\nauth:\n", 1)
+		if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: boxed}); err != nil {
+			t.Fatal(err)
+		}
+		warnings := BoxCredentialWarnings(cfg)
+		if len(warnings) != 1 || warnings[0].Item != want.item || !strings.Contains(warnings[0].Message, want.says) ||
+			warnings[0].Path != "roles[0].integrations.desk_eu" {
+			t.Errorf("warnings = %+v, want %s said once, at the QA's second account", warnings, want.item)
+		}
 	}
 }

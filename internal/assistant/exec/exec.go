@@ -83,8 +83,8 @@ type Request struct {
 	// own read ([MaxResponseBytes]), and [PreviewMaxResponseBytes] for one
 	// the engine decodes and hands on in part: what a write's preview diffs
 	// against, the setup a plan is built from, the directory a name is
-	// resolved in, the fields a read selects. Never more than that, whatever
-	// a caller asks.
+	// resolved in, the fields a read selects, and what the turn's box takes as
+	// a file. Never more than that, whatever a caller asks.
 	ReadLimit int
 	// Spend is what a route that calls a model on the turn's behalf (a web
 	// search) records and charges that call under: the turn's attribution
@@ -192,7 +192,8 @@ const MaxResponseBytes = 64 << 10
 // refused before a card was drawn. A mebibyte holds the largest of those
 // records many times over and still bounds what one preview holds in memory. An
 // integration's setup, which a plan is built from, is read to it as well: at a
-// module it holds a form for every agent.
+// module it holds a form for every agent. So is what goes to a turn's box, where the
+// model searches it with a shell.
 const PreviewMaxResponseBytes = 1 << 20
 
 // Dispatcher sends a request through the API's own handler chain as the

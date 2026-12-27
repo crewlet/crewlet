@@ -170,13 +170,10 @@ func (a at) definition() *Definition {
 		"category": func(v at) { d.Category = oneOf(v, Categories) },
 		"hosts": func(v at) {
 			v.list(maxHosts, func(v at) {
-				h := v.template(maxLabel*4, spot{half: companyHalf, host: true, optional: true})
-				if !h.IsZero() && !isHost(h) {
-					v.fail("must be a host alone, such as api.example.com, or one url setting")
-					return
+				if h := v.host(); !h.IsZero() {
+					d.Hosts = append(d.Hosts, h)
+					v.r.hosts = append(v.r.hosts, v)
 				}
-				d.Hosts = append(d.Hosts, h)
-				v.r.hosts = append(v.r.hosts, v)
 			})
 		},
 		"company": func(v at) { v.object(v.partyKeys(&d.Company, companyHalf)) },
@@ -236,6 +233,16 @@ func isVersion(s string) bool {
 		v, err := strconv.ParseUint(n, 10, 31)
 		return err != nil || strconv.FormatUint(v, 10) != n
 	})
+}
+
+// host is a host as a definition names one, and nothing where it is refused.
+func (a at) host() Template {
+	h := a.template(maxLabel*4, spot{half: companyHalf, host: true, optional: true})
+	if !h.IsZero() && !isHost(h) {
+		a.fail("must be a host alone, such as api.example.com, or one url setting")
+		return Template{}
+	}
+	return h
 }
 
 // isHost reports a host as a definition lists one: labels and dots, with a

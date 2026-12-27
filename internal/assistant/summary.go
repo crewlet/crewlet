@@ -92,7 +92,7 @@ func (s *Service) summarizeConversation(ctx context.Context, t *turn,
 	// names, so the charge and the record count in one day ([seamBudget]).
 	use := auxspend.Use{Stage: types.AuxStageOperator, Purpose: types.AuxAssistantSummary,
 		TurnID: t.id.String(), Budget: seamBudget(meter)}
-	provider, _, err := s.models.Model(ctx, t.person, use)
+	provider, _, err := s.models.Model(ctx, t.person, use, nil)
 	if err != nil {
 		return err
 	}
