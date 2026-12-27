@@ -963,12 +963,13 @@ func TestTheSyncAfterATripLooksForWhatItMade(t *testing.T) {
 		tried   bool   // that the vendor is asked as after a create nobody answered
 		adopted bool   // that the account counts as somebody else's
 		id      string // of the credential that the ledger ends with
+		by      string // and who brought it
 	}{
 		"nothing known, and no trip":         {ask: seataccess.Ask{}, adopted: true},
 		"nothing known":                      {ask: seataccess.Ask{Back: true}, tried: true},
-		"nothing known, and one brought":     {ask: seataccess.Ask{Back: true, Brought: true}, tried: true},
+		"nothing known, and one brought":     {ask: seataccess.Ask{Back: true, Brought: true}, tried: true, by: "ada"},
 		"an account, and nothing brought":    {account: held, had: was, ask: seataccess.Ask{Back: true}, id: "key-1"},
-		"an account, and a credential of it": {account: held, had: was, ask: seataccess.Ask{Back: true, Brought: true}},
+		"an account, and a credential of it": {account: held, had: was, ask: seataccess.Ask{Back: true, Brought: true}, by: "ada"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -996,7 +997,7 @@ func TestTheSyncAfterATripLooksForWhatItMade(t *testing.T) {
 			if rec.Account == nil || rec.Account.Adopted != c.adopted || !rec.Tried.IsZero() {
 				t.Errorf("the ledger has %+v, tried %s", rec.Account, rec.Tried)
 			}
-			if got := rec.Credential; got == nil || got.ID != c.id || c.id == "" && !got.MintedAt.Equal(at) {
+			if got := rec.Credential; got == nil || got.ID != c.id || got.By != c.by || c.id == "" && !got.MintedAt.Equal(at) {
 				t.Errorf("the ledger has the credential %+v", got)
 			}
 		})

@@ -497,6 +497,9 @@ func (s *syncer) adopt(rec *Record, want map[Lane]Desired, have map[Lane]Observe
 				// manifest route, an install landing): minted, not handed in.
 				cred.Source = CredentialMinted
 			}
+			if s.in.Asks[rec.Handle].Brought {
+				cred.By = s.in.By // who is back with it, since the sync after them runs for them
+			}
 			rec.Credential = &cred
 		}
 	}
