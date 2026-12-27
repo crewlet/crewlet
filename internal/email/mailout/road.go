@@ -10,7 +10,6 @@ import (
 	"sync"
 
 	"github.com/crewlet/crewlet/internal/email/mailproof"
-	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/httpx"
 )
@@ -160,8 +159,9 @@ func (r *Road) hosts(ctx context.Context, domain string) ([]string, smtptalk.Res
 	slices.SortStableFunc(records, func(a, b *net.MX) int { return cmp.Compare(a.Pref, b.Pref) })
 	var hosts []string
 	for _, record := range records {
-		// An address in the place of a name is none, and neither is a name inside a network.
-		if host, err := mailtext.ParseDomain(strings.TrimSuffix(record.Host, ".")); err == nil && len(hosts) < maxAddresses {
+		// One label alone is a name inside somebody's network. An underscore is let pass, as
+		// Postfix lets it: a server that has one takes email from everybody else.
+		if host := strings.TrimSuffix(record.Host, "."); strings.Contains(host, ".") && len(hosts) < maxAddresses {
 			hosts = append(hosts, host)
 		}
 	}

@@ -206,6 +206,13 @@ func TestADomainSaysWhereItsEmailGoes(t *testing.T) {
 			},
 			want: gone("5.4.4"),
 		},
+		"its server has an underscore": {
+			change: func(w *internet) {
+				w.zone.records["MX customer.example"] = []string{"10 mx_1.customer.example."}
+				w.zone.records["A mx_1.customer.example"] = []string{second}
+			},
+			want: delivered, dialled: []string{second},
+		},
 		"it names what is no server": {
 			change: func(w *internet) {
 				w.zone.records["MX customer.example"] = []string{"10 localhost.", "20 93.184.216.1.", "30 ."}
