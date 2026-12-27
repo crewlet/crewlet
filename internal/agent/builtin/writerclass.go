@@ -14,6 +14,9 @@ import (
 	"github.com/crewlet/crewlet/internal/atlasdomain"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/inbox"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -111,6 +114,12 @@ var nativeDomains = map[string]nativeDomain{
 		sentence: advisordomain.Sentence,
 		noTool: "the Advisor's own routes and duty write it, and an agent writes nothing to it " +
 			"(a person decides a finding on the Advisor's page or approves Ask Crewlet's request)",
+	},
+	emaildomain.Domain{}.Name(): {
+		class:    emailClass,
+		sentence: emaildomain.Sentence,
+		noTool: "the engine takes, checks and sends the company's emails itself, and says in how an " +
+			"email stands what became of it",
 	},
 	gitlet.Domain{}.Name(): {
 		class:    codeClass,
@@ -230,6 +239,21 @@ func advisorClass(err error) (tools.Refusal, bool) {
 		errors.Is(err, advisordomain.ErrIllegalMove):
 		return tools.RefusalConflict, true
 	case errors.Is(err, advisordomain.ErrInvalid):
+		return tools.RefusalInvalid, true
+	}
+	return "", false
+}
+
+// emailClass is the class of a refusal the email log decided. What becomes of an email is no
+// error but in how it stands (internal/email/book), so there are few: one that is gone, a
+// deletion that names nothing, and a race that was lost every round.
+func emailClass(err error) (tools.Refusal, bool) {
+	switch {
+	case errors.Is(err, email.ErrLost):
+		return tools.RefusalNotFound, true
+	case errors.Is(err, emaildomain.ErrConflict):
+		return tools.RefusalConflict, true
+	case errors.Is(err, emaildomain.ErrInvalid), errors.Is(err, book.ErrNoFilter):
 		return tools.RefusalInvalid, true
 	}
 	return "", false

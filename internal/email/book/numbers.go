@@ -3,6 +3,7 @@ package book
 import (
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -71,8 +72,13 @@ func scopeOf(agent string) string {
 	if agent == "" {
 		return coord.OrgScope
 	}
-	return "agent:" + agent
+	return agentScope + agent
 }
+
+const agentScope = "agent:"
+
+// AgentOf is the agent whose numbers stand at scope, if they are an agent's.
+func AgentOf(scope string) (handle string, is bool) { return strings.CutPrefix(scope, agentScope) }
 
 func domainScope(domain string) string { return "domain:" + domain }
 

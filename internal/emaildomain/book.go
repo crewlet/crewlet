@@ -2,200 +2,224 @@ package emaildomain
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/email"
-	"github.com/crewlet/crewlet/internal/email/book"
-	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/objstore"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// Options are what a [Book] is built from. All of them are needed.
-type Options struct {
-	// Publisher is the log's write authority, and Reader its read authority.
-	Publisher *statelog.Publisher
-	Reader    *statelog.Reader
-	// Moves is what the applier of the same rows tells ([NewApplier]).
-	Moves *Moves
-	Keys  KeySource
-	Files Files
-	// Limits are what one decision is held to, asked for each anew. Their clock is the
-	// log's own ([book.Limits.Now]), so that no server's clock decides what is due.
-	Limits func(ctx context.Context) (book.Limits, error)
+// Rows is the book of all emails without what they say: every decision about them and every
+// answer, made on a data node's rows. [Log] is that over a node's own, and internal/estate
+// asks a data node that has them, from any node.
+type Rows interface {
+	Look(ctx context.Context, a email.Arrival) (email.Standing, error)
+	Take(ctx context.Context, a email.Arrival, file *objstore.Object) (Decided, error)
+	Returned(ctx context.Context, to mailtext.Address) (uuid.UUID, error)
+	Write(ctx context.Context, d email.Draft, file *objstore.Object) (Decided, error)
+	Said(ctx context.Context, id uuid.UUID) (s email.Standing, said bool, err error)
+	Close(ctx context.Context, id uuid.UUID, noMail bool) (Decided, error)
+	Due(ctx context.Context, r email.Ripe) ([]email.Message, error)
+	Claim(ctx context.Context, id uuid.UUID, by string) (Decided, error)
+	Ahead(ctx context.Context, id uuid.UUID, by string) (Decided, error)
+	End(ctx context.Context, id uuid.UUID, by string, o email.Outcome) (Decided, error)
+	File(ctx context.Context, id uuid.UUID) (objstore.Object, error)
+	List(ctx context.Context, f email.Filter) (shown []email.Message, more bool, err error)
+	Used(ctx context.Context) ([]email.Used, error)
+	Delete(ctx context.Context, f email.Filter, goesOn bool) (Decided, error)
 }
 
-// Book is the book of all emails on the log: internal/email/book's decisions, each made on
-// this node's rows and written only if no other came in between. A process has one, since
-// it lets its decisions wait for each other and would race itself with two.
-type Book struct {
-	publisher *statelog.Publisher
-	log       *statelog.Reader
-	moves     *Moves
-	keys      KeySource
-	files     Files
-	limits    func(ctx context.Context) (book.Limits, error)
+var _ Rows = (*Log)(nil)
 
-	// turn is held by the decision that is being made.
-	turn chan struct{}
-}
-
-// NewBook builds the book, refusing one that is missing something by its name.
-func NewBook(o Options) (*Book, error) {
-	for name, missing := range map[string]bool{
-		"the log's write authority": o.Publisher == nil, "the log's read authority": o.Reader == nil,
-		"the applier's moves": o.Moves == nil, "the company's keys": o.Keys == nil,
-		"the files": o.Files == nil, "the limits": o.Limits == nil,
-	} {
-		if missing {
-			return nil, fmt.Errorf("emaildomain: the book needs %s", name)
-		}
-	}
-	return &Book{publisher: o.Publisher, log: o.Reader, moves: o.Moves, keys: o.Keys, files: o.Files,
-		limits: o.Limits, turn: make(chan struct{}, 1)}, nil
-}
-
-// ---- deciding ----------------------------------------------------------- //
-
-// decision is one of internal/email/book's that changes something.
-type decision func(v book.View, l book.Limits) (book.Change, error)
-
-// settle is [Book.decide] for the engine's own calls, made again on rows that hold the
-// whole log where it comes to nothing.
+// Book is the book of all emails, with what they say, on any node.
 //
-// NOBODY ARBITRATES A DECISION THAT WRITES NOTHING. This node's rows may lack the very
-// record it is about, and a delivery whose end finds no claim is made a second time.
-func (b *Book) settle(ctx context.Context, by book.Verb, body *File, make decision) error {
-	wrote, err := b.decide(ctx, by, body, make)
-	if wrote || err != nil && !errors.Is(err, email.ErrLost) {
-		return err
+// WHAT AN EMAIL SAYS NEVER LEAVES THE PROCESS THAT HAS IT, BUT SEALED. The rows may be
+// another node's, so they are asked without a text ([email.Arrival.Unread]), and this node
+// seals and stores the file itself.
+type Book struct {
+	rows  Rows
+	files Files
+	moves *Moves
+}
+
+// NewBook builds the book over rows and files. moves tells of the rows that this node has, and
+// of nothing on one that has none.
+func NewBook(rows Rows, files Files, moves *Moves) (*Book, error) {
+	if rows == nil || files == nil || moves == nil {
+		return nil, errors.New("emaildomain: the book needs its rows, its files and what tells that the rows moved")
 	}
-	if err = b.catchUp(ctx); err != nil {
-		return err
+	return &Book{rows: rows, files: files, moves: moves}, nil
+}
+
+// keep has ask decide about an email, and stores what it says once a decision wants to keep
+// it.
+//
+// THE FILE IS STORED BEFORE THE RECORD THAT NAMES IT, and only then: most calls bring one that
+// nothing is kept of. So the decision is made once without, which writes nothing, and again
+// when the file is safe.
+func (b *Book) keep(ctx context.Context, f File, ask func(file *objstore.Object) (Decided, error)) (email.Standing, error) {
+	d, err := ask(nil)
+	if err != nil || !d.NeedsFile {
+		return d.Standing, err
 	}
-	_, err = b.decide(ctx, by, body, make)
+	object, err := b.files.Keep(ctx, f)
+	if err != nil {
+		return email.Standing{}, fmt.Errorf("emaildomain: store what an email says: %w", err)
+	}
+	d, err = ask(&object)
+	return d.Standing, err
+}
+
+// ---- an email that comes in --------------------------------------------- //
+
+// Look is how an email that is coming stands, before any model is asked. It writes
+// nothing.
+func (b *Book) Look(ctx context.Context, a email.Arrival) (email.Standing, error) {
+	return b.rows.Look(ctx, a.Unread())
+}
+
+// Take decides what becomes of an email that came in. Its original is read once, and only
+// where the email is kept.
+func (b *Book) Take(ctx context.Context, a email.Arrival) (email.Standing, error) {
+	f := File{Body: email.Body{Text: a.Copy}, Size: a.Size}
+	if a.Original != nil {
+		f.Original = &exactly{from: a.Original, left: a.Size}
+	}
+	a = a.Unread()
+	return b.keep(ctx, f, func(file *objstore.Object) (Decided, error) { return b.rows.Take(ctx, a, file) })
+}
+
+// exactly reads an original of a stated size, and fails where it is shorter or longer: what
+// is kept of an email has to be all of it.
+type exactly struct {
+	from io.Reader
+	left int64
+}
+
+// Read is [io.Reader].
+func (e *exactly) Read(p []byte) (int, error) {
+	n, err := e.from.Read(p)
+	switch e.left -= int64(n); {
+	case e.left < 0:
+		return 0, errors.New("emaildomain: the original is longer than its size says")
+	case errors.Is(err, io.EOF) && e.left > 0:
+		return n, fmt.Errorf("emaildomain: the original ends too early: %w", io.ErrUnexpectedEOF)
+	}
+	return n, err
+}
+
+// Returned is the email of ours that has this return address, or [email.ErrNobody].
+func (b *Book) Returned(ctx context.Context, to mailtext.Address) (uuid.UUID, error) {
+	return b.rows.Returned(ctx, to)
+}
+
+// ---- an email that goes out --------------------------------------------- //
+
+// Write decides what becomes of an email an agent wrote.
+func (b *Book) Write(ctx context.Context, d email.Draft) (email.Standing, error) {
+	f := File{Body: d.Body}
+	d = d.Unread()
+	return b.keep(ctx, f, func(file *objstore.Object) (Decided, error) { return b.rows.Write(ctx, d, file) })
+}
+
+// awaitEvery is how often a node that has no rows asks for the word of a check: a check takes
+// three to six seconds, so whoever waits hears it a second later on average.
+const awaitEvery = 2 * time.Second
+
+// Await waits until the check has said its word about an email that goes out, or until ctx
+// ends. An email that is not in the book, or no longer, is an [email.ErrLost].
+//
+// EACH LOOK IS A QUESTION OF ITS OWN, which is answered at once. One that waited on the other
+// node would hold one of the few answers that node gives at a time (internal/estate), for as
+// long as a model thinks.
+func (b *Book) Await(ctx context.Context, id uuid.UUID) (email.Standing, error) {
+	var standing email.Standing
+	if err := b.moves.until(ctx, awaitEvery, func() (said bool, err error) {
+		standing, said, err = b.rows.Said(ctx, id)
+		return said, err
+	}); err != nil {
+		return email.Standing{}, err
+	}
+	return standing, nil
+}
+
+// Close ends the promise to answer an email.
+func (b *Book) Close(ctx context.Context, id uuid.UUID, noMail bool) error {
+	_, err := b.rows.Close(ctx, id, noMail)
 	return err
 }
 
-// decide makes one decision and writes what it changes, body being what its call brought
-// to be kept. wrote is whether it changed anything: that is then on the log, and every node
-// will hold it, unless the error is an [ErrUnsure].
-//
-// THE BODY IS STORED BEFORE THE RECORD THAT NAMES IT, and only once a decision asks for
-// it: most calls bring one that nothing is kept of. So the decision is made once without,
-// which writes nothing, and again when the file is safe.
-func (b *Book) decide(ctx context.Context, by book.Verb, body *File, make decision) (wrote bool, err error) {
-	keys, err := b.keys(ctx)
-	if err != nil {
-		return false, fmt.Errorf("emaildomain: get the company's keys for email: %w", err)
-	}
-	wrote, err = b.write(ctx, by, keys, nil, make)
-	if !errors.Is(err, errNeedsFile) {
-		return wrote, err
-	}
-	if body == nil {
-		return false, fmt.Errorf("emaildomain: %s keeps a body, and its call brings none", by)
-	}
-	object, err := b.files.Keep(ctx, *body)
-	if err != nil {
-		return false, fmt.Errorf("emaildomain: store what an email says: %w", err)
-	}
-	return b.write(ctx, by, keys, &object, make)
+// ---- the loop of a mail server ------------------------------------------ //
+
+// Due is what can be worked now, the longest due first.
+func (b *Book) Due(ctx context.Context, r email.Ripe) ([]email.Message, error) {
+	return b.rows.Due(ctx, r)
 }
 
-// write decides on this node's rows and publishes the change where they were read. Whoever
-// comes second at the broker decides again, on rows that hold the first.
-func (b *Book) write(ctx context.Context, by book.Verb, keys *Keys, file *objstore.Object, make decision) (wrote bool, err error) {
-	select {
-	case b.turn <- struct{}{}:
-		defer func() { <-b.turn }()
-	case <-ctx.Done():
-		return false, ctx.Err()
+// Claim takes the next step of an email for by, which names this one claim and no other.
+func (b *Book) Claim(ctx context.Context, id uuid.UUID, by string) (email.Message, error) {
+	d, err := b.rows.Claim(ctx, id, by)
+	return d.Message, err
+}
+
+// Ahead asks whether the last bytes of a delivery may go. Without a nil error they may not.
+func (b *Book) Ahead(ctx context.Context, id uuid.UUID, by string) error {
+	_, err := b.rows.Ahead(ctx, id, by)
+	return err
+}
+
+// End says how a step ended.
+func (b *Book) End(ctx context.Context, id uuid.UUID, by string, o email.Outcome) error {
+	_, err := b.rows.End(ctx, id, by, o)
+	return err
+}
+
+// ---- reading ------------------------------------------------------------ //
+
+// Body is what an email says. One that has no file is an empty one.
+func (b *Book) Body(ctx context.Context, id uuid.UUID) (email.Body, error) {
+	o, err := b.rows.File(ctx, id)
+	if err != nil || o.Key.IsZero() {
+		return email.Body{}, err
 	}
-	var limits book.Limits
-	if by != book.VerbDelete { // which is held to none ([book.Delete])
-		if limits, err = b.limits(ctx); err != nil {
-			return false, err
+	return b.files.Body(ctx, o)
+}
+
+// Original is an email as it came in. Only its end says that all of it was whole.
+func (b *Book) Original(ctx context.Context, id uuid.UUID) (io.ReadCloser, error) {
+	o, err := b.rows.File(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if o.Key.IsZero() {
+		return nil, fmt.Errorf("%w: email %s has no file", email.ErrLost, id)
+	}
+	return b.files.Original(ctx, o)
+}
+
+// List is the emails that f names, the newest first or the largest, [ListMost] at most, and
+// whether there are more behind the last of them. The next ones begin there
+// ([email.Filter.BeforeID]).
+func (b *Book) List(ctx context.Context, f email.Filter) (shown []email.Message, more bool, err error) {
+	return b.rows.List(ctx, f)
+}
+
+// Used is how much of each limit is used up.
+func (b *Book) Used(ctx context.Context) ([]email.Used, error) { return b.rows.Used(ctx) }
+
+// Delete deletes the emails that f names and says how many went, a record for each
+// [deleteMost] of them. One that fails leaves those before it deleted, and what is left is
+// what the next call finds.
+func (b *Book) Delete(ctx context.Context, f email.Filter) (gone int, err error) {
+	for goesOn := false; ; goesOn = true {
+		d, err := b.rows.Delete(ctx, f, goesOn)
+		if gone += d.Gone; err != nil || !d.More {
+			return gone, err
 		}
 	}
-	// A FRESH ID FOR EACH DECISION. A call that is made again finds its own first one in
-	// the rows, which is what the book's states are for, and not in the ledger.
-	opID := statelog.NewOpID(time.Now(), "email-"+string(by))
-	subject := BookSubject()
-	// besides is what a decision says beside the change it comes to, if any: that the step is
-	// over or somebody else's, or that a body has to be stored first. Neither is an error of
-	// the write, since the publisher counts each of those as a write that failed.
-	var besides error
-	res, err := publish(ctx, b.publisher, statelog.Request{
-		Subject: subject.framework(), Scope: subject.scope(), OpID: opID, Pattern: statelog.PatternArbitrated,
-		Decide: func(tx *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
-			wrote = false
-			if unread := vouched(ctx, tx, opID); unread != nil {
-				return statelog.Decision{}, unread
-			}
-			v := newView(ctx, tx, keys)
-			var decided book.Change
-			if decided, besides = make(v, limits); besides != nil && !errors.Is(besides, email.ErrLost) {
-				return statelog.Decision{}, besides
-			}
-			if len(decided.Files) > 0 && file == nil {
-				besides = errNeedsFile
-				return statelog.Decision{}, nil
-			}
-			change, refused := v.change(decided, file)
-			if refused != nil || change.empty() {
-				return statelog.Decision{}, refused
-			}
-			wrote = true
-			return stamped(stamp, iam.Actor{}, subject, OpChange, opID, change)
-		},
-	})
-	switch {
-	case err != nil:
-		return false, err
-	case res.Outcome == statelog.OutcomeUnknown:
-		return wrote, fmt.Errorf("%w: %s", ErrUnsure, by)
-	}
-	return wrote, besides
-}
-
-// errNeedsFile is a decision that keeps a body nobody has stored yet.
-var errNeedsFile = errors.New("emaildomain: the body has to be stored first")
-
-// vouched refuses a decision on a node that holds a record it can't read. The publisher
-// refuses to write one there, but asks after the decision, and one that comes to nothing
-// would be believed.
-func vouched(ctx context.Context, tx *sql.Tx, opID string) error {
-	held, holds, err := statelog.DeferredIn(ctx, tx, Domain{}, DomainScope())
-	if err != nil || !holds {
-		return err
-	}
-	return &statelog.Unavailable{Reason: statelog.ReasonDeferred, Position: held.Position, OpID: opID,
-		Detail: fmt.Sprintf("this node holds %s, so its rows may lack an email, a count or a deletion", held.Told())}
-}
-
-// stamped encodes one record inside the snapshot's own transaction, by whom it names, if
-// anybody.
-func stamped(stamp statelog.Stamp, by iam.Actor, subject Subject, op OpKind, opID string, payload any) (statelog.Decision, error) {
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return statelog.Decision{}, fmt.Errorf("emaildomain: encode the %s payload: %w", op, err)
-	}
-	encoded, err := Encode(Record{Envelope: Envelope{OpID: opID, Subject: subject, Op: op, Gen: stamp.Gen,
-		Writer: stamp.Writer}, Mutation: body, Actor: by.Name, ActorKind: by.Kind, OperatorID: by.OperatorID})
-	return statelog.Decision{Payload: encoded}, err
-}
-
-// publish appends one write, answering a race that was lost every round as this package's
-// own error.
-func publish(ctx context.Context, publisher *statelog.Publisher, req statelog.Request) (statelog.Result, error) {
-	res, err := publisher.Publish(ctx, req)
-	if errors.Is(err, statelog.ErrConflict) {
-		return res, fmt.Errorf("%w: %w", ErrConflict, err)
-	}
-	return res, err
 }

@@ -19,8 +19,8 @@ import (
 // (coord.SmallValueBytes; TestTheWidestReportFitsItsRecord): at most
 // MaxSources sources, each named in at most MaxSourceNameBytes, and each
 // source's first failure cut to MaxSourceErrorBytes as stored. A build
-// registers six (internal/engine's trashSources, which its reapSource holds
-// to this); sixteen leaves room for ten more, the widest report then 11,406
+// registers eight (internal/engine's trashSources, which its reapSource holds
+// to this); sixteen leaves room for eight more, the widest report then 11,406
 // bytes (every source stopped at MaxPerPass with more due, on a term of its
 // own and its first failure at its bound, every instant to the nanosecond),
 // and a failure's 512 bytes keep a store's error whole in practice.
