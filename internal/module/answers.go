@@ -37,8 +37,9 @@ type Answers struct {
 	// decides.
 	Rules []Rule
 
-	// Says is where an answer holds the vendor's own sentence about it.
-	Says Path
+	// Says is the vendor's own sentence about its answer. A vendor with two
+	// generations of its API writes it in two places.
+	Says Value
 
 	// Waits are the headers in which a busy answer says how long to wait,
 	// beside the standard Retry-After.
@@ -129,7 +130,7 @@ func (a at) answers() Answers {
 		"gone":      rules(Gone),
 		"busy":      rules(Busy),
 		"down":      rules(Down),
-		"says":      func(v at) { out.Says = v.pathInto() },
+		"says":      func(v at) { out.Says = v.value() },
 		"wait":      func(v at) { v.oneOrMore(4, func(v at) { out.Waits = append(out.Waits, v.phrase(maxLabel)) }) },
 	})
 	return out

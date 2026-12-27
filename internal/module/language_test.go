@@ -209,6 +209,24 @@ func TestAnAnswerMeansWhatTheVendorSays(t *testing.T) {
 	}
 }
 
+// TestAVendorsSentenceIsReadWhereverItWroteIt holds a vendor whose API has two
+// generations, each with a place of its own for the sentence, and one that leaves a
+// place there and empty.
+func TestAVendorsSentenceIsReadWhereverItWroteIt(t *testing.T) {
+	says := mustParse(t, tracker(t, "  says: error.message\n", "  says: [\"errors[0].detail\", \"errors[0].title\", \"errors[0]\"]\n")).Answers.Says
+	for body, want := range map[string]string{
+		`{"errors": ["The key is unknown."]}`:                                   "The key is unknown.",
+		`{"errors": [{"title": "Forbidden", "detail": "It may not do that."}]}`: "It may not do that.",
+		`{"errors": [{"title": "Forbidden", "detail": ""}]}`:                    "Forbidden",
+		`{"errors": []}`: "",
+		`{}`:             "",
+	} {
+		if got, ok := says.Read(message(t, body, nil)); got != want || ok != (want != "") {
+			t.Errorf("%s says %q, %t, want %q", body, got, ok, want)
+		}
+	}
+}
+
 // TestABodyKeepsItsValuesTypes holds that a place standing alone sends what it
 // holds, a number as a number, and nothing where there is nothing.
 func TestABodyKeepsItsValuesTypes(t *testing.T) {
