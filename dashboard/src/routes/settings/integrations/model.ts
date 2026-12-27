@@ -572,6 +572,8 @@ export interface DropPlan {
   stuckOn: "vendor" | "settings" | "";
   apps: { handle: string; name: string; url: string }[];
   appPath?: string | undefined;
+  /** Set for a connection to an installed module (`DisconnectDialog`'s `module`). */
+  module?: { address: boolean } | undefined;
 }
 
 /** A finding about one agent, read off its subject. */
@@ -1051,6 +1053,9 @@ export function useIntegrations(): Model {
           url: seat.manage_url as string,
         })),
       appPath: tool.sections.find((s) => s.tool.manage_path)?.tool.manage_path,
+      module: tool.entry.module && {
+        address: tool.sections.some((s) => !!s.tool.public_url),
+      },
     }),
     [rows],
   );

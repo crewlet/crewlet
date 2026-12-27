@@ -456,6 +456,7 @@ export function useDisconnect(model: Model | null) {
       stuckOn={dropping.stuckOn || undefined}
       apps={dropping.apps}
       appPath={dropping.appPath}
+      module={dropping.module}
       avatarOf={model.avatarOf}
       onClose={() => setDropping(null)}
       onDone={() => model.watch()}
