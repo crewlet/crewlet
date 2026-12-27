@@ -15,8 +15,6 @@ jobs:
       matrix:
         what:
           - 'say ./internal/chatlet TestAReanchorWhoseRecordIsBack|TestWhatAnUndecided|TestAReanchorThatWasCutOff|TestWhatIsBackUnderAGivenUp 1'
-          - 'brkset v58-looks-down-to-nothing'
-          - 'suite ./internal/commentgate ./internal/docsgate'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 861a27a53acfedd4f1bdb0ccaaec9ed4ee648f7f
+          ref: 90861198706a91c09ec8444a053ae07a3f81cc8a
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

@@ -6,8 +6,8 @@ model() { go test -c -vet=off -o /tmp/ch.test ./internal/chatlet || exit 4; }
 run() { (cd internal/chatlet && /tmp/ch.test -test.count=1 -test.v -test.timeout "${2:-5m}" -test.run "$1") > /tmp/m.log 2>&1; local rc=$?; died; return $rc; }
 # Every job says it where the binary ended itself: it names no failed case then, and its counts are cut short.
 died() { grep -aqE '^(panic: |fatal error: |SIG|unexpected fault)|test timed out' /tmp/m.log && echo "@@ THE BINARY DIED: $(grep -aE -m1 '^(panic: |fatal error: |SIG|unexpected fault)' /tmp/m.log | cut -c1-200)"; true; }
-# tails is the last lines of each failed case's own words, which a history's are at the end of.
-tails() { awk '/^ *(=== |--- )/{if(hit)for(i=(n>7?n-7:0);i<n;i++)print substr(a[i],1,900); hit=0;n=0;print substr($0,1,160);next} {a[n++]=$0} /_test\.go:[0-9]+:/{hit=1}' "$1" | awk '/^ *(=== |--- )/{h=$0;next} {if(h!=""){print "@@ " h;h=""} print}' | head -"${2:-120}"; }
+# tails is the last lines of each failed case's history, without the engine's own log beside it.
+tails() { grep -aE '^    ( {4})?[a-z_]+_test\.go:[0-9]+:|^      |^ *=== NAME' "$1" | awk '/_test\.go:[0-9]+:/{f();n=0;h=$0;next} /=== NAME/{next} {a[n++]=$0} function f(){if(h=="")return;print "@@ " h;for(i=(n>11?n-11:0);i<n;i++)print substr(a[i],1,700)} END{f()}' | head -"${2:-150}"; }
 clean() { grep -vE '^20|^=== |^--- |^\s+--- |^(PASS|FAIL|ok)' /tmp/m.log | sed 's/^ *//; s/CREWLET_CHAT_LOG@\?//g; s/afterReanchor=false//' | cut -c1-420; }
 case $kind in
 stress) # REGEX COUNT TOGETHER [no: main's test] [how long an eviction waits]: the engine's test on one processor's time
