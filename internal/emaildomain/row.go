@@ -87,8 +87,9 @@ type Row struct {
 	// envelope under the company's key for email.
 	Sealed string `json:"sealed,omitempty"`
 
-	// Size is how much room the email takes by the book's reckoning, and the others its
-	// file as the object store has it, none of it for an email without a file.
+	// Size is how much room the email takes by the book's reckoning, its part of a file that
+	// several rows have, and the others are the file as the object store has it. An email
+	// without a file has none of them.
 	Size       int64  `json:"size,omitempty"`
 	Object     string `json:"object,omitempty"`
 	ObjectHash string `json:"object_hash,omitempty"`

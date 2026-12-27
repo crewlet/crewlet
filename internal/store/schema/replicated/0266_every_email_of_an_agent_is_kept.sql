@@ -83,7 +83,8 @@ CREATE TABLE email_messages (
     -- The signs a refusal ended in, in the clear: its writer has them.
     ref         TEXT    NOT NULL,
     sealed      TEXT    NOT NULL,
-    -- How much room it takes by the book's reckoning.
+    -- How much room it takes by the book's reckoning: its part of its file, which the rows
+    -- of one email to several agents have between them.
     size        INTEGER NOT NULL,
     -- Its file in the object store, sealed too, and NULL without one: `object_hash` and
     -- `object_size` describe the sealed bytes, which every read is checked against. The
