@@ -459,6 +459,111 @@ func TestAProgramTakesAnAccountAway(t *testing.T) {
 	}
 }
 
+// WHAT THE VENDOR GIVES OUT ONCE STAYS WHILE THE AGENT IS OFF, since nobody could have it again:
+// no step forgets it, and turning the agent on needs nothing new. It goes with the account,
+// whoever deletes that, and once the program says that it is dead.
+func TestWhatIsGivenOutOnceOutlivesOff(t *testing.T) {
+	t.Parallel()
+	turnedOff := func(t *testing.T) *works {
+		t.Helper()
+		w := newWorks(t)
+		w.definition = strings.Replace(moduletest.Robots, "secret: true, by: program}", "secret: true, by: program, once: true}", 1)
+		w.sync(robotAda)
+		w.sync(robotAdaOff)
+		w.did("ada", "ok", "ada disable 1/1")
+		return w
+	}
+	held := func(w *works) string { token, _ := w.sealed.Held(robotToken); return token }
+
+	w := turnedOff(t)
+	w.sync(robotAdaOff)
+	w.did("ada", "ok")
+	rec, _ := w.ledger.Record("desk", "ada")
+	if held(w) != "secret-of-tok-2" || rec.Credential == nil || rec.Credential.ID != "tok-2" || w.robots[0].On {
+		t.Errorf("off, it has %q and %+v, and the vendor has %+v", held(w), rec.Credential, w.robots[0])
+	}
+	w.sync(robotAda)
+	w.did("ada", "ok", "ada enable 1/1")
+	if held(w) != "secret-of-tok-2" || !w.robots[0].On {
+		t.Errorf("turned on again it has %q, and the vendor %+v", held(w), w.robots[0])
+	}
+
+	for name, ends := range map[string]func(w *works){
+		"a person deletes the account": func(w *works) {
+			in := w.input(w.company(robotAdaOff))
+			in.Asks = map[string]seataccess.Ask{"ada": {Remove: true}}
+			w.run(in)
+			w.did("ada", "never", "ada remove 1/1")
+		},
+		"the account is gone": func(w *works) {
+			w.robots = nil
+			w.sync(robotAdaOff)
+			w.did("ada", "ok")
+		},
+		"the program says it is dead": func(w *works) {
+			w.sync(robotAda)
+			good := w.program["change"]
+			w.program["change"] = func(ctx context.Context, q asktest.Question) (any, error) {
+				answer, err := good(ctx, q)
+				if said, ok := answer.(*ask.ChangeAnswer); ok {
+					said.Dead = []string{"token"}
+				}
+				return answer, err
+			}
+			w.sync(robotAdaOff)
+			w.did("ada", "ok", "ada disable 1/1")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := turnedOff(t)
+			ends(w)
+			if rec, _ := w.ledger.Record("desk", "ada"); held(w) != "" || rec.Credential != nil {
+				t.Errorf("it still has %q, and the ledger %+v", held(w), rec.Credential)
+			}
+		})
+	}
+}
+
+// BESIDE ONE THAT CAN BE BROUGHT AGAIN, a revoke deletes that one alone, and once: it is what
+// the agent signs in with, wherever the file has it, and what turning the agent on brings. Both
+// go with the account.
+func TestARevokeDeletesWhatCanBeBroughtAgain(t *testing.T) {
+	t.Parallel()
+	const app = "MODULE_DESK__APP__ADA"
+	w := newWorks(t)
+	w.definition = strings.Replace(moduletest.Robots, "    token:", "    app: {label: App secret, secret: true, by: program, once: true}\n    token:", 1)
+	if err := w.sealed.Record(t.Context(), app, "given-out-once"); err != nil { // as a trip brings it
+		t.Fatal(err)
+	}
+	holds := func(token string) {
+		t.Helper()
+		kept, _ := w.sealed.Held(app)
+		got, _ := w.sealed.Held(robotToken)
+		rec, _ := w.ledger.Record("desk", "ada")
+		if kept != "given-out-once" || got != token || (rec.Credential != nil) != (token != "") ||
+			rec.Credential != nil && rec.Credential.Variable != robotToken {
+			t.Errorf("it has %q and %q, and the ledger %+v, want the token %q", kept, got, rec.Credential, token)
+		}
+	}
+	w.sync(robotAda)
+	holds("secret-of-tok-2")
+	w.sync(robotAdaOff)
+	w.did("ada", "ok", "ada disable 1/1", "ada revoke 1/1")
+	holds("")
+	w.sync(robotAdaOff)
+	w.did("ada", "ok")
+	w.sync(robotAda)
+	w.did("ada", "ok", "ada enable 1/1")
+	holds("secret-of-tok-3")
+	in := w.input(w.company(robotAdaOff))
+	in.Asks = map[string]seataccess.Ask{"ada": {Remove: true}}
+	w.run(in)
+	if kept, held := w.sealed.Held(app); held {
+		t.Errorf("without an account it still has %q", kept)
+	}
+}
+
 // A CREATE NOBODY ANSWERED IS LOOKED FOR, never made twice: by its mark, and for an
 // agent that is off by then as well.
 func TestAnAccountOfACreateWithoutAnAnswerIsFound(t *testing.T) {

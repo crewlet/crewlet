@@ -72,8 +72,11 @@ func (v vendor) forAgents() *module.Party {
 
 // sealedFields is each value kept sealed for an agent, with one it cannot do
 // without first: what its program makes, or what a person has to fill in.
+//
+// THE FIRST IS THE AGENT'S CREDENTIAL to the sync, which has the program revoke it for as
+// long as it is there. So one that a revoke deletes stands before any that is given out once.
 func (v vendor) sealedFields() []string {
-	var made, first, rest []string
+	var made, once, first, rest []string
 	for _, s := range v.forAgents().Settings {
 		switch {
 		case s.Kind != module.SettingSecret:
@@ -86,13 +89,15 @@ func (v vendor) sealedFields() []string {
 	for _, keep := range v.forAgents().Keeps {
 		switch {
 		case keep.Issued != nil:
-		case keep.Secret && keep.By == module.ByProgram:
+		case keep.Revocable():
 			made = append(made, keep.Name)
+		case keep.Brought():
+			once = append(once, keep.Name)
 		default:
 			rest = append(rest, keep.Name)
 		}
 	}
-	return slices.Concat(made, first, rest)
+	return slices.Concat(made, once, first, rest)
 }
 
 // allSealed is [vendor.sealedFields] and, last, what waits for the vendor to end it, which

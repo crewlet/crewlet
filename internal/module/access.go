@@ -542,7 +542,7 @@ func (r *reader) settleAccess(agent *Agent) {
 	r.settlePermissions(acc)
 	for change, there := range map[string]bool{
 		"level": len(acc.Levels) > 0 || acc.Listed, "scope": acc.Scope != nil, "grants": acc.Grants != nil, "rotate": acc.Rotates && agent.Brings(),
-		"mint": agent.Brings(), "revoke": agent.Brings(), "retire": agent.Brings(),
+		"mint": agent.Brings(), "revoke": agent.Revocable(), "retire": agent.Brings(),
 	} {
 		if _, said := acc.Changes[change]; said && !there {
 			r.access.fail("has a sentence for the change %q, which an agent of this module never has", change)
@@ -551,6 +551,7 @@ func (r *reader) settleAccess(agent *Agent) {
 }
 
 // Brings reports whether the program brings an agent a secret of its own.
-func (g *Agent) Brings() bool {
-	return slices.ContainsFunc(g.Keeps, func(k Keep) bool { return k.Secret && k.By == ByProgram })
-}
+func (g *Agent) Brings() bool { return slices.ContainsFunc(g.Keeps, Keep.Brought) }
+
+// Revocable reports whether an agent that is turned off has one to lose.
+func (g *Agent) Revocable() bool { return slices.ContainsFunc(g.Keeps, Keep.Revocable) }

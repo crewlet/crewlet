@@ -43,8 +43,10 @@ func (v vendor) changes(op seataccess.Op) bool {
 	switch op {
 	case seataccess.OpLevel:
 		return v.hasLevels()
-	case seataccess.OpMint, seataccess.OpRevoke, seataccess.OpRetire:
+	case seataccess.OpMint, seataccess.OpRetire:
 		return v.Module.Agent.Brings()
+	case seataccess.OpRevoke:
+		return v.Module.Agent.Revocable()
 	case seataccess.OpRotate:
 		return v.Module.Agent.Brings() && v.Module.Agent.Access.Rotates
 	}
@@ -629,7 +631,7 @@ func (s *session) change(ctx context.Context, in seataccess.ApplyInput) (seatacc
 	for _, k := range s.forAgents().Keeps {
 		// A NEW VALUE STANDS WHERE THE DEAD ONE STOOD, so only what was not made
 		// anew is cleared.
-		dead := slices.Contains(answer.Dead, k.Name) || last && op == seataccess.OpRevoke && k.Secret
+		dead := slices.Contains(answer.Dead, k.Name) || last && op == seataccess.OpRevoke && k.Revocable()
 		if k.By == module.ByProgram && dead && !kept[k.Name] {
 			res.Revoked = append(res.Revoked, k.Name)
 		}

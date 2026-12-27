@@ -158,6 +158,57 @@ func TestWhatAProgramDoesForAgentsHoldsTogether(t *testing.T) {
 	}
 }
 
+// WHAT THE VENDOR GIVES OUT ONCE IS AN AGENT'S SECRET THAT THE PROGRAM BRINGS: anything else can
+// be had again. An agent with nothing but that loses none of it as it is turned off, so the file
+// has no revoke to word.
+func TestWhatIsGivenOutOnceIsTheProgramsToBring(t *testing.T) {
+	t.Parallel()
+	const (
+		token   = "    token: {label: Token, secret: true, by: program}\n"
+		once    = "    token: {label: Token, secret: true, by: program, once: true}\n"
+		session = "    session: {label: Session, secret: true, by: program}\n"
+		changes = "    changes:\n"
+		revoke  = changes + "      revoke: [\"Delete the session of {account}\"]\n"
+		wrong   = "is given out once, which only a secret that the program brings can be"
+	)
+	robots := func(pairs ...string) []byte {
+		t.Helper()
+		for pair := range slices.Chunk(pairs, 2) {
+			if strings.Count(moduletest.Robots, pair[0]) != 1 {
+				t.Fatalf("the definition does not have this once:\n%s", pair[0])
+			}
+		}
+		return []byte(strings.NewReplacer(pairs...).Replace(moduletest.Robots))
+	}
+	for name, c := range map[string]struct {
+		file      []byte
+		revocable bool
+	}{
+		"alone":                         {robots(token, once), false},
+		"beside one it can bring again": {robots(token, once+session, changes, revoke), true},
+		"not given out once":            {robots(token, strings.Replace(once, "once: true", "once: false", 1), changes, revoke), true},
+	} {
+		d, err := module.Parse(c.file)
+		if err != nil || !d.Agent.Brings() || d.Agent.Revocable() != c.revocable {
+			t.Errorf("%s: a revoke has something to delete: want %t of %+v, %v", name, c.revocable, d, err)
+		}
+	}
+	for name, c := range map[string]struct {
+		file []byte
+		want string
+	}{
+		"one that is no secret":        {robots(token, strings.Replace(once, "secret: true, ", "", 1)), wrong},
+		"one that the engine makes":    {robots(token, strings.Replace(once, "by: program", "make: token", 1)), wrong},
+		"one of the company's":         {robots("  check: {by: program}\n", "  check: {by: program}\n  keeps: {hook: {label: Hook, secret: true, by: program, once: true}}\n"), "once"},
+		"a sentence for what never is": {robots(token, once, changes, revoke), `the change "revoke", which an agent of this module never has`},
+	} {
+		_, err := module.Parse(c.file)
+		if _, invalid := errors.AsType[*module.Invalid](err); !invalid || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: refused with %v, want %q", name, err, c.want)
+		}
+	}
+}
+
 // SEVERAL AGENTS MAY SHARE AN ACCOUNT, whoever looks at it, unless an event has to name one
 // of them by it.
 func TestWhenAgentsMayShareAnAccount(t *testing.T) {
