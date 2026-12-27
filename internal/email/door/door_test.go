@@ -735,15 +735,17 @@ func TestNoWordOfAnEmailReachesTheLog(t *testing.T) {
 		}
 	}
 
-	lines.Reset()
-	w := newWorld(t)
-	w.keep = silence
-	d := w.door()
-	for range 5 {
-		brings(d, letterTo("maya"))
-	}
-	if n := strings.Count(lines.String(), "\n"); n != 1 {
-		t.Errorf("one failure, five emails and %d lines:\n%s", n, lines.String())
+	for _, trouble := range []func(context.Context) error{silence, func(context.Context) error { panic(theirs) }} {
+		lines.Reset()
+		w := newWorld(t)
+		w.keep = trouble
+		d := w.door()
+		for range 5 {
+			brings(d, letterTo("maya"))
+		}
+		if n := strings.Count(lines.String(), "\n"); n != 1 {
+			t.Errorf("one failure, five emails and %d lines:\n%s", n, lines.String())
+		}
 	}
 
 	lines.Reset()

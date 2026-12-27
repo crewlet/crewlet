@@ -350,7 +350,7 @@ func (d *Door) ask(ctx context.Context, a email.Arrival, place *place) (email.Wo
 // check gets the word about an email for all who wait for it. It is what puts it into the
 // book where nobody waits any more, and where there is none: the book counts how often.
 func (d *Door) check(ctx context.Context, print [32]byte, k *check, a email.Arrival) {
-	defer func() { reportPanic(panics.RecoveredBeforeAuthentication(panics.ScopeEmail, recover())) }()
+	defer func() { d.reportPanic(panics.RecoveredBeforeAuthentication(panics.ScopeEmail, recover())) }()
 	a.Word, a.Looks = d.look(ctx, a.Case)
 	left := d.checks.end(print, k, a.Word, a.Looks)
 	if a.Word != "" && !left || ctx.Err() != nil { // one that Close ended says nothing of the models
@@ -365,7 +365,7 @@ func (d *Door) check(ctx context.Context, print [32]byte, k *check, a email.Arri
 func (d *Door) look(ctx context.Context, c email.Case) (word email.Word, looks []email.Look) {
 	defer func() {
 		if p := panics.RecoveredBeforeAuthentication(panics.ScopeEmail, recover()); p != nil {
-			reportPanic(p)
+			d.reportPanic(p)
 			word, looks = "", nil
 		}
 	}()

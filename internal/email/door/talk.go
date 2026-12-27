@@ -50,16 +50,17 @@ func (t *Talk) contain(said *smtptalk.Answer) {
 	if p == nil {
 		return
 	}
-	reportPanic(p)
+	t.door.reportPanic(p)
 	*said = verdict{Outcome: LaterFault}.answer(t.contact)
 	defer func() { _ = recover() }() // for the count may be what has the fault
 	t.door.asks.Count(LaterFault)
 }
 
 // reportPanic logs a panic, if there was one, by where it happened. Its value stays out of
-// the line, since it can hold what a stranger wrote.
-func reportPanic(p *panics.Panic) {
-	if p == nil {
+// the line, since it can hold what a stranger wrote, and he may also bring it about as often as
+// he likes, so there is one line a minute for each function.
+func (d *Door) reportPanic(p *panics.Panic) {
+	if p == nil || d.lines.Take("panic "+p.Function(), "", 1) != nil {
 		return
 	}
 	log.Error("email_door_panicked", "kind", string(p.Kind), "function", p.Function(), "stack", p.Stack)
