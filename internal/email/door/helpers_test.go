@@ -60,7 +60,9 @@ type world struct {
 	proof  mailproof.Result
 	prove  func(context.Context) error
 	person email.Party // who the writer is, where he is one of the company's
-	writer func(context.Context) error
+	// returned is the email of the company's that r1@agents.example.com is the return address of.
+	returned uuid.UUID
+	writer   func(context.Context) error
 	// mistaken is a company that takes a name of its own for its own at any domain, and
 	// short a mail server that keeps a message without its end.
 	mistaken, short bool
@@ -89,7 +91,7 @@ type world struct {
 // newWorld is one with an email to maya in it that nothing is wrong with.
 func newWorld(t *testing.T) *world {
 	return &world{
-		t: t, book: books(200),
+		t: t, book: books(200), returned: returned,
 		proof: mailproof.Result{
 			Writer: address("tom@customer.example"), Name: "Tom", Proven: mailproof.Yes, Domain: "customer.example", Both: mailproof.Yes,
 			SPF: mailproof.Proof{Domain: "customer.example", Verdict: mailproof.VerdictPass, Aligned: mailproof.Yes},
@@ -159,7 +161,7 @@ func (w *world) Target(ctx context.Context, to mailtext.Address) (email.Target, 
 	case "postmaster", "abuse":
 		return email.Target{Agent: "maya", Postmaster: true}, err
 	case "r1":
-		return email.Target{Returned: returned}, err
+		return email.Target{Returned: w.returned}, err
 	case "empty": // which a company never says, and an error of ours could
 		return email.Target{}, err
 	}

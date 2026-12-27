@@ -38,7 +38,9 @@ func TestAnEmailThatIsFineIsTaken(t *testing.T) {
 		kept = string(text)
 		return email.Standing{State: email.StateAccepted}, err
 	}
-	w.hears(brings(w.door(), letterTo("ben", "maya")), Accepted)
+	v := letterTo("ben", "maya")
+	v.client = netip.AddrFrom16(tom.As16()) // as a listener for both kinds of address names it
+	w.hears(brings(w.door(), v), Accepted)
 	got := w.taken()
 	if len(got) != 1 {
 		t.Fatalf("the book was told %d times", len(got))
@@ -184,7 +186,7 @@ func TestThreeStoppedEmailsShutTheirWriterOut(t *testing.T) {
 
 // TestNoErrorLeadsToAccepted has each question of an honest email fail in turn, with its
 // good answer beside the error. The sender hears "later" each time: the email is neither
-// taken nor turned away for something that nobody could tell.
+// taken nor turned away for something that nobody could tell. The next time it gets in.
 func TestNoErrorLeadsToAccepted(t *testing.T) {
 	t.Parallel()
 	honest := newWorld(t)
@@ -197,14 +199,19 @@ func TestNoErrorLeadsToAccepted(t *testing.T) {
 	}
 	for i, question := range want {
 		w := newWorld(t)
-		w.at, w.trouble = i+1, func(context.Context) error { return errSilent }
-		if said := brings(w.door(), letterTo("maya")); said.Code < 400 || said.Code >= 500 {
+		w.at, w.trouble = i+1, silence
+		d := w.door()
+		if said := brings(d, letterTo("maya")); said.Code < 400 || said.Code >= 500 {
 			t.Errorf("without an answer to question %d, %s, the client hears %d %s", i+1, question, said.Code, said.Text)
+		}
+		if said := brings(d, letterTo("maya")); said.Code != yes {
+			t.Errorf("after no answer to question %d, %s, the client hears %d %s", i+1, question, said.Code, said.Text)
 		}
 	}
 }
 
-// TestCantTellIsLater holds the answers that are none, and are no error either.
+// TestCantTellIsLater holds the answers that are none, and are no error either. None of them
+// is kept as a no: once everybody can tell, the email gets in.
 func TestCantTellIsLater(t *testing.T) {
 	t.Parallel()
 	for what, none := range map[string]func(*world){
@@ -238,6 +245,11 @@ func TestCantTellIsLater(t *testing.T) {
 		none(w)
 		if said := brings(w.door(), letterTo("maya")); said.Code < 400 || said.Code >= 500 {
 			t.Errorf("%s: the client hears %d %s", what, said.Code, said.Text)
+		}
+		again := newWorld(t)
+		again.book = w.book
+		if said := brings(again.door(), letterTo("maya")); said.Code != yes {
+			t.Errorf("after %s the client hears %d %s", what, said.Code, said.Text)
 		}
 	}
 }
@@ -282,18 +294,24 @@ func TestNoTextIsTakenWithoutRoomOrACheck(t *testing.T) {
 }
 
 // TestABudgetIsAskedBeforeTheText: behind the last email of the day the next one is not let
-// in, whoever may write it.
+// in, whoever may write it. But where only the strangers' half is used up it is, since
+// nobody can say yet that a stranger wrote it.
 func TestABudgetIsAskedBeforeTheText(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	w.book = books(1)
-	d := w.door()
-	w.hears(brings(d, letterTo("maya")), Accepted)
-	w.hears(brings(d, letterTo("ben")), LaterRoom)
-	if n := w.times("keep"); n != 1 {
-		t.Errorf("%d texts were taken", n)
-	}
-	w.hears(brings(d, letterTo("r1")), Automatic) // which no budget counts
+	synctest.Test(t, func(t *testing.T) { // in which it is never nearly midnight
+		w := newWorld(t)
+		w.book = books(2)
+		d := w.door()
+		w.hears(brings(d, letterTo("maya")), Accepted)
+		w.message.Text += " And plan C?"
+		w.hears(brings(d, letterTo("maya")), LaterRoom)
+		w.person = email.Party{Who: email.WhoPerson, Address: w.proof.Writer, Seat: "tom"}
+		w.hears(brings(d, letterTo("maya")), Accepted)
+		w.hears(brings(d, letterTo("ben")), LaterRoom)
+		if n := w.times("keep"); n != 3 {
+			t.Errorf("%d texts were taken", n)
+		}
+		w.hears(brings(d, letterTo("r1")), Automatic) // which no budget counts
+	})
 }
 
 // TestNothingIsPassedOnForOthers: an address of another domain is nobody's here, however it
@@ -335,7 +353,7 @@ func TestEachMessageHasItsOwnRecipients(t *testing.T) {
 }
 
 // TestFiveWrongAddressesEndTheTalk: all on one connection count, whatever stood between
-// them, and the next connection begins anew.
+// them, and nothing else does. The next connection begins anew.
 func TestFiveWrongAddressesEndTheTalk(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -346,16 +364,40 @@ func TestFiveWrongAddressesEndTheTalk(t *testing.T) {
 		if i == 3 {
 			w.hears(bringNext(t.Context(), talk, letterTo("maya")), Accepted)
 			talk.Mail(t.Context(), smtptalk.Envelope{Client: tom, From: address("tom@customer.example")})
+			talk.Rcpt(t.Context(), address("maya@"+domain))
 		}
 		said := talk.Rcpt(t.Context(), address("nobody@"+domain))
 		w.hears(said, NoSuchAddress)
 		if said.End != (i == maxWrong) {
 			t.Errorf("after wrong address %d the talk ends: %v", i, said.End)
 		}
+		if said := talk.Rcpt(t.Context(), address("r1@"+domain)); said.End {
+			t.Errorf("after wrong address %d another no ends the talk: %s", i, said.Text)
+		}
 	}
 	talk.End()
 	if said := brings(d, letterTo("nobody")); said.End {
 		t.Error("the first wrong address of a new connection ends it")
+	}
+}
+
+// TestEachMessageHasTheSettingsOfItsTime: they are read when it begins, so an admin's change
+// counts for the next one on a connection that stands, and for none halfway.
+func TestEachMessageHasTheSettingsOfItsTime(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	d := w.door()
+	now := contact
+	d.asks.Contact = func() string { return now }
+	talk := d.Talk()
+	defer talk.End()
+	bringNothing(t, talk, letterTo("maya"))
+	now = "help@example.com"
+	if said := talk.Rcpt(t.Context(), address("nobody@"+domain)); !strings.HasSuffix(said.Text, " Contact: "+contact) {
+		t.Errorf("the message under way is held to the new settings: %s", said.Text)
+	}
+	if said := bringNext(t.Context(), talk, letterTo("nobody")); !strings.HasSuffix(said.Text, " Contact: "+now) {
+		t.Errorf("the next message is held to the old settings: %s", said.Text)
 	}
 }
 
@@ -568,6 +610,31 @@ func TestAFailureNoticeCountsOnlyAtItsOwnAddress(t *testing.T) {
 	v := letterTo("maya")
 	v.from = ""
 	w.hears(brings(w.door(), v), Automatic)
+}
+
+// TestNoticesAreToldApart: a mail server sends one when it has tried for a while, and
+// another when it gives up. It brings one again that had no answer, and the book has that
+// one once. One that can't be read is turned away like any email.
+func TestNoticesAreToldApart(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	d := w.door()
+	w.hears(brings(d, letterTo("maya")), Accepted)
+	w.returned = w.answers().ID
+	w.message.Files = []mailread.File{{Stated: "message/delivery-status", Kind: mailread.KindText}}
+	for _, id := range []string{"delayed", "failed", "failed"} {
+		w.message.Header.MessageID = id + "@customer.example"
+		w.hears(brings(d, letterTo("r1")), Returned)
+	}
+	if has := slices.DeleteFunc(w.has(), func(m email.Message) bool { return m.Kind != email.KindReturned }); len(has) != 2 {
+		t.Errorf("the book has %+v, want two notices", has)
+	}
+	w.message = mailread.Message{Broken: mailread.BrokenHeader}
+	w.hears(brings(d, letterTo("r1")), Broken)
+	w.message, w.read = mailread.Message{}, func(context.Context) error { return errBroken }
+	w.hears(brings(d, letterTo("r1")), Broken)
+	w.read = silence
+	w.hears(brings(d, letterTo("r1")), LaterServer)
 }
 
 // TestOneMessageIsHeldToOneSetOfRules: what comes to a return address needs no proof, and
