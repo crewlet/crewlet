@@ -159,6 +159,20 @@ func Steps(path string) bool {
 	return slices.ContainsFunc(strings.Split(path, "/"), func(part string) bool { return part == "." || part == ".." })
 }
 
+// Base is the address that a host, as [Definition.Hosts] has them, comes to: its
+// scheme and name, and the path of a url setting that has one, with no slash at its
+// end. given says that a person of the company gave all of it.
+//
+// FILLED AS A REQUEST'S ADDRESS IS, so an answer in a host is part of a name and
+// can't end one: "evil.example/x" would.
+func (t Template) Base(values Values) (address string, given bool, err error) {
+	if _, given = t.Only(); !given {
+		t = Template{parts: slices.Concat([]part{{words: "https://"}}, t.parts)}
+	}
+	address, err = t.Address(values)
+	return address, given, err
+}
+
 // base is an address a person gave, as what an address begins with.
 func base(s string) (string, error) {
 	u, err := url.Parse(s)

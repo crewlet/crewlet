@@ -320,7 +320,8 @@ func (e *Engine) objectsFit(objects config.StoreObjects) error {
 // ([nodeshape.ObjectBuffers]), since the pass reads through the one and writes through
 // the other, and a seal and its restores where either store is a bucket
 // ([executor.NodeWork.Archives]), since a node running seats seals there. No line
-// for its modules' programs, without which it starts ([Engine.holdCompanyWork]).
+// for its modules' programs or Ask Crewlet's box, without which it starts
+// ([Engine.holdCompanyWork]).
 // Neither the pass nor the moved node holds a term this leaves out, whatever
 // the figures: a check passed here is never refused at the restart, after
 // the final pass has sealed the old store.
@@ -330,7 +331,7 @@ func (e *Engine) migrationBudget(objects config.StoreObjects) nodebudget.Node {
 	moved.Store.Objects = objects
 	budget.Work.ObjectBuffers += nodeshape.ObjectBuffers(objects)
 	budget.Work.Archives = budget.Work.Archives || nodeshape.Work(e.profile, &moved).Archives
-	budget.Programs = false
+	budget.Programs, budget.Assistant = false, false
 	return budget
 }
 

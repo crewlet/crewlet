@@ -15,23 +15,32 @@ import (
 // it is counted, and the copy says that it is missing.
 const (
 	// maxPage is how many bytes of tags and texts are read, twenty times what the copy
-	// holds. Of a thousand real pages 99 in 100 have at most 11 bytes for each letter that a
-	// person sees.
+	// holds. In 1,200 real pages, of a public corpus, a letter that a person sees comes with
+	// eleven bytes at most, and with six in 99 of 100.
 	maxPage = 20 * MaxText
-	// maxTags is how many tags and texts. The same pages have one for every two letters at
-	// most, so 100 KB of text comes with some 50,000. Where elements stand deep in one
-	// another a tag counts for several: the parser looks through all of them.
+	// maxTags is how many tags and texts. In 99 of 100 of those pages there is one for every
+	// two letters at most, so 100 KB of text comes with some 50,000.
 	maxTags = 100_000
+	// maxFlat is how deep elements may stand in one another before a tag counts for more
+	// than one: the parser looks through all that are open, and takes about a microsecond
+	// longer for every 64. No real page is deeper than 43.
+	maxFlat = 64
 	// maxNodes is how large the tree of a page may grow. The parser opens an element such
 	// as font anew in every paragraph behind the one in which it was not ended, as browsers
-	// do: with no limit 32 KB of those make a tree of three million.
+	// do: with no limit 32 KB of those make a tree of three million. A node takes some 120
+	// bytes, so this is 60 MB.
 	maxNodes = 500_000
-	// maxSource is how much of a page is looked at, without the files that are written
-	// into it.
+	// maxSource is how much of a page is looked at, without the files that are written into
+	// it: 99 in 100 real pages have at most three bytes for each that is read.
 	maxSource = 4 * maxPage
 	// maxWord is how long a word may be before it is taken for such a file, a picture in
 	// base64 where its address should stand. One would fill the page before its text began.
+	// The longest word in a real page has 2,700 characters.
 	maxWord = 8 << 10
+	// minLine is the shortest line that a program writes base64 in, but for the last one: 76
+	// characters are what RFC 2045 allows, and 64 what others write. Between two of them
+	// stand a line end and an indent, maxIndent together.
+	minLine, maxIndent = 60, 8
 	// maxOpen is how many open elements are looked through for the one that an end tag
 	// ends: as many as the parser lets stand in one another.
 	maxOpen = 512
@@ -63,8 +72,12 @@ type page struct {
 	open   []opened // the elements that are open, as far as the tags tell
 	tables int      // how many of them are tables
 	sheets int      // how many styles were read
-	// held is how many elements such as font the parser may still open anew, and room how
-	// many it may. The first unsure ones of open began before an end that skipped others.
+
+	// The parser keeps a list of the elements such as <font> that were not ended in their
+	// turn, and opens all of them anew in every paragraph. held is how long that list can be
+	// by now, and room how long it may be, so that the tree stays below maxNodes. An element
+	// may be on it even when it was ended, if that was out of turn: that can be so for the
+	// first unsure ones of open.
 	held, room, unsure int
 }
 
@@ -121,18 +134,18 @@ func (s *start) get(name string) (string, bool) {
 func withoutFiles(page []byte) (rest []byte, left int) {
 	copied := 0
 	for at := 0; at < len(page); {
-		// Lines of at least sixty signs, with nothing but line ends between them.
+		// Lines of base64, with nothing but a line end and an indent between them.
 		end, next := at, at
 		for {
 			from := next
 			for next < len(page) && (base64Digit(page[next]) >= 0 || strings.IndexByte("=-_%", page[next]) >= 0) {
 				next++
 			}
-			if next-from < 60 {
+			if next-from < minLine {
 				break
 			}
 			end = next
-			for next < min(len(page), end+8) && strings.IndexByte(" \t\r\n", page[next]) >= 0 {
+			for next < min(len(page), end+maxIndent) && strings.IndexByte(" \t\r\n", page[next]) >= 0 {
 				next++
 			}
 		}
@@ -161,7 +174,7 @@ func (p *page) read(source string) {
 	for {
 		z.AllowCDATA(len(p.open) > 0 && p.open[len(p.open)-1].space != "")
 		kind := z.Next()
-		p.r.tags -= 1 + min(len(p.open), maxOpen)/64
+		p.r.tags -= 1 + min(len(p.open), maxOpen)/maxFlat
 		full := p.r.tags < 0 || p.r.page < 0
 		switch kind {
 		case html.ErrorToken:
@@ -293,13 +306,16 @@ func (p *page) start(z *html.Tokenizer, closed, full bool) (raw *start) {
 		if endsDrawing(name) || name == "font" && colored {
 			p.leave()
 			switch name {
-			case "body", "embed", "head", "meta": // of which the parser gets to see this one alone
+			case "body", "head", "meta": // of which the parser gets to see this one alone
 				p.out.WriteString("<meta>")
 			}
 		}
 	}
 	switch name {
 	case "html", "body":
+		if p.drawn() { // where it is an element like any other
+			break
+		}
 		if p.find(isTemplate, nil) >= 0 {
 			return nil // where they say nothing about the page
 		}
@@ -309,7 +325,7 @@ func (p *page) start(z *html.Tokenizer, closed, full bool) (raw *start) {
 			}
 		}
 		return nil
-	case "basefont", "bgsound", "col", "embed", "frame", "frameset", "head", "keygen", "link", "meta", "param", "source", "track",
+	case "basefont", "bgsound", "col", "frame", "frameset", "head", "keygen", "link", "meta", "param", "source", "track",
 		"wbr":
 		return nil
 	case "noscript":
@@ -377,7 +393,7 @@ func (p *page) start(z *html.Tokenizer, closed, full bool) (raw *start) {
 	}
 	p.write(e.as, place, end)
 	switch {
-	case !drawn && (name == "area" || name == "base" || name == "br" || name == "hr" || name == "img" || name == "input"):
+	case !drawn && (name == "area" || name == "base" || name == "br" || name == "embed" || name == "hr" || name == "img" || name == "input"):
 	case closed && (drawn || e.drawn): // only in a drawing does a tag such as <g/> end what it begins
 	case !drawn && p.tables == 0 && isTablePart(name) && !p.inPattern(): // which is none outside of a table
 	default:
@@ -683,9 +699,7 @@ func (p *page) gather(tree *html.Node) {
 	for _, sheet := range sheets {
 		p.styles.read(sheet)
 	}
-	if !p.styles.end() {
-		p.broken = "a page with more style rules than are read"
-	}
+	p.styles.end()
 }
 
 // sheet is what stands in a <style>, if it is one for this page. Of those with a title only
@@ -704,11 +718,12 @@ func (p *page) sheet(n *html.Node, first *string) string {
 	if !forScreen(media) || title != "" && title != *first {
 		return ""
 	}
-	text := s.text
+	var text strings.Builder
+	text.WriteString(s.text)
 	for c := range n.ChildNodes() { // of one in a drawing
 		if c.Type == html.TextNode {
-			text += c.Data
+			text.WriteString(c.Data)
 		}
 	}
-	return text
+	return text.String()
 }

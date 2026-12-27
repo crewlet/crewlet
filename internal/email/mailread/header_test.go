@@ -121,7 +121,7 @@ func TestLongHeaderLinesAreCut(t *testing.T) {
 		t.Errorf("there are %d and %d recipients", len(h.To), len(h.Cc))
 	}
 	if h.Subject != strings.Repeat("a", 998) {
-		t.Errorf("the subject has %d signs", len(h.Subject))
+		t.Errorf("the subject has %d characters", len(h.Subject))
 	}
 	// Names and addresses that take much in JSON are fewer.
 	wide := strings.Repeat("&", 50) + " <" + strings.Repeat("&", 60) + "@" + strings.Repeat("d", 60) + ".example.com>"

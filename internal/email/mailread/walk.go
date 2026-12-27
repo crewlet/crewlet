@@ -35,11 +35,15 @@ func (s *sheet) showPage(source string) {
 		s.mark("which of these words a person sees could not be worked out")
 		s.showWords(p)
 	default:
-		if p.gather(tree); p.broken != "" {
-			s.r.sign(SignBrokenPart, 1, p.broken)
-		}
+		p.gather(tree)
 		w := &walk{sheet: s, page: p, ink: black}
 		w.children(tree, &firstLook)
+		if p.styles.isCut() {
+			p.broken = "a page with more style rules than are read"
+		}
+		if p.broken != "" {
+			s.r.sign(SignBrokenPart, 1, p.broken)
+		}
 	}
 	s.end()
 	s.left += p.left
@@ -161,6 +165,9 @@ func (w *walk) element(n *html.Node, up *look) {
 		l.x, w.along = l.x+along, l.indent
 	}
 	seen, line := w.seen, len(w.lines)
+	if own && isFrame(e) {
+		w.mark("a page in a frame, which was not read")
+	}
 	switch e.tag {
 	case "br":
 		if l.way == "" {
@@ -191,17 +198,12 @@ func (w *walk) element(n *html.Node, up *look) {
 		w.list(n, e, &l)
 	case "li":
 		if l.way == "" {
-			w.item = w.itemSign(e)
+			w.item = w.bullet(e)
 		}
 		w.inside(n, e, &l)
 		w.item = ""
 	case "tr":
 		w.row(n, &l)
-	case "iframe":
-		if own {
-			w.mark("a page in a frame, which was not read")
-		}
-		w.inside(n, e, &l)
 	case "details":
 		w.folded(n, e, &l)
 	case "option", "optgroup":
@@ -412,8 +414,8 @@ func (w *walk) list(n *html.Node, e *start, l *look) {
 	w.lists = w.lists[:len(w.lists)-1]
 }
 
-// itemSign is what stands before the next item, which is e.
-func (w *walk) itemSign(e *start) string {
+// bullet is what stands before the next item, which is e.
+func (w *walk) bullet(e *start) string {
 	last := len(w.lists) - 1
 	if last < 0 || w.lists[last] == 0 {
 		return strings.Repeat("  ", min(max(last, 0), maxBlanks/2)) + "- "
@@ -507,11 +509,27 @@ func hasMargin(tag string) bool {
 // mail programs show a drawing that is written into a page.
 func isEmpty(e *start) bool {
 	switch e.tag {
-	case "audio", "iframe", "math", "meter", "noembed", "progress", "svg", "template", "video":
+	case "audio", "math", "meter", "noembed", "progress", "svg", "template", "video":
+		return true
+	}
+	return isFrame(e)
+}
+
+// isFrame is whether an element shows another page in place of what stands in it. An <object>
+// does so where nothing has to be loaded for it: an address that holds the page, one of the
+// page around it, or none beside a type that a browser shows.
+func isFrame(e *start) bool {
+	switch e.tag {
+	case "embed", "iframe":
 		return true
 	case "object":
 		address, _ := e.get("data")
-		return strings.HasPrefix(lowered(strings.TrimSpace(address)), "data:")
+		kind, _ := e.get("type")
+		address, kind = lowered(strings.TrimSpace(address)), lowered(strings.TrimSpace(kind))
+		if address == "" {
+			return strings.HasPrefix(kind, "text/") || strings.HasPrefix(kind, "image/") || strings.Contains(kind, "xml")
+		}
+		return address[0] == '#' || address[0] == '?' || strings.HasPrefix(address, "about:") || strings.HasPrefix(address, "data:")
 	}
 	return false
 }

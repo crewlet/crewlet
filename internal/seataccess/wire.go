@@ -73,11 +73,13 @@ type Box struct {
 
 // BoxFileLine is one file in a seat's box: at Path, relative to the box's
 // home, holding Value, the `${VAR}` reference as configured and never what it
-// resolves to; Rewritten where the completion poll keeps it current.
+// resolves to; Rewritten where the completion poll keeps it current; Git the host
+// that git signs in to with it ([GitHost.Said]), omitted for any other file.
 type BoxFileLine struct {
 	Path      string `json:"path"`
 	Value     string `json:"value"`
 	Rewritten bool   `json:"rewritten"`
+	Git       string `json:"git,omitempty"`
 }
 
 // BoxLine is one variable in a seat's box: Name set to Value, as configured

@@ -491,6 +491,15 @@ func whatARuleRefusesIsOneLine(w *world) {
 	if s := w.take(broken); s.State != email.StateRefused {
 		w.Errorf("without a writer it is %s", words(s))
 	}
+	// Of one that nobody can read only its bytes are known.
+	lines := map[string]bool{}
+	for _, first := range []byte{1, 2, 2} {
+		unread := email.Arrival{Case: email.Case{Writer: eve}, To: a.To, Kind: email.KindMail, Digest: [32]byte{first}}
+		lines[w.take(ruled(unread, "broken")).ID.String()] = true
+	}
+	if len(lines) != 2 {
+		w.Errorf("two emails that nobody can read are %d lines", len(lines))
+	}
 	if u := w.used("", book.CounterReceived, "day"); u.Used != 0 {
 		w.Errorf("refused emails count as %d received", u.Used)
 	}
