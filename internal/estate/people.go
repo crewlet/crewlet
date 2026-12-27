@@ -173,11 +173,12 @@ var (
 	// bound to anything"), and an asker that read an outage as one would hand
 	// every suspended person's seat back to the chart. Whose word a message is
 	// taken for is decided on it, so it never goes back behind an answer about
-	// who may act either.
+	// who may act either. An apply and every re-read wait for it, so it waits on a
+	// silent node as briefly as a caller's check.
 	opHeldSeats = definePeople("identity.held_seats",
 		func(ctx context.Context, p PeopleHalf, _ struct{}) ([]iamdomain.SeatHolder, error) {
 			return p.Reader.SeatHoldersHeld(ctx)
-		}).rowsTo(statelog.AnswerBytes).decidesWhoMayAct()
+		}).rowsTo(statelog.AnswerBytes).checksACaller().decidesWhoMayAct()
 
 	opPeopleHistory = definePeople("identity.history",
 		func(ctx context.Context, p PeopleHalf, q iamdomain.HistoryQuery) (iamdomain.HistoryPage, error) {

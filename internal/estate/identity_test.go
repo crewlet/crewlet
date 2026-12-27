@@ -300,8 +300,9 @@ func TestACallersFactsNeverComeFromRowsOlderThanTheAskers(t *testing.T) {
 // A SILENT NODE COSTS A PERSON'S PAGE THREE SECONDS ONCE: the first request
 // waits its [CallerAttempt] there and the next node answers it, and those after
 // ask that node first. With every node silent a request has its answer, none,
-// after one attempt on each. Mutation: give these reads a whole read's attempt,
-// and the first page waits fifteen seconds.
+// after one attempt on each. So does the reading of who holds each seat, which an
+// apply waits for. Mutation: give these reads a whole read's attempt, and the first
+// page waits fifteen seconds.
 func TestASilentNodeCostsACallersCheckOneShortWait(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
@@ -329,6 +330,11 @@ func TestASilentNodeCostsACallersCheckOneShortWait(t *testing.T) {
 		var unserved *ErrUnserved
 		if waited, err := took(); !errors.As(err, &unserved) || waited != 2*CallerAttempt {
 			t.Errorf("with both silent: %v after %v, want no answer after %v", err, waited, 2*CallerAttempt)
+		}
+		begun := time.Now()
+		_, err := r.AnyPeople(nil).SeatHolders(t.Context())
+		if waited := time.Since(begun); !errors.As(err, &unserved) || waited != 2*CallerAttempt {
+			t.Errorf("who holds each seat, with both silent: %v after %v, want no answer after %v", err, waited, 2*CallerAttempt)
 		}
 	})
 }
