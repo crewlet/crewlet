@@ -1,6 +1,7 @@
 package mailtext_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -33,6 +34,31 @@ func TestHeaderLinesAreReadOneWay(t *testing.T) {
 	}
 	if v, ok := h.First("Date"); v != "" || ok {
 		t.Errorf("a missing line is %q, %v", v, ok)
+	}
+}
+
+// A signature is over the bytes of a line, so a reader that tidied them would have a good
+// one fail, and one that found other lines would check a signature over lines nobody reads.
+func TestALineIsHandedOutAsItCame(t *testing.T) {
+	const text = "From: Ada <ada@example.com>\r\nSubject:\tone\r\n  two \r\n\tthree\r\nX-Empty:\r\n\r\nbody\r\n"
+	message := []byte(text)
+	lines, body, err := mailtext.SplitHeader(message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, line := range lines {
+		got = append(got, string(line))
+		_ = append(line, "written behind it"...)
+	}
+	if want := []string{"From: Ada <ada@example.com>\r\n", "Subject:\tone\r\n  two \r\n\tthree\r\n", "X-Empty:\r\n"}; !slices.Equal(got, want) {
+		t.Errorf("read %q, want %q", got, want)
+	}
+	if text[body:] != "body\r\n" {
+		t.Errorf("the body is %q", text[body:])
+	}
+	if string(message) != text {
+		t.Errorf("who writes behind a line writes into the message: %q", message)
 	}
 }
 
@@ -224,11 +250,18 @@ func FuzzReadHeader(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, message []byte) {
 		h, body, err := mailtext.ReadHeader(message)
+		lines, end, errSplit := mailtext.SplitHeader(message)
 		if err != nil {
-			if !errors.Is(err, mailtext.ErrHeader) || h != nil {
-				t.Errorf("%q, %v", h, err)
+			if !errors.Is(err, mailtext.ErrHeader) || h != nil || lines != nil || errSplit.Error() != err.Error() {
+				t.Errorf("%q, %v, and split %q, %v", h, err, lines, errSplit)
 			}
 			return
+		}
+		// Put together, the lines are the message up to its empty line.
+		header := bytes.Join(lines, nil)
+		rest, ok := bytes.CutPrefix(message[:body], header)
+		if errSplit != nil || end != body || len(lines) != len(h) || !ok || len(rest) > 0 && string(rest) != "\r\n" {
+			t.Errorf("%q was split into %q up to %d of %d, %v", message, lines, end, body, errSplit)
 		}
 		// Written out again, the lines read as the same ones: nothing in a name
 		// or a value begins or ends a line.
