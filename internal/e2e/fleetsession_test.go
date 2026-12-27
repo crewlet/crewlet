@@ -541,35 +541,37 @@ func listedOnIt(t *testing.T, out *node, b *browser) {
 	if status != http.StatusOK || lineage == "" {
 		t.Fatalf("GET %s on member %s answered %d: %v", auth.PathAuthSession, out.id, status, who)
 	}
-	list := func(path, field string) (rows []map[string]any) {
-		settle(t, "member "+out.id+" to answer GET "+path, func() (bool, string) {
-			status, answer := tierA(t, out, http.MethodGet, path, nil)
-			switch status {
+	// ASKED UNTIL IT LISTS HER, not once: this caller's token names no rows the
+	// answer must hold ([engine.PeopleRows]), so the member that answers for this
+	// one may lack the newest for a moment.
+	listed := func(path, field, key, want string) (found map[string]any) {
+		var last map[string]any
+		defer func() {
+			if found == nil {
+				t.Logf("member %s last answered GET %s with %v", out.id, path, last)
+			}
+		}()
+		settle(t, fmt.Sprintf("member %s to list %s %s in GET %s", out.id, key, want, path), func() (bool, string) {
+			var status int
+			switch status, last = tierA(t, out, http.MethodGet, path, nil); status {
 			case http.StatusOK:
 			case http.StatusServiceUnavailable:
 				return false, ""
 			default:
-				return false, fmt.Sprintf("GET %s answered %d: %v", path, status, answer)
+				return false, fmt.Sprintf("GET %s answered %d: %v", path, status, last)
 			}
-			raw, _ := answer[field].([]any)
-			for _, r := range raw {
-				row, _ := r.(map[string]any)
-				rows = append(rows, row)
+			rows, _ := last[field].([]any)
+			for _, r := range rows {
+				if row, _ := r.(map[string]any); row[key] == want {
+					found = row
+				}
 			}
-			return true, ""
+			return found != nil, ""
 		})
-		return rows
+		return found
 	}
-	var person string
-	for _, row := range list("/iam/people", "people") {
-		if row["login"] == janeLogin {
-			person, _ = row["id"].(string)
-		}
-	}
-	sessions := list("/iam/people/"+person+"/sessions", "sessions")
-	if !slices.ContainsFunc(sessions, func(row map[string]any) bool { return row["lineage"] == lineage }) {
-		t.Errorf("member %s lists %v as %s's sessions, want %s among them", out.id, sessions, janeLogin, lineage)
-	}
+	person, _ := listed("/iam/people", "people", "login", janeLogin)["id"].(string)
+	listed("/iam/people/"+person+"/sessions", "sessions", "lineage", lineage)
 }
 
 // signedOutOnIt signs out ON the member without a copy, each way there is: of
@@ -602,28 +604,45 @@ func signedOutOnIt(t *testing.T, minted, out *node) {
 		}
 	}
 
-	leaving, _ := opened()
-	left, tab := leaving.copy(), openTab(t, out, leaving)
-	if status, said := leaving.send(out, http.MethodPost, auth.PathAuthLogout, nil); status != http.StatusOK ||
-		said["session"] != string(authapi.SessionOver) {
-		t.Fatalf("signing out on member %s answered %d: %v, want the session ended", out.id, status, said)
+	// ASKED UNTIL IT SAYS THE SESSION IS OVER: a member that can't reach the others
+	// for a moment ends nothing and says so, with a 503 or in the session's own word.
+	// EACH FROM A COPY of the cookie, which an answer clears whatever it says, and
+	// which a revocation whose answer was lost has already ended.
+	end := func(b *browser, path string) {
+		t.Helper()
+		repeat := false
+		settle(t, "member "+out.id+" to end a session by POST "+path, func() (bool, string) {
+			status, said := b.copy().send(out, http.MethodPost, path, nil)
+			ended := repeat && status == http.StatusUnauthorized
+			repeat = true
+			switch {
+			case ended:
+				return true, ""
+			case status == http.StatusOK:
+				word, says := said["session"]
+				return !says || word == string(authapi.SessionOver), ""
+			case status == http.StatusServiceUnavailable:
+				return false, ""
+			}
+			return false, fmt.Sprintf("POST %s on member %s answered %d: %v", path, out.id, status, said)
+		})
 	}
-	over("a sign-out", left, tab)
+
+	leaving, _ := opened()
+	tab := openTab(t, out, leaving)
+	end(leaving, auth.PathAuthLogout)
+	over("a sign-out", leaving, tab)
 
 	staying, _ := opened()
 	other, named := opened()
 	tab = openTab(t, out, other)
-	if status, said := staying.send(out, http.MethodPost, auth.PathAuthLogout+"/"+named, nil); status != http.StatusOK {
-		t.Fatalf("ending a named session on member %s answered %d: %v", out.id, status, said)
-	}
+	end(staying, auth.PathAuthLogout+"/"+named)
 	over("ending it by name", other, tab)
 	servedElsewhere(t, out, staying)
 
-	left, tab = staying.copy(), openTab(t, out, staying)
-	if status, said := staying.send(out, http.MethodPost, auth.PathAuthLogout+"/all", nil); status != http.StatusOK {
-		t.Fatalf("signing out everywhere on member %s answered %d: %v", out.id, status, said)
-	}
-	over("a sign-out everywhere", left, tab)
+	tab = openTab(t, out, staying)
+	end(staying, auth.PathAuthLogout+"/all")
+	over("a sign-out everywhere", staying, tab)
 }
 
 // toldOn is the id of every browser one member lists as b's person's.
