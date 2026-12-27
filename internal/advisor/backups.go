@@ -23,10 +23,10 @@ type OwnBackups struct {
 	Unproven []UnprovenBackups
 	Uncopied []UncopiedBackups
 
-	// Beside is how many nodes keep backups where none of them copies any to a bucket,
-	// zero where one does or may (one that has said nothing yet), and where the company
+	// Beside is each node that keeps backups where none of them copies any to a bucket,
+	// none where one does or may (one that has said nothing yet), and where the company
 	// goes by its operator's word that backups have left their nodes.
-	Beside int
+	Beside []string
 
 	// Silent is each live node that may keep backups and has not said yet how they stand.
 	Silent []string
@@ -91,8 +91,7 @@ func backupUncopied(ev Evidence, _ func(string) SeatKind) []Finding {
 		out = append(out, stallFinding(ClassBackupUncopied, AreaDurability, Subject{Kind: SubjectNode, Name: b.Node},
 			"waiting for "+words.Count(int(hours), "hour", "hours"), []Fact{{Key: "uncopied_hours", Value: hours}}, nil,
 			Fix{Kind: FixOpenPage, Page: PageBackups, Options: []Option{},
-				Sentence: "See what the bucket answers, then check it and backup.offsite in the node's " +
-					"configuration file.",
+				Sentence:  "See what the bucket answers, then check it and backup.offsite in the node's settings.",
 				Unchanged: "The node keeps taking its backups, and tries the copy again at least once an hour."}))
 	}
 	return out
@@ -102,14 +101,19 @@ func backupUncopied(ev Evidence, _ func(string) SeatKind) []Finding {
 // is on the servers it would be needed for. A NOTE, never more: a disk its provider
 // copies, or somebody's own job, is nothing the engine can see.
 func backupNotOffsite(ev Evidence, _ func(string) SeatKind) []Finding {
-	if ev.Own.Beside == 0 {
+	beside := ev.Own.Beside
+	if len(beside) == 0 {
 		return nil
 	}
+	// EVERY NODE THAT HOLDS DATA HAS TO HAVE IT, so only a company's one node is opened itself.
+	target, whose := "", "every node that holds data"
+	if len(beside) == 1 {
+		target, whose = beside[0], beside[0]
+	}
 	f := stallFinding(ClassBackupNotOffsite, AreaDurability, Subject{Kind: SubjectCompany}, "",
-		[]Fact{{Key: "backup_nodes", Value: int64(ev.Own.Beside)}}, nil,
-		Fix{Kind: FixExternalStep, Options: []Option{}, Setting: "backup.offsite",
-			Sentence: "Name a bucket as backup.offsite in the configuration file of every node that holds data, " +
-				"and restart it.",
+		[]Fact{{Key: "backup_nodes", Value: int64(len(beside))}}, nil,
+		Fix{Kind: FixOpenPage, Page: PageNodeSettings, Target: target, Options: []Option{}, Setting: "backup.offsite",
+			Sentence:  "Name a bucket as backup.offsite in the settings of " + whose + ".",
 			Unchanged: "Every node keeps backing itself up beside its own data."})
 	f.Severity = SeverityNote
 	return []Finding{f}

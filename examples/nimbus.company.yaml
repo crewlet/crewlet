@@ -59,6 +59,7 @@ sign_in:
   # session_lifetime_seconds: 604800
   # idle_timeout_seconds: 43200
   # step_up_seconds: 3600
+  # issuer_grace_seconds: 14400
   # min_password_length: 16
 
 # Company-wide token budget — ceilings on total LLM tokens across EVERY

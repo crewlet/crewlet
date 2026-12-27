@@ -71,9 +71,19 @@ func (p Paths) CodexSkills() string { return p.CodexHome() + "/skills" }
 func (p Paths) CodexRepo() string { return p.WorkDir() + "/codex-repo" }
 
 // CodexRepoAgents is where checkout-launch writes the instructions of a run's
-// repositories ([Codex.checkoutHome]), which the gate then writes after the
-// home's own into CODEX_HOME/AGENTS.md through a link as the home keeps it.
+// repositories, which the gate writes in the start directory
+// ([Codex.checkoutHome]).
 func (p Paths) CodexRepoAgents() string { return p.WorkDir() + "/codex-repo-agents.md" }
+
+// CodexStartAsked is what the launch found in the start directory
+// ([startRules.look]).
+func (p Paths) CodexStartAsked() string { return p.WorkDir() + "/codex-start-rules" }
+
+// CodexStartLeased names the run's file in the start directory ([startRules]).
+func (p Paths) CodexStartLeased() string { return p.WorkDir() + "/codex-start-rules" + stagingRecord }
+
+// CodexStartDocs is what Codex is started with to read it ([codexStartDocs]).
+func (p Paths) CodexStartDocs() string { return p.WorkDir() + "/codex-start-docs" }
 
 // CodexRepoSkills lists, a name a line, the repositories' skills a run copied
 // into [Paths.CodexSkills] ([Codex.checkoutHome]), so the run's end removes them

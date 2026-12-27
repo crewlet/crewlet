@@ -1537,10 +1537,11 @@ text in the transcript for both.
   (`hermes` carries it in a transcript that is on argv too; see [How the prompt
   itself travels](#how-the-prompt-itself-travels).)
 
-**Some harnesses edit the text.** `kimi-code` substitutes its template
-variables across the whole body, the engine's text included, so a `${cwd}` in a
-seat's prompt reaches the model as the call's directory. It has no escape. OpenCode interpolates
-nothing: `{env:…}`, `{file:…}` and `@path` reach the model as written.
+**The text reaches the model as written.** `kimi-code` fills in its template
+variables across the whole body, the engine's text included, so its profile sets
+[`file.escape`](#a-channel-with-a-shape), and a `${cwd}` in a seat's prompt stays
+`${cwd}`. OpenCode interpolates nothing: `{env:…}`, `{file:…}` and `@path` stay
+as they are too.
 
 **The last column is what keeping a vendor's prompt can cost.** The system prompt
 on its own channel is the large, byte-stable prefix of every request (within a
@@ -1602,13 +1603,15 @@ is where the check matters.
 #### A channel with a shape
 
 **`file`** shapes the file a `{file}`, `env` or discovered channel writes:
-`{name, template, discovered, max_bytes}`. Without it the file is the system prompt alone,
+`{name, template, escape, discovered, max_bytes}`. Without it the file is the system prompt alone,
 under a name no harness reads on its own. `max_bytes` is the most of the file, as
 written, the harness keeps whole: a call whose file would be longer is refused
 before the harness starts, as `oversize`, naming the bound, and the chain walks on
 ([below](#falling-back-between-entries)), never running the call with its
 instructions cut unseen. `antigravity-cli` sets 24,000, where 1.5.30 cuts an
-`AGENTS.md` (measured).
+`AGENTS.md` (measured). `escape: kimi` writes the engine's text so that Kimi Code
+fills in none of its own names there (measured on 2.7.2 and 2.11.0); unset, the
+text is written as it is.
 
 Kimi Code's only per-call channel is `--agent-file`, which takes an *agent
 definition*: YAML frontmatter naming the agent, describing it (required) and
@@ -1622,6 +1625,7 @@ system_prompt:
   args: ["--agent-file", "{file}"]
   file:
     name: crewlet-seat.md          # the file to write; some vendors key on the extension
+    escape: kimi                   # the engine's text keeps its ${...}
     template: |                    # {system} is the engine's text
       ---
       name: crewlet-seat
@@ -1635,6 +1639,7 @@ append_system_prompt:
   args: ["--agent-file", "{file}"]
   file:
     name: crewlet-seat.md
+    escape: kimi
     template: |                    # the same frontmatter, then Kimi's default after the text
       ---
       name: crewlet-seat
@@ -3163,7 +3168,7 @@ removes a field.
 | `subscription_args` | The same on a call that signs in with a login: Qwen Code's `--auth-type qwen-subscription`. Refused on a profile that keeps no login and mints no token. |
 | `model_args` | The model flag, with `{model}` substituted. Required in effect: every entry names a `model`, so a merged profile with no element carrying `{model}` — none at all, or a flag with a fixed value — is refused. |
 | `prompt_mode` | How the prompt travels: `stdin` (default), `argv` or `file`. |
-| `system_prompt` | `{args, env, file}`: the channel on which the engine's system prompt **replaces** the harness's own — taken by the side passes, and by a seat when the harness has no `append_system_prompt`. `args` carries `{file}` (preferred) or `{system}`; `env` names a variable the harness reads a file path from, exclusive with `args`; `file` is `{name, template, discovered}`: the file the channel writes and the text around `{system}`. `discovered: selected` is a file the harness finds by its location in the per-call directory (`name` may then carry a directory, and must name a file inside it) and `args` selects without `{file}` or `{system}`; `discovered: always` is one the harness reads on every run, which declares the channel by itself. See [The system prompt](#the-system-prompt-on-this-host). |
+| `system_prompt` | `{args, env, file}`: the channel on which the engine's system prompt **replaces** the harness's own — taken by the side passes, and by a seat when the harness has no `append_system_prompt`. `args` carries `{file}` (preferred) or `{system}`; `env` names a variable the harness reads a file path from, exclusive with `args`; `file` is `{name, template, escape, discovered, max_bytes}`: the file the channel writes and the text around `{system}`. `discovered: selected` is a file the harness finds by its location in the per-call directory (`name` may then carry a directory, and must name a file inside it) and `args` selects without `{file}` or `{system}`; `discovered: always` is one the harness reads on every run, which declares the channel by itself. See [The system prompt](#the-system-prompt-on-this-host). |
 | `append_system_prompt` | The same shape, for the channel on which the harness's own system prompt stays in force and the engine's is **added** — taken by a seat's phases, and by a side pass when the harness has no `system_prompt`. With neither, the system prompt rides the transcript. |
 | `prompt_args` | The flag introducing the prompt in `argv` mode, or carrying `{file}` in `file` mode. |
 | `output` | How stdout is encoded: `json` (default), `jsonl` or `text`. A `jsonl` profile streams every call; a `json` one streams a call that asks to, through its `stream` variant. |

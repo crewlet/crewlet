@@ -26,33 +26,29 @@ import (
 // that subshell's EXIT trap past the release (mksh says nothing of a failure).
 func TestAPutBackInAnExitTrapLetsItsLockGo(t *testing.T) {
 	t.Parallel()
-	const person, runs = `{"theme":"dark"}`, `{"theme":"run"}`
-	cat, err := exec.LookPath("cat")
-	if err != nil {
-		t.Fatal(err)
-	}
+	const runs = `{"theme":"run"}`
+	person := `{"theme":"dark"` + strings.Repeat(" ", 4<<10) + "}"
 	underEveryShell(t, func(t *testing.T, argv []string) {
 		for _, c := range []struct{ name, said string }{
 			{"by itself", ""},
-			{"its shared copy unread", "was not put back from"},
+			{"no room for it", "was not put back from"},
 			{"its shared copy lost", "what held it is no file"},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				s := newSharedBoxes(t, 2, person)
 				s.hold(0)
 				putAt(t, s.target, runs)
-				shared, bin := s.target+heldShared, ""
+				shared, room := s.target+heldShared, ""
 				switch c.said {
 				case "was not put back from":
-					bin = newLockRig(t, "").stand(map[string]string{"cat": `case $1 in *` + heldShared + `) exit 1;; esac; exec ` +
-						shellword.Quote(cat) + ` "$@"`})
+					room = noRoom
 				case "what held it is no file":
 					if err := errors.Join(os.Remove(shared), os.Mkdir(shared, 0o700)); err != nil {
 						t.Fatal(err)
 					}
 				}
-				_, _, stderr := saidUnder(t, argv, bin, "put() { "+putBackHome(s.paths[0].CopilotSettings(),
-					s.paths[0].CopilotHeldSettings(), s.paths[0].Box, sandbox.HomeLeftSettings)+"; }; trap put EXIT; exit 0")
+				_, _, stderr := saidUnder(t, argv, "", room+"put() { "+putBackHome(s.paths[0].CopilotSettings(),
+					s.paths[0].CopilotHeldSettings(), s.paths[0].Box)+"; }; trap put EXIT; exit 0")
 				if (c.said == "") != (stderr == "") || !strings.Contains(stderr, c.said) {
 					t.Fatalf("the put-back said %q, want %q", stderr, c.said)
 				}
@@ -69,7 +65,7 @@ func TestAPutBackInAnExitTrapLetsItsLockGo(t *testing.T) {
 				if left := sharedLeft(t, s.target); readAt(s.target) != person || len(left) != 0 {
 					t.Errorf("after the put-back the file holds %q beside %q, want the person's own alone", readAt(s.target), left)
 				}
-				bin = newLockRig(t, "").stand(map[string]string{"sleep": "exit 1"}, "sleep")
+				bin := newLockRig(t, "").stand(map[string]string{"sleep": "exit 1"}, "sleep")
 				if code, _, stderr := saidUnder(t, argv, bin, holdHomeShell(s.paths[1].CopilotSettings(),
 					s.paths[1].CopilotHeldSettings(), s.paths[1].Box)); code != 0 {
 					t.Errorf("the next hold exited %d: %s", code, stderr)
@@ -141,7 +137,7 @@ func TestAStopAtAnyStepOfAPutBackLeavesNoLock(t *testing.T) {
 					script.WriteString(program + "() { step; command " + program + ` "$@"; }` + "\n")
 				}
 				script.WriteString("put() { " + putBackHome(s.paths[0].CopilotSettings(), s.paths[0].CopilotHeldSettings(),
-					s.paths[0].Box, sandbox.HomeLeftSettings) + "; }\nquit() { trap - EXIT TERM; put; exit 143; }\n" +
+					s.paths[0].Box) + "; }\nquit() { trap - EXIT TERM; put; exit 143; }\n" +
 					"trap put EXIT; trap quit TERM\n" + end + "\n")
 				dir := t.TempDir()
 				cmd := exec.Command(argv[0], append(argv[1:len(argv):len(argv)], "-c", script.String())...) //nolint:gosec // the case's own shell

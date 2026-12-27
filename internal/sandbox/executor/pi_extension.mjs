@@ -15,6 +15,8 @@
 //     a settings file's codemode mode leaves its tools out of the request;
 //   - adds the seat's standing instructions as a prompt section of its own,
 //     after pi's own prompt;
+//   - adds the instructions of the checkouts there at launch as a context file
+//     of the run's own, right behind the agent directory's (pirepo.go);
 //   - ends a run that continues a session before its first request where pi
 //     holds no message of it, which pi would answer in without a word;
 //   - holds the run to its turn cap: every turn_start is one model request,
@@ -45,7 +47,7 @@
 
 import { execFile } from "node:child_process"
 import { readFileSync, writeFileSync } from "node:fs"
-import { resolve } from "node:path"
+import { dirname, resolve } from "node:path"
 import { promisify } from "node:util"
 
 import { asking, jobsOf } from "./pi_hold.mjs"
@@ -82,7 +84,7 @@ export default function (pi) {
   arm(pi, config)
 }
 
-function arm(pi, { servers, required, system, notes, cap, skills, skillURL, listed, mcpFiles, settingsFiles, checkouts, record, hold, left }) {
+function arm(pi, { servers, required, system, notes, cap, skills, skillURL, listed, mcpFiles, settingsFiles, checkouts, sections, agentDir, record, hold, left }) {
   let batch = null // the tool calls in flight, as the tool_result handler says
   for (const s of Array.isArray(servers) ? servers : []) pi.registerMcpServer(s.name, s.config)
   const polling = typeof notes === "string" && notes !== ""
@@ -214,6 +216,7 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
   })
   pi.on("before_agent_start", (event) => {
     if (typeof system === "string" && system !== "") event.systemPromptOptions.sections[section] = system
+    addSections(event.systemPromptOptions.contextFiles, sections, agentDir)
     if (!armed) {
       armed = true
       pi.appendEntry(armedType, {})
@@ -378,6 +381,29 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
     if (handed.trim() === "") return
     return { content: [...(Array.isArray(event.content) ? event.content : []), { type: "text", text: handed }] }
   })
+}
+
+// addSections adds file, the instructions of the checkouts there at launch, to
+// files, pi's context files, right behind agentDir's own and before the working
+// directory's: once however often pi asks, nothing where the launch handed none
+// (the file is not there). Read at every ask, so a resumed session is handed
+// this launch's.
+function addSections(files, file, agentDir) {
+  if (!file) return
+  let content
+  try {
+    content = readFileSync(file, "utf8")
+  } catch (err) {
+    if (err.code !== "ENOENT") process.stderr.write(`crewlet: the run's repositories' instructions could not be read: ${err.message}\n`)
+    return
+  }
+  if (!Array.isArray(files)) {
+    process.stderr.write("crewlet: pi named no context files, so the run is not handed its repositories' instructions\n")
+    return
+  }
+  if (files.some((f) => f?.path === file)) return
+  const own = files.findIndex((f) => typeof f?.path === "string" && dirname(f.path) === agentDir)
+  files.splice(own + 1, 0, { path: file, content })
 }
 
 // firingRoom is the characters a pi-nested answer may add to a batch's last

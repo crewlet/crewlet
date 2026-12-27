@@ -476,6 +476,7 @@ export type FramedScreen =
   | { screen: "delegated-decisions" }
   | { screen: "repo-configs" }
   | { screen: "nodes"; node?: string }
+  | { screen: "node-settings"; node: string }
   | { screen: "config"; revisions: boolean; revision?: string }
   | { screen: "backups"; domain?: string }
   | { screen: "storage" }
@@ -1016,6 +1017,10 @@ function settings(rest: string[], screen: Make, under: Under): Route {
       if (tail.length === 1 && tail[0] === "tasks") return screen({ screen: "spend-tasks" });
       return none();
     case "nodes":
+      // ONE PAGE UNDER A NODE'S OWN: what its file says.
+      if (tail.length === 2 && tail[0] && tail[1] === "settings") {
+        return screen({ screen: "node-settings", node: tail[0] });
+      }
       if (tail.length > 1) return none();
       return screen(tail[0] ? { screen: "nodes", node: tail[0] } : { screen: "nodes" });
     case "config":

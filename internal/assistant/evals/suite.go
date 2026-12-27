@@ -124,6 +124,9 @@ type CaseAnswer struct {
 	// Action is the verb the route is mounted with, for a write a case's
 	// generic change prepares on it.
 	Action string `yaml:"action"`
+	// DryRun is such a write that answers `?dry_run=true` as a check
+	// ([catalog.Route.DryRun]), here with Body, which its card is drawn from.
+	DryRun bool `yaml:"dry_run"`
 }
 
 // CaseInstructions are the two layers a case's question is asked under.

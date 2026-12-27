@@ -261,15 +261,29 @@ func TestASeatHearsItsMailAfterALinkBreaksWithItsRead(t *testing.T) {
 	}
 }
 
-// MAIL A NODE HANDED BACK COMES BACK THOUGH THE HAND-BACK WAS LOST WITH A LINK, for a first
-// failure's wait of a second as for a longer one: repeated while it waits, or once a read
-// finds the broker without it, minutes ahead of the ack window.
+// MAIL A NODE HANDS BACK COMES BACK THOUGH A LINK BREAKS WITH THE HAND-BACK, or with the
+// read it waits for, minutes ahead of the ack window.
 //
-// THE LINK BREAKS WITH THE NEXT READ THROUGH, since a failed message's return is sent once
-// that read was answered: broken before, the read is what is lost, and the return is owed.
+// A failed message's return is sent on the broker's word that no mail waits, so two reads
+// come before it: a poll, which runs out, and one of what waits now. Broken after the
+// first, the link takes the second with it, and the return stays owed until that read is
+// found lost and sent again. Broken after both, it takes the return, which is repeated
+// while it waits, or once a read finds the broker without it.
 //
-// Mutation: repeat no hand-back, and the message waits out its ack window, half an hour.
+// Mutations: send no lost read again, or repeat no hand-back, and the message waits out
+// its ack window, half an hour, or a third of it.
 func TestFailedMailComesBackAfterALinkBreaksWithItsReturn(t *testing.T) {
+	t.Run("with the read the return waits for", func(t *testing.T) {
+		comesBackAfterItsReturn(t, func(read string) (string, int) { return read, 2 })
+	})
+	t.Run("with the return", func(t *testing.T) {
+		comesBackAfterItsReturn(t, func(string) (string, int) { return "-NAK {", 1 })
+	})
+}
+
+// comesBackAfterItsReturn breaks the link at what breaks names, given the subject of the
+// seat's reads: a text and which time the seat's member sends it after the failed turn.
+func comesBackAfterItsReturn(t *testing.T, breaks func(read string) (mark string, nth int)) {
 	c := StartPartitionableCluster(t, 3, js.Config{})
 	q, ctx := c.Client(t, 0), t.Context()
 	seat := uuid.New() // Only a seat's own inbox has one reader.
@@ -301,20 +315,11 @@ func TestFailedMailComesBackAfterALinkBreaksWithItsReturn(t *testing.T) {
 		t.Fatalf("publish: %v", err)
 	}
 	<-running
-	reads, err := nc.SubscribeSync("$JS.API.CONSUMER.MSG.NEXT." + stream + "." + inbox)
-	if err != nil {
-		t.Fatalf("listen for the seat's reads: %v", err)
-	}
-	if err := nc.Flush(); err != nil {
-		t.Fatalf("flush: %v", err)
-	}
+	gone, nth := breaks("$JS.API.CONSUMER.MSG.NEXT." + stream + "." + inbox)
+	lost := c.LoseFrom(t, 0, leader, gone, nth)
 	endTurn()
-	if _, err := reads.NextMsg(time.Minute); err != nil {
-		t.Fatalf("the seat's next read: %v", err)
-	}
-	lost := c.Lose(t, 0, leader)
-	retry(t, "the return to be on the wire", func() error {
-		if !lost("-NAK {") {
+	retry(t, gone+" to be on the wire", func() error {
+		if !lost(gone) {
 			return errors.New("none has been sent yet")
 		}
 		return nil
@@ -367,8 +372,8 @@ func comesBackAfterItsFirstWay(t *testing.T, priority bool) {
 	}
 	t.Cleanup(nc.Close)
 
-	// THE MESSAGE WAITS BEHIND A TURN until the link loses what its leader sends, so the
-	// read that is given it is the first one after.
+	// THE MESSAGE COMES DURING A TURN, whose end reads the mailbox again; a read that
+	// stands there since before the turn may be given it at once.
 	if err := q.Publish(ctx, topic, events.New(handedBack{N: 1}, events.TraceContext{})); err != nil {
 		t.Fatalf("publish the first message: %v", err)
 	}
@@ -381,13 +386,14 @@ func comesBackAfterItsFirstWay(t *testing.T, priority bool) {
 	}
 	ledBy(t, nc, near, c.Configs[0].ServerName)
 	stream, consumer := ledBy(t, nc, away, c.Configs[leader].ServerName)
+	given := "$JS.ACK." + stream + "." + consumer + ".1." // Its first delivery's reply subject.
+	lost := c.LoseFrom(t, leader, 0, given, 1)
 	if err := q.Publish(ctx, topic, mail); err != nil {
 		t.Fatalf("publish the second message: %v", err)
 	}
-	lost := c.Lose(t, leader, 0)
 	endTurn()
 	retry(t, "the message to be lost on its way", func() error {
-		if !lost("$JS.ACK." + stream + "." + consumer + ".1.") {
+		if !lost(given) {
 			return errors.New("the leader has given it to no read yet")
 		}
 		return nil

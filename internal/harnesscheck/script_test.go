@@ -19,7 +19,8 @@ import (
 // writes, so a request holding one can only have got it where the check put it.
 const (
 	standingWord = "curlew-in-the-instructions"
-	standingRule = "The standing word is " + standingWord + "."
+	// Its ${cwd} is a name a harness's own template may fill in.
+	standingRule = "The standing word is " + standingWord + ", and ${cwd} stays as it is written."
 	checkoutWord = "avocet-in-the-repository"
 	checkoutRule = "The repository's word is " + checkoutWord + "."
 	hookWord     = "sanderling-from-the-hook"

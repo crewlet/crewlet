@@ -65,6 +65,7 @@ import (
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/meet"
+	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/nodestart"
@@ -434,6 +435,10 @@ type Engine struct {
 	// ([mcpRestarts]).
 	restarts mcpRestarts
 
+	// accounts is this node's watch of who each agent is at the apps the
+	// company connected ([moduleAccounts]).
+	accounts moduleAccounts
+
 	// oauth is this node's part in its MCP servers' OAuth sign-ins: the state
 	// signer and each server's access token source ([oauthState]).
 	oauth oauthState
@@ -600,6 +605,10 @@ type Engine struct {
 	// coordinator is built to lose the race: each holds this process's taker
 	// lease from its build ([Engine.publishSandbox]).
 	sandboxStart sync.Mutex
+
+	// issuerChecked is the duty that asks the issuer again whether its sign-ins stand
+	// ([Engine.IssuerChecks]), nil on a node with no issuer.
+	issuerChecked atomic.Pointer[issuerChecked]
 
 	// sandboxWaiter is this node's completion poll, for the boxes it launched,
 	// which also claims the launch-node watch ([sandbox.Waiter]). It starts
@@ -867,12 +876,10 @@ type Engine struct {
 
 	// nextStart is [Options.NextStart].
 	nextStart *issuereport.NextStart
-	// hasParent is [Options.HasParent], checkStart [Options.CheckStart], goesDown
-	// [Options.GoesDown], and closes [Options.Closes].
-	hasParent  bool
-	checkStart func(ctx context.Context, file string) error
-	goesDown   func(stays *engineparent.Stopped)
-	closes     func(watched func() bool)
+	// hasParent is [Options.HasParent], goesDown [Options.GoesDown], and closes [Options.Closes].
+	hasParent bool
+	goesDown  func(stays *engineparent.Stopped)
+	closes    func(watched func() bool)
 	// settingsFile is [Options.SettingsFile], and askedMode [Options.AskedMode].
 	settingsFile *SettingsFile
 	askedMode    statelog.MaintenanceMode
@@ -926,6 +933,9 @@ type Engine struct {
 	// objects is this node's object store and, on a data node, the
 	// collector's duty (objects.go).
 	objects *objectStore
+
+	// modules is the packages of the company's modules ([Engine.Modules]).
+	modules *modulekeep.Packages
 
 	// uploads is this node's artifact upload and publish pipeline, built on
 	// first use (artifactupload.go).
@@ -1048,6 +1058,7 @@ type Engine struct {
 	// happens while running ([Engine.rebuildMaintenance]).
 	maintenance  atomic.Pointer[maintenance.Worker]
 	integrations *integration.Worker
+	connections  connections
 
 	// atlasCollect reads each connected integration's vendor whole for the
 	// atlas, a fleet singleton on a data node that publishes
@@ -1382,6 +1393,10 @@ type Engine struct {
 	archiveAsks         *archiveAsks
 	stopArchiveAskServe queue.Unsubscribe
 
+	// evictions is whom the executor log has evicted, as last asked for on a node that
+	// holds none of its rows (evictedkeeper.go).
+	evictions evictionsHeard
+
 	// mcpChecks asks the fleet to test an MCP server and answers the tests of
 	// the servers this node runs. Nil without a broker, which is the whole
 	// fleet and tests everything itself (mcpcheck.go).
@@ -1461,14 +1476,6 @@ type Options struct {
 	// that says of an engine that couldn't start which one it was. Empty mints it.
 	Process string
 
-	// CheckStart says whether the node would start again, as the program its next start is
-	// from finds without starting it: nil where it would, an [*engineparent.WouldFail]
-	// where it wouldn't, and any other error where that couldn't be asked. A restart is
-	// judged by it, and a change of the node's settings with the changed file at the path
-	// given, which is "" for the node's own. Nil is a node nothing starts again, and holds
-	// no order up.
-	CheckStart func(ctx context.Context, file string) error
-
 	// GoesDown is told what is to become of the node each time it takes an order to go down:
 	// nil where it is to be started again, and who stopped it where it is to stay down until
 	// somebody has it started. AS THE ORDER IS TAKEN, before [Engine.DownAsked] is closed or
@@ -1480,8 +1487,8 @@ type Options struct {
 	// this process to a limit too leaves the stop to the engine for as long. Nil is told nothing.
 	Closes func(watched func() bool)
 
-	// SettingsFile is the file the node was started with, which whoever runs the node is told of. Nil for an
-	// engine that was started with none, as a test's is.
+	// SettingsFile is the file the node was started with, which whoever runs the node is told of, and by which its next
+	// start is judged. Nil for an engine that was started with none, as a test's is.
 	SettingsFile *SettingsFile
 
 	// Recovered is called once from New between the two halves of a boot, on
@@ -2057,7 +2064,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// nil channel would block every send forever on the apply loop.
 		directoryNudge: make(chan struct{}, 1),
 	}
-	e.nextStart, e.hasParent, e.checkStart = opts.NextStart, opts.HasParent, opts.CheckStart
+	e.nextStart, e.hasParent = opts.NextStart, opts.HasParent
 	e.goesDown, e.closes = opts.GoesDown, opts.Closes
 	e.settingsFile, e.askedMode = opts.SettingsFile, opts.AskedMode
 	// On the engine's clock, which a test may pin after New.
@@ -2349,7 +2356,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// And the object store, over the opened backend: every node reads and
 	// writes files through it from boot, in any mode.
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
-	if err := e.startObjects(); err != nil {
+	if err := e.startObjects(opts.Bootstrap.Store.Path); err != nil {
 		return nil, err
 	}
 
@@ -2735,6 +2742,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	e.startMCPRestarts(ctx)
 	// The tests people ask for, of the servers this node runs.
 	e.startMCPChecks(ctx)
+	// Who each agent is at the apps the company connected, for the events of
+	// those apps that this node takes.
+	e.startModuleAccounts(ctx)
 	// Last, because its fleet-singleton duty is claimed under the node's own
 	// incarnation.
 	if err := e.startSandboxWaiter(ctx); err != nil {
@@ -3586,6 +3596,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.stopMCPInstances(ctx)
 	e.stopMCPChecks(ctx)
 	e.stopMCPRestarts()
+	e.stopModuleAccounts()
 	// A sign-in session this node runs ends as failed, its record saying why, so
 	// the person starts again on a node that is up.
 	e.stopDeviceSignIns()

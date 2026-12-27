@@ -12,9 +12,13 @@ import (
 
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
+
+var readLog = logging.Get("iam.read")
 
 // THE DIRECTORY READS, for a caller already authorised to see the directory:
 // pages, where read.go's request-path lookups are keyed and deliberately
@@ -821,6 +825,78 @@ func (r *Reader) SessionsToSignOut(ctx context.Context, person, under string,
 			if person == "" || row.PersonID == person {
 				out = append(out, row)
 			}
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return out, vouched, nil
+}
+
+// IssuerCheckedSession is one live session the issuer is asked about.
+type IssuerCheckedSession struct {
+	Lineage  string
+	PersonID string
+	Check    session.IssuerCheck
+}
+
+// issuerCheckedStatement is every session that names a check, neither ended nor
+// past a bound, with its person's revocation epoch.
+const issuerCheckedStatement = `
+	SELECT s.lineage, s.person_id, s.epoch, s.start_position, s.document, COALESCE(e.epoch, 0)
+	  FROM iam_sessions s
+	  LEFT JOIN iam_revocation_epochs e ON e.person_id = s.person_id
+	 WHERE s.issuer_check > '' AND s.ended_at = 0 AND s.absolute_expires_at > ?
+	 ORDER BY s.issuer_check, s.lineage`
+
+// IssuerCheckedSessions lists every live session an issuer's sign-in opened, by
+// check, a counter's ends left out as [SessionRecord.Live] leaves them. VOUCHED IS
+// WHAT MAKES AN ABSENCE COUNT: false where these rows do not hold every record the
+// log held at end, or one doesn't decode and is left out, so a check whose session
+// isn't listed may yet have one.
+func (r *Reader) IssuerCheckedSessions(ctx context.Context, fleet fleettime.Clock, end uint64) (
+	[]IssuerCheckedSession, bool, error) {
+
+	var (
+		out     []IssuerCheckedSession
+		vouched bool
+	)
+	err := r.withTx(ctx, func(tx *sql.Tx) error {
+		out = nil
+		var err error
+		if vouched, err = vouches(ctx, tx, end); err != nil {
+			return err
+		}
+		invalidated, err := readInvalidated(ctx, tx)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, issuerCheckedStatement, openBound(fleet))
+		if err != nil {
+			return fmt.Errorf("iamdomain: read the sessions the issuer is asked about: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var (
+				row                   IssuerCheckedSession
+				epoch, start, current int64
+				doc                   []byte
+			)
+			if err := rows.Scan(&row.Lineage, &row.PersonID, &epoch, &start, &doc, &current); err != nil {
+				return fmt.Errorf("iamdomain: scan a session: %w", err)
+			}
+			if sessionSuperseded(uint64(start), uint64(epoch), invalidated, uint64(current)) {
+				continue
+			}
+			held, err := DecodeSession(doc)
+			if err != nil {
+				readLog.WarnContext(ctx, "iam_session_undecodable", "session", row.Lineage, "error", err.Error())
+				vouched = false
+				continue
+			}
+			row.Check = held.IssuerCheck
+			out = append(out, row)
 		}
 		return rows.Err()
 	})

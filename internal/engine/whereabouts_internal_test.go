@@ -119,9 +119,6 @@ func TestWhatRunsANodeIsWhatItsLeaseOrTheRecordNames(t *testing.T) {
 					t.Errorf("%s, its engine is run by %q (%v, %v, %v), want %q", asked, process, runs, err, allErr, tc.runs)
 				}
 			}
-			if present, err := (nodeRoster{e}).Present(t.Context(), "node-a"); err != nil || present != (tc.runs != "") {
-				t.Errorf("the sandbox is told %v (%v) of a node whose engine is run by %q", present, err, tc.runs)
-			}
 		})
 	}
 }
@@ -148,11 +145,11 @@ func evictedOnExecutorLog(t *testing.T, node string, back bool) *store.DB {
 }
 
 // A BOX'S HOST IS WAITED FOR WHILE IT RUNS OR IS STARTED AGAIN, however its starts fail: the box is on
-// its disk. One that was stopped, or that nothing names, keeps no box; nor does one that was evicted,
-// whatever it does since: an eviction is how a person ends the wait for a node that won't come back.
+// its disk. So is one that nothing names, for the host grace. One that was stopped keeps no box; nor
+// does one that was evicted, whatever it does since: an eviction is how a person ends the wait.
 //
-// Mutation: take a node that is down to start again, or that fails to, for one that is gone, or a
-// stopped one for one that comes back; ask for no eviction, or go by one taken back.
+// Mutation: take a node that is down to start again, that fails to, or that nothing names, for one
+// that is gone, or a stopped one for one that comes back; ask for no eviction, or go by one taken back.
 func TestABoxsHostIsWaitedForWhileItRunsOrStartsAgain(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -166,11 +163,13 @@ func TestABoxsHostIsWaitedForWhileItRunsOrStartsAgain(t *testing.T) {
 		"it was evicted, and is down":    {away: []coord.NodeAway{isAway("node-a", coord.AwayGone)}, evicted: true},
 		"it was evicted and taken back":  {holds: "node-a:1", evicted: true, back: true, want: sandbox.BoxHost{Boot: "node-a:1"}},
 		"it takes work":                  {holds: "node-a:1", want: sandbox.BoxHost{Boot: "node-a:1"}},
-		"it is down":                     {away: []coord.NodeAway{isAway("node-a", coord.AwayGone)}, want: sandbox.BoxHost{Returns: true}},
-		"it starts":                      {away: []coord.NodeAway{isAway("node-a", coord.AwayStarting)}, want: sandbox.BoxHost{Returns: true}},
-		"it fails to start":              {away: []coord.NodeAway{isAway("node-a", coord.AwayFailed)}, want: sandbox.BoxHost{Returns: true}},
-		"it was stopped":                 {away: []coord.NodeAway{isStopped("node-a")}},
-		"it is nowhere":                  {},
+		"it is down":                     {away: []coord.NodeAway{isAway("node-a", coord.AwayGone)}, want: sandbox.BoxHost{Awaited: "is starting again"}},
+		"it starts":                      {away: []coord.NodeAway{isAway("node-a", coord.AwayStarting)}, want: sandbox.BoxHost{Awaited: "is starting again"}},
+		"it fails to start": {away: []coord.NodeAway{isAway("node-a", coord.AwayFailed)}, want: sandbox.BoxHost{
+			Awaited: "has yet to get its engine started (failed starts in a row: 1)"}},
+		"it was stopped": {away: []coord.NodeAway{isStopped("node-a")}},
+		"it is nowhere": {want: sandbox.BoxHost{Awaited: "runs no engine and has not said why, for 0s so far, " +
+			"and is given up in 15m0s"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -434,7 +433,7 @@ func TestAnUnreachableStoreNeverSaysThatANodeIsGone(t *testing.T) {
 		"the record can't be read again": func() *Backends { return unread(2) },
 	} {
 		for question, ask := range map[string]func(e *Engine) (any, error){
-			"who drives its boxes": func(e *Engine) (any, error) { return nodeRoster{e}.Present(t.Context(), "node-a") },
+			"who drives its boxes": func(e *Engine) (any, error) { return nodeRoster{e}.Silent(t.Context(), "node-a") },
 			"where they all are":   func(e *Engine) (any, error) { return e.whereAll(t.Context()) },
 			"may it be evicted":    func(e *Engine) (any, error) { return e.nodeSeen(t.Context(), "node-a") },
 			"may it keep a box":    func(e *Engine) (any, error) { return e.boxHost(t.Context(), "node-a") },

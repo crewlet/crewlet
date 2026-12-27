@@ -183,6 +183,8 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 			// authority.
 		}
 	}
+	// AND THE PACKAGES OF THE COMPANY'S MODULES, its own and this node's.
+	jobs = append(jobs, e.moduleJobs()...)
 	if e.mailboxes != nil {
 		// For the meets' reason: a mailbox has no age that tells a seat
 		// in the company from one that left, so retiring a removed seat's

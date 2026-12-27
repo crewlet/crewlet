@@ -41,7 +41,7 @@ subcommand below is served by it.
 | `crewlet fleet stop <node> [config] [-now] [-force] [-wait]` | Have a node finish its work, go down and stay down until it is started. Refused while another node is away, or the company or the broker needs this one, unless `-force`. Token takes `admin` |
 | `crewlet fleet start <node> [config] [-mode MODE] [-wait]` | Start a node that was stopped, or that can't run its engine now, rather than at its next try, through any running node or at its own address. An engine that runs is left as it is. Token takes `admin` |
 | `crewlet fleet settings <node> [config] [-all] [-json]` | What a node runs with, what gives each value (its file, its command line, its environment or a default), and what would keep Crewlet from changing its file, through any running node or at its own address while its engine is down. Token takes `admin` |
-| `crewlet fleet set <node> <setting>=<value> … [config] [-check] [-now] [-force] [-wait]` | Change settings in a node's file and have the node restart with it, through any running node. It goes back to the file it had where it isn't at work with the new one within 10 minutes. Token takes `admin` |
+| `crewlet fleet set <node> <setting>=<value> … [config] [-check] [-now] [-force] [-wait]` | Change settings in a node's file and have the node restart with it, through any running node, or at its own address while its engine is down. It goes back to the file it had where it isn't at work with the new one within 10 minutes. Token takes `admin` |
 | `crewlet fleet set <node> -keep [config]` | Have a node keep a change that it is at work with and would go back from: one of who gets in, or where, to the only node that takes requests. Token takes `admin` |
 | `crewlet fleet broker list [config] [-json]` | Each live node's broker kind (`member`, `leaf`, `client`, or `unknown` for a kind this build does not know) beside how the JetStream metadata group counts it (read through a member), and every disagreement in words: a member gone for good that the group still counts in every election, with the command that removes it. Token takes `admin` |
 | `crewlet fleet broker remove <node> -confirm <node> [-force]`, or `-peer <peer> -confirm <peer>` | Stop the metadata group counting a member gone for good, through a live member's system account, by node id or by the peer id `list` shows for a voter no member can name. Refused while the node holds a live presence lease as a member, or is away and expected back; `-force` is for a member wedged yet still renewing it. Token takes `admin` |
@@ -71,6 +71,12 @@ subcommand below is served by it.
 | `crewlet config diff <UUID> [-against <UUID\|active>]` | Structural diff of two revisions (paths and values), always redacted |
 | `crewlet config activate <UUID>` | Make a stored revision what this node boots on, published to the fleet at its next start only while the fleet still runs the revision this node knew. Activating the fleet's own revision mints a new epoch, which is how a rotated secret takes effect. A running fleet: `POST /config/revisions/<UUID>/revert` or `POST /config/reload` |
 | `crewlet config rekey [-dry-run]` | Re-encrypt the config document this node boots on under the active key (master-key rotation) |
+| `crewlet module list` | The [modules](#crewlet-module) this company installed: name, version, title and where each came from |
+| `crewlet module add <name\|address[:version]\|file> [-name NAME] [-yes]` | Show what a module asks for and, on a yes, install it or change it to that version |
+| `crewlet module remove <name> [-yes]` | Remove an installed module |
+| `crewlet module pack <dir> [-o FILE]` | Write a module's folder as one package file |
+| `crewlet module push <dir\|file> <address>` | Publish a module to a container registry, under its own version |
+| `crewlet module store <dir> [address]` | Check a store's folder, or sign the list of its modules and publish it |
 | `crewlet secrets keygen [-key-id ID]` | Generate a fresh encryption-keyring key and the `crewlet.yaml` snippet to install it |
 | `crewlet secrets set <NAME>...` | Store one encrypted secret, or several as one write, in the [secret store](../concepts/secret-store.md); the engine resolves `${NAME}` from it ahead of the environment and a running node re-activates the revision that reads it. `admin` through a node |
 | `crewlet secrets list` | List stored secret names and metadata (never values). `admin` through a node |
@@ -409,7 +415,8 @@ holds `admin` ([While a node's engine can't
 run](api-endpoints.md#while-a-nodes-engine-cant-run)). [The other nodes of its fleet
 say it too](../guides/fleet.md#a-node-whose-engine-cant-run). [`crewlet fleet
 start`](#crewlet-fleet-start) starts the next one at once, and so does **Start now** on
-the page a browser gets at the node's address. `ps` shows what answers for the node as
+the page a browser gets at the node's address. [`crewlet fleet set`](#crewlet-fleet-set)
+starts it with a changed setting. `ps` shows what answers for the node as
 `crewlet caretaker`. The log has each engine's error, and `engine_retry_scheduled` with
 the time of the next try.
 
@@ -1016,6 +1023,80 @@ The store is shared, so run this **once for the fleet**, not per node. A run thr
 
 ---
 
+## `crewlet module`
+
+A module is an integration that is not part of the engine. `list`, `add` and `remove` go through a running node (`-api`, else the `api.host:port` of `-config`) with the token in `CREWLET_API_TOKEN`; `pack` and `push` are for whoever writes one, and reach no node.
+
+### `crewlet module list`
+
+```
+crewlet module list [-config PATH] [-api URL]
+```
+
+Prints what the company installed. Takes `config.read`.
+
+### `crewlet module add`
+
+```
+crewlet module add stripe [-name NAME] [-yes]
+crewlet module add ghcr.io/acme/crewlet-stripe
+crewlet module add ghcr.io/acme/crewlet-stripe:2.1.0
+crewlet module add ./stripe-2.1.0.tar.gz
+```
+
+One word names a module of the [store](../getting-started/configuration.md#modules). The node fetches the package from its public registry, or takes the file, and the command prints **what the module asks for**: the hosts it sends requests to, the secrets it holds, what it puts in each agent's box, its tools, what wakes agents, and what they are told. Then it asks, and on a yes changes [`modules`](../getting-started/configuration.md#modules) in the company's settings, which takes `config.write`. An address without a version takes the highest one that is three plain numbers.
+
+- Over an installed version it prints what is new and which words changed, and asks only where the update can do or reach something new, comes from another address, removes an answer the new version no longer takes, or needs one nobody gave. The answers it removes leave the settings in the same change.
+- `-name` installs it under a name of your own, so one module can be installed twice.
+- `-yes` skips the question. Without it, a command nobody answers changes nothing.
+- A file is handed to the node, which has the company keep it, so it needs no registry.
+
+### `crewlet module remove`
+
+```
+crewlet module remove NAME [-yes]
+```
+
+Asks, then removes it from the company's settings. One that is still connected is refused, naming what to disconnect first. The package is kept for as long as [an older revision can be activated again](../getting-started/configuration.md#modules).
+
+### `crewlet module pack`
+
+```
+crewlet module pack DIR [-o FILE]
+```
+
+Checks the module in `DIR` as the engine will and writes it as one file, `NAME-VERSION.tar.gz` unless `-o` names another, printing its digest. It packs `module.yaml`, `logo.svg`, `README.md`, `LICENSE` and, for a module that has one, `module.wasm`; anything else in the folder is left out. The same files always make the same package.
+
+### `crewlet module push`
+
+```
+CREWLET_REGISTRY_USER=acme CREWLET_REGISTRY_TOKEN=... crewlet module push DIR ghcr.io/acme/crewlet-stripe
+```
+
+Publishes a folder or a packed file to a container registry, as the version `module.yaml` says. Publishing the same package again changes nothing, and a version that is already there with other bytes is refused: give the module a new version. Make the repository public at the registry, since a company's nodes read it without a sign-in.
+
+### `crewlet module store`
+
+```
+crewlet module store DIR
+CREWLET_STORE_SIGNING_KEY="$(cat store.pem)" crewlet module store DIR ghcr.io/acme/store
+```
+
+For whoever publishes a store, the signed list of modules a node [offers](../getting-started/configuration.md#modules). `DIR` holds one file for each module, `NAME.yaml`:
+
+```yaml
+publisher: Acme
+source: ghcr.io/acme/crewlet-stripe
+versions:
+  2.1.0:
+    published: 2026-12-14
+    digest: "sha256:9f2c…"     # as crewlet module push prints it
+```
+
+The command fetches every version named, checks it as the engine will, and reads its title, logo, README, licence and what it asks for out of the package. Without an address it stops there, so a pull request can be checked without the key. With one it signs the list and publishes it, in place of the one before. The key is an Ed25519 private key as `openssl genpkey -algorithm ed25519` writes it. An engine takes a list only from a key it ships.
+
+---
+
 ## `crewlet validate`
 
 ```
@@ -1024,8 +1105,11 @@ crewlet validate [-config <tier-a.yaml>] [-company <tier-b.yaml>] [-json]
 ```
 
 Validates a config, or a repository's [checks
-file](../concepts/gitlet.md#the-checks-file), and prints a summary, reaching
-nothing: no broker, no store, no provider is dialled.
+file](../concepts/gitlet.md#the-checks-file), and prints a summary. It dials no
+broker, no store and no provider. The one thing it fetches is the package of
+each [module](../getting-started/configuration.md#modules) a company names, from
+where it was published, and it keeps none. A module added as a file is on the
+company's own nodes alone, so that one is a warning that nobody checked it here.
 
 **Two forms.** Name **one file** and it validates that document. Name
 **neither** and it validates both tiers together, from `-config` and
@@ -1937,7 +2021,7 @@ crewlet fleet set <node> <setting>=<value> … [-check] [-now] [-force] [-wait] 
 crewlet fleet set <node> -keep [<config.yaml>] [-api URL]
 ```
 
-[Change settings in a node's file](../guides/node-settings.md#changing-a-setting), by the paths that [`crewlet fleet settings`](#crewlet-fleet-settings) lists. All that are named in one command are one change, and the node restarts once. Any running node takes it for any other ([the route](api-endpoints.md#changing-a-nodes-settings)). The token in `CREWLET_API_TOKEN` takes `admin`.
+[Change settings in a node's file](../guides/node-settings.md#changing-a-setting), by the paths that [`crewlet fleet settings`](#crewlet-fleet-settings) lists. All that are named in one command are one change, and the node restarts once. Any running node takes it for any other, and so does the node itself, at its own address too while its engine is down ([the route](api-endpoints.md#changing-a-nodes-settings)). The token in `CREWLET_API_TOKEN` takes `admin`.
 
 A value that reads as JSON is sent as that, so `4` is a number, `null` takes the setting out of the file, and `'["data","seats"]'` is a list. Anything else is text. Every setting stands before the flags.
 
@@ -1948,7 +2032,7 @@ It prints what each setting was and is, then whatever the change makes worth kno
 | `-check` | Prints that, or why the change is refused, and changes nothing |
 | `-now` | Doesn't wait for the work the node runs, as for [`crewlet fleet restart`](#crewlet-fleet-restart-and-crewlet-fleet-drain) |
 | `-force` | Goes although another node is away, or the company or the broker needs this one. It doesn't get past a file the node wouldn't start with |
-| `-wait` | Goes on until the node has kept the change or gone back to the file it had, and fails where it went back, saying why. It has the node keep [a change that takes somebody who gets in](../guides/node-settings.md#changing-a-setting), and follows the node to a new `api.port` |
+| `-wait` | Goes on until the node has kept the change or gone back to the file it had, and fails where it went back, saying why. It has the node keep [a change that takes somebody who gets in](../guides/node-settings.md#changing-a-setting), and follows the node to a new `api.port`. It fails at once for a node that was stopped, which tries nothing until it is started |
 | `-keep` | Has the node keep such a change, made without `-wait`. It stands alone, with no setting and none of the other flags |
 
 Where Crewlet can't change the file, the command fails and prints what to write there by hand.
@@ -3100,6 +3184,10 @@ answers:                          # what each request Ask Crewlet sends answers
   - route: GET /tokens/breakdown  # a route pattern, {name} matching one segment
     status: 200                   # default 200
     body: {rows: [{seat: ada, tokens: 51200}, {seat: grace, tokens: 1200}]}
+  - route: PATCH /fleet/settings/{node}
+    action: fleet.operate         # for a write that a proposed change goes to: the verb it is decided by
+    dry_run: true                 # and that it answers ?dry_run=true as a check, which gets this body
+    body: {node: node-b, changed: true, moves: [{path: logging.level, class: open, after: debug}], warnings: []}
 script:                           # the scripted model's rounds; ignored with -model
   - call: get_spend
     args: {window: week}

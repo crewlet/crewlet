@@ -98,6 +98,11 @@ type Routed struct {
 	// Held is a recipient the change told and does not wake: nothing is
 	// delivered, and an agent seat's held wake is recorded ([types.WakeHeld]).
 	Held bool
+
+	// Refused is why this copy wakes nobody, where only the parser can know
+	// (it counted, [ModuleWakesPerSubject]): recorded as the service's own
+	// refusals are. Empty for a copy that is delivered.
+	Refused SkipReason
 }
 
 // Recipient is an addressee, in any of the forms a third-party app can name one.
@@ -197,6 +202,12 @@ type Options struct {
 	// nothing here parses.
 	FirstParty []string
 
+	// Behind reports whether this node runs older settings than the ones
+	// activated at that instant, a delivery's (types.RawWebhook.SettingsAt). One
+	// it has no parser for is then passed ([DeferNewerSettings]). Nil is a node
+	// whose settings never change, which is never behind.
+	Behind func(settings time.Time) bool
+
 	// DeadLetters is what the replay of the inbound group's unhandled
 	// deliveries lists, reads and drops them through (replay.go). Nil is
 	// Queue's own verbs. The engine hands over the ledger its alarm reading
@@ -231,6 +242,9 @@ type Service struct {
 
 	// firstParty is [Options.FirstParty], as a set.
 	firstParty map[string]bool
+
+	// behind is [Options.Behind].
+	behind func(settings time.Time) bool
 
 	// retired is every source whose parser [Service.Unregister] took away,
 	// the only way to tell a DISCONNECTED surface from one nothing here ever
@@ -283,6 +297,7 @@ func New(opts Options) (*Service, error) {
 		admits:   opts.Admits,
 		now:      opts.Now,
 		observe:  opts.Observe,
+		behind:   opts.Behind,
 
 		firstParty: make(map[string]bool, len(opts.FirstParty)),
 	}
@@ -539,6 +554,16 @@ func (s *Service) handle(ctx context.Context, ev *events.Event, replaying bool) 
 		// tells an operator their integration is wired at the edge and
 		// nowhere else.
 		//
+		// NEITHER, WHERE THE APP WAS CONNECTED SINCE this node's settings:
+		// asked before anything else, as a source it retired can be connected
+		// again.
+		if s.behind != nil && !w.SettingsAt.IsZero() && s.behind(w.SettingsAt) {
+			d := &Deferral{Reason: DeferNewerSettings, Err: fmt.Errorf(
+				"no parser for %q under this node's settings, which are older than the delivery's", ev.Source)}
+			log.InfoContext(ctx, "inbound_deferred", "source", ev.Source,
+				"event", ev.ID, "reason", string(d.Reason), "error", d.Err)
+			return queue.Pass(string(d.Reason), d)
+		}
 		// AND A DISCONNECTED SURFACE IS NEITHER. A delivery arriving after
 		// [Service.Unregister] is a webhook still registered at a
 		// third-party app for an integration this company no longer has,
@@ -666,6 +691,12 @@ func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, e
 	}
 	if r.Held {
 		return s.held(ctx, ev, r, party)
+	}
+	if r.Refused != "" {
+		log.WarnContext(ctx, "notification_skipped", "source", r.Source,
+			"handle", party.Handle, "reason", string(r.Refused))
+		s.skip(ctx, r.Source, party.Handle, r.Refused, nil)
+		return nil
 	}
 	if deliverable, why := Deliverable(prompts, reg, r.Inbound, party); !deliverable {
 		log.InfoContext(ctx, "notification_skipped", "source", r.Source,
@@ -1026,6 +1057,10 @@ const (
 	// ReasonRateLimited: the company's notification rate limit refused the
 	// recipient another wake.
 	ReasonRateLimited SkipReason = "rate limit exceeded"
+	// ReasonNobodyActed: the event names nobody who acted, so it may be the
+	// recipient's own doing, and such events woke it often enough today
+	// ([ModuleWakesPerSubject]).
+	ReasonNobodyActed SkipReason = "woken often enough today by events that name nobody"
 )
 
 // Valid reports whether r is a reason this build records. A reason read off
@@ -1035,7 +1070,7 @@ func (r SkipReason) Valid() bool {
 	switch r {
 	case ReasonUnreadable, ReasonRetired, ReasonUnparsed, ReasonParseFailed,
 		ReasonNoSeat, ReasonHumanSeat, ReasonSelfAction, ReasonUnaddressable,
-		ReasonRateLimited:
+		ReasonRateLimited, ReasonNobodyActed:
 		return true
 	}
 	return false

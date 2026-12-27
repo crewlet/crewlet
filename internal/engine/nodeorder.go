@@ -188,9 +188,8 @@ func (s said) is() bool {
 
 // nodeOrders is what this node was told.
 type nodeOrders struct {
-	// taking holds one token while an order is judged and taken, so no two are decided
-	// from one moment.
-	taking chan struct{}
+	// taking is had while an order is judged and taken.
+	taking orderTurn
 
 	// started is this node having started, before which it takes no order. down is its
 	// being told to go down; hurry its being told not to wait for the work it runs; and
@@ -226,7 +225,7 @@ type goesFor struct {
 }
 
 func newNodeOrders() *nodeOrders {
-	return &nodeOrders{taking: make(chan struct{}, 1),
+	return &nodeOrders{taking: newOrderTurn(),
 		started: newSaid(), down: newSaid(), hurry: newSaid(), stopped: newSaid(), atWork: newSaid(),
 		pause: func() time.Duration { return brokerleave.Pause(rand.N[time.Duration]) }}
 }
@@ -287,7 +286,7 @@ func (e *Engine) orderSelf(ctx context.Context, order NodeOrder, from string) (c
 	if err := order.check(); err != nil {
 		return coord.NodeAway{}, err
 	}
-	done, err := e.orders.take(ctx)
+	done, err := e.orders.taking.take(ctx)
 	if err != nil {
 		return coord.NodeAway{}, err
 	}
@@ -311,11 +310,16 @@ func (e *Engine) orderSelf(ctx context.Context, order NodeOrder, from string) (c
 	return e.carryOut(ctx, t, from, func() error { return nil })
 }
 
-// take is this node's to judge an order and to take it, until what it answers is called.
-func (o *nodeOrders) take(ctx context.Context) (done func(), err error) {
+// orderTurn is one order's at a time to be judged and taken in, so that no two are decided from one moment.
+type orderTurn chan struct{}
+
+func newOrderTurn() orderTurn { return make(orderTurn, 1) }
+
+// take waits for the turn, which is the caller's until done is called.
+func (t orderTurn) take(ctx context.Context) (done func(), err error) {
 	select {
-	case o.taking <- struct{}{}:
-		return func() { <-o.taking }, nil
+	case t <- struct{}{}:
+		return func() { <-t }, nil
 	case <-ctx.Done():
 		return nil, fmt.Errorf("%w: another order was still being judged: %w", ErrNodeUndecided, ctx.Err())
 	}
@@ -608,7 +612,7 @@ func (e *Engine) spared(ctx context.Context, reason coord.AwayReason, holds away
 		return spare{}, &OthersAway{Nodes: others}
 	}
 	if stays {
-		err = e.rolesSpare(ctx, nil)
+		err = e.rolesSpare(ctx)
 	}
 	if _, needed := whyHeld(err); needed || reason == coord.AwayDrain {
 		return spare{}, undecided(err)
@@ -786,12 +790,11 @@ func (e *Engine) goesNow(ctx context.Context, goes *goesFor, by judgement) error
 // takesTurn is [Engine.goesNow] once the broker's other members count this node as gone.
 func (e *Engine) takesTurn(ctx context.Context, goes *goesFor, holds awayHolds) error {
 	o := e.orders
-	select {
-	case o.taking <- struct{}{}:
-		defer func() { <-o.taking }()
-	case <-ctx.Done():
-		return ctx.Err()
+	done, err := o.taking.take(ctx)
+	if err != nil {
+		return err
 	}
+	defer done()
 	if o.goes.Load() != goes {
 		return errToldOtherwise
 	}

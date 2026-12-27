@@ -1,0 +1,166 @@
+package module
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// many is a flow mapping of n entries, each written by entry.
+func many(n int, entry func(i int) string) string {
+	var out []string
+	for i := range n {
+		out = append(out, entry(i))
+	}
+	return "{" + strings.Join(out, ", ") + "}"
+}
+
+// TestAValueOutOfItsFormIsRefused names one file for each way a value can be
+// wrong in itself, where [TestAWrongDefinitionIsRefusedWithItsLine] has the
+// rules that hold the parts to each other.
+func TestAValueOutOfItsFormIsRefused(t *testing.T) {
+	const (
+		getTeam  = "    get: https://{company.workspace}.tracker.example.com/api/team\n"
+		boxEnv   = `    env: {TRACKER_TOKEN: "{agent.session}", TRACKER_CONFIG: "{box.folder}/config.json"}`
+		boxFile  = "      config.json: '{{\"token\": \"{agent.session}\", \"user\": \"{agent.handle}\"}}'\n"
+		facts    = `      facts: {State: issue.state, Priority: 'issue.fields["Priority level"]'}` + "\n"
+		notify   = "      notify: {about: Whether its followers are told, kind: toggle, optional: true}\n"
+		nickname = "    nickname: {kind: text, label: Name in the tracker, optional: true}\n"
+		issued   = "        expires: session.ends_at\n"
+		apiKey   = "    api_key: {kind: secret, label: API key}\n"
+		triage   = "    triage: {kind: agent, label: Who gets an issue nobody owns, optional: true}\n"
+		deep     = "    json: {body: \"{args.body}\", options: {notify: \"{args.notify}\", source: crewlet}}\n"
+	)
+	nested := "x"
+	for range maxDepth + 1 {
+		nested = "{a: " + nested + "}"
+	}
+	for name, c := range map[string]struct {
+		replace []string
+		want    string
+	}{
+		"a list for a word":       {[]string{"title: Acme Tracker", "title: [Acme Tracker]"}, "title must be one value"},
+		"two lines for one":       {[]string{"title: Acme Tracker", `title: "Acme\nTracker"`}, "title must be one line"},
+		"a word with a space":     {[]string{"title: Acme Tracker", `title: "Acme Tracker "`}, "title must not be empty, or begin or end with a space"},
+		"a word for a list":       {[]string{"options:\n        - team\n        - {value: enterprise, label: Enterprise, note: Has audit events.}", "options: team"}, "options must be a list"},
+		"an empty list":           {[]string{"steps:\n    - Under **Webhooks**, add the address with this secret.", "steps: []"}, "steps is an empty list"},
+		"too long a list":         {[]string{"    - Under **Webhooks**, add the address with this secret.\n", strings.Repeat("    - Once more.\n", maxTodo+1)}, fmt.Sprintf("has %d items, and %d is the most", maxTodo+1, maxTodo)},
+		"a key that is a list":    {[]string{"title: Acme Tracker\n", "title: Acme Tracker\n? [a, b]\n: c\n"}, "has a key that is not one word"},
+		"a name in capitals":      {[]string{nickname, "    NickName: {kind: text, label: Name}\n"}, "must be named in small letters"},
+		"too many names":          {[]string{"    team: {label: Team}\n", "    team: {label: Team}\n" + keeps(maxKeeps)}, fmt.Sprintf("and %d is the most", maxKeeps)},
+		"a format in words":       {[]string{"format: 1", "format: one"}, "must be the format's number"},
+		"a host with a scheme":    {[]string{"  - mcp.tracker.example.com\n", "  - https://mcp.tracker.example.com\n"}, "must be a host alone"},
+		"a host with a bad port":  {[]string{"  - mcp.tracker.example.com\n", "  - mcp.tracker.example.com:0\n"}, "must be a host alone"},
+		"a host of one word":      {[]string{"  - mcp.tracker.example.com\n", "  - localhost\n"}, "must be a host alone"},
+		"a value kept as a host":  {[]string{"  - mcp.tracker.example.com\n", "  - \"{company.team}.example.com\"\n"}, "names {company.team}, which is no setting"},
+		"an empty address":        {[]string{getTeam, "    get: \"\"\n"}, "check.get is empty"},
+		"too long an address":     {[]string{"/api/team\n", "/api/" + strings.Repeat("x", maxURL) + "\n"}, fmt.Sprintf("and %d is the most", maxURL)},
+		"a bell in an address":    {[]string{getTeam, "    get: \"https://mcp.tracker.example.com/\\a\"\n"}, "check.get holds a character nobody can see"},
+		"half a place":            {[]string{"/api/team\n", "/api/{team\n"}, "check.get "},
+		"no address":              {[]string{getTeam, ""}, "needs an address under its method"},
+		"two bodies":              {[]string{"    form: {q", "    json: {a: b}\n    form: {q"}, "has more than one body"},
+		"a header with a space":   {[]string{"headers: {X-Region:", "headers: {X Region:"}, "is no name for a header or a field"},
+		"too many fields":         {[]string{`form: {q: "{args.words}", state: "{args.state}"}`, "form: " + many(maxFields+1, func(i int) string { return fmt.Sprintf(`f%d: "{args.words}{args.state}"`, i) })}, fmt.Sprintf("has %d entries, and %d is the most", maxFields+1, maxFields)},
+		"a body without a floor":  {[]string{deep, "    json: {body: \"{args.body}\", options: " + nested + "}\n"}, fmt.Sprintf("is more than %d levels deep", maxDepth)},
+		"a number JSON lacks":     {[]string{"source: crewlet", "source: .inf"}, "is no JSON number"},
+		"a number in hex":         {[]string{"source: crewlet", "source: 0x1F"}, "is no JSON number"},
+		"an auth named nobody":    {[]string{"  trade:\n", "  nobody:\n"}, "is what a request without a credential goes out as"},
+		"a time in words":         {[]string{"within: 5m", "within: soon"}, "must be a length of time such as"},
+		"a time too short":        {[]string{"within: 5m", "within: 2s"}, "must be between 1m0s and 1h0m0s"},
+		"a time from nowhere":     {[]string{"time: {part: t, within: 5m}", "time: {within: 5m}"}, "needs a header, or a part of the signature's own"},
+		"the standard, explained": {[]string{"    kind: hmac\n", "    kind: standard\n"}, "is the standard scheme, which says everything but the secret"},
+		"a signature of no place": {[]string{`value: "{hex}"`, "value: signed"}, "has a value that is not one signature"},
+		"a signature twice":       {[]string{`value: "{hex}"`, `value: "{hex}{base64}"`}, "has a value that is not one signature"},
+		"an echo without a name":  {[]string{"echo: challenge}", `echo: "{challenge}"}`}, "sends back an echo that has no name of its own"},
+		"an echo of a list":       {[]string{"echo: challenge}", "echo: [challenge, token]}"}, "sends back an echo that has no name of its own"},
+		"an echo in two ways":     {[]string{"echo: challenge}", "echo: challenge, header: X-Echo, text: true}"}, "sends its echo back in one way"},
+		"an echo named and bare":  {[]string{"echo: challenge}", "echo: challenge, key: verification, text: true}"}, "sends its echo back in one way"},
+		"words that may be empty": {[]string{`body: "{args.body}", options`, `body: "{args.body} {args.notify}", options`}, "names {args.notify}, which may have no value, where one is needed"},
+		"a path that may be open": {[]string{"/api/search\n", "/api/search/{args.state}\n"}, "names {args.state}, which may have no value, where one is needed"},
+		"a signer rarely asked":   {[]string{`X-Audit-Key: "{company.audit_key}"`, `X-Audit-Key: "Key {company.audit_key}"`}, "names {company.audit_key}, which may have no value, where one is needed"},
+		"a toggle rarely asked":   {[]string{triage, "    loud: {kind: toggle, label: Loud, only: {plan: enterprise}}\n" + triage, "/api/team\n", "/api/team/{company.loud}\n"}, "names {company.loud}, which may have no value, where one is needed"},
+		"a signer left out":       {[]string{"{kind: secret, label: Personal token}", "{kind: secret, label: Personal token, optional: true}", "    json: {token: \"{agent.token}\"}", "    json: {token: \"T{agent.token}\"}"}, "names {agent.token}, which may have no value, where one is needed"},
+		"a list in an address":    {[]string{"issue: {about: The issue's id}, content:", "issue: {about: The issue's id, kind: list}, content:"}, "names {args.issue}, a list, where one value goes"},
+		"a list in a header":      {[]string{"    form: {q", "    headers: {X-Words: \"{args.words}\"}\n    form: {q", "words: {about: What to look for}", "words: {about: What to look for, kind: list}"}, "names {args.words}, a list, where one value goes"},
+		"a fragment":              {[]string{"/api/team\n", "/api/team#top\n"}, "has a #, and what follows one is never sent"},
+		"a header not its own":    {[]string{"headers: {X-Region:", "headers: {host: example.com, X-Region:"}, "is a header the engine writes itself"},
+		"two authorizations":      {[]string{`headers: {Authorization: "Bearer {agent.session}"}`, `{headers: {authorization: "Bearer {agent.session}"}, basic: {user: "{agent.session}"}}`}, "writes the Authorization header twice"},
+		"a body for a GET":        {[]string{"/api/me\n", "/api/me\n    as: trade\n"}, `goes out as "trade", which adds to a request's body, and a GET has none`},
+		"a body of another kind":  {[]string{"    form: {q", "    as: trade\n    form: {q"}, `goes out as "trade", which adds to another kind of body`},
+		"a body for a server":     {[]string{"{url: https://mcp.tracker.example.com/v1}", "{url: https://mcp.tracker.example.com/v1, as: trade}"}, "what a tool server is sent is the engine's own"},
+		"a name two write":        {[]string{"json: {minutes: 60}", "json: {minutes: 60, token: mine}"}, `writes "token" itself, which "trade" adds`},
+		"a header two write":      {[]string{`headers: {X-Region:`, `headers: {x-api-key: mine, X-Region:`}, `writes "X-Api-Key" itself, which "company" adds`},
+		"a proof of two secrets":  {[]string{`secret: "{company.signing_secret}"`, `secret: "{company.signing_secret}{company.api_key}"`}, "is more than one place"},
+
+		// Settings.
+		"a choice of nothing":       {[]string{"      options:\n        - {value: eu, label: Europe, with: {files: files-eu, mcp: mcp-eu}}\n        - {value: us, label: United States, with: {files: files}}\n", ""}, "is a choice and needs options"},
+		"options of a text":         {[]string{nickname, "    nickname: {kind: text, label: Name, optional: true, options: [a, b]}\n"}, "has options, which only a choice has"},
+		"a default left out":        {[]string{"      default: team\n", "      default: team\n      optional: true\n"}, "leave out optional"},
+		"a shape of a toggle":       {[]string{nickname, "    nickname: {kind: toggle, label: Name, shape: {pattern: a, says: a}}\n"}, "has a shape, which a toggle has already"},
+		"a default its shape bars":  {[]string{"      example: acme\n", "      default: Acme Inc\n"}, `has the default "Acme Inc", which its own shape refuses`},
+		"a pattern that is none":    {[]string{`pattern: "[a-z0-9-]{2,40}"`, `pattern: "[a-z"`}, "is no pattern"},
+		"asked under two others":    {[]string{"only: {plan: enterprise}", "only: {plan: enterprise, workspace: x}"}, "names one other setting and its answer"},
+		"asked under a text":        {[]string{"only: {plan: enterprise}", "only: {workspace: acme}"}, "which is neither a choice nor a toggle"},
+		"asked under half a toggle": {[]string{triage, "    loud: {kind: toggle, label: Loud}\n    triage: {kind: agent, label: Who, optional: true, only: {loud: maybe}}\n"}, "it is true or false"},
+		"a hint of a kept value":    {[]string{"hint: The first part of your address, before **.tracker.example.com**.", `hint: "You are {company.team}."`}, "names {company.team}, which is no setting"},
+		"a hint with half a place":  {[]string{"hint: The first part of your address, before **.tracker.example.com**.", `hint: "Write { here."`}, "company.settings.workspace.hint "},
+
+		// Kept values.
+		"a value kept twice":          {[]string{"    team: {label: Team}\n", "    team: {label: Team}\n    region: {label: Region}\n"}, "is the name of a setting already"},
+		"made and issued":             {[]string{"      secret: true\n      issued:\n", "      secret: true\n      make: token\n      issued:\n"}, "not both"},
+		"a session without an end":    {[]string{issued, ""}, "needs one of expires"},
+		"a session with two ends":     {[]string{issued, issued + "        lasts: 1h\n"}, "needs one of expires"},
+		"kept and never read":         {[]string{"    team: {label: Team}\n", "    team: {}\n"}, "is kept, and nothing uses it"},
+		"an answer kept nowhere":      {[]string{"keeps: {team: team.name}", "keeps: {team: team.name, plan_name: team.plan}"}, `fills "plan_name", which company.keeps does not have`},
+		"a secret from a check":       {[]string{"    team: {label: Team}\n", "    team: {label: Team, secret: true}\n"}, `fills "team", a secret, from an answer`},
+		"a secret kept in the open":   {[]string{"echo: challenge}", "echo: challenge, unsigned: true, keep: hook}", "    team: {label: Team}\n", "    team: {label: Team}\n    hook: {label: Hook}\n"}, `brings "hook", a secret: write secret: true`},
+		"a value from two handshakes": {[]string{"  handshakes: {when: {type: ping}, echo: challenge}\n", "  handshakes:\n    - {when: {type: ping}, echo: a, unsigned: true, keep: hook}\n    - {when: {type: pong}, echo: a, unsigned: true, keep: hook}\n", "    team: {label: Team}\n", "    team: {label: Team}\n    hook: {label: Hook, secret: true}\n"}, "is brought by 2 things"},
+
+		// A box, answers and conditions.
+		"too many variables":    {[]string{boxEnv, `    env: {TRACKER_CONFIG: "{box.folder}", ` + many(maxBox, func(i int) string { return fmt.Sprintf(`V%d: "{agent.session}"`, i) })[1:]}, fmt.Sprintf("has %d entries, and %d is the most", maxBox+1, maxBox)},
+		"too many files":        {[]string{"    files:\n" + boxFile, "    files: " + many(maxBox+1, func(i int) string { return fmt.Sprintf("f%d: x", i) }) + "\n"}, fmt.Sprintf("has %d entries, and %d is the most", maxBox+1, maxBox)},
+		"an answer that is any": {[]string{"  says: error.message\n", "  says: error.message\n  down: {}\n"}, "fits every answer"},
+		"a status that is none": {[]string{"busy: [{status: 429}", "busy: [{status: 4xx}"}, `is "4xx", which is no HTTP status`},
+		"too many tests":        {[]string{"when: {type: audit}", "when: " + many(maxTests+1, func(i int) string { return fmt.Sprintf("t%d: x", i) })}, fmt.Sprintf("has %d tests, and %d is the most", maxTests+1, maxTests)},
+		"a test of no path":     {[]string{"when: {type: audit}", `when: {type: audit, "a..b": x}`}, "is no path into the message"},
+		"a test of two kinds":   {[]string{"when: {type: audit}", "when: {type: {not: a, has: b}}"}, "takes one of not, has and present, and has 2"},
+		"a test of no kind":     {[]string{"when: {type: audit}", "when: {type: {}}"}, "takes one of not, has and present, and has 0"},
+
+		// Events and tools.
+		"too many facts":            {[]string{facts, "      facts: " + many(maxFacts+1, func(i int) string { return fmt.Sprintf("F%d: a", i) }) + "\n"}, fmt.Sprintf("has %d entries, and %d is the most", maxFacts+1, maxFacts)},
+		"a writer of nothing":       {[]string{"      about: audit.id\n", "      about: audit.id\n      writer: audit.by\n"}, "of a text it does not have"},
+		"an author nobody named":    {[]string{"      by: nobody\n", "      by: nobody\n      tell_author: true\n"}, "tells its author, and says that nobody is named"},
+		"otherwise than nothing":    {[]string{`for: {agent: "{company.triage}"}`, `for: {agent: "{company.triage}", otherwise: true}`}, "begins with an entry that counts only after another"},
+		"a mention of nobody":       {[]string{`as: "agent:{handle}"`, `as: "agent:all"`}, "it needs {account} or {handle}"},
+		"an exception of followers": {[]string{"- {followers: true}", "- {followers: true, except: was.body}"}, "which goes with account or mention"},
+		"a value that is no text":   {[]string{"about: audit.id", `about: "{audit.id"`}, "webhook.events[3].about "},
+		"a value of no path":        {[]string{"about: audit.id", `about: "{audit..id}"`}, "has {audit..id}, which is no path into the message"},
+		"options of a toggle":       {[]string{notify, "      notify: {about: Whether, kind: toggle, optional: true, options: [a]}\n"}, "has options, which only a text has"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Parse(tracker(t, c.replace...))
+			var invalid *Invalid
+			if !errors.As(err, &invalid) {
+				t.Fatalf("was not refused: %v", err)
+			}
+			at := slices.IndexFunc(invalid.Problems, func(p Problem) bool { return strings.Contains(p.String(), c.want) })
+			if at < 0 {
+				t.Fatalf("was refused with other words than %q:\n%v", c.want, err)
+			}
+			if invalid.Problems[at].Line == 0 {
+				t.Errorf("names no line: %s", invalid.Problems[at])
+			}
+		})
+	}
+}
+
+// keeps is n more kept values.
+func keeps(n int) string {
+	var b strings.Builder
+	for i := range n {
+		fmt.Fprintf(&b, "    kept%d: {label: Kept}\n", i)
+	}
+	return b.String()
+}

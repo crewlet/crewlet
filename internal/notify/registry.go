@@ -56,6 +56,12 @@ type Registry struct {
 	// stale pairs without ever touching an agent identity.
 	owned map[identityKey]string
 
+	// accounts are the agents' accounts at the company's connections, nil until
+	// somebody said who they are, and accountIDs is each of their ids:
+	// connection -> id -> handle ([Registry.SetAccounts]).
+	accounts   Accounts
+	accountIDs map[string]map[string]string
+
 	// standing is the reading of the identity directory the last human
 	// reconcile applied, and withheld the seats it left out because of it.
 	// See [Standing].

@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/engineparent"
@@ -36,8 +37,9 @@ type EngineStopped struct {
 // administrator orders: see [engine.DownNode].
 type DownNode interface {
 	Order(ctx context.Context, order engine.NodeOrder) (engine.AwayNode, error)
-	// Settings is what the node's settings file says.
+	// Settings is what the node's settings file says, and Change has the node change that.
 	Settings() (engine.NodeSettings, error)
+	Change(ctx context.Context, change engine.SettingsChange) (engine.SettingsChanged, error)
 	// Asked is closed once it was told to start its engine, or to start none any more, whoever
 	// told it, and Stays is who has it start none.
 	Asked() <-chan struct{}
@@ -104,9 +106,10 @@ func (b *Boot) down() whyDown {
 	return failed
 }
 
-// mountOrders has the node take the orders of [App.mountFleetNodes] for itself, and say its settings.
+// mountOrders has the node take the orders of [App.mountFleetNodes] for itself, and say its settings and change them.
 func (b *Boot) mountOrders(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+nodeSettingsPath, b.serveNodeSettings)
+	mux.HandleFunc("PATCH "+nodeSettingsPath, b.changeNodeSettings)
 	for _, op := range engine.NodeOps {
 		mux.HandleFunc("POST "+fleetNodePath(op)+"{node}",
 			func(w http.ResponseWriter, r *http.Request) { b.serveNodeOrder(w, r, op) })
@@ -149,6 +152,25 @@ func (b *Boot) serveNodeSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	says, err := b.standIn.node.Settings()
 	answerNodeSettings(w, r, says, err)
+}
+
+// changeNodeSettings has an administrator change this node's settings, as [App.changeNodeSettings] does. ANY OF THEM: who
+// is one here may change what only a person does there as well ([App.trusts]).
+func (b *Boot) changeNodeSettings(w http.ResponseWriter, r *http.Request) {
+	caller, admin := b.ownAdmin(r)
+	if !admin {
+		b.refuse(w, r, true)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	asked, ok := settingsAskedOf(w, r)
+	if !ok {
+		return
+	}
+	asked.change.By, asked.change.Trusted = iam.ActorFor(caller), true
+	// WithoutCancel, as [App.serveNodeOrder] has it.
+	out, err := b.standIn.node.Change(context.WithoutCancel(r.Context()), asked.change)
+	answerSettingsChange(w, r, asked, out, err, renderChangeRefusal(asked.node, err, asked.patch, authz.Decision{Allowed: true}))
 }
 
 // engineFailure is an engine that can't run.

@@ -2,8 +2,10 @@ package coordtest
 
 import (
 	"bytes"
+	"context"
 	"maps"
 	"slices"
+	"time"
 )
 
 // ---- the seat access ledger -------------------------------------------- //
@@ -146,6 +148,52 @@ var seatAccessCases = []fleetCase{
 		copy(value, `{"n":9}`)
 		if got := string(h.seatAccess("datadog")["sre"]); got != `{"n":1}` {
 			h.t.Fatalf("read back %q, want what was written", got)
+		}
+	}},
+
+	{name: "a watch tells every record there is, where they end, and each change", fn: func(h *fleetHarness) {
+		// WHO EACH AGENT IS AT A VENDOR, known on every node: a record of
+		// another integration or class filed under this one, or a removal
+		// missed, is an event handed to the wrong agent.
+		h.putSeatAccess("datadog", "sre", `{"n":1}`)
+		h.putSeatAccess("gitlab", "nova.1", `{"n":2}`)
+		h.putIntegration("datadog", `{}`)
+		ctx, cancel := context.WithCancel(h.ctx)
+		defer cancel()
+		updates, err := h.f.WatchSeatAccess(ctx)
+		if err != nil {
+			h.t.Fatalf("WatchSeatAccess: %v", err)
+		}
+		there := map[string]string{}
+		for u := next(h, updates, "ledger"); !u.Current; u = next(h, updates, "ledger") {
+			there[u.Kind+"/"+u.Handle] = string(u.Value)
+		}
+		if want := map[string]string{"datadog/sre": `{"n":1}`, "gitlab/nova.1": `{"n":2}`}; !maps.Equal(there, want) {
+			h.t.Fatalf("the watch began with %v, want %v", there, want)
+		}
+		h.putSeatAccess("gitlab", "nova.1", `{"n":3}`)
+		if u := next(h, updates, "ledger"); u.Kind != "gitlab" || u.Handle != "nova.1" || string(u.Value) != `{"n":3}` || u.Current {
+			h.t.Fatalf("after a write the watch told %+v", u)
+		}
+		if err := h.f.DeleteSeatAccessRecord(h.ctx, "gitlab", "nova.1"); err != nil {
+			h.t.Fatalf("DeleteSeatAccessRecord: %v", err)
+		}
+		if u := next(h, updates, "ledger"); u.Kind != "gitlab" || u.Handle != "nova.1" || u.Value != nil || u.Current {
+			h.t.Fatalf("after a removal the watch told %+v", u)
+		}
+
+		// A watch that stopped is told from one that is merely quiet.
+		cancel()
+		deadline := time.After(stallBudget) //fixedwait:liveness
+		for {
+			select {
+			case _, ok := <-updates:
+				if !ok {
+					return
+				}
+			case <-deadline:
+				h.t.Fatal("a cancelled watch never closed its channel")
+			}
 		}
 	}},
 }

@@ -90,9 +90,13 @@ func NothingWaited(status string) bool { return status == statusTimeout || statu
 // Pending"), which says nothing of the mail. A consumer at its bound of unacknowledged
 // messages says it truthfully: what is due again goes out ahead of that bound
 // (nats-server v2.15.4, consumer.go's getNextMsg).
-func HeldNothing(msg *nats.Msg) bool {
-	return RanOut(msg) || msg.Header.Get(statusHeader) == statusNoMsgs &&
-		msg.Header.Get(descriptionHeader) == "No Messages"
+func HeldNothing(msg *nats.Msg) bool { return RanOut(msg) || NoneWaited(msg) }
+
+// NoneWaited reports the one status that is the leader's word that no mail was due: a
+// no-wait pull found none. What may only be done where none waits rests on this, never
+// on [RanOut].
+func NoneWaited(msg *nats.Msg) bool {
+	return msg.Header.Get(statusHeader) == statusNoMsgs && msg.Header.Get(descriptionHeader) == "No Messages"
 }
 
 // RanOut reports a status that ended a pull because its wait ran out. NO PROOF THAT

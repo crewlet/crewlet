@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -378,8 +379,14 @@ func (w Writer) writeSeat(ctx context.Context, reqs []Requirement, in Submission
 				in.Kind, field, strings.Join(fields(reqs), ", "))
 		}
 		if r.Kind != KindSecret {
+			// ONLY WHAT DIFFERS CHANGES THE DOCUMENT, so a form that says again
+			// what stands there, with one new credential, is a rotation.
+			next := typed(r, value)
+			if stands(seat, r.ConfigPath, next) {
+				continue
+			}
 			//nolint:govet // shadow: scoped to this block; see .golangci.yml
-			if err := setPath(seat, r.ConfigPath, typed(r, value)); err != nil {
+			if err := setPath(seat, r.ConfigPath, next); err != nil {
 				return Result{}, err
 			}
 			changed = true
@@ -422,7 +429,7 @@ func (w Writer) writeSeat(ctx context.Context, reqs []Requirement, in Submission
 		}
 	}
 
-	if !changed && len(secretsToWrite) == 0 {
+	if len(in.Values) == 0 {
 		return Result{}, fmt.Errorf("setup: the submission carried no values")
 	}
 	if changed {
@@ -452,8 +459,8 @@ func (w Writer) writeSeat(ctx context.Context, reqs []Requirement, in Submission
 	}
 
 	if !changed {
-		// The pointer was already right and only the value rotated, which
-		// a running process cannot see until an activation refreshes its
+		// The document says it already and at most a value rotated, which a
+		// running process cannot see until an activation refreshes its
 		// snapshot.
 		//nolint:govet // shadow: scoped to this block; see .golangci.yml
 		id, epoch, err := w.Config.Reload(ctx, in.Summary, in.By, in.Expect)
@@ -496,6 +503,23 @@ func turnOn(seat map[string]any, reqs []Requirement, values map[string]string) {
 			block["enabled"] = true
 		}
 	}
+}
+
+// stands reports whether a seat's document holds value at path already.
+func stands(seat map[string]any, path string, value any) bool {
+	var node any = seat
+	for _, segment := range strings.Split(path, ".") {
+		block, _ := node.(map[string]any)
+		held, ok := block[segment]
+		if !ok {
+			return false
+		}
+		node = held
+	}
+	// AS JSON, since one is read from it and the other is a Go value.
+	held, err := json.Marshal(node)
+	next, bad := json.Marshal(value)
+	return err == nil && bad == nil && bytes.Equal(held, next)
 }
 
 func (w Writer) now() time.Time {

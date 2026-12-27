@@ -69,6 +69,27 @@ func Key(secret string) ([]byte, bool) {
 	return raw, true
 }
 
+// The key lengths the Standard Webhooks specification allows a sender. GitLab
+// is stricter, which is [Key]'s rule.
+const (
+	MinVendorKeyBytes = 24
+	MaxVendorKeyBytes = 64
+)
+
+// VendorKey is [Key] for a secret some other vendor made: the same writing,
+// and any key length the specification allows.
+func VendorKey(secret string) ([]byte, bool) {
+	payload, ok := strings.CutPrefix(secret, Prefix)
+	if !ok {
+		return nil, false
+	}
+	raw, err := base64.StdEncoding.DecodeString(payload)
+	if err != nil || len(raw) < MinVendorKeyBytes || len(raw) > MaxVendorKeyBytes {
+		return nil, false
+	}
+	return raw, true
+}
+
 // Valid reports whether a secret is a usable signing key.
 func Valid(secret string) bool {
 	_, ok := Key(secret)

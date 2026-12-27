@@ -57,6 +57,10 @@ type Company struct {
 	// different blocks because they are different directions.
 	Integrations Integrations `yaml:"integrations,omitempty" json:"integrations"`
 
+	// Modules are the integrations the company installed, each under the name
+	// it is connected by. See [Module].
+	Modules map[string]Module `yaml:"modules,omitempty" json:"modules,omitempty" desc:"Integrations the company installed beside the engine's own, each under the name it is connected by (small letters, digits, single underscores)."`
+
 	// Tracker is which work tracker this company runs.
 	Tracker Tracker `yaml:"tracker,omitempty" json:"tracker,omitempty"`
 
@@ -190,6 +194,10 @@ type Company struct {
 	// engine's migration onto per-seat access, one integration at a time;
 	// the access pass for an integration not listed acts on no seat.
 	SeatAccessMigrated []string `yaml:"seat_access_migrated,omitempty" json:"seat_access_migrated,omitempty" desc:"Integrations whose agent seats state their access per seat. Written by the engine's migration."`
+
+	// attached are the definitions [Company.AttachModules] read. No part of
+	// the document: each process reads its own.
+	attached map[string]attachedModule
 }
 
 // coalesceWindowMax bounds the inbox linger. See the field's own comment:
@@ -335,7 +343,7 @@ func (c *Company) validateAdmission(o *org.Organization) error {
 		c.validateFileRules(), c.validateMCPNames(), c.validateAssistant(), c.validateAdvisor(), c.validateSeatAccess(),
 		c.validateMCPRegistry(), c.validateMCPAccess(o), c.validateMCPRequiredKeys(o), c.validateBoxToolLevels(),
 		c.validateMCPLimits(o), c.Code.validateAdmission(field("code")), c.validateSSHApprovers(),
-		c.validateDelegatedDecisions(o), c.validateGrowth(), c.validatePublicHosts())
+		c.validateDelegatedDecisions(o), c.validateGrowth(), c.validatePublicHosts(), c.validateModuleNames(), c.validateConnections(o))
 }
 
 // validateUnitIDs requires an id on every authored unit, at any depth. See
@@ -616,6 +624,7 @@ func (c *Company) validateRunnable(o *org.Organization) error {
 	p.wrap(c.TurnEngine.validate(field("turn_engine")))
 	p.wrap(c.Scheduling.validate(field("scheduling")))
 	p.wrap(c.Integrations.validate(field("integrations")))
+	p.wrap(c.validateModules())
 	p.wrap(c.validateKnowledgeBackend())
 	p.wrap(c.Code.validate(field("code"), o))
 	p.wrap(c.validateChat())

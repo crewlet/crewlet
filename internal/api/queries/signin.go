@@ -26,6 +26,9 @@ type SignInPolicy struct {
 	// StepUpSeconds is how long a proof of identity authorises a sensitive
 	// change before it is asked for again.
 	StepUpSeconds int64 `json:"step_up_seconds"`
+	// IssuerGraceSeconds is how long a session opened through the OpenID Connect issuer
+	// goes on past the hour it is asked in, while the issuer doesn't confirm it.
+	IssuerGraceSeconds int64 `json:"issuer_grace_seconds"`
 }
 
 // SignInLimits are this node's operator limits on the company's policy
@@ -36,11 +39,12 @@ type SignInLimits struct {
 	SecondFactor iam.SecondFactor `json:"second_factor"`
 	// MinPasswordLength is the shortest floor the company may set.
 	MinPasswordLength int `json:"min_password_length"`
-	// MaxSessionLifetimeSeconds, MaxIdleTimeoutSeconds and MaxStepUpSeconds
-	// are the longest values the company may set.
+	// MaxSessionLifetimeSeconds, MaxIdleTimeoutSeconds, MaxStepUpSeconds and
+	// MaxIssuerGraceSeconds are the longest values the company may set.
 	MaxSessionLifetimeSeconds int64 `json:"max_session_lifetime_seconds"`
 	MaxIdleTimeoutSeconds     int64 `json:"max_idle_timeout_seconds"`
 	MaxStepUpSeconds          int64 `json:"max_step_up_seconds"`
+	MaxIssuerGraceSeconds     int64 `json:"max_issuer_grace_seconds"`
 }
 
 // SignInPolicyAnswer is what `sign_in_policy` answers (ADR-0152): the company's
@@ -68,6 +72,8 @@ var signInRows = []limit{
 		read: func(c *config.Company) float64 { return c.SignIn.Policy().IdleTimeout.Seconds() }},
 	{key: config.SignInStepUpKey, group: LimitSignIn, unit: LimitSeconds,
 		read: func(c *config.Company) float64 { return c.SignIn.Policy().StepUp.Seconds() }},
+	{key: config.SignInIssuerGraceKey, group: LimitSignIn, unit: LimitSeconds,
+		read: func(c *config.Company) float64 { return c.SignIn.Policy().IssuerGrace.Seconds() }},
 }
 
 // SignInPolicyOf is the answer for company c (nil before a node has one) on a
@@ -94,6 +100,7 @@ func SignInPolicyOf(node string, auth *config.APIAuth, c *config.Company) SignIn
 			SessionAbsoluteSeconds: seconds(enforced.SessionLifetime),
 			SessionIdleSeconds:     seconds(enforced.IdleTimeout),
 			StepUpSeconds:          seconds(enforced.StepUp),
+			IssuerGraceSeconds:     seconds(enforced.IssuerGrace),
 		},
 		Limits: SignInLimits{
 			SecondFactor:              cmpSecondFactor(l.OptionalSecondFactor()),
@@ -101,6 +108,7 @@ func SignInPolicyOf(node string, auth *config.APIAuth, c *config.Company) SignIn
 			MaxSessionLifetimeSeconds: seconds(l.MaxSessionLifetime()),
 			MaxIdleTimeoutSeconds:     seconds(l.MaxIdleTimeout()),
 			MaxStepUpSeconds:          seconds(l.MaxStepUp()),
+			MaxIssuerGraceSeconds:     seconds(l.MaxIssuerGrace()),
 		},
 		Settings: rows,
 		SecondFactorSetting: SettingRow{

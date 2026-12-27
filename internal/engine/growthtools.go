@@ -111,9 +111,21 @@ type seatReader interface {
 }
 
 // seatReads is what this node's growth product for kind read at its vendor for
-// kind's access session to offer, read again where it is stale; nil for a kind
-// whose session reads for itself.
+// kind's access session to offer, read again where it is stale, or for a
+// connected module what its pass shares; nil for a kind whose session reads for
+// itself.
 func (e *Engine) seatReads(ctx context.Context, kind integration.Kind) seataccess.PassReads {
+	if !kind.Valid() {
+		c, err := e.connection(string(kind))
+		if err != nil {
+			return nil // the session opens for itself, and says what is wrong
+		}
+		reads, err := e.moduleReads(c)
+		if err != nil {
+			return nil
+		}
+		return reads
+	}
 	for _, p := range e.growthProducts() {
 		if r, ok := p.(seatReader); ok && r.Catalog().Kind == string(kind) {
 			return r.SeatReads(ctx, false)

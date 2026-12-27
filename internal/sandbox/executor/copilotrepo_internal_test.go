@@ -25,8 +25,10 @@ import (
 func copilotRepoLaunched(t *testing.T, files map[string]string) (Paths, string) {
 	t.Helper()
 	p, work := codexRepoBox(t, files)
-	if err := os.MkdirAll(p.CopilotSkills(), 0o700); err != nil {
-		t.Fatal(err)
+	for _, dir := range []string{p.CopilotSkills(), p.CopilotInstructionsDir()} { // as the run's script makes them
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	bin, err := noteHelperBinary(linuxBuild(runtime.GOARCH))
 	if err != nil {
@@ -622,6 +624,52 @@ func TestAnUnhelpedStartWaitsForTheFilesLock(t *testing.T) {
 	}
 	if got, want := readAt(file), reads("refreshed", false); got != want {
 		t.Errorf("the start leaves the file %s, want %s", got, want)
+	}
+}
+
+// THE LOCK LIES WHERE THE FILE'S LINK ENDS, the file there gone since it was read, whatever
+// `readlink -f` names then ([homeTarget]): a take there sweeps what a killed waiter left beside it.
+// The start then has no folder to take out, and makes no file in the link's place.
+//
+// Mutation: ask `readlink -f` for an end that is missing.
+func TestAnUnhelpedStartTakesTheLockWhereALinkLeadingNowhereEnds(t *testing.T) {
+	t.Parallel()
+	for by, named := range endsNamed {
+		t.Run("a link"+by, func(t *testing.T) {
+			t.Parallel()
+			launch, file, reads := unhelped(t)
+			target := filepath.Dir(filepath.Dir(file)) + "/dotfiles/tool.json"
+			putAt(t, target, reads("stale", true))
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+			linkTo(t, "../dotfiles/tool.json", file)
+			left, asked := target+heldShared+".lockn.killed", 0
+			err := launch(func(cmd string) string {
+				if asksOfFolders(cmd) {
+					asked++
+				}
+				if asked == 1 && asksOfFolders(cmd) {
+					putAt(t, left, "killed")
+					if err := os.Remove(target); err != nil {
+						t.Error(err)
+					}
+				}
+				if strings.Contains(cmd, "crt=") { // the engine's own reads of the file ask by it too
+					return named + cmd
+				}
+				return cmd
+			})
+			if err != nil || asked == 0 {
+				t.Errorf("the start asked of the folders %d times and failed with %v, want it to ask and go on", asked, err)
+			}
+			if _, err = os.Lstat(left); !os.IsNotExist(err) {
+				t.Errorf("no lock was taken beside %s (%v)", target, err)
+			}
+			if to, _ := os.Readlink(file); to != "../dotfiles/tool.json" {
+				t.Errorf("the path leads to %q, want the link as it was", to)
+			}
+		})
 	}
 }
 

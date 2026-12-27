@@ -1,6 +1,7 @@
 package config
 
 import (
+	"iter"
 	"reflect"
 	"slices"
 	"testing"
@@ -32,9 +33,22 @@ func agent(in RoleIntegrations) *Company {
 func yes() *bool { on := true; return &on }
 func no() *bool  { on := false; return &on }
 
+// engineBlocks is every block a seat holds at one of the engine's own
+// integrations. A part in a connected module is of no field of its own:
+// TestAModuleTurnedOnForAnAgentIsARaise holds it.
+func engineBlocks() iter.Seq[reflect.StructField] {
+	return func(yield func(reflect.StructField) bool) {
+		for f := range reflect.TypeFor[RoleIntegrations]().Fields() {
+			if !inlined(f) && !yield(f) {
+				return
+			}
+		}
+	}
+}
+
 // blockFields is every seat block's fields, by lane.
 func blockFields(visit func(lane string, field reflect.StructField)) {
-	for f := range reflect.TypeFor[RoleIntegrations]().Fields() {
+	for f := range engineBlocks() {
 		for field := range f.Type.Elem().Fields() {
 			visit(jsonName(f), field)
 		}
@@ -84,7 +98,7 @@ func TestEveryListOfASeatBlockSaysWhatItsAbsenceReaches(t *testing.T) {
 func TestTurningAnyIntegrationOnForAnAgentIsARaise(t *testing.T) {
 	t.Parallel()
 	var lanes []string
-	for f := range reflect.TypeFor[RoleIntegrations]().Fields() {
+	for f := range engineBlocks() {
 		lane := jsonName(f)
 		lanes = append(lanes, lane)
 		block := func(on *bool) *Company {

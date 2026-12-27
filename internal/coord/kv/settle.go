@@ -192,6 +192,11 @@ var (
 	// the 768 MiB the harness pending bucket leaves the others
 	// ([coord.HarnessPendingMaxBytes]).
 	claimHolding = holding{rest: smallValue}
+	// issuerCheckHolding is the issuer checks' bucket's: a sealed token
+	// ([coord.MaxIssuerCheckSealed]) and an instant.
+	issuerCheckHolding = holding{classes: []keyClass{
+		{keys: coord.DocumentFilter(coord.IssuerCheckClass), class: smallValue},
+	}, rest: smallValue}
 	// firesHolding is the scheduled fires' bucket's: the mark of how far they
 	// are settled, which names every schedule and whose read decides a tick, and
 	// the claims. No key the store writes falls to the rest.

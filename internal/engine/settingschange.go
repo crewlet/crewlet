@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
@@ -27,7 +27,7 @@ import (
 // was and the node stays at work.
 //
 // THE NODE JUDGES IT ITSELF, whichever one took the request (fleetnodes.go): the file, the environment it is read in and
-// the flags that go over it are on its machine alone.
+// the flags that go over it are on its machine alone. Where its engine is down, what stands in for that does (downchange.go).
 
 // SettingsChange is a change of a node's settings file, as somebody asks for it.
 type SettingsChange struct {
@@ -55,8 +55,27 @@ type SettingsChanged struct {
 	// NeedsKeeping is that the node goes back to what it had unless somebody who gets in with the change has it keep
 	// that ([FleetNodes.KeepSettings]).
 	NeedsKeeping bool
+	// TriedBy is what has the node try it, empty where nothing changes.
+	TriedBy SettingsTriedBy
 	// Away is what the node says of itself from then on, nil where it does nothing.
 	Away *AwayNode
+}
+
+// SettingsTriedBy is what has a node try a change of its settings, and so when it does.
+type SettingsTriedBy string
+
+const (
+	// TriedByRestart is a node that runs its engine, and restarts with the change.
+	TriedByRestart SettingsTriedBy = "restart"
+	// TriedByStart is one whose engine can't run, which is started with the change at once.
+	TriedByStart SettingsTriedBy = "start"
+	// TriedByNextStart is one that somebody stopped: it stays so, and tries the change once it is started.
+	TriedByNextStart SettingsTriedBy = "next_start"
+)
+
+// SettingsTriers is everything that has a node try one.
+func SettingsTriers() []SettingsTriedBy {
+	return []SettingsTriedBy{TriedByRestart, TriedByStart, TriedByNextStart}
 }
 
 // ErrSettingsMoved is a change of settings that aren't what the node says of them any more.
@@ -104,7 +123,7 @@ type settingsJudged struct {
 	base, text []byte
 	moves      []config.SettingMove
 	// since is the path of all that isn't as the node last got to work with it: more than moves, where this joins a
-	// change that wasn't tried yet. needsKeeping is [Engine.needsKeeping] of that.
+	// change that wasn't tried yet. needsKeeping is [mayShutOut] of that.
 	since        []string
 	needsKeeping bool
 	// was and is are what the node runs with by the one and by the other, its command line over both. was is nil where the
@@ -123,20 +142,20 @@ func (j settingsJudged) moved(path string) bool {
 // the file by hand is given one that the node would start with.
 func (s *SettingsFile) judge(node string, runs bool, c SettingsChange) (settingsJudged, error) {
 	var none settingsJudged
-	lies, err := s.read(node, runs)
+	is, err := s.read(node, runs)
 	switch {
 	case err != nil:
 		return none, err
-	case lies.file == nil:
-		return none, lies.says.Refusal
-	case c.Base != "" && c.Base != lies.says.Tag:
+	case is.holds == nil:
+		return none, is.says.Refusal
+	case c.Base != "" && c.Base != is.says.Tag:
 		return none, ErrSettingsMoved
 	}
 	patch, err := c.patch()
 	if err != nil {
 		return none, err
 	}
-	changed, err := lies.file.Change(patch, nil)
+	changed, err := is.holds.Change(patch, nil)
 	if err == nil {
 		err = s.Flags.Overrides(changed.Moves)
 	}
@@ -155,16 +174,16 @@ func (s *SettingsFile) judge(node string, runs bool, c SettingsChange) (settings
 		return none, refusedSettings(err)
 	}
 	switch {
-	case lies.says.Refusal != nil:
-		return none, lies.says.Refusal
+	case is.says.Refusal != nil:
+		return none, is.says.Refusal
 	case changed.Text == nil:
 		return none, &SettingsRefusal{Code: SettingsByHand, Detail: changed.ByHand}
 	}
-	out := settingsJudged{base: lies.text, text: changed.Text, moves: changed.Moves, is: changed.Is}
-	if held, unread := lies.file.Change(map[string]any{}, nil); unread == nil && s.Over(held.Is) == nil {
+	out := settingsJudged{base: is.lies.Text(), text: changed.Text, moves: changed.Moves, is: changed.Is}
+	if held, unread := is.holds.Change(map[string]any{}, nil); unread == nil && s.Over(held.Is) == nil {
 		out.was = held.Is
 	}
-	proven, err := s.File.Proven(node)
+	proven, err := is.lies.Proven(node)
 	if err != nil {
 		return none, err
 	}
@@ -203,7 +222,7 @@ func (s *SettingsFile) make(node string, judged settingsJudged, by iam.Actor, at
 	case errors.Is(err, settingsfile.ErrTrying):
 		return &SettingsRefusal{Code: SettingsChanging}
 	case errors.Is(err, settingsfile.ErrEdited):
-		return &SettingsRefusal{Code: SettingsEdited}
+		return ErrSettingsMoved
 	}
 	return err
 }
@@ -213,14 +232,34 @@ type settingsOutcome struct {
 	Moves        []config.SettingMove    `json:"moves"`
 	Warnings     []config.CheckedWarning `json:"warnings"`
 	NeedsKeeping bool                    `json:"needs_keeping"`
+	TriedBy      SettingsTriedBy         `json:"tried_by,omitempty"`
 	// entry is what that node says of itself from then on, nil where it does nothing.
 	entry *coord.NodeAway
 }
 
+// nothingMoves is what comes of a change by which nothing comes to hold something else.
+func nothingMoves() settingsOutcome {
+	return settingsOutcome{Moves: []config.SettingMove{}, Warnings: []config.CheckedWarning{}}
+}
+
+// outcome is what comes of a change that the node called id tries by what by says.
+func (j settingsJudged) outcome(id string, by SettingsTriedBy, where fleetOnce) settingsOutcome {
+	return settingsOutcome{Moves: j.moves, Warnings: j.warnings(id, where), NeedsKeeping: j.needsKeeping, TriedBy: by}
+}
+
+// paths is the path of each setting that comes to hold something else.
+func (j settingsJudged) paths() []string {
+	out := make([]string, len(j.moves))
+	for i, move := range j.moves {
+		out[i] = move.Path
+	}
+	return out
+}
+
 // changeSettings judges c and has this node carry it out. from is the node that took the request.
 func (e *Engine) changeSettings(ctx context.Context, c SettingsChange, from string) (settingsOutcome, error) {
-	none := settingsOutcome{Moves: []config.SettingMove{}, Warnings: []config.CheckedWarning{}}
-	done, err := e.orders.take(ctx)
+	none := nothingMoves()
+	done, err := e.orders.taking.take(ctx)
 	if err != nil {
 		return none, err
 	}
@@ -238,10 +277,11 @@ func (e *Engine) changeSettings(ctx context.Context, c SettingsChange, from stri
 	if err != nil || len(judged.moves) == 0 {
 		return none, err
 	}
-	if err = e.sparesSettings(ctx, judged); err != nil && (!c.Force || isRefused(err)) {
+	where := readOnce(ctx, e.whereAll)
+	if err = e.sparesSettings(ctx, judged, where); err != nil && (!c.Force || isRefused(err)) {
 		return none, e.unchanged(ctx, err)
 	}
-	starts := func(ctx context.Context) error { return e.startsWith(ctx, judged.text) }
+	starts := func(ctx context.Context) error { return e.settingsFile.startsWith(ctx, e.id, judged.text) }
 	if t.again || c.Force {
 		err = undecided(starts(ctx))
 	} else {
@@ -250,19 +290,12 @@ func (e *Engine) changeSettings(ctx context.Context, c SettingsChange, from stri
 	if err != nil && (!c.Force || isRefused(err)) {
 		return none, e.unchanged(ctx, err)
 	}
-	// BOUNDED, both at once, or who the others are keeps a node from going whose list of streams stopped: no lease is
-	// read then.
-	others, read := context.WithTimeout(ctx, placeWait)
-	defer read()
-	judged.needsKeeping = e.needsKeeping(others, judged)
-	out := settingsOutcome{Moves: judged.moves, Warnings: e.settingsWarnings(others, judged),
-		NeedsKeeping: judged.needsKeeping}
+	judged.needsKeeping = mayShutOut(e.id, judged.since, judged.is, where)
+	out := judged.outcome(e.id, TriedByRestart, where)
 	if c.Check {
 		return out, nil
 	}
-	for _, move := range judged.moves {
-		t.settings = append(t.settings, move.Path)
-	}
+	t.settings = judged.paths()
 	entry, err := e.carryOut(ctx, t, from, func() error { return e.settingsFile.make(e.id, judged, c.By, e.now()) })
 	if err != nil {
 		return none, err
@@ -289,23 +322,29 @@ func (e *Engine) unchanged(ctx context.Context, err error) error {
 
 // sparesSettings is nil where the changed settings leave the company and the broker what they need of this node: a role
 // that no other node has, and room for what the broker's streams have reserved here.
-func (e *Engine) sparesSettings(ctx context.Context, judged settingsJudged) error {
+func (e *Engine) sparesSettings(ctx context.Context, judged settingsJudged, where fleetOnce) error {
 	if judged.moved(brokerLimitSetting) {
 		if err := e.brokerHolds(ctx, judged.is.Stream.StoreMaxBytes); err != nil {
 			return err
 		}
 	}
-	if judged.moved("node.roles") || judged.moved("api.port") {
-		// BOUNDED, as in [Engine.changeSettings], or nothing is left to check the file's start in, which holds a change
-		// that is forced as well.
-		others, read := context.WithTimeout(ctx, placeWait)
-		defer read()
-		roles := judged.is.Profile(e.id).Roles
-		return undecided(e.rolesSpare(others, func(role placement.NodeRole) bool {
-			return roles.Has(role) && (role != placement.RoleIngress || takesRequests(judged.is, e.id))
-		}))
+	return judged.sparesRoles(e.profile, e.roleNeeded, where)
+}
+
+// sparesRoles is nil where the change leaves the company each role that it takes from node and that is needed, by another
+// node, and [undecided] otherwise.
+func (j settingsJudged) sparesRoles(node placement.NodeProfile, needed func(placement.NodeRole) bool, where fleetOnce) error {
+	if !j.moved("node.roles") && !j.moved("api.port") {
+		return nil
 	}
-	return nil
+	all, err := where()
+	if err != nil {
+		return undecided(err)
+	}
+	roles := j.is.Profile(node.ID).Roles
+	return rolesSpared(node, all.atWorkBeside(node.ID), needed, func(role placement.NodeRole) bool {
+		return roles.Has(role) && (role != placement.RoleIngress || takesRequests(j.is, node.ID))
+	})
 }
 
 const brokerLimitSetting = "stream.store_max_bytes"
@@ -332,24 +371,22 @@ func (e *Engine) brokerHolds(ctx context.Context, limit int64) error {
 			"(docs/guides/retention.md)", budget.Committed)})}
 }
 
-// settingsWarnings is every advisory about the changed file, with those it brings told apart from those the node runs with
-// already, and one for each setting that the other nodes are to have alike.
-func (e *Engine) settingsWarnings(ctx context.Context, judged settingsJudged) []config.CheckedWarning {
+// warnings is every advisory about the changed file of the node called id, with those it brings told apart from those the
+// node runs with already, and one for each setting that the other nodes are to have alike.
+func (j settingsJudged) warnings(id string, where fleetOnce) []config.CheckedWarning {
 	var held []config.Warning
-	if judged.was != nil {
-		held = BootstrapWarnings(judged.was)
+	if j.was != nil {
+		held = BootstrapWarnings(j.was)
 	}
-	out := config.CheckedWarnings(BootstrapWarnings(judged.is), held)
-	alike := slices.DeleteFunc(slices.Clone(judged.moves),
+	out := config.CheckedWarnings(BootstrapWarnings(j.is), held)
+	alike := slices.DeleteFunc(slices.Clone(j.moves),
 		func(m config.SettingMove) bool { return !config.FleetWide(m.Path) })
 	if len(alike) == 0 {
 		return out
 	}
 	others := "every other node"
-	if all, err := e.whereAll(ctx); err == nil {
-		names := slices.Sorted(maps.Keys(all.nodes))
-		names = append(names, slices.Sorted(maps.Keys(all.stopped))...)
-		names = slices.DeleteFunc(names, func(node string) bool { return node == e.id })
+	if all, err := where(); err == nil {
+		names := all.namesBeside(id)
 		if len(names) == 0 {
 			return out
 		}
@@ -403,7 +440,7 @@ func (f *FleetNodes) Change(ctx context.Context, node string, c SettingsChange) 
 		if err != nil {
 			return SettingsChanged{}, err
 		}
-		return f.changed(node, out), nil
+		return settingsChanged(node, out, f.e.FleetTime()), nil
 	}
 	reply, err := f.passOn(ctx, node, changeRequest(c))
 	switch {
@@ -414,20 +451,16 @@ func (f *FleetNodes) Change(ctx context.Context, node string, c SettingsChange) 
 	}
 	out := *reply.Changed
 	out.entry = reply.Entry
-	return f.changed(node, out), nil
+	return settingsChanged(node, out, f.e.FleetTime()), nil
 }
 
-func (f *FleetNodes) changed(node string, out settingsOutcome) SettingsChanged {
-	changed := SettingsChanged{Node: node, Moves: out.Moves, Warnings: out.Warnings, NeedsKeeping: out.NeedsKeeping}
+// settingsChanged is out, by which node answered, as whoever asked is told of it at now.
+func settingsChanged(node string, out settingsOutcome, now fleettime.Clock) SettingsChanged {
+	changed := SettingsChanged{Node: node, Moves: out.Moves, Warnings: out.Warnings, NeedsKeeping: out.NeedsKeeping,
+		TriedBy: out.TriedBy}
 	if out.entry != nil {
-		away := awayNode(*out.entry, f.e.FleetTime())
+		away := awayNode(*out.entry, now)
 		changed.Away = &away
 	}
 	return changed
-}
-
-// changeSettings refuses a change of the settings of a node whose engine is down.
-func (n *DownNode) changeSettings(context.Context, SettingsChange, string) (settingsOutcome, error) {
-	return settingsOutcome{}, fmt.Errorf("%w: the engine of %s is down, and its settings are changed while it runs. "+
-		"Start it first, or make the change in the file on its machine", ErrNodeNotRunning, n.id)
 }

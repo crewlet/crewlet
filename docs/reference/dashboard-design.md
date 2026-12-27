@@ -900,7 +900,8 @@ a screen, and every workspace and section the code declares is below.
 | `#/settings/delegated-decisions` | **Settings › Delegated decisions** ([Delegated decisions](../guides/delegated-decisions.md)): whether delegation is on, each rule as the engine numbers it (the kinds it delegates, its delegates, the people it escalates to, the paths a merge or deploy rule always puts to people and its spot-check rate), the limits the engine holds every delegate to, then the digest (what delegates decided on one company day, the last whole one unless `day=` names another), the spot-checks and the flagged denials of the week before, one toolbar narrowing all three and each list's foot saying how many of its rows it shows and whether the log held more (`delegated_decisions`) *(an administrator's and the people a rule escalates to; the engine refuses anybody else, so the row names no grant)*. The switch, **Add a rule** and each rule's change and removal write the `delegated_decisions` block (`PATCH /config`), an administrator's; the rule sheet offers the company's GitHub repositories, branches and check names (`delegated_repositories`, `delegated_branches`, `delegated_checks`) | `day=` (a company day, `2026-11-09`) · `q=` · `verdict=allow\|escalate\|deny` · `by=agent\|person\|engine` |
 | `#/settings/repo-configs` | **Repository configs**, every repository config an agent seat trusts ([`trust_repository_config`](../guides/tools-and-mcp.md)): the repository, the branch and commit it was read at, the harness, the digest and what each config directory held, who trusted it, when and why, narrowed by a search, each revoked after asking *(needs Admin access)* | |
 | `#/settings/audit` | **Audit log**: every write a person or a token made, every call they made at runtime and every watch and take of an agent's browser, the identity estate's own trail, every artifact's history (an administrator's read of somebody's private artifact said in words), and every configuration revision labelled with the kind of writer it recorded (`agent`, `human`, `operator` or `system`) *(needs Admin access)*. Where the company's plan [withholds the audit log](../guides/operate.md#withholding-features), the notice with the plan link alone, and where it withholds the export, the export's press answers with that notice. No detail route | `window=` · `actor=` · `kind=worklet\|doclet\|config\|credentials\|runtime\|identity\|artifacts` |
-| `#/settings/nodes` · `#/settings/nodes/{node}` | **Nodes**: how much of each one's CPU, memory and fullest disk is in use, with every figure of its machine on its page and in its peek, no bar coloured by its fill (the alarm table judges), and under it what is using it: the engine, each run by its agent (leading to its executor), each check and everything else, the most memory first; **Restart** and **Drain** on both, and the nodes that take no work, each with what it is doing and how far it has got; leases (each seat's holder and **since** when), duties, config rollout, and the fleet broker's members as the nodes advertise them and as its metadata group counts them *(needs Admin access)* | |
+| `#/settings/nodes` · `#/settings/nodes/{node}` | **Nodes**: how much of each one's CPU, memory and fullest disk is in use, with every figure of its machine on its page and in its peek, no bar coloured by its fill (the alarm table judges), and under it what is using it: the engine, each run by its agent (leading to its executor), each check and everything else, the most memory first; **Settings**, **Restart** and **Drain** on both, and the nodes that take no work, each with what it is doing and how far it has got; leases (each seat's holder and **since** when), duties, config rollout, and the fleet broker's members as the nodes advertise them and as its metadata group counts them *(needs Admin access)* | |
+| `#/settings/nodes/{node}/settings` | **Nodes › Node settings**: what the node reads from its own file when it starts, each value with what gives it (the file, its command line, its environment or a default), changed together and made at once when the node has looked at them, and what became of the last change *(needs Admin access)* | `show=all` (every setting there is, not only those that somebody gave) · `q=` (looks among all of them) |
 | `#/settings/config` · `#/settings/config/revisions` · `#/settings/config/revisions/{id}` | **Configuration** *(needs Admin access)*: `revisions` lands on the History lens; one revision's page draws no lenses. The Active lens's **Edit** (the document as YAML, a file importable over it, checked with `PUT /config?dry_run=true` before it is saved) and **Reload** (`POST /config/reload`), and a revision's **Revert to this revision** on its page and its peek (`POST /config/revisions/{id}/revert`, shown the diff it applies), each asked first and carrying the summary the person writes | `lens=active\|entities\|audit\|diff` |
 | `#/settings/gitlet` | **Settings › Gitlet**, Gitlet as an administrator runs it: the code log's row of the retention report (its ceiling, what it holds and the trim's terms, drawn as Backups & retention draws it), Gitlet's alarms firing on every node from the fleet's node rows, the longest-standing first, the configuration's scratch policy and identity domain, each unset field beside the default it reads as, and every protected repository's rules, a page at a time from the engine's listing of the protected repositories (`code_repos` with `protected`) — what each lets a push do and what its merge gate asks, the gate read from the repository's detail (asked for by name, `gates`) once, as its fold is first opened, who last set each rule and when (the same detail's `rule_sources`: a seat, a person or a credential, or the company document), and which surface sets its rules *(needs Admin access; not offered where the company hosts no code)*. Read-only | |
 | `#/settings/backups` · `#/settings/backups/{domain}` | **Backups & retention**: take a backup, what the fleet has backed up and the backup history, each state-log domain and what holds its trim; one domain *(needs Admin access)*. Its alarm list draws every standing alarm but the model, MCP and Gitlet kinds, which it names in one line with a link to the section that answers each (`lib/alarms.ts`, `alarmHome`). Domains live only under `backups/` | `at=alarms` (brings the alarm list into view) |
@@ -2192,6 +2193,7 @@ Its track is one more term of every other width, so a peek beside it becomes a d
   - Each field takes only what its control offers (a level from the lane's own list and never one offered disabled, a permission's own values, scope entries the connection reaches or typed where the lane is open) and lands through the tab's update path, the one the control calls (`logic.ts`), so a proposal is the draft the control would have made. A level, permission or scope waits on the agent's switch, which a change may turn first (each row's switch is its first field).
   - The permissions and scope dialogs are part of that draft (`access/Dialogs.tsx` is listed with the tab in the gate), and a running sync holds every change.
   - An agent's Access tab draws one Agents tab per integration; each puts its part into the page's (`AccessDraftParts`), which declares one draft, each change applied to the tab it moves and saved by that tab's own Review.
+- **A node's settings page** declares the changes not made yet (`routes/settings/nodeSettingsDraft.ts`): those first, then every other setting the page shows. A field holds what its panel opens on, and its hint says what the node runs with. Only a setting that Ask Crewlet may propose anywhere can be set: never a credential, one that only a person changes, one that takes a procedure or one that a flag gives, and never to the name of a variable the setting doesn't hold already. Review changes makes them, as it does the person's own.
 
 **A turn is the engine's frames, reduced** (`app/assistant/chunk/turn.ts`): one pure reducer over every gesture and frame, a frame at or below the sequence a turn holds dropped, so a resumed stream never draws a delta twice. The stream is server-sent events over `fetch` (`protocol/assistant.ts`): `Last-Event-ID` on every resume, a stall after two missed keepalives dialled again, a `503` the engine wrote or a `429` dialled again when its `Retry-After` says, bounded at thirty seconds (`RETRY_AFTER_MAX_MS`), and a refusal, that `503` naming no wait, or another protocol version stopping it for good.
 
@@ -4535,7 +4537,7 @@ is checked, confirmed where it warns and applied without a restart.
   with the engine's warning saying what it allows, saved only on **Save anyway**.
 - A value the node holds lower than the company's is said in a note under the
   cards, and the node's limits are drawn read-only in a card of their own, each
-  from "Node configuration file".
+  from "Node configuration file", with a link to them on the node's own settings page.
 - **Settings names that file one way** (`lib/nodeFile.ts`): "Node configuration
   file" in a source column and a page's note, never `crewlet.yaml` on one page and
   "the bootstrap file" on the next.
@@ -4985,6 +4987,31 @@ has **Start** in their place, and one whose engine can't run **Start now** and *
 engine judges the order, never the dialog**: its refusal is drawn in the dialog, which
 offers **Restart it all the same** only where the refusal says that forcing gets past it
 (`actions`), and takes the same order again without it.
+
+**Settings**, beside them, opens **Node settings** (`#/settings/nodes/{node}/settings`), also for a
+node whose engine is down while something still answers for it. Each group is a card with a
+settings table: a setting's name with its path in the file, its value in words with the `${VAR}`
+that the file names for it (a credential by that alone), and what gives it. It opens on the
+settings that somebody gave; a search goes through every one there is, by name, path and what it
+does.
+- **Changes are put together and made at once**, since the node restarts for each time its file is
+  changed. A changed row says what it was and **Not made yet**, a bar counts them, and leaving the
+  page asks first.
+- **Review changes has the node judge them**, as an order does: each setting from what it was to what
+  it is to be, what the node does with the change, the warnings the change brings and whether
+  somebody has to keep it. What the node refuses is said by the names on the page. Settings that
+  moved since the page read them are read and checked again, and nothing is made before
+  somebody confirms what that comes to.
+- **A pencil is held with its reason** where a change does nothing (a flag gives the setting) or
+  isn't typed here (a list of blocks). A setting that takes more than a restart has a link to its
+  steps in the pencil's place.
+- **Where Crewlet can't write the file** the page says why, and a review ends in what to put there
+  by hand.
+- **What became of the last change** leads the page: being tried, kept, or taken back with what the
+  node says kept it from the change. One that may have shut everybody out asks whether to
+  **Keep them**, and says when the node goes back.
+- While the node can't be asked, which it can't for a moment after each change, the page keeps what
+  the node last said and says that it is that.
 
 Then **Seat placement**: each seat, its node, its lease and **Since**, the
 tenure's start (`acquired_at`), stamped when the epoch is minted and carried

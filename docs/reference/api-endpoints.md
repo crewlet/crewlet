@@ -142,6 +142,7 @@ A node told to stop before it serves (a signal during the boot) answers a drain'
 | `POST /fleet/start/{node}` for this node, on `api.port` where that serves the API | [Starts the engine at once](#restarting-and-draining-a-node), for a token of the node's own that holds `admin`: `202`, and from then on every answer is a starting node's |
 | `POST /fleet/stop/{node}` for this node, likewise | The engine is tried no more: the node [is stopped](#while-a-node-is-stopped) |
 | `GET /fleet/settings/{node}` for this node, likewise | [The node's settings](#a-nodes-settings) |
+| `PATCH /fleet/settings/{node}` for this node, likewise | [Changes them](#changing-a-nodes-settings) and starts the engine at once, as `POST /fleet/start/{node}` does |
 | Anything else | What [a starting node](#while-a-node-is-starting) answers |
 
 `/health` says how many engines have failed in a row, since when, and when the next one starts. `version` is the release that failed:
@@ -200,6 +201,7 @@ A node that somebody [stopped](../guides/fleet.md#stopping-a-node-and-starting-i
 - **The `Retry-After` is a minute**, since nothing starts the node until somebody does.
 - **Who stopped it** is what only a token of the node's own that holds `admin` is told, in a refusal's `detail`.
 - **`POST /fleet/start/{node}` and `POST /fleet/restart/{node}` both start it**, and so does **Start now** on the page.
+- **`PATCH /fleet/settings/{node}` leaves it stopped**: its next start tries the change.
 
 ---
 
@@ -289,6 +291,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `POST` | `/fleet/drain/{node}` | Have a node finish its work, take no more and go on serving, until it is restarted. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
 | `POST` | `/fleet/stop/{node}` | Have a node finish its work and go down until somebody starts it. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
 | `POST` | `/fleet/start/{node}` | Start a node that was stopped, or that can't run its engine now, rather than at its next try. An engine that runs is left as it is. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
+| `GET` | `/fleet/settings` | Every setting a node's file can hold, and what each takes. `?q=` finds some of them. **Takes `admin`** (see [The settings there are](#the-settings-there-are)) |
 | `GET` | `/fleet/settings/{node}` | What a node runs with and what gives each value, what its settings file says now, and what would keep Crewlet from changing that file. `?defaults=false` leaves out what is at its default. **Takes `admin`** (see [A node's settings](#a-nodes-settings)) |
 | `PATCH` | `/fleet/settings/{node}` | Change a node's settings file and have the node restart with it. `?confirm=` repeats the node id; `?dry_run=true` judges the change and does nothing. **Takes `admin`** and a recent proof (see [Changing a node's settings](#changing-a-nodes-settings)) |
 | `POST` | `/fleet/settings/{node}/keep` | Have a node keep a change of its settings that it would go back from. No body. **Takes `admin`** and a recent proof (see [Keeping a change of a node's settings](#keeping-a-change-of-a-nodes-settings)) |
@@ -308,7 +311,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `GET` | `/delegated-decisions/checks` | The check names a rule can require of one branch, `repo=owner/name&branch=`: `{repo, branch, checks, unread?}`, each name once from the check runs on the branch's newest commit, leaving out any an agent's own app or no app reported, since neither passes a declared check. An app without Checks (Read-only) answers no checks and `unread` naming the permission; a `branch` that is not a branch name is `400 bad_params`. **Takes `admin`** |
 | `GET` | `/growth/changes` | What agents changed on the company's growth accounts ([ADR-0171](../../adr/0171-spend-public-and-admin-acts-are-held-for-an-administrator-never-a-delegate.md)), newest first: every step of a call that was not a read, off the access log. `product=` narrows to one integration kind; `cursor=` and `limit=` (1 to 100, 25 when unset) page it; a `product` that is no kind, or a `cursor` no page answered, is `400 bad_params`. Each row is `{seat, turn, act, held, product, connection, account, target, tool, class, step, answered_by, answerer, operation, before, changes, money, failure, at}`: `act` is the held call's id where `held`, else the call's; `step` is `made` (an operate call made at once), `failed` (with `failure`, a closed word), or a held call's `asked`, `allowed`, `denied`, `lapsed` (the engine's, a day after the ask), `applied` or `void` (allowed, but the target moved and nothing was sent); `answered_by` is `person` (with `answerer`, their human seat) or `engine`; `operation` and `before` are SHA-256 hex of the exact vendor operation and the target's before-state; each change is `{field, label, before, after, money, text}`, a published text (`text: true`) as `before_sha256`, `before_bytes`, `after_sha256` and `after_bytes` alone; `money` is null or `{currency, delta_micros, daily_micros, daily_after_micros, per_change_cap_micros, daily_cap_micros}` as decimal strings. Each page is `{rows, next, complete}`. **Takes `admin`** (`audit.read`) |
 | `GET` | `/advisor/review` | What each agent may do and where it runs, as its next turn is told: per agent (`seat`, `name`), its `access`, the integrations with their levels and permissions, the MCP servers with the tools at each level, and the boxes its runs use with their memory and, once a run has read the box, its browser and container runtime. The go-live check's review. **Takes `admin`** |
-| `GET` | `/advisor/findings` | The [Advisor](../guides/advisor.md)'s findings as its duty keeps them: `state=open` (the default) every live one, the most costly first, then the most hours a week, then the longest standing; `state=closed` the closed ones, the newest first; both narrowed by `severity=`, `area=` and `class=`, a page of `limit=` (1 to 100, 50 by default) at `cursor=`. Answers `{findings, next_cursor, counts, last_run}`: `counts` the owner's open findings neither snoozed nor applied, by severity (an `engine` finding is the engine's own work and not counted), and `last_run` the latest run, as `GET /advisor/runs/latest` answers it. Each finding is `{id, key, class, source, actor, area, severity, subject, alarm, title, why, item, names, path, entries, explanation, look, state, close_reason, ineffective, snoozed_until, opened_at, last_confirmed_at, closed_at, effect_due_at, alone, confirmed, revision, seen_before, impact, evidence, fix, headline, stats, chart, seats, actions, premise_checked_at}`, every field always sent, `null` where it has no value: `id` the episode and `key` its class and subject across episodes; `alarm` the kind of the [alarm](alarms.md) an `engine.alarm` finding is of, whose `subject` is the alarm itself or the one model, tool server or node it is about; `state` `open`, `applied`, `resolved`, `retired`, `expired` or `dismissed`; `confirmed` `stale` once its class has not run for three of its intervals; `evidence` `{window, facts, records}`, each fact `{key, label, value, unit}`; `entries` what an `atlas_act` fix acts on, for a caller holding `atlas` and `null` for any other ([what the atlas shows](../guides/advisor.md#what-the-atlas-shows)); `look` what the Advisor's model found when it last [looked into it](../guides/advisor.md#looking-into-a-finding), `{run, at, outcome, cause, advice, read}`, `run` that look's id, `outcome` `fixed` (it ended it [by itself](../guides/advisor.md#what-it-does-by-itself)), `setting`, `by_hand`, `passed`, `bug` or `unclear`, `cause` and `advice` its words (`""` where none were kept) and `read` what it read, or `null` where it has not; `alone` whether what it is `applied` with or was fixed by is the Advisor's own doing and no person's; `ineffective`, on an open finding, the change last applied that did not clear it, `{fix_digest, applied_at, alone}`; `headline` one line carrying the finding's number (its class's from its facts where the finding states none, its title only for a document's own warning), `close_reason` among them `duplicate` (a rule's finding says it with its numbers) and `replaced` (its premise moved while a rule's finding is about the same work), `stats` the numbers behind it (`{key, label, value, unit, was, better}`, `was` the same number over the range before where the finding read it), `chart` a chart as `GET /advisor/snapshot` draws them or `null`, `seats` the seats it is about (`{handle, name, value, unit}`), `actions` `{primary, secondary}`, each action `{kind, label, option, items, to, page, target, setting, url, question}` with `kind` `apply` (re-check and send fix option `option`), `reassign` (move `items` to the seat `to`, a fix's `reassign`), `open` (`page` and `target`, or `setting`), `step`, `ask` or `fix`, every key sent and `null` where its kind does not use it; `premise_checked_at` when the fact it rests on last held, `null` until re-checked. **Takes `admin`** |
+| `GET` | `/advisor/findings` | The [Advisor](../guides/advisor.md)'s findings as its duty keeps them: `state=open` (the default) every live one, the most costly first, then the most hours a week, then the longest standing; `state=closed` the closed ones, the newest first; both narrowed by `severity=`, `area=` and `class=`, a page of `limit=` (1 to 100, 50 by default) at `cursor=`. Answers `{findings, next_cursor, counts, last_run}`: `counts` the owner's open findings neither snoozed nor applied, by severity (an `engine` finding is the engine's own work and not counted), and `last_run` the latest run, as `GET /advisor/runs/latest` answers it. Each finding is `{id, key, class, source, actor, area, severity, subject, alarm, title, why, item, names, path, entries, explanation, look, state, close_reason, ineffective, snoozed_until, opened_at, last_confirmed_at, closed_at, effect_due_at, alone, confirmed, revision, seen_before, impact, evidence, fix, headline, stats, chart, seats, actions, premise_checked_at}`, every field always sent, `null` where it has no value: `id` the episode and `key` its class and subject across episodes; `alarm` the kind of the [alarm](alarms.md) an `engine.alarm` finding is of, whose `subject` is the alarm itself or the one model, tool server or node it is about; `state` `open`, `applied`, `resolved`, `retired`, `expired` or `dismissed`; `confirmed` `stale` once its class has not run for three of its intervals; `evidence` `{window, facts, records}`, each fact `{key, label, value, unit}`; `entries` what an `atlas_act` fix acts on, for a caller holding `atlas` and `null` for any other ([what the atlas shows](../guides/advisor.md#what-the-atlas-shows)); `look` what the Advisor's model found when it last [looked into it](../guides/advisor.md#looking-into-a-finding), `{run, at, outcome, cause, advice, read}`, `run` that look's id, `outcome` `fixed` (it ended it [by itself](../guides/advisor.md#what-it-does-by-itself)), `setting`, `by_hand`, `passed`, `bug` or `unclear`, `cause` and `advice` its words (`""` where none were kept) and `read` what it read, or `null` where it has not; `alone` whether what it is `applied` with or was fixed by is the Advisor's own doing and no person's; `ineffective`, on an open finding, the change last applied that did not clear it, `{fix_digest, applied_at, alone}`; `headline` one line carrying the finding's number (its class's from its facts where the finding states none, its title only for a document's own warning), `close_reason` among them `duplicate` (a rule's finding says it with its numbers) and `replaced` (its premise moved while a rule's finding is about the same work), `stats` the numbers behind it (`{key, label, value, unit, was, better}`, `was` the same number over the range before where the finding read it), `chart` a chart as `GET /advisor/snapshot` draws them or `null`, `seats` the seats it is about (`{handle, name, value, unit}`), `actions` `{primary, secondary}`, each action `{kind, label, option, items, to, page, target, setting, url, question}` with `kind` `apply` (re-check and send fix option `option`), `reassign` (move `items` to the seat `to`, a fix's `reassign`), `open` (`page` on `target`, at `setting` where it is about one of a node's, or `setting` alone), `step`, `ask` or `fix`, every key sent and `null` where its kind does not use it; `premise_checked_at` when the fact it rests on last held, `null` until re-checked. **Takes `admin`** |
 | `GET` | `/advisor/findings/{id}` | One finding, with `looking` (whether the Advisor's model is looking into it now), its `history` (`{at, event, by, moved, act}`, `by` the engine or a person, `{kind, handle, name}`, `name` the name the company gives their seat (the handle where it no longer holds one), `moved` each fact or field that moved, was and now, `act` on an `acted` event what the Advisor did [by itself](../guides/advisor.md#what-it-does-by-itself) and `null` on any other: `{run, did, method, path, result, refusal}`, `run` the look that sent it, `did` what it does in words, `result` `sent` (no answer yet), `taken`, `refused` (`refusal` the error's code), `unanswered` or `not_sent`) and its key's earlier `episodes` (`{id, opened_at, closed_at, close_reason, alone}`). `404` for an id the log does not hold. **Takes `admin`** |
 | `GET` | `/advisor/findings/{id}/steps` | The steps a `step.repeated` finding rests on, read off the turns it names, the newest first: `{steps, turns, coverage}`, one step a turn, as the turn's newest review that marked the problem did. Each is `{at, turn_id, seat, name, step, cause, why, problem}`: `at` when that review ended; `seat` whose turn it was, empty for a seat the company no longer has, `name` what it is or was called; `step` `{tool, call, made, failed, worked, at, of, first, last, harness, release, run_in}`, the step as the reviewer was shown it, `first` and `last` lines of what it printed, and `harness`, `release` and `run_in` what ran it and in which kind of box, each left out where it is not known; `cause` `setup`, `agent` or `crewlet` and `why`, the reviewer's own words. `turns` is how many turns were looked for: one that has left the event log, 30 days on, has no step. `coverage` names each node that was asked. Empty for a finding of any other class. `404` for an id the log does not hold. **Takes `admin`** |
 | `GET` | `/advisor/runs/latest` | The latest run: `{run_id, trigger, by, started_at, ended_at, status, classes_run, unread, opened, resolved, model, deep_skipped, deep_kept_from}`, `status` `running` for a Run now the duty has not taken yet, `done`, `failed`, `ceiling`, or `interrupted` for a deep run whose server stopped during it (it concluded nothing, `model.reason` says so, and its `budget` is what it had spent by its newest checkpoint, `null` where it left none), `unread` the sources it could not read by their words, `model` the model pass's `{status, tokens, listed, dropped, reason}` or `null`; `kind` `rules` or `deep`; `progress` a deep run's steps `{at, text, step, state, detail, why}`, oldest first: `step` `note`, `read` (the snapshot's included), `verdict`, `question` or `checks` (a press's checks), a line from before steps a `note`; `state` `done`, `failed`, or `running` for the newest note, read or checks of a run in flight; `detail` the read's call or the verdict's item and question, `why` a failed step's reason, each `""` where none; a read that failed is one step, its failure folded into the read it ended; read while it runs (a deep run in flight is the latest run, `status` `running`, until a later run ends after its last line or it goes unheard for longer than any investigation lasts), and after it ends its whole trail, every read it asked and the verdict on each agenda item, from its progress record (up to 400 lines; the last three its record keeps once its lines are past their retention), `[]` for a rules run; `budget` what a deep run spent of its bounds, on every server that ran it, `{tokens, tokens_ceiling, minutes, minutes_ceiling}`, and `stopped_by` the bound it stopped at, both `null` for a rules run; `agenda` a deep run's `{items, answered}`, how many questions it has to answer and has answered, in flight (from its checkpoint) or ended, `null` for a rules run or one that kept none; `classes` what the run concluded about each class, `{class, status, reason}` with `status` `found`, `clear`, `silent` (it read its sources and still could not judge all of the company, `reason` saying what and why) or `unread`. `deep_skipped` is why a run's deep part did not run, `kept` (the investigation from `deep_kept_from` stands) or `no_model`, `null` where it ran or the run has none; `model.repaired` counts the findings its model proposed that were listed after a repair (`fix_not_built`, `reworded`, `worded_by_engine`, `subject_widened`), beside `model.dropped`. **Takes `admin`** |
@@ -438,6 +441,9 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `POST` | `/webhooks/confluence/{event}` | Receive one Confluence **Cloud** event, authenticated by the shared token the registered URL carries: `X-Crewlet-Token` first, `?token=` as the fallback (Cloud honours no registration field for a header) |
 | `POST` | `/webhooks/datadog` | Receive a Datadog monitor alert, authenticated by a constant-time comparison of `X-Crewlet-Token`. Datadog signs nothing, so the token is the whole check: an unset one answers `503`, and so does one shorter than 26 characters (see [Datadog](../integrations/datadog.md#verification-is-weaker-here-and-that-is-the-providers-ceiling)) |
 | `POST` | `/webhooks/forge` | Receive Forge events (FIT-verified) |
+| `POST` | `/webhooks/{connection}` | Receive a delivery for one of the company's modules, at the name its connection has under `integrations:`. The module's file says how it is proven and what it means (see [below](#webhooksconnection)). The addresses above win over a connection of the same name |
+| `POST` | `/webhooks/{connection}/{agent}` | The same route for a module that has one address per agent, each proven with that agent's own secret |
+| `GET` | `/webhooks/{connection}`, `/webhooks/{connection}/{agent}` | Answers a vendor that tries the address with a `GET`. Never an event |
 | `POST` | `/otlp/{token}/v1/{signal}` | Engine-fronted OTLP receiver for [sandbox](../concepts/code-sandbox.md) telemetry (per-run token in the path). Mounted where `CREWLET_SANDBOX_OTEL_RECEIVER_URL` is set, or, for a node's own `direct` boxes, where it runs seats: it binds `api.port` and forwards to `OTEL_EXPORTER_OTLP_ENDPOINT`, on a node without `ingress` to its own host's loopback alone, as the bridge is |
 | `GET` `POST` `DELETE` | `/mcp/{token}` | The [tool bridge](../concepts/code-sandbox.md#the-tool-bridge--a-seats-own-tools-from-inside-a-box): one running seat's tool surface, served over streamable-HTTP MCP to the seat's executor (its harness's run in a box) by the node holding the seat, to which the node the call reaches relays it over the broker. Per-run token in the path; all three verbs because the transport uses them. A call is admitted under any `Host`, a proxy's or tunnel's public name on the node's loopback included. `401` for a token that is forged, names a run that is over (a run's token has no expiry of its own: the run's end ends it) or names a job a relaunch replaced, and for a request on a job's other token once its box has said which session it started (a job whose launch continues a session is handed one token per session its box may start: see [Which session the box started](../concepts/code-sandbox.md#which-session-the-box-started)). `503` with a `Retry-After` while no node can answer for the run's seat, after waiting up to two seat-lease lifetimes for one, and at once where the node a call was relayed to let the seat go before serving it, or where a request opening an MCP session reached the run's session just as it ended on the node that held it. `502` when the seat's holder took the call and stopped answering before it wrote a status. Mounted only on a node that has a bridge: one given `CREWLET_MCP_BRIDGE_URL`, or one that runs seats and binds `api.port`, for its own `direct` boxes. A node without `ingress` mounts it on `api.port` beside its probes and serves it to its own host's loopback alone, answering any other caller `404 no_route` (see [Probes on a node without ingress](#probes-on-a-node-without-ingress)); on any other node the route is absent |
 | `GET` `POST` `DELETE` | `/mcp/{token}/server/{server}` | One of the seat's MCP servers, served apart from the engine's own tools at `/mcp/{token}` so the run's harness can keep its tools out of each request ([the tool bridge](../concepts/code-sandbox.md#the-tool-bridge--a-seats-own-tools-from-inside-a-box)): that server's tools alone, under the name the company gives it, with what the company says the server is for as its MCP instructions. Every call is the run's, decided and recorded as one at `/mcp/{token}` is. Same token, transport, routing and refusals as `/mcp/{token}`; `400` for a server the run's session does not serve |
@@ -1952,6 +1958,23 @@ cleared, secrets, oauth}`, where `removed` is the server's name and `cleared` is
 Assistant never takes it, so it may remove a server and never its values),
 `412 version_moved` (the server changed since its `ETag`),
 `422 validation_error` and `400 summary_required`.
+### `/modules`: integrations from outside the engine (auth-gated)
+
+What the company installed is [`modules`](../getting-started/configuration.md#modules) in its settings, so installing, updating and removing one is a `PATCH /config`. These routes say what there is to install.
+
+| Method | Path | Needs | Answer |
+|---|---|---|---|
+| `GET` | `/modules` | `config.read` | `{modules}`: every installed module, by name; empty on a node that runs no company |
+| `GET` | `/modules/store` | `config.read` | What there is to install: `{off, problem, read_at, modules}`. `off` is a node that reads no list: [`modules.store`](../getting-started/configuration.md#modules) is `none`, or its engine ships no key to check one with; `problem` is why there is no list, or why the one shown is not the newest. A module is `{name, title, summary, category, publisher, logo, readme, licence, newest}`: `logo` is an SVG file, to be shown as an image only, `readme` is Markdown, and `newest` is `{version, source, digest, published, format, asks}`, null where every version needs a newer engine |
+| `POST` | `/modules/look` | `config.write` | The body is `{"name": "stripe"}`, a module of the store, or `{"address": "ghcr.io/acme/crewlet-stripe:2.1.0"}`, and beside either `"as"`, the name to install it under, if not its own. The node fetches the package from its public registry and answers an offer. An address without a version is the highest one that is three plain numbers |
+| `POST` | `/modules` | `config.write` | The body is the package file, at most 32 MiB, and `?as=` the name to install it under, if not its own. The node checks the file, has the company keep it, and answers an offer |
+
+A module is `{name, title, summary, category, source, version, digest, asks, connections}`, `source` empty for one added as a file and `connections` the names it is connected under. It can't be removed while it has one. `asks` is what it asks of the company, every list always present: `hosts` it sends requests to; `secrets` as `{name, label, agents}`, `agents` true where each agent has its own; `box`, the names of the variables and files it puts in an agent's box; `events` as `{did, told, wakes}`, what wakes agents and every sentence they are told with it (`wakes` stands for the deliveries it takes and whom each wakes, to compare two versions by); `tools` as `{name, about, writes}`; and `servers`, the vendor tool servers it connects agents to.
+
+An offer is `{module, installed, new, reworded, stale, needed}`: `installed` is the version installed under the same name, or null, and `new` is what `module` asks for that `installed` does not: something it can newly do or reach, or a tool that read before and writes now. Changed words are not in it but in `reworded`, as `{of, was, now}`. `stale` and `needed` are answers to the module's form, each `{connection, agent, setting, label}` with `agent` the handle of the agent whose answer it is, or empty for the company's: a `stale` one is not taken by this version and has to leave the settings in the same change, and a `needed` one is missing, so the module does not work until somebody fills it in. To install it, write `source` (none for a file), `version` and `digest` under `modules.<name>`.
+
+Refusals: `422 module_unusable`, `detail` saying what is wrong with the package or why it could not be fetched; `503 unavailable` with a `Retry-After` when the object store did not take a file.
+
 ### `/secrets/*` — the company's credentials (auth-gated)
 
 Every `/secrets/*` and `/setup/*` route takes `admin`, reads included: the listing alone says which credentials a company holds and when each last changed. Every node serving the API serves them, because every node opens the fleet's [coordination store](../concepts/coordination.md) that holds the rows.
@@ -1981,8 +2004,8 @@ Every `/secrets/*` and `/setup/*` route takes `admin`, reads included: the listi
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/setup/integrations` | What every integration this build can set up still needs, plus the address third-party apps reach this deployment on. `external_url` carries a single `value`, the `config_path` it was read from (`api.public.external_url` when the node has a [public listener](#which-listener-serves-what), `api.external_url` otherwise; never the person's address where they differ, since every webhook, manifest and redirect is built on it), and `loopback`, true when the address names a loopback host (`localhost`, `127.0.0.0/8` or `::1`), which no third-party app can deliver to. Both are Tier A, required on a node serving this listing and resolved before that file is decoded, so the `present`/`resolved`/`reference` triple of the Tier B pointer cannot occur |
-| `GET` | `/setup/integrations/{kind}` | One integration's requirement list and state. SSH's also carries `ssh`: the authority's public line (`ca_public_key`, and `next_ca_public_key` during a rotation), the lines rotations retired (`retired_ca_public_keys`, newest last; each server drops them when its setup runs again), the `setup_version` this engine renders, the closed set of commands run on a server that lets the atlas read it (`inventory_commands`: `{"command", "containers"}`, `containers` marking the one run only where a server's container reads are on), and each server with its key fingerprints, users, whether the atlas reads it (`inventory`), the agents naming it and its latest Test connection with the current authority, as the server is now (a test from before its fields changed is not shown) |
+| `GET` | `/setup/integrations` | What every integration this build can set up still needs, and every connection to a [module](../getting-started/configuration.md#connecting-an-installed-module) the company installed, plus the address third-party apps reach this deployment on. `external_url` carries a single `value`, the `config_path` it was read from (`api.public.external_url` when the node has a [public listener](#which-listener-serves-what), `api.external_url` otherwise; never the person's address where they differ, since every webhook, manifest and redirect is built on it), and `loopback`, true when the address names a loopback host (`localhost`, `127.0.0.0/8` or `::1`), which no third-party app can deliver to. Both are Tier A, required on a node serving this listing and resolved before that file is decoded, so the `present`/`resolved`/`reference` triple of the Tier B pointer cannot occur |
+| `GET` | `/setup/integrations/{kind}` | One integration's requirement list and state. For a [module](#an-installed-modules-connection) `{kind}` is the connection's name. SSH's also carries `ssh`: the authority's public line (`ca_public_key`, and `next_ca_public_key` during a rotation), the lines rotations retired (`retired_ca_public_keys`, newest last; each server drops them when its setup runs again), the `setup_version` this engine renders, the closed set of commands run on a server that lets the atlas read it (`inventory_commands`: `{"command", "containers"}`, `containers` marking the one run only where a server's container reads are on), and each server with its key fingerprints, users, whether the atlas reads it (`inventory`), the agents naming it and its latest Test connection with the current authority, as the server is now (a test from before its fields changed is not shown) |
 | `GET` | `/setup/integrations/{kind}/places` | The integration's pages at its vendor, built for this company: `{"kind", "values", "places"}`. `values` are the company's own values each place takes (a Google Play developer account, a Cloudflare zone), read from its settings with a `${VAR}` resolved and never a credential; each place is `{"place", "label", "which"}`, `label` the page in the vendor's words and `which` the value it takes where the company holds several. The vendor's home comes first. No address is answered: Ask Crewlet builds each one, https on the vendor's own hosts, into a card (`open_outside`, [ADR-0061](../../adr/0061-a-read-is-named-in-the-answer-never-drawn-as-a-card.md)). `404 unknown_kind` for an integration with no vendor pages |
 | `POST` | `/setup/integrations/{kind}/inputs` | Supply or generate those values: credentials are sealed, the rest is patched into the company |
 | `POST` | `/setup/integrations/{kind}/settings` | Write the company's settings that are not credentials: `{"if_match", "summary", "values"}`, the `inputs` write held to fields that are no credential, minted value, step at the vendor, printed value or sign-in client field. `400 invalid_input` naming any other field. Sent under the revision it was prepared at (`if_match`, the `ETag` `GET /setup/integrations/{kind}` answers), a later revision refuses it `409 revision_advanced`. Answers as `inputs` does. Ask Crewlet proposes it only as a setup plan's step (`do_setup_step`), never as a generic change |
@@ -2831,7 +2854,59 @@ A `secret`'s **credential** is never echoed. Its `value` carries the field's `${
 
 `checkable` means the value, a credential or a connection a block printed, can be [checked at its vendor](#checking-a-credential-before-it-is-stored) before it is stored, so a form offers a Test control: **Test connection** under a field that is not a `secret`, **Test key** or **Test keys** under one. A `secret` that cannot be checked ahead carries `check_note` instead: when the vendor proves it, which a form says after `more`. A webhook signing secret is the usual case: the vendor never presents it, only signs deliveries with it.
 
+`asked_when` gates a field on another's answer: `{"field", "in"}`, asked only while that field holds one of the values in `in` (or its `default` is one, where it holds nothing), and never behind a field that isn't asked for itself. A form hides it until then and nothing waits for it. `example` is a value as the vendor writes one, which an empty box shows. A choice may carry `with`, what else choosing it settles by name: `{field.name}` in the form's words reads that for the choice the field holds.
+
 `check_with`, on a `checkable` field only, names the other fields of the same list that one check is made with, for a vendor that accepts or refuses several values together. A form offers one Test control after that field, enabled once it and every named field holds a value (a minted key once it is held), and sends them in one request. A credential named there is not `checkable` on its own, and its `check_note` says where it is tested. Datadog's `app_key` carries `"check_with": ["site", "api_key"]`, Google Cloud's `provider` `["provisioner", "federation_key"]`. Absent, a field is checked on its own.
+
+#### An installed module's connection
+
+A connection to a [module](../getting-started/configuration.md#modules) the company installed answers like every other, under its own name, and a module nobody connected yet under the module's. Its form is the module's own. It also carries `module`:
+
+```json
+"module": {
+  "name": "stripe",
+  "version": "2.1.0",
+  "title": "Stripe",
+  "category": "payments",
+  "announce": [
+    {"text": [{"text": "In "}, {"ui": ["Developers", "Webhooks"]}, {"text": " add an endpoint with this address."}]}
+  ],
+  "kept": [
+    {"label": "Signing secret", "made": true, "secret_name": "MODULE_STRIPE__SIGNING_SECRET", "present": true}
+  ]
+}
+```
+
+- **`name`** is the module's under `modules`. A second connection to one module has a name of its own and the same `module.name`.
+- **`announce`** is what a person does at the app once the connection is made, as steps like `prepare`'s: a module's webhook is always typed in there, at the address in `public_url`.
+- **`kept`** are the values the engine keeps for the connection that nobody typed: a secret it made (`made`), which a person may have to paste at the app, and what the app answered with. `secret_name` is the name each is sealed under, and `value` is what it holds where that is no secret. A secret is read like any other, never here.
+- **Its form always has the hidden field `connection.module`**, the module it is to. Sending that alone makes the connection, with every answer still to come: some apps show their key only once they have the address and the secret above.
+
+**Each agent has a form of its own**, where the module has anything for each agent: something it asks, a value the engine keeps, an address its events arrive at. `seats` then lists every agent, those that are off too:
+
+```json
+{
+  "handle": "sre", "name": "SRE", "enrolled": true, "present": false, "satisfied": false,
+  "detail": "Fill in its \"Personal token\"",
+  "requirements": [
+    {"field": "connection.enabled", "kind": "toggle", "hidden": true, "default": "true", "present": true},
+    {"field": "token", "label": "Personal token", "kind": "secret", "required": true,
+     "secret_name": "MODULE_STRIPE__TOKEN__SRE", "sealed_only": true, "present": false}
+  ],
+  "module": {"steps": [], "announce": [], "kept": []}
+}
+```
+
+- **`enrolled`** says the agent is on. **`detail`** is what is left to fill in for one that is, and `agents_waiting` lists it until nothing is.
+- **`sealed_only`** marks an agent's own secret. The document never names it: it is sealed under its `secret_name`, and a `${VAR}` in its place is refused. A save of nothing else changes no setting, so it works where [the operator writes the document](#each-agents-access-to-an-integration) too.
+- **A save for an agent turns it on**, unless it sends `"connection.enabled": "false"`. The engine then signs in as the agent at once, and [the agent's access](#each-agents-access-to-an-integration) says who it is at the app, or why the app refuses it. An agent that is turned off has its secrets deleted.
+- **`module`** holds the agent's own `steps`, `announce` and `kept`.
+
+[`verify`](#checking-a-credential-before-it-is-stored) with a `seat` signs in as that agent, and its fact `Signs in as` names the account.
+
+**A second account at the same app is a second connection, under a name you choose.** Until it's made, ask for it with the module it is to: `?module=stripe` on `GET /setup/integrations/stripe_eu` answers the module's empty form, and the same on its `verify`, `settings` and `inputs` tests and saves it under that name. A name that is taken or can't be one is `400 validation_error` at `integrations.<name>`. Leave `module` out once the connection is there.
+
+A module whose package this node hasn't read yet is `503 unavailable`, naming it. A name that is neither an integration's nor a module's is `404 unknown_kind`.
 
 ### Supplying them
 
@@ -2982,6 +3057,10 @@ removing. It covers each seat's own credential too (the token a pass minted
 under the name the seat's `mcp_env` points at, Atlassian's address slot beside
 it, Slack's per-seat bot token and signing secret). The dashboard shows the
 list rather than closing.
+
+> **A connection to a module takes what was kept for it along**: the secrets the
+> engine made and every agent's own are deleted, so only the company's own are
+> named. A forced disconnect deletes nothing and names them all.
 
 > **A credential a sibling surface still reads is not on the list.** Jira and
 > Confluence normally share one seat credential (one Atlassian API token per
@@ -3302,6 +3381,8 @@ Every integration that has an account or credential per agent (Slack, Atlassian 
 
 A lane is the block's key: `atlassian` has two, `jira` and `confluence`, over one account per agent; every other integration has one named after itself. Jira and Confluence asked for by their own names answer `404 no_seat_access`.
 
+A connection to an [installed module](#an-installed-modules-connection) answers here too, under the connection's name. Its one lane is on or off and has no levels. The engine makes no account at the app: a person fills in what the agent signs in with, on the agent's own form, and the account is whoever that signs in as. Two agents can't sign in as the same one.
+
 The agent's credential is never in the document or a request. The engine seals it under a name it derives for the seat (`DATADOG_APP_KEY_SRE`, `GITLAB_TOKEN_SRE`), binds it to the integration's tool server itself, and answers the name and when it was minted, never the value.
 
 **`GET /setup/integrations/{kind}/access`** answers the tab:
@@ -3309,6 +3390,7 @@ The agent's credential is never in the document or a request. The engine seals i
 ```json
 {
   "kind": "datadog",
+  "name": "Datadog",
   "revision": "01J9...",
   "syncing": false,
   "last_sync_at": "2026-10-29T17:02:11Z",
@@ -3346,7 +3428,7 @@ Each seat lane's `tool` says whether the agent can use its credential through a 
 
 - `live`.
 - `waiting`: a server reads it and it is not sealed yet.
-- `builtin`: Jira and Confluence, whose credential the engine's own tools read, and SSH, whose tools are the engine's own `ssh_read` and `ssh_operate`.
+- `builtin`: Jira and Confluence, whose credential the engine's own tools read, SSH, whose tools are the engine's own `ssh_read` and `ssh_operate`, and a connection to a module, whose tools the engine offers.
 - `no_server`: no server the company declares reads it.
 - `server_off`: every server that reads it is turned off (`enabled: false`).
 - `off`: the seat or its account is off.
@@ -3729,6 +3811,7 @@ Before anybody is in the company, the body says so. The remedy is the first pers
 | `alarms` | `{count, worst, worst_title}`: how many of this node's [alarms](alarms.md) are firing (one per kind however many logs it stands on); `worst`, the one firing **longest** (the table asserts no severity; the longest-unanswered condition is the one the dashboard's engine panel names first); and `worst_title`, its title in words for a company owner (both absent when `count` is 0). `worst` is a KIND, naming no log: an alarm that stands on logs (`log_headroom`, `log_ceiling_short`, `backup_age`, `trim_blocked`, `deferred_old`, `floor_unknown` and `census_drift`) lists them in its `domains`, each a measurement with its logs, on the operator-only [`/worklet/retention`](#get-workletretention-what-the-log-is-holding) answer. From the **same** evaluation come the `crewlet.alarm.active` gauge (one series per kind) and the `alarm_raised` / `alarm_cleared` log lines (a per-log condition writes them per log, so a second log joining an up alarm, and the first leaving it, are each said); it runs every ten seconds on every node, a node without the `data` role judging only the alarms it measures of itself ([the reference](alarms.md#how-an-alarm-reaches-you)). **Absent** before the first evaluation: `{count: 0}` would read as healthy. No alarm makes `/health` or `/ready` fail. |
 | `seeded_from` | Which nodes this node's live projection was seeded from at boot (the activity feed, each seat's last turn, and the live spend window behind the [`tokens` push](#pushes)), in the fleet [`coverage`](#reading-the-fleets-history-coverage) shape. Absent until a seed has landed. A failed or incomplete seed is retried ([Live-state projection](#live-state-projection-apistream--livestate)); this is the latest attempt's coverage, and `complete` turns `true` once one attempt was answered by every node. Until then those surfaces are short, and this keeps that visible after the log line scrolled away. |
 | `objects` | `{direct_upload}`: whether an upload may go straight to the object store's S3 bucket on a presigned put. `available`, or `unavailable (<reason>)`: always so on the default `nats` backend (only the fleet reaches its bucket), and on an `s3` bucket whose provider the boot probe could not prove refuses a body not matching its `x-amz-checksum-sha256` and a second put under `If-None-Match: *` (see [The boot probe](../concepts/object-store.md#the-boot-probe-and-direct-uploads)). Unavailable is no fault: uploads then stream through the engine. Absent on a node running no object store. |
+| `issuer_checks` | `{sign_ins, unanswered, unasked, unkept, detail}`: how many sign-ins through the OpenID Connect issuer have a live session, how many of them it has not confirmed for over an hour, how many it can't be asked about because no refresh token is kept, and how many of its answers the coordination store hasn't taken (nobody else is asked about until it does); `detail` says what to do about those. Absent on every node but the one that [asks the issuer again](../concepts/identity-and-access.md#the-issuer-is-asked-again-every-hour). |
 | `unproven_seconds` | Each seat whose teardown this node could not prove, mapped to seconds stranded; present only when one is. Such a seat is still leased by this node, so no peer can claim it, and this node will not run it (hence absent from `seats`). Alert on the duration, not the field's presence: a release that fails once and succeeds on the next heartbeat is a working system. See [Seat ownership](../concepts/seat-ownership.md#what-ownership-looks-like-from-outside). |
 
 Per-socket facts (envelopes *this* connection dropped, its queue depth) are deliberately **not** here: the tick encodes one JSON string for every client, and a per-client field would force one encode per client per tick. A connection that lost envelopes to backpressure is logged as `stream_client_left_behind`, with the count, when it disconnects.
@@ -4427,7 +4510,7 @@ REST route calls, so the two surfaces cannot diverge:
 | `mcp_servers_status` | `{}` | `GET /mcp-servers`: each MCP server's condition and its per-node counts, the Servers tab of Settings › MCP & tools, the built-in tools by group, and (to an administrator) the MCP alarms standing on the answering node with the gesture that fixes each, and each agent's MCP tools against the tool budget. **Everybody's**, in two readings. See [below](#get-mcp-servers) |
 | `limits` | `{}` | The caps the engine holds the company's work to, as it ENFORCES them: `{limits: [{key, group, unit, value, default, off, default_off, settable, range}]}`, in drawing order. `key` is the setting's path in the company document (`turn_engine.max_iterations`, `turn_engine.delegation_depth_limit`, `turn_engine.executor_min_budget_tokens`, `notification_rate_limit`, `notification_coalesce_max_batch`, and `schedules.timeout_seconds`, the timeout every schedule takes unless it sets its own), then the settings other screens change in place: `inbox.retention_days`, `atlas.refresh_interval_seconds`, `code.scratch.idle_days`, `code.scratch.max_per_seat` and `chat.chatlet.message_retention_days`; `group` is `turn`, `delegation`, `notifications` or `schedules` for the caps Settings › Limits draws, and `inbox`, `atlas`, `code` or `chat` for the screen that draws the rest (`delegated` is the group of the rows `delegated_decisions` answers, never this question's); `unit` is `count`, `seconds`, `fraction`, `per_second` or `days`. `value` is what the applied company holds, which is the default wherever the document says nothing, and `default` is the engine's own, so a screen draws both and never keeps a copy of a default. There is no "was it written" flag, because the applied company does not remember. `off` marks a value that switches its limit off: a `notification_rate_limit` of 0 (no limit), an `executor_min_budget_tokens` or `min_tokens_per_task` of 0 (no floor), and a `message_retention_days` of 0 (messages kept for ever). `default_off` asks the same of `default`, so a screen saying which default a set value replaced says Off where the default is no limit. `settable` says whether `key` is a setting of the company document, which a `PATCH /config` of that path changes: true for every row but `schedules.timeout_seconds`, a constant of the engine's that each schedule overrides for itself. `range` is what the engine's validator admits for `key`, `{min, min_exclusive, max, or_zero}` in the row's own unit (`or_zero` admits 0 apart from `min` to `max`, as the message horizon's 0, or 30 to 3650 days) (a `fraction` as a share of one, `seconds` in seconds), read from the same declaration the validator holds the document to, so a screen says a value outside it before it sends anything; on every settable row, omitted on the constant. Empty on a node running no company. **Takes `admin`**, as the `config` question it is read beside does |
 | `settings` | `{}` | The company's settings that are not numbers, as the engine APPLIES them: `{settings: [{key, group, kind, value, default, set, off, has_off}]}`, in drawing order, each answered only where the company runs what it configures. `key` is the setting's path in the company document: `timezone` (group `company`, kind `zone`), `advisor.acts_alone` (group `advisor`, kind `switch`), `code.identity_domain` (group `code`, kind `text`, where Gitlet hosts code), `knowledge.root_space` and `knowledge.skills_container` (kind `container`), and `knowledge.scope` (kind `containers`), group `knowledge`, where a knowledge base runs. `value` is what the engine applies, its default applied: a string, a list of strings or a boolean, by kind. `default` is what it applies where the document writes nothing, as derived for this company. `set` says whether the document writes `key`, which these settings remember. `off` marks a value that switches the setting off (an empty skills container is no tool skills), and `has_off` says the setting has such an Off of its own, distinct from its default. No rule is carried: a change is checked by `PATCH /config?dry_run=true`, whose refusal says each problem in a person's words (`said`). Empty on a node running no company. **Takes `admin`**, as `limits` does |
-| `sign_in_policy` | `{}` | How the company's people sign in, as THIS node enforces it (ADR-0152): `{node, policy, limits, settings, second_factor_setting}`. `settings` are the company document's numeric `sign_in` values as [`limits`](#queries) rows (`sign_in.min_password_length`, `session_lifetime_seconds`, `idle_timeout_seconds`, `step_up_seconds`), each `range` narrowed to this node's limits and marked `operator_min` or `operator_max` where the limit is what bounds it, and `second_factor_setting` is `sign_in.require_second_factor` as a [`settings`](#queries) switch row; `limits` is this node's `api.auth.limits` with its defaults (`second_factor`, `min_password_length`, `max_session_lifetime_seconds`, `max_idle_timeout_seconds`, `max_step_up_seconds`); `policy` is what this node enforces (`second_factor`, `min_password_length`, `session_absolute_seconds`, `session_idle_seconds`, `step_up_seconds`), the company's values held within its limits. `node` names the node, since limits are each node's own. **Takes `admin`**. The two values a sign-in form needs before anybody has signed in are also on the unguarded [`/auth/config`](#routes) |
+| `sign_in_policy` | `{}` | How the company's people sign in, as THIS node enforces it (ADR-0152): `{node, policy, limits, settings, second_factor_setting}`. `settings` are the company document's numeric `sign_in` values as [`limits`](#queries) rows (`sign_in.min_password_length`, `session_lifetime_seconds`, `idle_timeout_seconds`, `step_up_seconds`, `issuer_grace_seconds`), each `range` narrowed to this node's limits and marked `operator_min` or `operator_max` where the limit is what bounds it, and `second_factor_setting` is `sign_in.require_second_factor` as a [`settings`](#queries) switch row; `limits` is this node's `api.auth.limits` with its defaults (`second_factor`, `min_password_length`, `max_session_lifetime_seconds`, `max_idle_timeout_seconds`, `max_step_up_seconds`, `max_issuer_grace_seconds`); `policy` is what this node enforces (`second_factor`, `min_password_length`, `session_absolute_seconds`, `session_idle_seconds`, `step_up_seconds`, `issuer_grace_seconds`), the company's values held within its limits. `node` names the node, since limits are each node's own. **Takes `admin`**. The two values a sign-in form needs before anybody has signed in are also on the unguarded [`/auth/config`](#routes) |
 | `fleet` | `{}` | `GET /fleet`: leases move with no event to push, so Settings › Nodes polls this rather than waiting for one. **Takes `admin`**. A lease table that could not be read answers `unavailable`, which is a blip to ask again about rather than a fault (the REST twin answers `503` with a `Retry-After`) |
 | `executors` | `{audience?}` | `GET /executors`: `unknown_query` on a company with no sandbox configured, and `unavailable` when the fleet's run record could not be read. Each run carries `work_item` (`{backend, id, key, project}`, or null), the item the launching turn was charged to, and `launch_id`, the job the row holds now — what `executor_tail` is asked by |
 | `executor_tail` | `{turn_id, launch_id, epoch?, after?, digest?}` | `GET /executors/{turn_id}/tail?launch_id=…[&epoch=…&after=…&digest=…]`. What ONE running launch of an executor has said so far, read from its box by the node that launched it (`launch_node`), the one node that can reach it, whoever holds the seat now (see [Watching a run live](../concepts/code-sandbox.md#watching-a-run-live)). Both ids are required (`bad_params` otherwise): a turn can launch its executor more than once, and the launch id is the one `executor_launched` and the launch's own record carry. Answers `{outcome, turn_id, launch_id, node?, status?, output?}`: `outcome` is `tail` with `output`; `launching` for a launch whose box is still being made (not stopped — ask again); `not_running` with the record's `status` (`awaiting_clarification`, `resumed`, `reseed`, `replaced` for a launch a later one replaced, or absent where no record is left); `host_silent` naming the `node` that did not answer inside the 2 s fleet read budget — the box's launching node, held or not, a draining node or one whose heartbeat lapsed included; `box_paused` for a running record whose box is paused where its backend cannot read it without waking it (a peek never wakes a box); or `box_gone` for a running record whose box its backend says is gone for good (its root did not outlive its node), which nothing more is read from: its waiter records the launch lost and its round is carried on in a fresh launch (see [Durability](../concepts/code-sandbox.md#durability-completion-and-observability)), so the record moves on (not stopped yet: ask again). The asker says what it holds — `epoch`, `after` (the byte offset it holds through: a whole number of zero or more, `bad_params` otherwise — a fraction is refused rather than rounded) and `digest`, all three absent for one holding nothing yet — and `output` is `{text, source: transcript\|stderr\|none, cut, as_of, finished, epoch, start, end, digest, reset, behind, held}`, redacted — `epoch`, `start`, `end` and `digest` on every answer, `0` included (a launch that has settled nothing yet is answered at `end: 0` and followed from `start: 0`): `text` is what follows `after` (`start` = `after`), or on `reset: true` the last 256 KiB in whole lines, which replaces what the asker held (`start` says where it begins; `cut` that earlier output exists). Send `end` and `digest` back as the next `after` and `digest`. `behind` counts bytes of the launch's stream that node's reading has not read yet while it catches up, `0` once caught up (`finished` may already be true); `held` counts bytes written but not shown until their redaction is settled. What a harness prints is its seat's trail, so the tail is read by an admin and by the lead of the seat the executor's record names (`audit.seat.read`) and refused to anybody else naming `admin` — and a caller who leads nobody is refused before the record is read, so a record that could not be read, or a box that node could not read, is an error only to somebody it could have admitted. A box its host couldn't read is answered by what clears it, never in the runtime's words: `unavailable` with a `Retry-After` where a wait does (a runtime that didn't answer, a host that couldn't answer just now), `unavailable` with none for a sandbox setup, and `query_failed` for a fault of the node that hosts the box, whose log has the detail (`sandbox_tail_failed`; this surface's own line about the answer is a debug trace). There is no event and no row: the dashboard asks it every 3 s for each running launch it is showing — an open launch span on a turn's timeline, a parked turn's **Executor** card, and the executor's own page — and nothing outside the dashboard asks |
@@ -9663,7 +9746,7 @@ Asked again of a node that does it already, an order changes `mode`, `now` and `
 | `409` | `nodes_away` | Another node is starting, restarting, draining, drained or stopping |
 | `409` | `node_needed` | The broker would lose its majority with the node, or messages that another member's copy lacks, or may turn out to lack a moment after a crash. For a stop also: no other node at work has a role of its that the company needs, the broker keeps something in one or two copies, one of them there, or the node's own broker [no longer writes its list of streams](../guides/deployment.md#when-it-is-the-list-of-streams), which its restart mends |
 | `409` | `node_would_not_start` | The node [wouldn't start again](cli.md#checking-a-start): `detail` says what is wrong, and which release says so where another one is installed by now |
-| `409` | `node_starting` | The node has not finished starting |
+| `409` | `node_starting` | The node has not finished starting. One whose starts fail takes an order between two of them |
 | `409` | `node_restarting` | A drain or a start of a node that is restarting, or a drain of one whose engine can't run |
 | `409` | `node_stopped` | A drain of a node that was stopped |
 | `409` | `node_running` | A start of a node whose engine runs: nothing was done |
@@ -9675,6 +9758,44 @@ Asked again of a node that does it already, an order changes `mode`, `now` and `
 | `503` | `node_not_asked` | The order did not reach the node, no process there takes orders though it still counts as running, or the node did not take it: nothing was done |
 | `504` | `node_unanswered` | The node gave no answer within 22 seconds and may be doing it: read `GET /fleet` first |
 | `500` | `node_order_failed` | Anything else |
+
+### The settings there are
+
+```
+GET /fleet/settings[?q=]
+```
+
+Every setting that a node's file can hold, one by one, for a client that offers to [change them](#changing-a-nodes-settings). `q` keeps those whose `path` or `description` has every word of it, in any case. [`crewlet schema bootstrap`](cli.md#crewlet-schema) prints the same as a JSON Schema for the whole file.
+
+```json
+{
+  "settings": [
+    {
+      "path": "logging.level",
+      "class": "open",
+      "type": "string",
+      "enum": ["debug", "info", "warn", "error"],
+      "minimum": null,
+      "maximum": null,
+      "secret": false,
+      "fleet_wide": false,
+      "description": "debug, info (default), warn or error."
+    }
+  ]
+}
+```
+
+| Field | What it is |
+|---|---|
+| `path` | The setting: a list or a map is one |
+| `class` | Who changes it through Crewlet. `open`: whoever may operate the node, and Ask Crewlet once somebody says yes. `person`: [a person who is there](../guides/node-settings.md#changing-a-setting), or a token of the node's own file. `procedure`: nobody, since [it takes more than a restart](../guides/node-settings.md#settings-that-take-more-than-a-restart), and `how` is the page with its steps |
+| `type` | `string`, `integer`, `number`, `boolean`, `array` or `object`, and `items` the same of each entry of the last two |
+| `enum` | All that it takes, or that each of its entries does. Left out where it takes any value of its type |
+| `minimum`, `maximum` | A number's bounds, `null` for none |
+| `secret` | Whether it is a credential, or its entries hold one |
+| `fleet_wide` | Whether [every node should have it alike](../guides/node-settings.md#changing-a-setting) |
+
+**Takes `admin`.** The node that answers says it of its own release.
 
 ### A node's settings
 
@@ -9695,14 +9816,15 @@ GET /fleet/settings/{node}[?defaults=false]
   },
   "effective": [
     {"path": "api.external_url", "value": "https://crewlet.example.com", "from": "file"},
-    {"path": "api.port", "value": 8000, "from": "default"},
-    {"path": "node.roles", "value": ["data", "ingress"], "from": "flag", "by": "-roles"}
+    {"path": "node.roles", "value": ["data", "ingress"], "from": "flag", "by": "-roles"},
+    {"path": "stream.replicas", "value": 1, "from": "default"}
   ],
   "refusal": {
     "error": "node_settings_managed",
     "message": "Another tool writes that node's settings file, so nothing in it is changed from here.",
     "detail": "Ansible writes the file, and would write over a change made here.",
-    "hint": "Make the change where ansible takes the file from."
+    "hint": "Make the change where ansible takes the file from.",
+    "by_hand": true
   }
 }
 ```
@@ -9714,7 +9836,7 @@ GET /fleet/settings/{node}[?defaults=false]
 | `settings` | What the file says now, as it is written: a `${VAR}` stays one, and a credential written out is masked. `null` where the file can't be read |
 | `effective` | Every setting the node runs with, by `path`: a list or a map is one setting, a `${VAR}` is what it stands for, a credential is masked. `from` is `file`, `flag`, `environment` or `default`, and `by` names the flag or the variable. One that is empty and that nobody gives is left out, and with `defaults=false` every one at its default is. While the engine is down this is what the next one would run with, and empty where none could start |
 | `change` | The last change that Crewlet made in the file, left out where it made none: `by`, `by_kind`, `operator_id` and `at` for whoever asked, `settings` by path, `needs_keeping` where [somebody has to have the node keep it](#keeping-a-change-of-a-nodes-settings), and its `state`. A start tries one that is `untried`. One it is `trying` the node isn't at work with yet, or it is, waits to be told to keep it, and goes back at `keep_by`. It stays with one that was `kept`. The file holds again what it held before one that was `put_back`, and `why` says why the node didn't keep that. An edit made before it was settled stays, and the change is `overwritten`. `settled_at` is when that was |
-| `refusal` | What would keep Crewlet from changing the file, `null` where nothing does |
+| `refusal` | What would keep Crewlet from changing the file, `null` where nothing does. `by_hand` is whether [a change](#changing-a-nodes-settings) asked for all the same is answered with what to put in the file |
 
 | `refusal.error` | When |
 |---|---|
@@ -9734,10 +9856,10 @@ GET /fleet/settings/{node}[?defaults=false]
 PATCH /fleet/settings/{node}?confirm={node}[&dry_run=true][&now=true][&force=true]
 Content-Type: application/merge-patch+json
 
-{"settings": {"node": {"max_concurrent": 4, "owner": null}}}
+{"settings": {"node": {"max_concurrent": 4}, "logging": {"level": null}}}
 ```
 
-[Change a node's settings file](../guides/node-settings.md#changing-a-setting) through any node. `settings` is a [JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396) of the `settings` that [the `GET`](#a-nodes-settings) answers: what is to change, `null` for what is to go, and a list as a whole. The node judges it, puts the changed file in the place of the old one and restarts. `crewlet fleet set` is a client.
+[Change a node's settings file](../guides/node-settings.md#changing-a-setting) through any node. `settings` is a [JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396) of the `settings` that [the `GET`](#a-nodes-settings) answers: what is to change, `null` for what is to go, and a list as a whole. The node judges it, puts the changed file in the place of the old one and restarts. While its engine is down, what stands in for it takes the change, at [the node's own address](#while-a-nodes-engine-cant-run) as well. `crewlet fleet set` is a client.
 
 | | |
 |---|---|
@@ -9746,18 +9868,19 @@ Content-Type: application/merge-patch+json
 | `now`, `force` | As for [a restart](#restarting-and-draining-a-node), but nothing forces a file on a node that wouldn't start with it |
 | `If-Match` | The `ETag` of the `GET` that the change was made from. Without it, or with `*`, the change is made to what the file holds by then |
 
-The answer is `202` where the node restarts with the changed file, and `200` for a check and for a change that changes nothing:
+The answer is `202` where the file was changed, and `200` for a check and for a change that changes nothing:
 
 ```json
 {
   "node": "node-b",
   "changed": true,
   "moves": [
-    {"path": "node.max_concurrent", "class": "open", "before": 2, "after": 4},
-    {"path": "node.owner", "class": "open", "before": "platform"}
+    {"path": "logging.level", "class": "open", "before": "debug"},
+    {"path": "node.max_concurrent", "class": "open", "before": 2, "after": 4}
   ],
   "warnings": [],
   "needs_keeping": false,
+  "tried_by": "restart",
   "away": {"node": "node-b", "reason": "restart", "state": "draining", "in_flight": 2}
 }
 ```
@@ -9767,7 +9890,8 @@ The answer is `202` where the node restarts with the changed file, and `200` for
 | `moves` | Every setting that comes to hold something else, by `path`: `before` and `after` as the file writes it, left out where it doesn't, a credential masked. `class` is `person` for one that only a person changes, and otherwise `open` |
 | `warnings` | What is worth knowing about the changed file, each with its `path`, its `message` and whether the change `introduced` it |
 | `needs_keeping` | Whether the node goes back to the file it had unless [somebody has it keep the change](#keeping-a-change-of-a-nodes-settings). Otherwise it keeps it once it is at work with it |
-| `away` | The node's entry in [`GET /fleet`](#get-fleet)'s `away`, `null` where it doesn't restart. What came of the change is then the `GET`'s `change` |
+| `tried_by` | What has the node try the changed file, left out where nothing changes. `restart`: it goes down and comes back with it. `start`: its engine can't run, and is started with it at once. `next_start`: it was stopped, stays so, and tries it once somebody starts it |
+| `away` | The node's entry in [`GET /fleet`](#get-fleet)'s `away`, `null` where nothing was done. What came of the change is then the `GET`'s `change` |
 
 **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are). [Some settings](../guides/node-settings.md#changing-a-setting) also take a person who is there, or a token of the node's own file: `403 unauthorized`, with their paths in `settings`.
 
@@ -9779,13 +9903,13 @@ The answer is `202` where the node restarts with the changed file, and `200` for
 | `409` | `node_settings_procedure` | [It takes more than a restart](../guides/node-settings.md#settings-that-take-more-than-a-restart): `settings` has the paths, and `detail` the page with the steps for each |
 | `409` | `node_settings_managed`, `node_settings_unwritable`, `node_settings_shared`, `node_settings_by_hand` | Crewlet can't change the file, for the reason the `GET` gives, or because of how it is written (`by_hand`), with an anchor for one. `change` is what to write there by hand: `give`, a piece of YAML, and `remove`, the paths to take out |
 | `409` | `node_settings_unreadable`, `node_settings_changing`, `node_settings_edited` | For the reason the `GET` gives |
-| `412` | `version_moved` | The node's settings aren't what `If-Match` names any more |
+| `412` | `version_moved` | The node's settings aren't what `If-Match` names any more, or somebody edited the file as the change was judged |
 | `413` | `body_too_large` | The body is over 256 KiB |
 | `415` | `unsupported_patch_media_type` | The body is another kind of patch |
 | `503` | `node_settings_undecided` | Whether Crewlet can change the file could not be told. It has `change` too |
 | `500` | `node_settings_failed` | Anything else |
 
-The rest is refused as [a restart](#restarting-and-draining-a-node) is, `node_needed` also where the node gives up a role that no other has. A node whose engine is stopped or can't run is `404 node_not_running`: change its file there.
+The rest is refused as [a restart](#restarting-and-draining-a-node) is, `node_needed` also where the node gives up a role that no other has. A node whose engine is down is held up by no other that is away, and by nothing the broker needs.
 
 ### Keeping a change of a node's settings
 
@@ -10884,7 +11008,7 @@ Every count is over **one window**, from `traffic_since` (inclusive) to the inst
 }
 ```
 
-`tools` is **one roll-up per tool** this build serves (`slack`, `atlassian` for the organization, Confluence, Jira and the Forge relay, `github`, `gitlab`, `datadog`, `cloudflare`, `expo`, `digitalocean`, `scaleway`, `aws`, `google_cloud`, `ssh`), configured or not. `state` is `attention` (a person has to act), `not_connected` (configured and not working yet with nobody owing anything, or this node could not read the status), `connected` or `not_in_use` (no block, or every block switched off; `label` says which). `label` is the state in a reader's words, `reason` one sentence on why, `surface` the surface it was taken from. The rules are [One state per tool](../concepts/integration-reconcile.md#one-state-per-tool).
+`tools` is **one roll-up per tool** this build serves (`slack`, `atlassian` for the organization, Confluence, Jira and the Forge relay, `github`, `gitlab`, `datadog`, `cloudflare`, `expo`, `digitalocean`, `scaleway`, `aws`, `google_cloud`, `ssh`), configured or not, then one per [module](../getting-started/configuration.md#modules) the company installed and per connection to one, by its name. `state` is `attention` (a person has to act), `not_connected` (configured and not working yet with nobody owing anything, or this node could not read the status), `connected` or `not_in_use` (no block, or every block switched off; `label` says which). `label` is the state in a reader's words, `reason` one sentence on why, `surface` the surface it was taken from. The rules are [One state per tool](../concepts/integration-reconcile.md#one-state-per-tool).
 
 Every reconcile finding carries `label`, the finding in a few words: its `title` where it has one, else its kind's own words about its `subject` ("An agent identity could not be created for sre"). A finding of kind `credential_expiring` carries `expires_at`, the instant the credential stops working, and one whose `subjects` list its record cut carries `subjects_omitted`, how many more it is about. Each `reconcile` carries `findings_omitted` (findings its record dropped from the end of `findings` to fit), `seat_findings_omitted` (an agent's own it kept without their words, which the agent's row draws), `words_omitted` (any other it kept without its title, detail, remedy and link), each finding counted once, and `findings_unread` (true where the findings could not be read beside the status, `findings` then empty until the next read); see [What a surface's records keep](../concepts/integration-reconcile.md#what-a-surfaces-records-keep).
 
@@ -10915,6 +11039,8 @@ It is `null` for a surface nothing ever arrives from, which differs from `false`
 **A surface is asked about the source its deliveries are published as**, which is not always its own name. The **Forge relay** republishes a Cloud event as the product it belongs to (`jira` or `confluence`), parsed by that product's parser, so nothing is registered under `forge`. Its `routes` is `true` when either product's parser is registered; the finer answer is on those two rows.
 
 Health failures such as a revoked bot token or a mis-pasted webhook secret are invisible here: rejected deliveries are never written to the event store (verification runs before the row is logged), so a signature mismatch leaves no trace except the provider's own delivery UI.
+
+**A connection to an installed module has a row of its own**, under the connection's name, with the module's `module` (its name under `modules`), `title` and `version`. Its `inbound_path` and `routes` follow the module's webhook, `null` for a module without one, and `{handle}` stands in the path where each agent has an address of its own. A secret the engine makes, a vendor brings or an agent holds is in no document, so `secret_present` is then whether this node holds one that can check a delivery, for an address per agent any one agent's. A node that hasn't read the module's package yet answers the row without `title` and `version`.
 
 **Health is deliberately not inferred.** An idle Slack and a 401-ing Slack are indistinguishable in the event store, so silence is reported as "no traffic seen", never healthy, never down. `traffic_known` is `false` when this node could not read the event log at all, so the zeros are absence of measurement rather than measurement of absence.
 
@@ -11230,6 +11356,21 @@ Receives a Datadog **monitor alert**. Datadog's Webhooks integration attaches cu
 ### `/webhooks/forge`
 
 Receives events from the Atlassian Forge app. Every request must carry a Forge Invocation Token (FIT) as an `Authorization: Bearer` JWT, verified against Atlassian's JWKS endpoint, its `aud` claim matching the configured `forge_app_id`. One app id serves every site that installs the app, so the token must also name the company's own site for the event's product: `integrations.jira` for an `avi:jira:*` event, `integrations.confluence` for an `avi:confluence:*` one, either for any other. The token names a site by cloud id only, never by host: the cloud ids in `app.installation.contexts[]` and in the `/ex/{product}/{cloudId}` paths of `app.apiBaseUrl` and each context's `apiBaseUrl`, which must all agree. That id is compared with the block's `cloud_id` (or the id in a gateway `url`'s path), or, for a block naming its Cloud site by `url`, with the id read from that site's public `/_edge/tenant_info`: once a token has verified, at most every 30 seconds while it fails, and kept for the process's life once read (over https only and from the site itself: a redirect, an answer over 4 KiB, one that is not a JSON object, or one whose `cloudId` is not a UUID yields no id; the read is bounded by Jira's 10-second read budget). The body's `context` is never read for it. A token that fails any check is `401 invalid_signature`, its reason logged under `forge_fit_invalid`. With no app id, the route answers `503 no_webhook_secret` with a `Retry-After`: there is nothing to verify against. So it does for a product **held** for want of a cloud id (a `url`-named site whose id could not be read, or a block whose site the Atlassian organization has not supplied yet), logged under `forge_no_cloud_site` with the sentence the integrations answer shows. A product with no Cloud site that is not held (a Data Center block, or no block) is `401 invalid_signature`, logged under `forge_fit_invalid` as `no Cloud site configured for <product>`: no Forge event for it can come from the company's own site. An event of neither product is held only by the products that are. **A refused event is not held anywhere**: Forge retries a non-2xx answer up to four times, 60 seconds apart ([Forge Remote](https://developer.atlassian.com/platform/forge/remote/sending-product-events/)), then drops it, so an event refused with `503` or `401` is lost after about four minutes and nothing replays it. The [integrations answer](#get-integrations) says which product is refused and the field that clears it (`held` on the `forge` row, and the Atlassian roll-up's `reason`), as does a [setup write](#supplying-them) (`forge_held`). The body is drained **before** FIT verification: verification can block on a JWKS fetch, and the body must be off the socket before the sender's delivery deadline aborts the request. Maps `avi:jira:*` / `avi:confluence:*` events onto the native Jira/Confluence pipeline and publishes to `crewlet.notifications.inbound`. Self-generated events (an agent's own actions echoed back by Forge) are acknowledged and dropped. Jira Cloud and Confluence Cloud both ride this route and are served end to end; see the integration pages.
+
+### `/webhooks/{connection}`
+
+Receives a delivery for a [module](https://github.com/crewlet/crewlet/issues/3722), an integration that is not part of the engine. `{connection}` is the name the connection has under `integrations:`. The module's `module.yaml` says how a delivery is proven, which part of it tells it from a repeat, and which events it holds. A module with one address per agent takes `/webhooks/{connection}/{agent}` instead, each proven with that agent's own secret.
+
+| Answer | When |
+|---|---|
+| `200` | The delivery was taken, was taken before, or only tried the address. A trial is answered as the module's file says: with the value it sent, in a header, as plain text or as JSON |
+| `400 invalid_body` | The body is no JSON object or list, or has one key twice in the same object |
+| `401 invalid_signature` | The delivery is not proven, is older than the module allows, or names an agent with no secret here. All three read the same, so the answer does not say who is connected |
+| `404 not_found` | No connection of this company takes deliveries at this address, or a `GET` that does not try the address |
+| `413 body_too_large` | The body is over 25 MiB |
+| `503` | No secret is set, the one that is set can't check a delivery, or it could not be read. The sender retries |
+
+A delivery's token, where a module is proven with one, is in no log and no record, whether it came in a header or in the address.
 
 ### Aborted deliveries (client disconnects)
 

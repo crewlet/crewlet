@@ -67,6 +67,7 @@ var fieldsRead = map[string][]string{
 		"Subject.Kind brand: subject.k=brand",
 		"Subject.Kind comment: subject.k=comment",
 		"Subject.Kind folder: subject.k=folder",
+		"Subject.Kind module: subject.k=module",
 		"VersionPayload.Brand: mutation.version.brand",
 	},
 	"assistant": {
@@ -190,6 +191,7 @@ var fieldsRead = map[string][]string{
 		"Generation.Rows: (generation) mutation.rows gate",
 		"Identifiers.Issuer: (enrol) mutation.holds.issuer",
 		"RecordEnvelope.Op link: op=link",
+		"Session.IssuerCheck: mutation.issuer_check",
 		"Session.IssuerSession: mutation.issuer_session",
 		"Sweep.Closed: (sweep) mutation.closed",
 	},

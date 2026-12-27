@@ -311,12 +311,13 @@ func wireAPI(
 		// launch is refused on a node whose bridge nothing serves.
 		Bridge: e.Bridge(),
 		Inbound: api.Inbound{
-			Secrets:   func() webhooks.Secrets { return e.WebhookSecrets() },
-			Publisher: backends.Queue,
-			Claims:    backends.Fleet,
-			AppFlow:   setupSurface.AppFlow(),
-			Recheck:   e,
-			CloudIDs:  e.AtlassianCloudIDs(),
+			Secrets:    func() webhooks.Secrets { return e.WebhookSecrets() },
+			Publisher:  backends.Queue,
+			Claims:     backends.Fleet,
+			SettingsAt: e.SettingsAt,
+			AppFlow:    setupSurface.AppFlow(),
+			Recheck:    e,
+			CloudIDs:   e.AtlassianCloudIDs(),
 		},
 		// The shared tick, sped up. It owns the spend rollup (deliberately,
 		// so aggregating never runs on the engine's own goroutine
@@ -342,6 +343,9 @@ func wireAPI(
 		return fail("model surface", err)
 	}
 	opts.Models = modelSurface
+	if opts.Modules, err = api.NewModuleSurface(e, boot.Modules); err != nil {
+		return fail("module surface", err)
+	}
 	api.ModelSources(&opts.Sources, e)
 	if amend != nil {
 		amend(&opts)

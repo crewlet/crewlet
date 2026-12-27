@@ -30,10 +30,13 @@ const (
 	SettingProcedure SettingClass = "procedure"
 )
 
-// Valid reports whether c is one of this build's classes.
-func (c SettingClass) Valid() bool {
-	return c == SettingOpen || c == SettingPerson || c == SettingProcedure
+// SettingClasses is every class there is.
+func SettingClasses() []SettingClass {
+	return []SettingClass{SettingOpen, SettingPerson, SettingProcedure}
 }
+
+// Valid reports whether c is one of this build's classes.
+func (c SettingClass) Valid() bool { return slices.Contains(SettingClasses(), c) }
 
 // SettingRule is what a change of one setting is held to.
 type SettingRule struct {
@@ -85,6 +88,8 @@ var personSettings = []string{
 	"backup.offsite.s3", "platform_mail", "artifacts.render.browser_url", "gitlet.import_allow_private",
 	// A library the engine loads, and a file it appends to and renames, whatever that file is.
 	"dictation.recognizer_dir", "logging.file.path",
+	// Whose list of integrations people pick from, and where the node asks for it.
+	"modules.store",
 	// Whether the engine leaves the file to a tool.
 	"node.managed_by",
 }
@@ -142,8 +147,9 @@ var fleetWide = func() map[string]bool {
 	for _, path := range []string{
 		"api.external_url", "api.public.external_url", "api.artifacts.external_url", // What each node builds links on.
 		"api.auth.tokens", "api.auth.oidc", // Who signs in, on whichever node they reach.
-		"artifacts.limits", // The company's, by whichever node takes the write.
-		"platform_mail",    // Queued by the node that invites somebody, and sent by any that runs workers.
+		"api.auth.limits.max_issuer_grace", // By the one node that asks the issuer.
+		"artifacts.limits",                 // The company's, by whichever node takes the write.
+		"platform_mail",                    // Queued by the node that invites somebody, and sent by any that runs workers.
 		// When a log is trimmed, by whichever data node does.
 		"stream.tracker_retention.min_age", "stream.tracker_retention.backup_max_age",
 		"stream.tracker_retention.backup_floor",

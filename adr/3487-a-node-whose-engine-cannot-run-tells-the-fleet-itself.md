@@ -17,6 +17,9 @@
   - `internal/engine.TestAFailedNodeTakesOrdersForAsLongAsItAnswersForItself`
   - `internal/api.TestNobodyElseHasAFailedNodeStarted`
   - `internal/engine.TestANodeTakesAnOrderByWhatItIsDoing`
+  - `internal/engine.TestAFailedNodeIsStartedWithTheChangeAtOnce`
+  - `internal/engine.TestWhatHoldsUpAChangeOfADownNode`
+  - `cmd/crewlet.TestANodeThatIsDownIsChangedAtTheTerminal`
 - **Measured:** three servers of a release build on linux/amd64. One whose start fails was said to be failing by another 0.2 s after it was started. What stands in for its engine holds 13 to 14 MiB of anonymous memory, and 12 over a leaf's link.
 - **Tag-status:** unreleased
 
@@ -43,6 +46,12 @@ so. Whoever gives it has read that the node is down, on a screen or in a termina
 that may be minutes old, and the engine is tried again by itself all the while. A
 failed node takes a restart too, since what it asks for ends in the same start, and a
 stop, after which it is tried no more ([ADR-3625](3625-a-stopped-node-stays-down-until-somebody-starts-it.md)).
+
+It takes a change of the node's settings file too, since a setting is often what the engine
+fails at, and has the next one started with that at once. This it judges, as an engine does,
+because the file is written before anything is tried: by the rules, and by a check of the start
+itself. What only an engine knows is left out: every role counts as one that the company needs,
+and what the broker has reserved on the node's disk is for the start to say.
 
 It reaches the record as a guest of the fleet's broker, with the node's own keys and
 over the way that the node's own file gives. For a member of the cluster that is a

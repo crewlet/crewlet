@@ -31,6 +31,9 @@ import (
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
 
+// activated is when the settings of every test's node were.
+var activated = time.Date(2026, 12, 1, 9, 30, 0, 123456000, time.UTC)
+
 // pinned is the clock every test runs on, because two schemes sign a timestamp
 // checked against a replay window: the real clock would need sleeping.
 //
@@ -194,6 +197,7 @@ func newEdgeOn(t *testing.T, db *store.DB, opts ...func(*webhooks.Options)) *edg
 		Publisher:  e.published,
 		Claims:     e.claims,
 		Configured: func() bool { return configured },
+		SettingsAt: func() time.Time { return activated },
 		// A flow that completes nothing. The landing cases that are about
 		// a creation hand in their own.
 		AppFlow: &stubFlow{},
@@ -657,6 +661,27 @@ func TestTheRawBytesTravelWithTheDelivery(t *testing.T) {
 	// check against.
 	if envelope.Headers["x-hub-signature-256"] == "" {
 		t.Error("the signature header did not travel, so a transport cannot re-verify")
+	}
+}
+
+// A DELIVERY SAYS UNDER WHICH SETTINGS IT WAS TAKEN, so a node on older ones
+// hands it back rather than drop it as an app nobody connected.
+func TestADeliveryCarriesWhenItsSettingsWereActivated(t *testing.T) {
+	t.Parallel()
+	e := newEdge(t)
+	body := []byte(`{"action":"opened"}`)
+	if got := e.post(t, "/webhooks/github", body, githubDelivery(body, "gh-secret")).Code; got != http.StatusOK {
+		t.Fatalf("got %d", got)
+	}
+	raw, err := json.Marshal(e.published.last())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent struct {
+		SettingsAt time.Time `json:"settings_at"`
+	}
+	if err := json.Unmarshal(raw, &sent); err != nil || !sent.SettingsAt.Equal(activated) {
+		t.Errorf("the delivery says %v (%v), want %v", sent.SettingsAt, err, activated)
 	}
 }
 

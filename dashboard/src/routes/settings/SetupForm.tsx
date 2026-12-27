@@ -290,13 +290,13 @@ export function valueKind(
 }
 
 /**
- * The kit's input for one requirement: [valueKind], except that a credential
- * spanning lines (a PEM key, `multiline`) is a box that keeps them. A password
- * input strips every line break from a paste, which is how a pasted .p8 key
- * reached the engine as one line and was refused.
+ * The kit's input for one requirement: [valueKind], except that a value
+ * spanning lines (a PEM key, a list, `multiline`) is a box that keeps them. A
+ * password input strips every line break from a paste, which is how a pasted
+ * .p8 key reached the engine as one line and was refused.
  */
 export function fieldKind(r: SetupRequirement): ValueFieldKind {
-  if (r.kind === "secret" && r.multiline) return "secret-multiline";
+  if (r.multiline) return r.kind === "secret" ? "secret-multiline" : "multiline";
   return valueKind(r.kind as Exclude<SetupRequirementKind, "consent" | "redirect">);
 }
 
@@ -341,14 +341,14 @@ export function publicView(r: SetupRequirement): SetupRequirement["public"] {
 export type Answered = (field: string) => string;
 
 /**
- * Whether a gated requirement's condition is met right now.
+ * Whether a requirement is asked for, as the form's answers now stand.
  *
- * A FIELD REQUIRED BY AN ANSWER, not in general. GitHub's organization token
- * is the pair it exists for: choose "every repository in the organization"
- * and it is the one thing standing between that answer and its being true;
- * choose the other and it is a credential the company never uses. Stated
- * statically, `required` blocked a connect that needed nothing and optional
- * let a choice be stored that could not be carried out.
+ * A FIELD ASKED UNDER AN ANSWER, not in general. GitHub's organization token
+ * is one: choose "every repository in the organization" and it is the one
+ * thing standing between that answer and its being true; choose the other and
+ * it is a credential the company never uses. Always asked, it blocked a
+ * connect that needed nothing, and optional it let a choice be stored that
+ * could not be carried out.
  *
  * READ FROM THE FORM, never from what is stored. The gating field is being
  * answered in this same dialog, so the stored value is the one being
@@ -367,8 +367,7 @@ export type Answered = (field: string) => string;
  * holds, which is the only way this question has an answer at all.
  */
 export function gateOpen(r: SetupRequirement, answered: Answered): boolean {
-  if (!r.required_when) return true;
-  return answered(r.required_when.field) === r.required_when.equals;
+  return !r.asked_when || r.asked_when.in.includes(answered(r.asked_when.field));
 }
 
 /** Whether a kind is a step at the vendor, holding no value (`setup.Kind.AtVendor`). */
@@ -379,9 +378,7 @@ export function atVendor(kind: SetupRequirementKind): boolean {
 /** Whether a requirement must be answered, given what the form now holds. */
 export function neededField(r: SetupRequirement, answered: Answered): boolean {
   // A STEP AT THE VENDOR IS NO ANSWER a save waits for: a sign-in, an address.
-  if (atVendor(r.kind)) return false;
-  if (!r.required_when) return r.required;
-  return gateOpen(r, answered);
+  return r.required && !atVendor(r.kind) && gateOpen(r, answered);
 }
 
 /**
@@ -779,12 +776,15 @@ export function SetupForm({
   // Per section, because a gate names a field WITHIN its own surface and the
   // value map is keyed by section — two tools may both have a `token`.
   const answeredIn = useCallback(
-    (section: SetupSection, reqs: SetupRequirement[]): Answered =>
-      (field: string) => {
+    (section: SetupSection, reqs: SetupRequirement[]): Answered => {
+      // A FIELD NOT ASKED FOR HAS NO ANSWER, whatever its box still holds, so a
+      // gate behind a shut gate is shut (as `setup.Requirement.Asked` has it).
+      const answered: Answered = (field) => {
         const r = reqs.find((other) => other.field === field);
-        if (!r) return "";
-        return values[valueKey(section, r)] ?? "";
-      },
+        return r && gateOpen(r, answered) ? (values[valueKey(section, r)] ?? "") : "";
+      };
+      return answered;
+    },
     [values],
   );
   // WHAT A LIVE BLOCK IS DRAWN FROM, as typed: the engine redraws it from these.
@@ -858,12 +858,12 @@ export function SetupForm({
     {
       const key = valueKey(section, r);
       if (r.kind === "toggle") {
-        // ON FOR AN APP NOBODY HAS CONFIGURED, because connecting something
-        // and leaving it switched off is not what anybody means by
-        // connecting it. A configured one opens on ITS OWN STATE, so a
-        // paused integration no longer opens showing On and re-enables
-        // itself on the next Save.
-        initial[key] = configured && r.value === "false" ? "false" : "true";
+        // A configured app opens on ITS OWN STATE, so a paused integration
+        // no longer opens showing On and re-enables itself on the next Save.
+        // ONE NOBODY HAS CONFIGURED opens on what the engine declares: on
+        // for the app itself, since nobody connects one to leave it off, and
+        // off for what a person has to choose (agents reading AWS's IAM).
+        initial[key] = (configured ? r.value : r.default) === "false" ? "false" : "true";
         return;
       }
       // WHAT THIS COMPANY ALREADY ANSWERED, so the form is an edit of a
@@ -1120,7 +1120,7 @@ export function SetupForm({
         const key = valueKey(section, r);
         if (!drawn.has(key) || !holdsSave(r, answered)) continue;
         if ((values[key] ?? "").trim() !== "" || r.present) continue;
-        out[key] = r.required_when ? "Needed by the answer above." : NEEDED;
+        out[key] = r.asked_when ? "Needed by the answer above." : NEEDED;
       }
     }
     return out;
@@ -1841,7 +1841,7 @@ export function SetupForm({
               // THE DOTS THAT SAY A CREDENTIAL IS HELD, and only that: a
               // placeholder is not a value, so any keystroke produces
               // exactly what was typed. See [HELD].
-              placeholder={r.kind === "secret" && !r.value && r.present ? HELD : undefined}
+              placeholder={r.kind === "secret" && !r.value && r.present ? HELD : r.example}
               references={secretNames}
               onReferencesNeeded={refreshSecrets}
               // THE ENGINE'S GRAMMAR decides what reads as a sealed entry's name.
@@ -1868,7 +1868,7 @@ export function SetupForm({
               // news: it was not on screen a moment ago, and it is now the one
               // thing standing between the answer above it and its working.
               // Required is the unmarked default everywhere else.
-              markRequired={r.required_when !== undefined}
+              markRequired={r.required && r.asked_when !== undefined}
               error={withProblems(fieldErrors[key])}
               choices={
                 r.kind === "toggle"
