@@ -78,6 +78,55 @@ func TestWhatCanBeConnected(t *testing.T) {
 	}
 }
 
+// A SECOND ACCOUNT AT AN APP IS A CONNECTION OF ITS OWN: before it is made it has
+// the module's empty form, whose answers and secrets go under the name chosen,
+// and nothing of the connection there is.
+func TestAModuleIsConnectedAgainUnderAnotherName(t *testing.T) {
+	t.Parallel()
+	c := company(t, moduletest.Desk, `integrations:
+  desk: {settings: {url: "https://desk.example.com", key: "${MODULE_DESK__KEY}"}}
+`)
+	got, err := connection.New(c, "desk_eu", "desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := asked(t, got, variables{"MODULE_DESK__KEY": "sk-1"}.read)
+	if r := form[connection.ModuleField]; r.Default != "desk" || r.Present || r.ConfigPath != "integrations.desk_eu.module" {
+		t.Errorf("which module it is, is asked as %+v", r)
+	}
+	if r := form["key"]; r.Present || r.SecretName != "MODULE_DESK_EU__KEY" || r.ConfigPath != "integrations.desk_eu.settings.key" {
+		t.Errorf("the key is asked as %+v", r)
+	}
+	if got.Made || got.Inbound("") != "/webhooks/desk_eu" {
+		t.Errorf("it is made=%v, with its events at %q", got.Made, got.Inbound(""))
+	}
+
+	if _, err := connection.New(c, "desk", "desk"); err == nil {
+		t.Error("the name of a connection there is was given twice")
+	}
+	if _, err := connection.New(company(t, "", ""), "desk_eu", "desk"); !errors.Is(err, config.ErrModuleUnavailable) {
+		t.Errorf("a module this node has not read answered %v", err)
+	}
+}
+
+// AN AGENT USES A CONNECTION ONCE IT IS TURNED ON THERE, and a person never does.
+func TestWhoUsesAConnection(t *testing.T) {
+	t.Parallel()
+	c := connected(t, moduletest.Desk, `integrations: {desk: {}}
+roles:
+  - {name: Ada, integrations: {desk: {enabled: true}}}
+  - {name: Bob, integrations: {desk: {enabled: false}}}
+  - {name: Cleo, integrations: {desk: {}}}
+  - {name: Dan}
+  - {name: Eve, kind: human, integrations: {desk: {enabled: true}}}
+`)
+	for handle, want := range map[string]bool{"ada": true, "bob": false, "cleo": false, "dan": false, "eve": false, "nobody": false} {
+		if got := c.On(handle); got != want {
+			t.Errorf("@%s is on: %v, want %v", handle, got, want)
+		}
+	}
+}
+
 // A MODULE THIS NODE HAS NOT READ is not one the company hasn't got: whoever
 // asks comes back, and does not take the connection for removed.
 func TestAModuleNobodyReadYetIsNotGone(t *testing.T) {

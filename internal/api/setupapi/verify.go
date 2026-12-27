@@ -11,7 +11,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/plainjson"
 	"github.com/crewlet/crewlet/internal/setup"
 )
@@ -35,9 +34,8 @@ func (s *Service) verify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	company := fc.company
-	state, ok := s.stateFor(r.Context(), company, fc.roster, kind)
+	state, ok := s.asked(w, r, fc)
 	if !ok {
-		refuseKind(w, company, kind)
 		return
 	}
 
@@ -136,9 +134,7 @@ func (s *Service) verify(w http.ResponseWriter, r *http.Request) {
 
 	probe := s.probes[kind]
 	if state.Module != nil {
-		if c, none := connection.Of(company, string(kind)); none == nil {
-			probe = c.Probe(s.resolve)
-		}
+		probe = state.Module.of.Probe(s.resolve)
 	}
 	if probe == nil {
 		// [New] refuses a probe set missing a kind, so this is unreachable

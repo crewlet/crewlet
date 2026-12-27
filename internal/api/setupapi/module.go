@@ -1,6 +1,7 @@
 package setupapi
 
 import (
+	"cmp"
 	"net/http"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
@@ -30,6 +31,8 @@ type ModuleState struct {
 	// Kept are the values the engine keeps for the connection that nobody
 	// typed, the secret a person pastes at the vendor among them.
 	Kept []connection.Kept `json:"kept,omitempty"`
+
+	of *connection.Connection
 }
 
 // installed is the module the state is of a connection to, "" for a surface this
@@ -54,6 +57,13 @@ func ingress(kind integration.Kind, state ToolState) integration.Ingress {
 	return kind.Ingress()
 }
 
+// refuseUnread answers for a module this node has not read yet, which works
+// again shortly.
+func refuseUnread(w http.ResponseWriter, installed string) {
+	httpjson.UnavailableWith(w, httpjson.CodeUnavailable, authz.RetryUndecidedSeconds, httpjson.Detail{
+		"reason": "this node has not read the package of the module " + installed})
+}
+
 // refuseKind answers a name setup has nothing for: one the company neither
 // connected nor installed, or a module this node has not read yet, which is no
 // fault of the name.
@@ -64,8 +74,7 @@ func refuseKind(w http.ResponseWriter, company *config.Company, kind integration
 	}
 	for _, name := range connection.Names(company) {
 		if name == string(kind) {
-			httpjson.UnavailableWith(w, httpjson.CodeUnavailable, authz.RetryUndecidedSeconds, httpjson.Detail{
-				"reason": "this node has not read the package of the module " + name + " is a connection to"})
+			refuseUnread(w, cmp.Or(company.Integrations.Connections[name].Module, name))
 			return
 		}
 		known = append(known, name)

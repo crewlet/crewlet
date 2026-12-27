@@ -416,3 +416,29 @@ func TestAModulesReferencesAreFound(t *testing.T) {
 		t.Errorf("the company's integrations name %v (%v)", counted.Integrations, err)
 	}
 }
+
+// A PERSON CHOOSES A CONNECTION'S NAME, and is told what is wrong with it before
+// they fill in a form that no save would take.
+func TestAConnectionsNameIsJudgedBeforeItsForm(t *testing.T) {
+	t.Parallel()
+	c := connected(t, "  linear: {source: ghcr.io/acme/crewlet-linear, version: 2.1.0, digest: "+stripeDigest+"}\n"+
+		"integrations: {stripe_eu: {module: stripe}}\n", true)
+	for _, tc := range []struct{ name, installed, at, says string }{
+		{"stripe_us", "stripe", "", ""},
+		{"stripe", "stripe", "", ""},
+		{"stripe_eu", "stripe", "integrations.stripe_eu", "taken already"},
+		{"slack", "stripe", "integrations.slack", "taken already"},
+		{"check_interval_seconds", "stripe", "integrations.check_interval_seconds", "taken already"},
+		{"linear", "stripe", "integrations.linear", "is an installed module"},
+		{"stripe-us", "stripe", "integrations.stripe-us", "small letters, digits and single underscores"},
+		{"stripe_us", "stirpe", "integrations.stripe_us.module", "no module is installed under modules.stirpe"},
+	} {
+		var at, says string
+		for _, p := range config.Problems(c.CanConnect(tc.name, tc.installed)) {
+			at, says = at+p.Path, says+p.Message
+		}
+		if at != tc.at || !strings.Contains(says, tc.says) || (says == "") != (tc.says == "") {
+			t.Errorf("connecting %s as %s is refused at %q: %q, want %q: %q", tc.installed, tc.name, at, says, tc.at, tc.says)
+		}
+	}
+}
