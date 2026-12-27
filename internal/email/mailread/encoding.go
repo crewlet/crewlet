@@ -10,30 +10,32 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
-// param is one parameter of a line such as Content-Type, its name in lower case.
-type param struct{ name, value string }
+// param is one parameter of a line such as Content-Type, its name in lower case, and with
+// all that stands behind the = as it is written.
+type param struct{ name, value, written string }
 
 type params []param
 
 // parameters takes apart a line such as Content-Type: the word it begins with, in lower
 // case, and the parameters behind it. Many a program forgets the quotes around a value
-// with odd signs or spaces, so one without quotes goes on to the next semicolon.
+// with odd characters or spaces, so one without quotes goes on to the next semicolon.
 func parameters(line string) (first string, ps params) {
 	first, rest, _ := strings.Cut(line, ";")
 	first = first[:strings.IndexAny(first+" ", " \t(")] // a comment may follow, or a semicolon is missing
 	for rest != "" {
-		sign := strings.IndexAny(rest, "=;")
-		if sign < 0 {
+		at := strings.IndexAny(rest, "=;")
+		if at < 0 {
 			break
 		}
-		name := strings.ToLower(strings.TrimSpace(rest[:sign]))
-		if rest[sign] == ';' {
-			rest = rest[sign+1:]
+		name := strings.ToLower(strings.TrimSpace(rest[:at]))
+		if rest[at] == ';' {
+			rest = rest[at+1:]
 			continue
 		}
 		var value string
-		value, rest = parameter(strings.TrimLeft(rest[sign+1:], " \t"))
-		ps = append(ps, param{name, value})
+		written := strings.TrimLeft(rest[at+1:], " \t")
+		value, rest = parameter(written)
+		ps = append(ps, param{name, value, strings.TrimRight(strings.TrimSuffix(written[:len(written)-len(rest)], ";"), " \t")})
 	}
 	return strings.ToLower(first), ps
 }
@@ -52,7 +54,7 @@ func parameter(text string) (value, rest string) {
 			_, rest, _ = strings.Cut(text[i:], ";")
 			break
 		}
-		// Before any other sign a backslash is part of a path, which some programs send.
+		// Before any other character a backslash is part of a path, which some programs send.
 		if c == '\\' && i+1 < len(text) && (text[i+1] == '"' || text[i+1] == '\\') {
 			i++
 			c = text[i]
@@ -60,6 +62,23 @@ func parameter(text string) (value, rest string) {
 		b.WriteByte(c)
 	}
 	return b.String(), rest
+}
+
+// others are the values that other programs read where this package reads value, if the way
+// it is written leaves them a choice: of one without quotes what stands before a blank or a
+// comment, and of one with quotes that end early, or with a backslash before a character that
+// needs none, whatever such a program makes of those.
+func (p *param) others() (values []string) {
+	inside, quoted := strings.CutPrefix(p.written, `"`)
+	switch {
+	case !quoted:
+		first := p.written[:strings.IndexAny(p.written+" ", " \t")]
+		values = []string{first, first[:strings.IndexAny(first+"(", "(")]}
+	case inside != p.value+`"` || strings.Contains(inside, `\`):
+		plain, _, _ := strings.Cut(inside, `"`)
+		values = []string{p.written, plain, strings.ReplaceAll(plain, `\`, "")}
+	}
+	return slices.DeleteFunc(values, func(v string) bool { return v == "" || v == p.value })
 }
 
 // all are the values that stand behind name.
@@ -80,6 +99,15 @@ func (ps params) first(name string) string {
 // pieces is whether name is written the way of RFC 2231, whose names have a star.
 func (ps params) pieces(name string) bool {
 	return slices.ContainsFunc(ps, func(p param) bool { return strings.HasPrefix(p.name, name+"*") })
+}
+
+// readings are the names that programs may make of one: all of it, or what stands before a
+// NUL in it.
+func readings(name string) []string {
+	if before, _, ok := strings.Cut(name, "\x00"); ok {
+		return []string{name, before}
+	}
+	return []string{name}
 }
 
 // names is each way that a file's name is given behind name, decoded. Two programs may
@@ -119,15 +147,15 @@ func (ps params) names(name string) (names []string) {
 		whole = append(whole, value...)
 	}
 	if len(whole) > 0 {
-		names = append(names, mailtext.Decode(set, whole))
+		names = append(names, readings(mailtext.Decode(set, whole))...)
 	}
 	for _, value := range ps.all(name) {
-		names = append(names, mailtext.Words(value))
+		names = append(names, readings(mailtext.Decoded(value))...)
 	}
 	return names
 }
 
-// unescaped is text with its %41 read. What is no such sign stays as it is.
+// unescaped is text with its %41 read. What is no such number stays as it is.
 func unescaped(text string) string {
 	var b strings.Builder
 	for i := 0; i < len(text); i++ {
@@ -175,13 +203,14 @@ func (p *part) decoded() (data []byte, clean bool) {
 	return p.raw, false // RFC 2045, section 6.4: to be taken as bytes
 }
 
-// fromBase64 reads base64 as mail programs do: a sign that is none is passed over, and
-// what stands behind the padding, as where two texts were put together, is read as well.
+// fromBase64 reads base64 as mail programs do: a character that it does not have is passed
+// over, and what stands behind the padding, as where two texts were put together, is read as
+// well.
 func fromBase64(raw []byte) (data []byte, clean bool) {
 	data = make([]byte, 0, len(raw)/4*3+3)
 	clean = true
 	var bits uint32
-	var have int  // how many signs of a group of four are in bits
+	var have int  // how many characters of a group of four are in bits
 	var done bool // whether a group ended early
 	for _, c := range raw {
 		v := base64Digit(c)
@@ -208,7 +237,7 @@ func fromBase64(raw []byte) (data []byte, clean bool) {
 	return data, clean
 }
 
-// partOfThree is the bytes that a group of fewer than four signs holds.
+// partOfThree is the bytes that a group of fewer than four characters holds.
 func partOfThree(bits uint32, have int) []byte {
 	switch have {
 	case 2:

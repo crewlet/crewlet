@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/kept"
@@ -17,8 +15,9 @@ import (
 // broken ([Message.Broken]), and what is longer than a later one is cut or left out.
 const (
 	// MaxMessage is how long a message may be, and so what its parts come to at most when
-	// they are decoded: 25 MB, the most that Gmail lets a person send.
-	MaxMessage = 25 << 20
+	// they are decoded: 25 MB, the most that Gmail lets a person send, and the line that
+	// whoever took it put on top, which is shorter than 1,000 bytes (smtptalk.MaxMessage).
+	MaxMessage = 25<<20 + 1_000
 	// MaxLevels is how deep parts may stand in one another. Postfix stops at 100
 	// (mime_nesting_limit), and a message forwarded ten times has about thirty.
 	MaxLevels = 100
@@ -54,7 +53,7 @@ const (
 	// them the longest name there is and an address of 400 bytes.
 	maxPeople = 64 << 10
 	// maxTextJSON is what the copy may come to in JSON, where <, > and & take six bytes
-	// each. Text takes about what it is long, and one that is mostly such signs ends sooner.
+	// each. Text takes about what it is long, and one that is mostly those three ends sooner.
 	maxTextJSON = 240_000
 	// maxName is how many letters are kept of a name, of a file or of a person: what a
 	// line of the copy holds beside the rest of it.
@@ -82,7 +81,7 @@ type Message struct {
 // them: a From line is only a claim, and proving it is another package's work.
 type Header struct {
 	// MessageID, InReplyTo and References name messages, without the brackets around an
-	// ID. Each is of visible ASCII signs, so it can be written into a header line.
+	// ID. Each is of visible ASCII characters, so it can be written into a header line.
 	MessageID  string   `json:"message_id,omitempty" untrusted:"name"`
 	InReplyTo  []string `json:"in_reply_to,omitempty" untrusted:"name"`
 	References []string `json:"references,omitempty" untrusted:"name"`
@@ -121,9 +120,14 @@ type File struct {
 	// Holds is the name of the file inside it that it has its kind from, where it is an
 	// archive or an office file.
 	Holds string `json:"holds,omitempty" untrusted:"name"`
-	// Closed is whether it could not be looked through: an archive that is no zip, is past
-	// a limit or is damaged, or a message that can't be read.
+	// Closed is whether it is known to hold others that could not be looked at: it is an
+	// archive but no zip, or one that is damaged or past a limit, a page or a notebook with
+	// files in it, or a message that can't be read. One with a password is told by its Kind.
 	Closed bool `json:"closed,omitempty"`
+	// Sealed is whether it, or a file in it, is an archive that may have a password of which
+	// nobody here can tell: a RAR, a 7z and their like, or one that is an archive by its name
+	// alone. A zip says so itself, and has the Kind of it.
+	Sealed bool `json:"sealed,omitempty"`
 	// In is the nested message that it is a file of, as its place in [Message.Files]
 	// counted from 1. It is 0 for a file of the message itself.
 	In int `json:"in,omitempty"`
@@ -140,7 +144,9 @@ const (
 	KindText Kind = "text"
 	// KindPicture is a picture.
 	KindPicture Kind = "picture"
-	// KindDocument is a document that is opened to be read, such as PDF, Word or HTML.
+	// KindDocument is a document that is opened to be read, such as PDF, Word or HTML. A
+	// file that is packed in a PDF, in an RTF or in an office file of before 2007 is not
+	// looked for, and neither is a script in a PDF.
 	KindDocument Kind = "document"
 	// KindArchive is a file that holds other files, none of a worse kind as far as it
 	// could be looked through ([File.Closed]).
@@ -280,8 +286,16 @@ func (m Message) Validate() error {
 		}
 		return nil
 	}
-	if len(m.Text) > MaxText || kept.Len(m.Text) > maxTextJSON || !isClean(m.Text, "\n") || !isMarked(m.Text) {
-		return fmt.Errorf("%w: the text is too long, or holds what it never does", errMessage)
+	if len(m.Text) > MaxText || kept.Len(m.Text) > maxTextJSON {
+		return fmt.Errorf("%w: the text is too long", errMessage)
+	}
+	if !strings.HasPrefix(m.Text, markOpen+remarks[0].begins) || !isMarked(m.Text) {
+		return fmt.Errorf("%w: the text has other remarks than a copy", errMessage)
+	}
+	for line := range strings.SplitSeq(plainMarks.Replace(m.Text), "\n") {
+		if !isClean(line) {
+			return fmt.Errorf("%w: the text holds what nobody sees", errMessage)
+		}
 	}
 	if err := m.Header.validate(); err != nil {
 		return err
@@ -295,11 +309,13 @@ func (m Message) Validate() error {
 			return fmt.Errorf("%w: file %d", errMessage, i+1)
 		}
 	}
+	last := -1
 	for i, s := range m.Signs {
-		if !s.Kind.Valid() || s.Count < 1 || !short(s.Example, maxExample) ||
-			slices.ContainsFunc(m.Signs[:i], func(o Sign) bool { return o.Kind == s.Kind }) {
+		at := slices.Index(signKinds, s.Kind)
+		if at <= last || s.Count < 1 || !short(s.Example, maxExample) {
 			return fmt.Errorf("%w: sign %d", errMessage, i+1)
 		}
+		last = at
 	}
 	return nil
 }
@@ -320,7 +336,7 @@ func (h Header) validate() error {
 		}
 	}
 	for _, line := range []string{h.Subject, h.AutoSubmitted, h.Precedence, h.ListID, h.ListUnsubscribe} {
-		if len(line) > maxLine || !isClean(line, "") {
+		if len(line) > maxLine || !isClean(line) {
 			return fmt.Errorf("%w: a header line", errMessage)
 		}
 	}
@@ -340,14 +356,13 @@ func (h Header) validate() error {
 func (r Recipient) weight() int { return kept.Len(r.Name) + kept.Len(r.Address.String()) }
 
 // short is whether text is one that [reader.name] gives.
-func short(text string, letters int) bool {
-	return fits(text, letters) && isClean(text, "") && !strings.ContainsAny(text, markOpen+markShut)
+func short(text string, letters int) bool { return fits(text, letters) && isClean(text) }
+
+// isClean is whether text is one that [cleaned] leaves as it is.
+func isClean(text string) bool {
+	seen, odd := cleaned(text)
+	return seen == text && odd == oddity{}
 }
 
-// isClean is whether text is one that [reader.clean] leaves: valid, and with no control
-// character, those in but aside, and none that changes the direction.
-func isClean(text, but string) bool {
-	return utf8.ValidString(text) && !strings.ContainsFunc(text, func(c rune) bool {
-		return unicode.IsControl(c) && !strings.ContainsRune(but, c) || unicode.Is(unicode.Bidi_Control, c)
-	})
-}
+// plainMarks makes the brackets of a copy into those that any text can have.
+var plainMarks = strings.NewReplacer(markOpen, "[", markShut, "]")

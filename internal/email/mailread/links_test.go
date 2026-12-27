@@ -51,7 +51,7 @@ func TestALinkSaysWhereItLeads(t *testing.T) {
 			"example.com/login \u27e6link 1: https://example.net/\u27e7", elsewhere, "example.com opens example.net",
 		},
 		{
-			"words that name another host with other signs", `<a href="https://example.net/">my-shop24.com</a>`,
+			"words that name another host with a hyphen and digits", `<a href="https://example.net/">my-shop24.com</a>`,
 			"my-shop24.com \u27e6link 1: https://example.net/\u27e7", elsewhere, "my-shop24.com opens example.net",
 		},
 		{
@@ -73,6 +73,22 @@ func TestALinkSaysWhereItLeads(t *testing.T) {
 		{
 			"words that name another IP address", `<a href="http://192.0.2.7/">http://198.51.2.7/</a>`,
 			"http://198.51.2.7/ \u27e6link 1: http://192.0.2.7/\u27e7", elsewhere, "198.51.2.7 opens 192.0.2.7",
+		},
+		{
+			"words that name another host with capitals", `<a href="https://example.net/">Example.Com</a>`,
+			"Example.Com \u27e6link 1: https://example.net/\u27e7", elsewhere, "example.com opens example.net",
+		},
+		{
+			"words that name another host as a file's name could", `<a href="https://example.net/">example.pl</a>`,
+			"example.pl \u27e6link 1: https://example.net/\u27e7", elsewhere, "example.pl opens example.net",
+		},
+		{
+			"words that are the name of the file", `<a href="https://example.net/a/setup.sh?raw=1">setup.sh</a>`,
+			"setup.sh \u27e6link 1: https://example.net/a/setup.sh?raw=1\u27e7", "", "",
+		},
+		{
+			"words that name another host with a wide dot", `<a href="https://example.net/">` + "example\uff0ecom" + `</a>`,
+			"example\uff0ecom \u27e6link 1: https://example.net/\u27e7", elsewhere, "example.com opens example.net",
 		},
 		{
 			"words that only look like a host", `<a href="https://example.net/">setup.sh, notes.md, done.Then this... 3.50 e.g</a>`,
@@ -103,7 +119,7 @@ func TestALinkSaysWhereItLeads(t *testing.T) {
 			"x \u27e6link 1: https://example.net/\u27e7", "", "",
 		},
 		{
-			"a host in other signs", `<a href="https://%65xample&#46;NET./">x</a>`,
+			"a host written in other ways", `<a href="https://%65xample&#46;NET./">x</a>`,
 			"x \u27e6link 1: https://example.net/\u27e7", "", "",
 		},
 		{
@@ -132,6 +148,49 @@ func TestALinkSaysWhereItLeads(t *testing.T) {
 		{
 			"the beginning of all links", `<base href="https://example.com/a/"><a href="../b">x</a> <a href="https://example.net">y</a>`,
 			"x \u27e6link 1: https://example.com/b\u27e7 y \u27e6link 2: https://example.net\u27e7", "", "",
+		},
+		{
+			"an address without a scheme behind a base that is written badly",
+			`<base href=" https:\\e&Tab;xample.net\a\"><a href="www.example.com/login">www.example.com/login</a>`,
+			"www.example.com/login \u27e6link 1: https://example.net/a/www.example.com/login\u27e7", elsewhere, "www.example.com opens example.net",
+		},
+		{
+			"an address that can't be read behind a base", `<base href="https://example.net/"><a href="www.example.com/%zz">www.example.com/%zz</a>`,
+			"www.example.com/%zz \u27e6link 1: https://example.net/www.example.com/%zz\u27e7", elsewhere, "www.example.com opens example.net",
+		},
+		{
+			"the scheme of the base without a host", `<base href="https://example.net/a/b?c"><a href="https:www.example.com/login">www.example.com/login</a>`,
+			"www.example.com/login \u27e6link 1: https://example.net/a/www.example.com/login\u27e7", elsewhere, "www.example.com opens example.net",
+		},
+		{
+			"another scheme than that of the base", `<base href="https://example.net/"><a href="http:www.example.com/login">www.example.com/login</a>`,
+			"www.example.com/login", "", "",
+		},
+		{
+			"a host behind a base", `<base href="http://example.net:8080/a"><a href="\\example.com/b">x</a> <a href="https:/\example.com/c">y</a>`,
+			"x \u27e6link 1: http://example.com/b\u27e7 y \u27e6link 2: https://example.com/c\u27e7", "", "",
+		},
+		{
+			"steps up in a path", `<base href="http://example.net:8080/a/b/c?d#e"><a href="./../x/%2E%2e/y?../z">x</a> <a href="/../../w/..">y</a>`,
+			"x \u27e6link 1: http://example.net:8080/a/y?../z\u27e7 y \u27e6link 2: http://example.net:8080/\u27e7", "", "",
+		},
+		{
+			"a place in the page behind a base", `<base href="https://example.net/a/b?c#d"><a href="#top">up</a> <a href="?x">down</a> <a href="">here</a>`,
+			"up \u27e6link 1: https://example.net/a/b?c#top\u27e7 down \u27e6link 2: https://example.net/a/b?x\u27e7 here \u27e6link 3: https://example.net/a/b?c\u27e7",
+			"", "",
+		},
+		{
+			"a second base, which counts for nothing", `<base><base href="/a/"><base href="https://example.net/"><a href="b">x</a>`,
+			"x \u27e6link 1: b\u27e7", "", "",
+		},
+		{
+			"a button that leads elsewhere",
+			`<form action="https://example.com/in"><button formaction="https://example.net/">Sign in</button><input type=submit value=Go formaction="https://example.org/"></form>`,
+			"Sign in \u27e6link 1: https://example.net/\u27e7 Go \u27e6link 2: https://example.org/\u27e7 \u27e6link 3: https://example.com/in\u27e7", "", "",
+		},
+		{
+			"a socket", `<a href="wss://www.example.com@example.net/x">www.example.com</a>`,
+			"www.example.com \u27e6link 1: wss://example.net/x\u27e7", elsewhere, "www.example.com opens example.net",
 		},
 		{
 			"an address without a beginning", `<a href="b/c">x</a>`, "x \u27e6link 1: b/c\u27e7", "", "",
@@ -206,9 +265,18 @@ func TestLongAddressesLeaveRoomForTheText(t *testing.T) {
 			t.Fatalf("link %d has no host", i+1)
 		}
 	}
+	// The end of a host says whose it is, so that stands there however long the host is.
+	host := "www.example.com." + strings.Repeat(strings.Repeat("a", 60)+".", 3) + strings.Repeat("b", 37) + ".example.net:65535"
+	filled := strings.Repeat(`<p><a href="https://example.com/`+strings.Repeat("a", 1_900)+`?%d">x</a></p>`, 25)
+	for i := range 25 {
+		filled = strings.Replace(filled, "%d", fmt.Sprint(i), 1)
+	}
+	if text := textOf(t, readPage(t, filled+`<a href="https://`+host+`/in">y</a>`)); !strings.HasSuffix(text, "https://"+host+"/\u2026\u27e7") {
+		t.Errorf("a long host ends with %q", text[len(text)-300:])
+	}
 	long := textOf(t, readPage(t, `<a href="https://example.com/`+strings.Repeat("a", 5_000)+`">x</a>`))
 	if len(long) > 2_100 || !strings.HasSuffix(long, "aa\u2026\u27e7") {
-		t.Errorf("an address of 5,000 signs takes %d and ends with %q", len(long), long[len(long)-20:])
+		t.Errorf("an address of 5,000 characters takes %d and ends with %q", len(long), long[len(long)-20:])
 	}
 }
 

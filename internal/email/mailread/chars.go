@@ -10,7 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/kept"
 )
 
-// The signs around what this package says in the copy. A stranger's text that holds one,
+// The brackets around what this package says in the copy. A stranger's text that holds one,
 // or one that looks like it, has a square bracket there ([reader.clean]).
 const (
 	markOpen = "\u27e6"
@@ -36,8 +36,8 @@ type oddity struct {
 func (r *reader) clean(text string) (seen, tagged string) {
 	seen, odd := cleaned(text)
 	r.sign(SignTagLetters, odd.letters, odd.tagged)
-	r.sign(SignNoWidth, odd.thin, code(odd.aThin))
-	r.sign(SignDirection, odd.turning, code(odd.aTurn))
+	r.sign(SignNoWidth, odd.thin, fmt.Sprintf("%U", odd.aThin))
+	r.sign(SignDirection, odd.turning, fmt.Sprintf("%U", odd.aTurn))
 	return seen, odd.tagged
 }
 
@@ -53,8 +53,8 @@ func cleaned(text string) (seen string, odd oddity) {
 	var b, tags strings.Builder
 	b.Grow(len(text))
 	var before rune              // the last character that shows
-	var joined, chosen bool      // whether a joiner, and a sign for how to draw it, stand behind it
-	leftward := isLeftward(text) // signs for the direction belong into such a text
+	var joined, chosen bool      // whether a joiner, and a character for how to draw it, stand behind it
+	leftward := isLeftward(text) // characters for the direction belong in such a text
 	for at := 0; at < len(text); {
 		c, size := utf8.DecodeRuneInString(text[at:])
 		at += size
@@ -87,8 +87,8 @@ func cleaned(text string) (seen string, odd oddity) {
 			b.WriteRune(c)
 			joined = true
 			continue
-		case (c == '\u200e' || c == '\u200f' || c == '\u061c') && leftward:
-			continue
+		case unicode.Is(unicode.Bidi_Control, c) && leftward && c != '\u202d' && c != '\u202e':
+			continue // but for the two that turn letters around
 		case unicode.Is(unicode.Bidi_Control, c):
 			odd.turning, odd.aTurn = odd.turning+1, cmp.Or(odd.aTurn, c)
 			continue
@@ -106,18 +106,18 @@ func cleaned(text string) (seen string, odd oddity) {
 	return b.String(), odd
 }
 
-// isDrawn is whether a character can be drawn in the ways that sign, a variation selector,
-// chooses between: an emoji and the signs that become one, or, for the later selectors, one
-// of the letters that Chinese and Japanese share.
-func isDrawn(c, sign rune) bool {
-	if sign >= 0xe0100 {
+// isDrawn is whether a character can be drawn in the ways that how, a variation selector,
+// chooses between: an emoji and what becomes one, or, for the later selectors, one of the
+// letters that Chinese and Japanese share.
+func isDrawn(c, how rune) bool {
+	if how >= 0xe0100 {
 		return unicode.Is(unicode.Han, c)
 	}
 	return c >= 0x1800 || c != 0 && strings.ContainsRune("0123456789#*\u00a9\u00ae", c)
 }
 
-// isJoined is whether c belongs to those behind which a joiner has a meaning, or a sign that
-// keeps two letters apart: the alphabets whose letters change where they touch, and emoji.
+// isJoined is whether c belongs to those behind which a joiner has a meaning, or what keeps
+// two letters apart: the alphabets whose letters change where they touch, and emoji.
 func isJoined(c, joiner rune) bool {
 	return unicode.In(c, unicode.Arabic, unicode.Syriac, unicode.Nko, unicode.Mongolian, unicode.Devanagari,
 		unicode.Bengali, unicode.Gurmukhi, unicode.Gujarati, unicode.Oriya, unicode.Tamil, unicode.Telugu, unicode.Kannada,
@@ -132,7 +132,7 @@ func isLeftward(text string) bool {
 	})
 }
 
-// plainASCII is whether text is signs that stand for themselves, which most text is.
+// plainASCII is whether text is characters that stand for themselves, which most text is.
 func plainASCII(text string) bool {
 	for i := range len(text) {
 		if text[i] < ' ' || text[i] > '~' {
@@ -157,9 +157,6 @@ func flagAt(text string) int {
 	}
 	return 0
 }
-
-// code is how one writes about a character that can't be shown.
-func code(c rune) string { return fmt.Sprintf("U+%04X", c) }
 
 // name is a name that a stranger gave to something, clean and on one line, cut to letters
 // letters, or to what three bytes a letter hold of it in JSON. That is enough for every
@@ -187,7 +184,7 @@ func shortName(path string) string {
 	return cut(name, maxName)
 }
 
-// cut is the first letters letters of text, with a sign where more was.
+// cut is the first letters letters of text, with an ellipsis where more was.
 func cut(text string, letters int) string {
 	count, weight, end := 0, 0, 0
 	for at := 0; at < len(text); {
@@ -198,7 +195,7 @@ func cut(text string, letters int) string {
 			return text[:end] + "\u2026"
 		}
 		at += size
-		if count < letters && weight <= 3*(letters-1) { // the sign fits behind it
+		if count < letters && weight <= 3*(letters-1) { // the ellipsis fits behind it
 			end = at
 		}
 	}

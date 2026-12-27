@@ -14,6 +14,7 @@ type reader struct {
 	parts     int // its parts, those of nested messages with them
 	unwrapped int // the bytes of the messages that were sent encoded in it
 	members   int // the files in its archives
+	locals    int // the names that stand before those files
 	unpacked  int // and the bytes of them
 	hidden    int // the bytes of hidden text that the copy has
 

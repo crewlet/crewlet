@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"slices"
 	"strings"
+
+	"github.com/crewlet/crewlet/internal/kept"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // How much of what nobody sees stands in the copy. The rest is counted: a page that hides
@@ -26,7 +29,7 @@ type sheet struct {
 	now    []byte    // the line that is being written
 	blank  bool      // whether a blank is due before what comes next on it
 	gap    bool      // whether an empty line is due before the next line
-	item   string    // the sign of a list, due at the beginning of the next line
+	item   string    // the bullet or the number of an item, due at the beginning of the next line
 	quote  int       // how deep the lines are quoted that come next
 	old    bool      // whether they are of an earlier message
 	hidden []passage // what nobody sees of it, due behind the line
@@ -34,6 +37,9 @@ type sheet struct {
 	spoken int       // and how many of them were words
 	said   []byte    // what was written since the last link began, as far as a line goes
 	left   int       // how many bytes of the text were not read
+	// uncounted is how many bytes more the copy lacks that are not missing in a comparison
+	// with another text: hidden words for which it has no room, and words too long for one.
+	uncounted int
 }
 
 // line is one line of a text.
@@ -118,7 +124,7 @@ func (s *sheet) begin() {
 
 func (s *sheet) write(text string) {
 	s.now = append(s.now, text...)
-	s.said = append(s.said, atMost(text, max(0, maxLine-len(s.said)))...)
+	s.said = append(s.said, textcut.Bytes(text, max(0, maxLine-len(s.said)))...)
 }
 
 // hide writes text that nobody sees, because of way.
@@ -137,7 +143,7 @@ func (s *sheet) hide(way SignKind, text string) {
 	if len(p.text) > 0 {
 		text = " " + text
 	}
-	fits := atMost(text, max(0, min(maxPassage-len(p.text), maxHidden-s.r.hidden)))
+	fits := textcut.Bytes(text, max(0, min(maxPassage-len(p.text), maxHidden-s.r.hidden)))
 	p.text = append(p.text, fits...)
 	p.left += len(text) - len(fits)
 	s.r.hidden += len(fits)
@@ -191,11 +197,11 @@ func (s *sheet) takeHidden() string {
 			s.r.sign(p.way, 1, text)
 		}
 		if text == "" { // the copy has as much hidden text as it holds
-			s.left += p.left
+			s.uncounted += p.left
 			continue
 		}
 		if p.left > 0 {
-			text += "\u2026 and " + size(p.left) + " more"
+			text += "\u2026 and " + kept.Size(p.left) + " more"
 		}
 		marks = append(marks, remark("hidden, "+p.way.how()+": "+text))
 	}
