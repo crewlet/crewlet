@@ -25,7 +25,7 @@ func TestTheDutysReadingCarriesEachCutRecord(t *testing.T) {
 		{Kind: integration.FindingGrantPending, Subject: "pm"}}}
 	cut.FindingsRecord.Omitted = 2
 	s := queries.Sources{FleetTime: fleettime.New(nil, nil), Config: surface, Reconciles: func(context.Context) []integration.State {
-		return []integration.State{cut, {Kind: integration.KindDatadog}}
+		return []integration.State{cut, {Kind: integration.KindCloudflare}}
 	}}
 	o, err := s.ObserveAdvisor(t.Context(), time.Now().UTC())
 	if err != nil {

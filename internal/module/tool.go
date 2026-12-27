@@ -26,21 +26,21 @@ type Tool struct {
 	// From is the least level that has it, and empty where every agent does.
 	From string
 
-	// Asks is there where an administrator allows each call before it is made.
+	// Asks is there where an administrator allows a call before it is made: each one,
+	// or with [ByProgram] each that the program says is more than ordinary work.
 	Asks *Asking
 }
 
 // Asking is what an administrator is asked before a call of a tool is made.
 type Asking struct {
 	// For is why somebody has to be asked: what the tool does is public, costs money,
-	// or changes who may do what.
+	// or changes who may do what. With [ByProgram] it is the most a call may come to.
 	For growth.Class
 
 	// To is what a call does, as the question has it after "May ops": "refund charge
-	// ch_12".
-	To Template
-
-	// Final is that nobody can undo it.
+	// ch_12". Final is that nobody can undo it. With [ByProgram] neither is here: the
+	// program says both of each call.
+	To    Template
 	Final bool
 }
 
@@ -152,6 +152,8 @@ func (a at) programTool(t *Tool) {
 		a.fail("has a request of its own, and the program that does it makes its own")
 	case t.Answer != nil:
 		a.fail("picks parts of an answer, and what the agent reads is the program's to say")
+	case t.Asks != nil:
+		t.Request.Writes = true
 	case r.writes == nil:
 		a.fail("needs writes: true or false. The engine can't read off a program whether it changes something")
 	default:
@@ -172,18 +174,20 @@ func (a at) asking(s spot) *Asking {
 			}
 		},
 		"final": func(v at) { q.Final = v.flag() },
-	}, "for", "to")
+	}, "for")
 	return q
 }
 
 // askingTool holds a tool that asks to what the engine does with it.
 func (a at) askingTool(t *Tool) {
-	r := t.Request
+	r, said := t.Request, !t.Asks.To.IsZero()
 	switch {
-	case t.By == ByProgram:
-		a.fail("asks, which only a tool with a request of its own can: the engine shows an administrator exactly what is sent")
 	case r.writes != nil:
 		a.fail("says writes beside asks, and what asks changes something")
+	case t.By == ByProgram && (said || t.Asks.Final):
+		a.fail("says to or final in asks, and its program says both of each call")
+	case t.By != ByProgram && !said:
+		a.fail("needs \"to\" in asks: what a call does, as an administrator is asked about it")
 	case r.Method == "GET" || r.Method == "HEAD":
 		a.fail("asks before a %s, which changes nothing", r.Method)
 	}

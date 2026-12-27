@@ -46,7 +46,6 @@ Each built-in probe is declared in its integration's package and runs on that in
 | Google Play | `app_reachable` | app | whether the Android Publisher API answers for the app, and why not (`not_found`, `permission_denied`) | the same |
 | Cloudflare | `dns_record` | zone, name, type | whether the record exists, and its address for A, AAAA and CNAME (never a TXT record's words) | the provisioner token; Zone Read and DNS Read |
 | Cloudflare | `zone_status` | zone | the zone's activation | the provisioner token; Zone Read |
-| Datadog | `monitor` | monitor | the monitor's state: `ok`, `warn`, `alert`, `no_data` or `unknown` | the application key; `monitors_read` |
 | Google Cloud | `api_enabled` | project, service | whether a service is `ENABLED` or `DISABLED` | the company's Google identity, only on projects where it holds `serviceusage.services.get` |
 
 ### An installed module's checks

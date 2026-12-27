@@ -367,8 +367,7 @@ func levelRaised(was, is *Role, lane string) bool {
 }
 
 // seatLevels is lane's levels, least access first, as [Role.seatLevel] spells
-// them; nil for a lane whose levels the document knows no order for (a Datadog
-// role id).
+// them; nil for a lane whose levels the document knows no order for.
 func seatLevels(lane string) []string {
 	switch lane {
 	case "cloudflare":

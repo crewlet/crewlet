@@ -20,7 +20,7 @@ func reconciled(kind integration.Kind, findings ...integration.Finding) integrat
 func TestAnIntegrationFindingIsTheOwnersOnlyWhereItsVerdictSaysSo(t *testing.T) {
 	t.Parallel()
 	got := advisor.FromIntegrations([]integration.State{
-		reconciled(integration.KindDatadog, integration.Finding{Kind: integration.FindingCredentialRejected,
+		reconciled(integration.KindCloudflare, integration.Finding{Kind: integration.FindingCredentialRejected,
 			Detail: "The key pair was refused.", Remedy: "Replace the credential."}),
 		reconciled(integration.KindGitHub,
 			integration.Finding{Kind: integration.FindingApprovalRequired, Title: "GitHub is waiting for you",
@@ -91,7 +91,7 @@ func TestAnswerNamesTheIntegrationsItCouldNotRead(t *testing.T) {
 // class in Outcomes, and an arm below fails.
 func TestIntegrationFindingsNotInHandLeaveTheIntegrationsUnread(t *testing.T) {
 	t.Parallel()
-	unread := reconciled(integration.KindDatadog)
+	unread := reconciled(integration.KindCloudflare)
 	unread.FindingsUnread = true
 	a := advisor.Read(advisor.Inputs{Company: liveShape(t), Revision: "r1", Integrations: []integration.State{unread}})
 	if !slices.Equal(a.Unread, []string{advisor.UnreadIntegrations}) {
@@ -144,7 +144,7 @@ func TestIntegrationFindingsNotInHandLeaveTheIntegrationsUnread(t *testing.T) {
 }
 
 // cutReading is what Reconcile does of stored on a run that read GitHub's cut
-// record, whose drop counts are omitted and owed, beside Datadog's empty one:
+// record, whose drop counts are omitted and owed, beside Cloudflare's empty one:
 // the keys it resolved, and the paths it opened.
 func cutReading(t *testing.T, stored []advisor.Stored, omitted, owed int) (resolved map[string]bool,
 	opened map[string]bool) {
@@ -153,7 +153,7 @@ func cutReading(t *testing.T, stored []advisor.Stored, omitted, owed int) (resol
 	cut := reconciled(integration.KindGitHub, integration.Finding{Kind: integration.FindingGrantShort, Subject: "cto"})
 	cut.FindingsRecord.Omitted, cut.FindingsRecord.OwedOmitted = omitted, owed
 	a := advisor.Read(advisor.Inputs{Company: liveShape(t), Revision: "r1", Integrations: []integration.State{
-		cut, reconciled(integration.KindDatadog)}})
+		cut, reconciled(integration.KindCloudflare)}})
 	var obs []advisor.Observation
 	for _, f := range a.Findings {
 		if f.Area == advisor.AreaIntegrations {
@@ -179,7 +179,7 @@ func cutReading(t *testing.T, stored []advisor.Stored, omitted, owed int) (resol
 // carries, one a person owes stays open only where the record dropped one a
 // person owes, and one nobody owes only where it dropped one nobody owes;
 // an inbound silence and a stale atlas source on the same path, which no
-// record carries, resolve when cleared, as does Datadog's.
+// record carries, resolve when cleared, as does Cloudflare's.
 //
 // Mutation: hold every finding on a cut path whatever its source, hold one a
 // person owes where none was dropped, or hold none, and an arm below differs.
@@ -201,7 +201,7 @@ func TestACutSurfaceHoldsOnlyItsOwnFindingsOpen(t *testing.T) {
 		Actor: advisor.ActorOwner, Source: advisor.SourceAtlas, Area: advisor.AreaAtlas,
 		Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "GitHub"}, Path: path,
 		Evidence: []advisor.Fact{}, Fix: advisor.Fix{Kind: advisor.FixNone, Options: []advisor.Option{}}}
-	cleared := only(reconciled(integration.KindDatadog,
+	cleared := only(reconciled(integration.KindCloudflare,
 		integration.Finding{Kind: integration.FindingCredentialRejected}))
 	all := []advisor.Finding{owed, unowed, silent, stale, cleared}
 	for _, c := range []struct {
@@ -307,7 +307,7 @@ func TestARecheckOfAFindingACutRecordMayHaveDroppedConcludesNothing(t *testing.T
 func TestABlockingIntegrationLeadsTheAnswer(t *testing.T) {
 	t.Parallel()
 	a := advisor.Read(advisor.Inputs{Company: liveShape(t), Revision: "r1",
-		Integrations: []integration.State{reconciled(integration.KindDatadog,
+		Integrations: []integration.State{reconciled(integration.KindCloudflare,
 			integration.Finding{Kind: integration.FindingCredentialMissing})}})
 	if a.Findings[0].Class != "integration.credential_missing" {
 		t.Errorf("first finding = %s, want the blocking integration ahead of every cost", a.Findings[0].Class)
@@ -324,12 +324,12 @@ func TestTwoFindingsOfOneKindOnASurfaceSayWhich(t *testing.T) {
 		{Kind: integration.FindingIdentityFailed, Subject: "pm", Detail: "Refused."},
 		{Kind: integration.FindingIdentityFailed, Subject: "sre", Detail: "Refused."},
 	}
-	got := advisor.FromIntegrations([]integration.State{reconciled(integration.KindDatadog, findings...)})
+	got := advisor.FromIntegrations([]integration.State{reconciled(integration.KindCloudflare, findings...)})
 	if len(got) != 2 || got[0].Title == got[1].Title {
 		t.Fatalf("findings = %+v, want two with titles that differ", got)
 	}
 	for i, who := range []string{"pm", "sre"} {
-		if want := "Datadog: " + findings[i].Label() + "."; got[i].Title != want ||
+		if want := "Cloudflare: " + findings[i].Label() + "."; got[i].Title != want ||
 			!strings.HasSuffix(findings[i].Label(), "for "+who) {
 			t.Errorf("title %q, want %q naming %s", got[i].Title, want, who)
 		}

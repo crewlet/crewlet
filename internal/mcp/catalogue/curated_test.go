@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/mcp/catalogue"
 )
 
@@ -177,7 +176,7 @@ func holdInputs(t *testing.T, e catalogue.Entry) {
 }
 
 // boundKeys is every key an entry's own launch is handed by its integration
-// on its transport: each seat's credential and the integration's own values.
+// on its transport, each seat's credential.
 func boundKeys(e catalogue.Entry) map[string]bool {
 	out := map[string]bool{}
 	pick := func(env, header string) {
@@ -190,11 +189,6 @@ func boundKeys(e catalogue.Entry) map[string]bool {
 		}
 	}
 	if _, keys, ok := catalogue.SeatKeysFor(launchOf(e)); ok {
-		for _, k := range keys {
-			pick(k.Env, k.Header)
-		}
-	}
-	if _, keys, ok := catalogue.OrgKeysFor(launchOf(e)); ok {
 		for _, k := range keys {
 			pick(k.Env, k.Header)
 		}
@@ -252,7 +246,6 @@ var replaced = []struct {
 	vendor, server string
 	keys           []key
 }{
-	{"datadog", "datadog", []key{{"APP_KEY", "DD_APPLICATION_KEY", "DD_APPLICATION_KEY", "", false}}},
 	{"github", "github", []key{{"APP_TOKEN", "GITHUB_PERSONAL_ACCESS_TOKEN", "Authorization", "Bearer ", false}}},
 	{"gitlab", "gitlab", []key{{"TOKEN", "GITLAB_TOKEN", "Private-Token", "", false}}},
 	{"gitlab", "gitlab", []key{{"TOKEN", "GITLAB_PERSONAL_ACCESS_TOKEN", "Private-Token", "", false}}},
@@ -304,56 +297,48 @@ func TestRecognitionMatchesTheSeatBindingsItReplaces(t *testing.T) {
 		vendor string
 		keys   []key
 	}{
-		{"Datadog's US1 server", remote("https://mcp.datadoghq.com/v1/mcp"), "datadog", bound(0)},
-		{"Datadog's US5 server", remote("https://mcp.us5.datadoghq.com/v1/mcp"), "datadog", bound(0)},
-		{"Datadog's EU1 server", remote("https://mcp.datadoghq.eu/v1/mcp"), "datadog", bound(0)},
-		{"a host under ddog-gov.com", remote("https://mcp.ddog-gov.com/"), "datadog", bound(0)},
-		{"Datadog's site itself", remote("https://datadoghq.com/"), "datadog", bound(0)},
-		{"a host whose name ends in datadoghq.com", remote("https://evil-datadoghq.com/"), "", nil},
-		{"a host under someone else's domain", remote("https://datadoghq.com.example.net/"), "", nil},
-		{"a Datadog host spelled on stdio", stdio("curl", "https://mcp.datadoghq.com"), "", nil},
-		{"GitHub's remote server", remote("https://api.githubcopilot.com/mcp/"), "github", bound(1)},
-		{"GitHub's remote server in capitals", remote("https://API.GITHUBCOPILOT.COM/mcp/"), "github", bound(1)},
+		{"GitHub's remote server", remote("https://api.githubcopilot.com/mcp/"), "github", bound(0)},
+		{"GitHub's remote server in capitals", remote("https://API.GITHUBCOPILOT.COM/mcp/"), "github", bound(0)},
 		{"a host under GitHub's", remote("https://x.api.githubcopilot.com/mcp/"), "", nil},
-		{"GitHub's local server", stdio("github-mcp-server", "stdio"), "github", bound(1)},
-		{"GitHub's image", stdio("docker", "run", "-i", "--rm", "ghcr.io/github/github-mcp-server"), "github", bound(1)},
-		{"glab serving MCP", stdio("glab", "mcp", "serve"), "gitlab", bound(2)},
-		{"glab by its path", stdio("/usr/local/bin/glab", "mcp", "serve"), "gitlab", bound(2)},
+		{"GitHub's local server", stdio("github-mcp-server", "stdio"), "github", bound(0)},
+		{"GitHub's image", stdio("docker", "run", "-i", "--rm", "ghcr.io/github/github-mcp-server"), "github", bound(0)},
+		{"glab serving MCP", stdio("glab", "mcp", "serve"), "gitlab", bound(1)},
+		{"glab by its path", stdio("/usr/local/bin/glab", "mcp", "serve"), "gitlab", bound(1)},
 		{"glab doing something else", stdio("glab", "issue", "list"), "", nil},
-		{"GitLab's reference server", stdio("npx", "-y", "@modelcontextprotocol/server-gitlab"), "gitlab", bound(3)},
-		{"a gitlab-mcp server", stdio("npx", "-y", "@zereight/gitlab-mcp"), "gitlab", bound(3)},
-		{"slack-mcp-server", stdio("npm", "exec", "--yes", "--", "slack-mcp-server@1.3.0"), "slack", bound(4)},
-		{"slack-mcp-server's image", stdio("docker", "run", "ghcr.io/korotovsky/slack-mcp-server"), "slack", bound(4)},
+		{"GitLab's reference server", stdio("npx", "-y", "@modelcontextprotocol/server-gitlab"), "gitlab", bound(2)},
+		{"a gitlab-mcp server", stdio("npx", "-y", "@zereight/gitlab-mcp"), "gitlab", bound(2)},
+		{"slack-mcp-server", stdio("npm", "exec", "--yes", "--", "slack-mcp-server@1.3.0"), "slack", bound(3)},
+		{"slack-mcp-server's image", stdio("docker", "run", "ghcr.io/korotovsky/slack-mcp-server"), "slack", bound(3)},
 		{"slack-mcp-server named in an address", remote("https://example.com/slack-mcp-server"), "", nil},
-		{"mcp-atlassian", stdio("uvx", "mcp-atlassian==0.23.1"), "atlassian", bound(5)},
-		{"mcp-atlassian's image", stdio("docker", "run", "ghcr.io/sooperset/mcp-atlassian:latest"), "atlassian", bound(5)},
-		{"Cloudflare's server", remote("https://mcp.cloudflare.com/mcp"), "cloudflare", bound(6)},
+		{"mcp-atlassian", stdio("uvx", "mcp-atlassian==0.23.1"), "atlassian", bound(4)},
+		{"mcp-atlassian's image", stdio("docker", "run", "ghcr.io/sooperset/mcp-atlassian:latest"), "atlassian", bound(4)},
+		{"Cloudflare's server", remote("https://mcp.cloudflare.com/mcp"), "cloudflare", bound(5)},
 		{"a host under Cloudflare's server", remote("https://docs.mcp.cloudflare.com/mcp"), "", nil},
 		{"a lookalike of Cloudflare's server", remote("https://mcp.cloudflare.com.example.net/mcp"), "", nil},
 		{"Cloudflare's host spelled on stdio", stdio("curl", "https://mcp.cloudflare.com/mcp"), "", nil},
-		{"DigitalOcean's router", remote("https://mcp.digitalocean.com/mcp"), "digitalocean", bound(7)},
+		{"DigitalOcean's router", remote("https://mcp.digitalocean.com/mcp"), "digitalocean", bound(6)},
 		{"a DigitalOcean service's own server", remote("https://droplets.mcp.digitalocean.com/mcp"),
-			"digitalocean", bound(7)},
+			"digitalocean", bound(6)},
 		{"DigitalOcean's API itself", remote("https://api.digitalocean.com/v2/"), "", nil},
 		{"a lookalike of DigitalOcean's router", remote("https://mcp.digitalocean.com.example.net/mcp"), "", nil},
 		{"DigitalOcean's host spelled on stdio", stdio("curl", "https://mcp.digitalocean.com/mcp"), "", nil},
-		{"scw serving MCP", stdio("scw", "mcp", "server", "serve"), "scaleway", bound(8)},
-		{"scw by its path", stdio("/usr/local/bin/scw", "mcp", "server", "serve", "namespaces=instance"), "scaleway", bound(8)},
+		{"scw serving MCP", stdio("scw", "mcp", "server", "serve"), "scaleway", bound(7)},
+		{"scw by its path", stdio("/usr/local/bin/scw", "mcp", "server", "serve", "namespaces=instance"), "scaleway", bound(7)},
 		{"scw doing something else", stdio("scw", "instance", "server", "list"), "", nil},
-		{"AWS's server in us-east-1", remote("https://aws-mcp.us-east-1.api.aws/mcp"), "aws", bound(9)},
-		{"AWS's server in eu-west-1", remote("https://aws-mcp.eu-west-1.api.aws/mcp"), "aws", bound(9)},
+		{"AWS's server in us-east-1", remote("https://aws-mcp.us-east-1.api.aws/mcp"), "aws", bound(8)},
+		{"AWS's server in eu-west-1", remote("https://aws-mcp.eu-west-1.api.aws/mcp"), "aws", bound(8)},
 		{"another AWS endpoint under api.aws", remote("https://sts.us-east-1.api.aws/"), "", nil},
 		{"a lookalike of AWS's server", remote("https://aws-mcp.us-east-1.api.aws.example.net/mcp"), "", nil},
-		{"Google's Monitoring server", remote("https://monitoring.googleapis.com/mcp"), "google_cloud", bound(10)},
-		{"Google's Storage server", remote("https://storage.googleapis.com/storage/mcp"), "google_cloud", bound(16)},
-		{"Google's Resource Manager server", remote("https://cloudresourcemanager.googleapis.com/mcp"), "google_cloud", bound(17)},
+		{"Google's Monitoring server", remote("https://monitoring.googleapis.com/mcp"), "google_cloud", bound(9)},
+		{"Google's Storage server", remote("https://storage.googleapis.com/storage/mcp"), "google_cloud", bound(15)},
+		{"Google's Resource Manager server", remote("https://cloudresourcemanager.googleapis.com/mcp"), "google_cloud", bound(16)},
 		{"a host under a Google server's", remote("https://x.monitoring.googleapis.com/mcp"), "", nil},
 		{"a lookalike of a Google server", remote("https://monitoring.googleapis.com.example.net/mcp"), "", nil},
 		{"a Google API nobody recognises", remote("https://bigquery.googleapis.com/mcp"), "", nil},
 		{"a Google host spelled on stdio", stdio("curl", "https://compute.googleapis.com/mcp"), "", nil},
 		{"a server nobody recognises", stdio("uvx", "some-server==1.0.0"), "", nil},
 		{"an address nobody recognises", remote("https://mcp.example.com/"), "", nil},
-		{"an address that does not parse", remote("://mcp.datadoghq.com"), "", nil},
+		{"an address that does not parse", remote("://mcp.cloudflare.com"), "", nil},
 	}
 	for _, tc := range cases {
 		vendor, keys, ok := catalogue.SeatKeysFor(tc.launch)
@@ -397,38 +382,6 @@ func TestRecognitionMatchesTheSeatBindingsItReplaces(t *testing.T) {
 	}
 }
 
-// EVERY DATADOG SITE'S SERVER IS RECOGNISED AS DATADOG'S, so a company on any
-// site gets its seats' application keys bound, whichever site config admits.
-func TestEveryDatadogSitesServerIsRecognised(t *testing.T) {
-	t.Parallel()
-	for _, site := range datadog.Sites() {
-		vendor, _, ok := catalogue.SeatKeysFor(remote("https://mcp." + site + "/v1/mcp"))
-		if !ok || vendor != "datadog" {
-			t.Errorf("Datadog's server on %s is not recognised as Datadog's", site)
-		}
-	}
-}
-
-// DATADOG'S SERVER IS HANDED THE ORGANIZATION'S API KEY by its integration on
-// every site, beside each agent's application key, and a lookalike host is
-// handed neither.
-func TestDatadogsServerReadsTheOrganizationsKeyFromItsIntegration(t *testing.T) {
-	t.Parallel()
-	for _, site := range datadog.Sites() {
-		vendor, keys, ok := catalogue.OrgKeysFor(remote("https://mcp." + site + "/v1/mcp"))
-		if !ok || vendor != "datadog" || len(keys) != 1 || keys[0].Header != "DD_API_KEY" || keys[0].Field != "API_KEY" {
-			t.Errorf("Datadog's server on %s reads %v from %q (%v), want DD_API_KEY from the integration's API_KEY",
-				site, keys, vendor, ok)
-		}
-	}
-	if _, keys, ok := catalogue.OrgKeysFor(remote("https://mcp.datadoghq.com.example.net/v1/mcp")); ok {
-		t.Errorf("a lookalike of Datadog's server is handed %v", keys)
-	}
-	if _, keys, ok := catalogue.OrgKeysFor(remote("https://api.githubcopilot.com/mcp/")); ok {
-		t.Errorf("GitHub's server, which reads only each agent's token, is handed %v", keys)
-	}
-}
-
 // A SERVER IS RECOGNISED AS THE ENTRY IT WAS ADDED FROM, by address or
 // command, and only a launch on the entry's own transport.
 func TestAServerIsRecognisedByItsAddressOrItsCommand(t *testing.T) {
@@ -442,6 +395,10 @@ func TestAServerIsRecognisedByItsAddressOrItsCommand(t *testing.T) {
 		{remote("https://mcp.sentry.dev/mcp/my-org"), "sentry"},
 		{remote("https://docs.mcp.cloudflare.com/mcp"), ""},
 		{remote("https://mcp.expo.dev/mcp"), "expo"},
+		{remote("https://mcp.us5.datadoghq.com/v1/mcp"), "datadog"},
+		{remote("https://mcp.datadoghq.eu/v1/mcp"), "datadog"},
+		{remote("https://evil-datadoghq.com/v1/mcp"), ""},
+		{remote("https://mcp.datadoghq.com.example.net/v1/mcp"), ""},
 		{stdio("uvx", "postgres-mcp==0.3.0", "--access-mode=restricted"), "postgres"},
 		{stdio("npx", "-y", "tavily-mcp@0.2.22"), "tavily"},
 		{stdio("mcp.linear.app"), ""},

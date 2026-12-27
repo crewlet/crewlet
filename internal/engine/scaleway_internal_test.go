@@ -22,7 +22,6 @@ import (
 // as the scw CLI's two variables, and whose QA agent is off at Scaleway.
 const scalewayRunDoc = `
 name: Acme
-seat_access_migrated: [scaleway]
 providers:
   sandbox: {fake: true}
   llm:

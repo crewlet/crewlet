@@ -359,7 +359,7 @@ its sentence as its name and tooltip:
 | Declared at the root with a unit reference | a seat declared at the top level that its `unit:` reference places in this unit |
 | No unit named *X* | a `unit:` reference the engine resolved to no unit; the seat stays at the top level |
 | Lead names no seat | the unit's lead names no seat of the company |
-| Named in *X*: *Y* | an integration's setting names the seat: Datadog's fallback seat while Datadog is enabled, or an agent an installed module asks for |
+| Named in *X*: *Y* | an integration's setting names the seat: an agent an installed module asks for |
 
 A node carries no problem count: the Table writes each seat's problems out, the
 toolbar's status counts the draft's configuration problems, and each shows in
@@ -705,7 +705,7 @@ Each tool the company has connected is a card with the tool's mark, name and sta
 - **Slack:** whether the seat speaks as its own Slack app. A seat's app has no channel of its own: the seat speaks in its unit's `channel`.
 - **GitLab:** what the agent may do there, shown and not edited: its role, or **No access** for an agent that is not on. GitLab's Agents tab under **Integrations** sets it.
 
-Not in the builder: a seat's own Slack channel, per-seat allow or block lists for GitLab, Atlassian or Datadog (the engine provisions every agent seat), a per-seat Datadog or GitLab role (both are set under **Integrations**), and flags granting access to everything (an empty repository list already does). Also no colour made from a name: an agent seat is drawn in the colour its profile icon names, or the one the engine picks from its handle, and a person's seat and a unit in none.
+Not in the builder: a seat's own Slack channel, per-seat allow or block lists for GitLab or Atlassian (the engine provisions every agent seat), a per-seat GitLab role (set under **Integrations**), and flags granting access to everything (an empty repository list already does). Also no colour made from a name: an agent seat is drawn in the colour its profile icon names, or the one the engine picks from its handle, and a person's seat and a unit in none.
 
 Zoom is the chart's own: zoom in, zoom out and fit are buttons on the chart and keys while it has focus (plus, minus and zero), the percentage between the buttons opens a field to type one into, and Ctrl or Command with the wheel zooms toward the pointer.
 
@@ -748,8 +748,8 @@ Removing more than half of the saved company's seats asks for an acknowledgement
 
 Some of what a seat has is not in the chart, and the dialog says so before the seat goes:
 
-- **An integration's setting that names the seat.** Datadog's fallback seat is one, and an installed module may ask for an agent of its own, once for the company or once for each agent. The engine refuses a setting that names no agent seat, so the dialog asks, for each one, which agent takes over, and writes it with the removal. A setting that takes nobody offers that too. When neither is possible, the dialog says so instead: add an agent seat first, or disconnect the integration. A switched-off Datadog block needs no fallback, so its `route_to` asks nothing of a removal.
-- **Vendor identities and sealed credentials.** The seat's GitHub App and Slack app, the GitLab, Datadog and Atlassian accounts it is enrolled for (it is on at that integration), an account you made for it at an [installed module's](../getting-started/configuration.md#modules) app, and the secret store entries its config references, stay until you decommission them. They are listed by name, never value, with links to **Company › Integrations** and **Settings › Secrets**. A seat added in this draft was never saved, so nothing exists for it outside the chart. An account that a module's program made is named apart: the engine turns it off with the seat, and the app's **Agents** tab says what is left there to remove.
+- **An integration's setting that names the seat.** An installed module may ask for an agent of its own, once for the company or once for each agent. The engine refuses a setting that names no agent seat, so the dialog asks, for each one, which agent takes over, and writes it with the removal. A setting that takes nobody offers that too. When neither is possible, the dialog says so instead: add an agent seat first, or disconnect the integration.
+- **Vendor identities and sealed credentials.** The seat's GitHub App and Slack app, the GitLab and Atlassian accounts it is enrolled for (it is on at that integration), an account you made for it at an [installed module's](../getting-started/configuration.md#modules) app, and the secret store entries its config references, stay until you decommission them. They are listed by name, never value, with links to **Company › Integrations** and **Settings › Secrets**. A seat added in this draft was never saved, so nothing exists for it outside the chart. An account that a module's program made is named apart: the engine turns it off with the seat, and the app's **Agents** tab says what is left there to remove.
 - **The mailbox and executor.** A removed agent seat's mailbox, and the mail still addressed to it, is kept for 24 hours after the engine applies the change and then retired, together with its executor on any turn it still has out. See [Seat Ownership](../concepts/seat-ownership.md#the-removed-seat).
 
 ## A seat keeps its kind

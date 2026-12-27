@@ -11,7 +11,6 @@ export const INTEGRATION_VENDORS: Record<keyof typeof INTEGRATION_TOOLS, Vendor>
   atlassian: "atlassian",
   github: "github",
   gitlab: "gitlab",
-  datadog: "datadog",
   cloudflare: "cloudflare",
   scaleway: "scaleway",
   meta_ads: "meta-ads",

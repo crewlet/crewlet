@@ -23,6 +23,11 @@
   - `internal/agent/builtin.TestAnAllowedCallThatChangedIsNotMade`
   - `internal/module/plan.TestAnAllowedCallIsKnownByWhatItSends`
   - `internal/module/call.TestWhatIsDrawnIsWhatIsSent`
+  - `internal/module/ask.TestAPlanNobodyCouldAllowIsNone`
+  - `internal/agent/builtin.TestAPlannedCallIsHeldForWhatItIs`
+  - `internal/agent/builtin.TestAnAllowedPlanIsMadeUnderItsAccountsLease`
+  - `internal/agent/builtin.TestAPlanThatMovedIsNotMade`
+  - `internal/engine.TestAProgramsPlanIsSentAsItWasAllowed`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -49,12 +54,16 @@ The access log records every step: an operate call made, and a held call's
 ask, its one answer and its one outcome.
 
 **So is a call of an installed module's tool whose definition says `asks`**,
-with one of the three acts. Nothing reads its target beforehand, so its
-approval binds the exact requests instead: they are drawn as the agent asks,
-which is what the administrator reads, and again once they allowed it, and
-where the two differ, or the module's version does, nothing is sent. Which of
-its tools ask is the module's own word, and whoever installs it is told of
-each, as they are of one that an update makes ask nobody.
+with one of the three acts. Its approval binds the plan of the call: the exact
+requests and, where the module's program makes them, every word it has for
+them (the values before and after, a text somebody will read) and the facts it
+went by. The plan is made as the agent asks, which is what the administrator
+reads, and again once they allowed it, a program's under the account's apply
+lease; where the two differ, or the module's version does, nothing is sent.
+Which of its tools ask is the module's own word, and so is what a program says
+of one call, up to the act its tool names: one that comes to more is refused,
+and one that comes to operate is made at once. Whoever installs the module is
+told of each such tool, and again where an update has one ask about fewer calls.
 
 ## Why the obvious alternative is wrong
 

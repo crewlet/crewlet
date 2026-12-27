@@ -29,7 +29,6 @@ import (
 	// jira imports atlassian.
 	_ "github.com/crewlet/crewlet/internal/atlassian/agentaccess"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/datadog"
 )
 
 // Provisioning a third-party app from the API. The reconcile loop runs each
@@ -54,7 +53,6 @@ func (e *Engine) setupPasses() []setup.Pass {
 		&jiraPass{engine: e},
 		&confluencePass{engine: e},
 		&gitlabPass{engine: e},
-		&datadogPass{engine: e},
 		&cloudflarePass{engine: e},
 		&scalewayPass{engine: e},
 		&digitaloceanPass{engine: e},
@@ -364,138 +362,6 @@ func (p *githubPass) Teardown(ctx context.Context, in setup.TeardownInput) (prov
 			errors.Join(failures...))
 	}
 	return provision.Removed{}, nil
-}
-
-// datadogPass adapts datadog.Reconcile to the pass contract.
-type datadogPass struct{ engine *Engine }
-
-func (*datadogPass) Kind() integration.Kind { return integration.KindDatadog }
-
-// Needs is nil: the organization keys are held in the company document like
-// every other credential.
-func (*datadogPass) Needs() *setup.Requirement { return nil }
-
-// Run is the company-level pass, then the agents' own access ([Engine.withSeatAccess]).
-func (p *datadogPass) Run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-	return p.engine.withSeatAccess(ctx, p.Kind(), in, p.run)
-}
-
-func (p *datadogPass) run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-	company := p.engine.Company()
-	cfg := company.Config.Integrations.Datadog
-	// Disabled is not configured, as for gitlab and github:
-	// `enabled: false` is the gesture after a leaked webhook token, and
-	// `Datadog.validate` does not check a disabled block, so its fields may
-	// be incoherent.
-	if cfg == nil || !cfg.Enabled {
-		return nil, integration.ErrNotConfigured
-	}
-	if cfg.Provisioning == nil {
-		// Config refuses an enabled block without provisioning, whose keys
-		// register the webhook alerts arrive by; a document that got here
-		// anyway is reported as that finding, never as ready.
-		return []integration.Finding{{
-			Kind:    integration.FindingCredentialMissing,
-			Subject: "integrations.datadog.provisioning",
-			Detail: "integrations.datadog.provisioning is unset, so nothing can " +
-				"register the webhook alerts arrive by or make the agents' accounts",
-		}}, nil
-	}
-	env := p.engine.resolver()
-	// Asked before building: an unknown region is a finding about the
-	// document, not a fault.
-	if !datadog.KnownSite(cfg.Provisioning.Site) {
-		return []integration.Finding{{
-			Kind: integration.FindingCredentialMissing,
-			Detail: "integrations.datadog.provisioning.site is not a region " +
-				"Datadog serves, so no call can be built from it",
-		}}, nil
-	}
-	client, err := datadog.NewClient(datadog.ClientOptions{Site: cfg.Provisioning.Site})
-	if err != nil {
-		return nil, fmt.Errorf("engine: datadog pass: %w", err)
-	}
-	creds := datadog.Credentials{
-		APIKey: strings.TrimSpace(env.Value(cfg.Provisioning.APIKey)),
-		AppKey: strings.TrimSpace(env.Value(cfg.Provisioning.AppKey)),
-	}
-	if creds.APIKey == "" || creds.AppKey == "" {
-		return []integration.Finding{{
-			Kind: integration.FindingCredentialMissing,
-			Detail: "the Datadog API key and application key did not both " +
-				"resolve, and Datadog refuses a write carrying only one",
-		}}, nil
-	}
-	// NO SEATS: every agent's account is the access sync's, which runs after
-	// this ([Engine.withSeatAccess]); this converges the company's half.
-	managed, err := p.engine.datadogManaged(ctx, company, cfg)
-	if err != nil {
-		return nil, fmt.Errorf("engine: datadog pass: %w", err)
-	}
-	res, err := datadog.Reconcile(ctx, datadog.Options{
-		Client: client, Config: cfg, Creds: creds, ReadOnly: in.Sink == nil,
-		// THE AGENTS' ACCOUNTS, which the orphan advisory spares: the
-		// ledger's, and the address every document seat's would have.
-		Managed: managed,
-		// Supplying the base is the permission to register the webhook; the
-		// token is what the route it posts to accepts.
-		WebhookBase:    in.WebhookBase,
-		WebhookBaseKey: in.WebhookBaseKey,
-		WebhookToken:   strings.TrimSpace(env.Value(cfg.WebhookToken)),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("engine: datadog pass: %w", err)
-	}
-	return res.Findings(), nil
-}
-
-// Teardown withdraws the webhook this pass registered.
-func (p *datadogPass) Teardown(ctx context.Context, in setup.TeardownInput) (provision.Removed, error) {
-	company := p.engine.Company()
-	cfg := company.Config.Integrations.Datadog
-	if cfg == nil || cfg.Provisioning == nil {
-		return provision.Removed{}, nil
-	}
-	env := p.engine.resolver()
-	client, err := datadog.NewClient(datadog.ClientOptions{Site: cfg.Provisioning.Site})
-	if err != nil {
-		return provision.Removed{}, fmt.Errorf("engine: datadog teardown: %w", err)
-	}
-	// THE WEBHOOK ONLY: every agent's account is turned off, or removed
-	// when asked, by the disconnect's access sync before this runs
-	// ([Engine.tearDownSeatAccess]).
-	err = datadog.Teardown(ctx, datadog.TeardownOptions{
-		Client: client, Config: cfg,
-		Creds: datadog.Credentials{
-			APIKey: strings.TrimSpace(env.Value(cfg.Provisioning.APIKey)),
-			AppKey: strings.TrimSpace(env.Value(cfg.Provisioning.AppKey)),
-		},
-		// Proves the definition is this deployment's: a webhook is addressed
-		// by name, and the teardown refuses one pointing anywhere else.
-		WebhookBase: p.engine.webhookBase,
-	})
-	if err != nil {
-		return provision.Removed{}, fmt.Errorf("engine: datadog teardown: %w", err)
-	}
-	return provision.Removed{}, nil
-}
-
-// datadogManaged is every Datadog account the access sync manages, which the
-// company-level pass's orphan advisory spares: each account the ledger
-// records, and the address every document seat's account is created under.
-func (e *Engine) datadogManaged(
-	ctx context.Context, company *Company, cfg *config.Datadog,
-) ([]string, error) {
-	held, err := e.seatAccessAccounts(ctx, integration.KindDatadog)
-	if err != nil {
-		return nil, err
-	}
-	out := slices.Collect(maps.Values(held))
-	for _, seat := range seataccess.SeatsOf(company.Config) {
-		out = append(out, datadog.AccountEmail(cfg.Provisioning, seat.Handle))
-	}
-	slices.Sort(out)
-	return out, nil
 }
 
 // cloudflarePass adapts cloudflare.Reconcile to the pass contract: the
@@ -1092,7 +958,6 @@ var (
 	_ setup.Teardowner = (*confluencePass)(nil)
 	_ setup.Teardowner = (*githubPass)(nil)
 	_ setup.Teardowner = (*gitlabPass)(nil)
-	_ setup.Teardowner = (*datadogPass)(nil)
 	_ setup.Teardowner = (*scalewayPass)(nil)
 )
 

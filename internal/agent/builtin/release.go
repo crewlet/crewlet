@@ -16,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitref"
@@ -35,12 +36,12 @@ import (
 //
 // ask_to_merge's approval MERGES exactly the head named, by the engine, as the
 // requesting seat: on Gitlet through code_merge_change, whose target gate still
-// decides (no approval stands in for a person the gate asks for); on GitHub at
-// that head's SHA, as the seat's app. ask_to_deploy's approval is handed back
-// to the run, which deploys with its own tools (Crewlet has no deploy path),
-// bound to the digest of the commit, changes, environment and rollback. A
-// delegate's allow needs every condition [ReleaseDeps.unmet] reads. No GitLab:
-// it records no approval of one commit, so nothing binds an allow to a head.
+// decides (no approval stands in for a person the gate asks for); on another
+// host at that commit, as the seat's account there. ask_to_deploy's approval is
+// handed back to the run, which deploys with its own tools (Crewlet has no deploy
+// path), bound to the digest of the commit, changes, environment and rollback. A
+// delegate's allow needs every condition [ReleaseDeps.unmet] reads. No host that
+// records no approval of one commit, as GitLab: nothing binds an allow to a head.
 
 // The release tools' names, each its authority row's action.
 const (
@@ -68,10 +69,10 @@ const (
 	releaseFilePages = 10
 )
 
-// The merge methods a release request names: the two both hosts take.
+// The merge methods a release request names: the two every host takes.
 const (
-	releaseMerge  = "merge"
-	releaseSquash = "squash"
+	releaseMerge  = codehost.MethodMerge
+	releaseSquash = codehost.MethodSquash
 )
 
 // environmentName is an environment's name; its length bound is environmentMaxBytes.
@@ -79,106 +80,49 @@ var environmentName = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 })
 
-// PullRef is a GitHub pull request, or with no number its repository, as its
-// address names it on the company's GitHub.
-type PullRef struct {
-	Owner, Repo string
-	Number      int
+// CodeHosts are the company's code hosts beside Gitlet as the release requests read
+// their changes and merge them, each as the requesting seat's own account there. The
+// engine's satisfy it ([codehost.Hosts]).
+type CodeHosts interface {
+	// Change and Repository are what an address names under an owner of the
+	// company's, false for any other address, and ChangeOf is a repository's change
+	// by its number.
+	Change(address string) (codehost.Change, bool)
+	Repository(address string) (codehost.Repository, bool)
+	ChangeOf(r codehost.Repository, number int) codehost.Change
+
+	// Read is a change as seat reads it, a seat's account in it named by the
+	// seat's handle.
+	Read(ctx context.Context, seat string, change codehost.Change, want codehost.Want) (codehost.Facts, error)
+
+	// Checks is how every check that branch requires stands on commit, and every
+	// one of declared.
+	Checks(ctx context.Context, seat string, r codehost.Repository, branch, commit string, declared []string) (
+		[]codehost.Check, error)
+
+	// Contains reports whether commit holds ancestor, and OnBranch whether branch
+	// holds commit now.
+	Contains(ctx context.Context, seat string, r codehost.Repository, commit, ancestor string) (bool, error)
+	OnBranch(ctx context.Context, seat string, r codehost.Repository, branch, commit string) (bool, error)
+
+	// Merge merges change at exactly head, as seat, and answers the commit its base
+	// moved to.
+	Merge(ctx context.Context, seat string, change codehost.Change, head, method string) (string, error)
 }
-
-// String is the pull request as GitHub writes it, acme/web#42.
-func (r PullRef) String() string {
-	if r.Number == 0 {
-		return r.Owner + "/" + r.Repo
-	}
-	return r.Owner + "/" + r.Repo + "#" + strconv.Itoa(r.Number)
-}
-
-// The results a required check has on a commit.
-const (
-	CheckPassed  = "passed"
-	CheckFailed  = "failed"
-	CheckPending = "pending"
-	CheckMissing = "missing"
-)
-
-// CheckFact is one required check's result on a commit, and whether the
-// delegation rule declared it rather than the code host.
-type CheckFact struct {
-	Name, Result string
-	Declared     bool
-}
-
-// PullFacts are a pull request as a release request's conditions read it.
-// Author and Approvers are seat handles where a seat's app wrote them, and
-// GitHub logins otherwise.
-type PullFacts struct {
-	Title, Author           string
-	Open, Merged, Draft     bool
-	Head, Base, MergeCommit string
-	// Mergeable is nil while GitHub computes it; MergeableState is GitHub's
-	// word for why (clean, blocked, behind, dirty, unstable).
-	Mergeable      *bool
-	MergeableState string
-	Labels         []string
-	// Approvers are the reviewers other than the author whose latest review
-	// approved Head.
-	Approvers []string
-	// Required is each check the base branch requires, and each the rule
-	// declared for it, with its result on Head; RequiredRead is false where
-	// the list could not be read.
-	Required     []CheckFact
-	RequiredRead bool
-	// Paths are the paths it touches; PathsComplete false past GitHub's cap.
-	Paths         []string
-	PathsComplete bool
-}
-
-// PullRequests are the company's GitHub pull requests as the release requests
-// read and merge them, each as the requesting seat's own app; the engine's
-// GitHub wiring satisfies it.
-type PullRequests interface {
-	// Ref is the pull request address names on the company's GitHub under an
-	// owner it names; false for any other address.
-	Ref(address string) (PullRef, bool)
-	// Repo is the repository address names there, likewise.
-	Repo(address string) (PullRef, bool)
-	// Facts are a pull request's facts, read as seat, the checks declared
-	// for its repository's base branch among them.
-	Facts(ctx context.Context, seat string, ref PullRef, declared []delegated.RequiredChecks) (PullFacts, error)
-	// Contains reports whether commit holds ancestor, in repo.
-	Contains(ctx context.Context, seat string, repo PullRef, commit, ancestor string) (bool, error)
-	// OnBranch reports whether branch's tip holds commit, in repo.
-	OnBranch(ctx context.Context, seat string, repo PullRef, branch, commit string) (bool, error)
-	// Checks are the results on commit of every check branch requires and
-	// every one declared for it in repo, and whether that list could be read.
-	Checks(ctx context.Context, seat string, repo PullRef, branch, commit string,
-		declared []delegated.RequiredChecks) ([]CheckFact, bool, error)
-	// Merge merges the pull request at exactly head, as seat's app, and
-	// answers the commit its base moved to.
-	Merge(ctx context.Context, seat string, ref PullRef, head, method string) (string, error)
-}
-
-// GitHub's refusals of a merge, as the engine's wiring names them.
-var (
-	ErrPullMoved        = errors.New("builtin: the pull request's head is not the one approved")
-	ErrPullNotMergeable = errors.New("builtin: GitHub does not merge the pull request as it stands")
-	ErrPullForbidden    = errors.New("builtin: the seat's GitHub app may not merge the pull request")
-)
 
 // ReleaseDeps are what the release requests read and act through: Gitlet's
-// code tools for its changes, and the company's GitHub for pull requests. A
-// company running neither is offered neither tool.
+// code tools for its changes, and the company's other code hosts for theirs. A
+// company with neither is offered neither tool.
 type ReleaseDeps struct {
 	Code  CodeDeps
-	Pulls PullRequests
+	Hosts CodeHosts
 }
 
 // gitlet reports Gitlet served whole: its reads, which a request's conditions
 // make, and its writes, which an approved merge makes.
 func (d ReleaseDeps) gitlet() bool { return d.Code.Code != nil && d.Code.Writer != nil }
 
-func (d ReleaseDeps) serves() bool { return d.gitlet() || d.Pulls != nil }
+func (d ReleaseDeps) serves() bool { return d.gitlet() || d.Hosts != nil }
 
 // releaseCandidates are the release tools as a registry's candidates.
 func releaseCandidates(deps ReleaseDeps) []candidate {
@@ -254,7 +198,7 @@ func (t *askToMerge) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"change": map[string]any{"type": "string",
-				"description": "A Gitlet change (web!42), or a GitHub pull request's address."},
+				"description": "A Gitlet change (web!42), or a change's address on the company's code host."},
 			"head": map[string]any{"type": "string",
 				"description": "Its head as you read it, a whole commit id."},
 			"method": map[string]any{"type": "string", "enum": []string{releaseMerge, releaseSquash},
@@ -292,20 +236,20 @@ func (t *askToMerge) Subject(_ *turnctx.Turn, args map[string]any) string {
 		return ""
 	}
 	host, ref := "gitlet", a.ref
-	if a.github {
-		// GitHub's owner and repository names are case-insensitive.
-		host, ref = "github", strings.ToLower(a.ref)
+	if a.hosted {
+		// No host tells two repositories apart by case.
+		host, ref = a.on.Host.Connection, strings.ToLower(a.ref)
 	}
 	return delegated.Subject(delegated.KindPRMerge, host, ref, a.head, a.method)
 }
 
 // mergeAsk is one ask_to_merge call, read and held to its bounds: a Gitlet
-// change by its repository's name and number, or a GitHub pull request.
+// change by its repository's name and number, or one on another code host.
 type mergeAsk struct {
 	repo           string
 	number         int64
-	pull           PullRef
-	github         bool
+	on             codehost.Change
+	hosted         bool
 	ref            string
 	head, method   string
 	reason, change string
@@ -336,19 +280,20 @@ func (d ReleaseDeps) mergeAskOf(tool string, args map[string]any) (mergeAsk, *to
 	}
 	a.reason = reason
 	if strings.HasPrefix(strings.ToLower(a.change), "http") {
-		if d.Pulls == nil {
-			return refuse("this company runs no GitHub, so `change` is a Gitlet change's reference (web!42).")
+		if d.Hosts == nil {
+			return refuse("this company has no code host but Gitlet that a merge is asked for on, so `change` is " +
+				"a Gitlet change's reference (web!42).")
 		}
-		ref, ok := d.Pulls.Ref(a.change)
+		on, ok := d.Hosts.Change(a.change)
 		if !ok {
-			return refuse("`change` is not a pull request on this company's GitHub, under an owner it names. " +
-				"A merge elsewhere (a GitLab merge request among them) is asked with " + toolname.AskAndWait + ".")
+			return refuse("`change` is not a change on this company's code host, under an owner it names there. " +
+				"A merge anywhere else is asked with " + toolname.AskAndWait + ".")
 		}
-		a.pull, a.github, a.ref = ref, true, ref.String()
+		a.on, a.hosted, a.ref = on, true, on.Name
 		return a, nil
 	}
 	if !d.gitlet() {
-		return refuse("this company runs no Gitlet, so `change` is a GitHub pull request's address.")
+		return refuse("this company runs no Gitlet, so `change` is a change's address on its code host.")
 	}
 	name, number, refusal := changeArg(tool, map[string]any{"change": a.change})
 	if refusal != nil {
@@ -391,14 +336,14 @@ func (t *askToMerge) BeforeHold(ctx context.Context, turn *turnctx.Turn, args ma
 func (t *askToMerge) current(ctx context.Context, turn *turnctx.Turn, handle string, a mergeAsk) (bool, string,
 	*tools.Result) {
 
-	if a.github {
-		f, err := t.deps.Pulls.Facts(ctx, handle, a.pull, nil)
+	if a.hosted {
+		f, err := t.deps.Hosts.Read(ctx, handle, a.on, codehost.Want{})
 		if err != nil {
 			r := nodeFailure(ctx, t.Name(), err, t.Name()+" didn't ask anything: "+a.ref+" could not be read "+
-				"from GitHub", "Call it again.")
+				"from "+a.on.Host.Title, "Call it again.")
 			return false, "", &r
 		}
-		return f.Open, f.Head, nil
+		return f.State == codehost.Open, f.Head, nil
 	}
 	g, refusal := t.deps.changeRead(ctx, turn, t.Name(), a)
 	if refusal != nil {
@@ -431,8 +376,8 @@ func (t *askToMerge) HeldWords(turn *turnctx.Turn, args map[string]any) (questio
 	question = fmt.Sprintf("May %s merge %s at %s?", handle, a.ref, abbrevOID(a.head))
 	var b strings.Builder
 	where := "the Gitlet change"
-	if a.github {
-		where = "the GitHub pull request"
+	if a.hosted {
+		where = "the " + a.on.Host.Title + " " + a.on.Host.Noun
 	}
 	fmt.Fprintf(&b, "%s asks to merge %s `%s` at head `%s`, as %s. Allow once merges exactly that head, "+
 		"once, as %s; a change pushed to since is not merged. The target's own rules still apply.",
@@ -470,7 +415,7 @@ func (t *askToMerge) CallForTurn(ctx context.Context, turn *turnctx.Turn, args m
 	if refusal != nil {
 		return *refusal, nil
 	}
-	if !a.github {
+	if !a.hosted {
 		// The code tools' own merge, as the seat: the target's gate, the
 		// seat's grant and the head named decide it there.
 		merge := &codeMergeChange{deps: t.deps.Code}
@@ -484,20 +429,22 @@ func (t *askToMerge) CallForTurn(ctx context.Context, turn *turnctx.Turn, args m
 		}
 		return res, nil
 	}
-	commit, err := t.deps.Pulls.Merge(ctx, handle, a.pull, a.head, a.method)
+	commit, err := t.deps.Hosts.Merge(ctx, handle, a.on, a.head, a.method)
+	host := a.on.Host
+	if no, ok := errors.AsType[*codehost.Forbidden](err); ok {
+		return refused(tools.RefusalForbidden, fmt.Sprintf("%s didn't merge %s: %s doesn't let you, since %s. "+
+			"Nothing was merged.", t.Name(), a.ref, host.Title, no.Remedy)), nil
+	}
 	switch {
-	case errors.Is(err, ErrPullMoved):
+	case errors.Is(err, codehost.ErrMoved):
 		return refused(tools.RefusalConflict, t.Name()+" didn't merge "+a.ref+": its head is no longer "+
 			a.head+", the one approved. Read it again and ask about the head it has."), nil
-	case errors.Is(err, ErrPullNotMergeable):
-		return refused(tools.RefusalConflict, t.Name()+" didn't merge "+a.ref+": GitHub does not merge it as "+
-			"it stands (a conflict, a failing required check, or a rule of its branch). Nothing was merged."), nil
-	case errors.Is(err, ErrPullForbidden):
-		return refused(tools.RefusalForbidden, t.Name()+" didn't merge "+a.ref+": your GitHub app may not "+
-			"merge it (it needs Contents write, and its branch's rules must let it). Nothing was merged."), nil
+	case errors.Is(err, codehost.ErrHeld):
+		return refused(tools.RefusalConflict, t.Name()+" didn't merge "+a.ref+": "+host.Title+" does not merge it "+
+			"as it stands (a conflict, a failing required check, or a rule of its branch). Nothing was merged."), nil
 	case err != nil:
 		return nodeFailure(ctx, t.Name(), err, t.Name()+" was approved and could not tell whether "+a.ref+
-			" merged", "Read the pull request before asking again."), nil
+			" merged", "Read the "+host.Noun+" before asking again."), nil
 	}
 	return tools.Result{Output: fmt.Sprintf("Merged %s at %s, approved by %s: its base branch moved to %s.",
 		a.ref, a.head, approval.By, commit)}, nil
@@ -526,7 +473,7 @@ func (t *askToDeploy) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"repo": map[string]any{"type": "string",
-				"description": "A Gitlet repository's name, or a GitHub repository's address."},
+				"description": "A Gitlet repository's name, or a repository's address on the company's code host."},
 			"commit": map[string]any{"type": "string",
 				"description": "A whole commit id, on the branch the changes merged into."},
 			"changes": map[string]any{"type": "array", "minItems": 1, "maxItems": deployMaxChanges,
@@ -567,8 +514,8 @@ func (t *askToDeploy) Subject(_ *turnctx.Turn, args map[string]any) string {
 		return ""
 	}
 	host, repo := "gitlet", a.repo
-	if a.github {
-		host, repo = "github", strings.ToLower(a.pulls.String())
+	if a.hosted {
+		host, repo = a.on.Host.Connection, strings.ToLower(a.on.Path)
 	}
 	changes := slices.Clone(a.changes)
 	slices.Sort(changes)
@@ -582,8 +529,8 @@ func (t *askToDeploy) Subject(_ *turnctx.Turn, args map[string]any) string {
 // deployAsk is one ask_to_deploy call, read and held to its bounds.
 type deployAsk struct {
 	repo                 string
-	pulls                PullRef
-	github               bool
+	on                   codehost.Repository
+	hosted               bool
 	commit               string
 	changes              []int64
 	environment          string
@@ -602,16 +549,16 @@ func (d ReleaseDeps) deployAskOf(tool string, args map[string]any) (deployAsk, *
 		rollback:    strings.TrimSpace(argString(args, "rollback"))}
 	switch {
 	case strings.HasPrefix(strings.ToLower(a.repoSaid), "http"):
-		if d.Pulls == nil {
-			return refuse("this company runs no GitHub, so `repo` is a Gitlet repository's name.")
+		if d.Hosts == nil {
+			return refuse("this company has no code host but Gitlet, so `repo` is a Gitlet repository's name.")
 		}
-		repo, ok := d.Pulls.Repo(a.repoSaid)
+		on, ok := d.Hosts.Repository(a.repoSaid)
 		if !ok {
-			return refuse("`repo` is not a repository on this company's GitHub, under an owner it names.")
+			return refuse("`repo` is not a repository on this company's code host, under an owner it names there.")
 		}
-		a.pulls, a.github = repo, true
+		a.on, a.hosted = on, true
 	case !d.gitlet():
-		return refuse("this company runs no Gitlet, so `repo` is a GitHub repository's address.")
+		return refuse("this company runs no Gitlet, so `repo` is a repository's address on its code host.")
 	default:
 		name, refusal := repoArg(tool, map[string]any{"repo": a.repoSaid})
 		if refusal != nil {
@@ -632,7 +579,7 @@ func (d ReleaseDeps) deployAskOf(tool string, args map[string]any) (deployAsk, *
 	for _, item := range list {
 		text, _ := argval.String(item)
 		text = strings.TrimSpace(text)
-		if name, n, ok := strings.Cut(text, "!"); ok && !a.github {
+		if name, n, ok := strings.Cut(text, "!"); ok && !a.hosted {
 			if name != a.repo {
 				return refuse(fmt.Sprintf("change %q is not on %s; a deploy names changes of one repository.",
 					clip(text), a.repo))
@@ -647,7 +594,11 @@ func (d ReleaseDeps) deployAskOf(tool string, args map[string]any) (deployAsk, *
 		n := int64(whole)
 		if !containsInt(a.changes, n) {
 			a.changes = append(a.changes, n)
-			refs = append(refs, a.changeRef(n))
+			if a.hosted {
+				refs = append(refs, d.Hosts.ChangeOf(a.on, int(n)).Name)
+			} else {
+				refs = append(refs, gitlet.ChangeRef(a.repo, n))
+			}
 		}
 	}
 	a.changeRefs = words.And(refs)
@@ -667,18 +618,10 @@ func (d ReleaseDeps) deployAskOf(tool string, args map[string]any) (deployAsk, *
 	return a, nil
 }
 
-// changeRef is change n of the deploy's repository as a person names it.
-func (a deployAsk) changeRef(n int64) string {
-	if a.github {
-		return PullRef{Owner: a.pulls.Owner, Repo: a.pulls.Repo, Number: int(n)}.String()
-	}
-	return gitlet.ChangeRef(a.repo, n)
-}
-
 // where is the deploy's repository as a person names it.
 func (a deployAsk) where() string {
-	if a.github {
-		return a.pulls.String()
+	if a.hosted {
+		return a.on.Path
 	}
 	return a.repo
 }

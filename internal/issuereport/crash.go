@@ -4,10 +4,10 @@ import (
 	"io"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/panics"
+	"github.com/crewlet/crewlet/internal/stacks"
 )
 
 // FatalKind is how a Go crash ended the process, read from the shape of the
@@ -40,15 +40,10 @@ const (
 var fatalKinds = []FatalKind{FatalPanic, FatalConcurrentMap, FatalSyncMisuse, FatalStackOverflow,
 	FatalNativeFault, FatalDeadlock, FatalOther}
 
-const (
-	// maxCrashRead bounds what is read of a crash's output: the crashing
-	// goroutine is printed first, and a deadlock's every goroutine after it adds
-	// nothing a report may carry.
-	maxCrashRead = 256 << 10
-	// maxCrashFrames bounds the frames read of the crashing goroutine, past the
-	// hundred the runtime prints of an overflowing stack.
-	maxCrashFrames = 512
-)
+// maxCrashRead bounds what is read of a crash's output: the crashing goroutine is
+// printed first, and a deadlock's every goroutine after it adds nothing a report
+// may carry.
+const maxCrashRead = 256 << 10
 
 // crash is what a crash's output says, typed.
 type crash struct {
@@ -71,15 +66,6 @@ func readCrash(r io.Reader) (crash, bool) {
 	return parseCrash(string(raw))
 }
 
-// traceBlock is one stack the runtime printed: the system stack or a goroutine.
-type traceBlock struct {
-	system  bool
-	running bool
-	// functions are every frame's function, innermost first.
-	functions []string
-	module    []panics.Frame
-}
-
 func parseCrash(text string) (crash, bool) {
 	lines := strings.Split(text, "\n")
 	start := slices.IndexFunc(lines, func(line string) bool { return strings.TrimSpace(line) != "" })
@@ -87,12 +73,12 @@ func parseCrash(text string) (crash, bool) {
 		return crash{}, false
 	}
 	lines = lines[start:]
-	blocks := traceBlocks(lines)
+	printed := stacks.Read(text)
 	if s, ok := signalOver(lines); ok {
 		if s.sent(runtime.GOOS) {
 			return crash{}, false
 		}
-		return s.crash(blocks), true
+		return s.crash(printed), true
 	}
 	var c crash
 	switch first := lines[0]; {
@@ -101,27 +87,27 @@ func parseCrash(text string) (crash, bool) {
 	case strings.HasPrefix(first, "[signal "):
 		c.kind = FatalNativeFault
 	}
-	var system, crashing *traceBlock
-	for i := range blocks {
-		switch b := &blocks[i]; {
-		case b.system && system == nil:
-			system = b
-		case !b.system && b.running && crashing == nil:
-			crashing = b
+	var system, crashing *stacks.Stack
+	for i := range printed {
+		switch at := &printed[i]; {
+		case at.System && system == nil:
+			system = at
+		case !at.System && at.State == stacks.Running && crashing == nil:
+			crashing = at
 		}
 	}
 	thrower := crashing
 	if system != nil {
 		thrower = system
 	}
-	if thrower != nil && hostExhausted(thrower.functions) {
+	if thrower != nil && hostExhausted(thrower.Functions) {
 		return crash{}, false
 	}
 	if c.kind == "" {
 		c.kind = fatalKindOf(system, crashing)
 	}
 	if crashing != nil {
-		c.frames = crashing.module
+		c.frames = crashing.Module
 	}
 	return c, true
 }
@@ -163,26 +149,26 @@ func (s endingSignal) sent(goos string) bool {
 
 // crash is the signal as one, at the goroutine whose thread it reached: the first
 // printed, whatever its state, which in native code is a system call's.
-func (s endingSignal) crash(blocks []traceBlock) crash {
+func (s endingSignal) crash(printed []stacks.Stack) crash {
 	c := crash{kind: FatalOther}
 	if s.native {
 		c.kind = FatalNativeFault
 	}
-	if len(blocks) > 0 {
-		c.frames = blocks[0].module
+	if len(printed) > 0 {
+		c.frames = printed[0].Module
 	}
 	return c
 }
 
 // fatalKindOf reads a fatal error's kind from the runtime frames that raised it.
-func fatalKindOf(system, crashing *traceBlock) FatalKind {
+func fatalKindOf(system, crashing *stacks.Stack) FatalKind {
 	switch {
-	case system != nil && slices.Contains(system.functions, "runtime.newstack"):
+	case system != nil && slices.Contains(system.Functions, "runtime.newstack"):
 		return FatalStackOverflow
 	case crashing == nil:
 		return FatalDeadlock
 	}
-	switch innermost := firstOf(crashing.functions); innermost {
+	switch innermost := firstOf(crashing.Functions); innermost {
 	case "internal/runtime/maps.fatal":
 		return FatalConcurrentMap
 	case "internal/sync.fatal", "sync.fatal":
@@ -207,85 +193,6 @@ func hostExhausted(functions []string) bool {
 		}
 	}
 	return false
-}
-
-// traceBlocks splits a crash's output into its stacks, each read for its frames.
-func traceBlocks(lines []string) []traceBlock {
-	var blocks []traceBlock
-	var at *traceBlock
-	for i := 0; i < len(lines); i++ {
-		line := lines[i]
-		switch {
-		case line == "runtime stack:":
-			blocks = append(blocks, traceBlock{system: true})
-			at = &blocks[len(blocks)-1]
-			continue
-		case strings.HasPrefix(line, "goroutine ") && strings.HasSuffix(line, ":"):
-			blocks = append(blocks, traceBlock{running: strings.Contains(line, "[running")})
-			at = &blocks[len(blocks)-1]
-			continue
-		case at == nil || line == "" || strings.HasPrefix(line, "\t"):
-			if line == "" {
-				at = nil
-			}
-			continue
-		case strings.HasPrefix(line, "created by "):
-			at = nil
-			continue
-		}
-		function, ok := frameFunction(line)
-		if !ok || len(at.functions) >= maxCrashFrames {
-			continue
-		}
-		at.functions = append(at.functions, function)
-		if i+1 < len(lines) && strings.HasPrefix(function, modulePrefix) {
-			if file, number, ok := frameFile(lines[i+1]); ok {
-				at.module = append(at.module, panics.Frame{Function: function, File: file, Line: number})
-			}
-		}
-	}
-	return blocks
-}
-
-// frameFunction is a frame line's function, its arguments cut off: the runtime
-// prints them in parentheses at the end, and they are values.
-func frameFunction(line string) (string, bool) {
-	if !strings.HasSuffix(line, ")") {
-		return "", false
-	}
-	depth := 0
-	for i := len(line) - 1; i >= 0; i-- {
-		switch line[i] {
-		case ')':
-			depth++
-		case '(':
-			if depth--; depth == 0 {
-				if i == 0 {
-					return "", false
-				}
-				return line[:i], true
-			}
-		}
-	}
-	return "", false
-}
-
-// frameFile is a frame's file and line, from the tab-led line under it.
-func frameFile(line string) (string, int, bool) {
-	location, ok := strings.CutPrefix(line, "\t")
-	if !ok {
-		return "", 0, false
-	}
-	location, _, _ = strings.Cut(location, " ")
-	colon := strings.LastIndex(location, ":")
-	if colon < 0 {
-		return "", 0, false
-	}
-	number, err := strconv.Atoi(location[colon+1:])
-	if err != nil || number < 1 {
-		return "", 0, false
-	}
-	return location[:colon], number, true
 }
 
 func firstOf(functions []string) string {

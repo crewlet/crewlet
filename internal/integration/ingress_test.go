@@ -19,7 +19,6 @@ func TestEverySurfaceDeclaresWhoOwnsItsAddress(t *testing.T) {
 		integration.KindGitLab:          integration.IngressEngine,
 		integration.KindJira:            integration.IngressEngine,
 		integration.KindConfluence:      integration.IngressEngine,
-		integration.KindDatadog:         integration.IngressEngine,
 		integration.KindSlack:           integration.IngressOperator,
 		integration.KindAtlassian:       integration.IngressNone,
 		integration.KindCloudflare:      integration.IngressNone,

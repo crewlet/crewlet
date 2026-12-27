@@ -38,6 +38,13 @@ func validStartTime(s StartTime) bool {
 	return s != "" && !strings.ContainsFunc(string(s), unicode.IsSpace)
 }
 
+// Running is one living process, named by its pid AND its start time, so a
+// signal reaches that process and never a later one given its pid.
+type Running struct {
+	PID   int
+	Start StartTime
+}
+
 // Process is what the kernel reports about one process.
 type Process struct {
 	// Start is when the process started. Stable for the process's whole
@@ -45,8 +52,7 @@ type Process struct {
 	Start StartTime
 
 	// Parent is the pid of the process's parent now: an orphan's is whatever
-	// process the kernel gave it to. Zero where the platform's reading does
-	// not take it (darwin).
+	// process the kernel gave it to.
 	Parent int
 
 	// Group is the id of the process group the process belongs to.
