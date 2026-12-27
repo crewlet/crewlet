@@ -504,6 +504,22 @@ func TestAConnectionsNameIsJudgedBeforeItsForm(t *testing.T) {
 	}
 }
 
+// A CONNECTION'S NAME IS NO OTHER PAGE'S: one a company could connect a module
+// under, so none of the engine's own integrations' and nothing that is no name.
+func TestAConnectionsNameIsNoOtherPages(t *testing.T) {
+	t.Parallel()
+	c := connected(t, "", true)
+	for name, want := range map[string]bool{"stripe": true, "stripe_eu": true, "slack": false, "google_cloud": false,
+		"check_interval_seconds": false, "google": false, "store": false, "stripe-eu": false, "Stripe": false, "../secrets": false, "": false} {
+		if got := config.IsConnectionName(name); got != want {
+			t.Errorf("%q is a connection's name: %v, want %v", name, got, want)
+		}
+		if err := c.CanConnect(name, "stripe"); (err == nil) != want {
+			t.Errorf("a module is connected as %q: %v, want that to be %v", name, err, want)
+		}
+	}
+}
+
 // A CONNECTION COSTS EVERY NODE A PASS, so a company has only so many, as it has
 // modules.
 func TestACompanyHasAHundredConnectionsAtMost(t *testing.T) {
