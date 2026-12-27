@@ -1,6 +1,6 @@
 /**
  * A held growth call as the decision a person makes: allow once or deny an
- * agent's ask to start or raise spend (`ad_spend`), publish to customers
+ * agent's ask to start or raise spend (`spend`), publish to customers
  * (`public_post`) or manage the vendor account (`account_admin`).
  *
  * WHAT IS ALLOWED IS WHAT IS SHOWN. Every name and text is drawn whole and

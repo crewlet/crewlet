@@ -20,7 +20,7 @@ const later = () => new Date(Date.now() + 23 * 3_600_000).toISOString();
 
 function spend(extra: Partial<GrowthCard> = {}): GrowthCard {
   return {
-    act: "ad_spend",
+    act: "spend",
     product: "google_ads",
     tool: "google_ads_raise_budget",
     account: {

@@ -175,7 +175,7 @@ func TestASubjectIsWhatARequestDecidesNeverItsWording(t *testing.T) {
 // each is a known act, and every known act outside them is delegable, so an
 // act added to Kinds is never delegable by omission from a list.
 //
-// Mutation: read Delegable as "every act but other", and an ad spend raise is
+// Mutation: read Delegable as "every act but other", and a raised budget is
 // put to an agent delegate.
 func TestTheGrowthActsAreNeverDelegated(t *testing.T) {
 	t.Parallel()
@@ -187,7 +187,7 @@ func TestTheGrowthActsAreNeverDelegated(t *testing.T) {
 			t.Errorf("%s is listed among the delegable acts", k)
 		}
 	}
-	for _, k := range []delegated.Kind{delegated.KindAdSpend, delegated.KindPublicPost, delegated.KindAccountAdmin} {
+	for _, k := range []delegated.Kind{delegated.KindSpend, delegated.KindPublicPost, delegated.KindAccountAdmin} {
 		if !slices.Contains(delegated.NeverDelegated(), k) {
 			t.Errorf("%s is not among the acts a person alone decides", k)
 		}

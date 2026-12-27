@@ -10,7 +10,7 @@ import (
 // read live when the held call is opened (`GET /mcp-approvals/{id}`), so it
 // shows the target as it is now and says whether it moved since the ask.
 type Card struct {
-	// Act is the decision's kind: ad_spend, public_post or account_admin.
+	// Act is the decision's kind: spend, public_post or account_admin.
 	Act delegated.Kind `json:"act"`
 	// Product is the integration kind; Tool the tool the agent called.
 	Product string `json:"product"`

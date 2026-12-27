@@ -28,7 +28,7 @@ setup and policies, or an irreversible change) is a held call, answered Allow
 once or Deny by a person holding admin, present, at a fresh step-up.** It is
 the ssh_operate held call (ADR-0077) with approvers `admin`: never the seat's
 lead, a person a list names, a delegate, a machine credential or the
-assistant. Its acts, `ad_spend`, `public_post` and `account_admin`, are never
+assistant. Its acts, `spend`, `public_post` and `account_admin`, are never
 delegable, and the document refuses a delegated-decisions rule naming one. A
 block's `approvers` only route the question. The approval binds the digest of
 the exact vendor operation and of the target's before-state; the call is made

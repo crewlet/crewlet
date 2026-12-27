@@ -28,7 +28,7 @@ const refusedForNow = () =>
   new RestError(503, { error: "unavailable", detail: "Not yet." }, 2, true);
 
 const CARD: GrowthCard = {
-  act: "ad_spend",
+  act: "spend",
   product: "google_ads",
   tool: "google_ads_raise_budget",
   account: {
@@ -150,7 +150,7 @@ test("a held growth call offers its card to decide on, never Always allow", asyn
         seat="growth"
         fixed
         approvers="admin"
-        act={"ad_spend" as DelegatedAct}
+        act={"spend" as DelegatedAct}
       />
     </ToastProvider>,
   );

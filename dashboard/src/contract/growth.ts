@@ -28,7 +28,7 @@ export type GrowthClass = "read" | "operate" | "public" | "spend" | "admin" | "n
  * starting or raising spend, publishing to customers, or managing the vendor
  * account itself. None is ever answered by a delegate.
  */
-export type GrowthAct = "ad_spend" | "public_post" | "account_admin";
+export type GrowthAct = "spend" | "public_post" | "account_admin";
 
 /** A seat's level on a growth lane (`growth.Level`): absent reads `read`. */
 export type GrowthLevel = "read" | "operate" | "administer";

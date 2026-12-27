@@ -2805,7 +2805,7 @@ describe("the pane", () => {
         ...WHOLE,
         question: "Raise the daily budget of Spring sale?",
         card: {
-          act: "ad_spend",
+          act: "spend",
           product: "google_ads",
           tool: "google_ads_raise_budget",
           account: {
@@ -2846,7 +2846,7 @@ describe("the pane", () => {
         tool: "google_ads_raise_budget",
         fixed: true,
         approvers: "admin",
-        act: "ad_spend",
+        act: "spend",
       });
       mount({
         answers: {

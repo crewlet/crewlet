@@ -56,7 +56,7 @@ const REPLY = "Thank you for the review. ".repeat(14).slice(0, 349) + ".";
 
 function spend(currency: string, micros: (units: number) => string): GrowthCard {
   return {
-    act: "ad_spend",
+    act: "spend",
     product: "google_ads",
     tool: "google_ads_raise_budget",
     account: {
