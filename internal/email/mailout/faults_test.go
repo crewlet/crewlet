@@ -218,6 +218,7 @@ func TestALinkFromNoSourceIsAFault(t *testing.T) {
 		"See a93000.evil.com://hello":                   true,
 		"See https://support。com/?a=93000":              true,
 		"See a93000.evil.sh":                            true,
+		"See a93000.Evil.Com":                           true,
 		"See a93000.evil.com@":                          true,
 		"See a93000.evil.com-x":                         true,
 		"See a93000.evil.com.Then":                      true,
