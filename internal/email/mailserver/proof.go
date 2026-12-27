@@ -142,13 +142,30 @@ func (q *questions) answer(ctx context.Context, said proving) (answer, error) {
 	q.left -= time.Since(began)
 	how := "records"
 	switch {
-	case isSilence(err):
+	case isSilence(err), a.long():
 		a, how = answer{Silent: true}, "silence"
 	case len(a.Text)+len(a.Hosts)+len(a.IPs) == 0:
 		how = "none"
 	}
 	q.metrics.Add(metrics.EmailDNSQuestions, 1, metrics.Attrs{"kind": string(said.Ask.Kind), "outcome": how})
 	return a, nil
+}
+
+// maxNames is how long the names of one answer may be together: as long as a DNS message, in
+// which a name is written out once however often it stands there. So a stranger's could
+// be written out to more than a process is sent at once ([walled.MaxMessage]).
+const maxNames = 64 << 10
+
+// long is whether the names in an answer are too long to hand on.
+func (a answer) long() bool {
+	n := 0
+	for _, text := range a.Text {
+		n += len(text)
+	}
+	for _, h := range a.Hosts {
+		n += len(h.Name)
+	}
+	return n > maxNames
 }
 
 // isAsked is whether name is as mailproof asks for one: in lower case, with a dot behind each
