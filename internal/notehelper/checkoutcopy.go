@@ -118,6 +118,10 @@ func (e *otherFilesystemError) Unwrap() error { return syscall.EXDEV }
 // the copy lands, or a rename across filesystems.
 var renameCopy = renameNoReplace
 
+// removeLinked removes what [landEntry] has linked elsewhere; a test stands in for it to
+// have another program there first.
+var removeLinked = os.Remove
+
 // landEntry moves the file from to to, or makes the directory it is there, over
 // nothing. A FILESYSTEM MAY KNOW NO RENAME THAT REPLACES NOTHING ([noSuchRename]),
 // and a plain one is never used instead: there a file goes by a link, which replaces
@@ -136,7 +140,8 @@ func landEntry(from, to string) error {
 	if err = os.Link(from, to); err != nil {
 		return err
 	}
-	if err = os.Remove(from); err != nil {
+	// GONE ALREADY, from was somebody's to sweep, and what stands at to may be another's by now.
+	if err = removeLinked(from); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return errors.Join(err, os.Remove(to))
 	}
 	return nil

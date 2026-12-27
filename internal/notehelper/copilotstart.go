@@ -555,9 +555,13 @@ func untrust(ctx context.Context, record, lock string, stderr io.Writer) error {
 	return os.Remove(record)
 }
 
-// swapTrusts has two files change places ([exchangeNames]); a test stands in for it to
-// save, or to be cut short, between two steps.
-var swapTrusts = exchangeNames
+// swapTrusts has two files change places ([exchangeNames]), and stageTrustsNew writes one
+// beside another; a test stands in for each to save, to be cut short or to be another
+// start, between two steps.
+var (
+	swapTrusts     = exchangeNames
+	stageTrustsNew = stageBeside
+)
 
 // replaceUnchanged puts next in the place of file, in file's mode, where it
 // still holds was (nil for no file); false, the file as it is, where it does not. A
@@ -582,6 +586,9 @@ func replaceUnchanged(file string, was, next []byte) (bool, error) {
 	staged, err := stageTrusts(file, read, put, next, mode)
 	if err != nil {
 		return false, fmt.Errorf("writing %s: %w", file, err)
+	}
+	if staged == "" {
+		return false, nil // another start broke the lock and took it for a leftover
 	}
 	now, err := trustsDigestAt(file)
 	switch {
@@ -620,15 +627,22 @@ func replaceUnchanged(file string, was, next []byte) (bool, error) {
 
 // putBackSaved puts the save staged holds back in the place of file, whose content,
 // put, displaced it. A SAVE LATER STILL COMES OUT IN ITS PLACE, and goes back the same
-// way: whatever is displaced last is the newest. A staged file that is gone was settled
-// by another start, which broke the lock ([sweepTrusts]).
+// way: whatever is displaced last is the newest. A staged file that is gone was taken
+// by another start, which broke the lock ([sweepTrusts]). WHERE FILE IS GONE, IT WAS
+// REMOVED AFTER THE SAVE, a sign-out say, since the exchange leaves one there: the save
+// goes too.
 func putBackSaved(staged, file, put string) error {
 	for range trustsTries {
 		saved, _ := trustsDigestAt(staged) // "" for one that doesn't read, which goes back all the same
 		if saved == noTrusts {
 			return nil
 		}
-		if err := swapTrusts(staged, file); err != nil {
+		if err := swapTrusts(staged, file); errors.Is(err, os.ErrNotExist) {
+			if now, nerr := trustsDigestAt(file); nerr == nil && now == noTrusts {
+				return dropStaged(staged)
+			}
+			continue // the staged file is gone, or the file is back
+		} else if err != nil {
 			return fmt.Errorf("%s holds a newer %s, which could not be put back: %w", staged, file, err)
 		}
 		if out, err := trustsDigestAt(staged); err == nil && out == put {
@@ -642,8 +656,13 @@ func putBackSaved(staged, file, put string) error {
 // sweepTrusts settles what runs cut short left beside file, under its lock, since a
 // live one's staged file may hold the only copy of a save: a file still being written,
 // the extension's, and one holding what its name says ([trustsStaged]) go. ANYTHING
-// ELSE IS A SAVE IT DISPLACED: it goes back where file still reads as that run wrote it.
-// Where it doesn't, nothing tells which of the two is newer, so it stays, and is said.
+// ELSE IS A SAVE IT DISPLACED: it goes back where file still reads as that run wrote it,
+// and goes where there is no file, whose removal came later ([putBackSaved]). Else
+// nothing tells which of the two is newer, so it stays, and is said, as is one that
+// can't be read.
+//
+// EACH IS TAKEN BY A NAME OF THIS SWEEP'S OWN before it is read, so that no two starts,
+// one having broken the other's lock, put one save back twice, the second time out again.
 func sweepTrusts(file string, stderr io.Writer) error {
 	entries, err := os.ReadDir(filepath.Dir(file))
 	if err != nil {
@@ -653,44 +672,73 @@ func sweepTrusts(file string, stderr io.Writer) error {
 		if !strings.HasPrefix(e.Name(), trustsStaged) || !e.Type().IsRegular() {
 			continue
 		}
-		staged := filepath.Join(filepath.Dir(file), e.Name())
+		left := filepath.Join(filepath.Dir(file), e.Name())
 		named := trustsNamed.FindStringSubmatch(e.Name())
-		holds, err := trustsDigestAt(staged)
-		if err != nil {
-			return err
-		}
-		if named == nil || holds == noTrusts || slices.Contains(named[1:], holds) {
-			if err = dropStaged(staged); err != nil {
+		if named == nil {
+			if err = dropStaged(left); err != nil {
 				return err
 			}
 			continue
 		}
-		now, err := trustsDigestAt(file)
-		if err != nil {
+		taken := left + "-"
+		if err = os.Rename(left, taken); errors.Is(err, os.ErrNotExist) {
+			continue // another start's by now
+		}
+		var stays string
+		if stays, err = settleTaken(taken, file, named[1:], err); err != nil {
 			return err
 		}
-		if now == named[2] {
-			if err = putBackSaved(staged, file, now); err != nil {
-				return err
-			}
+		if stays == "" {
 			continue
 		}
-		fmt.Fprintf(stderr, "notehelper: %s holds a save of %s from the moment a run that was cut short set its folders, and "+
-			"the file changed since: the newer of the two belongs in its place, the other can go\n", staged, file)
+		if err = os.Rename(taken, left); err != nil && !errors.Is(err, os.ErrNotExist) {
+			left = taken
+		}
+		fmt.Fprintf(stderr, "notehelper: %s %s\n", left, stays)
 	}
 	return nil
 }
 
+// settleTaken settles the leftover taken of file, whose name says it was staged over the
+// first of digests to hold the second, unread what kept it from being taken: why it stays,
+// "" where it is settled.
+func settleTaken(taken, file string, digests []string, unread error) (string, error) {
+	holds := ""
+	if unread == nil {
+		holds, unread = trustsDigestAt(taken)
+	}
+	if unread != nil {
+		return fmt.Sprintf("was left beside %s by a run that was cut short, and can't be read: %v. If it holds a save of the "+
+			"file, the newer of the two belongs in its place, else it can go", file, unread), nil
+	}
+	if holds == noTrusts || slices.Contains(digests, holds) {
+		return "", dropStaged(taken)
+	}
+	switch now, err := trustsDigestAt(file); {
+	case err != nil:
+		return "", err
+	case now == noTrusts:
+		return "", dropStaged(taken)
+	case now == digests[1]:
+		return "", putBackSaved(taken, file, now)
+	}
+	return fmt.Sprintf("holds a save of %s from the moment a run that was cut short set its folders, and "+
+		"the file changed since: the newer of the two belongs in its place, the other can go", file), nil
+}
+
 // stageTrusts writes next, on disk, to a file beside file, in mode, and names it by
-// read and put once it is whole ([trustsStaged]).
+// read and put once it is whole ([trustsStaged]); "" where another start, the lock
+// broken, took it for a leftover before that.
 func stageTrusts(file, read, put string, next []byte, mode os.FileMode) (string, error) {
-	writing, err := stageBeside(file, trustsWriting+"*", next, mode)
+	writing, err := stageTrustsNew(file, trustsWriting+"*", next, mode)
 	if err != nil {
 		return "", err
 	}
 	staged := filepath.Join(filepath.Dir(file), trustsStaged+read+"-"+put+"-"+
 		strings.TrimPrefix(filepath.Base(writing), trustsWriting))
-	if err = os.Rename(writing, staged); err != nil {
+	if err = os.Rename(writing, staged); errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	} else if err != nil {
 		return "", errors.Join(err, dropStaged(writing))
 	}
 	return staged, nil

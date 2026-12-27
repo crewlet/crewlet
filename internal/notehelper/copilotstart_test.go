@@ -626,6 +626,144 @@ func TestASaveThatCannotGoBackIsNamed(t *testing.T) {
 	alone(t, file)
 }
 
+// TWO STARTS PAST ONE LOCK, broken as one stood still, lose no save and fail for nothing:
+// where the other took this one's file for a leftover, this one reads the file again.
+//
+// Mutations, each red: fail where the file being written is gone; fail where the one to be put
+// back is; have the sweep work on a leftover by the name its run gave it; remove what was landed
+// where its first name is gone. Not parallel: it stands in for the steps.
+func TestTwoStartsPastOneLockLoseNoSave(t *testing.T) {
+	restore := func() {
+		swapTrusts, stageTrustsNew, renameCopy, removeLinked = exchangeNames, stageBeside, renameNoReplace, os.Remove
+	}
+	t.Cleanup(restore)
+	const was, next, save = `{"copilotTokens":"was"}`, `{"copilotTokens":"was","trustedFolders":["/w/app"]}`, `{"copilotTokens":"refreshed"}`
+	sweep := func(file string) {
+		if err := sweepTrusts(file, io.Discard); err != nil {
+			t.Error(err)
+		}
+	}
+	for name, row := range map[string]struct {
+		none  bool
+		stand func(file string)
+		want  string
+	}{
+		"swept as it is written": {stand: func(file string) {
+			stageTrustsNew = func(beside, pattern string, text []byte, mode os.FileMode) (string, error) {
+				at, err := stageBeside(beside, pattern, text, mode)
+				sweep(file)
+				return at, err
+			}
+		}, want: was},
+		"swept as it goes back": {stand: func(file string) {
+			steps := 0
+			swapTrusts = func(staged, at string) error {
+				if steps++; steps == 1 {
+					saved(t, file, save)
+				} else if steps == 2 {
+					sweep(file)
+				}
+				return exchangeNames(staged, at)
+			}
+		}, want: save},
+		"swept once it is linked": {none: true, stand: func(file string) {
+			renameCopy = func(from, to string) error { return renamed(from, to, syscall.EINVAL) }
+			removeLinked = func(from string) error {
+				saved(t, file, save)
+				return errors.Join(os.Remove(from), os.Remove(from))
+			}
+		}, want: save},
+	} {
+		file := filepath.Join(t.TempDir(), "config.json")
+		var before []byte
+		if !row.none {
+			before = []byte(was)
+			saved(t, file, was)
+		}
+		row.stand(file)
+		_, err := replaceUnchanged(file, before, []byte(next))
+		restore()
+		if got := read(t, file); err != nil || got != row.want {
+			t.Errorf("%s: the start answers %v and leaves %q, want %q", name, err, got, row.want)
+		}
+		alone(t, file)
+	}
+
+	file := filepath.Join(t.TempDir(), "config.json")
+	saved(t, file, next)
+	left := filepath.Join(filepath.Dir(file), trustsStaged+trustsDigest([]byte(was))+"-"+trustsDigest([]byte(next))+"-1")
+	saved(t, left, save)
+	swapTrusts = func(staged, at string) error {
+		err := exchangeNames(staged, at)
+		if again := exchangeNames(left, at); !errors.Is(again, os.ErrNotExist) {
+			t.Errorf("a start still putting the save back takes it out again (%v)", again)
+		}
+		return err
+	}
+	sweep(file)
+	if got := read(t, file); got != save {
+		t.Errorf("after both the file holds %q, want the save", got)
+	}
+	alone(t, file)
+}
+
+// A FILE REMOVED AFTER A SAVE STAYS REMOVED: signed out as the save goes back, or any time after
+// a run was cut short, no start brings the sign-in back, keeps it beside the file or fails.
+//
+// Mutations, each red: name the save as the newer; leave it where the file is gone. Not parallel:
+// it stands in for swapTrusts.
+func TestASignOutAfterASaveStands(t *testing.T) {
+	t.Cleanup(func() { swapTrusts = exchangeNames })
+	const was, next, save = `{"copilotTokens":"was"}`, `{"copilotTokens":"was","trustedFolders":["/w/app"]}`, `{"copilotTokens":"refreshed"}`
+	none := func(name, file string, err error, said string) {
+		if left, derr := os.ReadDir(filepath.Dir(file)); err != nil || derr != nil || len(left) != 0 || said != "" {
+			t.Errorf("%s: the start answers %v, says %q and leaves %v (%v), want nothing of any", name, err, said, left, derr)
+		}
+	}
+	file, steps := filepath.Join(t.TempDir(), "config.json"), 0
+	saved(t, file, was)
+	swapTrusts = func(staged, at string) error {
+		if steps++; steps == 1 {
+			saved(t, file, save)
+		} else if err := os.Remove(file); err != nil {
+			t.Error(err)
+		}
+		return exchangeNames(staged, at)
+	}
+	_, err := replaceUnchanged(file, []byte(was), []byte(next))
+	none("as the save goes back", file, err, "")
+
+	swapTrusts = exchangeNames
+	file = filepath.Join(t.TempDir(), "config.json")
+	saved(t, filepath.Join(filepath.Dir(file), trustsStaged+trustsDigest([]byte(was))+"-"+trustsDigest([]byte(next))+"-1"), save)
+	var said bytes.Buffer
+	none("after a run cut short", file, sweepTrusts(file, &said), said.String())
+}
+
+// A LEFTOVER THAT CAN'T BE READ IS NAMED, and the start goes on.
+//
+// Mutation: fail there.
+func TestALeftoverThatCannotBeReadEndsNoStart(t *testing.T) {
+	t.Parallel()
+	file := filepath.Join(t.TempDir(), "config.json")
+	saved(t, file, "{}")
+	left := filepath.Join(filepath.Dir(file), trustsStaged+noTrusts+"-"+trustsDigest([]byte("x"))+"-1")
+	saved(t, left, "secret")
+	if err := os.Chmod(left, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(left); err == nil {
+		t.Fatal("run the suite as a user of its own: nothing is closed to root")
+	}
+	var said bytes.Buffer
+	if err := sweepTrusts(file, &said); err != nil || !strings.Contains(said.String(), left) {
+		t.Errorf("the sweep answers %v and says %q, want %s named and nothing failed", err, said.String(), left)
+	}
+	if _, err := os.Lstat(left); err != nil {
+		t.Errorf("what can't be read is gone: %v", err)
+	}
+}
+
 // WHAT A RUN CUT SHORT LEFT BESIDE THE FILE IS TOLD BY ITS NAME AND WHAT IT HOLDS: its own
 // text goes, and a save it had displaced goes back, or, where the file was saved again
 // since, stays and is said, with nothing of it.
