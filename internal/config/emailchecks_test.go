@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -129,24 +130,49 @@ func TestTheChecksTokenBudgetIsRefusedAsTheCompanysIs(t *testing.T) {
 }
 
 // WHAT MUST NEVER LEAVE IS A TEXT EVERY CHECK CAN CARRY: at most 4,000 characters, however
-// many bytes they take, and never a credential, which the refusal does not repeat.
+// many bytes they take, and never a credential. Such a text speaks of credentials, and a
+// line that does may read as one, so each is refused by its number and never its words, or
+// by the text where only several lines together are one.
 //
-// Mutation: count bytes, or leave out the search for a credential.
+// Mutation: count bytes, leave out the search for a credential, or name the first line of
+// several alone.
 func TestWhatMustNeverLeaveIsHeldToWhatACheckCanCarry(t *testing.T) {
 	t.Parallel()
 	refused := func(text string) []config.Problem {
-		return emailProblems(t, "name: Acme\nemail:\n  checks:\n    never_send: \""+text+"\"\n")
+		return emailProblems(t, "name: Acme\nemail:\n  checks:\n    never_send: "+strconv.Quote(text)+"\n")
 	}
 	if problems := refused(strings.Repeat("ß", config.MaxNeverSend)); len(problems) > 0 {
 		t.Errorf("a text of %d characters is refused: %+v", config.MaxNeverSend, problems)
 	}
 	oneProblem(t, refused(strings.Repeat("ß", config.MaxNeverSend+1)), "email.checks.never_send", "out_of_range",
 		fmt.Sprintf("runs to %d characters; shorten it to at most %d", config.MaxNeverSend+1, config.MaxNeverSend))
+
 	secret := "ghp_" + strings.Repeat("a1B2", 9)
-	problems := refused("Our key " + secret + " and our prices.")
-	oneProblem(t, problems, "email.checks.never_send", "conflict", "looks like a credential")
-	if strings.Contains(fmt.Sprint(problems), secret) {
-		t.Error("the refusal repeats the credential")
+	key := "-----BEGIN RSA PRIVATE KEY-----\n" + strings.Repeat(strings.Repeat("Ab3d", 16)+"\n", 4) + "-----END RSA PRIVATE KEY-----"
+	for name, tc := range map[string]struct {
+		text string
+		at   []string
+	}{
+		"prices alone":               {"Prices we have not published.\nPasswords, API keys and tokens.", nil},
+		"in a text of one line":      {"Our key " + secret + " and our prices.", []string{"the text"}},
+		"in lines among others":      {"Our prices.\npassword: never write one down\nWho left.\nOur key " + secret, []string{"line 2 of the text", "line 4 of the text"}},
+		"over several lines at once": {"Our prices.\n" + key, []string{"the text"}},
+	} {
+		problems := refused(tc.text)
+		var at []string
+		for _, p := range problems {
+			place, _, said := strings.Cut(strings.TrimPrefix(p.Message, "email.checks.never_send: conflicting settings: "), " holds what looks like a credential; ")
+			if !said || p.Path != "email.checks.never_send" || p.Kind != "conflict" {
+				t.Errorf("%s: refused for %+v, want a credential named by its line", name, p)
+			}
+			at = append(at, place)
+		}
+		if !slices.Equal(at, tc.at) {
+			t.Errorf("%s: a credential is refused at %q, want %q", name, at, tc.at)
+		}
+		if said := fmt.Sprint(problems); strings.Contains(said, secret) || strings.Contains(said, "never write") || strings.Contains(said, "Ab3d") {
+			t.Errorf("%s: the refusal repeats what it found: %s", name, said)
+		}
 	}
 }
 

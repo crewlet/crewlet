@@ -9,7 +9,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
-	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -124,10 +123,8 @@ func (c *Company) validateEmailChecks(path Path) error {
 		p.add(at(path, "never_send"), ErrOutOfRange, "the text runs to %d characters; shorten it to "+
 			"at most %d, since the check of every email that goes out reads all of it", n, maxNeverSend)
 	}
-	if redact.Contains(checks.NeverSend) {
-		p.add(at(path, "never_send"), ErrConflict, "the text holds what looks like a credential; "+
-			"remove it, since the text reaches a model with every email that goes out")
-	}
+	p.addCredentials(at(path, "never_send"), checks.NeverSend, "the text reaches a model with every "+
+		"email that goes out")
 	return p.err()
 }
 
