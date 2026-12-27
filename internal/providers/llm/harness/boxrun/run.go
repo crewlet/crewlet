@@ -40,6 +40,13 @@ func Run(ctx context.Context, start Exec, helper Helper, job Job) (*Outcome, err
 	}
 	e := newEngineEnd(ctx, job, message)
 	defer e.giveUp(nil)
+	endPuts := func() {}
+	if job.Puts != nil {
+		if e.puts, endPuts = job.Puts.begin(); e.puts == nil {
+			return nil, fmt.Errorf("%s was not started in a box: another run has its files", job.Child.Binary)
+		}
+	}
+	defer endPuts()
 
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
@@ -91,6 +98,7 @@ func Run(ctx context.Context, start Exec, helper Helper, job Job) (*Outcome, err
 	kill()
 	<-over
 	<-served
+	endPuts()
 	e.leave()
 	if words := said.String(); words != "" && !lost {
 		log.WarnContext(ctx, "harness_box_said", "binary", job.Child.Binary, "said", words)
@@ -170,6 +178,12 @@ type engineEnd struct {
 	// change is taken at a time.
 	copying sync.Mutex
 	copies  []map[string]int64
+
+	// puts is the job's while this run has it, given what the file that the box was
+	// last given waits to be told, and putting a question for the next.
+	puts    *putRun
+	given   chan<- error
+	putting atomic.Bool
 
 	mu             sync.Mutex
 	open           string
@@ -299,6 +313,7 @@ func (e *engineEnd) routes() http.Handler {
 		"POST " + pathForward + "{at}":  e.forward,
 		"POST " + pathOutput + "{name}": e.takeOutput,
 		"POST " + pathCopy + "{at}":     e.takeCopy,
+		"POST " + pathPut:               e.handPut,
 		"POST " + pathKept:              e.takeKept,
 		"POST " + pathEnd:               e.takeEnd,
 	} {

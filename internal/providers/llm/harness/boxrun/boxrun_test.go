@@ -556,6 +556,7 @@ func TestWhatABoxSaysIsTakenOnceAndWithinItsBound(t *testing.T) {
 			{pathCopy + "1?name=login&from=0", inTwo("a", "new", func() { stood = standing(filepath.Join(to, "logins")) }), true},
 			{pathCopy + "1?name=login&from=4", strings.NewReader("x"), false},
 			{pathCopy + "2?name=a.jsonl&from=0", strings.NewReader("x"), false},
+			{pathPut, nil, false},
 			{pathForward + "0", strings.NewReader("x"), false},
 			{pathKept, strings.NewReader("x"), false},
 			{pathEnd, strings.NewReader(`{"exited":true}`), true},

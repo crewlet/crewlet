@@ -39,6 +39,8 @@ type BoxFiles struct {
 	// Left is told what a run left there, or why that is lost. A run that never
 	// started tells nothing: what it was to begin with is still what there is.
 	Left func(archive []byte, lost string)
+	// Puts is where a run is given a file while it goes on, nil for nowhere.
+	Puts *boxrun.Puts
 }
 
 // boxCarried bounds what a box is given of its call's home and directory: a login, some
@@ -182,7 +184,7 @@ func (b *boxedRun) job(spec childrun.Spec) (boxrun.Job, error) {
 	spec.Hooks, spec.Janitor, spec.OutDir, spec.Setting = nil, nil, "", ""
 	spec.Out.OnLine, spec.Err.OnLine = b.handed.lines(spec.Out.OnLine), b.handed.lines(spec.Err.OnLine)
 	job := boxrun.Job{
-		Child: spec, Dirs: []string{b.checkout.Cache}, Keep: files.Dir, KeepBytes: files.Bytes,
+		Child: spec, Dirs: []string{b.checkout.Cache}, Keep: files.Dir, KeepBytes: files.Bytes, Puts: files.Puts,
 		Forward: []boxrun.Forward{
 			{At: boxrun.Address{Network: "tcp", Address: b.gate}, To: boxrun.Address{Network: "tcp", Address: b.gate}},
 			{At: boxrun.Address{Network: "unix", Address: relaySocket}, To: boxrun.Address{Network: "unix", Address: b.socket}},

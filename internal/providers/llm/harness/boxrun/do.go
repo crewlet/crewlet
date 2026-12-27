@@ -145,7 +145,7 @@ func (b *boxEnd) run(ctx context.Context, job *jobMessage) endMessage {
 	if err != nil {
 		return endMessage{NotStarted: "opening its ways out of the box: " + err.Error()}
 	}
-	lines, copied := b.lines(ctx), b.copies(context.WithoutCancel(ctx), job.Copies)
+	lines, copied, given := b.lines(ctx), b.copies(context.WithoutCancel(ctx), job.Copies), b.puts(ctx, job.Puts)
 	res, err := childrun.Run(ctx, childrun.Spec{
 		Binary: job.Binary, Args: job.Args, Dir: job.Dir, Stdin: stdinOf(job),
 		// THE RUN'S LAST: of two values of one name os/exec gives a child the
@@ -160,6 +160,7 @@ func (b *boxEnd) run(ctx context.Context, job *jobMessage) endMessage {
 	// The engine has read every line and every file before it hears of the end.
 	lines.end()
 	copied()
+	given()
 	if err != nil {
 		return endMessage{NotStarted: err.Error()}
 	}

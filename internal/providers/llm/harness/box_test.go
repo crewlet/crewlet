@@ -32,6 +32,7 @@ import (
 type boxFiles struct {
 	kept []byte
 	lost []string
+	puts boxrun.Puts
 }
 
 // boxFor is a whole box whose files f keeps.
@@ -41,7 +42,7 @@ func boxFor(f *boxFiles) Box {
 			return errors.New("no case starts a box")
 		},
 		Helper: func(string) ([]byte, error) { return nil, errors.New("no case starts a box") },
-		Files: BoxFiles{Dir: "/work", Bytes: 1 << 20, Laid: func() []byte { return f.kept },
+		Files: BoxFiles{Dir: "/work", Bytes: 1 << 20, Puts: &f.puts, Laid: func() []byte { return f.kept },
 			Left: func(archive []byte, lost string) { f.kept, f.lost = archive, append(f.lost, lost) }},
 	}
 }
@@ -218,7 +219,7 @@ func TestARunInABoxIsTheEntrysOwn(t *testing.T) {
 	job, again := jobs[0], jobs[1]
 	home := filepath.Join(p.ws.root, "boxes", "0")
 	env := envOf(recordedCall{Env: job.Child.Env})
-	if job.Child.Binary != "claude" || job.Child.Dir != "/work" || job.Keep != "/work" || job.KeepBytes != 1<<20 {
+	if job.Child.Binary != "claude" || job.Child.Dir != "/work" || job.Keep != "/work" || job.KeepBytes != 1<<20 || job.Puts != &files.puts {
 		t.Errorf("the box runs %s in %s and keeps %d bytes of %s", job.Child.Binary, job.Child.Dir, job.KeepBytes, job.Keep)
 	}
 	if !slices.Equal(started, []string{home, "/work"}) || !slices.Equal(job.Dirs, []string{filepath.Join(home, "cache")}) {
