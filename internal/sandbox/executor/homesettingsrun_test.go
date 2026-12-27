@@ -503,6 +503,9 @@ func TestAChangeToASettingsFileDuringARunStays(t *testing.T) {
 					} else {
 						plantFile(t, file, own)
 					}
+					if err := os.Chmod(file, 0o644); err != nil { //nolint:gosec // as a person has it
+						t.Fatal(err)
+					}
 					handle, err := runner.Start(t.Context(), box, settingsRequest(settingsServer))
 					if err != nil {
 						t.Fatalf("Start: %v", err)
@@ -536,6 +539,11 @@ func TestAChangeToASettingsFileDuringARunStays(t *testing.T) {
 						}
 					}
 					h.isAfter(t, c, own, ours, file)
+					if title == "nothing" {
+						if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o644 {
+							t.Errorf("the file is %v after the run (%v), want it open as it was", info, err)
+						}
+					}
 					if to, _ := os.Readlink(file); c.over && to != box.Home()+"/"+elsewhere {
 						t.Errorf("the path leads to %q, want it the link again", to)
 					}

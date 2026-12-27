@@ -77,7 +77,7 @@ func (h *placedHome) settingsOf(box, held string) homeSettings {
 // launches runs launch, which has the file hold what the run's launch wrote.
 func (h *placedHome) launches(launch string) {
 	h.t.Helper()
-	if code, said := h.runs(launch); code != 0 || readAt(h.target) != h.own+runsLine {
+	if code, said := h.runs(launch); code != 0 || strings.ReplaceAll(readAt(h.target), "\n\n", "\n") != h.own+runsLine {
 		h.t.Fatalf("the launch exited %d saying %q, the file reading %q", code, said, readAt(h.target))
 	}
 }
@@ -418,6 +418,88 @@ func TestAFileMadePrivateStaysPrivate(t *testing.T) {
 		h.launches(launch)
 		return h, back
 	}
+	// A LAUNCH THAT CLOSES THE FILE for its token did so itself, a second one over the first's too.
+	// Each writes a text of its own: the same again would write nothing.
+	closing := func(h *placedHome, n int) string {
+		s := h.settingsOf("box", h.held)
+		s.closes = true
+		putAt(t, Paths{Home: h.root + "/box", Box: "box"}.LaunchedSettings(), h.own+strings.Repeat("\n", n)+runsLine)
+		return launchedStands(s, Paths{Home: h.root + "/box", Box: "box"}) + "ownhome"
+	}
+	t.Run("closed by its launches", func(t *testing.T) {
+		underEveryShell(t, func(t *testing.T, argv []string) {
+			for _, launches := range []int{1, 2} {
+				for end, want := range map[os.FileMode]os.FileMode{0: 0o644, 0o400: 0o400} {
+					h, back := open(t, argv, "a link")
+					for n := range launches {
+						h.launches(closing(h, n))
+						if got := mode(t, h.target); got != 0o600 {
+							t.Errorf("launched, the file is %v, want it closed", got)
+						}
+					}
+					if end != 0 {
+						h.do(os.Chmod(h.target, end))
+					}
+					code, said := h.runs(back)
+					if got := mode(t, h.target); end == 0 && code != 0 || got != want {
+						t.Errorf("%d launches, set to %v, the end exited %d saying %q, the file %v, want %v", launches, end, code, said, got, want)
+					}
+				}
+			}
+		})
+	})
+	t.Run("closed before its launch", func(t *testing.T) {
+		underEveryShell(t, func(t *testing.T, argv []string) {
+			h, _, back := launchedHome(t, argv, "a file")
+			for _, at := range []string{h.target, h.held, h.holds + heldShared} {
+				h.do(os.Chmod(at, 0o600))
+			}
+			h.launches(closing(h, 0))
+			code, said := h.runs(back)
+			if got := mode(t, h.target); code != 0 || got != 0o600 || readAt(h.target) != h.own {
+				t.Errorf("the end exited %d saying %q, the file %v reading %q, want it closed as it was", code, said, got, readAt(h.target))
+			}
+		})
+	})
+	inode := func(t *testing.T, at string) string {
+		t.Helper()
+		out, err := exec.CommandContext(t.Context(), "ls", "-di", at).Output() //nolint:gosec // the test's own file
+		if err != nil || len(strings.Fields(string(out))) != 2 {
+			t.Fatalf("ls -di: %v, %q", err, out)
+		}
+		return strings.Fields(string(out))[0]
+	}
+	t.Run("its launch killed", func(t *testing.T) {
+		t.Parallel()
+		shells := [][]string{{"dash"}, {"bash"}, {"busybox", "sh"}, {"mksh"}}
+		closed := 0
+		for i, argv := range shells {
+			h, back := open(t, argv, "a file")
+			if i%2 == 1 {
+				h.launches(closing(h, 0)) // the one killed is then the second
+			}
+			was, note := inode(t, h.target), h.holds+heldShared+heldShut
+			for _, step := range h.steps(closing(h, 1)) {
+				h.do(os.RemoveAll(h.root))
+				h.do(os.Rename(step.tree, h.root))
+				h.do(os.RemoveAll(h.holds + heldShared + ".lock"))
+				// The tree is a copy, so the file is another there.
+				if of, is := strings.CutPrefix(readAt(note), was+"\n"); is {
+					putAt(t, note, inode(t, h.target)+"\n"+of)
+				}
+				if mode(t, h.target) == 0o600 {
+					closed++
+				}
+				code, said := h.runs("che=1 chl=1; " + back)
+				if got := mode(t, h.target); code != 0 || got != 0o644 || readAt(h.target) != h.own {
+					t.Errorf("%v: killed as it started %s, the next clear exited %d saying %q, the file %v reading %q, want it open", argv, step.program, code, said, got, readAt(h.target))
+				}
+			}
+		}
+		if closed == 0 {
+			t.Error("no kill left the file closed, so nothing is shown")
+		}
+	})
 	t.Run("and nothing else", func(t *testing.T) {
 		underEveryShell(t, func(t *testing.T, argv []string) {
 			for _, text := range []string{"own\nrun\n", "own\n"} { // as launched, and with the run's taken out
@@ -486,13 +568,7 @@ func TestAFileMadePrivateStaysPrivate(t *testing.T) {
 		})
 	}
 	t.Run("killed", func(t *testing.T) {
-		inode := func(at string) string {
-			out, err := exec.CommandContext(t.Context(), "ls", "-di", at).Output() //nolint:gosec // the test's own file
-			if err != nil || len(strings.Fields(string(out))) != 2 {
-				t.Fatalf("ls -di: %v, %q", err, out)
-			}
-			return strings.Fields(string(out))[0]
-		}
+
 		closed, copied := 0, 0
 		for left, want := range map[os.FileMode]os.FileMode{0o644: 0o644, 0o640: 0o640, 0o664: 0o644} {
 			h, back := open(t, []string{"dash"}, "a file")
@@ -500,14 +576,14 @@ func TestAFileMadePrivateStaysPrivate(t *testing.T) {
 			h.do(os.Chmod(h.target, left))
 			// killed is what a kill at each step of the put-back leaves, the file closed for its write or not.
 			killed := func(then func(step homeStep, shut bool)) {
-				was, note := inode(h.target), h.holds+heldShared+heldShut
+				was, note := inode(t, h.target), h.holds+heldShared+heldShut
 				for _, step := range h.steps("che=1 chl=1; " + back) {
 					h.do(os.RemoveAll(h.root))
 					h.do(os.Rename(step.tree, h.root))
 					h.do(os.RemoveAll(h.holds + heldShared + ".lock"))
 					// The tree is a copy, so the file is another there.
 					if of, is := strings.CutPrefix(readAt(note), was+"\n"); is {
-						putAt(t, note, inode(h.target)+"\n"+of)
+						putAt(t, note, inode(t, h.target)+"\n"+of)
 					}
 					then(step, mode(t, h.target) == 0o600)
 				}

@@ -11,27 +11,31 @@ import (
 
 // homeSettings is a harness's settings file in the box's home as a run holds it: the
 // harness by the name [homesettings.For] has for it, the file, where it is held, the
-// run's note helper, which tells the run's entries from a person's change, and the box.
-type homeSettings struct{ harness, live, held, helper, home, box string }
+// run's note helper, which tells the run's entries from a person's change, and the box; closes,
+// whether the launch closes the file to others while its harness runs ([launchedStands]).
+type homeSettings struct {
+	harness, live, held, helper, home, box string
+	closes                                 bool
+}
 
 func (p Paths) codexSettings() homeSettings {
-	return homeSettings{"codex", p.CodexLiveConfig(), p.CodexHomeConfig(), p.CodexNoteHelper(), p.Home, p.Box}
+	return homeSettings{"codex", p.CodexLiveConfig(), p.CodexHomeConfig(), p.CodexNoteHelper(), p.Home, p.Box, true}
 }
 
 func (p Paths) copilotSettings() homeSettings {
-	return homeSettings{"copilot", p.CopilotSettings(), p.CopilotHeldSettings(), p.CopilotNoteHelper(), p.Home, p.Box}
+	return homeSettings{"copilot", p.CopilotSettings(), p.CopilotHeldSettings(), p.CopilotNoteHelper(), p.Home, p.Box, false}
 }
 
 func (p Paths) grokSettings() homeSettings {
-	return homeSettings{"grok", p.GrokConfig(), p.GrokConfigBox(), p.GrokNoteHelper(), p.Home, p.Box}
+	return homeSettings{"grok", p.GrokConfig(), p.GrokConfigBox(), p.GrokNoteHelper(), p.Home, p.Box, false}
 }
 
 func (p Paths) kimiSettings() homeSettings {
-	return homeSettings{"kimi-code", p.KimiMCPConfig(), p.KimiHomeMCPConfig(), p.KimiNoteHelper(), p.Home, p.Box}
+	return homeSettings{"kimi-code", p.KimiMCPConfig(), p.KimiHomeMCPConfig(), p.KimiNoteHelper(), p.Home, p.Box, false}
 }
 
 func (p Paths) museSettings() homeSettings {
-	return homeSettings{"muse-code", p.MuseSettings(), p.MuseHeldSettings(), p.MuseNoteHelper(), p.Home, p.Box}
+	return homeSettings{"muse-code", p.MuseSettings(), p.MuseHeldSettings(), p.MuseNoteHelper(), p.Home, p.Box, false}
 }
 
 // putBack is the shell putting the file back once its run has stopped ([putBackHome]).
@@ -65,7 +69,7 @@ const (
 	// heldLed marks that beside it that the path was a link still once the file had been given back: a file
 	// saved there next was read from the person's own, and stays where they made it.
 	heldLed = ".led"
-	// heldShut is the number and the mode of the file as a put-back closed it for its write.
+	// heldShut is the number and the mode of the file as a put-back closed it for its write, or a launch.
 	heldShut = ".shut"
 )
 
@@ -93,7 +97,7 @@ func settling(own string) string {
 }
 
 // settleModes is the shell by which A COPY IS OPEN TO NOBODY THE FILE IS CLOSED TO BY NOW: a launch keeps
-// the file's mode, so somebody closed it, but where a put-back did for its write.
+// the file's mode, so somebody closed it, but where a put-back did for its write, or a launch (hzclose).
 //
 //   - `hzgrant FILE COPY NONE` sets hmo to the mode COPY is to have, and `hzbar FILE COPY NONE` gives it that.
 //   - `hzbars MODE` takes from hmo what MODE lacks, and `hzmode FILE` sets it to FILE's, or to the one it
@@ -102,6 +106,9 @@ const settleModes = `hzwide() { hza=$1; while [ "${#hza}" -lt 4 ]; do hza=0$hza;
 	`hzbars() { [ -n "$1" ] && [ -n "$hmo" ] || { hmo=; return 0; }; hzwide "$1"; hzx=$hza; hzwide "$hmo"; hzy=$hza; hmo=; ` +
 	`while [ -n "$hzx" ]; do hz1=${hzx%"${hzx#?}"} hz2=${hzy%"${hzy#?}"}; [ "${#hz1}${#hz2}" = 11 ] || { hmo=; return 0; }; hmo=$hmo$((hz1 & hz2)); hzx=${hzx#?} hzy=${hzy#?}; done; while [ "${#hmo}" -gt 1 ] && [ "${hmo#0}" != "$hmo" ]; do hmo=${hmo#0}; done; }; ` +
 	`hzmode() { hmode "$1"; [ "$hmo" = 600 ] && [ -f "$hzbSHUT" ] && hino "$1" && { read -r hzx && read -r hzy; } < "$hzbSHUT" && [ "$hzx" = "$hin" ] && hmo=$hzy; return 0; }; ` +
+	// Whose closing it is can't be told of a file closed already: one closed by hand after a launch did so reads as the launch's.
+	`hzours() { hmode "$1"; [ "$hmo" = 600 ] || return 1; hzmode "$1"; [ "$hmo" != 600 ]; }; ` +
+	`hzclose() { hmode "$1"; [ "$hmo" != 600 ] || return 0; if [ -n "$hmo" ] && hino "$1"; then ( umask 077; printf '%s\n' "$hin" "$hmo" > "$hzbSHUT" ) || return 1; fi; [ ! -L "$1" ] && chmod 600 "$1"; }; ` +
 	`hzshut() { hzmode "$1"; [ ! -L "$1" ] || return 1; hzu=$hmo; hzbars "$hbm"; [ -z "$hmo" ] || [ "$hmo" = "$hbm" ] || { chmod "$hmo" "$2" && hbm=$hmo; } || return 1; hmo=$hzu; ( umask 077; printf '%s\n' "$hin" "$hmo" > "$hzbSHUT" ); }; ` +
 	`hzgrant() { if [ -e "$hzr/first" ]; then hmode "$hzr/first"; elif [ -f "$2" ] && [ ! -e "$3" ]; then hmode "$2"; elif [ -f "$1" ]; then hzmode "$1"; else hmo=777; fi; ` +
 	`if [ -f "$1" ]; then hzg=$hmo; hzmode "$1"; hzbars "$hzg"; fi; for hzf in "$hzr"/over.*/mode; do [ ! -f "$hzf" ] || { hzg=$hmo; read -r hmo < "$hzf" || hmo=; hzbars "$hzg"; }; done; }; ` +
@@ -181,11 +188,15 @@ func (s homeSettings) settle() string {
 // text it finds. All of it under the shared hold's lock where one stands ([heldLock]), asked
 // for before each write (`hstays`, [underHold]), or the script ends naming the file. A link
 // where the launch left no file is another run's end's, so the script ends. A copy made here
-// is its owner's alone, since THE FILE HOLDS THE RUN'S BRIDGE TOKEN. What a launch writes after
+// is its owner's alone, since THE FILE HOLDS THE RUN'S BRIDGE TOKEN; one whose launch closes the file to
+// others (closes) notes that as its own (heldShut). What a launch writes after
 // the last look is not seen: no harness says when it has read it.
 func launchedStands(s homeSettings, paths Paths) string {
-	q := shellword.Quote
-	return strings.NewReplacer("RECORD", q(paths.LaunchedSettings()), "NOFILE", q(paths.LaunchedSettings()+heldNone),
+	q, closing := shellword.Quote, ":"
+	if s.closes {
+		closing = `hzclose "$hzt" || { echo "crewlet: $l could not be closed to others, so the run was not started" >&2; exit 1; }`
+	}
+	return strings.NewReplacer("CLOSE", closing, "RECORD", q(paths.LaunchedSettings()), "NOFILE", q(paths.LaunchedSettings()+heldNone),
 		"HOLD", underHold(s.live, s.held, "$l was not looked at, so the run was not started"), "SETTLE", s.settle(),
 		"HELD", q(s.held), "PLACE", q(s.held+heldPlace), "FROM", heldFrom, "NOW", heldLook, "RAN", heldRan, "NONE", heldNone, "SHUT", heldShut, "SHARED", heldShared,
 	).Replace(`ownhome() { ( HOLD; ` + sameFile + heldCopy + homePlaces + `SETTLE hours() { hstays; }; hzd= hzt= hwa= hwk= hwt= hzany=1; ! [ -f PLACE ] || { IFS= read -r hwa; IFS= read -r hwk; IFS= read -r hwt; } < PLACE || :; [ -n "$hwt" ] || hwt=$hwa; ` +
@@ -200,14 +211,14 @@ func launchedStands(s homeSettings, paths Paths) string {
 		`{ [ -z "$hln" ] || for hzk in "$k.d"/*; do [ -f "$hzk" ] && [ ! -L "$hzk" ] || continue; hze=; { IFS= read -r hze; IFS= read -r hze; IFS= read -r hze; IFS= read -r hze; IFS= read -r hze; } < "$hzk" || hze=; ` +
 		`[ -z "$hze" ] || [ "$hze" = "$hwa" ] || [ ! -L "$hze" ] || hzby "$hze" || exit 1; done; } && : > "$hzr.new/ready" ) && hstays && rm -rf "$hzr.old" && ` +
 		// THE OLD RECORD GOES IN ONE STEP: half of it would read as another launch's.
-		`{ [ ! -e "$hzr" ] || mv -f "$hzr" "$hzr.old"; } && mv -f "$hzr.new" "$hzr" && rm -rf "$hzr.old" && rm -f "$hzbSHUT"; }; ` +
+		`{ [ ! -e "$hzr" ] || mv -f "$hzr" "$hzr.old"; } && mv -f "$hzr.new" "$hzr" && rm -rf "$hzr.old" && { hzours "$hzt" || rm -f "$hzbSHUT"; }; }; ` +
 		// THE LINK AGAIN over a file saved in its place, its change taken up: the launch writes through it.
 		`hzagain() { [ -n "$hzp" ] || return 0; hze=$hwaSHARED.lockn.$$; rm -f "$hze"; ln -s -- "$hwk" "$hze" && hzsteady && hstays && mv -f "$hze" "$hwa" && return 0; rm -f "$hze"; return 1; }; ` +
 		`hzi=0; until [ -e "$hzr/whole" ] && hzas "$hzr/launched" && hzas "$l"; do hzi=$((hzi+1)); [ "$hzi" -le 5 ] && hsettle "$hzt" "$hzk" "$hzkNONE" "$l" && { hzagain || { hzsteady || continue; false; }; } && hzput && ` +
 		// The last look comes right before the write: a save between them is lost.
 		`if ! hzas "$l"; then if { [ -e NOFILE ] && [ -L "$l" ]; } || ! { [ -e "$l" ] || { dirup "$l"; mkdir -p "$dru"; }; } || ! hstays; then false; ` +
 		`elif ! hzstill "$hzt" || ! hzsteady; then continue; elif [ -e NOFILE ]; then rm -f "$l"; else ( umask 077; cat < RECORD > "$l" ); fi; fi && : > "$hzr/whole" || ` +
-		`{ echo "crewlet: $l is no longer as this run's launch wrote it, and could not be written again, so the run was not started: launch it again" >&2; exit 1; }; done ) || exit 1; }
+		`{ echo "crewlet: $l is no longer as this run's launch wrote it, and could not be written again, so the run was not started: launch it again" >&2; exit 1; }; done; CLOSE ) || exit 1; }
 `)
 }
 

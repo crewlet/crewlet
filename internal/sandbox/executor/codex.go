@@ -220,7 +220,6 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	if session.Continues && req.FreshWiring != nil {
 		b.WriteString(codexFreshRoutes(req, paths))
 	}
-	line(`chmod 600 %s || exit 1`, q(paths.CodexLiveConfig()))
 	// THE RECORD, before the server and the run: the session continued, else
 	// none, since Codex has not minted the new one yet ([sessionMinter]).
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrelease %%s\n' "$sid" "$k" "$w" "$v" > %s`, q(paths.SessionRecord()))
