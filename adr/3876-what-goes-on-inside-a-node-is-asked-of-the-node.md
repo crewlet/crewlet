@@ -13,6 +13,12 @@
   - `internal/api.TestALogThatCantBeReadSaysWhy`
   - `internal/assistant/catalog.TestAGenericReadIsFencedAtTheTrustItsRouteEarns`
   - `internal/api/queries.TestTheAdvisorAsksForTheSentencesOfALog`
+  - `internal/engine.TestWhatRunsOnANodeIsReadFromAnyOther`
+  - `internal/engine.TestWhatAnEngineIsBusyWithIsReadFromAnyOther`
+  - `internal/api.TestAnAdminReadsADownNodesProgramsAtItsOwnAddress`
+  - `internal/machine.TestAProgramIsWhoseItRunsFor`
+  - `internal/machine.TestTheMachineIsWatchedForItsTime`
+  - `internal/api/queries.TestTheAdvisorsModelIsToldOfNobody`
 - **Tag-status:** unreleased
 
 ## The decision

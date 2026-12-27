@@ -70,7 +70,7 @@ export interface ReconcileFinding {
    *
    * `detail` is the card's status line and the engine caps it, so a finding
    * that listed its subjects inline arrived as a wall cut off mid-item —
-   * thirty-six Datadog service accounts ending `…@agents.cr…`. The engine
+   * thirty-six service accounts ending `…@agents.cr…`. The engine
    * now puts the COUNT in `detail` and the whole list here, so a reader with
    * room lays them out and one without is still correct.
    *
@@ -237,7 +237,6 @@ export const INTEGRATION_TOOLS = {
   atlassian: ["atlassian", "confluence", "jira", "forge"],
   github: ["github"],
   gitlab: ["gitlab"],
-  datadog: ["datadog"],
   cloudflare: ["cloudflare"],
   digitalocean: ["digitalocean"],
   scaleway: ["scaleway"],
@@ -265,7 +264,6 @@ export const INTEGRATION_TOOL_NAMES: Record<keyof typeof INTEGRATION_TOOLS, stri
   atlassian: "Atlassian",
   github: "GitHub",
   gitlab: "GitLab",
-  datadog: "Datadog",
   cloudflare: "Cloudflare",
   digitalocean: "DigitalOcean",
   scaleway: "Scaleway",

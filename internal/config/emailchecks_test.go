@@ -191,7 +191,7 @@ func TestNoModelChecksEmailWhileNoAgentHasIt(t *testing.T) {
 // it.
 //
 // Mutation: judge the first member of a fleet alone, call a gateway's model the harness's
-// own, or take the provider for the maker of a model of three parts.
+// own, take the provider for the maker of a model of three parts, or a variable for one.
 func TestTwoChecksOnOneMakersModelsAreWarnedOf(t *testing.T) {
 	t.Parallel()
 	pi := func(model string) string { return "{harness: pi, model: '" + model + "'}" }
@@ -207,6 +207,7 @@ func TestTwoChecksOnOneMakersModelsAreWarnedOf(t *testing.T) {
 		"a fleet with one of another's":      {pi("maker/large"), pi("maker/small"), pi("another/large"), ""},
 		"one behind a gateway":               {own, "{model: haiku, env: {ANTHROPIC_BASE_URL: 'https://gateway.example.com'}}", "", ""},
 		"a model nobody can see":             {pi("${CHECK_MODEL}"), pi("${CHECK_MODEL}"), "", ""},
+		"a maker nobody can see":             {pi("${MAKER}/large"), pi("${MAKER}/small"), "", ""},
 		"a model of more parts":              {pi("a/b/c/d"), pi("a/b/c/e"), "", ""},
 		"a harness that runs whatever it is": {"{harness: custom, model: a, overrides: " + config.RunnerlessProfile + "}", own, "", ""},
 	} {

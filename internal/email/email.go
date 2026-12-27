@@ -1,5 +1,5 @@
 // Package email is agents' email: the address an agent has, the names no agent may
-// have, and what holds for every email the engine carries (ADR-9999).
+// have, and what holds for every email the engine carries (ADR-3915).
 //
 // Every agent has one address, its handle at the company's mail domain ([Address]).
 // People have none here: they keep the email they have. The `email` a seat's block may

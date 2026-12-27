@@ -332,6 +332,39 @@ test("a call of an installed app's is told by what the agent said", () => {
   expect(screen.getByText("Ticket: T-12")).toBeTruthy();
   expect(screen.getByText("Note: a text, 212 bytes")).toBeTruthy();
   cleanup();
+
+  // WHAT ITS PROGRAM SAYS IT CHANGES has what was there before, and what is there no more.
+  const desk = { field: "desk", label: "Desk", money: false, text: false };
+  answers.pages.set(
+    "",
+    page([
+      row({
+        product: "desk_eu",
+        connection: "desk_eu",
+        target: "ticket_12",
+        tool: "desk_eu_move",
+        step: "made",
+        changes: [
+          { ...desk, before: "Berlin", after: "Bonn" },
+          { ...desk, field: "owner", label: "Owner", before: "ana", after: "" },
+          {
+            field: "note",
+            label: "Note",
+            money: false,
+            text: true,
+            before_bytes: 90,
+            after_bytes: 212,
+          },
+        ],
+      }),
+    ]),
+  );
+  render(<RecentChanges product="desk_eu" said />);
+  expect(screen.getByText("ticket_12")).toBeTruthy();
+  expect(screen.getByText("Desk: Berlin → Bonn")).toBeTruthy();
+  expect(screen.getByText("Owner: ana → nothing")).toBeTruthy();
+  expect(screen.getByText("Note: a text, 90 bytes → a text, 212 bytes")).toBeTruthy();
+  cleanup();
   answers.pages.set("", page([]));
   render(<RecentChanges product="desk_eu" said />);
   expect(screen.getByText("No agent has changed anything here yet.")).toBeTruthy();

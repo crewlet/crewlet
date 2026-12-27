@@ -23,10 +23,10 @@ const (
 	// JobAdvisor is `advisor.model`, the model the Advisor explains its
 	// findings with.
 	JobAdvisor ProviderJob = "advisor"
-	// JobEmailCheck is `email.checks.model`, the model that reads every email,
-	// and JobEmailSecondCheck `email.checks.second_model`, the one that has to
+	// JobEmailCheck is `email.checks.model`, the model that reads every email.
+	JobEmailCheck ProviderJob = "email_check"
+	// JobEmailSecondCheck is `email.checks.second_model`, the model that has to
 	// agree before an email is refused.
-	JobEmailCheck       ProviderJob = "email_check"
 	JobEmailSecondCheck ProviderJob = "email_second_check"
 )
 

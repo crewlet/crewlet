@@ -1,6 +1,7 @@
 package mailproof
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -38,26 +39,46 @@ func readWriter(h mailtext.Header) (Result, Reason) {
 		Writer:  writer,
 		Name:    textcut.Within(visible(list[0].Name), maxName),
 		Shown:   another(writer, list[0].Name, lines[0]),
-		Sender:  another(writer, h.All("Sender")...),
-		ReplyTo: another(writer, h.All("Reply-To")...),
+		Sender:  another(writer, addresses(h.All("Sender"))...),
+		ReplyTo: another(writer, addresses(h.All("Reply-To"))...),
 	}, ""
 }
 
-// another is the first address on lines that is not the writer's, wherever it stands: in a
-// name, in a comment, before a group, in wide letters or in an encoded word. The lines are
-// searched, not read, since one that is broken is shown to a person all the same.
-func another(writer mailtext.Address, lines ...string) mailtext.Address {
+// addresses is what lines of addresses hold: the ones that a mail program reads there,
+// quotes and all, and then each line as it stands, since it may be none that can be read.
+func addresses(lines []string) (texts []string) {
 	for _, line := range lines {
-		text := visible(norm.NFKC.String(mailtext.Words(line)))
-		// What is left between these may stand in an address (RFC 5322 section 3.2.3).
-		for word := range strings.FieldsFuncSeq(text, func(r rune) bool {
-			return r > '~' || r <= ' ' || strings.ContainsRune(`()<>[]:;\,"`, r)
-		}) {
+		list, _ := mailtext.ParseAddresses(line)
+		for _, a := range list {
+			texts = append(texts, a.Address.String())
+		}
+		texts = append(texts, line)
+	}
+	return texts
+}
+
+// written is an address as it is written in a text: a name without quotes (RFC 5322 section
+// 3.2.3), an @, and labels with dots between them, of which the last begins with a letter.
+var written = regexp.MustCompile(atom + `(?:\.` + atom + `)*@(?:[0-9A-Za-z]` + label + `\.)+[A-Za-z]` + label)
+
+const (
+	atom  = `[0-9A-Za-z!#$%&'*+/=?^_\x60{|}~-]+`
+	label = `(?:[0-9A-Za-z-]*[0-9A-Za-z])?` // behind its first letter or digit
+)
+
+// another is the first address in texts that is not the writer's, wherever it is written
+// out: in a name, in a comment, before a group, in wide letters or in an encoded word. What
+// stands around it does not matter, since a person reads the one in "boss@example.org's
+// office" too.
+func another(writer mailtext.Address, texts ...string) mailtext.Address {
+	for _, text := range texts {
+		for _, word := range written.FindAllString(visible(norm.NFKC.String(mailtext.Words(text))), -1) {
 			if strings.EqualFold(word, writer.String()) {
 				continue
 			}
-			// So may a quote or a bracket that somebody put around it.
-			bare := strings.TrimFunc(word, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+			// A sign ahead of it may belong to it, and so may a quote or a bracket that
+			// somebody put around it.
+			bare := strings.TrimLeftFunc(word, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 			if a, err := mailtext.ParseAddress(bare); err == nil && a.Key() != writer.Key() {
 				return a
 			}

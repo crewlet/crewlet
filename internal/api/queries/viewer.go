@@ -281,6 +281,45 @@ func (s Sources) mayLook(principal iam.Principal, action authz.Action) iam.MayLo
 	}
 }
 
+// companyTrail decides whether the caller may read what every seat did
+// ([authz.ActionAuditRead], an admin's), and says who they are. A refusal is
+// left to the question, which may admit its caller by one seat instead; an
+// error is a caller nobody resolved, or a decision this node cannot make yet.
+func (s Sources) companyTrail(ctx context.Context, what string) (iam.Principal, authz.Decision, error) {
+	principal, how := iam.From(ctx)
+	if how == iam.Unknown {
+		return principal, authz.Decision{}, unresolved(ctx, what)
+	}
+	d := authz.Decide(ctx, principal, authz.ActionAuditRead,
+		authz.Object{Kind: authz.KindCompany}, s.Chart, s.FleetTime)
+	if d.Unknown() {
+		return principal, d, fmt.Errorf("%w: this node cannot decide %s yet: %w",
+			ErrUnavailable, authz.ActionAuditRead, d.Err)
+	}
+	return principal, d, nil
+}
+
+// maySeekTrail decides one seat's trail ([authz.ActionSeatTrailRead]) BEFORE
+// the record that alone names the seat is read: a run's, a meet's. what is the
+// question and id the record's.
+//
+// A caller who leads nobody is refused HERE, so a failing store never sends
+// them to a refusal it cannot change. Nil says only that the record may be
+// read: its reader decides again on the seat it names ([Sources.mayRead]).
+func (s Sources) maySeekTrail(ctx context.Context, principal iam.Principal, what, id string) error {
+	d := authz.Decide(ctx, principal, authz.ActionSeatTrailRead, authz.Object{
+		Kind: authz.KindPerson, ID: id, Owner: authz.UnresolvedOwner, Unresolved: true,
+	}, s.Chart, s.FleetTime)
+	switch {
+	case d.Allowed, errors.Is(d.Err, authz.ErrUnresolved):
+		return nil
+	case d.Unknown():
+		return fmt.Errorf("%w: this node cannot decide %s yet: %w",
+			ErrUnavailable, authz.ActionSeatTrailRead, d.Err)
+	}
+	return NewRefusal(what, d)
+}
+
 // mayRead decides whether principal may take action on the record one seat
 // holds, and renders the answer as the error this surface refuses with.
 //

@@ -57,12 +57,15 @@ type Counted struct {
 
 // CountedBox is a box, when it was made and what has been used in it since, its own
 // [Share] left empty. Kept is whether its run is over and it waits for its
-// conversation's next turn.
+// conversation's next turn. Contained is whether it is a container, and Group then the
+// control group its processes are in, by its name, where this machine shows it.
 type CountedBox struct {
 	Box
-	Made time.Time
-	Use  *procgroup.Use
-	Kept bool
+	Made      time.Time
+	Use       *procgroup.Use
+	Kept      bool
+	Contained bool
+	Group     string
 }
 
 // counted is a [Counted] and when it was taken.
@@ -171,7 +174,7 @@ func spentBetween(before, now *procgroup.Use) (time.Duration, bool) {
 }
 
 // plus is the sum of a and b, nil where either was not measured.
-func plus[T int64 | float64](a, b *T) *T {
+func plus[T int | int64 | float64](a, b *T) *T {
 	if a == nil || b == nil {
 		return nil
 	}

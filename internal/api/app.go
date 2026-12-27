@@ -923,12 +923,12 @@ func New(opts Options) (*App, error) {
 	if sources.FleetBroker == nil {
 		sources.FleetBroker = opts.FleetBroker
 	}
-	// WHO IS AWAY, likewise, through the seam a node is told to go through, and what each logged.
+	// WHO IS AWAY, likewise, through the seam a node is told to go through, and what goes on inside each.
 	if sources.FleetNodes == nil {
 		sources.FleetNodes = opts.FleetNodes
 	}
-	if sources.NodeLogs == nil && opts.FleetNodes != nil {
-		sources.NodeLogs = nodeLogs{opts.FleetNodes}
+	if sources.NodeLooks == nil && opts.FleetNodes != nil {
+		sources.NodeLooks = nodeLooks{opts.FleetNodes}
 	}
 	// ONE CLOCK PER APP. The questions read [queries.Sources.Now] while the
 	// stream service and the webhook edge read [Options.Now], so a caller
@@ -971,7 +971,7 @@ func New(opts Options) (*App, error) {
 	// (ADR-0125).
 	if d, ok := opts.Runtime.(delegatedRuntime); ok {
 		sources.Delegated = d.DelegatedReads()
-		sources.DelegatedGitHub = d.DelegatedGitHub()
+		sources.DelegatedCode = d.DelegatedCode()
 	}
 	// And what agents changed on the growth accounts (ADR-0171).
 	if g, ok := opts.Runtime.(growthRuntime); ok {

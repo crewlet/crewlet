@@ -6,12 +6,15 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/github"
 )
 
@@ -177,63 +180,87 @@ func approvalsFor(t *testing.T, reviews ...string) []string {
 	client, _ := newFactsAPI(t, pullRoutes(map[string]http.HandlerFunc{
 		factsReviews: answer(jsonList(reviews...)),
 	}))
-	facts, err := client.PullFacts(t.Context(), "acme", "web", 41, nil, github.Reporters{})
+	facts, err := client.Change(t.Context(), "acme", "web", 41, codehost.Want{Reviews: true})
 	if err != nil {
-		t.Fatalf("PullFacts: %v", err)
+		t.Fatalf("Change: %v", err)
 	}
-	return facts.Approvals
+	return facts.Approved
 }
 
-// A PULL REQUEST IS READ AS ONE COMMIT: its head, the reviews of that head,
-// its base branch's required checks and how each stands on that head, with
-// everything a decision words read off the same answer.
-func TestPullFactsAreReadAgainstTheHead(t *testing.T) {
+// A PULL REQUEST IS READ AS ONE COMMIT: its head and the reviews of that head,
+// with everything a decision words read off the same answer.
+func TestAPullRequestIsReadAgainstItsHead(t *testing.T) {
 	t.Parallel()
 	client, api := newFactsAPI(t, pullRoutes(map[string]http.HandlerFunc{
-		factsPull:    answer(pullJSON("Writer", "null")),
-		factsReviews: answer(jsonList(reviewJSON("Reviewer", "APPROVED", factsHead))),
-		factsBranch:  answer(protectedMain),
-		factsRuns:    answer(runsJSON(runJSON(7, "ci", "completed", "success", 101))),
+		factsPull:            answer(pullJSON("Writer", "null")),
+		factsReviews:         answer(jsonList(reviewJSON("Reviewer", "APPROVED", factsHead))),
+		factsPull + "/files": answer(`[{"filename":"main.go"}]`),
 	}))
-	facts, err := client.PullFacts(t.Context(), "acme", "web", 41, nil, github.Reporters{})
+	f, err := client.Change(t.Context(), "acme", "web", 41, codehost.Want{Reviews: true, Files: true})
 	if err != nil {
-		t.Fatalf("PullFacts: %v", err)
+		t.Fatalf("Change: %v", err)
 	}
-	if facts.Ref != (github.PullRef{Owner: "acme", Repo: "web", Number: 41}) ||
-		facts.Title != "Add a ceiling" || facts.State != "open" || facts.Merged || facts.Draft {
-		t.Errorf("the pull request read as %+v", facts)
+	// NOT KNOWN WHILE GITHUB COMPUTES IT, never a conflict.
+	want := codehost.Facts{Title: "Add a ceiling", State: codehost.Open, Author: "writer", Head: factsHead, Base: "main",
+		Labels: []string{"security", "ui"}, Added: 3, Removed: 1, Merges: codehost.MergingUnknown, Why: "unknown",
+		WaitsFor: []string{}, Reviewed: []string{"reviewer"}, Approved: []string{"reviewer"},
+		Paths: []string{"main.go"}, Whole: true}
+	if !reflect.DeepEqual(f, want) {
+		t.Errorf("the pull request read as\n%+v, want\n%+v", f, want)
 	}
-	if facts.Author != "writer" {
-		t.Errorf("the author is %q, want the folded login", facts.Author)
+	if n := api.total(); n != 3 {
+		t.Errorf("%d requests, want the pull request's, its reviews' and its files'", n)
 	}
-	if facts.HeadSHA != factsHead || facts.HeadRef != "ceiling" || facts.BaseRef != "main" {
-		t.Errorf("head %s (%s) into %s", facts.HeadSHA, facts.HeadRef, facts.BaseRef)
+	// AND NO MORE THAN WAS ASKED FOR.
+	if _, err := client.Change(t.Context(), "acme", "web", 41, codehost.Want{}); err != nil || api.total() != 4 {
+		t.Errorf("the pull request alone took %d requests (%v), want one", api.total()-3, err)
 	}
-	// NIL WHILE GITHUB COMPUTES, never false: false says it conflicts.
-	if facts.Mergeable != nil || facts.MergeableState != "unknown" {
-		t.Errorf("mergeable %v (%q), want nil while GitHub computes it", facts.Mergeable,
-			facts.MergeableState)
+}
+
+// WHETHER GITHUB WOULD MERGE IT is its own answer and its word for the state: a
+// conflict however it is said, a branch's rules, and everything else as clean.
+func TestWhetherAPullRequestMergesIsGitHubsAnswer(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		mergeable, state string
+		want             codehost.Merging
+	}{
+		{"null", "unknown", codehost.MergingUnknown}, {"true", "clean", codehost.MergingClean},
+		{"true", "unstable", codehost.MergingClean}, {"false", "dirty", codehost.MergingConflict},
+		{"true", "dirty", codehost.MergingConflict}, {"false", "blocked", codehost.MergingConflict},
+		{"true", "blocked", codehost.MergingHeld}, {"true", "behind", codehost.MergingHeld},
+	} {
+		body := strings.Replace(pullJSON("writer", tc.mergeable), `"mergeable_state":"unknown"`,
+			`"mergeable_state":"`+tc.state+`"`, 1)
+		client, _ := newFactsAPI(t, map[string]http.HandlerFunc{factsPull: answer(body)})
+		f, err := client.Change(t.Context(), "acme", "web", 41, codehost.Want{})
+		if err != nil || f.Merges != tc.want || f.Why != tc.state {
+			t.Errorf("mergeable %s (%s) read as %q (%s), %v; want %q", tc.mergeable, tc.state, f.Merges, f.Why, err, tc.want)
+		}
 	}
-	if !slices.Equal(facts.Labels, []string{"security", "ui"}) {
-		t.Errorf("labels %v", facts.Labels)
-	}
-	if facts.Additions != 3 || facts.Deletions != 1 || facts.ChangedFiles != 2 {
-		t.Errorf("size +%d -%d in %d files", facts.Additions, facts.Deletions, facts.ChangedFiles)
-	}
-	if !slices.Equal(facts.Approvals, []string{"reviewer"}) {
-		t.Errorf("approvals %v, want the reviewer's", facts.Approvals)
-	}
-	wantChecks := []github.CheckResult{{
-		RequiredCheck: github.RequiredCheck{Context: "ci"}, State: github.CheckPassed,
-	}}
-	if !slices.Equal(facts.Required, []github.RequiredCheck{{Context: "ci"}}) ||
-		len(facts.Checks) != 1 || facts.Checks[0].RequiredCheck != wantChecks[0].RequiredCheck ||
-		facts.Checks[0].State != wantChecks[0].State {
-		t.Errorf("required %v, checks %+v, want %+v", facts.Required, facts.Checks, wantChecks)
-	}
-	// THE HEAD'S checks, read from the head's own commit route.
-	if api.count(factsRuns) != 1 {
-		t.Errorf("the head's check runs were read %d times", api.count(factsRuns))
+}
+
+// HOW A PULL REQUEST ENDED is merged or closed, never both: GitHub calls a merged
+// one closed too. The commit that an open one would merge as is not one it did.
+func TestAPullRequestsEndIsMergedOrClosed(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 3, 6, 9, 0, 0, 0, time.UTC)
+	ends := `"head":{"sha":"` + factsHead + `"},"merge_commit_sha":"` + strings.Repeat("AB", 20) + `"}`
+	for _, tc := range []struct {
+		body string
+		want codehost.Facts
+	}{
+		{`{"state":"closed","merged":true,"merged_at":"2026-03-06T09:00:00Z","closed_at":"2026-03-06T09:00:01Z",` + ends,
+			codehost.Facts{State: codehost.Merged, At: at, MergedAs: strings.Repeat("ab", 20)}},
+		{`{"state":"closed","merged":false,"closed_at":"2026-03-06T10:00:00+01:00",` + ends,
+			codehost.Facts{State: codehost.Closed, At: at}},
+		{`{"state":"open","merged":false,` + ends, codehost.Facts{State: codehost.Open}},
+	} {
+		client, _ := newFactsAPI(t, map[string]http.HandlerFunc{factsPull: answer(tc.body)})
+		tc.want.Head, tc.want.Labels = factsHead, []string{}
+		if f, err := client.Change(t.Context(), "acme", "web", 41, codehost.Want{}); err != nil || !reflect.DeepEqual(f, tc.want) {
+			t.Errorf("read as %+v (%v), want %+v", f, err, tc.want)
+		}
 	}
 }
 
@@ -303,17 +330,17 @@ func TestReviewsPastTheBoundAreRefusedNotCut(t *testing.T) {
 	}
 
 	client, _ := newFactsAPI(t, pullRoutes(map[string]http.HandlerFunc{factsReviews: pages(11)}))
-	if _, err := client.PullFacts(t.Context(), "acme", "web", 41, nil, github.Reporters{}); !errors.Is(err, github.ErrListTooLong) {
+	if _, err := client.Change(t.Context(), "acme", "web", 41, codehost.Want{Reviews: true}); !errors.Is(err, github.ErrListTooLong) {
 		t.Errorf("1100 reviews read as %v, want ErrListTooLong", err)
 	}
 
 	client, _ = newFactsAPI(t, pullRoutes(map[string]http.HandlerFunc{factsReviews: pages(10)}))
-	facts, err := client.PullFacts(t.Context(), "acme", "web", 41, nil, github.Reporters{})
+	facts, err := client.Change(t.Context(), "acme", "web", 41, codehost.Want{Reviews: true})
 	if err != nil {
 		t.Fatalf("exactly 1000 reviews were refused: %v", err)
 	}
-	if !slices.Equal(facts.Approvals, []string{"last"}) {
-		t.Errorf("approvals %v, want the one on the tenth page", facts.Approvals)
+	if !slices.Equal(facts.Approved, []string{"last"}) {
+		t.Errorf("approvals %v, want the one on the tenth page", facts.Approved)
 	}
 }
 

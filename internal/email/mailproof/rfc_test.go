@@ -28,7 +28,7 @@ func spfZone(record string) map[string][]string {
 		"PTR 192.0.2.129":      {"mail-a.example.com."},
 		"PTR 192.0.2.130":      {"mail-b.example.com."},
 		"PTR 192.0.2.140":      {"mail-c.example.org."},
-		"PTR 198.51.100.4":     {"bob.example.com."}, // the rogue one, which is 10.0.0.4 there
+		"PTR 10.0.0.4":         {"bob.example.com."}, // the rogue one
 		"TXT example.net":      {"v=spf1 ip4:192.0.2.200 -all"},
 		"TXT example.org":      {"v=spf1 include:example.com include:example.net -all"},
 		"TXT la.example.org":   {"v=spf1 redirect=example.org"},
@@ -62,37 +62,37 @@ func TestTheExamplesOfTheSPFStandardComeOutAsItSays(t *testing.T) {
 				want = mailproof.VerdictPass
 			}
 			e := envelope(fmt.Sprintf("192.0.2.%d", last), "mail.example.com", c.sender)
-			if r := check(t, z, e, letter); r.SPF.Verdict != want {
-				t.Errorf("%s for %s from 192.0.2.%d: %q, want %q", c.record, c.sender, last, r.SPF.Verdict, want)
+			if got := mailproof.SPF(t.Context(), z, e); got != want {
+				t.Errorf("%s for %s from 192.0.2.%d: %q, want %q", c.record, c.sender, last, got, want)
 			}
 		}
-		if e := envelope("198.51.100.4", "mail.example.com", c.sender); !slices.Contains(c.passes, every) {
-			if r := check(t, z, e, letter); r.SPF.Verdict != mailproof.VerdictFail {
-				t.Errorf("%s for %s from the server that only says it is bob: %q", c.record, c.sender, r.SPF.Verdict)
+		if e := envelope("10.0.0.4", "mail.example.com", c.sender); !slices.Contains(c.passes, every) {
+			if got := mailproof.SPF(t.Context(), z, e); got != mailproof.VerdictFail {
+				t.Errorf("%s for %s from the server that only says it is bob: %q", c.record, c.sender, got)
 			}
 		}
 	}
 
-	// Appendix A.3. Its remote user mails from 192.168.15.15, which is 203.0.113.15 here.
+	// Appendix A.3.
 	records := spfZone("v=spf1 mx include:mobile-users._spf.%{d} include:remote-users._spf.%{d} -all")
 	records["TXT mobile-users._spf.example.com"] = []string{"v=spf1 exists:%{l1r+}.%{d}"}
 	records["TXT remote-users._spf.example.com"] = []string{"v=spf1 exists:%{ir}.%{l1r+}.%{d}"}
 	records["A mary.mobile-users._spf.example.com"] = []string{"127.0.0.2"}
-	records["A 15.113.0.203.joel.remote-users._spf.example.com"] = []string{"127.0.0.2"}
+	records["A 15.15.168.192.joel.remote-users._spf.example.com"] = []string{"127.0.0.2"}
 	z := dns(records)
 	for _, c := range []struct {
 		client, sender string
 		want           mailproof.Verdict
 	}{
 		{"192.0.2.129", "ada@example.com", mailproof.VerdictPass},
-		{"203.0.113.15", "ada@example.com", mailproof.VerdictFail},
-		{"203.0.113.15", "mary@example.com", mailproof.VerdictPass},
-		{"203.0.113.15", "mary+news@example.com", mailproof.VerdictPass},
-		{"203.0.113.15", "joel@example.com", mailproof.VerdictPass},
-		{"203.0.113.17", "joel@example.com", mailproof.VerdictFail},
+		{"192.168.15.15", "ada@example.com", mailproof.VerdictFail},
+		{"192.168.15.15", "mary@example.com", mailproof.VerdictPass},
+		{"192.168.15.15", "mary+news@example.com", mailproof.VerdictPass},
+		{"192.168.15.15", "joel@example.com", mailproof.VerdictPass},
+		{"192.168.15.17", "joel@example.com", mailproof.VerdictFail},
 	} {
-		if r := check(t, z, envelope(c.client, "mail.example.com", c.sender), letter); r.SPF.Verdict != c.want {
-			t.Errorf("%s from %s: %q, want %q", c.sender, c.client, r.SPF.Verdict, c.want)
+		if got := mailproof.SPF(t.Context(), z, envelope(c.client, "mail.example.com", c.sender)); got != c.want {
+			t.Errorf("%s from %s: %q, want %q", c.sender, c.client, got, c.want)
 		}
 	}
 }
@@ -122,9 +122,9 @@ func TestTheMacrosOfTheSPFStandardMakeItsNames(t *testing.T) {
 		{six, "%{ir}.%{v}._spf.%{d2}", "1.0.b.c.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6._spf.example.com"},
 	} {
 		z := dns(map[string][]string{"TXT email.example.com": {"v=spf1 exists:" + c.macro + ".x -all"}, "A " + c.name + ".x": {"127.0.0.2"}})
-		r := check(t, z, envelope(c.client, "mx.example.org", "strong-bad@email.example.com"), letter)
-		if r.SPF.Verdict != mailproof.VerdictPass || !slices.Contains(z.asked, "A "+c.name+".x.") {
-			t.Errorf("%s: %q after %q, want one about %s", c.macro, r.SPF.Verdict, z.asked, c.name)
+		got := mailproof.SPF(t.Context(), z, envelope(c.client, "mx.example.org", "strong-bad@email.example.com"))
+		if got != mailproof.VerdictPass || !slices.Contains(z.asked, "A "+c.name+".x.") {
+			t.Errorf("%s: %q after %q, want one about %s", c.macro, got, z.asked, c.name)
 		}
 	}
 }

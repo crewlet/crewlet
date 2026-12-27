@@ -90,6 +90,17 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 			text:    "one", signs: []mailread.SignKind{mailread.SignBrokenPart},
 		},
 		{
+			name:    "a part of header lines alone",
+			message: lines(mixed, "", "--b", "Content-Type: text/html", "--b", "", "two", "--b--"),
+			text:    "two",
+		},
+		{
+			name: "a line that was a boundary further in",
+			message: lines(mixed, "", "--b", "Content-Type: multipart/mixed; boundary=c", "", "--c", "", "one", "--c--", "--b", "",
+				"--c", "two", "--b--"),
+			text: "one\n\n--c\ntwo",
+		},
+		{
 			name:    "a type that is none",
 			message: lines("Content-Type: text", "", "one"),
 			text:    "one",
@@ -110,6 +121,16 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 			text:    "one=3D", signs: []mailread.SignKind{mailread.SignBrokenPart},
 		},
 		{
+			name:    "a type with semicolons that part nothing",
+			message: lines("Content-Type: text/plain;; charset=utf-8 ;", "", "gr\u00fcn"),
+			text:    "gr\u00fcn",
+		},
+		{
+			name:    "a boundary with a sign that is quoted",
+			message: lines(`Content-Type: multipart/mixed; boundary="a\\b"`, "", `--a\b`, "", "one", `--a\b--`),
+			text:    "one",
+		},
+		{
 			name:    "a multipart that says it is encoded",
 			message: lines(mixed, "Content-Transfer-Encoding: base64", "", "--b", "", "one", "--b--"),
 			text:    "one", signs: []mailread.SignKind{mailread.SignBrokenPart},
@@ -120,9 +141,19 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 			text:    "one and two", signs: []mailread.SignKind{mailread.SignBrokenPart},
 		},
 		{
-			name:    "base64 of two texts, and without its last signs",
-			message: lines("Content-Transfer-Encoding: base64", "", "b25lIA==", "dHdv", "IQ"),
-			text:    "one two!", signs: []mailread.SignKind{mailread.SignBrokenPart},
+			name:    "base64 with blanks between its lines",
+			message: lines("Content-Transfer-Encoding: base64", "", "b25l ", "\tIHR3bw=="),
+			text:    "one two",
+		},
+		{
+			name:    "base64 of two texts",
+			message: lines("Content-Transfer-Encoding: base64", "", "b25lIA==", "dHdv"),
+			text:    "one two", signs: []mailread.SignKind{mailread.SignBrokenPart},
+		},
+		{
+			name:    "base64 without its last signs",
+			message: lines("Content-Transfer-Encoding: base64", "", "b25lIHR3bw"),
+			text:    "one two", signs: []mailread.SignKind{mailread.SignBrokenPart},
 		},
 		{
 			name: "quoted-printable with an = that begins nothing",
@@ -151,9 +182,24 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 			text:    "\u041f\u0440\u0438\u0432\u0435\u0442",
 		},
 		{
+			name:    "a page that says it in a line of its own",
+			message: lines("Content-Type: text/html", "", `<META CHARSET="Windows-1251"><p>`+"\xcf\xf0\xe8\xe2\xe5\xf2"),
+			text:    "\u041f\u0440\u0438\u0432\u0435\u0442",
+		},
+		{
+			name:    "a page that says a set it can't be in",
+			message: lines("Content-Type: text/html", "", `<meta charset=utf-16><p>gr`+"\u00fcn"),
+			text:    "gr\u00fcn",
+		},
+		{
+			name:    "a mark of the byte order counts for more than the set",
+			message: lines("Content-Type: text/plain; charset=windows-1252", "", "\xef\xbb\xbfgr\u00fcn"),
+			text:    "gr\u00fcn",
+		},
+		{
 			name: "text whose lines are to be joined",
 			message: lines("Content-Type: text/plain; format=flowed; delsp=yes", "", "one wo ", "rd", " > not quoted", "> quo ",
-				"> ted ", ">> deeper", "-- ", "me"),
+				"> ted ", ">> dee ", "> > per", "-- ", "me"),
 			text: "one word\n> not quoted\n> quoted\n> > deeper\n--\nme",
 		},
 	}
@@ -327,6 +373,17 @@ func TestWhatAPersonSeesOfSeveralParts(t *testing.T) {
 		{"the page behind its pictures", of("related", picture, page), "page", []mailread.Kind{mailread.KindPicture}},
 		{"all of several texts", of("mixed", plain, picture, page), "plain\n\npage", []mailread.Kind{mailread.KindPicture}},
 		{
+			"a quote ends with its text", of("mixed", "\r\n> old", page),
+			"page\n\n\u27e6quoted, which the writer says are earlier messages\u27e7\n> old", nil,
+		},
+		{
+			"a page in a form that few programs show", of("alternative", page, "Content-Type: text/x-amp-html\r\n\r\n<p>page</p>"), "page", nil,
+		},
+		{
+			"such a page that is attached", of("alternative", page, "Content-Disposition: attachment\r\nContent-Type: text/x-amp-html\r\n\r\n<html>"),
+			"page", []mailread.Kind{mailread.KindDocument},
+		},
+		{
 			"a named text is a file", of("mixed", plain, named), "plain\n\n\u27e6text of file 1\u27e7\nnotes",
 			[]mailread.Kind{mailread.KindText},
 		},
@@ -381,6 +438,7 @@ func TestTextsThatContradict(t *testing.T) {
 		"Dear Sam,\r\n\r\nyour parcel left our warehouse on Monday. You can follow it here: https://click.example.com/aaa/bbb/ccc/ddd/eee",
 		"DEAR SAM, your parcel left our warehouse. Example Parcels, a preview",
 		"Dear Sam, your parcel left our warehouse on Monday. You can follow it here. Unsubscribe from this list",
+		strings.Repeat("Unsubscribe ", 20),
 		"",
 	}
 	for _, plain := range same {
@@ -394,5 +452,14 @@ func TestTextsThatContradict(t *testing.T) {
 	}
 	if s := read("\u8bf7\u628a\u94b1\u6c47\u5230\u65b0\u8d26\u6237", "<p>\u4f60\u597d\u4e16\u754c</p>"); s.Count != 1 {
 		t.Errorf("a text without blanks gives the sign %+v", s)
+	}
+	// All of them together get no more of the reader's time than one page does.
+	var b strings.Builder
+	b.WriteString("Content-Type: multipart/alternative; boundary=b\r\n\r\n--b\r\nContent-Type: text/html\r\n\r\n<p>page\r\n")
+	for range 100 {
+		b.WriteString("--b\r\nContent-Type: text/x-amp-html\r\n\r\n" + strings.Repeat("<p>one two three four five", 2_000) + "\r\n")
+	}
+	if s := signOf(mailread.Read([]byte(b.String()+"--b--\r\n")), mailread.SignContradiction); s.Count < 20 || s.Count > 26 {
+		t.Errorf("of 100 long texts %d were read to the end", s.Count)
 	}
 }

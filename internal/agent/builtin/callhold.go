@@ -254,11 +254,12 @@ func (h *CallHold) holdFixed(ctx context.Context, turn *turnctx.Turn, runID, lau
 	if of, ok := tool.(heldTool); ok { // a module's, of its connection's name
 		server, raw = of.Server(), of.RawName()
 	}
+	act := cmp.Or(prep.Act, tool.Act())
 	held := sandbox.HeldCall{
 		ID: uuid.Must(uuid.NewV7()).String(), LaunchID: launch,
 		Server: server, Tool: call.Name, Raw: raw, Digest: tool.Digest(),
 		HeldAt: h.now().UTC(), HeldClock: h.clock, Fixed: true, Approvers: tool.Approvers(), Binding: prep.Binding,
-		Acting: acting, Act: string(tool.Act()), Delegation: h.delegation(tool.Act(), call.Args),
+		Acting: acting, Act: string(act), Delegation: h.delegation(act, call.Args),
 		Subject: prep.Subject,
 	}
 	if held.Approvers == sandbox.HeldApproversAdmin {
@@ -430,10 +431,12 @@ type preparedTool interface {
 
 // HeldPrep is what a held call is recorded with: its binding and subject
 // ([fixedTool.Binding], [fixedTool.Subject]) and the words a person reads.
+// Act, where set, is what this call is for rather than its tool ([fixedTool.Act]).
 // Held, where set, is told the call's id once it is held, and records what the
 // access log keeps of the ask (a growth act's, ADR-0171).
 type HeldPrep struct {
 	Binding, Subject, Question, Context string
+	Act                                 delegated.Kind
 	Held                                func(ctx context.Context, heldID string) error
 }
 

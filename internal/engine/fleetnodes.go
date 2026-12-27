@@ -13,12 +13,14 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/nodelog"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/recordseal"
+	"github.com/crewlet/crewlet/internal/selfprofile"
 	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -92,7 +94,7 @@ func newNodeOrderWire(ring recordseal.Keyring) (*nodeOrderWire, error) {
 	return wire, nil
 }
 
-// nodeRequest is one order as it crosses to the node it is for, a question ([nodeSaysSettings], [nodeSaysLog]), a
+// nodeRequest is one order as it crosses to the node it is for, a question ([nodeSaysSettings], or one of [nodeLooks]), a
 // change of the node's settings ([nodeChangesSettings]), or the word that one stays ([nodeKeepsSettings]).
 type nodeRequest struct {
 	// ID and Deadline bind the request ([signedask.Request]), and WaitMS is the same
@@ -151,8 +153,10 @@ type nodeReply struct {
 	Settings *NodeSettings        `json:"settings,omitempty"`
 	Changed  *settingsOutcome     `json:"changed,omitempty"`
 	Kept     *settingsfile.Change `json:"kept,omitempty"`
-	// Log is the answer to [nodeSaysLog].
-	Log *nodelog.Answer `json:"log,omitempty"`
+	// Log is the answer to [nodeSaysLog], Programs that to [nodeSaysPrograms], and Profile that to [nodeSaysProfile].
+	Log      *nodelog.Answer      `json:"log,omitempty"`
+	Programs *machine.Programs    `json:"programs,omitempty"`
+	Profile  *selfprofile.Profile `json:"profile,omitempty"`
 
 	Code   nodeOrderCode `json:"code,omitempty"`
 	Detail string        `json:"detail,omitempty"`
@@ -205,8 +209,9 @@ const (
 	nodeCodeSettingsMoved     nodeOrderCode = "settings_moved"
 	// nodeCodeNothingToKeep is [ErrNothingToKeep].
 	nodeCodeNothingToKeep nodeOrderCode = "nothing_to_keep"
-	// nodeCodeNoLog is [nodelog.ErrNotKept].
-	nodeCodeNoLog nodeOrderCode = "no_log"
+	// nodeCodeNoLog is [nodelog.ErrNotKept], and nodeCodeNoEngine is [ErrNoEngine].
+	nodeCodeNoLog    nodeOrderCode = "no_log"
+	nodeCodeNoEngine nodeOrderCode = "no_engine"
 
 	// nodeCodeAnotherProcess is an ask for a process that has gone since: the node
 	// restarted.
@@ -231,6 +236,7 @@ var nodeOrderRefusals = map[nodeOrderCode]error{
 	nodeCodeSettingsMoved:  ErrSettingsMoved,
 	nodeCodeNothingToKeep:  ErrNothingToKeep,
 	nodeCodeNoLog:          nodelog.ErrNotKept,
+	nodeCodeNoEngine:       ErrNoEngine,
 	nodeCodeAnotherProcess: ErrNodeRestarted,
 	nodeCodeUntaken:        ErrNodeNotAsked,
 }
@@ -359,12 +365,15 @@ type nodeOrderDesk struct {
 	settings func() (NodeSettings, error)
 	change   func(ctx context.Context, c SettingsChange, from string) (settingsOutcome, error)
 	keep     func(ctx context.Context, keep SettingsKeep, from string) (*settingsfile.Change, error)
-	// log is what the node logged.
-	log func(ctx context.Context, q nodelog.Query) (nodelog.Answer, error)
+	// looks answer what goes on inside the node.
+	looks nodeLooks
 }
 
 // does is the answer to req, which is for this process and in time.
 func (d nodeOrderDesk) does(ctx context.Context, req nodeRequest) (nodeReply, error) {
+	if says, asked, err := d.looks.answer(ctx, req); asked {
+		return says, err
+	}
 	switch req.Op {
 	case nodeSaysSettings:
 		says, err := d.settings()
@@ -375,13 +384,6 @@ func (d nodeOrderDesk) does(ctx context.Context, req nodeRequest) (nodeReply, er
 	case nodeKeepsSettings:
 		kept, err := d.keep(ctx, SettingsKeep{Trusted: req.Trusted, By: req.order().By}, req.From)
 		return nodeReply{Kept: kept}, err
-	case nodeSaysLog:
-		var q nodelog.Query
-		if req.Log != nil {
-			q = *req.Log
-		}
-		says, err := d.log(ctx, q)
-		return nodeReply{Log: &says}, err
 	}
 	entry, err := d.take(ctx, req.order(), req.From)
 	return nodeReply{Entry: &entry}, err
@@ -412,7 +414,7 @@ func (d nodeOrderDesk) serve(ctx context.Context, broker nodeOrderServer) (queue
 func (e *Engine) serveNodeOrders(ctx context.Context) (err error) {
 	e.stopNodeOrders, err = nodeOrderDesk{node: e.id, process: e.incarnation, wire: e.nodeWire,
 		held: idsHeld(e.metrics), take: e.orderSelf, settings: e.ownSettings, change: e.changeSettings,
-		keep: e.keepSettings, log: e.nodeLog.Read}.serve(ctx, e.backends.Queue)
+		keep: e.keepSettings, looks: e.looks()}.serve(ctx, e.backends.Queue)
 	return err
 }
 

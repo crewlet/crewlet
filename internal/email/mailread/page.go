@@ -13,15 +13,16 @@ import (
 // it is counted, and the copy says that it is missing.
 const (
 	// maxPage is how many bytes of tags and texts are read, twenty times what the copy
-	// holds. Word writes some ten bytes of HTML for each one of text.
+	// holds. Of a thousand real pages 99 in 100 have at most 11 bytes for each letter that a
+	// person sees.
 	maxPage = 20 * MaxText
-	// maxTags is how many tags and texts. Word's pages, which are among the densest, have
-	// one for each forty bytes, so they reach the limit above first. Where elements stand
-	// deep in one another a tag counts for several: the parser looks through all of them.
+	// maxTags is how many tags and texts. The same pages have one for every two letters at
+	// most, so 100 KB of text comes with some 50,000. Where elements stand deep in one
+	// another a tag counts for several: the parser looks through all of them.
 	maxTags = 100_000
 	// maxNodes is how large the tree of a page may grow. The parser opens an element such
 	// as font anew in every paragraph behind the one in which it was not ended, as browsers
-	// do: with no limit 36 KB of those make a tree of three million.
+	// do: with no limit 32 KB of those make a tree of three million.
 	maxNodes = 500_000
 	// maxSource is how much of a page is looked at, without the files that are written
 	// into it.
@@ -178,6 +179,9 @@ func (p *page) read(source string) {
 func (p *page) start(z *html.Tokenizer, closed, full bool) (apart string) {
 	word, more := z.TagName()
 	name := string(word)
+	if name == "image" { // which is one of the two names that browsers know a picture by
+		name = "img"
+	}
 	var attributes []html.Attribute
 	media := ""
 	for more {
@@ -241,7 +245,7 @@ func (p *page) start(z *html.Tokenizer, closed, full bool) (apart string) {
 	}
 	p.write(e.as, name, attributes)
 	switch {
-	case name == "area" || name == "br" || name == "hr" || name == "image" || name == "img" || name == "input":
+	case name == "area" || name == "br" || name == "hr" || name == "img" || name == "input":
 	case closed:
 		p.out.WriteString("</" + e.as + ">")
 	default:
@@ -263,7 +267,7 @@ func (p *page) start(z *html.Tokenizer, closed, full bool) (apart string) {
 func isRead(name string) bool {
 	switch name {
 	case "action", "alt", "bgcolor", "class", "color", "dir", "height", "hidden", "href", "id", "open", "placeholder",
-		"size", "start", "style", "text", "type", "value", "width":
+		"start", "style", "text", "type", "value", "width":
 		return true
 	}
 	return false
@@ -405,7 +409,6 @@ func newStart(name string, attributes []html.Attribute) *start {
 		case "class":
 			s.classes = strings.Fields(strings.ToLower(a.Val))
 			slices.Sort(s.classes)
-			s.classes = slices.Compact(s.classes)
 		case "style":
 			s.own = declarations(withoutComments(a.Val))
 		}

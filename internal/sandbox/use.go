@@ -33,6 +33,10 @@ type BoxUse struct {
 	// could not be told.
 	Made time.Time
 	Use  *procgroup.Use
+	// Group is the control group of the box's container by its name, where this machine
+	// shows it: every process of the box is in it. A direct box's processes are told by
+	// [BoxMarkVar].
+	Group string
 }
 
 // MachineUse is what this process uses of its machine, apart from the boxes there,
@@ -100,12 +104,22 @@ func machineUse(ctx context.Context, m *Manager, tally teller) (own *procgroup.U
 		failed = append(failed, err)
 	}
 	for i, b := range boxes {
-		boxes[i].Use = told[b.SandboxID]
+		boxes[i].Use, boxes[i].Group = told[b.SandboxID], groupOf(cells, b.SandboxID)
 		if b.Placement == Direct && own != nil {
 			boxes[i].Use = new(by[b.SandboxID])
 		}
 	}
 	return own, boxes, errors.Join(failed...)
+}
+
+// groupOf is the name of the control group known for a box in one of cells, "" for none.
+func groupOf(cells []*Local, id string) string {
+	for _, l := range cells {
+		if name := l.groups.name(id); name != "" {
+			return name
+		}
+	}
+	return ""
 }
 
 // here is every backend whose boxes are on this node's machine, those configured
@@ -302,6 +316,13 @@ func (b *boxGroups) use(id string) (procgroup.Use, bool) {
 	}
 	delete(b.at, id)
 	return procgroup.Use{}, false
+}
+
+// name is the group known for a box, the one that counts its CPU time, and "" for none.
+func (b *boxGroups) name(id string) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.at[id][0].Name
 }
 
 // find is [boxGroups.use] for a box whose container is c, found by its first

@@ -19,7 +19,7 @@ import (
 // An agent acts on GitHub as its OWN app, with a token issued at use.
 //
 // What a seat's app ([SeatApp]) acts with is an INSTALLATION TOKEN: minted from
-// the app's key, scoped to the seat's tier and repositories, valid one hour,
+// the app's key, scoped to the seat's permissions and repositories, valid one hour,
 // and the only thing GitHub accepts from a git push, `gh pr create` or the
 // MCP server, so it must reach every place the seat works.
 //

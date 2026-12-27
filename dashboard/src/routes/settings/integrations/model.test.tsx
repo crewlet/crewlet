@@ -127,10 +127,10 @@ test("a surface's own fault is an issue naming the surface", () => {
 // AND NOT TWICE: where the loop raised the finding itself, its words stand.
 test("a fault the loop already raised is said once, in the loop's words", () => {
   const tool = deriveTool(
-    entry("datadog"),
+    entry("gitlab"),
     inputs({
       rows: rowsOf({
-        key: "datadog",
+        key: "gitlab",
         configured: true,
         secret_usable: false,
         reconcile: {
@@ -150,10 +150,10 @@ test("a fault the loop already raised is said once, in the loop's words", () => 
 // setting moves whether this engine routes an app's deliveries.
 test("a moved address says what to do, and a delivery that reaches nobody is said", () => {
   const tool = deriveTool(
-    entry("datadog"),
+    entry("gitlab"),
     inputs({
       rows: rowsOf({
-        key: "datadog",
+        key: "gitlab",
         configured: true,
         endpoint_current: false,
         routes: false,
@@ -163,11 +163,11 @@ test("a moved address says what to do, and a delivery that reaches nobody is sai
   );
   expect(tool.issues.map((i) => [i.problem, i.remedy, i.fix])).toEqual([
     [
-      "Datadog delivers to an old address, so its deliveries are lost.",
-      "Set the address at Datadog to the engine's, at the foot of the list.",
+      "GitLab delivers to an old address, so its deliveries are lost.",
+      "Set the address at GitLab to the engine's, at the foot of the list.",
       undefined,
     ],
-    ["Datadog deliveries arrive but reach no agent.", undefined, undefined],
+    ["GitLab deliveries arrive but reach no agent.", undefined, undefined],
   ]);
 });
 

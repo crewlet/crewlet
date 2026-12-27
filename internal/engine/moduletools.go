@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -56,18 +57,51 @@ func (m moduleTools) Send(ctx context.Context, name string, r *module.Request, t
 	return by.caller.Send(ctx, r, to)
 }
 
-// Draw adds to p what Send would send of r, and the account it goes to.
-func (m moduleTools) Draw(ctx context.Context, p *plan.Plan, r *module.Request, to call.For) error {
+// Plan has p be all that the call of t it is of would change, as the file writes it down
+// or as the module's program says, and holds what sends it.
+func (m moduleTools) Plan(ctx context.Context, p *plan.Plan, t *module.Tool, to call.For) error {
 	c, by, err := m.through(p.Connection)
 	if err != nil {
 		return err
 	}
-	drawn, err := by.caller.Draw(ctx, r, to)
+	if t.By != module.ByProgram {
+		drawn, unfit := by.caller.Draw(ctx, &t.Request, to)
+		if unfit != nil {
+			return unfit
+		}
+		p.Account.Name = c.AtlasAccount().Name
+		p.Sends = []plan.Send{{Drawn: *drawn, Reads: t.Answer, Whole: len(t.Answer) == 0,
+			Now: func(ctx context.Context) (*call.Answer, error) { return by.caller.Send(ctx, &t.Request, to) }}}
+		return nil
+	}
+	if by.asker == nil {
+		return fmt.Errorf("the module of %s brings no program", p.Connection)
+	}
+	said, err := by.asker.Plan(ctx, to.Agent, t, to.Args)
 	if err != nil {
 		return err
 	}
-	p.Account, p.Sends = c.AtlasAccount().Name, append(p.Sends, *drawn)
+	p.Take(said)
+	if p.Account == (ask.PlanAccount{}) {
+		p.Account.Name = c.AtlasAccount().Name
+	}
+	sends := make([]plan.Send, len(said.Writes))
+	for i, w := range said.Writes {
+		drawn, err := by.caller.Show(ctx, w.Sends)
+		if err != nil {
+			return err
+		}
+		sends[i] = plan.Send{Drawn: *drawn, Does: w.To, Reads: w.Reads,
+			Now: func(ctx context.Context) (*call.Answer, error) { return by.caller.Make(ctx, w.Sends) }}
+	}
+	p.Sends = sends
 	return nil
+}
+
+// Hold takes the lease on p's account, by the vendor's id for it where the program named
+// it, so that two connections to one account wait for each other.
+func (m moduleTools) Hold(ctx context.Context, p *plan.Plan) (func(), error) {
+	return growthLeases(m).Hold(ctx, "module/"+p.Module+"/"+cmp.Or(p.Account.ID, "connection/"+p.Connection))
 }
 
 // Ask has the program of the connection's module answer agent's call of t.
@@ -85,7 +119,7 @@ func (m moduleTools) Ask(
 }
 
 // moduleCard is what an administrator reads of agent's held call of a connection's
-// tool, drawn as it would be sent now, and nil where no connection has that tool or it
+// tool, planned as it would be made now, and nil where no connection has that tool or it
 // asks nobody any more.
 func (e *Engine) moduleCard(ctx context.Context, agent string, held *sandbox.HeldCall, args map[string]any) (*growth.Card, error) {
 	if !config.IsConnectionName(held.Server) {
@@ -101,8 +135,13 @@ func (e *Engine) moduleCard(ctx context.Context, agent string, held *sandbox.Hel
 	}
 	to := call.For{Agent: agent, Args: args}
 	p := plan.Of(c.Module, c.Name, t, to)
-	if err := (moduleTools{e}).Draw(ctx, p, &t.Request, to); err != nil {
-		return nil, err
+	if err := (moduleTools{e}).Plan(ctx, p, t, to); err != nil {
+		no, declined := errors.AsType[*ask.Refused](err)
+		if !declined {
+			return nil, err
+		}
+		// ALLOWED, IT WOULD BE REFUSED BY NOW, which is what there is to know of it.
+		p.Notes = []string{no.Said}
 	}
 	card := p.Card(!growth.BindingHolds(held.Binding, p.Binding()))
 	return &card, nil

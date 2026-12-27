@@ -151,7 +151,7 @@ func (w *walk) element(n *html.Node, up *look) {
 	case "img", "area":
 		w.picture(e, &l, &b)
 	case "input":
-		w.input(e, &l)
+		w.input(e, &l, &b)
 	case "a":
 		said := w.said
 		w.said = nil
@@ -251,10 +251,13 @@ func (w *walk) picture(e *start, l *look, b *box) {
 }
 
 // input writes what stands in a field or on a button of a form.
-func (w *walk) input(e *start, l *look) {
+func (w *walk) input(e *start, l *look, b *box) {
 	kind, _ := e.get("type")
 	switch strings.ToLower(kind) {
-	case "checkbox", "color", "file", "hidden", "image", "radio", "range":
+	case "image":
+		w.picture(e, l, b)
+		return
+	case "checkbox", "color", "file", "hidden", "radio", "range":
 		return
 	}
 	value, _ := e.get("value")

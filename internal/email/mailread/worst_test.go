@@ -122,6 +122,9 @@ func worst(t testing.TB, length int) map[string]func() []byte {
 		"empty parts":              parts(func(n int) string { return fill("--b\r\n\r\n", n) }),
 		"empty files":              parts(func(n int) string { return fill("--b\r\nContent-Type: a/b\r\n\r\n", n) }),
 		"header lines":             parts(func(n int) string { return fill("--b\r\n"+strings.Repeat("a:\r\n", 20_000)+"\r\n", n) }),
+		"names of files": parts(func(n int) string {
+			return fill("--b\r\nContent-Type: a/b"+strings.Repeat(";name=\u00e4", 11_000)+"\r\n\r\n", n)
+		}),
 		"boundaries of a hundred levels": func() []byte {
 			var b strings.Builder
 			for i := range mailread.MaxLevels {
