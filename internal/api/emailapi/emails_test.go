@@ -248,7 +248,8 @@ func TestAllEmailGoesOnlyWhileEmailIsOff(t *testing.T) {
 }
 
 // AN ERASE NAMES ONE THING. One that names nothing would take everything, and two together what
-// nobody meant. A name nobody knows is refused, since `adress` beside a date is no address.
+// nobody meant. A name nobody knows is refused: passed over, a wrong word for the address would
+// leave the date beside it, and every email that is older would go.
 //
 // Mutation: take the first thing of a body and leave the rest.
 func TestAnEraseNamesOneThing(t *testing.T) {
@@ -256,9 +257,13 @@ func TestAnEraseNamesOneThing(t *testing.T) {
 	shelf := booktest.NewShelf(t)
 	shelf.Bring(letter(tom, "maya"))
 	h := mails(t, shelf, halted, &audits{})
+	older := `"older_than": "` + monday.Format(time.RFC3339) + `"`
+	if got := erase(t, h, "?dry_run=true", "{"+older+"}"); got.status != http.StatusOK {
+		t.Fatalf("the premise: a look at what is older is answered %+v", got)
+	}
 	for _, body := range []string{"", "{}", `{"address": ""}`, `{"address": "tom"}`, `{"address": "tom@customer.example, eve@stranger.example"}`,
-		`{"address": "tom@customer.example", "all": true}`, `{"address": "tom@customer.example", "older_than": "2026-12-08T09:00:00Z"}`,
-		`{"adress": "tom@customer.example"}`, `{"older_than": "yesterday"}`, `{"older_than": ""}`, `{"waiting": true, "all": true}`,
+		`{"address": "tom@customer.example", "all": true}`, `{"address": "tom@customer.example", ` + older + `}`,
+		`{"mail": "tom@customer.example", ` + older + `}`, `{"older_than": "yesterday"}`, `{"older_than": ""}`, `{"waiting": true, "all": true}`,
 		`{"all": false}`, `{"all": "yes"}`, `{"all": true} {"all": true}`, `["all"]`} {
 		for _, query := range []string{"?confirm=1", "?dry_run=true"} {
 			got := erase(t, h, query, body)
