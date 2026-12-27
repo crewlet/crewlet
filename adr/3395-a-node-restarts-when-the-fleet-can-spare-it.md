@@ -123,10 +123,10 @@ later. So each says how the run before ended, and after any end but a clean stop
 counts as whole once looks half a minute apart found it so and none between found it short.
 Until then no other node goes, two minutes at most after each such start: a copy that no
 look could tell of by then is one that can't be compared. A member that keeps crashing has
-the others wait anew each time, since any of its crashes may have cost it messages, and
-from the second start in a row on the refusal says so and offers to force. **While any member
-is on its first such start no refusal offers that**, whatever it is for: within two minutes
-its copies are told of, or it has started again.
+the others wait anew each time, since any of its crashes may have cost it messages. Where a
+start comes within ten minutes of the last the refusal says so and offers to force. **While
+any member is on its first such start no refusal offers that**, whatever it is for: within
+two minutes its copies are told of, or it has started again.
 
 One found to lack messages holds the others until it is proven whole in that way, a filled
 one too, however long it takes. A clean stop mends nothing: it ends a crash only for copies that were

@@ -645,8 +645,11 @@ func TestACleanStopEndsACrashOnlyForACopyShownWhole(t *testing.T) {
 // something, however soon it comes after the last one. How many starts those were in a row is said, for whoever
 // is told to wait each time.
 //
-// Mutation: go on with the time of the start before; count one that comes after two minutes up, or after a clean
-// stop; or none of them; or count by how long this member had heard the one before.
+// THAT IS FROM ONE START TO THE NEXT, by its server's own clock: a run is seen to last up to a minute less than it did, and
+// one of ten minutes would be called one of many.
+//
+// Mutation: go on with the time of the start before; count one that comes ten minutes after the last, or after a clean
+// stop; or none of them; or count by how long this member had heard the one before, or by its last answer.
 func TestWhoKeepsCrashingIsWaitedForAnewEachTime(t *testing.T) {
 	t.Parallel()
 	mine, untell := copies(held("a", 990, 1, 1000), false), copies(held("c", 950, 1, 950), false)
@@ -666,8 +669,12 @@ func TestWhoKeepsCrashingIsWaitedForAnewEachTime(t *testing.T) {
 		"the second within two minutes":    {runs: []time.Duration{time.Minute}, starts: 2},
 		"five of 25 seconds":               {runs: slices.Repeat([]time.Duration{25 * time.Second}, 5), starts: 6},
 		"every minute, for an hour":        {runs: slices.Repeat([]time.Duration{time.Minute}, 60), starts: 61},
-		"down for an hour after two":       {runs: []time.Duration{time.Minute, time.Minute}, down: time.Hour, starts: 3},
-		"once it was up for two minutes":   {runs: []time.Duration{time.Minute, settledFor + relookEvery}, starts: 1},
+		"down for an hour after two":       {runs: []time.Duration{time.Minute, time.Minute}, down: time.Hour, starts: 1},
+		"down for less than nine minutes":  {runs: []time.Duration{time.Minute, time.Minute}, down: inARow - time.Minute - time.Second, starts: 3},
+		"up for two minutes each time":     {runs: []time.Duration{settledFor, settledFor + time.Minute}, starts: 3},
+		"up for less than ten minutes":     {runs: []time.Duration{inARow - relookEvery}, starts: 2},
+		"one crash, and ten minutes up":    {runs: []time.Duration{inARow}, starts: 1},
+		"up for ten minutes after two":     {runs: []time.Duration{time.Minute, time.Minute, inARow}, starts: 1},
 		"a clean stop between":             {runs: []time.Duration{time.Minute, time.Minute, time.Minute}, clean: []int{1}, starts: 2},
 		"the first crash after two stops":  {runs: []time.Duration{time.Minute, time.Minute}, clean: []int{0, 1}, starts: 1},
 		"it kept crashing, for a day once": {runs: []time.Duration{time.Minute, 24 * time.Hour, time.Minute, time.Minute}, starts: 3},

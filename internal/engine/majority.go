@@ -192,7 +192,7 @@ func (b *BrokerNeedsNode) settling() string {
 	said := words.AndMore(names, namesSaid) + is + ", so it can't be told yet whether " + oneOr(names, "its", "their") + " copies are whole"
 	for _, s := range b.Settling {
 		if slices.Contains(b.KeepStarting(), s.Member) {
-			said += fmt.Sprintf("; %q has now started %d times in a row without staying up for two minutes", s.Member, s.Starts)
+			said += fmt.Sprintf("; %q has now started %d times in a row, each time within ten minutes of the last", s.Member, s.Starts)
 		}
 	}
 	return said

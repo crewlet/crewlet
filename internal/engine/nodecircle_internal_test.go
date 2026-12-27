@@ -187,7 +187,7 @@ func (f *trio) runs(id string) {
 	f.is(func() {
 		if n.recovers = n.afterCrash; !n.recovers {
 			n.starts = 0
-		} else if n.starts++; f.age(n.up) >= 2*time.Minute {
+		} else if n.starts++; f.age(n.up) >= 10*time.Minute {
 			n.starts = 1
 		}
 		n.broker, n.member, n.unheard, n.evicted, n.left, n.up = id+":"+boot, member, false, false, false, time.Now()

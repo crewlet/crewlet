@@ -745,8 +745,8 @@ type report struct {
 	at     time.Time
 	copies map[string]streamCopy
 	// server is the id of the start of its server that made it, came when that one was first heard, began
-	// when it began by its own word, starts how many of them in a row came after a crash, each after less than
-	// settledFor of the one before, and since how long it has answered every regular question.
+	// when it began by its own word, starts how many of them in a row came after a crash ([inARow]), and since how
+	// long it has answered every regular question.
 	server             string
 	came, began, since time.Time
 	starts             int
@@ -763,7 +763,7 @@ func (r *record) hears(member peerID, server string, copies map[string]streamCop
 	if !heard || was.server != server {
 		is.came, is.began, is.starts = now, r.runs[member].began, 0
 		if r.runs[member].crashed {
-			if is.starts = 1; was.at.Sub(cmp.Or(was.began, was.came)) < settledFor {
+			if is.starts = 1; cmp.Or(is.began, is.came).Sub(cmp.Or(was.began, was.came)) < inARow {
 				is.starts += was.starts
 			}
 		}

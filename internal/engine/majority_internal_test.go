@@ -560,7 +560,7 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 			waits: `"node-c" may still drop messages after its last start, so it can't be told yet whether its copies are whole`},
 		"one that keeps crashing, beside one that did once": {queue: comparedQueue{settling: []shortcopy.Settling{{Member: "node-b", Up: 40 * time.Second, Starts: 1}, {Member: "node-c", Up: time.Second, Starts: 3}}},
 			waits: `"node-b" and "node-c" started within the last 40 seconds and may still drop messages, so it can't be told yet whether their copies are whole; ` +
-				`"node-c" has now started 3 times in a row without staying up for two minutes`},
+				`"node-c" has now started 3 times in a row, each time within ten minutes of the last`},
 		"two that crashed, one of them before this node started": {queue: comparedQueue{settling: []shortcopy.Settling{{Member: "node-b", Up: time.Second}, {Member: "node-c"}}},
 			waits: `"node-b" and "node-c" may still drop messages after their last start, so it can't be told yet whether their copies are whole`},
 		"one that crashed, and one filled at its start here": {queue: comparedQueue{fuller: []string{"node-b"},
