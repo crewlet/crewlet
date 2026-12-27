@@ -62,6 +62,12 @@ agent:
         json: {minutes: 60}
         value: session.value
         expires: session.ends_at
+    upload:
+      secret: true
+      issued:
+        post: https://{company.workspace}.tracker.example.com/api/uploads
+        parts: {id: grant.id, key: grant.key}
+        lasts: 15m
   check:
     get: https://{company.workspace}.tracker.example.com/api/me
     account: {id: user.id, name: user.login, also: user.legacy_id}
@@ -81,6 +87,8 @@ auth:
     headers: {Authorization: "Bearer {agent.session}"}
   trade:
     json: {token: "{agent.token}"}
+  upload:
+    headers: {X-Upload-Id: "{agent.upload.id}", X-Upload-Key: "{agent.upload.key}"}
 
 answers:
   ok: {ok: true}
@@ -168,6 +176,7 @@ tools:
     about: Attach a text file to an issue.
     args: {issue: {about: The issue's id}, content: {about: The file's text}}
     put: https://{company.region.files}.example.com/issues/{args.issue}
+    as: upload
     text: "{args.content}"
 
 checks:

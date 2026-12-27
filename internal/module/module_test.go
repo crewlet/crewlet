@@ -71,6 +71,9 @@ func TestADefinitionSaysWhatItsFileSays(t *testing.T) {
 	if issued == nil || issued.Request.As != "trade" || issued.Expires.String() != "session.ends_at" || !issued.Request.Writes {
 		t.Errorf("the agent's session is %+v", issued)
 	}
+	if parts := d.Agent.Keeps[1].Issued.Parts; len(parts) != 2 || parts[1].Name != "key" || parts[1].From.String() != "grant.key" {
+		t.Errorf("the agent's upload is %+v", parts)
+	}
 	if acc := d.Agent.Check.Account; acc == nil || acc.Name.String() != "user.login" || len(acc.Also) != 1 {
 		t.Errorf("the agent's account is %+v", acc)
 	}
