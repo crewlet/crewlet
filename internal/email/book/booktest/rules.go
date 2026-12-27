@@ -81,8 +81,8 @@ func (h *history) watch() {
 		}
 	}
 	h.before = now
-	if !changed || h.wrong && h.ahead == 0 {
-		return // set back into a day that was over, a clock brings back what that had used up
+	if !changed || h.wasSetBack {
+		return // into a day that was over, or before one in which it has counted already
 	}
 	h.everyLimitHolds(all)
 }
@@ -97,18 +97,22 @@ func (h *history) everyLimitHolds(all []email.Message) {
 		case u.Counter == book.CounterBytes || u.Counter == book.CounterBytesNew:
 		case u.Used+u.Held > u.Ceiling:
 			h.breaks("of %d emails %s a day %d are used up and %d held", u.Ceiling, u.Counter, u.Used, u.Held)
-		case u.Agent == "" && u.Counter == book.CounterSent && !h.wrong && u.Used != h.went[h.today()]:
+		case u.Agent == "" && u.Counter == book.CounterSent && u.Used != h.went[h.today()]:
 			h.breaks("%d emails went out today, and %d count", h.went[h.today()], u.Used)
 		}
 	}
-	today := map[string]int{}
+	today := map[string]map[string]bool{} // of a writer, the subjects: an email to two agents is two rows
 	for _, m := range all {
 		isTaken := slices.Contains([]email.State{email.StateAccepted, email.StateHeld, email.StateHanded, email.StateAnswered, email.StateClosed}, m.State)
 		isOld := m.At.Before(h.current().Windows[0].Start) //fixedwait:stated the clock of the book, which the history sets
 		if !isTaken || isOld || m.Reason == book.ReasonCopy || m.Party.Who != email.WhoOutsider {
 			continue
 		}
-		if today[m.Party.Address.Key()]++; today[m.Party.Address.Key()] > 5 && !h.wrong {
+		writer := m.Party.Address.Key()
+		if today[writer] == nil {
+			today[writer] = map[string]bool{}
+		}
+		if today[writer][m.Subject] = true; len(today[writer]) > 5 {
 			h.breaks("more than five emails of one outsider are taken in a day")
 		}
 	}
