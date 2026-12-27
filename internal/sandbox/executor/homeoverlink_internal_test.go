@@ -301,15 +301,19 @@ func TestAFileMovedOverItsLinkIsThereWhereverTheEndIsKilled(t *testing.T) {
 // Mutations, each red: say nothing; say it of every link.
 func TestADeletedLinkIsMadeAgainAndSaid(t *testing.T) {
 	t.Parallel()
-	for _, deleted := range []bool{false, true} {
+	for _, does := range []string{"nothing", "deleted", "saved over"} {
 		for _, killed := range []string{"", "che=1 chl=1; "} {
-			t.Run(fmt.Sprintf("deleted %t, killed %t", deleted, killed != ""), func(t *testing.T) {
+			deleted := does == "deleted"
+			t.Run(fmt.Sprintf("%s, killed %t", does, killed != ""), func(t *testing.T) {
 				t.Parallel()
 				underEveryShell(t, func(t *testing.T, argv []string) {
 					h, launch, back := launchedHome(t, argv, "a link")
 					h.launches(launch)
-					if deleted {
+					switch does {
+					case "deleted":
 						h.do(os.Remove(h.live))
+					case "saved over":
+						h.savedOver(h.live, h.own+runsLine)
 					}
 					code, said := h.runs(killed + back)
 					if code != 0 || strings.Contains(said, h.live+" was deleted during the run, and is the link to ") != deleted {

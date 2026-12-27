@@ -825,7 +825,8 @@ func TestTwoLaunchesThatCloseTheFileLeaveItOpenAgain(t *testing.T) {
 // A FILE CLOSED AS A PUT-BACK IS AT WORK STAYS CLOSED, though nothing was saved in it, but where the
 // put-back has it closed itself by then: the one mode over the other can't be told.
 //
-// Mutation, red: give the file the copy's mode whatever it has by then.
+// Mutations, each red: give the file the copy's mode whatever it has by then; go by the mode the file
+// has as it is given back, and not by the one it was looked at with.
 func TestAFileClosedWithinAPutBackStaysClosed(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -834,6 +835,7 @@ func TestAFileClosedWithinAPutBackStaysClosed(t *testing.T) {
 		pastHelp int
 	}{
 		"nothing changed":                  {"own\nrun\n", 0o644, 0},
+		"the run's part taken out":         {"own\n", 0o644, 0},
 		"a line added":                     {"own\nmine\nrun\n", 0o644, 0},
 		"where the put-back closes it too": {"own\nmine\nrun\n", 0o664, 12},
 	} {
