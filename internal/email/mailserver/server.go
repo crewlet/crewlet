@@ -25,6 +25,9 @@ type Options struct {
 	// Names answers the DNS questions of a proof, held to what [Names] says of names and of
 	// errors. Nil is [Names] itself.
 	Names mailproof.Resolver
+	// Folder is where the texts of emails lie on their way in, which has to be on a disk: the
+	// one of the engine's store. [Server.Keep] needs it.
+	Folder string
 	// Metrics counts the processes and the questions. Nil counts nothing.
 	Metrics *metrics.Recorder
 }
@@ -75,6 +78,7 @@ type Server struct {
 	places  chan struct{} // holds one for each email that is worked on
 	resting atomic.Int64  // the bytes of the ones whose proofs wait for the DNS
 	lines   lines
+	texts   texts
 
 	mu     sync.Mutex
 	closed bool
@@ -90,7 +94,8 @@ func New(o Options) *Server {
 		asked = names{o.Names}
 	}
 	return &Server{names: asked, metrics: o.Metrics, command: WorkerCommand, limits: limits,
-		places: make(chan struct{}, atOnce), calls: map[int]context.CancelCauseFunc{}}
+		places: make(chan struct{}, atOnce), calls: map[int]context.CancelCauseFunc{},
+		texts: texts{folder: o.Folder, most: mostTexts, each: textsOfNetwork, free: staysFree}}
 }
 
 // Close ends every process with what goes on in it, and refuses every later call. It returns
