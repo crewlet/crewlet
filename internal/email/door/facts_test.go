@@ -23,7 +23,7 @@ func TestADomainThatLooksLikeOursIsSeen(t *testing.T) {
 	for _, like := range []string{
 		"exarnple.com", "examp1e.com", "exampie.com", "exmaple.com", "examplle.com", "exampl.com", "exbmple.com", // signs
 		"example.net", "example.co.uk", "acme.net", // another ending
-		"example-billing.com", "examplebilling.com", "my-example.com", "ex-ample.com", "acme-help.com", // a part of a name
+		"example-billing.com", "examplebilling.com", "my-example.com", "ex-ample.com", "acme-help.com", "ac-me.com", // a part of a name
 		"example.com.customer.net", "acme.customer.net", // a name below another's
 		"xn--exmple-cua.com",     // with an accent on the a
 		"xn--exampl-8of.com",     // with a Cyrillic e

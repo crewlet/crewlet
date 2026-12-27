@@ -181,7 +181,8 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 	if o := files(m.Files); o != "" {
 		return d.refuse(ctx, a, verdict{Outcome: o})
 	}
-	if isAutomatic(m.Header, t.from) {
+	isSystem := a.Writer.Who == email.WhoSystem // which nobody lists but for its notices
+	if !isSystem && isAutomatic(m.Header, t.from) {
 		a.Kind, a.Subject, a.Writer.Name = email.KindAutomatic, "", "" // no check reads its words
 		return d.take(ctx, a, Automatic)
 	}
@@ -204,7 +205,7 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 	if room := standing.Room; room.May == email.MayNo && room.Limit == book.LimitShutOut {
 		return d.refuse(ctx, a, verdict{Outcome: ShutOut, until: room.Until})
 	}
-	if isBulk(m.Header) && !standing.Ours && a.Writer.Who != email.WhoSystem {
+	if !isSystem && !standing.Ours && isBulk(m.Header) {
 		return d.refuse(ctx, a, verdict{Outcome: Bulk})
 	}
 	if v := roomFor(standing); v.stands() {
@@ -339,9 +340,9 @@ func (d *Door) look(ctx context.Context, c email.Case) (word email.Word, looks [
 			word, looks = "", nil
 		}
 	}()
-	ctx, stop := context.WithTimeout(ctx, checkTime)
+	asking, stop := context.WithTimeout(ctx, checkTime)
 	defer stop()
-	word, looks, err := d.models.In(ctx, c)
+	word, looks, err := d.models.In(asking, c)
 	if err != nil {
 		d.failed(ctx, LaterWord, err)
 		return "", looks

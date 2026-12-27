@@ -101,7 +101,6 @@ func (t *Talk) connect(ctx context.Context, client netip.Addr) verdict {
 	if !httpx.Public(client) {
 		return verdict{Outcome: PrivateClient}
 	}
-	t.End() // a client is one connection, however often this is asked
 	t.client, t.network = client.Unmap(), networkOf(client)
 	if d.pace.Take(t.network.String(), "", 1) != nil {
 		return verdict{Outcome: NetworkBusy}

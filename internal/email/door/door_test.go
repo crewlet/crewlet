@@ -316,8 +316,28 @@ func TestNothingIsPassedOnForOthers(t *testing.T) {
 	w := newWorld(t)
 	w.mistaken = true
 	w.hears(brings(w.door(), letterTo("maya@customer.example")), LaterDirectory)
+	w.hears(brings(w.door(), letterTo("empty")), LaterDirectory) // nobody, and not said so
 	if w.times("keep") != 0 {
 		t.Error("the text for somebody else was taken")
+	}
+}
+
+// TestEachMessageHasItsOwnRecipients: a second one on a connection does not go to those of
+// the first, whether that was sent to its end or not.
+func TestEachMessageHasItsOwnRecipients(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	talk := w.door().Talk()
+	defer talk.End()
+	bringNothing(t, talk, letterTo("maya")) // and then thinks better of it
+	w.hears(bringNext(t.Context(), talk, letterTo("ben")), Accepted)
+	w.hears(bringNext(t.Context(), talk, letterTo("r1")), Automatic)
+	var got []email.Target
+	for _, a := range w.taken() {
+		got = append(got, a.To...)
+	}
+	if want := []email.Target{{Agent: "ben"}, {Returned: returned}}; !slices.Equal(got, want) {
+		t.Errorf("two messages went to %+v, want %+v", got, want)
 	}
 }
 
@@ -580,8 +600,8 @@ func TestAReturnAddressTakesOneMessageAlone(t *testing.T) {
 }
 
 // TestAnAnswerToOurOwnEmailIsNeverBulk: help desks mark what a person wrote as automatic,
-// and it may be the very price that the agent asked for. A listed system's notice is why it
-// was listed.
+// and it may be the very price that the agent asked for. A listed system is listed for its
+// notices, and some send them as a reply or without a return address.
 func TestAnAnswerToOurOwnEmailIsNeverBulk(t *testing.T) {
 	t.Parallel()
 	for what, wanted := range map[string]func(*world){
@@ -599,6 +619,12 @@ func TestAnAnswerToOurOwnEmailIsNeverBulk(t *testing.T) {
 			}
 		}
 	}
+	w := newWorld(t)
+	w.person = email.Party{Who: email.WhoSystem, Address: w.proof.Writer, Seat: "Bills"}
+	w.message.Header.AutoSubmitted = "auto-replied"
+	v := letterTo("maya")
+	v.from = ""
+	w.hears(brings(w.door(), v), Accepted)
 }
 
 // TestAWordThatIsKeptAsksNobody: an email whose word the book has goes straight to it, and

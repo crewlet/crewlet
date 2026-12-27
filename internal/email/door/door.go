@@ -80,7 +80,7 @@ type Options struct {
 	Broken func(error) bool
 
 	// Count is told what became of each connection, and of each message or recipient that
-	// had its answer.
+	// had its answer, by several talks at once.
 	Count func(Outcome)
 }
 

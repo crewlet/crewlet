@@ -159,6 +159,8 @@ func (w *world) Target(ctx context.Context, to mailtext.Address) (email.Target, 
 		return email.Target{Agent: "maya", Postmaster: true}, err
 	case "r1":
 		return email.Target{Returned: returned}, err
+	case "empty": // which a company never says, and an error of ours could
+		return email.Target{}, err
 	}
 	return email.Target{}, email.ErrNobody
 }
