@@ -23,8 +23,8 @@ func TestTheNextProcessWaitsLonger(t *testing.T) {
 	} {
 		p.until = at
 		p.ended(c.lived, at)
-		if waits := p.until.Sub(at); waits != c.waits {
-			t.Errorf("behind end %d, of one that lived for %s, the next waits for %s, want %s", n+1, c.lived, waits, c.waits)
+		if want := at.Add(c.waits); !p.until.Equal(want) {
+			t.Errorf("behind end %d, of one that lived for %s, the next may start at %s, want %s", n+1, c.lived, p.until, want)
 		}
 	}
 }

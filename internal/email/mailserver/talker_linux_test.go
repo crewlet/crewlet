@@ -68,8 +68,13 @@ func TestADeadTalkIsReplaced(t *testing.T) {
 		t.Error("it is the same process")
 	}
 	ends(one, cut)
-	began := time.Now()
 	s.talker.lives.Wait() // so that it is known to have ended
+	s.talker.mu.Lock()
+	if s.talker.pause.until.IsZero() {
+		t.Error("the next one may start at once")
+	}
+	s.talker.pause.until = time.Now().Add(time.Hour) // as though none of it had passed, however busy this machine is
+	s.talker.mu.Unlock()
 	d, over := speaks(t.Context(), t, s, here, &porter{})
 	if heard := d.hears(); heard+"\r\n" != notServed || !errors.Is(<-over, errPause) {
 		t.Errorf("behind the second end a mail server hears %q", heard)
@@ -78,10 +83,7 @@ func TestADeadTalkIsReplaced(t *testing.T) {
 		t.Errorf("there still are the processes %v", left)
 	}
 	s.talker.mu.Lock()
-	if until := s.talker.pause.until; until.Before(began) || until.After(time.Now().Add(firstPause)) {
-		t.Errorf("the next one may start at %s", until)
-	}
-	s.talker.pause.until = time.Now() // as though that had passed
+	s.talker.pause.until = time.Time{} // as though all of it had
 	s.talker.mu.Unlock()
 	d, over = begins()
 	d.says("QUIT")
@@ -305,11 +307,16 @@ func TestTheCertificateIsTheProcessesOwn(t *testing.T) {
 		return how.PeerCertificates[0], door.how
 	}
 	one, how := encrypted(anyKey())
-	if err := one.VerifyHostname(here); err != nil || !strings.HasPrefix(how, "TLS 1.3 ") {
-		t.Errorf("it is encrypted with %q, for another name: %v", how, err)
+	if !strings.HasPrefix(how, "TLS 1.3 ") {
+		t.Errorf("it is encrypted with %q", how)
 	}
-	if now := time.Now(); now.Before(one.NotBefore) || now.Add(24*time.Hour).After(one.NotAfter) {
-		t.Errorf("it is good from %s to %s", one.NotBefore, one.NotAfter)
+	itself := x509.NewCertPool()
+	itself.AddCert(one)
+	// Also for a clock that is behind, and for as long as a process may live.
+	for _, off := range []time.Duration{-23 * time.Hour, 0, 5 * 365 * 24 * time.Hour} {
+		if _, err := one.Verify(x509.VerifyOptions{DNSName: here, Roots: itself, CurrentTime: time.Now().Add(off)}); err != nil {
+			t.Errorf("whoever would check it %s from now hears %v", off, err)
+		}
 	}
 	old := anyKey()
 	old.MinVersion, old.MaxVersion, old.CipherSuites = tls.VersionTLS10, tls.VersionTLS10, []uint16{tls.TLS_RSA_WITH_AES_128_CBC_SHA}
