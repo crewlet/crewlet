@@ -139,7 +139,8 @@ func (c *Connection) Stored(read Lookup) func(ctx context.Context, agent, place 
 
 // stored is what [Connection.Stored] gives. An agent that left the company still has
 // what a program made for it, until that program has taken it away, and what the module
-// has to end.
+// has to end. A credential the vendor issues is stored nowhere: whoever reads it here has
+// it from its issuer, all of it under the one name.
 func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 	half, name, _ := strings.Cut(place, ".")
 	answers := c.answers
@@ -161,7 +162,10 @@ func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 	}
 	setting, _ := c.Module.Find(place)
 	if setting == nil || setting.Kind == module.SettingSecret && agent != "" {
-		v, ok := read(c.SecretName(name, agent))
+		v, ok := read(c.sealedAs(place, agent))
+		if i, _, part := c.Module.Issued(place); i != nil && ok {
+			v, ok = i.Part(v, part)
+		}
 		return v, ok && v != ""
 	}
 	return resolved(answers[name], read)

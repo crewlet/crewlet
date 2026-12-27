@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -75,7 +76,7 @@ type turnedVendor struct {
 	good func(w http.ResponseWriter, r *http.Request, issued int)
 	// where names r's endpoint, "" for one the vendor does not have.
 	where  func(r *http.Request) string
-	issued int
+	issued atomic.Int64 // a launch and the poll ask for several at once
 }
 
 func (v *turnedVendor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -85,8 +86,7 @@ func (v *turnedVendor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case v.at:
 		v.says.write(w)
 	default:
-		v.issued++
-		v.good(w, r, v.issued)
+		v.good(w, r, int(v.issued.Add(1)))
 	}
 }
 
@@ -163,14 +163,32 @@ func federationSays(code string) vendorSays {
 // has less life than a launch asks for, so each read asks the vendor again.
 type issuerAnswers struct {
 	bubble bool // its client waits between attempts, so a case runs on a bubble's clock
+
+	// holds is how long every read is served what was issued last, or the vendor's
+	// last no: a case lets it go by before it reads. For an issuer in a bubble alone.
+	holds time.Duration
+	// oneAtATime is an issuer whose reads wait for one another, so none overtakes.
+	oneAtATime bool
+
 	vendor func() *turnedVendor
 	engine func(t *testing.T, v http.Handler) (*Engine, *Company)
 	cases  []vendorCase
 }
 
+// run runs an issuer's test, in a bubble where its client waits. wait lets go by what
+// the issuer holds: outside a bubble there is nothing to wait for.
+func (a issuerAnswers) run(t *testing.T, test func(t *testing.T, wait func())) {
+	if !a.bubble {
+		test(t, func() {})
+		return
+	}
+	synctest.Test(t, func(t *testing.T) { test(t, func() { time.Sleep(a.holds) }) })
+}
+
 func answersOfEveryIssuer() map[integration.Kind]issuerAnswers {
 	in := func(d time.Duration) string { return time.Now().Add(d).UTC().Format(time.RFC3339) }
 	return map[integration.Kind]issuerAnswers{
+		deskName: deskAnswers(),
 		integration.KindGitHub: {
 			vendor: func() *turnedVendor {
 				return &turnedVendor{
@@ -313,7 +331,7 @@ func answersOfEveryIssuer() map[integration.Kind]issuerAnswers {
 func TestOnlyAVendorsClearNoTakesACredentialAway(t *testing.T) {
 	t.Parallel()
 	answers := answersOfEveryIssuer()
-	for _, issuer := range (&Engine{}).seatIssuers() {
+	for _, issuer := range (&Engine{}).seatIssuers(nil) {
 		if _, ok := answers[issuer.kind()]; !ok {
 			t.Errorf("%s issues credentials and no case here says what its vendor's no is", issuer.kind())
 		}
@@ -322,12 +340,12 @@ func TestOnlyAVendorsClearNoTakesACredentialAway(t *testing.T) {
 		a := answers[kind]
 		t.Run(string(kind), func(t *testing.T) {
 			t.Parallel()
-			run := func(t *testing.T) {
+			a.run(t, func(t *testing.T, wait func()) {
 				v := a.vendor()
 				e, c := a.engine(t, v)
 				seat := c.Org.AgentSeatByHandle("builder")
 				var variable string
-				for _, issuer := range e.seatIssuers() {
+				for _, issuer := range e.seatIssuers(c) {
 					if issuer.kind() == kind {
 						variable = issuer.variable(c, "builder")
 					}
@@ -337,11 +355,13 @@ func TestOnlyAVendorsClearNoTakesACredentialAway(t *testing.T) {
 				for _, tc := range a.cases {
 					name := tc.at + ": " + tc.name
 					v.at = ""
+					wait()
 					first := givenNow(t, e, c, seat, agent)
 					if first.Renew == nil || first.Env["HELD"] == "" {
 						t.Fatalf("%s: the premise: the box is given a credential it can read again, not %v", name, first.Env)
 					}
 					v.at, v.says = tc.at, tc.says
+					wait()
 					want := first.Env["HELD"]
 					if tc.no {
 						want = ""
@@ -358,17 +378,14 @@ func TestOnlyAVendorsClearNoTakesACredentialAway(t *testing.T) {
 					}
 				}
 				v.at = ""
+				wait()
 				first := givenNow(t, e, c, seat, agent)
 				e.environ = config.MapSource{}
+				wait()
 				if got, want := first.Renew(t.Context()).Env["HELD"], first.Env["HELD"]; got != want || want == "" {
 					t.Errorf("with the connection's own secret not read, the job is given %q, want %q", got, want)
 				}
-			}
-			if a.bubble {
-				synctest.Test(t, run)
-				return
-			}
-			run(t)
+			})
 		})
 	}
 }
@@ -378,7 +395,7 @@ func TestOnlyAVendorsClearNoTakesACredentialAway(t *testing.T) {
 func issuedTo(t *testing.T, e *Engine, c *Company, kind integration.Kind) (seat *org.Role, variable string) {
 	t.Helper()
 	seat = c.Org.AgentSeatByHandle("builder")
-	for _, issuer := range e.seatIssuers() {
+	for _, issuer := range e.seatIssuers(c) {
 		if issuer.kind() == kind {
 			variable = issuer.variable(c, "builder")
 		}
@@ -389,6 +406,18 @@ func issuedTo(t *testing.T, e *Engine, c *Company, kind integration.Kind) (seat 
 }
 
 const stepsFile = ".tool/token"
+
+// filesWith is each of files that holds what is issued as variable.
+func filesWith(files []issuedFile, variable string) []string {
+	var out []string
+	for _, f := range files {
+		if slices.Contains(f.names, variable) {
+			out = append(out, f.paths...)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
 
 // A CREDENTIAL ITS VENDOR TOOK AWAY IS IN NO FILE OF THE JOB THAT STARTS THEN, NOR PUT
 // BACK BY THE JOB'S POLL, which asks for less life than the token issued before has
@@ -404,12 +433,12 @@ func TestThePollPutsNoWithdrawnCredentialBack(t *testing.T) {
 		a := answers[kind]
 		t.Run(string(kind), func(t *testing.T) {
 			t.Parallel()
-			run := func(t *testing.T) {
+			a.run(t, func(t *testing.T, wait func()) {
 				v := a.vendor()
 				e, c := a.engine(t, v)
 				seat, variable := issuedTo(t, e, c, kind)
 				agent := launchable(t, c, seat)
-				files := e.issuedFiles(c, seat, boxSetup(nil, seat.Sandbox))[variable]
+				files := filesWith(e.issuedFiles(c, seat, boxSetup(nil, seat.Sandbox)), variable)
 				if len(files) < 2 || !slices.Contains(files, stepsFile) {
 					t.Fatalf("the premise: the credential has a file of its integration's and a step's, not %q", files)
 				}
@@ -420,12 +449,14 @@ func TestThePollPutsNoWithdrawnCredentialBack(t *testing.T) {
 				for _, tc := range a.cases {
 					name := tc.at + ": " + tc.name
 					v.at = ""
+					wait()
 					first := givenNow(t, e, c, seat, agent)
 					token := first.Env["HELD"]
 					if first.Renew == nil || token == "" {
 						t.Fatalf("%s: the premise: the box is given a credential, not %v", name, first.Env)
 					}
 					v.at, v.says = tc.at, tc.says
+					wait()
 					given := first.Renew(t.Context())
 					box, want := sandbox.NewFakeSandbox("box-1"), token
 					if tc.no {
@@ -447,12 +478,7 @@ func TestThePollPutsNoWithdrawnCredentialBack(t *testing.T) {
 						}
 					}
 				}
-			}
-			if a.bubble {
-				synctest.Test(t, run)
-				return
-			}
-			run(t)
+			})
 		})
 	}
 }
@@ -495,9 +521,12 @@ func TestATokenOvertakenByANoIsHandedToNobody(t *testing.T) {
 		integration.KindGoogleCloud: "account"}
 	for _, kind := range slices.Sorted(maps.Keys(answers)) {
 		a := answers[kind]
+		if a.oneAtATime {
+			continue
+		}
 		t.Run(string(kind), func(t *testing.T) {
 			t.Parallel()
-			run := func(t *testing.T) {
+			a.run(t, func(t *testing.T, _ func()) {
 				v := &overtakenVendor{turnedVendor: a.vendor(), asked: make(chan struct{}), said: make(chan struct{})}
 				i := slices.IndexFunc(a.cases, func(tc vendorCase) bool { return tc.no && tc.at == last[kind] })
 				v.at, v.says = a.cases[i].at, a.cases[i].says
@@ -521,12 +550,7 @@ func TestATokenOvertakenByANoIsHandedToNobody(t *testing.T) {
 				if got := read(refreshTokenLife); got != "" {
 					t.Errorf("a later reader is handed %q, issued before the no", got)
 				}
-			}
-			if a.bubble {
-				synctest.Test(t, run)
-				return
-			}
-			run(t)
+			})
 		})
 	}
 }
@@ -543,7 +567,7 @@ func TestASwitchedOffIntegrationKeepsNoTokensFile(t *testing.T) {
 	e, c := a.engine(t, v)
 	seat, variable := issuedTo(t, e, c, integration.KindGitHub)
 	agent := launchable(t, c, seat)
-	files := e.issuedFiles(c, seat, boxSetup(nil, seat.Sandbox))[variable]
+	files := filesWith(e.issuedFiles(c, seat, boxSetup(nil, seat.Sandbox)), variable)
 	if given := givenNow(t, e, c, seat, agent); len(given.IssuedFiles) != len(files) || !given.IssuedFiles[stepsFile] {
 		t.Fatalf("the premise: the box may keep the token in %q, not %v", files, given.IssuedFiles)
 	}

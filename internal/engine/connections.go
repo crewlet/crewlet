@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"sync"
 	"time"
@@ -41,6 +42,9 @@ type connections struct {
 	// code is each connection whose module is one of the company's code hosts here
 	// ([Engine.wireModuleCode]).
 	code map[string]bool
+
+	// http is how their vendors are reached, nil in production ([call.Options.HTTP]).
+	http *http.Client
 }
 
 type sender struct {
@@ -95,7 +99,8 @@ func (e *Engine) moduleSender(c *connection.Connection) (sender, error) {
 		}
 		return now.Stored(e.LookupSecret)(ctx, agent, place)
 	}
-	caller, err := call.New(call.Options{Definition: c.Module, Connection: c.Name, Stored: stored})
+	caller, err := call.New(call.Options{Definition: c.Module, Connection: c.Name, Stored: stored,
+		NotYet: e.notYetAt(c.Name, c.Module), HTTP: e.connections.http})
 	if err != nil {
 		return sender{}, fmt.Errorf("engine: %s: %w", c.Name, err)
 	}
@@ -197,7 +202,8 @@ func (e *Engine) readsOf(name string, company *config.Company) (connection.Reads
 	}
 	stored := c.Stored(e.LookupSecret)
 	out := connection.Reads{Connection: c.Name, Read: e.LookupSecret}
-	if out.Sender, err = call.New(call.Options{Definition: c.Module, Connection: c.Name, Stored: stored}); err != nil {
+	if out.Sender, err = call.New(call.Options{Definition: c.Module, Connection: c.Name, Stored: stored,
+		HTTP: e.connections.http}); err != nil {
 		return connection.Reads{}, err
 	}
 	if c.Module.Program != nil {

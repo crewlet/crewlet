@@ -100,7 +100,8 @@ func (f form) unanswered() []*module.Setting {
 }
 
 // keptReads is every value the engine keeps for f under a name of its own
-// making, at the connection it is kept for.
+// making, at the connection it is kept for. One that is issued is kept nowhere,
+// so nobody has to be told not to clear it out.
 func (f form) keptReads() []Reference {
 	var out []Reference
 	add := func(value string) {
@@ -120,14 +121,21 @@ func (f form) keptReads() []Reference {
 }
 
 // agentReads is what the engine keeps for the agent of this handle at the
-// connected modules, whether it is on there or not: the name each value is
-// under, and the connection it is of.
+// connected modules, or has issued, whether it is on there or not: the name each
+// value is under, and the connection it is of.
 func (c *Company) agentReads(handle string) map[string]string {
 	out := map[string]string{}
 	for _, name := range c.Connections() {
-		if d, ok := c.Connected(name); ok && d.Agent != nil {
-			for _, read := range (form{Party: &d.Agent.Party, space: c.space(name), agent: handle}).keptReads() {
-				out[read.Name] = name
+		d, ok := c.Connected(name)
+		if !ok || d.Agent == nil {
+			continue
+		}
+		for _, read := range (form{Party: &d.Agent.Party, space: c.space(name), agent: handle}).keptReads() {
+			out[read.Name] = name
+		}
+		for _, k := range d.Agent.Keeps {
+			if k.Issued != nil {
+				out[c.space(name).SecretName(k.Name, handle)] = name
 			}
 			if d.Revokes() {
 				out[c.retired(name, handle)] = name

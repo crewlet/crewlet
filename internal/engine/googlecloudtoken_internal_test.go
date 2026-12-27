@@ -208,7 +208,7 @@ func TestGoogleCloudTellsItsDelayFromItsRefusal(t *testing.T) {
 	g.refuse(http.StatusForbidden)
 	c := googleCloudCompany(t)
 	e := googleCloudEngine(t, c, g, time.Now())
-	issuer := e.seatIssuers()[0]
+	issuer := e.seatIssuers(nil)[0]
 	if issue := issuer.issuing(c, c.Org.AgentSeatByHandle("idle"), e.resolver()); issue != nil {
 		t.Error("an off seat is issued a token")
 	}
@@ -229,7 +229,7 @@ func TestGoogleCloudTellsItsDelayFromItsRefusal(t *testing.T) {
 	}
 
 	e = googleCloudEngine(t, c, g, time.Now().Add(-googlecloud.GrantSettle-time.Minute))
-	issuer = e.seatIssuers()[0]
+	issuer = e.seatIssuers(nil)[0]
 	_, err := issuer.issuing(c, c.Org.AgentSeatByHandle("builder"), e.resolver())(t.Context(), toolTokenLife)
 	said, passes := issuer.refusal(err)
 	if passes || !strings.Contains(said, "PERMISSION_DENIED") || !strings.Contains(said, "Agents tab") {
@@ -239,7 +239,7 @@ func TestGoogleCloudTellsItsDelayFromItsRefusal(t *testing.T) {
 
 	g.refuse(http.StatusServiceUnavailable)
 	e = googleCloudEngine(t, c, g, time.Now().Add(-time.Hour))
-	issuer = e.seatIssuers()[0]
+	issuer = e.seatIssuers(nil)[0]
 	_, err = issuer.issuing(c, c.Org.AgentSeatByHandle("builder"), e.resolver())(t.Context(), toolTokenLife)
 	if said, passes := issuer.refusal(err); said == "" || !passes {
 		t.Fatalf("Google not answering is told %q (passes %v), want a wait with its reason", said, passes)
@@ -267,7 +267,7 @@ func TestOneGoogleCloudMintServesEveryReader(t *testing.T) {
 func TestTheBuildIssuesGoogleCloudsToken(t *testing.T) {
 	t.Parallel()
 	e := &Engine{}
-	for _, issuer := range e.seatIssuers() {
+	for _, issuer := range e.seatIssuers(nil) {
 		if g, ok := issuer.(googleCloudSeatIssuer); ok {
 			if g.engine != e || g.tokens != &e.googleIssuer || g.http != nil {
 				t.Errorf("the build's Google Cloud issuer is %+v, want the engine's own cache over Google", g)

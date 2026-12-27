@@ -101,7 +101,7 @@ func (e *Engine) mintedFor(c *Company, handle string) map[string]integration.Kin
 	// (a person installing the agent's GitHub App), so a value naming one is
 	// told as waiting, never as a secret the operator forgot (package doc,
 	// "Seat credentials issued at use").
-	for _, issuer := range e.seatIssuers() {
+	for _, issuer := range e.seatIssuers(c) {
 		if name := issuer.variable(c, handle); name != "" {
 			if out == nil {
 				out = map[string]integration.Kind{}
