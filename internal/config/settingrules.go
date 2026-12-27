@@ -117,9 +117,9 @@ var procedureSettings = map[string][]string{
 	"docs/guides/retention.md#changing-a-logs-ceiling": {
 		"stream.access_log_max_bytes", "stream.advisor_log_max_bytes", "stream.artifact_data_log_max_bytes",
 		"stream.artifacts_log_max_bytes", "stream.assistant_log_max_bytes", "stream.atlas_log_max_bytes",
-		"stream.chat_log_max_bytes", "stream.code_log_max_bytes", "stream.executor_log_max_bytes",
-		"stream.iam_log_max_bytes", "stream.pages_log_max_bytes", "stream.tracker_log_max_bytes",
-		"stream.usage_log_max_bytes"},
+		"stream.chat_log_max_bytes", "stream.code_log_max_bytes", "stream.email_log_max_bytes",
+		"stream.executor_log_max_bytes", "stream.iam_log_max_bytes", "stream.pages_log_max_bytes",
+		"stream.tracker_log_max_bytes", "stream.usage_log_max_bytes"},
 }
 
 // settingRules is every rule, by the setting or the block it is for.

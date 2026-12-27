@@ -180,7 +180,7 @@ func Expiry(at, now time.Time) []Detail {
 // VerifyBudget bounds one check, end to end.
 //
 // TEN SECONDS, the same order as the vendor clients' own per-request
-// timeouts (Datadog, GitHub, GitLab, Jira and Slack each take ten), because
+// timeouts (GitHub, GitLab, Jira and Slack each take ten), because
 // a check is one such request and occasionally two (Slack's auth.test is
 // followed by bots.info, GitLab's /user by the token's own description). A
 // person is waiting on a button, so a vendor slower than this is reported as
@@ -209,11 +209,6 @@ type Check struct {
 	// host rule names (Isolated Cloud), from it. Every client this engine
 	// builds for those products is handed the same declaration.
 	Declared atlassianhost.Deployment
-
-	// Zones is the Cloudflare zone list the company declared
-	// (`integrations.cloudflare.provisioning.zones`), carried for the one
-	// probe that reads it: a document field with no form field of its own.
-	Zones []string
 
 	// Regions is the AWS Region list the company declared
 	// (`integrations.aws.provisioning.regions`), carried for the one probe
@@ -245,7 +240,7 @@ func (c Check) Secret() string {
 type Probe func(ctx context.Context, check Check) (Verdict, error)
 
 // ErrUnusableInput marks a check the request cannot be made from: a
-// companion value is missing (Datadog checks its two keys together), or an
+// companion value is missing (a vendor that checks two keys together), or an
 // address is not one the vendor serves. The caller answers it as the
 // request's fault, with the error's sentence.
 var ErrUnusableInput = errors.New("setup: the check cannot be made from what was given")
@@ -328,7 +323,7 @@ func verdict(outcome VerifyOutcome, summary string, details []Detail) Verdict {
 // Failure is how a vendor call ended without an answer to act on, as the
 // vendor package can describe it.
 type Failure struct {
-	// App is the vendor's name as a person reads it: "Datadog".
+	// App is the vendor's name as a person reads it: "GitLab".
 	App string
 	// Err is what the client returned.
 	Err error

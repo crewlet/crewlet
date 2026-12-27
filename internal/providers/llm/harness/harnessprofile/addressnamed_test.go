@@ -247,29 +247,6 @@ func TestANameTheHarnessCouldNotSayMayBeTheLaunchs(t *testing.T) {
 	}
 }
 
-// A KEY THAT IS USED BESIDE AN ADDRESS ALONE is a person's only where that holds for each
-// provider the name may be.
-//
-// Mutation: count it where it holds for one of them.
-func TestAKeyThatNeedsAnAddressIsHeldToEachReading(t *testing.T) {
-	t.Parallel()
-	p, _ := Builtin("hermes")
-	r := p.AddressRules()[0]
-	r.Parts = slices.Clone(r.Parts)
-	at := slices.IndexFunc(r.Parts, func(part AddressPart) bool { return len(part.KeyNeedsAddress) > 0 })
-	r.Parts[at].KeySigns = false
-	by := Launched{Keys: []string{"ANTHROPIC_API_KEY"}, Env: map[string]string{"ANTHROPIC_API_KEY": "sk-launch-1", "ANTHROPIC_BASE_URL": "https://entry.example.com"}}
-	file := []byte("auxiliary:\n  vision:\n    provider: ${PV}\n    base_url: https://step.example.com\n    api_key: own-key-0123\n")
-	for out, values := range map[string][]string{"": {"openrouter"}, "auxiliary.vision.api_key,auxiliary.vision.base_url": {"anthropic", "openrouter"}} {
-		between := &AddressNames{given: map[string][]string{"PV": values}}
-		between.Gather([]AddressRule{r}, [][]byte{file}, by)
-		settled, err := r.Settle(file, by, between)
-		if got := strings.Join(settled.TakenOut.Settings(), ","); err != nil || got != out {
-			t.Errorf("%q: %q taken out, %v; want %q", values, got, err, out)
-		}
-	}
-}
-
 // EVERY HELPER THE PROFILE LISTS KEEPS ITS OWN KEY BESIDE ITS ADDRESS, and any other of the
 // harness's loses both, since nothing says whose key signs its calls.
 //

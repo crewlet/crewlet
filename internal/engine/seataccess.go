@@ -12,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/connection"
@@ -194,16 +193,6 @@ func (e *Engine) syncSeatAccess(
 		Disconnect: in.disconnect,
 		OnDrift:    e.publishDriftRestored,
 		Fleet:      e.FleetTime(),
-		// THE MIGRATION'S GATE: until the document marks the integration
-		// migrated, its seats say nothing per seat and, read as off, would
-		// have every account turned off. A disconnect is not gated: it acts
-		// only on accounts the ledger records. An unconnected integration is
-		// not configured (the session's open says so) and waits on nothing.
-		Unmigrated:       !in.disconnect && company.Config.SeatAccessPending(string(kind)),
-		UnmigratedReason: e.seatAccessPendingReason(kind),
-		// THE SHARED CREDENTIAL'S TEST, read off the sealed store the
-		// integration's finding reads ([Engine.SharedCredentialFindings]).
-		Written: writtenBy(fleetsecrets.New(e.backends.Fleet, e.Cipher())),
 	})
 	if in.sink != nil {
 		// FLUSHED WHATEVER THE SYNC CONCLUDED: what it recorded is durable,
@@ -234,7 +223,7 @@ func (e *Engine) withSeatAccess(
 
 // withSeatAccessReads is [Engine.withSeatAccess] for a company half that
 // hands its session what it already read at the vendor, so a pass reads a
-// listing once (Cloudflare's zones and permission groups).
+// listing once (Google Cloud's projects and roles).
 func (e *Engine) withSeatAccessReads(
 	ctx context.Context, kind integration.Kind, in setup.PassInput,
 	company func(context.Context, setup.PassInput) ([]integration.Finding, seataccess.PassReads, error),
@@ -248,13 +237,6 @@ func (e *Engine) withSeatAccessReads(
 	if err != nil {
 		return nil, err
 	}
-	// A CONNECTION STILL WAITING ON ITS SETUP has no agents' accounts to move
-	// onto per-seat access yet: its own finding names the person's next step,
-	// and its seats wait on it rather than reporting a migration.
-	if c := e.Company(); c != nil && c.Config.SeatAccessPending(string(kind)) &&
-		slices.ContainsFunc(findings, integration.Finding.AwaitsSetup) {
-		return findings, nil
-	}
 	report, err := e.syncSeatAccess(ctx, kind, seatSync{
 		sink: in.Sink, by: in.By, operator: in.Operator, webhookBase: in.WebhookBase, reads: reads,
 	})
@@ -264,28 +246,19 @@ func (e *Engine) withSeatAccessReads(
 	case err != nil:
 		return nil, fmt.Errorf("engine: %s access sync: %w", kind, err)
 	}
-	// AND THE COMPANY CREDENTIALS A SEAT ONCE SHARED (D12), until each is
-	// replaced: the finding the integration's Agents tab draws.
-	shared, err := e.SharedCredentialFindings(ctx, kind, report.Records)
-	if err != nil {
-		return nil, fmt.Errorf("engine: %s shared credentials: %w", kind, err)
-	}
-	findings = append(findings, report.Findings...)
-	return append(findings, shared...), nil
+	return append(findings, report.Findings...), nil
 }
 
 // externalSeatAccess is a sync's answer for an integration whose agents'
 // credentials are handed in from outside Crewlet: not configured where the
-// company does not connect it, its unfinished migration where pending (the
-// binding waits on it too), nothing where no agent is on there, and otherwise
-// the one advisory that its agents' accounts are managed outside Crewlet.
+// company does not connect it, nothing where no agent is on there, and
+// otherwise the one advisory that its agents' accounts are managed outside
+// Crewlet.
 func (e *Engine) externalSeatAccess(c *config.Company, kind integration.Kind) (seataccess.SyncReport, error) {
 	var said []integration.Finding
 	switch {
 	case !c.SeatAccessConnected(string(kind)):
 		return seataccess.SyncReport{}, integration.ErrNotConfigured
-	case c.SeatAccessPending(string(kind)):
-		said = append(said, seataccess.UnmigratedFinding(kind, e.seatAccessPendingReason(kind)))
 	case slices.ContainsFunc(seataccess.SeatsOf(c), func(s seataccess.Seat) bool { return s.OnAt(kind) }):
 		said = append(said, seataccess.ExternalFinding(kind))
 	}
@@ -476,12 +449,11 @@ func (e *Engine) seatAccessPlan(c *Company, kind integration.Kind) (*provision.P
 	cat := vendor.Catalog()
 	plan := &provision.Plan{}
 	// NOTHING IS ON ITS WAY where the sync seals nothing: credentials handed
-	// in from outside (D4b), an integration not migrated onto per-seat access,
-	// or every lane's credential issued at use ([seatIssuer.variable]). A
-	// seat's child naming a sealed name there waits on no pass and is
-	// reported as the missing secret it is.
+	// in from outside (D4b), or every lane's credential issued at use
+	// ([seatIssuer.variable]). A seat's child naming a sealed name there waits
+	// on no pass and is reported as the missing secret it is.
 	if c.Config.SeatCredentialMode(string(kind), e.companyManaged) != config.SeatCredentialEngine ||
-		!c.Config.SeatAccessMigratedFor(string(kind)) || len(cat.Credentials) == 0 {
+		len(cat.Credentials) == 0 {
 		return plan, nil
 	}
 	for _, seat := range seataccess.SeatsOf(c.Config) {

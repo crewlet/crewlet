@@ -54,7 +54,7 @@ const COMMIT = {
     principal: {
       kind: "agent",
       seat: "frontend",
-      run: { turn_id: "t-1", work_backend: "worklet", work_key: "ENG-399", run_id: "exec-7f3a21" },
+      run: { turn_id: "t-1", work_backend: "native", work_key: "ENG-399", run_id: "exec-7f3a21" },
     },
     via: "engine",
   },

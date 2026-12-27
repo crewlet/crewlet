@@ -2,7 +2,6 @@ package mailproof
 
 import (
 	"context"
-	"errors"
 	"net/url"
 	"slices"
 	"strings"
@@ -22,8 +21,9 @@ type record struct {
 	below  Policy // for the names below it, those that do not exist (np) too
 
 	strictSPF, strictDKIM bool
-	// void is whether it asks for nothing that there is. Such a record says where a
-	// domain ends, and nothing about its mail.
+	// void is whether the record applies to no mail: it has a policy that does not exist,
+	// and names no place for reports (section 4.10.1). It counts all the same where the
+	// owner of a name is looked for.
 	void bool
 }
 
@@ -109,7 +109,7 @@ func related(domain, writer string) Answer {
 	switch {
 	case domain == writer:
 		return Yes
-	case domain == "" || registered(domain) != registered(writer):
+	case registered(domain) != registered(writer):
 		return No
 	}
 	return Unknown
@@ -176,7 +176,7 @@ func registered(domain string) string {
 // section 4.10).
 func (q *questions) record(ctx context.Context, domain string) (record, bool, error) {
 	texts, err := q.LookupTXT(ctx, "_dmarc."+domain)
-	if errors.Is(err, errSilent) {
+	if err != nil {
 		return record{}, false, err
 	}
 	texts = slices.DeleteFunc(slices.Clone(texts), func(text string) bool { return !isRecord(text) })
@@ -189,7 +189,7 @@ func (q *questions) record(ctx context.Context, domain string) (record, bool, er
 	tags, _ := readTags(strings.ToLower(rest))
 	r := record{domain: domain, psd: tags["psd"], policy: PolicyNone, below: PolicyNone,
 		strictSPF: tags["aspf"] == "s", strictDKIM: tags["adkim"] == "s"}
-	if !asks(tags) {
+	if !sound(tags) {
 		r.void = !reports(tags["rua"])
 		return r, true, nil
 	}
@@ -204,9 +204,10 @@ func (q *questions) record(ctx context.Context, domain string) (record, bool, er
 	return r, true, nil
 }
 
-// asks is whether a record asks for policies that there are. If it does not, it asks for
-// none, and only where it wants reports (RFC 9989 section 4.10.1).
-func asks(tags map[string]string) bool {
+// sound is whether p, and sp and np where they stand, are policies that exist. If one does
+// not, the record counts as p=none where it names a place for reports, and else not at all
+// (RFC 9989 section 4.10.1).
+func sound(tags map[string]string) bool {
 	for _, name := range []string{"sp", "np"} {
 		if p, ok := tags[name]; ok && !Policy(p).Valid() {
 			return false

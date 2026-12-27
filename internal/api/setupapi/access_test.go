@@ -1,12 +1,9 @@
 package setupapi_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
-	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -23,9 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/seataccess"
-	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -55,10 +50,6 @@ type fakeAccess struct {
 	answerErr       error
 	syncs           []setupapi.AccessSync
 	plans           []seataccess.Draft
-	// handInErr is what HandIn answers; handIns are the seats it was asked
-	// about, with what was pasted.
-	handInErr error
-	handIns   []string
 	// identityOffered is the lanes whose vendor offers a seat its own
 	// identity; identities every identity ask, and identityErr what each
 	// answers.
@@ -190,19 +181,6 @@ func (f *fakeAccess) InstallLink(_ context.Context, _ setupapi.AccessQuery,
 	return "https://slack.com/oauth/v2/authorize?state=fake-" + handle, nil
 }
 
-func (f *fakeAccess) HandIn(_ context.Context, _ setupapi.AccessQuery, handle string,
-	lane seataccess.Lane, value string, _ iam.Actor) (seataccess.HandedIn, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.handIns = append(f.handIns, handle+"/"+string(lane)+"="+value)
-	if f.handInErr != nil {
-		return seataccess.HandedIn{}, f.handInErr
-	}
-	return seataccess.HandedIn{Verdict: setup.Works("Works. The token is sealed for this agent.",
-		setup.Fact{Label: "Account", Value: "crewlet-acme-" + handle}),
-		Account: "crewlet-acme-" + handle, AccountID: "account-1", Label: value[:min(8, len(value))] + "…"}, nil
-}
-
 func (f *fakeAccess) lastSync(t *testing.T) setupapi.AccessSync {
 	t.Helper()
 	f.mu.Lock()
@@ -213,37 +191,42 @@ func (f *fakeAccess) lastSync(t *testing.T) setupapi.AccessSync {
 	return f.syncs[len(f.syncs)-1]
 }
 
-// datadogCompany is a company with Datadog's block and two agents on it in the
-// seat blocks' own terms: the SRE lead on, at the Standard Role, and the CTO
-// off.
-const datadogCompany = `{
+// robots is a module that makes each agent an account at a level, so its Agents
+// tab offers all a tab can.
+const (
+	robots     = seataccess.Lane("robots")
+	robotsKind = integration.Kind("robots")
+)
+
+// robotsCompany is a company with the robots connected and two agents: the SRE
+// lead on at Build and the CTO off, beside the person who owns it.
+var robotsCompany = `{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "integrations": {"datadog": {"enabled": true, "route_to": "sre-lead",
-    "webhook_token": "${DATADOG_WEBHOOK_TOKEN}", "provisioning": {"site": "datadoghq.com",
-    "api_key": "${DATADOG_API_KEY}", "app_key": "${DATADOG_APP_KEY}"}}},
+  "modules": {"robots": {"source": "ghcr.io/acme/crewlet-robots", "version": "1.0.0", "digest": "` + robotsDigest + `"}},
+  "integrations": {"robots": {"settings": {"key": "${MODULE_ROBOTS__KEY}"}}},
   "roles": [
     {"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu",
-     "integrations": {"datadog": {"enabled": true, "role": "role-std"}}},
+     "integrations": {"robots": {"enabled": true, "level": "build"}}},
     {"name": "CTO", "handle": "cto", "llm": "zulu",
-     "integrations": {"datadog": {"enabled": false}}},
+     "integrations": {"robots": {"enabled": false}}},
     {"name": "Owner", "handle": "owner", "kind": "human"}
   ]
 }`
 
-// datadogOptions are Datadog's roles as the organization lists them.
-var datadogOptions = []seataccess.Options{{Lane: seataccess.LaneDatadog, Live: true,
+// robotsOptions are the levels it offers, as its definition lists them.
+var robotsOptions = []seataccess.Options{{Lane: robots, Live: true,
 	Levels: []seataccess.Level{
-		{ID: "role-ro", Name: "Datadog Read Only Role"},
-		{ID: "role-std", Name: "Datadog Standard Role"},
-		{ID: "role-admin", Name: "Datadog Admin Role", Administers: true},
+		{ID: "view", Name: "View"},
+		{ID: "build", Name: "Build"},
+		{ID: "admin", Name: "Admin", Administers: true},
 	}}}
 
 func newAccessSurface(t *testing.T) *surface {
 	t.Helper()
 	s := newSurface(t)
-	s.access.options = datadogOptions
-	s.seedDocument(t, datadogCompany)
+	s.access.options = robotsOptions
+	s.seedDocument(t, robotsCompany)
 	return s
 }
 
@@ -255,7 +238,7 @@ func newAccessSurface(t *testing.T) *surface {
 func TestTheAgentsTabReadsAtTheFleetsRevision(t *testing.T) {
 	t.Parallel()
 	s := newAccessSurface(t)
-	res := s.do(t, http.MethodGet, "/setup/integrations/datadog/access", "", nil)
+	res := s.do(t, http.MethodGet, "/setup/integrations/robots/access", "", nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("GET = %d: %s", res.Code, res.Body)
 	}
@@ -285,7 +268,7 @@ func TestTheAgentsTabReadsAtTheFleetsRevision(t *testing.T) {
 
 // A SAVE IS ONE REVISION OF THE SEATS IT CHANGES, THEN A SYNC.
 //
-// Turning the CTO on at the Read Only Role writes one revision held to the one
+// Turning the CTO on at the View level writes one revision held to the one
 // the tab was read at, in the seat block's own keys, attributed to the caller
 // with a history line naming what changed, and starts the sync on that
 // revision. A save on a revision the fleet has left is refused and writes
@@ -294,8 +277,8 @@ func TestASaveIsOneRevisionThenASync(t *testing.T) {
 	t.Parallel()
 	s := newAccessSurface(t)
 	base := s.active(t).ID
-	body := `{"seats": {"cto": {"datadog": {"enabled": true, "level": "role-ro"}}}}`
-	res := s.do(t, http.MethodPut, "/setup/integrations/datadog/access", body,
+	body := `{"seats": {"cto": {"robots": {"enabled": true, "level": "view"}}}}`
+	res := s.do(t, http.MethodPut, "/setup/integrations/robots/access", body,
 		map[string]string{"If-Match": `"` + base + `"`})
 	if res.Code != http.StatusOK {
 		t.Fatalf("PUT = %d: %s", res.Code, res.Body)
@@ -304,7 +287,7 @@ func TestASaveIsOneRevisionThenASync(t *testing.T) {
 	if after.ID == base || after.ParentID != base {
 		t.Fatalf("the save did not land one revision on %s: %+v", base, after)
 	}
-	if !strings.Contains(after.Summary, "turn on CTO on datadog") {
+	if !strings.Contains(after.Summary, "turn on CTO on robots") {
 		t.Errorf("history line %q does not say what changed", after.Summary)
 	}
 	company := s.activeCompany(t)
@@ -312,20 +295,20 @@ func TestASaveIsOneRevisionThenASync(t *testing.T) {
 		if r.Seat().Handle() != "cto" {
 			continue
 		}
-		got := desiredOf(r, seataccess.LaneDatadog)
-		if !got.Enabled || got.Level != "role-ro" {
-			t.Errorf("the CTO's Datadog block = %+v, want on at role-ro", got)
+		got := desiredOf(r, robots)
+		if !got.Enabled || got.Level != "view" {
+			t.Errorf("the CTO's block = %+v, want on at view", got)
 		}
 	}
 	sync := s.access.lastSync(t)
-	if sync.Kind != integration.KindDatadog || sync.Revision != after.ID || len(sync.Asks) != 0 {
-		t.Errorf("sync = %+v, want datadog on the saved revision, asking nothing", sync)
+	if sync.Kind != robotsKind || sync.Revision != after.ID || len(sync.Asks) != 0 {
+		t.Errorf("sync = %+v, want the robots on the saved revision, asking nothing", sync)
 	}
 
 	// A HEADER IS A PRECONDITION: the revision its If-Match named is gone,
 	// so the save is refused 412 and writes nothing.
-	stale := s.do(t, http.MethodPut, "/setup/integrations/datadog/access",
-		`{"seats": {"cto": {"datadog": {"enabled": true, "level": "role-std"}}}}`,
+	stale := s.do(t, http.MethodPut, "/setup/integrations/robots/access",
+		`{"seats": {"cto": {"robots": {"enabled": true, "level": "build"}}}}`,
 		map[string]string{"If-Match": `"` + base + `"`})
 	if stale.Code != http.StatusPreconditionFailed ||
 		decode(t, stale)["error"] != string(httpjson.CodeRevisionAdvanced) {
@@ -333,8 +316,8 @@ func TestASaveIsOneRevisionThenASync(t *testing.T) {
 	}
 	// A BODY'S REVISION IS THE DOMAIN'S BASE: the same stale revision named
 	// in the body is the domain's 409.
-	body409 := s.do(t, http.MethodPut, "/setup/integrations/datadog/access",
-		`{"revision": "`+base+`", "seats": {"cto": {"datadog": {"enabled": true, "level": "role-std"}}}}`, nil)
+	body409 := s.do(t, http.MethodPut, "/setup/integrations/robots/access",
+		`{"revision": "`+base+`", "seats": {"cto": {"robots": {"enabled": true, "level": "build"}}}}`, nil)
 	if body409.Code != http.StatusConflict ||
 		decode(t, body409)["error"] != string(httpjson.CodeRevisionAdvanced) {
 		t.Errorf("a save naming a stale revision in its body = %d %s, want 409",
@@ -360,12 +343,12 @@ func TestEveryAccessWriteEndsInTheCheck(t *testing.T) {
 	t.Parallel()
 	s := newAccessSurface(t)
 	s.access.observed = map[string]map[seataccess.Lane]seataccess.Observed{
-		"sre-lead": {seataccess.LaneDatadog: {Exists: true, Enabled: true, Level: "role-ro"}},
+		"sre-lead": {robots: {Exists: true, Enabled: true, Level: "view"}},
 	}
 	note := integration.Finding{Kind: integration.FindingRegistrationOrphaned,
-		Subject: "datadog service accounts", Title: "Service accounts with no seat",
-		Detail: "Crewlet made 1 enabled service account matching no seat"}
-	pass := &recordingPass{kind: integration.KindDatadog, findings: []integration.Finding{note}}
+		Subject: "robot accounts", Title: "Robots with no seat",
+		Detail: "Crewlet made 1 robot matching no seat"}
+	pass := &recordingPass{kind: robotsKind, findings: []integration.Finding{note}}
 	status, _ := s.withPass(t, pass)
 	var recorded atomic.Int64
 	status.onSave = func(integration.State) { recorded.Add(1) }
@@ -391,7 +374,7 @@ func TestEveryAccessWriteEndsInTheCheck(t *testing.T) {
 		if in := calls[len(calls)-1]; in.Sink != nil || in.WebhookBase != fixtureWebhookBase {
 			t.Errorf("%s: the follow-up ran %+v, want the check's read-only pass with the address", what, in)
 		}
-		row, ok := status.get(integration.KindDatadog)
+		row, ok := status.get(robotsKind)
 		if recorded.Load() != saves+1 || !ok || len(row.Findings) != 1 || !row.Findings[0].Same(note) {
 			t.Errorf("%s: the status row holds %+v after %d writes, want what the check found, "+
 				"written once", what, row.Findings, recorded.Load()-saves)
@@ -399,21 +382,21 @@ func TestEveryAccessWriteEndsInTheCheck(t *testing.T) {
 	}
 
 	base := s.active(t).ID
-	res := s.do(t, http.MethodPut, "/setup/integrations/datadog/access",
-		`{"seats": {"cto": {"datadog": {"enabled": true, "level": "role-ro"}}}}`,
+	res := s.do(t, http.MethodPut, "/setup/integrations/robots/access",
+		`{"seats": {"cto": {"robots": {"enabled": true, "level": "view"}}}}`,
 		map[string]string{"If-Match": `"` + base + `"`})
 	if res.Code != http.StatusOK {
 		t.Fatalf("PUT = %d: %s", res.Code, res.Body)
 	}
 	followed("a save")
 
-	res = s.do(t, http.MethodPost, "/setup/integrations/datadog/access/seats/sre-lead/datadog/retry", `{}`, nil)
+	res = s.do(t, http.MethodPost, "/setup/integrations/robots/access/seats/sre-lead/robots/retry", `{}`, nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("retry = %d: %s", res.Code, res.Body)
 	}
 	followed("a retry")
 
-	res = s.do(t, http.MethodPost, "/setup/integrations/datadog/access/seats/sre-lead/datadog/keep", `{}`,
+	res = s.do(t, http.MethodPost, "/setup/integrations/robots/access/seats/sre-lead/robots/keep", `{}`,
 		map[string]string{"If-Match": `"` + s.active(t).ID + `"`})
 	if res.Code != http.StatusOK {
 		t.Fatalf("keep = %d: %s", res.Code, res.Body)
@@ -435,15 +418,15 @@ func TestADraftNamesOnlyWhatTheTabOffers(t *testing.T) {
 	s := newAccessSurface(t)
 	base := s.active(t).ID
 	for body, want := range map[string]httpjson.Code{
-		`{"seats": {"owner": {"datadog": {"enabled": true}}}}`:                         httpjson.CodeNoSuchSeat,
-		`{"seats": {"nobody": {"datadog": {"enabled": true}}}}`:                        httpjson.CodeNoSuchSeat,
-		`{"seats": {"cto": {"gitlab": {"enabled": true}}}}`:                            httpjson.CodeNoSeatAccess,
-		`{"seats": {"cto": {"datadog": {"enabled": true, "level": "role-root"}}}}`:     httpjson.CodeAccessNotOffered,
-		`{"seats": {"cto": {"datadog": {"enabled": true, "variable": "DD_KEY"}}}}`:     httpjson.CodeInvalidBody,
-		`{"seats": {"cto": {"datadog": {"enabled": true}}}, "sink": "${DD_KEY}"}`:      httpjson.CodeInvalidBody,
-		`{"seats": {"sre-lead": {"datadog": {"enabled": true, "level": "role-std"}}}}`: httpjson.CodeInvalidBody,
+		`{"seats": {"owner": {"robots": {"enabled": true}}}}`:                         httpjson.CodeNoSuchSeat,
+		`{"seats": {"nobody": {"robots": {"enabled": true}}}}`:                        httpjson.CodeNoSuchSeat,
+		`{"seats": {"cto": {"gitlab": {"enabled": true}}}}`:                           httpjson.CodeNoSeatAccess,
+		`{"seats": {"cto": {"robots": {"enabled": true, "level": "root"}}}}`:          httpjson.CodeAccessNotOffered,
+		`{"seats": {"cto": {"robots": {"enabled": true, "variable": "ROBOTS_KEY"}}}}`: httpjson.CodeInvalidBody,
+		`{"seats": {"cto": {"robots": {"enabled": true}}}, "sink": "${ROBOTS_KEY}"}`:  httpjson.CodeInvalidBody,
+		`{"seats": {"sre-lead": {"robots": {"enabled": true, "level": "build"}}}}`:    httpjson.CodeInvalidBody,
 	} {
-		res := s.do(t, http.MethodPut, "/setup/integrations/datadog/access", body, nil)
+		res := s.do(t, http.MethodPut, "/setup/integrations/robots/access", body, nil)
 		if res.Code < 400 || decode(t, res)["error"] != string(want) {
 			t.Errorf("PUT %s = %d %s, want %s", body, res.Code, res.Body, want)
 		}
@@ -458,12 +441,12 @@ func TestADraftNamesOnlyWhatTheTabOffers(t *testing.T) {
 func TestARefusedAccessNamesItsSeatLaneAndControl(t *testing.T) {
 	t.Parallel()
 	s := newAccessSurface(t)
-	res := s.do(t, http.MethodPost, "/setup/integrations/datadog/access/plan",
-		`{"seats": {"cto": {"datadog": {"enabled": true, "level": "role-root"}}}}`, nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/robots/access/plan",
+		`{"seats": {"cto": {"robots": {"enabled": true, "level": "root"}}}}`, nil)
 	body := decode(t, res)
 	if res.Code != http.StatusBadRequest || body["error"] != string(httpjson.CodeAccessNotOffered) ||
-		body["seat"] != "cto" || body["lane"] != "datadog" || body["field"] != "level" {
-		t.Fatalf("refusal = %d %v, want access_not_offered naming cto, datadog and level", res.Code, body)
+		body["seat"] != "cto" || body["lane"] != "robots" || body["field"] != "level" {
+		t.Fatalf("refusal = %d %v, want access_not_offered naming cto, robots and level", res.Code, body)
 	}
 }
 
@@ -476,18 +459,18 @@ func TestARaiseToAnAdministrationRoleNeedsAPerson(t *testing.T) {
 	t.Parallel()
 	s := newAccessSurface(t)
 	s.access.stepUp = true
-	body := `{"seats": {"cto": {"datadog": {"enabled": true, "level": "role-admin"}}}}`
+	body := `{"seats": {"cto": {"robots": {"enabled": true, "level": "admin"}}}}`
 	token := iam.Principal{ID: uuid.New(), Login: iam.TokenLogin("ci"), Kind: iam.KindMachine,
 		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour),
 		Via: iam.MachineTokenPrefix + "ci"}
-	res := s.doAs(t, token, http.MethodPut, "/setup/integrations/datadog/access", body, nil)
+	res := s.doAs(t, token, http.MethodPut, "/setup/integrations/robots/access", body, nil)
 	if res.Code != http.StatusForbidden {
 		t.Fatalf("a machine token raising an agent to Admin = %d %s, want 403",
 			res.Code, res.Body)
 	}
 	person := iam.Principal{ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
-	res = s.doAs(t, person, http.MethodPut, "/setup/integrations/datadog/access", body, nil)
+	res = s.doAs(t, person, http.MethodPut, "/setup/integrations/robots/access", body, nil)
 	if res.Code != http.StatusOK {
 		t.Errorf("a person with a fresh proof = %d %s, want 200", res.Code, res.Body)
 	}
@@ -499,8 +482,8 @@ func TestTheSavesCheckAnswersThePlan(t *testing.T) {
 	s := newAccessSurface(t)
 	s.access.stepUp = true
 	base := s.active(t).ID
-	res := s.do(t, http.MethodPut, "/setup/integrations/datadog/access?dry_run=true",
-		`{"seats": {"cto": {"datadog": {"enabled": true, "level": "role-admin"}}}}`, nil)
+	res := s.do(t, http.MethodPut, "/setup/integrations/robots/access?dry_run=true",
+		`{"seats": {"cto": {"robots": {"enabled": true, "level": "admin"}}}}`, nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("check = %d: %s", res.Code, res.Body)
 	}
@@ -526,12 +509,12 @@ func TestTheSeatActions(t *testing.T) {
 	t.Parallel()
 	s := newAccessSurface(t)
 	s.access.observed = map[string]map[seataccess.Lane]seataccess.Observed{
-		"sre-lead": {seataccess.LaneDatadog: {Exists: true, Enabled: true, Level: "role-ro"}},
-		"cto":      {seataccess.LaneDatadog: {Exists: true, Enabled: false}},
+		"sre-lead": {robots: {Exists: true, Enabled: true, Level: "view"}},
+		"cto":      {robots: {Exists: true, Enabled: false}},
 	}
 	act := func(handle, action string) map[string]any {
-		res := s.do(t, http.MethodPost, "/setup/integrations/datadog/access/seats/"+handle+
-			"/datadog/"+action, "", nil)
+		res := s.do(t, http.MethodPost, "/setup/integrations/robots/access/seats/"+handle+
+			"/robots/"+action, "", nil)
 		body := decode(t, res)
 		body["status"] = float64(res.Code)
 		return body
@@ -568,13 +551,13 @@ func TestTheSeatActions(t *testing.T) {
 	}
 	for r := range s.activeCompany(t).EachRole() {
 		if r.Seat().Handle() == "sre-lead" {
-			if got := desiredOf(r, seataccess.LaneDatadog); got.Level != "role-ro" {
-				t.Errorf("keep left the SRE lead at %+v, want the vendor's role-ro", got)
+			if got := desiredOf(r, robots); got.Level != "view" {
+				t.Errorf("keep left the SRE lead at %+v, want the vendor's view", got)
 			}
 		}
 	}
-	for _, path := range []string{"seats/cto/datadog/explode", "seats/cto/gitlab/retry"} {
-		res := s.do(t, http.MethodPost, "/setup/integrations/datadog/access/"+path, "", nil)
+	for _, path := range []string{"seats/cto/robots/explode", "seats/cto/gitlab/retry"} {
+		res := s.do(t, http.MethodPost, "/setup/integrations/robots/access/"+path, "", nil)
 		if res.Code != http.StatusNotFound {
 			t.Errorf("POST %s = %d, want 404", path, res.Code)
 		}
@@ -600,8 +583,8 @@ func desiredOf(r *config.Role, lane seataccess.Lane) seataccess.Desired {
 // A RAISE IS ASKED OF A PERSON, A LOWERING OF NOBODY (D10).
 //
 // The same administrator's machine token, admitted for the save's own verb,
-// lowers the SRE lead from the Standard Role to Read Only and is never asked
-// for the raise's verb; raising the CTO to the Admin Role it is refused, and
+// lowers the SRE lead from Build to View and is never asked
+// for the raise's verb; raising the CTO to Admin it is refused, and
 // the person's assistant carrying the one request they approved raises it.
 // Mutation: ask the raise on every save, or drop the raise's person-present
 // rule, and a case here fails.
@@ -612,13 +595,13 @@ func TestARaiseIsAskedOfAPersonAndALoweringOfNobody(t *testing.T) {
 	token := iam.Principal{ID: uuid.New(), Login: iam.TokenLogin("ci"), Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: fresh,
 		Via: iam.MachineTokenPrefix + "ci"}
-	lower := `{"seats": {"sre-lead": {"datadog": {"enabled": true, "level": "role-ro"}}}}`
-	if res := s.doAs(t, token, http.MethodPut, "/setup/integrations/datadog/access", lower,
+	lower := `{"seats": {"sre-lead": {"robots": {"enabled": true, "level": "view"}}}}`
+	if res := s.doAs(t, token, http.MethodPut, "/setup/integrations/robots/access", lower,
 		nil); res.Code != http.StatusOK {
 		t.Fatalf("a token lowering an agent = %d %s, want 200", res.Code, res.Body)
 	}
-	raise := `{"seats": {"cto": {"datadog": {"enabled": true, "level": "role-admin"}}}}`
-	res := s.doAs(t, token, http.MethodPut, "/setup/integrations/datadog/access", raise, nil)
+	raise := `{"seats": {"cto": {"robots": {"enabled": true, "level": "admin"}}}}`
+	res := s.doAs(t, token, http.MethodPut, "/setup/integrations/robots/access", raise, nil)
 	if res.Code != http.StatusForbidden || decode(t, res)["reason"] == nil {
 		t.Fatalf("a token raising an agent to Admin = %d %s, want a 403 naming the reason",
 			res.Code, res.Body)
@@ -626,7 +609,7 @@ func TestARaiseIsAskedOfAPersonAndALoweringOfNobody(t *testing.T) {
 	approved := iam.Principal{ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: fresh,
 		Via: iam.AssistName(uuid.Must(uuid.NewV7())), AssistScope: iam.AssistScopeExec}
-	if res := s.doAs(t, approved, http.MethodPut, "/setup/integrations/datadog/access", raise,
+	if res := s.doAs(t, approved, http.MethodPut, "/setup/integrations/robots/access", raise,
 		nil); res.Code != http.StatusOK {
 		t.Errorf("an approved assistant request raising an agent = %d %s, want 200",
 			res.Code, res.Body)
@@ -641,19 +624,19 @@ func TestARaiseIsAskedOfAPersonAndALoweringOfNobody(t *testing.T) {
 func TestTheOperatorsDocumentIsReadOnlyHere(t *testing.T) {
 	t.Parallel()
 	s := newManagedSurface(t, nil, fixtureWebhookBase, "operator")
-	s.access.options = datadogOptions
+	s.access.options = robotsOptions
 	s.access.observed = map[string]map[seataccess.Lane]seataccess.Observed{
-		"sre-lead": {seataccess.LaneDatadog: {Exists: true, Enabled: true, Level: "role-ro"}},
+		"sre-lead": {robots: {Exists: true, Enabled: true, Level: "view"}},
 	}
-	s.seedDocument(t, datadogCompany)
-	res := s.do(t, http.MethodGet, "/setup/integrations/datadog/access", "", nil)
+	s.seedDocument(t, robotsCompany)
+	res := s.do(t, http.MethodGet, "/setup/integrations/robots/access", "", nil)
 	if res.Code != http.StatusOK || decode(t, res)["managed_by"] != seataccess.ManagedByOperator {
 		t.Errorf("the tab = %d %s, want it marked as the operator's", res.Code, res.Body)
 	}
 	for _, write := range []struct{ method, path, body string }{
-		{http.MethodPut, "/setup/integrations/datadog/access",
-			`{"seats": {"cto": {"datadog": {"enabled": true, "level": "role-ro"}}}}`},
-		{http.MethodPost, "/setup/integrations/datadog/access/seats/sre-lead/datadog/keep", ""},
+		{http.MethodPut, "/setup/integrations/robots/access",
+			`{"seats": {"cto": {"robots": {"enabled": true, "level": "view"}}}}`},
+		{http.MethodPost, "/setup/integrations/robots/access/seats/sre-lead/robots/keep", ""},
 	} {
 		res := s.do(t, write.method, write.path, write.body, nil)
 		body := decode(t, res)
@@ -663,7 +646,7 @@ func TestTheOperatorsDocumentIsReadOnlyHere(t *testing.T) {
 				res.Code, body)
 		}
 	}
-	res = s.do(t, http.MethodPost, "/setup/integrations/datadog/access/seats/sre-lead/datadog/rotate",
+	res = s.do(t, http.MethodPost, "/setup/integrations/robots/access/seats/sre-lead/robots/rotate",
 		"", nil)
 	if res.Code != http.StatusOK {
 		t.Errorf("a rotation on the operator's document = %d %s, want it run", res.Code, res.Body)
@@ -675,9 +658,9 @@ func TestTheOperatorsDocumentIsReadOnlyHere(t *testing.T) {
 func TestAnExternalCredentialIsNotRotated(t *testing.T) {
 	t.Parallel()
 	s := newAccessSurface(t)
-	s.access.options = []seataccess.Options{{Lane: seataccess.LaneDatadog,
+	s.access.options = []seataccess.Options{{Lane: robots,
 		Managed: seataccess.ManagedExternal}}
-	res := s.do(t, http.MethodPost, "/setup/integrations/datadog/access/seats/sre-lead/datadog/rotate",
+	res := s.do(t, http.MethodPost, "/setup/integrations/robots/access/seats/sre-lead/robots/rotate",
 		"", nil)
 	if res.Code != http.StatusConflict ||
 		decode(t, res)["error"] != string(httpjson.CodeCredentialExternal) {
@@ -726,122 +709,6 @@ func TestASlackInstallLinkIsMintedOnlyWhileWaiting(t *testing.T) {
 	tab := s.do(t, http.MethodGet, "/setup/integrations/slack/access", "", nil)
 	if strings.Contains(tab.Body.String(), "oauth") {
 		t.Errorf("the tab carries an install link: %s", tab.Body)
-	}
-}
-
-// digitaloceanCompany is a company with DigitalOcean connected and its QA agent on.
-const digitaloceanCompany = `{
-  "name": "Acme",
-  "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "integrations": {"digitalocean": {"enabled": true, "provisioning": {"team": "Example Team"}}},
-  "roles": [
-    {"name": "QA", "handle": "qa", "llm": "zulu",
-     "integrations": {"digitalocean": {"enabled": true, "level": "operate"}}}
-  ]
-}`
-
-// A PASTED CREDENTIAL IS CHECKED BEFORE IT REACHES THE ENGINE, and every
-// refusal stands beside the field without echoing the value.
-func TestAPastedCredentialIsCheckedBesideItsField(t *testing.T) {
-	t.Parallel()
-	s := newSurface(t)
-	s.seedDocument(t, digitaloceanCompany)
-	const path = "/setup/integrations/digitalocean/access/seats/qa/digitalocean/credential"
-	res := s.do(t, http.MethodPost, path, `{"value": "fake-good-token"}`, nil)
-	body := decode(t, res)
-	verdict, _ := body["verdict"].(map[string]any)
-	if res.Code != http.StatusOK || verdict["outcome"] != "works" || body["access"] == nil {
-		t.Fatalf("a good paste = %d %s", res.Code, res.Body)
-	}
-	if facts, _ := verdict["facts"].([]any); len(facts) != 1 {
-		t.Errorf("a good paste's facts = %v", verdict["facts"])
-	}
-	if len(s.access.handIns) != 1 || s.access.handIns[0] != "qa/digitalocean=fake-good-token" {
-		t.Fatalf("hand-ins = %v", s.access.handIns)
-	}
-	for _, tc := range []struct{ name, body, says string }{
-		{"empty", `{"value": "  "}`, "Paste the token"},
-		{"a reference", `{"value": "${DIGITALOCEAN_TOKEN_QA}"}`, "not a ${VAR} reference"},
-		{"a wrapped paste", `{"value": "fake-good\ntoken"}`, "line break"},
-		{"an invisible character", `{"value": "fake-good\u200btoken"}`, "invisible character"},
-	} {
-		res := s.do(t, http.MethodPost, path, tc.body, nil)
-		body := decode(t, res)
-		if res.Code != http.StatusBadRequest || body["field"] != "value" ||
-			!strings.Contains(body["detail"].(string), tc.says) {
-			t.Errorf("%s = %d %v", tc.name, res.Code, body)
-		}
-		if strings.Contains(res.Body.String(), "fake-good") {
-			t.Errorf("%s: the answer echoes the value: %s", tc.name, res.Body)
-		}
-	}
-	if len(s.access.handIns) != 1 {
-		t.Errorf("a refused paste reached the engine: %v", s.access.handIns)
-	}
-	if res := s.do(t, http.MethodPost, "/setup/integrations/digitalocean/access/seats/qa/datadog/credential",
-		`{"value": "fake-good-token"}`, nil); res.Code != http.StatusNotFound {
-		t.Errorf("another lane = %d %s, want 404", res.Code, res.Body)
-	}
-}
-
-// THE ENGINE'S ANSWERS MAP TO THE ROUTE'S: a refusal beside the field, a seat
-// not waiting, a kind that takes no paste and a sync in flight.
-func TestAPastedCredentialAnswersTheEnginesRefusals(t *testing.T) {
-	t.Parallel()
-	const path = "/setup/integrations/digitalocean/access/seats/qa/digitalocean/credential"
-	for _, tc := range []struct {
-		name   string
-		err    error
-		status int
-		code   httpjson.Code
-	}{
-		{"a refusal", &setupapi.AccessRefusal{Status: http.StatusBadRequest,
-			Reason: "This token holds the scopes of Read, and you chose Operate.", Remedy: "Make a new one"},
-			http.StatusBadRequest, httpjson.CodeInvalidInput},
-		{"not waiting", setupapi.ErrNotAwaitingHandIn, http.StatusConflict, httpjson.CodeInvalidInput},
-		{"no paste", setupapi.ErrNoHandIn, http.StatusNotFound, httpjson.CodeNoSeatAccess},
-		{"no seat", setupapi.ErrNoSuchAccessSeat, http.StatusNotFound, httpjson.CodeNoSuchSeat},
-		{"in flight", setupapi.ErrAccessSyncInFlight, http.StatusConflict, httpjson.CodePassInFlight},
-	} {
-		s := newSurface(t)
-		s.seedDocument(t, digitaloceanCompany)
-		s.access.handInErr = tc.err
-		res := s.do(t, http.MethodPost, path, `{"value": "fake-good-token"}`, nil)
-		body := decode(t, res)
-		if res.Code != tc.status || body["error"] != string(tc.code) {
-			t.Errorf("%s = %d %v, want %d %s", tc.name, res.Code, body, tc.status, tc.code)
-		}
-		if tc.name == "a refusal" && (body["field"] != "value" || body["hint"] != "Make a new one.") {
-			t.Errorf("the refusal = %v, want it beside the field with its remedy", body)
-		}
-	}
-}
-
-// A PASTED VALUE IS LOGGED NOWHERE: the route's audit line names the seat, the
-// account and what the vendor shows of the credential, accepted or refused.
-// Not parallel: it captures the process's logs.
-func TestAPastedCredentialIsNeverLogged(t *testing.T) {
-	var logs bytes.Buffer
-	logging.Configure(slog.LevelDebug, logging.FormatText, &logs)
-	t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })
-	const path = "/setup/integrations/digitalocean/access/seats/qa/digitalocean/credential"
-	s := newSurface(t)
-	s.seedDocument(t, digitaloceanCompany)
-	var bodies []string
-	for _, value := range []string{"fake-good-token", "fake-good\ttoken"} {
-		bodies = append(bodies, s.do(t, http.MethodPost, path, `{"value": "`+value+`"}`, nil).Body.String())
-	}
-	s.access.handInErr = &setupapi.AccessRefusal{Status: http.StatusBadRequest, Reason: "DigitalOcean did not accept this token."}
-	bodies = append(bodies, s.do(t, http.MethodPost, path, `{"value": "fake-good-token"}`, nil).Body.String())
-	if !strings.Contains(logs.String(), "setup_access_credential_sealed") ||
-		!strings.Contains(logs.String(), "credential=fake-goo…") {
-		t.Fatalf("the accepted paste left no audit line naming what the vendor shows: %s", logs.String())
-	}
-	for _, text := range append(bodies, logs.String()) {
-		if strings.Contains(text, "fake-good-token") || strings.Contains(text, "fake-good\ttoken") ||
-			strings.Contains(text, `fake-good\ttoken`) {
-			t.Errorf("a pasted value appears outside the engine: %s", text)
-		}
 	}
 }
 

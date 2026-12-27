@@ -14,7 +14,6 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
-	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -459,15 +458,6 @@ func (e *Engine) startNotifications(ctx context.Context, c *Company) error {
 			prompts = append(prompts, githubPrompt())
 		}
 	}
-	if dd := c.Config.Integrations.Datadog; dd != nil && dd.Enabled {
-		// No error path: an alert carries everything its routing needs on the
-		// payload, so there is nothing to construct that could fail.
-		parsers = append(parsers, datadog.NewParser(datadog.ParserOptions{
-			HandleTag: dd.HandleTagOrDefault(),
-			Fallback:  dd.RouteTo,
-		}))
-		prompts = append(prompts, datadogPrompt())
-	}
 	if j := c.Config.Integrations.Jira; j != nil {
 		parser, err := e.startJira(ctx, c, j)
 		if err != nil {
@@ -497,6 +487,7 @@ func (e *Engine) startNotifications(ctx context.Context, c *Company) error {
 		}
 	}
 
+	e.wireModuleCode(ctx, c)
 	moduleParsers, modulePrompts := e.moduleParsers(ctx, c)
 	parsers, prompts = append(parsers, moduleParsers...), append(prompts, modulePrompts...)
 	e.routeModules(moduleParsers)
@@ -812,41 +803,4 @@ func errorText(err error) string {
 		return "the wiring produced no parser"
 	}
 	return err.Error()
-}
-
-// reconcileDatadog brings the alert parser in line with the applied revision,
-// since [Engine.startNotifications] assembles the parser set once: without it
-// Datadog connected after boot routes nothing, and a changed monitor tag key
-// or fallback seat goes unread until a restart. Nothing here can fail: an
-// alert carries everything its routing needs.
-func (e *Engine) reconcileDatadog(ctx context.Context, c *Company) {
-	cfg := c.Config.Integrations.Datadog
-	e.notify.mu.Lock()
-	svc := e.notify.service
-	e.notify.mu.Unlock()
-	if svc == nil {
-		return
-	}
-	// RETIRED when the revision disables it, the gesture after a leaked webhook
-	// token: a parser left behind would go on waking seats from deliveries
-	// already accepted.
-	if cfg == nil || !cfg.Enabled {
-		if svc.Unregister(datadog.Backend) {
-			log.InfoContext(ctx, "datadog_retired",
-				"detail", "the revision no longer enables datadog; its alerts "+
-					"are refused at the webhook route and wake no seat")
-		}
-		return
-	}
-	parser := datadog.NewParser(datadog.ParserOptions{
-		HandleTag: cfg.HandleTagOrDefault(),
-		Fallback:  cfg.RouteTo,
-	})
-	if err := svc.Replace(parser, datadogPrompt()); err != nil {
-		log.ErrorContext(ctx, "datadog_reconcile_failed", "error", err.Error(),
-			"detail", "the previous alert routing is still current")
-		return
-	}
-	log.InfoContext(ctx, "datadog_reconciled", "company", c.Config.Name,
-		"handle_tag", cfg.HandleTagOrDefault(), "route_to", cfg.RouteTo)
 }

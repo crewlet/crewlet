@@ -1,17 +1,20 @@
 package mailread
 
 import (
-	"net/url"
+	"cmp"
 	"strconv"
 	"strings"
 	"unicode"
 
 	"golang.org/x/net/idna"
 	"golang.org/x/net/publicsuffix"
+	"golang.org/x/text/unicode/norm"
+
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
-// maxHost is how long the name of a host may be (RFC 1035, section 2.3.4). Working out how
-// a longer one is written takes time that grows with its square.
+// maxHost is how long the name of a host may be (RFC 1035, section 2.3.4). A longer one
+// names none, and working out how it is written takes time that grows with its square.
 const maxHost = 253
 
 // target is where a link leads.
@@ -20,45 +23,104 @@ type target struct {
 	host    string // in ASCII, or empty where there is none
 }
 
+// origin is what the links of a page may leave out: the parts of the address in its <base>
+// element, or nothing where it has none.
+type origin struct {
+	scheme string
+	start  string // the address to the end of its host and port
+	host   string
+	path   string // these two at most as long as an address may be in the copy
+	query  string
+}
+
+// originOf reads the address of a <base> element. One without a host is none: a message has
+// no address of its own that would complete it.
+func originOf(link string) origin {
+	t := targetOf(origin{}, link)
+	scheme, rest, ok := strings.Cut(t.address, "://")
+	if !ok || t.host == "" {
+		return origin{}
+	}
+	end := strings.IndexAny(rest+"/", `/\?#`)
+	o := origin{scheme: scheme, start: scheme + "://" + rest[:end], host: t.host}
+	rest, _, _ = strings.Cut(textcut.Bytes(rest[end:], maxLink), "#")
+	path, query, asked := strings.Cut(rest, "?")
+	if o.path = cmp.Or(path, "/"); asked {
+		o.query = "?" + query
+	}
+	return o
+}
+
 // targetOf reads the address of a link as a browser does, which forgives much (the URL
 // standard, section 4.4): \ for /, slashes that are missing or too many, line ends in the
-// middle. What stands before an @ in it is not a host, whatever it looks like.
-func targetOf(base, link string) target {
+// middle. What stands before an @ in it is not a host, whatever it looks like. What it
+// leaves out is taken from base.
+func targetOf(base origin, link string) target {
 	link = strings.TrimFunc(link, func(c rune) bool { return c <= ' ' })
 	link = strings.NewReplacer("\t", "", "\n", "", "\r", "").Replace(link)
-	if link == "" || link[0] == '#' {
-		return target{}
-	}
 	scheme, rest, ok := cutScheme(link)
 	if !ok {
-		if from, err := url.Parse(base); err == nil && from.Host != "" {
-			if to, err := from.Parse(strings.ReplaceAll(link, `\`, "/")); err == nil {
-				return targetOf("", to.String())
-			}
-		}
-		if len(link) < 2 || strings.Trim(link[:2], `/\`) != "" {
-			return target{address: link}
-		}
-		scheme, rest = "https", link // as in //example.com
+		scheme, rest = cmp.Or(base.scheme, "https"), link
 	}
 	switch scheme {
-	case "http", "https", "ftp":
-		rest = strings.TrimLeft(rest, `/\`)
-		end := strings.IndexAny(rest+"/", `/\?#`)
-		host, port := rest[:end], ""
-		host = host[strings.LastIndexByte(host, '@')+1:]
-		if at := strings.LastIndexByte(host, ':'); at >= 0 && strings.Trim(host[at+1:], "0123456789") == "" {
-			host, port = host[:at], host[at:]
-		}
-		host = hostOf(host)
-		return target{scheme + "://" + host + port + rest[end:], host}
+	case "ftp", "http", "https", "ws", "wss":
 	case "mailto":
 		to, _, _ := strings.Cut(unescaped(rest), "?")
 		return target{link, hostOf(to[strings.LastIndexByte(to, '@')+1:])}
 	case "blob", "data", "javascript", "vbscript": // it holds what it opens
 		return target{address: cut(link, maxExample)}
+	default:
+		return target{address: link}
 	}
-	return target{address: link}
+	// Two slashes begin a host. Without them it is a path, also behind the scheme that the
+	// page has itself: https:example.com there is a file, and not a host.
+	if (!ok || scheme == base.scheme) && (len(rest) < 2 || strings.Trim(rest[:2], `/\`) != "") {
+		switch {
+		case base.host != "":
+			return target{base.start + base.join(rest), base.host}
+		case rest == "" || rest[0] == '#':
+			return target{}
+		}
+		return target{address: link}
+	}
+	rest = strings.TrimLeft(rest, `/\`)
+	end := strings.IndexAny(rest+"/", `/\?#`)
+	host, port := rest[:end], ""
+	host = host[strings.LastIndexByte(host, '@')+1:]
+	if at := strings.LastIndexByte(host, ':'); at >= 0 && strings.Trim(host[at+1:], "0123456789") == "" {
+		host, port = host[:at], host[at:]
+	}
+	name := hostOf(host)
+	return target{scheme + "://" + cmp.Or(name, host) + port + rest[end:], name}
+}
+
+// join is what stands behind the host in the address of a link that names none.
+func (o *origin) join(link string) string {
+	end := strings.IndexAny(link+"?", "?#")
+	path, rest := link[:end], link[end:]
+	switch {
+	case path == "" && strings.HasPrefix(rest, "?"):
+		return o.path + rest
+	case path == "":
+		return o.path + o.query + rest
+	case path[0] != '/' && path[0] != '\\':
+		path = o.path[:strings.LastIndexAny(o.path, `/\`)+1] + path
+	}
+	var parts []string
+	last := ""
+	for part := range strings.SplitSeq(strings.ReplaceAll(path, `\`, "/"), "/") {
+		switch last = strings.ReplaceAll(strings.ToLower(part), "%2e", "."); last {
+		case ".":
+		case "..":
+			parts = parts[:max(1, len(parts)-1)]
+		default:
+			parts = append(parts, part)
+		}
+	}
+	if last == "." || last == ".." {
+		parts = append(parts, "")
+	}
+	return strings.Join(parts, "/") + rest
 }
 
 // cutScheme cuts an address behind its scheme, which is returned in lower case.
@@ -69,10 +131,14 @@ func cutScheme(link string) (scheme, rest string, ok bool) {
 		strings.Trim(scheme, "abcdefghijklmnopqrstuvwxyz0123456789+-.") == ""
 }
 
-// hostOf is the name of a host as it is asked for: in ASCII and in lower case.
+// hostOf is the name of a host as it is asked for, in ASCII and in lower case, or nothing
+// where it is longer than any.
 func hostOf(name string) string {
 	name = strings.TrimSuffix(strings.ToLower(strings.ToValidUTF8(unescaped(name), "\ufffd")), ".")
-	if plainASCII(name) || len(name) > maxHost {
+	if len(name) > maxHost {
+		return ""
+	}
+	if plainASCII(name) {
 		return name
 	}
 	if ascii, err := idna.Lookup.ToASCII(name); err == nil {
@@ -91,24 +157,26 @@ func site(host string) string {
 	return host
 }
 
-// hostNamed is the host that a word names, or nothing. A word such as setup.sh names a
-// file, and one such as here.It is the end of a sentence without a blank behind it.
-func hostNamed(word string) string {
+// hostNamed is the host that a word names, or nothing. Among other words one such as
+// setup.sh is the name of a file, and one such as here.It the end of a sentence without a
+// blank behind it. The only word of a link names a host with either.
+func hostNamed(word string, only bool) string {
+	word = strings.ReplaceAll(norm.NFKC.String(textcut.Bytes(word, maxLink)), "\u3002", ".")
 	word = strings.TrimFunc(word, func(c rune) bool { return unicode.IsPunct(c) || unicode.IsSymbol(c) })
 	low := strings.ToLower(word)
 	if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") {
-		return targetOf("", word).host
+		return targetOf(origin{}, word).host
 	}
 	name := word[strings.LastIndexByte(word, '@')+1:]
 	name = name[:strings.IndexAny(name+"/", "/?#:")]
 	dot := strings.LastIndexByte(name, '.')
-	if dot < 0 || len(name) > maxHost || strings.Contains(name, "..") || strings.ContainsFunc(name, func(c rune) bool {
+	if dot < 0 || strings.Contains(name, "..") || strings.ContainsFunc(name, func(c rune) bool {
 		return c != '.' && c != '-' && !unicode.IsLetter(c) && !unicode.IsDigit(c) && !unicode.IsMark(c)
 	}) {
 		return ""
 	}
 	end := strings.ToLower(name[dot+1:])
-	if !strings.HasPrefix(low, "www.") && (end != name[dot+1:] && name != strings.ToUpper(name) || isFileToo(end)) {
+	if !only && !strings.HasPrefix(low, "www.") && (end != name[dot+1:] && name != strings.ToUpper(name) || isFileToo(end)) {
 		return ""
 	}
 	host := hostOf(name)
@@ -162,43 +230,45 @@ func (s *sheet) checkHosts(text string) {
 	}
 	for word := range strings.FieldsSeq(text) {
 		if !plainASCII(word) && isMixed(word) {
-			if host := hostNamed(word); host != "" {
+			if hostNamed(word, false) != "" {
 				s.r.sign(SignMixedLetters, 1, s.r.name(word, maxExample))
 			}
 		}
 	}
 }
 
-// link is where a start tag leads.
+// link is where a start tag leads. All of it is worked out once: the parser may open one
+// element anew in every paragraph.
 type link struct {
-	target
-	bare  string // what is compared with the words of the link
-	place int    // in the addresses of the message
+	place int    // of its address in those of the message, or -1 where it leads nowhere
+	bare  string // the address as it is compared with the words of the link
+	host  string
+	site  string // the part of the host that one owner has
 	mixed string // the host, where it has letters of several alphabets
 }
 
 // linkOf is where the address in an attribute of e leads.
 func (w *walk) linkOf(e *start, attribute string) *link {
-	if e.link == nil {
+	if e.leads == nil {
 		address, _ := e.get(attribute)
-		e.link = w.r.linkTo(targetOf(w.page.base, address))
+		e.leads = w.r.linkTo(targetOf(w.page.base, address))
 	}
-	return e.link
+	return e.leads
 }
 
 // linkTo notes where a link of the message leads.
 func (r *reader) linkTo(to target) *link {
-	l := &link{target: to}
-	if l.address == "" {
+	l := &link{place: -1, host: to.host, site: site(to.host)}
+	if to.address == "" {
 		return l
 	}
-	address, _ := cleaned(l.address)
-	address = strings.ReplaceAll(address, " ", "%20")
-	l.bare = bare(address)
-	if len(l.host) <= maxHost {
-		if name, err := idna.Punycode.ToUnicode(l.host); err == nil && isMixed(name) {
-			l.mixed = r.name(name, maxExample)
-		}
+	address, _ := cleaned(to.address)
+	// Of both one byte more is kept than is used, by which it shows that something is
+	// missing: of the words of a link a line's length, and in the copy an address of maxLink.
+	l.bare = strings.Clone(textcut.Bytes(bare(address), maxLine+1))
+	address = strings.Clone(textcut.Bytes(strings.ReplaceAll(address, " ", "%20"), maxLink+1))
+	if name, err := idna.Punycode.ToUnicode(l.host); err == nil && isMixed(name) {
+		l.mixed = r.name(name, maxExample)
 	}
 	var known bool
 	if l.place, known = r.places[address]; !known {
@@ -225,23 +295,27 @@ func (s *sheet) leads(to *link, words string, line int) {
 	s.blank = false
 }
 
-// linkMark is the remark about a link with these words, or nothing where the words are its
-// address. What is odd about it is counted.
+// linkMark is the remark about a link with these words, or nothing where it leads nowhere or
+// its words are its address. What is odd about it is counted.
 func (s *sheet) linkMark(to *link, words string) string {
-	if to.address == "" {
+	if to.place < 0 {
 		return ""
 	}
 	if to.mixed != "" {
 		s.r.sign(SignMixedLetters, 1, to.mixed)
 	}
-	for word := range strings.FieldsSeq(words) {
-		named := hostNamed(word)
-		if named != "" && to.host != "" && site(named) != site(to.host) {
+	all := strings.Fields(words)
+	for _, word := range all {
+		named := hostNamed(word, false)
+		if named == "" && len(all) == 1 && !strings.Contains(to.bare, word) { // or it is a file there
+			named = hostNamed(word, true)
+		}
+		if named != "" && to.host != "" && site(named) != to.site {
 			s.r.sign(SignLinkElsewhere, 1, s.r.name(named+" opens "+to.host, maxExample))
 			break
 		}
 	}
-	if bare(strings.Join(strings.Fields(words), "")) == to.bare {
+	if bare(strings.Join(all, "")) == to.bare {
 		return ""
 	}
 	return linkMark + strconv.Itoa(to.place) + markShut

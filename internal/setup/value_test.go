@@ -15,10 +15,10 @@ import (
 	"github.com/crewlet/crewlet/internal/setup"
 )
 
-// provisioner is a pasted credential's field, held to Cloudflare's alphabet.
-var provisioner = setup.Requirement{
-	Field: "api_token", Label: "Provisioner token", Kind: setup.KindSecret,
-	ConfigPath: "integrations.cloudflare.provisioning.api_token", SecretName: "CLOUDFLARE_API_TOKEN",
+// appSecret is a pasted credential's field, held to Meta's alphabet.
+var appSecret = setup.Requirement{
+	Field: "app_secret", Label: "App secret", Kind: setup.KindSecret,
+	ConfigPath: "integrations.meta_ads.app_secret", SecretName: "META_ADS_APP_SECRET",
 	Shape: setup.ShapeOpaqueToken,
 }
 
@@ -28,19 +28,19 @@ var provisioner = setup.Requirement{
 func TestASecretWithAStrayCharacterIsRefusedAtItsField(t *testing.T) {
 	t.Parallel()
 	rec := &recorder{}
-	pasted := "cfat_abcdef ghijkl\u200bmnop"
-	_, err := writer(rec).Write(t.Context(), []setup.Requirement{provisioner}, setup.Submission{
-		Kind: integration.KindCloudflare, Values: map[string]string{"api_token": "  " + pasted + "\n"},
-		Summary: "connect cloudflare", By: founder,
+	pasted := "meta_abcdef ghijkl\u200bmnop"
+	_, err := writer(rec).Write(t.Context(), []setup.Requirement{appSecret}, setup.Submission{
+		Kind: integration.KindMetaAds, Values: map[string]string{"app_secret": "  " + pasted + "\n"},
+		Summary: "connect meta_ads", By: founder,
 	})
 	var value *setup.ValueError
 	if !errors.As(err, &value) {
 		t.Fatalf("Write = %v, want a ValueError", err)
 	}
-	if value.Field != "api_token" || value.ConfigPath != provisioner.ConfigPath {
-		t.Errorf("refused at %s %s, want the provisioner token's field", value.Field, value.ConfigPath)
+	if value.Field != "app_secret" || value.ConfigPath != appSecret.ConfigPath {
+		t.Errorf("refused at %s %s, want the app secret's field", value.Field, value.ConfigPath)
 	}
-	for _, want := range []string{"provisioner token", "1 space and 1 invisible character", "characters 12 and 19"} {
+	for _, want := range []string{"app secret", "1 space and 1 invisible character", "characters 12 and 19"} {
 		if !strings.Contains(value.Problem, want) {
 			t.Errorf("the refusal %q does not say %q", value.Problem, want)
 		}
@@ -62,13 +62,13 @@ func TestAFieldJudgesItsValue(t *testing.T) {
 		name, value string
 		says        string
 	}{
-		{"a token", "cfat_Ab-12_xyz", ""},
-		{"a reference", "${CLOUDFLARE_API_TOKEN}", ""},
-		{"a line break inside", "cfat_ab\ncd", "1 line break"},
-		{"characters no token has", `cfat_ab!cd"ef`, "characters 8 and 11"},
-		{"one character no token has", "cfat_ab.cd", "character 8)"},
+		{"a token", "meta_Ab-12_xyz", ""},
+		{"a reference", "${META_ADS_APP_SECRET}", ""},
+		{"a line break inside", "meta_ab\ncd", "1 line break"},
+		{"characters no token has", `meta_ab!cd"ef`, "characters 8 and 11"},
+		{"one character no token has", "meta_ab.cd", "character 8)"},
 	} {
-		got := provisioner.ValueProblem(tc.value)
+		got := appSecret.ValueProblem(tc.value)
 		if (got == "") != (tc.says == "") || !strings.Contains(got, tc.says) {
 			t.Errorf("%s: %q, want a sentence saying %q", tc.name, got, tc.says)
 		}
@@ -77,17 +77,16 @@ func TestAFieldJudgesItsValue(t *testing.T) {
 		t.Errorf("a secret with no shape was held to an alphabet: %q", got)
 	}
 	for label, want := range map[string]string{
-		"Provisioner token": "provisioner token", "API key": "API key", "": "api token",
+		"Provisioner token": "provisioner token", "API key": "API key", "": "app secret",
 	} {
-		if got := (setup.Requirement{Field: "api_token", Label: label}).Noun(); got != want {
+		if got := (setup.Requirement{Field: "app_secret", Label: label}).Noun(); got != want {
 			t.Errorf("Noun of %q = %q, want %q", label, got, want)
 		}
 	}
 }
 
 // A VENDOR-ISSUED IDENTIFIER IS HELD TO ITS SHAPE AND NEVER MINTED: a
-// Scaleway Organization ID or secret key is a UUID, an access key SCW and 17
-// capital letters or digits, and a value Crewlet made up would name nothing.
+// value Crewlet made up would name nothing at the vendor.
 func TestAnIdentifierShapeHoldsAPasteAndRefusesAMint(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -98,9 +97,6 @@ func TestAnIdentifierShapeHoldsAPasteAndRefusesAMint(t *testing.T) {
 		{setup.ShapeUUID, "11111111-2222-4333-8444-555555555555", true},
 		{setup.ShapeUUID, "11111111-2222-4333-8444-55555555555", false},
 		{setup.ShapeUUID, "11111111222243338444555555555555", false},
-		{setup.ShapeScalewayAccessKey, "SCWABCDEFGHIJ0123456", true},
-		{setup.ShapeScalewayAccessKey, "SCWABCDEFGHIJ012345", false},
-		{setup.ShapeScalewayAccessKey, "scwabcdefghij0123456", false},
 		{setup.ShapeMetaToken, "EAAGm0PX4ZCpsBA" + strings.Repeat("Zx9", 12), true},
 		{setup.ShapeMetaToken, "EAAGm0PX4Z", false},
 		{setup.ShapeMetaToken, "eaaGm0PX4ZCpsBA" + strings.Repeat("Zx9", 12), false},
@@ -118,7 +114,7 @@ func TestAnIdentifierShapeHoldsAPasteAndRefusesAMint(t *testing.T) {
 			t.Errorf("%s: the refusal quotes the value", tc.shape)
 		}
 	}
-	for _, shape := range []setup.Shape{setup.ShapeUUID, setup.ShapeScalewayAccessKey, setup.ShapeAppleAdsKey,
+	for _, shape := range []setup.Shape{setup.ShapeUUID, setup.ShapeAppleAdsKey,
 		setup.ShapeAppleAdsID} {
 		if value, err := shape.Mint(func() string { return "minted" }); err == nil || value != "" {
 			t.Errorf("%s minted %q", shape, value)

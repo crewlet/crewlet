@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/e2e/standintest"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
@@ -104,7 +105,7 @@ roles:
 	}
 	agents := n.engine.SeatAccessAPI(func(context.Context) (*config.Company, string, error) {
 		return n.engine.Company().Config, "", nil
-	}, nil, func() bool { return false })
+	}, func() bool { return false })
 	if err := agents.Sync(t.Context(), setupapi.AccessSync{
 		Kind: connection, Handles: []string{"ceo"}, AfterSave: true, By: by,
 	}); err != nil {
@@ -206,20 +207,22 @@ roles:
 }
 
 // codingPackages are the packages a node of the coding company has: the made-up
-// desk, whose tool in a box reads a token and a file.
+// desk, whose tool in a box reads a token and a file, and whose agents' git signs in.
 var codingPackages = moduletest.Packages{moduletest.Digest: strings.Replace(moduletest.Desk, "\nauth:\n", `
   box:
     env: {DESK_TOKEN: "{agent.token}", DESK_CONFIG: "{box.folder}/config.json"}
     files:
       config.json: '{{"token": "{agent.token}"}}'
+    git: {host: git.desk.example.com, user: oauth2, password: "{agent.token}"}
 auth:
 `, 1)}
 
 // A RUN'S BOX HOLDS WHAT ITS AGENT'S MODULE NAMES, from the company's document to
 // the harness's own environment: the variable and the file with this agent's
-// token, the file where its variable says and closed to everybody else, and
-// nothing of a second agent's. Gone with the box. Mutation: fill either with the
-// other agent's, or write the file beside where the variable says.
+// token, the file where its variable says and closed to everybody else, git signed in
+// to its host with that token and committing there as the agent, and nothing of a second
+// agent's. Gone with the box. Mutation: fill either with the other agent's, write the
+// file beside where the variable says, or leave git's hosts out of what a launch is given.
 func TestARunsBoxHoldsWhatItsAgentsModuleNames(t *testing.T) {
 	t.Parallel()
 	stateDir := t.TempDir()
@@ -272,6 +275,17 @@ roles:
 	}
 	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("the file is %v, %v; want it its user's alone", info, err)
+	}
+
+	git := gittest.NewClient(t).Env("GIT_CONFIG_PARAMETERS=" + env["GIT_CONFIG_PARAMETERS"])
+	answer, said, err := git.Try(t, "", strings.NewReader("url=https://git.desk.example.com/org/app.git\n\n"), "credential", "fill")
+	if err != nil || !strings.Contains(answer, "username=oauth2\npassword=swe-desk-token\n") {
+		t.Errorf("the harness's git signs in with\n%s(%v, %s)", answer, err, said)
+	}
+	work := git.Init(t)
+	git.Run(t, work, "remote", "add", "origin", "git@git.desk.example.com:org/app.git")
+	if got := git.Run(t, work, "config", "user.email"); !strings.HasPrefix(got, "swe@") {
+		t.Errorf("the agent's commits there are by %q, want it by its handle", got)
 	}
 
 	if err := os.WriteFile(release, nil, 0o600); err != nil {

@@ -74,12 +74,6 @@ func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) 
 	in := role.Integrations
 	var d Desired
 	switch lane {
-	case LaneDatadog:
-		b := in.Datadog
-		if b == nil {
-			return Desired{}, false
-		}
-		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: strings.TrimSpace(b.Role)}
 	case LaneGitLab:
 		b := in.GitLab
 		if b == nil {
@@ -104,24 +98,6 @@ func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) 
 			return Desired{}, false
 		}
 		d = Desired{Enabled: config.SeatAccessOn(b.Enabled)}
-	case LaneCloudflare:
-		b := in.Cloudflare
-		if b == nil {
-			return Desired{}, false
-		}
-		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: b.LevelOrDefault(), Grants: b.Grants}
-	case LaneDigitalOcean:
-		b := in.DigitalOcean
-		if b == nil {
-			return Desired{}, false
-		}
-		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: b.LevelOrDefault()}
-	case LaneScaleway:
-		b := in.Scaleway
-		if b == nil {
-			return Desired{}, false
-		}
-		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: b.LevelOrDefault(), Grants: b.Grants}
 	case LaneAWS:
 		b := in.AWS
 		if b == nil {
@@ -181,11 +157,6 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 	on := d.Enabled
 	in := &role.Integrations
 	switch lane {
-	case LaneDatadog:
-		if in.Datadog == nil {
-			in.Datadog = &config.RoleDatadog{}
-		}
-		in.Datadog.Enabled, in.Datadog.Role = &on, d.Level
 	case LaneGitLab:
 		if in.GitLab == nil {
 			in.GitLab = &config.RoleGitLab{}
@@ -216,22 +187,6 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 			in.Slack = &config.RoleSlack{}
 		}
 		in.Slack.Enabled = &on
-	case LaneCloudflare:
-		if in.Cloudflare == nil {
-			in.Cloudflare = &config.RoleCloudflare{}
-		}
-		in.Cloudflare.Enabled, in.Cloudflare.Level, in.Cloudflare.Grants = &on, d.Level, d.Grants
-	case LaneDigitalOcean:
-		if in.DigitalOcean == nil {
-			in.DigitalOcean = &config.RoleDigitalOcean{}
-		}
-		in.DigitalOcean.Enabled, in.DigitalOcean.Level = &on, d.Level
-	case LaneScaleway:
-		if in.Scaleway == nil {
-			in.Scaleway = &config.RoleScaleway{}
-		}
-		in.Scaleway.Enabled, in.Scaleway.Level, in.Scaleway.Projects = &on, d.Level, d.Scope
-		in.Scaleway.Grants = d.Grants
 	case LaneAWS:
 		if in.AWS == nil {
 			in.AWS = &config.RoleAWS{}

@@ -87,51 +87,6 @@ func githubSecret(s Secrets, handle string) string {
 	return s.GitHub
 }
 
-// datadog is the one route whose credential is not a signature.
-//
-// Datadog's Webhooks integration can attach headers, but only with fixed
-// values, so there is no HMAC to check and the shared token IS the
-// authentication. Everything else about the route is identical to its
-// neighbours, deliberately: the same five steps, the same 503 when there is
-// nothing to check against, the same claim before the wake.
-func (r *Receiver) datadog(w http.ResponseWriter, req *http.Request) {
-	raw, ok := r.body(w, req)
-	if !ok {
-		return
-	}
-	event := headerOr(req, "X-Datadog-Event", "monitor")
-	if !r.serving(w, "datadog", event) {
-		return
-	}
-	v, ok := r.authenticate(w, "datadog", r.secrets().Datadog,
-		req.Header.Get("X-Crewlet-Token"), raw, sharedToken)
-	if !ok {
-		return
-	}
-	body, ok := parseBody(w, raw)
-	if !ok {
-		return
-	}
-	r.accept(w, req, v, delivery{
-		source:  "datadog",
-		label:   "webhook:" + event,
-		summary: datadogSummary(body),
-		body:    body,
-		raw:     raw,
-		// Datadog stamps a notification id that survives its own
-		// retries. Without one there is nothing stable to claim on, and
-		// delivering twice beats dropping a firing monitor.
-		//
-		// THROUGH num, which accepts the NUMBER an unquoted `$ID` arrives
-		// as. `str` answered "" for it, so a template an operator wrote
-		// without quotes — the same slip [datadog.str] tolerates for
-		// every other field — silently turned retry suppression off and
-		// woke a seat once per delivery attempt.
-		key:     num(body, "id"),
-		headers: safeHeaders(req.Header),
-	}, statusOK)
-}
-
 func (r *Receiver) gitlab(w http.ResponseWriter, req *http.Request) {
 	raw, ok := r.body(w, req)
 	if !ok {
@@ -382,8 +337,7 @@ func (r *Receiver) confluenceCloud(w http.ResponseWriter, req *http.Request) {
 	// THE TOKEN ARRIVES HOWEVER THE SENDER CAN CARRY IT. The undocumented
 	// admin hook can only put it in the URL, so the query is read. A
 	// Confluence Automation "Send web request" rule, which IS documented
-	// and supported, can set a header, so the same header Datadog uses is
-	// read too. One route, one credential, two senders; the header wins
+	// and supported, can set a header, so that header is read too. One route, one credential, two senders; the header wins
 	// when both are present so a rule that set it is never judged by a
 	// stale query.
 	token := req.Header.Get("X-Crewlet-Token")

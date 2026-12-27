@@ -17,8 +17,9 @@ type Command struct {
 	// thread's stack takes 8.
 	Memory int64
 
-	// CPU is how long it may compute, on all its processors together, and zero as long
-	// as it lives. It is what ends one that computes on once the engine is gone.
+	// CPU is how long it may compute, on all its processors together. The kernel counts
+	// whole seconds and ends it one to three later. Zero is no limit, and then nothing ends a
+	// process that somebody took over and that computes on once its engine is gone.
 	CPU time.Duration
 }
 
@@ -29,10 +30,10 @@ type Command struct {
 // ctx is over once the process is to end: its engine told it to ([Process.Stop]), or is
 // gone. A PANIC ENDS THE PROCESS with every job in it.
 //
-// A job opens nothing, and that goes for what Go looks up by itself: a name, a time zone,
-// the certificate authorities a machine trusts. Its engine sends it what it needs of those.
-// Nor does it hear that its engine closed the channel until it uses that again, so it gives
-// what it does on conn a deadline.
+// A job can look nothing up, and its engine sends it what it needs: who is at the other end
+// of conn, whose RemoteAddr is nil, and what Go finds by itself elsewhere, as a name, a time
+// zone or the certificate authorities a machine trusts. Nor does it hear that its engine closed
+// the channel until it uses that again, so it gives what it does on conn a deadline.
 type Job func(ctx context.Context, ch *Channel, conn *net.TCPConn)
 
 // ErrStopped is a process that ended because its engine told it to.
@@ -45,20 +46,24 @@ const (
 	// Crashed is a fault of its own, a panic most of all.
 	Crashed Reason = "crashed"
 	// OutOfRoom is one that asked for more than [Command.Memory].
-	OutOfRoom Reason = "out-of-room"
+	OutOfRoom Reason = "out_of_room"
+	// OutOfThreads is one that was refused a thread: for want of its own memory, or because
+	// this machine, the engine's user or its container has none left. The words are the
+	// same, so IT SAYS NOTHING OF THE JOB.
+	OutOfThreads Reason = "out_of_threads"
 	// OutOfTime is one that computed for longer than [Command.CPU].
-	OutOfTime Reason = "out-of-time"
+	OutOfTime Reason = "out_of_time"
 	// BrokeRules is one its engine ended for what it said.
-	BrokeRules Reason = "broke-rules"
+	BrokeRules Reason = "broke_rules"
 	// Killed is one that somebody else ended, as the kernel does where a machine has no
-	// memory left.
+	// memory left. Whoever took a process over can have it end like that too.
 	Killed Reason = "killed"
 )
 
 // Valid is whether r is one of the reasons there are.
 func (r Reason) Valid() bool {
 	switch r {
-	case Crashed, OutOfRoom, OutOfTime, BrokeRules, Killed:
+	case Crashed, OutOfRoom, OutOfThreads, OutOfTime, BrokeRules, Killed:
 		return true
 	}
 	return false
@@ -76,6 +81,8 @@ func (e *EndError) Error() string {
 	switch e.Reason {
 	case OutOfRoom:
 		return "the process took more memory than it may have"
+	case OutOfThreads:
+		return "the process was refused a thread, for want of its own memory or because this machine has none left"
 	case OutOfTime:
 		return "the process computed for longer than it may"
 	case BrokeRules:

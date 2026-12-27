@@ -256,8 +256,7 @@ type Seat struct {
 	// its product APIs authenticate that account as Basic
 	// base64(address:token), so a seat holding only the token is refused,
 	// and the address is not something anybody can write down in advance
-	// because Atlassian invents it at creation time. Scaleway's is its API
-	// key's access key, which the scw CLI refuses to run without.
+	// because Atlassian invents it at creation time.
 	AlsoVars []string
 
 	// AccessLevel is the membership level the company's settings give THIS

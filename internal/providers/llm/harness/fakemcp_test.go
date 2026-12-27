@@ -154,6 +154,9 @@ type fakeCall struct {
 	// Own marks a call to one of the harness's own tools, which never reaches
 	// the server.
 	Own bool `json:"own,omitempty"`
+	// Answer is what one of its own tools answered, which its record shows and
+	// nobody else hears of.
+	Answer string `json:"answer,omitempty"`
 	// Asked is the name the model wrote, where the harness repaired it to Name
 	// before making the call — Hermes Agent's fuzzy repair of an unknown
 	// name. A recorder that shows what the model asked writes it.
@@ -198,7 +201,7 @@ func runFakeMCPHarness() {
 		os.Exit(0)
 	}
 	prompt, _ := io.ReadAll(os.Stdin)
-	os.Exit(playFake(script, prompt, os.Stdout, connectOrExit(script, config)))
+	os.Exit(playFake(context.Background(), script, prompt, os.Stdout, connectOrExit(script, config)))
 }
 
 // connectOrExit connects to the server the configuration names, or nil for a
@@ -217,7 +220,7 @@ func connectOrExit(script fakeScript, config string) *sdk.ClientSession {
 
 // playFake plays the script against the server cs connects to — none for nil —
 // printing the record on stdout, and returns the exit status.
-func playFake(script fakeScript, prompt []byte, stdout io.Writer, cs *sdk.ClientSession) int {
+func playFake(ctx context.Context, script fakeScript, prompt []byte, stdout io.Writer, cs *sdk.ClientSession) int {
 	if script.PromptTo != "" {
 		_ = os.WriteFile(script.PromptTo, prompt, 0o600)
 	}
@@ -247,7 +250,7 @@ func playFake(script fakeScript, prompt []byte, stdout io.Writer, cs *sdk.Client
 	tools := []string{"WebFetch", "WebSearch"}
 	if cs != nil {
 		defer cs.Close()
-		listed, err := cs.ListTools(context.Background(), nil)
+		listed, err := cs.ListTools(ctx, nil)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "fake: list:", err)
 			return 72
@@ -311,11 +314,18 @@ func playFake(script fakeScript, prompt []byte, stdout io.Writer, cs *sdk.Client
 			_ = os.WriteFile(path, []byte(r.RefreshLogin), 0o600)
 		}
 		for j, c := range r.Calls {
+			answered := func(result string) {
+				emit(map[string]any{"type": "user", "message": map[string]any{"role": "user",
+					"content": []any{map[string]any{"type": "tool_result", "tool_use_id": ids[j], "content": result}}}})
+			}
+			if c.Own && c.Answer != "" {
+				answered(c.Answer)
+			}
 			if c.Own || cs == nil {
 				continue
 			}
 			raw, _ := json.Marshal(orEmpty(c.Args))
-			res, err := cs.CallTool(context.Background(), &sdk.CallToolParams{
+			res, err := cs.CallTool(ctx, &sdk.CallToolParams{
 				Name: c.Name, Arguments: json.RawMessage(raw),
 				Meta: sdk.Meta{"claudecode/toolUseId": ids[j]},
 			})
@@ -323,8 +333,7 @@ func playFake(script fakeScript, prompt []byte, stdout io.Writer, cs *sdk.Client
 			if err == nil {
 				result = resultText(res)
 			}
-			emit(map[string]any{"type": "user", "message": map[string]any{"role": "user",
-				"content": []any{map[string]any{"type": "tool_result", "tool_use_id": ids[j], "content": result}}}})
+			answered(result)
 		}
 	}
 	if script.Stderr != "" {
@@ -396,7 +405,7 @@ func runFakeServer(script fakeScript) {
 	if err != nil {
 		os.Exit(73)
 	}
-	code := playFake(script, prompt, f, cs)
+	code := playFake(context.Background(), script, prompt, f, cs)
 	_ = f.Close()
 	writeWhole(fakeDoneFile, []byte(strconv.Itoa(code)))
 	park(false)

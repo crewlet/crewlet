@@ -391,7 +391,7 @@ proof goes the other way: the node that took it stamps the instant at the earlie
 the fleet's time can be and every node judges its window at the latest, so the
 proof is honoured at most until its window ends, never late, and refused early by
 at most twice the sum of the two bounds. An agent's
-[grant beside its level](../integrations/cloudflare.md#giving-one-agent-one-more-permission)
+[grant beside its level](../integrations/google-cloud.md#granting-one-more-role)
 goes the same way: its `expires_at` is minted at the earliest and judged at
 the latest, so a grant is honoured at most until that instant on the fleet's
 clock (never late), and leaves the credential a minute before it. So does a
@@ -445,11 +445,12 @@ needs two landed beats again.
 
 ### The room the stream's volume needs
 
-The engine keeps thirteen ordered logs on the stream: the tracker's mutation
+The engine keeps fourteen ordered logs on the stream: the tracker's mutation
 log, the knowledge base's log, the executor log, Gitlet's
 log, the identity estate's log, the usage log, the artifacts log, the
 artifact datastore's log, Ask Crewlet's log, the chat log, the access log, the
-atlas log and the advisor log.
+atlas log, the advisor log and the email log, each on every data node whatever
+the company uses.
 Each log's byte ceiling is **reserved** on the volume holding `stream.store_dir` when its stream is
 created: the embedded broker grants a ceiling in full, up front, or refuses to
 create the stream at all. Its limit is `stream.store_max_bytes` where you set
@@ -482,14 +483,15 @@ With nothing set, a node starting on an empty stream directory reserves:
 | The access log (128 MiB by default, scaled down where the broker is short) | 64 MiB | `stream.access_log_max_bytes` |
 | The atlas log (128 MiB by default, scaled down where the broker is short) | 64 MiB | `stream.atlas_log_max_bytes` |
 | The advisor log (512 MiB by default, scaled down where the broker is short) | 64 MiB | `stream.advisor_log_max_bytes` |
-| **The thirteen logs together** | **7.81 GiB** | |
-| The object store's `nats` bucket, reserved before the logs | a quarter of the broker's limit, 2.60 GiB at the minimum | `store.objects.nats_max_bytes` |
+| The email log (512 MiB by default, scaled down where the broker is short) | 64 MiB | `stream.email_log_max_bytes` |
+| **The fourteen logs together** | **7.88 GiB** | |
+| The object store's `nats` bucket, reserved before the logs | a quarter of the broker's limit, 2.62 GiB at the minimum | `store.objects.nats_max_bytes` |
 
-So the broker needs a limit of at least **10.42 GiB**, which an embedded
-broker sizing itself at three quarters of the volume reaches with **13.89 GiB
-free** on the volume holding `stream.store_dir` (about 14.9 GB). With the
+So the broker needs a limit of at least **10.50 GiB**, which an embedded
+broker sizing itself at three quarters of the volume reaches with **14.00 GiB
+free** on the volume holding `stream.store_dir` (about 15.0 GB). With the
 objects in S3 (`store.objects.backend: s3`) no bucket is reserved, and the
-logs' 7.81 GiB alone needs 10.42 GiB free. These are the least that **boots**:
+logs' 7.88 GiB alone needs 10.50 GiB free. These are the least that **boots**:
 the mailboxes, the other coordination buckets and a joining node's snapshot
 reserve nothing and grow into whatever is left, so give a production host far more.
 The webhook delivery memory, `crewlet_deliveries`, is bounded by age alone:
@@ -506,8 +508,8 @@ buckets keep 768 MiB beside it. So a fresh node has one of two sizes:
 
 | Free on the stream's volume | With the objects in S3 | The queue |
 |---|---|---|
-| less than about 15.7 GiB | less than about 11.8 GiB | none: that memory is lost, and its run names it (`unapplied`) |
-| 15.7 GiB or more, a 17Gi volume | 11.8 GiB or more, a 13Gi volume | 256 MiB |
+| less than about 15.8 GiB | less than about 11.8 GiB | none: that memory is lost, and its run names it (`unapplied`) |
+| 15.8 GiB or more, a 17Gi volume | 11.8 GiB or more, a 13Gi volume | 256 MiB |
 
 A node that makes none logs `harness_memory_keeps_no_queue` with the room it
 found. Give the volume more room, or raise `stream.store_max_bytes`, and the next
@@ -525,7 +527,7 @@ configuration reserves, split into the logs and the bucket.
 
 - `store.objects.nats_max_bytes` sets the bucket's reservation instead of a
   quarter of the broker's limit. At its smallest, 1 GiB, a fresh node needs a
-  limit of **8.81 GiB**, which three quarters of **11.75 GiB free** reaches.
+  limit of **8.88 GiB**, which three quarters of **11.83 GiB free** reaches.
   The bucket then holds at most 1 GiB of the company's files until you raise
   the setting and restart a data node, which raises the reservation where the
   broker can grant it; see
@@ -539,10 +541,11 @@ configuration reserves, split into the logs and the bucket.
 The fixed-default logs' fields also go lower: `stream.iam_log_max_bytes`,
 `stream.usage_log_max_bytes`, `stream.assistant_log_max_bytes`,
 `stream.executor_log_max_bytes`, `stream.access_log_max_bytes`,
-`stream.atlas_log_max_bytes` and `stream.advisor_log_max_bytes` accept 64 MiB.
+`stream.atlas_log_max_bytes`, `stream.advisor_log_max_bytes` and
+`stream.email_log_max_bytes` accept 64 MiB.
 The other six fields accept no less than 1 GiB, so setting them only moves the
 figure up.
-- **A floor is per log, not universal.** Those seven go down to 64 MiB because
+- **A floor is per log, not universal.** Those eight go down to 64 MiB because
   their logs grow slowly, and a ceiling is granted in full at create time, so a
   log at a disk-sized floor costs free space a node needs before it can start,
   for a log that will not fill it. The identity log grows with headcount and
@@ -562,19 +565,23 @@ figure up.
   fleet, since it keeps what every node's machine did, about 1.2 MB a node a
   day: a week of a ten-seat company's on six nodes fits in 64 MiB, but of the
   reference company's only on one, so a larger fleet on a host this small sets
-  `stream.advisor_log_max_bytes` itself. The usage log is
+  `stream.advisor_log_max_bytes` itself. The email log grows with the emails the
+  company's agents get and send, about 9 KB for one and its answer (measured): a
+  week of a thousand of those a day fits in 64 MiB, and while email is off it
+  holds next to nothing. The usage log is
   a census of node-days (about 18 MB for a ten-seat node's 181 days).
 - **More room buys longer logs, up to a point.** Unset, the mutation log asks
   for a quarter of the free space (4..64 GiB), the knowledge base's log, the
   artifacts log and the artifact datastore's log each for a quarter of the
   mutation log's, the code log for two thirds of the mutation log's, the chat
-  log for 8 GiB, the identity estate's log, Ask Crewlet's, the executor log
-  and the advisor log for a flat 512 MiB each, the access and atlas logs for a
+  log for 8 GiB, the identity estate's log, Ask Crewlet's, the executor log,
+  the advisor log and the email log for a flat 512 MiB each, the access and atlas logs for a
   flat 128 MiB each and the usage log for a flat 1 GiB. None of the flat ones
   is derived from the disk: the identity and Ask Crewlet logs grow with
   headcount, the executor and access logs with the turns the seats run, the
   atlas log with what people record, the advisor log with what the Advisor
-  records and the fleet's nodes, and the usage log is a count of node-days
+  records and the fleet's nodes, the email log with the agents' emails, and the
+  usage log is a count of node-days
   rather than a rate, so more disk buys them nothing. The chat log's ask does
   not follow the mutation log's as the knowledge base's does, so if you set
   `stream.tracker_log_max_bytes` for a long blocked trim, set
@@ -583,29 +590,24 @@ figure up.
   whenever they ask for more than the logs' share — five eighths of what the
   broker's limit leaves once the `nats` bucket has taken its quarter of it,
   about 35 % of the free space on a first boot — which is every volume with
-  less than about 472 GiB free (with the mutation log at its 64 GiB clamp the
-  thirteen ask for 165.9 GiB: 64 + 16 + 16 + 16 + 42⅔ + 1 + ½ + ½ + 8 + ½ +
-  0.1 + 0.1 + ½); from there up each log gets what it asked for. With the
+  less than about 474 GiB free (with the mutation log at its 64 GiB clamp the
+  fourteen ask for 166.4 GiB: 64 + 16 + 16 + 16 + 42⅔ + 1 + ½ + ½ + 8 + ½ +
+  0.1 + 0.1 + ½ + ½); from there up each log gets what it asked for. With the
   objects in S3 no bucket is reserved and the share is five eighths of three
   quarters of the broker's limit, about 47 % of the free space, so from about
-  354 GiB free.
+  356 GiB free.
 - **The code log's ask is paid whether or not anything pushes.** Below about
-  472 GiB free it comes out of the other logs' share: at 100 GiB free
-  the mutation log is created at 12.0 GiB rather than 15.7, at 256 GiB at 34.4
-  rather than 46.5 — windows about a quarter shorter for a blocked trim — and
+  474 GiB free it comes out of the other logs' share: at 100 GiB free
+  the mutation log is created at 11.9 GiB rather than 15.6, at 256 GiB at 34.3
+  rather than 46.3 — windows about a quarter shorter for a blocked trim — and
   the knowledge base's, the artifacts and the artifact datastore's logs by the
   same proportion. A company that hosts no code and is short of room sets
   `stream.code_log_max_bytes: 1073741824` before the first boot; the
   [replication guide](replication.md#what-the-code-logs-reservation-costs) has
   the table and what to do once the streams exist.
 - **The ceilings are fixed when the streams are created.** Moving the node to
-  a bigger volume, or setting `stream.tracker_log_max_bytes`,
-  `stream.pages_log_max_bytes`, `stream.code_log_max_bytes`,
-  `stream.artifacts_log_max_bytes`, `stream.artifact_data_log_max_bytes`,
-  `stream.iam_log_max_bytes`, `stream.usage_log_max_bytes`,
-  `stream.assistant_log_max_bytes`, `stream.chat_log_max_bytes` or
-  `stream.executor_log_max_bytes` later, changes nothing about streams that
-  already exist; `crewlet retention set-capacity` is what changes a running
+  a bigger volume, or setting one of these fields later, changes nothing about
+  streams that already exist; `crewlet retention set-capacity` is what changes a running
   log's ceiling. A log derived from the disk that is created later (one a new
   version adds) is sized from what the existing logs' ceilings leave of that
   share, so logs that already hold all of it leave it the 1 GiB floor.
@@ -791,7 +793,7 @@ So every member of an embedded cluster compares its number of messages with the 
 - Restart a member that raises [`stream_writes_stopped`](#a-stream-that-is-no-longer-written), once its volume is well, whether a refill is under way or not. It writes nothing until then, so its copy never catches up.
 - Restart one of [two members with short copies](#two-short-copies), the one that both alarms name.
 
-Least of all touch a member that the alarm says holds the stream whole. If a member is stopped or has to be restarted, and it may be the only one that holds the stream whole, copy its `store_dir` before it starts: the alarm says so wherever that can't be ruled out. It gives a member's peer id where nobody knows the name, because every member that is up started while that one was down. That is the one of the stream's members that isn't running. The reasons:
+Least of all touch a member that the alarm says holds the stream whole. If a member is stopped or has to be restarted, and it may be the only one that holds the stream whole, copy its `store_dir` before it starts: the alarm says so wherever that can't be ruled out. What only it holds can be lost as soon as it starts. The copy can't be put back, but it [can be read](#the-old-blocks). The alarm gives a member's peer id where nobody knows the name, because every member that is up started while that one was down. That is the one of the stream's members that isn't running. The reasons:
 
 - **Before the refill**, a whole copy that was away can come back as short as the short one, however briefly it was away. That happens when the short member leads meanwhile, and what the whole one alone still held is then gone for good.
 - **During the refill**, from the moment the short copy has left until the new one is filled, the stream has two copies, which confirm every write together. If either member stops, the stream stops too, and stays so until that member is back: with three members nothing else is left to confirm a write. A bucket is filled within seconds, a large object stream takes longer. The alarm stands all that time and says since when the copy is being refilled. If the stream takes no writes meanwhile, it says so first, with the member to start. If every member is there and the stream still has no leader after half a minute, the broker of one of them can no longer write its files, which may show only when the short copy leaves. The alarm then says to restart that member, by name if its broker answers that it has stopped, otherwise as the one that raises `stream_writes_stopped`, and the refill goes on by itself after that.
@@ -806,7 +808,7 @@ If a try fails, the node logs `stream_copy_not_refilled` and tries again ten min
 
 Such a stream doesn't heal by itself: while one copy is made anew the other two have to be whole, so neither is refilled, and both nodes keep the alarm. **Restart one of the two, the one that both alarms name**: the one that holds less, which the others can do without, or the first by name where both hold as much. It starts with an empty copy, which the whole member fills. Once that copy is whole the other node refills its own, with nothing restarted. Wait until neither raises the alarm before you touch another member.
 
-Don't stop or restart the member that both alarms say holds the stream whole: nobody else has what the two lost. If it stops while the copy is filled, the stream takes no writes until it is back, or the other short member leads it, and what both lack reads as never written. Then copy its `store_dir` before you start it.
+Don't stop or restart the member that both alarms say holds the stream whole: nobody else has what the two lost. If it stops while the copy is filled, the stream takes no writes until it is back, or the other short member leads it, and what both lack reads as never written. Then copy its `store_dir` before you start it, to be able to [read](#the-old-blocks) what only it holds.
 
 If the restarted node still raises the alarm with `not refilled at this node's start`, it says why, for example that a member can't be reached or that the volume has no room. Deal with that and restart the node once more.
 
@@ -814,16 +816,23 @@ If the restarted node still raises the alarm with `not refilled at this node's s
 
 They stay in `<store_dir>/set-aside/<stream>/<time>/msgs`, those of a copy emptied at a start with their raft log in `log` beside them, until every copy of the stream has been whole for three days in a row, then the node removes them and logs `stream_blocks_removed`. What turns out to be missing on a Friday evening is still there on Monday. A member that restarts doesn't start the three days again unless it is away for more than an hour; a copy found short does. Until then the disk holds up to a second copy of the stream. With less than 1 GiB free the node logs `stream_blocks_hold_space` once an hour, and whether to delete them sooner is up to you. If all copies lack the same messages and nobody notices for three days, the old blocks are gone too.
 
-You need them only if the old copy held something that the others don't. Don't put them back into place: they lack what the copy was refilled for. The member would either drop what only they hold, or take the lead, and what they lack then reads as missing. Read them with a server of their own instead, and write what is missing to the fleet again:
+You need them only if the old copy held something that the others don't. The same goes for a `store_dir` that you copied after a clean stop of its node. Don't put either back into place:
+
+- **The old blocks** lack what the copy was refilled for. The member would either drop what only they hold, or take the lead, and what they lack then reads as missing.
+- **A copied `store_dir`** is behind the others by now, and the member drops what only it holds as it catches up.
+
+Don't write a [state log](replication.md)'s record again either: it would get a new place at the log's end, and every node would take it for a change made now. It only tells you what was lost. A bucket's value that the fleet has lost, and hasn't written since, can be written again by hand [with the `nats` tool](#reaching-an-embedded-fleets-broker-with-the-nats-tool).
+
+Read both with a server of their own:
 
 1. Start a `nats-server` with JetStream on an empty directory, on any machine, and make a stream of the same name with one replica. A bucket's stream is named `KV_<bucket>`, and `nats kv add <bucket>` makes it.
-2. Stop that server and replace `jetstream/$G/streams/<stream>/msgs` in its directory with a copy of the `msgs` directory set aside.
+2. Stop that server and replace `jetstream/$G/streams/<stream>/msgs` in its directory with a copy of the `msgs` directory set aside, or of the one at that same place in the copied `store_dir`.
 3. Start it again. `nats kv get` and `nats stream get` read the old copy.
 
 What this doesn't cover:
 
-- **The whole copy down, the other two short.** They have nobody to compare with that holds more, so one of them leads, and what both lack reads as never written. An alarm raised while the whole member was up stands, and one for files that went missing while a node was stopped is raised at its start, but any other loss that happens while the whole member is down raises none until it's back. Then it usually gets the lead. But a short leader that compacted its log meanwhile makes the returning member as short as itself, for good, and the alarm ends. It compacts every two to three minutes, and sometimes as soon as it is elected, so even a short absence can be enough. Copy that member's `store_dir` before you start it, however soon.
-- **A member that stops while another one's copy is refilled, and never comes back.** The stream can stand still until it is back. If its store is gone for good, the last writes may be left in one place alone: the log of the member that was being refilled. So keep that member's `store_dir` and don't let the group be made anew. The engine has no command to carry on with what is left, so that is for a person to decide. Stop that member and the third one, copy each one's `store_dir`, and read both copies, and the blocks under `set-aside`, [with a server of their own](#the-old-blocks). Only then make the stream anew, and write what you read to it.
+- **The whole copy down, the other two short.** They have nobody to compare with that holds more, so one of them leads, and what both lack reads as never written. An alarm raised while the whole member was up stands, and one for files that went missing while a node was stopped is raised at its start, but any other loss that happens while the whole member is down raises none until it's back. Then it usually gets the lead. But a short leader that compacted its log meanwhile makes the returning member as short as itself, for good, and the alarm ends. It compacts every two to three minutes, and sometimes as soon as it is elected, so even a short absence can be enough. Copy that member's `store_dir` before you start it, however soon, to be able to [read](#the-old-blocks) what only it held.
+- **A member that stops while another one's copy is refilled, and never comes back.** The stream can stand still until it is back. If its store is gone for good, the last writes may be left in one place alone: the log of the member that was being refilled. So keep that member's `store_dir` and don't let the group be made anew. The engine has no command to carry on with what is left, so that is for a person to decide. Stop that member and the third one, copy each one's `store_dir`, and read both copies, and the blocks under `set-aside`, [with a server of their own](#the-old-blocks). Only then make the stream anew. What you read of a bucket goes back by hand. A state log that was made anew has to be [re-anchored](retention.md#re-anchoring-a-recreated-or-restored-log).
 - **A restart of all members at once.** If the short one is elected first, it can make a member that was stopped before the last writes as short as itself, before it hands the lead over. The member that was stopped last keeps everything and gets the lead. Restart one member at a time.
 - **A consumer that a short member wins.** Until the member gives it up, a few seconds after the member's start and a few milliseconds later on, it can step over messages, and one that nobody has read from yet does so at once. A member wins consumers when another one stops. So after a restart wait two minutes, and until no member raises the alarm, before you restart the next.
 - **A consumer with one copy.** The broker keeps a node's watch or feed on one member. On the short one it steps over what is missing until the refill, which ends it, and the node opens another.
@@ -990,7 +999,7 @@ The engine **stops itself**: it logs `jetstream_connection_closed_for_good` and 
 for good …` — followed by `; the start failed on it at:` and the step that met the closed
 connection, rather than that step's bare `nats: connection closed`. Either way the node comes back by itself once the cause is fixed: `crewlet run` [starts the engine again](../reference/cli.md#when-the-engine-fails), and under `crewlet engine` whatever runs it does, as Kubernetes. The same applies to the second connection the coordination store holds on an embedded broker, whose loss alone leaves every acknowledgement landing, so that drain waits for the running turns as `SIGTERM`'s does, and to this node's own embedded broker going away: a connection to it tries again once a second for as long as a boot gives that broker's listeners once started (30 seconds, solo or clustered), and nothing but a restart brings a broker in this process back. It tries that member and no other: a cluster member advertises its peers' client addresses and a node's connections ignore them, so a node whose own member has stopped ends its engine, and the next one starts the two together, rather than running a replica short. A snapshot donor's connection is the exception: it serves *peers*, and a node whose donor is down still serves its own company, so its closing never stops the node; the donor [dials again](retention.md) by itself.
 
-**The account needs more than publish and subscribe.** A node idempotently creates what it uses on every start: the seven engine streams (`CREWLET_AGENT`, `CREWLET_EVENTS`, `CREWLET_NOTIFICATIONS`, `CREWLET_CONFIG`, `CREWLET_DLQ`, `CREWLET_CUSTODY`, `CREWLET_FAILED`), the thirteen state-log domain streams (`CREWLET_TRACKER_LOG`, `CREWLET_PAGES_LOG`, `CREWLET_IAM_LOG`, `CREWLET_USAGE_LOG`, `CREWLET_CODE_LOG`, `CREWLET_ARTIFACTS_LOG`, `CREWLET_ARTIFACT_DATA_LOG`, `CREWLET_ASSISTANT_LOG`, `CREWLET_CHAT_LOG`, `CREWLET_EXECUTOR_LOG`, `CREWLET_ACCESS_LOG`, `CREWLET_ATLAS_LOG`, `CREWLET_ADVISOR_LOG`), a stream per extra subject namespace a company publishes under, two durable consumers per seat mailbox (the inbox and its priority lane, each an ordinary API call, measured at 1.7 ms), the thirty-two `crewlet_*` KV buckets ([listed with what each holds](../concepts/architecture.md#5-where-state-lives)): three in the lease store, holding the seat and presence leases, the duty leases and the fencing epochs, and twenty-nine in the fleet store holding the shared records (the object store's backend record and its collector's report among them; `crewlet_harness_pending` only where the account has [room for it](#the-minimum-room-for-a-fresh-node)), and, on the default `nats` object store, the `crewlet_files` object store bucket (its stream is `OBJ_crewlet_files`). A credential scoped to publishing and consuming fails at boot, on the first stream it tries to create.
+**The account needs more than publish and subscribe.** A node idempotently creates what it uses on every start: the seven engine streams (`CREWLET_AGENT`, `CREWLET_EVENTS`, `CREWLET_NOTIFICATIONS`, `CREWLET_CONFIG`, `CREWLET_DLQ`, `CREWLET_CUSTODY`, `CREWLET_FAILED`), the fourteen state-log domain streams (`CREWLET_TRACKER_LOG`, `CREWLET_PAGES_LOG`, `CREWLET_IAM_LOG`, `CREWLET_USAGE_LOG`, `CREWLET_CODE_LOG`, `CREWLET_ARTIFACTS_LOG`, `CREWLET_ARTIFACT_DATA_LOG`, `CREWLET_ASSISTANT_LOG`, `CREWLET_CHAT_LOG`, `CREWLET_EXECUTOR_LOG`, `CREWLET_ACCESS_LOG`, `CREWLET_ATLAS_LOG`, `CREWLET_ADVISOR_LOG`, `CREWLET_EMAIL_LOG`), a stream per extra subject namespace a company publishes under, two durable consumers per seat mailbox (the inbox and its priority lane, each an ordinary API call, measured at 1.7 ms), the thirty-two `crewlet_*` KV buckets ([listed with what each holds](../concepts/architecture.md#5-where-state-lives)): three in the lease store, holding the seat and presence leases, the duty leases and the fencing epochs, and twenty-nine in the fleet store holding the shared records (the object store's backend record and its collector's report among them; `crewlet_harness_pending` only where the account has [room for it](#the-minimum-room-for-a-fresh-node)), and, on the default `nats` object store, the `crewlet_files` object store bucket (its stream is `OBJ_crewlet_files`). A credential scoped to publishing and consuming fails at boot, on the first stream it tries to create.
 
 **A coordination read costs one ordered pass certified against the stream's key index, and an account needs the consumer, stream-info, message-get and purge APIs.** A node lists coordination records constantly (several fifteen-second duty loops on every tick, an operator's readmission or retention report once each), but no state-log read and no seat's write waits on a listing: the state-log write fence reads its own domain's published trim floor by key (one `$JS.API.STREAM.MSG.GET` to the `positions` stream's leader) and creates no consumer. Each listing is one pass over a temporary consumer (on a replicated bucket, two metadata-raft proposals), beside the stream's info narrowed to the listing's keys (one request per hundred thousand keys), which names every key that has a message.
 

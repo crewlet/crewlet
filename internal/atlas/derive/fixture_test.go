@@ -33,12 +33,6 @@ func AcmeCompany() *config.Company {
 		Provisioning: &config.GitHubProvisioning{Org: "acme", Repos: []string{"acme/api", "web"}}}
 	in.GitLab = &config.GitLab{Enabled: true, URL: "https://gitlab.acme.example",
 		Provisioning: &config.GitLabProvisioning{Group: "platform", Projects: []string{"platform/infra"}}}
-	in.Datadog = &config.Datadog{Enabled: true, Provisioning: &config.DatadogProvisioning{Site: "us5.datadoghq.com"}}
-	in.Cloudflare = &config.Cloudflare{Enabled: true, Provisioning: &config.CloudflareProvisioning{
-		AccountID: "0123456789abcdef0123456789abcdef", Zones: []string{"acme.example", "Acme-Status.example."}}}
-	in.DigitalOcean = &config.DigitalOcean{Provisioning: &config.DigitalOceanProvisioning{Team: "acme"}}
-	in.Scaleway = &config.Scaleway{Enabled: true,
-		Provisioning: &config.ScalewayProvisioning{OrganizationID: "A1B2C3D4-0000-4000-8000-000000000001"}}
 	in.GoogleCloud = &config.GoogleCloud{Enabled: true,
 		Provisioning: &config.GoogleCloudProvisioning{IdentityProject: "acme-prod"}}
 	in.Atlassian = &config.Atlassian{OrgID: "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"}

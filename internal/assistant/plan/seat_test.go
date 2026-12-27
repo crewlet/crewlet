@@ -17,10 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/aws"
-	"github.com/crewlet/crewlet/internal/cloudflare"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/datadog"
-	"github.com/crewlet/crewlet/internal/digitalocean"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/googleads"
@@ -29,7 +26,6 @@ import (
 	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/metaads"
 	"github.com/crewlet/crewlet/internal/outside"
-	"github.com/crewlet/crewlet/internal/scaleway"
 	"github.com/crewlet/crewlet/internal/searchconsole"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -176,24 +172,20 @@ func guides() []plan.Input {
 	seat := seated(plan.SeatRead{Identity: invited("none", "")})
 	seat.Seat.Level, seat.Seat.LevelName = "", ""
 	return []plan.Input{
-		play(), seated(plan.SeatRead{Identity: invited("none", "")}), seat, datadogSeat(plan.SeatRead{}),
+		play(), seated(plan.SeatRead{Identity: invited("none", "")}), seat, awsSeat(plan.SeatRead{}),
 		slackSeat(plan.SeatRead{}),
 		in("google_analytics", googleanalytics.Guide(), googleanalytics.Requirements(nil)),
 		in("google_ads", googleads.Guide(), googleads.Requirements(nil)),
 		in("search_console", searchconsole.Guide(), searchconsole.Requirements(nil)),
 		in("admob", admob.Guide(), admob.Requirements(nil)),
 		in("adsense", adsense.Guide(), adsense.Requirements(nil)),
-		in("datadog", datadog.Guide(), datadog.Requirements(nil, nothing)),
 		in("gitlab", gitlab.Guide(), gitlab.Requirements(nil, nothing)),
-		in("cloudflare", cloudflare.Guide(), cloudflare.Requirements(nil, nothing)),
-		in("digitalocean", digitalocean.Guide(), digitalocean.Requirements(nil, nothing)),
+		in("aws", aws.Guide(), aws.Requirements(nil, "Acme", nothing)),
 		in("ssh", ssh.Guide(), ssh.Requirements(nil, nothing)),
 		in("github", github.Guide(), github.Requirements(nil, nothing)),
-		in("scaleway", scaleway.Guide(), scaleway.Requirements(nil, nothing)),
 		in("meta_ads", metaads.Guide(), metaads.Requirements(nil, nothing)),
 		in("apple_ads", appleads.Guide(), appleads.Requirements(nil, nothing)),
 		in("google_cloud", googlecloud.Guide(), googlecloud.Requirements("Acme", nil, nothing)),
-		in("aws", aws.Guide(), aws.Requirements(nil, "Acme", nothing)),
 		in("app_store_connect", appstoreconnect.Guide(), appstoreconnect.Requirements(nil, nothing)),
 	}
 }
@@ -262,15 +254,15 @@ func TestNoStepTheEngineSeesIsThePersonsWord(t *testing.T) {
 	}
 }
 
-// datadogSeat is Datadog's setup with SRE's goal at its Standard Role: a lane
+// awsSeat is AWS's setup with SRE's goal at Operate: a lane
 // granted by a level that narrows nobody, read as read.
-func datadogSeat(read plan.SeatRead) plan.Input {
-	read.Levelled, read.Integration = true, "Datadog"
-	return plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "datadog", Requirements: datadog.Requirements(nil,
-		func(string) (string, bool) { return "", false }), Prepare: datadog.Guide().Prepare},
+func awsSeat(read plan.SeatRead) plan.Input {
+	read.Levelled, read.Integration = true, "AWS"
+	return plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "aws", Requirements: aws.Requirements(nil, "Acme",
+		func(string) (string, bool) { return "", false }), Prepare: aws.Guide().Prepare},
 		Values: outside.Values{},
-		Seat: &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "datadog", LaneName: "Datadog",
-			Level: "role-std", LevelName: "Datadog Standard Role"},
+		Seat: &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "aws", LaneName: "AWS",
+			Level: "operate", LevelName: "Operate"},
 		SeatRead: read}
 }
 
@@ -298,8 +290,8 @@ func TestASeatGoalFollowsItsLanesShapeAndCanFinish(t *testing.T) {
 		title string
 		args  map[string]any
 	}{
-		{"a levelled lane", datadogSeat, "Turn SRE on at Datadog Standard Role",
-			map[string]any{"handle": "sre", "integration": "datadog", "enabled": true, "access": "role-std"}},
+		{"a levelled lane", awsSeat, "Turn SRE on at Operate",
+			map[string]any{"handle": "sre", "integration": "aws", "enabled": true, "access": "operate"}},
 		{"an on-or-off lane", slackSeat, "Turn SRE on",
 			map[string]any{"handle": "sre", "integration": "slack", "enabled": true}},
 	} {

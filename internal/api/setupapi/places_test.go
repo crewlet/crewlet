@@ -14,7 +14,7 @@ import (
 )
 
 // placesCompany connects Google Play with two developer accounts and
-// Cloudflare with its account named by a reference.
+// GitHub with its organization named by a reference.
 const placesCompany = `{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
@@ -22,7 +22,7 @@ const placesCompany = `{
   "integrations": {
     "google_play": {"developer_accounts": ["5678901234567890123", "1111"], "apps": ["com.example.app"],
       "console_apps": {"com.example.app": "1111/4975123456789012345"}},
-    "cloudflare": {"provisioning": {"account_id": "${CF_ACCOUNT}", "zones": ["example.com"]}}
+    "github": {"provisioning": {"org": "${GITHUB_ORG}", "repos": ["acme/web"]}}
   }
 }`
 
@@ -45,7 +45,7 @@ func TestAnIntegrationsVendorPagesAreTheCompanysOwn(t *testing.T) {
 	s := newSurface(t)
 	s.seedDocument(t, placesCompany)
 	s.vault.mu.Lock()
-	s.vault.values = map[string]string{"CF_ACCOUNT": "0123456789abcdef0123456789abcdef"}
+	s.vault.values = map[string]string{"GITHUB_ORG": "acme"}
 	s.vault.mu.Unlock()
 
 	code, play := placesOf(t, s, "google_play")
@@ -69,18 +69,18 @@ func TestAnIntegrationsVendorPagesAreTheCompanysOwn(t *testing.T) {
 		t.Errorf("google_play places = %v, want the console app's internal testing by its package", play)
 	}
 
-	code, cf := placesOf(t, s, "cloudflare")
-	i = slices.IndexFunc(cf, func(p map[string]any) bool { return p["place"] == "zone" })
-	if code != http.StatusOK || i < 0 || cf[i]["which"] != "example.com" {
-		t.Errorf("cloudflare places = %v, want the zone", cf)
+	code, hub := placesOf(t, s, "github")
+	i = slices.IndexFunc(hub, func(p map[string]any) bool { return p["place"] == "repo_settings" })
+	if code != http.StatusOK || i < 0 || hub[i]["which"] != "acme/web" {
+		t.Errorf("github places = %v, want the repository's settings", hub)
 	}
 	var body struct {
 		Values map[string][]string `json:"values"`
 	}
-	res := s.do(t, http.MethodGet, "/setup/integrations/cloudflare/places", "", nil)
+	res := s.do(t, http.MethodGet, "/setup/integrations/github/places", "", nil)
 	if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil ||
-		!slices.Equal(body.Values["account_id"], []string{"0123456789abcdef0123456789abcdef"}) {
-		t.Errorf("cloudflare values = %v (%v), want the resolved account", body.Values, err)
+		!slices.Equal(body.Values["org"], []string{"acme"}) {
+		t.Errorf("github values = %v (%v), want the resolved organization", body.Values, err)
 	}
 
 	if code, _ := placesOf(t, s, "ssh"); code != http.StatusNotFound {

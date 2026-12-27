@@ -406,37 +406,29 @@ providers:
     zulu:
       model: claude-sonnet-5
 integrations:
-  datadog:
+  gitlab:
     enabled: true
-    webhook_token: EXAMPLEDATADOGTOKEN0000000
-    route_to: ceo
+    url: https://gitlab.acme.example
+    signing_secret: "whsec_Y3Jld2xldC10ZXN0LXNpZ25pbmcta2V5LTMyYnl0ZXM="
     provisioning:
-      site: datadoghq.com
-      api_key: "${DD_API_KEY}"
-      app_key: "${DD_APP_KEY}"
-  cloudflare:
-    enabled: true
-    provisioning:
-      account_id: 0123456789abcdef0123456789abcdef
-      api_token: "${CLOUDFLARE_API_TOKEN}"
+      admin_token: "${GITLAB_ADMIN}"
+      group: acme
 roles:
   - name: CEO
     handle: ceo
     llm: zulu
     integrations:
-      datadog: {enabled: true, role: 00000000-0000-0000-0000-000000000001}
-      cloudflare: {enabled: true}
+      gitlab: {enabled: true, access_level: 30}
 `)
 	sealed := config.MapSource{
-		envref.SealedName("datadog", "APP_KEY", "ceo"):      "datadog-seat-key-not-real-0001",
-		envref.SealedName("cloudflare", "API_TOKEN", "ceo"): "cloudflare-seat-token-not-real-0001",
+		envref.SealedName("gitlab", "TOKEN", "ceo"): "gitlab-seat-token-not-real-0001",
 	}
 	e := &Engine{testNode: "node-a", mcp: mcp.NewBridge(nil, mcp.Supervision{}), cipher: valueRing(t, "k1"),
 		environ: sealed}
 	e.epoch.current.Store(company)
 	heldSeatChildren(t, e, "ceo", func() bool { return true })
 
-	for _, kind := range []string{"datadog", "cloudflare"} {
+	for _, kind := range []string{"gitlab"} {
 		draft := config.MCPServer{Name: kind + "-tools", Transport: config.TransportStdio, Command: os.Args[0],
 			Shared: org.Off(), Env: map[string]string{
 				ToolServerModeEnv:    "server",

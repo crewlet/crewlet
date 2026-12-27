@@ -429,7 +429,7 @@ func (t *pdfFont) says(code uint32, bytes pdfString) (text string) {
 	case t.cut == nil:
 		text = t.names[code]
 	}
-	return inTurn(plainLetters(strings.Map(func(c rune) rune {
+	return asPainted(plainLetters(strings.Map(func(c rune) rune {
 		if c = symbolOf(c); c == 0 || c == utf8.RuneError {
 			return -1
 		}

@@ -97,6 +97,11 @@ type ReanchoredRows struct {
 	// that a trim took, which then lay at Seq or below ([ReanchoredRows.trimmed]).
 	Seq      uint64    `json:"seq,omitempty"`
 	StoredAt time.Time `json:"stored_at,omitzero"`
+
+	// Ended is where it stopped judging by sequence, once a longer copy had brought the log from before it back, and
+	// what each later one says of that ([rowEnds]). While it is over, Missed is what this one said and the newest
+	// doesn't: the numbers it can't name on a shorter log.
+	Ended []RowEnd `json:"ended,omitempty"`
 }
 
 // trimmed is whether s is one whose record a trim took before anybody could name it ([trimmedOpener]), and
@@ -118,13 +123,13 @@ func RowsField(op string) VersionedField {
 // said is r as a generation record says it.
 func (r reanchorRow) said() ReanchoredRows {
 	return ReanchoredRows{Opened: r.opened, From: r.from, Restored: r.staleAfter > 0, Held: r.held, Lacked: r.lacked,
-		Missed: r.missed, Seq: r.openerSeq, StoredAt: r.openerAt}
+		Missed: r.missed, Seq: r.openerSeq, StoredAt: r.openerAt, Ended: r.ended}
 }
 
 // row is s as the rows that stand after it keep it.
 func (s ReanchoredRows) row() reanchorRow {
 	row := reanchorRow{opened: s.Opened, from: s.From, held: s.Held, lacked: s.Lacked, missed: s.Missed, openerSeq: s.Seq,
-		openerAt: s.StoredAt}
+		openerAt: s.StoredAt, ended: s.Ended, end: rowEnds(s.Ended).as(math.MaxUint32)}
 	if s.Restored {
 		row.staleAfter = s.Seq
 	}
@@ -139,7 +144,11 @@ func saysRows(cp Checkpoint, before reanchorRows, in ReanchorInputs, plan Reanch
 		Held: heldBy(cp, in.StreamCreatedAt), Lacked: lacked, Missed: missed}}
 	for _, r := range before {
 		if r.opened <= plan.keeps() {
-			r.missed = nil // the first says it, but for what a better copy than theirs holds
+			if r.end == 0 {
+				r.missed = nil // the first says it, but for what a better copy than theirs holds
+			} else if r.missed = r.missed.less(missed); plan.Opens {
+				r.missed = r.missed.past(plan.Cursor)
+			}
 			says = append(says, r.said())
 		}
 	}
@@ -298,7 +307,7 @@ type Followed struct {
 
 	// Regained is what the log holds again of the records these rows went on without and that generation's
 	// didn't ([regained]).
-	Regained SkippedRecords
+	Regained RegainedRecords
 
 	// Trimmed is that a trim took its record ([trimmedOpener]), and Unsure what isn't known of it for that,
 	// empty where nothing is in doubt: going on over it then takes [ReanchorGuard.Discard] too.
@@ -386,6 +395,13 @@ type TrimmedAt struct {
 	// Floor is the first record that a node which writes there has to have read up to: the trim may take what
 	// is below it at any time.
 	Floor uint64
+
+	// Left is the first record it left and LeftAt that one's instant ([Removed.LeftAt]), zero where it doesn't say.
+	Left   uint64
+	LeftAt time.Time
+
+	// Opened is the record that opened the trimming node's generation there ([OpenedOn]), zero for none it says.
+	Opened Opener
 }
 
 // Evicts is whether rows of the log that begins at first, which read it up to seq in generation gen, can write an
@@ -418,7 +434,11 @@ func (f FollowFacts) belongs(gates foldedGates, subject string, gen uint32) bool
 func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log StandingLog, db ReadEstate,
 	in ReanchorInputs, facts FollowFacts) (*Followed, error) {
 
-	cp, own, held, err := reanchoredCheckpoint(ctx, db, spec.Name)
+	_, own, err := in.Reanchors.rows()
+	if err != nil {
+		return nil, err
+	}
+	cp, held, err := CheckpointOf(ctx, db, spec.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -818,7 +838,7 @@ func (f *Followed) place(ctx context.Context, log StandingLog, cp Checkpoint, in
 	case onLog && !pastEnd(cp.At.Seq, in.LastSeq) && !f.trimmedOff(cp.At.Seq, at, in):
 		f.Cursor = cp.At.Seq
 		for _, r := range f.stands() {
-			if r.opened <= at || !r.lacks(cp.At.Seq) {
+			if r.opened <= at || !r.lacks(cp.At.Seq) || r.ends(cp.At.Seq) || r.over(cp.At.Seq) {
 				continue
 			}
 			if cp.At.Seq >= in.FirstSeq {

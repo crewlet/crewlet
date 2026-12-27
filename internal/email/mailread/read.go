@@ -12,9 +12,9 @@ type reader struct {
 
 	// What was taken of the message so far:
 	parts     int // its parts, those of nested messages with them
-	decoded   int // the bytes of the parts that hold no others
-	unwrapped int // and of the messages that were sent encoded in it
+	unwrapped int // the bytes of the messages that were sent encoded in it
 	members   int // the files in its archives
+	locals    int // the names that stand before those files
 	unpacked  int // and the bytes of them
 	hidden    int // the bytes of hidden text that the copy has
 

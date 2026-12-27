@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // Removing a model: `DELETE /config/llm-providers/{id}`.
@@ -159,11 +160,11 @@ func helperAddresses() string {
 // helperList is what say answers for each helper there is
 // ([config.Company.HelperModels]), so no text here leaves one out.
 func helperList(say func(config.ProviderJob) string) string {
-	var out []string
+	var out []words.Said
 	for _, h := range new(config.Company).HelperModels() {
-		out = append(out, say(h.Job))
+		out = append(out, words.Said(say(h.Job)))
 	}
-	return strings.Join(out, ", ")
+	return words.Or(out)
 }
 
 // addressOf is where a reference is answered.

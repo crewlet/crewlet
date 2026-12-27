@@ -148,8 +148,7 @@ func Requirements(in *config.GitHub, resolve func(string) (string, bool)) []setu
 		},
 	}
 
-	// RESOLVED BY FIELD, not by position, which datadog's own list says at
-	// length and this one had not been given yet. Five index writes against
+	// RESOLVED BY FIELD, not by position. Five index writes against
 	// a literal above them means inserting a field — the organization token
 	// here — silently pairs every later field's value with the row before
 	// it: the hook choice would have reported the organization's presence,

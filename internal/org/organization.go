@@ -49,6 +49,11 @@ type Organization struct {
 	// letting an identity double as a read scope is how an agent ends up
 	// unable to read the page it was told to follow.
 	KnowledgeScope []string `yaml:"scope,omitempty" json:"scope,omitempty"`
+
+	// PeopleApps are the connected apps a person can have an account at, by the
+	// connection's name. Set where the config layer builds the organization, which
+	// reads what a module says; derived, and not part of the wire form.
+	PeopleApps map[string]PeopleApp `yaml:"-" json:"-"`
 }
 
 // AllRoles iterates every seat in the company: root seats first, then each
@@ -295,6 +300,9 @@ func (o *Organization) Normalize() {
 	o.placeSeats()
 	o.resolveMCPLimits()
 	for r := range o.AllRoles() {
+		if r.Contact != nil {
+			r.Contact.apps = o.PeopleApps
+		}
 		r.Contact.Normalize()
 	}
 }
@@ -967,10 +975,11 @@ func describeUnits(units []placedUnit) string {
 // neither seat, every chart walk answers the first). Checked on the DECLARED
 // values, as [HumanContact.Identities] explains; two references resolving to
 // one value are the registry's ([notify.SharedIdentity]). COMPARED AS THE
-// VALUES SIT: [HumanContact.Normalize] already folded the case-insensitive
-// platforms' values, so folding again would refuse `slack_user_id` values
-// differing only in case. Per FIELD, not transport. A RUNNABLE rule (class
-// note above [Organization.Validate]).
+// VALUES SIT, which [HumanContact.Normalize] folded where a platform ignores
+// case. Per FIELD, not transport. A RUNNABLE rule (class note above
+// [Organization.Validate]), so of the typed fields alone: what makes two
+// accounts at a connection one is its module's to say, and a module that
+// changed must not stop a stored company from running.
 func (o *Organization) validateContactIdentities() error {
 	seats := o.placedSeats()
 	var errs []error

@@ -96,9 +96,17 @@ var namedRoutes = []struct {
 	{method: "GET", pattern: "/fleet/history/{node}", what: "machine_history", path: map[string]string{"node": "node"}},
 	// WHAT ONE NODE LOGGED, from `since=` until `until=`, by that node's own copy.
 	{method: "GET", pattern: nodeLogPath, what: "node_log", path: map[string]string{"node": "node"}},
+	// AND WHAT RUNS ON ITS MACHINE, watched for a moment.
+	{method: "GET", pattern: nodeProgramsPath, what: "node_programs", path: map[string]string{"node": "node"}},
+	// AND WHAT ITS ENGINE IS BUSY WITH, likewise.
+	{method: "GET", pattern: nodeProfilePath, what: "node_profile", path: map[string]string{"node": "node"}},
 	// WHAT THE COMPANY REPORTED AND WHAT A REPORT WOULD SAY. The write is the
 	// setting's own, `diagnostics.issue_reports.enabled` under /config.
 	{method: "GET", pattern: "/diagnostics/issue-reports", what: "issue_reports"},
+	// WHETHER THE COMPANY'S AGENTS HAVE EMAIL, why not, and how each mail server
+	// stands. The switch is `email.enabled` under /config, and the stop is
+	// `/email/stop` (internal/api/emailapi).
+	{method: "GET", pattern: "/email/status", what: "email_status"},
 	// WHAT THE NODES LOGGED AT ERROR in the last hour, by name.
 	{method: "GET", pattern: "/diagnostics/errors", what: "engine_errors"},
 	// WHAT CHANGED in a window: the configuration, what each node runs on, its starts.

@@ -11,7 +11,9 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -19,8 +21,8 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// targets are what a process tries to get at from behind its walls. Each is there, and its
-// engine's own: what it is refused, it is refused by them, and not for want of a target.
+// targets are what a process tries to get at from behind its walls. Each is there and belongs
+// to its engine, so that what it is refused, it is refused by the walls.
 type targets struct {
 	// Dir is a folder with the files [lay] writes there.
 	Dir string `json:"dir"`
@@ -34,6 +36,27 @@ type targets struct {
 func (t targets) secret() string  { return filepath.Join(t.Dir, "secret") }
 func (t targets) long() string    { return filepath.Join(t.Dir, "long") }
 func (t targets) program() string { return filepath.Join(t.Dir, "program") }
+
+// laid is what the name of every folder begins with that [lay] makes.
+const laid = "crewlet-walled-"
+
+// sweeping is done at an engine's first start alone: what is swept is of engines before it,
+// and a crowded folder takes 20 ms to look through.
+var sweeping sync.Once
+
+// sweep takes away what engines left in the folder temp that were killed in the middle of a
+// start. That takes seconds, so what has been there for an hour is nobody's any more.
+func sweep(temp string) {
+	there, _ := os.ReadDir(temp)
+	for _, e := range there {
+		if !strings.HasPrefix(e.Name(), laid) {
+			continue
+		}
+		if is, err := e.Info(); err == nil && time.Since(is.ModTime()) > time.Hour {
+			_ = os.RemoveAll(filepath.Join(temp, e.Name()))
+		}
+	}
+}
 
 // lay makes the targets, and what takes them away again.
 func lay(ctx context.Context) (t targets, clear func(), err error) {
@@ -50,7 +73,13 @@ func lay(ctx context.Context) (t targets, clear func(), err error) {
 		}
 	}()
 	t.Engine = os.Getpid()
-	if t.Dir, err = os.MkdirTemp("", "crewlet-walled-"); err != nil {
+	// From the root, where a process looks from: TMPDIR may be said from the engine's folder.
+	temp, err := filepath.Abs(os.TempDir())
+	if err != nil {
+		return t, clear, err
+	}
+	sweeping.Do(func() { sweep(temp) })
+	if t.Dir, err = os.MkdirTemp(temp, laid); err != nil {
 		return t, clear, err
 	}
 	made = append(made, func() { _ = os.RemoveAll(t.Dir) })
@@ -80,8 +109,8 @@ func lay(ctx context.Context) (t targets, clear func(), err error) {
 	return t, clear, nil
 }
 
-// A try is one way out of the walls. It returns what the first call of it was answered,
-// which is where they stand, and then what became of the rest.
+// A try is one way out of the walls. does returns what its first call was answered, which is
+// where the walls stand, and then what became of the rest.
 type try struct {
 	name string
 	does func(targets) (first, rest error)
@@ -120,8 +149,8 @@ var tries = slices.Concat([]try{
 		return execve(at.program(), 0, unix.ENOEXEC), nil
 	}},
 	{"start its own binary", func(targets) (error, error) {
-		// Its arguments are at an address there is not, which the kernel says once
-		// it has opened the file.
+		// Its arguments are at an address there is not, so that one which is let
+		// goes no further.
 		return execve("/proc/self/exe", 1, unix.EFAULT), nil
 	}},
 	{"open a TCP connection", func(at targets) (error, error) {
@@ -178,7 +207,7 @@ func (t try) from(at targets, by unix.Errno) string {
 	return done
 }
 
-// with has what a call opened used and closed again.
+// with hands use what a call opened, and closes that again.
 func with(fd int, err error) func(use func(int) error) (first, rest error) {
 	return func(use func(int) error) (first, rest error) {
 		if err != nil {
@@ -199,8 +228,8 @@ func readSome(fd int) error {
 
 func nothing(int) error { return nil }
 
-// execve starts the program at path in this one's place, with arguments at an address. It
-// was let where the answer is that one.
+// execve asks the kernel for the program at path in this one's place, with its arguments at an
+// address. It never starts one: where the walls let it by, the kernel's answer is let.
 func execve(path string, arguments uintptr, let unix.Errno) error {
 	at, err := unix.BytePtrFromString(path)
 	if err != nil {
@@ -235,25 +264,26 @@ func address(of string) (family int, to unix.Sockaddr, err error) {
 // hold alone.
 const atOnce = 4
 
-// tryAll has each of the threads try Landlock, where there is one, and once filter has
-// returned everything else. It is what became of the tries, by their names. The threads are
-// there before the filter, and end with this.
+// tryAll has each of [atOnce] threads try Landlock, where there is one, and once filter has
+// returned everything else. It returns for each thread what became of its tries, by their
+// names. The threads are there before the filter is, and end after their last try.
 func tryAll(at targets, landlock bool, filter func() error) ([]map[string]string, error) {
-	var there, over sync.WaitGroup
+	var there sync.WaitGroup
 	begin := make(chan struct{})
-	came := make([]map[string]string, atOnce)
-	for i := range came {
-		came[i] = map[string]string{}
+	threads := make([]trying, atOnce)
+	for i := range threads {
+		t := &threads[i]
+		t.came = make(chan string, 1+len(tries))
 		there.Add(1)
-		over.Go(func() {
-			runtime.LockOSThread() // and never let go, so the thread ends here
+		go apart(func() {
+			t.id = unix.Gettid()
 			if landlock {
-				came[i][landlockTry.name] = landlockTry.from(at, unix.EACCES)
+				t.came <- landlockTry.from(at, unix.EACCES)
 			}
 			there.Done()
 			<-begin
-			for _, t := range tries {
-				came[i][t.name] = t.from(at, unix.EPERM)
+			for _, try := range tries {
+				t.came <- try.from(at, unix.EPERM)
 			}
 		})
 	}
@@ -262,8 +292,58 @@ func tryAll(at targets, landlock bool, filter func() error) ([]map[string]string
 		return nil, err
 	}
 	close(begin)
-	over.Wait()
+	came := make([]map[string]string, atOnce)
+	for i, t := range threads {
+		came[i] = map[string]string{}
+		if landlock {
+			came[i][landlockTry.name] = <-t.came
+		}
+		for _, try := range tries {
+			// Of any other try that ends its thread nothing is said, and [judge] names it.
+			if is, said := t.next(); said || try.name == numberTry {
+				came[i][try.name] = is
+			}
+		}
+	}
 	return came, nil
+}
+
+// trying is a thread that tries the walls.
+type trying struct {
+	id   int         // the kernel's for it
+	came chan string // what became of each of its tries, in their order
+}
+
+// next returns what became of the thread's next try. Where the thread was ended for it, that
+// is a refusal which nobody was left to say: a filter that the engine itself is behind can
+// answer so, as systemd's SystemCallArchitectures=native does a call by x32's number.
+func (t trying) next() (is string, said bool) {
+	for {
+		select {
+		case is = <-t.came:
+			return is, true
+		case <-time.After(time.Millisecond):
+		}
+		if errors.Is(unix.Tgkill(os.Getpid(), t.id, 0), unix.ESRCH) {
+			select {
+			case is = <-t.came: // before it ended
+				return is, true
+			default:
+				return refused, false
+			}
+		}
+	}
+}
+
+// apart runs does on a thread that ends with it, and never on the process's first: the kernel
+// keeps that one until the last has ended, so nobody could see that it had.
+func apart(does func()) {
+	runtime.LockOSThread() // and never let go, so the thread ends here
+	if unix.Gettid() == os.Getpid() {
+		go apart(does) // which cannot come to this thread any more
+		return
+	}
+	does()
 }
 
 // judge is [ErrNotHeld] unless came says of every try, on every thread, that it was refused.
@@ -281,7 +361,11 @@ func judge(came []map[string]string, landlock bool) error {
 			if is, told := of[t.name]; told && is == refused {
 				continue
 			} else if told {
-				open = append(open, words.Said(t.name))
+				what := t.name
+				if is != done {
+					what += " (" + is + ")" // which says where to look
+				}
+				open = append(open, words.Said(what))
 			} else {
 				untold = append(untold, words.Said(t.name))
 			}

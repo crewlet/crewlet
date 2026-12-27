@@ -10,11 +10,9 @@ type pdfPaint struct {
 	table string
 }
 
-// ink is what something is painted in.
-type ink struct {
-	color
-	known bool // or whether it is a pattern, or a color that only a printer knows
-}
+// pattern is the color of what is none that this package works out: a pattern, or an ink
+// that only a printer knows.
+var pattern = color{a: 1, any: true}
 
 // paintBy is how one of the operators reads its numbers that name a color with its space.
 func paintBy(word pdfWord) pdfPaint {
@@ -77,13 +75,13 @@ func (f *pdfFile) paintOf(v any, named pdfDict, depth int) pdfPaint {
 	return pdfPaint{}
 }
 
-// ink is the color that operands set.
-func (p *pdfPaint) ink(operands []any) ink {
+// color is the one that operands set.
+func (p *pdfPaint) color(operands []any) color {
 	var n []float64
 	for _, v := range operands {
 		part, ok := v.(float64)
 		if !ok { // the name of a pattern
-			return ink{}
+			return pattern
 		}
 		n = append(n, min(max(part, 0), 255))
 	}
@@ -91,10 +89,10 @@ func (p *pdfPaint) ink(operands []any) ink {
 	case p.spot:
 		for _, part := range n {
 			if part > 1-0.98 {
-				return ink{}
+				return pattern
 			}
 		}
-		return ink{white, true}
+		return white
 	case p.base != nil && len(n) == 1:
 		var parts []any
 		for i := range p.base.parts {
@@ -102,33 +100,33 @@ func (p *pdfPaint) ink(operands []any) ink {
 				parts = append(parts, float64(p.table[at])/255)
 			}
 		}
-		return p.base.ink(parts)
+		return p.base.color(parts)
 	case p.parts != len(n):
-		return ink{}
+		return pattern
 	}
 	for i := range n {
 		n[i] = min(n[i], 1)
 	}
 	switch p.parts {
 	case 1:
-		return ink{color{n[0], n[0], n[0], 1}, true}
+		return color{r: n[0], g: n[0], b: n[0], a: 1}
 	case 3:
-		return ink{color{n[0], n[1], n[2], 1}, true}
+		return color{r: n[0], g: n[1], b: n[2], a: 1}
 	case 4:
-		return ink{color{(1 - n[0]) * (1 - n[3]), (1 - n[1]) * (1 - n[3]), (1 - n[2]) * (1 - n[3]), 1}, true}
+		return color{r: (1 - n[0]) * (1 - n[3]), g: (1 - n[1]) * (1 - n[3]), b: (1 - n[2]) * (1 - n[3]), a: 1}
 	}
-	return ink{}
+	return pattern
 }
 
 // first is the color that a page has where it names a color space and no color.
-func (p *pdfPaint) first() ink {
+func (p *pdfPaint) first() color {
 	switch {
 	case p.base != nil:
-		return p.ink([]any{0.0})
+		return p.color([]any{0.0})
 	case p.parts == 1 || p.parts == 3 || p.parts == 4:
-		return ink{black, true}
+		return black
 	}
-	return ink{}
+	return pattern
 }
 
 // layers are the parts of a PDF that can be switched on and off, by whether they are off

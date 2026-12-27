@@ -10,13 +10,11 @@ import (
 
 // AN ADDRESS AN INTEGRATION'S STATUS RECORDS EXACTLY IS BOUNDED, by each
 // field's validator and in the artifact alike: every external address at
-// MaxExternalURLLength characters as written, Datadog's `webhook_name` at
-// MaxWebhookNameLength whether or not its block is on. The status keeps the
-// vendors' address and the name whole, so these bounds give that record a
-// widest form (internal/integration's TestTheWidestStatusFitsItsBound).
+// MaxExternalURLLength characters as written. The status keeps the vendors'
+// address whole, so these bounds give that record a widest form (internal/integration's TestTheWidestStatusFitsItsBound).
 // Characters, not bytes, as the schema counts them.
 //
-// Mutation: drop a field's check, skip the name's on a block switched off, or
+// Mutation: drop a field's check, or
 // set a tag's maxlen to a figure the constant does not carry, and it fails.
 func TestAnAddressAStatusKeepsExactIsBoundedWhereTheSchemaSaysSo(t *testing.T) {
 	t.Parallel()
@@ -43,20 +41,6 @@ func TestAnAddressAStatusKeepsExactIsBoundedWhereTheSchemaSaysSo(t *testing.T) {
 			t.Errorf("%s of %d characters = %v, want it refused at its bound", name, MaxExternalURLLength+1, err)
 		}
 	}
-	for _, on := range []bool{true, false} {
-		name := func(n int) *Datadog { return &Datadog{Enabled: on, WebhookName: strings.Repeat("é", n)} }
-		if err := name(MaxWebhookNameLength).validate(field("datadog")); err != nil &&
-			strings.Contains(err.Error(), "at most") {
-			t.Errorf("a webhook name of %d characters (on %t) = %v, want it within its bound",
-				MaxWebhookNameLength, on, err)
-		}
-		if err := name(MaxWebhookNameLength + 1).validate(field("datadog")); err == nil ||
-			!strings.Contains(err.Error(), "webhook_name") || !strings.Contains(err.Error(), "at most") {
-			t.Errorf("a webhook name of %d characters (on %t) = %v, want it refused naming the field",
-				MaxWebhookNameLength+1, on, err)
-		}
-	}
-
 	for _, c := range []struct {
 		tier       Tier
 		def, field string
@@ -65,7 +49,6 @@ func TestAnAddressAStatusKeepsExactIsBoundedWhereTheSchemaSaysSo(t *testing.T) {
 		{TierBootstrap, "API", "external_url", MaxExternalURLLength},
 		{TierBootstrap, "APIPublic", "external_url", MaxExternalURLLength},
 		{TierBootstrap, "APIArtifacts", "external_url", MaxExternalURLLength},
-		{TierCompany, "Datadog", "webhook_name", MaxWebhookNameLength},
 	} {
 		defs, _ := schemaDoc(t, c.tier)["$defs"].(map[string]any)
 		def, _ := defs[c.def].(map[string]any)

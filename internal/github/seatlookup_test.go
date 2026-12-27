@@ -2,6 +2,7 @@ package github_test
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -45,7 +46,7 @@ func installedSeat(t *testing.T, handle string, id int64) github.SeatApp {
 	t.Helper()
 	_, pem := testKey(t)
 	return github.SeatApp{
-		Handle: handle, Name: handle, Permissions: tierPerms("read_only", false),
+		Handle: handle, Name: handle, Permissions: reads(),
 		AppID: id, Slug: handle, InstallationID: id, Key: pem,
 	}
 }
@@ -109,8 +110,8 @@ func TestALookupSkipsSeatsThatCannotRead(t *testing.T) {
 		Seats: []github.SeatApp{
 			// No app at all, then created and installed nowhere, then
 			// one that works.
-			{Handle: "fresh", Permissions: tierPerms("read_only", false)},
-			{Handle: "half", AppID: 41, Slug: "half", Permissions: tierPerms("read_only", false)},
+			{Handle: "fresh", Permissions: reads()},
+			{Handle: "half", AppID: 41, Slug: "half", Permissions: reads()},
 			installed,
 		},
 	}}
@@ -124,6 +125,50 @@ func TestALookupSkipsSeatsThatCannotRead(t *testing.T) {
 	}
 }
 
+// OF WHAT THE APPS SAY THE MOST TELLING IS TOLD, whoever is asked first. The app at its
+// limit may be the one that covers the repository, so nobody knows that none does before it
+// is over; and one that is refused covers it, where a 404 says that the app does not.
+func TestALookupTellsWhatSaysMostOfWhatTheAppsAnswer(t *testing.T) {
+	t.Parallel()
+	limit := refuse(http.StatusForbidden, "X-RateLimit-Remaining", "0", "X-RateLimit-Reset", "4070908800")
+	forbidden, elsewhere := refuse(http.StatusForbidden), refuse(http.StatusNotFound)
+	for name, c := range map[string]struct {
+		more, less http.HandlerFunc
+		status     int
+		limited    bool
+	}{
+		"a limit and an app that does not cover it": {limit, elsewhere, http.StatusForbidden, true},
+		"a limit and a refusal":                     {limit, forbidden, http.StatusForbidden, true},
+		"a refusal and an app that does not":        {forbidden, elsewhere, http.StatusForbidden, false},
+	} {
+		for _, order := range [][2]http.HandlerFunc{{c.more, c.less}, {c.less, c.more}} {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/41/access_tokens"):
+					answer(`{"token":"first","expires_at":"2099-01-01T00:00:00Z"}`)(w, r)
+				case strings.HasSuffix(r.URL.Path, "/access_tokens"):
+					answer(`{"token":"second","expires_at":"2099-01-01T00:00:00Z"}`)(w, r)
+				case r.Header.Get("Authorization") == "Bearer first":
+					order[0](w, r)
+				default:
+					order[1](w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			lookup := &github.SeatLookup{Opts: github.SeatAppOptions{
+				APIBase: server.URL, WebBase: server.URL, Org: "acme",
+				Seats: []github.SeatApp{installedSeat(t, "sre", 41), installedSeat(t, "dev", 42)},
+			}}
+
+			_, err := lookup.Of(t.Context(), "acme", "api", "issue", 16)
+			api, ok := errors.AsType[*github.APIError](err)
+			if !ok || api.Status != c.status || api.RateLimited != c.limited || !errors.Is(err, github.ErrNoSeatCanRead) {
+				t.Errorf("%s: it is told %v", name, err)
+			}
+		}
+	}
+}
+
 // A COMPANY WHOSE AGENTS HOLD NO APPS SAYS SO, rather than answering an empty
 // list. Empty means "nobody else is taking part", which is a different fact
 // from "nothing here could look", and the parser degrades to the payload's
@@ -132,7 +177,7 @@ func TestALookupWithNoInstalledAppRefusesRatherThanAnsweringEmpty(t *testing.T) 
 	t.Parallel()
 	lookup := &github.SeatLookup{Opts: github.SeatAppOptions{
 		APIBase: "https://api.github.example", Org: "acme",
-		Seats: []github.SeatApp{{Handle: "fresh", Permissions: tierPerms("read_only", false)}},
+		Seats: []github.SeatApp{{Handle: "fresh", Permissions: reads()}},
 	}}
 
 	people, err := lookup.Of(t.Context(), "acme", "api", "issue", 16)

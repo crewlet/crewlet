@@ -165,7 +165,7 @@ func (f *pdfFile) opens(note pdfDict) target {
 	act := f.dict(note["A"])
 	switch f.name(act["S"]) {
 	case "URI":
-		return targetOf(f.words(f.dict(f.dict(f.trailer["Root"])["URI"])["Base"]), f.words(act["URI"]))
+		return targetOf(originOf(f.words(f.dict(f.dict(f.trailer["Root"])["URI"])["Base"])), f.words(act["URI"]))
 	case "Launch", "GoToR", "GoToE", "SubmitForm":
 		file := f.get(act["F"])
 		if d, ok := file.(pdfDict); ok {
@@ -174,13 +174,13 @@ func (f *pdfFile) opens(note pdfDict) target {
 			}
 		}
 		if name := f.words(file); name != "" {
-			if to := targetOf("", name); to.host != "" {
+			if to := targetOf(origin{}, name); to.host != "" {
 				return to
 			}
 			return target{address: "file:" + name}
 		}
 	case "JavaScript":
-		return targetOf("", "javascript:"+f.words(act["JS"]))
+		return targetOf(origin{}, "javascript:"+f.words(act["JS"]))
 	}
 	return target{}
 }
@@ -242,7 +242,7 @@ func (p *pdfPage) write(text string, box rect) {
 		letters := utf8.RuneCountInString(line)
 		run := pdfRun{
 			text: line, from: at, to: point{at.x + float64(letters)*size/2, at.y}, along: point{1, 0}, size: size, letters: letters,
-			ink: ink{black, true}, painted: len(p.areas),
+			color: black, painted: len(p.areas),
 		}
 		if p.hidden > 0 {
 			run.way = SignNotShown

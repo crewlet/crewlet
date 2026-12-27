@@ -151,8 +151,8 @@ identity: human leads are created without one, and the only identity written is
 the optional one you type for your own seat. A human seat with no contact
 identity is legitimate. On the engine's own chat an agent mentions a person by
 the seat's handle (a lead's roster gives each human report as `@handle`); on a
-company that talks on Slack, nothing addressed to the seat there
-reaches anybody, so the configuration warns about it at the seat's `contact`,
+company that talks on Slack, or on a connected chat app, nothing addressed to
+the seat there reaches anybody, so the configuration warns about it at the seat's `contact`,
 and the review lists that warning, until an id on that workspace is added.
 
 **A contact identity is where a message goes, never what a person may do.** A
@@ -359,7 +359,7 @@ its sentence as its name and tooltip:
 | Declared at the root with a unit reference | a seat declared at the top level that its `unit:` reference places in this unit |
 | No unit named *X* | a `unit:` reference the engine resolved to no unit; the seat stays at the top level |
 | Lead names no seat | the unit's lead names no seat of the company |
-| Named in *X*: *Y* | an integration's setting names the seat: Datadog's fallback seat while Datadog is enabled, or an agent an installed module asks for |
+| Named in *X*: *Y* | an integration's setting names the seat: an agent an installed module asks for |
 
 A node carries no problem count: the Table writes each seat's problems out, the
 toolbar's status counts the draft's configuration problems, and each shows in
@@ -598,7 +598,7 @@ The caution waits while the panel a create leaves is on screen, which says the s
 
 A name is prose, and two seats or units may share one. Every reference names a seat by its **handle** and a unit by its **key**, and the form asks for that address beside the name. It follows the name until you type one (handle: lowercase letters, digits and hyphens; unit key: starts with a letter, may hold underscores; at most 64 characters). It is never an address a seat or unit of the saved company or the draft holds, one this draft removes included, because a new seat under a removed seat's handle would be that seat again, sessions and mailbox included. A lead's draft avoids the rest of the company's addresses too, though it holds only their unit. The address is fixed once the draft is saved.
 
-A human seat's contact identity is optional: add it later in the seat's editor; without one the person is reached through the dashboard only. An agent seat is added with a profile icon: the form suggests the first Crewlet character no agent in the draft wears yet and the next colour round the six, and you can pick another before adding.
+A human seat's contact identity is optional, and any app that asks people for their account is offered: add it later in the seat's editor; without one the person is reached through the dashboard only. An agent seat is added with a profile icon: the form suggests the first Crewlet character no agent in the draft wears yet and the next colour round the six, and you can pick another before adding.
 
 **A new human seat is vacant until somebody is put on it**, which no save does: who holds a seat is the identity directory's, not the company document's. Once the save is applied, the seat's card in **Company › Org chart** reads **Open seat** to everybody. An administrator invites somebody onto it or creates a person on it from there, its peek, its page or the **Person** section of its editor's **Profile** tab ([Putting a person in the seat](../concepts/humans-in-the-org.md#putting-a-person-in-the-seat)). That section shows who holds the seat, by name, to everybody, with **Invite**, **Add person** and **Cancel invitation** for an administrator alone. Those gestures write the identity directory at once, about the seat the running company holds, so the draft's **Apply** and **Undo** reach none of them. A seat added in the draft is filled only once saved, since the directory knows only seats a saved revision declares.
 
@@ -669,7 +669,7 @@ Shown and not changed: each schedule's cron, timezone, runner and task, and the 
 | Goal, backstory, responsibilities | |
 | Behavioral guidelines | Agent seats. |
 | Manages | Seats and units. Seats this seat manages automatically as a unit's lead are listed apart, because the engine adds them whatever the list says. |
-| Contact identities, availability | Human seats. Contact identities are optional: a seat with none is reached through the dashboard only, and the configuration warns about it at the seat's `contact`. |
+| Contact identities, availability | Human seats. A connected [module](../getting-started/configuration.md#connecting-an-installed-module) that asks people for their account has a box of its own, in its own words, and an account at a connection that is gone stays until you clear it. Contact identities are optional: a seat with none is reached through the dashboard only, and the configuration warns about it at the seat's `contact`. |
 | Providers, in order | Agent seats. An ordered chain of the company's `providers.llm` keys, tried in the order shown; each chip moves earlier or later in place. A seat with none runs on the provider keyed `default`, else the first in the company's order. A per-phase mapping is shown and edited in the configuration document. |
 | Token ceilings: daily, weekly, monthly | Agent seats. One optional box per calendar window on the company's clock: empty is no ceiling on that window, and 0 is refused rather than read as unlimited. A turn runs only while every capped window has room, and the company's own `token_budget` applies on top. The check warns about a ceiling that can never refuse anything: a week at or above seven days of the daily one, a seat at or above the company. |
 | Schedules: enabled | Agent seats. |
@@ -705,7 +705,7 @@ Each tool the company has connected is a card with the tool's mark, name and sta
 - **Slack:** whether the seat speaks as its own Slack app. A seat's app has no channel of its own: the seat speaks in its unit's `channel`.
 - **GitLab:** what the agent may do there, shown and not edited: its role, or **No access** for an agent that is not on. GitLab's Agents tab under **Integrations** sets it.
 
-Not in the builder: a seat's own Slack channel, per-seat allow or block lists for GitLab, Atlassian or Datadog (the engine provisions every agent seat), a per-seat Datadog or GitLab role (both are set under **Integrations**), and flags granting access to everything (an empty repository list already does). Also no colour made from a name: an agent seat is drawn in the colour its profile icon names, or the one the engine picks from its handle, and a person's seat and a unit in none.
+Not in the builder: a seat's own Slack channel, per-seat allow or block lists for GitLab or Atlassian (the engine provisions every agent seat), a per-seat GitLab role (set under **Integrations**), and flags granting access to everything (an empty repository list already does). Also no colour made from a name: an agent seat is drawn in the colour its profile icon names, or the one the engine picks from its handle, and a person's seat and a unit in none.
 
 Zoom is the chart's own: zoom in, zoom out and fit are buttons on the chart and keys while it has focus (plus, minus and zero), the percentage between the buttons opens a field to type one into, and Ctrl or Command with the wheel zooms toward the pointer.
 
@@ -748,8 +748,8 @@ Removing more than half of the saved company's seats asks for an acknowledgement
 
 Some of what a seat has is not in the chart, and the dialog says so before the seat goes:
 
-- **An integration's setting that names the seat.** Datadog's fallback seat is one, and an installed module may ask for an agent of its own, once for the company or once for each agent. The engine refuses a setting that names no agent seat, so the dialog asks, for each one, which agent takes over, and writes it with the removal. A setting that takes nobody offers that too. When neither is possible, the dialog says so instead: add an agent seat first, or disconnect the integration. A switched-off Datadog block needs no fallback, so its `route_to` asks nothing of a removal.
-- **Vendor identities and sealed credentials.** The seat's GitHub App and Slack app, the GitLab, Datadog and Atlassian accounts it is enrolled for (it is on at that integration), an account you made for it at an [installed module's](../getting-started/configuration.md#modules) app, and the secret store entries its config references, stay until you decommission them. They are listed by name, never value, with links to **Company › Integrations** and **Settings › Secrets**. A seat added in this draft was never saved, so nothing exists for it outside the chart. An account that a module's program made is named apart: the engine turns it off with the seat, and the app's **Agents** tab says what is left there to remove.
+- **An integration's setting that names the seat.** An installed module may ask for an agent of its own, once for the company or once for each agent. The engine refuses a setting that names no agent seat, so the dialog asks, for each one, which agent takes over, and writes it with the removal. A setting that takes nobody offers that too. When neither is possible, the dialog says so instead: add an agent seat first, or disconnect the integration.
+- **Vendor identities and sealed credentials.** The seat's GitHub App and Slack app, the GitLab and Atlassian accounts it is enrolled for (it is on at that integration), an account you made for it at an [installed module's](../getting-started/configuration.md#modules) app, and the secret store entries its config references, stay until you decommission them. They are listed by name, never value, with links to **Company › Integrations** and **Settings › Secrets**. A seat added in this draft was never saved, so nothing exists for it outside the chart. An account that a module's program made is named apart: the engine turns it off with the seat, and the app's **Agents** tab says what is left there to remove.
 - **The mailbox and executor.** A removed agent seat's mailbox, and the mail still addressed to it, is kept for 24 hours after the engine applies the change and then retired, together with its executor on any turn it still has out. See [Seat Ownership](../concepts/seat-ownership.md#the-removed-seat).
 
 ## A seat keeps its kind

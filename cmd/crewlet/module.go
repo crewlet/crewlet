@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/modulesapi"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/module"
+	moduleasks "github.com/crewlet/crewlet/internal/module/asks"
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
 	"github.com/crewlet/crewlet/internal/module/storeindex"
@@ -234,8 +236,8 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	}
 	for _, t := range now.Tools {
 		line := t.Name + ": " + t.About
-		if t.Asks {
-			line += " An administrator allows each call."
+		if said := t.Asks.Said(); said != "" {
+			line += " " + said
 		}
 		if t.From != "" {
 			line += " Only from the access " + t.From + " up."
@@ -247,7 +249,15 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 		}
 	}
 	section("Holds these secrets", secrets)
+	if p := now.People; p != nil {
+		people := []string{p.Label}
+		if p.Mention != "" {
+			people = append(people, "Agents name them there as "+p.Mention)
+		}
+		section("Asks each of your people for", people)
+	}
 	section("Puts in each agent's box", now.Box)
+	section("Signs git in, in each agent's box and as that agent, to", now.Git)
 	section("Connects agents to its own tool servers", now.Servers)
 	if now.Program {
 		section("Runs a program of its own on your nodes", []string{"It sees no files and none of your secrets there, " +
@@ -257,6 +267,15 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 		section("Makes an account for each agent", []string{"It changes what the account may do as you choose for " +
 			"the agent, and turns it off or deletes it with the agent."})
 	}
+	if now.Ends {
+		section("Ends what an agent signs in with", []string{"When you turn the agent off or paste another, it stops " +
+			"working everywhere. Give each agent one of its own."})
+	}
+	if slices.Contains(now.Jobs, moduleasks.JobCodeHost) {
+		section("Answers for the company's code", []string{"The engine reads repositories, changes and checks through it, " +
+			"as your agents there. What it says decides whether a merge or a deployment they ask for can go ahead, " +
+			"and the merge is made through it."})
+	}
 	section("Lets agents change things with", writes)
 	section("Lets agents read with", reads)
 	for _, c := range now.Checks {
@@ -265,6 +284,9 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	section("Lets plans and watches look at", checks)
 	for _, p := range now.Atlas {
 		parts = append(parts, p.Label+", as "+p.As)
+	}
+	if slices.Contains(now.Jobs, moduleasks.JobCodeFiles) {
+		parts = append(parts, "What the deploy and dependency files of your repositories say, which the engine reads through it")
 	}
 	section("Adds to the company's atlas", parts)
 	section("Says which of these there are the company's own", now.Owns)

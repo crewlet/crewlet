@@ -54,16 +54,25 @@ var (
 )
 
 // ModuleUnchecked warns that the module connected under name was not looked at:
-// it was added as a file, which only the company's own nodes hold.
-func ModuleUnchecked(name string) Warning {
+// it was added as a file, which only the company's own nodes hold, or it was
+// published and the caller fetches nothing.
+func (c *Company) ModuleUnchecked(name string) Warning {
 	path := entry(field("modules"), name)
+	if c.Modules[name].Source != "" {
+		return moduleNotFetched.a.raise(path, fmt.Sprintf("%s: the module's package was not fetched, so nothing it "+
+			"is set to was checked here", path))
+	}
 	return moduleUnchecked.a.raise(path, fmt.Sprintf("%s: the module was added as a file, which only this company's "+
 		"nodes hold, so nothing it is set to was checked here", path))
 }
 
-var moduleUnchecked = saysElsewhere("Modules nobody checked here",
-	"This module was added as a file, and only your company's own servers hold it, so its settings were not checked. "+
-		"They are checked when you save.")
+var (
+	moduleUnchecked = saysElsewhere("Modules nobody checked here",
+		"This module was added as a file, and only your company's own servers hold it, so its settings were not "+
+			"checked. They are checked when you save.")
+	moduleNotFetched = saysElsewhere("Modules left unchecked offline",
+		"This module was not fetched, so its settings were not checked. They are checked when you save.")
+)
 
 // ModuleReader reads the definition of a module a company names.
 type ModuleReader interface {
@@ -207,9 +216,9 @@ func (c *Company) validateModuleNames() error {
 		case slices.Contains(integrationKeys(), name):
 			p.add(path, ErrConflict, "%s is an integration of the engine's own, set up under integrations.%s; "+
 				"connect the module under another name", name, name)
-		case takenPages[name] != "":
-			// ITS OWN CONNECTION would have the name, and that page is another's.
-			p.add(path, ErrConflict, "%s; connect the module under another name", takenPages[name])
+		case takenNames[name] != "":
+			// ITS OWN CONNECTION would have the name.
+			p.add(path, ErrConflict, "%s; connect the module under another name", takenNames[name])
 		}
 		switch {
 		case m.Version == "":

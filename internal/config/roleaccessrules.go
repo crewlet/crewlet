@@ -95,14 +95,10 @@ func (c *Company) validateSeatBlocks() error {
 		if role.Kind == org.KindHuman {
 			continue
 		}
-		c.checkDatadog(&p, at(base, "datadog"), in.Datadog)
 		c.checkGitLab(&p, at(base, "gitlab"), in.GitLab)
 		c.checkJira(&p, at(base, "jira"), in.Jira, projects)
 		c.checkConfluence(&p, at(base, "confluence"), in.Confluence, spaces)
 		c.checkGitHubAccess(&p, at(base, "github"), in.GitHub)
-		c.checkCloudflare(&p, at(base, "cloudflare"), in.Cloudflare)
-		c.checkScaleway(&p, at(base, "scaleway"), in.Scaleway)
-		c.checkDigitalOcean(&p, at(base, "digitalocean"), in.DigitalOcean)
 		c.checkAWS(&p, at(base, "aws"), in.AWS)
 		c.checkGoogleCloud(&p, at(base, "google_cloud"), in.GoogleCloud)
 		c.checkSSH(&p, at(base, "ssh"), in.SSH)
@@ -122,7 +118,7 @@ func (c *Company) validateSeatBlocks() error {
 // credentials are external, D4b), and the company's SSH block.
 //
 // THE OTHER LANES NEED NONE OF THEIR OWN. Where the engine provisions Slack,
-// GitHub, GitLab or Datadog the company block is there by definition
+// GitHub or GitLab the company block is there by definition
 // ([Company.SeatCredentialMode]); where it does not, an agent's app or token
 // was made outside Crewlet and is bound to its tool from the seat alone, so
 // `enabled` there needs no company block.
@@ -149,8 +145,8 @@ func (c *Company) connected(lane string) bool {
 // ONLY WHERE THE ENGINE PROVISIONS THE KIND ([Company.documentMode]). An
 // agent whose account or token was made outside Crewlet (D4b) holds whatever
 // access it was given there; the engine binds its credential and grants
-// nothing, so a level would be a setting nothing reads, and requiring one left
-// a migrated company with external seats failing its own admission.
+// nothing, so a level would be a setting nothing reads, and requiring one would
+// refuse a company whose seats are external.
 func (c *Company) levelRequired(kind string) bool {
 	return c.documentMode(kind) == SeatCredentialEngine
 }
@@ -188,17 +184,6 @@ func withinReach(p *problems, path Path, scope, reach []string, key func(string)
 				"%q is outside the company's reach: a seat cannot widen it. Add the "+
 					"%s to %s first, or remove it here", entry, noun, where)
 		}
-	}
-}
-
-func (c *Company) checkDatadog(p *problems, path Path, b *RoleDatadog) {
-	if b == nil || !SeatAccessOn(b.Enabled) {
-		return
-	}
-	if strings.TrimSpace(b.Role) == "" && c.levelRequired("datadog") {
-		p.add(at(path, "role"), ErrMissing,
-			"required while this agent is on: the Datadog role id its service "+
-				"account holds, as GET /api/v2/roles lists it")
 	}
 }
 
@@ -313,8 +298,7 @@ func (c *Company) checkGitHubAccess(p *problems, path Path, b *RoleGitHub) {
 
 // EngineWrittenChanges is every engine-written field next changes from prior,
 // as a document path: a GitHub App's `app_id`, `app_slug` and
-// `installation_id`, which only the engine writes after GitHub has answered,
-// and `seat_access_migrated`, which only the engine's migration writes.
+// `installation_id`, which only the engine writes after GitHub has answered.
 //
 // A WRITE RULE, NOT A DOCUMENT RULE: the document cannot say who wrote it, so
 // the write path refuses a change here from any writer but the engine's own.
@@ -327,9 +311,6 @@ func EngineWrittenChanges(prior, next *Company) []string {
 		return nil
 	}
 	var out []string
-	if !sameSet(prior.SeatAccessMigrated, next.SeatAccessMigrated) {
-		out = append(out, field("seat_access_migrated").String())
-	}
 	before := map[string]*RoleGitHub{}
 	for role := range prior.EachRole() {
 		if handle := role.IdentityKey(); handle != "" {
@@ -356,12 +337,4 @@ func EngineWrittenChanges(prior, next *Company) []string {
 		}
 	}
 	return out
-}
-
-// sameSet reports whether a and b hold the same entries, in any order.
-func sameSet(a, b []string) bool {
-	a, b = slices.Clone(a), slices.Clone(b)
-	slices.Sort(a)
-	slices.Sort(b)
-	return slices.Equal(slices.Compact(a), slices.Compact(b))
 }

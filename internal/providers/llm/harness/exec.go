@@ -14,8 +14,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/procgroup"
 	"github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/boxrun"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
@@ -41,25 +42,10 @@ const termGrace = 5 * time.Second
 // of the log budget for every other seat. Same figure the MCP supervisor uses.
 const stderrTail = 50
 
-// maxOutput is how much of one stream of a child the engine answers for; one
-// figure, so the room and the bound cannot disagree. It is:
-//   - the bound on ONE ANSWER ([oneAnswer]), past which the run is ended: far
-//     above any real completion (largest seen under 2 MiB), far below memory
-//     pressure at max_concurrent processes, since the end reads it whole;
-//   - what a stream READ TO ITS END keeps ([readToEnd]); the record is read
-//     past it;
-//   - the room each file capture is given at its start (a Node runtime drops a
-//     short write's count, so a full volume silently loses an answer's tail);
-//   - how far a writer may run ahead of the reader (a file, unlike a pipe,
-//     does not hold it back).
-const maxOutput = 32 << 20
-
 // invocation is one harness call, fully resolved.
 //
-// Its env is the child's WHOLE environment, from [buildEnv], and it is
-// required: [run] refuses a nil one, because os/exec reads a nil Cmd.Env as
-// "inherit the engine's". Its outDir is required for the same kind of reason:
-// [run] refuses "" rather than make the child's output files anywhere else.
+// Its env is the child's WHOLE environment, from [buildEnv]. That, its outDir
+// and its grace are required: a run without one is refused ([childrun.Start]).
 type invocation struct {
 	binary  harnessprofile.Binary
 	args    []string
@@ -68,42 +54,40 @@ type invocation struct {
 	env     []string
 	timeout time.Duration
 
-	// outDir is where the child's output files are made ([startChild]): the
-	// call's directory for a call and what runs inside it, the workspace's
+	// outDir is where the child's output files are made ([childrun.Spec.OutDir]):
+	// the call's directory for a call and what runs inside it, the workspace's
 	// captures directory for a child no call owns.
 	outDir string
 	// setting names what an operator sets to move outDir —
 	// providers.llm.<key>.state_dir — for an error that has to say it.
 	setting string
 	// credential is a child handed or printing a credential, captured in
-	// memory on linux ([childSpec.credential]).
+	// memory on linux ([childrun.Spec.InMemory]).
 	credential bool
 
 	// grace is how long a child signalled to stop has before it is killed —
-	// the provider's [Provider.termGrace]. Zero is refused by [run] rather
-	// than read as os/exec's own zero, which is no bound at all: a child
-	// that ignored SIGTERM would then hold the call open for ever.
+	// the provider's [Provider.termGrace].
 	grace time.Duration
 
 	// onLine, when set, receives each COMPLETE line of stdout as the child
 	// writes it, before the call returns. Nil reads stdout only once the
 	// child is done.
 	//
-	// Called from the capture's reader ([childRun.read]) — one goroutine, in
+	// Called from the capture's reader — one goroutine, in
 	// order, and run does not return until it has finished, so it never runs
 	// concurrently with the caller's own use of the result.
 	onLine func(string)
 
 	// lineStream is a stdout of JSONL events: the profile's output for a
 	// text function, its route's for a run with tools. A line stream that
-	// ends inside an event is refused ([rawResult.cutLine]), and a whole last
+	// ends inside an event is refused ([childrun.Result.CutLine]), and a whole last
 	// event written without its line break is read as a line.
 	lineStream bool
 
 	// readToEnd reads stdout to its end, every line delivered past
-	// [maxOutput] too, keeping its first maxOutput: a run whose record is its
-	// stdout, read as it goes. Otherwise stdout is one answer, ended at
-	// maxOutput.
+	// [childrun.MaxOutput] too, keeping as much from its start: a run whose
+	// record is its stdout, read as it goes. Otherwise stdout is one answer,
+	// ended there.
 	readToEnd bool
 
 	// clock bounds the child by stretches of model work — see [stretch].
@@ -126,10 +110,41 @@ type invocation struct {
 	// first line of it that says the plan is spent.
 	spent *spentLog
 
-	// hooks and janitor are the provider's: the capture's seams, and where a
+	// box is where the child runs, nil for this machine.
+	box *boxedRun
+
+	// hooks and janitor are the provider's: the suite's seams, and where a
 	// capture something still holds at the end goes.
-	hooks   *captureHooks
-	janitor *janitor
+	hooks   *runHooks
+	janitor *childrun.Janitor
+}
+
+// runHooks are the suite's seams in a run: its child's own, and what [run] was
+// asked for. Nil is the platform.
+type runHooks struct {
+	childrun.Hooks
+
+	// limited is told each child's arguments and how long it is given.
+	limited func(args []string, limit time.Duration)
+
+	// boxed is [boxrun.Run], where a case plays the box.
+	boxed func(ctx context.Context, start boxrun.Exec, helper boxrun.Helper, job boxrun.Job) (*boxrun.Outcome, error)
+}
+
+// child is the seams of the child a run starts.
+func (h *runHooks) child() *childrun.Hooks {
+	if h == nil {
+		return nil
+	}
+	return &h.Hooks
+}
+
+// starting tells the suite of a command about to start on the operator's
+// terminal ([Provider.runInCredentialHome]), which no run of a child is.
+func (h *runHooks) starting(cmd *exec.Cmd) {
+	if h != nil && h.Starting != nil {
+		h.Starting(cmd)
+	}
 }
 
 // errHostStopped is the cause a run's context is cancelled with when whoever
@@ -160,11 +175,10 @@ func markerWatch(markers []string, stop func(line string)) func(string) {
 	}
 }
 
-// rawResult is what a child produced.
+// rawResult is what a child produced, and what the engine ended it for.
 type rawResult struct {
-	stdout   string
-	stderr   string
-	exitCode int
+	childrun.Result
+
 	// timedOut reports that the wall-clock cap fired, which is a different
 	// fact from the context the caller passed being cancelled.
 	timedOut bool
@@ -184,105 +198,16 @@ type rawResult struct {
 	// record is the harness's record's own reports of how the run ended, one
 	// a line, where its profile reads one there ([recordEvents]); "" otherwise.
 	record string
-
-	// cut is a run the engine ended over its output: a one-answer stream past
-	// [maxOutput], a stream that ran maxOutput ahead of the engine's reading,
-	// or a volume that would not keep the room ahead. Nil for none. Every
-	// reader of a child's output refuses it, first ([rawResult.unfinished]).
-	cut *outputCut
-
-	// cutLine is a line stream whose stdout ended inside an event: cut there,
-	// so no reading of it can be shown to be whole.
-	cutLine bool
-
-	// shrunk names the stream whose file shrank under the reader, "" for
-	// none: something truncated what the harness wrote.
-	shrunk string
-
-	// heldStdout and heldStderr report a stream that something the harness
-	// started still held open [invocation.grace] after the harness was done —
-	// exited, or its call ended, whichever came first — so its read was cut
-	// there. Separate because the two mean different things: a held stdout
-	// is an answer nobody can show is whole, and a held stderr costs only
-	// diagnosis.
-	heldStdout, heldStderr bool
-
-	// waitErr is what waiting for a child that RAN reported besides its exit
-	// status: the call's context ending under a child that then exited 0, a
-	// prompt something the harness started held unread on stdin past the grace
-	// ([exec.ErrWaitDelay]), a signal that could not be sent. A child that
-	// never ran is [run]'s error instead, and leaves no result at all.
-	waitErr error
-
-	// grace is the invocation's, kept for the message that says how long a
-	// held stream was waited for.
-	grace time.Duration
 }
 
-// unfinished says why a child that ran cannot be taken as having finished
-// cleanly, or "" when it can: the reason a caller that reads what the child
-// printed refuses it. A deadline and a non-zero exit are not among them, since
-// every caller already tells those apart and classifies each as itself. A held
-// stderr is not among them either: what it cost is diagnosis, and what was
-// printed on stdout stands.
+// run executes one invocation ([childrun.Run]) under its clock, its stop and the
+// lines that end it, and says which of them did.
 //
-// THE CUT FIRST, so that every reader of a child's output refuses it by one
-// rule: the version probe and the login status ask only this, and a status
-// command the engine ended at its bound would otherwise read as one that
-// "exited -1".
-func (r *rawResult) unfinished() string {
-	switch {
-	case r.cut != nil:
-		return r.cut.Error()
-	case r.shrunk != "":
-		return fmt.Sprintf("its %s file shrank under the engine's reading of it, so what it "+
-			"printed cannot be shown to be whole", r.shrunk)
-	case r.heldStdout:
-		return fmt.Sprintf("something it started still held its stdout open %s after "+
-			"the harness was done, so what it printed cannot be shown to be whole", r.grace)
-	case r.cutLine:
-		return "its stdout ended inside a line, so what it printed cannot be shown to be whole"
-	case r.waitErr != nil:
-		return fmt.Sprintf("waiting for it to finish failed: %v", r.waitErr)
-	default:
-		return ""
-	}
-}
-
-// run executes one invocation, its output captured into files of its own
-// ([startChild]), terminating the whole process TREE when its call ends
-// first or something the harness left behind outlives it past the grace (its
-// Node or Bun helpers would keep the seat's memory and sockets).
-//
-// AN ERROR MEANS NO CHILD RAN: refused before the fork, output files the host
-// would not give, a binary exec could not start, or a child whose identity
-// could not be read ([recordGroup]). Whatever happened to a child that did
-// start is in the result: reading every error as "could not start" stopped a
-// seat's fallback chain on a harness that printed a whole answer and exited 0
+// AN ERROR MEANS NO CHILD RAN. Whatever happened to a child that did start is
+// in the result: reading every error as "could not start" stopped a seat's
+// fallback chain on a harness that printed a whole answer and exited 0
 // ([Provider.Complete]).
 func run(ctx context.Context, in invocation) (*rawResult, error) {
-	// A MISSING ENVIRONMENT IS NOT AN EMPTY ONE. os/exec hands a child whose
-	// Env is nil the ENGINE's own environment — its keyring, its Tier A
-	// tokens, the org's chat token and every provider key — which is the
-	// one thing the allowlist exists to keep out of a vendor's harness. The
-	// version probe reached here with none once and ran `--version` with
-	// more access than any completion ever got; refused here, the next
-	// caller that forgets cannot do the same silently.
-	if in.env == nil {
-		return nil, fmt.Errorf("harness: %s was about to run with no environment "+
-			"of its own, which os/exec would fill with the engine's; it was not "+
-			"started", in.binary)
-	}
-	if in.grace <= 0 {
-		return nil, fmt.Errorf("harness: starting %q with no termination grace — "+
-			"a child that ignored SIGTERM would hold the call open for ever; "+
-			"an invocation takes its provider's termGrace", in.binary)
-	}
-	if in.outDir == "" {
-		return nil, fmt.Errorf("harness: starting %q with no directory for its output "+
-			"files; an invocation names the call's directory or the workspace's "+
-			"captures directory", in.binary)
-	}
 	// ONE CLOCK FOR EVERY RUN: a text call's is never paused, so its one
 	// stretch is the whole call — see [stretch].
 	clock := in.clock
@@ -306,139 +231,78 @@ func run(ctx context.Context, in invocation) (*rawResult, error) {
 	}
 	line, endLog := in.spent.follow(func() { cancel(errPlanSpent) })
 	defer endLog()
-	out := streamSpec{kind: oneAnswer, onLine: in.onLine}
+	out := childrun.Stream{Kind: childrun.OneAnswer, OnLine: in.onLine}
 	if in.readToEnd {
-		out.kind, out.keep = readToEnd, maxOutput
+		out.Kind, out.Keep = childrun.ReadToEnd, childrun.MaxOutput
 	}
 	if in.lineStream {
-		out.last = lastLineEvent
+		out.Last = childrun.LastLineEvent
 	}
 	var stdin io.Reader
 	if in.stdin != "" {
 		stdin = strings.NewReader(in.stdin)
 	}
-	ch, err := startChild(callCtx, childSpec{
-		binary: in.binary, args: in.args, dir: in.dir, env: in.env, stdin: stdin,
-		outDir: in.outDir, setting: in.setting, credential: in.credential,
-		out:   out,
-		err:   streamSpec{kind: readToEnd, keep: maxOutput, onLine: onErr},
-		grace: in.grace, cancel: func(cause error) { cancel(cause) },
-		hooks: in.hooks, janitor: in.janitor,
+	start := childrun.Run
+	if in.box != nil {
+		start = in.box.run
+	}
+	ended, err := start(callCtx, childrun.Spec{
+		Binary: string(in.binary), Args: in.args, Dir: in.dir, Env: in.env, Stdin: stdin,
+		OutDir: in.outDir, Setting: in.setting, InMemory: in.credential,
+		Out:   out,
+		Err:   childrun.Stream{Kind: childrun.ReadToEnd, Keep: childrun.MaxOutput, OnLine: onErr},
+		Grace: in.grace, Hooks: in.hooks.child(), Janitor: in.janitor,
+		Started: func() {
+			clock.start()
+			go func() {
+				// The clock running out and the caller ending the run end it
+				// the way the call's context ending does, each under a cause
+				// of its own, so the result can say which it was.
+				select {
+				case <-clock.expired():
+					cancel(errStretch)
+				case <-in.stop:
+					cancel(errHostStopped)
+				case <-callCtx.Done():
+				}
+			}()
+		},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("harness: starting %q: %w", in.binary, err)
 	}
-	clock.start()
-	go func() {
-		// The clock running out and the caller ending the run end it the
-		// way the call's context ending does — Cancel signals the group,
-		// WaitDelay bounds the grace — each under a cause of its own, so the
-		// result can say which it was.
-		select {
-		case <-clock.expired():
-			cancel(errStretch)
-		case <-in.stop:
-			cancel(errHostStopped)
-		case <-callCtx.Done():
-		}
-	}()
-
-	// THE GRACE RUNS FROM WHICHEVER COMES FIRST, the harness exiting or its call
-	// ending, which is os/exec's own rule for WaitDelay: a call stopped under
-	// a stubborn tree is then let go one grace after it ended rather than
-	// two, the first spent waiting for the harness to exit and the second for
-	// what it left behind.
-	var waitErr error
-	waited := false
-	select {
-	case waitErr = <-ch.exited:
-		waited = true
-	case <-callCtx.Done():
-	}
-	letGoBy := time.Now().Add(in.grace)
-	if !waited {
-		// Bounded: Cancel has signalled the group, and os/exec kills the
-		// harness once WaitDelay is out.
-		waitErr = <-ch.exited
-	}
-	// ONE GRACE, NOT TWO: a prompt a helper held unread kept Wait from
-	// returning until os/exec cut its copy, a grace after the harness exited,
-	// and that grace is the end's.
-	letGoBy = ch.letGoBy(letGoBy)
-
-	// GATED ON THE CONTEXT ENDING, not on the deadline: cancellation leaves
-	// the same survivor as a timeout, and at shutdown nothing else comes back
-	// for a forking Node or Bun subtree holding the seat's workspace and
-	// sockets, since os/exec's WaitDelay kill reaches only the immediate
-	// process. res.timedOut keeps its narrower meaning: harness.go classifies
-	// a deadline as KindTimeout, a cancellation not.
-	//
-	// AFTER WAIT HAS REAPED THE HARNESS, so the group is killed only while it
-	// is still the one recorded at the start: see [harnessGroup.signal].
-	if err := callCtx.Err(); err != nil {
-		// The group was signalled by Cancel and given WaitDelay to go;
-		// anything still alive after Wait returned is a survivor that
-		// ignored SIGTERM, and it holds a concurrency slot until killed.
-		ch.signal(context.Cause(callCtx).Error(), "SIGKILL", procgroup.Kill)
-	}
-
-	cause := context.Cause(callCtx)
 	res := &rawResult{
+		Result: *ended,
 		// The clock running out, or the caller's own deadline — both a
 		// call that ran out of time rather than one somebody stopped.
-		timedOut: errors.Is(cause, errStretch) || errors.Is(callCtx.Err(), context.DeadlineExceeded),
+		timedOut: errors.Is(ended.Cause, errStretch) || ended.Overran,
 		// Only a child still running when the stop came: one that exited
 		// on its own a moment before was not stopped, whatever followed.
-		stopped: !waited && errors.Is(cause, errHostStopped),
-		grace:   in.grace,
+		stopped: !ended.Exited && errors.Is(ended.Cause, errHostStopped),
 	}
-	if !waited && errors.Is(cause, errPlanSpent) {
+	if !ended.Exited && errors.Is(ended.Cause, errPlanSpent) {
 		res.spentLine = *line.Load()
 	}
-	// THE END: the harness's group gone and every holder of its output let
-	// go, or the grace out — and at the grace, what still holds a stream is
-	// decided BEFORE what lives of the group is killed, since a stream that
-	// reached its end only because of the kill was cut. What was read is
-	// read up to the size each file had then, and never past it.
-	ended := ch.end(letGoBy)
-	got := ch.collect(ended)
-	ch.close()
-	res.stdout, res.stderr = got.out, got.errOut
 	// AFTER THE LAST READ, which may be where the marker line was read: a
 	// harness that wrote it and exited at once is read to its end only now.
 	if line := marker.Load(); line != nil {
 		res.failureMarker = *line
 	}
-	res.heldStdout, res.heldStderr = ended.held[0], ended.held[1]
-	res.cut = ch.cut.Load()
-	res.cutLine = got.cutLine
-	if s := ch.shrunk.Load(); s != nil {
-		res.shrunk = *s
-		log.WarnContext(ctx, "harness_output_shrank", "binary", in.binary, "stream", *s)
+	if res.Shrunk != "" {
+		log.WarnContext(ctx, "harness_output_shrank", "binary", in.binary, "stream", res.Shrunk)
 	}
 	for _, s := range []struct {
 		stream string
 		held   bool
-	}{{"stdout", res.heldStdout}, {"stderr", res.heldStderr}} {
+	}{{"stdout", res.HeldStdout}, {"stderr", res.HeldStderr}} {
 		// NAMES THE STREAM: the caller refuses an answer on a held stdout,
 		// and only this line says that a held stderr cut the diagnosis of a
 		// call that otherwise answered, or that the holder escaped the
 		// harness's group, so nothing could end it.
 		if s.held {
 			log.WarnContext(ctx, "harness_output_held", "binary", in.binary,
-				"stream", s.stream, "grace", in.grace, "escaped", ended.escaped)
+				"stream", s.stream, "grace", in.grace, "escaped", res.Escaped)
 		}
-	}
-
-	var exitErr *exec.ExitError
-	switch {
-	case waitErr == nil:
-	case errors.As(waitErr, &exitErr):
-		res.exitCode = exitErr.ExitCode()
-	default:
-		// THE CHILD RAN, so this is part of its result rather than run's
-		// error, which says only that no child did.
-		res.waitErr = waitErr
 	}
 	return res, nil
 }

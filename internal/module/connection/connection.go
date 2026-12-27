@@ -138,14 +138,16 @@ func (c *Connection) Stored(read Lookup) func(ctx context.Context, agent, place 
 }
 
 // stored is what [Connection.Stored] gives. An agent that left the company still has
-// what a program made for it, until that program has taken it away.
+// what a program made for it, until that program has taken it away, and what the module
+// has to end. A credential the vendor issues is stored nowhere: whoever reads it here has
+// it from its issuer, all of it under the one name.
 func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 	half, name, _ := strings.Cut(place, ".")
 	answers := c.answers
 	if half == "agent" {
 		own, ok := c.agents()[agent]
 		switch {
-		case !ok && !c.Module.Makes():
+		case !ok && !c.Module.Makes() && !c.Module.Revokes():
 			return nil, false
 		case name == "handle":
 			return agent, true
@@ -160,20 +162,30 @@ func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 	}
 	setting, _ := c.Module.Find(place)
 	if setting == nil || setting.Kind == module.SettingSecret && agent != "" {
-		v, ok := read(c.SecretName(name, agent))
+		v, ok := read(c.sealedAs(place, agent))
+		if i, _, part := c.Module.Issued(place); i != nil && ok {
+			v, ok = i.Part(v, part)
+		}
 		return v, ok && v != ""
 	}
 	return resolved(answers[name], read)
+}
+
+// values are what stands in each place, worked out as a request would have it.
+func (c *Connection) values(read Lookup, agent string) module.Values {
+	return func(place string) (any, bool, error) {
+		return c.Module.Value(place, func(place string) (any, bool, error) {
+			v, ok := c.stored(read, agent, place)
+			return v, ok, nil
+		})
+	}
 }
 
 // Text is what stands in a place, worked out as a request would have it: a
 // default where nobody answered, and nothing where no answer asks for it. A list
 // is no one text.
 func (c *Connection) Text(read Lookup, agent, place string) (string, bool, error) {
-	v, ok, err := c.Module.Value(place, func(place string) (any, bool, error) {
-		v, ok := c.stored(read, agent, place)
-		return v, ok, nil
-	})
+	v, ok, err := c.values(read, agent)(place)
 	switch v := v.(type) {
 	case string:
 		return v, ok, err
@@ -252,7 +264,8 @@ func (c *Connection) On(handle string) bool { return c.agents()[handle].on }
 // level.
 func (c *Connection) Level(handle string) string { return c.agents()[handle].want.Level }
 
-// Offers reports whether the agent with this handle has the module's tool t.
+// Offers reports whether the level of the agent with this handle has the module's tool t.
+// Whether the agent has any there is for [Connection.On] to say.
 func (c *Connection) Offers(handle string, t *module.Tool) bool {
-	return c.On(handle) && c.Module.AtLeast(c.Level(handle), t.From)
+	return c.Module.AtLeast(c.Level(handle), t.From)
 }

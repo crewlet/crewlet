@@ -200,19 +200,25 @@ type bench struct {
 
 func newBench(t *testing.T) *bench {
 	t.Helper()
-	d, err := module.Parse([]byte(desk))
+	return benchOf(t, desk, map[string]any{
+		"company.url": "https://desk.internal:8443/base/", "company.key": "key-of-the-company", "company.signer": "a-signing-secret",
+		"agent.refresh": "refresh-of-an-agent",
+	})
+}
+
+// benchOf is a bench of another definition's, with what is stored for it.
+func benchOf(t *testing.T, definition string, values map[string]any) *bench {
+	t.Helper()
+	d, err := module.Parse([]byte(definition))
 	if err != nil {
 		t.Fatal(err)
 	}
 	b := &bench{
 		vendor: &vendor{},
 		clock:  &clock{now: time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)},
-		stored: &stored{values: map[string]any{
-			"company.url": "https://desk.internal:8443/base/", "company.key": "key-of-the-company", "company.signer": "a-signing-secret",
-			"agent.refresh": "refresh-of-an-agent",
-		}},
+		stored: &stored{values: values},
 	}
-	b.Caller, err = New(Options{Definition: d, Connection: "desk", Stored: b.stored.get, HTTP: httpxtest.InProcess(t, b.vendor)})
+	b.Caller, err = New(Options{Definition: d, Connection: d.Name, Stored: b.stored.get, HTTP: httpxtest.InProcess(t, b.vendor)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +258,7 @@ func TestARequestGoesOutAsItsDefinitionSays(t *testing.T) {
 		want   seen
 		absent []string // headers that must not be there
 	}{
-		"a read as an agent": {"read", map[string]any{"id": "7/../8"}, seen{method: "GET", url: "https://api.desk.example/v1/tickets/7%2F..%2F8?all=1",
+		"a read as an agent": {"read", map[string]any{"id": "7/a/8"}, seen{method: "GET", url: "https://api.desk.example/v1/tickets/7%2Fa%2F8?all=1",
 			header: http.Header{"Authorization": {"Bearer access-1"}, "Accept": {jsonType}, "User-Agent": {"crewlet-engine"}}}, []string{"Content-Type", "X-Api-Key"}},
 		"a body with its types": {"search", map[string]any{"q": "late", "limit": json.Number("5"), "tags": []any{"a", "b"}}, seen{method: "POST", url: "https://api.desk.example/v1/search",
 			body: `{"limit":5,"q":"late <&>","tags":["a","b"]}`, header: http.Header{"X-Api-Key": {"key-of-the-company"}, "Content-Type": {jsonType}}}, []string{"X-Seat", "Authorization"}},

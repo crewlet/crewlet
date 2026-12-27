@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/httpx"
@@ -46,38 +45,10 @@ func (c *Caller) Server(ctx context.Context, s *module.Server, agent string) (Se
 		return Server{}, fmt.Errorf("%s: the address of %s: %w", c.connection, s.Name, err)
 	}
 	out.address = address
-	h := sha256.New()
-	seen := map[string]bool{}
-	var add func(places []string) error
-	add = func(places []string) error {
-		for _, place := range places {
-			if seen[place] {
-				continue
-			}
-			seen[place] = true
-			// NOTHING IS FETCHED HERE: a credential the vendor issues is told
-			// apart by what it is asked for with.
-			if _, kept := c.def.Find(place); kept != nil && kept.Issued != nil {
-				if err := add(c.filledWith(kept.Issued.Request.Places(), kept.Issued.Request.As)); err != nil {
-					return err
-				}
-				continue
-			}
-			v, ok, err := values(place)
-			if err == nil && !ok {
-				err = c.absentAt(place, values)
-			}
-			if err != nil {
-				return err
-			}
-			fmt.Fprintf(h, "%q %t %q\n", place, ok, fmt.Sprint(v))
-		}
-		return nil
-	}
-	if err := add(c.filledWith(s.URL.Places(), s.As)); err != nil {
+	out.from, err = c.digest(c.filledWith(s.URL.Places(), s.As), values, func(place string) error { return c.absentAt(place, values) })
+	if err != nil {
 		return Server{}, fmt.Errorf("%s: signing in to %s: %w", c.connection, s.Name, err)
 	}
-	out.from = [sha256.Size]byte(h.Sum(nil))
 	return out, nil
 }
 
@@ -131,26 +102,23 @@ func (s Server) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // signed is req with what the server's auth adds.
 func (s Server) signed(ctx context.Context, req *http.Request, body []byte) (*http.Request, *prepared, error) {
-	c, to := s.caller, For{Agent: s.agent}
-	p := &prepared{header: http.Header{}, given: !strings.HasPrefix(s.of.URL.String(), "https://")}
-	out := req.Clone(ctx)
+	c, out := s.caller, req.Clone(ctx)
+	p := &prepared{method: out.Method, to: out.URL, header: out.Header, body: body, given: !strings.HasPrefix(s.of.URL.String(), "https://")}
 	if a := c.auths[s.of.As]; a != nil {
-		values := module.Values(func(place string) (any, bool, error) { return c.value(ctx, p, to, place) })
-		query := url.Values{}
-		if _, err := c.sign(a, p, values, query, url.Values{}, nil); err != nil {
+		values, query := c.values(ctx, p, For{Agent: s.agent}), url.Values{}
+		if len(a.Query) > 0 {
+			// Among the client's own, whatever that says under the same name.
+			query, out.URL.RawQuery = out.URL.Query(), ""
+		}
+		_, err := c.sign(a, p, values, query, url.Values{}, nil)
+		if err == nil && a.SigV4 != nil {
+			err = c.signWhole(a.SigV4, p, values)
+		}
+		if err != nil {
 			return nil, nil, fmt.Errorf("signing it as %s: %w", a.Name, err)
 		}
-		if len(query) > 0 {
-			all := out.URL.Query()
-			for name, of := range query {
-				all[name] = of
-			}
-			out.URL.RawQuery = all.Encode()
-		}
 	}
-	for name, all := range p.header {
-		out.Header[name] = slices.Clone(all)
-	}
+	out.Host = out.URL.Host // as it is signed
 	out.Body, out.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
 	out.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
 	if len(body) == 0 {

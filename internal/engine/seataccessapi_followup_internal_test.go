@@ -19,29 +19,26 @@ func syncingNow(a *SeatAccessAPI, kind integration.Kind) bool {
 	return a.running[kind].n > 0
 }
 
-// datadogCompany connects Datadog, with one agent on it.
-func datadogCompany(t *testing.T) *Company {
+// awsCompany connects AWS, with one agent on it.
+func awsCompany(t *testing.T) *Company {
 	t.Helper()
 	return specCompany(t, `
 name: Acme
-seat_access_migrated: [datadog]
 providers:
   sandbox: {fake: true}
   llm:
     zulu:
       model: claude-sonnet-5
 integrations:
-  datadog:
+  aws:
     enabled: true
-    route_to: sre
-    webhook_token: "${DATADOG_WEBHOOK_TOKEN}"
-    provisioning: {site: datadoghq.com, api_key: "${DATADOG_API_KEY}", app_key: "${DATADOG_APP_KEY}"}
+    provisioning: {slug: acme, home_region: us-east-2, certificate_authority: "${AWS_CERTIFICATE_AUTHORITY}"}
 roles:
   - name: SRE
     handle: sre
     llm: zulu
     integrations:
-      datadog: {enabled: true, role: role-std}
+      aws: {enabled: true, level: operate}
 `)
 }
 
@@ -57,7 +54,7 @@ roles:
 // runs, and a case here fails.
 func TestAnAccessSyncEndsInItsFollowUpWhileItStillReadsAsSyncing(t *testing.T) {
 	t.Parallel()
-	company := datadogCompany(t)
+	company := awsCompany(t)
 	for name, afterSave := range map[string]bool{"an action": false, "a save": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -66,8 +63,8 @@ func TestAnAccessSyncEndsInItsFollowUpWhileItStillReadsAsSyncing(t *testing.T) {
 			fleet := func(context.Context) (*config.Company, string, error) {
 				return company.Config, "rev-1", nil
 			}
-			api := e.SeatAccessAPI(fleet, nil, func() bool { return false })
-			kind := integration.KindDatadog
+			api := e.SeatAccessAPI(fleet, func() bool { return false })
+			kind := integration.KindAWS
 			started := make(chan bool, 1)
 			release, done := make(chan struct{}), make(chan struct{})
 			err := api.Sync(t.Context(), setupapi.AccessSync{
@@ -115,19 +112,19 @@ func TestAnAccessSyncEndsInItsFollowUpWhileItStillReadsAsSyncing(t *testing.T) {
 // second one.
 func TestASavesSyncRunsAsSoonAsTheIntegrationIsFree(t *testing.T) {
 	t.Parallel()
-	company := datadogCompany(t)
+	company := awsCompany(t)
 	synctest.Test(t, func(t *testing.T) {
 		runner := setup.NewRunner(nil, nil, nil)
 		e := &Engine{setupRunner: func() *setup.Runner { return runner }}
 		e.epoch.current.Store(company)
-		kind := integration.KindDatadog
+		kind := integration.KindAWS
 		_, release, held, err := runner.Hold(t.Context(), kind)
 		if err != nil || !held {
 			t.Fatalf("the loop's hold = %v, %v", held, err)
 		}
 		api := e.SeatAccessAPI(func(context.Context) (*config.Company, string, error) {
 			return company.Config, "rev-1", nil
-		}, nil, func() bool { return false })
+		}, func() bool { return false })
 		ran := make(chan time.Time, 1)
 		if err := api.Sync(t.Context(), setupapi.AccessSync{
 			Kind: kind, Revision: "rev-1", Handles: []string{"sre"}, AfterSave: true,

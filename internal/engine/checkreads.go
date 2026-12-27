@@ -179,11 +179,8 @@ type atlasLive interface {
 	LiveOf(ctx context.Context, src atlas.Source, fresh statelog.Freshness) (atlasdomain.Live, error)
 }
 
-// datadogMonitorKey is the key namespace of a Datadog monitor's entry.
-const datadogMonitorKey = string(atlas.VendorDatadog) + "/monitor/"
-
 // atlasTarget adds what one entry an integration holds binds: a GitHub
-// repository, a Cloudflare zone, a Datadog monitor, or a host name any vendor
+// repository, or a host name any vendor
 // serves the company at.
 func atlasTarget(out *reads.AtlasValues, kind integration.Kind, r atlas.Ref) {
 	switch {
@@ -193,9 +190,5 @@ func atlasTarget(out *reads.AtlasValues, kind integration.Kind, r atlas.Ref) {
 		if _, repo, ok := strings.Cut(r.Key, "/"); ok && strings.Count(repo, "/") == 1 {
 			out.Repos = append(out.Repos, repo)
 		}
-	case kind == integration.KindCloudflare && r.Kind == atlas.KindDomain:
-		out.Zones = append(out.Zones, r.Key)
-	case kind == integration.KindDatadog && r.Kind == atlas.KindMonitor && strings.HasPrefix(r.Key, datadogMonitorKey):
-		out.Monitors = append(out.Monitors, strings.TrimPrefix(r.Key, datadogMonitorKey))
 	}
 }

@@ -166,6 +166,6 @@ func richUserMessage() UserMessage {
 		Endings: turnWords.header + "\n\n### Turn t-1, which ended 2026-10-01T09:00:00Z\nIt completed.\n" +
 			"What its reviewer said landed:\n\"## Done ✅\"",
 		CapabilityChanges: "## What changed since your last turn\nYour access changed.\n" +
-			"- Cloudflare: your Crewlet grant now sets your level to Secure (was Operate).",
+			"- AWS: your Crewlet grant now sets your level to Secure (was Operate).",
 	}
 }

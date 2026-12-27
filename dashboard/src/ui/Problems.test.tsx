@@ -97,11 +97,11 @@ test("a variable's bare name is picked out, and an acronym is not", () => {
   render(
     <span>
       {marked(
-        "Mint an API token, sealed as CLOUDFLARE_API_TOKEN_SRE, then check mcp_env.tracker.API_TOKEN",
+        "Mint an API token, sealed as GITLAB_TOKEN_SRE, then check mcp_env.tracker.API_TOKEN",
       )}
     </span>,
   );
-  const name = screen.getByText("CLOUDFLARE_API_TOKEN_SRE");
+  const name = screen.getByText("GITLAB_TOKEN_SRE");
   expect(name.tagName).toBe("CODE");
   expect(name.className).toContain("crewlet-inline-code--reference");
   expect(screen.getByText("mcp_env.tracker.API_TOKEN").tagName).toBe("CODE");
@@ -118,8 +118,8 @@ test("the domain of an address is not a config path", () => {
   render(<span data-testid="said">{marked(sentence)}</span>);
   expect(screen.getByTestId("said").querySelector("code")).toBeNull();
   expect(screen.getByText(sentence)).toBeTruthy();
-  expect(paths(`${sentence}, then set integrations.datadog.route_to`)).toEqual([
-    "integrations.datadog.route_to",
+  expect(paths(`${sentence}, then set integrations.gitlab.url`)).toEqual([
+    "integrations.gitlab.url",
   ]);
 });
 

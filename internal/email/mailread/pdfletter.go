@@ -12,9 +12,9 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
-// inTurn is what a code says that stands for several letters, as in "fi" or in a pair of
+// asPainted is what a code says that stands for several letters, as in "fi" or in a pair of
 // Arabic ones, in the order that its letters stand in on the page: from left to right.
-func inTurn(text string) string {
+func asPainted(text string) string {
 	signs := []rune(text)
 	if len(signs) < 2 || !isLeftward(text) {
 		return text

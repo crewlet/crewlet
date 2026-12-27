@@ -16,35 +16,36 @@ import (
 // what they refuse is taken from nobody's share, and one that is sent counts once, however
 // often its delivery is tried. The windows are a token budget's ([TokenBudget]).
 //
-// A DIRECTION LEFT OUT KEEPS ITS DEFAULT, where a window left out of a budget has no
-// ceiling: a company that turns email on and writes no figure must not be one whose
-// agents can send without end. One that is written replaces its default whole, so `{}` is
-// how a company asks for no limit. [Company.EmailCeilings] and
-// [Company.SeatEmailCeilings] are what the engine reads.
+// A DIRECTION WITH NO FIGURE KEEPS ITS DEFAULT, however it comes to have none: left out,
+// `{}`, a line somebody has not finished, or the last figure taken away by a merge patch.
+// A token budget with none has no ceiling, but a company that writes no figure here must
+// not be one whose agents can send without end. A direction with a figure replaces its
+// default whole. [Company.EmailCeilings] and [Company.SeatEmailCeilings] are what the
+// engine reads.
 type EmailBudget struct {
-	Received *EmailsReceived `yaml:"received,omitempty" json:"received,omitzero" desc:"The emails that may come in, counted once they have passed the spam rules. Absent = the default, which for one agent is email.seat_budget's; {} = no limit."`
-	Sent     *EmailsSent     `yaml:"sent,omitempty" json:"sent,omitzero" desc:"The emails that may go out, each counted once however often its delivery is tried. Absent = the default, which for one agent is email.seat_budget's; {} = no limit."`
+	Received EmailsReceived `yaml:"received,omitempty" json:"received,omitzero" desc:"The emails that may come in, counted once they have passed the spam rules. With no figure, the default, which for one agent is email.seat_budget's."`
+	Sent     EmailsSent     `yaml:"sent,omitempty" json:"sent,omitzero" desc:"The emails that may go out, each counted once however often its delivery is tried. With no figure, the default, which for one agent is email.seat_budget's."`
 }
 
 // EmailsReceived is one budget's ceilings on what comes in.
 type EmailsReceived struct {
-	Day   *int `yaml:"day,omitempty" json:"day,omitempty" js:"min=1" desc:"Most emails one day may bring, local midnight to midnight on the company clock. Absent = no daily ceiling; 0 is refused."`
-	Week  *int `yaml:"week,omitempty" json:"week,omitempty" js:"min=1" desc:"Most emails one ISO week (from Monday, on the company clock) may bring. Absent = no weekly ceiling; 0 is refused."`
-	Month *int `yaml:"month,omitempty" json:"month,omitempty" js:"min=1" desc:"Most emails one calendar month (on the company clock) may bring. Absent = no monthly ceiling; 0 is refused."`
+	Day   *int `yaml:"day,omitempty" json:"day,omitempty" js:"min=1" desc:"Most emails one day may bring, local midnight to midnight on the company clock. Absent beside another window = no daily ceiling; 0 is refused."`
+	Week  *int `yaml:"week,omitempty" json:"week,omitempty" js:"min=1" desc:"Most emails one ISO week (from Monday, on the company clock) may bring. Absent beside another window = no weekly ceiling; 0 is refused."`
+	Month *int `yaml:"month,omitempty" json:"month,omitempty" js:"min=1" desc:"Most emails one calendar month (on the company clock) may bring. Absent beside another window = no monthly ceiling; 0 is refused."`
 }
 
 // EmailsSent is one budget's ceilings on what goes out.
 type EmailsSent struct {
-	Day   *int `yaml:"day,omitempty" json:"day,omitempty" js:"min=1" desc:"Most emails sent in one day, local midnight to midnight on the company clock. Absent = no daily ceiling; 0 is refused."`
-	Week  *int `yaml:"week,omitempty" json:"week,omitempty" js:"min=1" desc:"Most emails sent in one ISO week (from Monday, on the company clock). Absent = no weekly ceiling; 0 is refused."`
-	Month *int `yaml:"month,omitempty" json:"month,omitempty" js:"min=1" desc:"Most emails sent in one calendar month (on the company clock). Absent = no monthly ceiling; 0 is refused."`
+	Day   *int `yaml:"day,omitempty" json:"day,omitempty" js:"min=1" desc:"Most emails sent in one day, local midnight to midnight on the company clock. Absent beside another window = no daily ceiling; 0 is refused."`
+	Week  *int `yaml:"week,omitempty" json:"week,omitempty" js:"min=1" desc:"Most emails sent in one ISO week (from Monday, on the company clock). Absent beside another window = no weekly ceiling; 0 is refused."`
+	Month *int `yaml:"month,omitempty" json:"month,omitempty" js:"min=1" desc:"Most emails sent in one calendar month (on the company clock). Absent beside another window = no monthly ceiling; 0 is refused."`
 }
 
 // The words of the two directions in a refusal and in advice.
 var (
-	countsReceived = counts{Counted: org.Counted{Unit: "email", Key: "received"},
+	countsReceived = counts{Counted: org.Counted{Unit: "email", Key: "received", Default: true},
 		day: defaultCompanyReceived, month: 4000, refused: "an email", limit: "limit on received emails"}
-	countsSent = counts{Counted: org.Counted{Unit: "email", Key: "sent"},
+	countsSent = counts{Counted: org.Counted{Unit: "email", Key: "sent", Default: true},
 		day: defaultCompanySent, month: 20_000, refused: "an email", limit: "limit on sent emails"}
 )
 
@@ -63,6 +64,44 @@ const (
 	// sends without end.
 	defaultSeatSent = defaultCompanySent / 10
 )
+
+// emailBudgetFields decodes the mapping without re-entering [EmailBudget.UnmarshalYAML];
+// see [phaseLLMFields] for why a distinct type is the way.
+type emailBudgetFields EmailBudget
+
+// UnmarshalYAML reads the two directions, and EXISTS FOR A REFUSAL, as
+// [windowCeilings.readYAML] does: a budget written as one of tokens is, one number or its
+// windows, doesn't say whether it is of the emails that come in or of those that go out.
+func (b *EmailBudget) UnmarshalYAML(node *yaml.Node) error {
+	for node.Kind == yaml.AliasNode && node.Alias != nil {
+		node = node.Alias
+	}
+	if node.Tag == "!!null" {
+		*b = EmailBudget{}
+		return nil
+	}
+	if node.Kind != yaml.MappingNode || namesWindow(node) {
+		return nodeFault(node, fmt.Sprintf("a budget of emails says which ones it counts: write its "+
+			"ceilings under `received`, `sent` or both, e.g. `{received: {day: %d}, sent: {day: %d}}`",
+			defaultCompanyReceived, defaultCompanySent))
+	}
+	var fields emailBudgetFields
+	if err := decodeKnown(node, &fields); err != nil {
+		return err
+	}
+	*b = EmailBudget(fields)
+	return nil
+}
+
+// namesWindow is whether one of mapping's own keys is a calendar window.
+func namesWindow(mapping *yaml.Node) bool {
+	for i := 0; i < len(mapping.Content); i += 2 {
+		if period.Period(mapping.Content[i].Value).Valid() {
+			return true
+		}
+	}
+	return false
+}
 
 // UnmarshalYAML reads one direction ([windowCeilings.readYAML]).
 func (b *EmailsReceived) UnmarshalYAML(node *yaml.Node) error {
@@ -85,6 +124,7 @@ func (b *EmailsSent) UnmarshalJSON(data []byte) error {
 }
 
 var (
+	_ yaml.Unmarshaler = (*EmailBudget)(nil)
 	_ yaml.Unmarshaler = (*EmailsReceived)(nil)
 	_ json.Unmarshaler = (*EmailsReceived)(nil)
 	_ yaml.Unmarshaler = (*EmailsSent)(nil)
@@ -101,52 +141,52 @@ type EmailCeilings struct {
 // EmailCeilings is what all the company's agents together are held to.
 func (c *Company) EmailCeilings() EmailCeilings {
 	return EmailCeilings{
-		Received: writtenOr(aDay(defaultCompanyReceived), c.Email.Budget.received()),
-		Sent:     writtenOr(aDay(defaultCompanySent), c.Email.Budget.sent()),
+		Received: ceilingsOr(aDay(defaultCompanyReceived), c.Email.Budget.received()),
+		Sent:     ceilingsOr(aDay(defaultCompanySent), c.Email.Budget.sent()),
 	}
 }
 
 // SeatEmailCeilings is what the agent called handle is held to, on top of the company's:
 // each direction from its role's `email_budget`, or else from `email.seat_budget`, or else
-// the default. A handle that no agent has is answered as an agent's whose role writes
+// the default. A handle that nobody has is answered as an agent's whose role writes
 // nothing, so whoever asks about one that has just gone is not told of no limit.
 func (c *Company) SeatEmailCeilings(handle string) EmailCeilings {
 	var own EmailBudget
 	for role := range c.EachRole() {
-		if seat := role.Seat(); seat.IsAgent() && seat.Handle() == handle {
+		if role.Seat().Handle() == handle {
 			own = role.EmailBudget
 			break
 		}
 	}
 	every := c.Email.SeatBudget
 	return EmailCeilings{
-		Received: writtenOr(nil, own.received(), every.received()),
-		Sent:     writtenOr(aDay(defaultSeatSent), own.sent(), every.sent()),
+		Received: ceilingsOr(nil, own.received(), every.received()),
+		Sent:     ceilingsOr(aDay(defaultSeatSent), own.sent(), every.sent()),
 	}
 }
 
-func (b EmailBudget) received() *windowCeilings { return (*windowCeilings)(b.Received) }
-func (b EmailBudget) sent() *windowCeilings     { return (*windowCeilings)(b.Sent) }
+func (b EmailBudget) received() windowCeilings { return windowCeilings(b.Received) }
+func (b EmailBudget) sent() windowCeilings     { return windowCeilings(b.Sent) }
 
 // aDay is a budget of n in a day.
 func aDay(n int) map[period.Period]int { return map[period.Period]int{period.Day: n} }
 
-// writtenOr is the ceilings of the first budget that is written, and otherwise where none
-// is.
-func writtenOr(otherwise map[period.Period]int, budgets ...*windowCeilings) map[period.Period]int {
+// ceilingsOr is the ceilings of the first budget that has a figure, and otherwise where none
+// has.
+func ceilingsOr(otherwise map[period.Period]int, budgets ...windowCeilings) map[period.Period]int {
 	for _, b := range budgets {
-		if b != nil {
-			return b.ceilings()
+		if ceilings := b.ceilings(); ceilings != nil {
+			return ceilings
 		}
 	}
 	return otherwise
 }
 
 // emailDirection is one direction of a budget as it is judged: what it counts, what was
-// written (nil: nothing), and the company's ceilings on the same emails.
+// written, and the company's ceilings on the same emails.
 type emailDirection struct {
 	counts
-	written *windowCeilings
+	written windowCeilings
 	company map[period.Period]int
 	// passes is what an email does in this direction ("sends").
 	passes string
@@ -164,9 +204,7 @@ func (b EmailBudget) directions(company EmailCeilings) []emailDirection {
 func (b EmailBudget) validate(path Path) error {
 	var p problems
 	for _, way := range b.directions(EmailCeilings{}) {
-		if way.written != nil {
-			p.wrap(way.written.validate(at(path, way.Key), way.counts))
-		}
+		p.wrap(way.written.validate(at(path, way.Key), way.counts))
 	}
 	return p.err()
 }
@@ -201,9 +239,6 @@ func (c *Company) emailBudgetWarnings() []Warning {
 	company := c.EmailCeilings()
 	judge := func(b EmailBudget, path Path, whose, key, who string) {
 		for _, way := range b.directions(company) {
-			if way.written == nil {
-				continue
-			}
 			here := at(path, way.Key)
 			out = append(out, way.written.warnings(here, whose, way.counts)...)
 			if who == "" {
@@ -212,7 +247,8 @@ func (c *Company) emailBudgetWarnings() []Warning {
 			for _, idle := range idleUnder(way.company, way.written.ceilings()) {
 				w := emailUnderCompanyAdvice.raise(at(here, string(idle.Window)), idle.sentence(idleWords{
 					key: key + "." + way.Key, company: "email.budget." + way.Key, refused: who + " an email",
-					counted: fmt.Sprintf("every email %s %s is the company's too", who, way.passes), held: who}))
+					counted: fmt.Sprintf("every email %s %s is the company's too", who, way.passes), held: who,
+					lower: "Lower it"}))
 				w.Item = limitItem(whose, idle.Window, way.limit)
 				out = append(out, w)
 			}
@@ -235,7 +271,9 @@ func (c *Company) emailBudgetWarnings() []Warning {
 	return out
 }
 
-// emailUnderCompanyAdvice is the words of an agent's ceiling the company's leaves idle.
+// emailUnderCompanyAdvice is the words of an agent's ceiling the company's leaves idle. They
+// don't say to remove it, as a token budget's do: with no figure of its own, an agent is
+// held to the default, which is less.
 var emailUnderCompanyAdvice = says("Email limits at or above the company's",
 	"The company's limit on emails is always reached first, so this one never holds an agent "+
-		"back. Lower it below the company's or remove it.")
+		"back. To hold one back, lower it below the company's.")

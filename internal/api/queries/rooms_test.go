@@ -28,11 +28,13 @@ import (
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/issuereport"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/nodelog"
 	"github.com/crewlet/crewlet/internal/research"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/search"
+	"github.com/crewlet/crewlet/internal/selfprofile"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/tokens"
@@ -60,10 +62,10 @@ func (memorySandbox) Get(context.Context, string) (sandbox.PendingRun, bool, err
 // ask, found in the rooms' own source: a hand-maintained list drifts towards
 // claiming the server answers more than it does.
 //
-// Every call shape counts: `useQuery`, `useSearchQuery`, `useCodeQuery` (REST,
-// never the socket's in-flight slots) and the direct `query` a pager or an
-// action uses. [clientsource.Calls] reads them by syntax; each hit is keyed by
-// path, not base name.
+// Every call shape counts: `useQuery`, `useSearchQuery`, `useCodeQuery` and
+// `useNodeLook` (REST, never the socket's in-flight slots) and the direct
+// `query` a pager or an action uses. [clientsource.Calls] reads them by syntax;
+// each hit is keyed by path, not base name.
 //
 // A kind not given as a string literal is invisible here, which is safe only
 // because the dashboard's `app/source.test.ts` ("every read names its
@@ -71,7 +73,7 @@ func (memorySandbox) Get(context.Context, string) (sandbox.PendingRun, bool, err
 func roomQueries(t *testing.T) map[string][]string {
 	t.Helper()
 	calls, err := clientsource.Calls(clientsource.Tree(t), "useQuery", "useSearchQuery", "useCodeQuery",
-		"query")
+		"useNodeLook", "query")
 	if err != nil {
 		// FAILS rather than skips: the dashboard source is always in a
 		// checkout, and a skip is indistinguishable from a pass.
@@ -83,10 +85,18 @@ func roomQueries(t *testing.T) map[string][]string {
 	return calls
 }
 
-// emptyLogs is a fleet none of whose nodes logged anything.
-type emptyLogs struct{}
+// emptyNodes is a fleet none of whose nodes logged or runs anything.
+type emptyNodes struct{}
 
-func (emptyLogs) NodeLog(context.Context, string, nodelog.Query) (nodelog.Answer, error) {
+func (emptyNodes) NodePrograms(context.Context, string) (machine.Programs, error) {
+	return machine.Programs{}, nil
+}
+
+func (emptyNodes) NodeProfile(context.Context, string) (selfprofile.Profile, error) {
+	return selfprofile.Profile{}, nil
+}
+
+func (emptyNodes) NodeLog(context.Context, string, nodelog.Query) (nodelog.Answer, error) {
 	return nodelog.Answer{}, nil
 }
 
@@ -200,11 +210,12 @@ func everySeam(t *testing.T) queries.Sources {
 		FleetBroker: emptyBroker{},
 
 		IssueReports: issuereport.New(issuereport.Config{Store: coordmemory.NewFleet()}),
+		Email:        emailOf{},
 		AgentAccess:  func(context.Context) ([]queries.AgentAccessRow, error) { return nil, nil },
 		// WHAT DELEGATES DECIDED, read off an access log holding nothing.
 		Delegated: emptyVerdicts{},
-		// AND WHAT A RULE CAN NAME FROM THE COMPANY'S GITHUB.
-		DelegatedGitHub: ruleGitHub{},
+		// AND WHAT A RULE CAN NAME AT THE COMPANY'S CODE HOST.
+		DelegatedCode: ruleCode{},
 		// WHAT AGENTS CHANGED ON THE GROWTH ACCOUNTS, off the same empty log.
 		Growth: emptyGrowth{},
 		// THE ATLAS, read off a node that runs no company yet.
@@ -214,8 +225,8 @@ func everySeam(t *testing.T) queries.Sources {
 		OperatorLimits: coordmemory.NewFleet(),
 		// THE ADVISOR'S LOG, holding nothing.
 		Advisor: emptyAdvisor{}, Machines: emptyAdvisor{},
-		// AND WHAT ITS NODES LOGGED, nothing.
-		NodeLogs: emptyLogs{},
+		// AND WHAT GOES ON INSIDE ITS NODES, nothing.
+		NodeLooks: emptyNodes{},
 		// THE FLEET'S BACKUP REGISTER, which every node opens.
 		Backups: register{},
 		// THE ARTIFACTS AND THEIR DATASTORES, each its own seam because a
@@ -566,7 +577,7 @@ var readOutsideTheDashboard = map[string]string{
 	"research_search":   "Ask Crewlet's search_web, over GET /research/search (ADR-0151)",
 	"code_repo_readers": "an admin's script: GET /gitlet/repos/{name}/readers, as docs/guides/gitlet.md prints it",
 	"advisor_capacity":  "the Advisor's deep run and an admin's script: GET /advisor/capacity (docs/guides/advisor.md)",
-	"node_log":          "`crewlet fleet log`, Ask Crewlet and the Advisor's look: GET /fleet/log/{node} (docs/guides/fleet.md)",
+	"email_status":      "`crewlet email status`: GET /email/status (docs/concepts/email.md)",
 }
 
 // AND THE SWEEP ITSELF CANNOT GO QUIET.

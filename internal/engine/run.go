@@ -37,9 +37,11 @@ import (
 	"github.com/crewlet/crewlet/internal/backupschedule"
 	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/screen"
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/codesearch"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/eventfan"
@@ -63,6 +65,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/issuercheck"
 	"github.com/crewlet/crewlet/internal/issuereport"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/meet"
@@ -87,6 +90,7 @@ import (
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/secrets"
+	"github.com/crewlet/crewlet/internal/selfprofile"
 	"github.com/crewlet/crewlet/internal/setup"
 	sshint "github.com/crewlet/crewlet/internal/ssh"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -139,10 +143,9 @@ type Engine struct {
 	// boxSupply replaces what the vendors put in a seat's box, for a test;
 	// nil is theirs ([Engine.boxDefaults]).
 	boxSupply func(c *config.Company, handle string) []seataccess.BoxDefault
-	// githubPulls reads a pull request for a chat link's preview through the
-	// agents' apps the participant lookup uses, rebuilt with it and emptied
-	// when GitHub is retired. See githubpulls.go.
-	githubPulls githubPullReader
+	// codeHosts are the company's code hosts, each wired with the agents'
+	// accounts there as its integration is, and gone with it.
+	codeHosts codehost.Hosts
 	// changePoll is where the poll of open changes stopped (ADR-0121).
 	changePoll changePoll
 	// tokenWaits is what this node's polls have said of running jobs whose
@@ -205,11 +208,6 @@ type Engine struct {
 	// postures are the seats' live facts an item's flow reads
 	// ([Engine.UsePostures]); atomic, like grantSaver.
 	postures atomic.Pointer[worklet.Postures]
-
-	// seatAccessPending is why the migration onto per-seat access left each
-	// integration (by integration.Kind) unmigrated on its last attempt, for
-	// the access pass's finding ([Engine.MigrateSeatAccess]).
-	seatAccessPending sync.Map
 
 	// offers is each integration's per-seat offer, read live from its vendor
 	// and reused per revision ([Engine.seatOffers]).
@@ -278,6 +276,14 @@ type Engine struct {
 	// companykeys.go.
 	keyMint      ctxGate
 	personBlinds personBlinds
+
+	// emailKeysHeld are the company's keys for email once they were read, emailMoves what the
+	// email applier tells of every commit, and emailBook the one book of this process. See
+	// emailregister.go.
+	emailKeysHeld atomic.Pointer[emaildomain.Keys]
+	emailMoves    emaildomain.Moves
+	emailBookMu   sync.Mutex
+	emailBook     *emaildomain.Book
 
 	// startedAt is when THIS engine was built, i.e. the node started; the API
 	// reports the same instant. Carried on the presence heartbeat so a peer
@@ -415,6 +421,9 @@ type Engine struct {
 	// the company withholds, off the same watch. See withheld.go.
 	withheld withheldFeatures
 
+	// email is this node's part in agents' email. See email.go.
+	email emailPart
+
 	// runners is this node's executor-cell readiness and its loop
 	// ([runnerProbe]), published on the node's status record.
 	runners runnerProbe
@@ -464,6 +473,11 @@ type Engine struct {
 	// machine is this node's meter of the machine it runs on (machine.go),
 	// published on its status record.
 	machine machineMeter
+
+	// runningHere is what runs on that machine, for everybody who asks at once ([Engine.ownPrograms]).
+	runningHere shared[machine.Programs]
+	// profiling is what this engine is busy with, likewise ([Engine.ownProfile]).
+	profiling shared[selfprofile.Profile]
 
 	// errorCounts is what this node logged at error, by name, over the last hour
 	// (errorcounts.go), published on its status record.
@@ -542,6 +556,9 @@ type Engine struct {
 	// boxMemory is the room the node has for its boxes and what it sized it by
 	// ([Engine.limitMemory]), nil until its first company's lines are sized.
 	boxMemory atomic.Pointer[boxMemory]
+	// questionOnLine is whether a box that Ask Crewlet answers from has the memory that
+	// the node keeps for one ([Engine.roomForQuestion]).
+	questionOnLine atomic.Bool
 	// readingsBudget is the most bytes the readings of its runs hold at
 	// once, sized with its lines ([Engine.limitMemory]); zero until they are.
 	readingsBudget atomic.Int64
@@ -944,7 +961,8 @@ type Engine struct {
 
 	// modules is the packages of the company's modules ([Engine.Modules]), programs
 	// the host that runs the programs in them, made as it is first needed, and
-	// preparing what compiles them ahead (moduleprograms.go).
+	// preparing what readies the company's next questions ahead of them: those
+	// programs, compiled (moduleprograms.go), and the image of Ask Crewlet's box.
 	modules   *modulekeep.Packages
 	programs  func() programHost
 	preparing sync.WaitGroup
@@ -2682,6 +2700,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// (withheld.go), which an unread record would answer 503 for the whole
 	// window. Its first answer is awaited below, beside the pauses'.
 	holdRead := e.startCompanyHold(ctx)
+	// AND THE STOP OF EMAIL'S, likewise in every mode, so that whoever asks this node why
+	// the company has no email is told.
+	e.watchEmailStop(ctx)
 	// And the backup service, for whoever asks this node for one.
 	if err = e.buildBackups(); err != nil {
 		return nil, fmt.Errorf("engine: backups: %w", err)
@@ -2739,6 +2760,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// Where this node can start a box, probed now and kept: what its status
 	// record tells the Models page.
 	e.startRunnerProbe(ctx)
+	// What this node does of the company's email, which is nothing while it has none.
+	e.startEmail(ctx)
 	e.tryKeptLogins(ctx)
 	e.startHostLogins(ctx)
 	// Every sign-in's plan, read with no model call, so no call is a probe.
@@ -3195,6 +3218,10 @@ func (e *Engine) Drain(ctx context.Context) {
 		// Before the edge answers draining: a redelivery asked into a draining
 		// edge fails, and GitLab counts it toward switching the hook off.
 		e.stopWebhookEdge()
+		// NO NEW EMAIL AND NO NEW STEP OF ONE, from the drain's first moment too: another
+		// node takes them. A step in hand has its time beside the wait for turns below,
+		// since the teardown has none for it ([StopLimit]).
+		emailLeft := e.leaveEmail()
 		// No apply runs on a stopping node: one past this point would restart
 		// what the drain and teardown end (the scheduler and its duty, passes
 		// handed to loops that are gone, the inbound edge). The drain waits out
@@ -3250,6 +3277,7 @@ func (e *Engine) Drain(ctx context.Context) {
 		e.bridge.AwaitCalls(wait)
 		announced.Wait()
 		awaitDrainSaves(ctx, saved)
+		awaitEmail(wait, emailLeft)
 		e.away.at(coord.AwayDrained, "")
 	})
 }
@@ -3526,6 +3554,10 @@ func (e *Engine) teardown(ctx context.Context) {
 	// deciding how far to purge, as does this node's usage publisher (not a
 	// duty, but it writes the usage log the trim counts).
 	e.stopChatRetention()
+	// The workers of agents' email, cut in whatever the drain didn't wait out: their checks
+	// spend, which the ledgers' last flush below has to carry, and they write a log the
+	// trim is deciding how far to purge.
+	e.stopEmail()
 	// Every writer of a row this node's usage day counts, before the usage
 	// publisher's last flush, or what they write after it waits for a next start
 	// and is dropped from the fleet's history on a node that never restarts: the
@@ -3572,6 +3604,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	// client that is closing would lift a hold on nothing.
 	e.stopSeatPauses()
 	e.stopCompanyHold()
+	e.leaveEmailStop()
 	// The code-retention duty, whose every pass publishes purge steps and
 	// re-declarations on the code log: a pass running past the withdrawal below
 	// would append to a log a capacity coordinator may be sealing. Before

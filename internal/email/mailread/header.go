@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/kept"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // headerOf reads the header lines of the message that the engine needs. subjects are the
@@ -16,20 +17,20 @@ import (
 func (r *reader) headerOf(h mailtext.Header) (head Header, subjects []string) {
 	subjects = []string{r.line(h, "Subject")}
 	if all := h.All("Subject"); len(all) > 1 {
-		subjects = append(subjects, atMost(r.words(all[len(all)-1]), maxLine))
+		subjects = append(subjects, textcut.Bytes(r.words(all[len(all)-1]), maxLine))
 		r.sign(SignSecondSubject, len(all)-1, subjects[1])
 	}
-	var id string
-	if ids := r.ids(h, "Message-ID"); len(ids) > 0 {
-		id = ids[0]
-	}
 	head = Header{
-		MessageID: id, InReplyTo: r.ids(h, "In-Reply-To"), References: r.ids(h, "References"), Date: r.date(h),
-		To: r.recipients(h, "To"), Cc: r.recipients(h, "Cc"),
+		InReplyTo: r.ids(h, "In-Reply-To"), References: r.ids(h, "References"), Date: r.date(h), Subject: subjects[0],
 		AutoSubmitted: r.line(h, "Auto-Submitted"), Precedence: r.line(h, "Precedence"),
-		ListID: r.line(h, "List-Id"), ListUnsubscribe: r.line(h, "List-Unsubscribe"), Subject: subjects[0],
+		ListID: r.line(h, "List-Id"), ListUnsubscribe: r.line(h, "List-Unsubscribe"),
 	}
-	head.Cc = head.Cc[:min(len(head.Cc), MaxRecipients-len(head.To))]
+	if ids := r.ids(h, "Message-ID"); len(ids) > 0 {
+		head.MessageID = ids[0]
+	}
+	room := maxPeople
+	head.To = r.recipients(h, "To", MaxRecipients, &room)
+	head.Cc = r.recipients(h, "Cc", MaxRecipients-len(head.To), &room)
 	return head, subjects
 }
 
@@ -39,15 +40,7 @@ func (r *reader) words(line string) string { return r.path(mailtext.Words(line))
 // line is the first line called name, as far as a line goes.
 func (r *reader) line(h mailtext.Header, name string) string {
 	value, _ := h.First(name)
-	return atMost(r.words(value), maxLine)
-}
-
-// atMost is as much of text as length bytes hold without cutting a character.
-func atMost(text string, length int) string {
-	if len(text) <= length {
-		return text
-	}
-	return strings.ToValidUTF8(text[:length], "")
+	return textcut.Bytes(r.words(value), maxLine)
 }
 
 // date is when the writer says the message was sent.
@@ -66,15 +59,20 @@ func (r *reader) date(h mailtext.Header) time.Time {
 	return at
 }
 
-// recipients are the addresses of the lines called name.
-func (r *reader) recipients(h mailtext.Header, name string) (list []Recipient) {
+// recipients are the first addresses of the lines called name: at most most of them, and no
+// more than room holds in JSON.
+func (r *reader) recipients(h mailtext.Header, name string, most int, room *int) (list []Recipient) {
 	for _, line := range h.All(name) {
 		named, err := mailtext.ParseAddresses(line)
 		if err != nil {
 			r.sign(SignBrokenLine, 1, name)
 		}
-		for _, n := range named[:min(len(named), MaxRecipients-len(list))] {
-			list = append(list, Recipient{Name: r.name(n.Name, maxName), Address: n.Address})
+		for _, n := range named {
+			one := Recipient{Name: r.name(n.Name, maxName), Address: n.Address}
+			if *room -= one.weight(); *room < 0 || len(list) == most {
+				return list
+			}
+			list = append(list, one)
 		}
 	}
 	return list

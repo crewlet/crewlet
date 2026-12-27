@@ -20,7 +20,9 @@ const ASKS: ModuleAsks = {
     { name: "key", label: "Secret key", agents: false },
     { name: "token", label: "Restricted key", agents: true },
   ],
+  people: { label: "Payments member ID", hint: [], mention: "<@{id}>" },
   box: ["PAYMENTS_KEY", "PAYMENTS_A_VERY_LONG_NAME_OF_A_VARIABLE_THAT_DOES_NOT_WRAP_BY_ITSELF"],
+  git: ["git.a-rather-long-name-of-a-host-with-repositories.example.com"],
   events: [
     { did: "A payment failed", told: ["Find out why, and tell its owner."], wakes: ["a"] },
     { did: "A dispute was opened", told: ["Gather what answers it."], wakes: ["b"] },
@@ -30,10 +32,10 @@ const ASKS: ModuleAsks = {
       name: "refund_payment",
       about: "Give a payment back.",
       writes: true,
-      asks: true,
+      asks: "each",
       from: "Read and refund",
     },
-    { name: "find_customer", about: "Look a customer up.", writes: false, asks: false, from: "" },
+    { name: "find_customer", about: "Look a customer up.", writes: false, asks: "", from: "" },
   ],
   checks: [{ name: "payout", about: "Where a payout has got to.", said: "It is {state}." }],
   atlas: [{ name: "domains", label: "Checkout domains", as: "payments" }],
@@ -41,6 +43,8 @@ const ASKS: ModuleAsks = {
   servers: ["payments-docs"],
   program: true,
   accounts: true,
+  ends: true,
+  jobs: ["code_host"],
 };
 
 const listed = (

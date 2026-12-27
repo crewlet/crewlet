@@ -49,6 +49,10 @@ func runFleet(environ config.Source, args []string, stdout, stderr io.Writer) er
 		return fleetSet(environ, rest, stdout, stderr)
 	case "log":
 		return fleetLog(environ, rest, stdout, stderr)
+	case "programs":
+		return fleetPrograms(environ, rest, stdout, stderr)
+	case "profile":
+		return fleetProfile(environ, rest, stdout, stderr)
 	case "broker":
 		return runFleetBroker(environ, rest, stdout, stderr)
 	case "", "help":
@@ -56,6 +60,8 @@ func runFleet(environ config.Source, args []string, stdout, stderr io.Writer) er
 		fmt.Fprintln(stderr, fleetSettingsUsage)
 		fmt.Fprintln(stderr, fleetSetUsage)
 		fmt.Fprintln(stderr, fleetLogUsage)
+		fmt.Fprintln(stderr, fleetProgramsUsage)
+		fmt.Fprintln(stderr, fleetProfileUsage)
 		fmt.Fprintln(stderr, fleetBrokerUsage)
 		return flag.ErrHelp
 	default:

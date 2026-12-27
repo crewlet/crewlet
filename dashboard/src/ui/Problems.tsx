@@ -104,7 +104,7 @@ export function split(detail: string): Problem[] {
  *
  * NOT [split]'s `path`, WHICH IS ONLY THE HEAD. A problem line sometimes opens
  * with `some.config.path: ` and sometimes carries the path inside its sentence
- * — `integrations.datadog.route_to required value missing: …` is the engine's
+ * — `integrations.gitlab.url required value missing: …` is the engine's
  * commonest shape — and the head pattern sees only the first of those. The
  * renderer never cared, because [marked] picks a path out of the prose either
  * way; a caller that wants to ACT on one does.
@@ -148,7 +148,7 @@ const inlinePath = new RegExp(INLINE_PATH, "g");
 // which never starts with a digit, and after a URL, which may carry one.
 //
 // A VARIABLE'S NAME IS UPPER SNAKE CASE WITH AN UNDERSCORE
-// (`CLOUDFLARE_API_TOKEN_SRE`), so an acronym ("API") stays prose. It is tried
+// (`GITLAB_TOKEN_SRE`), so an acronym ("API") stays prose. It is tried
 // after a path, whose last key may be one (`mcp_env.tracker.API_TOKEN`), so the
 // path keeps it.
 const token = new RegExp(

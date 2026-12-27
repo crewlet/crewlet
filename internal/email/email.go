@@ -1,12 +1,14 @@
 // Package email is agents' email: the address an agent has, the names no agent may
-// have, and what holds for every email the engine carries (ADR-9999).
+// have, and what holds for every email the engine carries (ADR-3915).
 //
 // Every agent has one address, its handle at the company's mail domain ([Address]).
 // People have none here: they keep the email they have. The `email` a seat's block may
 // hold is a label for commits and outside apps, and never this address. One switch in
 // the company document covers all of it, `email.enabled` (internal/config,
-// docs/concepts/email.md). This version of Crewlet can't run email yet, since it has no
-// mail server, so it refuses to have it turned on.
+// docs/concepts/email.md), and an administrator's stop beside it holds email back at once
+// (coord.EmailStops). The engine asks for both right before each step that can't be taken
+// back. This version of Crewlet can't run email yet, since it has no mail server, so it
+// refuses to have it turned on.
 //
 // What follows binds every part of the engine that carries an email.
 //
@@ -25,8 +27,11 @@
 //   - THE MAIL SERVER IS WALLED OFF. What a stranger sends is opened only in a process
 //     that can reach nothing and holds no secret. The engine hands that process bytes,
 //     takes its result, and opens no message itself.
-//   - NO EMAIL REACHES AN AGENT UNCHECKED, AND NONE LEAVES FROM ITS ADDRESS UNCHECKED.
-//     No answer from a check is never a yes: the message waits, in both directions.
+//   - NO WORD OF AN EMAIL REACHES AN AGENT UNCHECKED, AND NONE OF AN AGENT'S LEAVES
+//     UNCHECKED. No answer from a check is never a yes: the message waits, in both
+//     directions. What no agent reads or wrote needs none: a fixed sentence of the
+//     engine's own, and an automatic reply or a notice of failed delivery, of which an
+//     agent learns that it came and never what it says.
 //   - AN ANSWER GOES ONLY TO THE ADDRESS THAT WROTE. Work that an outsider's email
 //     started can send email to that outsider and to the company's own people, and to
 //     nobody else, also after it was handed on inside Crewlet.
@@ -66,15 +71,25 @@ func Address(handle, domain string) (mailtext.Address, error) {
 }
 
 // ReservedNames are the names no agent may have while its company has email, since each
-// says something at a mail domain that is not that an agent reads it:
-//   - postmaster, which RFC 5321 (section 4.5.1) has every mail server take mail for, and
-//     abuse, where RFC 2142 (section 4) has others report what a domain does. One agent
-//     the company names reads both.
-//   - mailer-daemon, which mail servers write their notices of failed delivery as, so an
-//     agent's own email would be taken for one and answered by nobody.
-//   - noreply, which says that nobody reads an answer.
-//   - engine, which marks the commits the engine makes itself (`engine@<domain>`).
-var ReservedNames = []string{"postmaster", "abuse", "mailer-daemon", "noreply", "engine"}
+// says something at a mail domain that is not that an agent reads it.
+var ReservedNames = []string{
+	// RFC 5321 (section 4.5.1) has every mail server take mail for postmaster, and others
+	// report to abuse what a domain does (RFC 2142, section 4). One agent the company names
+	// reads both.
+	"postmaster", "abuse",
+	// Where a certificate authority may write until 15 March 2028, to postmaster as well,
+	// and give a certificate for the domain to whoever answers (CA/Browser Forum, Baseline
+	// Requirements, section 3.2.2.4.4). Any stranger can order one, the email about it is
+	// genuine, and an agent that opens its link has let them have it.
+	"admin", "administrator", "webmaster", "hostmaster",
+	// What mail servers write a notice of failed delivery as, so an agent's own email would
+	// be taken for one and answered by nobody.
+	"mailer-daemon",
+	// Each says that nobody reads an answer.
+	"noreply", "no-reply",
+	// What the commits the engine makes itself are signed as (`engine@<domain>`).
+	"engine",
+}
 
 // Reserved is whether handle is one of [ReservedNames].
 func Reserved(handle string) bool { return slices.Contains(ReservedNames, handle) }

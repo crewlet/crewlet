@@ -6,8 +6,8 @@ description: >
   schedules, integrations) and the Tier A crewlet.yaml bootstrap. Use
   when someone wants to set up, design, extend, or restructure a Crewlet
   AI agent company, add or remove a seat or team, wire in an integration
-  (Jira, Confluence, Slack, GitLab, GitHub, Datadog,
-  Cloudflare, DigitalOcean, Scaleway, AWS, Google Cloud, the code sandbox), or
+  (Jira, Confluence, Slack, GitLab, GitHub,
+  AWS, Google Cloud, the code sandbox), or
   when they hand you a company.yaml to review, fix, or explain.
 ---
 
@@ -370,11 +370,8 @@ and writing the masked value back keeps the stored one.
 
 **An agent's own account at a managed integration is the engine's.** Turn a
 seat on with `roles[].integrations.<kind>.enabled: true` and its access in
-the vendor's own terms (a Datadog role id, GitLab's `access_level`,
-Cloudflare's `read`, `operate`,
-`configure` or `secure` level, DigitalOcean's `read`, `operate` or `administer`
-level, Scaleway's `read`, `operate` or `administer` level
-with the `projects` it applies on, AWS's `read`, `operate` or `administer`
+the vendor's own terms (GitLab's `access_level`,
+AWS's `read`, `operate` or `administer`
 level, Google Cloud's `viewer`, `operator` or `administer` level with the
 `projects` it applies on, and so on), or on the integration's
 Agents tab. The engine creates the account and seals its token under a name

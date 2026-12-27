@@ -1224,7 +1224,7 @@ engine may only read its boxes' namespace.
 
 ### What a node logged
 
-Every node keeps a copy of its own log, and any node tells you what another logged, so reading it takes no account on that machine:
+Every node keeps a copy of its own log, and any node tells you what another logged, so reading it takes no account on that machine. It's the **Log** tab of the node's page (**Settings › Nodes**), and a command:
 
 ```
 crewlet fleet log node-b -level error -since 3h
@@ -1235,6 +1235,35 @@ It prints the newest lines, of the last hour where you don't say otherwise. Wher
 - **It holds every line at `info` and above**, whatever [`logging.level`](deployment.md#logging) is, so it says what happened and holds [no company content](deployment.md#what-a-line-at-info-carries). An error in it can quote what a vendor or a tool server answered.
 - **It is 64 MB at most**, beside the node's store (`<store.path>.log` and seven older parts), and the oldest lines go first. The answer says since when there are any. A node whose store is in memory keeps none.
 - **A node [whose engine can't run](#a-node-whose-engine-cant-run) still answers**, with what the engine said as it failed. One whose process or machine is gone doesn't, since the log is on its own disk. [What the machine did](#what-each-machine-is-doing) is kept on the other nodes.
+
+### What runs on a node's machine
+
+[What each machine is doing](#what-each-machine-is-doing) says that one is busy. With what, any node tells you of any other, so finding out takes no account on that machine. It's the **Programs** tab of the node's page, and a command:
+
+```
+crewlet fleet programs node-b
+```
+
+The node watches its machine for two seconds and lists the programs that take most of its processors or its memory, each with whose it is: an agent's turn, a check, Crewlet itself, the kernel, or the user that another program runs as. All processes of one name that are one owner's are one row. Ask Crewlet reads the same, and so does the Advisor's model when it [looks into a finding](advisor.md#looking-into-a-finding), which isn't told those users ([the route](../reference/api-endpoints.md#what-runs-on-a-nodes-machine)). Reading it takes `admin`.
+
+- **A program is listed by its name, never by the command it was started with**, whose arguments can hold a secret.
+- **What ends while the machine is watched counts for what started it**, so a build's compilers are the build's. What can't be put down to anybody is in no row: together the rows can come to less than the machine's own figures, never to more.
+- **It says what it can't show**: other users' programs, where the machine hides them (`/proc` mounted with `hidepid`, and any Mac); what runs outside the container that the node runs in; and what its agents' containers run, where they are on another machine.
+- **A node [whose engine can't run](#a-node-whose-engine-cant-run) still answers**, since a full machine can be why. It can't say then which programs run in its agents' containers.
+
+### What a node's engine is busy with
+
+Where it is Crewlet itself that takes [most of a machine](#what-runs-on-a-nodes-machine), or that is slow on one with room to spare, the engine says with what, by places in its own code. It's the **Engine** tab of the node's page, and a command:
+
+```
+crewlet fleet profile node-b
+```
+
+It watches itself for five seconds and says where its processor time went, which goroutines another one keeps waiting and for what, who held the locks they waited for, and where the memory that it holds was made. Any node answers for any other. Ask Crewlet reads the same, and so does the Advisor's model when it [looks into a finding](advisor.md#looking-into-a-finding): each can read [Crewlet's source](https://github.com/crewlet/crewlet) at the places named. Reading it takes `admin`.
+
+- **It holds names of functions, counts and sizes**, never anything that the engine works on.
+- **Watching costs little**, about a hundredth of what the engine does anyway, so it can be asked of a node that is busy.
+- **An engine that isn't running has nothing to say here.** [What it logged](#what-a-node-logged) says why it ended.
 
 ### The health tools
 

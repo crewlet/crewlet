@@ -575,7 +575,7 @@ func mapsEqual(a, b map[string]string) bool {
 func TestAFailingDeploymentIsTheHealthOfWhatItDeploys(t *testing.T) {
 	t.Parallel()
 	read := acme().read(t)
-	dns := atlas.IntegrationSource("cloudflare")
+	dns := atlas.IntegrationSource("aws")
 	name, err := atlas.Exists(atlas.MustRef(atlas.KindHostname, "api.acme.example"), dns, atlasNow)
 	if err != nil {
 		t.Fatal(err)

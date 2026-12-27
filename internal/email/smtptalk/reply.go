@@ -19,31 +19,21 @@ func replyLine(code int, enhanced, text string) []byte {
 // clean is the first characters of a text, in printable ASCII: a control character is
 // a space, and any other one a question mark.
 func clean(text string, most int) string {
-	var out strings.Builder
-	for _, char := range text {
-		if out.Len() == most {
-			break
-		}
+	text = strings.Map(func(char rune) rune {
 		switch {
 		case char < ' ' || char == 0x7f:
-			out.WriteByte(' ')
+			return ' '
 		case char > '~':
-			out.WriteByte('?')
-		default:
-			out.WriteByte(byte(char))
+			return '?'
 		}
-	}
-	return out.String()
+		return char
+	}, text)
+	return text[:min(len(text), most)]
 }
 
 // printable reports whether a text is printable ASCII and nothing else.
 func printable(text string) bool {
-	for i := range len(text) {
-		if text[i] < ' ' || text[i] > '~' {
-			return false
-		}
-	}
-	return true
+	return !strings.ContainsFunc(text, func(char rune) bool { return char < ' ' || char > '~' })
 }
 
 // cutEnhanced takes an enhanced code (RFC 3463) off the front of a text. One of

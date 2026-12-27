@@ -25,15 +25,18 @@ import (
 // longer than a message. One goroutine may send while another receives, and has to where
 // the other side sends as well: two that both send and neither receive wait for each other.
 //
-// What fails ends its direction, since nothing after it could be told apart: a context
-// that is over in the middle does. Only what says so below leaves the channel as it was.
+// A call that fails ends its direction of the channel for good, also where its context ended
+// in the middle of it, since nobody could tell what comes after apart. Only what says so
+// below leaves the channel as it was.
 //
-// In the engine, receiving from a process that is gone says how it ended ([EndError]), and
-// what a job of it could not have said ends the process.
+// In the engine, receiving from a process that is gone says how it ended ([EndError]), from
+// a job that went without a word it is [io.ErrUnexpectedEOF], and what a job could not have
+// said ends the process.
 type Channel struct {
 	sock    *os.File
-	from    io.Reader // what sock says
+	from    io.Reader // reads sock, or what was read ahead of it
 	in, out direction
+	head    [headBytes]byte // of the frame that [Channel.next] reads
 
 	// told is what a failure is to the side that has it.
 	told func(context.Context, error) error
@@ -46,7 +49,8 @@ type Channel struct {
 // holds a message whole before it knows what it says, for as many channels as there are.
 const MaxMessage = 1 << 20
 
-// maxPiece is the most of a stream that goes at once, a pipe's own size on Linux.
+// maxPiece is the most of a stream that goes at once. Longer ones make none faster: 25 MB
+// took some 28 ms by 4 KiB, and 11 by any length from 16 KiB to a mebibyte.
 const maxPiece = 64 << 10
 
 // A channel carries frames: a byte that says what it is, four for the length, big endian,
@@ -59,7 +63,7 @@ const (
 	// kindMessage holds a message, as JSON.
 	kindMessage kind = iota + 1
 	// kindPiece holds a piece of a stream, kindWhole ends one that is complete, and
-	// kindBroken one that broke off where it was read.
+	// kindBroken one whose sender could not read it to its end.
 	kindPiece
 	kindWhole
 	kindBroken
@@ -68,7 +72,7 @@ const (
 )
 
 // ErrBrokenOff is a stream whose sender could not read it to its end. The channel is as it
-// was, but what came of the stream is not what was to come.
+// was, but what came of the stream is not the whole.
 var ErrBrokenOff = errors.New("the stream broke off before its end")
 
 var (
@@ -94,10 +98,19 @@ func newChannel(sock *os.File) *Channel {
 }
 
 // ahead has the channel read what has come of the next frames too. A side that sends a
-// stream a byte at a time then costs the other no call to the kernel for each.
+// stream a byte at a time then costs the other no call to the kernel for each, neither to
+// read it nor to keep it ([Channel.ReceiveStream]).
 func (c *Channel) ahead() *Channel {
 	c.from = bufio.NewReader(c.sock)
 	return c
+}
+
+// ready is how many bytes of what comes next can be read without a wait.
+func (c *Channel) ready() int {
+	if has, reads := c.from.(*bufio.Reader); reads {
+		return has.Buffered()
+	}
+	return 0
 }
 
 // Send sends v as a message. One that is no JSON or longer than [MaxMessage] is not sent,
@@ -117,7 +130,8 @@ func (c *Channel) Send(ctx context.Context, v any) error {
 // Receive receives the next message into v, a pointer. The message has to hold nothing that
 // the type of v does not declare, and what v held before is gone. That type also decides
 // how much memory a message of [MaxMessage] can take. The error is [io.EOF] where the
-// other side is done with the channel.
+// other side is done with the channel: a job has returned, or an engine has closed it or is
+// gone.
 func (c *Channel) Receive(ctx context.Context, v any) error {
 	return c.tell(ctx, c.in.use(ctx, func() error {
 		what, size, err := c.next()
@@ -147,14 +161,15 @@ func (c *Channel) Receive(ctx context.Context, v any) error {
 var spelled = jsonv2.JoinOptions(json.DefaultOptionsV1(), jsontext.EscapeForHTML(false), jsontext.EscapeForJS(false))
 
 // strict reads one whole or not at all. Its sender is this very binary, which spells each
-// name as it is, and once.
+// name as it is, and once, and fills an array to its length.
 var strict = jsonv2.JoinOptions(jsonwhole.Rule, jsonv2.MatchCaseInsensitiveNames(false),
-	jsontext.AllowDuplicateNames(false), jsontext.AllowInvalidUTF8(false))
+	json.UnmarshalArrayFromAnyLength(false), jsontext.AllowDuplicateNames(false), jsontext.AllowInvalidUTF8(false))
 
 // SendStream sends what r holds, and returns how much that was. Where r fails the other
 // side is told that the stream broke off, r's error is returned, and the channel is as it
-// was. Any other error is one of [Channel.Send]'s. The context is for the channel: r has to
-// end by itself.
+// was. Only [io.EOF] itself is r's end: inside another error it is that something else
+// ended. Any other error is one of [Channel.Send]'s. The context is for the channel: r has
+// to end by itself.
 func (c *Channel) SendStream(ctx context.Context, r io.Reader) (int64, error) {
 	var sent int64
 	var failed error
@@ -169,7 +184,7 @@ func (c *Channel) SendStream(ctx context.Context, r io.Reader) (int64, error) {
 				sent += int64(n)
 			}
 			switch {
-			case errors.Is(end, io.EOF):
+			case end == io.EOF: //nolint:errorlint // a reader's end is io.EOF itself
 				return c.write(kindWhole, frame[:headBytes])
 			case end != nil:
 				failed = end
@@ -185,51 +200,75 @@ func (c *Channel) SendStream(ctx context.Context, r io.Reader) (int64, error) {
 
 // ReceiveStream writes the next stream to w, and returns how much w took. More than most
 // bytes is a stream the other side was not to send. The error is [ErrBrokenOff] where the
-// stream was cut at its sender's, and the channel is then as it was: WHAT w HAS BY THEN IS
-// NOT THE WHOLE.
+// stream was cut at its sender's, and the channel is then as it was.
+//
+// ONLY WITHOUT AN ERROR HAS w THE WHOLE. None is [io.EOF], which whoever reads on from w
+// would take for the end of it: a side that was done before its stream was is
+// [io.ErrUnexpectedEOF].
 func (c *Channel) ReceiveStream(ctx context.Context, w io.Writer, most int64) (int64, error) {
-	var came int64
+	var took int64
 	broke := false
 	err := c.in.use(ctx, func() error {
-		var piece []byte
-		for {
-			what, size, err := c.next()
-			if err != nil {
-				return err
-			}
-			switch what {
-			case kindPiece:
-			case kindWhole:
+		var came int64
+		var held []byte // has come, and w has yet to take it
+		hand := func() error {
+			if len(held) == 0 {
 				return nil
-			case kindBroken:
-				broke = true
-				return nil
-			default:
-				return unruly("it sent a message where a stream was to come")
 			}
-			if int64(size) > most-came {
-				return unruly(fmt.Sprintf("it sent a stream of more than %d bytes", most))
-			}
-			if piece == nil {
-				piece = make([]byte, maxPiece)
-			}
-			if _, err := io.ReadFull(c.from, piece[:size]); err != nil {
-				return readFailed(err)
-			}
-			n, err := w.Write(piece[:size])
-			came += int64(n)
+			n, err := w.Write(held)
+			took, held = took+int64(n), held[:0]
 			if err != nil {
 				return fmt.Errorf("keeping a stream: %w", err)
 			}
+			return nil
+		}
+		for {
+			// Before each wait for more w is given what there is, so a stream that comes
+			// slowly is handed on as it comes.
+			if c.ready() < headBytes {
+				if err := hand(); err != nil {
+					return err
+				}
+			}
+			what, size, err := c.next()
+			switch {
+			case errors.Is(err, io.EOF) && held != nil:
+				return unruly("it said its last word in the middle of a stream")
+			case err != nil:
+				return err
+			case what == kindWhole, what == kindBroken:
+				broke = what == kindBroken
+				return hand()
+			case what != kindPiece:
+				return unruly("it sent a message where a stream was to come")
+			case int64(size) > most-came:
+				return unruly(fmt.Sprintf("it sent a stream of more than %d bytes", most))
+			}
+			if held == nil {
+				held = make([]byte, 0, maxPiece)
+			}
+			if c.ready() < size || len(held)+size > maxPiece {
+				if err := hand(); err != nil {
+					return err
+				}
+			}
+			held = held[:len(held)+size]
+			if _, err := io.ReadFull(c.from, held[len(held)-size:]); err != nil {
+				return readFailed(err)
+			}
+			came += int64(size)
 		}
 	})
 	if err != nil {
-		return came, c.tell(ctx, err)
+		if err = c.tell(ctx, err); errors.Is(err, io.EOF) {
+			err = io.ErrUnexpectedEOF
+		}
+		return took, err
 	}
 	if broke {
-		return came, ErrBrokenOff
+		return took, ErrBrokenOff
 	}
-	return came, nil
+	return took, nil
 }
 
 // Close gives the channel up, and ends what still goes on in it. A job's ends when the job
@@ -253,11 +292,10 @@ func (c *Channel) tell(ctx context.Context, err error) error {
 // next reads the head of the next frame. WHAT IT ANNOUNCES IS HELD TO WHAT A FRAME OF ITS
 // KIND MAY BE before anything is set aside for it.
 func (c *Channel) next() (kind, int, error) {
-	var head [headBytes]byte
-	if _, err := io.ReadFull(c.from, head[:]); err != nil {
+	if _, err := io.ReadFull(c.from, c.head[:]); err != nil {
 		return 0, 0, readFailed(err)
 	}
-	what, size := kind(head[0]), binary.BigEndian.Uint32(head[1:])
+	what, size := kind(c.head[0]), binary.BigEndian.Uint32(c.head[1:])
 	least, most := uint32(1), uint32(0)
 	switch what {
 	case kindMessage:

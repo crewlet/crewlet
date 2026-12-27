@@ -55,8 +55,8 @@ units:
 		{"a block on a human seat", `
 name: Acme
 roles:
-  - {name: Founder, handle: founder, kind: human, integrations: {datadog: {enabled: false}}}
-`, "roles[0].integrations.datadog", ErrConflict},
+  - {name: Founder, handle: founder, kind: human, integrations: {gitlab: {enabled: false}}}
+`, "roles[0].integrations.gitlab", ErrConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -75,9 +75,9 @@ func TestACompanyVariableInAServerHeaderIsAccepted(t *testing.T) {
 	_, err := ParseCompany([]byte(`
 name: Acme
 mcp_servers:
-  - {name: datadog, transport: http, url: "https://mcp.datadoghq.com/v1/mcp", shared: false, headers: {DD_API_KEY: "${DATADOG_API_KEY}"}}
+  - {name: metrics, transport: http, url: "https://mcp.example.com/", shared: false, headers: {X-Org-Key: "${METRICS_ORG_KEY}"}}
 roles:
-  - {name: SRE, handle: sre, mcp_env: {datadog: {DD_SITE: datadoghq.eu}}}
+  - {name: SRE, handle: sre, mcp_env: {metrics: {X-Region: eu}}}
 `))
 	if err != nil {
 		t.Fatalf("refused: %v", err)
@@ -85,42 +85,44 @@ roles:
 }
 
 // THE ENGINE BINDS A SEAT'S OWN CREDENTIAL TO ITS PER-SEAT SERVER (D15), under
-// the key the server reads, and only for a seat that is on. Both integrations
-// are ones the engine provisions, so the credential is the one it seals (D4b).
+// the key the server reads, and only for a seat that is on. The engine provisions GitLab,
+// so the credential is the one it seals (D4b).
 func TestTheOrgModelBindsASeatsCredentialToItsTool(t *testing.T) {
 	t.Parallel()
 	c := parsedDoc(t, `
 name: Acme
 integrations:
-  datadog: {enabled: true, provisioning: {site: datadoghq.com}}
   gitlab: {enabled: true, url: "https://gitlab.example.com", provisioning: {group: acme}}
 mcp_servers:
-  - {name: datadog, transport: http, url: "https://mcp.datadoghq.com/v1/mcp", shared: false}
+  - name: code
+    transport: http
+    url: "https://code.example.com/mcp"
+    shared: false
+    seat_credentials: [{kind: gitlab, key: Authorization, prefix: "Bearer "}]
   - {name: gitlab, command: gitlab-mcp, shared: false}
 roles:
   - name: SRE
     handle: sre
-    mcp_env: {datadog: {dd_application_key: "stale"}}
+    mcp_env: {code: {authorization: "stale"}}
     integrations:
-      datadog: {enabled: true, role: r-1}
       gitlab: {enabled: true, access_level: 30}
   - name: CTO
     handle: cto
     integrations:
-      datadog: {enabled: false, role: r-1}
+      gitlab: {enabled: false, access_level: 30}
 `)
 	o, err := c.Organization()
 	if err != nil {
 		t.Fatalf("Organization: %v", err)
 	}
 	sre := o.AgentSeatByHandle("sre")
-	if got := sre.MCPEnv["datadog"]; len(got) != 1 || got["DD_APPLICATION_KEY"] != "${DATADOG_APP_KEY_SRE}" {
-		t.Errorf("sre's datadog block = %v, want only DD_APPLICATION_KEY bound to its own key", got)
+	if got := sre.MCPEnv["code"]; len(got) != 1 || got["Authorization"] != "Bearer ${GITLAB_TOKEN_SRE}" {
+		t.Errorf("sre's code block = %v, want only Authorization bound to its own token", got)
 	}
 	if got := sre.MCPEnv["gitlab"]["GITLAB_PERSONAL_ACCESS_TOKEN"]; got != "${GITLAB_TOKEN_SRE}" {
 		t.Errorf("sre's gitlab variable = %q", got)
 	}
-	if _, bound := o.AgentSeatByHandle("cto").MCPEnv["datadog"]; bound {
+	if _, bound := o.AgentSeatByHandle("cto").MCPEnv["code"]; bound {
 		t.Error("a seat that is off was bound a tool")
 	}
 }
@@ -151,21 +153,18 @@ roles:
 }
 
 // THE ENGINE-WRITTEN FIELDS are reported when a write changes them: a GitHub
-// App's record on a seat, matched by its derived handle wherever it moved; one
-// on a seat new to the document; and the migration's marker. An unchanged
-// record, and the marker in another order, are not changes.
+// App's record on a seat, matched by its derived handle wherever it moved, and
+// one on a seat new to the document. An unchanged record is not a change.
 func TestEngineWrittenChanges(t *testing.T) {
 	t.Parallel()
 	prior := parsedDoc(t, `
 name: Acme
-seat_access_migrated: [github, slack]
 roles:
   - {name: SRE, handle: sre, integrations: {github: {enabled: true, app_id: 7, app_slug: acme-sre, installation_id: 9}}}
   - {name: Planner, integrations: {github: {enabled: true, app_id: 5, app_slug: acme-planner}}}
 `)
 	same := parsedDoc(t, `
 name: Acme
-seat_access_migrated: [slack, github]
 units:
   - name: Ops
     roles:
@@ -178,14 +177,13 @@ roles:
 	}
 	next := parsedDoc(t, `
 name: Acme
-seat_access_migrated: [github]
 roles:
   - {name: SRE, handle: sre, integrations: {github: {enabled: true, app_id: 8, app_slug: acme-sre, installation_id: 9}}}
   - {name: Planner, integrations: {github: {enabled: true, app_id: 5, app_slug: acme-planner}}}
   - {name: CTO, handle: cto, integrations: {github: {enabled: true, app_id: 3}}}
 `)
 	got := EngineWrittenChanges(prior, next)
-	want := []string{"seat_access_migrated", "roles[0].integrations.github.app_id",
+	want := []string{"roles[0].integrations.github.app_id",
 		"roles[2].integrations.github.app_id"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("changes = %v, want %v", got, want)
@@ -268,14 +266,14 @@ units:
 // not provision the kind, an agent that is on holds whatever access its
 // account was given there, so `enabled: true` alone is a whole block. Where the
 // engine provisions it, the level is required, because it is what the engine
-// grants. Mutation: require the level whatever the mode, and the migrated
-// company with external seats fails its own admission again.
+// grants. Mutation: require the level whatever the mode, and a
+// company with external seats is refused.
 func TestALevelIsRequiredOnlyWhereTheEngineGrantsIt(t *testing.T) {
 	t.Parallel()
 	external := `
 name: Acme
 roles:
-  - {name: SRE, handle: sre, integrations: {datadog: {enabled: true}, gitlab: {enabled: true}}}
+  - {name: SRE, handle: sre, integrations: {github: {enabled: true}, gitlab: {enabled: true}}}
 `
 	if _, err := ParseCompany([]byte(external)); err != nil {
 		t.Fatalf("an external seat that is on with no level was refused: %v", err)
@@ -283,11 +281,11 @@ roles:
 	engine := `
 name: Acme
 integrations:
-  datadog: {enabled: true, provisioning: {site: datadoghq.com}}
+  gitlab: {enabled: true, url: "https://gitlab.example.com", provisioning: {group: acme}}
 roles:
-  - {name: SRE, handle: sre, integrations: {datadog: {enabled: true}}}
+  - {name: SRE, handle: sre, integrations: {gitlab: {enabled: true}}}
 `
-	if err := rejects(t, engine, "roles[0].integrations.datadog.role"); !errors.Is(err, ErrMissing) {
+	if err := rejects(t, engine, "roles[0].integrations.gitlab.access_level"); !errors.Is(err, ErrMissing) {
 		t.Fatalf("an engine-provisioned seat with no role: want ErrMissing, got %v", err)
 	}
 }

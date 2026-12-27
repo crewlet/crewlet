@@ -79,8 +79,8 @@ func (r rect) moved(m matrix) rect {
 type pdfLook struct {
 	place  matrix // from its own units to those of the page
 	clip   rect   // what shows of it
-	fill   ink
-	stroke ink
+	fill   color
+	stroke color
 	paint  [2]pdfPaint // how the numbers of a color are read, for filling and for stroking
 	cover  float64     // how much of the ink is there: of what is around it,
 	filled float64     // of what is filled,
@@ -96,8 +96,7 @@ type pdfLook struct {
 
 // firstPDFLook is what a page begins with.
 func firstPDFLook(place matrix, clip rect) pdfLook {
-	was := ink{black, true}
-	return pdfLook{place: place, clip: clip, fill: was, stroke: was, cover: 1, filled: 1, drawn: 1, scale: 1}
+	return pdfLook{place: place, clip: clip, fill: black, stroke: black, cover: 1, filled: 1, drawn: 1, scale: 1}
 }
 
 // covers is whether what is filled in this look hides what is below it.
@@ -126,7 +125,7 @@ type pdfRun struct {
 	letters  int      // how many it has,
 	unknown  int      // and of how many the file does not say what they are
 	way      SignKind // how it is hidden, or nothing
-	ink      ink
+	color    color
 	painted  int // how many areas were painted before it
 	link     int // which link it is of, counted from 1, or 0
 }
@@ -134,7 +133,7 @@ type pdfRun struct {
 // pdfArea is a rectangle that a page paints.
 type pdfArea struct {
 	rect
-	ink    ink
+	color  color
 	covers bool // whether nothing shows of what is below it
 }
 
@@ -284,7 +283,7 @@ func (x *pdfPainter) paintPath(word pdfWord) bool {
 	case "s", "S", "n":
 		x.endPath()
 	case "sh": // colors that go over into one another, on all that shows
-		x.p.paint(pdfArea{rect: l.clip})
+		x.p.paint(pdfArea{rect: l.clip, color: pattern})
 	default:
 		return false
 	}
@@ -304,10 +303,10 @@ func (x *pdfPainter) setColor(word pdfWord) bool {
 	switch word {
 	case "g", "rg", "k":
 		l.paint[0] = paintBy(word)
-		l.fill = l.paint[0].ink(x.args)
+		l.fill = l.paint[0].color(x.args)
 	case "G", "RG", "K":
 		l.paint[1] = paintBy(word)
-		l.stroke = l.paint[1].ink(x.args)
+		l.stroke = l.paint[1].color(x.args)
 	case "cs":
 		l.paint[0] = f.paintOf(x.name(0), x.named, 0)
 		l.fill = l.paint[0].first()
@@ -315,9 +314,9 @@ func (x *pdfPainter) setColor(word pdfWord) bool {
 		l.paint[1] = f.paintOf(x.name(0), x.named, 0)
 		l.stroke = l.paint[1].first()
 	case "sc", "scn":
-		l.fill = l.paint[0].ink(x.args)
+		l.fill = l.paint[0].color(x.args)
 	case "SC", "SCN":
-		l.stroke = l.paint[1].ink(x.args)
+		l.stroke = l.paint[1].color(x.args)
 	default:
 		return false
 	}
@@ -468,7 +467,7 @@ func (p *pdfPage) paintForm(s *pdfStream, named pdfDict, l pdfLook) {
 func (p *pdfPage) paintPicture(place matrix, thin bool, l *pdfLook) {
 	box := rect{0, 0, 1, 1}.moved(place).and(l.clip).and(p.box)
 	p.picture = max(p.picture, box.size()/p.box.size())
-	p.paint(pdfArea{rect: box, covers: !thin && l.covers()})
+	p.paint(pdfArea{rect: box, color: pattern, covers: !thin && l.covers()})
 }
 
 // fill paints a path. Only of rectangles is it known what they cover.
@@ -478,9 +477,9 @@ func (p *pdfPage) fill(path *pdfPath, l *pdfLook) {
 	}
 	boxes, plain := path.boxes()
 	for _, box := range boxes {
-		a := pdfArea{rect: box.and(l.clip)}
+		a := pdfArea{rect: box.and(l.clip), color: pattern}
 		if plain && l.covers() {
-			a.ink, a.covers = l.fill, l.fill.known
+			a.color, a.covers = l.fill, !l.fill.any
 		}
 		p.paint(a)
 	}
@@ -545,11 +544,11 @@ func (x *pdfPainter) show(s pdfString) {
 
 // newRun is a run in the look of now that begins at a place.
 func (x *pdfPainter) newRun(from point, way SignKind) pdfRun {
-	run := pdfRun{from: from, to: from, way: way, ink: x.l.fill, painted: len(x.p.areas)}
-	run.ink.a *= x.l.cover * x.l.filled
+	run := pdfRun{from: from, to: from, way: way, color: x.l.fill, painted: len(x.p.areas)}
+	run.color.a *= x.l.cover * x.l.filled
 	if x.l.mode%4 == 1 { // only the lines around the letters are drawn
-		run.ink = x.l.stroke
-		run.ink.a *= x.l.cover * x.l.drawn
+		run.color = x.l.stroke
+		run.color.a *= x.l.cover * x.l.drawn
 	}
 	return run
 }
@@ -623,7 +622,7 @@ func (p *pdfPage) ground(run *pdfRun) SignKind {
 		}
 	}
 	first, middle, last := at(0.1), at(0.5), at(0.9)
-	below := ink{white, true}
+	below := white
 	for i := len(p.areas) - 1; i >= 0; i-- {
 		p.f.r.work--
 		a := &p.areas[i]
@@ -632,11 +631,11 @@ func (p *pdfPage) ground(run *pdfRun) SignKind {
 				return SignCovered
 			}
 		} else if a.has(middle) {
-			below = a.ink
+			below = a.color
 			break
 		}
 	}
-	if run.ink.known && below.known && contrast(run.ink.over(below.color), below.color) < noContrast {
+	if contrast(run.color.over(below), below) < noContrast {
 		return SignSameColor
 	}
 	return ""

@@ -2,8 +2,10 @@ package mailread
 
 import (
 	"iter"
-	"slices"
 	"strings"
+	"sync"
+
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // maxQuote is how deep a text may be quoted: a line of nothing but quote signs is one that
@@ -25,10 +27,13 @@ func (s *sheet) showText(text string) {
 // Where delsp is said too, the space that a line ends with is none of the text.
 func (s *sheet) showLetter(text string, flowed, delsp bool) {
 	open := false // whether the line goes on
-	for line := range linesOf(text) {
-		depth, line := quoted(line)
+	for whole := range linesOf(text) {
+		depth, line := quoted(whole)
 		if open && depth != s.quote {
 			s.lineEnd()
+		}
+		if min(depth, maxQuote) != s.quote { // what is hidden stands on the side of the quote that it was on
+			s.showHidden()
 		}
 		s.quote, s.old, open = min(depth, maxQuote), depth > 0, false
 		if flowed {
@@ -79,7 +84,7 @@ func (s *sheet) plain(text string) {
 	s.hide(SignTagLetters, tagged)
 }
 
-// findHistory marks the lines of an earlier message that neither a sign nor an element
+// findHistory marks the lines of an earlier message that neither a quote sign nor an element
 // tells: what stands behind header lines such as Outlook writes, and the line before a
 // quote that says who wrote it.
 func findHistory(lines []line) {
@@ -117,32 +122,47 @@ func isRule(text string) bool {
 	return len(text)-len(strings.Trim(text, "-_ ")) >= 8
 }
 
-// The words that Outlook, Gmail and Apple Mail put before the lines of an earlier message,
-// in the languages they are most used in.
-const (
-	fromWords    = " from von de da van från fra lähettäjä od от kimden gönderen 发件人 寄件者 差出人 "
-	dateWords    = " sent date gesendet datum envoyé enviado enviada fecha data inviato verzonden skickat sendt dato lähetetty päivämäärä wysłano odesláno отправлено дата gönderildi tarih 发送时间 日期 送信日時 日付 "
-	toWords      = " to an à para a aan till til vastaanottaja do komu кому kime 收件人 宛先 "
-	subjectWords = " subject betreff objet asunto assunto oggetto onderwerp ämne emne aihe temat předmět тема konu 主题 件名 "
-)
+// headWords are the words that Outlook, Gmail and Apple Mail put before the header lines of an
+// earlier message, in the languages they are most used in, by what the line says.
+var headWords = map[string]string{
+	"from":    "from von de da van från fra lähettäjä od от kimden gönderen 发件人 寄件者 差出人",
+	"date":    "sent date gesendet datum envoyé enviado enviada fecha data inviato verzonden skickat sendt dato lähetetty päivämäärä wysłano odesláno отправлено дата gönderildi tarih 发送时间 日期 寄件日期 送信日時 日付",
+	"to":      "to an à para a aan till til vastaanottaja do komu кому kime 收件人 收件者 宛先",
+	"subject": "subject betreff objet asunto assunto oggetto onderwerp ämne emne aihe temat předmět тема konu 主题 主旨 件名",
+}
+
+// headLines are the kinds of those lines by the words.
+var headLines = sync.OnceValue(func() map[string]string {
+	lines := map[string]string{}
+	for kind, words := range headWords {
+		for word := range strings.FieldsSeq(words) {
+			lines[word] = kind
+		}
+	}
+	return lines
+})
+
+// headLine is which of those lines a text is, or nothing.
+func headLine(text string) string {
+	label, _, ok := strings.Cut(strings.ReplaceAll(textcut.Bytes(text, maxName), "\uff1a", ":"), ":")
+	if !ok {
+		return ""
+	}
+	label, _, _ = strings.Cut(strings.Trim(label, "* "), " ")
+	return headLines()[strings.ToLower(label)]
+}
 
 // isLetterhead is whether lines begin with the header lines of an earlier message: who
 // wrote it, and two of when, to whom and about what.
 func isLetterhead(lines []line) bool {
-	has := func(l line, words string) bool {
-		label, _, ok := strings.Cut(strings.ReplaceAll(l.text, "\uff1a", ":"), ":")
-		label, _, _ = strings.Cut(strings.Trim(label, "* "), " ")
-		return ok && len(label) < maxName && label != "" && strings.Contains(words, " "+strings.ToLower(label)+" ")
-	}
-	if !has(lines[0], fromWords) {
+	if headLine(lines[0].text) != "from" {
 		return false
 	}
-	found := 0
-	for _, words := range []string{dateWords, toWords, subjectWords} {
-		// Outlook adds lines such as Cc between them.
-		if slices.ContainsFunc(lines[1:min(len(lines), 8)], func(l line) bool { return has(l, words) }) {
-			found++
+	found := map[string]bool{}
+	for _, l := range lines[1:min(len(lines), 8)] { // Outlook adds lines such as Cc between them
+		if kind := headLine(l.text); kind != "" && kind != "from" {
+			found[kind] = true
 		}
 	}
-	return found >= 2
+	return len(found) >= 2
 }

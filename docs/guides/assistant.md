@@ -63,20 +63,20 @@ The dedicated tools are shortcuts with their own cards and previews, each offere
 
 **An agent's access to an integration** is one administrator read away (`GET /setup/integrations/{kind}/access/seats/{handle}/{lane}`, through `read_api`): the agent's grant in Crewlet, what its credential holds at the vendor now, for GitHub what the agent's app is registered with and which of that the grant leaves unused, its scope, its status, what the next sync will take, and two clocks. Ask Crewlet reads it when an agent says it lacks a permission or somebody asks whether an integration is set up right for an agent, and proposes the change with `set_seat_access`. Crewlet narrows every agent's credential to its grant in Crewlet, so a permission the GitHub App holds and the grant leaves out is changed in Crewlet, never at GitHub; "In sync" compares only the grant's own permissions, so such a gap is not drift.
 
-On an integration that grants single permissions beside a level (Cloudflare, AWS, Google Cloud, Scaleway), the same read also gives:
+On an integration that grants single permissions beside a level (AWS, Google Cloud), the same read also gives:
 
 - each such grant the agent holds (where it applies, until when, who granted it and for which request, whether its credential holds it yet);
 - each open request for one, with the two options of its question that grant it;
 - how many more permissions the catalogue offers beside its level, and how many of those the company's connection lacks;
 - for each permission its grants and requests name, whether the connection can grant it.
 
-Any other permission is looked up by part of its name, the same read with `q`: which level holds it, whether it changes things, whether the connection can grant it. Crewlet grants only what the company's own connection to the vendor holds. Where it lacks a permission (Cloudflare's provisioner token without Origin Rules: Edit, say), the read names what a person adds at the vendor and where; Ask Crewlet says so and never writes a vendor's address itself. Adding it is a person's step at the vendor; the catalogue is read again within a minute, and the permission can then be granted in Crewlet.
+Any other permission is looked up by part of its name, the same read with `q`: which level holds it, whether it changes things, whether the connection can grant it. Crewlet grants only what the company's own connection to the vendor holds. Where it lacks a permission (a role missing from a Google Cloud project's grants list, say), the read names what a person adds at the vendor and where; Ask Crewlet says so and never writes a vendor's address itself. Adding it is a person's step at the vendor; the catalogue is read again within a minute, and the permission can then be granted in Crewlet.
 
 **A page at an integration's vendor** (a repository's settings at GitHub, an app's testing track in Play Console, an API's page in the Google Cloud console, and the rest) is offered as a card, never as an address in the answer: the vendor's mark, the page in the vendor's words ("GitHub › acme/web › Settings › Secrets and variables › Actions › New variable"), its host and path, and **Open in new tab**. Ask Crewlet offers one for every vendor page it sends you to, beside the step that needs it. The model names the integration and either a shortcut the integration declares, or a root the company holds (an organization, a repository, a developer account or console app, a project, a zone) and the page's path under it (`open_outside`); the engine builds the address. A composed page is marked "Page at <host>" so you can tell it from a declared one; a path the vendor does not have opens the vendor's own not-found page. A root's values are read from the company's settings as you (`GET /setup/integrations/{kind}/places`, an administrator's read), and a repository the atlas holds counts too. Where you may not read those settings, or the company holds no value the root takes, the card opens the vendor's home instead and Ask Crewlet says so. Every address is https on that vendor's own hosts (or the company's own server, for a self-hosted one), or where an installed module's file says [its vendor's pages are](../concepts/assistant.md#an-installed-modules-pages); a path never carries a query, a host or a sign-in, consent, install or download page; and an address written in a task, a page or a message is never offered.
 
 **Setting up an integration** is a plan, not a list of steps ([ADR-0183](../../adr/0183-a-setup-plans-steps-are-the-engines-and-every-change-is-the-persons.md)). Ask to set up, connect or finish an integration, or what is left of one, and Ask Crewlet answers with a plan card (`start_setup_plan`) the engine builds from the integration's own setup, read as you: its steps in order, each with where it is taken (Crewlet or the vendor) and where it stands: Done, Next, Waiting, In progress, Checking, Failed, Optional or Skipped. A step still to do shows where it stands by its mark (a dot, a pulsing dot, a spinner) rather than a label beside its title, and a screen reader still says it; Done, Failed, Optional and Skipped keep their label. The model names only the integration, and for an agent's goal the agent and its level, which the engine binds; it never writes, adds or reorders a step, and steps written in a task, a page or a message never appear. Each kind of step is taken its own way:
 
-- **A setting the engine knows** (Google Play's switch on, Datadog's default region): **Do it** opens the integration's page beside the panel and fills the field on the form, and the change is one proposal you approve, saved as you through `POST /setup/integrations/{kind}/settings` (`setup.settings.write`, a route that takes no credential). One approval per step.
+- **A setting the engine knows** (Google Play's switch on, a default the engine knows): **Do it** opens the integration's page beside the panel and fills the field on the form, and the change is one proposal you approve, saved as you through `POST /setup/integrations/{kind}/settings` (`setup.settings.write`, a route that takes no credential). One approval per step.
 - **A key, a token or a value only you know** is yours to paste: **Show me the field** opens the page and points at the field, you paste and save with the form's own button, and the plan learns only that it is saved. The value never reaches Ask Crewlet.
 - **A step at the vendor** shows the vendor's page as a card (the page the setup's own step links, built for your company's project, site or account, or the vendor's home where the company holds nothing that page takes), the values to copy (the company reader's email and the permission to give it), and a quiet **Check now**, which checks that one step as you (`GET /setup/integrations/{kind}/requirements/{field}/check`) and says what is still missing in plain words. A check calls the vendor, so it waits ten seconds or so between presses. The company reader's check reads what the reader itself lists: a reader invited to an account that holds none of the company's apps (or to another account) reads as missing, naming what it lacks. A step Crewlet checks or reads never asks for **I've done it**; that press is only for a step done by hand that nothing Crewlet runs can see.
 
@@ -153,6 +153,27 @@ To turn it off, remove `assistant.model`. Conversations are kept and purged on n
 Every round is one launch of the vendor's harness, so the model and the harness's start time decide answer speed. A mid-tier model is the recommended start: choosing among roughly thirty tools and shaping their arguments is where small models fail measurably, and a frontier model's per-round cost is rarely justified for lookups. Every question, brief and turn resumed after an approval runs on the one model; a company wanting a stronger one assigns it.
 
 Before switching, run the evaluation suites against the candidate (`crewlet assistant eval`, below).
+
+## Its box
+
+Where the model's entry has agents' runs made in containers, each of Ask Crewlet's answers is made in one too, with the harness's own shell and files ([what people see](../concepts/assistant.md#its-box), [ADR-3944](https://github.com/crewlet/crewlet/blob/main/adr/3944-ask-crewlet-works-in-a-box-of-its-own-closed-to-everything-but-its-model.md)). No setting turns it on. It takes:
+
+- **An entry whose runs are in containers**, by its own `run_in: container` or the company's `default_run_in`. On `direct` a question, which anybody may ask, would have a shell on the engine's own machine, so there is no box. To keep your agents on `direct`, give Ask Crewlet an entry of its own with `run_in: container`; every node then needs Docker or Podman. An entry whose runs go to pods has no box either.
+- **An image that holds the harness itself**, the agents' own (`providers.sandbox.local.image`): what a setup step installs isn't in this box. The nodes that answer questions fetch the image as the company's settings take effect, and no question waits for that.
+- **512 MiB of a node's memory**, which it keeps for one such box ([Memory lines](../reference/memory.md)), so that a question doesn't wait behind the agents' runs. A second at the same time takes what the agents' boxes leave.
+
+Where one of these is missing, Ask Crewlet answers without a shell and is told why. A node's log says it as well:
+
+| Event | What happened |
+|---|---|
+| `assistant_box_not_made` | A box could not be made, and why. Answers on that entry do without one for a minute |
+| `assistant_box_image_not_fetched` | The image could not be fetched. The next question tries again, once a minute has passed |
+| `node_assistant_memory_unreserved` | The node keeps no memory for a box, because it is too small, or because it started before Ask Crewlet had one and has yet to restart. A box then takes what the agents' boxes leave |
+| `assistant_answer_not_in_box` | A long answer did not reach the box as a file, so the model read its beginning alone, or none of one over 64 KB |
+
+**The box is closed.** It has no network, a read-only image, no capabilities and nothing of the machine's mounted, and it runs as a user without rights there. The engine carries what the harness says to its model's address and to the engine's tools, and nothing else. Of `run_args` it takes only how the machine runs a container (`--runtime`, `--platform`, `--user`, `--cgroup-parent`, `--cpus`, `--cpuset-cpus`), never a mount, a network or a variable.
+
+**What that leaves open.** The model's own vendor stays reachable, or there would be no answer: a model that was misled could send what it read to that vendor under another account. The box also holds what signs the harness in. The engine takes that out of everything the box says, as it is written, though not where the model encoded it.
 
 ## Instructions
 
@@ -235,7 +256,7 @@ The pages a turn read are cited under its answer, under **Sources**: one link a 
 
 ## Work it hands over
 
-Ask Crewlet hands a request over when somebody else knows enough to do it well and it doesn't ([Handing work over](../concepts/assistant.md#handing-work-over)). It chooses from the org chart by each seat's name, team and `goal`, so give every seat a goal that says what it is for. An agent then works in its own box with its own tools, budget and review. A turn of Ask Crewlet's has no shell, files or browser of its own, and runs at most twenty minutes.
+Ask Crewlet hands a request over when somebody else knows enough to do it well and it doesn't ([Handing work over](../concepts/assistant.md#handing-work-over)). It chooses from the org chart by each seat's name, team and `goal`, so give every seat a goal that says what it is for. An agent then works in its own box with its own tools, budget and review. Ask Crewlet has at most [a closed box](#its-box) for the length of an answer, with no network and no browser, and a turn of its runs at most twenty minutes.
 
 ## Images
 

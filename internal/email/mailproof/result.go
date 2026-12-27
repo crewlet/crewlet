@@ -65,9 +65,10 @@ const (
 	// VerdictFail is an SPF record that refuses this server, or a signature that does
 	// not hold: the message was changed, or another key signed it.
 	VerdictFail Verdict = "fail"
-	// VerdictPolicy is a signature that does not count, whether it holds or not: it
-	// leaves open a part of the body, or a From or Subject line, it uses SHA-1, or it
-	// names more lines than an honest one. In a body with half a line end none counts.
+	// VerdictPolicy is a signature that does not count, whether it holds or not: it is not
+	// over all of the body, or not over every line that it has to be, it uses another
+	// algorithm than rsa-sha256 and ed25519-sha256, or it names more lines than an honest
+	// one. In a body with half a line end none counts.
 	VerdictPolicy Verdict = "policy"
 	// VerdictTempError is a DNS server that did not answer.
 	VerdictTempError Verdict = "temperror"
@@ -110,9 +111,9 @@ const (
 	ReasonBrokenFrom Reason = "broken_from"
 	// ReasonSeveralWriters is a no: there is more than one address on the From line.
 	ReasonSeveralWriters Reason = "several_writers"
-	// ReasonPrivateClient is that nobody can tell: the client's address is from inside
-	// somebody's network, so what stands between it and the engine has put its own in
-	// place of the other server's.
+	// ReasonPrivateClient is that nobody can tell: the client's address is not one on the
+	// public internet, so what stands between it and the engine has put its own in place
+	// of the other server's.
 	ReasonPrivateClient Reason = "private_client"
 
 	// ReasonUnproven is a no: nothing proves anything.
@@ -151,6 +152,34 @@ var Policies = []Policy{PolicyNone, PolicyQuarantine, PolicyReject}
 // Valid reports whether p is one of [Policies].
 func (p Policy) Valid() bool { return slices.Contains(Policies, p) }
 
+// Line is the name of a header line, in lower case.
+type Line string
+
+// The lines that a message has once at most (RFC 5322 section 3.6, RFC 2045 section 3, RFC
+// 2183) and a reader goes by, but for From and Subject: a signature that counts is over
+// those.
+const (
+	LineCc                      Line = "cc"
+	LineContentDisposition      Line = "content-disposition"
+	LineContentTransferEncoding Line = "content-transfer-encoding"
+	LineContentType             Line = "content-type"
+	LineDate                    Line = "date"
+	LineInReplyTo               Line = "in-reply-to"
+	LineMessageID               Line = "message-id"
+	LineMIMEVersion             Line = "mime-version"
+	LineReferences              Line = "references"
+	LineReplyTo                 Line = "reply-to"
+	LineSender                  Line = "sender"
+	LineTo                      Line = "to"
+)
+
+// Lines is the closed set.
+var Lines = []Line{LineCc, LineContentDisposition, LineContentTransferEncoding, LineContentType, LineDate, LineInReplyTo,
+	LineMessageID, LineMIMEVersion, LineReferences, LineReplyTo, LineSender, LineTo}
+
+// Valid reports whether l is one of [Lines].
+func (l Line) Valid() bool { return slices.Contains(Lines, l) }
+
 // DMARC is the record that speaks for the writer's domain.
 type DMARC struct {
 	// Domain is where the record stands: at the writer's domain, or above it.
@@ -177,12 +206,13 @@ type Proof struct {
 // proves is whether p proves the writer.
 func (p Proof) proves() Answer { return p.Verdict.holds().and(p.Aligned) }
 
-// valid is whether p is one that there can be for a writer at that domain.
-func (p Proof) valid(writer string) bool {
+// valid is whether p is one that there can be for a writer at that domain. relaxed is
+// whether his DMARC record takes a proof from another domain of his owner's.
+func (p Proof) valid(writer string, relaxed bool) bool {
 	domain, err := mailtext.ParseDomain(p.Domain)
 	known := related(p.Domain, writer)
-	return p.Verdict.Valid() && p.Aligned.Valid() && (p.Domain == "" || err == nil && domain == p.Domain) &&
-		(known == Unknown || p.Aligned == known)
+	return p.Verdict.Valid() && p.Aligned.Valid() && (p.Domain == "" && p.Verdict.holds() == No || err == nil && domain == p.Domain) &&
+		(p.Aligned == known || known == Unknown && (p.Aligned != Yes || relaxed))
 }
 
 // Result is what [Check] found out about one message.
@@ -207,13 +237,18 @@ type Result struct {
 	Domain string `json:"domain,omitempty"`
 	// Both is whether SPF and a signature each prove the writer without the other.
 	Both Answer `json:"both"`
+	// Unproven is which of the [Lines] in the message may be somebody else's, though the
+	// writer is proven: signatures alone prove him, and none of those is over them.
+	// Whoever has such a message can send it on with a new date and ID, or with a
+	// Content-Type that has a reader find other words in the body that was signed.
+	Unproven []Line `json:"unproven,omitempty"`
 
 	// SPF and Signatures are the proofs, none where nobody looked at them. The
 	// signatures are the first [MaxSignatures] from the top.
 	SPF        Proof   `json:"spf,omitzero"`
 	Signatures []Proof `json:"signatures,omitempty"`
-	// DMARC is none where there is no such record, where it asks for nothing that there
-	// is, and where the DNS did not say.
+	// DMARC is none where there is no such record, where the one there is applies to no
+	// mail (RFC 9989 section 4.10.1), and where the DNS did not say.
 	DMARC DMARC `json:"dmarc,omitzero"`
 }
 
@@ -251,22 +286,47 @@ func (r Result) sum(spent bool) Result {
 	return r
 }
 
-// Valid reports whether r is one that [Check] can give: each part is one there is, and the
-// sum is what the parts come to. It is for whoever gets r from the process that read the
-// message, since a stranger wrote what that process reads.
+// unproven is what [Result.Unproven] says of a message with these header lines, whose
+// signatures are over the ones called over. Where SPF proves the writer, none is unproven:
+// all of the message came from a server that his domain lists.
+func (r Result) unproven(header mailtext.Header, over [][]string) (open []Line) {
+	if r.Proven != Yes || r.SPF.proves() == Yes {
+		return nil
+	}
+	for _, line := range Lines {
+		_, found := header.First(string(line))
+		for i, s := range r.Signatures {
+			found = found && (s.proves() != Yes || !slices.Contains(over[i], string(line)))
+		}
+		if found {
+			open = append(open, line)
+		}
+	}
+	return open
+}
+
+// Valid reports whether r holds together: its words are ones there are, its parts fit each
+// other, and its sum is what they come to. It is for whoever gets r from the process that
+// read the message, since a stranger wrote what that process reads. That the parts are true
+// it does not say: whoever has taken the process over can make up some that fit.
 func (r Result) Valid() bool {
 	if slices.Contains(early, r.Reason) {
 		return reflect.DeepEqual(r, unread(r.Reason))
 	}
-	writer := r.Writer.Domain()
-	return !r.Writer.IsZero() && len(r.Name) <= maxName && r.Name == visible(r.Name) &&
-		r.SPF.valid(writer) && len(r.Signatures) <= MaxSignatures &&
-		!slices.ContainsFunc(r.Signatures, func(s Proof) bool { return !s.valid(writer) }) &&
-		(r.DMARC == DMARC{} || r.DMARC.Policy.Valid() && within(writer, r.DMARC.Domain)) &&
+	writer, record := r.Writer.Domain(), r.DMARC != DMARC{}
+	others := []string{r.Shown.Key(), r.Sender.Key(), r.ReplyTo.Key()}
+	unproven := slices.DeleteFunc(slices.Clone(Lines), func(l Line) bool { return !slices.Contains(r.Unproven, l) })
+	return !r.Writer.IsZero() && len(r.Name) <= maxName && r.Name == visible(r.Name) && !slices.Contains(others, r.Writer.Key()) &&
+		r.SPF.valid(writer, record && !r.DMARC.StrictSPF) && r.SPF.Verdict != VerdictPolicy && len(r.Signatures) <= MaxSignatures &&
+		!slices.ContainsFunc(r.Signatures, func(s Proof) bool {
+			return !s.valid(writer, record && !r.DMARC.StrictDKIM) || s.Verdict == VerdictNone || s.Verdict == VerdictSoftFail
+		}) &&
+		(!record || r.DMARC.Policy.Valid() && within(writer, r.DMARC.Domain)) &&
+		slices.Equal(r.Unproven, unproven) && (len(unproven) == 0 || r.Proven == Yes && r.SPF.proves() != Yes) &&
 		reflect.DeepEqual(r, r.sum(r.Reason == ReasonTooManyQuestions))
 }
 
 // within is whether name is domain, or a name below it.
 func within(name, domain string) bool {
-	return domain != "" && strings.HasSuffix("."+name, "."+domain)
+	return strings.HasSuffix("."+name, "."+domain)
 }

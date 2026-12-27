@@ -8,6 +8,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/net/html/charset"
+
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
@@ -85,7 +87,7 @@ func (r *reader) letter(p *part, in int) {
 		}
 		r.earlier = append(r.earlier, section{heading, earlier})
 	}
-	r.left += s.left
+	r.left += s.left + s.uncounted
 	for _, f := range l.files {
 		r.file(f, in, slices.Contains(l.shown, f))
 	}
@@ -114,8 +116,8 @@ func (s *sheet) show(p *part) {
 		s.r.page -= len(data)
 		return
 	}
-	data, words := withoutFiles(data)
-	s.left += words
+	data, long := withoutFiles(data)
+	s.uncounted += long
 	data = s.head(data, maxSource)
 	if set == "" {
 		set = statedSet(data)
@@ -123,31 +125,30 @@ func (s *sheet) show(p *part) {
 	s.showPage(s.r.decode(set, data))
 }
 
-// head is the first length bytes of data, without a character that would be cut. The rest
-// is counted.
+// head is the first length bytes of data, without a character that would be cut: text in
+// UTF-8 with half a one at its end is none, and would be read in another set. The rest is
+// counted.
 func (s *sheet) head(data []byte, length int) []byte {
 	if len(data) <= length {
 		return data
 	}
 	end := max(0, length)
-	for end > max(0, length-utf8.UTFMax) && data[end-1] >= utf8.RuneSelf {
+	for end > max(0, length-utf8.UTFMax) && !utf8.RuneStart(data[end]) {
 		end--
 	}
 	s.left += len(data) - end
 	return data[:end]
 }
 
-// data is what stands in a part that holds no others, decoded.
+// data is what stands in a part that holds no others, decoded. No encoding makes one
+// longer, so all of them come to no more than the message does.
 func (r *reader) data(p *part) []byte {
 	data, clean := p.decoded()
 	if p.read {
 		return data
 	}
 	if p.read = true; !clean {
-		r.sign(SignBrokenPart, 1, "a part with signs that its encoding does not have")
-	}
-	if r.decoded += len(data); r.decoded > MaxMessage {
-		r.fail(BrokenTooLong)
+		r.sign(SignBrokenPart, 1, "a part with characters that its encoding does not have")
 	}
 	return data
 }
@@ -163,15 +164,12 @@ func (r *reader) decode(set string, text []byte) string {
 	return decode(set, text)
 }
 
-// statedSet is the character set that a page itself says it is in, as browsers look for it
-// (HTML, section 13.2.3.2).
+// statedSet is the character set that a page itself says it is in, in one of its <meta>
+// elements, or nothing where it says none (HTML, section 13.2.3.2).
 func statedSet(page []byte) string {
-	head := strings.ToLower(string(page[:min(len(page), 1024)]))
-	_, name, _ := strings.Cut(head, "charset=")
-	name = strings.TrimLeft(name, "\"' ")
-	name = name[:strings.IndexAny(name+">", "\"'>;/ \r\n")]
-	if strings.HasPrefix(name, "utf-16") {
-		return "" // in which it could not have been read
+	_, name, _ := charset.DetermineEncoding(page, "")
+	if name == "windows-1252" { // which is also what is meant by a page that says nothing
+		return ""
 	}
 	return name
 }
@@ -179,7 +177,7 @@ func statedSet(page []byte) string {
 // compare counts the texts beside a page that say other things than it does. Where the
 // page has no words, as one that is a picture, a text beside it is shown as well.
 func (r *reader) compare(s *sheet, others []*part) {
-	if r.broken != "" || s.left > 0 {
+	if r.broken != "" || s.left > 0 { // what was not read may say the same, and the copy says that it is missing
 		return
 	}
 	said := map[string]bool{}
@@ -210,6 +208,8 @@ func (r *reader) compare(s *sheet, others []*part) {
 
 // contradiction is the words of lines that are not said beside them, or nothing where
 // those are few: a text beside a page leaves out or adds a line, such as where to read it.
+// With five words, and more than a quarter of all, 22 of 4,150 good messages of a public
+// corpus have the sign.
 func contradiction(lines []line, said map[string]bool) string {
 	seen := map[string]bool{}
 	var missing []string
@@ -273,12 +273,7 @@ func (r *reader) file(p *part, in int, shown bool) {
 			names = append(names, name)
 		}
 	}
-	f := File{Stated: r.name(p.kind, maxName), In: in}
-	for i, name := range names { // the one that says the worst of it
-		if i == 0 || rank(byEnding(ending(name))) > rank(byEnding(ending(f.Name))) {
-			f.Name = shortName(name)
-		}
-	}
+	f := File{Name: shortName(worstOf(names)), Stated: r.name(p.kind, maxName), In: in}
 	number := len(r.files) + 1
 	if p.inner != nil {
 		f.Kind, f.Size = KindMessage, p.size
@@ -292,7 +287,7 @@ func (r *reader) file(p *part, in int, shown bool) {
 	if p.closed {
 		v = verdict{kind: KindMessage, closed: true}
 	}
-	f.Kind, f.Shown, f.Holds, f.Closed, f.Size = v.kind, v.shown, v.holds, v.closed, len(data)
+	f.Kind, f.Shown, f.Holds, f.Closed, f.Sealed, f.Size = v.kind, v.shown, v.holds, v.closed, v.sealed, len(data)
 	r.files = append(r.files, f)
 	if f.Kind != KindText || shown {
 		r.about = append(r.about, f.about(shown))
@@ -303,13 +298,13 @@ func (r *reader) file(p *part, in int, shown bool) {
 	s.showText(r.decode(p.set, s.head(bytes.TrimRight(data, " \t\r\n\x00"), r.page)))
 	r.page -= len(data)
 	r.sections = append(r.sections, section{"text of file " + strconv.Itoa(number), s.lines})
-	r.left += s.left
+	r.left += s.left + s.uncounted
 }
 
 // about is what the copy says about a file whose text does not stand below. shown is
 // whether it is part of the text of its message.
 func (f *File) about(shown bool) string {
-	what := ""
+	var what string
 	switch f.Kind {
 	case KindText:
 		what = "a text"
@@ -334,8 +329,12 @@ func (f *File) about(shown bool) string {
 	default:
 		what = "a file of an unknown kind"
 	}
-	if f.Holds != "" {
+	switch {
+	case f.Holds == "" || f.Kind == KindLockedArchive:
+	case f.Shown == "application/zip":
 		what = "an archive with " + what + " in it"
+	case f.Kind == KindProgram || f.Kind == KindScript: // the macros and the password are the file's own
+		what = "a file with " + what + " in it"
 	}
 	if f.Shown != "" && f.Shown != f.Stated && f.Shown != "text/plain" {
 		what += ", by its content " + f.Shown

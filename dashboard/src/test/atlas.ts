@@ -842,14 +842,14 @@ export function sourceStanding(
 }
 
 /**
- * The sources of a company that connects four: Cloudflare read whole with two
+ * The sources of a company that connects four: Scaleway read whole with two
  * values withheld, Datadog refused one listing, GitHub's last read failed,
  * and two servers, one of them unreachable.
  */
 export function sourcesAnswer(over: Partial<AtlasSourcesAnswer> = {}): AtlasSourcesAnswer {
   return {
     sources: [
-      sourceStanding("cloudflare", { entries: 48, calls: 9, withheld: 2, recorded: 3, retired: 1 }),
+      sourceStanding("scaleway", { entries: 48, calls: 9, withheld: 2, recorded: 3, retired: 1 }),
       sourceStanding("datadog", {
         state: "partial",
         entries: 14,

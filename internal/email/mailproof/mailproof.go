@@ -5,6 +5,7 @@ import (
 	"net/netip"
 
 	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/httpx"
 )
 
 // Envelope is what is known of a message beside the message: the connection it came over.
@@ -17,24 +18,15 @@ type Envelope struct {
 	From mailtext.Address `json:"from,omitzero"`
 }
 
-// shared is the address space that providers share out inside their networks (RFC 6598).
-// The package netip knows the other private ones.
-var shared = netip.MustParsePrefix("100.64.0.0/10")
-
-// private is whether address is from inside somebody's network, or is none.
-func private(address netip.Addr) bool {
-	address = address.Unmap()
-	return !address.IsGlobalUnicast() || address.IsPrivate() || shared.Contains(address)
-}
-
 // Check finds out who wrote message, which is as it came over SMTP, and what proves it. It
-// asks dns at most [MaxQuestions] questions, one after another. Its only error is that of
-// ctx, which ends it. All else, a broken message and a silent DNS server among it, is in
-// the result.
+// asks dns at most [MaxQuestions] questions, one after another, and none once ctx has
+// ended. Its only error is that of ctx, where that ended before anybody could tell. A yes or
+// a no that is there by then stands, since no answer could undo it. All else, a broken
+// message and a silent DNS server among it, is in the result.
 //
 // Its time grows with the length of message, which the caller holds to a limit.
 func Check(ctx context.Context, dns Resolver, envelope Envelope, message []byte) (Result, error) {
-	if private(envelope.Client) {
+	if !httpx.Public(envelope.Client) {
 		return unread(ReasonPrivateClient), nil
 	}
 	header, body, err := mailtext.ReadHeader(message)
@@ -48,7 +40,8 @@ func Check(ctx context.Context, dns Resolver, envelope Envelope, message []byte)
 	lines, _, _ := mailtext.SplitHeader(message) // as they were just read
 
 	q := newQuestions(dns)
-	r.Signatures = q.signatures(ctx, header, lines, message[body:])
+	proofs, over := q.signatures(ctx, header, lines, message[body:])
+	r.Signatures = proofs
 	a := q.author(ctx, r.Writer.Domain())
 	r.DMARC = a.report()
 	for i, s := range r.Signatures {
@@ -57,8 +50,10 @@ func Check(ctx context.Context, dns Resolver, envelope Envelope, message []byte)
 	// Last, since it can take the most questions, and a stranger's domain says how many.
 	r.SPF = q.spf(ctx, envelope)
 	r.SPF.Aligned = q.aligned(ctx, a, r.SPF.Domain, a.record.strictSPF, r.SPF.Verdict.holds() != No)
-	if err := ctx.Err(); err != nil {
+	r = r.sum(q.spent)
+	if err := ctx.Err(); err != nil && r.Proven == Unknown {
 		return Result{}, err
 	}
-	return r.sum(q.spent), nil
+	r.Unproven = r.unproven(header, over)
+	return r, nil
 }

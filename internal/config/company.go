@@ -93,9 +93,9 @@ type Company struct {
 	Atlas Atlas `yaml:"atlas,omitempty" json:"atlas,omitzero"`
 
 	// PublicHosts are the company's own sites on no integrated DNS, which a
-	// public URL check may read besides its Cloudflare zones and the atlas's
-	// addresses. See [Company.validatePublicHosts].
-	PublicHosts []string `yaml:"public_hosts,omitempty" json:"public_hosts,omitempty" desc:"The company's own public hosts on no integrated DNS (www.acme.example), which a check may read anonymously over https. Its Cloudflare zones and the atlas's public addresses are read without listing them."`
+	// public URL check may read besides the zones and addresses its atlas
+	// holds. See [Company.validatePublicHosts].
+	PublicHosts []string `yaml:"public_hosts,omitempty" json:"public_hosts,omitempty" desc:"The company's own public hosts on no integrated DNS (www.acme.example), which a check may read anonymously over https. The zones and the public addresses its atlas holds are read without listing them."`
 
 	// Diagnostics is what this engine may say about its own defects outside
 	// the company. See [Diagnostics].
@@ -192,12 +192,6 @@ type Company struct {
 
 	// Units are the hierarchy, nesting to any depth.
 	Units []Unit `yaml:"units,omitempty" json:"units,omitempty" desc:"The org hierarchy; units nest to any depth."`
-
-	// SeatAccessMigrated are the integrations whose agent seats state their
-	// access per seat ([Company.SeatAccessMigratedFor]). Written by the
-	// engine's migration onto per-seat access, one integration at a time;
-	// the access pass for an integration not listed acts on no seat.
-	SeatAccessMigrated []string `yaml:"seat_access_migrated,omitempty" json:"seat_access_migrated,omitempty" desc:"Integrations whose agent seats state their access per seat. Written by the engine's migration."`
 
 	// attached are the definitions [Company.AttachModules] read. No part of
 	// the document: each process reads its own.
@@ -297,9 +291,9 @@ var skillVariableKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // and human-seat violations surface only when the hierarchy is built. A
 // revision being APPLIED gets [Company.ValidateRunnable] only.
 //
-// The CHARTER's rules judge a write against the revision it replaces, so an old
-// fault never refuses an unrelated write; every writer also asks
-// [Company.ValidateCharterChange].
+// The rules of [Company.ValidateChange] judge a write against the revision it
+// replaces, so an old fault never refuses an unrelated write; every writer also
+// asks those.
 func (c *Company) Validate() error {
 	o, index := c.organization()
 	return index.locate(errors.Join(c.validateRunnable(o), c.validateAdmission(o)))
@@ -534,57 +528,13 @@ func (c *Company) validateRunnable(o *org.Organization) error {
 	// takes a seat handle or module.NoAgent, so a seat of that name would be
 	// silenced by its own name; only here is it caught, as whoever reads the
 	// setting sees the two as one string.
-	//
-	// AND THE FALLBACK MUST NAME SOMEBODY WHO CAN BE WOKEN. `route_to` is the
-	// only routing floor, and it fails silently on a handle no seat has (one
-	// `notification_undeliverable` warning per untagged alert, for ever) and on
-	// a HUMAN seat (dropped as a self-action). Only here can either be caught:
-	// the parser does not consult the roster (a bad monitor TAG must stay
-	// visible as the typo it is), and the setup form is one of three write
-	// paths.
-	fallback := ""
-	if dd := c.Integrations.Datadog; dd != nil && dd.Enabled {
-		fallback = strings.TrimSpace(dd.RouteTo)
-	}
-	agents, handles := 0, make([]string, 0, 8)
-	routed := false
 	for role, path := range c.EachRole() {
-		seat := role.Seat()
-		if seat.Handle() == module.NoAgent {
+		if role.Seat().Handle() == module.NoAgent {
 			p.add(at(path, "handle"), ErrUnknownValue,
 				"a seat cannot be called %q: it is what an integration's settings "+
 					"mean by nobody, so a seat of that name would be silenced by "+
 					"its own handle. %q derives that handle from its name",
 				module.NoAgent, role.Name)
-		}
-		if !seat.IsAgent() {
-			continue
-		}
-		agents++
-		handles = append(handles, seat.Handle())
-		if seat.Handle() == fallback {
-			routed = true
-		}
-	}
-	if fallback != "" && fallback != DatadogIgnore && !routed {
-		switch {
-		case !org.ValidHandle(fallback):
-			p.add(field("integrations.datadog.route_to"), ErrUnknownValue,
-				"%q is not a seat handle: a handle is lowercase letters, "+
-					"digits and hyphens starting with a letter or digit, so "+
-					"this names no seat and every untagged alert is verified, "+
-					"counted and delivered to nobody", fallback)
-		case agents == 0:
-			p.add(field("integrations.datadog.route_to"), ErrUnknownValue,
-				"%q names no seat: this company declares no agent seat at all, "+
-					"so there is nobody an untagged alert can wake", fallback)
-		default:
-			p.add(field("integrations.datadog.route_to"), ErrUnknownValue,
-				"%q is not an agent seat in this company. An alert naming no "+
-					"owner wakes this handle, and one that resolves to nothing "+
-					"(or to a human seat, which is dropped as a self-action) "+
-					"is coverage that is not there. The agent seats are: %s",
-				fallback, strings.Join(handles, ", "))
 		}
 	}
 
@@ -1193,14 +1143,6 @@ func (c *Company) DeclaresIntegration(surface string) bool {
 		return in.GitHub != nil
 	case "gitlab":
 		return in.GitLab != nil
-	case "datadog":
-		return in.Datadog != nil
-	case "cloudflare":
-		return in.Cloudflare != nil
-	case "digitalocean":
-		return in.DigitalOcean != nil
-	case "scaleway":
-		return in.Scaleway != nil
 	case "aws":
 		return in.AWS != nil
 	case "google_cloud":
@@ -1257,8 +1199,8 @@ func (c *Company) EachRole() iter.Seq2[*Role, Path] {
 	}
 }
 
-// SandboxPlacements is every cell an executor run could ACTUALLY land in, each
-// mapped to the path of the first thing that named it.
+// SandboxPlacements is every cell a run could ACTUALLY land in, each mapped to the
+// path of the first thing that named it.
 //
 // ONE COMPUTATION, TWO CALLERS, and they must agree or the company is refused
 // for a rule the engine then breaks anyway: validation requires a container
@@ -1267,12 +1209,21 @@ func (c *Company) EachRole() iter.Seq2[*Role, Path] {
 //
 // The DEFAULT IS ALWAYS REACHED when the catalogue is enabled: a run on an
 // entry naming no cell goes there. So is the cell a company's checks run in
-// ([Company.ChecksCell]).
+// ([Company.ChecksCell]), and the container that Ask Crewlet answers from
+// ([Company.AssistantBoxes]).
 func (c *Company) SandboxPlacements() map[Placement]string {
 	reached := c.SeatPlacements()
 	if cell, at := c.checksCell(); cell != "" {
 		if _, seen := reached[cell]; !seen {
 			reached[cell] = at
+		}
+	}
+	if !c.Assistant.On() {
+		return reached
+	}
+	for _, key := range c.FleetMembers(c.Assistant.Model) {
+		if _, seen := reached[PlacementContainer]; !seen && c.assistantCellProblem(key) == "" {
+			reached[PlacementContainer] = at(entryPath(key), "run_in").String()
 		}
 	}
 	return reached
@@ -1727,13 +1678,13 @@ func (c *Company) validateSandboxPlacement() error {
 	p.wrap(c.validateOffHostSignIns())
 	p.wrap(c.validateChecksPodLife())
 	if local := catalogue.localBlock(); local != nil {
-		// THE IMAGE IS ONLY NEEDED WHERE A SEAT'S CONTAINER IS ACTUALLY RUN,
-		// and only the walk above knows that. Required unconditionally it
-		// would refuse a perfectly good direct-only company; unchecked, a
-		// seat's first launch fails at container create, minutes into a turn.
-		// A check reaches the container only through the image, so only a
-		// seat ever asks for one; where the image is what a company's checks
-		// run in ([Company.imageRunsChecks]), it holds what they build with too.
+		// THE IMAGE IS ONLY NEEDED WHERE A CONTAINER IS ACTUALLY RUN on an entry,
+		// a seat's or Ask Crewlet's, and only the walk above knows that. Required
+		// unconditionally it would refuse a perfectly good direct-only company;
+		// unchecked, a seat's first launch fails at container create, minutes into
+		// a turn. A check reaches the container only through the image, so it
+		// never asks for one; where the image is what a company's checks run in
+		// ([Company.imageRunsChecks]), it holds what they build with too.
 		hosting := c.imageRunsChecks()
 		if named, wanted := reached[PlacementContainer]; wanted && strings.TrimSpace(local.Image) == "" {
 			holding := "with the harness installed"
@@ -1745,10 +1696,10 @@ func (c *Company) validateSandboxPlacement() error {
 				"%s runs in a container, so the local backend needs an image %s", named, holding)
 		}
 		if _, wanted := reached[PlacementContainer]; !wanted {
-			remedy := "Give an entry a seat runs on `run_in: container` (or make it " +
+			remedy := "Give an entry that a seat or Ask Crewlet runs on `run_in: container` (or make it " +
 				"providers.sandbox.default_run_in), or remove the field"
 			if hosting {
-				remedy = "Give an entry a seat runs on `run_in: container` (or make it " +
+				remedy = "Give an entry that a seat or Ask Crewlet runs on `run_in: container` (or make it " +
 					"providers.sandbox.default_run_in), set providers.sandbox.local.image to " +
 					"run this company's checks in containers, or remove the field"
 			}
@@ -1757,7 +1708,8 @@ func (c *Company) validateSandboxPlacement() error {
 					continue
 				}
 				p.add(at(field("providers.sandbox.local"), unread.field), ErrConflict,
-					"only a container box reads this, and no executor or check runs in one. %s", remedy)
+					"only a container box reads this, and no executor, check or answer of Ask Crewlet's runs in "+
+						"one. %s", remedy)
 			}
 		}
 	}

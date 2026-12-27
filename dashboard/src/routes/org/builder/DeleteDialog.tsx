@@ -12,7 +12,7 @@
  *   in the builder could fix that refusal. So the dialog asks what each says
  *   instead and writes it with the removal.
  * - What exists for the seat at the vendors (a GitHub App, a Slack app, the
- *   GitLab, Datadog or Atlassian account it is enrolled for, an account a
+ *   GitLab or Atlassian account it is enrolled for, an account a
  *   person made for an installed module) and the secret store entries it
  *   references stay until someone decommissions them, and the dialog lists
  *   them by name (`vendorIdentities`, `moduleAccounts`). An account a module's
@@ -67,13 +67,7 @@ import { COMPANY_KEY, isMintedKey, type NodeKey } from "./model/keys.ts";
 import { kindOf, type Intent, type ReferenceEffect } from "./model/operations.ts";
 import { recordIntent, type BuilderState } from "./model/reducer.ts";
 import { NO_SEAT, settingsByHandle, settingSubject, type SeatNamed } from "./model/seatSettings.ts";
-import {
-  isWorking,
-  moduleAccounts,
-  moduleConnections,
-  referenceNames,
-  vendorIdentities,
-} from "./nodeFacts.ts";
+import { isWorking, moduleAccounts, referenceNames, vendorIdentities } from "./nodeFacts.ts";
 import { massRemoval, newlyStranded, removedSeats, removedUnits, simulate } from "./preflight.ts";
 import { TrashGlyph } from "@crewlethq/icons/glyphs";
 import {
@@ -90,7 +84,7 @@ import {
   type ConsequenceItem,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
-import { useInstalled } from "~/routes/settings/integrations/store/modules.ts";
+import { useConnectedModules } from "~/routes/settings/integrations/store/modules.ts";
 import { useServedLook } from "../structureLive.tsx";
 import { ChoiceFace } from "~/ui/SeatAvatar.tsx";
 import { lookOf } from "~/lib/avatar.ts";
@@ -114,8 +108,7 @@ export function DeleteDialog({ nodeKey, onClose }: { nodeKey: NodeKey; onClose: 
   const rows = useAgents();
   const executors = useExecutors();
   const { state } = api;
-  const installed = useInstalled(viewer.admin && moduleConnections(state.draft.company).length > 0)
-    .data?.modules;
+  const installed = useConnectedModules(state.draft.company);
   const [placedSeats, setPlacedSeats] = useState<PlacedChoice>("keep");
   const [answers, setAnswers] = useState<Readonly<Record<string, string>>>({});
   const [acknowledged, setAcknowledged] = useState(false);

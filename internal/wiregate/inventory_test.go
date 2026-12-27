@@ -246,8 +246,8 @@ var omittedInventory = map[string][]string{
 		"TaskLink.key_collision",
 	},
 	"internal/seataccess": {
-		"BoxLine.tool", "GrantEntry.max_hours", "GrantEntry.write", "LaneAnswer.administers",
-		"LaneView.lookup_more", "Level.administers", "Level.custom", "Notice.replace_key",
+		"GrantEntry.max_hours", "GrantEntry.write", "LaneAnswer.administers",
+		"LaneView.lookup_more", "Level.administers", "Level.custom",
 		"Observed.credential_gone", "Options.levelled", "Options.multiple", "Options.rotatable",
 		"Options.scope_live", "Options.scope_open", "Options.scope_required", "Options.scoped",
 		"Options.signed_in",

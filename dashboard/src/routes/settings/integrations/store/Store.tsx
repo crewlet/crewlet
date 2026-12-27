@@ -10,6 +10,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Callout, Skeleton } from "@crewlethq/ui";
 import { VendorMark } from "@crewlethq/icons";
 import { href, useNavigator } from "~/app/router.tsx";
+import { ModuleLogo } from "~/components/AppMark.tsx";
 import type { ModuleOffer, ModuleRow, ModulesAnswer, StoreModule } from "~/contract/modules.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { useViewer } from "~/lib/viewer.ts";
@@ -27,7 +28,7 @@ import { ServiceMark, serviceStatus } from "../parts.tsx";
 import { AddDialog, InstallDialog, RemoveDialog, type Listed } from "./dialogs.tsx";
 import { ModulePage } from "./ModulePage.tsx";
 import { look, storeHref, storePath, useShelf } from "./modules.ts";
-import { EntryMark, ModuleLogo } from "../EntryMark.tsx";
+import { EntryMark } from "../EntryMark.tsx";
 import { StorePage, type Offer } from "./StorePage.tsx";
 
 const MARK = 24;

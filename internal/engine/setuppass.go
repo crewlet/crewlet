@@ -5,13 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
-	"slices"
-
 	"strings"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/cloudflare"
 	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/github"
@@ -20,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
 	"github.com/crewlet/crewlet/internal/provision"
-	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
 
@@ -29,7 +24,6 @@ import (
 	// jira imports atlassian.
 	_ "github.com/crewlet/crewlet/internal/atlassian/agentaccess"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/datadog"
 )
 
 // Provisioning a third-party app from the API. The reconcile loop runs each
@@ -45,8 +39,7 @@ import (
 // ([gitlab.AdminCredential]) and the pass never deletes: decommissioning is
 // the command line's, since a company mid-edit looks exactly like one that
 // removed a seat. The per-agent identities of Slack (app
-// manifest, D11; the install stays a person's click), Cloudflare, Scaleway,
-// Google Cloud and SSH are the access sync's alone.
+// manifest, D11; the install stays a person's click), Google Cloud and SSH are the access sync's alone.
 func (e *Engine) setupPasses() []setup.Pass {
 	return []setup.Pass{
 		&slackPass{engine: e},
@@ -54,10 +47,6 @@ func (e *Engine) setupPasses() []setup.Pass {
 		&jiraPass{engine: e},
 		&confluencePass{engine: e},
 		&gitlabPass{engine: e},
-		&datadogPass{engine: e},
-		&cloudflarePass{engine: e},
-		&scalewayPass{engine: e},
-		&digitaloceanPass{engine: e},
 		&awsPass{engine: e},
 		&googleCloudPass{engine: e},
 		&sshPass{engine: e},
@@ -364,209 +353,6 @@ func (p *githubPass) Teardown(ctx context.Context, in setup.TeardownInput) (prov
 			errors.Join(failures...))
 	}
 	return provision.Removed{}, nil
-}
-
-// datadogPass adapts datadog.Reconcile to the pass contract.
-type datadogPass struct{ engine *Engine }
-
-func (*datadogPass) Kind() integration.Kind { return integration.KindDatadog }
-
-// Needs is nil: the organization keys are held in the company document like
-// every other credential.
-func (*datadogPass) Needs() *setup.Requirement { return nil }
-
-// Run is the company-level pass, then the agents' own access ([Engine.withSeatAccess]).
-func (p *datadogPass) Run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-	return p.engine.withSeatAccess(ctx, p.Kind(), in, p.run)
-}
-
-func (p *datadogPass) run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-	company := p.engine.Company()
-	cfg := company.Config.Integrations.Datadog
-	// Disabled is not configured, as for gitlab and github:
-	// `enabled: false` is the gesture after a leaked webhook token, and
-	// `Datadog.validate` does not check a disabled block, so its fields may
-	// be incoherent.
-	if cfg == nil || !cfg.Enabled {
-		return nil, integration.ErrNotConfigured
-	}
-	if cfg.Provisioning == nil {
-		// Config refuses an enabled block without provisioning, whose keys
-		// register the webhook alerts arrive by; a document that got here
-		// anyway is reported as that finding, never as ready.
-		return []integration.Finding{{
-			Kind:    integration.FindingCredentialMissing,
-			Subject: "integrations.datadog.provisioning",
-			Detail: "integrations.datadog.provisioning is unset, so nothing can " +
-				"register the webhook alerts arrive by or make the agents' accounts",
-		}}, nil
-	}
-	env := p.engine.resolver()
-	// Asked before building: an unknown region is a finding about the
-	// document, not a fault.
-	if !datadog.KnownSite(cfg.Provisioning.Site) {
-		return []integration.Finding{{
-			Kind: integration.FindingCredentialMissing,
-			Detail: "integrations.datadog.provisioning.site is not a region " +
-				"Datadog serves, so no call can be built from it",
-		}}, nil
-	}
-	client, err := datadog.NewClient(datadog.ClientOptions{Site: cfg.Provisioning.Site})
-	if err != nil {
-		return nil, fmt.Errorf("engine: datadog pass: %w", err)
-	}
-	creds := datadog.Credentials{
-		APIKey: strings.TrimSpace(env.Value(cfg.Provisioning.APIKey)),
-		AppKey: strings.TrimSpace(env.Value(cfg.Provisioning.AppKey)),
-	}
-	if creds.APIKey == "" || creds.AppKey == "" {
-		return []integration.Finding{{
-			Kind: integration.FindingCredentialMissing,
-			Detail: "the Datadog API key and application key did not both " +
-				"resolve, and Datadog refuses a write carrying only one",
-		}}, nil
-	}
-	// NO SEATS: every agent's account is the access sync's, which runs after
-	// this ([Engine.withSeatAccess]); this converges the company's half.
-	managed, err := p.engine.datadogManaged(ctx, company, cfg)
-	if err != nil {
-		return nil, fmt.Errorf("engine: datadog pass: %w", err)
-	}
-	res, err := datadog.Reconcile(ctx, datadog.Options{
-		Client: client, Config: cfg, Creds: creds, ReadOnly: in.Sink == nil,
-		// THE AGENTS' ACCOUNTS, which the orphan advisory spares: the
-		// ledger's, and the address every document seat's would have.
-		Managed: managed,
-		// Supplying the base is the permission to register the webhook; the
-		// token is what the route it posts to accepts.
-		WebhookBase:    in.WebhookBase,
-		WebhookBaseKey: in.WebhookBaseKey,
-		WebhookToken:   strings.TrimSpace(env.Value(cfg.WebhookToken)),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("engine: datadog pass: %w", err)
-	}
-	return res.Findings(), nil
-}
-
-// Teardown withdraws the webhook this pass registered.
-func (p *datadogPass) Teardown(ctx context.Context, in setup.TeardownInput) (provision.Removed, error) {
-	company := p.engine.Company()
-	cfg := company.Config.Integrations.Datadog
-	if cfg == nil || cfg.Provisioning == nil {
-		return provision.Removed{}, nil
-	}
-	env := p.engine.resolver()
-	client, err := datadog.NewClient(datadog.ClientOptions{Site: cfg.Provisioning.Site})
-	if err != nil {
-		return provision.Removed{}, fmt.Errorf("engine: datadog teardown: %w", err)
-	}
-	// THE WEBHOOK ONLY: every agent's account is turned off, or removed
-	// when asked, by the disconnect's access sync before this runs
-	// ([Engine.tearDownSeatAccess]).
-	err = datadog.Teardown(ctx, datadog.TeardownOptions{
-		Client: client, Config: cfg,
-		Creds: datadog.Credentials{
-			APIKey: strings.TrimSpace(env.Value(cfg.Provisioning.APIKey)),
-			AppKey: strings.TrimSpace(env.Value(cfg.Provisioning.AppKey)),
-		},
-		// Proves the definition is this deployment's: a webhook is addressed
-		// by name, and the teardown refuses one pointing anywhere else.
-		WebhookBase: p.engine.webhookBase,
-	})
-	if err != nil {
-		return provision.Removed{}, fmt.Errorf("engine: datadog teardown: %w", err)
-	}
-	return provision.Removed{}, nil
-}
-
-// datadogManaged is every Datadog account the access sync manages, which the
-// company-level pass's orphan advisory spares: each account the ledger
-// records, and the address every document seat's account is created under.
-func (e *Engine) datadogManaged(
-	ctx context.Context, company *Company, cfg *config.Datadog,
-) ([]string, error) {
-	held, err := e.seatAccessAccounts(ctx, integration.KindDatadog)
-	if err != nil {
-		return nil, err
-	}
-	out := slices.Collect(maps.Values(held))
-	for _, seat := range seataccess.SeatsOf(company.Config) {
-		out = append(out, datadog.AccountEmail(cfg.Provisioning, seat.Handle))
-	}
-	slices.Sort(out)
-	return out, nil
-}
-
-// cloudflarePass adapts cloudflare.Reconcile to the pass contract: the
-// provisioner token and the account it mints in, then each agent's own token.
-//
-// NO TEARDOWN: the engine puts nothing company-wide at Cloudflare. Every
-// agent's token is deleted by the disconnect's access sync
-// ([Engine.tearDownSeatAccess]), from the ledger.
-type cloudflarePass struct{ engine *Engine }
-
-func (*cloudflarePass) Kind() integration.Kind { return integration.KindCloudflare }
-
-// Needs is nil: the provisioner token is held in the company document.
-func (*cloudflarePass) Needs() *setup.Requirement { return nil }
-
-// Run is the company-level pass, then the agents' own access
-// ([Engine.withSeatAccessReads]): the inspection the company half made is
-// handed to the agents' session, so the account's zones and permission
-// groups are read once a pass.
-func (p *cloudflarePass) Run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-	return p.engine.withSeatAccessReads(ctx, p.Kind(), in, p.run)
-}
-
-func (p *cloudflarePass) run(ctx context.Context, _ setup.PassInput) ([]integration.Finding, seataccess.PassReads, error) {
-	company := p.engine.Company()
-	cfg := company.Config.Integrations.Cloudflare
-	if cfg == nil || !cfg.Enabled {
-		return nil, nil, integration.ErrNotConfigured
-	}
-	if cfg.Provisioning == nil {
-		// Config validation refuses this shape; a document that reached
-		// here anyway is reported as the finding it is.
-		return []integration.Finding{{
-			Kind: integration.FindingCredentialMissing, Subject: "integrations.cloudflare.provisioning",
-			Detail: "integrations.cloudflare.provisioning is unset, so no agent's token can be minted",
-		}}, nil, nil
-	}
-	env := p.engine.resolver()
-	token := strings.TrimSpace(env.Value(cfg.Provisioning.APIToken))
-	if token == "" {
-		return []integration.Finding{{
-			Kind: integration.FindingCredentialMissing, Subject: "integrations.cloudflare.provisioning.api_token",
-			Detail: "the Cloudflare provisioner token did not resolve, so no agent's token can be minted",
-		}}, nil, nil
-	}
-	client, err := cloudflare.NewClient(cloudflare.ClientOptions{
-		AccountID: env.Value(cfg.Provisioning.AccountID), Token: token,
-	})
-	if err != nil {
-		// THE ACCOUNT ID, the one input left that NewClient refuses: a
-		// fact about the document, not a pass that failed to look.
-		//nolint:nilerr // Deliberate: reported as a finding on the document.
-		return []integration.Finding{{
-			Kind: integration.FindingCredentialMissing, Subject: "integrations.cloudflare.provisioning.account_id",
-			Detail: "integrations.cloudflare.provisioning.account_id does not resolve to a Cloudflare account ID",
-		}}, nil, nil
-	}
-	// THE AGENTS' TOKENS, which the orphan advisory spares: the ledger's.
-	held, err := p.engine.seatAccessAccounts(ctx, integration.KindCloudflare)
-	if err != nil {
-		return nil, nil, fmt.Errorf("engine: cloudflare pass: %w", err)
-	}
-	res, err := cloudflare.Reconcile(ctx, cloudflare.Options{
-		Client: client, Config: cfg, Company: company.Config.Name,
-		Managed: slices.Collect(maps.Values(held)),
-		InUse:   seataccess.LevelsInUse(company.Config, seataccess.LaneCloudflare),
-	})
-	if err != nil {
-		return nil, nil, fmt.Errorf("engine: cloudflare pass: %w", err)
-	}
-	return res.Findings(), res.Inspection, nil
 }
 
 // SetupSink is the recorder a pass writes minted credentials through: the
@@ -1092,8 +878,6 @@ var (
 	_ setup.Teardowner = (*confluencePass)(nil)
 	_ setup.Teardowner = (*githubPass)(nil)
 	_ setup.Teardowner = (*gitlabPass)(nil)
-	_ setup.Teardowner = (*datadogPass)(nil)
-	_ setup.Teardowner = (*scalewayPass)(nil)
 )
 
 // gitlabAdminToken resolves the group Owner credential: the per-run override

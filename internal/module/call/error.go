@@ -1,6 +1,7 @@
 package call
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -49,6 +50,44 @@ type Error struct {
 
 	// Err is why there is no answer, or none that could be read whole.
 	Err error
+
+	// page says that the answer was one, for a browser ([TakesAway]).
+	page bool
+
+	// answer is what the vendor sent, where it is no longer than a no is ([Unissued]).
+	answer *Answer
+}
+
+// maxNo is the longest answer that is kept beside what it came to. A vendor's reason for a
+// no is a few lines.
+const maxNo = 64 << 10
+
+// clear reports whether the vendor said no to who asks, or that what it asks for is not
+// there, by the definition's own words for an answer. A PAGE IS NO VENDOR'S WORD whatever its
+// status, since a proxy or a portal on the way answers with one, and an app's API does not.
+func (e *Error) clear() bool {
+	return !e.page && (e.Outcome == module.Refused || e.Outcome == module.Forbidden || e.Outcome == module.Gone)
+}
+
+// Unissued is what whoever wrote a request reads where err kept it here ([Caller.Pass]): the
+// vendor's clear no to the credential it is to be signed with. Nil is any other error.
+//
+// IT READS AS A CREDENTIAL THAT IS NOT TAKEN, with the vendor's own words. That is what the
+// request would have come to with the last one, and what a program looks at anyway: it does
+// not know that the engine fetches one for it. Whether the no is one yet is for [Early] to say.
+func Unissued(err error) *Answer {
+	no, ok := errors.AsType[*Error](err)
+	if !ok || !no.clear() {
+		return nil
+	}
+	out := &Answer{Status: http.StatusUnauthorized, Outcome: module.Refused, Header: http.Header{}}
+	if no.answer != nil {
+		out.Body = no.answer.Body
+		if kind := no.answer.Header.Get("Content-Type"); kind != "" {
+			out.Header.Set("Content-Type", kind)
+		}
+	}
+	return out
 }
 
 // Error names what was asked and what came of it.
