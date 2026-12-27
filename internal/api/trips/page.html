@@ -21,7 +21,7 @@ as it is, and fills it in: a [view]. Its script is there only where .Form is.
   </head>
   <body>
     <h1>{{.Title}}</h1>
-    {{range .Says}}<p>{{.}}</p>
+    {{range .Says}}<p>{{sentence .}}</p>
     {{end}}
     {{if .Form}}<form method="post" action="{{.To}}">
       {{range $name, $value := .Form}}<input type="hidden" name="{{$name}}" value="{{$value}}">

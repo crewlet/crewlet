@@ -123,16 +123,17 @@ func TestAPageThatIsSparedTheGuardHearsWhatItRefuses(t *testing.T) {
 		c.change(s)
 		var refused *auth.Refusal
 		var who iam.Principal
+		var how iam.Resolution
 		page := s.guard().Middleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 			refused = auth.RefusalOf(r)
-			who, _ = iam.From(r.Context())
+			who, how = iam.From(r.Context())
 		}))
 		req := httptest.NewRequest(http.MethodGet, auth.TripLanding("desk"), nil)
 		s.withCookie(req)
 		rec := httptest.NewRecorder()
 		page.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK || who.Login != "sarah.chen" {
-			t.Errorf("%s: the page is answered %d for %q", name, rec.Code, who.Login)
+		if rec.Code != http.StatusOK || how != iam.Resolved || who.Login != "sarah.chen" {
+			t.Errorf("%s: the page is answered %d for %q (%v)", name, rec.Code, who.Login, how)
 		}
 		if (refused == nil) != (c.code == "") || refused != nil && (refused.Code != c.code || refused.Detail == "") {
 			t.Errorf("%s: the page hears %+v, want %q", name, refused, c.code)

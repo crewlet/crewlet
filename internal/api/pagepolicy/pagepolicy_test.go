@@ -205,7 +205,7 @@ func TestAFormMayBeSentToOneAddress(t *testing.T) {
 		"https://bücher.example/new":                           "https://xn--bcher-kva.example/new",
 		"https://r1---apps.example.com/new":                    "https://r1---apps.example.com/new",
 		"https://apps.example.com/a;b,c d é":                   "https://apps.example.com/a%3Bb%2Cc%20d%20%C3%A9",
-		"https://apps.example.com/new; script-src *":           "https://apps.example.com/new%3B%20script-src%20*",
+		"https://apps.example.com/new; script-src *":           "https://apps.example.com/new%3B%20script-src%20%2A",
 		"https://*.example.com/new":                            "",
 		"https://apps.example.com;x/new":                       "",
 		"https://apps_one.example.com/new":                     "",

@@ -8,11 +8,11 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/auth"
+	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/pagepolicy"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -36,7 +36,7 @@ var pageHTML string
 // view is what it shows.
 type view struct {
 	Title string
-	Says  []string
+	Says  []string // each a sentence, which the page finishes
 
 	// To is where its button leads, and Form what is sent there, by name: nil for an address
 	// that is only opened. Beside opens it in a tab of its own, as this page is needed again.
@@ -53,7 +53,7 @@ type page struct {
 // tripPage is built at the first request that renders it: every process this binary starts
 // runs every package's init, and one of them is Gitlet's hook, run once for every push.
 var tripPage = sync.OnceValue(func() page {
-	t := template.Must(template.New("trip").Parse(pageHTML))
+	t := template.Must(template.New("trip").Funcs(template.FuncMap{"sentence": httpjson.Sentence}).Parse(pageHTML))
 	return page{Template: t, policy: pagepolicy.MustForTemplate(t, view{}, view{Form: map[string]string{"": ""}})}
 })
 
@@ -114,8 +114,10 @@ func (p *Pages) Go(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	render(w, r, http.StatusOK, policy, view{
-		Title: "On to " + t.leg.App, Says: []string{t.leg.App + " opens by itself. If it doesn't, press the button."},
-		To: way.URL, Button: t.leg.Button, Form: way.Form,
+		Title: "On to " + t.leg.App, To: way.URL, Button: t.leg.Button, Form: way.Form,
+		// A BROWSER GOES NO FURTHER where the app sends them to sign in at another host, since
+		// the policy names one address.
+		Says: []string{t.leg.App + " opens by itself. If nothing happens, sign in there in another tab, then press the button."},
 	})
 }
 
@@ -176,7 +178,7 @@ func (p *Pages) admit(w http.ResponseWriter, r *http.Request) (traveller, bool) 
 		wait(w, r, iam.Reason(r.Context()))
 		return t, false
 	case refusal != nil:
-		signIn.Says = []string{sentence(refusal.Detail), "Then reload this page."}
+		signIn.Says = []string{refusal.Detail, "Then reload this page."}
 		show(w, r, refusal.Status, signIn)
 		return t, false
 	case how != iam.Resolved || !iam.ValidSessionName(person.Via):
@@ -253,19 +255,16 @@ func (p *Pages) failed(w http.ResponseWriter, r *http.Request, t traveller, titl
 		"by", auth.AttributionOf(r.Context()).Name, "error", err.Error())
 	status, v := http.StatusInternalServerError, view{Title: title, Button: "Back to Crewlet", To: p.row(t.Trip)}
 	if refusal, refused := seataccess.RefusalOf(err); refused {
-		status, v.Says = http.StatusConflict, []string{sentence(refusal.Said), sentence(refusal.Remedy)}
+		status, v.Says = http.StatusConflict, []string{refusal.Said, refusal.Remedy}
 		if refusal.ActionURL != "" {
 			v.Button, v.To = "Open "+t.leg.App, refusal.ActionURL
 		}
 	} else {
-		v.Says = []string{sentence(err.Error()), "Press the button on the agent's row again.", deleteIt}
+		v.Says = []string{err.Error(), "Press the button on the agent's row again.", deleteIt}
 	}
 	v.Says = append(v.Says, more...)
 	show(w, r, status, v)
 }
-
-// sentence is s with the full stop that a refusal's words go without.
-func sentence(s string) string { return strings.TrimRight(s, ". ") + "." }
 
 // dashboard is the page at path of the dashboard, which begins with a slash.
 func (p *Pages) dashboard(path string) string {

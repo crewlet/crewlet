@@ -121,7 +121,7 @@ func TestATripBeginsWhereAnAgentWaitsForIt(t *testing.T) {
 		"a token": {func(_ *surface, who *iam.Principal) { who.Via = iam.MachineTokenName(uuid.NewString()) },
 			leadsTrip, `{"trip": "create"}`, http.StatusForbidden, httpjson.CodeForbidden},
 		"somebody who may not write a credential": {func(_ *surface, who *iam.Principal) { who.Grants = nil },
-			leadsTrip, `{"trip": "create"}`, http.StatusForbidden, httpjson.CodeForbidden},
+			leadsTrip, `{"trip": "create"}`, http.StatusForbidden, httpjson.CodeUnauthorized},
 		"a proof that is old": {func(_ *surface, who *iam.Principal) { who.ReauthAt = fleettime.Lapse{} },
 			leadsTrip, `{"trip": "create"}`, http.StatusForbidden, httpjson.CodeStepUpRequired},
 		"another trip":           {nothing, leadsTrip, `{"trip": "approve"}`, http.StatusConflict, httpjson.CodeInvalidInput},
@@ -171,8 +171,11 @@ func TestATripIsOfTheCompanyAsItIsNow(t *testing.T) {
 	}
 	token := seataccess.SinkNames(vendor.Catalog(), "sre-lead")[vendor.Catalog().Credentials[0]]
 	for name, c := range map[string]struct{ company, says string }{
-		"no connection": {strings.Replace(visitsCompany, `"integrations": {"robots": {"settings": {"key": "${MODULE_ROBOTS__KEY}"}}},`, "", 1),
-			"The company is not connected to it any more."},
+		"no connection": {strings.NewReplacer(`"integrations": {"robots": {"settings": {"key": "${MODULE_ROBOTS__KEY}"}}},`, "",
+			`,
+     "integrations": {"robots": {"enabled": true, "level": "build"}}`, "",
+			`,
+     "integrations": {"robots": {"enabled": false}}`, "").Replace(visitsCompany), "The company is not connected to it any more."},
 		"no such trip": {robotsCompany, "Acme Robots sends nobody there any more."},
 		"no agent":     {strings.Replace(visitsCompany, `"handle": "sre-lead"`, `"handle": "lead"`, 1), "The company has no agent sre-lead any more."},
 		"a name that something else reads": {strings.Replace(visitsCompany, "MODULE_ROBOTS__KEY", token, 1),

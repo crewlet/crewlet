@@ -46,7 +46,7 @@ var create = trips.Trip{Connection: "robots", Agent: "dev", Name: "create"}
 
 // person is a principal signed in to the dashboard.
 func person(login string) iam.Principal {
-	return iam.Principal{ID: uuid.New(), Login: login, Via: iam.SessionName(uuid.NewString())}
+	return iam.Principal{ID: uuid.New(), Login: login, Kind: iam.KindPerson, Via: iam.SessionName(uuid.NewString())}
 }
 
 // claims are a fleet's, of which those whose key begins with down can't be reached.
@@ -396,7 +396,7 @@ func TestWhoeverIsNotSignedInCanStillGoOn(t *testing.T) {
 	token.Via = iam.MachineTokenName(uuid.NewString())
 	refused := func() context.Context {
 		r := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(as(ada))
-		return auth.WithRefusal(r, &auth.Refusal{Status: http.StatusForbidden, Code: httpjson.CodeSeatUnavailable, Detail: "your seat is gone."}).Context()
+		return auth.WithRefusal(r, &auth.Refusal{Status: http.StatusForbidden, Code: httpjson.CodeSeatUnavailable, Detail: "your seat is gone"}).Context()
 	}
 	for name, c := range map[string]struct {
 		who    context.Context
@@ -407,7 +407,7 @@ func TestWhoeverIsNotSignedInCanStillGoOn(t *testing.T) {
 		"a token": {as(token), http.StatusUnauthorized, []string{"Sign in to Crewlet first"}},
 		"whoever this node can't tell": {iam.WithUnresolved(t.Context(), errors.New("the directory is away")),
 			http.StatusServiceUnavailable, []string{"can't go on right now", "Reload this page"}},
-		"a session the guard refuses": {refused(), http.StatusForbidden, []string{"your seat is gone. ", "Then reload this page"}},
+		"a session the guard refuses": {refused(), http.StatusForbidden, []string{"<p>Your seat is gone.</p>", "Then reload this page"}},
 	} {
 		s := newStage(t)
 		state := s.begins(s.pages, ada, create)
