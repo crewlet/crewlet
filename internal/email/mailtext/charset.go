@@ -86,12 +86,17 @@ var words = &mime.WordDecoder{CharsetReader: func(set string, from io.Reader) (i
 
 // Words is a header line that is free text, such as Subject, as a person reads it: on
 // one line, its encoded words decoded, and its control characters taken out.
-func Words(line string) string {
+func Words(line string) string { return tidy(Decoded(line)) }
+
+// Decoded is a header line with its encoded words decoded, and with the control
+// characters that stand in it, which [Words] takes out: whoever reads a file's name has to
+// see a NUL, since many programs end the name there.
+func Decoded(line string) string {
 	line = legible(line)
 	if text, err := words.DecodeHeader(line); err == nil {
-		line = text
+		return text
 	}
-	return tidy(line)
+	return line
 }
 
 // legible is a header line in UTF-8. Older programs write other sets into one as they
