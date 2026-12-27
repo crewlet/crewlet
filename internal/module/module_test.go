@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/atlas"
 )
 
 // tracker is testdata/tracker.yaml, with some passages replaced.
@@ -109,6 +111,10 @@ func TestADefinitionSaysWhatItsFileSays(t *testing.T) {
 	}
 	if a := c.Args; len(a) != 3 || a[0].Setting != "workspace" || a[1].Shape == nil || !a[2].Optional {
 		t.Errorf("the check asks for %+v", a)
+	}
+	if a := d.Atlas; d.AtlasVendor() != "acme" || a.Account.String() != "{company.workspace}" ||
+		!slices.Equal(a.Does, []atlas.Capability{atlas.CapabilityTracker, atlas.CapabilityAlerting}) {
+		t.Errorf("on the atlas it is %+v", a)
 	}
 	args, state := map[string]string{"issue": "7"}, map[string]string{"state": "open"}
 	if got := c.Say(args, state); got != "Issue 7 is open." {

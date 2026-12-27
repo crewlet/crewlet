@@ -40,7 +40,7 @@ import { useQuery, withFloor, type QueryResult } from "~/lib/useQuery.ts";
 import { usePaged } from "~/lib/usePaged.ts";
 import { ATLAS_POLL_MS } from "./filters.ts";
 import { EntryDisc, HealthWord, OwnerChip, RelationChips, VendorLead, WordTag } from "./parts.tsx";
-import { HEALTH, HEALTH_ORDER, KINDS, VENDORS, entries, openTasks } from "./words.ts";
+import { HEALTH, HEALTH_ORDER, KINDS, entries, openTasks, vendorFace } from "./words.ts";
 import { workHref } from "./Work.tsx";
 
 const rowsOf = (answer: AtlasEntriesAnswer) => answer.rows;
@@ -111,6 +111,7 @@ export function Catalogue({
   );
   const rows = paged.items;
   const total = paged.answers[0]?.total ?? 0;
+  const titles = paged.answers[0]?.vendor_titles;
   const logged = useMemo(
     () => new Map((activity.data?.entries ?? []).map((one): [string, Activity] => [one.id, one])),
     [activity.data],
@@ -191,7 +192,7 @@ export function Catalogue({
               cell: (row) =>
                 row.vendor ? (
                   <TableTextCell mark={<VendorLead vendor={row.vendor} />}>
-                    {VENDORS[row.vendor].name}
+                    {vendorFace(row.vendor, titles).name}
                   </TableTextCell>
                 ) : (
                   <EmptyValue />

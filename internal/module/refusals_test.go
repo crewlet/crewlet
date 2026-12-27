@@ -29,6 +29,7 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		notify   = "      notify: {about: Whether its followers are told, kind: toggle, optional: true}\n"
 		nickname = "    nickname: {kind: text, label: Name in the tracker, optional: true}\n"
 		issued   = "        expires: session.ends_at\n"
+		account  = "  account: \"{company.workspace}\"\n"
 		apiKey   = "    api_key: {kind: secret, label: API key}\n"
 		triage   = "    triage: {kind: agent, label: Who gets an issue nobody owns, optional: true}\n"
 		checks   = "\nchecks:\n"
@@ -162,6 +163,14 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		"a sentence that comes and goes": {[]string{"is {state}.", "on {args.branch} is {state}."}, "names {args.branch}, which nothing here fills"},
 		"a sentence of the company":      {[]string{"is {state}.", "is {state} at {company.workspace}."}, "names {company.workspace}, which nothing here fills"},
 		"a check nothing allows":         {[]string{companyCheck, "", "    team: {label: Team}\n", "", "    holds:\n      head: https://{company.workspace}.tracker.example.com/api/issues\n", ""}, "needs holds, a request that says whether the credential may make it"},
+		"somebody else's word":           {[]string{"vendor: acme\n", "vendor: gitlet\n"}, "none of the atlas's own"},
+		"a vendor in capitals":           {[]string{"vendor: acme\n", "vendor: Acme\n"}, "must be small letters, digits and single underscores"},
+		"an account that is a secret":    {[]string{account, "  account: \"{company.api_key}\"\n"}, "holds {company.api_key}, a secret"},
+		"an account of an answer":        {[]string{account, "  account: \"{company.team}\"\n"}, "names {company.team}, which the vendor's answer brings"},
+		"an account nobody gave":         {[]string{account, "  account: \"{company.spcae}\"\n"}, "names {company.spcae}, which nothing here fills"},
+		"what no vendor does":            {[]string{"[tracker, alerting]", "[tracker, cooking]"}, "is \"cooking\": choose"},
+		"one thing done twice":           {[]string{"[tracker, alerting]", "[tracker, tracker]"}, "is here twice"},
+		"a module named as the atlas is": {[]string{"name: tracker\n", "name: ssh\n", "  vendor: acme\n", ""}, "say whose account it is, as atlas.vendor"},
 		"options of a toggle":            {[]string{notify, "      notify: {about: Whether, kind: toggle, optional: true, options: [a]}\n"}, "has options, which only a text has"},
 	} {
 		t.Run(name, func(t *testing.T) {
