@@ -203,7 +203,7 @@ func TestBrowserToolsAreOfferedOnlyOnATurnBoundToAPlanStepsScope(t *testing.T) {
 // WORKED IN THE BROWSER. The plan step carries the sites the engine built from
 // its page and internal/outside's hosts; the request names a card, a step and
 // a scope and nothing else; a step taken in Crewlet is refused before anything
-// is recorded. Mutation: take the sites from anywhere but outside.Sites, or
+// is recorded. Mutation: take the sites from anywhere but outside.Vendor.Sites, or
 // bind a hand-off step, and this fails.
 func TestABrowserStepsSitesComeOnlyFromTheVendorsAllowlist(t *testing.T) {
 	t.Parallel()
@@ -219,7 +219,8 @@ func TestABrowserStepsSitesComeOnlyFromTheVendorsAllowlist(t *testing.T) {
 		t.Fatal(err)
 	}
 	step := stepOf(plan, "guide-generate-a-team-api-key")
-	want := outside.Sites("app_store_connect", "appstoreconnect.apple.com", wire.BrowserMaxSites)
+	asc, _ := outside.BuiltIn().Vendor("app_store_connect")
+	want := asc.Sites("appstoreconnect.apple.com", wire.BrowserMaxSites)
 	switch {
 	case step.Browser == nil:
 		t.Fatalf("the step at the vendor carries no browser binding: %+v", step)

@@ -182,7 +182,7 @@ func New(c Config) *Host {
 
 // workerEnv is all a worker has for an environment, since the engine's holds its secrets.
 // The C library would otherwise set 64 MiB of addresses aside for each thread, out of
-// those [hold] leaves a worker.
+// those [walled.Hold] leaves a worker.
 var workerEnv = []string{"MALLOC_ARENA_MAX=1"}
 
 // workerProcess is this very binary as a worker.

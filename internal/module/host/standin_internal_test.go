@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"runtime"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -41,9 +40,6 @@ func TestMain(m *testing.M) {
 		case "babbles":
 			_, _ = os.Stdout.Write(frame{frameFailed, 0, babble}.bytes())
 			os.Exit(1)
-		case "threads":
-			threads()
-			os.Exit(0)
 		case "lies":
 			lie(os.Args[2], os.Args[3])
 			os.Exit(0)
@@ -77,28 +73,11 @@ func (h *Host) first(compile bool, as ...string) *atomic.Int32 {
 // compiles is whether a process is started with args to compile.
 func compiles(args []string) bool { return slices.Contains(args, "-compile=true") }
 
-// threads has this process keep to the memory it has, with less to come than a thread's
-// stack takes, and start threads until it is refused one.
-func threads() {
-	if err := hold(os.Getpid(), 1<<20, true); err != nil {
-		panic(err)
-	}
-	for range 1000 {
-		started := make(chan struct{})
-		go func() {
-			runtime.LockOSThread()
-			close(started)
-			select {}
-		}()
-		<-started
-	}
-}
-
-// walled is how a worker says that it has loaded, with both its walls up, and silent has
+// bothWalls is how a worker says that it has loaded, with both its walls up, and silent has
 // it say nothing after that.
 const (
-	walled = `{"walls":["one","two"]}`
-	silent = "nothing"
+	bothWalls = `{"walls":["one","two"]}`
+	silent    = "nothing"
 )
 
 // lies are what a worker should never say of the run it was given.

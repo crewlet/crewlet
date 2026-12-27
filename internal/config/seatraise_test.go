@@ -224,9 +224,6 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 	confluence := func(role string, ops []string, spaces ...string) RoleIntegrations {
 		return RoleIntegrations{Confluence: &RoleConfluence{Enabled: yes(), SpaceRole: role, Operations: ops, Spaces: spaces}}
 	}
-	datadog := func(on *bool, role string) RoleIntegrations {
-		return RoleIntegrations{Datadog: &RoleDatadog{Enabled: on, Role: role}}
-	}
 	cloudflare := func(level string, grants ...SeatGrant) RoleIntegrations {
 		return RoleIntegrations{Cloudflare: &RoleCloudflare{Enabled: yes(), Level: level, Grants: grants}}
 	}
@@ -289,10 +286,6 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 			confluence("", []string{"read:space", "create:page"}), "confluence.operations level"},
 		{"confluence neither", confluence("role", nil, "ENG"), confluence("", nil), ""},
 		{"confluence another role", confluence("role", nil), confluence("other", nil), "confluence.space_role level"},
-
-		{"datadog another role", datadog(yes(), "std"), datadog(yes(), "ro"), "datadog.role level"},
-		{"datadog role cleared", datadog(yes(), "std"), datadog(yes(), ""), "datadog.role level"},
-		{"datadog off", datadog(yes(), "std"), datadog(no(), "std"), ""},
 
 		{"cloudflare raised", cloudflare("operate"), cloudflare("secure"), "cloudflare.level level"},
 		{"cloudflare its default written out", cloudflare(""), cloudflare("read"), ""},

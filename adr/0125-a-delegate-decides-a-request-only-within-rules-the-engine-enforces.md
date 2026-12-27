@@ -35,10 +35,10 @@
   - `internal/github.TestACheckAnAgentReportedCountsForNothing`
   - `internal/github.TestADeclaredCheckPassesOnlyAsASuccessfulRunOnTheHead`
   - `internal/github.TestAPlanWithoutProtectionRequiresNothingOfGitHub`
-  - `internal/github.TestAFreePlanPullCarriesItsDeclaredChecksAndItsApprovals`
+  - `internal/github.TestAFreePlansBranchStandsOnTheChecksARuleDeclares`
   - `internal/config.TestARuleRequiresChecksOnlyOfAGitHubBranchItReleases`
   - `internal/agent/builtin.TestAFreePlanReleaseStandsOnTheChecksItsRuleDeclares`
-  - `internal/engine.TestAFreePlanReleaseIsJudgedOnItsDeclaredChecks`
+  - `internal/codehost.TestADeclaredCheckPassesOnlyAsOneSomebodyRan`
   - `internal/delegated.TestASubjectIsWhatARequestDecidesNeverItsWording`
   - `internal/sandbox.TestAHeldCallIsOpenFromItsRecordingToItsAnswer`
   - `internal/sandbox.TestAHeldCallIsInFlightUntilItsAnswerIsCarriedOut`
@@ -137,18 +137,18 @@ difference asks as before.
 
 **Amended: a rule names the checks where the code host enforces none.** A
 private GitHub repository on a plan without branch protection has no required
-check, and GitHub refuses its protection and rulesets with a 403 that names
-the plan. That answer is read as "the host requires none" (`APIError.PlanLacks`),
+check, and GitHub refuses its protection and rulesets with a 403 that names the
+plan. That answer is read as "the host requires none" (`APIError.PlanLacks`),
 never as a fact the engine cannot read; any other refusal still is one. A
 `pr_merge` or `deploy` rule's `required_checks` names, per `owner/name`
 repository and branch, the checks its merges and deploys need beside whatever
 the host requires, and the engine holds each to a stricter test than GitHub's
-own: a check run, the newest of each app that reported it, that completed
-with `success` on exactly the commit decided, by an app that is not one of the
-company's agents (`github.Reporters`). Neutral, skipped, pending, missing, a
-run of another commit and a commit status never pass one; no status is read
-for it, since no agent's app is offered Commit statuses. The approval rule is
-unchanged.
+own: a check run, the newest of each app that reported it, that completed with
+`success` on exactly the commit decided, by an app that is not one of the
+company's agents (`codehost.Checks.Judge`, `github.Reporters`). Neutral,
+skipped, pending, missing, a run of another commit and a commit status never
+pass one; no status is read for it, since no agent's app is offered Commit
+statuses. The approval rule is unchanged.
 
 **Amended: a seat's repeat of a request still open joins it.** A seat is
 woken about one piece of work more than once, and each turn's run holds its

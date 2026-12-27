@@ -77,9 +77,6 @@ var (
 	// MetaAds is a system user's name: Meta publishes no rule.
 	MetaAds = with(Crewlet, "System user name")
 
-	// Expo is a robot's name: Expo publishes no rule.
-	Expo = with(Crewlet, "Robot name")
-
 	// DigitalOcean is a token's name: DigitalOcean publishes no rule.
 	DigitalOcean = with(Crewlet, "Token name")
 
@@ -95,11 +92,6 @@ var (
 	// 64 (scaleway-sdk-go api/iam/v1alpha1, CreateApplicationRequest.Name).
 	Scaleway = Rule{What: "Application name", Min: 1, Max: 64, LetterFirst: true,
 		Words: "Scaleway's rule: at most 64 characters."}
-
-	// Datadog is the local part of a service account's address: at most 64,
-	// the longest local part mail allows (RFC 5321, section 4.5.3.1.1).
-	Datadog = Rule{What: "Service account address (local part)", Min: 1, Max: 64, LetterFirst: true,
-		Words: "Mail's rule: at most 64 characters before the @."}
 
 	// Google is a service account's ID: 6 to 30 lowercase letters, digits and
 	// hyphens, a letter first and no hyphen last, unique in an identity

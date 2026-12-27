@@ -222,7 +222,7 @@ func Resolve(value string, lookup func(name string) (string, bool)) string {
 
 // SealedName is the one name a sealed value is derived under: VENDOR_FIELD,
 // plus _SEAT for a value that belongs to one seat, upper-snaked
-// (`DATADOG_APP_KEY_SRE`, `GITHUB_APP_KEY_SENIOR_ENGINEER`).
+// (`GITLAB_TOKEN_SRE`, `GITHUB_APP_KEY_SENIOR_ENGINEER`).
 //
 // The one naming function for setup.SecretNameFor, seataccess.SinkName and the
 // org model's tool binding (config): it lives in this leaf because config is

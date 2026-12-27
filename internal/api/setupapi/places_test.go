@@ -2,11 +2,15 @@ package setupapi_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/module/connection"
 )
 
 // placesCompany connects Google Play with two developer accounts and
@@ -88,5 +92,54 @@ func TestAnIntegrationsVendorPagesAreTheCompanysOwn(t *testing.T) {
 	narrow.grants = slices.Clone(iam.Apps)
 	if code, _ := placesOf(t, narrow, "google_play"); code != http.StatusForbidden {
 		t.Errorf("a person holding every app and not admin = %d, want 403", code)
+	}
+}
+
+// A CONNECTION'S PAGES ARE ITS MODULE'S, filled from its settings and from what it has on
+// the atlas, and one page's values are listed to a bound while the answer has them all.
+// An atlas that can't be read is said, never answered as a company that has nothing.
+// Mutation: drop the bound, or answer without the atlas.
+func TestAConnectionsPagesAreItsModules(t *testing.T) {
+	t.Parallel()
+	s := staffedBy(t, pagedDigest, "true")
+	s.onAtlas = connection.OnAtlas{}
+	for i := range 40 {
+		s.onAtlas[atlas.KindService] = append(s.onAtlas[atlas.KindService], fmt.Sprintf("queue-%02d", i))
+	}
+	res := s.do(t, http.MethodGet, "/setup/integrations/desk/places", "", nil)
+	var body struct {
+		Values map[string][]string `json:"values"`
+		Places []struct {
+			Place, Root, Which string
+			Label              []string
+		} `json:"places"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil || res.Code != http.StatusOK {
+		t.Fatalf("the desk's places = %d %s, %v", res.Code, res.Body, err)
+	}
+	if len(body.Values["args.queue"]) != 40 || !slices.Equal(body.Values["company.plan.page"], []string{"api"}) ||
+		body.Values["company.country"] != nil {
+		t.Errorf("the values are %q", body.Values)
+	}
+	var got []string
+	for _, p := range body.Places {
+		got = append(got, p.Root)
+	}
+	if want := slices.Concat([]string{"home", "plan"}, slices.Repeat([]string{"queue"}, 25)); !slices.Equal(got, want) {
+		t.Errorf("the places are %q, want %q", got, want)
+	}
+	if q := body.Places[2]; q.Which != "queue-00" || !slices.Equal(q.Label, []string{"Acme Desk", "queue-00"}) {
+		t.Errorf("a queue's page is %+v", q)
+	}
+	if strings.Contains(res.Body.String(), "app.desk.example.com") {
+		t.Error("a place answered its address; only a card carries one")
+	}
+
+	s.atlasDown = true
+	if code, _ := placesOf(t, s, "desk"); code != http.StatusServiceUnavailable {
+		t.Errorf("with the atlas unread the places = %d, want 503", code)
+	}
+	if code, _ := placesOf(t, staffed(t, "true"), "desk"); code != http.StatusNotFound {
+		t.Errorf("a module that names no page = %d, want 404", code)
 	}
 }

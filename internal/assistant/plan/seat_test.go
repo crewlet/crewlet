@@ -19,9 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/aws"
 	"github.com/crewlet/crewlet/internal/cloudflare"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/digitalocean"
-	"github.com/crewlet/crewlet/internal/expo"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/googleads"
@@ -169,7 +167,7 @@ func TestASeatGoalWithNoLevelAsksForIt(t *testing.T) {
 func guides() []plan.Input {
 	nothing := func(string) (string, bool) { return "", false }
 	in := func(kind string, g setup.Guide, reqs []setup.Requirement) plan.Input {
-		return plan.Input{Setup: plan.Setup{Kind: kind, Requirements: reqs, Prepare: g.Prepare},
+		return plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: kind, Requirements: reqs, Prepare: g.Prepare},
 			Values: outside.Values{}, Open: wire.Link{Label: "Setup", Screen: "integration-setup",
 				Href: "#/company/integrations/" + kind + "?edit=settings"},
 			Page: wire.Link{Label: "Integration", Screen: "integration", Href: "#/company/integrations/" + kind}}
@@ -177,18 +175,16 @@ func guides() []plan.Input {
 	seat := seated(plan.SeatRead{Identity: invited("none", "")})
 	seat.Seat.Level, seat.Seat.LevelName = "", ""
 	return []plan.Input{
-		play(), seated(plan.SeatRead{Identity: invited("none", "")}), seat, datadogSeat(plan.SeatRead{}),
+		play(), seated(plan.SeatRead{Identity: invited("none", "")}), seat, cloudflareSeat(plan.SeatRead{}),
 		slackSeat(plan.SeatRead{}),
 		in("google_analytics", googleanalytics.Guide(), googleanalytics.Requirements(nil)),
 		in("google_ads", googleads.Guide(), googleads.Requirements(nil)),
 		in("search_console", searchconsole.Guide(), searchconsole.Requirements(nil)),
 		in("admob", admob.Guide(), admob.Requirements(nil)),
 		in("adsense", adsense.Guide(), adsense.Requirements(nil)),
-		in("datadog", datadog.Guide(), datadog.Requirements(nil, nothing)),
 		in("gitlab", gitlab.Guide(), gitlab.Requirements(nil, nothing)),
 		in("cloudflare", cloudflare.Guide(), cloudflare.Requirements(nil, nothing)),
 		in("digitalocean", digitalocean.Guide(), digitalocean.Requirements(nil, nothing)),
-		in("expo", expo.Guide(), expo.Requirements(nil, nothing)),
 		in("ssh", ssh.Guide(), ssh.Requirements(nil, nothing)),
 		in("github", github.Guide(), github.Requirements(nil, nothing)),
 		in("scaleway", scaleway.Guide(), scaleway.Requirements(nil, nothing)),
@@ -264,15 +260,15 @@ func TestNoStepTheEngineSeesIsThePersonsWord(t *testing.T) {
 	}
 }
 
-// datadogSeat is Datadog's setup with SRE's goal at its Standard Role: a lane
+// cloudflareSeat is Cloudflare's setup with SRE's goal at Operate: a lane
 // granted by a level that narrows nobody, read as read.
-func datadogSeat(read plan.SeatRead) plan.Input {
-	read.Levelled, read.Integration = true, "Datadog"
-	return plan.Input{Setup: plan.Setup{Kind: "datadog", Requirements: datadog.Requirements(nil,
-		func(string) (string, bool) { return "", false }), Prepare: datadog.Guide().Prepare},
+func cloudflareSeat(read plan.SeatRead) plan.Input {
+	read.Levelled, read.Integration = true, "Cloudflare"
+	return plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "cloudflare", Requirements: cloudflare.Requirements(nil,
+		func(string) (string, bool) { return "", false }), Prepare: cloudflare.Guide().Prepare},
 		Values: outside.Values{},
-		Seat: &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "datadog", LaneName: "Datadog",
-			Level: "role-std", LevelName: "Datadog Standard Role"},
+		Seat: &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "cloudflare", LaneName: "Cloudflare",
+			Level: "operate", LevelName: "Operate"},
 		SeatRead: read}
 }
 
@@ -280,7 +276,7 @@ func datadogSeat(read plan.SeatRead) plan.Input {
 // no level and no entries, read as read.
 func slackSeat(read plan.SeatRead) plan.Input {
 	read.Integration = "Slack"
-	return plan.Input{Setup: plan.Setup{Kind: "slack", Prepare: slack.Guide().Prepare},
+	return plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "slack", Prepare: slack.Guide().Prepare},
 		Values:   outside.Values{},
 		Seat:     &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "slack", LaneName: "Slack"},
 		SeatRead: read}
@@ -300,8 +296,8 @@ func TestASeatGoalFollowsItsLanesShapeAndCanFinish(t *testing.T) {
 		title string
 		args  map[string]any
 	}{
-		{"a levelled lane", datadogSeat, "Turn SRE on at Datadog Standard Role",
-			map[string]any{"handle": "sre", "integration": "datadog", "enabled": true, "access": "role-std"}},
+		{"a levelled lane", cloudflareSeat, "Turn SRE on at Operate",
+			map[string]any{"handle": "sre", "integration": "cloudflare", "enabled": true, "access": "operate"}},
 		{"an on-or-off lane", slackSeat, "Turn SRE on",
 			map[string]any{"handle": "sre", "integration": "slack", "enabled": true}},
 	} {

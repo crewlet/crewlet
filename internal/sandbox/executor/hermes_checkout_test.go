@@ -40,25 +40,21 @@ def skills():
 record("prompt", os.environ.get("HERMES_EPHEMERAL_SYSTEM_PROMPT"))
 record("skills", skills())
 spec = importlib.util.spec_from_file_location("crewlet_plugin", os.path.join(hermes, "plugins", "crewlet-runner", "__init__.py"))
-hooks = {}
-class Ctx:
-    def register_hook(self, name, fn, **kw):
-        hooks[name] = fn
-def load():
+` + executor.HermesHooksStandIn + `def load():
     plugin = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(plugin)
     hooks.clear()
     plugin.register(Ctx())
 load()
-hooks["pre_llm_call"](session_id="main")
-hooks["post_api_request"](session_id="main", context_length=262144, usage={}, response={})
+call("pre_llm_call", session_id="main")
+call("post_api_request", session_id="main", context_length=262144, usage={}, response={})
 if os.path.exists(os.path.join(home, "reload")):
     load()
 clone = os.path.join(home, "clone-src")
 if os.path.exists(clone):
     src, dst = open(clone).read(), open(os.path.join(home, "clone-dst")).read()
     shutil.copytree(src, dst, symlinks=True)
-    fire = hooks["transform_tool_result"]
+    fire = lambda **kw: call("transform_tool_result", **kw)
     record("nested", {"subagent": fire(session_id="child", tool_name="terminal", result="cloned"),
                       "main-1": fire(session_id="main", tool_name="terminal", result="cloned"),
                       "main-2": fire(session_id="main", tool_name="terminal", result="cloned"),

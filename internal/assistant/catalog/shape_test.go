@@ -357,9 +357,9 @@ func TestAnAnswerIsFencedAtTheTrustItsTextEarns(t *testing.T) {
 		{"GET /atlas", `{"rows":[{"name":"API 5xx"}]}`, nil, provenance.TrustExternal},
 		{"GET /atlas/{id}/trace", `{"hops":[]}`, nil, provenance.TrustExternal},
 		{"GET /atlas/{id}", `{"entry":{"id":"e","name":"API 5xx","sources":[{"kind":` +
-			`"integration","name":"datadog"}]}}`, nil, provenance.TrustExternal},
+			`"integration","name":"cloudflare"}]}}`, nil, provenance.TrustExternal},
 		{"GET /atlas/{id}", `{"entry":{"id":"e","name":"API 5xx","sources":[{"kind":` +
-			`"integration","name":"datadog"}]}}`, []any{"entry.name"}, provenance.TrustExternal},
+			`"integration","name":"cloudflare"}]}}`, []any{"entry.name"}, provenance.TrustExternal},
 		{"GET /atlas/{id}", `{"entry":{"id":"e","name":"orders-db","sources":[{"kind":` +
 			`"person","name":"pm"}]}}`, nil, provenance.TrustColleague},
 	} {

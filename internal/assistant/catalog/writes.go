@@ -22,9 +22,15 @@ import (
 // saves through, so a write the assistant prepared and a write the person
 // clicked are one code path.
 
-// CreateTaskTool files a task, which is also how a task too big for one turn
-// reaches an agent seat that can do it.
+// CreateTaskTool files a task: a person's own, or a question a colleague owes an
+// answer to, which is how a chat is handed over where the company runs no chat
+// of its own ([HandOverTool]).
 const CreateTaskTool = "create_task"
+
+// HandOverTool hands the chat over to whoever's work it is: a direct message
+// from the person to one agent or colleague, and the way to that conversation,
+// where the two of them go on.
+const HandOverTool = "hand_over_chat"
 
 // DeriveTier is a write's risk from the authority table and the act tool's own
 // hint: R3 (consequential) for a verb only a person takes, a verb that asks a

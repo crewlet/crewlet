@@ -144,7 +144,7 @@ export const ACT_ERRORS = {
   notes_full:
     "The turn already holds as many notes as it can before it reads them. Send this again once it has read them, at its next step.",
   notes_spent:
-    "The turn has taken as many notes as a turn takes, so sending this again changes nothing. Put the rest on the work item.",
+    "The turn or meet has taken as many messages from people as one takes, so sending this again changes nothing. Put the rest on the work item.",
   not_running: "It is not running any more.",
   company_held:
     "This company is on hold, so nothing new was started. It starts again once the hold is lifted.",

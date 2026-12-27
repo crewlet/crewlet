@@ -2,8 +2,10 @@ package configapi_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -21,7 +23,9 @@ type packages struct {
 }
 
 func (p *packages) Definition(_ context.Context, _ string, m config.Module) (*module.Definition, error) {
-	return &module.Definition{Version: m.Version, Tools: []module.Tool{{Name: "find"}}}, p.unread
+	return &module.Definition{Name: "tracker", Title: "Tracker", Version: m.Version, Tools: []module.Tool{{Name: "find"}},
+		Company: module.Party{Settings: []module.Setting{
+			{Name: "triage", Kind: module.SettingAgent, Label: "Who triages", Optional: true}}}}, p.unread
 }
 
 func (p *packages) Keep(_ context.Context, modules map[string]config.Module) error {
@@ -72,6 +76,32 @@ func TestAModuleIsReadAndKeptBeforeAChangeTakesEffect(t *testing.T) {
 	}
 	if p.kept != 1 {
 		t.Errorf("kept %d packages, want the one named", p.kept)
+	}
+}
+
+// AN ANSWER SAYS WHICH SETTINGS NAME A SEAT, a module's too, which only its
+// definition knows, and so does the refusal of a change that takes the seat one
+// names: that is when a client needs it.
+func TestAnAnswerSaysWhichSettingsNameASeat(t *testing.T) {
+	t.Parallel()
+	s := newSurfaceWith(t, func(o *configapi.Options) { o.Modules = &packages{} })
+	doc := func(triage string) string {
+		return strings.TrimSuffix(trackerDoc, "}") +
+			`,"integrations":{"tracker":{"settings":{"triage":"` + triage + `"}}},"roles":[{"name":"Ada"}]}`
+	}
+	for triage, code := range map[string]int{"ada": http.StatusOK, "bob": http.StatusBadRequest} {
+		res := s.do(t, http.MethodPut, "/config?dry_run=true", doc(triage), nil)
+		var answer struct {
+			Derived config.Derived `json:"derived"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &answer); err != nil || res.Code != code {
+			t.Fatalf("%s: %d %s (%v)", triage, res.Code, res.Body, err)
+		}
+		want := []config.SeatSetting{{Path: []string{"integrations", "tracker", "settings", "triage"},
+			Integration: "Tracker", Label: "Who triages", Optional: true}}
+		if got := answer.Derived.SeatSettings; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %+v, want %+v", triage, got, want)
+		}
 	}
 }
 

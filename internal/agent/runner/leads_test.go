@@ -600,7 +600,7 @@ func TestAnAnswerToldInsideATaskIsHandedOnTold(t *testing.T) {
 func heldAnswer() sandbox.Lead {
 	return sandbox.Lead{Kind: sandbox.LeadKindAnswer, Job: "job-1", Seq: 1, Round: 1,
 		Answer: &sandbox.LeadAnswer{Question: "May swe call vendor_post?", By: "founder",
-			Held: &sandbox.LeadHeld{Tool: "vendor_post", Server: "vendor", HeldID: "held-1",
+			Held: &sandbox.LeadHeld{Tool: "vendor_post", HeldID: "held-1",
 				Choice: sandbox.HeldOnce, Outcome: sandbox.LeadHeldMade,
 				Result: &sandbox.HeldKept{Result: "sealed", ID: "held-1"}}}}
 }
@@ -620,7 +620,7 @@ func TestAHeldLeadIsToldAgainWithWhatItsCallReturned(t *testing.T) {
 		}).Continue.Brief
 	section := leadsSection(brief)
 	for _, want := range []string{"### A call a person answered",
-		"A run of this work called `vendor_post` on the `vendor` MCP server", "founder allowed it this once.",
+		"A run of this work called `vendor_post`, which asks a person before each call.", "founder allowed it this once.",
 		"The call was made, and returned:", "posted to #eng"} {
 		if !strings.Contains(section, want) {
 			t.Errorf("the held call told again does not say %q:\n%s", want, section)

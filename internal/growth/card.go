@@ -10,15 +10,20 @@ import (
 // read live when the held call is opened (`GET /mcp-approvals/{id}`), so it
 // shows the target as it is now and says whether it moved since the ask.
 type Card struct {
-	// Act is the decision's kind: ad_spend, public_post or account_admin.
+	// Act is the decision's kind: spend, public_post or account_admin.
 	Act delegated.Kind `json:"act"`
-	// Product is the integration kind; Tool the tool the agent called.
+	// Product is the integration's name in the company's settings, App what a
+	// person calls it, and Tool the tool the agent called.
 	Product string `json:"product"`
+	App     string `json:"app"`
 	Tool    string `json:"tool"`
+	// Does is the whole call in one line, for a module's tool, whose acts may each do
+	// something else. A growth product has none: its acts are alike.
+	Does string `json:"does"`
 	// Account is the vendor account the act changes.
 	Account Account `json:"account"`
-	// Acts are the changes, one for spend and admin, 1 to 10 for public,
-	// allowed or denied whole.
+	// Acts are the changes, one for spend and admin, 1 to 10 for public and for a
+	// module's tool, allowed or denied whole.
 	Acts []CardAct `json:"acts"`
 	// Money is the spend guard's figures, nil for an act that spends nothing.
 	Money *CardMoney `json:"money"`
@@ -33,6 +38,20 @@ type Card struct {
 	Moved bool `json:"moved"`
 	// OtherOpenAsks counts other open asks that change the same target.
 	OtherOpenAsks int `json:"other_open_asks"`
+	// Sends are the exact requests Allow once sends, for a module's tool. A
+	// growth product has none: its acts say what it sends.
+	Sends []CardRequest `json:"sends"`
+}
+
+// CardRequest is one request as the vendor gets it, without what signs it.
+type CardRequest struct {
+	Method  string `json:"method"`
+	Address string `json:"address"`
+	// As names the way it is signed, and Own is that it goes out in the agent's own name.
+	As     string            `json:"as"`
+	Own    bool              `json:"own"`
+	Header map[string]string `json:"header"`
+	Body   string            `json:"body"`
 }
 
 // CardAct is one change of a held act, shown whole: a person sees exactly
@@ -40,14 +59,14 @@ type Card struct {
 type CardAct struct {
 	// Target names what the act changes, as its vendor names it.
 	Target string `json:"target"`
-	// Summary is the change in one line.
+	// Summary is the change in one line, empty where a module's Does says it.
 	Summary string `json:"summary"`
 	// Changes are the target's changed fields, before and after.
 	Changes []CardChange `json:"changes"`
 	// Danger marks an act that cannot be undone (a delete, a revoke), which
 	// the card asks to be confirmed.
 	Danger bool `json:"danger"`
-	// Text is what is published, in full, never cut; TextLimit is the
+	// Text is what somebody will read, in full, never cut; TextLimit is the
 	// vendor's limit in characters, 0 for none.
 	Text      string `json:"text,omitempty"`
 	TextLimit int    `json:"text_limit"`

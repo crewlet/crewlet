@@ -213,9 +213,10 @@ var (
 	growthToolPattern = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 	})
-	// growthConnectionPattern is internal/config's connection id.
+	// growthConnectionPattern is internal/config's connection id, or the name of
+	// a module's connection.
 	growthConnectionPattern = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+		return regexp.MustCompile(`^[a-z][a-z0-9_-]{0,39}$`)
 	})
 	// growthObjectPattern is a vendor's id for an account or an object:
 	// `act_1234`, `123-456-7890`, a UUID, `accounts/pub-1`.
@@ -378,7 +379,7 @@ func (n NewGrowth) Validate() error {
 	case held == (n.Call != ""):
 		return invalid("a growth record names its act once: the call made at once, or the held call")
 	case !growthProductPattern().MatchString(n.Product):
-		return invalid("product %q is not an integration kind", n.Product)
+		return invalid("product %q is not an integration's name", n.Product)
 	case !growthConnectionPattern().MatchString(n.Connection):
 		return invalid("connection %q is not a connection id", n.Connection)
 	case !growthToolPattern().MatchString(n.Tool):
@@ -655,7 +656,8 @@ func scanGrowth(row rowScanner) (GrowthRow, error) {
 
 // GrowthQuery narrows the page of recent agent changes. Every field is optional.
 type GrowthQuery struct {
-	// Product is one integration kind's; empty is every product's.
+	// Product is one integration's, by its name in the company's settings; empty is
+	// every one's.
 	Product string
 
 	Cursor string
@@ -677,7 +679,7 @@ func (r *Reader) GrowthChanges(ctx context.Context, q GrowthQuery,
 	fresh statelog.Freshness) (GrowthPage, error) {
 
 	if q.Product != "" && !growthProductPattern().MatchString(q.Product) {
-		return GrowthPage{}, invalid("product %q is not an integration kind", q.Product)
+		return GrowthPage{}, invalid("product %q is not an integration's name", q.Product)
 	}
 	before, limit, err := page(q.Cursor, q.Limit)
 	if err != nil {
@@ -741,7 +743,7 @@ type GrowthCount struct {
 func (r *Reader) GrowthChanged(ctx context.Context, q GrowthCount, fresh statelog.Freshness) (int, error) {
 	switch {
 	case !growthProductPattern().MatchString(q.Product):
-		return 0, invalid("product %q is not an integration kind", q.Product)
+		return 0, invalid("product %q is not an integration's name", q.Product)
 	case q.Since.IsZero():
 		return 0, invalid("a count of changes says since when")
 	}

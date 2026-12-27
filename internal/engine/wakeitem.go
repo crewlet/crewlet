@@ -272,7 +272,8 @@ var _ = [1]struct{}{}[maxWakeItemUnits-sandbox.MaxWakeItemUnits]
 
 // A MEET'S WHOLE BUDGET FITS ONE RUN'S RECORD, every message at its widest, which
 // this holds as it compiles: a message the record has no room for reaches its run no
-// other way.
+// other way. The budget is what its members start with: what people say comes on top
+// ([meet.Meet.Steer]), and one past the room is told to its writer as not delivered.
 var _ [sandbox.MaxMeetWakeBytes - meet.MessageBudget*sandbox.MaxWakeItemBytes]struct{}
 
 // wakeUnits is how long w is as the run's model is shown it, the longer of the

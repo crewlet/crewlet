@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
@@ -16,7 +17,7 @@ import (
 // shop is a connection to a made-up module whose form is form, and whose one step
 // at the vendor says said.
 func shop(said string, form ...setup.Requirement) plan.Input {
-	return plan.Input{ID: uuid.New(), Setup: plan.Setup{Kind: "shop", Requirements: form,
+	return plan.Input{Vendors: outside.BuiltIn(), ID: uuid.New(), Setup: plan.Setup{Kind: "shop", Requirements: form,
 		Module:  &plan.Module{Name: "shop", Title: "Acme Shop"},
 		Prepare: []setup.Step{{ID: "setup-1", Text: vendortext.Plain(said)}}}}
 }
