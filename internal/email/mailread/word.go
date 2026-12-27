@@ -237,6 +237,10 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		})
 	case "docPr", "cNvPr":
 		w.named(e, l)
+	case "extent": // of a box in a letter, which cuts off what has no room in it; 12,700 of its parts are a point
+		if min(e.number("cx", math.Inf(1)), e.number("cy", math.Inf(1))) <= tinyPoints*12_700 {
+			l.way = SignNoRoom
+		}
 	case "spPr", "grpSpPr":
 		w.shape(l)
 	case "w:sectPr", "w:tblGrid", "w:sdtPr", "style", "a:lstStyle", "a:endParaRPr": // they have no text
@@ -435,6 +439,10 @@ func (w *officeText) wordLook(of *officeTag, l *officeLook) {
 		case "w:w": // how wide its letters are, in hundredths
 			if e.number("val", 100) <= 10 {
 				l.size = new(0.0)
+			}
+		case "w:spacing", "w:trHeight": // lines and rows, which cut off what is higher where theirs is exact
+			if e.attr("lineRule")+e.attr("hRule") == "exact" && e.number("line", e.number("val", 240)) <= tinyPoints*20 {
+				l.way = SignNoRoom
 			}
 		case "w:ind", "w:framePr":
 			for _, side := range []string{"left", "start", "firstLine", "hanging", "x", "y"} {
