@@ -41,7 +41,8 @@ import {
   useGatheredAccessDraft,
 } from "./assistantDraft.ts";
 import {
-  expoIdentityAnswer,
+  DO_TOKENS_PAGE,
+  NEUTRAL_LANE,
   metaAdsIdentityAnswer,
   appleAdsAnswer,
   appStoreConnectAnswer,
@@ -53,10 +54,8 @@ import {
   confluenceAnswer,
   datadogAnswer,
   digitaloceanAnswer,
+  digitaloceanRetiredAnswer,
   digitaloceanWaitingAnswer,
-  expoAnswer,
-  expoRetiredAnswer,
-  expoWaitingAnswer,
   githubAnswer,
   gitlabAnswer,
   googleCloudAnswer,
@@ -156,12 +155,13 @@ vi.mock("~/lib/seatAccess/api.ts", async (actual) => {
             outcome: "works",
             summary: "Works. The token is sealed for this agent.",
             facts: [
-              { label: "Robot", value: "crewlet-acme-pm" },
-              { label: "Role", value: "Runner" },
-              { label: "Sealed as", value: "EXPO_TOKEN_PM" },
+              { label: "Account", value: "Alex" },
+              { label: "Team", value: "acme" },
+              { label: "Level", value: "Operate" },
+              { label: "Sealed as", value: "DIGITALOCEAN_TOKEN_PM" },
             ],
           },
-          access: { ...expoAnswer(), revision: "rev-8" },
+          access: { ...digitaloceanAnswer(), revision: "rev-8" },
         };
       }),
       identity: vi.fn(async (kind: string, handle: string, lane: string, body: unknown) => {
@@ -249,7 +249,7 @@ function draw(
         <AppAnnouncer />
         <AgentsAccess
           kind={answer.kind}
-          name={laneWords({ key: answer.options[0]!.lane }).name}
+          name={laneWords({ key: answer.options[0]!.lane }).name || answer.name}
           data={answer}
           reload={reload}
           onAnswer={onAnswer}
@@ -585,60 +585,33 @@ test("rotating a Cloudflare token says it is rolled, and the old value stops wor
   );
 });
 
-// AN EXPO SEAT IS A ROBOT USER: the details name it, the role it holds in
-// Expo's own word, the variable its token is sealed in and the CLI it drives.
-test("an Expo seat's details name its robot, its role and the CLI it uses", () => {
-  draw(expoAnswer());
-  details("QA", "Expo");
-  const facts = within(document.querySelector<HTMLElement>('dl[aria-label="QA on Expo"]')!);
-  expect(facts.getByText("crewlet-acme-qa")).toBeTruthy();
-  expect(facts.getByText("Role at Expo")).toBeTruthy();
-  expect(facts.getByText("Developer")).toBeTruthy();
-  expect(facts.getByText("EXPO_TOKEN_QA")).toBeTruthy();
-  expect(facts.getByText("Live, EAS CLI in its box, as EXPO_TOKEN")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Rotate credential" })).toBeTruthy();
-  expect(screen.queryByText("No Expo tool for its agents")).toBeNull();
-});
-
-// AN EXPO SEAT'S TOOL IS ITS BOX, which Crewlet fills: a seat the engine still
-// reports without a tool is told about a tool server alone, never a line to add.
-test("an Expo agent with no tool is never told to add a sandbox env line", () => {
-  draw(expoAnswer({ tool: "no_server" }));
-  expect(screen.getByText("No Expo tool for its agents")).toBeTruthy();
-  const advice = screen.getByText(/QA has an account at Expo and nothing to use it with/);
+// WHAT CREWLET PUTS IN THE BOX IS ITS OWN TO SET: a seat with no tool on a lane
+// that names no server is told about a tool server alone, never a line to add.
+test("an agent with no tool is never told to add a sandbox env line", () => {
+  draw(neutralAnswer({ tool: "no_server" }));
+  expect(screen.getByText("No neutral tool for its agents")).toBeTruthy();
+  const advice = screen.getByText(/SRE has an account at neutral and nothing to use it with/);
+  expect(advice.textContent).toContain("declares no tool server for it. Add one");
   expect(advice.textContent).not.toMatch(/sandbox/);
-  expect(advice.textContent).not.toContain("EXPO_TOKEN");
+  expect(advice.textContent).not.toContain("VENDOR_TOKEN");
 });
 
-// AN EXPO ROBOT IS DELETED BY A PERSON: Crewlet drops the agent's token at
-// once, and the review says the robot is the person's to delete at Expo.
-test("turning an Expo seat off says the token goes at once and the robot is yours to delete", async () => {
-  draw(expoAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Expo" }));
-  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  expect(
-    await screen.findByText(
-      /Crewlet deletes the agent's sealed token at once.*you delete its robot at Expo/,
-    ),
-  ).toBeTruthy();
-});
-
-// AN EXPO ROTATE IS A PASTE: the sheet opens at "Paste it here" for the robot
-// the seat has, and the engine takes the paste as the rotate, so the rotate
-// seat action is never called. Mutation: route rotate to the dialog again.
-test("rotating an Expo token opens the sheet at the paste and never calls the rotate action", async () => {
-  draw(expoAnswer());
-  details("QA", "Expo");
+// A DIGITALOCEAN ROTATE IS A PASTE: the sheet opens at "Paste it here", and the
+// engine takes the paste as the rotate, so the rotate seat action is never
+// called. Mutation: route rotate to the dialog again.
+test("rotating a DigitalOcean token opens the sheet at the paste and never calls the rotate action", async () => {
+  draw(digitaloceanAnswer());
+  details("SRE", "DigitalOcean");
   fireEvent.click(screen.getByRole("button", { name: "Rotate credential" }));
   expect(screen.queryByRole("alertdialog")).toBeNull();
-  const sheet = screen.getByRole("dialog", { name: "New token for QA" });
+  const sheet = screen.getByRole("dialog", { name: "New token for SRE" });
   fireEvent.change(within(sheet).getByLabelText("Token"), {
-    target: { value: "robot-token-for-tests" },
+    target: { value: "token-for-tests" },
   });
   fireEvent.click(within(sheet).getByRole("button", { name: "Check and save" }));
   await waitFor(() =>
     expect(calls.credential).toEqual([
-      { kind: "expo", handle: "qa", lane: "expo", value: "robot-token-for-tests" },
+      { kind: "digitalocean", handle: "sre", lane: "digitalocean", value: "token-for-tests" },
     ]),
   );
   expect(calls.act).toEqual([]);
@@ -1201,10 +1174,6 @@ test("the agents are the product's data grid, sortable by agent and status", () 
   expect(screen.getByRole("button", { name: "Show SRE's Datadog details" })).toBeTruthy();
 });
 
-// AN EXPO AGENT WAITS ON A PERSON FOR ITS ROBOT: the row says Needs you, and
-// its one control opens the Set up sheet, which holds Expo's page and the
-// paste, so the row offers no "Done, check again" a paste would make pointless.
-// Mutation: drop the lane's handoff words and the row falls back to Open Expo.
 // A DIGITALOCEAN TOKEN ACTS AS THE PERSON WHO MADE IT: the details say whose
 // it is and never the engine's fingerprint of it, and its tool is either the
 // MCP server or doctl in the box. Mutation: draw `account_id` as the account.
@@ -1237,8 +1206,8 @@ test("a DigitalOcean agent with no tool is offered the MCP server", () => {
 });
 
 // CREWLET REVOKES A DIGITALOCEAN TOKEN ITSELF, so turning an agent off asks
-// the person for nothing. Mutation: Expo's words here and the review says to
-// delete something at the vendor.
+// the person for nothing. Mutation: say in the lane's words that the token is
+// theirs to delete.
 test("turning a DigitalOcean seat off says Crewlet revokes its token at once", async () => {
   draw(digitaloceanAnswer());
   fireEvent.click(screen.getByRole("switch", { name: "SRE on DigitalOcean" }));
@@ -1250,193 +1219,151 @@ test("turning a DigitalOcean seat off says Crewlet revokes its token at once", a
   ).toBeTruthy();
 });
 
+// A DIGITALOCEAN AGENT WAITS ON A PERSON FOR ITS TOKEN: the row says Needs you,
+// and its one control opens the Set up sheet, which holds DigitalOcean's page
+// and the paste, so the row offers no "Done, check again" a paste would make
+// pointless. Mutation: drop the lane's handoff words and the row falls back to
+// Open DigitalOcean.
 test("a DigitalOcean agent waiting on its token reads Needs you, with Set up opening the sheet", () => {
   draw(digitaloceanWaitingAnswer());
   expect(screen.getByText("Needs you")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Set up" }));
-  expect(screen.getByRole("dialog", { name: "Set up PM on DigitalOcean" })).toBeTruthy();
-});
-
-test("an Expo agent waiting on its robot reads Needs you, with Set up opening the sheet", () => {
-  draw(expoWaitingAnswer());
-  expect(screen.getByText("Needs you")).toBeTruthy();
   expect(screen.getByText("Waiting on a person")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Done, check again" })).toBeNull();
-  expect(screen.queryByRole("link", { name: /Open Expo/ })).toBeNull();
+  expect(screen.queryByRole("link", { name: /Open DigitalOcean/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Set up" }));
-  expect(screen.getByRole("dialog", { name: "Set up PM on Expo" })).toBeTruthy();
+  expect(screen.getByRole("dialog", { name: "Set up PM on DigitalOcean" })).toBeTruthy();
 });
 
 // THE PASTE GOES TO THE ENGINE FOR THAT SEAT, and the tab draws the answer it
 // returns, which is the seat in sync. Mutation: adopt nothing and the row
 // still reads Needs you behind the sheet.
 test("a pasted token is checked for its seat and the tab draws the engine's answer", async () => {
-  const { onAnswer } = draw(expoWaitingAnswer("mint"));
+  const { onAnswer } = draw(digitaloceanWaitingAnswer("mint"));
   fireEvent.click(screen.getByRole("button", { name: "Paste a new token" }));
   const sheet = screen.getByRole("dialog", { name: "New token for PM" });
   fireEvent.click(within(sheet).getByRole("button", { name: "Continue" }));
   fireEvent.change(within(sheet).getByLabelText("Token"), {
-    target: { value: "robot-token-for-tests" },
+    target: { value: "token-for-tests" },
   });
   fireEvent.click(within(sheet).getByRole("button", { name: "Check and save" }));
   await waitFor(() =>
     expect(calls.credential).toEqual([
-      { kind: "expo", handle: "pm", lane: "expo", value: "robot-token-for-tests" },
+      { kind: "digitalocean", handle: "pm", lane: "digitalocean", value: "token-for-tests" },
     ]),
   );
   await waitFor(() => expect(onAnswer).toHaveBeenCalled());
   const adopted = onAnswer.mock.calls[0]![0] as AccessAnswer;
   expect(adopted.revision).toBe("rev-8");
-  expect(adopted.kind).toBe("expo");
+  expect(adopted.kind).toBe("digitalocean");
   expect(within(sheet).getByText("Works. The token is sealed for this agent.")).toBeTruthy();
-  expect(within(sheet).getByText("crewlet-acme-pm")).toBeTruthy();
+  expect(within(sheet).getByText("DIGITALOCEAN_TOKEN_PM")).toBeTruthy();
 });
 
-test("a role changed at Expo is fixed from the row's Fix the role", () => {
-  draw(expoWaitingAnswer("rerole"));
-  fireEvent.click(screen.getByRole("button", { name: "Fix the role" }));
-  expect(screen.getByRole("dialog", { name: "PM's role on Expo" })).toBeTruthy();
-});
-
-// DELETING THE ROBOT AT EXPO IS THE PERSON'S, and nothing is pasted for it:
-// the row names the step, links to Expo and checks again when it is done.
-test("an Expo robot to delete at Expo is a plain wait with Open Expo, not the sheet", () => {
-  const answer = expoWaitingAnswer("mint");
-  const pm = answer.seats[0]!.lanes.expo!;
+// A TOKEN DIGITALOCEAN REFUSED TO REVOKE IS THE PERSON'S TO DELETE, and nothing
+// is pasted for it: the row of an agent that is off names the step, links to
+// DigitalOcean and checks again when it is done.
+test("a token to delete at DigitalOcean is a plain wait with Open DigitalOcean, not the sheet", () => {
+  const answer = digitaloceanWaitingAnswer("mint");
+  const pm = answer.seats[0]!.lanes.digitalocean!;
+  pm.desired = { enabled: false };
   pm.sync!.error = {
     ...pm.sync!.error!,
-    step: "remove",
-    said: "Delete robot crewlet-acme-pm at Expo",
+    step: "revoke",
+    said: "Delete crewlet-acme-pm-… in the control panel",
+    action_url: DO_TOKENS_PAGE,
   };
   draw(answer);
-  expect(screen.getByText("Delete robot crewlet-acme-pm at Expo.")).toBeTruthy();
-  expect(screen.getByRole("link", { name: /Open Expo/ })).toBeTruthy();
+  expect(screen.getByText("Delete crewlet-acme-pm-… in the control panel.")).toBeTruthy();
+  expect(screen.getByRole("link", { name: /Open DigitalOcean/ }).getAttribute("href")).toBe(
+    DO_TOKENS_PAGE,
+  );
   expect(screen.getByRole("button", { name: "Done, check again" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Set up|Paste/ })).toBeNull();
 });
 
-// EXPO'S TURN-ON IS MOSTLY A PERSON'S, and the review says so step by step:
-// two steps tagged You, Crewlet's check last with no tag, and the footer
+// DIGITALOCEAN'S TURN-ON IS MOSTLY A PERSON'S, and the review says so step by
+// step: two steps tagged You, Crewlet's check last with no tag, and the footer
 // saying what the tag means. Mutation: drop the tag and the steps read as Crewlet's.
-test("turning an Expo agent on reviews the robot and the token as a person's steps", async () => {
+test("turning a DigitalOcean agent on reviews making and pasting its token as a person's steps", async () => {
   calls.plans = [
     {
       handle: "pm",
-      lane: "expo",
+      lane: "digitalocean",
       steps: [
         {
           op: "create",
           verb: "create",
           by: "you",
-          text: "Add a robot named `crewlet-acme-pm` with the Viewer role at Expo",
-          action_url: "https://expo.dev/accounts/acme/settings/access-tokens",
+          text: "In the team menu, switch to acme. Then create a personal access token named `crewlet-acme-pm-read` with Custom Scopes for the Read level",
+          action_url: DO_TOKENS_PAGE,
         },
-        {
-          op: "create",
-          verb: "mint",
-          by: "you",
-          text: "Create an access token for it, then paste it here",
-        },
+        { op: "create", verb: "mint", by: "you", text: "Paste the token here" },
         {
           op: "create",
           verb: "mint",
           by: "crewlet",
-          text: "Check the token and seal it as EXPO_TOKEN_PM",
+          text: "Check the token and seal it as `DIGITALOCEAN_TOKEN_PM`",
         },
       ],
     },
   ];
-  draw(expoAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "PM on Expo" }));
+  draw(digitaloceanAnswer());
+  fireEvent.click(screen.getByRole("switch", { name: "PM on DigitalOcean" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  const dialog = await screen.findByRole("dialog", { name: "Review changes to Expo" });
+  const dialog = await screen.findByRole("dialog", { name: "Review changes to DigitalOcean" });
   const steps = await within(dialog).findAllByRole("listitem");
   const words = (li: HTMLElement) => li.querySelector(".agent-access-step")?.textContent;
   expect(steps.map(words)).toEqual([
-    "Add a robot named crewlet-acme-pm with the Viewer role at Expo" + "You",
-    "Create an access token for it, then paste it here" + "You",
-    "Check the token and seal it as EXPO_TOKEN_PM",
+    "In the team menu, switch to acme. Then create a personal access token named crewlet-acme-pm-read with Custom Scopes for the Read level" +
+      "You",
+    "Paste the token here" + "You",
+    "Check the token and seal it as DIGITALOCEAN_TOKEN_PM",
   ]);
   expect(within(steps[0]!).getByText("You").closest(".crewlet-tag")).toBeTruthy();
-  expect(within(steps[2]!).getByText("EXPO_TOKEN_PM").tagName).toBe("CODE");
-  expect(within(dialog).getByText("Steps marked You need somebody at Expo.")).toBeTruthy();
+  expect(within(steps[2]!).getByText("DIGITALOCEAN_TOKEN_PM").tagName).toBe("CODE");
+  expect(within(dialog).getByText("Steps marked You need somebody at DigitalOcean.")).toBeTruthy();
 });
 
-// AN OLD TOKEN THAT STILL WORKS IS ONE LINE ON THE ROW: what Expo shows for
-// it and when it was made, Open Expo, and a check that reads it again; the
-// wait that repeats it every pass is not said a second time. Mutation: drop
-// the branch and the row falls back to the wait's sentence alone.
-test("an Expo robot's old token still at Expo reads as one line with its label and date", () => {
-  draw(expoRetiredAnswer());
-  const under = screen
-    .getByText("An old token still works at Expo")
-    .closest(".agent-access-under")!;
-  const line = within(under as HTMLElement).getByText("9f3c1a…");
+// AN OLD TOKEN THAT STILL WORKS IS ONE LINE ON THE ROW: what the vendor shows
+// for it, Open DigitalOcean, and a check that reads it again; the wait that
+// repeats it every pass is not said a second time. Mutation: drop the branch
+// and the row falls back to the wait's sentence alone.
+test("a token DigitalOcean refused to revoke reads as one line with its label", () => {
+  draw(digitaloceanRetiredAnswer());
+  const under = within(
+    screen
+      .getByText("An old token still works at DigitalOcean")
+      .closest<HTMLElement>(".agent-access-under")!,
+  );
+  const line = under.getByText("crewlet-acme-sre-…");
   expect(line.tagName).toBe("CODE");
-  expect(line.parentElement!.textContent).toMatch(/^9f3c1a…, created /);
+  expect(line.parentElement!.textContent).toBe("crewlet-acme-sre-…");
   expect(
-    within(under as HTMLElement).getByText(/Delete it at Expo\. Crewlet notices once it is gone\./),
+    under.getByText("Delete it at DigitalOcean. Crewlet notices once it is gone."),
   ).toBeTruthy();
-  expect(
-    within(under as HTMLElement)
-      .getByRole("link", { name: /Open Expo/ })
-      .getAttribute("href"),
-  ).toBe("https://expo.dev/accounts/acme/settings/access-tokens");
-  expect(
-    within(under as HTMLElement).getByRole("button", { name: "Done, check again" }),
-  ).toBeTruthy();
-  expect(screen.queryByText(/Delete robot crewlet-acme-qa's other tokens/)).toBeNull();
+  expect(under.getByRole("link", { name: /Open DigitalOcean/ }).getAttribute("href")).toBe(
+    DO_TOKENS_PAGE,
+  );
+  expect(under.getByRole("button", { name: "Done, check again" })).toBeTruthy();
+  expect(screen.queryByText(/DigitalOcean refused to revoke/)).toBeNull();
 });
 
-test("several old tokens are counted, and a lane with no words of its own says credentials", () => {
-  draw(expoRetiredAnswer(["9f3c1a…", "41be07…"]));
-  expect(screen.getByText("2 old tokens still work at Expo")).toBeTruthy();
-  expect(screen.getByText(/Delete them at Expo\./)).toBeTruthy();
+test("several old credentials are counted, each with its date, on a lane with no words of its own", () => {
+  const neutral = neutralAnswer();
+  neutral.seats[1]!.lanes[NEUTRAL_LANE.key]!.observed.retired = [
+    { label: "9f3c1a…", since: "2026-11-01T09:30:00Z" },
+    { label: "41be07…", since: "2026-11-02T09:30:00Z" },
+  ];
+  draw(neutral);
+  expect(screen.getByText("2 old credentials still work at neutral")).toBeTruthy();
+  expect(screen.getByText("9f3c1a…").parentElement!.textContent).toMatch(/^9f3c1a…, created /);
+  expect(screen.getByText(/Delete them at neutral\./)).toBeTruthy();
   cleanup();
   const datadog = datadogAnswer();
   datadog.seats[2]!.lanes.datadog!.observed.retired = [{ label: "app-key-old" }];
   draw(datadog);
   expect(screen.getByText("An old credential still works at Datadog")).toBeTruthy();
   expect(screen.getByText("app-key-old").parentElement!.textContent).toBe("app-key-old");
-});
-
-// KEEPING THE ROBOT IS THE PERSON'S CHOICE on the wait to delete it at Expo,
-// recorded by the engine. Mutation: drop the release words and it is gone.
-test("a robot to delete at Expo can be kept there instead", async () => {
-  const answer = expoWaitingAnswer("mint");
-  const pm = answer.seats[0]!.lanes.expo!;
-  pm.sync!.error = {
-    ...pm.sync!.error!,
-    step: "remove",
-    said: "Delete robot crewlet-acme-pm at Expo",
-  };
-  draw(answer);
-  fireEvent.click(screen.getByRole("button", { name: "Keep the robot at Expo" }));
-  await waitFor(() =>
-    expect(calls.act).toEqual([{ kind: "expo", handle: "pm", lane: "expo", action: "release" }]),
-  );
-});
-
-test("keeping the robot is offered only on the wait to delete it", () => {
-  draw(expoWaitingAnswer("mint"));
-  expect(screen.queryByRole("button", { name: "Keep the robot at Expo" })).toBeNull();
-});
-
-// KEEPING THE ACCOUNT IS THE LANE'S TO ALLOW: a lane that says it is not
-// releasable offers no way to keep it, whatever its words. Mutation: drop the
-// lane's flag from the rule and the button comes back.
-test("a lane that does not allow keeping the account offers no button to keep it", () => {
-  const answer = expoWaitingAnswer("mint");
-  answer.options = answer.options.map((o) => ({ ...o, releasable: false }));
-  const pm = answer.seats[0]!.lanes.expo!;
-  pm.sync!.error = {
-    ...pm.sync!.error!,
-    step: "remove",
-    said: "Delete robot crewlet-acme-pm at Expo",
-  };
-  draw(answer);
-  expect(screen.getByText("Delete robot crewlet-acme-pm at Expo.")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /^Keep the/ })).toBeNull();
 });
 
 // A SCOPE READS AS ITS CHOICE, NEVER A FIELD: a chip with no remove, or the
@@ -1882,24 +1809,26 @@ test("a refusal naming no control stays in the review", async () => {
 // WHAT ELSE CREWLET PUTS IN AN AGENT'S BOX is named in its details, beside the
 // credentials its tool reads, and only where it puts something there.
 test("an agent's details name the settings Crewlet puts in its box, and only those", () => {
-  const data = expoAnswer();
-  const qa = data.seats.find((s) => s.handle === "qa")!.lanes.expo!;
-  qa.box = {
+  const data = digitaloceanAnswer();
+  const sre = data.seats.find((s) => s.handle === "sre")!.lanes.digitalocean!;
+  sre.box = {
     env: [
-      ...qa.box!.env,
-      { name: "EXPO_PUBLIC_ACCOUNT", value: "acme" },
-      { name: "EAS_NO_VCS", value: "1" },
+      ...sre.box!.env,
+      { name: "DIGITALOCEAN_CONTEXT", value: "acme" },
+      { name: "DIGITALOCEAN_OUTPUT", value: "json" },
     ],
   };
   draw(data);
-  details("QA", "Expo");
-  const facts = within(document.querySelector<HTMLElement>('dl[aria-label="QA on Expo"]')!);
+  details("SRE", "DigitalOcean");
+  const facts = within(
+    document.querySelector<HTMLElement>('dl[aria-label="SRE on DigitalOcean"]')!,
+  );
   expect(facts.getByText("Set by Crewlet")).toBeTruthy();
-  expect(facts.getByText("EXPO_PUBLIC_ACCOUNT and EAS_NO_VCS")).toBeTruthy();
-  expect(facts.getByText("Live, EAS CLI in its box, as EXPO_TOKEN")).toBeTruthy();
+  expect(facts.getByText("DIGITALOCEAN_CONTEXT and DIGITALOCEAN_OUTPUT")).toBeTruthy();
+  expect(facts.getByText(/^Live, .*, as DIGITALOCEAN_ACCESS_TOKEN$/)).toBeTruthy();
   cleanup();
-  draw(expoAnswer());
-  details("QA", "Expo");
+  draw(digitaloceanAnswer());
+  details("SRE", "DigitalOcean");
   expect(screen.queryByText("Set by Crewlet")).toBeNull();
 });
 
@@ -2631,32 +2560,6 @@ test("use the company's for now gives the refused identity up", async () => {
   await waitFor(() => expect(calls.useCompany).toHaveLength(1));
   expect(calls.useCompany[0]).toEqual({ kind: "meta_ads", handle: "growth", lane: "meta_ads" });
   expect(onAnswer).toHaveBeenCalledWith(expect.objectContaining({ revision: "rev-8" }));
-});
-
-// EXPO'S ROBOT IS SET UP ON THE SAME PATTERN: its identity heads PM's box with
-// the one Set up identity, the old wait's Set up button is gone, and the
-// token goes to the seat's credential route. Mutation: keep the handoff button
-// beside the box, or post the token to the identity route, and a case fails.
-test("Expo's robot is set up through the identity box and sheet, its token sealed as the seat's", async () => {
-  draw(expoIdentityAnswer());
-  expect(screen.queryByRole("button", { name: "Set up" })).toBeNull();
-  details("PM", "Expo");
-  fireEvent.click(screen.getByRole("button", { name: "Set up identity: PM" }));
-  const sheet = await screen.findByRole("dialog");
-  expect(within(sheet).getAllByText("crewlet-pm").length).toBeGreaterThan(0);
-  fireEvent.click(within(sheet).getByRole("button", { name: /Next|Back here|I have/ }));
-  fireEvent.change(within(sheet).getByLabelText(/Robot token/), {
-    target: { value: "fake-robot-token" },
-  });
-  fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
-  await waitFor(() => expect(calls.credential).toHaveLength(1));
-  expect(calls.credential[0]).toEqual({
-    kind: "expo",
-    handle: "pm",
-    lane: "expo",
-    value: "fake-robot-token",
-  });
-  expect(calls.identity).toHaveLength(0);
 });
 
 // META'S SYSTEM USER IS MADE WITH ONE BUTTON: the sheet leads with Make it for

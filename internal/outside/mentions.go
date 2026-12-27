@@ -14,7 +14,6 @@ var consoleNames = map[string][]string{
 	"gitlab":            {"GitLab"},
 	"datadog":           {"Datadog"},
 	"cloudflare":        {"Cloudflare"},
-	"expo":              {"Expo"},
 	"digitalocean":      {"DigitalOcean"},
 	"scaleway":          {"Scaleway"},
 	"aws":               {"AWS", "CloudFormation"},

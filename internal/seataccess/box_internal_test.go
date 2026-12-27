@@ -15,25 +15,25 @@ import (
 // twoKeys is a box-CLI lane that reads two sealed values, as a cloud CLI reads
 // an access key and a secret key.
 var twoKeys = Catalog{
-	Kind:        integration.KindExpo,
+	Kind:        integration.KindDigitalOcean,
 	Credentials: []string{"SECRET_KEY", "ACCESS_KEY"},
-	Lanes: []LaneSpec{{Lane: LaneExpo, BoxEnv: []BoxVar{
+	Lanes: []LaneSpec{{Lane: LaneDigitalOcean, BoxEnv: []BoxVar{
 		{Field: "SECRET_KEY", Env: "CLI_SECRET_KEY"}, {Field: "ACCESS_KEY", Env: "CLI_ACCESS_KEY"},
 	}}},
 }
 
-// expoCompany is a company that provisions Expo, so the engine seals its
+// provisionedCompany is a company that provisions DigitalOcean, so the engine seals its
 // agents' credentials there, with QA on or off at it as enabled says; external
 // is the same company handing its agents' credentials in instead.
-func expoCompany(enabled *bool, external bool) *config.Company {
+func provisionedCompany(enabled *bool, external bool) *config.Company {
 	c := &config.Company{
-		Integrations: config.Integrations{Expo: &config.Expo{Enabled: true,
-			Provisioning: &config.ExpoProvisioning{AccountName: "acme"}}},
+		Integrations: config.Integrations{DigitalOcean: &config.DigitalOcean{Enabled: true,
+			Provisioning: &config.DigitalOceanProvisioning{Team: "acme"}}},
 		Roles: []config.Role{{Name: "QA", Handle: "qa",
-			Integrations: config.RoleIntegrations{Expo: &config.RoleExpo{Enabled: enabled, Level: "viewer"}}}},
+			Integrations: config.RoleIntegrations{DigitalOcean: &config.RoleDigitalOcean{Enabled: enabled, Level: "read"}}}},
 	}
 	if external {
-		c.Integrations.Expo.Provisioning = nil
+		c.Integrations.DigitalOcean.Provisioning = nil
 	}
 	return c
 }
@@ -46,24 +46,24 @@ func expoCompany(enabled *bool, external bool) *config.Company {
 func TestAnOnSeatsBoxHoldsEveryCredentialItsToolReads(t *testing.T) {
 	t.Parallel()
 	on, off := true, false
-	c := expoCompany(&on, false)
-	got := laneCredentials(c, twoKeys, &c.Roles[0], LaneExpo)
-	want := map[string]BoxValue{"CLI_SECRET_KEY": BoxRef("${EXPO_SECRET_KEY_QA}"), "CLI_ACCESS_KEY": BoxRef("${EXPO_ACCESS_KEY_QA}")}
+	c := provisionedCompany(&on, false)
+	got := laneCredentials(c, twoKeys, &c.Roles[0], LaneDigitalOcean)
+	want := map[string]BoxValue{"CLI_SECRET_KEY": BoxRef("${DIGITALOCEAN_SECRET_KEY_QA}"), "CLI_ACCESS_KEY": BoxRef("${DIGITALOCEAN_ACCESS_KEY_QA}")}
 	if !maps.Equal(got, want) {
 		t.Fatalf("credentials = %v, want %v", got, want)
 	}
 	for name, c := range map[string]*config.Company{
-		"off":      expoCompany(&off, false),
-		"external": expoCompany(&on, true),
+		"off":      provisionedCompany(&off, false),
+		"external": provisionedCompany(&on, true),
 	} {
-		if got := laneCredentials(c, twoKeys, &c.Roles[0], LaneExpo); got != nil {
+		if got := laneCredentials(c, twoKeys, &c.Roles[0], LaneDigitalOcean); got != nil {
 			t.Errorf("%s: credentials = %v, want none", name, got)
 		}
 	}
 	if got := laneCredentials(c, twoKeys, &c.Roles[0], LaneDatadog); got != nil {
 		t.Errorf("a lane the catalog does not list has credentials %v", got)
 	}
-	if got := laneCredentials(c, twoKeys, nil, LaneExpo); got != nil {
+	if got := laneCredentials(c, twoKeys, nil, LaneDigitalOcean); got != nil {
 		t.Errorf("no seat has credentials %v", got)
 	}
 }
@@ -94,26 +94,26 @@ func TestBoxDefaultsReachOnlyASeatWithItsLaneOn(t *testing.T) {
 	t.Parallel()
 	on, off := true, false
 	cli := defaulter{cat: twoKeys, vars: map[string]BoxValue{"CLI_ZONE": BoxRef("fr-par-1"), "CLI_ORG": BoxRef("${ORG_ID}")},
-		creds: map[string]BoxValue{"GIT_TOKEN": BoxRef("${EXPO_GIT_TOKEN_QA}")}}
+		creds: map[string]BoxValue{"GIT_TOKEN": BoxRef("${DIGITALOCEAN_GIT_TOKEN_QA}")}}
 	server := defaulter{cat: Catalog{Kind: integration.KindDatadog, Credentials: []string{"APP_KEY"},
 		Lanes: []LaneSpec{{Lane: LaneDatadog}}}, vars: map[string]BoxValue{"NEVER": BoxRef("x")}}
 	vendors := []Vendor{cli, server}
 
-	got := boxDefaults(expoCompany(&on, false), "qa", vendors)
+	got := boxDefaults(provisionedCompany(&on, false), "qa", vendors)
 	want := []BoxDefault{
-		{Kind: integration.KindExpo, Env: "CLI_ACCESS_KEY", Value: BoxRef("${EXPO_ACCESS_KEY_QA}"), Credential: true},
-		{Kind: integration.KindExpo, Env: "CLI_SECRET_KEY", Value: BoxRef("${EXPO_SECRET_KEY_QA}"), Credential: true},
-		{Kind: integration.KindExpo, Env: "GIT_TOKEN", Value: BoxRef("${EXPO_GIT_TOKEN_QA}"), Credential: true},
-		{Kind: integration.KindExpo, Env: "CLI_ORG", Value: BoxRef("${ORG_ID}")},
-		{Kind: integration.KindExpo, Env: "CLI_ZONE", Value: BoxRef("fr-par-1")},
+		{Kind: integration.KindDigitalOcean, Env: "CLI_ACCESS_KEY", Value: BoxRef("${DIGITALOCEAN_ACCESS_KEY_QA}"), Credential: true},
+		{Kind: integration.KindDigitalOcean, Env: "CLI_SECRET_KEY", Value: BoxRef("${DIGITALOCEAN_SECRET_KEY_QA}"), Credential: true},
+		{Kind: integration.KindDigitalOcean, Env: "GIT_TOKEN", Value: BoxRef("${DIGITALOCEAN_GIT_TOKEN_QA}"), Credential: true},
+		{Kind: integration.KindDigitalOcean, Env: "CLI_ORG", Value: BoxRef("${ORG_ID}")},
+		{Kind: integration.KindDigitalOcean, Env: "CLI_ZONE", Value: BoxRef("fr-par-1")},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("defaults = %v, want %v", got, want)
 	}
-	if got := boxDefaults(expoCompany(&off, false), "qa", vendors); got != nil {
+	if got := boxDefaults(provisionedCompany(&off, false), "qa", vendors); got != nil {
 		t.Errorf("a seat with the lane off got %v", got)
 	}
-	if got := boxDefaults(expoCompany(&on, false), "sre", vendors); got != nil {
+	if got := boxDefaults(provisionedCompany(&on, false), "sre", vendors); got != nil {
 		t.Errorf("a seat the company does not have got %v", got)
 	}
 	if got := boxDefaults(nil, "qa", vendors); got != nil {
@@ -130,21 +130,21 @@ func TestABoxListsItsToolsCredentialsThenTheRestWhileOn(t *testing.T) {
 	t.Parallel()
 	on, off := true, false
 	cli := defaulter{cat: twoKeys, vars: map[string]BoxValue{"CLI_ZONE": BoxRef("fr-par-1"), "CLI_ORG": BoxRef("${ORG_ID}")},
-		creds: map[string]BoxValue{"GIT_TOKEN": BoxRef("${EXPO_GIT_TOKEN_QA}")}}
-	c := expoCompany(&on, false)
-	got := boxOf(vendorDefaults(c, &c.Roles[0], cli), laneCredentials(c, cli.cat, &c.Roles[0], LaneExpo))
+		creds: map[string]BoxValue{"GIT_TOKEN": BoxRef("${DIGITALOCEAN_GIT_TOKEN_QA}")}}
+	c := provisionedCompany(&on, false)
+	got := boxOf(vendorDefaults(c, &c.Roles[0], cli), laneCredentials(c, cli.cat, &c.Roles[0], LaneDigitalOcean))
 	want := []BoxLine{
-		{Name: "CLI_ACCESS_KEY", Value: "${EXPO_ACCESS_KEY_QA}", Tool: true},
-		{Name: "CLI_SECRET_KEY", Value: "${EXPO_SECRET_KEY_QA}", Tool: true},
+		{Name: "CLI_ACCESS_KEY", Value: "${DIGITALOCEAN_ACCESS_KEY_QA}", Tool: true},
+		{Name: "CLI_SECRET_KEY", Value: "${DIGITALOCEAN_SECRET_KEY_QA}", Tool: true},
 		{Name: "CLI_ORG", Value: "${ORG_ID}"},
 		{Name: "CLI_ZONE", Value: "fr-par-1"},
-		{Name: "GIT_TOKEN", Value: "${EXPO_GIT_TOKEN_QA}"},
+		{Name: "GIT_TOKEN", Value: "${DIGITALOCEAN_GIT_TOKEN_QA}"},
 	}
 	if got == nil || !slices.Equal(got.Env, want) {
 		t.Fatalf("box = %+v, want %v", got, want)
 	}
-	offCompany := expoCompany(&off, false)
-	if got := boxOf(vendorDefaults(offCompany, &offCompany.Roles[0], cli), laneCredentials(offCompany, cli.cat, &offCompany.Roles[0], LaneExpo)); got != nil {
+	offCompany := provisionedCompany(&off, false)
+	if got := boxOf(vendorDefaults(offCompany, &offCompany.Roles[0], cli), laneCredentials(offCompany, cli.cat, &offCompany.Roles[0], LaneDigitalOcean)); got != nil {
 		t.Errorf("a seat with the lane off: box = %+v, want none", got)
 	}
 	server := defaulter{cat: Catalog{Kind: integration.KindDatadog, Credentials: []string{"APP_KEY"},

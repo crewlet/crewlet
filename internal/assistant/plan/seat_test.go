@@ -21,7 +21,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/digitalocean"
-	"github.com/crewlet/crewlet/internal/expo"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/googleads"
@@ -188,7 +187,6 @@ func guides() []plan.Input {
 		in("gitlab", gitlab.Guide(), gitlab.Requirements(nil, nothing)),
 		in("cloudflare", cloudflare.Guide(), cloudflare.Requirements(nil, nothing)),
 		in("digitalocean", digitalocean.Guide(), digitalocean.Requirements(nil, nothing)),
-		in("expo", expo.Guide(), expo.Requirements(nil, nothing)),
 		in("ssh", ssh.Guide(), ssh.Requirements(nil, nothing)),
 		in("github", github.Guide(), github.Requirements(nil, nothing)),
 		in("scaleway", scaleway.Guide(), scaleway.Requirements(nil, nothing)),

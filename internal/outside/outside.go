@@ -99,7 +99,7 @@ type Param struct {
 	Pair string
 	// Atlas, where set, reads the value from an atlas entry the engine holds:
 	// the entry's key is Atlas, the vendor's other values filled, then the
-	// value up to any `#` ("expo.dev/{account_name}/").
+	// value ("github.com/{org}/").
 	Atlas string
 	// AtlasKind is the kind of atlas entry the value is read from.
 	AtlasKind string
@@ -653,9 +653,9 @@ func merged(defaults, values Values) Values {
 // that takes a default (Datadog's site) is built.
 func Merged(defaults, values Values) Values { return merged(defaults, values) }
 
-// AtlasValue is the value of param that the atlas entry keyed key holds: the
-// key's segment after the param's prefix (the vendor's other values filled),
-// up to a `#`, as the entry spells it; false where key is under no such prefix.
+// AtlasValue is the value of param that the atlas entry keyed key holds: what
+// follows the param's prefix (the vendor's other values filled), as the entry
+// spells it; false where key is under no such prefix.
 func (v Vendor) AtlasValue(param string, values Values, key string) (string, bool) {
 	g := v.Params[param]
 	if g.Atlas == "" {
@@ -674,7 +674,7 @@ func (v Vendor) AtlasValue(param string, values Values, key string) (string, boo
 	if !ok || len(key) <= len(prefix) || !strings.EqualFold(key[:len(prefix)], prefix) {
 		return "", false
 	}
-	value, _, _ := strings.Cut(key[len(prefix):], "#")
+	value := key[len(prefix):]
 	if g.AtlasOwner {
 		owner := strings.TrimSuffix(key[:len(prefix)], "/")
 		value = owner[strings.LastIndex(owner, "/")+1:] + "/" + value

@@ -211,7 +211,6 @@ export type Tool =
   | "datadog"
   | "atlassian"
   | "cloudflare"
-  | "expo"
   | "digitalocean"
   | "scaleway"
   | "aws"
@@ -234,7 +233,6 @@ export const TOOL_NAMES: Readonly<Record<Tool, string>> = {
   datadog: "Datadog",
   atlassian: "Atlassian",
   cloudflare: "Cloudflare",
-  expo: "Expo",
   digitalocean: "DigitalOcean",
   scaleway: "Scaleway",
   aws: "AWS",
@@ -436,8 +434,8 @@ export function toolServersOf(seat: ConfigRole, home: DraftUnit | undefined): Se
 /**
  * The seat blocks each provisioning vendor keeps an account for, by their key
  * under `roles[].integrations` (`config.SeatAccessLanes`): GitLab's, Datadog's,
- * Expo's, AWS's and Google Cloud's own, and Atlassian's two products over its
- * one account. A seat is enrolled with a vendor by having one of them on. Its
+ * AWS's and Google Cloud's own, and Atlassian's two products over its one
+ * account. A seat is enrolled with a vendor by having one of them on. Its
  * `mcp_env` says nothing about it: the engine seals each account's credential
  * under a name of its own and refuses one written there for a managed
  * integration.
@@ -446,16 +444,15 @@ const VENDOR_LANES = {
   gitlab: ["gitlab"],
   datadog: ["datadog"],
   atlassian: ["jira", "confluence"],
-  expo: ["expo"],
   aws: ["aws"],
   google_cloud: ["google_cloud"],
 } as const;
 
 /**
  * What exists at the vendors for a seat, by name, never by value: its own
- * GitHub App and Slack app, the GitLab, Datadog, Atlassian and
- * Google Cloud accounts it is enrolled for, and its Expo robot. Each stays when
- * the seat is deleted or stops being an agent, until somebody decommissions it.
+ * GitHub App and Slack app, and the GitLab, Datadog, Atlassian, AWS and
+ * Google Cloud accounts it is enrolled for. Each stays when the seat is
+ * deleted or stops being an agent, until somebody decommissions it.
  *
  * NOTHING FOR A SEAT THIS DRAFT CREATED: it was never saved, so no engine
  * made anything for it anywhere. And an account is named only where the seat
@@ -466,10 +463,6 @@ const VENDOR_LANES = {
  *
  * NOTHING FOR CLOUDFLARE: a seat's token is all it has there, and the engine
  * deletes it once the seat is off or gone, so nothing is left to decommission.
- *
- * AN EXPO ROBOT STAYS until a person deletes it at Expo: Crewlet drops the
- * seat's token at once, but only a person can delete a robot there, or keep
- * it, so it is named wherever the seat is enrolled at a connected Expo.
  *
  * NOTHING FOR DIGITALOCEAN: a seat's token is all it has there, and Crewlet
  * revokes it itself once the seat is off or gone, so nothing is left to
@@ -510,7 +503,6 @@ export function vendorIdentities(state: BuilderState, seat: DraftSeat): string[]
     out.push("its Datadog service account");
   }
   if (isConnected(company, "atlassian") && enrolled("atlassian")) out.push("its Atlassian account");
-  if (isConnected(company, "expo") && enrolled("expo")) out.push("its Expo robot");
   if (isConnected(company, "aws") && enrolled("aws")) out.push("its AWS IAM role");
   if (isConnected(company, "google_cloud") && enrolled("google_cloud")) {
     out.push("its Google Cloud service account");

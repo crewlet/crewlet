@@ -274,31 +274,6 @@ describe("credentials", () => {
     expect(qa?.kind === "seat" && vendorIdentities(added, qa.node)).toEqual([]);
   });
 
-  // AN EXPO ROBOT STAYS AT EXPO until a person deletes it there, so deleting a
-  // seat that is on at Expo names it; a seat that is off there has none.
-  // Mutation: drop Expo from the vendor lanes and the robot goes unnamed.
-  test("an Expo seat names the robot a person deletes at Expo", () => {
-    const doc = fixtureCompany();
-    doc.integrations = {
-      ...doc.integrations,
-      expo: { enabled: true, provisioning: { account_name: "acme" } },
-    };
-    doc.units![0]!.children![0]!.roles![0]!.integrations = {
-      expo: { enabled: true, level: "developer" },
-    };
-    const state = keyedState(doc);
-    const sre = locate(state.draft, "seat:sre");
-    if (sre?.kind !== "seat") throw new Error("seat:sre");
-    expect(isConnected(doc, "expo")).toBe(true);
-    expect(TOOL_NAMES.expo).toBe("Expo");
-    expect(vendorIdentities(state, sre.node)).toEqual(["its Expo robot"]);
-    doc.units![0]!.children![0]!.roles![0]!.integrations = { expo: { enabled: false } };
-    const off = keyedState(doc);
-    const offSeat = locate(off.draft, "seat:sre");
-    if (offSeat?.kind !== "seat") throw new Error("seat:sre");
-    expect(vendorIdentities(off, offSeat.node)).toEqual([]);
-  });
-
   // A DIGITALOCEAN TOKEN LEAVES WITH ITS SEAT: Crewlet revokes it itself once
   // the seat is off or gone, so a seat on at DigitalOcean leaves nothing there.
   test("a DigitalOcean seat names no account to decommission", () => {

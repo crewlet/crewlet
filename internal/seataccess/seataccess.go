@@ -104,7 +104,6 @@ const (
 	LaneConfluence   Lane = "confluence"
 	LaneSlack        Lane = "slack"
 	LaneCloudflare   Lane = "cloudflare"
-	LaneExpo         Lane = "expo"
 	LaneDigitalOcean Lane = "digitalocean"
 	LaneScaleway     Lane = "scaleway"
 	LaneAWS          Lane = "aws"
@@ -151,7 +150,7 @@ const (
 func Lanes() []Lane {
 	return []Lane{
 		LaneSlack, LaneJira, LaneConfluence,
-		LaneGitHub, LaneGitLab, LaneDatadog, LaneCloudflare, LaneExpo, LaneDigitalOcean, LaneScaleway, LaneAWS, LaneGoogleCloud,
+		LaneGitHub, LaneGitLab, LaneDatadog, LaneCloudflare, LaneDigitalOcean, LaneScaleway, LaneAWS, LaneGoogleCloud,
 		LaneSSH, LaneMetaAds, LaneAppStoreConnect, LaneAppleAds, LaneGoogleAnalytics, LaneAdMob, LaneAdSense,
 		LaneGoogleAds, LaneSearchConsole, LaneGooglePlay,
 	}
@@ -295,10 +294,9 @@ type Desired struct {
 	//   - gitlab: the access level integer (`30`), or `member_role:<id>` (Ultimate).
 	//   - confluence: the space role id, else the space permissions as sorted,
 	//     space-separated `<operation>:<target>` (`create:page read:space`).
-	//   - cloudflare `read`..`secure`; expo `viewer`, `runner`, `developer`,
-	//     `release_manager`; scaleway and aws `read`, `operate`, `administer`;
-	//     google_cloud `viewer`, `operator`, `administer`; ssh `read`, `operate`.
-	//     Unset reads as the first.
+	//   - cloudflare `read`..`secure`; scaleway and aws `read`, `operate`,
+	//     `administer`; google_cloud `viewer`, `operator`, `administer`; ssh
+	//     `read`, `operate`. Unset reads as the first.
 	Level string `json:"level,omitempty"`
 
 	// Permissions is GitHub's per-permission grant; nil elsewhere.

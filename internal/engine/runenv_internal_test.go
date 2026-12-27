@@ -452,21 +452,21 @@ func TestASetupFileWhoseSecretIsEmptyIsTheRunsGap(t *testing.T) {
 // out and said, never holding the run.
 func TestBoxDefaultsSitBelowEveryLayerAPersonWrites(t *testing.T) {
 	t.Parallel()
-	c := specCompany(t, expoRunDoc)
-	seat := c.Org.AgentSeatByHandle("qa")
+	c := specCompany(t, digitaloceanRunDoc)
+	seat := c.Org.AgentSeatByHandle("sre")
 	e := &Engine{}
 	defaults := []seataccess.BoxDefault{
-		{Kind: integration.KindExpo, Env: "CLI_ORG", Value: seataccess.BoxRef("org-1")},
-		{Kind: integration.KindExpo, Env: "CLI_PROJECT", Value: seataccess.BoxRef("project-1")},
-		{Kind: integration.KindExpo, Env: "CLI_ZONE", Value: seataccess.BoxRef("fr-par-1")},
-		{Kind: integration.KindExpo, Env: "CREWLET_AGENT_HANDLE", Value: seataccess.BoxRef("impostor")},
-		{Kind: integration.KindExpo, Env: "CLI_UNSET", Value: seataccess.BoxRef("${NOBODY_SETS_THIS}")},
+		{Kind: integration.KindDigitalOcean, Env: "CLI_ORG", Value: seataccess.BoxRef("org-1")},
+		{Kind: integration.KindDigitalOcean, Env: "CLI_PROJECT", Value: seataccess.BoxRef("project-1")},
+		{Kind: integration.KindDigitalOcean, Env: "CLI_ZONE", Value: seataccess.BoxRef("fr-par-1")},
+		{Kind: integration.KindDigitalOcean, Env: "CREWLET_AGENT_HANDLE", Value: seataccess.BoxRef("impostor")},
+		{Kind: integration.KindDigitalOcean, Env: "CLI_UNSET", Value: seataccess.BoxRef("${NOBODY_SETS_THIS}")},
 	}
 	step := []sandbox.SetupStep{{Name: "tools", Env: map[string]string{"CLI_PROJECT": "from-step"}}}
 	run := launchEnvironment(t.Context(), e, c, seat,
 		&org.RoleSandbox{Env: map[string]string{"CLI_ZONE": "nl-ams-1"}}, step, defaults)
 	for key, want := range map[string]string{
-		"CLI_PROJECT": "from-step", "CLI_ZONE": "nl-ams-1", "CREWLET_AGENT_HANDLE": "qa",
+		"CLI_PROJECT": "from-step", "CLI_ZONE": "nl-ams-1", "CREWLET_AGENT_HANDLE": "sre",
 	} {
 		if got := run.env[key]; got != want {
 			t.Errorf("%s = %q, want %q", key, got, want)
@@ -481,7 +481,7 @@ func TestBoxDefaultsSitBelowEveryLayerAPersonWrites(t *testing.T) {
 	if run.gap != nil {
 		t.Errorf("an unresolved default held the run: %+v", run.gap)
 	}
-	if !slices.Contains(run.facted, "integrations.expo") {
+	if !slices.Contains(run.facted, "integrations.digitalocean") {
 		t.Errorf("the unresolved default is not said: facted = %v", run.facted)
 	}
 	if slices.Contains(run.secrets, "org-1") {

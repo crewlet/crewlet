@@ -77,9 +77,6 @@ var (
 	// MetaAds is a system user's name: Meta publishes no rule.
 	MetaAds = with(Crewlet, "System user name")
 
-	// Expo is a robot's name: Expo publishes no rule.
-	Expo = with(Crewlet, "Robot name")
-
 	// DigitalOcean is a token's name: DigitalOcean publishes no rule.
 	DigitalOcean = with(Crewlet, "Token name")
 

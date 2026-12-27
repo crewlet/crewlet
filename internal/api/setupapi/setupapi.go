@@ -152,7 +152,6 @@ import (
 	"github.com/crewlet/crewlet/internal/costlimit"
 	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/digitalocean"
-	"github.com/crewlet/crewlet/internal/expo"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlab"
@@ -1038,14 +1037,6 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 			s.passes.Serves(kind))
 		configured = block != nil
 		enabled = block != nil && block.Enabled
-	case integration.KindExpo:
-		// No roster: no seat names an Expo credential in its document; each
-		// robot is on the Agents tab from the access ledger.
-		block := company.Integrations.Expo
-		guide = expo.Guide()
-		reqs = expo.Requirements(block, s.resolve)
-		configured = block != nil
-		enabled = block != nil && block.Enabled
 	case integration.KindMetaAds:
 		// No roster: no seat holds a token (ADR-0170).
 		block := company.Integrations.MetaAds
@@ -1068,14 +1059,15 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		configured = block != nil
 		enabled = block.GrowthEnabled()
 	case integration.KindDigitalOcean:
-		// No roster, as for Expo.
+		// No roster: no seat names its token in the document; each is on the
+		// Agents tab from the access ledger.
 		block := company.Integrations.DigitalOcean
 		guide = digitalocean.Guide()
 		reqs = digitalocean.Requirements(block, s.resolve)
 		configured = block != nil
 		enabled = block != nil && block.Enabled
 	case integration.KindScaleway:
-		// No roster, as for Expo; the key reaches the agent through the
+		// No roster, as for DigitalOcean; the key reaches the agent through the
 		// engine's own sealed names.
 		block := company.Integrations.Scaleway
 		guide = scaleway.Guide()
@@ -1083,14 +1075,14 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		configured = block != nil
 		enabled = block != nil && block.Enabled
 	case integration.KindAWS:
-		// No roster, as for Expo.
+		// No roster, as for DigitalOcean.
 		block := company.Integrations.AWS
 		guide = awsint.Guide()
 		reqs = awsint.Requirements(block, company.Name, s.resolve)
 		configured = block != nil
 		enabled = block != nil && block.Enabled
 	case integration.KindGoogleCloud:
-		// No roster, as for Expo; the token is issued at use, never named
+		// No roster, as for DigitalOcean; the token is issued at use, never named
 		// in the document.
 		block := company.Integrations.GoogleCloud
 		guide = googlecloud.Guide()

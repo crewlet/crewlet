@@ -35,7 +35,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"dashspec": true, "datadog": true, "datasetsapi": true, "decision": true, "decltype": true, "delegated": true, "deliver": true,
 		"digitalocean": true, "docindex": true, "doclet": true, "devtoolsgate": true, "docsgate": true, "e2e": true,
 		"engine": true, "enginedocs": true, "engineparent": true, "enginesource": true, "envfile": true, "envref": true, "errorcount": true, "es256": true, "estate": true, "executordomain": true, "executordomaintest": true, "executorkeep": true, "executorread": true,
-		"eventfan": true, "eventfantest": true, "events": true, "execstate": true, "expo": true,
+		"eventfan": true, "eventfantest": true, "events": true, "execstate": true,
 		"externaltest": true, "fixedwait": true, "fleet": true, "fleetsecrets": true, "fleettime": true, "flock": true,
 		"foldername": true, "github": true, "gitlab": true, "gitproc": true, "gitref": true, "gittest": true, "admob": true, "adsense": true, "googleads": true, "googleanalytics": true, "googleplay": true, "googleauth": true, "googlecloud": true, "googlegrowth": true, "growth": true, "holderask": true, "home": true, "homecache": true, "host": true, "hostbox": true, "hostreach": true,
 		"heldtest": true, "helperbuild": true, "helpersource": true, "hostboxtest": true, "httpjson": true, "httprelay": true, "httpx": true, "httpxtest": true, "iam": true,

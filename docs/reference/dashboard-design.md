@@ -4752,7 +4752,7 @@ The directory is **every integration by category**, Crewlet's own services first
 | Code | Gitlet, GitHub, GitLab |
 | Observability | Datadog |
 | Cloud and Infrastructure | AWS, Cloudflare, DigitalOcean, Google Cloud, Scaleway, SSH |
-| Mobile apps | Expo, App Store Connect, Google Play |
+| Mobile apps | App Store Connect, Google Play |
 | Advertising | Google Ads, Meta Ads, Apple Ads |
 | Analytics | Google Analytics, Search Console |
 | Ad revenue | AdSense, AdMob |

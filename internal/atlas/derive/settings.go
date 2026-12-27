@@ -162,7 +162,6 @@ var integrationRows = map[integration.Kind]func(b *builder, c *config.Company, z
 	integration.KindDatadog:         datadog,
 	integration.KindCloudflare:      cloudflare,
 	integration.KindScaleway:        scaleway,
-	integration.KindExpo:            expo,
 	integration.KindDigitalOcean:    digitalocean,
 	integration.KindAWS:             aws,
 	integration.KindGoogleCloud:     googleCloud,
@@ -408,19 +407,6 @@ func scaleway(b *builder, c *config.Company, _ map[string]atlas.Ref) {
 	}
 	b.account("integrations.scaleway.provisioning.organization_id", atlas.VendorScaleway, id, id, "Scaleway",
 		s.Enabled, atlas.CapabilityCompute)
-}
-
-func expo(b *builder, c *config.Company, _ map[string]atlas.Ref) {
-	e := c.Integrations.Expo
-	if e == nil {
-		return
-	}
-	var name string
-	if e.Provisioning != nil {
-		name = strings.ToLower(e.Provisioning.AccountName)
-	}
-	b.account("integrations.expo.provisioning.account_name", atlas.VendorExpo, name, name, "Expo", e.Enabled,
-		atlas.CapabilityAppDelivery)
 }
 
 // metaAds records the connected Meta business portfolio, keyed by its ID

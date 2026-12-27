@@ -77,7 +77,6 @@ var Tools = []Tool{
 	{Key: "gitlab", Name: "GitLab", Surfaces: []ToolSurface{{string(KindGitLab), "GitLab"}}},
 	{Key: "datadog", Name: "Datadog", Surfaces: []ToolSurface{{string(KindDatadog), "Datadog"}}},
 	{Key: "cloudflare", Name: "Cloudflare", Surfaces: []ToolSurface{{string(KindCloudflare), "Cloudflare"}}},
-	{Key: "expo", Name: "Expo", Surfaces: []ToolSurface{{string(KindExpo), "Expo"}}},
 	{Key: "digitalocean", Name: "DigitalOcean", Surfaces: []ToolSurface{{string(KindDigitalOcean), "DigitalOcean"}}},
 	{Key: "scaleway", Name: "Scaleway", Surfaces: []ToolSurface{{string(KindScaleway), "Scaleway"}}},
 	{Key: "aws", Name: "AWS", Surfaces: []ToolSurface{{string(KindAWS), "AWS"}}},

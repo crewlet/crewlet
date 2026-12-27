@@ -22,9 +22,6 @@ const (
 	GoogleCloudCredentialURL = GoogleCloudConsoleURL + "apis/credentials"
 	GoogleCloudAudienceURL   = GoogleCloudConsoleURL + "auth/audience"
 
-	ExpoDashboardURL    = "https://expo.dev/"
-	ExpoAccessTokensURL = "https://expo.dev/accounts/{account_name}/settings/access-tokens"
-
 	// DatadogAppHost is the default site's web app, which a setup step links
 	// before the company has named its site.
 	DatadogAppHost     = "app.datadoghq.com"
@@ -82,7 +79,7 @@ const (
 // value, compiled at first use: Gitlet's push hook is this binary and pays
 // every package's init (cmd/crewlet's TestTheHookPaysLittleForTheEnginesInit).
 type grammars struct {
-	digits, packageName, gcpProject, slug, expoProject, hex32, hostname, orgID, ghLogin, glGroup,
+	digits, packageName, gcpProject, slug, hex32, hostname, orgID, ghLogin, glGroup,
 	repo, glProject, consolePath, awsRegion, scSite *regexp.Regexp
 }
 
@@ -92,7 +89,6 @@ func compileGrammars() grammars {
 		packageName: regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$`),
 		gcpProject:  regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`),
 		slug:        regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`),
-		expoProject: regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`),
 		hex32:       regexp.MustCompile(`^[0-9a-f]{32}$`),
 		hostname:    regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`),
 		orgID:       regexp.MustCompile(`^[0-9A-Za-z-]{1,64}$`),
@@ -374,34 +370,6 @@ var vendors = sync.OnceValue(func() []Vendor {
 				}
 				p := c.Integrations.Cloudflare.Provisioning
 				return Values{"account_id": one(deref, p.AccountID), "zone": each(deref, p.Zones)}
-			},
-		},
-		{
-			Kind: "expo", Hosts: []string{"expo.dev"},
-			Params: map[string]Param{"account_name": {Pattern: g.slug},
-				"project": {Pattern: g.expoProject, Atlas: "expo.dev/{account_name}/", AtlasKind: "pipeline"}},
-			Roots: []Root{
-				{ID: "home", Label: []string{"Expo dashboard"}, URL: ExpoDashboardURL},
-				{ID: "account", Label: []string{"Expo", "{account_name}"},
-					URL: "https://expo.dev/accounts/{account_name}", Tail: true},
-				{ID: "project", Label: []string{"Expo", "{project}"}, Which: "project", Tail: true,
-					URL: "https://expo.dev/accounts/{account_name}/projects/{project}"},
-			},
-			Places: []Place{
-				{ID: "account", Root: "account", Label: []string{"Expo", "{account_name}"}},
-				{ID: "projects", Root: "account", Tail: "projects", Label: []string{"Expo", "{account_name}", "Projects"}},
-				{ID: "builds", Root: "project", Tail: "builds", Label: []string{"Expo", "{project}", "Builds"}},
-				{ID: "channels", Root: "project", Tail: "channels", Label: []string{"Expo", "{project}", "Channels"}},
-				{ID: "access_tokens", Root: "account", Tail: "settings/access-tokens",
-					Label: []string{"Expo", "{account_name}", "Access tokens"}},
-				{ID: "settings", Root: "home", Tail: "settings", Label: []string{"Expo", "Account settings"}},
-			},
-			Deny: []string{"login", "signup", "oauth"},
-			Values: func(c *config.Company, deref func(string) string) Values {
-				if c == nil || c.Integrations.Expo == nil || c.Integrations.Expo.Provisioning == nil {
-					return Values{}
-				}
-				return Values{"account_name": one(deref, c.Integrations.Expo.Provisioning.AccountName)}
 			},
 		},
 		{

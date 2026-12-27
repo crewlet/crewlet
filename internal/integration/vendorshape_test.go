@@ -10,7 +10,6 @@ import (
 	"github.com/crewlet/crewlet/internal/cloudflare"
 	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/datadog"
-	"github.com/crewlet/crewlet/internal/expo"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/googleauth"
@@ -42,7 +41,6 @@ func TestEveryVendorReportsARefusalStatus(t *testing.T) {
 		"atlassian":  atlassian.Status,
 		"datadog":    datadog.Status,
 		"cloudflare": cloudflare.Status,
-		"expo":       expo.Status,
 		"scaleway":   scaleway.Status,
 		"aws":        aws.Status,
 		"googleauth": googleauth.Status,
@@ -80,7 +78,6 @@ func TestEveryVendorReadsItsOwnRefusal(t *testing.T) {
 		"atlassian":  {atlassian.Status, &atlassian.APIError{Status: 401}},
 		"datadog":    {datadog.Status, &datadog.APIError{Status: 401}},
 		"cloudflare": {cloudflare.Status, &cloudflare.APIError{Status: 401}},
-		"expo":       {expo.Status, &expo.APIError{Status: 401}},
 		"scaleway":   {scaleway.Status, &scaleway.APIError{Status: 401}},
 		"aws":        {aws.Status, &aws.APIError{Status: 401}},
 		"googleauth": {googleauth.Status, &googleauth.APIError{Status: 401}},

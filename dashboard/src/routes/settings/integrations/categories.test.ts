@@ -25,7 +25,7 @@ const keysOf = (groups: ReturnType<typeof shownDirectory>) =>
 test("with every growth product served, each sits in the group of what it does", () => {
   const shown = keysOf(shownDirectory(serving(...GROWTH_PRODUCTS)));
   expect(shown.slice(-4)).toEqual([
-    ["Mobile apps", ["expo", "app_store_connect", "google_play"]],
+    ["Mobile apps", ["app_store_connect", "google_play"]],
     ["Advertising", ["google_ads", "meta_ads", "apple_ads"]],
     ["Analytics", ["google_analytics", "search_console"]],
     ["Ad revenue", ["adsense", "admob"]],

@@ -14,7 +14,6 @@ export const INTEGRATION_VENDORS: Record<keyof typeof INTEGRATION_TOOLS, Vendor>
   datadog: "datadog",
   cloudflare: "cloudflare",
   scaleway: "scaleway",
-  expo: "expo",
   meta_ads: "meta-ads",
   app_store_connect: "app-store-connect",
   apple_ads: "apple-ads",

@@ -158,8 +158,8 @@ type atlasLive interface {
 const datadogMonitorKey = string(atlas.VendorDatadog) + "/monitor/"
 
 // atlasTarget adds what one entry an integration holds binds: a GitHub
-// repository, an Expo project, a Cloudflare zone, a Datadog monitor, or a
-// host name any vendor serves the company at.
+// repository, a Cloudflare zone, a Datadog monitor, or a host name any vendor
+// serves the company at.
 func atlasTarget(out *reads.AtlasValues, kind integration.Kind, r atlas.Ref) {
 	switch {
 	case r.Kind == atlas.KindHostname:
@@ -168,8 +168,6 @@ func atlasTarget(out *reads.AtlasValues, kind integration.Kind, r atlas.Ref) {
 		if _, repo, ok := strings.Cut(r.Key, "/"); ok && strings.Count(repo, "/") == 1 {
 			out.Repos = append(out.Repos, repo)
 		}
-	case kind == integration.KindExpo && r.Kind == atlas.KindService:
-		out.ExpoProjects = append(out.ExpoProjects, r.Key)
 	case kind == integration.KindCloudflare && r.Kind == atlas.KindDomain:
 		out.Zones = append(out.Zones, r.Key)
 	case kind == integration.KindDatadog && r.Kind == atlas.KindMonitor && strings.HasPrefix(r.Key, datadogMonitorKey):

@@ -71,8 +71,7 @@ func TestEveryRootAndShortcutIsAClosedAddress(t *testing.T) {
 	}
 }
 
-// company is a company connecting GitHub, Google Play, Cloudflare, Expo and
-// Datadog.
+// company is a company connecting GitHub, Google Play, Cloudflare and Datadog.
 func company() *config.Company {
 	return &config.Company{Integrations: config.Integrations{
 		GitHub: &config.GitHub{Provisioning: &config.GitHubProvisioning{Org: "acme", Repos: []string{"acme/web"}}},
@@ -81,7 +80,6 @@ func company() *config.Company {
 			ConsoleApps: map[string]string{"com.acme.mobile": "5678901234567890123/4975123456789012345"}},
 		Cloudflare: &config.Cloudflare{Provisioning: &config.CloudflareProvisioning{
 			AccountID: "0123456789abcdef0123456789abcdef", Zones: []string{"example.com"}}},
-		Expo:    &config.Expo{Provisioning: &config.ExpoProvisioning{AccountName: "acme"}},
 		Datadog: &config.Datadog{Provisioning: &config.DatadogProvisioning{Site: "datadoghq.eu"}},
 	}}
 }
@@ -253,7 +251,6 @@ func TestEveryVendorRefusesItsSignInAndDownloadPaths(t *testing.T) {
 		"google_cloud": {"apis/credentials/oauthclient", "iam-admin/serviceaccounts/*/keys"},
 		"cloudflare":   {"sign-up", "login", "oauth"},
 		"datadog":      {"account/login", "oauth2", "logout"},
-		"expo":         {"login", "signup", "oauth"},
 	}
 	for _, v := range outside.Vendors() {
 		for _, d := range want[v.Kind] {
@@ -354,37 +351,31 @@ func TestAPlayConsoleAppIsItsPackageBesideItsNumbers(t *testing.T) {
 // the entry spells it. Mutation: read it under any other prefix.
 func TestAnAtlasValueIsReadUnderTheCompanysAccount(t *testing.T) {
 	t.Parallel()
-	expo := vendor(t, "expo")
-	values := expo.Values(company(), nil)
-	for key, want := range map[string]string{
-		"expo.dev/acme/mobile#android": "mobile",
-		"expo.dev/ACME/mobile#ios":     "mobile",
-		"expo.dev/acme/mobile":         "mobile",
-		"expo.dev/other/mobile#ios":    "",
-		"expo.dev/acme/../x#ios":       "",
-		"expo.dev/acme/":               "",
-	} {
-		got, ok := expo.AtlasValue("project", values, key)
-		if (want == "") == ok || got != want && ok {
-			t.Errorf("AtlasValue(%s) = %q, %v; want %q", key, got, ok, want)
-		}
-	}
-	if _, ok := expo.AtlasValue("project", outside.Values{}, "expo.dev/acme/mobile#ios"); ok {
-		t.Error("a value was read with no configured account")
-	}
-	if _, ok := expo.AtlasValue("account_name", values, "expo.dev/acme/mobile"); ok {
-		t.Error("a config value was read from the atlas")
-	}
+	name := regexp.MustCompile(`^[a-z]+$`)
+	builds := outside.Vendor{Kind: "builds", Params: map[string]outside.Param{"account": {Pattern: name},
+		"project": {Pattern: name, Atlas: "builds.example/{account}/", AtlasKind: "service"}}}
 	gh := vendor(t, "github")
-	ghValues := gh.Values(company(), nil)
-	for key, want := range map[string]string{
-		"github.com/acme/api":  "acme/api",
-		"github.com/other/api": "",
-		"github.com/acme/..":   "",
+	acme := outside.Values{"account": {"acme"}}
+	for _, c := range []struct {
+		vendor           outside.Vendor
+		param, key, want string
+		values           outside.Values
+	}{
+		{builds, "project", "builds.example/acme/mobile", "mobile", acme},
+		{builds, "project", "builds.example/ACME/mobile", "mobile", acme},
+		{builds, "project", "builds.example/other/mobile", "", acme},
+		{builds, "project", "builds.example/acme/../x", "", acme},
+		{builds, "project", "builds.example/acme/mobile#ios", "", acme},
+		{builds, "project", "builds.example/acme/", "", acme},
+		{builds, "project", "builds.example/acme/mobile", "", outside.Values{}},
+		{builds, "account", "builds.example/acme/mobile", "", acme},
+		{gh, "repo", "github.com/acme/api", "acme/api", gh.Values(company(), nil)},
+		{gh, "repo", "github.com/other/api", "", gh.Values(company(), nil)},
+		{gh, "repo", "github.com/acme/..", "", gh.Values(company(), nil)},
 	} {
-		got, ok := gh.AtlasValue("repo", ghValues, key)
-		if (want == "") == ok || got != want && ok {
-			t.Errorf("AtlasValue(%s) = %q, %v; want %q", key, got, ok, want)
+		got, ok := c.vendor.AtlasValue(c.param, c.values, c.key)
+		if ok != (c.want != "") || ok && got != c.want {
+			t.Errorf("%s of %v is %q of %s (%v); want %q", c.param, c.values, got, c.key, ok, c.want)
 		}
 	}
 }
@@ -416,7 +407,7 @@ func TestADatadogPageOpensOnlyAtTheCompanysSite(t *testing.T) {
 // that are not the company's pages: other projects' source and releases, and
 // the vendor's public pages.
 var docsReferences = regexp.MustCompile(`^https://(github\.com/[^/]+/[^/]+(/(blob|releases|issues|pull)/.*)?|` +
-	`github\.com/\{owner\}/.*|gitlab\.com/gitlab-org/.*|gitlab\.com/\.\.\.|expo\.dev/pricing)$`)
+	`github\.com/\{owner\}/.*|gitlab\.com/gitlab-org/.*|gitlab\.com/\.\.\.)$`)
 
 // A DOCS PAGE EVERY INTEGRATION LINKS IS A SHORTCUT: each address on a
 // vendor's host in docs/integrations that is a page of the company's own is

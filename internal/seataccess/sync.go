@@ -706,7 +706,6 @@ func (s *syncer) take(
 		res, err := s.apply(ctx, ApplyInput{
 			Seat: ref, Lane: lane, Step: step, Want: want, Have: have, Record: rec, Sinks: sinks,
 			Prior: slices.Clone(prior), HandIn: s.in.Asks[ref.Handle].HandIn, Disconnect: s.in.Disconnect,
-			Release: s.in.Asks[ref.Handle].Release,
 		})
 		if err == nil && res.Waiting != nil {
 			if merr := s.made(ctx, rec, res, &eff); merr != nil {
@@ -1244,8 +1243,6 @@ func LaneName(lane Lane) string {
 		return "Slack"
 	case LaneCloudflare:
 		return "Cloudflare"
-	case LaneExpo:
-		return "Expo"
 	case LaneDigitalOcean:
 		return "DigitalOcean"
 	case LaneScaleway:

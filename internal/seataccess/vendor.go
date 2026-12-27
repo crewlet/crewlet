@@ -224,9 +224,6 @@ type ApplyInput struct {
 	// Disconnect is a step of the integration's disconnect, after which no
 	// pass reads this seat again ([SyncInput.Disconnect]).
 	Disconnect bool
-
-	// Release is a person keeping the account at the vendor ([Ask.Release]).
-	Release bool
 }
 
 // HandsIn is a session whose seat credential a person creates at the vendor
@@ -499,16 +496,11 @@ type LaneSpec struct {
 	// reinstall.
 	Rotatable bool
 
-	// Releasable is whether a person may keep at the vendor an account a
-	// step waits for them to delete ([ActionRelease]): an Expo robot keeps
-	// its builds' author. False where what is kept is only a credential,
-	// which would stay live and unwatched.
-	Releasable bool
-
 	// BoxEnv is each variable the lane's tool, a CLI in the seat's executor
 	// box, reads one of the lane's credentials from, by its sealed field
-	// (Expo's EXPO_TOKEN from TOKEN); empty where its tool is a server. The
-	// engine sets each in the box of a seat on at the lane ([BoxDefaults]).
+	// (doctl's DIGITALOCEAN_ACCESS_TOKEN from TOKEN); empty where its tool is a
+	// server. The engine sets each in the box of a seat on at the lane
+	// ([BoxDefaults]).
 	BoxEnv []BoxVar
 
 	// Issued is the field of a lane whose credential the engine issues at use
@@ -788,10 +780,6 @@ type Options struct {
 	// Rotatable is whether a person can ask for a seat's credential on this
 	// lane to be rotated ([LaneSpec.Rotatable]).
 	Rotatable bool `json:"rotatable,omitempty"`
-
-	// Releasable is whether a person may keep the account at the vendor
-	// rather than delete it ([LaneSpec.Releasable]).
-	Releasable bool `json:"releasable,omitempty"`
 
 	// ActionURL is where a person takes the lane's [ByYou] steps at the
 	// vendor, which each such step drawn without one of its own carries.
