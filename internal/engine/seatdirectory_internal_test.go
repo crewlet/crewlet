@@ -321,6 +321,7 @@ func TestWhetherTheCompanyHasAnotherDataNodeIsRead(t *testing.T) {
 		waitApplied(t, running)
 	}
 	is("once that node is removed", true)
+	reads("once that node is removed", true)
 	arrives("node-new", placement.RoleData)
 	is("beside a data node with no row yet", false)
 
