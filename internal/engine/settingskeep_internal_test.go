@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/settingsfile"
+	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -396,19 +397,24 @@ func TestANodeGoesBackFromAChangeThatNobodyKeeps(t *testing.T) {
 
 // A NODE THAT GOES BACK DOESN'T GO PAST A COPY THAT IS KNOWN TO LACK WHAT ITS OWN HOLD, however long another node stays away:
 // nobody was asked whether that may be lost. Where no look can tell, it goes once it has waited as long as it does since the
-// last one that could, and says what that may lose. NOT PARALLEL, for the process's log.
+// last one that could, and says what that may lose. ONE THAT CRASHED A MOMENT AGO, for the first time in a row, it waits for
+// too: that may still turn out to lack some. NOT PARALLEL, for the process's log.
 //
-// Mutations: go past a copy that is found to lack messages as the time is up; wait for good for one that can't be compared;
+// Mutations: go past a copy that is found to lack messages as the time is up, or past one that just crashed; wait for one that
+// keeps crashing, or begin the time anew for the first; wait for good for one that can't be compared;
 // count the time from before the last look that found one lacking; don't say whose copy holds the node; say nothing of what
 // may be lost, or say it where every copy was compared.
 func TestANodeThatGoesBackKeepsWhatItsCopiesAloneHold(t *testing.T) {
 	const never, pause, lacked = -time.Second, 5 * time.Second, 3 * time.Minute
 	lacks, untold := map[string][]string{"A": {"node-c"}}, map[string][]string{"A": {"node-c"}}
+	started := func(times int) []shortcopy.Settling { return []shortcopy.Settling{{Member: "node-c", Starts: times}} }
 	for name, tc := range map[string]struct {
 		queue comparedQueue
 		// then is what the copies are found as once after has passed, nil for what they were.
 		then  *comparedQueue
 		after time.Duration
+		// settled is when nobody is settling any more, 0 where that is said of none.
+		settled time.Duration
 		// goes is when the node does, and loses whether that may lose anything.
 		goes  time.Duration
 		loses bool
@@ -422,6 +428,10 @@ func TestANodeThatGoesBackKeepsWhatItsCopiesAloneHold(t *testing.T) {
 		"a copy lacked messages, and isn't told of any more": {queue: comparedQueue{lacking: lacks},
 			then: &comparedQueue{uncompared: untold}, after: lacked, goes: lacked + returnWithin, loses: true},
 		"a copy lacks messages first as the time is up": {then: &comparedQueue{lacking: lacks}, after: returnWithin - time.Second, goes: never},
+		"another crashed as the time is nearly up": {then: &comparedQueue{uncompared: untold, settling: started(1)},
+			after: returnWithin - time.Minute, settled: returnWithin + time.Minute, goes: returnWithin + time.Minute, loses: true},
+		"another crashed once more then": {then: &comparedQueue{uncompared: untold, settling: started(2)},
+			after: returnWithin - time.Minute, settled: returnWithin + time.Minute, goes: returnWithin, loses: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			logs := captureLogs(t)
@@ -440,7 +450,10 @@ func TestANodeThatGoesBackKeepsWhatItsCopiesAloneHold(t *testing.T) {
 				queue.EventQueue, queue.heard = e.backends.Queue, heardFrom(group)
 				queue.during = func() {
 					if tc.then != nil && time.Since(began) >= tc.after {
-						queue.lacking, queue.uncompared = tc.then.lacking, tc.then.uncompared
+						queue.lacking, queue.uncompared, queue.settling = tc.then.lacking, tc.then.uncompared, tc.then.settling
+					}
+					if tc.settled > 0 && time.Since(began) >= tc.settled {
+						queue.settling = nil
 					}
 				}
 				e.backends.Queue = &queue
@@ -472,7 +485,8 @@ func TestANodeThatGoesBackKeepsWhatItsCopiesAloneHold(t *testing.T) {
 						waitsForCopy = waitsForCopy || strings.Contains(detail, `"node-c"`)
 					}
 				}
-				if short := len(tc.queue.lacking) > 0 || tc.then != nil && len(tc.then.lacking) > 0; waitsForCopy != short {
+				short := len(tc.queue.lacking) > 0 || tc.then != nil && (len(tc.then.lacking) > 0 || reflect.DeepEqual(tc.then.settling, started(1)))
+				if waitsForCopy != short {
 					t.Errorf("it says that it waits for the copy on node-c: %v", waitsForCopy)
 				}
 				if len(said) > 1 || (len(said) == 1) != (tc.goes != never) || len(said) == 1 && strings.Contains(said[0], MayLose) != tc.loses {
@@ -480,6 +494,44 @@ func TestANodeThatGoesBackKeepsWhatItsCopiesAloneHold(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// WHAT KEEPS A NODE FROM GOING BACK IS SAID ONCE: for how long another has been up, whose copies aren't told of yet, is no
+// news. NOT PARALLEL, for the process's log.
+//
+// Mutation: say it anew at each try.
+func TestANodeThatGoesBackSaysOnceWhatItWaitsFor(t *testing.T) {
+	logs := captureLogs(t)
+	synctest.Test(t, func(t *testing.T) {
+		f, group := newToldFleet(), groupOf("node-a", "node-b", "node-c")
+		group.Peers[0].Self = true
+		e := f.started(t, "node-a", &fakeMember{group: group})
+		f.started(t, "node-b", nil)
+		f.started(t, "node-c", nil)
+		e.orders.pause = func() time.Duration { return 5 * time.Second }
+		onTrial(t, e, "api.port")
+		queue := comparedQueue{EventQueue: e.backends.Queue, heard: heardFrom(group), uncompared: map[string][]string{"A": {"node-c"}},
+			settling: []shortcopy.Settling{{Member: "node-c", Up: time.Second, Starts: 1}}}
+		queue.during = func() { queue.settling[0].Up += 5 * time.Second }
+		e.backends.Queue = &queue
+		ctx, cancel := context.WithCancel(t.Context())
+		go e.GoBack(ctx)
+		time.Sleep(time.Minute)
+		cancel()
+		synctest.Wait()
+		if e.orders.down.is() {
+			t.Error("it goes")
+		}
+	})
+	var said []any
+	for _, line := range logs.records(t) {
+		if line["msg"] == "settings_change_not_taken_back" {
+			said = append(said, line["detail"])
+		}
+	}
+	if len(said) != 1 {
+		t.Errorf("it says %d times what it waits for: %q", len(said), said)
 	}
 }
 

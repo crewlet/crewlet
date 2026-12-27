@@ -124,11 +124,14 @@ func (e *Engine) GoBack(ctx context.Context) {
 		}
 		detail := "nobody had the node keep its changed settings, and it can't restart with those from before yet. It " +
 			"tries again until it can"
-		if short := shortBeside(err); len(short) > 0 {
+		if short, starting := copiesBeside(err); len(short) > 0 {
 			since = time.Now()
 			detail += ", which is not before the copies on " + words.And(short) + " hold all the messages that its own do"
+		} else if len(starting) > 0 {
+			detail += ", which is not before it can be told whether the copies on " + words.And(starting) +
+				" hold all the messages that its own do"
 		}
-		if why := err.Error() + detail; why != held {
+		if why := waitsFor(err) + detail; why != held {
 			held = why
 			log.WarnContext(ctx, "settings_change_not_taken_back", "node", e.id, "error", err.Error(), "detail", detail)
 		}
@@ -140,17 +143,18 @@ func (e *Engine) GoBack(ctx context.Context) {
 	}
 }
 
-// shortBeside is the members, beside what err holds a node for, whose copies are known to lack what its own hold.
-func shortBeside(err error) []string {
+// copiesBeside is the members, beside what err holds a node for, whose copies are known to lack what its own hold, and
+// those of which that may turn out within a minute or two ([HoldsMore.FirstStart]).
+func copiesBeside(err error) (short, starting []string) {
 	if more, is := errors.AsType[*HoldsMore](err); is {
-		return more.Lacking
+		return more.Lacking, more.FirstStart
 	}
-	return nil
+	return nil, nil
 }
 
 // goesBack is nil once this node is on its way to that, or has nothing to go back from any more. overdue is that it has
 // waited for the rest of the fleet as long as it does. NOTHING GETS PAST A START THAT WOULD FAIL: a node that nobody gets in
-// to goes on with the work of its agents, and one that is down does nothing. Nor past [shortBeside].
+// to goes on with the work of its agents, and one that is down does nothing. Nor past [copiesBeside].
 func (e *Engine) goesBack(ctx context.Context, overdue bool) error {
 	ctx, cancel := context.WithTimeout(ctx, nodeJudgeWait)
 	defer cancel()
@@ -176,7 +180,8 @@ func (e *Engine) goesBack(ctx context.Context, overdue bool) error {
 	}
 	held := e.mayGo(ctx, &t, e.startsAgain)
 	if held != nil {
-		if held = e.unchanged(ctx, held); !overdue || isRefused(held) || len(shortBeside(held)) > 0 {
+		held = e.unchanged(ctx, held)
+		if short, starting := copiesBeside(held); !overdue || isRefused(held) || len(short)+len(starting) > 0 {
 			return held
 		}
 	}
