@@ -224,7 +224,7 @@ func anAnswerOutlivesItsAgent(w *world) {
 func whatAGoneAgentLeaves(w *world) {
 	waits := map[string]email.Message{}
 	drafts := map[string]uuid.UUID{}
-	for _, name := range []string{"stopped by its check", "ending its server", "from an old domain"} {
+	for _, name := range []string{"stopped by its check", "in need of other words", "ending its server", "from an old domain"} {
 		waits[name] = w.taken(person("ada"), "maya")
 		drafts[name] = w.written(w.draft(waits[name]))
 	}
@@ -234,6 +234,12 @@ func whatAGoneAgentLeaves(w *world) {
 		w.Fatal(err)
 	}
 	w.check(stopped, email.WordStop)
+	w.check(drafts["in need of other words"], email.WordRewriteSecret)
+	for _, name := range []string{"stopped by its check", "in need of other words"} { // which nobody will write
+		if _, found := w.find(drafts[name]); found || len(w.sentences(waits[name].ID)) != 1 {
+			w.Errorf("a draft %s keeps whoever waits waiting", name)
+		}
+	}
 	for range 4 {
 		w.claim(ending)
 		w.pass(5 * time.Minute)

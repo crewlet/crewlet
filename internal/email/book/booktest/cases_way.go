@@ -3,6 +3,7 @@ package booktest
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -372,6 +373,15 @@ func aClockThatRanAhead(w *world) {
 	w.check(draft, email.WordSend)
 	w.deliver(draft)
 
+	// What it dated came before anything that comes now, so an answer to the newest email of
+	// a thread is one to that as well.
+	next := w.accepted(w.take(fine(named(w.mail(tom, "maya"), handed))))
+	w.hand(handed.ID)
+	answer := w.written(w.draft(next))
+	w.check(answer, email.WordSend)
+	w.deliver(answer)
+	w.is(handed.ID, email.StateAnswered)
+
 	// Where nobody can be woken there is only the sentence left, and nobody knows when a day
 	// is over that such a clock began.
 	if _, err := w.book.Delete(w.Context(), email.Filter{Agent: "ben"}); err != nil {
@@ -661,6 +671,9 @@ func anEmailFromAnOldDomainNeverLeaves(w *world) {
 	w.check(tried, email.WordSend)
 	_, by := w.claim(tried)
 	w.end(tried, by, email.Outcome{Reason: "busy"})
+	rewrite := w.taken(eve, "maya")
+	again := w.written(w.draft(rewrite))
+	w.check(again, email.WordRewriteSecret)
 	w.set(func(l *book.Limits) { l.Domain = "new.example.com" })
 	w.pass(time.Hour)
 	for _, id := range []uuid.UUID{id, tried} {
@@ -677,4 +690,13 @@ func anEmailFromAnOldDomainNeverLeaves(w *world) {
 	} else if m := w.message(s.ID); m.Return.Domain() != "new.example.com" {
 		w.Errorf("the new one is from %q", m.Return)
 	}
+	// Its agent wrote other words since. Those are of the new domain, and they go.
+	if got := w.written(w.draft(rewrite)); got != again {
+		w.Fatal("the new words are another draft")
+	}
+	if m := w.message(again); m.Return.Domain() != "new.example.com" || !strings.HasSuffix(m.MessageID, "@new.example.com") {
+		w.Errorf("the new words are from %q, with the id %q", m.Return, m.MessageID)
+	}
+	w.check(again, email.WordSend)
+	w.deliver(again)
 }
