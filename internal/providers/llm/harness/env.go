@@ -2,6 +2,7 @@ package harness
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -134,6 +135,9 @@ func childEnv(p harnessprofile.Profile, c *Checkout, extra map[string]string, au
 	for name, value := range extra {
 		env[name] = value
 	}
+
+	// The provider the call names, where nothing above does ([Provider.stateSignIn]).
+	maps.Copy(env, c.names)
 
 	// THE ZONE IS THE ENGINE'S, ALWAYS STATED, and over the entry's env: a
 	// harness writes the instant its limit resets as a time of day in its own

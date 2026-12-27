@@ -1021,6 +1021,15 @@ type Profile struct {
 	// no model. Empty for every other harness, whose first start is as any.
 	PrepareArgs []string `yaml:"prepare_args,omitempty"`
 
+	// ProviderNamesArgs run [ProviderNamesScript], its path and the names after
+	// them, for a harness that knows a provider by several names: a call on the
+	// host whose settings use one this build does not know asks whose it is.
+	ProviderNamesArgs []string `yaml:"provider_names_args,omitempty"`
+
+	// ProviderArgs name a call's provider on its command, {provider} substituted, where the call
+	// says one ([HostSignIn.Says]).
+	ProviderArgs []string `yaml:"provider_args,omitempty"`
+
 	// CompleteArgs is the argv of one completion, before ModelArgs and
 	// before the prompt. Lists replace wholesale on override: merging two
 	// argvs element-wise yields a command line neither side wrote.
