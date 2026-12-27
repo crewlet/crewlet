@@ -287,6 +287,29 @@ func TestAPageOfAModulesIsOffered(t *testing.T) {
 			t.Errorf("%s: the model read %q, want %q", call, answer.Content, want)
 		}
 	}
+}
+
+// A LINK TO ONE OF AN APP'S CONNECTIONS ANSWERS FOR THE APP, whose name in prose says
+// nothing of which. Mutation: ask for a link to the connection that comes first.
+func TestALinkToEitherConnectionIsALinkToTheApp(t *testing.T) {
+	t.Parallel()
+	admin := evals.Person("ada", "ada", iam.GrantAdmin)
+	f := assistanttest.NewRig(t, evals.RigOptions{
+		Company: deskCompany(t),
+		Tools:   []catalog.Tool{assistanttest.Tool(t, catalog.OpenOutsideTool)},
+		Handler: assistanttest.Routes(nil),
+		Person:  &admin,
+		Rounds: []evals.Round{
+			evals.Call("c1", catalog.OpenOutsideTool, map[string]any{"integration": "desk_eu", "root": "home"}),
+			evals.Say("In Acme Desk, click New rule."),
+		}})
+	accepted, err := f.Ask("outside", "Where do I add a rule at our desk?", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(cardsOf(f.Follow(accepted.TurnID, 0))); n != 1 {
+		t.Fatalf("%d cards, want the page's", n)
+	}
 	for _, r := range f.Model.Requests() {
 		for _, m := range r.Messages {
 			if strings.Contains(m.Content, "without a link") {

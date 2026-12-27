@@ -101,6 +101,7 @@ func TestAModulesPageIsFilledFromTheCompanysValues(t *testing.T) {
 		"a query in a value":   {outside.Target{Root: "tag"}, with(deskValues, "args.tag", "a?b=1#c"), "https://desk.example.com/nl/t/a%3Fb=1%23c", "Acme Desk (desk_eu) › a?b=1#c", nil},
 		"a server with a user": {outside.Target{Place: "server"}, with(deskValues, "company.url", "me@evil.example"), "", "", outside.ErrRefused},
 		"a server with a hole": {outside.Target{Place: "server"}, with(deskValues, "company.url", "a.example/../b"), "", "", outside.ErrRefused},
+		"a server with more":   {outside.Target{Place: "server"}, with(deskValues, "company.url", "a.example/b?c=1"), "", "", outside.ErrRefused},
 		"no path there":        {outside.Target{Root: "home", Path: "x"}, nil, "", "", outside.ErrPath},
 		"what the file rules out": {outside.Target{Root: "tag", Which: "billing", Path: "settings/7/export/csv"}, deskValues, "", "",
 			outside.ErrPath},
