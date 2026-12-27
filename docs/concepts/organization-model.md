@@ -72,7 +72,8 @@ Role (a SEAT: can live at root level OR inside a unit)
 ├── Responsibilities, BehavioralGuidelines []string
 ├── Contact *HumanContact              (human seats, optional: slack_user_id,
 │                                       atlassian_account_id, github_login,
-│                                       gitlab_username — where a
+│                                       gitlab_username, and accounts, by the
+│                                       connection to an installed module — where a
 │                                       message can be sent. Who holds the seat
 │                                       on the engine's own surface is the
 │                                       identity directory's, not a field here)

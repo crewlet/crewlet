@@ -21,8 +21,9 @@ import { fixtureCompany, fixtureSeatSettings, TRIAGE } from "./model/testkit.ts"
 import { toDocument } from "./model/document.ts";
 import { changeLines, renderInBuilder, type HarnessOptions } from "./viewTestkit.tsx";
 import { keyedState } from "./testState.ts";
-import { DESK } from "~/routes/settings/integrations/moduleFixtures.ts";
+import { DESK, withDesks } from "~/routes/settings/integrations/moduleFixtures.ts";
 import { engineAnswer, stubEngine } from "~/test/settingsScreen.tsx";
+import { afterMicrotasks } from "~/test/settle.ts";
 import { pick } from "~/testing.tsx";
 
 afterEach(() => {
@@ -312,6 +313,18 @@ describe("outside the chart", () => {
         /^Crewlet turns off its account at Meter\. What is left there to remove is on the app's Agents tab\./,
       ),
     ).toBeDefined();
+  });
+
+  // THE INSTALLED MODULES ARE AN ADMINISTRATOR'S TO READ. Anybody else goes without them,
+  // so the account is named by the connection alone. Mutation: ask for them all the same.
+  test("somebody who may not read the modules is not refused them", async () => {
+    const calls = stubEngine(() => engineAnswer({}, 403));
+    const company = withDesks(fixtureCompany());
+    company.units![0]!.roles![1]!.integrations = { desk: { enabled: true } } as never;
+    open(keyedState(company), "seat:dev", { viewer: { ...jane, grants: ["worklet"] } });
+    await afterMicrotasks();
+    expect(screen.getByText(/^Dev: its account at desk, if it has one/)).toBeDefined();
+    expect(calls.filter((call) => call.path === "/modules")).toEqual([]);
   });
 
   test("the mail is kept for 24 hours, and the memory for a seat with the same handle", () => {

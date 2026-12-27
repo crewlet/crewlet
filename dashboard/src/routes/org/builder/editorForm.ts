@@ -33,6 +33,7 @@ import { lookOf, type AgentAvatar } from "~/lib/avatar.ts";
 import { BUDGET_WINDOWS } from "~/contract/config.ts";
 import { readCeiling, tokenBudgetError } from "~/lib/budget.ts";
 import { ceilingText } from "~/lib/ceilings.ts";
+import { accountsOf } from "~/lib/connectedApps.ts";
 import type {
   CompanyDocument,
   ConfigRole,
@@ -95,6 +96,8 @@ export interface SeatForm {
   /** The explicit `manages` list: seat handles and unit keys. */
   readonly manages: readonly string[];
   readonly contact: Readonly<Record<HumanContactKey, string>>;
+  /** The person's account at each connected app that holds one, by the connection. */
+  readonly accounts: Readonly<Record<string, string>>;
   readonly availability: string;
   /**
    * How an agent seat is drawn, each part as the document writes it or as the
@@ -238,6 +241,7 @@ export function seatForm(data: ConfigRole, served: AgentAvatar | null | undefine
     contact: Object.fromEntries(
       CONTACT_IDENTITIES.map(({ key }) => [key, text(contact[key])]),
     ) as Record<HumanContactKey, string>,
+    accounts: accountsOf(data.contact),
     availability: text(data.availability),
     avatar: data.kind === "human" ? null : lookOf(data.avatar, served),
     llm: llmChain(data.llm),
@@ -507,6 +511,14 @@ export function seatParts(
     ),
     ...CONTACT_IDENTITIES.flatMap(({ key: identity }) =>
       textPart(["contact", identity], initial.contact[identity], form.contact[identity], line),
+    ),
+    ...Object.entries(form.accounts).flatMap(([connection, account]) =>
+      textPart(
+        ["contact", "accounts", connection],
+        initial.accounts[connection] ?? "",
+        account,
+        line,
+      ),
     ),
     ...textPart(["availability"], initial.availability, form.availability, prose),
     // ONE PART PER HALF, never the whole block: a half nobody touched is never

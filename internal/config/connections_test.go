@@ -797,7 +797,8 @@ func TestAConnectionsNameIsNoOtherPages(t *testing.T) {
 	t.Parallel()
 	c := connected(t, "", true)
 	for name, want := range map[string]bool{"stripe": true, "stripe_eu": true, "slack": false, "google_cloud": false,
-		"check_interval_seconds": false, "google": false, "store": false, "stripe-eu": false, "Stripe": false, "../secrets": false, "": false} {
+		"check_interval_seconds": false, "google": false, "store": false, "stripe-eu": false, "Stripe": false, "../secrets": false, "": false,
+		"work": false, "native": false, "work_eu": true} {
 		if got := config.IsConnectionName(name); got != want {
 			t.Errorf("%q is a connection's name: %v, want %v", name, got, want)
 		}
@@ -902,5 +903,32 @@ roles:
 	}
 	if c.SeatAccessConnected("stripe_us") {
 		t.Error("a connection nobody made is one")
+	}
+}
+
+// WHAT A VENDOR ISSUES FOR AN AGENT IS THE AGENT'S AS WELL, so no other agent names
+// it. Nothing keeps it, so it is not among the secrets the company reads.
+func TestWhatIsIssuedForAnAgentIsItsOwn(t *testing.T) {
+	t.Parallel()
+	d := stripeDefinition()
+	d.Agent.Keeps = []module.Keep{{Name: "access", Secret: true, Issued: &module.Issued{}}}
+	c := withModules(t, stripe+twoConnections)
+	if err := c.AttachModules(t.Context(), packages{stripeDigest: d}); err != nil {
+		t.Fatal(err)
+	}
+	const access = "CONNECTION_STRIPE_EU__STRIPE__ACCESS__ADA"
+	if ada, bob := c.SeatCredentialVariables("ada"), c.SeatCredentialVariables("bob"); ada[access] != "stripe_eu" || bob[access] != "" {
+		t.Errorf("Ada's credentials are %v, and Bob's %v", ada, bob)
+	}
+	if slices.ContainsFunc(c.VariablesRead(), func(r config.Reference) bool { return strings.Contains(r.Name, "__ACCESS__") }) {
+		t.Errorf("a value nothing keeps is among those the company reads: %v", c.VariablesRead())
+	}
+	c.Roles[0].Sandbox = &config.RoleSandbox{Env: map[string]string{"OWN": "${" + access + "}"}}
+	if err := c.Validate(); err != nil {
+		t.Errorf("Ada's own box may not name it: %v", err)
+	}
+	c.Roles[1].Sandbox = &config.RoleSandbox{Env: map[string]string{"THEIRS": "${" + access + "}"}}
+	if err := c.Validate(); !slices.Equal(moduleFaults(err), []string{"roles[1]"}) || !strings.Contains(err.Error(), "seat ada's own credential") {
+		t.Errorf("with it in Bob's box the company is refused at %q: %v", moduleFaults(err), err)
 	}
 }

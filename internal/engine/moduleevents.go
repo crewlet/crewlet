@@ -39,7 +39,7 @@ func (e *Engine) moduleParsers(ctx context.Context, c *Company) ([]notify.Parser
 		prompts []notify.Prompt
 	)
 	for _, conn := range eventConnections(c.Config) {
-		o := notify.ModuleOptions{Connection: conn.Name, Definition: conn.Module,
+		o := notify.ModuleOptions{Connection: conn.Name, Definition: conn.Module, Org: c.Org,
 			Setting: func(ctx context.Context, place string) (string, bool, error) {
 				return e.ConnectionValue(ctx, conn.Name, "", place)
 			}}

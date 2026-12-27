@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -725,11 +724,6 @@ func clip(s string) string {
 }
 
 func sortStrings(s []string) { slices.Sort(s) }
-
-func sortedKeys(m map[string]string) []string {
-	out := slices.Sorted(maps.Keys(m))
-	return out
-}
 
 // argIntValue and argFloatValue read a number, reporting whether they COULD.
 // Not [argInt] and [argFloat]: both answer a fallback for an unreadable value,

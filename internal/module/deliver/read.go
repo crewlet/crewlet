@@ -29,11 +29,18 @@ type Reading struct {
 	Text   string
 	Writer string
 
+	// Work is the item it is about, zero where the message names none.
+	Work WorkItem
+
 	Facts  []Fact
 	Answer *Answer
 
 	doc module.Doc
 }
+
+// WorkItem is the ticket, issue or task a delivery is about, as
+// [module.WorkItem] says where each stands.
+type WorkItem struct{ ID, Key, Project string }
 
 // Fact is one pair of [module.Event.Facts] the message has a value for.
 type Fact struct {
@@ -64,6 +71,11 @@ func Read(w *module.Webhook, d module.Doc) (Reading, bool) {
 		Event: e, ID: says(w.ID), At: instant(w.At, d), By: says(e.By), About: says(e.About),
 		Title: says(e.Title), Link: says(e.Link), Text: says(e.Text), Writer: says(e.Writer),
 		doc: d,
+	}
+	// BY ITS ID OR NOT AT ALL: a move or a rename changes a key, and one item would
+	// be charged as two.
+	if id := says(e.Work.ID); id != "" {
+		r.Work = WorkItem{ID: id, Key: says(e.Work.Key), Project: says(e.Work.Project)}
 	}
 	for _, f := range e.Facts {
 		if v := says(f.Value); v != "" {

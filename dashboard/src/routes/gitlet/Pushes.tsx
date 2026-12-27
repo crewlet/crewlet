@@ -46,6 +46,7 @@ import { joinEdges } from "~/lib/range.ts";
 import { useOrgIndex, useSeatBadgeOf } from "~/lib/seats.ts";
 import { codeRest, useCodeQuery } from "~/lib/useCodeQuery.ts";
 import { usePaged } from "~/lib/usePaged.ts";
+import { WORKLET_ITEM_BACKEND } from "~/lib/work.ts";
 import type { QueryErrorCode } from "~/contract/errors.ts";
 import {
   queryErrorCode,
@@ -580,7 +581,10 @@ function PushChips({ push }: { push: CodePushRow }) {
             {run.work_key ? (
               <>
                 Run for{" "}
-                <strong className="mono" title={run.work_backend}>
+                <strong
+                  className="mono"
+                  title={run.work_backend === WORKLET_ITEM_BACKEND ? "Worklet" : run.work_backend}
+                >
                   {run.work_key}
                 </strong>
               </>
