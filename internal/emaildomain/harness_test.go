@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
@@ -150,6 +151,7 @@ type node struct {
 	estate    store.ReplicatedHandle
 	log       *js.DomainLog
 	publisher *statelog.Publisher
+	metrics   *metrics.Recorder // what the publisher counts
 	runner    *statelog.Runner
 	signer    *recordseal.Signer
 	verifier  *recordseal.Verifier
@@ -221,8 +223,10 @@ func newNode(t testing.TB, q *js.Queue, id string, files emaildomain.Files, limi
 	verifier, err := recordseal.NewVerifier(d.Name(), ring)
 	must("NewVerifier", err)
 	moves := &emaildomain.Moves{}
+	recorder, err := metrics.New()
+	must("metrics.New", err)
 	n := &node{t: t, estate: estate, log: log, signer: signer, verifier: verifier, held: &held{DomainConsumer: consumer},
-		answers: &lossy{DomainLog: log}}
+		answers: &lossy{DomainLog: log}, metrics: recorder}
 	runner, err := statelog.NewRunner(statelog.RunnerDeps{
 		Domain: d, Spec: spec, Verifier: verifier, Applier: emaildomain.NewApplier(moves), Fetch: n.held,
 		Log: log, Node: db, DB: estate, Checkpoint: statelog.Position{Stream: spec.Name},
@@ -249,6 +253,7 @@ func newNode(t testing.TB, q *js.Queue, id string, files emaildomain.Files, limi
 		Gates: emaildomain.NewGates(estate.Reader()), Standings: log, Peers: statelogtest.NoPeers,
 		Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
 		Waiter:  runner, Voids: runner, Identity: runner, Admission: reserve, NodeID: id, Generation: gen,
+		Metrics: recorder,
 	})
 	must("NewPublisher", err)
 	index, err := statelog.NewReadIndex(d, spec, log, log.Members, signer, reserve,

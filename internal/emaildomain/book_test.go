@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
 // monday is every harness's clock.
@@ -336,6 +337,34 @@ func TestTheBodyIsStoredBeforeTheRecordThatNamesIt(t *testing.T) {
 		return book.Change{}, nil
 	}); err != nil || files.count() != 1 {
 		t.Errorf("a decision that keeps nothing: %v, with %d files stored", err, files.count())
+	}
+}
+
+// WHAT GOES WELL IS NOT COUNTED AS A WRITE THAT FAILED, which an operator is told of: an
+// email that is taken, whose first decision only finds that its file has to be stored, and
+// a claim that another server has.
+//
+// Mutation: answer errNeedsFile, or email.ErrLost, out of the publisher's decision.
+func TestWhatGoesWellIsNoFailedWrite(t *testing.T) {
+	t.Parallel()
+	n, _ := open(t)
+	s, err := n.Write(t.Context(), answer(n.accepted(t, 1)))
+	if err != nil || s.State != email.StateChecking {
+		t.Fatalf("write an answer: %+v, %v", s, err)
+	}
+	if _, err := n.Claim(t.Context(), s.ID, "a"); err != nil {
+		t.Fatalf("claim it: %v", err)
+	}
+	if _, err := n.Claim(t.Context(), s.ID, "b"); !errors.Is(err, email.ErrLost) {
+		t.Fatalf("claim it once more: %v", err)
+	}
+	counted := map[string]uint64{}
+	for _, series := range n.metrics.Read() {
+		counted[series.Name] += series.Total
+	}
+	if counted[metrics.StatelogPublishRefusals] != 0 || counted[metrics.StatelogPublishOutcomes] == 0 {
+		t.Errorf("counted: %d writes that failed and %d that went well", counted[metrics.StatelogPublishRefusals],
+			counted[metrics.StatelogPublishOutcomes])
 	}
 }
 

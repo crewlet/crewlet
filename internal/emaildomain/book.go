@@ -124,7 +124,9 @@ func (b *Book) write(ctx context.Context, what string, keys *Keys, file *objstor
 	// the rows, which is what the book's states are for, and not in the ledger.
 	opID := statelog.NewOpID(time.Now(), "email-"+what)
 	subject := BookSubject()
-	// besides is the error a decision gives beside a change that has to be written.
+	// besides is what a decision says beside the change it comes to, if any: that the step is
+	// over or somebody else's, or that a body has to be stored first. Neither is an error of
+	// the write, since the publisher counts each of those as a write that failed.
 	var besides error
 	res, err := publish(ctx, b.publisher, statelog.Request{
 		Subject: subject.framework(), Scope: subject.scope(), OpID: opID, Pattern: statelog.PatternArbitrated,
@@ -135,8 +137,12 @@ func (b *Book) write(ctx context.Context, what string, keys *Keys, file *objstor
 			}
 			v := newView(ctx, tx, keys)
 			var decided book.Change
-			if decided, besides = make(v, limits); besides != nil && decided.Empty() {
+			if decided, besides = make(v, limits); besides != nil && !errors.Is(besides, email.ErrLost) {
 				return statelog.Decision{}, besides
+			}
+			if len(decided.Files) > 0 && file == nil {
+				besides = errNeedsFile
+				return statelog.Decision{}, nil
 			}
 			change, refused := v.change(decided, file)
 			if refused != nil || change.empty() {
@@ -154,6 +160,9 @@ func (b *Book) write(ctx context.Context, what string, keys *Keys, file *objstor
 	}
 	return wrote, besides
 }
+
+// errNeedsFile is a decision that keeps a body nobody has stored yet.
+var errNeedsFile = errors.New("emaildomain: the body has to be stored first")
 
 // vouched refuses a decision on a node that holds a record it can't read. The publisher
 // refuses to write one there, but asks after the decision, and one that comes to nothing

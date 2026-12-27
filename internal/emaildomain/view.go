@@ -205,9 +205,6 @@ func (v *view) stored(statement string, args ...any) ([]Row, error) {
 func (v *view) change(c book.Change, file *objstore.Object) (Change, error) {
 	filed := make(map[uuid.UUID]bool, len(c.Files))
 	for _, id := range c.Files {
-		if file == nil {
-			return Change{}, errNeedsFile
-		}
 		filed[id] = true
 	}
 	var out Change
@@ -260,9 +257,6 @@ func (v *view) change(c book.Change, file *objstore.Object) (Change, error) {
 func (c Change) empty() bool {
 	return len(c.Rows)+len(c.Steps)+len(c.Counts)+len(c.Blocks)+len(c.Gone) == 0
 }
-
-// errNeedsFile is a decision that keeps a body nobody has stored yet.
-var errNeedsFile = errors.New("emaildomain: the body has to be stored first")
 
 // list is a set of words as one bound value, `[]` for none.
 func list[T ~string](of []T) (string, error) {
