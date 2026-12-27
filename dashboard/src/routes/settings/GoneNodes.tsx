@@ -15,6 +15,7 @@ import { ObjectHeader } from "~/app/frame/ObjectHeader.tsx";
 import { peekHref } from "~/app/frame/peekAddress.ts";
 import { QueryState } from "~/components/common.tsx";
 import { fmtCount } from "~/lib/format.ts";
+import { startsNow } from "~/lib/nodeAway.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import type { AwayNode } from "~/contract/fleet.ts";
 import type { FleetAnswer, MachineHistoriesAnswer } from "~/protocol/index.ts";
@@ -22,6 +23,7 @@ import { HISTORY_POLL_MS, HistoryCard, useMachineHistory } from "./MachineHistor
 import { AwayTag } from "./AwayTag.tsx";
 import { NodeAlarms } from "./NodeAlarms.tsx";
 import { AwayNote } from "./NodeOrders.tsx";
+import { NodeTabs } from "./NodeTabs.tsx";
 
 type Kept = MachineHistoriesAnswer["nodes"][number];
 
@@ -107,6 +109,7 @@ export function GoneNode({
   const history = useMachineHistory(id, "hour");
   const { data, loading, error, refusal } = history;
   const alarms = <NodeAlarms answer={answer} node={id} />;
+  const machine = data && <HistoryCard {...history} />;
   if (!data && !away) {
     if (loading) return <Skeleton variant="text" rows={6} label="Loading" />;
     return (
@@ -142,7 +145,13 @@ export function GoneNode({
       />
       {away && <AwayNote away={away} now={now} />}
       {alarms}
-      {data && <HistoryCard {...history} />}
+      {away && startsNow(away) ? (
+        <NodeTabs node={id} running={false}>
+          {machine}
+        </NodeTabs>
+      ) : (
+        machine
+      )}
     </>
   );
 }

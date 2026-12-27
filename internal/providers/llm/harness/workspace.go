@@ -167,7 +167,7 @@ func (w *Workspace) Root() string { return w.root }
 // the version probe, the login status, the device sign-in, the token-minting
 // command, and on darwin the credential store's commands — made 0700 on first
 // use: <root>/captures. Each file is unlinked before its child starts
-// ([startChild]), so the directory holds nothing between them, and nothing a
+// ([childrun.Start]), so the directory holds nothing between them, and nothing a
 // crash could leave.
 func (w *Workspace) capturesDir() (string, error) {
 	dir := filepath.Join(w.root, "captures")

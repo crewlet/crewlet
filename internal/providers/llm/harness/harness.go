@@ -105,6 +105,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
@@ -223,11 +224,10 @@ type Provider struct {
 	zone *time.Location
 
 	// janitor empties the captures something still held at their child's
-	// end until it lets go ([janitor]): one per provider, ready as it is.
-	janitor janitor
-	// hooks are the captures' seams ([captureHooks]); nil is the platform.
-	// The suite's alone.
-	hooks *captureHooks
+	// end until it lets go: one per provider, ready as it is.
+	janitor childrun.Janitor
+	// hooks are a run's seams; nil is the platform. The suite's alone.
+	hooks *runHooks
 
 	// pages reads the engine's web fetch's pages; nil is the process's reader
 	// ([publicPages]). The suite's alone.
@@ -742,7 +742,7 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 		return nil, p.fail(llm.KindFatal, fmt.Errorf("%w: %w", llm.ErrNotRunnable, err))
 	}
 	log.DebugContext(ctx, "harness_call", "provider", p.key, "agent", p.harness, "model", p.model,
-		"seat", seat, "exit", res.exitCode, "elapsed_ms", time.Since(started).Milliseconds())
+		"seat", seat, "exit", res.ExitCode, "elapsed_ms", time.Since(started).Milliseconds())
 	connected := false
 	if tools != nil {
 		// THE RECORD WHOLE, THEN THE RUN RELEASED: every request the record
@@ -917,18 +917,18 @@ func (p *Provider) modelInEnv() bool {
 func (p *Provider) completion(
 	ctx context.Context, sent string, res *rawResult, usageDoc string,
 ) (*llm.Completion, error) {
-	p.observeLimits(res.stdout, p.now())
+	p.observeLimits(res.Stdout, p.now())
 	if hit, ok := p.spentPlan(res.spentLine); ok {
 		return nil, p.classified(ctx, hit, hit.Said)
 	}
 	if res.timedOut {
 		return nil, p.fail(llm.KindTimeout, fmt.Errorf(
 			"the harness did not answer within %s — raise timeout_seconds if this model "+
-				"legitimately reasons for longer:\n%s", p.timeout, tail(res.stderr)))
+				"legitimately reasons for longer:\n%s", p.timeout, tail(res.Stderr)))
 	}
 
 	// A RUN THE ENGINE ENDED OVER ITS OUTPUT IS NOT AN ANSWER. Its stdout past
-	// maxOutput, or either stream that ran that far ahead of the engine's
+	// its bound, or either stream that ran that far ahead of the engine's
 	// reading, ended the run where it stood, and everything below would then
 	// parse whatever was kept and hand it back as a completion — a
 	// half-written envelope, a JSON body missing its close, a report cut
@@ -938,24 +938,24 @@ func (p *Provider) completion(
 	// a failure the harness never had. Refused as a SERVER failure so the
 	// fallback chain may try another member and the credential is not
 	// benched: nothing about the prompt was rejected.
-	if res.cut != nil {
-		err := fmt.Errorf("the %s harness's output is incomplete: %w", p.harness, res.cut)
+	if res.Cut != nil {
+		err := fmt.Errorf("the %s harness's output is incomplete: %w", p.harness, res.Cut)
 		// ONLY AN ANSWER PAST ITS BOUND says what the harness printed. A
 		// volume that refused the room ahead, or a reading that fell behind,
 		// says nothing about it, and the cut's own words name the remedy.
-		if res.cut.why == cutBound {
+		if res.Cut.Why == childrun.CutBound {
 			err = fmt.Errorf("%w. No completion comes near %d bytes, so the harness printed "+
 				"something besides one: run `crewlet llm doctor %s` to see what, or point this "+
-				"provider at a model that streams less", err, maxOutput, p.key)
+				"provider at a model that streams less", err, childrun.MaxOutput, p.key)
 		}
 		return nil, p.fail(llm.KindServer, err)
 	}
 
-	out := extract(p.profile, res.stdout)
+	out := extract(p.profile, res.Stdout)
 	// Whether the harness said the run FAILED — a non-zero exit, or its own flag
 	// at the profile's error_paths. It decides where a marker may stand, and
 	// that the call is refused below rather than answered.
-	failed := res.exitCode != 0 || out.failed
+	failed := res.ExitCode != 0 || out.failed
 	// The harness's own report wins over stdout: a profile names one only when
 	// its vendor puts the counts nowhere else. A report that ARRIVED and could
 	// not be read is said out loud, because the counts then fall back to an
@@ -990,12 +990,12 @@ func (p *Provider) completion(
 	// harness's own failure events ([harnessprofile.MarkerScope]), so stdout
 	// is handed over too, as is whether the run FAILED, which decides where a
 	// sentinel may stand ([classifyMarkers]).
-	said := nonEmpty(out.text, res.stdout)
+	said := nonEmpty(out.text, res.Stdout)
 	if hit, ok := classifyMarkers(p.profile, harnessOutput{
-		said: said, stdout: res.stdout, stderr: res.stderr, record: res.record, failed: failed,
+		said: said, stdout: res.Stdout, stderr: res.Stderr, record: res.record, failed: failed,
 		at: p.now(), zone: p.zone,
 	}); ok {
-		return nil, p.classified(ctx, hit, nonEmpty(hit.Said, firstLine(said, res.stderr)))
+		return nil, p.classified(ctx, hit, nonEmpty(hit.Said, firstLine(said, res.Stderr)))
 	}
 
 	// A RUN THE HARNESS SAYS FAILED, FOR NO REASON A PROFILE RECOGNISES, IS A
@@ -1010,9 +1010,9 @@ func (p *Provider) completion(
 	// because only it is known to last; a failure the next call may not meet
 	// must not hold every seat on the node off a working entry.
 	if failed {
-		what := failedRun(p.harness, res.exitCode, out.says)
+		what := failedRun(p.harness, res.ExitCode, out.says)
 		return nil, p.fail(llm.KindServer, fmt.Errorf("%s:\n%s", what,
-			tail(nonEmpty(res.stderr, out.text, res.stdout))))
+			tail(nonEmpty(res.Stderr, out.text, res.Stdout))))
 	}
 	// A RUN NOT SEEN TO ITS END IS A SERVER FAILURE TOO, whatever it printed.
 	// A stdout something the harness left running still held a grace after it
@@ -1025,11 +1025,11 @@ func (p *Provider) completion(
 	//
 	// After the markers, which classify on what the vendor SAID: a spent plan
 	// reported on a stdout a helper then held is still a spent plan.
-	if why := res.unfinished(); why != "" {
+	if why := res.Unfinished(); why != "" {
 		return nil, p.fail(llm.KindServer, fmt.Errorf("the %s harness exited 0, but %s:\n%s",
-			p.harness, why, tail(nonEmpty(res.stderr, res.stdout))))
+			p.harness, why, tail(nonEmpty(res.Stderr, res.Stdout))))
 	}
-	if strings.TrimSpace(res.stdout) == "" {
+	if strings.TrimSpace(res.Stdout) == "" {
 		// Exit zero and nothing on stdout AT ALL — no envelope, no
 		// banner, no prose. Checked before the two cases below because
 		// neither can say anything true about output that does not
@@ -1039,7 +1039,7 @@ func (p *Provider) completion(
 		// member, and the entry is not benched.
 		return nil, p.fail(llm.KindServer, fmt.Errorf(
 			"the %s harness exited 0 but printed nothing at all%s",
-			p.harness, stderrDetail(res.stderr)))
+			p.harness, stderrDetail(res.Stderr)))
 	}
 	if !out.located {
 		// THE PROFILE HAS DRIFTED FROM THE HARNESS. The output parsed, but
@@ -1058,7 +1058,7 @@ func (p *Provider) completion(
 				"installed harness, so nothing it printed can be read as the model's "+
 				"reply. Run `crewlet llm doctor %s` and set "+
 				"providers.llm.%s.overrides.text_paths. It printed:\n%s",
-			p.harness, harnessprofile.PathList(p.profile.TextPaths), p.key, p.key, tail(res.stdout)))
+			p.harness, harnessprofile.PathList(p.profile.TextPaths), p.key, p.key, tail(res.Stdout)))
 	}
 	// LOCATED AND EMPTY IS AN ANSWER OF NOTHING, NOT A FAULT. The harness
 	// exited 0, reported no error, and the text path resolved to an empty
