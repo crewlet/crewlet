@@ -1173,6 +1173,70 @@ func TestARotationOfAManagedDocumentIsNotAsked(t *testing.T) {
 	}
 }
 
+// A SECRET THE DOCUMENT NAMES NOWHERE IS ONLY SEALED: no line of the document
+// may hand it to another agent. So a new one beside answers that stand already
+// is a rotation, which a managed document is not asked about, and a name in its
+// place is refused, since nothing would read it.
+//
+// Mutation: have [setup.PointerFor] mint a pointer for one, and the seat carries
+// it; drop the compare in writeSeat, and the rotation is a change.
+func TestASecretTheDocumentNamesNowhereIsOnlySealed(t *testing.T) {
+	t.Parallel()
+	reqs := []setup.Requirement{
+		{Field: "on", Kind: setup.KindToggle, ConfigPath: "integrations.desk.enabled"},
+		{Field: "queue", Kind: setup.KindText, ConfigPath: "integrations.desk.settings.queue"},
+		{Field: "tags", Kind: setup.KindText, ConfigPath: "integrations.desk.settings.tags", Shape: setup.ShapeLines},
+		{Field: "note", Kind: setup.KindText, ConfigPath: "integrations.desk.settings.note"},
+		{Field: "token", Kind: setup.KindSecret, ConfigPath: "integrations.desk.settings.token",
+			SecretName: "MODULE_DESK__TOKEN__ADA", SealedOnly: true},
+	}
+	const sealed = "secret:MODULE_DESK__TOKEN__ADA by=" + founderRecorded + " source=setup"
+	for name, tc := range map[string]struct {
+		values map[string]string
+		want   []string
+	}{
+		"beside what stands": {
+			map[string]string{"on": "true", "queue": "billing", "tags": "a\nb", "token": "pat-1"},
+			[]string{sealed, "reload: expect="},
+		},
+		"nothing new": {map[string]string{"queue": "billing"}, []string{"reload: expect="}},
+		"a first answer": {
+			map[string]string{"note": "Hello"},
+			[]string{`seat:ada body={"handle":"ada","integrations":{"desk":{"enabled":true,` +
+				`"settings":{"note":"Hello","queue":"billing","tags":["a","b"]}}}} summary= expect= by=` + founderRecorded},
+		},
+		"beside an answer": {
+			map[string]string{"queue": "support", "token": "pat-1"},
+			[]string{sealed, `seat:ada body={"handle":"ada","integrations":{"desk":{"enabled":true,` +
+				`"settings":{"queue":"support","tags":["a","b"]}}}} summary= expect= by=` + founderRecorded},
+		},
+	} {
+		rec := &recorder{seat: []byte(`{"handle":"ada","integrations":{"desk":{"enabled":true,` +
+			`"settings":{"queue":"billing","tags":["a","b"]}}}}`)}
+		if len(tc.want) == 0 || strings.HasPrefix(tc.want[len(tc.want)-1], "reload") {
+			rec.writers = []string{deployToken.OperatorID}
+		}
+		result, err := writer(rec).Write(t.Context(), reqs, setup.Submission{Kind: "desk", Seat: "ada", Values: tc.values, By: founder})
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if !slices.Equal(rec.events, tc.want) || result.RevisionID == "" {
+			t.Errorf("%s wrote\n%q\nwant\n%q", name, rec.events, tc.want)
+		}
+	}
+
+	rec := &recorder{}
+	_, err := writer(rec).Write(t.Context(), reqs, setup.Submission{Kind: "desk", Seat: "ada",
+		Values: map[string]string{"token": "${SHARED_TOKEN}"}, By: founder})
+	if refused, ok := errors.AsType[*setup.ValueError](err); !ok || refused.Field != "token" || len(rec.events) != 0 {
+		t.Errorf("a name for it answered %v and wrote %q", err, rec.events)
+	}
+	if _, err := writer(rec).Write(t.Context(), reqs, setup.Submission{Kind: "desk", Seat: "ada", By: founder}); err == nil ||
+		!strings.Contains(err.Error(), "carried no values") || len(rec.events) != 0 {
+		t.Errorf("a form that says nothing answered %v and wrote %q", err, rec.events)
+	}
+}
+
 // A CONSENT REQUIREMENT TAKES NO VALUE: it is a sign-in a person makes at the
 // vendor, so a value submitted for one is refused rather than written into the
 // document, and the refusal says to sign in.

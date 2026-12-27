@@ -93,6 +93,8 @@ export interface SetupRequirement {
   kind: SetupRequirementKind;
   config_path: string;
   secret_name?: string;
+  /** Kept for one agent alone and named nowhere in the document, so it takes the value itself and no `${VAR}`. */
+  sealed_only?: boolean;
   /** Whether the app cannot work without it, where it is asked. */
   required: boolean;
   /** Asked only while another field of the form holds one of these values. */
