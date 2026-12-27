@@ -10,8 +10,9 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
-// param is one parameter of a line such as Content-Type, its name in lower case.
-type param struct{ name, value string }
+// param is one parameter of a line such as Content-Type, its name in lower case, and with
+// all that stands behind the = as it is written.
+type param struct{ name, value, written string }
 
 type params []param
 
@@ -32,8 +33,9 @@ func parameters(line string) (first string, ps params) {
 			continue
 		}
 		var value string
-		value, rest = parameter(strings.TrimLeft(rest[sign+1:], " \t"))
-		ps = append(ps, param{name, value})
+		written := strings.TrimLeft(rest[sign+1:], " \t")
+		value, rest = parameter(written)
+		ps = append(ps, param{name, value, strings.TrimRight(strings.TrimSuffix(written[:len(written)-len(rest)], ";"), " \t")})
 	}
 	return strings.ToLower(first), ps
 }
@@ -60,6 +62,23 @@ func parameter(text string) (value, rest string) {
 		b.WriteByte(c)
 	}
 	return b.String(), rest
+}
+
+// others are the values that other programs read where this package reads value, if the way
+// it is written leaves them a choice: of one without quotes what stands before a blank or a
+// comment, and of one with quotes that end early, or with a backslash before a sign that
+// needs none, whatever such a program makes of those.
+func (p *param) others() (values []string) {
+	inside, quoted := strings.CutPrefix(p.written, `"`)
+	switch {
+	case !quoted:
+		first := p.written[:strings.IndexAny(p.written+" ", " \t")]
+		values = []string{first, first[:strings.IndexAny(first+"(", "(")]}
+	case inside != p.value+`"` || strings.Contains(inside, `\`):
+		plain, _, _ := strings.Cut(inside, `"`)
+		values = []string{p.written, plain, strings.ReplaceAll(plain, `\`, "")}
+	}
+	return slices.DeleteFunc(values, func(v string) bool { return v == "" || v == p.value })
 }
 
 // all are the values that stand behind name.

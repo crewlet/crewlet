@@ -87,7 +87,7 @@ func (r *reader) letter(p *part, in int) {
 		}
 		r.earlier = append(r.earlier, section{heading, earlier})
 	}
-	r.left += s.left
+	r.left += s.left + s.uncounted
 	for _, f := range l.files {
 		r.file(f, in, slices.Contains(l.shown, f))
 	}
@@ -116,8 +116,8 @@ func (s *sheet) show(p *part) {
 		s.r.page -= len(data)
 		return
 	}
-	data, words := withoutFiles(data)
-	s.left += words
+	data, long := withoutFiles(data)
+	s.uncounted += long
 	data = s.head(data, maxSource)
 	if set == "" {
 		set = statedSet(data)
@@ -296,7 +296,7 @@ func (r *reader) file(p *part, in int, shown bool) {
 	s.showText(r.decode(p.set, s.head(bytes.TrimRight(data, " \t\r\n\x00"), r.page)))
 	r.page -= len(data)
 	r.sections = append(r.sections, section{"text of file " + strconv.Itoa(number), s.lines})
-	r.left += s.left
+	r.left += s.left + s.uncounted
 }
 
 // about is what the copy says about a file whose text does not stand below. shown is

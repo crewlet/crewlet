@@ -11,12 +11,13 @@ import (
 // part is one part of a message: what its header lines say of it, and what stands in it.
 type part struct {
 	header   mailtext.Header
-	kind     string // its type, such as text/html, in lower case
-	set      string // its character set, as it is written
-	flowed   bool   // whether its lines are to be joined again (RFC 3676)
-	delsp    bool   // and the space at their ends is to go
-	bound    string // of a multipart: what stands on the lines between its parts
-	attached bool   // whether it says that it is a file, and not to be shown
+	kind     string   // its type, such as text/html, in lower case
+	set      string   // its character set, as it is written
+	flowed   bool     // whether its lines are to be joined again (RFC 3676)
+	delsp    bool     // and the space at their ends is to go
+	bound    string   // of a multipart: what stands on the lines between its parts,
+	others   []string // and what another program takes for that
+	attached bool     // whether it says that it is a file, and not to be shown
 	names    []string
 	encoding string
 
@@ -42,10 +43,9 @@ func (p *part) starts() bool { return byEnding(ending(worstOf(p.names))) != "" }
 type stream struct {
 	r    *reader
 	text []byte
-	at   int // how far it is read
-	end  int // where the part that was read last ends, before the line end behind it
-	// bounds are the boundaries of the multiparts that are open, the outermost first.
-	bounds []string
+	at   int     // how far it is read
+	end  int     // where the part that was read last ends, before the line end behind it
+	open []*part // the multiparts that are open, the outermost first
 }
 
 var crlf = []byte("\r\n")
@@ -67,7 +67,7 @@ func (r *reader) message(text []byte, levels int) *part {
 }
 
 // part reads the part that begins here, levels deep in others. kind is what it is where it
-// does not say. It returns which line ended it, as the place in bounds of the multipart
+// does not say. It returns which line ended it, as the place in open of the multipart
 // that the line belongs to, or -1 at the end of the text, and whether it is its last one.
 func (s *stream) part(levels int, kind string) (p *part, level int, last bool) {
 	p = &part{}
@@ -103,17 +103,17 @@ func (s *stream) part(levels int, kind string) (p *part, level int, last bool) {
 
 // multipart reads the parts of p. It returns what [stream.part] does.
 func (s *stream) multipart(p *part, levels int) (level int, last bool) {
-	if slices.ContainsFunc(s.bounds, func(b string) bool {
-		return b == p.bound || b+"--" == p.bound || b == p.bound+"--"
+	if slices.ContainsFunc(s.open, func(o *part) bool {
+		return o.bound == p.bound || o.bound+"--" == p.bound || o.bound == p.bound+"--"
 	}) {
 		s.r.fail(BrokenAmbiguous) // one line would end two parts
 		return -1, false
 	}
-	here, inner := len(s.bounds), "text/plain"
+	here, inner := len(s.open), "text/plain"
 	if p.kind == "multipart/digest" {
 		inner = "message/rfc822"
 	}
-	s.bounds = append(s.bounds, p.bound)
+	s.open = append(s.open, p)
 	before, level, last := s.next() // which is for programs that know no parts
 	for level == here && !last && s.r.broken == "" {
 		var child *part
@@ -133,7 +133,7 @@ func (s *stream) multipart(p *part, levels int) (level int, last bool) {
 			s.r.fail(BrokenAmbiguous)
 		}
 	}
-	s.bounds = s.bounds[:here]
+	s.open = s.open[:here]
 	return level, last
 }
 
@@ -195,15 +195,20 @@ func (s *stream) next() (content []byte, level int, last bool) {
 //
 // A line that begins with a boundary and goes on is one by RFC 2046, section 5.1.1, and to
 // Dovecot, and none to most programs. So it breaks the message, unless it is the line of a
-// multipart further in, which all of them ask first: "b" may stand around "b1".
+// multipart further in, which all of them ask first: "b" may stand around "b1". So does the
+// line that ends a part only for a program that reads another boundary than this package.
 func (s *stream) bound(line []byte) (level int, last, ok bool) {
 	line, found := bytes.CutPrefix(line, []byte("--"))
 	if !found {
 		return 0, false, false
 	}
-	for i := len(s.bounds) - 1; i >= 0; i-- {
-		rest, found := bytes.CutPrefix(line, []byte(s.bounds[i]))
+	for i := len(s.open) - 1; i >= 0; i-- {
+		rest, found := bytes.CutPrefix(line, []byte(s.open[i].bound))
 		if !found {
+			if len(s.open[i].others) > 0 && s.open[i].endsForOthers(line) {
+				s.r.fail(BrokenAmbiguous)
+				break
+			}
 			continue
 		}
 		switch string(bytes.TrimRight(rest, " \t")) {
@@ -216,6 +221,16 @@ func (s *stream) bound(line []byte) (level int, last, ok bool) {
 		break
 	}
 	return 0, false, false
+}
+
+// endsForOthers is whether a line ends a part of p for a program that reads its boundary in
+// another way.
+func (p *part) endsForOthers(line []byte) bool {
+	line = bytes.TrimRight(line, " \t")
+	return slices.ContainsFunc(p.others, func(other string) bool {
+		rest, found := bytes.CutPrefix(line, []byte(other))
+		return found && (len(rest) == 0 || string(rest) == "--")
+	})
 }
 
 // maxUnwrapped is what the messages may come to that were sent encoded in the message and
@@ -251,7 +266,7 @@ func (r *reader) describe(p *part, kind string) bool {
 		for i, l := range p.header.All(name) {
 			if again, more := parameters(l); i == 0 {
 				first, ps = again, more
-			} else if again != first || !slices.Equal(more, ps) {
+			} else if again != first || !slices.EqualFunc(more, ps, func(a, b param) bool { return a.name == b.name && a.value == b.value }) {
 				r.fail(BrokenAmbiguous)
 			}
 		}
@@ -294,6 +309,8 @@ func (r *reader) describe(p *part, kind string) bool {
 			return false
 		}
 		p.bound = strings.TrimRight(bounds[0], " \t")
+		at := slices.IndexFunc(params, func(p param) bool { return p.name == "boundary" })
+		p.others = slices.DeleteFunc(params[at].others(), func(o string) bool { return o == p.bound })
 		if p.encoded() { // which every program passes over, since RFC 2045 forbids it
 			r.sign(SignBrokenPart, 1, "a multipart that says it is encoded")
 		}

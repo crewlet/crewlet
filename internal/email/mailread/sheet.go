@@ -37,6 +37,9 @@ type sheet struct {
 	spoken int       // and how many of them were words
 	said   []byte    // what was written since the last link began, as far as a line goes
 	left   int       // how many bytes of the text were not read
+	// uncounted is how many bytes more the copy lacks that are not missing in a comparison
+	// with another text: hidden words for which it has no room, and words too long for one.
+	uncounted int
 }
 
 // line is one line of a text.
@@ -194,7 +197,7 @@ func (s *sheet) takeHidden() string {
 			s.r.sign(p.way, 1, text)
 		}
 		if text == "" { // the copy has as much hidden text as it holds
-			s.left += p.left
+			s.uncounted += p.left
 			continue
 		}
 		if p.left > 0 {

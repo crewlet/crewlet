@@ -109,6 +109,79 @@ func TestWhatIsQuotedStandsBehindWhatIsNew(t *testing.T) {
 	}
 }
 
+// TestALetterheadIsKnownInEachLanguage holds that the header lines which Outlook puts before
+// an earlier message are told in every language that this package knows them in.
+func TestALetterheadIsKnownInEachLanguage(t *testing.T) {
+	t.Parallel()
+	for language, labels := range map[string][4]string{
+		"English": {"From", "Sent", "To", "Subject"}, "German": {"Von", "Gesendet", "An", "Betreff"},
+		"French": {"De", "Envoy\u00e9", "\u00c0", "Objet"}, "Spanish": {"De", "Enviado el", "Para", "Asunto"},
+		"Portuguese": {"De", "Enviada", "Para", "Assunto"}, "Italian": {"Da", "Inviato", "A", "Oggetto"},
+		"Dutch": {"Van", "Verzonden", "Aan", "Onderwerp"}, "Swedish": {"Fr\u00e5n", "Skickat", "Till", "\u00c4mne"},
+		"Danish": {"Fra", "Sendt", "Til", "Emne"}, "Finnish": {"L\u00e4hett\u00e4j\u00e4", "L\u00e4hetetty", "Vastaanottaja", "Aihe"},
+		"Polish": {"Od", "Wys\u0142ano", "Do", "Temat"}, "Czech": {"Od", "Odesl\u00e1no", "Komu", "P\u0159edm\u011bt"},
+		"Russian":             {"\u041e\u0442", "\u041e\u0442\u043f\u0440\u0430\u0432\u043b\u0435\u043d\u043e", "\u041a\u043e\u043c\u0443", "\u0422\u0435\u043c\u0430"},
+		"Turkish":             {"G\u00f6nderen", "G\u00f6nderildi", "Kime", "Konu"},
+		"Simplified Chinese":  {"\u53d1\u4ef6\u4eba", "\u53d1\u9001\u65f6\u95f4", "\u6536\u4ef6\u4eba", "\u4e3b\u9898"},
+		"Traditional Chinese": {"\u5bc4\u4ef6\u8005", "\u5bc4\u4ef6\u65e5\u671f", "\u6536\u4ef6\u8005", "\u4e3b\u65e8"},
+		"Japanese":            {"\u5dee\u51fa\u4eba", "\u9001\u4fe1\u65e5\u6642", "\u5b9b\u5148", "\u4ef6\u540d"},
+	} {
+		// All four of them, as Outlook writes them, and two beside the writer, with wide colons.
+		all := labels[0] + ": a\r\n" + labels[1] + ": b\r\n" + labels[2] + ": c\r\n" + labels[3] + ": d"
+		for name, head := range map[string]string{
+			"all": all, "wide colons": strings.ReplaceAll(all, ":", "\uff1a"),
+			"when and about what": labels[0] + ": a\r\n" + labels[1] + ": b\r\nX: y\r\n" + labels[3] + ": d",
+			"when and to whom":    labels[0] + ": a\r\n" + labels[1] + ": b\r\n" + labels[2] + ": c",
+			"to whom and what":    labels[0] + ": a\r\n" + labels[2] + ": c\r\n" + labels[3] + ": d",
+		} {
+			now, old, ok := strings.Cut(textOf(t, readText(t, "hello\r\n\r\n"+head+"\r\n\r\nearlier")), "\n\n\u27e6quoted")
+			if !ok || now != "hello" || !strings.HasSuffix(old, "earlier") {
+				t.Errorf("in %s, %s, it reads as new:\n%s", language, name, now)
+			}
+		}
+	}
+}
+
+// TestTheMarksOfEarlierMessagesInAPage holds each class and each ID by which a mail program
+// says where an earlier message stands.
+func TestTheMarksOfEarlierMessagesInAPage(t *testing.T) {
+	t.Parallel()
+	for mark, all := range map[string]bool{ // whether all that stands behind it is of that message
+		"class=gmail_quote": false, "class='x yahoo_quoted'": false, "class=gmail_quote_container": false, "class=moz-cite-prefix": false,
+		"class=MOZ-forward-container": false, "id=divRplyFwdMsg": true, "id=x_x_divRplyFwdMsg": true, "id=appendonsend": true,
+	} {
+		now, old, _ := strings.Cut(textOf(t, readPage(t, "<p>first</p><div "+mark+">earlier</div><p>second</p>")), "\n\n\u27e6quoted")
+		switch {
+		case !all && now != "first\n\nearlier\n\nsecond": // which the second answers
+			t.Errorf("%s reads as\n%s", mark, now)
+		case all && (now != "first" || !strings.HasSuffix(old, "earlier\n\nsecond")):
+			t.Errorf("%s has as new\n%s\nand as old\n%s", mark, now, old)
+		}
+		// Alone at the end of a message each stands behind what is new.
+		now, old, ok := strings.Cut(textOf(t, readPage(t, "<p>first</p><div "+mark+">earlier</div>")), "\n\n\u27e6quoted")
+		if !ok || now != "first" || !strings.HasSuffix(old, "earlier") {
+			t.Errorf("%s at the end reads as new:\n%s", mark, now)
+		}
+	}
+	if got := textOf(t, readPage(t, "<p>first</p><div class=quote id=reply>earlier</div>")); strings.Contains(got, "quoted") {
+		t.Errorf("a mark that is none reads as\n%s", got)
+	}
+}
+
+// TestALineIsQuotedTwentyTimesAtMost holds that a line of quote signs takes no more of the
+// copy than its words do.
+func TestALineIsQuotedTwentyTimesAtMost(t *testing.T) {
+	t.Parallel()
+	for name, m := range map[string]mailread.Message{
+		"a text": readText(t, strings.Repeat(">", 100)+"deep"),
+		"a page": readPage(t, strings.Repeat("<blockquote>", 100)+"deep"),
+	} {
+		if !strings.Contains(m.Text, "\n"+strings.Repeat("> ", 20)+"deep") {
+			t.Errorf("%s reads as\n%s", name, m.Text)
+		}
+	}
+}
+
 // TestWhatIsQuotedIsCutFirst holds that a copy which can't hold all of a message has all of
 // what is new, and says how much is missing.
 func TestWhatIsQuotedIsCutFirst(t *testing.T) {

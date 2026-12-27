@@ -149,8 +149,44 @@ func TestAPageThatIsTooMuchSaysSo(t *testing.T) {
 	if m := readPage(t, rules); !strings.Contains(m.Text, "before") || !strings.Contains(m.Text, cut) {
 		t.Errorf("a page with too many comparisons reads as\n%s", m.Text)
 	}
-	if m := readPage(t, rules+"<style>"+strings.Repeat("b{color:red}", 10)+"</style>"); signOf(m, mailread.SignBrokenPart).Count != 1 {
-		t.Errorf("a page with too many rules has the signs %+v", m.Signs)
+	// The rule behind the last one that is read hides nothing.
+	for count, hides := range map[int]bool{9_999: true, 10_000: false} {
+		m := readPage(t, "<style>"+strings.Repeat("b{color:red}", count)+"p{display:none}</style><p>the words</p>")
+		if hidden := strings.Contains(m.Text, "\u27e6hidden, not shown: the words\u27e7"); hidden != hides || (signOf(m, mailread.SignBrokenPart).Count == 0) != hides {
+			t.Errorf("behind %d rules one more counts: %t, with the signs %+v", count, hidden, m.Signs)
+		}
+	}
+	for count, hides := range map[int]bool{999: true, 1_000: false} {
+		m := readPage(t, strings.Repeat("<style></style>", count)+"<style>p{display:none}</style><p>the words</p>")
+		if hidden := strings.Contains(m.Text, "\u27e6hidden, not shown: the words\u27e7"); hidden != hides || (signOf(m, mailread.SignBrokenPart).Count == 0) != hides {
+			t.Errorf("behind %d styles one more counts: %t, with the signs %+v", count, hidden, m.Signs)
+		}
+	}
+	// What nobody writes in a selector, a rule or a value is passed over.
+	nest := func(depth int, inside string) string {
+		return strings.Repeat("@media all{", depth) + inside + strings.Repeat("}", depth)
+	}
+	for sheet, hides := range map[string]bool{
+		strings.Repeat("* ", 15) + "p{display:none}": false, strings.Repeat("p", 1) + strings.Repeat(".a", 8) + "{display:none}": true,
+		"p" + strings.Repeat(".a", 9) + "{display:none}": false, nest(7, "p{display:none}"): true, nest(8, "p{display:none}"): false,
+		"p{font-size:calc(" + strings.Repeat("(", 7) + "0px" + strings.Repeat(")", 7) + ")}": true,
+		"p{font-size:calc(" + strings.Repeat("(", 8) + "0px" + strings.Repeat(")", 8) + ")}": false,
+		"p{font-size:calc(0px" + strings.Repeat(" + 0px", 249) + ")}":                        true,
+		"p{font-size:calc(0px" + strings.Repeat(" + 0px", 251) + ")}":                        false,
+		"@media all" + strings.Repeat(" ", 4_000) + "{p{display:none}}":                      true,
+		"@media all" + strings.Repeat(" ", 4_100) + "{p{display:none}}":                      false,
+	} {
+		m := readPage(t, "<style>"+sheet+"</style><p class=a>the words</p>")
+		if hidden := strings.Contains(m.Text, "\u27e6hidden"); hidden != hides {
+			t.Errorf("%.60s hides: %t", sheet, hidden)
+		}
+	}
+	div := strings.Repeat("<div>", 15)
+	for parts, hides := range map[int]bool{15: true, 16: false} {
+		m := readPage(t, "<style>"+strings.Repeat("* ", parts)+"p{display:none}</style>"+div+"<p>the words</p>")
+		if hidden := strings.Contains(m.Text, "\u27e6hidden"); hidden != hides {
+			t.Errorf("a selector of %d parts hides: %t", parts+1, hidden)
+		}
 	}
 }
 

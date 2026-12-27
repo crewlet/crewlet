@@ -136,7 +136,7 @@ func withoutFiles(page []byte) (rest []byte, left int) {
 		if end-at > maxWord {
 			rest = append(rest, page[copied:at]...)
 			copied = end
-			if !bytes.HasSuffix(page[:at], []byte("base64,")) {
+			if !bytes.HasSuffix(bytes.TrimRight(page[:at], " \t\r\n"), []byte("base64,")) {
 				left += end - at
 			}
 		}
@@ -313,8 +313,9 @@ func (p *page) start(z *html.Tokenizer, closed, full bool) (raw *start) {
 		if p.sheets++; p.sheets > maxSheets {
 			p.broken = "a page with more styles than are read"
 		}
+		full = p.sheets > maxSheets
 	}
-	if full && (name != "style" || p.sheets > maxSheets) {
+	if full {
 		if holds { // its text is counted like any other
 			return &start{element: element{tag: name}}
 		}
