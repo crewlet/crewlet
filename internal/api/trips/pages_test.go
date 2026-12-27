@@ -660,9 +660,24 @@ func TestNoAddressIsLogged(t *testing.T) {
 			t.Errorf("the log has %q", cmp.Or(never[:min(len(never), 24)], "nothing"))
 		}
 	}
-	for _, want := range []string{`"trip_landed"`, `"trip_failed"`, `"trip_refused"`, `"trip_undecided"`, "the vault is away", `"agent":"dev"`, `"by":"ada.admin"`} {
-		if !strings.Contains(said, want) {
-			t.Errorf("the log lacks %s:\n%s", want, said)
+	seen := map[string]int{}
+	for line := range strings.Lines(said) {
+		for event, has := range map[string][]string{
+			`"trip_landed"`: {`"by":"ada.admin"`, `"agent":"dev"`}, `"trip_failed"`: {`"by":"ada.admin"`, `"agent":"dev"`, `"error":`},
+			`"trip_refused"`: {`"by":"`, `"why":`}, `"trip_undecided"`: {`"error":`},
+		} {
+			if !strings.Contains(line, event) {
+				continue
+			}
+			seen[event]++
+			for _, want := range has {
+				if !strings.Contains(line, want) {
+					t.Errorf("a line of the log lacks %s: %s", want, line)
+				}
+			}
 		}
+	}
+	if len(seen) != 4 || !strings.Contains(said, "the vault is away") || !strings.Contains(said, `"by":"bob.admin"`) {
+		t.Errorf("the log has %v, of four that are told, or not why it failed, or not who came with a state of somebody else's:\n%s", seen, said)
 	}
 }

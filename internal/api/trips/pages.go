@@ -228,7 +228,7 @@ const deleteIt = "If you just made an app there and the agent's row doesn't show
 // again answers whoever brings a state that is no good. ONE ANSWER, whatever is wrong with it:
 // which it was is for the log.
 func (p *Pages) again(w http.ResponseWriter, r *http.Request, why string) {
-	log.WarnContext(r.Context(), "trip_refused", "why", why)
+	log.WarnContext(r.Context(), "trip_refused", "why", why, "by", auth.AttributionOf(r.Context()).Name)
 	show(w, r, http.StatusBadRequest, view{
 		Title: "Begin again in Crewlet",
 		Says: []string{
