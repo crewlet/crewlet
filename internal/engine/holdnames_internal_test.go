@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/pushdevice"
@@ -26,8 +27,10 @@ var holdNames = map[string][]string{
 // companyKeyNames is every name expression a companyKey call passes, with the
 // key it names.
 var companyKeyNames = map[string]string{
-	"iamdomain.BlindKeyName": iamdomain.BlindKeyName,
-	"pushdevice.SecretName":  pushdevice.SecretName,
+	"emaildomain.ContentKeyName": emaildomain.ContentKeyName,
+	"emaildomain.LookupKeyName":  emaildomain.LookupKeyName,
+	"iamdomain.BlindKeyName":     iamdomain.BlindKeyName,
+	"pushdevice.SecretName":      pushdevice.SecretName,
 }
 
 // companyKeyHolds is the hold's name for every company key.

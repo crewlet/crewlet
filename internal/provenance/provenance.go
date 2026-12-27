@@ -231,6 +231,12 @@ const (
 	// model is shown it that decides whether it may leave. An outsider's words may
 	// stand in it, so it is read at [TrustExternal].
 	SourceEmailDraft Source = "email_draft"
+
+	// SourceModuleFile is what an installed module's file says to do or says it
+	// read: a step at the vendor, a check's sentence. Whoever wrote the module
+	// wrote it, and an administrator agreed to install it, so it is read at
+	// [TrustExternal] naming no writer.
+	SourceModuleFile Source = "module_file"
 )
 
 // Sources are every surface.
@@ -243,7 +249,7 @@ var Sources = []Source{
 	SourceRepoFile, SourceRepoPatch, SourceRepoCommit,
 	SourceChangeDescription, SourceChangeReview, SourceChangeComment, SourceCheckLog,
 	SourceTurnEnding, SourceServerOutput, SourceDelegatedRequest, SourceAtlas, SourceWebPage,
-	SourceBrowserPage, SourceBrowserHandBack, SourceAssistantInstructions,
+	SourceBrowserPage, SourceBrowserHandBack, SourceModuleFile, SourceAssistantInstructions,
 	SourceEmail, SourceEmailDraft,
 }
 

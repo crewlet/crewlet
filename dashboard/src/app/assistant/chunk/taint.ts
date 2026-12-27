@@ -41,7 +41,10 @@ export const TAINT_SOURCE_WORDS: Readonly<Record<AssistantTaintSource, string>> 
   web_page: "a web page",
   browser_page: "a page in an agent's browser",
   browser_hand_back: "a person's note handing back an agent's browser",
+  module_file: "an integration's own steps",
   assistant_instructions: "Ask Crewlet's instructions",
+  email: "an email",
+  email_draft: "an email an agent wrote",
 };
 
 /** What outside text may hold, as each caution says it. */
