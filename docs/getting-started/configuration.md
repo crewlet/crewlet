@@ -1561,6 +1561,11 @@ dictation:                # optional: voice dictation, on with no setup. See
   session_seconds: 300    # the longest dictation, by time and audio (1..3600)
   idle_seconds: 15        # ends one that sends no audio (1..300)
 
+modules:                  # optional: the list of integrations to offer
+  store: ghcr.io/crewlet/integrations/store   # the default. Your own copy of
+                          #   the signed list, or none to offer none; an
+                          #   installed module never needs it
+
 operate:                  # optional: the operate grant, for whatever runs this
                           #   engine. See the Operate guide
   credential_sha256: "${CREWLET_OPERATE_CREDENTIAL_SHA256}"
@@ -1922,6 +1927,8 @@ modules:
 ```
 
 [`crewlet module add`](../reference/cli.md#crewlet-module-add) writes an entry for you, after showing what the module asks for.
+
+What there is to install comes from a signed list, the store, which each node reads from a container registry when somebody opens it and keeps for an hour. The list names every package by its digest, so a changed list or package is refused. [`modules.store`](#tier-a) in a node's own configuration names a copy of the list, or `none`.
 
 - **The digest decides.** The engine fetches the package with that digest and refuses any other bytes, wherever they come from. The package has to say the version you write.
 - **A change that names a module fetches its package**, checks it and has the company keep it in its [object store](../concepts/object-store.md), and only then takes effect. A package that can't be fetched, isn't the one the digest names or can't be kept refuses the change at `modules.<name>`, saying why, and nothing changes.
