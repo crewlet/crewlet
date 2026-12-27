@@ -445,6 +445,24 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"its copy of stream KV_crewlet_leases, one of 3: the stream goes on while most copies are written; " +
 				"it writes again only once this node is restarted, with its volume well",
 		},
+		"what may be the last whole copy of a stream, which this node's broker no longer writes": {
+			statelog.KindStreamWritesStopped,
+			statelog.Reading{StoppedWrites: 1, StoppedWritesStream: "S", StoppedWritesCopies: 3, StoppedWritesLast: 1},
+			"with its volume well. Its copy of 1 stream may be the last whole one, so crewlet fleet restart refuses this node: " +
+				"what only it holds can be lost as soon as it starts",
+		},
+		"the last whole copies, on a node that would go back to its settings": {
+			statelog.KindStreamWritesStopped,
+			statelog.Reading{StoppedWrites: 2, StoppedWritesStream: "S", StoppedWritesCopies: 3, StoppedWritesLast: 2, StoppedWritesLastKnown: true,
+				StoppedWritesStays: true, StoppedWritesBackBy: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)},
+			"Its copies of 2 streams are the last whole ones, so crewlet fleet restart refuses this node: what only it holds can be lost " +
+				"as soon as it starts. Nobody had it keep its changed settings, and it stays on them for that",
+		},
+		"what may be, on a node that goes back all the same": {
+			statelog.KindStreamWritesStopped,
+			statelog.Reading{StoppedWrites: 1, StoppedWritesAll: true, StoppedWritesLast: 2, StoppedWritesBackBy: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)},
+			"Nobody had it keep its changed settings, so it restarts by itself at 12:00:00 UTC at the latest all the same",
+		},
 		"a consumer's position this node's broker no longer writes": {
 			statelog.KindStreamWritesStopped,
 			statelog.Reading{StoppedWrites: 1, StoppedWritesStream: "S", StoppedWritesConsumer: "c", StoppedWritesCopies: 3},

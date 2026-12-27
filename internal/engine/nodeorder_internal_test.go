@@ -1864,7 +1864,7 @@ func TestAWaitingNodeSaysWhatNotWaitingCosts(t *testing.T) {
 // go says so and waits, until it is told to come back. Forced, it goes.
 //
 // Mutations: judge the stop by what the broker refuses; refuse a restart as well, or a stop of one that
-// switched its streams off since.
+// switched its streams off since; or refuse the stop without a word of copies that the restart would cost.
 func TestANodeIsRestartedBeforeItIsStoppedWhereItsListStopped(t *testing.T) {
 	t.Parallel()
 	const why = "node-a no longer writes its list of streams and has to be restarted before it is stopped"
@@ -1893,6 +1893,14 @@ func TestANodeIsRestartedBeforeItIsStoppedWhereItsListStopped(t *testing.T) {
 			t.Errorf("the streams were read %d times for a stop that is refused whatever they say", q.read)
 		}
 		mustTake(t, e, restart)
+	})
+	synctest.Test(t, func(t *testing.T) {
+		_, e, q := fleet(t, slices.Concat(noList, unwrittenOnA))
+		q.last = lastKnown
+		_, err := e.orderSelf(t.Context(), stop, "node-a")
+		if unwritten, is := errors.AsType[*ListUnwritten](err); !is || unwritten.Last == nil || !unwritten.Last.Known() {
+			t.Errorf("a stop of a node whose copy of a stream is the last whole one too is answered with %v, which doesn't say so", err)
+		}
 	})
 	synctest.Test(t, func(t *testing.T) {
 		_, e, _ := fleet(t, noList)

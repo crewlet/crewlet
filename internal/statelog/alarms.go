@@ -715,6 +715,14 @@ type Reading struct {
 	StoppedWritesCopies   int
 	StoppedWritesAside    bool
 	StoppedWritesKept     string
+	// StoppedWritesLast is of how many streams the broker may hold the last whole copy among those, and
+	// StoppedWritesLastKnown whether those are known to be (coord.LastCopies). StoppedWritesBackBy is
+	// when the node restarts by itself at the latest for all that, to take back changed settings, zero
+	// where it doesn't, and StoppedWritesStays that it would and doesn't, for that.
+	StoppedWritesLast      int
+	StoppedWritesLastKnown bool
+	StoppedWritesBackBy    time.Time
+	StoppedWritesStays     bool
 
 	// BoxLineHarness is the harness this node's company runs in boxes on its
 	// host whose run resuming the largest session it resumes would hold more
@@ -2235,8 +2243,11 @@ var table = []rule{
 			"Restart it even while another node raises stream_copy_short, a refill under way included, " +
 			"which may be waiting for just that; but where that alarm says to restart the node that raises it, " +
 			"do that first, and where it says to copy this node's stream.store_dir first, copy it while the " +
-			"node is stopped. See docs/guides/deployment.md, A stream that is no " +
-			"longer written.",
+			"node is stopped. Where the alarm says that its own copies are the last whole ones, or may be, start any " +
+			"other node that is down first: a whole copy there ends that. Where none is, stop the node with crewlet " +
+			"fleet stop, copy its stream.store_dir, to be able to read afterwards what only it holds, and start it. " +
+			"One that goes back to its old settings by itself does neither: have it keep the new ones before then. " +
+			"See docs/guides/deployment.md, A stream that is no longer written.",
 	},
 	{
 		// Judged against the line the node kept at its start and the harnesses
@@ -3440,7 +3451,7 @@ func (r Reading) stoppedWritesSaid() string {
 	switch {
 	case r.StoppedWritesAside:
 		return "this node's broker could no longer write its list of streams, so it switched its streams off: the fleet " +
-			"goes on without it, with one copy fewer, and this node runs on as a client of the others"
+			"goes on without it, with one copy fewer, and this node runs on as a client of the others" + r.lastCopiesSaid()
 	case r.StoppedWritesAll:
 		said = "this node's broker switched all its streams off: it writes and reads none of them"
 	case r.StoppedWritesStream == "":
@@ -3467,7 +3478,36 @@ func (r Reading) stoppedWritesSaid() string {
 	if r.StoppedWrites > 1 && !r.StoppedWritesAll {
 		said += fmt.Sprintf(", and %d more", r.StoppedWrites-1)
 	}
-	return said + "; it writes again only once this node is restarted, with its volume well"
+	return said + "; it writes again only once this node is restarted, with its volume well" + r.lastCopiesSaid()
+}
+
+// lastCopiesSaid is what a restart of the node can cost, in sentences of its own, and nothing where it
+// can't cost anything.
+func (r Reading) lastCopiesSaid() string {
+	n := r.StoppedWritesLast
+	if n == 0 {
+		return ""
+	}
+	one := func(one, more string) string {
+		if n == 1 {
+			return one
+		}
+		return more
+	}
+	is := one(" may be the last whole one", " may be the last whole ones")
+	if r.StoppedWritesLastKnown {
+		is = one(" is the last whole one", " are the last whole ones")
+	}
+	said := ". Its " + one("copy", "copies") + " of " + words.Count(n, "stream", "streams") + is +
+		", so crewlet fleet restart refuses this node: what only it holds can be lost as soon as it starts"
+	switch {
+	case r.StoppedWritesStays:
+		said += ". Nobody had it keep its changed settings, and it stays on them for that"
+	case !r.StoppedWritesBackBy.IsZero():
+		said += ". Nobody had it keep its changed settings, so it restarts by itself at " +
+			r.StoppedWritesBackBy.UTC().Format(time.TimeOnly) + " UTC at the latest all the same"
+	}
+	return said
 }
 
 // EvaluateLocal reports every [LocalKinds] alarm currently true, in the

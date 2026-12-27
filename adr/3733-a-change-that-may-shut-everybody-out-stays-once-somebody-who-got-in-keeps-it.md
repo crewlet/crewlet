@@ -10,6 +10,7 @@
   - `internal/engine.TestANodeKeepsAChangeForWhoeverMayMakeIt`
   - `internal/engine.TestANodeGoesBackFromAChangeThatNobodyKeeps`
   - `internal/engine.TestANodeThatGoesBackKeepsWhatItsCopiesAloneHold`
+  - `internal/engine.TestANodeThatGoesBackStaysForItsLastWholeCopies`
   - `internal/engine.TestANodeThatWasToldToGoIsLeftToThat`
   - `internal/engine.TestARestartIsCheckedWithTheFileItGoesBackTo`
   - `internal/api.TestANodeIsToldToKeepItsSettings`
@@ -57,6 +58,12 @@ minutes past its own ten at most, or two nodes that crash in turn would hold it 
 look can tell any more, the node goes ten minutes after the last one that could, and logs that
 messages may be lost. A copy that nobody can look at may be one of a node that never comes back,
 and would hold this one for good.
+
+**And so do copies of its own that it no longer writes and that are known to be the last whole
+ones**, which the restart would start again ([ADR-3395](3395-a-node-restarts-when-the-fleet-can-spare-it.md)).
+No other copy will ever make up for them, so the node stays on the changed settings until somebody
+comes, and its alarm says so on every node. Where they only may be the last ones it goes after the
+ten minutes.
 
 ## Why the obvious alternatives are wrong
 

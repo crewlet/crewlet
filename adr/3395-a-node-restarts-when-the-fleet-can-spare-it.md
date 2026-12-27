@@ -13,6 +13,9 @@
   - `internal/engine.TestANodeStaysWhileAnothersCopyLacksMessages`
   - `internal/engine.TestANodeWhoseCopyStoppedGoesPastOneThatWaitsForIt`
   - `internal/engine.TestNoTwoNodesWaitForEachOtherForGood`
+  - `internal/engine.TestNothingStartsTheLastWholeCopiesAgainByItself`
+  - `internal/engine.TestANodeStaysForACopyThatStopsWhileItDrains`
+  - `internal/shortcopy.TestAStoppedCopyIsTheLastWholeOneUntilAnotherHoldsAsMuch`
   - `internal/engine.TestNoWalkTakesTheLastOfAnything`
   - `internal/engine.TestTwoThatWaitedForWhatIsOverGoOneAfterTheOther`
   - `internal/engine.TestOfTwoThatWaitOneClaimsItsTurn`
@@ -73,6 +76,16 @@ or two stops without any one of them, whenever it goes. A node that is to stay d
 doesn't go then ([ADR-3625](3625-a-stopped-node-stays-down-until-somebody-starts-it.md)).
 And a copy that the node's own broker no longer writes counts for neither rule, since
 only its next start mends that.
+
+**That start can cut such a copy down to what the others hold.** So where it may be the
+last whole one, nothing starts the node again by itself: a restart and a change of its
+settings are refused, and a node that was told to restart before its copy stopped stays.
+The node knows of the others' copies what it found while it still wrote its own. They are
+known to lack messages where the last look found that, and whole where it did and their
+node is up and has gone as far since. Of any other it can't be told. A whole copy elsewhere
+lets the restart go. Without one the refusal says which of the two it is, forcing is taken
+and not offered, and a stop goes: after that nobody starts the node who wasn't told
+([ADR-3625](3625-a-stopped-node-stays-down-until-somebody-starts-it.md)).
 
 A copy that another node's broker no longer writes is none of the majority, though
 the stream's leader calls it level: that node goes first. A node that has such a

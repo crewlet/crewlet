@@ -857,10 +857,26 @@ While other members still write the stream, the node with the failed copy does t
 What to do: look at the volume under `stream.store_dir`, and once it is well, restart that node. With several members, restart one at a time, each once the one before it raises no [`stream_copy_short`](#a-member-whose-copy-is-short). [`crewlet fleet restart`](fleet.md#restarting-or-draining-a-node) refuses the other members where this one has to go first, and names it, and says so where its `store_dir` has to be copied before.
 
 - **Another node raises `stream_copy_short`**: don't wait for that alarm on a node that you haven't restarted, because its refill can be waiting for this restart, even one that is under way. If that alarm says to restart the node that raises it, do that first: this node may hold the only whole copy. If that order is refused because of this node, [repeat it](fleet.md#restarting-or-draining-a-node). Where two nodes say so, go on to the second as soon as the first one's broker answers again: until then the order is refused, so repeat it. Don't wait for the first one's engine, which gets up only after this node's restart.
-- **That alarm says to copy this node's `store_dir` first**: copy it while the node is stopped. Have its machine stop it then, since `crewlet fleet restart` starts it again at once.
+- **That alarm says to copy this node's `store_dir` first**: [stop the node](#where-the-stopped-copies-may-be-the-last-whole-ones), copy it, then start the node.
 - **Only two nodes are left, and both are refused, each because the other's copy lacks messages**: the third was removed from the broker's cluster, and one of the two no longer writes the [list of streams](#when-it-is-the-list-of-streams). No order goes through then without `-force`. Copy the `store_dir` of the node with the stopped list first: copy it while the node is stopped. Have its machine stop it then, since `crewlet fleet restart` starts it again at once. Once it is back, go by the other one's alarm.
 - **Two nodes no longer write something**: neither waits for the other to be well again, and they go one after the other. The first one to restart logs `node_restart_leaves_one_copy` with the streams that the other no longer writes, the list among them: they take no writes until the first is back.
 - **Another node is down or can't get up while a [list of streams](#when-it-is-the-list-of-streams) is stopped**: restart the node with the stopped list all the same. It waits only for what can finish without its restart, so not for the other one, which gets up only after it, nor for one that somebody drained, whose own restart comes after this one. Where that one was restarted just now, the order is refused until its broker answers again, for ten minutes at most: repeat it. The node that goes logs `node_restart_leaves_one_copy` with the streams that take no writes meanwhile.
+
+##### Where the stopped copies may be the last whole ones
+
+A start writes the copies again, and can cut them down to what the others hold. So where another member that is up holds as much, the restart above goes. Where none is known to, nothing starts the node again by itself:
+
+- **`crewlet fleet restart` and `crewlet fleet set` are refused**, and nothing is changed. The refusal says that these copies are the last whole ones, where every other member's was found to lack messages, or that they may be, where another one couldn't be compared or its node is down. If a node that is down could still tell, it says to start that one first.
+- **A node that was told to restart, and whose copy stops while it finishes its work, stays**, and is listed with the same words as what it waits for.
+- **A node that would [go back to its settings from before](node-settings.md#changing-a-setting) stays on the changed ones**: for good where its copies are known to be the last whole ones, and for ten minutes where that can't be told. `/health` and the `stream_writes_stopped` alarm say so meanwhile, and when it goes.
+
+**Where a restart is refused for this, a stop goes.** After a stop nothing starts the copies again by itself, so their directory can be copied first. The stop's answer says so, and `crewlet fleet start` once more:
+
+1. `crewlet fleet stop <node> -wait`. If that is refused, for the list of streams say, stop the node where it runs.
+2. Copy its `stream.store_dir`, to be able to [read](#the-old-blocks) afterwards what only it held. The copy can't be put back.
+3. `crewlet fleet start <node>`.
+
+`-force` has the restart or the change go all the same. A forced restart starts the node's copies again at once, also where they may be the last whole ones. What only they hold can be lost. A restart by the machine itself (`SIGTERM`, a StatefulSet's rolling update, a reboot) asks nobody.
 
 What this doesn't cover:
 

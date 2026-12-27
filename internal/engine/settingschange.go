@@ -317,7 +317,7 @@ func (e *Engine) unchanged(ctx context.Context, err error) error {
 	if isRefused(err) {
 		return err
 	}
-	return e.besideItsCopies(ctx, err)
+	return e.besideItsCopies(ctx, coord.AwayRestart, err)
 }
 
 // sparesSettings is nil where the changed settings leave the company and the broker what they need of this node: a role

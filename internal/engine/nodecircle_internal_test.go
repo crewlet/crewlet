@@ -1098,7 +1098,7 @@ func (f *trio) forces(asked []string, refused map[string]error) (forced, early b
 		if !n.begun || held == nil {
 			continue
 		}
-		more, _ := errors.AsType[*HoldsMore](n.engine.besideItsCopies(f.t.Context(), held))
+		more, _ := errors.AsType[*HoldsMore](n.engine.besideItsCopies(f.t.Context(), coord.AwayRestart, held))
 		if early = early || more.Early(); more.Early() || more.Sure() {
 			continue
 		}

@@ -9371,6 +9371,7 @@ that was stopped.
 | `waits` | What a `waiting` node waits for, in a sentence |
 | `failed` | From the first start of its engine that failed until one that doesn't: the `error`, how many `tries` have failed in a row and `since` when, the `version` that failed, and the `next_try`, absent where that is up to what runs the node |
 | `overdue` | It restarts and isn't back: ten minutes after it went down, or 45 seconds after a process that said no more. It holds no other node up, and is listed for a day. Or it is stopped, and nothing there has answered for it for 45 seconds: only its machine starts it. That one is listed for 30 days |
+| `warning` | What the node's next start can cost, in a sentence's words: where it was stopped with copies that [may be the last whole ones](../guides/deployment.md#where-the-stopped-copies-may-be-the-last-whole-ones), and where it is started after that |
 
 Two fields report failures whose only symptom is an absence: `unmanned_roles`
 lists the roles the company needs that no live node performs (`gitlet` only
@@ -9885,8 +9886,8 @@ Tell any node through any other. [Restarting or draining a node](../guides/fleet
 |---|---|
 | `confirm` | The node id again |
 | `mode` | What the next start runs as, for that start alone: `normal`, `maintenance` or `seal` ([the three modes](../guides/retention.md#the-three-modes)). Left out, what its command line says |
-| `now` | Don't wait: turns still running are ended, and run again by the next holder of each seat. A stop ends what agents run in boxes there too |
-| `force` | Go although another node is away, the broker needs this one, it wouldn't start again, or, for a stop, no other node has its roles; or although none of that could be told |
+| `now` | Don't wait: turns still running are ended, and run again by the next holder of each seat. A stop ends what agents run in boxes there too. A restart still isn't taken where it would be refused with `node_last_copies` |
+| `force` | Go although another node is away, the broker needs this one, a restart starts copies again that may be the last whole ones, it wouldn't start again, or, for a stop, no other node has its roles; or although none of that could be told |
 
 Asked again of a node that does it already, an order changes `mode`, `now` and `force` and nothing else. A drained node can be told to restart or to stop, and until it goes down a node told one of the two can be told the other.
 
@@ -9901,6 +9902,7 @@ Asked again of a node that does it already, an order changes `mode`, `now` and `
 | `404` | `node_not_running` | No process answers for the node. Where it is down for a restart, was stopped, or its engine failed and something else starts it again, `detail` says so |
 | `409` | `nodes_away` | Another node is starting, restarting, draining, drained or stopping |
 | `409` | `node_needed` | The broker would lose its majority with the node, or messages that another member's copy lacks, or may turn out to lack a moment after a crash. For a stop also: no other node at work has a role of its that the company needs, the broker keeps something in one or two copies, one of them there, or the node's own broker [no longer writes its list of streams](../guides/deployment.md#when-it-is-the-list-of-streams), which its restart mends |
+| `409` | `node_last_copies` | A restart alone: the node's broker no longer writes some of its copies, and they [are the last whole ones, or may be](../guides/deployment.md#where-the-stopped-copies-may-be-the-last-whole-ones). A stop goes. `force` is taken and not offered |
 | `409` | `node_would_not_start` | The node [wouldn't start again](cli.md#checking-a-start): `detail` says what is wrong, and which release says so where another one is installed by now |
 | `409` | `node_starting` | The node has not finished starting. One whose starts fail takes an order between two of them |
 | `409` | `node_restarting` | A drain or a start of a node that is restarting, or a drain of one whose engine can't run |
@@ -10065,7 +10067,7 @@ The answer is `202` where the file was changed, and `200` for a check and for a 
 | `503` | `node_settings_undecided` | Whether Crewlet can change the file could not be told. It has `change` too |
 | `500` | `node_settings_failed` | Anything else |
 
-The rest is refused as [a restart](#restarting-and-draining-a-node) is, `node_needed` also where the node gives up a role that no other has. A node whose engine is down is held up by no other that is away, and by nothing the broker needs.
+The rest is refused as [a restart](#restarting-and-draining-a-node) is, `node_needed` also where the node gives up a role that no other has, and `node_last_copies` since a change restarts the node. A node whose engine is down is held up by no other that is away, and by nothing the broker needs.
 
 ### Keeping a change of a node's settings
 

@@ -396,8 +396,10 @@ type comparedQueue struct {
 	likely     []string
 	uncompared map[string][]string
 	settling   []shortcopy.Settling
-	fail       error
-	stopped    []stoppedwrites.Stop
+	// last is which of this node's own copies, no longer written, may be the last whole ones.
+	last    []shortcopy.Last
+	fail    error
+	stopped []stoppedwrites.Stop
 	// during runs while the copies are compared.
 	during func()
 	asked  int
@@ -424,15 +426,18 @@ func (q *comparedQueue) OthersLack(context.Context) (shortcopy.Others, error) {
 	}
 	return shortcopy.Others{Lacking: q.lacking, Stopped: q.still, Unlisted: q.unlisted, Fuller: q.fuller, CopyFirst: q.first,
 		Heard: q.heard, Untold: q.untold, Aside: q.aside, Elsewhere: q.elsewhere, Uncompared: q.uncompared,
-		Settling: q.settling, Likely: q.likely}, q.fail
+		Settling: q.settling, Likely: q.likely, Last: q.last}, q.fail
 }
+
+func (q *comparedQueue) LastCopies() []shortcopy.Last { return q.last }
 
 func (q *comparedQueue) StoppedWrites() []stoppedwrites.Stop { return q.stopped }
 
-// The queue is asked through two interfaces it might stop satisfying, unnoticed.
+// The queue is asked through three interfaces it might stop satisfying, unnoticed.
 var (
-	_ copyComparer = (*jetstream.Queue)(nil)
-	_ brokerWrites = (*jetstream.Queue)(nil)
+	_ copyComparer    = (*jetstream.Queue)(nil)
+	_ brokerWrites    = (*jetstream.Queue)(nil)
+	_ lastCopiesHeard = (*jetstream.Queue)(nil)
 )
 
 // A NODE STAYS WHILE ANOTHER'S COPY LACKS WHAT ITS OWN HOLDS, which would be lost once it is back. A
@@ -740,6 +745,8 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 			queue: comparedQueue{stopped: stop(stoppedwrites.Metadata, "")}, down: []string{"node-c", "node-d", "node-e"}, mends: true},
 		"no copy written here": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-c"}}, fail: unread,
 			stopped: stop(stoppedwrites.Broker, "")}, streams: []shortcopy.Stream{atRisk}, down: []string{"node-c", "node-d", "node-e"}},
+		"no copy written here, and one may be the last whole one": {queue: comparedQueue{last: lastUntold, fail: unread,
+			stopped: stop(stoppedwrites.Broker, "")}, fails: "it may be the last whole one"},
 	} {
 		judged := func(t *testing.T, streams []shortcopy.Stream) {
 			t.Parallel()
@@ -771,7 +778,7 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 			case !refused && tc.fails == "" && err != nil, tc.fails != "" && (err == nil || !strings.Contains(err.Error(), tc.fails)):
 				t.Errorf("judged with %v, want %q", err, tc.fails)
 			}
-			if stopped := name == "no copy written here"; stopped != (q.asked+q.read == 0) {
+			if idle := slices.ContainsFunc(q.stopped, func(s stoppedwrites.Stop) bool { return s.Scope == stoppedwrites.Broker }); idle && q.read > 0 || q.asked == 0 {
 				t.Errorf("the others were asked %d times and the streams read %d", q.asked, q.read)
 			}
 		}
@@ -971,7 +978,7 @@ func TestARefusalSaysWhereForcingMayTakeTheOnlyCopy(t *testing.T) {
 		"it no longer writes its own": {order: restart,
 			queue: comparedQueue{lacking: lack, stopped: []stoppedwrites.Stop{{Scope: stoppedwrites.Stream, Stream: "A"}}}},
 		"the broker names the copy":   {order: restart, queue: comparedQueue{lacking: lack}, well: true, asked: 1, more: true, want: []string{"node-c"}},
-		"a third holds what it lacks": {order: restart, queue: comparedQueue{lacking: lack, elsewhere: []string{"A"}}, more: true, want: []string{"node-c"}},
+		"a third holds what it lacks": {order: restart, queue: comparedQueue{lacking: lack, elsewhere: []string{"A"}}, more: true},
 		"nobody could judge, and another's lacks messages": {order: restart, queue: comparedQueue{lacking: lack, unread: noAnswer}, well: true,
 			asked: 2, more: true, want: []string{"node-c"}},
 		"nobody could judge, and they can't be compared": {order: restart, queue: comparedQueue{fail: errStoreDown}, well: true, asked: 2, more: true},

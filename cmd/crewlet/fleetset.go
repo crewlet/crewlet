@@ -68,8 +68,8 @@ func fleetSet(environ config.Source, args []string, stdout, stderr io.Writer) er
 		typed = fs
 		fs.BoolVar(&check, "check", false, "say what the change would do, and make nothing of it")
 		fs.BoolVar(&now, "now", false, "don't wait for the work the node runs: "+orderFlags[engine.NodeRestart].now)
-		fs.BoolVar(&force, "force", false, "go although another node is away, or the fleet's broker or the company needs "+
-			"this one. Never with settings that it wouldn't start with")
+		fs.BoolVar(&force, "force", false, "go although another node is away, the fleet's broker or the company needs "+
+			"this one, or its copies of some streams may be the last whole ones. Never with settings that it wouldn't start with")
 		fs.BoolVar(&wait, "wait", false, "wait until the node is back, and say whether it kept the change. One that "+
 			"somebody who gets in has to have it keep, this does")
 		fs.BoolVar(&keep, "keep", false, "have the node keep the change that it is at work with and would go back from")

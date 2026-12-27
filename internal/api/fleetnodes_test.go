@@ -186,6 +186,8 @@ func TestEveryRefusalOfAnOrderIsAnsweredAndRecordedAsItIs(t *testing.T) {
 			"node_needed", `he copy of 1 stream on "node-c" lacks messages`, types.AuditRefused, "node_needed"},
 		{&engine.BrokerNeedsNode{Node: "node-b", FewCopies: 2}, http.StatusConflict, "node_needed",
 			"2 streams have too few copies to go on without node-b", types.AuditRefused, "node_needed"},
+		{&engine.LastCopies{Node: "node-b", Streams: 2, Lacking: []string{"node-c"}}, http.StatusConflict, "node_last_copies",
+			"they are the last whole ones: those on \"node-c\" lack messages. A restart would start them again at once", types.AuditRefused, "node_last_copies"},
 		{&engine.RolesNeedNode{Node: "node-b", Roles: []placement.NodeRole{placement.RoleWorkers}},
 			http.StatusConflict, "node_needed", `o other node that takes work has the role "workers"`, types.AuditRefused,
 			"node_needed"},
@@ -340,6 +342,15 @@ func TestAPersonIsToldToWaitOnlyForWhatPasses(t *testing.T) {
 			`ask again, and don't force node-b: copies on "node-c" lack messages that its own hold`},
 		{&engine.HoldsMore{Refusal: away(restarts), Lacking: []string{"node-c", "node-d"}},
 			`wait for it, and don't force node-b: copies on "node-c" and "node-d" lack messages that its own hold`},
+		{&engine.LastCopies{Node: "node-b", Streams: 1, Untold: []string{"node-c"}, Down: []string{"node-c"}}, "start \"node-c\" and ask again once it is up"},
+		{&engine.LastCopies{Node: "node-b", Streams: 1, Lacking: []string{"node-c"}},
+			"what only node-b holds can be lost as soon as it starts again. To be able to read it afterwards, stop node-b and copy its " +
+				"stream.store_dir before you start it. If the stop is refused, stop it where it runs"},
+		{&engine.HoldsMore{Refusal: away(restarts), Last: &engine.LastCopies{Node: "node-b", Streams: 2, Untold: []string{"node-c"}}},
+			"wait for it, and don't force node-b: it no longer writes its copies of 2 streams, and they may be the last whole ones"},
+		{&engine.ListUnwritten{Node: "node-b", Last: &engine.LastCopies{Node: "node-b", Streams: 2, Lacking: []string{"node-c"}}},
+			"don't restart it first, since it no longer writes its copies of 2 streams, and they are the last whole ones. Stop it where it " +
+				"runs, or force node-b to go, and do without it until it is started"},
 	} {
 		refusal, known := api.RenderNodeRefusal("node-b", tc.err)
 		if hint, _ := refusal.Fields["hint"].(string); !known || hint != tc.says {

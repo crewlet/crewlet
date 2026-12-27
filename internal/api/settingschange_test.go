@@ -247,6 +247,9 @@ func TestEveryRefusalOfAChangeIsAnsweredAsItIs(t *testing.T) {
 			"node-c is restarting", map[string]any{"actions": []any{"wait", "force"}}},
 		{&engine.HoldsMore{Refusal: &engine.OthersAway{Nodes: []coord.NodeAway{{Node: "node-c", Reason: coord.AwayRestart}}},
 			Lacking: []string{"node-d"}}, http.StatusConflict, "nodes_away", "node-c is restarting", nil},
+		{&engine.LastCopies{Node: "node-b", Streams: 2, Lacking: []string{"node-c"}}, http.StatusConflict, "node_last_copies",
+			"othing was changed: node-b no longer writes its copies of 2 streams, and they are the last whole ones: those on \"node-c\" lack messages. " +
+				"This change restarts the node, which would start them again at once", nil},
 		{&engine.RolesNeedNode{Node: "node-b", Roles: []placement.NodeRole{placement.RoleWorkers}}, http.StatusConflict, "node_needed",
 			`"workers"`, map[string]any{"actions": []any{"wait", "force"}}},
 		{fmt.Errorf("%w (node-b: it isn't at work)", engine.ErrNodeNotRunning), http.StatusNotFound, "node_not_running", "it isn't at work", nil},
