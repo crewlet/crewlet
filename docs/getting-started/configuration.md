@@ -358,6 +358,7 @@ is for, and what turning email on asks for.
 | `domain` | none | What stands behind the @ of every agent's address, `handle@domain`. At most 189 characters, in ASCII (other letters in their `xn--` form), and no ending that many owners share, such as `co.uk`. |
 | `server_name` | none | The mail server's own name: the domain's MX entry names it, it greets other mail servers with it, and its certificate is for it. Never the domain itself. |
 | `contact` | none | Where somebody turns when an email went wrong: an https address, or an email address at neither `domain` nor `server_name`. At most 254 characters. |
+| `footer` | none | The company's details, below every email an agent sends. At most 1000 characters, never a credential, and no `${VAR}`: nothing looks one up here. |
 | `postmaster` | none | The agent, by handle, who reads what is written to `postmaster` and `abuse`. |
 | `checks.model` | none | The model that reads every email, in and out: a `providers.llm` key or `fleet:<key>`, held to the rule of [Ask Crewlet's model](#ask-crewlet). |
 | `checks.second_model` | none | The model that has to agree before an email is refused, held to the same rule. It shares no entry with `checks.model`, and two models of one maker bring a warning. |

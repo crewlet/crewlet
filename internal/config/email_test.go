@@ -153,6 +153,32 @@ func TestAnEmailSettingWrittenRightIsAdmitted(t *testing.T) {
 	}
 }
 
+// A FOOTER IS WORDS THAT ANYBODY MAY READ AS THEY STAND, since every stranger an agent writes
+// to gets them: at most 1,000 characters, however many bytes they take, no credential, which
+// the refusal does not repeat, and no variable, which nothing looks up.
+//
+// Mutation: drop any one arm of config's validateFooter, or count bytes.
+func TestAFooterIsWordsAnybodyMayRead(t *testing.T) {
+	t.Parallel()
+	refused := func(text string) []config.Problem {
+		return emailProblems(t, "name: Acme\nemail:\n  footer: \""+text+"\"\n")
+	}
+	for _, text := range []string{strings.Repeat("ß", config.MaxFooter), `Example Ltd.\n1 Main Street, $5 a visit`} {
+		if problems := refused(text); len(problems) > 0 {
+			t.Errorf("the footer %.40q is refused: %+v", text, problems)
+		}
+	}
+	oneProblem(t, refused(strings.Repeat("ß", config.MaxFooter+1)), "email.footer", "out_of_range",
+		fmt.Sprintf("runs to %d characters; shorten it to at most %d", config.MaxFooter+1, config.MaxFooter))
+	oneProblem(t, refused("Example Ltd., ${COMPANY_ADDRESS}"), "email.footer", "shape", "${COMPANY_ADDRESS} is not looked up here")
+	secret := "ghp_" + strings.Repeat("a1B2", 9)
+	problems := refused("Example Ltd., our key is " + secret)
+	oneProblem(t, problems, "email.footer", "conflict", "looks like a credential")
+	if strings.Contains(fmt.Sprint(problems), secret) {
+		t.Error("the refusal repeats the credential")
+	}
+}
+
 // EMAIL CAN'T BE ON WITHOUT WHAT IT RUNS WITH, each missing part named at its own field,
 // all in one answer.
 //
@@ -364,6 +390,9 @@ email:
   domain: agents.example.com
   server_name: mx.agents.example.com
   contact: https://example.com/contact
+  footer: |
+    Example Ltd., 1 Main Street
+    Managing directors: "Jane" Doe
   postmaster: maya
   checks:
     model: fleet:strong
@@ -426,6 +455,7 @@ func TestEmailsLengthsInTheSchemaAreTheRules(t *testing.T) {
 	}{
 		{reflect.TypeFor[config.Email](), "Domain", email.MaxDomain},
 		{reflect.TypeFor[config.Email](), "Contact", config.MaxContact},
+		{reflect.TypeFor[config.Email](), "Footer", config.MaxFooter},
 		{reflect.TypeFor[config.EmailChecks](), "NeverSend", config.MaxNeverSend},
 	} {
 		f, ok := want.block.FieldByName(want.field)

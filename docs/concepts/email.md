@@ -10,6 +10,9 @@ email:
   domain: agents.example.com
   server_name: mx.agents.example.com
   contact: https://example.com/contact
+  footer: |
+    Example Ltd., 1 Main Street, Springfield
+    https://example.com/privacy
   postmaster: maya
   checks:
     model: fleet:strong
@@ -35,6 +38,14 @@ An agent's address is its handle at `domain`: `maya@agents.example.com`. People 
 Some names have a meaning of their own at a mail domain, so while email is on no agent may have the handle `postmaster`, `abuse`, `mailer-daemon`, `noreply` or `engine`. What is written to `postmaster` and `abuse` is read by the agent `postmaster` names.
 
 `contact` is where somebody turns when their email went wrong. It is a page on the web, or an address some other mail server takes mail for, since the agents' own is what didn't work.
+
+## What every email says
+
+An agent's email is plain text. Its first line is Crewlet's own, whatever the agent wrote: `I am an AI agent of Example Ltd.`, with the company's `name`. People have a right to know that, in the European Union by law.
+
+Below the agent's words stands `footer`, the company's details: what the law asks of a business letter in many countries, such as the registered name, the address and the register number, and a link to the privacy notice. Without a `footer` nothing stands there.
+
+Nothing is quoted of the email that is answered, so no stranger's words reach the check of what goes out.
 
 ## The checks
 

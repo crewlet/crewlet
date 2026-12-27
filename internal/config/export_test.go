@@ -152,9 +152,11 @@ func Advices() []Advice {
 }
 
 // EmailRuns is whether this version runs agents' email; MaxContact is the longest contact
-// it takes, and MaxNeverSend the longest list of what must never leave.
+// it takes, MaxFooter the longest footer, and MaxNeverSend the longest list of what must
+// never leave.
 const (
 	EmailRuns    = emailRuns
 	MaxContact   = maxContact
+	MaxFooter    = maxFooter
 	MaxNeverSend = maxNeverSend
 )
