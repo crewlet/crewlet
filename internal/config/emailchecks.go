@@ -15,10 +15,11 @@ import (
 // EmailChecks is `email.checks`: the models that read every email, in and out, before it
 // goes any further, what they may spend, and what the company never wants sent.
 //
-// TWO MODELS, since what turns somebody away is never one model's word: an email is
-// refused only where the second agrees with the first. Each is a helper's
-// (helpermodel.go), so it runs with no tool of its own, and reads what the engine hands
-// it and nothing else.
+// TWO MODELS, since what turns somebody away is never to be one model's word: an email is
+// refused only where the second agrees with the first. They share no entry, and where the
+// settings say that one trick may pass both all the same, the company is warned
+// ([Company.checksShare]). Each is a helper's (helpermodel.go), so it runs with no tool of
+// its own, and reads what the engine hands it and nothing else.
 type EmailChecks struct {
 	Model       string `yaml:"model,omitempty" json:"model,omitempty" desc:"The model that reads every email, in and out, before it goes any further: a providers.llm key or fleet:<key>, on a harness the engine can run with no tool of its own (Claude Code or pi), which turns the harness's own web tools off for the checks whatever the entry says."`
 	SecondModel string `yaml:"second_model,omitempty" json:"second_model,omitempty" desc:"The model that has to agree before an email is refused, held to the same rule. It shares no entry with model, and is best another maker's, since what tricks one model often tricks others from the same maker."`
@@ -128,9 +129,9 @@ func (c *Company) validateEmailChecks(path Path) error {
 	return p.err()
 }
 
-// emailCheckWarnings is what makes the checks weaker than they read: a second model from the
-// maker of the first, and a ceiling on their tokens that another always reaches first, as
-// [Company.budgetWarnings] judges a seat's.
+// emailCheckWarnings is what makes the checks weaker than they read: a second model that the
+// trick which passed the first may well pass too, and a ceiling on their tokens that another
+// always reaches first, as [Company.budgetWarnings] judges a seat's.
 func (c *Company) emailCheckWarnings() []Warning {
 	checks, path := c.Email.Checks, field("email.checks")
 	budget := at(path, "token_budget")
@@ -142,60 +143,86 @@ func (c *Company) emailCheckWarnings() []Warning {
 		w.Item = limitItem("", idle.Window, countsTokens.limit)
 		out = append(out, w)
 	}
-	if maker := c.checksMaker(); maker != "" {
-		w := oneMakerAdvice.raise(at(path, "second_model"), fmt.Sprintf(
-			"email.checks.model (%s) and email.checks.second_model (%s) both run models of %q: an "+
-				"email is refused only where the two agree, and what tricks one model often tricks "+
-				"others from the same maker. Have the second run another maker's",
-			checks.Model, checks.SecondModel, maker))
-		w.Item = maker
+	path = at(path, "second_model")
+	both := fmt.Sprintf("email.checks.model (%s) and email.checks.second_model (%s)", checks.Model, checks.SecondModel)
+	model, provider := c.checksShare()
+	if model != "" {
+		w := oneModelAdvice.raise(path, fmt.Sprintf("%s can both run the model %q: an email is refused "+
+			"only where the two agree, and a model agrees with itself, whatever tricked it. Have the "+
+			"second run another, best from another maker", both, model))
+		w.Item = model
+		out = append(out, w)
+	}
+	if provider != "" {
+		w := oneProviderAdvice.raise(path, fmt.Sprintf("%s run models that all come from %q: an email is "+
+			"refused only where the two agree, and what tricks one model often tricks others from the "+
+			"same maker. Unless these come from different makers, have the second run another maker's",
+			both, provider))
+		w.Item = provider
 		out = append(out, w)
 	}
 	return out
 }
 
-// checksMaker is the maker of every model either check can run on, or "" where they have
-// more than one, or one that no setting names.
-func (c *Company) checksMaker() string {
-	first, second := c.FleetMembers(c.Email.Checks.Model), c.FleetMembers(c.Email.Checks.SecondModel)
+// checksShare is what may let one trick pass both checks: a model that each of them can run,
+// or else the one provider that every model of theirs comes from. Each is "" where the
+// settings don't say so.
+func (c *Company) checksShare() (model, provider string) {
+	first, second := c.checkRuns(c.Email.Checks.Model), c.checkRuns(c.Email.Checks.SecondModel)
 	if len(first) == 0 || len(second) == 0 {
-		return ""
+		return "", ""
 	}
-	maker := c.maker(first[0])
-	for _, key := range slices.Concat(first, second) {
-		if c.maker(key) != maker {
-			return ""
+	for _, run := range second {
+		if run.model != "" && slices.Contains(first, run) {
+			return run.model, ""
 		}
 	}
-	return maker
+	for _, run := range slices.Concat(first, second) {
+		if run.provider != first[0].provider {
+			return "", ""
+		}
+	}
+	return "", first[0].provider
 }
 
-// maker is whose models the entry called key runs, in lower case, or "" where its settings
-// don't say: its harness's own provider's, and on a harness that names a provider in the
-// model that one's, or the one's that a model of three parts names behind it
-// (`<provider>/<maker>/<model>`). An entry that sends its calls somewhere else, or reads
-// its model from a variable, doesn't say.
-func (c *Company) maker(key string) string {
-	entry, ok := c.Providers.LLM[key]
-	profile, err := harnessprofile.Load(entry.HarnessName(), entry.Overrides)
-	if !ok || err != nil || len(profile.RouteEnv(entry.Env)) > 0 {
-		return ""
+// checkRun is what an entry runs, as far as its settings say: two that are equal and name a
+// model run one and the same.
+type checkRun struct {
+	harness, model string
+	// route is each variable that sends the calls somewhere else than the harness does.
+	route string
+	// provider is where the model comes from, in lower case: the harness's own provider, or
+	// the one the model names, which may sell the models of several makers, or the maker
+	// behind it that a model of three parts names (`<provider>/<maker>/<model>`). "" where a
+	// route or a variable hides it.
+	provider string
+}
+
+// checkRuns is what each entry behind ref runs, nothing of one whose settings don't say.
+func (c *Company) checkRuns(ref string) []checkRun {
+	var out []checkRun
+	for _, key := range c.FleetMembers(ref) {
+		entry, ok := c.Providers.LLM[key]
+		harness := Harness(entry.HarnessName())
+		profile, err := harnessprofile.Load(string(harness), entry.Overrides)
+		if !ok || err != nil || harness == HarnessCustom {
+			out = append(out, checkRun{})
+			continue
+		}
+		run := checkRun{harness: string(harness), model: profile.ModelArgument(entry.Model)}
+		for _, name := range profile.RouteEnv(entry.Env) {
+			run.route += name + "=" + entry.Env[name] + "\n"
+		}
+		switch parts := strings.Split(strings.ToLower(run.model), "/"); {
+		case run.route != "" || envref.Has(run.model):
+		case profile.ProviderNamedBy != harnessprofile.ProviderNamedByModel:
+			run.provider = harness.OwnProvider()
+		case len(parts) == 2 || len(parts) == 3:
+			run.provider = parts[len(parts)-2]
+		}
+		out = append(out, run)
 	}
-	harness := Harness(entry.HarnessName())
-	if !harness.NamesProvider() {
-		return harness.OwnProvider()
-	}
-	model := profile.ModelArgument(entry.Model)
-	if envref.Has(model) {
-		return ""
-	}
-	switch parts := strings.Split(strings.ToLower(model), "/"); len(parts) {
-	case 2:
-		return parts[0]
-	case 3:
-		return parts[1]
-	}
-	return ""
+	return out
 }
 
 // The words of [Company.emailCheckWarnings].
@@ -203,7 +230,10 @@ var (
 	checksUnderCompanyAdvice = says("Email check limits at or above the company's",
 		"The company's limit is always reached first, so this one never holds the email checks "+
 			"back. Lower it below the company's or remove it.")
-	oneMakerAdvice = says("Both email checks use one provider's models",
+	oneModelAdvice = says("Both email checks can run one model",
+		"A model agrees with itself, whatever tricked it. Choose another model for the second "+
+			"check, best one from another maker.")
+	oneProviderAdvice = says("Both email checks use one provider's models",
 		"What tricks one model often tricks others from the same maker. Unless these two come "+
 			"from different makers, choose another maker's model for the second check.")
 )
