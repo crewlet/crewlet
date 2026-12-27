@@ -151,6 +151,7 @@ func TestAWrongDefinitionIsRefusedWithItsLine(t *testing.T) {
 
 		// What one part names, another has.
 		"a place nothing fills":      {[]string{`X-Region: "{company.region}"`, `X-Region: "{company.regoin}"`}, `names {company.regoin}, which nothing here fills: "company.plan"`},
+		"an agent's in a webhook":    {[]string{"add the address with this secret", "add the address for {agent.name}"}, "names {agent.name}, which nothing here fills"},
 		"an agent's in the company":  {[]string{`X-Region: "{company.region}"`, `X-Region: "{agent.nickname}"`}, "which nothing here fills"},
 		"an argument not there":      {[]string{"issues/{args.issue}/comments", "issues/{args.number}/comments"}, "an argument the tool does not have"},
 		"a setting nothing uses":     {[]string{"    api_key: {kind", "    note: {kind: text, label: Note}\n    api_key: {kind"}, "company.settings.note is asked for, and nothing uses it"},
@@ -201,6 +202,20 @@ func TestAWrongDefinitionIsRefusedWithItsLine(t *testing.T) {
 				t.Errorf("one mistake is reported as %d:\n%v", len(invalid.Problems), err)
 			}
 		})
+	}
+}
+
+// TestAnAgentsAddressIsAnnouncedOnItsOwnForm holds that the steps of an address
+// per agent know that agent's answers, wherever the file says whose it is.
+func TestAnAgentsAddressIsAnnouncedOnItsOwnForm(t *testing.T) {
+	const steps = "Under **Webhooks** of {agent.nickname} in {company.workspace}, add the address of {agent.name}."
+	d := mustParse(t, tracker(t,
+		"    - Under **Webhooks**, add the address with this secret.\n", "    - "+steps+"\n  address: agent\n",
+		"    signing_secret: {secret: true, make: token}\n", "",
+		"  keeps:\n    session:\n", "  keeps:\n    hook: {secret: true, make: token}\n    session:\n",
+		"{company.signing_secret}", "{agent.hook}"))
+	if got := d.Webhook.Steps[0].String(); d.Webhook.Address != AddressAgent || got != strings.ReplaceAll(steps, "**", "") {
+		t.Errorf("the address of an %s is announced with %q", d.Webhook.Address, got)
 	}
 }
 

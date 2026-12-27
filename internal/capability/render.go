@@ -14,6 +14,11 @@ import (
 // MaxLines is the most bullet lines either section renders.
 const MaxLines = 20
 
+// MaxNotGranted is the most integrations a seat is told it is not granted: all
+// of the engine's own, and ten more. Which ones there are, an administrator
+// knows, and every name stands in every prompt.
+const MaxNotGranted = 32
+
 // The two sections' headings and the parts of their opening sentences.
 const (
 	YourAccessHeading = "## Your access"
@@ -40,7 +45,7 @@ func YourAccess(s Snapshot, offered []string) string {
 	requestAccess := slices.Contains(offered, toolname.RequestAccess)
 	var lines []string
 	for _, in := range s.Integrations {
-		lines = append(lines, "- "+integrationLine(in, requestAccess))
+		lines = append(lines, "- "+integrationLine(in, s.name(in.Lane), requestAccess))
 	}
 	room := MaxLines - len(s.Boxes)
 	if len(s.NotGranted) > 0 {
@@ -55,8 +60,11 @@ func YourAccess(s Snapshot, offered []string) string {
 	}
 	if len(s.NotGranted) > 0 {
 		names := make([]string, 0, len(s.NotGranted))
-		for _, lane := range s.NotGranted {
-			names = append(names, seataccess.LaneName(seataccess.Lane(lane)))
+		for _, lane := range s.NotGranted[:min(len(s.NotGranted), MaxNotGranted)] {
+			names = append(names, s.name(lane))
+		}
+		if more := len(s.NotGranted) - len(names); more > 0 {
+			names = append(names, fmt.Sprintf("and %d more", more))
 		}
 		lines = append(lines, "- Not in your Crewlet grant: "+strings.Join(names, ", ")+
 			". An administrator grants an integration under Settings, Integrations, then "+
@@ -76,10 +84,10 @@ func askedWith(requestAccess bool) string {
 	return "in a message"
 }
 
-// integrationLine is one granted integration, in its vendor's words, asked for
-// more as [askedWith] says.
-func integrationLine(in Integration, requestAccess bool) string {
-	head := seataccess.LaneName(seataccess.Lane(in.Lane))
+// integrationLine is one granted integration by its name, in its vendor's words,
+// asked for more as [askedWith] says.
+func integrationLine(in Integration, name string, requestAccess bool) string {
+	head := name
 	switch {
 	case len(in.Scope) > 0 && in.ScopeMore > 0:
 		head += fmt.Sprintf(" (%s, and %d more)", scopeList(in.Scope, in.ScopeLabels), in.ScopeMore)
@@ -103,12 +111,16 @@ func integrationLine(in Integration, requestAccess bool) string {
 		parts = append(parts, permissionWords(in)...)
 	}
 	if len(parts) == 0 {
-		parts = append(parts, "your own account.")
+		whose := "your own account."
+		if in.Shared {
+			whose = "the company's account."
+		}
+		parts = append(parts, whose)
 	}
 	if len(in.Grants) > 0 {
 		parts = append(parts, "Beside it: "+strings.Join(in.Grants, "; ")+".")
 	}
-	parts = append(parts, grantSentence(seataccess.Lane(in.Lane), requestAccess))
+	parts = append(parts, grantSentence(seataccess.Lane(in.Lane), name, requestAccess))
 	if tool := toolSentence(seataccess.ToolState(in.Tool), false, voiceOf(ForSeat)); tool != "" {
 		parts = append(parts, capitalized(tool))
 	}
@@ -123,13 +135,16 @@ func integrationLine(in Integration, requestAccess bool) string {
 // a lane that takes grants, how the seat asks for the one permission it was
 // refused. What the vendor calls a permission and a scope is said here and not
 // by request_access, whose text every seat reads whatever it is connected to.
-func grantSentence(lane seataccess.Lane, requestAccess bool) string {
-	out := "Your Crewlet grant sets this; an administrator changes it under " +
-		seataccess.GrantPlace(lane) + "."
+func grantSentence(lane seataccess.Lane, name string, requestAccess bool) string {
+	place := seataccess.GrantPlace(lane)
+	if !lane.Valid() {
+		place = seataccess.GrantPlaceAt(name)
+	}
+	out := "Your Crewlet grant sets this; an administrator changes it under " + place + "."
 	if !slices.Contains(seataccess.GrantLanes(), lane) {
 		return out
 	}
-	name, terms := seataccess.LaneName(lane), seataccess.GrantTermsOf(lane)
+	terms := seataccess.GrantTermsOf(lane)
 	out += " When " + name + " refuses a call for a permission you lack (" + terms.Refusal + "), "
 	if !requestAccess {
 		// A person editing the token at the vendor is drift the next sync

@@ -67,6 +67,7 @@ const REQUEST = {
 
 const ACCESS = {
   kind: "cloudflare",
+  name: "Cloudflare",
   revision: "rev-3",
   syncing: false,
   options: [

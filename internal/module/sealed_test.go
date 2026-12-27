@@ -12,28 +12,40 @@ import (
 func TestASealedValuesNameIsItsOwn(t *testing.T) {
 	t.Parallel()
 	seen := map[string]string{}
-	for _, tc := range []struct{ connection, value, agent, want string }{
-		{"stripe", "secret_key", "", "MODULE_STRIPE__SECRET_KEY"},
-		{"stripe", "secret_key", "sre-lead", "MODULE_STRIPE__SECRET_KEY__SRE_LEAD"},
-		{"stripe_eu", "key", "", "MODULE_STRIPE_EU__KEY"},
-		{"stripe", "eu_key", "", "MODULE_STRIPE__EU_KEY"},
-		{"stripe", "eu", "key", "MODULE_STRIPE__EU__KEY"},
-		{"stripe", "key", "eu", "MODULE_STRIPE__KEY__EU"},
+	for _, tc := range []struct{ connection, installed, value, agent, want string }{
+		{"stripe", "stripe", "secret_key", "", "MODULE_STRIPE__SECRET_KEY"},
+		{"stripe", "stripe", "secret_key", "sre-lead", "MODULE_STRIPE__SECRET_KEY__SRE_LEAD"},
+		{"stripe_eu", "stripe_eu", "key", "", "MODULE_STRIPE_EU__KEY"},
+		{"stripe", "stripe", "eu_key", "", "MODULE_STRIPE__EU_KEY"},
+		{"stripe", "stripe", "eu", "key", "MODULE_STRIPE__EU__KEY"},
+		{"stripe", "stripe", "key", "eu", "MODULE_STRIPE__KEY__EU"},
+		{"stripe", "stripe", "key", "a--b", "MODULE_STRIPE__KEY__A__B"},
+		// A SECOND CONNECTION, and one its owner pointed at another module: what
+		// the first was given is not there for the second to read.
+		{"stripe_eu", "stripe", "key", "", "CONNECTION_STRIPE_EU__STRIPE__KEY"},
+		{"stripe_eu", "stripe", "key", "eu", "CONNECTION_STRIPE_EU__STRIPE__KEY__EU"},
+		{"stripe", "stripe_eu", "key", "", "CONNECTION_STRIPE__STRIPE_EU__KEY"},
+		{"stripe", "stripe_eu", "key", "eu", "CONNECTION_STRIPE__STRIPE_EU__KEY__EU"},
 		// NEVER THE ENGINE'S OWN, whatever a module calls itself and its values.
-		{"crewlet", "master_key", "", "MODULE_CREWLET__MASTER_KEY"},
+		{"crewlet", "crewlet", "master_key", "", "MODULE_CREWLET__MASTER_KEY"},
 	} {
-		got := module.SecretName(tc.connection, tc.value, tc.agent)
+		got := module.SpaceOf(tc.connection, tc.installed).SecretName(tc.value, tc.agent)
 		if got != tc.want {
-			t.Errorf("SecretName(%q, %q, %q) = %q, want %q", tc.connection, tc.value, tc.agent, got, tc.want)
+			t.Errorf("%+v is sealed as %q", tc, got)
 		}
 		if whose, taken := seen[got]; taken {
 			t.Errorf("%q names two values: %s, and %v", got, whose, tc)
 		}
-		seen[got] = tc.connection + " " + tc.value + " " + tc.agent
+		seen[got] = tc.connection + " " + tc.installed + " " + tc.value + " " + tc.agent
 		for _, connection := range []string{"stripe", "stripe_eu", "crewlet"} {
 			if of := module.AgentSecret(connection, got); of != (tc.agent != "" && connection == tc.connection) {
 				t.Errorf("%s is one of an agent's at %s: %t", got, connection, of)
 			}
+		}
+	}
+	for _, name := range []string{"", "STRIPE__KEY__ADA", "MODULE_STRIPE", "CONNECTION_STRIPE", "CONNECTION_STRIPE__", "DESK_TOKEN_ADA"} {
+		if module.AgentSecret("stripe", name) {
+			t.Errorf("%q is taken for an agent's at stripe", name)
 		}
 	}
 }

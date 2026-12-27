@@ -126,7 +126,7 @@ func TestAConnectionIsVerifiableOnceItsSecretChecks(t *testing.T) {
 		e.refreshSecrets(t.Context())
 	}
 	can("with no secret")
-	seal("MODULE_DESK_EU__SIGNING_SECRET", "s-1")
+	seal("CONNECTION_DESK_EU__DESK__SIGNING_SECRET", "s-1")
 	can("with one connection's", "desk_eu")
 
 	const proof = "    kind: hmac\n    header: X-Desk-Signature\n    hash: sha256\n    value: \"{hex}\"\n" +

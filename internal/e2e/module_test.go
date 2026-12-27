@@ -60,7 +60,7 @@ roles:
 	var secret string
 	waitFor(t, "the engine to make the signing secret", func() bool {
 		var made bool
-		secret, made = n.engine.LookupSecret(module.SecretName(connection, "signing_secret", ""))
+		secret, made = n.engine.LookupSecret(module.SpaceOf(connection, connection).SecretName("signing_secret", ""))
 		return made
 	})
 	edge, err := webhooks.New(webhooks.Options{

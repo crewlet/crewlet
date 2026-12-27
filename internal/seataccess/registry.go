@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -21,7 +22,26 @@ import (
 var registry = struct {
 	sync.RWMutex
 	vendors map[integration.Kind]Vendor
+
+	// connected answers for the connections of a company, which no package
+	// can register: which a company has is in its document.
+	connected Connected
 }{vendors: map[integration.Kind]Vendor{}}
+
+// Connected is the vendor of one of c's connections to an installed module, and
+// false for a name that is none.
+type Connected func(c *config.Company, name string) (Vendor, bool)
+
+// RegisterConnected says who answers for a company's connections, once, from
+// that package's init.
+func RegisterConnected(of Connected) {
+	registry.Lock()
+	defer registry.Unlock()
+	if registry.connected != nil {
+		panic("seataccess: two packages answer for a company's connections")
+	}
+	registry.connected = of
+}
 
 // Register adds a vendor. Called from the vendor package's init.
 //
@@ -91,7 +111,35 @@ func catalogProblem(kind integration.Kind, cat Catalog) string {
 	return ""
 }
 
-// Lookup returns the vendor registered for kind.
+// VendorOf is what manages the accounts of c's agents at kind: the vendor this
+// build registers, or for a connection of c's what its module's definition says.
+func VendorOf(c *config.Company, kind integration.Kind) (Vendor, bool) {
+	if v, ok := Lookup(kind); ok {
+		return v, true
+	}
+	registry.RLock()
+	of := registry.connected
+	registry.RUnlock()
+	if of == nil || c == nil {
+		return nil, false
+	}
+	return of(c, string(kind))
+}
+
+// VendorsOf is every vendor an agent of c's may have an account at: those this
+// build registers, in [Kinds] order, then each of c's connections by name.
+func VendorsOf(c *config.Company) []Vendor {
+	out := Registered()
+	for _, name := range c.Connections() {
+		if v, ok := VendorOf(c, integration.Kind(name)); ok {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// Lookup returns the vendor registered for kind. A company's connections are
+// among none of them ([VendorOf]).
 func Lookup(kind integration.Kind) (Vendor, bool) {
 	registry.RLock()
 	defer registry.RUnlock()
