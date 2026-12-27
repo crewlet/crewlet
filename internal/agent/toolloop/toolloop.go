@@ -545,6 +545,9 @@ type RunningCall struct {
 	Round int
 	Name  string
 	Args  map[string]any
+	// Own is a call to a tool of the harness's own, as [OriginHarness] is of one
+	// that has answered.
+	Own bool
 	// StartedAt is when it was handed to the surface, or when the harness was
 	// seen running it itself, in UTC — what a reader subtracts from now to say
 	// "running for 2m 41s".

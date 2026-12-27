@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/toolsession"
 )
 
@@ -100,6 +101,8 @@ type RigOptions struct {
 	// Search is a model whose harness has a search-only run, so search_web
 	// is offered.
 	Search bool
+	// Boxed is a node that makes a box for each run ([Models.Boxed]).
+	Boxed func(run llm.Provider, box *assistant.Box) llm.Provider
 	// OwnURLs are the deployment's own addresses ([assistant.Deps.OwnURLs]).
 	OwnURLs []string
 	// Hold is the company's hold ([assistant.Deps.Hold]); nil holds nothing.
@@ -141,7 +144,7 @@ func Assemble(o RigOptions) (*Rig, error) {
 		revoker = r.Revoker
 	}
 	models := Models{Provider: r.Model, Title: NewModel(o.Titles...), Key: "assistant",
-		Images: o.Images, Search: o.Search}
+		Images: o.Images, Search: o.Search, Boxed: o.Boxed}
 	if o.Models != nil {
 		models = *o.Models
 	}

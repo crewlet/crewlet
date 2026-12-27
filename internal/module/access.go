@@ -129,6 +129,11 @@ func (d *Definition) Reach() *Scope {
 	return d.Agent.Access.Scope
 }
 
+// Offers reports whether what an agent can be given is the program's to say.
+func (d *Definition) Offers() bool {
+	return d.ListsLevels() || d.Reach() != nil || d.Grantable() != nil || d.Makes() && len(d.Levels()) > 0
+}
+
 // ListsLevels reports whether the levels are the program's to list.
 func (d *Definition) ListsLevels() bool {
 	return d.Agent != nil && d.Agent.Access != nil && d.Agent.Access.Listed

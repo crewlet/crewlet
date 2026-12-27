@@ -325,6 +325,8 @@ harness's own web tools off whatever the entry says, and the argv leaves the har
 engine's `crewlet` server serving the person's own requests. A harness shell or file reader on the engine host could read whatever the engine user
 can (the engine's data and keys), and a page the model fetched itself
 is text no authority decision saw and a way out for the person's data. A seat on the same entry keeps its web tools.
+Where the entry's runs are made in containers, the harness has its shell and files in
+[a box of the answer's own](../guides/assistant.md#its-box), which holds nothing of the engine's and has no network.
 
 So the model must be an entry whose **harness** can run that way, judged on
 the argv, not the profile's claim: its profile declares

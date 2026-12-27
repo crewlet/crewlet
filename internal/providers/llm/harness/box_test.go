@@ -359,7 +359,8 @@ func TestABoxThatWentIsSaid(t *testing.T) {
 
 	files.kept, files.lost = []byte("not opened by a case"), nil
 	outcome, failed = nil, errors.New("the box did not ask for its run")
-	if _, err = b.Complete(t.Context(), phase(newTestHost(t))); !errors.Is(err, ErrNoBox) || llm.KindOf(err) != llm.KindFatal {
+	_, err = b.Complete(t.Context(), phase(newTestHost(t)))
+	if none, ok := errors.AsType[*NoBoxError](err); !ok || !errors.Is(none.Cause, failed) || llm.KindOf(err) != llm.KindFatal {
 		t.Errorf("a box that never came to its run is said as %v, want a run that never was", err)
 	}
 	if held := b.KnownUnready(); held != nil {

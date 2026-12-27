@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -92,6 +93,49 @@ func TestTheHelperRelaysToTheToolSocket(t *testing.T) {
 	_ = ln.Close() // for a relay that never came
 	if got := <-asked; code != exitDone || stdout != "answered" || got != "asked" || stderr != "" {
 		t.Errorf("the relay ended with %d, the engine heard %q and the harness %q: %s", code, got, stdout, stderr)
+	}
+}
+
+// A HARNESS THAT ENDS IS NOT KEPT WAITING BY ITS TOOL SERVER: told to go as harnesses tell
+// one, by a signal, the relay goes, though the engine's end and the harness's still stand.
+// Each answer of a run in a box would else take the time that the harness gives it.
+//
+// Mutation: have mcp-relay take no notice of its context, which is what has the signals.
+func TestARelayGoesWhenItIsToldTo(t *testing.T) {
+	t.Parallel()
+	for _, told := range []os.Signal{syscall.SIGINT, syscall.SIGTERM} {
+		socket := filepath.Join(t.TempDir(), "s")
+		ln, err := net.Listen("unix", socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = ln.Close() }()
+		relay := exec.CommandContext(t.Context(), os.Args[0])
+		relay.Env = append(os.Environ(), `NOTEHELPER_TEST_ARGS=["-adapter","mcp-relay","-socket","`+socket+`"]`)
+		if _, err = relay.StdinPipe(); err == nil {
+			err = relay.Start()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn, err := ln.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close() }()
+		if err := relay.Process.Signal(told); err != nil {
+			t.Fatal(err)
+		}
+		gone := make(chan error, 1)
+		go func() { gone <- relay.Wait() }()
+		select {
+		case err := <-gone:
+			if err != nil {
+				t.Errorf("told by %s, it went with %v", told, err)
+			}
+		case <-time.After(20 * time.Second): //fixedwait:liveness
+			t.Errorf("told by %s, it stayed", told)
+		}
 	}
 }
 

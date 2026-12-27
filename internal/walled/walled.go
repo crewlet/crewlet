@@ -1,18 +1,34 @@
 package walled
 
 import (
+	"errors"
 	"strings"
 	"syscall"
 )
 
+var (
+	// ErrNoLock is a machine that has no lock for a process that cannot do without: it is
+	// no Linux, or its kernel has no Landlock. The error says which, and what to do.
+	ErrNoLock = errors.New("this machine has no lock for such a process")
+
+	// ErrNotHeld is a lock that does not hold: a process behind it was let do what it
+	// must not. The error says what.
+	ErrNotHeld = errors.New("the lock on this process does not hold")
+)
+
 // Keep is what a process has left once it has started itself again ([StartAgain]).
 type Keep struct {
-	// Dir is the folder it still reads, and Writes whether it writes there too.
+	// Dir is the folder it still reads, or none, and Writes whether it writes there too.
 	Dir    string
 	Writes bool
 
+	// Must is whether there is no such process where the kernel has no Landlock. It
+	// otherwise goes on behind the filters alone.
+	Must bool
+
 	// Room is how many bytes of addresses it may map beside those it has, and Good
-	// whether that holds for good or until it is held again ([Hold]).
+	// whether that holds for good or until it is held again ([Hold]). With no room
+	// it is not held to any: that is left to whoever started it.
 	Room int64
 	Good bool
 }
@@ -31,14 +47,18 @@ type Footprint struct {
 // it was not (runtime.newSpanSPMC). The race detector has words of its own.
 func OutOfMemory(said string) bool {
 	return strings.Contains(said, "cannot allocate memory") || strings.Contains(said, "out of memory") ||
-		strings.Contains(said, "pthread_create failed") ||
+		strings.Contains(said, noThread) ||
 		strings.Contains(said, "SIGSEGV: segmentation violation\nPC=") && strings.Contains(said, "\nruntime.(*spanQueue).") ||
 		raceBuild && strings.Contains(said, "ThreadSanitizer failed to allocate")
 }
 
-// yield has the engine, and whatever else serves on this machine, go before the thread
-// that calls it and all it starts wherever there are too few processors: what computes
-// without an end has them only while nobody else wants them.
+// noThread is among the words of a Go process that ends because it was refused a thread, for
+// whatever reason that was.
+const noThread = "pthread_create failed"
+
+// yield has the thread that calls it, and each that it starts, weigh less than the engine's
+// and whatever else serves on this machine, where there are too few processors for all.
+// Each does by itself: many of them still take more of one than a thread of the engine's.
 func yield() {
 	// It fails for an engine that yields more than this already, whose processes do too.
 	_ = syscall.Setpriority(syscall.PRIO_PROCESS, 0, Niceness)

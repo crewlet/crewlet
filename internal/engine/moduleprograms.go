@@ -68,6 +68,13 @@ func (e *Engine) ModuleAsker(c *connection.Connection, sender *call.Caller, stor
 				return nil, false, err
 			}
 			return now.Able(e.agentsOn(c.Name), e.LookupSecret)
+		},
+		Access: func(handle string) (ask.Access, error) {
+			now, err := e.connection(c.Name)
+			if err != nil {
+				return ask.Access{}, err
+			}
+			return now.Access(handle, e.FleetTime()), nil
 		}})
 }
 
