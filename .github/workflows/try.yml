@@ -14,16 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'brkset z-own-loss-unasked w-model-excuses-without-a-record zo-stops-at-any zm-forgets-the-first zn-number-by-the-rows-alone'
-          - 'brkset zm-trimmed-opener-unasked zr-opener-is-sent-away z-own-loss-though-held zs-past-its-record f-more-parted-unsaid'
-          - 'brkset zw-shared-too zg-relost-is-new r-asks-in-the-restored-case-too zg-relost-not-gone p-refused-with-every-flag'
-          - 'brkset w-model-excuses-on-a-longer-log zo-newest-meanwhile-unnamed zw-newest-alone y-unread-is-never'
-          - 'brkset zr-stopped-one-goes-on z-own-loss-earlier-only zu-evicts-anywhere z-earlier-place-dropped'
-          - 'brkset zg-relost-unsaid alone-below-a-trim-it-stays-out zs-by-numbers-alone f-more-off-unsaid'
-          - 'brkset zo-void-meanwhile-uncounted zw-past-what-they-read zg-relost-names-held zm-forgets-the-openers'
-          - 'brkset z-own-loss-unsaid z-repeat-at-the-end y-stood-not-asked zs-further-is-certain'
-          - 'brkset alone-past-a-restored-log-it-stays-out zr-waits-whatever-it-lacks z-goes-past-unasked force-passes-a-whole-log'
-          - 'brkset zw-on-the-log-too zg-relost-on-any-log p-skips-uncounted y-stood-by-number'
+          - 'one TestRowsThatPartedWhereARecordSaysAreToldOfNoMore TestWhatABetterCopyHeldIsReadAgainFromARestoredLog TestARecordThatWasVoidBeforeTheTrimIsNotAskedAboutAgain TestANodeThatGoesPastATrimAloneIsBack TestACopyFromBeforeAReanchorPastATrimKeepsWhatLiesBetweenToo'
+          - 'say ./internal/statelog TestAPeerIsPassedByForceOnlyBelowTheTrimsFloor|TestWhatRowsMayLackIsSaidApart 1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 0c7ea4507f21e9af7d8828f31436019faa6bafb2
+          ref: 30c9407be77010e821215b496ded14ab145be731
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
