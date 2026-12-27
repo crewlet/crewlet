@@ -380,13 +380,18 @@ func moving(t *testing.T, said func(*ask.Plan)) (*oneConnection, *deskLedger, *b
 		o.leases = append(o.leases, "plan")
 		planned := ask.Plan{Class: growth.ClassPublic, To: "move two tickets to the desk in Bonn", Account: ask.PlanAccount{ID: "team_3", Name: "Support"},
 			Changes: []ask.PlanChange{{About: "Ticket 12", Fields: []ask.PlanField{{Name: "desk", Label: "Desk", Before: "Berlin", After: "Bonn"}}}}}
+		both := []string{"12", "13"}
+		for _, ticket := range both {
+			planned.Writes = append(planned.Writes, ask.PlanWrite{To: "move ticket " + ticket, Answer: map[string]string{"move": id.String()},
+				Reads: []module.Kept{{Name: "move", From: id}}})
+		}
 		if said != nil {
 			said(&planned)
 		}
 		p.Take(&planned)
 		p.Sends = nil
-		for _, ticket := range []string{"12", "13"} {
-			p.Sends = append(p.Sends, plan.Send{Does: "move ticket " + ticket, Reads: []module.Kept{{Name: "move", From: id}},
+		for i, ticket := range both {
+			p.Sends = append(p.Sends, plan.Send{Does: planned.Writes[i].To, Reads: planned.Writes[i].Reads,
 				Drawn: modulecall.Drawn{Method: "PUT", Address: "https://desk.example.com/api/tickets/" + ticket, As: "company"},
 				Now: func(ctx context.Context) (*modulecall.Answer, error) {
 					sent := "send " + ticket
@@ -471,6 +476,60 @@ func TestAPlannedCallIsHeldForWhatItIs(t *testing.T) {
 	}
 }
 
+// A CALL THAT COMES TO MORE THAN ITS TOOL ASKS FOR IS ANOTHER TOOL'S. The agent is told
+// which, of those it is offered: the ones that ask for the least of it, and none that sends
+// one request of its own. Nobody is asked, and nothing is recorded.
+func TestACallAboveItsToolIsSentToTheOneForIt(t *testing.T) {
+	t.Parallel()
+	desk, err := module.Parse([]byte(moduletest.Moves() + `  announce:
+    about: Tell every customer.
+    by: program
+    asks: {for: public}
+  buy:
+    about: Buy seats.
+    by: program
+    asks: {for: spend}
+  rent:
+    about: Rent seats.
+    by: program
+    asks: {for: spend}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, log := &oneConnection{desk: desk, level: "operate"}, &deskLedger{}
+	all := builtin.ModuleTools(o, log, "desk_eu", desk)
+	announce := all[slices.IndexFunc(all, func(t *builtin.ModuleTool) bool { return t.RawName() == "announce" })]
+	const none = "None of your tools at Acme Desk asks for that. Nothing was sent, and trying again changes nothing."
+	for name, c := range map[string]struct {
+		comesTo growth.Class
+		without []string // of the connection's tools
+		says    string
+	}{
+		"two that ask for it":            {growth.ClassSpend, nil, "Call desk_eu_buy or desk_eu_rent instead. Nothing was sent."},
+		"one that asks for it":           {growth.ClassSpend, []string{"buy"}, "Call desk_eu_rent instead. Nothing was sent."},
+		"only one that asks for more":    {growth.ClassSpend, []string{"buy", "rent"}, "Call desk_eu_move instead. Nothing was sent."},
+		"only one with a request of its": {growth.ClassSpend, []string{"buy", "rent", "move"}, none},
+		"none that asks for as much":     {growth.ClassAdmin, []string{"move"}, none},
+	} {
+		var offered []string
+		for _, tool := range all {
+			if !slices.Contains(c.without, tool.RawName()) {
+				offered = append(offered, tool.Name())
+			}
+		}
+		o.undrawn = &ask.Above{Class: c.comesTo, Most: growth.ClassPublic}
+		hold, res := announce.PrepareHold(tools.WithOffered(t.Context(), offered), asked(t), map[string]any{"reason": "They ask."})
+		want := "desk_eu_announce didn't run: this call is " + string(c.comesTo) + ", and desk_eu_announce asks an administrator for public at most. " + c.says
+		if res == nil || !res.Failed || tools.RefusalOf(*res) != tools.RefusalForbidden || res.Output != want || hold.Binding != "" {
+			t.Errorf("%s: it answers %+v, want %q", name, res, want)
+		}
+	}
+	if len(log.steps) != 0 || o.sent != 0 {
+		t.Errorf("%d were sent, and the log has %v", o.sent, log.steps)
+	}
+}
+
 // AN ALLOWED PLAN IS MADE UNDER ITS ACCOUNT'S LEASE, planned once more in it, request after
 // request, and the lease goes whatever came of it.
 func TestAnAllowedPlanIsMadeUnderItsAccountsLease(t *testing.T) {
@@ -500,12 +559,21 @@ func TestAPlanThatMovedIsNotMade(t *testing.T) {
 		failure growth.Failure
 		says    string
 	}{
-		"before the lease": {func(o *oneConnection, _ *deskLedger) { elsewhere(o, 1) }, []string{"plan"}, growth.StepVoid, "",
+		"before the lease": {func(o *oneConnection, _ *deskLedger) { elsewhere(o, 1, munich) }, []string{"plan"}, growth.StepVoid, "",
 			"since what it changes, or a setting of Acme Desk's, changed"},
-		"while it was waited for": {func(o *oneConnection, _ *deskLedger) { elsewhere(o, 2) }, []string{"plan", "hold team_3", "plan", "release"},
+		"while it was waited for": {func(o *oneConnection, _ *deskLedger) { elsewhere(o, 2, munich) }, []string{"plan", "hold team_3", "plan", "release"},
 			growth.StepVoid, "", "it would do something else now than the administrator allowed"},
+		"a request said to do more": {func(o *oneConnection, _ *deskLedger) {
+			elsewhere(o, 1, func(p *plan.Plan) { p.Writes[0].To = "move ticket 12 and all like it" })
+		}, []string{"plan"}, growth.StepVoid, "", "it would do something else now"},
+		"another part of its answer read": {func(o *oneConnection, _ *deskLedger) {
+			elsewhere(o, 1, func(p *plan.Plan) { p.Writes[0].Answer["move"] = "customer.name" })
+		}, []string{"plan"}, growth.StepVoid, "", "it would do something else now"},
 		"refused by now": {func(o *oneConnection, _ *deskLedger) { o.undrawn = &ask.Refused{Said: "Bonn is closed."} }, nil, growth.StepVoid, "",
 			`"Bonn is closed."`},
+		"more than its tool asks for by now": {func(o *oneConnection, _ *deskLedger) {
+			o.undrawn = &ask.Above{Class: growth.ClassAdmin, Most: growth.ClassSpend}
+		}, nil, growth.StepVoid, "", "this call is admin, and desk_eu_move asks an administrator for spend at most"},
 		"a program that fails": {func(o *oneConnection, _ *deskLedger) {
 			o.undrawn = &host.RunError{Reason: host.Broke, Why: "it stopped"}
 		}, nil,
@@ -529,16 +597,19 @@ func TestAPlanThatMovedIsNotMade(t *testing.T) {
 }
 
 // elsewhere has o plan something else from its nth plan on.
-func elsewhere(o *oneConnection, nth int) {
+func elsewhere(o *oneConnection, nth int, change func(*plan.Plan)) {
 	plans, n := o.plans, 0
 	o.plans = func(p *plan.Plan) error {
 		err := plans(p)
 		if n++; n >= nth {
-			p.Target = "desk_munich"
+			change(p)
 		}
 		return err
 	}
 }
+
+// munich has a plan move the tickets to another desk.
+func munich(p *plan.Plan) { p.Target = "desk_munich" }
 
 // NOBODY IS ASKED ABOUT WHAT NOBODY HAS TO ALLOW: it is made at once, as carefully, and is
 // on the log as made. Where nothing went out there is nothing to record.
@@ -559,7 +630,7 @@ func TestWhatNobodyHasToAllowIsMadeAtOnce(t *testing.T) {
 	}
 
 	o, log, tool = moving(t, pause)
-	elsewhere(o, 2)
+	elsewhere(o, 2, munich)
 	if _, res, _ = holding(t, tool, tickets()); o.sent != 0 || len(log.steps) != 0 || !strings.Contains(res.Output, "moved while the call was made") {
 		t.Errorf("one that moved meanwhile: %d sent, %v recorded: %s", o.sent, log.steps, res.Output)
 	}

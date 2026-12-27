@@ -122,12 +122,12 @@ func (p *Plan) Take(said *ask.Plan) {
 	p.To = redact.Secrets(p.To)
 }
 
-// Binding is the digest of what somebody allows: every word they read but the notes and
-// the reason, the requests, whose they are, and where they go. Empty is none, which
-// nothing holds to.
+// Binding is the digest of what somebody allows: every word of the plan but its notes,
+// those about each request too, the requests as they go out, whose they are, and where
+// they go. Empty is none, which nothing holds to.
 func (p *Plan) Binding() string {
 	said := p.Plan
-	said.Notes, said.Writes = nil, nil
+	said.Notes = nil
 	return digest(p.Module, p.Version, p.Connection, p.Agent, p.Tool, said, p.drawn())
 }
 
@@ -261,8 +261,8 @@ func (p *Plan) signer() growth.Signer {
 	return growth.SignerOwn
 }
 
-// Card is what an administrator reads before they answer. moved is that something
-// else would be sent now than when they were asked.
+// Card is what an administrator reads before they answer. moved is that it is no longer
+// the plan they were asked about.
 func (p *Plan) Card(moved bool) growth.Card {
 	card := growth.Card{
 		Act: p.Class.Act(), Product: p.Connection, App: p.App, Tool: p.Tool, Does: capital(p.To), Reason: p.Reason, Moved: moved, Findings: p.Notes,

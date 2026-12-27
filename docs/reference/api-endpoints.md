@@ -9164,8 +9164,8 @@ call it holds, in `does`, the call in one line and, in `sends`, each request
 Allow once sends: `{method, address, as, own, header, body}`, `as` naming how
 it is signed and `own` whether it goes out in the agent's own name. Its `acts`
 are what the agent said, or each change its program planned, and its `findings`
-what the program has to say beside them. `moved` is that something else would
-be sent now than when it was asked, so allowing it sends nothing.
+what the program has to say beside them. `moved` is that the call is no longer
+the one that was asked about, so allowing it sends nothing.
 Once the call is answered or its run has moved on, `arguments` are redacted
 and `arguments_sha256` is empty: nothing is answered from them.
 Decided as the answer is (`tools.approve`, `ssh.operate.approve` for an SSH
