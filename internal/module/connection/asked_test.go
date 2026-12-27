@@ -39,15 +39,24 @@ type program func(ctx context.Context, q asktest.Question) (any, error)
 
 // asks has it asked, as the engine has a real one.
 func (p program) asks(c *connection.Connection, sender *call.Caller, stored connection.Stored) (*ask.Asker, error) {
+	return askerOf(asktest.Program{"company": p}, c, sender, stored)
+}
+
+func askerOf(p asktest.Program, c *connection.Connection, sender *call.Caller, stored connection.Stored) (*ask.Asker, error) {
 	return ask.New(ask.Options{Definition: c.Module, Connection: c.Name, Program: host.Program{Module: c.Module.Name},
-		Runner: asktest.Program{"company": p}, Sender: sender, Stored: stored})
+		Runner: p, Sender: sender, Stored: stored})
 }
 
 // lookWith is a look at the desk that p is asked in.
 func lookWith(t *testing.T, settings string, sealed variables, h http.HandlerFunc, p program) *look {
 	t.Helper()
-	l := lookAt(t, programmed(t), settings, sealed, h)
-	asker, err := p.asks(l.Connection, l.pass.Sender, l.Stored(l.kept.read))
+	return lookAsking(t, programmed(t), settings, sealed, h, asktest.Program{"company": p})
+}
+
+func lookAsking(t *testing.T, definition, settings string, sealed variables, h http.HandlerFunc, p asktest.Program) *look {
+	t.Helper()
+	l := lookAt(t, definition, settings, sealed, h)
+	asker, err := askerOf(p, l.Connection, l.pass.Sender, l.Stored(l.kept.read))
 	if err != nil {
 		t.Fatal(err)
 	}

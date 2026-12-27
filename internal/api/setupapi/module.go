@@ -123,11 +123,10 @@ func (s ToolState) installed() string {
 	return s.Module.Name
 }
 
-// ingress says who keeps the address kind's events arrive at: at a module's
-// vendor, a person typed it.
+// ingress says who keeps the address kind's events arrive at.
 func ingress(kind integration.Kind, state ToolState) integration.Ingress {
-	if state.Module != nil && state.InboundPath != "" {
-		return integration.IngressOperator
+	if state.Module != nil {
+		return state.Module.of.Ingress()
 	}
 	return kind.Ingress()
 }

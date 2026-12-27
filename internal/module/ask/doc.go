@@ -29,11 +29,18 @@
 //     stays one.
 //   - A VALUE KEPT out of an answer (`keeps`), where the definition says that the
 //     program brings it. It is sealed before the program reads the rest, so nothing
-//     is lost with a run that ends there, and the program never holds a secret. One
-//     that cannot be sealed is told as `unkept`: the program undoes it.
+//     is lost with a run that ends there. One that cannot be sealed is told as
+//     `unkept`: the program undoes it.
+//   - A SECRET WRITTEN into the body of a request, the one the engine made for the
+//     vendor to prove its webhook with. A key somebody typed is written nowhere.
 //   - A SMALL MEMORY, on this node, for as long as the connection is to the same
 //     package and what the company gave stays as it is. It saves a program from asking
 //     twice, and may be empty at any time.
+//
+// NO ANSWER SHOWS IT A SECRET of the company's, or of an agent the question is about,
+// not even where the vendor sends one back: [call.Withheld] stands in its place. So a
+// program sees that a webhook still carries the secret of today, and never which that
+// is.
 //
 // # When it fails
 //

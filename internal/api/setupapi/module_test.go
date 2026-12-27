@@ -437,12 +437,44 @@ var programmed = strings.NewReplacer(
 	"    team: {label: Team}\n", "",
 ).Replace(moduletest.Desk)
 
+// registered is the desk whose program gives the vendor the address of its events.
+var registered = strings.Replace(programmed, "  steps:\n    - Under **Webhooks**, add the address with the signing secret.\n",
+	"  register: {by: program}\n", 1)
+
 // What a document pins their packages by.
 var (
 	postedDigest       = strings.ReplaceAll(moduletest.Digest, "1", "3")
 	companysOnlyDigest = strings.ReplaceAll(moduletest.Digest, "1", "4")
 	programmedDigest   = strings.ReplaceAll(moduletest.Digest, "1", "5")
+	registeredDigest   = strings.ReplaceAll(moduletest.Digest, "1", "6")
 )
+
+// A WEBHOOK THE MODULE REGISTERS IS NOBODY'S TO SET UP: its page has no address to
+// paste, no step about one and not the secret that goes with it. Its row is the passes'
+// to write, since they move the address, where one a person typed is recorded as saved.
+func TestAWebhookAModuleRegistersAsksNothingOfAnybody(t *testing.T) {
+	t.Parallel()
+	for digest, byHand := range map[string]bool{programmedDigest: true, registeredDigest: false} {
+		s := staffedBy(t, digest, "true")
+		s.vault.values["MODULE_DESK__SIGNING_SECRET"] = "signs-everything"
+		state := s.state(t, "desk")
+		said, _ := json.Marshal(state)
+		for what, there := range map[string]bool{
+			"the address":     state["inbound_path"] == "/webhooks/desk",
+			"its public form": state["public_url"] == fixtureWebhookBase+"/webhooks/desk",
+			"the steps":       strings.Contains(string(said), `"announce"`),
+			"the secret":      strings.Contains(string(said), "MODULE_DESK__SIGNING_SECRET"),
+		} {
+			if there != byHand {
+				t.Errorf("registered by hand: %v, and %s is on the page: %v\n%s", byHand, what, there, said)
+			}
+		}
+		s.connect(t, "desk", `{"values": {"connection.module": "desk", "url": "https://desk.example.com", "key": "sk-2"}}`)
+		if row := s.status.states["desk"]; (row.Endpoint == fixtureWebhookBase) != byHand {
+			t.Errorf("registered by hand: %v, and the row says %+v", byHand, row)
+		}
+	}
+}
 
 // ONLY AN AGENT HAS A FORM OF ITS OWN, a person never, and nobody has one at a
 // module that asks nothing of an agent.

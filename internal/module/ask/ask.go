@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash/maphash"
 	"io"
+	"math"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -18,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/module/host/protocol"
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 var log = logging.Get("module.ask")
@@ -29,6 +31,10 @@ type Do string
 const (
 	// DoCompany is whether what the company gave works ([Asker.Company]).
 	DoCompany Do = "company"
+
+	// DoWebhook is that the vendor sends its events here, or no longer
+	// ([Asker.KeepWebhook], [Asker.RemoveWebhook]).
+	DoWebhook Do = "webhook"
 
 	// DoTool is an agent's call of a tool ([Asker.Tool]).
 	DoTool Do = "tool"
@@ -52,7 +58,7 @@ const (
 )
 
 // Dos is every question.
-var Dos = []Do{DoCompany, DoTool, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange}
+var Dos = []Do{DoCompany, DoWebhook, DoTool, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange}
 
 // Valid reports whether d is one this build asks.
 func (d Do) Valid() bool { return slices.Contains(Dos, d) }
@@ -116,6 +122,10 @@ type allowed struct {
 	// keep seals what a request brings, nil where the question keeps nothing.
 	keep Keeper
 
+	// tells is the place of the secret a request's body may hold, so that the vendor
+	// has it, and empty where there is none to tell.
+	tells string
+
 	// within bounds the run, the time it waits for the vendor included.
 	within time.Duration
 
@@ -149,7 +159,11 @@ func (a *Asker) ask(ctx context.Context, do Do, may allowed, question asks, answ
 	if err != nil {
 		return fmt.Errorf("ask: %s: %w", do, err)
 	}
-	calls := &calls{asker: a, do: do, may: may, with: question.base().with}
+	known, err := a.known(ctx, may.agents)
+	if err != nil {
+		return err
+	}
+	calls := &calls{asker: a, do: do, may: may, with: question.base().with, known: known}
 	if err := a.run(ctx, do, calls, asked, answer); err != nil {
 		if calls.wrote.Load() {
 			return &Unfinished{Err: err}
@@ -309,6 +323,50 @@ func (a *Asker) values(ctx context.Context, agent string, whole io.Writer) (Valu
 		}
 	}
 	return out, nil
+}
+
+// shortest is the fewest characters of a secret that is looked for in an answer. What a
+// vendor issues is far longer, and a shorter one would be found in half of all texts.
+const shortest = 8
+
+// known finds the company's secrets and these agents' in a text. One that is issued is
+// in none but the answer that brings it, which no program reads.
+func (a *Asker) known(ctx context.Context, agents []string) (*redact.Known, error) {
+	var values []string
+	add := func(agent, half string, party *module.Party) error {
+		var places []string
+		for _, s := range party.Settings {
+			if s.Kind == module.SettingSecret {
+				places = append(places, half+s.Name)
+			}
+		}
+		for _, k := range party.Keeps {
+			if k.Secret && k.Issued == nil {
+				places = append(places, half+k.Name)
+			}
+		}
+		for _, place := range places {
+			v, _, err := a.Stored(ctx, agent, place)
+			if err != nil {
+				return fmt.Errorf("%s: %s: %w", a.Connection, place, err)
+			}
+			if text, _ := v.(string); len(text) >= shortest {
+				values = append(values, text)
+			}
+		}
+		return nil
+	}
+	if err := add("", "company.", &a.Definition.Company); err != nil {
+		return nil, err
+	}
+	if of := a.Definition.Agent; of != nil {
+		for _, agent := range agents {
+			if err := add(agent, "agent.", &of.Party); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return redact.NewKnown(values, math.MaxInt), nil
 }
 
 // Refused is what a program answers where the vendor won't, or not before a person

@@ -108,28 +108,28 @@ func (a *Asker) Company(ctx context.Context, keep Keeper) (*CompanyAnswer, error
 	if keep == nil {
 		return answer, nil
 	}
-	for _, name := range slices.Sorted(maps.Keys(answer.Keep)) {
-		if err := keep(ctx, "", name, answer.Keep[name]); err != nil {
-			return nil, fmt.Errorf("%s: keeping %s: %w", a.Connection, name, err)
-		}
+	if err := a.seal(ctx, keep, answer.Keep); err != nil {
+		return nil, err
 	}
 	return answer, nil
 }
 
-func (c *CompanyAnswer) judge(d *module.Definition) error {
-	for name, value := range c.Keep {
-		_, kept := d.Find("company." + name)
-		switch {
-		case kept == nil || kept.Name != name || kept.By != module.ByProgram:
-			return fmt.Errorf("keeps %q, which is no value of the company's the program brings", name)
-		case kept.Secret:
-			return fmt.Errorf("holds %q, a secret: the request that brings it says so under keeps", name)
-		case value == "" || len(value) > maxAddress || said(value, maxAddress) != value:
-			return fmt.Errorf("keeps no id or name under %q", name)
+// seal keeps the ids and names of an answer.
+func (a *Asker) seal(ctx context.Context, keep Keeper, of map[string]string) error {
+	for _, name := range slices.Sorted(maps.Keys(of)) {
+		if err := keep(ctx, "", name, of[name]); err != nil {
+			return fmt.Errorf("%s: keeping %s: %w", a.Connection, name, err)
 		}
 	}
-	if len(c.Facts) > maxFacts || len(c.Found) > maxFound {
-		return fmt.Errorf("has more than %d facts, or finds more than %d things", maxFacts, maxFound)
+	return nil
+}
+
+func (c *CompanyAnswer) judge(d *module.Definition) error {
+	if err := judgeKept(d, c.Keep); err != nil {
+		return err
+	}
+	if len(c.Facts) > maxFacts {
+		return fmt.Errorf("has more than %d facts", maxFacts)
 	}
 	if c.Refused != nil {
 		if err := c.Refused.judge(); err != nil {
@@ -140,10 +140,35 @@ func (c *CompanyAnswer) judge(d *module.Definition) error {
 		f := &c.Facts[i]
 		f.Label, f.Value = said(f.Label, maxTitle), said(f.Value, maxFact)
 	}
-	for i := range c.Found {
-		f := &c.Found[i]
-		if !slices.Contains(Kinds, f.Kind) {
-			return fmt.Errorf("finds something of the kind %q, which is none of a program's", f.Kind)
+	return judgeFound(d, c.Found, Kinds)
+}
+
+// judgeKept holds what an answer keeps to the company's values that the program brings.
+func judgeKept(d *module.Definition, keep map[string]string) error {
+	for name, value := range keep {
+		_, kept := d.Find("company." + name)
+		switch {
+		case kept == nil || kept.Name != name || kept.By != module.ByProgram:
+			return fmt.Errorf("keeps %q, which is no value of the company's the program brings", name)
+		case kept.Secret:
+			return fmt.Errorf("holds %q, a secret: the request that brings it says so under keeps", name)
+		case value == "" || len(value) > maxAddress || said(value, maxAddress) != value:
+			return fmt.Errorf("keeps no id or name under %q", name)
+		}
+	}
+	return nil
+}
+
+// judgeFound holds what a program found to these kinds and to the company's settings,
+// and makes its words fit to be shown.
+func judgeFound(d *module.Definition, found []Found, kinds []integration.FindingKind) error {
+	if len(found) > maxFound {
+		return fmt.Errorf("finds more than %d things", maxFound)
+	}
+	for i := range found {
+		f := &found[i]
+		if !slices.Contains(kinds, f.Kind) {
+			return fmt.Errorf("finds something of the kind %q, which is none this question asks for", f.Kind)
 		}
 		if setting, _ := d.Find("company." + f.About); f.About != "" && (setting == nil || setting.Name != f.About) {
 			return fmt.Errorf("finds something about %q, which is no setting of the company's", f.About)

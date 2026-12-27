@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -33,9 +35,6 @@ const (
 
 	// sealing bounds the sealing of what an answer brought, which outlasts the run.
 	sealing = 15 * time.Second
-
-	// kept stands in an answer for a secret the engine keeps.
-	kept = "[kept]"
 )
 
 // calls is what one run may have the engine do.
@@ -44,6 +43,9 @@ type calls struct {
 	do    Do
 	may   allowed
 	with  uint64 // what the company had given when the question was asked
+
+	// known finds the secrets the engine held by then ([Asker.known]).
+	known *redact.Known
 
 	asks    atomic.Int64
 	wrote   atomic.Bool // a request left that may have changed something
@@ -79,7 +81,7 @@ func (c *calls) Send(ctx context.Context, r protocol.Request) (protocol.Response
 	if err != nil {
 		return protocol.Response{}, err
 	}
-	body, err := c.body(r.Body)
+	body, err := c.body(ctx, r.Body)
 	if err != nil {
 		return protocol.Response{}, err
 	}
@@ -96,12 +98,31 @@ func (c *calls) Send(ctx context.Context, r protocol.Request) (protocol.Response
 		c.may.sent.Add(1)
 	}
 	out := protocol.Response{Status: answer.Status, Header: answer.Header, Outcome: string(answer.Outcome)}
-	text := answer.Body
 	if answer.Outcome == module.Yes && len(keeps) > 0 {
-		text, out.Unkept = c.keep(ctx, keeps, answer, out.Header)
+		out.Unkept = c.keep(ctx, keeps, answer)
 	}
-	out.Body = &answered{Reader: strings.NewReader(text), room: room}
+	withheld := c.withholding()
+	for name, all := range out.Header {
+		for i := range all {
+			out.Header[name][i] = withheld(all[i])
+		}
+	}
+	out.Body = &answered{Reader: strings.NewReader(withheld(answer.Body)), room: room}
 	return out, nil
+}
+
+// withholding takes out of an answer every secret of the company's and of the agents the
+// question is about, those among them that came since it was asked.
+func (c *calls) withholding() func(string) string {
+	both := []*redact.Known{c.known, c.brought.known()}
+	return func(text string) string {
+		for _, known := range both {
+			if known.Within([]byte(text)) {
+				text = known.Replace(text, call.Withheld)
+			}
+		}
+		return text
+	}
 }
 
 // answered is an answer's body, which is held until the program is done with it.
@@ -141,8 +162,22 @@ func (r *room) leave() { _ = r.hold(0) }
 // brought is what a run's requests have brought so far, by whose it is and where it
 // stands: the next one may be signed with it.
 type brought struct {
-	mu     sync.Mutex
-	values map[[2]string]string
+	mu      sync.Mutex
+	values  map[[2]string]string
+	secrets []string
+}
+
+// hide has no answer show this secret from now on, whether it is kept or not.
+func (b *brought) hide(secret string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.secrets = append(b.secrets, secret)
+}
+
+func (b *brought) known() *redact.Known {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return redact.NewKnown(b.secrets, math.MaxInt)
 }
 
 func (b *brought) of(agent, place string) (string, bool) {
@@ -201,14 +236,18 @@ func headers(of map[string]string) (http.Header, error) {
 }
 
 // body is a request's in one piece.
-func (c *calls) body(pieces []protocol.Piece) ([]byte, error) {
+func (c *calls) body(ctx context.Context, pieces []protocol.Piece) ([]byte, error) {
 	var body []byte
 	for _, p := range pieces {
 		switch {
 		case p.File != nil:
 			return nil, protocol.Refusal(fmt.Sprintf("the question %q has no file to send", c.do))
 		case p.Secret != nil:
-			return nil, protocol.Refusal(fmt.Sprintf("the question %q has no secret to write into a body", c.do))
+			told, err := c.tell(ctx, *p.Secret)
+			if err != nil {
+				return nil, err
+			}
+			body = append(body, told...)
 		case p.Bytes != nil:
 			body = append(body, p.Bytes...)
 		default:
@@ -216,6 +255,36 @@ func (c *calls) body(pieces []protocol.Piece) ([]byte, error) {
 		}
 	}
 	return body, nil
+}
+
+// tell is a secret as a body holds it, for a vendor that has to know it.
+//
+// ONLY THE ONE THE ENGINE MADE FOR THAT. Where a request puts what it holds, others may
+// read it again, and a key somebody typed is nobody's to see.
+func (c *calls) tell(ctx context.Context, s protocol.Secret) (string, error) {
+	switch {
+	case c.may.tells == "":
+		return "", protocol.Refusal(fmt.Sprintf("the question %q has no secret to write into a body", c.do))
+	case s.Place != c.may.tells:
+		return "", protocol.Refusal(fmt.Sprintf("%q is written into no body: only %s is, which the engine made for the vendor",
+			s.Place, c.may.tells))
+	}
+	v, _, err := c.asker.Stored(ctx, "", s.Place)
+	if err != nil {
+		return "", fmt.Errorf("%s: %s: %w", c.asker.Connection, s.Place, err)
+	}
+	secret, _ := v.(string)
+	switch {
+	case secret == "":
+		return "", protocol.Refusal(s.Place + " has no value yet")
+	case s.In == protocol.InForm:
+		return url.QueryEscape(secret), nil
+	}
+	quoted, err := json.Marshal(secret)
+	if err != nil {
+		return "", err
+	}
+	return string(quoted[1 : len(quoted)-1]), nil
 }
 
 // told is what the program hears of a request without an answer. What the engine
@@ -278,18 +347,16 @@ func (c *calls) keeps(of map[string]string, agent string) ([]bringing, error) {
 	return out, nil
 }
 
-// keep seals what the answer brings, and is the answer without the secrets in it.
-// header is freed of them in place. unkept says why something is not sealed.
+// keep seals what the answer brings. unkept says why something is not sealed.
 //
 // THE CREDENTIAL EXISTS BY NOW, whatever happens to the run, so the sealing lasts
 // past it.
-func (c *calls) keep(ctx context.Context, keeps []bringing, answer *call.Answer, header http.Header) (text, unkept string) {
+func (c *calls) keep(ctx context.Context, keeps []bringing, answer *call.Answer) (unkept string) {
 	c.keeping.Lock()
 	defer c.keeping.Unlock()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sealing)
 	defer cancel()
 	doc := module.Doc{Header: answer.Doc.Header, Body: module.Decode(answer.Body)}
-	var secrets []string
 	fail := func(format string, args ...any) {
 		if unkept == "" {
 			unkept = fmt.Sprintf(format, args...)
@@ -302,7 +369,7 @@ func (c *calls) keep(ctx context.Context, keeps []bringing, answer *call.Answer,
 			continue
 		}
 		if b.secret {
-			secrets = append(secrets, value)
+			c.brought.hide(value)
 		}
 		if unkept != "" {
 			continue // all of them, or it is undone
@@ -315,12 +382,7 @@ func (c *calls) keep(ctx context.Context, keeps []bringing, answer *call.Answer,
 		}
 		c.brought.add(b.agent, b.place, value)
 	}
-	for name, all := range header {
-		for i := range all {
-			header[name][i] = redact.Withhold(all[i], kept, secrets...)
-		}
-	}
-	return redact.Withhold(answer.Body, kept, secrets...), unkept
+	return unkept
 }
 
 // Read is a value the program had the engine remember.
