@@ -42,7 +42,6 @@ func company() *config.Company {
 // atlas is what the engine's atlas read of the company's targets.
 func atlas(context.Context) (reads.AtlasValues, error) {
 	return reads.AtlasValues{Repos: []string{"acme/docs"}, Zones: []string{"acme-cdn.example"},
-		Monitors:  []string{"4242"},
 		Addresses: []string{"status.acme-hosted.example"}}, nil
 }
 
@@ -61,7 +60,6 @@ func TestEveryBoundValueIsTheCompanys(t *testing.T) {
 		"google_play":  {"app": {"com.acme.mobile", "com.acme.wear"}},
 		"google_cloud": {"project": {"acme-identity", "acme-web"}},
 		"cloudflare":   {"zone": {"acme-cdn.example", "acme.example"}},
-		"datadog":      {"monitor": {"4242"}},
 	}
 	if !reflect.DeepEqual(r.Bounds.Values, want) {
 		t.Errorf("the bound values are %v, want %v", r.Bounds.Values, want)

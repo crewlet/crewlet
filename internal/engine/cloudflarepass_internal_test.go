@@ -14,7 +14,6 @@ import (
 func cloudflareDoc(enabled string) string {
 	return `
 name: Acme
-seat_access_migrated: [cloudflare]
 providers:
   sandbox: {fake: true}
   llm:

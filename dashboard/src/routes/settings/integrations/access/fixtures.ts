@@ -1,7 +1,7 @@
 /**
  * Per-seat access answers as the engine sends them, for the Agents tab's
- * suites: Acme's Datadog (SRE on the Datadog Admin Role, its tool live,
- * the rest off), its GitHub (every agent on, with the app permissions its
+ * suites: a made-up module's Pager (SRE an Admin, its tool live, the rest
+ * off), Acme's GitHub (every agent on, with the app permissions its
  * old tier registered), its GitLab (Dev a Developer in a group that lists no
  * projects), its Cloudflare (SRE able to purge, the rest off), its
  * DigitalOcean (SRE's token at Operate, the rest off), its Scaleway (SRE
@@ -33,15 +33,22 @@ const DAY = 24 * 60 * MIN;
 
 export const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 
-const DATADOG_OPTIONS: AccessOptions = {
-  lane: "datadog",
-  tool_server: "datadog",
+/**
+ * An installed module's lane, whose levels its own program lists. No app is
+ * called this, so the suites that only need an example outlive every one.
+ */
+export const PAGER = "pager" as AccessLaneKey;
+
+const PAGER_OPTIONS: AccessOptions = {
+  lane: PAGER,
+  tool_server: "pager",
   live: true,
+  levelled: true,
   rotatable: true,
   levels: [
-    { id: "r-ro", name: "Datadog Read Only Role" },
-    { id: "r-std", name: "Datadog Standard Role" },
-    { id: "r-admin", name: "Datadog Admin Role", administers: true },
+    { id: "r-ro", name: "Read Only" },
+    { id: "r-std", name: "Standard" },
+    { id: "r-admin", name: "Admin", administers: true },
     { id: "r-sre", name: "SRE Responder", custom: true },
   ],
 };
@@ -259,10 +266,11 @@ const GOOGLE_CLOUD_OPTIONS: AccessOptions = {
   scope_required: true,
 };
 
-const laneOf = (options: AccessOptions): Lane =>
+/** One lane of an answer; `name` is what the answer calls a module's, which has no words here. */
+const laneOf = (options: AccessOptions, name = ""): Lane =>
   lanesOf({
     kind: options.lane,
-    name: "",
+    name,
     revision: "",
     syncing: false,
     options: [options],
@@ -311,7 +319,7 @@ const JIRA_OPTIONS: AccessOptions = {
   scope: ["ENG", "OPS"],
 };
 
-export const DATADOG_LANE = laneOf(DATADOG_OPTIONS);
+export const PAGER_LANE = laneOf(PAGER_OPTIONS, "Pager");
 export const JIRA_LANE = laneOf(JIRA_OPTIONS);
 export const CONFLUENCE_LANE = laneOf(CONFLUENCE_OPTIONS);
 export const GITHUB_LANE = laneOf(GITHUB_OPTIONS);
@@ -360,27 +368,27 @@ export const seat = (handle: string, name: string, lanes: AccessSeat["lanes"]): 
   lanes,
 });
 
-export function datadogAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
+export function pagerAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
   return {
-    kind: "datadog",
-    name: "Datadog",
+    kind: "pager",
+    name: "Pager",
     revision: "rev-7",
     syncing: false,
     last_sync_at: ago(4 * MIN),
-    options: [DATADOG_OPTIONS],
+    options: [PAGER_OPTIONS],
     seats: [
-      seat("pm", "PM", { datadog: offLane("r-ro") }),
-      seat("qa", "QA", { datadog: offLane("r-ro") }),
+      seat("pm", "PM", { [PAGER]: offLane("r-ro") }),
+      seat("qa", "QA", { [PAGER]: offLane("r-ro") }),
       seat("sre", "SRE", {
-        datadog: onLane({
-          variable: "DATADOG_APP_KEY_SRE",
+        [PAGER]: onLane({
+          variable: "PAGER_APP_KEY_SRE",
           desired: { enabled: true, level: "r-admin" },
           observed: {
             exists: true,
             enabled: true,
             account: "crewlet-sre@agents.crewlet.invalid",
             level: "r-admin",
-            credential: { variable: "DATADOG_APP_KEY_SRE", minted_at: ago(DAY) },
+            credential: { variable: "PAGER_APP_KEY_SRE", minted_at: ago(DAY) },
           },
           ...sre,
         }),

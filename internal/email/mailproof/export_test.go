@@ -18,6 +18,12 @@ func Over(message string, at int, signed ...string) string {
 	return string(signature{signed: signed}.over(header, lines, at))
 }
 
+// SPF is what SPF says of e, whose client may be one that the standards print. Those are
+// addresses for documentation, and [Check] takes no message from one.
+func SPF(ctx context.Context, dns Resolver, e Envelope) Verdict {
+	return newQuestions(dns).spf(ctx, e).Verdict
+}
+
 // Organization is the domain that stands for the owner of domain, by the DMARC records
 // that dns has.
 func Organization(ctx context.Context, dns Resolver, domain string) string {

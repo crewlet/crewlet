@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -51,36 +51,32 @@ func (e *Engine) settleChange(ctx context.Context, ref string, s worklet.ChangeS
 	return settled, true, nil
 }
 
-// observeInbound settles the pull request a GitHub delivery says merged or
+// observeInbound settles the change that a code host's delivery says was merged or
 // closed, on the tasks waiting on it. A failure is logged and left to the
 // poll, which settles what a delivery could not.
 func (e *Engine) observeInbound(ctx context.Context, source string, w types.RawWebhook) {
-	if source != github.Backend {
-		return
-	}
-	page, merged, at, ok := github.SettledPull(w)
+	said, ok := e.codeHosts.Settled(source, w)
 	if !ok {
 		return
 	}
-	ref, refused := e.ChangeRef(page)
+	ref, refused := e.codeHosts.ChangeRef(said.Address)
 	if ref == "" {
 		if refused != "" {
-			log.DebugContext(ctx, "change_settle_not_the_companys", "change", page)
+			log.DebugContext(ctx, "change_settle_not_the_companys", "change", said.Address)
 		}
 		return
 	}
-	state := worklet.ChangeClosed
-	if merged {
-		state = worklet.ChangeMerged
+	s, ok := settledAs(said.State, said.At, worklet.SettledByWebhook)
+	if !ok {
+		return
 	}
-	settled, held, err := e.settleChange(ctx, ref, worklet.ChangeSettlement{State: state, At: at,
-		Source: worklet.SettledByWebhook})
+	settled, held, err := e.settleChange(ctx, ref, s)
 	switch {
 	case err != nil:
-		log.WarnContext(ctx, "change_settle_failed", "change", ref, "state", state, "error", err,
+		log.WarnContext(ctx, "change_settle_failed", "change", ref, "state", s.State, "error", err,
 			"detail", "the poll of open changes settles it instead")
 	case held && settled > 0:
-		log.InfoContext(ctx, "change_settled", "change", ref, "state", state, "tasks", settled,
+		log.InfoContext(ctx, "change_settled", "change", ref, "state", s.State, "tasks", settled,
 			"source", worklet.SettledByWebhook)
 	}
 }
@@ -102,11 +98,10 @@ type changePoll struct {
 	unreadable map[string]unreadableChange
 	// askedUnread is a pass that could not read the held merge asks, said once.
 	askedUnread bool
-	// batch, movers and asked override changePollBatch, the host's read and
-	// the held merge asks, for a test.
-	batch  int
-	movers func(github.PullRef) (github.PullMovers, error)
-	asked  func(context.Context) (map[string]bool, error)
+	// batch and asked override changePollBatch and the held merge asks, for a
+	// test.
+	batch int
+	asked func(context.Context) (map[string]bool, error)
 }
 
 // deadWaitGrace is how long a wait on a change stands before nothing moving it
@@ -131,26 +126,26 @@ const (
 	unreadableMost  = 24 * time.Hour
 )
 
-// openChangesPending is the poll's gate: a GitHub wiring, and a change some
+// openChangesPending is the poll's gate: a code host, and a change some
 // task still waits on.
 func (e *Engine) openChangesPending(ctx context.Context) (bool, error) {
 	n := e.native.Load()
-	if lookup, _ := e.githubPulls.current(); n == nil || n.trackerReader == nil || lookup == nil {
+	if n == nil || n.trackerReader == nil || !e.codeHosts.Any() {
 		return false, nil
 	}
 	open, err := n.trackerReader.OpenChanges(ctx, "", 1, statelog.ReadStale)
 	return len(open) > 0, err
 }
 
-// pollChanges asks the host about up to changePollBatch open changes under
-// the company's owners, after the last pass's, through the agents' apps'
-// cached tokens, and settles each that merged or closed more than
-// changePollGrace ago; of each still open it records on the tasks waiting on it
-// whether anything moves it (ADR-0128). A rate limit ends the pass where it
-// stood.
+// pollChanges asks the hosts about up to changePollBatch open changes under
+// the company's owners, after the last pass's, as the agents' own accounts,
+// and settles each that merged or closed more than changePollGrace ago; of
+// each still open it records on the tasks waiting on it whether anything moves
+// it (ADR-0128). A host that asks to wait is asked nothing more in this pass,
+// and the next one starts where it did.
 func (e *Engine) pollChanges(ctx context.Context, now, _ time.Time) (int64, error) {
 	n := e.native.Load()
-	if lookup, _ := e.githubPulls.current(); n == nil || n.trackerReader == nil || lookup == nil {
+	if n == nil || n.trackerReader == nil || !e.codeHosts.Any() {
 		return 0, nil
 	}
 	e.changePoll.mu.Lock()
@@ -166,22 +161,32 @@ func (e *Engine) pollChanges(ctx context.Context, now, _ time.Time) (int64, erro
 	}
 	// THE HELD MERGE ASKS ONCE A PASS; unread, no wait is judged dead or alive.
 	asked, askedRead := e.mergesAsked(ctx)
-	reached, settled := after, int64(0)
+	reached, settled, waits := after, int64(0), map[string]bool{}
 	for _, ref := range refs {
-		m, read, limited := e.pollChange(ctx, ref, now)
-		if limited {
+		change, ours := e.codeHosts.Change(ref)
+		if ours && waits[change.Host.Connection] {
+			continue
+		}
+		f, read, wait := codehost.Facts{}, false, false
+		if ours {
+			f, read, wait = e.pollChange(ctx, change, now)
+		}
+		if wait {
 			// THE HOST ASKED FOR A WAIT: the next pass starts at this change.
-			next = reached
-			break
+			if len(waits) == 0 {
+				next = reached
+			}
+			waits[change.Host.Connection] = true
+			continue
 		}
 		reached = ref
 		if !read {
 			continue
 		}
-		s, done := settledState(m)
+		s, done := settledAs(f.State, f.At, worklet.SettledByPoll)
 		if !done {
 			if askedRead {
-				if err := e.judgeWaits(ctx, ref, m, asked[ref], now); err != nil {
+				if err := e.judgeWaits(ctx, ref, f, asked[ref], now); err != nil {
 					return settled, err
 				}
 			}
@@ -202,38 +207,28 @@ func (e *Engine) pollChanges(ctx context.Context, now, _ time.Time) (int64, erro
 	return settled, nil
 }
 
-// pollChange reads one open change: what the host says of it, whether it could
-// be read, and whether the host asked for a wait. A change outside the
-// company's owners is never read, and one the host refused waits out its
-// back-off, said once.
-func (e *Engine) pollChange(ctx context.Context, ref string, now time.Time) (github.PullMovers, bool, bool) {
-	lookup, _ := e.githubPulls.current()
-	pull, _, ok := github.ChangeRef(lookup.Opts.WebBase, ref)
-	if !ok || !e.ownedChange(ref) {
-		return github.PullMovers{}, false, false
-	}
+// pollChange reads one open change of the company's: what its host says of it,
+// whether it could be read, and whether the host asked for a wait. One the host
+// refused waits out its back-off, said once.
+func (e *Engine) pollChange(ctx context.Context, change codehost.Change, now time.Time) (codehost.Facts, bool, bool) {
+	ref := change.Ref()
 	e.changePoll.mu.Lock()
 	held, waiting := e.changePoll.unreadable[ref]
-	movers := e.changePoll.movers
 	e.changePoll.mu.Unlock()
 	if waiting && now.Before(held.until) {
-		return github.PullMovers{}, false, false
+		return codehost.Facts{}, false, false
 	}
-	if movers == nil {
-		movers = func(pull github.PullRef) (github.PullMovers, error) { return lookup.PullMovers(ctx, pull) }
-	}
-	pr, err := movers(pull)
-	var refused *github.APIError
+	f, err := e.codeHosts.Read(ctx, "", change, codehost.Want{Reviews: true})
 	switch {
-	case errors.As(err, &refused) && refused.RateLimited:
-		return github.PullMovers{}, false, true
+	case errors.Is(err, codehost.ErrWait):
+		return codehost.Facts{}, false, true
 	case err != nil:
 		wait := unreadableFirst
 		if waiting {
 			wait = min(2*held.wait, unreadableMost)
 		} else {
 			log.WarnContext(ctx, "change_poll_unreadable", "change", ref, "error", err,
-				"detail", "the tasks waiting on it stay blocked until the agents' apps can read it "+
+				"detail", "the tasks waiting on it stay blocked until an agent's account can read it "+
 					"or a person removes the wait; it is asked again after a growing wait")
 		}
 		e.changePoll.mu.Lock()
@@ -242,20 +237,20 @@ func (e *Engine) pollChange(ctx context.Context, ref string, now time.Time) (git
 		}
 		e.changePoll.unreadable[ref] = unreadableChange{until: now.Add(wait), wait: wait}
 		e.changePoll.mu.Unlock()
-		return github.PullMovers{}, false, false
+		return codehost.Facts{}, false, false
 	}
 	if waiting {
 		e.changePoll.mu.Lock()
 		delete(e.changePoll.unreadable, ref)
 		e.changePoll.mu.Unlock()
 	}
-	return pr, true, false
+	return f, true, false
 }
 
 // judgeWaits records on every task waiting on the open change ref whether
 // anything moves it at its head: a dead wait once the wait has stood
 // deadWaitGrace, recorded once per head, and ended once something moves it.
-func (e *Engine) judgeWaits(ctx context.Context, ref string, m github.PullMovers, asked bool,
+func (e *Engine) judgeWaits(ctx context.Context, ref string, f codehost.Facts, asked bool,
 	now time.Time) error {
 
 	n := e.native.Load()
@@ -266,13 +261,7 @@ func (e *Engine) judgeWaits(ctx context.Context, ref string, m github.PullMovers
 	if err != nil {
 		return err
 	}
-	dead := m.Open() && !m.Moving() && !asked
-	author := m.Author
-	if lookup, _ := e.githubPulls.current(); lookup != nil {
-		if handle, ok := lookup.Opts.SeatOfLogin(m.Author); ok {
-			author = handle
-		}
-	}
+	dead := f.State == codehost.Open && !f.Moving() && !asked
 	for _, task := range tasks {
 		had, recorded := task.DeadWaits[ref]
 		switch {
@@ -282,14 +271,14 @@ func (e *Engine) judgeWaits(ctx context.Context, ref string, m github.PullMovers
 				return fmt.Errorf("engine: record %s moving again on task %s: %w", ref, task.ID, err)
 			}
 			log.InfoContext(ctx, "dead_wait_ended", "change", ref, "task", task.Key)
-		case !dead || (recorded && had.Head == m.Head) || now.Sub(waitedSince(task, ref)) < deadWaitGrace:
+		case !dead || (recorded && had.Head == f.Head) || now.Sub(waitedSince(task, ref)) < deadWaitGrace:
 		default:
-			op := statelog.DeriveOpID(now, deadWaitName, task.ID, ref, m.Head)
-			if _, err := n.writer.RecordDeadWait(ctx, op, task, worklet.DeadWait{Ref: ref, Head: m.Head,
-				Author: author, Draft: m.Draft, At: now.UTC()}); err != nil {
+			op := statelog.DeriveOpID(now, deadWaitName, task.ID, ref, f.Head)
+			if _, err := n.writer.RecordDeadWait(ctx, op, task, worklet.DeadWait{Ref: ref, Head: f.Head,
+				Author: f.Author, Draft: f.Draft, At: now.UTC()}); err != nil {
 				return fmt.Errorf("engine: record nothing moving %s on task %s: %w", ref, task.ID, err)
 			}
-			log.InfoContext(ctx, "dead_wait_recorded", "change", ref, "task", task.Key, "head", m.Head,
+			log.InfoContext(ctx, "dead_wait_recorded", "change", ref, "task", task.Key, "head", f.Head,
 				"holder", task.Assignee)
 		}
 	}
@@ -354,23 +343,27 @@ func (e *Engine) heldMergeAsks(ctx context.Context) (map[string]bool, error) {
 			return nil, fmt.Errorf("engine: open the merge ask held on %s's run: %w", run.AgentHandle, err)
 		}
 		change, _ := args["change"].(string)
-		if ref, _ := e.ChangeRef(change); ref != "" {
+		if ref, _ := e.codeHosts.ChangeRef(change); ref != "" {
 			out[ref] = true
 		}
 	}
 	return out, nil
 }
 
-// settledState is a pull request's settle as the poll read it, and whether it
-// has settled.
-func settledState(pr github.PullMovers) (worklet.ChangeSettlement, bool) {
-	switch {
-	case pr.Merged && pr.MergedAt != nil:
-		return worklet.ChangeSettlement{State: worklet.ChangeMerged, At: pr.MergedAt.UTC(),
-			Source: worklet.SettledByPoll}, true
-	case pr.State == "closed" && pr.ClosedAt != nil:
-		return worklet.ChangeSettlement{State: worklet.ChangeClosed, At: pr.ClosedAt.UTC(),
-			Source: worklet.SettledByPoll}, true
+// CodeHosts are the company's code hosts, as this node reads them now.
+func (e *Engine) CodeHosts() *codehost.Hosts { return &e.codeHosts }
+
+// settledAs is what a task keeps of a change that was merged or closed at an
+// instant its host names, and whether this one was.
+func settledAs(state codehost.State, at time.Time, source string) (worklet.ChangeSettlement, bool) {
+	s := worklet.ChangeSettlement{At: at.UTC(), Source: source}
+	switch state {
+	case codehost.Merged:
+		s.State = worklet.ChangeMerged
+	case codehost.Closed:
+		s.State = worklet.ChangeClosed
+	default:
+		return worklet.ChangeSettlement{}, false
 	}
-	return worklet.ChangeSettlement{}, false
+	return s, !at.IsZero()
 }

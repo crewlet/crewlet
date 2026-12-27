@@ -46,6 +46,18 @@ agent:
 `
 }
 
+// Moves is the desk that gives refunds, and whose program plans how tickets move to
+// another desk: what an administrator is asked about each time is the program's to say.
+func Moves() string {
+	return strings.Replace(Refunds(), "\nhosts:", "\nprogram: {protocol: 1}\nhosts:", 1) + `  move:
+    about: Move tickets to another desk.
+    args: {tickets: {about: Which, kind: list}}
+    from: operate
+    by: program
+    asks: {for: admin}
+`
+}
+
 // Silent is the desk without its webhook, and without what only that uses.
 func Silent() string {
 	before, rest, _ := strings.Cut(Desk, "\nwebhook:\n")

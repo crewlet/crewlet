@@ -60,6 +60,7 @@ function spend(currency: string, micros: (units: number) => string): GrowthCard 
     product: "google_ads",
     app: "Google Ads",
     tool: "google_ads_raise_budget",
+    does: "",
     account: {
       product: "google_ads",
       account: "123-456-7890",
@@ -136,15 +137,30 @@ function asked(): GrowthCard {
     product: "desk_eu",
     app: "Acme Desk",
     tool: "desk_eu_refund",
+    does: "Refund ticket T-12",
     account: { product: "desk_eu", account: "desk_eu", account_name: ACCOUNT, roles: [] },
     acts: [
       {
-        target: "",
-        summary: "Refund ticket T-12",
+        target: ACCOUNT,
+        summary: "give the customer their money back",
         danger: true,
         text_limit: 0,
         target_rating: 0,
         changes: [{ field: "note", label: "Note", before: "", after: note, money: false }],
+      },
+      {
+        target: LONG_ID,
+        summary: "",
+        danger: true,
+        text: note,
+        text_limit: 2000,
+        target_excerpt: note,
+        target_rating: 1,
+        target_author: ACCOUNT,
+        changes: [
+          { field: "note", label: "Note", before: note, after: LONG_ID, money: false },
+          { field: "desk", label: "Desk", before: LONG_ID, after: "", money: false },
+        ],
       },
     ],
     money: null,
@@ -315,7 +331,14 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
     )!;
     flushSync(() => fold.click());
     expect(overflowing(host!, width)).toEqual([]);
-    expect(host!.textContent).toContain(data.acts[0]!.changes[0]!.after.trim());
+    for (const act of data.acts) {
+      for (const said of [
+        act.target,
+        act.text ?? "",
+        ...act.changes.flatMap((c) => [c.before, c.after]),
+      ])
+        expect(host!.textContent).toContain(said.trim());
+    }
     expect(host!.textContent).toContain(data.sends[0]!.address);
     expect(host!.textContent).toContain(data.sends[0]!.body);
   });

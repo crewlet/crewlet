@@ -41,7 +41,7 @@ func (e *Engine) resolveRouting(
 		unresolved = e.rewireGitHub(ctx, company)
 	default:
 		// Every other surface resolves a seat without a lookup (Slack at
-		// connect, Confluence and Datadog from the handle).
+		// connect, Confluence from the handle).
 		return nil
 	}
 

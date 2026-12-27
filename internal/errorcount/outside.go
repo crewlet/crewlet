@@ -10,7 +10,6 @@ var outside = map[string]bool{
 	// A vendor's surface: what is missing or refused is the integration's finding.
 	"confluence_reconcile_failed":     true,
 	"confluence_unavailable":          true,
-	"datadog_reconcile_failed":        true,
 	"forge_no_cloud_site":             true,
 	"github_reconcile_failed":         true,
 	"github_unavailable":              true,

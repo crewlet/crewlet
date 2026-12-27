@@ -2,12 +2,14 @@ package call
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"maps"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/words"
@@ -28,7 +30,7 @@ type Passed struct {
 	Body   []byte
 
 	// Writing is asked before a request leaves that may change something at the
-	// vendor, and an error from it keeps the request here.
+	// vendor, and an error from it keeps the request here. Nil lets each leave.
 	Writing func() error
 
 	// Brought is what an earlier request of the same run brought for a place, nil
@@ -55,24 +57,67 @@ func unsent(format string, args ...any) error { return &Unsent{Why: fmt.Sprintf(
 // question is the program's to say. An error is a request that got no answer, a
 // [module.Missing], or an [Unsent].
 func (c *Caller) Pass(ctx context.Context, r Passed) (*Answer, error) {
+	answer, err := c.pass(ctx, r, true)
+	if answer != nil {
+		return answer, nil
+	}
+	return nil, err
+}
+
+// Make sends a program's request that somebody allowed. THE ENGINE READS ITS ANSWER, so a
+// no is an [Error], as [Caller.Send] has it.
+func (c *Caller) Make(ctx context.Context, r Passed) (*Answer, error) {
+	answer, err := c.pass(ctx, r, false)
+	if err != nil {
+		return nil, err
+	}
+	return answer, nil
+}
+
+// pass sends r. passed is that the program reads the answer itself.
+func (c *Caller) pass(ctx context.Context, r Passed, passed bool) (*Answer, error) {
 	u, given, err := c.judge(ctx, r)
 	if err != nil {
 		return nil, err
 	}
 	company := c.values(ctx, nil, For{Agent: r.Agent, brought: r.Brought})
 	writes := c.def.Writes(module.Sent{Method: r.Method, URL: u, Body: r.Body}, company)
-	if writes {
+	if writes && r.Writing != nil {
 		if err = r.Writing(); err != nil {
 			return nil, err
 		}
 	}
 	shown, _, _ := strings.Cut(u.String(), "?")
 	o := outgoing{method: r.Method, shown: shown, account: c.account(r.As, r.Agent), writes: writes}
-	answer, err := c.send(ctx, o, func() (*prepared, error) { return c.countersign(ctx, r, u, given, o) })
-	if answer != nil {
-		return answer, nil
+	return c.send(ctx, o, func() (*prepared, error) { return c.countersign(ctx, r, u, given, o, passed) })
+}
+
+// Show is r as [Caller.Make] would send it, and sends nothing. Its error is a request that
+// never would be.
+func (c *Caller) Show(ctx context.Context, r Passed) (*Drawn, error) {
+	u, _, err := c.judge(ctx, r)
+	if err != nil {
+		return nil, err
 	}
-	return nil, err
+	if a := c.auths[r.As]; a != nil {
+		if _, _, err = bodyFor(a, r.Body); err != nil {
+			return nil, err
+		}
+	}
+	d := &Drawn{Method: r.Method, Address: u.String(), As: r.As, Own: c.signsForAgent(r.As), Header: map[string]string{}, Body: legible(r.Body)}
+	for name := range r.Header {
+		d.Header[name] = r.Header.Get(name)
+	}
+	return d, nil
+}
+
+// legible is a body as somebody reads it: one that is no text is told by its digest, which
+// is another for every other body.
+func legible(body []byte) string {
+	if utf8.Valid(body) {
+		return string(body)
+	}
+	return fmt.Sprintf("(%d bytes that are no text, SHA-256 %x)", len(body), sha256.Sum256(body))
 }
 
 // judge is where r goes, once it is a request this module may make at all.
@@ -141,10 +186,10 @@ func clash(a *module.Auth, r Passed, u *url.URL) string {
 }
 
 // countersign is a program's request signed, ready to go out.
-func (c *Caller) countersign(ctx context.Context, r Passed, u *url.URL, given bool, o outgoing) (*prepared, error) {
+func (c *Caller) countersign(ctx context.Context, r Passed, u *url.URL, given bool, o outgoing, passed bool) (*prepared, error) {
 	p := &prepared{
 		method: r.Method, shown: o.shown, given: given, writes: o.writes, account: o.account,
-		header: r.Header.Clone(), body: r.Body, room: r.Room, passed: true,
+		header: r.Header.Clone(), body: r.Body, room: r.Room, passed: passed,
 	}
 	if p.header == nil {
 		p.header = http.Header{}

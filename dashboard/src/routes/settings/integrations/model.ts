@@ -161,14 +161,6 @@ export const STORIES: Record<string, ToolStory> = {
     ],
     identity: "Crewlet makes an Atlassian account for each agent.",
   },
-  datadog: {
-    does: [
-      "Wake the agent a monitor is tagged for",
-      "Send untagged alerts to a fallback seat",
-      "Give each agent its own Datadog account",
-    ],
-    identity: "Crewlet makes a service account for each agent.",
-  },
   cloudflare: {
     does: [
       "Read zone analytics, cache status and DNS",
@@ -598,7 +590,6 @@ const KIND_WORDS: Record<string, string> = {
   identity_failed: "An agent's account could not be made",
   grant_pending: "A permission is waiting on approval",
   grant_short: "An agent has less access than it needs",
-  credential_shared: "Agents share one key",
 };
 
 /**

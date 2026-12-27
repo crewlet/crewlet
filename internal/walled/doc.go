@@ -7,8 +7,8 @@
 // There are two kinds. One COMPUTES and does nothing else, as what runs the programs of
 // modules does (internal/module/host), which puts its walls up from [StartAgain],
 // [RefuseStarts] and [GiveUp]. One also TALKS, over connections that its engine took or
-// made and hands it, as what reads email does. That kind is whole here: [Start] is its
-// engine's side, and [Run] its own.
+// made and hands it. That kind is for email, which anybody can send, and is whole here:
+// [Start] is its engine's side, and [Run] its own.
 //
 // # The walls
 //
@@ -43,9 +43,9 @@
 // hold every thread there is, and are set after: the first of them takes starting
 // programs, which this is.
 //
-// An engine with one thread behind Landlock could start such a process from that, and save
-// one start of two. But Go hands its threads round, and an engine that ever ran its own
-// work on that one could not open its own files.
+// An engine could keep one thread behind Landlock for good, start such processes from that,
+// and save one start of two. It would be a second way to put up the same wall, and any work
+// of the engine's own that came to run on that thread could open none of its files.
 //
 // # A process that talks
 //
@@ -69,9 +69,9 @@
 // 38 calls. Six are for sockets: recvmsg, fcntl and getsockopt, each the way it is used
 // here and no other, and getsockname, getpeername and shutdown. With the first it takes in
 // what it is handed, without MSG_PEEK and MSG_OOB: on a Unix socket each has been a way
-// from inside a browser's sandbox into the kernel (CVE-2021-0920, CVE-2025-38236). The
-// others are what Go asks of a connection that it did not open. Left out, since nothing
-// here needs them:
+// from inside a browser's sandbox into the kernel (CVE-2021-0920, CVE-2025-38236). With the
+// next four Go makes a connection of that, and with the last a job closes its own half of
+// one and hears the other out. Left out, since nothing here needs them:
 //
 //   - sendmsg, which hands descriptors on, and like sendto can name who it sends to.
 //   - setsockopt, which reaches more of the kernel than all of those. What a connection
@@ -105,11 +105,12 @@
 //
 // With its line. Its engine closes that ([Process.Stop]), or the kernel does for an engine
 // that is gone, and its jobs are told, with a moment to say goodbye to whoever they talk
-// with. Linux can also end a process with its parent, but takes for that the thread which
-// started it, and Go ends its threads as it likes.
+// with. Linux can also end a process with its parent, but goes by the thread that started
+// it, which in a Go program can end before the program does.
 //
-// Whoever took it over does not listen. An engine that is there kills it then, and where
-// there is none left [Command.CPU] ends it.
+// Whoever took it over does not listen. An engine that is there kills it then. Where there
+// is none left [Command.CPU] ends one that computes on, and one that only waits goes with
+// the engine's unit or container.
 //
 // # What somebody inside one can still do
 //
@@ -124,9 +125,10 @@
 //
 // # What it takes
 //
-// The engine's whole binary, on a busy server of twelve processors: 90 ms from [Start] to a
-// process that is ready (p95 145), most of it two starts of the binary at 40 each. A
-// channel, opened and answered, 0.15 ms. 25 MB into a process that holds them whole, 45 ms,
-// and out again 20. Ready it has 8 MiB of its own, and to hold those 25 MB [Command.Memory]
-// has to be 160.
+// Measured with the engine's whole binary on a server of twelve processors that others kept
+// busy, in three runs. From [Start] to a process that is ready it takes 85 to 110 ms at the
+// median (p95 115 to 205), most of it two starts of the binary at some 45 each. A channel,
+// opened and answered, takes 0.15 ms. 25 MB go into a process that holds them whole in 45 to
+// 70 ms, and out again in 20 to 25. Ready it has 9 MiB of its own, and to hold those 25 MB
+// [Command.Memory] has to be 160.
 package walled

@@ -211,7 +211,7 @@ func seatRow(t *testing.T, s *surface, kind, handle string) map[string]any {
 // `${VAR}` resolved read as satisfied over a surface that had been
 // disconnected out of the document entirely — with the detail naming the
 // config path the value sits at, which is a fact about YAML rather than a
-// state. Measured after a Datadog disconnect: the block gone, every agent
+// state. Measured after a disconnect: the block gone, every agent
 // still shown ready on it.
 func TestASeatIsNotSatisfiedOnASurfaceTheCompanyDoesNotDeclare(t *testing.T) {
 	t.Parallel()

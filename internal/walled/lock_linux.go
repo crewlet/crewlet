@@ -40,8 +40,10 @@ func StartAgain(keep Keep, argv func(wall string) []string) error {
 	}
 	// This start of the binary stands for the next, give or take a piece of heap:
 	// behind Landlock that one cannot read what it has mapped.
-	if err := Hold(os.Getpid(), keep.Room, keep.Good); err != nil {
-		return err
+	if keep.Room > 0 {
+		if err := Hold(os.Getpid(), keep.Room, keep.Good); err != nil {
+			return err
+		}
 	}
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("giving up new privileges: %w", err)
@@ -228,7 +230,7 @@ func GiveUp() (string, error) {
 // seccomp has the kernel run prog for each system call of every thread of this process
 // from now on, beside those it runs already: the strictest answer counts.
 func seccomp(prog []unix.SockFilter) error {
-	arg := unix.SockFprog{Len: uint16(len(prog)), Filter: &prog[0]} //nolint:gosec // some seventy instructions
+	arg := unix.SockFprog{Len: uint16(len(prog)), Filter: &prog[0]} //nolint:gosec // some hundred instructions
 	thread, _, errno := unix.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER, unix.SECCOMP_FILTER_FLAG_TSYNC,
 		uintptr(unsafe.Pointer(&arg)))
 	if errno != 0 {
@@ -327,8 +329,9 @@ func computes(pid uint32) []unix.SockFilter {
 }
 
 // talking is the filter of a process that computes and talks on the sockets it is handed
-// ([Run]): it takes in two sockets at a time with recvmsg, and makes a connection of the
-// second as [net.FileConn] does. The package doc says what is left out and why.
+// ([Run]): it takes in two sockets at a time with recvmsg, makes a connection of the second
+// as [net.FileConn] does, and closes half of that with shutdown. The package doc says what is
+// left out and why.
 //
 // A call by the second number it has on amd64 is refused as any other, and does not end
 // the process as in [computing], so that it is among what is tried at each start.

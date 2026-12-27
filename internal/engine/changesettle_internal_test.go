@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -22,8 +23,7 @@ const settledPull = "https://github.com/acme/web/pull/12"
 func changeNode(t *testing.T) (*Engine, []string) {
 	t.Helper()
 	e, _ := aRunningNodeOf(t, nativeCleanupCompany)
-	e.githubPulls.wire(&github.SeatLookup{Opts: github.SeatAppOptions{WebBase: "https://github.com"}},
-		[]string{"acme"})
+	stubPulls(e, nil)
 	writer := e.native.Load().writer
 	at := time.Now().UTC()
 	key := fmt.Sprintf("C%05d", seededProjects.Add(1))
@@ -118,7 +118,7 @@ func TestThePollSettlesWhatNoDeliveryDid(t *testing.T) {
 	t.Parallel()
 	e, ids := changeNode(t)
 	closed := time.Now().UTC().Add(-time.Minute)
-	stubPulls(e, map[string]pullRead{settledPull: {m: github.PullMovers{State: "closed", ClosedAt: &closed}}})
+	stubPulls(e, map[string]pullRead{settledPull: closedPull(closed)})
 	if pending, err := e.openChangesPending(t.Context()); err != nil || !pending {
 		t.Fatalf("the poll's gate answered %v (%v) with two tasks waiting", pending, err)
 	}
@@ -154,30 +154,58 @@ func waitAlsoOn(t *testing.T, e *Engine, id, ref string) {
 
 // pullRead is one pull request as the stubbed host answers it.
 type pullRead struct {
-	m   github.PullMovers
+	f   codehost.Facts
 	err error
 }
 
-// stubPulls stands each pull request's read in for the host's, any other
-// answering 404, with no merge asked.
-func stubPulls(e *Engine, reads map[string]pullRead) {
-	byRef := map[github.PullRef]pullRead{}
-	for raw, read := range reads {
-		ref, _, _ := github.ChangeRef("https://github.com", raw)
-		byRef[ref] = read
+// stubHost is a GitHub of the company's, at connection, whose pull requests answer as
+// reads has them by their page, any other as not found.
+type stubHost struct {
+	*github.CodeHost
+	connection string
+	reads      map[string]pullRead
+}
+
+// stubAt is a stubHost at web.
+func stubAt(web, connection string, reads map[string]pullRead) *stubHost {
+	return &stubHost{CodeHost: github.NewCodeHost(&github.SeatLookup{Opts: github.SeatAppOptions{WebBase: web}},
+		[]string{"acme"}), connection: connection, reads: reads}
+}
+
+func (s *stubHost) Host() codehost.Host {
+	host := s.CodeHost.Host()
+	host.Connection = s.connection
+	return host
+}
+
+func (s *stubHost) Change(address string) (codehost.Change, bool) {
+	change, ok := s.CodeHost.Change(address)
+	change.Host = s.Host()
+	return change, ok
+}
+
+func (s *stubHost) Read(_ context.Context, _ string, change codehost.Change, _ codehost.Want) (codehost.Facts, error) {
+	read, ok := s.reads[change.Ref()]
+	if !ok {
+		return codehost.Facts{}, &github.APIError{Status: 404}
 	}
+	return read.f, read.err
+}
+
+// stubPulls stands each pull request's read in for the host's, with no merge
+// asked.
+func stubPulls(e *Engine, reads map[string]pullRead) {
+	e.codeHosts.Wire(stubAt("https://github.com", github.Backend, reads))
 	e.changePoll.mu.Lock()
 	defer e.changePoll.mu.Unlock()
-	e.changePoll.movers = func(ref github.PullRef) (github.PullMovers, error) {
-		read, ok := byRef[ref]
-		if !ok {
-			return github.PullMovers{}, &github.APIError{Status: 404}
-		}
-		return read.m, read.err
-	}
 	if e.changePoll.asked == nil {
 		e.changePoll.asked = func(context.Context) (map[string]bool, error) { return map[string]bool{}, nil }
 	}
+}
+
+// closedPull is a pull request that was closed then.
+func closedPull(at time.Time) pullRead {
+	return pullRead{f: codehost.Facts{State: codehost.Closed, At: at}}
 }
 
 // A PULL REQUEST OUTSIDE THE COMPANY'S OWNERS IS REFUSED, NEVER READ AND NEVER
@@ -186,16 +214,16 @@ func TestAPullRequestOutsideTheCompanysOwnersIsNeitherAcceptedNorRead(t *testing
 	t.Parallel()
 	e, ids := changeNode(t)
 	const foreign = "https://github.com/other/lib/pull/3"
-	if ref, refused := e.ChangeRef("https://github.com/Acme/Web/pull/12/files"); ref != settledPull || refused != "" {
+	if ref, refused := e.CodeHosts().ChangeRef("https://github.com/Acme/Web/pull/12/files"); ref != settledPull || refused != "" {
 		t.Errorf("the company's own pull request reads as (%q, %q), want %s", ref, refused, settledPull)
 	}
-	if ref, refused := e.ChangeRef(foreign); ref != "" || !strings.Contains(refused, "other") ||
-		!strings.Contains(refused, "acme") {
-		t.Errorf("another owner's pull request reads as (%q, %q), want it refused naming both owners", ref, refused)
+	if ref, refused := e.CodeHosts().ChangeRef(foreign); ref != "" ||
+		!strings.Contains(refused, `a pull request under other, which the company's GitHub does not cover`) {
+		t.Errorf("another owner's pull request reads as (%q, %q), want it refused", ref, refused)
 	}
 	waitAlsoOn(t, e, ids[0], foreign)
 	closed := time.Now().UTC().Add(-time.Hour)
-	stubPulls(e, map[string]pullRead{foreign: {m: github.PullMovers{State: "closed", ClosedAt: &closed}}})
+	stubPulls(e, map[string]pullRead{foreign: closedPull(closed)})
 	if _, err := e.pollChanges(t.Context(), time.Now(), time.Time{}); err != nil {
 		t.Fatalf("poll: %v", err)
 	}
@@ -222,10 +250,9 @@ func TestARateLimitedPassResumesWhereItStopped(t *testing.T) {
 	waitAlsoOn(t, e, ids[0], thirteen)
 	waitAlsoOn(t, e, ids[1], fourteen)
 	e.changePoll.batch = 2
-	closed := time.Now().UTC().Add(-time.Hour)
-	done := pullRead{m: github.PullMovers{State: "closed", ClosedAt: &closed}}
-	stubPulls(e, map[string]pullRead{settledPull: {m: openPull(headA)},
-		thirteen: {err: &github.APIError{Status: 429, RateLimited: true}}, fourteen: done})
+	done := closedPull(time.Now().UTC().Add(-time.Hour))
+	stubPulls(e, map[string]pullRead{settledPull: {f: openPull(headA)},
+		thirteen: {err: codehost.ErrWait}, fourteen: done})
 	if _, err := e.pollChanges(t.Context(), time.Now(), time.Time{}); err != nil {
 		t.Fatalf("first pass: %v", err)
 	}
@@ -233,10 +260,35 @@ func TestARateLimitedPassResumesWhereItStopped(t *testing.T) {
 		t.Fatalf("a pass the host stopped at %s resumes after %q, want after %s", thirteen,
 			e.changePoll.after, settledPull)
 	}
-	stubPulls(e, map[string]pullRead{settledPull: {m: openPull(headA)},
+	stubPulls(e, map[string]pullRead{settledPull: {f: openPull(headA)},
 		thirteen: done, fourteen: done})
 	if n, err := e.pollChanges(t.Context(), time.Now(), time.Time{}); err != nil || n != 2 {
 		t.Fatalf("the next pass settled %d (%v), want the two past the first batch", n, err)
+	}
+}
+
+// A HOST THAT ASKS TO WAIT HOLDS UP NO OTHER: the rest of its changes are left for the
+// next pass, which starts at the first of them, and another host's are settled in this.
+//
+// Mutation: end the pass at the first host that asks to wait, and the other host's merge
+// is settled only once the first one's limit is over.
+func TestAHostThatAsksToWaitHoldsUpNoOther(t *testing.T) {
+	t.Parallel()
+	e, ids := changeNode(t)
+	const first, elsewhere, second = "https://forge.example.com/acme/web/pull/1",
+		"https://forge.example.net/acme/web/pull/1", "https://forge.example.com/acme/web/pull/2"
+	waitAlsoOn(t, e, ids[0], first)
+	waitAlsoOn(t, e, ids[0], elsewhere)
+	waitAlsoOn(t, e, ids[1], second)
+	stubPulls(e, map[string]pullRead{settledPull: {f: openPull(headA)}})
+	done := closedPull(time.Now().UTC().Add(-time.Hour))
+	e.codeHosts.Wire(stubAt("https://forge.example.com", "busy", map[string]pullRead{
+		first: {err: codehost.ErrWait}, second: done}))
+	e.codeHosts.Wire(stubAt("https://forge.example.net", "idle", map[string]pullRead{elsewhere: done}))
+	n, err := e.pollChanges(t.Context(), time.Now(), time.Time{})
+	if err != nil || n != 1 || e.changePoll.after != "" {
+		t.Errorf("the pass settled %d (%v) and resumes after %q, want the other host's one and the first change again",
+			n, err, e.changePoll.after)
 	}
 }
 
@@ -254,7 +306,7 @@ func TestAnUnreadablePullRequestBacksOff(t *testing.T) {
 	if held := e.changePoll.unreadable[settledPull]; held.wait != unreadableFirst {
 		t.Fatalf("an unreadable pull request waits %v, want %v", held.wait, unreadableFirst)
 	}
-	stubPulls(e, map[string]pullRead{settledPull: {m: github.PullMovers{State: "closed", ClosedAt: &closed}}})
+	stubPulls(e, map[string]pullRead{settledPull: closedPull(closed)})
 	if n, _ := e.pollChanges(t.Context(), now.Add(30*time.Minute), time.Time{}); n != 0 {
 		t.Errorf("a pass inside the back-off settled %d, want it not read", n)
 	}

@@ -72,7 +72,7 @@ roles:
     llm: zulu
     integrations:
       slack:
-        enabled: false
+        enabled: true
         bot_token: "${TOK}"
         signing_secret: "${SIGN}"
     schedules:
@@ -1430,7 +1430,7 @@ func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 		// Configured, a pass converges it, and it has not reported yet.
 		"ssh": "not_connected",
 		// Nothing configured.
-		"datadog": "not_in_use",
+		"aws": "not_in_use",
 	} {
 		if got := tools[key]["state"]; got != state {
 			t.Errorf("%s rolled up as %v, want %s (%v)", key, got, state, tools[key])
@@ -2320,7 +2320,7 @@ units:
         llm: zulu
         integrations:
           slack:
-            enabled: false
+            enabled: true
             bot_token: "${SLACK_BOT_TOKEN_SWE}"
             signing_secret: "${SLACK_SIGNING_SECRET_SWE}"
     children:
@@ -2331,7 +2331,7 @@ units:
             llm: zulu
             integrations:
               slack:
-                enabled: false
+                enabled: true
                 bot_token: "${SLACK_BOT_TOKEN_SRE}"
 `
 	cfg, err := config.ParseCompany([]byte(doc))
@@ -2499,7 +2499,6 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 	cfg.Integrations.GitLab = &config.GitLab{Enabled: true}
 	cfg.Integrations.Jira = &config.Jira{}
 	cfg.Integrations.Confluence = &config.Confluence{}
-	cfg.Integrations.Datadog = &config.Datadog{Enabled: true, RouteTo: "sre-lead"}
 	cfg.Integrations.Atlassian = &config.Atlassian{OrgID: "acme"}
 	cfg.Integrations.Cloudflare = &config.Cloudflare{Enabled: true}
 	cfg.Integrations.DigitalOcean = &config.DigitalOcean{Enabled: true}
@@ -2853,7 +2852,6 @@ func TestAnEnabledFalseRowIsAlwaysADeliberatePause(t *testing.T) {
 	cfg.Integrations.Slack = nil
 	cfg.Integrations.GitHub = nil
 	cfg.Integrations.GitLab = nil
-	cfg.Integrations.Datadog = nil
 	eachAuthoredSeat(cfg, func(role *config.Role) {
 		if !role.Seat().IsAgent() {
 			return

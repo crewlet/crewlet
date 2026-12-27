@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   CONFLUENCE_LANE,
-  DATADOG_LANE,
+  PAGER_LANE,
   DIGITALOCEAN_LANE,
   DO_TOKENS_PAGE,
   GOOGLE_CLOUD_LANE,
@@ -15,7 +15,8 @@ import {
   GITHUB_LANE,
   NEUTRAL_LANE,
   SCALEWAY_LANE,
-  datadogAnswer,
+  PAGER,
+  pagerAnswer,
   digitaloceanAnswer,
   digitaloceanWaitingAnswer,
   githubAnswer,
@@ -70,11 +71,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const sre = () => datadogAnswer().seats.find((s) => s.handle === "sre")!.lanes.datadog!;
+const sre = () => pagerAnswer().seats.find((s) => s.handle === "sre")!.lanes[PAGER]!;
 
 describe("a row's status", () => {
   test("a draft reads Not saved before anything the engine said", () => {
-    expect(statusOf(DATADOG_LANE, { ...sre(), status: "refused" }, true).label).toBe("Not saved");
+    expect(statusOf(PAGER_LANE, { ...sre(), status: "refused" }, true).label).toBe("Not saved");
   });
 
   // THE RULE IS THE ENGINE'S (`status`); the tab only words it and picks its tone.
@@ -82,7 +83,7 @@ describe("a row's status", () => {
     const cases: [AccessLaneStatus, string, string][] = [
       ["syncing", "Syncing", "info"],
       ["refused", "Refused", "danger"],
-      ["changed_at_vendor", "Changed at Datadog", "warning"],
+      ["changed_at_vendor", "Changed at Pager", "warning"],
       ["needs_you", "Needs you", "warning"],
       ["next_sync", "Next sync", "info"],
       ["in_sync", "In sync", "success"],
@@ -91,24 +92,24 @@ describe("a row's status", () => {
       ["departed", "Agent left", "warning"],
     ];
     for (const [status, label, tone] of cases) {
-      expect(statusOf(DATADOG_LANE, { ...sre(), status }, false)).toMatchObject({ label, tone });
+      expect(statusOf(PAGER_LANE, { ...sre(), status }, false)).toMatchObject({ label, tone });
     }
-    expect(statusOf(DATADOG_LANE, { ...sre(), status: "syncing" }, false).busy).toBe(true);
-    expect(statusOf(DATADOG_LANE, offLane(), false).label).toBe("Off");
+    expect(statusOf(PAGER_LANE, { ...sre(), status: "syncing" }, false).busy).toBe(true);
+    expect(statusOf(PAGER_LANE, offLane(), false).label).toBe("Off");
   });
 
   // A NEWER OR OLDER ENGINE may send a status this bundle has no words for, or
   // none: the row reads the engine's own label, neutral, and the tab still draws.
   test("a status the tab does not know reads the engine's label, neutral", () => {
     const unknown = { ...sre(), status: "quarantined", status_label: "Quarantined" };
-    expect(statusOf(DATADOG_LANE, unknown as unknown as AccessSeatLane, false)).toEqual({
+    expect(statusOf(PAGER_LANE, unknown as unknown as AccessSeatLane, false)).toEqual({
       label: "Quarantined",
       tone: "neutral",
     });
     const missing: Partial<AccessSeatLane> = { ...sre() };
     delete missing.status;
     delete missing.status_label;
-    expect(statusOf(DATADOG_LANE, missing as unknown as AccessSeatLane, false)).toEqual({
+    expect(statusOf(PAGER_LANE, missing as unknown as AccessSeatLane, false)).toEqual({
       label: "Status unknown",
       tone: "neutral",
     });
@@ -193,25 +194,23 @@ describe("what the app holds past the grant", () => {
     expect(
       ceilingNote(GITHUB_LANE, { ...want, enabled: false }, withCeiling({ workflows: "write" })),
     ).toBeNull();
-    expect(
-      ceilingNote(DATADOG_LANE, sre().desired, withCeiling({ workflows: "write" })),
-    ).toBeNull();
+    expect(ceilingNote(PAGER_LANE, sre().desired, withCeiling({ workflows: "write" }))).toBeNull();
   });
 });
 
 describe("the actions a seat can take", () => {
   test("an on seat with a key can rotate it, and cannot be removed", () => {
-    expect(availableActions(DATADOG_LANE, sre(), false, false)).toEqual(["rotate"]);
+    expect(availableActions(PAGER_LANE, sre(), false, false)).toEqual(["rotate"]);
   });
 
   test("an off seat whose account is kept can be removed", () => {
     const kept = { ...offLane(), observed: { exists: true, enabled: false } };
-    expect(availableActions(DATADOG_LANE, kept, false, false)).toEqual(["remove"]);
+    expect(availableActions(PAGER_LANE, kept, false, false)).toEqual(["remove"]);
   });
 
   test("nothing is offered to a reader who may not change it, or while a sync runs", () => {
-    expect(availableActions(DATADOG_LANE, sre(), true, false)).toEqual([]);
-    expect(availableActions(DATADOG_LANE, sre(), false, true)).toEqual([]);
+    expect(availableActions(PAGER_LANE, sre(), true, false)).toEqual([]);
+    expect(availableActions(PAGER_LANE, sre(), false, true)).toEqual([]);
   });
 
   test("a vendor whose tokens are minted per use offers no rotation", () => {
@@ -221,20 +220,20 @@ describe("the actions a seat can take", () => {
 });
 
 test("an off seat reads as one sentence about what turning it on does", () => {
-  expect(offSentence(DATADOG_LANE, offLane())).toBe(
-    "Off. Turning it on creates a Datadog service account with the chosen role and its own key.",
+  expect(offSentence(PAGER_LANE, offLane())).toBe(
+    "Off. Turning it on has Crewlet make its account here.",
   );
   const kept = { ...offLane(), observed: { exists: true, enabled: false } };
-  expect(offSentence(DATADOG_LANE, kept)).toMatch(/^Off\. Its account is disabled and kept/);
+  expect(offSentence(PAGER_LANE, kept)).toMatch(/^Off\. Its account is disabled and kept/);
 });
 
 test("the tool reads as one value", () => {
-  expect(toolWords(DATADOG_LANE, sre())).toBe("Live, Datadog MCP server, one per agent");
-  expect(toolWords(DATADOG_LANE, { ...sre(), tool: "no_server" })).toBe(
-    "Not set up: no datadog tool server is declared",
+  expect(toolWords(PAGER_LANE, sre())).toBe("Live, Called by Crewlet itself");
+  expect(toolWords(PAGER_LANE, { ...sre(), tool: "no_server" })).toBe(
+    "Not set up: no pager tool server is declared",
   );
-  expect(toolWords(DATADOG_LANE, { ...sre(), tool: "server_off" })).toBe(
-    "Not running: the datadog tool server is turned off",
+  expect(toolWords(PAGER_LANE, { ...sre(), tool: "server_off" })).toBe(
+    "Not running: the pager tool server is turned off",
   );
 });
 
@@ -252,7 +251,7 @@ test("a DigitalOcean seat reads its level, its one action and what turning it on
 });
 
 test("what the vendor holds is said in the vendor's words", () => {
-  expect(accessWords(DATADOG_LANE, sre().observed)).toBe("Datadog Admin Role");
+  expect(accessWords(PAGER_LANE, sre().observed)).toBe("Admin");
   expect(
     accessWords(GITHUB_LANE, {
       exists: true,
@@ -282,11 +281,11 @@ test("a credential provided externally is never rotated by Crewlet", () => {
     minted_at: new Date().toISOString(),
     source: "external",
   };
-  expect(availableActions(DATADOG_LANE, external, false, false)).toEqual([]);
+  expect(availableActions(PAGER_LANE, external, false, false)).toEqual([]);
 });
 
 test("an agent that left the company reads as such, whatever its sync", () => {
-  expect(statusOf(DATADOG_LANE, { ...sre(), status: "departed" }, true)).toMatchObject({
+  expect(statusOf(PAGER_LANE, { ...sre(), status: "departed" }, true)).toMatchObject({
     label: "Agent left",
     tone: "warning",
   });
@@ -357,7 +356,7 @@ test("Jira's empty level is product access only, which has no scope", () => {
   expect(productOnly(JIRA_LANE, "")).toBe("Product access only");
   expect(productOnly(JIRA_LANE, undefined)).toBe("Product access only");
   expect(productOnly(JIRA_LANE, "10003")).toBeNull();
-  expect(productOnly(DATADOG_LANE, "")).toBeNull();
+  expect(productOnly(PAGER_LANE, "")).toBeNull();
   expect(productOnly(CONFLUENCE_LANE, "")).toBe("Product access only");
   expect(levelName(JIRA_LANE, "")).toBe("Product access only");
   expect(scopeApplies(JIRA_LANE, { enabled: true, level: "" })).toBe(false);
@@ -367,11 +366,11 @@ test("Jira's empty level is product access only, which has no scope", () => {
 });
 
 test("a lane with roles and no empty level refuses an agent that is on with none", () => {
-  expect(refusedLevel(DATADOG_LANE, { enabled: true })).toBe(
-    "Choose a role at Datadog for every agent that is on.",
+  expect(refusedLevel(PAGER_LANE, { enabled: true })).toBe(
+    "Choose a role at Pager for every agent that is on.",
   );
-  expect(refusedLevel(DATADOG_LANE, { enabled: true, level: "r-ro" })).toBeNull();
-  expect(refusedLevel(DATADOG_LANE, { enabled: false })).toBeNull();
+  expect(refusedLevel(PAGER_LANE, { enabled: true, level: "r-ro" })).toBeNull();
+  expect(refusedLevel(PAGER_LANE, { enabled: false })).toBeNull();
   // GitHub has permissions rather than levels, and Jira an empty level of its own.
   expect(refusedLevel(GITHUB_LANE, { enabled: true })).toBeNull();
   expect(refusedLevel(JIRA_LANE, { enabled: true, level: "" })).toBeNull();
@@ -379,10 +378,10 @@ test("a lane with roles and no empty level refuses an agent that is on with none
 
 test("an agent that left the company reads as such when its details open, not as off", () => {
   const kept = { ...offLane(), observed: { exists: true, enabled: false } };
-  expect(offSentence(DATADOG_LANE, kept, true)).toBe(
+  expect(offSentence(PAGER_LANE, kept, true)).toBe(
     "This agent left the company. Its account is kept, disabled, until you remove it.",
   );
-  expect(offSentence(DATADOG_LANE, offLane(), true)).toBe(
+  expect(offSentence(PAGER_LANE, offLane(), true)).toBe(
     "This agent left the company and has no account here.",
   );
 });
@@ -424,7 +423,7 @@ describe("a handoff", () => {
       renew: true,
       rotating: true,
     });
-    expect(rotateHandoffOf(DATADOG_LANE, sre())).toBeUndefined();
+    expect(rotateHandoffOf(PAGER_LANE, sre())).toBeUndefined();
   });
 
   // DELETING AT THE VENDOR IS A WAIT OF ITS OWN, drawn on the row with its
@@ -440,7 +439,7 @@ describe("a handoff", () => {
     expect(
       handoffOf(DIGITALOCEAN_LANE, { ...lane, sync: { ...lane.sync!, outcome: "ok" } }),
     ).toBeUndefined();
-    expect(handoffOf(DATADOG_LANE, lane)).toBeUndefined();
+    expect(handoffOf(PAGER_LANE, lane)).toBeUndefined();
   });
 
   // A TOKEN IS NAMED BY THE ENGINE, NEVER BY WHOSE IT IS: every DigitalOcean
