@@ -200,6 +200,7 @@ type honest struct {
 	t       *testing.T
 	course  *course
 	answers []smtptalk.Answer // one after the other, from the start again
+	ponders func()            // over some emails
 	asked   int
 	was     smtptalk.Envelope // of the last question
 	came    map[asked]int     // how often each was asked
@@ -246,10 +247,8 @@ func (h *honest) Rcpt(_ context.Context, to mailtext.Address) smtptalk.Answer {
 	return a
 }
 
-// Message is a door that reads or does not, and that takes its time or does not, so that its
-// client may have left by then.
-//
-//fixedwait:bubble
+// Message is a door that reads or does not, and that ponders or does not, so that its client may
+// have left by then.
 func (h *honest) Message(ctx context.Context, e smtptalk.Envelope, message io.Reader) smtptalk.Answer {
 	a := h.ask(talking{What: askedMessage}, e)
 	h.has(e)
@@ -257,7 +256,7 @@ func (h *honest) Message(ctx context.Context, e smtptalk.Envelope, message io.Re
 		_, _ = io.Copy(io.Discard, message)
 	}
 	if h.asked%5 > 2 {
-		time.Sleep(time.Second)
+		h.ponders()
 	}
 	if h.asked%2 > 0 {
 		h.course.hears(a)
@@ -293,7 +292,7 @@ func patient() {
 func talked(t *testing.T, program, answers []byte, came map[asked]int) {
 	synctest.Test(t, func(t *testing.T) {
 		near, away := net.Pipe()
-		h := &honest{t: t, course: newCourse(), came: came}
+		h := &honest{t: t, course: newCourse(), came: came, ponders: func() { time.Sleep(time.Second) }}
 		for _, a := range answers {
 			codes := []int{250, 250, 250, 250, 250, 451, 550, 421, 0}
 			h.answers = append(h.answers, smtptalk.Answer{Code: codes[int(a)%len(codes)], End: a > 240})
