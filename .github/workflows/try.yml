@@ -14,13 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'lint ./internal/engine ./internal/statelog ./internal/chatlet'
-          - 'suite ./internal/statelog ./internal/chatlet'
-          - 'brkset v38-called-back-by-an-uncut-list v36-since-unasked v37-since-called-back zm-by-the-sequence-alone'
-          - 'seeds 11000000-11000250'
-          - 'seeds 11000250-11000500'
-          - 'seeds 12000000-12000250'
-          - 'vets 6a51f20b9979d0f1dd844f330bca64074a510d79 a868eac394f5696c70cf3ebf1a9afacedb8ff62b'
+          - 'say ./internal/engine TestANodeWritesOverARowOfItsOwn|TestANodesRowSays 20'
+          - 'brkset y-row-never-again zm-by-the-sequence-alone'
+          - 'lint ./internal/engine'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 6fbce4dbe3fb13b10874bc8a0d4b41249eff658d
+          ref: 90f09ef5705d1368e97106e365dd344472454d08
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
