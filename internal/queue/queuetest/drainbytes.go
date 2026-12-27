@@ -89,12 +89,13 @@ func (s *suite) runDrainBytes(t *testing.T) {
 		t.Parallel()
 		// Mutation: hold a drain's first event to the bytes left as well, and one at
 		// the ceiling never runs where a backend counts more than its encoding.
-		largest := newConvEvent("largest", "c1")
+		// MADE IN THE ORDER THEY RUN IN, which is their instants' ([queue.Dispatch.Gather]).
+		before, largest := newConvEvent("before", "c1"), newConvEvent("largest", "c1")
 		largest.Payload["text"] = ""
 		room := queue.MaxPayloadBytes - queue.EventFraming - encodedSize(t, s.stamped(ctx, t, largest))
 		largest.Payload["text"] = strings.Repeat("x", room)
 		q := s.start(ctx, t)
-		queueBacklog(ctx, t, q, "topic.t", "g", newConvEvent("before", "c1"), largest, newConvEvent("after", "c1"))
+		queueBacklog(ctx, t, q, "topic.t", "g", before, largest, newConvEvent("after", "c1"))
 		turns := newBatchJournal()
 		subscribeBatch(ctx, t, q, "topic.t", "g", turnsWithin(t, turns), queue.DefaultBatchOptions())
 		inOrderOf(t, turns, "before", "largest", "after")
@@ -126,7 +127,7 @@ func (s *suite) runDrainBytes(t *testing.T) {
 					if err := q.Publish(hctx, topic, person); err != nil {
 						t.Errorf("publish the person's message: %v", err)
 					}
-					s.awaitLane(hctx, t, q, topic)
+					s.awaitLane(hctx, t, q, topic, 1)
 				}
 				return check(hctx, evs)
 			}, opts)
@@ -136,15 +137,15 @@ func (s *suite) runDrainBytes(t *testing.T) {
 	}
 }
 
-// awaitLane waits, on a handler's goroutine, until topic's lane counts a message.
-func (s *suite) awaitLane(ctx context.Context, t *testing.T, q queue.EventQueue, topic string) {
+// awaitLane waits, on a handler's goroutine, until topic's lane counts n messages.
+func (s *suite) awaitLane(ctx context.Context, t *testing.T, q queue.EventQueue, topic string, n int) {
 	deadline := time.Now().Add(stallFor)
 	for {
-		if w, err := q.Waiting(ctx, topic, "g"); err == nil && w.Priority == 1 {
+		if w, err := q.Waiting(ctx, topic, "g"); err == nil && w.Priority == n {
 			return
 		}
 		if time.Until(deadline) <= 0 { //fixedwait:measure a poll's own deadline
-			t.Errorf("the person's message never reached the lane")
+			t.Errorf("the lane never counted %d", n)
 			return
 		}
 		time.Sleep(2 * time.Millisecond) //fixedwait:liveness
