@@ -16,8 +16,8 @@
 // At the greeting:
 //
 //  1. open: may an email come at this moment?
-//  2. client: is its address on the public internet? Whoever brings an email from another
-//     one hides behind a load balancer, and nobody can tell who wrote.
+//  2. client: is its address on the public internet? Any other is that of a load balancer
+//     which hides who brings the email, so nobody could tell who wrote it.
 //  3. connections: is there room for one more, in all and of its network?
 //
 // At MAIL, which can come half an hour later:
@@ -27,7 +27,7 @@
 // At each RCPT:
 //
 //  5. address: does it stand for somebody here? The fifth that does not ends the talk.
-//  6. alone: is a return address the only recipient? What comes to one needs no proof.
+//  6. alone: is it held to the same rules as the recipient before it (see below)?
 //  7. models: can both be asked?
 //  8. places: is one free at the check?
 //  9. room: can the book be read, and does it have room for an email, whoever writes it?
@@ -70,19 +70,27 @@
 // # The clock
 //
 // From its last byte an email has 25 seconds, since some mail servers hang up after 30. The
-// check has 15 of them and saving the last five. Two models need three to six.
+// check has 15 of them at most, and saving has what is left, and never less than five. Two
+// models need three to six.
 //
 // A CHECK GOES ON WITHOUT ITS TALK. Where the word is late the sender hears "later", the
 // check runs on for as long as one may, and the book keeps the word for when the email is
 // brought again. It is the [Door]'s and not the talk's, it keeps the place that it had, and
 // [Door.Close] ends it. Two talks that bring the same email at one moment share one check.
 //
-// # What came to a return address
+// # One message, one set of rules
 //
 // Each email of the company's has a return address of its own, which only who got it knows.
 // So what comes there needs no proof, which reports of failure often don't have, and no
 // check, since no agent reads a word of it: the book keeps that a report or an automatic
 // reply came. A report to any other address is an email like others.
+//
+// What comes to postmaster is not turned away by a check, nor because its writer is shut
+// out: whoever was turned away by mistake can say so there (RFC 5321, section 4.5.1).
+//
+// An agent's address beside one of these would be a way around the proof or the check. So a
+// recipient that is held to other rules than the first one hears "later", and gets the
+// message by itself.
 //
 // # Limits
 //

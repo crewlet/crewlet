@@ -130,12 +130,9 @@ type recipient struct {
 func inOrder(to []recipient, h mailread.Header) []email.Target {
 	var list []email.Target
 	add := func(t email.Target) {
-		at := slices.IndexFunc(list, func(o email.Target) bool { return o.Agent == t.Agent && o.Returned == t.Returned })
-		if at < 0 {
+		if !slices.Contains(list, t) {
 			list = append(list, t)
-			return
 		}
-		list[at].Postmaster = list[at].Postmaster || t.Postmaster // one agent under two names
 	}
 	for _, named := range slices.Concat(h.To, h.Cc) {
 		for _, r := range to {

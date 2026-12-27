@@ -26,8 +26,9 @@ import (
 )
 
 const (
-	domain  = "agents.example.com"
-	contact = "https://example.com/contact"
+	domain   = "agents.example.com"
+	contact  = "https://example.com/contact"
+	question = "What does it cost?" // the text of every email whose text does not matter
 )
 
 // tom is the client of every test that does not care: his mail server is on the internet.
@@ -48,28 +49,29 @@ func address(text string) mailtext.Address {
 	return a
 }
 
-// world is all that a door asks, played by the test. An honest email of an outsider gets
-// through it. A test changes the one answer it is about.
+// world is all that a door asks, played by the test, but for the book, which is the one in
+// memory. An honest email of an outsider gets through it. A test changes the one answer it
+// is about.
 type world struct {
 	t *testing.T
 
 	now    func() smtptalk.Answer
-	keep   error
+	keep   func(context.Context) error
 	proof  mailproof.Result
 	prove  func(context.Context) error
 	person email.Party // who the writer is, where he is one of the company's
-	writer error
+	writer func(context.Context) error
 	// mistaken is a company that takes a name of its own for its own at any domain, and
 	// short a mail server that keeps a message without its end.
 	mistaken, short bool
-	message         mailread.Message
+	message         mailread.Message // to which what the file says is added
 	read            func(context.Context) error
 	ready           func() error
 	in              func(context.Context, email.Case) (email.Word, []email.Look, error)
-	look            func(email.Arrival) (email.Standing, error)
-	stands          []func(*email.Standing) // what the book says of the text that came, each change on top
+	book            booktest.Book
+	look            func(email.Arrival) (email.Standing, error) // in place of the book's
+	stands          []func(*email.Standing)                     // what it says of a text that came, each change on top
 	take            func(context.Context, email.Arrival) (email.Standing, error)
-	book            booktest.Book // answers in place of the three above, where a test has one
 
 	// trouble is what happens in place of the answer to question number at, counted from 1.
 	at      int
@@ -77,8 +79,7 @@ type world struct {
 
 	mu      sync.Mutex
 	asked   []string        // each question, by the name of its method
-	looked  []email.Arrival // what the book was shown before a check,
-	took    []email.Arrival // and what it was to enter
+	took    []email.Arrival // what the book was to enter
 	checked []email.Case    // what the models were shown
 	counted []Outcome
 
@@ -88,13 +89,13 @@ type world struct {
 // newWorld is one with an email to maya in it that nothing is wrong with.
 func newWorld(t *testing.T) *world {
 	return &world{
-		t: t,
+		t: t, book: books(200),
 		proof: mailproof.Result{
 			Writer: address("tom@customer.example"), Name: "Tom", Proven: mailproof.Yes, Domain: "customer.example", Both: mailproof.Yes,
 			SPF: mailproof.Proof{Domain: "customer.example", Verdict: mailproof.VerdictPass, Aligned: mailproof.Yes},
 		},
 		message: mailread.Message{
-			Text: "\u27e6subject\u27e7 Plan B\n\n\u27e6text\u27e7\nWhat does plan B cost?",
+			Text: "\u27e6subject\u27e7 Plan B\n\n\u27e6text\u27e7\n",
 			Header: mailread.Header{
 				MessageID: "1@customer.example", Subject: "Plan B",
 				To: []mailread.Recipient{{Address: address("maya@" + domain)}},
@@ -166,7 +167,10 @@ func (w *world) Target(ctx context.Context, to mailtext.Address) (email.Target, 
 }
 
 func (w *world) Writer(ctx context.Context, p mailproof.Result) (email.Party, error) {
-	err := errors.Join(w.ask(ctx, "writer"), w.writer)
+	err := w.ask(ctx, "writer")
+	if w.writer != nil {
+		err = errors.Join(err, w.writer(ctx))
+	}
 	if w.person.Who != "" {
 		return w.person, err
 	}
@@ -186,7 +190,11 @@ func (w *world) Keep(ctx context.Context, _ netip.Addr, message io.Reader) (*os.
 		message = io.LimitReader(message, 3)
 	}
 	_, err = io.Copy(file, message)
-	if err = errors.Join(err, w.ask(ctx, "keep"), w.keep); err != nil {
+	err = errors.Join(err, w.ask(ctx, "keep"))
+	if w.keep != nil {
+		err = errors.Join(err, w.keep(ctx))
+	}
+	if err != nil {
 		_ = file.Close()
 		return nil, err
 	}
@@ -202,12 +210,15 @@ func (w *world) Prove(ctx context.Context, e mailproof.Envelope, _ *os.File) (ma
 	return w.proof, err
 }
 
-func (w *world) Read(ctx context.Context, _ *os.File) (mailread.Message, error) {
+func (w *world) Read(ctx context.Context, file *os.File) (mailread.Message, error) {
 	err := w.ask(ctx, "read")
 	if w.read != nil {
 		err = errors.Join(err, w.read(ctx))
 	}
-	return w.message, err
+	text, unread := os.ReadFile(file.Name())
+	m := w.message
+	m.Text += string(text)
+	return m, errors.Join(err, unread)
 }
 
 func (w *world) Ready(ctx context.Context) (string, error) {
@@ -231,22 +242,16 @@ func (w *world) In(ctx context.Context, c email.Case) (email.Word, []email.Look,
 
 func (w *world) Look(ctx context.Context, a email.Arrival) (email.Standing, error) {
 	err := w.ask(ctx, "look")
-	w.mu.Lock()
-	w.looked = append(w.looked, a)
-	w.mu.Unlock()
 	if w.look != nil {
 		return w.look(a)
 	}
-	if w.book != nil && err == nil {
-		return w.book.Look(ctx, a)
-	}
-	s := email.Standing{Room: email.Room{May: email.MayYes}}
+	s, no := w.book.Look(ctx, a)
 	if a.Copy != "" { // otherwise it is asked about before the text
 		for _, change := range w.stands {
 			change(&s)
 		}
 	}
-	return s, err
+	return s, errors.Join(err, no)
 }
 
 // word has the models say this.
@@ -259,8 +264,6 @@ func (w *world) word(word email.Word) {
 // standing changes what the book says of an email before its check.
 func (w *world) standing(change func(*email.Standing)) { w.stands = append(w.stands, change) }
 
-// Take plays the book by the one rule the door rests on: without a word, or without its
-// sender, an email is not taken.
 func (w *world) Take(ctx context.Context, a email.Arrival) (email.Standing, error) {
 	err := w.ask(ctx, "take")
 	w.mu.Lock()
@@ -269,28 +272,11 @@ func (w *world) Take(ctx context.Context, a email.Arrival) (email.Standing, erro
 	if w.take != nil {
 		return w.take(ctx, a)
 	}
-	if w.book != nil && err == nil {
-		return w.book.Take(ctx, a)
-	}
-	s := email.Standing{ID: returned, Word: a.Word, Room: email.Room{May: email.MayYes}}
-	switch {
-	case a.Rule != "":
-		s.State, s.Reason = email.StateRefused, a.Rule
-	case a.Gone || a.Kind == email.KindMail && a.Word == "":
-		s.State = email.StateChecked
-	case a.Kind != email.KindMail:
-		s.State = email.StateClosed
-	case a.Word == email.WordFine:
-		s.State = email.StateAccepted
-	case a.Postmaster:
-		s.State = email.StateHeld
-	default:
-		s.State, s.Reason = email.StateRefused, string(a.Word)
-	}
-	return s, err
+	s, no := w.book.Take(ctx, a)
+	return s, errors.Join(err, no)
 }
 
-// books is a real book, in memory, of a company that may receive so many emails a day.
+// books is a book of a company that may receive so many emails a day.
 func books(received int) booktest.Book {
 	return booktest.New(func() book.Limits {
 		now := time.Now()
@@ -341,7 +327,7 @@ func letterTo(to ...string) visit {
 			to[i] = name + "@" + domain
 		}
 	}
-	return visit{client: tom, helo: "mail.customer.example", from: "tom@customer.example", to: to, text: strings.NewReader("a text")}
+	return visit{client: tom, helo: "mail.customer.example", from: "tom@customer.example", to: to, text: strings.NewReader(question)}
 }
 
 // brings is what a client hears who comes, brings v and leaves: the answer that ended it.
@@ -409,7 +395,7 @@ func (w *world) hears(said smtptalk.Answer, want Outcome) {
 	}
 }
 
-// has are the emails that a test's real book has.
+// has are the emails in the book.
 func (w *world) has() []email.Message {
 	w.t.Helper()
 	list, err := w.book.List(w.t.Context(), email.Filter{})
@@ -417,6 +403,28 @@ func (w *world) has() []email.Message {
 		w.t.Fatal(err)
 	}
 	return list
+}
+
+// answers has maya answer the one email there is, and that answer delivered.
+func (w *world) answers() email.Message {
+	w.t.Helper()
+	ctx, in := w.t.Context(), w.has()[0]
+	s, err := w.book.Write(ctx, email.Draft{ID: uuid.New(), Thread: in.Thread, Answers: in.ID, Began: time.Now(), Agent: in.Agent,
+		Body: email.Body{Text: "It costs 20.", Bytes: []byte("It costs 20.")}})
+	step := func(by string, o email.Outcome) {
+		_, no := w.book.Claim(ctx, s.ID, by)
+		if err = errors.Join(err, no); o.State != "" {
+			err = errors.Join(err, w.book.Ahead(ctx, s.ID, by))
+		}
+		err = errors.Join(err, w.book.End(ctx, s.ID, by, o))
+	}
+	step("the check", email.Outcome{Word: email.WordSend})
+	step("the delivery", email.Outcome{State: email.StateDelivered})
+	list, no := w.book.List(ctx, email.Filter{ID: s.ID})
+	if err = errors.Join(err, no); err != nil || len(list) != 1 {
+		w.t.Fatalf("maya could not answer: %v", err)
+	}
+	return list[0]
 }
 
 // taken are the arrivals that the book was to take, or to keep a word of.

@@ -32,9 +32,11 @@ type step struct {
 
 var (
 	errSilent = errors.New("no answer")
-	closed    = smtptalk.Answer{Code: 421, Enhanced: "4.3.2", Text: "Stopping"}
 	yesNow    = smtptalk.Answer{Code: yes}
+	off       = smtptalk.Answer{Code: 421, Text: "Email is off."}
 )
+
+func silence(context.Context) error { return errSilent }
 
 // nowIs answers the first questions whether an email may come with these, and each later
 // one with the last of them.
@@ -44,10 +46,10 @@ func nowIs(w *world, answers ...smtptalk.Answer) {
 
 // steps are the questions in their order.
 var steps = []step{
-	{"open", func(w *world, _ *Door, _ *visit) { nowIs(w, closed) }, Closed, "now"},
+	{"open", func(w *world, _ *Door, _ *visit) { nowIs(w, off) }, Closed, "now"},
 	{"client", func(_ *world, _ *Door, v *visit) { v.client = netip.MustParseAddr("10.0.0.5") }, PrivateClient, "now"},
 	{"connections", func(_ *world, d *Door, v *visit) { fill(d.connections, v.client) }, NetworkBusy, "now"},
-	{"still open", func(w *world, _ *Door, _ *visit) { nowIs(w, yesNow, closed) }, Closed, "now"},
+	{"still open", func(w *world, _ *Door, _ *visit) { nowIs(w, yesNow, off) }, Closed, "now"},
 	{"address", func(_ *world, _ *Door, v *visit) { v.to = []string{"nobody@" + domain} }, NoSuchAddress, "target"},
 	{"alone", func(*world, *Door, *visit) {}, Alone, "target"},
 	{"models", func(w *world, _ *Door, _ *visit) { w.ready = func() error { return errSilent } }, LaterChecks, "ready"},
@@ -55,7 +57,7 @@ var steps = []step{
 	{"room", func(w *world, _ *Door, _ *visit) {
 		w.look = func(email.Arrival) (email.Standing, error) { return email.Standing{}, errSilent }
 	}, LaterBook, "look"},
-	{"text", func(w *world, _ *Door, _ *visit) { w.keep = errSilent }, LaterServer, "keep"},
+	{"text", func(w *world, _ *Door, _ *visit) { w.keep = silence }, LaterServer, "keep"},
 	{"place", func(w *world, d *Door, v *visit) {
 		// They are taken while the text comes.
 		client := v.client
@@ -64,7 +66,7 @@ var steps = []step{
 	{"writer", func(w *world, _ *Door, _ *visit) {
 		w.proof.Proven, w.proof.Both, w.proof.Reason = mailproof.No, mailproof.No, mailproof.ReasonUnproven
 	}, Unproven, "take"},
-	{"person", func(w *world, _ *Door, _ *visit) { w.writer = errSilent }, LaterDirectory, "writer"},
+	{"person", func(w *world, _ *Door, _ *visit) { w.writer = silence }, LaterDirectory, "writer"},
 	{"form", func(w *world, _ *Door, _ *visit) { w.message = mailread.Message{Broken: mailread.BrokenAmbiguous} }, Broken, "take"},
 	{"files", func(w *world, _ *Door, _ *visit) {
 		w.message.Files = []mailread.File{{Kind: mailread.KindProgram}}
@@ -90,7 +92,7 @@ var steps = []step{
 			return email.WordFine, nil, errSilent
 		}
 	}, LaterWord, "take"},
-	{"open at the end", func(w *world, _ *Door, _ *visit) { nowIs(w, yesNow, yesNow, closed) }, Closed, "take"},
+	{"open at the end", func(w *world, _ *Door, _ *visit) { nowIs(w, yesNow, yesNow, off) }, Closed, "take"},
 	{"book", func(w *world, _ *Door, _ *visit) {
 		w.take = func(context.Context, email.Arrival) (email.Standing, error) {
 			return email.Standing{State: email.StateAccepted}, errSilent

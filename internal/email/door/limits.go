@@ -39,8 +39,8 @@ const (
 	// wordTime is how long the door waits for the check. Two models, one after the other,
 	// need three to six seconds: measured on 27 December 2026.
 	wordTime = 15 * time.Second
-	// saveTime is what is kept of the clock for saving the message. The broker gives a
-	// record up after five seconds.
+	// saveTime is what is kept of the clock for saving the message, which has the rest of it
+	// as well. The broker gives a record up after five seconds.
 	saveTime = 5 * time.Second
 	// checkTime is how long a check may take, whether the door still waits for it or not:
 	// what one closed question to a model has everywhere in the engine.

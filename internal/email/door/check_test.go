@@ -3,6 +3,7 @@ package door
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/netip"
 	"strings"
@@ -50,7 +51,6 @@ func comes(d *Door, v visit) <-chan answered {
 func TestACheckTheDoorLeftKeepsItsWord(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
-		w.book = books(200)
 		w.takes(40*time.Second, email.WordFine)
 		d := w.door()
 		first := <-comes(d, letterTo("maya"))
@@ -82,7 +82,6 @@ func TestACheckTheDoorLeftKeepsItsWord(t *testing.T) {
 func TestASenderWhoLeftFindsTheWord(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
-		w.book = books(200)
 		w.takes(5*time.Second, email.WordFine)
 		d := w.door()
 		talk := d.Talk()
@@ -90,7 +89,7 @@ func TestASenderWhoLeftFindsTheWord(t *testing.T) {
 		bringNothing(t, talk, letterTo("maya"))
 		ctx, leave := context.WithCancel(t.Context())
 		time.AfterFunc(time.Second, leave)
-		w.hears(talk.Message(ctx, smtptalk.Envelope{}, strings.NewReader("a text")), Unfinished)
+		w.hears(talk.Message(ctx, smtptalk.Envelope{}, strings.NewReader(question)), Unfinished)
 		time.Sleep(10 * time.Second)
 		synctest.Wait()
 		if has := w.has(); len(has) != 1 || has[0].State != email.StateChecked {
@@ -108,7 +107,6 @@ func TestASenderWhoLeftFindsTheWord(t *testing.T) {
 func TestCopiesAtOnceAskOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
-		w.book = books(200)
 		w.takes(12*time.Second, email.WordFine)
 		d := w.door()
 		first := comes(d, letterTo("maya"))
@@ -139,7 +137,6 @@ func TestCopiesAtOnceAskOnce(t *testing.T) {
 func TestOneThatLeftTakesNoWordFromAnother(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
-		w.book = books(200)
 		w.takes(20*time.Second, email.WordFine)
 		d := w.door()
 		first := comes(d, letterTo("maya"))
@@ -159,27 +156,35 @@ func TestOneThatLeftTakesNoWordFromAnother(t *testing.T) {
 // its end the door has twenty-five seconds, whichever question gets no answer.
 func TestTheClockRunsFromTheLastByte(t *testing.T) {
 	hangs := func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+	takes := func(long time.Duration) func(context.Context) error {
+		return func(context.Context) error { time.Sleep(long); return nil }
+	}
+	takeHangs := func(ctx context.Context, _ email.Arrival) (email.Standing, error) {
+		return email.Standing{State: email.StateAccepted}, hangs(ctx)
+	}
 	for _, c := range []struct {
 		what  string
 		hangs func(*world)
 		want  Outcome
 		after time.Duration
 	}{
-		{"a DNS server", func(w *world) { w.prove = hangs }, LaterDNS, clockTime},
+		{"the process that proves", func(w *world) { w.prove = hangs }, LaterServer, clockTime},
 		{"the process that reads", func(w *world) { w.read = hangs }, LaterServer, clockTime},
+		{"the same behind a slow disk", func(w *world) { w.keep, w.read = takes(9*time.Second), hangs }, LaterServer, clockTime},
 		{"a model", func(w *world) { w.takes(time.Hour, email.WordFine) }, LaterWord, wordTime},
 		{"a model behind a slow DNS server", func(w *world) {
-			w.prove = func(context.Context) error { time.Sleep(9 * time.Second); return nil }
+			w.prove = takes(9 * time.Second)
 			w.takes(time.Hour, email.WordFine)
 		}, LaterWord, clockTime - saveTime},
-		{"a DNS server that took it all", func(w *world) {
-			w.prove = func(context.Context) error { time.Sleep(22 * time.Second); return nil }
-		}, LaterWord, 22 * time.Second},
-		{"the book", func(w *world) {
-			w.take = func(ctx context.Context, _ email.Arrival) (email.Standing, error) {
-				return email.Standing{State: email.StateAccepted}, hangs(ctx)
-			}
-		}, LaterBook, saveTime},
+		{"a DNS server that took it all", func(w *world) { w.prove = takes(22 * time.Second) }, LaterWord, 22 * time.Second},
+		{"the book", func(w *world) { w.take = takeHangs }, LaterBook, clockTime},
+		{"the book behind a slow DNS server", func(w *world) {
+			w.prove, w.take = takes(23*time.Second), takeHangs
+			w.standing(func(s *email.Standing) { s.Word = email.WordFine })
+		}, LaterBook, 23*time.Second + saveTime},
+		{"the book, which is to have a line", func(w *world) {
+			w.message.Header.ListID, w.take = "news", takeHangs
+		}, Bulk, saveTime},
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -207,12 +212,30 @@ func TestTheClockRunsFromTheLastByte(t *testing.T) {
 	}
 }
 
+// TestACheckHasAnEndOfItsOwn: a model that never answers does not keep its place for ever.
+func TestACheckHasAnEndOfItsOwn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.takes(time.Hour, email.WordFine)
+		d := w.door()
+		w.hears((<-comes(d, letterTo("maya"))).Answer, LaterWord)
+		time.Sleep(checkTime - wordTime - time.Second)
+		if d.places.in != 1 {
+			t.Errorf("a second before its end %d places are taken", d.places.in)
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if d.places.in != 0 || len(d.checks.under) != 0 {
+			t.Errorf("behind its end there are %d places and %d checks", d.places.in, len(d.checks.under))
+		}
+	})
+}
+
 // TestAModelThatSaidNothingIsCounted: the book learns that the models were asked in vain,
 // once for a check however many waited for it, and lets the email rest after the third.
 func TestAModelThatSaidNothingIsCounted(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
-		w.book = books(200)
 		w.takes(time.Second, "")
 		d := w.door()
 		for try := range 3 {
@@ -262,30 +285,32 @@ func TestSlowTextsTakeNoPlace(t *testing.T) {
 func TestTwelveAreCheckedAtOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
+		w.person = email.Party{Who: email.WhoPerson, Address: w.proof.Writer, Seat: "tom"} // who may write many a day
 		w.takes(10*time.Second, email.WordFine)
 		d := w.door()
-		from := func(network byte) visit {
+		// Each has a text of its own, or they would share a check.
+		from := func(network, text byte) visit {
 			v := letterTo("maya")
-			v.client = netip.AddrFrom4([4]byte{94, 1, network, 1})
+			v.client, v.text = netip.AddrFrom4([4]byte{94, 1, network, 1}), strings.NewReader(fmt.Sprint("text ", text))
 			return v
 		}
-		// Each is another email, or they would share a check.
 		var waiting []<-chan answered
 		for i := range byte(maxPlaces) {
-			waiting = append(waiting, comes(d, from(i/placesOfNetwork)))
+			network := i / placesOfNetwork
+			waiting = append(waiting, comes(d, from(network, i)))
 			synctest.Wait()
 			if i%placesOfNetwork == placesOfNetwork-1 {
-				w.hears(brings(d, from(i/placesOfNetwork)), LaterPlace) // a third of its network
+				w.hears(brings(d, from(network, 200)), LaterPlace) // a third of its network
 			}
 		}
-		if w.times("keep") != maxPlaces {
-			t.Errorf("%d texts were taken, want %d", w.times("keep"), maxPlaces)
+		if w.times("keep") != maxPlaces || w.times("in") != maxPlaces {
+			t.Errorf("%d texts were taken and %d checked, want %d", w.times("keep"), w.times("in"), maxPlaces)
 		}
-		w.hears(brings(d, from(200)), LaterPlace)
+		w.hears(brings(d, from(200, 200)), LaterPlace)
 		for _, heard := range waiting {
 			w.hears((<-heard).Answer, Accepted)
 		}
-		w.hears(brings(d, from(0)), Accepted)
+		w.hears(brings(d, from(0, 200)), Accepted)
 	})
 }
 
@@ -294,7 +319,6 @@ func TestTwelveAreCheckedAtOnce(t *testing.T) {
 func TestCloseEndsTheChecks(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
-		w.book = books(200)
 		w.takes(time.Minute, email.WordFine)
 		d := w.door()
 		left := comes(d, letterTo("maya"))
@@ -380,7 +404,7 @@ func TestACountThatPanicsEndsNothing(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	d := w.door()
-	d.count = func(Outcome) { panic(errors.New("no such counter")) }
+	d.asks.Count = func(Outcome) { panic(errors.New("no such counter")) }
 	if said := brings(d, letterTo("maya")); said.Code != 421 {
 		t.Errorf("the client hears %d", said.Code)
 	}

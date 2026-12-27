@@ -38,7 +38,7 @@ func (d *Door) failed(ctx context.Context, o Outcome, err error) verdict {
 
 // unread is the outcome where a process could not come to an end with an email.
 func (d *Door) unread(ctx context.Context, err error) verdict {
-	if d.isBroken(err) {
+	if d.asks.Broken(err) {
 		return verdict{Outcome: Broken}
 	}
 	return d.failed(ctx, LaterServer, err)
@@ -51,31 +51,33 @@ func (d *Door) refuse(ctx context.Context, a email.Arrival, v verdict) verdict {
 		return v
 	}
 	a.Rule = string(v.Outcome)
-	d.enter(context.WithoutCancel(ctx), a)
+	d.enter(ctx, a, saveTime)
 	return v
 }
 
-// enter puts an email into the book. It says how that stands there now, or that it does not.
-func (d *Door) enter(ctx context.Context, a email.Arrival) (email.Standing, verdict) {
-	saving, stop := context.WithTimeout(ctx, saveTime)
+// enter puts an email into the book, which may take so long at most, whether or not anybody
+// still waits. It says how the email stands there now, or that it does not.
+func (d *Door) enter(ctx context.Context, a email.Arrival, most time.Duration) (email.Standing, verdict) {
+	saving, stop := context.WithTimeout(context.WithoutCancel(ctx), most)
 	defer stop()
-	standing, err := d.book.Take(saving, a)
+	standing, err := d.asks.Book.Take(saving, a)
 	if err != nil {
 		return email.Standing{}, d.failed(ctx, LaterBook, err)
 	}
 	return standing, verdict{}
 }
 
-// arriving is a text on its way in, which says afterwards whether it came whole.
+// arriving is a text on its way in. It keeps how that ended, and when.
 type arriving struct {
 	io.Reader
-	end error // what ended it: [io.EOF] where nothing is missing
+	end error // [io.EOF] where nothing is missing
+	at  time.Time
 }
 
 func (a *arriving) Read(into []byte) (int, error) {
 	count, err := a.Reader.Read(into)
-	if err != nil {
-		a.end = err
+	if err != nil && a.end == nil {
+		a.end, a.at = err, time.Now()
 	}
 	return count, err
 }
@@ -83,7 +85,7 @@ func (a *arriving) Read(into []byte) (int, error) {
 // message is what becomes of the text.
 func (t *Talk) message(ctx context.Context, text io.Reader) verdict {
 	d, coming := t.door, &arriving{Reader: text}
-	file, err := d.mail.Keep(ctx, t.client, coming)
+	file, err := d.asks.Mail.Keep(ctx, t.client, coming)
 	if err == nil {
 		defer file.Close()
 	}
@@ -97,9 +99,10 @@ func (t *Talk) message(ctx context.Context, text io.Reader) verdict {
 		return d.failed(ctx, LaterServer, err)
 	}
 
-	ctx, stop := context.WithTimeoutCause(ctx, clockTime, errClock)
+	// The clock and the place begin AFTER THE LAST BYTE, or whoever sends a byte a second
+	// has the one run out and keeps the others from the other.
+	ctx, stop := context.WithDeadlineCause(ctx, coming.at.Add(clockTime), errClock)
 	defer stop()
-	// AFTER THE LAST BYTE, or whoever sends a byte a second keeps the others out.
 	place, _ := d.places.enter(t.network)
 	if place == nil {
 		return verdict{Outcome: LaterPlace}
@@ -121,7 +124,7 @@ func (t *Talk) notice(ctx context.Context, file *os.File) verdict {
 		Case: email.Case{Writer: email.Party{Who: email.WhoOutsider}},
 		To:   inOrder(t.to, mailread.Header{}), Kind: email.KindAutomatic,
 	}
-	m, err := d.mail.Read(ctx, file)
+	m, err := d.asks.Mail.Read(ctx, file)
 	if err != nil {
 		return d.refuse(ctx, a, d.unread(ctx, err))
 	}
@@ -141,34 +144,30 @@ func (t *Talk) notice(ctx context.Context, file *os.File) verdict {
 func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict {
 	d := t.door
 	a := email.Arrival{
-		Case: email.Case{Writer: email.Party{Who: email.WhoOutsider}},
+		Case: email.Case{Writer: email.Party{Who: email.WhoOutsider}, Postmaster: t.to[0].target.Postmaster},
 		To:   inOrder(t.to, mailread.Header{}), Kind: email.KindMail,
 	}
-	a.Postmaster = slices.ContainsFunc(a.To, func(t email.Target) bool { return t.Postmaster })
 
 	// Who wrote it?
-	proof, err := d.mail.Prove(ctx, mailproof.Envelope{Client: t.client, Helo: t.helo, From: t.from}, file)
+	proof, err := d.asks.Mail.Prove(ctx, mailproof.Envelope{Client: t.client, Helo: t.helo, From: t.from}, file)
 	if err != nil {
-		if errors.Is(context.Cause(ctx), errClock) {
-			return verdict{Outcome: LaterDNS} // a proof waits for nothing else
-		}
 		return d.refuse(ctx, a, d.unread(ctx, err))
 	}
 	a.Writer.Address, a.Writer.Name = proof.Writer, proof.Name
 	a.SPF = proof.SPF.Verdict == mailproof.VerdictPass
-	own, err := d.company.Own(ctx)
+	own, err := d.asks.Company.Own(ctx)
 	if err != nil {
 		return d.failed(ctx, LaterDirectory, err)
 	}
 	if o := writer(proof, t.domain, own); o != "" {
 		return d.refuse(ctx, a, verdict{Outcome: o})
 	}
-	if a.Writer, err = d.company.Writer(ctx, proof); err != nil {
+	if a.Writer, err = d.asks.Company.Writer(ctx, proof); err != nil {
 		return d.failed(ctx, LaterDirectory, err)
 	}
 
 	// What does it say?
-	m, err := d.mail.Read(ctx, file)
+	m, err := d.asks.Mail.Read(ctx, file)
 	if err != nil {
 		return d.refuse(ctx, a, d.unread(ctx, err))
 	}
@@ -192,10 +191,10 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 	}
 
 	// What does the book say of it?
-	if a.With, err = d.models.Ready(ctx); err != nil {
+	if a.With, err = d.asks.Checks.Ready(ctx); err != nil {
 		return d.failed(ctx, LaterChecks, err)
 	}
-	standing, err := d.book.Look(ctx, a)
+	standing, err := d.asks.Book.Look(ctx, a)
 	if err != nil {
 		return d.failed(ctx, LaterBook, err)
 	}
@@ -254,7 +253,8 @@ func roomFor(s email.Standing) verdict {
 func (d *Door) take(ctx context.Context, a email.Arrival, as Outcome) verdict {
 	closed := d.open(ctx)
 	a.Gone = closed.stands() || ctx.Err() != nil
-	standing, failed := d.enter(context.WithoutCancel(ctx), a)
+	end, _ := ctx.Deadline()
+	standing, failed := d.enter(ctx, a, max(saveTime, time.Until(end))) // a long one takes its time
 	switch {
 	case closed.stands():
 		return closed
@@ -328,7 +328,7 @@ func (d *Door) check(ctx context.Context, print [32]byte, k *check, a email.Arri
 		return
 	}
 	a.Gone, a.Original = true, nil // the file ended with the talk
-	d.enter(ctx, a)
+	d.enter(ctx, a, saveTime)
 }
 
 // look has the models asked. THERE IS NO WORD after an error, a fault or a word that is
@@ -342,7 +342,7 @@ func (d *Door) look(ctx context.Context, c email.Case) (word email.Word, looks [
 	}()
 	asking, stop := context.WithTimeout(ctx, checkTime)
 	defer stop()
-	word, looks, err := d.models.In(asking, c)
+	word, looks, err := d.asks.Checks.In(asking, c)
 	if err != nil {
 		d.failed(ctx, LaterWord, err)
 		return "", looks

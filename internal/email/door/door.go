@@ -37,14 +37,17 @@ type Checks interface {
 	// Ready is whether both models can be asked now, which it knows without asking one.
 	// with names them and the prompt ([email.Arrival.With]).
 	Ready(ctx context.Context) (with string, err error)
-	// In is what they say. AN ERROR IS NO WORD, whatever comes with it.
+	// In is what they say. AN ERROR IS NO WORD, whatever comes with it. The looks are those
+	// of the models that answered, also beside an error: one without a word is a model that
+	// works and gave none, and the book counts how often ([email.Arrival.Looks]). One that
+	// could not be asked has none.
 	In(ctx context.Context, c email.Case) (email.Word, []email.Look, error)
 }
 
 // Company knows who is who, and whether email may come.
 type Company interface {
-	// Now is whether an email may come at this moment. A yes is a 250. Any other answer is
-	// a no, which the other server hears as it is, or in the door's words where it is zero.
+	// Now is whether an email may come at this moment. A 250 is a yes, and nothing else is:
+	// the other server then hears [Closed], whatever stands in the answer.
 	Now(ctx context.Context) smtptalk.Answer
 	// Target is whom an address of the company's stands for. [email.ErrNobody] is nobody,
 	// for good. Any other error is that nobody can say now.
@@ -86,13 +89,7 @@ type Options struct {
 
 // Door answers for every connection that comes to this server.
 type Door struct {
-	mail            Mail
-	models          Checks
-	company         Company
-	book            Book
-	domain, contact func() string
-	isBroken        func(error) bool
-	count           func(Outcome)
+	asks Options
 
 	connections, places *crowd
 	pace                *costlimit.Limiter // of new connections, by network
@@ -107,8 +104,7 @@ func New(o Options) *Door {
 		panic("door: one of the options is missing")
 	}
 	return &Door{
-		mail: o.Mail, models: o.Checks, company: o.Company, book: o.Book,
-		domain: o.Domain, contact: o.Contact, isBroken: o.Broken, count: o.Count,
+		asks:        o,
 		connections: newCrowd(maxConnections, maxOfNetwork),
 		places:      newCrowd(maxPlaces, placesOfNetwork),
 		pace:        newPace(newPerMinute),

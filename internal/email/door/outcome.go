@@ -13,10 +13,10 @@ import (
 // about that email ([email.Arrival.Rule]).
 type Outcome string
 
-// What becomes of a connection. All but the first end it before the greeting.
+// What becomes of a connection. All but the first end it.
 const (
 	Open Outcome = "open"
-	// Closed is that no email may come at this moment, as [Company.Now] says.
+	// Closed is that no email may come at this moment, or not any more ([Company.Now]).
 	Closed Outcome = "closed"
 	// PrivateClient is one whose address is from inside a network, so that nobody can
 	// tell who brings it: a load balancer that hides the other server's.
@@ -42,8 +42,8 @@ const (
 
 // "Later": the other server keeps the message, and tries again.
 const (
-	// Alone is a second recipient of a message to a return address, or the other way
-	// around. A message to one is held to other rules.
+	// Alone is a recipient whose messages are held to other rules than those of the first
+	// one: a return address, or postmaster beside an agent. It gets the message by itself.
 	Alone Outcome = "alone"
 	// LaterDirectory, LaterChecks, LaterBook and LaterServer are that [Company], [Checks],
 	// [Book] or [Mail] could not answer.
@@ -68,8 +68,9 @@ const (
 // "No", for good.
 const (
 	NoSuchAddress Outcome = "no_such_address"
-	// Broken is a message that can't be read in one way, or is made to wear out whoever
-	// reads it. NoWriter is one with no From line, or with more than one address there.
+	// Broken is a message that can't be read in one way, wears out whoever reads it, or goes
+	// round in a circle. NoWriter is one whose From line has no address, more than one, or
+	// one that is none.
 	Broken   Outcome = "broken"
 	NoWriter Outcome = "no_writer"
 	// FromHere says it is from the agents' own mail domain, and comes from outside.
@@ -105,7 +106,7 @@ type line struct {
 }
 
 // words are the lines for all outcomes, and ALL THAT THE DOOR EVER SAYS TO A STRANGER, but
-// for where a person can turn and for what [Company.Now] says itself.
+// for where a person can turn.
 //
 // Each is for the person who gets it back from their own mail server, and speaks of the
 // message. A mailing service that is told something about an address may never write there
@@ -132,13 +133,13 @@ var words = []line{
 	{LaterPlace, 451, "4.3.2", notNow},
 	{LaterRoom, 451, "4.7.0", "We take no more messages for the moment. Try again later."},
 	// The code is what RFC 7208 has for it (section 8.6).
-	{LaterDNS, 451, "4.4.3", "A DNS server gave no answer, so nobody can tell who wrote. Try again later."},
+	{LaterDNS, 451, "4.4.3", "The DNS gave no full answer, so nobody can tell who wrote. Try again later."},
 	{LaterWord, 451, "4.7.0", "Our automatic check of the message needs more time. Try again in a few minutes."},
 	{LaterFault, 421, "4.3.0", notNow},
 	{Unfinished, 451, "4.3.0", notNow},
 
 	{NoSuchAddress, 550, "5.1.1", "There is no such address here."},
-	{Broken, 550, "5.6.0", "Message not accepted: it is broken, or has more parts than a mail server can read."},
+	{Broken, 550, "5.6.0", "Message not accepted: it is broken, has too many parts, or came through too many servers."},
 	{NoWriter, 550, "5.6.0", "Message not accepted: its From line has to name exactly one writer."},
 	{FromHere, 550, "5.7.1", "Message not accepted: its From line names our own mail domain, and no such message comes from outside."},
 	// The code is RFC 7372's for a message that no proof holds for.
@@ -171,9 +172,8 @@ func (o Outcome) Valid() bool { return slices.Contains(Outcomes(), o) }
 // questions go on.
 type verdict struct {
 	Outcome
-	ref    string          // what finds the email again, where the check stopped it
-	until  time.Time       // when what is used up opens again
-	closed smtptalk.Answer // the company's own words for that, where it has some
+	ref   string    // what finds the email again, where the check stopped it
+	until time.Time // when what is used up opens again
 }
 
 // stands is whether there is one, so that nothing more is asked.
@@ -184,9 +184,6 @@ func (v verdict) isNo() bool { return v.answer("").Code >= 500 }
 
 // answer is what a client hears, with where a person can turn.
 func (v verdict) answer(contact string) smtptalk.Answer {
-	if v.closed != (smtptalk.Answer{}) {
-		return v.closed
-	}
 	at := slices.IndexFunc(words, func(w line) bool { return w.outcome == v.Outcome })
 	if at < 0 {
 		return smtptalk.Answer{} // which is no yes

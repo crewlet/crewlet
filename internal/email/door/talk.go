@@ -53,7 +53,7 @@ func (t *Talk) contain(said *smtptalk.Answer) {
 	reportPanic(p)
 	*said = verdict{Outcome: LaterFault}.answer(t.contact)
 	defer func() { _ = recover() }() // for the count may be what has the fault
-	t.door.count(LaterFault)
+	t.door.asks.Count(LaterFault)
 }
 
 // reportPanic logs a panic, if there was one, by where it happened. Its value stays out of
@@ -67,23 +67,19 @@ func reportPanic(p *panics.Panic) {
 
 // say counts what the door came to, and is what the client hears of it.
 func (t *Talk) say(v verdict) smtptalk.Answer {
-	t.door.count(v.Outcome)
+	t.door.asks.Count(v.Outcome)
 	return v.answer(t.contact)
 }
 
 // begin reads the settings anew.
-func (t *Talk) begin() { t.domain, t.contact = t.door.domain(), t.door.contact() }
+func (t *Talk) begin() { t.domain, t.contact = t.door.asks.Domain(), t.door.asks.Contact() }
 
-// open is whether an email may come at this moment, or why not.
+// open is whether an email may come at this moment.
 func (d *Door) open(ctx context.Context) verdict {
-	now := d.company.Now(ctx)
-	if now.Code == yes {
-		return verdict{}
+	if d.asks.Company.Now(ctx).Code != yes {
+		return verdict{Outcome: Closed}
 	}
-	if now.Code < 400 || now.Code > 599 { // neither a yes nor a no
-		now = smtptalk.Answer{}
-	}
-	return verdict{Outcome: Closed, closed: now}
+	return verdict{}
 }
 
 // Connect is asked before the greeting.
@@ -151,7 +147,7 @@ func (t *Talk) recipient(ctx context.Context, to mailtext.Address) (email.Target
 			return none, d.failed(ctx, LaterDirectory, err)
 		}
 	}
-	target, err := d.company.Target(ctx, to)
+	target, err := d.asks.Company.Target(ctx, to)
 	switch {
 	case errors.Is(err, email.ErrNobody):
 		return none, verdict{Outcome: NoSuchAddress}
@@ -163,27 +159,33 @@ func (t *Talk) recipient(ctx context.Context, to mailtext.Address) (email.Target
 	if err != nil {
 		return none, d.failed(ctx, LaterDirectory, err)
 	}
-	if len(t.to) > 0 && (target.Returned != uuid.Nil || t.isNotice()) {
+	if len(t.to) > 0 && !areHeldAlike(t.to[0].target, target) {
 		return none, verdict{Outcome: Alone}
 	}
 	probe := email.Arrival{To: []email.Target{target}, Kind: email.KindReturned}
 	if target.Returned == uuid.Nil { // of what comes to a return address no model reads a word
-		with, err := d.models.Ready(ctx)
+		with, err := d.asks.Checks.Ready(ctx)
 		if err != nil {
 			return none, d.failed(ctx, LaterChecks, err)
 		}
 		// Nobody knows who writes yet. So this asks for somebody of the company's own, whom the
-		// fewest limits hold: where not even they have room, nobody has.
+		// fewest limits hold of all who are owed an answer: where they have no room, nobody has.
 		probe.Kind, probe.With, probe.Writer = email.KindMail, with, email.Party{Who: email.WhoPerson, Address: to}
 	}
 	if one, _ := d.places.room(t.network); !one {
 		return none, verdict{Outcome: LaterPlace}
 	}
-	standing, err := d.book.Look(ctx, probe)
+	standing, err := d.asks.Book.Look(ctx, probe)
 	if err != nil {
 		return none, d.failed(ctx, LaterBook, err)
 	}
 	return target, roomFor(standing)
+}
+
+// areHeldAlike is whether the same rules hold for what is written to both. A return address
+// stands for one email of the company's, so it is held like no other address.
+func areHeldAlike(a, b email.Target) bool {
+	return a.Returned == uuid.Nil && b.Returned == uuid.Nil && a.Postmaster == b.Postmaster
 }
 
 // isNotice is whether the message under way goes to a return address.

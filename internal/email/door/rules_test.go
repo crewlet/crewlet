@@ -5,8 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/uuid"
-
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailread"
@@ -136,11 +134,7 @@ func TestTheFirstOneNamedAnswers(t *testing.T) {
 	agent := func(handle string) email.Target { return email.Target{Agent: handle} }
 	took := func(names ...string) (list []recipient) {
 		for _, name := range names {
-			r := recipient{address: address(name + "@" + domain), target: agent(name)}
-			if name == "postmaster" {
-				r.target = email.Target{Agent: "maya", Postmaster: true}
-			}
-			list = append(list, r)
+			list = append(list, recipient{address: address(name + "@" + domain), target: agent(name)})
 		}
 		return list
 	}
@@ -153,7 +147,6 @@ func TestTheFirstOneNamedAnswers(t *testing.T) {
 		}
 		return list
 	}
-	post := email.Target{Agent: "maya", Postmaster: true}
 	for _, c := range []struct {
 		what string
 		to   []recipient
@@ -167,15 +160,10 @@ func TestTheFirstOneNamedAnswers(t *testing.T) {
 		{"in capitals", took("ben", "maya"), mailread.Header{To: line("MAYA")}, []email.Target{agent("maya"), agent("ben")}},
 		{"named and not brought", took("ben"), mailread.Header{To: line("maya", "ben")}, []email.Target{agent("ben")}},
 		{"brought twice", took("ben", "ben"), mailread.Header{To: line("ben", "ben")}, []email.Target{agent("ben")}},
-		{"under two names", took("maya", "postmaster"), mailread.Header{To: line("maya", "postmaster")}, []email.Target{post}},
 	} {
 		if got := inOrder(c.to, c.h); !slices.Equal(got, c.want) {
 			t.Errorf("%s: %v, want %v", c.what, got, c.want)
 		}
-	}
-	two := []recipient{{target: email.Target{Returned: uuid.New()}}, {target: email.Target{Returned: uuid.New()}}}
-	if got := inOrder(two, mailread.Header{}); len(got) != 2 {
-		t.Errorf("two emails of ours are taken for one: %v", got)
 	}
 }
 

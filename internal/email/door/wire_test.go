@@ -97,7 +97,6 @@ func TestOverTheWire(t *testing.T) {
 		t.Run(c.what, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
-			w.book = books(200)
 			w.word(c.word)
 			r := real{w, map[string]string{
 				"customer.example.": "v=spf1 ip4:" + tom.String() + " -all", "mail.customer.example.": "v=spf1 ip4:" + tom.String() + " -all",
@@ -158,7 +157,7 @@ func deliver(t *testing.T, w *world, mail Mail, client netip.Addr, d smtptalk.De
 		t.Fatal(err)
 	}
 	door := w.door()
-	door.mail = mail
+	door.asks.Mail = mail
 	ended := make(chan error, 1)
 	go func() {
 		talk := door.Talk()
