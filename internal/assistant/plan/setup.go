@@ -237,8 +237,9 @@ func Build(in Input) wire.PlanCard {
 			}
 			continue
 		}
+		authored := in.Setup.authored(g.ID)
 		s := step{PlanStep: wire.PlanStep{ID: guideID(g), Title: titleOf(g), Where: g.Where,
-			Authored: in.Setup.Module != nil && g.Where != setup.Here, Text: textOf(g)},
+			Authored: authored, Text: textOf(g)},
 			required: !g.Optional && !unneeded(g, reqs, in.Setup.Requirements),
 			guided:   !in.Setup.announced(g.ID), done: g.Done}
 		if g.PerAgent && agents && acting {
@@ -252,7 +253,7 @@ func Build(in Input) wire.PlanCard {
 				first := in.First(string(g.Needs))
 				s.Open = &first
 			}
-		case g.Where == setup.Here || (g.Where == "" && !atVendor(g)):
+		case !authored && (g.Where == setup.Here || (g.Where == "" && !atVendor(g))):
 			s.Kind, s.Where = wire.PlanCrewlet, setup.Here
 			if in.Page.Href != "" {
 				page := in.Page

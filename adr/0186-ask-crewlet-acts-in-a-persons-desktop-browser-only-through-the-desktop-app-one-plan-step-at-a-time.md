@@ -263,11 +263,14 @@ the person's say over every risky step there.
   plan of its newest plan card). An installed module's hosts are those of the
   pages its file names, which the question before the install lists, saying
   that Ask Crewlet may work there; the words of its steps and checks are its
-  author's, so the run reads them fenced and is labelled from its start. Only
-  a bound turn is offered the browser tools, the scope is never an argument
-  the model sees or writes, and no tool takes an address. A question asked
-  from the desktop app may say so, which changes the words the model is given
-  about how the plan's steps are worked and never its tools.
+  author's, so the run reads them fenced and is labelled from its start. An
+  answer that is only told the plan reads them fenced too and is not labelled,
+  or every module's setup would carry a label that says nothing any more: so a
+  change it proposes outside the plan shows no caution for them. Only a bound
+  turn is offered the browser tools, the scope is never an argument the model
+  sees or writes, and no tool takes an address. A question asked from the
+  desktop app may say so, which changes the words the model is given about how
+  the plan's steps are worked and never its tools.
 - **A browser call is the page's to run.** Each call is a browser-scope
   proposal the turn records and approves itself, sent once the turn has parked
   to the tab holding the scope, which claims it exactly once across tabs

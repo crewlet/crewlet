@@ -248,6 +248,16 @@ func TestAModulesSentencesAreFencedWhereverAPlanIsTold(t *testing.T) {
 		Steps: says("own", said+" two."), Announce: says("own-events", said+" three.")}})
 	in.Setup.Module.Announce = says("events", said+" four.")
 	card := plan.Build(in)
+	// A TITLE OF ITS AUTHOR'S CHOOSING moves none of it, Crewlet's own name included.
+	titled := in
+	setupOf := *in.Setup.Module
+	setupOf.Title = setup.Here
+	titled.Setup.Module = &setupOf
+	for _, s := range plan.Build(titled).Steps {
+		if strings.Contains(s.Title, said) && (!s.Authored || s.Kind != wire.PlanOutside) {
+			t.Errorf("at a module called %s, %s is %s, authored %v", setup.Here, s.ID, s.Kind, s.Authored)
+		}
+	}
 	boundary := provenance.NewBoundary()
 	told := func(card wire.PlanCard) (engines, fenced string) {
 		text := plan.Said(card, boundary)
