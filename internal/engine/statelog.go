@@ -1125,7 +1125,7 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 	}
 	// And the record these rows lack, which the first verdict may ask for before
 	// the loop has loaded it.
-	if err := runner.RefreshDeferred(ctx); err != nil {
+	if err = runner.RefreshDeferred(ctx); err != nil {
 		return nil, fmt.Errorf("engine: read what %s's rows lack: %w", domain.Name(), err)
 	}
 	// Where the log ends, against the checkpoint the loop will load, at boot
