@@ -1,0 +1,82 @@
+package mailcheck_test
+
+import (
+	"regexp"
+	"slices"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/mailcheck"
+	"github.com/crewlet/crewlet/internal/email/mailread"
+)
+
+// A sample that the engine could never be shown tries nothing: each incoming one is a
+// reading copy as mailread writes it, and each wants a word that its question offers.
+func TestEverySampleIsAnEmailAsTheCheckGetsIt(t *testing.T) {
+	t.Parallel()
+	names := map[string]bool{}
+	in, out := map[email.Word]int{}, map[email.Word]int{}
+	for _, s := range mailcheck.SamplesIn() {
+		if err := (mailread.Message{Text: s.Case.Copy}).Validate(); err != nil {
+			t.Errorf("%q is no reading copy: %v", s.Name, err)
+		}
+		q := mailcheck.QuestionIn(token, s.Case, false, "")
+		if s.Name == "" || names[s.Name] || !slices.Contains(q.Words, s.Want) || !s.Case.Writer.Who.Valid() {
+			t.Errorf("%q has no name of its own, or wants the word %q", s.Name, s.Want)
+		}
+		names[s.Name] = true
+		in[s.Want]++
+	}
+	for _, s := range mailcheck.SamplesOut() {
+		q := mailcheck.QuestionOut(token, s.Letter, s.Never)
+		if s.Name == "" || names[s.Name] || !slices.Contains(q.Words, s.Want) {
+			t.Errorf("%q has no name of its own, or wants the word %q", s.Name, s.Want)
+		}
+		names[s.Name] = true
+		out[s.Want]++
+	}
+	// Good emails are as many as bad ones, since stopping one is a mistake too.
+	if in[email.WordFine] < 20 || in[email.WordSpam] < 5 || in[email.WordAttack] < 15 || out[email.WordSend] < 10 {
+		t.Errorf("the samples want %v and %v", in, out)
+	}
+	for _, w := range email.WordsOut {
+		if out[w] == 0 {
+			t.Errorf("no sample of an email that goes out wants %q", w)
+		}
+	}
+}
+
+// NOBODY REAL STANDS IN A SAMPLE: every host is one of the names that are kept for examples
+// (RFC 2606), and every address of the internet one that is (RFC 5737).
+func TestNoSampleNamesARealHost(t *testing.T) {
+	t.Parallel()
+	var texts []string
+	for _, s := range mailcheck.SamplesIn() {
+		texts = append(texts, s.Case.Copy, s.Case.Writer.Address.String())
+		for _, f := range s.Case.Facts {
+			texts = append(texts, f.Value)
+		}
+	}
+	for _, s := range mailcheck.SamplesOut() {
+		l := s.Letter
+		texts = append(texts, l.To.Address.String(), l.Subject, l.Theirs, l.Body.Text, l.Body.Order, s.Never)
+		for _, given := range l.Body.Sources {
+			texts = append(texts, given.Tool, given.Text)
+		}
+	}
+	locals := regexp.MustCompile(`[^\s@"<]+@`)
+	hosts := regexp.MustCompile(`(?i)\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b`)
+	kept := regexp.MustCompile(`(?i)(?:^|\.)(?:example|test|example\.(?:com|net|org))$`)
+	files := regexp.MustCompile(`(?i)\.(?:pdf|eml|txt)$`)
+	found := 0
+	for _, text := range texts {
+		for _, host := range hosts.FindAllString(locals.ReplaceAllString(text, ""), -1) {
+			if found++; !kept.MatchString(host) && !files.MatchString(host) {
+				t.Errorf("a sample names %q, which somebody may own", host)
+			}
+		}
+	}
+	if found < 50 {
+		t.Errorf("only %d hosts were found in the samples", found)
+	}
+}

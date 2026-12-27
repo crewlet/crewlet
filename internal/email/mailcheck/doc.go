@@ -66,4 +66,9 @@
 // The word about an email that came in is kept and used again, but only for the question
 // that it answered. So each prompt has a version, and it ends in a digest over the
 // engine's words in it: they cannot change without it.
+//
+// # Samples
+//
+// [SamplesIn] and [SamplesOut] are invented emails, each with the word that it should get,
+// so that whoever chooses a model can see what it makes of them.
 package mailcheck
