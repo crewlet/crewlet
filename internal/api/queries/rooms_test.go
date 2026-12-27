@@ -200,6 +200,7 @@ func everySeam(t *testing.T) queries.Sources {
 		FleetBroker: emptyBroker{},
 
 		IssueReports: issuereport.New(issuereport.Config{Store: coordmemory.NewFleet()}),
+		Email:        emailOf{},
 		AgentAccess:  func(context.Context) ([]queries.AgentAccessRow, error) { return nil, nil },
 		// WHAT DELEGATES DECIDED, read off an access log holding nothing.
 		Delegated: emptyVerdicts{},
@@ -566,6 +567,7 @@ var readOutsideTheDashboard = map[string]string{
 	"research_search":   "Ask Crewlet's search_web, over GET /research/search (ADR-0151)",
 	"code_repo_readers": "an admin's script: GET /gitlet/repos/{name}/readers, as docs/guides/gitlet.md prints it",
 	"advisor_capacity":  "the Advisor's deep run and an admin's script: GET /advisor/capacity (docs/guides/advisor.md)",
+	"email_status":      "`crewlet email status`: GET /email/status (docs/concepts/email.md)",
 	"node_log":          "`crewlet fleet log`, Ask Crewlet and the Advisor's look: GET /fleet/log/{node} (docs/guides/fleet.md)",
 }
 

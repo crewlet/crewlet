@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/api/browserapi"
+	"github.com/crewlet/crewlet/internal/api/emailapi"
 	"github.com/crewlet/crewlet/internal/api/mcpapi"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/repoconfigapi"
@@ -264,6 +265,19 @@ func (r engineRuntime) IssueReports() queries.IssueReportReader {
 		return reporter
 	}
 	return nil
+}
+
+// Email is the engine's own part in agents' email.
+func (r engineRuntime) Email() queries.EmailReader { return r.engine }
+
+// EmailStops is the fleet's record of the stop of agents' email; untyped nil without a
+// fleet store, which answers its routes unavailable.
+func (r engineRuntime) EmailStops() emailapi.Store {
+	backends := r.engine.Backends()
+	if backends == nil || backends.Fleet == nil {
+		return nil
+	}
+	return backends.Fleet
 }
 
 // ExecutorTails is the engine's tail reader, nil where it built none, for

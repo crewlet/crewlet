@@ -99,6 +99,10 @@ var namedRoutes = []struct {
 	// WHAT THE COMPANY REPORTED AND WHAT A REPORT WOULD SAY. The write is the
 	// setting's own, `diagnostics.issue_reports.enabled` under /config.
 	{method: "GET", pattern: "/diagnostics/issue-reports", what: "issue_reports"},
+	// WHETHER THE COMPANY'S AGENTS HAVE EMAIL, why not, and how each mail server
+	// stands. The switch is `email.enabled` under /config, and the stop is
+	// `/email/stop` (internal/api/emailapi).
+	{method: "GET", pattern: "/email/status", what: "email_status"},
 	// WHAT THE NODES LOGGED AT ERROR in the last hour, by name.
 	{method: "GET", pattern: "/diagnostics/errors", what: "engine_errors"},
 	// WHAT CHANGED in a window: the configuration, what each node runs on, its starts.
