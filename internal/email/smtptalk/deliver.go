@@ -73,7 +73,8 @@ const (
 	StepEncrypt Step = "encrypt"
 	// StepMail is MAIL FROM. A no here is about us, or about the return address.
 	StepMail Step = "mail"
-	// StepRcpt is RCPT TO. A no here is about the recipient.
+	// StepRcpt is RCPT TO. A no here is about the recipient, or a late one about us:
+	// [Result.NoSuchAddress] tells the two apart.
 	StepRcpt Step = "rcpt"
 	// StepData is DATA. A no here is mostly a late one to an earlier step.
 	StepData Step = "data"

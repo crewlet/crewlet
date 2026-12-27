@@ -157,7 +157,7 @@ func (t *talk) command(ctx context.Context, line string) error {
 		return t.aside(252, "2.0.0", "Nobody is looked up here, send the message and see")
 	case "DATA", "RSET", "STARTTLS", "QUIT":
 		if rest != "" {
-			return t.aside(501, "5.5.4", word+" stands alone")
+			return t.aside(501, "5.5.4", word+" takes no parameter")
 		}
 		return t.alone(ctx, word)
 	}
@@ -197,7 +197,7 @@ func (t *talk) reset() {
 // section 4.1.4). To say it twice brings nothing nearer.
 func (t *talk) hello(word, name string) error {
 	if name == "" || len(name) > maxHelo || strings.Contains(name, " ") {
-		return t.aside(501, "", "Say it with the name of your server")
+		return t.aside(501, "", word+" takes the name of your server, which is one word")
 	}
 	if t.envelope.Helo != "" {
 		if err := t.spend(); err != nil {
@@ -275,7 +275,7 @@ func (t *talk) mail(ctx context.Context, rest string) error {
 	if address != "" {
 		var err error
 		if from, err = mailtext.ParseAddress(address); err != nil {
-			return t.aside(553, "5.1.7", "This return address is none that can be answered")
+			return t.aside(553, "5.1.7", "The return address is not a valid email address")
 		}
 	}
 	for _, param := range params {
@@ -351,7 +351,8 @@ func (t *talk) rcpt(ctx context.Context, rest string) error {
 // What the server says of a message itself, whatever the door said.
 var (
 	broken = Answer{Code: 550, Enhanced: "5.6.0", Text: "The message begins with a space or a tab, or has a bare CR, a bare LF or a NUL in it"}
-	tooBig = Answer{Code: 552, Enhanced: "5.3.4", Text: "The message is larger than " + strconv.Itoa(MaxMessage) + " bytes"}
+	tooBig = Answer{Code: 552, Enhanced: "5.3.4", Text: "The message is too large: it may have " + strconv.Itoa(MaxMessage>>20) +
+		" MB as it is sent, which is some " + strconv.Itoa(MaxMessage/78*57/1_000_000) + " MB of files"}
 )
 
 // data answers DATA.

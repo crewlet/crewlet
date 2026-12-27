@@ -4,6 +4,7 @@ import (
 	"io"
 	"net"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -19,11 +20,11 @@ func inUse() int {
 }
 
 // TestTwoHundredTalksInTheMiddleOfAMessage is what strangers can leave hanging in one
-// process. WHAT A TALK HOLDS DOES NOT GROW WITH THE MESSAGE: 120 kB of it have come or
+// process. WHAT A TALK HOLDS DOES NOT GROW WITH THE MESSAGE: 240 kB of it have come or
 // gone, nothing more moves, and it holds less than that, the other side's half included.
 func TestTwoHundredTalksInTheMiddleOfAMessage(t *testing.T) {
 	const talks = 200
-	piece := strings.Repeat(strings.Repeat("x", 998)+"\r\n", 120)
+	piece := strings.Repeat(strings.Repeat("x", 998)+"\r\n", 240)
 	hangs := func(t *testing.T, begin func(conn net.Conn), until func(conn net.Conn) net.Conn) {
 		t.Helper()
 		done := make(chan struct{}, talks)
@@ -49,11 +50,15 @@ func TestTwoHundredTalksInTheMiddleOfAMessage(t *testing.T) {
 			<-done
 		}
 	}
-	for name, encrypted := range map[string]bool{"receiving": false, "receiving, encrypted": true} {
+	for name, protocols := range map[string][]string{
+		"receiving": nil, "receiving, encrypted": {"smtp"},
+		// Go takes a hello of 64 KiB, and keeps the room that it took.
+		"receiving, encrypted, with a long hello": slices.Repeat([]string{strings.Repeat("x", 255)}, 235),
+	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				server := &Server{Name: "mx.example.com"}
-				if encrypted {
+				if protocols != nil {
 					server.TLS, _ = withKeyElsewhere(t)
 				}
 				hangs(t, func(conn net.Conn) {
@@ -63,12 +68,12 @@ func TestTwoHundredTalksInTheMiddleOfAMessage(t *testing.T) {
 				}, func(conn net.Conn) net.Conn {
 					d := newDialog(t, conn)
 					d.hears("220 ")
-					if encrypted {
+					if protocols != nil {
 						d.says("EHLO client.example")
 						d.hears("250-", "250-", "250-", "250-", "250-", "250 ")
 						d.says("STARTTLS")
 						d.hears("220 ")
-						d = d.encrypts()
+						d = d.encrypts(protocols...)
 					}
 					d.says("HELO client.example")
 					d.hears("250 ")

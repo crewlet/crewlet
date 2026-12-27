@@ -109,10 +109,10 @@ func (d *dialog) hears(want ...string) {
 	}
 }
 
-// encrypts goes on over TLS.
-func (d *dialog) encrypts() *dialog {
+// encrypts goes on over TLS, with these protocols in its hello.
+func (d *dialog) encrypts(protocols ...string) *dialog {
 	d.t.Helper()
-	conn := tls.Client(d.conn, &tls.Config{InsecureSkipVerify: true})
+	conn := tls.Client(d.conn, &tls.Config{InsecureSkipVerify: true, NextProtos: protocols})
 	if err := conn.HandshakeContext(d.t.Context()); err != nil {
 		d.t.Fatalf("the handshake: %v", err)
 	}

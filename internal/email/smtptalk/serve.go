@@ -17,9 +17,11 @@ import (
 type Server struct {
 	// Name is the host name it greets with and writes into every Received line.
 	Name string
-	// TLS is what it offers STARTTLS with. Nil offers none. A key in it that has somebody
-	// else sign keeps a time of its own and reports its own failures: neither the talk's
-	// context nor the error of [Server.Serve] knows of them.
+	// TLS is what it offers STARTTLS with. Nil offers none. A client that can't agree on it
+	// sends its message in the clear, so what is too strict here costs encryption (RFC 9325
+	// section 5.2). If the private key is a [crypto.Signer] that asks somebody else, that
+	// signer has to limit its own waiting and to report its own errors: the talk's context
+	// does not reach it, and [Server.Serve] only says that no encryption was agreed on.
 	TLS *tls.Config
 }
 

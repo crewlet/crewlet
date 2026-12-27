@@ -63,8 +63,9 @@
 // # What a stranger may cost
 //
 // Every limit stands in limits.go with its reason. A client over one hears a 421 or a
-// 452, or a 552 where its message is too large. It hears nothing only where nothing can
-// be said, which is in the middle of a handshake, and where it does not take its answers.
+// 452, or a 552 where its message is too large and a 501 where its name is too long. It
+// hears nothing only where nothing can be said, which is in the middle of a handshake, and
+// where it does not take its answers.
 // A server that stops says 421 where it waits for a client, and 451 to a client that
 // waits for the door.
 //
@@ -72,9 +73,10 @@
 // be silent in, spends them by waiting and earns them by sending, so one that stumbles is
 // not cut off, and one that sends a byte a second is after three minutes.
 //
-// A talk that hangs in the middle of a message holds some 24 kB, an encrypted one some 70
-// kB, which has the client's half in it, and a delivery some 40 kB: measured with 200 of
-// each on 27 December 2026 (linux/amd64, Go 1.27.5). What the door keeps comes on top.
+// A talk that hangs in the middle of a message holds some 24 kB, an encrypted one some 65
+// kB, or 120 where the client's TLS hello was the longest that Go takes, and a delivery
+// some 40 kB: measured with 200 of each on 27 December 2026 (linux/amd64, Go 1.27.5). What
+// the door keeps comes on top.
 //
 // # What became of a message
 //
