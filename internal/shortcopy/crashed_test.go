@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -311,7 +312,7 @@ func TestWhoCrashedIsWaitedForUntilItsCopyStaysWhole(t *testing.T) {
 				if tc.run.began.IsZero() {
 					tc.run.began = began.Add(-12 * time.Second)
 				}
-				w.record.runs[idOf("c")], w.record.said[idOf("c")] = tc.run, report{server: "before", first: began}
+				w.record.runs[idOf("c")], w.record.said[idOf("c")] = tc.run, report{server: "before", at: began, came: began.Add(-settledFor), first: began.Add(-settledFor)}
 				for i, at := range tc.asked {
 					time.Sleep(at - time.Since(began))
 					got, err := w.OthersLack(t.Context())
@@ -525,6 +526,55 @@ func TestAStartKnowsWhetherTheLastRunEndedCleanly(t *testing.T) {
 		}
 		if tc.streams && BeforeStart(t.Context(), storeDir, "a", refused) {
 			t.Errorf("%s: the start after the next one takes that list for its own", name)
+		}
+	}
+}
+
+// WHO CRASHES AGAIN AND AGAIN IS WAITED FOR ONCE, for two minutes in all, or nobody would be told of anything
+// but to wait. One that stayed up for that long before it crashed is waited for anew, and what it was down for
+// isn't time that it was waited for.
+//
+// Mutation: begin the time anew with each start, or never; or count the time that it was down, or up after a
+// clean stop.
+func TestWhoKeepsCrashingIsWaitedForOnce(t *testing.T) {
+	t.Parallel()
+	mine, untell := copies(held("a", 990, 1, 1000), false), copies(held("c", 950, 1, 950), false)
+	for name, tc := range map[string]struct {
+		// crashes is after how long each run ends, down how long it is gone after the last of them, and waits
+		// whether it is waited for a quarter of a minute into the run after that. clean has them begin after a
+		// clean stop.
+		crashes []time.Duration
+		down    time.Duration
+		clean   bool
+		waits   bool
+	}{
+		"its first start":                  {waits: true},
+		"the second within two minutes":    {crashes: []time.Duration{time.Minute}, waits: true},
+		"every minute":                     {crashes: []time.Duration{time.Minute, time.Minute}},
+		"every minute, for an hour":        {crashes: slices.Repeat([]time.Duration{time.Minute}, 60)},
+		"every hundred seconds":            {crashes: slices.Repeat([]time.Duration{100 * time.Second}, 3)},
+		"down for an hour after a minute":  {crashes: []time.Duration{time.Minute}, down: time.Hour, waits: true},
+		"down for an hour after two":       {crashes: []time.Duration{time.Minute, time.Minute}, down: time.Hour},
+		"the first crash after two stops":  {crashes: []time.Duration{time.Minute, time.Minute}, clean: true, waits: true},
+		"once it was up for two minutes":   {crashes: []time.Duration{settledFor}, waits: true},
+		"the same after it kept crashing":  {crashes: []time.Duration{time.Minute, time.Minute, settledFor}, waits: true},
+		"it kept crashing, for a day once": {crashes: []time.Duration{time.Minute, 24 * time.Hour, time.Minute, time.Minute}},
+	} {
+		r, now := recordOf("a"), time.Now()
+		looks := func(server int, lasts time.Duration) {
+			for end := now.Add(lasts); now.Before(end); now = now.Add(relookEvery) { //fixedwait:stated the instants the test looks at
+				r.hears(idOf("c"), strconv.Itoa(server), untell, now)
+				r.look(mine, untell, now)
+			}
+		}
+		r.runs[idOf("c")] = run{crashed: !tc.clean}
+		for i, lasts := range tc.crashes {
+			looks(i, lasts)
+		}
+		r.runs[idOf("c")], now = run{crashed: true}, now.Add(tc.down)
+		looks(len(tc.crashes), 15*time.Second)
+		if got := r.settling(idOf("c"), now); got != tc.waits {
+			t.Errorf("%s: it is waited for: %t, want %t", name, got, tc.waits)
 		}
 	}
 }

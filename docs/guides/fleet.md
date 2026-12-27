@@ -722,8 +722,8 @@ members a restart is refused:
   says how far that is;
 - **while another member has just started after a crash**, and it can't be told yet
   whether its copies are whole: its broker may still drop messages for some seconds. They
-  count once they have stayed whole for half a minute, so ask again then. After two
-  minutes nobody waits for that any more;
+  count once they have stayed whole for half a minute, so ask again then. Nobody
+  waits for that longer than two minutes, also not where the member crashes again and again;
 - **while another member is about to go as well, or has [stepped
   aside](deployment.md#when-it-is-the-list-of-streams)**, and too few would be left. The
   members ask each other last of all, so of two nodes told at the same moment only as

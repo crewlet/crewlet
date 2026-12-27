@@ -722,10 +722,11 @@ type lacks struct{ away, off, stopped []peerID }
 type report struct {
 	at     time.Time
 	copies map[string]streamCopy
-	// server is the id of the start of its server that made it, first when that one was first
-	// heard, and since how long it has answered every regular question.
-	server       string
-	first, since time.Time
+	// server is the id of the start of its server that made it, came when that one was first
+	// heard, first from when on it is waited for ([record.settling]), and since how long it has answered
+	// every regular question.
+	server             string
+	came, first, since time.Time
 	// stood is since when each copy has ended where it does.
 	stood map[string]time.Time
 	// off is whether that server has switched its streams off ([record.hearsOff]).
@@ -735,10 +736,18 @@ type report struct {
 // hears keeps what a member just reported.
 func (r *record) hears(member peerID, server string, copies map[string]streamCopy, now time.Time) {
 	was, heard := r.said[member]
-	is := report{at: now, copies: copies, server: server, first: was.first, since: now, stood: make(map[string]time.Time, len(copies))}
+	is := report{at: now, copies: copies, server: server, came: was.came, first: was.first, since: now, stood: make(map[string]time.Time, len(copies))}
 	if !heard || was.server != server {
-		is.first = now
+		is.came, is.first = now, now
+		// ONE THAT CRASHES AGAIN AND AGAIN ISN'T WAITED FOR ANEW EACH TIME, or it would be without end: what it was
+		// waited for in a run that didn't last counts. The time that it was down doesn't.
+		if heard && was.at.Sub(was.came) < settledFor-relookEvery {
+			is.first = now.Add(was.first.Sub(was.at))
+		}
 		r.startedAnew(member)
+	}
+	if !r.runs[member].crashed {
+		is.first = now // Nobody waits for it.
 	}
 	same := was.server == server && now.Sub(was.at) < 2*lookEvery
 	if same {
@@ -797,7 +806,7 @@ func (r *record) proves(p pair, against peerID, v verdict, now time.Time) bool {
 
 // settling is whether member's server started after a crash, and so short a while ago that its copies
 // are waited for. PAST settledFor NOBODY WAITS: one that no look could tell of till then is
-// one that can't be compared, as any other is.
+// one that can't be compared, as any other is, and so is one that didn't stay up for as long.
 func (r *record) settling(member peerID, now time.Time) bool {
 	return r.runs[member].crashed && now.Sub(r.said[member].first) < settledFor
 }
