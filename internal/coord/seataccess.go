@@ -38,6 +38,25 @@ type SeatAccess interface {
 	// DeleteSeatAccessRecord drops one seat's record. Deleting one that is
 	// not there is the outcome asked for.
 	DeleteSeatAccessRecord(ctx context.Context, kind, handle string) error
+
+	// WatchSeatAccess streams every record of every integration, then the
+	// [SeatAccessUpdate.Current] marker, then every change after it. The
+	// channel closes when ctx ends or the watch fails, which says nothing of
+	// any record: a consumer keeps what it knew and watches again.
+	WatchSeatAccess(ctx context.Context) (<-chan SeatAccessUpdate, error)
+}
+
+// SeatAccessUpdate is one change a watch of the ledger delivers.
+type SeatAccessUpdate struct {
+	// Kind and Handle name the record, both empty on the marker.
+	Kind, Handle string
+
+	// Value is the record as stored, nil once it was dropped.
+	Value []byte
+
+	// Current ends the records that existed when the watch began. Without it
+	// "nobody has an account" and "not read yet" are one silence.
+	Current bool
 }
 
 // SeatAccessClass is the key class a record is filed under in the positions

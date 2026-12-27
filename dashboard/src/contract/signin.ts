@@ -22,6 +22,11 @@ interface SignInPolicy {
   session_idle_seconds: number;
   /** How long a proof of identity authorises a sensitive change. */
   step_up_seconds: number;
+  /**
+   * How long a session opened through the OpenID Connect issuer goes on past the
+   * hour it is asked in, while the issuer doesn't confirm it.
+   */
+  issuer_grace_seconds: number;
 }
 
 /**
@@ -36,6 +41,7 @@ interface SignInLimits {
   max_session_lifetime_seconds: number;
   max_idle_timeout_seconds: number;
   max_step_up_seconds: number;
+  max_issuer_grace_seconds: number;
 }
 
 /**

@@ -871,6 +871,10 @@ type signIn struct {
 	// back-channel logout ends it by ([iamdomain.Session.IssuerSession]).
 	issuerSession string
 
+	// issuerCheck is what the issuer is asked again about an issuer's sign-in by, or
+	// the replaced session's ([iamdomain.Session.IssuerCheck]).
+	issuerCheck session.IssuerCheck
+
 	// began is when the sign-in began, for the issuer's notices to be ordered
 	// against ([signIn.nameable]): at the issuer for one through it, and as the
 	// request came for a password's. Zero can't be told from one before a notice
@@ -885,12 +889,13 @@ type signIn struct {
 }
 
 // replacing is how, opening its session in the place of replaced: under the issuer's
-// session that one was opened under, which still ends it, and as old as it is.
+// session that one was opened under, which still ends it, asked about as that one is,
+// and as old as it is.
 func (how signIn) replacing(replaced session.Validation) signIn {
 	how.replaces = replaced.Bearer.Lineage.String()
 	how.signedIn, how.undated = replaced.Bearer.SignedInAt, replaced.Bearer.Undated
 	how.absolute = replaced.Bearer.AbsoluteExpiresAt
-	how.issuerSession = replaced.Session.IssuerSession
+	how.issuerSession, how.issuerCheck = replaced.Session.IssuerSession, replaced.Session.IssuerCheck
 	return how
 }
 
@@ -1096,8 +1101,8 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		// THE BROWSER AND WHERE IT SIGNED IN FROM, so the person's list of
 		// sessions can tell this one from the rest ([iamdomain.Session.UserAgent]).
 		UserAgent: r.UserAgent(), Remote: s.sourceOf(r),
-		IssuerSession: how.issuerSession,
-		OpID:          sessionOpID(lineage),
+		IssuerSession: how.issuerSession, IssuerCheck: how.issuerCheck,
+		OpID: sessionOpID(lineage),
 		// A SIGN-IN IS THE ONE WRITE IN THIS ESTATE THAT DOES NOT WAIT,
 		// because nothing in this answer reads the row: the bearer carries
 		// the position and every node validates against its own applier.

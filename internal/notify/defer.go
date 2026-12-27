@@ -27,6 +27,12 @@ const DeferNewerSource DeferReason = "newer_source"
 // without it, an agent the company chose would be passed over in silence.
 const DeferUnreadSetting DeferReason = "unread_setting"
 
+// DeferUnreadAccounts is a module's delivery that came before this node read who
+// each agent is at that vendor, which it does as it starts and a peer has done.
+// Routed without it, an agent it names would be passed over in silence, and one
+// that acted woken by its own doing.
+const DeferUnreadAccounts DeferReason = "unread_accounts"
+
 // DeferNewerSettings is a delivery from a source this node has no parser for,
 // taken by a node on newer settings (types.RawWebhook.SettingsAt): the app was
 // connected since, and a peer routes it, or this node once it has caught up. An
@@ -35,13 +41,17 @@ const DeferNewerSettings DeferReason = "newer_settings"
 
 // Valid reports whether r is one of the reasons this build names.
 func (r DeferReason) Valid() bool {
-	return r == DeferNewerRecord || r == DeferNewerSource || r == DeferUnreadSetting || r == DeferNewerSettings
+	return r == DeferNewerRecord || r == DeferNewerSource || r == DeferUnreadSetting || r == DeferUnreadAccounts ||
+		r == DeferNewerSettings
 }
 
 // clears reports whether this node may handle, a while later, what it passed for
-// r: its settings change as it runs, and its build does not. A reason a peer
-// alone clears is tried again by no replay of this process.
-func (r DeferReason) clears() bool { return r == DeferUnreadSetting || r == DeferNewerSettings }
+// r: its settings change as it runs and it reads who its agents are, and its
+// build does not change. A reason a peer alone clears is tried again by no
+// replay of this process.
+func (r DeferReason) clears() bool {
+	return r == DeferUnreadSetting || r == DeferUnreadAccounts || r == DeferNewerSettings
+}
 
 // Deferral is a delivery this node cannot parse and a peer can: what a
 // [Parser] answers instead of an error for a record newer than this build

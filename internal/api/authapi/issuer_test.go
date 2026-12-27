@@ -128,6 +128,9 @@ type issuerRig struct {
 	issuer  *oidctest.Issuer
 	handler http.Handler
 
+	// filed is every sign-in's refresh token the surface kept.
+	filed *filedChecks
+
 	mu  sync.Mutex
 	now time.Time
 }
@@ -142,7 +145,7 @@ func newIssuerRigFor(t *testing.T, issuer *oidctest.Issuer, client string,
 	replace func(*authapi.Options)) *issuerRig {
 
 	t.Helper()
-	r := &issuerRig{now: clock}
+	r := &issuerRig{now: clock, filed: &filedChecks{}}
 	if issuer == nil {
 		issuer = oidctest.New(t, oidctest.WithClock(r.clock))
 	}
@@ -165,6 +168,7 @@ func newIssuerRigFor(t *testing.T, issuer *oidctest.Issuer, client string,
 		claims := memory.NewFleet()
 		claims.Clock = r.clock
 		o.Issuer, o.Now, o.Claims, o.Marks = rp, r.clock, claims, claims
+		o.Checks = r.filed
 		// THE FLEET'S TIME ON THE RIG'S CLOCK too, which a flight is aged on.
 		o.Signer = signerOn(t, r.clock)
 		o.Sessions = o.Directory.(*estate)
@@ -718,13 +722,15 @@ func (r *issuerRig) sessionDated(t *testing.T, issuer, restricted, undated bool,
 	t.Helper()
 	lineage := uuid.Must(uuid.NewV7())
 	var under string
+	var check session.IssuerCheck
 	if issuer {
 		under = "issuer-session-" + lineage.String()
+		check = session.IssuerCheck{ID: uuid.NewString(), Since: fleettime.New(func() time.Time { return clock }, nil).Proved()}
 	}
 	r.estate.mu.Lock()
 	r.estate.starts = append(r.estate.starts, iamdomain.SessionStart{Lineage: lineage.String(),
 		Person: r.estate.person.ID, ProvedAt: fleettime.New(func() time.Time { return proved }, nil).Proved(), EnrolmentOnly: restricted,
-		IssuerSession: under})
+		IssuerSession: under, IssuerCheck: check})
 	r.estate.mu.Unlock()
 	cookie, err := fixtureSigner(t).Mint(session.Mint{
 		Lineage: lineage, Person: r.estate.person.ID, StartPosition: 1,
@@ -755,6 +761,10 @@ func TestAPasswordChangedFromAnIssuersSessionKeepsWhatHangsOnIt(t *testing.T) {
 	r.estate.mu.Lock()
 	replaced, replacement := r.estate.starts[0], r.estate.starts[len(r.estate.starts)-1]
 	r.estate.mu.Unlock()
+	if replacement.IssuerCheck.ID == "" || replacement.IssuerCheck != replaced.IssuerCheck {
+		t.Errorf("the issuer is asked about the replacement by %+v, want the replaced one's %+v",
+			replacement.IssuerCheck, replaced.IssuerCheck)
+	}
 	if replacement.IssuerSession == "" || replacement.IssuerSession != replaced.IssuerSession {
 		t.Errorf("the replacement is under the issuer's session %q, want the replaced one's %q",
 			replacement.IssuerSession, replaced.IssuerSession)
@@ -788,6 +798,10 @@ func TestAStepUpAfterAnIssuersSignInAsksTheEnginesOwnFactor(t *testing.T) {
 	r.estate.mu.Lock()
 	replaced, replacement := r.estate.starts[0], r.estate.starts[len(r.estate.starts)-1]
 	r.estate.mu.Unlock()
+	if replacement.IssuerCheck.ID == "" || replacement.IssuerCheck != replaced.IssuerCheck {
+		t.Errorf("the issuer is asked about the replacement by %+v, want the replaced one's %+v",
+			replacement.IssuerCheck, replaced.IssuerCheck)
+	}
 	if replacement.IssuerSession == "" || replacement.IssuerSession != replaced.IssuerSession {
 		t.Errorf("the replacement is under the issuer's session %q, want the replaced one's %q: "+
 			"a logout naming it would leave the replacement running",

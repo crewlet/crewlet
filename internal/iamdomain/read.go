@@ -274,6 +274,7 @@ func readSessionRow(ctx context.Context, tx *sql.Tx, lineage string,
 	out.ProvedAt = doc.ProvedAt
 	out.EnrolmentOnly = doc.EnrolmentOnly
 	out.IssuerSession = doc.IssuerSession
+	out.IssuerCheck = doc.IssuerCheck
 	return nil
 }
 

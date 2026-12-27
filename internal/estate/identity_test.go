@@ -363,7 +363,9 @@ func liveSession() session.Identity {
 		Applied: tokenApplied, Lag: time.Second, Generation: 1,
 		Session: session.LineageRow{Found: true, Ended: true, Epoch: 3,
 			ProvedAt:      fleettime.New(func() time.Time { return tokenNow }, nil).Proved(),
-			EnrolmentOnly: true, IssuerSession: "blind"},
+			EnrolmentOnly: true, IssuerSession: "blind",
+			IssuerCheck: session.IssuerCheck{ID: "check",
+				Since: fleettime.New(func() time.Time { return tokenNow }, nil).Proved()}},
 		Person: session.PersonRow{Found: true, Epoch: 3, Stage: iam.StageActive,
 			Login: "sarah.chen", Grants: []iam.Grant{iam.GrantWorklet}, Seat: "platform-lead"},
 	}

@@ -144,13 +144,17 @@ returning to the issuer.
   has its cookie: under a session the issuer ended it is over, and under the
   subject it is over unless it surely began since. A session that replaces
   another is as old as the one it replaces. What can't be read opens nothing.
-- **The hourly re-check** is the net under both: each issuer session's refresh
-  token, sealed in the estate and renewed by one holder as an MCP server's grant
-  is (ADR-0075), is exchanged at least once an hour. `invalid_grant` ends the
-  session. An issuer that cannot be reached starts the company's grace,
+- **The hourly re-check** is the net under both: each issuer sign-in's refresh
+  token, sealed and renewed by one holder as an MCP server's grant is
+  (ADR-0075), is exchanged at least once an hour. It is kept in a bucket of its
+  own in the coordination store, not among the company's secrets, because a row
+  a sign-in, rewritten hourly, would slow every read of those. The issuer's word
+  that the sign-in is over ends its sessions. An issuer that cannot be reached,
+  or refuses for another reason, leaves them the company's grace,
   `sign_in.issuer_grace_seconds` (4 hours by default, at most
   `api.auth.limits.max_issuer_grace`, itself at most 24 hours), after which
-  issuer sessions fail closed. Machine tokens are not issuer sessions and keep
+  issuer sessions fail closed. The grace counts from the issuer's last yes, a
+  stop of the company's own nodes included. Machine tokens are not issuer sessions and keep
   working, so a pipeline survives an issuer outage.
 
 **Signing out of a company ends that company's session, and signing out at

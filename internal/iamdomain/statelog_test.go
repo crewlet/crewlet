@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
@@ -218,6 +219,11 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		op, person, payload, scope = suitePayload(iamdomain.KindSession, id)
 		opened := payload.(iamdomain.Session)
 		opened.IssuerSession = "issuer-session-blind-" + id
+		payload, subject = opened, iamdomain.SessionSubject(id)
+	case "Session.IssuerCheck":
+		op, person, payload, scope = suitePayload(iamdomain.KindSession, id)
+		opened := payload.(iamdomain.Session)
+		opened.IssuerCheck = session.IssuerCheck{ID: id}
 		payload, subject = opened, iamdomain.SessionSubject(id)
 	case "RecordEnvelope.Op link":
 		op, payload = iamdomain.OpLink, iamdomain.IssuerLink{
