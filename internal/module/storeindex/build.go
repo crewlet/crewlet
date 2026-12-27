@@ -89,8 +89,7 @@ func entry(ctx context.Context, folder fs.FS, file string, from Registry) (Entry
 		// AS THE NEWEST HAS THEM.
 		if len(e.Versions) == 0 {
 			e.Title, e.Summary, e.Category, e.Logo = d.Title, d.Summary, d.Category, string(files.Logo)
-			named, _, _ := strings.Cut(strings.TrimSpace(string(files.Licence)), "\n")
-			e.Readme, e.Licence = string(files.Readme), strings.TrimSpace(named)
+			e.Readme, e.Licence = string(files.Readme), files.LicenceName()
 		}
 		e.Versions = append(e.Versions, Version{Version: version, Source: l.Source, Digest: v.Digest,
 			Published: v.Published, Format: module.Format, Asks: asks.Of(d)})

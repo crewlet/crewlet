@@ -332,7 +332,6 @@ func (s *Service) Disconnect(ctx context.Context, req DisconnectRequest) (Discon
 	}
 	var off []string
 	var prior *config.Company
-	access := entityKinds[EntityRoles]
 	d := draft{
 		expect: req.Expect, stated: statedPrecondition(req.Stated, req.Expect),
 		requireActive: true, by: req.By, engine: req.Engine,
@@ -350,15 +349,20 @@ func (s *Service) Disconnect(ctx context.Context, req DisconnectRequest) (Discon
 			prior = b.prior
 			// THE SEATS ARE SPLICED INTO THE STORED BYTES one by one, as a
 			// save of several seats is, so everything this build cannot
-			// represent on a seat it turns off is carried.
+			// represent on a seat it turns off is carried. So is each seat
+			// and unit a limit on the integration's tools goes from.
 			off = next.TurnOffDisconnected(b.prior)
-			for _, handle := range off {
-				entity, found := access.find(next, handle)
-				if !found {
-					return nil, nil, &EntityError{Err: fmt.Errorf("%w: no seat %q", ErrNoSuchEntity, handle)}
-				}
-				if document, err = spliceStored(document, access, handle, entity, false); err != nil {
-					return nil, nil, err
+			seats, units := next.DropDisconnectedLimits(b.prior)
+			for kind, changed := range map[string][]string{EntityRoles: append(seats, off...), EntityUnits: units} {
+				access := entityKinds[kind]
+				for _, id := range changed {
+					entity, found := access.find(next, id)
+					if !found {
+						return nil, nil, &EntityError{Err: fmt.Errorf("%w: no %s %q", ErrNoSuchEntity, access.noun, id)}
+					}
+					if document, err = spliceStored(document, access, id, entity, false); err != nil {
+						return nil, nil, err
+					}
 				}
 			}
 			return next, document, nil

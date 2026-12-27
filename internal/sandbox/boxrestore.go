@@ -782,7 +782,9 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 		runner, _, reverted, err = revertTaken(ctx, m, req.Spec.Harness, box, row.MemoryLaunch, "")
 	}
 	if err == nil {
-		err = setUpTakenAnew(ctx, box, req.Spec, setup.credentials, setup.rest, setup.uncached)
+		if err = clearOwnFolder(ctx, box, req.given.OwnFolder); err == nil {
+			err = setUpTakenAnew(ctx, box, req.Spec, setup.credentials, setup.rest, setup.uncached)
+		}
 	}
 	if err != nil {
 		if box != nil {

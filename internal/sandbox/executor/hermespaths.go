@@ -173,3 +173,34 @@ func (p Paths) HermesCheckoutSkillsCopied() string {
 // HermesSystem is the system prompt a run launches and renews its session
 // with: the run's own ([Paths.System]) and its checkouts' sections.
 func (p Paths) HermesSystem() string { return p.WorkDir() + "/hermes-system.md" }
+
+// HermesHeld is where the plugin of a held run says what its agent left running
+// (hermes_plugin.py's _Held), a lock beside it, `.lock`, held while its gateway
+// lives; HermesOwn, the lines of each turn Hermes opened of its own, as the
+// client streams a turn; and HermesPrompt names the file of the prompt the
+// script has open, until the turn it opened takes it.
+func (p Paths) HermesHeld() string { return p.WorkDir() + "/hermes-held.json" }
+
+// HermesOwn is [Paths.HermesHeld]'s own turns.
+func (p Paths) HermesOwn() string { return p.WorkDir() + "/hermes-own-turns.jsonl" }
+
+// HermesPrompt is [Paths.HermesHeld]'s open prompt.
+func (p Paths) HermesPrompt() string { return p.WorkDir() + "/hermes-prompt" }
+
+// HermesWord is what hermes-hold last answered a held run's script,
+// HermesNote what the engine last had it say to its agent, and HermesEnding the
+// mark that the script is stopping the gateway itself ([hermesHeldRun]).
+func (p Paths) HermesWord() string { return p.WorkDir() + "/hermes-word" }
+
+// HermesNote is [Paths.HermesWord]'s note.
+func (p Paths) HermesNote() string { return p.WorkDir() + "/hermes-note.md" }
+
+// HermesNotePipe is what the client on a note writes its stream into, which the
+// script reads ([hermesHeldRun]).
+func (p Paths) HermesNotePipe() string { return p.WorkDir() + "/hermes-note.pipe" }
+
+// HermesOwnAdded is how many lines of [Paths.HermesOwn] are in the stream.
+func (p Paths) HermesOwnAdded() string { return p.HermesOwn() + ".added" }
+
+// HermesEnding is [Paths.HermesWord]'s mark.
+func (p Paths) HermesEnding() string { return p.WorkDir() + "/hermes-ending" }

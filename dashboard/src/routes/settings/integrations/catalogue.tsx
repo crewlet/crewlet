@@ -41,7 +41,6 @@ import {
   RotateCwGlyph,
   TriangleAlertGlyph,
 } from "@crewlethq/icons/glyphs";
-import { VendorMark } from "@crewlethq/icons";
 import { QueryState } from "~/components/common.tsx";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { type DataGridColumn } from "@crewlethq/ui";
@@ -77,8 +76,8 @@ import {
   type EntryState,
   type Present,
 } from "./entries.ts";
-import { integrationDocHref } from "./docs.ts";
 import { Clocked } from "./Clocked.tsx";
+import { EntryMark } from "./EntryMark.tsx";
 import { useStableValue } from "~/lib/useStableValue.ts";
 import type { Model, Tool } from "./model.ts";
 import { SUBJECT_NOUN } from "~/lib/listNouns.ts";
@@ -103,14 +102,9 @@ export function appHeading(entry: Entry, size: number) {
   return {
     kind: "Integration",
     icon: "plug" as const,
-    mark: <VendorMark vendor={entry.vendor} size={size} />,
+    mark: <EntryMark entry={entry} size={size} />,
     title: entry.name,
   };
-}
-
-/** The published address of an integration's own page. See [integrationDocHref]. */
-export function docHref(entry: Entry): string {
-  return integrationDocHref(entry.doc);
 }
 
 /**

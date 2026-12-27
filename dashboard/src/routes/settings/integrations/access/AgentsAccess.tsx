@@ -105,9 +105,11 @@ import {
   availableActions,
   boxSettingsFact,
   ceilingNote,
+  choosesAccess,
   clockValue,
   credentialNote,
   emptyScopeHint,
+  FORGETS,
   handoffOf,
   joinLevels,
   lanesOf,
@@ -173,6 +175,8 @@ export interface AgentsAccessProps {
   onReplaceKey?: (() => void) | undefined;
   /** The gesture a person takes at the vendor for one seat (GitHub's create and install), where there is one. */
   stepFor?: ((handle: string) => ReactNode) | undefined;
+  /** An agent's own setup at the integration, where it has a form of its own (an installed module's). */
+  setupFor?: ((handle: string) => AgentSetup | null) | undefined;
   /** Why the vendor's list of scope entries could not be read (names may be missing), and the fix; said once. */
   scopeNote?: string | undefined;
   /** The agent the address names (`seat=`), and the sheet of its row it asks for (`do=`). */
@@ -184,6 +188,14 @@ export interface AgentsAccessProps {
    * asking for the same sheet again is a move the page hears.
    */
   settle?: ((drop: readonly ("seat" | "do")[]) => void) | undefined;
+}
+
+/** One agent's own setup, as its row draws it. */
+export interface AgentSetup {
+  /** The control that opens its form, or null where it can't be opened or asks nothing. */
+  open: ReactNode;
+  /** What is left for a person at the app, and what Crewlet keeps for the agent. */
+  about: ReactNode;
 }
 
 /** One row of the table: one agent on one product. */
@@ -271,6 +283,7 @@ export const AgentsAccess = memo(function AgentsAccess({
   only,
   onReplaceKey,
   stepFor,
+  setupFor,
   scopeNote,
   arrive,
   settle,
@@ -965,7 +978,7 @@ export const AgentsAccess = memo(function AgentsAccess({
     "who",
     ...(lanes.length > 1 && !only ? ["product"] : []),
     "on",
-    "access",
+    ...(lanes.some(choosesAccess) ? ["access"] : []),
     ...(scoped ? ["scope"] : []),
     ...(granted ? ["grants"] : []),
     "status",
@@ -1063,6 +1076,7 @@ export const AgentsAccess = memo(function AgentsAccess({
                     />
                   ) : undefined
                 }
+                setup={row.seat.departed ? null : (setupFor?.(row.seat.handle) ?? null)}
                 actions={detailActions(row)}
                 pending={pending[row.key]}
                 onAction={(a) => onAction(row, a)}
@@ -1084,6 +1098,7 @@ export const AgentsAccess = memo(function AgentsAccess({
                 held,
                 readOnly: readOnly !== undefined,
                 step: stepFor?.(row.seat.handle),
+                setup: setupFor?.(row.seat.handle)?.open ?? null,
                 pending: pending[row.key],
                 link: links[row.key],
                 onAct: (a) => void act(row.seat, row.lane, a),
@@ -1296,6 +1311,7 @@ function laneMessage({
   held,
   readOnly,
   step,
+  setup,
   pending,
   link,
   onAct,
@@ -1311,6 +1327,8 @@ function laneMessage({
   /** The operator writes the document: Keep, which would write it, is not offered. */
   readOnly: boolean;
   step: ReactNode;
+  /** Opens the agent's own form ([AgentSetup.open]). */
+  setup: ReactNode;
   pending: Pending;
   /** An install link the browser would not open in a new tab, drawn as a link instead. */
   link: string | undefined;
@@ -1324,6 +1342,7 @@ function laneMessage({
   const busy = held !== undefined;
   const keep = !busy && !readOnly;
   const o = saved.observed;
+  const signsIn = laneWords(lane.key).signsIn;
   const press = (
     action: "retry" | "keep" | "restore" | "done" | "release",
     label: ReactNode,
@@ -1353,7 +1372,7 @@ function laneMessage({
         variant="warning"
         title={`${seat.name} left the company`}
         action={
-          busy || !o.exists ? undefined : (
+          busy || !o.exists || signsIn ? undefined : (
             <Button
               size="small"
               variant="secondary"
@@ -1366,9 +1385,11 @@ function laneMessage({
           )
         }
       >
-        {o.exists
-          ? `Its account at ${lane.name} is kept until you remove it.`
-          : `It has no account at ${lane.name}.`}
+        {signsIn
+          ? FORGETS
+          : o.exists
+            ? `Its account at ${lane.name} is kept until you remove it.`
+            : `It has no account at ${lane.name}.`}
       </Callout>
     );
   } else if (saved.sync?.outcome === "failed" && saved.sync.error) {
@@ -1378,6 +1399,7 @@ function laneMessage({
         title={`${lane.name} refused the last sync`}
         action={
           <span className="agent-access-actions">
+            {setup}
             {!busy && press("retry", "Retry")}
             {at(saved.sync.error.action_url)}
             {keep &&
@@ -1519,7 +1541,7 @@ function laneMessage({
     const control = handoff ? (
       <HandoffButton handoff={handoff} onOpen={() => onHandoff(handoff)} />
     ) : (
-      step
+      (setup ?? step)
     );
     const where = at(error?.action_url ?? waiting?.action_url);
     body = (
@@ -1588,6 +1610,7 @@ function Details({
   seat,
   saved,
   identity,
+  setup,
   actions,
   pending,
   onAction,
@@ -1597,17 +1620,20 @@ function Details({
   saved: AccessSeatLane;
   /** Who the vendor sees for the agent, heading its box, where the lane says. */
   identity: ReactNode;
+  setup: AgentSetup | null;
   actions: SeatAction[];
   pending: Pending;
   onAction: (action: SeatAction) => void;
 }) {
   const o = saved.observed;
+  const signsIn = laneWords(lane.key).signsIn;
   const outside = managedOutside(lane);
   // WHAT ELSE CREWLET PUTS IN THE SEAT'S BOX, beside the credentials its tool reads.
   const settings = boxSettingsFact(lane, saved);
   const buttons =
-    actions.length > 0 ? (
+    actions.length > 0 || setup?.open ? (
       <span className="agent-access-detail-actions">
+        {setup?.open}
         {actions.map((a) => (
           <Button
             key={a}
@@ -1635,41 +1661,57 @@ function Details({
           className="agent-access-facts"
           aria-label={`${seat.name} on ${lane.name}`}
           items={[
-            [
-              "Account",
-              o.exists
-                ? (o.account ?? "Created")
-                : outside
-                  ? (o.account ?? MANAGED_OUTSIDE)
-                  : "Not created yet",
-            ],
-            [
-              laneWords(lane.key).access,
-              o.exists || outside ? accessWords(lane, o) : "Not granted yet",
-            ],
-            [
-              "Credential",
-              o.credential ? (
-                <span key="credential">
-                  <span className="mono">{o.credential.variable}</span>
-                  <Clocked text={(now) => credentialNote(lane, o, now)} />
-                </span>
-              ) : providedExternally(lane, o) ? (
-                "Provided externally"
-              ) : saved?.identity && !saved.hand_in ? (
-                // AN ENGINE-HELD LANE seals nothing per agent but its own identity's
-                // credential, and an own-only lane with none kept has nothing at all.
-                saved.identity.holds === "company" ? (
-                  "The company's, held by Crewlet"
-                ) : saved.identity.name || saved.identity.id ? (
-                  `${saved.identity.name ?? saved.identity.id}, held by Crewlet`
-                ) : (
-                  "Not set up yet"
-                )
-              ) : (
-                "Not minted yet"
-              ),
-            ],
+            // WHERE CREWLET ONLY SIGNS IN, what nobody said of the account is left out:
+            // there is none to create or to mint for.
+            ...(signsIn
+              ? o.account
+                ? [["Signs in as", o.account] as const]
+                : []
+              : [
+                  [
+                    "Account",
+                    o.exists
+                      ? (o.account ?? "Created")
+                      : outside
+                        ? (o.account ?? MANAGED_OUTSIDE)
+                        : "Not created yet",
+                  ] as const,
+                ]),
+            ...(choosesAccess(lane)
+              ? [
+                  [
+                    laneWords(lane.key).access,
+                    o.exists || outside ? accessWords(lane, o) : "Not granted yet",
+                  ] as const,
+                ]
+              : []),
+            ...(signsIn && !o.credential
+              ? []
+              : [
+                  [
+                    "Credential",
+                    o.credential ? (
+                      <span key="credential">
+                        <span className="mono">{o.credential.variable}</span>
+                        <Clocked text={(now) => credentialNote(lane, o, now)} />
+                      </span>
+                    ) : providedExternally(lane, o) ? (
+                      "Provided externally"
+                    ) : saved?.identity && !saved.hand_in ? (
+                      // AN ENGINE-HELD LANE seals nothing per agent but its own identity's
+                      // credential, and an own-only lane with none kept has nothing at all.
+                      saved.identity.holds === "company" ? (
+                        "The company's, held by Crewlet"
+                      ) : saved.identity.name || saved.identity.id ? (
+                        `${saved.identity.name ?? saved.identity.id}, held by Crewlet`
+                      ) : (
+                        "Not set up yet"
+                      )
+                    ) : (
+                      "Not minted yet"
+                    ),
+                  ] as const,
+                ]),
             ["Tool", toolWords(lane, saved)],
             ...(settings
               ? [
@@ -1687,6 +1729,9 @@ function Details({
         />
       )}
       {buttons}
+      {saved.desired.enabled && setup?.about && (
+        <div className="agent-access-about">{setup.about}</div>
+      )}
     </div>
   );
 }

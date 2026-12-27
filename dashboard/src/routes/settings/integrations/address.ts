@@ -2,7 +2,7 @@
  * An integration page's address: its tab (`tab=`, an object tab the reader
  * calls, so pushed), its settings form (`edit=`, held by the Settings tab
  * and replaced as Principles' `edit=` is), and on Agents one agent's row
- * (`seat=`) with one of its sheets (`do=`), so Back, a reload, Copy link and
+ * (`seat=`) with one of its sheets (`do=`) or its own form, so Back, a reload, Copy link and
  * Ask Crewlet's links land on the exact tab, form, row or sheet.
  */
 
@@ -73,6 +73,19 @@ export function agentAddress(kind: string, seat: string, action?: SeatLinkAction
     seat,
     ...(action ? { do: action } : {}),
   });
+}
+
+/** The form of what a module asks of one agent (`edit=agent`), in the Agents tab's place. */
+const AGENT_FORM = "agent";
+
+/** The address of that form. */
+export function agentFormAddress(kind: string, seat: string): string {
+  return href(["company", "integrations", kind], { tab: "agents", seat, edit: AGENT_FORM });
+}
+
+/** Whether an `edit=` value names it. */
+export function isAgentForm(value: string | null): boolean {
+  return value === AGENT_FORM;
 }
 
 /** Where an issue's fix is made: Replace key, the settings form, or the Agents tab. */

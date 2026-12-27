@@ -225,6 +225,10 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 		}
 	})
 
+	if c.rig.waitsForShells {
+		c.fact(t, "held", func(f *fact) { f.asksAtOnce(t) })
+	}
+
 	// A RUN HANDS A CHECKOUT FROM OUTSIDE ITS DIRECTORY BY WHAT ITS HARNESS KEEPS of a
 	// person's approval: an import where there is one, else the text. A field renamed
 	// would have an approved import load nothing.

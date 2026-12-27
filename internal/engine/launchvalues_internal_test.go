@@ -376,9 +376,9 @@ func TestEveryNameALaunchReadsIsJudgedFirst(t *testing.T) {
 	source := &readNames{names: map[string]bool{}}
 	e := &Engine{environ: source, issuers: []seatIssuer{}, boxSupply: func(*config.Company, string) []seataccess.BoxDefault {
 		return []seataccess.BoxDefault{
-			{Kind: fakeCloud, Env: "CLOUD_TOKEN", Value: "${CLOUD_CREDENTIAL}", Credential: true},
-			{Kind: fakeCloud, Env: "CLOUD_REGION", Value: "${CLOUD_SETTING}"},
-			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: ".cloud/token", Ref: "${CLOUD_FILE}"}},
+			{Kind: fakeCloud, Env: "CLOUD_TOKEN", Value: seataccess.BoxRef("${CLOUD_CREDENTIAL}"), Credential: true},
+			{Kind: fakeCloud, Env: "CLOUD_REGION", Value: seataccess.BoxRef("${CLOUD_SETTING}")},
+			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: ".cloud/token", Content: seataccess.BoxContent("${CLOUD_FILE}")}},
 		}
 	}}
 	e.epoch.current.Store(c)

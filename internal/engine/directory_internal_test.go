@@ -82,7 +82,7 @@ func TestUnsuspendingRestoresThem(t *testing.T) {
 }
 
 // EVERY DATA NODE READS ITS OWN DIRECTORY, WHATEVER ITS ROLES, through the
-// wiring a running node boots with: its OWN rows, gated on its own applier's
+// wiring a running node boots with: its OWN rows while its copy serves, gated on its own applier's
 // position. The node serving no API matters most: it consumes inbound
 // deliveries too, so a chart-built registry there would attribute a suspended
 // person's messages to their seat. Mutation: narrow the identity domain to the
@@ -100,7 +100,7 @@ func TestEveryDataNodeReadsItsOwnDirectoryWhateverItsRoles(t *testing.T) {
 				t.Fatal("the node opened no identity domain")
 			}
 			dir, at := e.partyDirectory()
-			if _, own := dir.(iamDirectory); !own || at == nil {
+			if _, own := dir.(*seatDirectory); !own || at == nil || at().IsZero() != e.IAM().At().IsZero() {
 				t.Fatalf("the directory is %T (position gate %v), want this "+
 					"node's own rows gated on its own applier", dir, at != nil)
 			}
@@ -441,7 +441,9 @@ func newDirectoryRig(t *testing.T) *directoryRig {
 	if err != nil {
 		t.Fatalf("build the reader: %v", err)
 	}
-	e.useDirectory(iamDirectory{reader: reader}, reader.At)
+	rows := PeopleRows{own: reader, written: reader.Through, out: func(context.Context) bool { return false },
+		shown: &e.peopleShown}
+	e.useDirectory(&seatDirectory{rows: rows}, rows.ownAt)
 
 	// THROUGH THE REGISTER, so the signal is the one a running node wires.
 	entry, ok := registrationFor(iamdomain.Domain{}.Name())

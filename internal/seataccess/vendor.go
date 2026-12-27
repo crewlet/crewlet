@@ -626,13 +626,13 @@ type BoxSet struct {
 	// Env is each setting and its value: a literal, or a `${VAR}` reference
 	// the launch resolves. Never a secret, since a setting is not scrubbed
 	// from the run's output.
-	Env map[string]string
+	Env map[string]BoxValue
 
-	// Credentials is each variable set to one of the seat's own credentials,
-	// as the whole `${VAR}` reference of its sealed or issued name, resolved
-	// through the seat's own resolution, scrubbed from the run's output and
-	// never the harness's sign-in.
-	Credentials map[string]string
+	// Credentials is each variable that holds one of the seat's own
+	// credentials, by the `${VAR}` reference of its sealed or issued name,
+	// resolved through the seat's own resolution, scrubbed from the run's
+	// output and never the harness's sign-in.
+	Credentials map[string]BoxValue
 
 	// Files are written into the box at launch, beside the files a person's
 	// setup steps write and never into its environment, which holds at most a
@@ -641,14 +641,14 @@ type BoxSet struct {
 }
 
 // BoxFile is one file a vendor puts in a seat's box: at Path, relative to the
-// box's home, holding the whole `${VAR}` reference Ref, resolved at launch
-// through the seat's own resolution, so a credential issued at use is issued
-// there, or Ref itself where it is literal text and no reference. Its value
-// is scrubbed from the run's output as a credential's is. A reference is a
-// credential file and literal text a setting ([BoxSet]).
+// box's home, holding Content, filled at launch through the seat's own
+// resolution, so a credential issued at use is issued there. What it is filled
+// with is scrubbed from the run's output as a credential's is. One that carries
+// a secret is a credential file and any other a setting ([BoxSet]). It names no
+// home: a file is written, renewed and compared as it is.
 type BoxFile struct {
-	Path string
-	Ref  string
+	Path    string
+	Content BoxValue
 
 	// PathEnv is the variable the launch sets to this file's absolute path in
 	// the box, joined onto that box's own home, for a CLI pointed at the file
@@ -656,7 +656,7 @@ type BoxFile struct {
 	PathEnv string
 
 	// Rewritten is a file the completion poll keeps current for as long as
-	// the run lasts, where Ref names a credential issued at use, which
+	// the run lasts, where Content is one credential issued at use, which
 	// renews under a running box; a launch alone writes the rest.
 	Rewritten bool
 }

@@ -164,13 +164,17 @@ const hermesConnectSeconds = 60
 
 // hermesPluginSettings is the plugin's settings for req's run
 // ([Paths.HermesPluginConfig]): its record, the route files it reads at each
-// use, each skill's digest as installed, keyed by its listed name, and how it
+// use, each skill's digest as installed, keyed by its listed name, where a held
+// run's plugin and script tell each other of it ([hermesHeldRun]), and how it
 // hands a checkout cloned during the run (nested, nil where the box has no
 // note helper).
 func hermesPluginSettings(req sandbox.RunRequest, paths Paths, nested *hermesNestedHand) ([]byte, error) {
 	settings := map[string]any{"record": paths.HermesRecord(), "open": paths.HermesOpenRequests()}
 	if nested != nil {
 		settings["checkouts"] = nested
+	}
+	if req.Hold != "" {
+		settings["held"] = map[string]string{"state": paths.HermesHeld(), "own": paths.HermesOwn(), "prompt": paths.HermesPrompt()}
 	}
 	if req.Steer.Set() {
 		settings["notes_url_file"] = paths.HermesNotesURL()
@@ -202,7 +206,7 @@ func hermesPluginSettings(req sandbox.RunRequest, paths Paths, nested *hermesNes
 //
 // THE STANDING INSTRUCTIONS ARE TOLD OF NOTES on a run wired to them
 // ([withNoteInstruction]).
-func (h Hermes) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, _ Session,
+func (h Hermes) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, session Session,
 	paths Paths) (string, error) {
 	box = homeFiles(box)
 	// EVERY REFUSAL BEFORE THE BOX IS TOUCHED: a refused launch leaves the
@@ -284,6 +288,9 @@ func (h Hermes) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbo
 	}
 	wired := sandbox.Wiring{Steer: req.Steer, SkillLoads: req.SkillLoads}
 	if err := hermesRoutes(write, req, wired, paths.HermesNotesURL(), paths.HermesSkillsURL()); err != nil {
+		return "", err
+	}
+	if err := writeHookHold(ctx, box, req, session, paths); err != nil {
 		return "", err
 	}
 	return "", writeRunSkills(ctx, box, paths, skills, paths.HermesSkills(), paths.HermesSkillHeld)

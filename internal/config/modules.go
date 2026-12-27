@@ -203,6 +203,9 @@ func (c *Company) validateModuleNames() error {
 		case slices.Contains(integrationKeys(), name):
 			p.add(path, ErrConflict, "%s is an integration of the engine's own, set up under integrations.%s; "+
 				"connect the module under another name", name, name)
+		case takenPages[name] != "":
+			// ITS OWN CONNECTION would have the name, and that page is another's.
+			p.add(path, ErrConflict, "%s; connect the module under another name", takenPages[name])
 		}
 		switch {
 		case m.Version == "":

@@ -61,15 +61,15 @@ func (accessVendor) Catalog() seataccess.Catalog {
 // organization is the document's value as written, a `${VAR}` reference
 // included, which the launch resolves.
 func (accessVendor) BoxDefaults(c *config.Company, role *config.Role) seataccess.BoxSet {
-	env := map[string]string{CheckVersionEnv: "true"}
+	env := map[string]seataccess.BoxValue{CheckVersionEnv: seataccess.BoxRef("true")}
 	if c != nil && c.Integrations.Scaleway != nil && c.Integrations.Scaleway.Provisioning != nil {
 		if org := strings.TrimSpace(c.Integrations.Scaleway.Provisioning.OrganizationID); org != "" {
-			env[OrganizationEnv] = org
+			env[OrganizationEnv] = seataccess.BoxRef(org)
 		}
 	}
 	if d, ok := seataccess.DesiredOf(role, seataccess.LaneScaleway); ok {
 		if project := defaultProject(d.Scope); project != "" {
-			env[ProjectEnv] = project
+			env[ProjectEnv] = seataccess.BoxRef(project)
 		}
 	}
 	return seataccess.BoxSet{Env: env}

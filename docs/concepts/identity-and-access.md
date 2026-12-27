@@ -628,7 +628,7 @@ A suspension is ONE record on the identity log (`crewlet iam suspend`, or a `PAT
 | Signing in | refused from the apply on | the stage is read from the row, and only `active` may act |
 | Every session and machine token they hold | ended, and refused at the next request, `401 session_revoked` | the record moves their revocation epoch as a `crewlet iam revoke` does, so reactivating them revives none: they sign in again and mint new tokens; a browser told `401` has dropped its cookie |
 | An open dashboard tab | closed `4401` as the record applies, or `1013` on a node that cannot read the record yet, whose reconnect answers that person `503` until it can | each node's identity applier says whose credentials a committed batch moved (the person, their login, the session it ended) and the node decides again exactly the sockets opened with one; a node whose identity copy is [out of service](#a-node-whose-identity-copy-is-out-of-service-asks-another) checks every open tab again on a clock; a move that can name nobody (the company's session generation, a record the node retains instead of applying, its identity log passing the stall grace) closes every open tab `1013` without reading anything, and each reconnect's handshake decides |
-| Their seat's contact identities — the Slack member, the Jira account, the GitHub login | withdrawn within one apply on a data node, with a 30-second re-read behind it; within that 30-second re-read on a node holding no data | a data node's identity applier signals after the commit and the node rebuilds its party registry for the same company from a fresh directory read; a node without `data` has no applier, so it re-reads the directory through a data node every thirty seconds and rebuilds from that |
+| Their seat's contact identities — the Slack member, the Jira account, the GitHub login | withdrawn within one apply on a data node, with a 30-second re-read behind it; within that 30-second re-read on a node holding no data, or whose identity copy is [out of service](#a-node-whose-identity-copy-is-out-of-service-asks-another) | a data node's identity applier signals after the commit and the node rebuilds its party registry for the same company from a fresh directory read; a node without `data` has no applier, so it re-reads the directory through a data node every thirty seconds and rebuilds from that |
 | What agents are shown of them — a lead's roster, `lookup_colleague` | their accounts left out from the next turn once the node's registry has moved | every turn pins the registry's reading beside its org, so the prompt and the tools leave out the same people |
 | Their `inbox_changed` watch | gone with the socket | a watch needs a resolved caller |
 
@@ -1887,6 +1887,17 @@ to. The first verdict that finds the copy sound again ends it.
   and the log says so: who may answer is decided again on the answer. A node
   without `data` holds no copy and reads them from a data node, also from one
   whose rows are older when no other answers.
+- **Who a chat message comes from is read from a healthy node too** while this
+  node's copy is out: as it goes out, every thirty seconds, and as it comes back.
+  A copy that holds a record its version can't read counts as out here from the
+  start, this node's and any other's. With no node answering, the last reading
+  stands, and a node started meanwhile matches no message to a person until one
+  answers; one whose copy has stopped moving goes by its own rows for the minute
+  and a half it may take to find that out. This node's own rows are read again
+  once they stand as far as that reading. Where the company has no other data
+  node, not even one that is down, the copy is read all along, and the log says
+  so once as that begins (`party_directory_own_rows`) and once as it ends
+  (`party_directory_own_rows_ended`).
 
 - **Taking somebody's access away is written by another data node too**: signing
   out one person or everybody, suspending or removing a person, revoking a
@@ -1912,6 +1923,17 @@ to. The first verdict that finds the copy sound again ends it.
   signed in with before stays ended.
 - **A permission taken away through another node holds on this server's own rows
   too**, for sessions, tokens and what agents do for that person.
+- **A name, a login and a seat are changed the same way.** This node seals the name
+  and checks the seat against the org chart it runs; the other decides whether the
+  login or the seat is free. Once this node has confirmed a changed login or seat,
+  its own rows answer nothing about that person until they hold the change: with no
+  other node to ask, their requests are `503`.
+- **A password link for somebody is issued the same way.** This node makes the link
+  and shows it; the other gets only a hash of its secret, and decides on its own
+  rows whether you hold everything the person does.
+- **A service account and its tokens are made the same way.** This node makes the
+  token and shows it; the other gets a hash of its secret, and gives it no more than
+  the account holds there.
 - **You change your own account the same way**: your password, your authenticator
   app, your recovery codes, your own access tokens, and the link to your single
   sign-on account. This node checks what you typed and makes the codes and the
@@ -1923,13 +1945,14 @@ to. The first verdict that finds the copy sound again ends it.
   answer says the password was changed and to sign in with it.
 - **This node never makes such a change on its own copy.** With no other node to
   make it, it is `503` and nothing is changed; one whose answer was lost is
-  `503` with `outcome: unknown`, and is sent again under its operation's id.
-- **What still needs this node's own copy** is a person's name, login and seat, a
-  stage other than suspended and active, a password link for somebody, a service
-  account and its tokens, revoking an authenticator app or recovery codes, and any
-  change the Dashboard Assistant makes to people. An edit with one of them in it is
-  refused whole, before its first record. The answer says to sign in to another
-  server or to try again later.
+  `503` with `outcome: unknown`, and is sent again under its operation's id. A
+  password link or a token is made anew instead: the next link ends the first, and
+  the answer names the `credential` to revoke should the token be listed.
+- **What still needs this node's own copy** is a stage other than suspended and
+  active, revoking an authenticator app or recovery codes, and any change the
+  Dashboard Assistant makes to people. An edit with one of them in it is refused
+  whole, before its first record. The answer says to sign in to another server or
+  to try again later.
 
 Redeeming invitations and password links still needs this node's own copy.
 

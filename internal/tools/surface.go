@@ -509,7 +509,6 @@ func (s *Surface) execute(ctx context.Context, name string, args toolargs.Args,
 		span.SetAttributes(attribute.String("crewlet.tool_server", server))
 	}
 
-	_, fromMCP := e.FromMCP()
 	target := TargetOf(e.Tool, args.Map())
 	// THROUGH [Invoke], which holds a first-party call to the schema its
 	// tool advertises (ADR-0059): a value the tool would misread is refused
@@ -523,7 +522,7 @@ func (s *Surface) execute(ctx context.Context, name string, args toolargs.Args,
 	// own credential still acts as them.
 	res, refusedByContract, err := Invoke(turnctx.WithPrincipal(ctx, turn), Invocation{
 		Name: name, Tool: e.Tool, Args: args, AsSeat: true, Turn: turn,
-		ThirdParty: fromMCP, Where: s.Phase(), Counter: s.counter,
+		ThirdParty: e.thirdParty(), Where: s.Phase(), Counter: s.counter,
 	})
 	if err != nil {
 		tracing.Fail(span, err)

@@ -230,11 +230,14 @@ func (r callerRows) session(ctx context.Context, lineage, person string) (sessio
 		func(ctx context.Context, out bool) (session.Identity, error) {
 			over := r.over.before(r.own, out)
 			identity, err := r.own.Resolve(ctx, lineage, person)
-			identity.Unproven = out && err == nil
 			if err == nil {
-				over.session(lineage, person, &identity)
+				err = over.session(lineage, person, &identity)
 			}
-			return identity, err
+			if err != nil {
+				return session.Identity{}, err
+			}
+			identity.Unproven = out
+			return identity, nil
 		})
 }
 
@@ -297,9 +300,12 @@ func (r callerRows) machineToken(ctx context.Context, presented credential.Token
 				return credential.TokenRow{}, errAbsentWhileOut
 			}
 			if err == nil {
-				over.token(presented.ID, &row)
+				err = over.token(presented.ID, &row)
 			}
-			return row, err
+			if err != nil {
+				return credential.TokenRow{}, err
+			}
+			return row, nil
 		})
 }
 
@@ -342,7 +348,10 @@ func (r callerRows) PersonByLoginVouched(ctx context.Context, login string) (
 			defer cancel()
 			over := r.over.before(r.own, out)
 			row, vouch, err := r.own.PersonByLoginVouched(bounded, login)
-			return vouchedBinding{row: over.binding(row), vouch: vouch}, err
+			if err == nil {
+				row, err = over.binding(row)
+			}
+			return vouchedBinding{row: row, vouch: vouch}, err
 		})
 	return bound.row, bound.vouch, err
 }
@@ -379,7 +388,8 @@ func (r callerRows) serviceAccount(ctx context.Context, login string) (
 			case out && row.ID == "":
 				return vouchedAccount{}, errAbsentWhileOut
 			}
-			return vouchedAccount{account: iamdomain.ServiceAccountOf(over.binding(row)), vouch: vouch}, nil
+			row, err = over.binding(row)
+			return vouchedAccount{account: iamdomain.ServiceAccountOf(row), vouch: vouch}, err
 		})
 	return held.account, held.vouch, err
 }
@@ -427,7 +437,9 @@ func (r callerRows) requester(ctx context.Context, router *estate.Router, seat s
 			if err = vouchedFor(requester.Vouch, "seat "+seat); err != nil {
 				return heldSeat{}, err
 			}
-			over.requester(&requester)
+			if err = over.requester(&requester); err != nil {
+				return heldSeat{}, err
+			}
 			return heldSeat{requester: requester, held: true}, nil
 		})
 	return found.requester, found.held, err

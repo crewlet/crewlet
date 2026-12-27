@@ -914,7 +914,7 @@ func (s *Service) put(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, "read the fleet's revision", err)
 		return
 	}
-	cond, ok := s.checkPrecondition(w, r, cur.revision, found)
+	cond, ok := s.checkPrecondition(w, r, cur, found)
 	if !ok {
 		return
 	}
@@ -1002,7 +1002,7 @@ func (s *Service) patch(w http.ResponseWriter, r *http.Request) {
 			})
 		return
 	}
-	cond, ok := s.checkPrecondition(w, r, cur.revision, found)
+	cond, ok := s.checkPrecondition(w, r, cur, found)
 	if !ok {
 		return
 	}
@@ -1563,7 +1563,8 @@ type condition struct {
 // The answer is the condition the request stated ([condition]), which the
 // write carries on to its refusal; ok is false when the request has been
 // answered.
-func (s *Service) checkPrecondition(w http.ResponseWriter, r *http.Request, active store.Revision, found bool) (cond condition, ok bool) {
+func (s *Service) checkPrecondition(w http.ResponseWriter, r *http.Request, cur fleetRevision, found bool) (cond condition, ok bool) {
+	active := cur.revision
 	expected := strings.TrimSpace(r.Header.Get("If-Match"))
 	// IF-NONE-MATCH FIRST, because `*` on a write is the create-only
 	// precondition (RFC 9110 §13.1.2): "store this only if the company has
@@ -1604,6 +1605,14 @@ func (s *Service) checkPrecondition(w http.ResponseWriter, r *http.Request, acti
 		return cond, true
 	}
 
+	stands := false
+	if expected != "" && found {
+		var err error
+		if stands, err = s.stillStands(r.Context(), expected, cur); err != nil {
+			s.fail(w, r, "read the revision If-Match names", err)
+			return condition{}, false
+		}
+	}
 	switch {
 	case expected == "":
 		// NO PRECONDITION, and permitted: a first import has nothing to
@@ -1621,7 +1630,7 @@ func (s *Service) checkPrecondition(w http.ResponseWriter, r *http.Request, acti
 					"If-Match, or send If-None-Match: * to require that",
 			})
 		return condition{}, false
-	case !matchesTag(expected, etagOf(active)):
+	case !stands:
 		// THE CALLER'S OWN CONDITION FAILED, so 412 — as an If-Match
 		// against no company is above and If-None-Match against one is,
 		// and as a commit the tag lost to after this check is

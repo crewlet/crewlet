@@ -146,7 +146,10 @@ func (p *modulePass) run(
 		pass.Seal = seal
 	}
 	findings, err := c.Converge(ctx, pass)
-	return findings, reads, err
+	if err != nil {
+		return findings, reads, err
+	}
+	return append(findings, p.engine.unfiledTools(p.name, c.Module)...), reads, nil
 }
 
 // moduleReads is what a sync of the agents of c's shares with the rest of the

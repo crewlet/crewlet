@@ -242,9 +242,9 @@ type UsageReader interface {
 
 // IdentityReader is the identity directory's read side as a node asks it that
 // holds no data, or whose own identity copy is out of service: whose record a
-// login names, who holds the seats (every one for the party registry, ONE for a
-// turn composing the person it acts for), and the rows a presented machine
-// token or a session is checked against.
+// login names, who holds ONE seat (a turn composing the person it acts for; the
+// party registry reads them all, [PeopleReader]), and the rows a presented
+// machine token or a session is checked against.
 //
 // FACTS, NOT VERDICTS, as [iamdomain.Reader] answers them. What a stalled
 // applier or a retained record means, the chart a binding resolves against,
@@ -254,8 +254,6 @@ type UsageReader interface {
 type IdentityReader interface {
 	PersonByLoginVouched(ctx context.Context, login string) (iamdomain.Sighting,
 		iamdomain.Vouch, error)
-	SeatHolders(ctx context.Context) ([]iamdomain.SeatHolder, error)
-	SeatHoldersHeld(ctx context.Context) ([]iamdomain.SeatHolder, error)
 	Requester(ctx context.Context, seat string) (iamdomain.Requester, bool, error)
 	MachineToken(ctx context.Context, id string) (credential.TokenRow, error)
 	Resolve(ctx context.Context, lineage, person string) (session.Identity, error)

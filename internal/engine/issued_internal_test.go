@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -456,7 +456,7 @@ func TestAVendorsBoxFileIsWrittenAtLaunchAndKeptByThePoll(t *testing.T) {
 	t.Parallel()
 	e, c, fake := twoIssuers(t)
 	const path, setting = ".config/crewlet/fake-token", "FAKE_CLI_TOKEN_FILE"
-	file := &seataccess.BoxFile{Path: path, Ref: "${" + builderFake + "}", PathEnv: setting, Rewritten: true}
+	file := &seataccess.BoxFile{Path: path, Content: seataccess.BoxContent("${" + builderFake + "}"), PathEnv: setting, Rewritten: true}
 	e.boxSupply = func(_ *config.Company, handle string) []seataccess.BoxDefault {
 		if handle != "builder" {
 			return nil
@@ -479,7 +479,7 @@ func TestAVendorsBoxFileIsWrittenAtLaunchAndKeptByThePoll(t *testing.T) {
 			}
 		}
 	}
-	if run.homePaths[setting] != path || run.env[setting] != "" || run.defaults[setting] != "" {
+	if strings.Join(run.homePaths[setting], "~") != "~/"+path || run.env[setting] != "" || run.defaults[setting] != "" {
 		t.Errorf("the file's variable is %q kept, %q in the env, %q in the defaults: want only its "+
 			"path under the home, kept for the launch", run.homePaths[setting], run.env[setting], run.defaults[setting])
 	}
@@ -493,12 +493,12 @@ func TestAVendorsBoxFileIsWrittenAtLaunchAndKeptByThePoll(t *testing.T) {
 	if own.setup[0].Name != integrationFilesStep || !strings.HasPrefix(own.setup[0].Files[path], "fake_issued_") {
 		t.Errorf("setup = %+v, want the vendor's credential file over a person's at its path", own.setup)
 	}
-	if _, kept := own.setup[1].Files["~/"+path]; kept || own.homePaths[setting] != path {
+	if _, kept := own.setup[1].Files["~/"+path]; kept || strings.Join(own.homePaths[setting], "~") != "~/"+path {
 		t.Errorf("a person's file at a credential file's path was kept (%v), or its variable lost (%v)",
 			own.setup[1].Files, own.homePaths)
 	}
 	literal := *file
-	literal.Ref, literal.Rewritten = "[default]\nregion = fr-par\n", false
+	literal.Content, literal.Rewritten = seataccess.BoxContent("[default]\nregion = fr-par\n"), false
 	settingSupply := []seataccess.BoxDefault{{Kind: fakeCloud, File: &literal}}
 	setting2 := launchEnvironment(t.Context(), e, c, builder, nil, mine, settingSupply)
 	if setting2.setup[0].Name == integrationFilesStep || setting2.homePaths != nil {
@@ -542,11 +542,11 @@ func TestABoxFilesVariableNamesAFileTheBoxHolds(t *testing.T) {
 	const text = "[default]\nregion = fr-par\n"
 	e.boxSupply = func(*config.Company, string) []seataccess.BoxDefault {
 		return []seataccess.BoxDefault{
-			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: issued, Ref: "${" + builderFake + "}",
+			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: issued, Content: seataccess.BoxContent("${" + builderFake + "}"),
 				PathEnv: "CLI_TOKEN_FILE", Rewritten: true}},
-			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: unset, Ref: "${FAKECLOUD_NEVER_SET}",
+			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: unset, Content: seataccess.BoxContent("${FAKECLOUD_NEVER_SET}"),
 				PathEnv: "CLI_OTHER_FILE"}},
-			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: literal, Ref: text}},
+			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: literal, Content: seataccess.BoxContent(text)}},
 		}
 	}
 	builder := c.Org.AgentSeatByHandle("builder")
@@ -555,7 +555,7 @@ func TestABoxFilesVariableNamesAFileTheBoxHolds(t *testing.T) {
 	}
 
 	run := launch(nil)
-	if want := map[string]string{"CLI_TOKEN_FILE": issued}; !maps.Equal(run.homePaths, want) {
+	if want := map[string][]string{"CLI_TOKEN_FILE": {"", "/" + issued}}; !reflect.DeepEqual(run.homePaths, want) {
 		t.Errorf("the kept variables are %v, want %v: the written file's alone", run.homePaths, want)
 	}
 	if got := run.setup[0].Files[literal]; got != text {
@@ -582,7 +582,7 @@ func TestABoxFilesVariableNamesAFileTheBoxHolds(t *testing.T) {
 	delete(fake.ready, "builder")
 	fake.mu.Unlock()
 	waiting := launch(nil)
-	if waiting.homePaths["CLI_TOKEN_FILE"] != issued {
+	if strings.Join(waiting.homePaths["CLI_TOKEN_FILE"], "~") != "~/"+issued {
 		t.Errorf("a rewritten file waiting on its token kept %v, want its variable for the poll's write",
 			waiting.homePaths)
 	}

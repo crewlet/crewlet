@@ -1597,7 +1597,8 @@ func TestTheDocumentReadCarriesAnEntityTag(t *testing.T) {
 		t.Fatalf("PUT with the tag the read gave = %d, want 201: %s",
 			put.Code, put.Body.String())
 	}
-	// The tag moved with the document, so the stale one is now refused.
+	// Once the document changes the tag moves, and the stale one is refused.
+	patchOnly(t, s, `{"mission": "somebody else's"}`, summaryHeader)
 	stale := s.do(t, http.MethodPut, "/config", s.activeDocument(t),
 		map[string]string{"X-Summary": "stale write", "If-Match": tag})
 	if stale.Code != http.StatusPreconditionFailed {
@@ -1917,7 +1918,7 @@ func TestAReloadIsHeldToTheRevisionItWasDecidedOn(t *testing.T) {
 		t.Fatalf("import = %d: %s", read.Code, read.Body)
 	}
 	base, _ := decode(t, read)["revision_id"].(string)
-	meanwhile := s.do(t, http.MethodPost, "/config/reload", "",
+	meanwhile := s.do(t, http.MethodPatch, "/config", `{"mission": "Changed in between"}`,
 		map[string]string{"X-Summary": "a write in between"})
 	if meanwhile.Code != http.StatusCreated {
 		t.Fatalf("the write in between = %d: %s", meanwhile.Code, meanwhile.Body)

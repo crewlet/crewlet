@@ -10,6 +10,7 @@ import (
 
 	awsint "github.com/crewlet/crewlet/internal/aws"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -367,12 +368,12 @@ func launchNames(c *Company, seat *org.Role, settings *org.RoleSandbox, defaults
 		}
 	}
 	for _, d := range boxDefaults {
-		if _, set := merged[d.Env]; !set || d.Credential {
-			env.Missing(d.Value)
+		if _, set := merged[d.Env]; d.File == nil && (!set || d.Credential) {
+			d.Value.Fill(env.LookupOK)
 		}
 	}
 	for _, d := range suppliedFiles(setup, boxDefaults) {
-		secrets.ReadContent(d.File.Ref, env.LookupOK)
+		d.File.Content.Fill(env.LookupOK)
 	}
 	if settings == nil {
 		return names
@@ -477,6 +478,7 @@ func (e *Engine) launchGiven(ctx context.Context, c *Company, seat *org.Role, ag
 	own, run, given := assembled(ctx, values)
 	own.logGap(ctx, handle, "the run starts without them")
 	own.logFacts(ctx, handle)
+	own.logLeft(ctx, handle)
 	if len(run.withheld) > 0 {
 		log.WarnContext(ctx, "sandbox_credential_withheld", "seat", handle, "variables", run.withheld,
 			"detail", "the run's harness signs in by these names, so the agent's own integration "+
@@ -514,6 +516,7 @@ func (e *Engine) launchGiven(ctx context.Context, c *Company, seat *org.Role, ag
 		given.MCPServers, withheld = asked(ctx, values)
 		e.sayServersWithheld(ctx, seat, withheld)
 	}
+	given.OwnFolder = connection.BoxFolder
 	given.HomePaths, given.MCPTools = run.homePaths, boxServersListed(surface, given.MCPServers)
 	// AND WHAT THE RUN SIGNS IN AS, of the entry whose credentials these are.
 	given.SignInID, given.NoLogin, given.EntryVars = signIn, run.signIn.replacesLogin(), run.entryVars

@@ -41,6 +41,34 @@ var ArgKinds = []ArgKind{ArgText, ArgNumber, ArgToggle, ArgList}
 // Valid reports whether k is a kind this build knows.
 func (k ArgKind) Valid() bool { return slices.Contains(ArgKinds, k) }
 
+// The most characters a tool may have as an agent calls it ([ToolName]), and
+// that name and its connection's together: a harness lists the tool as
+// `mcp__<connection>__<connection>_<tool>`, or as the engine's own beside
+// `mcp__crewlet__`, and no model takes 64. The bounds are the harnesses' own
+// (package harnessprofile), and a test in internal/config holds them to those.
+const (
+	maxToolCalled = 49
+	maxToolListed = 56
+)
+
+// MaxConnectionName is the most characters the name of a connection may have
+// whose module has a tool of that name.
+func MaxConnectionName(tool string) int {
+	return min(maxToolCalled-len(ToolName("", tool)), (maxToolListed-len(ToolName("", tool)))/2)
+}
+
+// ToolName is what an agent calls a connection's tool.
+func ToolName(connection, tool string) string { return connection + "_" + tool }
+
+// Tool is the definition's tool of that name.
+func (d *Definition) Tool(name string) (*Tool, bool) {
+	i := slices.IndexFunc(d.Tools, func(t Tool) bool { return t.Name == name })
+	if i < 0 {
+		return nil, false
+	}
+	return &d.Tools[i], true
+}
+
 const (
 	maxTools     = 64
 	maxToolAbout = 800

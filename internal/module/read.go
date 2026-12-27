@@ -62,9 +62,10 @@ type reader struct {
 	fills    []fill
 	answers  []answered
 
-	// hosts and auths stand beside the definition's own, in its order.
+	// hosts, auths and tools stand beside the definition's own, in its order.
 	hosts []at
 	auths []at
+	tools []at
 
 	// accounts are the places that name an account, addressed those that
 	// name the agent a delivery's address is of, and proof the webhook's.

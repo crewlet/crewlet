@@ -65,28 +65,30 @@ const (
 	codexFurtherFailedEvent = "crewlet.further_turn_failed"
 )
 
-// codexNoteEvent and codexNoteFailedEvent are the same lines for a turn that
-// gives the main agent the engine's note, on the work it left running or a
-// person's answer ([codexRun]): one that fails leaves the run as it stood before, marked as a
-// note that did not reach the agent, not a delivery ([codexEvents.noteFailed]).
+// noteTurnEvent and noteTurnFailedEvent are the same lines, a held Hermes run's
+// too ([hermesHeldRun]), for a turn that gives the main agent the engine's note,
+// on the work it left running or a person's answer ([codexRun]): one that fails
+// leaves the run as it stood before, marked as a note that did not reach the
+// agent, not a delivery ([codexEvents.noteFailed]).
 const (
-	codexNoteEvent       = "crewlet.note_turn"
-	codexNoteFailedEvent = "crewlet.note_turn_failed"
+	noteTurnEvent       = "crewlet.note_turn"
+	noteTurnFailedEvent = "crewlet.note_turn_failed"
 )
 
-// codexHoldLostEvent is the line a run's script adds where codex-hold found the
-// app-server gone (its status [codexHoldLost]): the work the run held went
-// with it, and the run fails saying so ([codexEvents.holdLost]).
-const codexHoldLostEvent = "crewlet.hold_lost"
+// holdLostEvent is the line a run's script adds where codex-hold found the
+// app-server gone, or hermes-hold the gateway (their status [holdLostStatus]):
+// the work the run held went with it, and the run fails saying so
+// ([codexEvents.holdLost]).
+const holdLostEvent = "crewlet.hold_lost"
 
 // codexServerUnknownEvent is the line a held run's script adds where a turn
 // failed and codex-alive could not tell whether the app-server still serves: its
 // message is the helper's error, and the turn reads as failed on its own.
 const codexServerUnknownEvent = "crewlet.server_unknown"
 
-// codexHoldLost is codex-hold's status for a server gone (internal/notehelper's
-// exitLost).
-const codexHoldLost = 3
+// holdLostStatus is codex-hold's and hermes-hold's status for a server gone
+// (internal/notehelper's exitLost).
+const holdLostStatus = 3
 
 // codexSubagentsEvent is the type of the line a run's script adds to its
 // stream once its harness is over: codex-settle's count of the run's sub-agent
@@ -101,9 +103,9 @@ const codexSubagentsEvent = "crewlet.subagents"
 // turn, ft, only where it delivered one, sd), `exec --remote resume` on it
 // ([codexFollowUpHead], [codexFurtherEvent]). With hold, codex-hold asks first:
 // `end` leaves the loop (a server stopped takes the rest, measured), `say` is
-// the next turn's brief ([codexNoteEvent]), heard (sn) once it is over, a beat
-// (bp) meanwhile; [codexHoldLost], or a note's turn said over running work (tk)
-// failing with the server gone, fails the run ([codexHoldLostEvent]). The last
+// the next turn's brief ([noteTurnEvent]), heard (sn) once it is over, a beat
+// (bp) meanwhile; [holdLostStatus], or a note's turn said over running work (tk)
+// failing with the server gone, fails the run ([holdLostEvent]). The last
 // turn not failed gives the status, then [codexPasses] waits for its memory.
 func codexRun(paths Paths, limit int, hold bool, wait codexMemoryWait) string {
 	q := shellword.Quote
@@ -144,9 +146,9 @@ func codexRun(paths Paths, limit int, hold bool, wait codexMemoryWait) string {
 		line(`%s -said "$sn" -socket %s -thread-file %s -say %s%s > %s.next & cp=$!`,
 			codexAsks(paths), q(paths.CodexSocket()), q(paths.CodexThread()), q(paths.CodexNote()), capped, held)
 		line(`wait "$cp"; hc=$?; if [ "$hc" = %d ]; then printf '{"type":"%s"}\n'; break; fi`,
-			codexHoldLost, codexHoldLostEvent)
+			holdLostStatus, holdLostEvent)
 		line(`[ "$hc" = 0 ] && mv -f %[1]s.next %[1]s && read -r hw hn hk < %[1]s && [ "$hw" != end ] || break`, held)
-		line(`bf=%s; te=%s; tf=%s; tk=${hk:-0}; ts=$hn`, q(paths.CodexNote()), codexNoteEvent, codexNoteFailedEvent)
+		line(`bf=%s; te=%s; tf=%s; tk=${hk:-0}; ts=$hn`, q(paths.CodexNote()), noteTurnEvent, noteTurnFailedEvent)
 		line(`if [ "$hw" != say ]; then`)
 	}
 	line(`%s -rollout "$(sed -n 1p %[2]s)" -after "$(sed -n 2p %[2]s)" -undelivered %[3]s > %[4]s.next & cp=$!`,
@@ -188,7 +190,7 @@ func codexAsks(paths Paths) string {
 func codexTurnLost(paths Paths) string {
 	return fmt.Sprintf(`[ "$tk" = 0 ] || { ae=$(%s 2>&1 > /dev/null); case $? in 0) ;; %d) tf=%s ;; *) `+
 		`printf '{"type":"%s","message":"%%s"}\n' "$(printf '%%s' "$ae" | tr '\n' ' ' | tr -d '\000-\037' | sed 's/[\\"]/\\&/g')" ;; esac; }; `,
-		codexAlive(paths), codexHoldLost, codexHoldLostEvent, codexServerUnknownEvent)
+		codexAlive(paths), holdLostStatus, holdLostEvent, codexServerUnknownEvent)
 }
 
 // codexAlive is the note helper's codex-alive on the run's app-server

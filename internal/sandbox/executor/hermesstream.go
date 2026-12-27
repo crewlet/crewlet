@@ -27,6 +27,7 @@ type hermesEvent struct {
 	Error     string          `json:"error"`
 	Line      json.RawMessage `json:"line"`
 	Rounds    int             `json:"rounds"`
+	Said      int             `json:"said"`
 	Before    []int           `json:"before"`
 	After     []int           `json:"after"`
 }
@@ -88,6 +89,7 @@ type hermesEvents struct {
 	// limited is whether a sub-agent met its own step limit ([hermesEnded]).
 	limited bool
 	record  hermesRecord
+	hermesNoteTurns
 	// calledSince is whether the main agent called a tool with a delegation
 	// yet to be heard, and recorded whether the plugin recorded a response of it.
 	calledSince, recorded bool
@@ -201,11 +203,13 @@ func (d *hermesEvents) Line(line []byte) {
 	case "system":
 		// A RELAUNCH after a discard starts its own stream ([hermesDiscard]):
 		// the refused launch's ending is not the run's.
-		d.done, d.answer, d.failure, d.exitCode = false, "", "", 0
+		d.restore(hermesEnding{})
 	case "text":
+		d.noteHeard()
 		d.mainAnswered()
 		d.words.WriteString(ev.Text)
 	case "tool_use":
+		d.noteHeard()
 		// NO REPLY BY ITSELF: one beside a delegation, in the same response, runs
 		// once the delegation is over ([hermesEvents.replied]).
 		d.calledSince = d.calledSince || d.open.len() > 0
@@ -267,6 +271,8 @@ func (d *hermesEvents) Line(line []byte) {
 		if d.failure != "" {
 			d.transcript.add(activityline.Words(activityline.TagError, d.failure))
 		}
+	case noteTurnEvent, noteTurnFailedEvent, holdLostEvent, hermesOwnTurnEvent, hermesOwnAnswerEvent:
+		d.heldLine(ev)
 	case hermesRequestEvent:
 		var r hermesRequest
 		if json.Unmarshal(ev.Line, &r) != nil {
@@ -523,18 +529,23 @@ func (d *hermesEvents) Result() sandbox.Result {
 		return sandbox.Result{Error: "the harness produced no output"}
 	}
 	d.sayWords()
-	res := sandbox.Result{Text: d.answer, DeliveredRefs: deliveredRefs(d.answer), Turns: d.record.requests}
+	res := sandbox.Result{Text: d.answer, DeliveredRefs: deliveredRefs(d.answer), Turns: d.record.requests, HoldSaid: d.holdSaid}
+	if d.noteFailed {
+		res.Text = withNote(res.Text, noteTurnFailedWords)
+	}
 	if d.answerDropped > 0 {
 		res.Text = withNote(res.Text, fmt.Sprintf("(%s more of the answer not kept: past the %s a run's "+
 			"answer is read to)", humanSize(int64(d.answerDropped)), humanSize(int64(d.bound()))))
 	}
-	res.Success = d.done && d.exitCode == 0 && d.failure == "" && d.answer != "" && !d.roundCapped()
+	res.Success = d.done && d.exitCode == 0 && d.failure == "" && d.answer != "" && !d.roundCapped() && !d.holdLost
 	d.transcript.hand(&res)
 	if !res.Success {
 		switch {
 		case d.roundCapped():
 			res.Error, res.StoppedAtCap = fmt.Sprintf("the run reached its round cap of %d tool rounds before "+
 				"it finished", d.capped), true
+		case d.holdLost:
+			res.Error = hermesHoldLostWords
 		case !d.done:
 			res.Error = "the harness ended before it gave a result"
 		default:

@@ -62,7 +62,8 @@ type notifications struct {
 	rebuilding sync.Mutex
 
 	// directory is the identity directory the registry reads: on a data node
-	// this node's own rows ([Engine.startCore]); on a node without `data` a data
+	// this node's own rows, or another's while its copy is out of service
+	// ([seatDirectory]); on a node without `data` a data
 	// node's rows through the estate router ([routedIdentity],
 	// [Engine.startRoutedDirectory]), with the chart and this node's Tier A
 	// tokens applied on the asking side; nil only under `crewlet validate` and
@@ -72,8 +73,8 @@ type notifications struct {
 	// directoryAt is the identity applier's committed position and readAt its
 	// value at the last reading, so the periodic net can tell "nothing applied
 	// since" from "rows moved with no committed hook" (an adoption). NIL ON A
-	// NODE WITHOUT `data`, which runs no applier, so the net reads every tick
-	// there. directoryFailed makes the net retry a failed reading whatever the
+	// NODE WITHOUT `data`, which runs no applier, and ZERO WHILE ANOTHER NODE'S
+	// ROWS ARE READ ([PeopleRows.ownAt]), so the net reads every tick there. directoryFailed makes the net retry a failed reading whatever the
 	// position. All three are guarded by [notifications.rebuilding].
 	directoryAt     func() statelog.Position
 	readAt          statelog.Position

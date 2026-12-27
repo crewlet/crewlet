@@ -58,11 +58,15 @@ type PeopleChange struct {
 	OpID   string
 }
 
-// GrantsChange is a change to what one person may do, applied to what the rows it
-// is decided on say they hold.
+// GrantsChange is a change to what one person may do and is called, applied to what the
+// rows it is decided on say they hold.
 type GrantsChange struct {
 	Person string
 	Grants iamdomain.GrantsEdit
+
+	// NameSealed is a new name for them, sealed on the asking node, empty for none. A
+	// build that doesn't know it takes an edit without one, and refuses one with it whole.
+	NameSealed string
 
 	Reason string
 	OpID   string
@@ -81,9 +85,12 @@ type PeopleChanger interface {
 
 	Reactivate(ctx context.Context, by ChangeAuthor, c PeopleChange) (iamdomain.Ended, error)
 	SetGrants(ctx context.Context, by ChangeAuthor, c GrantsChange) (iamdomain.Ended, error)
+	SetIdentity(ctx context.Context, by ChangeAuthor, c iamdomain.IdentityEdit) (iamdomain.Ended, error)
 	ResetSecondFactor(ctx context.Context, by ChangeAuthor, c PeopleChange) (iamdomain.Ended, error)
+	IssuePasswordLink(ctx context.Context, by ChangeAuthor, c iamdomain.PasswordLinkIssue) (iamdomain.Ended, error)
 	Invite(ctx context.Context, by ChangeAuthor, c iamdomain.SealedInvitation) (iamdomain.InvitedSealed, error)
-	CreatePerson(ctx context.Context, by ChangeAuthor, c iamdomain.SealedCreation) (iamdomain.CreatedSealed, error)
+	Create(ctx context.Context, by ChangeAuthor, c iamdomain.SealedCreation) (iamdomain.CreatedSealed, error)
+	MintToken(ctx context.Context, by ChangeAuthor, c iamdomain.TokenMint) (iamdomain.TokenMinted, error)
 
 	OwnChanger
 }
@@ -133,9 +140,12 @@ var (
 	opPeopleCancelInvite = defineChange("identity.cancel_invitation", PeopleChanger.CancelInvitation)
 	opPeopleReactivate   = defineChange("identity.reactivate", PeopleChanger.Reactivate)
 	opPeopleSetGrants    = defineChange("identity.set_grants", PeopleChanger.SetGrants)
+	opPeopleSetIdentity  = defineChange("identity.set_identity", PeopleChanger.SetIdentity)
 	opPeopleResetFactor  = defineChange("identity.reset_second_factor", PeopleChanger.ResetSecondFactor)
+	opPeoplePasswordLink = defineChange("identity.issue_password_link", PeopleChanger.IssuePasswordLink)
 	opPeopleInvite       = defineChange("identity.invite", PeopleChanger.Invite)
-	opPeopleCreate       = defineChange("identity.create_person", PeopleChanger.CreatePerson)
+	opPeopleCreate       = defineChange("identity.create", PeopleChanger.Create)
+	opPeopleMintToken    = defineChange("identity.mint_token", PeopleChanger.MintToken)
 )
 
 // refusedOnRows is a change one node's rows refuse and another's may not
@@ -229,9 +239,21 @@ func (x Changes) Reactivate(ctx context.Context, c PeopleChange) (iamdomain.Ende
 	return askChange(ctx, x, opPeopleReactivate, c, endAt)
 }
 
-// SetGrants changes what one person may do.
+// SetGrants changes what one person may do, their name, or both.
 func (x Changes) SetGrants(ctx context.Context, c GrantsChange) (iamdomain.Ended, error) {
 	return askChange(ctx, x, opPeopleSetGrants, c, endAt)
+}
+
+// SetIdentity changes somebody's login, seat or both, the seat by the handle the
+// organisation running here has for it ([iamdomain.Writer.PlaceIdentity]).
+func (x Changes) SetIdentity(ctx context.Context, c iamdomain.IdentityEdit) (iamdomain.Ended, error) {
+	return askChange(ctx, x, opPeopleSetIdentity, c, endAt)
+}
+
+// IssuePasswordLink gives somebody a one-time password link, whose secret stays on the
+// asking node.
+func (x Changes) IssuePasswordLink(ctx context.Context, c iamdomain.PasswordLinkIssue) (iamdomain.Ended, error) {
+	return askChange(ctx, x, opPeoplePasswordLink, c, endAt)
 }
 
 // ResetSecondFactor clears Target's authenticators and recovery codes, and ends
@@ -246,8 +268,14 @@ func (x Changes) Invite(ctx context.Context, c iamdomain.SealedInvitation) (iamd
 		func(i iamdomain.InvitedSealed) statelog.Position { return i.Position })
 }
 
-// CreatePerson adds a person this node sealed.
-func (x Changes) CreatePerson(ctx context.Context, c iamdomain.SealedCreation) (iamdomain.CreatedSealed, error) {
+// Create adds a person or a service account this node sealed.
+func (x Changes) Create(ctx context.Context, c iamdomain.SealedCreation) (iamdomain.CreatedSealed, error) {
 	return askChange(ctx, x, opPeopleCreate, c,
 		func(i iamdomain.CreatedSealed) statelog.Position { return i.Position })
+}
+
+// MintToken adds a machine token of its author's, or of a service account's.
+func (x Changes) MintToken(ctx context.Context, c iamdomain.TokenMint) (iamdomain.TokenMinted, error) {
+	return askChange(ctx, x, opPeopleMintToken, c,
+		func(m iamdomain.TokenMinted) statelog.Position { return m.Result.Position })
 }

@@ -517,7 +517,7 @@ func TestAnOnExpoAgentsBoxHoldsItsLiveTokenWithNoLine(t *testing.T) {
 	}
 	defaults := seataccess.BoxDefaults(w.company, "qa")
 	if len(defaults) != 1 || !defaults[0].Credential || defaults[0].Env != "EXPO_TOKEN" ||
-		defaults[0].Value != "${"+sealedQA+"}" {
+		defaults[0].Value.String() != "${"+sealedQA+"}" {
 		t.Fatalf("defaults = %+v, want the live token as EXPO_TOKEN alone", defaults)
 	}
 	off := false

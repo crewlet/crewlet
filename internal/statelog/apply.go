@@ -2460,7 +2460,7 @@ func (r *Runner) reprocess(ctx context.Context, w *store.Writer) error {
 	if applied == 0 && gated == 0 && kept == 0 {
 		return nil
 	}
-	if err := r.refreshDeferred(ctx); err != nil {
+	if err := r.RefreshDeferred(ctx); err != nil {
 		return err
 	}
 	r.logger.InfoContext(ctx, "statelog_retained_reprocessed",
@@ -2915,7 +2915,7 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 	if tally.retained > 0 {
 		// Readiness and coverage turn on what this node cannot read, so refresh
 		// it now rather than at the next boot.
-		if err := r.refreshDeferred(ctx); err != nil {
+		if err := r.RefreshDeferred(ctx); err != nil {
 			return nil, err
 		}
 	}
@@ -3198,8 +3198,10 @@ func (r *Runner) ack(ctx context.Context, consumed []Record) {
 	}
 }
 
-// refreshDeferred re-reads the earliest record this node cannot decode.
-func (r *Runner) refreshDeferred(ctx context.Context) error {
+// RefreshDeferred re-reads the earliest record this node cannot decode. The
+// engine asks it of a runner it has just built: a health read before the loop
+// has loaded the row says what these rows lack, too.
+func (r *Runner) RefreshDeferred(ctx context.Context) error {
 	return r.db.Read(ctx, func(tx *sql.Tx) error {
 		d, ok, err := r.tables.oldestDeferred(ctx, tx)
 		if err != nil {

@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/org"
 )
 
@@ -1120,6 +1122,13 @@ func TestTheOrgServicesAreTheBackendsClosedSets(t *testing.T) {
 	}
 }
 
+// deskModule is a module with one tool, whichever is asked for.
+type deskModule struct{}
+
+func (deskModule) Definition(_ context.Context, _ string, m config.Module) (*module.Definition, error) {
+	return &module.Definition{Version: m.Version, Tools: []module.Tool{{Name: "find"}}}, nil
+}
+
 // WHAT A SEAT RUNS ON AND WHAT IT CAN REACH ARE PUBLISHED AS THE ENGINE
 // RESOLVES THEM — to an admin, and to nobody else.
 //
@@ -1163,6 +1172,17 @@ func TestTheOrgProjectionPublishesWhatASeatRunsOn(t *testing.T) {
 			Roles:  []config.Role{{Name: "SRE"}},
 		}},
 	}
+	// A connected module's tools are the agents' that are on, but for one a
+	// limit turns them off for.
+	on := true
+	company.Modules = map[string]config.Module{"desk": {Version: "1.0.0", Digest: "sha256:" + strings.Repeat("a", 64)}}
+	company.Integrations.Connections = map[string]config.Connection{"desk": {}, "desk_eu": {Module: "desk"}}
+	company.Roles[0].Integrations.Connections = map[string]config.RoleConnection{
+		"desk": {Enabled: &on}, "desk_eu": {Enabled: &on}}
+	company.Roles[0].MCPLimits = org.MCPLimits{"desk_eu": {Enabled: org.Off()}}
+	if err := company.AttachModules(t.Context(), deskModule{}); err != nil {
+		t.Fatal(err)
+	}
 	a := newApp(t, api.Options{
 		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, company)},
 	})
@@ -1198,7 +1218,7 @@ func TestTheOrgProjectionPublishesWhatASeatRunsOn(t *testing.T) {
 			},
 			// jira's grant names it; github's names a unit it does not
 			// sit in. Declaration order, builtins first.
-			tools: []string{"builtin", "mcp:search", "mcp:jira"},
+			tools: []string{"builtin", "mcp:search", "mcp:jira", "mcp:desk"},
 		},
 		{
 			seat: "SRE",

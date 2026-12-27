@@ -17,7 +17,7 @@ const tokenPath, ownPath = ".config/crewlet/token", ".config/crewlet/own"
 func homePathsReq(turnID string) LaunchRequest {
 	req := launchReq(turnID)
 	req.Given = gives(Given{Env: map[string]string{"CLI_OWN_FILE": "/srv/own", WorkspaceVar: "/srv/elsewhere"},
-		HomePaths: map[string]string{"CLI_TOKEN_FILE": tokenPath, "CLI_OWN_FILE": ownPath}})
+		HomePaths: map[string][]string{"CLI_TOKEN_FILE": {"", "/" + tokenPath}, "CLI_OWN_FILE": {"", "/" + ownPath}}})
 	return req
 }
 
