@@ -174,3 +174,25 @@ func TestATestSaysWhatTheVendorDid(t *testing.T) {
 		})
 	}
 }
+
+// A FORM THAT STILL LACKS A PART IS NOT ASKED ABOUT: nothing of it signs in yet, and a vendor
+// would refuse what is right so far.
+func TestAFormThatLacksAPartIsNotAskedAbout(t *testing.T) {
+	t.Parallel()
+	asked := 0
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked++
+		fmt.Fprint(w, `{"id": "U1"}`)
+	}))
+	defer vendor.Close()
+	of := connected(t, desk(t, "label: Backup token, optional: true}", "label: Backup token}"),
+		"integrations: {desk: {settings: {url: \""+vendor.URL+"\", key: k}}}\nroles: [{name: Ada}]\n")
+	typed := map[string]string{"token": "pat-1"}
+	for _, want := range []string{"", "token"} {
+		field, verdict, err := of.Vet(t.Context(), "ada", typed, func(name string) string { return typed[name] }, variables{}.read, nil)
+		if err != nil || field != want || (asked == 1) != (want != "") || (verdict.Outcome == setup.VerifyWorks) != (want != "") {
+			t.Errorf("with %d of its 2 parts it is about %q after %d requests: %s, %v", len(typed), field, asked, shown(verdict), err)
+		}
+		typed["backup"] = "pat-2"
+	}
+}
