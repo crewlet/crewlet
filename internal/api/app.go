@@ -992,6 +992,12 @@ func New(opts Options) (*App, error) {
 	sources.IssueReports = opts.Runtime.IssueReports()
 	// And whether the company has email, as this node judges it.
 	sources.Email = opts.Runtime.Email()
+	// And what its agents got and sent, for the people who may read it. An
+	// untyped nil where the node has no book, whose questions are then absent.
+	emails := opts.Runtime.EmailBook()
+	if emails != nil {
+		sources.EmailBook = emails
+	}
 	// And a running executor's live output, which only the engine reads,
 	// from the node hosting the run's box.
 	sources.ExecutorTail = opts.Runtime.ExecutorTails()
@@ -1071,8 +1077,12 @@ func New(opts Options) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	// THE STOP OF AGENTS' EMAIL, beside the switch the configuration holds.
+	// THE STOP OF AGENTS' EMAIL, beside the switch the configuration holds,
+	// and what an administrator erases of it. The original of an email is
+	// handed out on the very decision, and refused in the very words, of the
+	// question about that email.
 	emailSurface, err := emailapi.New(emailapi.Options{Store: opts.Runtime.EmailStops(), Audit: opts.Audit,
+		Book: emails, State: sources.Email, Readable: sources.ReadableEmail, Failed: writeQueryError,
 		Clock: opts.FleetTime, Now: now})
 	if err != nil {
 		return nil, err

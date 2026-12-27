@@ -779,6 +779,56 @@ func TestAChatDestructionSaysWhatGoesAndFromWhichRoom(t *testing.T) {
 	}
 }
 
+// AN ERASE OF AGENTS' EMAIL SAYS WHAT GOES AND HOW MUCH OF IT: by an address, by a date, what waits
+// to go out or everything, with the number that its route answered when it was asked to check.
+// The address itself is in the rows alone. What the route refuses is no card at all, such as an
+// erase that doesn't repeat how many emails go.
+//
+// Mutation: title one by its path, or put the address into the title.
+func TestAnEraseOfEmailSaysWhatGoes(t *testing.T) {
+	t.Parallel()
+	table, err := catalog.NewRouteTable([]catalog.Route{
+		{Pattern: "GET /email/status", Action: authz.ActionFleetRead},
+		{Pattern: "POST /email/erase", Action: authz.ActionEmailErase, Effect: authz.EffectDestroys, DryRun: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := catalog.GenericTools(table, admin, nil)[2]
+	check := func(_ context.Context, r exec.Request) (exec.Response, error) {
+		if r.Query.Get("dry_run") != "true" || r.Query.Get("confirm") != "14" {
+			return exec.Response{Status: http.StatusUnprocessableEntity,
+				Body: []byte(`{"error":"invalid","detail":"14 emails would go: repeat the number"}`)}, nil
+		}
+		return exec.Response{Status: http.StatusOK, Body: []byte(`{"emails":14,"more":false,"agents":["maya"]}`)}, nil
+	}
+	preview := func(body map[string]any, confirm string) (proposal.Preview, error) {
+		return change.Preview(t.Context(), check, wednesday, map[string]any{"route": "POST /email/erase",
+			"query": map[string]any{"confirm": confirm}, "body": body})
+	}
+	for _, c := range []struct {
+		body map[string]any
+		what string
+	}{
+		{map[string]any{"address": "tom@customer.example"}, "every email to and from one address"},
+		{map[string]any{"older_than": "2031-01-01T00:00:00Z"}, "every email from before 1 January 2031"},
+		{map[string]any{"waiting": true}, "the emails that wait to go out"},
+		{map[string]any{"all": true}, "every email of the company's agents"},
+	} {
+		p, err := preview(c.body, "14")
+		if err != nil || p.Title != "Erase "+c.what || p.ApproveLabel != "Approve and erase" || p.Risk != wire.RiskDestructive ||
+			p.Summary.Text() != "This erases "+c.what+", 14 by now, for good." || !p.StepUp {
+			t.Errorf("an erase of %v reads %q / %q at risk %q: %q (%v)", c.body, p.Title, p.ApproveLabel, p.Risk, p.Summary.Text(), err)
+		}
+		if at, is := c.body["address"]; is && rows(p)["address"].To.Text() != at {
+			t.Errorf("the card doesn't say whose emails go: %+v", rows(p))
+		}
+	}
+	var refused *catalog.PreviewRefusal
+	if _, err := preview(map[string]any{"all": true}, "13"); !errors.As(err, &refused) || !strings.Contains(refused.Refusal.Hint, "14 emails would go") {
+		t.Errorf("an erase with another number is previewed: %v", err)
+	}
+}
+
 // proposalOf is the proposal row a preview would be recorded as, for RequestOf.
 func proposalOf(p proposal.Preview) assistantdomain.Proposal {
 	return assistantdomain.Proposal{Method: p.Request.Method, Path: p.Request.Path,

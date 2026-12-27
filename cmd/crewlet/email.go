@@ -20,8 +20,8 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// `crewlet email`: whether the company's agents have email, and the stop beside the switch
-// in its settings.
+// `crewlet email`: whether the company's agents have email, the stop beside the switch in its
+// settings, and what they got and sent (emails.go).
 //
 // It goes through a running node: the stop is a record in the coordination store, which on
 // the default topology is inside the engine's own process, and how email stands is what the
@@ -34,13 +34,28 @@ Usage:
   crewlet email status     Whether there is any, why not, and how each server stands
   crewlet email stop       Stop it on every server at once, whatever the settings say
   crewlet email resume     Lift the stop, which turns nothing on
+  crewlet email list       What your agents got and sent, the newest first
+  crewlet email show ID    One email as plain text, or its original in a file
+  crewlet email erase      Erase emails for good, once you were told which
 
 Flags:
-  -config PATH   Tier A config of the node to ask (default ./crewlet.yaml)
-  -api URL       The node's API, where this machine holds no config of it
-  -json          status: print the node's answer as JSON, for a script
-  -reason TEXT   stop: why, for whoever wants to lift it; asked for where it is left out
-  -yes           resume: lift the stop without asking
+  -config PATH         Tier A config of the node to ask (default ./crewlet.yaml)
+  -api URL             The node's API, where this machine holds no config of it
+  -json                status, list, show: print the node's answer as JSON, for a script
+  -reason TEXT         stop: why, for whoever wants to lift it; asked for where it is left out
+  -yes                 resume, erase: go ahead without asking
+  -agent HANDLE        list: the agent whose email it is; an administrator can leave it out
+  -address ADDRESS     list, erase: every email to and from an address
+  -older-than DAY      list, erase: every email from before a day (2026-01-31) or a time
+  -state STATE,...     list: only emails in these states, such as refused,held
+  -ref REF             list: the refused email whose refusal ended in these signs
+  -thread ID           list: the emails of one conversation
+  -largest             list: the ones that take the most space first
+  -limit N             list: how many at most, up to 500 (default 50)
+  -before PLACE        list: go on where a list ended
+  -original FILE       show: write the email as it came to this new file
+  -waiting             erase: what waits to go out, while email is off
+  -all                 erase: every email, while email is off
 
 The switch is email.enabled in the company's settings. The node's token comes from
 ` + apiTokenEnv + `.
@@ -55,6 +70,12 @@ func runEmail(environ config.Source, args []string, stdin io.Reader, stdout, std
 		return emailStop(environ, rest, stdin, stdout, stderr)
 	case "resume":
 		return emailResume(environ, rest, stdin, stdout, stderr)
+	case "list":
+		return emailList(environ, rest, stdout, stderr)
+	case "show":
+		return emailShow(environ, rest, stdout, stderr)
+	case "erase":
+		return emailErase(environ, rest, stdin, stdout, stderr)
 	case "", "help":
 		fmt.Fprint(stderr, emailUsage)
 		return flag.ErrHelp

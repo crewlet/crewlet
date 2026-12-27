@@ -342,6 +342,11 @@ type NodeRuntime interface {
 	// Email is how agents' email stands, as this node has it, for `email_status`.
 	Email() queries.EmailReader
 
+	// EmailBook is the book of all the company's emails, which people read
+	// (`email_messages`, `email_message`) and an administrator erases from
+	// (`/email/erase`); nil on a node that has none.
+	EmailBook() emailapi.Book
+
 	// ExecutorTails reads a running executor's live output from the node
 	// hosting its box (`executor_tail`), nil where the engine built no
 	// reader. READ HERE, not handed over by each composition root: every

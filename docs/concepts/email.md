@@ -143,6 +143,44 @@ Every email is a row on every data node, written through [a log of its own](arch
 
 The log is there with email off too, and holds next to nothing then. It takes at least 64 MiB of [the room the stream's volume needs](../guides/deployment.md#the-room-the-streams-volume-needs).
 
+## Who can read it
+
+An agent's email is read by the people who read [what it did](identity-and-access.md): whoever leads it, and administrators. [`crewlet email list`](../reference/cli.md#crewlet-email) and [`GET /email/messages`](../reference/api-endpoints.md#agents-email) show what an agent got and sent, and every agent's together to an administrator:
+
+- whom Crewlet took the other side for, one of your people, a system or an outsider, and what proves it;
+- how far each email got, and why. Of a refused one that is the rule that refused it, or the word of the checks, and there is nothing else of it: its text is never kept.
+
+Whoever was refused by the checks has a few signs from their own mail program, such as `Ref 7K2F-9XQ1`. By those you find the email (`-ref`), who wrote it and what the checks said. To look for an address you don't put it in a URL, which every proxy on the way writes down: the command and the API send it in a body.
+
+One email is shown as plain text, in the very words that the agent got or wrote. The email as it came is a download, for people only: it is a stranger's file, so Crewlet never shows it as a page, and you open it only with a program that such a file can't harm.
+
+**No agent reads email this way, and [Ask Crewlet](assistant.md) reads none at all.** An email can carry a link that signs somebody in, and what the checks refused or held must reach no AI. An agent has its own way to the emails that the checks let through.
+
+## Erasing
+
+An administrator erases emails for good with [`crewlet email erase`](../reference/cli.md#crewlet-email) or [`POST /email/erase`](../reference/api-endpoints.md#agents-email), with a recent proof, as with messages of the [chat](chatlet.md):
+
+| What | When |
+|---|---|
+| every email to and from one address | at any time |
+| every email older than a date, which lies at least a day back | at any time |
+| what waits to go out | while email is off |
+| everything | while email is off |
+
+Somebody may still wait for an answer to an email that is younger than a day, so those go only with their address, or with everything. Off means switched off, [stopped](#stopping-it-at-once) or on hold, and a server that can't tell yet erases neither of the two.
+
+You are told first how many emails that is, whose, and from when to when, and nothing goes until you agree. An email goes whatever state it is in: one that is just being delivered ends there, although it may have arrived already.
+
+**What an erase doesn't reach:**
+
+- backups made before it, until each is deleted;
+- the records of the runs that read or wrote an email, which go at [their own time](../guides/retention.md);
+- what an agent took from an email into its memory, a page, a task, a chat or a file. You delete it there;
+- the sealed file and the sealed records of an email: the file leaves the store within a day or two, the records leave the email log after a week at the earliest;
+- that an address wants no email, or doesn't exist. Crewlet keeps that as a hash which nobody can read back, so that no agent writes there again. What was used up of a budget stays used up too.
+
+`tom+news@customer.example` is another address than `tom@customer.example`, so a person who used both has two to erase.
+
 ## Turning it on
 
 Only an [administrator](identity-and-access.md#what-admin-runs) changes these settings, a role's `email_budget` included, and no agent can. (An agent that [its lead](identity-and-access.md#a-lead-edits-their-own-team) removes and adds again is a new one, held to `seat_budget`.) [Ask Crewlet](assistant.md) can prepare the change for an administrator to approve.

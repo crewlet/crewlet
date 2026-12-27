@@ -10,6 +10,8 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/plainjson"
+	"github.com/crewlet/crewlet/internal/tools/toolargs"
 )
 
 // The named read routes — the public REST API.
@@ -35,6 +37,10 @@ var namedRoutes = []struct {
 
 	// path maps a route wildcard to the parameter it supplies.
 	path map[string]string
+
+	// body is a route whose parameters come as one JSON object in its body, for a question that
+	// takes something no URL may hold. It is a POST that changes nothing.
+	body bool
 }{
 	// What a seat's HARNESS keeps between turns: the files and their
 	// entries, then one file's text by `?path=`, since a path holds slashes
@@ -107,6 +113,12 @@ var namedRoutes = []struct {
 	// stands. The switch is `email.enabled` under /config, and the stop is
 	// `/email/stop` (internal/api/emailapi).
 	{method: "GET", pattern: "/email/status", what: "email_status"},
+	// WHAT AN AGENT GOT AND SENT BY EMAIL, and one email as plain text. A list of one address's
+	// is asked in a body, as every list can be: an address stands in no URL. The original and
+	// the erase are internal/api/emailapi's own routes.
+	{method: "GET", pattern: "/email/messages", what: "email_messages"},
+	{method: "POST", pattern: "/email/messages/search", what: "email_messages", body: true},
+	{method: "GET", pattern: "/email/messages/{id}", what: "email_message", path: map[string]string{"id": "id"}},
 	// WHAT THE NODES LOGGED AT ERROR in the last hour, by name.
 	{method: "GET", pattern: "/diagnostics/errors", what: "engine_errors"},
 	// WHAT CHANGED in a window: the configuration, what each node runs on, its starts.
@@ -416,7 +428,7 @@ var namedRoutes = []struct {
 // mountReads registers the named read routes.
 func (a *App) mountReads(mux httpjson.Router) {
 	for _, route := range namedRoutes {
-		mux.Handle(route.method+" "+route.pattern, a.serveNamed(route.what, route.path))
+		mux.Handle(route.method+" "+route.pattern, a.serveNamed(route.what, route.path, route.body))
 	}
 	// The four served from the stream service rather than the registry.
 	// They are the CONFIG-DERIVED surfaces plus the whole bundle, and the
@@ -460,10 +472,29 @@ func (a *App) overviewRoutes() []overviewRoute {
 	}
 }
 
-// serveNamed answers one registry question from a named route.
-func (a *App) serveNamed(what string, path map[string]string) http.HandlerFunc {
+// maxQuestionBody bounds a question's parameters in a body: a handful of short words and an
+// address, every sign of them escaped.
+const maxQuestionBody = 8 << 10
+
+// serveNamed answers one registry question from a named route, its parameters off the URL or,
+// with body, off the request's body alone.
+func (a *App) serveNamed(what string, path map[string]string, body bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		params := queries.FromQuery(r.URL.Query())
+		if body {
+			raw, err := httpjson.ReadBody(w, r, maxQuestionBody)
+			if err != nil {
+				httpjson.Refuse(w, err)
+				return
+			}
+			args, err := toolargs.Decode(raw)
+			if err != nil {
+				httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidBody, map[string]string{
+					"detail": plainjson.Unreadable("the body", err) + ". Send the question's parameters as one JSON object"})
+				return
+			}
+			params = queries.FromMap(args)
+		}
 		for wildcard, param := range path {
 			if value := r.PathValue(wildcard); value != "" {
 				params = params.With(param, value)

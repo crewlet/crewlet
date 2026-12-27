@@ -162,8 +162,8 @@ func TestAnErasedAddressIsNowhere(t *testing.T) {
 	if ids := left(t, shelf); !slices.Equal(ids, []uuid.UUID{other.ID}) {
 		t.Errorf("%d emails are left, want Tim's alone", len(ids))
 	}
-	// Six calls were an erase, and a look is none.
-	acts := audit.last(t, 6)
+	// Five calls were to erase, and a look is no act.
+	acts := audit.last(t, 5)
 	if acts.Tool != emailapi.AuditEraseAddress || acts.Outcome != types.AuditApplied || acts.Count != 4 || acts.OperatorID != "jane.founder" {
 		t.Errorf("the erase was audited as %+v", acts)
 	}
@@ -351,7 +351,7 @@ func TestAnEraseThatBreaksOffSaysWhatWent(t *testing.T) {
 	}{
 		"half-way":                   {broken{gone: 200, del: errAway}, "200 emails went", types.AuditUnknown},
 		"at the start":               {broken{del: errAway}, "nothing was", types.AuditFailed},
-		"with nobody able to say":    {broken{del: emaildomain.ErrUnsure}, "nobody can say", types.AuditUnknown},
+		"with nobody able to say":    {broken{del: emaildomain.ErrUnsure}, "can say whether", types.AuditUnknown},
 		"before it was even counted": {broken{list: errAway}, "nothing was", types.AuditFailed},
 	} {
 		shelf, audit := booktest.NewShelf(t), &audits{}

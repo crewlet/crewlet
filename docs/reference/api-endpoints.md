@@ -311,6 +311,11 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `GET` | `/email/status` | Whether the company's [agents have email](../concepts/email.md), every reason why not, the stop where somebody set one, and how each server stands. **Takes `admin`** (see [Agents' email](#agents-email)) |
 | `PUT` | `/email/stop` | Stop agents' email on every server at once, whatever the settings say: `{"reason": "..."}`. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are) |
 | `DELETE` | `/email/stop` | Lift that stop, at the version `If-Match` carries, which turns nothing on. **Takes `admin`** and a recent proof |
+| `GET` | `/email/messages` | What an agent got and sent by email, the newest first or the largest, a page at a time (`?agent=&state=&ref=&thread=&older_than=&largest=&limit=&before=`). An agent's leads read its own, **every agent's takes `admin`**, and no agent and not [Ask Crewlet](../concepts/assistant.md) reads any (see [Agents' email](#agents-email)) |
+| `POST` | `/email/messages/search` | The same list, its parameters in the body, and one more: `address`, which no URL may hold |
+| `GET` | `/email/messages/{id}` | One email as plain text, read by whom its list is |
+| `GET` | `/email/messages/{id}/original` | The email as it came, or as it was to leave: a download, never a page |
+| `POST` | `/email/erase` | Erase emails for good: those of an address, those older than a date, and while email is off those that wait to go out, or all. `?dry_run=true` says which. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are) |
 | `GET` | `/integrations` | Every inbound surface, how it is wired, whether a signing secret is present, and what has arrived through it (see [below](#get-integrations)) |
 | `GET` | `/link-hosts` | Where the company's own apps live in a browser: one `{kind, url}` per configured GitHub, GitLab, Jira and Confluence and per module that hosts the company's code, and on a code host its `owners`. **Everybody's**: no repository, project, team, credential or health, and each `url` is reduced to scheme, host, port and path. `owners` are the organizations or top-level groups the company works in (GitHub's `provisioning.org`, GitLab's `provisioning.group`, the owner part of every repository or project the integration and the seats name, and the first part of each group or repository a module's settings name), lower case and sorted, never the repositories. The dashboard uses it for an app's mark beside a link, to link a bare `owner/repo#14`, and to read a bare `owner/repo` as a repository only under one of the owners. A Jira or Confluence on a cloud id with no `site_url` has no browser address and adds no row |
 | `GET` | `/advisor/access` | The change that grants an agent one access it asked for (`seat=` the agent's handle, `access=` the grant's key), built from the redacted company for that agent alone ([ADR-0118](../../adr/0118-an-agent-asks-for-access-as-one-grant-a-person-previews-and-sends.md)). **Takes `admin`**. Refused in its own words for a key the catalogue does not name, a grant the agent holds, or one it has nothing to add to |
@@ -784,7 +789,7 @@ admitted you: a caller who could never make the gesture is told what they lack.
 
 | Window | Setting (default) | What asks for it |
 |---|---|---|
-| `step_up` | `sign_in.step_up_seconds` (1 hour) | Every write under `/config*` (a [dry run](#dry-runs) excepted), `/setup`'s writes, `PUT`/`DELETE /secrets/{name}`, `POST /secrets/rekey` and revealing a value (`GET /secrets/{name}?reveal=true`, `POST /secrets/reveal`), the deployment's own controls (`POST /backup`, `POST /objects/migrate`, every `POST /worklet/retention*`, `POST /fleet/restart/{node}`, `/drain`, `/stop` and `/start`, `PATCH /fleet/settings/{node}` (a check excepted), `POST /fleet/settings/{node}/keep`, both `POST /fleet/broker/remove*` and `POST /feeds/dead-letters/{id}/discard`), `PUT` and `DELETE /email/stop`, the three purges (`POST /worklet/items/{key}/purge`, `POST /doclet/pages/{id}/purge`, `POST /artifacts/{id}/purge`), chat's three destructions (`POST /chatlet/channels/{channel_id}/erase` and `/prune`, `PUT /chatlet/channels/{channel_id}/retention`), and every `/iam` write: `POST /iam/people`, `PATCH /iam/people/{id}`, `DELETE /iam/people/{id}`, `POST /iam/invitations`, `DELETE /iam/invitations/{id}`, `POST /iam/people/{id}/mfa/reset`, `DELETE /iam/people/{id}/issuer-link`, `POST /iam/people/{id}/password-reset`, `POST /iam/credentials`, `DELETE /iam/credentials/{id}`, ending somebody else's sessions and `POST /iam/invalidate-all`; and your own `POST /auth/totp`, `POST /auth/totp/recovery`, `POST /auth/oidc/link` and `POST /auth/push` with `turned_on` |
+| `step_up` | `sign_in.step_up_seconds` (1 hour) | Every write under `/config*` (a [dry run](#dry-runs) excepted), `/setup`'s writes, `PUT`/`DELETE /secrets/{name}`, `POST /secrets/rekey` and revealing a value (`GET /secrets/{name}?reveal=true`, `POST /secrets/reveal`), the deployment's own controls (`POST /backup`, `POST /objects/migrate`, every `POST /worklet/retention*`, `POST /fleet/restart/{node}`, `/drain`, `/stop` and `/start`, `PATCH /fleet/settings/{node}` (a check excepted), `POST /fleet/settings/{node}/keep`, both `POST /fleet/broker/remove*` and `POST /feeds/dead-letters/{id}/discard`), `PUT` and `DELETE /email/stop`, `POST /email/erase` (a [dry run](#dry-runs) excepted), the three purges (`POST /worklet/items/{key}/purge`, `POST /doclet/pages/{id}/purge`, `POST /artifacts/{id}/purge`), chat's three destructions (`POST /chatlet/channels/{channel_id}/erase` and `/prune`, `PUT /chatlet/channels/{channel_id}/retention`), and every `/iam` write: `POST /iam/people`, `PATCH /iam/people/{id}`, `DELETE /iam/people/{id}`, `POST /iam/invitations`, `DELETE /iam/invitations/{id}`, `POST /iam/people/{id}/mfa/reset`, `DELETE /iam/people/{id}/issuer-link`, `POST /iam/people/{id}/password-reset`, `POST /iam/credentials`, `DELETE /iam/credentials/{id}`, ending somebody else's sessions and `POST /iam/invalidate-all`; and your own `POST /auth/totp`, `POST /auth/totp/recovery`, `POST /auth/oidc/link` and `POST /auth/push` with `turned_on` |
 | none | | Every read (including `GET /worklet/retention/maintenance`, `GET /worklet/retention/reanchor`, `GET /feeds/dead-letters`); ending your own sessions (`DELETE /iam/people/{id}/sessions` naming yourself; an administrator ending somebody else's asks `step_up`); changing your own password (`POST /auth/password`), whose current password (and code, if you hold a second factor) is the proof; and every work, knowledge, artifact and chat verb but the three purges and chat's three destructions: the tools, `/operator/mcp`, `/operator/act` and the rest of the human write surface |
 
 A proof that is too old is **`403 step_up_required`**, the code the sign-in
@@ -3972,7 +3977,7 @@ or not it went through:
 
 | Event type | Written for |
 |---|---|
-| `operator_acted` | Every [operator tool](#operatormcp--your-own-assistant) call that is not a proven read and not a person's own bookkeeping (`own_record_marked`, below), on **all three** transports: a dashboard button (`/operator/act`), a person's own assistant (`/operator/mcp`) and a script on the [human write surface](#the-human-write-surface) (`/worklet`, `/doclet/pages`), whose verbs with no tool behind them are recorded too, as the [stop of agents' email](#agents-email) and its lift are, `tool` `email.stop` and `email.resume`. A write Ask Crewlet sent after you approved it is recorded under the transport `assistant`, its credential `assist:<grant>`, with an `assistant` reference (`conversation_id`, `turn_id`, `grant_id`, `session`, `proposal_id`) and `conversation_id` beside it as a listing field. The [operate grant's](../guides/operate.md) drain, stop of every box and limits write are recorded under the transport `operate`, actor `operate`, `tool` `drain`, `stop_boxes` or `set_limits`, with the caller's `remote` address and, for a stop, the `count` of seats stopped |
+| `operator_acted` | Every [operator tool](#operatormcp--your-own-assistant) call that is not a proven read and not a person's own bookkeeping (`own_record_marked`, below), on **all three** transports: a dashboard button (`/operator/act`), a person's own assistant (`/operator/mcp`) and a script on the [human write surface](#the-human-write-surface) (`/worklet`, `/doclet/pages`), whose verbs with no tool behind them are recorded too, as the [stop of agents' email](#agents-email) and its lift are, `tool` `email.stop` and `email.resume`, and an erase of emails, `tool` `email.erase` with what it was to erase behind it (`.address`, `.older_than`, `.waiting`, `.all`) and the `count` that went. A write Ask Crewlet sent after you approved it is recorded under the transport `assistant`, its credential `assist:<grant>`, with an `assistant` reference (`conversation_id`, `turn_id`, `grant_id`, `session`, `proposal_id`) and `conversation_id` beside it as a listing field. The [operate grant's](../guides/operate.md) drain, stop of every box and limits write are recorded under the transport `operate`, actor `operate`, `tool` `drain`, `stop_boxes` or `set_limits`, with the caller's `remote` address and, for a stop, the `count` of seats stopped |
 | `own_record_marked` | Every such call to a tool that keeps only the caller's OWN bookkeeping: `mark_chat_read`, `mark_inbox`, the code inbox's marks and `set_pins`, each taking no name. Same fields as `operator_acted`, under a type the activity feed leaves out ([stored, not in the activity feed](../guides/deployment.md#what-gets-stored-and-under-which-category)): reading one's rooms is not something the company did. A write to a person's record BY NAME (`PUT /worklet/people/{handle}/inbox` and `/pins`) is `operator_acted`, whoever's record it names |
 | `backup_requested` | Every [`POST /backup`](#post-backup) and `POST /operate/v1/backup` that began copying, finished or not, with the caller's `remote` address |
 | `node_ordered` | Every [`POST /fleet/restart/{node}`, `/drain`, `/stop` and `/start`](#restarting-and-draining-a-node) whose confirmation matched, and every [change of a node's settings](#changing-a-nodes-settings) but a check or one that changes nothing, refused ones included: the node told (`ordered_node`), the `action` (`change` for its settings, with the path of each in `settings` and never a value), its `mode`, `now` and `force`, the caller's `remote` address, and the `outcome`, with its `refusal`. `unknown` is a node that gave no answer |
@@ -4490,6 +4495,8 @@ REST route calls, so the two surfaces cannot diverge:
 | `advisor_snapshot` | `{range}` | `GET /advisor/snapshot`: the company's stats and charts over the range. **Takes `admin`** |
 | `advisor_capacity` | `{range}` | `GET /advisor/capacity`: the hours each model entry was out on its usage limit, per company day, with the seats it held. **Takes `admin`** |
 | `issue_reports` | `{}` | `GET /diagnostics/issue-reports`: Settings › Diagnostics. **Takes `admin`**. A store that cannot be read raises rather than answering an empty list |
+| `email_messages` | `{agent?, address?, state?, ref?, thread?, older_than?, largest?, limit?, before?}` | `GET /email/messages`, and `POST /email/messages/search` for one with an `address`. Decided on the agent, by whoever leads it; every agent's **takes `admin`**. Never an agent's or Ask Crewlet's to ask. See [below](#agents-email) |
+| `email_message` | `{id}` | `GET /email/messages/{id}`: one email as plain text, decided as the list of its agent's is |
 | `email_status` | `{}` | `GET /email/status`: whether the company's agents have email, why not, and how each server stands. **Takes `admin`**. Status records that cannot be read raise rather than answering a company without a server. See [below](#agents-email) |
 | `engine_errors` | `{}` | `GET /diagnostics/errors`: what the live nodes logged at error in the last hour, by name. **Takes `admin`**. Status records that cannot be read raise rather than answering an empty list |
 | `changes` | `{since, until}` | `GET /diagnostics/changes`: what changed under the company in the window, newest first. **Takes `admin`**. An event log that cannot be read raises rather than answering an empty list |
@@ -10235,6 +10242,12 @@ All of it is the header the feed kept the entry under, read without the entry's 
 GET    /email/status
 PUT    /email/stop      {"reason": "Maya wrote to the wrong customer"}
 DELETE /email/stop      If-Match: "7"
+GET    /email/messages?agent=maya&state=refused,held
+POST   /email/messages/search   {"agent": "maya", "address": "tom@customer.example"}
+GET    /email/messages/{id}
+GET    /email/messages/{id}/original
+POST   /email/erase?dry_run=true   {"address": "tom@customer.example"}
+POST   /email/erase?confirm=14     {"address": "tom@customer.example"}
 ```
 
 **`GET /email/status`** answers `{enabled, on, off, stop, nodes}`, `admin`'s (`fleet.read`'s class, with no recent proof):
@@ -10262,6 +10275,63 @@ DELETE /email/stop      If-Match: "7"
 **`DELETE /email/stop`** lifts the stop `If-Match` names by its version and answers `{"lifted": ...}`: `428 bad_if_match` without it, `412 version_moved` with the stop that stands where it is a later one, and `404 not_found` where none stands. Whether there is email then is what the settings say.
 
 Both are `email.stop`, decided as a write of the settings is (`admin`, at the `step_up` window), for a person or a machine token. An agent is refused, and so is Ask Crewlet, with anybody's approval too. They answer `503 unavailable` where the coordination store, which keeps the stop, doesn't answer. Each call, a refused one included, is one `operator_acted` in the audit log, as `email.stop` or `email.resume`, without the reason.
+
+**`GET /email/messages`** lists [what an agent got and sent](../concepts/email.md#who-can-read-it) and answers `{emails, more, next}`:
+
+```json
+{
+  "emails": [{
+    "id": "019b5f7e-6c00-7abc-8def-0123456789ab", "agent": "maya", "out": false, "kind": "mail",
+    "state": "refused", "reason": "attack", "said": "The checks took it for an attack on the agent.", "ref": "7K2F-9XQ1",
+    "party": {"who": "outsider", "address": "eve@stranger.example", "name": "Your bank", "proof": "SPF and DKIM"},
+    "subject": "Your account", "at": "2026-12-27T09:12:00Z", "late": false, "tries": 0, "rewrites": 0, "size": 0
+  }],
+  "more": false
+}
+```
+
+| Parameter | |
+|---|---|
+| `agent` | the agent's handle. Without it the list is of every agent's emails, which **takes `admin`** |
+| `address` | only emails to and from this address, taken [from a body alone](#a-list-by-address) |
+| `state` | one state or several, with commas between them: `refused`, `checked`, `accepted`, `held`, `handed`, `answered` and `closed` of one that came in, `checking`, `rewrite`, `stopped`, `waiting`, `delivered`, `undelivered`, `unsure` and `dropped` of one that goes out |
+| `ref` | the signs that a refusal ended in, in capitals or not and with or without the dash |
+| `thread` | the emails of one conversation, by its id |
+| `older_than` | only emails from before this time (RFC 3339) |
+| `largest` | `true` lists the ones that take the most space first |
+| `limit` | 50 where it is left out, 500 at most |
+| `before` | the `next` of the page before. A list of the largest has no next page |
+
+- `party` is the other side: whom Crewlet takes it for (`who`: `person`, `system` or `outsider`, absent where a rule refused an email before anybody could tell), with the `seat` of a person or the name of a system, and what proves the `address`. The `name` is what they call themselves, which nothing proves.
+- `reason` is why the email is in its state: the name of a rule, a word of the checks, or a line of another mail server's. `said` is that in a sentence, and absent where the state says it all.
+- `kind` is `mail`, `automatic` (an automatic reply) or `returned` (a notice that an email didn't arrive) for one that came in, and `answer`, `sentence` (Crewlet's own, that there is no answer), `first` or `colleague` for one that goes out (`out`).
+- `answer_by` is until when whoever wrote has to have heard something, `late` that this has passed, and `due` when Crewlet looks at the email again, each absent where nothing is to happen. `size` is how many bytes of [the space for emails](../concepts/email.md#what-is-kept) it takes.
+
+#### A list by address
+
+An address stands in no URL, since every proxy on the way writes one down. `GET /email/messages` refuses it (`400 bad_params`) and **`POST /email/messages/search`** takes it, with every other parameter, as one JSON object. It changes nothing and answers the same.
+
+**`GET /email/messages/{id}`** answers `{email, text, order, original}`. `text` is the email as plain text: of one that came in the very copy its agent reads, and of one that goes out the agent's own words. `order` is who asked for it, and for what. Of a refused email, an automatic reply and a notice nothing is kept of what they say, so `text` is empty. `original` says whether there is one to download. `404 not_found` where there is no such email, or none any more; an email whose file can't be read is `503 unavailable`, and never an empty one.
+
+**`GET /email/messages/{id}/original`** is the email as it came, or as it was to leave before it was signed: `application/octet-stream`, an attachment named `email-<id>.eml`, kept by no cache. It is a stranger's file, so it is handed out as bytes and never as a page. `404 not_found` where nothing is kept of it, `500 content_corrupt` where its file is broken, `503 content_unavailable` where the store of files doesn't answer. One that breaks off on its way ends the connection without the end of the answer.
+
+All four are `email.read`: a person's or a machine token's, an administrator's for every agent and a lead's for the agents they lead. An agent is refused `seat_refused`, its own email included, and Ask Crewlet `assist_refused`.
+
+**`POST /email/erase`** [erases emails for good](../concepts/email.md#erasing). Its body names one thing:
+
+| Body | Erases |
+|---|---|
+| `{"address": "tom@customer.example"}` | every email to and from that very address. One with a plus tag (`tom+news@…`) is another address |
+| `{"older_than": "2026-01-31T00:00:00Z"}` | every email from before that time, which has to lie a day back or more |
+| `{"waiting": true}` | what waits to go out, while email is off |
+| `{"all": true}` | everything, while email is off |
+
+- **`?dry_run=true`** erases nothing and answers `{emails, more, agents, oldest, newest}`: how many would go, counted up to 10,000 with `more` behind that, whose they are, and from when to when. It takes no recent proof.
+- **`?confirm=`** repeats `emails`. Without it, and where the number is another one by now, the answer is `422 invalid` with the number, and nothing was erased.
+- It answers `{erased, more, stays}`: how many went, and in `stays` what an erase doesn't reach, a sentence each. `more` says that half a minute was over before all of them went: ask for a dry run and the erase again.
+- `409 conflict` where `waiting` or `all` is asked for while email is on, or while the node can't tell yet. `503 unavailable` where it broke off, with the number `erased` until then. Asking again does no harm.
+
+It is `email.erase`, decided as [an erase in the chat](#a-chat-erase-prune-or-horizon) is: `admin`, at the `step_up` window, and never an agent's. Ask Crewlet can prepare one for an administrator to approve. Each erase, a refused one included, is one `operator_acted`, without what stood in the body.
 
 ### `GET /executors`
 

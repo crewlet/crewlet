@@ -179,6 +179,9 @@ var resources = []resource{
 		Title: chatPruneTitle, Goes: chatPruneGoes},
 	{Path: "/chatlet/channels/{channel_id}/retention", Of: "/chatlet/channels/{channel_id}",
 		Title: chatRetentionTitle, Goes: chatRetentionGoes},
+	// AN ERASE OF AGENTS' EMAIL, read from the one thing its body names. Whose address that is
+	// is in the card's rows and in no title, which is kept in more places than a card.
+	{Path: "/email/erase", Title: emailEraseTitle, Goes: emailEraseGoes},
 	// THE POSTS THAT DO NOT CREATE, where the path's last segment does not
 	// say what they do or to what ([acted]).
 	{Path: "/config/revisions/{id}/revert", Action: "revert the configuration to"},
@@ -307,6 +310,34 @@ func erased(s subject) string {
 	return strconv.Itoa(len(ids)) + " messages"
 }
 
+// emailEraseTitle titles an erase of email by what it takes: "Erase every email from before
+// 1 January 2031".
+func emailEraseTitle(s subject) (string, string) { return "Erase " + erasedEmail(s), "erase" }
+
+// emailEraseGoes is what an erase of email takes, and how many that was when its route was asked.
+func emailEraseGoes(s subject) wire.Phrase {
+	many := ""
+	if n := value(s.checked, "emails"); n != "" && n != "0" {
+		many = ", " + n + " by now,"
+	}
+	return wire.Plain("This erases " + erasedEmail(s) + many + " for good.")
+}
+
+// erasedEmail is which emails an erase's body names, as a phrase.
+func erasedEmail(s subject) string {
+	switch {
+	case cards.Text(s.body["address"]) != "":
+		return "every email to and from one address"
+	case cards.Text(s.body["older_than"]) != "":
+		return "every email from before " + instant(cards.Text(s.body["older_than"]))
+	case s.body["waiting"] == true:
+		return "the emails that wait to go out"
+	case s.body["all"] == true:
+		return "every email of the company's agents"
+	}
+	return "emails"
+}
+
 // chatPruneTitle titles a prune by the instant everything before it goes:
 // "Delete what #general said before 1 January 2031".
 func chatPruneTitle(s subject) (string, string) {
@@ -323,11 +354,16 @@ func chatPruneGoes(s subject) wire.Phrase {
 // the time where it is not the start of that day, in the zone it was written
 // in.
 func cutoff(s subject) string {
-	raw := strings.TrimSpace(s.query.Get("cutoff"))
+	if raw := strings.TrimSpace(s.query.Get("cutoff")); raw != "" {
+		return instant(raw)
+	}
+	return "the cutoff"
+}
+
+// instant is an RFC 3339 time as a person reads one, as [cutoff] says.
+func instant(raw string) string {
 	at, err := time.Parse(time.RFC3339Nano, raw)
 	switch {
-	case raw == "":
-		return "the cutoff"
 	case err != nil:
 		return oneLineValue(raw)
 	case at.Hour() == 0 && at.Minute() == 0 && at.Second() == 0 && at.Nanosecond() == 0:
