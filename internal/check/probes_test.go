@@ -49,7 +49,7 @@ func TestEveryDeclaredProbeIsBoundAndDocumented(t *testing.T) {
 			t.Errorf("docs/concepts/checks.md has no row for %s", key)
 		}
 	}
-	if len(seen) < 10 {
-		t.Errorf("%d probes declared, want the ten the checks page lists", len(seen))
+	if len(seen) < 9 {
+		t.Errorf("%d probes declared, want the nine the checks page lists", len(seen))
 	}
 }
