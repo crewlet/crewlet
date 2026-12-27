@@ -69,7 +69,8 @@ func codeHostOf(t *testing.T, job string, replace ...string) *CodeHost {
 // addresses the file has, and to nothing that only looks like one.
 func TestAnAddressAtACodeHostIsReadAsTheFileSays(t *testing.T) {
 	two, more := codeHostOf(t, owned), codeHostOf(t, grouped)
-	plain := codeHostOf(t, grouped, "{repository}/-/merge_requests/{number}", "{repository}/changes/{number}")
+	plain := codeHostOf(t, grouped, "{repository}/-/merge_requests/{number}\"\n", "{repository}/changes/{number}\"\n"+
+		"    issues: \"{company.own}/{repository}/issues/{number}\"\n    commits: \"{company.own}/{repository}/commits/{commit}\"\n")
 	for name, c := range map[string]struct {
 		host       *CodeHost
 		address    string
@@ -113,6 +114,9 @@ func TestAnAddressAtACodeHostIsReadAsTheFileSays(t *testing.T) {
 		"a repository behind a change": {more, "https://git.example.org:8443/code/a/b/-/merge_requests/7/c", "", "a/b 7"},
 		"a change with no dash":        {plain, "https://git.example.org:8443/code/acme/web/site/changes/7", "", "acme/web/site 7"},
 		"a page below that one":        {plain, "https://git.example.org:8443/code/acme/web/site/changes/7/files", "", "acme/web/site 7"},
+		"an issue with no dash":        {plain, "https://git.example.org:8443/code/acme/web/site/issues/7", "", ""},
+		"a commit with no dash":        {plain, "https://git.example.org:8443/code/acme/web/site/commits/0b8105039f", "", ""},
+		"a folder named as a commit's": {plain, "https://git.example.org:8443/code/acme/web/commits/tools", "acme/web/commits/tools", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path, ok := c.host.Repository(c.address, companysCode)
@@ -151,6 +155,34 @@ func TestAChangesPageIsWhereItIsReadFrom(t *testing.T) {
 	}
 }
 
+// TestAHostsPagesAreLinkedAsTheFileSays holds how links to a host's pages are drawn to its
+// addresses, with the company's own answers in them and whatever varies in braces.
+func TestAHostsPagesAreLinkedAsTheFileSays(t *testing.T) {
+	const changes = `    changes: "https://code.example.com/{owner}/{name}/pull/{number}"` + "\n"
+	for name, c := range map[string]struct {
+		host *CodeHost
+		base string
+		want []Form
+	}{
+		"every page there is": {codeHostOf(t, owned, changes, changes+`    issues: "https://code.example.com/{owner}/{name}/issues/{number}"
+    commits: "https://code.example.com/{owner}/{name}/commit/{commit}"
+`), "https://code.example.com", []Form{
+			{"https://code.example.com/{owner}/{name}/issues/{number}", "{repository}#{number}"},
+			{"https://code.example.com/{owner}/{name}/pull/{number}", "{repository}#{number}"},
+			{"https://code.example.com/{owner}/{name}/commit/{commit}", "{repository}@{commit}"},
+			{"https://code.example.com/{owner}/{name}", "{repository}"},
+		}},
+		"at the company's own server": {codeHostOf(t, grouped), "https://git.example.org:8443/code", []Form{
+			{"https://git.example.org:8443/code/{repository}/-/merge_requests/{number}", "{repository}!{number}"},
+			{"https://git.example.org:8443/code/{repository}", "{repository}"},
+		}},
+	} {
+		if base, forms := c.host.Forms(companysCode); base != c.base || !slices.Equal(forms, c.want) {
+			t.Errorf("%s: under %q\n%q\nwant under %q\n%q", name, base, forms, c.base, c.want)
+		}
+	}
+}
+
 // TestNothingIsReadBeforeTheAddressIsKnown holds a host whose server nobody has named yet to
 // having no page at all, and no owner.
 func TestNothingIsReadBeforeTheAddressIsKnown(t *testing.T) {
@@ -167,6 +199,9 @@ func TestNothingIsReadBeforeTheAddressIsKnown(t *testing.T) {
 	}
 	if owners := h.Owners(nothing); len(owners) != 0 {
 		t.Errorf("the owners are %q", owners)
+	}
+	if base, forms := h.Forms(nothing); base != "" || len(forms) != 0 {
+		t.Errorf("links under %q are drawn as %q", base, forms)
 	}
 }
 
@@ -225,6 +260,10 @@ func TestAWrongJobIsRefusedWithItsLine(t *testing.T) {
 		"a secret in an address":        {changes, `"https://code.example.com/{company.admin_key}/{owner}/{name}/{number}"`, "a secret"},
 		"an agent's own answer":         {changes, `"https://code.example.com/{agent.handle}/{owner}/{name}/{number}"`, "names {agent.handle}"},
 		"two ways to name one":          {changes, `"https://code.example.com/{repository}/pull/{number}"`, "names a repository in two ways"},
+		"two ways, in a commit's":       {changes, changes + "\n    commits: \"https://code.example.com/{repository}/commit/{commit}\"", "names a repository in two ways"},
+		"a commit by a number":          {changes, changes + "\n    commits: \"https://code.example.com/{owner}/{name}/commit/{number}\"", "names {number}, which nothing here fills"},
+		"a commit's page without it":    {changes, changes + "\n    commits: \"https://code.example.com/{owner}/{name}/commits\"", "needs {owner}, {name}, {commit} in this order"},
+		"an issue without a number":     {changes, changes + "\n    issues: \"https://code.example.com/{owner}/{name}/issues\"", "needs {owner}, {name}, {number} in this order"},
 		"a way to write it without it":  {`"{repository}#{number}"`, `"#{number}"`, "needs {repository} and then {number}, such as {repository}#{number}"},
 		"an owner that is a secret":     {`"{company.org}",`, `"{company.admin_key}",`, "a secret"},
 		"a list that is not alone":      {`"{company.groups}",`, `"x-{company.groups}",`, "which may have no value, where one is needed"},

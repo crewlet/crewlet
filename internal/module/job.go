@@ -31,6 +31,12 @@ type CodeHost struct {
 	Repositories Template
 	Changes      Template
 
+	// Issues and Commits are the addresses of an issue's page, by its `{number}`, and a
+	// commit's, by its whole id in `{commit}`. Only links are drawn by them, so a file may
+	// leave out either.
+	Issues  Template
+	Commits Template
+
 	// Shown is how its people write a change, of `{repository}` and `{number}`.
 	Shown Template
 
@@ -44,6 +50,7 @@ const (
 	placeName       = "name"
 	placeRepository = "repository"
 	placeNumber     = "number"
+	placeCommit     = "commit"
 )
 
 const (
@@ -71,6 +78,8 @@ func (a at) codeHost() *CodeHost {
 		},
 		"repositories": func(v at) { h.Repositories = v.codeAddress(placeOwner, placeName, placeRepository) },
 		"changes":      func(v at) { h.Changes = v.codeAddress(placeOwner, placeName, placeRepository, placeNumber) },
+		"issues":       func(v at) { h.Issues = v.codeAddress(placeOwner, placeName, placeRepository, placeNumber) },
+		"commits":      func(v at) { h.Commits = v.codeAddress(placeOwner, placeName, placeRepository, placeCommit) },
 		"shown": func(v at) {
 			own := []string{placeRepository, placeNumber}
 			if h.Shown = v.template(maxLabel, spot{own: own}); !h.Shown.IsZero() && !slices.Equal(h.Shown.Places(), own) {
@@ -83,8 +92,11 @@ func (a at) codeHost() *CodeHost {
 			})
 		},
 	}, "by", "called", "repositories", "changes", "shown", "under")
-	if !h.Repositories.IsZero() && !h.Changes.IsZero() && h.Repositories.nested() != h.Changes.nested() {
-		a.fail("names a repository in two ways: write {%s}/{%s} in both addresses, or {%s}", placeOwner, placeName, placeRepository)
+	for _, t := range []Template{h.Changes, h.Issues, h.Commits} {
+		if !h.Repositories.IsZero() && !t.IsZero() && h.Repositories.nested() != t.nested() {
+			a.fail("names a repository in two ways: write {%s}/{%s} in every address, or {%s}", placeOwner, placeName, placeRepository)
+			break
+		}
 	}
 	a.asks()
 	a.r.jobs = append(a.r.jobs, a)
@@ -93,8 +105,8 @@ func (a at) codeHost() *CodeHost {
 	return h
 }
 
-// codeAddress reads the address of a page at a code host, with these places in it: the last
-// is a change's number where there are four.
+// codeAddress reads the address of a page at a code host, with these places in it: a
+// repository's, and behind them the one of what the page shows there, if it shows a part.
 func (a at) codeAddress(own ...string) Template {
 	t := a.pageAddress(spot{half: companyHalf, own: own})
 	if t.IsZero() {
@@ -102,8 +114,8 @@ func (a at) codeAddress(own ...string) Template {
 	}
 	stands := slices.DeleteFunc(t.Places(), func(p string) bool { return !slices.Contains(own, p) })
 	two, more := []string{placeOwner, placeName}, []string{placeRepository}
-	if slices.Contains(own, placeNumber) {
-		two, more = append(two, placeNumber), append(more, placeNumber)
+	if part := own[len(two)+len(more):]; len(part) > 0 {
+		two, more = append(two, part...), append(more, part...)
 	}
 	braced := func(places []string) string { return "{" + strings.Join(places, "}, {") + "}" }
 	switch road := strings.Split(t.String(), "/"); {
@@ -156,11 +168,13 @@ func (h *CodeHost) Owners(values Values) []string {
 }
 
 // Repository is the path of the repository whose own page address is, with or without a
-// `.git`, and false for any other address. A CHANGE'S PAGE IS NONE, though where there are
-// groups it could be one with a longer path.
+// `.git`, and false for any other address. A PAGE OF SOMETHING IN ONE IS NONE, though where
+// there are groups it could be a repository with a longer path.
 func (h *CodeHost) Repository(address string, values Values) (path string, ok bool) {
-	if _, _, change := h.Change(address, values); change {
-		return "", false
+	for _, page := range []Template{h.Changes, h.Issues, h.Commits} {
+		if _, is := page.read(address, values); is {
+			return "", false
+		}
 	}
 	read, ok := h.Repositories.read(address, values)
 	return read.path(), ok
@@ -205,11 +219,49 @@ func (h *CodeHost) Written(path string, number int) string {
 	return said
 }
 
+// Form is one kind of page at an app: its address, with a name in braces where it varies,
+// and how its people write one, of the same names.
+type Form struct{ Address, Shown string }
+
+// Forms are how links to the host's pages are drawn, and base is where its repositories
+// are. None before the settings that the addresses name have their answers.
+//
+// AN ISSUE'S COME FIRST: where people write both an issue and a change as acme/web#42, the
+// host leads from the issue's address to the change, and what is written says not which.
+func (h *CodeHost) Forms(values Values) (base string, forms []Form) {
+	for _, p := range []struct {
+		page  Template
+		shown string
+	}{
+		{h.Issues, "{" + placeRepository + "}#{" + placeNumber + "}"},
+		{h.Changes, h.Shown.String()},
+		{h.Commits, "{" + placeRepository + "}@{" + placeCommit + "}"},
+		{h.Repositories, "{" + placeRepository + "}"},
+	} {
+		if p.page.IsZero() {
+			continue
+		}
+		address, err := p.page.open(values)
+		if err != nil {
+			return "", nil
+		}
+		forms = append(forms, Form{Address: address, Shown: p.shown})
+		base, _, _ = strings.Cut(address, "{")
+	}
+	return strings.TrimRight(base, "/"), forms
+}
+
+// open is t as an address in which its own places are still open, in braces. NO VALUE THAT IS
+// FILLED IN HAS A BRACE, which a path escapes.
+func (t Template) open(values Values) (string, error) {
+	return t.placed(func(place string) string { return "{" + place + "}" }).Address(values)
+}
+
 // placed is t with a code host's own places filled, each as it goes into a path.
 func (t Template) placed(as func(place string) string) Template {
 	out := Template{text: t.text, parts: slices.Clone(t.parts)}
 	for i, p := range out.parts {
-		if slices.Contains([]string{placeOwner, placeName, placeRepository, placeNumber}, p.place) {
+		if slices.Contains([]string{placeOwner, placeName, placeRepository, placeNumber, placeCommit}, p.place) {
 			out.parts[i] = part{words: as(p.place)}
 		}
 	}
@@ -224,16 +276,16 @@ func (p placesRead) path() string {
 	return cmp.Or(p[placeRepository], strings.Trim(p[placeOwner]+"/"+p[placeName], "/"))
 }
 
-// read is what address has at t's places, and false where it is no such address. A change's
-// may go on after it, and a repository's may end in `.git`.
+// read is what address has at t's places, and false where it is no such address, as none is
+// for a page that the file doesn't have. One of something in a repository may go on after
+// it, and a repository's may end in `.git`.
 func (t Template) read(address string, values Values) (placesRead, bool) {
-	change := slices.Contains(t.Places(), placeNumber)
+	within := slices.Contains(t.Places(), placeNumber) || slices.Contains(t.Places(), placeCommit)
 	u, err := url.Parse(strings.TrimSpace(address))
-	if err != nil || u.User != nil || !change && (u.RawQuery != "" || u.Fragment != "") {
+	if t.IsZero() || err != nil || u.User != nil || !within && (u.RawQuery != "" || u.Fragment != "") {
 		return nil, false
 	}
-	// AS THEY ARE WRITTEN: no value that is filled in has a brace, which a path escapes.
-	filled, err := t.placed(func(place string) string { return "{" + place + "}" }).Address(values)
+	filled, err := t.open(values)
 	if err != nil {
 		return nil, false // a setting it needs has no answer yet
 	}
@@ -248,11 +300,11 @@ func (t Template) read(address string, values Values) (placesRead, bool) {
 			return nil, false
 		}
 	}
-	if last := len(got) - 1; !change {
+	if last := len(got) - 1; !within {
 		got[last] = strings.TrimSuffix(got[last], ".git")
 	}
 	read := placesRead{}
-	return read, read.fit(strings.Split(path, "/"), got, change)
+	return read, read.fit(strings.Split(path, "/"), got, within)
 }
 
 // fit reads the places of want off got, the parts of a path, and reports whether the rest of
@@ -267,7 +319,7 @@ func (p placesRead) fit(want, got []string, below bool) bool {
 	switch place := strings.Trim(want[0], "{}"); want[0] {
 	case "{" + placeRepository + "}":
 		// THE FEWEST PARTS THAT FIT, two at the least: a group alone is no repository, and
-		// a page below a change is that change's.
+		// what is below a change's page is that change's.
 		for n := 2; n <= len(got) && !slices.ContainsFunc(got[:n], isNoName); n++ {
 			if p.fit(want[1:], got[n:], below) {
 				p[place] = strings.Join(got[:n], "/")
@@ -285,6 +337,11 @@ func (p placesRead) fit(want, got []string, below bool) bool {
 			return false
 		}
 		p[place] = got[0]
+	case "{" + placeCommit + "}":
+		if !isCommit(got[0]) {
+			return false
+		}
+		p[place] = got[0]
 	default:
 		if fixed, err := url.PathUnescape(want[0]); err != nil || !strings.EqualFold(fixed, got[0]) {
 			return false
@@ -298,6 +355,12 @@ func (p placesRead) fit(want, got []string, below bool) bool {
 func (h *CodeHost) IsRepository(path string) bool {
 	parts := strings.Split(path, "/")
 	return !slices.ContainsFunc(parts, isNoName) && (len(parts) == 2 || len(parts) > 2 && h.Repositories.nested())
+}
+
+// isCommit reports a commit's id, or the beginning of one that people write: seven
+// hexadecimal digits at the least, and at the most the sixty-four of a whole SHA-256.
+func isCommit(s string) bool {
+	return len(s) >= 7 && len(s) <= 64 && strings.Trim(strings.ToLower(s), "0123456789abcdef") == ""
 }
 
 // isNoName reports a part of a path that names no repository and nothing one is in: a step,
