@@ -31,6 +31,9 @@ brkset)
 		else echo "BREAK $n red: $(grep -oE '^--- FAIL: [^ ]*' /tmp/m.log | awk '{print $3}' | head -4 | tr '\n' ' ')"; fi
 	done
 	exit $bad ;;
+on) # REF KIND ARGS...: the same of another branch
+	git fetch -q --depth 1 origin "$1" && git checkout -q FETCH_HEAD || exit 4
+	shift; exec bash "$PWD/../rig/try.sh" "$@" ;;
 brksay) # NAME...: what the cases of a break say
 	for n in "$@"; do
 		git checkout -q -- . && python3 "$PWD/../rig/brk.py" "$PWD/../rig" "$n" || exit 4
