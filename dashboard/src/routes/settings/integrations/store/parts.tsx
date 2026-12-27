@@ -7,6 +7,7 @@ import {
   GlobeGlyph,
   KeyGlyph,
   ListChecksGlyph,
+  MapGlyph,
   MessageSquareGlyph,
   PlugGlyph,
   ServerGlyph,
@@ -17,6 +18,8 @@ import { listed } from "~/lib/format.ts";
 import { useOrgIndex } from "~/lib/seats.ts";
 import { managerOf } from "~/protocol/configAnswer.ts";
 import { snippetOf } from "./modules.ts";
+
+const OWNED: Readonly<Record<string, string>> = { domain: "domains", hostname: "host names" };
 
 function Row({ glyph, title, children }: { glyph: ReactNode; title: string; children: ReactNode }) {
   return (
@@ -102,6 +105,21 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
           {asks.checks.map((c) => (
             <p key={c.name}>{c.about}</p>
           ))}
+        </Row>
+      )}
+      {asks.atlas.length + asks.owns.length > 0 && (
+        <Row glyph={<MapGlyph size="sm" aria-hidden />} title={title("Adds to your atlas")}>
+          {asks.atlas.map((part) => (
+            <p key={part.name}>
+              {part.label}, as <InlineCode>{part.as}</InlineCode>
+            </p>
+          ))}
+          {asks.owns.length > 0 && (
+            <p>
+              It says which {listed(asks.owns.map((kind) => OWNED[kind] ?? kind))} are yours. A
+              check can open their public addresses.
+            </p>
+          )}
         </Row>
       )}
       {told.length > 0 && (

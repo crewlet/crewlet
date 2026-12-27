@@ -85,7 +85,7 @@ func TestEveryDocumentScopedLaneReadsItsReachWithoutItsVendor(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s: no vendor registered", tc.lane)
 		}
-		unread := seataccess.UnreadOffers(tc.lane.Kind(), false)[tc.lane]
+		unread := seataccess.UnreadOffers(nil, tc.lane.Kind(), false)[tc.lane]
 		got := seataccess.WithReach(unread, v, listed, roster)
 		if !got.Scoped || !got.ScopeLive || got.ScopeOpen || !slices.Equal(got.Scope, tc.want) {
 			t.Errorf("%s with a list: %+v, want scope %v, read", tc.lane, got, tc.want)

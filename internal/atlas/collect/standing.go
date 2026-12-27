@@ -37,6 +37,10 @@ type Standing struct {
 	Kind  integration.Kind `json:"kind"`
 	State State            `json:"state"`
 
+	// Title is how people call a source that is a connection to an installed
+	// module, absent for one of the engine's own.
+	Title string `json:"title,omitempty"`
+
 	// LastAttemptAt is when the source was last read, and LastCompleteAt
 	// when it was last read whole; absent where it never was.
 	LastAttemptAt  time.Time `json:"last_attempt_at,omitzero"`

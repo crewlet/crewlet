@@ -471,6 +471,7 @@ func seatInput(c *config.Company, ref seataccess.SeatRef, want map[seataccess.La
 func liveOffer(base, live seataccess.Options) seataccess.Options {
 	live.Rotatable, live.Releasable = base.Rotatable, base.Releasable
 	live.Scoped, live.ScopeRequired = base.Scoped, base.ScopeRequired
+	live.ScopeWords, live.Levelled, live.SignedIn = base.ScopeWords, base.Levelled, base.SignedIn
 	live.ScopeLive = base.Scoped
 	return live
 }
@@ -506,14 +507,14 @@ func (e *Engine) seatOffers(ctx context.Context, kind integration.Kind,
 	vendor, registered := seataccess.VendorOf(company, kind)
 	provisioned := company.SeatCredentialMode(string(kind), managed) ==
 		config.SeatCredentialEngine
-	base := seataccess.UnreadOffers(kind, !provisioned)
+	base := seataccess.UnreadOffers(company, kind, !provisioned)
 	whole := !provisioned
 	var session seataccess.Session
 	openCtx, cancel := context.WithTimeout(ctx, optionsDeadline)
 	defer cancel()
 	open := e.offerInput(company, roster)
 	if registered && provisioned {
-		open.Reads = e.seatReads(openCtx, kind)
+		open.Reads = e.seatReads(openCtx, kind, company)
 		var err error
 		if session, err = vendor.Open(openCtx, open); err != nil {
 			session = nil
@@ -582,7 +583,7 @@ func (e *Engine) SeatAccessRaises(ctx context.Context, prior *config.Company,
 	return seataccess.RaisesBetween(prior, next, e.companyManaged, func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
 		roster, err := company.Organization()
 		if err != nil {
-			return seataccess.UnreadOffers(kind,
+			return seataccess.UnreadOffers(company, kind,
 				company.SeatCredentialMode(string(kind), e.companyManaged) !=
 					config.SeatCredentialEngine)
 		}

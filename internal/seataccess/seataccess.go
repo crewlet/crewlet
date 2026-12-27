@@ -391,6 +391,10 @@ type Credential struct {
 	Variable string   `json:"variable"`
 	Others   []string `json:"others,omitempty"`
 
+	// ID is the vendor's own identifier for the credential, never the value, where
+	// a later step deletes it by that; empty where none was said.
+	ID string `json:"id,omitempty"`
+
 	// MintedAt is when the value was minted and sealed; zero for one never
 	// sealed, which an issued credential is ([CredentialIssued]).
 	MintedAt time.Time `json:"minted_at,omitzero"`

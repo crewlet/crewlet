@@ -571,7 +571,7 @@ export const AgentsAccess = memo(function AgentsAccess({
     lane.levels.length === 0 &&
     Boolean(lane.permissions);
   const editsScope = ({ seat, lane, want }: AccessRow) =>
-    Boolean(laneWords(lane.key).scope) &&
+    Boolean(laneWords(lane).scope) &&
     Boolean(lane.scoped) &&
     !managedOutside(lane) &&
     !offRow(seat, want) &&
@@ -720,7 +720,7 @@ export const AgentsAccess = memo(function AgentsAccess({
   // rows for one agent must stay together under its name.
   const sortable = lanes.length === 1 && !only;
   const whoWord = only ? "Product" : "Agent";
-  const scopeWord = laneWords(lanes.find((l) => l.scoped)?.key ?? "").scope?.noun ?? "Scope";
+  const scopeWord = laneWords(lanes.find((l) => l.scoped) ?? { key: "" }).scope?.noun ?? "Scope";
   const columns: Record<string, DataGridColumn<AccessRow>> = {
     who: {
       key: "who",
@@ -808,7 +808,7 @@ export const AgentsAccess = memo(function AgentsAccess({
               <span className="agent-access-quiet">
                 {lane.permissions
                   ? permissionCount(lane, want.permissions)
-                  : (laneWords(lane.key).fixed ?? levelName(lane, want.level))}
+                  : (laneWords(lane).fixed ?? levelName(lane, want.level))}
               </span>
             ) : lane.multiple && lane.levels.length > 0 ? (
               <Select
@@ -841,8 +841,8 @@ export const AgentsAccess = memo(function AgentsAccess({
                 disabled={locked || seat.departed}
                 onChange={(v) => change(seat, lane, (d) => withLevel(d, seat, lane, String(v)))}
               />
-            ) : laneWords(lane.key).fixed ? (
-              <span className="agent-access-quiet">{laneWords(lane.key).fixed}</span>
+            ) : laneWords(lane).fixed ? (
+              <span className="agent-access-quiet">{laneWords(lane).fixed}</span>
             ) : null}
           </>
         );
@@ -858,7 +858,7 @@ export const AgentsAccess = memo(function AgentsAccess({
       drop: 1,
       cell: (row) => {
         const { seat, lane, want } = row;
-        const words = laneWords(lane.key).scope;
+        const words = laneWords(lane).scope;
         if (!words || !lane.scoped || managedOutside(lane)) return null;
         if (offRow(seat, want)) return <EmptyValue label={OFF_WORDS} />;
         if (!scopeApplies(lane, want)) return null;
@@ -1342,7 +1342,7 @@ function laneMessage({
   const busy = held !== undefined;
   const keep = !busy && !readOnly;
   const o = saved.observed;
-  const signsIn = laneWords(lane.key).signsIn;
+  const signsIn = lane.signed_in;
   const press = (
     action: "retry" | "keep" | "restore" | "done" | "release",
     label: ReactNode,
@@ -1485,7 +1485,7 @@ function laneMessage({
     // in place of the wait that repeats it every pass, and cleared on its own
     // once the vendor shows it gone.
     const retired = o.retired!;
-    const words = laneWords(lane.key).retired ?? RETIRED_GENERIC;
+    const words = laneWords(lane).retired ?? RETIRED_GENERIC;
     const one = retired.length === 1;
     body = (
       <Callout
@@ -1525,13 +1525,13 @@ function laneMessage({
       : saved.plan.find((s) => s.by === "you");
     const todo = error?.said || waiting?.text;
     if (!todo) return null;
-    const install = laneWords(lane.key).install;
+    const install = laneWords(lane).install;
     // KEEPING THE ACCOUNT AT THE VENDOR IS THE PERSON'S CHOICE on the wait to
     // delete it there, where the lane allows it; Crewlet records it rather
     // than waits on.
     const release =
       error?.step === "remove" && lane.releasable
-        ? (laneWords(lane.key).release ?? `Keep the account at ${lane.name}`)
+        ? (laneWords(lane).release ?? `Keep the account at ${lane.name}`)
         : undefined;
     // A HANDOFF IS ONE BUTTON THAT OPENS ITS SHEET, which holds the vendor's
     // page, the account to make and the paste; nothing to check again here.
@@ -1626,7 +1626,7 @@ function Details({
   onAction: (action: SeatAction) => void;
 }) {
   const o = saved.observed;
-  const signsIn = laneWords(lane.key).signsIn;
+  const signsIn = lane.signed_in;
   const outside = managedOutside(lane);
   // WHAT ELSE CREWLET PUTS IN THE SEAT'S BOX, beside the credentials its tool reads.
   const settings = boxSettingsFact(lane, saved);
@@ -1680,7 +1680,7 @@ function Details({
             ...(choosesAccess(lane)
               ? [
                   [
-                    laneWords(lane.key).access,
+                    laneWords(lane).access,
                     o.exists || outside ? accessWords(lane, o) : "Not granted yet",
                   ] as const,
                 ]

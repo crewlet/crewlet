@@ -29,6 +29,8 @@ const ASKS: ModuleAsks = {
     { name: "find_customer", about: "Look a customer up.", writes: false },
   ],
   checks: [{ name: "payout", about: "Where a payout has got to.", said: "It is {state}." }],
+  atlas: [{ name: "domains", label: "Checkout domains", as: "payments" }],
+  owns: ["domain"],
   servers: ["payments-docs"],
   program: true,
 };

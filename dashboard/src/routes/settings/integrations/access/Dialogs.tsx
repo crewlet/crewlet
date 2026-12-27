@@ -110,7 +110,7 @@ import { GITHUB_ACCESS_NAMES, laneWords } from "./words.ts";
  */
 function rows(lane: Lane, from: AccessDesired, to: AccessDesired): ChangeListRow[] {
   const out: ChangeListRow[] = [];
-  const access = laneWords(lane.key).access;
+  const access = laneWords(lane).access;
   if (from.enabled !== to.enabled) {
     if (!to.enabled) return out;
     // TURNED ON: what it is turned on with.
@@ -123,7 +123,7 @@ function rows(lane: Lane, from: AccessDesired, to: AccessDesired): ChangeListRow
     if (scopeApplies(lane, to))
       out.push({
         kind: "fact",
-        label: laneWords(lane.key).scope?.noun ?? "Scope",
+        label: laneWords(lane).scope?.noun ?? "Scope",
         value: scopeWords(lane, to.scope),
       });
     return out;
@@ -151,7 +151,7 @@ function rows(lane: Lane, from: AccessDesired, to: AccessDesired): ChangeListRow
   if (scopeApplies(lane, to) && scopeWords(lane, from.scope) !== scopeWords(lane, to.scope)) {
     out.push({
       kind: "changed",
-      label: laneWords(lane.key).scope?.noun ?? "Scope",
+      label: laneWords(lane).scope?.noun ?? "Scope",
       from: scopeWords(lane, from.scope),
       to: scopeWords(lane, to.scope),
     });
@@ -290,7 +290,7 @@ function SeatReview({
       {changes.length > 0 && <ChangeList rows={changes} />}
       {off && (
         <Text variant="caption" tone="secondary">
-          {laneWords(lane.key).off}
+          {laneWords(lane).off}
         </Text>
       )}
       {steps ? (
@@ -566,7 +566,7 @@ export function RemoveDialog({
       onClose={onClose}
       onConfirm={onRemove}
     >
-      <p>{laneWords(lane.key).remove}</p>
+      <p>{laneWords(lane).remove}</p>
       <p className="t-caption">
         Turning {seat.name} on at {name} again later creates a new account with a new credential.
       </p>
@@ -593,7 +593,7 @@ export function RotateDialog({
       onClose={onClose}
       onConfirm={onRotate}
     >
-      <p>{laneWords(lane.key).rotate}</p>
+      <p>{laneWords(lane).rotate}</p>
     </SeatConfirm>
   );
 }
@@ -673,7 +673,7 @@ export function ScopeDialog({
   onChange: (scope: string[]) => void;
   onClose: () => void;
 }) {
-  const words = laneWords(lane.key).scope;
+  const words = laneWords(lane).scope;
   const noun = (words?.noun ?? "Scope").toLowerCase();
   const singular = words?.singular ?? "entry";
   const held = want.scope ?? [];

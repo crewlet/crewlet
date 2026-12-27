@@ -37,7 +37,7 @@ func TestEveryGrantLaneSaysHowAnAgentReadsItsGrants(t *testing.T) {
 			if terms.Whole == "" && terms.Account == "" {
 				t.Errorf("%s takes grants but says nowhere a grant naming no entry applies", spec.Lane)
 			}
-			if got := seataccess.GrantTermsOf(spec.Lane); got != terms {
+			if got := seataccess.GrantTermsOf(nil, spec.Lane); got != terms {
 				t.Errorf("%s reads %+v, its catalogue says %+v", spec.Lane, got, terms)
 			}
 		}

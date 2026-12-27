@@ -70,3 +70,29 @@ tools:
     args: {most: {about: The most it may use, kind: number}}
     by: program
     writes: true
+
+checks:
+  project:
+    about: How much of its limit a project has used.
+    needs: Read projects
+    args:
+      project: {from: {atlas: service}}
+    by: program
+    fields: [state, used]
+    said: The project {args.project} is {state}, with {used} used.
+    holds: {by: program}
+
+atlas:
+  parts:
+    projects:
+      by: program
+      label: Projects
+      needs: Read projects
+      holds: [{kind: service}, {kind: domain}]
+    alerts:
+      by: program
+      label: Alerts
+      needs: Read alerts
+      optional: true
+      holds: [{kind: monitor}, {relation: monitored_by, from: service}]
+  owns: domain

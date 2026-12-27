@@ -707,7 +707,7 @@ test("the settings Crewlet puts in a box name its files after its variables", ()
 // sets there, and a lane with nothing set says nothing at all.
 test("the settings Crewlet sets carry the lane's note on them, and nothing without settings", () => {
   const sre = neutralAnswer().seats[1]!.lanes[NEUTRAL_LANE.key]!;
-  const words = laneWords(NEUTRAL_LANE.key);
+  const words = laneWords(NEUTRAL_LANE);
   expect(boxSettingsFact(NEUTRAL_LANE, sre)).toEqual({
     settings: "VENDOR_TOKEN_FILE and .config/crewlet/token",
   });
@@ -734,7 +734,7 @@ test("a credential reads as issued at use, minted when, or provided externally",
   vi.setSystemTime(new Date("2026-11-10T12:00:00Z"));
   const now = Date.now();
   const issued = neutralAnswer().seats[1]!.lanes[NEUTRAL_LANE.key]!.observed;
-  const words = laneWords(NEUTRAL_LANE.key);
+  const words = laneWords(NEUTRAL_LANE);
   expect(credentialNote(NEUTRAL_LANE, issued, now)).toBe(", issued at use");
   expect(credentialNote(NEUTRAL_LANE, issued, now, { ...words, issued: "15 minutes" })).toBe(
     ", issued for 15 minutes at a time, at use",
@@ -935,12 +935,15 @@ test("a grant is part of a seat's draft, with its length from now and its words"
 // CREWLET ONLY SIGNS IN AT A MODULE, so an agent off there has no account of
 // Crewlet's to keep, disable or remove: what it signed in with is forgotten.
 test("an agent off at a module is forgotten, never an account to remove", () => {
+  const person = { ...NEUTRAL_LANE, signed_in: true };
   const sre = neutralAnswer().seats[1]!.lanes[NEUTRAL_LANE.key]!;
   const off = { ...sre, desired: { enabled: false } };
-  expect(availableActions(NEUTRAL_LANE, off, false, false)).toEqual([]);
-  expect(offSentence(NEUTRAL_LANE, off)).toBe("Off. The next sync forgets what it signed in with.");
-  expect(offSentence(NEUTRAL_LANE, off, true)).toBe(
+  expect(availableActions(person, off, false, false)).toEqual([]);
+  // Where the module makes the accounts, one of an agent that is off is there to remove.
+  expect(availableActions(NEUTRAL_LANE, off, false, false)).toContain("remove");
+  expect(offSentence(person, off)).toBe("Off. The next sync forgets what it signed in with.");
+  expect(offSentence(person, off, true)).toBe(
     "This agent left the company. The next sync forgets what it signed in with.",
   );
-  expect(offSentence(NEUTRAL_LANE, offLane())).toMatch(/^Off\. Turning it on lets it act here/);
+  expect(offSentence(person, offLane())).toMatch(/^Off\. Turning it on lets it act here/);
 });

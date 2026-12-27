@@ -94,6 +94,9 @@ func (c *calls) Send(ctx context.Context, r protocol.Request) (protocol.Response
 		room.leave()
 		return protocol.Response{}, c.told(ctx, err)
 	}
+	if c.may.sent != nil {
+		c.may.sent.Add(1)
+	}
 	out := protocol.Response{Status: answer.Status, Header: answer.Header, Outcome: string(answer.Outcome)}
 	if answer.Outcome == module.Yes && len(keeps) > 0 {
 		out.Unkept = c.keep(ctx, keeps, answer)

@@ -71,6 +71,12 @@ func newBench(t *testing.T, replace ...string) *bench {
 		}
 		file = bytes.Replace(file, []byte(replace[i]), []byte(replace[i+1]), 1)
 	}
+	return benchOf(t, file)
+}
+
+// benchOf is [newBench] with another definition's program.
+func benchOf(t *testing.T, file []byte) *bench {
+	t.Helper()
 	d, err := module.Parse(file)
 	if err != nil {
 		t.Fatal(err)

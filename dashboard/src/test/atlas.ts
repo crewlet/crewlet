@@ -123,6 +123,7 @@ export function read(over: Partial<AtlasRead> = {}): AtlasRead {
     ],
     withheld: 0,
     vendor_titles: {},
+    source_titles: {},
     ...over,
   };
 }

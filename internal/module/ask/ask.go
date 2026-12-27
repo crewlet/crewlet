@@ -11,6 +11,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/logging"
@@ -37,10 +38,27 @@ const (
 
 	// DoTool is an agent's call of a tool ([Asker.Tool]).
 	DoTool Do = "tool"
+
+	// DoCheck is one reading for a plan or a watch ([Asker.Check]), and DoHolds
+	// whether the credential may make it ([Asker.Holds]).
+	DoCheck Do = "check"
+	DoHolds Do = "check_holds"
+
+	// DoAtlas is one part of what the company has at the vendor ([Asker.Atlas]).
+	DoAtlas Do = "atlas"
+
+	// DoOptions is what an agent can be given now ([Asker.Offer]).
+	DoOptions Do = "options"
+
+	// DoAccounts is what each agent has at the vendor ([Asker.Accounts]).
+	DoAccounts Do = "accounts"
+
+	// DoChange is one step of a change to an agent's account ([Asker.Change]).
+	DoChange Do = "change"
 )
 
 // Dos is every question.
-var Dos = []Do{DoCompany, DoWebhook, DoTool}
+var Dos = []Do{DoCompany, DoWebhook, DoTool, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange}
 
 // Valid reports whether d is one this build asks.
 func (d Do) Valid() bool { return slices.Contains(Dos, d) }
@@ -110,6 +128,9 @@ type allowed struct {
 
 	// within bounds the run, the time it waits for the vendor included.
 	within time.Duration
+
+	// sent counts the requests that left for the vendor, nil where nobody asks.
+	sent *atomic.Int64
 }
 
 // Unfinished is a question without an answer whose run had sent something by then
@@ -365,6 +386,9 @@ const (
 	maxSaid    = 600
 	maxAddress = 1000
 )
+
+// Error makes r what a question comes to where nothing of it could be answered.
+func (r *Refused) Error() string { return r.Said }
 
 // judge makes r fit to be shown.
 func (r *Refused) judge() error {

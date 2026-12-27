@@ -434,15 +434,19 @@ func (a at) check(half half) Check {
 	if half == agentHalf {
 		known["account"] = func(v at) { c.Account = v.account() }
 		known["level"] = func(v at) { v.r.level = v; c.Level = v.pathInto() }
-	} else {
-		known["by"] = func(v at) { c.By = oneOf(v, Bys) }
+		a.r.named["agent.check"] = a
 	}
+	known["by"] = func(v at) { c.By = oneOf(v, Bys) }
 	a.object(known)
 	if c.By == ByProgram {
-		if c.Request.written() || c.Keeps != nil || !c.Expires.IsZero() {
+		if c.Request.written() || c.Keeps != nil || !c.Expires.IsZero() || c.Account != nil || !c.Level.IsZero() {
 			a.fail("is the program's, which makes its own requests and says what came of them: leave out all but by")
 		}
-		a.asks(companyHalf)
+		if half == companyHalf {
+			a.asks(companyHalf)
+		} else {
+			a.asks() // it says who an agent's credential is, and keeps nothing
+		}
 		return c
 	}
 	a.request(&c.Request, half)

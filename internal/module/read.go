@@ -81,6 +81,9 @@ type reader struct {
 	// access and level are the agent's levels, and where its check reads one.
 	access, level at
 
+	// levelWords are where the levels say what the vendor calls them.
+	levelWords []at
+
 	// program is where the file has one, asked each place that asks it
 	// something, and brought each value it brings.
 	program at

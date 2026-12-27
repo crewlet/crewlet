@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -174,6 +175,31 @@ func (p *modulePass) run(
 func (e *Engine) moduleReads(c *connection.Connection) (connection.Reads, error) {
 	by, err := e.moduleSender(c)
 	return connection.Reads{Connection: c.Name, Sender: by.caller, Asker: by.asker, Read: e.LookupSecret}, err
+}
+
+// readsOf is [Engine.moduleReads] of the connection of that name in company, which may be
+// a change nobody saved yet.
+//
+// A CONNECTION THAT CHANGE ALTERS IS READ AS IT WILL BE, by a sender and an asker of its
+// own: what another version of the module offers, or another account of the company's,
+// says nothing of what this one would. The one that runs keeps what it signed in with.
+func (e *Engine) readsOf(name string, company *config.Company) (connection.Reads, error) {
+	c, err := connection.Of(company, name)
+	if err != nil {
+		return connection.Reads{}, err
+	}
+	if runs, ferr := e.connection(name); ferr == nil && runs.Same(c) {
+		return e.moduleReads(runs)
+	}
+	stored := c.Stored(e.LookupSecret)
+	out := connection.Reads{Connection: c.Name, Read: e.LookupSecret}
+	if out.Sender, err = call.New(call.Options{Definition: c.Module, Connection: c.Name, Stored: stored}); err != nil {
+		return connection.Reads{}, err
+	}
+	if c.Module.Program != nil {
+		out.Asker, err = e.ModuleAsker(c, out.Sender, stored)
+	}
+	return out, err
 }
 
 // Teardown takes back the webhook the module's program registered, and then deletes

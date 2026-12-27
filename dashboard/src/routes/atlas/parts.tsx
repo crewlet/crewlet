@@ -30,7 +30,7 @@ import type {
 } from "~/contract/atlas.ts";
 import type { SetBy } from "~/app/frame/ObjectHeader.tsx";
 import { fmtDateTime, relTime } from "~/lib/format.ts";
-import { seatPath, unitByKey, useOrgIndex } from "~/lib/seats.ts";
+import { seatPath, unitByKey, useOrgIndex, useSeatBadgeOf } from "~/lib/seats.ts";
 import { andList } from "~/lib/words.ts";
 import {
   COVERAGE,
@@ -209,7 +209,19 @@ const INTEGRATION_NAMES: Readonly<Record<string, string>> = {
 };
 
 /** Who or what a source is, in a sentence: "Cloudflare", "the access log", "ada". */
-export function sourceName(source: AtlasSource, seatName: (handle: string) => string): string {
+export type SourceNamer = (source: AtlasSource) => string;
+
+/** How this screen names a source: `titles` are the answer's own. */
+export function useSourceNamer(titles?: AtlasRead["source_titles"]): SourceNamer {
+  const badge = useSeatBadgeOf();
+  return (source) => sourceName(source, titles ?? {}, (handle) => badge(handle).name);
+}
+
+function sourceName(
+  source: AtlasSource,
+  titles: AtlasRead["source_titles"],
+  seatName: (handle: string) => string,
+): string {
   const name = source.name ?? "";
   switch (source.kind) {
     case "settings":
@@ -217,7 +229,7 @@ export function sourceName(source: AtlasSource, seatName: (handle: string) => st
     case "records":
       return RECORDS[name] ?? name;
     case "integration":
-      return INTEGRATION_NAMES[name] ?? VENDORS[name as AtlasVendor]?.name ?? name;
+      return INTEGRATION_NAMES[name] ?? VENDORS[name as AtlasVendor]?.name ?? titles[name] ?? name;
     case "code":
       return `the files of ${name}`;
     case "agent":
@@ -234,14 +246,14 @@ export function sourceName(source: AtlasSource, seatName: (handle: string) => st
  */
 export function sourceSetBy(
   claim: { source: AtlasSource; word?: AtlasWord; observed_at: string },
-  seatName: (handle: string) => string,
+  namer: SourceNamer,
   now: number,
 ): SetBy {
   const { source } = claim;
   const vendor = source.kind === "integration" ? (source.name as AtlasVendor) : undefined;
   const mark = vendor && VENDORS[vendor]?.mark;
   return {
-    actor: sourceName(source, seatName),
+    actor: namer(source),
     verb:
       source.kind === "agent"
         ? "observed"

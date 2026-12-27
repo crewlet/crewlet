@@ -13,9 +13,11 @@ import (
 
 // tracker is the made-up module that uses every part of the format, with each
 // pair of edits made to its file.
-func tracker(t *testing.T, edits ...string) asks.Asks {
+func tracker(t *testing.T, edits ...string) asks.Asks { return of(t, "tracker", edits...) }
+
+func of(t *testing.T, name string, edits ...string) asks.Asks {
 	t.Helper()
-	file, err := os.ReadFile("../testdata/tracker.yaml")
+	file, err := os.ReadFile("../testdata/" + name + ".yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +64,8 @@ func TestEverythingAModuleAsksForIsNamed(t *testing.T) {
 		Tools: []asks.Tool{{Name: "comment", About: "Comment on an issue.", Writes: true},
 			{Name: "find_issues", About: "Search issues by their words."},
 			{Name: "attach", About: "Attach a text file to an issue.", Writes: true}},
-		Checks:  []asks.Check{{Name: "issue_state", About: "The state of an issue.", Said: "Issue {args.issue} is {state}."}},
+		Checks: []asks.Check{{Name: "issue_state", About: "The state of an issue.", Said: "Issue {args.issue} is {state}."}},
+		Atlas:  []asks.AtlasPart{}, Owns: []string{},
 		Servers: []string{"tracker", "regional"},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -76,6 +79,33 @@ const trackersCheck = `  check:
     headers: {X-Region: "{company.region}"}
     keeps: {team: team.name}
 `
+
+// WHAT GOES ON THE ATLAS IS AGREED TO, with whose it is said to be, and so is a module
+// saying which names there are the company's: an update that does so newly asks again.
+func TestWhatAModulePutsOnTheAtlasIsAskedFor(t *testing.T) {
+	t.Parallel()
+	now := of(t, "meter")
+	projects, alerts := asks.AtlasPart{Name: "projects", Label: "Projects", As: "meter"}, asks.AtlasPart{Name: "alerts", Label: "Alerts", As: "meter"}
+	if !slices.Equal(now.Atlas, []asks.AtlasPart{projects, alerts}) || !slices.Equal(now.Owns, []string{"domain"}) {
+		t.Fatalf("asks for %+v, and says %q are the company's", now.Atlas, now.Owns)
+	}
+	for name, c := range map[string]struct {
+		edits []string // to the version before
+		atlas []asks.AtlasPart
+		owns  []string
+	}{
+		"nothing":      {nil, []asks.AtlasPart{}, []string{}},
+		"a part":       {[]string{"    alerts:\n", "    alarms:\n"}, []asks.AtlasPart{alerts}, []string{}},
+		"a label":      {[]string{"label: Alerts", "label: Alarms"}, []asks.AtlasPart{}, []string{}},
+		"whose it is":  {[]string{"atlas:\n  parts:", "atlas:\n  vendor: acme\n  parts:"}, []asks.AtlasPart{projects, alerts}, []string{}},
+		"what is ours": {[]string{"  owns: domain\n", ""}, []asks.AtlasPart{}, []string{"domain"}},
+	} {
+		got := now.Beyond(of(t, "meter", c.edits...))
+		if !slices.Equal(got.Atlas, c.atlas) || !slices.Equal(got.Owns, c.owns) || got.None() != (len(c.atlas)+len(c.owns) == 0) {
+			t.Errorf("%s: asks for %+v and %q", name, got.Atlas, got.Owns)
+		}
+	}
+}
 
 // AN UPDATE IS AGREED TO FOR WHAT IT CAN NEWLY DO OR REACH, and never for how
 // it is worded, which is shown instead.

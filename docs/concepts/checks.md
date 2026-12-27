@@ -76,12 +76,31 @@ checks:
 - **`holds`** is a request the vendor says yes to where the credential may make the check. Without it the check is offered where `company.check` passes.
 - Something the vendor doesn't have is a reading with no value, so `absent` passes.
 
+An argument can also be one of what the connection has [on the atlas](atlas.md#what-a-modules-program-reads): `from: {atlas: service}` takes the services the vendor reported, by the name the vendor gives them. With a setting beside it, it is one of either.
+
+Where one request can't answer, the module's program does:
+
+```yaml
+checks:
+  project:
+    about: How much of its limit a project has used.
+    needs: Read projects
+    args: {project: {from: {atlas: service}}}
+    by: program
+    fields: [state, used]
+    said: The project {args.project} is {state}, with {used} used.
+    holds: {by: program}
+```
+
+The program gets the check's name and arguments and gives a value for each field. It can't change anything at the vendor. The sentence stays the file's, so nothing a program says reaches a model as words.
+
 ## Public URL checks
 
 An engine fetch of any address a model names would carry what the model read to whoever runs that address, with no click. So a `public_url` check reads only:
 
 - the company's Cloudflare zones and every name under them;
 - the public addresses of atlas entries;
+- the domains or host names a connected module's program reported, where its definition [says they are the company's](atlas.md#what-a-modules-program-reads);
 - a Google Play app's store listing (`play.google.com/store/apps/details?id=<app>`);
 - the hosts listed in [`public_hosts`](../getting-started/configuration.md#top-level-fields-tier-b), for sites on no integrated DNS.
 

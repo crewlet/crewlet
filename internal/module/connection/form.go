@@ -199,15 +199,19 @@ func (c *Connection) checked(agent string) []*module.Setting {
 // that is all but what only proves a delivery.
 func (c *Connection) needs(check *module.Check) map[string]bool {
 	needs := map[string]bool{}
-	switch {
-	case check == nil:
+	if check == nil {
 		return needs
-	case check.Asks():
-		for _, s := range c.Module.Company.Settings {
-			needs["company."+s.Name] = !c.proves("company." + s.Name)
+	}
+	if check.Asks() {
+		half, party := "company.", &c.Module.Company
+		if check != party.Check {
+			half, party = "agent.", vendor{c}.forAgents()
 		}
-		for _, k := range c.Module.Company.Keeps {
-			needs["company."+k.Name] = true
+		for _, s := range party.Settings {
+			needs[half+s.Name] = !c.proves(half + s.Name)
+		}
+		for _, k := range party.Keeps {
+			needs[half+k.Name] = true
 		}
 		return needs
 	}
