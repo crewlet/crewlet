@@ -101,7 +101,6 @@ const (
 	LaneJira         Lane = "jira"
 	LaneConfluence   Lane = "confluence"
 	LaneSlack        Lane = "slack"
-	LaneCloudflare   Lane = "cloudflare"
 	LaneDigitalOcean Lane = "digitalocean"
 	LaneScaleway     Lane = "scaleway"
 	LaneAWS          Lane = "aws"
@@ -148,7 +147,7 @@ const (
 func Lanes() []Lane {
 	return []Lane{
 		LaneSlack, LaneJira, LaneConfluence,
-		LaneGitHub, LaneCloudflare, LaneDigitalOcean, LaneScaleway, LaneAWS, LaneGoogleCloud,
+		LaneGitHub, LaneDigitalOcean, LaneScaleway, LaneAWS, LaneGoogleCloud,
 		LaneSSH, LaneMetaAds, LaneAppStoreConnect, LaneAppleAds, LaneGoogleAnalytics, LaneAdMob, LaneAdSense,
 		LaneGoogleAds, LaneSearchConsole, LaneGooglePlay,
 	}
@@ -290,7 +289,7 @@ type Desired struct {
 	//   - jira: the role id.
 	//   - confluence: the space role id, else the space permissions as sorted,
 	//     space-separated `<operation>:<target>` (`create:page read:space`).
-	//   - cloudflare `read`..`secure`; scaleway and aws `read`, `operate`,
+	//   - scaleway and aws `read`, `operate`,
 	//     `administer`; google_cloud `viewer`, `operator`, `administer`; ssh
 	//     `read`, `operate`. Unset reads as the first.
 	Level string `json:"level,omitempty"`

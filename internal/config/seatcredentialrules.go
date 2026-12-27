@@ -47,8 +47,6 @@ func seatFields(kind string) []seatField {
 			{"CLIENT_SECRET", false}, {"CLIENT_ID", false}}
 	case "github":
 		return []seatField{{"APP_KEY", false}, {"APP_WEBHOOK_SECRET", false}, {"APP_TOKEN", true}}
-	case "cloudflare":
-		return []seatField{{"API_TOKEN", true}}
 	case "digitalocean":
 		// RETIRED_TOKEN is a replaced or turned-off seat's token, kept only
 		// until Crewlet's revoke of it at DigitalOcean succeeds, and read by

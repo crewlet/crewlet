@@ -218,8 +218,8 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 	confluence := func(role string, ops []string, spaces ...string) RoleIntegrations {
 		return RoleIntegrations{Confluence: &RoleConfluence{Enabled: yes(), SpaceRole: role, Operations: ops, Spaces: spaces}}
 	}
-	cloudflare := func(level string, grants ...SeatGrant) RoleIntegrations {
-		return RoleIntegrations{Cloudflare: &RoleCloudflare{Enabled: yes(), Level: level, Grants: grants}}
+	scaleway := func(level string, grants ...SeatGrant) RoleIntegrations {
+		return RoleIntegrations{Scaleway: &RoleScaleway{Enabled: yes(), Level: level, Grants: grants}}
 	}
 	sshAt := func(on *bool, level string, hosts ...string) RoleIntegrations {
 		return RoleIntegrations{SSH: &RoleSSH{Enabled: on, Level: level, Hosts: hosts}}
@@ -273,13 +273,13 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 		{"confluence neither", confluence("role", nil, "ENG"), confluence("", nil), ""},
 		{"confluence another role", confluence("role", nil), confluence("other", nil), "confluence.space_role level"},
 
-		{"cloudflare raised", cloudflare("operate"), cloudflare("secure"), "cloudflare.level level"},
-		{"cloudflare its default written out", cloudflare(""), cloudflare("read"), ""},
-		{"cloudflare lowered to its default", cloudflare("operate"), cloudflare(""), ""},
-		{"cloudflare an unknown level", cloudflare("read"), cloudflare("root"), "cloudflare.level level"},
-		{"cloudflare a grant", cloudflare("read"), cloudflare("read", dns), "cloudflare.grants grant"},
-		{"cloudflare a grant taken out", cloudflare("read", dns), cloudflare("read"), ""},
-		{"cloudflare a grant widened", cloudflare("read", dns), cloudflare("read", wider), "cloudflare.grants grant"},
+		{"scaleway raised", scaleway("operate"), scaleway("administer"), "scaleway.level level"},
+		{"scaleway its default written out", scaleway(""), scaleway("read"), ""},
+		{"scaleway lowered to its default", scaleway("operate"), scaleway(""), ""},
+		{"scaleway an unknown level", scaleway("read"), scaleway("root"), "scaleway.level level"},
+		{"scaleway a grant", scaleway("read"), scaleway("read", dns), "scaleway.grants grant"},
+		{"scaleway a grant taken out", scaleway("read", dns), scaleway("read"), ""},
+		{"scaleway a grant widened", scaleway("read", dns), scaleway("read", wider), "scaleway.grants grant"},
 
 		{"ssh raised", ssh("read", "a"), ssh("operate", "a"), "ssh.level level"},
 		{"ssh raised while off", sshAt(no(), "read", "a"), sshAt(no(), "operate", "a"), "ssh.level level"},

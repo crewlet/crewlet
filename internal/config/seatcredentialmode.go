@@ -29,7 +29,7 @@ const (
 // agent's account there. managed is a deployment whose company document only
 // named systems write (`api.auth.company_writers`).
 //
-// Engine mode: an enabled `provisioning` block for cloudflare,
+// Engine mode: an enabled `provisioning` block for
 // digitalocean, scaleway, aws, google_cloud and ssh, an enabled growth
 // block; atlassian's organization block on a Cloud site; github with
 // `provisioning` on a document the engine writes (the manifest flow records its
@@ -49,8 +49,6 @@ func (c *Company) SeatCredentialMode(kind string, managed bool) SeatCredentialMo
 		engine = in.GitHub != nil && in.GitHub.Enabled && in.GitHub.Provisioning != nil && !managed
 	case "slack":
 		engine = in.Slack != nil && strings.TrimSpace(in.Slack.AppConfigToken) != ""
-	case "cloudflare":
-		engine = in.Cloudflare != nil && in.Cloudflare.Enabled && in.Cloudflare.Provisioning != nil
 	case "digitalocean":
 		engine = in.DigitalOcean != nil && in.DigitalOcean.Enabled && in.DigitalOcean.Provisioning != nil
 	case "scaleway":

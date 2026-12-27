@@ -12,7 +12,6 @@ var rules = map[string]seatname.Rule{
 	"meta_ads":          seatname.MetaAds,
 	"digitalocean":      seatname.DigitalOcean,
 	"google":            seatname.Google,
-	"cloudflare":        seatname.Cloudflare,
 	"scaleway":          seatname.Scaleway,
 	"underscores":       {What: "Name", Min: 3, Max: 30, Underscores: true, LetterFirst: true},
 }
@@ -99,7 +98,7 @@ func TestEachVendorCutsToItsOwnLength(t *testing.T) {
 		max  int
 	}{
 		{seatname.DigitalOcean, 30},
-		{seatname.Cloudflare, 120}, {seatname.Scaleway, 64},
+		{seatname.Scaleway, 64},
 	} {
 		if got := seatname.For(c.rule, "Example Co", long); len(got) != c.max {
 			t.Errorf("%s: a %d-character handle gave %d characters, want the vendor's %d",

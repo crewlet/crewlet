@@ -145,7 +145,6 @@ import (
 	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/authz"
 	awsint "github.com/crewlet/crewlet/internal/aws"
-	"github.com/crewlet/crewlet/internal/cloudflare"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -949,18 +948,6 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 	var of *ModuleState
 	inbound := inboundPath(kind)
 	switch kind {
-	case integration.KindCloudflare:
-		block := company.Integrations.Cloudflare
-		guide = cloudflare.Guide()
-		reqs = cloudflare.Requirements(block, s.resolve)
-		at := cloudflareAt()
-		at.Identity = derivedIdentity(func(handle string) string {
-			return cloudflare.TokenName(company.Name, handle)
-		})
-		at.Configured = block != nil
-		seats = credentialSeats(roster, s.resolve, at, "Cloudflare", s.passes.Serves(kind))
-		configured = block != nil
-		enabled = block != nil && block.Enabled
 	case integration.KindGitHub:
 		block := company.Integrations.GitHub
 		guide = github.Guide()
@@ -1643,23 +1630,6 @@ func derivedIdentity(name func(handle string) string) func(*org.Role) string {
 	return func(role *org.Role) string {
 		return name(role.Handle())
 	}
-}
-
-// cloudflareAt is a seat's Cloudflare token where the engine binds it, the
-// header Cloudflare's server reads, with the binding's prefix taken off so the
-// sealed reference resolves as the reference it is.
-func cloudflareAt() seatCredentialAt {
-	at := mcpEnvAt([]string{cloudflare.SeatEnv}, cloudflare.CredentialKeys)
-	prefix := ""
-	if b, ok := config.SeatToolBindingFor(cloudflare.Backend); ok && len(b.Keys) > 0 {
-		prefix = b.Keys[0].Prefix
-	}
-	find := at.Find
-	at.Find = func(role *org.Role) (string, string) {
-		stored, where := find(role)
-		return strings.TrimSpace(strings.TrimPrefix(stored, prefix)), where
-	}
-	return at
 }
 
 // seatCredential finds a seat's credential for one app and says where it is.

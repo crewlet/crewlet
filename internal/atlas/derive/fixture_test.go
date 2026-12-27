@@ -31,8 +31,6 @@ func AcmeCompany() *config.Company {
 	in.Confluence = &config.Confluence{CloudID: "11111111-2222-4333-8444-555555555555"}
 	in.GitHub = &config.GitHub{Enabled: true,
 		Provisioning: &config.GitHubProvisioning{Org: "acme", Repos: []string{"acme/api", "web"}}}
-	in.Cloudflare = &config.Cloudflare{Enabled: true, Provisioning: &config.CloudflareProvisioning{
-		AccountID: "0123456789abcdef0123456789abcdef", Zones: []string{"acme.example", "Acme-Status.example."}}}
 	in.DigitalOcean = &config.DigitalOcean{Provisioning: &config.DigitalOceanProvisioning{Team: "acme"}}
 	in.Scaleway = &config.Scaleway{Enabled: true,
 		Provisioning: &config.ScalewayProvisioning{OrganizationID: "A1B2C3D4-0000-4000-8000-000000000001"}}

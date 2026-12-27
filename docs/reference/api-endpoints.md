@@ -2010,7 +2010,7 @@ Every `/secrets/*` and `/setup/*` route takes `admin`, reads included: the listi
 |--------|------|-------------|
 | `GET` | `/setup/integrations` | What every integration this build can set up still needs, and every connection to a [module](../getting-started/configuration.md#connecting-an-installed-module) the company installed, plus the address third-party apps reach this deployment on. `external_url` carries a single `value`, the `config_path` it was read from (`api.public.external_url` when the node has a [public listener](#which-listener-serves-what), `api.external_url` otherwise; never the person's address where they differ, since every webhook, manifest and redirect is built on it), and `loopback`, true when the address names a loopback host (`localhost`, `127.0.0.0/8` or `::1`), which no third-party app can deliver to. Both are Tier A, required on a node serving this listing and resolved before that file is decoded, so the `present`/`resolved`/`reference` triple of the Tier B pointer cannot occur |
 | `GET` | `/setup/integrations/{kind}` | One integration's requirement list and state. For a [module](#an-installed-modules-connection) `{kind}` is the connection's name. SSH's also carries `ssh`: the authority's public line (`ca_public_key`, and `next_ca_public_key` during a rotation), the lines rotations retired (`retired_ca_public_keys`, newest last; each server drops them when its setup runs again), the `setup_version` this engine renders, the closed set of commands run on a server that lets the atlas read it (`inventory_commands`: `{"command", "containers"}`, `containers` marking the one run only where a server's container reads are on), and each server with its key fingerprints, users, whether the atlas reads it (`inventory`), the agents naming it and its latest Test connection with the current authority, as the server is now (a test from before its fields changed is not shown) |
-| `GET` | `/setup/integrations/{kind}/places` | The integration's pages at its vendor, built for this company: `{"kind", "values", "places"}`. `values` are the company's own values each place takes (a Google Play developer account, a Cloudflare zone), read from its settings with a `${VAR}` resolved and never a credential; each place is `{"place", "label", "which"}`, `label` the page in the vendor's words and `which` the value it takes where the company holds several. The vendor's home comes first, and a page there is one for each of lists the first 25; `values` has them all. A connection to an installed module answers [the pages its module names](../concepts/assistant.md#an-installed-modules-pages), its values keyed by their places (`company.account`, `args.zone`). No address is answered: Ask Crewlet builds each one, https on the vendor's own hosts, into a card (`open_outside`, [ADR-0061](../../adr/0061-a-read-is-named-in-the-answer-never-drawn-as-a-card.md)). `404 unknown_kind` for an integration with no vendor pages, `503 unavailable` where a module or what its connection has on the atlas can't be read just now |
+| `GET` | `/setup/integrations/{kind}/places` | The integration's pages at its vendor, built for this company: `{"kind", "values", "places"}`. `values` are the company's own values each place takes (a Google Play developer account, a GitHub repository), read from its settings with a `${VAR}` resolved and never a credential; each place is `{"place", "label", "which"}`, `label` the page in the vendor's words and `which` the value it takes where the company holds several. The vendor's home comes first, and a page there is one for each of lists the first 25; `values` has them all. A connection to an installed module answers [the pages its module names](../concepts/assistant.md#an-installed-modules-pages), its values keyed by their places (`company.account`, `args.zone`). No address is answered: Ask Crewlet builds each one, https on the vendor's own hosts, into a card (`open_outside`, [ADR-0061](../../adr/0061-a-read-is-named-in-the-answer-never-drawn-as-a-card.md)). `404 unknown_kind` for an integration with no vendor pages, `503 unavailable` where a module or what its connection has on the atlas can't be read just now |
 | `POST` | `/setup/integrations/{kind}/inputs` | Supply or generate those values: credentials are sealed, the rest is patched into the company |
 | `POST` | `/setup/integrations/{kind}/settings` | Write the company's settings that are not credentials: `{"if_match", "summary", "values"}`, the `inputs` write held to fields that are no credential, minted value, step at the vendor, printed value or sign-in client field. `400 invalid_input` naming any other field. Sent under the revision it was prepared at (`if_match`, the `ETag` `GET /setup/integrations/{kind}` answers), a later revision refuses it `409 revision_advanced`. Answers as `inputs` does. Ask Crewlet proposes it only as a setup plan's step (`do_setup_step`), never as a generic change |
 | `GET` | `/setup/integrations/{kind}/requirements/{field}/check` | Check one requirement as it stands, writing nothing: `{"kind", "field", "outcome", "said", "at"}`, `outcome` `done`, `missing`, `unchecked` (one Crewlet cannot see from here) or `unread` (a read that did not happen this time: it failed or the vendor did not answer, which says nothing either way, so a plan keeps checking the step) and `said` a sentence on what is still missing, never a value. A value is judged from the company's settings; the company's identity at the vendor from what it lists there now, never the company document's list: a reader that lists nothing, or not the entries the document names, reads `missing`. Budgeted per person and per requirement on each node: `429 step_check_budget` with a `Retry-After`. `404 not_found` for a field the integration does not have |
@@ -2786,35 +2786,38 @@ Connecting an integration puts a credential into the fleet's sealed secret store
 
 ```json
 {
-  "key": "cloudflare",
+  "key": "gitlab",
   "configured": false,
   "enabled": false,
   "satisfied": false,
   "agents_waiting": [],
-  "summary": "Crewlet gives each agent its own Cloudflare API token, scoped to your zones, and rolls, narrows and deletes it for you.",
+  "summary": "Each agent gets its own service account in your group, so it owns what it builds. The token is kept so the accounts can be removed later.",
   "prepare": [
-    {"id": "create-an-account-api-token", "text": [
-      {"text": "Create an account API token on your "},
-      {"text": "account API tokens page", "url": "https://dash.cloudflare.com/?to=/:account/api-tokens"},
+    {"id": "find-your-top-level-group", "text": [
+      {"text": "Find your "},
+      {"text": "top-level group", "url": "https://gitlab.com/dashboard/groups"},
       {"text": "."}
-    ], "yields": "api_token"},
-    {"id": "paste-the-token-here-and", "text": [{"text": "Paste the token here and test it."}]}
+    ], "yields": "provisioning.group"},
+    {"id": "as-a-group-owner-create", "text": [
+      {"text": "As a group owner, create a "},
+      {"text": "legacy personal access token", "url": "https://gitlab.com/-/user_settings/personal_access_tokens/legacy/new"},
+      {"text": " with:"}
+    ], "grants": ["api"], "yields": "admin_token"},
+    {"id": "paste-it-here-and-test", "text": [{"text": "Paste it here and test it."}]}
   ],
   "requirements": [
     {
-      "field": "api_token",
-      "label": "Provisioner token",
+      "field": "token",
+      "label": "Read-only routing token",
       "kind": "secret",
-      "config_path": "integrations.cloudflare.provisioning.api_token",
-      "secret_name": "CLOUDFLARE_API_TOKEN",
-      "required": true,
-      "connect": true,
+      "config_path": "integrations.gitlab.token",
+      "secret_name": "GITLAB_ROUTING_TOKEN",
+      "required": false,
       "checkable": true,
-      "check_with": ["account_id"],
       "hint": [
-        {"text": "An account API token that can create tokens, from your "},
-        {"text": "account API tokens page", "url": "https://dash.cloudflare.com/?to=/:account/api-tokens"},
-        {"text": "."}
+        {"text": "A read-only token with "},
+        {"ui": ["read_api"]},
+        {"text": ", for thread activity."}
       ],
       "present": false,
       "resolved": null
@@ -2946,10 +2949,10 @@ Answers `201 {"revision_id", "epoch", "wrote_secrets", "reloaded", "state"}`, pl
 `POST /setup/integrations/{kind}/verify` asks the vendor whether a typed value works, a credential or a connection a block printed, through the integration's own probe with read-only calls, and **stores nothing**: not the value, not a `${VAR}` pointer, not a revision, not a reconcile finding. It is what a connect form's Test button calls, so a key is checked while the vendor's page is still open rather than by the next reconcile pass. It is `setup.connect`, the verb connecting is, because it spends a credential at a vendor on a person's hand.
 
 ```bash
-curl -X POST https://engine.example.com/setup/integrations/cloudflare/verify \
+curl -X POST https://engine.example.com/setup/integrations/gitlab/verify \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"field": "api_token", "value": "<the typed token>",
-       "values": {"account_id": "${CLOUDFLARE_ACCOUNT_ID}"}}'
+  -d '{"field": "admin_token", "value": "<the typed token>",
+       "values": {"url": "https://gitlab.example.com"}}'
 ```
 
 | Field | Meaning |
@@ -3368,10 +3371,9 @@ following a link, so the dashboard asks the begin route above for one and
 submits a form.
 ### Each agent's access to an integration
 
-Every integration that has an account or credential per agent (Slack, Atlassian for Jira and Confluence, GitHub, GitLab, Cloudflare, DigitalOcean, Scaleway, AWS, Google Cloud and SSH) has an Agents tab; these routes are what it reads and writes. Each agent seat's setting lives in the company document under `roles[].integrations.<lane>`, in the vendor's own terms: whether the agent is on, its role or level as the identifier the vendor's API takes, GitHub's permissions, and the scope it is narrowed to.
+Every integration that has an account or credential per agent (Slack, Atlassian for Jira and Confluence, GitHub, GitLab, DigitalOcean, Scaleway, AWS, Google Cloud and SSH) has an Agents tab; these routes are what it reads and writes. Each agent seat's setting lives in the company document under `roles[].integrations.<lane>`, in the vendor's own terms: whether the agent is on, its role or level as the identifier the vendor's API takes, GitHub's permissions, and the scope it is narrowed to.
 
 - Level identifiers: a GitLab access level, a Jira project role id.
-- Cloudflare: `read`, `operate`, `configure` or `secure`, each a fixed set of permission groups.
 - DigitalOcean: `read`, `operate` or `administer`, each a fixed set of token scopes.
 - Scaleway: `read`, `operate` or `administer`, each a fixed set of permission sets.
 - AWS: `read`, `operate` or `administer`, each a set of Crewlet's customer managed policies.
@@ -3383,7 +3385,7 @@ A lane is the block's key: `atlassian` has two, `jira` and `confluence`, over on
 
 A connection to an [installed module](#an-installed-modules-connection) answers here too, under the connection's name. Its one lane is on or off, with a level, a scope and extra permissions where the module's file has them; a draft that sets a part it does not have is refused. Where the module has no program to make accounts, a person fills in what the agent signs in with, on the agent's own form, and the account is whoever that signs in as. Two agents can't have the same one unless the module says that agents may share one (a personal token is its maker's), and never with the same credential.
 
-The agent's credential is never in the document or a request. The engine seals it under a name it derives for the seat (`GITLAB_TOKEN_SRE`, `CLOUDFLARE_API_TOKEN_SRE`), binds it to the integration's tool server itself, and answers the name and when it was minted, never the value.
+The agent's credential is never in the document or a request. The engine seals it under a name it derives for the seat (`GITLAB_TOKEN_SRE`, `SLACK_BOT_TOKEN_SRE`), binds it to the integration's tool server itself, and answers the name and when it was minted, never the value.
 
 **`GET /setup/integrations/{kind}/access`** answers the tab:
 
@@ -11172,7 +11174,7 @@ Every count is over **one window**, from `traffic_since` (inclusive) to the inst
 }
 ```
 
-`tools` is **one roll-up per tool** this build serves (`slack`, `atlassian` for the organization, Confluence, Jira and the Forge relay, `github`, `gitlab`, `cloudflare`, `digitalocean`, `scaleway`, `aws`, `google_cloud`, `ssh`), configured or not, then one per [module](../getting-started/configuration.md#modules) the company installed and per connection to one, by its name. `state` is `attention` (a person has to act), `not_connected` (configured and not working yet with nobody owing anything, or this node could not read the status), `connected` or `not_in_use` (no block, or every block switched off; `label` says which). `label` is the state in a reader's words, `reason` one sentence on why, `surface` the surface it was taken from. The rules are [One state per tool](../concepts/integration-reconcile.md#one-state-per-tool).
+`tools` is **one roll-up per tool** this build serves (`slack`, `atlassian` for the organization, Confluence, Jira and the Forge relay, `github`, `gitlab`, `digitalocean`, `scaleway`, `aws`, `google_cloud`, `ssh`), configured or not, then one per [module](../getting-started/configuration.md#modules) the company installed and per connection to one, by its name. `state` is `attention` (a person has to act), `not_connected` (configured and not working yet with nobody owing anything, or this node could not read the status), `connected` or `not_in_use` (no block, or every block switched off; `label` says which). `label` is the state in a reader's words, `reason` one sentence on why, `surface` the surface it was taken from. The rules are [One state per tool](../concepts/integration-reconcile.md#one-state-per-tool).
 
 Every reconcile finding carries `label`, the finding in a few words: its `title` where it has one, else its kind's own words about its `subject` ("An agent identity could not be created for sre"). A finding of kind `credential_expiring` carries `expires_at`, the instant the credential stops working, and one whose `subjects` list its record cut carries `subjects_omitted`, how many more it is about. Each `reconcile` carries `findings_omitted` (findings its record dropped from the end of `findings` to fit), `seat_findings_omitted` (an agent's own it kept without their words, which the agent's row draws), `words_omitted` (any other it kept without its title, detail, remedy and link), each finding counted once, and `findings_unread` (true where the findings could not be read beside the status, `findings` then empty until the next read); see [What a surface's records keep](../concepts/integration-reconcile.md#what-a-surfaces-records-keep).
 

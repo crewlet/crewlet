@@ -31,7 +31,6 @@ func TestAStepsLinkOpensTheCompanysOwnPage(t *testing.T) {
 		{"atlassian", outside.AtlassianAPIKeysURL, outside.Values{"org_id": {"abc-123"}},
 			"https://admin.atlassian.com/o/abc-123/api-keys"},
 		{"google_play", outside.PlayUsersURL, outside.Values{}, outside.PlayUsersURL},
-		{"cloudflare", outside.CloudflareAPITokensURL, outside.Values{}, outside.CloudflareAPITokensURL},
 		{"google_cloud", outside.GoogleCloudNewProjectURL, outside.Values{}, outside.GoogleCloudNewProjectURL},
 		{"github", "https://github.com/acme/web/raw/main/x", outside.Values{"host": {"github.com"},
 			"org": {"acme"}, "repo": {"acme/web"}}, "https://github.com/acme/web"},

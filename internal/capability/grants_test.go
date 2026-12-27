@@ -8,7 +8,6 @@ import (
 
 	_ "github.com/crewlet/crewlet/internal/aws" // registers a lane that takes grants
 	"github.com/crewlet/crewlet/internal/capability"
-	_ "github.com/crewlet/crewlet/internal/cloudflare" // registers a lane that takes grants
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	_ "github.com/crewlet/crewlet/internal/googlecloud" // registers a lane that takes grants
@@ -28,27 +27,27 @@ func TestASeatIsToldTheGrantsItsCredentialHolds(t *testing.T) {
 	t.Parallel()
 	lapse := time.Date(2026, 11, 15, 18, 0, 0, 0, time.UTC)
 	c := company()
-	c.Roles[0].Integrations.Cloudflare.Grants = []config.SeatGrant{
-		{ID: "gaaaaaaaaaa", Permission: "Origin Write", Scope: []string{"example.com"}, ExpiresAt: config.SeatGrantLapseIn(fleettime.New(func() time.Time { return lapse }, nil), 0),
+	c.Roles[0].Integrations.Scaleway.Grants = []config.SeatGrant{
+		{ID: "gaaaaaaaaaa", Permission: "SecretManagerFullAccess", Scope: []string{"11111111-1111-4111-8111-111111111111"}, ExpiresAt: config.SeatGrantLapseIn(fleettime.New(func() time.Time { return lapse }, nil), 0),
 			Target: "api.example.com"},
-		{ID: "gbbbbbbbbbb", Permission: "DNS Write"},
+		{ID: "gbbbbbbbbbb", Permission: "DomainsDNSFullAccess"},
 	}
 	in := input(c)
-	cf := in.Observed[seataccess.LaneCloudflare]
-	cf.Grants = []seataccess.Grant{{Permission: "Origin Write", Scope: []string{"example.com"}}}
-	in.Observed[seataccess.LaneCloudflare] = cf
+	scaleway := in.Observed[seataccess.LaneScaleway]
+	scaleway.Grants = []seataccess.Grant{{Permission: "SecretManagerFullAccess", Scope: []string{"11111111-1111-4111-8111-111111111111"}}}
+	in.Observed[seataccess.LaneScaleway] = scaleway
 	now := capability.Take(in)
 	text := capability.YourAccess(now, []string{toolname.RequestAccess})
 	for _, want := range []string{
-		"Beside it: Origin Write on example.com until 2026-11-15 18:00 UTC, for one change to api.example.com.",
-		"When Cloudflare refuses a call for a permission you lack (403 \"request is not authorized\"), ask for " +
+		"Beside it: SecretManagerFullAccess on 11111111-1111-4111-8111-111111111111 until 2026-11-15 18:00 UTC, for one change to api.example.com.",
+		"When Scaleway refuses a call for a permission you lack (403 `permissions_denied`, or `AccessDenied` from Object Storage), ask for " +
 			"that one permission with request_access",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("Your access lacks %q:\n%s", want, text)
 		}
 	}
-	if strings.Contains(text, "DNS Write") {
+	if strings.Contains(text, "DomainsDNSFullAccess") {
 		t.Errorf("a grant the token does not hold yet was told:\n%s", text)
 	}
 
@@ -87,7 +86,7 @@ func TestASeatIsToldTheGrantsItsCredentialHolds(t *testing.T) {
 func TestYourAccessNamesRequestAccessOnlyToASeatOfferedIt(t *testing.T) {
 	t.Parallel()
 	snap := capability.Take(input(company()))
-	refused := "When Cloudflare refuses a call for a permission you lack (403 \"request is not authorized\"), "
+	refused := "When Scaleway refuses a call for a permission you lack (403 `permissions_denied`, or `AccessDenied` from Object Storage), "
 	for name, tc := range map[string]struct {
 		offered []string
 		named   bool
@@ -96,14 +95,15 @@ func TestYourAccessNamesRequestAccessOnlyToASeatOfferedIt(t *testing.T) {
 		"a seat offered it": {[]string{toolname.CommentOnWorkItem, toolname.RequestAccess}, true, []string{
 			"the grant an administrator sets for you, whatever a vendor's own settings say: ask one for more with " +
 				"`request_access`. This is current",
-			refused + "ask for that one permission with request_access: `integration` is `cloudflare`, `permission` is a permission group, " +
-				"such as `Origin Write`, and `scope` zone names, else every zone the company's agents reach.",
+			refused + "ask for that one permission with request_access: `integration` is `scaleway`, `permission` is a permission set, " +
+				"such as `KubernetesFullAccess`, or `ObjectStorageBucketsWrite` for a bucket's ACL, and `scope` project IDs, " +
+				"else your own projects.",
 		}},
 		"a seat offered no request_access": {[]string{toolname.SubmitWork}, false, []string{
 			"the grant an administrator sets for you, whatever a vendor's own settings say: ask one for more in a " +
 				"message. This is current",
 			refused + "ask an administrator for that one permission in a message; never ask a person to " +
-				"change your credential at Cloudflare by hand.",
+				"change your credential at Scaleway by hand.",
 		}},
 	} {
 		text := capability.YourAccess(snap, tc.offered)
@@ -127,8 +127,8 @@ func TestYourAccessNamesRequestAccessOnlyToASeatOfferedIt(t *testing.T) {
 func TestYourAccessSpeaksEachGrantLanesOwnWords(t *testing.T) {
 	t.Parallel()
 	lanes := seataccess.GrantLanes(nil)
-	if len(lanes) < 4 {
-		t.Fatalf("grant lanes %v, want Cloudflare, Scaleway, AWS and Google Cloud", lanes)
+	if len(lanes) < 3 {
+		t.Fatalf("grant lanes %v, want Scaleway, AWS and Google Cloud", lanes)
 	}
 	for _, lane := range lanes {
 		terms := seataccess.GrantTermsOf(nil, lane)

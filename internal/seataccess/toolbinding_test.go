@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	_ "github.com/crewlet/crewlet/internal/aws"
-	"github.com/crewlet/crewlet/internal/cloudflare"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/digitalocean"
 	"github.com/crewlet/crewlet/internal/github"
@@ -97,9 +96,8 @@ func TestRecognisedKeysAreTheVendorsCredentialKeys(t *testing.T) {
 	t.Parallel()
 	vendors := map[string][]string{
 		"github":       github.CredentialKeys,
-		"cloudflare":   cloudflare.CredentialKeys,
-		"digitalocean": digitalocean.CredentialKeys,
 		"scaleway":     scaleway.CredentialKeys,
+		"digitalocean": digitalocean.CredentialKeys,
 		"google_cloud": googlecloud.CredentialKeys,
 	}
 	for _, b := range catalogue.Bindings() {
@@ -174,9 +172,8 @@ func TestEveryLaneAServerReadsNamesItsEntry(t *testing.T) {
 	t.Parallel()
 	for lane, want := range map[seataccess.Lane]string{
 		seataccess.LaneGitHub: "github", robots: "",
-		seataccess.LaneCloudflare: "cloudflare",
-		seataccess.LaneSlack:      "slack",
-		seataccess.LaneJira:       "atlassian", seataccess.LaneConfluence: "atlassian",
+		seataccess.LaneSlack: "slack",
+		seataccess.LaneJira:  "atlassian", seataccess.LaneConfluence: "atlassian",
 		seataccess.LaneScaleway: "scaleway", seataccess.LaneSSH: "", seataccess.LaneGoogleCloud: "google-cloud-monitoring",
 	} {
 		if got := seataccess.ToolServerOf(&config.Company{}, lane); got != want {

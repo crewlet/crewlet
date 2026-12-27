@@ -74,7 +74,6 @@ var Tools = []Tool{
 		{"forge", "Forge relay"},
 	}},
 	{Key: "github", Name: "GitHub", Surfaces: []ToolSurface{{string(KindGitHub), "GitHub"}}},
-	{Key: "cloudflare", Name: "Cloudflare", Surfaces: []ToolSurface{{string(KindCloudflare), "Cloudflare"}}},
 	{Key: "digitalocean", Name: "DigitalOcean", Surfaces: []ToolSurface{{string(KindDigitalOcean), "DigitalOcean"}}},
 	{Key: "scaleway", Name: "Scaleway", Surfaces: []ToolSurface{{string(KindScaleway), "Scaleway"}}},
 	{Key: "aws", Name: "AWS", Surfaces: []ToolSurface{{string(KindAWS), "AWS"}}},

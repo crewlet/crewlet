@@ -3,7 +3,7 @@
  * suites: a made-up module's Pager (SRE an Admin, its tool live, the rest
  * off), Acme's GitHub (every agent on, with the app permissions its
  * old tier registered), its GitLab (Dev a Developer in a group that lists no
- * projects), its Cloudflare (SRE able to purge, the rest off), its
+ * projects), its robots module (SRE able to build, the rest off), its
  * DigitalOcean (SRE's token at Operate, the rest off), its Scaleway (SRE
  * operating the production project, PM off), its AWS (SRE's role on Operate,
  * the rest off) and its Google Cloud (SRE an Operator on production, the rest
@@ -21,7 +21,6 @@ import type {
   AccessIdentityGuide,
   AccessIdentityMode,
   AccessIdentityStatus,
-  AccessLaneKey,
   AccessOptions,
   AccessSeat,
   AccessSeatLane,
@@ -37,7 +36,7 @@ export const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
  * An installed module's lane, whose levels its own program lists. No app is
  * called this, so the suites that only need an example outlive every one.
  */
-export const PAGER = "pager" as AccessLaneKey;
+export const PAGER = "pager";
 
 const PAGER_OPTIONS: AccessOptions = {
   lane: PAGER,
@@ -88,38 +87,38 @@ const GITLAB_OPTIONS: AccessOptions = {
 };
 
 /**
- * Cloudflare's four fixed levels, each a set of permission groups the engine
- * resolves, with the engine's notes; Secure waits on groups the provisioner
- * token does not hold.
+ * An installed module's four levels, with the notes of its definition; Secure
+ * waits on what the company's own key may not do yet.
  */
-const CLOUDFLARE_OPTIONS: AccessOptions = {
-  lane: "cloudflare",
-  tool_server: "cloudflare",
+const ROBOTS_OPTIONS: AccessOptions = {
+  lane: "robots",
+  tool_server: "robots",
   live: false,
   rotatable: true,
+  levelled: true,
   levels: [
     {
       id: "read",
       name: "Read",
-      note: "Reads zones, zone settings, DNS, cache rules, transform rules, firewall and WAF rules, IP lists, SSL and analytics.",
+      note: "Reads projects, builds and their logs, artifacts, schedules, queues and usage.",
     },
     {
       id: "operate",
       name: "Operate",
-      note: "Everything Read does, plus purging the cache and editing cache rules.",
+      note: "Everything Read does, plus starting and stopping builds.",
     },
     {
       id: "configure",
       name: "Configure",
-      note: "Everything Operate does, plus editing transform rules, compression rules and every zone setting, the SSL mode and security level included.",
+      note: "Everything Operate does, plus editing schedules, queues and every project setting, the default branch included.",
     },
     {
       id: "secure",
       name: "Secure",
       administers: true,
-      note: "Everything Configure does, plus editing the zones' WAF rules and the account's IP lists. It can leave access behind that outlives the agent's token: an allow or skip rule, or an address added to an IP list.",
+      note: "Everything Configure does, plus managing members and shared secrets. It can leave access behind that outlives the agent's token: a member it added, or a secret it shared with another project of the company.",
       unavailable:
-        "The Secure level is unavailable until the provisioner token holds Zone WAF: Edit and Account Filter Lists: Edit",
+        "The Secure level is unavailable until the admin key may manage members and shared secrets",
     },
   ],
 };
@@ -324,7 +323,6 @@ export const JIRA_LANE = laneOf(JIRA_OPTIONS);
 export const CONFLUENCE_LANE = laneOf(CONFLUENCE_OPTIONS);
 export const GITHUB_LANE = laneOf(GITHUB_OPTIONS);
 export const GITLAB_LANE = laneOf(GITLAB_OPTIONS);
-export const CLOUDFLARE_LANE = laneOf(CLOUDFLARE_OPTIONS);
 export const DIGITALOCEAN_LANE = laneOf(DIGITALOCEAN_OPTIONS);
 export const SCALEWAY_LANE = laneOf(SCALEWAY_OPTIONS);
 export const GOOGLE_CLOUD_LANE = laneOf(GOOGLE_CLOUD_OPTIONS);
@@ -1012,27 +1010,27 @@ export function jiraAnswer(): AccessAnswer {
   };
 }
 
-/** Cloudflare with SRE's token on Operate and its tool live, PM off at the default level. */
-export function cloudflareAnswer(): AccessAnswer {
+/** A module that makes the accounts: SRE on at Operate and its tool live, PM off at the default level. */
+export function robotsAnswer(): AccessAnswer {
   return {
-    kind: "cloudflare",
-    name: "Cloudflare",
+    kind: "robots",
+    name: "Acme Robots",
     revision: "rev-7",
     syncing: false,
     last_sync_at: ago(4 * MIN),
-    options: [CLOUDFLARE_OPTIONS],
+    options: [ROBOTS_OPTIONS],
     seats: [
-      seat("pm", "PM", { cloudflare: offLane("read") }),
+      seat("pm", "PM", { robots: offLane("read") }),
       seat("sre", "SRE", {
-        cloudflare: onLane({
-          variable: "CLOUDFLARE_API_TOKEN_SRE",
+        robots: onLane({
+          variable: "MODULE_ROBOTS__TOKEN__SRE",
           desired: { enabled: true, level: "operate" },
           observed: {
             exists: true,
             enabled: true,
             account: "crewlet-acme-sre",
             level: "operate",
-            credential: { variable: "CLOUDFLARE_API_TOKEN_SRE", minted_at: ago(DAY) },
+            credential: { variable: "MODULE_ROBOTS__TOKEN__SRE", minted_at: ago(DAY) },
           },
         }),
       }),
@@ -1041,50 +1039,50 @@ export function cloudflareAnswer(): AccessAnswer {
 }
 
 /**
- * Cloudflare whose catalogue offers grants beside a level: Origin Rules read
- * and edit on its one zone, and DNS Write, which the provisioner does not
- * hold; SRE holds Origin Rules: Edit on example.com for good.
+ * The module with a catalogue of grants beside a level: Builds read and edit
+ * on its one project, and members.write, which the company's key does not
+ * hold; SRE holds Builds: Edit on web for good.
  */
-export function cloudflareGrantsAnswer(): AccessAnswer {
-  const answer = cloudflareAnswer();
+export function robotsGrantsAnswer(): AccessAnswer {
+  const answer = robotsAnswer();
   answer.options = [
     {
-      ...CLOUDFLARE_OPTIONS,
+      ...ROBOTS_OPTIONS,
       grants: [
-        { id: "Origin Read", name: "Origin Rules: Read", group: "Zone", scope_kind: "zone" },
+        { id: "builds.read", name: "Builds: Read", group: "Project", scope_kind: "project" },
         {
-          id: "Origin Write",
-          name: "Origin Rules: Edit",
-          group: "Zone",
-          scope_kind: "zone",
+          id: "builds.write",
+          name: "Builds: Edit",
+          group: "Project",
+          scope_kind: "project",
           write: true,
         },
         {
-          id: "DNS Write",
-          name: "DNS Write",
-          group: "Zone",
-          scope_kind: "zone",
+          id: "members.write",
+          name: "members.write",
+          group: "Project",
+          scope_kind: "project",
           write: true,
-          unavailable: "The provisioner token does not hold DNS Write",
-          missing: ["DNS Write"],
+          unavailable: "The admin key does not hold members.write",
+          missing: ["members.write"],
         },
       ],
-      grant_scope: ["example.com"],
-      grant_whole: "every zone the company's agents reach",
+      grant_scope: ["web"],
+      grant_whole: "every project it reaches",
       grant_account: "the account",
     },
   ];
-  const sre = answer.seats.find((s) => s.handle === "sre")!.lanes.cloudflare!;
+  const sre = answer.seats.find((s) => s.handle === "sre")!.lanes.robots!;
   sre.desired = {
     ...sre.desired,
     grants: [
       {
         id: "gaaaaaaaaaa",
-        permission: "Origin Write",
-        scope: ["example.com"],
+        permission: "builds.write",
+        scope: ["web"],
         granted_by: "Ada",
         granted_at: ago(DAY),
-        reason: "an origin rule for the new backend",
+        reason: "a build for the new backend",
       },
     ],
   };
@@ -1155,7 +1153,7 @@ export function scalewayGrantsAnswer(): AccessAnswer {
  * asserts a shape some vendor's engine does not send.
  */
 const NEUTRAL_OPTIONS: AccessOptions = {
-  lane: "neutral" as AccessLaneKey,
+  lane: "neutral",
   live: false,
   levels: [{ id: "use", name: "Use" }],
 };

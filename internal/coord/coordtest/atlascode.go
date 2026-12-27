@@ -137,12 +137,12 @@ var atlasCodeScanCases = []fleetCase{
 	{name: "a standing is kept apart from the atlas sources' standings", fn: func(h *fleetHarness) {
 		// The collect duty forgets every key of its bucket that is no source
 		// of its build, which is what a repository's id is to it.
-		h.putAtlasCodeScan("cloudflare", `{"tip":"1"}`)
-		h.putAtlasSource("cloudflare", `{"calls":1}`)
-		if err := h.f.DeleteAtlasSourceStatus(h.ctx, "cloudflare"); err != nil {
+		h.putAtlasCodeScan("scaleway", `{"tip":"1"}`)
+		h.putAtlasSource("scaleway", `{"calls":1}`)
+		if err := h.f.DeleteAtlasSourceStatus(h.ctx, "scaleway"); err != nil {
 			h.t.Fatal(err)
 		}
-		if got, _ := h.atlasCodeScan(coord.AtlasCodeGitlet, "cloudflare"); got != `{"tip":"1"}` {
+		if got, _ := h.atlasCodeScan(coord.AtlasCodeGitlet, "scaleway"); got != `{"tip":"1"}` {
 			h.t.Fatalf("forgetting the source's standing took the scan's with it: %q", got)
 		}
 	}},

@@ -29,7 +29,7 @@ func SeatAccessOn(enabled *bool) bool { return enabled != nil && *enabled }
 // SeatAccessLanes is every per-seat block, by its key under
 // `roles[].integrations`.
 func SeatAccessLanes() []string {
-	return append([]string{"slack", "jira", "confluence", "github", "cloudflare", "digitalocean", "scaleway", "aws", "google_cloud", "ssh"}, growthSeatKeys()...)
+	return append([]string{"slack", "jira", "confluence", "github", "digitalocean", "scaleway", "aws", "google_cloud", "ssh"}, growthSeatKeys()...)
 }
 
 // SeatScope is the key and the entries of r's scope at lane: the containers
@@ -155,10 +155,6 @@ func (r *Role) seatEnabledField(lane string) **bool {
 	case "slack":
 		if in.Slack != nil {
 			return &in.Slack.Enabled
-		}
-	case "cloudflare":
-		if in.Cloudflare != nil {
-			return &in.Cloudflare.Enabled
 		}
 	case "digitalocean":
 		if in.DigitalOcean != nil {

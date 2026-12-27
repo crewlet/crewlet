@@ -42,14 +42,14 @@ func TestEveryFlushAfterASealOrAClearRebuilds(t *testing.T) {
 	}
 	_ = sink.Flush(ctx)
 	w.awaitReloads(t, 1)
-	if err := sink.Record(ctx, "CLOUDFLARE_API_TOKEN_SRE", "value"); err != nil {
+	if err := sink.Record(ctx, "GITLAB_TOKEN_SRE", "value"); err != nil {
 		t.Fatalf("record: %v", err)
 	}
 	_ = sink.Flush(ctx)
 	if !armed() {
 		t.Fatal("a second flush after a seal asked for no re-activation")
 	}
-	if err := sink.Forget(ctx, "CLOUDFLARE_API_TOKEN_SRE"); err != nil {
+	if err := sink.Forget(ctx, "GITLAB_TOKEN_SRE"); err != nil {
 		t.Fatalf("forget: %v", err)
 	}
 	if !sink.changed {
@@ -261,7 +261,7 @@ roles:
 	}
 	// AN INTEGRATION THE COMPANY DOES NOT CONNECT is not configured, and
 	// says nothing.
-	if _, err := managed.syncSeatAccess(t.Context(), integration.KindCloudflare, seatSync{}); !errors.Is(err, integration.ErrNotConfigured) {
+	if _, err := managed.syncSeatAccess(t.Context(), integration.KindAWS, seatSync{}); !errors.Is(err, integration.ErrNotConfigured) {
 		t.Fatalf("an unconnected integration's sync = %v, want it not configured", err)
 	}
 }

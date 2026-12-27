@@ -18,15 +18,12 @@ type PublicHosts struct {
 	Exact []string
 }
 
-// HostsOf are c's configured public hosts (its Cloudflare zones and
-// `public_hosts`) with what the caller read from the atlas: the zones the
-// Cloudflare account answers, and the entries' public addresses.
+// HostsOf are c's `public_hosts` with what the caller read from the atlas: the
+// zones a connection's vendor says are the company's, and the entries' public
+// addresses.
 func HostsOf(c *config.Company, zones, addresses []string) PublicHosts {
 	h := PublicHosts{Zones: slices.Clone(zones), Exact: slices.Clone(addresses)}
 	if c != nil {
-		if cf := c.Integrations.Cloudflare; cf != nil && cf.Provisioning != nil {
-			h.Zones = append(h.Zones, cf.Provisioning.Zones...)
-		}
 		h.Exact = append(h.Exact, c.PublicHosts...)
 	}
 	return h
