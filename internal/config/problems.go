@@ -228,7 +228,7 @@ var problemKinds = []struct {
 	// key accepts, and a budget keyed by something no calendar window is
 	// a value outside the set — the company's own block reports the first
 	// as [ErrOutOfRange] through the same org rule.
-	{"out_of_range", org.ErrTokenCeiling},
+	{"out_of_range", org.ErrCeiling},
 	{"unknown_value", org.ErrUnknownWindow},
 	{"conflict", org.ErrAgentSeatField},
 	{"conflict", org.ErrUnrunnableSchedule},

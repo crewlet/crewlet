@@ -32,13 +32,7 @@ type TokenBudget struct {
 }
 
 // byPeriod is the authored ceilings in [period.Periods] order.
-//
-// AN ARRAY SIZED BY THE PERIOD LIST, so a fourth period added there stops
-// this compiling until it has a key here, rather than becoming a window every
-// company silently leaves uncapped because no document can name it.
-func (b TokenBudget) byPeriod() [len(period.Periods)]*int {
-	return [...]*int{b.Day, b.Week, b.Month}
-}
+func (b TokenBudget) byPeriod() [len(period.Periods)]*int { return windowCeilings(b).byPeriod() }
 
 // Ceilings is the budget as the engine reads it: each capped window's
 // ceiling, keyed by period. A window the document leaves out is absent, and a
@@ -48,23 +42,17 @@ func (b TokenBudget) byPeriod() [len(period.Periods)]*int {
 // is what stands between a 0 and a running company, and a Ceilings that
 // quietly dropped one would turn a refused document into an uncapped one
 // wherever a caller built the org without validating.
-func (b TokenBudget) Ceilings() org.TokenCeilings {
-	var out org.TokenCeilings
-	for i, ceiling := range b.byPeriod() {
-		if ceiling == nil {
-			continue
-		}
-		if out == nil {
-			out = org.TokenCeilings{}
-		}
-		out[period.Periods[i]] = *ceiling
-	}
-	return out
+func (b TokenBudget) Ceilings() org.TokenCeilings { return windowCeilings(b).ceilings() }
+
+// UnmarshalYAML reads a token budget ([windowCeilings.readYAML]).
+func (b *TokenBudget) UnmarshalYAML(node *yaml.Node) error {
+	return (*windowCeilings)(b).readYAML(node, countsTokens)
 }
 
-// tokenBudgetFields decodes the mapping without re-entering TokenBudget's own
-// unmarshalers; see [phaseLLMFields] for why a distinct type is the way.
-type tokenBudgetFields TokenBudget
+// UnmarshalJSON reads a token budget ([windowCeilings.readJSON]).
+func (b *TokenBudget) UnmarshalJSON(data []byte) error {
+	return (*windowCeilings)(b).readJSON(data, countsTokens)
+}
 
 // A custom unmarshaler is matched structurally, so a signature that drifts by
 // one character would stop being called with nothing saying so.
@@ -73,64 +61,110 @@ var (
 	_ json.Unmarshaler = (*TokenBudget)(nil)
 )
 
-// errTokenBudgetShape is the refusal of a budget that is neither a mapping nor
-// a number, in both encodings.
-var errTokenBudgetShape = errors.New("token_budget must be a mapping of " +
-	"ceilings per calendar window (`day`, `week` and `month`, each " +
-	"optional), e.g. `token_budget: {day: 2000000}`")
-
-// oneNumberRefusal is the refusal of `token_budget: <number>`, in both
-// encodings: the author's own number in the example when it could be a
-// ceiling, so the line to write is one they can paste — a 0 or a negative was
-// never a ceiling, and echoing it would suggest one.
-func oneNumberRefusal(value string) string {
-	example := "40000000"
-	if n, err := strconv.Atoi(value); err == nil && n >= 1 {
-		example = strconv.Itoa(n)
-	}
-	return "token_budget is a ceiling per calendar window, not one number: " +
-		"one number was a ceiling for the life of the deployment, which no " +
-		"window is. Write it under the window it should reset on, e.g. " +
-		"`token_budget: {month: " + example + "}`. `day`, `week` and `month` " +
-		"are each optional, and a window with no key has no ceiling"
+// windowCeilings is a ceiling per calendar window, the one shape a budget is
+// written in, whatever it counts. Each budget is a type of its own, as
+// [TokenBudget] is, for its words in the schema; its words in a refusal are its
+// [counts].
+type windowCeilings struct {
+	Day   *int `yaml:"day,omitempty" json:"day,omitempty"`
+	Week  *int `yaml:"week,omitempty" json:"week,omitempty"`
+	Month *int `yaml:"month,omitempty" json:"month,omitempty"`
 }
 
-// UnmarshalYAML accepts the mapping, through the strict decoder, and refuses
-// every other shape by what the author should write instead.
+// counts is what a budget counts, in the words of its refusals and its advice.
+type counts struct {
+	org.Counted
+	// day and month are ceilings a refusal shows, for a line an author can paste.
+	day, month int
+	// refused is what a ceiling that is reached refuses.
+	refused string
+}
+
+// countsTokens is a token budget's words.
+var countsTokens = counts{Counted: org.CountedTokens, day: 2_000_000, month: 40_000_000, refused: "a turn"}
+
+// shape is the refusal of a budget that is neither a mapping nor a number, in
+// both encodings.
+func (c counts) shape() string {
+	return fmt.Sprintf("%[1]s must be a mapping of ceilings per calendar window "+
+		"(`day`, `week` and `month`, each optional), e.g. `%[1]s: {day: %[2]d}`", c.Key, c.day)
+}
+
+// oneNumber is the refusal of `<key>: <number>`, in both encodings: the
+// author's own number in the example when it could be a ceiling, so the line to
+// write is one they can paste — a 0 or a negative was never a ceiling, and
+// echoing it would suggest one.
+func (c counts) oneNumber(value string) string {
+	example := c.month
+	if n, err := strconv.Atoi(value); err == nil && n >= 1 {
+		example = n
+	}
+	return fmt.Sprintf("%[1]s is a ceiling per calendar window, not one number: one "+
+		"number would be a ceiling for the life of the deployment, which no window is. "+
+		"Write it under the window it should reset on, e.g. `%[1]s: {month: %[2]d}`. "+
+		"`day`, `week` and `month` are each optional, and a window with no key has no "+
+		"ceiling", c.Key, example)
+}
+
+// byPeriod is the authored ceilings in [period.Periods] order.
+//
+// AN ARRAY SIZED BY THE PERIOD LIST, so a fourth period added there stops
+// this compiling until it has a key here, rather than becoming a window every
+// company silently leaves uncapped because no document can name it.
+func (w windowCeilings) byPeriod() [len(period.Periods)]*int {
+	return [...]*int{w.Day, w.Week, w.Month}
+}
+
+// ceilings is each capped window's ceiling, or nil ([TokenBudget.Ceilings]).
+func (w windowCeilings) ceilings() map[period.Period]int {
+	var out map[period.Period]int
+	for i, ceiling := range w.byPeriod() {
+		if ceiling == nil {
+			continue
+		}
+		if out == nil {
+			out = map[period.Period]int{}
+		}
+		out[period.Periods[i]] = *ceiling
+	}
+	return out
+}
+
+// readYAML accepts the mapping, through the strict decoder, and refuses every
+// other shape by what the author should write instead.
 //
 // It EXISTS FOR THE REFUSAL. The accepted shape is exactly the struct's, which
 // is why the schema needs no hand-written fragment for it; what yaml's own
-// decoder would say about `token_budget: 10000000` — the form every example
-// company and the quickstart used to show — names a Go type, and the person
-// reading it needs the line to write instead.
-func (b *TokenBudget) UnmarshalYAML(node *yaml.Node) error {
+// decoder would say about `token_budget: 10000000` names a Go type, and the
+// person reading it needs the line to write instead.
+func (w *windowCeilings) readYAML(node *yaml.Node, of counts) error {
 	for node.Kind == yaml.AliasNode && node.Alias != nil {
 		node = node.Alias
 	}
 	switch {
 	case node.Tag == "!!null":
-		*b = TokenBudget{}
+		*w = windowCeilings{}
 		return nil
 	case node.Kind == yaml.MappingNode:
-		var fields tokenBudgetFields
+		var fields windowCeilings
 		// Strictly: `token_budget: {dya: 5}` must not read as a budget
 		// that caps nothing.
 		if err := decodeKnown(node, &fields); err != nil {
 			return err
 		}
-		*b = TokenBudget(fields)
+		*w = fields
 		return nil
 	case node.Kind == yaml.ScalarNode && node.ShortTag() == "!!int":
-		return nodeFault(node, oneNumberRefusal(node.Value))
+		return nodeFault(node, of.oneNumber(node.Value))
 	default:
-		return nodeFault(node, errTokenBudgetShape.Error())
+		return nodeFault(node, of.shape())
 	}
 }
 
-// UnmarshalJSON is [TokenBudget.UnmarshalYAML] for the JSON door: a document
-// reaches the engine through it as well — a `PUT /config` body, a stored
-// revision — and encoding/json's own word on
-// `"token_budget": 10000000` names a Go type rather than the line to write.
+// readJSON is [windowCeilings.readYAML] for the JSON door: a document reaches
+// the engine through it as well — a `PUT /config` body, a stored revision — and
+// encoding/json's own word on `"token_budget": 10000000` names a Go type rather
+// than the line to write.
 //
 // LENIENT ABOUT A KEY IT DOES NOT KNOW, where the YAML reader is strict, for
 // [DecodeCompany]'s reason: a stored revision is read by peers on other
@@ -138,45 +172,50 @@ func (b *TokenBudget) UnmarshalYAML(node *yaml.Node) error {
 // an outage in the older direction. Strictness is the import's, which reads
 // YAML. A 0 decodes, as it does from YAML, and [Company.Validate] refuses it
 // at the key.
-func (b *TokenBudget) UnmarshalJSON(data []byte) error {
+func (w *windowCeilings) readJSON(data []byte, of counts) error {
 	trimmed := bytes.TrimSpace(data)
 	switch {
 	case len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")):
-		*b = TokenBudget{}
+		*w = windowCeilings{}
 		return nil
 	case trimmed[0] == '{':
-		var fields tokenBudgetFields
+		var fields windowCeilings
 		if err := json.Unmarshal(trimmed, &fields); err != nil {
 			// NAMED AT THE KEY, and never at the decoding type: the
 			// library's own word for `{"day": "many"}` names a struct
 			// nobody wrote.
 			var typed *json.UnmarshalTypeError
 			if errors.As(err, &typed) && typed.Field != "" {
-				return fmt.Errorf("token_budget.%s must be a whole number of "+
-					"tokens, got a JSON %s", typed.Field, typed.Value)
+				return fmt.Errorf("%s.%s must be a whole number of %ss, got a JSON %s",
+					of.Key, typed.Field, of.Unit, typed.Value)
 			}
-			return fmt.Errorf("token_budget: %w", err)
+			return fmt.Errorf("%s: %w", of.Key, err)
 		}
-		*b = TokenBudget(fields)
+		*w = fields
 		return nil
 	}
 	var n json.Number
 	if err := json.Unmarshal(trimmed, &n); err == nil {
-		return errors.New(oneNumberRefusal(n.String()))
+		return errors.New(of.oneNumber(n.String()))
 	}
-	return errTokenBudgetShape
+	return errors.New(of.shape())
 }
 
 // validate refuses a ceiling below one token, at the key to remove.
 //
 // THE COMPANY'S OWN BLOCK ONLY, and through internal/org's one rule
-// ([org.TokenCeilings.Faults]), which a seat's budget is held to as well — by
+// ([org.CeilingFaults]), which a seat's budget is held to as well — by
 // [org.Role.Validate], which [Company.Validate] runs over every seat. A seat's
 // block is not checked here too: it would report the same key twice, once in
 // each package's words.
 func (b TokenBudget) validate(path Path) error {
+	return windowCeilings(b).validate(path, countsTokens)
+}
+
+// validate is [TokenBudget.validate] of a budget of anything.
+func (w windowCeilings) validate(path Path, of counts) error {
 	var p problems
-	for _, f := range b.Ceilings().Faults() {
+	for _, f := range org.CeilingFaults(w.ceilings(), of.Counted) {
 		p.add(at(path, string(f.Window)), ErrOutOfRange, "%s", f.Error())
 	}
 	return p.err()
@@ -203,16 +242,21 @@ var windowPairs = []struct {
 	{period.Week, period.Month, 6, "a month overlaps at most 6 ISO weeks", false},
 }
 
+// warnings is [windowCeilings.warnings] of a token budget.
+func (b TokenBudget) warnings(path Path, whose string) []Warning {
+	return windowCeilings(b).warnings(path, whose, countsTokens)
+}
+
 // warnings is every ceiling in this one budget that another ceiling in it
-// makes unable to refuse a turn, located at the key that does nothing; whose
+// makes unable to refuse anything, located at the key that does nothing; whose
 // is the budget's holder as its Item names it ("company", or empty on a
 // seat's, which the warning names apart).
 //
 // PAIRWISE, and each warning names the one pair it is about, because what an
 // author does next is decided by that pair: lower the idle ceiling, or remove
 // it. A ceiling made idle only by two others at once is not reported.
-func (b TokenBudget) warnings(path Path, whose string) []Warning {
-	ceilings := b.Ceilings()
+func (w windowCeilings) warnings(path Path, whose string, of counts) []Warning {
+	ceilings := w.ceilings()
 	var out []Warning
 	for _, pair := range windowPairs {
 		short, hasShort := ceilings[pair.short]
@@ -221,52 +265,52 @@ func (b TokenBudget) warnings(path Path, whose string) []Warning {
 			// Refused, or not a pair: validate owns a ceiling below one.
 			continue
 		}
-		var w Warning
+		var found Warning
 		switch {
 		case short >= long && pair.inside:
-			w = idleInsideAdvice.raise(at(path, string(pair.short)), fmt.Sprintf(
-				"token_budget.%s (%d) is at or above token_budget.%s (%d), so it "+
-					"can never refuse a turn: a %s lies inside one %s, whose "+
+			found = idleInsideAdvice.raise(at(path, string(pair.short)), fmt.Sprintf(
+				"%s.%s (%d) is at or above %s.%s (%d), so it "+
+					"can never refuse %s: a %s lies inside one %s, whose "+
 					"ceiling is reached first. Remove it, or lower it below %d to "+
 					"hold one %s to a share of the %s",
-				pair.short, short, pair.long, long, pair.short, pair.long, long,
-				pair.short, pair.long))
-			w.Item = limitItem(whose, pair.short)
+				of.Key, pair.short, short, of.Key, pair.long, long, of.refused,
+				pair.short, pair.long, long, pair.short, pair.long))
+			found.Item = limitItem(whose, pair.short)
 		case short >= long:
-			w = idleStraddleAdvice.raise(at(path, string(pair.short)), fmt.Sprintf(
-				"token_budget.%s (%d) is at or above token_budget.%s (%d), so it "+
-					"can refuse a turn only in a %s that straddles two %ss: "+
+			found = idleStraddleAdvice.raise(at(path, string(pair.short)), fmt.Sprintf(
+				"%s.%s (%d) is at or above %s.%s (%d), so it "+
+					"can refuse %s only in a %s that straddles two %ss: "+
 					"inside one %s, the %s's ceiling is reached first. Lower it "+
 					"below %d, or check the two are not swapped",
-				pair.short, short, pair.long, long, pair.short, pair.long,
-				pair.long, pair.long, long))
-			w.Item = limitItem(whose, pair.short)
+				of.Key, pair.short, short, of.Key, pair.long, long, of.refused,
+				pair.short, pair.long, pair.long, pair.long, long))
+			found.Item = limitItem(whose, pair.short)
 		// Divided rather than multiplied, so a ceiling near the int
 		// range cannot overflow into a warning that is not true:
 		// most × short <= long exactly when short <= long / most.
 		case short <= long/pair.most:
 			full := pair.most * short
-			w = idleLongAdvice.raise(at(path, string(pair.long)), fmt.Sprintf(
-				"token_budget.%s (%d) can never refuse a turn: %s, and %d at "+
-					"token_budget.%s (%d) is %d, which it does not exceed. Remove "+
+			found = idleLongAdvice.raise(at(path, string(pair.long)), fmt.Sprintf(
+				"%s.%s (%d) can never refuse %s: %s, and %d at "+
+					"%s.%s (%d) is %d, which it does not exceed. Remove "+
 					"it, or lower it below %d to hold a %s to less than %d full %ss",
-				pair.long, long, pair.spans, pair.most, pair.short, short, full,
-				full, pair.long, pair.most, pair.short))
-			w.Item = limitItem(whose, pair.long)
+				of.Key, pair.long, long, of.refused, pair.spans, pair.most, of.Key,
+				pair.short, short, full, full, pair.long, pair.most, pair.short))
+			found.Item = limitItem(whose, pair.long)
 		default:
 			continue
 		}
-		out = append(out, w)
+		out = append(out, found)
 	}
 	return out
 }
 
-// The words of [TokenBudget.warnings], one per way a ceiling of one budget
+// The words of [windowCeilings.warnings], one per way a ceiling of one budget
 // leaves another idle.
 var (
 	idleInsideAdvice = says("Limits never reached before a longer one",
 		"This limit is at or above a longer period's limit, which is reached first, so it never "+
-			"stops spending. Lower it or remove it.")
+			"holds anything back. Lower it or remove it.")
 	idleStraddleAdvice = says("Weekly limits at or above the monthly one",
 		"This weekly limit is at or above the monthly one, so it applies only in weeks that span "+
 			"two months. Lower it or swap the two.")
@@ -332,7 +376,11 @@ type IdleCeiling struct {
 // that cannot be met, and a warning beside that refusal would be advice about
 // a key that has to go anyway.
 func (b TokenBudget) IdleUnder(seat org.TokenCeilings) []IdleCeiling {
-	company := b.Ceilings()
+	return idleUnder(b.Ceilings(), seat)
+}
+
+// idleUnder is [TokenBudget.IdleUnder] of two budgets of anything.
+func idleUnder(company, seat map[period.Period]int) []IdleCeiling {
 	var out []IdleCeiling
 	for _, window := range period.Periods {
 		ceiling, capped := seat[window]
@@ -361,33 +409,41 @@ func (b TokenBudget) IdleUnder(seat org.TokenCeilings) []IdleCeiling {
 // Sentence is what an author is told about an idle ceiling of the seat called
 // handle: which company ceiling reaches first, and the two ways out.
 func (i IdleCeiling) Sentence(handle string) string {
-	return i.sentence(fmt.Sprintf("seat %q's token_budget", handle), "this seat a turn",
-		"a seat", "this seat")
+	return i.sentence(idleWords{key: fmt.Sprintf("seat %q's token_budget", handle),
+		company: "token_budget", refused: "this seat a turn",
+		counted: "everything a seat spends is the company's spend too", held: "this seat"})
 }
 
 // AssistantSentence is [IdleCeiling.Sentence] for the ceiling every person's
 // assistant spend is held to (`assistant.token_budget`), which the company's
 // reaches first for the same reason a seat's does.
 func (i IdleCeiling) AssistantSentence() string {
-	return i.sentence("assistant.token_budget", "a person's question",
-		"Ask Crewlet", "each person")
+	return i.sentence(idleWords{key: "assistant.token_budget", company: "token_budget",
+		refused: "a person's question",
+		counted: "everything Ask Crewlet spends is the company's spend too", held: "each person"})
 }
 
-// sentence is the one wording of an idle ceiling: key is the budget's key as
-// an author writes it, refused what it would refuse, spender whose spend is
-// the company's too, and held who a lower ceiling holds to a share.
-func (i IdleCeiling) sentence(key, refused, spender, held string) string {
+// idleWords is what an idle ceiling's sentence says of the budget it is in.
+type idleWords struct {
+	// key is the budget as an author writes it, and company the company's own.
+	key, company string
+	// refused is what the ceiling would refuse, counted why the company's counts
+	// it too, and held who a lower ceiling holds to a share.
+	refused, counted, held string
+}
+
+// sentence is the one wording of an idle ceiling.
+func (i IdleCeiling) sentence(w idleWords) string {
 	reason := fmt.Sprintf("the company's (%d)", i.Limit)
 	if i.Over != i.Window {
-		reason = fmt.Sprintf("the company's token_budget.%s (%d), and a %s lies inside one %s",
-			i.Over, i.Limit, i.Window, i.Over)
+		reason = fmt.Sprintf("the company's %s.%s (%d), and a %s lies inside one %s",
+			w.company, i.Over, i.Limit, i.Window, i.Over)
 	}
 	return fmt.Sprintf(
-		"%s.%s (%d) is at or above %s, so it can never refuse %s: everything "+
-			"%s spends is the company's spend too, so the company's ceiling is "+
-			"reached first. Remove it, or lower it below %d to hold %s to a "+
-			"share of the company's",
-		key, i.Window, i.Ceiling, reason, refused, spender, i.Limit, held)
+		"%s.%s (%d) is at or above %s, so it can never refuse %s: %s, so the "+
+			"company's ceiling is reached first. Remove it, or lower it below %d "+
+			"to hold %s to a share of the company's",
+		w.key, i.Window, i.Ceiling, reason, w.refused, w.counted, i.Limit, w.held)
 }
 
 // budgetWarnings is every ceiling in the company that can never refuse a

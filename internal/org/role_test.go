@@ -540,9 +540,9 @@ func TestASeatsCeilingIsOneTokenOrMoreUnderAWindow(t *testing.T) {
 		says     string
 	}{
 		"a day of 0": {TokenCeilings{period.Day: 0}, []any{"token_budget", "day"},
-			ErrTokenCeiling, "remove `token_budget.day` for no daily ceiling"},
+			ErrCeiling, "remove `token_budget.day` for no daily ceiling"},
 		"a negative week": {TokenCeilings{period.Week: -5, period.Month: 10},
-			[]any{"token_budget", "week"}, ErrTokenCeiling,
+			[]any{"token_budget", "week"}, ErrCeiling,
 			"remove `token_budget.week` for no weekly ceiling"},
 		"a year": {TokenCeilings{period.Period("year"): 5},
 			[]any{"token_budget", "year"}, ErrUnknownWindow,
@@ -577,7 +577,7 @@ func TestASeatsCeilingIsOneTokenOrMoreUnderAWindow(t *testing.T) {
 	}
 	// A HUMAN SEAT'S BUDGET IS REFUSED WHOLE, once.
 	err := human(func(r *Role) { r.TokenBudget = TokenCeilings{period.Day: 0} }).Validate()
-	if !errors.Is(err, ErrHumanSeatField) || errors.Is(err, ErrTokenCeiling) {
+	if !errors.Is(err, ErrHumanSeatField) || errors.Is(err, ErrCeiling) {
 		t.Errorf("a human seat's 0 ceiling = %v, want the human-seat conflict alone", err)
 	}
 }

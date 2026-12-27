@@ -727,7 +727,7 @@ func pointerOrLiteral(p *problems, path Path, value string) {
 func (r *Role) validate(path Path) error {
 	var p problems
 	// THE SEAT'S TOKEN BUDGET IS NOT CHECKED HERE: org.Role.Validate holds
-	// it to the one rule ([org.TokenCeilings.Faults]) and reports it at this
+	// it to the one rule ([org.CeilingFaults]) and reports it at this
 	// seat's `token_budget.<window>` — see [TokenBudget.validate].
 	if r.Code != nil {
 		p.wrap(r.Code.validate(at(path, "code")))
