@@ -9,8 +9,8 @@ import (
 )
 
 // Outcome is what became of a connection or of a message. The set is closed, since it is
-// what the engine counts by. One that is a no for good is also the rule in the book's line
-// about that email ([email.Arrival.Rule]).
+// what the engine counts by. One that a fixed rule says no by is also the reason in the
+// book's line about that email ([email.Arrival.Rule]).
 type Outcome string
 
 // What becomes of a connection. All but the first end it.
@@ -60,8 +60,9 @@ const (
 	LaterWord Outcome = "later_word"
 	// LaterFault is a fault in this program, which ended the talk it happened in.
 	LaterFault Outcome = "later_fault"
-	// Unfinished is a message that did not come whole, or whose sender left before it had
-	// an answer. Nobody hears this one.
+	// Unfinished is a message that did not come whole, or that nobody waits for any more: its
+	// sender broke off, the mail server turned it away in words of its own, as one that is too
+	// long, or this server stops. Only in the last case does a client hear this one.
 	Unfinished Outcome = "unfinished"
 )
 
@@ -120,7 +121,7 @@ type line struct {
 // Each is for the person who gets it back from their own mail server, and speaks of the
 // message. A mailing service that is told something about an address may never write there
 // again, so only the one about an address that isn't there does that. UNTIL stands for how
-// long, and REF for what finds the email again.
+// long.
 var words = []line{
 	{Open, 250, "2.0.0", "Welcome."}, // the greeting says it
 	{Closed, 421, "4.3.2", notNow},
@@ -163,7 +164,7 @@ var words = []line{
 	{Bulk, 550, "5.7.1", "Message not accepted: newsletters, mass mail and automatic notices are not read here."},
 	{ShutOut, 550, "5.7.1", "Message not accepted: our automatic check stopped several messages of yours, so none is taken UNTIL."},
 	{NoRoom, 550, "5.7.1", "Message not accepted: we take no more messages UNTIL."},
-	{Stopped, 550, "5.7.1", "Message not accepted by our automatic check, Ref REF. Was that wrong?"},
+	{Stopped, 550, "5.7.1", "Message not accepted by our automatic check. Wrong?"},
 }
 
 // Outcomes is every [Outcome].
@@ -182,7 +183,7 @@ func (o Outcome) Valid() bool { return slices.Contains(Outcomes(), o) }
 // questions go on.
 type verdict struct {
 	Outcome
-	ref   string    // what finds the email again, where the check stopped it
+	ref   string    // what finds the email again, for one that the check stopped
 	until time.Time // when what is used up opens again
 }
 
@@ -192,7 +193,7 @@ func (v verdict) stands() bool { return v.Outcome != "" }
 // isNo is whether v is a no for good.
 func (v verdict) isNo() bool { return v.answer("").Code >= 500 }
 
-// answer is what a client hears, with where a person can turn.
+// answer is what a client hears, with where a person can turn and what to name there.
 func (v verdict) answer(contact string) smtptalk.Answer {
 	at := slices.IndexFunc(words, func(w line) bool { return w.outcome == v.Outcome })
 	if at < 0 {
@@ -203,9 +204,12 @@ func (v verdict) answer(contact string) smtptalk.Answer {
 		// With the hour and the zone, since a day alone is another one elsewhere.
 		until = "until " + v.until.UTC().Format("2 January 2006 15:04 MST")
 	}
-	text := strings.NewReplacer("REF", v.ref, "UNTIL", until).Replace(w.text)
+	text := strings.ReplaceAll(w.text, "UNTIL", until)
 	if contact != "" && w.code != yes {
-		text += " Contact: " + contact
+		text += " Contact: " + contact // without a full stop, which programs take for a part of a link
+	}
+	if v.ref != "" {
+		text += " Ref " + v.ref
 	}
 	return smtptalk.Answer{Code: w.code, Enhanced: w.enhanced, Text: text}
 }

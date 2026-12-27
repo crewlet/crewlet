@@ -2,6 +2,7 @@ package door
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -16,7 +17,39 @@ var longest = "https://example.com/" + strings.Repeat("c", 254-len("https://exam
 
 // full is a verdict in which all is said that there can be.
 func full(o Outcome) verdict {
-	return verdict{Outcome: o, ref: email.Ref(returned), until: time.Date(2027, time.September, 30, 23, 59, 0, 0, time.UTC)}
+	v := verdict{Outcome: o, until: time.Date(2027, time.September, 30, 23, 59, 0, 0, time.UTC)}
+	if o == Stopped {
+		v.ref = email.Ref(returned)
+	}
+	return v
+}
+
+// The outcomes by what the other mail server does then. They are written out here, and not
+// taken from the lines: a no that became a "later" is brought again for days, and a "later"
+// that became a no is an email that is lost.
+var (
+	yeses  = []Outcome{Open, Accepted, Held, Automatic, Returned, Again}
+	laters = []Outcome{Closed, PrivateClient, Busy, NetworkBusy, Alone, LaterDirectory, LaterChecks, LaterBook, LaterServer,
+		LaterPlace, LaterRoom, LaterDNS, LaterWord, LaterFault, Unfinished}
+	noes = []Outcome{NoSuchAddress, Broken, NoWriter, FromHere, Unproven, OtherDomain, OwnDomain, Program, Script, Macros,
+		LockedArchive, SealedArchive, Bulk, ShutOut, NoRoom, Stopped}
+)
+
+// TestEveryOutcomeIsAYesALaterOrANo as it stands above, each once. A budget that is used up for
+// weeks is a no among them, or its sender would learn after days of trying what is known now.
+func TestEveryOutcomeIsAYesALaterOrANo(t *testing.T) {
+	t.Parallel()
+	for class, list := range map[int][]Outcome{2: yeses, 4: laters, 5: noes} {
+		for _, o := range list {
+			if a := full(o).answer(""); a.Code/100 != class || full(o).isNo() != (class == 5) {
+				t.Errorf("%s is answered with %d, want a %dyz", o, a.Code, class)
+			}
+		}
+	}
+	all := slices.Sorted(slices.Values(slices.Concat(yeses, laters, noes)))
+	if got := slices.Sorted(slices.Values(Outcomes())); !slices.Equal(got, all) {
+		t.Errorf("the outcomes are\n%v\nand here stand\n%v", got, all)
+	}
 }
 
 // TestARefusalSpeaksOfTheMessageAndNamesTheContact: whoever is turned away learns why, and
@@ -26,35 +59,29 @@ func TestARefusalSpeaksOfTheMessageAndNamesTheContact(t *testing.T) {
 	t.Parallel()
 	address := regexp.MustCompile(`(?i)address|mailbox|recipient|account|user|unknown|exist`)
 	const contact = "help@example.com"
-	refusals := 0
 	for _, o := range Outcomes() {
+		if a := full(o).answer(contact); strings.Contains(a.Text, " Contact: "+contact) == (a.Code == yes) {
+			t.Errorf("%s names where to turn, or doesn't and should: %s", o, a.Text)
+		}
+	}
+	for _, o := range noes {
 		a := full(o).answer(contact)
-		if named := strings.HasSuffix(a.Text, " Contact: "+contact); named == (a.Code == yes) {
-			t.Errorf("%s names where to turn: %v, in %s", o, named, a.Text)
-		}
-		if !full(o).isNo() {
-			continue
-		}
-		refusals++
 		if o == NoSuchAddress {
 			if a.Code != 550 || a.Enhanced != "5.1.1" {
 				t.Errorf("an address that isn't there is answered %d %s", a.Code, a.Enhanced)
 			}
 			continue
 		}
-		if !strings.HasPrefix(a.Text, "Message not accepted") || address.MatchString(strings.TrimSuffix(a.Text, contact)) {
+		if !strings.HasPrefix(a.Text, "Message not accepted") || address.MatchString(strings.Replace(a.Text, contact, "", 1)) {
 			t.Errorf("%s does not speak of the message: %s", o, a.Text)
 		}
 		if strings.HasPrefix(a.Enhanced, "5.1.") || strings.HasPrefix(a.Enhanced, "5.2.") {
 			t.Errorf("%s has the code %s, which is about an address", o, a.Enhanced)
 		}
 	}
-	if refusals < 10 {
-		t.Errorf("only %d refusals were looked at", refusals)
-	}
 	// The same for spam and for an attack, and with what finds the email again.
 	v := full(Stopped)
-	if a := v.answer(contact); a.Text != "Message not accepted by our automatic check, Ref "+v.ref+". Was that wrong? Contact: "+contact {
+	if a := v.answer(contact); a.Text != "Message not accepted by our automatic check. Wrong? Contact: "+contact+" Ref "+v.ref {
 		t.Errorf("the check's refusal is: %s", a.Text)
 	}
 }
@@ -75,7 +102,7 @@ func TestEveryWordFitsOneLine(t *testing.T) {
 		if strings.ContainsFunc(a.Text, func(r rune) bool { return r < ' ' || r > '~' }) {
 			t.Errorf("%s is not printable ASCII on one line: %q", o, a.Text)
 		}
-		if strings.Contains(a.Text, "UNTIL") || strings.Contains(a.Text, "REF") {
+		if strings.Contains(a.Text, "UNTIL") {
 			t.Errorf("%s leaves something out: %s", o, a.Text)
 		}
 		if a.Code != yes && len(a.Text) <= len(" Contact: ")+len(longest) {

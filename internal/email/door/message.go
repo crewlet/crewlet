@@ -314,12 +314,8 @@ func cameTo(s email.Standing, as Outcome) verdict {
 		return verdict{Outcome: as}
 	case email.StateAccepted, email.StateHanded, email.StateAnswered, email.StateClosed:
 		return verdict{Outcome: as}
-	case email.StateRefused:
-		v := verdict{Outcome: Outcome(s.Reason), ref: email.Ref(s.ID), until: s.Room.Until}
-		if !v.isNo() { // but the word of the check
-			v.Outcome = Stopped
-		}
-		return v
+	case email.StateRefused: // by the check, since no rule speaks for what a model is asked about
+		return verdict{Outcome: Stopped, ref: email.Ref(s.ID)}
 	}
 	if v := roomFor(s); v.stands() {
 		return v

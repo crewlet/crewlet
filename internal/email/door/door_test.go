@@ -251,7 +251,7 @@ func TestARefusalOfTheCheckEndsInItsRef(t *testing.T) {
 		if len(has) != 1 {
 			t.Fatalf("the book has %+v", has)
 		}
-		want := "Message not accepted by our automatic check, Ref " + email.Ref(has[0].ID) + ". Was that wrong? Contact: " + contact
+		want := "Message not accepted by our automatic check. Wrong? Contact: " + contact + " Ref " + email.Ref(has[0].ID)
 		if first != (smtptalk.Answer{Code: 550, Enhanced: "5.7.1", Text: want}) {
 			t.Errorf("%s hears %+v, want %q", word, first, want)
 		}
