@@ -371,6 +371,8 @@ func TestAddresses(t *testing.T) {
 			converse(t, mx, &record{}, after("C: MAIL FROM:<>", "S: 250 ", "C: RCPT TO:"+text, "S: "+want.rcpt)...)
 		})
 	}
+	// Large senders write the recipient's address into the return address, which gets long.
+	converse(t, mx, &record{}, after("C: MAIL FROM:<"+strings.Repeat("a", 200)+"@client.example>", "S: 250 ")...)
 	door := &record{}
 	converse(t, mx, door, after(
 		"C: MAIL FROM:<>", "S: 250 ", "C: RCPT TO:<Postmaster>", "S: 250 ", "C: DATA", "S: 354 ", "C: .", "S: 250 ",
