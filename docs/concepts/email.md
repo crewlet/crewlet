@@ -78,11 +78,11 @@ The switch says what the company wants. Its agents have email only while all of 
 
 ### A server's tests
 
-Each server that holds the company's data can be a mail server, and opens its door only once each of its tests has said yes. While one hasn't, all of them are asked every minute; behind an open door most are asked every hour. "Can't tell", as where a DNS server is silent, neither opens a door nor shuts one.
+Each server that holds the company's data can be a mail server, and opens its door only once each of its tests has said yes to the settings it runs. "Can't tell", as where the coordination store doesn't answer, neither opens a door nor shuts one.
 
-| Test | Yes when | A later no |
-|---|---|---|
-| `builds` | every live node runs a Crewlet that can take on the work an email starts, since that work may reach any of them | shuts the door within a minute |
+| Test | Yes when | Asked | A later no |
+|---|---|---|---|
+| `builds` | every live node runs a Crewlet that can take on the work an email starts, since that work may reach any of them | every minute | shuts the door |
 
 So an older Crewlet that joins the fleet shuts email everywhere until it is upgraded: it doesn't know whom such work is for, and would let it join somebody else's. A node that has only just started and said nothing yet shuts nothing.
 
@@ -94,4 +94,6 @@ An administrator stops email with [`crewlet email stop`](../reference/cli.md#cre
 
 The right is that of every change of the settings: an administrator's, with a recent proof, or a machine token's. No agent has it, and [Ask Crewlet](assistant.md) can't take it with anybody's approval, since the stop holds back what Crewlet's own AI does.
 
-An agent's run under way goes on when email is stopped. [Pausing the agent](agent-runtime.md#pausing-a-seat) ends that.
+An agent's run under way goes on when email is stopped. `crewlet seats pause <handle> -stop` ends that: a [pause](agent-runtime.md#pausing-a-seat) alone lets the run finish.
+
+A server that is [draining](agent-runtime.md#graceful-shutdown) takes the stop too, since a company of one server has no other to ask. It takes no lift.
