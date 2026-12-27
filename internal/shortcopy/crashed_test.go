@@ -642,7 +642,7 @@ func TestACleanStopEndsACrashOnlyForACopyShownWhole(t *testing.T) {
 // is told to wait each time.
 //
 // Mutation: go on with the time of the start before; count one that comes after two minutes up, or after a clean
-// stop; or none of them.
+// stop; or none of them; or count by how long this member had heard the one before.
 func TestWhoKeepsCrashingIsWaitedForAnewEachTime(t *testing.T) {
 	t.Parallel()
 	mine, untell := copies(held("a", 990, 1, 1000), false), copies(held("c", 950, 1, 950), false)
@@ -653,6 +653,10 @@ func TestWhoKeepsCrashingIsWaitedForAnewEachTime(t *testing.T) {
 		down   time.Duration
 		clean  []int
 		starts int
+		// unheard is how long the first run had been up before this member heard of it, and mute that no answer
+		// says since when its server is.
+		unheard time.Duration
+		mute    bool
 	}{
 		"its first start":                  {starts: 1},
 		"the second within two minutes":    {runs: []time.Duration{time.Minute}, starts: 2},
@@ -663,10 +667,19 @@ func TestWhoKeepsCrashingIsWaitedForAnewEachTime(t *testing.T) {
 		"a clean stop between":             {runs: []time.Duration{time.Minute, time.Minute, time.Minute}, clean: []int{1}, starts: 2},
 		"the first crash after two stops":  {runs: []time.Duration{time.Minute, time.Minute}, clean: []int{0, 1}, starts: 1},
 		"it kept crashing, for a day once": {runs: []time.Duration{time.Minute, 24 * time.Hour, time.Minute, time.Minute}, starts: 3},
+		"this one has just started itself": {runs: []time.Duration{30 * time.Second}, unheard: 240 * time.Hour, starts: 1},
+		"it doesn't say since when":        {runs: []time.Duration{time.Minute}, mute: true, starts: 2},
 	} {
 		r, now := recordOf("a"), time.Now()
 		looks := func(server int, lasts time.Duration) {
-			r.runs[idOf("c")] = run{crashed: !slices.Contains(tc.clean, server)}
+			is := run{crashed: !slices.Contains(tc.clean, server), began: now}
+			if server == 0 {
+				is.began = now.Add(-tc.unheard)
+			}
+			if tc.mute {
+				is.began = time.Time{}
+			}
+			r.runs[idOf("c")] = is
 			for end := now.Add(lasts); now.Before(end); now = now.Add(relookEvery) { //fixedwait:stated the instants the test looks at
 				r.hears(idOf("c"), strconv.Itoa(server), untell, now)
 				r.look(mine, untell, now)

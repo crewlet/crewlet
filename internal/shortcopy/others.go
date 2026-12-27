@@ -69,7 +69,7 @@ type Others struct {
 
 // Settling is a member in [Others.Settling]. Up is how long its server has been up, and zero where that
 // is longer than settledFor, or the member doesn't say. Starts is how many such starts this member has seen
-// in a row, each within settledFor of the one before.
+// in a row, each after a run shorter than settledFor.
 type Settling struct {
 	Member string
 	Up     time.Duration

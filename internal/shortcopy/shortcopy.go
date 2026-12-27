@@ -299,6 +299,7 @@
 package shortcopy
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 	"strings"
@@ -743,12 +744,12 @@ type lacks struct{ away, off, stopped []peerID }
 type report struct {
 	at     time.Time
 	copies map[string]streamCopy
-	// server is the id of the start of its server that made it, came when that one was first
-	// heard, starts how many of them in a row came after a crash and within settledFor of the one before,
-	// and since how long it has answered every regular question.
-	server      string
-	came, since time.Time
-	starts      int
+	// server is the id of the start of its server that made it, came when that one was first heard, began
+	// when it began by its own word, starts how many of them in a row came after a crash, each after less than
+	// settledFor of the one before, and since how long it has answered every regular question.
+	server             string
+	came, began, since time.Time
+	starts             int
 	// stood is since when each copy has ended where it does.
 	stood map[string]time.Time
 	// off is whether that server has switched its streams off ([record.hearsOff]).
@@ -758,11 +759,11 @@ type report struct {
 // hears keeps what a member just reported.
 func (r *record) hears(member peerID, server string, copies map[string]streamCopy, now time.Time) {
 	was, heard := r.said[member]
-	is := report{at: now, copies: copies, server: server, came: was.came, starts: was.starts, since: now, stood: make(map[string]time.Time, len(copies))}
+	is := report{at: now, copies: copies, server: server, came: was.came, began: was.began, starts: was.starts, since: now, stood: make(map[string]time.Time, len(copies))}
 	if !heard || was.server != server {
-		is.came, is.starts = now, 0
+		is.came, is.began, is.starts = now, r.runs[member].began, 0
 		if r.runs[member].crashed {
-			if is.starts = 1; was.at.Sub(was.came) < settledFor {
+			if is.starts = 1; was.at.Sub(cmp.Or(was.began, was.came)) < settledFor {
 				is.starts += was.starts
 			}
 		}
