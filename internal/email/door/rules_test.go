@@ -1,6 +1,7 @@
 package door
 
 import (
+	"encoding/base64"
 	"slices"
 	"strings"
 	"testing"
@@ -85,6 +86,34 @@ func TestNoFileThatRunsGetsIn(t *testing.T) {
 		list := []mailread.File{{Kind: mailread.KindDocument}, {Kind: kind}, {Kind: mailread.KindPicture}}
 		if got := files(list); got != bad[kind] {
 			t.Errorf("a file of the kind %s: %q, want %q", kind, got, bad[kind])
+		}
+	}
+}
+
+// TestAnArchiveThatMayBeLockedIsRefused: a RAR and a 7z may have a password, which the text beside
+// it names, and mailread can't look into either. What can have none is named and goes on, such
+// as the winmail.dat that Outlook adds to an honest email.
+func TestAnArchiveThatMayBeLockedIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, begins string
+		want         Outcome
+	}{
+		{"invoice.rar", "Rar!\x1a\x07\x01\x00\x21\x04\x00\x00", SealedArchive}, // whose first header is the one of an encrypted one
+		{"invoice.rar", "Rar!\x1a\x07\x00", SealedArchive},
+		{"invoice.txt", "7z\xbc\xaf\x27\x1c\x00\x04", SealedArchive},
+		{"log.gz", "\x1f\x8b\x08\x00", ""},
+		{"winmail.dat", "\x78\x9f\x3e\x22", ""},
+	} {
+		m := mailread.Read([]byte(strings.Join([]string{"From: tom@customer.example", "MIME-Version: 1.0",
+			`Content-Type: multipart/mixed; boundary="b"`, "", "--b", "", "The password is 1234.", "--b",
+			`Content-Type: application/octet-stream; name="` + c.name + `"`, "Content-Transfer-Encoding: base64", "",
+			base64.StdEncoding.EncodeToString([]byte(c.begins + strings.Repeat("\x00\xff", 50))), "--b--", ""}, "\r\n")))
+		if len(m.Files) != 1 {
+			t.Fatalf("%s: the email has %d files, and is broken: %q", c.name, len(m.Files), m.Broken)
+		}
+		if got := files(m.Files); got != c.want {
+			t.Errorf("%s that begins with %q is a %+v: %q, want %q", c.name, c.begins, m.Files[0], got, c.want)
 		}
 	}
 }

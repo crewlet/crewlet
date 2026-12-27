@@ -80,11 +80,13 @@ const (
 	Unproven    Outcome = "unproven"
 	OtherDomain Outcome = "other_domain"
 	OwnDomain   Outcome = "own_domain"
-	// A file that nobody should open.
+	// A file that nobody should open. SealedArchive is one that may have a password, and that
+	// nobody here can look into.
 	Program       Outcome = "program"
 	Script        Outcome = "script"
 	Macros        Outcome = "macros"
 	LockedArchive Outcome = "locked_archive"
+	SealedArchive Outcome = "sealed_archive"
 	// Bulk is a newsletter, mass mail or an automatic notice.
 	Bulk Outcome = "bulk"
 	// ShutOut is a writer of whom the check stopped several, NoRoom a limit that is used
@@ -157,6 +159,7 @@ var words = []line{
 	{Script, 550, "5.7.1", "Message not accepted: it carries a file with a script in it."},
 	{Macros, 550, "5.7.1", "Message not accepted: it carries an Office file with macros."},
 	{LockedArchive, 550, "5.7.1", "Message not accepted: it carries an archive with a password."},
+	{SealedArchive, 550, "5.7.1", "Message not accepted: it carries an archive that nobody here can look into. Send its files as they are, or as a zip."},
 	{Bulk, 550, "5.7.1", "Message not accepted: newsletters, mass mail and automatic notices are not read here."},
 	{ShutOut, 550, "5.7.1", "Message not accepted: our automatic check stopped several messages of yours, so none is taken UNTIL."},
 	{NoRoom, 550, "5.7.1", "Message not accepted: we take no more messages UNTIL."},
