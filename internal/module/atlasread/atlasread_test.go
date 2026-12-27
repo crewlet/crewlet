@@ -1,6 +1,7 @@
 package atlasread_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlas/collect"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
+	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
 	"github.com/crewlet/crewlet/internal/module/atlasread"
@@ -32,6 +34,11 @@ func (p parts) source(t *testing.T) collect.Source { return p.sourceOf(t) }
 
 // sourceOf is the source of a module whose definition has these replaced.
 func (p parts) sourceOf(t *testing.T, replace ...string) collect.Source {
+	return p.sourceAs(t, nil, replace...)
+}
+
+// sourceAs is [parts.sourceOf] of a program that may look as agents.
+func (p parts) sourceAs(t *testing.T, agents func() ([]string, bool, error), replace ...string) collect.Source {
 	t.Helper()
 	file, err := os.ReadFile("../testdata/meter.yaml")
 	if err != nil {
@@ -55,7 +62,7 @@ func (p parts) sourceOf(t *testing.T, replace ...string) collect.Source {
 	if err != nil {
 		t.Fatal(err)
 	}
-	asker, err := ask.New(ask.Options{Definition: c.Module, Connection: c.Name, Sender: sender, Stored: stored,
+	asker, err := ask.New(ask.Options{Definition: c.Module, Connection: c.Name, Sender: sender, Stored: stored, Agents: agents,
 		Program: host.Program{Module: "meter"}, Runner: asktest.Program{"atlas": func(ctx context.Context, q asktest.Question) (any, error) {
 			var asked struct{ Part string }
 			if err := q.Into(&asked); err != nil {
@@ -76,7 +83,7 @@ func (p parts) sourceOf(t *testing.T, replace ...string) collect.Source {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return atlasread.Source(c, asker)
+	return atlasread.Source(c, asker, nil)
 }
 
 type (
@@ -376,6 +383,154 @@ func TestAPartThatIsNotReadKeepsItsClaims(t *testing.T) {
 		if want := []string{"service:desk retires true, withdraws []"}; !slices.Equal(records, want) {
 			t.Errorf("%s: records %q, want %q", name, records, want)
 		}
+	}
+}
+
+// TestWhatAReadDidNotReachStays holds what an answer that is less than its part retires: of
+// what it names as unread, and of what stands under that, nothing; and where there may be
+// more than it tells, only what it can speak for, which a repository that it does name is
+// with its pipelines. The rest of the part moves on as ever.
+func TestWhatAReadDidNotReachStays(t *testing.T) {
+	t.Parallel()
+	const at = "code.example.com/acme/"
+	repo := func(name string) entry { return entry{"kind": "repository", "key": at + name, "named": true} }
+	runs := func(name string) entry { return entry{"kind": "pipeline", "key": at + name} }
+	serves := func(address string, by ...string) entry {
+		var lines list
+		for _, one := range by {
+			lines = append(lines, entry{"as": "deployed_by", "to": entry{"kind": "pipeline", "key": at + one}})
+		}
+		return entry{"kind": "endpoint", "key": "https://" + address + "/", "named": true, "relates": lines}
+	}
+	definition := []string{"[{kind: service}, {kind: domain}]", "{kind: repository}", "  owns: domain\n", "", "{atlas: service}", "{atlas: repository}",
+		"      holds: [{kind: monitor}, {relation: monitored_by, from: service, to: monitor}]\n",
+		"      does: ci\n      holds: [{kind: pipeline}, {kind: monitor}, {relation: deployed_by, from: endpoint, to: pipeline}]\n"}
+	projects := entries(entry{"kind": "repository", "key": at + "shop"}, entry{"kind": "repository", "key": at + "shop-old"}, entry{"kind": "repository", "key": at + "desk"})
+	monitor := func(says entry) entry { return entry{"kind": "monitor", "key": "meter/m-1", "says": says} }
+	before := []entry{runs("shop#ci"), runs("shop#web"), serves("shop.example.com", "shop#web"),
+		runs("shop-old#ci"), runs("desk#ci"), runs("desk#web"), serves("desk.example.com", "desk#web"),
+		serves("both.example.com", "shop#web", "desk#web")}
+	answer := func(more bool, unread string, all ...entry) any {
+		out := map[string]any{"entries": append([]entry{}, all...), "more": more}
+		if unread != "" {
+			out["unread"] = list{entry{"kind": "repository", "key": at + unread}}
+		}
+		return out
+	}
+	gone := func(name string) string { return "pipeline:" + at + name + " retires" }
+	less := func(address string, by ...string) string {
+		out := "endpoint:https://" + address
+		for _, one := range by {
+			out += " without pipeline:" + at + one
+		}
+		return out
+	}
+	const partly = "There may be more than the module could read, and what it did not reach stays as an earlier read left it."
+	shopLess, deskLess := less("shop.example.com", "shop#web"), less("desk.example.com", "desk#web")
+	bothLess := less("both.example.com", "desk#web", "shop#web")
+	for name, c := range map[string]struct {
+		alerts any
+		want   []string
+		detail string
+		had    []entry // beside what stood there before
+		others []entry // what the other part tells now, and nil for the same as before
+	}{
+		"all of it": {answer(false, "", runs("shop#ci"), runs("desk#ci")),
+			[]string{shopLess, deskLess, bothLess, gone("shop#web"), gone("shop-old#ci"), gone("desk#web")}, "", nil, nil},
+		"one that was not read": {answer(false, "shop", runs("desk#ci")),
+			[]string{deskLess, less("both.example.com", "desk#web"), gone("shop-old#ci"), gone("desk#web")},
+			"1 entry was not read: no account there is allowed Read alerts, or Acme Meter refused. What the atlas has of that stays.", nil, nil},
+		// WHAT THE VENDOR DOES FOR THE COMPANY is no longer said then, and stays as well.
+		"nothing but one that was not read": {answer(false, "shop"),
+			[]string{deskLess, less("both.example.com", "desk#web"), gone("shop-old#ci"), gone("desk#ci"), gone("desk#web")},
+			"1 entry was not read: no account there is allowed Read alerts, or Acme Meter refused. What the atlas has of that stays.", nil, nil},
+		"with more than it tells": {answer(true, "", runs("shop#ci")), nil, partly, nil, nil},
+		// THE OTHER PART was read whole, and what it no longer tells is gone.
+		"with more, and less of the other part": {answer(true, "", runs("shop#ci")), []string{"repository:" + at + "shop-old retires"}, partly, nil,
+			[]entry{{"kind": "repository", "key": at + "shop"}, {"kind": "repository", "key": at + "desk"}}},
+		"with more than it tells, and one read whole": {answer(true, "", repo("shop"), runs("shop#ci")),
+			[]string{shopLess, less("both.example.com", "shop#web"), gone("shop#web")}, partly, nil, nil},
+		"with more, and nothing left of one": {answer(true, "", repo("shop")),
+			[]string{shopLess, less("both.example.com", "shop#web"), gone("shop#ci"), gone("shop#web")}, partly, nil, nil},
+		"with more, and another pipeline at an address": {answer(true, "", repo("shop"), runs("shop#next"), serves("both.example.com", "shop#next")),
+			[]string{shopLess, less("both.example.com", "shop#web"), gone("shop#ci"), gone("shop#web")}, partly, nil, nil},
+		"with more, and less of what it tells": {answer(true, "", monitor(entry{"monitor_state": "ok"})), []string{"monitor:meter/m-1 without name"}, partly,
+			[]entry{monitor(entry{"monitor_state": "ok", "name": "Shop is up"})}, nil},
+	} {
+		first, err := parts{"projects": projects, "alerts": entries(slices.Concat(before, c.had)...)}.sourceOf(t, definition...).
+			Collect(t.Context(), collect.Input{Now: start})
+		if err != nil || len(first.Withheld) != 0 {
+			t.Fatalf("%s: the premise is that all of it is told: %+v, %v", name, first.Withheld, err)
+		}
+		others := projects
+		if c.others != nil {
+			others = entries(c.others...)
+		}
+		src := parts{"projects": others, "alerts": c.alerts}.sourceOf(t, definition...)
+		status := collect.Status{Kind: "meter_eu"}
+		var plan collect.Plan
+		for day := 1; day <= 2; day++ {
+			now := start.Add(time.Duration(day) * collect.RetireAfter)
+			read, err := src.Collect(t.Context(), collect.Input{Now: now})
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			detail := ""
+			for _, u := range read.Unread {
+				detail += u.Part + ": " + u.Detail
+			}
+			if c.detail != "" && detail != "Alerts: "+c.detail || c.detail == "" && detail != "" {
+				t.Errorf("%s: it says %q", name, detail)
+			}
+			plan = collect.Decide(first.Claims, read, status, now)
+			status = plan.Status
+		}
+		var records []string
+		for _, r := range plan.Records {
+			switch {
+			case r.Retires:
+				records = append(records, r.Entry.String()+" retires")
+			case len(r.Withdrawn) > 0:
+				var lines []string
+				for _, slot := range r.Withdrawn { // a fact's name, or where a line goes to
+					of := strings.Split(slot, "\x00")
+					lines = append(lines, " without "+cmp.Or(of[1], of[3]))
+				}
+				slices.Sort(lines)
+				records = append(records, r.Entry.String()+strings.Join(lines, ""))
+			}
+		}
+		slices.Sort(records)
+		slices.Sort(c.want)
+		if !slices.Equal(records, c.want) {
+			t.Errorf("%s: records\n%s\nwant\n%s", name, strings.Join(records, "\n"), strings.Join(c.want, "\n"))
+		}
+	}
+}
+
+// TestAReadThroughTheAgentsSaysWhoseSetupIsAmiss holds what a read comes to for a program that
+// looks as the agents: without one of them it is no whole one, and says where to look; and
+// with none on there is no more to read with than without any credential.
+func TestAReadThroughTheAgentsSaysWhoseSetupIsAmiss(t *testing.T) {
+	t.Parallel()
+	read := func(who []string, all bool) (collect.Read, error) {
+		return parts{"projects": entries(shop), "alerts": entries()}.sourceAs(t, func() ([]string, bool, error) { return who, all, nil },
+			"  protocol: 1\n", "  protocol: 1\n  looks_as: agents\n").Collect(t.Context(), collect.Input{Now: start})
+	}
+	if got, err := read([]string{"ada"}, true); err != nil || len(got.Unread) != 0 {
+		t.Errorf("a read through every agent leaves %+v, %v", got.Unread, err)
+	}
+	const says = "Not every agent's account at Acme Meter could be read through, and what only theirs reach stays as an earlier read left it. " +
+		"Look at each agent's setup on the integration's Agents tab."
+	got, err := read([]string{"ada"}, false)
+	if err != nil || len(got.Unread) != 2 || got.Unread[0].Part != "Projects" || got.Unread[0].Detail != says || got.Unread[1].Optional {
+		t.Errorf("a read without one of them leaves %+v, %v", got.Unread, err)
+	}
+	if _, err := read(nil, true); !errors.Is(err, integration.ErrNotConfigured) {
+		t.Errorf("a read with nobody on comes to %v", err)
+	}
+	if _, err := read(nil, false); err == nil || errors.Is(err, integration.ErrNotConfigured) {
+		t.Errorf("a read before the one agent's account is known comes to %v", err)
 	}
 }
 

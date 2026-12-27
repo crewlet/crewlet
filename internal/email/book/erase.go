@@ -1,6 +1,7 @@
 package book
 
 import (
+	"bytes"
 	"errors"
 	"slices"
 	"time"
@@ -21,7 +22,7 @@ func Picks(v View, f email.Filter, r Row) bool {
 		(f.Ref == "" || r.Keys.Ref == f.Ref) &&
 		(f.Address.IsZero() || r.Keys.Address == keyOf(v, ColumnAddress, f.Address.Key())) &&
 		(len(f.States) == 0 || slices.Contains(f.States, r.State)) &&
-		(f.Before.IsZero() || r.At.Before(f.Before))
+		(f.Before.IsZero() || r.At.Before(f.Before) || r.At.Equal(f.Before) && bytes.Compare(r.ID[:], f.BeforeID[:]) < 0)
 }
 
 // namesNothing is whether f leaves no row out. It asks each field what [Picks] asks it: a list
@@ -43,15 +44,14 @@ var ErrNoFilter = errors.New("say which emails to delete: an address, an agent, 
 // still on its way then goes on without it, and one whose writer waits for a word gets it.
 // Each is deleted once it is at rest, and until then nobody finds it by the agent, whose
 // handle may be another's by now.
-func Delete(v View, l Limits, f email.Filter, rows []Row) (Change, error) {
+//
+// IT IS HELD TO NO LIMIT, so whoever has a right to be forgotten is, whatever a company has
+// done to its settings and also where nobody can say how much room there is.
+func Delete(v View, f email.Filter, rows []Row) (Change, error) {
 	if namesNothing(f) {
 		return Change{}, ErrNoFilter
 	}
-	d, err := decide(v, l, VerbDelete)
-	if err != nil {
-		return Change{}, err
-	}
-	but := f
+	d, but := begin(v, Limits{}, VerbDelete), f
 	but.Agent = ""
 	gone := namesNothing(but)
 	for _, r := range rows {

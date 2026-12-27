@@ -202,7 +202,7 @@
 | `jobsupervisor` | `crewlet job-supervisor <grace> <command...>`: what a `direct` box's job runs under, the process the kernel ties everything the job started to, which it ends when the job ends |
 | `engineparent` | `crewlet run`: the small process that starts the node's engine, stays beside it, starts it again when it asked for that or failed, with a caretaker standing in while it is down, and ends as it ended; and the engine's side of their two pipes |
 | `childpipe` | Hands a child process ends of pipes at descriptors past its standard three, named by what they are, and has the child find them and keep them from what it starts |
-| `walled` | Holds a process that reads what strangers wrote: the engine's binary started again behind Landlock, system call filters and a limit on its memory, which it puts up by itself. One that talks is handed its connections, and tries to get out before it reads a word. |
+| `walled` | Holds a process that reads what strangers wrote: the engine's binary started again behind Landlock, system call filters and a limit on its memory, which it puts up by itself. |
 | `nodestart` | What one start of a node leaves for the next, in files beside its store (the mode asked for, its engine id, that it has ever started), and the lock of the one process that keeps the node |
 | `nodelog` | The copy each node keeps of its own log, beside its store, and the reading of it by time, level and words |
 | `selfprofile` | What this process is busy with and waits for, watched for a moment, by places in the code. |
@@ -219,6 +219,7 @@
 | `api/configapi` | `/config`: the versioned company document, its revision history and diffs, entity routes over seats, units and charter, and the one write path onto it (`/setup`, the charter and the engine's own writers use it too). |
 | `api/setupapi` | `/setup`: connecting an integration from the dashboard, admin-only; it writes through `/secrets` and `PATCH /config`, never on its own. |
 | `api/llmapi` | The model routes Settings › Models writes through: a credential tested before it is stored, model checks run on the node's own time, retries, host-login checks and Codex device sign-ins, each audited |
+| `api/emailapi` | The stop of agents' email: `PUT` stops it on every node with a reason, `DELETE` lifts the very stop that was read, each audited |
 | `api/repoconfigapi` | Settings › Access's view of the repository configs seats trust: every seat's or one's, and a person's revoke at the version read, audited |
 | `api/mcpapi` | Settings › MCP & tools' own routes: the catalogue, a server's detail, restart, the tests, tool levels, write-only values and the OAuth sign-in, each guarded and audited |
 | `api/modulesapi` | The modules a company installed, and what one would ask for before it is: an address looked up, a file taken in. |
@@ -259,7 +260,7 @@
 | `maintenance` | The retention sweep for short-horizon tables, state-log operation ledgers, coordination removal markers, removed seats' chat read state and Home boards, and mailbox retirement; a fleet singleton, never a replicated row |
 | `codehost` | A company's code host in words no host owns: its repositories and changes, the one rule for how a required check stands, and the company's hosts as the engine reads and merges through them. |
 | `codehost/codehosttest` | TEST-ONLY: what every code host is held to, GitHub's and a module's alike, at a made-up host each stands up its own way. |
-| `slack`, `gitlab`, `github`, `jira`, `confluence`, `digitalocean`, `scaleway`, `googlecloud`, `atlassian`, `aws`, `ssh` | The vendor integrations: each vendor's client, inbound parsing, prompt, seat access and atlas read. |
+| `slack`, `gitlab`, `github`, `jira`, `confluence`, `googlecloud`, `atlassian`, `aws`, `ssh` | The vendor integrations: each vendor's client, inbound parsing, prompt, seat access and atlas read. |
 | `issued` | The credentials an issuer gave out, held while each is good and dropped for every reader on its vendor's clear no. |
 | `googleauth` | Every way the engine gets a Google token: the company's Google identity by federation, impersonation by scope, the token caches and the one call path to Google. |
 | `googlegrowth` | What every Google growth product shares: a request held to its operation's resource, sent as the seat's growth identity, bound to its live target and recorded on the access log. |
@@ -272,13 +273,15 @@
 | `origin` | records where a failure left the engine's own code: a deferred stamp names the function a failure passed through. |
 | `issuereport` | The defects the engine finds in itself, as typed records; a relay files them as GitHub issues for a company that opts in. |
 | `errorcount` | Counts the lines this node logs at error, by name, over the last hour, for the Advisor to find what keeps coming back. |
+| `emaildomain` | The state log's record of every email an agent gets or sends: `email/book`'s decisions made on one node's rows and arbitrated on one subject, with what names a stranger sealed and found by keyed hashes. |
+| `email/mailcheck` | Asks a model one closed question about each email: may it reach an agent, may it leave? It writes the prompts, holds the answers to them and gives the verdict; who asks is its caller's. |
 | `email/mailproof` | Says who wrote a message and whether SPF, DKIM and DMARC prove it: yes, no, or nobody can tell. It asks the DNS through whoever calls it. |
 | `email` | Agents' email (ADR-3915): an agent's address, the names no agent may have, and the rules that bind whatever in the engine carries a message. |
 | `email/book` | Decides what becomes of every email: which step may follow which, who may take it, how many there may be, and who still waits for a word. Pure: a store asks it. |
 | `email/book/booktest` | TEST-ONLY: the book of all emails in memory, and the suite that it and every other store of the book pass. |
 | `email/door` | Says what becomes of an email that comes in: which questions it has to pass and in which order, what its sender hears, and how many there may be at once. |
 | `email/mailread` | Says what is in an email: one plain text with what a person would see and marks around what one would not, its files by what they are, and what is odd about it. It opens nothing and decides nothing. |
-| `email/mailtext` | Reads a message's header lines, addresses and character sets, one way for every part of the engine's email. |
+| `email/mailtext` | Reads a message's header lines, addresses, character sets and links one way for all of the engine's email. |
 | `email/smtptalk` | Speaks SMTP over a connection somebody else opened: takes messages and asks a door about each, or delivers one and says what became of it. |
 | `platformmail` | Opt-in mail through an operator's hook: template-only mail, signed, queued sealed in the coordination store and retried until the hook takes or refuses it. |
 | `webpush` | Sends one encrypted message to one browser through its own push service (Web Push), and says what the service answered. |

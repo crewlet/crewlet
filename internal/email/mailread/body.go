@@ -8,6 +8,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/net/html/charset"
+
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
@@ -85,7 +87,7 @@ func (r *reader) letter(p *part, in int) {
 		}
 		r.earlier = append(r.earlier, section{heading, earlier})
 	}
-	r.left += s.left
+	r.left += s.left + s.uncounted
 	for _, f := range l.files {
 		r.file(f, in, slices.Contains(l.shown, f))
 	}
@@ -114,8 +116,8 @@ func (s *sheet) show(p *part) {
 		s.r.page -= len(data)
 		return
 	}
-	data, words := withoutFiles(data)
-	s.left += words
+	data, long := withoutFiles(data)
+	s.uncounted += long
 	data = s.head(data, maxSource)
 	if set == "" {
 		set = statedSet(data)
@@ -162,15 +164,12 @@ func (r *reader) decode(set string, text []byte) string {
 	return decode(set, text)
 }
 
-// statedSet is the character set that a page itself says it is in, as browsers look for it
-// (HTML, section 13.2.3.2).
+// statedSet is the character set that a page itself says it is in, in one of its <meta>
+// elements, or nothing where it says none (HTML, section 13.2.3.2).
 func statedSet(page []byte) string {
-	head := strings.ToLower(string(page[:min(len(page), 1024)]))
-	_, name, _ := strings.Cut(head, "charset=")
-	name = strings.TrimLeft(name, "\"' ")
-	name = name[:strings.IndexAny(name+">", "\"'>;/ \r\n")]
-	if strings.HasPrefix(name, "utf-16") {
-		return "" // in which it could not have been read
+	_, name, _ := charset.DetermineEncoding(page, "")
+	if name == "windows-1252" { // which is also what is meant by a page that says nothing
+		return ""
 	}
 	return name
 }
@@ -272,12 +271,7 @@ func (r *reader) file(p *part, in int, shown bool) {
 			names = append(names, name)
 		}
 	}
-	f := File{Stated: r.name(p.kind, maxName), In: in}
-	for i, name := range names { // the one that says the worst of it
-		if i == 0 || rank(byEnding(ending(name))) > rank(byEnding(ending(f.Name))) {
-			f.Name = shortName(name)
-		}
-	}
+	f := File{Name: shortName(worstOf(names)), Stated: r.name(p.kind, maxName), In: in}
 	number := len(r.files) + 1
 	if p.inner != nil {
 		f.Kind, f.Size = KindMessage, p.size
@@ -302,13 +296,13 @@ func (r *reader) file(p *part, in int, shown bool) {
 	s.showText(r.decode(p.set, s.head(bytes.TrimRight(data, " \t\r\n\x00"), r.page)))
 	r.page -= len(data)
 	r.sections = append(r.sections, section{"text of file " + strconv.Itoa(number), s.lines})
-	r.left += s.left
+	r.left += s.left + s.uncounted
 }
 
 // about is what the copy says about a file whose text does not stand below. shown is
 // whether it is part of the text of its message.
 func (f *File) about(shown bool) string {
-	what := ""
+	var what string
 	switch f.Kind {
 	case KindText:
 		what = "a text"

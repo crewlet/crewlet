@@ -32,13 +32,13 @@ test("a vendor is said with its level and the permissions it writes with", () =>
   ).toBe("github (pull requests: write)");
   expect(
     integrationWords({
-      kind: "scaleway",
-      lane: "scaleway",
+      kind: "aws",
+      lane: "aws",
       on: true,
       shared: false,
       level_name: "Operate",
     }),
-  ).toBe("scaleway (Operate)");
+  ).toBe("aws (Operate)");
   expect(integrationWords({ kind: "slack", lane: "slack", on: true, shared: false })).toBe("slack");
 });
 

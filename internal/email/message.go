@@ -368,10 +368,14 @@ type Draft struct {
 
 // Letter is what the check of an email that wants to leave is told.
 type Letter struct {
-	To   Party
-	Body Body
-	// Theirs is what the other side wrote. It is compared with the text and NEVER SHOWN
-	// TO THE MODEL, so that nobody can talk to the check from outside.
+	To Party
+	// Subject is one that the agent wrote. It is empty for an answer, whose subject is the
+	// other side's.
+	Subject string
+	Body    Body
+	// Theirs is what the other side wrote, the newest first, since of a long thread only the
+	// first 4 MiB are read. It is compared with the text and NEVER SHOWN TO THE MODEL, so
+	// that nobody can talk to the check from outside.
 	Theirs string `untrusted:"fence"`
 }
 
@@ -409,8 +413,13 @@ type Filter struct {
 	Ref     string
 	Address mailtext.Address
 	States  []State
-	Before  time.Time
-	// Largest puts the ones that take the most space first.
+	// Before leaves out what came or was written at that moment or later. With BeforeID it is
+	// a place in a list: of the emails of that very moment, those behind the one with this id
+	// stay. The next page of a list is what is behind the last email of this one, and an
+	// email to several agents is several of one moment.
+	Before   time.Time
+	BeforeID uuid.UUID
+	// Largest puts the ones that take the most space first. Such a list has no next page.
 	Largest bool
 }
 

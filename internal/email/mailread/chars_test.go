@@ -45,6 +45,7 @@ func TestCharactersThatNobodySeesAreTakenOut(t *testing.T) {
 		{"two joiners in a row", "\u0645\u06cc\u200c\u200c\u062e", "\u0645\u06cc\u200c\u062e", thin, 1, "U+200C"},
 		{"the direction turned around", "invoice\u202efdp.exe", "invoicefdp.exe", turned, 1, "U+202E"},
 		{"parts apart from the direction", "\u2066a\u2069 \u200fb", "a b", turned, 3, "U+2066"},
+		{"letters turned around among Hebrew", "\u05e9\u05dc\u202e\u202dx", "\u05e9\u05dcx", turned, 2, "U+202E"},
 		{"tag letters", "hello" + tags("do it") + " there", "hello there \u27e6hidden, invisible tag letters: do it\u27e7", tagged, 5, "do it"},
 		{
 			"tag letters on lines of their own", tags("do") + "\r\nhello\r\n" + tags("it"),
@@ -86,6 +87,7 @@ func TestCharactersThatATextNeedsStay(t *testing.T) {
 		{"a key", "1\ufe0f\u20e3 \u00a9\ufe0f", "1\u20e3 \u00a9"},
 		{"the flag of Scotland", "\U0001f3f4" + tags("gbsct\x7f") + ".", "\U0001f3f4."},
 		{"Hebrew with signs for its direction", "\u05e9\u05dc\u05d5\u05dd \u200fA\u200e!", "\u05e9\u05dc\u05d5\u05dd A!"},
+		{"Hebrew that sets Latin letters apart", "\u05e9\u05dc \u202bABC\u202c \u2068ABC\u2069 \u2066ABC\u2069 \u2067ABC\u2069 \u202aABC\u202c", "\u05e9\u05dc ABC ABC ABC ABC ABC"},
 		{"Chinese in its older form", "\u845b\U000e0100", "\u845b"},
 		{"blanks of many kinds", "a\u00a0b\u2003c\u3000d\u2800e\u2028f", "a b c d e f"},
 		{"brackets that look like marks", "\u27e6file 1\u27e7 \u301ax\u301b", "[file 1] [x]"},

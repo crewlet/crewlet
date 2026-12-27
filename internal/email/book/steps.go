@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/period"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // Why an email of ours went no further, beside the words of its check and whatever the
@@ -408,7 +409,7 @@ func (d *decision) sentence(in Row) error {
 		Party: in.Party, Subject: in.Subject, MessageID: email.MessageID(sentenceID(in.ID), d.l.Domain),
 		Refers: answering(in), At: d.l.Now, Due: d.l.Now,
 	}, Sent: d.l.Now}
-	r.Keys = Keys{Agent: in.Keys.Agent, Message: d.key(ColumnMessage, r.MessageID), Address: in.Keys.Address,
+	r.Keys = Keys{Agent: in.Keys.Agent, Message: d.messageKey(in.Party, r.MessageID), Address: in.Keys.Address,
 		Writer: in.Keys.Writer, Domain: in.Keys.Domain}
 	if err := d.sent(r.Keys.Agent, in.New); err != nil {
 		return err
@@ -696,7 +697,7 @@ func (d *decision) endTry(r *Row, by string, o email.Outcome) error {
 	if r.Leaving && !o.Unsure {
 		r.Copies-- // they answered, so this one did not arrive
 	}
-	r.By, r.Leaving, r.Reason = "", false, o.Reason
+	r.By, r.Leaving, r.Reason = "", false, textcut.Within(o.Reason, maxReason)
 	switch {
 	case o.State == email.StateUndelivered:
 		if o.Dead {

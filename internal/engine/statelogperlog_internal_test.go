@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -70,6 +71,7 @@ func TestTheRunningEstateIsTheDeclaredEstate(t *testing.T) {
 			topics.AtlasLogWildcard},
 		advisordomain.Domain{}.Name(): {topics.AdvisorLogStream, topics.AdvisorLogPrefix,
 			topics.AdvisorLogWildcard},
+		emaildomain.Domain{}.Name(): {topics.EmailLogStream, topics.EmailLogPrefix, topics.EmailLogWildcard},
 	}
 	var registered []string
 	for _, d := range registeredDomains() {

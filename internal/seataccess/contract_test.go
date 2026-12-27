@@ -3,7 +3,6 @@ package seataccess_test
 import (
 	"encoding/json"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -20,13 +19,12 @@ import (
 func TestDesiredRoundTripsThroughTheDocument(t *testing.T) {
 	t.Parallel()
 	cases := map[seataccess.Lane]seataccess.Desired{
-		robots:                      {Enabled: true, Level: "role-1"},
-		seataccess.LaneGitLab:       {Enabled: true, Level: "30", Scope: []string{"acme/api", "acme/web"}},
-		seataccess.LaneJira:         {Enabled: true, Level: "10101", Scope: []string{"OPS"}},
-		seataccess.LaneConfluence:   {Enabled: false, Level: "create:page read:space", Scope: []string{"ENG"}},
-		seataccess.LaneSlack:        {Enabled: true},
-		seataccess.LaneDigitalOcean: {Enabled: true, Level: "operate"},
-		seataccess.LaneGoogleCloud:  {Enabled: true, Level: "operator", Scope: []string{"acme-data", "acme-web"}},
+		robots:                     {Enabled: true, Level: "role-1"},
+		seataccess.LaneGitLab:      {Enabled: true, Level: "30", Scope: []string{"acme/api", "acme/web"}},
+		seataccess.LaneJira:        {Enabled: true, Level: "10101", Scope: []string{"OPS"}},
+		seataccess.LaneConfluence:  {Enabled: false, Level: "create:page read:space", Scope: []string{"ENG"}},
+		seataccess.LaneSlack:       {Enabled: true},
+		seataccess.LaneGoogleCloud: {Enabled: true, Level: "operator", Scope: []string{"acme-data", "acme-web"}},
 		seataccess.LaneGitHub: {Enabled: true, Scope: []string{"acme/api"},
 			Permissions: seataccess.Permissions{"contents": seataccess.AccessRead, "workflows": seataccess.AccessWrite}},
 	}
@@ -192,7 +190,7 @@ func TestToolStateOf(t *testing.T) {
 		{"its only server turned off, still off", turnedOff, seataccess.LaneGitLab, seataccess.Desired{}, live, seataccess.ToolOff},
 	}
 	for _, tc := range cases {
-		if got := seataccess.ToolStateOf(tc.c, "sre", tc.lane, tc.want, tc.have); got != tc.tool {
+		if got := seataccess.ToolStateOf(tc.c, tc.lane, tc.want, tc.have); got != tc.tool {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.tool)
 		}
 	}
@@ -250,29 +248,6 @@ func TestRegisterRefusesAMismatchedCatalog(t *testing.T) {
 	}
 	mustPanic("a kind with no per-seat access", seataccesstest.NewVendor(integration.KindJira))
 	mustPanic("no credential field", &seataccesstest.Vendor{KindValue: integration.KindGitLab})
-}
-
-// THE REGISTRY REFUSES A BOX VARIABLE THAT READS NO CREDENTIAL, has no name,
-// or is named twice: each would hand a box CLI a line nothing can satisfy.
-func TestRegisterRefusesAMalformedBoxVariable(t *testing.T) {
-	t.Parallel()
-	for name, vars := range map[string][]seataccess.BoxVar{
-		"a field the catalog does not seal": {{Field: "NOPE", Env: "GITLAB_KEY"}},
-		"no variable name":                  {{Field: "APP_KEY", Env: " "}},
-		"one variable named twice": {{Field: "APP_KEY", Env: "GITLAB_KEY"},
-			{Field: "APP_KEY", Env: "GITLAB_KEY"}},
-	} {
-		func() {
-			defer func() {
-				if said, _ := recover().(string); !strings.Contains(said, "each box variable is named once") {
-					t.Errorf("%s: Register said %q", name, said)
-				}
-			}()
-			seataccess.Register(&seataccesstest.Vendor{KindValue: integration.KindGitLab,
-				Creds: []string{"APP_KEY"}, BoxEnv: map[seataccess.Lane][]seataccess.BoxVar{
-					seataccess.LaneGitLab: vars}})
-		}()
-	}
 }
 
 // KINDS AND LANES: Atlassian is the one kind with two lanes.

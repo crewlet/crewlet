@@ -545,7 +545,7 @@ func TestTheReadCredentialIsUsedBeforeTheProvisioningToken(t *testing.T) {
 func TestAFailingGitLabDeploymentIsTheHealthOfWhatItDeploys(t *testing.T) {
 	t.Parallel()
 	read := acme().read(t)
-	dns := atlas.IntegrationSource("scaleway")
+	dns := atlas.IntegrationSource("aws")
 	name, err := atlas.Exists(atlas.MustRef(atlas.KindHostname, "api.acme.example"), dns, atlasNow)
 	if err != nil {
 		t.Fatal(err)

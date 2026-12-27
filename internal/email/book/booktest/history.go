@@ -127,17 +127,18 @@ type history struct {
 	*world
 	told []string // what has happened
 
-	on      bool
-	ahead   time.Duration        // how far the clock runs ahead
-	wrong   bool                 // whether it ever has
-	paused  map[string]bool      // agents
-	removed map[string]time.Time // agents that are gone, and since when
-	hands   [2][]*job            // what each server has in hand, which dies with it
-	letters []*letter
-	inbox   []wake
-	worked  map[string]bool // the wakes that a run has had: none is worked twice
-	runs    map[string]*run // of an agent, the one that runs
-	begun   int             // how many runs there were
+	on         bool
+	ahead      time.Duration        // how far the clock runs ahead
+	wrong      bool                 // whether it ever has
+	wasSetBack bool                 // whether that clock was ever put right
+	paused     map[string]bool      // agents
+	removed    map[string]time.Time // agents that are gone, and since when
+	hands      [2][]*job            // what each server has in hand, which dies with it
+	letters    []*letter
+	inbox      []wake
+	worked     map[string]bool // the wakes that a run has had: none is worked twice
+	runs       map[string]*run // of an agent, the one that runs
+	begun      int             // how many runs there were
 
 	texts map[string]text // of the words in an email of ours
 	taken map[uuid.UUID]*taken
@@ -910,7 +911,7 @@ func (h *history) settings(a, b int) {
 func (h *history) isRight() {
 	if h.ahead != 0 {
 		h.pass(-h.ahead)
-		h.ahead = 0
+		h.ahead, h.wasSetBack = 0, true
 		h.tell("the clock is right again")
 	}
 }
