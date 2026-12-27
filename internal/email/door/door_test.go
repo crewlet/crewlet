@@ -236,8 +236,9 @@ func TestNoErrorLeadsToAccepted(t *testing.T) {
 		w := newWorld(t)
 		w.at, w.trouble = i+1, silence
 		d := w.door()
-		if said := brings(d, letterTo("maya")); said.Code < 400 || said.Code >= 500 {
-			t.Errorf("without an answer to question %d, %s, the client hears %d %s", i+1, question, said.Code, said.Text)
+		if said := brings(d, letterTo("maya")); said.Code < 400 || said.Code >= 500 || w.refused() {
+			t.Errorf("without an answer to question %d, %s, the client hears %d %s, and the book has %+v",
+				i+1, question, said.Code, said.Text, w.has())
 		}
 		if said := brings(d, letterTo("maya")); said.Code != yes {
 			t.Errorf("after no answer to question %d, %s, the client hears %d %s", i+1, question, said.Code, said.Text)
@@ -249,37 +250,42 @@ func TestNoErrorLeadsToAccepted(t *testing.T) {
 // is kept as a no: once everybody can tell, the email gets in.
 func TestCantTellIsLater(t *testing.T) {
 	t.Parallel()
-	for what, none := range map[string]func(*world){
-		"a proof that nobody can tell": func(w *world) {
+	takes := func(s email.Standing) func(*world) {
+		return func(w *world) {
+			w.take = func(context.Context, email.Arrival) (email.Standing, error) { return s, nil }
+		}
+	}
+	for _, c := range []struct {
+		what string
+		none func(*world)
+		want Outcome
+	}{
+		{"a proof that nobody can tell", func(w *world) {
 			w.proof.Proven, w.proof.Both, w.proof.Reason = mailproof.Unknown, mailproof.Unknown, mailproof.ReasonNoAnswer
-		},
-		"a proof without an answer": func(w *world) { w.proof.Proven = "" },
-		"a second proof that nobody can tell": func(w *world) {
+		}, LaterDNS},
+		{"a proof without an answer", func(w *world) { w.proof.Proven = "" }, LaterDNS},
+		{"a second proof that nobody can tell", func(w *world) {
 			w.proof.Writer, w.proof.Both = address("jane@example.com"), mailproof.Unknown
-		},
-		"a company that says neither yes nor no": func(w *world) { nowIs(w, yesNow, yesNow, smtptalk.Answer{Code: 200}) },
-		"a word that goes out":                   func(w *world) { w.word(email.WordSend) },
-		"a word that nobody knows":               func(w *world) { w.word("ok") },
-		"no word":                                func(w *world) { w.word("") },
-		"no room that anybody knows of":          func(w *world) { w.standing(func(s *email.Standing) { s.Room = email.Room{} }) },
-		"a state of an email that goes out": func(w *world) {
-			w.take = func(context.Context, email.Arrival) (email.Standing, error) {
-				return email.Standing{State: email.StateWaiting}, nil
-			}
-		},
-		"no state at all": func(w *world) {
-			w.take = func(context.Context, email.Arrival) (email.Standing, error) { return email.Standing{}, nil }
-		},
+		}, LaterDNS},
+		{"a company that says neither yes nor no", func(w *world) { nowIs(w, yesNow, yesNow, smtptalk.Answer{Code: 200}) }, Closed},
+		{"a word that goes out", func(w *world) { w.word(email.WordSend) }, LaterWord},
+		{"a word that nobody knows", func(w *world) { w.word("ok") }, LaterWord},
+		{"no word", func(w *world) { w.word("") }, LaterWord},
+		{"no room that anybody knows of", func(w *world) { w.standing(func(s *email.Standing) { s.Room = email.Room{} }) }, LaterRoom},
+		{"a state of an email that goes out", takes(email.Standing{State: email.StateWaiting, Room: email.Room{May: email.MayYes}}), LaterWord},
+		{"no state at all", takes(email.Standing{}), LaterRoom},
 	} {
 		w := newWorld(t)
-		none(w)
-		if said := brings(w.door(), letterTo("maya")); said.Code < 400 || said.Code >= 500 {
-			t.Errorf("%s: the client hears %d %s", what, said.Code, said.Text)
+		c.none(w)
+		said := brings(w.door(), letterTo("maya"))
+		w.hears(said, c.want)
+		if said.Code < 400 || said.Code >= 500 || w.refused() {
+			t.Errorf("%s: the client hears %d %s, and the book has %+v", c.what, said.Code, said.Text, w.has())
 		}
 		again := newWorld(t)
 		again.book = w.book
 		if said := brings(again.door(), letterTo("maya")); said.Code != yes {
-			t.Errorf("after %s the client hears %d %s", what, said.Code, said.Text)
+			t.Errorf("after %s the client hears %d %s", c.what, said.Code, said.Text)
 		}
 	}
 }
@@ -403,19 +409,19 @@ func TestFiveWrongAddressesEndTheTalk(t *testing.T) {
 	d := w.door()
 	talk := d.Talk()
 	bringNothing(t, talk, letterTo("maya"))
-	for i := 1; i <= maxWrong; i++ {
-		if i == 3 {
+	for i := range 5 {
+		if i == 2 {
 			w.hears(bringNext(t.Context(), talk, letterTo("maya")), Accepted)
 			talk.Mail(t.Context(), smtptalk.Envelope{Client: tom, From: address("tom@customer.example")})
 			talk.Rcpt(t.Context(), address("maya@"+domain))
 		}
 		said := talk.Rcpt(t.Context(), address("nobody@"+domain))
 		w.hears(said, NoSuchAddress)
-		if said.End != (i == maxWrong) {
-			t.Errorf("after wrong address %d the talk ends: %v", i, said.End)
+		if said.End != (i == 4) {
+			t.Errorf("after wrong address %d the talk ends: %v", i+1, said.End)
 		}
 		if said := talk.Rcpt(t.Context(), address("r1@"+domain)); said.End {
-			t.Errorf("after wrong address %d another no ends the talk: %s", i, said.Text)
+			t.Errorf("after wrong address %d another no ends the talk: %s", i+1, said.Text)
 		}
 	}
 	talk.End()
@@ -476,8 +482,8 @@ func TestConnectionsHaveTheirLimits(t *testing.T) {
 			w.hears(talk.Connect(t.Context(), netip.AddrFrom4([4]byte{94, 1, a, b})), want)
 			return talk
 		}
-		for network := range byte(maxConnections / maxOfNetwork) {
-			for i := range byte(maxOfNetwork) {
+		for network := range byte(20) {
+			for i := range byte(10) {
 				connects(Open, network, i)
 			}
 			if network == 0 {
@@ -497,12 +503,12 @@ func TestConnectionsHaveTheirLimits(t *testing.T) {
 		}
 
 		time.Sleep(time.Minute)
-		for range newPerMinute {
+		for range 30 {
 			connects(Open, 1, 1).End()
 		}
 		connects(NetworkBusy, 1, 2)
 		connects(Open, 2, 1).End()
-		time.Sleep(time.Minute / newPerMinute)
+		time.Sleep(2 * time.Second)
 		connects(Open, 1, 1).End()
 	})
 }

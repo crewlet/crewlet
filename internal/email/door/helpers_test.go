@@ -407,6 +407,11 @@ func (w *world) has() []email.Message {
 	return list
 }
 
+// refused is whether the book has an email as one that was turned away.
+func (w *world) refused() bool {
+	return slices.ContainsFunc(w.has(), func(m email.Message) bool { return m.State == email.StateRefused })
+}
+
 // answers has maya answer the one email there is, and that answer delivered.
 func (w *world) answers() email.Message {
 	w.t.Helper()

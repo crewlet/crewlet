@@ -119,7 +119,7 @@ func (t *Talk) Mail(ctx context.Context, envelope smtptalk.Envelope) (said smtpt
 	if v := t.door.open(ctx); v.stands() {
 		return t.say(v)
 	}
-	return smtptalk.Answer{Code: yes, Enhanced: "2.1.0", Text: "Go on"}
+	return goodSender
 }
 
 // Rcpt is asked at each RCPT TO, and is the last question before the text.
@@ -128,7 +128,7 @@ func (t *Talk) Rcpt(ctx context.Context, to mailtext.Address) (said smtptalk.Ans
 	target, v := t.recipient(ctx, to)
 	if !v.stands() {
 		t.to = append(t.to, recipient{address: to, target: target})
-		return smtptalk.Answer{Code: yes, Enhanced: "2.1.5", Text: "Go on"}
+		return goodRecipient
 	}
 	said = t.say(v)
 	if v.Outcome == NoSuchAddress {
@@ -164,13 +164,12 @@ func (t *Talk) recipient(ctx context.Context, to mailtext.Address) (email.Target
 	}
 	probe := email.Arrival{To: []email.Target{target}, Kind: email.KindReturned}
 	if target.Returned == uuid.Nil { // of what comes to a return address no model reads a word
-		with, err := d.asks.Checks.Ready(ctx)
-		if err != nil {
+		if probe.With, err = d.asks.Checks.Ready(ctx); err != nil {
 			return none, d.failed(ctx, LaterChecks, err)
 		}
 		// Nobody knows who writes yet. So this asks for somebody of the company's own, whom the
 		// fewest limits hold of all who are owed an answer: where they have no room, nobody has.
-		probe.Kind, probe.With, probe.Writer = email.KindMail, with, email.Party{Who: email.WhoPerson, Address: to}
+		probe.Kind, probe.Writer = email.KindMail, email.Party{Who: email.WhoPerson, Address: to}
 	}
 	if !d.places.room(t.network) {
 		return none, verdict{Outcome: LaterPlace}

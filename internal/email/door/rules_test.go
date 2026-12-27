@@ -21,7 +21,7 @@ func proofs(from string, proven, both mailproof.Answer, reason mailproof.Reason)
 func TestAWriterIsProvenOrNobodyIsAsked(t *testing.T) {
 	t.Parallel()
 	const yes, no, unknown = mailproof.Yes, mailproof.No, mailproof.Unknown
-	own := []string{"example.com", "Example.ORG"}
+	own := []string{"example.com", "Example.ORG", ""} // one that is none is nobody's
 	for _, c := range []struct {
 		what  string
 		proof mailproof.Result

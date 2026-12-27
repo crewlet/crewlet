@@ -97,6 +97,13 @@ const (
 // notNow is what a client hears where the reason is the company's own.
 const notNow = "The message can't be taken at the moment. Try again later."
 
+// goodSender and goodRecipient are a yes to a part of a message. More questions follow, so
+// neither is counted.
+var (
+	goodSender    = smtptalk.Answer{Code: yes, Enhanced: "2.1.0", Text: "Go on."}
+	goodRecipient = smtptalk.Answer{Code: yes, Enhanced: "2.1.5", Text: "Go on."}
+)
+
 // line is what a client hears for an outcome, with the code of RFC 3463 beside SMTP's own.
 type line struct {
 	outcome  Outcome
@@ -105,8 +112,8 @@ type line struct {
 	text     string
 }
 
-// words are the lines for all outcomes, and ALL THAT THE DOOR EVER SAYS TO A STRANGER, but
-// for where a person can turn.
+// words are the lines for all outcomes. With the two above they are ALL THAT THE DOOR EVER
+// SAYS TO A STRANGER, but for where a person can turn.
 //
 // Each is for the person who gets it back from their own mail server, and speaks of the
 // message. A mailing service that is told something about an address may never write there

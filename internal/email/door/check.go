@@ -38,7 +38,7 @@ func (c *checks) join(ctx context.Context, print [32]byte, run func(context.Cont
 	}
 	k = c.under[print]
 	if began = k == nil; began {
-		ctx, stop := context.WithCancel(context.WithoutCancel(ctx))
+		own, stop := context.WithCancel(context.WithoutCancel(ctx))
 		k = &check{stop: stop, ended: make(chan struct{})}
 		if c.under == nil {
 			c.under = map[[32]byte]*check{}
@@ -46,7 +46,7 @@ func (c *checks) join(ctx context.Context, print [32]byte, run func(context.Cont
 		c.under[print] = k
 		c.running.Go(func() {
 			defer stop()
-			run(ctx, k)
+			run(own, k)
 		})
 	}
 	k.waiting++

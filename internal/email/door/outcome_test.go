@@ -7,9 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/smtptalk"
 )
 
 // longest is the longest contact that a company can name (`email.contact`).
@@ -17,7 +16,7 @@ var longest = "https://example.com/" + strings.Repeat("c", 254-len("https://exam
 
 // full is a verdict in which all is said that there can be.
 func full(o Outcome) verdict {
-	return verdict{Outcome: o, ref: email.Ref(uuid.New()), until: time.Date(2027, time.September, 30, 23, 59, 0, 0, time.UTC)}
+	return verdict{Outcome: o, ref: email.Ref(returned), until: time.Date(2027, time.September, 30, 23, 59, 0, 0, time.UTC)}
 }
 
 // TestARefusalSpeaksOfTheMessageAndNamesTheContact: whoever is turned away learns why, and
@@ -67,8 +66,11 @@ func TestARefusalSpeaksOfTheMessageAndNamesTheContact(t *testing.T) {
 // 4.5.3.1.5), with the longest contact there can be, and to what every mail server can show.
 func TestEveryWordFitsOneLine(t *testing.T) {
 	t.Parallel()
+	answers := map[Outcome]smtptalk.Answer{"a good sender": goodSender, "a good recipient": goodRecipient}
 	for _, o := range Outcomes() {
-		a := full(o).answer(longest)
+		answers[o] = full(o).answer(longest)
+	}
+	for o, a := range answers {
 		said := strconv.Itoa(a.Code) + " " + a.Enhanced + " " + a.Text + "\r\n"
 		if len(said) > 512 {
 			t.Errorf("%s takes %d bytes: %s", o, len(said), said)

@@ -87,7 +87,7 @@ func (t *Talk) message(ctx context.Context, text io.Reader) verdict {
 	d, coming := t.door, &arriving{Reader: text}
 	file, err := d.asks.Mail.Keep(ctx, t.client, coming)
 	if err == nil {
-		defer file.Close()
+		defer func() { _ = file.Close() }()
 	}
 	switch {
 	case coming.end != nil && !errors.Is(coming.end, io.EOF):

@@ -55,8 +55,8 @@ func TestACheckTheDoorLeftKeepsItsWord(t *testing.T) {
 		d := w.door()
 		first := <-comes(d, letterTo("maya"))
 		w.hears(first.Answer, LaterWord)
-		if first.after != wordTime {
-			t.Errorf("the sender waited %v, want %v", first.after, wordTime)
+		if first.after != 15*time.Second {
+			t.Errorf("the sender waited %v", first.after)
 		}
 		if d.places.in != 1 {
 			t.Errorf("the check goes on, and %d places are taken", d.places.in)
@@ -162,7 +162,7 @@ func TestOneThatLeftTakesNoWordFromAnother(t *testing.T) {
 		time.Sleep(10 * time.Second)
 		second := comes(d, letterTo("maya"))
 		a, b := <-first, <-second
-		if a.Code != 451 || a.after != wordTime || b.Code != yes || b.after != 10*time.Second {
+		if a.Code != 451 || a.after != 15*time.Second || b.Code != yes || b.after != 10*time.Second {
 			t.Errorf("they heard %d after %v, and %d after %v", a.Code, a.after, b.Code, b.after)
 		}
 		if has := w.has(); len(has) != 1 || w.times("in") != 1 {
@@ -187,23 +187,23 @@ func TestTheClockRunsFromTheLastByte(t *testing.T) {
 		want  Outcome
 		after time.Duration
 	}{
-		{"the process that proves", func(w *world) { w.prove = hangs }, LaterServer, clockTime},
-		{"the process that reads", func(w *world) { w.read = hangs }, LaterServer, clockTime},
-		{"the same behind a slow disk", func(w *world) { w.keep, w.read = takes(9*time.Second), hangs }, LaterServer, clockTime},
-		{"a model", func(w *world) { w.takes(time.Hour, email.WordFine) }, LaterWord, wordTime},
+		{"the process that proves", func(w *world) { w.prove = hangs }, LaterServer, 25 * time.Second},
+		{"the process that reads", func(w *world) { w.read = hangs }, LaterServer, 25 * time.Second},
+		{"the same behind a slow disk", func(w *world) { w.keep, w.read = takes(9*time.Second), hangs }, LaterServer, 25 * time.Second},
+		{"a model", func(w *world) { w.takes(time.Hour, email.WordFine) }, LaterWord, 15 * time.Second},
 		{"a model behind a slow DNS server", func(w *world) {
 			w.prove = takes(9 * time.Second)
 			w.takes(time.Hour, email.WordFine)
-		}, LaterWord, clockTime - saveTime},
+		}, LaterWord, 20 * time.Second}, // of which five are for saving
 		{"a DNS server that took it all", func(w *world) { w.prove = takes(22 * time.Second) }, LaterWord, 22 * time.Second},
-		{"the book", func(w *world) { w.take = takeHangs }, LaterBook, clockTime},
+		{"the book", func(w *world) { w.take = takeHangs }, LaterBook, 25 * time.Second},
 		{"the book behind a slow DNS server", func(w *world) {
 			w.prove, w.take = takes(23*time.Second), takeHangs
 			w.standing(func(s *email.Standing) { s.Word = email.WordFine })
-		}, LaterBook, 23*time.Second + saveTime},
+		}, LaterBook, 28 * time.Second},
 		{"the book, which is to have a line", func(w *world) {
 			w.message.Header.ListID, w.take = "news", takeHangs
-		}, Bulk, saveTime},
+		}, Bulk, 5 * time.Second},
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -231,14 +231,14 @@ func TestTheClockRunsFromTheLastByte(t *testing.T) {
 	}
 }
 
-// TestACheckHasAnEndOfItsOwn: a model that never answers does not keep its place for ever.
+// TestACheckHasAnEndOfItsOwn: a model that never answers keeps its place for 90 seconds.
 func TestACheckHasAnEndOfItsOwn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
 		w.takes(time.Hour, email.WordFine)
 		d := w.door()
 		w.hears((<-comes(d, letterTo("maya"))).Answer, LaterWord)
-		time.Sleep(checkTime - wordTime - time.Second)
+		time.Sleep((90 - 15 - 1) * time.Second)
 		if d.places.in != 1 {
 			t.Errorf("a second before its end %d places are taken", d.places.in)
 		}
@@ -331,16 +331,15 @@ func TestTwelveAreCheckedAtOnce(t *testing.T) {
 			return v
 		}
 		var waiting []<-chan answered
-		for i := range byte(maxPlaces) {
-			network := i / placesOfNetwork
-			waiting = append(waiting, comes(d, from(network, i)))
+		for i := range byte(12) {
+			waiting = append(waiting, comes(d, from(i/2, i)))
 			synctest.Wait()
-			if i%placesOfNetwork == placesOfNetwork-1 {
-				w.hears(brings(d, from(network, 200)), LaterPlace) // a third of its network
+			if i%2 == 1 {
+				w.hears(brings(d, from(i/2, 200)), LaterPlace) // a third of its network
 			}
 		}
-		if w.times("keep") != maxPlaces || w.times("in") != maxPlaces {
-			t.Errorf("%d texts were taken and %d checked, want %d", w.times("keep"), w.times("in"), maxPlaces)
+		if w.times("keep") != 12 || w.times("in") != 12 {
+			t.Errorf("%d texts were taken and %d checked", w.times("keep"), w.times("in"))
 		}
 		w.hears(brings(d, from(200, 200)), LaterPlace)
 		for _, heard := range waiting {
