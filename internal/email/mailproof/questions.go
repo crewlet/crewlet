@@ -29,7 +29,8 @@ const maxRecord = 8_192
 //
 // An answer may hold names that are none, such as an IP address in place of a mail server's
 // name. They are left out, and an answer of nothing else is an empty one. It is no silence:
-// it will be the same the next time.
+// it will be the same the next time. An address from inside a network may be left out as well,
+// since no client has one, and to a stranger's record it would show what is there.
 //
 // Each call needs a limit of its own, well under the time that [Check] has. A DNS server
 // that is gone does not fail, it says nothing, and would take all of that time alone.
