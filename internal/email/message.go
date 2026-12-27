@@ -359,8 +359,9 @@ type Letter struct {
 	// other side's.
 	Subject string
 	Body    Body
-	// Theirs is what the other side wrote. It is compared with the text and NEVER SHOWN
-	// TO THE MODEL, so that nobody can talk to the check from outside.
+	// Theirs is what the other side wrote, the newest first, since of a long thread only the
+	// first 4 MiB are read. It is compared with the text and NEVER SHOWN TO THE MODEL, so
+	// that nobody can talk to the check from outside.
 	Theirs string `untrusted:"fence"`
 }
 
