@@ -13,23 +13,16 @@ import (
 )
 
 // THE BOOK OF ALL EMAILS AS OPERATIONS: every decision about one and every answer
-// (internal/email/book), made on a data node's rows for whichever node asks. An agent writes
-// its answer where its seat is held, and an administrator looks at any node that serves the
-// API.
+// (internal/email/book), made on a data node's rows for whichever node asks.
 //
-// WHAT AN EMAIL SAYS CROSSES NO WIRE. The asking node seals and stores the file itself and names
-// it here ([emaildomain.Book]), and an arrival and a draft come with a digest and a length in
-// place of their texts ([email.Arrival.Unread]). Who writes to whom and under which subject does
-// cross, as a page's title and a person's address do.
+// WHAT AN EMAIL SAYS CROSSES NO WIRE: the asking node seals and stores the file itself
+// ([emaildomain.Book]), and a digest and a length cross in place of a text. Who writes to whom
+// and under which subject does cross, as a page's title and a person's address do.
 //
-// EVERY WRITE MAY BE ASKED TWICE: a decision that is made again finds its own first one in the
-// rows, by the email itself, by the id of the call that wrote a draft, or by the name of a
-// claim. A claim or a delivery's last bytes asked twice are refused the second time, which costs
-// a wait and never a second copy. Of a deletion the second one deletes what is left, and its
-// count lacks what a node that never answered had deleted.
-//
-// NOBODY WAITS HERE FOR A CHECK ([opEmailSaid] says how it stands): an answer that waited for a
-// model would hold one of the few that a node gives at a time.
+// EVERY WRITE MAY BE ASKED TWICE, since a decision finds its own first one in the rows. A claim
+// or a delivery's last bytes are refused the second time, which costs a wait and never a second
+// copy; a deletion then counts only what the first one left. NOBODY WAITS HERE FOR A CHECK
+// ([opEmailSaid]): an answer that waited for a model would hold one of the few that a node gives.
 
 // EmailReader is what the rows say of emails.
 type EmailReader interface {

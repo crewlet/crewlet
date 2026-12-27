@@ -673,14 +673,11 @@ func writeCause(actor Actor, err error) error {
 
 // UnknownCause is the error a write's failed result carries beneath its class:
 // the error itself, or, when the outcome is UNKNOWN, an [UnknownOutcome]
-// wrapping it under operation opID. Three errors are unknown:
-//
-//   - a walking gesture stopped at an unknown step ([worklet.ErrStepUnresolved]);
-//   - a write the estate's router SENT and never heard back about
-//     ([estate.ErrOutcomeUnknown]): each silent node may have run it;
-//   - a decision about an email whose record nobody answered for
-//     ([emaildomain.ErrUnsure]).
-//
+// wrapping it under operation opID: a walking gesture stopped at an unknown step
+// ([worklet.ErrStepUnresolved]), a write the estate's router SENT and never
+// heard back about ([estate.ErrOutcomeUnknown]), which each silent node may have
+// run, or a decision about an email whose record nobody vouches for
+// ([emaildomain.ErrUnsure]).
 // A caller answering in status codes owes an unknown its own answer (read back,
 // or retry the same operation), where the bare error read as a refusal or a
 // fault; the error stays inside for errors.Is. EXPORTED for the human write

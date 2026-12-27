@@ -287,7 +287,7 @@ func TestAWaitOnANodeWithoutDataHoldsNoAnswerSlot(t *testing.T) {
 			})
 		}
 		const minutes = 4
-		time.Sleep(minutes * time.Minute) //fixedwait:simulated in the bubble, how long the model thinks
+		time.Sleep(minutes * time.Minute) // in the bubble, how long the model thinks
 		synctest.Wait()
 		began := time.Now()
 		if _, _, err := b.List(t.Context(), email.Filter{}); err != nil || time.Since(began) > 0 {
