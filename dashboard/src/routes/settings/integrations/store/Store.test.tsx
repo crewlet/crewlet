@@ -77,7 +77,7 @@ const ASKS: ModuleAsks = {
   accounts: true,
   ends: true,
   trips: [{ name: "install", label: "Install at Stripe" }],
-  jobs: ["code_host"],
+  jobs: ["code_host", "code_files"],
 };
 
 const digest = (c: string) => `sha256:${c.repeat(64)}`;
@@ -236,7 +236,7 @@ test("a module's logo is drawn as an image and never put into the page", async (
   await open(PAGE);
   await screen.findByRole("heading", { level: 2, name: "Stripe" });
   expect(document.querySelector("script")).toBeNull();
-  expect(document.querySelector<HTMLImageElement>(".int-module-logo")!.src).toMatch(
+  expect(document.querySelector<HTMLImageElement>(".module-logo")!.src).toMatch(
     /^data:image\/svg\+xml,/,
   );
   expect(screen.getByText("It watches payments.")).toBeTruthy();
@@ -327,7 +327,7 @@ test("an update asks only for what the installed version didn't", async () => {
         hosts: ["files.stripe.com"],
         program: true,
         accounts: true,
-        jobs: ["code_host"],
+        jobs: ["code_host", "code_files"],
       },
       reworded: [{ of: "find", was: ["Find a customer."], now: ["Look a customer up."] }],
       stale: [],
@@ -341,6 +341,9 @@ test("an update asks only for what the installed version didn't", async () => {
   expect(asked.textContent).toContain("Also runs a program of its own");
   expect(asked.textContent).toContain("Also makes accounts for your agents");
   expect(asked.textContent).toContain("Also answers for your company's code");
+  expect(asked.textContent).toContain(
+    "Also adds to your atlasWhat your repositories' deploy and dependency files say",
+  );
   expect(asked.textContent).toContain("files.stripe.com");
   expect(asked.textContent).not.toContain("api.stripe.com");
   fireEvent.click(within(asked).getByRole("button", { name: /Words that changed/ }));

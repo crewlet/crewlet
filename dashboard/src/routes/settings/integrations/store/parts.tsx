@@ -47,6 +47,7 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
   const title = (words: string) =>
     also ? `Also ${words.charAt(0).toLowerCase()}${words.slice(1)}` : words;
   const told = asks.events;
+  const files = asks.jobs.includes("code_files");
   return (
     <ul className="int-asks">
       {asks.hosts.length > 0 && (
@@ -189,13 +190,14 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
           ))}
         </Row>
       )}
-      {asks.atlas.length + asks.owns.length > 0 && (
+      {(asks.atlas.length + asks.owns.length > 0 || files) && (
         <Row glyph={<MapGlyph size="sm" aria-hidden />} title={title("Adds to your atlas")}>
           {asks.atlas.map((part) => (
             <p key={part.name}>
               {part.label}, as <InlineCode>{part.as}</InlineCode>
             </p>
           ))}
+          {files && <p>What your repositories' deploy and dependency files say</p>}
           {asks.owns.length > 0 && (
             <p>
               It says which {listed(asks.owns.map((kind) => OWNED[kind] ?? kind))} are yours. A

@@ -35,6 +35,8 @@ import {
   refId,
   RemoveDialog,
   summaryOf,
+  targetsFor,
+  usedByWords,
 } from "./RemoveDialog.tsx";
 
 const removeModel = vi.hoisted(() => vi.fn());
@@ -642,6 +644,71 @@ test("the audit summary says each move once, and Ask Crewlet turned off", () => 
       deleteSecrets: [],
     }),
   ).toBe("Remove the model sonnet, move 1 use to big, leave 1 unset, and turn Ask Crewlet off");
+});
+
+// A CHECK OF EMAIL AND A FLEET ARE PLACES OF THEIR OWN: each was a seat with no
+// name, both under one id, so one choice answered for two and a check was offered
+// a model no check can run on.
+test("a check of email and a fleet are named as themselves, and no choice answers for two", () => {
+  const { models } = modelsData({
+    entries: [
+      apiKeyEntry({ key: "sonnet" }),
+      apiKeyEntry({ key: "big" }),
+      apiKeyEntry({
+        key: "codex",
+        helper_problem: "Its tool runs with tools Crewlet cannot turn off.",
+      }),
+    ],
+  });
+  const refs: ModelReference[] = [
+    REFS[0]!,
+    { at: { email: "check" }, segments: ["email", "checks", "model"], chain: ["sonnet"] },
+    {
+      at: { email: "second_check" },
+      segments: ["email", "checks", "second_model"],
+      chain: ["sonnet"],
+    },
+    {
+      at: { fleet: "crew" },
+      segments: ["providers", "llm_fleets", "crew", "members"],
+      chain: ["sonnet", "big"],
+    },
+    {
+      at: { fleet: "alone" },
+      segments: ["providers", "llm_fleets", "alone", "members"],
+      chain: ["sonnet"],
+    },
+  ];
+  const fleets = [
+    { key: "crew", name: "Crew" },
+    { key: "alone", name: "Alone" },
+  ];
+  expect(usedByWords(refs, fleets)).toBe(
+    "Used by 1 seat, the check of every email, the second check of an email, the fleet Crew, and the fleet Alone.",
+  );
+  const names = placeNames(refs, [seat("backend-engineer", "Backend Engineer")], fleets);
+  expect(refs.map((r) => names.get(refId(r)))).toEqual([
+    "Backend Engineer",
+    "The check of every email",
+    "The second check of an email",
+    "The fleet Crew",
+    "The fleet Alone",
+  ]);
+  expect(targetsFor(refs[1]!, "sonnet", models).map((m) => m.key)).toEqual(["big"]);
+  expect(targetsFor(refs[2]!, "sonnet", models).map((m) => m.key)).toEqual(["big"]);
+
+  const none = Object.fromEntries(refs.map((r) => [refId(r), { to: null }]));
+  expect(leftWithNoModel(refs, none, "sonnet", models, fleets)).toBe(
+    "Leave the check of every email with no model, leave the second check of an email with no model, and leave the fleet Alone with no model until one is added",
+  );
+  expect(
+    summaryOf("sonnet", {
+      repoint: refs.map((r) => ({ at: r.at, to: null })),
+      deleteSecrets: [],
+    }),
+  ).toBe(
+    "Remove the model sonnet, leave 1 unset, leave the check of every email with no model, and leave the second check of an email with no model",
+  );
 });
 
 /** The dialog on `sonnet` with nothing naming it, its stored values as the engine lists them. */

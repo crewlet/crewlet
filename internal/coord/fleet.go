@@ -1520,6 +1520,10 @@ type AtlasCodeScans interface {
 	// unreachable store: "never scanned" would read every repository again.
 	AtlasCodeScans(ctx context.Context, host string) (map[string][]byte, error)
 
+	// AtlasCodeHosts lists the hosts that have a standing of their own, sorted: every
+	// forge a pass was made over, whoever still connects it. RAISES as the listing does.
+	AtlasCodeHosts(ctx context.Context) ([]string, error)
+
 	// AtlasCodeScan reads one standing, false where none is recorded:
 	// host's repository repo, or host's own for repo "". RAISES as the
 	// listing does.

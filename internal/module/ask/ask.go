@@ -73,11 +73,19 @@ const (
 	DoCodeMerge        Do = "code_merge"
 	DoCodeRepositories Do = "code_repositories"
 	DoCodeBranches     Do = "code_branches"
+
+	// A repository's files, for the atlas: where a branch is ([Asker.CodeCommit]), what a
+	// commit's tree has ([Asker.CodeFiles]) and what is in one of its files
+	// ([Asker.CodeFile]).
+	DoCodeCommit Do = "code_commit"
+	DoCodeFiles  Do = "code_files"
+	DoCodeFile   Do = "code_file"
 )
 
 // Dos is every question.
 var Dos = []Do{DoCompany, DoWebhook, DoTool, DoPlan, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange, DoTrip, DoTripBack,
-	DoCodeChange, DoCodeChecks, DoCodeContains, DoCodeMerge, DoCodeRepositories, DoCodeBranches}
+	DoCodeChange, DoCodeChecks, DoCodeContains, DoCodeMerge, DoCodeRepositories, DoCodeBranches,
+	DoCodeCommit, DoCodeFiles, DoCodeFile}
 
 // Valid reports whether d is one this build asks.
 func (d Do) Valid() bool { return slices.Contains(Dos, d) }

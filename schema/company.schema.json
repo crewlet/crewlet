@@ -1876,6 +1876,199 @@
         "null"
       ]
     },
+    "Email": {
+      "additionalProperties": false,
+      "properties": {
+        "budget": {
+          "$ref": "#/$defs/EmailBudget",
+          "description": "How many emails the whole company may receive and send, per calendar window on the company clock. A direction with no figure keeps its default: 200 received and 1000 sent a day. One with a figure replaces its default whole."
+        },
+        "checks": {
+          "$ref": "#/$defs/EmailChecks",
+          "description": "The models that read every email, in and out, before it goes any further: which ones, what they may spend, and what must never leave the company."
+        },
+        "contact": {
+          "description": "Where somebody who wrote to an agent can turn when that went wrong: an https address, such as https://example.com/contact, or an email address outside the agents' domain. Every refusal names it. At most 254 characters.",
+          "maxLength": 254,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "domain": {
+          "description": "What stands behind the @ of every agent's address, handle@domain: a domain of the company's own, best a subdomain that carries no other mail, such as agents.example.com. At most 189 characters, which leaves room for the longest handle.",
+          "maxLength": 189,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "enabled": {
+          "description": "The one switch of agents' email. Absent or false: no agent has an address, and nothing takes or sends an email. This version of Crewlet can't run email yet, so true is refused.",
+          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
+          "type": [
+            "boolean",
+            "string",
+            "null"
+          ]
+        },
+        "postmaster": {
+          "description": "The agent, by handle, who reads what is written to postmaster and to abuse at the domain.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "seat_budget": {
+          "$ref": "#/$defs/EmailBudget",
+          "description": "How many emails each agent may receive and send, per calendar window on the company clock, unless its role's email_budget says otherwise. The company's budget holds as well. A direction with no figure keeps its default: 100 sent a day, and no limit on what an agent receives. One with a figure replaces its default whole."
+        },
+        "server_name": {
+          "description": "The mail server's own name, such as mx.agents.example.com: the one the domain's MX entry names, that it greets other mail servers with, and that its certificate is for. Not the domain itself.",
+          "maxLength": 253,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "EmailBudget": {
+      "additionalProperties": false,
+      "properties": {
+        "received": {
+          "$ref": "#/$defs/EmailsReceived",
+          "description": "The emails that may come in, counted once they have passed the spam rules. With no figure, the default, which for one agent is email.seat_budget's."
+        },
+        "sent": {
+          "$ref": "#/$defs/EmailsSent",
+          "description": "The emails that may go out, each counted once however often its delivery is tried. With no figure, the default, which for one agent is email.seat_budget's."
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "EmailChecks": {
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "description": "The model that reads every email, in and out, before it goes any further: a providers.llm key or fleet:<key>, on a harness the engine can run with no tool of its own (Claude Code or pi), which turns the harness's own web tools off for the checks whatever the entry says.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "never_send": {
+          "description": "What must never leave the company in an email, in your own words, such as prices you have not published: the check of each email that goes out reads it. At most 4000 characters. A credential is refused: the text reaches every such check's prompt.",
+          "maxLength": 4000,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "second_model": {
+          "description": "The model that has to agree before an email is refused, held to the same rule. It shares no entry with model, and is best another maker's, since what tricks one model often tricks others from the same maker.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "token_budget": {
+          "$ref": "#/$defs/TokenBudget",
+          "description": "The most tokens the two checks together may spend per calendar window on the company clock: day, week and month, each optional. Absent = no ceiling of their own; the company's own budget still applies. A ceiling at or above the company's on a window that holds it is warned of, since the company's is reached first."
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "EmailsReceived": {
+      "additionalProperties": false,
+      "properties": {
+        "day": {
+          "description": "Most emails one day may bring, local midnight to midnight on the company clock. Absent beside another window = no daily ceiling; 0 is refused.",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "month": {
+          "description": "Most emails one calendar month (on the company clock) may bring. Absent beside another window = no monthly ceiling; 0 is refused.",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "week": {
+          "description": "Most emails one ISO week (from Monday, on the company clock) may bring. Absent beside another window = no weekly ceiling; 0 is refused.",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "EmailsSent": {
+      "additionalProperties": false,
+      "properties": {
+        "day": {
+          "description": "Most emails sent in one day, local midnight to midnight on the company clock. Absent beside another window = no daily ceiling; 0 is refused.",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "month": {
+          "description": "Most emails sent in one calendar month (on the company clock). Absent beside another window = no monthly ceiling; 0 is refused.",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "week": {
+          "description": "Most emails sent in one ISO week (from Monday, on the company clock). Absent beside another window = no weekly ceiling; 0 is refused.",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "GitHub": {
       "additionalProperties": false,
       "properties": {
@@ -4097,6 +4290,10 @@
             "boolean",
             "null"
           ]
+        },
+        "email_budget": {
+          "$ref": "#/$defs/EmailBudget",
+          "description": "Agent seats only. How many emails this agent may receive and send, per calendar window on the company clock, on top of the company's email.budget. A direction with no figure is held to email.seat_budget. One with a figure replaces it whole."
         },
         "goal": {
           "description": "What this seat is for; reaches its prompt.",
@@ -7114,6 +7311,10 @@
     },
     "diagnostics": {
       "$ref": "#/$defs/Diagnostics"
+    },
+    "email": {
+      "$ref": "#/$defs/Email",
+      "description": "Agents' email: an address for every agent, at a mail server inside the engine. Absent: off."
     },
     "inbox": {
       "$ref": "#/$defs/Inbox"

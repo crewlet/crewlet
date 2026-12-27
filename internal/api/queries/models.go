@@ -176,10 +176,10 @@ type ModelEntry struct {
 	UsedBy       []ModelUse        `json:"used_by"`
 	DeviceSignIn *ModelDevice      `json:"device_sign_in"`
 	Limits       []ModelLimit      `json:"limits"`
-	// HelperProblem is why no helper (Ask Crewlet, the Advisor) can run on
-	// the entry, in a person's words, or null where one can: the one rule
-	// ([config.Company.HelperModelProblem]), so a model picker never states
-	// its own.
+	// HelperProblem is why no helper (Ask Crewlet, the Advisor, a check of
+	// email) can run on the entry, in a person's words, or null where one can:
+	// the one rule ([config.Company.HelperModelProblem]), so a model picker
+	// never states its own.
 	HelperProblem *string `json:"helper_problem"`
 
 	// answeredAge and failedAge are how long ago LastSuccess and LastFailure
@@ -297,15 +297,20 @@ type ModelUsage struct {
 }
 
 // ModelUse is one job the entry runs, or is a fallback for: a seat's, by
-// handle and job, Ask Crewlet's chat, or the Advisor's findings. Position is the
-// entry's place in the resolved chain, 0 for the model that runs it.
+// handle and job, Ask Crewlet's chat, the Advisor's findings, or a check of
+// email. Position is the entry's place in the resolved chain, 0 for the model that
+// runs it.
 type ModelUse struct {
 	Seat      string `json:"seat,omitempty"`
 	Job       string `json:"job,omitempty"`
 	Assistant string `json:"assistant,omitempty"`
 	// Advisor is "findings" where the Advisor explains its findings with the
 	// entry (`advisor.model`).
-	Advisor  string `json:"advisor,omitempty"`
+	Advisor string `json:"advisor,omitempty"`
+	// Email is "check" where the entry reads every email (`email.checks.model`),
+	// and "second_check" where it has to agree before one is refused
+	// (`email.checks.second_model`), set whether or not email is on.
+	Email    string `json:"email,omitempty"`
 	Position int    `json:"position"`
 	// Written is whether the seat wrote the field that resolved the job;
 	// Source is the level that decided it (phase.Source). Absent for the
@@ -830,8 +835,8 @@ var usedByPhases = []struct {
 
 // usedBy is every job the entry key runs, or is a fallback in the chain of:
 // each agent seat's phase, resolved by [phase.Resolve] (the one resolution
-// the engine's chains use), and the two helpers' fields. A use through a
-// fleet names it, at the entry's place in the fleet's list.
+// the engine's chains use), and each helper's field. A use through a fleet names
+// it, at the entry's place in the fleet's list.
 func usedBy(company *config.Company, key string) []ModelUse {
 	out := []ModelUse{}
 	models := company.Providers.PhaseModels()
@@ -850,12 +855,21 @@ func usedBy(company *config.Company, key string) []ModelUse {
 				Position: position, Written: &written, Source: string(res.Source), Fleet: res.Fleet})
 		}
 	}
-	if use, ok := helperUse(models, company.Assistant.Model, key); ok {
-		use.Assistant = "chat"
-		out = append(out, use)
-	}
-	if use, ok := helperUse(models, company.Advisor.Model, key); ok {
-		use.Advisor = "findings"
+	for _, h := range company.HelperModels() {
+		use, ok := helperUse(models, h.Ref, key)
+		if !ok {
+			continue
+		}
+		switch h.Job {
+		case config.JobAssistant:
+			use.Assistant = "chat"
+		case config.JobAdvisor:
+			use.Advisor = "findings"
+		case config.JobEmailCheck:
+			use.Email = "check"
+		case config.JobEmailSecondCheck:
+			use.Email = "second_check"
+		}
 		out = append(out, use)
 	}
 	return out
@@ -1011,14 +1025,6 @@ type ModelAliasRow struct {
 	Model string `json:"model"`
 }
 
-// catalogueProviders is the catalogue provider each harness reads, where it reads
-// one fixed provider: the ids its vendor's harness takes as model arguments.
-var catalogueProviders = map[string]string{"claude-code": "anthropic", "codex": "openai", "grok": "xai"}
-
-// namedProvider is the harnesses that name their provider in the model, so a
-// caller names it: OpenCode and Pi as `<provider>/<model>`.
-var namedProvider = []string{"opencode", "pi"}
-
 // llmModels answers the models one harness can be given: the catalogue's list for
 // the harness's provider, the names the installed harness resolves itself and its
 // vendor's own page. No credential is read or sent (decision D1): the list is the
@@ -1032,8 +1038,8 @@ func (s Sources) llmModels(ctx context.Context, p Params) (any, error) {
 	if harness == "" || !known || harness == "custom" {
 		return nil, fmt.Errorf("%w: harness must be a built-in harness other than custom", ErrBadParams)
 	}
-	provider := catalogueProviders[harness]
-	named := slices.Contains(namedProvider, harness)
+	provider := config.Harness(harness).OwnProvider()
+	named := config.Harness(harness).NamesProvider()
 	if named {
 		provider = p.String("provider")
 		if provider == "" {

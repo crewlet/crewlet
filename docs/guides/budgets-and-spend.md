@@ -104,7 +104,7 @@ Split by phase, the chart draws **three bands**, folded once by the engine so no
 |---|---|
 | **Execute** | The seat's own turn doing its work: the executor, its harness's own run in a box. What the run spent is recorded from the box once per launch (`executor_collected`), which names no phase and is filed here; the executor's own record carries no tokens |
 | **Review** | The reviewer's pass over that work |
-| **Auxiliary** | Everything not the turn's own work: the [auxiliary calls](#auxiliary-spend) (a parked model's probe, a working seat's intake, a person's Ask Crewlet, the Advisor) |
+| **Auxiliary** | Everything not the turn's own work: the [auxiliary calls](#auxiliary-spend) (a parked model's probe, a working seat's intake, a person's Ask Crewlet, the Advisor, a check of email) |
 
 The other splits (model, provider entry, seat, unit, worker) draw the four biggest and fold the rest into one "other" band.
 
@@ -113,13 +113,13 @@ The other splits (model, provider entry, seat, unit, worker) draw the four bigge
 
 ## Auxiliary spend
 
-The engine makes a few model calls outside a turn's phases, each on a model of its own: a busy seat's intake (`llm_intake`), the probe of a model entry parked at its usage limit (the parked entry itself), Ask Crewlet (`assistant.model`) and the Advisor (`advisor.model`). Every such call goes through one seam that charges the [budget counter](#budget-windows) and records an `auxiliary_spend` event, which the live and named windows fold. None is part of a seat's turn: a turn's cost is its phases and its executor's launches. An Ask Crewlet turn's calls are charged through that turn's own budget meter, asked before each call, so one a full window would refuse is never made.
+The engine makes a few model calls outside a turn's phases, each on a model of its own: a busy seat's intake (`llm_intake`), the probe of a model entry parked at its usage limit (the parked entry itself), Ask Crewlet (`assistant.model`), the Advisor (`advisor.model`) and, where agents have email, its two [checks](../concepts/email.md#the-checks) (`email.checks`). Every such call goes through one seam that charges the [budget counter](#budget-windows) and records an `auxiliary_spend` event, which the live and named windows fold. None is part of a seat's turn: a turn's cost is its phases and its executor's launches. An Ask Crewlet turn's calls are charged through that turn's own budget meter, asked before each call, so one a full window would refuse is never made.
 
 Each call states its **stage** (whose cost it is) and its **purpose**:
 
 | Stage | What spent it (purposes) | Charged to |
 |---|---|---|
-| `background` | The probe of a model entry at its usage limit when tried again, one per seat parked on it, charged to the parked seat it runs as (`provider_probe`); a working seat's decision whether to [take new work on or join a meet](../concepts/code-sandbox.md#a-seat-can-decide-what-it-takes-on), which has no turn yet (`intake`); and the Advisor's model rounds (`advisor_model`) | the seat and the company (the company alone for the Advisor) |
+| `background` | The probe of a model entry at its usage limit when tried again, one per seat parked on it, charged to the parked seat it runs as (`provider_probe`); a working seat's decision whether to [take new work on or join a meet](../concepts/code-sandbox.md#a-seat-can-decide-what-it-takes-on), which has no turn yet (`intake`); the Advisor's model rounds (`advisor_model`); and the checks of an email (`email_check`, `email_second_check`), which the checks' own `email.checks.token_budget` holds as well | the seat and the company (the company alone for the Advisor and the checks) |
 | `operator` | An Ask Crewlet turn's rounds, title, summary and web searches (`assistant_turn`, `assistant_brief`, `assistant_title`, `assistant_summary`, `assistant_search`), and a probe of a model entry a person asked for (`provider_probe`) | the company alone, and an Ask Crewlet call also the person's `assistant.token_budget`: a person has no seat budget |
 
 **A person is their own row.** What is spent for a person (their Ask Crewlet questions) names no agent seat, so per-seat breakdowns draw it as the person's row (`person: true`), with no turns. It reaches the named windows as the `usage` domain's person record, published with the rest of the node's day.

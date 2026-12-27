@@ -92,8 +92,12 @@ type Job string
 // a merge or a deployment is decided on what it says, and a merge is made through it.
 const JobCodeHost Job = "code_host"
 
+// JobCodeFiles is the files of those repositories that say what runs where, which the atlas
+// reads through it.
+const JobCodeFiles Job = "code_files"
+
 // AllJobs is every one.
-var AllJobs = []Job{JobCodeHost}
+var AllJobs = []Job{JobCodeHost, JobCodeFiles}
 
 // Valid reports whether j is one this build knows.
 func (j Job) Valid() bool { return slices.Contains(AllJobs, j) }
@@ -249,8 +253,11 @@ func Of(d *module.Definition) Asks {
 			}
 		}
 	}
-	if d.Jobs.CodeHost != nil {
+	if h := d.Jobs.CodeHost; h != nil {
 		a.Jobs = append(a.Jobs, JobCodeHost)
+		if h.Files {
+			a.Jobs = append(a.Jobs, JobCodeFiles)
+		}
 	}
 	for _, l := range d.Levels() {
 		a.levels = append(a.levels, l.Value)

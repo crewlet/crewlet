@@ -118,6 +118,7 @@ advisor:                                # optional, the Advisor's model; its rul
                                         #   down again (default true). Only an administrator
                                         #   signed in as themselves can change it (see
                                         #   guides/advisor.md, "What it does by itself")
+email: {...}                            # optional, agents' email (see "Agents' email" below)
 
 turn_engine:                            # optional — executor/reviewer turn config
   max_iterations: 3                     # hard cap on self_iterate loops per turn
@@ -343,6 +344,32 @@ Ask Crewlet stays unavailable with that reason until the model is changed.
 the entry's own: it asks the harness to run a shell command, read a file
 the doctor just wrote and fetch a page, and reports any that
 succeeded as a problem.
+
+### Agents' email
+
+One address for every agent, at the company's own mail domain. This version of
+Crewlet can't run email yet, so `enabled: true` is refused; the rest may be
+written. [Agents' Email](../concepts/email.md) has an example, what each setting
+is for, and what turning email on asks for.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | The one switch. |
+| `domain` | none | What stands behind the @ of every agent's address, `handle@domain`. At most 189 characters, in ASCII (other letters in their `xn--` form), and no ending that many owners share, such as `co.uk`, or that is set aside for private networks and tests, such as `.internal`. |
+| `server_name` | none | The mail server's own name: the domain's MX entry names it, it greets other mail servers with it, and its certificate is for it. A name as `domain` is one, and never the domain itself. |
+| `contact` | none | Where somebody turns when an email went wrong, on the public internet: an https address, or an email address at neither `domain` nor `server_name`. At most 254 characters. |
+| `postmaster` | none | The agent, by handle, who reads what is written to `postmaster` and `abuse`. |
+| `checks.model` | none | The model that reads every email, in and out: a `providers.llm` key or `fleet:<key>`, held to the rule of [Ask Crewlet's model](#ask-crewlet). |
+| `checks.second_model` | none | The model that has to agree before an email is refused, held to the same rule. It shares no entry with `checks.model`, and one model on both, or two from one provider, bring a warning. |
+| `checks.token_budget` | none | What the two checks together may spend, in the shape of [a token budget](#token-budgets), on top of the company's. |
+| `checks.never_send` | none | What must never leave in an email, in the company's words: at most 4000 characters, and never a credential. |
+| `budget` | 200 received and 1000 sent a day | How many emails the whole company may receive and send. |
+| `seat_budget` | 100 sent a day | The same for each agent, unless its role's `email_budget` says otherwise. |
+
+An email budget is `received` and `sent`, each with the windows of a token
+budget (`day`, `week`, `month`), under the same rules and the same warnings. A
+direction with no figure keeps its default, and one with a figure replaces it
+whole ([Email budgets](../concepts/email.md#email-budgets)).
 
 ---
 ## Providers
@@ -1777,8 +1804,9 @@ units:
 | `llm_review` | string | no | Per-phase override (alternative to the dict-shaped `llm`) |
 | `llm_intake` | string | no | Cheap/fast model that decides, with `sandbox.concurrency: auto`, [what the seat takes on while it works](../concepts/code-sandbox.md#a-seat-can-decide-what-it-takes-on); falls back to `llm` |
 | `token_budget` | dict | no | This seat's own token ceilings per calendar window (`day`, `week`, `month`, each optional), on top of the company's. See [Token budgets](#token-budgets) |
+| `email_budget` | dict | no | **Agent seats only.** How many emails this seat may receive and send (`received`, `sent`), instead of `email.seat_budget`. See [Agents' email](#agents-email) |
 | `handle` | string | no | Custom identity slug (default: auto-derived) |
-| `email` | string | no | Seat email address. **No two seats may declare the same one**: the party registry keys on it and the first seat wins, so the others stop being findable by address and mail resolves to the wrong person. Compared case-insensitively |
+| `email` | string | no | Seat email address, never the one [agents' email](#agents-email) gives an agent. **No two seats may declare the same one**: the party registry keys on it and the first seat wins, so the others stop being findable by address and mail resolves to the wrong person. Compared case-insensitively |
 | `unit` | string | no | **Root-level seats only.** The **key** of the unit this seat belongs to; the seat is moved into that unit's members before anything reads the org chart, as if written under the unit. It is what `PUT /config/roles/{handle}` writes, so an API-created seat can land in a team without rewriting the unit's block; a hand-written file normally nests the seat instead. A name matching no unit leaves the seat at the root and `crewlet validate` reports a dangling reference. On a seat already nested in a unit it moves nothing, and one naming a *different* unit is refused |
 | `manages` | list[string] | no | Seat **handles** or unit **keys** this agent manages; a unit key expands to that unit's seats. Never a display name: a name gets renamed, a handle does not |
 | `responsibilities` | list[string] | no | Role responsibilities |

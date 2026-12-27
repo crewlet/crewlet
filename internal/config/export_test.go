@@ -150,3 +150,10 @@ func Advices() []Advice {
 	}
 	return out
 }
+
+// EmailRuns is whether this version runs agents' email, and MaxNeverSend the longest list
+// of what must never leave.
+const (
+	EmailRuns    = emailRuns
+	MaxNeverSend = maxNeverSend
+)
