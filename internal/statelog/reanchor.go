@@ -1280,8 +1280,8 @@ func (in ReanchorInputs) skipping() error {
 	} else if lost.Unstood > 0 {
 		keeps = fmt.Sprintf("No record of this node stands in generation %d, and a trim removed the one that opened it. So "+
 			"it may have been opened by a node that was evicted, or this node stood there and lost that with its database. "+
-			"%s. If one that wrote there can still come back with its rows, start it, and readmit it where it's evicted: "+
-			"this node then takes its snapshot, which keeps them. ", lost.Unstood, putBack)
+			"%s. If one that wrote there can still come back with its rows, start it. Where it's evicted, %s. This node "+
+			"then takes its snapshot, which keeps them. ", lost.Unstood, putBack, thenReadmit("<node>"))
 	}
 	return refuseReanchor("%s holds %s by %s that this node's rows don't, in generations this reanchor "+
 		"skips. They'd be applied on no node, and what they wrote is lost to whoever it was acknowledged to. "+

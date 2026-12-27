@@ -141,15 +141,22 @@ func (in ReanchorInputs) losing(refusal error) error {
 		if len(in.GonePeers) == 1 {
 			each = "it, if its database still exists"
 		}
-		held = fmt.Sprintf(" The rows of %s, evicted since, may hold the same: start %s, FIRST, and readmit it "+
-			"(`crewlet retention readmit <node> -confirm <node>`), and this node then takes its rows.",
-			words.And(in.GonePeers), each)
+		held = fmt.Sprintf(" The rows of %s, evicted since, may hold the same: start %s, FIRST, %s. This node then "+
+			"takes its rows.", words.And(in.GonePeers), each, thenReadmit("<node>"))
 	}
 	say := fmt.Sprintf("this node's database was replaced. By its row in the positions register it had read %s up to %s. "+
 		"%s. If you still have the replaced database, stop this node, put "+
 		"that one back and start it again, which loses nothing.%s Otherwise re-run with the discard flag, which gives "+
 		"up for good what those rows don't hold of it", which, *in.ReadBefore, gone, held)
 	return joined(refusal, say)
+}
+
+// thenReadmit is how node, which was just started, is counted again, and this node takes its rows. NOT AT ONCE: where a
+// restore left the log behind this node's rows, every write from them is refused until a heartbeat has seen node's
+// row, and with it the generation it went on in ([Publisher.checkIdentity]).
+func thenReadmit(node string) string {
+	return fmt.Sprintf("wait a minute, so that this node has seen it, and readmit it (`crewlet retention readmit %s "+
+		"-confirm %s`)", node, node)
 }
 
 // joined is refusal, which may be nil, and say, which the same flag accepts.

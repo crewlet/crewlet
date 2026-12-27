@@ -253,6 +253,55 @@ func TestWhatAReplacedDatabaseHadReadIsAskedAbout(t *testing.T) {
 	}
 }
 
+// AN EVICTED PEER'S ROWS COME BACK AS THE ANSWER SAYS: started, seen, and only then readmitted, from here. Where a
+// restore left the log behind these rows, that write is refused until a heartbeat has seen the peer, so without the
+// wait an operator would be left with the discard flag.
+//
+// Mutations: name no wait; refuse the readmission from rows off the log once the peer was seen.
+func TestAnEvictedPeersRowsComeBackAsTheAnswerSays(t *testing.T) {
+	t.Parallel()
+	for name, off := range map[string]bool{"on the log": false, "off the log": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a", "b", "c")
+			a, b, c := w.nodes[0], w.nodes[1], w.nodes[2]
+			var kept []*fleetNode
+			for z := range 3 {
+				a.opensRoom(z)
+				a.sync()
+				b.sync()
+				kept = append(kept, b.copied())
+			}
+			w.again(1)
+			a.goesOn(false)
+			a.opensRoom(4)
+			a.sync()
+			c.replaced(kept[0])
+			c.takes("a", false)
+			w.nodes = []*fleetNode{b}
+			delete(w.register, "c")
+			if b.replaced(kept[0]); off {
+				b.replaced(kept[1])
+			}
+			b.sync()
+			b.staysOutUnasked(`The rows of "a", evicted since, may hold the same: start it`, "FIRST, wait a minute",
+				"readmit it (`crewlet retention readmit")
+			w.nodes = []*fleetNode{b, a}
+			a.sync()
+			if _, err := b.gates("a", true, w.op()); (err != nil) != off {
+				w.fails("before b has seen a its readmission of a answers %v, want it refused %v", err, off)
+			}
+			b.sync()
+			b.takes("a", true)
+			a.sync()
+			b.adopts(a)
+			if b.sync(); !a.up() || !b.up() || !slices.Equal(a.rooms(), b.rooms()) {
+				w.fails("a is up %v with %v and b %v with %v, want both up on a's rows", a.up(), a.rooms(), b.up(), b.rooms())
+			}
+		})
+	}
+}
+
 // WHAT THIS NODE READ IN A PEER'S GENERATION IS KEPT WHERE A TRIM TOOK THE RECORD THAT OPENED IT: this node stood
 // there, by its row in the register, so it goes on over that generation with what the log still holds of it, though
 // it wrote nothing there and the peer is evicted. One that never stood there is asked to give those records up.

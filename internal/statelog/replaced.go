@@ -1005,12 +1005,10 @@ func (f *Followed) held() string {
 		return "No other node was seen in that generation, so none is known to hold it."
 	case 1:
 		return fmt.Sprintf("%s stood in that generation, so its rows may still hold it. If it can come back, start it "+
-			"FIRST, and readmit it where it's evicted (`crewlet retention readmit %s -confirm %s`): this node then "+
-			"takes its rows.", words.And(f.Holders), f.Holders[0], f.Holders[0])
+			"FIRST. Where it's evicted, %s. This node then takes its rows.", words.And(f.Holders), thenReadmit(f.Holders[0]))
 	}
 	return fmt.Sprintf("%s stood in that generation, so their rows may still hold it. If one can come back, start it "+
-		"FIRST, and readmit it where it's evicted (`crewlet retention readmit <node> -confirm <node>`): this node "+
-		"then takes its rows.", words.And(f.Holders))
+		"FIRST. Where it's evicted, %s. This node then takes its rows.", words.And(f.Holders), thenReadmit("<node>"))
 }
 
 // missing says what the log lacks of the rows f was opened over.
