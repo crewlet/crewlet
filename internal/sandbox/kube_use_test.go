@@ -13,7 +13,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -46,7 +45,7 @@ func told(t *testing.T, v any) string {
 }
 
 // A PASS SAYS WHAT THE BOXES OPEN NOW USE TOGETHER, whichever node made them: how
-// many are a run's and how many a check's, how many of those the cluster has measured,
+// many are a run's, a check's and a question's, how many of those the cluster has measured,
 // and what these use. A box that ended or is being deleted is in none of it, nor is a
 // pod that is no box. Where none is measured the sum is not known, which is not 0; where
 // none is open it is.
@@ -84,6 +83,11 @@ func TestAPassSaysWhatTheBoxesUseTogether(t *testing.T) {
 	now := metav1.NewTime(f.cluster.Now())
 	f.cluster.SetPod("box-0000000000a3", func(p *corev1.Pod) { p.DeletionTimestamp = &now })
 	step("with the other being deleted", coord.BoxPods{Runs: 1})
+
+	f.cluster.Delete("box-0000000000a2")
+	f.boxPod(t, "box-0000000000a4", "f1eet/node-1")
+	f.cluster.SetPod("box-0000000000a4", func(p *corev1.Pod) { p.Labels["crewlet.ai/box-for"] = "question" })
+	step("with a question's alone, not measured", coord.BoxPods{Questions: 1})
 }
 
 // quota is one as it stands, how much of each thing is used of how much.
@@ -247,7 +251,7 @@ func TestAPassThatFailedSaysWhatItRead(t *testing.T) {
 		t.Errorf("a pass whose store failed says %+v (%v), want its one run beside the failure", got, err)
 	}
 	refused := errors.New("the API server is away")
-	f.cluster.API().Core.(*fake.Clientset).PrependReactor("list", "pods",
+	f.cluster.Clientset().PrependReactor("list", "pods",
 		func(k8stesting.Action) (bool, runtime.Object, error) { return true, nil, refused })
 	if got, err := f.boxes.Meter(t.Context(), nil); !errors.Is(err, refused) || got != nil {
 		t.Errorf("a pass that read no pods says %+v (%v), want nothing beside the failure", got, err)

@@ -250,24 +250,34 @@ func TestADisconnectTakesAProgramsWebhookAway(t *testing.T) {
 }
 
 // A PROGRAM THAT MAKES AN AGENT'S APP IS TOLD WHERE THE APP'S EVENTS GO, which is what it
-// makes the app with. It is told of no address the module's agents do not have, nor on a node
-// that no vendor could reach: the app is then made without.
+// makes the app with, and where people come back to where it sends any. It is told of no
+// address the module's agents do not have, nor on a node that no vendor could reach: the app
+// is then made without.
 func TestAProgramIsToldWhereAnAppsEventsGo(t *testing.T) {
 	t.Parallel()
 	e := connectedEngine(t, "")
-	told := "nothing, and was not asked"
+	e.externalBase = "https://crewlet.example.com"
+	var told ask.Addresses
 	(&standInHost{Program: asktest.Program{"change": func(_ context.Context, q asktest.Question) (any, error) {
 		var about ask.ChangeQuestion
 		err := q.Into(&about)
-		told = about.Webhook
+		told = about.Addresses
 		return ask.ChangeAnswer{}, err
 	}}}).on(e)
-	for _, c := range []struct{ public, definition, want string }{
-		{"", moduletest.Apps(), ""},
-		{"https://hooks.example.com", moduletest.Apps(), "https://hooks.example.com/webhooks/desk/ada"},
-		{"https://hooks.example.com", moduletest.Robots, ""},
+	const public, back = "https://hooks.example.com", "https://crewlet.example.com/trips/desk"
+	visited := strings.Replace(moduletest.Apps(), "    rotates: true\n",
+		"    rotates: true\n    trips: {create: {by: program, label: Create the robot at Acme}}\n", 1)
+	for _, c := range []struct {
+		public, definition string
+		want               ask.Addresses
+	}{
+		{"", moduletest.Apps(), ask.Addresses{}},
+		{public, moduletest.Apps(), ask.Addresses{Webhook: public + "/webhooks/desk/ada"}},
+		{public, moduletest.Robots, ask.Addresses{}},
+		{"", visited, ask.Addresses{Back: back}},
+		{public, visited, ask.Addresses{Back: back, Webhook: public + "/webhooks/desk/ada"}},
 	} {
-		e.webhookBase = c.public
+		told, e.webhookBase = ask.Addresses{Webhook: "nothing, and was not asked"}, c.public
 		runs(t, e, deskAgents+"integrations: {desk: {}}\n", c.definition)
 		desk, err := e.connection("desk")
 		if err != nil {
@@ -280,7 +290,7 @@ func TestAProgramIsToldWhereAnAppsEventsGo(t *testing.T) {
 		_, err = by.asker.Change(t.Context(), ask.ChangeQuestion{Change: "create", Steps: 1, Agent: ask.Member{Agent: ask.Agent{Handle: "ada"}}},
 			func(context.Context, string, string, string) error { return nil })
 		if err != nil || told != c.want {
-			t.Errorf("reached at %q, the program is told %q, want %q (%v)", c.public, told, c.want, err)
+			t.Errorf("reached at %q, the program is told %+v, want %+v (%v)", c.public, told, c.want, err)
 		}
 	}
 }

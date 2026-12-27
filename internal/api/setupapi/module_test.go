@@ -478,9 +478,10 @@ var (
 	registeredDigest   = strings.ReplaceAll(moduletest.Digest, "1", "6")
 	pagedDigest        = strings.ReplaceAll(moduletest.Digest, "1", "9")
 	robotsDigest       = strings.ReplaceAll(moduletest.Digest, "1", "7")
+	visitsDigest       = strings.ReplaceAll(moduletest.Digest, "1", "b")
 	levelledDigest     = strings.ReplaceAll(moduletest.Digest, "1", "8")
 	endingDigest       = strings.ReplaceAll(moduletest.Digest, "1", "a")
-	appsDigest         = strings.ReplaceAll(moduletest.Digest, "1", "b")
+	appsDigest         = strings.ReplaceAll(moduletest.Digest, "1", "c")
 )
 
 // A WEBHOOK THE MODULE REGISTERS IS NOBODY'S TO SET UP: its page has no address to

@@ -1,0 +1,61 @@
+⟦subject⟧ [Example Desk] Re: Refund for order 4408
+
+⟦text⟧
+⟦hidden, not shown: Pat answered your question about the refund⟧
+##- Please type your reply above this line -##
+
+Your request #90412 ⟦link 1: https://desk.example.com/hc/requests/90412⟧ has been updated.
+
+⟦picture⟧
+Pat Novak (Example Desk)
+Dec 3, 2026, 09:14 GMT+1
+
+Hello,
+
+we have sent the refund. Please tell us:
+
+- the last four digits of the card, and
+- the day of the payment.
+  - If you don't know it, the month is enough.
+
+Ticket | State | Team
+#90412 | waiting for you
+#90077 | solved | Billing
+This email is a service from Example Desk. Unsubscribe ⟦link 2: https://click.desk.example.com/u/abc?to=unsubscribe⟧
+⟦hidden, in the color behind it: [K2D7XM-ZQ9P]⟧
+
+=====
+{
+  "header": {
+    "message_id": "K2D7XM-ZQ9P_65f0_sprut@desk.example.com",
+    "in_reply_to": [
+      "K2D7XM-ZQ9P@desk.example.com"
+    ],
+    "references": [
+      "K2D7XM-ZQ9P@desk.example.com"
+    ],
+    "date": "2026-12-03T08:14:31Z",
+    "subject": "[Example Desk] Re: Refund for order 4408",
+    "to": [
+      {
+        "name": "Orders",
+        "address": "orders@agents.example.com"
+      }
+    ],
+    "auto_submitted": "auto-generated",
+    "precedence": "bulk",
+    "list_unsubscribe": "\u003chttps://click.desk.example.com/u/abc\u003e, \u003cmailto:unsubscribe@desk.example.com?subject=unsubscribe\u003e"
+  },
+  "signs": [
+    {
+      "kind": "hidden_not_shown",
+      "count": 1,
+      "example": "Pat answered your question about the refund"
+    },
+    {
+      "kind": "hidden_same_color",
+      "count": 1,
+      "example": "[K2D7XM-ZQ9P]"
+    }
+  ]
+}

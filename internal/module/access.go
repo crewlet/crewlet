@@ -44,6 +44,9 @@ type Access struct {
 	// with is refused with, whatever its level. A person who makes it reads them beside
 	// those of its level ([Level.Permissions]).
 	Never []string
+
+	// Trips are what a person is sent to the vendor for, in the file's order.
+	Trips []Trip
 }
 
 // Scope is what an agent may be narrowed to: zones, projects, repositories.
@@ -363,6 +366,9 @@ func (a at) access() *Access {
 		"never":   func(v at) { acc.Never = v.permissions() },
 		"rotates": func(v at) { acc.Rotates = v.flag() },
 		"changes": func(v at) { acc.Changes = v.changes() },
+		"trips": func(v at) {
+			v.named(maxTrips, func(name string, v at) { acc.Trips = append(acc.Trips, v.trip(name)) })
+		},
 	})
 	if acc.By == "" && acc.Levels == nil && !acc.Listed && acc.Scope == nil && acc.Grants == nil && a.node.Kind == yaml.MappingNode {
 		a.fail("says nothing an agent may do there: give it levels, a scope or grants, or by: %s", ByProgram)
@@ -525,6 +531,10 @@ func (r *reader) settleAccess(agent *Agent) {
 		if acc.Rotates {
 			r.access.fail("rotates a credential that a person makes: write by: %s if the program does", ByProgram)
 		}
+		if acc.Trips != nil {
+			r.access.fail("sends a person there for an account that a person makes, and no step of it waits for them: "+
+				"write by: %s if the program does", ByProgram)
+		}
 		for _, change := range slices.Sorted(maps.Keys(acc.Changes)) {
 			// A PERSON'S STEP IS ONE, and it is there for as long as they have not taken it.
 			if steps := acc.Changes[change]; !slices.Contains(personsChanges, change) || len(steps) != 1 || steps[0].Verb != "" {
@@ -537,7 +547,7 @@ func (r *reader) settleAccess(agent *Agent) {
 	r.settlePermissions(acc)
 	for change, there := range map[string]bool{
 		"level": len(acc.Levels) > 0 || acc.Listed, "scope": acc.Scope != nil, "grants": acc.Grants != nil, "rotate": acc.Rotates && agent.Brings(),
-		"mint": agent.Brings(), "revoke": agent.Brings(), "retire": agent.Brings(),
+		"mint": agent.Brings(), "revoke": agent.Revocable(), "retire": agent.Brings(),
 	} {
 		if _, said := acc.Changes[change]; said && !there {
 			r.access.fail("has a sentence for the change %q, which an agent of this module never has", change)
@@ -546,6 +556,7 @@ func (r *reader) settleAccess(agent *Agent) {
 }
 
 // Brings reports whether the program brings an agent a secret of its own.
-func (g *Agent) Brings() bool {
-	return slices.ContainsFunc(g.Keeps, func(k Keep) bool { return k.Secret && k.By == ByProgram })
-}
+func (g *Agent) Brings() bool { return slices.ContainsFunc(g.Keeps, Keep.Brought) }
+
+// Revocable reports whether an agent that is turned off has one to lose.
+func (g *Agent) Revocable() bool { return slices.ContainsFunc(g.Keeps, Keep.Revocable) }

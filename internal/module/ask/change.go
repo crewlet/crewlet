@@ -17,13 +17,6 @@ const (
 	maxSettles = time.Hour
 )
 
-// Addresses are those of this deployment that an agent's app at the vendor is made with.
-// One that there is none of is left out.
-type Addresses struct {
-	// Webhook is where the vendor sends the agent's own events.
-	Webhook string `json:"webhook,omitempty"`
-}
-
 // ChangeQuestion has one step of a change made to an agent's account.
 type ChangeQuestion struct {
 	Question
@@ -87,10 +80,12 @@ type ChangeAnswer struct {
 	settles time.Duration
 }
 
-// Waits is one thing a person does at the vendor, and where.
+// Waits is one thing a person does at the vendor, and where: at an address, or on a trip of
+// the definition's, whose button stands beside it.
 type Waits struct {
-	For string `json:"for" untrusted:"fence"`
-	URL string `json:"url,omitempty" untrusted:"name"`
+	For  string `json:"for" untrusted:"fence"`
+	URL  string `json:"url,omitempty" untrusted:"name"`
+	Trip string `json:"trip,omitempty"`
 }
 
 // SettlesIn is [ChangeAnswer.Settles].
@@ -106,9 +101,7 @@ func (a *Asker) Change(ctx context.Context, q ChangeQuestion, keep Keeper) (*Cha
 	if q.Agent, err = a.member(ctx, q.Agent); err != nil {
 		return nil, err
 	}
-	if a.Addresses != nil {
-		q.Addresses = a.Addresses(q.Agent.Handle)
-	}
+	q.Addresses = a.addresses(q.Agent.Handle)
 	may := allowed{agents: []string{q.Agent.Handle}, writes: true, records: true, keep: keep, within: changeWithin}
 	answer := &ChangeAnswer{}
 	if err := a.ask(ctx, DoChange, may, q, answer); err != nil {
@@ -137,13 +130,27 @@ func (c *ChangeAnswer) judge(d *module.Definition) error {
 		}
 		c.settles = settles
 	}
-	if w := c.Waits; w != nil {
-		if w.For, w.URL = said(w.For, maxSaid), link(w.URL); w.For == "" {
-			return errors.New("waits for a person and does not say what for")
+	if c.Waits != nil {
+		if err := c.Waits.judge(d); err != nil {
+			return err
 		}
 	}
 	if c.Refused != nil {
 		return c.Refused.judge()
+	}
+	return nil
+}
+
+func (w *Waits) judge(d *module.Definition) error {
+	_, known := d.Trip(w.Trip)
+	switch {
+	case w.Trip != "" && !known:
+		return fmt.Errorf("waits for the trip %q, which the definition has not", said(w.Trip, maxTitle))
+	case w.Trip != "" && w.URL != "":
+		return errors.New("waits for a trip, and sends the person to an address of its own as well")
+	}
+	if w.For, w.URL = said(w.For, maxSaid), link(w.URL); w.For == "" {
+		return errors.New("waits for a person and does not say what for")
 	}
 	return nil
 }

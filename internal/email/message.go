@@ -1,0 +1,443 @@
+package email
+
+import (
+	"crypto/sha256"
+	"encoding/base32"
+	"errors"
+	"io"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/email/mailtext"
+)
+
+// The two errors every part of the engine that carries an email knows.
+var (
+	// ErrNobody is an address of the company's that stands for nobody. Any other error
+	// of the same question means that nobody could say.
+	ErrNobody = errors.New("no agent has this address")
+	// ErrLost is a step that is another server's by now, or over.
+	ErrLost = errors.New("this step of the email is somebody else's, or over")
+)
+
+// Who is what somebody on the other side of an email is to the company.
+type Who string
+
+// Whom an agent has email with.
+const (
+	// WhoPerson: one of the company's own people, proven to be the one who wrote.
+	WhoPerson Who = "person"
+	// WhoSystem: a system the company listed, at the address it was given.
+	WhoSystem Who = "system"
+	// WhoOutsider: anybody else.
+	WhoOutsider Who = "outsider"
+)
+
+// Whos is every [Who].
+var Whos = []Who{WhoPerson, WhoSystem, WhoOutsider}
+
+// Valid reports one of [Whos].
+func (w Who) Valid() bool { return slices.Contains(Whos, w) }
+
+// Kind is what an email is, which decides what may become of it.
+type Kind string
+
+// The kinds that come in.
+const (
+	// KindMail: somebody wrote it.
+	KindMail Kind = "mail"
+	// KindAutomatic: a program answered, for somebody who is away.
+	KindAutomatic Kind = "automatic"
+	// KindReturned: a mail server's notice that it could not deliver an email of ours.
+	KindReturned Kind = "returned"
+)
+
+// The kinds that go out.
+const (
+	// KindAnswer: to whoever wrote, in their thread.
+	KindAnswer Kind = "answer"
+	// KindSentence: the engine's own fixed sentence, where no answer came.
+	KindSentence Kind = "sentence"
+	// KindFirst: to an outsider who has not written before.
+	KindFirst Kind = "first"
+	// KindColleague: to one of the company's own people, unasked.
+	KindColleague Kind = "colleague"
+)
+
+// Kinds is every [Kind].
+var Kinds = []Kind{KindMail, KindAutomatic, KindReturned, KindAnswer, KindSentence, KindFirst, KindColleague}
+
+// Valid reports one of [Kinds].
+func (k Kind) Valid() bool { return slices.Contains(Kinds, k) }
+
+// State is where one email stands. Which state may follow which is internal/email/book's.
+type State string
+
+// The states of an email that came in.
+const (
+	// StateRefused: its sender heard no.
+	StateRefused State = "refused"
+	// StateChecked: a check gave its word, or gave none, and the email was not taken. Its
+	// sender may bring it again.
+	StateChecked State = "checked"
+	// StateAccepted: its sender heard yes, and no agent has it yet.
+	StateAccepted State = "accepted"
+	// StateHeld: its sender heard yes, and no agent will get it.
+	StateHeld State = "held"
+	// StateHanded: its agent has it.
+	StateHanded State = "handed"
+	// StateAnswered: an answer to it is on its way or there.
+	StateAnswered State = "answered"
+	// StateClosed: nobody waits for an answer.
+	StateClosed State = "closed"
+)
+
+// The states of an email that goes out.
+const (
+	// StateChecking: it waits for its check.
+	StateChecking State = "checking"
+	// StateRewrite: the check wants other words from its agent.
+	StateRewrite State = "rewrite"
+	// StateStopped: it never leaves.
+	StateStopped State = "stopped"
+	// StateWaiting: it may leave, and has not arrived.
+	StateWaiting State = "waiting"
+	// StateDelivered: the other mail server took it.
+	StateDelivered State = "delivered"
+	// StateUndelivered: it did not take it.
+	StateUndelivered State = "undelivered"
+	// StateUnsure: it may have taken it, and never said so.
+	StateUnsure State = "unsure"
+	// StateDropped: something else made it needless before it left.
+	StateDropped State = "dropped"
+)
+
+// States is every [State].
+var States = []State{
+	StateRefused, StateChecked, StateAccepted, StateHeld, StateHanded, StateAnswered, StateClosed,
+	StateChecking, StateRewrite, StateStopped, StateWaiting, StateDelivered, StateUndelivered, StateUnsure,
+	StateDropped,
+}
+
+// Valid reports one of [States].
+func (s State) Valid() bool { return slices.Contains(States, s) }
+
+// Word is what a check of an email answers. The empty one is no answer, and NO ANSWER IS
+// NEVER A YES.
+type Word string
+
+// The words about an email that came in.
+const (
+	WordFine   Word = "fine"
+	WordSpam   Word = "spam"
+	WordAttack Word = "attack"
+)
+
+// The words about an email that wants to leave. A rewrite carries its reason, one of a
+// fixed list, so that the agent is told it in the engine's words and never in a model's.
+const (
+	WordSend Word = "send"
+	WordStop Word = "stop"
+	// WordRewriteSecret: a password, a key or something else that opens a door.
+	WordRewriteSecret Word = "rewrite_secret"
+	// WordRewritePrivate: something about a person that is not the receiver's to know.
+	WordRewritePrivate Word = "rewrite_private"
+	// WordRewriteInternal: the company's own plans, figures or talk.
+	WordRewriteInternal Word = "rewrite_internal"
+	// WordRewriteUnsourced: a promise, a price or a fact nothing the agent read bears out.
+	WordRewriteUnsourced Word = "rewrite_unsourced"
+	// WordRewriteAdvertising: something is offered that nobody asked about.
+	WordRewriteAdvertising Word = "rewrite_advertising"
+	// WordRewriteDecision: a no to credit, a job or a claim, or the end of a contract,
+	// which is not an agent's to say by email.
+	WordRewriteDecision Word = "rewrite_decision"
+	// WordRewriteNamed: something the company itself named that must never leave.
+	WordRewriteNamed Word = "rewrite_named"
+)
+
+// WordsIn and WordsOut are every [Word] of either direction.
+var (
+	WordsIn  = []Word{WordFine, WordSpam, WordAttack}
+	WordsOut = append([]Word{WordSend, WordStop}, Rewrites...)
+	// Rewrites are the words that hand an email back to its agent.
+	Rewrites = []Word{
+		WordRewriteSecret, WordRewritePrivate, WordRewriteInternal, WordRewriteUnsourced, WordRewriteAdvertising,
+		WordRewriteDecision, WordRewriteNamed,
+	}
+)
+
+// Valid reports a word of either direction.
+func (w Word) Valid() bool { return slices.Contains(WordsIn, w) || slices.Contains(WordsOut, w) }
+
+// Rewrite reports a word that hands an email back to its agent.
+func (w Word) Rewrite() bool { return slices.Contains(Rewrites, w) }
+
+// Party is the other side of an email.
+type Party struct {
+	Who     Who
+	Address mailtext.Address
+	// Name is what they call themselves. Nothing is proven by it.
+	Name string `untrusted:"name"`
+	// Seat is a person's seat, or the name the company gave a system.
+	Seat string
+	// Proof says in the engine's words what proves the address.
+	Proof string
+}
+
+// Target is whom an address of the company's stands for: an agent, or an email of ours.
+type Target struct {
+	// Agent is the handle of the agent who gets what is written to the address.
+	Agent string
+	// Postmaster is set for the names that reach whoever looks after the domain, which is
+	// the Agent that the company named for them.
+	Postmaster bool
+	// Returned is the email of ours whose return address it is. No agent is named then.
+	Returned uuid.UUID
+}
+
+// Fact is something odd about an email, which its check is told.
+type Fact struct {
+	Name  string
+	Value string `untrusted:"name"`
+}
+
+// Look is what one model answered when it was shown an email.
+type Look struct {
+	// Entry and Model are who answered, and Prompt the version of what was asked.
+	Entry, Model, Prompt string
+	Word                 Word
+}
+
+// Case is what the check of an email that came in is told.
+type Case struct {
+	Writer Party
+	// New is a writer no agent of the company's has answered yet.
+	New bool
+	// Postmaster is an email to whoever looks after the domain.
+	Postmaster bool
+	Facts      []Fact
+	// Copy is the email as one text (internal/email/mailread). The agent gets exactly
+	// this one.
+	Copy string `untrusted:"fence"`
+}
+
+// Arrival is an email that came in, before and after its check gave its word.
+type Arrival struct {
+	Case
+	// With names the prompt and the models that are asked. A word given under another
+	// name is no word about this email.
+	With string
+	// SPF is whether the sending domain lists the client's address.
+	SPF bool
+	// To is whom it was written to. The first of them answers.
+	To   []Target
+	Kind Kind
+	// Subject and MessageID are the email's own, and Refers the ids it says it answers.
+	Subject, MessageID string   `untrusted:"name"`
+	Refers             []string `untrusted:"name"`
+	Date               time.Time
+	// Original is the email as it came, Size bytes of it.
+	Original io.Reader
+	Size     int64
+	// Rule is the fixed rule that refused it, if one did.
+	Rule string
+	// Word is what the check says, and Looks what each model did that was asked about this
+	// very arrival: none where the book had the word already.
+	Word  Word
+	Looks []Look
+	// Gone is a sender that left before it was answered. Nothing is taken then, and only
+	// the word is kept, for when the email is brought again.
+	Gone bool
+}
+
+// May is whether there is room for something.
+type May string
+
+// The three answers to that. Only the first is a yes.
+const (
+	MayYes   May = "yes"
+	MayLater May = "later"
+	MayNo    May = "no"
+)
+
+// Mays is every [May].
+var Mays = []May{MayYes, MayLater, MayNo}
+
+// Valid reports one of [Mays].
+func (m May) Valid() bool { return slices.Contains(Mays, m) }
+
+// Room is whether one more email fits into every limit.
+type Room struct {
+	May May
+	// Limit names the limit that says otherwise, and Until when it opens again.
+	Limit string
+	Until time.Time
+}
+
+// Standing is how an email stands with the book of all emails (internal/email/book).
+type Standing struct {
+	ID uuid.UUID
+	// State is empty for an email that is not in it.
+	State  State
+	Reason string
+	Word   Word
+	// Rest is until when no model is asked about it again, because they gave no word.
+	Rest time.Time
+	// New is a writer no agent has answered yet, and Ours an email that answers one of
+	// ours to this very writer.
+	New, Ours bool
+	Room      Room
+}
+
+// Message is one email of the book.
+type Message struct {
+	// ID is the engine's own. Thread is the conversation it belongs to, and Answers the
+	// email it is an answer to.
+	ID, Thread, Answers uuid.UUID
+	// Agent is the handle of the agent it is to or from.
+	Agent  string
+	Reason string
+	Out    bool
+	Kind   Kind
+	State  State
+	Party  Party
+	// Return is the return address of an email of ours.
+	Return             mailtext.Address
+	Subject, MessageID string   `untrusted:"name"`
+	Refers             []string `untrusted:"name"`
+	// SPF is whether the domain it came from lists the address that brought it. Whoever
+	// brought it then reached the company from outside, at the address the world is given.
+	SPF bool
+	// Tries is how often it was tried to deliver it, and Rewrites how often its agent
+	// was asked for other words.
+	Tries, Rewrites int
+	// At is when it came or was written. Due is when somebody has to look at it again,
+	// and zero for one that is at rest. AnswerBy is when whoever wrote it has to have
+	// heard something, and zero once nobody waits for that.
+	At, Due, AnswerBy time.Time
+	// Late is one whose AnswerBy has passed, by the clock of the book. What is to be done
+	// for it is the fixed sentence, and no longer a wake.
+	Late bool
+}
+
+// Source is something an agent read before it wrote an email.
+type Source struct {
+	// Tool is where it came from.
+	Tool string
+	Text string `untrusted:"fence"`
+	// Seen is whether the engine had it from the tool itself. Otherwise the agent says
+	// that it read this, which proves neither a link nor a number.
+	Seen bool
+}
+
+// Body is what an email says. The book keeps it beside its row.
+type Body struct {
+	// Text is the copy the agent read of an email that came in, and the agent's own
+	// words in one that goes out.
+	Text string `untrusted:"fence"`
+	// Order is who asked for an email that goes out, and for what.
+	Order   string `untrusted:"fence"`
+	Sources []Source
+	// Bytes is the finished email that goes out, before it is signed.
+	Bytes []byte
+}
+
+// Draft is an email an agent wrote.
+type Draft struct {
+	// ID is the call's that wrote it, so the same call again is the same draft. Answers
+	// is the newest email of its thread that its run was given. The answer is one to that
+	// email and to the earlier ones of the thread that its agent has.
+	ID, Thread, Answers uuid.UUID
+	// Given are the emails that woke its run. Its agent has them, also where the book has not
+	// heard of that yet.
+	Given []uuid.UUID
+	// Another says that it is meant as one more, though an answer stands there.
+	Another bool
+	Agent   string
+	Subject string
+	// To is whom it goes to where it answers nobody.
+	To   Party
+	Body Body
+}
+
+// Letter is what the check of an email that wants to leave is told.
+type Letter struct {
+	To Party
+	// Subject is one that the agent wrote. It is empty for an answer, whose subject is the
+	// other side's.
+	Subject string
+	Body    Body
+	// Theirs is what the other side wrote, the newest first, since of a long thread only the
+	// first 4 MiB are read. It is compared with the text and NEVER SHOWN TO THE MODEL, so
+	// that nobody can talk to the check from outside.
+	Theirs string `untrusted:"fence"`
+}
+
+// Ripe says which emails that are due can be worked now.
+type Ripe struct {
+	States []State
+	// Agents and Domains can take nothing at the moment. What is theirs is left out, but
+	// not an email whose writer has waited too long for a word.
+	Agents, Domains []string
+	// Known leaves out every domain that has not taken an email of ours before.
+	Known bool
+	Most  int
+}
+
+// Outcome is how a step of an email ended.
+type Outcome struct {
+	State  State
+	Word   Word
+	Reason string
+	// Silent is a model that works and gave no word.
+	Silent bool
+	// Unsure is a delivery that ended after its last bytes and before its answer.
+	Unsure bool
+	// Dead is an address the other side says does not exist.
+	Dead bool
+	// Due brings the next step forward. It never puts it off.
+	Due time.Time
+}
+
+// Filter picks emails of the book. What is not set picks nothing out.
+type Filter struct {
+	ID, Thread uuid.UUID
+	Agent      string
+	// Ref is what the refusal of an email ended in ([Ref]).
+	Ref     string
+	Address mailtext.Address
+	States  []State
+	Before  time.Time
+	// Largest puts the ones that take the most space first.
+	Largest bool
+}
+
+// Used is how much of one limit is used up in one window.
+type Used struct {
+	// Agent is empty for the whole company's.
+	Agent           string
+	Counter, Period string
+	// Held is the room kept for answers that are still to come.
+	Used, Held, Ceiling int
+	Until               time.Time
+}
+
+// MessageID is the Message-ID of an email of ours, without its brackets. id is that of the
+// call that wrote its words ([Draft]), and of the fixed sentence its own. An answer names
+// it, and that is how the answer finds the thread it belongs to.
+func MessageID(id uuid.UUID, domain string) string { return id.String() + "@" + domain }
+
+// refSigns are Crockford's 32: digits and capitals without I, L, O and U, so that a sign
+// read out on the phone is not taken for another.
+var refSigns = base32.NewEncoding("0123456789ABCDEFGHJKMNPQRSTVWXYZ").WithPadding(base32.NoPadding)
+
+// Ref is the few signs a refusal ends in, by which the company finds the email again:
+// two groups of four, 40 bits of the id's digest. The id itself is much longer, and says
+// when the email came.
+func Ref(id uuid.UUID) string {
+	sum := sha256.Sum256(id[:])
+	signs := refSigns.EncodeToString(sum[:5])
+	return signs[:4] + "-" + signs[4:]
+}

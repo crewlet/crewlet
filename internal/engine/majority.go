@@ -63,13 +63,17 @@ type BrokerNeedsNode struct {
 	Unlisted []string
 	// Moving is how many streams have a copy on its way to a member still.
 	Moving int
-	// Short are the members whose copies lack messages this node's hold, and
-	// ShortStreams how many streams they lack them of.
+	// Short are the members whose copies lack messages this node's hold, ShortStreams how many streams
+	// they lack them of, and ShortLikely that all of those drop what is acknowledged ([HoldsMore]).
 	Short        []string
 	ShortStreams int
+	ShortLikely  bool
 	// Untold are the members that hold a copy of one of those streams too and don't say whether that has
 	// them, where the node would go if it did.
 	Untold []string
+	// Settling are the members that hold a copy too and started a moment ago after a stop that wasn't
+	// clean, so that nobody can tell yet whether that stays whole.
+	Settling []shortcopy.Settling
 	// Unanswered is how many streams couldn't say how their copies stand.
 	Unanswered int
 	// FewMembers says that the broker has one or two members, and FewCopies is how many streams
@@ -97,7 +101,7 @@ func (b *BrokerNeedsNode) Error() string {
 
 // nothing reports whether the node may go.
 func (b *BrokerNeedsNode) nothing() bool {
-	return len(b.Down)+len(b.Off)+len(b.Aside)+len(b.Behind)+len(b.Stopped)+len(b.Unlisted)+len(b.Short) == 0 &&
+	return len(b.Down)+len(b.Off)+len(b.Aside)+len(b.Behind)+len(b.Stopped)+len(b.Unlisted)+len(b.Short)+len(b.Settling) == 0 &&
 		b.Moving == 0 && b.Unanswered == 0 && !b.TooFew()
 }
 
@@ -141,9 +145,12 @@ func (b *BrokerNeedsNode) Why() string {
 		why = append(why, words.Said("a copy of "+words.Count(b.Moving, "stream", "streams")+" is still being made"))
 	}
 	if len(b.Short) > 0 {
-		copies, lack := "the copies of ", " lack messages"
+		copies, lack, seems := "the copies of ", " lack messages", " seem to lack messages"
 		if len(b.Short) == 1 && b.ShortStreams == 1 {
-			copies, lack = "the copy of ", " lacks messages"
+			copies, lack, seems = "the copy of ", " lacks messages", " seems to lack messages"
+		}
+		if b.ShortLikely {
+			lack = seems
 		}
 		if len(b.Untold) > 0 {
 			lack += " that " + words.AndMore(b.Untold, namesSaid) + oneOr(b.Untold, " doesn't say it holds", " don't say they hold")
@@ -162,7 +169,52 @@ func (b *BrokerNeedsNode) Why() string {
 		why = append(why, words.Said(words.Count(b.FewCopies, "stream has", "streams have")+
 			" too few copies to go on without "+b.Node))
 	}
+	if len(b.Settling) > 0 {
+		why = append(why, words.Said(b.settling()))
+	}
 	return words.And(why)
+}
+
+// settling is the sentence about those that just started, and may still lose what a crash cost them. It names
+// no crash: the last stop may have been a clean one, too soon after it.
+func (b *BrokerNeedsNode) settling() string {
+	var names []string
+	longest, told := time.Duration(0), true
+	for _, s := range b.Settling {
+		names = append(names, s.Member)
+		longest, told = max(longest, s.Up), told && s.Up > 0
+	}
+	is := " may still drop messages after " + oneOr(names, "its", "their") + " last start"
+	if told {
+		up := words.Count(int((longest+time.Second-1)/time.Second), "second", "seconds")
+		is = oneOr(names, " started "+up+" ago", " started within the last "+up) + " and may still drop messages"
+	}
+	said := words.AndMore(names, namesSaid) + is + ", so it can't be told yet whether " + oneOr(names, "its", "their") + " copies are whole"
+	for _, s := range b.Settling {
+		if slices.Contains(b.KeepStarting(), s.Member) {
+			said += fmt.Sprintf("; %q has now started %d times in a row, each time within ten minutes of the last", s.Member, s.Starts)
+		}
+	}
+	return said
+}
+
+// KeepStarting is those of Settling that started like that at least twice in a row. Each start has everybody wait
+// anew, so whoever is refused for such alone is offered a way past them.
+func (b *BrokerNeedsNode) KeepStarting() []string {
+	keep, _ := byStarts(b.Settling)
+	return keep
+}
+
+// byStarts is those of settling that keep starting like that, and those that did for the first time in a row.
+func byStarts(settling []shortcopy.Settling) (keep, first []string) {
+	for _, s := range settling {
+		if s.Starts > 1 {
+			keep = append(keep, s.Member)
+		} else {
+			first = append(first, s.Member)
+		}
+	}
+	return keep, first
 }
 
 // copied is how the sentence about the stopped members goes on where the store of one has to be
@@ -372,9 +424,11 @@ func (e *Engine) brokerSpares(ctx context.Context, stays bool) (spare, error) {
 		elsewhere = copies.Elsewhere
 	}
 	short, streams := lackingBeside(idle, copies, elsewhere)
+	needs.ShortLikely = likely(copies, streams)
 	if needs.Short, needs.ShortStreams = short, len(streams); fills {
 		needs.Untold = untoldOf(copies, streams)
 	}
+	needs.Settling = copies.Settling
 	if !needs.nothing() {
 		return spare{}, needs
 	}
@@ -402,6 +456,12 @@ func lackingBeside(idle unwritten, copies shortcopy.Others, elsewhere []string) 
 	return slices.Sorted(maps.Keys(short)), streams
 }
 
+// likely is whether streams, which other copies lack messages of, are all ones that drop what is acknowledged, so
+// that this is likely and never sure ([shortcopy.Others.Likely]).
+func likely(copies shortcopy.Others, streams []string) bool {
+	return len(streams) > 0 && !slices.ContainsFunc(streams, func(stream string) bool { return !slices.Contains(copies.Likely, stream) })
+}
+
 // untoldOf is the members of whose copies of streams nobody can tell whether they lack messages.
 func untoldOf(copies shortcopy.Others, streams []string) []string {
 	untold := map[string]bool{}
@@ -416,14 +476,31 @@ func untoldOf(copies shortcopy.Others, streams []string) []string {
 // HoldsMore is a refusal of a node whose copies hold messages that those of Lacking, other members,
 // don't, or may hold some, where Lacking is empty: not every copy could be compared. Forcing the node
 // gets past the refusal, and may take away the only copy that has them.
+//
+// Likely is whether all of those streams drop what is acknowledged, so that they lack some is never sure ([likely]).
+//
+// FirstStart is the members that started after a crash a moment ago, and for the first time in a row. In a minute or
+// two it can be told whether their copies lack messages, or they have started again. SO NOBODY IS OFFERED FORCE
+// MEANWHILE, whatever the refusal is for.
 type HoldsMore struct {
-	Refusal error
-	Lacking []string
+	Refusal    error
+	Lacking    []string
+	Likely     bool
+	FirstStart []string
+	// settling is FirstStart and those that started like that before, by this node's own word: it crosses to none.
+	settling []string
 }
 
 func (h *HoldsMore) Error() string { return h.Refusal.Error() }
 
 func (h *HoldsMore) Unwrap() error { return h.Refusal }
+
+// Sure is whether copies are known to lack messages that this node's hold. Then forcing it is offered nowhere,
+// though it is taken: its own may be the only ones.
+func (h *HoldsMore) Sure() bool { return h != nil && len(h.Lacking) > 0 && !h.Likely }
+
+// Early is whether that may turn out within a minute or two ([HoldsMore.FirstStart]). Then forcing isn't offered yet.
+func (h *HoldsMore) Early() bool { return h != nil && len(h.FirstStart) > 0 }
 
 // MayLose is what is said to whoever has a node go in spite of what holds it, where its copies weren't
 // all compared.
@@ -446,8 +523,10 @@ func (e *Engine) besideItsCopies(ctx context.Context, refusal error) error {
 			return &HoldsMore{Refusal: refusal}
 		}
 	}
-	if members, _ := lackingBeside(idle, copies, nil); len(members) > 0 || len(copies.Uncompared) > 0 {
-		return &HoldsMore{Refusal: refusal, Lacking: members}
+	if members, streams := lackingBeside(idle, copies, nil); len(members) > 0 || len(copies.Uncompared) > 0 {
+		again, first := byStarts(copies.Settling)
+		return &HoldsMore{Refusal: refusal, Lacking: members, Likely: likely(copies, streams), FirstStart: first,
+			settling: slices.Concat(first, again)}
 	}
 	return refusal
 }

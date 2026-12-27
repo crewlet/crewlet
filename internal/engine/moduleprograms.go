@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/ask"
@@ -78,13 +80,20 @@ func (e *Engine) ModuleAsker(c *connection.Connection, sender *call.Caller, stor
 		}})
 }
 
-// agentAddresses are this deployment's for an agent of c's, nil where none of them is sent
-// events of its own.
+// agentAddresses are this deployment's for an agent of c's, nil where its module sends
+// nobody anywhere and no agent is sent events of its own.
 func (e *Engine) agentAddresses(c *connection.Connection) func(agent string) ask.Addresses {
-	if !c.Module.Webhook.Has(module.AddressAgent) {
+	trips := len(c.Module.Trips()) > 0
+	if !trips && !c.Module.Webhook.Has(module.AddressAgent) {
 		return nil
 	}
-	return func(agent string) ask.Addresses { return ask.Addresses{Webhook: e.inboundAddress(c, agent)} }
+	return func(agent string) ask.Addresses {
+		out := ask.Addresses{Webhook: cmp.Or(e.inboundAddress(c, agent), e.inboundAddress(c, ""))}
+		if trips && e.externalBase != "" {
+			out.Back = e.externalBase + auth.TripLanding(c.Name)
+		}
+		return out
+	}
 }
 
 // agentsOn is who each agent of the company's is at the connection of that name, and false

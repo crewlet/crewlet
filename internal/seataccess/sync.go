@@ -119,6 +119,7 @@ func Sync(ctx context.Context, in SyncInput) (SyncReport, error) {
 	if err != nil {
 		return SyncReport{}, fmt.Errorf("seataccess: read the %s ledger: %w", kind, err)
 	}
+	records = sinceTrips(records, kind, in.Asks, now())
 	seats := map[string]Seat{}
 	for _, seat := range SeatsOf(in.Open.Config) {
 		seats[seat.Handle] = seat
@@ -187,6 +188,28 @@ func unboundTools(c *config.Company, kind integration.Kind) []integration.Findin
 			Remedy: "Declare the variable or header it reads under seat_credentials on " +
 				"the mcp_servers entry, or run a server this engine recognises",
 		})
+	}
+	return out
+}
+
+// sinceTrips is what the ledger can still say of the seats that somebody came back for
+// ([Ask.Back]), and every other record as it is.
+func sinceTrips(records map[string]Record, kind integration.Kind, asks map[string]Ask, now time.Time) map[string]Record {
+	out := map[string]Record{}
+	maps.Copy(out, records)
+	for h, ask := range asks {
+		if !ask.Back {
+			continue
+		}
+		rec := out[h]
+		rec.Kind, rec.Handle = kind, h
+		if ask.Brought {
+			rec.Credential = nil
+		}
+		if !rec.Held() {
+			rec.Tried = now
+		}
+		out[h] = rec
 	}
 	return out
 }
@@ -275,15 +298,9 @@ func (s *syncer) seat(
 	// the steps that seal are refused: turning the agent off, which takes
 	// access away and clears nothing another reader holds ([Forgettable]),
 	// goes ahead.
-	shared := SharedSinks(s.cat, h, s.refs)
-	sharedFailure := &Failure{
-		Step: VerbMint,
-		Said: fmt.Sprintf("%s is named elsewhere in the company document, so a "+
-			"credential sealed there would be read by something other than this agent",
-			strings.Join(shared, ", ")),
-		Remedy: "Remove every reference to " + strings.Join(shared, ", ") +
-			" from the company document; the engine binds the agent's own credential itself",
-		Actor: ByYou,
+	var sharedFailure *Failure
+	if refusal := SharedRefusal(s.cat, h, s.refs); refusal != nil {
+		sharedFailure = s.failureOf(Step{Verb: VerbMint}, "", refusal)
 	}
 
 	// A LEVEL OR SCOPE THE VENDOR DOES NOT OFFER is a finding, never a
@@ -325,7 +342,7 @@ func (s *syncer) seat(
 			s.finding(kind, h, lane, f)
 			return laneEffect{}
 		}
-		sealsShared := len(shared) > 0 && slices.ContainsFunc(steps, func(st Step) bool { return st.Op.Seals() })
+		sealsShared := sharedFailure != nil && slices.ContainsFunc(steps, func(st Step) bool { return st.Op.Seals() })
 		if s.in.Sink == nil {
 			// A DRY RUN refreshes what the vendor shows and keeps the last
 			// sync's result. A refusal it finds is said on the integration,
@@ -435,7 +452,8 @@ func (s *syncer) unread(ctx context.Context, h string, seat Seat, inDoc bool, re
 // seat the ledger has no account for: an account under the engine's naming
 // (one made before the ledger existed), where the seat is on; and a
 // credential sealed outside the sync (a GitHub App's key from the manifest
-// route, a Slack bot token from the install landing), wherever it is found.
+// route, a Slack bot token from the install landing, what a person brought
+// back from a trip), wherever it is found.
 // Where the account is whoever the credential signs in as, the record follows
 // it ([Catalog.SignedIn]). One a create left behind unanswered is the engine's own,
 // so it is recorded for a seat that is off by now as well, which takes it away.
@@ -478,6 +496,9 @@ func (s *syncer) adopt(rec *Record, want map[Lane]Desired, have map[Lane]Observe
 				// SEALED OUTSIDE THE SYNC, BY THE ENGINE all the same (a
 				// manifest route, an install landing): minted, not handed in.
 				cred.Source = CredentialMinted
+			}
+			if s.in.Asks[rec.Handle].Brought {
+				cred.By = s.in.By // who is back with it, since the sync after them runs for them
 			}
 			rec.Credential = &cred
 		}
@@ -677,7 +698,7 @@ func (s *syncer) take(
 			// restated the two buttons beside it.
 			result.Error = &Failure{
 				Step: step.Verb, Actor: ByYou, ActionURL: firstNonEmpty(res.Waiting.ActionURL, step.ActionURL),
-				Said: firstNonEmpty(res.Waiting.Detail, step.Text),
+				Said: firstNonEmpty(res.Waiting.Detail, step.Text), Trip: res.Waiting.Trip,
 			}
 			break
 		}
@@ -972,7 +993,7 @@ func (s *syncer) drifted(ctx context.Context, h string, lane Lane, want Desired,
 func (s *syncer) fits(rec Record, lane Lane, want Desired, have Observed, steps []Step, words *GrantWords) bool {
 	widest := strings.Repeat("a", MaxSeatAccessTextBytes)
 	failure := &Failure{Step: VerbScope, Actor: ByYou, Said: widest, Remedy: widest,
-		ActionURL: strings.Repeat("a", MaxSeatAccessURLBytes)}
+		ActionURL: strings.Repeat("a", MaxSeatAccessURLBytes), Trip: &Trip{Name: widest, Label: widest}}
 	failed := SyncResult{At: s.now, Outcome: OutcomeFailed, Steps: []StepOutcome{}, Error: failure}
 	taken := make([]StepOutcome, len(steps))
 	for i, step := range steps {

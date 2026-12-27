@@ -225,8 +225,12 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 		}
 	}
 	section("Sends requests to", now.Hosts)
-	section("Links people to pages at", now.Links)
-	var secrets, writes, reads, checks, parts, events, reworded []string
+	links := slices.Clone(now.Links)
+	if len(links) > 0 {
+		links = append(links, "Ask Crewlet may work on these sites in a person's browser, once they start it.")
+	}
+	section("Links people to pages at", links)
+	var secrets, trips, writes, reads, checks, parts, events, reworded []string
 	for _, s := range now.Secrets {
 		whose := "the company's"
 		if s.Agents {
@@ -271,6 +275,10 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 		section("Ends what an agent signs in with", []string{"When you turn the agent off or paste another, it stops " +
 			"working everywhere. Give each agent one of its own."})
 	}
+	for _, t := range now.Trips {
+		trips = append(trips, t.Label)
+	}
+	section("Sends you there to approve", trips)
 	if slices.Contains(now.Jobs, moduleasks.JobCodeHost) {
 		section("Answers for the company's code", []string{"The engine reads repositories, changes and checks through it, " +
 			"as your agents there. What it says decides whether a merge or a deployment they ask for can go ahead, " +

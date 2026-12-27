@@ -49,6 +49,7 @@ const NOTHING: ModuleAsks = {
   program: false,
   accounts: false,
   ends: false,
+  trips: [],
   jobs: [],
 };
 
@@ -77,6 +78,7 @@ const ASKS: ModuleAsks = {
   program: true,
   accounts: true,
   ends: true,
+  trips: [{ name: "install", label: "Install at Stripe" }],
   jobs: ["code_host", "code_files"],
 };
 
@@ -264,6 +266,7 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "Version 2.1.0, made by acme.",
     "api.stripe.com",
     "dashboard.stripe.com",
+    "Ask Crewlet may work on these sites in your browser, once you start it.",
     "stripe-docs",
     "Stripe key, one for the company",
     "Stripe user ID",
@@ -279,6 +282,8 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "Runs a program of its own",
     "Makes accounts for your agents",
     "Ends what an agent signs in with",
+    "Sends you there to approve",
+    "Install at Stripe",
     "Answers for your company's code",
   ]) {
     expect(asked.textContent, words).toContain(words);
