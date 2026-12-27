@@ -77,16 +77,22 @@ func (b *bucket) bytes() map[string][]byte {
 func sealedFiles(t testing.TB) (*emaildomain.SealedFiles, *bucket) {
 	t.Helper()
 	b := &bucket{Backend: memobj.New(), t: t}
+	return b.server(), b
+}
+
+// server is what one server of the company has of b: its files, and nothing of its own.
+func (b *bucket) server() *emaildomain.SealedFiles {
+	b.t.Helper()
 	objects, err := objstore.NewStore(b)
 	if err != nil {
-		t.Fatal(err)
+		b.t.Fatal(err)
 	}
-	keys := testKeys(t)
+	keys := testKeys(b.t)
 	files, err := emaildomain.NewSealedFiles(objects, func(context.Context) (*emaildomain.Keys, error) { return keys, nil })
 	if err != nil {
-		t.Fatalf("NewSealedFiles: %v", err)
+		b.t.Fatalf("NewSealedFiles: %v", err)
 	}
-	return files, b
+	return files
 }
 
 // theirs is an email that came in, and ours one that goes out, with something in every field.
@@ -296,5 +302,39 @@ func TestReadingTheTextFetchesNoOriginal(t *testing.T) {
 	}
 	if b.read > 256<<10 { // four chunks of the seal
 		t.Errorf("%d bytes were read for a text of 50", b.read)
+	}
+}
+
+// AN EMAIL THAT WAS ACCEPTED OPENS ON EVERY SERVER, its text and its original, whatever became of
+// the one that took it. Whoever wrote hears "accepted" once and never sends it again, so from
+// that word on no server may be the only one that has it: not one that died right after, and not
+// the rows of another that lack its record yet.
+//
+// Mutation: read the rows as they stand alone in Log.File, or have Book.keep answer before the
+// file is stored.
+func TestAcceptedOpensOnEveryDataNode(t *testing.T) {
+	t.Parallel()
+	q, shared := broker(t), &bucket{Backend: memobj.New(), t: t}
+	a, b := newNode(t, q, "a", shared.server(), atMonday), newNode(t, q, "b", shared.server(), atMonday)
+	open := b.hold()
+	b.barrier.Store(&open) // b's rows hear of the email once b asks for the whole log
+	in := arrival(t, 1)
+	original := "Subject: Subject\r\n\r\n" + strings.Repeat("Text 1\r\n", 40_000) // of several chunks
+	in.Original, in.Size = strings.NewReader(original), int64(len(original))
+	s, err := a.Take(t.Context(), in)
+	if err != nil || s.State != email.StateAccepted {
+		t.Fatalf("take an email: %+v, %v", s, err)
+	}
+	a.stop()
+
+	if body, err := b.Body(t.Context(), s.ID); err != nil || body.Text != "Text 1" {
+		t.Errorf("the other server's agent reads %q, %v", body.Text, err)
+	}
+	from, err := b.Original(t.Context(), s.ID)
+	if err != nil {
+		t.Fatalf("the original on the other server: %v", err)
+	}
+	if got, err := readAll(t, from); err != nil || got != original {
+		t.Errorf("the original has %d bytes there, %v; want its %d", len(got), err, len(original))
 	}
 }
