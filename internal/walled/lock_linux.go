@@ -313,17 +313,22 @@ func only(nr uint32, n uint32, values ...uintptr) []unix.SockFilter {
 
 // computing is the filter [GiveUp] sets for process pid.
 func computing(pid uint32) []unix.SockFilter {
-	return slices.Concat(ownNumbers, computes(pid), []unix.SockFilter{bpfEnd(refuse)})
+	return slices.Concat(ownNumbers, computes(pid, unix.CLONE_THREAD), []unix.SockFilter{bpfEnd(refuse)})
 }
 
-// computes allows what a Go program does to run on what it already has.
-func computes(pid uint32) []unix.SockFilter {
+// computes allows what a Go program does to run on what it already has. What it starts has to
+// be started with each of the flags in shared.
+func computes(pid uint32, shared ...uint32) []unix.SockFilter {
 	prog := each(allow, allowed...)
 	for _, nr := range []uint32{unix.SYS_MMAP, unix.SYS_MPROTECT} {
 		prog = append(prog, bpfWhen(nr, 4), bpfLoad(argument(2)), bpfAny(unix.PROT_EXEC, 1), bpfEnd(refuse), bpfEnd(allow))
 	}
-	return append(prog,
-		bpfWhen(unix.SYS_CLONE, 4), bpfLoad(argument(0)), bpfAny(unix.CLONE_THREAD, 1), bpfEnd(allow), bpfEnd(refuse),
+	n := uint8(len(shared)) //nolint:gosec // one or two
+	prog = append(prog, bpfWhen(unix.SYS_CLONE, n+3), bpfLoad(argument(0)))
+	for i, flag := range shared {
+		prog = append(prog, bpfAny(flag, n-uint8(i))) //nolint:gosec // less than n
+	}
+	return append(prog, bpfEnd(allow), bpfEnd(refuse),
 		bpfWhen(unix.SYS_TGKILL, 4), bpfLoad(argument(0)), bpfWhen(pid, 1), bpfEnd(allow), bpfEnd(refuse),
 		bpfWhen(unix.SYS_CLONE3, 1), bpfEnd(unknown))
 }
@@ -333,10 +338,14 @@ func computes(pid uint32) []unix.SockFilter {
 // as [net.FileConn] does, and closes half of that with shutdown. The package doc says what is
 // left out and why.
 //
+// A thread has to have its process's descriptors (CLONE_FILES), as every one has that Go or a C
+// library starts. One with a table of its own could fill that up to the limit once more, and so
+// could the next.
+//
 // A call by the second number it has on amd64 is refused as any other, and does not end
 // the process as in [computing], so that it is among what is tried at each start.
 func talking(pid uint32) []unix.SockFilter {
-	return slices.Concat(ownArchitecture, computes(pid),
+	return slices.Concat(ownArchitecture, computes(pid, unix.CLONE_THREAD, unix.CLONE_FILES),
 		only(unix.SYS_RECVMSG, 2, unix.MSG_CMSG_CLOEXEC),
 		only(unix.SYS_FCNTL, 1, unix.F_GETFL, unix.F_DUPFD_CLOEXEC),
 		[]unix.SockFilter{bpfWhen(unix.SYS_GETSOCKOPT, 6), bpfLoad(argument(1)), bpfWhen(unix.SOL_SOCKET, 3),
