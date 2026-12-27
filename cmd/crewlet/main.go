@@ -2351,6 +2351,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// Each agent's Slack install, finished here when Slack returns the
 			// browser; the object the setup surface mints links with.
 			SlackInstalls: slackInstalls,
+			Modules:       e.WebhookModules(),
 		},
 	}
 	// How a person becomes a principal: the cookie's other end, the tokens
