@@ -32,6 +32,7 @@ company:
   keeps:
     org: {label: Organization, by: program}
     session: {secret: true, by: program}
+    hook_secret: {secret: true, make: token}
   check: {by: program}
 
 agent:
@@ -45,6 +46,18 @@ auth:
     headers: {X-Session: "{company.session}"}
   agent:
     headers: {Authorization: "Bearer {agent.token}"}
+
+webhook:
+  register: {by: program}
+  proof: {kind: token, header: X-Meter-Token, secret: "{company.hook_secret}"}
+  id: id
+  events:
+    - when: {type: limit.reached}
+      did: A month's limit was reached
+      do: Say who used the most.
+      for: {mention: tags, as: "agent:{handle}", because: The limit is tagged with you}
+      by: nobody
+      about: month
 
 tools:
   usage:

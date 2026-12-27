@@ -35,8 +35,16 @@ func TestADefinitionSaysWhatItsProgramDoes(t *testing.T) {
 	if _, session := d.Find("company.session"); session == nil || session.By != ByProgram || !session.Secret {
 		t.Errorf("the session is brought by %+v", session)
 	}
-	if d := mustParse(t, tracker(t)); d.Program != nil {
-		t.Errorf("a file without a program has %+v", d.Program)
+	if d.Webhook == nil || d.Webhook.Register != ByProgram {
+		t.Errorf("the webhook is %+v", d.Webhook)
+	}
+	// What registers the webhook brings the company's values too, its number at the vendor.
+	alone := mustParse(t, meter(t, "  check: {by: program}\n", ""))
+	if _, org := alone.Find("company.org"); alone.Company.Check != nil || org == nil || org.By != ByProgram {
+		t.Errorf("with the webhook alone the organization is brought by %+v", org)
+	}
+	if d := mustParse(t, tracker(t)); d.Program != nil || d.Webhook.Register != "" {
+		t.Errorf("a file without a program has %+v, and %q registers its webhook", d.Program, d.Webhook.Register)
 	}
 }
 
@@ -49,6 +57,7 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		usage   = "    by: program\n    writes: false\n"
 		limit   = "    by: program\n    writes: true\n"
 		request = "    post: https://api.meter.example.com/v1/limit\n    json: {most: \"{args.most}\"}\n"
+		hook    = "  register: {by: program}\n"
 	)
 	whole := string(meter(t))
 	program := whole[strings.Index(whole, "program:\n"):strings.Index(whole, "company:\n")]
@@ -80,8 +89,12 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		"a tool of no program":     {[]string{program, ""}, "tools.usage is done by the module's program, and the file has none"},
 		"a value of no program":    {[]string{program, ""}, "company.keeps.org.by is done by the module's program, and the file has none"},
 		"a check of no program":    {[]string{program, ""}, "company.check is done by the module's program, and the file has none"},
-		"a program without a task": {[]string{usage, "    get: https://api.meter.example.com/v1/usage\n", limit, request, check, ""}, "program is asked nothing"},
-		"a value nobody may keep":  {[]string{check, ""}, "company.keeps.org.by is brought by the program, and nothing it is asked keeps a value of the company's"},
+		"a webhook of no program":  {[]string{program, ""}, "webhook.register is done by the module's program, and the file has none"},
+		"a webhook of nobody's":    {[]string{hook, "  register: {}\n"}, `webhook.register needs "by"`},
+		"a webhook with steps":     {[]string{hook, hook + "  steps: [Add the address.]\n"}, "webhook.register is the program's to do, so nobody has steps to follow"},
+		"a webhook for each agent": {[]string{hook, hook + "  address: agent\n"}, "webhook.register is for one address of the company's"},
+		"a program without a task": {[]string{usage, "    get: https://api.meter.example.com/v1/usage\n", limit, request, check, "", hook, ""}, "program is asked nothing"},
+		"a value nobody may keep":  {[]string{check, "", hook, ""}, "company.keeps.org.by is brought by the program, and nothing it is asked keeps a value of the company's"},
 		"an agent's in a check":    {[]string{"\nagent:\n", "\nagent:\n  keeps:\n    id: {by: program}\n"}, "agent.keeps.id.by is brought by the program, and nothing it is asked keeps a value of an agent's"},
 		"a check with a request":   {[]string{"check: {by: program}", "check: {by: program, get: https://api.meter.example.com/v1/me}"}, "company.check is the program's"},
 		"a check that keeps":       {[]string{"check: {by: program}", "check: {by: program, keeps: {org: id}}"}, "company.check is the program's"},

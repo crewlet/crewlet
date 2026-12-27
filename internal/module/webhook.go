@@ -15,6 +15,10 @@ type Webhook struct {
 	// Steps are what a person does with the address at the vendor.
 	Steps []vendortext.Text
 
+	// Register is [ByProgram] where the program gives the vendor the address, so
+	// that nobody has Steps to follow.
+	Register By
+
 	Proof      Proof
 	Handshakes []Handshake
 
@@ -152,10 +156,15 @@ const maxEvents = 100
 
 func (a at) webhook() *Webhook {
 	w := &Webhook{Address: AddressCompany}
-	var steps *at
+	var steps, register *at
 	known := keys{
-		"address":    func(v at) { w.Address = oneOf(v, Addresses) },
-		"steps":      func(v at) { steps = &v },
+		"address": func(v at) { w.Address = oneOf(v, Addresses) },
+		"steps":   func(v at) { steps = &v },
+		"register": func(v at) {
+			register = &v
+			v.object(keys{"by": func(v at) { w.Register = oneOf(v, Bys) }}, "by")
+			v.asks(companyHalf)
+		},
 		"proof":      func(v at) { w.Proof = v.proof() },
 		"handshakes": func(v at) { v.oneOrMore(4, func(v at) { w.Handshakes = append(w.Handshakes, v.handshake()) }) },
 		"id":         func(v at) { w.ID = v.value() },
@@ -163,6 +172,13 @@ func (a at) webhook() *Webhook {
 		"events":     func(v at) { v.list(maxEvents, func(v at) { w.Events = append(w.Events, v.event()) }) },
 	}
 	a.object(known, "proof", "id", "events")
+	switch {
+	case register == nil:
+	case steps != nil:
+		register.fail("is the program's to do, so nobody has steps to follow: write one of the two")
+	case w.Address == AddressAgent:
+		register.fail("is for one address of the company's: with an address per agent, steps say where a person writes each")
+	}
 	if steps != nil {
 		// READ LAST: they stand on the form the address is announced by, and
 		// it may be written after them.
