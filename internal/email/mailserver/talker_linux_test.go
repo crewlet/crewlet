@@ -232,6 +232,7 @@ func TestATalkDoesNotGoOnForever(t *testing.T) {
 	if err := <-over; !errors.As(err, &bad) {
 		t.Errorf("a talk without an end is %v", err)
 	}
+	s.talker.lives.Wait() // behind which the log has it
 	if left := processes(); len(left) > 0 || !strings.Contains(said.String(), "email_worker_lied") {
 		t.Errorf("there still are the processes %v, and the log says %q", left, said)
 	}
