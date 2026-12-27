@@ -65,6 +65,7 @@ import (
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/meet"
+	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/nodestart"
@@ -924,6 +925,9 @@ type Engine struct {
 	// objects is this node's object store and, on a data node, the
 	// collector's duty (objects.go).
 	objects *objectStore
+
+	// modules is the packages of the company's modules ([Engine.Modules]).
+	modules *modulekeep.Packages
 
 	// uploads is this node's artifact upload and publish pipeline, built on
 	// first use (artifactupload.go).
@@ -2339,7 +2343,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// And the object store, over the opened backend: every node reads and
 	// writes files through it from boot, in any mode.
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
-	if err := e.startObjects(); err != nil {
+	if err := e.startObjects(opts.Bootstrap.Store.Path); err != nil {
 		return nil, err
 	}
 
