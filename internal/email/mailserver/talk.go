@@ -23,12 +23,12 @@ import (
 // talks is one talk inside the process that has all of them. It says nothing of how that ended,
 // since nothing it says is believed.
 func talks(ctx context.Context, ch *walled.Channel, conn *net.TCPConn, with caller) {
-	ctx, end := context.WithCancel(ctx)
+	talk, end := context.WithCancel(ctx)
 	defer end()
 	d := &remote{ch: ch, answers: make(chan smtptalk.Answer, 1), gone: make(chan struct{})}
-	go d.listen(end) // until the channel closes, which it does behind this
+	go d.listen(context.WithoutCancel(ctx), end) // until the channel closes, which it does behind this
 	s := smtptalk.Server{Name: with.Name, TLS: encryptions.of(with.Name)}
-	_ = s.Serve(ctx, conn, with.Client, d)
+	_ = s.Serve(talk, conn, with.Client, d)
 }
 
 // remote is the door of a talk, inside the process: the engine's own is asked in its place, and
@@ -40,12 +40,12 @@ type remote struct {
 }
 
 // listen hears the engine out, and ends the talk where that says so or has gone.
-func (r *remote) listen(end context.CancelFunc) {
+func (r *remote) listen(ctx context.Context, end context.CancelFunc) {
 	defer close(r.gone)
 	defer end()
 	for {
 		var said answering
-		if r.ch.Receive(context.Background(), &said) != nil {
+		if r.ch.Receive(ctx, &said) != nil {
 			return
 		}
 		if said.Answer == nil {
