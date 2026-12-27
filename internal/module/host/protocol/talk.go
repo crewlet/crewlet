@@ -313,12 +313,12 @@ func quoted(text []byte) string {
 }
 
 // unread is how many calls have a result the program has not read, those it gave up
-// aside.
+// aside. Nor does a piece of an answer count: it says nothing of what was done.
 func (t *Talk) unread() (n int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for _, c := range t.open {
-		if !c.told && !c.closed {
+		if !c.told && !c.closed && !c.more {
 			n++
 		}
 	}

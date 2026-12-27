@@ -83,6 +83,7 @@
 // that is no JSON, a key this version does not have, a number used twice, a line
 // past [MaxLine], or an answer while a call of its own has no result yet. The last
 // is a request whose outcome nobody would look at, so it is refused and not dropped.
+// A call for `more` is none.
 //
 // Waiting for a result alone while none is owed ends it too, since none would ever come.
 //
