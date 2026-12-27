@@ -138,6 +138,7 @@
 | `providers/llm/llmtest` | A scripted-model provider for tests that drives the tool host through its real MCP session, as a harness does |
 | `providers/llm/wiretest` | TEST-ONLY: a stand-in model provider over HTTP, answering each API a harness asks a model in from one script, so a real harness runs with no vendor and no key. |
 | `providers/llm/harness` | The only model backend: drives a vendor's own harness as a process, with a seat home per call, the seat's tools served as one MCP server, and a spent sign-in benched on this node. |
+| `providers/llm/harness/boxrun` | One child of a harness run inside a box that has no network, all of it carried over one exec. |
 | `providers/llm/harness/childrun` | One child of a harness: started in a process group of its own, its output captured into files, and ended with everything that it started. |
 | `providers/llm/harness/harnessprofile` | The harness profile table (`profiles.yaml`): what each harness accepts, the merge of an entry's `overrides` and the rules a merged profile is held to; a leaf so `config` can judge entries against it. |
 | `providers/llm/harness/webgate` | The proxy a harness call's web fetch goes through, one per call: public addresses, and what the entry names. |
@@ -258,7 +259,7 @@
 | `maintenance` | The retention sweep for short-horizon tables, state-log operation ledgers, coordination removal markers, removed seats' chat read state and Home boards, and mailbox retirement; a fleet singleton, never a replicated row |
 | `codehost` | A company's code host in words no host owns: its repositories and changes, the one rule for how a required check stands, and the company's hosts as the engine reads and merges through them. |
 | `codehost/codehosttest` | TEST-ONLY: what every code host is held to, GitHub's and a module's alike, at a made-up host each stands up its own way. |
-| `slack`, `gitlab`, `github`, `jira`, `confluence`, `cloudflare`, `digitalocean`, `scaleway`, `googlecloud`, `atlassian`, `aws`, `ssh` | The vendor integrations: each vendor's client, inbound parsing, prompt, seat access and atlas read. |
+| `slack`, `gitlab`, `github`, `jira`, `confluence`, `digitalocean`, `scaleway`, `googlecloud`, `atlassian`, `aws`, `ssh` | The vendor integrations: each vendor's client, inbound parsing, prompt, seat access and atlas read. |
 | `issued` | The credentials an issuer gave out, held while each is good and dropped for every reader on its vendor's clear no. |
 | `googleauth` | Every way the engine gets a Google token: the company's Google identity by federation, impersonation by scope, the token caches and the one call path to Google. |
 | `googlegrowth` | What every Google growth product shares: a request held to its operation's resource, sent as the seat's growth identity, bound to its live target and recorded on the access log. |
@@ -271,6 +272,7 @@
 | `origin` | records where a failure left the engine's own code: a deferred stamp names the function a failure passed through. |
 | `issuereport` | The defects the engine finds in itself, as typed records; a relay files them as GitHub issues for a company that opts in. |
 | `errorcount` | Counts the lines this node logs at error, by name, over the last hour, for the Advisor to find what keeps coming back. |
+| `email/mailproof` | Says who wrote a message and whether SPF, DKIM and DMARC prove it: yes, no, or nobody can tell. It asks the DNS through whoever calls it. |
 | `email/mailtext` | Reads a message's header lines, addresses and character sets, one way for every part of the engine's email. |
 | `platformmail` | Opt-in mail through an operator's hook: template-only mail, signed, queued sealed in the coordination store and retried until the hook takes or refuses it. |
 | `webpush` | Sends one encrypted message to one browser through its own push service (Web Push), and says what the service answered. |

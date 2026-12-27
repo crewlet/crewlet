@@ -625,13 +625,13 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 			key, keys  string // key "" for a filter no read names
 			term, idle time.Duration
 		}{
-			{store.atlasSources, coord.AtlasSourceStandingKey("cloudflare"),
+			{store.atlasSources, coord.AtlasSourceStandingKey("scaleway"),
 				coord.DocumentFilter(coord.AtlasSourceStandingClass),
 				deciding(coord.MaxAtlasSourceStandingBytes), raw(coord.MaxAtlasSourceStandingBytes)},
-			{store.atlasSources, coord.AtlasSourceMissesKey("cloudflare"), coord.AtlasSourceMissesKey("cloudflare"),
+			{store.atlasSources, coord.AtlasSourceMissesKey("scaleway"), coord.AtlasSourceMissesKey("scaleway"),
 				carrying(coord.MaxAtlasSourceMissesBytes), raw(coord.MaxAtlasSourceMissesBytes)},
 			{store.atlasSources, "", jetstream.AllKeys, 0, raw(coord.MaxAtlasSourceMissesBytes)},
-			{store.atlasRefresh, encodeKey("cloudflare"), jetstream.AllKeys, jsprovision.ReadTerm, passIdle},
+			{store.atlasRefresh, encodeKey("scaleway"), jetstream.AllKeys, jsprovision.ReadTerm, passIdle},
 			{store.atlasCode, coord.AtlasCodeScanKey("github", ""), coord.AtlasCodeScanFilter("github"),
 				jsprovision.ReadTerm, passIdle},
 			{store.atlasCode, coord.AtlasCodeScanKey(coord.AtlasCodeGitlet, turnID), jetstream.AllKeys,
@@ -948,12 +948,12 @@ func TestASettledWriteIsHeldToItsClassBound(t *testing.T) {
 	sources := settled(termed{term: jsapi.RequestTerm}, named{KeyValue: a, bucket: "atlas_sources"}, AcrossLink, false,
 		atlasSourcesHolding)
 	standing := make([]byte, coord.MaxAtlasSourceStandingBytes+1)
-	_, err = sources.Put(t.Context(), coord.AtlasSourceStandingKey("cloudflare"), standing)
+	_, err = sources.Put(t.Context(), coord.AtlasSourceStandingKey("scaleway"), standing)
 	if !errors.Is(err, coord.ErrValueTooLarge) || !strings.Contains(err.Error(), "65536") {
 		t.Errorf("a standing of %d bytes put = %v, want coord.ErrValueTooLarge naming its bound, 65536",
 			len(standing), err)
 	}
-	if _, err := sources.Put(t.Context(), coord.AtlasSourceMissesKey("cloudflare"), standing); err != nil ||
+	if _, err := sources.Put(t.Context(), coord.AtlasSourceMissesKey("scaleway"), standing); err != nil ||
 		len(a.writes) != 1 {
 		t.Errorf("misses of %d bytes put = %v and reached the client %d times, want written once", len(standing),
 			err, len(a.writes))

@@ -73,6 +73,7 @@ func planned(t *testing.T, change func(*ask.Plan)) *plan.Plan {
 			{About: "A reply", To: "answer a review", Text: "Thank you, *Ana*!", AtMost: 350,
 				Answers: &ask.Answered{Excerpt: "Great app", Rating: 5, Author: "Ana M."}},
 		},
+		Writes: []ask.PlanWrite{{To: "release it", Answer: map[string]string{"id": "data.id"}}, {To: "answer the review"}},
 	}
 	if change != nil {
 		change(said)
@@ -253,6 +254,9 @@ func TestAProgramsPlanIsAllowedWhole(t *testing.T) {
 		"another review answered":  func(p *ask.Plan) { p.Changes[1].Answers.Excerpt = "Bad app" },
 		"something else judged":    func(p *ask.Plan) { p.Judged = json.RawMessage(`{"build":42}`) },
 		"writes that stand by one": func(p *ask.Plan) { p.Each = true },
+		"a write that does more":   func(p *ask.Plan) { p.Writes[0].To = "release it to everyone" },
+		"an answer read elsewhere": func(p *ask.Plan) { p.Writes[0].Answer["id"] = "data.build" },
+		"an answer nobody reads":   func(p *ask.Plan) { p.Writes[0].Answer = nil },
 	} {
 		if planned(t, change).Binding() == asked.Binding() {
 			t.Errorf("with %s it is still what was allowed", name)

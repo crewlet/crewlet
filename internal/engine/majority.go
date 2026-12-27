@@ -172,8 +172,11 @@ func (b *BrokerNeedsNode) copied() string {
 	if len(first) == 0 {
 		return ""
 	}
-	return " (copy the stream.store_dir of " + words.AndMore(first, namesSaid) +
-		oneOr(first, " while it is stopped, since it", " while they are stopped, since each") + " may hold the only whole copy of a stream)"
+	return " (" + words.AndMore(first, namesSaid) + oneOr(first,
+		" may hold the only whole copy of a stream, and what only it holds can be lost as soon as it starts: "+
+			"copy its stream.store_dir while it is stopped, to be able to read that afterwards)",
+		" may each hold the only whole copy of a stream, and what only one holds can be lost as soon as it starts: "+
+			"copy the stream.store_dir of each while it is stopped, to be able to read that afterwards)")
 }
 
 // others is how the copies of one thing the broker keeps stand on the members

@@ -349,18 +349,9 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 				"cloud_path": "/webhooks/confluence/{event}",
 			})
 	}
-	if in.Cloudflare != nil {
-		// PROVISIONING ALONE, like the organization below: nothing arrives
-		// from Cloudflare in this build, so there is no delivery secret.
-		detail := map[string]any{}
-		if p := in.Cloudflare.Provisioning; p != nil {
-			detail["account_id"], detail["zones"] = p.AccountID, p.Zones
-		}
-		add("cloudflare", in.Cloudflare.Enabled, nil, detail)
-	}
 	if in.Scaleway != nil {
-		// PROVISIONING ALONE, like Cloudflare's: nothing arrives from
-		// Scaleway, so there is no delivery secret. The organization is
+		// PROVISIONING ALONE, like the organization below: nothing arrives
+		// from Scaleway, so there is no delivery secret. The organization is
 		// what the row names.
 		var org string
 		if in.Scaleway.Provisioning != nil {

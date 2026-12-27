@@ -83,17 +83,22 @@ const (
 	// CutRoom is a volume that would not keep the room ahead of a stream, or
 	// would not give back what was read of it.
 	CutRoom CutWhy = "room"
+	// CutFile is a file of the child's that its caller reads somewhere else and
+	// that could not be kept there.
+	CutFile CutWhy = "file"
 )
 
 // Cut is a run the engine ended over its output: the cause its call is
 // cancelled with, and what [Result.Cut] carries.
 type Cut struct {
-	// Stream is the one that ended it, stdout, stderr or a merged child's output.
+	// Stream is the one that ended it, stdout, stderr or a merged child's output,
+	// or the file's name.
 	Stream string
 	Why    CutWhy
 	// Size is the stream's size when the watcher measured it.
 	Size int64
-	// Dir and Err are a refused room's: where, and what the volume said.
+	// Dir and Err are a refused room's: where, and what the volume said. A file has
+	// an Err too.
 	Dir string
 	Err error
 }
@@ -107,6 +112,8 @@ func (c *Cut) Error() string {
 		return fmt.Sprintf("the volume under %s would not keep %d bytes of room ahead of its %s "+
 			"(%v), so the engine ended it; free room on that volume or move the entry's "+
 			"state_dir", c.Dir, MaxOutput, c.Stream, c.Err)
+	case CutFile:
+		return fmt.Sprintf("its %s could not be followed (%v), so the engine ended it", c.Stream, c.Err)
 	default:
 		return fmt.Sprintf("its %s passed the %d-byte bound on one answer (%d written), so the "+
 			"engine ended it", c.Stream, MaxOutput, c.Size)
