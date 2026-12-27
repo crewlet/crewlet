@@ -252,8 +252,8 @@ func (l Limits) again(room email.Room) time.Time {
 }
 
 // promises are the emails that r answers and somebody still waits for: the one it was
-// written to, and those of its thread that its agent had before the run that wrote it
-// began. One that was handed later wakes the agent by itself.
+// written to, which comes first, and those of its thread that its agent had before the run
+// that wrote it began. One that was handed later wakes the agent by itself.
 func (d *decision) promises(r Row) ([]Row, error) {
 	if r.Answers == uuid.Nil {
 		return nil, nil
@@ -263,10 +263,14 @@ func (d *decision) promises(r Row) ([]Row, error) {
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(rows, func(in Row) bool {
+	rows = slices.DeleteFunc(rows, func(in Row) bool {
 		given := in.State == email.StateHanded && !r.Began.IsZero() && !in.Handed.After(r.Began)
 		return !in.Holds() || in.ID != r.Answers && !given
-	}), nil
+	})
+	if i := slices.IndexFunc(rows, func(in Row) bool { return in.ID == r.Answers }); i > 0 {
+		rows[0], rows[i] = rows[i], rows[0]
+	}
+	return rows, nil
 }
 
 // unpromised is whether there is room for an email that nobody waits for: beside every
@@ -527,7 +531,7 @@ func (d *decision) endCheck(r *Row, by string, o email.Outcome) error {
 		return d.stopped(r, ReasonStopped)
 	case o.Word.Rewrite():
 		r.Word, r.Asked, r.Silent, r.Reason = o.Word, d.l.Now, 0, string(o.Word)
-		if r.Rewrites >= maxRewrites {
+		if r.Rewrites >= maxRewrites || r.Keys.Agent == "" { // or its agent has gone, and nobody is left to write them
 			return d.stopped(r, string(o.Word))
 		}
 		r.Rewrites++

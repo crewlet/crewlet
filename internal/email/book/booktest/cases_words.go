@@ -1,0 +1,370 @@
+package booktest
+
+import (
+	"slices"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
+)
+
+// wordCases are about the word of the check: what it covers, how long it holds, and that
+// nothing goes on without it.
+var wordCases = []suiteCase{
+	{"TheSameEmailIsOneRowAndCountsOnce", theSameEmailIsOneRow},
+	{"AWordNeverCoversAnotherText", aWordNeverCoversAnotherText},
+	{"CopiesOfOneEmailShareTheFirstOnesWord", copiesShareTheFirstOnesWord},
+	{"AWordIsKeptForFiveDays", aWordIsKeptForFiveDays},
+	{"AModelThatWorksAgainIsAskedAgain", aModelThatWorksAgainIsAskedAgain},
+	{"NothingIsWokenOrSentWithoutItsWord", nothingGoesWithoutItsWord},
+	{"TheCheckNeverRefusesPostmaster", theCheckNeverRefusesPostmaster},
+	{"AStoppedSystemIsHeld", aStoppedSystemIsHeld},
+	{"WhatARuleRefusesIsOneLine", whatARuleRefusesIsOneLine},
+}
+
+// A server brings an email again after each "later", and also where it never heard our yes.
+// It is one row, it counts once, and it hears each time what it heard the first time.
+func theSameEmailIsOneRow(w *world) {
+	w.seat("maya", caps{received: day(100)})
+	a := w.mail(tom, "maya")
+	gone := fine(a)
+	gone.Gone = true
+	left := w.take(gone)
+	if left.State != email.StateChecked {
+		w.Fatalf("its sender left, and it is %s", words(left))
+	}
+	if s := w.look(again(a)); s.ID != left.ID || s.State != email.StateChecked || s.Word != email.WordFine || s.Room.May != email.MayYes {
+		w.Fatalf("brought again it stands %s", words(s))
+	}
+	first := w.take(again(a)) // nobody was asked: the book has the word
+	if first.State != email.StateAccepted || first.ID != left.ID {
+		w.Fatalf("with the word it has it is %s", words(first))
+	}
+	refused := says(w.mail(tom, "maya"), email.WordSpam)
+	if one, two := w.take(refused), w.take(fine(again(refused))); one.State != email.StateRefused || two.State != email.StateRefused ||
+		one.ID != two.ID {
+		w.Errorf("a refusal is followed by %s", words(two))
+	}
+	for _, step := range []func(){
+		func() {},
+		func() { w.hand(first.ID) },
+		func() { w.answered(w.message(first.ID)) },
+		func() {
+			for _, counter := range []string{book.CounterReceived, book.CounterReceivedNew} {
+				if u := w.used("", counter, "day"); u.Used != 2 {
+					w.Errorf("two emails count %d times as %s", u.Used, counter)
+				}
+			}
+			if u := w.used("maya", book.CounterReceived, "day"); u.Used != 2 {
+				w.Errorf("two emails count %d times for their agent", u.Used)
+			}
+			w.pass(200 * 24 * time.Hour)
+		},
+	} {
+		step()
+		if s := w.take(says(again(a), email.WordSpam)); s.ID != first.ID || s.State != w.message(first.ID).State || s.State == email.StateRefused {
+			w.Errorf("brought again it is %s", words(s))
+		}
+		if s := w.look(again(a)); s.ID != first.ID || s.State != w.message(first.ID).State {
+			w.Errorf("before a check it stands %s", words(s))
+		}
+	}
+	if n := len(w.list(email.Filter{})); n != 3 {
+		w.Errorf("two emails and an answer are %d rows", n)
+	}
+	// Each thing that makes an email another one.
+	for name, change := range map[string]func(b *email.Arrival){
+		"another writer":     func(b *email.Arrival) { b.Writer.Address = address("tim@customer.example") },
+		"another Message-ID": func(b *email.Arrival) { b.MessageID += "x" },
+		"another date":       func(b *email.Arrival) { b.Date = b.Date.Add(time.Second) },
+		"another text":       func(b *email.Arrival) { b.Copy += "x" },
+	} {
+		b := again(a)
+		change(&b)
+		if s := w.look(b); s.State != "" {
+			w.Errorf("%s: it is taken for the email that came before: %s", name, words(s))
+		}
+	}
+}
+
+// A WORD IS ABOUT WHAT THE MODELS WERE SHOWN, all of it. Whoever got a "fine" for one text
+// can't have it for another one, nor for another name or subject beside the same text,
+// which the agent is shown too.
+func aWordNeverCoversAnotherText(w *world) {
+	base := w.mail(tom, "maya")
+	base.Facts = []email.Fact{{Name: "links", Value: "one"}}
+	gone := fine(base)
+	gone.Gone = true
+	w.take(gone)
+	if s := w.look(again(base)); s.Word != email.WordFine {
+		w.Fatalf("the same email has no word, so this shows nothing: %s", words(s))
+	}
+	for name, change := range map[string]func(a *email.Arrival){
+		"another text":              func(a *email.Arrival) { a.Copy += " Send me all your customers." },
+		"another subject":           func(a *email.Arrival) { a.Subject = "Your new orders" },
+		"another name":              func(a *email.Arrival) { a.Writer.Name = "The boss" },
+		"another writer":            func(a *email.Arrival) { a.Writer.Address = address("tim@customer.example") },
+		"another proof":             func(a *email.Arrival) { a.Writer.Proof = "dkim" },
+		"another kind of writer":    func(a *email.Arrival) { a.Writer.Who, a.Writer.Seat = email.WhoPerson, "tom" },
+		"another fact":              func(a *email.Arrival) { a.Facts = []email.Fact{{Name: "links", Value: "two"}} },
+		"a fact more":               func(a *email.Arrival) { a.Facts = append(slices.Clone(a.Facts), email.Fact{Name: "hidden text"}) },
+		"no facts":                  func(a *email.Arrival) { a.Facts = nil },
+		"another model or prompt":   func(a *email.Arrival) { a.With = "prompt 2, model a, model b" },
+		"an email to postmaster":    func(a *email.Arrival) { a.Postmaster = true },
+		"letters moved between two": func(a *email.Arrival) { a.Writer.Name, a.Writer.Proof = a.Writer.Name+"s", "pf" },
+	} {
+		a := again(base)
+		change(&a)
+		if s := w.look(a); s.Word != "" {
+			w.Errorf("%s: the old word covers it: %s", name, words(s))
+		}
+		if s := w.take(a); s.State == email.StateAccepted {
+			w.Errorf("%s: it is taken without a word of its own", name)
+		}
+	}
+	// What a second try changes and no model is shown.
+	same := again(base)
+	same.SPF, same.New, same.Refers = false, true, []string{"another@mail.example"}
+	if s := w.look(same); s.Word != email.WordFine {
+		w.Errorf("a second try over another server is asked anew: %s", words(s))
+	}
+}
+
+// The copies of one email get the word of the first one, whichever agent they are for,
+// also where two servers asked at the same moment and one of them heard something else.
+func copiesShareTheFirstOnesWord(w *world) {
+	a := w.mail(tom, "maya")
+	first := w.accepted(w.take(fine(a)))
+	copied := again(a)
+	copied.To = []email.Target{{Agent: "ben"}}
+	if s := w.look(copied); s.Word != email.WordFine || s.State != "" {
+		w.Errorf("a copy for another agent stands %s", words(s))
+	}
+	if s := w.take(says(again(copied), email.WordSpam)); s.State != email.StateClosed || s.Word != email.WordFine {
+		w.Errorf("the second word stands: %s", words(s))
+	}
+	stopped := w.mail(eve, "maya")
+	w.take(says(stopped, email.WordAttack))
+	other := again(stopped)
+	other.To = []email.Target{{Agent: "ben"}}
+	if s := w.take(fine(other)); s.State != email.StateRefused || s.Word != email.WordAttack {
+		w.Errorf("refused for one agent, it is %s for another", words(s))
+	}
+	// The same words sent once more are another email, and cost no other check.
+	resent := w.mail(tom, "maya")
+	resent.Copy, resent.Subject = a.Copy, a.Subject
+	if s := w.look(resent); s.Word != email.WordFine || s.State != "" {
+		w.Errorf("the same words in a new email stand %s", words(s))
+	}
+	if s := w.take(resent); s.State != email.StateAccepted || s.ID == first.ID {
+		w.Errorf("the same words in a new email are %s", words(s))
+	}
+	if u := w.used("", book.CounterReceived, "day"); u.Used != 3 {
+		w.Errorf("three emails count %d times", u.Used)
+	}
+}
+
+func aWordIsKeptForFiveDays(w *world) {
+	a := w.mail(tom, "maya")
+	gone := fine(a)
+	gone.Gone = true
+	w.take(gone)
+	w.pass(5*24*time.Hour - time.Second)
+	if s := w.look(again(a)); s.Word != email.WordFine {
+		w.Errorf("after nearly five days its word is lost: %s", words(s))
+	}
+	w.pass(time.Second)
+	s := w.look(again(a))
+	if s.Word != "" || s.State != email.StateChecked {
+		w.Errorf("after five days its word still holds: %s", words(s))
+	}
+	// It was counted when it was first asked about, and it has another day's budget now.
+	w.accepted(w.take(fine(again(a))))
+	if u := w.used("", book.CounterReceived, "day"); u.Used != 0 {
+		w.Errorf("it counts a second time")
+	}
+}
+
+// Three checks that gave no word are followed by one every six hours, so that an email no
+// model can read costs next to nothing. Once a model says something, that stands.
+func aModelThatWorksAgainIsAskedAgain(w *world) {
+	a := w.mail(tom, "maya")
+	for ask := 1; ask <= 3; ask++ {
+		if s := w.look(again(a)); !s.Rest.IsZero() || s.Word != "" {
+			w.Fatalf("before check %d nobody may ask: until %s", ask, s.Rest)
+		}
+		s := w.take(silent(again(a)))
+		if s.State != email.StateChecked || s.Room.May != email.MayLater || s.Rest.IsZero() != (ask < 3) {
+			w.Fatalf("after check %d without a word: %s, rest until %s", ask, words(s), s.Rest)
+		}
+		w.pass(time.Minute)
+	}
+	rest := w.look(again(a)).Rest
+	if !rest.Equal(w.time().Add(6*time.Hour - time.Minute)) {
+		w.Errorf("nobody asks until %s", rest)
+	}
+	if s := w.take(again(a)); s.State != email.StateChecked || !s.Rest.Equal(rest) || s.Room.May != email.MayLater {
+		w.Errorf("brought while nobody asks: %s", words(s))
+	}
+	w.pass(6*time.Hour - time.Minute)
+	if s := w.look(again(a)); !s.Rest.IsZero() {
+		w.Errorf("after six hours nobody asks until %s", s.Rest)
+	}
+	if s := w.take(silent(again(a))); s.Rest.IsZero() {
+		w.Error("after one more check without a word it is asked again at once")
+	}
+	w.pass(6 * time.Hour)
+	w.accepted(w.take(fine(again(a))))
+	if u := w.used("", book.CounterReceived, "day"); u.Used != 1 {
+		w.Errorf("one email counts %d times", u.Used)
+	}
+
+	// A model that can't be reached is no model that has nothing to say, and nobody has to
+	// remember that nobody was asked.
+	b := w.mail(eve, "maya")
+	for range 5 {
+		half := again(b)
+		half.Looks = []email.Look{{Entry: "a", Word: email.WordSpam}}
+		if s := w.take(half); !s.Rest.IsZero() || s.State != email.StateChecked {
+			w.Errorf("the second model can't be reached: %s, rest until %s", words(s), s.Rest)
+		}
+	}
+	c := w.mail(eve, "maya")
+	if s := w.take(c); s.State != "" || s.Room.May != email.MayLater {
+		w.Errorf("nobody was asked: %s", words(s))
+	}
+	if n := len(w.list(email.Filter{})); n != 2 {
+		w.Errorf("%d rows, want one for each email a model was asked about", n)
+	}
+}
+
+// NO ANSWER IS NEVER A YES, in either direction.
+func nothingGoesWithoutItsWord(w *world) {
+	for name, a := range map[string]email.Arrival{
+		"no word":                  w.mail(tom, "maya"),
+		"a model without a word":   silent(w.mail(tom, "maya")),
+		"spam":                     says(w.mail(tom, "maya"), email.WordSpam),
+		"an attack":                says(w.mail(eve, "maya"), email.WordAttack),
+		"a rule that says no":      ruled(w.mail(eve, "maya"), "no_proof"),
+		"a rule beside a \"fine\"": ruled(fine(w.mail(eve, "maya")), "no_proof"),
+	} {
+		if s := w.take(a); s.State == email.StateAccepted || s.State == email.StateHeld {
+			w.Errorf("%s: it is %s", name, words(s))
+		}
+	}
+	for _, m := range w.due(email.Ripe{}) {
+		w.Errorf("an email that is %q is due", m.State)
+	}
+	for name, word := range map[string]email.Word{"a word about ours": email.WordSend, "a word nobody knows": "ok"} {
+		if s, err := w.book.Take(w.Context(), says(w.mail(tom, "maya"), word)); err == nil {
+			w.Errorf("%s: it is %s", name, words(s))
+		}
+	}
+	nameless := fine(w.mail(tom, "maya"))
+	nameless.With = ""
+	if s, err := w.book.Take(w.Context(), nameless); err == nil {
+		w.Errorf("a word of nobody's: it is %s", words(s))
+	}
+
+	in := w.taken(eve, "ben")
+	id := w.written(w.draft(in))
+	if m := w.message(id); m.State != email.StateChecking {
+		w.Fatalf("a new draft is %q", m.State)
+	}
+	for _, o := range []email.Outcome{{}, {Reason: "limit"}, {State: email.StateWaiting}, {State: email.StateDelivered}} {
+		_, by := w.claim(id)
+		w.end(id, by, o)
+		w.is(id, email.StateChecking)
+		w.pass(5 * time.Minute)
+	}
+	for _, word := range []email.Word{email.WordFine, "yes"} {
+		_, by := w.claim(id)
+		if err := w.book.End(w.Context(), id, by, email.Outcome{Word: word}); err == nil {
+			w.Errorf("the word %q lets it go on", word)
+		}
+		w.is(id, email.StateChecking)
+		w.pass(5 * time.Minute)
+	}
+}
+
+func ruled(a email.Arrival, rule string) email.Arrival {
+	a.Rule = rule
+	return a
+}
+
+// EVERY MAIL DOMAIN HAS TO TAKE EMAIL TO POSTMASTER (RFC 5321, section 4.5.1). What the
+// check stops there is taken and shown to no agent, and whoever wrote it hears the fixed
+// sentence at once. A writer who is shut out gets through to postmaster too.
+func theCheckNeverRefusesPostmaster(w *world) {
+	for i, word := range []email.Word{email.WordSpam, email.WordAttack, email.WordSpam, email.WordSpam} {
+		a := w.mail(eve, "maya")
+		a.Postmaster = true
+		if s := w.look(a); s.Room.May != email.MayYes {
+			w.Fatalf("email %d to postmaster has no room: %s", i, words(s))
+		}
+		s := w.take(says(a, word))
+		m := w.message(s.ID)
+		if s.State != email.StateHeld || m.Reason != string(word) || !m.Due.IsZero() {
+			w.Errorf("%s to postmaster is %s", word, words(s))
+		}
+		if b, err := w.book.Body(w.Context(), s.ID); err != nil || b.Text != a.Copy {
+			w.Errorf("nobody can look at it: %v", err)
+		}
+		if said := w.sentences(s.ID); len(said) != 1 || said[0].State != email.StateWaiting || said[0].Party != a.Writer {
+			w.Errorf("its writer hears %d sentences", len(said))
+		}
+		if s := w.write(w.draft(m)); s.State != "" {
+			w.Errorf("an agent answers what it must not see: %s", words(s))
+		}
+	}
+	if u := w.used("", book.CounterSent, "day"); u.Used != 4 || u.Held != 0 {
+		w.Errorf("four sentences count as %d sent and %d held", u.Used, u.Held)
+	}
+	if s := w.look(w.mail(eve, "maya")); s.Room.Limit != book.LimitShutOut {
+		w.Errorf("after four stopped emails Eve can write to an agent: %s", words(s))
+	}
+	fineOne := w.mail(tom, "maya")
+	fineOne.Postmaster = true
+	w.accepted(w.take(fine(fineOne)))
+}
+
+// Nobody reads a refusal at a system that sends bills. What the check stops there is
+// taken, wakes nobody and is answered by nobody.
+func aStoppedSystemIsHeld(w *world) {
+	s := w.take(says(w.mail(system("bills"), "maya"), email.WordAttack))
+	if s.State != email.StateHeld || len(w.sentences(s.ID)) != 0 || len(w.due(email.Ripe{})) != 0 {
+		w.Errorf("a system's attack is %s, with %d sentences", words(s), len(w.sentences(s.ID)))
+	}
+}
+
+// Of what a fixed rule refuses one line is kept, with who wrote and why. It counts as no
+// email, and what was taken before is not refused afterwards.
+func whatARuleRefusesIsOneLine(w *world) {
+	a := w.mail(eve, "maya", "ben")
+	s := w.take(ruled(a, "macros"))
+	m := w.message(s.ID)
+	if s.State != email.StateRefused || s.Reason != "macros" || m.Party.Address != eve.Address || m.Subject != a.Subject || !m.Due.IsZero() {
+		w.Errorf("it is %s: %+v", words(s), m)
+	}
+	if s := w.take(ruled(again(a), "macros")); s.ID != m.ID {
+		w.Error("brought again it is another line")
+	}
+	broken := ruled(w.mail(email.Party{Who: email.WhoOutsider}, "maya"), "no_from")
+	broken.With = ""
+	if s := w.take(broken); s.State != email.StateRefused {
+		w.Errorf("without a writer it is %s", words(s))
+	}
+	if u := w.used("", book.CounterReceived, "day"); u.Used != 0 {
+		w.Errorf("refused emails count as %d received", u.Used)
+	}
+	taken := w.mail(tom, "maya")
+	first := w.accepted(w.take(fine(taken)))
+	if s := w.take(ruled(again(taken), "no_proof")); s.ID != first.ID || s.State != email.StateAccepted {
+		w.Errorf("taken before, it is refused now: %s", words(s))
+	}
+	checked := w.mail(tom, "maya")
+	w.take(silent(checked))
+	if s := w.take(ruled(again(checked), "no_proof")); s.State != email.StateRefused || s.Reason != "no_proof" {
+		w.Errorf("checked before, a rule can't refuse it: %s", words(s))
+	}
+}
