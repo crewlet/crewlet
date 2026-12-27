@@ -163,17 +163,21 @@ func (r Result) Valid() bool {
 	return class != 2 && class != 5
 }
 
-// What is wrong with a [Delivery] that cannot be sent as it is given.
+// ErrUnfit is a message, or a name to say hello with, that can't be sent as it is given. No
+// other server has it, and none will: the next try would come to the same.
+var ErrUnfit = errors.New("smtptalk: it can't be sent as it is given")
+
+// What is wrong with a [Delivery] that is unfit.
 var (
-	errIncomplete = errors.New("smtptalk: Delivery.To or Delivery.Message is missing")
-	errNotLines   = errors.New("smtptalk: Delivery.Message must end every line in CRLF, the last one too, and hold no other CR or LF")
-	errNotASCII   = errors.New("smtptalk: Delivery.Message must be ASCII without a NUL")
+	errIncomplete = fmt.Errorf("%w: Delivery.To or Delivery.Message is missing", ErrUnfit)
+	errNotLines   = fmt.Errorf("%w: Delivery.Message must end every line in CRLF, the last one too, and hold no other CR or LF", ErrUnfit)
+	errNotASCII   = fmt.Errorf("%w: Delivery.Message must be ASCII without a NUL", ErrUnfit)
 )
 
 // Deliver offers one message to the server at the other end of conn, which it closes.
 // It takes as long as the other server lets it: the context is what bounds it, and four
 // seconds behind that it is over. An error is about the [Delivery] alone, which then
-// reached nobody, and leaves the Result empty.
+// reached nobody, and leaves the Result empty. It is [ErrUnfit], or its reader's own.
 func Deliver(ctx context.Context, conn net.Conn, delivery Delivery) (Result, error) {
 	return visit(ctx, conn, delivery.Name, func(c *client) error {
 		if delivery.To.IsZero() || delivery.Message == nil {
@@ -186,7 +190,7 @@ func Deliver(ctx context.Context, conn net.Conn, delivery Delivery) (Result, err
 // Greet says hello to the server at the other end of conn, which it closes, and leaves. It
 // shows whether a server can be reached from here and what it has against us, which many say
 // at their greeting. The Result is [Greeted], or as [Deliver]'s where that gets no further
-// than [StepHello]. An error is about name alone, the host name to say.
+// than [StepHello]. An error is [ErrUnfit]: name is no host's.
 func Greet(ctx context.Context, conn net.Conn, name string) (Result, error) {
 	return visit(ctx, conn, name, func(c *client) error {
 		if c.greet() {
@@ -202,7 +206,7 @@ func visit(ctx context.Context, conn net.Conn, called string, what func(*client)
 	defer wire.close()
 	name, err := mailtext.ParseDomain(called)
 	if err != nil {
-		return Result{}, fmt.Errorf("smtptalk: the name to say hello with: %w", err)
+		return Result{}, fmt.Errorf("%w: the name to say hello with: %w", ErrUnfit, err)
 	}
 	defer context.AfterFunc(ctx, wire.cut)()
 	c := &client{wire: wire, name: name}

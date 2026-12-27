@@ -618,6 +618,9 @@ func TestAMessageThatCannotBeSentAsItIs(t *testing.T) {
 				if !errors.Is(d.err, test.want) || d.result != (Result{}) {
 					t.Errorf("Deliver gives %+v and %v, want nothing and %v", d.result, d.err, test.want)
 				}
+				if unfit := errors.Is(d.err, ErrUnfit); unfit == errors.Is(test.want, broke) {
+					t.Errorf("that it can't be sent as it is, by %v, is %t", d.err, unfit)
+				}
 				synctest.Wait()
 				if said := d.heard.String(); strings.HasSuffix(said, ".\r\n") || strings.Contains(said, "QUIT") {
 					t.Errorf("the other server heard %q, want no end of the message", said)
@@ -636,8 +639,8 @@ func TestAMessageThatCannotBeSentAsItIs(t *testing.T) {
 				d := delivering(t, delivery)
 				d.lines("220 hi")
 				<-d.done
-				if d.err == nil {
-					t.Errorf("Deliver gives %+v, want an error", d.result)
+				if !errors.Is(d.err, ErrUnfit) {
+					t.Errorf("Deliver gives %+v and %v, want that it can't be sent as it is", d.result, d.err)
 				}
 				d.exactly(nil)
 			})

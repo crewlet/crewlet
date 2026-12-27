@@ -2,6 +2,7 @@ package smtptalk
 
 import (
 	"context"
+	"errors"
 	"net"
 	"strings"
 	"testing"
@@ -46,7 +47,7 @@ func TestGreetSaysHelloAndLeaves(t *testing.T) {
 		named := visiting(t, func(ctx context.Context, conn net.Conn) (Result, error) { return Greet(ctx, conn, "a.example\r\nRSET") })
 		named.lines("220 hi")
 		<-named.done
-		if named.err == nil || named.result != (Result{}) {
+		if !errors.Is(named.err, ErrUnfit) || named.result != (Result{}) {
 			t.Errorf("with a name of two lines Greet gives %+v and %v, want an error", named.result, named.err)
 		}
 		named.exactly(nil)
