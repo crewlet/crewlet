@@ -44,7 +44,9 @@
 //  15. files: does it carry one that nobody should open?
 //  16. reply: did a program write it, for somebody who is away? It is taken then, and no
 //     agent reads it. A listed system is not asked this, nor question 19.
-//  17. known: does the book have it, with an answer? Its sender hears that again.
+//  17. known: does the book have it, with an answer? Its sender hears that again. A yes is for
+//     the email, however it comes the next time. A no is for what was asked: one that a
+//     stranger altered on its way has nobody turned away who brings the email itself.
 //  18. shut out: has the check stopped several of its writer's?
 //  19. bulk: is it a newsletter, mass mail or an automatic notice, and no answer to an email
 //     of the company's own?

@@ -225,6 +225,37 @@ func TestCopiesThatAStrangerSendsOnHoldUpNobody(t *testing.T) {
 	brings(tom, "tom@customer.example", mail("tom", "What does plan B cost?"), Accepted)
 }
 
+// TestAnAlteredCopyDecidesNothingForTheEmail: whoever got the same email can put lines on top
+// that no signature is over, or bring it without a return address. What becomes of his copy is
+// for his copy: the email that its writer's server brings behind it goes its own way.
+func TestAnAlteredCopyDecidesNothingForTheEmail(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		what, on, from string
+		want           Outcome
+	}{
+		{"a newsletter's line on top", "List-Unsubscribe: <https://evil.example/off>\r\n", "eve@evil.example", Bulk},
+		{"a mailing list's line on top", "Precedence: bulk\r\n", "eve@evil.example", Bulk},
+		{"an automatic reply's line on top", "Auto-Submitted: auto-replied\r\n", "eve@evil.example", Automatic},
+		{"no return address", "", "", Automatic},
+	} {
+		w := realWorld(t)
+		d, text := w.door(), w.signs("From", "To", "Subject", "Date", "Message-ID")(letterText())
+		brings := func(client netip.Addr, from, text string, want Outcome) {
+			t.Helper()
+			result := deliver(t, d, client, smtptalk.Delivery{
+				Name: "mail.customer.example", From: address(from), To: address("maya@" + domain), Message: strings.NewReader(text),
+			})
+			w.hears(smtptalk.Answer{Code: result.Code, Text: result.Text}, want)
+		}
+		brings(eve, c.from, c.on+text, c.want)
+		brings(tom, "tom@customer.example", text, Accepted)
+		if n := w.times("in"); n != 1 {
+			t.Errorf("behind a copy with %s the models were asked %d times", c.what, n)
+		}
+	}
+}
+
 // deliver has a real client deliver to the door, over TCP.
 func deliver(t *testing.T, door *Door, client netip.Addr, d smtptalk.Delivery) smtptalk.Result {
 	t.Helper()

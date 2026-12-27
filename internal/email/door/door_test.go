@@ -222,6 +222,27 @@ func TestThreeStoppedEmailsShutTheirWriterOut(t *testing.T) {
 	})
 }
 
+// TestANoIsForWhatWasAsked: an email that the check stopped for an agent is taken at postmaster,
+// where whoever was turned away by mistake can say so. And one that was refused because its
+// writer was shut out is judged once he is not any more.
+func TestANoIsForWhatWasAsked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.word(email.WordSpam)
+		d := w.door()
+		w.hears(brings(d, letterTo("maya")), Stopped)
+		w.hears(brings(d, letterTo("postmaster")), Held)
+
+		w.message.Text += " And another one."
+		w.hears(brings(d, letterTo("maya")), Stopped) // the third time that they were asked and said so
+		w.message.Text += " And one that is fine."
+		w.word(email.WordFine)
+		w.hears(brings(d, letterTo("maya")), ShutOut)
+		time.Sleep(8 * 24 * time.Hour)
+		w.hears(brings(d, letterTo("maya")), Accepted)
+	})
+}
+
 // TestNoErrorLeadsToAccepted has each question of an honest email fail in turn, with its
 // good answer beside the error. The sender hears "later" each time: the email is neither
 // taken nor turned away for something that nobody could tell. The next time it gets in.
