@@ -266,6 +266,16 @@ type Entry struct {
 	// a change, which refiles nothing. Nil for every tool no change can
 	// hold: a builtin, and an MCP tool that asks before each call anyway.
 	Unreviewed func() bool
+	// Held is a tool filed under a server's name whose schema is the engine's
+	// own ([HeldToSchema]), so a call to it is held to that schema.
+	Held bool
+}
+
+// thirdParty reports a tool somebody else's server holds the schema of, which
+// checks its own calls.
+func (e Entry) thirdParty() bool {
+	_, fromMCP := e.FromMCP()
+	return fromMCP && !e.Held
 }
 
 // asksFirst reports whether a call to the tool waits for a person's answer:
@@ -446,6 +456,11 @@ func (r *Registry) RegisterMCP(reg mcp.Registration) error {
 // AsksBeforeEveryCall files a builtin as one whose every call waits for a
 // person's answer, which no configuration can lower ([Entry.ApprovalFixed]).
 func AsksBeforeEveryCall(e *Entry) { e.NeedsApproval, e.ApprovalFixed = true, true }
+
+// HeldToSchema files a tool that stands beside MCP servers' tools and is the
+// engine's own to run, a connected module's: a call to it is held to its schema
+// as a built-in's is.
+func HeldToSchema(e *Entry) { e.Held = true }
 
 // KeepsNoOutput registers a tool whose output no record keeps
 // ([Entry.OutputUnkept]).
@@ -728,8 +743,7 @@ func (s Snapshot) ArgsOf(name string, raw map[string]any) toolargs.Args {
 	if !known {
 		return toolargs.Of(nil, raw)
 	}
-	_, thirdParty := e.FromMCP()
-	return ArgsOf(e.Tool, thirdParty, raw)
+	return ArgsOf(e.Tool, e.thirdParty(), raw)
 }
 
 // Names returns every name in the snapshot, in registration order.

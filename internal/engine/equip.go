@@ -113,6 +113,9 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	if _, err := builtin.Register(c.Tools, deps); err != nil {
 		return err
 	}
+	if err := e.fileModuleTools(ctx, c); err != nil {
+		return err
+	}
 	// THE EXECUTOR RUN'S ASK, over the same tracker and knowledge base
 	// the builtins check a decision's evidence against, and the run's row
 	// through whatever sandbox runtime this node holds when it is called.

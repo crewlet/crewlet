@@ -135,7 +135,11 @@ func (p *modulePass) Run(ctx context.Context, in setup.PassInput) ([]integration
 			return nil, err
 		}
 	}
-	return c.Converge(ctx, pass)
+	findings, err := c.Converge(ctx, pass)
+	if err != nil {
+		return findings, err
+	}
+	return append(findings, p.engine.unfiledTools(p.name, c.Module)...), nil
 }
 
 // Teardown deletes what the engine keeps for the connection: what it made and

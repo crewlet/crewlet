@@ -122,7 +122,7 @@ func (e *Engine) fileSharedTools(ctx context.Context, c *Company, report bool) {
 		live[registration.Tool.Name()] = registration.Tool
 	}
 	for _, name := range c.Tools.MCPNames() {
-		if entry, ok := c.Tools.Lookup(name); ok && live[name] != entry.Tool {
+		if entry, ok := c.Tools.Lookup(name); ok && bridged(entry) != nil && live[name] != entry.Tool {
 			c.Tools.Unregister(name)
 		}
 	}
