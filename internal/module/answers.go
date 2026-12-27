@@ -69,6 +69,15 @@ func (a Answers) Wait(d Doc, now time.Time) (time.Duration, bool) {
 	return 0, false
 }
 
+// ReadsBody reports whether what an answer means may stand in its body: not before
+// that is read.
+func (a Answers) ReadsBody() bool {
+	inside := func(c Condition) bool {
+		return slices.ContainsFunc(c, func(t Test) bool { return t.Path.root == inBody })
+	}
+	return inside(a.OK) || slices.ContainsFunc(a.Rules, func(r Rule) bool { return inside(r.When) })
+}
+
 // Read is what an answer with this status means.
 func (a Answers) Read(status int, d Doc) Outcome {
 	for _, r := range a.Rules {

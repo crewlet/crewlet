@@ -66,7 +66,7 @@ func TestAPathReadsWhatStandsThere(t *testing.T) {
 		"issue.key.deeper":      nil,
 		"missing":               nil,
 	} {
-		p, err := parsePath(path)
+		p, err := ParsePath(path)
 		if err != nil {
 			t.Errorf("%s: %v", path, err)
 			continue
@@ -82,7 +82,7 @@ func TestAPathThatIsNoneIsRefused(t *testing.T) {
 		"", ".", "a.", ".a", "a..b", "a b", "a[", "a[x]", "a[-1]", `a["b`, `a[""]`, "a[0]b", "body", "header.", "header.a b", "query.", "a[99999999]",
 		strings.Repeat("a.", maxSteps) + "a",
 	} {
-		if p, err := parsePath(path); err == nil {
+		if p, err := ParsePath(path); err == nil {
 			t.Errorf("%q was read as %+v", path, p)
 		}
 	}
@@ -318,6 +318,7 @@ func TestTheClosedSetsKnowTheirOwn(t *testing.T) {
 	check("Hash", SHA512.Valid(), Hash("md5").Valid())
 	check("ArgKind", ArgList.Valid(), ArgKind("x").Valid())
 	check("Category", CategoryOther.Valid(), Category("x").Valid())
+	check("By", ByProgram.Valid(), By("engine").Valid())
 }
 
 // TestWhatFillsAnAddressStaysInItsPlace holds that a value chosen outside the

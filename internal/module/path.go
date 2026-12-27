@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 )
@@ -18,6 +19,21 @@ type Doc struct {
 	// not there. Nil where the message has none.
 	Header func(name string) (string, bool)
 	Query  func(name string) (string, bool)
+}
+
+// Decode is text as a message's JSON, and nil where it is none. A number keeps its
+// digits.
+func Decode(text string) any {
+	dec := json.NewDecoder(strings.NewReader(text))
+	dec.UseNumber()
+	var v any
+	if dec.Decode(&v) != nil {
+		return nil
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil // more than one document
+	}
+	return v
 }
 
 // Path is where a value stands in a message: `issue.assignees[].login`.
@@ -144,8 +160,9 @@ func scalarText(v any) (string, bool) {
 // maxSteps bounds a path. The deepest one today's integrations read is seven.
 const maxSteps = 16
 
-// parsePath takes a path apart.
-func parsePath(s string) (Path, error) {
+// ParsePath takes a path apart. Its error says what is wrong with s after the words
+// "it is no path: it".
+func ParsePath(s string) (Path, error) {
 	p := Path{text: s}
 	rest := s
 	for _, r := range []root{inHeader, inQuery} {

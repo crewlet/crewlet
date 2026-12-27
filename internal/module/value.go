@@ -87,7 +87,7 @@ func (a at) pathInto() Path {
 	if !ok {
 		return Path{}
 	}
-	p, err := parsePath(s)
+	p, err := ParsePath(s)
 	if err != nil {
 		a.fail("is no path into the message: it %s", err)
 		return Path{}
@@ -128,7 +128,7 @@ func (a at) way() (way, bool) {
 	}
 	w := way{text: t}
 	for _, place := range t.Places() {
-		p, err := parsePath(place)
+		p, err := ParsePath(place)
 		if err != nil {
 			a.fail("has {%s}, which is no path into the message: it %s", place, err)
 			return way{}, false

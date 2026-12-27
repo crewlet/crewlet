@@ -51,6 +51,20 @@ type Setting struct {
 	Options []Option
 }
 
+// Further are the names of a choice's further values ([Option.With]), of any of its
+// options.
+func (s Setting) Further() []string {
+	var out []string
+	for _, o := range s.Options {
+		for _, w := range o.With {
+			if !slices.Contains(out, w.Name) {
+				out = append(out, w.Name)
+			}
+		}
+	}
+	return out
+}
+
 // SettingKind is what sort of value a setting holds.
 type SettingKind string
 
@@ -135,6 +149,9 @@ type Keep struct {
 
 	// Issued is the request that fetches it, nil where none does.
 	Issued *Issued
+
+	// By is [ByProgram] where a request of the program's brings it.
+	By By
 }
 
 // Make is a form of secret the engine makes.
@@ -184,6 +201,10 @@ type Issued struct {
 // Check is a request made with the credentials as they are, and what its
 // answer tells beyond that they work.
 type Check struct {
+	// By is [ByProgram] where the program looks, with requests of its own. The
+	// file then says nothing else of it.
+	By By
+
 	Request Request
 
 	// Expires is where the answer says when the credential ends, read by
@@ -199,6 +220,9 @@ type Check struct {
 	// Keeps are the kept values the answer fills.
 	Keeps []Kept
 }
+
+// Asks reports whether the check is the program's to make.
+func (c *Check) Asks() bool { return c != nil && c.By == ByProgram }
 
 // Account is one account at the vendor.
 type Account struct {
@@ -362,8 +386,15 @@ func (a at) keep(name string, half half) Keep {
 		"secret": func(v at) { k.Secret = v.flag() },
 		"make":   func(v at) { k.Make = oneOf(v, Makes) },
 		"issued": func(v at) { k.Issued = v.issued(half) },
+		"by": func(v at) {
+			if k.By = oneOf(v, Bys); k.By == ByProgram {
+				a.r.brought = append(a.r.brought, brought{at: v, half: half})
+			}
+		},
 	})
 	switch {
+	case k.By != "" && (k.Make != "" || k.Issued != nil):
+		a.fail("is brought by the program, so nothing makes it and nothing issues it")
 	case k.Make != "" && k.Issued != nil:
 		a.fail("is made by the engine or issued by the vendor, not both")
 	case (k.Make != "" || k.Issued != nil) && !k.Secret:
@@ -398,8 +429,17 @@ func (a at) check(half half) Check {
 	known["expires"] = func(v at) { c.Expires = v.pathInto() }
 	if half == agentHalf {
 		known["account"] = func(v at) { c.Account = v.account() }
+	} else {
+		known["by"] = func(v at) { c.By = oneOf(v, Bys) }
 	}
 	a.object(known)
+	if c.By == ByProgram {
+		if c.Request.written() || c.Keeps != nil || !c.Expires.IsZero() {
+			a.fail("is the program's, which makes its own requests and says what came of them: leave out all but by")
+		}
+		a.asks(companyHalf)
+		return c
+	}
 	a.request(&c.Request, half)
 	if c.Request.Writes {
 		a.fail("is made again and again, so it must only read: write writes: false if it does")
