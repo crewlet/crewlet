@@ -1,0 +1,88 @@
+package walled
+
+import (
+	"context"
+	"errors"
+	"net"
+	"time"
+)
+
+// Command is a process to start behind the walls ([Start]).
+type Command struct {
+	// Name is the command of this binary that calls [Run].
+	Name string
+
+	// Memory is how many bytes of addresses the process may map for its work, beside
+	// those it takes to get there ([Hold]). Go's heap comes in pieces of 64 MiB, and a
+	// thread's stack takes 8.
+	Memory int64
+
+	// CPU is how long it may compute, on all its processors together, and zero as long
+	// as it lives. It is what ends one that computes on once the engine is gone.
+	CPU time.Duration
+}
+
+// A Job is what a process does behind its walls with one channel, and with the connection
+// that was handed over beside it, or nil. The process has one of it for each channel, all
+// at once. Its return ends the channel and closes the connection.
+//
+// ctx is over once the process is to end: its engine told it to ([Process.Stop]), or is
+// gone. A PANIC ENDS THE PROCESS with every job in it.
+//
+// A job opens nothing, and that goes for what Go looks up by itself: a name, a time zone,
+// the certificate authorities a machine trusts. Its engine sends it what it needs of those.
+// Nor does it hear that its engine closed the channel until it uses that again, so it gives
+// what it does on conn a deadline.
+type Job func(ctx context.Context, ch *Channel, conn *net.TCPConn)
+
+// ErrStopped is a process that ended because its engine told it to.
+var ErrStopped = errors.New("this process was told to end")
+
+// Reason is what ended a process nobody had told to end.
+type Reason string
+
+const (
+	// Crashed is a fault of its own, a panic most of all.
+	Crashed Reason = "crashed"
+	// OutOfRoom is one that asked for more than [Command.Memory].
+	OutOfRoom Reason = "out-of-room"
+	// OutOfTime is one that computed for longer than [Command.CPU].
+	OutOfTime Reason = "out-of-time"
+	// BrokeRules is one its engine ended for what it said.
+	BrokeRules Reason = "broke-rules"
+	// Killed is one that somebody else ended, as the kernel does where a machine has no
+	// memory left.
+	Killed Reason = "killed"
+)
+
+// Valid is whether r is one of the reasons there are.
+func (r Reason) Valid() bool {
+	switch r {
+	case Crashed, OutOfRoom, OutOfTime, BrokeRules, Killed:
+		return true
+	}
+	return false
+}
+
+// EndError is how a process ended that nobody had told to. NOTHING OF WHAT IT SAID IS IN
+// IT, since that can be out of somebody's email.
+type EndError struct {
+	Reason Reason
+	// Why is the kind of its fault, or the rule it broke.
+	Why string
+}
+
+func (e *EndError) Error() string {
+	switch e.Reason {
+	case OutOfRoom:
+		return "the process took more memory than it may have"
+	case OutOfTime:
+		return "the process computed for longer than it may"
+	case BrokeRules:
+		return "the process was ended: " + e.Why
+	case Killed:
+		return "the process was killed, by the kernel for want of memory or by somebody on this machine"
+	case Crashed:
+	}
+	return "the process crashed: " + e.Why
+}

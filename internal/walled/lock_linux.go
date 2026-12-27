@@ -50,6 +50,9 @@ func StartAgain(keep Keep, argv func(wall string) []string) error {
 	if err != nil {
 		return err
 	}
+	if wall == "" && keep.Must {
+		return ErrNoLock
+	}
 	err = unix.Exec(sandbox.SelfExe(), append([]string{os.Args[0]}, argv(wall)...), os.Environ())
 	return fmt.Errorf("starting itself again: %w", err)
 }
@@ -70,15 +73,24 @@ func keepDescriptors() error {
 	return nil
 }
 
+// landlockVersion is how much this kernel's Landlock knows, or why there is none:
+// Linux is older than 5.13, does not have it compiled in or switched on, or something
+// keeps it from this process.
+func landlockVersion() (int, error) {
+	version, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
+	if errno != 0 {
+		return 0, errno
+	}
+	return int(version), nil
+}
+
 // landlock leaves this thread, and what it starts, no file but this binary with what
 // it is linked to and dir, no TCP, and no signal to a process outside. It returns what
 // it is called where a person reads it, or nothing on a kernel that has none.
 func landlock(dir string, writes bool) (string, error) {
-	version, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
-	if errno != 0 {
-		// Older than Linux 5.13, not compiled in, not switched on, or kept
-		// from a container. The filter still stands ([GiveUp]).
-		return "", nil
+	version, err := landlockVersion()
+	if err != nil {
+		return "", nil //nolint:nilerr // the filter still stands ([GiveUp]), and the caller says whether it is enough
 	}
 	// Each version of it knows more, and refuses a ruleset that names what it does
 	// not know.
@@ -128,13 +140,15 @@ func landlock(dir string, writes bool) (string, error) {
 			unix.LANDLOCK_ACCESS_FS_MAKE_REG | unix.LANDLOCK_ACCESS_FS_MAKE_DIR |
 			rules.Handled_access_fs&unix.LANDLOCK_ACCESS_FS_TRUNCATE
 	}
-	if err := leave(int(set), dir, folder); err != nil {
-		return "", err
+	if dir != "" {
+		if err := leave(int(set), dir, folder); err != nil {
+			return "", err
+		}
 	}
 	if _, _, errno = unix.Syscall(unix.SYS_LANDLOCK_RESTRICT_SELF, set, 0, 0); errno != 0 {
 		return "", fmt.Errorf("holding itself to a Landlock ruleset: %w", errno)
 	}
-	return "landlock-" + strconv.Itoa(int(version)), nil
+	return "landlock-" + strconv.Itoa(version), nil
 }
 
 // leave has a ruleset allow access to path, and to what is under it.
@@ -271,14 +285,17 @@ func bpfEnd(how uint32) unix.SockFilter {
 	return unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: how}
 }
 
-// ownNumbers begins a filter: it ends a process that makes a call by another number
-// than this architecture's own for it, which no filter here would know, and loads the
-// number.
-var ownNumbers = []unix.SockFilter{bpfLoad(callArchitecture),
+// ownArchitecture begins a filter: it ends a process that makes a call under another
+// architecture's name, whose numbers no filter here would know, and loads the number.
+var ownArchitecture = []unix.SockFilter{bpfLoad(callArchitecture),
 	{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: auditArch, Jt: 1}, bpfEnd(unix.SECCOMP_RET_KILL_PROCESS),
-	bpfLoad(callNumber), bpfAny(otherNumbers, 1), bpfEnd(unix.SECCOMP_RET_KILL_PROCESS)}
+	bpfLoad(callNumber)}
 
-// each answers one way for each of the calls.
+// ownNumbers ends one as well that makes a call by the second number it has here.
+var ownNumbers = slices.Concat(ownArchitecture,
+	[]unix.SockFilter{bpfAny(otherNumbers, 1), bpfEnd(unix.SECCOMP_RET_KILL_PROCESS)})
+
+// each answers one way for each of the calls, or whatever else is loaded.
 func each(how uint32, calls ...uintptr) (prog []unix.SockFilter) {
 	for _, nr := range calls {
 		prog = append(prog, bpfWhen(uint32(nr), 1), bpfEnd(how)) //nolint:gosec // a call's number
@@ -286,15 +303,41 @@ func each(how uint32, calls ...uintptr) (prog []unix.SockFilter) {
 	return prog
 }
 
+// only allows a call where its argument n is one of the values, and else refuses it.
+func only(nr uint32, n uint32, values ...uintptr) []unix.SockFilter {
+	return slices.Concat([]unix.SockFilter{bpfWhen(nr, uint8(2*len(values)+2)), bpfLoad(argument(n))}, //nolint:gosec // a few
+		each(allow, values...), []unix.SockFilter{bpfEnd(refuse)})
+}
+
 // computing is the filter [GiveUp] sets for process pid.
 func computing(pid uint32) []unix.SockFilter {
-	prog := slices.Concat(ownNumbers, each(allow, allowed...))
+	return slices.Concat(ownNumbers, computes(pid), []unix.SockFilter{bpfEnd(refuse)})
+}
+
+// computes allows what a Go program does to run on what it already has.
+func computes(pid uint32) []unix.SockFilter {
+	prog := each(allow, allowed...)
 	for _, nr := range []uint32{unix.SYS_MMAP, unix.SYS_MPROTECT} {
 		prog = append(prog, bpfWhen(nr, 4), bpfLoad(argument(2)), bpfAny(unix.PROT_EXEC, 1), bpfEnd(refuse), bpfEnd(allow))
 	}
 	return append(prog,
 		bpfWhen(unix.SYS_CLONE, 4), bpfLoad(argument(0)), bpfAny(unix.CLONE_THREAD, 1), bpfEnd(allow), bpfEnd(refuse),
 		bpfWhen(unix.SYS_TGKILL, 4), bpfLoad(argument(0)), bpfWhen(pid, 1), bpfEnd(allow), bpfEnd(refuse),
-		bpfWhen(unix.SYS_CLONE3, 1), bpfEnd(unknown),
-		bpfEnd(refuse))
+		bpfWhen(unix.SYS_CLONE3, 1), bpfEnd(unknown))
+}
+
+// talking is the filter of a process that computes and talks on the sockets it is handed
+// ([Run]): it takes in two sockets at a time with recvmsg, and makes a connection of the
+// second as [net.FileConn] does. The package doc says what is left out and why.
+//
+// A call by the second number it has on amd64 is refused as any other, and does not end
+// the process as in [computing], so that it is among what is tried at each start.
+func talking(pid uint32) []unix.SockFilter {
+	return slices.Concat(ownArchitecture, computes(pid),
+		only(unix.SYS_RECVMSG, 2, unix.MSG_CMSG_CLOEXEC),
+		only(unix.SYS_FCNTL, 1, unix.F_GETFL, unix.F_DUPFD_CLOEXEC),
+		[]unix.SockFilter{bpfWhen(unix.SYS_GETSOCKOPT, 6), bpfLoad(argument(1)), bpfWhen(unix.SOL_SOCKET, 3),
+			bpfLoad(argument(2)), bpfWhen(unix.SO_TYPE, 1), bpfEnd(allow), bpfEnd(refuse)},
+		each(allow, unix.SYS_GETSOCKNAME, unix.SYS_GETPEERNAME, unix.SYS_SHUTDOWN),
+		[]unix.SockFilter{bpfEnd(refuse)})
 }

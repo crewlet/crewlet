@@ -1,15 +1,30 @@
 package walled
 
 import (
+	"errors"
 	"strings"
 	"syscall"
 )
 
+var (
+	// ErrNoLock is a machine that has no lock for a process that cannot do without: it is
+	// no Linux, or its kernel has no Landlock. The error says which, and what to do.
+	ErrNoLock = errors.New("this machine has no lock for such a process")
+
+	// ErrNotHeld is a lock that does not hold: a process behind it was let do what it
+	// must not. The error says what.
+	ErrNotHeld = errors.New("the lock on this process does not hold")
+)
+
 // Keep is what a process has left once it has started itself again ([StartAgain]).
 type Keep struct {
-	// Dir is the folder it still reads, and Writes whether it writes there too.
+	// Dir is the folder it still reads, or none, and Writes whether it writes there too.
 	Dir    string
 	Writes bool
+
+	// Must is whether there is no such process where the kernel has no Landlock. It
+	// otherwise goes on behind the filters alone.
+	Must bool
 
 	// Room is how many bytes of addresses it may map beside those it has, and Good
 	// whether that holds for good or until it is held again ([Hold]).
