@@ -50,6 +50,9 @@ const (
 	// maxIDs is what the IDs of one line may come to in JSON: a hundred bytes for each of
 	// 50, and three times that to spare.
 	maxIDs = 20 << 10
+	// maxPeople is what the names and addresses of To and Cc may come to in JSON: for 100 of
+	// them the longest name there is and an address of 400 bytes.
+	maxPeople = 64 << 10
 	// maxTextJSON is what the copy may come to in JSON, where <, > and & take six bytes
 	// each. Text takes about what it is long, and one that is mostly such signs ends sooner.
 	maxTextJSON = 240_000
@@ -87,8 +90,8 @@ type Header struct {
 	// or none that can be read.
 	Date    time.Time `json:"date,omitzero"`
 	Subject string    `json:"subject,omitempty" untrusted:"name"`
-	// To and Cc are who the writer says it was sent to. A line that can't be read has
-	// nobody in it, and is counted as a [SignBrokenLine].
+	// To and Cc are who the writer says it was sent to, as many as there is room for. A
+	// line that can't be read has nobody in it, and is counted as a [SignBrokenLine].
 	To []Recipient `json:"to,omitempty"`
 	Cc []Recipient `json:"cc,omitempty"`
 	// The lines that programs write when no person sent the message, as they stand.
@@ -322,13 +325,17 @@ func (h Header) validate() error {
 	if len(h.To)+len(h.Cc) > MaxRecipients {
 		return fmt.Errorf("%w: more than %d recipients", errMessage, MaxRecipients)
 	}
+	weight := 0
 	for _, r := range slices.Concat(h.To, h.Cc) {
-		if !short(r.Name, maxName) || r.Address.IsZero() {
+		if weight += r.weight(); !short(r.Name, maxName) || r.Address.IsZero() || weight > maxPeople {
 			return fmt.Errorf("%w: a recipient", errMessage)
 		}
 	}
 	return nil
 }
+
+// weight is what a recipient comes to in JSON.
+func (r Recipient) weight() int { return kept.Len(r.Name) + kept.Len(r.Address.String()) }
 
 // short is whether text is one that [reader.name] gives.
 func short(text string, letters int) bool {

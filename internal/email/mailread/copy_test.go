@@ -211,12 +211,13 @@ func TestWhatPassesIsShortEnough(t *testing.T) {
 	id := strings.Repeat("&", 995)
 	domain := strings.Repeat(strings.Repeat("d", 60)+".", 2) + strings.Repeat("d", 59) + ".example"
 	person := mailread.Recipient{Name: name, Address: address(t, strings.Repeat("&", 64)+"@"+domain)}
+	const people = 64 << 10 / (40*6 + 64*6 + 1 + 189) // as many of these as there is room for
 	m := mailread.Message{
 		Text: "\u27e6text\u27e7\n" + strings.Repeat("&", 39_900) + strings.Repeat("a", 100),
 		Header: mailread.Header{
 			MessageID: id, InReplyTo: []string{id, id, id, strings.Repeat("&", 420)}, References: []string{id, id, id, strings.Repeat("&", 420)},
 			Date: time.Date(2026, 12, 7, 8, 0, 0, 0, time.UTC), Subject: line, AutoSubmitted: line, Precedence: line, ListID: line,
-			ListUnsubscribe: line, To: slices.Repeat([]mailread.Recipient{person}, mailread.MaxRecipients),
+			ListUnsubscribe: line, To: slices.Repeat([]mailread.Recipient{person}, people),
 		},
 		Files: slices.Repeat([]mailread.File{{
 			Name: name, Stated: name, Shown: name, Holds: name, Size: mailread.MaxMessage, Kind: mailread.KindLockedDocument, Closed: true,
