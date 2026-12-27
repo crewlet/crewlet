@@ -674,12 +674,12 @@ func TestWhatAMarkSaysPutsTheSettingBack(t *testing.T) {
 
 // THE MARK SAYS WHERE ITS SETTING STOOD, by what the file calls it: the comment may end up beside another entry
 // once Hermes saves the file, and a number would be another's once an entry before it is gone. An entry of a list is
-// called by its own name, else by its model, with its provider where another has that, and counted from 1 where none
-// tells it apart. So a mark that says the same of another entry's setting is no mark of this one's.
+// called by its own name, else by its model and provider, and counted from 1 where neither tells it apart. So a mark
+// that says the same of another entry's setting is no mark of this one's.
 //
-// Mutations, each red: say no place; say an entry's number though it has a name or a model; say what two entries
-// have; count from 0; look for the name once settings are gone; write a name that is no plain word as it is; say one
-// that is no text by its kind.
+// Mutations, each red: say no place; say an entry's number though it has a name or a model; say a model without its
+// provider; say what two entries have; count from 0; look for the name once settings are gone; write a name that is
+// no plain word as it is; say one that is no text by its kind.
 func TestAMarkSaysWhereItsSettingStood(t *testing.T) {
 	t.Parallel()
 	const file = `
@@ -734,7 +734,7 @@ auxiliary: {vision: {fallback_chain: [{model: m, x: 1}]}}
 		"custom_providers[entry 4].base_url":                    {"custom_providers", 3, "base_url"},
 		"custom_providers[entry 5].base_url":                    {"custom_providers", 4, "base_url"},
 		`custom_providers[model "only"].base_url`:               {"custom_providers", 5, "base_url"},
-		`fallback_providers[model "b:1"].key_env`:               {"fallback_providers", 1, "key_env"},
+		`fallback_providers[model "b:1" of "groq"].key_env`:     {"fallback_providers", 1, "key_env"},
 		`fallback_providers[model "c" of "groq"].key_env`:       {"fallback_providers", 2, "key_env"},
 		`fallback_providers[model "c" of "openrouter"].key_env`: {"fallback_providers", 3, "key_env"},
 		"fallback_providers[entry 5].key_env":                   {"fallback_providers", 4, "key_env"},
@@ -766,7 +766,7 @@ auxiliary: {vision: {fallback_chain: [{model: m, x: 1}]}}
 		"listed, with no name": {"custom_providers:\n  - name: one\n" + word + "  - model: m\n" + url + "    " + launchs,
 			"custom_providers:\n  - name: one\n" + word + "  - model: m\n" + mine(`custom_providers[model "m"]`)},
 		"a fallback, by its model": {"fallback_providers:\n  - provider: groq\n    model: a\n  - provider: anthropic\n    model: b\n    base_url: https://own.example.com\n",
-			"fallback_providers:\n  - provider: groq\n    model: a\n  - provider: anthropic\n    model: b\n    " + markOf("fallback_providers[model \"b\"].base_url: "+whyAddress) + "base_url: https://own.example.com\n"},
+			"fallback_providers:\n  - provider: groq\n    model: a\n  - provider: anthropic\n    model: b\n    " + markOf("fallback_providers[model \"b\" of \"anthropic\"].base_url: "+whyAddress) + "base_url: https://own.example.com\n"},
 		"listed, two of one name": {"custom_providers:\n  - name: mine\n" + word + "  - name: Mine\n" + url + "    " + launchs,
 			"custom_providers:\n  - name: mine\n" + word + "  - name: Mine\n" + mine("custom_providers[entry 2]")},
 	} {

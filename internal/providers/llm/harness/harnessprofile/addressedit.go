@@ -208,8 +208,9 @@ func (p *filePlaces) of(path []any) string {
 	return b.String()
 }
 
-// called is what each entry of list is called: by its own name, else by its model, else by that and its provider,
-// whichever no other entry has, and by its number as a person counts, from 1, where none tells it apart.
+// called is what each entry of list is called: by its own name, else by its model and provider, whichever no
+// other entry has, and by its number as a person counts, from 1, where neither tells it apart. NEVER BY A MODEL
+// WITHOUT THE PROVIDER BESIDE IT: that model may be another provider's entry later, which the place would lead to.
 func (p *filePlaces) called(list *yaml.Node) []string {
 	type way struct{ as, says string }
 	ways, having := make([][]way, len(list.Content)), map[string]int{}
@@ -225,11 +226,10 @@ func (p *filePlaces) called(list *yaml.Node) []string {
 		}
 		if model := text("model"); model != "" {
 			model = "model " + strconv.Quote(model)
-			ways[i] = append(ways[i], way{model, model})
 			if provider := text("provider"); provider != "" {
 				model += " of " + strconv.Quote(provider)
-				ways[i] = append(ways[i], way{model, model})
 			}
+			ways[i] = append(ways[i], way{model, model})
 		}
 		for _, one := range ways[i] {
 			having[one.as]++
