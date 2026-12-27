@@ -269,7 +269,7 @@ func FuzzAProofThroughTheEngine(f *testing.F) {
 		e := mailproof.Envelope{Client: at, Helo: helo}
 		e.From, _ = mailtext.ParseAddress(from)
 		c := crowded{record, at}
-		want, err := mailproof.Check(t.Context(), c, e, []byte(letter))
+		want, err := mailproof.Check(t.Context(), names{c}, e, []byte(letter))
 		if err != nil {
 			t.Fatal(err)
 		}

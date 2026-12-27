@@ -22,7 +22,8 @@ var log = logging.Get("email.mailserver")
 
 // Options is what a [Server] is made of.
 type Options struct {
-	// Names answers the DNS questions of a proof. Nil is [Names].
+	// Names answers the DNS questions of a proof, held to what [Names] says of names and of
+	// errors. Nil is [Names] itself.
 	Names mailproof.Resolver
 	// Metrics counts the processes and the questions. Nil counts nothing.
 	Metrics *metrics.Recorder
@@ -81,10 +82,11 @@ type Server struct {
 
 // New is a server that has started nothing yet.
 func New(o Options) *Server {
-	if o.Names == nil {
-		o.Names = Names()
+	asked := Names()
+	if o.Names != nil {
+		asked = names{o.Names}
 	}
-	return &Server{names: o.Names, metrics: o.Metrics, command: WorkerCommand, limits: limits,
+	return &Server{names: asked, metrics: o.Metrics, command: WorkerCommand, limits: limits,
 		places: make(chan struct{}, atOnce), calls: map[int]context.CancelCauseFunc{}}
 }
 

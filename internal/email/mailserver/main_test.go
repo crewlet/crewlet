@@ -75,7 +75,12 @@ type zone struct {
 
 func dns(records map[string][]string) *zone { return &zone{records: records} }
 
-var errSilent = &net.DNSError{Err: "i/o timeout", IsTimeout: true}
+// What a resolver says that is not this package's: that there is no such record, and that
+// nobody answered.
+var (
+	errNowhere = &net.DNSError{Err: "no such host", IsNotFound: true}
+	errSilent  = &net.DNSError{Err: "i/o timeout", IsTimeout: true}
+)
 
 func (z *zone) ask(question string) ([]string, error) {
 	z.mu.Lock()
@@ -84,7 +89,7 @@ func (z *zone) ask(question string) ([]string, error) {
 	records, is := z.records[question]
 	switch {
 	case !is:
-		return nil, errNone
+		return nil, errNowhere
 	case len(records) == 0:
 		return nil, errSilent
 	}

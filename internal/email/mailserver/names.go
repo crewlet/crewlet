@@ -3,10 +3,14 @@ package mailserver
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/netip"
 	"slices"
 	"strings"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 )
@@ -20,22 +24,90 @@ import (
 //   - Every name is asked for with a dot at its end, so that no search domain of this
 //     machine's is tried, whose catch-all entry would answer for the whole internet.
 //   - Only names on the internet are asked for ([inside]). Any other is not found.
+//   - A DNS server that says nothing is given up after two seconds, and the next one asked.
 //
 // The hosts file of this machine comes before the DNS for an address, and for the names of
 // one. No error holds the name that was asked for, since a stranger may have chosen it.
-func Names() mailproof.Resolver { return names{resolver(new(net.Dialer).DialContext)} }
+func Names() mailproof.Resolver {
+	return names{resolver((&net.Dialer{Timeout: aServer}).DialContext)}
+}
+
+// aServer is the time that one DNS server has to say something: less than half of what a
+// question has ([anAnswer]), so that the second one in /etc/resolv.conf has as much, or the
+// only one is asked again where a packet was lost. Go would give the first one five seconds,
+// and then nobody waits for the second.
+const aServer = 2 * time.Second
 
 // resolver is Go's own, which reaches its DNS servers by dial.
 func resolver(dial func(ctx context.Context, network, address string) (net.Conn, error)) *net.Resolver {
-	return &net.Resolver{PreferGo: true, StrictErrors: true, Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+	return &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
 		c, err := dial(ctx, network, address)
-		if err == nil {
-			// It would wait for a silent server to the end of its time, though nobody
-			// waits for the answer any more.
-			context.AfterFunc(ctx, func() { _ = c.Close() })
+		if err != nil {
+			return nil, err
 		}
-		return c, err
+		// It would wait for a silent server to the end of its time, though nobody waits for
+		// the answer any more.
+		context.AfterFunc(ctx, func() { _ = c.Close() })
+		if udp, is := c.(*net.UDPConn); is {
+			return overUDP{udp}, nil // Go speaks another way with one that it sees is UDP
+		}
+		return overTCP{c}, nil
 	}}
+}
+
+// A connection to a DNS server holds it to [aServer], and its replies to [referral].
+type (
+	overUDP struct{ *net.UDPConn }
+	overTCP struct{ net.Conn }
+)
+
+func (c overUDP) SetDeadline(by time.Time) error { return c.UDPConn.SetDeadline(soon(by)) }
+func (c overTCP) SetDeadline(by time.Time) error { return c.Conn.SetDeadline(soon(by)) }
+
+// soon is by, but no later than a server has.
+func soon(by time.Time) time.Time {
+	if most := time.Now().Add(aServer); most.Before(by) {
+		return most
+	}
+	return by
+}
+
+func (c overUDP) Read(p []byte) (int, error) {
+	n, err := c.UDPConn.Read(p) // a whole reply
+	referral(p[:n])
+	return n, err
+}
+
+// Read fills p, which is as long as a reply, once Go has read how long that is.
+func (c overTCP) Read(p []byte) (int, error) {
+	n, err := io.ReadFull(c.Conn, p)
+	referral(p[:n])
+	return n, err
+}
+
+// referral makes a failure of a reply that only names others to ask, after which Go asks the
+// next server. It has such a one for "there is none" where the reply has an additional record,
+// as each has that answers a question with EDNS, which Go's are. A server that does say that
+// there is none adds the SOA record of the zone (RFC 2308 section 2.2).
+func referral(reply []byte) {
+	var p dnsmessage.Parser
+	head, err := p.Start(reply)
+	if err != nil || head.Authoritative || head.RecursionAvailable || head.RCode != dnsmessage.RCodeSuccess || p.SkipAllQuestions() != nil {
+		return
+	}
+	if _, err = p.AnswerHeader(); !errors.Is(err, dnsmessage.ErrSectionDone) || p.SkipAllAnswers() != nil {
+		return
+	}
+	for {
+		about, end := p.AuthorityHeader()
+		if errors.Is(end, dnsmessage.ErrSectionDone) {
+			reply[3] |= byte(dnsmessage.RCodeServerFailure) // its lowest bits are the code (RFC 1035 section 4.1.1)
+			return
+		}
+		if end != nil || about.Type == dnsmessage.TypeSOA || p.SkipAuthority() != nil {
+			return
+		}
+	}
 }
 
 // names is [Names] over whoever does the asking.

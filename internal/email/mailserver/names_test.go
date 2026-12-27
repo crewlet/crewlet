@@ -29,7 +29,7 @@ func (n *noted) note(what, name string) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.asked = append(n.asked, what+" "+name)
-	return errNone
+	return errNowhere
 }
 
 func (n *noted) LookupTXT(_ context.Context, name string) ([]string, error) {
@@ -93,9 +93,26 @@ func TestEveryNameEndsWithADot(t *testing.T) {
 	// And a server asks through these names where nobody says otherwise, which are Go's own.
 	for _, r := range []mailproof.Resolver{Names(), New(Options{}).names} {
 		of, is := r.(names)
-		if dns, own := of.dns.(*net.Resolver); !is || !own || !dns.PreferGo || !dns.StrictErrors {
+		if dns, own := of.dns.(*net.Resolver); !is || !own || !dns.PreferGo {
 			t.Errorf("the names are %T over %+v", r, of.dns)
 		}
+	}
+}
+
+// WHOEVER ANSWERS FOR A SERVER IS HELD TO THE SAME: that there is no such record can be said in
+// other words than this package's, and taken for a silence it would put off every email that
+// nothing proves, for ever.
+func TestAServerHoldsItsResolverToTheNames(t *testing.T) {
+	n := &noted{}
+	s := New(Options{Names: n})
+	for kind, name := range map[kind]string{kindTXT: "example.com.", kindMX: "example.com.", kindIP4: "example.com.", kindIP6: "example.com.", kindPTR: client} {
+		if a, err := s.questions(netip.MustParseAddr(client)).answer(t.Context(), asks1(kind, name)); err != nil || a.Silent {
+			t.Errorf("%s: that there is none is taken for %+v, %v", kind, a, err)
+		}
+	}
+	n.asked = nil
+	if a, err := s.questions(netip.MustParseAddr(client)).answer(t.Context(), asks1(kindTXT, "db.internal.")); err != nil || a.Silent || len(n.asked) > 0 {
+		t.Errorf("a name inside a network is answered with %+v, %v, after %q", a, err, n.asked)
 	}
 }
 
@@ -134,8 +151,16 @@ type server func(q dnsmessage.Question) (code dnsmessage.RCode, has records, spe
 
 // asked is who [Names] asks, over that server. It is asked over pipes, so that a silence costs
 // a case no time.
-func (s server) asked() names {
+func (s server) asked() names { return oneAfterTheOther(s) }
+
+// oneAfterTheOther is that over several servers, of which Go asks each after the one before it
+// said nothing, and the last one from then on.
+func oneAfterTheOther(all ...server) names {
 	return names{resolver(func(context.Context, string, string) (net.Conn, error) {
+		s := all[0]
+		if len(all) > 1 {
+			all = all[1:]
+		}
 		near, far := net.Pipe()
 		go func() {
 			defer func() { _ = far.Close() }()
@@ -160,6 +185,8 @@ func (s server) asked() names {
 	})}
 }
 
+// reply is what it says to a question, with an OPT record, as each server of today has one for
+// whoever sends one, which Go does.
 func (s server) reply(text []byte) []byte {
 	var p dnsmessage.Parser
 	head, err := p.Start(text)
@@ -174,12 +201,25 @@ func (s server) reply(text []byte) []byte {
 	if !speaks {
 		return nil
 	}
-	m := dnsmessage.Message{Header: dnsmessage.Header{ID: head.ID, Response: true, RecursionAvailable: true, RCode: code}, Questions: []dnsmessage.Question{q}}
+	var opt dnsmessage.ResourceHeader
+	if err = opt.SetEDNS0(1232, dnsmessage.RCodeSuccess, false); err != nil {
+		panic(err)
+	}
+	m := dnsmessage.Message{Header: dnsmessage.Header{ID: head.ID, Response: true, RecursionAvailable: true, RCode: code}, Questions: []dnsmessage.Question{q},
+		Additionals: []dnsmessage.Resource{{Header: opt, Body: &dnsmessage.OPTResource{}}}}
+	zone := dnsmessage.MustNewName("example.com.")
+	says := func(kind dnsmessage.Type, body dnsmessage.ResourceBody) {
+		m.RecursionAvailable, m.RCode = false, dnsmessage.RCodeSuccess
+		m.Authorities = append(m.Authorities, dnsmessage.Resource{Header: dnsmessage.ResourceHeader{Name: zone, Type: kind, Class: q.Class}, Body: body})
+	}
 	switch code {
 	case nonsense:
 		return []byte("I am no DNS server")
 	case elsewhere:
-		m.RecursionAvailable, m.RCode = false, dnsmessage.RCodeSuccess
+		says(dnsmessage.TypeNS, &dnsmessage.NSResource{NS: zone})
+	case hasNone:
+		says(dnsmessage.TypeNS, &dnsmessage.NSResource{NS: zone})
+		says(dnsmessage.TypeSOA, &dnsmessage.SOAResource{NS: zone, MBox: zone})
 	}
 	for _, body := range has[q.Type] {
 		m.Answers = append(m.Answers, dnsmessage.Resource{Header: dnsmessage.ResourceHeader{Name: q.Name, Type: q.Type, Class: q.Class}, Body: body})
@@ -227,9 +267,9 @@ var faults = map[string]struct {
 	"it sends us elsewhere": {elsewhere, true},
 }
 
-// Two answers that have no code of their own: one that is none, and one of a server that does
-// not ask others and does not know.
-const nonsense, elsewhere = dnsmessage.RCode(1000), dnsmessage.RCode(1001)
+// Three answers that have no code of their own: one that is none, one of a server that asks no
+// others and names them, and one of such a server that says itself that there is no record.
+const nonsense, elsewhere, hasNone = dnsmessage.RCode(1000), dnsmessage.RCode(1001), dnsmessage.RCode(1002)
 
 // Every error of the names is one of two, and nothing is wrapped around it: the libraries that
 // ask through them look at the error's own type, and take any other for a no.
@@ -258,6 +298,7 @@ func TestNoFaultOfDNSBecomesANo(t *testing.T) {
 				return dnsmessage.RCodeNameError, nil, true
 			}, 0, isNone},
 			"no such record": {func(dnsmessage.Question) (dnsmessage.RCode, records, bool) { return 0, nil, true }, 0, isNone},
+			"no such record, says one that asks no others": {func(dnsmessage.Question) (dnsmessage.RCode, records, bool) { return hasNone, nil, true }, 0, isNone},
 		} {
 			synctest.Test(t, func(t *testing.T) {
 				if many, err := ask(t.Context(), c.server.asked()); many != c.many || !c.right(err) {
@@ -273,6 +314,59 @@ func TestNoFaultOfDNSBecomesANo(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// UDP is how each server is asked first, and Go speaks another way over it than over all else.
+func TestTheSameOverUDP(t *testing.T) {
+	for name, c := range map[string]struct {
+		server server
+		many   int
+		right  func(error) bool
+	}{
+		"records":               {answers, 1, func(err error) bool { return err == nil }},
+		"it sends us elsewhere": {func(dnsmessage.Question) (dnsmessage.RCode, records, bool) { return elsewhere, nil, true }, 0, isSilent},
+	} {
+		l, err := net.ListenPacket("udp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = l.Close() }()
+		go func() {
+			text := make([]byte, 1232)
+			for {
+				n, from, err := l.ReadFrom(text)
+				if err != nil {
+					return
+				}
+				_, _ = l.WriteTo(c.server.reply(text[:n]), from)
+			}
+		}()
+		over := names{resolver(func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return new(net.Dialer).DialContext(ctx, "udp", l.LocalAddr().String())
+		})}
+		for kind, ask := range ways {
+			if many, err := ask(t.Context(), over); many != c.many || !c.right(err) {
+				t.Errorf("%v, %s: %d records and %v", kind, name, many, err)
+			}
+		}
+	}
+}
+
+// A DNS SERVER THAT IS GONE FAILS NOTHING, IT SAYS NOTHING. So the next one is asked while
+// somebody still waits, or all email would be put off until the first is back.
+func TestASilentServerLeavesTimeForTheNext(t *testing.T) {
+	askOnce(t)
+	silent := server(func(dnsmessage.Question) (dnsmessage.RCode, records, bool) { return 0, nil, false })
+	for kind, name := range map[kind]string{kindTXT: "example.com.", kindMX: "example.com.", kindIP4: "example.com.", kindIP6: "example.com.", kindPTR: client} {
+		synctest.Test(t, func(t *testing.T) {
+			began := time.Now()
+			q := New(Options{Names: oneAfterTheOther(silent, answers)}).questions(netip.MustParseAddr(client))
+			a, err := q.answer(t.Context(), asks1(kind, name))
+			if took := time.Since(began); err != nil || len(a.Text)+len(a.Hosts)+len(a.IPs) != 1 || took > 2*time.Second {
+				t.Errorf("%s: behind a server that is gone it is %+v, %v, after %v", kind, a, err, took)
+			}
+		})
 	}
 }
 

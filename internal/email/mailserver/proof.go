@@ -81,9 +81,9 @@ func (p proving) proves() error {
 
 // How long the DNS may take over a proof, whose writer chose whose servers are asked.
 const (
-	// anAnswer is the time for one question: what Go gives a DNS server before it asks the
-	// next, where /etc/resolv.conf does not say (resolv.conf(5), timeout). So one server
-	// that is silent leaves time for the questions behind it.
+	// anAnswer is the time for one question: two DNS servers of this machine's can be asked,
+	// one after the other ([aServer]). It is half of all the time there is, so one domain
+	// whose servers are silent leaves time for the questions behind it.
 	anAnswer = 5 * time.Second
 	// allAnswers is the time for all of them together, beyond which nobody has said. RFC
 	// 7208 section 4.6.4 would have SPF alone take 20 seconds. But whoever brought the email
