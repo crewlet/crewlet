@@ -166,6 +166,26 @@ func TestNothingIsReadOutsideTheCompanysOwners(t *testing.T) {
 	}
 }
 
+// A REPOSITORY NAMED BY ITS WHOLE PATH IS THE COMPANY'S, and nothing beside it: a company
+// names one project of a group that is somebody else's. The owner of all, `acme`, is no
+// repository for that.
+//
+// Mutation: compare the path of a repository with the owners' groups alone, and the
+// company's own project is refused as somebody else's.
+func TestARepositoryNamedByItsWholePathIsTheCompanys(t *testing.T) {
+	t.Parallel()
+	owners := []string{"acme", " Other/Tools/Pump "}
+	for path, want := range map[string]bool{
+		"other/tools/pump": true, "Other/tools/PUMP": true, "acme/apps/web": true,
+		"other/tools/hose": false, "other/tools/pumps": false, "other/tools": false, "tools/pump": false,
+		"acme": false, "": false,
+	} {
+		if got := (codehost.Repository{Path: path}).Under(owners); got != want {
+			t.Errorf("%q is the company's: %v, want %v", path, got, want)
+		}
+	}
+}
+
 // A COMPANY WITHOUT THE HOST SAYS SO, before it connected one and after it took it away,
 // which a form reads as nothing to look at rather than as a host that failed.
 func TestACompanyWithoutTheHostSaysSo(t *testing.T) {
