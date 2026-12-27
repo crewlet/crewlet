@@ -24,7 +24,7 @@ flowchart LR
 Today the store holds [a project's files](../guides/worklet.md#a-projects-files),
 the pack bytes of the company's [git repositories](gitlet.md) (one object per push, named by its `code_packs` row, a required reference like a file's), every file of every [artifact](artifacts.md) version and asset, every file of the company's adopted brand, the package of every [module](../getting-started/configuration.md#modules) the company installed, the files an
 [Ask Crewlet](../guides/assistant.md#retention-and-erasure) conversation keeps (attached images, each sealed under the fleet keyring before storing, so the bucket holds none in the clear), and each seat's executor sessions: the harness's own transcript of a turn, sealed the same way and named by the turn's row of the `executor` log, so a later turn on the same conversation, in any box on any node, continues it, and a seat's harness files too large for their row ([Where a seat's harness files are kept](code-sandbox.md#where-a-seats-harness-files-are-kept))
-([ADR-0073](https://github.com/crewlet/crewlet/blob/main/adr/0073-a-seats-executor-session-is-a-sealed-object-its-turns-row-names.md)).
+([ADR-0073](https://github.com/crewlet/crewlet/blob/main/adr/0073-a-seats-executor-session-is-a-sealed-object-its-turns-row-names.md)), and what each of the agents' [emails](email.md#what-is-kept) says, one object for each, sealed under a key of the company's own.
 Every consumer follows one rule: the estate names the object, and the store keeps its bytes.
 
 ---
