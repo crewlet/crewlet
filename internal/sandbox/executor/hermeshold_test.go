@@ -64,7 +64,7 @@ def client(argv):
 
 class Registry:
     def __init__(self):
-        self.shells, self.quiet, self._completion_consumed = {}, set(), set()
+        self.shells, self.quiet, self._completion_consumed, self._poll_observed = {}, set(), set(), set()
     def list_sessions(self):
         return [{"session_id": k, "command": c, "status": s, "notify_on_complete": k not in self.quiet}
                 for k, (c, s) in self.shells.items()]
@@ -153,6 +153,10 @@ def gateway():
         awaits(step.get("until"))
         for shell in step.get("ends", []):
             registry.shells[shell] = (registry.shells[shell][0], "exited")
+        if step.get("keeps_no_polls"):
+            del registry._poll_observed
+        elif step.get("polls"):
+            registry._poll_observed.update(step["polls"])
         if step.get("unwritten"):
             moves = os.replace
             def refused(*_):
@@ -334,7 +338,8 @@ func TestAHermesRunThatLeavesNothingAsksOnce(t *testing.T) {
 //
 // Mutations, each red: leave out what ended; leave its end to Hermes too; keep it
 // as ended after a turn that named it; take a heartbeat's word for its end; say it
-// before a queued turn could open; leave the marks of a rest on.
+// before a queued turn could open; leave the marks of a rest on; tell of one the
+// agent polled, or leave that one to Hermes; need a release to keep its polls.
 func TestAShellThatEndedBeforeTheRestIsToldOfOnce(t *testing.T) {
 	t.Parallel()
 	note := func(n int) string {
@@ -356,6 +361,11 @@ func TestAShellThatEndedBeforeTheRestIsToldOfOnce(t *testing.T) {
 			"rest":[{"queued":true,"own":{"message":"[Background process p1 heartbeat #1]","until":"beat1","say":"it goes on"}}]},
 			{"until":"beat2","say":"it passed"}]`,
 			[]string{holdOn, note(1), holdOn, finished}, [][]string{{"p1"}, nil}, "it passed"},
+		"the agent polled it": {`[{"shells":{"p1":"make test"},"ends":["p1"],"polls":["p1"],"say":"it passed"}]`,
+			[]string{finished}, [][]string{nil}, "it passed"},
+		"polled on a release that keeps no polls": {`[{"shells":{"p1":"make test"},"ends":["p1"],"keeps_no_polls":true,"say":"it ran"},
+			{"until":"beat1","say":"it passed"}]`,
+			[]string{note(1), holdOn, finished}, [][]string{{"p1"}, nil}, "it passed"},
 		"it ended in the note's turn": {`[{"shells":{"p1":"make test"},"say":"it runs"},{"until":"beat1","ends":["p1"],"say":"noted"},
 			{"until":"beat2","say":"it passed"}]`,
 			[]string{sayNote, holdOn, note(2), holdOn, finished}, [][]string{nil, {"p1"}, nil}, "it passed"},
@@ -391,10 +401,11 @@ func TestAShellThatEndedBeforeTheRestIsToldOfOnce(t *testing.T) {
 // ONE THAT ENDS WHILE THE AGENT RESTS IS TOLD OF ONCE TOO: by the note its turn
 // opens with, or at the next rest where that note said it still ran, or was about
 // another. Its end gives no note of its own, and one the agent did not ask to hear
-// of is told of by nobody.
+// of, or polled in that turn, is told of by nobody.
 //
 // Mutations, each red: forget what ended as the turn opens; tell of it though the
-// note did; take a note's word that it runs for its end; tell of one unasked.
+// note did, or though it was polled; take a note's word that it runs for its end;
+// tell of one unasked.
 func TestAShellThatEndedInTheRestIsToldOfOnce(t *testing.T) {
 	t.Parallel()
 	say := func(n int, text string) string {
@@ -427,6 +438,9 @@ func TestAShellThatEndedInTheRestIsToldOfOnce(t *testing.T) {
 		"told of by the note": {`[{"shells":{"p1":"make test"},"say":"it runs","rest":[{"when":"report1","ends":["p1"]}]},
 			{"until":"beat1","say":"it passed"}]`,
 			[]string{holdOn, ended(1, "p1"), holdOn, finished}, [][]string{nil, nil, nil}},
+		"and polled in the note's turn": {`[{"shells":{"p1":"make test"},"say":"it runs","rest":[{"when":"report1","ends":["p1"]}]},
+			{"until":"beat1","polls":["p1"],"say":"it passed"}]`,
+			[]string{say(1, one), holdOn, finished}, [][]string{nil, nil}},
 		"unasked": {`[{"shells":{"p1":"make test"},"quiet":["p1"],"say":"it runs","rest":[{"when":"report1","ends":["p1"]}]},
 			{"until":"beat1","say":"it passed"}]`,
 			[]string{say(1, one), holdOn, finished}, [][]string{nil, nil}},

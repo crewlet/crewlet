@@ -348,7 +348,9 @@ class _Held:
     state until a turn opens with a message that names them, the engine's note or one Hermes had queued. ONE THAT ENDS
     IN THE REST IS JUDGED AS THE NEXT TURN OPENS (_unmark): the message tells of its end, or it is "ended" too, for the
     next rest to tell of. What still runs then loses its mark: in a turn Hermes tells of an end as it always does.
-    Where a release has no such field, the agent may be told twice, and the state says so.
+    Where a release has no such field, the agent may be told twice, and the state says so. ONE THE AGENT POLLED ONCE
+    IT HAD ENDED IS TOLD OF BY NOBODY (_poll_observed, of the registry's too): another turn would only put its answer
+    in place of the one with the result. A release that keeps no polls tells of it.
 
     WHAT ELSE THE AGENT ASKED HERMES FOR IS LEFT TO IT: a matched line waits for the next turn, and a heartbeat, or a
     command whose end Hermes saw during the turn, has 0.23.3 open a turn of its own (measured). No client streams it, so
@@ -480,6 +482,8 @@ class _Held:
             if not self.running:
                 over = [p["session_id"] for p in shells if p.get("status") != "running" and p.get("notify_on_complete")]
                 self._mark(registry, [w["id"] for w in work], over)
+                polled = getattr(registry, "_poll_observed", ())
+                self.unheard = [s for s in self.unheard if s not in polled]
         # NOTHING IS ASKED UNTIL A TURN HERMES HAD QUEUED FOR ONE OF THEM WOULD HAVE OPENED: the engine would tell of
         # it too.
         opens = not self.running and bool(self.unheard) and time.monotonic() - self.rested < _OPENS_SECONDS
