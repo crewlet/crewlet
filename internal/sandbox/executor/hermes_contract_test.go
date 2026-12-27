@@ -132,15 +132,11 @@ os.environ["CREWLET_HERMES_PLUGIN"] = sys.argv[4]
 spec = importlib.util.spec_from_file_location("crewlet_plugin", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
-hooks = {}
-class Ctx:
-    def register_hook(self, name, fn, **kw):
-        hooks[name] = fn
-m.register(Ctx())
+` + executor.HermesHooksStandIn + `m.register(Ctx())
 with open(sys.argv[3], encoding="utf-8") as f:
     content = f.read()
-hooks["post_tool_call"](tool_name="skill_view", args={"name": sys.argv[2]},
-                        result=json.dumps({"success": True, "name": sys.argv[2], "content": content}))
+call("post_tool_call", tool_name="skill_view", args={"name": sys.argv[2]},
+     result=json.dumps({"success": True, "name": sys.argv[2], "content": content}))
 `
 
 // HERMES'S PLUGIN REPORTS A SKILL LOAD ONLY OF THE FILE AS INSTALLED: a
@@ -466,19 +462,15 @@ sys.path.insert(0, stand)
 spec = importlib.util.spec_from_file_location("crewlet_plugin", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
-hooks = {}
-class Ctx:
-    def register_hook(self, name, fn, **kw):
-        hooks[name] = fn
-m.register(Ctx())
-hooks["pre_llm_call"](session_id="main")
+` + executor.HermesHooksStandIn + `m.register(Ctx())
+call("pre_llm_call", session_id="main")
 out, outlasted = [], []
 for pause in json.loads(sys.argv[4]):
     time.sleep(pause)
     wave, over = [None] * int(sys.argv[5]), []
     def fire(i):
         t0 = time.monotonic()
-        wave[i] = hooks["transform_tool_result"](session_id="main", tool_name="terminal", result="cloned")
+        wave[i] = call("transform_tool_result", session_id="main", tool_name="terminal", result="cloned")
         if time.monotonic() - t0 >= float(sys.argv[3]):
             over.append(len(out) + i + 1)
     threads = [threading.Thread(target=fire, args=(i,)) for i in range(len(wave))]

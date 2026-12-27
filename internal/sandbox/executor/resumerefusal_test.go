@@ -1,6 +1,7 @@
 package executor_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -195,12 +196,13 @@ func hermesRecorded(t *testing.T, release, name string) string {
 // WHAT A HARNESS SAYS OF A TURN THAT NEVER BEGAN IS WHY ITS RUN FAILED, NEVER ITS
 // ANSWER, where its script says that no request was sent: such a run did not start.
 // One it does not say that of keeps them and says nothing of its session, since a
-// provider that refused the request, or could not be reached, ends it the same way.
-// A report the agent wrote is the run's in either case.
+// provider that refused the request, or could not be reached, ends it the same way,
+// and so does one that somebody ended, though it had sent none yet. A report the
+// agent wrote is the run's in either case.
 //
 // Mutation: ask whether a run started only where it has no text, or whatever the
-// script says, leave the text or the ref it names standing, or drop the words, and
-// a case goes red.
+// script says or ended it, leave the text or the ref it names standing, or drop the
+// words, and a case goes red.
 func TestAHarnesssWordsBeforeItsTurnAreNoAnswer(t *testing.T) {
 	t.Parallel()
 	const words = "This chat cannot go on.\n\nDetails: another_reason. See https://github.com/acme/app/pull/7"
@@ -215,9 +217,14 @@ func TestAHarnesssWordsBeforeItsTurnAreNoAnswer(t *testing.T) {
 	}
 	for name, tc := range map[string]struct {
 		stream, report string
+		code, ended    string // "1" and nobody where "", else what ended it
 		started        bool
 		text           string
 	}{
+		"killed before its request":      {stream: stream(words, words) + none, code: "137", started: true, text: words},
+		"stopped before its request":     {stream: stream(words, words) + none, code: "143", started: true, text: words},
+		"ended on request before it":     {stream: stream(words, words) + none, ended: string(sandbox.JobEndAsked), started: true, text: words},
+		"ended by a kill before it":      {stream: stream(words, words) + none, ended: string(sandbox.JobEndKilled), started: true, text: words},
 		"its words as both":              {stream: stream(words, words) + none},
 		"its words as the text alone":    {stream: stream("", words) + none},
 		"an error of its own beside":     {stream: stream("the turn failed", words) + none},
@@ -232,9 +239,12 @@ func TestAHarnesssWordsBeforeItsTurnAreNoAnswer(t *testing.T) {
 			b := box(t, runner)
 			p := paths(b)
 			b.Put(executor.Hermes{}.Output(p).Stdout, tc.stream)
-			b.Put(p.ExitCode(), "1")
+			b.Put(p.ExitCode(), cmp.Or(tc.code, "1"))
 			b.Put(p.SessionAsked(), "asked\n")
 			b.Put(p.SessionRecord(), "id "+refusedID+"\ncontinued yes\nwhy \nrelease 1.1.1\n")
+			if tc.ended != "" {
+				b.Put(p.JobEnded(), tc.ended)
+			}
 			if tc.report != "" {
 				b.Put(p.Findings(), tc.report)
 			}

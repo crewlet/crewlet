@@ -862,3 +862,76 @@ func TestAKnownCauseBetweenTwoTurnsKeepsTheCountOnTheLog(t *testing.T) {
 		}
 	})
 }
+
+// A SESSION WITHHELD GOES ON FROM ITS KEPT COPY ONCE ITS KEY IS BACK, whatever ran in
+// the box since: the conversation's next turn runs in the box its last one left, is
+// refused the session and carried on in a fresh one there, whose model refuses the
+// same new key. The turn after resumes the first session, handed the archive of it,
+// never the box's own copy, which another session's run was the last to touch.
+//
+// Mutation: retire the session on the refusal, or on a fresh run no model answered,
+// or carry no archive with it, and it goes red.
+func TestAWithheldSessionGoesOnFromItsArchiveAfterAFreshRunInItsBoxFailed(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, _, _, _, m := keepingNode(t, 32<<30)
+		rig.coordinator.endingKnown = saidItself
+		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+		run := rig.get("t2")
+		if stamped, err := rig.pending.StampCapture(t.Context(), "t2", SessionCapture{LaunchSeq: run.LaunchSeq,
+			CaptureSeq: 1, Launch: run.LaunchID, State: CaptureLanded, Final: true}); err != nil || !stamped {
+			t.Fatalf("StampCapture = %v, %v", stamped, err)
+		}
+		if !rig.coordinator.settleNoted(t.Context(), rig.get("t2"), nil) || !rig.gone("t2") {
+			t.Fatal("the turn's settled ending did not finish")
+		}
+		last := func() (RunRequest, int) {
+			started := rig.runner.Started()
+			return started[len(started)-1], len(rig.runner.Carried())
+		}
+
+		launchBase(t, rig, m, logbook, "t3", logbook.endedTurn(t, "t2", "s-t2", "t2's"), nil)
+		if got, _ := last(); rig.get("t3").SandboxID != run.SandboxID || got.Resume != "s-t2" {
+			t.Fatalf("the premise: the next turn resumed %q in %s, want s-t2 in the kept box %s", got.Resume,
+				rig.get("t3").SandboxID, run.SandboxID)
+		}
+		withheld := neverStarted(true)
+		withheld.ResumeWithheld = true
+		jobOf(t, rig, "t3", nil, withheld, "")
+		rig.pastItsWait()
+		// CLAIMED FOR ITS RESUME, as the turn that relaunches holds its row.
+		if _, won, err := rig.pending.ClaimForResume(t.Context(), "t3", CompletionTail(rig.get("t3").LaunchID),
+			rigLease); err != nil || !won {
+			t.Fatalf("ClaimForResume = %v, %v", won, err)
+		}
+		if _, err := rig.coordinator.Launch(t.Context(), m, continuingBase("t3", nil)); err != nil {
+			t.Fatalf("the relaunch: %v", err)
+		}
+		if got, _ := last(); rig.get("t3").SandboxID != run.SandboxID || got.Resume != "" {
+			t.Fatalf("the relaunch resumed %q in %s, want a session of its own in the same box %s", got.Resume,
+				rig.get("t3").SandboxID, run.SandboxID)
+		}
+		jobOf(t, rig, "t3", nil, Result{Error: "API Error: 401", Turns: 1}, "")
+		endedOnLog(t, rig, "t3")
+		finish(t, rig, "t3")
+		rig.coordinator.syncSeat(t.Context(), "swe")
+
+		logbook.holdsArchive("t3", "t2's, as its refused run kept it")
+		read := logbook.readOf("chat:D1")
+		if read.Session.SessionID != "s-t2" {
+			t.Fatalf("the conversation's head is session %q, want s-t2 still", read.Session.SessionID)
+		}
+		_, before := last()
+		if _, err := rig.coordinator.Launch(t.Context(), m, continuingBase("t4", read)); err != nil {
+			t.Fatalf("the turn after: %v", err)
+		}
+		got, carried := last()
+		if got.Resume != "s-t2" || carried != before+1 {
+			t.Fatalf("the turn after resumed %q with %d archives handed, want s-t2 with its own", got.Resume, carried-before)
+		}
+		if c := rig.runner.Carried()[carried-1]; string(c.Body) != "t2's, as its refused run kept it" || !c.Replace ||
+			c.Archive.SessionID != "s-t2" {
+			t.Errorf("the turn after was handed %q of session %q, want s-t2 as its refused run kept it", c.Body, c.Archive.SessionID)
+		}
+	})
+}
