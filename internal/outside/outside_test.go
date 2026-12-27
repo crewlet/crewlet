@@ -43,7 +43,7 @@ func TestEveryRootAndShortcutIsAClosedAddress(t *testing.T) {
 			}
 			seen[r.ID] = true
 			for _, param := range outside.ParamsOf(r) {
-				if g, ok := v.Params[param]; !ok || (g.Pattern == nil && len(g.Hosts) == 0) {
+				if g, ok := v.Params[param]; !ok || g.Pattern == nil {
 					t.Errorf("%s %s takes %s, which declares no grammar", v.Kind, r.ID, param)
 				}
 			}
@@ -71,8 +71,7 @@ func TestEveryRootAndShortcutIsAClosedAddress(t *testing.T) {
 	}
 }
 
-// company is a company connecting GitHub, Google Play, Cloudflare, Expo and
-// Datadog.
+// company is a company connecting GitHub, Google Play and Cloudflare.
 func company() *config.Company {
 	return &config.Company{Integrations: config.Integrations{
 		GitHub: &config.GitHub{Provisioning: &config.GitHubProvisioning{Org: "acme", Repos: []string{"acme/web"}}},
@@ -81,8 +80,6 @@ func company() *config.Company {
 			ConsoleApps: map[string]string{"com.acme.mobile": "5678901234567890123/4975123456789012345"}},
 		Cloudflare: &config.Cloudflare{Provisioning: &config.CloudflareProvisioning{
 			AccountID: "0123456789abcdef0123456789abcdef", Zones: []string{"example.com"}}},
-		Expo:    &config.Expo{Provisioning: &config.ExpoProvisioning{AccountName: "acme"}},
-		Datadog: &config.Datadog{Provisioning: &config.DatadogProvisioning{Site: "datadoghq.eu"}},
 	}}
 }
 
@@ -127,15 +124,6 @@ func TestAPagesValuesAreOnlyTheCompanys(t *testing.T) {
 	if err != nil || zone.URL != "https://dash.cloudflare.com/0123456789abcdef0123456789abcdef/example.com" ||
 		zone.Label[1] != "example.com" {
 		t.Errorf("zone = %+v, %v; want the config's spelling in the address and the label", zone, err)
-	}
-	dd := vendor(t, "datadog")
-	monitors, err := dd.Resolve(outside.Target{Place: "monitors"}, dd.Values(c, nil))
-	if err != nil || monitors.URL != "https://app.datadoghq.eu/monitors/manage" {
-		t.Errorf("monitors = %+v, %v; want the company's own site", monitors, err)
-	}
-	if home, err := dd.Resolve(outside.Target{Root: "home"}, dd.Values(nil, nil)); err != nil ||
-		home.Host != outside.DatadogAppHost {
-		t.Errorf("datadog home with no company = %+v, %v; want the default site", home, err)
 	}
 }
 
@@ -252,8 +240,6 @@ func TestEveryVendorRefusesItsSignInAndDownloadPaths(t *testing.T) {
 		"google_play":  {"signup", "api-access/consent"},
 		"google_cloud": {"apis/credentials/oauthclient", "iam-admin/serviceaccounts/*/keys"},
 		"cloudflare":   {"sign-up", "login", "oauth"},
-		"datadog":      {"account/login", "oauth2", "logout"},
-		"expo":         {"login", "signup", "oauth"},
 	}
 	for _, v := range outside.BuiltIn() {
 		for _, d := range want[v.Kind] {
@@ -286,8 +272,8 @@ func TestEveryVendorRefusesItsSignInAndDownloadPaths(t *testing.T) {
 // check from the build or from Allowed.
 func TestAnAddressOffTheVendorsHostsIsRefused(t *testing.T) {
 	t.Parallel()
-	v := outside.Vendor{Kind: "datadog", Hosts: []string{"app.datadoghq.com"},
-		Params: map[string]outside.Param{"site": {Hosts: []string{"evil.example"}}},
+	v := outside.Vendor{Kind: "desk", Hosts: []string{"desk.example.com"},
+		Params: map[string]outside.Param{"site": {Pattern: regexp.MustCompile(`^[a-z.]+$`)}},
 		Roots:  []outside.Root{{ID: "home", Label: []string{"x"}, URL: "https://{site}/"}}}
 	if l, err := v.Resolve(outside.Target{Root: "home"}, outside.Values{"site": {"evil.example"}}); !errors.Is(err, outside.ErrRefused) {
 		t.Errorf("built %+v (%v), want refused", l, err)
@@ -354,61 +340,32 @@ func TestAPlayConsoleAppIsItsPackageBesideItsNumbers(t *testing.T) {
 // the entry spells it. Mutation: read it under any other prefix.
 func TestAnAtlasValueIsReadUnderTheCompanysAccount(t *testing.T) {
 	t.Parallel()
-	expo := vendor(t, "expo")
-	values := expo.Values(company(), nil)
-	for key, want := range map[string]string{
-		"expo.dev/acme/mobile#android": "mobile",
-		"expo.dev/ACME/mobile#ios":     "mobile",
-		"expo.dev/acme/mobile":         "mobile",
-		"expo.dev/other/mobile#ios":    "",
-		"expo.dev/acme/../x#ios":       "",
-		"expo.dev/acme/":               "",
-	} {
-		got, ok := expo.AtlasValue("project", values, key)
-		if (want == "") == ok || got != want && ok {
-			t.Errorf("AtlasValue(%s) = %q, %v; want %q", key, got, ok, want)
-		}
-	}
-	if _, ok := expo.AtlasValue("project", outside.Values{}, "expo.dev/acme/mobile#ios"); ok {
-		t.Error("a value was read with no configured account")
-	}
-	if _, ok := expo.AtlasValue("account_name", values, "expo.dev/acme/mobile"); ok {
-		t.Error("a config value was read from the atlas")
-	}
+	name := regexp.MustCompile(`^[a-z]+$`)
+	builds := outside.Vendor{Kind: "builds", Params: map[string]outside.Param{"account": {Pattern: name},
+		"project": {Pattern: name, Atlas: "builds.example/{account}/", AtlasKind: "service"}}}
 	gh := vendor(t, "github")
-	ghValues := gh.Values(company(), nil)
-	for key, want := range map[string]string{
-		"github.com/acme/api":  "acme/api",
-		"github.com/other/api": "",
-		"github.com/acme/..":   "",
+	acme := outside.Values{"account": {"acme"}}
+	for _, c := range []struct {
+		vendor           outside.Vendor
+		param, key, want string
+		values           outside.Values
+	}{
+		{builds, "project", "builds.example/acme/mobile", "mobile", acme},
+		{builds, "project", "builds.example/ACME/mobile", "mobile", acme},
+		{builds, "project", "builds.example/other/mobile", "", acme},
+		{builds, "project", "builds.example/acme/../x", "", acme},
+		{builds, "project", "builds.example/acme/mobile#ios", "", acme},
+		{builds, "project", "builds.example/acme/", "", acme},
+		{builds, "project", "builds.example/acme/mobile", "", outside.Values{}},
+		{builds, "account", "builds.example/acme/mobile", "", acme},
+		{gh, "repo", "github.com/acme/api", "acme/api", gh.Values(company(), nil)},
+		{gh, "repo", "github.com/other/api", "", gh.Values(company(), nil)},
+		{gh, "repo", "github.com/acme/..", "", gh.Values(company(), nil)},
 	} {
-		got, ok := gh.AtlasValue("repo", ghValues, key)
-		if (want == "") == ok || got != want && ok {
-			t.Errorf("AtlasValue(%s) = %q, %v; want %q", key, got, ok, want)
+		got, ok := c.vendor.AtlasValue(c.param, c.values, c.key)
+		if ok != (c.want != "") || ok && got != c.want {
+			t.Errorf("%s of %v is %q of %s (%v); want %q", c.param, c.values, got, c.key, ok, c.want)
 		}
-	}
-}
-
-// A DATADOG PAGE OPENS ONLY AT THE COMPANY'S OWN SITE, spelled as Datadog's
-// client reads it; the default site is the home's alone. Mutation: default
-// a company's site, or keep its case.
-func TestADatadogPageOpensOnlyAtTheCompanysSite(t *testing.T) {
-	t.Parallel()
-	dd := vendor(t, "datadog")
-	mixed := &config.Company{Integrations: config.Integrations{Datadog: &config.Datadog{
-		Provisioning: &config.DatadogProvisioning{Site: "Datadoghq.EU"}}}}
-	if l, err := dd.Resolve(outside.Target{Place: "monitors"}, dd.Values(mixed, nil)); err != nil ||
-		l.Host != "app.datadoghq.eu" {
-		t.Errorf("a mixed-case site built %+v (%v)", l, err)
-	}
-	unset := &config.Company{Integrations: config.Integrations{Datadog: &config.Datadog{}}}
-	if l, err := dd.Resolve(outside.Target{Place: "monitors"}, dd.Values(unset, nil)); !errors.Is(err, outside.ErrNoValue) {
-		t.Errorf("no site built %+v (%v), want no value", l, err)
-	}
-	unresolved := &config.Company{Integrations: config.Integrations{Datadog: &config.Datadog{
-		Provisioning: &config.DatadogProvisioning{Site: "${DD_SITE}"}}}}
-	if l, err := dd.Resolve(outside.Target{Place: "monitors"}, dd.Values(unresolved, func(string) string { return "" })); err == nil {
-		t.Errorf("an unresolved site built %+v", l)
 	}
 }
 
@@ -416,7 +373,7 @@ func TestADatadogPageOpensOnlyAtTheCompanysSite(t *testing.T) {
 // that are not the company's pages: other projects' source and releases, and
 // the vendor's public pages.
 var docsReferences = regexp.MustCompile(`^https://(github\.com/[^/]+/[^/]+(/(blob|releases|issues|pull)/.*)?|` +
-	`github\.com/\{owner\}/.*|gitlab\.com/gitlab-org/.*|gitlab\.com/\.\.\.|expo\.dev/pricing)$`)
+	`github\.com/\{owner\}/.*|gitlab\.com/gitlab-org/.*|gitlab\.com/\.\.\.)$`)
 
 // A DOCS PAGE EVERY INTEGRATION LINKS IS A SHORTCUT: each address on a
 // vendor's host in docs/integrations that is a page of the company's own is

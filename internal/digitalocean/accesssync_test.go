@@ -382,12 +382,12 @@ func TestTheDigitalOceanOfferCarriesItsLists(t *testing.T) {
 		t.Errorf("levels = %+v", o.Levels)
 	}
 	if !slices.Equal(o.Refused, refusedScopes) || !slices.Equal(o.Unneeded, unneededScopes) ||
-		o.VendorAccount != "Example Team" || o.ActionURL != TokensURL || !o.Rotatable || o.Releasable {
+		o.VendorAccount != "Example Team" || o.ActionURL != TokensURL || !o.Rotatable {
 		t.Errorf("options = %+v", o)
 	}
 	spec, _ := accessVendor{}.Catalog().Lane(seataccess.LaneDigitalOcean)
-	if spec.Releasable || len(spec.BoxEnv) != 1 || spec.BoxEnv[0] != (seataccess.BoxVar{Field: TokenField, Env: ToolEnv}) {
-		t.Errorf("lane spec = %+v: want doctl reading only the live token, and no release", spec)
+	if len(spec.BoxEnv) != 1 || spec.BoxEnv[0] != (seataccess.BoxVar{Field: TokenField, Env: ToolEnv}) {
+		t.Errorf("lane spec = %+v: want doctl reading only the live token", spec)
 	}
 	name := seataccess.HandInOf(accessVendor{}, w.company, seataccess.SeatRef{Handle: "sre"},
 		seataccess.LaneDigitalOcean, seataccess.Desired{Enabled: true, Level: config.DigitalOceanLevelAdminister})

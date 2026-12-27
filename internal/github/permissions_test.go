@@ -151,67 +151,6 @@ func TestShortNamesWhatIsNotHeld(t *testing.T) {
 	}
 }
 
-// THE TIERS MIGRATE TO GITHUB'S OWN PERMISSIONS, as research section 8
-// records them, and a typo is reported rather than silently migrated.
-func TestTiersMigrateToGitHubsPermissions(t *testing.T) {
-	t.Parallel()
-	for tier, tc := range map[string]struct {
-		workflows bool
-		want      github.Permissions
-	}{
-		"read_only": {want: github.Permissions{
-			"contents": "read", "issues": "read", "pull_requests": "read",
-			"checks": "read", "actions": "read", "deployments": "read",
-		}},
-		"review": {want: github.Permissions{
-			"contents": "read", "issues": "write", "pull_requests": "write",
-			"checks": "read", "actions": "read", "deployments": "read",
-		}},
-		"full_access": {workflows: true, want: github.Permissions{
-			"contents": "write", "issues": "write", "pull_requests": "write",
-			"checks": "write", "actions": "read", "deployments": "read", "workflows": "write",
-		}},
-		// The opt-in only ever rode on full access.
-		"": {workflows: true, want: github.Permissions{
-			"contents": "read", "issues": "read", "pull_requests": "read",
-			"checks": "read", "actions": "read", "deployments": "read",
-		}},
-	} {
-		got, ok := github.TierPermissions(tier, tc.workflows)
-		if !ok || !got.Equal(tc.want) {
-			t.Errorf("%q: migrated to %v (known %v), want %v", tier, got, ok, tc.want)
-		}
-		if _, problems := github.ParsePermissions(got.Strings()); len(problems) > 0 {
-			t.Errorf("%q migrated to a set the validator refuses: %q", tier, problems)
-		}
-	}
-	if _, ok := github.TierPermissions("administrator", false); ok {
-		t.Error("an unknown tier migrated as if it were known")
-	}
-}
-
-// THE MIGRATION DROPS NOTHING: every permission a tier's tokens carried is
-// one the catalogue offers, at the same level, so a migrated seat's tokens
-// carry exactly what they did (Metadata rides on every token anyway).
-func TestNoTierPermissionIsDroppedByTheMigration(t *testing.T) {
-	t.Parallel()
-	for _, tier := range github.Tiers {
-		for _, workflows := range []bool{false, true} {
-			held := tier.Permissions()
-			got, _ := github.TierPermissions(string(tier), workflows)
-			for key, level := range held {
-				if key == "metadata" {
-					continue
-				}
-				if string(got[key]) != level {
-					t.Errorf("%s (workflows %v) carried %s=%s and migrates to %q",
-						tier, workflows, key, level, got[key])
-				}
-			}
-		}
-	}
-}
-
 // THE SENTENCE USES GITHUB'S NAMES, in catalogue order.
 func TestDescribeUsesGitHubsNames(t *testing.T) {
 	t.Parallel()
@@ -227,12 +166,29 @@ func TestDescribeUsesGitHubsNames(t *testing.T) {
 	}
 }
 
-// tierPerms is a retired tier's permissions, for fixtures written against the
-// tiers: what the migration gives a seat that held it.
-func tierPerms(tier string, workflows bool) github.Permissions {
-	perms, ok := github.TierPermissions(tier, workflows)
-	if !ok {
-		panic("tierPerms: unknown tier " + tier)
-	}
-	return perms
+// reads, reviews and writes are three seats' permissions, for fixtures: one
+// that changes nothing, one that writes about the code and not to it, and one
+// that writes code.
+func reads() github.Permissions {
+	return github.Permissions{"contents": "read", "issues": "read", "pull_requests": "read",
+		"checks": "read", "actions": "read", "deployments": "read"}
+}
+
+func reviews() github.Permissions {
+	p := reads()
+	p["issues"], p["pull_requests"] = "write", "write"
+	return p
+}
+
+func writes() github.Permissions {
+	p := reviews()
+	p["contents"], p["checks"] = "write", "write"
+	return p
+}
+
+// writesWorkflows is [writes] with the workflow files opted in to.
+func writesWorkflows() github.Permissions {
+	p := writes()
+	p[github.PermissionWorkflows] = "write"
+	return p
 }

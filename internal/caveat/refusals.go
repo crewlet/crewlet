@@ -365,6 +365,19 @@ func AtlasChangedMeanwhile() Refusal {
 		"recorded. Look at it again, then decide."}
 }
 
+// MeetOver is a message to a meet between agents that has ended.
+func MeetOver() Refusal {
+	return Refusal{person: "This meet is over, so your message was not sent. No agent would " +
+		"read it there now. Write it on the work the meet was about."}
+}
+
+// MeetTakesNoMore is a message to a meet that people have sent the most messages it takes
+// from them.
+func MeetTakesNoMore(most int) Refusal {
+	return Refusal{person: fmt.Sprintf("This meet has already taken %d messages from people, "+
+		"the most it takes, so this one was not sent. Write it on the work the meet is about.", most)}
+}
+
 // ScheduleSwitchedOff is a run asked for now of a schedule somebody switched
 // off: switching it off is the decision that it does not run, which a run by
 // hand would overrule without changing.

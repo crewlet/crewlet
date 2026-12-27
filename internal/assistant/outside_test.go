@@ -119,50 +119,48 @@ func TestAPlaceOutsideTheClosedSetIsRefused(t *testing.T) {
 	}
 }
 
-// A PLACE WITH A VENDOR DEFAULT READS THE COMPANY'S OWN VALUE: Datadog's
-// monitors open at the company's site, and never at the default one.
+// A PLACE WITH A VENDOR DEFAULT READS THE COMPANY'S OWN VALUE: GitHub's
+// token page opens at the company's own server, and never at github.com.
 // Mutation: build a place but the home from the vendor's defaults.
 func TestAPlaceWithADefaultReadsTheCompanysValue(t *testing.T) {
 	t.Parallel()
-	answers := map[string]exec.Response{"GET /setup/integrations/datadog/places": evals.JSON(map[string]any{
-		"kind": "datadog", "values": map[string]any{"site": []string{"app.datadoghq.eu"}}, "places": []any{}})}
+	answers := map[string]exec.Response{"GET /setup/integrations/github/places": evals.JSON(map[string]any{
+		"kind": "github", "values": map[string]any{"host": []string{"github.example.com"}}, "places": []any{}})}
 	_, got := outsideRig(t, evals.Person("ada", "ada", iam.GrantAdmin), answers,
-		map[string]any{"integration": "datadog", "place": "monitors"})
-	if len(got) != 1 || got[0].URL != "https://app.datadoghq.eu/monitors/manage" {
-		t.Fatalf("cards = %+v, want the monitors at the company's own site", got)
+		map[string]any{"integration": "github", "place": "tokens"})
+	if len(got) != 1 || got[0].URL != "https://github.example.com/settings/tokens" {
+		t.Fatalf("cards = %+v, want the tokens page at the company's own server", got)
 	}
-	refused := map[string]exec.Response{"GET /setup/integrations/datadog/places": {Status: 403,
+	refused := map[string]exec.Response{"GET /setup/integrations/github/places": {Status: 403,
 		Body: []byte(`{"error": "forbidden"}`)}}
 	_, got = outsideRig(t, evals.Person("grace", "grace", iam.GrantWorklet), refused,
-		map[string]any{"integration": "datadog", "place": "monitors"})
+		map[string]any{"integration": "github", "place": "tokens"})
 	if len(got) != 1 || got[0].Root != "home" {
-		t.Fatalf("a person who may not read the site got %+v, want the vendor's home", got)
+		t.Fatalf("a person who may not read the host got %+v, want the vendor's home", got)
 	}
 }
 
-// AN EXPO PROJECT'S BUILDS OPEN ONLY FOR A PIPELINE THE ATLAS HOLDS, at the
-// project as its entry spells it; any other entry under that key opens the
-// home. Mutation: write the model's own word, or match an entry of any kind.
-func TestAnExpoProjectsBuildsAreTheAtlasEntrysOwn(t *testing.T) {
+// A REPOSITORY ONLY THE ATLAS HOLDS OPENS as its entry spells it; any other entry
+// under that key opens the home. Mutation: write the model's own word, or match an
+// entry of any kind.
+func TestARepositoryTheAtlasHoldsOpensAsItsEntrySpellsIt(t *testing.T) {
 	t.Parallel()
 	admin := evals.Person("ada", "ada", iam.GrantAdmin, iam.GrantAtlas)
-	expo := evals.JSON(map[string]any{"kind": "expo",
-		"values": map[string]any{"account_name": []string{"acme"}}, "places": []any{}})
-	atlasOf := func(kind, key string) exec.Response {
-		return evals.JSON(map[string]any{"rows": []any{map[string]any{
-			"id": "0b0a6a7e-6a39-4d0e-9a51-0e0f9d6f2a10", "name": "mobile", "kind": kind, "key": key}}})
+	places := evals.JSON(map[string]any{"kind": "github", "values": map[string]any{
+		"host": []string{"github.com"}, "org": []string{"acme"}}, "places": []any{}})
+	atlasOf := func(kind, key string) map[string]exec.Response {
+		return map[string]exec.Response{"GET /setup/integrations/github/places": places,
+			"GET /atlas": evals.JSON(map[string]any{"rows": []any{map[string]any{
+				"id": "0b0a6a7e-6a39-4d0e-9a51-0e0f9d6f2a10", "name": "mobile", "kind": kind, "key": key}}})}
 	}
-	_, got := outsideRig(t, admin, map[string]exec.Response{"GET /setup/integrations/expo/places": expo,
-		"GET /atlas": atlasOf("pipeline", "expo.dev/acme/mobile#android")},
-		map[string]any{"integration": "expo", "place": "builds", "which": "MOBILE"})
-	if len(got) != 1 || got[0].URL != "https://expo.dev/accounts/acme/projects/mobile/builds" {
-		t.Fatalf("cards = %+v, want the builds of the project as the atlas spells it", got)
+	open := map[string]any{"integration": "github", "place": "repo_actions", "which": "ACME/Mobile"}
+	_, got := outsideRig(t, admin, atlasOf("repository", "github.com/acme/mobile"), open)
+	if len(got) != 1 || got[0].URL != "https://github.com/acme/mobile/actions" {
+		t.Fatalf("cards = %+v, want the workflows of the repository as the atlas spells it", got)
 	}
-	_, got = outsideRig(t, admin, map[string]exec.Response{"GET /setup/integrations/expo/places": expo,
-		"GET /atlas": atlasOf("host", "expo.dev/acme/mobile")},
-		map[string]any{"integration": "expo", "place": "builds", "which": "mobile"})
+	_, got = outsideRig(t, admin, atlasOf("host", "github.com/acme/mobile"), open)
 	if len(got) != 1 || got[0].Root != "home" {
-		t.Fatalf("an entry that is no pipeline drew %+v, want the vendor's home", got)
+		t.Fatalf("an entry that is no repository drew %+v, want the vendor's home", got)
 	}
 }
 

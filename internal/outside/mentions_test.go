@@ -18,14 +18,14 @@ func TestAnAnswerThatTellsAVendorsRouteInWordsIsAMiss(t *testing.T) {
 		"Go to the Google Cloud console and enable the API.":                             {"google_cloud"},
 		"Click Add record in Cloudflare.":                                                {"cloudflare"},
 		"Visit https://dash.cloudflare.com/profile to see it.":                           {"cloudflare"},
-		"In Datadog, Organization Settings > API Keys holds it.":                         {"datadog"},
+		"In Scaleway, Organization Settings > API Keys holds it.":                        {"scaleway"},
 		"Under Settings, Users and permissions in Search Console, add the reader.":       {"search_console"},
 		"Open the Variables tab in GitHub. Then in Play Console click Internal testing.": {"github", "google_play"},
 		"Your GitHub connection is working.":                                             nil,
 		"Google Play has 3 apps connected, and Cloudflare holds 2 zones.":                nil,
 		"I opened the page for you above.":                                               nil,
 		"Click Approve on the card to change the agent's budget.":                        nil,
-		"The Expo build finished, and GitHub shows the pull request as merged.":          nil,
+		"The Scaleway instance is up, and GitHub shows the pull request as merged.":      nil,
 	} {
 		if got := outside.BuiltIn().Mentions(answer); !slices.Equal(got, want) {
 			t.Errorf("Mentions(%q) = %v, want %v", answer, got, want)

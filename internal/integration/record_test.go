@@ -40,11 +40,11 @@ func longest[T ~string](names []T) T {
 }
 
 // THE WIDEST STATUS FITS ITS BOUND, as the store encodes it, keeping exact the
-// address and the registration's name a reader compares. Every field at the
+// address a reader compares. Every field at the
 // most its writer keeps: a fault of MaxLastErrorLength and a report's sentence
 // of MaxDetailLength, each in bytes JSON writes as six, the longest link a
-// report keeps, an address at config.MaxExternalURLLength (2,048) and a name
-// at config.MaxWebhookNameLength (255) in characters JSON writes as six, a requester at iam.MaxLogin, every instant to the nanosecond and every
+// report keeps, an address at config.MaxExternalURLLength (2,048) in
+// characters JSON writes as six, a requester at iam.MaxLogin, every instant to the nanosecond and every
 // count at its most. Whole, it is past the bound; the writer's cut (the
 // fault, then the sentence, then the link) brings it within.
 //
@@ -55,13 +55,12 @@ func TestTheWidestStatusFitsItsBound(t *testing.T) {
 	report, _ := bound(Report{Phase: longest(Phases), Actor: ActorProvider,
 		Detail: sixFold(MaxDetailLength + 10), ActionURL: widestLink()}, nil)
 	address := strings.Repeat("\u2028", config.MaxExternalURLLength)
-	name := strings.Repeat("\u2028", config.MaxWebhookNameLength)
 	state := State{
 		Kind: longest(Kinds), Report: report, Outcome: OutcomeSettled, Attempts: math.MaxInt,
 		LastError:      truncateError(sixFold(MaxLastErrorLength + 10)),
 		TeardownHeldBy: TeardownHeldBySettings,
 		LastAttemptAt:  widestInstant, SettledAt: widestInstant, NextAttemptAt: widestInstant,
-		Endpoint: address, Registration: name, Disconnecting: true, RemoveSeats: true,
+		Endpoint: address, Disconnecting: true, RemoveSeats: true,
 		RequestedBy: Requester{Name: strings.Repeat("n", iam.MaxLogin), Kind: iam.ActorOperator,
 			OperatorID: "pat:" + strings.Repeat("o", iam.MaxLogin)},
 		FindingsRecord: FindingsRecord{Bytes: coord.MaxIntegrationFindingsBytes, SHA256: strings.Repeat("f", 64),
@@ -82,11 +81,10 @@ func TestTheWidestStatusFitsItsBound(t *testing.T) {
 			cut, err, coord.MaxIntegrationStatusBytes)
 	}
 	read, ok := decodeStatus(t.Context(), state.Kind, stored)
-	if !ok || read.Endpoint != address || read.Registration != name || read.RequestedBy != state.RequestedBy ||
+	if !ok || read.Endpoint != address || read.RequestedBy != state.RequestedBy ||
 		read.FindingsRecord != state.FindingsRecord {
-		t.Errorf("the widest status lost what a reader compares: endpoint kept %t, registration kept %t, "+
-			"requester %+v, findings record %+v", read.Endpoint == address, read.Registration == name,
-			read.RequestedBy, read.FindingsRecord)
+		t.Errorf("the widest status lost what a reader compares: endpoint kept %t, "+
+			"requester %+v, findings record %+v", read.Endpoint == address, read.RequestedBy, read.FindingsRecord)
 	}
 	t.Logf("the widest status is %d bytes whole and %d stored", len(whole), len(stored))
 }

@@ -4,7 +4,7 @@
 //
 // # Why a contract of its own
 //
-// Five vendor packages create an account per agent: Datadog, GitLab, Atlassian
+// Four vendor packages create an account per agent: GitLab, Atlassian
 // (for Jira and Confluence), Slack and GitHub. Before this package
 // each decided on its own whether a seat was "on" (by finding a `${VAR}` in the
 // seat's `mcp_env`), what it could do (one company-wide role), and what to do
@@ -97,14 +97,12 @@ type Lane string
 
 // The lanes this build manages.
 const (
-	LaneDatadog      Lane = "datadog"
 	LaneGitHub       Lane = "github"
 	LaneGitLab       Lane = "gitlab"
 	LaneJira         Lane = "jira"
 	LaneConfluence   Lane = "confluence"
 	LaneSlack        Lane = "slack"
 	LaneCloudflare   Lane = "cloudflare"
-	LaneExpo         Lane = "expo"
 	LaneDigitalOcean Lane = "digitalocean"
 	LaneScaleway     Lane = "scaleway"
 	LaneAWS          Lane = "aws"
@@ -151,7 +149,7 @@ const (
 func Lanes() []Lane {
 	return []Lane{
 		LaneSlack, LaneJira, LaneConfluence,
-		LaneGitHub, LaneGitLab, LaneDatadog, LaneCloudflare, LaneExpo, LaneDigitalOcean, LaneScaleway, LaneAWS, LaneGoogleCloud,
+		LaneGitHub, LaneGitLab, LaneCloudflare, LaneDigitalOcean, LaneScaleway, LaneAWS, LaneGoogleCloud,
 		LaneSSH, LaneMetaAds, LaneAppStoreConnect, LaneAppleAds, LaneGoogleAnalytics, LaneAdMob, LaneAdSense,
 		LaneGoogleAds, LaneSearchConsole, LaneGooglePlay,
 	}
@@ -279,7 +277,7 @@ func unionKeys(a, b Permissions) []string {
 // Desired is what the company document asks for one seat on one lane.
 //
 // IN THE VENDOR'S TERMS. Level is the identifier the vendor's API takes (a
-// Datadog role id, a GitLab access level as its integer, a Jira project role
+// GitLab access level as its integer, a Jira project role
 // id, a Confluence space role id), never a cross-vendor word. GitHub has no levels: it holds Permissions.
 //
 // The wire shape is the dashboard's (`desired` on the access routes).
@@ -291,14 +289,13 @@ type Desired struct {
 	// Level is the vendor's identifier for the access held; empty on a lane that
 	// has no levels (GitHub, Slack). Per lane:
 	//
-	//   - datadog, jira: the role id.
+	//   - jira: the role id.
 	//   - gitlab: the access level integer (`30`), or `member_role:<id>` (Ultimate).
 	//   - confluence: the space role id, else the space permissions as sorted,
 	//     space-separated `<operation>:<target>` (`create:page read:space`).
-	//   - cloudflare `read`..`secure`; expo `viewer`, `runner`, `developer`,
-	//     `release_manager`; scaleway and aws `read`, `operate`, `administer`;
-	//     google_cloud `viewer`, `operator`, `administer`; ssh `read`, `operate`.
-	//     Unset reads as the first.
+	//   - cloudflare `read`..`secure`; scaleway and aws `read`, `operate`,
+	//     `administer`; google_cloud `viewer`, `operator`, `administer`; ssh
+	//     `read`, `operate`. Unset reads as the first.
 	Level string `json:"level,omitempty"`
 
 	// Permissions is GitHub's per-permission grant; nil elsewhere.

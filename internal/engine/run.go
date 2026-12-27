@@ -64,6 +64,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/issuercheck"
 	"github.com/crewlet/crewlet/internal/issuereport"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/meet"
@@ -88,6 +89,7 @@ import (
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/secrets"
+	"github.com/crewlet/crewlet/internal/selfprofile"
 	"github.com/crewlet/crewlet/internal/setup"
 	sshint "github.com/crewlet/crewlet/internal/ssh"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -205,11 +207,6 @@ type Engine struct {
 	// postures are the seats' live facts an item's flow reads
 	// ([Engine.UsePostures]); atomic, like grantSaver.
 	postures atomic.Pointer[worklet.Postures]
-
-	// seatAccessPending is why the migration onto per-seat access left each
-	// integration (by integration.Kind) unmigrated on its last attempt, for
-	// the access pass's finding ([Engine.MigrateSeatAccess]).
-	seatAccessPending sync.Map
 
 	// offers is each integration's per-seat offer, read live from its vendor
 	// and reused per revision ([Engine.seatOffers]).
@@ -464,6 +461,11 @@ type Engine struct {
 	// machine is this node's meter of the machine it runs on (machine.go),
 	// published on its status record.
 	machine machineMeter
+
+	// runningHere is what runs on that machine, for everybody who asks at once ([Engine.ownPrograms]).
+	runningHere shared[machine.Programs]
+	// profiling is what this engine is busy with, likewise ([Engine.ownProfile]).
+	profiling shared[selfprofile.Profile]
 
 	// errorCounts is what this node logged at error, by name, over the last hour
 	// (errorcounts.go), published on its status record.

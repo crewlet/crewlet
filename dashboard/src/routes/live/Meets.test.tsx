@@ -2,20 +2,22 @@
  * What the Meets screens claim about a meet, and when they read it again.
  *
  * A meet's page reads `meet{id}` once and again on each live row naming it,
- * never on a timer; it draws the messages in the meet's own order with every
- * missing one said; and it tells "could not look", "no such meet" and "the
- * meet is gone but its words are not" apart.
+ * and on a timer only for a reader no row is pushed to; it draws the messages
+ * in the meet's own order with every missing one said; and it tells "could not
+ * look", "no such meet" and "the meet is gone but its words are not" apart.
  */
 
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import type { ReactElement } from "react";
-import { MeetScreen, Meets } from "./Meets.tsx";
+import { MEET_POLL_MS, MeetScreen, Meets } from "./Meets.tsx";
 import { Router } from "~/app/router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
+import { ViewerProvider } from "~/lib/viewer.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import type { MeetAnswer, MeetMessage, MeetRow, MeetsAnswer } from "~/protocol/index.ts";
+import { FRAME_ANSWERS } from "~/test/viewer.ts";
 
 class InertWebSocket {
   static CONNECTING = 0;
@@ -32,7 +34,19 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
 });
+
+/** Somebody who leads a seat, and holds no Admin access. */
+const LEAD_VIEWER = {
+  login: "ada.okonkwo",
+  owner: "ada",
+  handle: "ada",
+  name: "Ada Okonkwo",
+  kind: "human",
+  grants: ["worklet"],
+  acts: ["steer_meet"],
+};
 
 const ID = "6f1d2c3b-0a9e-4c8d-9b7a-1e2f3a4b5c6d";
 const OTHER = "0b9d2a52-6d1c-4f0e-9a51-2a7f3c1d9e41";
@@ -99,7 +113,7 @@ function answer(over: Partial<MeetAnswer> = {}): MeetAnswer {
 let asked: { what: string; params: unknown }[] = [];
 
 function mount(
-  answers: { meet?: () => MeetAnswer; meets?: () => MeetsAnswer },
+  answers: { meet?: () => MeetAnswer; meets?: () => MeetsAnswer; viewer?: () => unknown },
   node: ReactElement = <MeetScreen id={ID} />,
 ) {
   asked = [];
@@ -112,11 +126,14 @@ function mount(
     asked.push({ what, params });
     if (what === "meet" && answers.meet) return Promise.resolve(answers.meet());
     if (what === "meets" && answers.meets) return Promise.resolve(answers.meets());
-    return Promise.resolve({});
+    if (what === "viewer" && answers.viewer) return Promise.resolve(answers.viewer());
+    return Promise.resolve(FRAME_ANSWERS[what] ?? {});
   };
   render(
     <ClientContext.Provider value={{ store, socket }}>
-      <Router>{node}</Router>
+      <ViewerProvider>
+        <Router>{node}</Router>
+      </ViewerProvider>
     </ClientContext.Provider>,
   );
   return store;
@@ -155,6 +172,49 @@ test("a live row naming this meet reads it again, and one naming another does no
 
   await act(async () => store.applyEvent(liveRow("r-this", ID) as never));
   await waitFor(() => expect(reads("meet")).toBe(2));
+});
+
+// A LEAD'S PAGE MOVES ON A TIMER, since the engine pushes rows to an admin alone; an
+// admin's asks nothing between them. Either asks once as it opens, whoever reads it
+// known. Mutation: poll for an admin too, or for nobody; or ask before the viewer has
+// answered, and an admin's page asks twice as it opens.
+test.each([
+  { reader: "a lead", viewer: LEAD_VIEWER, later: 2 },
+  { reader: "an admin", viewer: FRAME_ANSWERS.viewer, later: 1 },
+])("$reader's page asks once as it opens and $later times by the timer", async (reader) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+  mount({ meet: () => answer(), viewer: () => reader.viewer });
+  expect(await screen.findByText("Settle the launch date")).toBeTruthy();
+  expect(reads("meet")).toBe(1);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(MEET_POLL_MS);
+  });
+  expect(reads("meet")).toBe(reader.later);
+});
+
+// A LEAD IS OFFERED NO PAGE THAT IS AN ADMIN'S: a turn's own and the event log, each of
+// which would answer them with a lock. What they came for is all there, the box included.
+// Mutation: draw a transcript's link, a run's or the event log's for every reader.
+test("a lead reads the whole meet, with no way to a page that is an admin's", async () => {
+  const joined = meet().participants[0]!;
+  mount({
+    meet: () =>
+      answer({
+        meet: meet({ participants: [joined, { ...joined, seat: "pm", run: "t-9" }] }),
+        messages: [message(1, "Friday?"), { ...message(2, "Yes."), from: "pm/t-9" }],
+        cut: true,
+      }),
+    viewer: () => LEAD_VIEWER,
+  });
+  expect(await screen.findByText("Friday?")).toBeTruthy();
+  expect(screen.getByText("Yes.").closest("li")?.textContent).toContain("pm (its run)");
+  expect(screen.getByText(/An admin finds the rest in the event log\./)).toBeTruthy();
+  expect(screen.getByRole("textbox", { name: /Message everyone in the meet/ })).toBeTruthy();
+  const admins = screen
+    .getAllByRole("link")
+    .map((a) => a.getAttribute("href") ?? "")
+    .filter((to) => /^#\/live\/(turns|events)/.test(to));
+  expect(admins).toEqual([]);
 });
 
 // A MISSING SEQ IS SAID. Mutation: draw the messages without the gap line, and
@@ -416,6 +476,39 @@ test("a message says what it is in the meet", async () => {
     [...li.querySelectorAll(".crewlet-tag")].map((tag) => tag.textContent),
   );
   expect(tags).toEqual([["outcome"], ["still missing"], ["closing"], ["adjourned"], []]);
+});
+
+// A PERSON WHO SPOKE IS TOLD FROM THE AGENTS, who are in the meet and the person is not.
+// Mutation: drop the tag, or draw it on every message, and one reads as the other.
+test("a person's message says a person wrote it", async () => {
+  mount({
+    meet: () =>
+      answer({
+        messages: [
+          { ...message(1, "Use staging."), from: "ada", from_kind: "human", turn_id: "" },
+          { ...message(2, "Which one?"), to: ["ada"], asks_answer: true },
+          { ...message(3, "Either."), from: "grace.hopper", from_kind: "operator", turn_id: "" },
+        ],
+      }),
+  });
+  expect(await screen.findByText("Either.")).toBeTruthy();
+  const tags = [...document.querySelectorAll("[data-seq]")].map((li) =>
+    [...li.querySelectorAll(".crewlet-tag")].map((tag) => tag.textContent),
+  );
+  expect(tags).toEqual([["person"], ["asks an answer"], ["person"]]);
+});
+
+// A PERSON SPEAKS IN A MEET FROM ITS PAGE WHILE IT IS OPEN, before anybody has said
+// anything too, and in one that is over there is nothing to write to.
+// Mutation: draw the box on a meet that is over, or only once it has messages.
+test("an open meet's page has a box to message everyone in it, and a closed one's has none", async () => {
+  mount({ meet: () => answer() });
+  expect(await screen.findByLabelText("Message everyone in the meet")).toBeTruthy();
+  cleanup();
+
+  mount({ meet: () => answer({ meet: meet(closedBy("pm")), messages: [message(1, "Friday?")] }) });
+  expect(await screen.findByText("Friday?")).toBeTruthy();
+  expect(screen.queryByLabelText("Message everyone in the meet")).toBeNull();
 });
 
 // WHERE THE OUTCOME WAS POSTED IS SAID ONCE IT WAS, by the words the engine

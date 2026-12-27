@@ -694,11 +694,12 @@ const (
 	// CodeNotesFull is a note to a running turn that already holds as many
 	// notes as may wait unread; it clears once the turn reads them.
 	CodeNotesFull Code = "notes_full"
-	// CodeNotesSpent is a note to a running turn that has taken as many notes
-	// as a turn takes — the class that must not invite another attempt.
+	// CodeNotesSpent is a message from a person to a running turn or a meet that
+	// has taken as many as one takes: the class that must not invite another
+	// attempt.
 	CodeNotesSpent Code = "notes_spent"
-	// CodeNotRunning is a run or turn that is not running, or not waiting
-	// for what the call supplies.
+	// CodeNotRunning is a run, turn or meet that is not running, or not
+	// waiting for what the call supplies.
 	CodeNotRunning Code = "not_running"
 	// CodeNoBrowser is a run with no browser to show: none, withheld by its
 	// launch, or below the live view's floor; 409, its detail saying which.
@@ -1007,8 +1008,8 @@ const (
 	// CodeNodeSettingsNothingToKeep is a node that waits for nobody to have it keep a change. 409.
 	CodeNodeSettingsNothingToKeep Code = "node_settings_nothing_to_keep"
 
-	// CodeNodeLogUnread is a node that couldn't read the copy it keeps of its log. 503.
-	CodeNodeLogUnread Code = "node_log_unread"
+	// CodeNodeUnread is a node that couldn't read what it was asked of itself, as its log. 503.
+	CodeNodeUnread Code = "node_unread"
 
 	// THE WAKE FEEDS' DEAD LETTERS: an operator's discard of one entry under
 	// /feeds/dead-letters. Refusals carry `detail` and `hint` (`crewlet feeds
@@ -1510,9 +1511,9 @@ var codes = map[Code]string{
 	CodeNotesFull: "The turn already holds as many notes as it may before it " +
 		"reads them, so nothing was sent. Send it again once the turn has read " +
 		"them, at its next step.",
-	CodeNotesSpent: "The turn has taken as many notes as a turn takes, so " +
-		"nothing was sent, and sending it again changes nothing. Put the rest on " +
-		"the work item.",
+	CodeNotesSpent: "The turn or meet has taken as many messages from people as " +
+		"one takes, so nothing was sent, and sending it again changes nothing. " +
+		"Put the rest on the work item.",
 	CodeNotRunning:         "It is not running any more, or not waiting for this.",
 	CodeNoBrowser:          "This run has no browser to show. The detail says why.",
 	CodeBrowserHeld:        "Somebody else is controlling this browser.",
@@ -1708,7 +1709,7 @@ var codes = map[Code]string{
 	CodeNodeSettingsNothingToKeep: "That node isn't waiting to be told to keep a change of " +
 		"its settings.",
 
-	CodeNodeLogUnread: "That node couldn't read its own copy of its log. The detail says why.",
+	CodeNodeUnread: "That node couldn't read what it was asked of itself. The detail says why.",
 
 	CodeDeadLetterInvalid: "That is not a dead letter's id, so nothing was " +
 		"discarded. Name the entry by the id the dead-letter listing shows.",

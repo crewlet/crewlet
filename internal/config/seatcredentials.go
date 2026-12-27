@@ -16,9 +16,6 @@ import (
 //     engine seals there, so the document names none.
 //   - EXTERNAL mode: the variable the role position names, as written.
 //   - A seat off at the integration carries no identity: `enabled` decides.
-// ONLY ONCE THE INTEGRATION IS MIGRATED onto per-seat access
-// ([Company.SeatAccessMigratedFor]): stored blocks have no `enabled` and would
-// read as off, taking every transport down on upgrade.
 
 // bindSeatCredentials settles each agent seat's chat and code-host identities
 // as above. It runs where the org model is built ([Company.organization]).
@@ -43,15 +40,13 @@ func (c *Company) bindSeatCredentials(o *org.Organization) {
 			continue
 		}
 		h := seat.Handle()
-		if c.SeatAccessMigratedFor("slack") {
-			if role.SeatAccessEnabled("slack") {
-				seat.Slack.BotToken = sealed("slack", "BOT_TOKEN", h, seat.Slack.BotToken)
-				seat.Slack.SigningSecret = sealed("slack", "SIGNING_SECRET", h, seat.Slack.SigningSecret)
-			} else {
-				seat.Slack = org.SlackIdentity{}
-			}
+		if role.SeatAccessEnabled("slack") {
+			seat.Slack.BotToken = sealed("slack", "BOT_TOKEN", h, seat.Slack.BotToken)
+			seat.Slack.SigningSecret = sealed("slack", "SIGNING_SECRET", h, seat.Slack.SigningSecret)
+		} else {
+			seat.Slack = org.SlackIdentity{}
 		}
-		if c.SeatAccessMigratedFor("github") && seat.GitHub != nil && seat.GitHub.Enabled {
+		if seat.GitHub != nil && seat.GitHub.Enabled {
 			seat.GitHub.PrivateKey = sealed("github", "APP_KEY", h, seat.GitHub.PrivateKey)
 			seat.GitHub.WebhookSecret = sealed("github", "APP_WEBHOOK_SECRET", h, seat.GitHub.WebhookSecret)
 		}

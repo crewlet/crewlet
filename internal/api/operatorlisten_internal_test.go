@@ -182,6 +182,7 @@ func listenerSeatControls(opts operator.Options) operator.Options {
 		Announce: struct{ builtin.Announcer }{}, Org: func() *org.Organization { return nil }}
 	opts.Steer = builtin.SteerDeps{Asker: struct{ builtin.FleetAsker }{}, Wire: wire,
 		Runs: struct{ builtin.RunSteers }{}}
+	opts.Meets = struct{ builtin.MeetSteers }{}
 	return opts
 }
 

@@ -269,9 +269,9 @@ func TestARestartDoesNotReRaiseAStandingAlarm(t *testing.T) {
 		}
 		db := nodeFile(t)
 		first := start(t, db, t0, false)
-		observe(t, first, []statelog.Alarm{changed("datadog", "docs")})
+		observe(t, first, []statelog.Alarm{changed("desk", "docs")})
 		first.said = nil
-		observe(t, first, nil, statelog.AlarmRef{Kind: statelog.KindMCPToolsChanged, Entry: "datadog"})
+		observe(t, first, nil, statelog.AlarmRef{Kind: statelog.KindMCPToolsChanged, Entry: "desk"})
 		if got := names(first.said); !slices.Equal(got, []string{"cleared mcp_tools_changed"}) {
 			t.Fatalf("the stop handed on %v, want the judged server's clear alone", got)
 		}
@@ -280,11 +280,11 @@ func TestARestartDoesNotReRaiseAStandingAlarm(t *testing.T) {
 		if len(again.said) != 0 {
 			t.Fatalf("the boot handed on %v before reading the listings, want nothing", names(again.said))
 		}
-		if got := again.tracker.Runs(); got == nil || len(got.Runs) != 1 || got.Runs[0].Entry != "datadog" ||
+		if got := again.tracker.Runs(); got == nil || len(got.Runs) != 1 || got.Runs[0].Entry != "desk" ||
 			!got.Runs[0].Stands || !got.Runs[0].Since.Equal(t0) {
-			t.Fatalf("it says %+v, want datadog's change standing since %v", got, t0)
+			t.Fatalf("it says %+v, want desk's change standing since %v", got, t0)
 		}
-		observe(t, again, []statelog.Alarm{changed("datadog")})
+		observe(t, again, []statelog.Alarm{changed("desk")})
 		if len(again.said) != 0 {
 			t.Fatalf("reading the listings handed on %v, want nothing: the change stood", names(again.said))
 		}

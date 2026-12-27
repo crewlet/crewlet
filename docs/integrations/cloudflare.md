@@ -312,7 +312,6 @@ The card's findings, and what clears each:
 | `coverage_partial` | A note, not a fault (subject `cloudflare atlas permissions`): the provisioner token lacks one or more optional read permissions the atlas would [see more](#see-more-in-atlas) with. The integration is ready, nothing waits on them | Add the named permissions, or leave it |
 | `registration_orphaned` | Cloudflare holds active account tokens named like an agent token (`crewlet-...`) that the engine has no record of. A name holds no company, so in an account two companies share, each lists the other's agent tokens too | Delete the unused ones at Cloudflare. Crewlet never deletes a token it did not create |
 | `identity_failed` | An agent's token could not be minted, narrowed or rolled; its level names a group the account does not offer; somebody disabled it at Cloudflare; or Cloudflare would not read it back. The detail holds Cloudflare's reason or the missing group | Fix what the detail names, then **Retry** on the agent's row. For a token disabled at Cloudflare, choose **Turn back on** or **Keep off** |
-| `identity_missing` | For up to about a minute after you first connect, "access migration has not finished": the one-time step every per-agent integration passes through | Nothing; it clears by itself |
 
 An agent's own failures are also on its row on the **Agents** tab, with the control that answers them.
 

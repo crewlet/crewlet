@@ -10,13 +10,11 @@ import (
 var rules = map[string]seatname.Rule{
 	"app_store_connect": seatname.AppStoreConnect,
 	"meta_ads":          seatname.MetaAds,
-	"expo":              seatname.Expo,
 	"digitalocean":      seatname.DigitalOcean,
 	"google":            seatname.Google,
 	"gitlab":            seatname.GitLab,
 	"cloudflare":        seatname.Cloudflare,
 	"scaleway":          seatname.Scaleway,
-	"datadog":           seatname.Datadog,
 	"underscores":       {What: "Name", Min: 3, Max: 30, Underscores: true, LetterFirst: true},
 }
 
@@ -49,7 +47,7 @@ func TestTheNameIsCrewletAndTheHandle(t *testing.T) {
 	}{
 		{seatname.AppStoreConnect, "growth", "crewlet-growth"},
 		{seatname.MetaAds, "Growth Marketer", "crewlet-growth-marketer"},
-		{seatname.Expo, "qa.lead", "crewlet-qa-lead"},
+		{seatname.DigitalOcean, "qa.lead", "crewlet-qa-lead"},
 		{rules["underscores"], "growth marketer", "crewlet_growth_marketer"},
 		{seatname.AppStoreConnect, "!!", "crewlet-agent"},
 	} {
@@ -101,9 +99,8 @@ func TestEachVendorCutsToItsOwnLength(t *testing.T) {
 		rule seatname.Rule
 		max  int
 	}{
-		{seatname.GitLab, 30}, {seatname.Expo, 30}, {seatname.DigitalOcean, 30},
+		{seatname.GitLab, 30}, {seatname.DigitalOcean, 30},
 		{seatname.Cloudflare, 120}, {seatname.Scaleway, 64},
-		{seatname.Datadog, 64},
 	} {
 		if got := seatname.For(c.rule, "Example Co", long); len(got) != c.max {
 			t.Errorf("%s: a %d-character handle gave %d characters, want the vendor's %d",
@@ -128,7 +125,7 @@ func TestWordsAfterTheHandleSurviveTheCut(t *testing.T) {
 		!strings.HasPrefix(got, "crewlet-growth-word") {
 		t.Fatalf("words longer than the cap gave %q", got)
 	}
-	if got := seatname.ForWith(seatname.Expo, "Example Co", "growth", "", "--"); got != "crewlet-growth" {
+	if got := seatname.ForWith(seatname.DigitalOcean, "Example Co", "growth", "", "--"); got != "crewlet-growth" {
 		t.Fatalf("empty words gave %q, want crewlet-growth", got)
 	}
 }

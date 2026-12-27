@@ -12,9 +12,7 @@ import (
 var consoleNames = map[string][]string{
 	"github":            {"GitHub"},
 	"gitlab":            {"GitLab"},
-	"datadog":           {"Datadog"},
 	"cloudflare":        {"Cloudflare"},
-	"expo":              {"Expo"},
 	"digitalocean":      {"DigitalOcean"},
 	"scaleway":          {"Scaleway"},
 	"aws":               {"AWS", "CloudFormation"},

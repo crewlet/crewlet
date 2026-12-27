@@ -85,7 +85,7 @@ func TestARepeatAskJoinsTheRequestStillOpen(t *testing.T) {
 		first, repeat map[string]any
 	}{
 		{builtin.AskToMergeTool, pullMergeArgs(pullHead), map[string]any{
-			"change": "https://github.com/acme/web/pull/42", "head": strings.ToUpper(pullHead),
+			"change": "https://github.com/Acme/Web/pull/42", "head": strings.ToUpper(pullHead),
 			"method": "merge", "reason": "QA approved it, please merge"}},
 		{builtin.AskToDeployTool, deployArgs(), map[string]any{
 			"repo": "https://github.com/acme/web", "commit": deployCommit, "changes": []any{"#42", "41", "42"},

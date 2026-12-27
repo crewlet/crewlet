@@ -8,7 +8,7 @@
  * reference name a node by its identity, never by its name; an inherited lead
  * is the engine's, and is never shown after the unit declares or clears its
  * own or moves under another parent; a seat's handle, running identity and
- * Datadog fallback are read from the right source; a seat's manager is read
+ * the settings that name it are read from the right source; a seat's manager is read
  * only from a check of the draft as it stands; and the reporting chart is the
  * model's forest with every seat under its current name, keyed by node, with
  * the cycle group last.

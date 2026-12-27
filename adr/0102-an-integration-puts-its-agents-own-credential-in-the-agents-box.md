@@ -6,7 +6,6 @@
   - `internal/seataccess.TestAnOnSeatsBoxHoldsEveryCredentialItsToolReads`
   - `internal/seataccess.TestAnOnSeatsBoxIsItsToolWithNoLine`
   - `internal/seataccess.TestAVendorGainsBoxDefaultsOnlyByAReviewedChange`
-  - `internal/expo.TestAnOnExpoAgentsBoxHoldsItsLiveTokenWithNoLine`
   - `internal/engine.TestAGitHubAgentsBoxHoldsItsAppTokenAndItsFileWithNoLine`
   - `internal/engine.TestALineAnIntegrationsCredentialReplacesIsSaid`
   - `internal/engine.TestAToolTokenUnderASignInNameIsWithheldAndSaid`
@@ -47,9 +46,8 @@ vendor and nothing to use it with.
 
 The second obvious shape lets a person's line win, as it wins for a setting.
 It would let the line hand the box a broader credential than the agent's own
-(Expo's provisioner token holds Admin on the account, beyond every level an
-agent may hold) or one that outlives turning the agent off, while the Agents
-tab reports the level the agent's own credential holds. The integration's
+(the company's own provisioner token, beyond every level an agent may hold) or
+one that outlives turning the agent off, while the Agents tab reports the level the agent's own credential holds. The integration's
 state is the one authority on which identity the box acts as.
 
 ## What this does not decide

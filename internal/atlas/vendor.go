@@ -22,7 +22,6 @@ const (
 	VendorCloudflare   Vendor = "cloudflare"
 	VendorDatadog      Vendor = "datadog"
 	VendorDigitalOcean Vendor = "digitalocean"
-	VendorExpo         Vendor = "expo"
 	VendorGitHub       Vendor = "github"
 	VendorGitLab       Vendor = "gitlab"
 	VendorGitlet       Vendor = "gitlet"
@@ -39,7 +38,7 @@ const (
 // Vendors is every vendor the engine knows, [VendorOther] last.
 var Vendors = []Vendor{
 	VendorAWS, VendorAnthropic, VendorApple, VendorAtlassian, VendorCloudflare,
-	VendorDatadog, VendorDigitalOcean, VendorExpo, VendorGitHub,
+	VendorDatadog, VendorDigitalOcean, VendorGitHub,
 	VendorGitLab, VendorGitlet, VendorGoogle, VendorGoogleCloud, VendorMeta,
 	VendorOpenAI, VendorScaleway, VendorSlack, VendorXAI, VendorOther,
 }

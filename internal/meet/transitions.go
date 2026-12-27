@@ -193,13 +193,14 @@ func (m Meet) Leave(key string, why Reason, at time.Time) (Meet, types.MeetLeft,
 }
 
 // Send numbers one message of kind, answering the new seq: from a joined
-// participant, by its key, or the engine's own word where from is empty. A
-// participant's message marks what it spoke and counts against the budget
-// ([ErrBudgetSpent] once it is spent), but for the meet's first outcome, so that
+// participant, by its key, or the engine's own word where from is empty. A person's
+// is [Meet.Steer]'s. A participant's message marks what it spoke and counts against the
+// budget ([ErrBudgetSpent] once it is spent), but for the meet's first outcome, so that
 // one can always be put. Its addressees are to's keys, every other participant
 // still in it where to is empty: it is sent to each joined one, whose wait it ends
 // ([Participant.Unread]), and marks each it asks: all of them where asksAnswer or an
 // outcome does, and the standing outcome's writer whatever it says ([Meet.IsDone]).
+// to may name a person who has spoken in it too ([Person.Name]), whom asksAnswer asks.
 // The caller builds the row with [MessageSent].
 func (m Meet) Send(from string, to []string, asksAnswer bool, kind types.MeetMessageKind, at time.Time,
 ) (Meet, int, error) {
@@ -225,7 +226,7 @@ func (m Meet) Send(from string, to []string, asksAnswer bool, kind types.MeetMes
 		if key == from {
 			return Meet{}, 0, fmt.Errorf("meet: %q addressed a message to itself", key)
 		}
-		if m.indexOf(key) < 0 {
+		if m.indexOf(key) < 0 && m.personAt(key) < 0 {
 			return Meet{}, 0, fmt.Errorf("%w: %q", ErrNotParticipant, key)
 		}
 	}
@@ -248,6 +249,9 @@ func (m Meet) Send(from string, to []string, asksAnswer bool, kind types.MeetMes
 		if p.State == StateJoined {
 			m.Participants[i].Unread = m.Seq
 		}
+	}
+	if asksAnswer {
+		m = m.asking(to, at)
 	}
 	switch kind {
 	case types.MeetKindOutcome:

@@ -15,7 +15,7 @@ import "sync"
 // cmd/crewlet's TestTheHookPaysLittleForTheEnginesInit holds init to a budget.
 var goPackages = sync.OnceValue(func() map[string]bool {
 	return map[string]bool{
-		"accessdomain": true, "activityline": true, "accessmigrate": true, "accessreview": true, "adr": true, "agentaccess": true, "alarmwake": true,
+		"accessdomain": true, "activityline": true, "accessreview": true, "adr": true, "agentaccess": true, "alarmwake": true,
 		"advisor": true, "advisordomain": true, "duty": true, "modelpass": true, "modulekeep": true, "modulesapi": true, "api": true, "atlas": true, "atlasdomain": true, "derive": true, "dictation": true, "gather": true, "codescan": true, "collecttest": true, "deployfiles": true,
 		"argval": true, "toolargs": true, "toolschema": true, "toolschematest": true, "artifactdata": true, "artifactdataapi": true, "artifacts": true, "asks": true, "storeindex": true,
 		"artifactrender": true, "artifactsapi": true, "artifactsdomain": true, "artifactserve": true,
@@ -32,10 +32,10 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"compact": true, "config": true, "configapi": true, "configplane": true, "crewlet": true,
 		"confluence": true, "control": true, "coord": true, "copilottrust": true,
 		"coordtest": true, "costlimit": true, "credential": true, "cron": true,
-		"dashspec": true, "datadog": true, "datasetsapi": true, "decision": true, "decltype": true, "delegated": true, "deliver": true,
+		"dashspec": true, "datasetsapi": true, "decision": true, "decltype": true, "delegated": true, "deliver": true,
 		"digitalocean": true, "docindex": true, "doclet": true, "devtoolsgate": true, "docsgate": true, "e2e": true,
 		"engine": true, "enginedocs": true, "engineparent": true, "enginesource": true, "envfile": true, "envref": true, "errorcount": true, "es256": true, "estate": true, "executordomain": true, "executordomaintest": true, "executorkeep": true, "executorread": true,
-		"eventfan": true, "eventfantest": true, "events": true, "execstate": true, "expo": true,
+		"eventfan": true, "eventfantest": true, "events": true, "execstate": true,
 		"externaltest": true, "fixedwait": true, "fleet": true, "fleetsecrets": true, "fleettime": true, "flock": true,
 		"foldername": true, "github": true, "gitlab": true, "gitproc": true, "gitref": true, "gittest": true, "admob": true, "adsense": true, "googleads": true, "googleanalytics": true, "googleplay": true, "googleauth": true, "googlecloud": true, "googlegrowth": true, "growth": true, "holderask": true, "home": true, "homecache": true, "host": true, "hostbox": true, "hostreach": true,
 		"heldtest": true, "helperbuild": true, "helpersource": true, "hostboxtest": true, "httpjson": true, "httprelay": true, "httpx": true, "httpxtest": true, "iam": true,
@@ -64,10 +64,10 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"redact": true, "registry": true, "repoconfigapi": true, "research": true, "redacttest": true, "references": true, "reference": true, "regexlit": true, "regexlittest": true, "repoconfig": true, "rendezvous": true, "replicated": true, "routing": true, "runner": true, "runanswer": true, "runstep": true, "runtoken": true,
 		"s3fake": true, "s3obj": true, "sandbox": true, "scaleway": true, "sandboxtest": true, "boxscripttest": true, "scenario": true, "searchconsole": true,
 		"schedule": true, "scheduletest": true, "screen": true, "search": true, "seat": true,
-		"seam": true, "seataccess": true, "seataccesstest": true, "seatname": true, "secrets": true, "secretsapi": true, "session": true, "settingsfile": true, "setup": true, "plan": true,
+		"seam": true, "seataccess": true, "seataccesstest": true, "seatname": true, "secrets": true, "secretsapi": true, "selfprofile": true, "session": true, "settingsfile": true, "setup": true, "plan": true,
 		"setupapi": true, "setuptest": true, "shellword": true, "shellwordtest": true, "signedask": true, "signedasktest": true, "shortcopy": true, "sigv4": true, "skillname": true, "skills": true,
 		"skillsync": true, "slack": true, "ssh": true, "sshdtest": true, "slideformat": true, "solo": true, "sockcount": true,
-		"sourcetree": true, "speech": true, "spendguard": true, "spendguardtest": true, "sqlledger": true,
+		"sourcetree": true, "speech": true, "spendguard": true, "spendguardtest": true, "sqlledger": true, "stacks": true,
 		"standintest": true, "statelog": true, "statelogtest": true, "static": true, "steer": true, "stoppedwrites": true,
 		"steersourcetest": true, "store": true, "storegate": true, "storetest": true, "stream": true, "structured": true,
 		"svgsafe": true, "testbinary": true, "textcut": true, "textindex": true, "tokens": true,
@@ -75,7 +75,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"toolsession": true, "toolsessiontest": true,
 		"topics": true, "tracing": true, "turn": true, "turnctx": true, "types": true,
 		"ticket": true, "trashreap": true, "treegate": true,
-		"usage": true, "vendortext": true, "vaultkeyring": true, "vaultkeyringtest": true, "version": true, "watch": true, "webgate": true, "webhooks": true, "webpush": true, "webpushtest": true, "whsec": true, "wiregate": true,
+		"usage": true, "vendortext": true, "vaultkeyring": true, "vaultkeyringtest": true, "version": true, "walled": true, "watch": true, "webgate": true, "webhooks": true, "webpush": true, "webpushtest": true, "whsec": true, "wiregate": true,
 		"words": true, "wordsgate": true, "workapi": true, "workkey": true, "worklet": true,
 		"yamledit": true,
 	}

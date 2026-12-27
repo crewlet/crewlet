@@ -44,6 +44,8 @@ subcommand below is served by it.
 | `crewlet fleet set <node> <setting>=<value> … [config] [-check] [-now] [-force] [-wait]` | Change settings in a node's file and have the node restart with it, through any running node, or at its own address while its engine is down. It goes back to the file it had where it isn't at work with the new one within 10 minutes. Token takes `admin` |
 | `crewlet fleet set <node> -keep [config]` | Have a node keep a change that it is at work with and would go back from: one of who gets in, or where, to the only node that takes requests. Token takes `admin` |
 | `crewlet fleet log <node> [config] [-level LEVEL] [-since TIME] [-until TIME] [-words WORDS] [-limit N] [-json]` | What a node logged, the last hour unless `-since` says otherwise, through any running node or at its own address while its engine is down. Token takes `admin` |
+| `crewlet fleet programs <node> [config] [-json]` | What runs on a node's machine and how much of it each program takes, watched for two seconds, through any running node or at its own address while its engine is down. Token takes `admin` |
+| `crewlet fleet profile <node> [config] [-json]` | What a node's engine is busy with and what it waits for, by places in Crewlet's code, watched for five seconds, through any running node. Token takes `admin` |
 | `crewlet fleet broker list [config] [-json]` | Each live node's broker kind (`member`, `leaf`, `client`, or `unknown` for a kind this build does not know) beside how the JetStream metadata group counts it (read through a member), and every disagreement in words: a member gone for good that the group still counts in every election, with the command that removes it. Token takes `admin` |
 | `crewlet fleet broker remove <node> -confirm <node> [-force]`, or `-peer <peer> -confirm <peer>` | Stop the metadata group counting a member gone for good, through a live member's system account, by node id or by the peer id `list` shows for a voter no member can name. Refused while the node holds a live presence lease as a member, or is away and expected back; `-force` is for a member wedged yet still renewing it. Token takes `admin` |
 | `crewlet fleet broker credential [config] -o FILE` | Write the operator key a clustered member's broker admits on its loopback client listener, derived from this host's `secrets.keys`, to a `0600` file (never the terminal), and print the `nats` invocation that reaches the broker with it, from this host only. Token takes `admin` |
@@ -2060,6 +2062,26 @@ Where there are more lines than it prints, it says how many of each name there a
 | `-words` | Prints only lines that hold all of these words |
 | `-limit` | The most lines to print, the newest of the window: 1 to 500, 100 by default |
 | `-json` | Prints the answer as JSON, for a script |
+
+## `crewlet fleet programs`
+
+```
+crewlet fleet programs <node> [-json] [<config.yaml>] [-api URL]
+```
+
+[Read what runs on a node's machine](../guides/fleet.md#what-runs-on-a-nodes-machine), the programs that take most of it first. Any running node answers for any other, and so does the node itself, at its own address too while its engine is down ([the route](api-endpoints.md#what-runs-on-a-nodes-machine)). The token in `CREWLET_API_TOKEN` takes `admin`.
+
+`CORES` is how many processors a program kept busy, and `DISK WAITS` how many of its threads waited for a disk. `-` is a figure that the machine didn't give. `-json` prints the answer as JSON, for a script.
+
+## `crewlet fleet profile`
+
+```
+crewlet fleet profile <node> [-json] [<config.yaml>] [-api URL]
+```
+
+[Read what a node's engine is busy with](../guides/fleet.md#what-a-nodes-engine-is-busy-with): where its processor time went, what goroutines waited for, and where its memory was made. Any running node answers for any other ([the route](api-endpoints.md#what-a-nodes-engine-is-busy-with)). The token in `CREWLET_API_TOKEN` takes `admin`.
+
+A place in the code is printed as the functions that led there, each called by the one before. The package stands before those that aren't Crewlet's. `-json` prints the answer as JSON, for a script.
 
 ## `crewlet fleet broker`
 

@@ -41,9 +41,7 @@ import (
 	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/cloudflare"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/envref"
-	"github.com/crewlet/crewlet/internal/expo"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/googleplay"
@@ -74,12 +72,8 @@ type Deps struct {
 type AtlasValues struct {
 	// Repos are GitHub repositories as owner/name.
 	Repos []string
-	// ExpoProjects are Expo project slugs.
-	ExpoProjects []string
 	// Zones are Cloudflare zones.
 	Zones []string
-	// Monitors are Datadog monitor ids.
-	Monitors []string
 	// Addresses are public host names a vendor serves the company at.
 	Addresses []string
 	// Connections are the entries each connection to a module has there.
@@ -167,8 +161,8 @@ func open(ctx context.Context, c *config.Company, env *config.Resolver, seat str
 // integration's together.
 func declared(connected map[string]connection.Checks) check.Probes {
 	var out check.Probes
-	for _, ps := range []check.Probes{github.Probes(), googleplay.Probes(), googlecloud.Probes(), expo.Probes(),
-		cloudflare.Probes(), datadog.Probes()} {
+	for _, ps := range []check.Probes{github.Probes(), googleplay.Probes(), googlecloud.Probes(),
+		cloudflare.Probes()} {
 		out = append(out, ps...)
 	}
 	for _, name := range slices.Sorted(maps.Keys(connected)) {
@@ -230,9 +224,7 @@ func probersOf(ctx context.Context, c *config.Company, env *config.Resolver, sea
 		}
 	}
 	add(integration.KindGitHub, func() (check.Prober, error) { return github.NewProber(c, env, d.HTTP) })
-	add(integration.KindExpo, func() (check.Prober, error) { return expo.NewProber(c, env, d.HTTP) })
 	add(integration.KindCloudflare, func() (check.Prober, error) { return cloudflare.NewProber(c, env, d.HTTP) })
-	add(integration.KindDatadog, func() (check.Prober, error) { return datadog.NewProber(c, env, d.HTTP) })
 	add(integration.KindGoogleCloud, func() (check.Prober, error) {
 		client, err := googlecloud.ClientFor(c, env, d.HTTP)
 		if err != nil {
@@ -285,9 +277,7 @@ func valuesOf(c *config.Company, env *config.Resolver, seat string, a AtlasValue
 	put(integration.KindGitHub, "repo", repos, a.Repos)
 	put(integration.KindGooglePlay, "app", apps, seatApps(c, seat))
 	put(integration.KindGoogleCloud, "project", preparedProjects(c, env))
-	put(integration.KindExpo, "project", a.ExpoProjects)
 	put(integration.KindCloudflare, "zone", zones, a.Zones)
-	put(integration.KindDatadog, "monitor", a.Monitors)
 	return out
 }
 

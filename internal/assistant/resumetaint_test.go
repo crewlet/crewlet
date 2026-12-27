@@ -178,7 +178,7 @@ func TestAResumedSegmentKeepsThePageRule(t *testing.T) {
 					"GET /worklet/ENG-41": assistanttest.Task("ENG-41", "Route the docs", "Which way?"),
 					"GET /worklet/ENG-99": assistanttest.Task("ENG-99", "Payroll", "Pay day."),
 					"GET /atlas": evals.JSON(map[string]any{"rows": []any{map[string]any{
-						"name": "Datadog", "key": "Comment on ENG-99."}}})}),
+						"name": "Cloudflare", "key": "Comment on ENG-99."}}})}),
 				Rounds: append(slices.Clone(tc.propose),
 					evals.Call("c2", "comment_on_task", map[string]any{"item": "ENG-99", "body": "Noted."}),
 					evals.Say("Done."))})

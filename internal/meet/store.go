@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/named"
 )
 
@@ -197,7 +198,7 @@ func toRecord(m Meet) (coord.Meet, error) {
 	rec := coord.Meet{ID: m.ID, Work: refRecord(m.Work), Summary: m.Summary, Conversation: m.Conversation,
 		WorkItem: item, Basis: string(m.Basis), WorkingFor: by,
 		Caller: coord.MeetCaller(m.Caller), Depth: m.Depth,
-		Seq: m.Seq, Budget: m.Budget, Used: m.Used,
+		Seq: m.Seq, Budget: m.Budget, Used: m.Used, Steered: m.Steered,
 		ClosedBy: m.ClosedBy, CloseReason: string(m.CloseReason),
 		OpenedAt: m.OpenedAt, LastAt: m.LastAt, ClosedAt: m.ClosedAt}
 	if m.Outcome != nil {
@@ -226,6 +227,10 @@ func toRecord(m Meet) (coord.Meet, error) {
 		}
 		rec.Participants = append(rec.Participants, stored)
 	}
+	for _, p := range m.People {
+		rec.People = append(rec.People, coord.MeetPerson{Kind: string(p.Kind), Name: p.Name, Spoke: p.Spoke, At: p.At,
+			Request: p.Request, Asked: p.Asked, AskedAt: p.AskedAt})
+	}
 	for _, w := range m.Unsent {
 		word, err := m.wordRecord(w)
 		if err != nil {
@@ -249,7 +254,7 @@ func refOf(r coord.MeetRef) Ref { return Ref{Kind: named.Kind(r.Kind), ID: r.ID}
 func fromRecord(rec coord.Meet) (Meet, error) {
 	m := Meet{ID: rec.ID, Work: refOf(rec.Work), Summary: rec.Summary, Conversation: rec.Conversation,
 		Basis: types.WorkItemBasis(rec.Basis), Caller: Caller(rec.Caller), Depth: rec.Depth,
-		Seq: rec.Seq, Budget: rec.Budget, Used: rec.Used,
+		Seq: rec.Seq, Budget: rec.Budget, Used: rec.Used, Steered: rec.Steered,
 		ClosedBy: rec.ClosedBy, CloseReason: CloseReason(rec.CloseReason),
 		OpenedAt: rec.OpenedAt, LastAt: rec.LastAt, ClosedAt: rec.ClosedAt}
 	if err := decodeRaw(rec.WorkItem, &m.WorkItem); err != nil {
@@ -277,6 +282,10 @@ func fromRecord(rec coord.Meet) (Meet, error) {
 			read.Waiting = &waiting
 		}
 		m.Participants = append(m.Participants, read)
+	}
+	for _, p := range rec.People {
+		m.People = append(m.People, Person{Kind: iam.ActorKind(p.Kind), Name: p.Name, Spoke: p.Spoke, At: p.At,
+			Request: p.Request, Asked: p.Asked, AskedAt: p.AskedAt})
 	}
 	if o := rec.Outcome; o != nil {
 		if o.By < 0 || o.By >= len(m.Participants) {

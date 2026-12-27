@@ -230,10 +230,10 @@ func TestAnAgentIsOnWhereAModuleHasSomethingForIt(t *testing.T) {
 func TestAnIntegrationOfTheEnginesOwnIsNoConnection(t *testing.T) {
 	t.Parallel()
 	var c config.Integrations
-	if err := json.Unmarshal([]byte(`{"expo": {}, "Slack": {}, "stripe": {}}`), &c); err != nil {
+	if err := json.Unmarshal([]byte(`{"gitlab": {}, "Slack": {}, "stripe": {}}`), &c); err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Connections) != 1 || c.Expo == nil || c.Slack == nil {
+	if len(c.Connections) != 1 || c.GitLab == nil || c.Slack == nil {
 		t.Errorf("it reads as %+v", c)
 	}
 	c.Connections["slack"] = config.Connection{}
@@ -248,9 +248,9 @@ func TestAMisspeltIntegrationIsToldByItsName(t *testing.T) {
 	t.Parallel()
 	for _, doc := range []string{
 		"name: Acme\nintegrations:\n  gihub: {token: x}\n",
-		"name: Acme\nroles:\n  - name: Ada\n    integrations: {expoo: {level: viewer}}\n",
-		"name: Acme\nroles:\n  - name: Ada\n    integrations: {expoo: {enabled: true, level: viewer}}\n",
-		"name: Acme\nroles:\n  - name: Ada\n    integrations: {expoo: {scope: [x]}}\n",
+		"name: Acme\nroles:\n  - name: Ada\n    integrations: {gitlabb: {level: viewer}}\n",
+		"name: Acme\nroles:\n  - name: Ada\n    integrations: {gitlabb: {enabled: true, level: viewer}}\n",
+		"name: Acme\nroles:\n  - name: Ada\n    integrations: {gitlabb: {scope: [x]}}\n",
 	} {
 		_, err := config.ParseCompany([]byte(doc))
 		if err == nil || !strings.Contains(err.Error(), "the spelling of the integration's name") {
@@ -872,13 +872,11 @@ roles:
 	}
 
 	for _, kind := range []string{"stripe", "stripe_eu"} {
-		if !c.SeatAccessConnected(kind) || !c.SeatAccessMigratedFor(kind) || c.SeatAccessPending(kind) ||
-			c.SeatCredentialMode(kind, true) != config.SeatCredentialEngine {
-			t.Errorf("%s is connected %v, migrated %v, pending %v and %s", kind, c.SeatAccessConnected(kind),
-				c.SeatAccessMigratedFor(kind), c.SeatAccessPending(kind), c.SeatCredentialMode(kind, true))
+		if !c.SeatAccessConnected(kind) || c.SeatCredentialMode(kind, true) != config.SeatCredentialEngine {
+			t.Errorf("%s is connected %v and %s", kind, c.SeatAccessConnected(kind), c.SeatCredentialMode(kind, true))
 		}
 	}
-	if c.SeatAccessConnected("stripe_us") || c.SeatAccessMigratedFor("stripe_us") {
+	if c.SeatAccessConnected("stripe_us") {
 		t.Error("a connection nobody made is one")
 	}
 }

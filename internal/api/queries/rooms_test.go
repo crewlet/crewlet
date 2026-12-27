@@ -28,11 +28,13 @@ import (
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/issuereport"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/nodelog"
 	"github.com/crewlet/crewlet/internal/research"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/search"
+	"github.com/crewlet/crewlet/internal/selfprofile"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/tokens"
@@ -83,10 +85,18 @@ func roomQueries(t *testing.T) map[string][]string {
 	return calls
 }
 
-// emptyLogs is a fleet none of whose nodes logged anything.
-type emptyLogs struct{}
+// emptyNodes is a fleet none of whose nodes logged or runs anything.
+type emptyNodes struct{}
 
-func (emptyLogs) NodeLog(context.Context, string, nodelog.Query) (nodelog.Answer, error) {
+func (emptyNodes) NodePrograms(context.Context, string) (machine.Programs, error) {
+	return machine.Programs{}, nil
+}
+
+func (emptyNodes) NodeProfile(context.Context, string) (selfprofile.Profile, error) {
+	return selfprofile.Profile{}, nil
+}
+
+func (emptyNodes) NodeLog(context.Context, string, nodelog.Query) (nodelog.Answer, error) {
 	return nodelog.Answer{}, nil
 }
 
@@ -214,8 +224,8 @@ func everySeam(t *testing.T) queries.Sources {
 		OperatorLimits: coordmemory.NewFleet(),
 		// THE ADVISOR'S LOG, holding nothing.
 		Advisor: emptyAdvisor{}, Machines: emptyAdvisor{},
-		// AND WHAT ITS NODES LOGGED, nothing.
-		NodeLogs: emptyLogs{},
+		// AND WHAT GOES ON INSIDE ITS NODES, nothing.
+		NodeLooks: emptyNodes{},
 		// THE FLEET'S BACKUP REGISTER, which every node opens.
 		Backups: register{},
 		// THE ARTIFACTS AND THEIR DATASTORES, each its own seam because a
@@ -567,6 +577,8 @@ var readOutsideTheDashboard = map[string]string{
 	"code_repo_readers": "an admin's script: GET /gitlet/repos/{name}/readers, as docs/guides/gitlet.md prints it",
 	"advisor_capacity":  "the Advisor's deep run and an admin's script: GET /advisor/capacity (docs/guides/advisor.md)",
 	"node_log":          "`crewlet fleet log`, Ask Crewlet and the Advisor's look: GET /fleet/log/{node} (docs/guides/fleet.md)",
+	"node_programs":     "`crewlet fleet programs`, Ask Crewlet and the Advisor's look: GET /fleet/programs/{node} (docs/guides/fleet.md)",
+	"node_profile":      "`crewlet fleet profile`, Ask Crewlet and the Advisor's look: GET /fleet/profile/{node} (docs/guides/fleet.md)",
 }
 
 // AND THE SWEEP ITSELF CANNOT GO QUIET.

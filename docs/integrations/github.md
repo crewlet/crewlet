@@ -388,11 +388,6 @@ exactly these, under GitHub's names. A seat's `code.access`
   goes to people rather than a delegate. A private repository on a plan without
   branch protection requires no check of its own, so a delegation rule names the
   check runs its merges and deploys need ([Checks a rule requires](../guides/delegated-decisions.md#checks-a-rule-requires)).
-- **Seats migrated from tiers** keep exactly what their tier granted:
-  `read_only` holds Contents, Issues, Pull requests, Checks, Actions and
-  Deployments at Read-only; `review` raises Issues and Pull requests to Read and
-  write; `full_access` raises Contents and Checks too, plus Workflows where the
-  seat had opted in.
 
 ### On, off and remove
 

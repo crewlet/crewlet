@@ -186,6 +186,8 @@ var contract = []Entry{
 	{"MEET_CLOSE_REASONS", ReadLiteral, "internal/meet.TestTheDashboardKnowsEveryMeetCode"},
 	{"MEET_PARTICIPANT_STATES", ReadLiteral, "internal/meet.TestTheDashboardKnowsEveryMeetCode"},
 	{"MEET_MESSAGE_KINDS", ReadLiteral, "internal/meet.TestTheDashboardKnowsEveryMeetCode"},
+	{"MEET_MESSAGE_MAX_RUNES", ReadScalar,
+		"internal/agent/steer.TestTheDashboardBoundsWhatAPersonSendsAtTheEnginesCap"},
 
 	// named.ts
 	{"NAMED_REF_KINDS", ReadLiteral, "internal/api/queries.TestTheDashboardNamesWhatTheEngineNames"},
@@ -747,7 +749,8 @@ var contract = []Entry{
 	{"ACTIVITY_TAGS", ReadLiteral, "internal/activityline.TestTheDashboardReadsEveryTag"},
 
 	// steer.ts
-	{"STEER_NOTE_MAX_RUNES", ReadScalar, "internal/agent/steer.TestTheDashboardBoundsANoteAtTheEnginesCap"},
+	{"STEER_NOTE_MAX_RUNES", ReadScalar,
+		"internal/agent/steer.TestTheDashboardBoundsWhatAPersonSendsAtTheEnginesCap"},
 	{"STEER_READS", ReadLiteral, "internal/agent/steer.TestTheDashboardKnowsWhenANoteIsRead"},
 	{"STEER_BOUNDARIES", ReadLiteral, "internal/events/types.TestTheDashboardNamesEverySteerBoundary"},
 	{"STEER_OUTCOMES", ReadLiteral, "internal/events/types.TestTheDashboardNamesEverySteerOutcome"},
@@ -1272,7 +1275,6 @@ var contract = []Entry{
 
 	// access.ts
 	{"AccessAnswer", ReadInterface, "internal/seataccess.TestTheDashboardReadsAccessAsTheEngineWritesIt"},
-	{"AccessNotice", ReadInterface, "internal/seataccess.TestTheDashboardReadsAccessAsTheEngineWritesIt"},
 	{"AccessOptions", ReadInterface, "internal/seataccess.TestTheDashboardReadsAccessAsTheEngineWritesIt"},
 	{"AccessLevel", ReadInterface, "internal/seataccess.TestTheDashboardReadsAccessAsTheEngineWritesIt"},
 	{"AccessPermission", ReadInterface, "internal/seataccess.TestTheDashboardReadsAccessAsTheEngineWritesIt"},

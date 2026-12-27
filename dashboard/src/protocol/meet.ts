@@ -112,9 +112,12 @@ export interface MeetMessage {
   seq: number;
   at: string;
   /** The key of the participant that wrote it, as `closed_by`; empty for the
-   *  engine's own word. */
+   *  engine's own word; the name of a person where `from_kind` says one did. */
   from: string;
-  /** The keys it was addressed to; empty for everyone in the meet. */
+  /** Set only where a person wrote it, who is no participant: `human`, whose name is
+   *  their seat's handle, or `operator`, whose name is their login. */
+  from_kind?: "human" | "operator" | string;
+  /** Whom it was addressed to, by key or a person's name; empty for everyone in the meet. */
   to: string[];
   /** The words, redacted as they were published. */
   words: string;

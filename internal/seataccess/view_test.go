@@ -69,23 +69,23 @@ func TestALaneViewSaysWhatTheGrantLeavesUnused(t *testing.T) {
 // nothing. Mutation: drop the remedy or name the level by its id and this fails.
 func TestALaneViewWordsALevelAndARefusal(t *testing.T) {
 	t.Parallel()
-	offer := seataccess.Options{Lane: seataccess.LaneDatadog,
-		Levels: []seataccess.Level{{ID: "r1", Name: "Datadog Standard Role"}}}
-	answer := seataccess.Answer{Kind: integration.KindDatadog,
+	offer := seataccess.Options{Lane: robots,
+		Levels: []seataccess.Level{{ID: "r1", Name: "Build"}}}
+	answer := seataccess.Answer{Kind: robotsKind,
 		Options: []seataccess.Options{offer},
 		Seats: []seataccess.SeatAnswer{{Handle: "qa", Name: "QA Engineer",
-			Lanes: map[seataccess.Lane]seataccess.LaneAnswer{seataccess.LaneDatadog: {
+			Lanes: map[seataccess.Lane]seataccess.LaneAnswer{robots: {
 				Desired: seataccess.Desired{Enabled: true, Level: "r1"},
 				Sync: &seataccess.SyncResult{Outcome: seataccess.OutcomeFailed,
 					Error: &seataccess.Failure{Said: "the key lacks user_access_manage",
 						Remedy: "Grant it to the integration's key"}},
 				Plan: []seataccess.Step{{Op: seataccess.OpCreate, Text: "Create the account"}}}}}}}
 
-	view, ok := seataccess.ViewOf(answer, "qa", seataccess.LaneDatadog, seataccess.ViewQuery{})
+	view, ok := seataccess.ViewOf(answer, "qa", robots, seataccess.ViewQuery{})
 	if !ok {
 		t.Fatal("the agent's lane was not found")
 	}
-	if view.Grant != "Datadog Standard Role" || view.Holds != "No account yet" ||
+	if view.Grant != "Build" || view.Holds != "No account yet" ||
 		view.Outcome != "Refused" ||
 		view.Refusal != "the key lacks user_access_manage (Grant it to the integration's key)" ||
 		view.Status != seataccess.StatusRefused || len(view.Plan) != 1 || view.AppHolds != "" {
