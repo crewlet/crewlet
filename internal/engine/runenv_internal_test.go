@@ -565,6 +565,7 @@ roles:
 		&org.RoleSandbox{Env: map[string]string{"DESK_ARGS": "a person's"}}, nil, []seataccess.BoxDefault{
 			{Kind: "desk", Env: "DESK_ARGS", Credential: true, Value: boxFill{seataccess.BoxFill{Text: args, Secrets: []string{"k1"}}}},
 			{Kind: "desk", Env: "DESK_NONE", Value: boxFill{}},
+			{Kind: "desk", Env: "ANTHROPIC_API_KEY", Credential: true, Value: boxFill{seataccess.BoxFill{Text: args, Secrets: []string{"k1"}}}},
 			{Kind: "shop", Env: "SHOP_TOKEN", Credential: true, Value: boxFill{seataccess.BoxFill{Left: "Fill in its Token"}}},
 			{Kind: "shop", File: &seataccess.BoxFile{Path: "shop.json", Content: boxFill{seataccess.BoxFill{Left: "Fill in its Token"}}}},
 		})
@@ -583,5 +584,8 @@ roles:
 	}
 	if over, set := made.env["DESK_ARGS"]; set {
 		t.Errorf("DESK_ARGS is laid over as %q", over)
+	}
+	if _, set := made.homePaths["ANTHROPIC_API_KEY"]; set || !slices.Equal(made.withheld, []string{"ANTHROPIC_API_KEY"}) {
+		t.Errorf("an app's credential under the model's own name: withheld %v, want it told and never set", made.withheld)
 	}
 }
