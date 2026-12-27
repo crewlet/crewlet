@@ -288,8 +288,10 @@ func (c *Conn) Respond(ctx context.Context, r Response) []Result {
 		}
 		telling.Lock()
 		defer telling.Unlock()
-		if !c.opts.Unobserved && !c.Stopped() {
-			// A LIST OF ITS OWN: the host holds the one it was told before.
+		if !c.opts.Unobserved {
+			// IN ITS RECORD THOUGH IT WAS STOPPED MEANWHILE: a harness that is told to go
+			// ends what it runs, and writes that down before it exits. A list of its own,
+			// since the host holds the one it was told before.
 			seen = slices.Clone(seen)
 			seen[j].Answer = answer
 			tell(seen)
