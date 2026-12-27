@@ -1,4 +1,5 @@
-// Package nodelog is the copy a node keeps of its own log, and the reading of it.
+// Package nodelog is the copy a node keeps of its own log, and the reading of it: one of the
+// questions that a node answers about itself (ADR-3876).
 //
 // # Why a copy
 //
