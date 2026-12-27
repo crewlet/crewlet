@@ -238,10 +238,8 @@ func Run(ctx context.Context, spec Spec) (*Result, error) {
 	// a stubborn tree is then let go one grace after it ended rather than
 	// two, the first spent waiting for the harness to exit and the second for
 	// what it left behind.
-	exited := false
 	select {
 	case <-c.exited:
-		exited = true
 	case <-ctx.Done():
 	}
 	letGoBy := time.Now().Add(spec.Grace)
@@ -265,7 +263,9 @@ func Run(ctx context.Context, spec Spec) (*Result, error) {
 	cause, overran := context.Cause(ctx), errors.Is(ctx.Err(), context.DeadlineExceeded)
 	res := c.End(letGoBy)
 	c.Close()
-	res.Exited, res.Cause, res.Overran = exited, cause, overran
+	// NOT WHAT WAS SEEN FIRST ABOVE: on a busy machine both are there by then, and a
+	// select takes either.
+	res.Exited, res.Cause, res.Overran = !c.ended.Load(), cause, overran
 	return res, nil
 }
 
@@ -296,6 +296,10 @@ type Child struct {
 
 	cut    atomic.Pointer[Cut]
 	shrunk atomic.Pointer[string]
+	// ended is whether the engine ended it: noted by stopping before anything is sent
+	// to it, so it is known by the time exited is closed.
+	ended    *atomic.Bool
+	stopping func()
 	// prompt is its stdin's copy, where os/exec copies one.
 	prompt *promptCopy
 
@@ -376,6 +380,7 @@ func Start(ctx context.Context, spec Spec) (*Child, error) {
 	cmd.Stdout, cmd.Stderr = ws[0], ws[len(ws)-1]
 	// recorded is the group as recordGroup read it, once it has.
 	var recorded atomic.Pointer[harnessGroup]
+	ask := cmd.Cancel // os/exec's own, which kills the one process
 	if !spec.Foreground {
 		procgroup.Set(cmd)
 		// Cancel signals the GROUP rather than the one process os/exec knows
@@ -387,12 +392,24 @@ func Start(ctx context.Context, spec Spec) (*Child, error) {
 		// process; so does one that comes before the group is recorded, a
 		// window of one system call in which nothing has waited on the
 		// harness.
-		cmd.Cancel = func() error {
+		ask = func() error {
 			if g := recorded.Load(); g != nil && g.signal(logCtx, "its call ended", "SIGTERM", procgroup.Terminate) {
 				return nil
 			}
 			return cmd.Process.Signal(syscall.SIGTERM)
 		}
+	}
+	ended := new(atomic.Bool)
+	stopping := func() {
+		// ASKED OF THE CHILD ITSELF: one that was reaped already exited by itself,
+		// though what it left in its group still takes a signal.
+		if !errors.Is(cmd.Process.Signal(syscall.Signal(0)), os.ErrProcessDone) {
+			ended.Store(true)
+		}
+	}
+	cmd.Cancel = func() error {
+		stopping()
+		return ask()
 	}
 	// WaitDelay bounds what is left of os/exec's own: a leader that ignores
 	// SIGTERM once the call ended, and its stdin copier, held by a helper
@@ -413,9 +430,12 @@ func Start(ctx context.Context, spec Spec) (*Child, error) {
 	}
 	c := &Child{
 		logCtx: logCtx, cmd: cmd, binary: spec.Binary, grace: spec.Grace, foreground: spec.Foreground,
-		caps: caps, hooks: hooks, janitor: spec.Janitor, cancel: spec.cancel, send: procgroup.Kill,
-		prompt: prompt, stop: make(chan struct{}), watchStop: make(chan struct{}),
+		caps: caps, hooks: hooks, janitor: spec.Janitor, cancel: spec.cancel, send: procgroup.Kill, stopping: stopping,
+		ended: ended, prompt: prompt, stop: make(chan struct{}), watchStop: make(chan struct{}),
 		readDone: make(chan struct{}), watchDone: make(chan struct{}), exited: make(chan struct{}),
+	}
+	if hooks.kill != nil {
+		c.send = hooks.kill
 	}
 	if c.janitor == nil {
 		c.janitor = &orphanJanitor
@@ -439,8 +459,11 @@ func Start(ctx context.Context, spec Spec) (*Child, error) {
 	go c.read()
 	go c.watch()
 	go func() {
-		defer close(c.exited)
 		c.waitErr = cmd.Wait()
+		close(c.exited)
+		if hooks.waited != nil {
+			hooks.waited()
+		}
 	}()
 	return c, nil
 }
@@ -613,13 +636,19 @@ func (c *Child) watch() {
 	}
 }
 
-// endRun ends the run over its output: the child killed FIRST, its group or
-// (a foreground child) its process alone — a grace would let a runaway writer
-// write the grace times its rate more — and then the call cancelled with the
-// cut.
+// endRun ends the run over its output: the call cancelled with the cut, and the
+// child killed AT ONCE, its group or (a foreground child) its process alone. A
+// grace would let a runaway writer write the grace times its rate more.
+//
+// THE CAUSE BEFORE THE KILL: a killed child can be gone before the next line runs,
+// and its run would then say that it exited by itself and that nothing ended it.
 func (c *Child) endRun(cut *Cut) {
 	if !c.cut.CompareAndSwap(nil, cut) {
 		return
+	}
+	c.stopping()
+	if c.cancel != nil {
+		c.cancel(cut)
 	}
 	reason := "its " + cut.Stream + " passed its bound"
 	if c.foreground {
@@ -637,9 +666,6 @@ func (c *Child) endRun(cut *Cut) {
 	default:
 		log.WarnContext(c.logCtx, "harness_output_bounded", "binary", c.binary, "stream", cut.Stream,
 			"limit_bytes", MaxOutput, "size_bytes", cut.Size)
-	}
-	if c.cancel != nil {
-		c.cancel(cut)
 	}
 }
 

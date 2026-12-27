@@ -49,7 +49,7 @@ func handChild(hooks *Hooks, caps ...*capture) *Child {
 	return &Child{
 		logCtx: context.Background(), foreground: true, caps: caps, hooks: hooks, janitor: &Janitor{},
 		stop: make(chan struct{}), watchStop: make(chan struct{}), readDone: done, watchDone: done,
-		send: procgroup.Kill,
+		send: procgroup.Kill, stopping: func() {},
 	}
 }
 
