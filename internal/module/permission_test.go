@@ -53,6 +53,21 @@ func TestARequestNamesWhatAnAgentWasGiven(t *testing.T) {
 	}
 }
 
+// WHICH PERMISSIONS CAN BE GIVEN IS THE PROGRAM'S TO SAY, also at an app where an agent is
+// narrowed to nothing.
+func TestAProgramSaysWhichPermissionsCanBeGiven(t *testing.T) {
+	t.Parallel()
+	d := hub(t)
+	d.Agent.Access.Scope = nil
+	if !d.Offers() {
+		t.Error("a module with permissions and no scope has nothing for its program to offer")
+	}
+	d.Agent.Access.Permissions = nil
+	if d.Offers() {
+		t.Error("a module with neither has something for its program to offer")
+	}
+}
+
 // PERMISSIONS THE ENGINE COULD NOT HOLD AN ACCOUNT TO, or that say two things, are refused
 // with the line they stand in.
 func TestPermissionsThatCannotBeGivenAreRefused(t *testing.T) {
@@ -71,6 +86,7 @@ func TestPermissionsThatCannotBeGivenAreRefused(t *testing.T) {
 		"only for reading":          {"only: write", "only: read", "write"},
 		"a need of nobody":          {needs, "        needs: {pages: write}\n", `needs "pages", which is no other permission here`},
 		"a need of itself":          {needs, "        needs: {workflows: write}\n", "which is no other permission here"},
+		"a need nobody can have":    {issues, "      issues: {label: Issues, needs: {workflows: read}, because: it says so}\n", `needs "workflows" at read, which nobody can be given`},
 		"a need and no why":         {"        because: a changed workflow is a push\n", "", "says needs and because together"},
 		"always, and chosen":        {"always: {metadata: read}", "always: {issues: read}", `has "issues" under always`},
 		"a map among other words":   {body, `json: {permissions: "all {agent.permissions}"}`, "only a JSON body takes one, and alone"},
