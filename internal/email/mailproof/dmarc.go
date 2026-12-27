@@ -2,7 +2,6 @@ package mailproof
 
 import (
 	"context"
-	"errors"
 	"net/url"
 	"slices"
 	"strings"
@@ -110,7 +109,7 @@ func related(domain, writer string) Answer {
 	switch {
 	case domain == writer:
 		return Yes
-	case domain == "" || registered(domain) != registered(writer):
+	case registered(domain) != registered(writer):
 		return No
 	}
 	return Unknown
@@ -177,7 +176,7 @@ func registered(domain string) string {
 // section 4.10).
 func (q *questions) record(ctx context.Context, domain string) (record, bool, error) {
 	texts, err := q.LookupTXT(ctx, "_dmarc."+domain)
-	if errors.Is(err, errSilent) {
+	if err != nil {
 		return record{}, false, err
 	}
 	texts = slices.DeleteFunc(slices.Clone(texts), func(text string) bool { return !isRecord(text) })

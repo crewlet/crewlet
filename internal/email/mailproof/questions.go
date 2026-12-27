@@ -35,13 +35,9 @@ type Resolver interface {
 	LookupAddr(ctx context.Context, addr string) ([]string, error)
 }
 
-// errNone and errSilent are the two ways to have no record: there is none, and nobody
-// said. Both libraries tell them apart by this type, and only where nothing is wrapped
-// around it.
-var (
-	errNone   error = &net.DNSError{Err: "there is no such record", IsNotFound: true}
-	errSilent error = &net.DNSError{Err: "no DNS server answered", IsTemporary: true}
-)
+// errSilent is that nobody answered. Both libraries know it by its type, and only where
+// nothing is wrapped around it. That there is no such record is an empty answer.
+var errSilent error = &net.DNSError{Err: "no DNS server answered", IsTemporary: true}
 
 // questions asks what one message takes, each question once, and counts. It is a
 // [Resolver] itself.
@@ -97,13 +93,13 @@ func (q *questions) LookupAddr(ctx context.Context, addr string) ([]string, erro
 }
 
 // ask answers one question: from kept where it was asked before, and else from the
-// resolver. Its error is errNone or errSilent. An empty name is one that no record can
-// have, and takes no question.
+// resolver. Its only error is errSilent. An empty name is one that no record can have, and
+// takes no question.
 func ask[T any](ctx context.Context, q *questions, kept map[string]reply[T], name string,
 	lookup func(context.Context, string) ([]T, error),
 ) ([]T, error) {
 	if name == "" {
-		return nil, errNone
+		return nil, nil
 	}
 	r, ok := kept[name]
 	switch {
@@ -118,7 +114,7 @@ func ask[T any](ctx context.Context, q *questions, kept map[string]reply[T], nam
 		r = settled(lookup(ctx, name))
 		kept[name] = r
 	}
-	if errors.Is(r.err, errSilent) {
+	if r.err != nil {
 		q.silent++
 	}
 	return r.records, r.err
@@ -135,14 +131,12 @@ const brokenNames = "DNS response contained records which contain invalid names"
 func settled[T any](records []T, err error) reply[T] {
 	var said *net.DNSError
 	var kind *net.AddrError // the hosts file has the name with the other kind of address alone
-	if errors.As(err, &said) && said.Err == brokenNames {
-		err = nil
-	}
+	byDNS := errors.As(err, &said)
 	switch {
-	case err == nil && len(records) > 0:
+	case err == nil, byDNS && said.Err == brokenNames:
 		return reply[T]{records: records}
-	case err == nil, said != nil && said.IsNotFound && !said.Temporary(), errors.As(err, &kind):
-		return reply[T]{err: errNone}
+	case byDNS && said.IsNotFound && !said.Temporary(), errors.As(err, &kind):
+		return reply[T]{}
 	}
 	return reply[T]{err: errSilent}
 }
