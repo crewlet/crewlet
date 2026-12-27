@@ -117,13 +117,13 @@ export interface GrowthCardChange {
 export interface GrowthCardAct {
   /** What the act targets, as the vendor names it: a campaign, a review, a listing. Somebody's words. */
   target: string;
-  /** What the act does, in the engine's words: "Raise the daily budget". */
+  /** What the act does, in the engine's words: "Raise the daily budget"; empty where a module's `does` says it. */
   summary: string;
   /** The fields it changes, in the order the vendor lists them. */
   changes: GrowthCardChange[];
   /** Whether the act cannot be undone at the vendor (a deletion, a revoked key). */
   danger: boolean;
-  /** Text it publishes, whole: shown in full and never cut. */
+  /** Text somebody will read, whole: shown in full and never cut. */
   text?: string;
   /** The vendor's limit on that text, in characters; 0 for none. */
   text_limit: number;
@@ -168,12 +168,14 @@ export interface GrowthCard {
   app: string;
   /** The tool the agent called. */
   tool: string;
+  /** The whole call in one line, for a module's tool; empty for a growth product, whose acts are alike. */
+  does: string;
   account: GrowthAccount;
-  /** The acts, each shown whole: one for spend and admin, one to ten for public. */
+  /** The acts, each shown whole: one for spend and admin, one to ten for public and for a module's tool. */
   acts: GrowthCardAct[];
   /** The spend act's money against the caps; null for a public or admin act. */
   money: GrowthCardMoney | null;
-  /** The vendor's own findings from validating the act (policy topics), most serious first. */
+  /** The vendor's own findings from validating the act (policy topics), most serious first, or a module's notes. */
   findings: string[];
   /** Why the agent asks, in its own words. */
   reason: string;
