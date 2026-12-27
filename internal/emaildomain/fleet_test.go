@@ -191,6 +191,7 @@ func TestAWaitHearsTheWordOfAnotherServer(t *testing.T) {
 		return out
 	}
 	waits := hears(t.Context(), first.ID)
+	b.caughtUp(t) // a claim is lost where the rows lack its email
 	if _, err := b.Claim(t.Context(), first.ID, "b"); err != nil {
 		t.Fatalf("claim it on the other server: %v", err)
 	}
