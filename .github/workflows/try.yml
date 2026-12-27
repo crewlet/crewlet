@@ -14,16 +14,16 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'on tmp/rebuilt-breaks suite ./internal/backup/... ./internal/coord/... ./internal/commentgate ./internal/docsgate ./internal/wordsgate ./internal/wiregate ./internal/fixedwait'
-          - 'on tmp/rebuilt-breaks lint ./internal/backup/... ./internal/coord/... ./internal/engine'
-          - 'on tmp/rebuilt-breaks say ./internal/engine Restore|Backup|TestARowThatARestore|TestClockSkew|Silence 1'
-          - 'suite ./internal/statelog'
-          - 'say ./internal/chatlet TestAReanchor|TestWhat|TestATrimmed|TestNothing|TestALogThatIsBack|TestARoomThatALonger|TestARow|TestARecord|TestAWrite 1'
-          - 'lint ./internal/statelog/... ./internal/chatlet/... ./internal/engine'
-          - 'seeds 13000000-13000250'
-          - 'seeds 14000000-14000250'
-          - 'brk v51-undecided-hides 14000000-14000250'
-          - 'brk v59-parted-unheeded 14000000-14000250'
+          - 'say ./internal/engine TestARestoredCompanyCountsNo|TestARestoreBesideACluster|TestListingsHeld|TestAWriteFenceReads|TestAWriteAtZeroLands 1'
+          - 'suite ./internal/wiregate ./internal/docsgate ./internal/commentgate ./internal/fixedwait ./internal/brokergate'
+          - 'say ./cmd/crewlet Backup 1'
+          - 'brk39 k b c'
+          - 'brk39 e1 e2 e3 e4'
+          - 'brk39 e5 e6 e7 g1'
+          - 'flaky 8'
+          - 'on tmp/rebuilt-seeds seeds 14000000-14000250'
+          - 'on tmp/rebuilt-seeds seeds 14000250-14000500'
+          - 'on tmp/rebuilt-seeds seeds 13000000-13000150'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: b5d42883243bbeefd33b9746beb83358738a2e02
+          ref: ee362189bbcc7fa9ad0d6e34aa97ad68221a4ec9
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

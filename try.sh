@@ -10,6 +10,8 @@ died() { grep -aqE '^(panic: |fatal error: |SIG|unexpected fault)|test timed out
 tails() { grep -aE '^    ( {4})?[a-z_]+_test\.go:[0-9]+:|^      |^ *=== NAME' "$1" | awk '/_test\.go:[0-9]+:/{f();n=0;h=$0;next} /=== NAME/{next} {a[n++]=$0} function f(){if(h=="")return;print "@@ " h;for(i=(n>11?n-11:0);i<n;i++)print substr(a[i],1,700)} END{f()}' | head -"${2:-150}"; }
 clean() { grep -vE '^20|^=== |^--- |^\s+--- |^(PASS|FAIL|ok)' /tmp/m.log | sed 's/^ *//; s/CREWLET_CHAT_LOG@\?//g; s/afterReanchor=false//' | cut -c1-420; }
 case $kind in
+brk39) python3 "$PWD/../rig/brk3899.py" "$@" ;;
+flaky) bash "$PWD/../rig/flaky3861.sh" "$1" ;;
 stress) # REGEX COUNT TOGETHER [no: main's test] [how long an eviction waits]: the engine's test on one processor's time
 	[ "${4:-}" = main ] && { git fetch -q --depth 1 origin main && git show FETCH_HEAD:internal/engine/rebuiltpeerlost_internal_test.go > internal/engine/rebuiltpeerlost_internal_test.go || exit 4; }
 	[ -n "${5:-}" ] && sed -i "s/^const DefaultResolveBudget = 5 \* time.Second/const DefaultResolveBudget = $5 * time.Millisecond/" internal/statelog/publish.go
