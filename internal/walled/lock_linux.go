@@ -230,7 +230,7 @@ func GiveUp() (string, error) {
 // seccomp has the kernel run prog for each system call of every thread of this process
 // from now on, beside those it runs already: the strictest answer counts.
 func seccomp(prog []unix.SockFilter) error {
-	arg := unix.SockFprog{Len: uint16(len(prog)), Filter: &prog[0]} //nolint:gosec // some seventy instructions
+	arg := unix.SockFprog{Len: uint16(len(prog)), Filter: &prog[0]} //nolint:gosec // some hundred instructions
 	thread, _, errno := unix.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER, unix.SECCOMP_FILTER_FLAG_TSYNC,
 		uintptr(unsafe.Pointer(&arg)))
 	if errno != 0 {

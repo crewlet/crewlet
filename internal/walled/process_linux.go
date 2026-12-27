@@ -229,8 +229,8 @@ func (p *Process) limit(c Command) error {
 		return err
 	}
 	if c.CPU > 0 {
-		// The kernel counts whole seconds, and what it took to start. At a limit that
-		// is soft as well it would only send a signal, which Go passes over.
+		// The kernel counts whole seconds, and what it took to start. A soft limit by
+		// itself would only have it send a signal, which Go passes over.
 		seconds := uint64((c.CPU + 2*time.Second - 1) / time.Second)
 		if err := unix.Prlimit(pid, unix.RLIMIT_CPU, &unix.Rlimit{Cur: seconds, Max: seconds}, nil); err != nil {
 			return fmt.Errorf("holding process %d to %d seconds of computing: %w", pid, seconds, err)

@@ -46,7 +46,8 @@ type Channel struct {
 // holds a message whole before it knows what it says, for as many channels as there are.
 const MaxMessage = 1 << 20
 
-// maxPiece is the most of a stream that goes at once, a pipe's own size on Linux.
+// maxPiece is the most of a stream that goes at once. Longer ones make none faster: 25 MB
+// took some 28 ms by 4 KiB, and 11 by any length from 16 KiB to a mebibyte.
 const maxPiece = 64 << 10
 
 // A channel carries frames: a byte that says what it is, four for the length, big endian,
@@ -213,7 +214,7 @@ func (c *Channel) ReceiveStream(ctx context.Context, w io.Writer, most int64) (i
 			if piece == nil {
 				piece = make([]byte, maxPiece)
 			}
-			if _, err := io.ReadFull(c.from, piece[:size]); err != nil {
+			if _, err = io.ReadFull(c.from, piece[:size]); err != nil {
 				return readFailed(err)
 			}
 			n, err := w.Write(piece[:size])
