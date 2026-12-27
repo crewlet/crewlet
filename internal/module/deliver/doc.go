@@ -15,12 +15,11 @@
 //
 // Where each agent is an app of its own at the vendor, every agent's address may be sent
 // a copy of one event, and the company's one more. A copy at an agent's address wakes that
-// agent alone, where the event names it, and the company's wakes those it names who have
-// no address of their own. So nobody is woken twice, and no copy has to know of another:
-// they come in any order, to any node. The price is that an agent hears nothing of what
-// the vendor does not send to its own address, since the company's copy can't tell. An
-// event only the company is sent says so in the file ([module.Event].Address), and wakes
-// everybody it names.
+// agent alone, where the event names it, since whoever else it names is sent another. The
+// company's wakes everybody the event names: a company has one for what its agents' own
+// addresses are not sent. An agent that both reach is woken once, by whichever comes
+// first. The two are known for one event by their id ([module.Webhook].ID), and that is for
+// the caller, since a delivery is read here without any other (internal/notify).
 //
 // # A credential is not part of the message
 //

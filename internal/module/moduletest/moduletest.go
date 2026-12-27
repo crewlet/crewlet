@@ -31,9 +31,8 @@ var Robots string
 //go:embed forge.yaml
 var Forge string
 
-// Apps is the robots' service where each robot is an app. What is said to one arrives at a
-// webhook of its own, whose secret comes with the robot, and beside those the company has
-// one that the program registers, which alone is told of a run.
+// Apps is the robots' service where each robot is an app, with a webhook of its own whose
+// secret comes with the robot. Beside those the company has one, which the program registers.
 func Apps() string {
 	return strings.NewReplacer("  check: {by: program}\n", `  keeps:
     hook: {secret: true, make: token}
@@ -61,7 +60,6 @@ webhook:
       about: on
       text: text
     - when: {type: run}
-      address: company
       did: A run failed
       for: {account: "for[]", because: The run was yours}
       by: nobody

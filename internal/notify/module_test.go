@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -32,6 +35,7 @@ type moduleRig struct {
 	setting error // what reading a setting fails with
 	follows error // what reading who follows fails with
 	counter error // what counting fails with
+	claims  error // what claiming fails with
 	sent    int
 }
 
@@ -57,6 +61,15 @@ func (m *moduleRig) Allow(ctx context.Context, bucket string, limit int, window 
 	}
 	return m.coord.Allow(ctx, bucket, limit, window, now)
 }
+
+func (m *moduleRig) Claim(ctx context.Context, key string, ttl time.Duration) (bool, error) {
+	if m.claims != nil {
+		return false, m.claims
+	}
+	return m.coord.Claim(ctx, key, ttl)
+}
+
+func (m *moduleRig) Release(ctx context.Context, key string) error { return m.coord.Release(ctx, key) }
 
 // The passages of the file given as pairs are replaced.
 func newModuleRig(t *testing.T, replace ...string) *moduleRig {
@@ -85,9 +98,9 @@ func newModuleRigIn(t *testing.T, o *org.Organization, replace ...string) *modul
 	o.Normalize()
 	m := &moduleRig{coord: coordmemory.NewFleet()}
 	parser, prompt, err := notify.NewModule(notify.ModuleOptions{
-		Connection: "tracker", Definition: d, Follows: m, Counter: m, Org: o,
-		Value: func(_ context.Context, agent, place string) (string, bool, error) {
-			return "engineering-lead", agent == "" && place == "company.triage", m.setting
+		Connection: "tracker", Definition: d, Follows: m, Counter: m, Claims: m, Org: o,
+		Setting: func(_ context.Context, place string) (string, bool, error) {
+			return "engineering-lead", place == "company.triage", m.setting
 		},
 		Now: func() time.Time { return t0 },
 	})
@@ -106,10 +119,33 @@ func newModuleRigIn(t *testing.T, o *org.Organization, replace ...string) *modul
 var trackerAccounts = notify.Accounts{"tracker": {
 	"backend-engineer": {IDs: []string{"u-ana", "ana"}, Name: "ana"},
 	"engineering-lead": {IDs: []string{"u-lee", "lee"}, Name: "lee"},
+	"new-seat":         {IDs: []string{"u-cy", "cy"}, Name: "cy"},
 }}
+
+// newAppsRig is the rig where each agent is an app with an address of its own, beside the
+// company's, but for a third agent, Cy.
+func newAppsRig(t *testing.T) *moduleRig {
+	t.Helper()
+	o := company()
+	o.Roles = append(o.Roles, &org.Role{Name: "New Seat"})
+	return newModuleRigIn(t, o,
+		"webhook:\n  steps:\n    - Under **Webhooks**, add the address with this secret.\n",
+		"webhook:\n  address: [agent, company]\n  steps: {agent: [Add its address.], company: [Add the address.]}\n",
+		"    secret: \"{company.signing_secret}\"\n", "    secret: {agent: \"{agent.hook}\", company: \"{company.signing_secret}\"}\n",
+		"    token: {kind: secret, label: Personal token}\n",
+		"    token: {kind: secret, label: Personal token}\n    hook: {kind: secret, label: Signing secret}\n")
+}
 
 // send hands the service one delivery and answers whom it woke.
 func (m *moduleRig) send(t *testing.T, body string) (map[string]*types.ExternalNotification, queue.Result) {
+	t.Helper()
+	m.sent++
+	return m.sendTo(t, "", fmt.Sprint(m.sent), body)
+}
+
+// sendTo is send for the copy of an event, by its id, that came to agent's own address, or to
+// the company's.
+func (m *moduleRig) sendTo(t *testing.T, agent, event, body string) (map[string]*types.ExternalNotification, queue.Result) {
 	t.Helper()
 	before := map[string]int{}
 	m.mu.Lock()
@@ -117,9 +153,8 @@ func (m *moduleRig) send(t *testing.T, body string) (map[string]*types.ExternalN
 		before[topic] = len(seen)
 	}
 	m.mu.Unlock()
-	m.sent++
 	ev := events.New(types.RawWebhook{
-		BodyRaw: []byte(body), Headers: map[string]string{"X-Tracker-Delivery": fmt.Sprint(m.sent)},
+		Handle: agent, BodyRaw: []byte(body), Headers: map[string]string{"X-Tracker-Delivery": event},
 	}, events.NewTrace())
 	ev.Source, ev.Timestamp = "tracker", t0
 	result := m.svc.Handle(t.Context(), ev)
@@ -137,6 +172,16 @@ func (m *moduleRig) send(t *testing.T, body string) (map[string]*types.ExternalN
 		}
 	}
 	return woke, result
+}
+
+// wakeIDs are the ids of the wakes the agent got, in order.
+func (m *moduleRig) wakeIDs(handle string) (out []uuid.UUID) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, ev := range m.seen[inbox(handle)] {
+		out = append(out, ev.ID)
+	}
+	return out
 }
 
 // lastSkip is the reason the last skip was recorded with, "" for none.
@@ -380,8 +425,105 @@ func TestAnEventByNobodyCannotWakeForEver(t *testing.T) {
 	wantWoken(t, "an event that says who acted", woke, "engineering-lead")
 }
 
-// TestWhatAStoreThatIsAwayCosts: a cap that cannot count lets through, who is
-// in a conversation is nobody while whom it names is still woken, and a
+// AN EVENT WAKES EACH AGENT IT NAMES ONCE, whichever of the addresses it is sent to it comes
+// to first: an agent's own wakes that agent, and the company's everybody, so that one with no
+// address of its own, or none that hears of this, is woken too.
+func TestAnEventAtEveryAddressWakesEachAgentOnce(t *testing.T) {
+	m := newAppsRig(t)
+	const ana, lee = "backend-engineer", "engineering-lead"
+	body := comment(7, "u-x", "@ana, @lee and @cy, look")
+	for i, order := range [][]string{{ana, lee, ""}, {ana, "", lee}, {lee, ana, ""}, {lee, "", ana}, {"", ana, lee}, {"", lee, ana}} {
+		var got []string
+		for _, at := range order {
+			woke, _ := m.sendTo(t, at, fmt.Sprint("event-", i), body)
+			got = append(got, woken(woke)...)
+		}
+		if slices.Sort(got); !slices.Equal(got, []string{ana, lee, "new-seat"}) {
+			t.Errorf("sent to %q one after another it wakes %q, want each once", order, got)
+		}
+	}
+	woke, _ := m.sendTo(t, "", "alone", body)
+	wantWoken(t, "an event at the company's address alone", woke, lee, ana, "new-seat")
+}
+
+// A COPY HANDLED AGAIN IS NOT ANOTHER'S: the wake of the first try may not have been
+// published, and nobody else would bring it.
+func TestACopyHandledAgainStillWakes(t *testing.T) {
+	m := newAppsRig(t)
+	// First, then again at once, once the wake's claim has ended, and once both have.
+	for _, later := range []time.Duration{0, 0, coord.ClaimTTL + time.Minute, coord.MaxClaimTTL} {
+		m.coord.JumpStoreClock(later)
+		woke, _ := m.sendTo(t, "backend-engineer", "event", comment(7, "u-x", "@ana look"))
+		wantWoken(t, fmt.Sprintf("the agent's own copy, %s later", later), woke, "backend-engineer")
+	}
+	if ids := m.wakeIDs("backend-engineer"); len(slices.Compact(ids)) != 1 {
+		t.Errorf("handled again it is another wake: %v", ids)
+	}
+}
+
+// AN EVENT COUNTS ONCE FOR AN AGENT toward the cap, however many addresses it is sent to.
+func TestTheCopiesOfAnEventCountOnce(t *testing.T) {
+	m := newAppsRig(t)
+	for i := range notify.ModuleWakesPerSubject {
+		id := fmt.Sprint("event-", i)
+		woke, _ := m.sendTo(t, "engineering-lead", id, audit("same"))
+		wantWoken(t, id+" at the agent's own address", woke, "engineering-lead")
+		woke, _ = m.sendTo(t, "", id, audit("same"))
+		wantWoken(t, id+" at the company's", woke)
+	}
+	woke, _ := m.sendTo(t, "engineering-lead", "one-more", audit("same"))
+	wantWoken(t, "one more about the same", woke)
+	if got := m.lastSkip(t); got != notify.ReasonNobodyActed {
+		t.Errorf("it is recorded as %q", got)
+	}
+}
+
+// ONE EVENT IS ONE WAKE OF AN AGENT BY ITS ID TOO, which is what the agent's inbox and the
+// completion ledger know a second by. Nothing else is that wake.
+func TestAWakeIsNamedByTheEventAndTheAgent(t *testing.T) {
+	d, err := module.Parse([]byte(moduletest.Apps()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const ana, lee = "backend-engineer", "engineering-lead"
+	agents := map[string]notify.Account{ana: {IDs: []string{"u-ana"}, Name: "ana"}, lee: {IDs: []string{"u-lee"}, Name: "lee"}}
+	reg := registry(t)
+	reg.SetAccounts(notify.Accounts{"robots": agents, "robots_eu": agents})
+	wake := func(connection, at, event, handle string) uuid.UUID {
+		t.Helper()
+		m := &moduleRig{coord: coordmemory.NewFleet()} // One of its own, where no other copy was.
+		parser, _, err := notify.NewModule(notify.ModuleOptions{Connection: connection, Definition: d, Follows: m, Counter: m, Claims: m,
+			Org: &org.Organization{Name: "acme"}, Setting: func(context.Context, string) (string, bool, error) { return "", false, nil }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		routed, err := parser.Parse(t.Context(), types.RawWebhook{Handle: at, Headers: map[string]string{"X-Robots-Delivery": event},
+			BodyRaw: []byte(`{"type": "comment", "text": "@ana and @lee, look", "by": "u-x", "on": "7"}`)}, reg)
+		i := slices.IndexFunc(routed, func(r notify.Routed) bool { return r.To.Handle == handle })
+		if err != nil || i < 0 {
+			t.Fatalf("the event does not wake %s: %+v, %v", handle, routed, err)
+		}
+		return routed[i].WakeID
+	}
+	id := wake("robots", ana, "e-1", ana)
+	if company := wake("robots", "", "e-1", ana); id == uuid.Nil || company != id {
+		t.Errorf("at the agent's own address it is %s, and at the company's %s", id, company)
+	}
+	for what, other := range map[string]uuid.UUID{
+		"another agent's": wake("robots", "", "e-1", lee), "another event's": wake("robots", "", "e-2", ana),
+		"another connection's": wake("robots_eu", "", "e-1", ana),
+	} {
+		if other == uuid.Nil || other == id {
+			t.Errorf("%s wake is %s, as its own is", what, other)
+		}
+	}
+	if got := wake("robots", "", "", ana); got != uuid.Nil {
+		t.Errorf("an event without an id is the wake %s, and so is every other", got)
+	}
+}
+
+// TestWhatAStoreThatIsAwayCosts: a cap that cannot count lets through, so does a claim nobody
+// can take, who is in a conversation is nobody while whom it names is still woken, and a
 // setting that cannot be read hands the delivery to a peer.
 func TestWhatAStoreThatIsAwayCosts(t *testing.T) {
 	away := errors.New("away")
@@ -390,6 +532,16 @@ func TestWhatAStoreThatIsAwayCosts(t *testing.T) {
 	m.counter = away
 	woke, _ := m.send(t, audit("a"))
 	wantWoken(t, "an event nobody can count", woke, "engineering-lead")
+
+	m = newAppsRig(t)
+	m.claims = away
+	for _, at := range []string{"backend-engineer", ""} {
+		woke, _ = m.sendTo(t, at, "event", comment(7, "u-x", "@ana look"))
+		wantWoken(t, "a copy nobody can tell from another", woke, "backend-engineer")
+	}
+	if ids := m.wakeIDs("backend-engineer"); len(slices.Compact(ids)) != 1 {
+		t.Errorf("the copies nobody could tell apart are the wakes %v, want one", ids)
+	}
 
 	m = newModuleRig(t)
 	m.send(t, comment(7, "u-lee", "hello"))
@@ -495,8 +647,8 @@ func TestAnEventForTheEngineAloneWakesNobody(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := &moduleRig{coord: coordmemory.NewFleet()}
-	parser, _, err := notify.NewModule(notify.ModuleOptions{Connection: "forge", Definition: d, Follows: m, Counter: m,
-		Org: &org.Organization{Name: "acme"}, Value: func(context.Context, string, string) (string, bool, error) { return "", false, nil }})
+	parser, _, err := notify.NewModule(notify.ModuleOptions{Connection: "forge", Definition: d, Follows: m, Counter: m, Claims: m,
+		Org: &org.Organization{Name: "acme"}, Setting: func(context.Context, string) (string, bool, error) { return "", false, nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -509,63 +661,5 @@ func TestAnEventForTheEngineAloneWakesNobody(t *testing.T) {
 		BodyRaw: []byte(`{"id": "2", "type": "comment", "text": "@ana look", "writer": "u-x", ` + change + `}`)}, registry(t))
 	if deferred, ok := errors.AsType[*notify.Deferral](err); !ok || deferred.Reason != notify.DeferUnreadAccounts {
 		t.Errorf("a comment before the accounts are read answers %v", err)
-	}
-}
-
-// EACH APP'S COPY OF AN EVENT WAKES ITS OWN AGENT, and the company's those without an app
-// that hears for itself, which is one whose signing secret is held. Where nobody can say
-// whether it is, the delivery waits: the agent would be woken twice, or by no copy at all.
-func TestACopyOfAnEventWakesWhomNoOtherCopyDoes(t *testing.T) {
-	d, err := module.Parse([]byte(moduletest.Apps()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := &moduleRig{coord: coordmemory.NewFleet()}
-	var unread error
-	var asked []string
-	parser, _, err := notify.NewModule(notify.ModuleOptions{Connection: "robots", Definition: d, Follows: m, Counter: m,
-		Org: &org.Organization{Name: "acme"}, Value: func(_ context.Context, agent, place string) (string, bool, error) {
-			asked = append(asked, agent+" "+place)
-			held := map[string]string{"backend-engineer": "s-1", "engineering-lead": ""}[agent]
-			return held, agent == "backend-engineer" || agent == "engineering-lead", unread
-		}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	reg := registry(t)
-	reg.SetAccounts(notify.Accounts{"robots": {
-		"backend-engineer": {IDs: []string{"u-ana"}, Name: "ana"}, "engineering-lead": {IDs: []string{"u-lee"}, Name: "lee"},
-	}})
-	const (
-		comment = `{"type": "comment", "text": "@ana and @lee, look", "by": "u-x", "on": "7"}`
-		run     = `{"type": "run", "for": ["u-ana", "u-lee"], "on": "9"}`
-	)
-	for name, c := range map[string]struct {
-		at, body string
-		want     []string
-	}{
-		"its own":             {"backend-engineer", comment, []string{"backend-engineer"}},
-		"the company's":       {"", comment, []string{"engineering-lead"}},
-		"what no app is sent": {"", run, []string{"backend-engineer", "engineering-lead"}},
-		"that, at an app's":   {"backend-engineer", run, nil},
-	} {
-		routed, err := parser.Parse(t.Context(), types.RawWebhook{Handle: c.at, BodyRaw: []byte(c.body)}, reg)
-		var woken []string
-		for _, r := range routed {
-			woken = append(woken, r.To.Handle)
-		}
-		if err != nil || !slices.Equal(woken, c.want) {
-			t.Errorf("%s: wakes %v (%v), want %v", name, woken, err, c.want)
-		}
-	}
-	slices.Sort(asked)
-	if want := []string{"backend-engineer agent.hook", "engineering-lead agent.hook"}; !slices.Equal(asked, want) {
-		t.Errorf("it read %v, and only the company's copy has to know who hears for itself", asked)
-	}
-
-	unread = errors.New("no store")
-	_, err = parser.Parse(t.Context(), types.RawWebhook{BodyRaw: []byte(comment)}, reg)
-	if deferred, ok := errors.AsType[*notify.Deferral](err); !ok || deferred.Reason != notify.DeferUnreadSetting {
-		t.Errorf("with nothing to say who hears for itself it answers %v", err)
 	}
 }

@@ -273,8 +273,8 @@ func TestAnAgentsAddressTellsNobodyWhoIsConnected(t *testing.T) {
 	}
 }
 
-// EACH APP IS SENT A COPY OF AN EVENT, under one id at some vendors, and the company's
-// webhook one more: each is proven with its own address's secret, and taken once.
+// EACH APP IS SENT A COPY OF AN EVENT, and the company's webhook one more, all under one id:
+// each is proven with its own address's secret, and taken once.
 func TestEveryAddressTakesItsOwnCopy(t *testing.T) {
 	t.Parallel()
 	d, err := module.Parse([]byte(moduletest.Apps()))
@@ -352,22 +352,6 @@ func TestAModulesAddressAnswersATrial(t *testing.T) {
 		}
 		if n := e.published.count(); n > 0 {
 			t.Errorf("a trial published %d events", n)
-		}
-	})
-
-	t.Run("unsigned, at the one address it comes to", func(t *testing.T) {
-		t.Parallel()
-		d, err := module.Parse([]byte(strings.Replace(moduletest.Apps(), "  id: header.X-Robots-Delivery\n",
-			"  id: header.X-Robots-Delivery\n  handshakes: {when: {type: ping}, address: agent, echo: challenge, unsigned: true}\n", 1)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		company := &connections{made: map[string]*module.Definition{"robots": d}, places: map[string]string{"/company.hook": "s-0", "ana/agent.hook": "s-1"}}
-		e := newEdge(t, company.option)
-		for path, want := range map[string]int{"/webhooks/robots/ana": http.StatusOK, "/webhooks/robots": http.StatusUnauthorized} {
-			if res := e.post(t, path, ping, nil); res.Code != want {
-				t.Errorf("a trial at %s is answered %d, want %d", path, res.Code, want)
-			}
 		}
 	})
 

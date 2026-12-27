@@ -27,7 +27,9 @@ type Webhook struct {
 	Proof      Proof
 	Handshakes []Handshake
 
-	// ID is what makes two deliveries the same one.
+	// ID is what makes two deliveries the same one: the vendor's id of the event, the same
+	// in every try of it and at every address it is sent to. One that differs by address
+	// would wake an agent of both twice.
 	ID Value
 
 	// At is when it happened by the vendor's clock, read by [Moment]. Zero,
@@ -44,8 +46,8 @@ func (w *Webhook) Has(a Address) bool { return w != nil && slices.Contains(w.Add
 //
 // A VENDOR SENDS ONE EVENT TO EACH ADDRESS THAT LISTENS FOR IT. Where each agent is an app
 // of its own there, every one of them is sent a copy, and with a webhook of the company's
-// beside theirs there is one more. A copy wakes the agent whose address it came to, and the
-// company's those who have none (internal/module/deliver).
+// beside theirs there is one more. A copy at an agent's address wakes that agent, the
+// company's everybody the event names, and nobody is woken twice (internal/module/deliver).
 type Address string
 
 const (
@@ -149,9 +151,6 @@ type ProofTime struct {
 type Handshake struct {
 	When Condition
 
-	// Address is the one address it comes to, and empty for any the webhook has.
-	Address Address
-
 	// Echo is the value sent back: in Header, as the whole body where Text,
 	// and otherwise as JSON under Key, which is the last key of its own path
 	// unless the definition names another.
@@ -245,12 +244,6 @@ func (a at) byAddress(has []Address, all bool, each func(Address, at)) {
 	a.object(known, needed...)
 }
 
-// oneAddress is the one of a webhook's two addresses that something is taken at.
-func (a at) oneAddress() Address {
-	a.r.placed = append(a.r.placed, a)
-	return oneOf(a, Addresses)
-}
-
 func (a at) proof(of []Address) Proof {
 	p := Proof{Secret: map[Address]string{}}
 	a.r.proof = a
@@ -308,23 +301,19 @@ func (a at) proof(of []Address) Proof {
 }
 
 func (a at) handshake() Handshake {
-	var (
-		h    Handshake
-		keep at
-	)
+	var h Handshake
 	a.object(keys{
 		"when":     func(v at) { h.When = v.condition() },
-		"address":  func(v at) { h.Address = v.oneAddress() },
 		"echo":     func(v at) { h.Echo = v.value() },
 		"header":   func(v at) { h.Header = v.phrase(maxLabel) },
 		"text":     func(v at) { h.Text = v.flag() },
 		"key":      func(v at) { h.Key = v.phrase(maxLabel) },
 		"unsigned": func(v at) { h.Unsigned = v.flag() },
-		"keep":     func(v at) { h.Keep = v.phrase(MaxName); keep = v },
+		"keep": func(v at) {
+			h.Keep = v.phrase(MaxName)
+			a.r.fills = append(a.r.fills, fill{at: v, name: h.Keep, secret: true})
+		},
 	}, "when", "echo")
-	if h.Keep != "" {
-		a.r.fills = append(a.r.fills, fill{at: keep, name: h.Keep, secret: true, whose: h.Address})
-	}
 	switch {
 	case h.Keep != "" && !h.Unsigned:
 		a.fail("brings the secret itself, so nothing can have signed it: write unsigned: true")

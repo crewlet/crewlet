@@ -116,7 +116,7 @@ func (r *Receiver) module(w http.ResponseWriter, req *http.Request) {
 		return true
 	}
 
-	unsigned := deliver.TriesUnsigned(hook, agent)
+	unsigned := deliver.TriesUnsigned(hook)
 	if unsigned {
 		if !read() {
 			return
@@ -150,7 +150,7 @@ func (r *Receiver) module(w http.ResponseWriter, req *http.Request) {
 	r.accept(w, req, v, delivery{
 		source:  connection,
 		label:   "webhook:" + connection,
-		summary: moduleSummary(hook, agent, doc),
+		summary: moduleSummary(hook, doc),
 		body:    body,
 		raw:     raw,
 		handle:  agent,
@@ -222,7 +222,7 @@ func (r *Receiver) handshake(w http.ResponseWriter, req *http.Request, hook *mod
 		scope = "agent."
 	}
 	var unread error
-	reply, ok := deliver.Handshake(hook, agent, doc, proven, func(name string) bool {
+	reply, ok := deliver.Handshake(hook, doc, proven, func(name string) bool {
 		_, held, err := r.modules.Place(ctx, connection, agent, scope+name)
 		unread = errors.Join(unread, err)
 		// What cannot be read may be held, and is never replaced.
@@ -280,8 +280,8 @@ const maxSummaryTitle = 120
 
 // moduleSummary is the delivery's line in the feed: what happened in the
 // module's words, and the thing's own title.
-func moduleSummary(hook *module.Webhook, agent string, doc module.Doc) string {
-	reading, ok := deliver.Read(hook, agent, doc)
+func moduleSummary(hook *module.Webhook, doc module.Doc) string {
+	reading, ok := deliver.Read(hook, doc)
 	if !ok {
 		return "None of the events this module reads"
 	}

@@ -115,7 +115,7 @@ func (h *CodeHost) Settled(w types.RawWebhook) (codehost.Settled, bool) {
 	if err != nil {
 		return codehost.Settled{}, false // Whoever routes the delivery says so.
 	}
-	reading, ok := deliver.Read(hook, w.Handle, doc)
+	reading, ok := deliver.Read(hook, doc)
 	if !ok {
 		return codehost.Settled{}, false
 	}

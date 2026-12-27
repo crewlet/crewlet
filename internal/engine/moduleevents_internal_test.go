@@ -104,18 +104,18 @@ func TestAnEventIsRoutedByTheSettingsOfToday(t *testing.T) {
 	}
 }
 
-// WHO HAS AN ADDRESS OF ITS OWN IS WHOSE SECRET THE NODE HOLDS NOW, so the company's copy
-// of an event leaves that agent to its own from the moment its app is there.
-func TestTheCompanysCopyLeavesAnAgentToItsOwn(t *testing.T) {
+// THE FLEET KNOWS ONE COPY OF AN EVENT FROM ANOTHER, as any node may read either: whom the
+// first woke, the second does not.
+func TestTheCopiesOfAnEventWakeAnAgentOnce(t *testing.T) {
 	t.Parallel()
 	e := connectedEngine(t, "")
 	runs(t, e, deskAgents+"integrations: {desk: {}}\n", moduletest.Apps())
 	parser := parserOf(t, e)
 	reg := partyRegistry(e.Company().Org, e.LookupSecret)
 	reg.SetAccounts(notify.Accounts{"desk": {"ada": {IDs: []string{"u-ada"}, Name: "ada"}, "sam": {IDs: []string{"u-sam"}, Name: "sam"}}})
-	woken := func(at string) (handles []string) {
+	woken := func(at, event string) (handles []string) {
 		t.Helper()
-		routed, err := parser.Parse(t.Context(), types.RawWebhook{Handle: at,
+		routed, err := parser.Parse(t.Context(), types.RawWebhook{Handle: at, Headers: map[string]string{"X-Robots-Delivery": event},
 			BodyRaw: []byte(`{"type": "comment", "text": "@ada and @sam, look", "by": "u-x", "on": "7"}`)}, reg)
 		if err != nil {
 			t.Fatal(err)
@@ -125,14 +125,11 @@ func TestTheCompanysCopyLeavesAnAgentToItsOwn(t *testing.T) {
 		}
 		return handles
 	}
-	if got := woken(""); !slices.Equal(got, []string{"ada", "sam"}) {
-		t.Errorf("before any app is there the company's copy wakes %q", got)
+	if company, own := woken("", "e-1"), woken("ada", "e-1"); !slices.Equal(company, []string{"ada", "sam"}) || own != nil {
+		t.Errorf("the company's copy wakes %q, and Ada's after it %q", company, own)
 	}
-	if kept, err := e.WebhookModules().Keep(t.Context(), "desk", "ada", "hook", "s-1"); !kept || err != nil {
-		t.Fatalf("the secret of Ada's app is not kept: %v", err)
-	}
-	if company, own := woken(""), woken("ada"); !slices.Equal(company, []string{"sam"}) || !slices.Equal(own, []string{"ada"}) {
-		t.Errorf("with Ada's app there the company's copy wakes %q, and Ada's %q", company, own)
+	if own, company := woken("ada", "e-2"), woken("", "e-2"); !slices.Equal(own, []string{"ada"}) || !slices.Equal(company, []string{"sam"}) {
+		t.Errorf("Ada's copy wakes %q, and the company's after it %q", own, company)
 	}
 }
 

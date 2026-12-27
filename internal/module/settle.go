@@ -104,11 +104,10 @@ type served struct {
 }
 
 // fill is a kept value something brings. A handshake's has no half of its own: it is that of
-// each address it comes to, or of whose alone.
+// each address the webhook has.
 type fill struct {
 	at     at
 	half   half
-	whose  Address
 	name   string
 	secret bool
 }
@@ -118,11 +117,9 @@ func (f fill) halves(w *Webhook) []half {
 	if f.half != noHalf || w == nil {
 		return []half{f.half}
 	}
-	var out []half
-	for _, a := range w.Addresses {
-		if f.whose == "" || f.whose == a {
-			out = append(out, a.half())
-		}
+	out := make([]half, len(w.Addresses))
+	for i, a := range w.Addresses {
+		out[i] = a.half()
 	}
 	return out
 }
@@ -707,11 +704,6 @@ func (r *reader) settleWebhook(d *Definition, values map[half]map[string]*held) 
 			a.fail("needs an address per agent: write address: agent")
 		}
 	}
-	for _, a := range r.placed {
-		if len(d.Webhook.Addresses) == 1 {
-			a.fail("chooses one address, and the webhook has no other: leave it out")
-		}
-	}
 	for _, whose := range d.Webhook.Addresses {
 		if place := d.Webhook.Proof.Secret[whose]; place != "" {
 			r.settleProof(d, whose, place, values)
@@ -730,11 +722,11 @@ func (r *reader) settleProof(d *Definition, whose Address, place string, values 
 		proof.fail("is proven with {%s}, and an address per %s with a secret of the %s's own", place, of, of)
 	case v != nil && v.keep != nil && v.keep.Issued != nil:
 		proof.fail("is proven with {%s}, which ends and is fetched again: a webhook's secret is one that stays", place)
-	case v != nil && v.keep != nil && v.keep.Make != "" && whose == AddressAgent && (d.Webhook.Has(AddressCompany) || !d.Pasted(whose)):
-		// THE SECRET SAYS WHO HAS AN ADDRESS OF ITS OWN there (internal/notify), and
-		// the engine's own is there before the vendor heard of one.
-		proof.fail("is proven with {%s}, which the engine makes: beside the company's address, or where the program makes "+
-			"the accounts, the vendor brings it or a person pastes it, and an agent without it has no address of its own", place)
+	case v != nil && v.keep != nil && v.keep.Make != "" && whose == AddressAgent && !d.Pasted(whose):
+		// THE SECRET SAYS WHICH ACCOUNT CAME WITH A WEBHOOK (internal/module/connection),
+		// and the engine's own is there before the vendor heard of one.
+		proof.fail("is proven with {%s}, which the engine makes: where the program makes the account and its webhook, "+
+			"the program or a handshake brings the secret, and an account without it has no webhook", place)
 	}
 }
 

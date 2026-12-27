@@ -74,7 +74,7 @@ var crew = deliver.Company{
 
 func read(t *testing.T, w *module.Webhook, body string) deliver.Reading {
 	t.Helper()
-	r, ok := deliver.Read(w, "", doc(t, w, body, "X-Tracker-Delivery", "d-1"))
+	r, ok := deliver.Read(w, doc(t, w, body, "X-Tracker-Delivery", "d-1"))
 	if !ok {
 		t.Fatalf("no event fits %s", body)
 	}
@@ -163,7 +163,7 @@ func TestADeliveryThatIsNoEventIsOrdinary(t *testing.T) {
 		`{"type": "issue", "action": "opened", "issue": {"state": "closed"}}`,
 		`{"type": "issue", "action": "opened", "issue": {"state": "open", "draft": false}}`,
 	} {
-		if r, ok := deliver.Read(w, "", doc(t, w, body)); ok {
+		if r, ok := deliver.Read(w, doc(t, w, body)); ok {
 			t.Errorf("%s is read as %q", body, r.Event.Did)
 		}
 	}
@@ -447,7 +447,7 @@ func TestAHandshakeIsAnsweredAndNothingElse(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			d := doc(t, c.w, c.body, "X-Hook-Secret", "s-1")
-			got, ok := deliver.Handshake(c.w, "", d, c.proven, c.held)
+			got, ok := deliver.Handshake(c.w, d, c.proven, c.held)
 			if got != c.want || ok != (c.want != deliver.Reply{}) {
 				t.Errorf("got %+v (%v), want %+v", got, ok, c.want)
 			}
@@ -455,10 +455,10 @@ func TestAHandshakeIsAnsweredAndNothingElse(t *testing.T) {
 	}
 	asks := tracker(t, was, "  handshakes: {when: {query.mode: subscribe}, echo: query.challenge, unsigned: true}\n").Webhook
 	get := deliver.Delivery{Query: url.Values{"mode": {"subscribe"}, "challenge": {"c-3"}}}
-	if got, ok := deliver.Handshake(asks, "", get.Bare(asks.Proof), false, none); !ok || got.Value != "c-3" {
+	if got, ok := deliver.Handshake(asks, get.Bare(asks.Proof), false, none); !ok || got.Value != "c-3" {
 		t.Errorf("a GET that tries the address is answered with %+v (%v)", got, ok)
 	}
-	if deliver.TriesUnsigned(signedOnly, "") || !deliver.TriesUnsigned(open, "") {
+	if deliver.TriesUnsigned(signedOnly) || !deliver.TriesUnsigned(open) {
 		t.Error("a caller is told wrongly whether it may decode before the proof")
 	}
 }

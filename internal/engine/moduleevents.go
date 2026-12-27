@@ -44,13 +44,13 @@ func (e *Engine) moduleParsers(ctx context.Context, c *Company) ([]notify.Parser
 	)
 	for _, conn := range eventConnections(c.Config) {
 		o := notify.ModuleOptions{Connection: conn.Name, Definition: conn.Module, Org: c.Org,
-			Value: func(ctx context.Context, agent, place string) (string, bool, error) {
-				return e.ConnectionValue(ctx, conn.Name, agent, place)
+			Setting: func(ctx context.Context, place string) (string, bool, error) {
+				return e.ConnectionValue(ctx, conn.Name, "", place)
 			}}
 		// Assigned only where there is one: a nil store inside an interface is
 		// not nil, and would be refused by nobody.
 		if fleet := e.backends.Fleet; fleet != nil {
-			o.Follows, o.Counter = fleet, fleet
+			o.Follows, o.Counter, o.Claims = fleet, fleet, fleet
 		}
 		parser, prompt, err := notify.NewModule(o)
 		if err != nil {

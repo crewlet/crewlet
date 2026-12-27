@@ -8,11 +8,6 @@ import "slices"
 type Event struct {
 	When Condition
 
-	// Address is the one address it is read at, and empty for any the webhook has. One of
-	// the company's alone is for what no agent's own address is sent, so there it wakes
-	// everybody it names.
-	Address Address
-
 	// Did is what happened, as a sentence, and Do what to do about it. They
 	// are the definition's own words, shown when the module is installed. No
 	// place may stand in either, so a vendor's words never become an
@@ -175,7 +170,6 @@ func (a at) event() Event {
 	var e Event
 	has := a.object(keys{
 		"when":        func(v at) { e.When = v.condition() },
-		"address":     func(v at) { e.Address = v.oneAddress() },
 		"did":         func(v at) { e.Did = v.sentence(maxSentence) },
 		"do":          func(v at) { e.Do = v.sentence(maxDo) },
 		"for":         func(v at) { v.oneOrMore(maxAudience, func(v at) { e.For = append(e.For, v.audience()) }) },
@@ -211,8 +205,6 @@ func (a at) event() Event {
 		a.fail("tells its author, and says that nobody is named")
 	case len(e.For) > 0 && e.For[0].Otherwise:
 		a.fail("begins with an entry that counts only after another")
-	case e.Address == AddressCompany && slices.ContainsFunc(e.For, func(u Audience) bool { return u.Addressee }):
-		a.fail("is read at the company's address alone, which has no addressee")
 	}
 	return e
 }
