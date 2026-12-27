@@ -50,8 +50,10 @@ CREATE TABLE email_messages (
     sent_at     INTEGER NOT NULL,
     -- Whom this email shut out: nobody, its writer or everybody at its domain.
     shuts       TEXT    NOT NULL,
+    -- When its agent first had one that came in, and whether the agent of one that is to
+    -- have other words was told so.
     handed_at   INTEGER NOT NULL,
-    wakes       INTEGER NOT NULL,
+    told        INTEGER NOT NULL,
     -- The claim that works on it, how many in a row nobody ended, how many copies may have
     -- arrived unsaid, and whether the claim that runs has let one of them go.
     claimed_by  TEXT    NOT NULL,
@@ -108,7 +110,7 @@ CREATE INDEX email_messages_state_idx   ON email_messages (state, at, id);      
 CREATE INDEX email_messages_at_idx      ON email_messages (at, id);                                       -- the list of them all, and the keeping time of the others
 CREATE INDEX email_messages_size_idx    ON email_messages (size, at, id)        WHERE size != 0;          -- the list of the largest
 CREATE INDEX email_messages_due_idx     ON email_messages (due_at, id)          WHERE due_at != 0;        -- what has something to do
-CREATE INDEX email_messages_held_idx    ON email_messages (agent_key)           WHERE answer_by != 0;     -- the places held, all and one agent's
+CREATE INDEX email_messages_held_idx    ON email_messages (agent_key, new)      WHERE answer_by != 0;     -- the places held, all and one agent's, and those of new writers
 CREATE INDEX email_messages_object_idx  ON email_messages (object);                                       -- the collector, its audit and the backup
 
 -- email_counts: what is used up, one row per counter of the company, of an agent or of

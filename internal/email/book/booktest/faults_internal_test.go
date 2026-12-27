@@ -39,9 +39,9 @@ func (v *failing) Due(s book.Span) ([]book.Row, error) {
 	return v.View.Due(s)
 }
 
-func (v *failing) Held(agent string) (company, its int, err error) {
+func (v *failing) Held(agent string) (company, its book.Places, err error) {
 	if err := v.fails(); err != nil {
-		return 0, 0, err
+		return company, its, err
 	}
 	return v.View.Held(agent)
 }

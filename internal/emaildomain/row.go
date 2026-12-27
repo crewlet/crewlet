@@ -51,7 +51,7 @@ type Step struct {
 	SentAt    int64     `json:"sent_at,omitempty"`
 	Shuts     book.Shut `json:"shuts,omitempty"`
 	HandedAt  int64     `json:"handed_at,omitempty"`
-	Wakes     int       `json:"wakes,omitempty"`
+	Told      bool      `json:"told,omitempty"`
 	ClaimedBy string    `json:"claimed_by,omitempty"`
 	Claims    int       `json:"claims,omitempty"`
 	Copies    int       `json:"copies,omitempty"`
@@ -193,7 +193,7 @@ func split(r book.Row) (Row, private) {
 			ID: r.ID.String(), State: r.State, AgentKey: r.Keys.Agent, Word: r.Word,
 			AskedAt: micros(r.Asked), Silent: r.Silent, DueAt: micros(r.Due), AnswerBy: micros(r.AnswerBy),
 			Tries: r.Tries, Rewrites: r.Rewrites, CountedAt: micros(r.Counted), SentAt: micros(r.Sent),
-			Shuts: r.Shuts, HandedAt: micros(r.Handed), Wakes: r.Wakes, ClaimedBy: r.By, Claims: r.Claims,
+			Shuts: r.Shuts, HandedAt: micros(r.Handed), Told: r.Told, ClaimedBy: r.By, Claims: r.Claims,
 			Copies: r.Copies, Leaving: r.Leaving,
 		},
 		Thread: idText(r.Thread), Answers: idText(r.Answers), Agent: r.Agent, Out: r.Out, Kind: r.Kind,
@@ -212,13 +212,14 @@ func joined(r Row, p private) (book.Row, error) {
 		Message: email.Message{
 			Agent: r.Agent, Reason: p.Reason, Out: r.Out, Kind: r.Kind, State: r.State,
 			Party:  email.Party{Who: r.Who, Address: p.Address, Name: p.Name, Seat: p.Seat, Proof: p.Proof},
+			SPF:    r.SPF,
 			Return: p.Return, Subject: p.Subject, MessageID: p.MessageID, Refers: p.Refers,
 			Tries: r.Tries, Rewrites: r.Rewrites, At: instant(r.At), Due: instant(r.DueAt), AnswerBy: instant(r.AnswerBy),
 		},
 		Keys: book.Keys{Agent: r.AgentKey, Same: r.SameKey, Word: r.WordKey, Message: r.MessageKey,
 			Return: r.ReturnKey, Address: r.AddressKey, Writer: r.WriterKey, Domain: r.DomainKey, Ref: r.Ref},
 		Word: r.Word, Asked: instant(r.AskedAt), Silent: r.Silent, Counted: instant(r.CountedAt), Sent: instant(r.SentAt),
-		Size: r.Size, New: r.New, SPF: r.SPF, Shuts: r.Shuts, Handed: instant(r.HandedAt), Wakes: r.Wakes,
+		Size: r.Size, New: r.New, Shuts: r.Shuts, Handed: instant(r.HandedAt), Told: r.Told,
 		By: r.ClaimedBy, Claims: r.Claims, Copies: r.Copies, Leaving: r.Leaving,
 	}
 	for _, id := range []struct {

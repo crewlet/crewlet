@@ -134,7 +134,7 @@ func planFinds(t *testing.T, tx *sql.Tx, keys *Keys) error {
 		rows, err := v.Due(book.Span{States: []email.State{email.StateAnswered}, Until: planTime(many), Most: 64})
 		return len(rows), err
 	}, 64)
-	finds("the places held", func() (int, error) { company, _, err := v.Held("agent-7"); return company, err }, many/100)
+	finds("the places held", func() (int, error) { company, _, err := v.Held("agent-7"); return company.All, err }, many/100)
 	return nil
 }
 
@@ -158,7 +158,7 @@ func emailStatements(t *testing.T) []planStatement {
 	rest := make([]any, 14)
 	out := []planStatement{
 		{name: "what is due", sql: selectRows + dueRows, args: make([]any, 5), index: "email_messages_due_idx", seeks: true},
-		{name: "the places held", sql: heldRows, args: make([]any, 1), index: "email_messages_held_idx"},
+		{name: "the places held", sql: heldRows, args: make([]any, 2), index: "email_messages_held_idx"},
 		{name: "a count", sql: countRows, args: make([]any, 2), index: key + "email_counts_1", seeks: true},
 		{name: "nobody writes to it", sql: blockedRow, args: make([]any, 1), index: key + "email_blocked_1", seeks: true},
 		{name: "one email", sql: selectRows + at(book.ColumnID), args: make([]any, 1), index: key + "email_messages_1", seeks: true},
@@ -229,7 +229,7 @@ func seedEmails(t *testing.T, db store.ReplicatedHandle) {
 		"same_key": `'same-' || i`, "word_key": `'word-' || i`, "message_key": `'message-' || i`, "return_key": `'return-' || i`,
 		"address_key": `'address-' || i`, "writer_key": `'writer-' || i`, "domain_key": `'domain-' || i`,
 	}
-	integers := []string{"asked_at", "silent", "tries", "rewrites", "counted_at", "sent_at", "handed_at", "wakes", "claims",
+	integers := []string{"asked_at", "silent", "tries", "rewrites", "counted_at", "sent_at", "handed_at", "told", "claims",
 		"copies", "leaving", "out", "new", "spf", "object_size"}
 	values := make([]string, len(columns))
 	for i, c := range columns {

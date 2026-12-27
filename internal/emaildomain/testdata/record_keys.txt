@@ -106,8 +106,8 @@ emaildomain.Step.sent_at
 emaildomain.Step.shuts
 emaildomain.Step.silent
 emaildomain.Step.state
+emaildomain.Step.told
 emaildomain.Step.tries
-emaildomain.Step.wakes
 emaildomain.Step.word
 emaildomain.Subject.i
 emaildomain.Subject.k

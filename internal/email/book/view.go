@@ -21,9 +21,9 @@ type View interface {
 	// Due are the rows s asks for, the longest due first: by Due, and by id where that is
 	// equal, both rising.
 	Due(s Span) ([]Row, error)
-	// Held is how many rows hold a place ([Row.Holds]): all of them, and those with this
-	// agent in [Keys].
-	Held(agent string) (company, its int, err error)
+	// Held is the places that are held: all of them, and those of rows with this agent in
+	// [Keys].
+	Held(agent string) (company, its Places, err error)
 	// Counts are the numbers of one counter of one scope, as changes left them. One that
 	// no change has written is left out.
 	Counts(scope, counter string) ([]Count, error)
@@ -31,6 +31,10 @@ type View interface {
 	// anybody may.
 	Blocked(address string) (why string, err error)
 }
+
+// Places are how many rows hold a place for an answer ([Row.Holds]), and how many of those are
+// of new writers ([Row.New]).
+type Places struct{ All, New int }
 
 // Pick is which rows a decision asks for: those with Key in Column, and none where Key is
 // empty. What else is not set leaves nothing out.

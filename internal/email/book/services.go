@@ -3,6 +3,8 @@ package book
 import (
 	"strings"
 	"sync"
+
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
 // MailService is whether anybody can get an address at domain, as at Gmail. Two customers
@@ -14,13 +16,39 @@ import (
 // until an agent has answered the first of them.
 func MailService(domain string) bool { return services()[domain] }
 
-var services = sync.OnceValue(func() map[string]bool {
+var (
+	services = sync.OnceValue(func() map[string]bool { return set(serviceNames) })
+	shared   = sync.OnceValue(func() map[string]bool { return set(sharedNames) })
+)
+
+func set(names string) map[string]bool {
 	set := map[string]bool{}
-	for _, name := range strings.Fields(serviceNames) {
+	for _, name := range strings.Fields(names) {
 		set[name] = true
 	}
 	return set
-})
+}
+
+// owner is the domain that stands for everybody at domain: the one that somebody registered,
+// or the name that one customer has below a domain that a service shares out.
+func owner(domain string) string {
+	own := mailtext.Registered(domain)
+	for shared()[own] && own != domain {
+		below := strings.TrimSuffix(domain, "."+own)
+		own = below[strings.LastIndexByte(below, '.')+1:] + "." + own
+	}
+	return own
+}
+
+// sharedNames are the domains below which each customer of a service has a name that his
+// email comes from, as far as the list at publicsuffix.org does not have them: of Microsoft
+// 365, for a company without a domain of its own, of help desks and of other office programs.
+// Without this list three stopped emails of three tenants would shut out all of them.
+const sharedNames = `
+onmicrosoft.com mail.onmicrosoft.com onmicrosoft.us onmschina.cn partner.onmschina.cn
+zendesk.com freshdesk.com freshservice.com zohodesk.com zohodesk.eu zohodesk.in atlassian.net intercom-mail.com
+odoo.com bitrix24.com bitrix24.eu bitrix24.de
+`
 
 // serviceNames are the large mail services of the world, those of internet providers that
 // give each customer an address, and those that hand out addresses which lead elsewhere.

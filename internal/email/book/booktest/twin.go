@@ -98,12 +98,18 @@ func (v view) Due(s book.Span) ([]book.Row, error) {
 	return rows[:min(s.Most, len(rows))], nil
 }
 
-func (v view) Held(agent string) (company, its int, err error) {
+func (v view) Held(agent string) (company, its book.Places, err error) {
 	for _, r := range v.rows {
-		if r.Holds() {
-			company++
-			if r.Keys.Agent == agent {
-				its++
+		if !r.Holds() {
+			continue
+		}
+		places := []*book.Places{&company}
+		if r.Keys.Agent == agent {
+			places = append(places, &its)
+		}
+		for _, p := range places {
+			if p.All++; r.New {
+				p.New++
 			}
 		}
 	}

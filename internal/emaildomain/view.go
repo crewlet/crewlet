@@ -103,13 +103,13 @@ func (v *view) Due(s book.Span) ([]book.Row, error) {
 	return v.query(selectRows+dueRows, micros(s.After), micros(s.Until), states, atMost(s.Most), s.Skip)
 }
 
-const heldRows = `SELECT COUNT(*), COALESCE(SUM(agent_key = ?), 0)
+const heldRows = `SELECT COUNT(*), COALESCE(SUM(new), 0), COALESCE(SUM(agent_key = ?), 0), COALESCE(SUM(agent_key = ? AND new), 0)
 	FROM email_messages INDEXED BY email_messages_held_idx WHERE answer_by != 0`
 
-// Held is how many rows hold a place: all of them, and those of one agent.
-func (v *view) Held(agent string) (company, its int, err error) {
-	if err := v.tx.QueryRowContext(v.ctx, heldRows, agent).Scan(&company, &its); err != nil {
-		return 0, 0, fmt.Errorf("emaildomain: count the places held: %w", err)
+// Held is the places that are held: all of them, and those of one agent.
+func (v *view) Held(agent string) (company, its book.Places, err error) {
+	if err := v.tx.QueryRowContext(v.ctx, heldRows, agent, agent).Scan(&company.All, &company.New, &its.All, &its.New); err != nil {
+		return book.Places{}, book.Places{}, fmt.Errorf("emaildomain: count the places held: %w", err)
 	}
 	return company, its, nil
 }

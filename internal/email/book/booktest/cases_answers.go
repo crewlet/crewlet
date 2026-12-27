@@ -1,6 +1,7 @@
 package booktest
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -17,9 +18,11 @@ var answerCases = []suiteCase{
 	{"TheRealAnswerGoesAfterAnInterimOne", theRealAnswerGoesAfterAnInterimOne},
 	{"AnAnswerFromWorkHandedBackEndsThePromise", anAnswerFromWorkHandedBack},
 	{"OneAnswerIsForAllThatItsRunHad", oneAnswerForAllThatItsRunHad},
+	{"WhatOneAnswerIsForHearsOneWord", whatOneAnswerIsForHearsOneWord},
 	{"ClosingLosesNoAnswerUnderWay", closingLosesNoAnswerUnderWay},
 	{"ARunStartedAgainAnswersOnce", aRunStartedAgainAnswersOnce},
 	{"ARewriteKeepsItsRowAndItsCount", aRewriteKeepsItsRow},
+	{"AnEmailGoesToWhomItWasWritten", anEmailGoesToWhomItWasWritten},
 	{"TheThirdRewriteIsAStop", theThirdRewriteIsAStop},
 	{"ARewriteNobodyTakesUpEnds", aRewriteNobodyTakesUpEnds},
 	{"AStoppedAnswerIsTheSentenceAtOnce", aStoppedAnswerIsTheSentence},
@@ -135,6 +138,8 @@ func anAnswerFromWorkHandedBack(w *world) {
 	}
 	id := w.written(d)
 	w.check(id, email.WordSend)
+	w.pass(time.Second)
+	w.hand(unread.ID) // sent once more, and too late to be read in that run
 	w.claim(id)
 	for _, in := range []email.Message{first, second} {
 		if m := w.message(in.ID); m.State != email.StateAnswered {
@@ -182,6 +187,84 @@ func oneAnswerForAllThatItsRunHad(w *world) {
 			w.Errorf("one answer to two emails, and one of them is %q", m.State)
 		}
 	}
+}
+
+// Tom writes twice, and an answer to his second email is for the first one too. THE TWO HEAR
+// ONE WORD: while that answer is under way nothing says that there is none, whatever becomes
+// of another one. If it can't go any more, one sentence is for both.
+func whatOneAnswerIsForHearsOneWord(w *world) {
+	at := 0
+	twice := func() (first, second email.Message) {
+		at++
+		from := outsider(fmt.Sprintf("t@domain%d.example", at))
+		first = w.taken(from, "maya")
+		w.hand(first.ID)
+		w.pass(2 * time.Hour)
+		second = w.accepted(w.take(fine(named(w.mail(from, "maya"), first))))
+		w.hand(second.ID)
+		return first, second
+	}
+	hear := func(what string, first, second email.Message, sentences int, state email.State) {
+		w.Helper()
+		if n := len(w.sentences(first.ID)) + len(w.sentences(second.ID)); n != sentences {
+			w.Errorf("%s: %d sentences, want %d", what, n, sentences)
+		}
+		for _, in := range []email.Message{first, second} {
+			if m := w.message(in.ID); m.State != state || !m.AnswerBy.IsZero() {
+				w.Errorf("%s: an email is %q for %q, and owed %s", what, m.State, m.Reason, m.AnswerBy)
+			}
+		}
+	}
+	for _, checked := range []bool{false, true} {
+		first, second := twice()
+		own, both := w.written(w.draft(first)), w.written(w.draft(second))
+		if checked {
+			w.check(both, email.WordSend)
+		}
+		w.check(own, email.WordStop)
+		if m := w.message(first.ID); m.AnswerBy.IsZero() || !w.isDue(own) {
+			w.Errorf("its own answer was stopped and another one is for it: it is %q, and its agent hears of it: %v", m.State, w.isDue(own))
+		}
+		if !checked {
+			w.check(both, email.WordSend)
+		}
+		w.deliver(both)
+		hear("one of two answers was stopped", first, second, 0, email.StateAnswered)
+	}
+	first, second := twice()
+	own, both := w.written(w.draft(first)), w.written(w.draft(second))
+	w.check(own, email.WordStop)
+	w.check(both, email.WordStop)
+	hear("both answers were stopped", first, second, 1, email.StateClosed)
+
+	// The first one's day is over, and the answer that is for both has not gone: it is dropped.
+	for _, checked := range []bool{false, true} {
+		first, second := twice()
+		w.pass(21 * time.Hour)
+		both := w.written(w.draft(second))
+		if checked {
+			w.check(both, email.WordSend)
+		}
+		w.pass(time.Hour)
+		w.end(first.ID, "", email.Outcome{State: email.StateClosed})
+		w.is(both, email.StateDropped)
+		hear("an answer came too late for the first of two", first, second, 1, email.StateClosed)
+	}
+	// One whose agent has still to write other words is no answer yet. What it writes after the
+	// sentence is for the second email alone.
+	first, second = twice()
+	w.pass(21 * time.Hour)
+	both = w.written(w.draft(second))
+	w.check(both, email.WordRewriteSecret)
+	w.pass(time.Hour)
+	w.end(first.ID, "", email.Outcome{State: email.StateClosed})
+	w.is(first.ID, email.StateClosed)
+	if got := w.written(w.draft(second)); got != both {
+		w.Error("its other words are another draft")
+	}
+	w.check(both, email.WordSend)
+	w.deliver(both)
+	w.is(second.ID, email.StateAnswered)
 }
 
 // named makes a an email that goes on where another one is.
@@ -331,6 +414,53 @@ func aRewriteKeepsItsRow(w *world) {
 	w.deliver(id)
 	if n := len(w.list(email.Filter{Thread: in.Thread})); n != 2 {
 		w.Errorf("an email and its answer are %d rows", n)
+	}
+	// What left has the id of the call that wrote the last words, and an answer names that.
+	next := w.mail(tom, "maya")
+	next.Refers = []string{email.MessageID(d.ID, domain)}
+	if s := w.look(next); !s.Ours {
+		w.Error("the answer to a rewritten email is none to an email of ours")
+	}
+	if m := w.accepted(w.take(fine(next))); m.Thread != in.Thread {
+		w.Error("the answer to a rewritten email is in another thread")
+	}
+}
+
+// AN EMAIL GOES TO WHOM IT WAS WRITTEN. The new words of a draft take its place, and those to
+// another address, or to a colleague about something else, are an email of their own.
+func anEmailGoesToWhomItWasWritten(w *world) {
+	to := func(to email.Party, subject string) email.Draft {
+		d := w.unasked("maya", to)
+		d.Subject = subject
+		return d
+	}
+	german, french := outsider("sales+de@far.example"), outsider("sales+fr@far.example")
+	first := w.written(to(german, "Prices"))
+	w.check(first, email.WordRewriteUnsourced)
+	if s := w.write(to(french, "Prices")); s.State != "" || s.Room.Limit != book.LimitUnanswered {
+		w.Errorf("a first email to another address of whom one waits for: %s", words(s))
+	}
+	if m := w.message(first); m.State != email.StateRewrite || m.Party.Address != german.Address {
+		w.Errorf("the draft is %q now, to somebody else: %v", m.State, m.Party.Address != german.Address)
+	}
+	if got := w.written(to(german, "Our prices")); got != first {
+		w.Error("the only first email there may be is written anew, and it is another one")
+	}
+
+	ada := person("ada")
+	successor := ada
+	successor.Address = address("cid@example.com") // who has her seat now
+	old := w.written(to(ada, "The plan"))
+	w.check(old, email.WordRewritePrivate)
+	for name, d := range map[string]email.Draft{"to who has her seat now": to(successor, "The plan"), "about something else": to(ada, "Lunch")} {
+		id := w.written(d)
+		if m := w.message(id); id == old || m.Party.Address != d.To.Address || m.Subject != d.Subject {
+			w.Errorf("an email %s took the place of another one, or is not to its receiver", name)
+		}
+	}
+	w.is(old, email.StateRewrite)
+	if got := w.written(to(ada, "The plan")); got != old {
+		w.Error("the other words that its check asked for are another email")
 	}
 }
 
@@ -492,6 +622,15 @@ func aThirdCopyNeverLeaves(w *world) {
 	}
 	w.is(id, email.StateWaiting)
 	w.deliver(id)
+	// And nobody has delivered what nobody has tried.
+	in := w.taken(eve, "maya")
+	id = w.written(w.draft(in))
+	w.check(id, email.WordSend)
+	w.lost(w.book.End(ctx, id, "somebody", email.Outcome{State: email.StateDelivered}), "a delivery that was never tried")
+	w.is(id, email.StateWaiting)
+	if m := w.message(in.ID); m.AnswerBy.IsZero() {
+		w.Error("its writer is owed nothing any more")
+	}
 }
 
 // A check that gives no word is asked again. The third time the model has nothing to say

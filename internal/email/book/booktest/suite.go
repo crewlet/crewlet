@@ -60,6 +60,7 @@ type world struct {
 	cut    time.Time // when the windows of limits were cut
 	limits book.Limits
 	seats  map[string]caps // of an agent, its own ceilings
+	zone   *time.Location  // the company's
 
 	count int // of what was made so far, so that no two are alike
 }
@@ -68,7 +69,7 @@ type world struct {
 type caps struct{ received, sent coord.Caps }
 
 func newWorld(t *testing.T, open func(t *testing.T, l func() book.Limits) Book) *world {
-	w := &world{T: t, now: monday, seats: map[string]caps{"maya": {}, "ben": {}, "carl": {}}}
+	w := &world{T: t, now: monday, zone: time.UTC, seats: map[string]caps{"maya": {}, "ben": {}, "carl": {}}}
 	w.limits = book.Limits{Domain: domain, Received: day(200), Sent: day(1000), Space: space,
 		Agent: func(handle string) (received, sent coord.Caps) {
 			w.mu.Lock()
@@ -88,7 +89,7 @@ func (w *world) current() book.Limits {
 	defer w.mu.Unlock()
 	if w.limits.Now = w.now; w.cut != w.now {
 		for i, p := range period.Periods {
-			w.limits.Windows[i] = period.At(p, w.now, time.UTC)
+			w.limits.Windows[i] = period.At(p, w.now, w.zone)
 		}
 		w.cut = w.now
 	}
@@ -114,6 +115,13 @@ func (w *world) pass(d time.Duration) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.now = w.now.Add(d)
+}
+
+// at moves the clock to a moment, and the company to the zone that it is of.
+func (w *world) at(moment time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.now, w.zone, w.cut = moment.UTC(), moment.Location(), time.Time{}
 }
 
 func (w *world) time() time.Time { return w.current().Now }

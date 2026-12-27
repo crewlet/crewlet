@@ -40,11 +40,11 @@ func TestAThousandLinesADayAreEnough(t *testing.T) {
 			t.Errorf("behind a thousand lines another %q one is kept", want)
 		}
 	}
-	// One that has its line takes no other, and is judged as before.
+	// Nor beside one that a model was asked about.
 	if s := w.take(ruled(again(known), "macros")); s.State != email.StateRefused {
-		t.Errorf("a rule can't refuse what the book has: %s", words(s))
-	} else if m := w.message(s.ID); m.Reason != "macros" {
-		t.Errorf("its line says %q for %q", m.State, m.Reason)
+		t.Errorf("a rule can't refuse what was asked about: %s", words(s))
+	} else if rows := w.list(email.Filter{Address: tom.Address}); len(rows) != 1 || rows[0].State != email.StateChecked {
+		t.Errorf("%d rows of an email that was asked about once", len(rows))
 	}
 	w.pass(24 * time.Hour)
 	if s := w.take(ruled(w.mail(eve, "maya"), "macros")); w.message(s.ID).State != email.StateRefused {

@@ -22,7 +22,7 @@ func (s *Step) moving() []column {
 		{"state", &s.State}, {"reason", &s.Reason}, {"agent_key", &s.AgentKey}, {"word", &s.Word},
 		{"asked_at", &s.AskedAt}, {"silent", &s.Silent}, {"due_at", &s.DueAt}, {"answer_by", &s.AnswerBy},
 		{"tries", &s.Tries}, {"rewrites", &s.Rewrites}, {"counted_at", &s.CountedAt}, {"sent_at", &s.SentAt},
-		{"shuts", &s.Shuts}, {"handed_at", &s.HandedAt}, {"wakes", &s.Wakes}, {"claimed_by", &s.ClaimedBy},
+		{"shuts", &s.Shuts}, {"handed_at", &s.HandedAt}, {"told", flag{&s.Told}}, {"claimed_by", &s.ClaimedBy},
 		{"claims", &s.Claims}, {"copies", &s.Copies}, {"leaving", flag{&s.Leaving}},
 	}
 }

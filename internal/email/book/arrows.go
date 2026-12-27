@@ -21,6 +21,12 @@ const (
 	VerbDelete Verb = "delete"
 )
 
+// Verbs is every [Verb].
+var Verbs = []Verb{VerbTake, VerbWrite, VerbClose, VerbClaim, VerbAhead, VerbEnd, VerbDelete}
+
+// Valid reports one of [Verbs].
+func (v Verb) Valid() bool { return slices.Contains(Verbs, v) }
+
 // Arrow is one step a row may take. There is no other one: every verb asks the table
 // before it changes a row ([Arrows]).
 type Arrow struct {
