@@ -56,21 +56,21 @@ func TestAProgramIsToldWhoHasWhatAndWhoShould(t *testing.T) {
 	if _, err := b.Accounts(t.Context(), []Member{ada(), bob()}); err != nil {
 		t.Fatal(err)
 	}
-	same(t, "the accounts' question", asked, `{"do":"accounts",`+base+`,"agents":[`+isAda+`,
+	same(t, "the accounts' question", asked, `{"do":"accounts","until":"2026-12-27T05:01:30Z",`+base+`,"agents":[`+isAda+`,
 		{"handle":"bob","name":"Bob","settings":{},"on":false,"tried":"2026-12-26T01:00:00Z"}]}`)
 
 	b.program[string(DoOptions)] = says(`{}`, &asked)
 	if _, err := b.Offer(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	same(t, "the options' question", asked, `{"do":"options",`+base+`}`)
+	same(t, "the options' question", asked, `{"do":"options","until":"2026-12-27T05:01:00Z",`+base+`}`)
 
 	b.program[string(DoChange)] = says(`{}`, &asked)
 	if _, err := b.Change(t.Context(), ChangeQuestion{Change: "create", Step: 1, Steps: 2, Agent: ada(),
 		Have: &Seen{There: true, ID: "r-1"}, Before: []Before{{ID: "r-1", Made: "t-0"}}}, new(vault).keep); err != nil {
 		t.Fatal(err)
 	}
-	same(t, "a change's question", asked, `{"do":"change",`+base+`,"change":"create","step":1,"steps":2,"agent":`+isAda+`,
+	same(t, "a change's question", asked, `{"do":"change","until":"2026-12-27T05:01:00Z",`+base+`,"change":"create","step":1,"steps":2,"agent":`+isAda+`,
 		"have":{"there":true,"id":"r-1"},"before":[{"id":"r-1","made":"t-0"}]}`)
 }
 

@@ -98,12 +98,13 @@ type GrantOffer struct {
 // Offer has the program say what an agent can be given now. A vendor that won't say is
 // a [*Refused].
 func (a *Asker) Offer(ctx context.Context) (*OptionsAnswer, error) {
-	asked, err := a.question(ctx, DoOptions)
+	may := allowed{within: shareOf(ctx, optionsWithin)}
+	asked, err := a.question(ctx, DoOptions, may.within)
 	if err != nil {
 		return nil, err
 	}
 	answer := &OptionsAnswer{}
-	if err := a.ask(ctx, DoOptions, allowed{within: shareOf(ctx, optionsWithin)}, asked, answer); err != nil {
+	if err := a.ask(ctx, DoOptions, may, asked, answer); err != nil {
 		return nil, err
 	}
 	if answer.Refused != nil {

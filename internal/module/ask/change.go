@@ -87,7 +87,7 @@ func (c *ChangeAnswer) SettlesIn() time.Duration { return c.settles }
 
 // Change has the program take the step q says. keep seals what it makes.
 func (a *Asker) Change(ctx context.Context, q ChangeQuestion, keep Keeper) (*ChangeAnswer, error) {
-	asked, err := a.question(ctx, DoChange)
+	asked, err := a.question(ctx, DoChange, changeWithin)
 	if err != nil {
 		return nil, err
 	}
