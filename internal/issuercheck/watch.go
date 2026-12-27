@@ -69,9 +69,9 @@ type Watch struct {
 	began, stepped time.Time
 	// last is the last pass read, zero for none.
 	last fleettime.Proved
-	// judges is whether an old pass counts: once one was read that was recent, or that
-	// was old past [firstPassWithin].
-	judges bool
+	// read is whether the store was ever read, and judges whether an old pass counts:
+	// once a recent one was read, or [firstPassWithin] is over.
+	read, judges bool
 	// answered is [Watch.answers] as read beside last, nil where last is recent.
 	answered map[string]fleettime.Proved
 	// waiting is [Watch.Waiting], and holds whether the last look held a session back.
@@ -129,7 +129,8 @@ func (w *Watch) Step(ctx context.Context) error {
 // look reads the last pass and, where it is late, whom the issuer has confirmed since,
 // and counts who waits.
 //
-// A READ THAT FAILS LEAVES THE LAST ONE COUNTING, and never makes this node judge.
+// A READ THAT FAILS LEAVES THE LAST ONE COUNTING, after a sleep too. A node that has read
+// none judges nobody.
 func (w *Watch) look(ctx context.Context) error {
 	w.mu.Lock()
 	if w.slept() {
@@ -144,10 +145,10 @@ func (w *Watch) look(ctx context.Context) error {
 	}
 	w.mu.Lock()
 	if err == nil {
-		w.last, w.answered = pass.Finished, answered
-		w.judges = w.judges || pass.Finished.Fresh(w.o.Fleet, coord.IssuerCheckEvery) ||
-			w.o.Now().Sub(w.began) >= firstPassWithin
+		w.last, w.answered, w.read = pass.Finished, answered, true
+		w.judges = w.judges || pass.Finished.Fresh(w.o.Fleet, coord.IssuerCheckEvery)
 	}
+	w.judges = w.judges || w.read && w.o.Now().Sub(w.began) >= firstPassWithin
 	late := w.late(coord.IssuerCheckEvery)
 	if !late {
 		w.waiting, w.holds = 0, false

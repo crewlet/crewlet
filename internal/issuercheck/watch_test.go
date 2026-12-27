@@ -226,6 +226,39 @@ func TestANodeThatSleptWaitsForTheFirstPass(t *testing.T) {
 	})
 }
 
+// A NODE THAT SLEEPS WHILE THE STORE IS AWAY JUDGES AGAIN, by what it last read, once a
+// first pass could have come. One that has read nothing never does. Mutations: judge
+// only after a read that succeeds, or without any.
+func TestANodeThatSleptWhileTheStoreIsAwayJudgesAgain(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		r.signIn("jane", "rt")
+		jane := r.sessions["jane"].Check
+		w := r.watch()
+		r.watchFor(r.duty, 2*time.Hour, w)
+		r.readErr = errors.New("the store can't be reached")
+		blind := r.watch()
+		r.watchFor(nil, r.grace+2*time.Hour, w, blind)
+		if !w.Unknown(jane) {
+			t.Fatal("the last pass read has stopped counting before the sleep")
+		}
+
+		time.Sleep(8 * time.Hour)
+		r.watchFor(nil, firstPassWithin, w, blind)
+		if w.Unknown(jane) || w.Waiting() != 0 {
+			t.Errorf("before a first pass could come: unknown %v, %d waiting", w.Unknown(jane), w.Waiting())
+		}
+		r.watchFor(nil, Tick, w, blind)
+		if !w.Unknown(jane) || w.Waiting() != 1 {
+			t.Errorf("after it: unknown %v, %d waiting, want it judged again", w.Unknown(jane), w.Waiting())
+		}
+		if blind.Unknown(jane) || blind.Waiting() != 0 {
+			t.Error("a node that has read nothing judges")
+		}
+	})
+}
+
 // A SLEEP IS SEEN BY THE WALL CLOCK: the monotonic reading stands still while a machine
 // sleeps, so no instant the watch compares holds one. Outside a bubble, whose clock has
 // none. Mutation: keep the clock's reading as it is.
