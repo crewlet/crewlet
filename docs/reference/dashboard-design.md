@@ -5836,11 +5836,11 @@ Structure shows the draft as an Org chart and a Table, both reading one module (
     client declares no price field at all, since a field `protocol/types.ts`
     declares is one line from being drawn. The engine's price stays on its API
     ([API endpoints](api-endpoints.md#token-spend-breakdown)).
-    The one money a screen draws is a growth integration's own: a vendor
-    account's ad spend, earnings, proceeds and spending caps, in the account's
-    currency as the vendor reports it. It is drawn only by the design system's
-    `Money` (`formatMoney`), from integer micros, never through a float and
-    never summed across currencies, and only the growth modules
+    The one money a screen draws is a growth integration's own, built in or
+    installed: a vendor account's ad spend, earnings, proceeds and spending
+    caps, in the account's currency as the vendor reports it. It is drawn only
+    by the design system's `Money` (`formatMoney`), from integer micros, never
+    through a float and never summed across currencies, and only the growth modules
     (`contract/growth.ts`, `components/growth/`, `routes/growth/`) name a
     currency, as data; none spells a code or a sign or asks `Intl` for a
     currency format itself.

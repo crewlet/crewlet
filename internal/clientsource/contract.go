@@ -1306,7 +1306,6 @@ var contract = []Entry{
 	// access.ts
 	{"AccessAnswer", ReadInterface, "internal/seataccess.TestTheDashboardReadsAccessAsTheEngineWritesIt"},
 	{"AccessOptions", ReadInterface, "internal/seataccess.TestTheDashboardReadsAccessAsTheEngineWritesIt"},
-	{"AccessSpendAccount", ReadInterface, "internal/seataccess.TestTheDashboardReadsAccessAsTheEngineWritesIt"},
 	{"AccessLevel", ReadInterface, "internal/seataccess.TestTheDashboardReadsAccessAsTheEngineWritesIt"},
 	{"AccessPermission", ReadInterface, "internal/seataccess.TestTheDashboardReadsAccessAsTheEngineWritesIt"},
 	{"AccessSeat", ReadInterface, "internal/seataccess.TestTheDashboardReadsAccessAsTheEngineWritesIt"},
@@ -1461,6 +1460,7 @@ var contract = []Entry{
 	{"GrowthLevel", ReadUnion, "internal/growth.TestTheDashboardReadsTheGrowthWire"},
 	{"GrowthAccountState", ReadUnion, "internal/growth.TestTheDashboardReadsTheGrowthWire"},
 	{"GrowthAccount", ReadInterface, "internal/growth.TestTheDashboardReadsTheGrowthWire"},
+	{"GrowthBilledAccount", ReadInterface, "internal/seataccess.TestTheDashboardReadsAccessAsTheEngineWritesIt"},
 	{"GrowthConnection", ReadInterface, "internal/growth.TestTheDashboardReadsTheGrowthWire"},
 	{"GrowthRoleOffer", ReadInterface, "internal/growth.TestTheDashboardReadsTheGrowthWire"},
 	{"GrowthCardChange", ReadInterface, "internal/growth.TestTheDashboardReadsTheGrowthWire"},

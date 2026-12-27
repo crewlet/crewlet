@@ -22,7 +22,7 @@
 import { GrowthProductSection, growthDetailsOf } from "~/components/growth/GrowthProduct.tsx";
 import { RecentChanges } from "~/components/growth/RecentChanges.tsx";
 import { SpendCapsSection } from "~/components/growth/SpendCaps.tsx";
-import type { CapAccount } from "~/components/growth/caps.ts";
+import { billedAccounts } from "~/components/growth/caps.ts";
 import { GROWTH_PRODUCTS } from "~/components/growth/words.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Callout, HeadingLevelProvider, Section, Tabs } from "@crewlethq/ui";
@@ -326,10 +326,7 @@ export function AppPane({
 
   // THE ACCOUNTS A MODULE'S AGENTS MAY SPEND IN, as its app lists them.
   const billed = useMemo(
-    () =>
-      (data?.options ?? [])
-        .flatMap((lane) => lane.spend_accounts ?? [])
-        .map((a): CapAccount => ({ id: a.id, name: a.name ?? "", currency: a.currency ?? "" })),
+    () => billedAccounts((data?.options ?? []).flatMap((lane) => lane.spend_accounts ?? [])),
     [data],
   );
 

@@ -19,6 +19,7 @@
  * here. GitHub has no levels; a seat holds GitHub App permissions.
  */
 
+import type { GrowthBilledAccount } from "./growth.ts";
 import type { SetupVerdict } from "./setup.ts";
 import type { VendorTextPart } from "./vendortext.ts";
 
@@ -149,14 +150,6 @@ interface AccessPermission {
   administers_on_write?: boolean;
 }
 
-/** An account that is billed for what agents spend, as the vendor names it. */
-interface AccessSpendAccount {
-  id: string;
-  name?: string;
-  /** Its own currency (`EUR`); absent where the vendor did not say. */
-  currency?: string;
-}
-
 /** What one lane offers a seat, in the vendor's own terms. */
 export interface AccessOptions {
   lane: string;
@@ -253,7 +246,7 @@ export interface AccessOptions {
   /** Where a grant on the whole connection applies ("the account", "the Organization"). */
   grant_account?: string;
   /** Every account whose spending the company may cap, where agents may ask to spend. */
-  spend_accounts?: AccessSpendAccount[];
+  spend_accounts?: GrowthBilledAccount[];
   /** Why those accounts could not be listed, in whole sentences; absent where they were. */
   spend_unlisted?: string;
   /** When this offer was read from the vendor; absent where it was not read. */
