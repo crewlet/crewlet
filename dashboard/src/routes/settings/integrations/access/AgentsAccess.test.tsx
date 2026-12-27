@@ -297,11 +297,7 @@ test("an off agent's box says what turning it on does, and nothing above the gri
   draw(pagerAnswer());
   expect(screen.queryByText(/agents? (is|are) off\./)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Show QA's Pager details" }));
-  expect(
-    screen.getByText(
-      "Off. Turning it on has Crewlet make its account here.",
-    ),
-  ).toBeTruthy();
+  expect(screen.getByText("Off. Turning it on has Crewlet make its account here.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Rotate credential" })).toBeNull();
 });
 
