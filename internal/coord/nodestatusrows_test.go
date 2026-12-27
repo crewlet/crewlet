@@ -117,6 +117,10 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 		alarms.Runs = append(alarms.Runs, coord.AlarmRun{Kind: long, Entry: long, Since: widestInstant, Stands: true,
 			Settled: true})
 	}
+	mail := &coord.MailStatus{Carries: math.MinInt, State: coord.MailState(long), Since: widestInstant, Address: long}
+	for range 4 * coord.MaxMailTests {
+		mail.Tests = append(mail.Tests, coord.MailTest{Name: long, Answer: coord.MailAnswer(long), Said: long})
+	}
 	return coord.NodeStatusRecord{Node: "node-9", Epoch: math.MaxInt64, At: widestInstant,
 		MCP: []coord.MCPServerStatus{mcp}, Models: []coord.ModelStatus{model},
 		Runners: &coord.RunnerStatus{Direct: cell, Container: cell},
@@ -127,6 +131,7 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 		Machine:        reading,
 		Errors:         errs,
 		Alarms:         alarms,
+		Mail:           mail,
 		HarnessReads:   reads,
 		Backups: &coord.BackupSchedule{Dir: long, Interval: math.MaxInt64, Kept: math.MaxInt, Bytes: math.MaxInt64,
 			Newest: widestInstant, Next: widestInstant, Taking: widestInstant, Owed: long,
@@ -196,6 +201,9 @@ func TestEveryNodeStatusRowsWidestRecordFitsItsBound(t *testing.T) {
 		"an alarm's kind":     {len(read.Alarms.Runs[0].Kind), coord.MaxAlarmNameBytes},
 		"an alarm's entry":    {len(read.Alarms.Runs[0].Entry), coord.MaxAlarmNameBytes},
 		"the alarms left out": {read.Alarms.More, math.MaxInt},
+		"a mail test's name":  {len(read.Mail.Tests[0].Name), coord.MaxMailWordBytes},
+		"a mail test's words": {len(read.Mail.Tests[0].Said), coord.MaxMailSaidBytes},
+		"a mail address":      {len(read.Mail.Address), coord.MaxMailAddressBytes},
 	} {
 		if got[0] != got[1] {
 			t.Errorf("premise: %s is stored as %d bytes, want its bound %d", what, got[0], got[1])
@@ -487,6 +495,7 @@ func TestANodeStatusRowsKeyRoundTripsAndRefusesEveryOtherShape(t *testing.T) {
 		{Class: coord.NodeStatusBoxPods, Node: "pod.example.com"},
 		{Class: coord.NodeStatusErrors, Node: "pod.example.com"},
 		{Class: coord.NodeStatusAlarms, Node: "pod.example.com"},
+		{Class: coord.NodeStatusMail, Node: "pod.example.com"},
 		{Class: coord.NodeStatusMCP, Node: "n1", Name: "jira.cloud"},
 		{Class: coord.NodeStatusMCP, Node: "n1", Name: coord.ConnectionServer("desk", "search")},
 		{Class: coord.NodeStatusModel, Node: "n1.x", Name: "gpt-5.1"},
