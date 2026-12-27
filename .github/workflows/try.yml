@@ -14,8 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'one TestRowsATrimPutOff TestASkippedGenerationWithoutItsOpener TestWhatANodeReadInAGeneration'
-          - 'suiteof ./internal/chatlet'
+          - 'vets f71f1c7f522f4a1c34ea6de4c705061da01e2cf1 c4632915aab31ce35091f3d8918153b3f6f120e6 0c7cf069581aa932407344c1c86dc3a4c2794bf1 5fc603066e4f3022e5fb34add67f36d303bf4a49'
+          - 'lint ./internal/chatlet ./internal/statelog'
+          - 'seeds 10160000-10160150'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 96acb5b757d16ed42fc9ebdaa3238b037084d031
+          ref: 63a4a3b4d1ac477d3e36d9546c1d5eb1db3d68a8
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
