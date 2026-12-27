@@ -198,11 +198,11 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		record.Notify = &worklet.Notify{Kind: worklet.ChangeAssignee,
 			Fields:   map[string]worklet.Delta{"assignee": {From: "ada"}},
 			Snapshot: worklet.Snapshot{PrevAssignee: "ada", DepartureLead: "lead", LeftUnassigned: true}}
-	case "TaskPatch.ChangeSettled":
-		// A PATCH THAT SAYS A PULL REQUEST THE TASK WAITS ON MERGED.
+	case "TaskPatch.ChangeSettled", "ChangeSettlement.Host":
+		// A PATCH THAT SAYS A PULL REQUEST THE TASK WAITS ON MERGED, and at which host.
 		patch, err := json.Marshal(worklet.TaskPatch{ChangeSettled: &worklet.ChangeSettlement{
 			Ref: "https://github.com/acme/web/pull/12", State: worklet.ChangeMerged,
-			At: time.Date(2026, 3, 6, 9, 0, 0, 0, time.UTC), Source: worklet.SettledByWebhook}})
+			At: time.Date(2026, 3, 6, 9, 0, 0, 0, time.UTC), Source: worklet.SettledByWebhook, Host: "github"}})
 		if err != nil {
 			return nil, err
 		}

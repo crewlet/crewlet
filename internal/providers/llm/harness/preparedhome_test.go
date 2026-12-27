@@ -130,7 +130,7 @@ func TestAStartThatMayPrepareItsHomeHasTheTimeItTakes(t *testing.T) {
 		{codex, "codex-cli 0.171.0", "--version 10s, app-server --help 10s, login status 10s"},
 	} {
 		var given []string
-		tc.p.hooks = &captureHooks{limited: func(args []string, limit time.Duration) {
+		tc.p.hooks = &runHooks{limited: func(args []string, limit time.Duration) {
 			given = append(given, strings.Join(args, " ")+" "+strings.TrimSuffix(limit.String(), "0s")+"0s")
 		}}
 		if version, failed, err := tc.p.probeVersion(t.Context()); version != tc.version || failed != "" || err != nil {

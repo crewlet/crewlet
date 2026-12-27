@@ -151,7 +151,7 @@ func TestALogTheCopyHasAppliedNothingOnIsAsserted(t *testing.T) {
 	service := func() *backup.Service {
 		return build(t, backup.Options{
 			Store: db, Estate: backup.HoldsReplicated, Conn: nc, API: jsapi.Embedded(), Timing: soloTiming,
-			NodeID: "node-0", Holds: fleet, Backups: fleet, Logs: registerOfThree,
+			NodeID: "node-0", Holds: fleet, Register: fleet, Backups: fleet, Logs: registerOfThree,
 			Now: func() time.Time { return clock },
 		})
 	}

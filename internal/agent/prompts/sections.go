@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/org"
@@ -320,20 +319,21 @@ func rosterProfile(s Seat, report *org.Role) []string {
 		// there whatever accounts they hold elsewhere.
 		parts = append(parts, "  - Chat: @"+report.Handle())
 	}
-	if report.Contact != nil {
-		seen := make(map[string]bool)
-		for _, id := range report.Contact.ResolvedIdentities(s.Env) {
-			// One account id can serve several transports (an Atlassian
-			// id covers Jira and Confluence): show it once, under its
-			// first transport, since repeating it reads as two accounts.
-			// Every transport listed must be one a message reaches.
-			if seen[id.ExternalID] {
-				continue
-			}
-			seen[id.ExternalID] = true
-			addressable = true
-			parts = append(parts, "  - "+capitalize(string(id.Transport))+" ID: "+id.ExternalID)
+	seen := make(map[string]bool)
+	for _, id := range report.Contact.ResolvedIdentities(s.Env) {
+		// One account can serve several surfaces (an Atlassian id covers
+		// Jira and Confluence): show it once, under its first, since
+		// repeating it reads as two accounts. By where it is declared and
+		// not by its text, which two people's logins at two apps share.
+		if seen[id.Key] {
+			continue
 		}
+		seen[id.Key] = true
+		parts = append(parts, "  - "+id.Title+" ID: "+id.ExternalID)
+		if id.Mention != "" {
+			parts = append(parts, "  - To mention them on "+id.Title+", write: "+id.Mention)
+		}
+		addressable = addressable || id.Mentionable()
 	}
 	if report.Availability != "" {
 		parts = append(parts, "  - Availability: "+report.Availability)
@@ -383,18 +383,6 @@ func BuildRosterSection(s Seat, r roster) []string {
 		parts = append(parts, "- "+rosterGapLine(r.omitted))
 	}
 	return parts
-}
-
-// capitalize upper-cases the first rune and lower-cases the rest, so it
-// renders "Github ID:": a model reads the label the same either way, and only
-// the id after it has to be exact.
-func capitalize(s string) string {
-	if s == "" {
-		return ""
-	}
-	runes := []rune(strings.ToLower(s))
-	runes[0] = unicode.ToUpper(runes[0])
-	return string(runes)
 }
 
 // BuildHumanColleaguesNote renders the working-with-humans contract, only in

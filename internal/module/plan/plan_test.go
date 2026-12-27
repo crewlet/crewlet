@@ -73,6 +73,7 @@ func planned(t *testing.T, change func(*ask.Plan)) *plan.Plan {
 			{About: "A reply", To: "answer a review", Text: "Thank you, *Ana*!", AtMost: 350,
 				Answers: &ask.Answered{Excerpt: "Great app", Rating: 5, Author: "Ana M."}},
 		},
+		Writes: []ask.PlanWrite{{To: "release it", Answer: map[string]string{"id": "data.id"}}, {To: "answer the review"}},
 	}
 	if change != nil {
 		change(said)
@@ -253,6 +254,9 @@ func TestAProgramsPlanIsAllowedWhole(t *testing.T) {
 		"another review answered":  func(p *ask.Plan) { p.Changes[1].Answers.Excerpt = "Bad app" },
 		"something else judged":    func(p *ask.Plan) { p.Judged = json.RawMessage(`{"build":42}`) },
 		"writes that stand by one": func(p *ask.Plan) { p.Each = true },
+		"a write that does more":   func(p *ask.Plan) { p.Writes[0].To = "release it to everyone" },
+		"an answer read elsewhere": func(p *ask.Plan) { p.Writes[0].Answer["id"] = "data.build" },
+		"an answer nobody reads":   func(p *ask.Plan) { p.Writes[0].Answer = nil },
 	} {
 		if planned(t, change).Binding() == asked.Binding() {
 			t.Errorf("with %s it is still what was allowed", name)
@@ -336,6 +340,11 @@ func TestAProgramsPlanIsRecorded(t *testing.T) {
 	if text, _ := json.Marshal(kept); strings.Contains(string(text), "Ana") || strings.Contains(string(text), "Great app") {
 		t.Errorf("the log has the reviewer's words: %s", text)
 	}
+	// A WORD THAT COULD BE A NAME IS STILL WHAT WAS PUBLISHED.
+	r = planned(t, func(p *ask.Plan) { p.Changes[1].Text = "Thanks" }).Record()
+	if c := accessdomain.GrowthOf(growth.StepAsked, r).Changes[2]; !c.Text || strings.Contains(c.After, "Thanks") {
+		t.Errorf("a published word is kept as %+v", c)
+	}
 }
 
 // THE FIRST REQUEST THAT IS NOT MADE STOPS THE REST, unless each stands by itself, and the
@@ -345,6 +354,7 @@ func TestARequestThatIsNotMadeStopsTheRest(t *testing.T) {
 	no := &call.Error{Method: "POST", Status: 400, Outcome: module.Wrong}
 	unsure := &call.Error{Method: "POST", Outcome: module.Down, Unsure: true, Err: errors.New("cut off")}
 	unsent := fmt.Errorf("desk_eu: %w", context.DeadlineExceeded)
+	noWay := &call.Error{Method: "POST", Outcome: module.Down, Err: errors.New("no such host")}
 	const made, refused, unknown, notSent = plan.Made, plan.Refused, plan.Unknown, plan.NotSent
 	for name, c := range map[string]struct {
 		each    bool
@@ -357,6 +367,7 @@ func TestARequestThatIsNotMadeStopsTheRest(t *testing.T) {
 		"a no in the middle":          {false, []error{nil, no, nil}, []plan.Outcome{made, refused, notSent}, growth.FailureVendorRefused, "1/3"},
 		"no word of the first":        {false, []error{unsure, nil, nil}, []plan.Outcome{unknown, notSent, notSent}, growth.FailureUnknownOutcome, "0/3"},
 		"out of time":                 {false, []error{nil, unsent, nil}, []plan.Outcome{made, notSent, notSent}, growth.FailureTimedOut, "1/3"},
+		"nowhere to send it":          {false, []error{nil, noWay, nil}, []plan.Outcome{made, notSent, notSent}, growth.FailureVendorUnavailable, "1/3"},
 		"a no, and each by itself":    {true, []error{no, nil, nil}, []plan.Outcome{refused, made, made}, "", "2/3"},
 		"none made, each by itself":   {true, []error{no, unsure, no}, []plan.Outcome{refused, unknown, refused}, growth.FailureUnknownOutcome, "0/3"},
 		"the only one, which is a no": {false, []error{no}, []plan.Outcome{refused}, growth.FailureVendorRefused, ""},

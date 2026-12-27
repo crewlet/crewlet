@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // recordReader reads one run's record as the harness writes it — its stdout, line
@@ -21,9 +22,9 @@ import (
 // It reads as it goes because the host gates the run while it runs: rounds count
 // requests and tokens are charged as each one's usage is read, so a refusal
 // stops the run at the next call. No line of the record reaches a person (it
-// carries every call's arguments and tool result): only the model's prose, the
-// calls for the host, the harness's ids and counts, and a failed run's failure
-// events, by field ([harnessprofile.MCP.FailureEvents]), leave it.
+// carries every call's arguments and tool result): only the model's prose, its
+// calls, what the harness's own tools answered ([harnessprofile.AnswerPaths]), its
+// ids and counts, and a failed run's failure events ([harnessprofile.MCP.FailureEvents]).
 type recordReader struct {
 	p    harnessprofile.Profile
 	rule *harnessprofile.Requests
@@ -270,6 +271,12 @@ func (r *recordReader) event(doc map[string]any) {
 		if !matches(doc, e.Match) {
 			continue
 		}
+		if e.ReadsAnswers() {
+			for _, answered := range r.answersLocked(doc, e) {
+				touched[answered] = true
+			}
+			continue
+		}
 		req := r.requestForLocked(doc, e)
 		if req != nil {
 			touched[req] = true
@@ -433,23 +440,89 @@ func (r *recordReader) writtenBy(req *request) int {
 	return n
 }
 
+// answersLocked reads what the harness's own tools answered, each answer into the
+// call it answers, and returns the requests that asked for those. It moves no
+// request on: when the model answered is not when its call was answered.
+func (r *recordReader) answersLocked(doc map[string]any, e harnessprofile.RequestEvent) []*request {
+	if e.Answer != nil {
+		return r.answerLocked(doc, e.Answer)
+	}
+	var out []*request
+	for _, block := range blocksAt(doc, e.Blocks.Path) {
+		for _, rule := range e.Blocks.Each {
+			if matches(block, rule.Match) {
+				out = append(out, r.answerLocked(block, rule.Answer)...)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// answerKept is how much of an answer of the harness's own tools is kept: what a
+// model reads of one of Ask Crewlet's tools, whose turn is what holds them. The
+// harness's model read all of it; what is kept is for the turn's record and for a
+// run that takes the turn on.
+const answerKept = 16 << 10
+
+// answerLocked reads one answer, nothing for one to a call of the host's, which
+// gave it, or to a call the record never showed.
+func (r *recordReader) answerLocked(doc map[string]any, paths *harnessprofile.AnswerPaths) []*request {
+	id := idAt(doc, paths.ID)
+	for _, req := range slices.Backward(r.requests) {
+		for i := range req.calls {
+			call := &req.calls[i]
+			if id == "" || call.ID != id || call.Host {
+				continue
+			}
+			v, _ := lookup(doc, paths.Text)
+			failed, _ := lookup(doc, paths.Failed)
+			text := answerText(v)
+			call.Answer = &llm.CallAnswer{Text: textcut.Within(text, answerKept), Bytes: len(text), Failed: failed == true}
+			req.dirty = true
+			return []*request{req}
+		}
+	}
+	return nil
+}
+
+// answerText is an answer as its model read it: a string, or its content blocks'
+// texts, any other block named by its kind.
+func answerText(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	items, _ := v.([]any)
+	parts := make([]string, 0, len(items))
+	for _, item := range items {
+		block, _ := item.(map[string]any)
+		if text, ok := block["text"].(string); ok {
+			parts = append(parts, text)
+		} else if kind, ok := block["type"].(string); ok {
+			parts = append(parts, "["+kind+"]")
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+// blocksAt is the content blocks at path in doc.
+func blocksAt(doc map[string]any, path harnessprofile.Path) []map[string]any {
+	v, _ := lookup(doc, path)
+	items, _ := v.([]any)
+	out := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		if block, ok := item.(map[string]any); ok {
+			out = append(out, block)
+		}
+	}
+	return out
+}
+
 // blocksLocked reads an event's content blocks into a request, and returns
 // the prose to stream.
 func (r *recordReader) blocksLocked(doc map[string]any, b *harnessprofile.Blocks, req *request) []llm.Delta {
-	v, ok := lookup(doc, b.Path)
-	if !ok {
-		return nil
-	}
-	items, isList := v.([]any)
-	if !isList {
-		return nil
-	}
 	var deltas []llm.Delta
-	for _, item := range items {
-		block, isObject := item.(map[string]any)
-		if !isObject {
-			continue
-		}
+	for _, block := range blocksAt(doc, b.Path) {
 		for _, rule := range b.Each {
 			if !matches(block, rule.Match) {
 				continue

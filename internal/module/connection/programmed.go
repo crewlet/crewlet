@@ -63,10 +63,23 @@ func (v vendor) changeSteps(in seataccess.StepsInput) []seataccess.Step {
 	if !v.changes(in.Op) {
 		return nil
 	}
+	return v.worded(in, seataccess.ByCrewlet)
+}
+
+// saysHow is the file's own sentences for a change, none where the engine's has to do.
+func (v vendor) saysHow(op seataccess.Op) []module.ChangeStep {
+	if v.Module.Agent == nil || v.Module.Agent.Access == nil {
+		return nil
+	}
+	return v.Module.Agent.Access.Changes[string(op)]
+}
+
+// worded is a change's steps in the file's words, or the one in the engine's.
+func (v vendor) worded(in seataccess.StepsInput, by seataccess.StepActor) []seataccess.Step {
 	verb, text := v.usual(in)
-	said := v.Module.Agent.Access.Changes[string(in.Op)]
+	said := v.saysHow(in.Op)
 	if len(said) == 0 {
-		return []seataccess.Step{{Op: in.Op, Verb: verb, By: seataccess.ByCrewlet, Text: text}}
+		return []seataccess.Step{{Op: in.Op, Verb: verb, By: by, Text: text}}
 	}
 	fill := func(place string) (string, error) {
 		switch place {
@@ -88,7 +101,7 @@ func (v vendor) changeSteps(in seataccess.StepsInput) []seataccess.Step {
 		if err != nil {
 			text = s.Say.String()
 		}
-		step := seataccess.Step{Op: in.Op, Verb: verb, By: seataccess.ByCrewlet, Text: text, Note: s.Note}
+		step := seataccess.Step{Op: in.Op, Verb: verb, By: by, Text: text, Note: s.Note}
 		if s.Verb != "" {
 			step.Verb = seataccess.StepVerb(s.Verb)
 		}

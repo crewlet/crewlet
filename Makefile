@@ -594,10 +594,10 @@ test-gitproc: git ## build the pinned gits and run gitproc's own suite on them (
 
 # THE HARNESS'S OUTPUT CAPTURE ON THE PLATFORM NO OTHER JOB RUNS: what ci.yml's
 # `macOS` job runs. Every child the engine host starts for a
-# harness writes into files of its own (internal/providers/llm/harness's
-# capture.go), and on darwin those rest on calls no Linux job makes: flock's
+# harness writes into files of its own (internal/providers/llm/harness/childrun),
+# and on darwin those rest on calls no Linux job makes: flock's
 # per-description pin, F_PREALLOCATE for the room, F_PUNCHHOLE (a call
-# capture_darwin.go makes itself), a reopen by path whose identity is compared,
+# its capture_darwin.go makes itself), a reopen by path whose identity is compared,
 # ftruncate through the engine's description, and sysctl's read of a process
 # group. CAPTURE_CASES are internal/flock's pin cases, the capture's unit cases
 # (one of which punches what was read past the bound and reserves the room
@@ -639,7 +639,7 @@ REBUILD_CASES := ^(TestABombInAStoresSchemaEndsTheChildNotTheEngine|TestARebuild
 RENAME_CASES := ^(TestAMoveThatReplacesNothing|TestTwoNamesChangePlaces|TestACopyNeverReplacesWhatCameToItsPlace)$$
 
 test-capture: ## run the cases that are macOS's own: flock's pins, the harness capture, socket counts, a node's machine, a direct job's supervisor, a store's rebuild, the note helper's renames, a module's program in its worker (ci: macOS)
-	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(CAPTURE_CASES)' ./internal/flock/ ./internal/providers/llm/harness/
+	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(CAPTURE_CASES)' ./internal/flock/ ./internal/providers/llm/harness/ ./internal/providers/llm/harness/childrun/
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json ./internal/sockcount/ ./internal/machine/ ./internal/procgroup/ ./internal/jobsupervisor/
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(SUPERVISOR_CASES)' ./internal/sandbox/
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(REBUILD_CASES)' ./internal/sandbox/executor/

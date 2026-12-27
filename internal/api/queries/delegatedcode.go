@@ -1,9 +1,11 @@
 package queries
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/codehost"
@@ -18,6 +20,9 @@ import (
 // DelegatedCode is the company's code hosts as the rule's form reads them, which the
 // engine's satisfy ([codehost.Hosts]).
 type DelegatedCode interface {
+	// Connected are the company's code hosts.
+	Connected() []codehost.Host
+
 	// Repositories are the company's at each host, and none where it has no host.
 	Repositories(ctx context.Context) []codehost.Listing
 
@@ -135,11 +140,10 @@ func (s Sources) delegatedChecks(ctx context.Context, p Params) (any, error) {
 	return out, nil
 }
 
-// ruleRepo is `repo=`, a repository as owner/name.
+// ruleRepo is `repo=`, a repository as owner/name, or with groups between the two.
 func ruleRepo(p Params) (string, error) {
 	raw := strings.TrimSpace(p.String("repo"))
-	owner, name, ok := strings.Cut(raw, "/")
-	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+	if parts := strings.Split(raw, "/"); len(parts) < 2 || slices.Contains(parts, "") {
 		return "", fmt.Errorf("%w: repo is a repository as owner/name, such as acme/api, and %q isn't", ErrBadParams, raw)
 	}
 	return raw, nil
@@ -148,7 +152,11 @@ func ruleRepo(p Params) (string, error) {
 // codeUnread is why what could not be read at host, a person's sentence naming it.
 func codeUnread(err error, host, what string) string {
 	if no, ok := errors.AsType[*codehost.Forbidden](err); ok {
-		return "No agent may read " + what + " at " + host + ": " + no.Remedy + ", or type the name."
+		says := "No agent may read " + what + " at " + host
+		if no.Said != "" {
+			says += ": " + no.Said
+		}
+		return says + ". " + cmp.Or(no.Remedy, "Give an agent's account access there") + ", or type the name."
 	}
 	switch {
 	case errors.Is(err, codehost.ErrNone):

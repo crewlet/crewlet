@@ -26,9 +26,9 @@ import {
 
 import { fmtBytes, fmtCores, fmtPct, openSentence } from "~/lib/format.ts";
 import { numberFormat } from "~/lib/formatters.ts";
+import type { MachineMemory, MachinePressure } from "~/contract/fleet.ts";
 import type {
   MachineHolding,
-  MachineMemory,
   MachineReading,
   MachineSystem,
   MachineVolume,
@@ -59,7 +59,7 @@ const TWO_PLACES: Intl.NumberFormatOptions = Object.freeze({ maximumFractionDigi
 export const coresWords = (n: number) =>
   `${numberFormat(undefined, TWO_PLACES).format(n)} ${n === 1 ? "core" : "cores"}`;
 
-export function cpuInUse(m: MachineReading | undefined): InUse | null {
+export function cpuInUse(m: Pick<MachineReading, "cpu"> | undefined): InUse | null {
   const cpu = m?.cpu;
   if (cpu?.used === undefined) return null;
   return {
@@ -73,7 +73,7 @@ export function cpuInUse(m: MachineReading | undefined): InUse | null {
  * The node's memory, of what it holds and can still have: less than its limit
  * where others have taken part of that, and it runs out there.
  */
-export function memoryInUse(m: MachineReading | undefined): InUse | null {
+export function memoryInUse(m: Pick<MachineReading, "memory"> | undefined): InUse | null {
   const memory = m?.memory;
   if (!memory) return null;
   const { used_bytes: used, available_bytes: left } = memory;
@@ -129,6 +129,14 @@ function measured(parts: readonly (readonly [number | undefined, (n: number) => 
   return parts.flatMap(([n, words]) => (n === undefined ? [] : [words(n)])).join(", ");
 }
 
+/** What work stood waiting for, each with its share of the time; "" where none was measured. */
+export const waitedFor = (pressure: MachinePressure | undefined) =>
+  measured([
+    [pressure?.cpu, (n) => `a processor ${timeShare(n)}`],
+    [pressure?.memory, (n) => `memory ${timeShare(n)}`],
+    [pressure?.io, (n) => `a disk ${timeShare(n)}`],
+  ]);
+
 /** What moved, waited and stood on the machine, a line for each it measured. */
 function lines({ cpu, memory, network, pressure, system }: MachineReading, now: number) {
   const out: DescriptionListEntry[] = [];
@@ -143,11 +151,7 @@ function lines({ cpu, memory, network, pressure, system }: MachineReading, now: 
     "Load average",
     cpu?.load_average && `${cpu.load_average.map(fmtCores).join(", ")} over 1, 5 and 15 minutes`,
   );
-  const waited = measured([
-    [pressure?.cpu, (n) => `a processor ${timeShare(n)}`],
-    [pressure?.memory, (n) => `memory ${timeShare(n)}`],
-    [pressure?.io, (n) => `a disk ${timeShare(n)}`],
-  ]);
+  const waited = waitedFor(pressure);
   say("Work waited for", waited && `${waited} of the time`);
   say(
     "CPU time lost",

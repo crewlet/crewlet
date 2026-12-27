@@ -32,6 +32,7 @@ import type { ConfigRole, ConfigUnit, HumanContactKey } from "~/protocol/index.t
 import { ConfigField } from "~/components/ConfigField.tsx";
 import { useBuilder, type AddKind, type BuilderApi } from "./BuilderContext.tsx";
 import {
+  accountChoice,
   AvatarField,
   ContactField,
   IDENTITY_HELP,
@@ -44,6 +45,8 @@ import { locate, siblingsAt, suggestAvatar } from "./model/draft.ts";
 import { takenIdentities } from "./nodeFacts.ts";
 import { handleProblem, mintHandle, mintUnitKey, unitKeyProblem } from "./model/identity.ts";
 import type { AgentAvatar } from "~/lib/avatar.ts";
+import { appAccounts, type AppAccount } from "~/lib/connectedApps.ts";
+import { useConnectedModules } from "~/routes/settings/integrations/store/modules.ts";
 import { COMPANY_KEY, mintKey, type NodeKey } from "./model/keys.ts";
 import type { Intent } from "./model/operations.ts";
 import { recordIntent } from "./model/reducer.ts";
@@ -143,8 +146,10 @@ interface AddForm {
   setAddress: (next: string) => void;
   /** Why `address` cannot be added, or `null`. */
   addressProblem: string | null;
-  identity: HumanContactKey;
-  setIdentity: (next: HumanContactKey) => void;
+  /** Which of the person's accounts `contact` is, as [ContactField] offers them. */
+  identity: string;
+  setIdentity: (next: string) => void;
+  accounts: readonly AppAccount[];
   contact: string;
   setContact: (next: string) => void;
   /** Why a lead's draft asks for no contact identity (`model/scope.ts`), or `null`. */
@@ -181,7 +186,8 @@ function useAddNode({ parent, kind: initialKind = "agent", onClose }: AddProps):
   const [named, setNamed] = useState(false);
   const [typed, setTyped] = useState<string | null>(null);
   const [type, setType] = useState("");
-  const [identity, setIdentity] = useState<HumanContactKey>("slack_user_id");
+  const [identity, setIdentity] = useState("slack_user_id");
+  const accounts = appAccounts(state.draft.company, useConnectedModules(state.draft.company), {});
   const [contact, setContact] = useState("");
   // SUGGESTED ONCE, when the form opens: the first character no agent wears
   // and the next colour round, which the author may change before adding.
@@ -215,7 +221,13 @@ function useAddNode({ parent, kind: initialKind = "agent", onClose }: AddProps):
       const data: ConfigRole = { name: trimmed, handle: address };
       if (kind === "human") {
         data.kind = "human";
-        if (contactLimit === null && contact.trim()) data.contact = { [identity]: contact.trim() };
+        const value = contact.trim();
+        const app = accounts.find((a) => accountChoice(a.connection) === identity);
+        if (contactLimit === null && value) {
+          data.contact = {};
+          if (app) data.contact.accounts = { [app.connection]: value };
+          else data.contact[identity as HumanContactKey] = value;
+        }
       } else {
         data.avatar = { character: avatar.character, color: avatar.color };
       }
@@ -257,6 +269,7 @@ function useAddNode({ parent, kind: initialKind = "agent", onClose }: AddProps):
     setType,
     identity,
     setIdentity,
+    accounts,
     contact,
     setContact,
     contactLimit,
@@ -314,6 +327,7 @@ function AddNodeFields({ form }: { form: AddForm }) {
           <>
             <ContactField
               identity={form.identity}
+              accounts={form.accounts}
               value={form.contact}
               onIdentity={form.setIdentity}
               onValue={form.setContact}

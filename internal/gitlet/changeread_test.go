@@ -630,7 +630,7 @@ func TestOnlyAReadOfChangesTakesItsFields(t *testing.T) {
 		"a listing in no state":         {gitlet.ReadQuery{Kind: gitlet.ReadChanges, State: "pending"}, "state:"},
 		"a listing of nobody's":         {gitlet.ReadQuery{Kind: gitlet.ReadChanges, Owner: "Not A Handle", State: "open"}, "owner:"},
 		"a listing of no work item":     {gitlet.ReadQuery{Kind: gitlet.ReadChanges, Work: "task-1"}, "work:"},
-		"a work item of no tracker":     {gitlet.ReadQuery{Kind: gitlet.ReadChanges, Work: "nowhere:task-1"}, "work:"},
+		"a work item of no tracker":     {gitlet.ReadQuery{Kind: gitlet.ReadChanges, Work: "Nowhere:task-1"}, "work:"},
 		"a work item of no id":          {gitlet.ReadQuery{Kind: gitlet.ReadChanges, Work: "native:"}, "work:"},
 		"a listing past its page":       {gitlet.ReadQuery{Kind: gitlet.ReadChanges, Repo: "web", Limit: gitlet.MaxChangesPerPage + 1}, "limit:"},
 		"a listing of no repository":    {gitlet.ReadQuery{Kind: gitlet.ReadChanges, Repo: "Not A Name"}, "repo:"},
