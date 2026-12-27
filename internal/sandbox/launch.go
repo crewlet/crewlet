@@ -587,6 +587,11 @@ type Given struct {
 	// ([jobEnvFor]). `{"", "/x"}` is x under the home. Beneath every other source
 	// of the job's environment for the names it shares. Nil sets none.
 	HomePaths map[string][]string
+
+	// OwnFolder is a folder of the box's home, relative to it, that holds nothing
+	// but files of Setup's credential steps: a box used again holds there what this
+	// launch gives and nothing else ([renewOwnFolder]). Empty for none.
+	OwnFolder string
 }
 
 // NoSignIn is the [Given.SignInID] of a run no sign-in of its entry's signs in:
@@ -1580,9 +1585,13 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		}
 		req.Spec.Env, req.given.Env = r.env, r.given.Env
 		boxServers, req.given.IssuedFiles = r.given.MCPServers, r.given.IssuedFiles
+		req.given.Setup = r.given.Setup
 	}
 	if reused {
-		if err = c.emptyWithdrawn(ctx, box, req, opened.Prior); err != nil {
+		if err = c.emptyWithdrawn(ctx, box, req, opened.Prior); err == nil {
+			err = renewOwnFolder(ctx, box, req.given.OwnFolder, req.given.Setup)
+		}
+		if err != nil {
 			// AS AN ADDRESS NOT SETTLED, above.
 			opening.unfit, opening.fault = opening.unfit || !unasked(ctx, err), true
 			opening.fail(ctx, err)
