@@ -180,6 +180,10 @@ type Company struct {
 	// coordinator keeps the live manager, whose newest catalogue carries every
 	// cell a run already out may be in ([sandbox.Coordinator.SetManager]).
 	catalogue *sandbox.Manager
+	// questionBoxes is what this node knows of the boxes this epoch has made for Ask
+	// Crewlet's questions (assistantbox.go). A pointer, so an epoch copied whole copies
+	// no lock.
+	questionBoxes *questionBoxes
 }
 
 // NewCompany builds an epoch from a validated config, for a caller that judges
@@ -270,6 +274,8 @@ func buildCompany(c *config.Company, invalid error, env *config.Resolver, plans 
 		Searchers: searchers,
 		Tools:     registry,
 		contacts:  env.LookupOK,
+
+		questionBoxes: &questionBoxes{},
 	}, nil
 }
 
