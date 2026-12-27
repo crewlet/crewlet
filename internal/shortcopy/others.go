@@ -305,6 +305,9 @@ func (r *record) lookAtOthers(c *comparison, own map[string]streamCopy, asked, n
 				if !v.compared {
 					delete(c.whole, p)
 				}
+				if v.missing > 0 {
+					r.proves(p, r.self, v, now)
+				}
 				if c.seen[p] && r.full[stream][member] != copyLacking {
 					delete(c.seen, p) // The very answer that decides nothing here showed that it has them now.
 				}

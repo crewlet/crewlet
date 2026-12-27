@@ -350,7 +350,9 @@ const (
 	// within which nats-server looks through a mailbox for letters nobody waits for, once a log has
 	// been played again. Measured: of 123 copies that came back short, 63 looked whole first, for 8.2 s
 	// at most and none of them twice. Each was watched for half a minute; that nothing cuts one
-	// later is read in the server's source.
+	// later is read in the server's source. It is seven looks, one every relookEvery, for as long as the
+	// member is waited for (settledFor). One that is whole for the first time after that may have two, a
+	// minute apart.
 	staysFor = 30 * time.Second
 
 	// maxUnseen is how long a new difference may go unseen and still be the same
@@ -776,7 +778,7 @@ type versus struct {
 //
 // AFTER A STOP THAT WASN'T CLEAN ONE WHOLE LOOK PROVES NOTHING: the server plays its log again, and
 // cuts the copy some seconds later (staysFor). Two of them that far apart do, with none between that
-// found it short, were it for a moment. One that can't tell is neither.
+// found it short, were it for a moment and beside any other member's. One that can't tell is neither.
 func (r *record) proves(p pair, against peerID, v verdict, now time.Time) bool {
 	if !r.runs[p.member].crashed {
 		return v.whole()
@@ -785,7 +787,7 @@ func (r *record) proves(p pair, against peerID, v verdict, now time.Time) bool {
 	since, seen := r.proofs[of]
 	switch {
 	case v.missing > 0:
-		delete(r.proofs, of)
+		maps.DeleteFunc(r.proofs, func(of versus, _ time.Time) bool { return of.pair == p })
 	case v.whole() && !seen:
 		since = now
 		r.proofs[of] = now
@@ -994,7 +996,7 @@ func (r *record) weighs(p pair, c, fullest, before streamCopy, now time.Time) {
 	}
 	if proven := r.proves(p, fullest.member, looks, now); is == copyWhole && looks.whole() && !proven {
 		is = copyUnseen
-		if was == copyLacking {
+		if was == copyLacking || was == copyWhole && fullest.member == p.member { // That none is fuller is no news of it.
 			is = was
 		}
 	}

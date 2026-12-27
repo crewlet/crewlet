@@ -166,6 +166,51 @@ func TestAProofGoesWithItsStream(t *testing.T) {
 	}
 }
 
+// A LOOK THAT FINDS A COPY SHORT ENDS EVERY PROOF OF IT, whoever the others held it against: which copy is the
+// fullest changes from look to look where mail is dropped as it is acknowledged, and one that lost some is it for
+// a moment where it has dropped fewer. The fullest is held against itself, and whole where nothing says otherwise.
+//
+// Mutation: end only the proof against the member that this look held it against; count none against itself; or
+// doubt a whole copy once it is the fullest, or none once another is fuller.
+func TestAShortLookEndsEveryProofOfACopy(t *testing.T) {
+	t.Parallel()
+	mail := func(member string, msgs uint64) streamCopy {
+		return with(held(member, msgs, 1, 1000), func(c *streamCopy) { c.dropsOnAcks = true })
+	}
+	type look struct {
+		at               time.Duration
+		mine, other, its uint64
+	}
+	for name, tc := range map[string]struct {
+		looks []look
+		want  fullness
+	}{
+		"held against itself, twice":           {[]look{{0, 980, 980, 990}, {staysFor, 980, 980, 990}}, copyWhole},
+		"against itself, and short meanwhile":  {[]look{{0, 980, 980, 990}, {10 * time.Second, 990, 990, 980}, {staysFor, 980, 980, 990}}, copyUnseen},
+		"against another, short beside this":   {[]look{{0, 980, 990, 990}, {10 * time.Second, 990, 980, 980}, {staysFor, 980, 990, 990}}, copyUnseen},
+		"against another, and never short":     {[]look{{0, 980, 990, 990}, {staysFor, 980, 990, 990}}, copyWhole},
+		"whole by both, against itself after":  {[]look{{0, 990, 990, 990}, {staysFor, 990, 990, 990}, {staysFor + time.Second, 980, 980, 990}}, copyWhole},
+		"whole by this one, then by a fuller":  {[]look{{0, 990, 980, 990}, {staysFor, 990, 980, 990}, {staysFor + time.Second, 980, 995, 995}}, copyUnseen},
+		"itself, short, and whole by this one": {[]look{{0, 980, 980, 990}, {10 * time.Second, 990, 990, 980}, {staysFor, 990, 990, 990}}, copyUnseen},
+	} {
+		r, began := recordOf("a"), time.Now()
+		r.runs[idOf("c")] = run{crashed: true}
+		for _, l := range tc.looks {
+			now, mine := began.Add(l.at), copies(mail("a", l.mine), false)
+			r.before = mine
+			for member, msgs := range map[string]uint64{"b": l.other, "c": l.its} {
+				r.hears(idOf(member), member+"1", copies(mail(member, msgs), false), now)
+			}
+			for _, member := range []string{"b", "c", "b", "c"} { // As they answer: whom this one is short of is known by the second.
+				r.look(mine, r.said[idOf(member)].copies, now)
+			}
+		}
+		if got := r.full["S"][idOf("c")]; got != tc.want {
+			t.Errorf("%s: it is %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
 // NOR IS A COPY WHOLE BY THE ONE LOOK that is taken again as this member's own turns out to be short.
 //
 // Mutation: believe that look.
@@ -289,9 +334,10 @@ func TestWhoCrashedIsWaitedForUntilItsCopyStaysWhole(t *testing.T) {
 
 // WHAT AN ASKING FINDS IS A LOOK LIKE ANY OTHER, against this member's copy as it is read for just that: a copy
 // it finds short isn't whole half a minute after the first look, and one that lacks only what was written
-// since is.
+// since is. Nor is one that it finds short while this member's own isn't as far yet, which decides nothing else.
 //
-// Mutation: leave the short one out; or hold the copy against this member's by their counts alone.
+// Mutation: leave the short one out, or the one ahead of this member's; or hold the copy against this member's by
+// their counts alone.
 func TestAnAskingsLooksCountToo(t *testing.T) {
 	t.Parallel()
 	r, began, c := recordOf("a"), time.Now(), pair{"S", idOf("c")}
@@ -302,7 +348,8 @@ func TestAnAskingsLooksCountToo(t *testing.T) {
 		at   time.Duration
 		c    streamCopy
 		want bool
-	}{{0, whole, false}, {10 * time.Second, held("c", 209, 70, 278), false}, {20 * time.Second, whole, false}, {staysFor, whole, false}, {20*time.Second + staysFor, whole, true}} {
+	}{{0, whole, false}, {10 * time.Second, held("c", 209, 70, 278), false}, {20 * time.Second, whole, false}, {staysFor, whole, false}, {20*time.Second + staysFor, whole, true},
+		{60 * time.Second, held("c", 250, 71, 320), false}, {61 * time.Second, whole, false}} {
 		now, asking := began.Add(l.at), comparison{found: map[pair]difference{}, seen: map[pair]bool{}, whole: map[pair]bool{}}
 		r.hears(c.member, "C1", copies(l.c, false), now)
 		r.lookAtOthers(&asking, mine, now, now)
