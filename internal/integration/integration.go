@@ -110,10 +110,6 @@ const (
 	// agent and, in this build, ingests nothing.
 	KindScaleway Kind = "scaleway"
 
-	// KindExpo provisions one robot user per agent and, in this build,
-	// ingests nothing.
-	KindExpo Kind = "expo"
-
 	// KindDigitalOcean checks and keeps one personal access token per agent,
 	// which a person creates and pastes, and ingests nothing.
 	KindDigitalOcean Kind = "digitalocean"
@@ -184,7 +180,7 @@ const (
 // so a status listing does not reshuffle between two reads of the same fleet.
 var Kinds = []Kind{
 	KindSlack, KindJira, KindConfluence,
-	KindGitHub, KindGitLab, KindDatadog, KindCloudflare, KindExpo, KindDigitalOcean,
+	KindGitHub, KindGitLab, KindDatadog, KindCloudflare, KindDigitalOcean,
 	KindScaleway, KindAWS, KindGoogleCloud, KindSSH, KindMetaAds, KindAppStoreConnect, KindAppleAds, KindAtlassian,
 	KindGoogleAnalytics, KindAdMob, KindAdSense, KindGoogleAds, KindSearchConsole, KindGooglePlay,
 }
@@ -205,7 +201,7 @@ var ConvergeOrder = []Kind{
 	// THE ACCOUNTS FIRST, then the products that authenticate as them.
 	KindAtlassian, KindJira, KindConfluence,
 	KindSlack,
-	KindGitHub, KindGitLab, KindDatadog, KindCloudflare, KindExpo, KindDigitalOcean,
+	KindGitHub, KindGitLab, KindDatadog, KindCloudflare, KindDigitalOcean,
 	KindScaleway, KindAWS, KindGoogleCloud, KindSSH, KindMetaAds, KindAppStoreConnect, KindAppleAds, KindAdMob, KindAdSense,
 	// THE GOOGLE GROWTH PRODUCTS AFTER GOOGLE CLOUD, whose company pass makes
 	// the growth identities they sign in as (internal/googleauth).
@@ -286,11 +282,11 @@ func (k Kind) Ingress() Ingress {
 // address current, this one whether anything a surface sends is routed to a
 // seat, which is what "no parser turns deliveries into work" is judged on.
 // Atlassian only CREATES accounts (Jira and Confluence have their own webhook
-// and parser); Cloudflare, Expo, DigitalOcean, Scaleway, AWS, Google Cloud,
+// and parser); Cloudflare, DigitalOcean, Scaleway, AWS, Google Cloud,
 // SSH and the growth products are likewise: credentials there are minted,
 // pasted or issued, and nothing they send is routed to a seat.
 func (k Kind) Ingests() bool {
-	return k != KindAtlassian && k != KindCloudflare && k != KindExpo && k != KindDigitalOcean &&
+	return k != KindAtlassian && k != KindCloudflare && k != KindDigitalOcean &&
 		k != KindScaleway && k != KindAWS && k != KindGoogleCloud && k != KindSSH && k != KindMetaAds &&
 		k != KindAppStoreConnect && k != KindAppleAds && k != KindGoogleAnalytics && k != KindAdMob &&
 		k != KindAdSense && k != KindGoogleAds && k != KindSearchConsole && k != KindGooglePlay

@@ -202,19 +202,6 @@ export const STORIES: Record<string, ToolStory> = {
       },
     ],
   },
-  expo: {
-    does: [
-      "Read EAS builds, their logs and submissions",
-      "Start builds and publish updates, where you allow it",
-      "Use the EAS CLI as themselves, with no login",
-    ],
-    identity: "Each agent acts at Expo as its own robot, with its own access token.",
-    byHand: [
-      {
-        text: "Add a robot for each agent at Expo with the role chosen here, and paste its token. Expo has no API for it.",
-      },
-    ],
-  },
   digitalocean: {
     does: [
       "Read Droplets, Kubernetes clusters, databases and DNS",
@@ -351,7 +338,7 @@ export const STORIES: Record<string, ToolStory> = {
     does: [
       "Read reviews, listings, releases, products, vitals and the monthly reports for the apps you choose",
       "Draft releases, halt rollouts and manage testers and draft products where you allow operate",
-      "Ask you before any reply, listing, image, release, price or refund: building and uploading stays with Expo",
+      "Ask you before any reply, listing, image, release, price or refund: building and uploading stay with your own pipeline",
     ],
     identity:
       "Each agent has its own Google identity in your Google identity project; you invite it in Play Console with the app permissions it may act with. Its tokens never leave Crewlet.",

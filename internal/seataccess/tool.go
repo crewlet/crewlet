@@ -93,8 +93,8 @@ func toolState(c *config.Company, handle string, lane Lane, spec LaneSpec, want 
 		case lane == LaneJira || lane == LaneConfluence:
 			return ToolBuiltin
 		case len(boxCredentials(c, lane, handle)) > 0:
-			// THE SEAT'S OWN BOX IS ITS TOOL: Expo's EAS CLI reads the
-			// seat's token as EXPO_TOKEN, which the engine sets there.
+			// THE SEAT'S OWN BOX IS ITS TOOL: doctl reads the seat's token
+			// as DIGITALOCEAN_ACCESS_TOKEN, which the engine sets there.
 		case len(servers) > 0:
 			return ToolServerOff
 		default:

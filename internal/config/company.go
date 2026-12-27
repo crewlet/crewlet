@@ -1192,8 +1192,6 @@ func (c *Company) DeclaresIntegration(surface string) bool {
 		return in.Datadog != nil
 	case "cloudflare":
 		return in.Cloudflare != nil
-	case "expo":
-		return in.Expo != nil
 	case "digitalocean":
 		return in.DigitalOcean != nil
 	case "scaleway":

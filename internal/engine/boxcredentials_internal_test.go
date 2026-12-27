@@ -12,13 +12,13 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 )
 
-// boxLinesDoc is a company that provisions Expo, whose QA agent is on and
-// still writes the EXPO_TOKEN line Crewlet now sets itself, beside a
+// boxLinesDoc is a company that provisions DigitalOcean, whose QA agent is on and
+// still writes the DIGITALOCEAN_ACCESS_TOKEN line Crewlet now sets itself, beside a
 // provider-wide step setting it for every box, and whose SRE agent is off at
-// Expo and keeps a line of its own.
+// DigitalOcean and keeps a line of its own.
 const boxLinesDoc = `
 name: Acme
-seat_access_migrated: [expo]
+seat_access_migrated: [digitalocean]
 providers:
   llm:
     zulu:
@@ -26,31 +26,31 @@ providers:
   sandbox:
     fake: true
     setup:
-      - name: shared-expo
+      - name: shared-doctl
         env:
-          EXPO_TOKEN: "${SHARED_EXPO}"
+          DIGITALOCEAN_ACCESS_TOKEN: "${SHARED_DO}"
 integrations:
-  expo:
+  digitalocean:
     enabled: true
     provisioning:
-      account_name: acme
+      team: acme
 roles:
   - name: QA
     handle: qa
     llm: zulu
     integrations:
-      expo: {enabled: true, level: runner}
+      digitalocean: {enabled: true, level: operate}
     sandbox:
       env:
-        EXPO_TOKEN: "${EXPO_TOKEN_QA}"
+        DIGITALOCEAN_ACCESS_TOKEN: "${DIGITALOCEAN_TOKEN_QA}"
   - name: SRE
     handle: sre
     llm: zulu
     integrations:
-      expo: {enabled: false}
+      digitalocean: {enabled: false}
     sandbox:
       env:
-        EXPO_TOKEN: "${SHARED_EXPO}"
+        DIGITALOCEAN_ACCESS_TOKEN: "${SHARED_DO}"
 `
 
 // A LINE CREWLET'S OWN CREDENTIAL REPLACES IS SAID WHERE IT IS WRITTEN: the on
@@ -68,15 +68,15 @@ func TestALineAnIntegrationsCredentialReplacesIsSaid(t *testing.T) {
 			t.Errorf("%s carries no words for a person: %+v", w.Path, w)
 		}
 	}
-	own, ok := got["roles[0].sandbox.env.EXPO_TOKEN"]
+	own, ok := got["roles[0].sandbox.env.DIGITALOCEAN_ACCESS_TOKEN"]
 	if !ok || !strings.HasPrefix(own, "qa: ") || !strings.Contains(own, "ignored") {
 		t.Errorf("the on agent's own line is said as %q, want it ignored for qa (%v)", own, got)
 	}
-	shared, ok := got["providers.sandbox.setup[0].env.EXPO_TOKEN"]
+	shared, ok := got["providers.sandbox.setup[0].env.DIGITALOCEAN_ACCESS_TOKEN"]
 	if !ok || !strings.Contains(shared, "the box of qa") || strings.Contains(shared, "sre") {
 		t.Errorf("the provider-wide line is said as %q, want it ignored for qa alone (%v)", shared, got)
 	}
-	if _, said := got["roles[1].sandbox.env.EXPO_TOKEN"]; said || len(got) != 2 {
+	if _, said := got["roles[1].sandbox.env.DIGITALOCEAN_ACCESS_TOKEN"]; said || len(got) != 2 {
 		t.Errorf("warnings = %v, want the two lines Crewlet replaces and nothing for the off agent", got)
 	}
 
@@ -84,11 +84,11 @@ func TestALineAnIntegrationsCredentialReplacesIsSaid(t *testing.T) {
 	// handed its own token alone.
 	e := &Engine{}
 	e.secretsMu.Lock()
-	e.installSecrets(map[string]string{"EXPO_TOKEN_QA": "fake-qa-token", "SHARED_EXPO": "fake-shared-token"})
+	e.installSecrets(map[string]string{"DIGITALOCEAN_TOKEN_QA": "fake-qa-token", "SHARED_DO": "fake-shared-token"})
 	e.secretsMu.Unlock()
 	seat := c.Org.AgentSeatByHandle("qa")
 	run := launchEnvironment(t.Context(), e, c, seat, seatSandbox(c, "qa"), nil, e.boxDefaults(c.Config, "qa"))
-	if _, kept := run.env["EXPO_TOKEN"]; kept || run.credentials["EXPO_TOKEN"] != "fake-qa-token" {
+	if _, kept := run.env["DIGITALOCEAN_ACCESS_TOKEN"]; kept || run.credentials["DIGITALOCEAN_ACCESS_TOKEN"] != "fake-qa-token" {
 		t.Errorf("env = %v, credentials = %v: want the agent's own token alone", run.env, run.credentials)
 	}
 }

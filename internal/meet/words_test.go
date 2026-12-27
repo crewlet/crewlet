@@ -7,8 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/named"
 )
@@ -260,6 +263,9 @@ func TestNoTransitionMovesAParticipant(t *testing.T) {
 		"Decline":     func(m meet.Meet) (meet.Meet, error) { return first(m.Decline("zoe", meet.ReasonLost, at)) },
 		"DeclineSaid": func(m meet.Meet) (meet.Meet, error) { return m.DeclineSaid("zoe", meet.ReasonLost, at) },
 		"Send":        func(m meet.Meet) (meet.Meet, error) { return first(m.Send("lead", nil, true, "", at)) },
+		"Steer": func(m meet.Meet) (meet.Meet, error) {
+			return first(m.Steer(iam.ActorHuman, "ada", uuid.New(), at))
+		},
 		"FreshSessionSaid": func(m meet.Meet) (meet.Meet, error) {
 			return m.FreshSessionSaid("ops", at)
 		},

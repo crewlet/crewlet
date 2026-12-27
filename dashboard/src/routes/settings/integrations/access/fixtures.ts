@@ -3,11 +3,11 @@
  * suites: Acme's Datadog (SRE on the Datadog Admin Role, its tool live,
  * the rest off), its GitHub (every agent on, with the app permissions its
  * old tier registered), its GitLab (Dev a Developer in a group that lists no
- * projects), its Cloudflare (SRE able to purge, the rest off), its Expo (QA's
- * robot a Developer, the rest off), its DigitalOcean (SRE's token at Operate,
- * the rest off), its Scaleway (SRE operating the production project, PM off),
- * its AWS (SRE's role on Operate, the rest off) and its Google Cloud (SRE an
- * Operator on production, the rest off), built from the fields a case names.
+ * projects), its Cloudflare (SRE able to purge, the rest off), its
+ * DigitalOcean (SRE's token at Operate, the rest off), its Scaleway (SRE
+ * operating the production project, PM off), its AWS (SRE's role on Operate,
+ * the rest off) and its Google Cloud (SRE an Operator on production, the rest
+ * off), built from the fields a case names.
  *
  * Times are relative to the moment the fixture is built, so "1d ago" reads
  * the same on every run.
@@ -26,7 +26,7 @@ import type {
   AccessSeat,
   AccessSeatLane,
 } from "~/contract/access.ts";
-import { lanesOf, type HandoffStep, type Lane } from "./logic.ts";
+import { lanesOf, type Lane } from "./logic.ts";
 
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
@@ -117,9 +117,6 @@ const CLOUDFLARE_OPTIONS: AccessOptions = {
   ],
 };
 
-/** Expo's four levels, each a set of Expo permissions named for the Expo role that holds them. */
-const EXPO_TOKENS_PAGE = "https://expo.dev/accounts/acme/settings/access-tokens";
-
 /** Scaleway's two projects, by the IDs a policy names, and the names a person reads. */
 export const SCW_PROD = "11111111-1111-4111-8111-111111111111";
 export const SCW_STAGING = "22222222-2222-4222-8222-222222222222";
@@ -153,24 +150,6 @@ const SCALEWAY_OPTIONS: AccessOptions = {
   scope_required: true,
   scope: [SCW_PROD, SCW_STAGING],
   scope_names: { [SCW_PROD]: "acme-prod", [SCW_STAGING]: "acme-staging" },
-};
-
-const EXPO_OPTIONS: AccessOptions = {
-  lane: "expo",
-  live: false,
-  rotatable: true,
-  releasable: true,
-  action_url: EXPO_TOKENS_PAGE,
-  levels: [
-    { id: "viewer", name: "Viewer", note: "View all projects" },
-    {
-      id: "runner",
-      name: "Runner",
-      note: "View all projects and perform low-risk actions on them",
-    },
-    { id: "developer", name: "Developer" },
-    { id: "release_manager", name: "Release Manager" },
-  ],
 };
 
 /**
@@ -338,7 +317,6 @@ export const CONFLUENCE_LANE = laneOf(CONFLUENCE_OPTIONS);
 export const GITHUB_LANE = laneOf(GITHUB_OPTIONS);
 export const GITLAB_LANE = laneOf(GITLAB_OPTIONS);
 export const CLOUDFLARE_LANE = laneOf(CLOUDFLARE_OPTIONS);
-export const EXPO_LANE = laneOf(EXPO_OPTIONS);
 export const DIGITALOCEAN_LANE = laneOf(DIGITALOCEAN_OPTIONS);
 export const SCALEWAY_LANE = laneOf(SCALEWAY_OPTIONS);
 export const GOOGLE_CLOUD_LANE = laneOf(GOOGLE_CLOUD_OPTIONS);
@@ -628,8 +606,8 @@ export type AscIdentityStatus = Exclude<AccessIdentityStatus, "company">;
 
 /**
  * Growth's identity at Apple in one state, as the engine answers it. The lane
- * is own-only, as Expo's is: no company key signs for it, so nothing offers
- * the company's and an agent with no working key makes no call.
+ * is own-only: no company key signs for it, so nothing offers the company's
+ * and an agent with no working key makes no call.
  */
 export function ascIdentity(status: AscIdentityStatus): AccessIdentity {
   const base = {
@@ -755,67 +733,6 @@ export function appleAdsAnswer(): AccessAnswer {
       }),
     ],
   };
-}
-
-/**
- * Expo with PM's robot to make, its identity on the one pattern: offered, its
- * own by construction, the robot's token the thing brought back.
- */
-export function expoIdentityAnswer(): AccessAnswer {
-  const answer = expoWaitingAnswer("create");
-  const pm = answer.seats[0]!.lanes.expo!;
-  pm.hand_in = { name: "crewlet-pm" };
-  pm.identity = {
-    ...NO_ACTIONS,
-    offered: true,
-    mode: "own",
-    holds: "own",
-    status: "none",
-    status_label: "Not set up",
-    said: "Needs you: set up PM's own robot so Expo records its actions.",
-    set_up: true,
-    needs: "Runner",
-    guide: {
-      vendor: "Expo",
-      noun: "robot",
-      records: "its builds",
-      why: "Expo then records its builds under its own robot, and you can remove it alone.",
-      name: "crewlet-pm",
-      name_rule: "Lowercase letters, digits and hyphens, at most 30.",
-      name_what: "Robot name",
-      role: "Runner",
-      steps: [
-        {
-          text: [
-            { text: "Open " },
-            {
-              ui: ["Access tokens", "Robots"],
-              url: "https://expo.dev/accounts/acme/settings/access-tokens",
-            },
-            { text: ", then press " },
-            { ui: ["Add robot"] },
-            { text: "." },
-          ],
-        },
-        {
-          text: [{ text: "Name:" }],
-          copy: {
-            label: "robot's name",
-            value: "crewlet-pm",
-            rule: "Lowercase letters, digits and hyphens, at most 30.",
-          },
-        },
-        { text: [{ ui: ["Role"] }, { text: ": " }, { ui: ["Runner"] }, { text: "." }] },
-        { text: [{ text: "Create a token for the robot and copy it." }] },
-      ],
-      back: { kind: "token", label: "Robot token", hint: [{ text: "Expo shows the token once." }] },
-      checks: [
-        { id: "robot", label: "Read the robot the token belongs to" },
-        { id: "role", label: "Read its role on the account" },
-      ],
-    },
-  };
-  return answer;
 }
 
 /** Meta's sheet for Growth's own system user at Operate, as the engine words it. */
@@ -1223,129 +1140,6 @@ export function scalewayGrantsAnswer(): AccessAnswer {
   return answer;
 }
 
-/** The token Crewlet sets in an on seat's box for the EAS CLI, as the engine sends it. */
-const expoBox = (handle: string): AccessBox => ({
-  env: [{ name: "EXPO_TOKEN", value: `\${EXPO_TOKEN_${handle}}`, tool: true }],
-});
-
-/**
- * Expo with QA's robot on Developer, its token in its box so its tool is live,
- * and PM off at the default level.
- */
-export function expoAnswer(qa?: Partial<AccessSeatLane>): AccessAnswer {
-  return {
-    kind: "expo",
-    name: "Expo",
-    revision: "rev-7",
-    syncing: false,
-    last_sync_at: ago(4 * MIN),
-    options: [EXPO_OPTIONS],
-    seats: [
-      seat("pm", "PM", { expo: offLane("viewer") }),
-      seat("qa", "QA", {
-        expo: onLane({
-          variable: "EXPO_TOKEN_QA",
-          box: expoBox("QA"),
-          desired: { enabled: true, level: "developer" },
-          observed: {
-            exists: true,
-            enabled: true,
-            account: "crewlet-acme-qa",
-            level: "developer",
-            credential: { variable: "EXPO_TOKEN_QA", minted_at: ago(DAY) },
-          },
-          ...qa,
-        }),
-      }),
-    ],
-  };
-}
-
-const PM_ROBOT = "crewlet-acme-pm";
-
-/** The engine's sentence for each wait the Set up sheet opens on, for PM's robot at Runner. */
-const EXPO_WAITS: Record<HandoffStep, string> = {
-  create: `Add a robot named ${PM_ROBOT} with the Runner role at Expo`,
-  mint: `Create a new access token for robot ${PM_ROBOT}, then paste it here`,
-  rerole:
-    "This robot is a Developer on acme, and you chose Runner. Change its role with Edit robot at Expo, or choose Developer here",
-};
-
-/**
- * Expo with PM turned on at Runner and waiting on a person for its robot at
- * one step, QA as in [expoAnswer]. The robot's name is `observed.account`,
- * the name to give it while it does not exist yet; `named: false` leaves it
- * off, as an engine that sends none would.
- */
-export function expoWaitingAnswer(
-  step: HandoffStep = "create",
-  { renew = step !== "create", named = true }: { renew?: boolean; named?: boolean } = {},
-): AccessAnswer {
-  const answer = expoAnswer();
-  const robot = {
-    ...(named ? { account: PM_ROBOT } : {}),
-    ...(step === "create" ? {} : { account_id: "robot-pm" }),
-  };
-  answer.seats[0] = seat("pm", "PM", {
-    expo: {
-      desired: { enabled: true, level: "runner" },
-      observed:
-        step === "create"
-          ? { exists: false, enabled: false, ...robot }
-          : {
-              exists: step === "rerole",
-              enabled: step === "rerole",
-              ...robot,
-              ...(step === "rerole" ? { level: "developer" } : {}),
-              ...(renew
-                ? {
-                    credential: { variable: "EXPO_TOKEN_PM", minted_at: ago(DAY) },
-                    credential_gone: step === "mint",
-                  }
-                : {}),
-            },
-      sync: {
-        at: ago(MIN),
-        outcome: "waiting",
-        steps: [],
-        error: {
-          step,
-          said: EXPO_WAITS[step],
-          remedy: "",
-          actor: "you",
-          action_url: EXPO_TOKENS_PAGE,
-        },
-      },
-      status: "needs_you",
-      status_label: "Needs you",
-      plan: [],
-      tool: "off",
-    },
-  });
-  return answer;
-}
-
-/** QA's robot in sync and holding old tokens besides the sealed one, which Expo still accepts. */
-export function expoRetiredAnswer(labels: string[] = ["9f3c1a…"]): AccessAnswer {
-  const answer = expoAnswer();
-  const qa = answer.seats[1]!.lanes.expo!;
-  qa.observed.retired = labels.map((label) => ({ label, since: "2026-11-01T09:30:00Z" }));
-  qa.sync = {
-    at: ago(MIN),
-    outcome: "waiting",
-    steps: [],
-    error: {
-      step: "revoke",
-      said: `Delete robot crewlet-acme-qa's other tokens ${labels.join(", ")} at Expo`,
-      remedy: "",
-      actor: "you",
-      action_url: EXPO_TOKENS_PAGE,
-    },
-  };
-  qa.status = "needs_you";
-  return answer;
-}
-
 /**
  * A LANE NO VENDOR IS, for the shared mechanics no vendor sends yet (a
  * credential issued at use, a tool's reason, the box's files). Its key is one
@@ -1504,6 +1298,39 @@ export function digitaloceanWaitingAnswer(
     },
   });
   return answer;
+}
+
+/**
+ * SRE's DigitalOcean token in sync, and beside it the one it replaced, which
+ * DigitalOcean refused to revoke: named by how a token of this agent begins,
+ * since the level it was made for is not kept.
+ */
+export function digitaloceanRetiredAnswer(): AccessAnswer {
+  const old = "crewlet-acme-sre-…";
+  return digitaloceanAnswer({
+    observed: {
+      exists: true,
+      enabled: true,
+      account: DO_OWNER,
+      account_id: "hmac-sre",
+      level: "operate",
+      credential: { variable: "DIGITALOCEAN_TOKEN_SRE", minted_at: ago(DAY) },
+      retired: [{ label: old }],
+    },
+    sync: {
+      at: ago(MIN),
+      outcome: "waiting",
+      steps: [],
+      error: {
+        step: "revoke",
+        said: `DigitalOcean refused to revoke this agent's previous token. Delete ${old}, the older one, in the control panel.`,
+        remedy: "",
+        actor: "you",
+        action_url: DO_TOKENS_PAGE,
+      },
+    },
+    status: "needs_you",
+  });
 }
 
 /** What Crewlet puts in an on Scaleway seat's box: the key scw reads, then the settings beside it. */

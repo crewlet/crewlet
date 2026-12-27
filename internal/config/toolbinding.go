@@ -28,7 +28,7 @@ import (
 // `mcp_servers` entry declares it.
 type SeatCredential struct {
 	// Kind is the integration whose seat credential it is.
-	Kind string `yaml:"kind" json:"kind" js:"required;enum=atlassian|cloudflare|datadog|digitalocean|expo|github|gitlab|google_cloud|scaleway|slack" desc:"Integration whose per-seat credential this server reads."`
+	Kind string `yaml:"kind" json:"kind" js:"required;enum=atlassian|cloudflare|datadog|digitalocean|github|gitlab|google_cloud|scaleway|slack" desc:"Integration whose per-seat credential this server reads."`
 
 	// Field is which of the integration's seat credentials: TOKEN or EMAIL
 	// for Atlassian; empty is the integration's credential itself.
@@ -62,7 +62,7 @@ func SeatToolFields(kind string) []string {
 // SeatCredentialKinds is every integration a server can read a seat
 // credential of.
 func SeatCredentialKinds() []string {
-	return []string{"atlassian", "cloudflare", "datadog", "digitalocean", "expo", "github", "gitlab", "google_cloud", "scaleway", "slack"}
+	return []string{"atlassian", "cloudflare", "datadog", "digitalocean", "github", "gitlab", "google_cloud", "scaleway", "slack"}
 }
 
 // SeatCredentialKind is the integration a seat block's lane belongs to:

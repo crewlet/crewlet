@@ -2502,7 +2502,6 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 	cfg.Integrations.Datadog = &config.Datadog{Enabled: true, RouteTo: "sre-lead"}
 	cfg.Integrations.Atlassian = &config.Atlassian{OrgID: "acme"}
 	cfg.Integrations.Cloudflare = &config.Cloudflare{Enabled: true}
-	cfg.Integrations.Expo = &config.Expo{Enabled: true}
 	cfg.Integrations.DigitalOcean = &config.DigitalOcean{Enabled: true}
 	cfg.Integrations.Scaleway = &config.Scaleway{Enabled: true}
 	cfg.Integrations.AWS = &config.AWS{Enabled: true}
@@ -2545,15 +2544,15 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 // Its API key is a PROVISIONING credential, not a delivery-verification
 // secret, so `secret_usable` and `routes` must be null ("not applicable", which
 // the screen hides), never false, which the dashboard draws as "every delivery
-// is refused" and "routes nowhere". Expo is the same.
+// is refused" and "routes nowhere". DigitalOcean is the same.
 func TestTheAtlassianOrganizationClaimsNoIngress(t *testing.T) {
 	t.Parallel()
 	cfg := company(t)
 	cfg.Integrations.Atlassian = &config.Atlassian{
 		OrgID: "f1240761-c455-41b5-a7f5-4a64f9c6e729", APIKey: "${ATLASSIAN_API_KEY}",
 	}
-	cfg.Integrations.Expo = &config.Expo{Enabled: true, Provisioning: &config.ExpoProvisioning{
-		AccountName: "example-org",
+	cfg.Integrations.DigitalOcean = &config.DigitalOcean{Enabled: true, Provisioning: &config.DigitalOceanProvisioning{
+		Team: "Example Team",
 	}}
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
@@ -2565,7 +2564,7 @@ func TestTheAtlassianOrganizationClaimsNoIngress(t *testing.T) {
 	}, "integrations", nil))
 
 	rows, _ := body["integrations"].([]any)
-	for _, key := range []string{"atlassian", "expo"} {
+	for _, key := range []string{"atlassian", "digitalocean"} {
 		var org map[string]any
 		for _, row := range rows {
 			if entry, _ := row.(map[string]any); entry["key"] == key {

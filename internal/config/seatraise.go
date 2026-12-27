@@ -373,8 +373,6 @@ func seatLevels(lane string) []string {
 	switch lane {
 	case "cloudflare":
 		return CloudflareLevels()
-	case "expo":
-		return ExpoLevels()
 	case "digitalocean":
 		return DigitalOceanLevels()
 	case "scaleway":

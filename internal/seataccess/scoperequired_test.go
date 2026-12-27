@@ -17,7 +17,6 @@ import (
 	_ "github.com/crewlet/crewlet/internal/aws"
 	_ "github.com/crewlet/crewlet/internal/cloudflare"
 	_ "github.com/crewlet/crewlet/internal/datadog"
-	_ "github.com/crewlet/crewlet/internal/expo"
 	_ "github.com/crewlet/crewlet/internal/github"
 	_ "github.com/crewlet/crewlet/internal/gitlab"
 	_ "github.com/crewlet/crewlet/internal/googleads"

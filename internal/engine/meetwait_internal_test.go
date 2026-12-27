@@ -143,7 +143,7 @@ func TestAHeldWaitHearsTheMeetsNextMessageAtBothCallSites(t *testing.T) {
 		deliver(ev)
 		got := <-end
 		if got.err != nil || got.got.Ended != meetHeard || len(got.got.Heard) != 1 ||
-			got.got.Heard[0].Seq != seq || got.got.Heard[0].Text != text || got.got.Heard[0].Kind != kind {
+			got.got.Heard[0].msg.Seq != seq || got.got.Heard[0].msg.Text != text || got.got.Heard[0].msg.Kind != kind {
 			t.Fatalf("the wait for message %d answered %+v, %v; want it heard", seq, got.got, got.err)
 		}
 		if slices.Contains(r.wakesOn(t, "swe-work"), ev.ID.String()) {
@@ -251,8 +251,8 @@ func TestAHeldWaitHearsTheCloseFromTheRecord(t *testing.T) {
 	word := closingWord(r.closeRecord(t, m.ID, "lead"), "swe")
 	got := <-end
 	if got.err != nil || got.got.Ended != meetHeard || len(got.got.Heard) != 1 || got.got.Stands.Outcome != 0 ||
-		got.got.Stands.Others != nil || got.got.Heard[0].Seq != word.Seq || got.got.Heard[0].Text != word.Text ||
-		got.got.Heard[0].Kind != types.MeetKindClosing {
+		got.got.Stands.Others != nil || got.got.Heard[0].msg.Seq != word.Seq || got.got.Heard[0].msg.Text != word.Text ||
+		got.got.Heard[0].msg.Kind != types.MeetKindClosing {
 		t.Fatalf("the wait answered %+v, %v; want it to hear %q", got.got, got.err, word.Text)
 	}
 	if row := r.row(t, "swe-work"); len(row.Meets) != 0 {
@@ -281,7 +281,7 @@ func TestAWaitInAClosedMeetHearsItsClosingWordAtOnce(t *testing.T) {
 		m := r.quietMeet(t, turn)
 		word := closingWord(r.closeRecord(t, m.ID, "lead"), "swe").Text
 		got, err := r.e.waitInMeet(t.Context(), turn, r.row(t, turn).LaunchID, m.ID, park, waitBound)
-		if err != nil || got.Ended != meetHeard || len(got.Heard) != 1 || got.Heard[0].Text != word {
+		if err != nil || got.Ended != meetHeard || len(got.Heard) != 1 || got.Heard[0].msg.Text != word {
 			t.Errorf("park %v: the wait answered %+v, %v; want it to hear %q", park, got, err, word)
 		}
 		if row := r.row(t, turn); len(row.Meets) != 0 || row.MeetWait != nil {
