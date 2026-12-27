@@ -88,7 +88,7 @@ type Process struct {
 // process lives until it is told to end, or ctx is over, which kills it.
 //
 // The error is [ErrNoLock] where this machine cannot hold it, and [ErrNotHeld] where it
-// did not.
+// did not. None is an [EndError], however the process ended: it never had a job.
 func Start(ctx context.Context, c Command) (*Process, error) { return standard.start(ctx, c) }
 
 func (on terms) start(ctx context.Context, c Command) (*Process, error) {
@@ -163,7 +163,8 @@ func (p *Process) unready(ctx context.Context, err error) error {
 		return fmt.Errorf("it was not ready within %s", p.starting)
 	case errors.Is(err, errSilent), errors.Is(err, errGone):
 		first, _, _ := strings.Cut(p.said.String(), "\n")
-		return fmt.Errorf("%w: %q", end, first)
+		// %v, since an [EndError] is taken for a job's.
+		return fmt.Errorf("it ended before it was ready: %v: %q", end, first) //nolint:errorlint // on purpose
 	}
 	return err
 }

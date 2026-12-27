@@ -170,11 +170,11 @@ func TestATryThatEndsItsThread(t *testing.T) {
 }
 
 // A PROCESS THAT WAS NOT SEEN TO BE HELD IS NONE, whatever it says of itself, and nothing
-// is left of it.
+// is left of it. Nor is its end one that a job came to, whose email would be refused for it.
 func TestAProcessThatIsNotHeldIsNotStarted(t *testing.T) {
 	const starting = "starting crewlet "
 	liars := map[string]string{
-		"leaves":               `the process crashed: exit status 4: "crewlet: unknown command \"leaves\""`,
+		"leaves":               `it ended before it was ready: the process crashed: exit status 4: "crewlet: unknown command \"leaves\""`,
 		"is silent":            "it was not ready within 100ms",
 		"is not itself":        "it sent a message that is no *walled.report",
 		"says that it failed":  "holding itself to a ruleset: no space left",
@@ -198,6 +198,10 @@ func TestAProcessThatIsNotHeldIsNotStarted(t *testing.T) {
 			}
 			if is := strings.HasPrefix(want, ErrNotHeld.Error()); errors.Is(err, ErrNotHeld) != is {
 				t.Errorf("%v is %v: %t, want %t", err, ErrNotHeld, !is, is)
+			}
+			var end *EndError
+			if errors.As(err, &end) {
+				t.Errorf("%v is told as the end of a job: %v", err, end)
 			}
 			if left, err := os.ReadDir(os.Getenv("TMPDIR")); err != nil || len(left) > 0 {
 				t.Errorf("it left %v (%v)", left, err)
