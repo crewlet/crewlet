@@ -25,7 +25,10 @@ type Talk struct {
 	place   *place // among the connections, and nil outside of the talk
 	wrong   int    // how many addresses that aren't there it named
 
-	// Of the message under way:
+	// The company's settings as they were when the message under way began, so that all
+	// its questions are asked of the same ones.
+	domain, contact string
+
 	helo string
 	from mailtext.Address
 	to   []recipient
@@ -43,10 +46,14 @@ func (t *Talk) End() {
 // contain ends a talk that a fault happened in, and nothing beside it. Each question has it
 // in a defer of its own.
 func (t *Talk) contain(said *smtptalk.Answer) {
-	if p := panics.RecoveredBeforeAuthentication(panics.ScopeEmail, recover()); p != nil {
-		reportPanic(p)
-		*said = t.door.say(verdict{Outcome: LaterFault})
+	p := panics.RecoveredBeforeAuthentication(panics.ScopeEmail, recover())
+	if p == nil {
+		return
 	}
+	reportPanic(p)
+	*said = verdict{Outcome: LaterFault}.answer(t.contact)
+	defer func() { _ = recover() }() // for the count may be what has the fault
+	t.door.count(LaterFault)
 }
 
 // reportPanic logs a panic, if there was one, by where it happened. Its value stays out of
@@ -59,14 +66,17 @@ func reportPanic(p *panics.Panic) {
 }
 
 // say counts what the door came to, and is what the client hears of it.
-func (d *Door) say(v verdict) smtptalk.Answer {
-	d.Count(v.Outcome)
-	return v.answer(d.Contact())
+func (t *Talk) say(v verdict) smtptalk.Answer {
+	t.door.count(v.Outcome)
+	return v.answer(t.contact)
 }
+
+// begin reads the settings anew.
+func (t *Talk) begin() { t.domain, t.contact = t.door.domain(), t.door.contact() }
 
 // open is whether an email may come at this moment, or why not.
 func (d *Door) open(ctx context.Context) verdict {
-	if now := d.Company.Now(ctx); now.Code != yes {
+	if now := d.company.Now(ctx); now.Code != yes {
 		return verdict{Outcome: Closed, closed: now}
 	}
 	return verdict{}
@@ -75,7 +85,8 @@ func (d *Door) open(ctx context.Context) verdict {
 // Connect is asked before the greeting.
 func (t *Talk) Connect(ctx context.Context, client netip.Addr) (said smtptalk.Answer) {
 	defer t.contain(&said)
-	return t.door.say(t.connect(ctx, client))
+	t.begin()
+	return t.say(t.connect(ctx, client))
 }
 
 func (t *Talk) connect(ctx context.Context, client netip.Addr) verdict {
@@ -86,28 +97,28 @@ func (t *Talk) connect(ctx context.Context, client netip.Addr) verdict {
 	if !httpx.Public(client) {
 		return verdict{Outcome: PrivateClient}
 	}
+	t.End() // a client is one connection, however often this is asked
 	t.client, t.network = client.Unmap(), networkOf(client)
 	if d.pace.Take(t.network.String(), "", 1) != nil {
 		return verdict{Outcome: NetworkBusy}
 	}
-	place, full := d.connections.enter(t.network)
-	switch {
+	var full bool
+	switch t.place, full = d.connections.enter(t.network); {
 	case full:
 		return verdict{Outcome: Busy}
-	case place == nil:
+	case t.place == nil:
 		return verdict{Outcome: NetworkBusy}
 	}
-	t.End() // a client is one connection, however often this is asked
-	t.place = place
 	return verdict{Outcome: Open}
 }
 
 // Mail is asked at MAIL FROM, which begins a message.
 func (t *Talk) Mail(ctx context.Context, envelope smtptalk.Envelope) (said smtptalk.Answer) {
 	defer t.contain(&said)
+	t.begin()
 	t.helo, t.from, t.to = envelope.Helo, envelope.From, nil
 	if v := t.door.open(ctx); v.stands() {
-		return t.door.say(v)
+		return t.say(v)
 	}
 	return smtptalk.Answer{Code: yes, Enhanced: "2.1.0", Text: "Go on"}
 }
@@ -120,7 +131,7 @@ func (t *Talk) Rcpt(ctx context.Context, to mailtext.Address) (said smtptalk.Ans
 		t.to = append(t.to, recipient{address: to, target: target})
 		return smtptalk.Answer{Code: yes, Enhanced: "2.1.5", Text: "Go on"}
 	}
-	said = t.door.say(v)
+	said = t.say(v)
 	if v.Outcome == NoSuchAddress {
 		t.wrong++
 		said.End = t.wrong >= maxWrong
@@ -131,23 +142,20 @@ func (t *Talk) Rcpt(ctx context.Context, to mailtext.Address) (said smtptalk.Ans
 // recipient is whom an address stands for, or why its message is not to be sent.
 func (t *Talk) recipient(ctx context.Context, to mailtext.Address) (email.Target, verdict) {
 	d, none := t.door, email.Target{}
-	domain := d.Domain()
 	if to.IsZero() { // <postmaster>, which every server has to know
 		var err error
-		if to, err = email.Address("postmaster", domain); err != nil {
+		if to, err = email.Address("postmaster", t.domain); err != nil {
 			return none, d.failed(ctx, LaterDirectory, err)
 		}
 	}
-	// NOTHING IS PASSED ON FOR OTHERS, whatever the company says of an address.
-	if !strings.EqualFold(to.Domain(), domain) {
-		return none, verdict{Outcome: NoSuchAddress}
-	}
-	target, err := d.Company.Target(ctx, to)
+	target, err := d.company.Target(ctx, to)
 	switch {
 	case errors.Is(err, email.ErrNobody):
 		return none, verdict{Outcome: NoSuchAddress}
-	case err == nil && target == none:
-		err = errNoTarget
+	case err == nil && (target == none || !strings.EqualFold(to.Domain(), t.domain)):
+		// NOTHING IS PASSED ON FOR OTHERS, whatever is said of their address. It is no no for
+		// good, since the domain may have been changed a moment ago.
+		err = errors.New("an address that is none of the company's is said to be one, or stands for nobody")
 	}
 	if err != nil {
 		return none, d.failed(ctx, LaterDirectory, err)
@@ -157,7 +165,7 @@ func (t *Talk) recipient(ctx context.Context, to mailtext.Address) (email.Target
 	}
 	probe := email.Arrival{To: []email.Target{target}, Kind: email.KindReturned}
 	if target.Returned == uuid.Nil { // of what comes to a return address no model reads a word
-		with, err := d.Checks.Ready(ctx)
+		with, err := d.models.Ready(ctx)
 		if err != nil {
 			return none, d.failed(ctx, LaterChecks, err)
 		}
@@ -168,15 +176,12 @@ func (t *Talk) recipient(ctx context.Context, to mailtext.Address) (email.Target
 	if one, _ := d.places.room(t.network); !one {
 		return none, verdict{Outcome: LaterPlace}
 	}
-	standing, err := d.Book.Look(ctx, probe)
+	standing, err := d.book.Look(ctx, probe)
 	if err != nil {
 		return none, d.failed(ctx, LaterBook, err)
 	}
 	return target, roomFor(standing)
 }
-
-// errNoTarget is a company that names nobody, and does not say so.
-var errNoTarget = errors.New("an address stands for neither an agent nor an email")
 
 // isNotice is whether the message under way goes to a return address.
 func (t *Talk) isNotice() bool { return len(t.to) > 0 && t.to[0].target.Returned != uuid.Nil }
@@ -184,7 +189,7 @@ func (t *Talk) isNotice() bool { return len(t.to) > 0 && t.to[0].target.Returned
 // Message is handed the text.
 func (t *Talk) Message(ctx context.Context, _ smtptalk.Envelope, message io.Reader) (said smtptalk.Answer) {
 	defer t.contain(&said)
-	return t.door.say(t.message(ctx, message))
+	return t.say(t.message(ctx, message))
 }
 
 // Unheard says that the client did not hear the last answer. There is nothing to take

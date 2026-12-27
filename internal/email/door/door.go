@@ -86,9 +86,17 @@ type Options struct {
 
 // Door answers for every connection that comes to this server.
 type Door struct {
-	Options
+	mail            Mail
+	models          Checks
+	company         Company
+	book            Book
+	domain, contact func() string
+	isBroken        func(error) bool
+	count           func(Outcome)
+
 	connections, places *crowd
-	pace, said          *costlimit.Limiter
+	pace                *costlimit.Limiter // of new connections, by network
+	lines               *costlimit.Limiter // of the log, by outcome
 	checks              checks
 }
 
@@ -99,11 +107,12 @@ func New(o Options) *Door {
 		panic("door: one of the options is missing")
 	}
 	return &Door{
-		Options:     o,
+		mail: o.Mail, models: o.Checks, company: o.Company, book: o.Book,
+		domain: o.Domain, contact: o.Contact, isBroken: o.Broken, count: o.Count,
 		connections: newCrowd(maxConnections, maxOfNetwork),
 		places:      newCrowd(maxPlaces, placesOfNetwork),
 		pace:        newPace(newPerMinute),
-		said:        newPace(1),
+		lines:       newPace(1),
 	}
 }
 
@@ -112,5 +121,6 @@ func New(o Options) *Door {
 func (d *Door) Talk() *Talk { return &Talk{door: d} }
 
 // Close ends the checks that are under way, and returns once they have ended. A message
-// that waits for one hears "later", and so does each that comes behind.
+// that waits for one hears "later", and so does each that comes behind: a closed door does
+// not open again.
 func (d *Door) Close() { d.checks.close() }

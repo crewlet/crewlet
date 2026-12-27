@@ -30,7 +30,7 @@ func (d *Door) failed(ctx context.Context, o Outcome, err error) verdict {
 	if isLeft(ctx) {
 		return verdict{Outcome: Unfinished}
 	}
-	if d.said.Take(string(o), "", 1) == nil {
+	if d.lines.Take(string(o), "", 1) == nil {
 		log.WarnContext(ctx, "email_put_off", "outcome", string(o), "error", err)
 	}
 	return verdict{Outcome: o}
@@ -38,7 +38,7 @@ func (d *Door) failed(ctx context.Context, o Outcome, err error) verdict {
 
 // unread is the outcome where a process could not come to an end with an email.
 func (d *Door) unread(ctx context.Context, err error) verdict {
-	if d.Broken(err) {
+	if d.isBroken(err) {
 		return verdict{Outcome: Broken}
 	}
 	return d.failed(ctx, LaterServer, err)
@@ -59,7 +59,7 @@ func (d *Door) refuse(ctx context.Context, a email.Arrival, v verdict) verdict {
 func (d *Door) enter(ctx context.Context, a email.Arrival) (email.Standing, verdict) {
 	saving, stop := context.WithTimeout(ctx, saveTime)
 	defer stop()
-	standing, err := d.Book.Take(saving, a)
+	standing, err := d.book.Take(saving, a)
 	if err != nil {
 		return email.Standing{}, d.failed(ctx, LaterBook, err)
 	}
@@ -83,7 +83,7 @@ func (a *arriving) Read(into []byte) (int, error) {
 // message is what becomes of the text.
 func (t *Talk) message(ctx context.Context, text io.Reader) verdict {
 	d, coming := t.door, &arriving{Reader: text}
-	file, err := d.Mail.Keep(ctx, t.client, coming)
+	file, err := d.mail.Keep(ctx, t.client, coming)
 	if err == nil {
 		defer file.Close()
 	}
@@ -121,7 +121,7 @@ func (t *Talk) notice(ctx context.Context, file *os.File) verdict {
 		Case: email.Case{Writer: email.Party{Who: email.WhoOutsider}},
 		To:   inOrder(t.to, mailread.Header{}), Kind: email.KindAutomatic,
 	}
-	m, err := d.Mail.Read(ctx, file)
+	m, err := d.mail.Read(ctx, file)
 	if err != nil {
 		return d.refuse(ctx, a, d.unread(ctx, err))
 	}
@@ -139,7 +139,7 @@ func (t *Talk) notice(ctx context.Context, file *os.File) verdict {
 // letter is what becomes of a message to agents. The package doc has the order of its
 // questions, and why it is that one.
 func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict {
-	d, domain := t.door, t.door.Domain()
+	d := t.door
 	a := email.Arrival{
 		Case: email.Case{Writer: email.Party{Who: email.WhoOutsider}},
 		To:   inOrder(t.to, mailread.Header{}), Kind: email.KindMail,
@@ -147,7 +147,7 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 	a.Postmaster = slices.ContainsFunc(a.To, func(t email.Target) bool { return t.Postmaster })
 
 	// Who wrote it?
-	proof, err := d.Mail.Prove(ctx, mailproof.Envelope{Client: t.client, Helo: t.helo, From: t.from}, file)
+	proof, err := d.mail.Prove(ctx, mailproof.Envelope{Client: t.client, Helo: t.helo, From: t.from}, file)
 	if err != nil {
 		if errors.Is(context.Cause(ctx), errClock) {
 			return verdict{Outcome: LaterDNS} // a proof waits for nothing else
@@ -156,46 +156,45 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 	}
 	a.Writer.Address, a.Writer.Name = proof.Writer, proof.Name
 	a.SPF = proof.SPF.Verdict == mailproof.VerdictPass
-	own, err := d.Company.Own(ctx)
+	own, err := d.company.Own(ctx)
 	if err != nil {
 		return d.failed(ctx, LaterDirectory, err)
 	}
-	if o := writer(proof, domain, own); o != "" {
+	if o := writer(proof, t.domain, own); o != "" {
 		return d.refuse(ctx, a, verdict{Outcome: o})
 	}
-	if a.Writer, err = d.Company.Writer(ctx, proof); err != nil {
+	if a.Writer, err = d.company.Writer(ctx, proof); err != nil {
 		return d.failed(ctx, LaterDirectory, err)
 	}
 
 	// What does it say?
-	m, err := d.Mail.Read(ctx, file)
+	m, err := d.mail.Read(ctx, file)
 	if err != nil {
 		return d.refuse(ctx, a, d.unread(ctx, err))
 	}
 	if m.Broken != "" {
 		return d.refuse(ctx, a, verdict{Outcome: Broken})
 	}
-	a.To = inOrder(t.to, m.Header)
-	a.MessageID, a.Date, a.Copy = m.Header.MessageID, m.Header.Date, m.Text
-	a.Refers = slices.Concat(m.Header.InReplyTo, m.Header.References)
+	a.To, a.Copy = inOrder(t.to, m.Header), m.Text
+	a.MessageID, a.Date, a.Subject = m.Header.MessageID, m.Header.Date, m.Header.Subject
+	a.Refers = slices.Concat(m.Header.References, m.Header.InReplyTo) // the one it answers is the last
 	if o := files(m.Files); o != "" {
-		a.Subject = m.Header.Subject
 		return d.refuse(ctx, a, verdict{Outcome: o})
 	}
 	if isAutomatic(m.Header, t.from) {
-		a.Kind = email.KindAutomatic
+		a.Kind, a.Subject, a.Writer.Name = email.KindAutomatic, "", "" // no check reads its words
 		return d.take(ctx, a, Automatic)
 	}
-	a.Subject, a.Facts = m.Header.Subject, facts(proof, t.helo, m, domain, own)
+	a.Facts = facts(proof, t.helo, m, t.domain, own)
 	if a.Original, a.Size, err = whole(file); err != nil {
 		return d.failed(ctx, LaterServer, err)
 	}
 
 	// What does the book say of it?
-	if a.With, err = d.Checks.Ready(ctx); err != nil {
+	if a.With, err = d.models.Ready(ctx); err != nil {
 		return d.failed(ctx, LaterChecks, err)
 	}
-	standing, err := d.Book.Look(ctx, a)
+	standing, err := d.book.Look(ctx, a)
 	if err != nil {
 		return d.failed(ctx, LaterBook, err)
 	}
@@ -211,17 +210,19 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 	if v := roomFor(standing); v.stands() {
 		return v
 	}
-	if a.New = standing.New; a.New && place.isLast() {
-		return verdict{Outcome: LaterPlace}
-	}
-	if a.Word = standing.Word; a.Word != "" {
-		return d.take(ctx, a, Accepted)
-	}
-	if standing.Rest.After(time.Now()) {
-		return verdict{Outcome: LaterWord}
-	}
-	if a.Word, a.Looks = d.ask(ctx, a, place); a.Word == "" {
-		return tooLate(ctx)
+
+	// What do the models say?
+	a.New, a.Word = standing.New, standing.Word
+	if a.Word == "" {
+		if standing.Rest.After(time.Now()) {
+			return verdict{Outcome: LaterWord}
+		}
+		if a.New && place.isLast() {
+			return verdict{Outcome: LaterPlace}
+		}
+		if a.Word, a.Looks = d.ask(ctx, a, place); a.Word == "" {
+			return tooLate(ctx)
+		}
 	}
 	return d.take(ctx, a, Accepted)
 }
@@ -273,18 +274,22 @@ func tooLate(ctx context.Context) verdict {
 }
 
 // cameTo is what the sender of an email hears that stands so in the book. ONLY THESE STATES
-// ARE A YES, which is taken where the book has it.
-func cameTo(s email.Standing, taken Outcome) verdict {
+// ARE A YES, which is counted as the outcome as.
+func cameTo(s email.Standing, as Outcome) verdict {
 	switch s.State {
-	case email.StateAccepted, email.StateHanded, email.StateAnswered, email.StateClosed:
-		return verdict{Outcome: taken}
 	case email.StateHeld:
-		return verdict{Outcome: Held}
-	case email.StateRefused:
-		if v := (verdict{Outcome: Outcome(s.Reason), until: s.Room.Until}); v.isNo() && v.Outcome != Stopped {
-			return v
+		if as == Accepted {
+			as = Held
 		}
-		return verdict{Outcome: Stopped, ref: email.Ref(s.ID)}
+		return verdict{Outcome: as}
+	case email.StateAccepted, email.StateHanded, email.StateAnswered, email.StateClosed:
+		return verdict{Outcome: as}
+	case email.StateRefused:
+		v := verdict{Outcome: Outcome(s.Reason), ref: email.Ref(s.ID), until: s.Room.Until}
+		if !v.isNo() { // but the word of the check
+			v.Outcome = Stopped
+		}
+		return v
 	}
 	if v := roomFor(s); v.stands() {
 		return v
@@ -336,7 +341,7 @@ func (d *Door) look(ctx context.Context, c email.Case) (word email.Word, looks [
 	}()
 	ctx, stop := context.WithTimeout(ctx, checkTime)
 	defer stop()
-	word, looks, err := d.Checks.In(ctx, c)
+	word, looks, err := d.models.In(ctx, c)
 	if err != nil {
 		d.failed(ctx, LaterWord, err)
 		return "", looks

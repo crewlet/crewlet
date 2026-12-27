@@ -77,13 +77,13 @@ var steps = []step{
 	{"limits", func(w *world, _ *Door, _ *visit) {
 		w.standing(func(s *email.Standing) { s.Room = email.Room{May: email.MayLater} })
 	}, LaterRoom, "look"},
+	{"in vain", func(w *world, _ *Door, _ *visit) {
+		w.standing(func(s *email.Standing) { s.Rest = time.Now().Add(time.Hour) })
+	}, LaterWord, "look"},
 	{"last place", func(w *world, d *Door, v *visit) {
 		w.standing(func(s *email.Standing) { s.New = true })
 		fillBut(d.places, v.client, 1)
 	}, LaterPlace, "look"},
-	{"in vain", func(w *world, _ *Door, _ *visit) {
-		w.standing(func(s *email.Standing) { s.Rest = time.Now().Add(time.Hour) })
-	}, LaterWord, "look"},
 	{"check", func(w *world, _ *Door, _ *visit) {
 		w.in = func(context.Context, email.Case) (email.Word, []email.Look, error) {
 			return email.WordFine, nil, errSilent
