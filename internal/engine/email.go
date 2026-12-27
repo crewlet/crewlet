@@ -45,7 +45,7 @@ type emailWorker struct {
 	// run starts what is due and comes back. It is called as soon as its need holds, at
 	// every kick ([Engine.kickEmail]) and every minute, never while the call before is still
 	// in it. ctx outlives the call: it ends once the worker is over for good, so what run
-	// started may go on under it.
+	// started may go on under it. Its error is logged, so it says nothing out of an email.
 	run func(ctx context.Context) error
 
 	// stop ends what run started, once the need holds no more or the node leaves: it takes

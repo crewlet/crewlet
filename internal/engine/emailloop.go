@@ -17,15 +17,16 @@ import (
 // that has come, a kick that was lost.
 
 const (
-	// emailEvery is how often a worker runs with nobody kicking it. A minute is the step
-	// other mail servers count their own waits in (RFC 5321, section 4.5.4.1, has a sender
-	// wait 30 of them before it comes again), so nobody notices one that is lost.
+	// emailEvery is how often a worker runs with nobody kicking it. So a kick that was lost
+	// costs a minute at most, which nobody who waits for an email notices: a mail server
+	// that was told to come again waits 30 of them (RFC 5321, section 4.5.4.1).
 	emailEvery = time.Minute
 
 	// emailStopTime is what a worker is given to end what it has in hand. A delivery whose
-	// last bytes are out waits for its answer, and cut off there it is sent once more: RFC
-	// 5321, section 4.5.3.2.6, lets a server take ten minutes over it, which no node that
-	// stops can wait, and nearly all answer in seconds.
+	// last bytes are out waits for its answer, and cut off there it is sent once more. RFC
+	// 5321, section 4.5.3.2.6, lets a server take ten minutes over that answer, which no node
+	// that goes down can wait. A minute is less than an ordinary turn takes, which the same
+	// drain waits for (docs/concepts/agent-runtime.md, "Graceful shutdown").
 	emailStopTime = time.Minute
 )
 
@@ -168,8 +169,12 @@ func (e *Engine) endEmailWork(hand context.Context, r *emailRunner) {
 	r.say(ctx, e.emailStep(ctx, r.name, func(ctx context.Context) error { r.stop(ctx); return nil }))
 }
 
-// say logs what a run failed with, once for each failure and once when it has passed.
+// say logs what a run failed with, once for each failure and once when it has passed. What
+// ended because it was told to has not failed.
 func (r *emailRunner) say(ctx context.Context, err error) {
+	if ctx.Err() != nil {
+		return
+	}
 	if err != nil {
 		err = fmt.Errorf("%s: %w", r.name, err)
 	}

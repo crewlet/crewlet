@@ -50,6 +50,16 @@ func (l *loop) stop() {
 	l.wait()
 }
 
+// over reports whether the loop has ended, by itself or stopped.
+func (l *loop) over() bool {
+	select {
+	case <-l.done:
+		return true
+	default:
+		return false
+	}
+}
+
 // wait returns once a cancelled loop has: [loop.stop] in two halves, for a run
 // long enough that what the caller stops meanwhile should not wait for it.
 func (l *loop) wait() { <-l.done }

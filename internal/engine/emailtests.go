@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"time"
@@ -47,43 +48,70 @@ type emailFound struct {
 	asked time.Time
 }
 
-// emailAsker is the worker that asks t.
+// emailAsker is the worker that asks t, each time on a goroutine of its own, since most
+// tests wait for somebody outside: one under way is not asked again, and is cut the moment
+// email goes off.
 func (e *Engine) emailAsker(t emailTest) emailWorker {
-	return emailWorker{name: "test " + t.name, need: emailNeedsOn,
-		run:  func(ctx context.Context) error { e.askEmailTest(ctx, t); return nil },
-		stop: func(ctx context.Context) { e.forgetEmailTest(ctx, t) }}
+	name := "test " + t.name
+	// The last ask, touched by run and stop alone, which never meet.
+	var asked *loop
+	return emailWorker{name: name, need: emailNeedsOn,
+		run: func(ctx context.Context) error {
+			if asked != nil && !asked.over() || !e.emailTestDue(t) {
+				return nil
+			}
+			asking, cancel := context.WithTimeout(ctx, emailTestTime)
+			asked = &loop{cancel: cancel, done: make(chan struct{})}
+			go func(done chan struct{}) {
+				defer close(done)
+				defer cancel()
+				_ = e.emailStep(asking, name, func(ctx context.Context) error { e.askEmailTest(ctx, t); return nil })
+			}(asked.done)
+			return nil
+		},
+		stop: func(ctx context.Context) {
+			if asked != nil {
+				asked.stop()
+			}
+			e.forgetEmailTest(ctx, t)
+		}}
 }
 
-// askEmailTest asks t where it is due, and has the door follow.
-func (e *Engine) askEmailTest(ctx context.Context, t emailTest) {
-	s, c, now := &e.email.server, e.Company(), time.Now()
+// emailTestDue reports whether t is to be asked now: never asked under the settings this
+// node runs, or not for as long as it may rest.
+func (e *Engine) emailTestDue(t emailTest) bool {
+	if !e.mailServer() {
+		return false
+	}
+	s := &e.email.server
 	s.mu.Lock()
-	last := s.found[t.name]
-	every := emailEvery
+	defer s.mu.Unlock()
+	last, every := s.found[t.name], emailEvery
 	if s.state == coord.MailOpen && !t.always {
 		every = emailAgain
 	}
-	s.mu.Unlock()
 	// LESS HALF A MINUTE, since the ticks that ask come a minute apart but never exactly.
-	if !e.mailServer() || last.of == c && now.Sub(last.asked) < every-emailEvery/2 {
-		return
-	}
-	asking, done := context.WithTimeout(ctx, emailTestTime)
-	defer done()
-	got := coord.MailTest{Answer: coord.MailCantTell, Said: "The test itself broke off; the server's log says where."}
-	_ = e.emailStep(asking, "test "+t.name, func(ctx context.Context) error { got = t.run(ctx); return nil })
+	return last.of != e.Company() || time.Since(last.asked) > every-emailEvery/2
+}
+
+// askEmailTest asks t and has the door follow its answer.
+func (e *Engine) askEmailTest(ctx context.Context, t emailTest) {
+	c, now := e.Company(), time.Now()
+	got := coord.MailTest{Said: "The test itself broke off; the server's log says where."}
+	_ = e.emailStep(ctx, "test "+t.name, func(ctx context.Context) error { got = t.run(ctx); return nil })
+	got.Name = t.name
 	if !got.Answer.Valid() {
 		got.Answer = coord.MailCantTell
 	}
-	got.Name = t.name
-	// GONE OFF MEANWHILE: the answer is to a question nobody asks any more.
-	if ctx.Err() != nil || e.emailOn() != nil {
+	// GONE OFF MEANWHILE: the answer is to a question nobody asks any more. A test whose own
+	// time ran out has answered all the same.
+	if errors.Is(ctx.Err(), context.Canceled) || e.emailOn() != nil {
 		return
 	}
-	if was := last.Answer; was != got.Answer {
-		log.InfoContext(ctx, "email_test_answered", "test", t.name, "answer", string(got.Answer), "was", string(was))
-	}
 	e.judgeEmailDoor(ctx, func(s *emailServer) coord.MailState {
+		if was := s.found[t.name].Answer; was != got.Answer {
+			log.InfoContext(ctx, "email_test_answered", "test", t.name, "answer", string(got.Answer), "was", string(was))
+		}
 		s.found[t.name] = emailFound{MailTest: got, of: c, asked: now}
 		switch {
 		case s.allYes(e.emailTests(), c):
