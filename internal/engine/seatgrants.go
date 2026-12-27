@@ -187,6 +187,14 @@ func (d grantDesk) File(ctx context.Context, req seataccess.GrantRequest) error 
 	return nil
 }
 
+// Company implements builtin.GrantDesk.
+func (d grantDesk) Company() *config.Company {
+	if company := d.e.Company(); company != nil {
+		return company.Config
+	}
+	return nil
+}
+
 // Fleet implements builtin.GrantDesk: the engine's fleet clock.
 func (d grantDesk) Fleet() fleettime.Clock { return d.e.FleetTime() }
 
@@ -214,7 +222,7 @@ func (d grantDesk) Granted(ctx context.Context, handle, id string, permanent boo
 		if seat.Handle != handle {
 			continue
 		}
-		for _, lane := range seataccess.GrantLanes() {
+		for _, lane := range seataccess.GrantLanes(company.Config) {
 			want, _ := seataccess.DesiredOf(company.Config, seat.Role, lane)
 			for _, g := range want.Grants {
 				if g.Request == id && g.Live(fleet) && (g.ExpiresAt == nil) == permanent {
@@ -285,7 +293,7 @@ func (e *Engine) LapsedGrants(ctx context.Context) ([]seataccess.GrantChange, er
 	}
 	fleet := e.FleetTime()
 	var out []seataccess.GrantChange
-	for _, lane := range seataccess.GrantLanes() {
+	for _, lane := range seataccess.GrantLanes(company.Config) {
 		records, err := ledger.Records(ctx, lane.Kind())
 		if err != nil {
 			return nil, err
