@@ -25,8 +25,11 @@
 //   - THE MAIL SERVER IS WALLED OFF. What a stranger sends is opened only in a process
 //     that can reach nothing and holds no secret. The engine hands that process bytes,
 //     takes its result, and opens no message itself.
-//   - NO EMAIL REACHES AN AGENT UNCHECKED, AND NONE LEAVES FROM ITS ADDRESS UNCHECKED.
-//     No answer from a check is never a yes: the message waits, in both directions.
+//   - NO WORD OF AN EMAIL REACHES AN AGENT UNCHECKED, AND NONE OF AN AGENT'S LEAVES
+//     UNCHECKED. No answer from a check is never a yes: the message waits, in both
+//     directions. What no agent reads or wrote needs none: a fixed sentence of the
+//     engine's own, and an automatic reply or a notice of failed delivery, of which an
+//     agent learns that it came and never what it says.
 //   - AN ANSWER GOES ONLY TO THE ADDRESS THAT WROTE. Work that an outsider's email
 //     started can send email to that outsider and to the company's own people, and to
 //     nobody else, also after it was handed on inside Crewlet.
