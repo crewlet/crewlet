@@ -76,13 +76,22 @@
 // # The clock
 //
 // From its last byte an email has 25 seconds, since some mail servers hang up after 30. The
-// check has 15 of them at most, and saving has what is left, and never less than five. Two
-// models need three to six.
+// questions have the first 20 of them, and among those the check has 15 at most, where two
+// models need three to six. Saving has the last five, and what is left of the others. Each
+// answer before the text has five.
 //
 // A CHECK GOES ON WITHOUT ITS TALK. Where the word is late the sender hears "later", the
 // check runs on for as long as one may, and the book keeps the word for when the email is
 // brought again. It is the [Door]'s and not the talk's, it keeps the place that it had, and
 // [Door.Close] ends it. Two talks that bring the same email at one moment share one check.
+//
+// # What a signature says
+//
+// SPF proves who brings an email, and a signature only who wrote it. THAT ONE HOLDS ON EVERY
+// COPY, and anybody can send one on, to whomever he likes and whenever. So where a signature
+// alone proves the writer, the book is told so and counts such emails apart from what his own
+// server brings. The check is told what speaks for a copy (facts.go). And one whose Message-ID
+// is not signed is known by its date and its text, or it would be new under each ID.
 //
 // # One message, one set of rules
 //
