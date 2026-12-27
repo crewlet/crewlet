@@ -239,6 +239,9 @@ type Arrival struct {
 	Subject, MessageID string   `untrusted:"name"`
 	Refers             []string `untrusted:"name"`
 	Date               time.Time
+	// Digest is the SHA-256 of the whole email where nobody can read what it says, and so
+	// all that tells it from the next such one.
+	Digest [32]byte
 	// Original is the email as it came, Size bytes of it.
 	Original io.Reader
 	Size     int64

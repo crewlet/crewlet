@@ -30,7 +30,8 @@ const (
 // Prints are the two digests an email is known again by.
 //
 // same tells it from every other email: its kind, the writer, the Message-ID, the date and
-// the text. Whom it was written to is not in it, so the copies of one email have one print.
+// the text, or all of its bytes where nobody can read those. Whom it was written to is not in
+// it, so the copies of one email have one print.
 //
 // word tells what the check was asked: who wrote and how that is proven, what a model is
 // shown, and which models with which prompt. A word is about exactly that. Neither the agent
@@ -41,7 +42,7 @@ const (
 func Prints(a email.Arrival) (same, word [32]byte) {
 	text := sha256.Sum256([]byte(a.Copy))
 	address := a.Writer.Address.Key()
-	same = digest(string(a.Kind), address, a.MessageID, a.Date.UTC().Format(time.RFC3339Nano), string(text[:]))
+	same = digest(string(a.Kind), address, a.MessageID, a.Date.UTC().Format(time.RFC3339Nano), string(text[:]), string(a.Digest[:]))
 	// The name and the subject are shown to the agent beside the text, so a word is about
 	// them too: nobody changes them once an email with other ones was found fine.
 	asked := []string{address, string(a.Writer.Who), a.Writer.Seat, a.Writer.Name, a.Writer.Proof, a.Subject, string(text[:]),
