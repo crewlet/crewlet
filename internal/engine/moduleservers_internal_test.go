@@ -259,7 +259,8 @@ func TestTheVendorsServersFollowTheAgentsAccount(t *testing.T) {
 	}
 
 	onDesk(t, e, strings.Replace(settings, "{name: Ada, integrations: {desk: {enabled: true}}}", "{name: Ada, integrations: {desk: {enabled: false}}}", 1))
-	e.reconcileSeatServers(t.Context())
+	// AT ONCE, while her servers still run: no pass has let them go yet.
+	e.refileSeatSurfaces(t.Context())
 	if got := deskToolsOf(e, "ada"); len(got) != 0 {
 		t.Errorf("Ada was turned off, and has %q", got)
 	}
