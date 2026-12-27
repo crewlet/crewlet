@@ -50,6 +50,9 @@ func StartAgain(keep Keep, argv func(wall string) []string) error {
 	if err != nil {
 		return err
 	}
+	if wall == "" && keep.Must {
+		return ErrNoLock
+	}
 	err = unix.Exec(sandbox.SelfExe(), append([]string{os.Args[0]}, argv(wall)...), os.Environ())
 	return fmt.Errorf("starting itself again: %w", err)
 }
