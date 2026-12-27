@@ -59,6 +59,14 @@ These hold where nothing is written. An agent is held to its own budget and to t
 
 A direction that is left out keeps its default, which for a role's `email_budget` is what `seat_budget` says. One that is written replaces it whole: `sent: {month: 2000}` sets no limit for a day, and `sent: {}` sets none at all.
 
+## What opens an email
+
+The engine opens no email itself. It starts a process of its own binary for that ([`crewlet email-worker`](../reference/cli.md)): one that finds out who wrote an email and what proves it, another that finds out what it says, and one for each delivery to another mail server. Every email gets new ones, so no two strangers meet in one.
+
+Such a process holds no key and no password, and nothing of the engine's environment. Before it reads a word it gives up all files, new connections and starting programs, and tries each to see that it is refused. The engine asks the DNS for it, opens the connection a delivery goes over, and believes nothing it says that could not be so. A fault in the code that reads emails is then one in a process that reaches nothing.
+
+It needs Linux 5.13 or newer with Landlock switched on, which it needs no rights for, in a container neither. On any other machine, macOS among them, no email is opened.
+
 ## Turning it on
 
 Only an [administrator](identity-and-access.md#what-admin-runs) changes these settings, a role's `email_budget` included, and no agent can. [Ask Crewlet](assistant.md) can prepare the change for an administrator to approve.
