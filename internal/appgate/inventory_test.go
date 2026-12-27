@@ -104,7 +104,7 @@ var named = map[string]string{
 	"dashboard/src/components/growth/words.ts":                            "admob adsense appleads appstoreconnect googleads googleanalytics googleplay metaads searchconsole",
 	"dashboard/src/contract/access.ts":                                    "github",
 	"dashboard/src/contract/atlas.ts":                                     "atlassian aws cloudflare digitalocean github gitlab googlecloud scaleway slack",
-	"dashboard/src/contract/integrations.ts":                              "admob adsense appleads appstoreconnect atlassian aws confluence digitalocean github gitlab googleads googleanalytics googlecloud googleplay jira metaads scaleway searchconsole slack",
+	"dashboard/src/contract/integrations.ts":                              "admob adsense appleads appstoreconnect atlassian aws confluence digitalocean github googleads googleanalytics googlecloud googleplay jira metaads scaleway searchconsole slack",
 	"dashboard/src/contract/services.ts":                                  "confluence jira",
 	"dashboard/src/contract/work.ts":                                      "slack",
 	"dashboard/src/lib/codeHosts.ts":                                      "github",

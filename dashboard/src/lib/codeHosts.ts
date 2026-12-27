@@ -61,7 +61,10 @@ function githubAt(url: string, owners: readonly string[]): CodeHost {
 }
 
 /** The one everybody can use. A link there is read in a company that did not connect it, and nothing there is the company's. */
-export const PUBLIC_GITHUB: CodeHost = githubAt("https://github.com", []);
+const PUBLIC_GITHUB: CodeHost = githubAt("https://github.com", []);
+
+/** The hosts anybody may read, which a company need not have connected. */
+export const PUBLIC_HOSTS: readonly CodeHost[] = [PUBLIC_GITHUB];
 
 /** The code hosts among the company's apps, in the answer's order. */
 export function codeHosts(hosts: readonly LinkHost[]): CodeHost[] {

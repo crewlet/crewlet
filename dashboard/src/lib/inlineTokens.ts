@@ -121,7 +121,7 @@ import {
   codeHosts,
   drawnPage,
   pageAt,
-  PUBLIC_GITHUB,
+  PUBLIC_HOSTS,
   type LinkedApp,
   type ReferenceSign,
 } from "./codeHosts.ts";
@@ -703,7 +703,7 @@ function hostAndPath(app: LinkedApp | null, url: URL): LinkDescription {
  * (`lib/codeHosts.ts`), and its host and path where it is any other page there.
  */
 function describeCode(url: URL, hosts: readonly LinkHost[]): LinkDescription | null {
-  const all = [...codeHosts(hosts), PUBLIC_GITHUB];
+  const all = [...codeHosts(hosts), ...PUBLIC_HOSTS];
   for (const host of all) {
     const page = pageAt(host, url);
     if (page === null) continue;
@@ -822,7 +822,7 @@ function describeConfluence({ parts, own }: Under, url: URL): LinkDescription | 
  * THE HOST DECIDES, never a label: a link reading "github.com/x" that goes
  * elsewhere is drawn as where it goes. A host is an app's when it is one the
  * company configured for it (`link_hosts`, with its path prefix), the app's
- * public host exactly (github.com), or a host under the app's own
+ * public host exactly, or a host under the app's own
  * domain on a dot boundary (`*.slack.com`, `*.atlassian.net`). Null for an
  * address that is not a safe web address at all.
  */
