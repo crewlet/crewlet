@@ -448,8 +448,11 @@ It restores, a line of progress for each step:
    the backup: an answer that arrived long ago would go out once more, and one
    that was erased since is back. So no node takes, checks or sends an email
    until an administrator has looked at both and run `crewlet email resume`.
-   `crewlet email status` and the log line `email_stopped` of every node say
-   so. A stop that the backup holds stays as it is.
+   [`crewlet email list`](../reference/cli.md#crewlet-email) with `-state
+   checking,rewrite,waiting` shows what would go out. [`crewlet email
+   erase`](../concepts/email.md#erasing) deletes it, and what has to be
+   erased once more. `crewlet email status` and the log line `email_stopped`
+   of every node say so. A stop that the backup holds stays as it is.
 
 Then the marker is removed.
 

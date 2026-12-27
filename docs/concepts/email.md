@@ -163,7 +163,7 @@ The engine deletes them by itself, by the hour, also while email is off. The row
 
 A fifth of the file store: of what the fleet's own bucket [reserves](object-store.md#its-byte-reservation), or of [the company's storage limit](object-store.md#the-companys-storage-limit) where that is less. On an S3-compatible bucket, in a company without such a limit, it is 10 GiB. Outsiders whom no agent has answered yet can fill half of it.
 
-**Nothing is deleted to make room.** While there is none, a new email is answered with "try again later", which other mail servers do for days, and an agent can't save another answer. Before it comes to that, at four fifths of the room or of the outsiders' half, the alarm `email_space_near_limit` says so. Raise [`store.objects.nats_max_bytes`](object-store.md#its-byte-reservation), or have the company's storage limit raised.
+**Nothing is deleted to make room.** While there is none, a new email is answered with "try again later", which other mail servers do for days, and an agent can't save another answer. Before it comes to that, at four fifths of the room or of the outsiders' half, the alarm `email_space_near_limit` says so. Raise [`store.objects.nats_max_bytes`](object-store.md#its-byte-reservation), or have the company's storage limit raised. `crewlet email list -largest` shows which emails take the most, and [erasing](#erasing) gives room back at once.
 
 ## Who can read it
 
@@ -195,7 +195,7 @@ You are told first how many emails that is, whose, and from when to when, and no
 
 **What an erase doesn't reach:**
 
-- backups made before it, until each is deleted;
+- [backups made before it](../guides/backup.md#a-purge-and-the-backups-before-it), until each is deleted;
 - the records of the runs that read or wrote an email, which go at [their own time](../guides/retention.md);
 - what an agent took from an email into its memory, a page, a task, a chat or a file. You delete it there;
 - the sealed file and the sealed records of an email, which go as those of [any email that is deleted](#for-how-long);
