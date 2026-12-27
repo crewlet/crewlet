@@ -19,13 +19,17 @@ import (
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-// losesItsRows takes node's replicated database away, as a lost volume does.
+// losesItsRows takes node's replicated database away and the snapshots it keeps beside it, as a
+// lost volume does. With one left the node may take its rows from it, and then lacks nothing.
 func losesItsRows(t *testing.T, node *config.Bootstrap) {
 	t.Helper()
 	for _, file := range []string{"", "-wal"} {
 		if err := os.Remove(store.ReplicatedPath(node.Store.Path, "") + file); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			t.Fatalf("lose %s's rows: %v", node.Node.ID, err)
 		}
+	}
+	if err := os.RemoveAll(node.Store.SnapshotDirFor()); err != nil {
+		t.Fatalf("lose %s's snapshots: %v", node.Node.ID, err)
 	}
 }
 
@@ -57,6 +61,48 @@ func getsRows(t *testing.T, node *config.Bootstrap, kept map[string][]byte) {
 	}
 }
 
+// replacedStage is A's reanchor of a restored broker and what B wrote in that generation, with both
+// stopped, and copies of their rows from before.
+type replacedStage struct {
+	divergedBroker
+
+	// older is B's rows from before the lost records, and before A's from before its reanchor.
+	older, before map[string][]byte
+}
+
+// stageBothInOneGeneration has A open a generation and B take its rows, by the engine's own transfer,
+// and write there. B KEEPS A SNAPSHOT from before those writes, on purpose: it takes one whenever a
+// peer counts, so a case that loses its rows alone decides nothing.
+func stageBothInOneGeneration(t *testing.T) replacedStage {
+	t.Helper()
+	d := replacedStage{divergedBroker: stageRestoredBroker(t)}
+	d.older = keepsRows(t, &d.b)
+	loseAlarmsOfA(t, d.divergedBroker)
+	d.before = keepsRows(t, &d.a)
+	was, offered := reanchorsAndOffers(t, &d.a, d.cfg)
+	eb := adoptsTheOffer(t, &d.b, d.cfg, offered, 1)
+	waitUntil(t, 20*time.Second, "B to admit seats", hydrated(t, eb))
+	waitUntil(t, 60*time.Second, "B to keep a snapshot of generation 1", func() bool {
+		kept, found := newestSnapshot(d.b.Store.SnapshotDirFor())
+		return found && kept.Domains[worklet.Domain{}.Name()].Generation == 1
+	})
+	// A LOG B WROTE NOTHING TO says nowhere that it had a part in the generation there, and rows
+	// past a log's end evict nobody: so B writes on past what A's older rows had read, on both the
+	// logs that lost something. On the advisor's that is the eight alarms and one or two of A's own.
+	raiseAlarmsOn(t, eb, d.b.Node.ID, 16)
+	for i, last := 0, uint64(0); last <= was.Seq; i++ {
+		retitle(t, eb, fmt.Sprintf("op-b-%d", i), "t-1", fmt.Sprintf("edit %d on B", i))
+		var err error
+		if _, last, err = eb.core.Load().log.Domain(worklet.Domain{}.Name()).log.Bounds(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	retitle(t, eb, "op-b", "t-1", "on B at generation 1")
+	eb.core.Load().log.publishPositions(t.Context())
+	stopNode(eb, eb.backends)
+	return d
+}
+
 // A NODE WHOSE DATABASE WAS REPLACED GOES ON in the generation that stands open, once the only
 // other node is gone for good and evicted: whichever of them opened it, it has every record the
 // log holds, and it is asked first about those that only the replaced database had.
@@ -79,29 +125,8 @@ func TestANodeWhoseDatabaseWasReplacedGoesOn(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			d := stageRestoredBroker(t)
-			rows := map[string]map[string][]byte{empty: nil, older: keepsRows(t, &d.b)}
-			loseAlarmsOfA(t, d)
-			rows[before] = keepsRows(t, &d.a)
-			// A OPENS THE GENERATION, AND B TAKES ITS ROWS by the engine's own transfer.
-			was, offered := reanchorsAndOffers(t, &d.a, d.cfg)
-			eb := adoptsTheOffer(t, &d.b, d.cfg, offered, 1)
-			waitUntil(t, 20*time.Second, "B to admit seats", hydrated(t, eb))
-			// A LOG B WROTE NOTHING TO says nowhere that it had a part in the generation there, and rows
-			// past a log's end evict nobody: so B writes on past what A's older rows had read, on both the
-			// logs that lost something. On the advisor's that is the eight alarms and one or two of A's own.
-			raiseAlarmsOn(t, eb, d.b.Node.ID, 16)
-			for i, last := 0, uint64(0); last <= was.Seq; i++ {
-				retitle(t, eb, fmt.Sprintf("op-b-%d", i), "t-1", fmt.Sprintf("edit %d on B", i))
-				var err error
-				if _, last, err = eb.core.Load().log.Domain(worklet.Domain{}.Name()).log.Bounds(t.Context()); err != nil {
-					t.Fatal(err)
-				}
-			}
-			retitle(t, eb, "op-b", "t-1", "on B at generation 1")
-			eb.core.Load().log.publishPositions(t.Context())
-			stopNode(eb, eb.backends)
-
+			d := stageBothInOneGeneration(t)
+			rows := map[string]map[string][]byte{empty: nil, older: d.older, before: d.before}
 			left, gone := &d.a, d.b.Node.ID
 			if !tc.opened {
 				left, gone = &d.b, d.a.Node.ID
