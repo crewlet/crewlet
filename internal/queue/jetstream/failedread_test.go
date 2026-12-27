@@ -126,9 +126,9 @@ func TestAFailedReadSpendsNoDeliveryOfWhatItsDrainHeld(t *testing.T) {
 // more than one drain takes; twice over the lane read before their first turn fails, with
 // a person's message of the same conversation waiting there.
 //
-// Mutation: run that turn past the failed read, or read the lane ahead of what is kept,
-// and the person's message is not last; end a message's being kept as a drain takes it,
-// and the second failure's drain reads the lane first.
+// Mutation: run that turn past the failed read, or run the lane's mail ahead of what is
+// kept, and the person's message is not last; hand back what was kept already as a read
+// fails, rather than keep it again, and it has spent a delivery.
 func TestMailKeptPastFailedReadsKeepsItsPlace(t *testing.T) {
 	t.Parallel()
 	const budget, failures = 5, 2
