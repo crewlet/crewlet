@@ -182,7 +182,11 @@ func do(ctx context.Context, job Job, ends []*os.File) {
 		defer func() { _ = c.Close() }()
 		conn, _ = c.(*net.TCPConn)
 	}
-	job(ctx, ch, conn)
+	// One that was reset has no address at its other end any more, and a job that asks for
+	// it would panic, and end the process with all the others. So there is none.
+	if conn == nil || conn.RemoteAddr() != nil {
+		job(ctx, ch, conn)
+	}
 	_ = ch.out.use(ctx, func() error { return ch.write(kindEnd, make([]byte, headBytes)) })
 }
 

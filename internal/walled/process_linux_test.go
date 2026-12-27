@@ -772,6 +772,38 @@ func TestAJobThatClosesItsHalf(t *testing.T) {
 	}
 }
 
+// WHO RESETS HIS CONNECTION BEFORE THE PROCESS HAS IT ENDS NOBODY'S TALK. Go gives that one no
+// address of its other side, so a job that asks for it, as "close its half" does, would panic.
+func TestAConnectionThatWasReset(t *testing.T) {
+	p := begun(t, "many", Command{})
+	doing(t, p, "nothing", nil)
+	its, mine := connected(t)
+	if err := errors.Join(mine.SetLinger(0), mine.Close()); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := its.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for there := error(nil); there == nil; { // until the kernel has heard of it
+		if err := raw.Control(func(fd uintptr) { _, there = unix.Getpeername(int(fd)) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ch, err := p.Open(t.Context(), its)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ch.Close() }()
+	_ = ch.Send(t.Context(), note{Said: "close its half"}) // which nobody may be there to take
+	if err := ch.Receive(t.Context(), &note{}); !errors.Is(err, io.EOF) {
+		t.Errorf("its channel came to %v, want %v and no job", err, io.EOF)
+	}
+	if err := answers(t, p); err != nil {
+		t.Errorf("a channel after it came to %v", err)
+	}
+}
+
 // ONE CHANNEL THAT IS STUCK HOLDS UP NO OTHER, and a large email goes both ways beside it.
 func TestAChannelThatIsStuck(t *testing.T) {
 	p := begun(t, "many", Command{})

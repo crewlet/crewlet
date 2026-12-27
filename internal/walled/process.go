@@ -24,7 +24,8 @@ type Command struct {
 
 // A Job is what a process does behind its walls with one channel, and with the connection
 // that was handed over beside it, or nil. The process has one of it for each channel, all
-// at once. Its return ends the channel and closes the connection.
+// at once. Its return ends the channel and closes the connection. Where the other side had
+// reset that before, there is no job: the channel ends at once, with [io.EOF].
 //
 // ctx is over once the process is to end: its engine told it to ([Process.Stop]), or is
 // gone. A PANIC ENDS THE PROCESS with every job in it.
