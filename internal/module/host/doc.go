@@ -37,28 +37,23 @@
 //     What ends it ends no other module's. But it runs as the engine's user, who can
 //     read the engine's files and that environment.
 //   - LANDLOCK, on Linux from 5.13 where it is switched on. Before the program is read
-//     it leaves a worker this binary, the libraries that is linked to, and the program's
-//     folder, to read. From 6.7 it also takes TCP, and from 6.12 signals to a process
-//     outside. A process sets it for itself, so a container needs no right for it.
+//     it leaves a worker this binary and the program's folder, to read.
 //   - SYSTEM CALL FILTERS, on every Linux. The first is set before the program is read
-//     and takes sockets, of which Landlock knows one kind, and starting programs. The
-//     second is set once it is loaded and leaves the thirty calls or so a Go program
-//     computes with: nothing is opened, connected, started or signalled, and no memory
-//     is made code. What gets past is a fault in how the kernel answers those.
+//     and takes sockets and starting programs. The second is set once it is loaded and
+//     leaves what a Go program computes with.
+//
+// The last two are internal/walled's, which says what each takes, what gets past it, and
+// why a worker has to start its binary again to be held as a whole.
 //
 // ON macOS THE LAST TWO ARE MISSING, and the host says so once
 // (module_worker_unlocked). A fault in the runtime there is one in a process that can
 // read what the engine's user can.
 //
-// A worker puts them up in this order. It gives up its descriptors, its core files and
-// new privileges, goes behind Landlock, and starts its own binary again: Landlock holds
-// the thread that asks and what that starts, Go has several threads from its first
-// moment, and this binary cannot make a call on all of them ([syscall.AllThreadsSyscall]
-// refuses one that loads C libraries), so only what is started again is held as a whole.
-// Then it sets the first filter, loads its program, sets the second, tries whether a
-// file and a socket are refused, and only then says that it has loaded. NO FILTER, NO
-// RUN. A kernel without Landlock runs programs behind the filters alone, and the host
-// says that too.
+// A worker puts them up in this order. It goes behind Landlock and starts its binary
+// again ([walled.StartAgain]). Then it sets the first filter, loads its program, sets
+// the second, tries whether a file and a socket are refused, and only then says that it
+// has loaded. NO FILTER, NO RUN. A kernel without Landlock runs programs behind the
+// filters alone, and the host says that too.
 //
 // # Compiling
 //
@@ -77,13 +72,23 @@
 //
 // # Time
 //
-// A run has ten seconds of its own ([limits].own): from when it has its worker, less
-// what it spends waiting for a call, so a program that asks a slow vendor thirty times is
-// not slow. The whole is the caller's to bound, with its context. A run that is over is
-// told to end, which a program that computes hears at its next loop or call, and where
-// that takes more than [limits].grace its worker is ended.
+// A run has a time of its own ([limits.ownTime]): from when it has its worker, less what
+// it spends waiting for a call, so a program that asks a slow vendor thirty times is not
+// slow. It is ten seconds, or a tenth of what its caller waits where that is more. The
+// whole is the caller's to bound, with its context.
 //
-// A worker's threads yield the processors to the engine's ([niceness]), so programs
+// A RUN THAT IS OVER ENDS AT ITS PROGRAM'S NEXT CALL: to read, write, wait or look at the
+// clock ([input.endIfOver]). One that computes on without any has the rest of its own time
+// and [limits].grace. Then its worker is ended, and the runs beside it, which are the same
+// module's. They may stand still before that: Go cannot stop a program between its calls,
+// so a worker that comes to collect its garbage waits for the next one, with all in it.
+//
+// THE RUNTIME CAN END ONE BETWEEN ITS CALLS, and is not asked to (wazero's
+// WithCloseOnContextDone): the compiled code then calls Go at each turn of each loop, and
+// reading JSON takes three times as long. A check that costs next to nothing, and lets go
+// of the runs beside it, waits upstream (github.com/wazero/wazero/pull/2533).
+//
+// A worker's threads yield the processors to the engine's ([walled.Niceness]), so programs
 // that compute without an end take what nobody else wants of them.
 //
 // # Memory
@@ -93,7 +98,8 @@
 // FIRST COME, FIRST SERVED. One exception: no module has more than half of the node's
 // runs, so one that hangs in every run leaves the others theirs. Where there is no room,
 // the idle worker used least recently is ended. One without a run for [limits].idle is
-// ended whether there is or not.
+// ended whether there is or not. A program that once loaded leaves no room for a run is
+// refused.
 //
 // A compile stands in the same queue, for [compileRoom] or, on a node that keeps less,
 // for the whole line. What comes after it waits until it has that, and on such a node
@@ -109,7 +115,8 @@
 //
 // NOT COUNTED IN THE LINE is what the engine itself holds for a run, in its own heap: a
 // line the program has yet to end, its calls and the pieces of their answers, 10 MiB at
-// the most (internal/module/host/protocol).
+// the most (internal/module/host/protocol), and what is kept of those answers by whoever
+// answers its calls (internal/module/ask).
 //
 // # Measured
 //
@@ -118,13 +125,17 @@
 // written as the engine's own clients are, with net/http and ES256, 12.1 MB.
 //
 //	                                       lean      full
-//	compiled, on two processors            1.7 s     4.8 s
-//	  the most it held                     109 MiB   224 MiB
-//	first answer, its worker not running   0.26 s    0.55 s
-//	loaded, it holds                       34 MiB    77 MiB
-//	one event of 10 KB, p50 and p95        19, 33    32, 47 ms
-//	twenty requests of 100 ms              0.26 s    0.29 s
+//	compiled, on two processors            1.9 s     4.9 s
+//	  the most it held                     106 MiB   217 MiB
+//	first answer, its worker not running   0.28 s    0.48 s
+//	loaded, it holds                       35 MiB    76 MiB
+//	one event of 10 KB, p50 and p95        11, 20    24, 41 ms
+//	twenty requests of 100 ms              0.19 s    0.21 s
 //	each more run waiting for a vendor     3 MiB     7 MiB
+//
+// A list of 4.9 MB took 1.8 s to read into memory, and 6.2 s with the runtime's own way to
+// end a run. While up to three programs read it again and again, a small question took 27 to
+// 58 ms (p95 104 to 216 ms, and 1.9 s at the most), and alone 23 ms (p95 39 ms).
 //
 // Of a program of some hundred bytes a run takes 0.3 ms, and its worker, from nothing to
 // its first answer, 111 ms: two starts of this binary at 45 ms each. The limits

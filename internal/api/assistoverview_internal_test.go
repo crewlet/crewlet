@@ -32,7 +32,7 @@ func TestAnAssistedPrincipalReadsTheOverviewAsItsPerson(t *testing.T) {
 			handler := a.serveFrom(route.kind, func(stream.Audience) any {
 				built = true
 				return stream.AgentRows{}
-			})
+			}, route.narrow)
 			req := httptest.NewRequest(http.MethodGet, "/", nil)
 			req = req.WithContext(iam.WithPrincipal(req.Context(), p))
 			rec := httptest.NewRecorder()

@@ -30,6 +30,12 @@ func CodeOwners(owners, paths []string, expand func(string) string) []string {
 	return out
 }
 
+// HasCodeHost reports whether the company runs a code host whose changes the engine
+// reads (internal/codehost).
+func (c *Company) HasCodeHost() bool {
+	return c.Integrations.GitHub != nil && c.Integrations.GitHub.Enabled
+}
+
 // GitHubOwners is the owners the company's GitHub configuration names: its
 // organization and the owner of every repository a seat works in. The one
 // reading of which code on GitHub is the company's.

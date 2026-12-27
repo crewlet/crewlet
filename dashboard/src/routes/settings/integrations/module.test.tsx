@@ -8,6 +8,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { useRoute } from "~/app/router.tsx";
+import type { ModuleRow } from "~/contract/modules.ts";
 import {
   engineAnswer,
   mountSettings,
@@ -32,6 +33,7 @@ async function open(
   hash: string,
   connected: readonly string[],
   secret: () => Response = () => engineAnswer({ value: "made-up-secret" }, 200),
+  { module = DESK, answers = {} }: { module?: ModuleRow; answers?: Record<string, unknown> } = {},
 ): Promise<EngineCall[]> {
   const keys = [...new Set(["desk", ...connected])];
   const calls = stubEngine((call) => {
@@ -40,7 +42,7 @@ async function open(
       return engineAnswer({ orphaned_secrets: ["DESK_API_KEY"], disconnecting: true }, 202);
     }
     if (path === "/modules") {
-      return engineAnswer({ modules: [{ ...DESK, connections: connected }] }, 200);
+      return engineAnswer({ modules: [{ ...module, connections: connected }] }, 200);
     }
     if (path === "/setup/integrations") {
       const tools = keys.map((key) => deskSetup(key, connected.includes(key)));
@@ -57,7 +59,7 @@ async function open(
     if (path?.endsWith("/inputs")) return engineAnswer({ revision_id: "r2" }, 200);
     return engineAnswer({}, 200);
   });
-  mountSettings(<Routed />, { integrations: connectedAs(connected) }, { hash });
+  mountSettings(<Routed />, { integrations: connectedAs(connected), ...answers }, { hash });
   await act(async () => {});
   return calls;
 }
@@ -174,4 +176,34 @@ test("disconnecting one of two accounts asks for that one, and names what it lea
   expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([
     "/setup/integrations/desk_eu",
   ]);
+});
+
+/** The module with a tool that gives money back, and whether an administrator allows each call. */
+function withRefund(asks: "" | "each"): ModuleRow {
+  const refund = { name: "refund", about: "Refund a ticket.", writes: true, asks, from: "" };
+  return { ...DESK, asks: { ...DESK.asks, tools: [refund] } };
+}
+
+// TWO ACCOUNTS AT ONE APP ARE TWO LISTS, and an app none of whose tools asks has none.
+// Mutation: read them by the module's name, and both pages list the same calls.
+test("a connection lists what its agents asked an administrator for", async () => {
+  const read: unknown[] = [];
+  const answers = {
+    growth_changes: (params: unknown) => {
+      read.push(params);
+      return { rows: [], next: "", complete: true };
+    },
+  };
+  await open(`${PAGE}_eu?tab=settings`, ["desk", "desk_eu"], undefined, {
+    module: withRefund("each"),
+    answers,
+  });
+  expect(await screen.findByRole("heading", { name: "Recent agent changes" })).toBeTruthy();
+  expect(await screen.findByText("No agent has changed anything here yet.")).toBeTruthy();
+  expect(read).toContainEqual(expect.objectContaining({ product: "desk_eu" }));
+  cleanup();
+
+  await open(SETTINGS, ["desk"], undefined, { module: withRefund(""), answers });
+  await screen.findByRole("heading", { name: "At Acme Desk" });
+  expect(screen.queryByRole("heading", { name: "Recent agent changes" })).toBeNull();
 });

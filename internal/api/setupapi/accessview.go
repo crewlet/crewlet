@@ -40,7 +40,7 @@ func (s *Service) accessSeatRead(w http.ResponseWriter, r *http.Request) {
 		s.accessFault(w, r, kind, "setup_access_requests_unread", err)
 		return
 	}
-	view, found := seataccess.ViewOf(answer, handle, lane, seataccess.ViewQuery{Requests: requests,
+	view, found := seataccess.ViewOf(answer, handle, lane, seataccess.ViewQuery{Company: q.Company, Requests: requests,
 		Lookup: lookup, Fleet: s.fleet})
 	if !found {
 		detail := map[string]string{"detail": "no agent " + strconv.Quote(handle) + " on " +

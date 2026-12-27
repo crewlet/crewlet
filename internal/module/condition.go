@@ -24,28 +24,30 @@ type Test struct {
 	// words, whatever their case: some vendors say why in a sentence alone.
 	Has []string
 
-	// Present passes one that has a value there at all, or, where it is
-	// false, one that has none. Nil asks neither.
+	// Present passes one that has anything there ([Path.There]), or, where
+	// it is false, one that has nothing. Nil asks neither.
 	Present *bool
 }
 
 // Holds reports whether d passes every test. No test holds of everything.
 func (c Condition) Holds(d Doc) bool {
 	for _, t := range c {
-		if !t.holds(t.Path.Values(d)) {
+		if !t.holds(d) {
 			return false
 		}
 	}
 	return true
 }
 
-func (t Test) holds(got []string) bool {
+func (t Test) holds(d Doc) bool {
+	if t.Present != nil {
+		return *t.Present == t.Path.There(d)
+	}
+	got := t.Path.Values(d)
 	in := func(set []string) bool {
 		return slices.ContainsFunc(got, func(v string) bool { return slices.Contains(set, v) })
 	}
 	switch {
-	case t.Present != nil:
-		return *t.Present == (len(got) > 0)
 	case len(t.Not) > 0:
 		return !in(t.Not)
 	case len(t.Has) > 0:
@@ -73,7 +75,7 @@ func (a at) condition() Condition {
 	}
 	out := make(Condition, 0, len(pairs))
 	for _, p := range pairs {
-		path, err := parsePath(p.key)
+		path, err := ParsePath(p.key)
 		if err != nil {
 			p.name.fail("is no path into the message: it %s", err)
 			continue

@@ -87,10 +87,11 @@ type TrimFloor struct {
 	Removed     uint64    `json:"removed,omitempty"`
 	RemovedFrom time.Time `json:"removed_from,omitzero"`
 
-	// RemovedAt is the broker's instant of the newest record below Removed, on a log each
-	// data node re-anchors for itself alone. Rows past Removed that never consumed one so
-	// new are of the history a restore took away, which the log no longer shows once
-	// what was written since is trimmed.
+	// RemovedAt is the broker's instant of the record right below Removed, zero where the
+	// trim could not say it. Rows that end there on another record are of the history a
+	// restore took away, which the log no longer shows once what was written since is
+	// trimmed. On a log each data node re-anchors for itself, the newest instant below
+	// Removed: there a record can replace another, and rows past them all are held to it.
 	RemovedAt time.Time `json:"removed_at,omitzero"`
 
 	// BlockedBy names the term that came lowest and permitted nothing, or

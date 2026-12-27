@@ -13,13 +13,12 @@ import { href } from "~/app/router.tsx";
 import { QueryState } from "~/components/common.tsx";
 import type { AtlasLogAnswer } from "~/contract/atlas.ts";
 import { useNow } from "~/lib/clock.ts";
-import { useSeatBadgeOf } from "~/lib/seats.ts";
 import { useClient } from "~/lib/store-hooks.ts";
 import { usePaged } from "~/lib/usePaged.ts";
 import { useQuery, withFloor } from "~/lib/useQuery.ts";
 import { entryPath } from "./entry.tsx";
 import { ATLAS_POLL_MS } from "./filters.ts";
-import { FactValue, sourceSetBy } from "./parts.tsx";
+import { FactValue, sourceSetBy, useSourceNamer } from "./parts.tsx";
 
 type Line = AtlasLogAnswer["lines"][number];
 
@@ -38,10 +37,9 @@ export function Changes({
 }) {
   const now = useNow();
   const { socket } = useClient();
-  const seatBadge = useSeatBadgeOf();
-  const seatName = (handle: string) => seatBadge(handle).name;
   const asked = useMemo(() => (id ? { id } : {}), [id]);
   const first = useQuery("atlas_log", asked, { pollMs: ATLAS_POLL_MS });
+  const namer = useSourceNamer(first.data?.source_titles);
   const paged = usePaged(
     first,
     asked,
@@ -88,7 +86,7 @@ export function Changes({
                     ))}
                 </span>
                 <SetByLine
-                  setBy={sourceSetBy({ source: line.source, observed_at: line.at }, seatName, now)}
+                  setBy={sourceSetBy({ source: line.source, observed_at: line.at }, namer, now)}
                   className="t-caption muted"
                 />
               </Timeline.Item>

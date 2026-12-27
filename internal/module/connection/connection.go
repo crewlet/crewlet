@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -33,8 +34,10 @@ type Connection struct {
 
 	// Module is what it is to, and Installed that module's name under
 	// `modules`: a second connection to a module has a name of its own.
+	// Package is how the settings pin the version of it.
 	Module    *module.Definition
 	Installed string
+	Package   config.Module
 
 	// Made says the company's document holds the connection. Without it, this
 	// is what connects an installed module nobody connected yet.
@@ -52,7 +55,7 @@ type part struct {
 	name    string
 	on      bool
 	answers map[string]any
-	level   string
+	want    seataccess.Desired
 }
 
 // Of is the company's connection of that name, or the one its installed module
@@ -86,7 +89,7 @@ func build(c *config.Company, name, installed string, answers map[string]any, ma
 		return nil, config.ModuleUnavailable(installed, errors.New("this node has not read its package"))
 	}
 	return &Connection{
-		Name: name, Module: d, Installed: installed, Made: made, answers: answers,
+		Name: name, Module: d, Installed: installed, Package: c.Modules[installed], Made: made, answers: answers,
 		agents: sync.OnceValue(func() map[string]part {
 			out := map[string]part{}
 			for role := range c.EachRole() {
@@ -94,7 +97,7 @@ func build(c *config.Company, name, installed string, answers map[string]any, ma
 					own := role.Integrations.Connections[name]
 					want, _ := seataccess.DesiredOf(c, role, seataccess.Lane(name))
 					out[role.IdentityKey()] = part{
-						name: role.Name, on: config.SeatAccessOn(own.Enabled), answers: own.Settings, level: want.Level,
+						name: role.Name, on: config.SeatAccessOn(own.Enabled), answers: own.Settings, want: want,
 					}
 				}
 			}
@@ -134,16 +137,22 @@ func (c *Connection) Stored(read Lookup) func(ctx context.Context, agent, place 
 	}
 }
 
+// stored is what [Connection.Stored] gives. An agent that left the company still has
+// what a program made for it, until that program has taken it away, and what the module
+// has to end. A credential the vendor issues is stored nowhere: whoever reads it here has
+// it from its issuer, all of it under the one name.
 func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 	half, name, _ := strings.Cut(place, ".")
 	answers := c.answers
 	if half == "agent" {
 		own, ok := c.agents()[agent]
 		switch {
-		case !ok:
+		case !ok && !c.Module.Makes() && !c.Module.Revokes():
 			return nil, false
 		case name == "handle":
 			return agent, true
+		case name == "name" && !ok:
+			return nil, false
 		case name == "name":
 			return own.name, true
 		}
@@ -153,7 +162,10 @@ func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 	}
 	setting, _ := c.Module.Find(place)
 	if setting == nil || setting.Kind == module.SettingSecret && agent != "" {
-		v, ok := read(c.SecretName(name, agent))
+		v, ok := read(c.sealedAs(place, agent))
+		if i, _, part := c.Module.Issued(place); i != nil && ok {
+			v, ok = i.Part(v, part)
+		}
 		return v, ok && v != ""
 	}
 	return resolved(answers[name], read)
@@ -221,6 +233,12 @@ func (c *Connection) party(agent string) (of *module.Party, half string) {
 	return vendor{c}.forAgents(), "agent."
 }
 
+// Same reports whether o is the same connection as c: to one version of a module, with
+// one set of answers from the company. What its agents are given may differ.
+func (c *Connection) Same(o *Connection) bool {
+	return c.Name == o.Name && c.Installed == o.Installed && c.Package == o.Package && reflect.DeepEqual(c.answers, o.answers)
+}
+
 // EachAgent reports whether the module has something of its own for each agent:
 // what it asks, or what the engine keeps for it. An address per agent is proven
 // with one of those, so it never comes alone.
@@ -234,3 +252,13 @@ func (c *Connection) HasAgent(handle string) bool {
 
 // On reports whether the agent with this handle is turned on at the connection.
 func (c *Connection) On(handle string) bool { return c.agents()[handle].on }
+
+// Level is what the agent with this handle may do there, empty for the module's first
+// level.
+func (c *Connection) Level(handle string) string { return c.agents()[handle].want.Level }
+
+// Offers reports whether the level of the agent with this handle has the module's tool t.
+// Whether the agent has any there is for [Connection.On] to say.
+func (c *Connection) Offers(handle string, t *module.Tool) bool {
+	return c.Module.AtLeast(c.Level(handle), t.From)
+}

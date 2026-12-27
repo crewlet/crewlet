@@ -73,11 +73,11 @@ func namedModels(read *harnessprofile.ModelRead, res *rawResult) ([]NamedModel, 
 	switch {
 	case res.timedOut:
 		return nil, fmt.Errorf("harness: the model read did not answer within %s", modelReadTimeout)
-	case res.unfinished() != "":
-		return nil, fmt.Errorf("harness: the model read %s", res.unfinished())
+	case res.Unfinished() != "":
+		return nil, fmt.Errorf("harness: the model read %s", res.Unfinished())
 	}
 	var listed []any
-	for line := range strings.SplitSeq(res.stdout, "\n") {
+	for line := range strings.SplitSeq(res.Stdout, "\n") {
 		doc, ok := decodeObject(strings.TrimSpace(line))
 		if !ok {
 			continue
@@ -88,8 +88,8 @@ func namedModels(read *harnessprofile.ModelRead, res *rawResult) ([]NamedModel, 
 		}
 	}
 	if listed == nil {
-		said := firstLine(ansiEscape.ReplaceAllString(res.stderr, ""))
-		return nil, fmt.Errorf("harness: the model read listed no models and exited %d: %s", res.exitCode,
+		said := firstLine(ansiEscape.ReplaceAllString(res.Stderr, ""))
+		return nil, fmt.Errorf("harness: the model read listed no models and exited %d: %s", res.ExitCode,
 			clipBytes(redact.Secrets(said), maxStatusDetail))
 	}
 	names := []NamedModel{}

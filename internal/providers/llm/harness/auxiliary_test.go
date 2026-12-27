@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
@@ -154,12 +155,11 @@ func TestAFailedExportRepeatsNoneOfWhatItPrinted(t *testing.T) {
 func TestATimedOutCommandRepeatsNoneOfTheLogin(t *testing.T) {
 	t.Parallel()
 	document := exampleDocument(t)
-	res := &rawResult{
-		timedOut: true,
+	res := &rawResult{timedOut: true, Result: childrun.Result{
 		// A partial export, cut off mid-document.
-		stdout: document[:len(document)/2],
-		stderr: "still working on " + document + "\nlast read " + exampleGoogle,
-	}
+		Stdout: document[:len(document)/2],
+		Stderr: "still working on " + document + "\nlast read " + exampleGoogle,
+	}}
 	err := auxiliaryFailure("opencode auth import", res, document)
 	assertNoSecret(t, err, document)
 	var timeout *auxiliaryTimeoutError

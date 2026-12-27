@@ -120,9 +120,9 @@ type WorkDeps struct {
 	// recognises none.
 	ArtifactLink func(artifacts.ID) string
 
-	// ChangeRef is a pull request's tracker name, where raw is one under the
-	// company's GitHub owners, or why one on its host is refused; both empty, or
-	// nil, and raw names an item.
+	// ChangeRef is the name a change on the company's code host is tracked under,
+	// where raw is its address, or why it can't be; both empty, or nil, and raw
+	// names an item.
 	ChangeRef func(raw string) (ref, refused string)
 
 	// Authorize decides the checks a tool can only take AFTER a read, and the
@@ -186,6 +186,11 @@ type WorkDeps struct {
 	// has one: declaring a tag is open to every seat (else `labels` would be
 	// unusable); other authority is resolved per call.
 	ProjectWriter func(actor Actor) ProjectWriter
+
+	// AskCrewlet reports whether the company runs Ask Crewlet now, so the words
+	// about a change only an administrator makes may send a person to it. Read
+	// as a tool is offered, for Seats' reason below; nil names it to nobody.
+	AskCrewlet func() bool
 
 	// Files reads a project's files, FileWriter writes them for one actor, and
 	// Objects stores their bytes. All three or no file tool: a file is a row

@@ -25,11 +25,12 @@ import (
 
 	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
 	"github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
 // Every child the engine host starts for a harness writes its output into
-// files of its own, never a pipe (capture.go). These cases drive the capture
+// files of its own, never a pipe (package childrun). These cases drive the capture
 // through real children: the fake harness, in the modes capturefakes_unix_test.go
 // defines.
 
@@ -121,21 +122,18 @@ func (g *floodGate) env(extra map[string]string) map[string]string {
 	return env
 }
 
-// hooks is h (a new one where nil) telling the gate the reader's place and the
-// watcher's measures; h's own watched is still told.
-func (g *floodGate) hooks(h *captureHooks) *captureHooks {
-	if h == nil {
-		h = &captureHooks{}
-	}
-	watched := h.watched
-	h.delivered = func(stream string, at int64) {
+// hooks is h telling the gate the reader's place and the watcher's measures;
+// h's own Watched is still told.
+func (g *floodGate) hooks(h childrun.Hooks) *runHooks {
+	watched := h.Watched
+	h.Delivered = func(stream string, at int64) {
 		if stream == g.stream {
 			g.mu.Lock()
 			g.delivered = at
 			g.mu.Unlock()
 		}
 	}
-	h.watched = func(stream string, size, allocated int64) {
+	h.Watched = func(stream string, size, allocated int64) {
 		if watched != nil {
 			watched(stream, size, allocated)
 		}
@@ -146,7 +144,7 @@ func (g *floodGate) hooks(h *captureHooks) *captureHooks {
 			g.releaseLocked()
 		}
 	}
-	return h
+	return &runHooks{Hooks: h}
 }
 
 // releaseLocked lets go every mebibyte the last measure allows; a refused
@@ -201,7 +199,7 @@ func TestTheStandInCutsWhatAPipeCarries(t *testing.T) {
 // function's one 100 KiB event, and a run with tools whose record carries the
 // same event, told to the host as one request.
 //
-// Mutation: startChild hands the child a pipe for its stdout again, its read
+// Mutation: [childrun.Start] hands the child a pipe for its stdout again, its read
 // end copied into the capture: the text function is refused as a cut line,
 // and so is the run with tools.
 func TestAnAnswerCutThroughAPipeArrivesWhole(t *testing.T) {
@@ -495,7 +493,7 @@ func TestAnAnswerPastItsBoundEndsTheRun(t *testing.T) {
 	if got := llm.KindOf(err); got != llm.KindServer {
 		t.Fatalf("kind = %v, want server (err %v)", got, err)
 	}
-	if !strings.Contains(err.Error(), "stdout") || !strings.Contains(err.Error(), strconv.Itoa(maxOutput)) {
+	if !strings.Contains(err.Error(), "stdout") || !strings.Contains(err.Error(), strconv.Itoa(childrun.MaxOutput)) {
 		t.Errorf("err = %v, want it to name stdout and the bound", err)
 	}
 	for _, pid := range []int{harness, helper} {
@@ -572,21 +570,21 @@ func TestAPromptHeldUnreadCostsOneGrace(t *testing.T) {
 	in.stdin = strings.Repeat("a prompt longer than a pipe holds ", 1<<15)
 	holderOf(t, pidFile)
 	var cut, deadline atomic.Pointer[time.Time]
-	in.hooks = &captureHooks{
-		promptCut: func(at time.Time) { cut.Store(&at) },
-		deadline: func(at time.Time) <-chan time.Time {
+	in.hooks = &runHooks{Hooks: childrun.Hooks{
+		PromptCut: func(at time.Time) { cut.Store(&at) },
+		Deadline: func(at time.Time) <-chan time.Time {
 			deadline.Store(&at)
 			due := make(chan time.Time)
 			close(due)
 			return due
 		},
-	}
+	}}
 	res, err := run(t.Context(), in)
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if !errors.Is(res.waitErr, exec.ErrWaitDelay) {
-		t.Fatalf("waitErr = %v, want os/exec's cut of the prompt held unread", res.waitErr)
+	if !errors.Is(res.WaitErr, exec.ErrWaitDelay) {
+		t.Fatalf("waitErr = %v, want os/exec's cut of the prompt held unread", res.WaitErr)
 	}
 	at, by := cut.Load(), deadline.Load()
 	if at == nil || by == nil {
@@ -619,7 +617,7 @@ func TestARecordPastTheBoundIsReadWholeAndGivenBack(t *testing.T) {
 	var most atomic.Int64
 	in.readToEnd, in.lineStream = true, true
 	in.onLine = func(string) { lines.Add(1) }
-	in.hooks = gate.hooks(&captureHooks{watched: func(stream string, _, allocated int64) {
+	in.hooks = gate.hooks(childrun.Hooks{Watched: func(stream string, _, allocated int64) {
 		if stream == "stdout" && allocated > most.Load() {
 			most.Store(allocated)
 		}
@@ -628,17 +626,17 @@ func TestARecordPastTheBoundIsReadWholeAndGivenBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if res.unfinished() != "" || res.exitCode != 0 {
-		t.Fatalf("the run did not finish as one: %s (exit %d)", res.unfinished(), res.exitCode)
+	if res.Unfinished() != "" || res.ExitCode != 0 {
+		t.Fatalf("the run did not finish as one: %s (exit %d)", res.Unfinished(), res.ExitCode)
 	}
 	perChunk := int64((1 << 20) / (len(noise) + 1))
 	if want := 60*perChunk + 1; lines.Load() != want {
 		t.Errorf("the record's reader was handed %d lines, want every one of the %d", lines.Load(), want)
 	}
-	if len(res.stdout) != maxOutput {
-		t.Errorf("the end kept %d bytes of the record, want its first %d", len(res.stdout), maxOutput)
+	if len(res.Stdout) != childrun.MaxOutput {
+		t.Errorf("the end kept %d bytes of the record, want its first %d", len(res.Stdout), childrun.MaxOutput)
 	}
-	if limit := int64(2*maxOutput + 6<<20); most.Load() > limit {
+	if limit := int64(2*childrun.MaxOutput + 6<<20); most.Load() > limit {
 		t.Errorf("the capture's blocks took %d bytes, past the kept head and the room ahead (%d)", most.Load(), limit)
 	}
 	if most.Load() == 0 {
@@ -661,21 +659,21 @@ func TestAStderrPastTheBoundLeavesTheAnswerStanding(t *testing.T) {
 		flood := map[string]string{"FAKE_FLOOD": "stderr", "FAKE_STDOUT": "the answer"}
 		asked := newFloodGate(t, "stderr", "", 40)
 		p := fakeProvider(t, asked.env(flood), nil)
-		p.hooks = asked.hooks(nil)
+		p.hooks = asked.hooks(childrun.Hooks{})
 		comp, err := ask(t, p, llm.Request{})
 		if err != nil || comp.Content != "the answer" {
 			t.Fatalf("Complete = %v, %v; want the answer standing", comp, err)
 		}
 		ran := newFloodGate(t, "stderr", "", 40)
 		in := fakeInvocation(t, ran.env(flood))
-		in.hooks = ran.hooks(nil)
+		in.hooks = ran.hooks(childrun.Hooks{})
 		res, err := run(t.Context(), in)
 		if err != nil {
 			t.Fatalf("run: %v", err)
 		}
-		if res.cut != nil || len(res.stderr) != maxOutput || res.stdout != "the answer" {
+		if res.Cut != nil || len(res.Stderr) != childrun.MaxOutput || res.Stdout != "the answer" {
 			t.Errorf("cut %v, %d bytes of stderr kept, stdout %q; want no cut, its first %d, the answer",
-				res.cut, len(res.stderr), res.stdout, maxOutput)
+				res.Cut, len(res.Stderr), res.Stdout, childrun.MaxOutput)
 		}
 	})
 	t.Run("a marker after 33 MiB", func(t *testing.T) {
@@ -685,7 +683,7 @@ func TestAStderrPastTheBoundLeavesTheAnswerStanding(t *testing.T) {
 			"FAKE_FLOOD": "stderr", "FAKE_FLOOD_AFTER": "CONFINEMENT_FAILED: no policy\n",
 			"FAKE_STDOUT": "the answer",
 		}))
-		in.hooks = gate.hooks(nil)
+		in.hooks = gate.hooks(childrun.Hooks{})
 		in.failOn = []string{"CONFINEMENT_FAILED"}
 		res, err := run(t.Context(), in)
 		if err != nil {
@@ -738,14 +736,14 @@ func TestAStreamTheEngineFellBehindOnEndsTheRun(t *testing.T) {
 	if got.err != nil {
 		t.Fatalf("run: %v", got.err)
 	}
-	if got.res.cut == nil || got.res.cut.why != cutBehind || got.res.cut.stream != "stdout" {
-		t.Errorf("cut = %+v, want stdout's, behind", got.res.cut)
+	if got.res.Cut == nil || got.res.Cut.Why != childrun.CutBehind || got.res.Cut.Stream != "stdout" {
+		t.Errorf("cut = %+v, want stdout's, behind", got.res.Cut)
 	}
 }
 
 // A CHILD WHOSE ROOM CANNOT BE RESERVED IS NOT STARTED. A file into which a
 // write may fail for room is a file into which a Node harness may lose the
-// tail of its answer silently, so a volume that will not reserve maxOutput
+// tail of its answer silently, so a volume that will not reserve childrun.MaxOutput
 // keeps the harness from starting: the call is refused as fatal, naming
 // state_dir and the room it needed, and the fake never ran.
 //
@@ -754,12 +752,12 @@ func TestAChildWhoseRoomCannotBeReservedIsNotStarted(t *testing.T) {
 	t.Parallel()
 	argv := t.TempDir()
 	p := fakeProvider(t, map[string]string{"FAKE_RECORD_ARGV": argv, "FAKE_STDOUT": "the answer"}, nil)
-	p.hooks = &captureHooks{reserve: func(*os.File, int64, int64) error { return syscall.ENOSPC }}
+	p.hooks = &runHooks{Hooks: childrun.Hooks{Reserve: func(*os.File, int64, int64) error { return syscall.ENOSPC }}}
 	_, err := ask(t, p, llm.Request{})
 	if got := llm.KindOf(err); got != llm.KindFatal {
 		t.Fatalf("kind = %v, want fatal (err %v)", got, err)
 	}
-	for _, want := range []string{"providers.llm.sub.state_dir", strconv.Itoa(maxOutput), "room"} {
+	for _, want := range []string{"providers.llm.sub.state_dir", strconv.Itoa(childrun.MaxOutput), "room"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("err = %v, want it to name %q", err, want)
 		}
@@ -788,11 +786,11 @@ func TestARoomRefusedMidRunEndsIt(t *testing.T) {
 		"FAKE_TERM_MARKER": filepath.Join(dir, "terminated"),
 	}), nil)
 	p.timeout = 15 * time.Second
-	p.hooks = gate.hooks(&captureHooks{reserve: func(f *os.File, off, n int64) error {
-		if info, err := f.Stat(); err == nil && off > 0 && info.Size() > maxOutput {
+	p.hooks = gate.hooks(childrun.Hooks{Reserve: func(f *os.File, off, _ int64) error {
+		if info, err := f.Stat(); err == nil && off > 0 && info.Size() > childrun.MaxOutput {
 			return syscall.ENOSPC
 		}
-		return reserveRoom(f, off, n)
+		return nil
 	}})
 	_, err := ask(t, p, llm.Request{})
 	t.Cleanup(func() { reapTree(awaitPidFile(t, helperPid)) })
@@ -830,14 +828,16 @@ func TestAnEscapedWriterCannotGrowItsCaptureAfterTheEnd(t *testing.T) {
 	}, nil)
 	p.termGrace = witnessGrace
 	ticks, asked, observed := make(chan time.Time), make(chan struct{}, 1), make(chan int64)
-	p.janitor.tick = func(time.Duration) (<-chan time.Time, func()) {
-		select {
-		case asked <- struct{}{}:
-		default:
-		}
-		return ticks, func() {}
+	p.janitor.Hooks = &childrun.Hooks{
+		Ticker: func(time.Duration) (<-chan time.Time, func()) {
+			select {
+			case asked <- struct{}{}:
+			default:
+			}
+			return ticks, func() {}
+		},
+		Emptied: func(_ string, allocated int64) { observed <- allocated },
 	}
-	p.janitor.observe = func(_ string, allocated int64) { observed <- allocated }
 	holderOf(t, pidFile)
 
 	if _, err := ask(t, p, llm.Request{}); llm.KindOf(err) != llm.KindServer {

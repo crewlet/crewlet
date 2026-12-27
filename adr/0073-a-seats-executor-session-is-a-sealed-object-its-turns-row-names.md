@@ -1850,8 +1850,9 @@ bound starts a session of its own on the fresh brief, its verdict
 release, so a run known to have ended before its turn began
 (`sandbox.Result.NotStarted`), for no cause anything names, counts against the
 session it continued, on its turn's end (`executorkeep.Ending.Unstarted`), where
-every node reads it. The second in a row sets the session aside and has the round
-relaunched once in a fresh one, under the guard above, and never a round that
+every node reads it. The second in a row, or one its harness refused for what a
+person can undo (`sandbox.Result.ResumeWithheld`), sets the session aside and has the
+round relaunched once in a fresh one, under the guard above, and never a round that
 called a tool. The session is retired, as `resume_unstarted`, only by a fresh run
 on the same entry whose model answered; one that ends as the two did starts the
 count again, and any other decides nothing.

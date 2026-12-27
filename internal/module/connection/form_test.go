@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -166,6 +167,24 @@ func TestTheFormShowsWhatIsAnswered(t *testing.T) {
 	}
 }
 
+// NOBODY IS AN ANSWER where the module has a word for it: the form asks with the other
+// connect fields, offers it above the agents, and has it chosen at first.
+func TestTheFormOffersNobody(t *testing.T) {
+	t.Parallel()
+	const triage = "triage: {kind: agent, label: Who gets a ticket nobody owns, "
+	definition := strings.Replace(moduletest.Desk, triage+"optional: true}", triage+`none: "None: leave it"}`, 1)
+	r := asked(t, connected(t, definition, "roles:\n  - {name: Ada}\n"), nil)["triage"]
+	if want := []setup.Choice{{Value: module.NoAgent, Label: "None: leave it"}}; !reflect.DeepEqual(r.Choices, want) ||
+		r.Default != module.NoAgent || !r.Connect || r.Required {
+		t.Errorf("it is asked as %+v, want the choices %+v", r, want)
+	}
+	for value, right := range map[string]bool{module.NoAgent: true, "ada": true, "bea": false} {
+		if says := r.ValueProblem(value); (says == "") != right {
+			t.Errorf("%q says %q", value, says)
+		}
+	}
+}
+
 // WHAT IS TYPED IS HELD TO THE MODULE'S OWN RULE before it is saved, in the
 // module's words. A name to read it from is judged when it is read.
 func TestTheFormJudgesWhatIsTyped(t *testing.T) {
@@ -268,7 +287,7 @@ func TestTheFormHasOneTest(t *testing.T) {
 				got[field] = r.CheckWith
 			}
 			// A field with no Test on the form is refused one.
-			_, err := c.Probe("", variables{}.read)(t.Context(), setup.Check{Field: field, Value: func(string) string { return "" }})
+			_, err := c.Probe("", variables{}.read, nil)(t.Context(), setup.Check{Field: field, Value: func(string) string { return "" }})
 			if errors.Is(err, setup.ErrNotCheckable) == r.Checkable {
 				t.Errorf("%s: asked to test %s (%v on the form), it answers %v", name, field, r.Checkable, err)
 			}

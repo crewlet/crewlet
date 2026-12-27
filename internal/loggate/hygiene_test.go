@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"log/slog"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -42,6 +43,9 @@ var contentFields = []string{
 	"Reply", "Secret", "SigningSecret", "Snippet", "Stderr", "Stdout", "Summary", "Text",
 	"Token", "Transcript", "WebhookSecret",
 }
+
+// recordKeys are what a record writes itself, once.
+var recordKeys = []string{slog.TimeKey, slog.LevelKey, slog.MessageKey}
 
 // exempt are the findings a reviewer has read and kept, each with why. An
 // entry that matches nothing fails, so a fixed line leaves the list.
@@ -105,6 +109,26 @@ func TestARequestsLinesNameItsClientAndIDOneWay(t *testing.T) {
 		}
 	}
 	checkTree(t, "fixed name", "client address", "request context")
+}
+
+// TestNoAttributeTakesARecordsOwnKey: a record writes its time, its level and its
+// event once, and a reader of the JSON takes a second key of the same name for the
+// first: how full a node was became the level of the line that said so.
+//
+// Mutation: log `"level", m.Level` anywhere in the tree, and this fails.
+func TestNoAttributeTakesARecordsOwnKey(t *testing.T) {
+	t.Parallel()
+	for src, want := range map[string][]string{
+		`package p; func f() { log.Info("x", "seat", s, "level", m.Level) }`:     {"record key"},
+		`package p; func f() { log.DebugContext(ctx, "x", "msg", line) }`:        {"record key"},
+		`package p; func f() { log.Warn("x", slog.Time("time", at)) }`:           {"record key"},
+		`package p; func f() { log.Info("x", "to_level", m.Level, "times", n) }`: nil,
+	} {
+		if got := kinds(findingsIn(t, src)); !slices.Equal(got, want) {
+			t.Errorf("control: %s\n\tfound %v, want %v", src, got, want)
+		}
+	}
+	checkTree(t, "record key")
 }
 
 // finding is one line a gate refuses.
@@ -216,6 +240,9 @@ func check(fset *token.FileSet, f *ast.File) []finding {
 			case key == "remote" || key == "request_id":
 				report(value, "fixed name", key, fmt.Sprintf("%q is written by logging.Remote or "+
 					"the request's context alone", key))
+			case slices.Contains(recordKeys, key):
+				report(value, "record key", key, fmt.Sprintf("%q is written by the record itself: "+
+					"give the attribute a name of its own", key))
 			case clientAddress(value):
 				report(value, "client address", key, fmt.Sprintf("a client's address is logged "+
 					"as logging.Remote, not as %q", key))

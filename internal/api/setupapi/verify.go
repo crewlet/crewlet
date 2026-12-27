@@ -134,7 +134,7 @@ func (s *Service) verify(w http.ResponseWriter, r *http.Request) {
 
 	probe := s.probes[kind]
 	if state.Module != nil {
-		probe = state.Module.of.Probe(req.Seat, s.resolve)
+		probe = state.Module.of.Probe(req.Seat, s.resolve, s.asks)
 	}
 	if probe == nil {
 		// [New] refuses a probe set missing a kind, so this is unreachable

@@ -329,11 +329,26 @@ func (r *Runner) Module(kind integration.Kind) string {
 	if r == nil {
 		return ""
 	}
-	pass, _ := r.pass(kind)
-	if of, ok := pass.(interface{ Module() string }); ok {
-		return of.Module()
+	if pass, served := r.pass(kind); served {
+		if of, ok := pass.(interface{ Module() string }); ok {
+			return of.Module()
+		}
 	}
 	return ""
+}
+
+// Ingress is who keeps the address kind's events arrive at current. A module says
+// that of itself, and nothing where it can't be read now.
+func (r *Runner) Ingress(kind integration.Kind) integration.Ingress {
+	if r == nil {
+		return kind.Ingress()
+	}
+	if pass, served := r.pass(kind); served {
+		if of, ok := pass.(interface{ Ingress() integration.Ingress }); ok {
+			return of.Ingress()
+		}
+	}
+	return kind.Ingress()
 }
 
 // Serves reports whether this build can provision a third-party app from the

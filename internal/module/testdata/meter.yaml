@@ -1,0 +1,99 @@
+# A made-up service that counts what a company uses, with a program. It holds all
+# a definition says of one.
+format: 1
+name: meter
+version: 0.2.0
+title: Acme Meter
+summary: What the company uses, read by each agent with a token of its own.
+category: cloud
+hosts:
+  - api.meter.example.com
+  - "{company.region.host}.meter.example.com"
+  - "{company.own}"
+
+program:
+  protocol: 1
+  reads:
+    - {post: https://api.meter.example.com/graphql, when: {json.operationName: [Usage, Members]}}
+    - {post: "https://{company.region.host}.meter.example.com/v1/*/search"}
+    - {put: https://api.meter.example.com/v1/preview, when: {query.dry_run: "true", form.mode: plan}}
+    - {delete: https://api.meter.example.com/v1/projects/0, body: "{}"}
+
+company:
+  settings:
+    region:
+      kind: choice
+      label: Region
+      default: eu
+      options:
+        - {value: eu, label: Europe, with: {host: eu}}
+        - {value: us, label: United States, with: {host: us}}
+    own: {kind: url, label: Address of your own server, optional: true}
+    admin_key: {kind: secret, label: Admin key}
+  keeps:
+    org: {label: Organization, by: program}
+    session: {secret: true, by: program}
+    hook_secret: {secret: true, make: token}
+  check: {by: program}
+
+agent:
+  settings:
+    token: {kind: secret, label: Token}
+
+auth:
+  company:
+    headers: {X-Admin: "{company.admin_key}"}
+  session:
+    headers: {X-Session: "{company.session}"}
+  agent:
+    headers: {Authorization: "Bearer {agent.token}"}
+
+webhook:
+  register: {by: program}
+  proof: {kind: token, header: X-Meter-Token, secret: "{company.hook_secret}"}
+  id: id
+  events:
+    - when: {type: limit.reached}
+      did: A month's limit was reached
+      do: Say who used the most.
+      for: {mention: tags, as: "agent:{handle}", because: The limit is tagged with you}
+      by: nobody
+      about: month
+
+tools:
+  usage:
+    about: What the company used in a month.
+    args: {month: {about: "The month, such as 2026-11"}}
+    by: program
+    writes: false
+  limit:
+    about: Set a month's limit.
+    args: {most: {about: The most it may use, kind: number}}
+    by: program
+    writes: true
+
+checks:
+  project:
+    about: How much of its limit a project has used.
+    needs: Read projects
+    args:
+      project: {from: {atlas: service}}
+    by: program
+    fields: [state, used]
+    said: The project {args.project} is {state}, with {used} used.
+    holds: {by: program}
+
+atlas:
+  parts:
+    projects:
+      by: program
+      label: Projects
+      needs: Read projects
+      holds: [{kind: service}, {kind: domain}]
+    alerts:
+      by: program
+      label: Alerts
+      needs: Read alerts
+      optional: true
+      holds: [{kind: monitor}, {relation: monitored_by, from: service, to: monitor}]
+  owns: domain

@@ -97,7 +97,7 @@ func TestLevelsThatCannotBeToldAreRefused(t *testing.T) {
 	}{
 		"nothing reads them":       {[]string{readsLevel, ""}, "nothing says which one an account holds"},
 		"a reading of none":        {[]string{levels, ""}, "the agent has none: write them under access"},
-		"no level at all":          {[]string{levels, "  access: {}\n"}, `needs "levels"`},
+		"no level at all":          {[]string{levels, "  access: {}\n"}, "says nothing an agent may do there"},
 		"two of one value":         {[]string{"value: operate", "value: read"}, `is "read", which a level before it is`},
 		"two the vendor names one": {[]string{"is: OWNER", "is: guest"}, `what the vendor calls "guest", as a level before it is`},
 		"one named as another":     {[]string{"is: OWNER", "is: operate"}, `what the vendor calls "operate", as a level before it is`},
@@ -110,5 +110,166 @@ func TestLevelsThatCannotBeToldAreRefused(t *testing.T) {
 		if !errors.As(err, &invalid) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: refused with %v, want %q", name, err, c.want)
 		}
+	}
+}
+
+// WHAT ONLY THE PROGRAM CAN READ BACK OR CHANGE needs the program to do so, and what it
+// does is not written down twice.
+func TestWhatAProgramDoesForAgentsHoldsTogether(t *testing.T) {
+	t.Parallel()
+	const (
+		makes = "    by: program\n    levels:\n"
+		reach = ", empty: every project"
+		looks = "  check: {by: program}\n  access:\n"
+	)
+	if _, err := module.Parse([]byte(moduletest.Robots)); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		was, is string
+		want    string
+	}{
+		"a look beside the program's own":  {"  access:\n", looks, "leave check out"},
+		"whose account a person's is":      {"  access:\n" + makes, "  check: {by: program, account: {id: id, shared: true}}\n  access:\n    levels:\n", "account.id is the program's to say"},
+		"a scope nothing reads":            {makes, "    levels:\n", "has what only the program can read back"},
+		"changes to a person's account":    {"  access:\n" + makes, looks + "    levels:\n", "an account that a person makes and changes"},
+		"the vendor's word for a level":    {"label: View,", "label: View, is: viewer,", "answers with the level's own value"},
+		"a sentence for no change of its":  {"    rotates: true\n    changes:\n", "    changes:\n      rotate: [Renew it]\n", `the change "rotate", which an agent of this module never has`},
+		"a change there is not":            {"      remove:", "      enlarge:", "enlarge"},
+		"a scope that says nothing of all": {reach, "", `needs "empty", what an agent that names none reaches`},
+		"a scope that says both":           {reach, reach + ", required: true", "every agent has to name one"},
+		"what an agent leaves behind":      {"\nagent:\n", "\nagent:\n  leaves: It stays there.\n", "say it as a note of access.changes"},
+		"a refusal in more than a line":    {"refusal: 403 and", "refusal: |\n        403\n        and", "must be one line"},
+		"a permission's name at length":    {"permission: a ", "permission: a " + strings.Repeat("very ", 40), "160"},
+	} {
+		if strings.Count(moduletest.Robots, c.was) != 1 {
+			t.Fatalf("%s: the definition has %q %d times", name, c.was, strings.Count(moduletest.Robots, c.was))
+		}
+		_, err := module.Parse([]byte(strings.Replace(moduletest.Robots, c.was, c.is, 1)))
+		var invalid *module.Invalid
+		if !errors.As(err, &invalid) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: refused with %v, want %q", name, err, c.want)
+		}
+	}
+}
+
+// SEVERAL AGENTS MAY SHARE AN ACCOUNT, whoever looks at it, unless an event has to name one
+// of them by it.
+func TestWhenAgentsMayShareAnAccount(t *testing.T) {
+	t.Parallel()
+	const own = "    account: {id: id}\n"
+	byProgram := strings.NewReplacer("hosts:", "program: {protocol: 1}\nhosts:",
+		"    get: \"{company.url}/api/me\"\n"+own, "    by: program\n    account: {shared: true}\n").Replace(moduletest.Desk)
+	for name, definition := range map[string]string{
+		"the file looks":    strings.Replace(moduletest.Desk, own, "    account: {id: id, shared: true}\n", 1),
+		"the program looks": byProgram,
+	} {
+		d, err := module.Parse([]byte(definition))
+		if err != nil || !d.SharedAccounts() {
+			t.Errorf("%s: it is read as shared: %t, %v", name, err == nil && d.SharedAccounts(), err)
+		}
+		if _, err := module.Parse([]byte(strings.Replace(definition, "      by: nobody\n", "      by: author.id\n", 1))); err == nil ||
+			!strings.Contains(err.Error(), "several agents may share one") {
+			t.Errorf("%s, and an event names one: %v", name, err)
+		}
+	}
+	if d, err := module.Parse([]byte(moduletest.Desk)); err != nil || d.SharedAccounts() {
+		t.Errorf("unsaid, an account is shared: %v", err)
+	}
+	if _, err := module.Parse([]byte(strings.Replace(moduletest.Desk, own, "    account: {shared: true}\n", 1))); err == nil ||
+		!strings.Contains(err.Error(), `needs "id"`) {
+		t.Errorf("an account without an id, where the file looks: %v", err)
+	}
+}
+
+// WHAT A PERSON TICKS AT THE VENDOR IS ONE STORY: each level says what it adds to the one
+// before it, and nothing of it is what no agent may have.
+func TestThePermissionsOfEachLevelAgree(t *testing.T) {
+	t.Parallel()
+	const never = "\n    never: [billing:write]\n    changes: {level: [\"Make a token with the scopes of {level}, and paste it here\"]}\n"
+	whole := []string{"is: [viewer, guest]}", "is: [viewer, guest], permissions: [droplet:read]}", "label: Operate}",
+		"label: Operate, permissions: [droplet:write]}", "is: OWNER}\n", "is: OWNER, permissions: [user:write]}" + never}
+	d, err := module.Parse([]byte(levelled(t, whole...)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if operate, _ := d.Agent.Access.Level("operate"); !slices.Equal(operate.Permissions, []string{"droplet:read", "droplet:write"}) ||
+		!slices.Equal(d.Agent.Access.Never, []string{"billing:write"}) || len(d.Agent.Access.Changes["level"]) != 1 {
+		t.Errorf("it is read as %+v", d.Agent.Access)
+	}
+	for level, want := range map[string][2]string{
+		"":        {"droplet: read", "billing: write; droplet: write; user: write"},
+		"operate": {"droplet: read, write", "billing: write; user: write"},
+		"admin":   {"droplet: read, write; user: write", "billing: write"},
+	} {
+		tick, _ := d.LevelWords("permissions", level)
+		never, _ := d.LevelWords("never", level)
+		if tick != want[0] || never != want[1] {
+			t.Errorf("for %q a person ticks %q and never %q", level, tick, never)
+		}
+	}
+	good := levelled(t, whole...)
+	for name, c := range map[string]struct{ was, is, want string }{
+		"one level says nothing":    {", permissions: [droplet:write]}", "}", `not "operate": write under permissions what it adds`},
+		"one of a lower level":      {"[user:write]", "[droplet:read, user:write]", `gives "droplet:read" at "admin", and at a level before it already`},
+		"one that no agent may":     {"[billing:write]", "[user:write]", `gives "user:write" at a level, and has it under never`},
+		"a step without the list":   {"\nagent:\n", "\nagent:\n  steps: [\"Tick {agent.grants}\"]\n", "names {agent.grants}, which nothing here fills"},
+		"one twice":                 {"[billing:write]", "[billing:write, billing:write]", `is "billing:write", which is here already`},
+		"a person makes no account": {"changes: {level: [", "changes: {create: [", "of an account that a person makes and changes"},
+		"two steps for a person":    {"paste it here\"]", "paste it here\", \"Close the page\"]", "of an account that a person makes and changes"},
+	} {
+		if strings.Count(good, c.was) != 1 {
+			t.Fatalf("%s: the desk has %q %d times", name, c.was, strings.Count(good, c.was))
+		}
+		if _, err := module.Parse([]byte(strings.Replace(good, c.was, c.is, 1))); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: refused with %v, want %q", name, err, c.want)
+		}
+	}
+	if _, err := module.Parse([]byte(levelled(t, "is: OWNER}\n", "is: OWNER}"+never))); err == nil ||
+		!strings.Contains(err.Error(), "no level says under permissions what it gives") {
+		t.Errorf("never beside no permissions: %v", err)
+	}
+	robots := strings.Replace(moduletest.Robots, "label: View,", "label: View, permissions: [a],", 1)
+	if _, err := module.Parse([]byte(robots)); err == nil || !strings.Contains(err.Error(), "lists permissions for a person to tick") {
+		t.Errorf("of an account the program makes: %v", err)
+	}
+}
+
+// ONLY WHAT A PERSON PASTED FOR THE AGENT IS ENDED, by a request that says which.
+func TestWhatIsEndedIsTheAgentsOwn(t *testing.T) {
+	t.Parallel()
+	const (
+		revoke = "  revoke: {post: \"{company.url}/api/tokens/end\", as: ending}\n"
+		pasted = "    token: {kind: secret, label: Personal token}\n"
+		issued = "issued: {post: \"{company.url}/api/keys\", as: agent, lasts: 15m"
+	)
+	good := strings.Replace(moduletest.Desk, "\nauth:\n", "\n"+revoke+"auth:\n  ending: {form: {token: \"{agent.token}\"}}\n", 1)
+	if d, err := module.Parse([]byte(good)); err != nil || !d.Revokes() {
+		t.Fatalf("it is read as one that ends nothing: %v", err)
+	}
+	for name, c := range map[string]struct{ was, is, want string }{
+		"one that only reads":      {"tokens/end\", as", "tokens/end\", writes: false, as", "agent.revoke only reads, and ends nothing"},
+		"signed by the company":    {"as: ending}", "as: company}", "signs with no secret of the agent's"},
+		"signed by nobody":         {"as: ending}", "as: nobody}", "signs with no secret of the agent's"},
+		"a setting of that name":   {pasted, pasted + "    retired: {kind: secret, label: Old}\n", "choose another name"},
+		"what the engine made":     {pasted, pasted + "  keeps:\n    hook: {secret: true, make: token}\n", "only what a person pasted is ended"},
+		"what the vendor issued":   {pasted, pasted + "  keeps:\n    hook: {secret: true, " + issued + ", value: key}}\n", "only what a person pasted is ended"},
+		"a part of what it issued": {pasted, pasted + "  keeps:\n    hook: {secret: true, " + issued + ", parts: {key: key}}}\n", "only what a person pasted is ended"},
+	} {
+		file := strings.Replace(good, c.was, c.is, 1)
+		if strings.Contains(c.is, "hook:") {
+			hook := "{agent.hook}"
+			if strings.Contains(c.is, "parts:") {
+				hook = "{agent.hook.key}"
+			}
+			file = strings.Replace(file, `ending: {form: {token: "{agent.token}"}}`, `ending: {form: {token: "{agent.token}", hook: "`+hook+`"}}`, 1)
+		}
+		if _, err := module.Parse([]byte(file)); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: refused with %v, want %q", name, err, c.want)
+		}
+	}
+	robots := strings.Replace(moduletest.Robots, "\nagent:\n", "\nagent:\n  revoke: {post: https://api.robots.example.com/end, as: nobody}\n", 1)
+	if _, err := module.Parse([]byte(robots)); err == nil || !strings.Contains(err.Error(), "is for what a person pasted") {
+		t.Errorf("where the program makes the account: %v", err)
 	}
 }

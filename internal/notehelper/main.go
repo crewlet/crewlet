@@ -311,10 +311,10 @@
 // release archives carry the builds beside the binary, the image under
 // /usr/local/share/crewlet, and the engine reads the one for a box's arch at
 // each launch (./helperbuild has the recipe, internal/sandbox/executor where
-// it looks). It links four modules beside the standard library, as #1818
-// forbids hand-rolling what they read: golang.org/x/net/websocket,
-// github.com/klauspost/compress/zstd, gopkg.in/yaml.v3 and
-// github.com/BurntSushi/toml.
+// it looks). Beyond the standard library it links what #1818 forbids
+// hand-rolling: golang.org/x/net/websocket, github.com/klauspost/compress/zstd,
+// gopkg.in/yaml.v3 and github.com/BurntSushi/toml, and boxrun.go's harness
+// run.
 package main
 
 import (

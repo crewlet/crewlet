@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -156,6 +157,16 @@ type FixedLevels interface {
 	FixedLevels(lane Lane) []Level
 }
 
+// ModuleLevels are the levels the file of an installed module gives its agents, least
+// access first, and none where they are on or off and no more.
+func ModuleLevels(d *module.Definition) []Level {
+	var out []Level
+	for _, l := range d.Levels() {
+		out = append(out, Level{ID: l.Value, Name: l.Label, Note: l.Note, Administers: l.Administers, Grants: l.Permissions})
+	}
+	return out
+}
+
 // KnownLevels is lane's levels as c's vendor of kind fixes them, least access
 // first, and false for a vendor that lists every level live, or for none.
 func KnownLevels(c *config.Company, kind integration.Kind, lane Lane) ([]Level, bool) {
@@ -167,7 +178,11 @@ func KnownLevels(c *config.Company, kind integration.Kind, lane Lane) ([]Level, 
 	if !ok {
 		return nil, false
 	}
-	return fixed.FixedLevels(lane), true
+	levels := fixed.FixedLevels(lane)
+	if spec, _ := v.Catalog().Lane(lane); len(levels) == 0 && spec.LiveLevels {
+		return nil, false
+	}
+	return levels, true
 }
 
 // Registered is every registered vendor, in [Kinds] order.

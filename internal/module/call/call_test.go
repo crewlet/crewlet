@@ -200,19 +200,25 @@ type bench struct {
 
 func newBench(t *testing.T) *bench {
 	t.Helper()
-	d, err := module.Parse([]byte(desk))
+	return benchOf(t, desk, map[string]any{
+		"company.url": "https://desk.internal:8443/base/", "company.key": "key-of-the-company", "company.signer": "a-signing-secret",
+		"agent.refresh": "refresh-of-an-agent",
+	})
+}
+
+// benchOf is a bench of another definition's, with what is stored for it.
+func benchOf(t *testing.T, definition string, values map[string]any) *bench {
+	t.Helper()
+	d, err := module.Parse([]byte(definition))
 	if err != nil {
 		t.Fatal(err)
 	}
 	b := &bench{
 		vendor: &vendor{},
 		clock:  &clock{now: time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)},
-		stored: &stored{values: map[string]any{
-			"company.url": "https://desk.internal:8443/base/", "company.key": "key-of-the-company", "company.signer": "a-signing-secret",
-			"agent.refresh": "refresh-of-an-agent",
-		}},
+		stored: &stored{values: values},
 	}
-	b.Caller, err = New(Options{Definition: d, Connection: "desk", Stored: b.stored.get, HTTP: httpxtest.InProcess(t, b.vendor)})
+	b.Caller, err = New(Options{Definition: d, Connection: d.Name, Stored: b.stored.get, HTTP: httpxtest.InProcess(t, b.vendor)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -476,7 +482,7 @@ func TestAnAnswerMeansWhatItsVendorMeans(t *testing.T) {
 		t.Errorf("an answer without an end said %v", err)
 	}
 	for text, want := range map[string]any{"": nil, "plain": nil, `{"a": 1} {"b": 2}`: nil, "[1]": []any{json.Number("1")}} {
-		if got := decode(text); fmt.Sprint(got) != fmt.Sprint(want) {
+		if got := module.Decode(text); fmt.Sprint(got) != fmt.Sprint(want) {
 			t.Errorf("%q was read as %v, want %v", text, got, want)
 		}
 	}
@@ -641,5 +647,65 @@ func TestACallerThatLeavesEndsTheTries(t *testing.T) {
 		if n := len(b.vendor.requests()); n != 2 {
 			t.Errorf("after a %d to a caller that left, the vendor had %d requests, want the fetch and the read", status, n)
 		}
+	}
+}
+
+// WHAT IS DRAWN IS WHAT IS SENT, but for what signs it: an administrator reads the one
+// and allows the other. No secret stands in it, and to draw it sends nothing, not even
+// for the credential.
+func TestWhatIsDrawnIsWhatIsSent(t *testing.T) {
+	args := map[string]any{"id": "7/8", "q": "late <", "text": "hi", "table": "a;b", "tags": []any{"x y", "z"}, "limit": 3.0, "page": 2.0}
+	for name, c := range map[string]struct {
+		as     string
+		own    bool
+		signed bool // in its address or its body, where it can't be told from the rest
+	}{
+		"read": {"agent", true, false}, "write": {"agent", true, false}, "search": {"company", false, false},
+		"form": {"company", false, false}, "own": {"company", false, false}, "upload": {"company", false, false},
+		"token": {"signed", true, false}, "open": {"nobody", false, false},
+		"list": {"asked", false, true}, "tell": {"told", false, true}, "ping": {"told", false, true},
+	} {
+		b := newBench(t)
+		drawn, err := b.Draw(t.Context(), b.request(name), For{Agent: "ada", Args: args})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := b.vendor.requests(); len(got) != 0 {
+			t.Errorf("to draw %s sent %+v", name, got)
+		}
+		if drawn.As != c.as || drawn.Own != c.own {
+			t.Errorf("%s is drawn as %q, in the agent's own name %v, want %q, %v", name, drawn.As, drawn.Own, c.as, c.own)
+		}
+		for _, secret := range []string{"key-of-the-company", "a-signing-secret", "refresh-of-an-agent"} {
+			if strings.Contains(fmt.Sprintf("%+v", *drawn), secret) {
+				t.Errorf("%s is drawn with a secret: %+v", name, *drawn)
+			}
+		}
+		if _, err := b.tool(t, name, "ada", args); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		all := b.vendor.requests()
+		sent := all[len(all)-1]
+		if drawn.Method != sent.method || !c.signed && (drawn.Address != sent.url || drawn.Body != sent.body) {
+			t.Errorf("%s is drawn as\n%s %s\n%s\nand sent as\n%s %s\n%s", name, drawn.Method, drawn.Address, drawn.Body, sent.method, sent.url, sent.body)
+		}
+		for header, v := range drawn.Header {
+			if sent.header.Get(header) != v {
+				t.Errorf("%s is drawn with %s %q, and sent with %q", name, header, v, sent.header.Get(header))
+			}
+		}
+	}
+
+	b := newBench(t)
+	drawn, err := b.Draw(t.Context(), b.request("upload"), For{Agent: "ada", Args: args})
+	if err != nil || len(drawn.Header) != 2 || drawn.Header["X-Note"] != "a;b" {
+		t.Errorf("the headers of its own are drawn as %v, %v", drawn, err)
+	}
+	if drawn, err = b.Draw(t.Context(), b.request("list"), For{Agent: "ada", Args: args}); err != nil ||
+		drawn.Address != "https://api.desk.example/v1/tickets?all=1&page=2&tag=x+y&tag=z" {
+		t.Errorf("a query whose key is left out is drawn as %+v, %v", drawn, err)
+	}
+	if _, err := b.Draw(t.Context(), b.request("read"), For{Agent: "ada"}); err == nil {
+		t.Error("a request without what it needs was drawn")
 	}
 }

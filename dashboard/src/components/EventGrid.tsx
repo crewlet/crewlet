@@ -32,11 +32,12 @@
  */
 
 import { memo, useMemo, type ReactNode } from "react";
-import { EmptyValue, TableTextCell, type DataGridBand, type DataGridColumn } from "@crewlethq/ui";
+import { EmptyValue, TableTextCell, type DataGridColumn } from "@crewlethq/ui";
 import { TriangleAlertGlyph } from "@crewlethq/icons/glyphs";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
+import { dayBands } from "~/app/frame/dayBands.ts";
 import { href } from "~/app/router.tsx";
-import { fmtDate, fmtDateTime, fmtTime, humanize, relTime } from "~/lib/format.ts";
+import { fmtDateTime, fmtTime, humanize, relTime } from "~/lib/format.ts";
 import { useClock } from "~/lib/clock.ts";
 import type { FeedRow } from "~/protocol/index.ts";
 import { calledAuthor } from "~/lib/attribution.ts";
@@ -44,27 +45,6 @@ import { withoutActor } from "~/lib/words.ts";
 import { delegatedRuleOf } from "~/lib/delegation.ts";
 import { DelegatedMark } from "./Delegation.tsx";
 import { EngineLine } from "./InlineToken.tsx";
-
-/**
- * Which day a row belongs to, AS ITS BAND DRAWS IT: the key is the label, in
- * the zone the reader chose (`lib/prefs.ts`), so two rows share a band exactly
- * when they would draw the same heading.
- */
-export function eventDay(ts: string): string {
-  return fmtDate(ts);
-}
-
-/** The rows in their given order, cut into one band per day. */
-export function eventDayBands(rows: readonly FeedRow[]): DataGridBand<FeedRow>[] {
-  const bands: DataGridBand<FeedRow>[] = [];
-  for (const row of rows) {
-    const day = eventDay(row.timestamp);
-    const last = bands[bands.length - 1];
-    if (last && last.key === day) last.rows.push(row);
-    else bands.push({ key: day, label: day, rows: [row] });
-  }
-  return bands;
-}
 
 /** Who the row is about: the engine where the event names nobody. */
 export function eventActor(event: FeedRow): string {
@@ -206,7 +186,7 @@ export const EventGrid = memo(function EventGrid({
   footer?: ReactNode;
   label: string;
 }) {
-  const bands = useMemo(() => eventDayBands(events), [events]);
+  const bands = useMemo(() => dayBands(events, (e) => e.timestamp), [events]);
   return (
     <DataGrid<FeedRow>
       name={name}

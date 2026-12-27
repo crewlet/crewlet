@@ -206,6 +206,10 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 		c.fact(t, "keys", func(f *fact) { f.takesKeys(t, c.box(t)) })
 	}
 
+	if c.rig.ownKeyIn != "" {
+		c.fact(t, "refused", func(f *fact) { f.startsAnew(t) })
+	}
+
 	var told ran
 	c.fact(t, "note", func(f *fact) {
 		if !c.runner.ReadsNotes() {

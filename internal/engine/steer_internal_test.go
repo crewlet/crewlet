@@ -63,14 +63,14 @@ func sealedNote(t *testing.T, wire *steerWire, req steer.Request) (steer.Request
 	return req, sealed
 }
 
-// ask scatters one note the way steer_turn does, signed on wire, and returns
+// scatter asks with one note the way steer_turn does, signed on wire, and returns
 // every reply it believes.
 //
 // ONLY IN A BUBBLE: a node the turn is not on answers nothing, which no broker tells
 // the asker, so the ask waits its deadline out. The bubble's clock gets there only once
 // every node serving the subject has answered or refused, so what comes back is the
 // whole fleet's answer.
-func ask(t *testing.T, q *memory.Queue, wire *steerWire, turnID string) []steer.Reply {
+func scatter(t *testing.T, q *memory.Queue, wire *steerWire, turnID string) []steer.Reply {
 	t.Helper()
 	req, sealed := sealedNote(t, wire, founderNote(turnID))
 	ctx, cancel := context.WithDeadline(t.Context(), req.Deadline)
@@ -131,7 +131,7 @@ func TestOnlyTheSeatHolderAnswersASteer(t *testing.T) {
 		box := steer.New()
 		running.register("run-1", steerSeat{agent: sweAgent, handle: "swe"}, box, nil)
 
-		got := ask(t, other, idle.wire, "run-1")
+		got := scatter(t, other, idle.wire, "run-1")
 		if len(got) != 1 {
 			t.Fatalf("%d nodes answered for one running turn: %+v", len(got), got)
 		}
@@ -145,7 +145,7 @@ func TestOnlyTheSeatHolderAnswersASteer(t *testing.T) {
 		}
 		// NOBODY ANSWERS for a turn no node runs or remembers — which the tool
 		// reports as unknown, never as not running.
-		if got := ask(t, other, idle.wire, "run-unknown"); len(got) != 0 {
+		if got := scatter(t, other, idle.wire, "run-unknown"); len(got) != 0 {
 			t.Errorf("a turn nobody runs was answered: %+v", got)
 		}
 	})
@@ -395,7 +395,7 @@ func TestANoteUnderAnUnheldKeyIsAnsweredUnverified(t *testing.T) {
 		box := steer.New()
 		running.register("run-1", steerSeat{agent: sweAgent, handle: "swe"}, box, nil)
 
-		got := ask(t, clients[2], asking.wire, "run-1")
+		got := scatter(t, clients[2], asking.wire, "run-1")
 		if len(got) != 1 || got[0].Unverified == nil || got[0].Status != "" || got[0].Agent != "" {
 			t.Fatalf("a note under an unheld key was answered %+v, want the running node "+
 				"alone saying it could not verify it", got)

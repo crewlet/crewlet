@@ -96,7 +96,7 @@ func TestYourAccessNamesRequestAccessOnlyToASeatOfferedIt(t *testing.T) {
 		"a seat offered it": {[]string{toolname.CommentOnWorkItem, toolname.RequestAccess}, true, []string{
 			"the grant an administrator sets for you, whatever a vendor's own settings say: ask one for more with " +
 				"`request_access`. This is current",
-			refused + "ask for that one permission with request_access: `permission` is a permission group, " +
+			refused + "ask for that one permission with request_access: `integration` is `cloudflare`, `permission` is a permission group, " +
 				"such as `Origin Write`, and `scope` zone names, else every zone the company's agents reach.",
 		}},
 		"a seat offered no request_access": {[]string{toolname.SubmitWork}, false, []string{
@@ -126,12 +126,12 @@ func TestYourAccessNamesRequestAccessOnlyToASeatOfferedIt(t *testing.T) {
 // and the others go unnamed.
 func TestYourAccessSpeaksEachGrantLanesOwnWords(t *testing.T) {
 	t.Parallel()
-	lanes := seataccess.GrantLanes()
+	lanes := seataccess.GrantLanes(nil)
 	if len(lanes) < 4 {
 		t.Fatalf("grant lanes %v, want Cloudflare, Scaleway, AWS and Google Cloud", lanes)
 	}
 	for _, lane := range lanes {
-		terms := seataccess.GrantTermsOf(lane)
+		terms := seataccess.GrantTermsOf(nil, lane)
 		text := capability.YourAccess(capability.Snapshot{Integrations: []capability.Integration{
 			{Kind: string(lane.Kind()), Lane: string(lane), On: true}}}, []string{toolname.RequestAccess})
 		for _, want := range []string{terms.Refusal, terms.Permission, terms.Scope} {

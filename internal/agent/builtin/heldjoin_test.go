@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -32,8 +33,8 @@ func newJoinFixture(t *testing.T) *joinFixture {
 	t.Helper()
 	cfg, o, chart := sshFixture(t)
 	f := &joinFixture{t: t, desk: &askDesk{outcome: sandbox.AskRecorded, seat: "sre"},
-		pulls: &fakePulls{facts: map[int]builtin.PullFacts{42: readyPull()}}, reg: tools.NewRegistry()}
-	if _, err := builtin.Register(f.reg, builtin.Deps{Pulls: f.pulls, SSH: builtin.SSHDeps{Clock: fleettime.New(nil, nil),
+		pulls: &fakePulls{facts: map[int]codehost.Facts{42: readyPull()}}, reg: tools.NewRegistry()}
+	if _, err := builtin.Register(f.reg, builtin.Deps{CodeHosts: f.pulls, SSH: builtin.SSHDeps{Clock: fleettime.New(nil, nil),
 		Servers: &fakeServers{cfg: cfg}, Requesters: healthRequesters(), Chart: chart}}); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +85,7 @@ func TestARepeatAskJoinsTheRequestStillOpen(t *testing.T) {
 		first, repeat map[string]any
 	}{
 		{builtin.AskToMergeTool, pullMergeArgs(pullHead), map[string]any{
-			"change": "https://github.com/acme/web/pull/42", "head": strings.ToUpper(pullHead),
+			"change": "https://github.com/Acme/Web/pull/42", "head": strings.ToUpper(pullHead),
 			"method": "merge", "reason": "QA approved it, please merge"}},
 		{builtin.AskToDeployTool, deployArgs(), map[string]any{
 			"repo": "https://github.com/acme/web", "commit": deployCommit, "changes": []any{"#42", "41", "42"},

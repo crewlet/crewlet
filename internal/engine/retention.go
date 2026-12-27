@@ -956,14 +956,9 @@ func (r *retention) domain(ctx context.Context, running *runningLog, shared flee
 	}
 
 	ends := statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}
-	var find func(to uint64) (time.Time, error)
-	if !running.domain.ClaimsIdentity() {
-		find = func(to uint64) (time.Time, error) {
-			at, _, findErr := running.log.Before(ctx, to)
-			return at, findErr
-		}
-	}
-	decision, newest := decideTrim(in, ends, find)
+	decision, newest := decideTrim(in, ends, func(to uint64) (time.Time, error) {
+		return lastRemoved(ctx, running.log, running.domain, to)
+	})
 	r.gauges(name, statelog.ReservationOf(running.domain), stats, decision, shared)
 	first, err := r.apply(ctx, running.log, running.domain, generation, decision, ends,
 		stats.CreatedAt, newest, shared)
@@ -1184,35 +1179,54 @@ func removes(decision statelog.TrimDecision, ends statelog.LogEnds) bool {
 	return !decision.Blocked() && decision.To > ends.First
 }
 
-// decideTrim is what a tick may remove by in's terms, and the instant of the newest of it as
-// find answers for the point they permit ([jetstream.DomainLog.Before], zero for none:
-// [coord.TrimFloor.RemovedAt]; nil on a log that claims an identity). ONE IT CANNOT FIND
-// BLOCKS as the age term, published like any block: a purge whose row did not say it would
-// hide a restored log from the rows it was trimmed past.
+// lastRemoved is what a trim up to to says of the records it removes
+// ([coord.TrimFloor.RemovedAt]), zero for nothing: the instant of the newest of them on a log
+// that claims no identity, and on every other that of the ONE right below to, none where the
+// broker lost it. The record before it would be another than the one rows ending there read.
+func lastRemoved(ctx context.Context, log *jetstream.DomainLog, domain statelog.Domain, to uint64) (time.Time, error) {
+	if !domain.ClaimsIdentity() {
+		at, _, err := log.Before(ctx, to)
+		return at, err
+	}
+	_, _, at, held, err := log.At(ctx, to-1)
+	if err != nil || !held {
+		return time.Time{}, err
+	}
+	return at, nil
+}
+
+// decideTrim is what a tick may remove by in's terms, and what find ([lastRemoved]) answers
+// of it for the point they permit. ONE IT CANNOT READ BLOCKS as the age term, published like
+// any block: a purge whose row did not say it would hide a restored log from the rows it was
+// trimmed past.
 func decideTrim(in statelog.TrimInputs, ends statelog.LogEnds,
 	find func(to uint64) (time.Time, error)) (statelog.TrimDecision, time.Time) {
 
 	decision := statelog.Trim(in.Terms())
-	if find == nil || !removes(decision, ends) {
+	if !removes(decision, ends) {
 		return decision, time.Time{}
 	}
 	newest, err := find(decision.To)
 	if err != nil {
-		in.AgeUnread = fmt.Sprintf("the newest record below %d was not found: %v", decision.To, err)
+		in.AgeUnread = fmt.Sprintf("the last record below %d could not be read: %v", decision.To, err)
 		return statelog.Trim(in.Terms()), time.Time{}
 	}
 	return decision, newest
 }
 
 // nextRemoved is what a tick publishes of the stream created at created
-// ([coord.TrimFloor.Removed]), newest being the newest record it purges: that, or what
-// an earlier tick did of the same stream. The stream is named also where nothing was
-// removed.
+// ([coord.TrimFloor.Removed]), newest being what [lastRemoved] answered of what it purges:
+// that, or what an earlier tick did of the same stream. The stream is named also where
+// nothing was removed.
+//
+// EXACT is a log whose instant is of the record right below what is named. It goes unsaid
+// where that isn't the one this tick purges last, or the log holds that sequence again: a
+// restore brought it back lower, and what is written there now is another record.
 //
 // ALL BELOW THE LOG'S START where previous, a row there is (had), does not say: one that
 // names no stream, or of a log that came back shorter since ([nextFloor]). With no row, or
 // one of a stream deleted since, no tick has removed any.
-func nextRemoved(previous coord.TrimFloor, had bool, decision statelog.TrimDecision, ends statelog.LogEnds,
+func nextRemoved(previous coord.TrimFloor, had, exact bool, decision statelog.TrimDecision, ends statelog.LogEnds,
 	created, newest time.Time) (uint64, time.Time, time.Time) {
 
 	var removed uint64
@@ -1220,13 +1234,18 @@ func nextRemoved(previous coord.TrimFloor, had bool, decision statelog.TrimDecis
 	switch {
 	case !had, ofAnotherStream(previous, created):
 	case !previous.RemovedFrom.IsZero() && previous.Removed <= ends.Last+1:
-		removed, at = previous.Removed, previous.RemovedAt
+		if removed = previous.Removed; !exact || ends.First >= removed {
+			at = previous.RemovedAt
+		}
 	case ends.First > 1:
 		removed = ends.First
 	}
 	if removes(decision, ends) {
 		removed = max(removed, decision.To)
-		if newest.After(at) {
+		switch {
+		case exact && removed > decision.To:
+			at = time.Time{}
+		case exact || newest.After(at):
 			at = newest
 		}
 	}
@@ -1262,7 +1281,7 @@ func (r *retention) publish(ctx context.Context, domain statelog.Domain, generat
 
 	name := domain.Name()
 	previous, had := shared.previous[name]
-	removed, removedAt, removedFrom := nextRemoved(previous, had, decision, ends, created, newest)
+	removed, removedAt, removedFrom := nextRemoved(previous, had, domain.ClaimsIdentity(), decision, ends, created, newest)
 	if ofAnotherStream(previous, created) {
 		// NOTHING OF IT IS THIS LOG'S: neither its floor nor how long its trim was blocked.
 		previous, had = coord.TrimFloor{}, false

@@ -60,7 +60,7 @@ roles:
     llm: primary
     integrations:
       slack:
-        enabled: false
+        enabled: true
         bot_token: xoxb-1
         signing_secret: ceo-signing
   - name: CTO

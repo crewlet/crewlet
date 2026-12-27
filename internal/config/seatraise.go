@@ -160,11 +160,8 @@ func RaisesSeatAccess(c *Company, was, is *Role, lane string) bool {
 // is a block removed.
 func raisedAt(c *Company, was, is *Role, lane string) []OrgRaise {
 	if part, ok := is.Integrations.Connections[lane]; ok {
-		var levels []module.Level
-		if d, read := c.Connected(lane); read {
-			levels = d.Levels()
-		}
-		return raisedPart(levels, was.Integrations.Connections[lane], part)
+		d, _ := c.Connected(lane)
+		return raisedPart(d, was.Integrations.Connections[lane], part)
 	}
 	now := is.seatBlock(lane)
 	if !now.IsValid() {
@@ -200,16 +197,24 @@ func raisedAt(c *Company, was, is *Role, lane string) []OrgRaise {
 	return out
 }
 
-// raisedPart is [raisedAt] for a seat's part in a connected module with these
-// levels, least first. Its settings are its author's: the engine knows no order
-// among their answers, nor what an empty one reaches, so an answer that differs
-// is a raise.
-func raisedPart(levels []module.Level, was, is RoleConnection) []OrgRaise {
+// raisedPart is [raisedAt] for a seat's part in a connection to d, which is nil where
+// this node has not read the module. Its settings are its author's: the engine knows
+// no order among their answers, nor what an empty one reaches, so an answer that
+// differs is a raise. So is another level, where the module's program lists them.
+func raisedPart(d *module.Definition, was, is RoleConnection) []OrgRaise {
+	var levels []module.Level
+	empty := reachesEverything
+	if d != nil {
+		levels = d.Levels()
+		if reach := d.Reach(); reach != nil && reach.Required {
+			empty = reachesNothing
+		}
+	}
 	on := SeatAccessOn(is.Enabled)
 	if on && !SeatAccessOn(was.Enabled) {
 		return []OrgRaise{{Kind: RaiseOn, Name: "enabled"}}
 	}
-	if !on && len(is.Settings) == 0 && is.Level == "" {
+	if !on && len(is.Settings) == 0 && is.Level == "" && len(is.Scope) == 0 && len(is.Grants) == 0 {
 		return nil
 	}
 	var out []OrgRaise
@@ -220,6 +225,14 @@ func raisedPart(levels []module.Level, was, is RoleConnection) []OrgRaise {
 		if held, now := place(was.Level), place(is.Level); held < 0 || now < 0 || now > held {
 			out = append(out, OrgRaise{Kind: RaiseLevel, Name: "level"})
 		}
+	}
+	// WHAT AN EMPTY SCOPE REACHES is the module's to say, so of one that was not read
+	// every other scope is more.
+	if !slices.Equal(was.Scope, is.Scope) && (d == nil || widens("", empty, was.Scope, is.Scope)) {
+		out = append(out, OrgRaise{Kind: RaiseScope, Name: "scope"})
+	}
+	if grantsMore(was.Grants, is.Grants) {
+		out = append(out, OrgRaise{Kind: RaiseGrant, Name: "grants"})
 	}
 	for _, name := range fieldsChanged(encodeFields(was.Settings), encodeFields(is.Settings)) {
 		out = append(out, OrgRaise{Kind: RaiseSetting, Name: "settings." + name})
@@ -269,14 +282,8 @@ func raisedField(was, is *Role, lane, name string, then, now reflect.Value) (Org
 		}
 		return RaisePermission, false
 	case []SeatGrant:
-		// WHOLE: a grant is added or removed, never edited, so one altered in
-		// its scope or its expiry is another grant.
 		held, _ := then.Interface().([]SeatGrant)
-		return RaiseGrant, slices.ContainsFunc(now, func(g SeatGrant) bool {
-			return !slices.ContainsFunc(held, func(h SeatGrant) bool {
-				return bytes.Equal(encodeFields(h), encodeFields(g))
-			})
-		})
+		return RaiseGrant, grantsMore(held, now)
 	case bool:
 		// WHAT A SEAT REACHES BESIDE ITS LIST, given when true.
 		if name == "business_resources" || name == "team_resources" {
@@ -286,10 +293,27 @@ func raisedField(was, is *Role, lane, name string, then, now reflect.Value) (Org
 	return RaiseSetting, true
 }
 
+// grantsMore reports whether now has a grant that held has not.
+//
+// WHOLE: a grant is added or removed, never edited, so one altered in its scope or
+// its expiry is another grant.
+func grantsMore(held, now []SeatGrant) bool {
+	return slices.ContainsFunc(now, func(g SeatGrant) bool {
+		return !slices.ContainsFunc(held, func(h SeatGrant) bool {
+			return bytes.Equal(encodeFields(h), encodeFields(g))
+		})
+	})
+}
+
 // scopeRaised reports whether a scope of held becoming now reaches more, each
 // entry spelled as the lane's vendor matches it.
 func scopeRaised(lane, name string, held, now []string) bool {
-	switch seatListAbsence[lane+"."+name] {
+	return widens(lane, seatListAbsence[lane+"."+name], held, now)
+}
+
+// widens is [scopeRaised] for a list whose absence reaches what empty says.
+func widens(lane string, empty absence, held, now []string) bool {
+	switch empty {
 	case reachesNothing:
 	case reachesEverything:
 		if len(held) == 0 {
@@ -343,14 +367,11 @@ func levelRaised(was, is *Role, lane string) bool {
 }
 
 // seatLevels is lane's levels, least access first, as [Role.seatLevel] spells
-// them; nil for a lane whose levels the document knows no order for (a Datadog
-// role id).
+// them; nil for a lane whose levels the document knows no order for.
 func seatLevels(lane string) []string {
 	switch lane {
 	case "cloudflare":
 		return CloudflareLevels()
-	case "expo":
-		return ExpoLevels()
 	case "digitalocean":
 		return DigitalOceanLevels()
 	case "scaleway":

@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module"
 	_ "github.com/crewlet/crewlet/internal/module/connection" // answers for a company's connections
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -51,7 +52,7 @@ func TestAConnectionStandsBesideTheEnginesOwn(t *testing.T) {
 	if got, want := seataccess.LanesIn(c), append(seataccess.Lanes(), desk, deskEU); !slices.Equal(got, want) {
 		t.Errorf("its agents have the lanes %q, want %q", got, want)
 	}
-	for lane, want := range map[seataccess.Lane]string{desk: "Acme Desk", deskEU: "Acme Desk (desk_eu)", dd: "Datadog"} {
+	for lane, want := range map[seataccess.Lane]string{desk: "Acme Desk", deskEU: "Acme Desk (desk_eu)", seataccess.LaneDigitalOcean: "DigitalOcean"} {
 		if got := seataccess.LaneNameIn(c, lane); got != want {
 			t.Errorf("%s is called %q, want %q", lane, got, want)
 		}
@@ -70,7 +71,7 @@ func TestAConnectionStandsBesideTheEnginesOwn(t *testing.T) {
 	}
 	for kind, want := range map[integration.Kind]string{
 		"desk": "MODULE_DESK__TOKEN__SRE", "desk_eu": "CONNECTION_DESK_EU__DESK__TOKEN__SRE",
-		integration.KindDatadog: "DATADOG_APP_KEY_SRE",
+		integration.KindGitHub: "GITHUB_APP_KEY_SRE",
 	} {
 		v, _ := seataccess.VendorOf(c, kind)
 		if got := v.Catalog(); got.SinkName(got.Credentials[0], "sre") != want {
@@ -183,7 +184,7 @@ func TestTheRecordFollowsWhoAnAgentSignsInAs(t *testing.T) {
 			report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
 				Fleet:  fleettime.New(nil, nil),
 				Vendor: signedIn{Vendor: h.v, follows: tc.follows, found: []integration.Finding{found}},
-				Open:   seataccess.OpenInput{Config: company(&config.RoleDatadog{Enabled: yes(), Role: "a"})},
+				Open:   seataccess.OpenInput{Config: company(&config.RoleConnection{Enabled: yes(), Level: "a"})},
 				Ledger: h.ledger, Sink: h.sink, Pass: "pass-1", By: "reconcile loop",
 			})
 			if err != nil {
@@ -317,7 +318,7 @@ func TestAModulesLevelThatAdministersAsksAStepUp(t *testing.T) {
 		return map[seataccess.Lane]seataccess.Options{desk: {Lane: desk, Levels: levels}}
 	}
 	unread := func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
-		return seataccess.UnreadOffers(kind, false)
+		return seataccess.UnreadOffers(nil, kind, false)
 	}
 	for _, c := range []struct {
 		was, is string
@@ -336,6 +337,23 @@ func TestAModulesLevelThatAdministersAsksAStepUp(t *testing.T) {
 		got := seataccess.RaisesBetween(levelledDesk(t, c.was, c.wasOn), levelledDesk(t, c.is, true), false, c.offers)
 		if (len(got) == 1 && got[0] == seataccess.Raise{Kind: "desk", Handle: "sre", Lane: desk}) != c.asks || !c.asks && len(got) > 0 {
 			t.Errorf("from %q (on: %v) to %q asks for %+v", c.was, c.wasOn, c.is, got)
+		}
+	}
+}
+
+// A MODULE'S FILE NAMES A CHANGE AND ITS STEPS as the engine does.
+func TestAModuleNamesEachChangeAndStep(t *testing.T) {
+	t.Parallel()
+	var changes []string
+	for _, op := range seataccess.Ops() {
+		changes = append(changes, string(op))
+	}
+	if !slices.Equal(module.Changes, changes) {
+		t.Errorf("a file may word the changes %q, and the engine makes %q", module.Changes, changes)
+	}
+	for _, verb := range module.Verbs {
+		if !seataccess.StepVerb(verb).Valid() {
+			t.Errorf("a file may draw a step as %q, which is none of the engine's", verb)
 		}
 	}
 }

@@ -1,7 +1,6 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -61,21 +60,15 @@ func (s *Service) bindSeat(ctx context.Context, read exec.Grant, setup plan.Setu
 		return wire.PlanSeat{}, fmt.Errorf("%w: %s sets no single agent lane, so set the agent's access "+
 			"there with set_seat_access", ErrPlanStep, name)
 	}
-	var answer seataccess.Answer
-	if setup.Module != nil && !setup.Configured {
-		// NO AGENTS TAB BEFORE IT IS CONNECTED: every agent may be on it then.
-		answer = s.agents()
-	} else {
-		var err error
-		if answer, err = s.accessAnswer(ctx, read, kind); err != nil {
-			return wire.PlanSeat{}, err
-		}
+	answer, err := s.agentsTab(ctx, read, setup)
+	if err != nil {
+		return wire.PlanSeat{}, err
 	}
 	seats := make([]wire.PlanSeat, 0, len(answer.Seats))
 	for _, seat := range answer.Seats {
 		if !seat.Departed {
 			seats = append(seats, wire.PlanSeat{Handle: seat.Handle, Name: seat.Name, Lane: string(lane),
-				LaneName: cmp.Or(answer.LaneName(lane), name)})
+				LaneName: answer.LaneName(lane)})
 		}
 	}
 	bound, ok := plan.SeatNamed(seats, agent)
@@ -116,27 +109,36 @@ func (s *Service) bindSeat(ctx context.Context, read exec.Grant, setup plan.Setu
 		name, words.Or(names))
 }
 
-// agents are the company's agents, as the Agents tab of an integration nobody is
-// on lists them.
-func (s *Service) agents() seataccess.Answer {
-	var out seataccess.Answer
-	if _, o := s.company(); o != nil {
+// agentsTab is the Agents tab of the integration setup is of, read as the person.
+//
+// A MODULE NOBODY CONNECTED HAS NONE YET, and it is answered here as it will be then:
+// each of the company's agents may be on it, at one of the levels its file has.
+func (s *Service) agentsTab(ctx context.Context, read exec.Grant, setup plan.Setup) (seataccess.Answer, error) {
+	if setup.Module == nil || setup.Configured {
+		return s.accessAnswer(ctx, read, setup.Kind)
+	}
+	out := seataccess.Answer{Kind: integration.Kind(setup.Kind), Name: setup.Name()}
+	c, o := s.company()
+	if d, installed := c.Module(setup.Module.Name); installed {
+		out.Options = []seataccess.Options{{Lane: seataccess.Lane(setup.Kind), Levels: seataccess.ModuleLevels(d)}}
+	}
+	if o != nil {
 		for role := range o.AllRoles() {
 			if role.IsAgent() {
 				out.Seats = append(out.Seats, seataccess.SeatAnswer{Handle: role.Handle(), Name: role.Name})
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 // readSeat is what seat's steps read of it now through read: its lane as
 // the document holds it, its row in words, its own identity where a person
 // invites it at the vendor, and what the company's connection lists. A read
 // that fails leaves the row unread, so no seat step reads done on it.
-func (s *Service) readSeat(ctx context.Context, read exec.Grant, kind string, seat wire.PlanSeat) plan.SeatRead {
-	lane := seataccess.Lane(seat.Lane)
-	answer, err := s.accessAnswer(ctx, read, kind)
+func (s *Service) readSeat(ctx context.Context, read exec.Grant, setup plan.Setup, seat wire.PlanSeat) plan.SeatRead {
+	kind, lane := setup.Kind, seataccess.Lane(seat.Lane)
+	answer, err := s.agentsTab(ctx, read, setup)
 	if err != nil {
 		return plan.SeatRead{}
 	}

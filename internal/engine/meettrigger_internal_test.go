@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -90,5 +91,46 @@ func TestAMeetsMessageIsReadAsItsSeatsForItsCallersWork(t *testing.T) {
 	}
 	if fromOwnRun("swe", closing) {
 		t.Error("the engine's word is a run's of the seat that reads it")
+	}
+}
+
+// WHAT A PERSON SAYS IN A MEET IS THEIRS, WORKED FOR WHOM THE MEET'S CALLER WORKS FOR: they
+// are who asked, by their seat's handle or, holding none, by their login; the carrier
+// and the item stay the meet's, so their words lend a turn none of their permissions. It
+// is no seat's own act, nor the engine's, and asks for no answer.
+//
+// Mutations, each red: read a login as a seat, name nobody, or take a person's message for
+// another run of the reader's seat.
+func TestWhatAPersonSaysInAMeetIsTheirsForItsCallersWork(t *testing.T) {
+	t.Parallel()
+	item := &types.WorkItem{Backend: "worklet", ID: "W-7"}
+	carrier := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "cto"}
+	for _, tc := range []struct {
+		from       string
+		kind       iam.ActorKind
+		seat, open string
+	}{
+		{"ada", iam.ActorHuman, "ada", ""},
+		{"grace.hopper", iam.ActorOperator, "", "grace.hopper"},
+	} {
+		ev := events.New(types.MeetMessage{MeetID: uuid.New(), Seq: 3, From: tc.from, FromKind: tc.kind,
+			Text: "Ship on Monday instead.", Conversation: "meet:m", WorkItem: item, WorkItemBasis: types.BasisCalledBy,
+			WorkingFor: carrier}, events.TraceContext{})
+		evs := []*events.Event{ev}
+		login, apps := credentialRequesterOf(evs, evs, nil, "swe")
+		if got := requesterOf(evs, nil, "swe"); got != tc.seat || login != tc.open || apps != nil {
+			t.Errorf("%s's message is asked by seat %q, login %q with apps %v; want %q, %q and none", tc.from, got, login,
+				apps, tc.seat, tc.open)
+		}
+		if got := workingForIn(evs); got != carrier {
+			t.Errorf("%s's message is worked for %+v, want the caller's carrier", tc.from, got)
+		}
+		if got, basis := workItemOfEvent(ev); got == nil || *got != *item || basis != types.BasisCalledBy {
+			t.Errorf("%s's message is charged to %+v under %q, want the meet's item under called_by", tc.from, got, basis)
+		}
+		if self, engine := recordActor(nil, "swe", ev); self || engine || fromOwnRun("swe", ev) || obliges(ev) {
+			t.Errorf("%s's message reads as self %v, engine %v, swe's own run %v, obliging %v; want none of them",
+				tc.from, self, engine, fromOwnRun("swe", ev), obliges(ev))
+		}
 	}
 }

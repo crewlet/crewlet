@@ -22,6 +22,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/module/host/protocol"
+	"github.com/crewlet/crewlet/internal/walled"
 )
 
 // node is a host whose limits a case may change. WHATEVER HAPPENED TO ITS RUNS, all
@@ -167,8 +168,14 @@ func serves(t *testing.T, h *Host, module string) {
 
 func TestAProgramAnswersItsQuestion(t *testing.T) {
 	h := node(t)
+	if held := h.Holds(); held != 0 {
+		t.Errorf("a host that has started nothing holds %d bytes", held)
+	}
 	serves(t, h, "tracker")
 	serves(t, h, "tracker")
+	if h.Holds() == 0 {
+		t.Error("a host whose worker waits for the next run holds nothing")
+	}
 }
 
 // TWENTY REQUESTS ARE UNDER WAY AT ONCE. None is let through before the last has come,
@@ -200,8 +207,13 @@ func TestAProgramEndsOnlyItsOwnRun(t *testing.T) {
 		{"it exits", []step{complain("no key"), exit(3)}, Crashed, "exit code 3"},
 		{"it ends without an answer", nil, Crashed, "it ended without an answer"},
 		{"it says it has none", []step{say(`{"failed":"the key lacks a scope"}`)}, Failed, "the key lacks a scope"},
-		{"it goes round forever", []step{forever}, TooSlow, "more than 200ms"},
-		{"it goes round with a call open", []step{say(request(1)), forever}, TooSlow, "more than 200ms"},
+		{"it writes forever", []step{round(say(`{"log":"again"}`))}, TooSlow, "more than 200ms"},
+		{"it writes forever with a call open", []step{say(request(1)), round(say(`{"log":"again"}`))}, TooSlow, "more than 200ms"},
+		{"it reads forever", []step{unblock, round(code(reading(), drop))}, TooSlow, "more than 200ms"},
+		{"it looks at the clock forever", []step{round(looksAt(monotonic))}, TooSlow, "more than 200ms"},
+		{"it looks at the time of day forever", []step{round(looksAt(wall))}, TooSlow, "more than 200ms"},
+		{"it naps forever", []step{round(nap(1))}, TooSlow, "more than 200ms"},
+		{"it lets others go first forever", []step{round(code(call(yields), drop))}, TooSlow, "more than 200ms"},
 		{"it sleeps", []step{nap(3_600_000)}, TooSlow, "more than 200ms"},
 		{"it takes all the memory there is", []step{swallow, crash}, Crashed, "unreachable"},
 		{"it calls itself forever", []step{descend}, Crashed, "stack overflow"},
@@ -216,6 +228,8 @@ func TestAProgramEndsOnlyItsOwnRun(t *testing.T) {
 			beside := begun(t, h, p, `"a"`, v)
 			<-v.came
 			worker := h.worker(p)
+			// The others end by what they do, however long a busy machine takes for it.
+			h.limits.own = time.Minute
 			if c.reason == TooSlow {
 				h.limits.own = 200 * time.Millisecond
 			}
@@ -232,6 +246,94 @@ func TestAProgramEndsOnlyItsOwnRun(t *testing.T) {
 				t.Error("its neighbour's worker was replaced")
 			}
 		})
+	}
+}
+
+// WHO WAITS LONGER LETS IT COMPUTE LONGER, as for a long read.
+func TestALongQuestionHasMoreTimeOfItsOwn(t *testing.T) {
+	h := node(t, func(l *limits) { l.own = time.Millisecond })
+	p := shipped("tracker", built(nap(50), say(`{"answer":1}`)))
+	_, err := h.Run(t.Context(), p, json.RawMessage(`{}`), newVendor())
+	wantReason(t, err, TooSlow, "more than 1ms")
+	for within, own := range map[time.Duration]time.Duration{time.Minute: 10 * time.Second, 10 * time.Minute: time.Minute} {
+		ctx, done := context.WithTimeout(t.Context(), within)
+		defer done()
+		answer, err := h.Run(ctx, p, json.RawMessage(`{}`), newVendor())
+		wantAnswer(t, outcome{answer, err}, `1`)
+		if got := standard.ownTime(ctx); got != own {
+			t.Errorf("a question that is waited for %s has %s of its own, want %s", within, got, own)
+		}
+	}
+}
+
+// A PROGRAM HAS THE MACHINE'S TIME, and beside it a clock that goes on as that does.
+func TestAProgramsClocks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		i := &input{over: make(chan struct{})}
+		before := i.nanotime()
+		time.Sleep(90 * time.Second)
+		seconds, nanoseconds := i.walltime()
+		if is := time.Unix(seconds, int64(nanoseconds)); !is.Equal(time.Now()) {
+			t.Errorf("its time is %s, and here it is %s", is, time.Now())
+		}
+		if went := time.Duration(i.nanotime() - before); went != 90*time.Second {
+			t.Errorf("its clock went on by %s in 90 seconds", went)
+		}
+	})
+}
+
+// ONE THAT COMPUTES ON AND NEVER CALLS is the exception: only the end of its process
+// stops it. The runs beside it are told whose doing that was, and the next has another.
+func TestAProgramThatNeverCallsIsEndedWithItsProcess(t *testing.T) {
+	h := node(t, func(l *limits) { l.grace = 50 * time.Millisecond })
+	p := shipped("tracker", built(either('b', []step{forever}, asking)))
+	v := newVendor()
+	beside := begun(t, h, p, `"a"`, v)
+	<-v.came
+	h.limits.own = 50 * time.Millisecond
+	_, err := h.Run(t.Context(), p, json.RawMessage(`"b"`), newVendor())
+	wantReason(t, err, TooSlow, "more than 50ms")
+	o := <-beside
+	wantReason(t, o.err, Lost, "a run of it computed on for 50ms after it was over")
+
+	h.mu.Lock()
+	h.limits.own = time.Minute
+	h.mu.Unlock()
+	close(v.pass)
+	answer, err := h.Run(t.Context(), p, json.RawMessage(`"a"`), v)
+	wantAnswer(t, outcome{answer, err}, `"asked"`)
+}
+
+// A CALLER WHO GOES AWAY MAKES NO PROGRAM GUILTY. One that computes then has the rest of
+// its own time to come to its next call, and its neighbours go on meanwhile.
+func TestAProgramThatComputesHasItsTimeToEnd(t *testing.T) {
+	h := node(t, func(l *limits) { l.own, l.grace = time.Minute, 0 })
+	// A worker that came to collect its garbage would wait for the one that computes.
+	h.command = func(args []string) *exec.Cmd {
+		cmd := workerProcess(args)
+		cmd.Env = append(slices.Clone(cmd.Env), "GOGC=off")
+		return cmd
+	}
+	p := shipped("tracker", built(either('b', []step{say(`{"log":"on"}`), forever}, asking)))
+	ctx, leave := context.WithCancel(t.Context())
+	left, v := make(chan error, 1), newVendor()
+	go func() {
+		_, err := h.Run(ctx, p, json.RawMessage(`"b"`), v)
+		left <- err
+	}()
+	eventually(t, "it to compute", func() bool { return len(v.logged()) == 1 })
+	worker := h.worker(p)
+	leave()
+	if err := <-left; !errors.Is(err, context.Canceled) {
+		t.Fatalf("it ended with %v, want %v", err, context.Canceled)
+	}
+	close(v.pass)
+	for range 20 {
+		answer, err := h.Run(t.Context(), p, json.RawMessage(`"a"`), v)
+		wantAnswer(t, outcome{answer, err}, `"asked"`)
+	}
+	if h.worker(p) != worker {
+		t.Error("its worker was ended before its own time was up")
 	}
 }
 
@@ -267,7 +369,7 @@ func TestAWorkerThatLiesIsEnded(t *testing.T) {
 		t.Run(what, func(t *testing.T) {
 			t.Parallel()
 			h := node(t)
-			h.first(false, "lies", walled, what)
+			h.first(false, "lies", bothWalls, what)
 			_, err := h.Run(t.Context(), shipped("tracker", answers), json.RawMessage(`{}`), newVendor())
 			wantReason(t, err, Lost, "its process ended")
 			serves(t, h, "tracker")
@@ -279,7 +381,7 @@ func TestAWorkerThatLiesIsEnded(t *testing.T) {
 // its turn for good.
 func TestARunThatDoesNotEnd(t *testing.T) {
 	h := node(t, func(l *limits) { l.own, l.grace = 50*time.Millisecond, 50*time.Millisecond })
-	h.first(false, "lies", walled, silent)
+	h.first(false, "lies", bothWalls, silent)
 	p := shipped("tracker", answers)
 	h.prepared(t, p)
 	_, err := h.Run(t.Context(), p, json.RawMessage(`{}`), newVendor())
@@ -315,7 +417,7 @@ func TestARunThatFindsItsWorkerGone(t *testing.T) {
 // AN ANSWER IS THE LAST A RUN SAYS. What its program asks for after it is not done.
 func TestNothingIsDoneAfterTheAnswer(t *testing.T) {
 	h, v := node(t), newVendor()
-	p := shipped("tracker", built(hear(1), say(`{"answer":1}`), say(request(1)), forever))
+	p := shipped("tracker", built(hear(1), say(`{"answer":1}`), say(request(1)), nap(3_600_000)))
 	for range 50 {
 		answer, err := h.Run(t.Context(), p, json.RawMessage(`{}`), v)
 		wantAnswer(t, outcome{answer, err}, `1`)
@@ -468,7 +570,7 @@ func TestAnInputThatDoesNotBlock(t *testing.T) {
 
 	// One that never waits, and reads until something comes, has its answer too.
 	spins := code(loop, reading(), number(0), differ, again(0), end, number(countAt), load32, set(got))
-	p = shipped("tracker", built(hear(1), code(number(0), number(nonBlocking), call(setFlags), drop), say(request(1)), spins, answerHeard))
+	p = shipped("tracker", built(hear(1), unblock, say(request(1)), spins, answerHeard))
 	answer, err := h.Run(t.Context(), p, json.RawMessage(`{}`), v)
 	wantAnswer(t, outcome{answer, err}, `{"result":1,"status":204}`)
 }
@@ -483,12 +585,12 @@ func TestAWorkerKeepsNothingOfARun(t *testing.T) {
 		wantAnswer(t, outcome{answer, err}, `1`)
 	}
 	worker := h.worker(p)
-	is, err := footprintOf(worker.pid())
+	is, err := walled.FootprintOf(worker.pid())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if is.resident > worker.charge+h.limits.memory {
-		t.Errorf("it holds %d MiB after its runs and held %d MiB before them", is.resident>>20, worker.charge>>20)
+	if is.Resident > worker.charge+h.limits.memory {
+		t.Errorf("it holds %d MiB after its runs and held %d MiB before them", is.Resident>>20, worker.charge>>20)
 	}
 }
 
@@ -559,7 +661,7 @@ func TestAMissingWallIsSaid(t *testing.T) {
 	var logs ends
 	logging.Configure(slog.LevelWarn, logging.FormatJSON, &logs)
 	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
-	for walls, want := range map[string]int{walled: 0, `{"walls":["seccomp"]}`: 1, `{}`: 1} {
+	for walls, want := range map[string]int{bothWalls: 0, `{"walls":["seccomp"]}`: 1, `{}`: 1} {
 		h := node(t, func(l *limits) { l.own, l.grace = 50*time.Millisecond, 50*time.Millisecond })
 		p := shipped("tracker", answers)
 		h.prepared(t, p)

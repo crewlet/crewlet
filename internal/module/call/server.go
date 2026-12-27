@@ -46,38 +46,10 @@ func (c *Caller) Server(ctx context.Context, s *module.Server, agent string) (Se
 		return Server{}, fmt.Errorf("%s: the address of %s: %w", c.connection, s.Name, err)
 	}
 	out.address = address
-	h := sha256.New()
-	seen := map[string]bool{}
-	var add func(places []string) error
-	add = func(places []string) error {
-		for _, place := range places {
-			if seen[place] {
-				continue
-			}
-			seen[place] = true
-			// NOTHING IS FETCHED HERE: a credential the vendor issues is told
-			// apart by what it is asked for with.
-			if _, kept := c.def.Find(place); kept != nil && kept.Issued != nil {
-				if err := add(c.filledWith(kept.Issued.Request.Places(), kept.Issued.Request.As)); err != nil {
-					return err
-				}
-				continue
-			}
-			v, ok, err := values(place)
-			if err == nil && !ok {
-				err = c.absentAt(place, values)
-			}
-			if err != nil {
-				return err
-			}
-			fmt.Fprintf(h, "%q %t %q\n", place, ok, fmt.Sprint(v))
-		}
-		return nil
-	}
-	if err := add(c.filledWith(s.URL.Places(), s.As)); err != nil {
+	out.from, err = c.digest(c.filledWith(s.URL.Places(), s.As), values, func(place string) error { return c.absentAt(place, values) })
+	if err != nil {
 		return Server{}, fmt.Errorf("%s: signing in to %s: %w", c.connection, s.Name, err)
 	}
-	out.from = [sha256.Size]byte(h.Sum(nil))
 	return out, nil
 }
 
@@ -211,7 +183,7 @@ func (w *withholding) next() {
 		}
 	}
 	if w.known.Within(line) {
-		line = []byte(w.known.Replace(string(line), "[withheld]"))
+		line = []byte(w.known.Replace(string(line), Withheld))
 	}
 	w.line = line
 }

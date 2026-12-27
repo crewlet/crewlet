@@ -14,7 +14,7 @@ import type { AtlasClaimed, AtlasFactView } from "~/contract/atlas.ts";
 import type { Act } from "~/lib/useAct.ts";
 import { useAct } from "~/lib/useAct.ts";
 import { useSeated } from "./access.tsx";
-import { Cited, FactValue, sourceSetBy } from "./parts.tsx";
+import { Cited, FactValue, sourceSetBy, type SourceNamer } from "./parts.tsx";
 import type { Decision, DecisionTool } from "./writes.ts";
 import { useWaiting } from "~/lib/waiting.ts";
 
@@ -27,12 +27,12 @@ export interface ShownClaim extends Pick<AtlasFactView, "source" | "word" | "obs
 export function ClaimList({
   shown,
   others,
-  seatName,
+  namer,
   now,
 }: {
   shown: ShownClaim;
   others: readonly AtlasClaimed[];
-  seatName: (handle: string) => string;
+  namer: SourceNamer;
   now: number;
 }) {
   return (
@@ -44,7 +44,7 @@ export function ClaimList({
             Shown
           </Tag>
         </span>
-        <SetByLine setBy={sourceSetBy(shown, seatName, now)} className="t-caption muted" />
+        <SetByLine setBy={sourceSetBy(shown, namer, now)} className="t-caption muted" />
         <Cited source={shown.source} />
       </li>
       {others.map((claim) => (
@@ -58,7 +58,7 @@ export function ClaimList({
               "Holds"
             )}
           </span>
-          <SetByLine setBy={sourceSetBy(claim, seatName, now)} className="t-caption muted" />
+          <SetByLine setBy={sourceSetBy(claim, namer, now)} className="t-caption muted" />
           <Cited source={claim.source} />
         </li>
       ))}

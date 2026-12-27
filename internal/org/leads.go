@@ -27,6 +27,19 @@ type Scope struct {
 	OfRole func(*Role) string
 }
 
+// ProjectScope is the tracker project a unit or a seat has, and SpaceScope the
+// page space.
+var (
+	ProjectScope = Scope{
+		OfUnit: func(u *Unit) string { return u.Project },
+		OfRole: func(r *Role) string { return r.Project },
+	}
+	SpaceScope = Scope{
+		OfUnit: func(u *Unit) string { return u.Space },
+		OfRole: func(r *Role) string { return r.Space },
+	}
+)
+
 // LeadReport is what a walk found besides the mapping.
 //
 // RETURNED rather than logged, so the org model owes nothing to a logger and

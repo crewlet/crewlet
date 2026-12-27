@@ -2805,9 +2805,11 @@ describe("the pane", () => {
         ...WHOLE,
         question: "Raise the daily budget of Spring sale?",
         card: {
-          act: "ad_spend",
+          act: "spend",
           product: "google_ads",
+          app: "Google Ads",
           tool: "google_ads_raise_budget",
+          does: "",
           account: {
             product: "google_ads",
             account: "123-456-7890",
@@ -2837,6 +2839,7 @@ describe("the pane", () => {
           lapses_at: new Date(Date.now() + 3_600_000).toISOString(),
           moved: false,
           other_open_asks: 0,
+          sends: [],
         },
       });
       uninstall = setStepUpConfirmer(async () => true);
@@ -2846,7 +2849,7 @@ describe("the pane", () => {
         tool: "google_ads_raise_budget",
         fixed: true,
         approvers: "admin",
-        act: "ad_spend",
+        act: "spend",
       });
       mount({
         answers: {
@@ -3304,6 +3307,23 @@ describe("the pane", () => {
       expect(document.querySelector(".crewlet-reading-pane__outcome")?.textContent).toBe(
         "Answered Delete it (Recommended)",
       );
+    });
+
+    // ANOTHER TRACKER'S ITEM IS NAMED, in the row and above the question, and opens
+    // nothing: Worklet may have a task of the same key. Mutation: link it by its key,
+    // or leave it unsaid, and this fails.
+    test("on another tracker's item names it and opens no task", async () => {
+      const run = parkedRun({
+        question: "Which region?",
+        work_item: { backend: "jira", id: "10042", key: "OPS-3", project: "OPS" },
+      });
+      location.hash = "#/inbox/run/turn-7";
+      mount({ answers: { decisions: decisionsOf(run) } });
+      await settle();
+      expect(byline()).toMatch(/ on OPS-3$/);
+      expect(screen.getAllByText("OPS-3")).toHaveLength(2);
+      const links = [...document.querySelectorAll("a")].map((a) => a.getAttribute("href") ?? "");
+      expect(links.filter((to) => to.includes("OPS-3"))).toEqual([]);
     });
 
     test("that asks to choose takes words instead through Something else", async () => {

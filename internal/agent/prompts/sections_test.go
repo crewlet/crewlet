@@ -60,7 +60,7 @@ func TestATitleStandsBesideTheNameWhereverASeatIsIntroduced(t *testing.T) {
 func TestHumanColleaguesNoteAppearsOnlyInMixedOrgs(t *testing.T) {
 	t.Parallel()
 	mixed := BuildExecutor(seatIn(mixedAcme(), "eng"), ExecutorInput{}).Text
-	contains(t, mixed, "## Human colleagues", "never in a meet", "They answer later",
+	contains(t, mixed, "## Human colleagues", "never by calling a meet", "They answer later",
 		// Both markers, because the identity line and the roster mark a
 		// person differently, and a note naming one would leave the other
 		// unexplained.
@@ -157,23 +157,6 @@ func TestZeroSeatRendersTheContractWithoutPanicking(t *testing.T) {
 	excludes(t, BuildExecutor(s, ExecutorInput{}).Text, "## Your Identity")
 }
 
-func TestCapitalizeMatchesPythonSemantics(t *testing.T) {
-	t.Parallel()
-	// Upper the first rune, lower the rest: what renders "Github ID:"
-	// rather than "GitHub ID:", kept since the roster line is prompt text.
-	for in, want := range map[string]string{
-		"slack":  "Slack",
-		"github": "Github",
-		"gitlab": "Gitlab",
-		"jira":   "Jira",
-		"":       "",
-	} {
-		if got := capitalize(in); got != want {
-			t.Errorf("capitalize(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 // A PERSON WITH NO CHAT ACCOUNT HAS NOBODY TO @-MENTION — ON A VENDOR'S CHAT.
 //
 // A human seat may hold no contact identity (signs in to the dashboard, never
@@ -264,8 +247,46 @@ func TestRosterOffersAPersonsHandleOnChatlet(t *testing.T) {
 	seat = seatIn(o, "lead")
 	seat.Chatlet = true
 	with := BuildExecutor(seat, ExecutorInput{}).Text
-	contains(t, with, "Github ID: jane", "  - Chat: @jane-founder")
+	contains(t, with, "GitHub ID: jane", "  - Chat: @jane-founder")
 	excludes(t, with, "nobody to @-mention", "Working with them")
+}
+
+// A PERSON IS NAMED ON A CONNECTED APP AS ITS MODULE SAYS, beside each of their
+// accounts, two that read alike among them. An account where nobody can be named
+// gives an agent nobody to mention.
+func TestRosterTellsHowToNameAPersonOnAConnectedApp(t *testing.T) {
+	t.Parallel()
+	contact := &org.HumanContact{}
+	o := &org.Organization{
+		Name: "Acme",
+		PeopleApps: map[string]org.PeopleApp{
+			"desk":    {Title: "Acme Desk"},
+			"tracker": {Title: "Acme Tracker", Mention: []string{"@[", "]"}},
+		},
+		Units: []*org.Unit{{
+			Name: "Eng Team",
+			Type: org.UnitTypeTeam,
+			Lead: "lead",
+			Roles: []*org.Role{
+				{Name: "Lead", DeclaredHandle: "lead"},
+				{Name: "Jane Founder", Kind: org.KindHuman, Contact: contact},
+			},
+		}},
+	}
+	told := func(login string, accounts map[string]string) string {
+		contact.GitHubLogin, contact.Accounts = login, accounts
+		o.Normalize()
+		return BuildExecutor(seatIn(o, "lead"), ExecutorInput{}).Text
+	}
+	p := told("", map[string]string{"tracker": "jane"})
+	contains(t, p, "  - Acme Tracker ID: jane", "  - To mention them on Acme Tracker, write: @[jane]")
+	excludes(t, p, "nobody to @-mention")
+
+	p = told("", map[string]string{"desk": "jane"})
+	contains(t, p, "  - Acme Desk ID: jane", "nobody to @-mention")
+	excludes(t, p, "To mention them on")
+
+	contains(t, told("jane", map[string]string{"desk": "jane"}), "  - GitHub ID: jane", "  - Acme Desk ID: jane")
 }
 
 // -- Document structure ---------------------------------------------------

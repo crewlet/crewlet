@@ -9,22 +9,18 @@
  * the unions by `TestTheDashboardKnowsExactlyTheAccessValues`.
  *
  * IN THE VENDOR'S OWN TERMS. A level is the identifier the vendor's API takes
- * (a Datadog role id; a GitLab `access_level` such as "30", or
+ * (a GitLab `access_level` such as "30", or
  * "member_role:<id>"; a Jira project role id; a Confluence space role id, or
  * sorted "<op>:<target>" permissions; Cloudflare's `read`, `operate`, `configure` or `secure`,
- * Crewlet's own sets of permission groups; Expo's `viewer`, `runner`,
- * `developer` or `release_manager`, each a set of Expo permissions named for
- * the Expo role that holds them; DigitalOcean's `read`, `operate` or
+ * Crewlet's own sets of permission groups; DigitalOcean's `read`, `operate` or
  * `administer`, each a set of DigitalOcean token scopes sent as its `grants`;
  * Scaleway's `read`, `operate` or `administer`, Crewlet's own sets of Scaleway
  * permission sets; AWS's `read`, `operate` or `administer`, Crewlet's own
  * customer managed policies; Google Cloud's `viewer`, `operator` or
  * `administer`, Crewlet's own sets of Google's predefined roles) and is drawn
- * under the
- * vendor's exact name, which
- * `options` carries. Datadog's, Jira's and Confluence's lists are read live
- * from the vendor, so no list of them lives here. GitHub has no levels; a
- * seat holds GitHub App permissions.
+ * under the vendor's exact name, which `options` carries. Jira's and
+ * Confluence's lists are read live from the vendor, so no list of them lives
+ * here. GitHub has no levels; a seat holds GitHub App permissions.
  */
 
 import type { SetupVerdict } from "./setup.ts";
@@ -35,14 +31,12 @@ export type GitHubAccess = "read" | "write";
 
 /** One product a seat can be on: Atlassian has two, every other integration one. */
 export type AccessLaneKey =
-  | "datadog"
   | "github"
   | "gitlab"
   | "jira"
   | "confluence"
   | "slack"
   | "cloudflare"
-  | "expo"
   | "digitalocean"
   | "scaleway"
   | "aws"
@@ -232,6 +226,12 @@ export interface AccessOptions {
   scope_open?: boolean;
   /** Whether a seat that is on must name at least one entry: an empty scope reaches nothing. */
   scope_required?: boolean;
+  /** What an installed module calls its scope: its entries, a single one, and what none reaches. */
+  scope_words?: { label: string; one: string; empty?: string };
+  /** Whether an agent has a level here at all, whatever `levels` lists now. */
+  levelled?: boolean;
+  /** Crewlet only signs in as an account a person made there, and makes, turns off and removes none. */
+  signed_in?: boolean;
   /** Whether a person can ask Crewlet to rotate a seat's credential on this lane. */
   rotatable?: boolean;
   /** Where a person takes this lane's steps at the vendor, for a step that names no page of its own. */
@@ -247,14 +247,8 @@ export interface AccessOptions {
   /** The account, organization or team the company connected, as the vendor shows it. */
   vendor_account?: string;
   /**
-   * Whether a person may keep a turned-off agent's account at the vendor
-   * rather than delete it there (the `release` action, on its remove wait).
-   */
-  releasable?: boolean;
-  /**
    * The `mcp_servers` entry a per-seat tool server for this lane is started
-   * from, where one takes the seat's credential; absent where none does
-   * (Expo, whose CLI in the agent's box is its only tool).
+   * from, where one takes the seat's credential; absent where none does.
    */
   tool_server?: string;
   /**
@@ -310,6 +304,8 @@ interface AccessCredential {
   variable: string;
   /** Further variables the same credential seals (an Atlassian account address, a Slack signing secret). */
   others?: string[];
+  /** The vendor's own id for it, where a later change deletes it by that. */
+  id?: string;
   /** When it was sealed. Absent for an issued credential, which each node issues for itself. */
   minted_at?: string;
   /** Who the pass that sealed it ran for, as the engine names actors. */
@@ -354,7 +350,7 @@ export interface AccessObserved {
 
 /** One credential the account still holds that is not the sealed one. */
 interface AccessRetired {
-  /** What the person looks for at the vendor (Expo's token prefix), drawn as it is. */
+  /** What the person looks for at the vendor (how its name begins), drawn as it is. */
   label: string;
   /** When the vendor says it was created. */
   since?: string;
@@ -448,7 +444,7 @@ export type AccessLaneStatus =
 
 /**
  * One variable Crewlet sets in a seat's executor box: one of the seat's own
- * credentials, by its sealed or issued name (`${EXPO_TOKEN_QA}`), or a
+ * credentials, by its sealed or issued name (`${DIGITALOCEAN_TOKEN_QA}`), or a
  * non-secret setting.
  */
 export interface AccessBoxLine {
@@ -492,7 +488,7 @@ export interface AccessSeatLane {
   tool_reason?: string;
   /** The desired setting is an administration grant. */
   administers?: boolean;
-  /** Where the lane's tool is a CLI in the seat's own box (Expo's EAS CLI), what that box holds for it. */
+  /** Where the lane's tool is a CLI in the seat's own box (DigitalOcean's doctl), what that box holds for it. */
   box?: AccessBox;
   /**
    * Where a person makes the seat's credential at the vendor: the name to give
@@ -674,15 +670,6 @@ export interface AccessSeat {
   lanes: Partial<Record<AccessLaneKey, AccessSeatLane>>;
 }
 
-/** A company-level notice on an integration's Agents tab (the shared-credential repair, D12). */
-interface AccessNotice {
-  tone: "danger" | "warning" | "info";
-  title: string;
-  body: string;
-  /** Offers the integration's own key replacement. */
-  replace_key?: boolean;
-}
-
 /** `GET /setup/integrations/{kind}/access`, and the answer to every write below. */
 export interface AccessAnswer {
   kind: string;
@@ -693,7 +680,6 @@ export interface AccessAnswer {
   syncing: boolean;
   started_at?: string;
   last_sync_at?: string;
-  notice?: AccessNotice;
   /**
    * "operator" where the Kubernetes operator writes the company document:
    * saves and Keep are refused, and actions at the vendor still run.
@@ -773,8 +759,7 @@ export interface AccessRefusal {
 export const SEAT_LINK_ACTIONS = ["identity", "grant", "permissions", "scope", "rotate"] as const;
 
 /** `POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/{action}`. */
-export type AccessSeatAction =
-  "rotate" | "remove" | "keep" | "restore" | "retry" | "done" | "release";
+export type AccessSeatAction = "rotate" | "remove" | "keep" | "restore" | "retry" | "done";
 
 /**
  * `POST .../access/seats/{handle}/{lane}/credential`: a credential a person

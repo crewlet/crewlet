@@ -1,0 +1,248 @@
+package call
+
+import (
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/words"
+)
+
+// Passed is a request a module's program wrote, for the engine to sign and send.
+type Passed struct {
+	Method string
+
+	// URL is whole, its query included.
+	URL string
+
+	// As names what signs it, and Agent whose own credential that is where it
+	// signs with an agent's.
+	As, Agent string
+
+	Header http.Header
+	Body   []byte
+
+	// Writing is asked before a request leaves that may change something at the
+	// vendor, and an error from it keeps the request here. Nil lets each leave.
+	Writing func() error
+
+	// Brought is what an earlier request of the same run brought for a place, nil
+	// for none: it is sealed by then, and what is stored may not hold it yet.
+	Brought func(place string) (string, bool)
+
+	// Room is asked, as an answer comes in, whether that much of it may be held,
+	// and its error ends the reading. The next try's answer begins at nothing.
+	Room func(bytes int) error
+}
+
+// Unsent is a request of a program's that is not sent and never will be as it is.
+type Unsent struct{ Why string }
+
+// Error is why, for whoever wrote the program.
+func (e *Unsent) Error() string { return e.Why }
+
+func unsent(format string, args ...any) error { return &Unsent{Why: fmt.Sprintf(format, args...)} }
+
+// Pass sends a program's request as [Caller.Send] sends a definition's: signed,
+// held back while the vendor asks to wait, and made again where that is safe.
+//
+// IT ANSWERS WHATEVER THE VENDOR SAID, a no included: what a no means to the
+// question is the program's to say. An error is a request that got no answer, a
+// [module.Missing], or an [Unsent].
+func (c *Caller) Pass(ctx context.Context, r Passed) (*Answer, error) {
+	answer, err := c.pass(ctx, r, true)
+	if answer != nil {
+		return answer, nil
+	}
+	return nil, err
+}
+
+// Make sends a program's request that somebody allowed. THE ENGINE READS ITS ANSWER, so a
+// no is an [Error], as [Caller.Send] has it.
+func (c *Caller) Make(ctx context.Context, r Passed) (*Answer, error) {
+	answer, err := c.pass(ctx, r, false)
+	if err != nil {
+		return nil, err
+	}
+	return answer, nil
+}
+
+// pass sends r. passed is that the program reads the answer itself.
+func (c *Caller) pass(ctx context.Context, r Passed, passed bool) (*Answer, error) {
+	u, given, err := c.judge(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	company := c.values(ctx, nil, For{Agent: r.Agent, brought: r.Brought})
+	writes := c.def.Writes(module.Sent{Method: r.Method, URL: u, Body: r.Body}, company)
+	if writes && r.Writing != nil {
+		if err = r.Writing(); err != nil {
+			return nil, err
+		}
+	}
+	shown, _, _ := strings.Cut(u.String(), "?")
+	o := outgoing{method: r.Method, shown: shown, account: c.account(r.As, r.Agent), writes: writes}
+	return c.send(ctx, o, func() (*prepared, error) { return c.countersign(ctx, r, u, given, o, passed) })
+}
+
+// Show is r as [Caller.Make] would send it, and sends nothing. Its error is a request that
+// never would be.
+func (c *Caller) Show(ctx context.Context, r Passed) (*Drawn, error) {
+	u, _, err := c.judge(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	if a := c.auths[r.As]; a != nil {
+		if _, _, err = bodyFor(a, r.Body); err != nil {
+			return nil, err
+		}
+	}
+	d := &Drawn{Method: r.Method, Address: u.String(), As: r.As, Own: c.signsForAgent(r.As), Header: map[string]string{}, Body: legible(r.Body)}
+	for name := range r.Header {
+		d.Header[name] = r.Header.Get(name)
+	}
+	return d, nil
+}
+
+// legible is a body as somebody reads it: one that is no text is told by its digest, which
+// is another for every other body.
+func legible(body []byte) string {
+	if utf8.Valid(body) {
+		return string(body)
+	}
+	return fmt.Sprintf("(%d bytes that are no text, SHA-256 %x)", len(body), sha256.Sum256(body))
+}
+
+// judge is where r goes, once it is a request this module may make at all.
+func (c *Caller) judge(ctx context.Context, r Passed) (u *url.URL, given bool, err error) {
+	a := c.auths[r.As]
+	switch {
+	case a == nil && r.As != module.Nobody:
+		return nil, false, unsent("the request goes out as %q, and may go out as %s", r.As,
+			words.Or(append(slices.Sorted(maps.Keys(c.auths)), module.Nobody)))
+	case r.Agent == "" && c.signsForAgent(r.As):
+		return nil, false, unsent("the request goes out as %q, which signs with an agent's own, and names no agent", r.As)
+	case a != nil && len(a.Form)+len(a.JSON) > 0 && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		return nil, false, unsent("the request goes out as %q, which adds to a body, and a %s has none", r.As, r.Method)
+	}
+	for name, all := range r.Header {
+		if fault := module.HeaderFault(name); fault != "" {
+			return nil, false, unsent("the header %q %s", name, fault)
+		}
+		if slices.ContainsFunc(all, unprintable) {
+			return nil, false, unsent("the header %s holds a line break or another control character", name)
+		}
+	}
+	u, err = url.Parse(r.URL)
+	switch {
+	case err != nil:
+		return nil, false, unsent("the address is none: %s", bare(err))
+	case u.User != nil, u.Fragment != "", u.Host == "":
+		return nil, false, unsent("the address must be a host, a path and a query, and nothing else")
+	}
+	reaches, given, err := c.def.Reaches(u, c.values(ctx, nil, For{}))
+	switch {
+	case err != nil:
+		return nil, false, fmt.Errorf("%s: the hosts: %w", c.connection, err)
+	case !reaches:
+		return nil, false, unsent("the module may not send anything to %s://%s: its hosts don't list it", u.Scheme, u.Host)
+	}
+	if a != nil {
+		if name := clash(a, r, u); name != "" {
+			return nil, false, unsent("the request writes %q itself, which %q adds", name, a.Name)
+		}
+	}
+	return u, given, nil
+}
+
+// clash is what a program's request and its auth both write, empty for nothing.
+func clash(a *module.Auth, r Passed, u *url.URL) string {
+	query := u.Query()
+	for _, f := range a.Query {
+		if query.Has(f.Name) {
+			return f.Name
+		}
+	}
+	headers := make([]string, 0, len(a.Headers)+1)
+	for _, f := range a.Headers {
+		headers = append(headers, f.Name)
+	}
+	if a.Basic != nil {
+		headers = append(headers, "Authorization")
+	}
+	for _, name := range headers {
+		if len(r.Header.Values(name)) > 0 {
+			return name
+		}
+	}
+	return ""
+}
+
+// countersign is a program's request signed, ready to go out.
+func (c *Caller) countersign(ctx context.Context, r Passed, u *url.URL, given bool, o outgoing, passed bool) (*prepared, error) {
+	p := &prepared{
+		method: r.Method, shown: o.shown, given: given, writes: o.writes, account: o.account,
+		header: r.Header.Clone(), body: r.Body, room: r.Room, passed: passed,
+	}
+	if p.header == nil {
+		p.header = http.Header{}
+	}
+	query := url.Values{}
+	if a := c.auths[r.As]; a != nil {
+		form, object, err := bodyFor(a, r.Body)
+		if err != nil {
+			return nil, err
+		}
+		body, err := c.sign(a, p, c.values(ctx, p, For{Agent: r.Agent, brought: r.Brought}), query, form, object)
+		if err != nil {
+			return nil, fmt.Errorf("signing it as %s: %w", a.Name, err)
+		}
+		switch {
+		case len(a.JSON) > 0:
+			if p.body, err = encoded(body); err != nil {
+				return nil, err
+			}
+		case len(a.Form) > 0:
+			p.body = []byte(form.Encode())
+		}
+	}
+	return p.finish(u.String(), query)
+}
+
+// bodyFor is a program's body taken apart, for an auth that adds to it.
+func bodyFor(a *module.Auth, body []byte) (form url.Values, object any, err error) {
+	form = url.Values{}
+	switch {
+	case len(a.JSON) > 0:
+		members := map[string]any{}
+		if len(body) > 0 {
+			var ok bool
+			if members, ok = module.Decode(string(body)).(map[string]any); !ok {
+				return nil, nil, unsent("the request goes out as %q, which adds to a JSON object, and its body is none", a.Name)
+			}
+		}
+		for _, f := range a.JSON {
+			if _, taken := members[f.Name]; taken {
+				return nil, nil, unsent("the request writes %q itself, which %q adds", f.Name, a.Name)
+			}
+		}
+		return form, members, nil
+	case len(a.Form) > 0:
+		if form, err = url.ParseQuery(string(body)); err != nil {
+			return nil, nil, unsent("the request goes out as %q, which adds to a form, and its body is none", a.Name)
+		}
+		for _, f := range a.Form {
+			if form.Has(f.Name) {
+				return nil, nil, unsent("the request writes %q itself, which %q adds", f.Name, a.Name)
+			}
+		}
+	}
+	return form, nil, nil
+}

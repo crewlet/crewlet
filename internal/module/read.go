@@ -62,6 +62,17 @@ type reader struct {
 	fills    []fill
 	answers  []answered
 	probes   []probing
+	pages    []paging
+
+	// root is the whole file, and account the atlas's name for the connection's.
+	root    at
+	account at
+
+	// levelPlaces are what an agent's words may name of its level.
+	levelPlaces []string
+
+	// accountKeys is what the file says of an agent's account, by key, and the whole of it.
+	accountKeys map[string]at
 
 	// hosts, auths and tools stand beside the definition's own, in its order.
 	hosts []at
@@ -74,8 +85,23 @@ type reader struct {
 	addressed []at
 	proof     at
 
+	// people is where the file says how the vendor knows a person.
+	people at
+
 	// access and level are the agent's levels, and where its check reads one.
 	access, level at
+
+	// levelWords are where the levels say what the vendor calls them, leaves what an
+	// agent turned off leaves behind, and revoke how what it signs in with is ended.
+	levelWords []at
+	leaves     at
+	revoke     at
+
+	// program is where the file has one, asked each place that asks it
+	// something, and brought each value it brings.
+	program at
+	asked   []asked
+	brought []brought
 }
 
 // at is one value of the file: its node, and the path a problem names it by.
@@ -236,7 +262,7 @@ func (a at) paragraph(limit int) string {
 		return ""
 	}
 	s = strings.TrimSuffix(s, "\n")
-	hidden := func(r rune) bool { return r != '\n' && (unicode.IsControl(r) || unicode.Is(unicode.Cf, r)) }
+	hidden := func(r rune) bool { return r != '\n' && Unseen(r) }
 	switch n := utf8.RuneCountInString(s); {
 	case s == "" || strings.TrimSpace(s) != s:
 		a.fail("must not be empty, or begin or end with a space")
@@ -249,6 +275,10 @@ func (a at) paragraph(limit int) string {
 	}
 	return ""
 }
+
+// Unseen reports a character that ends a line, moves what is beside it, or takes no
+// room: words that hold one do not read as they are.
+func Unseen(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }
 
 // template reads text whose places s allows. Which of them exist is held once
 // the whole file is read ([reader.settle]).

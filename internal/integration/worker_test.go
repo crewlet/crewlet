@@ -523,7 +523,7 @@ func TestNothingIsForgottenWithoutADocumentTest(t *testing.T) {
 // reshuffle when the duty moves.
 //
 // THE ORDER IS [ConvergeOrder], NOT [Kinds], and the fixture must hold a pair
-// that tells them apart: Slack, GitHub and Datadog sort identically under both.
+// that tells them apart: Slack, GitHub and Cloudflare sort identically under both.
 // Atlassian before Jira is that pair, and a real dependency: Atlassian CREATES
 // the service account Jira's pass checks for. In reading order a reconnect
 // showed "Action required" and a 401 until Atlassian's pass ran.
@@ -533,7 +533,7 @@ func TestOrderIsCanonicalNotRegistrationOrder(t *testing.T) {
 		Registrations: []Registration{
 			{Reconciler: &fakeReconciler{kind: KindSlack}},
 			{Reconciler: &fakeReconciler{kind: KindJira}},
-			{Reconciler: &fakeReconciler{kind: KindDatadog}},
+			{Reconciler: &fakeReconciler{kind: KindCloudflare}},
 			{Reconciler: &fakeReconciler{kind: KindAtlassian}},
 			{Reconciler: &fakeReconciler{kind: KindGitHub}},
 		},
@@ -541,7 +541,7 @@ func TestOrderIsCanonicalNotRegistrationOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	want := []Kind{KindAtlassian, KindJira, KindSlack, KindGitHub, KindDatadog}
+	want := []Kind{KindAtlassian, KindJira, KindSlack, KindGitHub, KindCloudflare}
 	var order []Kind
 	for _, reg := range w.registered(nil) {
 		order = append(order, reg.kind())
@@ -1028,8 +1028,10 @@ func TestAnOrdinaryFaultIsStillRecorded(t *testing.T) {
 // depending on which writer touched it last.
 func TestStampEndpointFollowsTheSurfacesIngress(t *testing.T) {
 	t.Parallel()
+	module := func(by Ingress) Registration { return Registration{Module: "stripe", Ingress: by} }
 	for name, tc := range map[string]struct {
 		kind  Kind
+		reg   Registration
 		start string
 		want  string
 	}{
@@ -1048,11 +1050,25 @@ func TestStampEndpointFollowsTheSurfacesIngress(t *testing.T) {
 		"a surface with no inbound records none": {
 			kind: KindAtlassian, start: "", want: "",
 		},
+		// WHO KEEPS A MODULE'S IS THE MODULE'S TO SAY, and its next version may
+		// say something else.
+		"a module that registers it takes the current one": {
+			kind: "stripe", reg: module(IngressEngine), start: "https://typed.example.com", want: "https://now.example.com",
+		},
+		"a module's that a person typed stays": {
+			kind: "stripe", reg: module(IngressOperator), start: "https://typed.example.com", want: "https://typed.example.com",
+		},
+		"a module without events any more records none": {
+			kind: "stripe", reg: module(IngressNone), start: "https://typed.example.com", want: "",
+		},
+		"a module nobody can read now leaves it": {
+			kind: "stripe", reg: module(""), start: "https://typed.example.com", want: "https://typed.example.com",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			state := State{Kind: tc.kind, Endpoint: tc.start}
-			StampEndpoint(&state, tc.kind, "https://now.example.com")
+			StampEndpoint(&state, tc.reg.ingress(tc.kind), "https://now.example.com")
 			if state.Endpoint != tc.want {
 				t.Errorf("Endpoint = %q, want %q", state.Endpoint, tc.want)
 			}
@@ -1135,114 +1151,6 @@ func TestATickWithNothingDueClaimsOnce(t *testing.T) {
 
 	if claims != 1 {
 		t.Errorf("a tick with nothing due claimed the duty %d times, want 1", claims)
-	}
-}
-
-// A RENAMED REGISTRATION IS REPORTED, NOT DELETED.
-//
-// A Datadog webhook definition is addressed by NAME, that name is a live
-// config field, and Datadog serves no listing — a GET on the collection
-// answers 405. So renaming it creates a second definition and abandons the
-// first, which goes on delivering correctly to this same engine for every
-// monitor still naming it, and nothing can ever find it again. Deleting it
-// would silence exactly those monitors; saying nothing left the operator with
-// two definitions and no way to learn it.
-func TestARenamedRegistrationIsReportedAsAnOrphan(t *testing.T) {
-	t.Parallel()
-	state := State{Registration: "crewlet"}
-
-	got := StampRegistration(&state, "crewlet-prod")
-	if len(got) != 1 {
-		t.Fatalf("a rename produced %d finding(s), want one", len(got))
-	}
-	if got[0].Kind != FindingRegistrationOrphaned {
-		t.Errorf("kind = %q, want %q", got[0].Kind,
-			FindingRegistrationOrphaned)
-	}
-	// BOTH NAMES, because the operator needs to know which one to repoint
-	// monitors at and which one to delete.
-	if !strings.Contains(got[0].Detail, "crewlet-prod") ||
-		!strings.Contains(got[0].Detail, `"crewlet"`) {
-		t.Errorf("the finding names only one of the two definitions: %q", got[0].Detail)
-	}
-	// AND IT IS AN ADVISORY. Nothing is broken — both definitions deliver —
-	// so a company carrying one is READY with a note rather than degraded.
-	if report := Classify(got); report.Phase != PhaseReady {
-		t.Errorf("an orphan classified %s; nothing about it is broken", report.Phase)
-	}
-	if state.Registration != "crewlet-prod" {
-		t.Errorf("the recorded name is %q, so the next pass reports the rename "+
-			"again for ever", state.Registration)
-	}
-}
-
-// AND AN UNCHANGED NAME SAYS NOTHING, or every pass would report a rename.
-func TestAnUnchangedRegistrationIsSilent(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name              string
-		previous, current string
-	}{
-		{"unchanged", "crewlet", "crewlet"},
-		// A FIRST PASS is not a rename: there is nothing recorded to have
-		// been left behind.
-		{"first pass", "", "crewlet"},
-		// AND A SURFACE WITH NO SUCH NAME never reports one. Every kind
-		// but Datadog is in this case, so the alternative would be one
-		// spurious advisory per surface the moment a row is written.
-		{"no name at this surface", "crewlet", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			state := State{Registration: tc.previous}
-			if got := StampRegistration(&state, tc.current); len(got) != 0 {
-				t.Errorf("reported %+v", got)
-			}
-		})
-	}
-}
-
-// THE ORPHAN REACHES THE REPORT, which is the half a unit test of
-// StampRegistration cannot see.
-//
-// It did not: the stamp ran AFTER Observe had already folded the findings, so
-// the appended finding went into a variable nothing read again. Nothing about
-// the row looked wrong — the name was recorded correctly and the rename was
-// simply never reported.
-func TestARenamedRegistrationReachesTheStatusRow(t *testing.T) {
-	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	store := newStore()
-	store.rows[KindDatadog] = State{Kind: KindDatadog, Registration: "crewlet"}
-
-	w, err := New(Options{
-		Registrations: []Registration{{Reconciler: &fakeReconciler{kind: KindDatadog}}},
-		Store:         store,
-		Now:           func() time.Time { return now },
-		Spread:        func(d time.Duration) time.Duration { return d },
-		Registration:  func(Kind) string { return "crewlet-prod" },
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	w.Tick(context.Background())
-
-	row := store.get(t, KindDatadog)
-	if row.Registration != "crewlet-prod" {
-		t.Errorf("the recorded name is %q, so the rename is reported again "+
-			"on every tick for ever", row.Registration)
-	}
-	var found bool
-	for _, f := range row.Findings {
-		if f.Kind == FindingRegistrationOrphaned {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("the rename reached no finding on the row: %+v", row.Findings)
-	}
-	// AND IT DOES NOT BREAK THE SURFACE. Both definitions deliver, so a
-	// company carrying an orphan is connected with a note.
-	if row.Report.Phase != PhaseReady {
-		t.Errorf("phase = %s; an orphan is an advisory, not a fault", row.Report.Phase)
 	}
 }
 
@@ -1532,10 +1440,10 @@ func TestARefreshedSurfaceIgnoresItsBackoff(t *testing.T) {
 func TestARefreshWakesOnlyItsOwnSurface(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	lab := &fakeReconciler{kind: KindGitLab}
-	dog := &fakeReconciler{kind: KindDatadog}
+	dog := &fakeReconciler{kind: KindCloudflare}
 	store := newStore(
 		State{Kind: KindGitLab, NextAttemptAt: now.Add(10 * time.Minute)},
-		State{Kind: KindDatadog, NextAttemptAt: now.Add(10 * time.Minute)},
+		State{Kind: KindCloudflare, NextAttemptAt: now.Add(10 * time.Minute)},
 	)
 	w := at(t, now, store, nil,
 		Registration{Reconciler: lab}, Registration{Reconciler: dog})

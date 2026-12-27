@@ -13,6 +13,7 @@ import (
 	"testing"
 	"testing/iotest"
 	"time"
+	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/module/host/protocol"
 	"github.com/crewlet/crewlet/internal/nativelib"
@@ -149,6 +150,24 @@ func TestACompilerThatBreaks(t *testing.T) {
 	failed := wantReason(t, h.Prepare(t.Context(), shipped("tracker", answers)), Unloadable, "compiling it ended with exit status 2")
 	if failed.Said != "panic: index out of range" {
 		t.Errorf("it left the words %q", failed.Said)
+	}
+}
+
+// WHAT A WORKER SAYS OF ITSELF IS TOLD AS TEXT, and no more of it than somebody reads,
+// whichever of the two kinds it is.
+func TestWhatAWorkerSaysOfItselfIsText(t *testing.T) {
+	for _, compile := range []bool{true, false} {
+		h := alone(t)
+		h.command = func(args []string) *exec.Cmd {
+			if compiles(args) != compile {
+				return workerProcess(args)
+			}
+			return exec.Command(os.Args[0], "babbles")
+		}
+		_, err := h.Run(t.Context(), shipped("tracker", answers), json.RawMessage(`{}`), newVendor())
+		if failed := wantReason(t, err, Unloadable, "a\uFFFDa"); !utf8.ValidString(failed.Why) || len(failed.Why) > 2*endBytes {
+			t.Errorf("compiling %v, it says %d bytes, as text %v", compile, len(failed.Why), utf8.ValidString(failed.Why))
+		}
 	}
 }
 

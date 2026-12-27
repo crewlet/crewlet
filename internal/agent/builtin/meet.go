@@ -32,7 +32,8 @@ import (
 // surface of its own, as the tools for the runs around it are. Each acts
 // through the engine's [MeetDesk], which decides every refusal on the meet's
 // record; the tools check their arguments, word the answer, and fence what a
-// member said as its seat's words (ADR-0040, [memberLabel]).
+// member said as its seat's words (ADR-0040, [memberLabel]) and a person as theirs. How
+// a person speaks in one is steermeet.go's.
 
 // The tools' wire names, each declared once in internal/toolname.
 const (
@@ -153,9 +154,10 @@ type MeetSaid struct {
 }
 
 // MeetSpoken is what a message came to: its number, the members it went to,
-// those called and still to join, told of it as they do, and those out of the meet
-// with why; Crewlet's closing word where the message was the meet's last; and the
-// outcome the meet waits for the speaker's word on. Whether a member's run takes it
+// those called and still to join, told of it as they do, those out of the meet
+// with why, and the people it names, who read it on the meet's page; Crewlet's
+// closing word where the message was the meet's last; and the outcome the meet
+// waits for the speaker's word on. Whether a member's run takes it
 // is decided later, on that member's node: one that cannot comes back to the speaker
 // as the engine's message in the meet.
 type MeetSpoken struct {
@@ -163,6 +165,7 @@ type MeetSpoken struct {
 	To      []string
 	Called  []string
 	Absent  []MeetAbsent
+	People  []string
 	Closing *MeetMessage
 	Awaits  types.MeetAwaits
 }
@@ -177,13 +180,24 @@ type MeetAbsent struct {
 // MeetHeard is what a call in a meet hears back: the messages, how a wait for them
 // ended ("" for a call that waited for none), and how a meet still open stands: the
 // number of the message that puts its outcome, 0 for none, and whether it waits for
-// the caller's own word on it; and, where nothing was heard, every other member in it.
+// the caller's own word on it; and, where nothing was heard, every other member in it and
+// the people it asked who have not answered.
 type MeetHeard struct {
 	Messages []MeetMessage
 	Ended    MeetWaitEnd
 	Outcome  int
 	Awaits   types.MeetAwaits
 	Others   []MeetOther
+	Asked    []MeetAsked
+}
+
+// MeetAsked is a person a message asked for an answer who has not spoken since: their
+// name in the meet and that message's number. Late is one the meet waits for no longer
+// ([meet.AnswerWait]).
+type MeetAsked struct {
+	Name string
+	Seq  int
+	Late bool
 }
 
 // MeetOther is another member still in a meet, by its key, as the caller is told of
@@ -250,10 +264,14 @@ var MeetWaitEnds = []MeetWaitEnd{MeetHeardMessages, MeetHeardOtherMail, MeetHear
 func (e MeetWaitEnd) Valid() bool { return slices.Contains(MeetWaitEnds, e) }
 
 // MeetMessage is one message of a meet. From empty is Crewlet's own word: a
-// seat that left or could not take a message, or a close.
+// seat that left or could not take a message, or a close. FromKind is set where a person
+// wrote it, whom From then names ([types.MeetMessage]), and Relation, where a wait
+// heard it, is what its writer is to the run that did.
 type MeetMessage struct {
 	Seq        int                   `json:"seq"`
 	From       string                `json:"from,omitempty"`
+	FromKind   iam.ActorKind         `json:"from_kind,omitempty"`
+	Relation   steer.Relation        `json:"-"`
 	To         []string              `json:"to,omitempty"`
 	Kind       types.MeetMessageKind `json:"kind,omitempty"`
 	Text       string                `json:"text" untrusted:"fence"`
@@ -785,7 +803,7 @@ func (t *speakInMeet) Parameters() map[string]any {
 			"text": map[string]any{"type": "string",
 				"description": fmt.Sprintf("Your message, at most %d characters.", steer.MaxWakeRunes)},
 			"to": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
-				"description": "Keys; everyone when absent."},
+				"description": "Keys, or a person who spoke in it; everyone when absent."},
 			"asks_answer": map[string]any{"type": "boolean"},
 			"wait":        map[string]any{"type": "boolean"},
 		},
@@ -823,7 +841,7 @@ func (t *speakInMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args 
 	}
 	answer := meetAnswer{Meet: id.String(), Sent: spoken.Seq, To: spoken.To, Called: spoken.Called,
 		Absent: spoken.Absent}
-	said := "Your message is sent." + calledSaid(spoken.Called)
+	said := "Your message is sent." + calledSaid(spoken.Called) + peopleSaid(spoken.People)
 	switch {
 	case spoken.Closing != nil:
 		answer.heard(ctx, MeetHeard{Messages: []MeetMessage{*spoken.Closing}})
@@ -895,8 +913,27 @@ func (a *meetAnswer) heard(ctx context.Context, heard MeetHeard) {
 
 // OthersSaid says of the others in an open meet what each is doing and what the meet
 // still waits for from them: their word on the outcome put to it, or, with none, an
-// answer they were asked for. "" where heard names none.
-func OthersSaid(heard MeetHeard) string {
+// answer they were asked for; then of the people asked ([AskedSaid]). "" where heard
+// names nobody.
+func OthersSaid(heard MeetHeard) string { return membersDoing(heard) + AskedSaid(heard) }
+
+// AskedSaid says which person has not answered what a message asked them, and what to do
+// about one who is late: "" where heard names none.
+func AskedSaid(heard MeetHeard) string {
+	var said string
+	for _, a := range heard.Asked {
+		said += fmt.Sprintf(" No answer yet from %s, a person, to message %d", a.Name, a.Seq)
+		if a.Late {
+			said += ": the meet waits for them no longer. Go on without it: say in the outcome what is still " +
+				"open, and ask it where the work lives"
+		}
+		said += "."
+	}
+	return said
+}
+
+// membersDoing is [OthersSaid] of the members.
+func membersDoing(heard MeetHeard) string {
 	var waited, rest []MeetOther
 	for _, o := range heard.Others {
 		if o.Owes && heard.Outcome == 0 || !o.Done && heard.Outcome > 0 {
@@ -965,6 +1002,14 @@ func calledSaid(called []string) string {
 		"message as it joins."
 }
 
+// peopleSaid names the people a message is for, and where they read it, "" for none.
+func peopleSaid(people []string) string {
+	if len(people) == 0 {
+		return ""
+	}
+	return " " + membersSaid(people) + " can read it on the meet's page, if they are still there."
+}
+
 // membersSaid is keys in a sentence.
 func membersSaid(keys []string) string {
 	said := make([]words.Said, len(keys))
@@ -981,7 +1026,7 @@ func heardNext(ctx context.Context, heard MeetHeard) string {
 	if closed(heard) {
 		return "The meet is closed: its last message says how, and what is left to do."
 	}
-	next := "Weigh what they said against your task and whom you work for, then answer" +
+	next := personsSaid(heard.Messages) + "Weigh what they said against your task and whom you work for, then answer" +
 		ifOffers(ctx, SpeakInMeetTool, " with `"+SpeakInMeetTool+"`")
 	if heard.Outcome == 0 {
 		next += ", or put the meet's outcome" + ifOffers(ctx, CloseMeetTool, " with `"+CloseMeetTool+"`") +
@@ -990,12 +1035,33 @@ func heardNext(ctx context.Context, heard MeetHeard) string {
 	return next + "." + awaitsSaid(heard.Awaits)
 }
 
+// personsSaid says of each person who wrote one of messages what they are to the run that
+// heard it and to the meet, as a note of the message does (internal/agent/prompts); "" for
+// none.
+func personsSaid(messages []MeetMessage) string {
+	var (
+		said  string
+		names []string
+	)
+	for _, m := range messages {
+		if m.FromKind == "" || slices.Contains(names, m.From) {
+			continue
+		}
+		names = append(names, m.From)
+		if of := m.Relation.Said(m.From); of != "" {
+			said += of + " "
+		}
+		said += types.MeetPersonSaid(m.From) + " "
+	}
+	return said
+}
+
 // closed reports whether heard holds Crewlet's word that the meet is closed.
 func closed(heard MeetHeard) bool {
 	return slices.ContainsFunc(heard.Messages, func(m MeetMessage) bool { return m.Kind == types.MeetKindClosing })
 }
 
-// render answers a, each message fenced as its member's words. NONE IS THE READER'S
+// render answers a, each message fenced as its writer's words. NONE IS THE READER'S
 // OWN: a call hears the other members, and Crewlet.
 func (a meetAnswer) render(ctx context.Context, turn *turnctx.Turn, tool string) (tools.Result, error) {
 	read := newForeignRead(turn, turn.Seat.Handle())
@@ -1020,23 +1086,21 @@ func memberLabel(read *foreignRead, key, mine string) provenance.Label {
 	return types.ColleagueLabel(types.MeetSeatOf(key))
 }
 
-// fenceSaid fences the string at path as what the member key names said, for the
-// member mine ([memberLabel]). Empty text is not fenced.
-func fenceSaid(read *foreignRead, path fieldPath, key, mine, text string) {
-	if text == "" {
-		return
-	}
-	label := memberLabel(read, key, mine)
-	read.adopt(label)
-	read.fenceLabelled(path, label, text)
-}
-
-// fenceMessages fences the text of each message under the answer's `messages`
-// as its member's words, for the member mine.
+// fenceMessages fences the text of each message under the answer's `messages` as its
+// writer's words: a member's, for the member mine ([memberLabel]), or a person's
+// ([types.PersonLabel]). Empty text is not fenced.
 func fenceMessages(read *foreignRead, messages []MeetMessage, mine string) {
 	at := fieldPath{}.key("messages")
 	for i, m := range messages {
-		fenceSaid(read, at.index(i).key("text"), m.From, mine, m.Text)
+		if m.Text == "" {
+			continue
+		}
+		label := memberLabel(read, m.From, mine)
+		if m.FromKind != "" {
+			label = types.PersonLabel(m.FromKind, m.From)
+		}
+		read.adopt(label)
+		read.fenceLabelled(at.index(i).key("text"), label, m.Text)
 	}
 }
 
@@ -1256,7 +1320,8 @@ func heldNext(ctx context.Context, tool string, held MeetEnding) string {
 			fmt.Sprintf(", or read it now with `%s` and `after` %d", ReadMeetTool, held.After)) + "."
 	}
 	return "THIS CALL CHANGED NOTHING: something was said to you in the meet that had not reached you as you made " +
-		"it. " + where + " Weigh it, then answer it, or call `" + tool + "` again, as you did or changed."
+		"it. " + where + " " + personsSaid(held.Heard.Messages) + "Weigh it, then answer it, or call `" + tool +
+		"` again, as you did or changed."
 }
 
 // ---- answer_meet_outcome ----------------------------------------------- //

@@ -32,7 +32,7 @@ const push = (id: string, ref: string, extra: Record<string, unknown> = {}) => (
   actor_kind: "agent",
   actor_seat: "frontend",
   via: "engine",
-  run: { turn_id: "turn-1", work_backend: "worklet", work_key: "ENG-415" },
+  run: { turn_id: "turn-1", work_backend: "native", work_key: "ENG-415" },
   commands: [{ ref: `refs/heads/${ref}`, old: A, new: B, result: "ok" }],
   introduced_count: 1,
   pack_bytes: 8_400,

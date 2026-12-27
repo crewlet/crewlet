@@ -1482,9 +1482,11 @@ starts, to nine tenths of what its process may hold: the node's memory (the
 least of the machine's and every cgroup limit) less what the node holds outside
 the runtime. That is the store's [page cache](#the-page-cache), its
 [boxes' line](#the-boxes-line), the engine's own
-[parent process](../reference/cli.md#crewlet-run), on a node hosting boxes its
-session stores' rebuilds ([above](#when-the-host-runs-out-of-memory)) and, on a
-node serving Gitlet, a transfer's memory for each admitted git transfer, the
+[parent process](../reference/cli.md#crewlet-run), where a module of the company
+brings one its [programs](../getting-started/configuration.md#a-modules-program),
+on a node hosting boxes its session stores' rebuilds
+([above](#when-the-host-runs-out-of-memory)) and, on a node serving Gitlet, a
+transfer's memory for each admitted git transfer, the
 background budget its maintenance may hold and its read lane's git processes.
 [Memory lines](../reference/memory.md#every-line) gives every line's figure.
 Near the limit the collector works harder rather than let the heap grow, so
@@ -2897,6 +2899,8 @@ Every request a listener serves has an id. The engine answers it in `X-Request-I
 
 `logging.file.path` adds a durable copy of the log. It is a **second destination, not a redirect**: stderr keeps every line. Stderr is the only sink that exists before the document naming the file has been read, it is what a container platform captures, and it is where a boot failure and the [watchdog's exit
 notice](../concepts/seat-ownership.md) are written; a node silent there would look stopped. A deployment that wants the file alone redirects stderr in its unit file or container spec.
+
+**Every node also keeps a copy beside its store**, `<store.path>.log`, which [any node answers from](fleet.md#what-a-node-logged). It holds the lines at `info` and above in the JSON shape, takes 64 MB at most, and no setting changes or ends it. Collect the log from stderr or from this file, not from that copy.
 
 The two destinations each carry their own shape:
 

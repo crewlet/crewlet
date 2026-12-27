@@ -46,7 +46,8 @@ func meetSweepArgs() map[string]map[string]any {
 // sweepMeets is a meet whose every declared field holds words: agent-ceo
 // speaks them, Crewlet's own message quotes them, a run of agent-cto the meet
 // names by its key and the one that called it speak them, agent-ceo puts the outcome
-// in them, and the summary is them. Whatever a call says in it, it hears them back.
+// in them, a person with a seat and one with none say them from its page, and the
+// summary is them. Whatever a call says in it, it hears them back.
 type sweepMeets struct{ words string }
 
 var sweepMeetAt = time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
@@ -61,6 +62,8 @@ func (d sweepMeets) heard() []builtin.MeetMessage {
 		{Seq: 4, From: "agent-cto/" + sweepMeetRun, Text: d.words, At: sweepMeetAt},
 		{Seq: 5, From: "agent-cto", Text: d.words, At: sweepMeetAt},
 		{Seq: 6, From: "agent-ceo", Kind: types.MeetKindOutcome, Text: d.words, At: sweepMeetAt},
+		{Seq: 7, From: "ada", FromKind: iam.ActorHuman, Text: d.words, At: sweepMeetAt},
+		{Seq: 8, From: "grace.hopper", FromKind: iam.ActorOperator, Text: d.words, At: sweepMeetAt},
 	}
 }
 
@@ -84,12 +87,12 @@ func (d sweepMeets) Wait(context.Context, *turnctx.Turn, string, uuid.UUID, bool
 }
 
 func (d sweepMeets) Leave(context.Context, *turnctx.Turn, string, uuid.UUID, string) (builtin.MeetGone, error) {
-	return builtin.MeetGone{Closing: &builtin.MeetMessage{Seq: 7, Kind: types.MeetKindClosing,
+	return builtin.MeetGone{Closing: &builtin.MeetMessage{Seq: 9, Kind: types.MeetKindClosing,
 		Text: "Crewlet: " + d.words, At: sweepMeetAt}}, nil
 }
 
 func (d sweepMeets) PutOutcome(context.Context, *turnctx.Turn, string, uuid.UUID, string) (builtin.MeetEnding, error) {
-	return d.ending(7)
+	return d.ending(9)
 }
 
 func (d sweepMeets) SayDone(context.Context, *turnctx.Turn, string, uuid.UUID) (builtin.MeetEnding, error) {
@@ -97,7 +100,7 @@ func (d sweepMeets) SayDone(context.Context, *turnctx.Turn, string, uuid.UUID) (
 }
 
 func (d sweepMeets) SayMissing(context.Context, *turnctx.Turn, string, uuid.UUID, string) (builtin.MeetEnding, error) {
-	return d.ending(7)
+	return d.ending(9)
 }
 
 func (d sweepMeets) CloseNow(context.Context, *turnctx.Turn, string, uuid.UUID) (builtin.MeetEnding, error) {
@@ -124,18 +127,15 @@ func meetTool(t *testing.T, desk builtin.MeetDesk, name string) tools.SeatCallab
 	return nil
 }
 
-// A MEET'S WORDS REACH A MODEL FENCED AS THEIR WRITERS' WORDS. What a
-// member said in a meet, the outcome it put among it, reaches the run whatever call
-// hands it over, each in one fence of a meet's message naming the seat that wrote it, never the
-// key of the run that did, at a colleague's trust, another run of the reader's
-// own seat among them; the reader's own words are those of its member alone, the
-// seat's own place or the run the meet names by its key. Crewlet's own message is
-// fenced as the engine's, and the summary, a name, is labelled by the envelope.
-// The turn is said to have read every one of these writers.
+// A MEET'S WORDS REACH A MODEL FENCED AS THEIR WRITERS' WORDS, whatever call hands them
+// over: a member's under its seat, never its run's key, at a colleague's trust, another
+// run of the reader's own seat among them; a person's as theirs, by the seat they hold or
+// as one who holds none; the reader's own as its own, and Crewlet's as the engine's. The
+// summary, a name, is labelled by the envelope, and the turn is said to have read them all.
 //
-// Mutation: fence a message under the reader's own seat (own-writer), name a
-// run's writer by its key or by the reader's seat alone, read a run's own words as
-// a colleague's, or answer what a call hears without fencing it, and this goes red.
+// Mutation: fence a message under the reader's own seat (own-writer), name a run's writer
+// by its key or by the reader's seat alone, read a run's own words as a colleague's or a
+// person's as an agent's, or answer what a call hears without fencing it, and this goes red.
 func TestAMeetsWordsReachAModelFencedAsTheirWritersWords(t *testing.T) {
 	t.Parallel()
 	type wrote struct {
@@ -182,7 +182,9 @@ func TestAMeetsWordsReachAModelFencedAsTheirWritersWords(t *testing.T) {
 	}
 	ceo, engine := seat("colleague", "agent-ceo"), wrote{"authors=system]", provenance.Author{Kind: iam.ActorSystem}}
 	otherRun, own := seat("colleague", "agent-cto"), seat("own", "agent-cto")
-	heard := []wrote{ceo, engine, otherRun, otherRun, ceo}
+	ada := wrote{"trust=colleague authors=human:ada]", provenance.Author{Kind: iam.ActorHuman, Seat: "ada"}}
+	seatless := wrote{"trust=colleague authors=operator]", provenance.Author{Kind: iam.ActorOperator}}
+	heard := []wrote{ceo, engine, otherRun, otherRun, ceo, ada, seatless}
 	t.Run("wait_in_meet", func(t *testing.T) { check(t, builtin.WaitInMeetTool, caller, heard...) })
 	t.Run("speak_in_meet", func(t *testing.T) { check(t, builtin.SpeakInMeetTool, caller, heard...) })
 	t.Run("close_meet", func(t *testing.T) { check(t, builtin.CloseMeetTool, caller, heard...) })
@@ -191,10 +193,10 @@ func TestAMeetsWordsReachAModelFencedAsTheirWritersWords(t *testing.T) {
 	})
 	t.Run("leave_meet", func(t *testing.T) { check(t, builtin.LeaveMeetTool, caller, engine) })
 	t.Run("read_meet", func(t *testing.T) {
-		check(t, builtin.ReadMeetTool, caller, ceo, engine, otherRun, own, ceo)
+		check(t, builtin.ReadMeetTool, caller, ceo, engine, otherRun, own, ceo, ada, seatless)
 	})
 	t.Run("read_meet by the run it names", func(t *testing.T) {
-		check(t, builtin.ReadMeetTool, sweepMeetRun, ceo, engine, own, otherRun, ceo)
+		check(t, builtin.ReadMeetTool, sweepMeetRun, ceo, engine, own, otherRun, ceo, ada, seatless)
 	})
 }
 
@@ -611,11 +613,13 @@ func TestAWaitSaysHowItEndedAndWhatToDoNext(t *testing.T) {
 
 // A WAIT THAT HEARD NOTHING SAYS WHAT EACH OF THE OTHERS IS DOING, AND WHOM THE MEET
 // WAITS FOR, so that waiting again, going on or closing without them is a choice: who
-// was asked and has not answered; once an outcome is put, who is done with it and who
+// was asked and has not answered, a person among them, and once their answer is late to
+// go on without it; once an outcome is put, who is done with it and who
 // is not. How to close it without them is said to a caller that is done itself, which
 // could close it, and the caller the meet waits for is told that instead.
 //
-// Mutation: leave out what one is doing, name one that is done as not done, or offer the
+// Mutation: leave out what one is doing or a person asked, tell a late answer as one
+// still awaited, name one that is done as not done, or offer the
 // close to a caller that is not done, and this goes red.
 func TestAWaitThatHeardNothingSaysWhatTheOthersAreDoing(t *testing.T) {
 	t.Parallel()
@@ -652,6 +656,15 @@ func TestAWaitThatHeardNothingSaysWhatTheOthersAreDoing(t *testing.T) {
 			Others: []builtin.MeetOther{{Seat: "agent-ceo", Doing: builtin.MeetDoingWork}}},
 			says:   "Nobody else in it is done with the outcome in message 6 yet: agent-ceo (at work).",
 			awaits: "Your outcome in message 6 stands, and the meet waits for you"},
+		"a person was asked": {heard: builtin.MeetHeard{Others: []builtin.MeetOther{
+			{Seat: "agent-ceo", Doing: builtin.MeetDoingWaitHere}}, Asked: []builtin.MeetAsked{{Name: "ada", Seq: 7}}},
+			says: "Also in it: agent-ceo (waiting in this meet). No answer yet from ada, a person, to message 7."},
+		"a person asked is late": {heard: builtin.MeetHeard{Others: []builtin.MeetOther{
+			{Seat: "agent-ceo", Doing: builtin.MeetDoingWaitHere}}, Asked: []builtin.MeetAsked{
+			{Name: "ada", Seq: 7, Late: true}, {Name: "grace.hopper", Seq: 8}}},
+			says: "Also in it: agent-ceo (waiting in this meet). No answer yet from ada, a person, to message 7: the meet " +
+				"waits for them no longer. Go on without it: say in the outcome what is still open, and ask it where the " +
+				"work lives. No answer yet from grace.hopper, a person, to message 8."},
 	} {
 		tc.heard.Ended = builtin.MeetHeardNothing
 		got, _ := meetTool(t, &meetDesk{heard: tc.heard}, builtin.WaitInMeetTool).CallForTurn(ctx, turn,
@@ -693,6 +706,49 @@ func TestAHeardMessageIsWeighedAndTheOutcomeTakenUpFromThere(t *testing.T) {
 			strings.Contains(next, put) != tc.put || strings.Contains(next, word) != tc.word {
 			t.Errorf("%s: a run that heard a message is told %q", name, next)
 		}
+	}
+}
+
+// A PERSON'S MESSAGE IS HEARD WITH WHO THEY ARE, ahead of what to make of it and once
+// for each of them: what they are to the run, that they are no member, whom the meet
+// does not wait for and who may be gone, and how to ask them. A call it holds back says
+// the same. A member's says nothing of it.
+//
+// Mutations, each red: hear it as a member's; say it after the weighing, for each message,
+// or not to a call held back; leave out what they are to the run.
+func TestAPersonsMessageIsHeardWithWhoTheyAre(t *testing.T) {
+	t.Parallel()
+	ctx, turn, _ := meetRunCtx(t)
+	heard := builtin.MeetHeard{Ended: builtin.MeetHeardMessages, Messages: []builtin.MeetMessage{
+		{Seq: 5, From: "ada", FromKind: iam.ActorHuman, Relation: steer.RelationLead, Text: "Ship on Monday instead."},
+		{Seq: 6, From: "grace.hopper", FromKind: iam.ActorOperator, Relation: steer.RelationColleague, Text: "Or later."},
+		{Seq: 7, From: "ada", FromKind: iam.ActorHuman, Relation: steer.RelationLead, Text: "No, Monday."},
+		{Seq: 8, From: "agent-ceo", Relation: steer.RelationColleague, Text: "Monday works."}}}
+	says := "ada leads this seat, and is not whom this turn works for. " + types.MeetPersonSaid("ada") + " " +
+		"grace.hopper is a colleague, and not whom this turn works for. " + types.MeetPersonSaid("grace.hopper") + " "
+	for name, tc := range map[string]struct {
+		tool string
+		desk *meetDesk
+		args map[string]any
+		want string
+	}{
+		"a wait": {builtin.WaitInMeetTool, &meetDesk{heard: heard}, nil, says + "Weigh what they said"},
+		"a call held back": {builtin.AnswerMeetOutcomeTool, &meetDesk{ending: builtin.MeetEnding{Held: true, After: 4,
+			Heard: heard}}, map[string]any{"done": true}, says + "Weigh it, then answer it"},
+	} {
+		args := map[string]any{"meet_id": sweepMeet}
+		maps.Copy(args, tc.args)
+		got, _ := meetTool(t, tc.desk, tc.tool).CallForTurn(ctx, turn, args)
+		if next := answeredNext(t, got); !strings.Contains(next, tc.want) || strings.Count(next, "is a person") != 2 ||
+			strings.Contains(next, "agent-ceo") {
+			t.Errorf("%s heard two people and a member, and is told %q; want it to say %q", name, next, tc.want)
+		}
+	}
+	heard.Messages = heard.Messages[3:]
+	got, _ := meetTool(t, &meetDesk{heard: heard}, builtin.WaitInMeetTool).CallForTurn(ctx, turn,
+		map[string]any{"meet_id": sweepMeet})
+	if next := answeredNext(t, got); !strings.HasPrefix(next, "Weigh what they said") {
+		t.Errorf("a member's message is told as %q", next)
 	}
 }
 
@@ -885,11 +941,11 @@ func TestEveryMeetToolSaysWhetherItReadsAndWhetherItActs(t *testing.T) {
 // A SPOKEN MESSAGE SAYS WHOM IT WENT TO AND WHO IS OUT OF THE MEET. Whether
 // each member's run takes it is decided later on its node, so the answer says
 // only what the send knew: the message's number, its recipients, the members
-// out of the meet with why, and whether the meet waits for the speaker's own word on
-// its outcome.
+// out of the meet with why, where a person it names reads it, and whether the meet waits
+// for the speaker's own word on its outcome.
 //
-// Mutation: drop the recipients, the absent members or that word from the answer, and
-// this goes red.
+// Mutation: drop the recipients, the absent members, a person's page or that word from
+// the answer, and this goes red.
 func TestASpokenMessageSaysWhomItWentToAndWhoIsOutOfTheMeet(t *testing.T) {
 	t.Parallel()
 	turn, _ := readerTurn(t)
@@ -916,6 +972,13 @@ func TestASpokenMessageSaysWhomItWentToAndWhoIsOutOfTheMeet(t *testing.T) {
 	got, _ = meetTool(t, desk, builtin.SpeakInMeetTool).CallForTurn(ctx, turn, args)
 	if next := answeredNext(t, got); !strings.Contains(next, "Your outcome in message 5 stands, and the meet waits for you") {
 		t.Errorf("a speaker the meet waits for is told %q", next)
+	}
+	desk.spoken = builtin.MeetSpoken{Seq: 7, People: []string{"ada"}}
+	args["to"] = []any{"ada"}
+	got, _ = meetTool(t, desk, builtin.SpeakInMeetTool).CallForTurn(ctx, turn, args)
+	if next := answeredNext(t, got); !slices.Equal(desk.said.To, []string{"ada"}) ||
+		!strings.HasPrefix(next, "Your message is sent. ada can read it on the meet's page, if they are still there.") {
+		t.Errorf("a message to %v is told as %q, want it to say where a person reads it", desk.said.To, next)
 	}
 }
 

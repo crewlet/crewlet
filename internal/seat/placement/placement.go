@@ -580,9 +580,13 @@ func FromLease(lease coord.Lease) (NodeProfile, bool) {
 }
 
 // rolesFromMeta accepts both the []string this build writes and the []any a
-// JSON round trip through the lease store returns. Anything else — a bare
-// string, a number, an unknown name — resolves to the unset set, which means
-// every role.
+// JSON round trip through the lease store returns.
+//
+// A NAME THIS BUILD DOES NOT KNOW IS A LATER BUILD'S ROLE, and is kept beside those
+// it knows: such a peer has listed what it runs, and reading its row as every role
+// would have this node count on it for work it never does. A row with no name this
+// build knows, or anything else — a bare string, a number — resolves to the unset
+// set, which means every role.
 func rolesFromMeta(raw any) RoleSet {
 	var names []string
 	switch v := raw.(type) {
@@ -600,8 +604,14 @@ func rolesFromMeta(raw any) RoleSet {
 	default:
 		return nil
 	}
-	roles, err := ParseRoles(names)
-	if err != nil {
+	roles := make(RoleSet, len(names))
+	known := false
+	for _, name := range names {
+		role := NodeRole(name)
+		roles[role] = struct{}{}
+		known = known || slices.Contains(allRoles, role)
+	}
+	if !known {
 		return nil
 	}
 	return roles

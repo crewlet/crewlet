@@ -49,7 +49,7 @@ function render(ui: ReactElement) {
 const body = {
   secrets: [
     {
-      name: "DATADOG_WEBHOOK_TOKEN",
+      name: "PAGER_WEBHOOK_TOKEN",
       key_id: "k1",
       updated_at: "2026-08-23T15:00:00Z",
       updated_by: "founder",
@@ -71,7 +71,7 @@ const body = {
  * What `GET /config/references` answers: which fields of the active company
  * document name a ${VAR}. GITHUB_TOKEN has two readers on purpose — one
  * credential with several pointers is the shape the removal confirmation
- * exists for — and DATADOG_WEBHOOK_TOKEN has none.
+ * exists for — and PAGER_WEBHOOK_TOKEN has none.
  */
 const references = {
   revision: "rev-1",
@@ -127,7 +127,7 @@ test("the list comes from GET /secrets, on the browser's own session", async () 
   const spy = stubFetch((path) => (path === "/secrets" ? ok(body) : ok({})));
   render(<Secrets />);
 
-  expect(await screen.findByText("DATADOG_WEBHOOK_TOKEN")).toBeDefined();
+  expect(await screen.findByText("PAGER_WEBHOOK_TOKEN")).toBeDefined();
   expect(screen.getByText("GITHUB_TOKEN")).toBeDefined();
 
   const init = spy.mock.calls[0]?.[1];
@@ -166,7 +166,7 @@ test("a secret set through a token names its author, the credential under them",
 test("the screen never asks for a value", async () => {
   const spy = stubFetch((path) => (path === "/secrets" ? ok(body) : ok({})));
   render(<Secrets />);
-  await screen.findByText("DATADOG_WEBHOOK_TOKEN");
+  await screen.findByText("PAGER_WEBHOOK_TOKEN");
 
   const paths = spy.mock.calls.map(([input]) => String(input));
   for (const path of paths) {
@@ -352,10 +352,10 @@ test("a removal names every config field that points at the secret", async () =>
 // engine is asked exactly once.
 test("a secret nothing reads is removed without a second gesture", async () => {
   const spy = stubLoaded((path, init) =>
-    init?.method === "DELETE" ? ok({ name: "DATADOG_WEBHOOK_TOKEN", removed: true }) : null,
+    init?.method === "DELETE" ? ok({ name: "PAGER_WEBHOOK_TOKEN", removed: true }) : null,
   );
   render(<Secrets />);
-  await openRemove("DATADOG_WEBHOOK_TOKEN");
+  await openRemove("PAGER_WEBHOOK_TOKEN");
 
   expect(screen.queryByRole("checkbox")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Remove" }));
@@ -363,7 +363,7 @@ test("a secret nothing reads is removed without a second gesture", async () => {
   await eventually(() => {
     const gone = spy.mock.calls.find(([, init]) => init?.method === "DELETE");
     expect(gone).toBeDefined();
-    expect(String(gone?.[0])).toContain("/secrets/DATADOG_WEBHOOK_TOKEN");
+    expect(String(gone?.[0])).toContain("/secrets/PAGER_WEBHOOK_TOKEN");
   });
 });
 
@@ -550,7 +550,7 @@ test.each([
   expect(screen.queryByText(/Upstream overloaded|^conflict$/)).toBeNull();
   cleanup();
   render(<Secrets />);
-  await openRemove("DATADOG_WEBHOOK_TOKEN");
+  await openRemove("PAGER_WEBHOOK_TOKEN");
   fireEvent.click(screen.getByRole("button", { name: "Remove" }));
   expect(await screen.findByText(said)).toBeDefined();
   expect(screen.queryByText(/Upstream overloaded|^conflict$/)).toBeNull();
@@ -686,7 +686,7 @@ test("an empty store draws no strip of zeros above its empty state", async () =>
 });
 
 // THE NAME IS THE TABLE'S ONE FLEXIBLE TRACK. Name and Set by were both `1fr`,
-// so they split the spare width: at a 1280 window "DATADOG_WEBHOOK_TOK…" sat
+// so they split the spare width: at a 1280 window "PAGER_WEBHOOK_TOK…" sat
 // cut beside "founder" in ~120px of air, and beside a peek at 1440 every name
 // fell to "DAT…". The name is what a reader matches against the `${VAR}` in
 // their configuration, so it takes the spare width and never gives up a
@@ -699,11 +699,11 @@ test("an empty store draws no strip of zeros above its empty state", async () =>
 test("the tiles count what the answers say, never where a value lives", async () => {
   stubLoaded();
   render(<Secrets />);
-  await screen.findByText("DATADOG_WEBHOOK_TOKEN");
+  await screen.findByText("PAGER_WEBHOOK_TOKEN");
   expect(screen.queryByText(/resolve from this process's environment/)).toBeNull();
   expect(screen.queryByText("In the secret store")).toBeNull();
   const tile = screen.getByText("Read by nothing").closest(".crewlet-statcard")!;
-  // DATADOG_WEBHOOK_TOKEN has no reader in the fixture; GITHUB_TOKEN has two.
+  // PAGER_WEBHOOK_TOKEN has no reader in the fixture; GITHUB_TOKEN has two.
   expect(tile.textContent).toContain("1");
   expect(tile.textContent).toContain("no config field names them");
 });
@@ -718,7 +718,7 @@ test("a reference check that failed counts nothing as unread", async () => {
     return ok({});
   });
   render(<Secrets />);
-  await screen.findByText("DATADOG_WEBHOOK_TOKEN");
+  await screen.findByText("PAGER_WEBHOOK_TOKEN");
   const tile = screen.getByText("Read by nothing").closest(".crewlet-statcard")!;
   expect(tile.textContent).not.toMatch(/\d/);
   expect(tile.textContent).toContain("the reference check did not answer");
@@ -734,7 +734,7 @@ test("a reference check that failed counts nothing as unread", async () => {
 // wrote the store themselves, and `rekey`) have no entry.
 test("a credential's provenance is said as the path that wrote it", async () => {
   stubLoaded();
-  render(<CredentialPeek name="DATADOG_WEBHOOK_TOKEN" />);
+  render(<CredentialPeek name="PAGER_WEBHOOK_TOKEN" />);
   expect(await screen.findByText("written by an integration's setup")).toBeDefined();
   expect(provenance("api")).toBe("stored through the API: this console, the CLI or another client");
   expect(provenance("provision")).toBe("minted by an integration's provisioning pass");
@@ -784,7 +784,7 @@ describe("the credentials table", () => {
   test("the name is the one flexible track, and it is never narrower than itself", async () => {
     stubLoaded();
     const { container } = render(<Secrets />);
-    expect(await screen.findByText("DATADOG_WEBHOOK_TOKEN")).toBeDefined();
+    expect(await screen.findByText("PAGER_WEBHOOK_TOKEN")).toBeDefined();
     const all = tracks(container.querySelector<HTMLElement>(".crewlet-data-grid")!);
     expect(all).toHaveLength(7);
     expect(all[0]).toBe("minmax(max-content, 1fr)");
@@ -805,7 +805,7 @@ describe("the credentials table", () => {
           .closest(".crewlet-data-grid__row")
           ?.classList.contains("crewlet-data-grid__row--selected"),
       ).toBe(true);
-      const other = screen.getByText("DATADOG_WEBHOOK_TOKEN");
+      const other = screen.getByText("PAGER_WEBHOOK_TOKEN");
       expect(
         other
           .closest(".crewlet-data-grid__row")
@@ -875,7 +875,7 @@ describe("the credentials table", () => {
       box = width;
       stubLoaded();
       const { container } = render(<Secrets />);
-      expect(await screen.findByText("DATADOG_WEBHOOK_TOKEN")).toBeDefined();
+      expect(await screen.findByText("PAGER_WEBHOOK_TOKEN")).toBeDefined();
       const grid = container.querySelector<HTMLElement>(".crewlet-data-grid")!;
       return {
         heads: [...grid.querySelectorAll(".crewlet-data-grid__head > .crewlet-data-grid__th")].map(
@@ -930,7 +930,7 @@ describe("the credentials table", () => {
       expect(at.heads).toContain("Read by");
       cleanup();
       stubLoaded();
-      render(<CredentialPeek name="DATADOG_WEBHOOK_TOKEN" />);
+      render(<CredentialPeek name="PAGER_WEBHOOK_TOKEN" />);
       expect(await screen.findByText("Where it came from")).toBeDefined();
       for (const column of hidden) {
         expect(screen.getAllByText(column).length, column).toBeGreaterThan(0);

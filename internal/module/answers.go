@@ -37,8 +37,9 @@ type Answers struct {
 	// decides.
 	Rules []Rule
 
-	// Says is where an answer holds the vendor's own sentence about it.
-	Says Path
+	// Says is the vendor's own sentence about its answer. A vendor with two
+	// generations of its API writes it in two places.
+	Says Value
 
 	// Waits are the headers in which a busy answer says how long to wait,
 	// beside the standard Retry-After.
@@ -67,6 +68,15 @@ func (a Answers) Wait(d Doc, now time.Time) (time.Duration, bool) {
 		}
 	}
 	return 0, false
+}
+
+// ReadsBody reports whether what an answer means may stand in its body: not before
+// that is read.
+func (a Answers) ReadsBody() bool {
+	inside := func(c Condition) bool {
+		return slices.ContainsFunc(c, func(t Test) bool { return t.Path.root == inBody })
+	}
+	return inside(a.OK) || slices.ContainsFunc(a.Rules, func(r Rule) bool { return inside(r.When) })
 }
 
 // Read is what an answer with this status means.
@@ -120,7 +130,7 @@ func (a at) answers() Answers {
 		"gone":      rules(Gone),
 		"busy":      rules(Busy),
 		"down":      rules(Down),
-		"says":      func(v at) { out.Says = v.pathInto() },
+		"says":      func(v at) { out.Says = v.value() },
 		"wait":      func(v at) { v.oneOrMore(4, func(v at) { out.Waits = append(out.Waits, v.phrase(maxLabel)) }) },
 	})
 	return out

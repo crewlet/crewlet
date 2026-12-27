@@ -14,6 +14,20 @@ func (c Card) MarshalJSON() ([]byte, error) {
 	if w.Findings == nil {
 		w.Findings = []string{}
 	}
+	if w.Sends == nil {
+		w.Sends = []CardRequest{}
+	}
+	return json.Marshal(w)
+}
+
+// MarshalJSON sends a request's headers as an object, never null: most write
+// none of their own.
+func (r CardRequest) MarshalJSON() ([]byte, error) {
+	type wire CardRequest
+	w := wire(r)
+	if w.Header == nil {
+		w.Header = map[string]string{}
+	}
 	return json.Marshal(w)
 }
 

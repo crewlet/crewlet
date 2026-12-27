@@ -663,8 +663,9 @@ func TestAPeersTruncationIsTheRunnersWriteFenceNotItsIdentity(t *testing.T) {
 
 	diverged := &statelog.Truncation{Peer: "node-newer", Seq: 3, Last: 5, Diverged: true}
 	h.runner.ObserveTruncation(h.runner.Stance(), diverged)
-	if err := h.runner.Truncated(); err == nil || !strings.Contains(err.Error(), "another record") {
-		t.Fatalf("a diverged peer's truncation reads %v", err)
+	if err := h.runner.Truncated(); err == nil ||
+		!strings.Contains(err.Error(), "applied another record at 3") || !strings.Contains(err.Error(), "or held until it was trimmed") {
+		t.Fatalf("a diverged peer's truncation reads %v, and a trim can have taken that record", err)
 	}
 
 	if _, cleared := h.runner.ObserveTruncation(h.runner.Stance(), nil); !cleared {

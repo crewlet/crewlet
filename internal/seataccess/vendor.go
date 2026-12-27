@@ -107,7 +107,7 @@ type PassReads interface {
 // Session is one pass's connection to the vendor.
 type Session interface {
 	// Options is what the vendor offers on lane now: its levels in its own
-	// order, read live where the vendor lists them (Datadog roles, Jira
+	// order, read live where the vendor lists them (Jira
 	// project roles, Confluence space roles, GitLab custom roles) and from
 	// its fixed set otherwise, and the scope it lists now. A [DocumentReach]
 	// vendor's reach is the document's, which [ReadOptions] applies over
@@ -217,6 +217,10 @@ type ApplyInput struct {
 	// retire after it ([Minted.CredentialID]). Empty for an op's first step.
 	Prior []StepResult
 
+	// Credential is the seat's as this op began, nil for none. Record has the new
+	// one from the step that made it, and only this still says which one it replaces.
+	Credential *Credential
+
 	// HandIn is the credential a person pasted for this seat ([Ask.HandIn]),
 	// empty where none was. Never logged.
 	HandIn string `json:"-"`
@@ -224,9 +228,6 @@ type ApplyInput struct {
 	// Disconnect is a step of the integration's disconnect, after which no
 	// pass reads this seat again ([SyncInput.Disconnect]).
 	Disconnect bool
-
-	// Release is a person keeping the account at the vendor ([Ask.Release]).
-	Release bool
 }
 
 // HandsIn is a session whose seat credential a person creates at the vendor
@@ -270,14 +271,23 @@ type HandedIn struct {
 // StepResult is what one step did.
 type StepResult struct {
 	// AccountID and Account are set by a step that created the account: the
-	// vendor's identifier, which the ledger records, and its own name for it.
+	// vendor's identifier, which the ledger records, its own name for it, and the
+	// other ids its events name it by.
 	AccountID string
 	Account   string
+	Also      []string
 
 	// Minted are credentials the step created, which the sync seals under
 	// the seat's engine-owned names. A value that cannot be sealed is revoked
 	// through its Revoke, for every vendor.
 	Minted []Minted
+
+	// Kept are the credential fields the step sealed itself under the seat's
+	// engine-owned names, as its [Session] does whose vendor's answer is read by
+	// somebody no credential may reach. The sync records them and seals nothing.
+	// CredentialID is the vendor's for what was made ([Credential.ID]).
+	Kept         []string
+	CredentialID string
 
 	// Revoked are the fields whose sealed values this step made dead (an off
 	// that revoked the token, a rotate's old key), which the sync clears from
@@ -390,7 +400,7 @@ type Catalog struct {
 	Kind integration.Kind
 
 	// Credentials are the fields the engine seals per seat for this kind, the
-	// credential itself first: `APP_KEY` for Datadog; `TOKEN` and `EMAIL`
+	// credential itself first: `TOKEN` for GitLab; `TOKEN` and `EMAIL`
 	// for Atlassian; `BOT_TOKEN` and `SIGNING_SECRET` for Slack; `APP_KEY`
 	// and `APP_WEBHOOK_SECRET` for GitHub. Each is sealed under
 	// [Catalog.SinkName]. Empty only where every lane's credential is issued
@@ -404,6 +414,11 @@ type Catalog struct {
 
 	// Lanes are the lanes this kind grants, each with what it offers.
 	Lanes []LaneSpec
+
+	// Looks is a kind whose create may go out and never be answered, and whose
+	// session finds what became of it by a mark on the account and not by its
+	// name. The ledger then says that one was tried ([Record.Tried]).
+	Looks bool
 
 	// SignedIn is a kind whose account for a seat is whoever its credential
 	// signs in as. A person may paste another account's at any time, so the
@@ -426,6 +441,23 @@ func (c Catalog) Lane(lane Lane) (LaneSpec, bool) {
 		}
 	}
 	return LaneSpec{}, false
+}
+
+// fixed is o with what the catalog says of its lane whatever the vendor answers.
+func (c Catalog) fixed(o Options) Options {
+	if spec, ok := c.Lane(o.Lane); ok {
+		o.Scoped, o.ScopeRequired, o.ScopeWords = spec.Scoped, spec.ScopeRequired, spec.ScopeWords
+		o.Levelled, o.SignedIn = spec.Levels, c.SignedIn
+	}
+	return o
+}
+
+// ScopeWords are a scope's own words: what its entries are, a single one of them, and
+// what an agent that names none reaches.
+type ScopeWords struct {
+	Label string `json:"label"`
+	One   string `json:"one"`
+	Empty string `json:"empty,omitempty"`
 }
 
 // LaneSpec is what one lane offers, statically.
@@ -453,6 +485,10 @@ type LaneSpec struct {
 	// (config.SeatScopeRequired restates it, held equal by a test).
 	ScopeRequired bool
 
+	// ScopeWords is what a connected module calls its scope; nil for the engine's own
+	// lanes, whose words a surface has.
+	ScopeWords *ScopeWords
+
 	// CreatedBy and EnabledBy are who makes the account and who turns it
 	// back on: [ByYou] for a GitHub App's creation and a Slack install.
 	CreatedBy StepActor
@@ -464,16 +500,11 @@ type LaneSpec struct {
 	// reinstall.
 	Rotatable bool
 
-	// Releasable is whether a person may keep at the vendor an account a
-	// step waits for them to delete ([ActionRelease]): an Expo robot keeps
-	// its builds' author. False where what is kept is only a credential,
-	// which would stay live and unwatched.
-	Releasable bool
-
 	// BoxEnv is each variable the lane's tool, a CLI in the seat's executor
 	// box, reads one of the lane's credentials from, by its sealed field
-	// (Expo's EXPO_TOKEN from TOKEN); empty where its tool is a server. The
-	// engine sets each in the box of a seat on at the lane ([BoxDefaults]).
+	// (doctl's DIGITALOCEAN_ACCESS_TOKEN from TOKEN); empty where its tool is a
+	// server. The engine sets each in the box of a seat on at the lane
+	// ([BoxDefaults]).
 	BoxEnv []BoxVar
 
 	// Issued is the field of a lane whose credential the engine issues at use
@@ -525,9 +556,7 @@ func ReadOptions(ctx context.Context, v Vendor, sess Session, in OpenInput, lane
 		return Options{}, err
 	}
 	opts.Lane = lane
-	if spec, ok := v.Catalog().Lane(lane); ok {
-		opts.Scoped, opts.ScopeRequired = spec.Scoped, spec.ScopeRequired
-	}
+	opts = v.Catalog().fixed(opts)
 	opts = WithReach(opts, v, in.Config, in.Org)
 	opts.ReadAt = time.Now().UTC()
 	if g, ok := sess.(Granter); ok {
@@ -539,7 +568,7 @@ func ReadOptions(ctx context.Context, v Vendor, sess Session, in OpenInput, lane
 		if opts.Grants == nil {
 			opts.Grants = []GrantEntry{}
 		}
-		terms := GrantTermsOf(lane)
+		terms := GrantTermsOf(in.Config, lane)
 		opts.GrantWhole, opts.GrantAccount = terms.Whole, terms.Account
 	}
 	return opts, nil
@@ -656,7 +685,7 @@ type BoxFile struct {
 	PathEnv string
 
 	// Rewritten is a file the completion poll keeps current for as long as
-	// the run lasts, where Content is one credential issued at use, which
+	// the run lasts, where Content holds a credential issued at use, which
 	// renews under a running box; a launch alone writes the rest.
 	Rewritten bool
 }
@@ -741,6 +770,12 @@ type Options struct {
 	// ScopeRequired is [LaneSpec.ScopeRequired].
 	ScopeRequired bool `json:"scope_required,omitempty"`
 
+	// ScopeWords is [LaneSpec.ScopeWords], Levelled [LaneSpec.Levels] whatever Levels
+	// holds, and SignedIn [Catalog.SignedIn].
+	ScopeWords *ScopeWords `json:"scope_words,omitempty"`
+	Levelled   bool        `json:"levelled,omitempty"`
+	SignedIn   bool        `json:"signed_in,omitempty"`
+
 	// ToolServer is the mcp_servers entry a per-seat tool server for the lane
 	// is started from ([ToolServerOf]), so a remedy can name it; empty where
 	// no server reads the lane's credential.
@@ -749,10 +784,6 @@ type Options struct {
 	// Rotatable is whether a person can ask for a seat's credential on this
 	// lane to be rotated ([LaneSpec.Rotatable]).
 	Rotatable bool `json:"rotatable,omitempty"`
-
-	// Releasable is whether a person may keep the account at the vendor
-	// rather than delete it ([LaneSpec.Releasable]).
-	Releasable bool `json:"releasable,omitempty"`
 
 	// ActionURL is where a person takes the lane's [ByYou] steps at the
 	// vendor, which each such step drawn without one of its own carries.
@@ -902,7 +933,7 @@ type Level struct {
 	// vendor ships.
 	Custom bool `json:"custom,omitempty"`
 
-	// Administers marks an administration role (D10): Datadog Admin Role,
+	// Administers marks an administration role (D10):
 	// GitLab Maintainer and Owner, Jira Administrators, Confluence Admin.
 	// DERIVED by the vendor from its own facts, never stored in the
 	// document.

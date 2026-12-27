@@ -6,19 +6,16 @@ package types
 // when a turn is on nothing — belongs to the engine that dispatches the turn;
 // what lives here is the shape every event, row and screen reads it as.
 
-// WorkBackend names the tracker a work item lives in.
+// WorkBackend names the tracker a work item lives in: one of those below, or a
+// connected app, by the name of the connection.
 //
 // NOT the company's configured tracker (config.TrackerBackend): that says
 // where a company keeps ITS work; this says where one ITEM lives. A company on
 // the Worklet still has seats woken by a GitHub or GitLab issue, so the set
 // here is wider than the trackers a company can choose.
-//
-// A plain string on the wire, so a backend a newer node names round-trips as a
-// value rather than failing; [WorkBackend.Valid] asks whether this build knows
-// it.
 type WorkBackend string
 
-// The places a work item can live.
+// The trackers the engine hosts or has an integration of its own for.
 const (
 	// WorkWorklet is a Worklet task. Its value, `native`, is part of every
 	// stored item ref (`native:<task id>`) and every event's `work_item`.
@@ -34,14 +31,32 @@ const (
 	WorkGitLab WorkBackend = "gitlab"
 )
 
-// Valid reports whether this build knows b.
+// Valid reports whether b could name a tracker: small letters, digits and
+// underscores after a letter, as every connection is named. Whether the company has
+// that connection is not asked: an item is known by its [WorkItem.Ref] for longer.
 func (b WorkBackend) Valid() bool {
+	for i, r := range b {
+		if (r < 'a' || r > 'z') && (i == 0 || r != '_' && (r < '0' || r > '9')) {
+			return false
+		}
+	}
+	return b != ""
+}
+
+// BuiltIn reports a tracker the engine hosts or has an integration of its own for.
+func (b WorkBackend) BuiltIn() bool {
 	switch b {
 	case WorkWorklet, WorkJira, WorkGitHub, WorkGitLab:
 		return true
 	}
 	return false
 }
+
+// MaxAppItemBytes is the most that a connected app's item's id, key and project each
+// take as JSON writes them, since nothing else bounds what an app calls them. An item
+// at it fits every record that holds one: a meet has the least room
+// (coord.MaxMeetWorkItemBytes).
+const MaxAppItemBytes = 200
 
 // WorkItem names the one work item a turn is charged to, on the wire as
 // `work_item{backend, id, key, project}`.
@@ -55,19 +70,20 @@ type WorkItem struct {
 	Backend WorkBackend `json:"backend"`
 	// ID is the item's identity inside that tracker: the value it never
 	// hands to another item and does not change when the item is renamed
-	// or moved: a Worklet task id, a Jira issue id, and on a code host the
-	// repository's or project's numeric id joined to the item's number:
-	// `<repository id>#<number>` on GitHub, `<project id>!<iid>` for a
-	// GitLab merge request and `<project id>#<iid>` for an issue. NOT the
-	// code host's own global id, because GitHub gives a pull request two
-	// of those — an issue comment carries the issue face's and a review the
-	// pull request's — so one pull request would be two items depending on
-	// which event woke the turn. Never a bare number either, which is only
-	// unique inside one repository and would make two different items one
-	// [WorkItem.Ref].
+	// or moved: a Worklet task id, a Jira issue id, the id a connected app's
+	// module names, and on a code host the repository's or project's numeric
+	// id joined to the item's number: `<repository id>#<number>` on GitHub,
+	// `<project id>!<iid>` for a GitLab merge request and `<project id>#<iid>`
+	// for an issue. NOT the code host's own global id, because GitHub gives a
+	// pull request two of those — an issue comment carries the issue face's and
+	// a review the pull request's — so one pull request would be two items.
+	// Never a bare number either, which is only unique inside one repository
+	// and would make two different items one [WorkItem.Ref].
 	ID string `json:"id"`
 	// Key is the human label the tracker shows — "ENG-412", "acme/api#88" —
-	// as it read when the turn named the item.
+	// as it read when the turn named the item. A connected app's follows the
+	// connection's name, `desk/ENG-412`: most readers say a key without its
+	// tracker, and the app may have one that Worklet has too.
 	Key string `json:"key"`
 	// Project is the container the item was in when the turn named it: a
 	// Worklet project key, a Jira project, a repository path.

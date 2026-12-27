@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/atlassianhost"
 	"github.com/crewlet/crewlet/internal/envref"
@@ -29,9 +28,7 @@ type Integrations struct {
 	Slack           *Slack           `yaml:"slack,omitempty" json:"slack,omitempty" desc:"Slack working-indicator settings. Each seat carries its own app under role.integrations.slack. Absent = disabled."`
 	GitHub          *GitHub          `yaml:"github,omitempty" json:"github,omitempty" desc:"GitHub.com or Enterprise Server, webhook secret and provisioning. Absent = disabled."`
 	GitLab          *GitLab          `yaml:"gitlab,omitempty" json:"gitlab,omitempty" desc:"GitLab instance, webhook signing and provisioning. Absent = disabled."`
-	Datadog         *Datadog         `yaml:"datadog,omitempty" json:"datadog,omitempty" desc:"Datadog monitor alerts delivered as inbound events. Absent = disabled."`
 	Cloudflare      *Cloudflare      `yaml:"cloudflare,omitempty" json:"cloudflare,omitempty" desc:"Cloudflare account and provisioner token, used to mint one account API token per agent. Absent = disabled."`
-	Expo            *Expo            `yaml:"expo,omitempty" json:"expo,omitempty" desc:"Expo account the agents' robot users act for: a person creates each agent's robot and pastes its token. Absent = disabled."`
 	DigitalOcean    *DigitalOcean    `yaml:"digitalocean,omitempty" json:"digitalocean,omitempty" desc:"DigitalOcean team the agents' tokens act in: a person creates each agent's personal access token and pastes it. Absent = disabled."`
 	Scaleway        *Scaleway        `yaml:"scaleway,omitempty" json:"scaleway,omitempty" desc:"Scaleway Organization and provisioner key, used to make one IAM application, policy and API key per agent. Absent = disabled."`
 	GoogleCloud     *GoogleCloud     `yaml:"google_cloud,omitempty" json:"google_cloud,omitempty" desc:"Google Cloud provisioner service account and federation key, used to create one service account per agent and grant it on the projects prepared for Crewlet. Absent = disabled."`
@@ -84,9 +81,8 @@ const MinCheckInterval = time.Minute
 // DefaultCheckInterval is what an unset [Integrations.CheckIntervalSeconds]
 // means.
 //
-// Restated here rather than imported from internal/integration for the reason
-// [Datadog.HandleTagOrDefault] gives — config is the leaf every other package
-// depends on — and asserted equal to integration.DefaultSchedule.Settled by a
+// Restated here rather than imported from internal/integration, since config
+// is the leaf every other package depends on, and asserted equal to integration.DefaultSchedule.Settled by a
 // test.
 const DefaultCheckInterval = 10 * time.Minute
 
@@ -142,14 +138,8 @@ func (i *Integrations) validate(path Path) error {
 	if i.Jira != nil {
 		p.wrap(i.Jira.validate(at(path, "jira"), i.DiscoversAtlassianSite(), i.Atlassian.Declared()))
 	}
-	if i.Datadog != nil {
-		p.wrap(i.Datadog.validate(at(path, "datadog")))
-	}
 	if i.Cloudflare != nil {
 		p.wrap(i.Cloudflare.validate(at(path, "cloudflare")))
-	}
-	if i.Expo != nil {
-		p.wrap(i.Expo.validate(at(path, "expo")))
 	}
 	if i.DigitalOcean != nil {
 		p.wrap(i.DigitalOcean.validate(at(path, "digitalocean")))
@@ -259,16 +249,14 @@ type Jira struct {
 	// points at, so a change of public base leaves no live orphan delivering
 	// nowhere. It must differ between two deployments watching ONE instance
 	// (staging and production share this document): with one name each pass
-	// would repoint the other's hook. Datadog has the same knob for the same
-	// reason.
+	// would repoint the other's hook.
 	WebhookName string `yaml:"webhook_name,omitempty" json:"webhook_name,omitempty" desc:"Name the engine's own Jira webhook is registered under; give two deployments watching one instance two names (default crewlet)."`
 }
 
 // WebhookNameOrDefault is the name the engine's hook carries at Jira.
 //
-// Restated here rather than imported from internal/jira for the reason
-// [Datadog.HandleTagOrDefault] gives — config is the leaf the vendor packages
-// depend on — and asserted equal by a test.
+// Restated here rather than imported from internal/jira, since config
+// is the leaf the vendor packages depend on, and asserted equal by a test.
 func (j *Jira) WebhookNameOrDefault() string {
 	if name := strings.TrimSpace(j.WebhookName); name != "" {
 		return name
@@ -415,9 +403,8 @@ type Confluence struct {
 	// Center signs the body with WebhookSecret; Cloud signs nothing, drops
 	// userinfo, and honours no registration field, so the only credential
 	// it can carry is one written into the URL it was registered with.
-	// That is exactly Datadog's ceiling and it gets Datadog's treatment: a
-	// token doing a signing key's job with none of the guarantees, rotated
-	// like one, never logged.
+	// So it is a token doing a signing key's job with none of the guarantees,
+	// rotated like one, never logged.
 	WebhookToken string `secret:"true" yaml:"webhook_token,omitempty" json:"webhook_token,omitempty" desc:"Shared token for Confluence Cloud webhooks, carried in the registered URL; minted by crewlet confluence provision."`
 }
 
@@ -514,10 +501,9 @@ func (c *Confluence) validate(path Path, discovers bool, declared atlassianhost.
 // sharedToken refuses a token too weak to be the whole authentication for a
 // route.
 //
-// TWO ROUTES HAVE NOTHING ELSE: Datadog's provider attaches headers with fixed
-// values and Confluence Cloud's attaches nothing, so neither delivery can be
-// signed; see [secrets.CheckSharedToken] for the rule and the number. Every
-// other inbound route verifies an HMAC, where [whsec] refuses a weak secret.
+// ONE ROUTE HAS NOTHING ELSE: Confluence Cloud signs no delivery; see
+// [secrets.CheckSharedToken] for the rule and the number. Every other inbound
+// route verifies an HMAC, where [whsec] refuses a weak secret.
 //
 // A ${VAR} IS UNKNOWN, NOT WRONG: Tier B holds a pointer verbatim and resolves
 // it where the transport is built. The webhook edge makes the same check on the
@@ -706,37 +692,6 @@ func hasHTTPScheme(url string) bool {
 		envref.Has(url)
 }
 
-// DatadogProvisioning is what the engine creates at Datadog: one service
-// account per agent seat, each holding a role and its own application key.
-//
-// SEPARATE FROM THE INBOUND HALF above, because the two are genuinely
-// different integrations sharing a name — but not optional, and that is a
-// change from what this was. A company could once accept alerts with nothing
-// here, by pasting the engine's address into Datadog's webhook form by hand;
-// the engine registers that webhook itself now, so an enabled block without
-// this pair has nothing at Datadog pointing at it and receives no delivery
-// ever. The identity half — a service account per agent seat, each holding a
-// role and its own application key — is what the same pair additionally buys.
-type DatadogProvisioning struct {
-	// Site is the Datadog region, e.g. datadoghq.eu. A key issued in one
-	// region is refused by every other and the hostname is the only thing
-	// that tells them apart, so this is checked against Datadog's own list
-	// rather than accepted.
-	Site string `yaml:"site,omitempty" json:"site,omitempty" desc:"Datadog region hostname, e.g. datadoghq.com."`
-
-	// APIKey and AppKey are the pair every Datadog call carries. They are
-	// not interchangeable: the API key says which organization, and the
-	// application key says which user acts.
-	APIKey string `secret:"true" yaml:"api_key,omitempty" json:"api_key,omitempty" desc:"Datadog API key; says which organization."`
-	AppKey string `secret:"true" yaml:"app_key,omitempty" json:"app_key,omitempty" desc:"Datadog application key; says which user acts."`
-
-	// EmailDomain is the domain each agent's service-account address is
-	// built under. Service accounts need an address Datadog will accept
-	// and never deliver to, so it is a domain the company controls rather
-	// than a real mailbox.
-	EmailDomain string `yaml:"email_domain,omitempty" json:"email_domain,omitempty" desc:"Domain agent service-account addresses are built under."`
-}
-
 // GitHub is the org-level GitHub block.
 //
 // Symmetric with [GitLab] with two differences that come from what GitHub is:
@@ -918,7 +873,7 @@ type GitLab struct {
 	// hook and one per project per change, delivering nowhere). It must differ
 	// between two deployments watching ONE instance (staging and production
 	// share this document): with one name each pass would repoint the other's
-	// hooks. Jira and Datadog have the same knob for the same reason.
+	// hooks. Jira has the same knob for the same reason.
 	WebhookName string `yaml:"webhook_name,omitempty" json:"webhook_name,omitempty" desc:"Name every hook the engine registers on this instance carries; give two deployments watching one instance two names (default crewlet)."`
 
 	// Provisioning is read by the engine's own reconcile loop as well as by
@@ -929,9 +884,8 @@ type GitLab struct {
 
 // WebhookNameOrDefault is the name this engine's hooks carry at GitLab.
 //
-// Restated here rather than imported from internal/gitlab for the reason
-// [Datadog.HandleTagOrDefault] gives — config is the leaf the vendor packages
-// depend on — and asserted equal by a test.
+// Restated here rather than imported from internal/gitlab, since config
+// is the leaf the vendor packages depend on, and asserted equal by a test.
 func (g *GitLab) WebhookNameOrDefault() string {
 	if name := strings.TrimSpace(g.WebhookName); name != "" {
 		return name
@@ -993,9 +947,8 @@ type GitLabProvisioning struct {
 
 // GitLabMode is where this company's GitLab service accounts are owned.
 //
-// Restated here rather than imported from internal/gitlab for the reason
-// [Datadog.HandleTagOrDefault] gives — config is the leaf the vendor packages
-// depend on — and asserted equal to gitlab.Modes() by a test.
+// Restated here rather than imported from internal/gitlab, since config
+// is the leaf the vendor packages depend on, and asserted equal to gitlab.Modes() by a test.
 type GitLabMode string
 
 const (
@@ -1290,19 +1243,6 @@ func forgeProductName(product string) string {
 	return map[string]string{"jira": "Jira", "confluence": "Confluence"}[product]
 }
 
-// DatadogIgnore is the route_to value that means "wake nobody".
-//
-// A VALUE, not an empty string, and the difference is the whole point. Empty
-// is a company that has not answered the question, and an alert reaching
-// nobody through it is a silent hole in the coverage this integration exists
-// to provide. This is the same outcome ASKED FOR: only the monitors somebody
-// has labelled wake an agent, and the rest stay with whatever Datadog already
-// does about them.
-//
-// It lives here rather than in internal/datadog because config validation
-// needs it and this package imports nothing from the engine.
-const DatadogIgnore = "none"
-
 // Atlassian is the organization one service account per agent is created in.
 //
 // A DIFFERENT THING FROM THE TWO PRODUCT BLOCKS. Jira and Confluence are sites
@@ -1340,222 +1280,4 @@ type Atlassian struct {
 	// way the reference suggests authenticates for everything here except
 	// the one call that creates an account.
 	APIKey string `secret:"true" yaml:"api_key,omitempty" json:"api_key,omitempty" desc:"Unscoped organization API key. A scoped key is refused by the account-management API."`
-}
-
-// Datadog turns monitor alerts into inbound events, so a firing monitor can
-// wake a seat the same way a comment on a merge request does.
-//
-// It is the one inbound integration that CANNOT SIGN A BODY: Datadog's Webhooks
-// attach custom headers only with fixed values, so nothing varies with the
-// payload to compute an HMAC over. The strongest check offered is a shared
-// token in a header, which this verifies. A replayed delivery is
-// indistinguishable from a fresh one and anyone holding the token can forge an
-// alert: treat WebhookToken as a signing key.
-type Datadog struct {
-	Enabled bool `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"Turn the integration on."`
-
-	// WebhookToken is compared against the X-Crewlet-Token header.
-	// Required when enabled, on the same terms as every other secret
-	// here: a route with nothing to check against cannot tell a real
-	// delivery from anyone's POST.
-	WebhookToken string `secret:"true" yaml:"webhook_token,omitempty" json:"webhook_token,omitempty" desc:"Shared token compared against X-Crewlet-Token; required when enabled."`
-
-	// WebhookName is the name of the webhook definition the engine keeps at
-	// Datadog, and so the monitor handle `@webhook-crewlet` by default.
-	//
-	// Configurable because the name is Datadog's PRIMARY KEY for a webhook, and
-	// a staging and a production deployment may watch one organization.
-	//
-	// CHANGING IT LEAVES THE PREVIOUS DEFINITION IN PLACE and the engine
-	// REPORTS that ([integration.FindingRegistrationOrphaned], an advisory):
-	// monitors naming the old handle keep delivering through it, and deleting
-	// it would silence them, and Datadog serves no listing (a GET answers 405)
-	// to find it later. Repoint the monitors, then remove the old definition.
-	WebhookName string `yaml:"webhook_name,omitempty" json:"webhook_name,omitempty" js:"maxlen=255" desc:"Name of the webhook the engine keeps at Datadog; monitors name it as @webhook-<name> (default crewlet). At most 255 characters."`
-
-	// HandleTag is the monitor tag key that names the seat an alert wakes,
-	// so a monitor tagged `crewlet:sre-lead` reaches that seat.
-	//
-	// Configurable rather than fixed because the key becomes a tag on the
-	// operator's own monitors, sitting beside their existing conventions
-	// in every Datadog list and filter, and a company with its own
-	// ownership scheme should be able to name it accordingly.
-	HandleTag string `yaml:"handle_tag,omitempty" json:"handle_tag,omitempty" desc:"Monitor tag key naming the seat an alert wakes (default crewlet)."`
-
-	// Provisioning is what the engine creates AT Datadog, and it is
-	// REQUIRED when the block is enabled.
-	//
-	// It reads as decoration on an otherwise working inbound block and is
-	// not: the engine registers the webhook that makes an alert arrive at
-	// all, and nothing else does. A block without this pair serves its
-	// route, checks its token, reports itself connected, and receives
-	// nothing — the same not-there coverage `route_to` guards against one
-	// step earlier. Creating a service account per agent seat is a second
-	// thing the same pair happens to pay for, not the reason it is
-	// required. [Datadog.validate] refuses an enabled block without it.
-	Provisioning *DatadogProvisioning `yaml:"provisioning,omitempty" json:"provisioning,omitempty" desc:"Inputs for provisioning agent identities at Datadog."`
-
-	// RouteTo is the seat an alert whose monitor names nobody wakes.
-	//
-	// REQUIRED when enabled, and it is the only routing floor in this file.
-	// Every other surface routes by identity: an alert is the one delivery
-	// that can legitimately name no party at all, because a monitor is not
-	// addressed to anyone. Without a floor those alerts are accepted,
-	// verified, counted and dropped, which is the worst state an alerting
-	// integration can be in: it looks exactly like coverage.
-	RouteTo string `yaml:"route_to,omitempty" json:"route_to,omitempty" desc:"Handle of the seat an alert naming no owner wakes; required when enabled."`
-}
-
-// DatadogSites is every Datadog region a company may name.
-//
-// Restated here rather than imported from internal/datadog for the reason
-// [Datadog.HandleTagOrDefault] states — config is the leaf the vendor
-// packages depend on, and reaching the other way for a list would invert
-// that — and asserted equal to datadog.Sites() by the same test.
-//
-// CHECKED rather than accepted, because the hostname is the only thing that
-// distinguishes one region's keys from another's: a typo is a credential that
-// authenticates nowhere, reported by Datadog as a rejected key.
-//
-//nolint:gochecknoglobals // an immutable list, not state
-var DatadogSites = []string{
-	"datadoghq.com",
-	"us3.datadoghq.com",
-	"us5.datadoghq.com",
-	"datadoghq.eu",
-	"ap1.datadoghq.com",
-	"ap2.datadoghq.com",
-	"ddog-gov.com",
-}
-
-// MaxWebhookNameLength bounds Datadog's `webhook_name`, in characters: 255,
-// far past any handle a monitor message writes. Datadog's integration status
-// records the name exactly, to notice a rename, so this bound is what gives
-// that record a widest form beside [MaxExternalURLLength].
-const MaxWebhookNameLength = 255
-
-// WebhookNameOrDefault is the name of the webhook definition at Datadog.
-//
-// Restated here rather than imported from internal/datadog for the reason
-// [Datadog.HandleTagOrDefault] states, and asserted equal by the same test.
-func (d *Datadog) WebhookNameOrDefault() string {
-	if name := strings.TrimSpace(d.WebhookName); name != "" {
-		return name
-	}
-	return "crewlet"
-}
-
-// HandleTagOrDefault is the monitor tag key naming a seat.
-func (d *Datadog) HandleTagOrDefault() string {
-	if tag := strings.TrimSpace(d.HandleTag); tag != "" {
-		return strings.ToLower(tag)
-	}
-	// Restated rather than imported from internal/datadog: config is a
-	// leaf that the vendor packages depend on, and reaching the other way
-	// for one word would invert that. The vendor package's own constant
-	// carries the reasoning, and a test asserts the two agree.
-	return "crewlet"
-}
-
-func (d *Datadog) validate(path Path) error {
-	var p problems
-
-	// BOUNDED WHETHER OR NOT THE BLOCK IS ON, as the schema bounds it: the
-	// engine records the name a block holds on the integration's status.
-	if n := utf8.RuneCountInString(strings.TrimSpace(d.WebhookName)); n > MaxWebhookNameLength {
-		p.add(at(path, "webhook_name"), ErrOutOfRange,
-			"the name is %d characters; it can be at most %d", n, MaxWebhookNameLength)
-	}
-	if !d.Enabled {
-		return p.err()
-	}
-	if strings.TrimSpace(d.WebhookToken) == "" {
-		p.add(at(path, "webhook_token"), ErrMissing,
-			"required when datadog is enabled: every delivery is checked "+
-				"against it, and a route with nothing to check against "+
-				"answers 503 rather than accepting one")
-	}
-	sharedToken(&p, at(path, "webhook_token"), d.WebhookToken)
-	if strings.TrimSpace(d.RouteTo) == "" {
-		p.add(at(path, "route_to"), ErrMissing,
-			"required when datadog is enabled: name the handle of the seat "+
-				"an alert should wake when no monitor tag names an owner, "+
-				"or %q to dismiss those alerts on purpose. Without an answer "+
-				"they are verified, counted and then delivered to nobody, "+
-				"which looks exactly like working coverage",
-			DatadogIgnore)
-	}
-	if tag := strings.TrimSpace(d.HandleTag); tag != "" && strings.ContainsAny(tag, ":, ") {
-		p.add(at(path, "handle_tag"), ErrUnknownValue,
-			"a Datadog tag key cannot contain a colon, a comma or a space: "+
-				"the colon separates the key from its value and the comma "+
-				"separates one tag from the next, so a key holding either "+
-				"never matches a monitor")
-	}
-	if name := strings.TrimSpace(d.WebhookName); name != "" &&
-		strings.ContainsAny(name, " @,") {
-		p.add(at(path, "webhook_name"), ErrUnknownValue,
-			"a Datadog webhook name cannot contain a space, an @ or a comma: "+
-				"a monitor names it as @webhook-<name>, and any of those ends "+
-				"the handle early so the alert reaches nobody")
-	}
-
-	// THE ENGINE REGISTERS THE WEBHOOK, so the keys that let it are not
-	// optional decoration on an otherwise working block.
-	//
-	// Datadog posts to whatever URL its Webhooks integration holds, and
-	// there is no other way in: an enabled block with no keys serves a
-	// route, checks a token, reports itself connected and never receives
-	// one delivery, because nothing at Datadog was ever told this
-	// deployment exists. That is the same failure `route_to` guards
-	// against one step earlier — coverage that is not there — and it is
-	// worth refusing for the same reason.
-	switch {
-	case d.Provisioning == nil:
-		p.add(at(path, "provisioning"), ErrMissing,
-			"required when datadog is enabled: the engine registers the "+
-				"webhook that makes alerts arrive, and it needs an API key "+
-				"and an application key to do it. Without them the block "+
-				"reports itself connected and receives nothing")
-	default:
-		if strings.TrimSpace(d.Provisioning.APIKey) == "" {
-			p.add(at(path, "provisioning.api_key"), ErrMissing,
-				"required when datadog is enabled: it says which organization "+
-					"the webhook is registered in")
-		}
-		if strings.TrimSpace(d.Provisioning.AppKey) == "" {
-			p.add(at(path, "provisioning.app_key"), ErrMissing,
-				"required when datadog is enabled: Datadog refuses a write "+
-					"carrying only an API key, and its message names neither")
-		}
-		// AND THE REGION, which is the third of the three and was the one
-		// that failed soft. A key issued in one region is refused by every
-		// other and the hostname is the only thing that tells them apart,
-		// so a block with both keys and no site cannot build a single
-		// call — it just fails hours later as a dashboard finding rather
-		// than at load, beside two fields that fail closed.
-		site := strings.ToLower(strings.TrimSpace(d.Provisioning.Site))
-		switch {
-		case site == "":
-			p.add(at(path, "provisioning.site"), ErrMissing,
-				"required when datadog is enabled: it is the region the keys "+
-					"were issued in, and a key from one region is refused by "+
-					"every other. One of %s",
-				words.Or(DatadogSites))
-		case envref.Has(d.Provisioning.Site):
-			// A ${VAR} IS UNKNOWN, NOT WRONG. Tier B holds pointers
-			// verbatim and resolves them where a client is built, so the
-			// membership check belongs there — datadog.NewClient makes
-			// it, on the resolved value.
-		case !slices.Contains(DatadogSites, site):
-			p.add(at(path, "provisioning.site"), ErrUnknownValue,
-				"%q is not a Datadog region: the hostname is the only thing "+
-					"that tells one organization's keys from another's, so a "+
-					"value Datadog does not serve resolves to no API at all. "+
-					"One of %s",
-				d.Provisioning.Site, words.Or(DatadogSites))
-		}
-	}
-
-	return p.err()
 }

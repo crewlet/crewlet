@@ -74,12 +74,6 @@ func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) 
 	in := role.Integrations
 	var d Desired
 	switch lane {
-	case LaneDatadog:
-		b := in.Datadog
-		if b == nil {
-			return Desired{}, false
-		}
-		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: strings.TrimSpace(b.Role)}
 	case LaneGitLab:
 		b := in.GitLab
 		if b == nil {
@@ -110,12 +104,6 @@ func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) 
 			return Desired{}, false
 		}
 		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: b.LevelOrDefault(), Grants: b.Grants}
-	case LaneExpo:
-		b := in.Expo
-		if b == nil {
-			return Desired{}, false
-		}
-		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: b.LevelOrDefault()}
 	case LaneDigitalOcean:
 		b := in.DigitalOcean
 		if b == nil {
@@ -157,11 +145,11 @@ func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) 
 		}
 	default:
 		if part, ok := in.Connections[string(lane)]; ok {
-			d = Desired{Enabled: config.SeatAccessOn(part.Enabled), Level: strings.TrimSpace(part.Level)}
+			d = Desired{Enabled: config.SeatAccessOn(part.Enabled), Level: strings.TrimSpace(part.Level), Scope: part.Scope, Grants: part.Grants}
 			if of, read := c.Connected(string(lane)); read && d.Level == "" && len(of.Levels()) > 0 {
 				d.Level = of.Levels()[0].Value
 			}
-			return d, true
+			return d.NormalizedFor(lane), true
 		}
 		// A growth product's seat block, read through config's one shape.
 		a, ok := role.GrowthSeatAccess(string(lane))
@@ -187,11 +175,6 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 	on := d.Enabled
 	in := &role.Integrations
 	switch lane {
-	case LaneDatadog:
-		if in.Datadog == nil {
-			in.Datadog = &config.RoleDatadog{}
-		}
-		in.Datadog.Enabled, in.Datadog.Role = &on, d.Level
 	case LaneGitLab:
 		if in.GitLab == nil {
 			in.GitLab = &config.RoleGitLab{}
@@ -227,11 +210,6 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 			in.Cloudflare = &config.RoleCloudflare{}
 		}
 		in.Cloudflare.Enabled, in.Cloudflare.Level, in.Cloudflare.Grants = &on, d.Level, d.Grants
-	case LaneExpo:
-		if in.Expo == nil {
-			in.Expo = &config.RoleExpo{}
-		}
-		in.Expo.Enabled, in.Expo.Level = &on, d.Level
 	case LaneDigitalOcean:
 		if in.DigitalOcean == nil {
 			in.DigitalOcean = &config.RoleDigitalOcean{}
@@ -276,7 +254,7 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 				parts = map[string]config.RoleConnection{}
 			}
 			part := parts[string(lane)]
-			part.Enabled, part.Level = &on, d.Level
+			part.Enabled, part.Level, part.Scope, part.Grants = &on, d.Level, d.Scope, d.Grants
 			parts[string(lane)], in.Connections = part, parts
 			return nil
 		}

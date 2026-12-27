@@ -20,6 +20,9 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/ask"
+	"github.com/crewlet/crewlet/internal/module/call"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -111,15 +114,15 @@ func (v *vault) put(t *testing.T, name, value string) {
 	}
 }
 
-// datadogDoc is a company that has connected Datadog in the EU region, with
-// both keys in the sealed store.
-const datadogDoc = `{
+// gitlabDoc is a company that has connected a GitLab it hosts itself, with
+// both tokens in the sealed store.
+const gitlabDoc = `{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
   "integrations": {
-    "datadog": {"enabled": true, "route_to": "sre-lead", "webhook_token": "${DATADOG_WEBHOOK_TOKEN}",
-                "provisioning": {"site": "datadoghq.eu", "app_key": "${DATADOG_APP_KEY}",
-                                 "api_key": "${DATADOG_API_KEY}"}}
+    "gitlab": {"enabled": true, "url": "https://gitlab.example.com", "signing_secret": "${GITLAB_SIGNING_SECRET}",
+               "token": "${GITLAB_ROUTING_TOKEN}",
+               "provisioning": {"group": "acme", "admin_token": "${GITLAB_ADMIN_TOKEN}"}}
   },
   "roles": [
     {"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu"},
@@ -140,20 +143,20 @@ func verifyBody(field, value string, extra string) string {
 func TestAVerifyAnswersTheProbesVerdict(t *testing.T) {
 	t.Parallel()
 	for _, want := range []setup.Verdict{
-		setup.Works("Works. Both keys are valid.",
+		setup.Works("Works. The token is valid.",
 			setup.Fact{Label: "Organization", Value: "Acme"},
 			setup.Warning{Title: "It is broad.", Action: "Narrow it."}),
-		setup.Refused("Datadog refused it.", setup.SaidBy("Datadog", "Forbidden")),
-		setup.Unreachable("Datadog did not answer."),
+		setup.Refused("GitLab refused it.", setup.SaidBy("GitLab", "Forbidden")),
+		setup.Unreachable("GitLab did not answer."),
 	} {
 		t.Run(string(want.Outcome), func(t *testing.T) {
 			t.Parallel()
 			s := newSurface(t)
 			s.seed(t)
 			probe := &recordingProbe{verdict: want}
-			s.withProbe(t, integration.KindDatadog, probe.probe)
-			res := s.do(t, http.MethodPost, "/setup/integrations/datadog/verify",
-				verifyBody("app_key", "dd-app", `"values": {"api_key": "dd-api"}`), nil)
+			s.withProbe(t, integration.KindGitLab, probe.probe)
+			res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/verify",
+				verifyBody("admin_token", "glpat-admin", `"values": {"token": "glpat-routing"}`), nil)
 			if res.Code != http.StatusOK {
 				t.Fatalf("status = %d: %s", res.Code, res.Body)
 			}
@@ -178,10 +181,10 @@ func TestAVerifyAnswersTheProbesVerdict(t *testing.T) {
 func TestAVerifyWritesNothing(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
-	s.seedDocument(t, datadogDoc)
-	s.vault.put(t, "DATADOG_API_KEY", "dd-api")
+	s.seedDocument(t, gitlabDoc)
+	s.vault.put(t, "GITLAB_ROUTING_TOKEN", "glpat-routing")
 	probe := &recordingProbe{verdict: setup.Works("Works.")}
-	s.withProbe(t, integration.KindDatadog, probe.probe)
+	s.withProbe(t, integration.KindGitLab, probe.probe)
 
 	before, err := s.configs.List(t.Context(), 100, 0)
 	if err != nil {
@@ -191,10 +194,10 @@ func TestAVerifyWritesNothing(t *testing.T) {
 	sealed := s.vault.snapshot()
 
 	for _, body := range []string{
-		verifyBody("app_key", "a-new-key", ""),
-		verifyBody("webhook_token", "a-typed-token", ""),
+		verifyBody("admin_token", "a-new-token", ""),
+		verifyBody("signing_secret", "a-typed-token", ""),
 	} {
-		if res := s.do(t, http.MethodPost, "/setup/integrations/datadog/verify", body, nil); res.Code != http.StatusOK {
+		if res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/verify", body, nil); res.Code != http.StatusOK {
 			t.Fatalf("status = %d: %s", res.Code, res.Body)
 		}
 	}
@@ -212,37 +215,37 @@ func TestAVerifyWritesNothing(t *testing.T) {
 	if got := s.vault.snapshot(); !maps.Equal(got, sealed) {
 		t.Errorf("a check changed the sealed store: %v, was %v", got, sealed)
 	}
-	if _, recorded := s.status.get(integration.KindDatadog); recorded {
+	if _, recorded := s.status.get(integration.KindGitLab); recorded {
 		t.Error("a check wrote a reconcile row")
 	}
 	// AND THE CHECKED VALUE NEVER COMES BACK.
-	res := s.do(t, http.MethodPost, "/setup/integrations/datadog/verify",
-		verifyBody("app_key", "a-new-key", ""), nil)
-	if strings.Contains(res.Body.String(), "a-new-key") {
+	res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/verify",
+		verifyBody("admin_token", "a-new-token", ""), nil)
+	if strings.Contains(res.Body.String(), "a-new-token") {
 		t.Errorf("the answer carries the checked value: %s", res.Body)
 	}
 }
 
 // EVERY FIELD THE PERSON DID NOT TYPE IS READ THE WAY THE WRITE WOULD READ IT:
 // what the document holds, resolved through the store, else the default. A
-// key changed on a working integration is checked against the region and the
-// other key already in force.
+// token changed on a working integration is checked against the address and
+// the other token already in force.
 func TestAVerifyReadsTheStoredValueOfAnUntypedField(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
-	s.seedDocument(t, datadogDoc)
-	s.vault.put(t, "DATADOG_API_KEY", "stored-api-key")
-	probe := &recordingProbe{verdict: setup.Works("Works."), read: []string{"site", "api_key"}}
-	s.withProbe(t, integration.KindDatadog, probe.probe)
+	s.seedDocument(t, gitlabDoc)
+	s.vault.put(t, "GITLAB_ROUTING_TOKEN", "stored-token")
+	probe := &recordingProbe{verdict: setup.Works("Works."), read: []string{"url", "token"}}
+	s.withProbe(t, integration.KindGitLab, probe.probe)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/datadog/verify",
-		verifyBody("app_key", "typed-app-key", ""), nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/verify",
+		verifyBody("admin_token", "typed-admin-token", ""), nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
 	seen := probe.seen(t)
 	for field, want := range map[string]string{
-		"app_key": "typed-app-key", "site": "datadoghq.eu", "api_key": "stored-api-key",
+		"admin_token": "typed-admin-token", "url": "https://gitlab.example.com", "token": "stored-token",
 	} {
 		if seen.values[field] != want {
 			t.Errorf("Value(%q) = %q, want %q", field, seen.values[field], want)
@@ -251,29 +254,29 @@ func TestAVerifyReadsTheStoredValueOfAnUntypedField(t *testing.T) {
 
 	// AND A TYPED VALUE WINS over the stored one.
 	typed := newSurface(t)
-	typed.seedDocument(t, datadogDoc)
-	typed.vault.put(t, "DATADOG_API_KEY", "stored-api-key")
-	again := &recordingProbe{verdict: setup.Works("Works."), read: []string{"site", "api_key"}}
-	typed.withProbe(t, integration.KindDatadog, again.probe)
-	typed.do(t, http.MethodPost, "/setup/integrations/datadog/verify",
-		verifyBody("app_key", "typed-app-key", `"values": {"site": "us5.datadoghq.com", "api_key": "typed-api"}`), nil)
-	if got := again.seen(t).values; got["site"] != "us5.datadoghq.com" || got["api_key"] != "typed-api" {
+	typed.seedDocument(t, gitlabDoc)
+	typed.vault.put(t, "GITLAB_ROUTING_TOKEN", "stored-token")
+	again := &recordingProbe{verdict: setup.Works("Works."), read: []string{"url", "token"}}
+	typed.withProbe(t, integration.KindGitLab, again.probe)
+	typed.do(t, http.MethodPost, "/setup/integrations/gitlab/verify",
+		verifyBody("admin_token", "typed-admin-token", `"values": {"url": "https://gitlab.example.org", "token": "typed-token"}`), nil)
+	if got := again.seen(t).values; got["url"] != "https://gitlab.example.org" || got["token"] != "typed-token" {
 		t.Errorf("the typed values were not what was checked: %v", got)
 	}
 }
 
-// AND WHERE THE DOCUMENT HOLDS NOTHING, THE FIELD'S DEFAULT: Datadog's region
-// is offered as US1, so a first connect is checked there.
+// AND WHERE THE DOCUMENT HOLDS NOTHING, THE FIELD'S DEFAULT: GitLab's
+// address is offered as gitlab.com, so a first connect is checked there.
 func TestAVerifyFallsBackToTheFieldsDefault(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
 	s.seed(t)
-	probe := &recordingProbe{verdict: setup.Works("Works."), read: []string{"site"}}
-	s.withProbe(t, integration.KindDatadog, probe.probe)
-	s.do(t, http.MethodPost, "/setup/integrations/datadog/verify",
-		verifyBody("app_key", "typed", ""), nil)
-	if got := probe.seen(t).values["site"]; got != "datadoghq.com" {
-		t.Errorf("site = %q, want the field's default", got)
+	probe := &recordingProbe{verdict: setup.Works("Works."), read: []string{"url"}}
+	s.withProbe(t, integration.KindGitLab, probe.probe)
+	s.do(t, http.MethodPost, "/setup/integrations/gitlab/verify",
+		verifyBody("admin_token", "typed", ""), nil)
+	if got := probe.seen(t).values["url"]; got != "https://gitlab.com" {
+		t.Errorf("url = %q, want the field's default", got)
 	}
 }
 
@@ -285,21 +288,21 @@ func TestAVerifyResolvesAReferenceAndRefusesOneNamingNothing(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
 	s.seed(t)
-	s.vault.put(t, "SPARE_DATADOG_KEY", "the-spare-key")
-	probe := &recordingProbe{verdict: setup.Works("Works."), read: []string{"api_key"}}
-	s.withProbe(t, integration.KindDatadog, probe.probe)
+	s.vault.put(t, "SPARE_GITLAB_TOKEN", "the-spare-token")
+	probe := &recordingProbe{verdict: setup.Works("Works."), read: []string{"token"}}
+	s.withProbe(t, integration.KindGitLab, probe.probe)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/datadog/verify",
-		verifyBody("app_key", "${SPARE_DATADOG_KEY}", `"values": {"api_key": "  ${SPARE_DATADOG_KEY} "}`), nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/verify",
+		verifyBody("admin_token", "${SPARE_GITLAB_TOKEN}", `"values": {"token": "  ${SPARE_GITLAB_TOKEN} "}`), nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
-	if got := probe.seen(t).values; got["app_key"] != "the-spare-key" || got["api_key"] != "the-spare-key" {
+	if got := probe.seen(t).values; got["admin_token"] != "the-spare-token" || got["token"] != "the-spare-token" {
 		t.Errorf("the references were not resolved: %v", got)
 	}
 
-	missing := s.do(t, http.MethodPost, "/setup/integrations/datadog/verify",
-		verifyBody("app_key", "${NO_SUCH_SECRET}", ""), nil)
+	missing := s.do(t, http.MethodPost, "/setup/integrations/gitlab/verify",
+		verifyBody("admin_token", "${NO_SUCH_SECRET}", ""), nil)
 	if missing.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d: %s", missing.Code, missing.Body)
 	}
@@ -341,31 +344,6 @@ func TestAnUncheckableFieldAnswersItsNoteAndAsksNoVendor(t *testing.T) {
 	}
 	if seen := probe.seen(t); seen.field != "bot_token" || seen.values["bot_token"] != "xoxb-typed" {
 		t.Errorf("the probe was handed %+v", seen)
-	}
-}
-
-// DATADOG'S API KEY IS TESTED WITH THE APPLICATION KEY, so a check of it on
-// its own answers its note and asks no vendor: the form's one Test control
-// is the application key's, and a stale form asking about the API key is
-// told where the test went rather than handed a second opinion.
-func TestTheDatadogAPIKeyAnswersItsNote(t *testing.T) {
-	t.Parallel()
-	s := newSurface(t)
-	s.seed(t)
-	probe := &recordingProbe{verdict: setup.Works("Works.")}
-	s.withProbe(t, integration.KindDatadog, probe.probe)
-	res := s.do(t, http.MethodPost, "/setup/integrations/datadog/verify",
-		verifyBody("api_key", "fake-api-key", `"values": {"app_key": "fake-app-key"}`), nil)
-	if res.Code != http.StatusOK {
-		t.Fatalf("status = %d: %s", res.Code, res.Body)
-	}
-	got := decode(t, res)
-	if got["outcome"] != string(setup.VerifyUnchecked) ||
-		got["summary"] != "It is tested together with the application key." {
-		t.Errorf("answered %v", got)
-	}
-	if len(probe.calls) != 0 {
-		t.Errorf("Datadog was asked about the API key on its own: %+v", probe.calls)
 	}
 }
 
@@ -438,26 +416,26 @@ func TestAVerifyRefusesWhatItCannotCheck(t *testing.T) {
 	}{
 		{"an unknown kind", "/setup/integrations/zendesk/verify",
 			verifyBody("token", "x", ""), http.StatusNotFound, httpjson.CodeUnknownKind},
-		{"a field the kind does not take", "/setup/integrations/datadog/verify",
+		{"a field the kind does not take", "/setup/integrations/gitlab/verify",
 			verifyBody("password", "x", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
-		{"a field nothing checks on its own", "/setup/integrations/datadog/verify",
-			verifyBody("site", "datadoghq.eu", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
-		{"a field with no check and no note", "/setup/integrations/datadog/verify",
-			verifyBody("route_to", "sre-lead", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
-		{"an empty value", "/setup/integrations/datadog/verify",
-			verifyBody("app_key", "  ", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
-		{"no field", "/setup/integrations/datadog/verify",
+		{"a field nothing checks on its own", "/setup/integrations/gitlab/verify",
+			verifyBody("provisioning.group", "acme", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
+		{"a field with no check and no note", "/setup/integrations/gitlab/verify",
+			verifyBody("url", "https://gitlab.com", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
+		{"an empty value", "/setup/integrations/gitlab/verify",
+			verifyBody("admin_token", "  ", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
+		{"no field", "/setup/integrations/gitlab/verify",
 			`{"value": "x"}`, http.StatusBadRequest, httpjson.CodeInvalidInput},
-		{"a form value the kind does not take", "/setup/integrations/datadog/verify",
-			verifyBody("app_key", "x", `"values": {"region": "eu"}`),
+		{"a form value the kind does not take", "/setup/integrations/gitlab/verify",
+			verifyBody("admin_token", "x", `"values": {"region": "eu"}`),
 			http.StatusBadRequest, httpjson.CodeInvalidInput},
 		{"a per-seat field asked of the company", "/setup/integrations/slack/verify",
 			verifyBody("bot_token", "xoxb-1", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
 		{"a seat that takes no setup", "/setup/integrations/slack/verify",
 			verifyBody("bot_token", "xoxb-1", `"seat": "nobody"`), http.StatusNotFound,
 			httpjson.CodeInvalidInput},
-		{"an unknown key", "/setup/integrations/datadog/verify",
-			`{"field": "app_key", "value": "x", "store": true}`,
+		{"an unknown key", "/setup/integrations/gitlab/verify",
+			`{"field": "admin_token", "value": "x", "store": true}`,
 			http.StatusBadRequest, httpjson.CodeInvalidBody},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -465,7 +443,7 @@ func TestAVerifyRefusesWhatItCannotCheck(t *testing.T) {
 			s := newSurface(t)
 			s.seed(t)
 			probe := &recordingProbe{verdict: setup.Works("Works.")}
-			s.withProbe(t, integration.KindDatadog, probe.probe)
+			s.withProbe(t, integration.KindGitLab, probe.probe)
 			res := s.do(t, http.MethodPost, c.path, c.body, nil)
 			if res.Code != c.status {
 				t.Fatalf("status = %d, want %d: %s", res.Code, c.status, res.Body)
@@ -485,8 +463,8 @@ func TestAVerifyRefusesWhatItCannotCheck(t *testing.T) {
 func TestAVerifyWithNoActiveRevisionIsRefused(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
-	res := s.do(t, http.MethodPost, "/setup/integrations/datadog/verify",
-		verifyBody("app_key", "x", ""), nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/verify",
+		verifyBody("admin_token", "x", ""), nil)
 	if res.Code != http.StatusConflict ||
 		decode(t, res)["error"] != string(httpjson.CodeNoActiveRevision) {
 		t.Fatalf("answered %d %s, want 409 no_active_revision", res.Code, res.Body)
@@ -505,9 +483,9 @@ func TestAProbesOwnRefusalsAreAnsweredByWhoseFaultTheyAre(t *testing.T) {
 		detail string
 	}{
 		{"unusable input", &recordingProbe{err: setup.Unusable(
-			"Datadog checks the API key and the application key together.")},
-			http.StatusBadRequest, "Datadog checks the API key and the application key together."},
-		{"a wiring fault", &recordingProbe{err: setup.NotCheckable("Datadog", "app_key")},
+			"GitLab checks the token at its address.")},
+			http.StatusBadRequest, "GitLab checks the token at its address."},
+		{"a wiring fault", &recordingProbe{err: setup.NotCheckable("GitLab", "admin_token")},
 			http.StatusInternalServerError, ""},
 		{"an engine fault", &recordingProbe{err: errors.New("boom")},
 			http.StatusInternalServerError, ""},
@@ -518,9 +496,9 @@ func TestAProbesOwnRefusalsAreAnsweredByWhoseFaultTheyAre(t *testing.T) {
 			t.Parallel()
 			s := newSurface(t)
 			s.seed(t)
-			s.withProbe(t, integration.KindDatadog, c.probe.probe)
-			res := s.do(t, http.MethodPost, "/setup/integrations/datadog/verify",
-				verifyBody("app_key", "x", ""), nil)
+			s.withProbe(t, integration.KindGitLab, c.probe.probe)
+			res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/verify",
+				verifyBody("admin_token", "x", ""), nil)
 			if res.Code != c.status {
 				t.Fatalf("status = %d, want %d: %s", res.Code, c.status, res.Body)
 			}
@@ -545,6 +523,7 @@ func TestNewRefusesAProbeSetMissingAKind(t *testing.T) {
 	_, err := setupapi.New(setupapi.Options{
 		Config: cfg, Secrets: v, Resolve: v.get, CloudIDs: fixtureSites{},
 		Passes: setup.NewRunner(nil, nil, nil), Probes: probes,
+		Asks:   noAsker,
 		Sink:   func(iam.Actor) (provision.TokenSink, error) { return nil, nil },
 		Status: &statusStore{}, SlackApps: func() map[string]string { return nil },
 		StateCipher: testCipher(t), StateClaims: coordmemory.NewFleet(),
@@ -672,4 +651,9 @@ func TestAVerifyRefusesAMalformedValueBeforeAnyVendorIsAsked(t *testing.T) {
 			t.Errorf("%s: the vendor was asked %d times", tc.name, len(probe.calls))
 		}
 	}
+}
+
+// noAsker asks no program, for a test whose modules have none.
+func noAsker(*connection.Connection, *call.Caller, connection.Stored) (*ask.Asker, error) {
+	return nil, nil
 }

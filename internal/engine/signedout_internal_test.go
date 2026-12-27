@@ -11,9 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
-	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -27,6 +25,9 @@ import (
 type signedOut struct {
 	out   atomic.Bool
 	calls atomic.Int32
+
+	// in is what it answers with once signed in.
+	in countingReviewer
 }
 
 func (*signedOut) Model() string { return "opus" }
@@ -36,10 +37,7 @@ func (m *signedOut) Complete(ctx context.Context, req llm.Request) (*llm.Complet
 	if m.out.Load() {
 		return nil, &llm.Error{Kind: llm.KindAuth, Key: "default", Err: errors.New("Not logged in · Please run /login")}
 	}
-	// SIGNED IN, IT DECIDES, as the rig's reviewer does: in prose the review
-	// sent the turn to a second round the rig cannot launch, and that failed
-	// resume's redelivered completion was admitted a second time.
-	return reviewer.Complete(ctx, req)
+	return m.in.Complete(ctx, req)
 }
 
 // THE SECOND REFUSED REVIEW PAUSES THE SEAT AS THE ENGINE; from then the
@@ -136,33 +134,16 @@ func TestAResumeWhoseModelsRefuseTheirSignInPausesTheSeatAndWaits(t *testing.T) 
 
 	// THE PERSON SIGNS THE MODEL IN AND RESUMES THE SEAT: the kept completion
 	// resumes on the lift and its review reaches the model once. The waiter is
-	// stopped first, and every announcement it made answered (each refused on
-	// the pause is acknowledged, so the seat's control mail drains), so only
-	// the lift can bring the job back: one delivered after the lift would be
-	// admitted beside it.
+	// stopped first, and every announcement it made answered, so only the lift
+	// can bring the job back.
 	stopWaiter(e)
-	agentID, _ := org.DeriveAgentID("Nimbus", "swe")
-	eventually(t, "every announcement the stopped waiter made to be answered", func() bool {
-		mail, err := e.backends.Queue.Backlog(t.Context(), topics.AgentControl(agentID),
-			topics.AgentControlGroup(agentID), 8)
-		return err == nil && len(mail) == 0
-	})
+	announcementsAnswered(t, e)
+	collected := r.collected.Load()
 	model.out.Store(false)
-	settled = admitted.Load()
 	if lifted, err := e.backends.Fleet.DeleteSeatPause(t.Context(), seat, p.Version); err != nil || !lifted {
 		t.Fatalf("DeleteSeatPause = (%v, %v)", lifted, err)
 	}
-	// SETTLED, so nothing is left to admit: a resume that failed would hand
-	// its completion back to be admitted again.
-	eventually(t, "the kept job to be settled once the seat was resumed", func() bool {
-		return r.settled(t, e, "t1")
-	})
-	if got := model.calls.Load(); got != calls+1 {
-		t.Errorf("the kept job's review reached the model %d times on the lift, want once", got-calls)
-	}
-	if got := admitted.Load() - settled; got != 1 {
-		t.Errorf("the kept completion was admitted %d times on the lift, want once", got)
-	}
+	r.settledOnce(t, e, &model.in, collected)
 }
 
 // lateCopy marks the context of the one completion its case holds between the
@@ -229,12 +210,7 @@ func TestACompletionLetInBeforeThePauseWaitsForItsLift(t *testing.T) {
 	// ONLY THE LATE COPY IS LEFT to keep the job for the lift: the waiter is
 	// stopped, its announcements are answered, and the claim drops what they kept.
 	stopWaiter(e)
-	agentID, _ := org.DeriveAgentID("Nimbus", "swe")
-	eventually(t, "every announcement the stopped waiter made to be answered", func() bool {
-		mail, err := e.backends.Queue.Backlog(t.Context(), topics.AgentControl(agentID),
-			topics.AgentControlGroup(agentID), 8)
-		return err == nil && len(mail) == 0
-	})
+	announcementsAnswered(t, e)
 	calls, collected := model.calls.Load(), r.collected.Load()
 
 	close(claim)

@@ -35,8 +35,8 @@ const (
 const (
 	left   = 0 // lines still to hear
 	at     = 1
-	got    = 2 // bytes of the last line heard
-	callee = 9 // the function that only calls itself, after eight imports and _start
+	got    = 2  // bytes of the last line heard
+	callee = 10 // the function that only calls itself, after nine imports and _start
 )
 
 // The functions it imports, by number.
@@ -49,6 +49,7 @@ const (
 	randomGet
 	statOf
 	setFlags
+	yields
 )
 
 const page = 64 << 10
@@ -183,7 +184,23 @@ var (
 
 	// descend calls itself without an end.
 	descend = code(call(callee))
+
+	// unblock has its input say at once that nothing has come.
+	unblock = code(number(0), number(nonBlocking), call(setFlags), drop)
 )
+
+// The clocks a program has.
+const wall, monotonic = 0, 1
+
+// looksAt looks at one of them.
+func looksAt(clock int64) step {
+	return code(number(clock), number64(1), number(eventAt), call(clockTime), drop)
+}
+
+// round does a step again and again.
+func round(does step) step {
+	return func(a *assembly) []byte { return join(loop, does(a), []byte{0x0c, 0}, end) }
+}
 
 // exit ends it with an exit code.
 func exit(with int64) step { return code(number(with), call(procExit)) }
@@ -269,15 +286,15 @@ func built(steps ...step) []byte {
 	return module(
 		section(1, list(
 			signature([]byte{i32, i32, i32, i32}, 1), signature([]byte{i32}, 0), signature([]byte{i32, i64, i32}, 1),
-			signature([]byte{i32, i32}, 1), signature(nil, 0))),
+			signature([]byte{i32, i32}, 1), signature(nil, 0), signature(nil, 1))),
 		section(2, list(
 			imported(wasi, "fd_write", 0), imported(wasi, "fd_read", 0), imported(wasi, "poll_oneoff", 0),
 			imported(wasi, "proc_exit", 1), imported(wasi, "clock_time_get", 2), imported(wasi, "random_get", 3),
-			imported(wasi, "fd_fdstat_get", 3), imported(wasi, "fd_fdstat_set_flags", 3))),
+			imported(wasi, "fd_fdstat_get", 3), imported(wasi, "fd_fdstat_set_flags", 3), imported(wasi, "sched_yield", 5))),
 		section(3, list(u(4), u(4))),
 		section(4, list([]byte{0x70, 0, 0})),
 		section(5, list(join([]byte{0}, u(pages)))),
-		section(7, list(exported("_start", 0, 8), exported("memory", 2, 0))),
+		section(7, list(exported("_start", 0, 9), exported("memory", 2, 0))),
 		section(10, list(function(3, body), function(0, call(callee)))),
 		section(11, list(join([]byte{0}, number(dataAt), end, name(string(a.data))))))
 }

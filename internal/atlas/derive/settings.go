@@ -13,6 +13,8 @@ import (
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/connection"
 )
 
 // Settings is the company settings as the atlas reads them: ALWAYS the
@@ -21,8 +23,35 @@ import (
 // bug in a derivation that reads the wrong field.
 type Settings struct {
 	company    *config.Company
+	connected  []connected
 	revision   string
 	deployment Deployment
+}
+
+// connected is one connection to an installed module, and the account it is. It
+// is read off the live document, since the redacted copy holds no definition, by
+// a method that reaches no secret ([connection.Connection.AtlasAccount]).
+type connected struct {
+	name    string
+	module  string
+	title   string
+	account connection.AtlasAccount
+}
+
+// connections are c's to installed modules. One whose definition this node has not
+// read is left out until it has.
+func connections(c *config.Company) []connected {
+	if c == nil {
+		return nil
+	}
+	var out []connected
+	for _, name := range connection.Names(c) {
+		if conn, err := connection.Of(c, name); err == nil && conn.Made {
+			out = append(out, connected{name: name, module: conn.Installed, title: conn.Module.Title,
+				account: conn.AtlasAccount()})
+		}
+	}
+	return out
 }
 
 // Deployment is the node settings the atlas reads beside the company's: the
@@ -39,7 +68,7 @@ type Deployment struct {
 // FromSettings is the settings the atlas reads from c at revision, redacted
 // here and nowhere else.
 func FromSettings(c *config.Company, revision string, d Deployment) Settings {
-	return Settings{company: c.Redact(), revision: revision, deployment: d}
+	return Settings{company: c.Redact(), connected: connections(c), revision: revision, deployment: d}
 }
 
 // Revision is the settings revision the claims are read from.
@@ -101,6 +130,10 @@ func (s Settings) derive(at time.Time) *builder {
 			derive(b, c, zones)
 		}
 	}
+	for _, of := range s.connected {
+		b.kind = integration.Kind(of.name)
+		b.connection(of)
+	}
 	b.kind = ""
 	for _, address := range []struct{ where, raw, name string }{
 		{"api.external_url", s.deployment.APIAddress, "Crewlet"},
@@ -126,10 +159,8 @@ var integrationRows = map[integration.Kind]func(b *builder, c *config.Company, z
 	integration.KindConfluence:      confluence,
 	integration.KindGitHub:          github,
 	integration.KindGitLab:          gitlab,
-	integration.KindDatadog:         datadog,
 	integration.KindCloudflare:      cloudflare,
 	integration.KindScaleway:        scaleway,
-	integration.KindExpo:            expo,
 	integration.KindDigitalOcean:    digitalocean,
 	integration.KindAWS:             aws,
 	integration.KindGoogleCloud:     googleCloud,
@@ -175,6 +206,34 @@ func (b *builder) account(where string, vendor atlas.Vendor, name, id, label str
 		b.says(where, r, atlas.FactCapability, string(capability))
 	}
 	return r, true
+}
+
+// connection claims the account a connection to an installed module is.
+func (b *builder) connection(of connected) {
+	a := of.account
+	b.account("integrations."+of.name, a.Vendor, a.Called, a.Name, a.Title, true, a.Does...)
+}
+
+// VendorTitles is how people call each vendor the engine does not know, by its
+// word: the title of the installed module that goes by it.
+func (s Settings) VendorTitles() map[atlas.Vendor]string {
+	out := map[atlas.Vendor]string{}
+	for _, of := range s.connected {
+		if v := of.account.Vendor; !v.Known() && string(v) == of.module {
+			out[v] = of.title
+		}
+	}
+	return out
+}
+
+// SourceTitles is how people call each connection to an installed module, by the
+// name a claim its program made is in.
+func (s Settings) SourceTitles() map[string]string {
+	out := map[string]string{}
+	for _, of := range s.connected {
+		out[of.name] = module.ConnectionName(of.title, of.module, of.name)
+	}
+	return out
 }
 
 // hostOf is the host an address names, "" where it names none.
@@ -291,19 +350,6 @@ func gitlab(b *builder, c *config.Company, _ map[string]atlas.Ref) {
 	forge(b, "integrations.gitlab", atlas.VendorGitLab, g.URL, group, "GitLab", g.Enabled, projects)
 }
 
-func datadog(b *builder, c *config.Company, _ map[string]atlas.Ref) {
-	d := c.Integrations.Datadog
-	if d == nil {
-		return
-	}
-	var site string
-	if d.Provisioning != nil {
-		site = d.Provisioning.Site
-	}
-	b.account("integrations.datadog.provisioning.site", atlas.VendorDatadog, site, "", "Datadog", d.Enabled,
-		atlas.CapabilityMonitoring, atlas.CapabilityAlerting)
-}
-
 func cloudflare(b *builder, c *config.Company, zones map[string]atlas.Ref) {
 	f := c.Integrations.Cloudflare
 	if f == nil {
@@ -341,19 +387,6 @@ func scaleway(b *builder, c *config.Company, _ map[string]atlas.Ref) {
 	}
 	b.account("integrations.scaleway.provisioning.organization_id", atlas.VendorScaleway, id, id, "Scaleway",
 		s.Enabled, atlas.CapabilityCompute)
-}
-
-func expo(b *builder, c *config.Company, _ map[string]atlas.Ref) {
-	e := c.Integrations.Expo
-	if e == nil {
-		return
-	}
-	var name string
-	if e.Provisioning != nil {
-		name = strings.ToLower(e.Provisioning.AccountName)
-	}
-	b.account("integrations.expo.provisioning.account_name", atlas.VendorExpo, name, name, "Expo", e.Enabled,
-		atlas.CapabilityAppDelivery)
 }
 
 // metaAds records the connected Meta business portfolio, keyed by its ID

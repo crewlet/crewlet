@@ -3,9 +3,15 @@
  * from Set up to its connection. Nothing outside this file names it.
  */
 
-import type { AccessAnswer, AccessLaneKey, AccessSeatLane } from "~/contract/access.ts";
+import type {
+  AccessAnswer,
+  AccessLaneKey,
+  AccessOptions,
+  AccessSeatLane,
+} from "~/contract/access.ts";
 import type { IntegrationsAnswer } from "~/contract/integrations.ts";
 import type { ModuleRow } from "~/contract/modules.ts";
+import type { CompanyDocument } from "~/protocol/index.ts";
 import type { SetupRequirement, SetupSeatState, SetupToolState } from "~/contract/setup.ts";
 
 export const DESK: ModuleRow = {
@@ -16,12 +22,56 @@ export const DESK: ModuleRow = {
   source: "",
   version: "1.0.0",
   digest: `sha256:${"a".repeat(64)}`,
-  asks: { hosts: [], secrets: [], box: [], events: [], tools: [], checks: [], servers: [] },
+  asks: {
+    hosts: [],
+    links: [],
+    secrets: [],
+    people: null,
+    box: [],
+    events: [],
+    tools: [],
+    checks: [],
+    atlas: [],
+    owns: [],
+    servers: [],
+    program: false,
+    accounts: false,
+    ends: false,
+  },
   connections: [],
   logo: "",
   readme: "",
   licence: "",
 };
+
+/** The module as one that asks each person for their account there. */
+export const PEOPLED_DESK: ModuleRow = {
+  ...DESK,
+  logo: "<svg/>",
+  asks: {
+    ...DESK.asks,
+    people: {
+      label: "Desk member ID",
+      hint: [{ text: "Copy it from " }, { ui: ["Profile"] }],
+      mention: "@{id}",
+    },
+  },
+};
+
+/** `company` with the module connected twice, and a second module once. */
+export function withDesks(company: CompanyDocument): CompanyDocument {
+  const entry = { version: "1.0.0", digest: DESK.digest };
+  return {
+    ...company,
+    modules: { desk: entry, meter: entry },
+    integrations: {
+      ...company.integrations,
+      desk: { settings: {} },
+      desk_eu: { module: "desk", settings: {} },
+      meter: { settings: {} },
+    },
+  } as CompanyDocument;
+}
 
 const field = (name: string, over: Partial<SetupRequirement>): SetupRequirement =>
   ({
@@ -191,11 +241,15 @@ function agentSetup(key: string, handle: string, standing: Standing): SetupSeatS
   };
 }
 
+/** What the engine says of a module that only signs in as accounts a person makes. */
+export const SIGNED_IN: Partial<AccessOptions> = { signed_in: true };
+
 /** Who is on at the connection, as the Agents tab asks: nothing to choose but on and off. */
 export function deskAccess(
   key: string,
   standings: Standings,
   levels?: typeof LEVELS,
+  says: Partial<AccessOptions> = SIGNED_IN,
 ): AccessAnswer {
   const lane = key as AccessLaneKey;
   return {
@@ -203,7 +257,7 @@ export function deskAccess(
     name: "Acme Desk",
     revision: "r1",
     syncing: false,
-    options: [{ lane, live: false, ...(levels ? { levels } : {}) }],
+    options: [{ lane, live: false, ...(levels ? { levels, levelled: true } : {}), ...says }],
     seats: Object.entries(standings).map(([handle, standing]) => ({
       handle,
       name: NAMES[handle] ?? handle,

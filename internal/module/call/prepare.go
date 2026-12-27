@@ -1,14 +1,13 @@
 package call
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,6 +15,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/es256"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/plainjson"
 )
 
 const (
@@ -47,10 +47,15 @@ type prepared struct {
 	writes  bool
 	account string
 
+	// passed says that a program reads the answer itself, and room is asked for that
+	// as it comes in ([Passed.Room]).
+	passed bool
+	room   func(bytes int) error
+
 	// secrets are what it carries that must not come back, and fetched the
-	// credentials in it that the engine had fetched.
+	// credentials in it that the engine had fetched, by the place of each.
 	secrets []string
-	fetched []fetch
+	fetched map[string]fetch
 }
 
 // secret marks v, and the form a query gives it, as not to come back.
@@ -64,13 +69,50 @@ func (p *prepared) secret(v string) {
 	}
 }
 
+// Drawn is a request before it goes out, for a person to read. What signs it is left
+// out, and only there may a secret stand.
+type Drawn struct {
+	Method  string
+	Address string
+
+	// As names the auth that signs it, and Own is that it goes out in the agent's own
+	// name: with a credential of theirs, or with a token the company signs for them.
+	As  string
+	Own bool
+
+	// Header is what the definition or its program writes itself, by name.
+	Header map[string]string
+	Body   string
+}
+
+// Draw fills r as [Caller.Send] does, and sends nothing.
+func (c *Caller) Draw(ctx context.Context, r *module.Request, to For) (*Drawn, error) {
+	p, err := c.fill(ctx, r, to, nil)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", c.connection, err)
+	}
+	d := &Drawn{Method: p.method, Address: p.address, As: r.As, Own: c.signsForAgent(r.As),
+		Header: map[string]string{}, Body: string(p.body)}
+	for _, f := range r.Headers {
+		if v := p.header.Get(f.Name); v != "" {
+			d.Header[f.Name] = v
+		}
+	}
+	return d, nil
+}
+
 // prepare fills r and signs it.
 func (c *Caller) prepare(ctx context.Context, r *module.Request, to For) (*prepared, error) {
+	return c.fill(ctx, r, to, c.auths[r.As])
+}
+
+// fill fills r, and signs it with as where that is there.
+func (c *Caller) fill(ctx context.Context, r *module.Request, to For, as *module.Auth) (*prepared, error) {
 	p := &prepared{
-		method: r.Method, writes: r.Writes, account: c.account(r, to), header: http.Header{},
+		method: r.Method, writes: r.Writes, account: c.account(r.As, to.Agent), header: http.Header{},
 		given: !strings.HasPrefix(r.URL.String(), "https://"),
 	}
-	values := module.Values(func(place string) (any, bool, error) { return c.value(ctx, p, to, place) })
+	values := c.values(ctx, p, to)
 	address, err := r.URL.Address(values)
 	if err != nil {
 		return nil, fmt.Errorf("the address: %w", err)
@@ -106,22 +148,19 @@ func (c *Caller) prepare(ctx context.Context, r *module.Request, to For) (*prepa
 			return nil, fmt.Errorf("the body: %w", err)
 		}
 	}
-	if a := c.auths[r.As]; a != nil {
-		if body, err = c.sign(a, p, values, query, form, body); err != nil {
-			return nil, fmt.Errorf("signing it as %s: %w", a.Name, err)
+	if as != nil {
+		if body, err = c.sign(as, p, values, query, form, body); err != nil {
+			return nil, fmt.Errorf("signing it as %s: %w", as.Name, err)
 		}
 	}
 
 	kind := ""
 	switch {
 	case body != nil:
-		var b bytes.Buffer
-		enc := json.NewEncoder(&b)
-		enc.SetEscapeHTML(false)
-		if err = enc.Encode(body); err != nil {
-			return nil, fmt.Errorf("the body: %w", err)
+		if p.body, err = encoded(body); err != nil {
+			return nil, err
 		}
-		p.body, kind = bytes.TrimSuffix(b.Bytes(), []byte("\n")), "application/json"
+		kind = "application/json"
 	case len(form) > 0:
 		p.body, kind = []byte(form.Encode()), "application/x-www-form-urlencoded"
 	case !r.Text.IsZero():
@@ -136,9 +175,14 @@ func (c *Caller) prepare(ctx context.Context, r *module.Request, to For) (*prepa
 			p.header.Set(name, usual)
 		}
 	}
+	return p.finish(address, query)
+}
+
+// finish writes what is the engine's own, and the address with query added to it.
+func (p *prepared) finish(address string, query url.Values) (*prepared, error) {
 	p.header.Set("User-Agent", userAgent)
 	for name, all := range p.header {
-		if strings.ContainsFunc(all[0], func(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }) {
+		if slices.ContainsFunc(all, unprintable) {
 			return nil, fmt.Errorf("the header %s: its value holds a line break or another control character", name)
 		}
 	}
@@ -147,6 +191,25 @@ func (c *Caller) prepare(ctx context.Context, r *module.Request, to For) (*prepa
 		p.address += map[bool]string{true: "&", false: "?"}[strings.Contains(address, "?")] + query.Encode()
 	}
 	return p, nil
+}
+
+// encoded is a JSON body as it is sent.
+func encoded(body any) ([]byte, error) {
+	text, err := plainjson.Marshal(body, "")
+	if err != nil {
+		return nil, fmt.Errorf("the body: %w", err)
+	}
+	return text, nil
+}
+
+// unprintable reports a value that would end its header, or that no person sees.
+func unprintable(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f })
+}
+
+// values are what stands in the places of a request for to ([Caller.value]).
+func (c *Caller) values(ctx context.Context, p *prepared, to For) module.Values {
+	return func(place string) (any, bool, error) { return c.value(ctx, p, to, place) }
 }
 
 // value is what stands in a place of a request, and marks a secret on p, which
@@ -161,22 +224,47 @@ func (c *Caller) value(ctx context.Context, p *prepared, to For, place string) (
 	case "company":
 		agent = ""
 	}
-	if _, kept := c.def.Find(place); kept != nil && kept.Issued != nil {
-		v, held, err := c.fetch(ctx, agent, place, kept.Issued)
+	if p == nil {
+		p = &prepared{}
+	}
+	if i, all, part := c.def.Issued(place); i != nil {
+		text, err := c.credential(ctx, p, For{Agent: agent, brought: to.brought}, all, i)
 		if err != nil {
 			return nil, false, err
 		}
-		if p != nil {
-			p.secret(v)
-			p.fetched = append(p.fetched, held)
-		}
-		return v, true, nil
+		v, ok := i.Part(text, part)
+		p.secret(v)
+		return v, ok, nil
 	}
-	v, ok, err := c.def.Value(place, func(place string) (any, bool, error) { return c.stored(ctx, agent, place) })
-	if s, isText := v.(string); p != nil && ok && isText && c.def.Secret(place) {
+	v, ok, err := c.def.Value(place, func(place string) (any, bool, error) {
+		if to.brought != nil {
+			if v, ok := to.brought(place); ok {
+				return v, true, nil
+			}
+		}
+		return c.stored(ctx, agent, place)
+	})
+	if s, isText := v.(string); ok && isText && c.def.Secret(place) {
 		p.secret(s)
 	}
 	return v, ok, err
+}
+
+// credential is all of what i brings for a place of p's request, AND THE SAME FOR
+// EVERY PLACE THAT NAMES ITS PARTS: another fetch may be done between two of them.
+func (c *Caller) credential(ctx context.Context, p *prepared, to For, place string, i *module.Issued) (string, error) {
+	if of, ok := p.fetched[place]; ok {
+		return of.text, nil
+	}
+	held, key, err := c.fetch(ctx, to, place, i, use{needs: aRequest})
+	if err != nil {
+		return "", err
+	}
+	if p.fetched == nil {
+		p.fetched = map[string]fetch{}
+	}
+	p.fetched[place] = fetch{key: key, text: held.Text}
+	return held.Text, nil
 }
 
 // sign adds what a says to the request, and answers its JSON body.

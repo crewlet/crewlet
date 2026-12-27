@@ -62,6 +62,12 @@ agent:
         json: {minutes: 60}
         value: session.value
         expires: session.ends_at
+    upload:
+      secret: true
+      issued:
+        post: https://{company.workspace}.tracker.example.com/api/uploads
+        parts: {id: grant.id, key: grant.key}
+        lasts: 15m
   check:
     get: https://{company.workspace}.tracker.example.com/api/me
     account: {id: user.id, name: user.login, also: user.legacy_id}
@@ -74,6 +80,13 @@ agent:
     tracker: {url: https://mcp.tracker.example.com/v1}
     regional: {url: "https://{company.region.mcp}.example.com/v1"}
 
+people:
+  label: Tracker user ID
+  hint: Open **Profile** in the tracker and copy the ID.
+  shape: {pattern: "u-[a-z0-9]+", says: "u- and small letters or digits"}
+  ignore_case: true
+  mention: "@[{id}]"
+
 auth:
   company:
     headers: {X-Api-Key: "{company.api_key}", X-Audit-Key: "{company.audit_key}"}
@@ -81,6 +94,8 @@ auth:
     headers: {Authorization: "Bearer {agent.session}"}
   trade:
     json: {token: "{agent.token}"}
+  upload:
+    headers: {X-Upload-Id: "{agent.upload.id}", X-Upload-Key: "{agent.upload.key}"}
 
 answers:
   ok: {ok: true}
@@ -119,19 +134,22 @@ webhook:
       title: [issue.title, "Issue {issue.number}"]
       link: issue.url
       text: comment.body
-      writer: comment.user.login
+      writer: comment.user.id
+      work: {id: issue.id, key: "{project.key}-{issue.number}", project: project.key}
       answer: {with: comment, args: {issue: issue.id}}
     - when: {type: issue, action: [opened, edited], issue.state: {not: closed}, issue.draft: {present: false}}
       did: An issue was opened or changed
       for:
         - {account: "issue.assignees[].id", except: "was.assignees[].id", because: You were assigned, waits: true}
         - {agent: "{company.triage}", because: Nobody owns it, otherwise: true}
+        - {project: project.key, because: It is in your unit's project, otherwise: true}
       by: actor.id
       about: "{project.key}#{issue.number}"
       title: issue.title
       text: issue.body
-      writer: issue.author.login
+      writer: issue.author.id
       whole: true
+      work: {id: issue.id, key: "{project.key}-{issue.number}", project: project.key}
       facts: {State: issue.state, Priority: 'issue.fields["Priority level"]'}
     - when: {type: build, build.result: failed}
       did: A build you started failed
@@ -145,6 +163,12 @@ webhook:
       for: {agent: "{company.triage}"}
       by: nobody
       about: audit.id
+    - when: {type: page}
+      did: A page changed
+      for: {space: page.space.key, because: It is in your unit's space}
+      by: actor.id
+      about: page.id
+      title: page.title
 
 tools:
   comment:
@@ -168,6 +192,7 @@ tools:
     about: Attach a text file to an issue.
     args: {issue: {about: The issue's id}, content: {about: The file's text}}
     put: https://{company.region.files}.example.com/issues/{args.issue}
+    as: upload
     text: "{args.content}"
 
 checks:
@@ -185,3 +210,8 @@ checks:
     pending: {issue.state: [new, waiting]}
     holds:
       head: https://{company.workspace}.tracker.example.com/api/issues
+
+atlas:
+  vendor: acme
+  account: "{company.workspace}"
+  does: [tracker, alerting]

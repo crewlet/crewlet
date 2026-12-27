@@ -183,7 +183,7 @@ func TestAnAgentsTestSaysWhoItIs(t *testing.T) {
 	}))
 	defer vendor.Close()
 	typed := setup.Check{Field: "token", Value: func(field string) string { return map[string]string{"token": "pat-typed"}[field] }}
-	verdict, err := c.Probe("ada", variables{"DESK": vendor.URL, adasToken: "pat-stored"}.read)(t.Context(), typed)
+	verdict, err := c.Probe("ada", variables{"DESK": vendor.URL, adasToken: "pat-stored"}.read, nil)(t.Context(), typed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,14 +195,14 @@ func TestAnAgentsTestSaysWhoItIs(t *testing.T) {
 		t.Errorf("the vendor was asked %q", got)
 	}
 	named = ""
-	if verdict, err = c.Probe("ada", variables{"DESK": vendor.URL}.read)(t.Context(), typed); err != nil {
+	if verdict, err = c.Probe("ada", variables{"DESK": vendor.URL}.read, nil)(t.Context(), typed); err != nil {
 		t.Fatal(err)
 	}
 	if said := setuptest.Spoken(verdict); verdict.Outcome != setup.VerifyWorks || strings.Contains(said, "Signs in as") {
 		t.Errorf("where the vendor names nobody it says %s: %s", verdict.Outcome, said)
 	}
 	// THE COMPANY'S HALF IS NOT ON THIS FORM, so a person is sent to it.
-	if _, err := c.Probe("ada", variables{}.read)(t.Context(), typed); err == nil || err.Error() != "Finish the company's own setup of Acme Desk first." {
+	if _, err := c.Probe("ada", variables{}.read, nil)(t.Context(), typed); err == nil || err.Error() != "Finish the company's own setup of Acme Desk first." {
 		t.Errorf("without the company's address it says %v", err)
 	}
 	if fields := slices.DeleteFunc(c.Requirements("ada", nil), func(r setup.Requirement) bool { return !r.Checkable }); len(fields) != 1 || fields[0].Field != "token" {
@@ -211,7 +211,7 @@ func TestAnAgentsTestSaysWhoItIs(t *testing.T) {
 
 	setuptest.Run(t, setuptest.Vendor{
 		App: "Acme Desk", Requirements: c.Requirements("ada", nil),
-		Probe:  func(srv *httptest.Server) setup.Probe { return c.Probe("ada", variables{"DESK": srv.URL}.read) },
+		Probe:  func(srv *httptest.Server) setup.Probe { return c.Probe("ada", variables{"DESK": srv.URL}.read, nil) },
 		Values: func(*httptest.Server) map[string]string { return nil },
 		Accept: answers(http.StatusOK, `{"id": "U1", "name": "Ada"}`),
 		Refuse: answers(http.StatusUnauthorized, `{"error": "No such token."}`),
@@ -226,5 +226,19 @@ func TestWhichModuleHasSomethingForEachAgent(t *testing.T) {
 		if got := connected(t, definition, "roles: [{name: Ada}]\n").EachAgent(); got != want {
 			t.Errorf("it is %v, want %v, of:\n%s", got, want, definition)
 		}
+	}
+}
+
+// A STEP NAMES THE AGENT'S LEVEL and what to tick for it, as it is chosen now.
+func TestAStepNamesWhatToTickForTheLevel(t *testing.T) {
+	t.Parallel()
+	file := strings.NewReplacer("label: Read, is: viewer", "label: Read, is: viewer, permissions: [ticket:read]",
+		"is: [agent, lead]", "is: [agent, lead], permissions: [ticket:write]",
+		"is: OWNER,", "is: OWNER, permissions: [user:write],",
+		"create a token for {agent.queue}.", "create a token for {agent.level}. Tick {agent.permissions}, and not {agent.never}.").Replace(deskLevels(t))
+	c := connected(t, file, "integrations: {desk: {settings: {url: \"${DESK}\"}}}\nroles: [{name: Ada, integrations: {desk: {enabled: true, level: answer}}}]\n")
+	said, _ := json.Marshal(c.Steps("ada", variables{"DESK": "https://desk.example.com"}.read))
+	if want := "create a token for Answer. Tick ticket: read, write, and not user: write."; !strings.Contains(string(said), want) {
+		t.Errorf("the step says %s, want %q", said, want)
 	}
 }

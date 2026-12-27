@@ -29,6 +29,8 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		notify   = "      notify: {about: Whether its followers are told, kind: toggle, optional: true}\n"
 		nickname = "    nickname: {kind: text, label: Name in the tracker, optional: true}\n"
 		issued   = "        expires: session.ends_at\n"
+		parts    = "        parts: {id: grant.id, key: grant.key}\n"
+		account  = "  account: \"{company.workspace}\"\n"
 		apiKey   = "    api_key: {kind: secret, label: API key}\n"
 		triage   = "    triage: {kind: agent, label: Who gets an issue nobody owns, optional: true}\n"
 		checks   = "\nchecks:\n"
@@ -104,10 +106,14 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		// Settings.
 		"a choice of nothing":       {[]string{"      options:\n        - {value: eu, label: Europe, with: {files: files-eu, mcp: mcp-eu}}\n        - {value: us, label: United States, with: {files: files}}\n", ""}, "is a choice and needs options"},
 		"options of a text":         {[]string{nickname, "    nickname: {kind: text, label: Name, optional: true, options: [a, b]}\n"}, "has options, which only a choice has"},
+		"a word for no agent":       {[]string{nickname, "    nickname: {kind: text, label: Name, none: Nobody}\n"}, "has none, which only an agent has"},
+		"nobody, or nothing":        {[]string{triage, "    triage: {kind: agent, label: Who, none: Nobody, optional: true}\n"}, "leave out optional and default"},
+		"nobody, or somebody":       {[]string{triage, "    triage: {kind: agent, label: Who, none: Nobody, default: ada}\n"}, "leave out optional and default"},
 		"a default left out":        {[]string{"      default: team\n", "      default: team\n      optional: true\n"}, "leave out optional"},
 		"a shape of a toggle":       {[]string{nickname, "    nickname: {kind: toggle, label: Name, shape: {pattern: a, says: a}}\n"}, "has a shape, which a toggle has already"},
 		"a default its shape bars":  {[]string{"      example: acme\n", "      default: Acme Inc\n"}, `has the default "Acme Inc", which its own shape refuses`},
 		"a pattern that is none":    {[]string{`pattern: "[a-z0-9-]{2,40}"`, `pattern: "[a-z"`}, "is no pattern"},
+		"a person of no pattern":    {[]string{`pattern: "u-[a-z0-9]+"`, `pattern: "u-[a-z"`}, "people.shape.pattern is no pattern"},
 		"asked under two others":    {[]string{"only: {plan: enterprise}", "only: {plan: enterprise, workspace: x}"}, "names one other setting and its answer"},
 		"asked under a text":        {[]string{"only: {plan: enterprise}", "only: {workspace: acme}"}, "which is neither a choice nor a toggle"},
 		"asked under half a toggle": {[]string{triage, "    loud: {kind: toggle, label: Loud}\n    triage: {kind: agent, label: Who, optional: true, only: {loud: maybe}}\n"}, "it is true or false"},
@@ -116,9 +122,19 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 
 		// Kept values.
 		"a value kept twice":          {[]string{"    team: {label: Team}\n", "    team: {label: Team}\n    region: {label: Region}\n"}, "is the name of a setting already"},
-		"made and issued":             {[]string{"      secret: true\n      issued:\n", "      secret: true\n      make: token\n      issued:\n"}, "not both"},
+		"made and issued":             {[]string{"    session:\n      secret: true\n", "    session:\n      secret: true\n      make: token\n"}, "not both"},
 		"a session without an end":    {[]string{issued, ""}, "needs one of expires"},
 		"a session with two ends":     {[]string{issued, issued + "        lasts: 1h\n"}, "needs one of expires"},
+		"a session of nothing":        {[]string{"        value: session.value\n", ""}, "needs one of value"},
+		"a session of two kinds":      {[]string{parts, parts + "        value: grant\n"}, "needs one of value"},
+		"parts that are none":         {[]string{parts, "        parts: {}\n"}, "needs one of value"},
+		"too many parts":              {[]string{parts, "        parts: " + many(maxParts+1, func(i int) string { return fmt.Sprintf("p%d: a", i) }) + "\n"}, fmt.Sprintf("has %d entries, and %d is the most", maxParts+1, maxParts)},
+		"several values as one":       {[]string{`X-Upload-Id: "{agent.upload.id}"`, `X-Upload-Id: "{agent.upload}"`}, "which is several values: name one, as {agent.upload.id}"},
+		"a part it does not have":     {[]string{`X-Upload-Id: "{agent.upload.id}"`, `X-Upload-Id: "{agent.upload.name}"`}, `names {agent.upload.name}, which nothing here fills`},
+		"a part of one value":         {[]string{`"Bearer {agent.session}"`, `"Bearer {agent.session.key}"`}, `names {agent.session.key}, which nothing here fills`},
+		"a credential from its part":  {[]string{parts, parts + "        as: upload\n"}, `goes out as "upload", which needs it already`},
+		"a credential through a part": {[]string{`    json: {token: "{agent.token}"}`, `    json: {token: "{agent.token}", key: "{agent.upload.key}"}`}, `agent.keeps.session is fetched by a request that goes out as "trade", which needs it already`},
+		"a webhook's that ends":       {[]string{"webhook:\n", "webhook:\n  address: agent\n", `"{company.signing_secret}"`, `"{agent.upload.key}"`, "    signing_secret: {secret: true, make: token}\n", ""}, "which ends and is fetched again"},
 		"kept and never read":         {[]string{"    team: {label: Team}\n", "    team: {}\n"}, "is kept, and nothing uses it"},
 		"an answer kept nowhere":      {[]string{"keeps: {team: team.name}", "keeps: {team: team.name, plan_name: team.plan}"}, `fills "plan_name", which company.keeps does not have`},
 		"a secret from a check":       {[]string{"    team: {label: Team}\n", "    team: {label: Team, secret: true}\n"}, `fills "team", a secret, from an answer`},
@@ -143,6 +159,7 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		"otherwise than nothing":    {[]string{`for: {agent: "{company.triage}"}`, `for: {agent: "{company.triage}", otherwise: true}`}, "begins with an entry that counts only after another"},
 		"a mention of nobody":       {[]string{`as: "agent:{handle}"`, `as: "agent:all"`}, "it needs {account} or {handle}"},
 		"an exception of followers": {[]string{"- {followers: true}", "- {followers: true, except: was.body}"}, "which goes with account or mention"},
+		"an exception of a project": {[]string{"- {project: project.key,", "- {project: project.key, except: was.project,"}, "which goes with account or mention"},
 		"a value that is no text":   {[]string{"about: audit.id", `about: "{audit.id"`}, "webhook.events[3].about "},
 		"a value of no path":        {[]string{"about: audit.id", `about: "{audit..id}"`}, "has {audit..id}, which is no path into the message"},
 		"a tool of too long a name": {[]string{"\nname: tracker\n", "\nname: " + strings.Repeat("a", MaxName) + "\n"}, "is " + strings.Repeat("a", MaxName) + "_"},
@@ -162,6 +179,14 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		"a sentence that comes and goes": {[]string{"is {state}.", "on {args.branch} is {state}."}, "names {args.branch}, which nothing here fills"},
 		"a sentence of the company":      {[]string{"is {state}.", "is {state} at {company.workspace}."}, "names {company.workspace}, which nothing here fills"},
 		"a check nothing allows":         {[]string{companyCheck, "", "    team: {label: Team}\n", "", "    holds:\n      head: https://{company.workspace}.tracker.example.com/api/issues\n", ""}, "needs holds, a request that says whether the credential may make it"},
+		"somebody else's word":           {[]string{"vendor: acme\n", "vendor: gitlet\n"}, "none of the atlas's own"},
+		"a vendor in capitals":           {[]string{"vendor: acme\n", "vendor: Acme\n"}, "must be small letters, digits and single underscores"},
+		"an account that is a secret":    {[]string{account, "  account: \"{company.api_key}\"\n"}, "holds {company.api_key}, a secret"},
+		"an account of an answer":        {[]string{account, "  account: \"{company.team}\"\n"}, "names {company.team}, which the vendor's answer brings"},
+		"an account nobody gave":         {[]string{account, "  account: \"{company.spcae}\"\n"}, "names {company.spcae}, which nothing here fills"},
+		"what no vendor does":            {[]string{"[tracker, alerting]", "[tracker, cooking]"}, "is \"cooking\": choose"},
+		"one thing done twice":           {[]string{"[tracker, alerting]", "[tracker, tracker]"}, "is here twice"},
+		"a module named as the atlas is": {[]string{"name: tracker\n", "name: ssh\n", "  vendor: acme\n", ""}, "say whose account it is, as atlas.vendor"},
 		"options of a toggle":            {[]string{notify, "      notify: {about: Whether, kind: toggle, optional: true, options: [a]}\n"}, "has options, which only a text has"},
 	} {
 		t.Run(name, func(t *testing.T) {

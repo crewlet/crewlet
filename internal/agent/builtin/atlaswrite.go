@@ -1013,7 +1013,7 @@ func planAdd(n *atlasNow, a map[string]any) (atlasPlan, *tools.Result) {
 			atlasdomain.Sentence(err))), atlasForm(err))
 		return atlasPlan{}, &r
 	}
-	if src, ok := ref.EngineNamed(); ok {
+	if src, ok := ref.AddedAt(); ok {
 		r := toPerson(refused(tools.RefusalConflict, fmt.Sprintf("%s wrote nothing: a %s keyed %s is one %s "+
 			"declare, and enters the atlas from there.", n.tool, kind, ref.Key, declarer(src))),
 			caveat.AtlasDeclaredElsewhere(declarer(src)))

@@ -111,6 +111,7 @@ var previews = map[string]func(t Tool) proposal.Previewer{
 	"post_chat_message":         chatPostPreview,
 	"reply_in_chat_thread":      chatReplyPreview,
 	"send_direct_message":       chatDirectPreview,
+	HandOverTool:                chatHandOverPreview,
 	"edit_chat_message":         chatEditPreview,
 	"delete_chat_message":       chatDeletePreview,
 	"update_chat_room":          chatRoomPreview,
@@ -263,7 +264,9 @@ func createTaskPreview(t Tool) proposal.Previewer {
 		var note wire.Phrase
 		switch {
 		case a.String("ask") != "":
-			note = chart.seat(a.String("ask")).Plain(" is asked the question and owes an answer.")
+			asked := a.String("ask")
+			note = chart.seat(asked).Plain(" is asked the question and owes an answer.").
+				Then(chart.next(ctx, read, asked, "answer", " It answers on its next turn."))
 		case a.String("assignee") != "":
 			note = chart.handover(ctx, read, a.String("assignee"), "the new task")
 		}
@@ -338,7 +341,7 @@ func updateTaskPreview(t Tool) proposal.Previewer {
 
 // company is what a task preview reads of the company through the grant: its
 // clock, which a due date is resolved on, and its seats, which a handle is
-// shown by. Read from the one chart every reader is shown (`GET /org`).
+// shown by. Read from the one chart every reader is shown ([chartRoute]).
 type company struct {
 	zone  *time.Location
 	seats map[string]seatShown
@@ -351,7 +354,7 @@ type seatShown struct{ name, kind string }
 
 // companyOf reads the company's clock and seats through the grant.
 func companyOf(ctx context.Context, read proposal.Read) (company, error) {
-	doc, err := readGet(ctx, read, "GET /org", nil, nil)
+	doc, err := readGet(ctx, read, chartRoute, nil, whoIsWho)
 	if err != nil {
 		return company{}, err
 	}
@@ -412,33 +415,40 @@ func (c company) entries() []Entry {
 // approved" was once printed for a seat that could not onboard at all.
 func (c company) handover(ctx context.Context, read proposal.Read, handle, what string) wire.Phrase {
 	name := c.seat(handle)
-	seat, held := c.seats[handle]
-	assigned := name.Plain(" is assigned " + what + " once this is approved.")
-	switch {
-	case !held:
-		return assigned
-	case seat.kind == "human":
+	if c.seats[handle].kind == "human" {
 		return name.Plain(" is notified of " + what + " once this is approved.")
+	}
+	return name.Plain(" is assigned " + what + " once this is approved.").
+		Then(c.next(ctx, read, handle, "start", " It picks the work up on its next turn."))
+}
+
+// next is what the agent handle does with what a card hands it, by its live
+// state now, a sentence with the space before it: ready where it takes work,
+// else what keeps it from doing (does). Nothing for a person, for a seat the
+// chart does not hold, or where the state could not be read.
+func (c company) next(ctx context.Context, read proposal.Read, handle, does, ready string) wire.Phrase {
+	if seat, held := c.seats[handle]; !held || seat.kind == "human" {
+		return nil
 	}
 	doc, err := readGet(ctx, read, "GET /agents/{id}", map[string]string{"id": handle}, seatAlone)
 	if err != nil {
-		return assigned
+		return nil
 	}
 	switch value(doc, "live.activity") {
 	case "stopped":
-		if wait, known := stoppedWaits[value(doc, "live.stopped_reason")]; known {
-			return assigned.Plain(" ").Then(name).Plain(wait)
+		stopped, known := stoppedWaits[value(doc, "live.stopped_reason")]
+		if !known {
+			stopped = stoppedWait{" cannot take work right now", "it can"}
 		}
-		return assigned.Plain(" ").Then(name).Plain(" cannot take work right now, so it " +
-			"does not start until it can.")
+		return wire.Plain(" ").Then(c.seat(handle)).Plain(stopped.is + ", so it does not " + does +
+			" until " + stopped.until + ".")
 	case "working", "needs", "idle":
 		if value(doc, "live.last_turn.outcome") == "failed" {
-			return assigned.Plain(" Its last turn failed, so check it before relying on it " +
-				"to start.")
+			return wire.Plain(" Its last turn failed, so check it before relying on it to " + does + ".")
 		}
-		return assigned.Plain(" It picks the work up on its next turn.")
+		return wire.Plain(ready)
 	}
-	return assigned
+	return nil
 }
 
 // seatAlone asks a seat's read for its state without its call history, whose
@@ -446,16 +456,17 @@ func (c company) handover(ctx context.Context, read proposal.Read, handle, what 
 // none of it.
 var seatAlone = url.Values{"history": {"false"}}
 
+// stoppedWait is why a stopped seat does nothing, completing a sentence that
+// starts with its name, and what it waits for.
+type stoppedWait struct{ is, until string }
+
 // stoppedWaits are what a stopped seat waits for, by the reason its live state
-// gives (internal/api/livestate's StoppedReason), each completing a sentence
-// that starts with the seat's name.
-var stoppedWaits = map[string]string{
-	"paused": " is paused, so it does not start until somebody resumes it.",
-	"budget": " has used its token budget, so it does not start until the budget " +
-		"resets or is raised.",
-	"unplaced": " is not running on any node right now, so it does not start until it is.",
-	"provider": "'s model is unavailable right now, so it does not start until the model " +
-		"is back.",
+// gives (internal/api/livestate's StoppedReason).
+var stoppedWaits = map[string]stoppedWait{
+	"paused":   {" is paused", "somebody resumes it"},
+	"budget":   {" has used its token budget", "the budget resets or is raised"},
+	"unplaced": {" is not running on any node right now", "it is"},
+	"provider": {"'s model is unavailable right now", "the model is back"},
 }
 
 // resolveDue resolves a call's due date on the company's clock as of now,

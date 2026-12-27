@@ -42,11 +42,24 @@ type Definition struct {
 
 	Company Party
 	Agent   *Agent
+
+	// People is how the vendor knows the company's people, nil for a module that
+	// has no use for it.
+	People *People
+
 	Auths   []Auth
 	Answers Answers
 	Webhook *Webhook
 	Tools   []Tool
 	Checks  []Probe
+	Atlas   Atlas
+
+	// Pages are the vendor's own pages a person can be shown the way to. The
+	// first is the one shown where another can't be.
+	Pages []Page
+
+	// Program is nil for a module that is its definition alone.
+	Program *Program
 }
 
 // Category is where the Integrations page lists a module.
@@ -111,6 +124,7 @@ func Parse(file []byte) (*Definition, error) {
 	}
 	r := &reader{named: map[string]at{}}
 	root := at{r: r, node: doc.Content[0]}
+	r.root = root
 	// Before anything else, since both make a short file stand for a long
 	// one, and a value for one written elsewhere.
 	if line := aliased(root.node); line > 0 {
@@ -164,16 +178,22 @@ func (a at) definition() *Definition {
 		},
 		"company": func(v at) { v.object(v.partyKeys(&d.Company, companyHalf)) },
 		"agent":   func(v at) { d.Agent = v.agent() },
+		"people":  func(v at) { d.People = v.people() },
 		"auth": func(v at) {
 			v.named(maxAuths, func(name string, v at) { d.Auths = append(d.Auths, v.auth(name)); v.r.auths = append(v.r.auths, v) })
 		},
+		"atlas":   func(v at) { d.Atlas = v.atlas() },
 		"answers": func(v at) { d.Answers = v.answers() },
 		"webhook": func(v at) { d.Webhook = v.webhook() },
+		"program": func(v at) { d.Program = v.program() },
 		"tools": func(v at) {
 			v.named(maxTools, func(name string, v at) { d.Tools = append(d.Tools, v.tool(name)); v.r.tools = append(v.r.tools, v) })
 		},
 		"checks": func(v at) {
 			v.named(maxProbes, func(name string, v at) { d.Checks = append(d.Checks, v.probe(name)) })
+		},
+		"pages": func(v at) {
+			v.named(maxPages, func(name string, v at) { d.Pages = append(d.Pages, v.page(name)) })
 		},
 	}, "format", "name", "version", "title", "summary", "category")
 	return d

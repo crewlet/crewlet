@@ -74,8 +74,11 @@ const trackerDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 func offeredTracker() modulesapi.Offer {
 	a := moduleasks.Asks{Hosts: []string{"api.example.com"}, Secrets: []moduleasks.Secret{{Name: "key", Label: "API key"}, {Name: "token", Label: "Token", Agents: true}},
 		Box: []string{"TRACKER_TOKEN"}, Events: []moduleasks.Event{{Did: "Somebody commented", Told: []string{"Answer the comment."}, Wakes: []string{"a"}}}, Servers: []string{"tracker"},
-		Tools:  []moduleasks.Tool{{Name: "comment", About: "Comment on an issue.", Writes: true}, {Name: "find", About: "Search."}},
-		Checks: []moduleasks.Check{{Name: "issue_state", About: "The state of an issue."}}}
+		Program: true, Accounts: true, Ends: true, People: &moduleasks.People{Label: "Tracker user ID", Mention: "@[{id}]"},
+		Tools: []moduleasks.Tool{{Name: "comment", About: "Comment on an issue.", Writes: true}, {Name: "find", About: "Search."},
+			{Name: "drop", About: "Delete a space.", Writes: true, Asks: moduleasks.AsksEach, From: "Admin"}},
+		Checks: []moduleasks.Check{{Name: "issue_state", About: "The state of an issue."}},
+		Atlas:  []moduleasks.AtlasPart{{Name: "sites", Label: "Sites", As: "acme"}}, Owns: []string{"domain"}}
 	return modulesapi.Offer{New: a, Module: modulesapi.Module{Name: "tracker", Title: "Acme Tracker", Summary: "Tracks.",
 		Version: "1.4.0", Source: "ghcr.io/acme/tracker", Digest: trackerDigest, Asks: a}}
 }
@@ -90,7 +93,12 @@ func TestAModuleIsInstalledOnlyOnAYes(t *testing.T) {
 			t.Errorf("answering %q says %v and sends %q", typed, err, n.patched)
 		}
 		for _, want := range []string{"api.example.com", "API key, the company's", "Token, each agent's own", "TRACKER_TOKEN",
-			"comment: Comment on an issue.", "find: Search.", "issue_state: The state of an issue.", "Answer the comment.", trackerDigest, "Install Acme Tracker as tracker?"} {
+			"comment: Comment on an issue.\n", "find: Search.\n",
+			"drop: Delete a space. An administrator allows each call. Only from the access Admin up.\n",
+			"issue_state: The state of an issue.", "Sites, as acme",
+			"the company's own", "domain", "Answer the comment.",
+			"Runs a program of its own on your nodes", "Makes an account for each agent", "Ends what an agent signs in with", trackerDigest,
+			"Asks each of your people for\n  Tracker user ID\n  Agents name them there as @[{id}]\n", "Install Acme Tracker as tracker?"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("it never shows %q:\n%s", want, out)
 			}
@@ -307,31 +315,106 @@ func TestAPackedFolderIsWhatANodeTakes(t *testing.T) {
 	}
 }
 
+// shelfOf is a registry where acme publishes, and which is open to everybody
+// or to acme alone.
+type shelfOf struct {
+	open   bool
+	stands map[string]string
+	pushed int
+}
+
+var acme = registry.Login{User: "acme", Token: "t"}
+
+func (s *shelfOf) Push(_ context.Context, r registry.Reference, archive []byte, login registry.Login) error {
+	if login.Token == "" {
+		return errors.New("the registry wants a sign-in to publish")
+	}
+	if login != acme {
+		return errors.New("somebody else published")
+	}
+	s.stands[r.String()], s.pushed = pack.Digest(archive), s.pushed+1
+	return nil
+}
+
+func (s *shelfOf) Published(_ context.Context, r registry.Reference, login registry.Login) (string, error) {
+	if !s.open && login != acme {
+		return "", nil
+	}
+	return s.stands[r.String()], nil
+}
+
+var acmesEnviron = config.MapSource{registryUserEnv: acme.User, registryTokenEnv: acme.Token}
+
 // THE VERSION IS THE MODULE'S: an address that says another is refused before
 // anything is sent.
 func TestAModuleIsPublishedUnderItsOwnVersion(t *testing.T) {
 	t.Parallel()
-	var at []string
-	var as registry.Login
+	s := &shelfOf{open: true, stands: map[string]string{}}
 	push := func(address string, environ config.Source) error {
-		return pushModule(environ, []string{trackerFolder(t), address}, io.Discard, io.Discard,
-			func(_ context.Context, r registry.Reference, _ []byte, login registry.Login) error {
-				at, as = append(at, r.String()), login
-				if login.Token == "" {
-					return errors.New("the registry wants a sign-in to publish")
-				}
-				return nil
-			})
+		return pushModule(environ, []string{trackerFolder(t), address}, io.Discard, io.Discard, s)
 	}
-	if err := push("registry.example.com/acme/tracker:9.9.9", config.MapSource{}); err == nil || len(at) != 0 {
-		t.Errorf("another version: %v, published at %q", err, at)
+	if err := push("registry.example.com/acme/tracker:9.9.9", acmesEnviron); err == nil || s.pushed != 0 {
+		t.Errorf("another version: %v, published %q", err, s.stands)
 	}
 	if err := push("registry.example.com/acme/tracker", config.MapSource{}); err == nil ||
 		!strings.Contains(err.Error(), registryTokenEnv) {
 		t.Errorf("without a sign-in: %v", err)
 	}
-	if err := push("registry.example.com/acme/tracker", config.MapSource{registryUserEnv: "acme", registryTokenEnv: "t"}); err != nil ||
-		at[len(at)-1] != "registry.example.com/acme/tracker:1.4.0" || as != (registry.Login{User: "acme", Token: "t"}) {
-		t.Errorf("%v, published at %q as %+v", err, at, as.User)
+	if err := push("registry.example.com/acme/tracker", acmesEnviron); err != nil ||
+		s.stands["registry.example.com/acme/tracker:1.4.0"] == "" {
+		t.Errorf("%v, published %q", err, s.stands)
+	}
+}
+
+// A MODULE NOBODY CAN FETCH IS NOT PUBLISHED for whoever wants to install it, so
+// its author hears it from the command and not from them.
+func TestAPublishNobodyCanFetchSaysSo(t *testing.T) {
+	t.Parallel()
+	s := &shelfOf{stands: map[string]string{}}
+	push := func() (string, error) {
+		var out bytes.Buffer
+		err := pushModule(acmesEnviron, []string{trackerFolder(t), "registry.example.com/acme/tracker"}, &out, io.Discard, s)
+		return out.String(), err
+	}
+	digest := func() string { return s.stands["registry.example.com/acme/tracker:1.4.0"] }
+	if out, err := push(); err == nil || !strings.Contains(err.Error(), "make acme/tracker public") ||
+		digest() == "" || !strings.Contains(out, digest()) {
+		t.Errorf("kept to its owner: %v, printed %q", err, out)
+	}
+	s.open = true
+	if out, err := push(); err != nil || !strings.Contains(out, digest()) {
+		t.Errorf("open to everybody: %v, printed %q", err, out)
+	}
+}
+
+// A CHANGE WITHOUT A NEW VERSION is found before it is merged: the look
+// publishes nothing, whatever it finds.
+func TestAVersionIsLookedAtBeforeItIsPublished(t *testing.T) {
+	t.Parallel()
+	const at = "registry.example.com/acme/tracker:1.4.0"
+	s := &shelfOf{stands: map[string]string{}}
+	dir := trackerFolder(t)
+	look := func() (string, error) {
+		var out bytes.Buffer
+		err := pushModule(acmesEnviron, []string{dir, "registry.example.com/acme/tracker", "-check"}, &out, io.Discard, s)
+		return out.String(), err
+	}
+	if out, err := look(); err != nil || !strings.Contains(out, "isn't published yet") {
+		t.Errorf("a new version: %v, printed %q", err, out)
+	}
+	archive, _, err := packed(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.stands[at] = pack.Digest(archive)
+	if out, err := look(); err != nil || !strings.Contains(out, "is published already") {
+		t.Errorf("the same bytes: %v, printed %q", err, out)
+	}
+	s.stands[at] = trackerDigest
+	if out, err := look(); !errors.Is(err, registry.ErrPublished) || !strings.Contains(err.Error(), at) || out != "" {
+		t.Errorf("other bytes: %v, printed %q", err, out)
+	}
+	if s.pushed != 0 {
+		t.Error("the look published it")
 	}
 }

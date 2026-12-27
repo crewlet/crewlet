@@ -737,7 +737,8 @@ func (f *Followed) drops(ctx context.Context, d Domain, spec StreamSpec, enc Gen
 }
 
 // dropping refuses to go on in f over lost, which landed there and no node of it applies.
-func (f *Followed) dropping(stream string, lost SkippedRecords) error {
+func (f *Followed) dropping(in ReanchorInputs, lost SkippedRecords) error {
+	stream := in.Stream
 	if f.Trimmed {
 		unsure := ""
 		if f.Unsure != "" {
@@ -753,10 +754,10 @@ func (f *Followed) dropping(stream string, lost SkippedRecords) error {
 		return refuseReanchor("%s holds %s by %s that the rows in generation %d had read and this node's don't. This "+
 			"node's rows reach past what a restore left of the log, so they go on from record %d and never read those. "+
 			"The newest is %s, stored at %s. To keep them, replace this node's rows with those of a node that read "+
-			"them (stop it, "+MoveAside+" and start it again: it adopts a snapshot or replays the log), which gives "+
+			"them (stop it, "+MoveAside+" and start it again: %s), which gives "+
 			"up what only this node's rows hold. Or re-run with the discard flag, which gives them up for good", stream,
 			lost.count(), words.And(lost.Writers), f.Generation, f.Cursor, *lost.Newest,
-			lost.Newest.StoredAt.UTC().Format(time.RFC3339Nano))
+			lost.Newest.StoredAt.UTC().Format(time.RFC3339Nano), in.startedEmpty())
 	}
 	if f.Unseen {
 		opener := "This node"

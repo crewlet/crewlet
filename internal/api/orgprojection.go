@@ -2,9 +2,12 @@ package api
 
 import (
 	"maps"
+	"net/url"
+	"reflect"
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
+	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/org"
@@ -500,6 +503,82 @@ func unitsWithoutResolved(units []OrgUnit) []OrgUnit {
 	for i := range out {
 		out[i].Roles = withoutResolved(out[i].Roles)
 		out[i].Children = unitsWithoutResolved(out[i].Children)
+	}
+	return out
+}
+
+// OrgDirectory is who is who in the company, `GET /org?directory=true`: the
+// chart with each seat and unit by name and what it is for, and nothing of how
+// a seat works.
+//
+// FOR A READER HELD TO A SIZE. A chart is some four kilobytes a seat, nearly
+// all of it backstory, responsibilities and guidelines, so the assistant, which
+// reads a step at a time, was refused the whole of it at about sixteen seats.
+type OrgDirectory struct {
+	OrgProjection
+	// LeftOut names every field this leaves out that the whole chart holds,
+	// so an absent one never reads as empty.
+	LeftOut []string `json:"left_out,omitempty"`
+}
+
+// directoryOf is the chart as q asks for it: its directory alone where
+// `directory` is true, else as it is.
+func directoryOf(q url.Values, chart any) any {
+	p, ok := chart.(OrgProjection)
+	if !ok || !queries.FromQuery(q).Bool("directory", false) {
+		return chart
+	}
+	return p.Directory()
+}
+
+// Directory is the projection's [OrgDirectory].
+//
+// A COPY, as [OrgProjection.For]'s is: one projection is every reader's.
+func (p OrgProjection) Directory() OrgDirectory {
+	left := leftOut{}
+	leave(left, "mission", &p.Mission)
+	leave(left, "vision", &p.Vision)
+	leave(left, "policies", &p.Policies)
+	leave(left, "token_budget", &p.TokenBudget)
+	leave(left, "derived", &p.Derived)
+	p.Roles, p.Units = left.seats(p.Roles), left.units(p.Units)
+	return OrgDirectory{OrgProjection: p, LeftOut: slices.Sorted(maps.Keys(left))}
+}
+
+// leftOut is the fields a directory leaves out, by their name on the wire.
+type leftOut map[string]bool
+
+// leave empties field, named name on the wire, and says so where it held
+// something.
+func leave[T any](left leftOut, name string, field *T) {
+	if v := reflect.ValueOf(field).Elem(); !v.IsZero() {
+		left[name] = true
+		v.SetZero()
+	}
+}
+
+func (left leftOut) seats(seats []OrgSeat) []OrgSeat {
+	out := slices.Clone(seats)
+	for i := range out {
+		seat := &out[i]
+		leave(left, "backstory", &seat.Backstory)
+		leave(left, "responsibilities", &seat.Responsibilities)
+		leave(left, "behavioral_guidelines", &seat.BehavioralGuidelines)
+		leave(left, "avatar", &seat.Avatar)
+		leave(left, "token_budget", &seat.TokenBudget)
+		leave(left, "llm", &seat.LLM)
+		leave(left, "tool_sources", &seat.ToolSources)
+	}
+	return out
+}
+
+func (left leftOut) units(units []OrgUnit) []OrgUnit {
+	out := slices.Clone(units)
+	for i := range out {
+		unit := &out[i]
+		leave(left, "channel", &unit.Channel)
+		leave(left, "knowledge", &unit.Knowledge)
+		unit.Roles, unit.Children = left.seats(unit.Roles), left.units(unit.Children)
 	}
 	return out
 }

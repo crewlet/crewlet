@@ -84,6 +84,8 @@ func (d *fakeGrantDesk) Granted(context.Context, string, string, bool) (bool, er
 }
 
 // Fleet is the node's own clock, unmeasured.
+func (d *fakeGrantDesk) Company() *config.Company { return nil }
+
 func (d *fakeGrantDesk) Fleet() fleettime.Clock { return fleettime.New(nil, nil) }
 
 func (d *fakeGrantDesk) Declined(_ context.Context, id, _ string) error {

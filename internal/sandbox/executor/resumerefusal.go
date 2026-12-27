@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // resumeRefuser is a harness that says so where it refuses a session it is
@@ -21,37 +22,65 @@ type resumeRefuser interface {
 // model was not reached: how it opens and, where what follows names the session
 // or its file, what else it holds. A LINE'S OPENING, never words anywhere in it,
 // so a line that quotes a refusal is none.
-// Only a refusal every later launch meets again: one that can pass (Grok Build's
-// background service failing to answer) is not listed.
-type resumeRefusal struct{ opens, holds string }
+// Only a refusal every later launch meets again while nobody changes anything: one
+// that passes by itself (Grok Build's background service failing to answer) is not
+// listed.
+type resumeRefusal struct {
+	opens, holds string
+	// undone is a refusal a person can undo, after which the session goes on: it is
+	// set aside, not retired ([sandbox.Result.ResumeWithheld]).
+	undone bool
+}
 
 // resumeRefusedWords is how the failure of a run whose resume was refused opens.
 const resumeRefusedWords = "the harness refused to resume the session this run continues, so the run never started"
 
 // refusedResume is what the failure of a run says whose own error, said, or
 // whose error stream's end, stderr, holds one of refusals, "" where neither
-// does. A refusal on the error stream is shown with it, so said, which may only
-// guess at why nothing started, gives way; one that said alone holds is quoted.
-func refusedResume(refusals []resumeRefusal, said, stderr string) string {
-	switch {
-	case refusedIn(refusals, stderr):
-		return resumeRefusedWords
-	case refusedIn(refusals, said):
-		return resumeRefusedWords + ": " + said
+// does, and whether a person can undo that refusal. A refusal on the error stream
+// is shown with it, so said, which may only guess at why nothing started, gives
+// way; one that said alone holds is quoted.
+func refusedResume(refusals []resumeRefusal, said, stderr string) (why string, undone bool) {
+	if r, ok := refusalIn(refusals, stderr); ok {
+		return resumeRefusedWords, r.undone
 	}
-	return ""
+	if r, ok := refusalIn(refusals, said); ok {
+		return resumeRefusedWords + ": " + said, r.undone
+	}
+	return "", false
 }
 
 // refusedIn reports whether a line of text is one of refusals.
 func refusedIn(refusals []resumeRefusal, text string) bool {
+	_, ok := refusalIn(refusals, text)
+	return ok
+}
+
+// refusalIn is the first of refusals a line of text is.
+func refusalIn(refusals []resumeRefusal, text string) (resumeRefusal, bool) {
 	for line := range strings.Lines(text) {
 		for _, r := range refusals {
 			if rest, ok := strings.CutPrefix(line, r.opens); ok && strings.Contains(rest, r.holds) {
-				return true
+				return r, true
 			}
 		}
 	}
-	return false
+	return resumeRefusal{}, false
+}
+
+// withoutAnswer is result, of a run no turn began in, with no answer: only its
+// harness can have written what stands as one, so it is why the run failed. Hermes
+// ends every failure on a result whose text is its own words (0.23.3 and 1.1.1).
+func withoutAnswer(result sandbox.Result) sandbox.Result {
+	switch text, said := strings.TrimSpace(result.Text), strings.TrimSpace(result.Error); {
+	case strings.Contains(said, text):
+	case strings.Contains(text, said):
+		result.Error = text
+	default:
+		result.Error = said + "\n" + text
+	}
+	result.Text, result.DeliveredRefs = "", nil
+	return result
 }
 
 // killedOutside reports whether an exit code is of a run something outside it
@@ -120,8 +149,8 @@ var (
 // a rollout whose first line is no header and for one it reads nothing of.
 func (Codex) resumeRefusals() []resumeRefusal {
 	const step = "notehelper: resuming the Codex session on this launch's model: codex "
-	return []resumeRefusal{{step + "refused thread ", "no rollout found for thread id"},
-		{step + "refused thread ", "does not start with session metadata"}, {opens: step + "reads nothing of thread "}}
+	return []resumeRefusal{{opens: step + "refused thread ", holds: "no rollout found for thread id"},
+		{opens: step + "refused thread ", holds: "does not start with session metadata"}, {opens: step + "reads nothing of thread "}}
 }
 
 // resumeRefusals implements [resumeRefuser]: the helper's end line for an id
@@ -141,7 +170,7 @@ func (OpenCode) resumeRefusals() []resumeRefusal {
 // resumeRefusals implements [resumeRefuser]: a file Copilot does not read as a
 // session, and what the run's script says of one it holds nothing of (1.0.129).
 func (Copilot) resumeRefusals() []resumeRefusal {
-	return []resumeRefusal{{"Error: Session '", "was found but could not be loaded."}, {opens: copilotNothingHeld}}
+	return []resumeRefusal{{opens: "Error: Session '", holds: "was found but could not be loaded."}, {opens: copilotNothingHeld}}
 }
 
 // resumeRefusals implements [resumeRefuser]: an id Grok Build does not hold and
@@ -173,13 +202,16 @@ func (Muse) resumeRefusals() []resumeRefusal {
 // resumeRefusals implements [resumeRefuser]: a conversation Antigravity CLI does
 // not hold or cannot read (1.5.30 and 1.6.2).
 func (AntigravityCLI) resumeRefusals() []resumeRefusal {
-	return []resumeRefusal{{`error: conversation "`, `" not found`}}
+	return []resumeRefusal{{opens: `error: conversation "`, holds: `" not found`}}
 }
 
 // resumeRefusals implements [resumeRefuser]: an id Hermes does not hold (0.23.3
-// and 1.0.8), and a resume its own client dropped ([hermesDisconnected]).
+// and 1.0.8), a resume its own client dropped ([hermesDisconnected]), and a
+// session begun with a key its configuration no longer holds, by the code Hermes
+// gives that refusal: put back, the key opens the session again (0.23.3 and 1.1.1).
 func (Hermes) resumeRefusals() []resumeRefusal {
-	return []resumeRefusal{{opens: "No session found matching '"}, {opens: hermesDisconnected}}
+	return []resumeRefusal{{opens: "No session found matching '"}, {opens: hermesDisconnected},
+		{opens: "Details: ", holds: "launch_credentials_unavailable", undone: true}}
 }
 
 // resumeRefusals implements [resumeRefuser]: the backstop of [piWholeProgram],

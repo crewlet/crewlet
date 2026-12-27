@@ -6,14 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/provision"
@@ -23,23 +26,27 @@ import (
 )
 
 // connections is what this node holds of the company's connections to installed
-// modules: each as the applied revision has it, and the sender of its requests,
-// which outlives the revision.
+// modules: each as the applied revision has it, and how its vendor is reached, which
+// outlives the revision.
 type connections struct {
 	mu   sync.Mutex
 	of   *Company
 	made map[string]*connection.Connection
 
-	// senders hold the tokens their vendors issued and the waits they asked
-	// for, so one is kept from request to request for as long as its
-	// connection is to the same package. A definition is read once for a
-	// package, so another value is another package's.
+	// senders hold the tokens their vendors issued, the waits they asked for and
+	// what programs had remembered, so one is kept from request to request for as
+	// long as its connection is to the same package. A definition is read once for
+	// a package, so another value is another package's.
 	senders map[string]sender
+
+	// http is how their vendors are reached, nil in production ([call.Options.HTTP]).
+	http *http.Client
 }
 
 type sender struct {
 	of     *module.Definition
 	caller *call.Caller
+	asker  *ask.Asker // nil for a module without a program
 }
 
 // connection is the company's connection of that name, and [connection.ErrNone]
@@ -72,32 +79,38 @@ func (e *Engine) connection(name string) (*connection.Connection, error) {
 	return c, nil
 }
 
-// moduleCaller sends c's requests, with what the company has stored for them
-// when each is sent.
-func (e *Engine) moduleCaller(c *connection.Connection) (*call.Caller, error) {
+// moduleSender is how this node reaches c's vendor: what sends its requests, and
+// what asks its module's program, both with what the company has stored when each is
+// sent.
+func (e *Engine) moduleSender(c *connection.Connection) (sender, error) {
 	e.connections.mu.Lock()
 	defer e.connections.mu.Unlock()
 	if held, ok := e.connections.senders[c.Name]; ok && held.of == c.Module {
-		return held.caller, nil
+		return held, nil
 	}
-	caller, err := call.New(call.Options{
-		Definition: c.Module, Connection: c.Name,
-		Stored: func(ctx context.Context, agent, place string) (any, bool, error) {
-			now, err := e.connection(c.Name)
-			if err != nil {
-				return nil, false, err
-			}
-			return now.Stored(e.LookupSecret)(ctx, agent, place)
-		},
-	})
+	stored := func(ctx context.Context, agent, place string) (any, bool, error) {
+		now, err := e.connection(c.Name)
+		if err != nil {
+			return nil, false, err
+		}
+		return now.Stored(e.LookupSecret)(ctx, agent, place)
+	}
+	caller, err := call.New(call.Options{Definition: c.Module, Connection: c.Name, Stored: stored,
+		NotYet: e.notYetAt(c.Name, c.Module), HTTP: e.connections.http})
 	if err != nil {
-		return nil, fmt.Errorf("engine: %s: %w", c.Name, err)
+		return sender{}, fmt.Errorf("engine: %s: %w", c.Name, err)
+	}
+	made := sender{of: c.Module, caller: caller}
+	if c.Module.Program != nil {
+		if made.asker, err = e.ModuleAsker(c, caller, stored); err != nil {
+			return sender{}, fmt.Errorf("engine: %s: %w", c.Name, err)
+		}
 	}
 	if e.connections.senders == nil {
 		e.connections.senders = map[string]sender{}
 	}
-	e.connections.senders[c.Name] = sender{of: c.Module, caller: caller}
-	return caller, nil
+	e.connections.senders[c.Name] = made
+	return made, nil
 }
 
 // modulePass keeps one connection to an installed module working, as a built-in
@@ -111,6 +124,15 @@ func (p *modulePass) Kind() integration.Kind { return integration.Kind(p.name) }
 
 // Module is the installed module it is a connection to ([setup.Runner.Module]).
 func (p *modulePass) Module() string { return p.module }
+
+// Ingress is who keeps the address its events arrive at ([setup.Runner.Ingress]).
+func (p *modulePass) Ingress() integration.Ingress {
+	c, err := p.engine.connection(p.name)
+	if err != nil {
+		return "" // it can't be read now, or is gone and its row with it
+	}
+	return c.Ingress()
+}
 
 // Needs is nil: what a module signs in with is among its settings.
 func (*modulePass) Needs() *setup.Requirement { return nil }
@@ -135,7 +157,7 @@ func (p *modulePass) run(
 		return nil, nil, err
 	}
 	pass := connection.Pass{
-		Read: reads.Read, Sender: reads.Sender,
+		Read: reads.Read, Sender: reads.Sender, Asker: reads.Asker,
 		PublicURL: in.WebhookBase, PublicURLKey: in.WebhookBaseKey, Now: time.Now().UTC(),
 	}
 	if in.Sink != nil {
@@ -156,15 +178,41 @@ func (p *modulePass) run(
 // moduleReads is what a sync of the agents of c's shares with the rest of the
 // engine.
 func (e *Engine) moduleReads(c *connection.Connection) (connection.Reads, error) {
-	sender, err := e.moduleCaller(c)
-	return connection.Reads{Connection: c.Name, Sender: sender, Read: e.LookupSecret}, err
+	by, err := e.moduleSender(c)
+	return connection.Reads{Connection: c.Name, Sender: by.caller, Asker: by.asker, Read: e.LookupSecret}, err
 }
 
-// Teardown deletes what the engine keeps for the connection: what it made and
-// found, and every agent's own secret and record, one that has left the company
-// included, which nothing names once the connection is gone. The company's own
-// secrets stay, and so does all that is at the vendor, which a person set up
-// there.
+// readsOf is [Engine.moduleReads] of the connection of that name in company, which may be
+// a change nobody saved yet.
+//
+// A CONNECTION THAT CHANGE ALTERS IS READ AS IT WILL BE, by a sender and an asker of its
+// own: what another version of the module offers, or another account of the company's,
+// says nothing of what this one would. The one that runs keeps what it signed in with.
+func (e *Engine) readsOf(name string, company *config.Company) (connection.Reads, error) {
+	c, err := connection.Of(company, name)
+	if err != nil {
+		return connection.Reads{}, err
+	}
+	if runs, ferr := e.connection(name); ferr == nil && runs.Same(c) {
+		return e.moduleReads(runs)
+	}
+	stored := c.Stored(e.LookupSecret)
+	out := connection.Reads{Connection: c.Name, Read: e.LookupSecret}
+	if out.Sender, err = call.New(call.Options{Definition: c.Module, Connection: c.Name, Stored: stored,
+		HTTP: e.connections.http}); err != nil {
+		return connection.Reads{}, err
+	}
+	if c.Module.Program != nil {
+		out.Asker, err = e.ModuleAsker(c, out.Sender, stored)
+	}
+	return out, err
+}
+
+// Teardown takes back the webhook the module's program registered, and then deletes
+// what the engine keeps for the connection: what it made and found, and every agent's
+// own secret and record, one that has left the company included, which nothing names
+// once the connection is gone. The company's own secrets stay, and so does what a
+// person set up at the vendor.
 func (p *modulePass) Teardown(ctx context.Context, in setup.TeardownInput) (provision.Removed, error) {
 	c, err := p.engine.connection(p.name)
 	switch {
@@ -177,10 +225,15 @@ func (p *modulePass) Teardown(ctx context.Context, in setup.TeardownInput) (prov
 	if err != nil {
 		return provision.Removed{}, err
 	}
-	var names []string
-	for _, kept := range c.Kept("", nil) {
-		names = append(names, kept.SecretName)
+	// FIRST, while there is something to sign its requests with.
+	by, err := p.engine.moduleSender(c)
+	if err != nil {
+		return provision.Removed{}, err
 	}
+	if err = c.Unregister(ctx, by.asker, p.engine.LookupSecret, p.engine.ConnectionAddress(p.name, "")); err != nil {
+		return provision.Removed{}, fmt.Errorf("engine: %s teardown: %w", p.name, err)
+	}
+	names := c.Sealed("")
 	held, err := seal.store.List(ctx)
 	if err != nil {
 		return provision.Removed{}, fmt.Errorf("engine: %s teardown: %w", p.name, err)
@@ -253,6 +306,7 @@ func (e *Engine) connectionPasses(recorded []integration.State) []integration.Re
 		pass := &modulePass{engine: e, name: name, module: modules[name]}
 		out = append(out, integration.Registration{
 			Module:       pass.module,
+			Ingress:      pass.Ingress(),
 			Reconciler:   &passConverger{pass: pass, engine: e},
 			Disconnector: vendorDisconnect{engine: e, kind: pass.Kind(), pass: pass},
 		})

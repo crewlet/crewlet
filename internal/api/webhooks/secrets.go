@@ -25,19 +25,12 @@ type Secrets struct {
 	Jira       string
 	Confluence string
 
-	// ConfluenceToken is the Cloud route's credential, and like Datadog's
-	// it is a shared TOKEN rather than a signing key: Confluence Cloud
+	// ConfluenceToken is the Cloud route's credential:
+	// a shared TOKEN rather than a signing key: Confluence Cloud
 	// attaches no signature to a delivery, so the token written into the
 	// registered URL is the strongest check available. Compared
 	// constant-time against the query the delivery carries.
 	ConfluenceToken string
-
-	// Datadog is a shared TOKEN, not a signing key, and the difference
-	// is the provider's: a Datadog webhook attaches headers with fixed
-	// values only, so there is nothing varying with the body to sign.
-	// It is compared constant-time against the header a delivery
-	// carries, which is the strongest check available here.
-	Datadog string
 
 	// ForgeAppID is the audience claim a Forge invocation token must
 	// carry. It is not a shared secret — the signature is checked against
@@ -111,7 +104,6 @@ func (s Secrets) Verifiable() []string {
 	}{
 		{"github", s.GitHub},
 		{"jira", s.Jira},
-		{"datadog", s.Datadog},
 	} {
 		if pair.secret != "" {
 			out = append(out, pair.kind)
@@ -194,9 +186,6 @@ func SecretsOf(c *config.Company, o *org.Organization, resolve func(string) stri
 		if in.Confluence != nil {
 			s.Confluence = resolve(in.Confluence.WebhookSecret)
 			s.ConfluenceToken = resolve(in.Confluence.WebhookToken)
-		}
-		if in.Datadog != nil && in.Datadog.Enabled {
-			s.Datadog = resolve(in.Datadog.WebhookToken)
 		}
 	}
 	if o == nil {

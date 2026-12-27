@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/nodelog"
 	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
@@ -127,6 +128,21 @@ func (f *nodeFlags) logAsConfigured(boot *config.Bootstrap) (detach func(), err 
 		return func() {}, err
 	}
 	return detach, nil
+}
+
+// keepLog has this process, which has taken boot's node, keep the copy that the node answers from of what it
+// logs from here on (internal/nodelog), until end. No log for a node whose store is in memory.
+func keepLog(boot *config.Bootstrap) (kept *nodelog.Log, end func()) {
+	if kept = nodelog.Open(boot.Store.Path, os.Stderr); kept == nil {
+		return nil, func() {}
+	}
+	logging.SetKept(kept)
+	return kept, func() {
+		logging.SetKept(nil)
+		if err := kept.Close(); err != nil {
+			fmt.Fprintf(os.Stderr, "crewlet: closing this node's copy of its log: %v\n", err)
+		}
+	}
 }
 
 func (f *nodeFlags) foldLogging(boot *config.Bootstrap) error {

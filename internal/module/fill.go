@@ -177,8 +177,7 @@ func notInHost(r rune) bool {
 // Find is what a place names: a setting, or a kept value. It is neither for a
 // place the engine fills itself (`agent.handle`) and for a request's own.
 func (d *Definition) Find(place string) (*Setting, *Keep) {
-	of, name, _ := strings.Cut(place, ".")
-	name, _, _ = strings.Cut(name, ".")
+	of, name, _ := strings.Cut(valuePlace(place), ".")
 	p := d.party(of)
 	if p == nil {
 		return nil, nil
@@ -190,6 +189,25 @@ func (d *Definition) Find(place string) (*Setting, *Keep) {
 		return nil, &p.Keeps[i]
 	}
 	return nil, nil
+}
+
+// valuePlace is a place without what may follow the value's own name: a part of
+// a credential, or what a choice's answer also stands for.
+func valuePlace(place string) string {
+	of, name, _ := strings.Cut(place, ".")
+	name, _, _ = strings.Cut(name, ".")
+	return of + "." + name
+}
+
+// Issued is the credential fetched for a place, nil where none is, the place of
+// all of it, and the name of the part the place names, if it names one.
+func (d *Definition) Issued(place string) (i *Issued, all, part string) {
+	_, kept := d.Find(place)
+	if kept == nil || kept.Issued == nil {
+		return nil, place, ""
+	}
+	all = valuePlace(place)
+	return kept.Issued, all, strings.TrimPrefix(place[len(all):], ".")
 }
 
 // party is the half a place begins with, nil for a place in neither.
@@ -250,6 +268,10 @@ func (p *Party) value(name string, stored Values) (any, bool, error) {
 	case SettingList:
 		items := listOf(v)
 		return items, len(items) > 0, nil
+	case SettingAgent:
+		if s.None != "" && v == NoAgent {
+			return nil, false, nil
+		}
 	case SettingChoice:
 		i := slices.IndexFunc(s.Options, func(o Option) bool { return o.Value == v })
 		if i < 0 {

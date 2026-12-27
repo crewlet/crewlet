@@ -7,6 +7,8 @@
  * `TestThePageReadsWhatTheRoutesSend` in `internal/api/modulesapi`.
  */
 
+import type { VendorTextPart } from "./vendortext.ts";
+
 /** Where the Integrations page lists a module (`module.Categories`). */
 export type ModuleCategory =
   | "chat"
@@ -33,6 +35,15 @@ interface ModuleSecret {
   agents: boolean;
 }
 
+/** The account each person of the company has at the app, which their seat then says. */
+export interface ModulePeople {
+  label: string;
+  /** How a person finds theirs. */
+  hint: VendorTextPart[];
+  /** What agents write to name a person, `{id}` the account. Empty for no way to. */
+  mention: string;
+}
+
 /** One thing that wakes agents: what happened, and what else each reads with it. */
 interface ModuleEvent {
   did: string;
@@ -41,11 +52,17 @@ interface ModuleEvent {
   wakes: string[];
 }
 
+/** Which of a tool's calls an administrator allows first (`asks.Askings`): none, those its program says, or each. */
+type ModuleAsking = "" | "some" | "each";
+
 /** One tool an agent gets. */
 interface ModuleTool {
   name: string;
   about: string;
   writes: boolean;
+  asks: ModuleAsking;
+  /** What a person calls the least level that has it, empty where every agent does. */
+  from: string;
 }
 
 /** One thing a plan's step or an agent's watch may look at. */
@@ -56,15 +73,36 @@ interface ModuleCheck {
   said: string;
 }
 
+/** One listing a module puts on the company's atlas. */
+interface ModuleAtlasPart {
+  name: string;
+  label: string;
+  /** The vendor whose the entries are said to be, by its word on the atlas. */
+  as: string;
+}
+
 /** What a version of a module asks of the company that installs it. */
 export interface ModuleAsks {
   hosts: string[];
+  /** The hosts of the vendor's pages people are sent to. Nothing is sent there. */
+  links: string[];
   secrets: ModuleSecret[];
+  /** What each person is asked for, null for nothing. */
+  people: ModulePeople | null;
   box: string[];
   events: ModuleEvent[];
   tools: ModuleTool[];
   checks: ModuleCheck[];
+  atlas: ModuleAtlasPart[];
+  /** The kinds of name on the atlas it says are the company's own. */
+  owns: string[];
   servers: string[];
+  /** It brings a program, which runs on the company's nodes and sends to its hosts. */
+  program: boolean;
+  /** The program makes each agent an account of its own there, changes it and takes it away. */
+  accounts: boolean;
+  /** What an agent signs in with is ended there once it is turned off or gets another. */
+  ends: boolean;
 }
 
 /** One version of a module, and how the settings name it. */

@@ -1139,13 +1139,15 @@ func (h *placedHome) steps(cmd string) []homeStep {
 }
 
 // stepsPast is [placedHome.steps] from the nth program on, in their order, other run whole right
-// before that one; none where cmd starts fewer.
+// before that one; none where cmd starts fewer. THE LATER ONES WAIT FOR OTHER'S END: the programs of
+// a pipe start side by side, and a copy made meanwhile would miss a file other moves.
 func (h *placedHome) stepsPast(cmd string, n int, other string) []homeStep {
 	h.t.Helper()
 	trees, from := h.t.TempDir(), strconv.Itoa(n)
 	heard := trees + "/said"
+	over := trees + "/over"
 	numbered := numberedPrograms(h.t, homePrograms, h.t.TempDir(), "[ $_sn -ge "+from+" ]", "if [ $n -ge "+from+" ]; then "+
-		"if [ $n = "+from+" ]; then "+other+"; fi; "+
+		"if [ $n = "+from+" ]; then "+other+"; : > "+over+"; else until [ -e "+over+" ]; do sleep 0.01; done; fi; "+
 		"cp "+heard+" "+trees+"/$n.said && cp -a "+h.root+" "+trees+"/$n.$name || echo $n >> "+trees+"/uncopied; fi")
 	said, err := os.Create(heard) //nolint:gosec // the test's own directory
 	h.do(err)

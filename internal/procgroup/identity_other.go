@@ -32,3 +32,8 @@ func groupCPU(int) (time.Duration, error) {
 func (t *Tally) uses(context.Context, map[string]bool) (Use, map[string]Use, error) {
 	return Use{}, nil, errors.ErrUnsupported
 }
+
+// allSpent, all and unshown have no table to read either.
+func allSpent(context.Context) ([]Spent, error)   { return nil, errors.ErrUnsupported }
+func all(context.Context, string) ([]Seen, error) { return nil, errors.ErrUnsupported }
+func unshown() (Unshown, error)                   { return Unshown{}, errors.ErrUnsupported }

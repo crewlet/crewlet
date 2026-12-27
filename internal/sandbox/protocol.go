@@ -879,6 +879,13 @@ type Result struct {
 	// not succeed, and the box's word, as ContextExhausted is.
 	ResumeRefused bool
 
+	// ResumeWithheld says the harness refused to resume the session for what a
+	// person can undo, a key put back say: a run that is NotStarted, and never with
+	// ResumeRefused. It alone sets the session aside, as the second in a row that
+	// did not start does (unstarted.go), and a session set aside is still there for
+	// the launch that can go on in it.
+	ResumeWithheld bool
+
 	// NotStarted says the run's harness exited on a failure of its own and is
 	// KNOWN to have ended before its turn began: its stream shows nothing past
 	// what comes before one, and its count, read whole, no request, or its script

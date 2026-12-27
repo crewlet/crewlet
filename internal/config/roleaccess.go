@@ -29,7 +29,7 @@ func SeatAccessOn(enabled *bool) bool { return enabled != nil && *enabled }
 // SeatAccessLanes is every per-seat block, by its key under
 // `roles[].integrations`.
 func SeatAccessLanes() []string {
-	return append([]string{"slack", "jira", "confluence", "github", "gitlab", "datadog", "cloudflare", "expo", "digitalocean", "scaleway", "aws", "google_cloud", "ssh"}, growthSeatKeys()...)
+	return append([]string{"slack", "jira", "confluence", "github", "gitlab", "cloudflare", "digitalocean", "scaleway", "aws", "google_cloud", "ssh"}, growthSeatKeys()...)
 }
 
 // SeatScope is the key and the entries of r's scope at lane: the containers
@@ -69,6 +69,9 @@ func (r *Role) SeatScope(lane string) (string, []string) {
 	}
 	if s := r.growthSeatOf(lane); s != nil {
 		return s.seatScopeKey(), s.SeatAccess().Scope
+	}
+	if part, ok := in.Connections[lane]; ok {
+		return "scope", part.Scope
 	}
 	return "", nil
 }
@@ -141,10 +144,6 @@ func (r *Role) turnOff(lane string) bool {
 func (r *Role) seatEnabledField(lane string) **bool {
 	in := &r.Integrations
 	switch lane {
-	case "datadog":
-		if in.Datadog != nil {
-			return &in.Datadog.Enabled
-		}
 	case "gitlab":
 		if in.GitLab != nil {
 			return &in.GitLab.Enabled
@@ -168,10 +167,6 @@ func (r *Role) seatEnabledField(lane string) **bool {
 	case "cloudflare":
 		if in.Cloudflare != nil {
 			return &in.Cloudflare.Enabled
-		}
-	case "expo":
-		if in.Expo != nil {
-			return &in.Expo.Enabled
 		}
 	case "digitalocean":
 		if in.DigitalOcean != nil {
@@ -302,16 +297,6 @@ func GitLabRoles() []int {
 		GitLabRoleGuest, GitLabRolePlanner, GitLabRoleReporter,
 		GitLabRoleDeveloper, GitLabRoleMaintainer, GitLabRoleOwner,
 	}
-}
-
-// RoleDatadog is a seat's Datadog service account.
-type RoleDatadog struct {
-	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"Whether this agent has a Datadog service account. Off disables the account and keeps it."`
-
-	// Role is a role id as Datadog's `GET /api/v2/roles` returns it, managed
-	// or custom (D7). Checked against the organization by the Datadog pass:
-	// an id Datadog no longer has is a finding, never a silent fallback.
-	Role string `yaml:"role,omitempty" json:"role,omitempty" desc:"Datadog role id (GET /api/v2/roles), managed or custom."`
 }
 
 // RoleGitLab is a seat's GitLab service account.

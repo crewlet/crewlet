@@ -21,7 +21,6 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/confluence"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
-	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/github"
@@ -61,7 +60,7 @@ func modulePrompt() notify.Prompt {
 	}
 	fleet := coordmemory.NewFleet()
 	_, prompt, err := notify.NewModule(notify.ModuleOptions{Connection: moduleSource, Definition: definition,
-		Follows: fleet, Counter: fleet,
+		Follows: fleet, Counter: fleet, Org: &org.Organization{},
 		Setting: func(context.Context, string) (string, bool, error) { return "", false, nil }})
 	if err != nil {
 		panic(err)
@@ -146,10 +145,6 @@ func wakeSurfaces() map[string]wakeSurface {
 				confluence.RoutedViaField: confluence.ViaMention, "event_type": "page_updated",
 				"page_id": "1001", notify.BodySourceField: string(provenance.SourcePageBody),
 			}), provenance.SourcePageBody},
-		datadog.Backend: {datadogPrompt(), routedWake(datadog.Backend, datadogPrompt(),
-			"monitor.triggered", map[string]string{
-				datadog.RoutedViaField: datadog.RoutedViaTag,
-			}), provenance.SourceAlert},
 		gitlet.Source: {gitlet.Prompt{}, routedWake(gitlet.Source, gitlet.Prompt{},
 			string(gitlet.OpComment), map[string]string{
 				gitlet.MetaVia: string(gitlet.ReasonMention), gitlet.MetaChangeID: "c-1",
@@ -222,7 +217,7 @@ func TestEveryWakeSurfaceFencesWhatSomebodyWrote(t *testing.T) {
 		if !kind.Ingests() {
 			// NO SOURCE OF ITS OWN ([integration.Kind.Ingests]): Atlassian's
 			// events arrive as Jira's and Confluence's, fenced by their
-			// prompts, and Cloudflare and Expo deliver none in this build.
+			// prompts, and Cloudflare delivers none in this build.
 			continue
 		}
 		want[string(kind)] = true
