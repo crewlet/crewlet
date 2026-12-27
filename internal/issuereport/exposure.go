@@ -22,6 +22,8 @@ var beforeAuthentication = []Component{
 	"internal/api/mcpbridge",
 	// Vendor deliveries and app landings, read to check their signatures.
 	"internal/api/webhooks",
+	// An email somebody sent, and the talk with their mail server.
+	"internal/email",
 	// A box's git and code reads, and the receive path a push takes.
 	"internal/gitlet/host",
 	// An exchange another node received and relayed here.

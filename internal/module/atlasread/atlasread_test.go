@@ -76,7 +76,7 @@ func (p parts) sourceOf(t *testing.T, replace ...string) collect.Source {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return atlasread.Source(c, asker)
+	return atlasread.Source(c, asker, nil)
 }
 
 type (

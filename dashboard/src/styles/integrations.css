@@ -1025,10 +1025,6 @@ a.int-google-name:hover {
   color: var(--color-text-secondary);
   font-weight: var(--font-weight-regular);
 }
-.int-module-logo {
-  display: block;
-  object-fit: contain;
-}
 
 /* What a module says about itself, beside the facts of its version: the facts
    lead where the two are one column. */

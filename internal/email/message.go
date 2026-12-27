@@ -364,10 +364,14 @@ type Draft struct {
 
 // Letter is what the check of an email that wants to leave is told.
 type Letter struct {
-	To   Party
-	Body Body
-	// Theirs is what the other side wrote. It is compared with the text and NEVER SHOWN
-	// TO THE MODEL, so that nobody can talk to the check from outside.
+	To Party
+	// Subject is one that the agent wrote. It is empty for an answer, whose subject is the
+	// other side's.
+	Subject string
+	Body    Body
+	// Theirs is what the other side wrote, the newest first, since of a long thread only the
+	// first 4 MiB are read. It is compared with the text and NEVER SHOWN TO THE MODEL, so
+	// that nobody can talk to the check from outside.
 	Theirs string `untrusted:"fence"`
 }
 

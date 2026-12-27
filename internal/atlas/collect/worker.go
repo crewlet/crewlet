@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/atlasdomain"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -26,7 +27,8 @@ const DutyName = "atlas-collect"
 // Tick is how often the loop wakes to see which source is due. A minute,
 // against a cadence whose floor is five: fine enough that a source is read
 // within a minute of coming due, and a tick with nothing due costs one duty
-// claim and one read of the standings on a connection the process holds.
+// claim and three short listings (the standings, the asks and the forges) on a
+// connection the process holds.
 const Tick = time.Minute
 
 // VisitDeadline bounds one source's visit: its read and the records it
@@ -261,6 +263,7 @@ func (w *Worker) Tick(ctx context.Context) {
 	if w.more != nil {
 		sources = slices.Concat(sources, w.more())
 	}
+	w.retain(ctx, sources, in.Config)
 	for _, src := range sources {
 		if ctx.Err() != nil {
 			return
@@ -275,11 +278,6 @@ func (w *Worker) Tick(ctx context.Context) {
 			// the log until a read or a person retires it.
 			if found {
 				w.forget(ctx, kind)
-			}
-			// AND WHAT ITS REPOSITORIES' FILES DECLARED IS WITHDRAWN: a
-			// forge the company disconnected is one nothing reads again.
-			if _, hosts := src.(CodeHost); hosts && w.code != nil {
-				w.code.Forget(ctx, kind)
 			}
 			w.answered(ctx, asked, kind)
 			continue
@@ -322,7 +320,7 @@ func (w *Worker) Tick(ctx context.Context) {
 	// A STANDING WITH NO SOURCE IN THIS BUILD is forgotten too: a build
 	// that dropped a vendor's source would otherwise show it as read.
 	for kind := range standings {
-		if !known[kind] {
+		if !known[kind] && !connects(in.Config, kind) {
 			w.forget(ctx, kind)
 		}
 	}
@@ -331,6 +329,37 @@ func (w *Worker) Tick(ctx context.Context) {
 			w.answered(ctx, asked, kind)
 		}
 	}
+}
+
+// retain has what the files of the repositories of a forge declared withdrawn
+// once the company does not connect it any more, or its module no longer hosts
+// code: nothing reads them again.
+//
+// FIRST IN A TICK, under the claim just made, so that a large forge's
+// repositories are released inside the lease as a visit's reads are.
+func (w *Worker) retain(ctx context.Context, sources []Source, c *config.Company) {
+	if w.code == nil {
+		return
+	}
+	hosting := map[integration.Kind]bool{}
+	for _, src := range sources {
+		_, hosts := src.(CodeHost)
+		hosting[src.Kind()] = hosts && Connected(src, c)
+	}
+	bounded, cancel := context.WithTimeout(ctx, VisitDeadline)
+	defer cancel()
+	w.code.Retain(bounded, func(kind integration.Kind) bool {
+		hosts, known := hosting[kind]
+		return hosts || !known && connects(c, kind)
+	})
+}
+
+// connects reports whether kind is one of the company's connections to a module. ONE WITHOUT
+// A SOURCE JUST NOW IS STILL THE COMPANY'S: its module could not be read here, which says
+// nothing of what the company connects.
+func connects(c *config.Company, kind integration.Kind) bool {
+	_, made := c.Integrations.Connections[kind.String()]
+	return made
 }
 
 // answered drops the ask for kind, where asked holds one.

@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/api/browserapi"
+	"github.com/crewlet/crewlet/internal/api/emailapi"
 	"github.com/crewlet/crewlet/internal/api/mcpapi"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/repoconfigapi"
@@ -217,6 +218,28 @@ type delegatedRuntime interface {
 	DelegatedCode() queries.DelegatedCode
 }
 
+// linkRuntime is a runtime that knows how links to the company's modules' apps
+// are drawn.
+type linkRuntime interface {
+	ModuleLinks(ctx context.Context) []queries.LinkHost
+}
+
+var _ linkRuntime = engineRuntime{}
+
+// ModuleLinks is the engine's, as the readers of links take them.
+func (r engineRuntime) ModuleLinks(ctx context.Context) []queries.LinkHost {
+	var out []queries.LinkHost
+	for _, l := range r.engine.ModuleLinks(ctx) {
+		forms := make([]queries.LinkForm, 0, len(l.Forms))
+		for _, f := range l.Forms {
+			forms = append(forms, queries.LinkForm(f))
+		}
+		out = append(out, queries.LinkHost{Kind: queries.LinkHostModule, URL: l.Base, Owners: l.Owners,
+			App: &queries.LinkApp{Title: l.Title, Logo: l.Logo, Forms: forms}})
+	}
+	return out
+}
+
 // atlasRuntime is a runtime that reads the company's atlas: the settings it
 // runs and the engine's records.
 type atlasRuntime interface {
@@ -264,6 +287,19 @@ func (r engineRuntime) IssueReports() queries.IssueReportReader {
 		return reporter
 	}
 	return nil
+}
+
+// Email is the engine's own part in agents' email.
+func (r engineRuntime) Email() queries.EmailReader { return r.engine }
+
+// EmailStops is the fleet's record of the stop of agents' email; untyped nil without a
+// fleet store, which answers its routes unavailable.
+func (r engineRuntime) EmailStops() emailapi.Store {
+	backends := r.engine.Backends()
+	if backends == nil || backends.Fleet == nil {
+		return nil
+	}
+	return backends.Fleet
 }
 
 // ExecutorTails is the engine's tail reader, nil where it built none, for

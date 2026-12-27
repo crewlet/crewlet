@@ -46,6 +46,9 @@ func TestAnAtlasListingCarriesNoRecordOutsideItsFilterAcrossALink(t *testing.T) 
 	if err := member.PutAtlasCodeScan(ctx, "github", "github.com:acme:shop", []byte(`{"tip":"1"}`)); err != nil {
 		t.Fatal(err)
 	}
+	if err := member.PutAtlasCodeScan(ctx, "github", "", []byte(`{"repositories":1}`)); err != nil {
+		t.Fatal(err)
+	}
 	// SIXTEEN OF ANOTHER HOST'S AT THEIR BOUND: 256 KiB a whole-bucket pass
 	// would carry.
 	for i := range 16 {
@@ -64,6 +67,10 @@ func TestAnAtlasListingCarriesNoRecordOutsideItsFilterAcrossALink(t *testing.T) 
 		}},
 		{"github's code scans", func() (int, error) {
 			all, err := leaf.AtlasCodeScans(ctx, "github")
+			return len(all), err
+		}},
+		{"the hosts with a standing", func() (int, error) {
+			all, err := leaf.AtlasCodeHosts(ctx)
 			return len(all), err
 		}},
 	} {

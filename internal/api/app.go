@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/browserapi"
 	"github.com/crewlet/crewlet/internal/api/dictation"
+	"github.com/crewlet/crewlet/internal/api/emailapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/api/mcpapi"
@@ -973,6 +974,10 @@ func New(opts Options) (*App, error) {
 		sources.Delegated = d.DelegatedReads()
 		sources.DelegatedCode = d.DelegatedCode()
 	}
+	// And how links to its modules' apps are drawn.
+	if l, ok := opts.Runtime.(linkRuntime); ok {
+		sources.ModuleLinks = l.ModuleLinks
+	}
 	// And what agents changed on the growth accounts (ADR-0171).
 	if g, ok := opts.Runtime.(growthRuntime); ok {
 		sources.Growth = g.GrowthReads()
@@ -985,6 +990,8 @@ func New(opts Options) (*App, error) {
 	// coordination store.
 	sources.MCPChecks = opts.Runtime.MCPChecks()
 	sources.IssueReports = opts.Runtime.IssueReports()
+	// And whether the company has email, as this node judges it.
+	sources.Email = opts.Runtime.Email()
 	// And a running executor's live output, which only the engine reads,
 	// from the node hosting the run's box.
 	sources.ExecutorTail = opts.Runtime.ExecutorTails()
@@ -1061,6 +1068,12 @@ func New(opts Options) (*App, error) {
 			_, o := sources.Company()
 			return o
 		}, Audit: opts.Audit, Clock: opts.FleetTime})
+	if err != nil {
+		return nil, err
+	}
+	// THE STOP OF AGENTS' EMAIL, beside the switch the configuration holds.
+	emailSurface, err := emailapi.New(emailapi.Options{Store: opts.Runtime.EmailStops(), Audit: opts.Audit,
+		Clock: opts.FleetTime, Now: now})
 	if err != nil {
 		return nil, err
 	}
@@ -1335,6 +1348,9 @@ func New(opts Options) (*App, error) {
 		// A REVOKE RECORDS EVERY CALL OF ITS OWN, refused ones included,
 		// as a `repo_config_trust_acted`.
 		{"repository config trusts", trustSurface, nil},
+		// EVERY CALL OF IT IS RECORDED, refused ones included, as an
+		// `operator_acted`.
+		{"email", emailSurface, nil},
 	} {
 		var mounted authz.Mux = mux
 		if surface.log != nil {
