@@ -437,6 +437,35 @@ func TestANodeKeepingNoRoomAdmitsEveryLaunch(t *testing.T) {
 	}
 }
 
+// A RUN THAT WAITS FOR NOTHING IS LET IN ONLY WHERE THERE IS ROOM NOW, never past one that
+// waits, and never by a budget that keeps no room and so can answer for none.
+//
+// Mutations, each red: let it past a waiter; admit it where no room is kept.
+func TestARunThatWaitsForNothingIsLetInOnlyWhereThereIsRoom(t *testing.T) {
+	t.Parallel()
+	b := sandbox.NewBoxBudget(memoryRoom(10), nil)
+	first := b.AdmitNow(memoryRoom(6))
+	if first == nil || b.Held() != memoryRoom(6) {
+		t.Fatalf("an empty node let in %v and holds %+v, want 6", first, b.Held())
+	}
+	if a := b.AdmitNow(memoryRoom(5)); a != nil {
+		t.Fatalf("5 more were let in beside 6 of 10: %v", a)
+	}
+	heavy := admitting(t.Context(), t, b, memoryRoom(8))
+	if a := b.AdmitNow(memoryRoom(2)); a != nil {
+		t.Fatalf("a run went past the one that waits: %v", a)
+	}
+	first.Release()
+	if a := <-heavy; a == nil || b.Held() != memoryRoom(8) {
+		t.Fatalf("given back, the room is %v and %+v is held; want the waiting run's 8", a, b.Held())
+	}
+	for name, none := range map[string]*sandbox.BoxBudget{"no room kept": sandbox.NewBoxBudget(sandbox.BoxRoom{}, nil), "no budget": nil} {
+		if a := none.AdmitNow(memoryRoom(1)); a != nil {
+			t.Errorf("%s: %v was let in", name, a)
+		}
+	}
+}
+
 // A RUN WAITS FOR WHICHEVER OF THE TWO IS SHORT: one whose memory fits waits for
 // processors, one whose processors fit waits for memory, and what the head is short
 // of names the one it lacks.
