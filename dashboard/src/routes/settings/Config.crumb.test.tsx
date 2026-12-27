@@ -49,7 +49,7 @@ const revisions = [
     created_by: "founder",
     created_by_kind: "operator",
     source: "api",
-    summary: "connect datadog",
+    summary: "connect pager",
     is_active: true,
     parent_revision_id: UNNAMED,
   },
@@ -119,11 +119,11 @@ test("a revision is named by its summary, and the crumb leaves the mono face", a
   mount(NAMED);
   await settle();
 
-  expect(here()?.textContent).toBe("connect datadog");
+  expect(here()?.textContent).toBe("connect pager");
   expect(here()?.classList.contains("is-mono"), "prose drawn in the mono face").toBe(false);
   expect(trail().textContent, "the trail still carries the id").not.toContain("01JCFGAAAA");
-  expect(document.title).toBe("connect datadog · Crewlet");
-  expect(recents()).toEqual(["connect datadog"]);
+  expect(document.title).toBe("connect pager · Crewlet");
+  expect(recents()).toEqual(["connect pager"]);
 });
 
 // THE GATE, and the face that goes with it: a revision nobody wrote a summary
@@ -150,7 +150,7 @@ test("the bare revisions address lands on the history", async () => {
   // THE LENSES ARE THE FRAME'S CHIPS (`PageLenses`), a tab list.
   const lens = screen.getByRole("tablist", { name: "Configuration view" });
   expect(within(lens).getByRole("tab", { selected: true }).textContent).toBe("History");
-  expect(await screen.findByText("connect datadog")).toBeDefined();
+  expect(await screen.findByText("connect pager")).toBeDefined();
   expect(asked, "the running document asked for on the history's address").not.toContain("config");
   expect(location.hash, "the landing lens is the one the URL need not spell").not.toContain(
     "lens=",

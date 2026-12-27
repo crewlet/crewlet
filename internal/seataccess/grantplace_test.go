@@ -15,7 +15,7 @@ func TestEveryLanesGrantIsPlacedOnItsIntegrationsCard(t *testing.T) {
 		seataccess.LaneSlack: "Slack",
 		seataccess.LaneJira:  "Atlassian", seataccess.LaneConfluence: "Atlassian",
 		seataccess.LaneGitHub: "GitHub", seataccess.LaneGitLab: "GitLab",
-		seataccess.LaneDatadog: "Datadog", seataccess.LaneCloudflare: "Cloudflare",
+		seataccess.LaneCloudflare:   "Cloudflare",
 		seataccess.LaneDigitalOcean: "DigitalOcean",
 		seataccess.LaneScaleway:     "Scaleway", seataccess.LaneAWS: "AWS",
 		seataccess.LaneGoogleCloud: "Google Cloud", seataccess.LaneSSH: "SSH",

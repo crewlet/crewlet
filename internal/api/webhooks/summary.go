@@ -214,28 +214,3 @@ func orElse(s, fallback string) string {
 	}
 	return s
 }
-
-// datadogSummary glosses a monitor alert for the event feed.
-func datadogSummary(body map[string]any) string {
-	parts := []string{"Datadog"}
-
-	if transition := str(body, "alert_transition"); transition != "" {
-		parts = append(parts, transition)
-	}
-	// QUOTED like every other summary here, and whole: the feed row elides
-	// a long line and shows all of it on hover (see [quoted]).
-	if title := str(body, "title"); title != "" {
-		parts = append(parts, quoted(title))
-	}
-	// READ THE WAY [datadog.decode] READS IT, which is the only other reader
-	// of this field. The template sends `$PRIORITY`, and Datadog expands that
-	// to `P1`..`P5` — so decode strips the prefix and this added a second
-	// one, and every P1 alert appeared in the feed as "PP1". Trimmed then
-	// restated, so both the templated shape and a hand-edited bare digit
-	// render as one P.
-	if priority := str(body, "priority"); priority != "" {
-		parts = append(parts, "P"+strings.TrimPrefix(priority, "P"))
-	}
-
-	return strings.Join(parts, " · ")
-}

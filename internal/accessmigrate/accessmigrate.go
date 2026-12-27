@@ -8,8 +8,7 @@
 // Before per-seat access an agent was "on" at a vendor when its seat named a
 // `${VAR}` where that vendor's pass looked for a credential (a key in the
 // seat's `mcp_env`, a seat block's token), and what it could do was one
-// company-wide setting (Datadog's `provisioning.role`, GitLab's
-// `access_level`) or a GitHub tier. Those rules are FROZEN HERE, spelled as the
+// company-wide setting (GitLab's `access_level`) or a GitHub tier. Those rules are FROZEN HERE, spelled as the
 // engine that wrote the document read them, because a migration describes a
 // past format: the vendor packages move on, and this must keep reading what
 // they used to.
@@ -19,8 +18,7 @@
 //   - `enabled` on every agent seat's block: true where the old rules put the
 //     seat in the vendor's plan, false everywhere else (D9).
 //   - The company role copied into each enabled seat's access, in the vendor's
-//     own terms: a Datadog role id looked up live by the old role's name (D7),
-//     a GitLab access level, GitHub permissions from the tier's own table,
+//     own terms: a GitLab access level, GitHub permissions from the tier's own table,
 //     and Jira and Confluence as "Product access only" (the empty level),
 //     which is all the old engine granted: no role is invented.
 //   - Where the engine provisions the integration, each seat's credential
@@ -39,7 +37,7 @@
 //     gate the access pass reads.
 //
 // AN INTEGRATION THAT CANNOT BE MIGRATED STAYS GATED. A vendor that does not
-// answer (Datadog's role list, an account read) leaves that integration out of
+// answer (an account read) leaves that integration out of
 // this revision and in [Migration.Pending], with the reason the pass reports;
 // every other integration moves on. Nothing is ever guessed: no default role,
 // no account assumed absent.
@@ -49,7 +47,6 @@
 package accessmigrate
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -101,13 +98,9 @@ type Seed struct {
 }
 
 // Facts are what the vendors answered for the integrations a migration reads:
-// the old company roles' ids, and the accounts the engine made before the
-// ledger, by seat. An integration in Unavailable is left gated with that
+// the accounts the engine made before the ledger, by seat. An integration in Unavailable is left gated with that
 // reason.
 type Facts struct {
-	// Levels looks an old company role up at its vendor by name.
-	Levels ResolveLevel
-
 	// Accounts is each provisioned integration's accounts as its vendor
 	// shows them, by handle and lane.
 	Accounts map[integration.Kind]seataccess.Observation
@@ -120,26 +113,6 @@ type Facts struct {
 	// write ([config.Company.SeatCredentialMode]).
 	Managed bool
 }
-
-// ResolveLevel turns a level the old document named into the vendor's
-// identifier for it: a Datadog role's name into its role id. ok is false where
-// the vendor lists no such level; an error is a vendor that could not answer.
-type ResolveLevel func(lane seataccess.Lane, name string) (id string, ok bool, err error)
-
-// ErrLevelUnknown reports an old company role the vendor does not list, which
-// leaves nothing to copy into the seats and is a person's to decide.
-var ErrLevelUnknown = errors.New("accessmigrate: the vendor lists no such role")
-
-// levelUnknown is [ErrLevelUnknown] for one role, worded for a person: the
-// access pass reports it as why the integration waits.
-type levelUnknown struct{ vendor, name string }
-
-func (e *levelUnknown) Error() string {
-	return fmt.Sprintf("%s lists no role named %q, the role the company gave its agents", e.vendor,
-		e.name)
-}
-
-func (e *levelUnknown) Is(target error) bool { return target == ErrLevelUnknown }
 
 // Migration is what one company document needs.
 type Migration struct {
@@ -209,7 +182,7 @@ func Plan(root map[string]any, facts Facts) (Migration, error) {
 	}
 	integrations := object(root["integrations"])
 	refs := countReferences(root)
-	access := readCompanyAccess(integrations, facts.Levels)
+	access := readCompanyAccess(integrations)
 
 	type seatRow struct {
 		seat   map[string]any
@@ -245,31 +218,19 @@ func Plan(root map[string]any, facts Facts) (Migration, error) {
 		provisioned := company.SeatCredentialMode(string(kind), facts.Managed) ==
 			config.SeatCredentialEngine
 		lanes := map[string]map[seataccess.Lane]seataccess.Desired{}
-		var laneErr error
 		for _, row := range seats {
 			for _, lane := range seataccess.LanesOf(kind) {
 				if !connected(integrations, lane) ||
 					has(object(object(row.seat["integrations"])[string(lane)]), "enabled") {
 					continue
 				}
-				want, err := access.desired(lane, row.seat, row.handle, row.found,
+				want := access.desired(lane, row.seat, row.handle, row.found,
 					facts.Accounts[kind][row.handle][lane], provisioned)
-				if err != nil {
-					laneErr = err
-					break
-				}
 				if lanes[row.handle] == nil {
 					lanes[row.handle] = map[seataccess.Lane]seataccess.Desired{}
 				}
 				lanes[row.handle][lane] = want
 			}
-			if laneErr != nil {
-				break
-			}
-		}
-		if laneErr != nil {
-			m.Pending[kind] = laneErr
-			continue
 		}
 		m.Migrated = append(m.Migrated, kind)
 		for handle, ls := range lanes {
@@ -351,9 +312,6 @@ func Apply(root map[string]any, m Migration) (bool, error) {
 		return false, nil
 	}
 	integrations := object(root["integrations"])
-	if slices.Contains(m.Migrated, integration.KindDatadog) {
-		dropKey(object(object(integrations["datadog"])["provisioning"]), "role")
-	}
 	if slices.Contains(m.Migrated, integration.KindGitLab) {
 		gitlabProv := object(object(integrations["gitlab"])["provisioning"])
 		for _, key := range []string{"access_level", "access_levels"} {
@@ -424,13 +382,6 @@ func Apply(root map[string]any, m Migration) (bool, error) {
 
 // companyAccess is what each lane's company block said every seat could do.
 type companyAccess struct {
-	// datadogName is the company's Datadog role by name, looked up at
-	// Datadog for its id the first time a seat that was on there needs it
-	// ([companyAccess.datadogRole]), so a company whose agents held no
-	// Datadog account is never made to reach Datadog to migrate.
-	datadogName string
-	resolve     ResolveLevel
-	datadogID   string
 	// gitlabDefault and gitlabBySeat are GitLab's access levels, as the
 	// integers the document now stores.
 	gitlabDefault int
@@ -438,16 +389,8 @@ type companyAccess struct {
 }
 
 // readCompanyAccess reads the retired company fields.
-func readCompanyAccess(integrations map[string]any, resolve ResolveLevel) *companyAccess {
-	c := &companyAccess{resolve: resolve}
-	if dd := object(integrations["datadog"]); dd != nil {
-		c.datadogName = text(object(dd["provisioning"])["role"])
-		if c.datadogName == "" {
-			// THE OLD ENGINE'S OWN DEFAULT, which every account it made
-			// without a role holds.
-			c.datadogName = datadogDefaultRole
-		}
-	}
+func readCompanyAccess(integrations map[string]any) *companyAccess {
+	c := &companyAccess{}
 	if gl := object(object(integrations["gitlab"])["provisioning"]); gl != nil {
 		c.gitlabDefault = gitlabLevel(text(gl["access_level"]))
 		c.gitlabBySeat = map[string]int{}
@@ -458,58 +401,24 @@ func readCompanyAccess(integrations map[string]any, resolve ResolveLevel) *compa
 	return c
 }
 
-// datadogRole is the company role's id at Datadog, looked up once.
-func (c *companyAccess) datadogRole() (string, error) {
-	if c.datadogID != "" {
-		return c.datadogID, nil
-	}
-	if c.resolve == nil {
-		return "", fmt.Errorf("the Datadog role %q could not be looked up", c.datadogName)
-	}
-	id, ok, err := c.resolve(seataccess.LaneDatadog, c.datadogName)
-	switch {
-	case err != nil:
-		// THE REASON IS A PERSON'S TO READ: the access pass reports it
-		// as why the integration waits.
-		return "", fmt.Errorf("the lookup of the Datadog role %q failed: %w", c.datadogName, err)
-	case !ok:
-		return "", &levelUnknown{vendor: "Datadog", name: c.datadogName}
-	}
-	c.datadogID = id
-	return id, nil
-}
-
 // desired is one seat's lane as the old document left it. have is what the
 // vendor shows for the seat's lane, where it was read. A lane the engine does
 // not provision says only whether the seat is on: its access was set outside
 // Crewlet, and the engine never changes it.
 func (c *companyAccess) desired(lane seataccess.Lane, seat map[string]any, handle string,
-	found []position, have seataccess.Observed, provisioned bool) (seataccess.Desired, error) {
+	found []position, have seataccess.Observed, provisioned bool) seataccess.Desired {
 
 	block := object(object(seat["integrations"])[string(lane)])
 	d := seataccess.Desired{Enabled: wasOn(lane, block, found)}
 	if !d.Enabled || !provisioned {
-		return d, nil
+		return d
 	}
 	// WHAT THE ACCOUNT HOLDS AT THE VENDOR, where it exists and says (D14):
 	// an agent somebody gave more than the company role at the vendor keeps
 	// it, rather than being moved to the company role by a migration. The
 	// company role is only for a seat with no account yet.
-	observed, held, err := observedAccess(lane, have, text(seat["name"]))
-	if err != nil {
-		return seataccess.Desired{}, err
-	}
+	observed, held := observedAccess(lane, have)
 	switch lane {
-	case seataccess.LaneDatadog:
-		if held {
-			d.Level = observed.Level
-			break
-		}
-		id, err := c.datadogRole()
-		if err != nil {
-			return seataccess.Desired{}, err
-		}
-		d.Level = id
 	case seataccess.LaneGitLab:
 		if held {
 			d.Level = observed.Level
@@ -533,32 +442,21 @@ func (c *companyAccess) desired(lane seataccess.Lane, seat map[string]any, handl
 			d.Level = observed.Level
 		}
 	}
-	return d.Normalized(), nil
+	return d.Normalized()
 }
 
 // observedAccess is what one seat's existing account holds at the vendor, in
 // the terms its document setting takes, and whether there is one to keep: an
 // account the vendor shows, with a level (or GitHub permissions) it reports.
-//
-// A DATADOG ACCOUNT HOLDING SEVERAL ROLES IS NOT GUESSED AT
-// ([seataccess.ErrSeveralRoles]): a seat names one role, and choosing which to
-// keep would take the others away, so the integration waits, naming the agent,
-// until a person leaves the account one role or saves the one it holds.
-func observedAccess(lane seataccess.Lane, have seataccess.Observed,
-	name string) (seataccess.Desired, bool, error) {
-
+func observedAccess(lane seataccess.Lane, have seataccess.Observed) (seataccess.Desired, bool) {
 	if !have.Exists {
-		return seataccess.Desired{}, false, nil
+		return seataccess.Desired{}, false
 	}
 	if lane == seataccess.LaneGitHub {
-		return have.Access(), len(have.Permissions) > 0, nil
+		return have.Access(), len(have.Permissions) > 0
 	}
 	level := strings.TrimSpace(have.Level)
-	if lane == seataccess.LaneDatadog && len(strings.Fields(level)) > 1 {
-		return seataccess.Desired{}, false, fmt.Errorf("%s: %w", cmpOr(name, have.Account),
-			seataccess.ErrSeveralRoles)
-	}
-	return seataccess.Desired{Level: level}, level != "", nil
+	return seataccess.Desired{Level: level}, level != ""
 }
 
 // issuedAtUse reports a position naming a token the engine issues when a tool
@@ -581,16 +479,9 @@ func onBefore(kind integration.Kind, seat map[string]any, found []position) bool
 	})
 }
 
-func cmpOr(a, b string) string {
-	if strings.TrimSpace(a) != "" {
-		return a
-	}
-	return b
-}
-
 // wasOn is the old rule for whether a seat was in a vendor's plan: its own
 // credential named where that vendor's pass looked (a key in `mcp_env` for
-// Datadog, GitLab and Atlassian; the seat block's token for Slack), or, for
+// GitLab and Atlassian; the seat block's token for Slack), or, for
 // GitHub, a seat block at all, which is a seat that opted in.
 func wasOn(lane seataccess.Lane, block map[string]any, found []position) bool {
 	switch lane {
@@ -603,10 +494,6 @@ func wasOn(lane seataccess.Lane, block map[string]any, found []position) bool {
 		return p.kind == lane.Kind() && p.field == primaryField[p.kind]
 	})
 }
-
-// datadogDefaultRole is the role the engine before per-seat access gave every
-// Datadog account whose company named none.
-const datadogDefaultRole = "Datadog Read Only Role"
 
 // gitlabLevel is an old GitLab level as the integer GitLab's API takes: the old
 // engine knew two, and gave Developer to anything that was not Maintainer.

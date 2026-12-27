@@ -443,7 +443,6 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `POST` | `/webhooks/gitlab` | Receive GitLab webhooks |
 | `POST` | `/webhooks/confluence` | Receive Confluence Data Center webhooks, HMAC-signed. Cloud arrives on the two routes below instead |
 | `POST` | `/webhooks/confluence/{event}` | Receive one Confluence **Cloud** event, authenticated by the shared token the registered URL carries: `X-Crewlet-Token` first, `?token=` as the fallback (Cloud honours no registration field for a header) |
-| `POST` | `/webhooks/datadog` | Receive a Datadog monitor alert, authenticated by a constant-time comparison of `X-Crewlet-Token`. Datadog signs nothing, so the token is the whole check: an unset one answers `503`, and so does one shorter than 26 characters (see [Datadog](../integrations/datadog.md#verification-is-weaker-here-and-that-is-the-providers-ceiling)) |
 | `POST` | `/webhooks/forge` | Receive Forge events (FIT-verified) |
 | `POST` | `/webhooks/{connection}` | Receive a delivery for one of the company's modules, at the name its connection has under `integrations:`. The module's file says how it is proven and what it means (see [below](#webhooksconnection)). The addresses above win over a connection of the same name |
 | `POST` | `/webhooks/{connection}/{agent}` | The same route for a module that has one address per agent, each proven with that agent's own secret |
@@ -1912,7 +1911,7 @@ An MCP server is named from three other places: each seat's and unit's `mcp_env`
 }
 ```
 
-- **`clear: true`** clears every field naming the server: each `mcp_env` and `mcp_limits` block keyed on it, a seat's or a unit's, and each `sandbox.mcp.servers` entry listing it. A mapping left empty is dropped, and so is a seat's `sandbox` holding nothing else. An `mcp_env` block the engine reads by its own name (`github`, `gitlab`, `datadog`, `atlassian`, `jira`, `confluence`) is the integration's as well as the server's, so it stays.
+- **`clear: true`** clears every field naming the server: each `mcp_env` and `mcp_limits` block keyed on it, a seat's or a unit's, and each `sandbox.mcp.servers` entry listing it. A mapping left empty is dropped, and so is a seat's `sandbox` holding nothing else. An `mcp_env` block the engine reads by its own name (`github`, `gitlab`, `atlassian`, `jira`, `confluence`) is the integration's as well as the server's, so it stays.
 - **`delete_secrets`** names values in the [credential store](#secrets--the-companys-credentials-auth-gated) the server or its cleared fields read, to delete once the removal is written, each once, judged as `/secrets` judges what reads a value: every `${VAR}` the document names, and every variable it reads without naming one. One something else still reads is kept.
 - An empty body clears and deletes nothing. Any other field is `400 invalid_body`.
 
@@ -2786,40 +2785,36 @@ Connecting an integration puts a credential into the fleet's sealed secret store
 
 ```json
 {
-  "key": "datadog",
+  "key": "cloudflare",
   "configured": false,
   "enabled": false,
   "satisfied": false,
   "agents_waiting": [],
-  "inbound_path": "/webhooks/datadog",
-  "public_url": "https://engine.example.com/webhooks/datadog",
-  "summary": "Crewlet registers a webhook so alerts reach your agents, and gives each agent its own Datadog account.",
+  "summary": "Crewlet gives each agent its own Cloudflare API token, scoped to your zones, and rolls, narrows and deletes it for you.",
   "prepare": [
-    {"text": [{"text": "Sign in to Datadog as someone who can manage users and roles."}]},
-    {"text": [
-      {"text": "Create a key on your "},
-      {"text": "API keys page", "url": "https://app.datadoghq.com/organization-settings/api-keys"},
-      {"text": " and one on your "},
-      {"text": "application keys page", "url": "https://app.datadoghq.com/organization-settings/application-keys"},
+    {"id": "create-an-account-api-token", "text": [
+      {"text": "Create an account API token on your "},
+      {"text": "account API tokens page", "url": "https://dash.cloudflare.com/?to=/:account/api-tokens"},
       {"text": "."}
-    ], "yields": "app_key"},
-    {"text": [{"text": "Paste both here and test them."}]}
+    ], "yields": "api_token"},
+    {"id": "paste-the-token-here-and", "text": [{"text": "Paste the token here and test it."}]}
   ],
   "requirements": [
     {
-      "field": "api_key",
-      "label": "API key",
+      "field": "api_token",
+      "label": "Provisioner token",
       "kind": "secret",
-      "config_path": "integrations.datadog.provisioning.api_key",
-      "secret_name": "DATADOG_API_KEY",
+      "config_path": "integrations.cloudflare.provisioning.api_token",
+      "secret_name": "CLOUDFLARE_API_TOKEN",
       "required": true,
       "connect": true,
+      "checkable": true,
+      "check_with": ["account_id"],
       "hint": [
-        {"text": "Create one on your "},
-        {"text": "API keys page", "url": "https://app.datadoghq.com/organization-settings/api-keys"},
+        {"text": "An account API token that can create tokens, from your "},
+        {"text": "account API tokens page", "url": "https://dash.cloudflare.com/?to=/:account/api-tokens"},
         {"text": "."}
       ],
-      "check_note": "It is tested together with the application key.",
       "present": false,
       "resolved": null
     }
@@ -2861,7 +2856,7 @@ A `secret`'s **credential** is never echoed. Its `value` carries the field's `${
 
 `asked_when` gates a field on another's answer: `{"field", "in"}`, asked only while that field holds one of the values in `in` (or its `default` is one, where it holds nothing), and never behind a field that isn't asked for itself. A form hides it until then and nothing waits for it. `example` is a value as the vendor writes one, which an empty box shows. A choice may carry `with`, what else choosing it settles by name: `{field.name}` in the form's words reads that for the choice the field holds.
 
-`check_with`, on a `checkable` field only, names the other fields of the same list that one check is made with, for a vendor that accepts or refuses several values together. A form offers one Test control after that field, enabled once it and every named field holds a value (a minted key once it is held), and sends them in one request. A credential named there is not `checkable` on its own, and its `check_note` says where it is tested. Datadog's `app_key` carries `"check_with": ["site", "api_key"]`, Google Cloud's `provider` `["provisioner", "federation_key"]`. Absent, a field is checked on its own.
+`check_with`, on a `checkable` field only, names the other fields of the same list that one check is made with, for a vendor that accepts or refuses several values together. A form offers one Test control after that field, enabled once it and every named field holds a value (a minted key once it is held), and sends them in one request. A credential named there is not `checkable` on its own, and its `check_note` says where it is tested. Google Cloud's `provider` carries `"check_with": ["provisioner", "federation_key"]`. Absent, a field is checked on its own.
 
 #### An installed module's connection
 
@@ -2917,12 +2912,12 @@ A module whose package this node hasn't read yet is `503 unavailable`, naming it
 ### Supplying them
 
 ```bash
-curl -X POST https://engine.example.com/setup/integrations/datadog/inputs \
+curl -X POST https://engine.example.com/setup/integrations/gitlab/inputs \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{
         "if_match": "<revision_id>",
-        "values": {"enabled": "true", "route_to": "sre-lead"},
-        "generate": ["webhook_token"]
+        "values": {"enabled": "true", "url": "https://gitlab.example.com"},
+        "generate": ["signing_secret"]
       }'
 ```
 
@@ -2950,10 +2945,10 @@ Answers `201 {"revision_id", "epoch", "wrote_secrets", "reloaded", "state"}`, pl
 `POST /setup/integrations/{kind}/verify` asks the vendor whether a typed value works, a credential or a connection a block printed, through the integration's own probe with read-only calls, and **stores nothing**: not the value, not a `${VAR}` pointer, not a revision, not a reconcile finding. It is what a connect form's Test button calls, so a key is checked while the vendor's page is still open rather than by the next reconcile pass. It is `setup.connect`, the verb connecting is, because it spends a credential at a vendor on a person's hand.
 
 ```bash
-curl -X POST https://engine.example.com/setup/integrations/datadog/verify \
+curl -X POST https://engine.example.com/setup/integrations/cloudflare/verify \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"field": "app_key", "value": "<the typed key>",
-       "values": {"site": "datadoghq.eu", "api_key": "${DATADOG_API_KEY}"}}'
+  -d '{"field": "api_token", "value": "<the typed token>",
+       "values": {"account_id": "${CLOUDFLARE_ACCOUNT_ID}"}}'
 ```
 
 | Field | Meaning |
@@ -2963,7 +2958,7 @@ curl -X POST https://engine.example.com/setup/integrations/datadog/verify \
 | `seat` | The seat a per-seat credential belongs to, such as a Slack agent's bot token |
 | `values` | The other fields typed in the same form, by `field`. Each may be a whole `${NAME}` too |
 
-**Every field the person did not type is read as a submission would read it**: what the company document holds for it (a whole `${VAR}` resolved through this node's chain), else the field's `default`. So a key changed on a working integration is checked against the region, instance and other key already in force. Jira and Confluence are checked under the company's declared `integrations.atlassian.deployment`, and at the site the Atlassian organization names when neither the form nor the document gives one.
+**Every field the person did not type is read as a submission would read it**: what the company document holds for it (a whole `${VAR}` resolved through this node's chain), else the field's `default`. So a key changed on a working integration is checked against the instance and account already in force. Jira and Confluence are checked under the company's declared `integrations.atlassian.deployment`, and at the site the Atlassian organization names when neither the form nor the document gives one.
 
 Answers `200 {"outcome", "summary", "facts", "warnings"}`, the shape every credential check answers in. None of it repeats the checked value.
 
@@ -2975,7 +2970,7 @@ Answers `200 {"outcome", "summary", "facts", "warnings"}`, the shape every crede
 
 | `outcome` | Meaning |
 |---|---|
-| `works` | The vendor accepted it, and `facts` say who or what it authenticates as where the vendor says: "Works. Both keys are valid.", with the facts `Organization` Acme, `Site` datadoghq.eu and `They can read` Users, roles and webhooks. `warnings` carries any risk the credential holds, such as an expiry inside the warning window |
+| `works` | The vendor accepted it, and `facts` say who or what it authenticates as where the vendor says: "Works. GitLab accepted it.", with the fact `Account` and the account's name. `warnings` carries any risk the credential holds, such as an expiry inside the warning window |
 | `refused` | The vendor answered and refused it: a 401 or 403, Slack's `invalid_auth`, or a credential that authenticates without what the integration needs (a GitLab token without its scope, an Atlassian key created with scopes, a Slack user token where a bot token belongs). The vendor's own reason is a fact, labelled `<vendor> said`, where short, and `warnings` says what to do where the engine knows |
 | `unreachable` | The vendor gave no answer about the credential: no connection, ten seconds without an answer, a `429` or `5xx`, or an answer that is not the vendor's API (often a wrong address). The last fact is `Stored` Nothing |
 | `unchecked` | The field cannot be checked ahead without acting on it, and `summary` is its `check_note` |
@@ -2987,14 +2982,13 @@ What each surface checks, and with what:
 | `atlassian` | `api_key`, against `org_id` | one page of the organization's service accounts, which a scoped key is refused | |
 | `aws` | `connection`, with `slug`, `home_region`, the held `certificate_authority` and `atlas_read` | in parts, a refusal listing each part `Passed` up to the one `Failed`: Sign-in (IAM Roles Anywhere as the provisioner), Stack read, Stack version, Identity split, Policies and roles | |
 | `confluence` | `token`, with `email` on Cloud | `GET /rest/api/user/current` | `webhook_token` (Cloud), `webhook_secret` (Data Center) |
-| `datadog` | `app_key`, checked with `api_key` in `site` (`check_with`); `api_key` alone answers its `check_note` | in stages, stopping at the first refusal so the summary names the key or permission that failed: `GET /api/v1/validate` (the API key alone), `GET /api/v1/org` (both keys), then one row of `/api/v2/users` and `/api/v2/roles` and a read of the configured webhook (absent is fine). See [Testing the keys](../integrations/datadog.md#testing-the-keys-before-you-save-them) | `webhook_token` |
 | `github` | `token`, at `url` for Enterprise Server | `GET /user` | `webhook_secret` |
 | `gitlab` | `admin_token` (needs `api`) and `token` (needs `read_api`), at `url` | `GET /user`, then the token's own scopes and expiry where the instance describes them | `signing_secret` |
 | `google_cloud` | `provider`, with `provisioner` and the held `federation_key` | in parts, a refusal listing each part `Passed` up to the one `Failed`: Federation, Acting as the provisioner, the identity project's APIs, the provisioner's grants, the identity project's accounts, prepared projects | |
 | `jira` | `token`, with `email` on Cloud | `GET /myself` | `webhook_secret` |
 | `slack` | a seat's `bot_token` | `auth.test` | a seat's `signing_secret` |
 
-Refusals: `400 invalid_body` for an unknown key; `400 invalid_input` when `field` is not a requirement of that surface (or seat) or is neither `checkable` nor carries a `check_note` (one another field is checked with names that field), when `value` is empty, when a key in `values` is not a field of the surface, when a `${NAME}` names no stored secret ("There is no secret NAME."), when a typed value is one its field refuses as a save would (whitespace or an invisible character inside a credential, a space inside an address or identifier, a character outside the vendor's alphabet where the field declares one), with `field` and `path` and before any vendor is asked, and when the check cannot be made from what was given (Datadog's other key, a site address, an organization id), each with a sentence saying what is missing; `404 unknown_kind`; `404 invalid_input` for a seat that takes no per-seat setup; `409 no_active_revision`; `409` under one of the five codes for a revision this node [cannot open](#a-revision-this-node-cannot-open-is-refused-whichever-route-reads-it).
+Refusals: `400 invalid_body` for an unknown key; `400 invalid_input` when `field` is not a requirement of that surface (or seat) or is neither `checkable` nor carries a `check_note` (one another field is checked with names that field), when `value` is empty, when a key in `values` is not a field of the surface, when a `${NAME}` names no stored secret ("There is no secret NAME."), when a typed value is one its field refuses as a save would (whitespace or an invisible character inside a credential, a space inside an address or identifier, a character outside the vendor's alphabet where the field declares one), with `field` and `path` and before any vendor is asked, and when the check cannot be made from what was given (a site address, an organization id), each with a sentence saying what is missing; `404 unknown_kind`; `404 invalid_input` for a seat that takes no per-seat setup; `409 no_active_revision`; `409` under one of the five codes for a revision this node [cannot open](#a-revision-this-node-cannot-open-is-refused-whichever-route-reads-it).
 
 ### Running the provisioning pass
 
@@ -3373,9 +3367,9 @@ following a link, so the dashboard asks the begin route above for one and
 submits a form.
 ### Each agent's access to an integration
 
-Every integration that has an account or credential per agent (Slack, Atlassian for Jira and Confluence, GitHub, GitLab, Datadog, Cloudflare, DigitalOcean, Scaleway, AWS, Google Cloud and SSH) has an Agents tab; these routes are what it reads and writes. Each agent seat's setting lives in the company document under `roles[].integrations.<lane>`, in the vendor's own terms: whether the agent is on, its role or level as the identifier the vendor's API takes, GitHub's permissions, and the scope it is narrowed to.
+Every integration that has an account or credential per agent (Slack, Atlassian for Jira and Confluence, GitHub, GitLab, Cloudflare, DigitalOcean, Scaleway, AWS, Google Cloud and SSH) has an Agents tab; these routes are what it reads and writes. Each agent seat's setting lives in the company document under `roles[].integrations.<lane>`, in the vendor's own terms: whether the agent is on, its role or level as the identifier the vendor's API takes, GitHub's permissions, and the scope it is narrowed to.
 
-- Level identifiers: a Datadog role id, a GitLab access level, a Jira project role id.
+- Level identifiers: a GitLab access level, a Jira project role id.
 - Cloudflare: `read`, `operate`, `configure` or `secure`, each a fixed set of permission groups.
 - DigitalOcean: `read`, `operate` or `administer`, each a fixed set of token scopes.
 - Scaleway: `read`, `operate` or `administer`, each a fixed set of permission sets.
@@ -3388,25 +3382,25 @@ A lane is the block's key: `atlassian` has two, `jira` and `confluence`, over on
 
 A connection to an [installed module](#an-installed-modules-connection) answers here too, under the connection's name. Its one lane is on or off, with a level, a scope and extra permissions where the module's file has them; a draft that sets a part it does not have is refused. Where the module has no program to make accounts, a person fills in what the agent signs in with, on the agent's own form, and the account is whoever that signs in as. Two agents can't have the same one unless the module says that agents may share one (a personal token is its maker's), and never with the same credential.
 
-The agent's credential is never in the document or a request. The engine seals it under a name it derives for the seat (`DATADOG_APP_KEY_SRE`, `GITLAB_TOKEN_SRE`), binds it to the integration's tool server itself, and answers the name and when it was minted, never the value.
+The agent's credential is never in the document or a request. The engine seals it under a name it derives for the seat (`GITLAB_TOKEN_SRE`, `CLOUDFLARE_API_TOKEN_SRE`), binds it to the integration's tool server itself, and answers the name and when it was minted, never the value.
 
 **`GET /setup/integrations/{kind}/access`** answers the tab:
 
 ```json
 {
-  "kind": "datadog",
-  "name": "Datadog",
+  "kind": "gitlab",
+  "name": "GitLab",
   "revision": "01J9...",
   "syncing": false,
   "last_sync_at": "2026-10-29T17:02:11Z",
-  "options": [{"lane": "datadog", "live": true, "levels": [
-    {"id": "4f0e2b3c-...", "name": "Datadog Read Only Role"},
-    {"id": "7d1a9e44-...", "name": "Datadog Admin Role", "administers": true}]}],
-  "seats": [{"handle": "sre", "name": "SRE", "lanes": {"datadog": {
-    "desired": {"enabled": true, "level": "7d1a9e44-..."},
-    "observed": {"exists": true, "enabled": true, "level": "7d1a9e44-...",
-      "account": "crewlet-sre@agents.crewlet.invalid",
-      "credential": {"variable": "DATADOG_APP_KEY_SRE", "minted_at": "2026-10-29T17:02:10Z"}},
+  "options": [{"lane": "gitlab", "live": true, "levels": [
+    {"id": "30", "name": "Developer"},
+    {"id": "40", "name": "Maintainer", "administers": true}]}],
+  "seats": [{"handle": "sre", "name": "SRE", "lanes": {"gitlab": {
+    "desired": {"enabled": true, "level": "40"},
+    "observed": {"exists": true, "enabled": true, "level": "40",
+      "account": "crewlet-sre",
+      "credential": {"variable": "GITLAB_TOKEN_SRE", "minted_at": "2026-10-29T17:02:10Z"}},
     "observed_at": "2026-10-29T17:12:40Z",
     "sync": {"at": "2026-10-29T17:02:11Z", "outcome": "ok", "steps": []},
     "status": "in_sync", "plan": [], "tool": "live", "administers": true}}}]
@@ -3423,7 +3417,7 @@ Each seat lane's `status` is the lane as one word, computed by the engine so the
 - `next_sync`: steps the next sync takes.
 - `in_sync`, `off_account_kept` and `off`.
 
-`status_label` is it in the tab's words ("Changed at Datadog"), which a reader that does not know the status draws instead.
+`status_label` is it in the tab's words ("Changed at GitLab"), which a reader that does not know the status draws instead.
 
 A lane carries two clocks. `observed_at` is when a pass last read the vendor for it, every pass including the check's dry run (`POST /setup/integrations/{kind}/check`). `sync.at` is when a writing sync last ended, which a dry run leaves alone: a refusal a dry run finds (a sealing step the sync would refuse) is reported on the integration and leaves the lane's last sync as it was. The tab draws them as one value ("Checked 1 minute ago, last applied 10 minutes ago"); its header's "Last check" is the integration's own pass. On GitHub, `observed.ceiling` is the permissions the agent's app is registered with, which every token is narrowed from: a permission there that `desired` leaves out or holds lower is one the agent does not use, never drift, and the tab says so under the row.
 
@@ -3461,7 +3455,7 @@ Fields of an `options` entry:
 - `tool_server`: the `mcp_servers` entry a per-seat tool server for the lane is started from: the company's own where it declares one reading the lane's credential (an enabled one first), else the name the catalogue's server is conventionally declared under. Absent where no server reads the lane's credential (SSH, whose tools are the engine's own).
 - `rotatable`: a person can ask for a credential on the lane to be rotated.
 - `action_url`: where they take the lane's own steps at the vendor; each of their steps in a `plan` carries it.
-- `"managed": "external"`: the engine does not provision the integration for the company, wherever it lacks the authority that creates an agent's account: Datadog or GitLab without a `provisioning` block, Jira and Confluence on Data Center or without the Atlassian organization key, GitHub without `provisioning` or on a document only the operator writes (the engine records each agent's app in the document), and Slack without `integrations.slack.app_config_token`, the token the engine creates agents' apps with. On such a lane a seat's switch still binds its tool to the credential handed in from outside Crewlet, its access is managed where that credential was issued, and its `observed.credential` names the variable the seat holds with `"source": "external"`.
+- `"managed": "external"`: the engine does not provision the integration for the company, wherever it lacks the authority that creates an agent's account: GitLab without a `provisioning` block, Jira and Confluence on Data Center or without the Atlassian organization key, GitHub without `provisioning` or on a document only the operator writes (the engine records each agent's app in the document), and Slack without `integrations.slack.app_config_token`, the token the engine creates agents' apps with. On such a lane a seat's switch still binds its tool to the credential handed in from outside Crewlet, its access is managed where that credential was issued, and its `observed.credential` names the variable the seat holds with `"source": "external"`.
 
 `observed.credential`'s `source`:
 
@@ -3478,16 +3472,16 @@ A lane has a `plan` only where the sync takes steps on it: an integration the en
 **`POST /setup/integrations/{kind}/access/plan`** takes a draft and answers what saving it would do at the vendor, writing nothing. It is the plan the sync takes its steps from:
 
 ```bash
-curl -X POST https://engine.example.com/setup/integrations/datadog/access/plan \
+curl -X POST https://engine.example.com/setup/integrations/gitlab/access/plan \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"seats": {"qa": {"datadog": {"enabled": true, "level": "4f0e2b3c-..."}}}}'
+  -d '{"seats": {"qa": {"gitlab": {"enabled": true, "level": "30"}}}}'
 ```
 
 ```json
-{"kind": "datadog", "revision": "01J9...", "step_up": false,
- "plans": [{"handle": "qa", "lane": "datadog", "steps": [
-   {"op": "create", "verb": "create", "text": "Create crewlet-qa@agents.crewlet.invalid with Datadog Read Only Role", "by": "crewlet"},
-   {"op": "create", "verb": "mint", "text": "Mint an application key, sealed as DATADOG_APP_KEY_QA", "by": "crewlet"}]}]}
+{"kind": "gitlab", "revision": "01J9...", "step_up": false,
+ "plans": [{"handle": "qa", "lane": "gitlab", "steps": [
+   {"op": "create", "verb": "create", "text": "Create a GitLab service account", "by": "crewlet"},
+   {"op": "create", "verb": "grant", "text": "Make it a member of the group as Developer", "by": "crewlet"}]}]}
 ```
 
 `reviews` names each agent whose access the draft changes, by the closed list a turn is told, and that has open work raised under its access now: `{handle,
@@ -3499,20 +3493,20 @@ A draft names each seat by handle and each lane by its key; a seat or lane it le
 - A person's seat or a seat the company does not hold: `404 no_such_seat`.
 - A lane the integration does not grant: `400 no_seat_access`.
 - A level, permission or scope entry the vendor does not offer now: `400 access_not_offered`, naming the first such `seat`, its `lane`, the `field` it is about (`level`, `permissions`, `scope` or `grants`) and the `detail`, with what is `offered` instead where a list says it, or the level a set is `required` to hold.
-- A live-listed level (a Datadog role, a Jira project role) is judged only when the vendor answered just now; otherwise the sync reports an id it does not hold as a finding. A scope entry is judged the same way, only when `scope_live` says the list was read.
+- A live-listed level (a Jira project role) is judged only when the vendor answered just now; otherwise the sync reports an id it does not hold as a finding. A scope entry is judged the same way, only when `scope_live` says the list was read.
 - On a lane with `scope_required`, a seat turned on with an empty `scope` is `400 access_not_offered` whatever was read; the sync reports a stored one as a finding, and `crewlet validate` refuses it in the document at the lane's scope key.
 - A GitLab project is within reach only inside the group the company's connection joins agents to, so where the connection lists no projects, a project outside that group is `400 access_not_offered` too.
 
 **`PUT /setup/integrations/{kind}/access`** saves the same body as one revision of the company document and starts the sync for that integration. Every access sync ends in the same read-only pass `POST /setup/integrations/{kind}/check` runs, recorded on the integration's status through the loop's fold; the tab reads `syncing` until that pass is recorded, so the integration's issues and notes say what the change left as soon as the sync is over.
 
 - Send the tab's `revision` back as `If-Match` (or as `revision` in the body); a save on a revision the fleet has left is `409 revision_advanced` and writes nothing.
-- The revision records the caller as its author and a history line naming what changed (`agents' access on datadog: turn on QA Engineer on datadog`), with an optional `summary` after it.
+- The revision records the caller as its author and a history line naming what changed (`agents' access on gitlab: turn on QA Engineer on gitlab`), with an optional `summary` after it.
 - The answer is the tab, as `GET` answers it, with `syncing` while the sync runs. Where the tab cannot be read again just after a save landed, the answer is the tab as read before the save, at the revision the save wrote, with the saved settings in place, not an error.
 - A seat removed from the document between the tab's read and the save is `404 no_such_seat`, and nothing is written.
 - A save made while a sync runs is not refused: it lands, and a sync follows.
 - `?dry_run=true` answers the plan, `step_up` and the `warnings` the revision would introduce, and stores nothing (see [Dry runs](#dry-runs)).
 
-A save that raises an agent to an administration role at the vendor (Datadog Admin Role, GitLab Maintainer or Owner, Jira Administrators, Confluence Admin, or GitHub Read and write on Contents or Workflows) asks for a person present and a fresh proof inside `step_up`: a machine token is refused `403 token_refused`, and a stale proof `403 step_up_required`. The plan's `step_up` says so before the save. Keeping a role an agent already holds and lowering one never ask. Where the vendor's levels could not be read, a turn-on or a change of level asks as a raise does. So does an integration still waiting on its migration: the saved setting is the one the sync applies once the migration finishes.
+A save that raises an agent to an administration role at the vendor (GitLab Maintainer or Owner, Jira Administrators, Confluence Admin, or GitHub Read and write on Contents or Workflows) asks for a person present and a fresh proof inside `step_up`: a machine token is refused `403 token_refused`, and a stale proof `403 step_up_required`. The plan's `step_up` says so before the save. Keeping a role an agent already holds and lowering one never ask. Where the vendor's levels could not be read, a turn-on or a change of level asks as a raise does. So does an integration still waiting on its migration: the saved setting is the one the sync applies once the migration finishes.
 
 The same rule holds on every other write of the company document by a person or a token: `PUT` and `PATCH /config`, a seat's `PUT /config/roles/{id}` and a revert. Each compares the revision it replaces with the one it proposes, and one that raises an agent's access is refused for a machine token (`403 token_refused`) or a stale proof (`403 step_up_required`), naming each raise in `raises` (`kind`, `handle`, `lane`) and storing nothing. A dry run of it is answered, since it writes nothing. A document the operator writes is judged by the operator's own authority instead.
 
@@ -3526,7 +3520,7 @@ Turning an agent off disables its account at the vendor and keeps it, so its his
 |---|---|
 | `rotate` | Mints a new credential, seals it under the agent's name, and revokes the old one. Asks `secrets.write` too. A credential handed in from outside Crewlet is refused `409 credential_external`: it is rotated where it was issued |
 | `remove` | Removes the account at the vendor, where the vendor allows it, and stops the engine tracking it. Only once the agent is off on this lane: `409 seat_still_on` otherwise. On a lane managed outside Crewlet it is `409 access_external`: the account is removed at the vendor |
-| `keep` | Writes what the vendor shows into the document as a new revision, in the vendor's own terms: after a role or scope was changed at the vendor ("Keep the vendor's setting"), or after the account was turned off there ("Keep off", which keeps the role the document names for when it is turned back on). Nothing is restored. Asks `setup.access.write`, and `setup.access.raise` where the role kept is an administration role. A Datadog account holding several roles is refused `409 invalid_input`, since an agent holds one |
+| `keep` | Writes what the vendor shows into the document as a new revision, in the vendor's own terms: after a role or scope was changed at the vendor ("Keep the vendor's setting"), or after the account was turned off there ("Keep off", which keeps the role the document names for when it is turned back on). Nothing is restored. Asks `setup.access.write`, and `setup.access.raise` where the role kept is an administration role. |
 | `restore` | Turns back on an account somebody turned off at the vendor, which no sync does unasked, or restores a changed role now rather than on the next pass. On a lane managed outside Crewlet it is `409 access_external` |
 | `retry` | Runs the sync again after a vendor refusal was settled |
 | `done` | Reads the vendor again after a person took a step there (a GitHub App's creation or permission request, a Slack install) |
@@ -3546,14 +3540,13 @@ Every action but `keep` is carried by a sync, and one asked while a sync of the 
 
 A document written before per-seat access named a `${VAR}` to say an agent was on at a vendor, and set one role for the whole company (`provisioning.role`, `access_level`, a GitHub `tier`). On first start the engine migrates it, one integration at a time, in one revision attributed to `seat access migration`: each agent seat states `enabled` per integration, judged on the credentials it named itself and the ones its unit's `mcp_env` shares with it, as the earlier engine read them.
 
-- An agent whose account exists keeps the role or level the vendor shows for it; only an agent with no account yet takes the company's role, in the vendor's own terms (a Datadog role is looked up at Datadog by name).
-- A Datadog account holding several roles is not guessed at: Datadog waits, naming the agent, until the account holds one role or a person saves the one it keeps.
+- An agent whose account exists keeps the role or level the vendor shows for it; only an agent with no account yet takes the company's role, in the vendor's own terms.
 - A Jira or Confluence agent with no role of its own keeps product access only (no project or space role).
 - A credential is never sealed over one the agent already holds under its own name, and GitHub's installation tokens, which the engine issues at use, are never moved.
 - A credential that named a variable something else also names (a company setting, a unit's shared credentials or another agent) is never moved: the agent gets a new one from its next sync, and the Agents tab warns that the shared credential must be replaced until it is.
 - A unit's shared key for a tool server the engine now binds itself is removed from the unit.
 
-The document lists the integrations it has moved in `seat_access_migrated`, and the access sync for an integration acts on no agent until it is listed. An integration whose vendor does not answer stays unlisted, with its seats exactly as they were, and the engine tries again every minute. Its access pass reports an `identity_missing` finding that names the integration, says its access migration has not finished, and gives the reason in the migration's own words (that the vendor did not answer, or that the lookup of Datadog's role failed); the log's `seat_access_migration_pending` line carries the full cause. An integration the company does not connect is not waiting on the migration and reports nothing, and neither does one whose own setup still waits on a person (its pass reports a missing credential or a step to take): that finding is what it reports instead. Reverting to a revision written before the migration closes the gate again, and the next attempt migrates that document.
+The document lists the integrations it has moved in `seat_access_migrated`, and the access sync for an integration acts on no agent until it is listed. An integration whose vendor does not answer stays unlisted, with its seats exactly as they were, and the engine tries again every minute. Its access pass reports an `identity_missing` finding that names the integration, says its access migration has not finished, and gives the reason in the migration's own words (that the vendor did not answer); the log's `seat_access_migration_pending` line carries the full cause. An integration the company does not connect is not waiting on the migration and reports nothing, and neither does one whose own setup still waits on a person (its pass reports a missing credential or a step to take): that finding is what it reports instead. Reverting to a revision written before the migration closes the gate again, and the next attempt migrates that document.
 
 ### A seat's trusted repository configs
 
@@ -11136,7 +11129,7 @@ Every count is over **one window**, from `traffic_since` (inclusive) to the inst
 }
 ```
 
-`tools` is **one roll-up per tool** this build serves (`slack`, `atlassian` for the organization, Confluence, Jira and the Forge relay, `github`, `gitlab`, `datadog`, `cloudflare`, `digitalocean`, `scaleway`, `aws`, `google_cloud`, `ssh`), configured or not, then one per [module](../getting-started/configuration.md#modules) the company installed and per connection to one, by its name. `state` is `attention` (a person has to act), `not_connected` (configured and not working yet with nobody owing anything, or this node could not read the status), `connected` or `not_in_use` (no block, or every block switched off; `label` says which). `label` is the state in a reader's words, `reason` one sentence on why, `surface` the surface it was taken from. The rules are [One state per tool](../concepts/integration-reconcile.md#one-state-per-tool).
+`tools` is **one roll-up per tool** this build serves (`slack`, `atlassian` for the organization, Confluence, Jira and the Forge relay, `github`, `gitlab`, `cloudflare`, `digitalocean`, `scaleway`, `aws`, `google_cloud`, `ssh`), configured or not, then one per [module](../getting-started/configuration.md#modules) the company installed and per connection to one, by its name. `state` is `attention` (a person has to act), `not_connected` (configured and not working yet with nobody owing anything, or this node could not read the status), `connected` or `not_in_use` (no block, or every block switched off; `label` says which). `label` is the state in a reader's words, `reason` one sentence on why, `surface` the surface it was taken from. The rules are [One state per tool](../concepts/integration-reconcile.md#one-state-per-tool).
 
 Every reconcile finding carries `label`, the finding in a few words: its `title` where it has one, else its kind's own words about its `subject` ("An agent identity could not be created for sre"). A finding of kind `credential_expiring` carries `expires_at`, the instant the credential stops working, and one whose `subjects` list its record cut carries `subjects_omitted`, how many more it is about. Each `reconcile` carries `findings_omitted` (findings its record dropped from the end of `findings` to fit), `seat_findings_omitted` (an agent's own it kept without their words, which the agent's row draws), `words_omitted` (any other it kept without its title, detail, remedy and link), each finding counted once, and `findings_unread` (true where the findings could not be read beside the status, `findings` then empty until the next read); see [What a surface's records keep](../concepts/integration-reconcile.md#what-a-surfaces-records-keep).
 
@@ -11364,7 +11357,7 @@ Every delivery (presented to one seat, counted once across the fleet) writes one
 | `source` | The integration the **payload** belongs to — the route for six of the seven webhook routes, and the relayed product for Forge |
 | `summary` | The delivery in one sentence |
 | `tags.recipient` | The seat a per-seat delivery was addressed to — a Slack or GitHub app's seat — absent for a company-wide one. The log resolves it to that seat's agent id and indexes the delivery under it as a **party**, so `GET /events?agent=<handle>` also returns what reached an agent seat from outside |
-| `tags.delivery_key` | The provider's own delivery id — a delivery header — absent for the providers that send none (the Forge relay, Datadog, and an Atlassian build without the identifier header, which this edge deduplicates on a hash of the body instead): what an operator has in front of them in the provider's console |
+| `tags.delivery_key` | The provider's own delivery id — a delivery header — absent for the providers that send none (the Forge relay and an Atlassian build without the identifier header, which this edge deduplicates on a hash of the body instead): what an operator has in front of them in the provider's console |
 | `tags.route` | The ingress that authenticated it, which is not always its `source`: a Forge-relayed Jira event is `source: jira`, `route: forge`. The integrations answer counts `inbound` by it |
 | `payload` | The **raw body the provider sent**, on `GET /events/{event_id}` only. A listing never carries a payload, so a deliveries screen is one request rather than one per row |
 
@@ -11476,10 +11469,6 @@ Receives **Data Center** Confluence webhook payloads (page created/updated, comm
 ### `/webhooks/confluence/{event}`
 
 Receives one **Confluence Cloud** event, named by the path because a Cloud payload does not say which event fired. Cloud signs nothing and honours no registration field for a header, so authentication is a **shared token**, compared constant-time: `X-Crewlet-Token` first, `?token=` in the query as fallback (where `crewlet confluence provision` puts it). An unset `integrations.confluence.webhook_token` answers `503 no_webhook_secret`; a token shorter than 26 characters `503 unusable_webhook_secret` (the token is the entire check, so its length is the entire strength). A wrong or missing token is `401 invalid_signature`. The engine never logs the query string on this route. Deduped on a hash of the raw body, since Cloud sends no delivery identifier. See [Confluence Integration — Webhooks](../integrations/confluence.md#webhooks-confluence-pushes-to-agents).
-
-### `/webhooks/datadog`
-
-Receives a Datadog **monitor alert**. Datadog's Webhooks integration attaches custom headers with fixed values only, so nothing varies with the payload to sign; authentication is a **shared token**, compared constant-time against `X-Crewlet-Token` and keyed on `integrations.datadog.webhook_token`. Unset is `503 no_webhook_secret`, shorter than 26 characters `503 unusable_webhook_secret`, a mismatch `401 invalid_signature`. Deduped on the payload's own `id`, which Datadog repeats across retries. The alert routes by the monitor's TAGS (`crewlet:<handle>` by default), falling back to `integrations.datadog.route_to`, since a monitor is addressed to nobody. Publishes to `crewlet.notifications.inbound`. See [Datadog Integration](../integrations/datadog.md).
 
 ### `/webhooks/forge`
 

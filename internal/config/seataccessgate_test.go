@@ -22,13 +22,13 @@ func TestOnlyAConnectedIntegrationWaitsOnTheMigration(t *testing.T) {
 		want bool
 	}{
 		"connected, not migrated": {c: config.Company{Integrations: config.Integrations{
-			Datadog: &config.Datadog{}}}, kind: "datadog", want: true},
+			GitLab: &config.GitLab{}}}, kind: "gitlab", want: true},
 		"connected and migrated": {c: config.Company{Integrations: config.Integrations{
-			Datadog: &config.Datadog{}}, SeatAccessMigrated: []string{"datadog"}},
-			kind: "datadog", want: false},
-		"not connected": {c: config.Company{}, kind: "datadog", want: false},
+			GitLab: &config.GitLab{}}, SeatAccessMigrated: []string{"gitlab"}},
+			kind: "gitlab", want: false},
+		"not connected": {c: config.Company{}, kind: "gitlab", want: false},
 		"not connected, another kind migrated": {c: config.Company{
-			SeatAccessMigrated: []string{"github"}}, kind: "gitlab", want: false},
+			SeatAccessMigrated: []string{"github"}}, kind: "slack", want: false},
 		"atlassian through jira": {c: config.Company{Integrations: config.Integrations{
 			Jira: &config.Jira{}}}, kind: "atlassian", want: true},
 		"atlassian with only the organization": {c: config.Company{Integrations: config.Integrations{

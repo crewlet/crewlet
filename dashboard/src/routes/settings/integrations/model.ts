@@ -161,14 +161,6 @@ export const STORIES: Record<string, ToolStory> = {
     ],
     identity: "Crewlet makes an Atlassian account for each agent.",
   },
-  datadog: {
-    does: [
-      "Wake the agent a monitor is tagged for",
-      "Send untagged alerts to a fallback seat",
-      "Give each agent its own Datadog account",
-    ],
-    identity: "Crewlet makes a service account for each agent.",
-  },
   cloudflare: {
     does: [
       "Read zone analytics, cache status and DNS",

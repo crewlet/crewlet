@@ -129,17 +129,6 @@ const GENERIC: LaneWords = {
 };
 
 export const LANE_WORDS: Record<string, LaneWords> = {
-  datadog: {
-    name: "Datadog",
-    access: "Role at Datadog",
-    turnOn: "Turning it on creates a Datadog service account with the chosen role and its own key.",
-    off: "Crewlet disables the service account and deletes its application key. Its monitors and dashboards keep their author, and turning it back on mints a new key.",
-    remove:
-      "Datadog never erases a user, so removing keeps the account disabled and stops Crewlet tracking it.",
-    rotate:
-      "Crewlet mints a new application key for the service account and deletes the old one. Anything still using the old key stops working.",
-    tool: "Datadog MCP server, one per agent",
-  },
   github: {
     name: "GitHub",
     access: "Permissions",

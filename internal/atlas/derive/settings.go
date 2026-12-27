@@ -159,7 +159,6 @@ var integrationRows = map[integration.Kind]func(b *builder, c *config.Company, z
 	integration.KindConfluence:      confluence,
 	integration.KindGitHub:          github,
 	integration.KindGitLab:          gitlab,
-	integration.KindDatadog:         datadog,
 	integration.KindCloudflare:      cloudflare,
 	integration.KindScaleway:        scaleway,
 	integration.KindDigitalOcean:    digitalocean,
@@ -349,19 +348,6 @@ func gitlab(b *builder, c *config.Company, _ map[string]atlas.Ref) {
 		group, projects = p.Group, p.Projects
 	}
 	forge(b, "integrations.gitlab", atlas.VendorGitLab, g.URL, group, "GitLab", g.Enabled, projects)
-}
-
-func datadog(b *builder, c *config.Company, _ map[string]atlas.Ref) {
-	d := c.Integrations.Datadog
-	if d == nil {
-		return
-	}
-	var site string
-	if d.Provisioning != nil {
-		site = d.Provisioning.Site
-	}
-	b.account("integrations.datadog.provisioning.site", atlas.VendorDatadog, site, "", "Datadog", d.Enabled,
-		atlas.CapabilityMonitoring, atlas.CapabilityAlerting)
 }
 
 func cloudflare(b *builder, c *config.Company, zones map[string]atlas.Ref) {

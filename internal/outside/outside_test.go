@@ -43,7 +43,7 @@ func TestEveryRootAndShortcutIsAClosedAddress(t *testing.T) {
 			}
 			seen[r.ID] = true
 			for _, param := range outside.ParamsOf(r) {
-				if g, ok := v.Params[param]; !ok || (g.Pattern == nil && len(g.Hosts) == 0) {
+				if g, ok := v.Params[param]; !ok || g.Pattern == nil {
 					t.Errorf("%s %s takes %s, which declares no grammar", v.Kind, r.ID, param)
 				}
 			}
@@ -71,7 +71,7 @@ func TestEveryRootAndShortcutIsAClosedAddress(t *testing.T) {
 	}
 }
 
-// company is a company connecting GitHub, Google Play, Cloudflare and Datadog.
+// company is a company connecting GitHub, Google Play and Cloudflare.
 func company() *config.Company {
 	return &config.Company{Integrations: config.Integrations{
 		GitHub: &config.GitHub{Provisioning: &config.GitHubProvisioning{Org: "acme", Repos: []string{"acme/web"}}},
@@ -80,7 +80,6 @@ func company() *config.Company {
 			ConsoleApps: map[string]string{"com.acme.mobile": "5678901234567890123/4975123456789012345"}},
 		Cloudflare: &config.Cloudflare{Provisioning: &config.CloudflareProvisioning{
 			AccountID: "0123456789abcdef0123456789abcdef", Zones: []string{"example.com"}}},
-		Datadog: &config.Datadog{Provisioning: &config.DatadogProvisioning{Site: "datadoghq.eu"}},
 	}}
 }
 
@@ -125,15 +124,6 @@ func TestAPagesValuesAreOnlyTheCompanys(t *testing.T) {
 	if err != nil || zone.URL != "https://dash.cloudflare.com/0123456789abcdef0123456789abcdef/example.com" ||
 		zone.Label[1] != "example.com" {
 		t.Errorf("zone = %+v, %v; want the config's spelling in the address and the label", zone, err)
-	}
-	dd := vendor(t, "datadog")
-	monitors, err := dd.Resolve(outside.Target{Place: "monitors"}, dd.Values(c, nil))
-	if err != nil || monitors.URL != "https://app.datadoghq.eu/monitors/manage" {
-		t.Errorf("monitors = %+v, %v; want the company's own site", monitors, err)
-	}
-	if home, err := dd.Resolve(outside.Target{Root: "home"}, dd.Values(nil, nil)); err != nil ||
-		home.Host != outside.DatadogAppHost {
-		t.Errorf("datadog home with no company = %+v, %v; want the default site", home, err)
 	}
 }
 
@@ -250,7 +240,6 @@ func TestEveryVendorRefusesItsSignInAndDownloadPaths(t *testing.T) {
 		"google_play":  {"signup", "api-access/consent"},
 		"google_cloud": {"apis/credentials/oauthclient", "iam-admin/serviceaccounts/*/keys"},
 		"cloudflare":   {"sign-up", "login", "oauth"},
-		"datadog":      {"account/login", "oauth2", "logout"},
 	}
 	for _, v := range outside.BuiltIn() {
 		for _, d := range want[v.Kind] {
@@ -283,8 +272,8 @@ func TestEveryVendorRefusesItsSignInAndDownloadPaths(t *testing.T) {
 // check from the build or from Allowed.
 func TestAnAddressOffTheVendorsHostsIsRefused(t *testing.T) {
 	t.Parallel()
-	v := outside.Vendor{Kind: "datadog", Hosts: []string{"app.datadoghq.com"},
-		Params: map[string]outside.Param{"site": {Hosts: []string{"evil.example"}}},
+	v := outside.Vendor{Kind: "desk", Hosts: []string{"desk.example.com"},
+		Params: map[string]outside.Param{"site": {Pattern: regexp.MustCompile(`^[a-z.]+$`)}},
 		Roots:  []outside.Root{{ID: "home", Label: []string{"x"}, URL: "https://{site}/"}}}
 	if l, err := v.Resolve(outside.Target{Root: "home"}, outside.Values{"site": {"evil.example"}}); !errors.Is(err, outside.ErrRefused) {
 		t.Errorf("built %+v (%v), want refused", l, err)
@@ -377,29 +366,6 @@ func TestAnAtlasValueIsReadUnderTheCompanysAccount(t *testing.T) {
 		if ok != (c.want != "") || ok && got != c.want {
 			t.Errorf("%s of %v is %q of %s (%v); want %q", c.param, c.values, got, c.key, ok, c.want)
 		}
-	}
-}
-
-// A DATADOG PAGE OPENS ONLY AT THE COMPANY'S OWN SITE, spelled as Datadog's
-// client reads it; the default site is the home's alone. Mutation: default
-// a company's site, or keep its case.
-func TestADatadogPageOpensOnlyAtTheCompanysSite(t *testing.T) {
-	t.Parallel()
-	dd := vendor(t, "datadog")
-	mixed := &config.Company{Integrations: config.Integrations{Datadog: &config.Datadog{
-		Provisioning: &config.DatadogProvisioning{Site: "Datadoghq.EU"}}}}
-	if l, err := dd.Resolve(outside.Target{Place: "monitors"}, dd.Values(mixed, nil)); err != nil ||
-		l.Host != "app.datadoghq.eu" {
-		t.Errorf("a mixed-case site built %+v (%v)", l, err)
-	}
-	unset := &config.Company{Integrations: config.Integrations{Datadog: &config.Datadog{}}}
-	if l, err := dd.Resolve(outside.Target{Place: "monitors"}, dd.Values(unset, nil)); !errors.Is(err, outside.ErrNoValue) {
-		t.Errorf("no site built %+v (%v), want no value", l, err)
-	}
-	unresolved := &config.Company{Integrations: config.Integrations{Datadog: &config.Datadog{
-		Provisioning: &config.DatadogProvisioning{Site: "${DD_SITE}"}}}}
-	if l, err := dd.Resolve(outside.Target{Place: "monitors"}, dd.Values(unresolved, func(string) string { return "" })); err == nil {
-		t.Errorf("an unresolved site built %+v", l)
 	}
 }
 

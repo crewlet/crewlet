@@ -34,7 +34,7 @@ func TestAWeakSharedTokenIsRefused(t *testing.T) {
 		"",
 		"t",
 		"letmein",
-		"crewlet-datadog-token", // 21: plausible, and still short
+		"crewlet-webhook-token", // 21: plausible, and still short
 		strings.Repeat("a", secrets.MinSharedTokenChars-1),
 	} {
 		if err := secrets.CheckSharedToken(token); err == nil {
@@ -70,7 +70,7 @@ func TestASharedTokenCannotHoldWhitespace(t *testing.T) {
 // logs, and a credential's length is a fact about the credential.
 func TestTheRefusalNamesTheFloorAndNotTheTokensLength(t *testing.T) {
 	t.Parallel()
-	for _, token := range []string{"letmein", "crewlet-datadog-token", strings.Repeat("a", 25)} {
+	for _, token := range []string{"letmein", "crewlet-webhook-token", strings.Repeat("a", 25)} {
 		err := secrets.CheckSharedToken(token)
 		if err == nil {
 			t.Fatalf("%q was accepted", token)

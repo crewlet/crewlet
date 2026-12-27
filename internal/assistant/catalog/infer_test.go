@@ -151,17 +151,17 @@ func realAnswers(t *testing.T) map[string]any {
 					"detail": "Resource not accessible by integration",
 					"label":  "An agent identity could not be created for sre"}}},
 		}}},
-		"GET /setup/integrations/{kind}/access": map[string]any{"kind": "datadog", "revision": "r1",
-			"options": []any{map[string]any{"lane": "datadog", "levels": []any{
-				map[string]any{"id": "90b75548-0002", "name": "Datadog Admin Role"}}}},
+		"GET /setup/integrations/{kind}/access": map[string]any{"kind": "cloudflare", "revision": "r1",
+			"options": []any{map[string]any{"lane": "cloudflare", "levels": []any{
+				map[string]any{"id": "secure", "name": "Secure"}}}},
 			"seats": []any{map[string]any{"handle": "sre", "name": "SRE", "lanes": map[string]any{
-				"datadog": map[string]any{"status": "refused", "status_label": "Refused",
+				"cloudflare": map[string]any{"status": "refused", "status_label": "Refused",
 					"observed": map[string]any{"account": "crewlet-sre@agents.example.com"},
 					"sync": map[string]any{"outcome": "failed",
 						"error": map[string]any{"said": "Forbidden: missing user_access_manage"}}}}}}},
 		"GET /setup/integrations/{kind}/access/seats/{handle}/{lane}": map[string]any{
-			"kind": "datadog", "lane": "datadog", "integration": "Datadog", "handle": "sre", "name": "SRE",
-			"status": "refused", "status_label": "Refused", "grant": "Datadog Admin Role",
+			"kind": "cloudflare", "lane": "cloudflare", "integration": "Cloudflare", "handle": "sre", "name": "SRE",
+			"status": "refused", "status_label": "Refused", "grant": "Secure",
 			"refusal": "Forbidden: missing user_access_manage"},
 		// WHAT WHOEVER ANSWERED A SERVER SAID, in its log and in what it keeps of each failure.
 		"GET /fleet/log/{node}": map[string]any{"node": "core-1", "total": 1, "lines": []any{map[string]any{

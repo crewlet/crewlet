@@ -4,7 +4,6 @@ import (
 	"errors"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/crewlet/crewlet/internal/config"
 )
@@ -35,12 +34,6 @@ var ErrNoDigitalOceanLevel = errors.New("the token's DigitalOcean scopes match n
 var ErrNoAWSLevel = errors.New("the role's AWS policies match no level: " +
 	"save the level it should hold here, and Crewlet attaches that level's policies")
 
-// ErrSeveralRoles refuses keeping a Datadog account's roles when it holds more
-// than one: a seat names one role, and keeping one of several would take the
-// others away.
-var ErrSeveralRoles = errors.New("the account holds several Datadog roles, and an agent " +
-	"holds one: leave it one role at Datadog, or save the role it should hold here")
-
 // KeptAccess is one seat's lane as the vendor holds it, in the document's
 // terms: what "Keep the vendor's setting" (after drift, D2) and "Keep off"
 // (after the account was turned off at the vendor, D3) write, so the next sync
@@ -60,11 +53,6 @@ func KeptAccess(lane Lane, want Desired, have Observed) (Desired, error) {
 	switch lane {
 	case LaneGitHub:
 		kept.Permissions = maps.Clone(have.Permissions)
-	case LaneDatadog:
-		if len(strings.Fields(have.Level)) > 1 {
-			return Desired{}, ErrSeveralRoles
-		}
-		kept.Level = have.Level
 	case LaneCloudflare:
 		if !slices.Contains(config.CloudflareLevels(), have.Level) {
 			return Desired{}, ErrNoCloudflareLevel

@@ -6,9 +6,8 @@ import (
 )
 
 // A BROWSER STEP'S SITES ARE THE VENDOR'S OWN HOSTS: the page's host first,
-// then each fixed host no parameter picks one of, at most the limit. A
-// company's Datadog site is its own, so no other site joins it. Mutation:
-// list every fixed host, or ignore the limit, and this fails.
+// then each fixed host, at most the limit. Mutation: list the page's own host
+// twice, or ignore the limit, and this fails.
 func TestABrowserStepsSitesAreTheVendorsOwnHosts(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -20,10 +19,9 @@ func TestABrowserStepsSitesAreTheVendorsOwnHosts(t *testing.T) {
 		{"meta_ads", "business.facebook.com", 5,
 			[]string{"business.facebook.com", "adsmanager.facebook.com", "developers.facebook.com"}},
 		{"meta_ads", "business.facebook.com", 2, []string{"business.facebook.com", "adsmanager.facebook.com"}},
-		{"datadog", "app.datadoghq.eu", 5, []string{"app.datadoghq.eu"}},
 		{"aws", "us-east-1.console.aws.amazon.com", 5,
 			[]string{"us-east-1.console.aws.amazon.com", "console.aws.amazon.com"}},
-		{"datadog", "", 5, nil},
+		{"meta_ads", "", 5, nil},
 	}
 	for _, c := range cases {
 		if got := vendor(t, c.kind).Sites(c.host, c.limit); !slices.Equal(got, c.want) {

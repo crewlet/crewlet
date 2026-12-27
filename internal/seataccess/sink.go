@@ -6,7 +6,7 @@ import (
 )
 
 // SinkName is the one name a seat's credential field is sealed under:
-// `<KIND>_<FIELD>_<HANDLE>`, upper-snaked (`DATADOG_APP_KEY_SRE`,
+// `<KIND>_<FIELD>_<HANDLE>`, upper-snaked (`GITLAB_TOKEN_SRE`,
 // `ATLASSIAN_TOKEN_SRE`, `GITHUB_APP_KEY_SENIOR_ENGINEER`).
 //
 // ONE NAMING FUNCTION. It is [envref.SealedName], which setup.SecretNameFor

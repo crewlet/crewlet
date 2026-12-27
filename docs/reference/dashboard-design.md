@@ -40,15 +40,14 @@ fold by phase; `internal/api/queries` holds it against the engine's in both dire
 There are eight exceptions, each held to exactly what makes it one.
 
 **First: a third-party app's own mark** on Company › Integrations
-(`VendorMark`, from `@crewlethq/icons`): Slack's four colours, Atlassian's blue, GitLab's orange,
-Datadog's violet, as the app draws them. A mark is identity by
+(`VendorMark`, from `@crewlethq/icons`): Slack's four colours, Atlassian's blue, GitLab's orange, as the app draws them. A mark is identity by
 definition, and a recoloured Slack mark is not Slack's. It is drawn only beside the third-party app's name, or
 beside a link or reference INTO that app in operator-facing words, where it
 says whose the pull request or channel is ([What prose names is drawn as
 what it is](#what-prose-names-is-drawn-as-what-it-is)); nothing reads state
 from it, none of its hues is reused as a token, and the
 integration's STATE beside it is carried by the status tone. A tool the company has not set up keeps its mark at full strength:
-connected-ness is the state beside it, and a drained Datadog read as a placeholder image. Crewlet's own services carry their
+connected-ness is the state beside it, and a drained mark read as a placeholder image. Crewlet's own services carry their
 **product marks** (`ProductMark`) on the same terms: only beside the
 service's name, the one place the brand's violet is identity rather than a
 token. SSH, a protocol with no vendor, carries the kit's key mark
@@ -4752,7 +4751,6 @@ The directory is **every integration by category**, Crewlet's own services first
 | Work tracking | Worklet, Jira |
 | Docs and knowledge | Doclet, Confluence |
 | Code | Gitlet, GitHub, GitLab |
-| Observability | Datadog |
 | Cloud and Infrastructure | AWS, Cloudflare, DigitalOcean, Google Cloud, Scaleway, SSH |
 | Mobile apps | App Store Connect, Google Play |
 | Advertising | Google Ads, Meta Ads, Apple Ads |
@@ -4804,7 +4802,7 @@ It sits beside **Settings** and **Disconnect** on a connected tool. **The settin
 
 A field whose value a block prints at the app (`printed_by`: Google Cloud's provider, AWS's stack output) is needed to finish and never holds a Save; the block is drawn from what is saved, so while a field it is drawn from (`drawn_from`) holds an unsaved change it is put away for a neutral callout, **Save to update this block**, saying to run it again and paste its new last line where that value is already pasted. A Save that leaves the block to run keeps the form open on the block, scrolled to and focused; one that changed the block under a pasted value marks it with a warning, **This block changed when you saved**, until that value is typed over. Connected is said only by a Save that leaves nothing at the app.
 
-A credential the engine can check carries **Test key** under its field, and a value that is not a key **Test connection**: one read-only check at the app (`POST /setup/integrations/{kind}/verify`). A refused connection lists each part it checked, Passed up to the one that Failed. The answer (*works*, *refused*, *unreachable*, or not checked) is one sentence beside the control, its facts (what the key reaches, when it expires, the app's own words) as pairs on a line below, each risk or problem its own callout saying what to do; none behind a disclosure. It goes when the value is typed over. A credential the app proves only by using it says how, after its More. Credentials the app checks together (`check_with`, Datadog's API key and application key) share one **Test keys** control after the last: disabled, with an accessible reason naming the empty fields, until all hold a value; one verdict names the key that failed and goes when any is typed over. A check the engine turned away (a `${NAME}` naming no secret) says why and claims no verdict.
+A credential the engine can check carries **Test key** under its field, and a value that is not a key **Test connection**: one read-only check at the app (`POST /setup/integrations/{kind}/verify`). A refused connection lists each part it checked, Passed up to the one that Failed. The answer (*works*, *refused*, *unreachable*, or not checked) is one sentence beside the control, its facts (what the key reaches, when it expires, the app's own words) as pairs on a line below, each risk or problem its own callout saying what to do; none behind a disclosure. It goes when the value is typed over. A credential the app proves only by using it says how, after its More. Credentials the app checks together (`check_with`, Google Cloud's provider and its keys) share one **Test keys** control after the last: disabled, with an accessible reason naming the empty fields, until all hold a value; one verdict names the key that failed and goes when any is typed over. A check the engine turned away (a `${NAME}` naming no secret) says why and claims no verdict.
 
 **Crewlet's own services** have pages laid out as an app's, filled only with what the engine answers.
 
