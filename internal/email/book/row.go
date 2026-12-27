@@ -26,7 +26,8 @@ type Row struct {
 	// Counted is when an email that came in was last counted as received, and Sent when one
 	// that goes out was counted as sent. Zero is not yet.
 	Counted, Sent time.Time
-	// Size is how many bytes its file takes.
+	// Size is how many bytes of its file are its own: all of them, or its part where the
+	// rows of one email to several agents have one file between them.
 	Size int64
 
 	// New is an email whose writer no agent had answered when it came.
@@ -103,8 +104,8 @@ type Keys struct {
 	Agent string
 	// Same is the email whoever it was written to, and Word what the check was asked.
 	Same, Word string
-	// Message is the Message-ID that an answer may name, and Return the address that a
-	// notice of failure comes back to.
+	// Message is the Message-ID that an answer of the other side's may name, and Return the
+	// address that a notice of failure comes back to.
 	Message, Return string
 	// Address is the other side's address as it is, for whoever lists or erases.
 	Address string

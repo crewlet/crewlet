@@ -19,7 +19,7 @@ subcommand below is served by it.
 | `crewlet retention status [config]` | Every `retention` command that talks to a node takes `admin`, reads included. Shows what each domain's log holds, the trim's conclusion and which of the six terms stops it, every data node's position, and this node's replacement cost. **Exits non-zero when any alarm is active**, printing each one's measurement and remedy on stderr (a cron hook) |
 | `crewlet retention snapshots [config]` | Per-node snapshot inventory: what each machine holds per domain, how old and large, or why none. Use it when a join fails |
 | `crewlet retention ack -stream NAME -position N -taken-at TIME` | Publish an operator backup floor, for `backup_floor: operator`, with when the copy was taken (the engine cannot see a copy that left the host) |
-| `crewlet retention evict <node> -confirm <node> [-op-id ID] [-force]` | Stop a node's records applying on every log the trim counts nodes on (tracker, knowledge base, identity estate, artifacts log, artifact datastore, Ask Crewlet, chat, executor log, code log), so the trim can pass a floor an absent machine pins. Refused, writing nothing, while the node is live or [away](../guides/fleet.md#restarting-or-draining-a-node), or nobody can tell (`-force` overrides both; use it on a node you know is gone, or on the node itself, to give up its rows). Prints per log its outcome and the watermark before and after; **exits non-zero when not every log holds the record**, printing under each unfinished log what finishes it (the command with `-op-id` where a rerun can, else what to do) |
+| `crewlet retention evict <node> -confirm <node> [-op-id ID] [-force]` | Stop a node's records applying on every log the trim counts nodes on (every one but the usage log), so the trim can pass a floor an absent machine pins. Refused, writing nothing, while the node is live or [away](../guides/fleet.md#restarting-or-draining-a-node), or nobody can tell (`-force` overrides both; use it on a node you know is gone, or on the node itself, to give up its rows). Prints per log its outcome and the watermark before and after; **exits non-zero when not every log holds the record**, printing under each unfinished log what finishes it (the command with `-op-id` where a rerun can, else what to do) |
 | `crewlet retention readmit <node> -confirm <node> [-op-id ID]` | The inverse, on the same logs. Refused, printing the numbers and writing nothing, while the node has not applied every record up to the one before the higher of the trim floor and any of those logs' first surviving sequence. A partial readmission is finished like an eviction |
 | `crewlet retention set-capacity <stream> <bytes> -confirm <bytes>` | Change a log's byte ceiling, up or down, in a fleet-wide maintenance window costing three restarts (a Tier A ceiling is only the value the stream is created with). A raise the broker has no room for is refused **before** the window opens; one refused at the apply is reported as a refusal, not an unknown outcome |
 | `crewlet retention maintenance status\|abandon\|exclude -stream NAME` | Where that window stands, who has not acknowledged, and the two gestures that act on it |
@@ -2527,9 +2527,7 @@ so nothing above it can be deleted. Right for a node that is
 coming back; eviction is for one that is not.
 
 `-confirm` repeats the node id. The trim counts nodes per log, so the eviction is a record on every log that
-counts nodes (tracker, knowledge base, identity estate,
-artifacts log, artifact datastore, Ask Crewlet,
-chat, executor log, code log), and each answers on
+counts nodes, which is every one but the usage log, and each answers on
 its own line with its
 [three-valued outcome](../guides/replication.md#a-write-has-three-outcomes), or
 `not written` and the reason:
@@ -2549,6 +2547,7 @@ evict node-4 (operation 01a0cd85-735a-7294-9d3e-38998abd698c.evict-node-4)
   access: applied at CREWLET_ACCESS_LOG 4120
   atlas: applied at CREWLET_ATLAS_LOG 310
   advisor: applied at CREWLET_ADVISOR_LOG 5140
+  email: applied at CREWLET_EMAIL_LOG 7
   node-4 stays COUNTED for about a minute, so a live node is certain to have read its own tombstone before the trim passes it.
   Rows only that node holds can be lost: it keeps them until it takes another node's snapshot, which replaces them.
   tracker trim floor 918100000 → 918100000
@@ -2560,6 +2559,10 @@ evict node-4 (operation 01a0cd85-735a-7294-9d3e-38998abd698c.evict-node-4)
   chat trim floor 206900 → 206900
   executor trim floor 30400 → 30400
   code trim floor 2100 → 2100
+  access trim floor 4000 → 4000
+  atlas trim floor 290 → 290
+  advisor trim floor 5000 → 5000
+  email trim floor 5 → 5
 ```
 
 It prints the watermark before and after and the instant the
@@ -2702,8 +2705,8 @@ Changes a log's byte ceiling, raising or lowering it. A log's Tier A ceiling
 `stream.assistant_log_max_bytes`, `stream.chat_log_max_bytes`,
 `stream.executor_log_max_bytes`, `stream.code_log_max_bytes`,
 `stream.access_log_max_bytes`, `stream.atlas_log_max_bytes`,
-`stream.advisor_log_max_bytes`) is not a live setting, only the value its stream
-is created with. A resize is decided against usage, which a publisher keeps
+`stream.advisor_log_max_bytes`, `stream.email_log_max_bytes`) is not a live
+setting, only the value its stream is created with. A resize is decided against usage, which a publisher keeps
 moving, so this runs with the whole fleet in a maintenance mode and costs **three
 fleet-wide restarts**, two more per retry. The [procedure is documented
 once](../guides/retention.md#changing-a-logs-ceiling); this command's help prints
@@ -2951,9 +2954,7 @@ used, an evicted peer's included; in the *replaced* case to the one that is
 open, unless something is lost), every other domain's stays, and
 the domain's applier resumes with no restart.
 
-For every log that keeps a generation record (tracker, knowledge
-base, identity estate, artifacts log, artifact datastore,
-Ask Crewlet, chat, executor log, code log) it refuses while any peer
+For every log that keeps a generation record (every one but the usage log) it refuses while any peer
 has already re-anchored the stream (on a recreated one, whatever this node's own
 generation was), **naming the peer**: that peer's rows are the fleet's
 history in the new generation, and this node adopts its snapshot instead. A

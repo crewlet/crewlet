@@ -401,7 +401,7 @@ HTTP; on a `roles: [data, seats]` satellite, which serves no API on its port,
 this is the one place to look:
 
 ```
-statelog_started  node=sat-eu-1 domains="[tracker pages iam usage artifacts artifactdata assistant chat executor code access atlas advisor]"
+statelog_started  node=sat-eu-1 domains="[tracker pages iam usage artifacts artifactdata assistant chat executor code access atlas advisor email]"
 ```
 
 ---

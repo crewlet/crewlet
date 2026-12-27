@@ -1035,6 +1035,20 @@ stream:
                                     #   Closed findings are kept 90 days, runs
                                     #   and the machines' history 30, reports
                                     #   26 weeks
+  # email_log_max_bytes: 536870912  #   the email log, where every step of
+                                    #   every email of the company's agents is
+                                    #   recorded (64 MiB..64 GiB). It runs with
+                                    #   email off too. UNSET TAKES 512 MiB,
+                                    #   sized by the emails the agents get and
+                                    #   send rather than by the disk, and
+                                    #   scaled down as far as 64 MiB where the
+                                    #   broker is short. An email with its
+                                    #   answer is about 9 KB of it (measured),
+                                    #   so 64 MiB holds min_age's week of a
+                                    #   thousand such a day. Crossing it
+                                    #   refuses the append: other mail servers
+                                    #   are told to come again later, and what
+                                    #   waits to go out waits on
   # code_log_max_bytes: 11453246122 #   the code log's ceiling (1 GiB..1 TiB):
                                     #   the ordered stream a repository's refs,
                                     #   packs and settings move on. It runs on

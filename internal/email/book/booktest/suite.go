@@ -266,7 +266,7 @@ func (w *world) find(id uuid.UUID) (email.Message, bool) {
 
 func (w *world) list(f email.Filter) []email.Message {
 	w.Helper()
-	list, err := w.book.List(w.Context(), f)
+	list, _, err := w.book.List(w.Context(), f)
 	w.must(err, "list")
 	return list
 }
