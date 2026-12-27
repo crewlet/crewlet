@@ -21,9 +21,26 @@ import { fixtureCompany } from "./model/testkit.ts";
 import { toDocument } from "./model/document.ts";
 import { changeLines, renderInBuilder, type HarnessOptions } from "./viewTestkit.tsx";
 import { keyedState } from "./testState.ts";
+import { DESK } from "~/routes/settings/integrations/moduleFixtures.ts";
+import { engineAnswer, stubEngine } from "~/test/settingsScreen.tsx";
 import { pick } from "~/testing.tsx";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+/** An administrator, who holds a human seat of the company where it has one named for them. */
+const jane = {
+  login: "jane.founder",
+  grants: ["admin"],
+  handle: "jane",
+  name: "Jane Founder",
+  kind: "human",
+  owner: "jane",
+  acts: [],
+  project: "",
+} as unknown as NonNullable<HarnessOptions["viewer"]>;
 
 function open(state: BuilderState, key: string, options: HarnessOptions = {}) {
   const onClose = vi.fn();
@@ -238,6 +255,50 @@ describe("outside the chart", () => {
     expect(screen.queryByText(/These stay until you decommission them/)).toBeNull();
   });
 
+  // AT AN INSTALLED MODULE an account a person made is theirs to delete, and one
+  // its program made goes off with the seat. Mutation: ask for no list of
+  // modules, and neither is told apart; drop the second sentence, and nobody
+  // hears that Crewlet turns that account off.
+  test("what a seat has at installed modules is named, and which of it Crewlet turns off", async () => {
+    stubEngine((call) =>
+      call.path === "/modules"
+        ? engineAnswer(
+            {
+              modules: [
+                {
+                  ...DESK,
+                  asks: {
+                    ...DESK.asks,
+                    secrets: [{ name: "token", label: "Token", agents: true }],
+                  },
+                },
+                { ...DESK, name: "meter", title: "Meter", asks: { ...DESK.asks, accounts: true } },
+              ],
+            },
+            200,
+          )
+        : engineAnswer({}, 404),
+    );
+    const doc = fixtureCompany();
+    const installed = { version: "0.1.0", digest: "sha256:0" };
+    const company = {
+      ...doc,
+      modules: { desk: installed, meter: installed },
+      integrations: { ...doc.integrations, desk: { settings: {} }, meter: { settings: {} } },
+    } as CompanyDocument;
+    company.units![0]!.roles![1]!.integrations = {
+      desk: { enabled: true },
+      meter: { enabled: true },
+    } as never;
+    open(keyedState(company), "seat:dev", { viewer: jane });
+    expect(await screen.findByText(/^Dev: its account at Acme Desk/)).toBeDefined();
+    expect(
+      screen.getByText(
+        /^Crewlet turns off its account at Meter\. What is left there to remove is on the app's Agents tab\./,
+      ),
+    ).toBeDefined();
+  });
+
   test("the mail is kept for 24 hours, and the memory for a seat with the same handle", () => {
     open(keyedState(fixtureCompany()), "seat:dev");
     expect(
@@ -360,18 +421,8 @@ describe("a human seat", () => {
     );
     return keyedState(doc);
   };
-  const jane = {
-    login: "jane.founder",
-    grants: ["admin"],
-    handle: "jane",
-    name: "Jane Founder",
-    kind: "human",
-    owner: "jane",
-    acts: [],
-    project: "",
-  } as unknown as NonNullable<HarnessOptions["viewer"]>;
-
   test("the reader's own seat is said to be theirs, and that its save is refused while they hold it", async () => {
+    const calls = stubEngine(() => engineAnswer({}, 404));
     open(withPeople(), "seat:jane", { viewer: jane });
     expect(
       screen.getByText(
@@ -386,6 +437,8 @@ describe("a human seat", () => {
     expect(within(callout).getByRole("link", { name: "Open People" }).getAttribute("href")).toBe(
       "#/settings/people",
     );
+    // The reader is known by now, and no module is connected: no list is asked for.
+    expect(calls).toEqual([]);
   });
 
   test("another person's seat says what holds it back, and an agent's says neither", async () => {

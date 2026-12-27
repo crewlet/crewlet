@@ -46,7 +46,8 @@ Usage:
   crewlet module add FILE                  Install one from a package file
   crewlet module remove NAME               Remove one
   crewlet module pack DIR [-o FILE]        Write a module's folder as one package file
-  crewlet module push FILE|DIR ADDRESS     Publish a module to a registry, under its version
+  crewlet module push FILE|DIR ADDRESS     Publish a module to a registry, under its version;
+                                           with -check, only say whether it could be
   crewlet module store DIR [ADDRESS]       Check a store's folder; with an address, sign and publish its list
 
 Flags of list, add and remove:
@@ -244,6 +245,10 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	if now.Program {
 		section("Runs a program of its own on your nodes", []string{"It sees no files and none of your secrets there, " +
 			"and reaches nothing but the hosts this integration sends requests to."})
+	}
+	if now.Accounts {
+		section("Makes an account for each agent", []string{"It changes what the account may do as you choose for " +
+			"the agent, and turns it off or deletes it with the agent."})
 	}
 	section("Lets agents change things with", writes)
 	section("Lets agents read with", reads)
@@ -453,17 +458,21 @@ func modulePack(args []string, stdout, stderr io.Writer) error {
 }
 
 func modulePush(environ config.Source, args []string, stdout, stderr io.Writer) error {
-	return pushModule(environ, args, stdout, stderr, registry.New().Push)
+	return pushModule(environ, args, stdout, stderr, registry.New())
 }
 
-// pushModule is [modulePush] over the one call that reaches the registry.
-func pushModule(environ config.Source, args []string, stdout, stderr io.Writer,
-	push func(context.Context, registry.Reference, []byte, registry.Login) error) error {
+// publisher is the registry an author publishes to.
+type publisher interface {
+	Push(ctx context.Context, r registry.Reference, archive []byte, login registry.Login) error
+	Published(ctx context.Context, r registry.Reference, login registry.Login) (string, error)
+}
 
+func pushModule(environ config.Source, args []string, stdout, stderr io.Writer, to publisher) error {
 	from, args := splitSubject(args)
 	address, args := splitSubject(args)
 	fs := flag.NewFlagSet("module push", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	check := fs.Bool("check", false, "say whether this version can be published, and publish nothing")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -487,13 +496,43 @@ func pushModule(environ config.Source, args []string, stdout, stderr io.Writer,
 	r.Version = d.Version
 	user, _ := environ.Lookup(registryUserEnv)
 	token, _ := environ.Lookup(registryTokenEnv)
-	if err := push(context.Background(), r, archive, registry.Login{User: user, Token: token}); err != nil {
+	login := registry.Login{User: user, Token: token}
+	ctx, digest := context.Background(), pack.Digest(archive)
+	if *check {
+		there, err := to.Published(ctx, r, login)
+		switch {
+		case err != nil:
+			return err
+		case there != "" && there != digest:
+			return fmt.Errorf("%s: %w", r, registry.ErrPublished)
+		case there == "":
+			fmt.Fprintf(stdout, "%s isn't published yet\n%s\n", r, digest)
+		default:
+			fmt.Fprintf(stdout, "%s is published already\n%s\n", r, digest)
+		}
+		return nil
+	}
+	if err := to.Push(ctx, r, archive, login); err != nil {
 		if token == "" {
 			return fmt.Errorf("%w\n%s is not set; it and %s are how this command signs in", err, registryTokenEnv, registryUserEnv)
 		}
 		return err
 	}
-	fmt.Fprintf(stdout, "%s\n%s\n", r, pack.Digest(archive))
+	fmt.Fprintf(stdout, "%s\n%s\n", r, digest)
+	return fetchable(ctx, to, r)
+}
+
+// fetchable reads back what was just published as a node does, which has no
+// sign-in: a registry may keep a new repository to its owner, who would hear of
+// it from the first company that can't install the module.
+func fetchable(ctx context.Context, from publisher, r registry.Reference) error {
+	switch there, err := from.Published(ctx, r, registry.Login{}); {
+	case err != nil:
+		return fmt.Errorf("it is published, and reading it back as a node does failed: %w", err)
+	case there == "":
+		return fmt.Errorf("it is published, and %s shows it to nobody without a sign-in, so no node can fetch it: "+
+			"make %s public there, then run this again", r.Host, r.Repository)
+	}
 	return nil
 }
 
@@ -545,5 +584,5 @@ func moduleStore(environ config.Source, args []string, stdout, stderr io.Writer)
 		return err
 	}
 	fmt.Fprintf(stdout, "%s lists %d modules\n", r, len(index.Modules))
-	return nil
+	return fetchable(context.Background(), client, r)
 }

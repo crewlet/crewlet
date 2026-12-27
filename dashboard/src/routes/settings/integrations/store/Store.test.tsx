@@ -45,6 +45,7 @@ const NOTHING: ModuleAsks = {
   owns: [],
   servers: [],
   program: false,
+  accounts: false,
 };
 
 const ASKS: ModuleAsks = {
@@ -62,6 +63,7 @@ const ASKS: ModuleAsks = {
   owns: ["domain"],
   servers: ["stripe-docs"],
   program: true,
+  accounts: true,
 };
 
 const digest = (c: string) => `sha256:${c.repeat(64)}`;
@@ -258,6 +260,7 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "It says which domains are yours. A check can open their public addresses.",
     "“A payment failed” “Find out why.”",
     "Runs a program of its own",
+    "Makes accounts for your agents",
   ]) {
     expect(asked.textContent, words).toContain(words);
   }
@@ -299,7 +302,7 @@ test("an update asks only for what the installed version didn't", async () => {
     offer: {
       module: STRIPE,
       installed: OLD,
-      new: { ...NOTHING, hosts: ["files.stripe.com"], program: true },
+      new: { ...NOTHING, hosts: ["files.stripe.com"], program: true, accounts: true },
       reworded: [{ of: "find", was: ["Find a customer."], now: ["Look a customer up."] }],
       stale: [],
       needed: [],
@@ -310,6 +313,7 @@ test("an update asks only for what the installed version didn't", async () => {
   expect(asked.textContent).toContain("Update Stripe from 2.0.0 to 2.1.0?");
   expect(asked.textContent).toContain("Also talks to");
   expect(asked.textContent).toContain("Also runs a program of its own");
+  expect(asked.textContent).toContain("Also makes accounts for your agents");
   expect(asked.textContent).toContain("files.stripe.com");
   expect(asked.textContent).not.toContain("api.stripe.com");
   fireEvent.click(within(asked).getByRole("button", { name: /Words that changed/ }));

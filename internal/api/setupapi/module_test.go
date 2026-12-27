@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
+	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
 )
 
@@ -456,13 +457,24 @@ pages:
   team: {label: Country, url: "https://app.desk.example.com/{company.country}"}
 `
 
+// levelled is the desk whose agents have one of two levels, each still signing in with
+// what a person fills in.
+var levelled = strings.NewReplacer("agent:\n  settings:", `agent:
+  access:
+    levels:
+      - {value: read, label: Read}
+      - {value: answer, label: Answer}
+  settings:`, "    account: {id: id}\n", "    account: {id: id}\n    level: role\n").Replace(moduletest.Desk)
+
 // What a document pins their packages by.
 var (
 	postedDigest       = strings.ReplaceAll(moduletest.Digest, "1", "3")
 	companysOnlyDigest = strings.ReplaceAll(moduletest.Digest, "1", "4")
 	programmedDigest   = strings.ReplaceAll(moduletest.Digest, "1", "5")
 	registeredDigest   = strings.ReplaceAll(moduletest.Digest, "1", "6")
-	pagedDigest        = strings.ReplaceAll(moduletest.Digest, "1", "7")
+	pagedDigest        = strings.ReplaceAll(moduletest.Digest, "1", "9")
+	robotsDigest       = strings.ReplaceAll(moduletest.Digest, "1", "7")
+	levelledDigest     = strings.ReplaceAll(moduletest.Digest, "1", "8")
 )
 
 // A WEBHOOK THE MODULE REGISTERS IS NOBODY'S TO SET UP: its page has no address to
@@ -652,25 +664,27 @@ func TestAnAgentsOwnAddressIsOnItsForm(t *testing.T) {
 	}
 }
 
-// AN AGENT IS TURNED ON AT A MODULE ON THE AGENTS TAB, as at every integration.
-// It is on or off there and no more: the document has no place for a level, so a
-// save that took one would lose it.
-func TestAnAgentIsOnlyOnOrOffAtAModule(t *testing.T) {
+// AN AGENT IS TURNED ON AT A MODULE ON THE AGENTS TAB, as at every integration, and
+// a part of its access that the module does not have is refused by name: nothing
+// there could mean it.
+func TestAModuleTakesOnlyThePartsItHas(t *testing.T) {
 	t.Parallel()
 	s := staffed(t, "false")
 	const route = "/setup/integrations/desk/access"
 	before := s.active(t).ID
-	for field, set := range map[string]string{
-		"level": `"admin"`, "permissions": `{"tickets": "read"}`, "scope": `["ACME"]`,
-		"grants": `[{"permission": "Close tickets", "reason": "To tidy up"}]`,
+	for field, c := range map[string]struct{ set, detail string }{
+		"level":       {`"admin"`, "has no levels"},
+		"permissions": {`{"tickets": "read"}`, "has no permissions to set by their name"},
+		"scope":       {`["ACME"]`, "has no scope to choose"},
+		"grants":      {`[{"permission": "Close tickets", "reason": "To tidy up"}]`, "has no permissions to give beside a level"},
 	} {
-		res := s.do(t, http.MethodPut, route, `{"seats": {"sre-lead": {"desk": {"enabled": true, "`+field+`": `+set+`}}}}`, nil)
+		res := s.do(t, http.MethodPut, route, `{"seats": {"sre-lead": {"desk": {"enabled": true, "`+field+`": `+c.set+`}}}}`, nil)
 		body := decode(t, res)
 		if res.Code != http.StatusBadRequest || body["error"] != string(httpjson.CodeAccessNotOffered) || body["field"] != field {
 			t.Errorf("a save with its %s answered %d: %s", field, res.Code, res.Body)
 		}
-		if detail := fmt.Sprint(body["detail"]); !strings.Contains(detail, "on or off") {
-			t.Errorf("the %s is refused because %s, want why no module takes one", field, detail)
+		if detail := fmt.Sprint(body["detail"]); detail != "Acme Desk "+c.detail+"." {
+			t.Errorf("the %s is refused because %q, want that Acme Desk %s", field, detail, c.detail)
 		}
 	}
 	if now := s.active(t).ID; now != before {
@@ -686,6 +700,104 @@ func TestAnAgentIsOnlyOnOrOffAtAModule(t *testing.T) {
 	if sync := s.access.lastSync(t); sync.Kind != "desk" || sync.Revision != s.active(t).ID {
 		t.Errorf("turning it on starts the sync %+v", sync)
 	}
+}
+
+// AN AGENT'S LEVEL AT A MODULE IS THE FILE'S TO OFFER, where a person fills in what
+// the agent signs in with: one it names is saved, and any other is refused with
+// those it has, whether or not the vendor answered.
+func TestAnAgentHasALevelOfItsModules(t *testing.T) {
+	t.Parallel()
+	const route = "/setup/integrations/desk/access"
+	for _, live := range []bool{true, false} {
+		s := staffedBy(t, levelledDigest, "false")
+		s.access.options = []seataccess.Options{{Lane: "desk", Live: live, Levelled: true, SignedIn: true,
+			Levels: []seataccess.Level{{ID: "read", Name: "Read"}, {ID: "answer", Name: "Answer"}}}}
+		refusedAt(t, s, route, `{"seats": {"sre-lead": {"desk": {"enabled": true, "level": "admin"}}}}`,
+			"level", `Level "admin" is not one the vendor lists`)
+		refusedAt(t, s, route, `{"seats": {"sre-lead": {"desk": {"enabled": true, "level": "answer", "scope": ["ACME"]}}}}`,
+			"scope", "Acme Desk has no scope to choose")
+
+		if res := s.do(t, http.MethodPut, route, `{"seats": {"sre-lead": {"desk": {"enabled": true, "level": "answer"}}}}`, nil); res.Code != http.StatusOK {
+			t.Fatalf("a level it has answered %d: %s", res.Code, res.Body)
+		}
+		if got := leadAt(t, s, "desk"); !got.Enabled || got.Level != "answer" {
+			t.Errorf("the document holds %+v, want the agent on at answer", got)
+		}
+	}
+}
+
+// A MODULE WHOSE PROGRAM MAKES THE ACCOUNTS takes a level, a scope and permissions
+// beside the level, each judged on what its program lists: none is dropped on the
+// way to the document, and one it does not list is refused by name.
+func TestAnAgentHasTheLevelScopeAndGrantsAModulesProgramLists(t *testing.T) {
+	t.Parallel()
+	const route = "/setup/integrations/robots/access"
+	s := newSurface(t)
+	s.seedDocument(t, strings.NewReplacer(`"name": "Acme",`, `"name": "Acme",
+	"integrations": {"robots": {"settings": {"key": "${MODULE_ROBOTS__KEY}"}}},
+	"modules": {"robots": {"source": "ghcr.io/acme/crewlet-robots", "version": "1.0.0", "digest": "`+robotsDigest+`"}},`).Replace(companyDoc))
+	s.vault.values = map[string]string{"MODULE_ROBOTS__KEY": "sk-1"}
+	offer := seataccess.Options{Lane: "robots", Live: true, Levelled: true, Scoped: true, ScopeLive: true,
+		Levels: []seataccess.Level{{ID: "view", Name: "View"}, {ID: "build", Name: "Build"},
+			{ID: "admin", Name: "Admin", Administers: true}},
+		Scope:  []string{"shop", "blog"},
+		Grants: []seataccess.GrantEntry{{ID: "logs.read", Name: "Read logs", ScopeKind: "project"}}, GrantScope: []string{"shop", "blog"}}
+	s.access.options = []seataccess.Options{offer}
+
+	refusedAt(t, s, route, `{"seats": {"sre-lead": {"robots": {"enabled": true, "level": "owner"}}}}`,
+		"level", `Level "owner" is not one the vendor lists`)
+	refusedAt(t, s, route, `{"seats": {"sre-lead": {"robots": {"enabled": true, "level": "build", "scope": ["bank"]}}}}`,
+		"scope", `"bank" is outside what the company's connection reaches`)
+	refusedAt(t, s, route, `{"seats": {"sre-lead": {"robots": {"enabled": true, "level": "build", "permissions": {"logs": "read"}}}}}`,
+		"permissions", "Acme Robots has no permissions to set by their name")
+	refusedAt(t, s, route, `{"seats": {"sre-lead": {"robots": {"enabled": true, "level": "build",
+		"grants": [{"permission": "keys.write", "reason": "To rotate keys"}]}}}}`, "grants", "keys.write")
+
+	// A CATALOGUE THAT WAS NOT READ vouches for no grant, and says so by the module's name.
+	offer.Grants = nil
+	s.access.options = []seataccess.Options{offer}
+	const whole = `{"seats": {"sre-lead": {"robots": {"enabled": true, "level": "build", "scope": ["shop"],
+		"grants": [{"permission": "logs.read", "reason": "To read a failed build"}]}}}}`
+	refusedAt(t, s, route, whole, "grants", "Acme Robots's catalogue of permissions could not be read just now")
+
+	offer.Grants = []seataccess.GrantEntry{{ID: "logs.read", Name: "Read logs", ScopeKind: "project"}}
+	s.access.options = []seataccess.Options{offer}
+	if res := s.do(t, http.MethodPut, route, whole, nil); res.Code != http.StatusOK {
+		t.Fatalf("what its program lists answered %d: %s", res.Code, res.Body)
+	}
+	got := leadAt(t, s, "robots")
+	if !got.Enabled || got.Level != "build" || !slices.Equal(got.Scope, []string{"shop"}) ||
+		len(got.Grants) != 1 || got.Grants[0].Permission != "logs.read" || got.Grants[0].GrantedBy == "" {
+		t.Errorf("the document holds %+v, want the level, the scope and the stamped grant", got)
+	}
+}
+
+// refusedAt is a save of the Agents tab at route that is refused for its field, saying
+// says, and moves nothing.
+func refusedAt(t *testing.T, s *surface, route, draft, field, says string) {
+	t.Helper()
+	before := s.active(t).ID
+	res := s.do(t, http.MethodPut, route, draft, nil)
+	body := decode(t, res)
+	if res.Code != http.StatusBadRequest || body["error"] != string(httpjson.CodeAccessNotOffered) || body["field"] != field ||
+		!strings.Contains(fmt.Sprint(body["detail"]), says) {
+		t.Errorf("%s answered %d %s, want its %s refused: %s", draft, res.Code, res.Body, field, says)
+	}
+	if now := s.active(t).ID; now != before {
+		t.Errorf("a refused save moved the fleet to %s", now)
+	}
+}
+
+// leadAt is what the fleet's document asks for the SRE lead at a connection.
+func leadAt(t *testing.T, s *surface, name string) seataccess.Desired {
+	t.Helper()
+	for r := range s.activeCompany(t).EachRole() {
+		if r.Seat().Handle() == "sre-lead" {
+			return desiredOf(r, seataccess.Lane(name))
+		}
+	}
+	t.Fatal("no SRE lead in the document")
+	return seataccess.Desired{}
 }
 
 // THE AGENTS TAB OF A NAME NOBODY CONNECTED is not there, and that of a module

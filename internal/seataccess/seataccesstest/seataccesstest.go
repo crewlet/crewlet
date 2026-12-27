@@ -239,6 +239,10 @@ type Vendor struct {
 	// results it was handed.
 	Priors []int
 
+	// Credentials is, for every step taken, the id of the credential it was told that
+	// its op began with, empty for none.
+	Credentials []string
+
 	// MintOnly, when set, limits what a mint makes to these fields.
 	MintOnly []string
 }
@@ -365,6 +369,11 @@ func (v *Vendor) Apply(_ context.Context, in seataccess.ApplyInput) (seataccess.
 		in.Seat.Handle, string(in.Lane), string(in.Step.Op), string(in.Step.Verb),
 	}, "/"))
 	v.Priors = append(v.Priors, len(in.Prior))
+	began := ""
+	if in.Credential != nil {
+		began = in.Credential.ID
+	}
+	v.Credentials = append(v.Credentials, began)
 	if r := v.Refuse[in.Step.Op]; r != nil {
 		return seataccess.StepResult{Settling: v.Settle[in.Step.Op]}, r
 	}

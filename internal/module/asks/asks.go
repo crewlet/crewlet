@@ -59,6 +59,10 @@ type Asks struct {
 	// Program is whether it brings one, which runs on the company's nodes and
 	// decides what is sent to the hosts.
 	Program bool `json:"program"`
+
+	// Accounts is whether the program makes each agent an account of its own at
+	// the vendor, changes what the account may do and takes it away again.
+	Accounts bool `json:"accounts"`
 }
 
 // Secret is one credential a person hands over.
@@ -121,6 +125,7 @@ func Of(d *module.Definition) Asks {
 		for _, s := range d.Agent.Servers {
 			a.Servers = append(a.Servers, s.Name)
 		}
+		a.Accounts = d.Agent.Access != nil && d.Agent.Access.By == module.ByProgram
 	}
 	if d.Webhook != nil {
 		for _, e := range d.Webhook.Events {
@@ -186,13 +191,14 @@ func (a Asks) Beyond(before Asks) Asks {
 		Owns:    without(a.Owns, before.Owns, itself),
 		Servers: without(a.Servers, before.Servers, itself),
 		// ANOTHER PROGRAM CAN DO WHAT THE LAST ONE COULD: send to its hosts.
-		Program: a.Program && !before.Program,
+		Program:  a.Program && !before.Program,
+		Accounts: a.Accounts && !before.Accounts,
 	}
 }
 
 // None reports that nothing is asked for.
 func (a Asks) None() bool {
-	return !a.Program && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
+	return !a.Program && !a.Accounts && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
 		len(a.Servers) == 0
 }
 

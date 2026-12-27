@@ -33,6 +33,7 @@ export const DESK: ModuleRow = {
     owns: [],
     servers: [],
     program: false,
+    accounts: false,
   },
   connections: [],
   logo: "",

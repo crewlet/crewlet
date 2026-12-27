@@ -27,6 +27,8 @@ type ChangeQuestion struct {
 	Step   int    `json:"step"`
 	Steps  int    `json:"steps"`
 
+	// Agent is as the engine knows it by this step, but with the credential that it had
+	// before the change: a later step may have to delete that one.
 	Agent Member `json:"agent"`
 
 	// Have is what the last look found, nil where there was no account.
@@ -47,7 +49,8 @@ type Before struct {
 	Off  bool `json:"off,omitempty"`
 	Gone bool `json:"gone,omitempty"`
 
-	// Made is the vendor's id for the credential it made, which deletes it later.
+	// Made is the vendor's id for the credential it made, which deletes it later. From
+	// then on a request as the agent is signed with that one.
 	Made string `json:"made,omitempty"`
 }
 

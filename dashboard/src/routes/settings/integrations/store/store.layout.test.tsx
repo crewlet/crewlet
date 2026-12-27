@@ -34,6 +34,7 @@ const ASKS: ModuleAsks = {
   owns: ["domain"],
   servers: ["payments-docs"],
   program: true,
+  accounts: true,
 };
 
 const listed = (
