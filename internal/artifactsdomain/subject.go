@@ -82,12 +82,15 @@ const (
 	// adoption and a clear.
 	KindBrand ObjectKind = "brand"
 
+	// KindModule is one kept module package, by its archive's hash.
+	KindModule ObjectKind = "module"
+
 	// KindComment is one comment thread on an artifact (ADR-0154). Its id is
 	// `<artifact>.<thread>`, so the deletion gate reads the artifact from it.
 	KindComment ObjectKind = "comment"
 )
 
-// ObjectKinds are the eleven, and THE ORDER IS LOAD-BEARING: the framework's
+// ObjectKinds are the twelve, and THE ORDER IS LOAD-BEARING: the framework's
 // conformance suite publishes the FIRST THREE a domain declares, twice each,
 // in order. They are a real sequence (an artifact's create, an asset added to
 // it, a reader pinning it); in any other order the applier refuses an asset or
@@ -96,7 +99,7 @@ const (
 // so a build without it retains its records.
 var ObjectKinds = []ObjectKind{
 	KindArtifact, KindAsset, KindReader, KindSource, KindEviction, KindGeneration,
-	KindBarrier, KindTrimmed, KindFolder, KindBrand, KindComment,
+	KindBarrier, KindTrimmed, KindFolder, KindBrand, KindComment, KindModule,
 }
 
 // Valid reports whether a kind off the wire is one this build knows.
@@ -105,7 +108,7 @@ func (k ObjectKind) Valid() bool { return slices.Contains(ObjectKinds, k) }
 // Arbitrated reports whether writes on this kind carry a per-subject
 // expectation, and so whether the framework keeps an anchor for it.
 //
-// NINE OF ELEVEN DO. The barrier's one domain-wide subject would serialise
+// TEN OF TWELVE DO. The barrier's one domain-wide subject would serialise
 // every linearizable read behind every other. A trimmed record REMOVES anchors
 // and identical ones must each land, so an expectation would refuse all but the
 // first, and its own anchor would be the row it exists not to leave. A reader's
