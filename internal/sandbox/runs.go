@@ -98,7 +98,8 @@ func StageOf(run PendingRun) RunStage {
 
 // SameRequester reports whether a and b work for one requester, each read as
 // the ceiling composes it ([runPrincipal]): a seat by its handle, a credential
-// by its login, a run's own work as its own seat's, and under one pin
+// by its login, an outsider by the email thread they wrote in, a run's own work as
+// its own seat's, and under one pin
 // ([types.SamePin]). A stranger is nobody's requester, so two strangers' runs
 // are never one requester's: a run carries its requester's data, and words
 // passed between two runs whose requesters differ, or cannot be told apart,
@@ -117,8 +118,8 @@ func PinApart(a, b PendingRun) bool {
 }
 
 // RequesterName is whom run works for as a line names them: the seat's
-// handle, the credential's login, or "" for a stranger.
-func RequesterName(run PendingRun) string { return requesterOf(run).id }
+// handle, the credential's login, or "" for a stranger and an outsider.
+func RequesterName(run PendingRun) string { return requesterOf(run).name() }
 
 // requesterOf is [runPrincipal] with a run's own work read as its seat's, so
 // runs of two seats are compared by whom each works for.
@@ -141,7 +142,7 @@ func WorkedOn(run PendingRun) (string, *executorkeep.WorkedFor) {
 		}
 	}
 	p := runPrincipal(run)
-	worked := &executorkeep.WorkedFor{Kind: workedForKind(p.kind), Name: p.id}
+	worked := &executorkeep.WorkedFor{Kind: workedForKind(p.kind), Name: p.name()}
 	if !worked.Within() {
 		return item, nil
 	}
@@ -157,6 +158,8 @@ func workedForKind(kind string) executorkeep.WorkedForKind {
 		return executorkeep.WorkedForSeat
 	case principalCredential:
 		return executorkeep.WorkedForCredential
+	case principalOutsider:
+		return executorkeep.WorkedForOutsider
 	case principalStranger:
 		return executorkeep.WorkedForStranger
 	}

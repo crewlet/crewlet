@@ -305,6 +305,7 @@ executorkeep.Unstarted.times
 executorkeep.WorkedFor.kind
 executorkeep.WorkedFor.name
 executorkeep.WorkedForKind credential
+executorkeep.WorkedForKind outsider
 executorkeep.WorkedForKind own
 executorkeep.WorkedForKind seat
 executorkeep.WorkedForKind stranger
