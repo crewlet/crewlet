@@ -13,15 +13,17 @@ type look struct {
 	way     SignKind // why nobody sees it whatever it says itself, or nothing
 	unseen  bool     // visibility, which an element further in can take back
 	ink     color    // of the letters
-	filled  bool     // whether ink is a fill, which may let the picture behind them through
+	filled  bool     // whether that is a fill, which counts for more than a color
 	cover   float64  // how much of the ink is there, by the opacity of all around it
 	ground  color    // what is behind the letters
-	unknown bool     // or whether that is a picture, so that nobody can tell
+	unknown bool     // or whether that is a gradient, which has many colors
+	cut     bool     // and whether the letters are cut out of it, and show without ink
 	size    float64  // of the letters, in pixels
 	x, y    float64  // how far it was moved from where it would stand
-	indent  float64
-	kept    bool // whether lines and blanks stay as they are written
-	turned  bool // whether the letters are written from right to left
+	indent  float64  // and how far the first line is of each block in it
+	kept    bool     // whether lines and blanks stay as they are written
+	left    bool     // whether its direction is from right to left,
+	turned  bool     // and whether each letter is made to follow that one
 }
 
 // The bounds of what a person sees.
@@ -42,14 +44,16 @@ const (
 // firstLook is how a text looks that no style says anything about.
 var firstLook = look{ink: black, cover: 1, ground: white, size: 16}
 
-// hides is why nobody sees a picture with this look, or nothing where it is seen.
-func (l *look) hides() SignKind {
+// hides is why nobody sees a picture with this look, or nothing where it is seen. along is
+// how far what stands before it on its line moves it.
+func (l *look) hides(along float64) SignKind {
+	x := l.x + along
 	switch {
 	case l.way != "":
 		return l.way
 	case l.unseen:
 		return SignNotShown
-	case l.x+l.indent < offPage || l.y < offPage || l.x > 2*screen:
+	case x < offPage || x > 2*screen || l.y < offPage:
 		return SignOffPage
 	case l.cover <= faint:
 		return SignTransparent
@@ -58,8 +62,8 @@ func (l *look) hides() SignKind {
 }
 
 // hidesText is what hides is for a text.
-func (l *look) hidesText() SignKind {
-	if way := l.hides(); way != "" {
+func (l *look) hidesText(along float64) SignKind {
+	if way := l.hides(along); way != "" {
 		return way
 	}
 	ink := l.ink
@@ -67,7 +71,7 @@ func (l *look) hidesText() SignKind {
 	switch {
 	case l.size <= tiny:
 		return SignTiny
-	case ink.a <= faint && !(l.filled && l.unknown):
+	case ink.a <= faint && !l.cut:
 		return SignTransparent
 	case !l.unknown && contrast(ink.over(l.ground), l.ground) < noContrast:
 		return SignSameColor
@@ -78,10 +82,15 @@ func (l *look) hidesText() SignKind {
 // box is how an element stands among the others.
 type box struct {
 	display string
-	above   bool // whether an empty line stands before it, and
-	below   bool // behind it
-	small   bool // whether it has next to no width or height, if nothing in it makes it larger
+	above   bool    // whether an empty line stands before it, and
+	below   bool    // behind it
+	small   bool    // whether it has next to no width or height, if nothing in it makes it larger
+	margin  float64 // how far it moves what stands on its line from there on
+	free    bool    // whether it stands beside the lines around it, and not among them
 }
+
+// inLine is whether the element is a part of a line, and no box that has lines in it.
+func (b *box) inLine() bool { return b.display == "inline" || b.display == "contents" }
 
 // set is the value of one property, and how the line that set it stands against others.
 type set struct {
@@ -112,9 +121,11 @@ func (s *sets) px(of property, em, whole float64) (float64, bool) {
 	return length(s[of].value, em, whole)
 }
 
-// styled is what the attributes of an element and the rules of its page set for it.
+// styled is what the attributes of an element and the rules of its page set for it. The
+// element is the last one of the path.
 func (w *walk) styled(e *start) *sets {
-	var s sets
+	around := w.path[:len(w.path)-1]
+	s := &w.path[len(around)].sets
 	for _, d := range e.old {
 		s.put(d, byAttribute)
 	}
@@ -123,7 +134,7 @@ func (w *walk) styled(e *start) *sets {
 			if w.r.steps--; w.r.steps < 0 {
 				return
 			}
-			if !r.last.fits(&e.element) || !w.around(r.around, w.path[:len(w.path)-1]) {
+			if !r.last.fits(&e.element) || !w.around(r.around, around) {
 				continue
 			}
 			for _, d := range r.sets {
@@ -144,12 +155,17 @@ func (w *walk) styled(e *start) *sets {
 	for _, d := range e.own {
 		s.put(d, byElement)
 	}
-	return &s
+	for of := firstOwn; of < cssProperties && len(around) > 0; of++ {
+		if s[of].value == "inherit" {
+			s[of].value = around[len(around)-1].sets[of].value
+		}
+	}
+	return s
 }
 
 // around is whether the elements around one, from the outermost to its parent, fit what a
 // selector asks of them.
-func (w *walk) around(parts []compound, path []*element) bool {
+func (w *walk) around(parts []compound, path []step) bool {
 	if len(parts) == 0 {
 		return true
 	}
@@ -157,7 +173,7 @@ func (w *walk) around(parts []compound, path []*element) bool {
 		if w.r.steps--; w.r.steps < 0 {
 			return false
 		}
-		fits := parts[0].fits(path[i])
+		fits := parts[0].fits(path[i].element)
 		if fits && w.around(parts[1:], path[:i]) {
 			return true
 		}
@@ -184,8 +200,6 @@ func oldStyle(tag, name, value string) []declaration {
 		return []declaration{{of: cssDisplay, value: "none"}}
 	case "bgcolor":
 		return paint(cssGround)
-	case "background":
-		return []declaration{{of: cssPicture, value: "url()"}}
 	case "text":
 		if tag == "body" {
 			return paint(cssColor)
@@ -203,9 +217,11 @@ func oldStyle(tag, name, value string) []declaration {
 			return []declaration{{of: cssColor, value: "#0000ee"}}
 		}
 	case "dir":
+		way := declare("direction", strings.ToLower(value))
 		if tag == "bdo" {
-			return append(declare("direction", strings.ToLower(value)), declaration{of: cssBidi, value: "bidi-override"})
+			way = append(way, declaration{of: cssBidi, value: "bidi-override"})
 		}
+		return way
 	case "width", "height":
 		if tag == "img" {
 			return declare(name, strings.TrimSpace(value))
@@ -234,6 +250,7 @@ func (w *walk) look(e *start, up *look) (look, box) {
 	if own := s[cssDisplay].value; isDisplay(own) {
 		b.display = own
 	}
+	s[cssDisplay].value = b.display // for what stands in it and says that it inherits
 	if _, open := e.get("open"); l.way == "" && (b.display == "none" || isUnseen(e.tag) || e.tag == "dialog" && !open) {
 		l.way = SignNotShown
 	}
@@ -251,6 +268,9 @@ func (w *walk) look(e *start, up *look) (look, box) {
 	if part, ok := fraction(s[cssOpacity].value); ok {
 		l.cover *= part
 	}
+	if e.tag == "table" { // HTML, section 15.3.8
+		l.indent = 0
+	}
 	w.paint(s, &l)
 	w.place(s, &l, &b)
 	if hasMargin(e.tag) && (len(w.lists) == 0 || e.tag != "ul" && e.tag != "ol") { // a list in a list has none
@@ -265,13 +285,17 @@ func (w *walk) look(e *start, up *look) (look, box) {
 	default:
 		l.kept = false
 	}
-	if s[cssBidi].value == "bidi-override" || s[cssBidi].value == "isolate-override" {
-		l.turned = s[cssDirection].value == "rtl"
+	if direction := s[cssDirection].value; direction != "" && direction != "inherit" {
+		l.left = direction == "rtl"
+	}
+	if strings.HasSuffix(s[cssBidi].value, "-override") {
+		l.turned = l.left
 	}
 	return l, b
 }
 
-// paint reads the colors of an element.
+// paint reads the colors of an element. A picture behind it is not loaded, as the ones in a
+// text are not.
 func (w *walk) paint(s *sets, l *look) {
 	if c, ok := colorOf(s[cssColor].value); ok && !l.filled {
 		l.ink = c
@@ -281,13 +305,18 @@ func (w *walk) paint(s *sets, l *look) {
 	if c, ok := colorOf(s[cssFillColor].value); ok {
 		l.ink, l.filled = c, true
 	}
-	if c, ok := colorOf(s[cssGround].value); ok && c.a > 0 {
-		l.ground = c.over(l.ground)
-		l.unknown = l.unknown && c.a < 1
+	ground, ok := colorOf(s[cssGround].value)
+	if s[cssGround].value == "currentcolor" {
+		ground, ok = l.ink, true
 	}
-	if picture := s[cssPicture].value; picture != "" && picture != "none" && picture != "initial" {
+	if ok && ground.a > 0 {
+		l.ground = ground.over(l.ground)
+		l.unknown = l.unknown && ground.a < 1
+	}
+	if strings.Contains(s[cssPicture].value, "gradient(") {
 		l.unknown = true
 	}
+	l.cut = l.unknown && (l.cut || s[cssGroundClip].value == "text")
 }
 
 // place reads where an element stands and how large it is.
@@ -298,7 +327,7 @@ func (w *walk) place(s *sets, l *look, b *box) {
 	}
 	position, float := s[cssPosition].value, s[cssFloat].value
 	free := position == "absolute" || position == "fixed"
-	if (free || float != "" && float != "none") && b.display == "inline" {
+	if b.free = free || float != "" && float != "none"; b.free && b.display == "inline" {
 		b.display = "block" // which it becomes when it leaves its line
 	}
 	if free || position == "relative" || position == "sticky" {
@@ -309,18 +338,23 @@ func (w *walk) place(s *sets, l *look, b *box) {
 		}
 		l.y += px(cssTop)
 	}
-	// A margin in percent is how a column is put beside the one before it.
-	if !strings.HasSuffix(s[cssMarginLeft].value, "%") {
-		l.x += px(cssMarginLeft)
-	}
-	if !strings.HasSuffix(s[cssMarginTop].value, "%") {
-		l.y += px(cssMarginTop)
+	// A margin in percent is how a column is put beside the one before it, and a cell of a
+	// table has none.
+	if !strings.HasSuffix(s[cssMarginLeft].value, "%") && !strings.HasPrefix(b.display, "table-") {
+		b.margin = px(cssMarginLeft)
 	}
 	if indent, ok := s.px(cssIndent, l.size, screen); ok {
 		l.indent = indent
 	}
-	x, y, gone := transformed(s[cssTransform].value, l.size)
-	l.x, l.y = l.x+x, l.y+y
+	gone := false
+	if !b.inLine() { // the others have no height of their own, and nothing turns them
+		if !strings.HasSuffix(s[cssMarginTop].value, "%") {
+			l.y += px(cssMarginTop)
+		}
+		var x, y float64
+		x, y, gone = transformed(s[cssTransform].value, l.size)
+		l.x, l.y = l.x+x, l.y+y
+	}
 
 	b.above = px(cssMarginTop) >= halfLine
 	b.below = px(cssMarginBottom) >= halfLine
@@ -331,7 +365,7 @@ func (w *walk) place(s *sets, l *look, b *box) {
 	}
 	// A line of text and a cell of a table are as large as what stands in them, and
 	// without overflow that is what a small box shows as well.
-	boxed := b.display != "inline" && b.display != "contents" && !strings.HasPrefix(b.display, "table")
+	boxed := !b.inLine() && !strings.HasPrefix(b.display, "table")
 	overflow := s[cssOverflow].value
 	gone = gone || b.small && boxed && overflow != "" && !strings.HasPrefix(overflow, "visible")
 	gone = gone || free && clipped(s[cssClip].value, l.size) || clipped(s[cssClipPath].value, l.size)

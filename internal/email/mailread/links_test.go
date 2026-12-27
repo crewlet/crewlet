@@ -51,6 +51,10 @@ func TestALinkSaysWhereItLeads(t *testing.T) {
 			"sam@example.com \u27e6link 1: mailto:sam@example.net\u27e7", elsewhere, "example.com opens example.net",
 		},
 		{
+			"words that name another IP address", `<a href="http://192.0.2.7/">http://198.51.2.7/</a>`,
+			"http://198.51.2.7/ \u27e6link 1: http://192.0.2.7/\u27e7", elsewhere, "198.51.2.7 opens 192.0.2.7",
+		},
+		{
 			"words that only look like a host", `<a href="https://example.net/">setup.sh, notes.md, done.Then this... 3.50 e.g</a>`,
 			"setup.sh, notes.md, done.Then this... 3.50 e.g \u27e6link 1: https://example.net/\u27e7", "", "",
 		},

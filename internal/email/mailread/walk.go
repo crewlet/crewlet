@@ -12,8 +12,15 @@ import (
 type walk struct {
 	*sheet
 	page  *page
-	path  []*element // the elements around, the outermost first, with the one that is read
-	lists []int      // for each list around, the number of its next item, 0 where it has none
+	path  []step  // the elements around, the outermost first, with the one that is read
+	lists []int   // for each list around, the number of its next item, 0 where it has none
+	along float64 // how far an indent and the margins on the line move what comes next on it
+}
+
+// step is an element of the path, with what is set for it.
+type step struct {
+	*element
+	sets sets
 }
 
 // showPage writes on s what a person sees of a page.
@@ -77,7 +84,7 @@ func (w *walk) children(n *html.Node, l *look) {
 
 // text writes a text that has a look.
 func (w *walk) text(text string, l *look) {
-	if way := l.hidesText(); way != "" {
+	if way := l.hidesText(w.along); way != "" {
 		w.conceal(way, text)
 		return
 	}
@@ -115,21 +122,29 @@ func (w *walk) conceal(way SignKind, text string) {
 // element writes what stands in n, which stands in an element with the look up.
 func (w *walk) element(n *html.Node, up *look) {
 	e := w.page.startOf(n)
-	w.path = append(w.path, &e.element)
+	w.path = append(w.path, step{element: &e.element})
 	l, b := w.look(e, up)
 	if l.way != "" { // nothing in it takes room, whatever it says of itself
 		b = box{display: "inline", small: b.small}
 	}
-	block := isBlock(b.display)
-	if block {
+	block, along := isBlock(b.display), w.along
+	switch {
+	case block:
 		w.newline()
 		w.gap = w.gap || b.above
+		l.x, w.along = l.x+b.margin, l.indent
+	case b.inLine():
+		w.along += b.margin
+	default: // a box in a line, which has lines of its own
+		along += b.margin
+		l.x, w.along = l.x+along, l.indent
 	}
 	seen, line := w.seen, len(w.lines)
 	switch e.tag {
 	case "br":
 		if l.way == "" {
 			w.lineEnd()
+			w.along = 0
 		}
 	case "hr":
 		w.gap = w.gap || l.way == ""
@@ -174,6 +189,12 @@ func (w *walk) element(n *html.Node, up *look) {
 		w.leads(e, "action", "", line)
 		w.newline()
 	}
+	switch {
+	case block && !b.free: // a new line begins
+		w.along = 0
+	case !b.inLine():
+		w.along = along
+	}
 	w.path = w.path[:len(w.path)-1]
 }
 
@@ -214,7 +235,7 @@ const maxAlt = 500
 // picture writes what stands in place of a picture for a person who does not load it.
 func (w *walk) picture(e *start, l *look, b *box) {
 	alt, _ := e.get("alt")
-	way := l.hides()
+	way := l.hides(w.along)
 	if way == "" && b.small {
 		way = SignNoRoom
 	}
@@ -308,6 +329,8 @@ func displayOf(tag string) string {
 		return "table-cell"
 	case "tbody", "tfoot", "thead":
 		return "table-row-group"
+	case "img", "input":
+		return "inline-block"
 	}
 	return "inline"
 }

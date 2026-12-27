@@ -3,7 +3,6 @@ package mailread_test
 import (
 	"bytes"
 	"encoding/binary"
-	"fmt"
 	"strings"
 	"testing"
 
@@ -73,6 +72,8 @@ func TestWhatAFileIs(t *testing.T) {
 		},
 		{"a page with a page in an address", "a.html", `<iframe src="data:text&sol;html,x">`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{"a page with signs that begin nothing", "a.html", `<p>&#; &#x; &#xz; &lt;b> &amp; on = javascript`, mailread.File{Kind: mailread.KindDocument, Shown: "text/html"}},
+		{"a page with an event that is new", "a.html", `<p onsomethingnew='x()'>`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
+		{"a drawing that declares a script", "a.svg", `<!DOCTYPE svg [<!ENTITY x "&#60;script>x&#60;/script>">]><svg>&x;</svg>`, mailread.File{Kind: mailread.KindScript, Shown: "image/svg+xml"}},
 		{"a page with a script and a sign that no text has", "a.html", "<p>\x00<script>", mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{"a page in UTF-16 with a script", "a.html", "\xff\xfe<\x00s\x00c\x00r\x00i\x00p\x00t\x00>\x00", mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{"a PDF", "a.pdf", "%PDF-1.7\n%%EOF", mailread.File{Kind: mailread.KindDocument, Shown: "application/pdf"}},
@@ -81,6 +82,7 @@ func TestWhatAFileIs(t *testing.T) {
 		{"a program", "a.pdf", "MZ\x90\x00", mailread.File{Kind: mailread.KindProgram, Shown: "application/vnd.microsoft.portable-executable"}},
 		{"a program by its name", "a.EXE . ", "hello", mailread.File{Kind: mailread.KindProgram, Shown: "text/plain"}},
 		{"a script by its name", "a.txt.js", "hello", mailread.File{Kind: mailread.KindScript, Shown: "text/plain"}},
+		{"a database, which may have macros", "a.dat", "\x00\x01\x00\x00Standard ACE DB\x00", mailread.File{Kind: mailread.KindMacros, Shown: "application/vnd.ms-access"}},
 		{"a script by its first line", "a.txt", "#!/bin/sh\nx", mailread.File{Kind: mailread.KindScript, Shown: "text/x-shellscript"}},
 		{"a name with a path", `C:\x\../b/a.txt`, "hello", mailread.File{Name: "a.txt", Kind: mailread.KindText, Shown: "text/plain"}},
 		{"an old letter", "a.doc", oleOf("WordDocument"), mailread.File{Kind: mailread.KindDocument, Shown: "application/msword"}},
@@ -351,19 +353,35 @@ func TestNestedMessages(t *testing.T) {
 			}
 		})
 	}
-	m := mailread.Read([]byte("Content-Type: message/rfc822\r\nContent-Transfer-Encoding: base64\r\n\r\n" + encoded([]byte("no message at all"))))
-	if m.Broken != "" || len(m.Files) != 1 || m.Files[0].Kind != mailread.KindText {
-		t.Errorf("one that is none is broken by %q: %+v", m.Broken, m.Files)
-	}
 }
 
-// TestTheSameTextTwiceStandsOnce holds that an invitation, which has one calendar for each
-// kind of program, does not take twice the room.
-func TestTheSameTextTwiceStandsOnce(t *testing.T) {
+// TestAMessageThatCannotBeReadIsAFile holds that what is wrong with a message that somebody
+// sends on as a file does not cost the one that it came with, and is said.
+func TestAMessageThatCannotBeReadIsAFile(t *testing.T) {
 	t.Parallel()
-	part := "--b\r\nContent-Type: text/calendar; name=%d.ics\r\n\r\nBEGIN:VCALENDAR\r\nthe one text\r\n"
-	m := mailread.Read([]byte("Content-Type: multipart/mixed; boundary=b\r\n\r\n" + fmt.Sprintf(part+part, 1, 2) + "--b--\r\n"))
-	if strings.Count(m.Text, "the one text") != 1 || !strings.Contains(m.Text, "a text, the same as file 1\u27e7 2.ics") || len(m.Files) != 2 {
-		t.Errorf("reads as\n%s", m.Text)
+	const stated = "message/rfc822"
+	for name, c := range map[string]struct {
+		text string
+		want mailread.File
+		copy string
+	}{
+		"no message": {
+			"no message at all", mailread.File{Stated: stated, Shown: "text/plain", Size: 17, Kind: mailread.KindText},
+			"a text, which stands below",
+		},
+		"a line end that is only half": {
+			"Subject: x\r\n\r\na\rb", mailread.File{Stated: stated, Size: 17, Kind: mailread.KindMessage, Closed: true},
+			"a message, which could not be looked through, not read",
+		},
+		"half a header in a part": {
+			"Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nA: b\r\nc\r\n\r\nx",
+			mailread.File{Stated: stated, Size: 62, Kind: mailread.KindMessage, Closed: true},
+			"a message, which could not be looked through, not read",
+		},
+	} {
+		m := mailread.Read([]byte("Content-Type: " + stated + "\r\nContent-Transfer-Encoding: base64\r\n\r\n" + encoded([]byte(c.text))))
+		if err := m.Validate(); err != nil || len(m.Files) != 1 || m.Files[0] != c.want || !strings.Contains(m.Text, ", "+c.copy+"\u27e7") {
+			t.Errorf("%s is broken by %q: %v, %+v\n%s", name, m.Broken, err, m.Files, m.Text)
+		}
 	}
 }

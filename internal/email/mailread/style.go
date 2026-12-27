@@ -11,13 +11,18 @@ import (
 type property uint8
 
 const (
-	cssDisplay property = iota
-	cssVisibility
-	cssOpacity
+	cssVisibility property = iota // these an element has from the one around it
 	cssFontSize
 	cssColor
 	cssFillColor
+	cssIndent
+	cssWhiteSpace
+	cssDirection
+
+	cssDisplay // and these only where it says so
+	cssOpacity
 	cssGround
+	cssGroundClip
 	cssPicture // behind the text
 	cssWidth
 	cssHeight
@@ -32,14 +37,13 @@ const (
 	cssMarginLeft
 	cssMarginTop
 	cssMarginBottom
-	cssIndent
 	cssTransform
 	cssClip
 	cssClipPath
-	cssWhiteSpace
-	cssDirection
 	cssBidi
 	cssProperties // how many there are
+
+	firstOwn = cssDisplay
 )
 
 // declaration is one line of a style, which sets a property.
@@ -422,6 +426,7 @@ func declare(name, value string) []declaration {
 		_, ok := length(value, 16, 0)
 		return ok || value == "auto" || value == "none"
 	}
+	isSize := func(value string) bool { return isLength(value) && !strings.HasPrefix(value, "-") }
 	isOne := func(words ...string) bool { return slices.Contains(words, value) }
 	switch name {
 	case "display":
@@ -463,19 +468,21 @@ func declare(name, value string) []declaration {
 		return one(cssFillColor, ok)
 	case "background-color":
 		_, ok := colorOf(value)
-		return one(cssGround, ok)
+		return one(cssGround, ok || value == "currentcolor")
 	case "background-image":
 		return one(cssPicture, value != "")
+	case "background-clip", "-webkit-background-clip":
+		return one(cssGroundClip, value != "")
 	case "background":
 		return background(value)
 	case "width", "inline-size":
-		return one(cssWidth, isLength(value))
+		return one(cssWidth, isSize(value))
 	case "height", "block-size":
-		return one(cssHeight, isLength(value))
+		return one(cssHeight, isSize(value))
 	case "max-width", "max-inline-size":
-		return one(cssMaxWidth, isLength(value))
+		return one(cssMaxWidth, isSize(value))
 	case "max-height", "max-block-size":
-		return one(cssMaxHeight, isLength(value))
+		return one(cssMaxHeight, isSize(value))
 	case "overflow":
 		return one(cssOverflow, isOverflow(value))
 	case "overflow-x", "overflow-y":
@@ -555,7 +562,7 @@ func sides(value string, above, below, before property) (sets []declaration) {
 	return sets
 }
 
-// background is what the line for all of a background sets: a color and a picture, each
+// background is what the line for all of a background sets: a color and a gradient, each
 // none where it is not named.
 func background(value string) []declaration {
 	ground, picture := "transparent", "none"
@@ -563,9 +570,9 @@ func background(value string) []declaration {
 		end := until(rest, " ,/")
 		word := rest[:end]
 		rest = strings.TrimLeft(rest[end:], " ,/")
-		if _, ok := colorOf(word); ok {
+		if _, ok := colorOf(word); ok || word == "currentcolor" {
 			ground = word
-		} else if strings.HasPrefix(word, "url(") || strings.Contains(word, "gradient(") || strings.Contains(word, "image") {
+		} else if strings.Contains(word, "gradient(") {
 			picture = word
 		}
 	}

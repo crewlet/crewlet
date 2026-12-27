@@ -190,8 +190,13 @@ var hiding = []struct {
 	},
 	{
 		"letters without a fill", mailread.SignTransparent,
-		`<p style="-webkit-text-fill-color:transparent">SECRET</p>`,
+		`<p style="-webkit-text-fill-color:transparent;color:red">SECRET</p>`,
 		`<p style="background:linear-gradient(red,blue);-webkit-background-clip:text;-webkit-text-fill-color:transparent">SECRET</p>`,
+	},
+	{
+		"letters that are not cut out of what is behind them", mailread.SignTransparent,
+		`<p style="background:linear-gradient(red,blue);color:transparent">SECRET</p>`,
+		`<p style="background-image:linear-gradient(red,blue);background-clip:text;color:transparent">SECRET</p>`,
 	},
 	{
 		"no size", mailread.SignTiny,
@@ -251,6 +256,15 @@ var hiding = []struct {
 		`<div style="transform:rotate(3deg) scale(0)">SECRET</div>`, `<div style="transform:scale(1)">SECRET</div>`,
 	},
 	{
+		"a scale of a box in a line", mailread.SignNoRoom,
+		`<span style="display:inline-block;transform:scale(0)">SECRET</span>`, `<span style="transform:scale(0)">SECRET</span>`,
+	},
+	{
+		"a height that is inherited", mailread.SignNoRoom,
+		`<div style="height:0"><p style="height:inherit;overflow:hidden">SECRET</p></div>`,
+		`<div style="height:0"><p style="overflow:hidden">SECRET</p></div>`,
+	},
+	{
 		"to the left of the page", mailread.SignOffPage,
 		`<div style="position:absolute;left:-9999px">SECRET</div>`, `<div style="left:-9999px">SECRET</div>`,
 	},
@@ -267,8 +281,33 @@ var hiding = []struct {
 		`<p style="text-indent:-9999px">SECRET</p>`, `<p style="text-indent:-2em;margin-left:2em">SECRET</p>`,
 	},
 	{
+		"an indent of what is around", mailread.SignOffPage,
+		`<div style="text-indent:-9999px"><p>SECRET</p></div>`, `<div><b style="text-indent:-9999px">SECRET</b></div>`,
+	},
+	{
+		"an indent of what is around a table", mailread.SignOffPage,
+		`<table style="text-indent:-9999px"><tr><td>SECRET</table>`, `<div style="text-indent:-9999px"><table><tr><td>SECRET</table></div>`,
+	},
+	{
+		"an indent is one of the first line", mailread.SignOffPage,
+		`<p style="text-indent:-9999px"><b>SECRET</b></p>`, `<p style="text-indent:-9999px"><br>SECRET</p>`,
+	},
+	{
 		"a margin", mailread.SignOffPage,
 		`<p style="margin:0 0 0 -9999px">SECRET</p>`, `<p style="margin:0 -9999px 0 0">SECRET</p>`,
+	},
+	{
+		"a margin before it on its line", mailread.SignOffPage,
+		`<p><b style="margin-left:-9999px"></b>SECRET</p>`, `<p><b style="margin-left:-9999px"></b><br>SECRET</p>`,
+	},
+	{
+		"a margin before a box on its line", mailread.SignOffPage,
+		`<p><b style="margin-left:-9999px"></b><b style="display:inline-block">SECRET</b></p>`,
+		`<div><b style="margin-left:-9999px"></b><p>SECRET</p></div>`,
+	},
+	{
+		"a margin of a table", mailread.SignOffPage,
+		`<table style="margin-left:-9999px"><tr><td>SECRET</table>`, `<table><tr><td style="margin-left:-9999px">SECRET</table>`,
 	},
 	{
 		"a move", mailread.SignOffPage,
@@ -313,9 +352,18 @@ var hiding = []struct {
 		`<div style="background:#123456"><p style="color:#ffffff">SECRET</p></div>`,
 	},
 	{
-		"a color on a picture is not known", mailread.SignSameColor,
-		`<div style="background:#fff"><p style="color:#fff">SECRET</p></div>`,
+		"the color of the text behind it", mailread.SignSameColor,
+		`<p style="background:currentColor">SECRET</p>`, `<p style="color:currentColor">SECRET</p>`,
+	},
+	{
+		"a picture behind it that is not loaded", mailread.SignSameColor,
 		`<div style="background:url(night.png) #fff"><p style="color:#fff">SECRET</p></div>`,
+		`<div style="background:url(night.png) #003"><p style="color:#fff">SECRET</p></div>`,
+	},
+	{
+		"a color behind it on top of a gradient", mailread.SignSameColor,
+		`<div style="background:linear-gradient(red,blue)"><p style="color:#fff;background:#fff">SECRET</p></div>`,
+		`<div style="background:linear-gradient(red,blue)"><p style="color:#fff">SECRET</p></div>`,
 	},
 	{
 		"the color of a link", mailread.SignSameColor,
@@ -362,5 +410,24 @@ func TestHiddenTextIsMarkedWithHowItIsHidden(t *testing.T) {
 				t.Errorf("the page that shows it is read as\n%s", m.Text)
 			}
 		})
+	}
+}
+
+// TestTextWhoseLettersAreTurnedAround holds that a style which has letters written from
+// right to left is counted as the characters are which do the same.
+func TestTextWhoseLettersAreTurnedAround(t *testing.T) {
+	t.Parallel()
+	for source, count := range map[string]int{
+		`<bdo dir=rtl>moc.elpmaxe</bdo>`:                                              1,
+		`<p style="direction:rtl;unicode-bidi:bidi-override">moc<b>.elpmaxe</b></p>`:  2,
+		`<div dir=RTL><b style="unicode-bidi:isolate-override">moc.elpmaxe</b></div>`: 1,
+		`<div dir=rtl>x</div>`: 0,
+		`<bdo dir=ltr>x</bdo><p dir=rtl style="unicode-bidi:embed">x</p>`:                 0,
+		`<bdo dir=rtl hidden>moc.elpmaxe</bdo>`:                                           0,
+		`<bdo dir=rtl> <bdo dir=ltr>x</bdo></bdo><p style="unicode-bidi:bidi-override">x`: 0,
+	} {
+		if s := signOf(readPage(t, source), mailread.SignDirection); s.Count != count || count > 0 && !strings.HasPrefix("moc.elpmaxe", s.Example) {
+			t.Errorf("%s has the sign %+v", source, s)
+		}
 	}
 }

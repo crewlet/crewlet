@@ -262,8 +262,8 @@ func (p *page) start(z *html.Tokenizer, closed, full bool) (apart string) {
 // isRead is whether an attribute can matter to what a person sees.
 func isRead(name string) bool {
 	switch name {
-	case "action", "alt", "background", "bgcolor", "cite", "class", "color", "dir", "height", "hidden", "href", "id",
-		"open", "placeholder", "size", "start", "style", "text", "type", "value", "width":
+	case "action", "alt", "bgcolor", "class", "color", "dir", "height", "hidden", "href", "id", "open", "placeholder",
+		"size", "start", "style", "text", "type", "value", "width":
 		return true
 	}
 	return false

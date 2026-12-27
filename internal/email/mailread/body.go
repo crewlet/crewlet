@@ -2,7 +2,6 @@ package mailread
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,7 +24,7 @@ func (p *part) isPlain() bool { return !p.attached && p.kind == "text/plain" }
 
 // has is whether p, or a part of it, is as is says.
 func (p *part) has(is func(*part) bool) bool {
-	return is(p) || slices.ContainsFunc(p.parts, func(c *part) bool { return !p.nested() && c.has(is) })
+	return is(p) || slices.ContainsFunc(p.parts, func(c *part) bool { return c.has(is) })
 }
 
 // sort sorts a part and what stands in it. show is whether a person sees it.
@@ -42,15 +41,6 @@ func (l *letter) sort(p *part, show bool) {
 		}
 		for i, child := range p.parts {
 			l.sort(child, show && i == best)
-		}
-	case p.kind == "multipart/related":
-		root := max(0, slices.IndexFunc(p.parts, func(c *part) bool { return p.start != "" && c.id == p.start }))
-		for i, child := range p.parts {
-			if i == root || child.multipart() {
-				l.sort(child, show)
-			} else {
-				l.files = append(l.files, child) // what the page shows from within the message
-			}
 		}
 	case p.multipart():
 		for _, child := range p.parts {
@@ -290,28 +280,24 @@ func (r *reader) file(p *part, in int, shown bool) {
 		}
 	}
 	number := len(r.files) + 1
-	if p.nested() {
+	if p.inner != nil {
 		f.Kind, f.Size = KindMessage, p.size
 		r.files = append(r.files, f)
 		r.about = append(r.about, "a message, which stands below")
-		r.letter(p.parts[0], number)
+		r.letter(p.inner, number)
 		return
 	}
 	data := r.data(p)
 	v := r.judge(names, p.kind, data, 0)
+	if p.closed {
+		v = verdict{kind: KindMessage, closed: true}
+	}
 	f.Kind, f.Shown, f.Holds, f.Closed, f.Size = v.kind, v.shown, v.holds, v.closed, len(data)
 	r.files = append(r.files, f)
 	if f.Kind != KindText || shown {
 		r.about = append(r.about, f.about(shown))
 		return
 	}
-	// An invitation has the same calendar twice, for two kinds of program.
-	sum := sha256.Sum256(data)
-	if first := r.texts[sum]; first > 0 {
-		r.about = append(r.about, "a text, the same as file "+strconv.Itoa(first))
-		return
-	}
-	r.texts[sum] = number
 	r.about = append(r.about, "a text, which stands below")
 	s := &sheet{r: r}
 	s.showText(r.decode(p.set, s.head(bytes.TrimRight(data, " \t\r\n\x00"), r.page)))

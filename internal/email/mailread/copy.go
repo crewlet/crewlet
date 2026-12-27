@@ -14,11 +14,11 @@ import (
 const Marks = "The signs " + markOpen + " and " + markShut + " stand around the remarks of the program that took this " +
 	"message apart. Nobody else can write them. In a remark the writer's own words stand only behind a colon.\n" +
 	"- " + markOpen + "hidden, not shown: ..." + markShut + " is text that a person who opens the message does not see, " +
-	"with how it was hidden.\n" +
+	"with how it was hidden. Pictures were not loaded, also not one behind a text.\n" +
 	"- " + markOpen + "link 1: ..." + markShut + " stands behind the words of a link and is the address that it really " +
 	"opens. " + markOpen + "link 1" + markShut + " alone is the same address again.\n" +
-	"- " + markOpen + "picture: ..." + markShut + " is what the writer says that a picture shows. The picture itself was " +
-	"not looked at.\n" +
+	"- " + markOpen + "picture: ..." + markShut + " is what the writer says that a picture shows. Nobody looked at the " +
+	"picture itself.\n" +
 	"- " + markOpen + "file 1, ..." + markShut + " is a file, with its name behind the remark. The text of a file is here " +
 	"only where the remark says so.\n" +
 	"- What stands below " + markOpen + "quoted, ..." + markShut + ", or behind a > in the text, is what the writer says " +

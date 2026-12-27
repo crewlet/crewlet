@@ -63,6 +63,11 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 			text:    "one",
 		},
 		{
+			name:    "an end that comes twice",
+			message: lines(mixed, "", "--b", "", "one", "--b--", "", "--b--"),
+			text:    "one",
+		},
+		{
 			name: "a boundary with signs that ask for quotes",
 			message: lines("Content-Type: multipart/mixed; boundary==_(a b)/?=:,c", "", "--=_(a b)/?=:,c", "", "one",
 				"--=_(a b)/?=:,c--"),
@@ -92,6 +97,11 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 		{
 			name:    "the same type twice",
 			message: lines("Content-Type: text/plain; charset=utf-8", "Content-type: TEXT/PLAIN; Charset=\"utf-8\"", "", "one"),
+			text:    "one",
+		},
+		{
+			name:    "the same set twice",
+			message: lines("Content-Type: text/plain; charset=UTF-8 (x); charset=utf-8", "", "one"),
 			text:    "one",
 		},
 		{
@@ -184,11 +194,7 @@ func TestMailThatTwoProgramsReadApartIsBroken(t *testing.T) {
 			lines("Content-Transfer-Encoding: base64", "Content-Transfer-Encoding: 7bit", "", "x"),
 			mailread.BrokenAmbiguous,
 		},
-		{
-			"a disposition given twice",
-			lines("Content-Disposition: inline", "Content-Disposition: attachment", "", "x"),
-			mailread.BrokenAmbiguous,
-		},
+		{"two sets in one line", lines("Content-Type: text/plain; charset=utf-8; charset=ibm037", "", "x"), mailread.BrokenAmbiguous},
 		{"no boundary", lines("Content-Type: multipart/mixed", "", "--b", "", "x", "--b--"), mailread.BrokenAmbiguous},
 		{"an empty boundary", lines("Content-Type: multipart/mixed; boundary=\"\"", "", "--", "", "x", "----"), mailread.BrokenAmbiguous},
 		{
@@ -211,6 +217,7 @@ func TestMailThatTwoProgramsReadApartIsBroken(t *testing.T) {
 			mailread.BrokenAmbiguous,
 		},
 		{"a line that begins with a boundary and goes on", lines(mixed, "", "--b", "", "x", "--bc", "", "y", "--b--"), mailread.BrokenAmbiguous},
+		{"a part behind the end", lines(mixed, "", "--b", "", "x", "--b--", "--b", "", "y", "--b--"), mailread.BrokenAmbiguous},
 		{
 			"one boundary for two that stand in one another",
 			lines(mixed, "", "--b", mixed, "", "--b", "", "x", "--b--", "--b--"),
@@ -317,10 +324,7 @@ func TestWhatAPersonSeesOfSeveralParts(t *testing.T) {
 		{"the last page of several", of("alternative", page, strings.Replace(page, "page", "last", 1)), "last", nil},
 		{"the plain text where there is no page", of("alternative", plain, picture), "plain", []mailread.Kind{mailread.KindPicture}},
 		{"the page with its pictures", of("alternative", plain, of("related", page, picture)), "page", []mailread.Kind{mailread.KindPicture}},
-		{
-			"the page that is named as the first", of("related; start=\"<x>\"", picture, "Content-ID: <x>\r\n"+page), "page",
-			[]mailread.Kind{mailread.KindPicture},
-		},
+		{"the page behind its pictures", of("related", picture, page), "page", []mailread.Kind{mailread.KindPicture}},
 		{"all of several texts", of("mixed", plain, picture, page), "plain\n\npage", []mailread.Kind{mailread.KindPicture}},
 		{
 			"a named text is a file", of("mixed", plain, named), "plain\n\n\u27e6text of file 1\u27e7\nnotes",
@@ -334,6 +338,10 @@ func TestWhatAPersonSeesOfSeveralParts(t *testing.T) {
 		{
 			"a disposition that nobody knows is a file", of("mixed", plain, "Content-Disposition: x\r\n"+page), "plain",
 			[]mailread.Kind{mailread.KindDocument},
+		},
+		{
+			"a disposition that is given twice", of("mixed", plain, "Content-Disposition: inline\r\nContent-Disposition: attachment; filename=a.js\r\n"+page),
+			"plain", []mailread.Kind{mailread.KindScript},
 		},
 		{
 			"the plain text beside a page without words", of("alternative", plain, "Content-Type: text/html\r\n\r\n<img src=x>"),

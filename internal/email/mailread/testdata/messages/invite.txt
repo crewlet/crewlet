@@ -1,6 +1,6 @@
 ⟦subject⟧ Invitation: Delivery plan @ Thu Dec 10, 2026 10am - 10:30am (CET)
 ⟦file 1, 339 bytes, a text, which stands below⟧ without a name (text/calendar)
-⟦file 2, 339 bytes, a text, the same as file 1⟧ invite.ics (application/ics)
+⟦file 2, 339 bytes, a text, which stands below⟧ invite.ics (application/ics)
 
 ⟦text⟧
 When
@@ -11,6 +11,21 @@ planning@agents.example.com
 Yes ⟦link 1: https://calendar.example.com/event?action=RESPOND&eid=NGpx&rst=1⟧ No ⟦link 2: https://calendar.example.com/event?action=RESPOND&eid=NGpx&rst=2⟧
 
 ⟦text of file 1⟧
+BEGIN:VCALENDAR
+PRODID:-//Example Inc//Example Calendar 70.9054//EN
+VERSION:2.0
+METHOD:REQUEST
+BEGIN:VEVENT
+DTSTART:20261210T090000Z
+DTEND:20261210T093000Z
+ORGANIZER;CN=Dana Reyes:mailto:dana@example.com
+UID:4jq0example@example.com
+SUMMARY:Delivery plan
+LOCATION:https://meet.example.com/abc-defg-hij
+END:VEVENT
+END:VCALENDAR
+
+⟦text of file 2⟧
 BEGIN:VCALENDAR
 PRODID:-//Example Inc//Example Calendar 70.9054//EN
 VERSION:2.0

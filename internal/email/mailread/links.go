@@ -82,9 +82,10 @@ func hostOf(name string) string {
 	return ascii
 }
 
-// site is the part of a host that one owner has: example.com of www.example.com.
+// site is the part of a host that one owner has: example.com of www.example.com, and all of
+// an IP address.
 func site(host string) string {
-	if own, err := publicsuffix.EffectiveTLDPlusOne(host); err == nil {
+	if own, err := publicsuffix.EffectiveTLDPlusOne(host); err == nil && strings.Trim(host, "0123456789.") != "" {
 		return own
 	}
 	return host

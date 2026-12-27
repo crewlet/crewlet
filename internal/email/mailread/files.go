@@ -4,7 +4,8 @@ import (
 	"bytes"
 	"slices"
 	"strings"
-	"unicode/utf8"
+
+	"golang.org/x/net/html"
 
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
@@ -52,7 +53,7 @@ func (r *reader) judge(names []string, stated string, data []byte, depth int) ve
 		v.worse(inner.kind, inner.holds)
 	}
 	for _, name := range names {
-		if v.kind == KindUnknown && isImage(ending(name)) {
+		if v.kind == KindUnknown && isDisk(ending(name)) {
 			v.kind, v.closed = KindArchive, true
 		}
 		if k := byEnding(ending(name)); rank(k) > rank(v.kind) {
@@ -81,21 +82,28 @@ func ending(name string) string {
 }
 
 // byEnding is what a file is that a computer runs when it is opened, by the ending of its
-// name, and no kind for any other. They are the endings that Gmail and Outlook take no
-// file with, without those of databases and certificates, and their like on a Mac and on
-// Linux.
+// name, and no kind for any other. They are the endings that Gmail and Outlook refuse
+// (support.google.com/mail/answer/6590 and Microsoft's "Blocked attachments in Outlook", 27
+// December 2026), and their like on a Mac and on Linux. Left out are certificates, stores of
+// mail and pages, which start nothing by themselves, and archives and disks, which are known
+// by what is in them.
 func byEnding(end string) Kind {
 	switch end {
-	case "apk", "app", "appimage", "application", "appref-ms", "appx", "appxbundle", "chm", "class", "com", "cpl", "deb",
-		"desktop", "diagcab", "diagcfg", "diagpack", "dll", "dylib", "ex_", "exe", "gadget", "hlp", "jar", "jnlp",
-		"library-ms", "lnk", "msc", "msi", "msix", "msixbundle", "msp", "mst", "msu", "ocx", "pif", "pkg", "reg", "rpm",
-		"run", "scf", "scr", "search-ms", "settingcontent-ms", "so", "sys", "theme", "themepack", "url", "vxd", "webloc",
-		"website", "xbap", "xll":
+	case "apk", "app", "appcontent-ms", "appimage", "application", "appref-ms", "appx", "appxbundle", "bgi", "chm", "class",
+		"cnt", "com", "cpl", "deb", "desktop", "diagcab", "diagcfg", "diagpkg", "dll", "dylib", "ex", "ex_", "exe", "fxp",
+		"gadget", "grp", "hlp", "hpj", "its", "jar", "jnlp", "lib", "library-ms", "lnk", "mcf", "msc", "msi", "msix",
+		"msixbundle", "msp", "mst", "msu", "ocx", "osd", "pcd", "pif", "pkg", "prg", "printerexport", "reg", "rpm", "run",
+		"scf", "scr", "search-ms", "settingcontent-ms", "shs", "so", "sys", "theme", "themepack", "udl", "url", "vsw", "vxd",
+		"webloc", "webpnp", "website", "xbap", "xll", "xnk":
 		return KindProgram
-	case "applescript", "bas", "bash", "bat", "cmd", "command", "csh", "hta", "htc", "inf", "ins", "isp", "js", "jse",
-		"ksh", "mjs", "msh", "nsh", "pl", "ps1", "ps1xml", "psc1", "psd1", "psm1", "py", "pyc", "pyo", "pyw", "pyz",
-		"pyzw", "scpt", "sct", "sh", "shb", "vb", "vbe", "vbs", "ws", "wsc", "wsf", "wsh", "zsh":
+	case "applescript", "bas", "bash", "bat", "cdxml", "cmd", "command", "csh", "hta", "htc", "inf", "ins", "isp", "js", "jse",
+		"ksh", "mjs", "msh", "msh1", "msh1xml", "msh2", "msh2xml", "mshxml", "nsh", "ops", "pl", "plg", "prf", "ps1", "ps1xml",
+		"ps2", "ps2xml", "psc1", "psc2", "psd1", "psdm1", "psm1", "pssc", "py", "pyc", "pyo", "pyw", "pyz", "pyzw", "scpt",
+		"sct", "sh", "shb", "vb", "vbe", "vbp", "vbs", "ws", "wsb", "wsc", "wsf", "wsh", "zsh":
 		return KindScript
+	case "accda", "accde", "accdr", "ade", "adp", "mad", "maf", "mag", "mam", "maq", "mar", "mas", "mat", "mau", "mav", "maw",
+		"mda", "mdb", "mde", "mdt", "mdw", "mdz", "vsmacros":
+		return KindMacros // a database of Access, or a piece of one
 	}
 	return ""
 }
@@ -116,9 +124,9 @@ func byType(stated string) Kind {
 	return ""
 }
 
-// isImage is whether a name with this ending is one of a whole disk, whose first bytes
-// need not show it.
-func isImage(end string) bool {
+// isDisk is whether a name with this ending is one of a whole disk, whose first bytes need
+// not show it.
+func isDisk(end string) bool {
 	switch end {
 	case "dmg", "img", "iso", "vhd", "vhdx":
 		return true
@@ -181,6 +189,8 @@ var signatures = []signature{
 	{0, "vhdxfile", KindArchive, "application/x-vhdx", true},
 	{0, "\x78\x9f\x3e\x22", KindArchive, "application/ms-tnef", true},                    // winmail.dat, Outlook's own
 	{0, "\xe4\x52\x5c\x7b\x8c\xd8\xa7\x4d", KindDocument, "application/msonenote", true}, // which holds files
+	{4, "Standard Jet DB", KindMacros, "application/vnd.ms-access", false},               // nobody can tell from outside
+	{4, "Standard ACE DB", KindMacros, "application/vnd.ms-access", false},               // which of them has none
 	{0, "SQLite format 3\x00", KindUnknown, "application/vnd.sqlite3", false},
 	{0, "ID3", KindUnknown, "audio/mpeg", false},
 	{0, "\xff\xfb", KindUnknown, "audio/mpeg", false},
@@ -303,20 +313,15 @@ func ofText(names []string, stated string, data []byte) verdict {
 	if !bytes.HasPrefix(data, []byte(markUTF8)) && len(data) > 0 && data[0] >= 0xfe {
 		data = []byte(decode("", data)) // UTF-16
 	}
-	data = bytes.ToLower(data)
-	head := bytes.TrimLeft(bytes.TrimPrefix(data[:min(len(data), 1024)], []byte(markUTF8)), " \t\r\n\ufeff")
+	head := bytes.ToLower(data[:min(len(data), 1024)])
+	head = bytes.TrimLeft(bytes.TrimPrefix(head, []byte(markUTF8)), " \t\r\n")
 	begins := func(with ...string) bool {
-		for _, w := range with {
-			if bytes.HasPrefix(head, []byte(w)) {
-				return true
-			}
-		}
-		return false
+		return slices.ContainsFunc(with, func(w string) bool { return bytes.HasPrefix(head, []byte(w)) })
 	}
 	switch {
-	case bytes.Contains(data, []byte("qwn0axzltwltzq")):
-		// The beginning of the macros in a Word file that is saved as a page, in
-		// base64: ActiveMime.
+	case bytes.Contains(data, []byte("QWN0aXZlTWltZQ")):
+		// ActiveMime in base64, with which the macros begin in a Word file that is saved
+		// as a page.
 		return verdict{kind: KindMacros, shown: "text/plain"}
 	case begins("#!"):
 		return verdict{kind: KindScript, shown: "text/x-shellscript"}
@@ -342,131 +347,71 @@ func ofText(names []string, stated string, data []byte) verdict {
 	return verdict{kind: KindText, shown: "text/plain"}
 }
 
-// hasScript is whether a page, in lower case, has a script in it: an element, an address
-// that is one or that is a page, or an attribute that holds one. It writes into page.
+// hasScript is whether a page has a script in it: an element, an attribute that runs one, or
+// an address that is one or that is a page. It looks for their signs, wherever they stand: a
+// page can stand in an attribute of another one, and an element in what a drawing declares.
 func hasScript(page []byte) bool {
 	page = spelled(page)
-	for _, sign := range []string{"<script", ":script", "data:text/html", "data:application/xhtml"} {
-		if bytes.Contains(page, []byte(sign)) {
-			return true
-		}
+	if hasEvent(page) {
+		return true
 	}
-	for at := 0; ; at++ {
-		n := bytes.IndexByte(page[at:], ':')
-		if n < 0 {
+	// Line ends and tabs in an address are passed over.
+	page = slices.DeleteFunc(page, func(c byte) bool { return c == '\t' || c == '\r' || c == '\n' })
+	return slices.ContainsFunc([]string{
+		"<script", ":script", "javascript:", "vbscript:", "data:text/html", "data:application/xhtml",
+	}, func(sign string) bool { return bytes.Contains(page, []byte(sign)) })
+}
+
+// spelled is a page in lower case, with the signs in it read that it writes by a number or by
+// a name.
+func spelled(page []byte) []byte {
+	out := make([]byte, 0, len(page))
+	for more := true; more; {
+		var text []byte
+		text, page, more = bytes.Cut(page, []byte("&"))
+		if out = append(out, text...); !more {
 			break
 		}
-		at += n
-		if endsAs(page[:at], "javascript") || endsAs(page[:at], "vbscript") {
-			return true
+		end := 0
+		for end < len(page) && (page[end] == '#' || '0' <= page[end] && page[end] <= '9' || 'a' <= page[end]|0x20 && page[end]|0x20 <= 'z') {
+			end++
+		}
+		if end < len(page) && page[end] == ';' {
+			end++
+		}
+		out, page = append(out, html.UnescapeString("&"+string(page[:end]))...), page[end:]
+	}
+	for i, c := range out {
+		if 'A' <= c && c <= 'Z' {
+			out[i] = c | 0x20
 		}
 	}
+	return out
+}
+
+// hasEvent is whether a page in lower case has an attribute that runs a script. The names of
+// those begin with "on". Browsers get new ones every year, so they are told by the few words
+// that begin so and are none.
+func hasEvent(page []byte) bool {
+	const blanks = " \t\r\n\f"
 	for at := 0; ; {
 		n := bytes.Index(page[at:], []byte("on"))
 		if n < 0 {
 			return false
 		}
 		from := at + n
-		at = from + 2
-		for at < len(page) && 'a' <= page[at] && page[at] <= 'z' {
+		for at = from + 2; at < len(page) && 'a' <= page[at] && page[at] <= 'z'; {
 			at++
 		}
-		if from > 0 && strings.ContainsRune(" \t\r\n\f/\"'", rune(page[from-1])) &&
-			bytes.HasPrefix(bytes.TrimLeft(page[at:min(len(page), at+32)], " \t\r\n\f"), []byte("=")) &&
-			strings.Contains(events, " "+string(page[from+2:min(at, from+32)])+" ") {
+		if from == 0 || !strings.ContainsRune(blanks+"/\"'", rune(page[from-1])) ||
+			!bytes.HasPrefix(bytes.TrimLeft(page[at:min(len(page), at+32)], blanks), []byte("=")) {
+			continue
+		}
+		if at-from > len("online") || !strings.Contains(" on once one ones online only onto ", " "+string(page[from:at])+" ") {
 			return true
 		}
 	}
 }
-
-// endsAs is whether text ends as word, with nothing but line ends and tabs between the
-// letters. Those are passed over in an address.
-func endsAs(text []byte, word string) bool {
-	for i := len(text) - 1; i >= 0; i-- {
-		switch c := text[i]; {
-		case c == '\t' || c == '\r' || c == '\n':
-		case c != word[len(word)-1]:
-			return false
-		case len(word) == 1:
-			return true
-		default:
-			word = word[:len(word)-1]
-		}
-	}
-	return false
-}
-
-// spelled is page with the signs in it that it writes by a number or by a name: of the
-// names those that a script can begin with. It stands in the place of page, since each
-// takes more bytes written so than as it is.
-func spelled(page []byte) []byte {
-	out := page[:0]
-	for len(page) > 0 {
-		n := bytes.IndexByte(page, '&')
-		if n < 0 {
-			n = len(page)
-		}
-		out = append(out, page[:n]...)
-		if page = page[n:]; len(page) == 0 {
-			break
-		}
-		sign, size := reference(page)
-		out = append(out, sign...)
-		page = page[size:]
-	}
-	return out
-}
-
-// reference reads the sign that page, in lower case, begins with behind an &, and says how
-// many bytes it takes. An & that begins none stands for itself.
-func reference(page []byte) (sign string, size int) {
-	for _, name := range []string{"<&lt", ":&colon", "/&sol", "\t&tab", "\n&newline"} {
-		if rest, ok := bytes.CutPrefix(page, []byte(name[1:])); ok {
-			return name[:1], len(name) - 1 + semicolon(rest)
-		}
-	}
-	digits, ok := bytes.CutPrefix(page, []byte("&#"))
-	if !ok {
-		return "&", 1
-	}
-	base := 10
-	if hex, ok := bytes.CutPrefix(digits, []byte("x")); ok {
-		digits, base = hex, 16
-	}
-	number, count := 0, 0
-	for ; count < len(digits); count++ {
-		v := hexDigit(digits[count])
-		if v < 0 || v >= base {
-			break
-		}
-		number = min(number*base+v, utf8.MaxRune+1)
-	}
-	if count == 0 {
-		return "&", 1
-	}
-	return strings.ToLower(string(rune(number))), len(page) - len(digits) + count + semicolon(digits[count:])
-}
-
-// semicolon is 1 where text begins with one.
-func semicolon(text []byte) int {
-	if bytes.HasPrefix(text, []byte(";")) {
-		return 1
-	}
-	return 0
-}
-
-// events are what a page can run a script for, by the HTML and SVG standards: the names
-// of the attributes that hold one, without the "on" that each begins with.
-const events = " abort afterprint animationend animationiteration animationstart auxclick beforecopy beforecut " +
-	"beforeinput beforeprint beforetoggle beforeunload begin blur cancel canplay canplaythrough change click close " +
-	"contextmenu copy cuechange cut dblclick drag dragend dragenter dragleave dragover dragstart drop durationchange " +
-	"emptied end ended error focus focusin focusout formdata gotpointercapture hashchange input invalid keydown " +
-	"keypress keyup languagechange load loadeddata loadedmetadata loadstart lostpointercapture message mousedown " +
-	"mouseenter mouseleave mousemove mouseout mouseover mouseup mousewheel offline online pagehide pageshow paste " +
-	"pause play playing pointercancel pointerdown pointerenter pointerleave pointermove pointerout pointerover " +
-	"pointerup popstate progress ratechange repeat reset resize scroll scrollend search seeked seeking select " +
-	"selectionchange selectstart slotchange stalled storage submit suspend timeupdate toggle touchcancel touchend " +
-	"touchmove touchstart transitionend transitionrun transitionstart unload volumechange waiting wheel "
 
 // decode is text of a character set in UTF-8, without a byte order mark. The mark says
 // more than the name, and text in a set with a wrong name is most likely UTF-8.

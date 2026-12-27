@@ -16,22 +16,22 @@ type part struct {
 	flowed   bool   // whether its lines are to be joined again (RFC 3676)
 	delsp    bool   // and the space at their ends is to go
 	bound    string // of a multipart: what stands on the lines between its parts
-	start    string // of a multipart/related: the ID of the part that is the page
 	attached bool   // whether it says that it is a file, and not to be shown
 	names    []string
-	id       string
 	encoding string
 
-	raw   []byte // as it was sent, where it holds no other parts
-	read  bool   // whether it was decoded and counted already
-	size  int    // of a nested message, in bytes
-	parts []*part
+	raw    []byte  // as it was sent, where it holds no other parts
+	read   bool    // whether it was decoded and counted already
+	parts  []*part // of a multipart
+	inner  *part   // the message in it, where it is one
+	size   int     // how many bytes that one has
+	closed bool    // or whether it is one that can't be read
 }
 
 func (p *part) multipart() bool { return strings.HasPrefix(p.kind, "multipart/") }
 
-// nested is whether the part is a message.
-func (p *part) nested() bool { return p.kind == "message/rfc822" || p.kind == "message/global" }
+// isMessage is whether the part says that it is a message.
+func (p *part) isMessage() bool { return p.kind == "message/rfc822" || p.kind == "message/global" }
 
 // stream is a run of lines with parts in it: a message, or one that was sent encoded in
 // another. It is read once from its beginning to its end, whatever stands in it.
@@ -85,13 +85,12 @@ func (s *stream) part(levels int, kind string) (p *part, level int, last bool) {
 	switch from := s.at; {
 	case p.multipart():
 		level, last = s.multipart(p, levels)
-	case p.nested() && !p.encoded():
-		var child *part
-		child, level, last = s.part(levels+1, "text/plain")
-		p.parts, p.size = []*part{child}, s.end-from
+	case p.isMessage() && !p.encoded():
+		p.inner, level, last = s.part(levels+1, "text/plain")
+		p.size = s.end - from
 	default:
 		p.raw, level, last = s.next()
-		if p.nested() || slices.ContainsFunc(p.names, func(n string) bool { return ending(n) == "eml" }) {
+		if p.isMessage() || isNamed(p.names, "eml") {
 			s.r.unpackMessage(p, levels)
 		}
 	}
@@ -111,24 +110,26 @@ func (s *stream) multipart(p *part, levels int) (level int, last bool) {
 		inner = "message/rfc822"
 	}
 	s.bounds = append(s.bounds, p.bound)
-	// What stands before the first part is for programs that know no parts, and what
-	// stands behind the last one is for nobody.
-	before, level, last := s.next()
+	before, level, last := s.next() // which is for programs that know no parts
 	for level == here && !last && s.r.broken == "" {
 		var child *part
 		child, level, last = s.part(levels+1, inner)
 		p.parts = append(p.parts, child)
 	}
-	s.bounds = s.bounds[:here]
 	if len(p.parts) == 0 {
 		p.kind, p.raw = "text/plain", before
 	}
 	if level != here || len(p.parts) == 0 {
 		s.r.sign(SignBrokenPart, 1, "a multipart whose boundaries are missing")
 	}
-	if level == here {
-		_, level, last = s.next()
+	// What stands behind its end is for nobody, unless it is one more part. Some programs
+	// read that one, and others have stopped.
+	for level == here && s.r.broken == "" {
+		if _, level, last = s.next(); level == here && !last {
+			s.r.fail(BrokenAmbiguous)
+		}
 	}
+	s.bounds = s.bounds[:here]
 	return level, last
 }
 
@@ -232,13 +233,13 @@ func (r *reader) unpackMessage(p *part, levels int) {
 	}
 	text = bytes.ReplaceAll(bytes.ReplaceAll(text, crlf, crlf[1:]), crlf[1:], crlf)
 	if h, _, err := mailtext.ReadHeader(text); err != nil || len(h) == 0 {
-		if p.nested() {
-			p.kind = "application/octet-stream"
-		}
 		return
 	}
-	p.kind, p.raw, p.size = "message/rfc822", nil, size
-	p.parts = []*part{r.message(text, levels+1)}
+	p.inner, p.size = r.message(text, levels+1), size
+	if r.broken == BrokenHeader || r.broken == BrokenAmbiguous {
+		// It came encoded, so how it is read changes nothing about the message around it.
+		r.broken, p.inner, p.closed = "", nil, true
+	}
 }
 
 // describe reads what the header lines of p say of it. A line that is there twice and says
@@ -255,24 +256,33 @@ func (r *reader) describe(p *part, kind string) bool {
 		return first, ps
 	}
 	stated, params := line("Content-Type")
-	disposition, more := line("Content-Disposition")
-	encoding, _ := line("Content-Transfer-Encoding")
-	id, _ := p.header.First("Content-ID")
-
-	p.kind, p.encoding, p.id = stated, encoding, strings.Trim(id, "<> \t")
+	p.kind = stated
+	p.encoding, _ = line("Content-Transfer-Encoding")
 	if major, minor, ok := strings.Cut(stated, "/"); !ok || major == "" || minor == "" {
 		p.kind = "text/plain" // RFC 2045, section 5.2
 		if stated == "" {
 			p.kind = kind
 		}
 	}
-	p.set, _, _ = strings.Cut(params.first("charset"), " ") // a comment may follow
-	p.start = strings.Trim(params.first("start"), "<> \t")
+	sets := params.all("charset")
+	for i, set := range sets {
+		sets[i], _, _ = strings.Cut(strings.ToLower(set), " ") // a comment may follow
+	}
+	if sets = slices.Compact(sets); len(sets) == 1 {
+		p.set = sets[0]
+	} else if len(sets) > 1 {
+		r.fail(BrokenAmbiguous)
+	}
 	p.flowed = strings.EqualFold(params.first("format"), "flowed")
 	p.delsp = strings.EqualFold(params.first("delsp"), "yes")
-	// A disposition that nobody knows is a file (RFC 2183, section 2.8).
-	p.attached = disposition != "" && disposition != "inline"
-	p.names = slices.Concat(more.names("filename"), params.names("name"))
+	// Some programs write this line twice, to say first that a file is in the message and
+	// then what it is called. All of its names count, whichever another program goes by.
+	for _, l := range p.header.All("Content-Disposition") {
+		how, more := parameters(l)
+		p.attached = p.attached || how != "" && how != "inline" // RFC 2183, section 2.8
+		p.names = append(p.names, more.names("filename")...)
+	}
+	p.names = append(p.names, params.names("name")...)
 	if p.multipart() {
 		// Not every program reads a boundary that is written in pieces, as RFC 2231
 		// has it, and where there is none each looks for the parts in a way of its own.

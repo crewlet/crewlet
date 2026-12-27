@@ -24,8 +24,7 @@ type reader struct {
 	steps int // comparisons of an element with a rule of a style sheet
 
 	files []File
-	about []string         // what the copy says about each
-	texts map[[32]byte]int // which of them has a text, by its SHA-256
+	about []string // what the copy says about each
 
 	// addresses are where the links of the message lead. A line of a text names one by its
 	// place here, which places knows.
@@ -39,7 +38,7 @@ type reader struct {
 
 func newReader() *reader {
 	return &reader{
-		signs: map[SignKind]*Sign{}, texts: map[[32]byte]int{}, places: map[string]int{},
+		signs: map[SignKind]*Sign{}, places: map[string]int{},
 		page: maxPage, tags: maxTags, steps: maxSteps,
 	}
 }
