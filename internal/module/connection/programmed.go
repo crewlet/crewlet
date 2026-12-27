@@ -1,0 +1,622 @@
+package connection
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/ask"
+	"github.com/crewlet/crewlet/internal/seataccess"
+	"github.com/crewlet/crewlet/internal/words"
+)
+
+// WHAT A MODULE'S PROGRAM DOES FOR AN AGENT'S ACCOUNT, in the terms the engine has
+// of its own integrations. What is asked is internal/module/ask's, and which change
+// an agent needs is the sync's: here one is made from the other.
+
+// changeWords are a change's one sentence where the file has none, and what each is
+// drawn as.
+var changeWords = map[seataccess.Op]struct {
+	verb      seataccess.StepVerb
+	say, with string // with is for a module that has levels
+}{
+	seataccess.OpCreate:  {seataccess.VerbCreate, "Create its account", "Create its account with the level {level}"},
+	seataccess.OpEnable:  {seataccess.VerbEnable, "Turn its account back on", "Turn its account back on with the level {level}"},
+	seataccess.OpLevel:   {seataccess.VerbRerole, "Give its account the level {level}", ""},
+	seataccess.OpScope:   {seataccess.VerbScope, "Let its account reach {scope}", ""},
+	seataccess.OpMint:    {seataccess.VerbMint, "Make what it signs in with", ""},
+	seataccess.OpDisable: {seataccess.VerbDisable, "Turn its account off", ""},
+	seataccess.OpRevoke:  {seataccess.VerbRevoke, "Delete what it signs in with", ""},
+	seataccess.OpRemove:  {seataccess.VerbRemove, "Delete its account", ""},
+	seataccess.OpRotate:  {seataccess.VerbRotate, "Make it a new credential and delete the old one", ""},
+	seataccess.OpRetire:  {seataccess.VerbRevoke, "Delete the credentials it no longer uses", ""},
+}
+
+// changes says whether an agent of the module's can need op at all.
+func (v vendor) changes(op seataccess.Op) bool {
+	switch op {
+	case seataccess.OpLevel:
+		return v.hasLevels()
+	case seataccess.OpMint, seataccess.OpRevoke, seataccess.OpRetire:
+		return v.Module.Agent.Brings()
+	case seataccess.OpRotate:
+		return v.Module.Agent.Brings() && v.Module.Agent.Access.Rotates
+	}
+	return true
+}
+
+func (v vendor) hasLevels() bool { return len(v.Module.Levels()) > 0 || v.Module.ListsLevels() }
+
+// stepsOf is how many steps op has.
+func (v vendor) stepsOf(op seataccess.Op) int {
+	return max(1, len(v.Module.Agent.Access.Changes[string(op)]))
+}
+
+// changeSteps draws the steps the program takes, in the file's words.
+func (v vendor) changeSteps(in seataccess.StepsInput) []seataccess.Step {
+	if !v.changes(in.Op) {
+		return nil
+	}
+	verb, text := v.usual(in)
+	said := v.Module.Agent.Access.Changes[string(in.Op)]
+	if len(said) == 0 {
+		return []seataccess.Step{{Op: in.Op, Verb: verb, By: seataccess.ByCrewlet, Text: text}}
+	}
+	fill := func(place string) (string, error) {
+		switch place {
+		case "level":
+			return v.levelIn(in.Options, in.Want.Level), nil
+		case "scope":
+			return v.scopeNamed(in.Options, in.Want.Scope), nil
+		case "account":
+			if in.Have.Account == "" {
+				return "its account", nil
+			}
+			return in.Have.Account, nil
+		}
+		return in.Seat.Name, nil
+	}
+	out := make([]seataccess.Step, 0, len(said))
+	for _, s := range said {
+		text, err := s.Say.Fill(fill)
+		if err != nil {
+			text = s.Say.String()
+		}
+		step := seataccess.Step{Op: in.Op, Verb: verb, By: seataccess.ByCrewlet, Text: text, Note: s.Note}
+		if s.Verb != "" {
+			step.Verb = seataccess.StepVerb(s.Verb)
+		}
+		out = append(out, step)
+	}
+	return out
+}
+
+// usual is a change's one sentence, and what it is drawn as.
+func (v vendor) usual(in seataccess.StepsInput) (seataccess.StepVerb, string) {
+	usual := changeWords[in.Op]
+	if in.Op == seataccess.OpGrants {
+		usual.verb, usual.say = v.grantWords(in)
+	}
+	text := usual.say
+	if usual.with != "" && v.hasLevels() {
+		text = usual.with
+	}
+	text = strings.NewReplacer(
+		"{level}", v.levelIn(in.Options, in.Want.Level), "{scope}", v.scopeNamed(in.Options, in.Want.Scope),
+	).Replace(text)
+	return usual.verb, text + " at " + v.Module.Title
+}
+
+// levelIn is what a person calls a level: as the vendor offers it now, or as the file
+// has it.
+func (v vendor) levelIn(o seataccess.Options, level string) string {
+	if l, _, ok := o.Level(level); ok {
+		return l.Name
+	}
+	return v.levelNamed(level)
+}
+
+func (v vendor) scopeNamed(o seataccess.Options, scope []string) string {
+	reach := v.Module.Reach()
+	if reach == nil {
+		return "everything"
+	}
+	if len(scope) == 0 {
+		return reach.Empty
+	}
+	names := make([]words.Said, 0, len(scope))
+	for _, entry := range scope {
+		name := o.ScopeNames[entry]
+		if name == "" {
+			name = entry
+		}
+		names = append(names, words.Said(name))
+	}
+	return words.AndMore(names, 5)
+}
+
+// grantWords say which permissions beside its level an agent is given and which it
+// loses.
+func (v vendor) grantWords(in seataccess.StepsInput) (seataccess.StepVerb, string) {
+	named := func(grants []seataccess.Grant) string {
+		out := make([]words.Said, 0, len(grants))
+		for _, g := range grants {
+			name := g.Permission
+			if entry, ok := in.Options.Grantable(g.Permission); ok {
+				name = entry.Name
+			}
+			if len(g.Scope) > 0 {
+				name += " on " + v.scopeNamed(in.Options, g.Scope)
+			}
+			out = append(out, words.Said(name))
+		}
+		return words.AndMore(out, 5)
+	}
+	less := func(a, b []seataccess.Grant) []seataccess.Grant {
+		return slices.DeleteFunc(slices.Clone(a), func(g seataccess.Grant) bool {
+			return slices.ContainsFunc(b, func(h seataccess.Grant) bool { return seataccess.GrantKey(g) == seataccess.GrantKey(h) })
+		})
+	}
+	more, gone := less(in.Want.Grants, in.Have.Grants), less(in.Have.Grants, in.Want.Grants)
+	switch {
+	case len(gone) == 0:
+		return seataccess.VerbGrant, "Give its account " + named(more)
+	case len(more) == 0:
+		return seataccess.VerbUngrant, "Take " + named(gone) + " from its account"
+	}
+	return seataccess.VerbGrant, "Give its account " + named(more) + ", and take " + named(gone) + " from it"
+}
+
+// grantTerms are how an agent and whoever decides for it read a grant.
+func (v vendor) grantTerms() seataccess.GrantTerms {
+	g := v.Module.Grantable()
+	if g == nil {
+		return seataccess.GrantTerms{}
+	}
+	out := seataccess.GrantTerms{
+		Refusal: "an answer that the account may not", Permission: "what " + v.Module.Title + " calls it",
+		Whole: g.Whole, Account: g.Account,
+	}
+	if reach := v.Module.Reach(); reach != nil {
+		out.Scope = "each " + reach.One + " by its name, else " + g.Whole
+	}
+	return out
+}
+
+// noProgram is a look or a change on a node that cannot run the program.
+func (s *session) noProgram() error {
+	return fmt.Errorf("connection: %s: this node has nothing that runs its program", s.Name)
+}
+
+// offersMore reports whether what an agent can be given is the program's to say.
+func (v vendor) offersMore() bool {
+	m := v.Module
+	return m.ListsLevels() || m.Reach() != nil || m.Grantable() != nil || m.Makes() && len(m.Levels()) > 0
+}
+
+// offer is what the program says can be given, asked once a session.
+func (s *session) offer(ctx context.Context) (*ask.OptionsAnswer, error) {
+	if s.offered != nil {
+		return s.offered, nil
+	}
+	if s.asker == nil {
+		return nil, s.noProgram()
+	}
+	answer, err := s.asker.Offer(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", s.Module.Title, err)
+	}
+	s.offered = answer
+	return answer, nil
+}
+
+// fromProgram adds what the program says to what the file fixes.
+func (s *session) fromProgram(ctx context.Context, out seataccess.Options) (seataccess.Options, error) {
+	answer, err := s.offer(ctx)
+	if err != nil {
+		return seataccess.Options{}, err
+	}
+	out.ActionURL, out.VendorAccount = answer.Where, answer.VendorAccount
+	out.Live = s.Module.ListsLevels()
+	for _, l := range answer.Levels {
+		if out.Live {
+			out.Levels = append(out.Levels, seataccess.Level{ID: l.Value, Name: l.Label, Note: l.Note,
+				Administers: l.Administers, Unavailable: closed(l.Closed)})
+			continue
+		}
+		for i := range out.Levels {
+			if out.Levels[i].ID == l.Value {
+				out.Levels[i].Unavailable = closed(l.Closed)
+			}
+		}
+	}
+	reach := s.Module.Reach()
+	if reach == nil {
+		return out, nil
+	}
+	if reach.Shape != nil {
+		out.ScopeTyped = reach.Shape.Pattern.String()
+	}
+	if answer.Scope == nil {
+		out.ScopeUnlisted = s.Module.Title + " did not say what there is to choose"
+		return out, nil
+	}
+	out.ScopeOpen, out.ScopeUnlisted = answer.Scope.Open, answer.Scope.WhyNot
+	put := func(to *map[string]string, entry, value string) {
+		if value == "" {
+			return
+		}
+		if *to == nil {
+			*to = map[string]string{}
+		}
+		(*to)[entry] = value
+	}
+	for _, e := range answer.Scope.Entries {
+		out.Scope = append(out.Scope, e.Value)
+		put(&out.ScopeNames, e.Value, e.Label)
+		put(&out.ScopeDetails, e.Value, e.Detail)
+		put(&out.ScopeGroups, e.Value, e.Group)
+	}
+	return out, nil
+}
+
+// levels is what the program listed, for the name of one.
+func (s *session) levels() seataccess.Options {
+	var out seataccess.Options
+	if s.offered != nil {
+		for _, l := range s.offered.Levels {
+			if l.Label != "" {
+				out.Levels = append(out.Levels, seataccess.Level{ID: l.Value, Name: l.Label})
+			}
+		}
+	}
+	return out
+}
+
+// closed is why something can't be given yet and what opens it, in one text.
+func closed(c *ask.Closed) string {
+	if c == nil {
+		return ""
+	}
+	if c.Fix == "" {
+		return c.Why
+	}
+	return strings.TrimRight(c.Why, ".") + ". " + c.Fix
+}
+
+// granting is a [session] of a module that gives permissions beside a level.
+type granting struct{ *session }
+
+// GrantCatalogue implements [seataccess.Granter].
+func (g granting) GrantCatalogue(ctx context.Context, _ seataccess.Lane) ([]seataccess.GrantEntry, []string, error) {
+	answer, err := g.offer(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	scope := answer.GrantScope
+	if scope == nil && answer.Scope != nil {
+		for _, e := range answer.Scope.Entries {
+			scope = append(scope, e.Value)
+		}
+	}
+	kind := seataccess.GrantScopeKind("entry")
+	if reach := g.Module.Reach(); reach != nil {
+		kind = seataccess.GrantScopeKind(reach.One)
+	}
+	out := make([]seataccess.GrantEntry, 0, len(answer.Grants))
+	for _, o := range answer.Grants {
+		e := seataccess.GrantEntry{
+			ID: o.Value, Name: o.Label, Group: o.Group, ScopeKind: kind, Write: !o.Reads, InLevel: o.InLevel, Note: o.Note,
+			MaxHours: min(o.AtMostHours, seataccess.MaxGrantHours),
+		}
+		if e.Name == "" {
+			e.Name = o.Value
+		}
+		if o.Account {
+			e.ScopeKind = seataccess.GrantScopeAccount
+		}
+		if c := o.Closed; c != nil {
+			if e.Unavailable, e.ActionURL = c.Why, c.URL; c.Fix != "" {
+				e.Missing = []string{c.Fix}
+			}
+		}
+		out = append(out, e)
+	}
+	return out, scope, nil
+}
+
+// member is what the engine knows of an agent, for a question about its account.
+func (s *session) member(seat seataccess.SeatRef, want seataccess.Desired, rec *seataccess.Record) ask.Member {
+	m := ask.Member{Agent: ask.Agent{Handle: seat.Handle, Name: seat.Name}, On: want.Enabled, Access: accessOf(want)}
+	if rec == nil {
+		return m
+	}
+	m.Tried = rec.Tried
+	if rec.Held() {
+		m.Account = &ask.Account{ID: rec.Account.ID, Name: rec.Account.Name, Also: rec.Account.Also}
+	}
+	if c := rec.Credential; c != nil {
+		m.Credential = &ask.Credential{ID: c.ID, Since: c.MintedAt}
+	}
+	if applied := rec.Lanes[seataccess.Lane(s.Name)].Applied; applied != nil {
+		access := accessOf(*applied)
+		m.Applied = &access
+	}
+	return m
+}
+
+func accessOf(d seataccess.Desired) ask.Access {
+	out := ask.Access{Level: d.Level, Scope: d.Scope}
+	for _, g := range d.Grants {
+		out.Grants = append(out.Grants, ask.Grant{Permission: g.Permission, Scope: g.Scope})
+	}
+	return out
+}
+
+func grantsOf(a ask.Access) []seataccess.Grant {
+	var out []seataccess.Grant
+	for _, g := range a.Grants {
+		out = append(out, seataccess.Grant{Permission: g.Permission, Scope: g.Scope})
+	}
+	return out
+}
+
+// known is what the engine knows of an agent before anybody is asked, and whether the
+// program is to say more.
+func (s *session) known(ctx context.Context, handle string, rec *seataccess.Record) (seataccess.Observed, bool, error) {
+	if !s.Module.Makes() {
+		out, err := s.observe(ctx, handle, rec)
+		// ONE THAT WAITS FOR A PERSON'S ANSWER has nothing to be read with.
+		return out, err == nil && s.Module.Looks() && s.On(handle) && out.Exists && out.Enabled, err
+	}
+	held, on := rec != nil && rec.Held(), s.On(handle)
+	if on {
+		if s.seal != nil {
+			if err := s.make(ctx, s.seal, handle); err != nil {
+				return seataccess.Observed{}, false, err
+			}
+		}
+		party, answers := s.forAgents(), s.answered(s.read, handle)
+		s.left[handle] = party.Unanswered(answers)
+		if err := s.wrong(party, answers); err != nil {
+			return seataccess.Observed{}, false, err
+		}
+	}
+	if !on && !held && (rec == nil || rec.Tried.IsZero()) {
+		return seataccess.Observed{}, false, nil
+	}
+	var out seataccess.Observed
+	if fields := s.sealedFields(); s.Module.Agent.Brings() {
+		if slices.Contains(s.sealed(handle), fields[0]) {
+			out.Credential = &seataccess.Credential{Variable: s.SecretName(fields[0], handle)}
+		} else if err := s.behind(ctx, handle, held && rec.Credential != nil); err != nil {
+			return seataccess.Observed{}, false, err
+		}
+	}
+	return out, true, nil
+}
+
+// look has the program say what each of these agents has, which out holds what the
+// engine knows of. One of them it could not read is that one's fault.
+func (s *session) look(
+	ctx context.Context, in seataccess.ObserveInput, seats []seataccess.SeatRef, out seataccess.Observation, faults seataccess.SeatFaults,
+) error {
+	if s.asker == nil {
+		return s.noProgram()
+	}
+	members := make([]ask.Member, 0, len(seats))
+	for _, seat := range seats {
+		want := s.agents()[seat.Handle].want
+		if len(want.Grants) > 0 {
+			want.Grants = seataccess.LiveGrants(want.Grants, in.Fleet)
+		}
+		members = append(members, s.member(seat, want, in.Record(seat.Handle)))
+	}
+	all, err := s.asker.Accounts(ctx, members)
+	if err != nil {
+		return fmt.Errorf("%s: %w", s.Module.Title, err)
+	}
+	lane := seataccess.Lane(s.Name)
+	for _, seat := range seats {
+		seen, err := s.seen(seat.Handle, all[seat.Handle], in.Record(seat.Handle), out[seat.Handle][lane])
+		if err != nil {
+			delete(out, seat.Handle)
+			faults[seat.Handle] = err
+			continue
+		}
+		out[seat.Handle] = map[seataccess.Lane]seataccess.Observed{lane: seen}
+	}
+	return nil
+}
+
+// seen is what the program said of an agent, over what the engine knew.
+func (s *session) seen(
+	handle string, seen *ask.Seen, rec *seataccess.Record, out seataccess.Observed,
+) (seataccess.Observed, error) {
+	app := s.Module.Title
+	switch {
+	case seen.Refused != nil:
+		return out, s.refusal(seen.Refused)
+	case seen.Failed != "":
+		return out, fmt.Errorf("%s did not say what its account is: %s", app, seen.Failed)
+	}
+	makes := s.Module.Makes()
+	switch held := rec != nil && rec.Held(); {
+	case makes && !seen.There:
+		return seataccess.Observed{}, nil
+	case !seen.There && len(s.provedBy()) > 0:
+		out.CredentialGone = true
+		return out, nil
+	case !seen.There:
+		return out, &seataccess.Refusal{
+			Said: app + " has no account for what its setup names", Remedy: "Check each of its answers", Actor: seataccess.ByYou,
+		}
+	case makes && held && seen.ID != rec.Account.ID:
+		return out, fmt.Errorf("%s answered with the account %s for one it made as %s", app, seen.ID, rec.Account.ID)
+	case !makes && !seen.On:
+		return out, &seataccess.Refusal{Said: "its account is turned off at " + app, Remedy: "Turn it on there", Actor: seataccess.ByYou}
+	}
+	out.Exists, out.Enabled = true, seen.On
+	if out.Enabled {
+		out.DisabledBy = ""
+	}
+	out.AccountID, out.Account, out.Also = seen.ID, seen.Name, seen.Also
+	out.Level, out.Scope, out.Grants = seen.Level, seen.Scope, grantsOf(seen.Access)
+	for _, r := range seen.Retired {
+		out.Retired = append(out.Retired, seataccess.Retired{Label: r.Label, Since: r.Since})
+	}
+	out.CredentialGone = seen.Credential == ask.Gone || makes && s.toRenew(rec, seen.Ends)
+	if !makes || !s.Module.Agent.Brings() {
+		s.endsSoon(handle, seen.Ends)
+	}
+	return out, nil
+}
+
+// toRenew reports a credential of the program's that ends soon enough to make the
+// next one now, which is what the sync does for one that is gone. One that never
+// lasts long is renewed once two thirds of its time are over, and not on every pass.
+func (s *session) toRenew(rec *seataccess.Record, ends time.Time) bool {
+	if ends.IsZero() || rec == nil || rec.Credential == nil || !s.Module.Agent.Brings() || !integration.ExpiresSoon(ends, s.now) {
+		return false
+	}
+	made := rec.Credential.MintedAt
+	return made.IsZero() || !ends.After(made) || s.now.Sub(made) > ends.Sub(made)*2/3
+}
+
+// endsSoon tells that what an agent signs in with ends soon, nothing where ends is the
+// zero time.
+func (s *session) endsSoon(handle string, ends time.Time) {
+	if ends.IsZero() || !integration.ExpiresSoon(ends, s.now) {
+		return
+	}
+	remedy := "Create its replacement and paste it on the Agents tab"
+	if s.Module.Makes() {
+		remedy = "Renew it at " + s.Module.Title
+	}
+	s.ending = append(s.ending, integration.Finding{
+		Kind: integration.FindingCredentialExpiring, Subject: handle, Title: "Credential expires soon",
+		Detail: "What " + s.agents()[handle].name + " signs in to " + s.Module.Title + " with ends on " +
+			ends.Format(time.DateOnly) + ", and it can do nothing there from then on",
+		Remedy: remedy, ExpiresAt: ends,
+	})
+}
+
+// refusal is a program's word that a person has to do something.
+func (s *session) refusal(r *ask.Refused) *seataccess.Refusal {
+	remedy := r.Remedy
+	if remedy == "" {
+		remedy = "Check it at " + s.Module.Title
+	}
+	return &seataccess.Refusal{Said: r.Said, Remedy: remedy, ActionURL: r.URL, Actor: seataccess.ByYou}
+}
+
+// change has the program take one step.
+//
+// WHAT IT MADE IS SAID WHATEVER BECAME OF THE STEP: an account and a sealed
+// credential are there after a step that was refused or never answered.
+func (s *session) change(ctx context.Context, in seataccess.ApplyInput) (seataccess.StepResult, error) {
+	handle, op := in.Seat.Handle, in.Step.Op
+	if s.asker == nil || s.seal == nil {
+		return seataccess.StepResult{}, s.noProgram()
+	}
+	if op == seataccess.OpRevoke && !in.Record.Held() {
+		return seataccess.StepResult{Did: "What it signed in with went with its account"}, nil
+	}
+	takesAway := op == seataccess.OpDisable || op == seataccess.OpRevoke || op == seataccess.OpRemove
+	if left := s.left[handle]; len(left) > 0 && !takesAway {
+		return seataccess.StepResult{Waiting: &seataccess.Waiting{Detail: fillIn(left) + "."}}, nil
+	}
+	q := ask.ChangeQuestion{
+		Change: string(op), Step: in.Step.Index, Steps: s.stepsOf(op), Agent: s.member(in.Seat, in.Want, in.Record), Have: haveOf(in.Have),
+	}
+	var res seataccess.StepResult
+	kept := map[string]bool{} // by this step and the change's earlier ones
+	for _, p := range in.Prior {
+		q.Before = append(q.Before, ask.Before{ID: p.AccountID, Name: p.Account, Also: p.Also, Off: p.Disabled, Gone: p.Gone, Made: p.CredentialID})
+		for _, field := range p.Kept {
+			kept[field] = true
+		}
+	}
+	answer, err := s.asker.Change(ctx, q, func(ctx context.Context, agent, name, value string) error {
+		if err := s.seal.Record(ctx, s.SecretName(name, agent), value); err != nil {
+			return err
+		}
+		if err := s.seal.Flush(ctx); err != nil {
+			return err
+		}
+		if !slices.Contains(res.Kept, name) {
+			res.Kept = append(res.Kept, name)
+		}
+		kept[name] = true
+		return nil
+	})
+	if err != nil {
+		if _, unfinished := errors.AsType[*ask.Unfinished](err); unfinished {
+			err = fmt.Errorf("%w: %w", seataccess.ErrUnanswered, err)
+		}
+		return res, fmt.Errorf("%s: %w", s.Module.Title, err)
+	}
+	res.CredentialID, res.Did = answer.Made, answer.Did
+	if answer.ID != "" && !in.Record.Held() {
+		res.AccountID, res.Account, res.Also = answer.ID, answer.Name, answer.Also
+	}
+	switch {
+	case answer.Refused != nil:
+		return res, s.refusal(answer.Refused)
+	case answer.Waits != nil:
+		res.Waiting = &seataccess.Waiting{ActionURL: answer.Waits.URL, Detail: answer.Waits.For}
+		return res, nil
+	}
+	last := in.Step.Index == q.Steps-1
+	res.Disabled = answer.Off || last && op == seataccess.OpDisable && !answer.Gone
+	res.Gone = answer.Gone || last && op == seataccess.OpRemove
+	for _, k := range s.forAgents().Keeps {
+		// A NEW VALUE STANDS WHERE THE DEAD ONE STOOD, so only what was not made
+		// anew is cleared.
+		dead := slices.Contains(answer.Dead, k.Name) || last && op == seataccess.OpRevoke && k.Secret
+		if k.By == module.ByProgram && dead && !kept[k.Name] {
+			res.Revoked = append(res.Revoked, k.Name)
+		}
+	}
+	if settles := answer.SettlesIn(); settles > 0 {
+		res.Settling = &seataccess.StepSettling{Reason: s.Module.Title + " is still applying the change", Until: time.Now().Add(settles)}
+	}
+	if last {
+		return res, s.shortOf(in, res, kept)
+	}
+	return res, nil
+}
+
+// shortOf is what a change that says it is done has not brought.
+func (s *session) shortOf(in seataccess.ApplyInput, res seataccess.StepResult, kept map[string]bool) error {
+	op := in.Step.Op
+	if op == seataccess.OpCreate && res.AccountID == "" && !in.Record.Held() {
+		return fmt.Errorf("%s's program says that it made the account, and not which one it is", s.Module.Title)
+	}
+	makes := op == seataccess.OpCreate || op == seataccess.OpMint || op == seataccess.OpRotate ||
+		op == seataccess.OpEnable && in.Have.Credential == nil
+	if fields := s.sealedFields(); makes && s.Module.Agent.Brings() && !kept[fields[0]] {
+		return fmt.Errorf("%s's program says that it is done, and brought nothing that the agent signs in with", s.Module.Title)
+	}
+	return nil
+}
+
+// haveOf is what the last look found, as the program said it.
+func haveOf(o seataccess.Observed) *ask.Seen {
+	if !o.Exists {
+		return nil
+	}
+	out := &ask.Seen{There: true, On: o.Enabled, ID: o.AccountID, Name: o.Account, Also: o.Also, Access: accessOf(o.Access())}
+	if o.CredentialGone {
+		out.Credential = ask.Gone
+	}
+	for _, r := range o.Retired {
+		out.Retired = append(out.Retired, ask.Retired{Label: r.Label, Since: r.Since})
+	}
+	return out
+}

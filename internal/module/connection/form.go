@@ -201,6 +201,20 @@ func (c *Connection) needs(check *module.Check) map[string]bool {
 	if check == nil {
 		return needs
 	}
+	if check.Asks() {
+		// A PROGRAM IS TOLD EVERY ANSWER and may sign with any.
+		half, party := "company.", &c.Module.Company
+		if check != party.Check {
+			half, party = "agent.", vendor{c}.forAgents()
+		}
+		for _, s := range party.Settings {
+			needs[half+s.Name] = !c.proves(half + s.Name)
+		}
+		for _, k := range party.Keeps {
+			needs[half+k.Name] = true
+		}
+		return needs
+	}
 	var add func(places []string)
 	request := func(r *module.Request) {
 		add(r.Places())
