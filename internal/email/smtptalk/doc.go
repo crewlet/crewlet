@@ -13,11 +13,12 @@
 // NOTHING IS "250" BEFORE THE DOOR SAID SO. With its answer to the last byte a server
 // takes the message over (RFC 5321 section 4.2.5), and the other one forgets it. So an
 // [Answer] that is none becomes "try again later", and so does a yes to a message that
-// was not read to its end. The [Door] is told where the client did not hear what it said:
-// the client left while the door thought, the answer could not be sent, or something was
-// wrong with the message and the server said so itself. It is not told where the answer
-// went out and the connection broke behind it, because then nobody knows; a message that
-// comes a second time can be told by its Message-ID.
+// was not read to its end. The [Door] is told where the client seems not to have heard what
+// it said: the client had closed its side, the answer could not be sent, or something was
+// wrong with the message and the server said so itself. It is not told where nobody can
+// know: the answer went out and the connection broke behind it, or the client had sent its
+// next command along with the message (RFC 2920 section 3.1) and left. A message that comes
+// a second time can be told by its Message-ID.
 //
 // # Where a message ends
 //

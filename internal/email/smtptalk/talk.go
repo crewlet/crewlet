@@ -373,7 +373,7 @@ func (t *talk) data(ctx context.Context) error {
 
 // take hands one message to the door and gives the client its answer. NOTHING IS A YES
 // BUT THE DOOR'S, to a message it was given whole. It reports whether the client heard
-// what the door said.
+// what the door said, as far as anybody can tell.
 func (t *talk) take(ctx context.Context) (heard bool, err error) {
 	asked, stop := context.WithCancel(ctx)
 	defer stop()
@@ -384,9 +384,6 @@ func (t *talk) take(ctx context.Context) (heard bool, err error) {
 	})
 	said := t.door.Message(asked, t.envelope, message).fair()
 	unwatch()
-	if left {
-		return false, errGone
-	}
 
 	answer, whole := said, message.ended
 	if err = message.skip(); errors.Is(err, errEndless) {
@@ -404,7 +401,9 @@ func (t *talk) take(ctx context.Context) (heard bool, err error) {
 		answer = notNow
 	}
 	answer.End = said.End // whatever is said, the door says whether it is the last word
-	err = t.answer(answer)
+	if err = t.answer(answer); left {
+		err = errGone // or it has closed its own side alone, and hears this
+	}
 	return answer == said && !errors.Is(err, errGone), err
 }
 

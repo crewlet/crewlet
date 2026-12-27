@@ -99,11 +99,17 @@ func withData(t *testing.T, door Door) (d *dialog, client *net.TCPConn, done <-c
 }
 
 // TestAClientThatLeftIsKnownToHaveLeft: over TCP an answer to a closed connection seems to
-// go out, so the door would think that the client has it.
+// go out, so the door would think that the client has it. One that has only closed its own
+// side may still listen. Nobody can tell the two apart, so it hears what the door says by
+// then, and the door is told that nobody may have.
 func TestAClientThatLeftIsKnownToHaveLeft(t *testing.T) {
-	for name, leaves := range map[string]func(*net.TCPConn){
-		"closed": func(c *net.TCPConn) { _ = c.Close() },
-		"reset":  func(c *net.TCPConn) { _ = c.SetLinger(0); _ = c.Close() },
+	for name, test := range map[string]struct {
+		leaves func(*net.TCPConn)
+		hears  string
+	}{
+		"closed":         {leaves: func(c *net.TCPConn) { _ = c.Close() }},
+		"reset":          {leaves: func(c *net.TCPConn) { _ = c.SetLinger(0); _ = c.Close() }},
+		"closed by half": {leaves: func(c *net.TCPConn) { _ = c.CloseWrite() }, hears: "250 2.0.0 Taken\r\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			whole := make(chan struct{})
@@ -117,9 +123,12 @@ func TestAClientThatLeftIsKnownToHaveLeft(t *testing.T) {
 			d, client, done := withData(t, door)
 			d.says(".")
 			<-whole
-			leaves(client)
+			test.leaves(client)
 			if err := <-done; !errors.Is(err, errGone) || door.unheard != 1 {
 				t.Errorf("Serve says %v, and the door was told %d times that nobody heard it; want that the client left, and once", err, door.unheard)
+			}
+			if heard, _ := io.ReadAll(d.in); string(heard) != test.hears {
+				t.Errorf("behind its message the client hears %q, want %q", heard, test.hears)
 			}
 		})
 	}

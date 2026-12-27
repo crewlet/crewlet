@@ -43,9 +43,11 @@ type Door interface {
 	// was not read to its end is not passed on. The context also ends when the client
 	// leaves before it has its answer, unless it has sent its next command already.
 	Message(ctx context.Context, envelope Envelope, message io.Reader) Answer
-	// Unheard says that the client did not get the answer of the last Message: it was
-	// gone, or heard something else because of what was wrong with the message. It may
-	// bring it again. The context does not end, so the Door sets its own time.
+	// Unheard says that the client did not get the answer of the last Message, as far as
+	// anybody can tell: it had closed its side, the answer could not be sent, or it heard
+	// something else because of what was wrong with the message. It may bring it again.
+	// NOTHING MAY REST ON THIS: a client that had sent its next command by then and has left
+	// is not noticed. The context does not end, so the Door sets its own time.
 	Unheard(ctx context.Context)
 }
 
