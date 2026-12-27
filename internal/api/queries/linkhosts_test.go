@@ -20,7 +20,9 @@ import (
 // forgeLinks are what the engine says of links to a module's code host.
 func forgeLinks(context.Context) []queries.LinkHost {
 	return []queries.LinkHost{{
-		Kind: queries.LinkHostModule, URL: "https://forge.example.com/code", Owners: []string{"acme/platform"},
+		Kind: queries.LinkHostModule, URL: "https://forge.example.com/code",
+		// Two groups, and a repository of one that the company named by itself.
+		Owners: []string{"other/tools/REPOMARK", "acme/GROUPBELOWMARK", "acme"},
 		App: &queries.LinkApp{Title: "Acme Forge", Logo: "<svg/>", Forms: []queries.LinkForm{
 			{Address: "https://forge.example.com/code/{repository}/changes/{number}", Shown: "{repository}!{number}"},
 			{Address: "https://forge.example.com/code/{repository}", Shown: "{repository}"},
@@ -84,7 +86,7 @@ func TestTheLinkHostsAnswerCarriesHostsAndNothingElse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mark := range []string{secret, "REPOMARK", "SEATREPOMARK", "PROJECTMARK", "CLOUDMARK", "EMAILMARK", "frag", "private_token", "deploy", "${", "-bad", "4242", "barename"} {
+	for _, mark := range []string{secret, "REPOMARK", "SEATREPOMARK", "PROJECTMARK", "CLOUDMARK", "EMAILMARK", "frag", "private_token", "deploy", "${", "-bad", "4242", "barename", "GROUPBELOWMARK"} {
 		if strings.Contains(string(raw), mark) {
 			t.Errorf("the answer every reader gets carries %q: %s", mark, raw)
 		}
@@ -127,8 +129,9 @@ func TestTheLinkHostsAnswerCarriesHostsAndNothingElse(t *testing.T) {
 		// A cloud id's site, never its API gateway.
 		"jira https://acme.atlassian.net",
 		"confluence https://wiki.example.com/confluence",
-		// As the engine says it, and after the ones the dashboard knows.
-		"module https://forge.example.com/code acme/platform",
+		// As the engine says it, after the ones the dashboard knows, and its
+		// owners no further than their first part.
+		"module https://forge.example.com/code acme other",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("hosts:\n got %q\nwant %q", got, want)

@@ -41,9 +41,9 @@ func (k LinkHostKind) Valid() bool { return slices.Contains(LinkHostKinds, k) }
 type LinkHost struct {
 	Kind LinkHostKind `json:"kind"`
 	URL  string       `json:"url"`
-	// Owners are a code host's organizations (GitHub), top-level groups
-	// (GitLab), or whichever a module's settings name, in small letters,
-	// sorted, each once. Absent on every other kind. See [codeOwners].
+	// Owners are a code host's organizations (GitHub) or top-level groups
+	// (GitLab, and any a module connects), in small letters, sorted, each once.
+	// Absent on every other kind. See [config.CodeOwners].
 	Owners []string `json:"owners,omitempty"`
 	// App is a module's app, on that kind alone.
 	App *LinkApp `json:"app,omitempty"`
@@ -74,8 +74,8 @@ type LinkForm struct {
 // a person opens a pull request, a channel or an issue at, per configured app.
 // The `integrations` answer is an administrator's; THIS IS THE LEAST A READER
 // NEEDS, AND IT IS EVERYBODY'S: a kind and a base address per app, a code
-// host's OWNERS ([codeOwners]) and what a module publishes of its app
-// ([LinkApp]), no repository, credential or health.
+// host's OWNERS and what a module publishes of its app ([LinkApp]), no
+// repository, credential or health.
 //
 // THE ADDRESS IS REDUCED TO WHERE A BROWSER GOES: scheme, host, port and path
 // prefix, with user information, query and fragment dropped and a scheme other
@@ -115,9 +115,23 @@ func (s Sources) linkHosts(ctx context.Context, _ Params) (any, error) {
 		add(LinkHostConfluence, (&config.Confluence{URL: expand(in.Confluence.URL), SiteURL: expand(in.Confluence.SiteURL)}).ShareableBaseURL(), nil)
 	}
 	if s.ModuleLinks != nil {
-		hosts = append(hosts, s.ModuleLinks(ctx)...)
+		for _, h := range s.ModuleLinks(ctx) {
+			h.Owners = topOwners(h.Owners)
+			hosts = append(hosts, h)
+		}
 	}
 	return map[string]any{"hosts": hosts}, nil
+}
+
+// topOwners is each owner by the first part of its path alone. A module's settings may
+// name repositories among the groups the company works in, and no path says which it is.
+func topOwners(owners []string) []string {
+	tops := make([]string, 0, len(owners))
+	for _, owner := range owners {
+		top, _, _ := strings.Cut(owner, "/")
+		tops = append(tops, top)
+	}
+	return config.CodeOwners(tops, nil, func(v string) string { return v })
 }
 
 // resolvers are the serving node's chain ([Sources.Env], the process's own
