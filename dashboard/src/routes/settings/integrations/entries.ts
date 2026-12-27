@@ -56,8 +56,8 @@ export interface Entry {
   description: string;
   /** The app's mark, for an app this build has itself; a module brings its own logo. */
   vendor?: Vendor;
-  /** The installed module this is a connection to. */
-  module?: { name: string; category: ModuleCategory; logo: string };
+  /** The installed module this is a connection to. `asks`: it has a tool whose calls an administrator allows. */
+  module?: { name: string; category: ModuleCategory; logo: string; asks: boolean };
   /** The API rows that together are this tool. Most tools have one. */
   surfaces: Surface[];
   /**
@@ -344,6 +344,7 @@ export function moduleEntries(
         name: of,
         category: state?.category ?? module?.category ?? "other",
         logo: module?.logo ?? "",
+        asks: module?.asks.tools.some((t) => t.asks) ?? false,
       },
       surfaces: [{ key, name }],
     };

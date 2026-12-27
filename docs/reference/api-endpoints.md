@@ -142,6 +142,7 @@ A node told to stop before it serves (a signal during the boot) answers a drain'
 | `POST /fleet/start/{node}` for this node, on `api.port` where that serves the API | [Starts the engine at once](#restarting-and-draining-a-node), for a token of the node's own that holds `admin`: `202`, and from then on every answer is a starting node's |
 | `POST /fleet/stop/{node}` for this node, likewise | The engine is tried no more: the node [is stopped](#while-a-node-is-stopped) |
 | `GET /fleet/settings/{node}` for this node, likewise | [The node's settings](#a-nodes-settings) |
+| `GET /fleet/log/{node}` for this node, likewise | [What the node logged](#what-a-node-logged), its failed engine's last lines among it |
 | `PATCH /fleet/settings/{node}` for this node, likewise | [Changes them](#changing-a-nodes-settings) and starts the engine at once, as `POST /fleet/start/{node}` does |
 | Anything else | What [a starting node](#while-a-node-is-starting) answers |
 
@@ -299,6 +300,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `POST` | `/fleet/broker/remove-peer/{peer}` | The same removal by the raft peer id `GET /fleet/broker` shows, for a voter whose name no member has heard. `?confirm=` repeats the peer id. **Takes `admin`** and a recent proof |
 | `GET` | `/fleet/history` | Every node whose [machine has a history](#what-each-nodes-machine-did), the last heard of first, a node that is gone included, each with from when until when it is kept. **Takes `admin`** |
 | `GET` | `/fleet/history/{node}` | What one node's machine did over `window=` `hour`, `day` (the default), `week` or `month`, ending at `until=` or where its history ends, in at most `points=` steps (30 to 400, 180 by default). `404 machine_history` where nothing is kept of the node. **Takes `admin`** (see [What each node's machine did](#what-each-nodes-machine-did)) |
+| `GET` | `/fleet/log/{node}` | What one node logged from `since=` until `until=`, the last hour by default: how many lines have each name, and the newest `limit=` of those at least at `level=` that hold every word of `q=`. **Takes `admin`** (see [What a node logged](#what-a-node-logged)) |
 | `GET` | `/fleet/time` | An instant on the fleet's time, which a command installing a harness login on this host stamps it with. Waits up to 20 s for this node's clock to be measured. **Takes `admin`** (see [The fleet's time](#the-fleets-time)) |
 | `GET` | `/feeds/dead-letters` | Every wake feed's dead letters (records no node could read in the hour each was handed back), by feed, each entry by the id a discard names and what its feed kept of the record, never its frame; a feed that could not be listed is named with its error. **Takes `admin`** (see [The wake feeds' dead letters](#the-wake-feeds-dead-letters)) |
 | `POST` | `/feeds/dead-letters/{id}/discard` | Give one entry's wake up for good, whichever feed's subject holds it. `?confirm=` repeats the id; an id no wake feed holds is `404 no_dead_letter`. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are) |
@@ -309,7 +311,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `GET` | `/delegated-decisions/repositories` | What a [rule's required checks](../guides/delegated-decisions.md#checks-a-rule-requires) can name on the company's GitHub: `connected` (false for a company with no GitHub) and `repos`, every repository an agent's own app covers under an owner the company names, each once, `{repo, default_branch, archived}` with `repo` as `owner/name`. Read through the agents' apps when asked; `unread` says why nothing could be listed (no agent's app installed, or GitHub not answering). **Takes `admin`** |
 | `GET` | `/delegated-decisions/branches` | One of those repositories' branches, `repo=owner/name`: `{repo, branches, more, unread?}`, the first 300 in GitHub's order, `more` saying GitHub holds more. A `repo` that is not `owner/name` is `400 bad_params`; one under an owner the company's GitHub does not name, or no agent's app covers, answers no branches and `unread` saying so. **Takes `admin`** |
 | `GET` | `/delegated-decisions/checks` | The check names a rule can require of one branch, `repo=owner/name&branch=`: `{repo, branch, checks, unread?}`, each name once from the check runs on the branch's newest commit, leaving out any an agent's own app or no app reported, since neither passes a declared check. An app without Checks (Read-only) answers no checks and `unread` naming the permission; a `branch` that is not a branch name is `400 bad_params`. **Takes `admin`** |
-| `GET` | `/growth/changes` | What agents changed on the company's growth accounts ([ADR-0171](../../adr/0171-spend-public-and-admin-acts-are-held-for-an-administrator-never-a-delegate.md)), newest first: every step of a call that was not a read, off the access log. `product=` narrows to one integration kind; `cursor=` and `limit=` (1 to 100, 25 when unset) page it; a `product` that is no kind, or a `cursor` no page answered, is `400 bad_params`. Each row is `{seat, turn, act, held, product, connection, account, target, tool, class, step, answered_by, answerer, operation, before, changes, money, failure, at}`: `act` is the held call's id where `held`, else the call's; `step` is `made` (an operate call made at once), `failed` (with `failure`, a closed word), or a held call's `asked`, `allowed`, `denied`, `lapsed` (the engine's, a day after the ask), `applied` or `void` (allowed, but the target moved and nothing was sent); `answered_by` is `person` (with `answerer`, their human seat) or `engine`; `operation` and `before` are SHA-256 hex of the exact vendor operation and the target's before-state; each change is `{field, label, before, after, money, text}`, a published text (`text: true`) as `before_sha256`, `before_bytes`, `after_sha256` and `after_bytes` alone; `money` is null or `{currency, delta_micros, daily_micros, daily_after_micros, per_change_cap_micros, daily_cap_micros}` as decimal strings. Each page is `{rows, next, complete}`. **Takes `admin`** (`audit.read`) |
+| `GET` | `/growth/changes` | What agents changed on the company's growth accounts, and what they asked an administrator for at an installed module's app ([ADR-0171](../../adr/0171-spend-public-and-admin-acts-are-held-for-an-administrator-never-a-delegate.md)), newest first: every step of a growth call that was not a read and of a module's call that asked, off the access log. `product=` narrows to one integration, by its name in the company's settings (`google_ads`, or a module's connection); `cursor=` and `limit=` (1 to 100, 25 when unset) page it; a `product` no integration can be called, or a `cursor` no page answered, is `400 bad_params`. Each row is `{seat, turn, act, held, product, connection, account, target, tool, class, step, answered_by, answerer, operation, before, changes, money, failure, at}`: `act` is the held call's id where `held`, else the call's; `step` is `made` (an operate call made at once), `failed` (with `failure`, a closed word), or a held call's `asked`, `allowed`, `denied`, `lapsed` (the engine's, a day after the ask), `applied` or `void` (allowed, but the target moved and nothing was sent); `answered_by` is `person` (with `answerer`, their human seat) or `engine`; `operation` and `before` are SHA-256 hex of the exact vendor operation and the target's before-state; each change is `{field, label, before, after, money, text}`, a published text (`text: true`) as `before_sha256`, `before_bytes`, `after_sha256` and `after_bytes` alone; `money` is null or `{currency, delta_micros, daily_micros, daily_after_micros, per_change_cap_micros, daily_cap_micros}` as decimal strings. Each page is `{rows, next, complete}`. **Takes `admin`** (`audit.read`) |
 | `GET` | `/advisor/review` | What each agent may do and where it runs, as its next turn is told: per agent (`seat`, `name`), its `access`, the integrations with their levels and permissions, the MCP servers with the tools at each level, and the boxes its runs use with their memory and, once a run has read the box, its browser and container runtime. The go-live check's review. **Takes `admin`** |
 | `GET` | `/advisor/findings` | The [Advisor](../guides/advisor.md)'s findings as its duty keeps them: `state=open` (the default) every live one, the most costly first, then the most hours a week, then the longest standing; `state=closed` the closed ones, the newest first; both narrowed by `severity=`, `area=` and `class=`, a page of `limit=` (1 to 100, 50 by default) at `cursor=`. Answers `{findings, next_cursor, counts, last_run}`: `counts` the owner's open findings neither snoozed nor applied, by severity (an `engine` finding is the engine's own work and not counted), and `last_run` the latest run, as `GET /advisor/runs/latest` answers it. Each finding is `{id, key, class, source, actor, area, severity, subject, alarm, title, why, item, names, path, entries, explanation, look, state, close_reason, ineffective, snoozed_until, opened_at, last_confirmed_at, closed_at, effect_due_at, alone, confirmed, revision, seen_before, impact, evidence, fix, headline, stats, chart, seats, actions, premise_checked_at}`, every field always sent, `null` where it has no value: `id` the episode and `key` its class and subject across episodes; `alarm` the kind of the [alarm](alarms.md) an `engine.alarm` finding is of, whose `subject` is the alarm itself or the one model, tool server or node it is about; `state` `open`, `applied`, `resolved`, `retired`, `expired` or `dismissed`; `confirmed` `stale` once its class has not run for three of its intervals; `evidence` `{window, facts, records}`, each fact `{key, label, value, unit}`; `entries` what an `atlas_act` fix acts on, for a caller holding `atlas` and `null` for any other ([what the atlas shows](../guides/advisor.md#what-the-atlas-shows)); `look` what the Advisor's model found when it last [looked into it](../guides/advisor.md#looking-into-a-finding), `{run, at, outcome, cause, advice, read}`, `run` that look's id, `outcome` `fixed` (it ended it [by itself](../guides/advisor.md#what-it-does-by-itself)), `setting`, `by_hand`, `passed`, `bug` or `unclear`, `cause` and `advice` its words (`""` where none were kept) and `read` what it read, or `null` where it has not; `alone` whether what it is `applied` with or was fixed by is the Advisor's own doing and no person's; `ineffective`, on an open finding, the change last applied that did not clear it, `{fix_digest, applied_at, alone}`; `headline` one line carrying the finding's number (its class's from its facts where the finding states none, its title only for a document's own warning), `close_reason` among them `duplicate` (a rule's finding says it with its numbers) and `replaced` (its premise moved while a rule's finding is about the same work), `stats` the numbers behind it (`{key, label, value, unit, was, better}`, `was` the same number over the range before where the finding read it), `chart` a chart as `GET /advisor/snapshot` draws them or `null`, `seats` the seats it is about (`{handle, name, value, unit}`), `actions` `{primary, secondary}`, each action `{kind, label, option, items, to, page, target, setting, url, question}` with `kind` `apply` (re-check and send fix option `option`), `reassign` (move `items` to the seat `to`, a fix's `reassign`), `open` (`page` on `target`, at `setting` where it is about one of a node's, or `setting` alone), `step`, `ask` or `fix`, every key sent and `null` where its kind does not use it; `premise_checked_at` when the fact it rests on last held, `null` until re-checked. **Takes `admin`** |
 | `GET` | `/advisor/findings/{id}` | One finding, with `looking` (whether the Advisor's model is looking into it now), its `history` (`{at, event, by, moved, act}`, `by` the engine or a person, `{kind, handle, name}`, `name` the name the company gives their seat (the handle where it no longer holds one), `moved` each fact or field that moved, was and now, `act` on an `acted` event what the Advisor did [by itself](../guides/advisor.md#what-it-does-by-itself) and `null` on any other: `{run, did, method, path, result, refusal}`, `run` the look that sent it, `did` what it does in words, `result` `sent` (no answer yet), `taken`, `refused` (`refusal` the error's code), `unanswered` or `not_sent`) and its key's earlier `episodes` (`{id, opened_at, closed_at, close_reason, alone}`). `404` for an id the log does not hold. **Takes `admin`** |
@@ -1968,7 +1970,7 @@ What the company installed is [`modules`](../getting-started/configuration.md#mo
 | `POST` | `/modules/look` | `config.write` | The body is `{"name": "stripe"}`, a module of the store, or `{"address": "ghcr.io/acme/crewlet-stripe:2.1.0"}`, and beside either `"as"`, the name to install it under, if not its own. The node fetches the package from its public registry and answers an offer. An address without a version is the highest one that is three plain numbers |
 | `POST` | `/modules` | `config.write` | The body is the package file, at most 32 MiB, and `?as=` the name to install it under, if not its own. The node checks the file, has the company keep it, and answers an offer |
 
-A module is `{name, title, summary, category, source, version, digest, asks, connections}`, `source` empty for one added as a file and `connections` the names it is connected under. It can't be removed while it has one. `asks` is what it asks of the company, every list always present: `hosts` it sends requests to; `links`, the hosts of [its vendor's pages](../concepts/assistant.md#an-installed-modules-pages) people are sent to; `secrets` as `{name, label, agents}`, `agents` true where each agent has its own; `box`, the names of the variables and files it puts in an agent's box; `events` as `{did, told, wakes}`, what wakes agents and every sentence they are told with it (`wakes` stands for the deliveries it takes and whom each wakes, to compare two versions by); `tools` as `{name, about, writes}`; `checks` as `{name, about, said}`, what a [check](../concepts/checks.md#an-installed-modules-checks) may look at with the company's credentials; `atlas` as `{name, label, as}`, each listing its program puts on the [atlas](../concepts/atlas.md#what-a-modules-program-reads) and the vendor's word its entries go under; `owns`, the kinds of name among them it says are the company's own; `servers`, the vendor tool servers it connects agents to; `program`, whether it brings [one](../getting-started/configuration.md#a-modules-program); and `accounts`, whether that program makes each agent an account of its own.
+A module is `{name, title, summary, category, source, version, digest, asks, connections}`, `source` empty for one added as a file and `connections` the names it is connected under. It can't be removed while it has one. `asks` is what it asks of the company, every list always present: `hosts` it sends requests to; `links`, the hosts of [its vendor's pages](../concepts/assistant.md#an-installed-modules-pages) people are sent to; `secrets` as `{name, label, agents}`, `agents` true where each agent has its own; `box`, the names of the variables and files it puts in an agent's box; `events` as `{did, told, wakes}`, what wakes agents and every sentence they are told with it (`wakes` stands for the deliveries it takes and whom each wakes, to compare two versions by); `tools` as `{name, about, writes, asks, from}`, `asks` true where an administrator allows each call first and `from` the label of the least level that has the tool, empty where every agent does; `checks` as `{name, about, said}`, what a [check](../concepts/checks.md#an-installed-modules-checks) may look at with the company's credentials; `atlas` as `{name, label, as}`, each listing its program puts on the [atlas](../concepts/atlas.md#what-a-modules-program-reads) and the vendor's word its entries go under; `owns`, the kinds of name among them it says are the company's own; `servers`, the vendor tool servers it connects agents to; `program`, whether it brings [one](../getting-started/configuration.md#a-modules-program); and `accounts`, whether that program makes each agent an account of its own.
 
 An offer is `{module, installed, new, reworded, stale, needed}`: `installed` is the version installed under the same name, or null, and `new` is what `module` asks for that `installed` does not: something it can newly do or reach, or a tool that read before and writes now. Changed words are not in it but in `reworded`, as `{of, was, now}`. `stale` and `needed` are answers to the module's form, each `{connection, agent, setting, label}` with `agent` the handle of the agent whose answer it is, or empty for the company's: a `stale` one is not taken by this version and has to leave the settings in the same change, and a `needed` one is missing, so the module does not work until somebody fills it in. To install it, write `source` (none for a file), `version` and `digest` under `modules.<name>`.
 
@@ -2895,6 +2897,7 @@ A connection to a [module](../getting-started/configuration.md#modules) the comp
 
 - **`enrolled`** says the agent is on. **`detail`** is what is left to fill in for one that is, and `agents_waiting` lists it until nothing is.
 - **`sealed_only`** marks an agent's own secret. The document never names it: it is sealed under its `secret_name`, and a `${VAR}` in its place is refused. A save of nothing else changes no setting, so it works where [the operator writes the document](#each-agents-access-to-an-integration) too.
+- **What an agent signs in with is checked before it is saved**, as [`verify`](#checking-a-credential-before-it-is-stored) checks it. One the app refuses, one of an account with another level, scope or extra permission than the agent has here, and one that another agent or the company signs in with is `400 invalid_input` at its `field`; an app that gives no answer is `502 invalid_input`. Nothing is stored either way.
 - **A save for an agent turns it on**, unless it sends `"connection.enabled": "false"`. The engine then signs in as the agent at once, and [the agent's access](#each-agents-access-to-an-integration) says who it is at the app, or why the app refuses it. An agent that is turned off has its secrets deleted.
 - **`module`** holds the agent's own `steps`, `announce` and `kept`.
 
@@ -3375,7 +3378,7 @@ Every integration that has an account or credential per agent (Slack, Atlassian 
 
 A lane is the block's key: `atlassian` has two, `jira` and `confluence`, over one account per agent; every other integration has one named after itself. Jira and Confluence asked for by their own names answer `404 no_seat_access`.
 
-A connection to an [installed module](#an-installed-modules-connection) answers here too, under the connection's name. Its one lane is on or off, with a level, a scope and extra permissions where the module's file has them; a draft that sets a part it does not have is refused. Where the module has no program to make accounts, a person fills in what the agent signs in with, on the agent's own form, and the account is whoever that signs in as. Two agents can't sign in as the same one.
+A connection to an [installed module](#an-installed-modules-connection) answers here too, under the connection's name. Its one lane is on or off, with a level, a scope and extra permissions where the module's file has them; a draft that sets a part it does not have is refused. Where the module has no program to make accounts, a person fills in what the agent signs in with, on the agent's own form, and the account is whoever that signs in as. Two agents can't have the same one unless the module says that agents may share one (a personal token is its maker's), and never with the same credential.
 
 The agent's credential is never in the document or a request. The engine seals it under a name it derives for the seat (`GITLAB_TOKEN_SRE`, `CLOUDFLARE_API_TOKEN_SRE`), binds it to the integration's tool server itself, and answers the name and when it was minted, never the value.
 
@@ -4476,6 +4479,7 @@ REST route calls, so the two surfaces cannot diverge:
 | `fleet_broker` | `{}` | `GET /fleet/broker`: what every live node advertises about its broker, the metadata group as a member reports it, and where the two disagree. **Takes `admin`**. See [below](#the-brokers-membership) |
 | `machine_histories` | `{}` | `GET /fleet/history`: which nodes' machines have a history, a node that is gone included. **Takes `admin`**. See [below](#what-each-nodes-machine-did) |
 | `machine_history` | `{node, window, until, points}` | `GET /fleet/history/{node}`: what one node's machine did over a window. **Takes `admin`**. See [below](#what-each-nodes-machine-did) |
+| `node_log` | `{node, level, since, until, q, limit}` | `GET /fleet/log/{node}`: what one node logged in a window. **Takes `admin`**. See [below](#what-a-node-logged) |
 | `delegated_decisions` | `{day}` | `GET /delegated-decisions`: the rules, the limits, a day's digest, the week's spot-checks and flagged denials. **Takes `admin`, or a person a rule names in `escalate_to`** |
 | `delegated_repositories` | `{}` | `GET /delegated-decisions/repositories`: the company's GitHub repositories a rule's required checks can name. **Takes `admin`** |
 | `delegated_branches` | `{repo}` | `GET /delegated-decisions/branches`: one repository's branches. **Takes `admin`** |
@@ -9143,13 +9147,19 @@ the decided ones are decided; read the changes again and decide the
 
 The held call `{id}` whole, for whoever may answer it: `{"id", "server",
 "tool", "seat", "turn_id", "launch_id", "question", "context", "arguments",
-"arguments_sha256"}`, `arguments` opened from their seal and
+"arguments_sha256", "card"}`, `arguments` opened from their seal and
 `arguments_sha256` the SHA-256, in hex, of them as JSON with sorted keys.
+`card` is what a spend, public or admin act comes to as it reads now, and null
+for any other call or where it could not be read. Of an installed module's
+call it holds, in `sends`, each request Allow once sends: `{method, address,
+as, own, header, body}`, `as` naming how it is signed and `own` whether it goes
+out in the agent's own name. `moved` is that something else would be sent now
+than when it was asked, so allowing it sends nothing.
 Once the call is answered or its run has moved on, `arguments` are redacted
 and `arguments_sha256` is empty: nothing is answered from them.
 Decided as the answer is (`tools.approve`, `ssh.operate.approve` for an SSH
 operate command, or `growth.spend.approve`, `growth.public.approve` and
-`growth.admin.approve` for a growth integration's act), so a person
+`growth.admin.approve` for a growth integration's act or a module's), so a person
 `integrations.ssh.approvers` names reads every byte of an operate command's
 standard input here, whether or not they read the seat's runs. Never Ask
 Crewlet's.
@@ -9179,8 +9189,8 @@ writes (default: the tool allowed in answer to the held call).
 
 Decided as `tools.approve`: an administrator, or a lead of the seat whose run
 made the call; a person, never an agent seat or Ask Crewlet. A growth
-integration's spend, public or admin act (`approvers` `admin`, ADR-0171) is
-decided as `growth.spend.approve`, `growth.public.approve` or
+integration's or an installed module's spend, public or admin act (`approvers`
+`admin`, ADR-0171) is decided as `growth.spend.approve`, `growth.public.approve` or
 `growth.admin.approve`: an administrator alone, present (never a machine
 token or a credential acting as itself), at a recent step-up. It offers
 `once` and `deny` alone, and one unanswered a day after it was held
@@ -9708,6 +9718,55 @@ half, until another takes over.
 
 The questions are `machine_histories` and `machine_history`, so the [socket's query
 channel](#ws-wsstream) answers them too. A log that cannot be read answers `503`.
+
+### What a node logged
+
+```
+GET /fleet/log/{node}?level=warn&since=2026-04-01T09:00:00Z&until=2026-04-01T10:00:00Z&q=eng.alice&limit=100
+```
+
+What one node logged, by [the copy each keeps itself](../guides/fleet.md#what-a-node-logged), whichever node is asked. While the node's engine is down, what stands in for it answers, at [the node's own address](#while-a-nodes-engine-cant-run) as well. `crewlet fleet log` is a client.
+
+| Parameter | |
+|---|---|
+| `level` | The least level of a line: `info` (the default), `warn` or `error` |
+| `since`, `until` | The window: from `since` up to `until`, on the node's clock. Without `until` it ends now, and without `since` it begins an hour before it ends |
+| `q` | Words that each line holds, all of them, anywhere in it |
+| `limit` | The most lines to list, 1 to 500 (100 by default). Lines of one instant are never parted, so there can be a few more, and fewer where they come to 256 KB |
+
+```json
+{
+  "node": "node-b",
+  "since": "2026-04-01T09:00:00Z", "until": "2026-04-01T10:00:00Z",
+  "kept_since": "2026-03-29T22:14:07.120931Z",
+  "names": [
+    {"name": "turn_failed", "component": "seat", "level": "error", "lines": 212,
+     "first": "2026-04-01T09:41:12.004Z", "last": "2026-04-01T09:59:58.771Z"}
+  ],
+  "names_total": 1, "total": 212,
+  "lines": [
+    {"at": "2026-04-01T09:59:58.771Z", "level": "error", "component": "seat", "name": "turn_failed",
+     "error": "no route to host", "said": "seat=eng.alice"}
+  ],
+  "next": "2026-04-01T09:59:58.771Z"
+}
+```
+
+| Field | What it is |
+|---|---|
+| `kept_since` | The oldest line the node still has, left out where it has none. What it logged before that isn't known |
+| `names`, `names_total` | How many lines of the window have each name, the worst level first and then the most lines: at most 25 names, of `names_total` |
+| `total` | How many lines the window holds, listed or not |
+| `lines` | The newest of them, the newest first. `error` is what a line failed with, `detail` what the engine says of that, and `said` all else, as `key=value`: each up to 16 KB, and left out where there is none |
+| `next` | The `until` that goes on with the lines before these, left out where there are none |
+
+**Takes `admin`.** The question is `node_log`, so the [socket's query channel](#ws-wsstream) answers it too. Where the log can't be read, the answer says why, and is never an empty one:
+
+| Status | `error` | When |
+|---|---|---|
+| `404` | `not_found`, with `reason` | `node_not_running`: no process answers for the node. `no_log`: it keeps no copy, because its store is in memory |
+| `503` | What [an order to the node](#restarting-and-draining-a-node) is refused with, and a `Retry-After` | The node couldn't be asked, or gave no answer |
+| `503` | `node_log_unread` | The node couldn't read its own copy, and `detail` says why |
 
 ### Restarting and draining a node
 

@@ -541,6 +541,7 @@ func TestAnAgentIsSetUpAtAModule(t *testing.T) {
 	t.Parallel()
 	const sealed = "MODULE_DESK__TOKEN__SRE_LEAD"
 	s := staffed(t, "false")
+	s.answersAt(t, func(string) string { return `{"id": "U1"}` })
 	before := s.state(t, "desk")
 	lead := seat(t, before, "sre-lead")
 	if lead["enrolled"] == true || lead["satisfied"] != false || lead["module"] == nil || lead["detail"] != nil {
@@ -579,6 +580,82 @@ func TestAnAgentIsSetUpAtAModule(t *testing.T) {
 	s.connect(t, "desk", `{"values": {"country": "de"}}`)
 	if len(s.access.syncs) != 1 {
 		t.Errorf("the company's save started a sync of its agents: %+v", s.access.syncs)
+	}
+}
+
+// answersAt has the desk's vendor answer who signs in with a token by what, and with a 401
+// where that is empty.
+func (s *surface) answersAt(t *testing.T, who func(token string) string) {
+	t.Helper()
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if said := who(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")); said != "" {
+			fmt.Fprint(w, said)
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+		fmt.Fprint(w, `{"error": "No such token."}`)
+	}))
+	t.Cleanup(vendor.Close)
+	s.connect(t, "desk", `{"values": {"url": "`+vendor.URL+`"}}`)
+}
+
+// WHAT AN AGENT'S VENDOR REFUSES IS NEVER SAVED, since all that is saved goes into the
+// agent's box: a token it does not know, one of an account that may do something else than
+// was chosen, one that is another agent's, and one it did not answer about.
+func TestARefusedTokenIsNotSaved(t *testing.T) {
+	t.Parallel()
+	const sealed = "MODULE_DESK__TOKEN__SRE_LEAD"
+	known := func(token string) string {
+		return map[string]string{"pat-read": `{"id": "U1", "role": "read"}`, "pat-answer": `{"id": "U2", "role": "answer"}`,
+			"pat-owner": `{"id": "U3", "role": "owner"}`}[token]
+	}
+	for name, c := range map[string]struct {
+		token string
+		code  int
+		says  string
+	}{
+		"unknown": {"pat-gone", http.StatusBadRequest, "Acme Desk refused it. Acme Desk said: No such token."},
+		"more than was chosen": {"pat-answer", http.StatusBadRequest,
+			"Its account has the level Answer, and you chose Read. Change that at Acme Desk, or choose here what it has there."},
+		"no level": {"pat-owner", http.StatusBadRequest,
+			"Its account has no level that Crewlet knows, and you chose Read. Change that at Acme Desk, or choose here what it has there."},
+		"another agent's": {"pat-cto", http.StatusBadRequest,
+			"This is what CTO signs in to Acme Desk with. Paste what an account of its own signs in with."},
+		"the company's": {"sk-1", http.StatusBadRequest,
+			"This is what the company's own setup signs in to Acme Desk with. Paste what an account of its own signs in with."},
+		"with a space": {"pat- read", http.StatusBadRequest, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := staffedBy(t, levelledDigest, "false")
+			s.answersAt(t, known)
+			s.vault.values["MODULE_DESK__TOKEN__CTO"] = "pat-cto"
+			res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", `{"seat": "sre-lead", "values": {"token": "`+c.token+`"}}`, nil)
+			body := decode(t, res)
+			if res.Code != c.code || body["field"] != "token" || c.says != "" && body["detail"] != c.says {
+				t.Errorf("the save answered %d: %s", res.Code, res.Body)
+			}
+			if got, there := s.vault.get(sealed); there {
+				t.Errorf("the token is sealed as %q", got)
+			}
+			if len(s.access.syncs) != 0 || leadAt(t, s, "desk").Enabled {
+				t.Errorf("a refused save turned the agent on, or started %+v", s.access.syncs)
+			}
+		})
+	}
+
+	s := staffedBy(t, levelledDigest, "false")
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	s.connect(t, "desk", `{"values": {"url": "`+gone.URL+`"}}`)
+	res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", `{"seat": "sre-lead", "values": {"token": "pat-read"}}`, nil)
+	if _, there := s.vault.get(sealed); res.Code != http.StatusBadGateway || there {
+		t.Errorf("with nobody to ask, the save answered %d: %s", res.Code, res.Body)
+	}
+
+	s.answersAt(t, known)
+	if res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", `{"seat": "sre-lead", "values": {"token": "pat-read"}}`, nil); res.Code != http.StatusCreated {
+		t.Errorf("a token with the level that was chosen answered %d: %s", res.Code, res.Body)
 	}
 }
 

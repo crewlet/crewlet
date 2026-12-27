@@ -369,6 +369,9 @@ func (r *reader) settleTools(d *Definition) {
 			r.tools[i].fail("is %s to an agent, which is too long beside a module called %s: give one of the two a shorter name",
 				ToolName(d.Name, t.Name), d.Name)
 		}
+		if _, listed := d.level(t.From); t.From != "" && !listed {
+			r.tools[i].fail("is from the level %q on, which is none of the levels under agent.access", t.From)
+		}
 	}
 }
 
@@ -534,6 +537,9 @@ func (r *reader) settleIssued(values map[half]map[string]*held) {
 func (r *reader) settleWebhook(d *Definition, values map[half]map[string]*held) {
 	if len(r.accounts) > 0 && (!d.Looks() && (d.Agent == nil || d.Agent.Check == nil || d.Agent.Check.Account == nil)) {
 		r.accounts[0].fail("names an account, and nothing says which one is an agent's: agent.check needs account")
+	}
+	if len(r.accounts) > 0 && d.SharedAccounts() {
+		r.accounts[0].fail("names an account, and several agents may share one (agent.check.account): it would mean them all")
 	}
 	for _, a := range r.answers {
 		i := slices.IndexFunc(d.Tools, func(t Tool) bool { return t.Name == a.answer.With })

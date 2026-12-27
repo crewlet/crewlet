@@ -233,7 +233,14 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 		secrets = append(secrets, s.Label+", "+whose)
 	}
 	for _, t := range now.Tools {
-		if line := t.Name + ": " + t.About; t.Writes {
+		line := t.Name + ": " + t.About
+		if t.Asks {
+			line += " An administrator allows each call."
+		}
+		if t.From != "" {
+			line += " Only from the access " + t.From + " up."
+		}
+		if t.Writes {
 			writes = append(writes, line)
 		} else {
 			reads = append(reads, line)

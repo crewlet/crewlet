@@ -29,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/meet"
+	"github.com/crewlet/crewlet/internal/nodelog"
 	"github.com/crewlet/crewlet/internal/research"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/search"
@@ -80,6 +81,13 @@ func roomQueries(t *testing.T) map[string][]string {
 		t.Fatal("the sweep found no query calls at all, so it certifies nothing")
 	}
 	return calls
+}
+
+// emptyLogs is a fleet none of whose nodes logged anything.
+type emptyLogs struct{}
+
+func (emptyLogs) NodeLog(context.Context, string, nodelog.Query) (nodelog.Answer, error) {
+	return nodelog.Answer{}, nil
 }
 
 // emptyAdvisor is an advisor log holding nothing.
@@ -206,6 +214,8 @@ func everySeam(t *testing.T) queries.Sources {
 		OperatorLimits: coordmemory.NewFleet(),
 		// THE ADVISOR'S LOG, holding nothing.
 		Advisor: emptyAdvisor{}, Machines: emptyAdvisor{},
+		// AND WHAT ITS NODES LOGGED, nothing.
+		NodeLogs: emptyLogs{},
 		// THE FLEET'S BACKUP REGISTER, which every node opens.
 		Backups: register{},
 		// THE ARTIFACTS AND THEIR DATASTORES, each its own seam because a
@@ -556,6 +566,7 @@ var readOutsideTheDashboard = map[string]string{
 	"research_search":   "Ask Crewlet's search_web, over GET /research/search (ADR-0151)",
 	"code_repo_readers": "an admin's script: GET /gitlet/repos/{name}/readers, as docs/guides/gitlet.md prints it",
 	"advisor_capacity":  "the Advisor's deep run and an admin's script: GET /advisor/capacity (docs/guides/advisor.md)",
+	"node_log":          "`crewlet fleet log`, Ask Crewlet and the Advisor's look: GET /fleet/log/{node} (docs/guides/fleet.md)",
 }
 
 // AND THE SWEEP ITSELF CANNOT GO QUIET.

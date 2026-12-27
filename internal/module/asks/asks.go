@@ -63,6 +63,10 @@ type Asks struct {
 	// Accounts is whether the program makes each agent an account of its own at
 	// the vendor, changes what the account may do and takes it away again.
 	Accounts bool `json:"accounts"`
+
+	// levels are what an agent may be given there, least first: whether an update
+	// gives a tool to more agents is read in the order they had before it.
+	levels []string
 }
 
 // Secret is one credential a person hands over.
@@ -91,6 +95,21 @@ type Tool struct {
 	Name   string `json:"name"`
 	About  string `json:"about"`
 	Writes bool   `json:"writes"`
+
+	// Asks is whether an administrator allows each call first.
+	Asks bool `json:"asks"`
+
+	// From is what a person calls the least level that has it, and empty where every
+	// agent does. least is that level as the definition has it.
+	From  string `json:"from"`
+	least string
+}
+
+// within reports whether every agent that has t could do as much with b, the tool of a
+// version with those levels. One they do not hold is below them all, as none is.
+func (t Tool) within(b Tool, levels []string) bool {
+	return b.Name == t.Name && (b.Writes || !t.Writes) && (t.Asks || !b.Asks) &&
+		slices.Index(levels, t.least) >= slices.Index(levels, b.least)
 }
 
 // Check is one thing a plan or a watch may look at.
@@ -132,8 +151,15 @@ func Of(d *module.Definition) Asks {
 			a.Events = append(a.Events, eventOf(e))
 		}
 	}
+	for _, l := range d.Levels() {
+		a.levels = append(a.levels, l.Value)
+	}
 	for _, t := range d.Tools {
-		a.Tools = append(a.Tools, Tool{Name: t.Name, About: t.About, Writes: t.Request.Writes})
+		tool := Tool{Name: t.Name, About: t.About, Writes: t.Request.Writes, Asks: t.Asks != nil, least: t.From}
+		if t.From != "" {
+			tool.From = d.LevelLabel(t.From)
+		}
+		a.Tools = append(a.Tools, tool)
 	}
 	for _, c := range d.Checks {
 		a.Checks = append(a.Checks, Check{Name: c.Name, About: c.About, Said: c.Said.String()})
@@ -182,9 +208,10 @@ func (a Asks) Beyond(before Asks) Asks {
 		Secrets: without(a.Secrets, before.Secrets, func(s Secret) string { return fmt.Sprint(s.Name, s.Agents) }),
 		Box:     without(a.Box, before.Box, itself),
 		Events:  newEvents(a.Events, before.Events),
-		// ONE THAT READ BEFORE AND WRITES NOW is new, and not the reverse.
+		// ONE THAT READ BEFORE AND WRITES NOW is new, and not the reverse. So is one that
+		// asks nobody any more, and one that agents of a lower level have now.
 		Tools: slices.DeleteFunc(append([]Tool{}, a.Tools...), func(t Tool) bool {
-			return slices.ContainsFunc(before.Tools, func(b Tool) bool { return b.Name == t.Name && (b.Writes || !t.Writes) })
+			return slices.ContainsFunc(before.Tools, func(b Tool) bool { return t.within(b, before.levels) })
 		}),
 		Checks:  without(a.Checks, before.Checks, func(c Check) string { return c.Name }),
 		Atlas:   without(a.Atlas, before.Atlas, func(p AtlasPart) string { return p.Name + " " + p.As }),
