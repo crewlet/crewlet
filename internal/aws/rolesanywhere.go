@@ -101,7 +101,7 @@ func (r rolesAnywhere) createSession(ctx context.Context, ca *CA, cn string, pro
 // once signs and sends one attempt; each attempt gets a fresh leaf and date.
 func (r rolesAnywhere) once(ctx context.Context, ca *CA, cn string, body []byte) (session, error) {
 	now := r.now().UTC()
-	leaf, key, err := ca.Leaf(cn, now, LeafECDSA)
+	leaf, key, err := leafOf(ca, cn, now)
 	if err != nil {
 		return session{}, err
 	}
