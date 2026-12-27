@@ -31,6 +31,21 @@ var Robots string
 //go:embed hub.yaml
 var Hub string
 
+// Visits is the robots' service where a person makes each robot and approves it: two trips,
+// the first of which brings the token, to pages at a host of their own.
+func Visits() string {
+	return strings.NewReplacer("\nprogram:\n", `
+pages:
+  robots: {label: Robots, url: "https://console.robots.example.com/robots"}
+
+program:
+`, "    rotates: true\n", `    rotates: true
+    trips:
+      create: {by: program, label: Create the robot at Acme}
+      approve: {by: program, label: Approve the robot at Acme}
+`).Replace(Robots)
+}
+
 // Forge is a module of a code host nobody runs, whose program reads the company's merge
 // requests there, and whose webhook tells of one that ended.
 //

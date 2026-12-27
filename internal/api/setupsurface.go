@@ -75,6 +75,8 @@ func NewSetupSurface(boot *config.Bootstrap, e *engine.Engine, configSurface *co
 		// read from, which every refusal about the address names.
 		WebhookBase:    boot.API.WebhookBase(),
 		WebhookBaseKey: boot.API.WebhookBaseKey(),
+		// And where a person does, to whom an app sends them back.
+		ExternalBase: boot.API.ExternalBase(),
 		// The third-party apps this build can provision over the API, the
 		// recorder their minted credentials go through, and the fleet row
 		// a pass writes its findings to. That last one is the SAME row the

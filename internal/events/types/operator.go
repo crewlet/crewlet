@@ -102,7 +102,8 @@ const (
 	// `/doclet/pages/…` and `/chatlet/…` (internal/api/workapi): the scriptable
 	// resource REST a harness or a script writes through, which calls the
 	// same dispatch rather than the tools directly, and whose verbs with
-	// no tool are recorded under it too.
+	// no tool are recorded under it too, as the stop of agents' email is
+	// (`/email/stop`, internal/api/emailapi).
 	TransportWork = "work"
 	// TransportGit is a person's git client, smart HTTP at `/git/`: every
 	// push it makes is one record, whatever became of it.

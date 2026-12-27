@@ -235,7 +235,9 @@ export type AssistantTaintSource =
   | "browser_page"
   | "browser_hand_back"
   | "module_file"
-  | "assistant_instructions";
+  | "assistant_instructions"
+  | "email"
+  | "email_draft";
 
 /** One row of a proposal's change list, in the before and after grammar. */
 type AssistantChangeKind = "fact" | "changed" | "added" | "removed" | "text";

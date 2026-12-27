@@ -188,6 +188,9 @@ func TestAnApplyInAMaintenanceModeStartsNoPublisher(t *testing.T) {
 				t.Errorf("an apply in %s mode armed the scheduler, whose duty fires "+
 					"crons onto seat mailboxes", mode)
 			}
+			if e.email.loop.done != nil {
+				t.Errorf("a node in %s mode runs the workers of agents' email, which write and send", mode)
+			}
 		})
 	}
 }

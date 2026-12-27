@@ -1,6 +1,7 @@
 package modulesapi_test
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
 	"time"
@@ -47,6 +48,11 @@ func TestThePageReadsWhatTheRoutesSend(t *testing.T) {
 	held(t, "ModulePeople", all["people"].(map[string]any))
 	held(t, "ModuleEvent", first(t, all["events"]))
 	held(t, "ModuleTool", first(t, all["tools"]))
+	var trip map[string]any // the tracker has none
+	if sent, err := json.Marshal(asks.Trip{Name: "install", Label: "Install"}); err != nil || json.Unmarshal(sent, &trip) != nil {
+		t.Fatal(err)
+	}
+	held(t, "ModuleTrip", trip)
 
 	oneOf(t, "ModuleCategory", module.Categories)
 	oneOf(t, "ModuleAsking", asks.Askings)
