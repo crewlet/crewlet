@@ -50,7 +50,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"llmapi": true, "metaads": true, "mcp": true, "mcpapi": true, "mcpbridge": true, "mcpreview": true, "meet": true, "memobj": true, "nodememory": true, "nodebudget": true, "nodeshape": true, "modelcatalog": true, "modelnote": true, "module": true,
 		"call": true, "connection": true, "moduletest": true,
 		"memory": true, "mergepatch": true, "metaterm": true, "metrics": true, "migrate": true, "mirror": true,
-		"named": true, "nativelib": true, "natsobj": true, "node": true, "nodestart": true, "notify": true, "notifytest": true,
+		"named": true, "native": true, "nativelib": true, "natsobj": true, "node": true, "nodestart": true, "notify": true, "notifytest": true,
 		"oauth": true, "objstore": true,
 		"objstoretest": true, "observe": true, "oidc": true, "oidctest": true, "operator": true,
 		"objectives": true, "query": true,
