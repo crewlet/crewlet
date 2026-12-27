@@ -218,12 +218,16 @@ func TestAStepThatMakesAValueAtTheVendorIsOutside(t *testing.T) {
 // githubPlan is GitHub's plan for a company with the organization and webhook
 // secret set or not, and its agents' own setups.
 func githubPlan(org string, seats []plan.Seat, waiting ...string) wire.PlanCard {
-	resolve := func(string) (string, bool) { return "s", true }
 	block := &config.GitHub{Enabled: true, WebhookSecret: "${GH_SIGN}"}
 	if org != "" {
 		block.Provisioning = &config.GitHubProvisioning{Org: org}
 	}
-	reqs := github.Requirements(block, resolve)
+	return githubPlanOf(block, seats, waiting...)
+}
+
+// githubPlanOf is GitHub's plan for a company whose document has block.
+func githubPlanOf(block *config.GitHub, seats []plan.Seat, waiting ...string) wire.PlanCard {
+	reqs := github.Requirements(block, func(string) (string, bool) { return "s", true })
 	return plan.Build(plan.Input{
 		ID: uuid.New(),
 		Setup: plan.Setup{Kind: "github", Configured: true, Requirements: reqs,
@@ -264,6 +268,35 @@ func TestAConnectedPlanNamesTheAgentWaitingAndNoConnectStep(t *testing.T) {
 		s.Open.Href != "#/company/integrations/github?seat=coder&tab=agents" ||
 		s.Open.Label != "Coder on GitHub" {
 		t.Errorf("the agent's step = %+v, want its app created from its row of the Agents tab", s)
+	}
+}
+
+// WHAT ONLY ONE ANSWER ASKS FOR IS A STEP WHILE THAT ANSWER STANDS, and none
+// otherwise: the token of organization-wide events here, which the cases beside
+// this one leave out. Mutation: read a field as required without its gate, or
+// leave every gated field out, and this fails.
+func TestAPlanAsksForWhatAnAnswerNeedsWhileItStands(t *testing.T) {
+	t.Parallel()
+	block := &config.GitHub{Enabled: true, WebhookSecret: "${GH_SIGN}",
+		Provisioning: &config.GitHubProvisioning{Org: "acme", OrgWebhook: config.ContainerWebhookRequire}}
+	want := "provisioning.org=done guide-only-for-organization-wide-events=next " +
+		"guide-connect-then-create-each-agents=waiting token=waiting"
+	if got := states(githubPlanOf(block, []plan.Seat{reviewer})); got != want {
+		t.Errorf("organization-wide: steps = %s, want %s", got, want)
+	}
+
+	gated := func(site string) string {
+		return states(plan.Build(plan.Input{ID: uuid.New(), Setup: plan.Setup{Kind: "gitlab", Requirements: []setup.Requirement{
+			{Field: "site", Label: "Site", Kind: setup.KindChoice, Required: true, Present: true, Stored: site},
+			{Field: "address", Label: "Address", Kind: setup.KindURL, Required: true, Connect: true,
+				AskedWhen: &setup.Gate{Field: "site", In: []string{"own"}}},
+		}, Prepare: []setup.Step{{ID: "say-where", Text: vendortext.Plain("Say where it is."), Asks: []string{"site", "address"}}}}}))
+	}
+	if got, want := gated("own"), "site=done address=next"; got != want {
+		t.Errorf("a guide's step under its answer: steps = %s, want %s", got, want)
+	}
+	if got, want := gated("cloud"), "site=done"; got != want {
+		t.Errorf("a guide's step under another answer: steps = %s, want %s", got, want)
 	}
 }
 

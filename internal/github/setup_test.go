@@ -54,14 +54,14 @@ func TestOnlyTheOrganizationLeadsTheConnectForm(t *testing.T) {
 // the screen shows it to whoever is reading that warning and nobody else.
 func TestTheOrgTokenIsAskableWithoutLeadingTheForm(t *testing.T) {
 	t.Parallel()
-	reqs := byField(github.Requirements(nil, nil))
-
+	all := github.Requirements(nil, nil)
+	reqs := byField(all)
 	token, listed := reqs["token"]
 	if !listed {
 		t.Fatal("the form offers no organization token, so the finding that " +
 			"names one sends an operator to a field this screen cannot set")
 	}
-	if token.Required {
+	if token.Needed(all) {
 		t.Error("the organization token is required, so a company hooking each " +
 			"agent's own app cannot connect without a credential it never uses")
 	}
