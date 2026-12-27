@@ -87,25 +87,30 @@ func (s *source) tell(b *collect.Builder, p *module.AtlasPart, e ask.AtlasEntry)
 		b.Withhold(where, err)
 		return
 	}
-	holds := func(relation atlas.Relation) bool {
-		if s.of.Module.Atlas.PartOf(atlas.Claim{Subject: subject, Facet: atlas.Facet{Relation: relation}}) == p {
+	holds := func(relation atlas.Relation, to atlas.Ref) bool {
+		facet := atlas.Facet{Relation: relation, Target: atlas.Target{Entry: to}}
+		if s.of.Module.Atlas.PartOf(atlas.Claim{Subject: subject, Facet: facet}) == p {
 			return true
 		}
 		// ELSE A REFUSAL OF THIS PART WOULD NOT KEEP IT, and one of another would.
 		b.Withhold(where, fmt.Errorf("holds has no such claim about a %s in this part", e.Kind))
 		return false
 	}
-	if (!e.Named || len(e.Says) > 0) && !holds("") {
+	if (!e.Named || len(e.Says) > 0) && !holds("", atlas.Ref{}) {
 		return
 	}
 	if !e.Named {
 		b.Ref(where, e.Kind, e.Key)
 	}
 	for _, f := range slices.Sorted(maps.Keys(e.Says)) {
-		b.Says(where, subject, atlas.Fact(f), e.Says[f])
+		fact, raw := atlas.Fact(f), e.Says[f]
+		if fact.Spec().Type == atlas.TypeLabel {
+			raw = collect.PlainLabel(raw)
+		}
+		b.Says(where, subject, fact, raw)
 	}
 	for _, r := range e.Relates {
-		if to, ok := b.Names(where, r.To.Kind, r.To.Key); ok && holds(r.As) {
+		if to, ok := b.Names(where, r.To.Kind, r.To.Key); ok && holds(r.As, to) {
 			b.Relates(where, subject, r.As, to)
 		}
 	}

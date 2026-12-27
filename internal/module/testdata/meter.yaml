@@ -94,5 +94,5 @@ atlas:
       label: Alerts
       needs: Read alerts
       optional: true
-      holds: [{kind: monitor}, {relation: monitored_by, from: service}]
+      holds: [{kind: monitor}, {relation: monitored_by, from: service, to: monitor}]
   owns: domain

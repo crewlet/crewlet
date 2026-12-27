@@ -87,6 +87,10 @@ type drainRig struct {
 	// by its own type, so a wrapper that embeds it keeps all its methods.
 	broker func(*jetstream.Queue) queue.EventQueue
 
+	// programs, when set, is what each engine on the rig runs the programs of its
+	// company's modules on ([Options.programs]).
+	programs func() programHost
+
 	mu sync.Mutex
 	// controls is each engine's watch on its seats' control handlers
 	// ([drainRig.control]).
@@ -215,6 +219,7 @@ func (r *drainRig) start(t *testing.T) *Engine {
 		resumeGate:          r.gate,
 		controlHandler:      watch.wrap,
 		wrapQueue:           wrap,
+		programs:            r.programs,
 		Bridge:              r.bridge,
 	})
 	if err != nil {

@@ -1651,6 +1651,11 @@ type Options struct {
 	// sets it, but in a test binary, which no case's figure may limit.
 	setMemoryLimit func(int64) int64
 
+	// programs is what runs the programs of the company's modules in place of
+	// this node's own host, nil for that, so a case reads which ones an engine
+	// compiles and ends.
+	programs func() programHost
+
 	// compactorEstate stands between the Gitlet compactor and the router's
 	// code seam it lists and proposes through ([gitletcompact.Options.Estate]),
 	// nil for none, so a case about the compaction-behind alarm can show a
@@ -2367,6 +2372,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
 	if err := e.startObjects(opts.Bootstrap.Store.Path); err != nil {
 		return nil, err
+	}
+	if opts.programs != nil {
+		e.programs = opts.programs
 	}
 
 	// The core runtime, on every data node and before anything derived from a
