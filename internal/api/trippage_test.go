@@ -37,6 +37,10 @@ type robotShop struct {
 func newRobotShop() *robotShop {
 	s := &robotShop{}
 	s.front = newFront(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost { // its icon, which a browser asks for by itself
+			http.NotFound(w, r)
+			return
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.signIn != "" {
@@ -87,8 +91,8 @@ func leavesFor(t *testing.T, address string, form map[string]string) (http.Handl
 	return mux, from
 }
 
-// A FORM GOES TO THE APP BY ITSELF ONCE, and arrives as it was written. Somebody who comes back to
-// the page, or reloads it, may have made their robot already, so from then on it waits for the
+// A FORM GOES TO THE APP BY ITSELF ONCE, and arrives as it was written. Somebody who reloads the
+// page, or comes back to it, may have made their robot already, so from then on it waits for the
 // button. An app that sends them to sign in at another host first is one address too many for the
 // page's policy: the browser stays, and the page says what to do.
 //
@@ -96,13 +100,15 @@ func leavesFor(t *testing.T, address string, form map[string]string) (http.Handl
 func TestAFormIsSentToTheAppOnceByItself(t *testing.T) {
 	chromiumtest.Each(t, func(t *testing.T, chrome string) {
 		const manifest = `{"name": "Dev's \"robot\" <1> & co </script>", "url": "https://crewlet.example.com/?a=1&b=é"}`
+		const form = "POST /new?state=s"
 		shop, door := newRobotShop(), newFront(http.NotFoundHandler())
 		app, signIn := httptest.NewServer(shop), httptest.NewServer(door)
 		t.Cleanup(app.Close)
 		t.Cleanup(signIn.Close)
 		pages, from := leavesFor(t, app.URL+"/new?state=s", map[string]string{"manifest": manifest})
 		d := drive(t, chrome, pages)
-		d.does(`onmessage = (e) => { told = e.data; }; told = ""; page = window.open("` + from + `")`)
+		opens := `page = window.open("` + from + `")`
+		d.does(`onmessage = (e) => { told = e.data; }; told = ""; ` + opens)
 		d.wants("told", "1 made")
 
 		const here = `page.performance.getEntriesByType("navigation")[0].type + ", " + page.document.readyState + ", " + text("h1")`
@@ -110,32 +116,33 @@ func TestAFormIsSentToTheAppOnceByItself(t *testing.T) {
 			t.Helper()
 			d.does(`$("input").value = "` + as + `"; $("button").click()`)
 		}
-		d.does(`page.postMessage("back", "*")`)
-		d.wants(here, "back_forward, complete, On to Acme Robots")
-		press("after Back")
-		d.wants("told", "2 made")
-
-		d.does(`page.postMessage("back", "*")`)
-		d.wants(here, "back_forward, complete, On to Acme Robots")
+		shop.asksToSignIn(strings.Replace(signIn.URL, "127.0.0.1", "localhost", 1) + "/login")
+		d.does(opens)
+		shop.hears(d, form, 2)
+		d.wants(here, "navigate, complete, On to Acme Robots")
 		d.does(`page.location.reload()`)
 		d.wants(here, "reload, complete, On to Acme Robots")
 		d.does(`page.document.addEventListener("securitypolicyviolation", (e) => { told = e.effectiveDirective; })`)
-		shop.asksToSignIn(strings.Replace(signIn.URL, "127.0.0.1", "localhost", 1) + "/login")
 		press("signed out")
 		d.wants("told", "form-action")
 		d.wants(`text("p")`, "Acme Robots opens by itself. If nothing happens, sign in there in another tab, then press the button.")
+
 		shop.asksToSignIn("")
 		press("after a reload")
+		d.wants("told", "2 made")
+		d.does(`page.postMessage("back", "*")`)
+		d.wants(here, "back_forward, complete, On to Acme Robots")
+		press("after Back")
 		d.wants("told", "3 made")
 
 		shop.mu.Lock()
 		defer shop.mu.Unlock()
-		if want := []string{manifest, "after Back", "after a reload"}; !slices.Equal(shop.made, want) {
+		if want := []string{manifest, "after a reload", "after Back"}; !slices.Equal(shop.made, want) {
 			t.Errorf("robots were made of %q, want %q", shop.made, want)
 		}
 		asked := slices.DeleteFunc(shop.requests(), func(r string) bool { return r == "GET /favicon.ico" })
-		if len(asked) != 4 || slices.ContainsFunc(asked, func(r string) bool { return r != "POST /new?state=s" }) {
-			t.Errorf("the app was asked %q, want four forms at its one address", asked)
+		if len(asked) != 5 || slices.ContainsFunc(asked, func(r string) bool { return r != form }) {
+			t.Errorf("the app was asked %q, want five forms at its one address", asked)
 		}
 		if asked := door.requests(); len(asked) != 0 {
 			t.Errorf("another host was asked %q", asked)

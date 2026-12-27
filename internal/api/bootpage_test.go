@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"html"
 	"io"
 	"net/http"
@@ -325,40 +326,42 @@ func drive(t *testing.T, chrome string, at http.Handler) *driver {
 }
 
 // ask has the driver do one thing, and says what came of it.
-func (d *driver) ask(asks driverAsks) string {
-	d.t.Helper()
+func (d *driver) ask(asks driverAsks) (string, error) {
 	select {
 	case d.asks <- asks:
 	case <-d.ctx.Done():
-		d.t.Fatalf("the driver never came for %q", asks.Does)
+		return "", fmt.Errorf("the driver never came for %q", asks.Does)
 	}
 	select {
 	case said := <-d.says:
-		return said
+		return said, nil
 	case <-d.ctx.Done():
-		d.t.Fatalf("the driver never said what came of %q", asks.Does)
+		return "", fmt.Errorf("the driver never said what came of %q", asks.Does)
 	}
-	return ""
 }
 
 // does has the page it opened do something.
 func (d *driver) does(js string) {
 	d.t.Helper()
-	if said := d.ask(driverAsks{Does: js}); strings.HasPrefix(said, "error: ") {
-		d.t.Fatalf("%s: %s", js, said)
+	if said, err := d.ask(driverAsks{Does: js}); err != nil || strings.HasPrefix(said, "error: ") {
+		d.t.Fatalf("%s: %s, %v", js, said, err)
 	}
 }
 
 // wants waits until js is want there.
 func (d *driver) wants(js, want string) {
 	d.t.Helper()
-	said := ""
-	for d.ctx.Err() == nil {
-		if said = d.ask(driverAsks{Does: js, Wants: want}); said == want {
+	last := "" // what it was before the time ran out
+	for {
+		said, err := d.ask(driverAsks{Does: js, Wants: want})
+		switch {
+		case err != nil:
+			d.t.Fatalf("%s is %q, want %q: %v", js, last, want, err)
+		case said == want:
 			return
 		}
+		last = said
 	}
-	d.t.Fatalf("%s is %q, want %q", js, said, want)
 }
 
 // A PERSON PUTS A FAILED NODE RIGHT ON ITS OWN PAGE, with nothing but a token from its file: the
