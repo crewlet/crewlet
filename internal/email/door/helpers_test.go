@@ -233,7 +233,9 @@ func (w *world) Read(ctx context.Context, file *os.File) (mailread.Message, erro
 	}
 	text, unread := os.ReadFile(file.Name())
 	m := w.message
-	m.Text += string(text)
+	if m.Broken == "" { // of such a one the reader says nothing else
+		m.Text += string(text)
+	}
 	return m, errors.Join(err, unread)
 }
 

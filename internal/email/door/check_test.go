@@ -433,6 +433,22 @@ func TestASilentDNSServerKeepsNobodyOut(t *testing.T) {
 	})
 }
 
+// TestASlowModelCostsNobodyHisPlace: a network pays for places that its emails held for nothing,
+// and not for those that wait for a model, however slow that is.
+func TestASlowModelCostsNobodyHisPlace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.person = email.Party{Who: email.WhoPerson, Address: w.proof.Writer, Seat: "tom"} // who may write many a day
+		w.takes(14*time.Second, email.WordFine)
+		d := w.door()
+		for i := range 20 {
+			v := letterTo("maya")
+			v.text = strings.NewReader(fmt.Sprint("text ", i))
+			w.hears((<-comes(d, v)).Answer, Accepted)
+		}
+	})
+}
+
 // TestCloseEndsTheChecks, and returns once they have ended: whoever waits hears "later", and
 // the book is told nothing of the models. Behind it nobody hears a yes, a no or that a check
 // will do, whatever he brings, on a new connection or on one that stands.
