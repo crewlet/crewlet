@@ -36,10 +36,6 @@ type PullRequestReader interface {
 	PullRequestPreview(ctx context.Context, ref github.PullRef) (github.PullRequest, error)
 }
 
-// githubWeb is the one host a pull request's address is read on: github.com.
-// An Enterprise Server's addresses are drawn by the link rules alone.
-const githubWeb = "https://github.com"
-
 // chatUnfurlKind is what a link points at.
 type chatUnfurlKind string
 
@@ -290,8 +286,8 @@ func taskTone(group string) string {
 	return "neutral"
 }
 
-// pullUnfurl previews a link to a pull request on github.com, under an owner
-// the company's GitHub configuration names, read through its own wiring. False
+// pullUnfurl previews a link to a pull request on the company's GitHub, under an
+// owner its configuration names, read through its own wiring. False
 // for any other link, and for a pull request that could not be read: a
 // preview is never a reason to refuse the rest, and the link is drawn plain.
 //
@@ -304,13 +300,12 @@ func (s Sources) pullUnfurl(ctx context.Context, raw string) (chatUnfurl, bool) 
 	if s.PullRequests == nil {
 		return chatUnfurl{}, false
 	}
-	ref, ok := github.ParsePullURL(githubWeb, raw)
+	web, owners, ok := s.companyGitHub()
 	if !ok {
 		return chatUnfurl{}, false
 	}
-	web, owners, ok := s.companyGitHub()
-	if !ok || browserBase(web) != githubWeb ||
-		!slices.Contains(owners, strings.ToLower(ref.Owner)) {
+	ref, ok := github.ParsePullURL(browserBase(web), raw)
+	if !ok || !slices.Contains(owners, strings.ToLower(ref.Owner)) {
 		return chatUnfurl{}, false
 	}
 	pr, err := s.PullRequests.PullRequestPreview(ctx, ref)
@@ -321,7 +316,7 @@ func (s Sources) pullUnfurl(ctx context.Context, raw string) (chatUnfurl, bool) 
 	}
 	status, tone := pullState(pr)
 	return chatUnfurl{
-		URL: raw, Kind: unfurlPull, Href: ref.Canonical(githubWeb),
+		URL: raw, Kind: unfurlPull, Href: ref.Canonical(browserBase(web)),
 		Code:  fmt.Sprintf("%s/%s#%d", ref.Owner, ref.Repo, ref.Number),
 		Title: pr.Title, Status: status, Tone: tone,
 		Meta: fmt.Sprintf("+%d -%d", pr.Additions, pr.Deletions),

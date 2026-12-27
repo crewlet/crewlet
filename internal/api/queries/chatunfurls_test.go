@@ -129,8 +129,8 @@ func (p *pulls) PullRequestPreview(_ context.Context, ref github.PullRef) (githu
 	return pr, nil
 }
 
-// A PULL REQUEST IS PREVIEWED ONLY ON GITHUB.COM AND ONLY UNDER AN OWNER THE
-// COMPANY'S GITHUB CONFIGURATION NAMES, with its repository, number, title,
+// A PULL REQUEST IS PREVIEWED ONLY ON THE COMPANY'S GITHUB AND ONLY UNDER AN OWNER
+// ITS GITHUB CONFIGURATION NAMES, with its repository, number, title,
 // state and size and nothing else; any other address, and a pull request that
 // cannot be read, is drawn as a plain link. Nothing is fetched for a link the
 // rules leave out.
@@ -174,5 +174,31 @@ func TestAPullRequestIsPreviewedOnlyUnderTheCompanysOwners(t *testing.T) {
 		if ref.Owner != "acme" {
 			t.Errorf("a pull request under %s was read", ref.Owner)
 		}
+	}
+}
+
+// A COMPANY'S OWN GITHUB SERVER IS ITS GITHUB: a pull request there is previewed, and
+// one under the same owner at github.com, which is somebody else, is not.
+//
+// Mutation: read addresses at github.com whatever the company's own is.
+func TestAPullRequestOnTheCompanysOwnServerIsPreviewed(t *testing.T) {
+	t.Parallel()
+	cfg := company(t)
+	cfg.Integrations.GitHub = &config.GitHub{Enabled: true, URL: "https://github.example.com", WebhookSecret: "hook",
+		Provisioning: &config.GitHubProvisioning{Org: "acme"}}
+	reader := &pulls{held: map[github.PullRef]github.PullRequest{
+		{Owner: "acme", Repo: "web", Number: 41}: {Number: 41, Title: "Add a per-IP ceiling", State: "open"},
+	}}
+	s := chatSources(t, newStubChat(), &stubChatSearch{}, nil)
+	s.Company, s.PullRequests = companySource(t, cfg), reader
+	got, err := askChat(t, s, "chat_unfurls", map[string]any{"urls": []any{
+		"https://github.example.com/acme/web/pull/41", "https://github.com/acme/web/pull/41",
+	}})
+	unfurls, _ := chatJSON(t, got, err)["unfurls"].([]any)
+	if len(unfurls) != 1 || len(reader.asked) != 1 {
+		t.Fatalf("previewed %v after %d reads, want the one on the company's server", unfurls, len(reader.asked))
+	}
+	if pr, _ := unfurls[0].(map[string]any); pr["href"] != "https://github.example.com/acme/web/pull/41" {
+		t.Errorf("the preview opens %v", pr["href"])
 	}
 }
