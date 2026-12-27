@@ -7,8 +7,8 @@
 // There are two kinds. One COMPUTES and does nothing else, as what runs the programs of
 // modules does (internal/module/host), which puts its walls up from [StartAgain],
 // [RefuseStarts] and [GiveUp]. One also TALKS, over connections that its engine took or
-// made and hands it. That kind is for email, which anybody can send, and is whole here:
-// [Start] is its engine's side, and [Run] its own.
+// made and hands it. That kind is for email, which anybody can send, and this package has all
+// of it: [Start] is the engine's side, and [Run] the process's.
 //
 // # The walls
 //
@@ -24,7 +24,7 @@
 //     which Landlock knows one kind, and starting programs. The second ([GiveUp]) leaves
 //     the 32 calls a Go program computes with: nothing is opened, connected, started or
 //     signalled, and no memory is made code. What gets past is a fault in how the kernel
-//     answers those. One that talks has a single filter, those and six more.
+//     answers those. One that talks has a single filter, those and five more.
 //
 // It is held to its memory as well, on Linux ([Hold]): the kernel refuses it more, which
 // ends it, and where a machine has none left it ends such a process before the engine.
@@ -66,13 +66,16 @@
 //
 // # What its filter allows
 //
-// 38 calls. Six are for sockets: recvmsg, fcntl and getsockopt, each the way it is used
-// here and no other, and getsockname, getpeername and shutdown. With the first it takes in
-// what it is handed, without MSG_PEEK and MSG_OOB: on a Unix socket each has been a way
-// from inside a browser's sandbox into the kernel (CVE-2021-0920, CVE-2025-38236). With the
-// next four Go makes a connection of that, and with the last a job closes its own half of
-// one and hears the other out. Left out, since nothing here needs them:
+// 37 calls. Five are for sockets: recvmsg, fcntl and getsockopt, each the way it is used
+// here and no other, and getsockname and shutdown. With the first it takes in what it is
+// handed, without MSG_PEEK and MSG_OOB: on a Unix socket each has been a way from inside a
+// browser's sandbox into the kernel (CVE-2021-0920, CVE-2025-38236). With the next three Go
+// makes a connection of that, and with the last a job closes its own half of one and hears
+// the other out. Left out, since nothing here needs them:
 //
+//   - getpeername, which says who is at the other end. Its engine knows. The kernel does not
+//     once a connection was reset, so a job that went by it would fall over the first
+//     stranger who resets at once, with every other job of its process.
 //   - sendmsg, which hands descriptors on, and like sendto can name who it sends to.
 //   - setsockopt, which reaches more of the kernel than all of those. What a connection
 //     needs is set by the engine before it hands it over, and stays.
@@ -87,9 +90,14 @@
 // own binary and for its engine, and makes a call in each of the two ways that go round a
 // filter which does not know them: io_uring, and x32's numbers on amd64. Its engine judges
 // what became of each try, and looks at every thread of it from outside. ONE THAT WAS NOT
-// REFUSED, or that nothing is said of, and there is no process ([ErrNotHeld]). All of them
-// work where there are no walls, which a case of this package holds: a try that fails
-// anyway shows nothing.
+// REFUSED, or that nothing is said of, and there is no process ([ErrNotHeld]).
+//
+// Only the walls' own answer is a refusal, so a target that is not there counts as a way out.
+// And each try works where there are no walls, which a case of this package holds, but for
+// three that some machines shut to everybody: x32's numbers, by a kernel built without them;
+// io_uring, by a setting or a container's own filter, whose answer is the same as ours, so
+// that the try shows nothing there; and starting the program that was laid out, by a file
+// system that starts none.
 //
 // # What its engine believes
 //
@@ -114,13 +122,16 @@
 //
 // # What somebody inside one can still do
 //
-//   - Lie, in what its channels can carry: that an email says what it does not. But whoever
-//     wrote that email could have written so.
+//   - Lie, in what its channels can carry. Of what an email says that is no more than whoever
+//     wrote it could have written. Of who wrote it, where a job finds that out, it is more: that
+//     it was a colleague, and that every proof of it holds.
 //   - Read and send as he likes on the connections of every job in it.
-//   - Compute, for as long as it may, on processors that nobody else wants just then.
+//   - Compute, for as long as it may. Each of its threads weighs a tenth of one of the engine's
+//     ([Niceness]), so he starts more: 40 took three quarters of a processor that one of the
+//     engine's wanted too. A process without [Command.CPU] does so until it is ended.
 //   - Hold its memory, and as many threads as the engine's user or its container has left,
 //     until it is ended.
-//   - Look for a fault in how the kernel answers those 38 calls, and measure what a
+//   - Look for a fault in how the kernel answers those 37 calls, and measure what a
 //     processor gives away of the work beside his.
 //
 // # What it takes
@@ -130,5 +141,5 @@
 // median (p95 115 to 205), most of it two starts of the binary at some 45 each. A channel,
 // opened and answered, takes 0.15 ms. 25 MB go into a process that holds them whole in 45 to
 // 70 ms, and out again in 20 to 25. Ready it has 9 MiB of its own, and to hold those 25 MB
-// [Command.Memory] has to be 160.
+// [Command.Memory] has to be 160 MiB.
 package walled
