@@ -49,7 +49,7 @@ func bob() Member {
 // secret only that there is one.
 func TestAProgramIsToldWhoHasWhatAndWhoShould(t *testing.T) {
 	const base = `"now":"2026-12-27T05:00:00Z","module":{"name":"robots","version":"1.0.0"},"connection":"meter_eu","company":{}`
-	const isAda = `{"handle":"ada","name":"Ada","settings":{"token":true},"on":true,"level":"build","scope":["p1"],
+	const isAda = `{"handle":"ada","name":"Ada","short":"ada-fdee43","settings":{"token":true},"on":true,"level":"build","scope":["p1"],
 		"grants":[{"permission":"logs","scope":["p1"]}],"account":{"id":"r-1","name":"ada-bot","also":["7"]},
 		"credential":{"id":"t-1"},"applied":{"level":"view"}}`
 	b := benchOf(t, []byte(moduletest.Robots))
@@ -59,7 +59,7 @@ func TestAProgramIsToldWhoHasWhatAndWhoShould(t *testing.T) {
 		t.Fatal(err)
 	}
 	same(t, "the accounts' question", asked, `{"do":"accounts","until":"2026-12-27T05:01:30Z",`+base+`,"agents":[`+isAda+`,
-		{"handle":"bob","name":"Bob","settings":{},"on":false,"tried":"2026-12-26T01:00:00Z"}]}`)
+		{"handle":"bob","name":"Bob","short":"bob-81b637","settings":{},"on":false,"tried":"2026-12-26T01:00:00Z"}]}`)
 
 	b.program[string(DoOptions)] = says(`{}`, &asked)
 	if _, err := b.Offer(t.Context()); err != nil {

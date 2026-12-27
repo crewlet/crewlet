@@ -30,6 +30,12 @@
 // and a signature over all that is sent ([SigV4]). An [HMAC] beside a credential
 // shows that its sender has a second secret, which never goes out itself.
 //
+// Some vendors hold no key of a company's, and trust what its own key signs. The engine
+// makes that key and keeps it ([Make]): [MakeES256] signs a token, and [MakeAuthority]
+// vouches for the [Certificate] a request is signed with. The private half stands nowhere
+// but there. The public half, which the vendor is given once, is read as any other value
+// is ([Make.Publics]), so a page can show it and a program can be told it.
+//
 // # What a definition cannot do
 //
 // [Parse] refuses a definition that does any of these, so whoever installs a
@@ -40,6 +46,9 @@
 //     an event it is refused.
 //   - HAND AN AGENT THE COMPANY'S. A box holds only that agent's own secrets
 //     (ADR-0102), and its git signs in with one of them, to one host ([Git]).
+//   - SIGN IN AS SOMEBODY ELSE. A certificate's name is who signs in, so it is made of
+//     the definition's words, the company's settings and the agent's own handle
+//     ([Certificate]), and one that is too long is refused and never cut.
 //   - SEND ANYTHING ELSEWHERE. Every request names a host that [Definition.Hosts]
 //     lists, compared as the file wrote it. A setting may be part of a host as
 //     a closed choice, as one label of a name the definition finishes itself,

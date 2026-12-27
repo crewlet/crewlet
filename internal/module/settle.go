@@ -68,6 +68,14 @@ type spot struct {
 	// agentName says that it must be a setting holding an agent.
 	agentName bool
 
+	// signer is the pair ([Make.Pair]) whose private half may sign here. It may stand
+	// nowhere else.
+	signer Make
+
+	// identity says that it is a name a vendor trusts, which only the definition and the
+	// company's own answers may make up.
+	identity bool
+
 	// headers says that it may name one of a delivery's headers.
 	headers bool
 
@@ -134,11 +142,21 @@ func (h *held) secret() bool {
 	return h.setting != nil && h.setting.Kind == SettingSecret || h.keep != nil && h.keep.Secret
 }
 
+// pair is the form of a kept key that is two halves ([Make.Pair]), empty for all else.
+func (h *held) pair() Make {
+	if h.keep == nil || !h.keep.Make.Pair() {
+		return ""
+	}
+	return h.keep.Make
+}
+
 // mayLack reports a value that may not be there: one a person may leave out, or
-// is asked for under another answer alone. A toggle that is asked is on or off.
-func (h *held) mayLack() bool {
+// is asked for under another answer alone, or a part that not every such text has. A
+// toggle that is asked is on or off.
+func (h *held) mayLack(further string) bool {
 	s := h.setting
-	return s != nil && (s.Only != nil || s.Optional && s.Kind != SettingToggle)
+	return s != nil && (s.Only != nil || s.Optional && s.Kind != SettingToggle ||
+		slices.Contains(s.parts(), further) && s.Shape.mayLack(further))
 }
 
 // parts are the values of a credential that is several, nil for any other.
@@ -149,13 +167,18 @@ func (h *held) parts() []Kept {
 	return h.keep.Issued.Parts
 }
 
-// hasFurther reports a credential with a part of that name, an address where it is
-// [addressHost], or a choice whose options have a further value of it: every one, or some
-// of them where the spot can do without.
+// hasFurther reports a credential with a part of that name, a key with a public half of
+// it, a text whose pattern has a group of it, an address where it is [addressHost], or a
+// choice whose options have a further value of it: every one, or some of them where the
+// spot can do without.
 func (h *held) hasFurther(name string, some bool) bool {
 	switch {
 	case h.setting != nil && h.setting.Kind == SettingURL:
 		return name == addressHost
+	case h.setting != nil && h.setting.Kind == SettingText:
+		return slices.Contains(h.setting.parts(), name)
+	case h.pair() != "":
+		return slices.Contains(h.pair().Publics(), name)
 	case h.setting == nil || h.setting.Kind != SettingChoice:
 		return slices.ContainsFunc(h.parts(), func(p Kept) bool { return p.Name == name })
 	}
@@ -169,8 +192,8 @@ func (h *held) hasFurther(name string, some bool) bool {
 }
 
 // engineOwn are an agent's values every module may name without declaring
-// them: its handle and its name in the company.
-var engineOwn = []string{"handle", "name"}
+// them: its handle, its name in the company, and its handle cut short ([Short]).
+var engineOwn = []string{"handle", "name", "short"}
 
 // settle holds the definition together: what one part names, another
 // declares, and what a part declares, another uses.
@@ -326,6 +349,11 @@ func (r *reader) settleServed(values map[half]map[string]*held) {
 // noSecret is what is wrong with a place that something is signed under.
 const noSecret = "is {%s}, which is no secret, and a signature under what anybody can read proves nothing"
 
+// notWho is what is wrong with a value in the name that a certificate is for. An agent's
+// name in the company is one: two agents may have the same.
+const notWho = "names {%s}, and who signs in is said by the definition, the company's settings and the agent's own handle " +
+	"({agent.handle}, {agent.short}) alone: whoever else chose a part of it could be another agent"
+
 func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 	if slices.Contains(u.spot.own, u.place) {
 		return
@@ -340,6 +368,9 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 		}
 		return
 	case scope == "header" && u.spot.headers && name != "":
+		return
+	case u.spot.identity && scope == agentHalf.String() && !slices.Contains([]string{"handle", "short"}, name):
+		u.at.fail(notWho, u.place)
 		return
 	case scope == agentHalf.String() && u.spot.half == agentHalf && slices.Contains(engineOwn, name):
 		if u.spot.signs {
@@ -365,24 +396,40 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 		return
 	}
 	v.used = true
+	secret := v.secret() && (v.pair() == "" || !isFurther)
 	switch {
 	case !isFurther && len(v.parts()) > 0:
 		u.at.fail("names {%s}, which is several values: name one, as {%s.%s}", u.place, u.place, v.parts()[0].Name)
-	case v.secret() && !u.spot.secrets:
+	case secret && v.pair() != u.spot.signer && (v.pair() != "" || u.spot.signer == MakeAuthority):
+		u.at.fail("%s", unlike(u, v))
+	case u.spot.identity && v.setting == nil:
+		u.at.fail(notWho, u.place)
+	case secret && !u.spot.secrets:
 		u.at.fail("holds {%s}, a secret, where one may not stand: sign the request with an auth", u.place)
-	case u.spot.signs && !v.secret():
+	case u.spot.signs && !secret:
 		u.at.fail(noSecret, u.place)
-	case v.secret() && u.spot.boxed && scope == companyHalf.String():
+	case secret && u.spot.boxed && scope == companyHalf.String():
 		u.at.fail("puts {%s} in an agent's box, and only an agent's own secret goes there", u.place)
-	case u.spot.shown && (v.setting == nil || isFurther && v.setting.Kind == SettingURL):
+	case u.spot.shown && (v.setting == nil || isFurther && v.setting.Kind != SettingChoice):
 		u.at.fail("names {%s}, which is no setting: the words of a form know its answers alone", u.place)
 	case u.spot.agentName && (v.setting == nil || v.setting.Kind != SettingAgent):
 		u.at.fail("names {%s}, which is no setting of the kind agent", u.place)
 	case u.spot.host:
 		r.settleHost(u, v)
 	default:
-		u.settleAbsent(v.mayLack(), v.setting != nil && v.setting.Kind == SettingList)
+		u.settleAbsent(v.mayLack(further), v.setting != nil && v.setting.Kind == SettingList)
 	}
+}
+
+// unlike is what is wrong with a secret that stands where another kind signs, or with half
+// of a pair where no key signs.
+func unlike(u use, v *held) string {
+	uses := map[Make]string{MakeES256: "the key of a jwt whose algorithm is ES256", MakeAuthority: "what a certificate under sigv4 is made by"}
+	if made := v.pair(); made != "" {
+		return fmt.Sprintf("holds {%s}, a key that only signs, which is never sent: it stands as %s, and {%s.%s} is what may be shown",
+			u.place, uses[made], u.place, made.Publics()[0])
+	}
+	return fmt.Sprintf("names {%s}, which is no certificate authority: write make: %s where one is kept", u.place, MakeAuthority)
 }
 
 // The places a request may name of what an agent was given: its permissions as an object
@@ -463,17 +510,26 @@ func known(u use, values map[half]map[string]*held) string {
 			continue
 		}
 		for name, v := range of {
-			if v.secret() && !u.spot.secrets {
+			own := h.String() + "." + name
+			for _, p := range v.pair().Publics() {
+				names = append(names, own+"."+p)
+			}
+			if v.secret() && (!u.spot.secrets || v.pair() != "" && v.pair() != u.spot.signer) {
 				continue
 			}
-			own := h.String() + "." + name
 			for _, p := range v.parts() {
 				names = append(names, own+"."+p.Name)
 			}
 			if len(v.parts()) == 0 {
 				names = append(names, own)
 			}
-			if v.setting == nil || len(v.setting.Options) == 0 {
+			if v.setting == nil {
+				continue
+			}
+			for _, p := range v.setting.parts() {
+				names = append(names, own+"."+p)
+			}
+			if len(v.setting.Options) == 0 {
 				continue
 			}
 			for _, w := range v.setting.Options[0].With {

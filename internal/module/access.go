@@ -70,19 +70,14 @@ type Scope struct {
 
 // hasPart reports a part of an entry that the scope's pattern has a name for.
 func (s *Scope) hasPart(name string) bool {
-	return s.Shape != nil && slices.Contains(s.Shape.Pattern.SubexpNames(), name)
+	return slices.Contains(s.Shape.parts(), name)
 }
 
 // Part is the part of an entry that the pattern names so, or all of the entry where it
 // has none: the vendor refuses that, and an entry left out of a list would be no limit.
 func (s *Scope) Part(entry, name string) string {
-	if name == "" || !s.hasPart(name) {
-		return entry
-	}
-	if found := s.Shape.Pattern.FindStringSubmatch(entry); found != nil {
-		if part := found[s.Shape.Pattern.SubexpIndex(name)]; part != "" {
-			return part
-		}
+	if part, ok := s.Shape.part(entry, name); ok {
+		return part
 	}
 	return entry
 }

@@ -1,18 +1,15 @@
 package module
 
 import (
-	"crypto/rand"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"time"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/crewlet/crewlet/internal/vendortext"
-	"github.com/crewlet/crewlet/internal/whsec"
 )
 
 // Party is one half of a connection: the company's, or an agent's own.
@@ -59,10 +56,10 @@ type Setting struct {
 	Options []Option
 }
 
-// Further are the names of a choice's further values ([Option.With]), of any of its
-// options.
+// Further are the names of what else an answer says, each a place of its own: a choice's
+// further values ([Option.With]), of any of its options, and a text's parts.
 func (s Setting) Further() []string {
-	var out []string
+	out := s.parts()
 	for _, o := range s.Options {
 		for _, w := range o.With {
 			if !slices.Contains(out, w.Name) {
@@ -71,6 +68,15 @@ func (s Setting) Further() []string {
 		}
 	}
 	return out
+}
+
+// parts are the names of the groups that a text's pattern has. OF A TEXT ALONE: a part of
+// a secret is one too, and a place that names it would show it.
+func (s *Setting) parts() []string {
+	if s.Kind != SettingText {
+		return nil
+	}
+	return s.Shape.parts()
 }
 
 // NoAgent is the answer to an agent setting that says nobody ([Setting.None]). The
@@ -150,6 +156,61 @@ type Shape struct {
 	Says    string
 }
 
+// parts are the names of the pattern's groups, each a place of its own.
+func (s *Shape) parts() []string {
+	if s == nil || s.Pattern == nil {
+		return nil
+	}
+	var out []string
+	for _, name := range s.Pattern.SubexpNames() { // the pattern's own list, so it is left as it is
+		if name != "" {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// part is what the group of that name has of value, and false where it has nothing.
+func (s *Shape) part(value, name string) (string, bool) {
+	if !slices.Contains(s.parts(), name) {
+		return "", false
+	}
+	found := s.Pattern.FindStringSubmatch(value)
+	if found == nil {
+		return "", false
+	}
+	part := found[s.Pattern.SubexpIndex(name)]
+	return part, part != ""
+}
+
+// mayLack reports a group of that name that a value can match the pattern without: it
+// repeats from none, or is one of several ways.
+func (s *Shape) mayLack(name string) bool {
+	whole, err := syntax.Parse(s.Pattern.String(), syntax.Perl)
+	if err != nil {
+		return true
+	}
+	var needed func(re *syntax.Regexp) bool
+	needed = func(re *syntax.Regexp) bool {
+		switch re.Op {
+		case syntax.OpCapture:
+			if re.Name == name {
+				return !regexp.MustCompile(`\A(?:` + re.Sub[0].String() + `)\z`).MatchString("")
+			}
+			return needed(re.Sub[0])
+		case syntax.OpConcat:
+			return slices.ContainsFunc(re.Sub, needed)
+		case syntax.OpPlus:
+			return needed(re.Sub[0])
+		case syntax.OpRepeat:
+			return re.Min > 0 && needed(re.Sub[0])
+		default:
+			return false
+		}
+	}
+	return !needed(whole)
+}
+
 // Keep is a value the engine holds that no person types.
 type Keep struct {
 	Name   string
@@ -164,38 +225,6 @@ type Keep struct {
 
 	// By is [ByProgram] where a request of the program's brings it.
 	By By
-}
-
-// Make is a form of secret the engine makes.
-type Make string
-
-const (
-	// MakeToken is 43 characters that need no escaping anywhere.
-	MakeToken Make = "token"
-	// MakeHex is 64 hexadecimal digits.
-	MakeHex Make = "hex"
-	// MakeWhsec is a Standard Webhooks key, `whsec_` and base64.
-	MakeWhsec Make = "whsec"
-)
-
-// Makes is every form.
-var Makes = []Make{MakeToken, MakeHex, MakeWhsec}
-
-// Valid reports whether m is a form this build knows.
-func (m Make) Valid() bool { return slices.Contains(Makes, m) }
-
-// New is a new secret of this form: 32 random bytes, written its way.
-func (m Make) New() string {
-	raw := make([]byte, whsec.KeyBytes)
-	_, _ = rand.Read(raw) // never fails: crypto/rand ends the process instead
-	switch m {
-	case MakeHex:
-		return hex.EncodeToString(raw)
-	case MakeWhsec:
-		return whsec.Prefix + base64.StdEncoding.EncodeToString(raw)
-	default:
-		return base64.RawURLEncoding.EncodeToString(raw)
-	}
 }
 
 // Issued is a credential fetched while an agent works. It is held in memory,
