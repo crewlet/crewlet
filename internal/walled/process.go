@@ -46,11 +46,11 @@ const (
 	// Crashed is a fault of its own, a panic most of all.
 	Crashed Reason = "crashed"
 	// OutOfRoom is one that asked for more than [Command.Memory].
-	OutOfRoom Reason = "out-of-room"
+	OutOfRoom Reason = "out_of_room"
 	// OutOfTime is one that computed for longer than [Command.CPU].
-	OutOfTime Reason = "out-of-time"
+	OutOfTime Reason = "out_of_time"
 	// BrokeRules is one its engine ended for what it said.
-	BrokeRules Reason = "broke-rules"
+	BrokeRules Reason = "broke_rules"
 	// Killed is one that somebody else ended, as the kernel does where a machine has no
 	// memory left. Whoever took a process over can have it end like that too.
 	Killed Reason = "killed"
