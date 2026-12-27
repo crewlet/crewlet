@@ -1240,6 +1240,10 @@ run to a hundred thousand objects and it deletes nothing itself.
   written once, in the package doc (within 20 KB; an ADR when it binds more than
   one package), and the comment points there. `internal/commentgate` holds both
   bounds, with an inventory of older code that only shrinks.
+- **The engine names no third-party app**: what one app's integration needs alone
+  stands in its module, or in its own package while it is still built in.
+  `internal/appgate` refuses a new name anywhere else, in the engine and in the
+  dashboard's source, against an inventory of today's that only shrinks.
 - **A flag or number a client receives is sent at zero too**: `omitempty` or
   `omitzero` drops a false or a 0, and the dashboard cannot tell it from a key
   nobody sent. Drop the option and declare the dashboard's member required, or,
