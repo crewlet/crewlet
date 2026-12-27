@@ -179,6 +179,12 @@ func TestAnAgentsWordsStayWords(t *testing.T) {
 	if card := p.Card(false); card.Acts[0].Changes[2].After != long || strings.Contains(card.Reason, key) {
 		t.Errorf("the card has %+v, for %s", card.Acts[0].Changes, card.Reason)
 	}
+	byProgram := planned(t, func(p *ask.Plan) { p.To = "release " + key })
+	for _, p := range []*plan.Plan{drawn(t, map[string]any{"ticket": key}), byProgram} {
+		if got := p.Question(); strings.Contains(got, key) {
+			t.Errorf("it asks for everybody to read: %q", got)
+		}
+	}
 	if p := drawn(t, map[string]any{"ticket": strings.Repeat("7", 500)}); len(p.Question()) > 200 {
 		t.Errorf("the question is %d bytes", len(p.Question()))
 	}
