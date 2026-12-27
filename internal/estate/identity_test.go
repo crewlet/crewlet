@@ -111,8 +111,18 @@ func (d directory) SignInByIssuer(ctx context.Context, blind string, end uint64)
 	return out, err
 }
 
-func (d directory) SeatHoldersHeld(ctx context.Context) ([]iamdomain.SeatHolder, error) {
-	return d.SeatHolders(ctx)
+// seats is a data node's people rows whose seats are held as from says.
+type seats struct {
+	*peopleRows
+	from directory
+}
+
+func seatsOf(from directory) seats {
+	return seats{peopleRows: &peopleRows{through: peopleAt(50)}, from: from}
+}
+
+func (s seats) SeatHoldersHeld(ctx context.Context) ([]iamdomain.SeatHolder, error) {
+	return s.from.SeatHolders(ctx)
 }
 
 func (d directory) SeatHolders(context.Context) ([]iamdomain.SeatHolder, error) {
@@ -469,8 +479,8 @@ func TestSeatHoldersCrossWhole(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
 		f := newFleet(t, "data-a")
-		f.nodes["data-a"].set(func(n *fakeNode) { n.directory = directory{} })
-		holders, err := f.client.Identity().SeatHolders(t.Context())
+		f.nodes["data-a"].set(func(n *fakeNode) { n.people = seatsOf(directory{}) })
+		holders, err := f.client.AnyPeople(nil).SeatHolders(t.Context())
 		if err != nil {
 			t.Fatalf("seat holders: %v", err)
 		}
@@ -719,9 +729,9 @@ func TestAnUnreadableDirectoryIsUnknownAndNeverEmpty(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		f := newFleet(t, "data-a")
 		f.nodes["data-a"].set(func(n *fakeNode) {
-			n.directory = directory{err: store.ErrNoEstate}
+			n.people = seatsOf(directory{err: store.ErrNoEstate})
 		})
-		holders, err := f.client.Identity().SeatHolders(t.Context())
+		holders, err := f.client.AnyPeople(nil).SeatHolders(t.Context())
 		if !errors.Is(err, store.ErrNoEstate) || holders != nil {
 			t.Fatalf("an unreadable directory = (%+v, %v), want its error", holders, err)
 		}
@@ -743,12 +753,12 @@ func TestADirectoryReadIsFlooredOnTheIdentityLog(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		f := newFleet(t, "data-a")
 		node := f.nodes["data-a"]
-		node.set(func(n *fakeNode) { n.directory = directory{} })
+		node.set(func(n *fakeNode) { n.people = seatsOf(directory{}) })
 		identity := statelog.Position{Stream: identityStream, Generation: 1, Seq: 12}
 		f.client.Observe(identity)
 		f.client.Observe(statelog.Position{Stream: trackerStream, Generation: 1, Seq: 40})
 
-		if _, err := f.client.Identity().SeatHolders(t.Context()); err != nil {
+		if _, err := f.client.AnyPeople(nil).SeatHolders(t.Context()); err != nil {
 			t.Fatalf("seat holders: %v", err)
 		}
 		node.mu.Lock()

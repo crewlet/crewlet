@@ -13,7 +13,8 @@ import (
 
 // THE PEOPLE PAGES THROUGH ANOTHER DATA NODE, for one whose own identity copy is
 // out of service, and for a node that holds none: the directory, one person and what they hold, the
-// invitations, the seats and the trail.
+// invitations, the seats and the trail; and who holds each seat, for the party
+// registry.
 //
 // ROWS CROSS AS THEY ARE STORED: a name and an address sealed, opened on the
 // asking node; a credential's row and an invitation's without what a secret is
@@ -35,6 +36,7 @@ type PeopleReader interface {
 		[]iamdomain.SessionRecord, iamdomain.SessionCursor, error)
 	Invitations(ctx context.Context, q iamdomain.InvitationsQuery) (iamdomain.InvitationPage, error)
 	SeatClaimsHeld(ctx context.Context, fleet fleettime.Clock) (iamdomain.SeatClaims, error)
+	SeatHoldersHeld(ctx context.Context) ([]iamdomain.SeatHolder, error)
 	History(ctx context.Context, q iamdomain.HistoryQuery) (iamdomain.HistoryPage, error)
 	PositionAt(ctx context.Context, at time.Time) (uint64, error)
 }
@@ -163,6 +165,19 @@ var (
 		func(ctx context.Context, p PeopleHalf, _ struct{}) (iamdomain.SeatClaims, error) {
 			return p.Reader.SeatClaimsHeld(ctx, p.Fleet)
 		}).rowsTo(statelog.AnswerBytes)
+
+	// WHO HOLDS EACH HUMAN SEAT, read whole in one snapshot — the party registry
+	// is rebuilt whole from it, never patched — and refused past the answer's
+	// bytes rather than cut ([iamdomain.Reader.SeatHoldersHeld]). An error is
+	// UNKNOWN and crosses as one: an empty answer is a real reading ("nobody is
+	// bound to anything"), and an asker that read an outage as one would hand
+	// every suspended person's seat back to the chart. Whose word a message is
+	// taken for is decided on it, so it never goes back behind an answer about
+	// who may act either.
+	opHeldSeats = definePeople("identity.held_seats",
+		func(ctx context.Context, p PeopleHalf, _ struct{}) ([]iamdomain.SeatHolder, error) {
+			return p.Reader.SeatHoldersHeld(ctx)
+		}).rowsTo(statelog.AnswerBytes).decidesWhoMayAct()
 
 	opPeopleHistory = definePeople("identity.history",
 		func(ctx context.Context, p PeopleHalf, q iamdomain.HistoryQuery) (iamdomain.HistoryPage, error) {
@@ -302,6 +317,12 @@ func (p People) Invitations(ctx context.Context, q iamdomain.InvitationsQuery) (
 // SeatClaims is everybody who holds a seat or is on their way to one.
 func (p People) SeatClaims(ctx context.Context) (iamdomain.SeatClaims, error) {
 	return askPeople(ctx, p, opPeopleSeats, struct{}{})
+}
+
+// SeatHolders is every seat binding the directory holds. An error is UNKNOWN,
+// never an empty directory.
+func (p People) SeatHolders(ctx context.Context) ([]iamdomain.SeatHolder, error) {
+	return askPeople(ctx, p, opHeldSeats, struct{}{})
 }
 
 // History is one page of the identity estate's trail.

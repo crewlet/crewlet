@@ -89,14 +89,6 @@ func (d tokenDirectory) PersonByLoginVouched(_ context.Context, login string) (
 	return d.bound, d.vouch, nil
 }
 
-func (d tokenDirectory) SeatHoldersHeld(ctx context.Context) ([]iamdomain.SeatHolder, error) {
-	return d.SeatHolders(ctx)
-}
-
-func (d tokenDirectory) SeatHolders(context.Context) ([]iamdomain.SeatHolder, error) {
-	return nil, d.err
-}
-
 func (d tokenDirectory) Requester(_ context.Context, seat string) (iamdomain.Requester, bool, error) {
 	if d.err != nil || d.holder == nil || d.holder.Seat != seat {
 		return iamdomain.Requester{Vouch: d.vouch}, false, d.err

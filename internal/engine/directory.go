@@ -2,6 +2,9 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -15,28 +18,112 @@ import (
 // reading builds a WHOLE new registry for the same company. Never a diff: one
 // on a fresh registry drops every identity it did not touch, one on the live
 // registry mutates what a running turn reads. Each data node rebuilds from its
-// own rows in its own apply (the change feed reaches only one); a node without
-// `data` reads through one ([routedIdentity]) on the net ([DirectoryRefresh]);
-// only `crewlet validate` and tests stay chart-only. Every whole rebuild and
+// own rows in its own apply, or another's while its copy is out ([seatDirectory]);
+// a node without `data` reads through one on the net ([routedIdentity]); only
+// `crewlet validate` and tests stay chart-only. Every whole rebuild and
 // vendor-identity write holds [notifications.rebuilding]: both triggers rebuild
 // for one company, which [notifications.registryFor] cannot tell apart, so two
 // interleaved could publish the one that read the directory first.
 
-// iamDirectory is the identity estate's read side as the notify seam reads it:
-// the engine's adapter, since internal/notify (delivery) and internal/iamdomain
-// (people) import neither the other and the engine is where they meet.
-type iamDirectory struct{ reader *iamdomain.Reader }
+// seatDirectory is who holds each seat as a data node's notify seam reads it, on
+// whichever node's rows [PeopleRows] says: the engine's adapter, since
+// internal/notify (delivery) and internal/iamdomain (people) import neither the
+// other and the engine is where they meet.
+//
+// WITH NO OTHER NODE'S ROWS TO GO BY IT ANSWERS NOTHING, so the last reading
+// stands ([Engine.readStandingLocked]), but for the company with no other data
+// node: there nobody else ever answers, and its people would stay unmatched.
+type seatDirectory struct {
+	// rows waits for the copy's first verdict, where a people page does not: a
+	// boot's first registry is built once, and from rows nobody judged it would
+	// be the wrong one.
+	rows PeopleRows
+
+	// alone is whether no other data node belongs to the company, an error where
+	// that can't be told.
+	alone func(ctx context.Context) (bool, error)
+
+	// ownWhileOut is whether the last answer came from this node's own rows with
+	// their copy out of service, so the log says it as it begins and as it ends.
+	// Under [notifications.rebuilding], as every read here is.
+	ownWhileOut bool
+}
+
+// seatDirectory is this data node's, and where its readings are taken.
+func (e *Engine) seatDirectory() (*seatDirectory, func() statelog.Position) {
+	rows := e.PeopleRows()
+	judged := rows
+	judged.out = func(ctx context.Context) bool {
+		_, out := e.copyOutOfService(ctx, iamdomain.Domain{}.Name())
+		return out
+	}
+	return &seatDirectory{rows: judged, alone: e.onlyDataNode}, rows.ownAt
+}
 
 // SeatHolders is the directory's bindings in notify's vocabulary, each seat
 // passed through as the row stores it, by handle (ADR-0013): internal/notify
 // resolves it in the organization a registry is built from, and resolving it
 // here against another company would be a second answer about whose seat it is.
-func (d iamDirectory) SeatHolders(ctx context.Context) ([]notify.Holder, error) {
-	holders, err := d.reader.SeatHolders(ctx)
+func (d *seatDirectory) SeatHolders(ctx context.Context) ([]notify.Holder, error) {
+	rows, out := d.rows, d.rows.out(ctx)
+	rows.out = func(context.Context) bool { return out }
+	own := false
+	if out {
+		alone, err := d.alone(ctx)
+		if err != nil {
+			log.DebugContext(ctx, "party_directory_nodes_unread", "error", err)
+		}
+		// NEVER BACK behind what a node since removed had answered.
+		own = err == nil && alone && !rows.own.Through().Behind(rows.shown.through())
+	}
+	if own {
+		rows.peers = nil
+	}
+	holders, err := rows.SeatHolders(ctx)
 	if err != nil {
 		return nil, err
 	}
+	if own != d.ownWhileOut {
+		d.ownWhileOut = own
+		if own {
+			log.WarnContext(ctx, "party_directory_own_rows", "detail", "this server's copy of the "+
+				"accounts is out of service and the company has no other data node, so who a chat "+
+				"message comes from is read from that copy")
+		} else {
+			log.InfoContext(ctx, "party_directory_own_rows_ended", "detail", "who a chat message "+
+				"comes from is no longer read from a copy of the accounts that is out of service")
+		}
+	}
 	return notifyHolders(holders), nil
+}
+
+// onlyDataNode is whether this company has no other data node, as the register
+// of positions and the live ones say: a node that is only down has its row and
+// counts, and one every log has let go of ([logEvictions.waitingFor]) does not,
+// unless it is live. What can't be read is an error, never nobody.
+func (e *Engine) onlyDataNode(ctx context.Context) (bool, error) {
+	if e.backends == nil || e.backends.Fleet == nil {
+		return false, errors.New("engine: this node has no coordination store to tell which data nodes there are")
+	}
+	rows, err := e.backends.Fleet.Positions(ctx)
+	if err != nil {
+		return false, fmt.Errorf("engine: read the positions register: %w", err)
+	}
+	live, err := e.holdersOf().LiveData(ctx)
+	if err != nil {
+		return false, fmt.Errorf("engine: list the live data nodes: %w", err)
+	}
+	waiting, err := e.waitingLogs(ctx, rows)
+	if err != nil {
+		return false, err
+	}
+	self := e.id
+	for _, row := range rows {
+		if row.NodeID != self && waiting[row.NodeID] > 0 {
+			return false, nil
+		}
+	}
+	return !slices.ContainsFunc(live, func(n statelog.Presence) bool { return n.NodeID != self }), nil
 }
 
 // notifyHolders is ONE translation for both readings of the directory, this
@@ -53,9 +140,9 @@ func notifyHolders(holders []iamdomain.SeatHolder) []notify.Holder {
 // useDirectory hands the party registry this node's identity directory and the
 // position its readings are taken at, the identity applier's, so the periodic
 // net reads only when the applier moved; a nil position (a data node's rows
-// through the router) is read every tick. Called once at boot: by the core
-// runtime on a data node, by [Engine.startRoutedDirectory] on one without
-// `data`; an engine that calls neither stays chart-only.
+// through the router), and a zero one, is read every tick. Called once at boot:
+// by the core runtime on a data node, by [Engine.startRoutedDirectory] on one
+// without `data`; an engine that calls neither stays chart-only.
 func (e *Engine) useDirectory(dir notify.Directory, at func() statelog.Position) {
 	e.notify.mu.Lock()
 	defer e.notify.mu.Unlock()
@@ -148,8 +235,10 @@ func (e *Engine) refreshDirectory(ctx context.Context, force bool) {
 	if c == nil || live == nil {
 		return
 	}
-	if !force && !e.notify.directoryFailed && at != nil && at() == e.notify.readAt {
-		return
+	if !force && !e.notify.directoryFailed && at != nil {
+		if now := at(); !now.IsZero() && now == e.notify.readAt {
+			return
+		}
 	}
 	standing := e.readStandingLocked(ctx)
 	if e.notify.directoryFailed || standing.Equal(live.Standing()) {
@@ -205,8 +294,8 @@ func (e *Engine) nudgeDirectory() {
 // signal, the committed hook and [stateLog.estateReplaced] being the mechanism.
 // Thirty seconds is what the alarm table calls a stall, so a slower net would
 // report what it was not fixing. A data node reads only when the identity
-// applier's position moved; a node without `data` reads through a data node on
-// every tick.
+// applier's position moved, and on every tick while its copy is out of service,
+// as a node without `data` always does: another node's applier signals nobody here.
 const DirectoryRefresh = 30 * time.Second
 
 // watchDirectory is the directory trigger's loop: the committed hook's signal

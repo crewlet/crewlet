@@ -67,6 +67,14 @@ func (l listed) SeatClaimsHeld(ctx context.Context, fleet fleettime.Clock) (iamd
 	return l.SeatClaims(ctx, fleet)
 }
 
+func (l listed) SeatHolders(context.Context) ([]iamdomain.SeatHolder, error) {
+	return []iamdomain.SeatHolder{{Seat: l.node, Person: "p-1"}}, nil
+}
+
+func (l listed) SeatHoldersHeld(ctx context.Context) ([]iamdomain.SeatHolder, error) {
+	return l.SeatHolders(ctx)
+}
+
 func (l listed) History(context.Context, iamdomain.HistoryQuery) (iamdomain.HistoryPage, error) {
 	return iamdomain.HistoryPage{Entries: []iamdomain.HistoryRow{{ID: "h-1", Actor: l.node}}}, nil
 }
@@ -108,6 +116,10 @@ var peopleReads = map[string]func(context.Context, PeopleRows) (string, error){
 	"SeatClaims": func(ctx context.Context, p PeopleRows) (string, error) {
 		claims, err := p.SeatClaims(ctx, fleettime.Clock{})
 		return one(claims.Bindings, err, func(r iamdomain.SeatBinding) string { return r.Login })
+	},
+	"SeatHolders": func(ctx context.Context, p PeopleRows) (string, error) {
+		rows, err := p.SeatHolders(ctx)
+		return one(rows, err, func(r iamdomain.SeatHolder) string { return r.Seat })
 	},
 	"History": func(ctx context.Context, p PeopleRows) (string, error) {
 		page, err := p.History(ctx, iamdomain.HistoryQuery{})

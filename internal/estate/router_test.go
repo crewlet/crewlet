@@ -505,6 +505,7 @@ func (f *fakeNode) backend() Backend {
 	f.mu.Unlock()
 	if applier != nil {
 		b.Identity, b.Reached, b.Beyond = applier, applier.reached, applier.beyond
+		b.People.Reader = appliedSeats{rows: applier}
 	}
 	if rooms != nil {
 		b.Chat, b.ChatWriter, b.ChatSearch = rooms, rooms, rooms

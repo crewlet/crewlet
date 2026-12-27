@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // WHICH IDENTITY ROWS THE PEOPLE PAGES SHOW: this node's own, or another data
@@ -30,6 +31,7 @@ type ownPeople interface {
 	Sessions(ctx context.Context, person string) ([]iamdomain.SessionRecord, error)
 	Invitations(ctx context.Context, q iamdomain.InvitationsQuery) (iamdomain.InvitationPage, error)
 	SeatClaims(ctx context.Context, fleet fleettime.Clock) (iamdomain.SeatClaims, error)
+	SeatHolders(ctx context.Context) ([]iamdomain.SeatHolder, error)
 	History(ctx context.Context, q iamdomain.HistoryQuery) (iamdomain.HistoryPage, error)
 	PositionAt(ctx context.Context, at time.Time) (uint64, error)
 }
@@ -132,6 +134,17 @@ func (p PeopleRows) through(ctx context.Context) (*estate.People, error) {
 	return &peers, nil
 }
 
+// ownAt is where this node's own rows stand while they are what is read, and
+// nowhere while another node's are: its copy is out of service, or holds less
+// than was shown.
+func (p PeopleRows) ownAt() statelog.Position {
+	held := p.own.Through()
+	if p.out(context.Background()) || held.Behind(p.shown.through()) {
+		return statelog.Position{}
+	}
+	return held.At
+}
+
 // peoplePage reads one page from this node's rows or another's.
 func peoplePage[T any](ctx context.Context, p PeopleRows, own func(ownPeople) (T, error),
 	peers func(*estate.People) (T, error)) (T, error) {
@@ -216,6 +229,14 @@ func (p PeopleRows) SeatClaims(ctx context.Context, fleet fleettime.Clock) (iamd
 	return peoplePage(ctx, p,
 		func(r ownPeople) (iamdomain.SeatClaims, error) { return r.SeatClaims(ctx, fleet) },
 		func(r *estate.People) (iamdomain.SeatClaims, error) { return r.SeatClaims(ctx) })
+}
+
+// SeatHolders is every seat binding the directory holds, for the party registry
+// ([seatDirectory]).
+func (p PeopleRows) SeatHolders(ctx context.Context) ([]iamdomain.SeatHolder, error) {
+	return peoplePage(ctx, p,
+		func(r ownPeople) ([]iamdomain.SeatHolder, error) { return r.SeatHolders(ctx) },
+		func(r *estate.People) ([]iamdomain.SeatHolder, error) { return r.SeatHolders(ctx) })
 }
 
 // History is one page of the identity estate's trail.
