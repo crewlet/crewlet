@@ -857,10 +857,13 @@ its own place to run:
     │   │                             #   the harness starts
     │   └── marcus-rivera/
     │       └── …
-    └── key-seats/                    # where a call signed in with a key runs
-        └── sarah-chen/
-            └── <entry>/              # one per providers.llm entry
-                └── …                 # the same layout, never holding the login
+    ├── key-seats/                    # where a call signed in with a key runs
+    │   └── sarah-chen/
+    │       └── <entry>/              # one per providers.llm entry
+    │           └── …                 # the same layout, never holding the login
+    ├── boxes/<n>/                    # what a run in a box of Ask Crewlet's is given,
+    │                                 #   the same layout, reused by the next one
+    └── key-boxes/<entry>/<n>/        # the same for a call signed in with a key
 ```
 
 **Between seats.** Every seat gets its own `home`. `HOME`,
@@ -2043,7 +2046,7 @@ address:
 
 A harness with no web tool on any route has nothing to turn off, and its profile says so with `no_web_tools`: `web_tools: denied` runs it as it stands. That is `pi` (`--no-tools` sends no tools, measured on 1.6.0) and `antigravity-cli` (`search_web` is never declared, since its search is a model request no stream reports and would go unmetered, and 1.5.30 ships no fetch tool). Every other profile has no `web_denial`, says why in `web_tools_note`, and refuses `web_tools: denied`, so it cannot serve Ask Crewlet until one is measured and added (an operator may supply their own `web_denial` in `overrides` and owns that claim). `crewlet llm doctor` runs its web probe on a denied entry, on any entry of a `no_web_tools` profile and on the helper's run of an assigned entry, and reports a fetch that succeeded as a problem, as it does a shell that ran on a profile denying local tools.
 
-**Ask Crewlet needs no tool of its own, by construction.** Its tools are the person's own requests, served to its harness as the `crewlet` server like any phase's ([ADR-0049](https://github.com/crewlet/crewlet/blob/main/adr/0049-a-phases-tools-reach-its-cli-as-one-mcp-server.md)), and nothing else may be on offer. A deny list names the tools a release had: measured on Claude Code 2.1.310 with no login, the seats' deny list still left thirteen tools, Workflow, SendMessage and EnterWorktree among them. So a profile Ask Crewlet runs on declares `tools_off`: the argument runs that leave the harness with no built-in tool and no server but those its `mcp` block names, and the flags that would bring one back. A helper runs on an entry only when the argv its calls run (web denied) carries each run once and none of those flags, and its `mcp` allow list names the engine's tools alone, which an override cannot quietly undo:
+**On the engine's host Ask Crewlet has no tool of the harness's, by construction** ([in a box of its own](../guides/assistant.md#its-box) it has those the profile's `boxed` block allows by name). Its tools are the person's own requests, served to its harness as the `crewlet` server like any phase's ([ADR-0049](https://github.com/crewlet/crewlet/blob/main/adr/0049-a-phases-tools-reach-its-cli-as-one-mcp-server.md)), and there nothing else may be on offer. A deny list names the tools a release had: measured on Claude Code 2.1.310 with no login, the seats' deny list still left thirteen tools, Workflow, SendMessage and EnterWorktree among them. So a profile Ask Crewlet runs on declares `tools_off`: the argument runs that leave the harness with no built-in tool and no server but those its `mcp` block names, and the flags that would bring one back. A helper runs on an entry only when the argv its calls run (web denied) carries each run once and none of those flags, and its `mcp` allow list names the engine's tools alone, which an override cannot quietly undo:
 
 | Profile | No tool by construction | Ask Crewlet |
 |---|---|---|

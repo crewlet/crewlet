@@ -261,7 +261,8 @@ func (w *works) input(c *config.Company) seataccess.SyncInput {
 		w.t.Fatal(err)
 	}
 	asker, err := ask.New(ask.Options{Definition: of.Module, Connection: of.Name, Program: host.Program{Module: "robots"},
-		Runner: w.program, Sender: sender, Stored: stored})
+		Runner: w.program, Sender: sender, Stored: stored,
+		Agents: func() ([]string, bool, error) { return nil, true, nil }})
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -681,6 +682,53 @@ func TestAProgramSaysWhatCanBeGiven(t *testing.T) {
 	if !billing.Write || billing.ScopeKind != seataccess.GrantScopeAccount || billing.Unavailable != "The key lacks it" ||
 		!slices.Equal(billing.Missing, []string{"Billing: Edit"}) || billing.ActionURL != "https://robots.example.com/key" {
 		t.Errorf("the other is %+v", billing)
+	}
+}
+
+// THE FIRST AGENT'S PAGE IS OPEN WITH NOBODY ON, at a vendor that only the agents can look
+// at. The program is not asked then, and a person names what the agent reaches.
+func TestTheFirstAgentIsGivenWhatAPersonNames(t *testing.T) {
+	t.Parallel()
+	w := newWorks(t)
+	w.definition = strings.Replace(w.definition, "  protocol: 1\n", "  protocol: 1\n  looks_as: agents\n", 1)
+	w.program["options"] = func(context.Context, asktest.Question) (any, error) { return nil, errors.New("asked with nobody on") }
+	in := w.input(w.company())
+	sess, err := in.Vendor.Open(t.Context(), in.Open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := seataccess.ReadOptions(t.Context(), in.Vendor, sess, in.Open, "desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const none = "Once an agent is on here, this lists what Acme Robots shows it. Name the first project yourself."
+	if !got.ScopeOpen || len(got.Scope) != 0 || got.ScopeUnlisted != none || got.ScopeUnanswered || len(got.Levels) != 3 {
+		t.Errorf("it offers %+v", got)
+	}
+}
+
+// A TOOL'S PROGRAM IS TOLD WHAT THE DOCUMENT GIVES ITS AGENT, without a permission whose
+// time is over.
+func TestWhatAnAgentMayIsWhatItHoldsNow(t *testing.T) {
+	t.Parallel()
+	w := newWorks(t)
+	of, err := connection.Of(w.company("Ada, integrations: {desk: {enabled: true, level: build, scope: [p1], grants: "+
+		"[{permission: dns.write}, {permission: logs.read, expires_at: 2026-12-27T06:00:00Z}]}}", robotBob), "desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(hour int) fleettime.Clock {
+		return fleettime.New(func() time.Time { return time.Date(2026, 12, 27, hour, 0, 0, 0, time.UTC) }, nil)
+	}
+	forever, ends := ask.Grant{Permission: "dns.write"}, ask.Grant{Permission: "logs.read"}
+	for hour, grants := range map[int][]ask.Grant{1: {forever, ends}, 7: {forever}} {
+		want := ask.Access{Level: "build", Scope: []string{"p1"}, Grants: grants}
+		if got := of.Access("ada", at(hour)); !reflect.DeepEqual(got, want) {
+			t.Errorf("at %d ada may %+v, want %+v", hour, got, want)
+		}
+	}
+	if got := of.Access("bob", at(1)); got.Level != of.Module.Levels()[0].Value || got.Scope != nil || got.Grants != nil {
+		t.Errorf("an agent whose level is unsaid may %+v", got)
 	}
 }
 

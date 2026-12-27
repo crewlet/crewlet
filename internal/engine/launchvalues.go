@@ -376,6 +376,9 @@ func launchNames(c *Company, seat *org.Role, settings *org.RoleSandbox, defaults
 	}
 	for _, d := range suppliedFiles(setup, boxDefaults) {
 		d.File.Content.Fill(env.LookupOK)
+		if d.File.Git != nil && d.File.Git.Name != nil {
+			gitIdentity(d.File.Git, env.LookupOK)
+		}
 	}
 	if settings == nil {
 		return names
@@ -520,6 +523,7 @@ func (e *Engine) launchGiven(ctx context.Context, c *Company, seat *org.Role, ag
 	}
 	given.OwnFolder = connection.BoxFolder
 	given.HomePaths, given.MCPTools = run.homePaths, boxServersListed(surface, given.MCPServers)
+	given.GitHosts = own.gitHosts
 	// AND WHAT THE RUN SIGNS IN AS, of the entry whose credentials these are.
 	given.SignInID, given.NoLogin, given.EntryVars = signIn, run.signIn.replacesLogin(), run.entryVars
 	for _, value := range values.issued() {

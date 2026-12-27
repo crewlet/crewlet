@@ -118,6 +118,11 @@ type Options struct {
 	// ([module.Program.AsAgents]), in the company's order, and nil for any other. all is
 	// false where one more is on whose account is not known. It fails where none is yet.
 	Agents func() (handles []string, all bool, err error)
+
+	// Access is what the company gives an agent now, for a call of a tool: a program whose
+	// vendor doesn't narrow the agent has to. Nil is for a definition without such a tool or
+	// without an access.
+	Access func(handle string) (Access, error)
 }
 
 // ErrNobody is that no agent is on whose account a program could look with.
@@ -142,6 +147,10 @@ func New(o Options) (*Asker, error) {
 	}
 	if o.Definition.Program.AsAgents && o.Agents == nil {
 		return nil, errors.New("ask: the program looks as the company's agents, and nothing says who they are")
+	}
+	if o.Access == nil && o.Definition.Agent != nil && o.Definition.Agent.Access != nil &&
+		slices.ContainsFunc(o.Definition.Tools, func(t module.Tool) bool { return t.By == module.ByProgram }) {
+		return nil, errors.New("ask: the module's tools do what an agent may, and nothing says what that is")
 	}
 	return &Asker{Options: o, seed: maphash.MakeSeed(), now: time.Now}, nil
 }

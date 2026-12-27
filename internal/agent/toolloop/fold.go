@@ -283,7 +283,7 @@ func (d *dispatcher) foldGroup(g *group, comp *llm.Completion, model string, liv
 
 // ownRecord is a call to a tool of the harness's own as the record holds a call to
 // one of the phase's, nil where the harness's record shows no answers. One still
-// open once its run is over has none, and nothing timed it.
+// open once its run is over, or that its end cut, has none, and nothing timed it.
 func ownRecord(tc llm.TurnCall, own ownCall, live bool) *callRec {
 	if own.asked.IsZero() {
 		return nil
@@ -291,7 +291,7 @@ func ownRecord(tc llm.TurnCall, own ownCall, live bool) *callRec {
 	rec := &callRec{id: tc.ID, name: tc.Name, args: tc.Arguments, argsErr: tc.ArgumentsError,
 		result: ToolResult{Source: OriginHarness}}
 	switch {
-	case tc.Answer != nil:
+	case tc.Answer != nil && !own.cut:
 		rec.settled, rec.started, rec.took = true, own.asked, own.answered.Sub(own.asked)
 		rec.result.Output, rec.result.Failed, rec.result.Origin = tc.Answer.Text, tc.Answer.Failed, OriginHarness
 		if tc.Answer.Bytes > len(tc.Answer.Text) {
@@ -416,7 +416,7 @@ func (d *dispatcher) running() []RunningCall {
 			if own.open() {
 				c := t.calls[i]
 				out = append(out, RunningCall{
-					ID: c.ID, Round: t.round, Name: c.Name, Args: c.Arguments, StartedAt: own.asked.UTC(),
+					ID: c.ID, Round: t.round, Name: c.Name, Args: c.Arguments, Own: true, StartedAt: own.asked.UTC(),
 				})
 			}
 		}

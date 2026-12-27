@@ -21,7 +21,14 @@ type ToolQuestion struct {
 	// Args are held to the definition's list already. The reason for a call that asks
 	// is not among them: it is for whoever allows it.
 	Args  map[string]any `json:"args"`
-	Agent Agent          `json:"agent"`
+	Agent Caller         `json:"agent"`
+}
+
+// Caller is the agent that calls, and what the company gives it. THE VENDOR MAY HOLD IT TO
+// LESS OF THAT: a credential that reaches a whole account is narrowed by the program alone.
+type Caller struct {
+	Agent
+	Access
 }
 
 // ToolAnswer is what came of the call: one of the two.
@@ -55,7 +62,7 @@ func (a *Asker) called(
 	if err != nil {
 		return nil, err
 	}
-	who, err := a.agent(ctx, agent)
+	who, err := a.caller(ctx, agent)
 	if err != nil {
 		return nil, err
 	}
@@ -66,6 +73,15 @@ func (a *Asker) called(
 		}
 	}
 	return &ToolQuestion{Question: asked, Tool: t.Name, Args: given, Agent: who}, nil
+}
+
+func (a *Asker) caller(ctx context.Context, agent string) (Caller, error) {
+	who, err := a.agent(ctx, agent)
+	if err != nil || a.Access == nil {
+		return Caller{Agent: who}, err
+	}
+	may, err := a.Access(agent)
+	return Caller{Agent: who, Access: may}, err
 }
 
 func (t *ToolAnswer) judge(*module.Definition) error {
