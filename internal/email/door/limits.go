@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/costlimit"
+	"github.com/crewlet/crewlet/internal/email"
 )
 
 // How much there may be at once on this server. Each is a constant, since no company has a
@@ -30,9 +31,6 @@ const (
 	// message is proven nobody can tell whether a stranger wrote it, so its network stands for
 	// him: strangers never have all, and four are two known networks beside each other.
 	keptPlaces = 4
-	// wideShare is how many networks a wide one counts as ([network.wide]). With no more than
-	// one, a neighbour at a hoster could keep an honest server out.
-	wideShare = 2
 	// maxWrong is how many addresses that aren't there a client may name. Stalwart hangs up
 	// after as many, and whoever tries names one by one needs a connection for each five.
 	maxWrong = 5
@@ -70,37 +68,6 @@ const (
 	checkTime = 90 * time.Second
 )
 
-// network is where a client is, as far as one owner has it.
-type network struct {
-	// near is what a hoster gives one customer. IPv4 he hands out in blocks of 256 addresses,
-	// and of IPv6 a /64 to each.
-	near netip.Prefix
-	// wide is what one customer may have of IPv6: whoever has a line of his own has a /48
-	// (RIPE-690, section 4.2.1), which is 65,536 of the others. Of IPv4 it is near.
-	wide netip.Prefix
-}
-
-func networkOf(client netip.Addr) network {
-	client = client.Unmap()
-	of := func(bits int) netip.Prefix {
-		p, _ := client.Prefix(bits) // no error: an address has as many bits
-		return p
-	}
-	if client.Is6() {
-		return network{near: of(64), wide: of(48)}
-	}
-	return network{near: of(24), wide: of(24)}
-}
-
-// parts are the networks that a client counts in, each with how many he may be there of those
-// that one network may have.
-func (n network) parts() map[netip.Prefix]int {
-	if n.near == n.wide {
-		return map[netip.Prefix]int{n.near: 1}
-	}
-	return map[netip.Prefix]int{n.near: 1, n.wide: wideShare}
-}
-
 // newPace is a limit of so many in a minute for each key, which may come all at once. A key
 // is a scope, on which each of those below it has so many too, and all of them together share
 // times as many.
@@ -134,7 +101,7 @@ func newCrowd(most, each, kept int) *crowd {
 // place is one that is in.
 type place struct {
 	crowd   *crowd
-	network network
+	network email.Network
 	since   time.Time
 	strange bool // its network was not known when it was taken
 	last    bool // it was the last free one when it was taken
@@ -145,7 +112,7 @@ type place struct {
 }
 
 // room is whether one more from n would be let in now.
-func (c *crowd) room(n network) bool {
+func (c *crowd) room(n email.Network) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	one, _ := c.counted(n)
@@ -153,14 +120,14 @@ func (c *crowd) room(n network) bool {
 }
 
 // counted is whether one more from n may come in, and full whether nobody may.
-func (c *crowd) counted(n network) (one, full bool) {
+func (c *crowd) counted(n email.Network) (one, full bool) {
 	if c.in >= c.most {
 		return false, true
 	}
-	if !c.known[n.near] && c.strange >= c.most-c.kept {
+	if !c.known[n.Near] && c.strange >= c.most-c.kept {
 		return false, false
 	}
-	for part, share := range n.parts() {
+	for part, share := range n.Parts() {
 		if c.networks[part] >= share*c.each || time.Until(c.owes[part]) > credit {
 			return false, false
 		}
@@ -170,7 +137,7 @@ func (c *crowd) counted(n network) (one, full bool) {
 
 // enter lets one more in, until [place.leave]. Without room for it there is no place, and
 // full is whether that is so for everybody.
-func (c *crowd) enter(n network) (p *place, full bool) {
+func (c *crowd) enter(n email.Network) (p *place, full bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	one, full := c.counted(n)
@@ -178,10 +145,10 @@ func (c *crowd) enter(n network) (p *place, full bool) {
 		return nil, full
 	}
 	c.in++
-	for part := range n.parts() {
+	for part := range n.Parts() {
 		c.networks[part]++
 	}
-	p = &place{crowd: c, network: n, since: time.Now(), strange: !c.known[n.near], last: c.in == c.most, holders: 1}
+	p = &place{crowd: c, network: n, since: time.Now(), strange: !c.known[n.Near], last: c.in == c.most, holders: 1}
 	if p.strange {
 		c.strange++
 	}
@@ -190,10 +157,10 @@ func (c *crowd) enter(n network) (p *place, full bool) {
 
 // know says that somebody writes from n who is no stranger: one of the company's own, or
 // whom an agent has answered.
-func (c *crowd) know(n network) {
+func (c *crowd) know(n email.Network) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.known[n.near] = true
+	c.known[n.Near] = true
 }
 
 // hold has p stay for one more, who leaves it too.
@@ -217,7 +184,7 @@ func (p *place) pay() {
 			delete(c.owes, n)
 		}
 	}
-	for part, share := range p.network.parts() {
+	for part, share := range p.network.Parts() {
 		if c.owes[part].Before(now) {
 			c.owes[part] = now
 		}
@@ -237,7 +204,7 @@ func (p *place) leave() {
 	if p.strange {
 		c.strange--
 	}
-	for part := range p.network.parts() {
+	for part := range p.network.Parts() {
 		if c.networks[part]--; c.networks[part] == 0 {
 			delete(c.networks, part)
 		}
