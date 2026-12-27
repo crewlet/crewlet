@@ -71,6 +71,12 @@ type Files struct {
 	Licence    []byte
 }
 
+// LicenceName is the first line of the licence, which names it.
+func (f Files) LicenceName() string {
+	named, _, _ := strings.Cut(strings.TrimSpace(string(f.Licence)), "\n")
+	return strings.TrimSpace(named)
+}
+
 // part is one file a package may hold.
 type part struct {
 	name     string
