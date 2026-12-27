@@ -12,18 +12,17 @@ import (
 	"time"
 )
 
-// walks is how many a run takes, each its own by its number alone. Where nobody asks whether another's
-// copy lacks what this one's holds, 16 of them go wrong, and 122 of the first 400. Where nobody waits for one
-// that came back from a crash, 1 does, and 4 of the first 400; where any stop in order ends that crash, 3 and 26,
-// and where one does that comes half a minute after its start, 3 and 15.
+// walks is how many a run takes, each its own by its number alone. Where nobody asks whether another's copy lacks what this
+// one's holds, 16 of them go wrong, and 122 of the first 400. Where nobody waits for one that came back from a crash, 1 does,
+// and 4 of the first 400; where any stop in order ends that crash, 3 and 26, and where one does that comes half a minute after
+// its start, 3 and 15. Where a copy counts as whole on after a start that a short leader may have cut it down with, 1 does.
 //
 // EVERY FOURTH IS TAKEN TWICE, with a node whose copies can be compared now and then, and one whose copies
-// never can. Of those hundred of the first 400, 33 wait for good until a person forces a node, which is offered
+// never can. Of those hundred of the first 400, 34 wait for good until a person forces a node, which is offered
 // each time ([trio.forces]).
 //
-// TWO THINGS THEY DON'T GUARD, since none goes wrong without them, and each has tests of its own: how a turn
-// is claimed (TestAClaimedTurnIsNotOneThatWaits), and that of two that only wait neither holds the other
-// (TestTwoThatWaitedForWhatIsOverGoOneAfterTheOther).
+// TWO THINGS THEY DON'T GUARD, since none goes wrong without them, and each has tests of its own: how a turn is claimed
+// (TestAClaimedTurnIsNotOneThatWaits), and that of two that only wait neither holds the other (TestTwoThatWaitedForWhatIsOverGoOneAfterTheOther).
 const walks = 60
 
 // NO ORDER THAT NOBODY FORCES TAKES THE LAST OF ANYTHING, whatever befalls three nodes and whatever they are
@@ -31,9 +30,10 @@ const walks = 60
 // mended, where every copy can be compared at times. TestNoTwoNodesWaitForEachOtherForGood has every pair of
 // states, and this what comes of one after the other.
 //
-// Mutation: ask no more whether another's copy lacks what this one's holds, or whether it stays whole after a
-// crash; have a stop in order end that crash, at once or half a minute after the start; hold one whose copy only its own start fills for what a third holds whole; or hold one that waits
-// for another that only waits.
+// Mutation: ask no more whether another's copy lacks what this one's holds, or whether it stays whole after a crash; have a
+// stop in order end that crash, at once or half a minute after the start; have the others go on taking a copy for whole after
+// its node's start; hold one whose copy only its own start fills for what a third holds whole; or hold one that waits for
+// another that only waits.
 func TestNoWalkTakesTheLastOfAnything(t *testing.T) {
 	t.Parallel()
 	for walk := range walks {
